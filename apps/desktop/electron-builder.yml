@@ -83,23 +83,12 @@ mac:
     NSLocalNetworkUsageDescription: Ramulus discovers and connects to local network Hosts, paired devices, and local development services.
     NSBonjourServices:
       - _ramulus._tcp
-  target:
-    - target: dmg
-      arch:
-        - arm64
-        - x64
-    - target: zip
-      arch:
-        - arm64
-        - x64
+  # The staged Host and native tools belong to exactly one runner architecture.
+  target: [dmg, zip]
 
 win:
   icon: ../../design/assets/brand/ramulus.ico
-  target:
-    - target: nsis
-      arch:
-        - x64
-        - arm64
+  target: [nsis]
 
 # Assisted per-user installer by default (no UAC prompt), with optional directory change
 # and optional per-machine elevation. electron-builder requires oneClick: false whenever
@@ -123,19 +112,7 @@ linux:
       StartupWMClass: Ramulus
   mimeTypes:
     - x-scheme-handler/ramulus
-  target:
-    - target: AppImage
-      arch:
-        - x64
-        - arm64
-    - target: deb
-      arch:
-        - x64
-        - arm64
-    - target: rpm
-      arch:
-        - x64
-        - arm64
+  target: [AppImage, deb, rpm]
 
 # The release workflow assembles matching platform manifests into a single GitHub release.
 publish:

@@ -1,6 +1,9 @@
 {
   "name": "@ramulus/desktop",
   "productName": "Ramulus",
+  "description": "Local-first workbench for coding agents",
+  "author": "Ramulus <hello@ramulus.dev>",
+  "homepage": "https://ramulus.dev",
   "version": "0.0.0",
   "private": true,
   "type": "module",
