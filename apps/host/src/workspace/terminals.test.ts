@@ -1,5 +1,14 @@
 import { describe, expect, it } from "vitest";
-import { TerminalScrollback, terminalEnv, trimScrollback } from "./terminals.ts";
+import { TerminalScrollback, terminalEnv, terminalShell, trimScrollback } from "./terminals.ts";
+
+describe("terminalShell", () => {
+  it("uses platform defaults when started by a service without SHELL", () => {
+    expect(terminalShell({}, "linux")).toMatch(/^\/bin\/(?:ba)?sh$/);
+    expect(terminalShell({}, "darwin")).toBe("/bin/zsh");
+    expect(terminalShell({}, "win32")).toBe("powershell.exe");
+    expect(terminalShell({ SHELL: "/usr/bin/fish" }, "linux")).toBe("/usr/bin/fish");
+  });
+});
 
 describe("terminalEnv", () => {
   it("sets truecolor and UTF-8 locale fallback when POSIX environment lacks UTF-8", () => {

@@ -75,6 +75,7 @@ function profile(port, create) {
   const home = resolveProfile(homedir(), process.env.RAMULUS_NPM_HOME, port, create);
   return {
     home,
+    port,
     env: { ...process.env, RAMULUS_HOME: home, RAMULUS_HOST_URL: `http://127.0.0.1:${port}`, RAMULUS_HOST_PORT: port },
   };
 }
@@ -123,11 +124,11 @@ function chooseProfile(port, explicit) {
   return { ...selected, state: inspect(selected.env) };
 }
 
-function openWeb({ env, state, home }, pair) {
+function openWeb({ env, state, home, port }, pair) {
   if (!running(state)) throw new Error(t("Host is not ready.", "Host 尚未就绪。"));
   const origin = new URL(state.baseUrl);
   if (origin.protocol !== "http:" || !["127.0.0.1", "[::1]", "localhost"].includes(origin.hostname))
-    throw new Error("Invalid local Host");
+    throw new Error(t("Invalid local Host.", "无效的本机 Host。"));
   let link = origin.origin;
   const marker = join(home, "host", `npm-web-${origin.port}`);
   if (pair || !existsSync(marker)) {
@@ -143,7 +144,12 @@ function openWeb({ env, state, home }, pair) {
         : ["/usr/bin/xdg-open", link];
   const opened = spawnSync(command[0], command.slice(1), { stdio: "ignore", timeout: 12000, windowsHide: true });
   if (opened.status !== 0) {
-    console.error(t("Open a private browser link with", "请在另一终端获取浏览器配对链接"), bin, "host pair");
+    console.error(
+      t("Open a private browser link with", "请在另一终端获取浏览器配对链接"),
+      bin,
+      ...(port ? ["--port", port] : []),
+      "host pair",
+    );
     return;
   }
   if (link !== origin.origin) {
@@ -223,7 +229,7 @@ async function main(args) {
   if (cmd === "--version" || cmd === "-v") return console.log(version);
   const special = ["app", "serve", "web", "service", "update"].includes(cmd);
   if (pinned) {
-    if (special || explicit)
+    if (special || explicit || !process.env.RAMULUS_AGENT_TOKEN?.trim())
       throw new Error(
         t("Use a personal terminal outside the Agent session.", "请从 Agent 会话外的个人终端使用此功能。"),
       );
@@ -250,14 +256,15 @@ async function main(args) {
       !process.env.RAMULUS_HOST_PORT &&
       !existsSync(join(homedir(), ".ramulus", "host", "token")) &&
       existsSync(join(standalone, "host", "token")));
-  if (!usePreview) return runCli(command, process.env);
-  const { env } = profile(port, true);
-  if (
-    !["doctor", "version", "commands", "schema", "--help", "-h"].includes(command[0]) &&
-    !command.includes("--help") &&
-    !running(inspect(env))
-  ) {
-    throw new Error(t("Start this Host with serve first.", "请先使用 serve 启动对应的 Host。"));
+  const env = usePreview ? profile(port, true).env : process.env;
+  const localOnly =
+    ["version", "commands", "schema", "--help", "-h"].includes(command[0]) ||
+    (command[0] === "host" && ["status", "doctor", "review", "apply", "original", "restart"].includes(command[1]));
+  if (!localOnly && !running(inspect(env))) {
+    if (command[0] === "doctor") return runCli(["host", "doctor", ...command.slice(1)], env);
+    throw new Error(
+      t("No verified Host. Start Desktop or run serve.", "未连接到通过验证的 Host，请启动桌面端或运行 serve。"),
+    );
   }
   return runCli(command, env);
 }

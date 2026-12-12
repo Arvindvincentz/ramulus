@@ -34,11 +34,11 @@ if (args.length === 1 && ["-h", "--help"].includes(name)) {
     writeFileSync(join(name, "package.json"), `${JSON.stringify(manifest, null, 2)}\n`, { flag: "wx" });
     console.log(
       zh
-        ? "已创建本地 ACP 项目。安装依赖后，从 Host 所在电脑测试握手。"
-        : "Created a local ACP project. Install its dependency, then test the handshake from the Host machine.",
+        ? "已创建本地 ACP 项目。请先将校验过的同版插件 SDK 压缩包放在当前目录，离线安装后在 Host 所在电脑测试握手。"
+        : "Created a local ACP project. Place the verified matching plugin SDK archive in this directory, install offline and test the handshake on the Host machine.",
     );
     console.log(
-      `cd ${name}\nnpm install --ignore-scripts\nramulus-ai executors custom-test --command node --arg "$PWD/agent.mjs"`,
+      `cd ${name}\nnpm install --ignore-scripts --offline ../ramulus-ai-plugin-sdk-${version}.tgz\nramulus-ai executors custom-test --command node --arg "$PWD/agent.mjs"`,
     );
   } catch (error) {
     console.error(

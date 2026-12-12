@@ -75,6 +75,7 @@ export function runtimeEnv(root, home, port, env) {
   const safe = Object.fromEntries(Object.entries(env).filter(([key]) => !/^RAMULUS_/i.test(key)));
   return {
     ...safe,
+    ...(process.platform === "win32" && !env.SHELL ? { SHELL: "cmd.exe" } : {}),
     ...(env.RAMULUS_LOCALE ? { RAMULUS_LOCALE: env.RAMULUS_LOCALE } : {}),
     RAMULUS_HOME: home,
     RAMULUS_SPACES_DIR: join(home, "spaces"),

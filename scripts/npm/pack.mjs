@@ -36,6 +36,29 @@ export function releaseAssets(dir, version, desktop) {
     if (!match || !file.name.endsWith(".tgz")) continue;
     if (!file.isFile() || file.name !== `${match[0] + version}.tgz` || seen.has(match[1]))
       throw new Error("Unmatched Host version or platform");
+    const archive = join(dir, file.name);
+    const pkg = JSON.parse(execFileSync("tar", ["-xOzf", archive, "package/package.json"], { encoding: "utf8" }));
+    if (
+      pkg.name !== `@ramulus-ai/host-${match[1]}` ||
+      pkg.version !== version ||
+      pkg.bin?.["ramulus-host"] !== "./start.mjs" ||
+      pkg.scripts ||
+      pkg.private
+    )
+      throw new Error("Unexpected Host package metadata");
+    const files = new Set(
+      execFileSync("tar", ["-tzf", archive], { encoding: "utf8", maxBuffer: 8 * 1024 * 1024 }).split(/\r?\n/),
+    );
+    for (const item of [
+      "start.mjs",
+      "host/main.mjs",
+      "cli/main.mjs",
+      "host/web/index.html",
+      "host/supervisor.mjs",
+      "legal/dependencies.txt",
+    ]) {
+      if (!files.has(`package/${item}`)) throw new Error(`Missing ${item} in Host archive`);
+    }
     seen.add(match[1]);
     const bytes = readFileSync(join(dir, file.name));
     assets.push({
@@ -61,14 +84,16 @@ function pack(dir, out, version) {
   )
     throw new Error(`Unexpected distribution manifest ${pkg.name}`);
   const args = ["pack", "--json", "--ignore-scripts", "--offline", "--pack-destination", out];
-  const npm = process.env.npm_execpath;
+  const npm =
+    process.platform === "win32"
+      ? resolve(process.execPath, "../node_modules/npm/bin/npm-cli.js")
+      : process.env.npm_execpath;
   const useNode = !!npm?.endsWith("npm-cli.js");
   const [meta] = JSON.parse(
     execFileSync(useNode ? process.execPath : "npm", useNode ? [npm, ...args] : args, {
       cwd: dir,
       encoding: "utf8",
       maxBuffer: 16 * 1024 * 1024,
-      shell: !useNode && process.platform === "win32",
     }),
   );
   const allowed = meta.files.every(({ path }) => !/(^|\/)\.|\.(?:pem|pfx|p12|jks|key|map|sqlite|db|log)$/i.test(path));

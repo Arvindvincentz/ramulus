@@ -27,15 +27,16 @@ export async function privateDir(dir) {
 }
 
 export function validateAsset({ name, sha256, size, url }) {
+  const tag = url?.slice(downloads.length).split("/")[0];
   if (
+    typeof name !== "string" ||
     !/^[a-zA-Z0-9][\w.-]+$/.test(name) ||
     !/^[a-f0-9]{64}$/.test(sha256) ||
     !Number.isSafeInteger(size) ||
     size <= 0 ||
     size > 1024 ** 3 ||
-    !url.startsWith(downloads) ||
-    !/^(npm-)?v\d+\.\d+\.\d+(-beta\.\d+)?$/.test(url.slice(downloads.length).split("/")[0]) ||
-    url !== `${downloads + url.slice(downloads.length).split("/")[0]}/${name}`
+    !/^(npm-)?v\d+\.\d+\.\d+(-beta\.\d+)?$/.test(tag) ||
+    url !== `${downloads}${tag}/${name}`
   ) {
     throw new Error(t("Invalid release manifest.", "发行清单无效。"));
   }
@@ -106,7 +107,19 @@ export async function installHost(asset, name, version, root = cacheRoot) {
   const dest = join(folder, "runtime");
   async function ready(path) {
     try {
-      if (!(await lstat(path)).isDirectory() || !(await lstat(join(path, "start.mjs"))).isFile()) return false;
+      if (!(await lstat(path)).isDirectory()) return false;
+      const files = [
+        "start.mjs",
+        "host/main.mjs",
+        "host/web/index.html",
+        "host/supervisor.mjs",
+        "cli/main.mjs",
+        "node_modules/better-sqlite3/package.json",
+        "node_modules/node-pty/package.json",
+        "runtimes/manifest.json",
+      ];
+      const entries = await Promise.all(files.map((file) => lstat(join(path, file))));
+      if (!entries.every((info) => info.isFile() && info.size > 0)) return false;
       const pkg = JSON.parse(await readFile(join(path, "package.json"), "utf8"));
       return pkg.name === name && pkg.version === version;
     } catch {
@@ -128,6 +141,14 @@ export async function installHost(asset, name, version, root = cacheRoot) {
       throw new Error(
         t("Cannot unpack Host. Check tar and the package version.", "无法解压 Host，请检查 tar 和安装包版本。"),
       );
+    // A previous extraction may have been partially cleared. Move it out of the way
+    // only after fully staging a replacement. Never mutate a working installation.
+    if (await ready(dest)) return dest;
+    try {
+      await rename(dest, join(scratch, "incomplete"));
+    } catch (error) {
+      if (error.code !== "ENOENT") throw error;
+    }
     try {
       await rename(pkg, dest);
     } catch (error) {

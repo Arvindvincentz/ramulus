@@ -19,6 +19,13 @@ export const EXITED_TERMINAL_TTL_MS = 15 * 60_000;
 
 export class TerminalUnavailableError extends Error {}
 
+export function terminalShell(env: NodeJS.ProcessEnv, platform: NodeJS.Platform) {
+  if (env.SHELL) return env.SHELL;
+  if (platform === "win32") return "powershell.exe";
+  if (platform === "darwin") return "/bin/zsh";
+  return existsSync("/bin/bash") ? "/bin/bash" : "/bin/sh";
+}
+
 function hasUtf8Locale(value: string | undefined): boolean {
   return !!value && /utf-?8/i.test(value);
 }
@@ -407,7 +414,7 @@ export class Terminals {
       ensureSpawnHelper();
       this.helperChecked = true;
     }
-    const shell = process.env.SHELL || (process.platform === "win32" ? "powershell.exe" : "/bin/zsh");
+    const shell = terminalShell(process.env, process.platform);
     const pty = spawn(shell, process.platform === "win32" ? [] : ["-l"], {
       name: "xterm-256color",
       cwd,
@@ -482,7 +489,8 @@ export class Terminals {
       exit.dispose();
     };
     if (command?.trim()) {
-      pty.write(`${command.trim()}\n`);
+      // ConPTY needs the Enter key, not just a line feed, to submit initial input.
+      pty.write(`${command.trim()}${process.platform === "win32" ? "\r" : "\n"}`);
     }
   }
 

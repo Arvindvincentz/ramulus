@@ -79,7 +79,12 @@ jobs:
             test -f "$node_root/include/node/node.h"
             export npm_config_nodedir="$node_root"
           fi
-          pnpm install --frozen-lockfile
+          if [[ "$RUNNER_OS" == Windows ]]; then
+            # Locked packages include Windows x64 prebuilds. Exercise those exact binaries below.
+            pnpm install --frozen-lockfile --ignore-scripts
+          else
+            pnpm install --frozen-lockfile
+          fi
           if [[ "$RUNNER_OS" == Linux ]]; then
             test -f apps/host/node_modules/node-pty/build/Release/pty.node
           fi

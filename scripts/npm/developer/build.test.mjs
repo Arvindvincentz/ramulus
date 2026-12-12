@@ -70,6 +70,7 @@ test("scaffold refuses traversal and existing folders, and serves ACP prompts ov
   for (const name of ["../outside", "con", "bad name"]) assert.equal(run("create-plugin", name).status, 1);
   const result = run("create-plugin", "test-agent");
   assert.equal(result.status, 0, result.stderr);
+  assert.ok(result.stdout.includes(`--offline ../ramulus-ai-plugin-sdk-${version}.tgz`));
   const path = join(staging, "test-agent");
   const pkg = json(join(path, "package.json"));
   assert.equal(pkg.private, true);

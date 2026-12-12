@@ -39,7 +39,6 @@ const env = {
     ? {
         SystemRoot: process.env.SystemRoot,
         ComSpec: process.env.ComSpec,
-        SHELL: "cmd.exe",
         LOCALAPPDATA: join(home, "local"),
         APPDATA: join(home, "roaming"),
         PATHEXT: process.env.PATHEXT,
