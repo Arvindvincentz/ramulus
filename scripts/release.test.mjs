@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -15,6 +16,92 @@ test("only stable and numbered beta releases share the Desktop version grammar",
   assert.equal(releaseVersion("v0.0.1-beta.0"), "0.0.1-beta.0");
   for (const tag of ["v01.0.0", "v1.0.0-beta.01", "v1.0", "mobile-v1.0.0", "../v1.0.0"]) {
     assert.throws(() => releaseVersion(tag));
+  }
+});
+
+test("Desktop stamping resolves the installed Electron versions in the disposable build copy", (t) => {
+  const cwd = mkdtempSync(join(tmpdir(), "desktop-stamp-"));
+  t.after(() => rmSync(cwd, { recursive: true, force: true }));
+  const desktop = join(cwd, "apps/desktop");
+  mkdirSync(join(desktop, "scripts"), { recursive: true });
+  mkdirSync(join(cwd, "scripts"));
+  for (const path of [
+    "apps/desktop/scripts/release-metadata.mjs",
+    "scripts/release-version.mjs",
+    "apps/desktop/package.json",
+  ]) {
+    copyFileSync(new URL(`../${path}`, import.meta.url), join(cwd, path));
+  }
+  for (const [name, version] of [
+    ["electron", "40.1.2"],
+    ["electron-updater", "6.1.2"],
+  ]) {
+    const dir = join(desktop, "node_modules", name);
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, "package.json"), JSON.stringify({ name, version }));
+  }
+  const githubEnv = join(cwd, "env");
+  execFileSync(process.execPath, ["apps/desktop/scripts/release-metadata.mjs", "stamp"], {
+    cwd,
+    env: { ...process.env, GITHUB_ENV: githubEnv, GITHUB_REF_TYPE: "branch", INPUT_CHANNEL: "beta" },
+  });
+  const pkg = JSON.parse(readFileSync(join(desktop, "package.json"), "utf8"));
+  assert.equal(pkg.version, "0.0.0-beta.0");
+  assert.equal(pkg.devDependencies.electron, "40.1.2");
+  assert.equal(pkg.dependencies["electron-updater"], "6.1.2");
+  assert.match(readFileSync(githubEnv, "utf8"), /^RELEASE_CHANNEL=beta$/m);
+});
+
+test("Manual and tagged builds assemble all platforms and reject missing Linux packages", (t) => {
+  const cwd = mkdtempSync(join(tmpdir(), "desktop-release-"));
+  t.after(() => rmSync(cwd, { recursive: true, force: true }));
+  const script = fileURLToPath(new URL("../apps/desktop/scripts/release-metadata.mjs", import.meta.url));
+  const tag = "v1.2.3";
+  const git = (...args) =>
+    execFileSync("git", ["-c", "user.name=Fixture", "-c", "user.email=test@example.org", ...args], { cwd });
+  git("init", "--quiet");
+  git("commit", "--allow-empty", "-m", "fixture");
+  git("tag", "-a", tag, "-m", "[important] Fix startup");
+  for (const preview of [true, false]) {
+    const channel = preview ? "beta" : "stable";
+    const version = preview ? "0.0.0-beta.0" : "1.2.3";
+    const out = join(cwd, channel);
+    const env = {
+      ...process.env,
+      INPUT_CHANNEL: channel,
+      GITHUB_REF_NAME: preview ? "main" : tag,
+      GITHUB_REF_TYPE: preview ? "branch" : "tag",
+      GITHUB_EVENT_NAME: preview ? "workflow_dispatch" : "push",
+    };
+    const assemble = () => execFileSync(process.execPath, [script, "assemble", cwd, out], { cwd, env, stdio: "pipe" });
+    const add = (target, suffix) => {
+      const dir = join(cwd, `ramulus-desktop-${target}-${channel}`);
+      mkdirSync(dir, { recursive: true });
+      writeFileSync(join(dir, `Ramulus-${version}-${target}.${suffix}`), "fixture");
+    };
+    for (const target of ["mac-arm64", "mac-x64"]) {
+      add(target, "dmg");
+      add(target, "zip");
+    }
+    add("win-x64", "exe");
+    add("linux-x64", "AppImage");
+    assert.throws(assemble, /Expected one .deb/);
+    add("linux-x64", "deb");
+    assert.throws(assemble, /Expected one .rpm/);
+    add("linux-x64", "rpm");
+    assemble();
+    for (const suffix of ["", "-mac", "-linux"]) {
+      const file = join(out, `${preview ? "beta" : "latest"}${suffix}.yml`);
+      const manifest = JSON.parse(readFileSync(file, "utf8"));
+      assert.equal(manifest.version, version);
+      assert.equal(manifest.releaseName, preview ? "v0.0.0-beta.0" : "[important] v1.2.3");
+      assert.equal(manifest.ramulusSummary, preview ? "" : "Fix startup");
+      assert.equal(manifest.files.length, suffix === "-mac" ? 2 : 1);
+      for (const entry of manifest.files) {
+        assert.equal(entry.size, 7);
+        assert.equal(entry.sha512, createHash("sha512").update("fixture").digest("base64"));
+      }
+    }
   }
 });
 
@@ -132,4 +219,20 @@ test("Web delivery binds the archive, directory, shell and annotated source tag"
   assert.throws(() => verifyBundle(dir, tag, revision), /Extracted/);
   writeFileSync(join(dir, "Ramulus-web.tar.gz"), "wrong");
   assert.throws(() => verifyBundle(dir, tag, revision), /checksum/);
+
+  // Branch rehearsals have no tag, even if a release has the same numeric version.
+  const preview = join(cwd, "preview");
+  const command = (...args) =>
+    execFileSync(process.execPath, [fileURLToPath(new URL("./release.mjs", import.meta.url)), ...args], {
+      cwd,
+      stdio: "pipe",
+      env: { ...process.env, GITHUB_REF_TYPE: "branch", RAMULUS_RELEASE_VERSION: "0.0.0-beta.0" },
+    });
+  build.release.version = "0.0.0-beta.0";
+  writeFileSync(join(source, "sw.js"), `const build = ${JSON.stringify(build)};`);
+  command("bundle", preview);
+  assert.throws(() => command("verify-preview", "stable", preview), /source revision/);
+  assert.throws(() => verifyBundle(preview, "v0.0.0-beta.0", revision), /source revision/);
+  command("verify-preview", "beta", preview);
+  assert.equal(webDigest(join(preview, "web")), webDigest(source));
 });

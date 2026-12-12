@@ -41,6 +41,18 @@ The script checks out the tag and compares its commit, version, archive and dire
 
 For signed artifacts, dispatch Release Mobile with `require_signing` enabled. Check the [mobile review checklist](../../../apps/mobile/README.md#ai-sharing-and-store-review) before distribution. Only a manual dispatch targeting `ios` or `all` with `upload_testflight` enabled requests an upload. This also requires iOS signing. Missing signing inputs, failed IPA export, missing upload credentials or a failed transfer fail the requested upload. Confirm processing in App Store Connect separately.
 
+### Rehearse the full release without publishing
+
+Run this command with GitHub CLI, replacing `main` with the target branch. Use the same reviewed commit for the signing rehearsal.
+
+```sh
+gh workflow run release-desktop.yml --ref main -f channel=beta
+```
+
+With both signing options off, this run requires no signing credentials. Check the four native packaging jobs and Web, then download `ramulus-manifests`. The read-only assembly job checks the Web receipt and Linux driver source revision, requires both Mac architectures, the Windows installer and all three Linux formats, and generates three update manifests. To check the original artifacts, extract each into its own directory named after the artifact, then run `sha256sum -c ramulus-manifests/SHA256SUMS` from their parent directory. These are rehearsal files. Only a tag push can start the separate publishing job.
+
+For signed runs, the workflow checks the required settings before building. This checks their presence and the Windows fingerprint format. The packaging jobs verify the actual signatures and notarization. Both beta and stable tags require Mac and Windows signing.
+
 ### Apple signing rehearsal
 
 Wait for an active team in [Certificates, Identifiers & Profiles](https://developer.apple.com/account/resources/). A pending purchase does not grant signing access. Use separate keys for Developer ID Application and Apple Distribution. Verify the public keys against their original certificate requests, then check the team, expiry and private-key pairing in Keychain Access. Keep encrypted backups and passwords outside source control and build logs.

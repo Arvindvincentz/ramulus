@@ -41,6 +41,18 @@ pnpm release stage v1.4.0-beta.1 ../release-v1.4.0-beta.1
 
 需要签名产物时，手动运行 Release Mobile 并启用 `require_signing`。分发前完成[移动端上架核验](../../../apps/mobile/README.zh-CN.md#ai-共享与上架核验)。仅在手动运行时选择 `ios` 或 `all` 并启用 `upload_testflight` 才会请求上传，此选项同时要求 iOS 签名。缺少签名配置、IPA 导出失败、缺少上传凭据或传输失败都会使本次上传任务失败。在 App Store Connect 另行确认处理结果。
 
+### 演练完整流程，保留产物供检查
+
+用 GitHub CLI 运行下面的命令。将 `main` 换成目标分支名，签名演练时使用同一个经过核对的提交。
+
+```sh
+gh workflow run release-desktop.yml --ref main -f channel=beta
+```
+
+两个签名选项都关闭时无需提供签名凭据。先检查四组原生打包和 Web 构建结果，再下载 `ramulus-manifests`。只读汇总任务会比对 Web 回执和 Linux 驱动源码的提交，确认 Mac 两种架构、Windows 安装程序和 Linux 三种格式齐全，再生成三份更新清单。如需复核，将每个产物解压到与其同名的目录，在这些目录的上一级执行 `sha256sum -c ramulus-manifests/SHA256SUMS`。演练文件仅供检查。只有推送标签才会触发独立的公开发布任务。
+
+需要签名时，工作流在构建前检查所需配置是否齐全，以及 Windows 证书指纹格式是否正确。实际签名和公证由打包任务验证。测试版和稳定版标签都要求 Mac 和 Windows 签名。
+
 ### Apple 签名演练
 
 先在[证书、标识符和描述文件](https://developer.apple.com/account/resources/)中确认团队已生效。购买仍在处理时，签名权限尚未开放。Developer ID Application 和 Apple Distribution 分别使用独立密钥。比对证书与原申请的公钥，再用钥匙串访问核对团队、有效期和私钥配对。加密备份和密码须保存在源码与构建日志之外。
