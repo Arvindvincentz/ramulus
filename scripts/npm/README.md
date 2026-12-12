@@ -29,6 +29,8 @@ Use `ramulus-ai --port 15317 serve` to explicitly select a separate profile. Rep
 
 The launcher downloads a matching release archive only on demand, checks size and SHA-256, and caches it under `~/.ramulus-ai`. For offline use, put matching release files in an absolute directory and set `RAMULUS_NPM_OFFLINE_DIR` to that directory. Set `RAMULUS_NPM_CACHE` to change the private cache. Use an installed system tar. Removing the npm command leaves profiles and cached runtimes intact. Stop the service before removing its runtime. Back up your profile before upgrades.
 
+In Beta 2, `doctor` can report `runtime_missing` before the standalone Host is running. Use `ramulus-ai serve` to fetch and start it on demand. If you explicitly stopped a background service, review `ramulus-ai service start` instead.
+
 Desktop downloads are pinned to the reviewed installer version in the package. Check the [release notes](https://github.com/ramulus-ai/ramulus/releases/tag/v0.1.0-beta.1) for platform limits, including missing Apple notarization and Windows signing.
 
 ## Developer packages

@@ -243,7 +243,8 @@ async function main(args) {
     if (rest.length && !(cmd === "web" && rest.length === 1 && rest[0] === "--pair")) throw new Error(usage);
     return foreground(chooseProfile(port, explicit), port, cmd === "web", rest[0] === "--pair");
   }
-  if (cmd === "doctor" && rest.length === 0) {
+  const doctor = cmd === "doctor" && rest.length === 0;
+  if (doctor) {
     console.log("Ramulus", version, "· Node", process.versions.node, process.platform, process.arch);
     console.log(t("Standalone Host available", "独立 Host 可用"), Boolean(compatible() && platformAsset()));
   }
@@ -255,12 +256,38 @@ async function main(args) {
       !process.env.RAMULUS_HOST_URL &&
       !process.env.RAMULUS_HOST_PORT &&
       !existsSync(join(homedir(), ".ramulus", "host", "token")) &&
-      existsSync(join(standalone, "host", "token")));
+      (doctor || existsSync(join(standalone, "host", "token"))));
   const env = usePreview ? profile(port, true).env : process.env;
   const localOnly =
     ["version", "commands", "schema", "--help", "-h"].includes(command[0]) ||
     (command[0] === "host" && ["status", "doctor", "review", "apply", "original", "restart"].includes(command[1]));
-  if (!localOnly && !running(inspect(env))) {
+  if (localOnly) return runCli(command, env);
+  const state = inspect(env);
+  if (!running(state)) {
+    // The standalone runtime is fetched on demand. Its absence before first use is expected.
+    if (
+      doctor &&
+      usePreview &&
+      state.state === "absent" &&
+      state.connection === "unreachable" &&
+      state.startup === "allowed" &&
+      !state.operation &&
+      !state.diagnostics?.occupant &&
+      state.diagnostics?.issue === "runtime_missing"
+    ) {
+      if (!compatible() || !platformAsset()) {
+        throw new Error(
+          t("Check Node 24.x (24.22.2+) and platform support.", "请检查 Node 24.x（最低 24.22.2）和平台支持。"),
+        );
+      }
+      return console.log(
+        t("Standalone Host is idle. Start it with", "独立 Host 尚未启动。可运行"),
+        bin,
+        "--port",
+        port,
+        "serve",
+      );
+    }
     if (command[0] === "doctor") return runCli(["host", "doctor", ...command.slice(1)], env);
     throw new Error(
       t("No verified Host. Start Desktop or run serve.", "未连接到通过验证的 Host，请启动桌面端或运行 serve。"),

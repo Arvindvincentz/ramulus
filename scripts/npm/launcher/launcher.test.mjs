@@ -1,10 +1,11 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
+import { target } from "../host/start.mjs";
 import { releaseAssets } from "../pack.mjs";
 import { downloads, fetchAsset, installHost, validateAsset } from "./assets.mjs";
 import { nextRelease } from "./update.mjs";
@@ -18,6 +19,49 @@ function fixture(t) {
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   return dir;
 }
+
+test("doctor explains on-demand startup without masking service failures or fetching the Host", (t) => {
+  const dir = fixture(t);
+  const main = join(dir, "launcher/main.mjs");
+  for (const folder of ["cli", "desktop", "host", "launcher"]) mkdirSync(join(dir, folder));
+  for (const file of [
+    "launcher/main.mjs",
+    "launcher/assets.mjs",
+    "launcher/update.mjs",
+    "desktop/app.mjs",
+    "host/start.mjs",
+  ]) {
+    copyFileSync(join(import.meta.dirname, "..", file), join(dir, file));
+  }
+  writeFileSync(join(dir, "package.json"), JSON.stringify({ name: "ramulus-ai", version }));
+  const name = target().name.replace("@ramulus-ai/", "ramulus-ai-");
+  writeFileSync(join(dir, "assets.json"), JSON.stringify([{ name: `${name}-${version}.tgz` }]));
+  writeFileSync(
+    join(dir, "cli/main.mjs"),
+    'console.log(process.argv[3] === "status" ? process.env.TEST_STATUS : "service diagnosis")',
+  );
+  function run(overrides, args = ["doctor"]) {
+    const state = {
+      baseUrl: "http://127.0.0.1:14317",
+      state: "absent",
+      connection: "unreachable",
+      startup: "allowed",
+      diagnostics: { issue: "runtime_missing" },
+      ...overrides,
+    };
+    return execFileSync(process.execPath, [main, ...args], {
+      encoding: "utf8",
+      env: { HOME: dir, USERPROFILE: dir, LANG: "en_US.UTF-8", TEST_STATUS: JSON.stringify(state) },
+    });
+  }
+  assert.match(run({}), /ramulus-ai --port 14317 serve/);
+  assert.match(run({}, ["--port", "15317", "doctor"]), /ramulus-ai --port 15317 serve/);
+  assert.equal(existsSync(join(dir, ".ramulus-ai")), false);
+  assert.match(run({ state: "unconfirmed" }), /service diagnosis/);
+  assert.match(run({ startup: "suppressed" }), /service diagnosis/);
+  assert.match(run({ diagnostics: { issue: "port_conflict_foreign" } }), /service diagnosis/);
+  assert.match(run({}, ["doctor", "--json"]), /service diagnosis/);
+});
 
 function asset(text) {
   const name = "ramulus-ai-0.1.0-beta.2.tgz";

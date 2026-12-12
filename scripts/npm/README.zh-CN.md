@@ -29,6 +29,8 @@ npx --yes --ignore-scripts https://github.com/ramulus-ai/ramulus/releases/downlo
 
 启动器按需获取对应的发行文件，校验大小与 SHA-256 后缓存到 `~/.ramulus-ai`。离线使用时，可将匹配的发行文件放到同一个绝对目录，用 `RAMULUS_NPM_OFFLINE_DIR` 指向该目录。可通过 `RAMULUS_NPM_CACHE` 更改私有缓存路径。解压需要系统 tar。卸载 npm 命令会保留用户数据和运行缓存。请先停止服务再清理其运行文件，升级前备份数据。
 
+在 Beta 2 中，独立 Host 尚未启动时，`doctor` 可能提示 `runtime_missing`。运行 `ramulus-ai serve` 即可按需获取并启动。若你曾主动停止后台服务，请运行 `ramulus-ai service start` 核对启动操作。
+
 桌面下载使用入口包内已核对的指定版本。请查看[发行说明](https://github.com/ramulus-ai/ramulus/releases/tag/v0.1.0-beta.1)了解平台限制，包括 Apple 公证与 Windows 签名缺失。
 
 ## 开发者工具
