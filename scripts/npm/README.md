@@ -4,7 +4,13 @@
 
 Use the verified archives from [Ramulus releases](https://github.com/ramulus-ai/ramulus/releases). The unscoped package named `ramulus` belongs to a different project. The entry package provides `ramulus-ai`. The optional server-only entry provides `ramulus-host` and defaults to `serve`. Install only one. Desktop already includes its own CLI.
 
-Use Node 24.x from 24.22.2. To test an archive, run `npx --yes --ignore-scripts ./ramulus-ai-VERSION.tgz --help` with the actual filename. Install that file with `npm install -g --ignore-scripts ./ramulus-ai-VERSION.tgz` to use the following commands.
+Use Node 24.x from 24.22.2 and a system tar utility. Run the [Beta 2 launcher](https://github.com/ramulus-ai/ramulus/releases/tag/npm-v0.1.0-beta.2) directly from GitHub to open the local Workbench. Add `--help` to inspect the commands first.
+
+```sh
+npx --yes --ignore-scripts https://github.com/ramulus-ai/ramulus/releases/download/npm-v0.1.0-beta.2/ramulus-ai-0.1.0-beta.2.tgz
+```
+
+The standalone Host supports macOS on Apple silicon and Intel, Windows x64 and Linux x64 with glibc. To install a downloaded archive, verify its SHA-256 against `SHA256SUMS`, then run `npm install -g --ignore-scripts ./ramulus-ai-VERSION.tgz` with the actual filename.
 
 | Command | Effect |
 | --- | --- |
@@ -24,3 +30,7 @@ Use `ramulus-ai --port 15317 serve` to explicitly select a separate profile. Rep
 The launcher downloads a matching release archive only on demand, checks size and SHA-256, and caches it under `~/.ramulus-ai`. For offline use, put matching release files in an absolute directory and set `RAMULUS_NPM_OFFLINE_DIR` to that directory. Set `RAMULUS_NPM_CACHE` to change the private cache. Use an installed system tar. Removing the npm command leaves profiles and cached runtimes intact. Stop the service before removing its runtime. Back up your profile before upgrades.
 
 Desktop downloads are pinned to the reviewed installer version in the package. Check the [release notes](https://github.com/ramulus-ai/ramulus/releases/tag/v0.1.0-beta.1) for platform limits, including missing Apple notarization and Windows signing.
+
+## Developer packages
+
+Use the [Node SDK](https://github.com/ramulus-ai/ramulus/tree/main/scripts/npm/developer/sdk) to automate a local Host or the [Relay](https://github.com/ramulus-ai/ramulus/tree/main/scripts/npm/developer/relay) to connect remote clients. Start a custom ACP Agent with the [project generator](https://github.com/ramulus-ai/ramulus/tree/main/scripts/npm/developer/create-plugin) and the [plugin SDK](https://github.com/ramulus-ai/ramulus/tree/main/scripts/npm/developer/plugin-sdk). Pin the same release across tools.

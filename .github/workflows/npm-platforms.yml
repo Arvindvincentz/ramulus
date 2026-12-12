@@ -123,7 +123,8 @@ jobs:
             mkdir "$directory"
             if [[ "$RUNNER_OS" == Windows ]]; then
               fetch_checked "$url.zip" "$directory.zip" "$hash"
-              tar.exe -xf "$directory.zip" -C "$directory"
+              ARCHIVE_NAME="$directory" pwsh -NoProfile -NonInteractive -Command \
+                'Expand-Archive -LiteralPath ($env:ARCHIVE_NAME + ".zip") -DestinationPath $env:ARCHIVE_NAME -Force -ErrorAction Stop'
             else
               fetch_checked "$url.tar.gz" "$directory.tar.gz" "$hash"
               tar -xzf "$directory.tar.gz" -C "$directory"

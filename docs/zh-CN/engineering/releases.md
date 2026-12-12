@@ -41,6 +41,25 @@ pnpm release stage v1.4.0-beta.1 ../release-v1.4.0-beta.1
 
 需要签名产物时，手动运行 Release Mobile 并启用 `require_signing`。分发前完成[移动端上架核验](../../../apps/mobile/README.zh-CN.md#ai-共享与上架核验)。仅在手动运行时选择 `ios` 或 `all` 并启用 `upload_testflight` 才会请求上传，此选项同时要求 iOS 签名。缺少签名配置、IPA 导出失败、缺少上传凭据或传输失败都会使本次上传任务失败。在 App Store Connect 另行确认处理结果。
 
+## npm 包
+
+1. 选择尚未使用的版本号，例如 `0.1.0-beta.3`。从干净的同一提交运行 [Host 多平台验证](../../../.github/workflows/npm-platforms.yml)，输入该版本号。核对四个原生平台任务、源提交和每个构建产物的摘要。把验证过的四个 Host 压缩包提取到新的输出目录，保留原始文件内容。
+2. 对照已发布的桌面安装包，核对 `scripts/npm/desktop-assets.json` 中的地址、大小和 SHA-256。使用同一提交和锁定的依赖执行下列命令。启动器会记录输出目录中各个 Host 压缩包的校验值。
+
+```sh
+version=0.1.0-beta.3
+out=../npm-$version
+node --test scripts/npm/*/*.test.mjs
+node scripts/npm/pack.mjs developer --version "$version" --out "$out"
+node scripts/npm/pack.mjs launcher --version "$version" --out "$out"
+(cd "$out" && shasum -a 256 *.tgz > SHA256SUMS)
+```
+
+3. 检查十个压缩包、许可清单和包元数据。在独立用户目录中指定离线目录测试[启动器](../../../scripts/npm/README.zh-CN.md)。在验证过的提交上推送附注标签 `npm-v$version`，把十个压缩包和 `SHA256SUMS` 上传到 GitHub 发行草稿。逐个比对摘要后再发布。npm 版本不设为 Latest，测试版标为预发布。
+4. 用 `gh release verify "npm-v$version"` 验证锁定的发行版本，用 `gh release verify-asset "npm-v$version" "$file"` 逐个验证文件。测试匿名下载和 Host 首次启动。启动器依赖 GitHub 上的文件，确认可用后再分发到 npm。
+5. 首次发布测试版时，对每个已验证的压缩包运行 `npm stage publish "$file" --ignore-scripts --access public --tag beta --registry=https://registry.npmjs.org/`。后续可为每个包配置可信发布者，仅允许 GitHub 仓库 `ramulus-ai/ramulus` 的 `npm-stage.yml` 提交待审核版本。在 main 上逐个运行[提交已验证的 npm 包](../../../.github/workflows/npm-stage.yml)。仅稳定版使用 `latest`。
+6. 从 `npm stage list --json` 核对包名、版本、标签、发布者和校验值。等待验证结束后[使用双重验证批量批准](https://docs.npmjs.com/staged-publishing/)。逐个检查注册表标签、SHA-512 完整性与原始压缩包是否一致，并测试全新安装。若部分失败，先核对各项结果再重试。
+
 ## 随包许可与声明
 
 锁定依赖安装后运行 `pnpm check:licenses`、`pnpm computer:check-licenses` 和 `node --test scripts/distribution-notices.test.mjs`。检查会解析带括号的 SPDX 表达式，并按版本和许可声明匹配已审查的例外。新增例外时核查原始发布包，记录授权依据，补充回归测试。

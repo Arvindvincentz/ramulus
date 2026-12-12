@@ -48,6 +48,9 @@ jobs:
       - name: Check release handoff
         run: node --test scripts/release.test.mjs scripts/distribution-notices.test.mjs
 
+      - name: Check npm release and launcher contracts
+        run: node --test scripts/npm/*/*.test.mjs
+
   verify:
     name: Typecheck and test
     runs-on: ubuntu-24.04

@@ -4,7 +4,13 @@
 
 请从 [Ramulus 发行页面](https://github.com/ramulus-ai/ramulus/releases) 获取校验过的压缩包。无作用域的 `ramulus` 属于其他项目。主入口提供 `ramulus-ai` 命令。独立服务器入口提供 `ramulus-host` 命令，默认执行 `serve`。安装其中一个即可。桌面版已自带命令行工具。
 
-使用 Node 24.x，最低 24.22.2。把版本号替换为实际文件名后，运行 `npx --yes --ignore-scripts ./ramulus-ai-VERSION.tgz --help` 即可试用。通过 `npm install -g --ignore-scripts ./ramulus-ai-VERSION.tgz` 安装后可直接使用下列命令。
+使用 Node 24.x（最低 24.22.2）和系统自带的 tar。直接从 GitHub 运行 [Beta 2 启动器](https://github.com/ramulus-ai/ramulus/releases/tag/npm-v0.1.0-beta.2) 即可打开本地工作台。想先查看可用命令，可以在末尾加上 `--help`。
+
+```sh
+npx --yes --ignore-scripts https://github.com/ramulus-ai/ramulus/releases/download/npm-v0.1.0-beta.2/ramulus-ai-0.1.0-beta.2.tgz
+```
+
+独立 Host 支持搭载 Apple 芯片或 Intel 处理器的 Mac、Windows x64 和使用 glibc 的 Linux x64。要安装已下载的压缩包，先对照 `SHA256SUMS` 核对 SHA-256，再将 `npm install -g --ignore-scripts ./ramulus-ai-VERSION.tgz` 中的文件名换成实际文件名并执行。
 
 | 命令 | 功能 |
 | --- | --- |
@@ -24,3 +30,7 @@
 启动器按需获取对应的发行文件，校验大小与 SHA-256 后缓存到 `~/.ramulus-ai`。离线使用时，可将匹配的发行文件放到同一个绝对目录，用 `RAMULUS_NPM_OFFLINE_DIR` 指向该目录。可通过 `RAMULUS_NPM_CACHE` 更改私有缓存路径。解压需要系统 tar。卸载 npm 命令会保留用户数据和运行缓存。请先停止服务再清理其运行文件，升级前备份数据。
 
 桌面下载使用入口包内已核对的指定版本。请查看[发行说明](https://github.com/ramulus-ai/ramulus/releases/tag/v0.1.0-beta.1)了解平台限制，包括 Apple 公证与 Windows 签名缺失。
+
+## 开发者工具
+
+使用 [Node SDK](https://github.com/ramulus-ai/ramulus/blob/main/scripts/npm/developer/sdk/README.zh-CN.md) 操作本地 Host，或使用[自托管 Relay](https://github.com/ramulus-ai/ramulus/blob/main/scripts/npm/developer/relay/README.zh-CN.md) 连接远程客户端。开发自定义 ACP Agent 时，可从[项目生成器](https://github.com/ramulus-ai/ramulus/blob/main/scripts/npm/developer/create-plugin/README.zh-CN.md)和[插件 SDK](https://github.com/ramulus-ai/ramulus/blob/main/scripts/npm/developer/plugin-sdk/README.zh-CN.md) 入手。建议将各工具固定到同一版本。

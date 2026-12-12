@@ -1,0 +1,69 @@
+name: Stage verified npm packages
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Immutable npm release version, without npm-v"
+        type: string
+        required: true
+      package:
+        description: "Public package to stage for owner approval"
+        type: choice
+        required: true
+        options:
+          - ramulus-ai
+          - "@ramulus-ai/host"
+          - "@ramulus-ai/host-darwin-arm64"
+          - "@ramulus-ai/host-darwin-x64"
+          - "@ramulus-ai/host-win32-x64"
+          - "@ramulus-ai/host-linux-x64-gnu"
+          - "@ramulus-ai/sdk"
+          - "@ramulus-ai/relay"
+          - "@ramulus-ai/plugin-sdk"
+          - "@ramulus-ai/create-plugin"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: npm-stage-${{ inputs.package }}
+  cancel-in-progress: false
+
+jobs:
+  stage:
+    if: github.repository == 'ramulus-ai/ramulus' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      VERSION: ${{ inputs.version }}
+      PACKAGE: ${{ inputs.package }}
+    steps:
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "24.22.2"
+          package-manager-cache: false
+      - name: Fetch the exact immutable release file and verify its attestation
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-beta\.[0-9]+)?$ ]]
+          [[ "$PACKAGE" =~ ^(ramulus-ai|@ramulus-ai/[a-z0-9-]+)$ ]]
+          tag="npm-v$VERSION"
+          file="${PACKAGE/@ramulus-ai\//ramulus-ai-}-$VERSION.tgz"
+          gh release verify "$tag" -R "$GITHUB_REPOSITORY"
+          gh release download "$tag" -R "$GITHUB_REPOSITORY" --pattern "$file"
+          gh release verify-asset "$tag" "$file" -R "$GITHUB_REPOSITORY"
+          tar -xOzf "$file" package/package.json | jq -e --arg name "$PACKAGE" --arg version "$VERSION" \
+            '.name == $name and .version == $version and .publishConfig.access == "public" and (.private|not) and (.scripts|not)'
+          echo "ARCHIVE=$file" >> "$GITHUB_ENV"
+      - name: Stage through npm trusted publishing
+        run: |
+          set -euo pipefail
+          channel=latest
+          if [[ "$VERSION" == *-beta.* ]]; then channel=beta; fi
+          npm stage publish "./$ARCHIVE" --tag "$channel" --access public --ignore-scripts --registry=https://registry.npmjs.org/

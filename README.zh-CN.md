@@ -13,7 +13,7 @@
 
 在电脑上发起任务，用平板审阅改动，再从手机上批准下一步。Ramulus 是本地优先的工作台，支持 Codex、Claude Code、Gemini CLI 等编程 Agent。
 
-[桌面端发布版本](https://github.com/ramulus-ai/ramulus/releases) · [从源码启动](#本地开发) · [在线体验演示](https://ramulus.app/?demo=1)
+[桌面端和 Android](https://github.com/ramulus-ai/ramulus/releases/tag/v0.1.0-beta.1) · [通过 npm 启动](scripts/npm/README.zh-CN.md) · [从源码启动](#本地开发) · [在线体验演示](https://ramulus.app/?demo=1)
 
 <p>
   <picture>
