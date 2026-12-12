@@ -211,7 +211,7 @@ export async function buildHost({ root, dir, version, runtime }) {
       type: "module",
       engines: { node: ">=24.22.2 <25" },
       bin: { "ramulus-host": "./start.mjs" },
-      publishConfig: { access: "public" },
+      private: true,
       dependencies,
       bundleDependencies: Object.keys(dependencies),
       files: ["start.mjs", "host", "cli", "builtins", "runtimes", "legal", "LICENSE", "README.md", "README.zh-CN.md"],

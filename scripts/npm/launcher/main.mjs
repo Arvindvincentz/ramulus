@@ -246,7 +246,7 @@ async function main(args) {
   if (cmd === "service") return service(port, rest);
   if (cmd === "serve" || cmd === "web") {
     if (rest.length && !(cmd === "web" && rest.length === 1 && rest[0] === "--pair")) throw new Error(usage);
-    return foreground(chooseProfile(port, explicit), port, cmd === "web", rest[0] === "--pair");
+    return foreground(chooseProfile(port, explicit || cmd === "serve"), port, cmd === "web", rest[0] === "--pair");
   }
   if (cmd === "pair" && rest.length) throw new Error(usage);
   const doctor = cmd === "doctor" && rest.length === 0;
@@ -258,6 +258,11 @@ async function main(args) {
   const standalone = join(homedir(), ".ramulus-host-preview", port);
   const usePreview =
     explicit ||
+    cmd === "pair" ||
+    (headless(process.env) &&
+      !process.env.RAMULUS_HOME &&
+      !process.env.RAMULUS_HOST_URL &&
+      !process.env.RAMULUS_HOST_PORT) ||
     (!process.env.RAMULUS_HOME &&
       !process.env.RAMULUS_HOST_URL &&
       !process.env.RAMULUS_HOST_PORT &&

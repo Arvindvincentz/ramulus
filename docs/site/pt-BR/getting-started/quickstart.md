@@ -54,13 +54,13 @@ ssh -o ExitOnForwardFailure=yes -L 127.0.0.1:14317:127.0.0.1:14317 user@server
 ```
 
 ```sh
-npx --yes --ignore-scripts @ramulus-ai/host@beta
+npx --yes --ignore-scripts ramulus-ai@beta --port 14317 serve
 ```
 
 Em outra sessão SSH, execute o comando abaixo. No seu navegador pessoal, abra apenas o link de uso único que começa com `http://127.0.0.1:14317/pair#`.
 
 ```sh
-npx --yes --ignore-scripts @ramulus-ai/host@beta host pair
+npx --yes --ignore-scripts ramulus-ai@beta --port 14317 host pair
 ```
 
 Mantenha o túnel aberto e a porta pública fechada. Depois, acesse <http://127.0.0.1:14317> no mesmo navegador. Ctrl+C encerra o serviço em primeiro plano.

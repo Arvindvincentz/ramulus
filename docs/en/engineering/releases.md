@@ -55,12 +55,12 @@ out=../npm-$version
 node --test scripts/npm/*/*.test.mjs
 node scripts/npm/pack.mjs developer --version "$version" --out "$out"
 node scripts/npm/pack.mjs launcher --version "$version" --out "$out"
-(cd "$out" && shasum -a 256 *.tgz *.tar.gz > SHA256SUMS)
+(cd "$out" && cp github-only/*.tgz . && shasum -a 256 *.tgz *.tar.gz > SHA256SUMS)
 ```
 
-3. Inspect the eleven npm archives and both portable Linux bundles, license inventories and manifests. Test the [launcher](../../../scripts/npm/README.md) with an isolated home and the offline directory. Push an annotated `npm-v$version` tag at the verified commit. Upload the eleven npm tarballs, both Linux `.tar.gz` archives with their `.sha256` files and `SHA256SUMS` to a draft GitHub Release. Match every digest before publishing. Keep npm releases out of Latest and mark betas as prereleases.
+3. Inspect licenses and digests for five public npm packages, five native Host archives, the legacy server update and two portable bundles. Native Hosts and the update from `github-only/` are marked `private` for GitHub distribution only. Older server updaters require that exact filename. Test the [launcher](../../../scripts/npm/README.md) with an isolated home and offline directory. Push an annotated `npm-v$version` tag at the verified commit. Upload the top-level archives, portable checksums and `SHA256SUMS` to a draft GitHub release. Verify each digest before publication. Keep npm releases out of Latest and mark betas as prereleases.
 4. Verify the immutable release with `gh release verify "npm-v$version"` and each file with `gh release verify-asset "npm-v$version" "$file"`. Test an anonymous download and a fresh Host start. The launcher requires the GitHub files before registry distribution.
-5. For a first beta, run `npm stage publish "$file" --ignore-scripts --access public --tag beta --registry=https://registry.npmjs.org/` on each verified tarball. For future versions configure each package to trust only staging from `ramulus-ai/ramulus` and `npm-stage.yml` on GitHub. Run [Stage verified npm packages](../../../.github/workflows/npm-stage.yml) on main for each package. Use `latest` only for stable versions.
+5. Publish only `ramulus-ai`, `@ramulus-ai/sdk`, `@ramulus-ai/relay`, `@ramulus-ai/plugin-sdk` and `@ramulus-ai/create-plugin` to npm. For a first beta, run `npm stage publish "$file" --ignore-scripts --access public --tag beta --registry=https://registry.npmjs.org/` on those five verified files. For future versions configure each package to trust only staging from `ramulus-ai/ramulus` and `npm-stage.yml` on GitHub. Run [Stage verified npm packages](../../../.github/workflows/npm-stage.yml) on main for each package. Use `latest` only for stable versions.
 6. Inspect `npm stage list --json` and match package names, versions, tags, publishers and checksums. Wait for validation and [approve the batch with 2FA](https://docs.npmjs.com/staged-publishing/). Check each registry tag and SHA-512 integrity against the archive and test a clean install. Check partial results before retrying.
 
 ## Distribution notices

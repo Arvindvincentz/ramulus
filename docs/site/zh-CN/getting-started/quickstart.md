@@ -54,13 +54,13 @@ ssh -o ExitOnForwardFailure=yes -L 127.0.0.1:14317:127.0.0.1:14317 user@server
 ```
 
 ```sh
-npx --yes --ignore-scripts @ramulus-ai/host@beta
+npx --yes --ignore-scripts ramulus-ai@beta --port 14317 serve
 ```
 
 在另一个 SSH 终端执行以下命令。仅在自己的浏览器打开以 `http://127.0.0.1:14317/pair#` 开头的一次性链接。
 
 ```sh
-npx --yes --ignore-scripts @ramulus-ai/host@beta host pair
+npx --yes --ignore-scripts ramulus-ai@beta --port 14317 host pair
 ```
 
 保持隧道开启，无需放行公网端口。之后用同一浏览器访问 <http://127.0.0.1:14317>。保持前台服务运行，按 Ctrl+C 停止。

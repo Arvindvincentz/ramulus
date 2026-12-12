@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { target } from "../host/start.mjs";
-import { releaseAssets } from "../pack.mjs";
+import { distributionTarget, releaseAssets } from "../pack.mjs";
 import { downloads, fetchAsset, installHost, validateAsset } from "./assets.mjs";
 import { nextRelease } from "./update.mjs";
 
@@ -108,15 +108,17 @@ test("rejects missing files and renamed platform packages, recovers a partial in
   const name = `@ramulus-ai/host-${platform}`;
   const tarball = join(dir, `ramulus-ai-host-${platform}-${version}.tgz`);
   const folder = join(dir, "package");
-  function createPackage(pkg) {
+  function createPackage(pkg, privateArchive = true) {
     writeFileSync(
       join(folder, "package.json"),
-      JSON.stringify({ name: pkg, version, bin: { "ramulus-host": "./start.mjs" } }),
+      JSON.stringify({ name: pkg, version, private: privateArchive, bin: { "ramulus-host": "./start.mjs" } }),
     );
     execFileSync("tar", ["-czf", tarball, "package"], { cwd: dir });
   }
   mkdirSync(folder);
   createPackage("@ramulus-ai/host-linux-x64-gnu");
+  assert.throws(() => releaseAssets(dir, version, manifest), /metadata/);
+  createPackage(name, false);
   assert.throws(() => releaseAssets(dir, version, manifest), /metadata/);
   createPackage(name);
   assert.throws(() => releaseAssets(dir, version, manifest), /Missing/);
@@ -172,4 +174,27 @@ test("update respects the installed channel, immutable releases and numeric vers
   list.push(release("0.1.0"));
   assert.equal(nextRelease(list, version, "ramulus-ai").name, "ramulus-ai-0.1.0.tgz");
   assert.equal(nextRelease(list, "0.1.0", "ramulus-ai"), null);
+});
+
+test("only the unified launcher and developer tools can enter npm staging", () => {
+  const workflow = readFileSync(join(import.meta.dirname, "../../../.github/workflows/npm-stage.yml"), "utf8");
+  const names = [...workflow.matchAll(/^ {10}- "?([\w@/-]+)"?$/gm)].map((match) => match[1]);
+  assert.deepEqual(names, [
+    "ramulus-ai",
+    "@ramulus-ai/sdk",
+    "@ramulus-ai/relay",
+    "@ramulus-ai/plugin-sdk",
+    "@ramulus-ai/create-plugin",
+  ]);
+  const publishConfig = { access: "public" };
+  for (const name of names) {
+    assert.equal(distributionTarget({ name, publishConfig }), "npm");
+    assert.throws(() => distributionTarget({ name, private: true }));
+  }
+  for (const name of ["@ramulus-ai/host", "@ramulus-ai/host-linux-arm64-gnu", "@ramulus-ai/host-darwin-arm64"]) {
+    assert.equal(distributionTarget({ name, private: true }), "github");
+    assert.throws(() => distributionTarget({ name, publishConfig }));
+    assert.throws(() => distributionTarget({ name, publishConfig, private: true }));
+  }
+  assert.throws(() => distributionTarget({ name: "@ramulus-ai/unknown", publishConfig }));
 });

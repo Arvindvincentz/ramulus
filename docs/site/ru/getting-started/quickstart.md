@@ -54,13 +54,13 @@ ssh -o ExitOnForwardFailure=yes -L 127.0.0.1:14317:127.0.0.1:14317 user@server
 ```
 
 ```sh
-npx --yes --ignore-scripts @ramulus-ai/host@beta
+npx --yes --ignore-scripts ramulus-ai@beta --port 14317 serve
 ```
 
 В другом сеансе SSH выполните команду ниже. В личном браузере откройте только одноразовую ссылку, начинающуюся с `http://127.0.0.1:14317/pair#`.
 
 ```sh
-npx --yes --ignore-scripts @ramulus-ai/host@beta host pair
+npx --yes --ignore-scripts ramulus-ai@beta --port 14317 host pair
 ```
 
 Оставьте туннель открытым, а публичный порт закрытым. Затем заходите на <http://127.0.0.1:14317> в том же браузере. Для остановки службы переднего плана нажмите Ctrl+C.

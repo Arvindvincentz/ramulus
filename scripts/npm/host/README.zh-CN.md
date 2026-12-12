@@ -14,15 +14,11 @@ cd ramulus-host
 ./ramulus-host
 ```
 
-请保留此终端。无需管理员权限、系统 Node、桌面应用或系统服务。如果用的是平台专用 npm 包，请准备 Node 24.x，最低版本为 24.22.2，运行下文命令时去掉 `./` 前缀。
+请保留此终端。无需管理员权限、系统 Node、桌面应用或系统服务。
 
-## 选择安装方式
+## 已安装 Node 的服务器
 
-同一版本的三种安装方式使用相同的 Host 和 Web 工作台。每台服务器选一种即可。
-
-- **Linux 便携包**内置运行环境和网页资源，x64 和 ARM64 均可离线启动。升级时将新版解压到新目录。
-- **`ramulus-ai@beta`** 是通用 npm 启动器，可复用桌面端、用浏览器打开工作台，或执行 `ramulus-ai serve` 启动独立 Host。
-- **`@ramulus-ai/host@beta`** 使用同一套 npm 启动器，默认启动独立 Host。两种 npm 入口都需要 Node 和 tar。如果没有缓存或预先准备的离线包，首次使用会下载并校验对应平台的 Host。npm Beta 2 在 Linux 上仅支持 x64。
+也可以使用[通用启动器](https://github.com/ramulus-ai/ramulus/blob/main/scripts/npm/README.zh-CN.md)。在支持的平台上安装 Node 24.x（最低 24.22.2）和 tar 后，运行 `npx --yes --ignore-scripts ramulus-ai@beta --port 14317 serve`。首次使用会按需下载并校验运行环境。配对时在另一个终端执行 `npx --yes --ignore-scripts ramulus-ai@beta --port 14317 host pair`。npm Beta 2 在 Linux 上仅支持 x64。以下命令以便携包为例。
 
 ## 内置工具
 

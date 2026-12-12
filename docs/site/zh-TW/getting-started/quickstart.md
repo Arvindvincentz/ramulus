@@ -54,13 +54,13 @@ ssh -o ExitOnForwardFailure=yes -L 127.0.0.1:14317:127.0.0.1:14317 user@server
 ```
 
 ```sh
-npx --yes --ignore-scripts @ramulus-ai/host@beta
+npx --yes --ignore-scripts ramulus-ai@beta --port 14317 serve
 ```
 
 在另一個 SSH 終端機執行下列指令。在自己的瀏覽器中只開啟以 `http://127.0.0.1:14317/pair#` 開頭的一次性連結。
 
 ```sh
-npx --yes --ignore-scripts @ramulus-ai/host@beta host pair
+npx --yes --ignore-scripts ramulus-ai@beta --port 14317 host pair
 ```
 
 保持通道開啟，無須開放公網連接埠。之後用同一瀏覽器前往 <http://127.0.0.1:14317>。按 Ctrl+C 即可停止前景服務。

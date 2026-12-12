@@ -54,13 +54,13 @@ ssh -o ExitOnForwardFailure=yes -L 127.0.0.1:14317:127.0.0.1:14317 user@server
 ```
 
 ```sh
-npx --yes --ignore-scripts @ramulus-ai/host@beta
+npx --yes --ignore-scripts ramulus-ai@beta --port 14317 serve
 ```
 
 다른 SSH 세션에서 아래 명령을 실행하세요. 본인 브라우저에서 `http://127.0.0.1:14317/pair#`로 시작하는 일회용 링크만 여세요.
 
 ```sh
-npx --yes --ignore-scripts @ramulus-ai/host@beta host pair
+npx --yes --ignore-scripts ramulus-ai@beta --port 14317 host pair
 ```
 
 터널을 유지하고 외부에 포트를 열지 마세요. 다음부터 같은 브라우저에서 <http://127.0.0.1:14317>에 접속하세요. Ctrl+C로 포그라운드 서비스를 중지할 수 있습니다.

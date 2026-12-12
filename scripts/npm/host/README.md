@@ -14,15 +14,11 @@ cd ramulus-host
 ./ramulus-host
 ```
 
-Keep this terminal open. No root privileges, system Node, Desktop or system service are required. The platform npm package uses your own Node 24.x from 24.22.2. For that package, run `ramulus-host` without the `./` prefix.
+Keep this terminal open. No root privileges, system Node, Desktop or system service are required.
 
-## Choosing an installation
+## Servers with Node
 
-All three options run the same Host and Web Workbench for a given version. Choose one per server.
-
-- **Portable Linux** includes the runtime and Web assets for offline startup on x64 and ARM64. Unpack a new directory to update.
-- **`ramulus-ai@beta`** is the general npm launcher. It can use Desktop, open the Workbench in a browser or start an independent Host with `ramulus-ai serve`.
-- **`@ramulus-ai/host@beta`** uses the same npm launcher with an independent Host by default. Both npm launchers need Node and tar. They fetch and verify the matching Host on first use unless already cached or supplied offline. Linux support in npm Beta 2 is x64 only.
+You can use the [general launcher](https://github.com/ramulus-ai/ramulus/blob/main/scripts/npm/README.md) on supported platforms with Node 24.x from 24.22.2 and tar. Run `npx --yes --ignore-scripts ramulus-ai@beta --port 14317 serve`. The launcher downloads and verifies the runtime as needed. Pair with `npx --yes --ignore-scripts ramulus-ai@beta --port 14317 host pair` from a second terminal. Linux support in npm Beta 2 is x64 only. The steps below use the portable archive.
 
 ## Bundled tools
 

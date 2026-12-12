@@ -8,12 +8,9 @@ With Node.js 24.x (24.22.2 or later) and `tar`, run [Ramulus on npm](https://www
 npx --yes --ignore-scripts ramulus-ai@beta
 ```
 
-For a persistent command, choose one installation. Desktop already includes its own CLI.
+One npm package covers the Workbench and server. For a persistent command, run `npm install -g --ignore-scripts ramulus-ai@beta`. Desktop includes its own CLI.
 
-- **Workbench and CLI** · `npm install -g --ignore-scripts ramulus-ai@beta` provides the `ramulus-ai` command used below.
-- **Server** · `npm install -g --ignore-scripts @ramulus-ai/host@beta` provides `ramulus-host`, which defaults to `serve`.
-
-Both commands use the same launcher and standalone Host. Choose `ramulus-ai` to work with Desktop or use the browser locally. Choose `@ramulus-ai/host` for an independent server. On a bare Linux machine, the [portable Host](#linux-over-ssh) also includes Node and the Web assets for offline startup.
+Run `ramulus-ai web` locally or `ramulus-ai --port 14317 serve` for an independent server. To migrate an existing server, stop the old process and keep its port and profile. On Linux without Node, use the [portable Host](#linux-over-ssh).
 
 The standalone Host supports macOS on Apple silicon and Intel, Windows x64 and Linux x64 with glibc. If npm is unavailable, download the [Beta 2 archives](https://github.com/ramulus-ai/ramulus/releases/tag/npm-v0.1.0-beta.2), verify SHA-256 against `SHA256SUMS` and run `npm install -g --ignore-scripts ./ramulus-ai-0.1.0-beta.2.tgz`.
 
@@ -47,13 +44,13 @@ ssh -o ExitOnForwardFailure=yes -L 127.0.0.1:14317:127.0.0.1:14317 user@server
 ```
 
 ```sh
-npx --yes --ignore-scripts @ramulus-ai/host@beta
+npx --yes --ignore-scripts ramulus-ai@beta --port 14317 serve
 ```
 
 In another SSH session, run the command below. Open only the one-time link starting with `http://127.0.0.1:14317/pair#` in your own browser.
 
 ```sh
-npx --yes --ignore-scripts @ramulus-ai/host@beta host pair
+npx --yes --ignore-scripts ramulus-ai@beta --port 14317 host pair
 ```
 
 Keep the tunnel open. Leave the public port closed. Return to <http://127.0.0.1:14317> in the same browser. Keep the foreground service running until you stop it with Ctrl+C.

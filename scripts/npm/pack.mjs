@@ -43,7 +43,8 @@ export function releaseAssets(dir, version, desktop) {
       pkg.version !== version ||
       pkg.bin?.["ramulus-host"] !== "./start.mjs" ||
       pkg.scripts ||
-      pkg.private
+      pkg.private !== true ||
+      pkg.publishConfig
     )
       throw new Error("Unexpected Host package metadata");
     const files = new Set(
@@ -73,15 +74,18 @@ export function releaseAssets(dir, version, desktop) {
   return assets.sort((a, b) => a.name.localeCompare(b.name));
 }
 
-function pack(dir, out, version) {
+export function distributionTarget(pkg) {
+  if (/^(?:ramulus-ai|@ramulus-ai\/(?:sdk|relay|plugin-sdk|create-plugin))$/.test(pkg.name)) {
+    if (!pkg.private && pkg.publishConfig?.access === "public") return "npm";
+  } else if (/^@ramulus-ai\/host(?:-[a-z0-9-]+)?$/.test(pkg.name) && pkg.private === true && !pkg.publishConfig) {
+    return "github";
+  }
+  throw new Error(`Unexpected distribution manifest ${pkg.name}`);
+}
+
+function pack(dir, out, version, target) {
   const pkg = readJson(join(dir, "package.json"));
-  if (
-    !/^(?:ramulus-ai|@ramulus-ai\/(?:host(?:-[a-z0-9-]+)?|sdk|relay|plugin-sdk|create-plugin))$/.test(pkg.name) ||
-    pkg.private ||
-    pkg.version !== version ||
-    pkg.scripts ||
-    pkg.publishConfig?.access !== "public"
-  )
+  if (distributionTarget(pkg) !== target || pkg.version !== version || pkg.scripts)
     throw new Error(`Unexpected distribution manifest ${pkg.name}`);
   const args = ["pack", "--json", "--ignore-scripts", "--offline", "--pack-destination", out];
   const npm =
@@ -111,9 +115,8 @@ function pack(dir, out, version) {
   console.log(meta.filename, meta.size, digest);
 }
 
-async function buildLauncher(stage, version, assets, name) {
-  const dir = join(stage, name === "ramulus-ai" ? "launcher" : "server");
-  const bin = name === "ramulus-ai" ? "ramulus-ai" : "ramulus-host";
+async function buildLauncher(stage, version, assets) {
+  const dir = join(stage, "launcher");
   mkdirSync(dir);
   for (const file of [
     "desktop/app.mjs",
@@ -154,18 +157,15 @@ async function buildLauncher(stage, version, assets, name) {
   npmNotices(dir, ["cli"]);
   writeJson(join(dir, "assets.json"), assets);
   writeJson(join(dir, "package.json"), {
-    name,
+    name: "ramulus-ai",
     version,
-    description:
-      name === "ramulus-ai"
-        ? "Ramulus CLI, browser Workbench and desktop launcher"
-        : "On-demand local Ramulus Host with browser Workbench",
+    description: "Ramulus CLI, browser Workbench, standalone Host and desktop launcher",
     type: "module",
     license: "Apache-2.0",
     homepage: "https://ramulus.dev",
     repository: { type: "git", url: "git+https://github.com/ramulus-ai/ramulus.git", directory: "scripts/npm" },
     engines: { node: ">=24.22.2" },
-    bin: { [bin]: "./launcher/main.mjs" },
+    bin: { "ramulus-ai": "./launcher/main.mjs" },
     publishConfig: { access: "public" },
     files: ["assets.json", "cli", "launcher", "host", "desktop", "legal", "LICENSE", "README.md", "README.zh-CN.md"],
   });
@@ -195,19 +195,33 @@ async function main() {
       const { buildHost } = await import("./host/build.mjs");
       const dir = join(stage, "platform");
       await buildHost({ root, dir, version, runtime: values.runtime && resolve(values.runtime) });
-      pack(dir, out, version);
+      pack(dir, out, version, "github");
     } else if (mode === "developer") {
       const { buildDeveloper } = await import("./developer/build.mjs");
       await buildDeveloper({ root, dir: stage, version });
-      for (const folder of readdirSync(stage)) pack(join(stage, folder), out, version);
+      for (const folder of readdirSync(stage)) pack(join(stage, folder), out, version, "npm");
     } else {
       const assets = releaseAssets(
         resolve(values.hosts ?? out),
         version,
         values.desktop ?? join(base, "desktop-assets.json"),
       );
-      for (const name of ["ramulus-ai", "@ramulus-ai/host"])
-        pack(await buildLauncher(stage, version, assets, name), out, version);
+      const dir = await buildLauncher(stage, version, assets);
+      pack(dir, out, version, "npm");
+      // Installed Beta 2 servers look up this exact filename on GitHub for offline updates.
+      // Reuse the compiled launcher and keep the private update archive out of npm staging.
+      const file = join(dir, "package.json");
+      const pkg = readJson(file);
+      delete pkg.publishConfig;
+      writeJson(file, {
+        ...pkg,
+        name: "@ramulus-ai/host",
+        private: true,
+        bin: { "ramulus-host": "./launcher/main.mjs" },
+      });
+      const updates = join(out, "github-only");
+      mkdirSync(updates, { recursive: true });
+      pack(dir, updates, version, "github");
     }
   } finally {
     if (existsSync(stage)) rmSync(stage, { recursive: true, force: true });

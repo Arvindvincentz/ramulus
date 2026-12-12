@@ -54,13 +54,13 @@ ssh -o ExitOnForwardFailure=yes -L 127.0.0.1:14317:127.0.0.1:14317 user@server
 ```
 
 ```sh
-npx --yes --ignore-scripts @ramulus-ai/host@beta
+npx --yes --ignore-scripts ramulus-ai@beta --port 14317 serve
 ```
 
 別の SSH セッションで次のコマンドを実行します。自分のブラウザで `http://127.0.0.1:14317/pair#` から始まる使い捨てリンクだけを開きます。
 
 ```sh
-npx --yes --ignore-scripts @ramulus-ai/host@beta host pair
+npx --yes --ignore-scripts ramulus-ai@beta --port 14317 host pair
 ```
 
 トンネルを維持し、外部にポートを公開しないでください。次回から同じブラウザで <http://127.0.0.1:14317> を開きます。Ctrl+C でフォアグラウンドサービスを停止できます。

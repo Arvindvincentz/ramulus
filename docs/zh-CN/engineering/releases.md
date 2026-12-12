@@ -55,12 +55,12 @@ out=../npm-$version
 node --test scripts/npm/*/*.test.mjs
 node scripts/npm/pack.mjs developer --version "$version" --out "$out"
 node scripts/npm/pack.mjs launcher --version "$version" --out "$out"
-(cd "$out" && shasum -a 256 *.tgz *.tar.gz > SHA256SUMS)
+(cd "$out" && cp github-only/*.tgz . && shasum -a 256 *.tgz *.tar.gz > SHA256SUMS)
 ```
 
-3. 检查十一个 npm 压缩包和两个 Linux 便携包、许可清单和包元数据。在独立用户目录中指定离线目录测试[启动器](../../../scripts/npm/README.zh-CN.md)。在验证过的提交上推送附注标签 `npm-v$version`，把十一个 npm 压缩包、两个 Linux `.tar.gz` 便携包及其 `.sha256` 文件和 `SHA256SUMS` 上传到 GitHub 发行草稿。逐个比对摘要后再发布。npm 版本不设为 Latest，测试版标为预发布。
+3. 核对五个公开 npm 包、五个原生 Host 文件、旧服务器更新文件和两个便携包的许可及摘要。原生 Host 和 `github-only/` 中的旧版更新文件均标记为 `private`，仅用于 GitHub 下载。旧版更新器按文件名查找后者。使用独立用户目录和离线文件测试[启动器](../../../scripts/npm/README.zh-CN.md)，再将附注标签 `npm-v$version` 推到已验证的提交。把输出目录顶层的所有压缩包、便携包校验文件和 `SHA256SUMS` 上传到 GitHub 发行草稿，逐个核对后发布。npm 版本不设为 Latest，测试版标为预发布。
 4. 用 `gh release verify "npm-v$version"` 验证锁定的发行版本，用 `gh release verify-asset "npm-v$version" "$file"` 逐个验证文件。测试匿名下载和 Host 首次启动。启动器依赖 GitHub 上的文件，确认可用后再分发到 npm。
-5. 首次发布测试版时，对每个已验证的压缩包运行 `npm stage publish "$file" --ignore-scripts --access public --tag beta --registry=https://registry.npmjs.org/`。后续可为每个包配置可信发布者，仅允许 GitHub 仓库 `ramulus-ai/ramulus` 的 `npm-stage.yml` 提交待审核版本。在 main 上逐个运行[提交已验证的 npm 包](../../../.github/workflows/npm-stage.yml)。仅稳定版使用 `latest`。
+5. npm 仅发布 `ramulus-ai`、`@ramulus-ai/sdk`、`@ramulus-ai/relay`、`@ramulus-ai/plugin-sdk` 和 `@ramulus-ai/create-plugin`。首次发布测试版时，仅对这五个已验证的包运行 `npm stage publish "$file" --ignore-scripts --access public --tag beta --registry=https://registry.npmjs.org/`。后续可为每个包配置可信发布者，仅允许 GitHub 仓库 `ramulus-ai/ramulus` 的 `npm-stage.yml` 提交待审核版本。在 main 上逐个运行[提交已验证的 npm 包](../../../.github/workflows/npm-stage.yml)。仅稳定版使用 `latest`。
 6. 从 `npm stage list --json` 核对包名、版本、标签、发布者和校验值。等待验证结束后[使用双重验证批量批准](https://docs.npmjs.com/staged-publishing/)。逐个检查注册表标签、SHA-512 完整性与原始压缩包是否一致，并测试全新安装。若部分失败，先核对各项结果再重试。
 
 ## 随包许可与声明

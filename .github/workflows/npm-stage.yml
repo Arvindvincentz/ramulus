@@ -13,12 +13,6 @@ on:
         required: true
         options:
           - ramulus-ai
-          - "@ramulus-ai/host"
-          - "@ramulus-ai/host-darwin-arm64"
-          - "@ramulus-ai/host-darwin-x64"
-          - "@ramulus-ai/host-win32-x64"
-          - "@ramulus-ai/host-linux-x64-gnu"
-          - "@ramulus-ai/host-linux-arm64-gnu"
           - "@ramulus-ai/sdk"
           - "@ramulus-ai/relay"
           - "@ramulus-ai/plugin-sdk"
@@ -53,7 +47,7 @@ jobs:
         run: |
           set -euo pipefail
           [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-beta\.[0-9]+)?$ ]]
-          [[ "$PACKAGE" =~ ^(ramulus-ai|@ramulus-ai/[a-z0-9-]+)$ ]]
+          [[ "$PACKAGE" =~ ^(ramulus-ai|@ramulus-ai/(sdk|relay|plugin-sdk|create-plugin))$ ]]
           tag="npm-v$VERSION"
           file="${PACKAGE/@ramulus-ai\//ramulus-ai-}-$VERSION.tgz"
           gh release verify "$tag" -R "$GITHUB_REPOSITORY"
