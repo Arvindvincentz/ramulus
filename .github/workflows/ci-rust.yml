@@ -2,31 +2,10 @@ name: CI (Rust Computer)
 
 on:
   workflow_dispatch:
-  pull_request:
-    branches:
-      - main
-    paths:
-      - "native/computer/**"
-      - "scripts/license-policy.mjs"
-      - "scripts/linux-driver-source.sh"
-      - "scripts/licenses/linux-driver-rebuild.txt"
-      - ".github/workflows/ci-rust.yml"
-  push:
-    branches:
-      - "**"
-    paths:
-      - "native/computer/**"
-      - "scripts/license-policy.mjs"
-      - "scripts/linux-driver-source.sh"
-      - "scripts/licenses/linux-driver-rebuild.txt"
-      - ".github/workflows/ci-rust.yml"
+  workflow_call:
 
 permissions:
   contents: read
-
-concurrency:
-  group: ci-rust-${{ github.ref }}
-  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 env:
   CARGO_TERM_COLOR: always
@@ -88,6 +67,12 @@ jobs:
             --target-dir "$GITHUB_WORKSPACE/native/computer/target" \
             --config 'patch.crates-io.wayland-protocols-plasma.path="./wayland-protocols-plasma-0.3.12"' \
             --bin ramulus-computer
+
+      - name: Run portable Computer regression tests
+        run: |
+          cargo test --locked --manifest-path native/computer/Cargo.toml \
+            -p ramulus-computer-contract -p ramulus-computer-core \
+            -p ramulus-computer-motion -p ramulus-computer-overlay
 
       # Advisory until an initial repo-wide `cargo fmt` / clippy cleanup lands.
       - name: Check Rust formatting (advisory)

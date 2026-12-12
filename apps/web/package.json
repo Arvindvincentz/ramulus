@@ -9,7 +9,8 @@
     "build": "vite build && node ../../scripts/distribution-notices.mjs web dist",
     "build:fixtures": "vite build --mode fixtures",
     "preview": "vite preview",
-    "typecheck": "tsrs -p tsconfig.json --noEmit"
+    "typecheck": "tsrs -p tsconfig.json --noEmit",
+    "test": "vitest run"
   },
   "dependencies": {
     "@ramulus/client": "workspace:*",
@@ -24,6 +25,7 @@
     "@types/react-dom": "catalog:",
     "@vitejs/plugin-react": "catalog:",
     "happy-dom": "catalog:",
-    "vite": "catalog:"
+    "vite": "catalog:",
+    "vitest": "catalog:"
   }
 }

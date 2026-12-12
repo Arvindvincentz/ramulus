@@ -24,6 +24,7 @@ on:
 
 permissions:
   contents: read
+  actions: read
 
 concurrency:
   group: release-desktop-${{ github.ref }}
@@ -35,7 +36,13 @@ env:
   RIPGREP_VERSION: "14.1.1"
 
 jobs:
+  revision:
+    uses: ./.github/workflows/require-ci.yml
+    with:
+      distributing: ${{ github.event_name == 'push' }}
+
   preflight:
+    needs: revision
     name: Check signing configuration
     runs-on: ubuntu-24.04
     timeout-minutes: 5
