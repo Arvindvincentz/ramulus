@@ -25,7 +25,7 @@
 | 终端 UI | `@xterm/xterm` 6.0.0（含 fit/search/unicode11/web-links/webgl 插件）与 `node-pty` 1.1.0 |
 | 文档 / 媒体 / GenUI | `marked` 18.2.0、`dompurify` 3.5.0、`@tiptap/core` 3.31.3、CodeMirror 6、`mermaid` 12.4.1、`chart.js` 4.6.2、`d3` 7.9.2、`three` 0.187.0、`katex` 0.19.1、`pdfjs-dist` 6.5.438、`mammoth` 1.13.0、`read-excel-file` 9.3.20、`papaparse` 5.7.1、`fflate` 0.8.3 |
 | i18n | `i18next` 27.1.2、`i18next-icu` 2.7.0、`intl-messageformat` 12.1.5，经 `@ramulus/i18n` 统一封装（[国际化架构](i18n.md)） |
-| Desktop | Electron 44.10.0（`apps/desktop`） |
+| Desktop | Electron 45.7.0（`apps/desktop`） |
 | Mobile | Capacitor 8.6.0（`apps/mobile` 中的 `@capacitor/core`、`@capacitor/ios`、`@capacitor/android` 与原生插件） |
 | Web / H5 | 共享 Workbench 的 Vite 浏览器 / PWA 构建（`apps/web`） |
 | 原生电脑控制驱动 | `native/computer` 下的 Rust 工作区（基于 [`trycua/cua`](https://github.com/trycua/cua) `libs/cua-driver/rust` 独立 Fork 的 MIT 三端后端、StreamEngine、Overlay 与守护进程/CLI） |

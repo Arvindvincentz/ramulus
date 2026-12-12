@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { mobileTopBarFloats } from "../shell/MobileShell.tsx";
 import {
   clearWorkbenchCustomBackdrop,
@@ -24,7 +24,17 @@ describe("ambient backdrop storage & mobile floating header routing", () => {
     expect(isAmbientBackdropPreset(null)).toBe(false);
 
     const blob = new Blob(["fake-image"], { type: "image/png" });
-    await saveWorkbenchCustomBackdrop(blob);
+    const decode = vi.spyOn(HTMLImageElement.prototype, "decode").mockResolvedValue(undefined);
+    try {
+      await saveWorkbenchCustomBackdrop(blob);
+      decode.mockRejectedValueOnce(new Error("Corrupt image"));
+      await expect(saveWorkbenchCustomBackdrop(new Blob(["broken"], { type: "image/jpeg" }))).rejects.toThrow(
+        "Corrupt image",
+      );
+      await expect(saveWorkbenchCustomBackdrop(new Blob(["text"], { type: "text/plain" }))).rejects.toThrow();
+    } finally {
+      decode.mockRestore();
+    }
     const loaded = await loadWorkbenchCustomBackdrop();
     expect(loaded).not.toBeNull();
     expect(loaded?.size).toBe(blob.size);

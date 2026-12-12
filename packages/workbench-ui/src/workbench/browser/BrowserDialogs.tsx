@@ -4,7 +4,7 @@ import { useLocale, useT } from "../../i18n.tsx";
 import { Icon, SafeFavicon } from "../../icons.tsx";
 import type { DetectedBrowserBrand, DetectedLocalBrowser } from "../../platform.ts";
 import type { ShellApi } from "../../shell/api.ts";
-import { type BrowserSearchEngine, useUi } from "../../state/ui-store.ts";
+import { type BrowserSearchEngine, browserLibrary, updateBrowserLibrary, useUi } from "../../state/ui-store.ts";
 import { WizardOptionCard, WizardOptionGroup, WizardToggleList, WizardToggleRow } from "../../ui/Wizard.tsx";
 import {
   displayHost,
@@ -15,11 +15,16 @@ import {
   SEARCH_ENGINES,
 } from "./model.ts";
 
-export function openBrowserHistoryDialog(api: ShellApi, onOpenUrl: (url: string) => void) {
+export function openBrowserHistoryDialog(api: ShellApi, profileId: string, onOpenUrl: (url: string) => void) {
   const t = api.t;
+  const name =
+    profileId === "default"
+      ? t("browser.profileDefault")
+      : (api.ui.getState().browserData.profiles.find((p) => p.id === profileId)?.name ?? profileId);
   api.overlays.dialog(
     (close) => (
       <HistoryDialogBody
+        profileId={profileId}
         api={api}
         onOpenUrl={(u) => {
           close();
@@ -28,16 +33,24 @@ export function openBrowserHistoryDialog(api: ShellApi, onOpenUrl: (url: string)
       />
     ),
     {
-      title: t("browser.history"),
+      title: [t("browser.history"), name].join(" · "),
       cls: "wbb-dlg-wide",
     },
   );
 }
 
-function HistoryDialogBody({ api, onOpenUrl }: { api: ShellApi; onOpenUrl(url: string): void }) {
+function HistoryDialogBody({
+  api,
+  profileId,
+  onOpenUrl,
+}: {
+  profileId: string;
+  api: ShellApi;
+  onOpenUrl(url: string): void;
+}) {
   const t = useT();
   const locale = useLocale();
-  const history = useUi((s) => s.browserData.history);
+  const history = useUi((s) => browserLibrary(s.browserData, profileId).history);
   const [q, setQ] = useState("");
 
   const filtered = useMemo(() => {
@@ -47,6 +60,7 @@ function HistoryDialogBody({ api, onOpenUrl }: { api: ShellApi; onOpenUrl(url: s
   }, [history, q]);
 
   const groups = useMemo(() => groupHistoryByDate(filtered), [filtered]);
+  const clearLabel = q.trim() ? t("browser.deleteMatches", { count: filtered.length }) : t("browser.historyClear");
 
   const bucketLabel = (bucket: "today" | "yesterday" | "week" | "older") =>
     bucket === "today"
@@ -70,32 +84,39 @@ function HistoryDialogBody({ api, onOpenUrl }: { api: ShellApi; onOpenUrl(url: s
             onChange={(e) => setQ(e.currentTarget.value)}
           />
         </div>
-        {history.length > 0 ? (
+        {filtered.length > 0 ? (
           <button
             type="button"
             className="btn sm danger"
             onClick={() => {
               void api.overlays
                 .confirm({
-                  title: t("browser.historyClear"),
-                  body: t("browser.historyClearConfirm"),
-                  ok: t("browser.historyClear"),
+                  title: clearLabel,
+                  body: q.trim() ? q.trim() : t("browser.historyClearConfirm"),
+                  ok: clearLabel,
                   danger: true,
                 })
                 .then((ok) => {
                   if (!ok) return;
-                  api.ui.getState().set((s) => ({ browserData: { ...s.browserData, history: [] } }));
+                  const removed = new Set(filtered.map((row) => row.url));
+                  api.ui.getState().set((s) => ({
+                    browserData: updateBrowserLibrary(s.browserData, profileId, {
+                      history: browserLibrary(s.browserData, profileId).history.filter(
+                        (item) => !removed.has(item.url),
+                      ),
+                    }),
+                  }));
                   api.overlays.toast(t("browser.historyCleared"), { kind: "ok" });
                 });
             }}
           >
-            {t("browser.historyClear")}
+            {clearLabel}
           </button>
         ) : null}
       </div>
 
       {groups.length === 0 ? (
-        <p className="wbb-dlg-empty">{t("browser.historyEmpty")}</p>
+        <p className="wbb-dlg-empty">{history.length ? t("sidebar.noMatch", { q }) : t("browser.historyEmpty")}</p>
       ) : (
         <div className="wbb-history-list">
           {groups.map((g) => (
@@ -125,10 +146,11 @@ function HistoryDialogBody({ api, onOpenUrl }: { api: ShellApi; onOpenUrl(url: s
                     aria-label={t("common.delete")}
                     onClick={() =>
                       api.ui.getState().set((s) => ({
-                        browserData: {
-                          ...s.browserData,
-                          history: s.browserData.history.filter((row) => row.url !== item.url),
-                        },
+                        browserData: updateBrowserLibrary(s.browserData, profileId, {
+                          history: browserLibrary(s.browserData, profileId).history.filter(
+                            (row) => row.url !== item.url,
+                          ),
+                        }),
                       }))
                     }
                   >
@@ -292,19 +314,17 @@ function ImportDialogBody({
     if (!incoming.length) return;
     const now = Date.now();
     api.ui.getState().set((s) => {
-      const existing = new Set(s.browserData.bookmarks.map((b) => b.url));
+      const library = browserLibrary(s.browserData, targetProfileId);
+      const existing = new Set(library.bookmarks.map((b) => b.url));
       const additions = incoming
         .filter((b) => !existing.has(b.url))
         .map((b) => ({ url: b.url, title: b.title, favicon: b.favicon ?? null, addedAt: now }));
       if (!additions.length) return {};
       return {
-        browserData: {
-          ...s.browserData,
-          bookmarks: [...additions, ...s.browserData.bookmarks].slice(0, 200),
-          dismissedSuggested: s.browserData.dismissedSuggested.filter(
-            (url) => !additions.some((item) => item.url === url),
-          ),
-        },
+        browserData: updateBrowserLibrary(s.browserData, targetProfileId, {
+          bookmarks: [...additions, ...library.bookmarks].slice(0, 200),
+          dismissedSuggested: library.dismissedSuggested.filter((url) => !additions.some((item) => item.url === url)),
+        }),
       };
     });
   };
@@ -956,7 +976,9 @@ function CreateProfileBody({
   const [name, setName] = useState("");
   const [error, setError] = useState<string | null>(null);
 
-  const submit = () => {
+  const [creating, setCreating] = useState(false);
+  const submit = async () => {
+    if (creating) return;
     const trimmed = name.trim();
     if (!trimmed) {
       setError(t("browser.profileNameRequired"));
@@ -971,11 +993,18 @@ function CreateProfileBody({
       trimmed,
       existing.map((p) => p.id),
     );
+    setCreating(true);
+    try {
+      await api.host.client.browser?.createProfile?.({ id, name: trimmed });
+    } catch (err) {
+      setError(formatUserError(err, t));
+      setCreating(false);
+      return;
+    }
     api.ui.getState().set((s) => ({
       browserData: {
         ...s.browserData,
-        profiles: [...s.browserData.profiles, { id, name: trimmed }],
-        activeProfileId: id,
+        profiles: [...s.browserData.profiles.filter((p) => p.id !== id), { id, name: trimmed }],
       },
     }));
     api.overlays.toast(t("browser.profileCreated", { name: trimmed }), { kind: "ok" });
@@ -987,7 +1016,7 @@ function CreateProfileBody({
     <form
       onSubmit={(e) => {
         e.preventDefault();
-        submit();
+        void submit();
       }}
     >
       <div className="field">
@@ -1014,7 +1043,7 @@ function CreateProfileBody({
         <button type="button" className="btn ghost" onClick={close}>
           {t("common.cancel")}
         </button>
-        <button type="submit" className="btn primary">
+        <button type="submit" disabled={creating} className="btn primary">
           {t("common.confirm")}
         </button>
       </div>
@@ -1030,11 +1059,14 @@ export function openBrowserSettingsDialog(
 ) {
   const t = api.t;
   api.overlays.dialog(
-    () => (
+    (close) => (
       <BrowserSettingsBody
         api={api}
         currentTabProfileId={currentTabProfileId}
-        onSelectProfile={onSelectProfile}
+        onSelectProfile={(id) => {
+          close();
+          onSelectProfile(id);
+        }}
         onClearProfile={onClearProfile}
       />
     ),
@@ -1146,18 +1178,40 @@ function BrowserSettingsBody({
                     type="button"
                     className="ibtn sm"
                     aria-label={t("browser.profileDelete")}
-                    onClick={() => {
-                      void api.platform.browser?.deleteProfile?.(prof.id).catch(() => {});
-                      api.ui.getState().set((s) => ({
-                        browserData: {
-                          ...s.browserData,
-                          profiles: s.browserData.profiles.filter((row) => row.id !== prof.id),
-                          activeProfileId:
-                            s.browserData.activeProfileId === prof.id ? "default" : s.browserData.activeProfileId,
-                        },
-                      }));
-                      if (active) onSelectProfile("default");
-                      api.overlays.toast(t("browser.profileDeleted", { name: label }));
+                    disabled={active}
+                    onClick={async () => {
+                      if (
+                        !(await api.overlays.confirm({
+                          title: t("browser.profileDelete"),
+                          body: t("browser.confirmDeleteProfile", { name: label }),
+                          ok: t("common.delete"),
+                          danger: true,
+                        }))
+                      )
+                        return;
+                      try {
+                        await api.host.client.browser?.deleteProfile?.(prof.id);
+                        await api.platform.browser?.deleteProfile?.(prof.id);
+                        api.ui.getState().set((s) => {
+                          const libraries = { ...s.browserData.libraries };
+                          delete libraries[prof.id];
+                          return {
+                            browsers: Object.fromEntries(
+                              Object.entries(s.browsers).filter(([, tab]) => tab.profileId !== prof.id),
+                            ),
+                            browserData: {
+                              ...s.browserData,
+                              libraries,
+                              profiles: s.browserData.profiles.filter((row) => row.id !== prof.id),
+                              activeProfileId:
+                                s.browserData.activeProfileId === prof.id ? "default" : s.browserData.activeProfileId,
+                            },
+                          };
+                        });
+                        api.overlays.toast(t("browser.profileDeleted", { name: label }));
+                      } catch (err) {
+                        api.overlays.toast(formatUserError(err, t), { kind: "err" });
+                      }
                     }}
                   >
                     <Icon name="trash" cls="xs" />

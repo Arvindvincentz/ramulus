@@ -14,7 +14,7 @@
   container: graph-stage / inline-size;
 }
 
-/* Single-row calm top bar */
+/* Compact top bar */
 .graph-bar {
   position: relative;
   z-index: 20;
@@ -69,7 +69,7 @@
   border-inline-start: 1px solid var(--hairline);
   max-width: 148px;
 }
-.graph-mini-track {
+.graph-progress-pill .graph-mini-track {
   width: 44px;
   max-width: 44px;
   height: 4px;
@@ -410,27 +410,23 @@
   opacity: 0.16;
 }
 
-/* Composited luminous pulse along active delegation / dependency paths (zero stroke-dashoffset repaint) */
+/* Keep the arrow and dependency dashes static. Only the small signal moves. */
 .graph-edge-pulse {
-  fill: none;
-  stroke: var(--brand-accent);
-  stroke-width: 2.6;
-  stroke-linecap: round;
-  stroke-dasharray: 12 18;
-  opacity: 0.92;
-  animation: graph-edge-flow 1.85s ease-in-out infinite;
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 5px;
+  height: 5px;
+  translate: -50% -50%;
+  border-radius: var(--radius-round);
+  background: var(--brand-accent);
+  box-shadow: 0 0 0 3px color-mix(in oklab, var(--brand-accent) 16%, transparent);
+  opacity: 0;
+  pointer-events: none;
 }
 .graph-edge-pulse.is-crit {
-  stroke-width: 3;
-}
-@keyframes graph-edge-flow {
-  0%,
-  100% {
-    opacity: 0.32;
-  }
-  50% {
-    opacity: 0.94;
-  }
+  width: 6px;
+  height: 6px;
 }
 
 /* Midpoint tinted pill badge on depends_on edges (no per-edge backdrop-filter inside pan/zoom canvas) */
@@ -1554,6 +1550,20 @@
 }
 
 @container graph-stage (max-width: 560px) {
+  /* Let whole controls wrap when a split pane cannot fit the progress counts. */
+  .graph-bar {
+    flex-wrap: wrap;
+    justify-content: flex-start;
+  }
+  .graph-bar-left {
+    display: contents;
+  }
+  .graph-progress-pill {
+    flex: none;
+  }
+  .graph-bar-right {
+    margin-inline-start: auto;
+  }
   .graph-suite-name {
     display: none;
   }
@@ -1566,7 +1576,12 @@
     padding: 5px 8px;
     gap: 6px;
   }
-  .graph-mini-track {
+  .graph-progress-pill,
+  .graph-blocker-jump,
+  .graph-bar-pill {
+    padding-inline: 6px;
+  }
+  .graph-progress-pill .graph-mini-track {
     display: none;
   }
 }

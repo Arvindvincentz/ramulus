@@ -13,6 +13,8 @@ import type {
 } from "@ramulus/host-service";
 import { isLocale, type Locale } from "@ramulus/i18n/locales";
 import type {
+  BrowserActivity,
+  BrowserActivityAction,
   BrowserAppearanceOverride,
   BrowserCaptureResult,
   BrowserCookieImportResult,
@@ -51,6 +53,10 @@ import type {
 import { contextBridge, ipcRenderer, webFrame } from "electron";
 
 export interface RamulusDesktopBrowserBridge {
+  browserActivity(profileId: string, action?: BrowserActivityAction): Promise<BrowserActivity>;
+  onBrowserActivity(listener: (profileId: string, activeDownloads: number) => void): () => void;
+  onSearchSelection(listener: (guestId: number, query: string) => void): () => void;
+
   discoverServers(workspacePath?: string | null): Promise<BrowserDiscoveredServer[]>;
   capturePage(guestId: number, rect?: BrowserElementRect): Promise<BrowserCaptureResult>;
   copyImage(dataUrl: string): Promise<void>;
@@ -84,6 +90,7 @@ export interface RamulusDesktopBrowserBridge {
   onFoundInPage(listener: (payload: BrowserFoundInPage) => void): () => void;
   onDevToolsChanged(listener: (payload: { guestId: number; open: boolean }) => void): () => void;
   onErrorCountChanged(listener: (payload: { guestId: number; errors: number; warnings: number }) => void): () => void;
+  onPasskeyHint(listener: (guestId: number) => void): () => void;
   onGuestCrashed(listener: (payload: { guestId: number; reason: string }) => void): () => void;
   onMediaChanged(listener: (payload: { guestId: number; audible: boolean }) => void): () => void;
 }
@@ -376,6 +383,17 @@ const bridge: RamulusDesktopBridge = {
     loadExtension: (profileId) => ipcRenderer.invoke("ramulus:browser-extensions-load", profileId),
     removeExtension: (profileId, extensionId) =>
       ipcRenderer.invoke("ramulus:browser-extensions-remove", profileId, extensionId),
+    browserActivity: (id, action) => ipcRenderer.invoke("ramulus:browser-activity", id, action),
+    onBrowserActivity: (listener) => {
+      const handler = (_event: Electron.IpcRendererEvent, id: string, count: number) => listener(id, count);
+      ipcRenderer.on("ramulus:browser-activity-changed", handler);
+      return () => ipcRenderer.removeListener("ramulus:browser-activity-changed", handler);
+    },
+    onSearchSelection: (listener) => {
+      const handler = (_event: Electron.IpcRendererEvent, id: number, query: string) => listener(id, query);
+      ipcRenderer.on("ramulus:browser-search-selection", handler);
+      return () => ipcRenderer.removeListener("ramulus:browser-search-selection", handler);
+    },
     onOpenTab: (listener) => {
       const handler = (_event: Electron.IpcRendererEvent, payload: { guestId: number; url: string }) => {
         if (payload && typeof payload.guestId === "number" && typeof payload.url === "string") listener(payload);
@@ -406,6 +424,13 @@ const bridge: RamulusDesktopBridge = {
       };
       ipcRenderer.on("ramulus:browser-error-count", handler);
       return () => ipcRenderer.removeListener("ramulus:browser-error-count", handler);
+    },
+    onPasskeyHint: (listener) => {
+      const handler = (_event: Electron.IpcRendererEvent, guestId: number) => {
+        if (Number.isSafeInteger(guestId)) listener(guestId);
+      };
+      ipcRenderer.on("ramulus:browser-passkey-hint", handler);
+      return () => ipcRenderer.removeListener("ramulus:browser-passkey-hint", handler);
     },
     onGuestCrashed: (listener) => {
       const handler = (_event: Electron.IpcRendererEvent, payload: { guestId: number; reason: string }) => {

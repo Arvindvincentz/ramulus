@@ -14,7 +14,7 @@ import { I18nProvider } from "../../i18n.tsx";
 import { Markdown, stabilizeStreamingMarkdown } from "../../markdown.tsx";
 import { webPlatform } from "../../platform.ts";
 import { createShellApi } from "../../shell/api.ts";
-import { ShellContext } from "../../shell/context.ts";
+import { ShellContext, TabVisibilityContext } from "../../shell/context.ts";
 import { createUiStore, UiContext } from "../../state/ui-store.ts";
 import { OverlayLayer, OverlayProvider, useOverlays } from "../../ui/overlays.tsx";
 import { createWorkbenchActions } from "../actions.tsx";
@@ -170,6 +170,56 @@ describe("ramulus-genui Workbench rendering, live theme kit, security invariants
     expect(scripts.three).toContain("isDragging");
     for (const [name, src] of Object.entries(scripts)) {
       expect(() => new Function(src!), `offline GenUI bundle "${name}" must parse cleanly`).not.toThrow();
+    }
+  });
+
+  it("pauses and resumes a retained GenUI document without changing its source or iframe", () => {
+    function Card() {
+      const [hidden, setHidden] = useState(false);
+      return (
+        <TabVisibilityContext.Provider value={hidden}>
+          <button type="button" onClick={() => setHidden(!hidden)}>
+            Switch tab
+          </button>
+          <InlineGenui
+            directive={{ id: "gen_motion", title: "Live chart" }}
+            documentOverride={{
+              id: "gen_motion",
+              ownerKind: "agent",
+              ownerId: "a-1",
+              workspaceId: "w-1",
+              turnId: null,
+              title: "Live chart",
+              summary: "",
+              kind: "diagram",
+              libs: [],
+              heightHint: 240,
+              sha256: "test",
+              sizeBytes: 20,
+              createdAt: 1,
+              ref: '::genui{id="gen_motion" title="Live chart"}',
+              html: "<div>Chart</div>",
+            }}
+          />
+        </TabVisibilityContext.Provider>
+      );
+    }
+    const view = renderInWorkbench(<Card />);
+    try {
+      const frame = view.container.querySelector<HTMLIFrameElement>("iframe.genui-frame")!;
+      const doc = frame.getAttribute("srcdoc")!;
+      const nonce = /"nonce":"([^"]+)"/.exec(doc)?.[1];
+      expect(nonce).toBeTruthy();
+      const post = vi.spyOn(frame.contentWindow!, "postMessage");
+      const button = view.getByText("Switch tab");
+      for (const hidden of [true, false]) {
+        fireEvent.click(button);
+        expect(post).toHaveBeenCalledWith({ __ramulusGenuiMotion: true, nonce, hidden }, "*");
+        expect(view.container.querySelector("iframe.genui-frame")).toBe(frame);
+        expect(frame.getAttribute("srcdoc")).toBe(doc);
+      }
+    } finally {
+      view.dispose();
     }
   });
 

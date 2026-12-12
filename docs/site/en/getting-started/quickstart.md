@@ -1,6 +1,6 @@
 ---
 title: Quick Start
-description: Download Ramulus, start the local Workbench with npm or run from source. Connect a coding Agent and open your first workspace.
+description: Start with npm and a local PWA, open ramulus.app to connect a computer, or download Desktop. Projects and Agents run on the computer you connect.
 section: getting-started
 order: 2
 ---
@@ -9,14 +9,7 @@ order: 2
 
 [简体中文](../../zh-CN/getting-started/quickstart.md)
 
-Choose the [Beta 1 installer](https://github.com/ramulus-ai/ramulus/releases/tag/v0.1.0-beta.1) for your system and processor. Desktop includes the local Host and CLI.
-
-- macOS · Apple Silicon (arm64) / Intel (x64) · `.dmg`
-- Windows · x64 · `.exe`
-- Linux · x64 · `.AppImage`, `.deb`, `.rpm`
-- Android · signed `.apk` · pair with a Host on your computer
-
-The macOS builds lack Apple notarization and the Windows installer is unsigned. Your system may block first launch. See [GitHub Releases](https://github.com/ramulus-ai/ramulus/releases) for checksums and release notes.
+Start with [npm and a local PWA](#npm), open [ramulus.app](https://ramulus.app) to connect a computer, or download Desktop. Projects and Agents run on the computer you connect.
 
 ## npm
 
@@ -28,7 +21,35 @@ npx --yes --ignore-scripts ramulus-ai@beta
 
 The launcher reuses a connected local Host or downloads and verifies one for macOS (arm64 or x64), Windows x64 or Linux x64 with glibc. Keep the terminal open while the Host runs in the foreground.
 
+**Install the local PWA.** Choose **Settings → General → Install Ramulus** and confirm in your browser. Use the same browser profile and port next time. If `--help` lists `pwa`, `ramulus-ai pwa` can also start a background Host after confirmation. Beta 2 runs in the foreground by default.
+
 Append `serve` to run without a browser. Append `app .` to open the current folder in Desktop or launch its installer.
+
+## Start from ramulus.app
+
+Open [ramulus.app](https://ramulus.app) in your browser or as an installed PWA. Choose **Pair a computer** for an existing invitation. To start on this computer, copy the following command into its terminal instead.
+
+```sh
+npx --yes --ignore-scripts ramulus-ai@beta web --pair
+```
+
+The local window is ready to use. Add your project folder there.
+
+- **Beta 2** — Open **Device pairing → Create device invitation** and review permissions. On the same computer, use **Add custom address** with the local Workbench address (default `http://127.0.0.1:14317`). Create and copy the invitation, then choose **Pair a computer → Paste invite / file** in the original window.
+- In builds with **Connect to ramulus.app**, select it under **Settings → General**, review access to all workspaces and confirm pairing. Allow local network access if prompted.
+
+Use one app icon. The two addresses store separate sessions. In the same browser profile, refresh the original window if needed. To use a phone or tablet, [pair it with a reachable Host](../guides/multi-host-and-relay.md).
+
+## Download Desktop or Android
+
+Choose the [Beta 1 installer](https://github.com/ramulus-ai/ramulus/releases/tag/v0.1.0-beta.1) for your system and processor. Desktop includes the local Host and CLI.
+
+- macOS · Apple Silicon (arm64) / Intel (x64) · `.dmg`
+- Windows · x64 · `.exe`
+- Linux · x64 · `.AppImage`, `.deb`, `.rpm`
+- Android · signed `.apk` · pair with a Host on your computer
+
+The macOS builds lack Apple notarization and the Windows installer is unsigned. Your system may block first launch. See [GitHub Releases](https://github.com/ramulus-ai/ramulus/releases) for checksums and release notes.
 
 ## Portable Linux Host · Beta 3
 

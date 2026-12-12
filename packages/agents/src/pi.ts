@@ -383,9 +383,12 @@ async function readCatalog(
   signal?.addEventListener("abort", onAbort, { once: true });
   try {
     const [state, models] = await Promise.all([
-      channel.command({ type: "get_state" }, 22_000),
+      // State supplies defaults only. A missing state reply must not erase a
+      // successful catalog or lead us to guess which provider is signed out.
+      channel.command({ type: "get_state" }, 22_000).catch(() => ({})),
       channel.command({ type: "get_available_models" }, 22_000),
     ]);
+    signal?.throwIfAborted();
     return { state, models: arr(models.models).map(obj) };
   } finally {
     signal?.removeEventListener("abort", onAbort);
@@ -468,6 +471,7 @@ async function probePiLogin(
   const catalogProviderSet = new Set(catalogProviders);
   const accounts: AccountSummary[] = [];
   let currentAuthed: boolean | null = null;
+  let incomplete = false;
   const providerList = Array.from(providers);
   let cursor = 0;
 
@@ -551,6 +555,8 @@ async function probePiLogin(
         } else if (provider === currentProvider) {
           currentAuthed = false;
         }
+      } else {
+        incomplete = true;
       }
     }
   };
@@ -562,7 +568,12 @@ async function probePiLogin(
 
   let state: ProbeLoginReport["state"] = "unknown";
   let authState: ExecutorAuthInfo["state"] = "unknown";
-  if (accounts.length > 0 && currentAuthed !== false) {
+  // Bound optional provider checks separately from RPC discovery. A slow
+  // provider must not take the entire catalog down with it.
+  if (incomplete || signal?.aborted) {
+    state = "partial";
+    authState = accounts.length ? "partial" : "unknown";
+  } else if (accounts.length > 0 && currentAuthed !== false) {
     state = "ready";
     authState = "authenticated";
   } else if (accounts.length > 0 && currentAuthed === false) {
@@ -575,6 +586,9 @@ async function probePiLogin(
 
   return {
     state,
+    ...(incomplete || signal?.aborted
+      ? { message: "Pi returned models but some provider checks did not finish." }
+      : {}),
     models: toModels(catalog, configured.defaultThinkingLevel),
     auth: {
       topology: "multi-provider",
@@ -2124,8 +2138,9 @@ export function createPiAdapter(options: AdapterOptions): AgentAdapter {
         ...(signal ? { signal } : {}),
         ...(probeOptions?.binaryOverride !== undefined ? { explicitBinary: probeOptions.binaryOverride } : {}),
         login: async (binary, env, sig): Promise<ProbeLoginReport> => {
+          const deadline = AbortSignal.timeout(32_000);
           const catalog = await readCatalog(binary, env, sig, probeOptions?.extraArgs);
-          return probePiLogin(binary, env, catalog, sig);
+          return probePiLogin(binary, env, catalog, sig ? AbortSignal.any([sig, deadline]) : deadline);
         },
       });
     },

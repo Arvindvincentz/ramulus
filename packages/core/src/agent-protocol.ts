@@ -58,6 +58,8 @@ export const Readiness = z.object({
       verifiedAt: z.number().nonnegative(),
     })
     .optional(),
+  /** When a visible client should ask the Host to recheck a populated catalog. */
+  catalogExpiresAt: z.number().nonnegative().optional(),
   /** Host content digest of the complete catalog, also carried by compact projections. */
   modelRevision: z.string().optional(),
   /** True when `models` was projected to a compact subset (default + active) and full list is fetched via `/api/executors/models`. */
@@ -145,6 +147,21 @@ export const ExecutorInfo = z.object({
   capabilities: AgentCapabilities,
 });
 export type ExecutorInfo = z.infer<typeof ExecutorInfo>;
+
+/** A compact omission only requires hydration. Never infer authorization from a cached list. */
+export function executorCatalogNeedsRefresh(exec: ExecutorInfo, now: number): boolean {
+  const r = exec.readiness;
+  if (r.status === "probing") return true;
+  if (!exec.capabilities.modelCatalog || exec.auth?.state === "unauthenticated") return false;
+  if (r.status === "error") return true;
+  if (r.status !== "ready" && r.status !== "partial") return false;
+  return Boolean(
+    r.probeFailure ||
+      r.catalogFallback ||
+      (!r.modelsOmitted && !r.models.length) ||
+      (r.catalogExpiresAt !== undefined && now >= r.catalogExpiresAt),
+  );
+}
 
 export const Mention = z.object({
   kind: z.enum(["file", "agent", "worktree", "skill", "command", "terminal", "browser", "computer"]),
@@ -822,6 +839,8 @@ export interface AgentAdapter {
   readonly name: string;
   readonly protocol: string;
   readonly kind?: "builtin" | "external";
+  /** Absolute discovery budget including native startup and cleanup, subject to the Host ceiling. */
+  readonly probeTimeoutMs?: number;
   probe(
     signal?: AbortSignal,
     envOverride?: EnvRecord,

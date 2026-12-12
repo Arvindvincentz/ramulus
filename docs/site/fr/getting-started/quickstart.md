@@ -1,6 +1,6 @@
 ---
 title: Démarrage rapide
-description: Installez Ramulus, ouvrez votre environnement local avec npm ou lancez Ramulus depuis les sources. Connectez votre premier Agent de programmation.
+description: Vous pouvez lancer une PWA locale avec npm, associer un ordinateur depuis ramulus.app ou télécharger l’application de bureau. Les projets et les Agents s’exécutent sur l’ordinateur connecté.
 section: getting-started
 order: 2
 ---
@@ -9,14 +9,7 @@ order: 2
 
 [English](../../en/getting-started/quickstart.md)
 
-Choisissez le [programme d’installation de la bêta 1](https://github.com/ramulus-ai/ramulus/releases/tag/v0.1.0-beta.1) adapté à votre système et à votre processeur. L’application de bureau inclut le Host local et la CLI.
-
-- macOS · Apple Silicon (arm64) / Intel (x64) · `.dmg`
-- Windows · x64 · `.exe`
-- Linux · x64 · `.AppImage`, `.deb`, `.rpm`
-- Android · fichier `.apk` signé · à associer au Host de votre ordinateur
-
-Les versions macOS ne sont pas encore notariées par Apple et le programme d’installation Windows n’est pas signé. Le système peut bloquer le premier lancement. Consultez les sommes de contrôle et les notes de version sur [GitHub Releases](https://github.com/ramulus-ai/ramulus/releases).
+Vous pouvez [lancer une PWA locale avec npm](#npm), associer un ordinateur depuis [ramulus.app](https://ramulus.app) ou télécharger l’application de bureau. Les projets et les Agents s’exécutent sur l’ordinateur connecté.
 
 ## npm
 
@@ -28,7 +21,35 @@ npx --yes --ignore-scripts ramulus-ai@beta
 
 Le lanceur réutilise un Host local connecté ou télécharge et vérifie la version adaptée à macOS (arm64 ou x64), Windows x64 ou Linux x64 avec glibc. Gardez le terminal ouvert tant que le Host tourne au premier plan.
 
+**Installez la PWA locale.** Choisissez **Paramètres → Général → Installer Ramulus** et confirmez dans le navigateur. Gardez le même profil et le même port. Si `--help` affiche `pwa`, la commande `ramulus-ai pwa` peut démarrer le Host en arrière-plan après confirmation. La Beta 2 fonctionne au premier plan par défaut.
+
 Ajoutez `serve` à la fin de la commande pour démarrer le Host sans ouvrir de navigateur. Avec `app .`, vous ouvrez le dossier courant dans l’application de bureau ou lancez son programme d’installation.
+
+## Démarrer depuis ramulus.app
+
+Ouvrez [ramulus.app](https://ramulus.app) dans le navigateur ou via la PWA installée. Si vous avez une invitation, choisissez **Associer un ordinateur**. Pour démarrer sur cet ordinateur, copiez cette commande dans son terminal.
+
+```sh
+npx --yes --ignore-scripts ramulus-ai@beta web --pair
+```
+
+Ajoutez le dossier du projet dans la fenêtre locale.
+
+- **Beta 2** — Vérifiez les droits dans **Appairage des appareils → Créer une invitation d’appareil**. Sur le même ordinateur, choisissez **Ajouter une adresse personnalisée** et saisissez l’adresse locale de l’espace de travail (`http://127.0.0.1:14317` par défaut). Créez et copiez l’invitation, puis choisissez **Associer un ordinateur → Coller l’invitation / le fichier** dans la fenêtre initiale.
+- Si **Connecter à ramulus.app** apparaît dans **Paramètres → Général**, sélectionnez cette option, vérifiez les droits sur tous les espaces de travail et confirmez. Autorisez l’accès au réseau local si nécessaire.
+
+Les deux adresses conservent des sessions distinctes. Une seule installation suffit. Dans le même profil, actualisez la fenêtre initiale si nécessaire. Sur téléphone ou tablette, [associez un Host accessible](../guides/multi-host-and-relay.md).
+
+## Télécharger pour ordinateur ou Android
+
+Choisissez le [programme d’installation de la bêta 1](https://github.com/ramulus-ai/ramulus/releases/tag/v0.1.0-beta.1) adapté à votre système et à votre processeur. L’application de bureau inclut le Host local et la CLI.
+
+- macOS · Apple Silicon (arm64) / Intel (x64) · `.dmg`
+- Windows · x64 · `.exe`
+- Linux · x64 · `.AppImage`, `.deb`, `.rpm`
+- Android · fichier `.apk` signé · à associer au Host de votre ordinateur
+
+Les versions macOS ne sont pas encore notariées par Apple et le programme d’installation Windows n’est pas signé. Le système peut bloquer le premier lancement. Consultez les sommes de contrôle et les notes de version sur [GitHub Releases](https://github.com/ramulus-ai/ramulus/releases).
 
 ## Host Linux portable · Beta 3
 

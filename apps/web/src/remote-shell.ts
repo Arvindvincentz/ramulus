@@ -22,6 +22,7 @@ import {
 import {
   type CachedHostTree,
   HostBindingsDocument,
+  isLoopbackHostname,
   normalizePersistedHostBindingsDocument,
   type RemoteHostBinding,
 } from "@ramulus/core";
@@ -60,6 +61,42 @@ export interface WebBindingsStorage {
 
 function emptyBindingsDocument(): HostBindingsDocument {
   return { hosts: [], pending: null };
+}
+
+// The local page navigates to an ordinary /invite#… review in a second tab.
+// Only an explicitly waiting, empty start screen follows the completed grant.
+// Read the latest durable document rather than copying a token from a message
+// or saving the first tab's stale directory over a pending redemption.
+export function watchLocalPairing(
+  storage: WebBindingsStorage,
+  resume: (document: HostBindingsDocument) => void,
+): () => void {
+  const stop = () => {
+    window.removeEventListener("storage", check);
+    window.removeEventListener("pageshow", check);
+    window.clearTimeout(timer);
+  };
+  const check = (event: Event) => {
+    if (event.type === "storage" && (event as StorageEvent).key !== DEFAULT_WEB_REMOTE_BINDINGS_KEY) return;
+    try {
+      const document = storage.load();
+      const { hosts, pending, pendingRotation } = document;
+      const first = hosts[0];
+      if (pending || pendingRotation || hosts.length !== 1 || !first?.enabled) return;
+      const { routes, grant } = first.binding;
+      const route = routes[0];
+      if (grant.revokedAt || grant.expiresAt <= Date.now() || routes.length !== 1 || route?.kind !== "lan") return;
+      if (!isLoopbackHostname(new URL(route.origin).hostname)) return;
+      stop();
+      resume(document);
+    } catch {
+      // Keep the normal storage recovery flow available.
+    }
+  };
+  const timer = window.setTimeout(stop, 10 * 60_000);
+  window.addEventListener("storage", check);
+  window.addEventListener("pageshow", check);
+  return stop;
 }
 
 export function createWebBindingsStorage(storageKey = DEFAULT_WEB_REMOTE_BINDINGS_KEY): WebBindingsStorage {
@@ -102,6 +139,7 @@ interface WebRemoteHostsController {
   saveBindings(hosts: { binding: RemoteHostBinding; enabled: boolean }[]): Promise<void>;
   saveTree(binding: RemoteHostBinding, cached: CachedHostTree | undefined): void;
   flushTrees(): void;
+  adoptFirstPairing(document: HostBindingsDocument): void;
 }
 
 function createWebRemoteHosts(
@@ -243,6 +281,16 @@ function createWebRemoteHosts(
 
   return {
     remoteHosts,
+    adoptFirstPairing(document) {
+      if (pairing || storageError || bindings.hosts.length || bindings.pending || bindings.pendingRotation) return;
+      if (!directory.replaceBindings) return;
+      // The other tab has already committed the device. Hydrate this empty
+      // directory in place without another redemption, write or page reload.
+      bindings = document;
+      void directory.replaceBindings(document.hosts).catch(() => {
+        // The grant is durable. Reloading the app can restore it normally.
+      });
+    },
     saveBindings: (hosts) =>
       save((current) => {
         const prior = new Map(current.hosts.map((row) => [row.binding.hostId, row]));
@@ -337,6 +385,17 @@ export function startWebRemoteWorkbench(root: HTMLElement, options: StartWebRemo
     remoteHosts: manager.remoteHosts,
     consumePendingDeepLinks,
   };
+  const firstConnection = !initialBindings.hosts.length && !initialBindings.pending && !initialStorageError;
+  if (basePlatform.webApp && firstConnection && !initialInvite && !options.storage) {
+    basePlatform.webApp = {
+      ...basePlatform.webApp,
+      watchLocalPairing: () =>
+        watchLocalPairing(storage, (document) => {
+          if (disposed || demoActive || demoLoading || store.getState().hostSources?.length) return;
+          manager?.adoptFirstPairing(document);
+        }),
+    };
+  }
 
   const disposeChunkRecovery = import.meta.env.PROD ? installWebChunkRecovery() : null;
   const resolvedStorageKey = options.storageKey === undefined ? "ramulus.workbench.remote.v1" : options.storageKey;
@@ -432,7 +491,9 @@ export function startWebRemoteWorkbench(root: HTMLElement, options: StartWebRemo
     if (wantsInitialDemo) {
       void enterDemo();
     } else {
-      mountReal(options.autoOnboard ?? true);
+      // Unpaired visitors can start locally, try the demo or pair immediately.
+      // Keep the full guide available on demand and after their first connection.
+      mountReal(!firstConnection && (options.autoOnboard ?? true));
     }
   };
   if (options.catalogReady) {

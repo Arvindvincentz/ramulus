@@ -27,6 +27,8 @@ export const RAMULUS_URLS = {
   github: "https://github.com/ramulus-ai/ramulus",
   githubIssues: "https://github.com/ramulus-ai/ramulus/issues",
   githubReleases: "https://github.com/ramulus-ai/ramulus/releases",
+  // Installer, npm and portable Host releases use independent tags.
+  githubInstallers: "https://github.com/ramulus-ai/ramulus/releases/tag/v0.1.0-beta.1",
   githubSecurity: "https://github.com/ramulus-ai/ramulus/security/advisories/new",
 
   /** Official contact addresses. */

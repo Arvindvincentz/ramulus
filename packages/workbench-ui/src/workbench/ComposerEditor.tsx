@@ -741,6 +741,23 @@ function sameLeadingCommand(a: LeadingCommandState | null, b: LeadingCommandStat
   );
 }
 
+// A rotation can rewrap the caret below a newly shortened editor without
+// changing the selection. Keep the scroll local to the text, including at
+// non-default display zoom. Leave range selections and manual scroll alone.
+function revealCaretAfterResize(dom: HTMLElement) {
+  const doc = dom.ownerDocument;
+  if (doc.activeElement !== dom || !dom.clientHeight || dom.scrollHeight <= dom.clientHeight) return;
+  const selection = doc.getSelection();
+  if (!selection?.isCollapsed || !selection.rangeCount || !dom.contains(selection.focusNode)) return;
+  const caret = selection.getRangeAt(0).getBoundingClientRect();
+  const box = dom.getBoundingClientRect();
+  if (!caret.height || !box.height || !dom.offsetHeight) return;
+  const scale = box.height / dom.offsetHeight;
+  const padding = Math.min(4, Math.max(0, (box.height - caret.height) / (2 * scale)));
+  if (caret.bottom > box.bottom) dom.scrollTop += Math.ceil((caret.bottom - box.bottom) / scale + padding);
+  else if (caret.top < box.top) dom.scrollTop -= Math.ceil((box.top - caret.top) / scale + padding);
+}
+
 function syncDomAttrs(
   ed: Editor,
   ph: string,
@@ -1045,7 +1062,10 @@ export const ComposerEditor = forwardRef<ComposerEditorHandle, ComposerEditorPro
     dom.addEventListener("scroll", scheduleOverflow, { passive: true });
     let overflowRo: ResizeObserver | null = null;
     if (typeof ResizeObserver !== "undefined") {
-      overflowRo = new ResizeObserver(scheduleOverflow);
+      overflowRo = new ResizeObserver(() => {
+        revealCaretAfterResize(dom);
+        scheduleOverflow();
+      });
       overflowRo.observe(dom);
     }
     const flushOverflow = () => {

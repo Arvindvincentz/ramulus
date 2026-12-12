@@ -29,7 +29,13 @@ import {
   STAGE_SCALE_MAX,
   STAGE_SCALE_MIN,
 } from "../theme-chrome.ts";
-import { type AmbientBackdropPreset, DEFAULT_AMBIENT_BACKDROP, isAmbientBackdropPreset } from "./ambient-backdrop.ts";
+import {
+  type AmbientBackdropPreset,
+  DEFAULT_AMBIENT_BACKDROP,
+  DEFAULT_BACKDROP_BLUR,
+  isAmbientBackdropPreset,
+  MAX_BACKDROP_BLUR,
+} from "./ambient-backdrop.ts";
 import {
   type ComposerMemoryPrefs,
   defaultComposerMemoryPrefs,
@@ -514,14 +520,16 @@ export interface Prefs {
   sessionsGroupBy: "agent" | "kind";
   /** Device-local light-mode translucency for in-app surfaces and supported native window chrome (0–100). */
   glass: number;
-  /** Device-local dark-mode translucency (lower default for deep smoked glass legibility, 0–100). */
+  /** Device-local dark-mode translucency (0–100). */
   darkGlass: number;
   /** Optional device-local light-mode stage translucency override (`null` = follow master translucency, 0–100). */
   stageGlass: number | null;
   /** Optional device-local dark-mode stage translucency override (`null` = follow master translucency, 0–100). */
   darkStageGlass: number | null;
-  /** Device-local ambient backdrop preset behind translucent chrome/stages on platforms without OS window vibrancy. */
+  /** Device-local photo controls. Null opacity uses the default for this window material. */
   backdrop: AmbientBackdropPreset;
+  backdropOpacity: number | null;
+  backdropBlur: number;
   /** Desktop UI zoom factor (device-local). */
   zoom: number;
   /** Device-local center stage content scale multiplier (0.75–1.5, default 1; desktop & tablet). */
@@ -719,13 +727,49 @@ function sanitizeBrowserSettings(raw: unknown): BrowserSettings {
   };
 }
 
-interface BrowserData {
-  profiles: BrowserProfile[];
-  activeProfileId: string;
+interface BrowserLibrary {
   history: BrowserHistoryItem[];
   bookmarks: BrowserBookmark[];
   dismissedSuggested: string[];
+}
+
+interface BrowserData {
+  profiles: BrowserProfile[];
+  activeProfileId: string;
+  libraries: Record<string, BrowserLibrary>;
   settings: BrowserSettings;
+}
+
+const emptyLibrary: BrowserLibrary = { history: [], bookmarks: [], dismissedSuggested: [] };
+
+export function browserLibrary(data: BrowserData, id: string): BrowserLibrary {
+  return Object.hasOwn(data.libraries, id) ? (data.libraries[id] ?? emptyLibrary) : emptyLibrary;
+}
+
+export function updateBrowserLibrary(data: BrowserData, id: string, patch: Partial<BrowserLibrary>): BrowserData {
+  return { ...data, libraries: { ...data.libraries, [id]: { ...browserLibrary(data, id), ...patch } } };
+}
+
+function restoreBrowserLibraries(raw: (Partial<BrowserData> & Partial<BrowserLibrary>) | undefined) {
+  // Old shared records have no trustworthy owner. Migrate them to the default profile only.
+  const entries = raw?.libraries ? Object.entries(raw.libraries) : [["default", raw] as const];
+  return Object.fromEntries(
+    entries.flatMap(([id, library]) => {
+      if (!/^[a-z0-9_-]{1,32}$/i.test(id) || !library) return [];
+      return [
+        [
+          id,
+          {
+            history: Array.isArray(library.history) ? library.history.slice(0, 300) : [],
+            bookmarks: Array.isArray(library.bookmarks) ? library.bookmarks.slice(0, 200) : [],
+            dismissedSuggested: Array.isArray(library.dismissedSuggested)
+              ? library.dismissedSuggested.slice(0, 100)
+              : [],
+          },
+        ] as const,
+      ];
+    }),
+  );
 }
 
 export interface BrowserTab {
@@ -758,9 +802,7 @@ function defaultBrowserData(): BrowserData {
   return {
     profiles: [{ id: "default", name: "Default" }],
     activeProfileId: "default",
-    history: [],
-    bookmarks: [],
-    dismissedSuggested: [],
+    libraries: {},
     settings: defaultBrowserSettings(),
   };
 }
@@ -999,6 +1041,8 @@ export function defaultPrefs(): Prefs {
     stageGlass: null,
     darkStageGlass: null,
     backdrop: DEFAULT_AMBIENT_BACKDROP,
+    backdropOpacity: null,
+    backdropBlur: DEFAULT_BACKDROP_BLUR,
     zoom: 1,
     stageScale: STAGE_SCALE_DEFAULT,
     textScale: "standard",
@@ -1285,6 +1329,16 @@ function sanitizePrefs(raw: unknown, fallback: Prefs = defaultPrefs()): Prefs {
     stageGlass: sanitizedStageGlass,
     darkStageGlass: sanitizedDarkStageGlass,
     backdrop: isAmbientBackdropPreset(p.backdrop) ? p.backdrop : fallback.backdrop,
+    backdropOpacity:
+      p.backdropOpacity === null
+        ? null
+        : typeof p.backdropOpacity === "number" && Number.isFinite(p.backdropOpacity)
+          ? Math.max(0, Math.min(100, Math.round(p.backdropOpacity)))
+          : fallback.backdropOpacity,
+    backdropBlur:
+      typeof p.backdropBlur === "number" && Number.isFinite(p.backdropBlur)
+        ? Math.max(0, Math.min(MAX_BACKDROP_BLUR, Math.round(p.backdropBlur)))
+        : fallback.backdropBlur,
     zoom:
       typeof p.zoom === "number" && Number.isFinite(p.zoom)
         ? Math.max(DISPLAY_ZOOM_MIN, Math.min(DISPLAY_ZOOM_MAX, p.zoom))
@@ -1809,11 +1863,7 @@ function mergePersistedUiState(persisted: Partial<UiState> | null, current: UiSt
   const browserData: BrowserData = {
     profiles: safeProfiles,
     activeProfileId,
-    history: Array.isArray(rawBrowserData?.history) ? rawBrowserData.history.slice(0, 300) : [],
-    bookmarks: Array.isArray(rawBrowserData?.bookmarks) ? rawBrowserData.bookmarks.slice(0, 200) : [],
-    dismissedSuggested: Array.isArray(rawBrowserData?.dismissedSuggested)
-      ? rawBrowserData.dismissedSuggested.slice(0, 100)
-      : [],
+    libraries: restoreBrowserLibraries(rawBrowserData),
     settings: sanitizeBrowserSettings(rawBrowserData?.settings),
   };
   const rawBrowsers = p.browsers && typeof p.browsers === "object" ? p.browsers : {};
@@ -1821,10 +1871,9 @@ function mergePersistedUiState(persisted: Partial<UiState> | null, current: UiSt
   for (const [key, value] of Object.entries(rawBrowsers)) {
     if (!value || typeof value !== "object") continue;
     const tab = value as Partial<BrowserTab>;
-    const profileId =
-      typeof tab.profileId === "string" && safeProfiles.some((row) => row.id === tab.profileId)
-        ? tab.profileId
-        : activeProfileId;
+    // Never replay a deleted profile's URL in a different cookie partition.
+    if (typeof tab.profileId === "string" && !safeProfiles.some((row) => row.id === tab.profileId)) continue;
+    const profileId = typeof tab.profileId === "string" ? tab.profileId : activeProfileId;
     browsers[key] = {
       ...defaultBrowserTab(profileId),
       url: typeof tab.url === "string" ? tab.url : "",

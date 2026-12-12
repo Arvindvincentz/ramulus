@@ -295,8 +295,8 @@ function applySavedBootPrefs(documentElement: HTMLElement, win: BootWindow): Boo
   let customThemeId: string | null = null;
   let darkCustomThemeId: string | null = null;
   let appearance: "light" | "dark" | "system" = "light";
-  let glass = 0;
-  let darkGlass = 0;
+  let glass = 30;
+  let darkGlass = 30;
   let hasGlass = false;
   let hasDarkGlass = false;
   let stageGlass: number | null = null;

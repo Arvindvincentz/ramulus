@@ -2674,21 +2674,34 @@ body[data-img-lightbox="gallery"] .toast-host:not([data-placement="top"]) {
   position: relative;
   width: 100%;
   min-width: 0;
+  /* Leave the caret legible even in a one-line viewport above the keyboard. */
+  --editor-fade-top: min(18px, 14%);
+  --editor-fade-bottom: calc(100% - min(22px, 14%));
 }
 .composer-editor-wrap.is-hidden {
   display: none;
 }
 .composer-editor-wrap[data-overflow-top="true"] .composer-editor {
-  -webkit-mask-image: linear-gradient(to bottom, transparent 0%, #000 18px, #000 100%);
-  mask-image: linear-gradient(to bottom, transparent 0%, #000 18px, #000 100%);
+  -webkit-mask-image: linear-gradient(to bottom, transparent, #000 var(--editor-fade-top));
+  mask-image: linear-gradient(to bottom, transparent, #000 var(--editor-fade-top));
 }
 .composer-editor-wrap[data-overflow-bottom="true"] .composer-editor {
-  -webkit-mask-image: linear-gradient(to bottom, #000 0%, #000 calc(100% - 22px), transparent 100%);
-  mask-image: linear-gradient(to bottom, #000 0%, #000 calc(100% - 22px), transparent 100%);
+  -webkit-mask-image: linear-gradient(to bottom, #000 var(--editor-fade-bottom), transparent);
+  mask-image: linear-gradient(to bottom, #000 var(--editor-fade-bottom), transparent);
 }
 .composer-editor-wrap[data-overflow-top="true"][data-overflow-bottom="true"] .composer-editor {
-  -webkit-mask-image: linear-gradient(to bottom, transparent 0%, #000 18px, #000 calc(100% - 22px), transparent 100%);
-  mask-image: linear-gradient(to bottom, transparent 0%, #000 18px, #000 calc(100% - 22px), transparent 100%);
+  -webkit-mask-image: linear-gradient(
+    to bottom,
+    transparent,
+    #000 var(--editor-fade-top) var(--editor-fade-bottom),
+    transparent
+  );
+  mask-image: linear-gradient(
+    to bottom,
+    transparent,
+    #000 var(--editor-fade-top) var(--editor-fade-bottom),
+    transparent
+  );
 }
 .composer .composer-editor {
   position: relative;

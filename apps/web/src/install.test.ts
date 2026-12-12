@@ -1,3 +1,5 @@
+import { parseHostInviteInput } from "@ramulus/client";
+import { type HostInvitation, RAMULUS_URLS } from "@ramulus/core";
 import { describe, expect, it, vi } from "vitest";
 import { createWebAppInstallation } from "./install.ts";
 
@@ -11,6 +13,53 @@ function browser({ secure = true, standalone = false } = {}): Window {
 }
 
 describe("Workbench web app installation", () => {
+  it("only offers a local handoff at the top-level loopback origin and never grants administration", async () => {
+    const win = browser();
+    const origin = "http://127.0.0.1:17411";
+    const assign = vi.fn();
+    const local = { kind: "lan", origin } as const;
+    const other = { kind: "tailscale", origin: "https://other.ts.net" } as const;
+    const invitation: HostInvitation = {
+      id: "inv-1",
+      hostId: "local",
+      dataEpoch: "epoch-1",
+      publicKey: "K".repeat(43),
+      code: "A".repeat(43),
+      shortCode: "0123-ABCD",
+      expiresAt: Date.now() + 60_000,
+      routes: [local, other],
+    };
+    const invite = vi.fn(async () => invitation);
+    Object.assign(win, { top: win, location: { hostname: "example.org", origin, assign } });
+    expect(createWebAppInstallation(win, { invite }).connectToWebApp).toBeUndefined();
+    Object.assign(win.location, { hostname: "127.0.0.1" });
+    Object.assign(win, { top: {} });
+    expect(createWebAppInstallation(win, { invite }).connectToWebApp).toBeUndefined();
+    Object.assign(win, { top: win });
+    expect(createWebAppInstallation(win).connectToWebApp).toBeUndefined();
+    const app = createWebAppInstallation(win, { invite });
+    expect(invite).not.toHaveBeenCalled();
+    await app.connectToWebApp?.();
+    expect(invite).toHaveBeenCalledWith({
+      scope: "all_workspaces",
+      capabilities: ["read", "operate"],
+      lanOrigin: origin,
+      relay: false,
+    });
+    const url = new URL(assign.mock.calls[0]?.[0]);
+    expect(url.origin + url.pathname + url.search).toBe(RAMULUS_URLS.webInvite);
+    const parsed = parseHostInviteInput(url.href);
+    expect(parsed.kind).toBe("invitation");
+    if (parsed.kind !== "invitation") throw new Error("missing invitation");
+    expect(parsed.invitation.routes).toEqual([local]);
+    expect(parsed.invitation.shortCode).toBeUndefined();
+    for (const change of [{ routes: [other] }, { expiresAt: Date.now() - 1 }]) {
+      invite.mockResolvedValueOnce({ ...invitation, ...change });
+      await expect(app.connectToWebApp?.()).rejects.toThrow("invalid_invite");
+    }
+    expect(assign).toHaveBeenCalledOnce();
+  });
+
   it("offers one browser prompt after the event and exposes manual installation after dismissal", async () => {
     const win = browser();
     const app = createWebAppInstallation(win);

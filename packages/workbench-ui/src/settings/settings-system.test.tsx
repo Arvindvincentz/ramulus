@@ -9,6 +9,7 @@ import { createFixtureClient } from "../fixtures/index.ts";
 import type { T } from "../i18n.tsx";
 import { resolvePreferencesSyncTarget } from "../model/use-prefs-sync.ts";
 import { webPlatform } from "../platform.ts";
+import { clearWorkbenchCustomBackdrop, loadWorkbenchCustomBackdrop } from "../state/ambient-backdrop.ts";
 import { OUTBOX_STORAGE_KEY, outboxStore, setOutboxStorageKey } from "../state/outbox-store.ts";
 import { defaultShortcutPrefs, formatChordText } from "../state/shortcuts.ts";
 import {
@@ -87,10 +88,10 @@ function makeExecutor(id: string, name: string, models: ExecutorInfo["readiness"
   };
 }
 
-function mountWorkbench(storageKey: string | null = null) {
+function mountWorkbench(storageKey: string | null = null, platform = webPlatform()) {
   const client = createFixtureClient({ script: false, latencyMs: 0 });
   const store = createHostStore(client, { reconnectDelayMs: 50 });
-  const rendered = render(<Workbench store={store} platform={webPlatform()} storageKey={storageKey} />);
+  const rendered = render(<Workbench store={store} platform={platform} storageKey={storageKey} />);
   return {
     ...rendered,
     store,
@@ -816,42 +817,130 @@ describe("Settings, Customization & Shortcuts UI Integration", () => {
     }
   });
 
-  it("defaults translucency to 0% for both light and dark and persists each appearance independently when opted in", async () => {
+  it("keeps the macOS desktop visible while switching optional ambient tints", async () => {
+    const app = mountWorkbench(null, { ...webPlatform(), window: { translucency: true } });
+    try {
+      const dlg = await openAppearanceSettings();
+      const root = document.documentElement;
+      const choices = within(dlg).getByRole("group", { name: "氛围底布" });
+      const desktop = within(choices).getByRole("button", { name: "系统桌面" });
+      expect(desktop.getAttribute("aria-pressed")).toBe("true");
+      expect(within(choices).getAllByRole("button")).toHaveLength(6);
+      fireEvent.click(within(choices).getByRole("button", { name: "晨雾极光" }));
+      await waitFor(() => expect(root.dataset.backdrop).toBe("aurora"));
+      expect(root.hasAttribute("data-native-translucency")).toBe(true);
+      expect(root.dataset.backdropActive).toBeUndefined();
+      expect(dlg.querySelector(".disp-prev-desk")?.getAttribute("data-backdrop-preview")).toBe("native");
+      fireEvent.click(desktop);
+      await waitFor(() => expect(root.dataset.backdrop).toBe("palette"));
+    } finally {
+      app.dispose();
+    }
+  });
+
+  it("blends a local photo with native vibrancy, shares the preview, and restores the desktop on removal", async () => {
+    const app = mountWorkbench(null, { ...webPlatform(), window: { translucency: true } });
+    const originalCreate = URL.createObjectURL;
+    const originalRevoke = URL.revokeObjectURL;
+    const decode = vi.spyOn(HTMLImageElement.prototype, "decode").mockResolvedValue(undefined);
+    let seq = 0;
+    URL.createObjectURL = vi.fn(() => `blob:photo-${++seq}`);
+    URL.revokeObjectURL = vi.fn();
+    try {
+      const dlg = await openAppearanceSettings();
+      const root = document.documentElement;
+      const choices = within(dlg).getByRole("group", { name: "氛围底布" });
+      const photo = within(choices).getByRole("button", { name: "自定义" });
+      const input = dlg.querySelector<HTMLInputElement>('.set-row-backdrop input[type="file"]')!;
+      const pick = vi.spyOn(input, "click").mockImplementation(() => {});
+      await waitFor(() => expect(photo.hasAttribute("disabled")).toBe(false));
+      fireEvent.click(photo);
+      expect(pick).toHaveBeenCalledOnce();
+      expect(root.dataset.backdrop).toBe("palette");
+      const upload = () =>
+        fireEvent.change(input, { target: { files: [new File(["photo"], "a.jpg", { type: "image/jpeg" })] } });
+      upload();
+      const slider = (name: string) => within(dlg).getByRole("slider", { name }) as HTMLInputElement;
+      await waitFor(() => expect(root.dataset.backdrop).toBe("custom"));
+      const canvas = () => document.querySelector<HTMLElement>(".rm-backdrop-img");
+      const preview = () => dlg.querySelector<HTMLElement>(".disp-prev-desk > .rm-backdrop-img");
+      expect(root.dataset.backdropActive).toBeUndefined();
+      expect(root.hasAttribute("data-native-translucency")).toBe(true);
+      expect(canvas()?.style.backgroundImage).toContain("blob:photo-1");
+      expect(preview()?.style.backgroundImage).toBe(canvas()?.style.backgroundImage);
+      expect(slider("图片不透明度").value).toBe("70");
+      expect(slider("图片模糊度").value).toBe("20");
+      fireEvent.change(slider("图片不透明度"), { target: { value: "45" } });
+      fireEvent.change(slider("图片模糊度"), { target: { value: "12" } });
+      expect(canvas()?.style.opacity).toBe("0.45");
+      expect(preview()?.style.opacity).toBe("0.45");
+      expect(canvas()?.style.getPropertyValue("--photo-blur")).toBe("12px");
+      expect(preview()?.style.getPropertyValue("--photo-blur")).toBe("3px");
+      fireEvent.change(slider("透明度"), { target: { value: "0" } });
+      expect(canvas()).toBeNull();
+      fireEvent.change(slider("透明度"), { target: { value: "30" } });
+      fireEvent.click(within(choices).getByRole("button", { name: "系统桌面" }));
+      expect(canvas()).toBeNull();
+      fireEvent.click(photo);
+      expect(pick).toHaveBeenCalledOnce();
+      expect(canvas()?.style.opacity).toBe("0.45");
+      upload();
+      await waitFor(() => expect(canvas()?.style.backgroundImage).toContain("blob:photo-2"));
+      expect(URL.revokeObjectURL).toHaveBeenCalledWith("blob:photo-1");
+      fireEvent.click(within(dlg).getByRole("button", { name: "恢复默认 · 图片不透明度" }));
+      expect(canvas()?.style.opacity).toBe("0.7");
+      fireEvent.click(within(dlg).getByRole("button", { name: "移除" }));
+      await waitFor(() => expect(root.dataset.backdrop).toBe("palette"));
+      expect(canvas()).toBeNull();
+      expect(await loadWorkbenchCustomBackdrop()).toBeNull();
+      expect(URL.revokeObjectURL).toHaveBeenCalledWith("blob:photo-2");
+    } finally {
+      app.dispose();
+      await clearWorkbenchCustomBackdrop();
+      URL.createObjectURL = originalCreate;
+      URL.revokeObjectURL = originalRevoke;
+      decode.mockRestore();
+    }
+  });
+
+  it("keeps photo adjustments device-local", () => {
+    const prefs = { ...defaultPrefs(), backdrop: "custom" as const, backdropOpacity: 0, backdropBlur: 0 };
+    const exported = extractSyncedPrefs(prefs);
+    expect(exported.data).not.toHaveProperty("backdrop");
+    expect(exported.data).not.toHaveProperty("backdropOpacity");
+    expect(exported.data).not.toHaveProperty("backdropBlur");
+    expect(applySyncedPrefs(prefs, exported)).toMatchObject({
+      backdrop: "custom",
+      backdropOpacity: 0,
+      backdropBlur: 0,
+    });
+  });
+
+  it("defaults both appearances to 30% and resets each separately without overwriting an explicit zero", async () => {
     const app = mountWorkbench();
     try {
       const dlg = await openAppearanceSettings();
       const slider = within(dlg).getByRole("slider", { name: "透明度" }) as HTMLInputElement;
       const resetBtn = within(dlg).getByRole("button", { name: "恢复默认 · 透明度" }) as HTMLButtonElement;
+      const expectGlass = (value: number) => {
+        expect(slider.value).toBe(String(value));
+        expect(document.documentElement.style.getPropertyValue("--glass-surface")).toBe(String(value / 100));
+        expect(resetBtn.disabled).toBe(value === 30);
+      };
 
-      // Light mode defaults to 0% opaque for smooth performance on resource-constrained hosts
-      expect(slider.value).toBe("0");
-      expect(document.documentElement.style.getPropertyValue("--glass-surface")).toBe("0");
-      expect(resetBtn.disabled).toBe(true);
-
-      // Opt Light translucency into 30%
-      fireEvent.change(slider, { target: { value: "30" } });
-      await waitFor(() => expect(document.documentElement.style.getPropertyValue("--glass-surface")).toBe("0.3"));
-      expect(resetBtn.disabled).toBe(false);
-
-      // Switch to Dark mode -> still defaults independently to 0%
+      expectGlass(30);
+      fireEvent.change(slider, { target: { value: "0" } });
+      await waitFor(() => expectGlass(0));
       fireEvent.click(within(dlg).getByRole("button", { name: "深色" }));
-      await waitFor(() => expect(document.documentElement.dataset.appearance).toBe("dark"));
-      await waitFor(() => expect(slider.value).toBe("0"));
-      expect(document.documentElement.style.getPropertyValue("--glass-surface")).toBe("0");
-      expect(resetBtn.disabled).toBe(true);
-
-      // Adjust Dark translucency to 20% and confirm Reset restores 0% without affecting Light (30%)
+      await waitFor(() => expectGlass(30));
       fireEvent.change(slider, { target: { value: "20" } });
-      await waitFor(() => expect(document.documentElement.style.getPropertyValue("--glass-surface")).toBe("0.2"));
-      expect(resetBtn.disabled).toBe(false);
+      await waitFor(() => expectGlass(20));
       fireEvent.click(resetBtn);
-      await waitFor(() => expect(document.documentElement.style.getPropertyValue("--glass-surface")).toBe("0"));
-
-      // Switching back to Light restores Light's independent 30% value
+      await waitFor(() => expectGlass(30));
       fireEvent.click(within(dlg).getByRole("button", { name: "浅色" }));
-      await waitFor(() => expect(document.documentElement.dataset.appearance).toBe("light"));
-      await waitFor(() => expect(document.documentElement.style.getPropertyValue("--glass-surface")).toBe("0.3"));
-      expect(slider.value).toBe("30");
+      await waitFor(() => expectGlass(0));
+      fireEvent.click(resetBtn);
+      await waitFor(() => expectGlass(30));
     } finally {
       app.dispose();
     }
@@ -1140,14 +1229,7 @@ describe("Settings, Customization & Shortcuts UI Integration", () => {
       await within(dlg).findByRole("heading", { name: "外观" });
       expect(dlg.querySelector(".disp-prev-desk")).toBeTruthy();
       expect(within(dlg).getByText("自动跟随")).toBeTruthy();
-      expect(document.documentElement.style.getPropertyValue("--stage-tl")).toBe("0");
-
-      // Opt master translucency into 30% so automatic stage follow becomes 10%.
-      const masterSlider = within(dlg).getByRole("slider", { name: "透明度" }) as HTMLInputElement;
-      fireEvent.change(masterSlider, { target: { value: "30" } });
-      await waitFor(() => {
-        expect(document.documentElement.style.getPropertyValue("--stage-tl")).toBe("0.1");
-      });
+      expect(document.documentElement.style.getPropertyValue("--stage-tl")).toBe("0.1");
 
       // Dragging the Stage translucency slider overrides follow mode and shows Restore Follow button.
       const stageSlider = within(dlg).getByLabelText("主区透明度") as HTMLInputElement;

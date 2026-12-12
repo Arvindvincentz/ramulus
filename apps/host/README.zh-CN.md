@@ -105,6 +105,8 @@ Agent 权限偏好保存在 Host SQLite 中，通过快照和 `host.permissions.
 
 ## Agent 权限、Worktree、编排与 Peer Host
 
+浏览器的登录接管状态会在页面跳转和用户切换至虚拟屏后保留。接管期间 Agent 无法取得输入租约或切换浏览器后端。切换成功后，Host 会忽略原桌面标签页延迟到达的状态更新。参见[通行密钥登录](../../docs/zh-CN/architecture/browser.md#通行密钥登录)。
+
 - **统一 Agent 权限与最小硬红线拦截（`src/application/agents/access.ts`）**：每个派生的 Agent 都会获得 Host 签发的 `Ramulus-Agent` 会话令牌，其实时 `AgentPrincipal` 直接派生自 `Agent` 记录（`permissionMode: "read-only" | "ask" | "auto" | "full"`、`allowedPeerHostIds`、可选内部 `scopeFence`：`spec`、工作区/仓库族拓扑以及 `parentId`/`spawnedByAgentId` 委派谱系），不再存在独立的 `agent_grants` 表或 `GrantPreset` 层。常规交互工作区会话（`ask` / `auto` / `full`）默认拥有完整的工作区级能力（涵盖 Worktree、编排、Spec、GenUI、计划、非 Hook 能力库管理与 `computer.*`），同时 `AgentAccessService` 严格执行最小硬红线：仅限人类操作者的审批与控制面路由（`agent.answer`、Hook/计划执行治理、能力库设置/原生同步、知识提升/Spec 批准、`project.delete`、Computer `emergencyStop`/`handoff.resume`/`settings.update` 以及 Host 管理/Vault/Peer 管理）、Pinned Agent Mode、工作区/仓库族可见性（同样由 `ComputerCoordinator.assertSessionVisible` 强制执行）、统一 `read-only` 只读拦截、内部领域栅栏（`spec`）、零信任 `allowedPeerHostIds`、Pet 角色/非受信任隔离（`PetTokenPrincipal`）以及子代权限继承（权限模式不可提权、允许 Peer 列表取交集）。`GET /api/skills` 向任意 `Ramulus-Agent` 调用方返回全部非 Pet 内置 Skill；`GET /api/pets` 允许已认证 Agent 列出 Pet。撤销会立即终止子 Agent 权限，并阻断跨 Host 或跨工作区越权。
 - **Git Worktree 引擎（`src/workspace/worktree.ts`）**：跨工作区计算共享 `repoKey` 拓扑（`gitCommonDir`），通过 `git merge-tree --write-tree` 在不修改仓库的前提下检查分支可合并性，并在按仓库互斥锁与持久化 `WorktreeOperation` 目的地栅栏保护下执行 Worktree 创建、合并、变基、删除与清理。被中断的变更会如实上报为 `outcome_unknown`，并可通过 `workspace.reconcile` / `worktree.reconcile` 显式对账修复。
 - **递归编排与图谱查询（`src/application/agents/orchestration.ts`）**：在 SQLite 事务内管理 `Coordination`、`Assignment`、`AgentReport` 与 `CrossAgentQuestion` 状态，检测循环依赖并校验 Suite 拓扑和审批门禁，向对话流注入结构化条目（`delegation`、`agent_report`、`cross_question`、`worktree_op`），并提供图谱端点（`/api/graph/dag`、`/api/graph/tree`、`/api/graph/lineage`、`/api/graph/impact`）以及 `/api/agents/:id/context` 与 `/api/skills`。
@@ -147,6 +149,8 @@ Host 不施加 Host 级、执行器级或工作区级的并发上限：交互式
 
 ## Agent 软件、账号、SecretVault 与扩展
 
+在 macOS 上，Host 会记录每次探测使用的登录会话。登录会话变更后，Host 会立即安排复查失败、要求登录或目录为空的结果，无需等待上次的冷却期。已验证的模型目录仅在原账号范围内保留。Host 会取消过时的探测并关闭空闲原生会话，正在执行的回合继续运行。
+
 `GET /api/usage/quotas` 在与用量汇总相同的读权限下返回各账号的独立配额。两项读取均聚合原生账号、隔离配置档、网关订阅、Vault 元数据与近期原生配额快照，但纯配额接口跳过轮次、费用与预算聚合以降低开销。
 
 针对同一隔离账号配置档的并发探测会共享同一次原生探测；Host 在保存账号摘要前会复核该配置档依然存在且与被探测配置一致。
@@ -175,11 +179,15 @@ WebRTC 视频要求守护进程声明支持 H.264；仅支持无损帧的守护�
 
 `src/application/agents/` 负责轮次编排、原生会话生命周期、认证解析（`auth-resolver.ts`）、统一 `AuthSession` 编排（`auth-service.ts`）与执行器就绪探测（`executors.ts`）；`src/agents/` 负责原生/受管软件管理（`software.ts`）、隔离配置档（`profiles.ts`）与回环本地 AI 服务发现（`local-services.ts`）；`src/security/vault.ts` 负责加密 `SecretVault`。
 
-同一执行器在启动、恢复和手动刷新时共享一次原生探测。Host 只在启动时检查缺失或过期的记录，不定时轮询，也不在启动后追加全量扫描。每台 Host 根据自身和执行器的 ID 确定稳定的错峰间隔。手动刷新、二进制变更和默认账号变化可以跳过等待。用户单独刷新某个执行器时可直接越过启动队列，不影响其他执行器。
+同一执行器在启动、恢复和手动刷新时共享一次原生探测。Host 在启动时检查安装情况，优先处理记录缺失或过期的已安装执行器。Host 不定时轮询，也不在启动后追加全量扫描。每台 Host 根据自身和执行器的 ID 确定稳定的错峰间隔。手动刷新、二进制变更和默认账号变化可以跳过等待。用户单独刷新某个执行器时可直接越过启动队列，不影响其他执行器。
 
 - 安装匹配时，已有模型列表的运行状态可复用 12～24 小时。未安装、需要登录或空列表的复用窗口为 6～12 小时。账号详情和推理档位查询仍单独保留 15 分钟。
-- 失败或未能确认的探测在重启时有 30～60 分钟冷却期。仅启动探测失败且没有可用列表时，才在后台补试一次。补试逐个进行，每次等待 2～5 分钟，有前台任务时继续推迟。
+- 失败或未能确认的探测在重启时有 30～60 分钟冷却期。启动探测失败且没有可用列表时，在后台补试一次。补试逐个进行，每次等待 2～5 分钟，有前台任务时继续推迟。
 - 启动时优先补齐缺失的列表，原生探测依次间隔 0.75～1.5 秒启动，按负载同时运行一至三个。前台回合运行期间，间隔增至三倍，并发降至一个，跳过可选的推理档位预热。系统支持时，后台原生子进程以较低优先级运行。预热一次只使用一个会话，最多检查八个候选模型，高负载时跳过大目录。
+
+打开草稿、回到应用或打开 Agent 选择器时，客户端可请求 `POST /api/executors/refresh?changes=1`。Host 比对可执行文件路径和文件元数据，只对安装有变化或等待登录的执行器发起原生检查。接口立即返回，结果通过 `executors.updated` 推送。客户端和 Host 均合并两秒内的重复请求。每个执行器每分钟最多复核一次登录状态。
+
+可见页面选中的执行器可通过 `POST /api/executors/:id/refresh?auto=1` 请求优先检查。Host 按当前状态判断目录是否缺失、读取失败、待确认或过期。首次选中可以跳过启动或注册时的失败缓存，之后的自动请求共用一分钟冷却期。注册、软件变更、默认账号变更或选中后，如果目录仍为空或检查失败，Host 空闲时会在五秒后再查一次。手动刷新可以跳过冷却期。
 
 目录接口接受 `?executor=<id>`，与快照共享缓存预算。模型数量不变时，完整模型选项的内容摘要仍能使旧的精简快照和目录响应失效。单独刷新会随结果返回 Host 事件序号。
 

@@ -311,10 +311,11 @@ export function createWorkbenchActions(api: ShellApi): WorkbenchActions {
         const url = opts?.url?.trim();
         void browserClient
           .openSession({
+            profileId: api.ui.getState().browserData.activeProfileId,
             ...(target ? { workspaceId: target } : {}),
             ...(url ? { url } : {}),
             ...(opts?.name ? { name: opts.name } : {}),
-            lazy: !url,
+            lazy: !url || Boolean(api.platform.browser?.nativeWebview),
           })
           .then((session) => {
             api.openTab(browserKey(session.id), openOpts);

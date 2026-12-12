@@ -59,6 +59,7 @@ import {
   animateStageLayoutChange,
   animateTabPanelReveal,
   animateTabStripFlip,
+  cancelStageMotion,
   capturePaneRects,
   clearPaneExitGhosts,
   layoutTopologySignature,
@@ -1676,6 +1677,7 @@ const TabPanelContent = memo(function TabPanelContent({
     wasActiveRef.current = isActive;
     if (isActive && !wasActive && !tabHidden) {
       animateTabPanelReveal(hostEl);
+      return () => cancelStageMotion(hostEl);
     }
   }, [hostEl, isActive, tabHidden]);
   return (

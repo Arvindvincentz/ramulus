@@ -1,6 +1,5 @@
 // Full enablement of the 13 additional ACP v1 Agents with real login probes,
 // accurate auth methods, and zero fake-ready states.
-import { spawn } from "node:child_process";
 import { access, readdir, readFile, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
@@ -44,7 +43,7 @@ import {
   readGooseCustomProviders,
 } from "./internal/native-gateways.ts";
 import type { ProbeLoginReport } from "./internal/probe.ts";
-import { runCommand } from "./internal/process.ts";
+import { runCommand, signalAgentGroup, spawnAgentProcess } from "./internal/process.ts";
 
 const DEVIN_EFFORT_SUFFIX_RE =
   /^-(off|none|minimal|low|medium|high|xhigh|max|ultra)(?:-(lightning|fast|priority))?(?:-(?:1m|200k))?$/i;
@@ -282,28 +281,13 @@ async function runJsonStatusCommand(
 ): Promise<{ parsed: JsonObject | null; stdout: string; stderr: string; ok: boolean }> {
   if (options.signal?.aborted) return { parsed: null, stdout: "", stderr: "", ok: false };
   return new Promise((done) => {
-    const child = spawn(binary, args, {
-      env: options.env,
-      stdio: ["ignore", "pipe", "pipe"],
-      detached: process.platform !== "win32",
-      windowsHide: true,
-    });
+    const child = spawnAgentProcess(binary, args, options, false);
     let stdout = "";
     let stderr = "";
     let settled = false;
 
     const killTree = (sig: NodeJS.Signals = "SIGTERM") => {
-      if (child.pid === undefined) return;
-      try {
-        if (process.platform === "win32") child.kill(sig);
-        else process.kill(-child.pid, sig);
-      } catch {
-        try {
-          child.kill(sig);
-        } catch {
-          // already gone
-        }
-      }
+      signalAgentGroup(child, sig);
       if (sig === "SIGTERM") {
         setTimeout(() => killTree("SIGKILL"), 250).unref?.();
       }
@@ -1531,8 +1515,8 @@ const rawAdditionalAcpAgents: readonly AcpAgentConfig[] = [
     modelCatalog: true,
     modelEffortOptions: true,
     parallelLoginAndCatalog: true,
-    catalogTimeoutMs: 24_000,
-    loginTimeoutMs: 22_000,
+    catalogTimeoutMs: 45_000,
+    loginTimeoutMs: 58_000,
     isolateDiscovery: isolateQoderDiscovery,
     // Qoder CLI ACP advertises Default (`default`), Accept Edits (`acceptEdits`), Auto (`auto`), Don't Ask (`dontAsk`), and Bypass Permissions (`yolo`).
     modes: {
@@ -2814,8 +2798,9 @@ const rawAdditionalAcpAgents: readonly AcpAgentConfig[] = [
     sessionOnlyModel: true,
     resolveSessionModel: resolveHermesSessionModel,
     preferHandshakeVersion: true,
-    catalogTimeoutMs: 28_000,
-    loginTimeoutMs: 36_000,
+    // A cold local gateway loads plugins before session/new can return the catalog.
+    catalogTimeoutMs: 55_000,
+    loginTimeoutMs: 65_000,
     isolateDiscovery: isolateHermesDiscovery,
     nativeModes: ["auto"],
     modes: {

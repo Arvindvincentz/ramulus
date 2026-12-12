@@ -327,6 +327,10 @@ export interface WebAppInstallation {
   getState(): WebAppInstallState;
   subscribe(onChange: () => void): () => void;
   prompt(): Promise<void>;
+  /** Only offered by a local browser Workbench, after a separate confirmation. */
+  connectToWebApp?: () => Promise<void>;
+  /** Pick up an approved pairing from another window in this browser profile. */
+  watchLocalPairing?: () => () => void;
 }
 
 export interface WebUpdateStatus {
@@ -487,7 +491,40 @@ export interface BrowserFoundInPage {
   finalUpdate: boolean;
 }
 
+export interface BrowserDownload {
+  id: string;
+  name: string;
+  state: "downloading" | "paused" | "completed" | "cancelled" | "failed";
+  received: number;
+  total: number;
+  resumable: boolean;
+  retryable: boolean;
+}
+export interface BrowserSitePermission {
+  origin: string;
+  key:
+    | "sysPerm.item.camera"
+    | "sysPerm.item.microphone"
+    | "sysPerm.item.notifications"
+    | "browser.location"
+    | "browser.clipboardRead"
+    | "browser.network";
+  allowed: boolean;
+}
+export type BrowserActivityAction =
+  | { type: "pause" | "resume" | "cancel" | "retry" | "reveal"; id: string }
+  | { type: "clearDownloads" }
+  | { type: "resetPermission"; origin: string; key: BrowserSitePermission["key"] };
+export interface BrowserActivity {
+  downloads: BrowserDownload[];
+  permissions: BrowserSitePermission[];
+}
+
 export interface WorkbenchBrowserAdapter {
+  browserActivity?(profileId: string, action?: BrowserActivityAction): Promise<BrowserActivity>;
+  onBrowserActivity?(listener: (profileId: string, activeDownloads: number) => void): () => void;
+  onSearchSelection?(listener: (guestId: number, query: string) => void): () => void;
+
   /** True when the Electron hardened `<webview>` surface is available. */
   nativeWebview: boolean;
   /** Discover live local loopback HTTP servers (optionally prioritized for a workspace path). */
@@ -552,6 +589,7 @@ export interface WorkbenchBrowserAdapter {
   onDevToolsChanged?(listener: (payload: { guestId: number; open: boolean }) => void): () => void;
   /** Subscribe to guest console error/warning count changes (resets on main-frame navigation). */
   onErrorCountChanged?(listener: (payload: { guestId: number; errors: number; warnings: number }) => void): () => void;
+  onPasskeyHint?(listener: (guestId: number) => void): () => void;
   /** Subscribe to guest renderer process crashes. */
   onGuestCrashed?(listener: (payload: { guestId: number; reason: string }) => void): () => void;
   /** Subscribe to guest audio playback start/pause transitions. */

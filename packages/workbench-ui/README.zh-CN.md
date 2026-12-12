@@ -2,6 +2,8 @@
 
 [English](README.md)
 
+[网页启动页](../../apps/web/README.zh-CN.md)在顶部显示安装和账号入口。已有电脑的配对操作位于下方列表首行，手机保留扫码能力。电脑上可直接复制 npm 命令。本机安装设置通过平台接口提供可选的 ramulus.app 连接，创建邀请前必须确认权限。
+
 仅原生 iOS 应用在配对页底部一次性询问本设备的 AI 共享选择，用户可在「设置 → 我的 Host」更改。[移动外壳](../../apps/mobile/README.zh-CN.md)在发送命令前检查本设备保存的选择，对话中不弹出授权提示。
 
 从 **+** 菜单或斜杠命令列表选择「会话目标」后，输入框只显示目标正文。点击「目标」标签或按 Esc 可退出并保留正文。直接输入命令时仍可使用原生参数和管理快捷操作。
@@ -40,6 +42,10 @@ Settings › Voice 展示已连接 Host 的离线 TTS 目录。Apple Silicon Hos
 
 在平板 Web/H5 上，壳层会随软键盘弹出或收起自适应可见浏览器视口，会话面板共享剩余空间并维持阅读位置；挂载在文档层的浮层直接使用剩余键盘内边距。原生 IME 帧直接更新 CSS 几何变量，React 视图则订阅键盘可见性或阶段状态。在新建页或会话正文，右滑打开导航，左滑打开检查器。手机上右滑返回，左滑打开底部检查器。其他支持的区域保留边缘入口，向外滑可收起侧栏。打开导航栏时筛选输入框同样留待显式轻点。
 
+会话较短时，键盘会先占用消息下方的空白。最新消息与输入框相接后，两者再一起上移。新建 Agent 时，页面会随草稿增高调整滚动位置，让输入框和发送按钮保持可见。手机上的紧凑输入框会随键盘一起收起。横屏高度较小时，新建 Agent 页会将输入区和工具栏并排显示。横屏高度不超过 360 个 CSS 像素时，键盘打开期间还会暂时收起悬浮顶栏。
+
+平板转屏时，工作台会更新键盘占用的空间，取消基于旧布局计算的动画。阅读区在新边界内平滑就位，收起的侧栏不会滑过正文。竖屏新建 Agent 时，空间充足的窗格会加宽输入框，默认显示三行，并增大操作按钮的触控区域。窄分屏保留紧凑布局。横竖屏由键盘遮挡前的窗口尺寸决定，唤起键盘不会切换布局。
+
 通过外壳直达指定设置页时，目标页及样式会与设置对话框并行加载。手机默认进入设置目录时，跳过通用页预加载。导航、键盘聚焦和悬停复用同一份模块加载任务。
 
 Settings › Accounts 与 Usage & Budget 共享账号卡片，展示套餐、身份、来源、可用状态与重置周期。从 Usage 打开 Accounts 会保留当前选中的 Host 并复用其额度数据。CLI 登录、切换与登出保持限定于原生账号作用域。
@@ -66,7 +72,7 @@ Agent 侧边栏会为同级行一次性构建归档与层级索引，并在分�
 
 macOS 下的 Workbench、设置、引导流与图片查看器在窗口模式下为窗口控制按钮预留空间，进入原生全屏后自动回收该区域。
 
-包入口负责将平台适配层与 Host 绑定组合到 Workbench 中。`shell/` 掌管导航、窗组（针对上下文跳转与辅助视图默认采用智能分屏打开，可在 Settings › General 的 `openMode` 中配置）、有界的保活舞台/标签页池（`MAX_KEEP_ALIVE_TABS = 3`、`MAX_KEEP_ALIVE_BROWSERS = 3`，在切换期间保留当前与近期的 `agent:*`/`file:*`/`diff:*`/`term:*`/`computer:*` 与 `browser:*` 标签页，并在跨过 720px 移动端断点时保留分屏窗格）以及槽位。`workbench/`、`destinations/` 与 `settings/` 中的各功能模块提供各自的视图与交互规则，通过 `useHostTree` 订阅结构化 Host 更新（将流式增量严格隔离到活跃的 `useConversation` 视图与记忆化的 `<Composer>` 中），并通过 `model/use-host-resource.ts` 读取按需 Host 资源（带同步 `peek()` 的 `host.resources` SWR）。UI 状态持久化（`state/ui-store.ts`）采用脏检查 + 300ms 防抖的 `localStorage` 写入（指针拖拽调整尺寸期间仅操作 DOM，在 `pointerup` 时一次性提交，并自动清理孤立标签页元数据）。投影与布局规则保留在功能模块或其纯模型内。`ui/` 提供共享控件、浮层、统一的 `<Disclosure>` 原语（`ui/Disclosure.tsx`）、引导式向导原语（`ui/Wizard.tsx`、`ui/form-dialog.tsx`）以及共享的零闪屏/动效原语（`ui/KeepAlivePanels.tsx` 的有界 LRU `content-visibility: hidden` 面板栈及 `PanelVisibilityContext`、滚动位置保存/恢复与方向性 WAAPI 显现；`ui/use-sliding-thumb.ts` 严格按激活键变化触发、基于布局盒测量的 GPU 滑动胶囊指示器；`ui/use-delayed-pending.ts` 的 150ms 快速加载骨架屏/微调器抑制；`ui/use-presence.ts` 为 Settings/BottomSheet/Inspector 关闭退场保留挂载；以及跨键切换时平滑驻留的 `useHostResource({ keepPreviousData })`）。`styles/` 提供设计 Token、六套亮/暗调色板（`ramulus`、`paper`、`rose`、`iris`、`slate`、`neutral`）、按需开启的四层半透明材质系统（应用内材质 `--glass-surface` 与原生窗口外框 `--tl`，默认均为 `0%` 纯实底）、整图标 GPU 合成的 `ThreadIcons` 与全站零重绘无限关键帧（在 `:root[data-page-hidden="true"]` 与后台失焦 `:root[data-window-inactive="true"]` 下自动暂停动画并将 `useNow` 时钟降频至 15s）、径向主题切换过渡（`theme-transition.ts`）与壳层样式，具体功能样式按其服务界面局部归属。视觉语言、半透明层级与交互界面文法详见 [DESIGN.zh-CN.md](../../DESIGN.zh-CN.md)。
+包入口负责将平台适配层与 Host 绑定组合到 Workbench 中。`shell/` 掌管导航、窗组（针对上下文跳转与辅助视图默认采用智能分屏打开，可在 Settings › General 的 `openMode` 中配置）、有界的保活舞台/标签页池（`MAX_KEEP_ALIVE_TABS = 3`、`MAX_KEEP_ALIVE_BROWSERS = 3`，在切换期间保留当前与近期的 `agent:*`/`file:*`/`diff:*`/`term:*`/`computer:*` 与 `browser:*` 标签页，并在跨过 720px 移动端断点时保留分屏窗格）以及槽位。`workbench/`、`destinations/` 与 `settings/` 中的各功能模块提供各自的视图与交互规则，通过 `useHostTree` 订阅结构化 Host 更新（将流式增量严格隔离到活跃的 `useConversation` 视图与记忆化的 `<Composer>` 中），并通过 `model/use-host-resource.ts` 读取按需 Host 资源（带同步 `peek()` 的 `host.resources` SWR）。UI 状态持久化（`state/ui-store.ts`）采用脏检查 + 300ms 防抖的 `localStorage` 写入（指针拖拽调整尺寸期间仅操作 DOM，在 `pointerup` 时一次性提交，并自动清理孤立标签页元数据）。投影与布局规则保留在功能模块或其纯模型内。`ui/` 提供共享控件、浮层、统一的 `<Disclosure>` 原语（`ui/Disclosure.tsx`）、引导式向导原语（`ui/Wizard.tsx`、`ui/form-dialog.tsx`）以及共享的零闪屏/动效原语（`ui/KeepAlivePanels.tsx` 的有界 LRU `content-visibility: hidden` 面板栈及 `PanelVisibilityContext`、滚动位置保存/恢复与方向性 WAAPI 显现；`ui/use-sliding-thumb.ts` 严格按激活键变化触发、基于布局盒测量的 GPU 滑动胶囊指示器；`ui/use-delayed-pending.ts` 的 150ms 快速加载骨架屏/微调器抑制；`ui/use-presence.ts` 为 Settings/BottomSheet/Inspector 关闭退场保留挂载；以及跨键切换时平滑驻留的 `useHostResource({ keepPreviousData })`）。`styles/` 提供设计 Token、六套亮/暗调色板（`ramulus`、`paper`、`rose`、`iris`、`slate`、`neutral`）、按需开启的四层半透明材质系统（应用内材质 `--glass-surface` 与原生窗口外框 `--tl`，默认均为 `0%` 纯实底）、运行时分层、历史记录中合为单张静态 SVG 的 `ThreadIcons`，以及只改变变换和透明度的循环动画（在 `:root[data-page-hidden="true"]` 与后台失焦 `:root[data-window-inactive="true"]` 下自动暂停动画并将 `useNow` 时钟降频至 15s）、径向主题切换过渡（`theme-transition.ts`）与壳层样式，具体功能样式按其服务界面局部归属。视觉语言、半透明层级与交互界面文法详见 [DESIGN.zh-CN.md](../../DESIGN.zh-CN.md)。
 
 输入框（`workbench/Composer.tsx`、`workbench/ComposerEditor.tsx`、`workbench/ComposerTriggerPop.tsx`、`workbench/PermPicker.tsx`、`workbench/use-slash-commands.ts`、`workbench/use-composer-triggers.ts`、`workbench/model/slash-router.ts`、`workbench/ContextRing.tsx`）基于极简的单层 `@tiptap/core` 编辑器，支持 5 种语义原子胶囊（带 Git 状态点的 `@file` / `#diff`、`@agent`、`@worktree`、`/skill` 与句首 `/command`）、用于高亮活跃触发符与 IME 感知的幽灵参数提示（Ghost Argument Hints）的 ProseMirror 装饰器、50ms Safari/iOS WebKit `compositionend` IME 防抖、统一的 Tier-4 磨砂玻璃 `@`/`/`/`#` 触发浮层（支持快捷切换标签页、子串匹配高亮、关联 `/model`/`/effort`/`/fast`/`/permissions` 控件上的实时当前值徽章）、本地优先 SWR 原生斜杠命令水合（`GET /api/workspaces/:id/slash-commands` + SSE `commands`）、带哈希去重的剪贴板图片粘贴与拖拽上传、超过 25 行或 1500 字符的粘贴折叠芯片、300ms 防抖草稿持久化（`state/draft-store.ts`）+ IndexedDB `DraftBlobStore` + 按 Workspace 隔离的新建 Agent 草稿暂存恢复（`newDraftStash`）、分层且经 Host 同步的 Agent/模型/推理深度/Fast 档位记忆（`state/composer-memory.ts`、`settings/ComposerMemorySection.tsx` —— 记住每个 Workspace 的首选执行器并回退到全局默认、通过 `rawExecutorKey` 跨 Host 记住各执行器的首选模型、按 `(executor, model)` 记住推理深度与 Fast 档位、可选的对话驱动模型/档位学习且不劫持默认执行器、支持在 `AgentPicker`/`ModelPicker`/`DraftOrchPickers` 中显式固定，以及按草稿持久化 Suite/Profile/权限状态，同时让全新草稿默认使用标准全能力 Workspace 会话，除非显式指定）、可展开至 55vh 的编辑区（`⇧⌘E`）、可配置的 `Enter`/`⌘Enter` 发送键、空输入框按 `↑` 回溯历史输入、点击紧凑纯图标权限芯片打开的 Tier-4 磨砂玻璃 `PermPicker` 浮层（由 Settings › Agent Permissions 的 `settings/PermissionsPage.tsx` 与 `state/permissions.ts` 支撑，支持即时生效的在线切换并自动批准新覆盖的待审请求、Host 默认权限、可配置的完全访问确认，以及按工作区与所属 Host 保存的权限记忆），以及真实的 `agent.usage` 上下文占用环。跨设备草稿连续性（`workbench/model/draft-continuity.ts`、`workbench/SyncedDraftBanner.tsx`，默认开启，可在 Settings › General › Sync & Backup 中通过 `prefs.draftSyncEnabled` 按设备控制）通过 `useSyncedDraft` 在 `agent`、`new_agent` 与 `pet` 作用域间同步文本、附件、代码片段、截屏捕捉与 Pet `matterId`，在侧边栏、手机 Hub 与 Pet 列表上展示按行远程草稿徽标（`RemoteDraftBadge`），配合带内联 LQIP 缩略图、文件/片段芯片、警示色调冲突横幅以及可撤销的应用/追加+撤销/替换+撤销/丢弃+撤销操作的同心预览卡片（`SyncedDraftBanner` / `StashedDraftBanner`），在生命周期退出时刷盘并在重连时平滑重试。在收到 Host 回执前，本地草稿旁始终保留原始命令 ID 与负载；若响应丢失，恢复操作会向来源 Host 查询该回执；若查无回执，可通过独立确认提交完全一致的原始请求；返回未知 Agent 结果的回执则会单独明确提示。
 
@@ -90,9 +96,13 @@ Changes 侧边栏采用精简的二态 `Changes | Commits` 视图与单一统一
 
 文件标签页支持预览、分屏与源码视图。CodeMirror 6 按需加载语言语法支持并提供完整编辑能力（撤销/重做、代码折叠、括号匹配、查找替换、跳转行、缩进控制、智能选区交接给 Agent 以及带冲突解决的乐观并发 `⌘S` 保存）。选区交接给 Agent（`workbench/model/selection-handoff.ts`、`workbench/preview/SelectionHandoffBar.tsx`）统一覆盖源码编辑、Markdown 预览（将渲染选区反查回 1 基源码行号）、Diff 视图（同时支持按变更块发送与局部文本选区）以及 JSON 树节点（附带 JSONPath）。桌面端在选区旁悬浮 Tier-4 磨砂玻璃胶囊，智能决定默认目标（依次优先同屏分栏中的 Agent/草稿、当前会话记住的目标、其他已打开标签、本工作区近期 Agent 或新建 Agent，且默认复用已有未发送草稿），提供分组目标选择器（含同仓库 Worktree Agent 与 Pet）、按住 Option 点击静默多段收集、行内速问（`⌥⌘K`，可直接发送到实时 Agent 或打开预填草稿）、一键 `⌥⌘L` 投递、复制 `path:L...` 引用与选区右键菜单；触屏与手机端则将操作栏停靠在窗格底部并提供 `≥ 44px` 触控热区。投递后的文件片段在 `Composer` 与 `PetComposer` 中均呈现为带 `<FileIcon>`、行号/JSONPath/分支徽章与到达脉冲动画的结构化芯片，点击展开升级后的 `SnippetPopover`（`workbench/SnippetPopover.tsx`），支持「附带代码 / 仅发引用」切换（超过 8,000 字符自动默认仅发引用）、行内编辑、跳回源码行与展开到输入框。未保存文件草稿在标签切换期间保留，在标签与文件树上显示未保存指示点，并在关闭前提示确认。Markdown、HTML 与 SVG 支持实时分屏编辑；Markdown 预览提供 frontmatter 卡片、标题大纲、GitHub 风格警示块、带复制按钮的 Lezer 高亮代码块、Workspace 相对路径图片加载以及交互式任务复选框。HTML 预览在净化阅读器之外还提供零脚本沙箱视口模式。JSON 文件提供实时校验、格式化/压缩与可搜索的折叠树浏览器。PDF.js 支持连续滚动（视口懒渲染）或单页模式，带适应宽度、旋转、目录导航与文档内全文搜索。图片与媒体基于 Object URL，支持缩放/平移、背景切换、旋转、倍速播放与下载。CSV/TSV 与 XLSX 表格提供行筛选、数值列排序、工作表标签、单元格检查栏、行内 CSV/TSV 编辑与 Markdown/CSV 导出。Office Worker 在后台提取 DOCX 文档、XLSX 工作表以及带层级要点、表格与演讲者备注的 PPTX 幻灯片。Diff 标签支持统一与左右分栏视图、行内词级高亮、变更块导航及点击跳转源码行。文件侧边栏支持新建文件/目录、重命名/移动、复制、删除以及交接给 Agent。专用查看器仅在打开对应文件时按需加载。
 
+各浏览器配置分别保存本地历史、书签和已忽略的建议。原有共享记录只迁入默认配置。新标签沿用所选配置，切换配置后回到起始页。历史对话框支持搜索、逐条删除和删除匹配结果。桌面浏览器菜单提供下载和网站权限管理。重置授权后，网站下次请求时会再次询问。
+
 终端与浏览器标签页位于 `workbench/` 下。终端依托 Host 的 PTY，并在标签页切换时保留回滚缓冲。浏览器标签页（`workbench/BrowserView.tsx` 与 `workbench/browser/`）提供包含 Workspace/本地开发服务器发现、常用/近期推荐磁贴与 Cookie/书签导入的起始页；支持历史记录与开发服务器自动补全的智能地址栏；集成配置档、行内缩放、响应式设备视口预设、外观覆盖、页内查找、强制刷新、DevTools、未打包扩展、历史记录与浏览器设置的溢出菜单；以及可拖拽的捕捉停靠栏，支持元素拾取、编号页面标注、在截图上批注绘制并将捕捉上下文发送至 Agent 草稿。Desktop 提供原生内嵌浏览器适配器。
 
 对于支持串流的 Host 会话，Web/H5 和移动端使用 [BrowserRemoteCanvas](src/workbench/browser/BrowserRemoteCanvas.tsx)。画布每次解码一张图片，待解码的帧只保留最新一帧。输入坐标按缩放、平移后实际显示的画面换算，排除四周留白。隐藏标签页或文档时，画布关闭连接并丢弃待绘制的帧。传输路径选择和截图回退见[远程浏览器画面](../../docs/zh-CN/architecture/browser.md)。
+
+桌面端的「浏览器菜单 → 通行密钥登录」和登录接管栏都可打开登录选项。选择虚拟屏后，浏览器标签页会切换到 Host 的页面串流，并打开关联的电脑会话以显示系统对话框。切换失败时仍可在原页重试。选择系统浏览器则会单独打开当前网址，登录状态不会同步到 Ramulus。
 
 浏览器捕捉停靠栏以访客视口 CSS 像素测量元素，并将边界投影穿过页面缩放与设备外框适配。锁定选区会在页面滚动或重排时持续追踪原 DOM 节点；拾取模式默认在点击选中或按 `↑`/`↓` 切换父子层级时立即复制元素信息（可通过 `autoCopyOnGrab` 开关控制），同时也支持按 `C`、`Ctrl+C` 或 `Cmd+C` 手动复制当前选区。
 
@@ -124,6 +134,8 @@ Library（`destinations/library.tsx`、`destinations/LibraryViews.tsx`、`destin
 - **多 Host 容量与 Peer Host（`destinations/plans.tsx`、`settings/host/HostConnections.tsx`）**：Plans 中可点击筛选的实时 Host 槽位容量条，以及 Host 设置中的 Peer Host 注册、连通性测试、启停、移除与 `.dlg.wiz` 引导配对。
 
 Hook 审批对话框会在行开关打开前清晰展示目标 Workspace、执行器与确切执行设置；对于不支持的事件，Workbench 会禁用对应开关。修改执行设置会清除既有批准，撤销授权会在下一回合前生效。
+
+可见输入框在切换或重新连接时检查当前 Agent。打开模型菜单和 Agent 详情时也会复核。正常的精简目录按需补齐其余模型。Agent 可用但目录为空时，用户可以先使用原生默认模型，也可就地重试。主动选择原生默认模型只改变当前草稿或对话，保留已记住的模型和推理档位。输入框中已打开的 Agent 菜单会跟随工作区更新，并保留搜索词。
 
 模型选择器可在所属 Host 上单独刷新当前执行器，保留已打开的列表、搜索词和选择。刷新失败时可就地重试。模型等多行选项按内容撑开，由列表负责滚动。模型选择器和输入框只读取当前执行器的模型，Agents 设置页在展开模型目录时按需读取。超过 80 条结果时，选择器只渲染可视区附近的行，按实际内容测量行高，并在完整目录中搜索。添加凭据或修改自定义 Agent 后，界面通过 Host 事件更新。Agents 设置页仅在用户主动选择全部刷新时请求全量扫描。
 

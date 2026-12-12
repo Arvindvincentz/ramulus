@@ -530,7 +530,7 @@ export class CustomAgentsService {
     this.#extensions.register(agentExtension(adapter, this.#hostVersion));
     // Register & publish immediately; trigger probe asynchronously for fast UI responsiveness on npx/uvx cold start.
     await this.#executors.registerAdapter(adapter, { probe: false, publish: true });
-    void this.#executors.refreshOne(record.id).catch(() => {});
+    void this.#executors.refreshOne(record.id, { recover: true }).catch(() => {});
 
     // Clean up older version directories under <binariesRoot>/<targetId> after a successful upgrade.
     const canonicalRoot = await realpath(this.#binariesRoot).catch(() => resolve(this.#binariesRoot));

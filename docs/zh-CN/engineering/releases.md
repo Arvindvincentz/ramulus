@@ -41,6 +41,13 @@ pnpm release stage v1.4.0-beta.1 ../release-v1.4.0-beta.1
 
 需要签名产物时，手动运行 Release Mobile 并启用 `require_signing`。分发前完成[移动端上架核验](../../../apps/mobile/README.zh-CN.md#ai-共享与上架核验)。仅在手动运行时选择 `ios` 或 `all` 并启用 `upload_testflight` 才会请求上传，此选项同时要求 iOS 签名。缺少签名配置、IPA 导出失败、缺少上传凭据或传输失败都会使本次上传任务失败。在 App Store Connect 另行确认处理结果。
 
+### Apple 签名演练
+
+先在[证书、标识符和描述文件](https://developer.apple.com/account/resources/)中确认团队已生效。购买仍在处理时，签名权限尚未开放。Developer ID Application 和 Apple Distribution 分别使用独立密钥。比对证书与原申请的公钥，再用钥匙串访问核对团队、有效期和私钥配对。加密备份和密码须保存在源码与构建日志之外。
+
+- **Mac** 在已核对的提交上手动运行 Release Desktop + Web，仅启用 `sign_macos`，即可验证 Apple 芯片和 Intel 两种架构的签名、公证及凭证，无需 Windows 证书。Windows 和 Linux 仍会构建。手动演练不会公开发布。若要同时验证两个平台的签名，启用 `require_signing`。标签发布始终要求两个平台的签名。
+- **iPhone 和 iPad** 在同一团队注册 `dev.ramulus.mobile` 和 `dev.ramulus.mobile.ShareExtension`，两者都加入 `group.dev.ramulus.mobile`，主应用另启用推送通知和关联域名。使用同一张 Apple Distribution 证书，为两个目标各生成一份 App Store Connect 描述文件。发布前核对主应用授权文件中的域名。先用 `platform=ios`、`require_signing=true` 和 `upload_testflight=false` 运行 Release Mobile。分别核对[移动端签名配置](../../../apps/mobile/README.zh-CN.md)和 APNs 推送凭据。
+
 ## npm 包
 
 1. 选择尚未使用的版本号，例如 `0.1.0-beta.3`。从干净的同一提交运行 [Host 多平台验证](../../../.github/workflows/npm-platforms.yml)，输入该版本号。核对五个原生平台任务、源提交和每个构建产物的摘要。把验证过的五个 Host 压缩包提取到新的输出目录，保留原始文件内容。
@@ -59,6 +66,8 @@ node scripts/npm/pack.mjs launcher --version "$version" --out "$out"
 ```
 
 3. 核对五个公开 npm 包、五个原生 Host 文件、旧服务器更新文件和两个便携包的许可及摘要。原生 Host 和 `github-only/` 中的旧版更新文件均标记为 `private`，仅用于 GitHub 下载。旧版更新器按文件名查找后者。使用独立用户目录和离线文件测试[启动器](../../../scripts/npm/README.zh-CN.md)，再将附注标签 `npm-v$version` 推到已验证的提交。把输出目录顶层的所有压缩包、便携包校验文件和 `SHA256SUMS` 上传到 GitHub 发行草稿，逐个核对后发布。npm 版本不设为 Latest，测试版标为预发布。
+   在桌面电脑上用临时目录和独立端口测试 `ramulus-ai pwa`。先取消一次，再确认启动。核对配对后的安装入口、退出终端、从同一地址重新打开、`pwa --pair` 重新配对和明确停止服务。另行验证常规前台和无图形界面启动。
+
 4. 用 `gh release verify "npm-v$version"` 验证锁定的发行版本，用 `gh release verify-asset "npm-v$version" "$file"` 逐个验证文件。测试匿名下载和 Host 首次启动。启动器依赖 GitHub 上的文件，确认可用后再分发到 npm。
 5. npm 仅发布 `ramulus-ai`、`@ramulus-ai/sdk`、`@ramulus-ai/relay`、`@ramulus-ai/plugin-sdk` 和 `@ramulus-ai/create-plugin`。首次发布测试版时，仅对这五个已验证的包运行 `npm stage publish "$file" --ignore-scripts --access public --tag beta --registry=https://registry.npmjs.org/`。后续可为每个包配置可信发布者，仅允许 GitHub 仓库 `ramulus-ai/ramulus` 的 `npm-stage.yml` 提交待审核版本。在 main 上逐个运行[提交已验证的 npm 包](../../../.github/workflows/npm-stage.yml)。仅稳定版使用 `latest`。
 6. 从 `npm stage list --json` 核对包名、版本、标签、发布者和校验值。等待验证结束后[使用双重验证批量批准](https://docs.npmjs.com/staged-publishing/)。逐个检查注册表标签、SHA-512 完整性与原始压缩包是否一致，并测试全新安装。若部分失败，先核对各项结果再重试。

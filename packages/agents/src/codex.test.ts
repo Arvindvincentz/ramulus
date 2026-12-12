@@ -33,6 +33,18 @@ async function open(extra: NodeJS.ProcessEnv = {}, mode: "ask" | "auto" | "full"
 const text = (t: string) => ({ text: t, mentions: [] });
 
 describe("codex adapter", () => {
+  it("reports a managed preferences failure before dispatch as a retryable startup error", async () => {
+    const fx = fixtureEnv("codex", "fake-codex.mjs", { FAKE_MANAGED_PREFERENCES: "1" });
+    const adapter = createCodexAdapter({ env: fx.env });
+    await expect(adapter.start(startOptions(fx.dir))).rejects.toMatchObject({
+      code: "start_failed",
+      nativeCode: "-32600",
+      retryable: true,
+      message: expect.stringMatching(/managed preferences/i),
+    });
+    expect(fx.inbound().some((frame) => frame.method === "turn/start")).toBe(false);
+  });
+
   it("uses the native goal protocol and adopts its turns without sending prompts", async () => {
     const { session, fx, events, adapter } = await open();
     expect(adapter.capabilities().goals).toBe(true);

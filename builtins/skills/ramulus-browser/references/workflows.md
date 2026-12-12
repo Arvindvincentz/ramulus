@@ -39,4 +39,4 @@
   Cancel an unneeded handoff via `ramulus browser handoff cancel preview --json`.
 - If a page triggers an OS file picker, system print dialog, macOS Passkey, or rejects headless browsers:
   `ramulus browser escalate preview --json`
-  This promotes the session to `virtual_display_cdp` (preserving URL & named profile storage) and returns a linked `computerSessionId` so you can combine `@e1` DOM control with `ramulus computer` OS-level actions seamlessly.
+  This reopens the URL in full Chromium and returns a linked `computerSessionId`. The Browser session and profile name stay the same. Electron cookies, page state and passkeys are not transferred. A person may have to start sign-in again. Escalate before requesting a login handoff. During a handoff, let the person choose the browser and handle every credential prompt. Wait for explicit resumption.

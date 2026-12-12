@@ -139,7 +139,10 @@ describe("Icon system & semantic anatomy", () => {
         expect(root?.querySelector("path.ink.chk")).not.toBeNull();
       }
       if (state === "running") {
-        expect(root?.querySelector("circle.arc")).not.toBeNull();
+        expect(root?.querySelectorAll("svg > circle.arc")).toHaveLength(2);
+        expect(root?.querySelector('span.arc-tail[aria-hidden="true"] > svg')).not.toBeNull();
+      } else {
+        expect(root?.querySelector(".arc-tail")).toBeNull();
       }
       unmount();
     }

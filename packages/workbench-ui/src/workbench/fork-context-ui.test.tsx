@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { createFixtureClient } from "../fixtures/index.ts";
 import { I18nProvider } from "../i18n.tsx";
 import { webPlatform } from "../platform.ts";
+import { getInputModality, setInputModalityForTest } from "../shell/environment.ts";
 import { loadPersistedMaterials, materialsStorageKey } from "../state/draft-store.ts";
 import { Workbench } from "../Workbench.tsx";
 import { agentMenuItems, forkLineageLabel, forkStrategyLabel } from "./actions.tsx";
@@ -498,8 +499,23 @@ describe("Conversation end-to-end: 5-group context menu, Find-in-chat, pre-send 
     expect(document.querySelector('[role="menu"]')).toBeNull();
     selSpy.mockRestore();
 
-    // 4. Right-click on a message bubble keeps top-level focused on message actions + Conversation actions drill-in
-    fireEvent.contextMenu(msgEl, { clientX: 220, clientY: 180 });
+    // A touch contextmenu can arrive before the browser establishes its selection.
+    const previousInput = getInputModality();
+    const init = { bubbles: true, cancelable: true, button: 2 };
+    try {
+      const bubble = msgEl.querySelector(".bubble")!;
+      const reply = convEl.querySelector(".m.prose .prose-a")!;
+      expect(fireEvent(bubble, new PointerEvent("contextmenu", { ...init, pointerType: "touch" }))).toBe(true);
+      expect(fireEvent(reply, new PointerEvent("contextmenu", { ...init, pointerType: "pen" }))).toBe(true);
+      setInputModalityForTest({ lastInput: "touch" });
+      expect(fireEvent(reply, new MouseEvent("contextmenu", init))).toBe(true);
+      expect(document.querySelector('[role="menu"]')).toBeNull();
+
+      // An explicit mouse right-click still works on a hybrid device.
+      fireEvent(bubble, new PointerEvent("contextmenu", { ...init, pointerType: "mouse", clientX: 220, clientY: 180 }));
+    } finally {
+      setInputModalityForTest(previousInput);
+    }
     await waitFor(() => expect(document.querySelector('[role="menu"]')).not.toBeNull());
     const msgMenu = document.querySelector<HTMLElement>('[role="menu"]')!;
     expect(within(msgMenu).getByText("复制此消息")).toBeTruthy();

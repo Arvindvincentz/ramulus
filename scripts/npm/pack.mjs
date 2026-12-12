@@ -122,6 +122,7 @@ async function buildLauncher(stage, version, assets) {
     "desktop/app.mjs",
     "host/start.mjs",
     "launcher/main.mjs",
+    "launcher/pwa.mjs",
     "launcher/update.mjs",
     "launcher/assets.mjs",
   ]) {

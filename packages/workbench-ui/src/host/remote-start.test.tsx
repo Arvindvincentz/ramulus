@@ -12,6 +12,7 @@ import { createFixtureClient } from "../fixtures/fixture-client.ts";
 import { I18nProvider } from "../i18n.tsx";
 import { broadcastCloudAuthUpdated } from "../model/use-cloud-account.ts";
 import type { WorkbenchPlatform } from "../platform.ts";
+import * as platformIO from "../platform-io.ts";
 import { ShellContext } from "../shell/context.ts";
 import { createUiStore } from "../state/ui-store.ts";
 import { Workbench } from "../Workbench.tsx";
@@ -141,7 +142,7 @@ afterEach(() => {
 });
 
 describe("RemoteStartSurface & CloudSandboxCard", () => {
-  it("renders dual-path landing, copyable CLI disclosure, Demo CTA, and Cloud Sandbox reservation on desktop ramulus.app", async () => {
+  it("starts locally, installs the PWA, pairs or tries the Demo directly on desktop ramulus.app", async () => {
     const prevW = window.innerWidth;
     const prevH = window.innerHeight;
     const client = createFixtureClient({ script: false, latencyMs: 0 });
@@ -149,8 +150,14 @@ describe("RemoteStartSurface & CloudSandboxCard", () => {
     const store = wrapNoHostStore(baseStore);
     const enterDemo = vi.fn();
     const openExternal = vi.fn();
+    const prompt = vi.fn(async () => {});
+    const stop = vi.fn();
+    const watchLocalPairing = vi.fn(() => stop);
+    const writeClipboardText = vi.fn(async () => {});
     const platform = createRemotePlatform({
       openExternal,
+      webApp: { getState: () => "ready", subscribe: () => () => {}, prompt, watchLocalPairing },
+      device: { writeClipboardText },
       demoMode: { active: false, enter: enterDemo, exit: vi.fn() },
     });
 
@@ -161,7 +168,11 @@ describe("RemoteStartSurface & CloudSandboxCard", () => {
       const i18n = createI18n("zh-CN");
       expect(await screen.findByRole("heading", { level: 3, name: i18n.t("remoteStart.heroTitle") })).toBeTruthy();
       expect(screen.getByRole("button", { name: i18n.t("cloudAccount.signInCta") })).toBeTruthy();
-      expect(screen.getByRole("button", { name: i18n.t("remoteStart.pairComputer") })).toBeTruthy();
+      const pair = screen.getByRole("button", { name: i18n.t("remoteStart.pairComputer") });
+      expect(document.querySelector(".rs-options > :first-child")).toBe(pair);
+      expect(
+        Array.from(document.querySelectorAll(".rs-connect > button"), (node) => node.getAttribute("data-act")),
+      ).toEqual(["install-web-app", "stage-ramulus-account"]);
       expect(document.body.textContent).not.toContain("本机 Host");
 
       const repository = screen.getByRole("button", { name: i18n.t("about.githubOpen") });
@@ -179,13 +190,26 @@ describe("RemoteStartSurface & CloudSandboxCard", () => {
       const download = document.querySelector<HTMLButtonElement>('[data-act="stage-get-desktop"]');
       expect(download).toBeTruthy();
       fireEvent.click(download!);
-      expect(openExternal).toHaveBeenLastCalledWith("https://github.com/ramulus-ai/ramulus/releases");
+      expect(openExternal).toHaveBeenLastCalledWith("https://github.com/ramulus-ai/ramulus/releases/tag/v0.1.0-beta.1");
 
-      // Expand CLI quickstart disclosure
-      const cliTrigger = screen.getByText(i18n.t("remoteStart.cliToggle"));
-      fireEvent.click(cliTrigger);
-      const command = await screen.findByText(/git clone https:\/\/github\.com\/ramulus-ai\/ramulus\.git/);
-      expect(command.textContent).toContain("pnpm install --frozen-lockfile && pnpm dev");
+      const command = "npx --yes --ignore-scripts ramulus-ai@beta web --pair";
+      expect(screen.getByText(command).closest("details")).toBeNull();
+      expect(watchLocalPairing).not.toHaveBeenCalled();
+      fireEvent.click(screen.getByRole("button", { name: i18n.t("remoteStart.cliCopy") }));
+      expect(writeClipboardText).toHaveBeenCalledWith(command);
+      await waitFor(() => expect(watchLocalPairing).toHaveBeenCalledTimes(1));
+      expect(await screen.findByText(i18n.t("remoteStart.cliCopied"))).toBeTruthy();
+      fireEvent.click(screen.getByRole("button", { name: i18n.t("remoteStart.npmGuide") }));
+      expect(openExternal).toHaveBeenLastCalledWith("https://ramulus.dev/zh-CN/docs/getting-started/quickstart/#npm");
+      expect(prompt).not.toHaveBeenCalled();
+      fireEvent.click(screen.getByRole("button", { name: i18n.t("webApp.install") }));
+      expect(prompt).toHaveBeenCalledOnce();
+      vi.spyOn(platformIO, "copyClientText").mockResolvedValueOnce(false);
+      fireEvent.click(screen.getByRole("button", { name: i18n.t("remoteStart.cliCopy") }));
+      expect(await screen.findByText(i18n.t("remoteStart.copyManually"))).toBeTruthy();
+      expect(stop).toHaveBeenCalledOnce();
+      fireEvent.copy(screen.getByText(command));
+      await waitFor(() => expect(watchLocalPairing).toHaveBeenCalledTimes(3));
 
       // Trigger interactive browser demo
       const demoBtn = screen.getByRole("button", { name: i18n.t("remoteStart.sampleProject") });

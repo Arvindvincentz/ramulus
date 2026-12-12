@@ -195,7 +195,6 @@ export const LazyComposerEditor = forwardRef<ComposerEditorHandle, ComposerEdito
             resize: "none",
             background: "transparent",
             color: "inherit",
-            font: "inherit",
           }}
           onChange={(e) => props.onChange(e.target.value, [...tokensRef.current])}
           onFocus={() => {

@@ -11,6 +11,8 @@ order: 6
 
 From day one, Ramulus was designed to connect **every screen you use** (Desktop, Tablet, iOS/Android phone, H5/Web/PWA, CLI) with **every machine running your Agents** (laptop, home workstation, self-hosted Linux/GPU cloud servers, and upcoming official managed Hosts) through a true **M:N topology**—one unified responsive UI and one authoritative Host contract.
 
+**Using the browser or PWA on the same computer?** Start the local Workbench with the [npm quick start](../getting-started/quickstart.md#npm). To keep using an installed ramulus.app, choose **Connect to ramulus.app** where available, review the computer and scope, then confirm pairing. An invitation containing only loopback works on this computer alone. Phones and tablets need a reachable address or Relay.
+
 ## What you can do from Phone, Tablet & `ramulus.app`
 
 Because every surface shares the same Host and `@ramulus/client` contract, switching from your desktop to your phone or the zero-install hosted PWA **[`ramulus.app`](https://ramulus.app)** never reduces you to a basic remote:

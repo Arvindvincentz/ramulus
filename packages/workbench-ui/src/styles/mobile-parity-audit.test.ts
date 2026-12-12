@@ -35,6 +35,42 @@ describe("Mobile/H5 parity & anti-drift static audit", () => {
   const baseCss = readFileSync(resolve(STYLES_DIR, "base.css"), "utf8");
   const palettesCss = readFileSync(resolve(STYLES_DIR, "palettes.css"), "utf8");
 
+  it("uses only the native blur on macOS and keeps overlapping text on solid surfaces", () => {
+    const native = /:root\[data-native-translucency\]\s*\{([^}]+)\}/.exec(baseCss)?.[1] ?? "";
+    for (const token of ["--glass-blur", "--glass-blur-sheet", "--glass-tip-blur"]) {
+      expect(native).toContain(`${token}: none;`);
+    }
+    expect(native).toContain("--glass-sheet: var(--sidebar);");
+    expect(native).toContain("--glass-pop: var(--raised);");
+    expect(native).toContain("--glass-dialog: var(--raised);");
+    for (const file of collectFiles(STYLES_DIR, [".css"])) {
+      expect(readFileSync(file, "utf8"), relative(STYLES_DIR, file)).not.toMatch(/backdrop-filter:\s*blur\(/);
+    }
+  });
+
+  it("keeps the frame out of the reading area and retires the old page before a glass fade", () => {
+    const shell = readFileSync(resolve(STYLES_DIR, "shell.css"), "utf8");
+    const preview = readFileSync(resolve(STYLES_DIR, "settings-pages.css"), "utf8");
+    const frame =
+      /:root:is\(\[data-native-translucency\][^{}]+\.app:not\(\[data-tier="mobile"\]\)\s*\{[\s\S]*?\n\}/.exec(
+        shell,
+      )?.[0];
+    expect(frame).toContain("background-color: transparent");
+    expect(frame).toContain("grid-area: 2 / 3");
+    expect(frame).toContain("var(--glass-chrome)");
+    const miniature = preview.slice(
+      preview.indexOf(".disp-prev-wrap {"),
+      preview.indexOf(".set-row.set-row-backdrop {"),
+    );
+    expect(miniature).toContain(".disp-prev-pop {");
+    expect(miniature).not.toContain("backdrop-filter:");
+    expect(preview).toMatch(/\.disp-prev-win::before\s*\{[^}]*var\(--glass-chrome\)/);
+    expect(preview).toMatch(/\.disp-prev-pane\s*\{[^}]*background: var\(--stage-fill\)/);
+    expect(shell).toMatch(
+      /:root:not\(\[data-stage-glass="off"\]\) \.stage > \[data-mode-layer\]\[data-stage-active="false"\]\s*\{[^}]*content-visibility: hidden/,
+    );
+  });
+
   it("keeps PALETTE_CHROME_COLORS SSOT in exact hex sync with styles/palettes.css", () => {
     for (const palette of BOOT_PALETTES) {
       for (const appearance of ["light", "dark"] as const) {
@@ -113,16 +149,19 @@ describe("Mobile/H5 parity & anti-drift static audit", () => {
     const nativeTlBlock = /html\[data-native-translucency\]\s*\{[\s\S]*?\n\}/.exec(baseCss)?.[0] ?? "";
     const nativeTlDarkBlock =
       /html\[data-native-translucency\]\[data-appearance="dark"\]\s*\{[\s\S]*?\n\}/.exec(baseCss)?.[0] ?? "";
-    // Keep a calm opacity floor over macOS under-window vibrancy so colorful or dark behind-window
-    // apps/videos stay gently frosted without overpowering palette hues or flashing across scenes.
-    const lightNativeDrop = Number.parseFloat(/\*\s*(\d+(?:\.\d+)?)%/.exec(nativeTlBlock)?.[1] ?? "0");
-    expect(lightNativeDrop).toBeGreaterThanOrEqual(48);
-    expect(lightNativeDrop).toBeLessThanOrEqual(60);
+    // Both surfaces need a useful range over native blur, with a stronger reading tint.
+    const startup = readFileSync(resolve(SRC_ROOT, "../../../apps/desktop/src/renderer/startup.css"), "utf8");
+    for (const block of [nativeTlBlock, nativeTlDarkBlock]) {
+      const frame = Number(/--glass-opacity: calc\(100% - var\(--tl-curve\) \* (\d+)%\)/.exec(block)?.[1]);
+      const stage = Number(/--stage-opacity: calc\(100% - var\(--stage-tl-curve\) \* (\d+)%\)/.exec(block)?.[1]);
+      expect(frame).toBeGreaterThanOrEqual(70);
+      expect(frame).toBeLessThanOrEqual(90);
+      expect(stage).toBeGreaterThanOrEqual(50);
+      expect(stage).toBeLessThan(frame);
+      expect(startup).toContain(`var(--boot-tl-curve) * ${frame}%`);
+    }
     expect(nativeTlBlock).toContain("--chrome-ambient-a: transparent;");
     expect(nativeTlBlock).toContain("--chrome-ambient-b: transparent;");
-    const darkNativeDrop = Number.parseFloat(/\*\s*(\d+(?:\.\d+)?)%/.exec(nativeTlDarkBlock)?.[1] ?? "0");
-    expect(darkNativeDrop).toBeGreaterThanOrEqual(30);
-    expect(darkNativeDrop).toBeLessThanOrEqual(42);
     // Sticky wizard footer & dragging bottom sheet must stay opaque when backdrop-filter is absent.
     const wizFooterMatch = /\.dlg\.wiz:not\(\.is-mobile-sheet\)\s+\.dlg-f\.wiz-f\s*\{[\s\S]*?\n\}/.exec(baseCss)?.[0];
     expect(wizFooterMatch).toContain("background: var(--raised);");
@@ -244,13 +283,13 @@ describe("Mobile/H5 parity & anti-drift static audit", () => {
     }
   });
 
-  it("defaults both light and dark translucency to 0% (opaque) and preserves explicit opt-in glass/darkGlass preferences", () => {
+  it("defaults both appearances to 30% and preserves saved values including opaque", () => {
     const cases = [
-      { prefs: { appearance: "dark" }, expected: String(DEFAULT_DARK_SURFACE_GLASS) },
+      { prefs: { appearance: "dark" }, expected: "0.3" },
       { prefs: { appearance: "dark", glass: 45 }, expected: String(DEFAULT_DARK_SURFACE_GLASS) },
       { prefs: { appearance: "dark", glass: 0 }, expected: "0" },
       { prefs: { appearance: "dark", glass: 45, darkGlass: 25 }, expected: "0.25" },
-      { prefs: { appearance: "light" }, expected: String(DEFAULT_SURFACE_GLASS) },
+      { prefs: { appearance: "light" }, expected: "0.3" },
       { prefs: { appearance: "light", glass: 30 }, expected: "0.3" },
     ];
     for (const c of cases) {

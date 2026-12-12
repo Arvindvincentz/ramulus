@@ -23,6 +23,7 @@ import { workbenchDest } from "./index.tsx";
 import { formatCompactDuration } from "./labels.ts";
 import { buildEntries, sameEntry, tailLines } from "./model/entries.ts";
 import { type ThreadActions, type ThreadMeta, ThreadView } from "./Thread.tsx";
+import { ThreadIcon } from "./ThreadIcons.tsx";
 import { LIVE_IDLE_GRACE_MS, LIVE_MIN_DWELL_MS, settleDelay } from "./use-settled-activity.ts";
 import { snapCodePointEnd } from "./use-smooth-stream.ts";
 
@@ -412,6 +413,22 @@ describe("entries helpers and Collapsible", () => {
 });
 
 describe("Conversation stream surface", () => {
+  it("separates only running terminal parts and flattens them when the command stops", () => {
+    const { container, rerender } = render(<ThreadIcon kind="execute" live />);
+    const frame = container.querySelector(".ti-execute.is-live > .ti-frame > svg");
+    expect(frame?.querySelector("rect")).toBeTruthy();
+    expect(container.querySelector(".ti-execute > span.ti-prompt > svg > path")).toBeTruthy();
+    expect(container.querySelector(".ti-execute > span.ti-cursor > svg > path")).toBeTruthy();
+    rerender(<ThreadIcon kind="execute" live />);
+    expect(container.querySelector(".ti-frame > svg")).toBe(frame);
+    for (const props of [{}, { live: true, failed: true }, { live: true, done: true }]) {
+      rerender(<ThreadIcon kind="execute" {...props} />);
+      expect(container.querySelector(".is-live")).toBeNull();
+      expect(container.querySelectorAll("svg")).toHaveLength(1);
+      expect(container.querySelectorAll("svg > path")).toHaveLength(2);
+    }
+  });
+
   it("switches between attachments from separate user messages in conversation order", async () => {
     const client = createFixtureClient({ script: false, latencyMs: 0 });
     const conversation = client.conversation.bind(client);
@@ -468,6 +485,9 @@ describe("Conversation stream surface", () => {
     expect(scroll).toBeTruthy();
     expect(jumpDock).toBeTruthy();
     expect(scroll?.contains(jumpDock ?? null)).toBe(false);
+    // The wiki turn is still open, but it needs an answer before execution can resume.
+    expect(jumpDock?.closest(".conv")?.getAttribute("data-executing")).toBe("false");
+    expect(jumpDock?.querySelector(".jump.is-live")).toBeNull();
 
     // Live execution row renders the living presence beacon / mark, elapsed timer and activity label.
     const liveRow = document.querySelector(".live");
@@ -513,6 +533,11 @@ describe("Conversation stream surface", () => {
       if (copyBtn) fireEvent.click(copyBtn);
     });
     expect(copyBtn?.getAttribute("data-copied")).toBe("true");
+
+    const executingRow = document.querySelector('[data-flip-key="a-scroll"] [role="treeitem"]');
+    if (!executingRow) throw new Error("Expected the running virtual list task");
+    fireEvent.click(executingRow);
+    await waitFor(() => expect(document.querySelector('.conv[data-executing="true"] .jump.is-live')).toBeTruthy());
 
     store.stop();
     client.dispose();
@@ -908,6 +933,7 @@ describe("Conversation stream surface", () => {
     expect(halo1).toBeTruthy();
     expect(container.querySelector(".live-cadence")).toBeNull();
     expect(container.querySelector(".live-ti-swap .ti-think")).toBeTruthy();
+    expect(container.querySelectorAll(".live .ti-think > .ti-layer > svg")).toHaveLength(3);
 
     vi.useFakeTimers();
     const renderItems = (items: Item[], currentTurn = turn) =>
@@ -937,11 +963,16 @@ describe("Conversation stream surface", () => {
       expect(container.querySelector(".live-mark")).toBe(mark1);
       expect(container.querySelector(".live-halo")).toBe(halo1);
       expect(container.querySelector(".live-ti-swap .ti-read")).toBeTruthy();
+      expect(toolRow?.querySelectorAll(".ti-read.is-live > .ti-layer > svg")).toHaveLength(4);
+      expect(toolRow?.querySelectorAll(".shine")).toHaveLength(1);
 
       // A short idle gap between steps keeps the last concrete phase instead of flashing "working".
       const idleItems = toolItems.map((it) => (it.kind === "tool_call" ? { ...it, status: "completed" as const } : it));
       renderItems(idleItems);
       expect(container.querySelector('.tool-wrap[data-find-entry="tc1"]')).toBe(toolRow);
+      expect(toolRow?.querySelectorAll(".ti-read > svg")).toHaveLength(1);
+      expect(toolRow?.querySelector(".ti-read.is-live")).toBeNull();
+      expect(toolRow?.querySelector(".shine")).toBeNull();
       act(() => {
         vi.advanceTimersByTime(LIVE_IDLE_GRACE_MS - 1);
       });
@@ -949,7 +980,17 @@ describe("Conversation stream surface", () => {
       act(() => {
         vi.advanceTimersByTime(1);
       });
-      expect(container.querySelector(".live-ti-swap .ti-work")).toBeTruthy();
+      const rotor = container.querySelector(".live-ti-swap .ti-work > span.ti-chrono-rotor");
+      expect(rotor?.querySelector(".ti-chrono-arc")).toBeTruthy();
+      expect(rotor?.querySelector(".ti-hand, .ti-track")).toBeNull();
+      const label = container.querySelector(".live .shine");
+      expect(label?.textContent).toBe("正在处理");
+      expect(label?.querySelector('[aria-hidden="true"]')?.getAttribute("data-label")).toBe(label?.textContent);
+      act(() => {
+        vi.advanceTimersByTime(1000);
+      });
+      expect(container.querySelector(".live .ti-chrono-rotor")).toBe(rotor);
+      expect(container.querySelector(".live .shine")).toBe(label);
       const runningTool = toolItems.find((it) => it.kind === "tool_call");
       if (!runningTool) throw new Error("Expected running tool");
       const secondCall = { ...runningTool, id: "tc2", callId: "call-2", order: 3 };
@@ -989,6 +1030,8 @@ describe("Conversation stream surface", () => {
 
       renderItems(finalItems, { ...turn, status: "completed", endedAt: 2000 });
       expect(container.querySelector(".live")).toBeNull();
+      expect(container.querySelector(".ti-chrono-rotor")).toBeNull();
+      expect(container.querySelector(".ti-work.is-done .ti-check")).toBeTruthy();
       expect(container.querySelector('[data-msg-entry-id="reply"]')).toBe(response);
       fireEvent.click(screen.getByRole("button", { name: translate(i18n, "msg.copyAnswer") }));
       expect(actions.copy).toHaveBeenCalledWith(reply.text);

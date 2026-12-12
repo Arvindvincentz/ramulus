@@ -92,6 +92,11 @@
   visibility: hidden;
   pointer-events: none;
   content-visibility: hidden;
+  @supports (transition-behavior: allow-discrete) {
+    transition:
+      transform var(--motion-surface) var(--ease-standard),
+      var(--defer-content-skip);
+  }
 }
 
 .app[data-tier="mobile"][data-mobile-hub-cover="true"]:not(.is-swiping-back) .stage *,
@@ -2141,9 +2146,14 @@
   min-height: 0;
   overflow-y: auto;
   overscroll-behavior: contain;
-  padding: calc(var(--mob-top-h) + var(--sat-eff) + 12px) calc(16px + var(--sar)) 10px calc(16px + var(--sal));
+  padding: 12px calc(16px + var(--sar)) 10px calc(16px + var(--sal));
   display: flex;
   flex-direction: column;
+}
+
+/* Clip scrolling content below the floating header, including during a lift. */
+.mob-create-stage:not(.is-sending) > .mob-create-scroll {
+  margin-top: calc(var(--mob-top-h) + var(--sat-eff));
 }
 
 .mob-create-stage.is-sending > .mob-create-scroll {
@@ -2300,7 +2310,7 @@
       10px -
       max(0px, var(--kb-inset, 0px) + var(--kb-viewport-loss, 0px))
     ),
-    calc(10px + var(--kb-inset, 0px)),
+    calc(var(--create-keyboard-gap, 10px) + var(--kb-inset, 0px)),
     calc(10px + var(--sab))
   );
 }
@@ -3623,7 +3633,6 @@
 .pop.is-sheet .mi,
 .pop.is-sheet.wbb-menu-pop .mi,
 .pop.is-sheet.create-menu .mi,
-.pop.is-sheet .mv-trigger,
 .pop.is-sheet .mv-row,
 .pop.is-sheet .tp-row,
 .pop.is-sheet .wbb-zoom-row {
@@ -3777,8 +3786,7 @@
   padding: 9px 12px 9px 10px;
 }
 
-.pop.is-sheet.agent-picker .ap-foot-btn,
-.pop.is-sheet.model-pop .mv-mem-btn {
+.pop.is-sheet.agent-picker .ap-foot-btn {
   min-height: 44px;
   padding: 8px 12px;
   font-size: var(--text-nav);
@@ -3894,11 +3902,24 @@
   font-size: var(--text-nav);
 }
 
-.pop.is-sheet.model-pop .effort-fast,
-.pop.is-sheet.model-pop .effort-reset {
-  min-height: 36px;
-  padding: 0 12px 0 10px;
-  font-size: var(--text-meta);
+.pop.is-sheet.model-pop .model-view {
+  --mv-target: 44px;
+  /* The heading shows the live value above the finger. Use the full track
+     for taps, with a little breathing room inside the hit area. */
+  .effort-control {
+    --effort-target: var(--mv-target);
+    --effort-track-size: 30px;
+    --effort-thumb-size: 24px;
+  }
+  @container effort (width < 20em) {
+    .effort-section-head {
+      grid-template-columns: minmax(0, auto) minmax(min(6.5em, 45%), 1fr) auto;
+      gap: 4px;
+    }
+    .effort-meter {
+      display: none;
+    }
+  }
 }
 
 /* Hide desktop keyboard shortcut keycaps inside mobile bottom action sheets */
@@ -4028,7 +4049,39 @@
   font-size: max(calc(16px / min(1, var(--css-zoom, 1))), 1em);
 }
 
-/* Mobile & Tablet typography inherits unified --prose-size, --mono-size, --text-scale and [data-density] from styles/base.css. */
+/* Tablet navigation and prose scale independently. Keep the focus-zoom floor on
+   WebKit touch devices without undoing the user's display size on other tablets. */
+:root[data-form-factor="tablet"] {
+  &:is([data-os="ios"], [data-os="ipados"]) {
+    --tablet-input-min: calc(16px / min(1, var(--css-zoom, 1)));
+    /* Only the editable surface needs the floor. Keep hints aligned with
+       their surrounding text even at smaller display zoom levels. */
+    :is(.sb-filter, .mv-search) input::placeholder {
+      font-size: var(--text-nav);
+    }
+    .composer textarea::placeholder,
+    .composer .composer-editor[data-empty="true"]::before {
+      font-size: var(--text-body);
+    }
+  }
+  .mv-search {
+    min-height: 44px;
+  }
+  :is(.sb-filter, .mv-search) input {
+    height: 100%;
+    font-size: max(var(--text-nav), var(--tablet-input-min, 0px));
+    line-height: var(--leading-control);
+    text-overflow: ellipsis;
+  }
+  .composer :is(textarea, .composer-editor) {
+    font-size: max(var(--text-body), var(--tablet-input-min, 0px));
+  }
+  @media (max-height: 720px) {
+    & .composer[data-compact="off"]:not(.is-tall) :is(textarea, .composer-editor) {
+      min-height: min(44px, var(--composer-editor-limit, 44px));
+    }
+  }
+}
 
 /* ── Mobile Keyboard-Aware Composer & Question Dock ─────────────────────── */
 .app[data-tier="mobile"] .qdock:not([data-collapsed="true"]) {
@@ -4058,11 +4111,107 @@
     max(calc(10px + var(--sab)), calc(4px + var(--sab-corner)), calc(10px + var(--kb-inset, 0px)))
     calc(var(--sal) + max(12px, var(--corner-bl-x)));
 }
-.app:not([data-tier="mobile"], [data-keyboard-viewport]) .dock {
+/* A cross-device draft can be taller than the visible phone. Keep the
+   editor at the bottom and let the user scroll back to the full preview. */
+.app[data-kb-open="true"] :is(.mob-create-stage, .conv) > .dock:has(> .dock-in > .continuity-draft) {
+  min-height: 0;
+  flex-shrink: 1;
+  display: flex;
+  flex-direction: column-reverse;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  & > .dock-in {
+    width: 100%;
+    flex: none;
+  }
+}
+.app:not([data-tier="mobile"], [data-keyboard-viewport]) .dock:not(.newwrap > .dock),
+.app:not([data-keyboard-viewport]) .new-agent-scroll {
   margin-bottom: var(--kb-inset);
 }
+
 .app[data-tier="mobile"] .composer.is-tall .composer-editor {
   max-height: min(calc(var(--vp-h) * 0.55), calc(var(--vp-h) - var(--sat-eff) - var(--kb-inset, 0px) - 180px));
+}
+
+/* The fitted H5 tablet viewport already excludes the keyboard. Keep the
+   short-window ceiling while the keyboard is in flight, even before the
+   final inset lands. A long draft must never grow when the keyboard opens. */
+.app[data-kb-open="true"] .composer {
+  --composer-room: calc(var(--vp-h) - var(--sat-eff) - var(--kb-inset, 0px));
+  --composer-reserved: 208px;
+  --composer-editor-limit: max(
+    30px,
+    min(calc(var(--composer-room) * 0.4), calc(var(--composer-room) - var(--composer-reserved)))
+  );
+  --expanded-limit: max(
+    30px,
+    min(calc(var(--composer-room) * 0.55), calc(var(--composer-room) - var(--composer-reserved) - 40px))
+  );
+}
+.app[data-tier="mobile"][data-kb-open="true"] .composer {
+  --composer-reserved: 158px;
+}
+.app[data-tier="mobile"][data-kb-open="true"] .mob-create-stage .composer {
+  --composer-reserved: 152px;
+}
+@media (max-height: 500px) {
+  .app[data-tier="mobile"][data-kb-open="true"] .conv .composer {
+    --composer-reserved: 130px;
+  }
+}
+/* The welcome pane may be much shorter than the stage in a split. Reserve
+   space for the send row, attached tray and (when expanded) formatting bar. */
+.app[data-kb-open="true"] .new-agent-scroll {
+  container-type: size;
+}
+/* Fade the welcome mark and heading as they cross the tab strip. Keep their
+   space so scrolling back reveals them without shifting the focused editor. */
+@supports (animation-timeline: view()) {
+  @media (prefers-reduced-motion: no-preference) and (prefers-reduced-transparency: no-preference) {
+    .app[data-kb-open="true"] :is(.newwrap, .mob-create-hero) > :is(.newwrap-mascot, h2) {
+      animation: draft-header-exit linear both;
+      animation-timeline: view(block);
+      animation-range: exit 0% exit 32%;
+    }
+  }
+}
+@keyframes draft-header-exit {
+  from {
+    opacity: 1;
+  }
+  to {
+    opacity: 0;
+  }
+}
+.newwrap {
+  --draft-keyboard-gap: 10px;
+}
+@media (max-height: 660px) {
+  /* Fit two lines above a tall tablet IME. Keep the same text metrics while
+     opening and closing so a long draft does not rewrap at the last frame. */
+  .newwrap {
+    --draft-keyboard-gap: 6px;
+  }
+  .newwrap .composer:not(.is-tall) :is(.composer-editor, textarea) {
+    padding-block: 0;
+    line-height: 1.35;
+  }
+  .newwrap .composer:not(.is-tall) .composer-editor[data-empty="true"]::before {
+    top: 0;
+  }
+}
+.app[data-kb-open="true"] .newwrap .composer {
+  --composer-editor-limit: max(30px, calc(100cqh - 100px - var(--tray-extra, 0px) - var(--draft-keyboard-gap)));
+  --expanded-limit: max(30px, min(55dvh, calc(100cqh - 154px - var(--tray-extra, 0px))));
+}
+.app[data-kb-open="true"] .composer:not(.is-tall) :is(textarea, .composer-editor) {
+  max-height: min(var(--composer-window-limit, 220px), var(--composer-editor-limit));
+  overscroll-behavior: contain;
+}
+.app[data-kb-open="true"] .composer.is-tall :is(textarea, .composer-editor, .composer-preview-pane) {
+  min-height: min(168px, var(--expanded-limit));
+  max-height: var(--expanded-limit);
 }
 
 /* Tier 2 interactive stage surface (DESIGN.md): crisp opaque composer with specular rim & elevation,
@@ -4303,9 +4452,29 @@
   .app[data-tier="mobile"] .mob-create-hero .newwrap-mascot {
     display: none;
   }
+  .app[data-tier="mobile"] .mob-create-stage:not(.is-sending) > .mob-create-scroll {
+    container: create-scroll / size;
+    padding-block: 0;
+  }
+  /* Keep partial action labels from peeking through the floating header. */
+  @container create-scroll (height < 38px) {
+    .mob-create-body {
+      visibility: hidden;
+    }
+  }
+  /* If only the heading fits, center it between the header and editor.
+     The next row starts below the fold and remains scrollable. */
+  @container create-scroll (38px <= height < 82px) {
+    .mob-create-hero {
+      flex: none;
+      min-height: calc(100cqh - 16px);
+      justify-content: center;
+    }
+  }
   .app[data-tier="mobile"] .mob-create-body {
     max-width: 680px;
     gap: 8px;
+    padding-block: 8px 0;
   }
   .app[data-tier="mobile"] .mob-create-quick {
     grid-template-columns: repeat(4, minmax(0, 1fr));
@@ -4359,6 +4528,42 @@
   :root[data-tier="mobile"] .toast-host {
     top: calc(var(--mob-top-h, 44px) + var(--sat-eff) + calc(var(--vv-offset-top, 0px) / var(--css-zoom, 1)) + 6px);
     bottom: auto;
+  }
+}
+
+/* In phone landscape the IME can leave less than 140px including system
+   bars. Keep the editor and controls side by side before and after focus. */
+@media (max-height: 500px) and (orientation: landscape) {
+  .app[data-tier="mobile"] .mob-create-stage > .dock {
+    --create-keyboard-gap: 6px;
+  }
+  .app[data-tier="mobile"] .mob-create-stage .composer:not(.is-tall) {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) min(46%, 390px);
+    align-items: center;
+    column-gap: 10px;
+    padding-block: 5px;
+    & > :not(.cbar, .composer-editor-wrap, textarea) {
+      grid-column: 1 / -1;
+    }
+    & > .cbar {
+      margin-top: 0;
+      min-width: 0;
+    }
+    & :is(textarea, .composer-editor) {
+      max-height: calc(2lh + 4px);
+    }
+  }
+}
+@media (max-height: 360px) and (orientation: landscape) {
+  .app[data-tier="mobile"][data-mobile-view="hub"][data-mobile-tab="create"][data-kb-open="true"] {
+    & > .mob-top[data-floating="true"] {
+      transform: translateY(-100%);
+      opacity: 0;
+    }
+    & .mob-create-stage:not(.is-sending) > .mob-create-scroll {
+      margin-top: var(--sat-eff);
+    }
   }
 }
 
@@ -4519,7 +4724,7 @@
 }
 
 .app[data-tier="mobile"] .newwrap {
-  padding-bottom: max(calc(44px + var(--sab-eff)), calc(18px + var(--kb-inset, 0px)));
+  padding-bottom: calc(44px + var(--sab-eff));
 }
 
 .app[data-tier="mobile"] .newwrap .dock {
@@ -4644,6 +4849,30 @@
   .suite-row-expand {
     min-width: 44px;
     min-height: 44px;
+  }
+}
+
+/* Use the extra height of a portrait tablet for writing and direct touch.
+   A split or a dock can leave a much narrower pane on the same screen. */
+@container pane (min-width: 520px) {
+  .app[data-form-factor="tablet"][data-portrait] .newwrap {
+    --new-measure: clamp(600px, 100cqi - 96px, 704px);
+    --tray-extra: 22px;
+
+    .new-target-wrap {
+      margin-bottom: 20px;
+    }
+    .new-target-seg {
+      min-height: 44px;
+    }
+    .composer:not(.is-tall) :is(.composer-editor, textarea) {
+      min-height: min(3lh, var(--composer-editor-limit, 3lh));
+    }
+    .new-composer-tray :is(.new-orch-chip, .new-orch-aux, .new-target-wt, .new-target-history) {
+      min-height: 44px;
+      height: 44px;
+      font-size: var(--text-caption);
+    }
   }
 }
 

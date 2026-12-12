@@ -249,7 +249,12 @@ export interface HostDirectory {
   computerForHost?(key: string): ComputerClient | undefined;
   hostState?(key: string): HostState | undefined;
   refreshExecutors?(key?: string): Promise<void>;
-  refreshExecutor?(key: string, executor: string, signal?: AbortSignal): Promise<ExecutorInfo | null>;
+  refreshExecutor?(
+    key: string,
+    executor: string,
+    signal?: AbortSignal,
+    mode?: "auto" | "manual",
+  ): Promise<ExecutorInfo | null>;
   unscopeExecutorId?(id: string): { hostKey: string; executor: string };
   sourceForWorkspace(id: string): HostSourceSummary | undefined;
   sourceForProject(id: string): HostSourceSummary | undefined;
@@ -3552,13 +3557,13 @@ export function createHostDirectoryStore(
         }),
       );
     },
-    async refreshExecutor(key, executor, signal) {
+    async refreshExecutor(key, executor, signal, mode) {
       const entry = entries.get(key);
       if (!entry) return null;
       assertConnected(entry);
       const target = executor.includes("~") ? resolve(executor) : { entry, value: executor };
       if (target.entry !== entry) return null;
-      return (await entry.store.refreshExecutorModels?.(target.value, signal)) ?? null;
+      return (await entry.store.refreshExecutorModels?.(target.value, signal, mode)) ?? null;
     },
     unscopeExecutorId(id) {
       try {
@@ -4429,9 +4434,9 @@ export function createHostDirectoryStore(
     },
   };
 
-  async function refreshExecutorModels(executor: string, signal?: AbortSignal) {
+  async function refreshExecutorModels(executor: string, signal?: AbortSignal, mode?: "auto" | "manual") {
     const { entry, value } = routeMaybeScoped(executor);
-    const info = await directory.refreshExecutor?.(entry.key, value, signal);
+    const info = await directory.refreshExecutor?.(entry.key, value, signal, mode);
     return info ? { ...info, id: executor } : null;
   }
 
@@ -7887,7 +7892,10 @@ export function createHostDirectoryStore(
     async refreshExecutors() {
       await directory.refreshExecutors?.();
     },
-    refreshExecutor: refreshExecutorModels,
+    async checkExecutorChanges() {
+      await primaryEntry().store.client.checkExecutorChanges?.();
+    },
+    refreshExecutor: (executor, signal, _onSeq, mode) => refreshExecutorModels(executor, signal, mode),
     async listNativeSessions(workspaceId, executorOrOpts, signal) {
       const { entry, value } = route(workspaceId);
       const list = entry.store.client.listNativeSessions;

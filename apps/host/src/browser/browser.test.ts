@@ -34,6 +34,7 @@ import {
   type BrowserScreencastFrame,
   DESKTOP_BROWSER_BRIDGE_FILE,
   DesktopBrowserBridgeDriver,
+  VirtualDisplayCdpDriver,
 } from "./driver.ts";
 
 class StubBrowserDriver implements BrowserDriver {
@@ -328,6 +329,37 @@ describe("BrowserCoordinator & Runtime Session Lifecycle", () => {
     expect(unsubscribe).toHaveBeenCalledOnce();
   });
 
+  it("keeps the human login handoff and ignores late Desktop mirrors after virtual display escalation", async () => {
+    const driver = new StubBrowserDriver();
+    const { host } = await bootHost(driver);
+    const operator = { kind: "local-operator" as const, actorId: "operator" };
+    const session = await host.browser.openSession({ url: "https://example.test/login" }, operator);
+    const handoff = host.browser.requestHandoff(session.id, { kind: "login", reason: "Sign in" }, operator);
+    host.browser.attachComputer({
+      openSession: async () => ({ id: "cs-passkey", target: { displayId: 7, bounds: {} } }),
+      closeSession: async () => {},
+      attachBrowser: vi.fn(),
+    } as never);
+    const available = vi.spyOn(VirtualDisplayCdpDriver.prototype, "isAvailable").mockResolvedValue(true);
+    const open = vi.spyOn(VirtualDisplayCdpDriver.prototype, "ensureSession").mockResolvedValue({
+      url: "https://example.test/continue",
+      title: "Sign in",
+      loading: false,
+      canGoBack: false,
+      canGoForward: false,
+    });
+    try {
+      const result = await host.browser.escalateToVirtualDisplay(session.id, {}, operator);
+      expect(result.session).toMatchObject({ state: "handoff_waiting", handoff, backend: "virtual_display_cdp" });
+      const current = host.browser.syncRendererState(session.id, { url: session.url, title: "Old guest" }, operator);
+      expect(current).toMatchObject({ url: "https://example.test/continue", backend: "virtual_display_cdp", handoff });
+      expect(host.browser.resumeHandoff(session.id, { handoffId: handoff.handoffId }, operator).state).toBe("ready");
+    } finally {
+      available.mockRestore();
+      open.mockRestore();
+    }
+  });
+
   it("manages session lifecycle, snapshot diffs, password auto-handoff, human preemption, and ownership fences", async () => {
     const driver = new StubBrowserDriver();
     const { host, appFetch, workspaceId } = await bootHost(driver);
@@ -433,6 +465,22 @@ describe("BrowserCoordinator & Runtime Session Lifecycle", () => {
     });
     expect(passActRes.status).toBe(403);
     expect(host.repo.browserSession(agentSess.id)?.state).toBe("handoff_waiting");
+    await host.browser.navigate(agentSess.id, "http://localhost:5173/continue", {
+      kind: "local-operator",
+      actorId: "operator",
+    });
+    expect(host.repo.browserSession(agentSess.id)?.state).toBe("handoff_waiting");
+    const leaseDenied = await appFetch(`/api/browser/sessions/${agentSess.id}/lease`, {
+      method: "POST",
+      headers: workerHeaders,
+    });
+    expect(leaseDenied.status).toBe(403);
+    const switchDenied = await appFetch(`/api/browser/sessions/${agentSess.id}/escalate`, {
+      method: "POST",
+      headers: workerHeaders,
+      body: JSON.stringify({}),
+    });
+    expect(switchDenied.status).toBe(403);
 
     // Agent CANNOT resume its own handoff (human-only redline -> 403)
     const resumeDenied = await appFetch(`/api/browser/sessions/${agentSess.id}/handoff/resume`, {

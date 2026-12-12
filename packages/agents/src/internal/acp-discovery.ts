@@ -461,9 +461,11 @@ async function stopHermesDiscoveryGateway(directory: string): Promise<void> {
   if (!owner && (await stat(join(home, "logs", "gateway-stdio.log")).catch(() => null))?.isFile()) {
     // The launcher opens this log before spawning the child. Keep the home
     // intact while it publishes ownership, otherwise it can recreate the home.
-    const deadline = Date.now() + 5_000;
+    // A cancelled cold start may still be importing gateway plugins in a
+    // detached process. Its PID record is published after those imports.
+    const deadline = Date.now() + 45_000;
     while (!owner && Date.now() < deadline) {
-      await delay(100);
+      await delay(250);
       owner = await readOwner();
     }
   }

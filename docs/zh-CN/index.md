@@ -2,6 +2,12 @@
 
 [English](../en/index.md) · [官网文档（`ramulus.dev`）](https://ramulus.dev/zh-CN/docs/) · [网页版（`ramulus.app`）](https://ramulus.app) · [README](../../README.zh-CN.md) · [架构](../../ARCHITECTURE.zh-CN.md) · [产品设计](../../DESIGN.zh-CN.md)
 
+## 安装与连接
+
+- [npm 启动与本地 PWA](../site/zh-CN/getting-started/quickstart.md#npm)
+- [从 ramulus.app 连接本机](../../scripts/npm/README.zh-CN.md#从-ramulusapp-连接本机)
+- [手机、平板与多台电脑配对](../site/zh-CN/guides/multi-host-and-relay.md)
+
 ## 产品
 
 - [概览](product/overview.md) — Ramulus 的用途
@@ -13,6 +19,7 @@
 - [分层](architecture/layering.md) — 各层职责与依赖方向
 - [源码组织](architecture/source-organization.md) — 所有应用和包
 - [客户端](architecture/clients.md) — 基于同一契约的 Desktop、Mobile、Web/H5 和 CLI
+- [Host 稳定性、升级与恢复设计](architecture/host-continuity.md) — 减少失联、引导恢复、多 Host 连接切换与数据库安全迁移提案
 - [触控导航与手势](architecture/touch-gestures.md) — 正文横滑、侧栏操作、拖拽取消和回归检查
 - [中继与 Viewer 串流改造方案](architecture/relay-modernization.md) — Cloudflare 部署审计、交互延迟、画质、媒体中继与可选打洞
 - [Viewer 串流重构提案](architecture/viewer-streaming.md) — 源像素补帧、低延迟接管、多人观看和托管服务边界

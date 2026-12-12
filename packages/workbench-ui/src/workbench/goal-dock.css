@@ -1,5 +1,6 @@
 .goal-dock {
   --goal-ink: var(--status-running);
+  position: relative;
   container: goal / inline-size;
   color: var(--text);
   background: color-mix(in oklab, var(--goal-ink) 5%, var(--raised));
@@ -10,6 +11,34 @@
   transition:
     background var(--motion-surface) var(--ease-standard),
     border-color var(--motion-surface) var(--ease-standard);
+}
+/* Goal state can stay active between turns. Only sweep while the Agent is executing. */
+@media (prefers-reduced-motion: no-preference) and (not (forced-colors: active)) {
+  .conv[data-executing="true"] .goal-dock[data-state="active"]::after {
+    content: "";
+    position: absolute;
+    pointer-events: none;
+    inset-inline-start: 0;
+    bottom: 0;
+    width: 25%;
+    height: 2px;
+    background: linear-gradient(90deg, transparent, var(--goal-ink), transparent);
+    animation: goal-sweep calc(2 * var(--motion-activity)) linear infinite;
+  }
+}
+@keyframes goal-sweep {
+  0% {
+    transform: translate3d(0, 0, 0);
+    opacity: 0;
+  }
+  20%,
+  80% {
+    opacity: 0.8;
+  }
+  100% {
+    transform: translate3d(300%, 0, 0);
+    opacity: 0;
+  }
 }
 .cbar .chip.goal-mode {
   color: var(--status-running);

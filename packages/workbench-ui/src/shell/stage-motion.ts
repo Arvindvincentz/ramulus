@@ -3,6 +3,7 @@
 // thrash, zero text-stretching scaleX/scaleY on surviving panes, zero residual inline styles).
 // Automatically disables under `prefers-reduced-motion: reduce`, active drag resize, or non-layout DOMs.
 import type { LayoutNode } from "../state/layout.ts";
+import type { Seats } from "./context.ts";
 
 const EASE_EXPO = "cubic-bezier(0.16, 1, 0.3, 1)";
 const SPLIT_ENTER_MS = 240;
@@ -42,6 +43,7 @@ function prefersReducedMotion(): boolean {
 
 export function canAnimateStage(): boolean {
   if (typeof window === "undefined" || typeof document === "undefined") return false;
+  if (document.visibilityState === "hidden" || document.documentElement.dataset.windowInactive === "true") return false;
   if (typeof Element === "undefined" || typeof Element.prototype.animate !== "function") return false;
   if (prefersReducedMotion()) return false;
   if (document.documentElement.classList.contains("is-shell-resizing")) return false;
@@ -562,6 +564,42 @@ export function animateStageDockSettle(stageEl: HTMLElement | null, deltaX: numb
     duration: STAGE_DOCK_SETTLE_MS,
     easing: EASE_EXPO,
   });
+}
+
+/** A keyboard or browser toolbar usually moves only one edge. A tablet turn
+ * exchanges the long and short axes, even with browser chrome on one side. */
+export function isTabletTurn(from: Seats, to: Seats): boolean {
+  const wasPortrait = from.h > from.w;
+  const portrait = to.h > to.w;
+  if (from.compact || to.compact || wasPortrait === portrait) return false;
+  const dx = to.w - from.w;
+  const dy = to.h - from.h;
+  const minTravel = Math.min(from.w, to.w) * 0.1;
+  return dx * dy < 0 && Math.min(Math.abs(dx), Math.abs(dy)) >= minTravel;
+}
+
+/** The OS rotates the window. Settle the reading surface inside its final
+ * frame, without scaling text, covering the caret or reflowing the grid. */
+export function animateTabletTurn(app: HTMLElement, from: Seats, to: Seats): void {
+  if (!canAnimateStage()) return;
+  const style = getComputedStyle(app);
+  const duration = Number.parseFloat(style.getPropertyValue("--motion-sheet"));
+  if (!(duration > 0)) return;
+  const easing = style.getPropertyValue("--ease-standard").trim();
+  const settle = (el: HTMLElement, x: number, y: number) => {
+    runAnimation(el, [{ transform: `translate3d(${x}px, ${y}px, 0)` }, { transform: "none" }], { duration, easing });
+  };
+  // Follow the displacement of the reading column relative to screen center.
+  // Keep the distance small even when a whole dock disappears.
+  const dx = clamp((from.leftW - from.rightW - to.leftW + to.rightW) / 2, -18, 18);
+  const dy = to.h > from.h ? -8 : app.dataset.kbOpen ? (dx ? 0 : -8) : 8;
+  for (const pane of app.querySelectorAll<HTMLElement>(".stage [data-stage-active=true] .pane-body")) {
+    if ((dx || dy) && !hasEmbeddedSurface(pane)) settle(pane, dx, dy);
+  }
+  const left = app.querySelector<HTMLElement>(":scope > .sb");
+  const right = app.querySelector<HTMLElement>(":scope > .rb");
+  if (left && to.leftDocked && !from.leftDocked) settle(left, -18, 0);
+  if (right && to.rightDocked && !from.rightDocked) settle(right, 18, 0);
 }
 
 /** Smooth GPU slide-out reveal when the optional Destination Rail is toggled back on. */

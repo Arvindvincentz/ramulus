@@ -3,7 +3,7 @@ import { type CSSProperties, type ReactNode, useCallback, useContext, useEffect,
 import { useT } from "../../i18n.tsx";
 import { Icon } from "../../icons.tsx";
 import { copyClientText, saveClientFile } from "../../platform-io.ts";
-import { ShellContext } from "../../shell/context.ts";
+import { ShellContext, TabVisibilityContext, useTabHidden } from "../../shell/context.ts";
 import { triggerHaptic } from "../../shell/environment.ts";
 import { beginShellResize } from "../../shell/resize-phase.ts";
 import { EmptyState } from "../../ui/EmptyState.tsx";
@@ -537,6 +537,7 @@ export function PreviewSplit({
   className?: string;
 }) {
   const t = useT();
+  const tabHidden = useTabHidden();
   const rootRef = useRef<HTMLDivElement>(null);
   const ratioRef = useRef(initialRatio);
   const dragCleanupRef = useRef<(() => void) | null>(null);
@@ -572,11 +573,14 @@ export function PreviewSplit({
     >
       <div
         className="preview-split-pane preview-split-primary"
+        data-motion-hidden={layout === "secondary" || undefined}
         aria-hidden={layout === "secondary" ? true : undefined}
         inert={layout === "secondary" || undefined}
       >
         <PreviewHeaderScope active={layout !== "secondary"} inSplit={layout === "split"}>
-          {primary}
+          <TabVisibilityContext.Provider value={tabHidden || layout === "secondary"}>
+            {primary}
+          </TabVisibilityContext.Provider>
         </PreviewHeaderScope>
       </div>
       {/* biome-ignore lint/a11y/useSemanticElements: focusable split resize separator */}
@@ -687,11 +691,14 @@ export function PreviewSplit({
       </div>
       <div
         className="preview-split-pane preview-split-live"
+        data-motion-hidden={layout === "primary" || undefined}
         aria-hidden={layout === "primary" ? true : undefined}
         inert={layout === "primary" || undefined}
       >
         <PreviewHeaderScope active={layout !== "primary"} inSplit={layout === "split"}>
-          {secondary}
+          <TabVisibilityContext.Provider value={tabHidden || layout === "primary"}>
+            {secondary}
+          </TabVisibilityContext.Provider>
         </PreviewHeaderScope>
       </div>
     </div>

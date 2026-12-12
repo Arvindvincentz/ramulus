@@ -12,11 +12,15 @@
 
 支持两种自动启动模式：
 - **同源 Host 模式**：由 Host 直接托管（`/` 或 `/pair#<code>`）时，通过同源 HTTP/SSE 连接该 Host。
-- **零安装远程 Relay 模式**：由 `@ramulus/relay` 托管（`<meta name="ramulus-web-mode" content="remote">`）、使用 `VITE_RAMULUS_WEB_MODE=remote` 构建或经通用邀请链接（`/invite#<payload>`）打开时，在浏览器内挂载 `createHostDirectoryStore` + `defaultRouteFetch`（`@ramulus/relay-transport`），无需安装 Tailscale 或原生手机 App 即可经由局域网、Tailscale 或 Relay 端到端加密通信。尚未配对任何 Host 时，远程入口会呈现双路径启动页（连接已有电脑 Host vs. 按系统识别的桌面端下载与源码 CLI 指引、预留的云端托管沙箱 Host 卡片，以及通过按钮或 `?demo=1` 触发的免安装浏览器交互 Demo——按需动态导入 `@ramulus/workbench-ui/fixtures` 并仅驻留内存，不增加 Service Worker 安装期预缓存体积）。
+- **零安装远程 Relay 模式**：由 `@ramulus/relay` 托管（`<meta name="ramulus-web-mode" content="remote">`）、使用 `VITE_RAMULUS_WEB_MODE=remote` 构建或经通用邀请链接（`/invite#<payload>`）打开时，在浏览器内挂载 `createHostDirectoryStore` + `defaultRouteFetch`（`@ramulus/relay-transport`），无需安装 Tailscale 或原生手机 App 即可经由局域网、Tailscale 或 Relay 端到端加密通信。尚未配对时，入口页提供 PWA 安装、账号登录、电脑上的 npm 启动命令、设备配对、桌面下载与演示。演示按需加载样例数据，仅保存在内存。
 
 需要热更新开发时，请运行 `pnpm dev:web` 并另行启动 `pnpm host` 或 `pnpm dev:host`（自动化验收可直接运行 `pnpm accept:env up` 一键拉起隔离测试端口全栈）。若 Host 使用了自定义端口或主目录，请在 Web 开发服务器侧设置匹配的 `RAMULUS_HOST_URL` 与 `RAMULUS_HOME`。Vite 开发代理会自动使用本机 Host 令牌为本机同源 HTTP、SSE 与 WebSocket 请求鉴权，并在开发态支持通过 `RAMULUS_ACCEPT_FAULT_FILE` 动态注入弱网/断网/断流故障（`pnpm accept:env fault`）。仅在 Vite 开发态与 `fixtures.html` 中（`import.meta.env.DEV`），支持通过 `?skipOnboarding=1&appearance=light|dark|system&locale=zh-CN|en|system&palette=...` 在首帧前预置外观、语言与引导状态；生产构建会完全忽略这些参数。
 
 打开头像菜单或**设置 › 通用**可切换全屏或安装 Ramulus。全屏控件同步跟随浏览器全屏变更事件；安装流程在浏览器支持时呼出原生安装提示，其他设备则展示浏览器菜单指引。通过明文 HTTP 远程访问时，Ramulus 会弹出每设备仅提示一次的 HTTPS 配置引导弹窗（用户关闭后在该设备永久静默，直至在**设置 › 通用**中手动再次打开），列出已配置或 Tailscale Serve 的 HTTPS 地址及局域网明文 HTTP 回退方案。安装前请先在 HTTPS 源地址完成一次配对。[Host HTTPS 配置](../host/README.zh-CN.md#设备访问)
+
+新版 [npm 启动器](../../scripts/npm/README.zh-CN.md#把工作台安装为-pwa)的 `pwa` 和 `web --pair` 会打开本机 Host 的 `/?shortcut=install` 或 `/pair?shortcut=install#<code>`。工作台处理一次该参数，直接打开通用设置中的安装入口。点击安装后才会请求浏览器弹窗。下次正常启动时仍可进入首次使用引导。
+
+在本机回环地址的顶层窗口中，用户也可以选择「连接 ramulus.app」。确认后才会向本机 Host 请求一次性邀请。邀请仅保留当前回环地址，通过官方 `/invite#…` 链接进入设备配对，权限为所有工作区的读取与操作。浏览器登录凭据留在本机来源。在空白网页中复制命令后，页面最多等待十分钟。相同浏览器资料中的配对完成且授权写入后，原窗口直接载入已保存的连接，不重复注册。两个来源的 PWA 安装和登录状态各自独立。
 
 运行 `pnpm start:web` 可在 Host 上验证生产构建产物与浏览器配对流程。如需构建合成 UI 夹具页，运行 `pnpm --filter @ramulus/web build:fixtures` 生成 `dist-fixtures/`，再将 `RAMULUS_WEB_DIST` 显式设为该目录的绝对路径即可托管访问。
 

@@ -1,6 +1,6 @@
 ---
 title: クイックスタート
-description: Ramulus をインストールする方法、npm でローカルのワークベンチを開く方法、ソースから起動して最初の Agent を接続する方法を紹介します。
+description: npm でローカル PWA を起動するか、ramulus.app でパソコンを接続するか、デスクトップ版をダウンロードします。プロジェクトと Agent は接続したパソコンで動作します。
 section: getting-started
 order: 2
 ---
@@ -9,14 +9,7 @@ order: 2
 
 [English](../../en/getting-started/quickstart.md)
 
-OS とプロセッサに合う [Beta 1 のインストーラー](https://github.com/ramulus-ai/ramulus/releases/tag/v0.1.0-beta.1) を選んでください。デスクトップ版にはローカル Host と CLI が含まれています。
-
-- macOS · Apple Silicon (arm64) / Intel (x64) · `.dmg`
-- Windows · x64 · `.exe`
-- Linux · x64 · `.AppImage`, `.deb`, `.rpm`
-- Android · 署名済みの `.apk` · パソコン上の Host とペアリング
-
-macOS 版は Apple の公証を受けておらず、Windows 版のインストーラーは未署名です。初回起動時に OS が実行をブロックする場合があります。チェックサムとリリースノートは [GitHub Releases](https://github.com/ramulus-ai/ramulus/releases) にあります。
+[npm でローカル PWA を起動](#npm)するか、[ramulus.app](https://ramulus.app) でパソコンを接続するか、デスクトップ版をダウンロードします。プロジェクトと Agent は接続したパソコンで動作します。
 
 ## npm
 
@@ -28,7 +21,35 @@ npx --yes --ignore-scripts ramulus-ai@beta
 
 接続済みのローカル Host があれば再利用し、なければ対応する Host をダウンロードして検証します。対応環境は macOS（arm64 または x64）、Windows x64、glibc 版 Linux x64 です。Host がフォアグラウンドで動作している間は、ターミナルを開いたままにしてください。
 
+**ローカル PWA のインストール**。「設定 → 一般 → Ramulus をインストール」を選び、ブラウザーで確認します。次回も同じブラウザープロファイルとポートを使用してください。`--help` に `pwa` が表示される場合は `ramulus-ai pwa` で確認後にバックグラウンド Host を起動できます。Beta 2 の既定はフォアグラウンドです。
+
 コマンドの末尾に `serve` を付けると、ブラウザーを開かずに起動します。`app .` を付けるとデスクトップ版で現在のフォルダーを開き、未インストールの場合はインストーラーを起動します。
+
+## ramulus.app から始める
+
+[ramulus.app](https://ramulus.app) をブラウザーまたはインストール済みの PWA で開きます。招待がある場合は「パソコンをペアリング」を選びます。このパソコンで初めて使う場合は次のコマンドをターミナルで実行します。
+
+```sh
+npx --yes --ignore-scripts ramulus-ai@beta web --pair
+```
+
+開いたローカルのワークベンチでプロジェクトフォルダーを追加します。
+
+- **Beta 2** — 「デバイスのペアリング → デバイス招待を作成」で権限を確認します。同じパソコンの場合は「カスタムアドレスを追加」でローカルのワークベンチのアドレス（既定は `http://127.0.0.1:14317`）を入力します。招待を作成してコピーし、元の画面で「パソコンをペアリング → 招待 / ファイルを貼り付け」を選択します。
+- 「設定 → 一般」に「ramulus.app に接続」があれば、それを選んで全ワークスペースの権限を確認し、ペアリングを承認します。必要に応じてローカルネットワークへのアクセスを許可します。
+
+アドレスごとにセッションが異なるため、インストールは一方で十分です。同じブラウザープロファイルで元の画面を必要に応じて再読み込みします。スマートフォンやタブレットでは[接続可能な Host とペアリング](../guides/multi-host-and-relay.md)します。
+
+## デスクトップ版または Android 版をダウンロード
+
+OS とプロセッサに合う [Beta 1 のインストーラー](https://github.com/ramulus-ai/ramulus/releases/tag/v0.1.0-beta.1) を選んでください。デスクトップ版にはローカル Host と CLI が含まれています。
+
+- macOS · Apple Silicon (arm64) / Intel (x64) · `.dmg`
+- Windows · x64 · `.exe`
+- Linux · x64 · `.AppImage`, `.deb`, `.rpm`
+- Android · 署名済みの `.apk` · パソコン上の Host とペアリング
+
+macOS 版は Apple の公証を受けておらず、Windows 版のインストーラーは未署名です。初回起動時に OS が実行をブロックする場合があります。チェックサムとリリースノートは [GitHub Releases](https://github.com/ramulus-ai/ramulus/releases) にあります。
 
 ## Linux ポータブル版 Host · Beta 3
 

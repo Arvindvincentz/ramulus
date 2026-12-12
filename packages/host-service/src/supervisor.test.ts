@@ -918,6 +918,11 @@ it.runIf(process.platform === "darwin")(
         expect(readDisc()?.pid).toBe(oldDisc.pid);
       }
 
+      // While busy, each reconciliation must share the same helper. The Host
+      // itself can launch in the new GUI session before it becomes idle.
+      const manager = join(home, "manager");
+      await expect.poll(() => existsSync(manager) && readFileSync(manager, "utf8").trim()).toBe("Aqua");
+
       // Only the idle observation permits client-side replacement.
       writeFileSync(join(home, "active-agents.json"), JSON.stringify({ activeAgents: 0, pendingAgents: 0 }));
       const handoff = control.reconcileBuild({ sessionOnly: true });

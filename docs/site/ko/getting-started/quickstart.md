@@ -1,6 +1,6 @@
 ---
 title: 빠른 시작
-description: Ramulus를 설치하거나 npm으로 로컬 워크벤치를 열고, 소스에서 실행하는 방법을 알아보세요. 코딩 Agent를 연결하고 첫 작업 공간을 열어 보세요.
+description: npm으로 로컬 PWA를 시작하거나 ramulus.app에서 컴퓨터를 연결하거나 데스크톱 앱을 다운로드하세요. 프로젝트와 Agent는 연결한 컴퓨터에서 실행됩니다.
 section: getting-started
 order: 2
 ---
@@ -9,14 +9,7 @@ order: 2
 
 [English](../../en/getting-started/quickstart.md)
 
-운영 체제와 프로세서에 맞는 [베타 1 설치 파일](https://github.com/ramulus-ai/ramulus/releases/tag/v0.1.0-beta.1)을 선택하세요. 데스크톱 앱에는 로컬 Host와 CLI가 포함되어 있습니다.
-
-- macOS · Apple Silicon (arm64) / Intel (x64) · `.dmg`
-- Windows · x64 · `.exe`
-- Linux · x64 · `.AppImage`, `.deb`, `.rpm`
-- Android · 서명된 `.apk` · 컴퓨터의 Host와 페어링
-
-macOS 버전은 Apple 공증을 받지 않았고 Windows 설치 파일은 서명되지 않아 운영 체제가 첫 실행을 차단할 수 있습니다. 체크섬과 릴리스 노트는 [GitHub Releases](https://github.com/ramulus-ai/ramulus/releases)에서 확인하세요.
+[npm으로 로컬 PWA를 시작](#npm)하거나 [ramulus.app](https://ramulus.app)에서 컴퓨터를 연결하거나 데스크톱 앱을 다운로드하세요. 프로젝트와 Agent는 연결한 컴퓨터에서 실행됩니다.
 
 ## npm
 
@@ -28,7 +21,35 @@ npx --yes --ignore-scripts ramulus-ai@beta
 
 실행기는 연결된 로컬 Host를 재사용하거나 운영 체제에 맞는 Host를 다운로드하고 검증합니다. macOS(arm64 또는 x64), Windows x64, glibc 기반 Linux x64를 지원합니다. Host가 포그라운드에서 실행되는 동안 터미널을 열어 두세요.
 
+**로컬 PWA 설치**. 설정 → 일반 → Ramulus 설치를 선택하고 브라우저에서 확인하세요. 다음에도 같은 브라우저 프로필과 포트를 사용하세요. `--help`에 `pwa`가 표시되면 `ramulus-ai pwa`를 실행하고 확인하여 백그라운드 Host를 시작할 수 있습니다. Beta 2는 기본적으로 포그라운드에서 실행됩니다.
+
 명령 끝에 `serve`를 추가하면 브라우저를 열지 않고 실행합니다. `app .`을 추가하면 데스크톱 앱에서 현재 폴더를 열거나, 앱이 없으면 설치 프로그램을 실행합니다.
+
+## ramulus.app에서 시작
+
+브라우저나 설치된 PWA에서 [ramulus.app](https://ramulus.app)을 여세요. 초대가 있으면 컴퓨터 연결을 선택하세요. 이 컴퓨터에서 처음 시작한다면 아래 명령을 복사해 로컬 터미널에서 실행하세요.
+
+```sh
+npx --yes --ignore-scripts ramulus-ai@beta web --pair
+```
+
+열린 로컬 워크벤치에서 프로젝트 폴더를 추가하세요.
+
+- **Beta 2** — 기기 페어링 → 기기 초대 생성에서 권한을 확인하세요. 같은 컴퓨터에서는 **사용자 지정 주소 추가**를 선택하고 로컬 워크벤치 주소(기본값 `http://127.0.0.1:14317`)를 입력하세요. 초대를 만들어 복사한 후 원래 창에서 **컴퓨터 연결 → 초대 / 파일 붙여넣기** 순서로 선택하세요.
+- 설정 → 일반에 ramulus.app 연결이 있으면 선택한 후 모든 워크스페이스에 대한 권한을 검토하고 페어링을 승인하세요. 브라우저에서 요청하면 로컬 네트워크 접근을 허용하세요.
+
+주소별로 세션이 저장되므로 앱은 하나만 설치하면 됩니다. 같은 브라우저 프로필에서 필요하면 원래 창을 새로고침하세요. 휴대폰이나 태블릿에서는 [접속 가능한 Host와 페어링](../guides/multi-host-and-relay.md)하세요.
+
+## 데스크톱 또는 Android 앱 다운로드
+
+운영 체제와 프로세서에 맞는 [베타 1 설치 파일](https://github.com/ramulus-ai/ramulus/releases/tag/v0.1.0-beta.1)을 선택하세요. 데스크톱 앱에는 로컬 Host와 CLI가 포함되어 있습니다.
+
+- macOS · Apple Silicon (arm64) / Intel (x64) · `.dmg`
+- Windows · x64 · `.exe`
+- Linux · x64 · `.AppImage`, `.deb`, `.rpm`
+- Android · 서명된 `.apk` · 컴퓨터의 Host와 페어링
+
+macOS 버전은 Apple 공증을 받지 않았고 Windows 설치 파일은 서명되지 않아 운영 체제가 첫 실행을 차단할 수 있습니다. 체크섬과 릴리스 노트는 [GitHub Releases](https://github.com/ramulus-ai/ramulus/releases)에서 확인하세요.
 
 ## Linux 포터블 Host · Beta 3
 

@@ -25,6 +25,8 @@ Desktop 为本机服务和每台已配对的 Host 分别维护设备授权、连
 
 Desktop 和 CLI 可以用邀请通过局域网、Tailscale 或自托管 Relay 配对。自动模式依次选择路径，并在切换时重新校验 Host 身份与设备授权。Relay 在客户端和 Host 之间转发加密流量。连接切换续接观察流，原命令及回执始终归原 Host。 [Host 设置](../../../apps/host/README.zh-CN.md#设备访问) · [CLI](../../../apps/cli/README.zh-CN.md)
 
+[Host 稳定性与恢复提案](host-continuity.md) 说明本机和已配对 Host 的故障隔离、重启引导、发送核对与数据库升级方案。
+
 ## Web 与 H5
 
 - **同一个构建。** Web 和 H5 是同一个浏览器构建：桌面浏览器得到 Web，手机或平板浏览器得到 H5。
@@ -32,6 +34,7 @@ Desktop 和 CLI 可以用邀请通过局域网、Tailscale 或自托管 Relay �
 - **身份验证。** Host 在首次启动时生成一个随机访问令牌，并以仅所有者可访问的权限保存在其数据目录中。Desktop 和 CLI 在本地读取该令牌。浏览器通过打开一次性链接（`/pair#<code>`，由 `ramulus host pair` 或“设置 › 被其他设备连接”显示）完成配对；Host 将该代码换成一个 HttpOnly、`SameSite=Lax` 的会话 cookie，保证 PWA 独立启动与一次性链接跳转不丢会话。未配对的请求会被拒绝。
 - **PWA App Shell。** `apps/web/public/manifest.webmanifest` 与 `apps/web/public/sw.js` 提供桌面安装清单与轻量静态外壳缓存，并严格绕过 `/api/*`、`/pair`、SSE 事件流与非 `GET` 请求。
 - **全屏与应用安装。** 头像菜单和「设置 › 通用」提供浏览器支持的全屏操作和 PWA 安装指引。通过 HTTP 访问时，安装设置会查找已配置的 HTTPS 地址，或指向同一个 Host 的私有 Tailscale Serve 地址。浏览器需要在 HTTPS 地址重新配对。 [Host HTTPS 配置](../../../apps/host/README.zh-CN.md#设备访问)
+- **本机与 ramulus.app 配对。** [npm 启动器](../../../scripts/npm/README.zh-CN.md#从-ramulusapp-连接本机)在同源浏览器完成配对后打开安装设置。顶层回环页面可经用户确认创建只含当前回环地址的一次性设备邀请。ramulus.app 在核对权限后接收所有工作区的读取与操作授权，无法借用本机的会话 Cookie，也没有管理权限。同一浏览器资料中等待的空白工作台在设备注册完成后加载已持久化的连接。手机和平板使用可从该设备访问的邀请。
 - **远程目录浏览。** 浏览器没有系统目录弹窗时，Workbench 通过受授权约束的 Host 目录浏览接口（`GET /api/host/fs/list`，仅对本机操作者以及拥有 `full` 完全访问权限且具备 `admin` 能力的远程设备开放）提供可视化目录选择，并保留手动输入路径回退。
 
 ## 移动端（Capacitor）

@@ -8,11 +8,30 @@
 
 Ramulus Desktop 基于 Electron 运行。
 
+### 通行密钥登录
+
+内嵌浏览器使用 [Electron WebAuthn](https://www.electronjs.org/docs/latest/api/app/#appconfigurewebauthnoptions-macos)。当 Electron 请求选择账号或认证器时，主进程会为当前聚焦的浏览器标签页显示原生对话框，并在返回选择前重新核对页面框架。默认操作为取消。凭据 ID 不会传入工作台。
+
+在 macOS 上，开发模式和普通本地构建默认关闭平台认证器。具备授权的构建需在 `Contents/embedded.provisionprofile` 嵌入匹配的描述文件，并在主应用签名中将 `com.apple.application-identifier` 设为 `<TEAM_ID>.dev.ramulus.desktop`。主进程会在打开首个窗口前读取签名中的授权项。
+
+- 要使用绑定本机的触控 ID，请在 `keychain-access-groups` 中授权 `<TEAM_ID>.dev.ramulus.desktop.webauthn`。各 Electron 分区的凭据相互独立。
+- 要使用系统通行密钥，请在关联域中配置 `webcredentials:<域名>`，并在该网站的 Apple App Site Association 文件中列出应用 ID。此方式仅覆盖关联站点。要以浏览器身份访问其他站点的通行密钥，还需单独获得 [Apple 授权](https://developer.apple.com/documentation/bundleresources/entitlements/com.apple.developer.web-browser.public-key-credential)。系统凭据提供方可跨分区共享通行密钥。
+
+在 macOS 的安全页面中，隔离环境中的监听器可识别用户对带有通行密钥标签的控件的可信点击，仅向工作台传递客体页 ID。监听器不会改写网站的凭据调用或读取表单值。若按钮未被识别或位于嵌入框架中，可用「浏览器菜单 → 通行密钥登录」。[登录选项](../../docs/zh-CN/architecture/browser.md#通行密钥登录)
+
+### 浏览器页面与配置
+
+主进程让具名登录窗口、POST 目标窗口和脚本创建的空白窗口沿用来源页面的沙箱会话。当前聚焦的标签页可打开一个子窗口，标题显示当前来源。普通网页链接在工作台新标签中打开。原生网页菜单作用于发起操作的页面。安装了“密码”应用的 macOS 用户可从可编辑字段打开它。Ramulus 不提取凭据，也不提供密码自动填充。
+
+网站授权保存在 `browser-permissions/` 下按配置隔离的私有文件中。文件访问每次都会展示请求路径并征求同意。标准上传控件和文件拖放目标使用 Chromium 原生处理。下载使用 Electron 保存对话框。只有主进程持有下载路径、重试网址和原生句柄。管理器保留本次运行中的近期记录，清除记录会保留磁盘上的文件。
+
+### 桌面端集成
+
 桌面端客户端挂载 `@ramulus/workbench-ui`，仅其自身渲染进程的主帧可调用 preload 桥接。沙箱化的 GenUI 与带脚本 HTML 预览 iframe 通过独立的主进程自定义协议 `ramulus-sandbox://frame/<token>`（`src/main/sandbox-frame.ts`）提供服务，具备不可预测的 192 位令牌、有界 LRU 内存缓存、活跃令牌 `will-frame-navigate` 白名单以及不可绕过的上限 CSP（`connect-src 'none'; object-src 'none'; frame-src 'none'`），确保打包构建中的非受信任预览脚本与 `<base href>` 正常工作，同时不削弱主渲染进程严格的 `script-src 'self'; base-uri 'none'` CSP。preload 桥接提供本机 Host 连接、受限的本机服务管理操作、系统目录选择器、已注册本地 Workspace 目录的 Finder 定位、HTTP(S) 外链打开、通过 `systemPermissions` 探测/申请/局域网探测桥接（`src/main/system-permissions.ts`）跳转白名单内的 macOS 隐私与通知设置面板（`microphone` / `camera` / `screen_recording` / `accessibility` / `full_disk_access` / `automation` / `local_network` / `notifications`）、内嵌 Computer 守护进程管理与刷新（`refreshComputerRuntime`、`src/main/computer.ts`）及干净重启；提供中英双语（`en` / `zh-CN`）原生外壳界面，完整覆盖应用程序菜单（`src/main/menu.ts`，将 `⌘W`/`⌘R`/`⌘+`/`⌘-`/`⌘0` 的归属权保留给 Workbench 而不劫持用户自定义快捷键）、多 DPI 自适应托盘图标（macOS 使用 `ramulus-tray*-template.png` / `@2x.png`，Windows 使用浅/深自适应图标及任务栏 `setOverlayIcon` / `flashFrame`，Linux 使用 AppIndicator 菜单）搭配左键第 4 层毛玻璃托盘浮窗（`src/main/tray-panel.ts`）与右键本地化原生菜单（`src/main/tray.ts`）、悬浮快捷入口伴随窗口（`src/main/quick-entry.ts`）、原生对话框与更新状态（主进程通过 `app.getPreferredSystemLanguages()` / `app.getLocale()` 在渲染进程水合前预解析系统语言，并与 Workbench 语言实时同步；macOS 系统权限文案则由 `build/en.lproj/InfoPlist.strings` 与 `build/zh-Hans.lproj/InfoPlist.strings` 提供双语本地化）；支持基于 `webFrame.setZoomFactor` 的原生显示缩放并联动主进程重排 macOS 窗口红绿灯位置（`ramulus:set-window-zoom`，启动挂载前预应用）、多显示器窗口几何状态持久化（`src/main/window-bounds.ts`）、带标签去重、紧急提醒弹跳/闪烁以及点击直达 Agent/Pet/计划深链的原生系统通知，以及经过加固的内嵌 Browser 控制器（`src/main/browser.ts`），锁死沙箱化 `<webview>` 客体（`persist:ramulus-browser-*` 分区、剥离客体 preload、禁止 Node 访问、校验受控客体 IPC，并将非编辑类快捷键安全转发回 Workbench），用于实时页面捕获、隔离世界元素审查、外观模拟、Cookie/扩展管理及本地开发服务发现。
 
 在仓库根目录运行 `pnpm dev` 启动桌面端（同时为开发态托管 Host 开启进程内 L1 HTTP/命令热替换）。如需连同 L1 + L2 Host 自动重载一并运行，请执行 `pnpm dev:all`（或传入 `pnpm dev:all --takeover` 接管空闲的托管 Host）。
 
-左键托盘浮窗在默认 `0%` 透明度下采用配色匹配的纯色表面，仅当用户调高透明度（且未启用系统「降低透明度」）时按需开启 macOS 原生 `under-window` 毛玻璃材质，与全部六套 Workbench 主题配色及浅色/深色外观保持同步，且无需联网即可渲染内置执行器图标、实时运行状态指示、相对时间戳与项目上下文。在 macOS 上，菜单栏图标在空闲或正常运行时保持纯粹的 Ramulus 剪影，仅在存在待用户处理事项时叠加克制的提醒圆点（离线时则调暗）。
+左键托盘浮窗跟随当前外观的透明度（默认 `30%`），在 macOS 上使用原生 `under-window` 毛玻璃。设为 `0%` 或系统开启「降低透明度」时使用实色。浮窗与全部六套 Workbench 主题配色及浅色/深色外观保持同步，且无需联网即可渲染内置执行器图标、实时运行状态指示、相对时间戳与项目上下文。在 macOS 上，菜单栏图标在空闲或正常运行时保持纯粹的 Ramulus 剪影，仅在存在待用户处理事项时叠加克制的提醒圆点（离线时则调暗）。
 
 桌面端可独立于本机 Host 挂载。发行包使用 Electron 内置的 Node 运行监督进程和受管 Host，外部工具和 Agent 仍使用用户的 PATH。退出桌面端不会停止受管 Host。「设置」提供服务变更审查、确认与原始操作查询。显式停止后将抑制后续自动启动，直至再次显式启动成功。外部独立启动的 Host 会作为外部实例呈现在 Workbench 中。
 
@@ -36,7 +55,7 @@ Ramulus Desktop 基于 Electron 运行。
 
 Electron 将其配置档与会话数据保存在 `RAMULUS_HOME`（默认为 `~/.ramulus`）下的 `desktop` 目录中。执行隔离试用时，将 `RAMULUS_HOME` 指向该试用专属目录即可（用户空间也会自动隔离到 `<RAMULUS_HOME>/spaces`；仅在需要单独重定向位置时才传入 `RAMULUS_SPACES_DIR` 或 `RAMULUS_PERSONAL_DIR`）。
 
-在 macOS 上，主窗口默认以不透明模式启动（`translucency: false`、`0%`），确保低内存或 GPU 受限机器默认零原生毛玻璃开销；当用户在外观设置中将透明度调高至 `0%` 以上（且未开启 macOS「降低透明度」）时，通过 `ramulus:set-translucency` 按需启用 `visualEffectState: "followWindow"` 的原生 `under-window` 毛玻璃材质，调回 `0%` 时则调用 `setVibrancy(null)` 恢复跨启动持久化的配色匹配纯色窗口画布。主进程同时在失焦 5 秒后或隐藏/最小化时通过 `ramulus:window-activity` 通知渲染进程暂停无限动效并降频后台时钟；桌面浏览器实时桥接（`src/main/browser-bridge.ts`）默认以 `backgroundThrottling: true` 创建离屏 `BrowserWindow`，仅在执行命令期间按引用计数临时解除节流（附 1.5 秒尾随冷却），并将离屏窗口池收敛至最多 3 个、空闲 3 分钟自动回收。
+macOS 主窗口的浅色和深色透明度默认均为 `30%`，主区自动跟随至 `10%`。默认透出真实桌面，四种可选的氛围配色叠加淡色渐变。通过「设置 › 外观 › 氛围底布 › 自定义」可在桌面上叠加一张本机图片。图片的不透明度和模糊度可独立于窗框和主区调节，移除图片后恢复系统桌面。窗框或主区透明度大于零时，`ramulus:set-translucency` 启用原生 `sidebar` 毛玻璃（`visualEffectState: "active"`），失焦时保持透色稳定。窗框和主区分别绘制底色，浮层不再叠加 CSS 背景模糊。两者都调回 `0%` 或系统开启「降低透明度」时，主窗口调用 `setVibrancy(null)` 恢复主题实色，并在下次启动时沿用。主进程同时在失焦 5 秒后或隐藏/最小化时通过 `ramulus:window-activity` 通知渲染进程暂停无限动效并降频后台时钟；桌面浏览器实时桥接（`src/main/browser-bridge.ts`）默认以 `backgroundThrottling: true` 创建离屏 `BrowserWindow`，仅在执行命令期间按引用计数临时解除节流（附 1.5 秒尾随冷却），并将离屏窗口池收敛至最多 3 个、空闲 3 分钟自动回收。
 
 - 主进程入口：`src/main/index.ts`
 - 工作区依赖：`@ramulus/core`、`@ramulus/client`、`@ramulus/host-service`、`@ramulus/workbench-ui`、`@ramulus/i18n`

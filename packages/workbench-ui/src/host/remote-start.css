@@ -14,7 +14,7 @@
   display: flex;
   flex: none;
   flex-direction: column;
-  width: min(100%, 544px);
+  width: min(100%, 604px);
   min-width: 0;
   margin: auto;
   padding: 32px 24px;
@@ -74,8 +74,13 @@
   text-wrap: balance;
 }
 
+.rs-action-short {
+  display: none;
+}
+
 .rs-connect .btn {
-  padding-inline: 20px;
+  min-width: 0;
+  padding-inline: 16px;
   min-height: 42px;
   gap: 8px;
   font-size: var(--text-control);
@@ -188,8 +193,7 @@
   margin-top: 14px;
 }
 
-.rs-links .btn,
-.rs-links .rs-cli-disc > .rm-disc-sum {
+.rs-links .btn {
   margin: 0;
   padding-inline: 8px;
   font-size: var(--text-meta);
@@ -201,15 +205,6 @@
   color: var(--text);
 }
 
-.rs-links .rs-cli-disc[open] {
-  width: 100%;
-  text-align: center;
-}
-
-.rs-links .rs-cli-box {
-  text-align: start;
-}
-
 .rs-card-acts {
   display: flex;
   flex-wrap: wrap;
@@ -217,9 +212,28 @@
   align-items: center;
 }
 
+@container remote-start (width < 424px) {
+  .rs-connect .btn {
+    padding-inline: 12px;
+  }
+
+  .rs-connect .rs-action-full {
+    display: none;
+  }
+
+  .rs-connect .rs-action-short {
+    display: inline;
+  }
+}
+
 @container remote-start (width < 410px) {
   .rs-connect {
-    flex-direction: column;
+    gap: 6px;
+  }
+
+  .rs-connect .btn {
+    padding-inline: 10px;
+    gap: 6px;
   }
 
   .rs-hero .rs-mark {
@@ -239,8 +253,7 @@
     gap: 0;
   }
 
-  .rs-links .btn,
-  .rs-links .rs-cli-disc > .rm-disc-sum {
+  .rs-links .btn {
     padding-inline: 6px;
   }
 }
@@ -281,7 +294,6 @@
 }
 
 .app[data-tier="mobile"] .rs-links .btn,
-.app[data-tier="mobile"] .rs-links .rs-cli-disc > .rm-disc-sum,
 .mob-nohost-card .rs-connect .btn {
   min-height: 44px;
 }
@@ -298,31 +310,87 @@
   }
 }
 
-.rs-cli-box {
-  display: flex;
-  flex-direction: column;
+.rs-local {
+  display: grid;
   gap: 8px;
-  padding: 10px 12px;
-  border-radius: var(--radius-nav);
-  background: var(--inset);
-  border: 1px solid var(--border-soft, var(--border));
+  min-width: 0;
+  margin-top: 20px;
+  padding: 10px 12px 14px;
+  text-align: start;
+  border-radius: var(--radius-card);
+  border: 1px solid var(--border);
+  background: var(--raised);
+  box-shadow: var(--elevation-raised);
 }
 
-.rs-cli-code {
-  margin: 0;
-  font-family: var(--font-mono);
-  font-size: var(--text-caption);
-  line-height: 1.55;
-  color: var(--text);
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
+.rs-local + .rs-options {
+  margin-top: 12px;
 }
 
-.rs-cli-foot {
+.rs-onboarding-install > .rs-local {
+  margin-top: 0;
+  box-shadow: none;
+}
+
+.rs-local-head,
+.rs-command {
   display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
   align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+}
+
+.rs-local-head {
+  flex-wrap: wrap;
+  font-size: var(--text-control);
+  padding-inline-start: 4px;
+}
+
+.rs-local-head .btn {
+  color: var(--secondary);
+  padding-inline: 8px;
+  max-width: 100%;
+  white-space: normal;
+  height: auto;
+  min-height: var(--ctl-h);
+}
+
+.rs-command {
+  border-radius: var(--radius-control);
+  background: var(--inset);
+  padding: 6px 6px 6px 12px;
+}
+
+.rs-command code {
+  min-width: 0;
+  background: transparent;
+  padding: 0;
+  font: var(--text-control) / 1.55 var(--font-mono);
+  color: var(--text);
+  overflow-wrap: anywhere;
+  user-select: all;
+}
+
+.rs-command .btn {
+  flex: none;
+  width: 34px;
+  height: 34px;
+  border-radius: var(--radius-round);
+  padding: 0;
+}
+
+.rs-local p {
+  margin: 0;
+  padding-inline: 4px;
+  font-size: var(--text-meta);
+  color: var(--secondary);
+  line-height: 1.5;
+  text-wrap: pretty;
+}
+
+.rs-local p b {
+  color: var(--text);
 }
 
 /* Cloud Hosted Sandbox Host reservation card */
@@ -513,9 +581,11 @@
   .rs-card-acts .btn,
   .rs-cloud-acts .btn,
   .rs-cloud-row-acts .btn,
-  .rs-cli-foot .btn,
-  .rs-links .btn,
-  .rs-cli-disc.rm-disc > .rm-disc-sum {
+  .rs-local .btn,
+  .rs-links .btn {
     min-height: 44px;
+  }
+  .rs-command .btn {
+    width: 44px;
   }
 }

@@ -711,16 +711,27 @@
   font-size: 0.6875rem;
   line-height: 1.35;
 }
-.disp-prev-wrap[data-appearance="dark"] .disp-prev-desk {
+:where(.disp-prev-wrap[data-appearance="dark"]) .disp-prev-desk {
   background:
     radial-gradient(62% 76% at 10% 10%, #244a8e 0%, transparent 62%),
     radial-gradient(54% 68% at 90% 12%, #68285b 0%, transparent 58%),
     radial-gradient(68% 68% at 86% 92%, #175c52 0%, transparent 60%),
     radial-gradient(56% 64% at 14% 92%, #6c4d1f 0%, transparent 56%), linear-gradient(135deg, #10141c, #181624);
 }
+.disp-prev-desk[data-backdrop-preview="native"]::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: var(--ambient-tint, transparent);
+  pointer-events: none;
+}
 .disp-prev-desk[data-backdrop-preview="none"] {
   background: var(--inset);
 }
+.disp-prev-desk > .rm-backdrop-img {
+  position: absolute;
+}
+.disp-prev-desk[data-backdrop-preview="custom"],
 .disp-prev-desk[data-backdrop-preview="palette"],
 .disp-prev-desk[data-backdrop-preview="aurora"],
 .disp-prev-desk[data-backdrop-preview="dusk"],
@@ -728,6 +739,8 @@
 .disp-prev-desk[data-backdrop-preview="linen"] {
   background: var(--wallpaper);
 }
+/* This miniature moves with the settings page. Its backdrop is already soft.
+   Use dense tints to keep text legible without sampling the scroller on every frame. */
 .disp-prev-win {
   position: relative;
   display: grid;
@@ -736,14 +749,22 @@
   min-height: 186px;
   border-radius: var(--radius-nav);
   overflow: hidden;
-  background: color-mix(in srgb, var(--sidebar) var(--dp-chrome-op, 72%), transparent);
-  -webkit-backdrop-filter: blur(18px) saturate(1.26);
-  backdrop-filter: blur(18px) saturate(1.26);
+  isolation: isolate;
   border: 1px solid color-mix(in oklab, var(--text) 12%, transparent);
   box-shadow:
     0 10px 26px -6px #16232b26,
     inset 0 1px 0 color-mix(in srgb, #ffffff 42%, transparent);
   color: var(--text);
+}
+/* Reuse the live glass tokens, including their accessibility overrides. */
+.disp-prev-win::before {
+  content: "";
+  position: absolute;
+  grid-area: 2 / 2;
+  inset: 0 7px 7px 0;
+  z-index: -1;
+  border-radius: var(--radius-mark);
+  box-shadow: 0 0 0 120px var(--glass-chrome);
 }
 .disp-prev-wrap[data-appearance="dark"] .disp-prev-win {
   border-color: color-mix(in oklab, #ffffff 12%, transparent);
@@ -836,9 +857,9 @@
   min-width: 0;
   display: flex;
   flex-direction: column;
-  border-radius: 9px;
+  border-radius: var(--radius-mark);
   overflow: hidden;
-  background: color-mix(in srgb, var(--surface) var(--dp-stage-op, 91%), transparent);
+  background: var(--stage-fill);
   border: 1px solid var(--stage-border);
   box-shadow:
     var(--stage-shadow),
@@ -921,9 +942,7 @@
   width: 112px;
   padding: 4px;
   border-radius: 10px;
-  background: var(--glass-pop);
-  -webkit-backdrop-filter: var(--glass-blur);
-  backdrop-filter: var(--glass-blur);
+  background: color-mix(in srgb, var(--glass-pop) 30%, var(--raised));
   border: 1px solid var(--glass-border);
   box-shadow: var(--elevation-overlay), var(--glass-highlight);
   display: flex;
@@ -960,7 +979,7 @@
   overflow: hidden;
   display: flex;
   flex-direction: column;
-  background: color-mix(in srgb, var(--surface) var(--dp-phone-op, 100%), transparent);
+  background: var(--mob-canvas-bg, var(--surface));
   border: 1px solid var(--glass-border);
   box-shadow: 0 10px 26px -8px #16232b28;
 }
@@ -979,9 +998,7 @@
 .disp-prev-phone-cluster {
   height: 20px;
   border-radius: var(--radius-pill);
-  background: var(--glass-bnav);
-  -webkit-backdrop-filter: var(--glass-blur);
-  backdrop-filter: var(--glass-blur);
+  background: color-mix(in srgb, var(--glass-bnav) 40%, var(--raised));
   border: 1px solid var(--glass-border);
   box-shadow: var(--elevation-raised), var(--glass-highlight);
 }
@@ -1009,9 +1026,7 @@
   height: 20px;
   padding: 0 8px;
   border-radius: var(--radius-pill);
-  background: var(--glass-bnav);
-  -webkit-backdrop-filter: var(--glass-blur);
-  backdrop-filter: var(--glass-blur);
+  background: color-mix(in srgb, var(--glass-bnav) 40%, var(--raised));
   border: 1px solid var(--glass-border);
   box-shadow: var(--elevation-raised), var(--glass-highlight);
   display: inline-flex;
@@ -1039,9 +1054,7 @@
   height: 24px;
   padding: 0 12px;
   border-radius: var(--radius-pill);
-  background: var(--glass-bnav);
-  -webkit-backdrop-filter: var(--glass-blur);
-  backdrop-filter: var(--glass-blur);
+  background: color-mix(in srgb, var(--glass-bnav) 40%, var(--raised));
   border: 1px solid var(--glass-border);
   box-shadow: var(--elevation-raised), var(--glass-highlight);
   display: flex;
@@ -1089,22 +1102,22 @@
     padding: 0 12px;
   }
 }
-:root[data-glass="off"][data-stage-glass="off"] .disp-prev-win,
-:root[data-glass="off"] .disp-prev-pop,
-:root[data-glass="off"] .disp-prev-bnav,
-:root[data-glass="off"] .disp-prev-phone-orb,
-:root[data-glass="off"] .disp-prev-phone-title,
-:root[data-glass="off"] .disp-prev-phone-cluster {
-  -webkit-backdrop-filter: none;
-  backdrop-filter: none;
-}
-/* Ambient Backdrop selector grid in Settings › Appearance › Display (non-native translucency platforms). */
+/* The full-width picker keeps its save indicator above the swatches, outside the grid flow. */
 .set-row.set-row-backdrop {
   align-items: flex-start;
   flex-wrap: wrap;
 }
 .set-row.set-row-backdrop > .rt {
   flex: 1 1 100%;
+}
+.set-row.set-row-backdrop > .ctl {
+  position: absolute;
+  inset-inline-end: var(--space-4);
+  top: var(--space-3);
+}
+.set-row.set-row-backdrop > .ctl > .set-save {
+  position: static;
+  transform: none;
 }
 .backdrop-grid {
   border: 0;
@@ -1115,10 +1128,16 @@
   grid-template-columns: repeat(7, minmax(0, 1fr));
   gap: 6px;
 }
+.backdrop-grid[data-native] {
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+}
 @container settings (max-width: 560px) {
   .backdrop-grid {
-    grid-template-columns: repeat(auto-fill, minmax(86px, 1fr));
+    grid-template-columns: repeat(auto-fill, minmax(76px, 1fr));
     gap: 8px;
+  }
+  .backdrop-grid[data-native] {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
   }
 }
 .backdrop-card {
@@ -1160,13 +1179,16 @@
   color: var(--secondary);
   overflow: hidden;
 }
+.backdrop-swatch[data-preset="desktop"] {
+  background: linear-gradient(145deg, var(--sidebar), var(--selection), var(--surface));
+}
 .backdrop-swatch[data-preset="palette"] {
   background:
     radial-gradient(64% 74% at 14% 16%, color-mix(in oklab, var(--brand-accent) 28%, transparent), transparent 64%),
     radial-gradient(64% 70% at 84% 82%, rgba(160, 212, 198, 0.52), transparent 64%),
     linear-gradient(145deg, #e7edf5, #f4f1f6);
 }
-:root[data-theme="neutral"]:not([data-accent-custom="true"]):not([data-custom-theme="true"])
+:root[data-theme="neutral"][data-appearance="light"]:not([data-accent-custom="true"]):not([data-custom-theme="true"])
   .backdrop-swatch[data-preset="palette"] {
   background:
     radial-gradient(66% 74% at 14% 16%, rgba(162, 198, 242, 0.66), transparent 64%),
@@ -1245,6 +1267,9 @@
 .backdrop-card.is-active .backdrop-label {
   color: var(--text);
   font-weight: var(--weight-semibold);
+}
+:root:not([data-glass="off"][data-stage-glass="off"]) .backdrop-off-hint {
+  display: none;
 }
 .backdrop-custom-bar {
   display: flex;

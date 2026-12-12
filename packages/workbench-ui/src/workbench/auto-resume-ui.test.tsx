@@ -181,16 +181,16 @@ describe("Auto-resume Workbench UI", () => {
     expect(screen.getByText("检测到连续断联，已触发熔断停止自动恢复")).toBeTruthy();
   });
 
-  it("renders auto_resume turns as expandable semantic capsules instead of user chat bubbles", () => {
+  it.each(["running", "completed"] as const)("keeps steers visible in a %s auto-resumed turn", (status) => {
     const { host, ui, i18n, api } = createHarness();
     const turns = [
       {
         id: "t-ar-1",
         agentId: "a-1",
         index: 2,
-        status: "completed" as const,
+        status,
         startedAt: 1_000,
-        endedAt: 2_000,
+        endedAt: status === "running" ? null : 2_000,
         message: null,
         origin: "auto_resume" as const,
         autoResumeOfTurnId: "t-1",
@@ -209,10 +209,20 @@ describe("Auto-resume Workbench UI", () => {
         mentions: [],
       },
       {
-        id: "i-ar-a",
+        id: "i-steer",
         agentId: "a-1",
         turnId: "t-ar-1",
         order: 1,
+        createdAt: 1_300,
+        kind: "user_message" as const,
+        text: "Check the logs first.",
+        mentions: [],
+      },
+      {
+        id: "i-ar-a",
+        agentId: "a-1",
+        turnId: "t-ar-1",
+        order: 2,
         createdAt: 1_500,
         kind: "agent_message" as const,
         text: "All remaining tasks are done.",
@@ -264,6 +274,7 @@ describe("Auto-resume Workbench UI", () => {
       </UiContext.Provider>,
     );
 
+    expect(screen.getByText("Check the logs first.").closest('[data-msg-role="user"]')).toBeTruthy();
     expect(screen.getByText("断联后自动恢复")).toBeTruthy();
     expect(screen.getByText("第 1 次")).toBeTruthy();
     expect(screen.queryByText(/Continue from where you left off/)).toBeNull();

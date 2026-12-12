@@ -11,7 +11,7 @@ order: 1
 
 **Ramulus** 從第一天起的目標，就是像「枝杈（ramulus）」一樣**把你的全部裝置與所有程式開發 Agent 連成一體**——無論是你的**手機、平板、電腦、自有雲端主機、多台 Host，還是後續規劃中的官方託管機器**，皆透過**一套統一的多端適配 UI** 與**一套權威 Host 邏輯**流暢協作。
 
-全面支援 **Desktop（macOS / Windows / Linux）**、**iOS & Android**、**H5 / Web / PWA** 與 **CLI**，也可直接開啟官方雲端託管的即開即用 PWA **[`ramulus.app`](https://ramulus.app)**，免安裝即刻上手。原生接入並遞迴式調度 **Codex、Claude Code、Antigravity、Pi、Oh My Pi（omp）等 18+ 外部 Agent**，兼具 Agent 自動化與全程可視性、細膩 UI/UX 與沙箱 **Generative UI（GenUI）** 互動體驗。
+可以[用 npm 啟動本機 PWA](getting-started/quickstart.md#npm)，也可以先開啟 [ramulus.app](https://ramulus.app) 連接電腦，或下載桌面版。專案和 Agent 都在你連接的電腦上執行。
 
 ## 為什麼選擇 Ramulus
 

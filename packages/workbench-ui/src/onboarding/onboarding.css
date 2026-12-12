@@ -1010,107 +1010,204 @@
 
 /* Host Bridge Artwork */
 .ob-bridge-art {
+  --client-x: 16%;
+  --host-x: 47%;
+  --signal: var(--status-attention);
   position: relative;
+  container-type: inline-size;
+  width: min(100%, 540px);
+  aspect-ratio: 2.2;
+  min-height: 154px;
+  max-height: 238px;
+  margin-inline: auto;
   border-radius: var(--radius-dialog);
   border: 1px solid var(--hairline);
-  background: color-mix(in oklab, var(--raised) 80%, var(--inset));
-  padding: 14px;
   overflow: hidden;
+  background:
+    radial-gradient(
+      ellipse 48% 88% at var(--host-x) 50%,
+      color-mix(in oklab, var(--signal) 11%, transparent),
+      transparent
+    ),
+    color-mix(in oklab, var(--raised) 80%, var(--inset));
 }
 
-.ob-bridge-svg {
-  display: block;
-  width: 100%;
-  height: auto;
+.ob-bridge-art::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: radial-gradient(circle, var(--border) 1px, transparent 1px) center / 16px 16px;
+  mask-image: radial-gradient(ellipse, transparent 25%, #0007 75%, transparent);
+}
+
+.ob-bridge-art[data-signal="connected"] {
+  --signal: var(--status-accepted);
+}
+
+.ob-bridge-art[data-signal="pairing"] {
+  --signal: var(--status-running);
+}
+
+/* Clip the link between the two node centres. The node surfaces cover the ends. */
+.ob-bridge-link {
+  position: absolute;
+  top: calc(50% - 1px);
+  left: var(--client-x);
+  width: calc(var(--host-x) - var(--client-x));
+  height: 2px;
+  overflow: hidden;
+  background: var(--border);
+  color: var(--signal);
+  pointer-events: none;
 }
 
 .ob-signal-arc {
-  animation: ob-signal 2.2s ease-in-out infinite;
+  display: block;
+  width: 125%;
+  height: 100%;
+  background: linear-gradient(to right, currentColor 33.333%, transparent 33.333%) 0 0 / 20% 100% repeat-x;
 }
 
-.ob-ws-card-a,
-.ob-ws-card-b,
-.ob-ws-card-c {
-  animation: ob-bob 4.6s ease-in-out infinite;
-  will-change: transform;
+@media (prefers-reduced-motion: no-preference) {
+  .ob-bridge-art[data-signal="connected"] .ob-signal-arc {
+    animation: ob-signal var(--motion-activity) linear;
+  }
+  .ob-bridge-art[data-signal="pairing"] .ob-signal-arc {
+    animation: ob-signal calc(2 * var(--motion-activity)) linear infinite;
+  }
 }
 
-.ob-ws-card-b {
-  animation-delay: 0.7s;
+.ob-bridge-branches {
+  --agent-diameter: clamp(32px, 9.5cqi, 48px);
+  position: absolute;
+  left: var(--host-x);
+  width: 34%;
+  top: 25%;
+  height: 50%;
 }
 
-.ob-ws-card-c {
-  animation-delay: 1.4s;
+.ob-bridge-branches.has-more {
+  width: 30%;
 }
 
+.ob-bridge-svg {
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+  fill: none;
+  stroke: color-mix(in oklab, var(--signal) 58%, var(--border));
+  stroke-width: 1.5;
+}
+
+.ob-bridge-agent {
+  left: 100%;
+  width: var(--agent-diameter);
+  border-radius: var(--radius-round);
+  color: var(--text);
+  animation: ob-bob calc(4 * var(--motion-activity)) ease-in-out;
+}
+
+.ob-bridge-agent > :is(.logo, .i) {
+  width: 62%;
+  height: 62%;
+}
+
+.ob-bridge-agent:only-of-type {
+  width: clamp(44px, 12cqi, 60px);
+}
+
+.ob-bridge-agent:nth-of-type(2) {
+  animation-delay: calc(var(--motion-activity) / 2);
+}
+
+.ob-bridge-agent:nth-of-type(3) {
+  animation-delay: var(--motion-activity);
+}
+
+.ob-bridge-art[data-signal="pairing"] .ob-bridge-agent {
+  animation-iteration-count: infinite;
+}
+
+.ob-bridge-more {
+  position: absolute;
+  top: 100%;
+  left: calc(100% + var(--agent-diameter) / 2 + 4px);
+  translate: 0 -50%;
+  color: var(--secondary);
+  font-size: var(--text-caption);
+  font-weight: var(--weight-semibold);
+  white-space: nowrap;
+}
+
+.ob-bridge-agent,
 .ob-bridge-node {
   position: absolute;
   top: 50%;
-  transform: translate(-50%, -50%);
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 5px;
-}
-
-.ob-bridge-node.is-client {
-  left: 16%;
-}
-
-.ob-bridge-node.is-host {
-  left: 50%;
-}
-
-.ob-bridge-ic,
-.ob-bridge-mark {
+  translate: -50% -50%;
   display: grid;
+  grid-template: minmax(0, 1fr) / minmax(0, 1fr);
   place-items: center;
-  border-radius: var(--radius-control);
-  border: 1px solid var(--border);
-  background: var(--surface);
+  aspect-ratio: 1;
+  background: linear-gradient(var(--raised), var(--surface));
+  border: 1px solid color-mix(in oklab, var(--signal) 24%, var(--border));
   box-shadow: var(--elevation-raised);
 }
 
-.ob-bridge-ic {
-  width: 44px;
-  height: 44px;
+.ob-bridge-node.is-client {
+  left: var(--client-x);
+  width: clamp(44px, 12cqi, 60px);
+  border-radius: var(--radius-control);
   color: var(--text);
 }
 
-.ob-bridge-mark {
-  width: 54px;
-  height: 54px;
+.ob-bridge-node.is-client .i {
+  width: 56%;
+  height: 56%;
+  stroke-width: 1.45;
+  fill: color-mix(in oklab, var(--signal) 12%, transparent);
 }
 
-.ob-bridge-node.is-host[data-live="true"] .ob-bridge-mark {
-  border-color: color-mix(in oklab, var(--status-accepted) 45%, var(--border));
+.ob-bridge-node.is-host {
+  left: var(--host-x);
+  width: clamp(58px, 16cqi, 78px);
+  border-radius: var(--radius-card);
+  box-shadow:
+    var(--elevation-raised),
+    0 0 0 6px color-mix(in oklab, var(--signal) 9%, transparent);
+}
+
+.ob-bridge-node.is-host .brand-mark {
+  width: 72%;
+  height: 72%;
+}
+
+.ob-bridge-check {
+  position: absolute;
+  bottom: -3px;
+  right: -3px;
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  border-radius: var(--radius-round);
+  background: var(--status-accepted);
+  color: var(--surface);
+  border: 2px solid var(--raised);
+}
+
+.ob-bridge-check .i {
+  stroke-width: 2.5;
 }
 
 .ob-bridge-cap {
-  max-width: 112px;
-  padding: 2px 8px;
-  border-radius: var(--radius-pill);
-  border: 1px solid var(--hairline);
-  background: var(--surface);
-  font-size: var(--text-micro);
-  font-weight: 600;
-  color: var(--text);
-}
-
-.ob-bridge-count {
   position: absolute;
-  right: 22px;
-  top: 20px;
-  min-width: 24px;
-  height: 24px;
-  padding: 0 7px;
-  border-radius: var(--radius-pill);
-  background: var(--button);
-  color: var(--button-text);
-  font-size: var(--text-micro);
+  left: var(--host-x);
+  top: calc(50% + clamp(29px, 8cqi, 39px) + 12px);
+  translate: -50% 0;
+  max-width: 42%;
+  font-size: var(--text-caption);
   font-weight: var(--weight-semibold);
-  display: inline-grid;
-  place-items: center;
+  color: var(--text);
 }
 
 /* ── Step 2/3: Appearance, Material & Companion ───────────────────────────── */
@@ -3753,12 +3850,12 @@
 }
 
 @keyframes ob-signal {
-  0%,
-  100% {
-    opacity: 0.35;
+  /* One dash period. The end frame matches the beginning at every width. */
+  from {
+    transform: translate3d(-20%, 0, 0);
   }
-  50% {
-    opacity: 1;
+  to {
+    transform: translate3d(0, 0, 0);
   }
 }
 
@@ -3782,9 +3879,7 @@
   .ob-float-card,
   .ob-hero-brand-seal,
   .ob-hero-dock-item,
-  .ob-ws-card-a,
-  .ob-ws-card-b,
-  .ob-ws-card-c,
+  .ob-bridge-agent,
   .ob-ready-aura,
   .ob-ready-ring,
   .ob-ready-seal,

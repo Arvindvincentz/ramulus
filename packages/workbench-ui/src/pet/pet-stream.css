@@ -1772,16 +1772,20 @@
   height: 7px;
   border-radius: var(--radius-round);
   background: var(--status-running);
-  animation: pet-phase-pulse var(--motion-activity) ease-in-out infinite;
-  will-change: transform, opacity;
   flex: none;
+}
+
+.pet-phase-dot[data-tone="attention"] {
+  background: var(--status-attention);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .pet-phase-dot[data-tone="working"] {
+    animation: pet-phase-pulse var(--motion-activity) ease-in-out infinite;
+  }
 }
 
 .pet-phase-text {
   font-weight: 500;
-  contain: style paint;
-  animation: pet-phase-shimmer 1.8s ease-in-out infinite;
-  will-change: opacity;
 }
 
 @keyframes pet-phase-pulse {
@@ -1793,16 +1797,6 @@
   50% {
     opacity: 1;
     transform: scale(1.18);
-  }
-}
-
-@keyframes pet-phase-shimmer {
-  0%,
-  100% {
-    opacity: 0.62;
-  }
-  50% {
-    opacity: 1;
   }
 }
 
@@ -3184,8 +3178,6 @@
   .pet-empty-aura,
   .pet-vrow[data-fresh="true"] .pet-msg,
   .pet-phase-row,
-  .pet-phase-dot,
-  .pet-phase-text,
   .pet-stream-pager-dots > span,
   .pet-stream-jump-pill {
     animation: none;
@@ -3193,10 +3185,6 @@
   .pet-stream-pager-dots > span {
     opacity: 0.65;
     transform: none;
-  }
-  .pet-phase-text {
-    -webkit-text-fill-color: currentColor;
-    background: none;
   }
   .pet-choice-pill,
   .pet-artifact-thumb,

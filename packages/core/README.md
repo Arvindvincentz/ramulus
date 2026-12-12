@@ -12,6 +12,8 @@ The optional `aiSharing` flag in `HostBindingsDocument` records a device-wide sh
 
 `agent.send`, `agent.create` and `pet.send` can carry the original `syncedDraftRevision`. On first acceptance, the Host may consume that exact revision on the authorized target. An unbound command or a replayed receipt leaves drafts untouched. Explicit deletion requires a revision, and `continuity.draft.updated` carries the saved or removed revision so clients can ignore stale updates.
 
+`Readiness.catalogExpiresAt` records when the Host should revalidate a populated catalog on use. `executorCatalogNeedsRefresh` distinguishes native discovery from client hydration of `modelsOmitted` entries and skips sign-in, installation and unsupported states.
+
 `Readiness.probeFailure` distinguishes a failed native check from a successfully read empty catalog. `modelRevision` identifies the full catalog even on compact projections. `ExecutorModelsCatalog.revisions` lets a client match each hydrated list to its projection.
 
 `Readiness.catalogFallback` carries a reason and the last verified timestamp when the Host rechecks a list, encounters a failure or empty result, or awaits confirmation of a shorter list. It conveys no authorization or runtime readiness. The optional `configRevision` on a credential or profile changes with its launch configuration and survives routine verification.

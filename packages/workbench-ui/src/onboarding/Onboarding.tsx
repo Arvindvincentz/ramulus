@@ -11,6 +11,7 @@ import {
   type ExecutorInfo,
   type PetAppearance,
   type RoleArchetype,
+  type Workspace,
 } from "@ramulus/core";
 import type { Locale, MessageKey } from "@ramulus/i18n";
 import { getLocaleMeta } from "@ramulus/i18n/runtime";
@@ -91,6 +92,7 @@ import { buildLanguageMenuItems, LanguagePickerTrigger } from "../ui/LanguagePic
 import { canUseBrowserCameraQrScanner, decodeQrFromVideoFrame } from "../ui/qr-decode.ts";
 import { TranslucencySlider } from "../ui/TranslucencySlider.tsx";
 import { archetypeIcon, archetypeLabel, openLibrarySection, ROLE_ARCHETYPES } from "../workbench/DraftOrchPickers.tsx";
+import { useExecutorInventory } from "../workbench/use-executor-catalog.ts";
 import {
   AtmospherePreview,
   HostBridgeArt,
@@ -165,6 +167,7 @@ export function Onboarding() {
   const connection = useHostTree((s) => s.connection);
   const workspaces = useHostTree((s) => s.workspaces);
   const executors = useHostTree((s) => s.executors);
+  useExecutorInventory(true, executors[0]?.id);
 
   const activeHostSource: HostSourceSummary | undefined = useMemo(() => {
     if (!hostSources?.length) return undefined;
@@ -1046,7 +1049,8 @@ export function Onboarding() {
                   hostName={hostDisplayName}
                   connected={connected}
                   isHostConnected={isHostConnected}
-                  workspaceCount={activeWorkspaces.length}
+                  hostKey={activeHostSource?.key}
+                  workspaces={activeWorkspaces}
                   hasRemoteHosts={hasRemoteHosts}
                   canScanQr={typeof api.platform.device?.scanQrCode === "function" || canUseBrowserCameraQrScanner()}
                   webCamOpen={webCamOpen}
@@ -1274,6 +1278,7 @@ function WelcomeStep({
   onAdoptLocalService: (svc: DiscoveredLocalService) => void | Promise<void>;
 }) {
   const t = useT();
+  const checking = !executors.length || executors.some((e) => e.readiness.status === "probing");
   const shownExecutors = useMemo(() => sortExecutorsForWelcome(executors).slice(0, 4), [executors]);
 
   return (
@@ -1346,7 +1351,7 @@ function WelcomeStep({
                 <span className="tag ok">{t("conn.live")}</span>
               ) : executors.length > 0 ? (
                 <span className={`tag${readyCount > 0 ? " ok" : " att"}`}>
-                  {t("ob.welcome.aiReady", { n: readyCount })}
+                  {checking && !readyCount ? t("agents.store.probing") : t("ob.welcome.aiReady", { n: readyCount })}
                 </span>
               ) : null}
               <button
@@ -1417,7 +1422,9 @@ function WelcomeStep({
               </div>
             ) : null}
 
-            {!isMobileRemote && readyCount === 0 ? <p className="ob-ai-empty">{t("ob.welcome.aiEmpty")}</p> : null}
+            {!isMobileRemote && readyCount === 0 && !checking ? (
+              <p className="ob-ai-empty">{t("ob.welcome.aiEmpty")}</p>
+            ) : null}
 
             {!isMobileRemote || canManageProviders ? (
               <div className="ob-ai-acts">
@@ -1454,7 +1461,8 @@ function ConnectStep({
   hostName,
   connected,
   isHostConnected,
-  workspaceCount,
+  hostKey,
+  workspaces,
   hasRemoteHosts,
   canScanQr,
   webCamOpen,
@@ -1476,7 +1484,8 @@ function ConnectStep({
   hostName: string;
   connected: boolean;
   isHostConnected: boolean;
-  workspaceCount: number;
+  hostKey: string | undefined;
+  workspaces: readonly Workspace[];
   hasRemoteHosts: boolean;
   canScanQr: boolean;
   webCamOpen: boolean;
@@ -1496,6 +1505,16 @@ function ConnectStep({
   const t = useT();
   const inviteId = useId();
   const showInlinePairing = !isHostConnected || showPairForm;
+  const [remotePairing, setRemotePairing] = useState(false);
+  const { directory } = useHostStore();
+  const agents = useHostTree((s) => s.agents);
+  const bridgeAgents = useMemo(() => {
+    if (!connected) return [];
+    const workspaceIds = new Set(
+      workspaces.filter((ws) => !hostKey || directory?.sourceForWorkspace(ws.id)?.key === hostKey).map((ws) => ws.id),
+    );
+    return agents.filter((agent) => !agent.archived && workspaceIds.has(agent.workspaceId));
+  }, [agents, connected, directory, hostKey, workspaces]);
 
   const handleSubmit = (e: FormEvent) => {
     e.preventDefault();
@@ -1543,7 +1562,12 @@ function ConnectStep({
 
           {showInlinePairing ? (
             hasRemoteHosts ? (
-              <PairHostFlow mode="embedded" initialInvite={inviteInput || undefined} onPaired={onRemotePaired} />
+              <PairHostFlow
+                mode="embedded"
+                initialInvite={inviteInput || undefined}
+                onPairingChange={setRemotePairing}
+                onPaired={onRemotePaired}
+              />
             ) : (
               <>
                 {canScanQr ? (
@@ -1627,7 +1651,8 @@ function ConnectStep({
           compact={profile === "phone"}
           hostName={hostName}
           connected={connected}
-          workspaceCount={workspaceCount}
+          pairing={pairBusy || remotePairing}
+          agents={bridgeAgents}
         />
       </aside>
     </div>

@@ -3,9 +3,9 @@ import { useT } from "../i18n.tsx";
 import { Icon } from "../icons.tsx";
 import { useResolvedTheme } from "../model/use-resolved-theme.ts";
 import { useFormTier, useShell } from "../shell/context.ts";
-import { useWorkbenchCustomBackdropUrl } from "../state/ambient-backdrop.ts";
 import { useUi } from "../state/ui-store.ts";
 import { resolveEffectiveGlass, resolveEffectiveStageGlass } from "../theme-chrome.ts";
+import { BackdropPhoto } from "../ui/BackdropPhoto.tsx";
 
 /**
  * Live interactive diorama inside Settings › Appearance › Display.
@@ -29,7 +29,6 @@ export function DisplayAppearancePreview() {
   const backdrop = useUi((s) => s.prefs.backdrop);
   const zoom = useUi((s) => s.prefs.zoom);
   const stageScale = useUi((s) => s.prefs.stageScale);
-  const customBackdropUrl = useWorkbenchCustomBackdropUrl(!hasNativeTl && backdrop === "custom");
 
   const [showOverlay, setShowOverlay] = useState(true);
 
@@ -39,34 +38,8 @@ export function DisplayAppearancePreview() {
   const isStageOverridden = stageOverride !== null;
   const hasAmbientBackdrop = !hasNativeTl && backdrop !== "none" && (effectiveGlass > 0 || effectiveStageGlass > 0);
 
-  const tl = effectiveGlass / 100;
-  const tlCurve = tl * (2 - tl);
-  const darkInappCurve = Math.min(1, tlCurve * 1.4);
-  const stageTl = effectiveStageGlass / 100;
-  const stageCurve = stageTl * (2 - stageTl);
-
-  // Match base.css exact optical formulas so the live diorama reflects the real window material.
-  const chromeOpacityPct = hasNativeTl
-    ? Math.round(100 - tlCurve * (isDark ? 36 : 54))
-    : hasAmbientBackdrop
-      ? Math.round(100 - (isDark ? darkInappCurve * 52 : tlCurve * 62))
-      : 100;
-  const stageOpacityPct = hasNativeTl
-    ? Math.round(100 - stageCurve * (isDark ? 28 : 44))
-    : hasAmbientBackdrop
-      ? Math.round(100 - stageCurve * (isDark ? 32 : 44))
-      : 100;
-  const phoneCanvasOpacityPct = hasAmbientBackdrop
-    ? Math.round(100 - (isDark ? darkInappCurve * 30 : tlCurve * 34))
-    : 100;
   const previewStyle = {
-    "--dp-chrome-op": `${chromeOpacityPct}%`,
-    "--dp-stage-op": `${stageOpacityPct}%`,
-    "--dp-phone-op": `${phoneCanvasOpacityPct}%`,
     "--dp-stage-scale": String(isMobileTier ? 1 : stageScale),
-    ...(customBackdropUrl
-      ? { backgroundImage: `url(${customBackdropUrl})`, backgroundSize: "cover", backgroundPosition: "center" }
-      : {}),
   } as CSSProperties;
   const deskPreset = hasNativeTl ? "native" : hasAmbientBackdrop ? backdrop : "none";
 
@@ -115,6 +88,9 @@ export function DisplayAppearancePreview() {
         role="img"
         aria-label={t("set.appearance.previewAria")}
       >
+        {backdrop === "custom" && (effectiveGlass > 0 || effectiveStageGlass > 0) ? (
+          <BackdropPhoto native={hasNativeTl} preview />
+        ) : null}
         {isMobileTier ? (
           <div className="disp-prev-phone" aria-hidden="true">
             <div className="disp-prev-phone-top">

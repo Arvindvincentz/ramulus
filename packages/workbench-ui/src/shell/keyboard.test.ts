@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { dispatchNativeKeyboardEvent, getKeyboardState, type KeyboardState } from "./keyboard.ts";
+import { dispatchNativeKeyboardEvent, getKeyboardState, type KeyboardState, keyboardLayoutHeight } from "./keyboard.ts";
 import {
   buildContactScrollKeyframes,
   computeDockLiftPx,
@@ -59,6 +59,46 @@ it("follows incremental layout resizes without a second animation or losing the 
   expect(resize(800, 800)).toMatchObject({ open: false, viewportHeight: 800 });
 });
 
+it("ignores mismatched phone dimensions while the keyboard and shell resize in different frames", () => {
+  const { resize } = tabletViewport();
+  vi.stubGlobal("innerWidth", 844);
+  const landscape = resize(390, 148);
+  expect(keyboardLayoutHeight(landscape, 844)).toBe(390);
+  vi.stubGlobal("innerWidth", 390);
+  const portrait = resize(844, 526);
+  expect(keyboardLayoutHeight(portrait, 844)).toBe(0);
+  expect(keyboardLayoutHeight(landscape, 390)).toBe(0);
+  expect(keyboardLayoutHeight(portrait, 390)).toBe(844);
+});
+
+it("rebases a focused tablet on rotation without inventing another keyboard gesture", () => {
+  const { resize, input } = tabletViewport();
+  resize(1180, 1180);
+  expect(resize(1180, 773).phase).toBe("opening");
+  vi.stubGlobal("innerWidth", 1180);
+  expect(resize(820, 443)).toMatchObject({
+    stableWidth: 1180,
+    stableHeight: 820,
+    viewportHeight: 443,
+    inset: 377,
+    phase: "open",
+    viewportDurationMs: 0,
+  });
+  vi.stubGlobal("innerWidth", 820);
+  expect(resize(1180, 773)).toMatchObject({
+    stableWidth: 820,
+    stableHeight: 1180,
+    viewportHeight: 773,
+    inset: 407,
+    phase: "open",
+    viewportDurationMs: 0,
+  });
+  vi.advanceTimersByTime(400);
+  expect(document.activeElement).toBe(input);
+  expect(getKeyboardState().viewportHeight).toBe(773);
+  expect(resize(1180, 1180).phase).toBe("closing");
+});
+
 it("keeps native closing and interrupted opening frames authoritative while the browser viewport lags", () => {
   const { resize } = tabletViewport();
   try {
@@ -79,6 +119,13 @@ it("keeps native closing and interrupted opening frames authoritative while the 
   } finally {
     dispatchNativeKeyboardEvent({ height: 0 });
   }
+});
+
+it("finishes a native dismissal without starting an extra browser glide", () => {
+  tabletViewport();
+  dispatchNativeKeyboardEvent({ height: 312, phase: "open", durationMs: 0 });
+  dispatchNativeKeyboardEvent({ height: 0, phase: "closed", durationMs: 0 });
+  expect(getKeyboardState()).toMatchObject({ inset: 0, phase: "closed", durationMs: 0, viewportDurationMs: 0 });
 });
 
 it("samples the visual viewport on browser resize and reuses it across native animation frames", () => {
@@ -126,6 +173,8 @@ it("treats incremental streaming H5 frames as opening from frame 1 and settles c
   const f1 = resize(800, 740);
   expect(f1.phase).toBe("opening");
   expect(f1.viewportDurationMs).toBe(0);
+  // Coincident resize/scroll events must not end the session below 100px.
+  expect(resize(800, 740).phase).toBe("opening");
   vi.advanceTimersByTime(16);
   const f2 = resize(800, 620);
   expect(f2.phase).toBe("opening");
@@ -140,6 +189,7 @@ it("treats incremental streaming H5 frames as opening from frame 1 and settles c
   // Streaming dismissal also starts in closing and settles cleanly to closed.
   const c1 = resize(800, 650);
   expect(c1.phase).toBe("closing");
+  expect(resize(800, 650).phase).toBe("closing");
   vi.advanceTimersByTime(16);
   const c2 = resize(800, 800);
   expect(c2.phase).toBe("closing");
@@ -161,6 +211,165 @@ it("forwards zoom-normalized native targetHeight and clears it when settled", ()
 });
 
 describe("keyboard-motion GPU glide math and lifecycle", () => {
+  it("scrolls a synced draft out of the way while keeping the editor and its tray reachable", () => {
+    const scroller = document.body.appendChild(document.createElement("div"));
+    scroller.className = "scroll";
+    scroller.innerHTML = `<div class="newwrap"><div class="dock">
+      <section class="continuity-draft"></section><div class="composer"><textarea></textarea></div>
+    </div><div class="new-composer-tray"></div></div>`;
+    const composer = scroller.querySelector<HTMLElement>(".composer")!;
+    const tray = scroller.querySelector<HTMLElement>(".new-composer-tray")!;
+    const kb = { ...getKeyboardState(), inset: 320, open: true };
+    scroller.querySelector("textarea")!.focus();
+    vi.spyOn(scroller, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 100, 500, 200));
+    vi.spyOn(composer, "getBoundingClientRect").mockImplementation(
+      () => new DOMRect(0, 180 - scroller.scrollTop, 500, 120),
+    );
+    const trayRect = vi.spyOn(tray, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 290, 500, 40));
+    ensureFocusedEditableVisible(kb, 1);
+    expect(scroller.scrollTop).toBe(40);
+    trayRect.mockReturnValue(new DOMRect(0, 350, 500, 40));
+    ensureFocusedEditableVisible(kb, 1);
+    expect(scroller.scrollTop).toBe(72);
+  });
+
+  it.each([
+    { platform: "H5", fit: true, padding: 0 },
+    { platform: "native tablet", fit: false, padding: 66 },
+  ])("uses only lost pane space to lift, crop and restore a draft on $platform", ({ fit, padding }) => {
+    const app = document.body.appendChild(document.createElement("div"));
+    app.innerHTML = `<div class="stage" style="padding-bottom:${padding}px"><div class="scroll"><div class="newwrap">
+      <div class="dock"><div class="composer"><div class="composer-editor-wrap"></div><div class="cbar"></div></div></div>
+      <div class="new-composer-tray"></div>
+    </div></div></div>`;
+    const wrap = app.querySelector<HTMLElement>(".newwrap")!;
+    const tray = app.querySelector<HTMLElement>(".new-composer-tray")!;
+    const toolbar = app.querySelector<HTMLElement>(".cbar")!;
+    const body = app.querySelector<HTMLElement>(".composer-editor-wrap")!;
+    Object.defineProperty(body, "offsetHeight", { value: 180 });
+    vi.spyOn(app.querySelector(".scroll")!, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 100, 500, 500));
+    vi.spyOn(wrap, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 100, 500, 500));
+    vi.spyOn(wrap.querySelector(".composer")!, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 260, 500, 250));
+    vi.spyOn(tray, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 500, 500, 40));
+    const controller = createKeyboardMotionController({ getAppEl: () => app, commitLayout: () => {} });
+    const original = Element.prototype.animate;
+    if (!original) Object.defineProperty(Element.prototype, "animate", { configurable: true, value: vi.fn() });
+    try {
+      const rest: KeyboardState = {
+        ...getKeyboardState(),
+        phase: "closed",
+        open: false,
+        viewportHeight: 640,
+        inset: 0,
+      };
+      controller.apply(rest, 1, fit, false);
+      const opening = (inset: number) =>
+        controller.apply({ ...rest, phase: "opening", open: true, viewportHeight: 640 - inset, inset }, 1, fit, true);
+      opening(140 + padding);
+      expect(wrap.style.transform).toBe("translate3d(0, -90px, 0)");
+      expect(body.style.clipPath).toBe("");
+      opening(300 + padding);
+      expect(wrap.style.transform).toBe("translate3d(0, -152px, 0)");
+      expect(tray.style.transform).toBe("translate3d(0, -98px, 0)");
+      expect(toolbar.style.transform).toBe(tray.style.transform);
+      expect(body.style.clipPath).toContain("98px");
+      controller.apply({ ...rest, phase: "closing", viewportHeight: 570, inset: 70 }, 1, fit, true);
+      expect(body.style.clipPath).toBe("");
+      expect(tray.style.transform).toBe("");
+      controller.apply(rest, 1, fit, false);
+      expect(wrap.style.transform).toBe("");
+      // Interrupt the streaming crop with a change of layout width while
+      // the keyboard is still opening. No old transform may survive it.
+      opening(300 + padding);
+      expect(body.style.clipPath).not.toBe("");
+      controller.apply(
+        {
+          ...rest,
+          stableWidth: rest.stableWidth + 360,
+          stableHeight: 1180,
+          viewportHeight: 773,
+          phase: "opening",
+          open: true,
+          inset: 407,
+        },
+        1,
+        fit,
+        true,
+      );
+      expect(isKeyboardAnimating()).toBe(false);
+      expect(wrap.style.transform).toBe("");
+      expect(body.style.clipPath).toBe("");
+      expect(toolbar.style.transform).toBe("");
+      expect(tray.style.transform).toBe("");
+    } finally {
+      controller.dispose();
+      if (!original) Reflect.deleteProperty(Element.prototype, "animate");
+    }
+  });
+
+  it("uses actual message height and keeps tracking from a fitted tablet's previous keyboard height", () => {
+    const app = document.body.appendChild(document.createElement("div"));
+    app.dataset.tier = "medium-dock";
+    app.innerHTML = `<div class="conv"><div class="scroll-stage"><div class="scroll" data-pin="latest"><div class="col"></div></div></div><div class="dock"></div></div>`;
+    const dock = app.querySelector<HTMLElement>(".dock")!;
+    const scroll = app.querySelector<HTMLElement>(".scroll")!;
+    const messages = app.querySelector<HTMLElement>(".col")!;
+    let viewport = 640;
+    const height = () => viewport - 200;
+    const step = (inset: number, phase: KeyboardState["phase"]): KeyboardState => ({
+      ...getKeyboardState(),
+      inset,
+      rawHeight: inset,
+      targetHeight: null,
+      phase,
+      open: inset > 0,
+      viewportHeight: 640 - inset,
+      stableHeight: 640,
+      durationMs: 0,
+      viewportDurationMs: 0,
+    });
+    vi.spyOn(app.querySelector(".conv")!, "getBoundingClientRect").mockImplementation(
+      () => new DOMRect(0, 100, 540, viewport - 100),
+    );
+    vi.spyOn(dock, "getBoundingClientRect").mockImplementation(() => new DOMRect(0, viewport - 100, 540, 100));
+    Object.defineProperties(scroll, {
+      clientHeight: { get: height },
+      scrollHeight: { get: () => Math.max(height(), 250) },
+    });
+    Object.defineProperty(messages, "offsetHeight", { value: 250 });
+    const controller = createKeyboardMotionController({
+      getAppEl: () => app,
+      commitLayout(kb, opts) {
+        if (!opts?.stateOnly) viewport = kb.viewportHeight;
+      },
+    });
+    const original = Element.prototype.animate;
+    if (!original) Object.defineProperty(Element.prototype, "animate", { configurable: true, value: vi.fn() });
+    try {
+      controller.apply(step(0, "closed"), 1, true, false);
+      controller.apply(step(160, "opening"), 1, true, true);
+      expect(messages.style.transform).toBe("");
+      controller.apply(step(270, "opening"), 1, true, true);
+      expect(messages.style.transform).toBe("translate3d(0, -80px, 0)");
+      controller.apply(step(270, "open"), 1, true, false);
+      expect(scroll.scrollTop).toBe(80);
+      controller.apply(step(320, "opening"), 1, true, true);
+      expect(dock.style.transform).toBe("translate3d(0, -50px, 0)");
+      controller.apply(step(320, "open"), 1, true, false);
+      // Closing and immediately reversing must restore the full travel range.
+      controller.apply(step(230, "closing"), 1, true, true);
+      expect(dock.style.transform).toBe("translate3d(0, -230px, 0)");
+      controller.apply(step(315, "opening"), 1, true, true);
+      expect(dock.style.transform).toBe("translate3d(0, -315px, 0)");
+      controller.apply(step(315, "open"), 1, true, false);
+      expect(viewport).toBe(325);
+      expect(dock.style.transform).toBe("");
+    } finally {
+      controller.dispose();
+      if (!original) Reflect.deleteProperty(Element.prototype, "animate");
+    }
+  });
+
   it("computes exact dock lift across Mobile Detail, Mobile Hub (Pet), Tablet Capacitor, and Tablet Web", () => {
     // Mobile Detail with 34px home indicator (restBottomOffset = 44px, baseGap = 10px)
     const mobileDetail = { isMobile: true, baseGap: 10, restBottomOffset: 44, stagePad0: 0 };
@@ -193,6 +402,10 @@ describe("keyboard-motion GPU glide math and lifecycle", () => {
     expect(computeScrollShiftPx(3000, 780, 2220, true, 302)).toBe(302);
     // Detached reader (pinned=false): stays anchored
     expect(computeScrollShiftPx(3000, 780, 500, false, 302)).toBe(0);
+    // Centered phone Create content loses half of the free space on each
+    // side, then follows the dock only once the bottom actions reach it.
+    expect(computeScrollShiftPx(392, 627, 0, true, 120, true)).toBe(60);
+    expect(computeScrollShiftPx(392, 627, 0, true, 270, true)).toBe(152.5);
   });
 
   it("streams Android API 30+ opening/closing frames purely via GPU transform with single atomic layout commits", () => {
@@ -260,6 +473,7 @@ describe("keyboard-motion GPU glide math and lifecycle", () => {
       durationMs: 0,
       easing: "cubic-bezier(0.2, 0, 0, 1)",
       viewportOffsetTop: 0,
+      stableWidth: window.innerWidth,
       viewportHeight: 844,
       viewportDurationMs: 0,
       stableHeight: 844,
@@ -396,6 +610,7 @@ describe("keyboard-motion GPU glide math and lifecycle", () => {
       durationMs: 0,
       easing: "cubic-bezier(0.2, 0, 0, 1)",
       viewportOffsetTop: 0,
+      stableWidth: window.innerWidth,
       viewportHeight: 844,
       viewportDurationMs: 0,
       stableHeight: 844,
@@ -514,6 +729,7 @@ describe("keyboard-motion GPU glide math and lifecycle", () => {
       durationMs: 210,
       easing: "cubic-bezier(0.22, 1, 0.36, 1)",
       viewportOffsetTop: 0,
+      stableWidth: window.innerWidth,
       viewportHeight: 800,
       viewportDurationMs: 0,
       stableHeight: 800,
@@ -608,6 +824,7 @@ describe("keyboard-motion GPU glide math and lifecycle", () => {
       durationMs: 250,
       easing: "cubic-bezier(0.32, 0.72, 0, 1)",
       viewportOffsetTop: 0,
+      stableWidth: window.innerWidth,
       viewportHeight: 844,
       viewportDurationMs: 0,
       stableHeight: 844,
@@ -722,6 +939,7 @@ describe("keyboard-motion GPU glide math and lifecycle", () => {
       durationMs: 0,
       easing: "cubic-bezier(0.05, 0.7, 0.1, 1)",
       viewportOffsetTop: 0,
+      stableWidth: window.innerWidth,
       viewportHeight: 820,
       viewportDurationMs: 0,
       stableHeight: 820,
@@ -786,6 +1004,7 @@ describe("keyboard-motion GPU glide math and lifecycle", () => {
       durationMs: 250,
       easing: "cubic-bezier(0.32, 0.72, 0, 1)",
       viewportOffsetTop: 0,
+      stableWidth: window.innerWidth,
       viewportHeight: 844,
       viewportDurationMs: 0,
       stableHeight: 844,
@@ -853,6 +1072,7 @@ describe("keyboard-motion GPU glide math and lifecycle", () => {
         durationMs: 250,
         easing: "cubic-bezier(0.32, 0.72, 0, 1)",
         viewportOffsetTop: 0,
+        stableWidth: window.innerWidth,
         viewportHeight: 520,
         viewportDurationMs: 0,
         stableHeight: 844,
@@ -967,6 +1187,7 @@ describe("keyboard-motion GPU glide math and lifecycle", () => {
       durationMs: 320,
       easing: "cubic-bezier(0.22, 1, 0.36, 1)",
       viewportOffsetTop: 0,
+      stableWidth: window.innerWidth,
       viewportHeight: 844,
       viewportDurationMs: 0,
       stableHeight: 844,
@@ -1074,6 +1295,7 @@ describe("keyboard-motion GPU glide math and lifecycle", () => {
       durationMs: 320,
       easing: "cubic-bezier(0.22, 1, 0.36, 1)",
       viewportOffsetTop: 0,
+      stableWidth: window.innerWidth,
       viewportHeight: 844,
       viewportDurationMs: 0,
       stableHeight: 844,
@@ -1143,6 +1365,7 @@ describe("keyboard-motion GPU glide math and lifecycle", () => {
         durationMs: 240,
         easing: "cubic-bezier(0.22, 1, 0.36, 1)",
         viewportOffsetTop: 0,
+        stableWidth: window.innerWidth,
         viewportHeight: 210,
         viewportDurationMs: 0,
         stableHeight: 390,
@@ -1268,6 +1491,7 @@ describe("keyboard-motion GPU glide math and lifecycle", () => {
       durationMs: 260,
       easing: "cubic-bezier(0.22, 1, 0.36, 1)",
       viewportOffsetTop: 0,
+      stableWidth: window.innerWidth,
       viewportHeight: 820,
       viewportDurationMs: 0,
       stableHeight: 820,
@@ -1341,6 +1565,7 @@ describe("keyboard-motion GPU glide math and lifecycle", () => {
       durationMs: 260,
       easing: "cubic-bezier(0.22, 1, 0.36, 1)",
       viewportOffsetTop: 0,
+      stableWidth: window.innerWidth,
       viewportHeight: 820,
       viewportDurationMs: 260,
       stableHeight: 820,

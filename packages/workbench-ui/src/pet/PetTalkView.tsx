@@ -645,6 +645,7 @@ export function PetTalkView({ petRef }: PetTalkViewProps) {
           scrollAnchorSeq={stream.scrollAnchorSeq}
           setScrollAnchorSeq={stream.setScrollAnchorSeq}
           phase={effectivePhase}
+          phaseLive={conn.online && !isPaused && !isWorkspaceUnavailable}
           outbox={stream.outbox}
           disconnectNoticeVisible={stream.disconnectNoticeVisible}
           voice={voice}

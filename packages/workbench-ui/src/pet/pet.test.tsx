@@ -749,6 +749,13 @@ describe("PetStream virtualizer, progress retirement & Outbox / 1.2s reconnect g
         },
       ];
 
+      const phase = {
+        type: "pet.phase",
+        petId: "pet-ramulus",
+        turnId: "pt-active",
+        phase: "working",
+        startedAt: Date.now(),
+      } as const;
       function StreamHarness() {
         const stream = usePetStream("pet-ramulus");
         const voice = usePetVoice();
@@ -776,7 +783,8 @@ describe("PetStream virtualizer, progress retirement & Outbox / 1.2s reconnect g
               reload={stream.reload}
               scrollAnchorSeq={null}
               setScrollAnchorSeq={stream.setScrollAnchorSeq}
-              phase={null}
+              phase={phase}
+              phaseLive={!showDisconnect}
               outbox={outboxItems}
               disconnectNoticeVisible={showDisconnect}
               voice={voice}
@@ -801,6 +809,12 @@ describe("PetStream virtualizer, progress retirement & Outbox / 1.2s reconnect g
       expect(document.querySelector('[data-row-key="pm-ram-2"]')).toBeNull();
       expect(document.querySelector('[data-row-key="pm-ram-3"]')).toBeNull();
       expect(screen.getByText(/已完成主工作区巡检|Workspace looks clean/)).toBeTruthy();
+      for (const selector of [".pet-msg-user-bubble", ".pet-msg-body"]) {
+        const message = document.querySelector(selector)!;
+        const press = new PointerEvent("contextmenu", { bubbles: true, cancelable: true, pointerType: "touch" });
+        expect(fireEvent(message, press)).toBe(true);
+        expect(screen.queryByRole("menu")).toBeNull();
+      }
 
       // filterVisibleStreamMessages retires settled progress updates while keeping only the latest live progress
       const filtered = filterVisibleStreamMessages([
@@ -822,8 +836,11 @@ describe("PetStream virtualizer, progress retirement & Outbox / 1.2s reconnect g
       // 1.2s reconnect grace: hidden during brief disconnect, shown when disconnectNoticeVisible becomes true
       expect(screen.queryByText("Reconnecting to Host… showing cached messages")).toBeNull();
       expect(typeof ctx.host.getState().silentReconnectGrace).toBe("boolean");
+      expect(document.querySelector('.pet-phase-bar[data-tone="working"] .shine')).toBeTruthy();
       fireEvent.click(screen.getByRole("button", { name: "trigger-reconnect-notice" }));
       expect(screen.getByText("Reconnecting to Host… showing cached messages")).toBeTruthy();
+      expect(document.querySelector(".pet-phase-bar .shine")).toBeNull();
+      expect(document.querySelector('.pet-phase-dot[data-tone="idle"]')).toBeTruthy();
     } finally {
       HTMLElement.prototype.getBoundingClientRect = origRect;
       if (origClientH) Object.defineProperty(HTMLElement.prototype, "clientHeight", origClientH);
@@ -1413,6 +1430,7 @@ describe("Pet mode UX overhaul regressions", () => {
             scrollAnchorSeq={null}
             setScrollAnchorSeq={stream.setScrollAnchorSeq}
             phase={null}
+            phaseLive={false}
             outbox={staleAcceptedOutbox}
             disconnectNoticeVisible={false}
             voice={voice}

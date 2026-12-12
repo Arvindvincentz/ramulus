@@ -92,6 +92,58 @@ it("restarts a stopped unauthorized Host observation after pairing", async () =>
 });
 
 describe("<Workbench> with the fixture client", () => {
+  it("opens PWA installation on first launch and waits for a click before requesting the browser prompt", async () => {
+    const client = createFixtureClient({ script: false, latencyMs: 0 });
+    const store = createHostStore(client);
+    const prompt = vi.fn(async () => {});
+    const connectToWebApp = vi.fn(async () => {}).mockRejectedValueOnce(new Error("offline"));
+    const platform = {
+      ...webPlatform(),
+      webApp: { getState: () => "ready" as const, subscribe: () => () => {}, prompt, connectToWebApp },
+    };
+    const win = window as Window & { __ramulusPendingLaunchIntent?: { shortcut: string } };
+    win.__ramulusPendingLaunchIntent = { shortcut: "install" };
+    try {
+      render(<Workbench store={store} platform={platform} storageKey={null} autoOnboard />);
+      const row = await waitFor(
+        () => {
+          const target = document.querySelector<HTMLElement>('[role="dialog"] [data-setting="webApp.install"]');
+          expect(target).toBeTruthy();
+          return target as HTMLElement;
+        },
+        { timeout: 10_000 },
+      );
+      const install = within(row).getByRole("button", { name: "安装" });
+      expect(win.__ramulusPendingLaunchIntent).toBeUndefined();
+      expect(prompt).not.toHaveBeenCalled();
+      fireEvent.click(install);
+      expect(prompt).toHaveBeenCalledOnce();
+      const t = createI18n("zh-CN").t;
+      const connect = document.querySelector<HTMLButtonElement>('[data-act="connect-web-app"]')!;
+      expect(connectToWebApp).not.toHaveBeenCalled();
+      fireEvent.click(connect);
+      const cancel = await screen.findByRole("button", { name: t("common.cancel") });
+      expect(screen.getByText(t("webApp.connectReview"))).toBeTruthy();
+      fireEvent.click(cancel);
+      await waitFor(() => expect(connect.disabled).toBe(false));
+      expect(connectToWebApp).not.toHaveBeenCalled();
+      for (const count of [1, 2]) {
+        fireEvent.click(connect);
+        fireEvent.click(await screen.findByRole("button", { name: t("webApp.connectContinue") }));
+        await waitFor(() => expect(connectToWebApp).toHaveBeenCalledTimes(count));
+        if (count === 1) {
+          expect(await screen.findByText(t("webApp.connectError"))).toBeTruthy();
+          expect(connect.textContent).toContain(t("common.retry"));
+        }
+      }
+      await waitFor(() => expect(screen.queryByText(t("webApp.connectError"))).toBeNull());
+    } finally {
+      delete win.__ramulusPendingLaunchIntent;
+      store.stop();
+      client.dispose();
+    }
+  });
+
   it("opens Ramulus Workspace History instantly from the New Agent draft and switches cleanly into Local Session Import with receipt recovery", async () => {
     const fixture = createFixtureClient({ script: false, latencyMs: 0 });
     const command = vi.fn(fixture.command);

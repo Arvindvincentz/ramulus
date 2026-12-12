@@ -1659,3 +1659,54 @@ export const DESKTOP_MISC_COPY: Record<Locale, DesktopMiscCopy> = {
     browserExtensionMissingManifest: "Выбранная папка не содержит manifest.json расширения Chrome.",
   },
 };
+
+export const WEBAUTHN_COPY: Record<
+  Locale,
+  { choose: string; cancel: string; platformPasskeys: string; touchID: string }
+> = {
+  en: {
+    choose: "Choose a passkey",
+    cancel: "Cancel",
+    platformPasskeys: "System passkeys",
+    touchID: "Touch ID on this Mac",
+  },
+  "zh-CN": { choose: "选择通行密钥", cancel: "取消", platformPasskeys: "系统通行密钥", touchID: "本机触控 ID" },
+  "zh-TW": { choose: "選擇通行密鑰", cancel: "取消", platformPasskeys: "系統通行密鑰", touchID: "此 Mac 的 Touch ID" },
+  ja: {
+    choose: "パスキーを選択",
+    cancel: "キャンセル",
+    platformPasskeys: "システムのパスキー",
+    touchID: "この Mac の Touch ID",
+  },
+  ko: { choose: "패스키 선택", cancel: "취소", platformPasskeys: "시스템 패스키", touchID: "이 Mac의 Touch ID" },
+  es: {
+    choose: "Elegir llave de acceso",
+    cancel: "Cancelar",
+    platformPasskeys: "Llaves del sistema",
+    touchID: "Touch ID en este Mac",
+  },
+  fr: {
+    choose: "Choisir une clé d’accès",
+    cancel: "Annuler",
+    platformPasskeys: "Clés du système",
+    touchID: "Touch ID sur ce Mac",
+  },
+  de: {
+    choose: "Passkey auswählen",
+    cancel: "Abbrechen",
+    platformPasskeys: "System-Passkeys",
+    touchID: "Touch ID auf diesem Mac",
+  },
+  "pt-BR": {
+    choose: "Escolher chave de acesso",
+    cancel: "Cancelar",
+    platformPasskeys: "Chaves do sistema",
+    touchID: "Touch ID neste Mac",
+  },
+  ru: {
+    choose: "Выберите ключ доступа",
+    cancel: "Отмена",
+    platformPasskeys: "Системные ключи",
+    touchID: "Touch ID на этом Mac",
+  },
+};

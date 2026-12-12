@@ -13,6 +13,7 @@ import {
 import { renderIconAnatomy } from "./icon-anatomy.tsx";
 import { ICON_PATHS, type IconName } from "./icon-paths.ts";
 import { formatChordText, isMacPlatform, parseKbdParts } from "./state/shortcuts.ts";
+import { trackMotionVisibility } from "./ui/motion-visibility.ts";
 
 export type { IconName };
 
@@ -123,7 +124,6 @@ function GlyphShape({ state }: { state: AgentState }) {
         <>
           <circle className="tr" cx="5" cy="5" r="3.7" />
           <circle className="arc" cx="5" cy="5" r="3.7" />
-          <circle className="arc arc-tail" cx="5" cy="5" r="3.7" />
         </>
       );
     case "idle":
@@ -178,10 +178,23 @@ function GlyphShape({ state }: { state: AgentState }) {
 
 export function Glyph({ state, label }: { state: AgentState; label: string }) {
   return (
-    <span className="st" data-s={state} role="img" aria-label={label}>
+    <span
+      ref={state === "running" ? trackMotionVisibility : undefined}
+      className="st"
+      data-s={state}
+      role="img"
+      aria-label={label}
+    >
       <svg viewBox="0 0 10 10" aria-hidden="true">
         <GlyphShape state={state} />
       </svg>
+      {state === "running" ? (
+        <span className="arc-tail" aria-hidden="true">
+          <svg viewBox="0 0 10 10" aria-hidden="true">
+            <circle className="arc" cx="5" cy="5" r="3.7" />
+          </svg>
+        </span>
+      ) : null}
     </span>
   );
 }

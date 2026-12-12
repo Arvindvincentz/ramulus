@@ -1,5 +1,5 @@
 import { useLayoutEffect, useRef, useState } from "react";
-import { getKeyboardState, subscribeKeyboard } from "../shell/keyboard.ts";
+import { getKeyboardState, type KeyboardState, subscribeKeyboard } from "../shell/keyboard.ts";
 import { isKeyboardAnimating, subscribeKeyboardAnimating } from "../shell/keyboard-anim-state.ts";
 import { isShellResizing, subscribeShellResizing } from "../shell/resize-phase.ts";
 import { prefersReducedMotion } from "./use-smooth-stream.ts";
@@ -8,6 +8,10 @@ const persistentControls =
   "textarea, .composer-editor-wrap, [data-composer-add], .voice-btn, .send, .send-split, .stopb";
 const toolbarControls = ".cbar > .l > *, .cbar > .r > *";
 const KB_BLUR_DEFER_MS = 170;
+
+function isDismissing(kb: KeyboardState) {
+  return kb.phase === "closing" && (kb.targetHeight === 0 || !kb.open);
+}
 
 function findScrollCompanion(box: HTMLElement) {
   const stage = box.closest<HTMLElement>(".conv, .pet-talk-stage, .mob-create-stage");
@@ -193,9 +197,9 @@ export function useCompactComposer(enabled: boolean, options?: UseCompactCompose
     const animate = (value: boolean) => {
       if (value === wantsExpansion.current) return;
       wantsExpansion.current = value;
-      // Always allow expand FLIP (it runs strictly on GPU inside `.dock`'s local coordinate space even if
-      // iOS/Android keyboard motion started 1 frame earlier); only skip collapse FLIP during active keyboard motion.
-      if (!prefersReducedMotion() && (value || !isKeyboardAnimating())) {
+      // The rim and controls move in dock-local coordinates, independent of
+      // the parent lift. Both directions can run alongside the keyboard.
+      if (!prefersReducedMotion()) {
         before.current = measureShape(composer, motion.current);
       } else {
         before.current = null;
@@ -205,15 +209,19 @@ export function useCompactComposer(enabled: boolean, options?: UseCompactCompose
     const reconcile = () => {
       clearBlurTimer();
       const next = composer.contains(document.activeElement) || !!composer.querySelector('[aria-expanded="true"]');
-      // Defer blur collapse while the keyboard is actively gliding down OR right as a virtual
-      // keyboard is about to dismiss (on iOS/H5 `focusout` fires 15–50ms before `keyboardWillHide` /
-      // `visualViewport.resize`), preventing a jarring two-step shrink-then-drop bounce.
+      // Blur often precedes the first keyboard callback. Join the dismissal
+      // once confirmed, without collapsing on a switch to another input/menu.
       if (!next && wantsExpansion.current) {
+        const kb = getKeyboardState();
+        if (isDismissing(kb)) {
+          deferredCollapse = false;
+          animate(false);
+          return;
+        }
         if (isKeyboardAnimating()) {
           deferredCollapse = true;
           return;
         }
-        const kb = getKeyboardState();
         if (kb.open || kb.phase === "closing") {
           deferredCollapse = true;
           kbBlurTimer = setTimeout(() => {
@@ -242,11 +250,8 @@ export function useCompactComposer(enabled: boolean, options?: UseCompactCompose
       }
     });
     const stopKeyboardState = subscribeKeyboard((kb) => {
-      if (deferredCollapse && !kb.open && kb.phase === "closed" && !isKeyboardAnimating()) {
-        clearBlurTimer();
-        deferredCollapse = false;
-        reconcile();
-      }
+      if (!deferredCollapse) return;
+      if (isDismissing(kb) || (kb.phase === "closed" && !isKeyboardAnimating())) reconcile();
     });
     let frame = 0;
     const onLeave = () => {
@@ -284,9 +289,14 @@ export function useCompactComposer(enabled: boolean, options?: UseCompactCompose
     if (!to.height || !from.height || Math.abs(from.height - to.height) < 1) return;
 
     const style = getComputedStyle(composer);
-    const duration = Number.parseFloat(style.getPropertyValue(expanded ? "--motion-sheet" : "--motion-sheet-exit"));
+    const kb = getKeyboardState();
+    const closing = !expanded && isDismissing(kb);
+    const keyboardDuration = closing ? kb.viewportDurationMs || (kb.targetHeight === 0 ? kb.durationMs : 0) : 0;
+    const duration =
+      keyboardDuration ||
+      Number.parseFloat(style.getPropertyValue(expanded ? "--motion-sheet" : "--motion-sheet-exit"));
     if (!(duration > 0)) return;
-    const easing = style.getPropertyValue("--ease-standard").trim();
+    const easing = closing ? kb.easing : style.getPropertyValue("--ease-standard").trim();
     const zoom = to.height / (surface.offsetHeight || to.height);
     const distance = Math.abs(from.height - to.height);
     const travel = Math.max(distance, previousTravel);

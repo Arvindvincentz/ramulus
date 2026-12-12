@@ -33,7 +33,7 @@ import {
 } from "@ramulus/core";
 import { type DragEvent, memo, type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { formatUserError } from "../errors.ts";
-import { useEnsureDeferredSnapshot, useEnsureExecutorModels, useHostTree } from "../host.tsx";
+import { useEnsureDeferredSnapshot, useHostTree } from "../host.tsx";
 import { useT } from "../i18n.tsx";
 import { FileIcon, Icon, type IconName } from "../icons.tsx";
 import { Markdown } from "../markdown.tsx";
@@ -145,6 +145,8 @@ import { UserMessageContent } from "./UserMessageContent.tsx";
 import { useCompactComposer } from "./use-compact-composer.ts";
 import { type LinkedControlState, type TriggerCandidate, useComposerTriggers } from "./use-composer-triggers.ts";
 import { useDraftSubmission } from "./use-draft-submission.ts";
+import { useActiveExecutorCatalog, useExecutorInventory } from "./use-executor-catalog.ts";
+import { useNow } from "./use-now.ts";
 import { useSlashCommands } from "./use-slash-commands.ts";
 import { useVoiceDictation } from "./use-voice-dictation.ts";
 import { VoiceDictationBar, VoiceDictationButton } from "./VoiceDictationBar.tsx";
@@ -354,35 +356,15 @@ function AutoResumeBar({
   live,
   blocked,
   canSend,
-  hidden,
 }: {
   bar: NonNullable<ComposerProps["autoResumeBar"]>;
   live: boolean;
   blocked: boolean;
   canSend: boolean;
-  hidden: boolean;
 }) {
   const t = useT();
   const { state } = bar;
-  const [nowMs, setNowMs] = useState(() => Date.now());
-
-  useEffect(() => {
-    if (hidden || state.status !== "scheduled" || state.runAt === null) return;
-    const sync = () => setNowMs(Date.now());
-    sync();
-    const id = window.setInterval(() => {
-      if (typeof document !== "undefined" && document.visibilityState === "hidden") return;
-      sync();
-    }, 250);
-    const onVis = () => {
-      if (document.visibilityState === "visible") sync();
-    };
-    document.addEventListener("visibilitychange", onVis);
-    return () => {
-      window.clearInterval(id);
-      document.removeEventListener("visibilitychange", onVis);
-    };
-  }, [hidden, state.status, state.runAt]);
+  const nowMs = useNow(state.status === "scheduled" && state.runAt !== null, 250);
 
   const remainingMs = state.status === "scheduled" && state.runAt !== null ? Math.max(0, state.runAt - nowMs) : null;
   const remainingSeconds = remainingMs !== null ? Math.ceil(remainingMs / 1000) : null;
@@ -725,7 +707,13 @@ export const Composer = memo(function Composer(p: ComposerProps) {
     exec,
     !hidden && (trigger?.kind === "/" || /^\s*\//.test(draft)),
   );
-  useEnsureExecutorModels(!hidden && !!exec && (trigger?.kind === "/" || /^\s*\/model\b/i.test(draft)), exec?.id);
+  useExecutorInventory(
+    !hidden && (!!p.newDraft || exec?.readiness.status === "needs-login" || exec?.readiness.status === "not-installed"),
+    execId ?? executors[0]?.id,
+  );
+  const catalog = useActiveExecutorCatalog(exec, !hidden, {
+    hydrate: (!!model.modelId && !model.model) || trigger?.kind === "/" || /^\s*\/model\b/i.test(draft),
+  });
   useEnsureDeferredSnapshot(!hidden && (trigger?.kind === "/" || /^\s*\//.test(draft)));
 
   // Boost open file tabs and Git changed files in @ completion.
@@ -1965,7 +1953,9 @@ export const Composer = memo(function Composer(p: ComposerProps) {
       ...c,
       ...(resolvedFast !== undefined ? { fast: resolvedFast } : {}),
     };
-    const touchedModelOrTier = c.model !== undefined || c.effort !== undefined || c.fast !== undefined;
+    // Using the native default during an outage only changes this draft or conversation.
+    const touchedModelOrTier =
+      c.model !== null && (c.model !== undefined || c.effort !== undefined || c.fast !== undefined);
     if (p.onConfigure) {
       if (c.perm) setPermBusy(true);
       let raw: string | null | ConfigureOutcome;
@@ -2273,7 +2263,6 @@ export const Composer = memo(function Composer(p: ComposerProps) {
             live={submission.live}
             blocked={!!p.blocked}
             canSend={gates.send.enabled}
-            hidden={hidden}
           />
         ) : null}
         {/* biome-ignore lint/a11y/noStaticElementInteractions: dropzone, resting-capsule tap focus & Escape keyboard exit */}
@@ -3084,6 +3073,7 @@ export const Composer = memo(function Composer(p: ComposerProps) {
             const rawExec = rawExecutorKey(execId);
             const execNode = (
               <ExecChip
+                workspaceId={p.workspaceId}
                 executors={executors}
                 exec={exec}
                 execId={execId}
@@ -3159,6 +3149,7 @@ export const Composer = memo(function Composer(p: ComposerProps) {
             const modelNode = gates.models ? (
               <ModelChip
                 ref={modelChipRef}
+                loading={catalog.loading}
                 exec={exec as ExecutorInfo}
                 workspaceId={p.workspaceId}
                 modelId={model.modelId}

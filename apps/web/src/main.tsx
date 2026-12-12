@@ -31,7 +31,7 @@ const webUpdates =
     : null;
 
 interface WebLaunchIntent {
-  shortcut?: "new" | "pet" | "attention";
+  shortcut?: "new" | "pet" | "attention" | "install";
   shareText?: string;
   hostId?: string;
   agentId?: string;
@@ -44,7 +44,9 @@ function consumeWebLaunchIntent(): WebLaunchIntent | null {
     const params = new URLSearchParams(location.search);
     const rawShortcut = params.get("shortcut")?.trim().toLowerCase() ?? "";
     const shortcut =
-      rawShortcut === "new" || rawShortcut === "pet" || rawShortcut === "attention" ? rawShortcut : undefined;
+      rawShortcut === "new" || rawShortcut === "pet" || rawShortcut === "attention" || rawShortcut === "install"
+        ? rawShortcut
+        : undefined;
     const shareParts = [params.get("share_title"), params.get("share_text"), params.get("share_url")]
       .map((part) => part?.trim() ?? "")
       .filter((part, idx, arr) => part.length > 0 && arr.indexOf(part) === idx);
@@ -227,10 +229,10 @@ function startWebWorkbench(
   }
   const platform = {
     ...webPlatform(),
-    webApp: createWebAppInstallation(window),
     ...(webUpdates ? { webUpdates: webUpdates.updates } : {}),
   };
   if (remoteMode.remote) {
+    platform.webApp = createWebAppInstallation(window);
     let disposed = false;
     let disposeRemote: (() => void) | undefined;
     // Scrub the invitation before fetching the optional Relay bundle.
@@ -259,6 +261,7 @@ function startWebWorkbench(
   } else {
     const pairing = pairCodeFromLocation(location);
     const client = createHostClient({ baseUrl: "" });
+    platform.webApp = createWebAppInstallation(window, client.deviceAccess);
     const store = createHostStore(client, pairedCache(client, location.origin, Boolean(pairing)));
     const disposeChunkRecovery = import.meta.env.PROD ? installWebChunkRecovery() : null;
     // PairRoute starts the store after the cookie exchange. Do not read a previous

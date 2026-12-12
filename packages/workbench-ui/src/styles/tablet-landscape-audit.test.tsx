@@ -58,6 +58,28 @@ describe("Landscape & Portrait Tablet H5/PWA contract audit", () => {
     expect(resolveFormTier(1180, 440, "wide", { keyboardOpen: true, stableHeight: 820 })).toBe("wide");
   });
 
+  it("keeps tablet search and draft type independent of the generic touch input zoom floor", () => {
+    const mobileCss = readFileSync(resolve(SRC_ROOT, "styles/mobile.css"), "utf8");
+    const tablet = /^:root\[data-form-factor="tablet"\] \{[\s\S]*?^\}/m.exec(mobileCss)?.[0] ?? "";
+    expect(tablet).toMatch(/data-os="ipados"[^{}]*\{\s*--tablet-input-min: calc\(16px \/ min/);
+    const search = /\.sb-filter, \.mv-search\) input\s*\{[^}]*\}/.exec(tablet)?.[0];
+    const draft = /\.composer :is\(textarea, \.composer-editor\)\s*\{[^}]*\}/.exec(tablet)?.[0];
+    expect(search).toContain("font-size: max(var(--text-nav), var(--tablet-input-min, 0px))");
+    expect(draft).toContain("font-size: max(var(--text-body), var(--tablet-input-min, 0px))");
+  });
+
+  it("scales the picker with the labels and keeps a single row of targets aligned with the slider", () => {
+    const threadCss = readFileSync(resolve(SRC_ROOT, "styles/thread.css"), "utf8");
+    const stops = /^\.effort-stops\s*\{[^}]*\}/m.exec(threadCss)?.[0];
+    const stop = /^\.effort-stop\s*\{[^}]*\}/m.exec(threadCss)?.[0];
+    expect(threadCss).toContain("calc(39 * var(--effort-label-size) + 28px)");
+    expect(stops).toContain("display: none");
+    expect(threadCss).toContain("@container effort (min-width: 39em)");
+    expect(stop).toContain("min-height: var(--effort-target)");
+    expect(stop).not.toMatch(/position:\s*absolute|translateX|\bleft:/);
+    expect(threadCss).toContain("grid-template-columns: repeat(var(--effort-count), var(--effort-cell))");
+  });
+
   it("keeps .pstep/.display-zoom out of lazy settings.css and preserves tight landscape AvatarMenu & footer wrap CSS", () => {
     // Shared stepper styles must live in eager base.css so AvatarMenu never shifts layout after Settings preloads
     expect(baseCss).toContain(".pstep {");

@@ -138,6 +138,87 @@ function isScrollerPinned(scroller: HTMLElement, sh: number, ch: number, top: nu
   return maxTop - top <= 24;
 }
 
+// scrollHeight includes the empty space beneath a short conversation. Only the
+// content and the scroller's own padding can make contact with the rising dock.
+function contentExtent(scroller: HTMLElement, inner: HTMLElement | null, height: number): number {
+  const extent = scroller.scrollHeight;
+  if (!inner || extent > height) return extent;
+  const content = inner.offsetHeight;
+  if (!content) return extent;
+  const style = getComputedStyle(scroller);
+  return Math.min(
+    height,
+    content + (Number.parseFloat(style.paddingTop) || 0) + (Number.parseFloat(style.paddingBottom) || 0),
+  );
+}
+
+// The New Agent editor sits in a centered, scrollable welcome page. Track that
+// page as one layer, including the workspace picker and the attached action tray.
+function draftBounds(wrap: HTMLElement, zoom: number) {
+  const scroller = wrap.parentElement;
+  const dock = wrap.querySelector<HTMLElement>(":scope > .dock");
+  if (!scroller || !dock) return null;
+  // A synced draft or a follow-up can precede the editor inside the dock.
+  // Let that content scroll above the tabs before clipping any input lines.
+  const composer = dock.querySelector<HTMLElement>(".composer");
+  const anchor = composer ?? dock;
+  const area = scroller.getBoundingClientRect();
+  const editor = anchor.getBoundingClientRect();
+  const tray = wrap.querySelector<HTMLElement>(":scope > .new-composer-tray");
+  const bottom = tray?.getBoundingClientRect().bottom ?? editor.bottom;
+  const headroom = Math.max(0, (editor.top - area.top) / zoom - 8);
+  const gap = Number.parseFloat(getComputedStyle(wrap).getPropertyValue("--draft-keyboard-gap")) || 10;
+  const below = (area.bottom - bottom) / zoom - gap;
+  return { anchor, composer, scroller, tray, headroom, below };
+}
+
+function measureDraft(wrap: HTMLElement, zoom: number) {
+  const bounds = draftBounds(wrap, zoom);
+  if (!bounds) return null;
+  const { anchor, composer, tray, headroom, below } = bounds;
+  const first = wrap.firstElementChild;
+  const centered =
+    first instanceof HTMLElement ? first.offsetTop - (Number.parseFloat(getComputedStyle(wrap).paddingTop) || 0) : 0;
+  const body = composer?.querySelector<HTMLElement>(".composer-editor-wrap, .composer-preview-pane");
+  const tools = composer?.querySelector<HTMLElement>(".cbar");
+  const crop =
+    composer && body && tools ? { composer, body, tools, tray, limit: Math.max(0, body.offsetHeight - 30) } : null;
+  return { anchor, headroom, below, centered: Math.max(0, centered), zoom, crop, trim: 0 };
+}
+
+type DraftGeometry = NonNullable<ReturnType<typeof measureDraft>>;
+
+// Once the top of a long draft reaches the tab strip, crop the text and
+// continue moving the two toolbars. CSS takes over the actual sizing at rest.
+function draftTrim(draft: DraftGeometry, loss: number) {
+  return Math.min(draft.crop?.limit ?? 0, Math.max(0, loss - draft.below - draft.headroom));
+}
+
+function draftLayers(draft: DraftGeometry, trim: number, clear = false) {
+  const crop = draft.crop;
+  if (!crop) return [];
+  const transform = clear ? "" : `translate3d(0, ${-trim}px, 0)`;
+  return [
+    { el: crop.composer, style: { clipPath: clear ? "" : `inset(0 0 ${trim}px round var(--radius-composer))` } },
+    { el: crop.body, style: { clipPath: clear ? "" : `inset(0 0 ${trim}px)` } },
+    { el: crop.tools, style: { transform } },
+    ...(crop.tray ? [{ el: crop.tray, style: { transform } }] : []),
+  ];
+}
+
+function setDraftTrim(draft: DraftGeometry, trim: number) {
+  if (draft.trim === trim) return;
+  draft.trim = trim;
+  for (const { el, style } of draftLayers(draft, trim, !trim)) Object.assign(el.style, style);
+}
+
+function revealDraft(wrap: HTMLElement, zoom: number) {
+  const draft = draftBounds(wrap, zoom);
+  if (!draft) return;
+  const delta = Math.min(draft.headroom, -draft.below);
+  if (delta > 0) draft.scroller.scrollTop += delta;
+}
+
 /**
  * Smoothly scrolls ONLY the nearest inner scrollable container of the currently focused input
  * so the caret and control remain comfortably above the soft keyboard without ever scrolling `window`.
@@ -148,11 +229,13 @@ export function ensureFocusedEditableVisible(kb: KeyboardState, zoom: number, sc
   const active = document.activeElement;
   if (!isEditableElement(active)) return;
   if (scope && !scope.contains(active)) return;
-  // Stage docks and sidebar commit docks already sit directly above the keyboard via GPU lift.
-  // Exception: `.newwrap .dock` scrolls inside `.newwrap`'s parent `.scroll` container and needs inner reveal.
-  if (active.closest(".ccommit, .ds-composer-area") || (active.closest(".dock") && !active.closest(".newwrap"))) return;
-
   const z = zoom > 0 ? zoom : 1;
+  const draft = active.closest<HTMLElement>(".newwrap");
+  if (draft && active.closest(".dock")) {
+    revealDraft(draft, z);
+    return;
+  }
+  if (active.closest(".ccommit, .ds-composer-area, .dock")) return;
   const activeRect = active.getBoundingClientRect();
   if (activeRect.width <= 0 || activeRect.height <= 0) return;
 
@@ -229,6 +312,9 @@ type DockLiftKind = "mobile-dock" | "tablet-stage" | "sidebar-sheet" | "sidebar-
 
 interface CapturedSurface {
   dock: HTMLElement;
+  anchor: HTMLElement;
+  draft: ReturnType<typeof measureDraft>;
+  centeredContent: boolean;
   jumpDock: HTMLElement | null;
   scroller: HTMLElement | null;
   scrollInner: HTMLElement | null;
@@ -243,7 +329,7 @@ interface CapturedSurface {
   restBottomOffset: number;
   /** Tablet Capacitor `.stage` padding-bottom at inset = 0. */
   stagePad0: number;
-  /** Maximum upward travel before `.dock` meets the top of its container. */
+  /** Maximum upward travel before the editor meets the top of its container. */
   maxLiftPx: number;
   /** Scroller metrics captured at session start. */
   ch0: number;
@@ -283,16 +369,22 @@ function createDockSurfaceEntry({
   stagePad0: number;
   z: number;
 }): CapturedSurface {
-  const dockRect = dock.getBoundingClientRect();
+  const draft = dock.classList.contains("newwrap") ? measureDraft(dock, z) : null;
+  const anchor =
+    draft?.anchor ?? dock.querySelector<HTMLElement>(":scope > .dock-in > .continuity-draft ~ .composer") ?? dock;
+  const dockRect = anchor.getBoundingClientRect();
   const parentRect = parent?.getBoundingClientRect();
   const availableAbove =
     parentRect && parentRect.height > 0 ? Math.max(0, (dockRect.top - parentRect.top) / z) : Number.POSITIVE_INFINITY;
   const ch0 = scroller?.clientHeight ?? 0;
-  const sh0 = scroller?.scrollHeight ?? 0;
+  const sh0 = scroller ? contentExtent(scroller, scrollInner, ch0) : 0;
   const top0 = scroller?.scrollTop ?? 0;
   const wasPinned = scroller ? isScrollerPinned(scroller, sh0, ch0, top0) : false;
   return {
     dock,
+    anchor,
+    draft,
+    centeredContent: scrollInner?.classList.contains("mob-create-body") ?? false,
     jumpDock,
     scroller,
     scrollInner,
@@ -318,7 +410,6 @@ function findDockSurfaces(
   committedInset: number,
   zoom: number,
   fitViewport: boolean,
-  savedRestStagePad: number | null,
 ): CapturedSurface[] {
   if (hasModalOverlay(appEl)) return [];
   const z = zoom > 0 ? zoom : 1;
@@ -381,7 +472,7 @@ function findDockSurfaces(
   } else {
     for (const scope of searchRoots) {
       for (const dock of scope.querySelectorAll<HTMLElement>(
-        ".conv > .dock, .pet-talk-stage > .dock, .ds-chat > .ds-composer-area",
+        ".conv > .dock, .pet-talk-stage > .dock, .ds-chat > .ds-composer-area, .scroll > .newwrap",
       )) {
         if (seen.has(dock)) continue;
         if (dock.closest('[data-inactive="true"], [data-stage-active="false"]')) continue;
@@ -397,7 +488,7 @@ function findDockSurfaces(
   const baseGap = typeof window !== "undefined" && window.innerHeight <= 500 ? 6 : 10;
   const stageEl = appEl?.querySelector<HTMLElement>(":scope > .stage") ?? null;
   const stagePadNow = stageEl ? Number.parseFloat(getComputedStyle(stageEl).paddingBottom) || 0 : 0;
-  const stagePad0 = committedInset === 0 ? stagePadNow : (savedRestStagePad ?? Math.max(stagePadNow, 10));
+  const stagePad0 = fitViewport ? 0 : stagePadNow;
 
   const out: CapturedSurface[] = [];
   for (const dock of docks) {
@@ -432,7 +523,10 @@ function findDockSurfaces(
     if (paneEl && !seen.has(paneEl)) {
       const paneRect = paneEl.getBoundingClientRect();
       const dockRect = dock.getBoundingClientRect();
-      if (paneRect.height > 0 && Math.abs(paneRect.bottom - dockRect.bottom) <= 28) {
+      if (
+        paneRect.height > 0 &&
+        (dock.classList.contains("newwrap") || Math.abs(paneRect.bottom - dockRect.bottom) <= 28)
+      ) {
         seen.add(paneEl);
         paneClipEl = paneEl;
       }
@@ -535,11 +629,19 @@ export function computeScrollShiftPx(
   top0: number,
   wasPinned: boolean,
   liftPx: number,
+  centered = false,
 ): number {
   if (!wasPinned || liftPx <= 0 || ch0 <= 0) return 0;
   const visibleAfter = Math.max(0, ch0 - liftPx);
   const targetTop = Math.max(0, sh0 - visibleAfter);
-  return Math.max(0, targetTop - top0);
+  // The phone's Create page has auto margins above and below its contents.
+  // Both shrink equally before any overflow needs to be scrolled.
+  const centerShift = centered ? Math.min(liftPx, Math.max(0, ch0 - sh0)) / 2 : 0;
+  return centerShift + Math.max(0, targetTop - top0);
+}
+
+function scrollShiftFor(s: CapturedSurface, lift: number) {
+  return computeScrollShiftPx(s.sh0, s.ch0, s.top0, s.wasPinned, lift, s.centeredContent);
 }
 
 // ── Strategy B · Overlay Surfaces (Dialogs, BottomSheets, Floating Sheets) ───
@@ -706,6 +808,26 @@ interface DockSession {
   closeScrollDeltas: number[];
 }
 
+// In a fitted tablet shell the viewport delta is *already* relative to the
+// committed height. Subtracting the old keyboard inset again loses the entire
+// second movement when changing keyboards or toggling the suggestion row.
+function dockTravel(s: CapturedSurface, cur: DockSession, kb: KeyboardState, loss: number, fitViewport: boolean) {
+  if (s.draft) {
+    // Native tablets give the stage its bottom padding back as the IME rises.
+    // Use the resulting reduction in the pane for both travel and text clipping.
+    const paneLoss = fitViewport ? loss : Math.max(0, loss - s.stagePad0);
+    const { centered, headroom, below } = s.draft;
+    return {
+      lift: Math.min(headroom, Math.max(Math.min(centered, paneLoss / 2), paneLoss - below, 0)),
+      trim: draftTrim(s.draft, paneLoss),
+    };
+  }
+  const delta = fitViewport
+    ? loss
+    : computeDockLiftPx(s, kb.inset, false, 0) - computeDockLiftPx(s, cur.baseInset, false, 0);
+  return { lift: Math.min(s.maxLiftPx, Math.max(0, delta)), trim: 0 };
+}
+
 interface OverlaySession {
   category: "overlay";
   kind: "opening" | "closing";
@@ -750,7 +872,6 @@ export function createKeyboardMotionController({
   let committedInset = 0;
   let committedVpH = 0;
   let lastCommittedKb: KeyboardState | null = null;
-  let savedRestStagePad: number | null = null;
   let hasCommitted = false;
   let session: ActiveSession | null = null;
   let motionTokenActive = false;
@@ -761,20 +882,12 @@ export function createKeyboardMotionController({
     bumpKeyboardMotionCount(on ? 1 : -1);
   };
 
-  const captureRestStagePad = () => {
-    const stageEl = getAppEl()?.querySelector<HTMLElement>(":scope > .stage");
-    if (!stageEl) return;
-    const pad = Number.parseFloat(getComputedStyle(stageEl).paddingBottom);
-    if (Number.isFinite(pad)) savedRestStagePad = pad;
-  };
-
   const commitAndTrack = (kb: KeyboardState) => {
     commitLayout(kb);
     committedInset = kb.inset;
     committedVpH = kb.viewportHeight;
     lastCommittedKb = kb;
     hasCommitted = true;
-    if (kb.inset === 0) captureRestStagePad();
   };
 
   const attachScrollCancel = (surface: CapturedSurface) => {
@@ -801,6 +914,7 @@ export function createKeyboardMotionController({
       s.dock.style.transform = "";
       s.dock.style.willChange = "";
       s.dock.style.removeProperty("--kb-lift-mask");
+      if (s.draft) setDraftTrim(s.draft, 0);
       delete s.dock.dataset.kbLift;
       if (s.jumpDock) {
         s.jumpDock.style.transform = "";
@@ -878,6 +992,17 @@ export function createKeyboardMotionController({
     }
   };
 
+  const animateDraftTrim = (cur: DockSession, draft: DraftGeometry, to: number, timing: KeyframeAnimationOptions) => {
+    const from = draft.trim;
+    if (from === 0 && to === 0) return;
+    const start = draftLayers(draft, from);
+    setDraftTrim(draft, 0);
+    for (const [i, { el, style }] of draftLayers(draft, to).entries()) {
+      const prev = start[i];
+      if (prev) runWaapi(el, [prev.style, style], timing, cur.animations);
+    }
+  };
+
   const finishDockSession = (cur: DockSession, commitKb: KeyboardState | null, syncPinnedScroll: boolean) => {
     if (session !== cur) return;
     session = null;
@@ -894,6 +1019,11 @@ export function createKeyboardMotionController({
 
     cancelAnimations(cur);
     cleanupDockStyles(cur.surfaces);
+    if (commitKb && (commitKb.open || commitKb.inset > 0)) {
+      for (const s of cur.surfaces) {
+        if (s.draft && s.dock.isConnected) revealDraft(s.dock, s.draft.zoom);
+      }
+    }
 
     if (pinnedScrollers.length > 0) {
       const nowStr = String(Date.now());
@@ -966,6 +1096,7 @@ export function createKeyboardMotionController({
     fromScrollYs: number[],
     baseInsetOverride?: number,
     baseVpHOverride?: number,
+    fromPaneClips?: (string | undefined)[],
   ) => {
     const baseInset = baseInsetOverride ?? committedInset;
     const baseVpH = baseVpHOverride ?? committedVpH;
@@ -990,17 +1121,15 @@ export function createKeyboardMotionController({
     // Keep layout uncommitted during the glide, but mark kb-open & kb-state immediately so bottom nav hides.
     commitLayout(kb, { stateOnly: true });
 
-    const vpDelta = fitViewport ? Math.max(0, (baseVpH - kb.viewportHeight) / zoom) : 0;
     let primaryAnim: Animation | null = null;
     let anyMoved = false;
 
+    const loss = fitViewport ? (baseVpH - kb.viewportHeight) / zoom : kb.inset - baseInset;
     for (const [i, s] of surfaces.entries()) {
-      const baseLift = computeDockLiftPx(s, baseInset, false, 0);
-      const nextLift = computeDockLiftPx(s, kb.inset, fitViewport, vpDelta);
-      const deltaLift = Math.min(s.maxLiftPx, Math.max(0, nextLift - baseLift));
+      const { lift: deltaLift, trim } = dockTravel(s, cur, kb, loss, fitViewport);
       const startY = fromDockYs[i] ?? 0;
       const endY = -deltaLift;
-      if (Math.abs(endY - startY) < 1) continue;
+      if (Math.abs(endY - startY) < 1 && !trim && !s.draft?.trim) continue;
       anyMoved = true;
 
       s.dock.dataset.kbLift = "true";
@@ -1012,7 +1141,8 @@ export function createKeyboardMotionController({
       s.dock.style.transform = "";
       attachScrollCancel(s);
 
-      const timing: KeyframeAnimationOptions = { duration: durationMs, easing: kb.easing, fill: "forwards" };
+      const timing: KeyframeAnimationOptions = { duration: durationMs, easing: kb.easing, fill: "both" };
+      if (s.draft) animateDraftTrim(cur, s.draft, trim, timing);
       const dockAnim = runWaapi(
         s.dock,
         [{ transform: `translate3d(0, ${startY}px, 0)` }, { transform: `translate3d(0, ${endY}px, 0)` }],
@@ -1052,14 +1182,15 @@ export function createKeyboardMotionController({
 
       if (s.paneClipEl) {
         const startClip = Math.max(0, -startY);
-        const endClip = Math.max(0, -endY);
-        if (Math.abs(endClip - startClip) >= 1) {
+        const endClip = Math.max(0, (baseVpH - kb.viewportHeight) / zoom);
+        const liveClip = fromPaneClips?.[i];
+        if (liveClip || Math.abs(endClip - startClip) >= 1) {
           s.paneClipEl.style.willChange = "clip-path";
           s.paneClipEl.style.clipPath = "";
           runWaapi(
             s.paneClipEl,
             [
-              { clipPath: `inset(0px 0px ${startClip.toFixed(2)}px 0px round var(--radius-card))` },
+              { clipPath: liveClip ?? `inset(0px 0px ${startClip.toFixed(2)}px 0px round var(--radius-card))` },
               { clipPath: `inset(0px 0px ${endClip.toFixed(2)}px 0px round var(--radius-card))` },
             ],
             timing,
@@ -1069,13 +1200,19 @@ export function createKeyboardMotionController({
       }
 
       if (s.scrollInner && s.wasPinned && !s.userScrolled) {
-        const scrollShift = computeScrollShiftPx(s.sh0, s.ch0, s.top0, s.wasPinned, deltaLift);
+        const scrollShift = scrollShiftFor(s, deltaLift);
         const startScrollY = fromScrollYs[i] ?? 0;
         const endScrollY = -scrollShift;
         if (Math.abs(endScrollY - startScrollY) >= 1) {
           s.scrollInner.style.willChange = "transform";
           s.scrollInner.style.transform = "";
-          if (Math.abs(startY) < 1 && Math.abs(startScrollY) < 1 && scrollShift > 0 && scrollShift < deltaLift - 2) {
+          if (
+            !s.centeredContent &&
+            Math.abs(startY) < 1 &&
+            Math.abs(startScrollY) < 1 &&
+            scrollShift > 0 &&
+            scrollShift < deltaLift - 2
+          ) {
             runWaapi(
               s.scrollInner,
               buildContactScrollKeyframes(deltaLift, scrollShift, kb.easing),
@@ -1109,17 +1246,20 @@ export function createKeyboardMotionController({
     cur.settleTimer = setTimeout(settle, durationMs + 70);
   };
 
-  const applyStreamDockOpeningFrame = (cur: DockSession, kb: KeyboardState, zoom: number, fitViewport: boolean) => {
+  const applyStreamDockFrame = (cur: DockSession, kb: KeyboardState, zoom: number, fitViewport: boolean) => {
     cur.pendingKb = kb;
-    cur.targetInset = kb.inset;
-    cur.targetVpH = kb.viewportHeight;
-    const vpDelta = fitViewport ? Math.max(0, (cur.baseVpH - kb.viewportHeight) / zoom) : 0;
-    for (const s of cur.surfaces) {
-      const baseLift = computeDockLiftPx(s, cur.baseInset, false, 0);
-      const nextLift = computeDockLiftPx(s, kb.inset, fitViewport, vpDelta);
-      const deltaLift = Math.min(s.maxLiftPx, Math.max(0, nextLift - baseLift));
+    const closing = cur.kind === "closing";
+    if (!closing) {
+      cur.targetInset = kb.inset;
+      cur.targetVpH = kb.viewportHeight;
+    }
+    const loss = fitViewport ? (cur.baseVpH - kb.viewportHeight) / zoom : kb.inset - cur.baseInset;
+    for (const [i, s] of cur.surfaces.entries()) {
+      const { lift: travel, trim } = dockTravel(s, cur, kb, loss, fitViewport);
+      const deltaLift = closing ? Math.min(Math.abs(cur.closeDockDeltas[i] ?? 0), travel) : travel;
       const transform = deltaLift > 0 ? `translate3d(0, ${-deltaLift}px, 0)` : "";
       s.dock.style.transform = transform;
+      if (s.draft) setDraftTrim(s.draft, trim);
       if (s.jumpDock) {
         s.jumpDock.style.transition = transform ? "none" : "";
         s.jumpDock.style.transform = transform;
@@ -1128,40 +1268,14 @@ export function createKeyboardMotionController({
         s.scrollClipEl.style.clipPath = deltaLift > 0 ? `inset(0px 0px ${deltaLift.toFixed(2)}px 0px)` : "";
       }
       if (s.paneClipEl) {
+        const clip = (cur.baseVpH - kb.viewportHeight) / zoom;
         s.paneClipEl.style.clipPath =
-          deltaLift > 0 ? `inset(0px 0px ${deltaLift.toFixed(2)}px 0px round var(--radius-card))` : "";
+          clip > 0 ? `inset(0px 0px ${clip.toFixed(2)}px 0px round var(--radius-card))` : "";
       }
       if (s.scrollInner && s.wasPinned && !s.userScrolled) {
-        const scrollShift = computeScrollShiftPx(s.sh0, s.ch0, s.top0, s.wasPinned, deltaLift);
+        const shift = scrollShiftFor(s, deltaLift);
+        const scrollShift = closing ? Math.min(Math.abs(cur.closeScrollDeltas[i] ?? 0), shift) : shift;
         s.scrollInner.style.transform = scrollShift > 0 ? `translate3d(0, ${-scrollShift}px, 0)` : "";
-      }
-    }
-  };
-
-  const applyStreamDockClosingFrame = (cur: DockSession, kb: KeyboardState, zoom: number, fitViewport: boolean) => {
-    cur.pendingKb = kb;
-    const vpDelta = fitViewport ? Math.max(0, (cur.baseVpH - kb.viewportHeight) / zoom) : 0;
-    for (const [i, s] of cur.surfaces.entries()) {
-      const maxLift = Math.abs(cur.closeDockDeltas[i] ?? 0);
-      const lift = Math.min(maxLift, computeDockLiftPx(s, kb.inset, fitViewport, vpDelta));
-      const dy = -lift;
-      const transform = Math.abs(dy) >= 0.5 ? `translate3d(0, ${dy}px, 0)` : "";
-      s.dock.style.transform = transform;
-      if (s.jumpDock) {
-        s.jumpDock.style.transition = transform ? "none" : "";
-        s.jumpDock.style.transform = transform;
-      }
-      if (s.scrollClipEl) {
-        s.scrollClipEl.style.clipPath = lift >= 0.5 ? `inset(0px 0px ${lift.toFixed(2)}px 0px)` : "";
-      }
-      if (s.paneClipEl) {
-        s.paneClipEl.style.clipPath =
-          lift >= 0.5 ? `inset(0px 0px ${lift.toFixed(2)}px 0px round var(--radius-card))` : "";
-      }
-      if (s.scrollInner && !s.userScrolled) {
-        const maxScrollShift = Math.abs(cur.closeScrollDeltas[i] ?? 0);
-        const scrollShift = Math.min(maxScrollShift, computeScrollShiftPx(s.sh0, s.ch0, s.top0, s.wasPinned, lift));
-        s.scrollInner.style.transform = scrollShift >= 0.5 ? `translate3d(0, ${-scrollShift}px, 0)` : "";
       }
     }
   };
@@ -1169,14 +1283,18 @@ export function createKeyboardMotionController({
   const startDockClosingFromCommitted = (
     kb: KeyboardState,
     zoom: number,
-    fitViewport: boolean,
     mode: "waapi" | "stream",
     durationMs: number,
     surfaces: CapturedSurface[],
   ): DockSession | null => {
     const stageEl = getAppEl()?.querySelector<HTMLElement>(":scope > .stage") ?? null;
-    const prevDockTops = surfaces.map((s) => s.dock.getBoundingClientRect().top);
-    const prevScrollTops = surfaces.map((s) => s.scroller?.scrollTop ?? 0);
+    const prevDockTops = surfaces.map((s) => s.anchor.getBoundingClientRect().top);
+    const scrollOffset = (s: CapturedSurface) =>
+      s.centeredContent && s.scrollInner
+        ? -s.scrollInner.getBoundingClientRect().top / zoom
+        : (s.scroller?.scrollTop ?? 0);
+    const prevScrollTops = surfaces.map(scrollOffset);
+    const paneDelta = (committedVpH - kb.viewportHeight) / zoom;
 
     commitAndTrack(kb);
 
@@ -1187,9 +1305,17 @@ export function createKeyboardMotionController({
     let anyMoved = false;
 
     for (const [i, s] of surfaces.entries()) {
-      const nextDockTop = s.dock.getBoundingClientRect().top;
+      if (s.draft) {
+        const oldLimit = s.draft.crop?.limit ?? 0;
+        s.draft = measureDraft(s.dock, zoom);
+        if (s.draft?.crop && mode === "waapi") s.draft.trim = Math.max(0, s.draft.crop.limit - oldLimit);
+      }
+      const nextDockTop = s.anchor.getBoundingClientRect().top;
       const dockDelta = ((prevDockTops[i] ?? nextDockTop) - nextDockTop) / zoom;
       dockDeltas.push(dockDelta);
+      // Subsequent frames (including an interrupted close) run against the
+      // expanded layout. The old limit only described the tiny open-keyboard pane.
+      s.maxLiftPx = Math.max(0, s.maxLiftPx - dockDelta);
 
       if (s.liftKind === "sidebar-sheet") {
         const drawer = s.dock.closest<HTMLElement>(".sb, .rb");
@@ -1201,7 +1327,7 @@ export function createKeyboardMotionController({
         const paneBody = s.dock.closest<HTMLElement>(".pane-body");
         const dockPadClosed = Number.parseFloat(getComputedStyle(s.dock).paddingBottom) || 0;
         const panePadClosed = paneBody ? Number.parseFloat(getComputedStyle(paneBody).paddingBottom) || 0 : 0;
-        s.restBottomOffset = dockPadClosed + panePadClosed;
+        s.restBottomOffset = Math.max(s.baseGap, dockPadClosed + panePadClosed - kb.inset);
         s.stagePad0 = stagePadClosed;
       }
 
@@ -1215,13 +1341,13 @@ export function createKeyboardMotionController({
           s.scroller.scrollTop = nextTop;
         }
         const newScrollTop = s.scroller.scrollTop;
-        scrollDelta = newScrollTop - (prevScrollTops[i] ?? 0);
+        scrollDelta = scrollOffset(s) - (prevScrollTops[i] ?? 0);
         s.ch0 = newCh;
-        s.sh0 = newSh;
+        s.sh0 = contentExtent(s.scroller, s.scrollInner, newCh);
         s.top0 = newScrollTop;
       }
       scrollDeltas.push(scrollDelta);
-      if (Math.abs(dockDelta) >= 1) anyMoved = true;
+      if (Math.abs(dockDelta) >= 1 || s.draft?.trim) anyMoved = true;
     }
 
     if (!anyMoved) return null;
@@ -1255,15 +1381,15 @@ export function createKeyboardMotionController({
           attachScrollCancel(s);
         }
       }
-      applyStreamDockClosingFrame(cur, kb, zoom, fitViewport);
       return cur;
     }
 
-    const timing: KeyframeAnimationOptions = { duration: durationMs, easing: kb.easing, fill: "none" };
+    const timing: KeyframeAnimationOptions = { duration: durationMs, easing: kb.easing, fill: "both" };
     let primaryAnim: Animation | null = null;
     for (const [i, s] of surfaces.entries()) {
       const dy = dockDeltas[i] ?? 0;
-      if (Math.abs(dy) < 1) continue;
+      if (Math.abs(dy) < 1 && !s.draft?.trim) continue;
+      if (s.draft) animateDraftTrim(cur, s.draft, 0, timing);
       s.dock.dataset.kbLift = "true";
       s.dock.style.setProperty("--kb-lift-mask", `${Math.ceil(Math.max(Math.abs(dy), 120) + 48)}px`);
       s.dock.style.willChange = "transform";
@@ -1295,12 +1421,12 @@ export function createKeyboardMotionController({
         );
       }
 
-      if (s.paneClipEl && dy < -1) {
+      if (s.paneClipEl && paneDelta < -1) {
         s.paneClipEl.style.willChange = "clip-path";
         runWaapi(
           s.paneClipEl,
           [
-            { clipPath: `inset(0px 0px ${Math.abs(dy).toFixed(2)}px 0px round var(--radius-card))` },
+            { clipPath: `inset(0px 0px ${Math.abs(paneDelta).toFixed(2)}px 0px round var(--radius-card))` },
             { clipPath: "inset(0px 0px 0px 0px round var(--radius-card))" },
           ],
           timing,
@@ -1671,8 +1797,10 @@ export function createKeyboardMotionController({
       const z = zoom > 0 ? zoom : 1;
       const appEl = getAppEl();
 
-      // First application on mount, reduced motion, or non-layout environments: commit straight to CSS.
-      if (!hasCommitted || !canUseGpuMotion()) {
+      // A dock, scroll anchor or sheet captured before a tablet turned no
+      // longer belongs to this layout. Retire even an in-flight glide now,
+      // before it can write the previous viewport back on its last frame.
+      if (!hasCommitted || lastCommittedKb?.stableWidth !== kb.stableWidth || !canUseGpuMotion()) {
         abortSessionAndCommit(kb, z);
         return;
       }
@@ -1690,6 +1818,19 @@ export function createKeyboardMotionController({
       const isShrinking = fitViewport
         ? kb.viewportHeight > committedVpH + 1
         : kb.inset < committedInset || (kb.phase === "closing" && (kb.targetHeight ?? kb.inset) < committedInset);
+
+      // The idle notification after a glide carries no new geometry. Avoid a
+      // second scan of every active pane and a forced style/layout read.
+      if (
+        !session &&
+        !isGrowing &&
+        !isShrinking &&
+        (kb.phase === "open" || kb.phase === "closed") &&
+        lastCommittedKb?.open === kb.open
+      ) {
+        commitAndTrack(kb);
+        return;
+      }
 
       // 1. Continue, retarget, or settle an active session.
       if (session) {
@@ -1922,48 +2063,25 @@ export function createKeyboardMotionController({
         // 1C. Active Dock session (Conversation / Pet / Create / Design / Sidebar Footer)
         if (session?.category === "dock") {
           const cur = session;
-          // Streaming opening frame continues smoothly with zero layout work.
-          if (cur.mode === "stream" && cur.kind === "opening" && isStreaming && kb.phase === "opening") {
-            applyStreamDockOpeningFrame(cur, kb, z, fitViewport);
+          // A pan can change the document inset without changing the fitted
+          // tablet height. Keep the active timeline and sync document overlays
+          // when the shell is already at the target size.
+          if (cur.mode === "waapi" && fitViewport && Math.abs(kb.viewportHeight - cur.targetVpH) < 1) {
+            cur.pendingKb = kb;
+            if (Math.abs(committedVpH - kb.viewportHeight) < 1) commitAndTrack(kb);
+            else commitLayout(kb, { stateOnly: true });
             return;
           }
-          // Streaming closing frame continues smoothly down to target with zero layout work.
-          if (cur.mode === "stream" && cur.kind === "closing" && isStreaming && kb.phase === "closing") {
-            applyStreamDockClosingFrame(cur, kb, z, fitViewport);
-            return;
-          }
-          // Streaming opening reversed directly into streaming closing before settle: layout is still closed!
-          if (cur.mode === "stream" && cur.kind === "opening" && isStreaming && kb.phase === "closing") {
-            commitLayout(kb, { stateOnly: true });
-            applyStreamDockOpeningFrame(cur, kb, z, fitViewport);
-            return;
-          }
-          // Streaming closing reversed directly into streaming opening: layout is already committed at `baseInset`!
-          if (cur.mode === "stream" && cur.kind === "closing" && isStreaming && kb.phase === "opening") {
-            cur.kind = "opening";
-            cur.targetInset = kb.targetHeight ?? kb.inset;
-            commitLayout(kb, { stateOnly: true });
-            applyStreamDockOpeningFrame(cur, kb, z, fitViewport);
-            return;
-          }
-          // Seamless `waapi -> stream` mid-flight handoff (ZERO snap-to-0 flash when H5 switches to streaming!)
-          if (cur.mode === "waapi" && isStreaming && (kb.phase === "opening" || kb.phase === "closing")) {
-            cancelAnimations(cur);
-            cur.mode = "stream";
-            if (cur.kind === "opening") {
-              if (kb.phase === "closing") commitLayout(kb, { stateOnly: true });
-              applyStreamDockOpeningFrame(cur, kb, z, fitViewport);
-              return;
+          if (isStreaming && (kb.phase === "opening" || kb.phase === "closing")) {
+            if (cur.mode === "waapi") {
+              cancelAnimations(cur);
+              cur.mode = "stream";
             }
-            // cur.kind === "closing" (layout already at target)
-            if (kb.phase === "opening") {
-              cur.kind = "opening";
-              cur.targetInset = kb.targetHeight ?? kb.inset;
-              commitLayout(kb, { stateOnly: true });
-              applyStreamDockOpeningFrame(cur, kb, z, fitViewport);
-              return;
-            }
-            applyStreamDockClosingFrame(cur, kb, z, fitViewport);
+            if (cur.pendingKb.phase !== kb.phase) commitLayout(kb, { stateOnly: true });
+            // An opening session still uses the resting layout even during
+            // reversal. A close has already committed the larger viewport.
+            if (kb.phase === "opening") cur.kind = "opening";
+            applyStreamDockFrame(cur, kb, z, fitViewport);
             return;
           }
           // Settled notification (`open` or `closed`) arrives.
@@ -1994,6 +2112,14 @@ export function createKeyboardMotionController({
           // Mid-flight WAAPI retarget/reversal OR seamless `stream -> waapi` handoff (NEVER snaps to 0!).
           const liveDockYs = cur.surfaces.map((s) => parseTranslateY(s.dock));
           const liveScrollYs = cur.surfaces.map((s) => (s.scrollInner ? parseTranslateY(s.scrollInner) : 0));
+          // A centered draft travels less than the pane edge. Preserve the
+          // actual rounded clip when changing direction partway through.
+          const livePaneClips = cur.surfaces.map((s) =>
+            s.draft && s.paneClipEl ? getComputedStyle(s.paneClipEl).clipPath : undefined,
+          );
+          for (const { draft } of cur.surfaces) {
+            if (draft?.crop) draft.trim = Math.max(0, -parseTranslateY(draft.crop.tools));
+          }
           const reusedSurfaces = cur.surfaces;
           const prevBaseInset = cur.baseInset;
           const prevBaseVpH = cur.baseVpH;
@@ -2020,14 +2146,15 @@ export function createKeyboardMotionController({
               targetInset: kb.inset,
               targetVpH: kb.viewportHeight,
               pendingKb: kb,
-              closeDockDeltas: [],
-              closeScrollDeltas: [],
+              closeDockDeltas: liveDockYs,
+              closeScrollDeltas: liveScrollYs,
             };
             session = rev;
-            const timing: KeyframeAnimationOptions = { duration: revDuration, easing: kb.easing, fill: "none" };
+            const timing: KeyframeAnimationOptions = { duration: revDuration, easing: kb.easing, fill: "both" };
             let primaryAnim: Animation | null = null;
             for (const [i, s] of reusedSurfaces.entries()) {
               const dy = liveDockYs[i] ?? 0;
+              if (s.draft) animateDraftTrim(rev, s.draft, 0, timing);
               s.dock.style.transform = "";
               if (Math.abs(dy) >= 1) {
                 const a = runWaapi(
@@ -2063,7 +2190,11 @@ export function createKeyboardMotionController({
                   runWaapi(
                     s.paneClipEl,
                     [
-                      { clipPath: `inset(0px 0px ${Math.abs(dy).toFixed(2)}px 0px round var(--radius-card))` },
+                      {
+                        clipPath:
+                          livePaneClips[i] ??
+                          `inset(0px 0px ${Math.abs(dy).toFixed(2)}px 0px round var(--radius-card))`,
+                      },
                       { clipPath: "inset(0px 0px 0px 0px round var(--radius-card))" },
                     ],
                     timing,
@@ -2105,6 +2236,7 @@ export function createKeyboardMotionController({
               liveScrollYs,
               prevBaseInset,
               prevBaseVpH,
+              livePaneClips,
             );
             return;
           }
@@ -2199,7 +2331,7 @@ export function createKeyboardMotionController({
 
       // 3. Start a new GPU Dock session for active Stage Composers or Sidebar Footers.
       if (isStreaming && (kb.phase === "opening" || kb.phase === "closing")) {
-        const surfaces = findDockSurfaces(appEl, committedInset, z, fitViewport, savedRestStagePad);
+        const surfaces = findDockSurfaces(appEl, committedInset, z, fitViewport);
         if (surfaces.length > 0) {
           if (kb.phase === "opening") {
             const cur: DockSession = {
@@ -2229,16 +2361,14 @@ export function createKeyboardMotionController({
               s.dock.style.willChange = "transform";
               if (s.jumpDock) s.jumpDock.style.willChange = "transform";
               const willShiftScroll =
-                s.scrollInner &&
-                s.wasPinned &&
-                (kb.targetHeight === null || computeScrollShiftPx(s.sh0, s.ch0, s.top0, s.wasPinned, targetLift) >= 1);
+                s.scrollInner && s.wasPinned && (kb.targetHeight === null || scrollShiftFor(s, targetLift) >= 1);
               if (willShiftScroll && s.scrollInner) {
                 s.scrollInner.style.willChange = "transform";
                 attachScrollCancel(s);
               }
             }
             commitLayout(kb, { stateOnly: true });
-            applyStreamDockOpeningFrame(cur, kb, z, fitViewport);
+            applyStreamDockFrame(cur, kb, z, fitViewport);
             return;
           }
           const canStreamClose = fitViewport ? committedVpH < kb.stableHeight - 1 : committedInset > 0;
@@ -2252,9 +2382,9 @@ export function createKeyboardMotionController({
               open: targetInset >= 100,
               viewportHeight: targetVpH,
             };
-            const closingSession = startDockClosingFromCommitted(closedKb, z, fitViewport, "stream", 0, surfaces);
+            const closingSession = startDockClosingFromCommitted(closedKb, z, "stream", 0, surfaces);
             if (closingSession) {
-              applyStreamDockClosingFrame(closingSession, kb, z, fitViewport);
+              applyStreamDockFrame(closingSession, kb, z, fitViewport);
             }
             return;
           }
@@ -2262,7 +2392,7 @@ export function createKeyboardMotionController({
       }
 
       if (!isStreaming && effectiveDuration > 0 && (isGrowing || isShrinking)) {
-        const surfaces = findDockSurfaces(appEl, committedInset, z, fitViewport, savedRestStagePad);
+        const surfaces = findDockSurfaces(appEl, committedInset, z, fitViewport);
         if (surfaces.length > 0) {
           if (isGrowing) {
             startWaapiDockOpening(
@@ -2277,7 +2407,7 @@ export function createKeyboardMotionController({
             return;
           }
           if (isShrinking) {
-            startDockClosingFromCommitted(kb, z, fitViewport, "waapi", effectiveDuration, surfaces);
+            startDockClosingFromCommitted(kb, z, "waapi", effectiveDuration, surfaces);
             return;
           }
         }
@@ -2353,7 +2483,6 @@ export function createKeyboardMotionController({
         setAnimatingFlag(false);
       }
       hasCommitted = false;
-      savedRestStagePad = null;
     },
   };
 }

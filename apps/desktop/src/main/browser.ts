@@ -26,6 +26,7 @@ import {
 } from "@ramulus/core";
 import type { Locale } from "@ramulus/i18n/runtime";
 import type {
+  BrowserActivityAction,
   BrowserAppearanceOverride,
   BrowserCaptureResult,
   BrowserCookieImportResult,
@@ -47,7 +48,10 @@ import {
   session,
   type WebContents,
 } from "electron";
+import { createBrowserActivity } from "./browser-activity.ts";
 import { detectLocalBrowsers, importFromLocalBrowser } from "./browser-import.ts";
+import { attachBrowserPage } from "./browser-page.ts";
+import { attachWebAuthnPicker, watchPasskeyClick } from "./browser-webauthn.ts";
 import { DESKTOP_MISC_COPY, normalizeDesktopLocale } from "./i18n.ts";
 import { webLink } from "./renderer-url.ts";
 
@@ -63,8 +67,6 @@ const SERVER_CACHE_MS = 2500;
 const PROBE_TIMEOUT_MS = 450;
 const PROBE_MAX_BYTES = 32 * 1024;
 const MAX_PROBE_CANDIDATES = 16;
-
-const ALLOWED_GUEST_PERMISSIONS = new Set(["clipboard-sanitized-write", "fullscreen"]);
 
 const WEBVIEW_EDIT_KEYS = new Set(["c", "v", "x", "a", "z"]);
 
@@ -648,7 +650,9 @@ export interface BrowserControllerDeps {
 
 export function createDesktopBrowserController(deps: BrowserControllerDeps) {
   const ownedGuests = new WeakMap<BrowserWindow, Set<WebContents>>();
-  const configuredSessions = new WeakSet<Electron.Session>();
+  const guestOwners = new WeakMap<WebContents, BrowserWindow>();
+  const activities = new WeakMap<Electron.Session, ReturnType<typeof createBrowserActivity>>();
+  const windows = new Set<BrowserWindow>();
   const attachedDebuggers = new WeakSet<WebContents>();
   const dockedDevToolsByGuest = new WeakMap<WebContents, WebContents>();
   const boundGuestsBySession = new Map<string, WebContents>();
@@ -682,13 +686,29 @@ export function createDesktopBrowserController(deps: BrowserControllerDeps) {
   }
 
   function configureSession(ses: Electron.Session, partition: string) {
-    if (configuredSessions.has(ses)) return;
-    configuredSessions.add(ses);
-    ses.setPermissionRequestHandler((_wc, permission, cb) => cb(ALLOWED_GUEST_PERMISSIONS.has(permission)));
-    ses.setPermissionCheckHandler((_wc, permission) => ALLOWED_GUEST_PERMISSIONS.has(permission));
-    const match = PARTITION_RE.exec(partition);
-    const profileId = match?.[1];
+    if (activities.has(ses)) return;
+    attachWebAuthnPicker(
+      ses,
+      (guest) => guestOwners.get(guest),
+      () => normalizeDesktopLocale(deps.getLocale?.()),
+    );
+    const profileId = PARTITION_RE.exec(partition)?.[1];
     if (profileId) {
+      activities.set(
+        ses,
+        createBrowserActivity({
+          session: ses,
+          profile: profileId,
+          directory: deps.desktopData,
+          owner: (guest) => guestOwners.get(guest),
+          locale: () => normalizeDesktopLocale(deps.getLocale?.()),
+          changed: (count) => {
+            for (const win of windows)
+              if (!deps.isQuitting() && !win.isDestroyed())
+                win.webContents.send("ramulus:browser-activity-changed", profileId, count);
+          },
+        }),
+      );
       void readStoredExtensions()
         .then(async (doc) => {
           const dirs = doc.profiles[profileId] ?? [];
@@ -709,20 +729,30 @@ export function createDesktopBrowserController(deps: BrowserControllerDeps) {
     return { ses, id: String(profileId).trim().toLowerCase(), partition };
   }
 
-  function getOwnedGuest(win: BrowserWindow, guestId: unknown): WebContents {
+  function findOwnedGuest(win: BrowserWindow, guestId: unknown): WebContents | undefined {
     if (typeof guestId !== "number" || !Number.isInteger(guestId)) throw new Error("Invalid browser guest");
     const set = ownedGuests.get(win);
-    if (!set) throw new Error("Unknown browser guest");
+    if (!set) return undefined;
     for (const guest of set) {
       if (guest.id === guestId && !guest.isDestroyed()) return guest;
     }
-    throw new Error("Unknown browser guest");
+    return undefined;
+  }
+
+  function getOwnedGuest(win: BrowserWindow, guestId: unknown): WebContents {
+    const guest = findOwnedGuest(win, guestId);
+    if (!guest) throw new Error("Unknown browser guest");
+    return guest;
   }
 
   function attachWindow(win: BrowserWindow) {
     const guests = new Set<WebContents>();
     ownedGuests.set(win, guests);
-    win.once("closed", () => guests.clear());
+    windows.add(win);
+    win.once("closed", () => {
+      guests.clear();
+      windows.delete(win);
+    });
 
     win.webContents.on("will-attach-webview", (event, webPreferences, params) => {
       // Always strip any renderer-supplied preload and force isolated sandboxed guest execution.
@@ -765,6 +795,27 @@ export function createDesktopBrowserController(deps: BrowserControllerDeps) {
 
     win.webContents.on("did-attach-webview", (_event, guest) => {
       guests.add(guest);
+      guestOwners.set(guest, win);
+      if (process.platform === "darwin") {
+        guest.on("dom-ready", () => {
+          if (!webLink(guest.getURL())) return;
+          const frame = guest.mainFrame;
+          void guest
+            .executeJavaScriptInIsolatedWorld(ISOLATED_WORLD_ID, [{ code: `(${watchPasskeyClick.toString()})()` }])
+            .then((clicked) => {
+              if (
+                clicked === true &&
+                !deps.isQuitting() &&
+                !win.isDestroyed() &&
+                !guest.isDestroyed() &&
+                guest.mainFrame === frame
+              ) {
+                win.webContents.send("ramulus:browser-passkey-hint", guest.id);
+              }
+            })
+            .catch(() => {}); // Guest navigated or closed.
+        });
+      }
       // Isolate per-tab zoom so zooming one tab or changing app display scale never jumps sibling tabs of the same origin.
       try {
         (
@@ -809,6 +860,7 @@ export function createDesktopBrowserController(deps: BrowserControllerDeps) {
           errorEmitTimer = null;
         }
         guests.delete(guest);
+        guestOwners.delete(guest);
         attachedDebuggers.delete(guest);
         dockedDevToolsByGuest.delete(guest);
         const boundSid = sessionIdByGuest.get(guest);
@@ -879,19 +931,7 @@ export function createDesktopBrowserController(deps: BrowserControllerDeps) {
           win.webContents.send("ramulus:browser-media-changed", { guestId: guest.id, audible: false });
         }
       });
-      guest.setWindowOpenHandler(({ url }) => {
-        const link = webLink(url);
-        if (link && !deps.isQuitting() && !win.isDestroyed()) {
-          win.webContents.send("ramulus:browser-open-tab", { guestId: guest.id, url: link });
-        }
-        return { action: "deny" };
-      });
-      guest.on("will-navigate", (e, url) => {
-        if (url !== "about:blank" && !webLink(url)) e.preventDefault();
-      });
-      guest.on("will-redirect", (e, url) => {
-        if (url !== "about:blank" && !webLink(url)) e.preventDefault();
-      });
+      attachBrowserPage(guest, win, guestOwners, () => normalizeDesktopLocale(deps.getLocale?.()), deps.isQuitting);
       guest.on("found-in-page", (_e, result) => {
         if (!deps.isQuitting() && !win.isDestroyed()) {
           win.webContents.send("ramulus:browser-found-in-page", {
@@ -1523,7 +1563,9 @@ export function createDesktopBrowserController(deps: BrowserControllerDeps) {
     });
 
     handle("ramulus:browser-bind-session", (win, guestId: unknown, sessionId: unknown) => {
-      const guest = getOwnedGuest(win, guestId);
+      // Profile switches can destroy the guest before React sends its cleanup.
+      const guest = sessionId === null ? findOwnedGuest(win, guestId) : getOwnedGuest(win, guestId);
+      if (!guest) return;
       const prev = sessionIdByGuest.get(guest);
       if (prev && boundGuestsBySession.get(prev) === guest) {
         boundGuestsBySession.delete(prev);
@@ -1538,14 +1580,17 @@ export function createDesktopBrowserController(deps: BrowserControllerDeps) {
       }
     });
 
+    handle("ramulus:browser-activity", (_win, profileId: unknown, action?: BrowserActivityAction) => {
+      const { ses } = getSessionForProfile(profileId);
+      return activities.get(ses)?.activity(action);
+    });
     handle("ramulus:browser-delete-profile", async (_win, profileId: unknown) => {
       const { ses, id } = getSessionForProfile(profileId);
-      await ses.clearCache().catch(() => {});
-      await ses
-        .clearStorageData({
-          storages: ["cookies", "localstorage", "indexdb", "serviceworkers", "cachestorage"],
-        })
-        .catch(() => {});
+      if (id === "default") throw new Error("Cannot delete the default profile");
+      activities.get(ses)?.clear(true);
+      await ses.clearCache();
+      await ses.clearStorageData();
+      await ses.clearAuthCache();
       for (const ext of ses.extensions.getAllExtensions()) {
         try {
           ses.extensions.removeExtension(ext.id);
@@ -1564,6 +1609,10 @@ export function createDesktopBrowserController(deps: BrowserControllerDeps) {
       const { ses } = getSessionForProfile(profileId);
       const list = Array.isArray(kinds) ? kinds : ["cookies", "cache", "storage"];
       if (list.includes("cache")) await ses.clearCache();
+      if (list.includes("storage")) {
+        activities.get(ses)?.clear(false);
+        await ses.clearAuthCache();
+      }
       const storages: ("cookies" | "localstorage" | "indexdb" | "serviceworkers" | "cachestorage")[] = [];
       if (list.includes("cookies")) storages.push("cookies");
       if (list.includes("storage")) storages.push("localstorage", "indexdb", "serviceworkers", "cachestorage");

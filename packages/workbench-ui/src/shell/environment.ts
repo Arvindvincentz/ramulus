@@ -294,6 +294,12 @@ export function getInputModality(): InputModality {
   return { ...modalityState, lastInput: liveLastInput };
 }
 
+/** Some browsers still dispatch contextmenu as a MouseEvent after a touch or pen hold. */
+export function isTouchContextMenu(event: MouseEvent): boolean {
+  const source = ("pointerType" in event && event.pointerType) || getInputModality().lastInput;
+  return source === "touch" || source === "pen";
+}
+
 /** Test / Storybook helper to override detected input modality cleanly. */
 export function setInputModalityForTest(patch: Partial<InputModality>): void {
   emitModality(patch, true);

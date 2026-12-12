@@ -2,8 +2,9 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { act, cleanup, render } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { KeyboardState } from "../shell/keyboard.ts";
+import { dispatchNativeKeyboardEvent, type KeyboardState } from "../shell/keyboard.ts";
 import { createKeyboardMotionController } from "../shell/keyboard-motion.ts";
+import { ComposerEditor } from "./ComposerEditor.tsx";
 import { useCompactComposer } from "./use-compact-composer.ts";
 
 interface MockResizeObserverInstance {
@@ -101,6 +102,30 @@ describe("useCompactComposer responsive sizing", () => {
     globalThis.ResizeObserver = originalResizeObserver;
     window.matchMedia = originalMatchMedia;
     delete document.documentElement.dataset.pointer;
+  });
+
+  it("reveals a rewrapped caret inside the two-line landscape editor without moving a selection", () => {
+    const { getByRole } = render(
+      <ComposerEditor value="Long draft" placeholder="" ariaLabel="Editor" onChange={vi.fn()} />,
+    );
+    const editor = getByRole("textbox");
+    setBoxSize(editor, { width: 350, height: 47 });
+    Object.defineProperties(editor, { offsetHeight: { value: 47 }, scrollHeight: { value: 69 } });
+    editor.getBoundingClientRect = () => new DOMRect(0, 118, 350, 47);
+    editor.focus();
+    const text = editor.querySelector("p")!.firstChild!;
+    const selection = document.getSelection()!;
+    selection.collapse(text, 10);
+    selection.getRangeAt(0).getBoundingClientRect = () => new DOMRect(70, 164, 0, 19);
+    triggerResize();
+    expect(editor.scrollTop).toBe(22);
+    expect(selection.focusOffset).toBe(10);
+    expect(editor.parentElement?.scrollTop).toBe(0);
+
+    selection.selectAllChildren(editor);
+    editor.scrollTop = 0;
+    triggerResize();
+    expect(editor.scrollTop).toBe(0);
   });
 
   it("collapses narrow fine-pointer windows even when shell tier is mobile", () => {
@@ -240,6 +265,32 @@ describe("useCompactComposer responsive sizing", () => {
     }
   });
 
+  it("joins a confirmed keyboard dismissal after blur without shrinking during an accessory height change", () => {
+    vi.useFakeTimers();
+    try {
+      const { getByTestId } = render(<Harness tier="mobile" alwaysCompact />);
+      const editor = getByTestId("editor");
+      const composer = getByTestId("composer");
+      act(() => {
+        editor.focus();
+        dispatchNativeKeyboardEvent({ height: 320, durationMs: 0, phase: "open" });
+      });
+      act(() => {
+        editor.blur();
+        vi.advanceTimersByTime(32);
+        dispatchNativeKeyboardEvent({ height: 300, targetHeight: 270, durationMs: 0, phase: "closing" });
+      });
+      expect(composer.dataset.expanded).toBe("true");
+      act(() => {
+        dispatchNativeKeyboardEvent({ height: 270, targetHeight: 0, durationMs: 0, phase: "closing" });
+      });
+      expect(composer.dataset.expanded).toBe("false");
+    } finally {
+      act(() => dispatchNativeKeyboardEvent({ height: 0, durationMs: 0, phase: "closed" }));
+      vi.useRealTimers();
+    }
+  });
+
   it("defers blur collapse while keyboard motion is animating and collapses once settled", async () => {
     vi.useFakeTimers();
     try {
@@ -287,6 +338,7 @@ describe("useCompactComposer responsive sizing", () => {
         durationMs: 0,
         easing: "cubic-bezier(0.2, 0, 0, 1)",
         viewportOffsetTop: 0,
+        stableWidth: window.innerWidth,
         viewportHeight: 844,
         viewportDurationMs: 0,
         stableHeight: 844,

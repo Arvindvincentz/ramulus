@@ -667,6 +667,11 @@ onFrames((frame) => {
       });
     }
     case "thread/start":
+      if (process.env.FAKE_MANAGED_PREFERENCES)
+        return send({
+          id,
+          error: { code: -32600, message: "failed to load configuration: Failed to synchronize managed preferences" },
+        });
       return reply({
         thread: { id: threadId, ...(threadName ? { name: threadName } : {}) },
         model: params.model ?? "m-a",

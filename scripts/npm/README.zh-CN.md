@@ -10,6 +10,43 @@ npx --yes --ignore-scripts ramulus-ai@beta
 
 工作台和服务器共用一个 npm 包。长期使用可运行 `npm install -g --ignore-scripts ramulus-ai@beta`。桌面版自带命令行工具。
 
+## 把工作台安装为 PWA
+
+安装后，工作台在独立窗口中打开，项目、终端和 Agent 在本地 Host 上运行，也能使用 CLI。需要原生托盘、内嵌浏览器或电脑控制时，可另装[桌面版](https://github.com/ramulus-ai/ramulus/releases/tag/v0.1.0-beta.1)。
+
+**已发布的 Beta 2** 可运行 `npx --yes --ignore-scripts ramulus-ai@beta`，在工作台选择「设置 → 通用 → 安装 Ramulus」，按浏览器提示确认。前台 Host 需要保留终端。要改为后台运行，先按 Ctrl+C 结束前台进程，使用上文的全局命令运行 `ramulus-ai service install`，核对目标，把返回的编号代入 `ramulus-ai service apply ID`。服务就绪后运行 `ramulus-ai --port 14317 web`。
+
+**当启动器的 `--help` 列出 `pwa` 时**，可在本机终端运行以下命令。使用 npx 时，在对应版本的启动命令末尾加上 `pwa` 即可。Beta 2 尚未包含此子命令。
+
+```sh
+ramulus-ai pwa
+```
+
+1. 核对 Host 目录和地址，输入 `y` 启动后台 Host，直接回车可取消。启动器会复用已验证的独立 Host，保留桌面版的运行状态。如果提示正在复用前台 Host，请保留其终端，或停止前台进程后重新执行命令。
+2. 配对完成后，在工作台点击「安装」。如果浏览器提供菜单安装方式，可用 [Chrome 的「将网页安装为应用」](https://support.google.com/chrome/answer/9658361?hl=zh-Hans)，或在 macOS 14 及以上版本用 [Safari 的「文件 → 添加到程序坞」](https://support.apple.com/zh-cn/104996)。请在浏览器中确认安装，妥善保管配对链接。
+3. 后台 Host 就绪即可关闭终端，之后从应用图标打开 Ramulus。图标需要连接运行中的 Host。此命令不会添加系统登录项，重启电脑后请再次运行 `ramulus-ai pwa`。更换浏览器资料或会话过期时，可在相同环境运行 `ramulus-ai pwa --pair`。
+
+独立 Host 的默认地址为 `http://127.0.0.1:14317`。如果同时安装了桌面版，可用 `ramulus-ai --port 14317 project list` 明确查看 PWA 所连 Host 的项目。如需其他独立目录，请在每条命令前指定相同端口，例如 `ramulus-ai --port 15317 pwa`。更换端口会同时改变默认数据目录和应用来源。以后打开时请使用相同的浏览器资料和端口。
+
+运行 `ramulus-ai service status` 查看状态。用 `ramulus-ai service stop` 或 `ramulus-ai service start` 核对操作，再执行 `ramulus-ai service apply ID` 确认。主动停止后，需要明确启动才能恢复。结果不明时，先用 `ramulus-ai service original ID` 查询原操作。在浏览器卸载应用会保留 Host 和本地数据。
+
+## 从 ramulus.app 连接本机
+
+在电脑上打开 [ramulus.app](https://ramulus.app)，也可以从已安装的网页应用进入。已有运行中的 Host 时，直接用它的设备邀请配对。第一次在这台电脑上使用时，在本机终端运行
+
+```sh
+npx --yes --ignore-scripts ramulus-ai@beta web --pair
+```
+
+浏览器会打开本机工作台。请保留前台服务的终端，首次使用可先在本机添加项目文件夹。
+
+- **已发布的 Beta 2** 可直接使用本机工作台或安装本地 PWA。要连接原来的网页，在「设备配对 → 生成设备邀请」中核对权限。只连接本机时，选择「添加自定义地址」，填入本机工作台地址（默认 `http://127.0.0.1:14317`）。生成并复制邀请，回到原窗口选择「配对电脑 → 粘贴邀请码 / 文件」。
+- **支持「连接 ramulus.app」的新版工作台** 会在「设置 → 通用」提供这项操作。确认后，浏览器打开一次性邀请。核对电脑和权限，再确认配对。授权允许读取和操作所有当前及未来工作区，包括运行 Agent 和终端。可以在本机「设备配对」中撤销。
+
+新版快捷连接仅适用于同一台电脑。请在同一浏览器资料中操作，允许浏览器访问本机网络。若原窗口未更新，可刷新或留在完成配对的窗口。本机地址与 ramulus.app 各自保存登录状态，选一个安装即可。其他设备请使用可达的局域网、Tailscale 或 Relay 邀请。
+
+## 命令与运行环境
+
 在本机运行 `ramulus-ai web` 打开工作台。在服务器上运行 `ramulus-ai --port 14317 serve` 启动独立 Host。迁移旧服务时先停止旧进程，保留原端口和数据目录。没有 Node 的 Linux 机器可选用[便携包](#通过-ssh-连接-linux)。
 
 独立 Host 支持搭载 Apple 芯片或 Intel 处理器的 Mac、Windows x64 和使用 glibc 的 Linux x64。若无法访问 npm 注册表，可从 [GitHub 下载 Beta 2 压缩包](https://github.com/ramulus-ai/ramulus/releases/tag/npm-v0.1.0-beta.2)，对照 `SHA256SUMS` 核对 SHA-256 后运行 `npm install -g --ignore-scripts ./ramulus-ai-0.1.0-beta.2.tgz`。
@@ -18,6 +55,7 @@ npx --yes --ignore-scripts ramulus-ai@beta
 | --- | --- |
 | `ramulus-ai` 或 `ramulus-ai web` | 复用通过验证的本机桌面 Host，或启动独立 Host 并打开浏览器工作台。前台运行期间请保留终端。 |
 | `ramulus-ai web --pair` | 用新的一次性配对链接打开浏览器。 |
+| `ramulus-ai pwa [--pair]` | 仅适用于帮助中列出此命令的版本。复用独立 Host 或确认后台启动，再打开安装与连接设置。 |
 | `ramulus-ai serve` | 只启动前台服务，无需浏览器。 |
 | `ramulus-ai host pair` | 在另一终端打印私密配对链接。请勿发到聊天或保存到日志。 |
 | `ramulus-ai app .` | 用已安装的桌面版打开当前目录，或打开已校验的安装程序。完成安装后重新选择目录。 |

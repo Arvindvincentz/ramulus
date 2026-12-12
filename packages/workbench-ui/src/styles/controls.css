@@ -1120,21 +1120,30 @@ button.pill:active:not(:disabled) {
 }
 
 /* ── 8. Living 9-State Status Glyphs (.st) ───────────────────────────────── */
-/* Running: 100% GPU-composited single-layer orbit on the outer HTML `.st` box so Chromium
-   never runs inner SVG `<circle>` child animations or per-frame stroke re-tessellation. */
+/* Rotate the badge and offset one HTML layer. The two fixed strokes overlap
+   throughout the cycle so the combined arc length changes smoothly. */
 .st[data-s="running"] {
   contain: strict;
 }
-.st[data-s="running"] .arc {
-  stroke-dasharray: 8.6 14.8;
-}
-.st[data-s="running"] .arc.arc-tail {
-  display: none;
+.st > .arc-tail {
+  position: absolute;
+  inset: 0;
 }
 @media (prefers-reduced-motion: no-preference) {
   .st[data-s="running"] {
-    animation: st-orbit 1.05s linear infinite;
-    will-change: transform;
+    animation: st-orbit var(--motion-activity) linear infinite;
+  }
+  .st[data-s="running"] > .arc-tail {
+    animation: st-pursuit var(--motion-activity) ease-in-out infinite alternate;
+  }
+}
+
+@keyframes st-pursuit {
+  from {
+    transform: rotate(-96deg);
+  }
+  to {
+    transform: rotate(0deg);
   }
 }
 
@@ -1247,7 +1256,7 @@ button.pill:active:not(:disabled) {
   .st[data-s="running"] .arc {
     stroke-dasharray: 8.5 15;
   }
-  .st[data-s="running"] .arc.arc-tail {
+  .st > .arc-tail {
     display: none;
   }
   .st[data-s="waiting"]::after {

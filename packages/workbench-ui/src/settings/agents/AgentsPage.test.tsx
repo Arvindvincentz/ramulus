@@ -450,7 +450,7 @@ describe("Unified Agents Page in Settings", () => {
       const retryBtn = within(opencodeRow).getByRole("button", { name: "重试" });
       expect(within(opencodeRow).queryByRole("button", { name: "登录" })).toBeNull();
       await act(async () => fireEvent.click(retryBtn));
-      expect(refreshExecutor).toHaveBeenCalledWith("opencode", undefined, expect.any(Function));
+      expect(refreshExecutor).toHaveBeenCalledWith("opencode", undefined, expect.any(Function), "manual");
 
       // Disconnected built-in engine row must never be rendered in Agents settings
       expect(main.querySelector('[data-setting="agents.ramulus"]')).toBeNull();

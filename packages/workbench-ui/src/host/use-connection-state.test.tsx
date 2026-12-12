@@ -363,9 +363,13 @@ describe("Mobile & Tablet connection guidance UI", () => {
       expect(document.body.textContent).not.toContain("正在重新连接");
       expect(document.body.textContent).not.toContain("本机 Host");
 
-      const releases = "https://github.com/ramulus-ai/ramulus/releases";
+      const releases = "https://github.com/ramulus-ai/ramulus/releases/tag/v0.1.0-beta.1";
       const i18n = createI18n("zh-CN");
       const hub = within(screen.getByRole("region", { name: heroTitle }));
+      expect(document.querySelector(".mob-nohost-card .rs-options > :first-child")?.getAttribute("data-act")).toBe(
+        "pair-remote-host",
+      );
+      expect(hub.queryByText(/npx --yes/)).toBeNull();
       fireEvent.click(hub.getByRole("button", { name: i18n.t("about.githubOpen") }));
       expect(platform.openExternal).toHaveBeenCalledWith("https://github.com/ramulus-ai/ramulus");
       fireEvent.click(hub.getByRole("button", { name: i18n.t("remoteStart.downloadDesktop") }));

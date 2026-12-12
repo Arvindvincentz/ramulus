@@ -185,11 +185,15 @@ Unknown server requests are answered with a JSON-RPC "method not found" error, n
 
 ## Discovery (`probe()`)
 
+Codex reports a managed preferences synchronization failure as a startup failure and retains the original RPC code. ACP token refreshes with explicit transport failures report a network error. Pi retains a successful model list when the default model or provider checks are unavailable. The Host allows extra startup time for Hermes and Qoder while keeping a hard ceiling on each discovery attempt.
+
 Each probe has a deadline and returns a readiness report. Login state comes from the Agent. Kimi Code, Oh My Pi and Hermes Agent use the ACP handshake to read the CLI version without starting a second process. If the handshake omits the version, the fallback `--version` command runs within the remaining budget. A failed handshake keeps its original diagnostic.
 
 If a login handshake fails, discovery reports the failed stage. When authentication and initialization succeed but model discovery fails, the adapter reports partial readiness and keeps the confirmed account. Hermes discovery resolves `HERMES_RUNTIME_DIR` to the persistent tool directory before switching to a disposable home so startup cannot save a temporary interpreter path in the installed launchers. The catalog probe seeds a private cache with model metadata and omits user plugins. Cleanup checks the detached gateway’s home, process identity and idle-exit arguments before stopping it.
 
 Codex readiness reads its account and model catalog over one app-server connection. An isolated-profile check uses the account and quota RPCs and skips the model catalog.
+
+ACP can advertise models during initialization. If listing them would require creating a session that the adapter can neither isolate nor delete, the adapter reports model selection and effort discovery as unavailable. The Agent can still use its own defaults.
 
 ACP model discovery uses an empty working directory and sends no prompts. Command discovery uses the requested Workspace so the Agent can find project commands. OpenCode deletes the discovery session. Gemini, Copilot, Cline, Grok Build, Qoder, Goose, Devin, Antigravity, DeepSeek Harness, Kiro, Kimi Code, CodeBuddy and Hermes Agent use temporary Agent data directories (Qoder sanitizes a private copy of `settings.json` with `mcpServers`/`hooks` stripped and provider API keys redacted so persisted model switches never touch `~/.qoder/settings.json`). Oh My Pi keeps its selected profile and redirects session files with `--session-dir`. ACP effort options describe the currently selected native model.
 

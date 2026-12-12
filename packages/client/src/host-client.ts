@@ -1663,10 +1663,12 @@ export interface HostClient {
     signal?: AbortSignal,
   ): Promise<SlashCommandCatalog>;
   refreshExecutors(): Promise<void>;
+  checkExecutorChanges?(): Promise<void>;
   refreshExecutor?(
     executor: ExecutorId,
     signal?: AbortSignal,
     onSeq?: (seq: number) => void,
+    mode?: "auto" | "manual",
   ): Promise<ExecutorInfo | null>;
   notifyPowerResume?(signal?: AbortSignal): Promise<{ ok: boolean; woken: number; scheduled: number }>;
   clearConditionalCaches?(): void;
@@ -1934,6 +1936,7 @@ function isValidStreamDeltaBatch(value: unknown): value is StreamDeltaBatch {
 }
 
 export function createHostClient(options: HostClientOptions): HostClient {
+  let nextExecutorCheck = 0;
   let base = options.baseUrl.replace(/\/+$/, "");
   const doFetch = options.fetch ?? globalThis.fetch.bind(globalThis);
   let observedHostId: string | null = options.device?.hostId ?? null;
@@ -5114,10 +5117,20 @@ export function createHostClient(options: HostClientOptions): HostClient {
     async refreshExecutors() {
       await request(Routes.executorsRefresh, { method: "POST", body: "{}", timeoutMs: 180_000 });
     },
-    async refreshExecutor(executor, signal, onSeq) {
+    async checkExecutorChanges() {
+      if (Date.now() < nextExecutorCheck) return;
+      nextExecutorCheck = Date.now() + 2_000;
+      try {
+        await request(`${Routes.executorsRefresh}?changes=1`, { method: "POST", body: "{}" });
+      } catch (error) {
+        nextExecutorCheck = 0;
+        throw error;
+      }
+    },
+    async refreshExecutor(executor, signal, onSeq, mode) {
       const result = await json(
         z.object({ ok: z.boolean(), executor: ExecutorInfo.nullable(), seq: z.number().int().nonnegative() }),
-        Routes.executorRefresh(executor),
+        Routes.executorRefresh(executor) + (mode === "auto" ? "?auto=1" : ""),
         {
           method: "POST",
           // A bounded native probe can take 45 s, longer than a normal API read.

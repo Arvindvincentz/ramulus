@@ -26,23 +26,17 @@ html {
   flex: none;
 }
 .topbar > .conn-tag {
-  display: inline-flex;
-  align-items: center;
-  justify-content: flex-start;
-  gap: 5px;
-  flex: none;
+  gap: 6px;
   margin-inline-start: 4px;
-  padding: 0 9px 0 8px;
-  border-radius: var(--radius-pill);
-  border: 1px solid transparent;
-  background: var(--chrome-pill);
-  box-shadow: var(--chrome-pill-shadow);
+  padding: 0 8px;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+  overflow: visible;
   position: relative;
-  width: auto;
   min-width: 0;
   max-width: min(320px, calc(var(--vp-w) * 0.44));
-  height: 24px;
-  white-space: nowrap;
+  height: 28px;
   cursor: pointer;
 }
 @media (pointer: coarse) {
@@ -65,61 +59,24 @@ html {
   position: absolute;
   inset: -6px -4px;
 }
-:root[data-appearance="dark"] .topbar > .conn-tag {
-  border-color: transparent;
-  background: var(--chrome-pill);
-  box-shadow: var(--chrome-pill-shadow);
-}
-.topbar > .conn-tag[data-remote="true"][data-conn="live"] {
-  background: color-mix(in oklab, var(--brand-accent) 6%, var(--chrome-pill));
-  border-color: color-mix(in oklab, var(--brand-accent) 20%, transparent);
-}
-:root[data-appearance="dark"] .topbar > .conn-tag[data-remote="true"][data-conn="live"] {
-  background: color-mix(in oklab, var(--brand-accent) 11%, var(--chrome-pill));
-  border-color: color-mix(in oklab, var(--brand-accent) 28%, transparent);
-}
-.topbar > .conn-tag[data-conn="connecting"],
-.topbar > .conn-tag[data-conn="reconnecting"] {
-  background: color-mix(in oklab, var(--status-attention) 11%, var(--chrome-pill));
-  border-color: color-mix(in oklab, var(--status-attention) 28%, transparent);
-}
-.topbar > .conn-tag[data-conn="unauthorized"],
-.topbar > .conn-tag[data-conn="offline"] {
-  background: color-mix(in oklab, var(--status-error) 10%, var(--chrome-pill));
-  border-color: color-mix(in oklab, var(--status-error) 28%, transparent);
-}
-.topbar > .conn-tag[data-phase="no_host"] {
-  background: color-mix(in oklab, var(--brand-accent) 10%, var(--chrome-pill));
-  border-color: color-mix(in oklab, var(--brand-accent) 26%, transparent);
-}
-.topbar > .conn-tag[data-phase="device_offline"],
-.topbar > .conn-tag[data-phase="all_paused"] {
-  background: var(--chrome-pill);
-  border-color: color-mix(in oklab, var(--border) 75%, transparent);
-}
 @media (hover: hover) and (pointer: fine) {
   .topbar > .conn-tag:hover {
-    background: var(--chrome-pill-hover);
-    border-color: color-mix(in oklab, var(--text) 14%, transparent);
-    color: var(--text);
-  }
-  .topbar > .conn-tag[data-remote="true"][data-conn="live"]:hover {
-    background: color-mix(in oklab, var(--brand-accent) 10%, var(--chrome-pill-hover));
-    border-color: color-mix(in oklab, var(--brand-accent) 30%, transparent);
+    background: var(--hover);
   }
 }
-.topbar > .conn-tag[aria-expanded="true"] {
-  background: var(--chrome-pill-hover);
-  border-color: color-mix(in oklab, var(--brand-accent) 32%, var(--border));
-  color: var(--text);
+.topbar > .conn-tag:active {
+  background: var(--hover-strong);
 }
 .topbar > .conn-tag:focus-visible {
-  outline: none;
-  box-shadow: var(--chrome-pill-shadow), var(--focus-glow);
+  box-shadow: var(--focus-glow);
 }
-.topbar > .conn-tag .spin {
-  width: 10px;
-  height: 10px;
+:is(.topbar > .conn-tag, .conn-pop-title) .host-chip-route {
+  padding: 0;
+  background: transparent;
+  font-weight: var(--weight-medium);
+}
+:is(.topbar > .conn-tag, .conn-pop-title) .host-chip-route:not([data-route="relay"]) {
+  color: var(--secondary);
 }
 .topbar > .conn-tag .host-chip-sep {
   opacity: 0.45;
@@ -149,8 +106,6 @@ html {
 }
 .topbar > .conn-tag[data-phase="local_failed"] {
   color: var(--status-error);
-  background: color-mix(in oklab, var(--status-error) 10%, var(--chrome-pill));
-  border-color: color-mix(in oklab, var(--status-error) 28%, transparent);
 }
 .pop.conn-pop {
   width: min(356px, calc(var(--vp-w) - 24px));
@@ -211,31 +166,16 @@ html {
   align-items: center;
   column-gap: 8px;
   row-gap: 4px;
-  padding: 9px 11px;
+  padding: 6px 10px;
   border-radius: var(--radius-nav);
-  background: color-mix(in oklab, var(--text) 3.5%, var(--surface));
-  border: 1px solid var(--hairline);
-  transition:
-    background var(--motion-micro, 140ms) var(--ease-standard),
-    border-color var(--motion-micro, 140ms) var(--ease-standard);
+  transition: background var(--motion-feedback) var(--ease-standard);
 }
-.conn-pop-row[data-active="true"] {
-  background: color-mix(in oklab, var(--brand-accent) 6.5%, var(--surface));
-  border-color: color-mix(in oklab, var(--brand-accent) 26%, var(--hairline));
-}
-.conn-pop-row[data-conn="reconnecting"],
-.conn-pop-row[data-conn="connecting"] {
-  border-color: color-mix(in oklab, var(--status-attention) 20%, var(--hairline));
-}
-.conn-pop-row[data-conn="unauthorized"] {
-  border-color: color-mix(in oklab, var(--status-error) 24%, var(--hairline));
+.conn-pop-row[data-active="true"] .conn-pop-title > b {
+  color: var(--brand-accent);
 }
 @media (hover: hover) and (pointer: fine) {
   .conn-pop-row:hover {
-    background: color-mix(in oklab, var(--text) 5.5%, var(--surface));
-  }
-  .conn-pop-row[data-active="true"]:hover {
-    background: color-mix(in oklab, var(--brand-accent) 9.5%, var(--surface));
+    background: var(--hover);
   }
 }
 .conn-pop-row-spin {
@@ -2265,7 +2205,7 @@ html {
   height: 6px;
   border-radius: var(--radius-round);
   background: var(--approval-tone);
-  animation: approval-wait-pulse 1.8s var(--ease-standard) infinite;
+  animation: approval-wait-pulse 1.8s var(--ease-standard) 2;
 }
 @keyframes approval-wait-pulse {
   0%,

@@ -1,6 +1,5 @@
-// Composer model & reasoning-effort selector: expressive tier-colored trigger chip, tactile kinetic
-// effort slider with clickable stops, dedicated Fast-tier (lightning) utility slot, and searchable
-// keyboard-navigable model browser.
+// Model picker with a searchable catalog and a live reasoning-effort readout.
+// On phones the slider dots are the steps, so the value stays above the finger.
 import type { ExecutorInfo, ModelOption } from "@ramulus/core";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import {
@@ -14,15 +13,16 @@ import {
   useRef,
   useState,
 } from "react";
-import { useEnsureExecutorModels, useHostStore, useOptionalHostTree } from "../host.tsx";
+import { useHostStore, useOptionalHostTree } from "../host.tsx";
 import { useLocale, useT } from "../i18n.tsx";
 import { ExecMark, Icon } from "../icons.tsx";
 import { useDeviceEnvironment } from "../shell/environment.ts";
 import { useOverlays } from "../ui/overlays.tsx";
 import { ReloadButton, useReloadFeedback } from "../ui/ReloadButton.tsx";
 import { catalogStatus } from "./model/catalog-status.ts";
-import { matchCatalogEffort, modelHasKnownEfforts, modelSupportsFast } from "./model/composer.ts";
+import { defaultModel, matchCatalogEffort, modelHasKnownEfforts, modelSupportsFast } from "./model/composer.ts";
 import { type EffortTier, effortCompactLabel, effortTierLevel, resolveEffortTier } from "./model/effort-tier.ts";
+import { useActiveExecutorCatalog } from "./use-executor-catalog.ts";
 import { useListScrollFade } from "./use-list-scroll-fade.ts";
 import { useModelEffortOptions } from "./use-model-effort-options.ts";
 
@@ -30,6 +30,7 @@ export interface ModelChipProps {
   exec: ExecutorInfo;
   workspaceId: string;
   modelId: string | null;
+  loading?: boolean;
   effort: string | null;
   /** Optional extra class name(s) for trigger styling outside the Composer bar. */
   className?: string | undefined;
@@ -52,7 +53,7 @@ export interface ModelChipProps {
         currentFast: boolean,
       ) => { effort: string | null; fast: boolean })
     | undefined;
-  /** Optional explicit pinned default for this executor (highlighted in browse view & toggled in footer). */
+  /** Pinned model, effort and Fast settings for this executor. */
   pinnedDefault?: { model: string | null; effort: string | null; fast: boolean } | null | undefined;
   /** Pin the active model + effort + Fast as this executor's default. */
   onPinDefault?: ((sel: { model: string | null; effort: string | null; fast: boolean }) => void) | undefined;
@@ -113,12 +114,16 @@ export const ModelChip = forwardRef<ModelChipHandle, ModelChipProps>(function Mo
   const latestOnPickRef = useRef(p.onPick);
   latestOnPickRef.current = p.onPick;
   const m = p.exec.readiness.models.find((x) => x.id === p.modelId);
-  const label = modelDisplayName(m, p.modelId, t("model.none"));
+  const label = modelDisplayName(
+    m,
+    p.modelId,
+    t(p.loading || p.exec.readiness.status === "probing" ? "agents.store.probing" : "model.defaultBadge"),
+  );
   const efforts = m?.efforts ?? [];
   const displayEffort = matchCatalogEffort(efforts, p.effort) ?? p.effort;
   const effortIdx = displayEffort ? Math.max(0, efforts.indexOf(displayEffort)) : 0;
   const eff = displayEffort ? effortLabel(t, displayEffort) : "";
-  const effCompact = displayEffort && eff ? effortCompactLabel(eff, displayEffort, true) : "";
+  const effCompact = displayEffort && eff ? effortCompactLabel(eff, displayEffort) : "";
   const effShort = effCompact && effCompact !== eff ? effCompact : undefined;
   const tier: EffortTier | null = displayEffort
     ? resolveEffortTier(displayEffort, effortIdx, Math.max(1, efforts.length))
@@ -197,15 +202,31 @@ function ModelPopover(p: ModelPopoverProps) {
   const t = useT();
   const env = useDeviceEnvironment();
   const isVirtualKb = env.input.keyboardMode === "virtual";
+  const isPhone = env.formFactor === "phone";
   const liveExec = useOptionalHostTree((s) => s.executors.find((e) => e.id === p.exec.id) ?? null, null);
   const exec = liveExec ?? p.exec;
   const fallback = exec.readiness.catalogFallback;
   const notice = catalogStatus(fallback, t, useLocale());
   const host = useHostStore();
   const reload = useReloadFeedback(exec.id);
-  const refreshing = reload.phase === "spinning";
-  const [refreshFailed, setRefreshFailed] = useState(false);
-  useEnsureExecutorModels(!refreshing && Boolean(exec.readiness.modelsOmitted), exec.id);
+  const catalog = useActiveExecutorCatalog(liveExec, true, { hydrate: true, menu: true });
+  const refreshing = reload.phase === "spinning" || catalog.loading;
+  const [manualFailed, setRefreshFailed] = useState(false);
+  const refreshFailed = manualFailed || catalog.failed;
+  const status = exec.readiness.status;
+  const blocked =
+    status === "needs-login"
+      ? "composer.exec.needsLogin"
+      : status === "not-installed"
+        ? "composer.exec.notInstalled"
+        : !exec.capabilities.modelCatalog || status === "unsupported"
+          ? "set.agents.noCatalog"
+          : null;
+  const wasLive = useRef(!!liveExec);
+  useEffect(() => {
+    if (liveExec) wasLive.current = true;
+    else if (wasLive.current) p.close();
+  }, [liveExec, p.close]);
   const refreshModels = () => {
     setRefreshFailed(false);
     void reload.run(async () => {
@@ -213,19 +234,21 @@ function ModelPopover(p: ModelPopoverProps) {
       const ok =
         !updated?.readiness.catalogFallback &&
         !updated?.readiness.probeFailure &&
+        !!updated?.readiness.models.length &&
         (updated?.readiness.status === "ready" || updated?.readiness.status === "partial");
       // Native failures live on the projection and clear when background recovery succeeds.
-      setRefreshFailed(!ok && !updated?.readiness.probeFailure && !updated?.readiness.catalogFallback);
+      setRefreshFailed(!updated);
       return ok;
     });
   };
-  const [model, setModel] = useState(p.modelId);
+  const [choice, setModel] = useState(p.modelId);
+  const model = choice ?? defaultModel(exec).model;
   const [effort, setEffort] = useState(p.effort);
   const [fast, setFast] = useState(Boolean(p.fast));
   const m = exec.readiness.models.find((x) => x.id === model);
   const hasKnownEfforts = modelHasKnownEfforts(m);
   const dynamic = Boolean(p.workspaceId && exec.capabilities.modelEffortOptions);
-  const needsDynamicFetch = Boolean(dynamic && model && !hasKnownEfforts);
+  const needsDynamicFetch = Boolean(dynamic && m && !hasKnownEfforts);
   const native = useModelEffortOptions(
     p.workspaceId,
     needsDynamicFetch ? exec.id : undefined,
@@ -242,7 +265,7 @@ function ModelPopover(p: ModelPopoverProps) {
       : t("model.fastOff")
     : (p.fastDisabledReason ?? t("model.fastUnavailable"));
   const efforts = options?.efforts ?? [];
-  const hasEffortView = needsDynamicFetch || efforts.length >= 2;
+  const hasEffortView = !!m && (needsDynamicFetch || efforts.length >= 2);
   const [requestedView, setView] = useState<"effort" | "browse">(
     p.initialView === "browse" || !hasEffortView ? "browse" : "effort",
   );
@@ -305,8 +328,10 @@ function ModelPopover(p: ModelPopoverProps) {
   const commitEffort = (nextValue: string | null, dir: "up" | "down" | "none", defer = false) => {
     setEffort(nextValue);
     effortRef.current = nextValue;
-    setStepMeta((prev) => ({ seq: prev.seq + 1, dir }));
-    if (defer && draggingRef.current) {
+    const preview = defer && draggingRef.current;
+    // Replaying the label fade on every detent hides the live value during a swipe.
+    setStepMeta((prev) => ({ seq: prev.seq + 1, dir: preview ? "none" : dir }));
+    if (preview) {
       pendingEffortRef.current = nextValue;
     } else {
       pendingEffortRef.current = undefined;
@@ -517,15 +542,13 @@ function ModelPopover(p: ModelPopoverProps) {
     <span className="tipwrap" data-tip={fastTip}>
       <button
         type="button"
-        className="effort-fast"
-        data-active={fastActive ? "true" : undefined}
+        className="ibtn effort-fast"
         disabled={!fastSupported}
         aria-label={t("model.fastAria")}
         aria-pressed={fastActive}
         onClick={toggleFast}
       >
-        <Icon name="bolt" cls="xs" />
-        <span>{t("model.fast")}</span>
+        <Icon name="bolt" />
       </button>
     </span>
   );
@@ -537,69 +560,85 @@ function ModelPopover(p: ModelPopoverProps) {
       (p.pinnedDefault.effort ?? null) === currentEffectiveEffort &&
       Boolean(p.pinnedDefault.fast) === Boolean(fastActive),
   );
-  const pinFooter =
-    p.onPinDefault && model ? (
-      <div className="mv-mem-foot">
-        {isCurrentPinned && p.onClearPinnedDefault ? (
-          <button
-            type="button"
-            className="mv-mem-btn"
-            onClick={() => {
-              p.onClearPinnedDefault?.();
-              p.close();
-            }}
-          >
-            <Icon name="reset" cls="xs" />
-            <span className="grow ell">{t("model.clearPinnedDefault")}</span>
-          </button>
-        ) : (
-          <button
-            type="button"
-            className="mv-mem-btn"
-            onClick={() => {
-              p.onPinDefault?.({ model, effort: currentEffectiveEffort, fast: Boolean(fastActive) });
-              p.close();
-            }}
-          >
-            <Icon name="pin" cls="xs" />
-            <span className="grow ell">{t("model.pinDefault", { exec: p.exec.name })}</span>
-          </button>
-        )}
-      </div>
+  const canClearPin = isCurrentPinned && !!p.onClearPinnedDefault;
+  const pinLabel = canClearPin ? t("model.clearPinnedDefault") : t("model.pinDefault", { exec: exec.name });
+  const pinButton =
+    p.onPinDefault && m && model ? (
+      <button
+        type="button"
+        className="ibtn mv-pin"
+        aria-label={pinLabel}
+        aria-pressed={isCurrentPinned}
+        data-tip={pinLabel}
+        onClick={() => {
+          if (canClearPin) p.onClearPinnedDefault?.();
+          else p.onPinDefault?.({ model, effort: currentEffectiveEffort, fast: Boolean(fastActive) });
+          p.close();
+        }}
+      >
+        <Icon name="pin" />
+      </button>
     ) : null;
 
+  // Keep both actions with the model they affect, including when the browser
+  // is filtered or the selected model has no reasoning controls.
+  const showFast = view === "effort" || (fastWired && exec.capabilities.fastTier);
+  const modelLabel = modelDisplayName(m, model, t("model.none"));
+  const modelTitle = m?.resolvedModel ? `${modelLabel} (${m.resolvedModel})` : modelLabel;
+  const modelCount = exec.readiness.modelCount ?? exec.readiness.models.length;
+  const identity = (
+    <>
+      <span className="mv-trigger-mark">
+        <ExecMark executor={exec.id} />
+      </span>
+      <span className="mv-trigger-meta">
+        <span className="mv-trigger-head">
+          <span className="mv-trigger-name">{modelLabel}</span>
+          {view === "effort" ? <Icon name="chev" cls="xs mv-trigger-go" /> : null}
+        </span>
+        <span className="mv-trigger-sub">
+          <span className="ell">{exec.name}</span>
+          {view === "effort" && modelCount > 1 ? (
+            <span className="mv-switch-hint">
+              <span aria-hidden="true">·</span> {t("model.switch")}
+            </span>
+          ) : null}
+          {m?.isDefault ? <span className="mv-def-pill">{t("model.defaultBadge")}</span> : null}
+        </span>
+      </span>
+    </>
+  );
+  const selection = (
+    <div className="mv-selection">
+      {view === "effort" ? (
+        <button
+          type="button"
+          className="mv-trigger"
+          aria-label={[t("model.switch"), modelLabel, exec.name, m?.isDefault ? t("model.defaultBadge") : null]
+            .filter(Boolean)
+            .join(" · ")}
+          onClick={() => navigate("browse")}
+          title={modelTitle}
+        >
+          {identity}
+        </button>
+      ) : (
+        <div className="mv-selected" title={modelTitle}>
+          {identity}
+        </div>
+      )}
+      {showFast ? fastButton : null}
+      {pinButton}
+    </div>
+  );
+
   if (view === "effort") {
-    const modelLabel = modelDisplayName(m, model, t("model.none"));
-    const modelTitle = m?.resolvedModel ? `${modelLabel} (${m.resolvedModel})` : modelLabel;
     const defaultEffort = options?.defaultEffort ?? null;
     const canReset = !!defaultEffort && !!activeEffort && activeEffort !== defaultEffort;
-    const modelCount = exec.readiness.modelCount ?? exec.readiness.models.length;
 
     return (
       <div className="model-view" data-view="effort" data-nav={navDir ?? undefined} data-tier={activeTier}>
-        <button type="button" className="mv-trigger" onClick={() => navigate("browse")} title={modelTitle}>
-          <span className="mv-trigger-mark">
-            <ExecMark executor={exec.id} />
-          </span>
-          <span className="mv-trigger-meta">
-            <span className="mv-trigger-head">
-              <span className="mv-trigger-name">{modelLabel}</span>
-              {m?.isDefault ? <span className="mv-def-pill">{t("model.defaultBadge")}</span> : null}
-            </span>
-            <span className="mv-trigger-sub">
-              <span>{exec.name}</span>
-              {modelCount > 1 ? (
-                <>
-                  <span aria-hidden="true">·</span>
-                  <span>{t("model.switch")}</span>
-                </>
-              ) : null}
-            </span>
-          </span>
-          <span className="mv-trigger-go" aria-hidden="true">
-            <Icon name="chev" cls="xs" />
-          </span>
-        </button>
+        {selection}
 
         {notice ? (
           <div className="mv-catalog-status" role="status">
@@ -626,18 +665,41 @@ function ModelPopover(p: ModelPopoverProps) {
                 </span>
               </span>
             ) : null}
+            {canReset ? (
+              <button
+                type="button"
+                className="effort-reset"
+                aria-label={t("model.reset")}
+                data-tip={t("model.reset")}
+                onClick={() => {
+                  const defIdx = defaultEffort ? efforts.indexOf(defaultEffort) : -1;
+                  if (defIdx >= 0) selectEffortIndex(defIdx);
+                  else commitEffort(defaultEffort, "none");
+                }}
+              >
+                <Icon name="reset" cls="xs" />
+                <span>{t("model.resetShort")}</span>
+              </button>
+            ) : defaultEffort ? (
+              <span className="effort-default-tag" title={t("model.defaultAt")}>
+                <Icon name="check" cls="xs" />
+                <span>{t("model.defaultAt")}</span>
+              </span>
+            ) : null}
           </div>
 
           {native.pending ? (
             <div className="effort-skeleton" role="status" aria-label={t("model.effortsLoading")}>
               <span className="sr">{t("model.effortsLoading")}</span>
               <div className="skel effort-skel-track" />
-              <div className="effort-skel-stops" aria-hidden="true">
-                <span className="skel" />
-                <span className="skel" />
-                <span className="skel" />
-                <span className="skel" />
-              </div>
+              {!isPhone ? (
+                <div className="effort-skel-stops" aria-hidden="true">
+                  <span className="skel" />
+                  <span className="skel" />
+                  <span className="skel" />
+                  <span className="skel" />
+                </div>
+              ) : null}
             </div>
           ) : null}
 
@@ -652,13 +714,13 @@ function ModelPopover(p: ModelPopoverProps) {
           ) : null}
 
           {last > 0 ? (
-            <div className="effort-control">
+            <div className="effort-control" style={{ "--effort-count": efforts.length } as CSSProperties}>
               <div className="effort-slider">
                 <span className="effort-track-bg" aria-hidden="true" />
                 <i className="effort-fill" aria-hidden="true">
                   <i className="effort-flow" />
                   <i className="effort-sheen" />
-                  {activeTier === "max" || activeTier === "xhigh" ? (
+                  {!isPhone && (activeTier === "max" || activeTier === "xhigh") ? (
                     <span className="effort-sparks" aria-hidden="true">
                       <i />
                       <i />
@@ -677,16 +739,8 @@ function ModelPopover(p: ModelPopoverProps) {
                     />
                   ))}
                 </span>
-                {stepMeta.seq > 0 ? (
-                  <span
-                    key={stepMeta.seq}
-                    className="effort-ripple"
-                    data-tier={activeTier}
-                    style={{
-                      left: `calc(var(--effort-track-size) / 2 + (100% - var(--effort-track-size)) * ${ratio})`,
-                    }}
-                    aria-hidden="true"
-                  />
+                {!isPhone && stepMeta.seq > 0 ? (
+                  <span key={stepMeta.seq} className="effort-ripple" data-tier={activeTier} aria-hidden="true" />
                 ) : null}
                 <i className="effort-thumb" aria-hidden="true">
                   <i
@@ -710,72 +764,58 @@ function ModelPopover(p: ModelPopoverProps) {
                 />
               </div>
 
-              <fieldset
-                className="effort-stops"
-                data-layout={efforts.length >= 8 ? "pills" : undefined}
-                aria-label={t("model.effort")}
-              >
-                {efforts.map((e, n) => {
-                  const full = effortLabel(t, e);
-                  const compact = effortCompactLabel(full, e, efforts.length >= 5);
-                  const stopTier = resolveEffortTier(e, n, efforts.length);
-                  const isCurrent = n === activeIndex;
-                  const isDefault = e === defaultEffort;
-                  const edge = n === 0 ? "start" : n === last ? "end" : "mid";
-                  return (
-                    <button
-                      key={e}
-                      type="button"
-                      className="effort-stop"
-                      style={{ "--sp": last > 0 ? n / last : 0 } as CSSProperties}
-                      data-edge={edge}
-                      data-active={isCurrent ? "true" : undefined}
-                      data-default={isDefault ? "true" : undefined}
-                      data-tier={stopTier}
-                      aria-pressed={isCurrent}
-                      title={isDefault ? `${full} · ${t("model.defaultBadge")}` : full}
-                      onClick={() => selectEffortIndex(n)}
-                    >
-                      <span className="effort-stop-lbl">{compact}</span>
-                      {isDefault ? <span className="effort-stop-def" aria-hidden="true" /> : null}
-                    </button>
-                  );
-                })}
-              </fieldset>
+              {!isPhone ? (
+                <fieldset className="effort-stops" aria-label={t("model.effort")}>
+                  {efforts.map((e, n) => {
+                    const full = effortLabel(t, e);
+                    const stopTier = resolveEffortTier(e, n, efforts.length);
+                    const isCurrent = n === activeIndex;
+                    const isDefault = e === defaultEffort;
+                    return (
+                      <button
+                        key={e}
+                        type="button"
+                        className="effort-stop"
+                        data-active={isCurrent ? "true" : undefined}
+                        data-default={isDefault ? "true" : undefined}
+                        data-tier={stopTier}
+                        aria-pressed={isCurrent}
+                        title={isDefault ? `${full} · ${t("model.defaultBadge")}` : full}
+                        onClick={() => selectEffortIndex(n)}
+                      >
+                        <span className="effort-stop-lbl">{full}</span>
+                        {isDefault ? <span className="effort-stop-def" aria-hidden="true" /> : null}
+                      </button>
+                    );
+                  })}
+                </fieldset>
+              ) : null}
             </div>
           ) : null}
 
           {needsDynamicFetch && !native.pending && !native.error && efforts.length < 2 ? (
             <p className="empty-note">{t("model.noEfforts")}</p>
           ) : null}
-
-          <div className="effort-foot">
-            {fastButton}
-
-            {canReset ? (
-              <button
-                type="button"
-                className="effort-reset"
-                aria-label={t("model.reset")}
-                data-tip={t("model.reset")}
-                onClick={() => {
-                  const defIdx = defaultEffort ? efforts.indexOf(defaultEffort) : -1;
-                  if (defIdx >= 0) selectEffortIndex(defIdx);
-                  else commitEffort(defaultEffort, "none");
-                }}
-              >
-                <Icon name="reset" cls="xs" />
-                <span>{t("model.resetShort")}</span>
-              </button>
-            ) : defaultEffort ? (
-              <span className="effort-default-tag">{t("model.defaultAt")}</span>
-            ) : null}
-          </div>
-          {pinFooter}
         </div>
       </div>
     );
   }
+
+  const emptyCatalog = !exec.readiness.models.length;
+  const canUseDefault = emptyCatalog && !blocked && (status === "ready" || status === "partial");
+  const emptyMessage =
+    !emptyCatalog && needle
+      ? "model.noMatch"
+      : (blocked ??
+        (refreshing || status === "probing"
+          ? "common.loading"
+          : !catalog.active && liveExec
+            ? "changes.offline"
+            : canUseDefault
+              ? "model.emptyDefault"
+              : "model.empty"));
+  const canRetryEmpty =
+    canUseDefault && catalog.active && !refreshing && !refreshFailed && !exec.readiness.probeFailure;
 
   return (
     <div ref={browseRef} className="model-view" data-view="browse" data-nav={navDir ?? undefined}>
@@ -801,9 +841,9 @@ function ModelPopover(p: ModelPopoverProps) {
             {t("model.count", { count: exec.readiness.modelCount ?? exec.readiness.models.length })}
           </span>
         </span>
-        {host.refreshExecutorModels ? (
+        {host.refreshExecutorModels && !blocked ? (
           <ReloadButton
-            phase={reload.phase}
+            phase={refreshing ? "spinning" : reload.phase}
             disabled={refreshing}
             label={t("model.refresh")}
             busyLabel={t("right.refreshing")}
@@ -840,7 +880,7 @@ function ModelPopover(p: ModelPopoverProps) {
         ) : null}
       </div>
 
-      {!refreshing && (notice || refreshFailed || exec.readiness.probeFailure) ? (
+      {!blocked && !refreshing && (notice || refreshFailed || exec.readiness.probeFailure || status === "error") ? (
         <div
           className="mv-catalog-status"
           role={refreshFailed || exec.readiness.probeFailure || fallback?.reason === "failed" ? "alert" : "status"}
@@ -887,7 +927,24 @@ function ModelPopover(p: ModelPopoverProps) {
         )}
         {rows.length ? null : (
           <div className="mv-empty">
-            <span>{t(needle ? "model.noMatch" : refreshing ? "common.loading" : "model.empty")}</span>
+            <span role="status">{t(emptyMessage)}</span>
+            {canUseDefault && model ? (
+              <button
+                type="button"
+                className="link-btn"
+                onClick={() => {
+                  emitSelection(null, null, false);
+                  p.close();
+                }}
+              >
+                {t("model.useAgentDefault")}
+              </button>
+            ) : null}
+            {canRetryEmpty ? (
+              <button type="button" className="link-btn" onClick={refreshModels}>
+                {t("common.retry")}
+              </button>
+            ) : null}
             {q ? (
               <button
                 type="button"
@@ -904,8 +961,7 @@ function ModelPopover(p: ModelPopoverProps) {
         )}
       </div>
 
-      {!hasEffortView && fastWired && exec.capabilities.fastTier ? <div className="mv-foot">{fastButton}</div> : null}
-      {!hasEffortView ? pinFooter : null}
+      {m && !hasEffortView && (showFast || pinButton) ? selection : null}
     </div>
   );
 }

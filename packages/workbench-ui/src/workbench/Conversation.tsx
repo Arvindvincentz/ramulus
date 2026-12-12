@@ -41,7 +41,7 @@ import { useHostResource } from "../model/use-host-resource.ts";
 import { useWorkspaceFiles, WorkspaceFileLookupContext, workspaceReferencePaths } from "../model/workspace-files.ts";
 import { createQuickEncryptedShare, isCloudShareSignedIn } from "../settings/quick-encrypted-share.ts";
 import { useFormTier, useShell, useStageSplitCapability, useTabHidden } from "../shell/context.ts";
-import { triggerHaptic } from "../shell/environment.ts";
+import { isTouchContextMenu, triggerHaptic } from "../shell/environment.ts";
 import { animateMobileCreateComposer } from "../shell/stage-motion.ts";
 import { draftBlobStore } from "../state/draft-store.ts";
 import { panes } from "../state/layout.ts";
@@ -3973,10 +3973,10 @@ export const Conversation = memo(function Conversation({ agentId, paneId }: { ag
     (e: React.MouseEvent<HTMLDivElement>) => {
       const cur = agentRef.current;
       if (!cur) return;
-      // Native Interaction Guard: yield immediately on active text selection or native inputs/links/composer.
-      const sel = globalThis.getSelection?.()?.toString();
-      if (sel && sel.trim().length > 0) return;
       const targetEl = e.target instanceof Element ? e.target : null;
+      // A hold may dispatch contextmenu before the browser marks the selected word.
+      if (isTouchContextMenu(e.nativeEvent) && targetEl?.closest("[data-msg-role], .work-commentary")) return;
+      if (globalThis.getSelection?.()?.toString()) return;
       if (targetEl?.closest("input, textarea, [contenteditable='true'], a[href], .composer")) return;
 
       e.preventDefault();
@@ -4585,6 +4585,9 @@ export const Conversation = memo(function Conversation({ agentId, paneId }: { ag
     );
 
   const needsAttentionJump = hasPendingApproval || questions.length > 0;
+  // The composer also treats pending input and optimistic sends as busy.
+  // Only show continuous execution cues for confirmed, connected work.
+  const executing = !hidden && live && agent.state === "running" && !needsAttentionJump;
   const jumpVisible = showJump && convReady && entries.length > 0 && !conv?.hasNewer;
   const jumpLabel = needsAttentionJump
     ? t("thread.jumpApproval")
@@ -4619,7 +4622,13 @@ export const Conversation = memo(function Conversation({ agentId, paneId }: { ag
 
   return (
     /* biome-ignore lint/a11y/noStaticElementInteractions: delegates Cmd/Ctrl+ArrowUp/Down turn jumping, Cmd/Ctrl+F find, and 5-group conversation context menu */
-    <div ref={conversationRef} className="conv" onKeyDown={onThreadKeyDown} onContextMenu={onConvContextMenu}>
+    <div
+      ref={conversationRef}
+      className="conv"
+      data-executing={executing}
+      onKeyDown={onThreadKeyDown}
+      onContextMenu={onConvContextMenu}
+    >
       <div
         className="scroll-stage"
         data-shell-swipe="reading"
@@ -5095,7 +5104,7 @@ export const Conversation = memo(function Conversation({ agentId, paneId }: { ag
         <div className="jump-dock" key={agentId} data-visible={jumpVisible ? "true" : "false"}>
           <button
             type="button"
-            className={`jump${running ? " is-live" : ""}${needsAttentionJump ? " is-att" : ""}`}
+            className={`jump${executing ? " is-live" : ""}${needsAttentionJump ? " is-att" : ""}`}
             tabIndex={jumpVisible ? 0 : -1}
             aria-hidden={!jumpVisible || undefined}
             onClick={jumpToLatest}

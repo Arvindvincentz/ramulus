@@ -3,7 +3,9 @@ import { dirname } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { closurePath, type HostClosure, serviceId, writeJson } from "./private-state.ts";
 
+export { readMacSession } from "./mac-session.ts";
 export { localObservationPath, localObservationResponse } from "./private-state.ts";
+export { isSessionEndpoint, launchInSession } from "./session-launch.ts";
 
 export const MANAGED_HOST_LIVENESS_VERSION = 1;
 export const HOST_SHUTDOWN_DEADLINE_MS = 15_000;

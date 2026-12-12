@@ -46,9 +46,11 @@ export interface BrowserMenuProps {
   onEscalate?(): void;
   onOpenLinkedComputer?(): void;
   onOpenExternal(): void;
+  onShowPasskeys(): void;
   onLoadExtension(): Promise<void>;
   onRemoveExtension(id: string): Promise<void>;
   onSendToAgent(): void;
+  onOpenActivity?(section: "downloads" | "permissions"): void;
   onOpenHistory(): void;
   onOpenSettings(): void;
   close(): void;
@@ -635,6 +637,12 @@ export function BrowserMenu(p: BrowserMenuProps) {
         {p.devToolsOpen ? <Icon name="check" cls="sm" /> : null}
         {!isVirtualKb ? <Kbd k="⌥⌘I" /> : null}
       </button>
+      {p.nativeDesktop && p.hasPage ? (
+        <button type="button" className="mi" role="menuitem" onClick={() => runAndClose(p.onShowPasskeys)}>
+          <Icon name="key" cls="sm" />
+          <span className="grow ell">{t("browser.passkeys")}</span>
+        </button>
+      ) : null}
       <button
         type="button"
         className="mi"
@@ -666,6 +674,28 @@ export function BrowserMenu(p: BrowserMenuProps) {
         <Icon name="agent" cls="sm" />
         <span className="grow ell">{t("browser.sendToAgent")}</span>
       </button>
+      {p.onOpenActivity ? (
+        <>
+          <button
+            type="button"
+            className="mi"
+            role="menuitem"
+            onClick={() => runAndClose(() => p.onOpenActivity?.("downloads"))}
+          >
+            <Icon name="download" cls="sm" />
+            <span className="grow ell">{t("browser.downloads")}</span>
+          </button>
+          <button
+            type="button"
+            className="mi"
+            role="menuitem"
+            onClick={() => runAndClose(() => p.onOpenActivity?.("permissions"))}
+          >
+            <Icon name="shield" cls="sm" />
+            <span className="grow ell">{t("browser.sitePermissions")}</span>
+          </button>
+        </>
+      ) : null}
       <button type="button" className="mi" role="menuitem" onClick={() => runAndClose(p.onOpenHistory)}>
         <Icon name="history" cls="sm" />
         <span className="grow ell">{t("browser.history")}</span>

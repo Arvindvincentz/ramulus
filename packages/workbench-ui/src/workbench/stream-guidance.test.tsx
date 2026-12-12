@@ -131,6 +131,29 @@ function renderThread(
 }
 
 describe("in-stream approval, error, and unknown-turn guidance", () => {
+  it.each(["protocol_error", "start_failed"] as const)("explains Codex managed preferences on %s cards", (code) => {
+    const i18n = createI18n("en");
+    const item = {
+      id: "prefs",
+      agentId: "a-guidance",
+      turnId: "t1",
+      order: 1,
+      createdAt: 1,
+      kind: "error" as const,
+      code,
+      nativeCode: "-32600",
+      message: "Codex failed to start thread: Failed to synchronize managed preferences",
+      retryable: code === "start_failed",
+    };
+    const t = (k: Parameters<typeof translate>[1], v?: Parameters<typeof translate>[2]) => translate(i18n, k, v);
+    expect(buildErrorCardPresentation(item, t)).toMatchObject({
+      title: t("error.start_failed"),
+      guide: t("error.guide.macPreferences"),
+      nativeCode: "-32600",
+    });
+    expect(buildErrorCardPresentation({ ...item, message: "Invalid request" }, t).managedPreferences).toBe(false);
+  });
+
   it("localizes standard native adapter permission options in zh-CN while preserving custom labels", () => {
     const i18n = createI18n("zh-CN");
     const t = (k: Parameters<typeof translate>[1], v?: Parameters<typeof translate>[2]) => translate(i18n, k, v);

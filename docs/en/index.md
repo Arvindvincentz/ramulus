@@ -2,6 +2,12 @@
 
 [简体中文](../zh-CN/index.md) · [Website (`ramulus.dev`)](https://ramulus.dev/docs/) · [Web App (`ramulus.app`)](https://ramulus.app) · [README](../../README.md) · [Architecture](../../ARCHITECTURE.md) · [Product design](../../DESIGN.md)
 
+## Install and connect
+
+- [Start with npm and install the local PWA](../site/en/getting-started/quickstart.md#npm)
+- [Connect this computer from ramulus.app](../../scripts/npm/README.md#connect-this-computer-from-ramulusapp)
+- [Pair phones, tablets and other computers](../site/en/guides/multi-host-and-relay.md)
+
 ## Product
 
 - [Overview](product/overview.md) — what Ramulus is for
@@ -13,6 +19,7 @@
 - [Layering](architecture/layering.md) — layer responsibilities and dependency direction
 - [Source organization](architecture/source-organization.md) — every app and package
 - [Clients](architecture/clients.md) — Desktop, Mobile, Web/H5 and CLI over one contract
+- [Host stability, upgrades and recovery](architecture/host-continuity.md) — proposal for outage prevention, guided recovery, multi-Host handoff and safe database migrations
 - [Touch navigation and gestures](architecture/touch-gestures.md) — reading areas, panel gestures, drag cancellation and regression checks
 - [Relay and Viewer streaming modernization](architecture/relay-modernization.md) — Cloudflare deployment audit, latency, image quality, media relays, and opt-in NAT traversal
 - [Viewer streaming redesign](architecture/viewer-streaming.md) — Source detail, responsive takeover, shared viewing, and managed service boundaries

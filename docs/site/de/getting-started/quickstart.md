@@ -1,6 +1,6 @@
 ---
 title: Schnellstart
-description: Installieren Sie Ramulus, öffnen Sie die lokale Arbeitsumgebung mit npm oder starten Sie aus dem Quellcode. Verbinden Sie Ihren ersten Coding-Agent.
+description: Sie können eine lokale PWA mit npm starten, einen Computer auf ramulus.app koppeln oder die Desktop-App herunterladen. Projekte und Agents laufen auf dem verbundenen Computer.
 section: getting-started
 order: 2
 ---
@@ -9,14 +9,7 @@ order: 2
 
 [English](../../en/getting-started/quickstart.md)
 
-Wählen Sie das [Installationspaket für Beta 1](https://github.com/ramulus-ai/ramulus/releases/tag/v0.1.0-beta.1) passend zu Betriebssystem und Prozessor. Die Desktop-App enthält den lokalen Host und die CLI.
-
-- macOS · Apple Silicon (arm64) / Intel (x64) · `.dmg`
-- Windows · x64 · `.exe`
-- Linux · x64 · `.AppImage`, `.deb`, `.rpm`
-- Android · signierte `.apk` · mit einem Host auf Ihrem Computer koppeln
-
-Die macOS-Versionen sind von Apple noch nicht notarisiert. Das Windows-Installationsprogramm ist unsigniert. Das System kann den ersten Start blockieren. Prüfsummen und Versionshinweise finden Sie unter [GitHub Releases](https://github.com/ramulus-ai/ramulus/releases).
+Sie können [eine lokale PWA mit npm starten](#npm), einen Computer auf [ramulus.app](https://ramulus.app) koppeln oder die Desktop-App herunterladen. Projekte und Agents laufen auf dem verbundenen Computer.
 
 ## npm
 
@@ -28,7 +21,35 @@ npx --yes --ignore-scripts ramulus-ai@beta
 
 Der Launcher nutzt einen bereits verbundenen lokalen Host oder lädt die passende Version herunter und prüft sie. Unterstützt werden macOS (arm64 oder x64), Windows x64 und Linux x64 mit glibc. Lassen Sie das Terminal geöffnet, solange der Host im Vordergrund läuft.
 
+**Lokale PWA installieren.** Wählen Sie **Einstellungen → Allgemein → Ramulus installieren** und bestätigen Sie im Browser. Verwenden Sie dasselbe Browserprofil und denselben Port. Wenn `--help` den Befehl `pwa` auflistet, startet `ramulus-ai pwa` den Host nach Bestätigung im Hintergrund. Beta 2 läuft standardmäßig im Vordergrund.
+
 Fügen Sie am Ende des Befehls `serve` hinzu, um den Host ohne Browser zu starten. Mit `app .` öffnen Sie den aktuellen Ordner in der Desktop-App oder starten das Installationsprogramm.
+
+## Über ramulus.app starten
+
+Öffnen Sie [ramulus.app](https://ramulus.app) im Browser oder als installierte PWA. Wählen Sie **Computer koppeln**, wenn Sie eine Einladung haben. Für den ersten Start auf diesem Computer führen Sie den folgenden Befehl im Terminal aus.
+
+```sh
+npx --yes --ignore-scripts ramulus-ai@beta web --pair
+```
+
+Fügen Sie im lokalen Fenster den Projektordner hinzu.
+
+- **Beta 2** — Unter **Gerätekopplung → Geräteeinladung erstellen** die Berechtigungen prüfen. Auf demselben Computer unter **Benutzerdefinierte Adresse hinzufügen** die lokale Workbench-Adresse eintragen (Standard `http://127.0.0.1:14317`). Einladung erstellen und kopieren, dann im ursprünglichen Fenster **Computer koppeln → Einladung / Datei einfügen** wählen.
+- Falls unter **Einstellungen → Allgemein** die Option **Mit ramulus.app verbinden** erscheint, wählen Sie diese, prüfen Sie den Zugriff auf alle Arbeitsbereiche und bestätigen Sie die Kopplung. Erlauben Sie bei Nachfrage den lokalen Netzwerkzugriff.
+
+Die Adressen speichern getrennte Sitzungen. Eine Installation genügt. Aktualisieren Sie bei Bedarf das ursprüngliche Fenster im selben Browserprofil. Auf Mobilgeräten [koppeln Sie einen erreichbaren Host](../guides/multi-host-and-relay.md).
+
+## Desktop- oder Android-App herunterladen
+
+Wählen Sie das [Installationspaket für Beta 1](https://github.com/ramulus-ai/ramulus/releases/tag/v0.1.0-beta.1) passend zu Betriebssystem und Prozessor. Die Desktop-App enthält den lokalen Host und die CLI.
+
+- macOS · Apple Silicon (arm64) / Intel (x64) · `.dmg`
+- Windows · x64 · `.exe`
+- Linux · x64 · `.AppImage`, `.deb`, `.rpm`
+- Android · signierte `.apk` · mit einem Host auf Ihrem Computer koppeln
+
+Die macOS-Versionen sind von Apple noch nicht notarisiert. Das Windows-Installationsprogramm ist unsigniert. Das System kann den ersten Start blockieren. Prüfsummen und Versionshinweise finden Sie unter [GitHub Releases](https://github.com/ramulus-ai/ramulus/releases).
 
 ## Portabler Linux-Host · Beta 3
 

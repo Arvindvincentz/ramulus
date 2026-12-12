@@ -33,6 +33,35 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
+describe("Tooltip anchors", () => {
+  it("clears pending and visible tooltips when a nested scroll moves their anchor", () => {
+    mountOverlays();
+    const { container } = render(
+      <div>
+        <button type="button" data-tip="Hover detail">
+          Hover target
+        </button>
+      </div>,
+    );
+    const button = screen.getByText("Hover target");
+    const hover = () => fireEvent.pointerOver(button, { pointerType: "mouse" });
+    const show = () =>
+      act(() => {
+        vi.advanceTimersByTime(500);
+      });
+
+    hover();
+    fireEvent.scroll(container);
+    show();
+    expect(screen.queryByRole("tooltip")).toBeNull();
+    hover();
+    show();
+    expect(screen.getByRole("tooltip").textContent).toBe("Hover detail");
+    fireEvent.scroll(container);
+    expect(screen.queryByRole("tooltip")).toBeNull();
+  });
+});
+
 describe("OverlayProvider toast lifecycle and stacking", () => {
   it("refreshes one keyed action toast when it repeats and exposes full detail as a tooltip", () => {
     const { api } = mountOverlays();

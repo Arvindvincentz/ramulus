@@ -436,6 +436,16 @@ describe("ACP adapter", () => {
     expect(fx.inbound().some((f) => f.method === "session/load")).toBe(false);
   });
 
+  it("keeps a failed DNS lookup inside an AGY auth response distinct from sign-out", async () => {
+    const config = additionalAcpAgents.find(({ id }) => id === "agy")!;
+    const fx = fixtureEnv("agy", "fake-acp.mjs", { FAKE_AUTH_DNS: "1" });
+    const adapter = createAcpAdapter(config, { env: fx.env });
+    await expect(adapter.start(startOptions(fx.dir))).rejects.toMatchObject({
+      code: "network_error",
+      retryable: true,
+    });
+  });
+
   it("maps authRequired on session creation to auth_required", async () => {
     const fx = fixtureEnv("gemini", "fake-acp.mjs", { FAKE_AUTH_REQUIRED: "1" });
     const adapter = createAcpAdapter(geminiConfig, { env: fx.env });

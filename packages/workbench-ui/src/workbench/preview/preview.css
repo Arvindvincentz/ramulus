@@ -610,6 +610,7 @@
   pointer-events: none;
   z-index: -1;
   content-visibility: hidden;
+  transition: var(--defer-content-skip);
 }
 .preview-split.is-resizing {
   user-select: none;

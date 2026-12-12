@@ -9,12 +9,14 @@ import {
   type BrowserAppearancePref,
   type BrowserSearchEngine,
   type BrowserSettings,
+  browserLibrary,
   defaultBrowserSettings,
   defaultEditorPrefs,
   defaultTerminalPrefs,
   type EditorIndent,
   type EditorPrefs,
   type TerminalPrefs,
+  updateBrowserLibrary,
   useUi,
 } from "../state/ui-store.ts";
 import { Disclosure } from "../ui/Disclosure.tsx";
@@ -28,6 +30,7 @@ export function EditorTerminalPage() {
   const terminal = useUi((s) => s.prefs.terminal);
   const browserData = useUi((s) => s.browserData);
   const browserSettings = browserData.settings;
+  const library = browserLibrary(browserData, browserData.activeProfileId);
   const [saved, markSaved] = useSavedFlash();
   const mac = isMacPlatform();
 
@@ -112,7 +115,7 @@ export function EditorTerminalPage() {
     !activeProfile || activeProfile.id === "default" ? t("browser.profileDefault") : activeProfile.name;
 
   const handleClearBrowserHistory = async () => {
-    const count = browserData.history.length;
+    const count = library.history.length;
     if (count === 0) return;
     const ok = await api.overlays.confirm({
       title: t("set.browser.clearHistoryTitle"),
@@ -122,7 +125,7 @@ export function EditorTerminalPage() {
     });
     if (!ok) return;
     api.ui.getState().set((s) => ({
-      browserData: { ...s.browserData, history: [] },
+      browserData: updateBrowserLibrary(s.browserData, browserData.activeProfileId, { history: [] }),
     }));
     triggerHaptic(api.platform, api.ui, "medium");
     api.overlays.toast(t("set.browser.historyCleared"), { kind: "ok" });
@@ -488,8 +491,8 @@ export function EditorTerminalPage() {
           title={t("set.browser.profileData")}
           sub={t("set.browser.profileDataSub", {
             profile: activeProfileLabel,
-            history: browserData.history.length,
-            bookmarks: browserData.bookmarks.length,
+            history: library.history.length,
+            bookmarks: library.bookmarks.length,
           })}
           saved={saved === "br.profile"}
         >
@@ -523,7 +526,7 @@ export function EditorTerminalPage() {
           ) : (
             <span className="set-status">{activeProfileLabel}</span>
           )}
-          {browserData.history.length > 0 ? (
+          {library.history.length > 0 ? (
             <button type="button" className="btn xs ghost" onClick={() => void handleClearBrowserHistory()}>
               <Icon name="trash" cls="xs" />
               {t("set.browser.clearHistory")}

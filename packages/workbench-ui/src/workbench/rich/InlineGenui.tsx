@@ -24,8 +24,10 @@ import { useT } from "../../i18n.tsx";
 import { Icon } from "../../icons.tsx";
 import { openRamulusUri } from "../../model/ramulus-navigation.ts";
 import { copyClientText, openExternalUrl, saveClientFile } from "../../platform-io.ts";
-import { ShellContext } from "../../shell/context.ts";
+import { ShellContext, useTabHidden } from "../../shell/context.ts";
 import { popSystemChromeOverride, pushSystemChromeOverride } from "../../theme-transition.ts";
+import { observeMotionVisibility } from "../../ui/motion-visibility.ts";
+import { usePageHidden, useWindowInactive } from "../use-now.ts";
 import { CodeBlock } from "./CodeBlock.tsx";
 import {
   buildGenuiSrcDoc,
@@ -33,6 +35,7 @@ import {
   buildStandaloneGenuiExportHtml,
   type GenuiStreamPatchPayload,
   inferGenuiLibs,
+  postGenuiMotion,
   postGenuiStreamPatch,
   postRamulusThemeToFrame,
   type RamulusVisualSnapshot,
@@ -1345,6 +1348,24 @@ export const InlineGenui = memo(function InlineGenui({
   const frameSource = useSandboxedFrameSrc(srcDoc);
   const modalFrameSource = useSandboxedFrameSrc(modalSrcDoc);
 
+  // CSS in the Workbench cannot pause an isolated document. Keep each
+  // frame mounted and relay visibility independently of its document/height.
+  const tabHidden = useTabHidden();
+  const pageHidden = usePageHidden();
+  const inactive = useWindowInactive();
+  const [inView, setInView] = useState(true);
+  const observeCard = useCallback((node: HTMLDivElement | null) => {
+    if (node) return observeMotionVisibility(node, setInView);
+  }, []);
+  const hidden = tabHidden || pageHidden || inactive;
+  const inlineHidden = hidden || fullscreen || !inView;
+  const syncMotion = useCallback(() => {
+    postGenuiMotion(iframeRef.current, nonce, inlineHidden || doubleBufferStaging);
+    postGenuiMotion(streamIframeRef.current, streamNonce, inlineHidden);
+    postGenuiMotion(modalIframeRef.current, modalNonce, hidden);
+  }, [doubleBufferStaging, hidden, inlineHidden, modalNonce, nonce, streamNonce]);
+  useLayoutEffect(syncMotion, [syncMotion]);
+
   // Dispatch throttled incremental DOM morph patches (and immediate Track 1 final commit) into the persistent streaming shell.
   const flushStreamPatchNow = useCallback(
     (force = false) => {
@@ -2213,6 +2234,7 @@ export const InlineGenui = memo(function InlineGenui({
 
   return (
     <div
+      ref={observeCard}
       className={`genui-shell${isLiveStreamingChrome ? " is-streaming-live" : ""}${view === "source" ? " is-source" : ""}${hovered ? " is-hovered" : ""}`}
       data-genui-id={doc?.id ?? directive.id}
       data-genui-kind={doc?.kind ?? streamKind}
@@ -2326,6 +2348,7 @@ export const InlineGenui = memo(function InlineGenui({
                 style={{ height: `${frameHeight}px` }}
                 onLoad={() => {
                   postRamulusThemeToFrame(streamIframeRef.current, streamNonce, latestSnapshotRef.current);
+                  syncMotion();
                   flushStreamPatchNow();
                 }}
               />
@@ -2345,6 +2368,7 @@ export const InlineGenui = memo(function InlineGenui({
                 aria-hidden={doubleBufferStaging ? "true" : undefined}
                 onLoad={() => {
                   postRamulusThemeToFrame(iframeRef.current, nonce, latestSnapshotRef.current);
+                  syncMotion();
                 }}
               />
             ) : null}
@@ -2479,9 +2503,10 @@ export const InlineGenui = memo(function InlineGenui({
                       referrerPolicy="no-referrer"
                       src={modalFrameSource.src}
                       srcDoc={modalFrameSource.srcDoc}
-                      onLoad={() =>
-                        postRamulusThemeToFrame(modalIframeRef.current, modalNonce, latestSnapshotRef.current)
-                      }
+                      onLoad={() => {
+                        postRamulusThemeToFrame(modalIframeRef.current, modalNonce, latestSnapshotRef.current);
+                        syncMotion();
+                      }}
                     />
                   ) : null}
                 </div>

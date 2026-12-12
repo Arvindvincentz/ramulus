@@ -571,6 +571,8 @@ function turnEntries(
     const it = items[i] as Item;
     switch (it.kind) {
       case "user_message": {
+        // The Host reserves order 0 for the turn's input. Later messages are manual steers.
+        const isTurnInput = it.order === 0;
         const reconciledItemCmd = reconciledItemCommands?.get(it.id);
         const reconciledKey = reconciledItemCmd
           ? `opt-user:${reconciledItemCmd}`
@@ -583,8 +585,8 @@ function turnEntries(
           id: it.id,
           ...(reconciledKey ? { reconciledKey } : {}),
           item: it,
-          ...(turn.origin ? { turnOrigin: turn.origin } : {}),
-          ...(turn.autoResumeAttempt ? { autoResumeAttempt: turn.autoResumeAttempt } : {}),
+          ...(isTurnInput && turn.origin ? { turnOrigin: turn.origin } : {}),
+          ...(isTurnInput && turn.autoResumeAttempt ? { autoResumeAttempt: turn.autoResumeAttempt } : {}),
         });
         break;
       }

@@ -197,9 +197,11 @@ describe("Built-in Agent Auth Method Descriptors & Native Mock Flows", () => {
       "fullAccess",
       "yolo",
     ]);
-    expect(byId.get("qoder")?.catalogTimeoutMs).toBe(24_000);
-    expect(byId.get("qoder")?.loginTimeoutMs).toBe(22_000);
+    expect(byId.get("qoder")?.catalogTimeoutMs).toBe(45_000);
+    expect(byId.get("qoder")?.loginTimeoutMs).toBe(58_000);
     expect(byId.get("deepseek-harness")?.catalogTimeoutMs).toBe(26_000);
+    expect(byId.get("hermes")?.catalogTimeoutMs).toBe(55_000);
+    expect(byId.get("hermes")?.loginTimeoutMs).toBe(65_000);
     expect(byId.get("hermes")?.defaultEnv).toEqual({ HERMES_DISABLE_LAZY_INSTALLS: "1" });
     expect(byId.get("kiro")?.authMethods?.find((m) => m.id === "kiro_device_code")?.channel).toBe("auth_pty");
     expect(byId.get("kimi")?.authMethods?.find((m) => m.id === "auth_pty")?.channel).toBe("auth_pty");

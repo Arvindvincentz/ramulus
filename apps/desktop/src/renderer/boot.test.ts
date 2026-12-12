@@ -191,8 +191,8 @@ describe("Desktop renderer boot shell", () => {
     }
   });
 
-  it("defaults dark mode boot translucency to 0% opaque until explicitly opted in", async () => {
-    const setWindowTranslucency = vi.fn(async () => false);
+  it.each(["light", "dark"])("boots %s with 30% window and 10% stage translucency", async (appearance) => {
+    const setWindowTranslucency = vi.fn(async () => true);
     const h = createHarness({
       bridge: {
         host: vi.fn(async () => ({ baseUrl: "http://127.0.0.1:4317", token: null })),
@@ -200,7 +200,7 @@ describe("Desktop renderer boot shell", () => {
         setWindowTranslucency,
         platform: "darwin",
       },
-      savedPrefs: { state: { prefs: { theme: "neutral", appearance: "dark" } } },
+      savedPrefs: { state: { prefs: { theme: "neutral", appearance } } },
     });
 
     const ok = await runDesktopBoot({
@@ -212,14 +212,14 @@ describe("Desktop renderer boot shell", () => {
     });
 
     expect(ok).toBe(true);
-    expect(h.documentElement.dataset.appearance).toBe("dark");
-    expect(h.documentElement.dataset.glass).toBe("off");
-    expect(h.documentElement.dataset.stageGlass).toBe("off");
-    expect(h.documentElement.style.getPropertyValue("--tl")).toBe("0");
-    expect(h.documentElement.style.getPropertyValue("--glass-surface")).toBe("0");
-    expect(h.documentElement.style.getPropertyValue("--stage-tl")).toBe("0");
+    expect(h.documentElement.dataset.appearance).toBe(appearance);
+    expect(h.documentElement.dataset.glass).toBeUndefined();
+    expect(h.documentElement.dataset.stageGlass).toBeUndefined();
+    expect(h.documentElement.style.getPropertyValue("--tl")).toBe("0.3");
+    expect(h.documentElement.style.getPropertyValue("--glass-surface")).toBe("0.3");
+    expect(h.documentElement.style.getPropertyValue("--stage-tl")).toBe("0.1");
     expect(h.documentElement.style.getPropertyValue("--stage-scale")).toBe("1");
-    expect(setWindowTranslucency).toHaveBeenCalledExactlyOnceWith(false, "#131418");
+    expect(setWindowTranslucency).toHaveBeenCalledExactlyOnceWith(true, appearance === "dark" ? "#131418" : "#f4f5f7");
   });
 
   it("enables macOS native vibrancy when chrome glass is 0% but center-stage translucency override is active", async () => {
@@ -304,7 +304,7 @@ describe("Desktop renderer boot shell", () => {
     expect(injectedStyles).toHaveLength(1);
     expect(injectedStyles[0]?.id).toBe("ramulus-custom-theme");
     expect(injectedStyles[0]?.textContent).toBe(customCss);
-    expect(setWindowTranslucency).toHaveBeenCalledExactlyOnceWith(false, "#0f1713");
+    expect(setWindowTranslucency).toHaveBeenCalledExactlyOnceWith(true, "#0f1713");
   });
 
   it("fails fast with an explicit bridge error when preload did not inject window.ramulusDesktop", async () => {
@@ -322,7 +322,7 @@ describe("Desktop renderer boot shell", () => {
 
     expect(ok).toBe(false);
     expect(h.documentElement.dataset.theme).toBe("neutral");
-    expect(h.documentElement.style.getPropertyValue("--glass-surface")).toBe("0");
+    expect(h.documentElement.style.getPropertyValue("--glass-surface")).toBe("0.3");
     expect(loadApp).not.toHaveBeenCalled();
     expect(h.shell.dataset.bootState).toBe("error");
     expect(h.status.textContent).toBe("Desktop bridge is unavailable.");
@@ -381,8 +381,8 @@ describe("Desktop renderer boot shell", () => {
 
     expect(ok).toBe(true);
     expect(loadHostBindings).not.toHaveBeenCalled();
-    expect(h.documentElement.style.getPropertyValue("--tl")).toBe("0");
-    expect(h.documentElement.style.getPropertyValue("--glass-surface")).toBe("0");
+    expect(h.documentElement.style.getPropertyValue("--tl")).toBe("0.3");
+    expect(h.documentElement.style.getPropertyValue("--glass-surface")).toBe("0.3");
     expect(startDesktopWorkbench).toHaveBeenCalledWith(
       expect.objectContaining({
         savedBindings: null,

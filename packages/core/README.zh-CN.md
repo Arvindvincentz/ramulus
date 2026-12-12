@@ -12,6 +12,8 @@
 
 `agent.send`、`agent.create` 和 `pet.send` 可携带原草稿版本 `syncedDraftRevision`。首次接受命令时，Host 仅可清除已授权目标上版本完全匹配的草稿。未绑定版本的命令和回执重放都不会修改草稿。主动删除也需要指定版本，`continuity.draft.updated` 携带保存或删除的草稿版本，供客户端忽略过期更新。
 
+`Readiness.catalogExpiresAt` 记录已有目录何时需要在使用时重新验证。`executorCatalogNeedsRefresh` 区分原生探测与 `modelsOmitted` 精简数据的按需补全，并跳过等待登录、待安装和不支持目录的状态。
+
 `Readiness.probeFailure` 区分原生探测失败和成功返回空目录的情况。精简投影中的 `modelRevision` 标识完整目录。客户端使用 `ExecutorModelsCatalog.revisions` 将补全的列表与各自的投影匹配。
 
 Host 正在复核、探测失败、返回空列表或等待确认缩减时，`Readiness.catalogFallback` 携带原因和上次确认时间，不代表已授权或可以运行。凭据或隔离配置的可选字段 `configRevision` 随启动配置变化，常规验证不改变它。

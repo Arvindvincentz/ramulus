@@ -1,6 +1,6 @@
 ---
 title: Inicio rápido
-description: Instala Ramulus, abre el entorno local con npm o ejecuta el código fuente. Conecta un Agent de programación y abre tu primer espacio de trabajo.
+description: Puedes iniciar una PWA local con npm, conectar un ordenador desde ramulus.app o descargar la aplicación de escritorio. Los proyectos y los Agents se ejecutan en el ordenador que conectes.
 section: getting-started
 order: 2
 ---
@@ -9,14 +9,7 @@ order: 2
 
 [English](../../en/getting-started/quickstart.md)
 
-Elige el [instalador de la beta 1](https://github.com/ramulus-ai/ramulus/releases/tag/v0.1.0-beta.1) para tu sistema y procesador. La aplicación de escritorio incluye el Host local y la CLI.
-
-- macOS · Apple Silicon (arm64) / Intel (x64) · `.dmg`
-- Windows · x64 · `.exe`
-- Linux · x64 · `.AppImage`, `.deb`, `.rpm`
-- Android · `.apk` firmado · vincúlalo con el Host de tu ordenador
-
-Las versiones de macOS aún no cuentan con la notarización de Apple y el instalador de Windows no está firmado. El sistema puede bloquear el primer inicio. Consulta las sumas de verificación y las notas de versión en [GitHub Releases](https://github.com/ramulus-ai/ramulus/releases).
+Puedes [iniciar una PWA local con npm](#npm), conectar un ordenador desde [ramulus.app](https://ramulus.app) o descargar la aplicación de escritorio. Los proyectos y los Agents se ejecutan en el ordenador que conectes.
 
 ## npm
 
@@ -28,7 +21,35 @@ npx --yes --ignore-scripts ramulus-ai@beta
 
 El lanzador reutiliza un Host local conectado o descarga y verifica la versión adecuada para macOS (arm64 o x64), Windows x64 o Linux x64 con glibc. Mantén abierta la terminal mientras el Host se ejecute en primer plano.
 
+**Instala la PWA local.** Elige **Ajustes → General → Instalar Ramulus** y confirma en el navegador. Vuelve a usar el mismo perfil y puerto. Si `--help` muestra `pwa`, `ramulus-ai pwa` permite iniciar el Host en segundo plano tras tu confirmación. Beta 2 se ejecuta en primer plano de forma predeterminada.
+
 Añade `serve` al final del comando para iniciar el Host sin abrir el navegador. Con `app .` puedes abrir la carpeta actual en la aplicación de escritorio o iniciar el instalador.
+
+## Empezar desde ramulus.app
+
+Abre [ramulus.app](https://ramulus.app) en el navegador o como PWA instalada. Si tienes una invitación, elige **Vincular un ordenador**. Para empezar en este ordenador, copia el siguiente comando en la terminal.
+
+```sh
+npx --yes --ignore-scripts ramulus-ai@beta web --pair
+```
+
+Añade la carpeta del proyecto en la ventana local.
+
+- **Beta 2** — En **Vinculación de dispositivos → Crear invitación de dispositivo**, revisa los permisos. En el mismo equipo, elige **Añadir dirección personalizada** e introduce la dirección local del entorno de trabajo (`http://127.0.0.1:14317` de forma predeterminada). Crea y copia la invitación y elige **Vincular un ordenador → Pegar invitación / archivo** en la ventana original.
+- Si ves **Conectar a ramulus.app** en **Ajustes → General**, elige esa opción, revisa el acceso a todos los espacios de trabajo y confirma. Permite el acceso a la red local si se solicita.
+
+Cada dirección guarda su propia sesión. Basta con instalar una de ellas. Con el mismo perfil, actualiza la primera ventana si es necesario. En un teléfono o tableta, [vincula un Host accesible](../guides/multi-host-and-relay.md).
+
+## Descargar para escritorio o Android
+
+Elige el [instalador de la beta 1](https://github.com/ramulus-ai/ramulus/releases/tag/v0.1.0-beta.1) para tu sistema y procesador. La aplicación de escritorio incluye el Host local y la CLI.
+
+- macOS · Apple Silicon (arm64) / Intel (x64) · `.dmg`
+- Windows · x64 · `.exe`
+- Linux · x64 · `.AppImage`, `.deb`, `.rpm`
+- Android · `.apk` firmado · vincúlalo con el Host de tu ordenador
+
+Las versiones de macOS aún no cuentan con la notarización de Apple y el instalador de Windows no está firmado. El sistema puede bloquear el primer inicio. Consulta las sumas de verificación y las notas de versión en [GitHub Releases](https://github.com/ramulus-ai/ramulus/releases).
 
 ## Host portátil para Linux · Beta 3
 

@@ -773,7 +773,7 @@ describe("rebuilt destination sidebars", () => {
     }
   });
 
-  it("renders multi-Host sidebar headers with HostChip only (no slot-load badge or mount capacity polling)", async () => {
+  it("labels multi-Host groups by name only and keeps a single targeted retry for an offline Host", async () => {
     const client = createFixtureClient({ script: false, latencyMs: 0 });
     const baseStore = createHostStore(client, { reconnectDelayMs: 50 });
     const refreshCapacity = vi.fn(async () => ({}));
@@ -800,6 +800,7 @@ describe("rebuilt destination sidebars", () => {
       reference: "ref:peer-1",
       host: { id: "h-remote", name: "Lab Linux", kind: "remote", status: "online", version: "0.0.1" },
       name: "Lab Linux",
+      alias: "Studio Linux",
       local: false,
       enabled: true,
       path: "tailscale",
@@ -812,6 +813,15 @@ describe("rebuilt destination sidebars", () => {
       connection: "live",
       error: null,
       rttMs: 24,
+    };
+    const offlineSource: HostSourceSummary = {
+      ...remoteSource,
+      key: "peer-2",
+      name: "Studio",
+      alias: undefined,
+      connection: "reconnecting",
+      error: "Connection lost",
+      rttMs: null,
     };
     const capacityByHost: Record<string, HostCapacitySnapshot> = {
       "h-local": {
@@ -842,8 +852,8 @@ describe("rebuilt destination sidebars", () => {
       recoverOn: vi.fn(async () => null),
       executors: () => emptyExecutors,
       clientForHost: () => undefined,
-      sourceForProject: () => localSource,
-      sourceForWorkspace: () => localSource,
+      sourceForProject: (id) => (id === "p-essay" ? remoteSource : localSource),
+      sourceForWorkspace: (id) => (id === "w-book" ? remoteSource : localSource),
     };
     const origGetState = baseStore.getState.bind(baseStore);
     let lastBase: ReturnType<typeof baseStore.getState> | null = null;
@@ -855,7 +865,14 @@ describe("rebuilt destination sidebars", () => {
         const cur = origGetState();
         if (cur === lastBase && lastWrapped) return lastWrapped;
         lastBase = cur;
-        lastWrapped = { ...cur, hostSources: [localSource, remoteSource], capacityByHost };
+        lastWrapped = {
+          ...cur,
+          projects: cur.projects.map((p) =>
+            p.id === "p-essay" || p.id === "p-ramulus" ? { ...p, groupKey: "shared" } : p,
+          ),
+          hostSources: [localSource, remoteSource, offlineSource],
+          capacityByHost,
+        };
         return lastWrapped;
       },
     };
@@ -865,24 +882,25 @@ describe("rebuilt destination sidebars", () => {
       await waitFor(() => expect(baseStore.getState().connection).toBe("live"));
       const sidebar = document.getElementById("destination-sidebar") as HTMLElement;
 
-      // Switch to By Host view so both local and remote Host headers render directly.
+      // The same project on two machines needs a label for each workspace group.
+      await waitFor(() => expect(sidebar.querySelectorAll(".sb-comp-member .sb-host-head")).toHaveLength(2));
+      expect(sidebar.querySelector(".host-chip, .host-chip-dot")).toBeNull();
+      const offlineGroup = sidebar.querySelector<HTMLElement>('.sb-host-group[data-host-key="peer-2"]')!;
+      const retry = within(offlineGroup).getByRole("button", { name: /Studio/ });
+      expect(offlineGroup.querySelectorAll("button")).toHaveLength(1);
+      fireEvent.click(retry);
+      expect(directory.recheck).toHaveBeenCalledWith("peer-2", { reason: "manual" });
+
       const byHostBtn = await within(sidebar).findByRole("button", { name: "按 Host" });
       fireEvent.click(byHostBtn);
 
       await waitFor(() => {
-        expect(sidebar.querySelectorAll(".sb-host-head").length).toBeGreaterThanOrEqual(2);
+        expect(sidebar.querySelectorAll(".sb-host-group > .sb-host-head")).toHaveLength(3);
       });
-      const headers = [...sidebar.querySelectorAll<HTMLElement>(".sb-host-head")];
-      expect(headers.some((h) => h.textContent?.includes("This Mac") && h.textContent?.includes("3ms"))).toBe(true);
-      expect(headers.some((h) => h.textContent?.includes("Lab Linux") && h.textContent?.includes("24ms"))).toBe(true);
-      expect(sidebar.querySelector(".sb-host-load")).toBeNull();
-      for (const h of headers) {
-        expect(h.textContent).not.toMatch(/0\/10|2\/8/);
-      }
+      const headers = [...sidebar.querySelectorAll('.sb-host-head[data-conn="live"]')];
+      expect(headers.map((h) => h.textContent)).toEqual(["This Mac", "Studio Linux"]);
+      expect(sidebar.querySelector(".host-chip, .host-chip-dot, .sb-host-load")).toBeNull();
       expect(refreshCapacity).not.toHaveBeenCalled();
-
-      const orchCss = readFileSync(resolve(import.meta.dirname, "../styles/orchestration.css"), "utf8");
-      expect(orchCss).not.toMatch(/\.sb-host-load\b/);
     } finally {
       baseStore.stop();
       client.dispose();

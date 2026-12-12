@@ -27,6 +27,13 @@ async function open(model: string | null = "prov/m2") {
 const text = (t: string) => ({ text: t, mentions: [] });
 
 describe("pi adapter", () => {
+  it("retains RPC models without guessing defaults or sign-out when state and provider checks fail", async () => {
+    const fx = fixtureEnv("pi", "fake-pi.mjs", { FAKE_PI_STATE_FAILURE: "1", FAKE_PI_AUTH_FAILURE: "1" });
+    const result = await createPiAdapter({ env: fx.env }).probe();
+    expect(result).toMatchObject({ status: "partial", auth: { state: "unknown" } });
+    expect(result.models).toContainEqual(expect.objectContaining({ id: "prov/m2", isDefault: false }));
+  });
+
   it("reads only the selected branch and rejects malformed or legacy goal entries", () => {
     const branch = new PiGoalBranch();
     const goal = {

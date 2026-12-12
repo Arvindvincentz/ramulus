@@ -39,29 +39,46 @@ export function parseMacSession(output: string): MacSession | null {
   }
 }
 
+// osascript can miss its first deadline just after login under CPU pressure.
+// Only retry a timed-out native lookup. Never infer a login from environment data.
+async function queryMacSession(): Promise<MacSession | null> {
+  const args = ["-l", "JavaScript", "-e", sessionQuery];
+  try {
+    const { stdout } = await exec("/usr/bin/osascript", args, bounds);
+    return parseMacSession(stdout);
+  } catch (error) {
+    if (!(error as { killed?: boolean }).killed) return null;
+    return exec("/usr/bin/osascript", args, bounds).then(
+      ({ stdout }) => parseMacSession(stdout),
+      () => null,
+    );
+  }
+}
+
 let session: Promise<MacSession | null> | undefined;
 
 // A process keeps its audit session across logout. Share the query across status calls,
 // but allow recovery after a transient OS probe failure.
 export function readMacSession(): Promise<MacSession | null> {
   if (process.platform !== "darwin") return Promise.resolve(null);
-  session ??= exec("/usr/bin/osascript", ["-l", "JavaScript", "-e", sessionQuery], bounds)
-    .then(
-      ({ stdout }) => parseMacSession(stdout),
-      () => null,
-    )
-    .then((value) => {
-      if (!value) session = undefined;
-      return value;
-    });
+  session ??= queryMacSession().then((value) => {
+    // A single status/reconciliation pass can make several checks. Share an
+    // inconclusive lookup for that burst, then let the next watch tick retry.
+    if (!value)
+      setTimeout(() => {
+        session = undefined;
+      }, 1_000).unref();
+    return value;
+  });
   return session;
 }
 
 export async function hasMacSessionMismatch(supervisorId: string | null | undefined): Promise<boolean> {
-  const current = await readMacSession();
   // Legacy supervisors omit the field. An explicit null means the native lookup failed
   // on a new supervisor. Replacing it repeatedly cannot fix that failure.
-  if (!current?.localGui || supervisorId === null || supervisorId === current.id) return false;
+  if (supervisorId === null) return false;
+  const current = await readMacSession();
+  if (!current?.localGui || supervisorId === current.id) return false;
   // A process left behind by WindowServer can still report graphic access. Verify
   // the caller's own bootstrap namespace before allowing it to take over.
   try {

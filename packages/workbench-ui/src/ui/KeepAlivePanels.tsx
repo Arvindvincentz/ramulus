@@ -3,16 +3,8 @@
 // Preserves DOM/React state, virtualizer geometry, and per-panel scroll positions across switches
 // while pausing hidden descendant animations and automatically falling back to pure opacity
 // whenever a panel embeds `<webview>`, `<iframe>`, or `<canvas>`.
-import {
-  createContext,
-  type ReactNode,
-  type RefObject,
-  useContext,
-  useEffect,
-  useLayoutEffect,
-  useRef,
-  useState,
-} from "react";
+import { type ReactNode, type RefObject, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { TabVisibilityContext, useTabHidden } from "../shell/context.ts";
 import { canAnimateStage, cancelStageMotion } from "../shell/stage-motion.ts";
 
 export type PanelRevealMotion = "opacity" | "horizontal" | "vertical" | "none";
@@ -21,11 +13,9 @@ const EASE_EXPO = "cubic-bezier(0.16, 1, 0.3, 1)";
 const REVEAL_MS_OPACITY = 135;
 const REVEAL_MS_SLIDE = 165;
 
-const PanelVisibilityContext = createContext<boolean>(true);
-
-/** Reads whether the nearest enclosing `<KeepAlivePanels>` slot is currently active & visible. */
+/** A selected panel can still be covered by an outer tab or panel. */
 export function usePanelVisible(): boolean {
-  return useContext(PanelVisibilityContext);
+  return !useTabHidden();
 }
 
 const activePanelAnimations = new WeakMap<HTMLElement, Animation>();
@@ -111,6 +101,8 @@ export function KeepAlivePanels<K extends string>({
   /** When true, newly visited panels scroll an external container back to top on first entry. */
   resetScrollOnFirstVisit?: boolean;
 }) {
+  const parentHidden = useTabHidden();
+  const stackVisible = visible && !parentHidden;
   const [mountedKeys, setMountedKeys] = useState<K[]>(() => [activeKey]);
   const panelRefs = useRef<Map<K, HTMLDivElement>>(new Map());
   const prevActiveRef = useRef<K | null>(null);
@@ -176,7 +168,7 @@ export function KeepAlivePanels<K extends string>({
         visitedScrollRef.current.add(activeKey);
       }
 
-      if (visible && motion !== "none") {
+      if (stackVisible && motion !== "none") {
         let dir: -1 | 0 | 1 = 1;
         if (order) {
           const prevIdx = order.indexOf(prevKey);
@@ -190,17 +182,26 @@ export function KeepAlivePanels<K extends string>({
     }
 
     prevActiveRef.current = activeKey;
-  }, [activeKey, motion, order, resetScrollOnFirstVisit, scrollContainerRef, visible]);
+  }, [activeKey, motion, order, resetScrollOnFirstVisit, scrollContainerRef, stackVisible]);
+
+  // WAAPI reveals are independent of CSS animation-play-state. Cancel on
+  // interruption even when the outgoing slot stays mounted in the LRU.
+  useLayoutEffect(() => {
+    if (!stackVisible) return;
+    const panel = panelRefs.current.get(activeKey);
+    if (!panel) return;
+    return () => activePanelAnimations.get(panel)?.cancel();
+  }, [activeKey, stackVisible]);
 
   const entryByKey = new Map(entries.map((e) => [e.key, e]));
 
   return (
-    <div className={`rm-ka-stack${className ? ` ${className}` : ""}`}>
+    <div className={`rm-ka-stack${className ? ` ${className}` : ""}`} data-motion-hidden={!stackVisible || undefined}>
       {effectiveKeys.map((key) => {
         const entry = entryByKey.get(key);
         if (!entry) return null;
         const isActive = key === activeKey;
-        const slotVisible = visible && isActive;
+        const slotVisible = stackVisible && isActive;
         const cls = ["rm-ka-panel", panelClassName, entry.className].filter(Boolean).join(" ");
         return (
           <div
@@ -215,9 +216,9 @@ export function KeepAlivePanels<K extends string>({
             aria-hidden={!isActive || undefined}
             inert={!isActive ? true : undefined}
           >
-            <PanelVisibilityContext.Provider value={slotVisible}>
+            <TabVisibilityContext.Provider value={!slotVisible}>
               {entry.render(slotVisible)}
-            </PanelVisibilityContext.Provider>
+            </TabVisibilityContext.Provider>
           </div>
         );
       })}

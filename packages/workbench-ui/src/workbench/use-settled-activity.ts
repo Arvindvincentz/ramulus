@@ -3,7 +3,9 @@
 // so every flip would remount the label and swap the icon. This hook holds each settled phase for a short
 // dwell and lets brief idle gaps keep the previous phase, while attention states switch immediately.
 import { useEffect, useRef, useState } from "react";
+import { useTabHidden } from "../shell/context.ts";
 import type { Activity } from "./model/entries.ts";
+import { usePageHidden } from "./use-now.ts";
 
 /** Minimum time a settled phase stays on screen before a newer phase replaces it. */
 export const LIVE_MIN_DWELL_MS = 700;
@@ -57,24 +59,30 @@ interface Settled {
 
 /** Returns the activity to display for a live turn: the latest phase, debounced for calm transitions. */
 export function useSettledActivity(target: Activity): Activity {
+  const tabHidden = useTabHidden();
+  const pageHidden = usePageHidden();
+  const hidden = tabHidden || pageHidden;
+  const wasHidden = useRef(hidden);
   const [settled, setSettled] = useState<Settled>(() => ({ activity: target, since: Date.now() }));
   const latest = useRef(target);
   latest.current = target;
 
   const targetId = activityIdentity(target);
   const shownId = activityIdentity(settled.activity);
-  const immediate = targetId !== shownId && switchesImmediately(settled.activity, target);
+  const immediate =
+    !hidden && targetId !== shownId && (wasHidden.current || switchesImmediately(settled.activity, target));
   if (immediate) {
-    // Adjust state during render so attention prompts never paint a stale phase for a frame.
+    // Reveal the current phase without replaying a previous dwell or idle grace period.
     setSettled({ activity: target, since: Date.now() });
   }
 
   useEffect(() => {
-    if (targetId === shownId) return;
+    wasHidden.current = hidden;
+    if (hidden || targetId === shownId) return;
     const delay = settleDelay(settled.activity, latest.current, Date.now() - settled.since);
     const timer = setTimeout(() => setSettled({ activity: latest.current, since: Date.now() }), delay);
     return () => clearTimeout(timer);
-  }, [targetId, shownId, settled]);
+  }, [hidden, targetId, shownId, settled]);
 
   return targetId === shownId || immediate ? target : settled.activity;
 }

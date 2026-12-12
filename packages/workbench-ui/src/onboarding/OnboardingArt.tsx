@@ -1,7 +1,7 @@
 // Architectural theme-adaptive studio artwork and live interactive previews for Ramulus onboarding.
 // Every visual reads Workbench CSS custom properties so it harmonizes across all 6 palettes
 // in light & dark modes, native macOS vibrancy, and every responsive viewport.
-import type { ExecutorInfo, PetAppearance } from "@ramulus/core";
+import type { Agent, ExecutorInfo, PetAppearance } from "@ramulus/core";
 import { type CSSProperties, useEffect, useId, useState } from "react";
 import { agentLogo } from "../assets.ts";
 import { EXECUTOR_NAMES } from "../destinations/library/shared.tsx";
@@ -1124,23 +1124,49 @@ export function PetSanctuaryArt({
   );
 }
 
-/** Touch Connect · Architectural Client → Host → Workspace signal diagram. */
+// Paths and avatars share endpoints in the same 100 × 100 coordinate space.
+const BRIDGE_LANES = {
+  single: [50],
+  pair: [20, 80],
+  stack: [0, 50, 100],
+};
+
+type BridgeAgent = Pick<Agent, "id" | "executor" | "title">;
+
+// Prefer different executor marks when available. Repeated marks still represent distinct Agents.
+function previewAgents(agents: readonly BridgeAgent[]) {
+  const limit = BRIDGE_LANES.stack.length;
+  if (agents.length <= limit) return agents;
+  const visible: BridgeAgent[] = [];
+  for (const agent of agents) {
+    if (!visible.some((item) => item.executor === agent.executor)) visible.push(agent);
+    if (visible.length === limit) return visible;
+  }
+  for (const agent of agents) {
+    if (!visible.includes(agent)) visible.push(agent);
+    if (visible.length === limit) break;
+  }
+  return visible;
+}
+
+/** Touch Connect · Client → Host → Agent signal diagram. */
 export function HostBridgeArt({
   platformKind,
   profile,
   compact,
   hostName,
   connected,
-  workspaceCount,
+  pairing,
+  agents,
 }: {
   platformKind: PlatformKind;
   profile?: OnboardingProfile;
   compact: boolean;
   hostName: string;
   connected: boolean;
-  workspaceCount: number;
+  pairing: boolean;
+  agents: readonly BridgeAgent[];
 }) {
-  const uid = useId().replace(/[^a-zA-Z0-9_-]/g, "");
   const deviceIcon: IconName =
     profile === "phone"
       ? "phone"
@@ -1155,127 +1181,45 @@ export function HostBridgeArt({
               : platformKind === "desktop"
                 ? "monitor"
                 : "globe";
-  const statusColor = connected ? "var(--status-accepted)" : "var(--status-attention)";
-
+  const signal = pairing ? "pairing" : connected ? "connected" : "idle";
+  const visible = connected ? previewAgents(agents) : [];
+  const more = connected ? agents.length - visible.length : 0;
+  const lanes =
+    visible.length === 3 ? BRIDGE_LANES.stack : visible.length === 2 ? BRIDGE_LANES.pair : BRIDGE_LANES.single;
   return (
-    <div className="ob-bridge-art">
-      <svg className="ob-bridge-svg" viewBox="0 0 420 176" aria-hidden="true">
-        <defs>
-          <radialGradient id={`${uid}-halo`} cx="50%" cy="50%" r="50%">
-            <stop offset="0%" stopColor="var(--brand-accent)" stopOpacity="0.1" />
-            <stop offset="100%" stopColor="var(--brand-accent)" stopOpacity="0" />
-          </radialGradient>
-        </defs>
-        <ellipse cx="210" cy="88" rx="164" ry="64" fill={`url(#${uid}-halo)`} />
-        <rect
-          x="18"
-          y="16"
-          width="384"
-          height="144"
-          rx="24"
-          fill="none"
-          stroke="var(--border)"
-          strokeOpacity="0.45"
-          strokeWidth="1"
-        />
-
-        {/* Client → Host precision link */}
-        <path d="M86 88H172" fill="none" stroke="var(--border)" strokeWidth="1.6" strokeLinecap="round" />
-        <path
-          className="ob-signal-arc"
-          d="M86 88H172"
-          fill="none"
-          stroke={statusColor}
-          strokeWidth="2"
-          strokeLinecap="round"
-          strokeDasharray="8 16"
-        />
-
-        {/* Host → Workspace channels */}
-        <path
-          d="M248 88 C 276 88, 286 52, 320 52"
-          fill="none"
-          stroke="var(--brand-accent)"
-          strokeOpacity="0.42"
-          strokeWidth="1.4"
-          strokeLinecap="round"
-        />
-        <path
-          d="M248 88H320"
-          fill="none"
-          stroke="var(--brand-accent)"
-          strokeOpacity="0.3"
-          strokeWidth="1.35"
-          strokeLinecap="round"
-        />
-        <path
-          d="M248 88 C 276 88, 286 124, 320 124"
-          fill="none"
-          stroke="var(--border)"
-          strokeWidth="1.3"
-          strokeLinecap="round"
-          strokeDasharray="3 4"
-        />
-
-        {/* Workspace stack */}
-        <g className="ob-ws-card-a">
-          <rect
-            x="320"
-            y="37"
-            width="74"
-            height="28"
-            rx="11"
-            fill="var(--raised)"
-            stroke="var(--border)"
-            strokeWidth="1.15"
-          />
-          <circle cx="334" cy="51" r="4" fill="var(--brand-accent)" fillOpacity="0.16" />
-          <circle cx="334" cy="51" r="1.8" fill="var(--brand-accent)" />
-          <rect x="344" y="49" width="38" height="4" rx="2" fill="var(--text)" opacity="0.6" />
-        </g>
-        <g className="ob-ws-card-b">
-          <rect
-            x="320"
-            y="74"
-            width="74"
-            height="28"
-            rx="11"
-            fill="var(--raised)"
-            stroke="var(--border)"
-            strokeWidth="1.1"
-          />
-          <circle cx="334" cy="88" r="3.2" fill="var(--secondary)" opacity="0.34" />
-          <rect x="344" y="86.2" width="32" height="3.6" rx="1.8" fill="var(--secondary)" opacity="0.46" />
-        </g>
-        <g className="ob-ws-card-c">
-          <rect
-            x="320"
-            y="110"
-            width="74"
-            height="28"
-            rx="11"
-            fill="var(--inset)"
-            stroke="var(--border)"
-            strokeWidth="1.1"
-            strokeDasharray="3 3"
-          />
-          <rect x="334" y="122.2" width="42" height="3.4" rx="1.7" fill="var(--secondary)" opacity="0.3" />
-        </g>
-      </svg>
-
+    <div className="ob-bridge-art" data-signal={signal}>
+      <div className="ob-bridge-link" aria-hidden="true">
+        <span key={signal} className="ob-signal-arc" />
+      </div>
+      <div className={`ob-bridge-branches${more ? " has-more" : ""}`} aria-hidden="true">
+        <svg className="ob-bridge-svg" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
+          {lanes.map((y) => (
+            <path key={y} d={`M0 50H23C58 50 53 ${y} 91 ${y}H100`} vectorEffect="non-scaling-stroke" />
+          ))}
+        </svg>
+        {lanes.map((y, index) => {
+          const agent = visible[index];
+          return (
+            <span key={agent?.id ?? y} className="ob-bridge-agent" style={{ top: `${y}%` }} title={agent?.title}>
+              {agent ? <ExecLogo executor={agent.executor} /> : <Icon name="agent" />}
+            </span>
+          );
+        })}
+        {more > 0 && <span className="ob-bridge-more num">+{more}</span>}
+      </div>
       <div className="ob-bridge-node is-client">
-        <span className="ob-bridge-ic">
-          <Icon name={deviceIcon} />
-        </span>
+        <Icon name={deviceIcon} />
       </div>
-      <div className="ob-bridge-node is-host" data-live={String(connected)}>
-        <span className="ob-bridge-mark">
-          <BrandMark size={26} />
-        </span>
-        <span className="ob-bridge-cap ell">{hostName}</span>
+      <div className="ob-bridge-node is-host">
+        <BrandMark />
+        {signal === "connected" && (
+          <span className="ob-bridge-check">
+            <Icon name="check" cls="xs" />
+          </span>
+        )}
       </div>
-      <span className="ob-bridge-count num" aria-hidden="true">
-        {workspaceCount}
+      <span className="ob-bridge-cap ell" title={hostName}>
+        {hostName}
       </span>
     </div>
   );

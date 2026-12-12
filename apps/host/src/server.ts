@@ -6376,6 +6376,7 @@ export function createApp(host: HostInstance, options: { relay?: boolean; agentS
       return fail(c, 403, "forbidden", "Power-resume notification is restricted to the local Host operator");
     }
     const result = host.autoResume.onPowerResume("desktop_ipc");
+    void host.executors.checkChanges().catch((error) => console.error("[host] executor wake check failed:", error));
     host.remoteAccess.refreshRuntimeOnPowerWake();
     host.cloudAccount.notifyPowerWake();
     c.header("cache-control", "no-store");
@@ -6393,6 +6394,10 @@ export function createApp(host: HostInstance, options: { relay?: boolean; agentS
   });
 
   app.post(Routes.executorsRefresh, async (c) => {
+    if (c.req.query("changes") === "1") {
+      void host.executors.checkChanges().catch((error) => console.error("[host] executor check failed:", error));
+      return c.json({ ok: true }, 202);
+    }
     if (grantOf(c)) await host.executors.refreshRemote();
     else await host.executors.refresh();
     host.caches.nativeSessions.clear();
@@ -6403,9 +6408,13 @@ export function createApp(host: HostInstance, options: { relay?: boolean; agentS
     const id = ExecutorId.safeParse(c.req.param("id"));
     if (!id.success) return fail(c, 404, "not_found", "Executor not found");
     if (!host.executors.info(id.data)) return fail(c, 404, "not_found", "Executor not found");
-    await host.executors.refreshOne(id.data);
-    host.caches.nativeSessions.clear();
-    invalidateSnapshotCache();
+    const before = host.executors.info(id.data);
+    if (c.req.query("auto") === "1") await host.executors.refreshForUse(id.data);
+    else await host.executors.refreshOne(id.data);
+    if (host.executors.info(id.data) !== before) {
+      host.caches.nativeSessions.clear();
+      invalidateSnapshotCache();
+    }
     return c.json({ ok: true, executor: host.executors.info(id.data), seq: repo.lastSeq() });
   });
 

@@ -17,9 +17,18 @@ Workbench Browser Pane / CLI (`ramulus browser ...`)
 
 - **Sole Host authority**: `BrowserCoordinator` (`apps/host/src/browser/coordinator.ts`, HTTP/WS routes in `apps/host/src/browser/http.ts`) owns durable `BrowserSession` lifecycles (`br-<id>` / `ramulus://browser/<sessionId>`), single-writer input leases, human preemption, origin safety fences, and telemetry buffers.
 - **Three execution backends (`BrowserBackendKind`)**:
-  1. `desktop_webview`: attaches live to Electron Desktop's isolated per-profile `<webview>` partition via the main-process browser controller (`apps/desktop/src/main/browser.ts`).
+  1. `desktop_bridge`: attaches live to Electron Desktop's isolated per-profile `<webview>` partition via the main-process browser controller (`apps/desktop/src/main/browser.ts`).
   2. `headless_cdp`: launches or attaches to a Host-managed headless Chromium CDP session when Desktop is absent or background automation is preferred.
   3. `virtual_display_cdp`: runs full Chromium inside a virtual display paired with a linked `ComputerSession` (`ramulus browser escalate`) when OS file pickers, Passkeys, GPU rendering, or stricter environment isolation are required.
+
+## Passkey sign-in
+
+If a site shows no prompt, open **Browser menu → Passkey sign-in**. On macOS, [app signing and site authorization](../../../apps/desktop/README.md#passkey-sign-in) determine which platform authenticators the embedded browser can use.
+
+- **Use virtual display** retains the Browser session and profile name and reopens the current URL in full Chromium on the Host. Electron cookies, page state and passkeys are not copied. Start again from the site’s sign-in page if necessary. Complete system prompts yourself in the linked Computer view.
+- **Open in system browser** signs in separately in the local browser. The original tab stays open and its login state does not change.
+
+Navigation and switching to a virtual display preserve an active human handoff. Resume the Agent only after confirming sign-in in the browser used for the task.
 
 ## Remote Browser viewing
 

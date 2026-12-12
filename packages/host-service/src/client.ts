@@ -26,7 +26,7 @@ import type {
   LocalHostReview,
   LocalHostStatus,
 } from "./index.ts";
-import { hasMacSessionMismatch } from "./mac-session.ts";
+import { hasMacSessionMismatch, readMacSession } from "./mac-session.ts";
 import { canonicalizeNodeExecutable } from "./node-path.ts";
 import {
   candidateBuild,
@@ -50,6 +50,7 @@ import {
   serviceDir,
   serviceId,
   sessionHandoffReviewPath,
+  stripEphemeralDesktopEnv,
   urlWithPort,
   writeJson,
   writeListenOverride,
@@ -801,6 +802,54 @@ export function createLocalHostControl(
     return null;
   }
 
+  // The supervisor itself cannot spawn into the next login's bootstrap namespace.
+  // Start a detached helper from this verified Aqua client only for the busy interval.
+  async function ensureSessionLauncher(found: Discovery, instanceId: string) {
+    if (!found.sessionLaunch || process.platform !== "darwin") return;
+    const session = await readMacSession();
+    if (!session?.localGui || session.id === found.securitySessionId) return;
+    const target = { instanceId, sessionId: session.id };
+    const state = await request<{ active: boolean }>(found, "/agent-session", target);
+    if (state.active) return;
+    const runtime = resolveSupervisorRuntime(config.node, env, Boolean(options?.preferBundledNode));
+    const child = spawn(runtime.node, [resolveSupervisorEntry(runtime.electronAsNode), "--agent-session"], {
+      env: {
+        ...stripEphemeralDesktopEnv(sanitizeTempDirEnv(env)),
+        ELECTRON_RUN_AS_NODE: runtime.electronAsNode ? "1" : undefined,
+      },
+      detached: true,
+      stdio: ["ignore", "ignore", "ignore", "ipc"],
+    });
+    try {
+      const endpoint = await new Promise<unknown>((resolve, reject) => {
+        const timer = setTimeout(() => reject(new Error("Session launcher timed out")), 4000);
+        child.once("error", reject);
+        child.once("exit", () => reject(new Error("Session launcher exited")));
+        child.once("message", (value) => {
+          clearTimeout(timer);
+          resolve(value);
+        });
+        child.once("close", () => clearTimeout(timer));
+        child.send({ home: config.home, supervisorPid: found.pid, ...target }, (error) => {
+          if (error) reject(error);
+        });
+      });
+      const result = await request<{ installed: boolean }>(found, "/agent-session", {
+        ...target,
+        endpoint,
+        pid: child.pid,
+      });
+      if (result.installed) child.send("adopted");
+      else child.kill();
+    } catch (error) {
+      child.kill();
+      throw error;
+    } finally {
+      if (child.connected) child.disconnect();
+      child.unref();
+    }
+  }
+
   async function replaceSupervisorClientSide(
     found: Discovery,
     status: LocalHostStatus,
@@ -841,6 +890,12 @@ export function createLocalHostControl(
         operation,
         deferred: null,
       };
+    }
+    if (opts.idPrefix === "session-handoff") {
+      // A transient launcher failure must not cancel the existing idle handoff watch.
+      await ensureSessionLauncher(found, obs.instance.id).catch(() => {
+        console.warn("[host-service] Could not attach the current macOS session. Will retry while busy.");
+      });
     }
     const deferred: LocalHostDeferredRestart = {
       id: `${opts.idPrefix}-${found.pid}`,

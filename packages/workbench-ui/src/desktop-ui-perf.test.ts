@@ -48,9 +48,9 @@ describe("workbench UI performance invariants", () => {
     const controls = read("styles/controls.css");
     const shell = read("styles/shell.css");
     expect(controls).toMatch(/\.st\[data-s="running"\]\s*\{[\s\S]*?contain:\s*strict;/);
-    expect(controls).toMatch(
-      /\.st\[data-s="running"\]\s*\{[\s\S]*?animation:\s*st-orbit[\s\S]*?will-change:\s*transform;/,
-    );
+    expect(controls).toMatch(/\.st\[data-s="running"\]\s*\{[^}]*animation:\s*st-orbit [^;]*linear infinite;/);
+    expect(controls).toMatch(/\.st\[data-s="running"\] > \.arc-tail\s*\{[^}]*animation:\s*st-pursuit /);
+    expect(controls).not.toMatch(/\.st\[data-s="running"\] [^{}]*\.arc\s*\{[^}]*animation:\s*st-/);
     expect(controls).not.toContain("@keyframes st-arc-dash");
     expect(controls).not.toContain("@keyframes st-arc-lead");
     expect(controls).not.toContain("@keyframes st-arc-trail");
@@ -64,7 +64,7 @@ describe("workbench UI performance invariants", () => {
     );
   });
 
-  it("drives live thread tool icons on GPU-composited whole-icon surfaces without inner-SVG infinite repaints, and keeps all infinite keyframes compositor-friendly", () => {
+  it("moves only outer layers of live thread icons and keeps infinite keyframes compositor-friendly", () => {
     const thread = read("styles/thread.css");
     const workbench = read("styles/workbench.css");
     const base = read("styles/base.css");
@@ -76,6 +76,13 @@ describe("workbench UI performance invariants", () => {
       return m?.[0] ?? "";
     };
     expect(thread).toMatch(/\.ti\.is-live\s+svg\s*\*\s*\{[\s\S]*?animation:\s*none;/);
+    expect(thread).toMatch(
+      /\.ti-work\.is-live > \.ti-chrono-rotor\s*\{[^}]*animation:\s*ti-spin [^;]*linear infinite;/,
+    );
+    expect(thread).not.toMatch(/\.ti-work\.is-live\s*[,{}]/);
+    for (const layer of ["ti-prompt", "ti-cursor", "ti-scan-1", "ti-quill-1", "ti-nib", "ti-orbit", "ti-spark"]) {
+      expect(thread).toContain(`.is-live > .${layer}`);
+    }
     for (const sel of [
       ".ti-think.is-live",
       ".ti-execute.is-live",
@@ -97,17 +104,33 @@ describe("workbench UI performance invariants", () => {
     expect(thread).toContain(':root[data-window-inactive="true"] .ti.is-live');
     expect(sidebar).not.toContain("@keyframes sb-run-glow");
     expect(keyframeBlock(sidebar, "sb-sess-breathe")).not.toContain("background");
+    expect(sidebar).toMatch(/animation: sb-sess-sonar [^;]* 2;/);
+    expect(sidebar).toMatch(
+      /\.sb-sess-mark\[data-tone="acting"\] \.sb-sess-dot::after\s*\{\s*animation-iteration-count: infinite;/,
+    );
     expect(keyframeBlock(sidebar, "sb-fork-source-pulse")).not.toContain("background");
     expect(keyframeBlock(settingsPages, "voice-hero-pulse")).not.toContain("box-shadow");
-    expect(keyframeBlock(read("workbench/graph-view.css"), "graph-edge-flow")).not.toContain("stroke-dashoffset");
-    expect(keyframeBlock(read("onboarding/onboarding.css"), "ob-signal")).not.toContain("stroke-dashoffset");
+    expect(read("workbench/graph-view.css")).not.toContain("stroke-dashoffset");
+    const signal = keyframeBlock(read("onboarding/onboarding.css"), "ob-signal");
+    expect(signal).not.toContain("stroke-dashoffset");
+    expect(signal).toContain("translate3d(");
     expect(keyframeBlock(thread, "spine-pulse")).not.toContain("background-position");
     expect(keyframeBlock(thread, "spine-pulse")).toContain("translate3d(");
     expect(keyframeBlock(thread, "effort-bar-pulse")).not.toContain("filter:");
     expect(keyframeBlock(thread, "queue-dot-pulse")).not.toContain("box-shadow");
     expect(keyframeBlock(thread, "continue-emblem-pulse")).not.toContain("box-shadow");
-    expect(keyframeBlock(thread, "tool-step-running")).not.toContain("background-position");
-    expect(thread).toMatch(/\.tool\s+\.shine\s*\{[\s\S]*?contain:\s*style\s+paint;/);
+    expect(base).toMatch(/\.shine\s*\{[^}]*contain:\s*style\s+paint;/);
+    expect(base).toMatch(/\.shine > \[data-label\]\s*\{[^}]*animation: shimmer [^;]*linear infinite;/);
+    expect(base).toMatch(/\.shine > \[data-label\]::before\s*\{[^}]*animation: shimmer [^;]*linear infinite reverse;/);
+    expect(thread).toMatch(
+      /\.jump-dock\[data-visible="true"\] \.jump\.is-live \.i\s*\{[^}]*jump-arrow-bob [^;]*infinite;/,
+    );
+    expect(thread).toMatch(/\.jump\.is-att \.jump-pulse\s*\{[^}]*running-dot-pulse [^;]* 2;/);
+    expect(thread).toContain('.conv[data-executing="false"] .ti.is-live > .ti-layer');
+    expect(workbench).toMatch(/\.approval-wait-dot\s*\{[^}]*approval-wait-pulse [^;]* 2;/);
+    const goal = read("workbench/goal-dock.css");
+    expect(goal).toContain('.conv[data-executing="true"] .goal-dock[data-state="active"]::after');
+    expect(keyframeBlock(goal, "goal-sweep")).toContain("translate3d(");
     expect(keyframeBlock(workbench, "thread-skel-wave")).toContain("translate3d(");
     expect(keyframeBlock(workbench, "thread-skel-wave")).not.toContain("background-position");
     expect(keyframeBlock(workbench, "voice-dot-pulse")).not.toContain("box-shadow");
@@ -122,8 +145,8 @@ describe("workbench UI performance invariants", () => {
     expect(keyframeBlock(read("workbench/graph-view.css"), "graph-shimmer")).not.toContain("background-position");
     expect(keyframeBlock(read("styles/settings.css"), "kb-pulse")).not.toContain("background");
     const petStreamCss = read("pet/pet-stream.css");
-    expect(petStreamCss).toMatch(/contain:\s*style\s+paint;[\s\S]*?animation:\s*pet-phase-shimmer/);
-    expect(keyframeBlock(petStreamCss, "pet-phase-shimmer")).not.toContain("background-position");
+    expect(petStreamCss).toMatch(/\.pet-phase-dot\[data-tone="working"\]\s*\{[^}]*animation: pet-phase-pulse/);
+    expect(petStreamCss).not.toMatch(/\.pet-phase-(dot|text)\s*\{[^}]*animation:/);
     expect(petStreamCss).not.toMatch(/\.pet-stream-wrap\.has-backdrop\s+\.pet-msg-bubble\s*\{[^}]*backdrop-filter/);
     expect(petStreamCss).not.toMatch(/\.pet-stream-wrap\.has-backdrop\s+\.pet-date-marker\s*\{[^}]*backdrop-filter/);
     expect(thread).toContain('.effort-panel .effort-meter[data-level="5"] i[data-on="true"]');
@@ -318,6 +341,12 @@ describe("workbench UI performance invariants", () => {
     expect(i18n).toMatch(/const subscribe = useCallback\(/);
     const shell = read("styles/shell.css");
     expect(shell).toMatch(/animation-play-state:\s*paused\s*!important;[\s\S]*?will-change:\s*auto\s*!important;/);
+    // Skipping style resolution in the same step as hiding can strand running keyframes in Blink.
+    expect(read("styles/base.css")).toMatch(/--defer-content-skip:\s*content-visibility \d+ms allow-discrete/);
+    expect(shell).toMatch(
+      /\[data-tab-panel\]\[data-inactive="true"\]\s*\{[^}]*transition: var\(--defer-content-skip\)/,
+    );
+    expect(shell).toContain('[data-motion-hidden="true"] *::after');
     expect(shell).toContain('.sb[data-left-idle="true"] *::after');
     expect(shell).toContain('.sb-collapse[data-open="false"] *::after');
     expect(shell).toContain('.collapsible[data-open="false"] *::after');
@@ -328,7 +357,9 @@ describe("workbench UI performance invariants", () => {
     expect(shell).toContain(':root[data-window-inactive="true"] *::after');
     expect(read("styles/thread.css")).toMatch(/\.turn-group\s*\{[\s\S]*?contain:\s*layout\s+style;/);
     expect(read("styles/thread.css")).toMatch(/\.tool-wrap\s*\{[\s\S]*?contain:\s*layout\s+style;/);
-    expect(read("styles/sidebar.css")).toMatch(/\.sb-agent-node\s*\{[\s\S]*?contain:\s*layout\s+style;/);
+    const sidebar = read("styles/sidebar.css");
+    expect(sidebar).toMatch(/\.row\s*>\s*\.row-pill\s*\{[^}]*contain:\s*layout\s+style;/);
+    expect(sidebar).not.toMatch(/(?:\.sb-agent-node|\.row)\s*\{[^}]*contain:[^;]*\blayout\b/);
     const petStreamCss = read("pet/pet-stream.css");
     expect(petStreamCss).toMatch(/\.pet-msg\s*\{[\s\S]*?contain:\s*layout\s+style;/);
     expect(petStreamCss).not.toContain("backdrop-filter: blur(");

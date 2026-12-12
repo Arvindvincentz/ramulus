@@ -46,7 +46,8 @@ The lower bound for phone back also applies on reading surfaces. A visible non-p
 
 ## Lists, long presses and remote input
 
-- Stationary presses normally open a menu after 420 ms, or 460 ms on draggable rows. A quick pull toward the Stage starts a directional drag. Holding for 140 ms on directional rows or 240 ms on open tabs enables a drag in other directions. Stage tabs have their own shorter delay. A leftward action tray still takes priority on cards and open tabs. An already open tray accepts the return swipe.
+- Hold a finger or pen on message text in an Agent or Pet conversation to use system text selection. In an Agent conversation, tap a sent bubble to show its actions. Completed replies show their actions below the text. Use **More actions** to quote the message or copy context through that turn.
+- On list rows, stationary presses normally open a menu after 420 ms, or 460 ms on draggable rows. A quick pull toward the Stage starts a directional drag. Holding for 140 ms on directional rows or 240 ms on open tabs enables a drag in other directions. Stage tabs have their own shorter delay. A leftward action tray still takes priority on cards and open tabs. An already open tray accepts the return swipe.
 - A full swipe of at least 55% of the row width may invoke the outermost enabled action. Use a shorter swipe to inspect the choices. Cancellation never commits the action.
 - The original release after a long press cannot activate the menu under the finger. A new press or keyboard activation works immediately. On a cancelled or rejected drop the temporarily hidden origin returns if the user is still in the same context. A successful drop keeps its result.
 - A remote browser touch over 8 px loses tap eligibility for the rest of the contact, including when it returns to the start. Scrolling, panning, pinching and cancellation must never append a remote tap. The Computer viewer and terminal retain their dedicated input models.

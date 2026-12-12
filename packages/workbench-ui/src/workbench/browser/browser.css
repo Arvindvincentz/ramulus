@@ -1812,6 +1812,11 @@
 
 .wbb-history-bar {
   display: flex;
+  flex-wrap: wrap;
+  & > .input-wrap {
+    flex: 1 1 150px;
+    min-width: 0;
+  }
   align-items: center;
   gap: 8px;
 }
@@ -1823,6 +1828,39 @@
   display: flex;
   flex-direction: column;
   gap: 14px;
+}
+
+.wbb-activity-row,
+.wbb-activity-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.wbb-activity-row > .grow {
+  flex: 1 1 160px;
+  min-width: 0;
+}
+.wbb-activity-row b,
+.wbb-activity-row small {
+  display: block;
+}
+.wbb-activity-row small {
+  margin-top: 4px;
+  color: var(--secondary);
+  font-size: var(--text-caption);
+  white-space: normal;
+}
+.wbb-activity-row progress {
+  width: 100%;
+  height: 6px;
+  accent-color: var(--accent);
+  border: 0;
+  border-radius: var(--radius-pill);
+  overflow: hidden;
+}
+.wbb-activity-actions {
+  margin-inline-start: auto;
 }
 
 .wbb-history-group h4 {
@@ -2209,6 +2247,24 @@
   align-items: center;
   gap: 6px;
   flex: none;
+}
+
+.wbb-passkeys {
+  background: color-mix(in oklab, var(--wbb-accent) 5%, var(--raised));
+  border: 1px solid var(--wbb-accent-soft);
+  margin-top: 6px;
+  max-height: 35%;
+  overflow: auto;
+  flex: none;
+}
+
+.wbb-passkeys > .i {
+  color: var(--brand-accent);
+}
+
+.wbb-passkeys .wbb-handoff-acts {
+  max-width: 100%;
+  flex-wrap: wrap;
 }
 
 .wbb-remote-preview {

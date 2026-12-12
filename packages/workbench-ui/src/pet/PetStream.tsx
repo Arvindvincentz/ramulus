@@ -40,10 +40,12 @@ import { Markdown } from "../markdown.tsx";
 import { openRamulusUri } from "../model/ramulus-navigation.ts";
 import { openExternalUrl, saveClientFile } from "../platform-io.ts";
 import { useCssZoom, useShell, useTabHidden } from "../shell/context.ts";
-import { triggerHaptic } from "../shell/environment.ts";
+import { isTouchContextMenu, triggerHaptic } from "../shell/environment.ts";
 import { isKeyboardAnimating, subscribeKeyboardAnimating } from "../shell/keyboard-anim-state.ts";
+import { ActivityLabel } from "../ui/ActivityLabel.tsx";
 import { ComposioConnectCards } from "../ui/ComposioConnectCard.tsx";
 import { Disclosure } from "../ui/Disclosure.tsx";
+import { trackMotionVisibility } from "../ui/motion-visibility.ts";
 import type { MenuItem } from "../ui/overlays.tsx";
 import { useDelayedPending } from "../ui/use-delayed-pending.ts";
 import { writeClipboardText } from "../workbench/actions.tsx";
@@ -51,6 +53,7 @@ import { useImageLightbox } from "../workbench/rich/ImageLightbox.tsx";
 import { copyImageBlobToClipboard } from "../workbench/rich/image-clipboard.ts";
 import { stripMarkdownForSpeech } from "../workbench/rich-copy.ts";
 import { hasRichUserMarkdown, UserMessageContent } from "../workbench/UserMessageContent.tsx";
+import { useMessageTap } from "../workbench/use-message-tap.ts";
 import { useNow } from "../workbench/use-now.ts";
 import { formatShortDuration } from "./display-status.ts";
 import { openPetMessageRef } from "./open-ref.ts";
@@ -545,11 +548,13 @@ function PetFailureSystemCard({
 function PetLivePhaseCard({
   pet,
   phase,
+  live,
   onPeekRun,
   onCancelTurn,
 }: {
   pet: PetSummary;
   phase: PetStreamPhase;
+  live: boolean;
   onPeekRun: () => void;
   onCancelTurn?: ((turnId?: string) => Promise<unknown>) | undefined;
 }) {
@@ -560,10 +565,11 @@ function PetLivePhaseCard({
   const plan = phase.plan ?? [];
   const doneSteps = plan.filter((s) => s.status === "completed").length;
   const elapsedLabel = formatShortDuration(elapsedSec * 1000);
-  const phaseTone = phase.phase === "waiting" ? "attention" : "working";
+  const working = live && phase.phase !== "queued" && phase.phase !== "waiting";
+  const phaseTone = phase.phase === "waiting" ? "attention" : working ? "working" : "idle";
 
   return (
-    <div className="pet-phase-row" role="status">
+    <div ref={working ? trackMotionVisibility : undefined} className="pet-phase-row" role="status">
       <span className="pet-msg-av-slot" aria-hidden="true">
         <span className="pet-msg-av-ring is-live" data-tone={phaseTone}>
           <PetAvatar
@@ -572,9 +578,11 @@ function PetLivePhaseCard({
             state={
               phase.phase === "waiting"
                 ? "waiting"
-                : phase.phase === "thinking" || phase.phase === "reading_memory"
-                  ? "thinking"
-                  : "running"
+                : !working
+                  ? "idle"
+                  : phase.phase === "thinking" || phase.phase === "reading_memory"
+                    ? "thinking"
+                    : "running"
             }
             size={26}
           />
@@ -585,7 +593,11 @@ function PetLivePhaseCard({
           <button type="button" className="pet-phase-left is-btn" onClick={onPeekRun}>
             <span className="pet-phase-dot" data-tone={phaseTone} aria-hidden="true" />
             <span className="pet-phase-copy">
-              <span className="pet-phase-text">{t(`pet.phase.${phase.phase}` as Parameters<typeof t>[0])}</span>
+              <span className="pet-phase-text">
+                <ActivityLabel active={working}>
+                  {t(`pet.phase.${phase.phase}` as Parameters<typeof t>[0])}
+                </ActivityLabel>
+              </span>
               {phase.toolTitle ? <span className="pet-phase-tool ell">{phase.toolTitle}</span> : null}
             </span>
             {elapsedLabel ? <span className="pet-phase-clock num">{elapsedLabel}</span> : null}
@@ -698,6 +710,7 @@ export interface PetStreamProps {
   scrollAnchorSeq: number | null;
   setScrollAnchorSeq: (seq: number | null) => void;
   phase: PetStreamPhase | null;
+  phaseLive: boolean;
   outbox: readonly PetOutboxItem[];
   disconnectNoticeVisible: boolean;
   voice: ReturnType<typeof usePetVoice>;
@@ -744,6 +757,7 @@ export const PetStream = memo(function PetStream({
   scrollAnchorSeq,
   setScrollAnchorSeq,
   phase,
+  phaseLive,
   outbox,
   disconnectNoticeVisible,
   voice,
@@ -1592,7 +1606,7 @@ export const PetStream = memo(function PetStream({
 
   const openMessageContextMenu = useCallback(
     (e: ReactMouseEvent<HTMLElement>, msg: PetPublicMessage, linkedTurn: PetTurn | null) => {
-      if (e.shiftKey) return;
+      if (e.shiftKey || isTouchContextMenu(e.nativeEvent)) return;
       const target = e.target as Element;
       if (target.closest("a,input,textarea")) return;
       e.preventDefault();
@@ -1707,11 +1721,7 @@ export const PetStream = memo(function PetStream({
     [onAnswerChoice],
   );
 
-  const toggleTouchMeta = useCallback((event: PointerEvent<HTMLElement>, messageId: string) => {
-    if (event.pointerType !== "touch") return;
-    const target = event.target as Element;
-    if (target.closest("a,button,input,textarea,select,summary,label,[role='button']")) return;
-    if (window.getSelection()?.toString().trim()) return;
+  const toggleTouchMeta = useCallback((messageId: string) => {
     setRevealedTouchId((cur) => (cur === messageId ? null : messageId));
   }, []);
 
@@ -2085,6 +2095,7 @@ export const PetStream = memo(function PetStream({
             <PetLivePhaseCard
               pet={pet}
               phase={phase}
+              live={phaseLive}
               onPeekRun={() => peekRun(phase.turnId, pet.petId)}
               onCancelTurn={onCancelTurn}
             />
@@ -2150,7 +2161,7 @@ interface PetMessageRowProps {
   isSpeaking: boolean;
   onSpeak: (messageId: string, text: string) => Promise<void> | void;
   onStopSpeaking: () => void;
-  onToggleTouchMeta: (e: PointerEvent<HTMLElement>, messageId: string) => void;
+  onToggleTouchMeta: (messageId: string) => void;
   onContextMenu: (e: ReactMouseEvent<HTMLElement>, msg: PetPublicMessage, linkedTurn: PetTurn | null) => void;
   onOpenImage: (url: string, label: string) => void;
   onPreviewArtifact: (art: PetArtifact) => void;
@@ -2231,6 +2242,10 @@ const PetMessageRow = memo(function PetMessageRow({
   const api = useShell();
   const t = useT();
   const locale = useLocale();
+  const tap = useMessageTap(() => onToggleTouchMeta(msg.messageId));
+  const onPointerUp = (event: PointerEvent<HTMLElement>) => {
+    if (event.pointerType === "touch") tap.onRelease(event);
+  };
 
   const handleLink = useCallback(
     (href: string) => onMarkdownLink(href, msg.artifacts),
@@ -2282,7 +2297,8 @@ const PetMessageRow = memo(function PetMessageRow({
         <article
           className="pet-msg is-user"
           data-revealed={isRevealed ? "true" : undefined}
-          onPointerUp={(e) => onToggleTouchMeta(e, msg.messageId)}
+          onPointerDown={tap.onPointerDown}
+          onPointerUp={onPointerUp}
           onContextMenu={(e) => onContextMenu(e, msg, linkedTurn)}
         >
           {msg.artifacts.length > 0 ? (
@@ -2490,7 +2506,8 @@ const PetMessageRow = memo(function PetMessageRow({
         <article
           className="pet-msg is-pet"
           data-revealed={isRevealed ? "true" : undefined}
-          onPointerUp={(e) => onToggleTouchMeta(e, msg.messageId)}
+          onPointerDown={tap.onPointerDown}
+          onPointerUp={onPointerUp}
           onContextMenu={(e) => onContextMenu(e, msg, linkedTurn)}
         >
           <div className="pet-msg-pet-col">

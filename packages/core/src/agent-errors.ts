@@ -671,6 +671,11 @@ export function classifyNativeErrorCode(
   }
 }
 
+/** Codex reports a configuration failure under the generic JSON-RPC invalid request code. */
+export function isManagedPreferencesFailure(nativeCode: string | null | undefined, message: string): boolean {
+  return nativeCode === "-32600" && /failed to synchronize managed preferences/i.test(message);
+}
+
 /**
  * Classifies an Agent/provider error using structured hints (`nativeCode`, `statusCode`) first,
  * then carefully ordered message heuristics.

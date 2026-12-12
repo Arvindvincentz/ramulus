@@ -40,6 +40,7 @@ import {
 } from "electron";
 import { createDesktopBrowserController } from "./browser.ts";
 import { type DesktopBrowserBridgeHandle, startDesktopBrowserBridge } from "./browser-bridge.ts";
+import { configureBrowserWebAuthn } from "./browser-webauthn.ts";
 import { createEmbeddedComputerController } from "./computer.ts";
 import { createDesktopDeepLinkManager, extractDeepLinksAndFilesFromArgv } from "./deep-links.ts";
 import { loadHostBindings, saveHostBindings } from "./host-bindings.ts";
@@ -887,11 +888,8 @@ handle("ramulus:reveal-path", async (win, path: unknown) => {
 });
 
 const WINDOW_CHROME_FILE = join(desktopData, "window-chrome.json");
-// Use Apple's full-window backdrop material (`NSVisualEffectMaterialUnderWindowBackground`)
-// rather than `hud`: `under-window` applies wide, desaturated luminance-normalized blur so
-// colorful or dark windows behind Ramulus never bleed garish patches or charcoal smudges
-// through the sidebars and titlebar.
-const MAC_WINDOW_VIBRANCY = "under-window" as const;
+// Let macOS frost the desktop once. The renderer controls the frame and reading tints.
+const MAC_WINDOW_VIBRANCY = "sidebar" as const;
 interface WindowChromePrefs {
   appearance: "system" | "light" | "dark";
   bgColor: string;
@@ -1002,7 +1000,7 @@ handle("ramulus:set-appearance", (win, mode: unknown, bgColor?: unknown) => {
   }
   const resolved = nativeTheme.shouldUseDarkColors ? "dark" : "light";
   const nextBg = validHexColor(bgColor) ?? savedWindowChrome?.bgColor ?? defaultWindowBgColor(resolved === "dark");
-  const translucency = savedWindowChrome?.translucency ?? false;
+  const translucency = savedWindowChrome?.translucency ?? true;
   if (process.platform !== "darwin") {
     if (lastWindowBgColor.get(win) !== nextBg) {
       lastWindowBgColor.set(win, nextBg);
@@ -1253,7 +1251,7 @@ function persistWindowLocale(locale: Locale): void {
   persistWindowChrome({
     appearance,
     bgColor: savedWindowChrome?.bgColor ?? defaultWindowBgColor(resolvedDark),
-    translucency: savedWindowChrome?.translucency ?? false,
+    translucency: savedWindowChrome?.translucency ?? true,
     locale,
   });
 }
@@ -1444,7 +1442,7 @@ function createWindow(): BrowserWindow {
   const displays = (screen?.getAllDisplays?.() ?? []).map((d) => d.workArea);
   const savedBounds = loadSavedWindowBounds(desktopData, displays);
   const initialBg = savedWindowChrome?.bgColor ?? defaultWindowBgColor(nativeTheme.shouldUseDarkColors);
-  const initialTranslucency = savedWindowChrome?.translucency ?? false;
+  const initialTranslucency = !nativeTheme.prefersReducedTransparency && (savedWindowChrome?.translucency ?? true);
   const isMac = process.platform === "darwin";
   const isWin = process.platform === "win32";
   const baseWindowOptions: Electron.BrowserWindowConstructorOptions = {
@@ -1458,8 +1456,8 @@ function createWindow(): BrowserWindow {
     trafficLightPosition: { x: 14, y: 16 },
     ...(isMac
       ? initialTranslucency
-        ? { backgroundColor: "#00000000", vibrancy: MAC_WINDOW_VIBRANCY, visualEffectState: "followWindow" }
-        : { backgroundColor: initialBg }
+        ? { backgroundColor: "#00000000", vibrancy: MAC_WINDOW_VIBRANCY, visualEffectState: "active" }
+        : { backgroundColor: initialBg, visualEffectState: "active" }
       : { backgroundColor: initialBg, ...(APP_ICON_PATH ? { icon: APP_ICON_PATH } : {}) }),
     webPreferences: {
       preload: PRELOAD_PATH,
@@ -2052,7 +2050,9 @@ function kickLocalHostBootstrap(mode: "startup" | "session" = "startup") {
 }
 
 if (gotSingleInstanceLock) {
-  app.whenReady().then(() => {
+  const webAuthnReady = configureBrowserWebAuthn(app);
+  app.whenReady().then(async () => {
+    await webAuthnReady;
     if (quitting) return;
     if (typeof protocol?.handle === "function") {
       try {

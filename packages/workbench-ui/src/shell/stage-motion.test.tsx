@@ -14,7 +14,7 @@ import { Workbench } from "../Workbench.tsx";
 import { createWorkbenchActions } from "../workbench/actions.tsx";
 import { workbenchDest } from "../workbench/index.tsx";
 import { createShellApi } from "./api.ts";
-import { ShellContext } from "./context.ts";
+import { computeSeats, ShellContext } from "./context.ts";
 import {
   animateMobileDetailEnter,
   animateRailReveal,
@@ -22,9 +22,11 @@ import {
   animateSidebarDockExit,
   animateStageDockSettle,
   animateStageLayoutChange,
+  animateTabletTurn,
   animateTabPanelReveal,
   animateTabStripFlip,
   cancelStageMotion,
+  isTabletTurn,
   layoutTopologySignature,
   type PaneRectSnap,
   SIDEBAR_DOCK_EXIT_MS,
@@ -241,6 +243,19 @@ describe("atomic openTab, tab-info isolation, divider 50/50 reset, and stage-mot
     }
   });
 
+  it("distinguishes tablet turns from the keyboard, browser chrome, a narrow split or a phone", () => {
+    const seats = (w: number, h: number) => computeSeats(w, h, { sbw: 288, rbw: 308, left: true, right: false });
+    const portrait = seats(820, 1180);
+    const landscape = seats(1180, 820);
+    expect(isTabletTurn(portrait, landscape)).toBe(true);
+    expect(isTabletTurn(landscape, portrait)).toBe(true);
+    expect(isTabletTurn(seats(1024, 1366), seats(1366, 1024))).toBe(true);
+    expect(isTabletTurn(portrait, seats(820, 730))).toBe(false);
+    expect(isTabletTurn(landscape, seats(800, 820))).toBe(false);
+    expect(isTabletTurn(seats(834, 840), seats(840, 834))).toBe(false);
+    expect(isTabletTurn(seats(390, 844), seats(844, 390))).toBe(false);
+  });
+
   it("drives GPU sidebar dock enter/exit, stage settle, rail reveal, and clean interruptible toggles", async () => {
     const animatedCalls: { el: Element; frames: Keyframe[]; opts: KeyframeAnimationOptions }[] = [];
     const createdAnims: { cancel: ReturnType<typeof vi.fn>; onfinish: (() => void) | null }[] = [];
@@ -315,6 +330,24 @@ describe("atomic openTab, tab-info isolation, divider 50/50 reset, and stage-mot
       expect(animatedCalls).toHaveLength(1);
       animateRailReveal(rail);
       expect(animatedCalls.some((c) => c.el === rail)).toBe(true);
+
+      const tablet = document.body.appendChild(document.createElement("div"));
+      tablet.style.cssText = "--motion-sheet:300ms; --ease-standard:ease-out";
+      tablet.innerHTML = `<aside class="sb"></aside><main class="stage"><div data-stage-active="true">
+        <div class="pane-body"></div><div class="pane-body"><div class="wbb-webview"></div></div>
+      </div><div data-stage-active="false"><div class="pane-body"></div></div></main>`;
+      const opts = { sbw: 288, rbw: 308, left: true, right: false };
+      const portrait = computeSeats(820, 1180, opts);
+      const landscape = computeSeats(1180, 820, opts);
+      animatedCalls.length = 0;
+      animateTabletTurn(tablet, landscape, portrait);
+      expect(animatedCalls.map((c) => c.el)).toEqual([tablet.querySelector(".pane-body")]);
+      const portraitAnimation = createdAnims.at(-1);
+      animateTabletTurn(tablet, portrait, landscape);
+      expect(portraitAnimation?.cancel).toHaveBeenCalledOnce();
+      expect(animatedCalls.at(-1)?.el).toBe(tablet.querySelector(".sb"));
+      expect(animatedCalls.at(-1)?.opts).toMatchObject({ duration: 300, easing: "ease-out" });
+      tablet.remove();
 
       // End-to-end Shell dock toggle: closing left/right plays exit glide before marking idle,
       // and reopening mid-exit cancels cleanly without getting stuck.

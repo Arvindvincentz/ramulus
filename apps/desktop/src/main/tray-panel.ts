@@ -269,7 +269,7 @@ export function buildTrayPanelHtml(options: {
   /* ── Six curated palettes (Dark) ── */
   :root[data-appearance="dark"] {
     color-scheme: dark;
-    --glass: 0.1;
+    --glass: 0.3;
     --p-surface: #18191e; --p-raised: #202229; --p-inset: #101114;
     --p-text: #edeff4; --p-secondary: #9fa5b2; --p-muted: #8c93a2;
     --p-border: #2a2d36; --p-selection: #282c36; --p-accent: #d5dae5;
@@ -1283,9 +1283,9 @@ export function buildTrayPanelHtml(options: {
         const tray = payload.tray || {};
         const activeTheme = dark ? (tray.darkTheme || tray.theme || "neutral") : (tray.theme || "neutral");
         const glassPct = dark
-          ? (typeof tray.darkGlass === "number" && Number.isFinite(tray.darkGlass) ? tray.darkGlass : 0)
-          : (typeof tray.glass === "number" && Number.isFinite(tray.glass) ? tray.glass : 0);
-        const glass = Math.max(0, Math.min(1, glassPct / 100));
+          ? (typeof tray.darkGlass === "number" && Number.isFinite(tray.darkGlass) ? tray.darkGlass : 30)
+          : (typeof tray.glass === "number" && Number.isFinite(tray.glass) ? tray.glass : 30);
+        const glass = matchMedia("(prefers-reduced-transparency: reduce)").matches ? 0 : Math.max(0, Math.min(1, glassPct / 100));
         const root = document.documentElement;
         root.dataset.appearance = dark ? "dark" : "light";
         root.dataset.theme = activeTheme;
@@ -1731,9 +1731,9 @@ export function createTrayPanelController(options: TrayPanelControllerOptions): 
   };
 
   const shouldUseNativeVibrancy = (): boolean => {
-    if (!isMac) return false;
-    const dark = Boolean(nativeTheme?.shouldUseDarkColors);
-    const activeGlass = dark ? (trayState.darkGlass ?? 0) : (trayState.glass ?? 0);
+    if (!isMac || nativeTheme.prefersReducedTransparency) return false;
+    const dark = Boolean(nativeTheme.shouldUseDarkColors);
+    const activeGlass = (dark ? trayState.darkGlass : trayState.glass) ?? 30;
     return activeGlass > 0;
   };
 

@@ -2,6 +2,26 @@
 
 [简体中文](README.zh-CN.md) · [Website](https://ramulus.dev) · [Docs](https://ramulus.dev/docs/) · [Open ramulus.app](https://ramulus.app) · [Cloud](https://ramulus.dev/cloud/) · [Architecture](ARCHITECTURE.md) · [Design](DESIGN.md)
 
+**Your coding Agents, on every device.**
+
+Start a task on your laptop, review the changes on your tablet, and approve the next step from your phone. Ramulus is a local-first workbench for Codex, Claude Code, Gemini CLI and more.
+
+## Get started
+
+- **npm + local PWA** — Run the command below to open the local Workbench. Choose **Settings → General → Install Ramulus** and confirm in the browser to launch it from its own icon.
+- **[ramulus.app](https://ramulus.app) + npm** — Open the web app or install its PWA first. Then [start and connect this computer with npm](scripts/npm/README.md#connect-this-computer-from-ramulusapp). If Ramulus is already running, choose **Pair a computer** and use its invitation.
+- **[Download Desktop or Android](https://github.com/ramulus-ai/ramulus/releases/tag/v0.1.0-beta.1)** — Desktop includes the Host and CLI. Android pairs with your computer.
+
+Run this on a computer with Node.js 24.x (24.22.2 or later) and `tar`.
+
+```sh
+npx --yes --ignore-scripts ramulus-ai@beta
+```
+
+Keep the terminal open while the Host runs in the foreground. Projects, terminals and Agents run on your computer.
+
+[PWA and background setup](scripts/npm/README.md#install-the-workbench-as-a-pwa) · [Headless Linux](https://github.com/ramulus-ai/ramulus/releases/tag/host-v0.1.0-beta.3) · [Run from source](#develop-locally) · [Browser demo](https://ramulus.app/?demo=1)
+
 <p>
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="design/assets/brand/ramulus-connected-obsidian.webp" />
@@ -9,13 +29,9 @@
   </picture>
 </p>
 
-**Your coding Agents, on every device.**
+**One task can branch into many.**
 
-Start a task on your laptop, review the changes on your tablet, and approve the next step from your phone. Ramulus is a local-first workbench for Codex, Claude Code, Gemini CLI and more.
-
-[Desktop and Android](https://github.com/ramulus-ai/ramulus/releases/tag/v0.1.0-beta.1) · [Run with npm](scripts/npm/README.md) · [Headless Linux](https://github.com/ramulus-ai/ramulus/releases/tag/host-v0.1.0-beta.3) · [Run from source](#develop-locally) · [Try the browser demo](https://ramulus.app/?demo=1)
-
-With Node.js 24.x (24.22.2 or later) and `tar`, run `npx --yes --ignore-scripts ramulus-ai@beta` to open the local Workbench in your browser.
+One Agent coordinates a release. Two child Agents handle testing and release notes. The testing Agent can delegate again, one Agent per platform. [Follow every branch](docs/en/product/work-model.md) in the same workbench.
 
 <p>
   <picture>
@@ -23,10 +39,6 @@ With Node.js 24.x (24.22.2 or later) and `tar`, run `npx --yes --ignore-scripts 
     <img src="design/assets/brand/ramulus-branches-alabaster.webp" alt="One Ramulus window branches into two smaller windows. One of those branches again." width="100%" />
   </picture>
 </p>
-
-**One task can branch into many.**
-
-One Agent coordinates a release. Two child Agents handle testing and release notes. The testing Agent can delegate again, one Agent per platform. [Follow every branch](docs/en/product/work-model.md) in the same workbench.
 
 ## Why Ramulus
 

@@ -13,6 +13,10 @@ on:
         options:
           - stable
           - beta
+      sign_macos:
+        description: "Sign and notarize both Mac builds during rehearsal without requiring Windows credentials"
+        type: boolean
+        default: false
       require_signing:
         description: "Sign and verify macOS and Windows packages, including Apple notarization"
         type: boolean
@@ -260,12 +264,12 @@ jobs:
         working-directory: apps/desktop
         shell: bash
         env:
-          REQUIRE_SIGNING: ${{ github.event_name == 'push' || inputs.require_signing || 'false' }}
-          CSC_LINK: ${{ matrix.platform == 'mac' && (github.event_name == 'push' || inputs.require_signing) && secrets.CSC_LINK || '' }}
-          CSC_KEY_PASSWORD: ${{ matrix.platform == 'mac' && (github.event_name == 'push' || inputs.require_signing) && secrets.CSC_KEY_PASSWORD || '' }}
-          APPLE_ID: ${{ matrix.platform == 'mac' && (github.event_name == 'push' || inputs.require_signing) && secrets.APPLE_ID || '' }}
-          APPLE_APP_SPECIFIC_PASSWORD: ${{ matrix.platform == 'mac' && (github.event_name == 'push' || inputs.require_signing) && secrets.APPLE_APP_SPECIFIC_PASSWORD || '' }}
-          APPLE_TEAM_ID: ${{ matrix.platform == 'mac' && (github.event_name == 'push' || inputs.require_signing) && secrets.APPLE_TEAM_ID || '' }}
+          REQUIRE_SIGNING: ${{ github.event_name == 'push' || inputs.require_signing || (matrix.platform == 'mac' && inputs.sign_macos) || 'false' }}
+          CSC_LINK: ${{ matrix.platform == 'mac' && (github.event_name == 'push' || inputs.require_signing || inputs.sign_macos) && secrets.CSC_LINK || '' }}
+          CSC_KEY_PASSWORD: ${{ matrix.platform == 'mac' && (github.event_name == 'push' || inputs.require_signing || inputs.sign_macos) && secrets.CSC_KEY_PASSWORD || '' }}
+          APPLE_ID: ${{ matrix.platform == 'mac' && (github.event_name == 'push' || inputs.require_signing || inputs.sign_macos) && secrets.APPLE_ID || '' }}
+          APPLE_APP_SPECIFIC_PASSWORD: ${{ matrix.platform == 'mac' && (github.event_name == 'push' || inputs.require_signing || inputs.sign_macos) && secrets.APPLE_APP_SPECIFIC_PASSWORD || '' }}
+          APPLE_TEAM_ID: ${{ matrix.platform == 'mac' && (github.event_name == 'push' || inputs.require_signing || inputs.sign_macos) && secrets.APPLE_TEAM_ID || '' }}
           WIN_CSC_LINK: ${{ matrix.platform == 'win' && (github.event_name == 'push' || inputs.require_signing) && secrets.WIN_CSC_LINK || '' }}
           WIN_CSC_KEY_PASSWORD: ${{ matrix.platform == 'win' && (github.event_name == 'push' || inputs.require_signing) && secrets.WIN_CSC_KEY_PASSWORD || '' }}
           RAMULUS_REQUIRE_BUNDLED_RUNTIMES: "1"
@@ -305,7 +309,7 @@ jobs:
             "${EXTRA_ARGS[@]}"
 
       - name: Verify release signatures in packaged artifacts
-        if: matrix.platform != 'linux' && (github.event_name == 'push' || inputs.require_signing)
+        if: matrix.platform != 'linux' && (github.event_name == 'push' || inputs.require_signing || (matrix.platform == 'mac' && inputs.sign_macos))
         env:
           APPLE_TEAM_ID: ${{ matrix.platform == 'mac' && secrets.APPLE_TEAM_ID || '' }}
           WIN_SIGNER_SHA256: ${{ matrix.platform == 'win' && vars.WIN_SIGNER_SHA256 || '' }}

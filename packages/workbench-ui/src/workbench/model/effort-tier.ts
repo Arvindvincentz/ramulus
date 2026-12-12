@@ -88,15 +88,15 @@ export function effortTierLevel(tier: EffortTier): number {
   return EFFORT_TIERS.indexOf(tier);
 }
 
-/** Compact tick label used under dense (>= 5 stops) sliders without losing short/CJK labels. */
-export function effortCompactLabel(fullLabel: string, effortId: string, dense: boolean): string {
+/** Short form for narrow composer chips. The picker always shows the full label. */
+export function effortCompactLabel(fullLabel: string, effortId: string): string {
   const key = normalizeId(effortId);
-  if (dense && key.endsWith("_fast")) {
+  if (key.endsWith("_fast")) {
     const baseKey = key.slice(0, -5);
     const stripped = fullLabel.replace(/\s*fast$/i, "").trim();
     const baseCompact = stripped.length <= 5 ? stripped : (COMPACT_EN[baseKey] ?? stripped);
     return `${baseCompact}⚡`;
   }
-  if (!dense || fullLabel.length <= 5) return fullLabel;
+  if (fullLabel.length <= 5) return fullLabel;
   return COMPACT_EN[key] ?? fullLabel;
 }

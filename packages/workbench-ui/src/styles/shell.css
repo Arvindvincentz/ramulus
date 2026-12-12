@@ -30,6 +30,9 @@
   --rail-w: 54px;
   --sbw: var(--sbw-v, 296px);
   --rbw: var(--rbw-v, 316px);
+  --stage-left: 0px;
+  --stage-right: calc(10px + var(--sar));
+  --stage-bottom: calc(10px + var(--sab-eff));
   display: grid;
   grid-template-columns: calc(var(--rail-w) + var(--sal)) var(--sbw) minmax(0, 1fr) var(--rbw);
   grid-template-rows: calc(var(--chrome-header-h, 44px) + var(--sat-eff)) minmax(0, 1fr);
@@ -40,6 +43,37 @@
     radial-gradient(62% 52% at 14% 0%, var(--chrome-ambient-a) 0%, transparent 74%),
     radial-gradient(50% 44% at 92% 4%, var(--chrome-ambient-b) 0%, transparent 72%),
     linear-gradient(180deg, var(--glass-sheen), transparent 340px), var(--glass-chrome);
+}
+/* Leave a window in the chrome for the reading surface. The grid positions the
+   unblurred outer fill even during live docking and resizing. A full-size tint
+   behind the panes would multiply both sliders and block stage-only glass. */
+:root:is([data-native-translucency], [data-backdrop-active="true"]):not(
+    [data-stage-glass="off"],
+    [data-theme-transition]
+  )
+  .app:not([data-tier="mobile"]) {
+  background-color: transparent;
+  &::before {
+    content: "";
+    position: absolute;
+    grid-area: 2 / 3;
+    inset: 0 var(--stage-right) var(--stage-bottom) var(--stage-left);
+    z-index: -1;
+    pointer-events: none;
+    border-radius: var(--radius-menu);
+    box-shadow: 0 0 0 max(var(--vp-w), var(--vp-h)) var(--glass-chrome);
+  }
+  &[data-settings="on"]::before {
+    grid-column-end: -1;
+    inset: 0 calc(8px + var(--sar)) calc(8px + var(--inset-bottom)) 0;
+  }
+  &[data-settings="on"][data-tier="medium-sheet"]::before {
+    inset: 0 calc(6px + var(--sar)) calc(6px + var(--inset-bottom)) 6px;
+    border-radius: var(--radius-dialog);
+  }
+  &[data-settings="on"][data-tier="medium-sheet"][data-rail="off"]::before {
+    left: 8px;
+  }
 }
 /* Tablet browsers may pan the visual viewport or resize the whole document on focus.
    Height commits once per keyboard transition while KeyboardMotionController glides the composer on GPU. */
@@ -370,11 +404,14 @@
 .topbar > .top-actions:empty {
   display: none;
 }
+.topbar > .crumb {
+  min-height: var(--tb-cluster-h, var(--ibtn-sm));
+}
 .crumb {
   display: flex;
   align-items: center;
   gap: 2px;
-  min-height: var(--ibtn-sm, 26px);
+  min-height: var(--ibtn-sm);
   font-size: var(--text-nav);
   line-height: 1.25;
   color: var(--secondary);
@@ -407,7 +444,7 @@
   height: 12px;
   stroke-width: 1.85;
 }
-.crumb > button:not(.conn-tag, .host-chip, .btn) {
+.crumb > button:not(.conn-tag, .host-chip, .btn, .br) {
   height: var(--ibtn-sm, 26px);
   border-radius: var(--radius-pill);
   padding: 0 6.5px;
@@ -425,8 +462,36 @@
     background var(--motion-feedback) var(--ease-standard),
     color var(--motion-feedback) var(--ease-standard);
 }
+/* Reserve a share for each ancestor without squeezing it down to its avatar.
+   Short names give space back; long ones use spare room after the title fits. */
+.crumb > button.crumb-btn {
+  flex: 1 0 21%;
+  min-width: var(--tb-cluster-h, 2.5em);
+  max-width: max-content;
+  overflow: visible;
+}
+.crumb > .crumb-btn .crumb-label {
+  max-width: 190px;
+}
+/* Keep the compact branch pill as easy to hit as its workspace, including on touch. */
+.crumb > :is(.crumb-btn, .br-btn) {
+  position: relative;
+  /* The breadcrumb clips overflowing titles, including any exterior focus ring. */
+  outline-offset: calc(-1 * var(--focus-ring-width));
+}
+.crumb > :is(.crumb-btn, .br-btn)::after {
+  content: "";
+  position: absolute;
+  inset: 50% 0 auto;
+  height: var(--tb-cluster-h, var(--ibtn-sm));
+  transform: translateY(-50%);
+}
 .crumb > button.crumb-with-av {
   padding: 0 6.5px 0 4px;
+}
+.crumb > button[data-act="crumb-ws"] {
+  color: color-mix(in oklab, var(--text) 70%, var(--secondary));
+  font-weight: var(--weight-semibold);
 }
 .crumb > button.crumb-with-av.is-dup-av {
   padding: 0 6.5px;
@@ -457,12 +522,12 @@
   text-overflow: ellipsis;
 }
 .crumb > button:not(.conn-tag, .host-chip, .btn):focus-visible {
-  background: var(--hover);
+  background: var(--crumb-hover, var(--hover));
   color: var(--text);
 }
 @media (hover: hover) and (pointer: fine) {
   .crumb > button:not(.conn-tag, .host-chip, .btn):hover {
-    background: var(--hover);
+    background: var(--crumb-hover, var(--hover));
     color: var(--text);
   }
 }
@@ -493,47 +558,37 @@
   min-width: 0;
 }
 .crumb .br {
+  --crumb-hover: var(--chrome-accent-pill);
+  appearance: none;
   display: inline-flex;
   align-items: center;
+  justify-content: center;
   gap: 4px;
-  height: 22px;
-  padding: 0 7.5px 0 6px;
-  margin: 0 2px 0 1px;
+  height: max(1.5em, calc(var(--ibtn-sm) - 4px));
+  padding: 0 8px 0 6px;
+  margin-right: 2px;
   border-radius: var(--radius-pill);
-  background: color-mix(in oklab, var(--text) 4.5%, transparent);
-  border: 1px solid color-mix(in oklab, var(--border) 68%, transparent);
+  background: var(--chrome-track);
   font: var(--weight-medium, 500) var(--text-caption) / 1 var(--font-mono);
   letter-spacing: -0.01em;
   color: var(--secondary);
-  flex: 0 16 auto;
-  min-width: 52px;
-  max-width: 240px;
-  overflow: hidden;
+  flex: none;
+  min-width: 44px;
+  max-width: min(240px, 26%);
   user-select: none;
-}
-:root[data-appearance="dark"] .crumb .br {
-  background: color-mix(in oklab, var(--text) 6%, transparent);
-  border-color: color-mix(in oklab, var(--border) 74%, transparent);
+  transition:
+    background var(--motion-feedback) var(--ease-standard),
+    color var(--motion-feedback) var(--ease-standard);
 }
 .crumb .br[data-worktree="true"] {
-  background: color-mix(in oklab, var(--brand-accent) 9%, transparent);
-  border-color: color-mix(in oklab, var(--brand-accent) 22%, transparent);
+  --crumb-hover: var(--chrome-accent-pill-hover);
+  background: var(--chrome-accent-pill);
   color: color-mix(in oklab, var(--brand-accent) 82%, var(--text));
 }
-:root[data-appearance="dark"] .crumb .br[data-worktree="true"] {
-  background: color-mix(in oklab, var(--brand-accent) 14%, transparent);
-  border-color: color-mix(in oklab, var(--brand-accent) 28%, transparent);
-  color: color-mix(in oklab, var(--brand-accent) 84%, var(--text));
-}
 .crumb .br .i {
-  width: 11px;
-  height: 11px;
+  color: var(--brand-accent);
   stroke-width: 1.9;
   flex: none;
-  opacity: 0.72;
-}
-.crumb .br[data-worktree="true"] .i {
-  opacity: 0.88;
 }
 .crumb .br .br-name {
   min-width: 0;
@@ -1189,6 +1244,7 @@
   visibility: hidden;
   pointer-events: none;
   content-visibility: hidden;
+  transition: var(--defer-content-skip);
   contain-intrinsic-size: auto 480px;
 }
 .rb-in {
@@ -1223,6 +1279,7 @@
 .app[data-left-seat="dock"][data-left="off"] .sb:not([data-peek]):not([data-dock-exiting="true"]) {
   visibility: hidden;
   content-visibility: hidden;
+  transition: var(--defer-content-skip);
 }
 .app[data-left-seat="dock"] .sb[data-dock-exiting="true"] {
   position: fixed;
@@ -2390,7 +2447,7 @@ img.wm {
   display: flex;
   min-width: 0;
   min-height: 0;
-  padding: 0 calc(10px + var(--sar)) calc(10px + var(--sab-eff)) 0;
+  padding: 0 var(--stage-right) var(--stage-bottom) var(--stage-left);
   position: relative;
   container: stage / size;
 }
@@ -2411,6 +2468,7 @@ img.wm {
   visibility: hidden;
   pointer-events: none;
   content-visibility: hidden;
+  transition: var(--defer-content-skip);
   contain-intrinsic-size: auto 800px;
 }
 @media (prefers-reduced-motion: no-preference) {
@@ -2433,34 +2491,39 @@ img.wm {
     z-index: 1;
     pointer-events: none;
   }
+  /* An outgoing page is legible through a translucent incoming pane even
+     at the end of a dissolve. Keep it mounted but stop painting it immediately. */
+  :root:not([data-stage-glass="off"]) .stage > [data-mode-layer][data-stage-active="false"] {
+    content-visibility: hidden;
+    visibility: hidden;
+    transition: var(--defer-content-skip);
+  }
   .stage > [data-mode-layer][data-stage-active="true"] {
     z-index: 2;
     will-change: opacity;
   }
 }
-.app:not([data-tier="mobile"], [data-keyboard-viewport], [data-computer-immersive="true"]) .stage {
-  padding-bottom: max(0px, calc(10px + var(--sab-eff) - var(--kb-inset)));
+.app:not([data-tier="mobile"], [data-keyboard-viewport], [data-computer-immersive="true"]) {
+  --stage-bottom: max(0px, calc(10px + var(--sab-eff) - var(--kb-inset)));
 }
-.app[data-left="off"] .stage,
-.app[data-has-sidebar="false"] .stage {
-  padding-left: 4px;
+.app[data-left="off"],
+.app[data-has-sidebar="false"] {
+  --stage-left: 4px;
 }
 .app[data-left="off"][data-has-sidebar="true"][data-rail="on"][data-hover="hover"][data-pointer="fine"]:not(
-    [data-tier="mobile"]
-  )
-  .stage {
-  padding-left: 8px;
+  [data-tier="mobile"]
+) {
+  --stage-left: 8px;
 }
 .app[data-rail="off"]:not([data-tier="mobile"]):is(
-    [data-left="off"],
-    [data-left-seat="sheet"],
-    [data-has-sidebar="false"]
-  )
-  .stage {
-  padding-left: 10px;
+  [data-left="off"],
+  [data-left-seat="sheet"],
+  [data-has-sidebar="false"]
+) {
+  --stage-left: 10px;
 }
-.app[data-right="on"][data-right-seat="dock"] .stage {
-  padding-right: 4px;
+.app[data-right="on"][data-right-seat="dock"] {
+  --stage-right: 4px;
 }
 .app:not([data-tier="mobile"]) .stage > .conn-tag {
   align-self: flex-start;
@@ -3193,6 +3256,7 @@ img.wm {
   visibility: hidden;
   pointer-events: none;
   content-visibility: hidden;
+  transition: var(--defer-content-skip);
   contain-intrinsic-size: auto 600px;
 }
 /* Embedded Browser `<webview>` panels keep their exact pane box while hidden instead of collapsing
@@ -3206,6 +3270,12 @@ img.wm {
 /* Pause descendant infinite keyframes (including ::before / ::after shimmer, pulse, and glow pseudo-elements)
    inside hidden keep-alive scopes, inactive tabs, collapsed sidebars, collapsed folders/disclosures,
    hidden mobile nav, full-screen Settings/Onboarding occlusion, and hidden OS windows. */
+[data-motion-hidden="true"],
+[data-motion-hidden="true"]::before,
+[data-motion-hidden="true"]::after,
+[data-motion-hidden="true"] *,
+[data-motion-hidden="true"] *::before,
+[data-motion-hidden="true"] *::after,
 .stage > [data-stage-scope][data-stage-active="false"] *,
 .stage > [data-stage-scope][data-stage-active="false"] *::before,
 .stage > [data-stage-scope][data-stage-active="false"] *::after,
@@ -4022,6 +4092,7 @@ html.touch-dragging * {
 /* left: sheet (medium-sheet) */
 .app[data-left-seat="sheet"] {
   --sbw: 0px;
+  --stage-left: 4px;
 }
 .app[data-left-seat="sheet"] .hd-left {
   grid-column: 1;
@@ -4034,11 +4105,8 @@ html.touch-dragging * {
 .app:is([data-left="off"], [data-left-seat="sheet"]) .topbar {
   padding-left: max(12px, calc(var(--traffic-lights-w, 88px) - var(--rail-w)));
 }
-.app[data-left-seat="sheet"] .stage {
-  padding-left: 4px;
-}
-.app[data-left-seat="sheet"][data-has-sidebar="true"][data-rail="on"][data-hover="hover"][data-pointer="fine"] .stage {
-  padding-left: 8px;
+.app[data-left-seat="sheet"][data-has-sidebar="true"][data-rail="on"][data-hover="hover"][data-pointer="fine"] {
+  --stage-left: 8px;
 }
 .app[data-left-seat="sheet"] .sb {
   --chrome-glass: calc(var(--glass-surface-curve) * 0.45);
@@ -4230,6 +4298,12 @@ html.touch-dragging * {
 .app[data-right-seat="sheet"] .rb > * {
   visibility: inherit;
 }
+/* The previous dock is not an open drawer. Never slide it across the
+   reading surface just because the tablet entered the sheet tier. */
+.app[data-changing-seats][data-sheet="off"] > .sb,
+.app[data-changing-seats][data-right="off"] > .rb {
+  transition: none;
+}
 .app:is([data-right-seat="sheet"], [data-right="off"]) .resizer[data-side="right"] {
   display: none;
 }
@@ -4416,45 +4490,53 @@ html.touch-dragging * {
   }
 }
 
-/* Header text yields before the current object or primary action. Container queries, so split
-   groups and every seat degrade by their actual width; back/forward always stay. */
-@container shelltop (max-width: 640px) {
-  .topbar > .app-name:not(.dest-switcher) {
-    display: none;
-  }
-  .topbar > .dest-switcher {
-    min-width: 0;
-    padding-inline: 5px;
-  }
-  .topbar > .dest-switcher > .ell {
-    display: none;
-  }
-  .topbar .btn .wb-open-label {
+/* The same header can be beside a dock or contain its own navigation. In the
+   latter case move connection details into the Host popover earlier. Keep
+   back/forward throughout; Pet and Archive are also in the respective menus. */
+@container shelltop (max-width: 960px) {
+  .topbar > .navgrp ~ .conn-tag .host-chip-rtt,
+  .topbar > .navgrp ~ .conn-tag.is-degraded .host-chip-route {
     display: none;
   }
 }
-/* In narrow/single-dock tablet topbars (e.g. 860px with right inspector docked), reclaim width
-   for the active title by hiding the redundant Pet shortcut (already inside BrandHeader's switcher). */
-@container shelltop (max-width: 600px) {
+@container shelltop (max-width: 880px) {
+  .topbar > .navgrp ~ .conn-tag .host-chip-route,
+  .topbar > .navgrp ~ .conn-tag:has(.host-chip-state) :is(.host-chip-name, .host-chip-sep),
   .topbar .tb-mode-btn {
     display: none;
   }
+  .topbar > .navgrp ~ .conn-tag {
+    max-width: 24%;
+  }
+  /* Bound long localized recovery messages without clipping the touch target. */
+  .topbar > .conn-tag .host-chip-state {
+    display: block;
+    height: auto;
+    flex-shrink: 1;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+}
+@container shelltop (max-width: 700px) {
+  .topbar > .app-name:not(.dest-switcher),
+  .topbar > .dest-switcher > .ell,
+  .topbar .btn .wb-open-label,
+  .topbar > .conn-tag .host-chip-rtt,
+  .topbar > .conn-tag .host-chip-route,
+  .topbar > .conn-tag:has(.host-chip-state) :is(.host-chip-name, .host-chip-sep) {
+    display: none;
+  }
+  .topbar > .dest-switcher {
+    min-width: 44px;
+    justify-content: center;
+    padding-inline: 5px;
+  }
+  .topbar > .host-chip.conn-tag {
+    max-width: 24%;
+  }
 }
 @container shelltop (max-width: 680px) {
-  .topbar > .conn-tag:not(.is-degraded) .host-chip-rtt {
-    display: none;
-  }
-}
-@container shelltop (max-width: 480px) {
-  .topbar > .conn-tag:not(.is-degraded) {
-    max-width: min(176px, calc(var(--vp-w) * 0.38));
-  }
-  .topbar > .conn-tag:not(.is-degraded) .host-chip-route {
-    display: none;
-  }
-}
-@container shelltop (max-width: 400px) {
-  .topbar > .conn-tag.is-degraded .host-chip-route {
+  .topbar > .navgrp ~ .top-actions [data-act="agent-archive"] {
     display: none;
   }
 }
@@ -4466,7 +4548,7 @@ html.touch-dragging * {
 /* Breadcrumb collapses by its own available width (not total topbar width, which varies when
    BrandHeader/nav controls move into the topbar on medium-sheet or when actions/tags appear).
    Drop ancestors before they crush into unreadable 1-character slivers (`[Y I]` / `[git I]`). */
-@container crumb (max-width: 500px) {
+@container crumb (max-width: 560px) {
   .crumb [data-act="worktrees"] {
     display: none;
   }
@@ -4481,22 +4563,36 @@ html.touch-dragging * {
   .crumb > button.crumb-with-av.is-dup-av > .crumb-av-dup {
     display: inline-grid;
   }
-  .crumb .br {
-    max-width: 112px;
-    padding-inline: 6px;
-  }
 }
-@container crumb (max-width: 380px) {
-  .crumb .br {
-    display: none;
-  }
-}
-@container crumb (max-width: 340px) {
+@container crumb (max-width: 420px) {
   .crumb > button.crumb-btn[data-act="crumb-ws"],
   .crumb > [data-act="crumb-ws"],
   .crumb > [data-sep="ws"],
   .crumb > .sep {
     display: none;
+  }
+}
+/* Keep the worktree menu and its accessible name even when only the icon fits. */
+@container crumb (max-width: 300px) {
+  .crumb .br {
+    width: var(--tb-btn-size, var(--ibtn-size));
+    height: var(--tb-btn-size, var(--ibtn-size));
+    min-width: 0;
+    max-width: none;
+    margin-inline: 3px;
+    padding: 0;
+    gap: 0;
+    border-radius: var(--radius-round);
+  }
+  .crumb .br::after {
+    inset-inline: -3px;
+  }
+  .crumb .br .i {
+    width: var(--chrome-icon);
+    height: var(--chrome-icon);
+  }
+  .crumb .br .br-name {
+    width: 0;
   }
 }
 

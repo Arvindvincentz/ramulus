@@ -129,7 +129,11 @@ function createReactiveHostStore(seed: {
   return { store, setAgents, setBrowserSessions };
 }
 
-function renderSidebar(seedAgents: Agent[], seedBrowsers: BrowserSession[] = []) {
+function renderSidebar(
+  seedAgents: Agent[],
+  seedBrowsers: BrowserSession[] = [],
+  workspaces = (root: Workspace) => [root],
+) {
   const project: Project = { id: "p-1", name: "Ramulus", personal: false, createdAt: 10 };
   const workspace: Workspace = {
     id: "w-1",
@@ -147,7 +151,7 @@ function renderSidebar(seedAgents: Agent[], seedBrowsers: BrowserSession[] = [])
   };
   const { store, setAgents, setBrowserSessions } = createReactiveHostStore({
     projects: [project],
-    workspaces: [workspace],
+    workspaces: workspaces(workspace),
     agents: seedAgents,
     browserSessions: seedBrowsers,
   });
@@ -210,6 +214,66 @@ function renderSidebar(seedAgents: Agent[], seedBrowsers: BrowserSession[] = [])
 afterEach(() => {
   cleanup();
   vi.useRealTimers();
+});
+
+describe("Workbench sidebar connectors", () => {
+  it("continues the last visible column through deep agents and stops at the leaf", () => {
+    const agents = Array.from({ length: 6 }, (_, i) =>
+      makeAgent({ id: `child-${i}`, title: `Child ${i}`, parentId: i ? `child-${i - 1}` : null }),
+    );
+    const { container } = renderSidebar(agents);
+    const rows = [...container.querySelectorAll(".row.agent")];
+    expect(rows).toHaveLength(6);
+    for (const row of rows.slice(3, 5)) {
+      expect(row.querySelectorAll('.guide.tail[data-g="5"]')).toHaveLength(1);
+      expect(row.querySelector(".guide.stem")).toBeNull();
+    }
+    expect(rows[5]?.querySelector('.guide.up.end[data-g="5"]')).toBeTruthy();
+    expect(rows[5]?.querySelector(".guide.tail")).toBeNull();
+  });
+
+  it("routes worktrees through visible parents and treats deeper rows as siblings at the indent limit", () => {
+    const { container, ui } = renderSidebar([], [], (root) => {
+      const git = {
+        repoKey: "family",
+        gitCommonDir: "/repo/.git",
+        primaryPath: root.path,
+        headCommit: "abc1234",
+        detached: false,
+      };
+      return [
+        { ...root, git },
+        ...Array.from({ length: 4 }, (_, i) => ({
+          ...root,
+          git,
+          id: `wt-${i}`,
+          name: i % 2 ? `match-${i}` : `skip-${i}`,
+          path: `/repo-${i}`,
+          primary: false,
+          worktree: true,
+          originWorkspaceId: i ? `wt-${i - 1}` : root.id,
+        })),
+      ];
+    });
+    const rows = () => [...container.querySelectorAll<HTMLElement>(".row.ws")];
+    expect(rows().map((row) => row.dataset.d)).toEqual(["1", "2", "3", "4", "4"]);
+    expect(rows()[3]?.querySelector('.guide.tail[data-g="4"]')).toBeTruthy();
+    expect(rows()[3]?.querySelector(".guide.stem")).toBeNull();
+    expect(rows()[4]?.querySelector('.guide.up.end[data-g="4"]')).toBeTruthy();
+
+    act(() => ui.getState().set((s) => ({ filter: { ...s.filter, workbench: "match-" } })));
+    expect(rows().map((row) => row.dataset.d)).toEqual(["1", "2"]);
+    expect(rows()[0]?.querySelector(".guide.up")).toBeNull();
+    expect(rows()[0]?.querySelector('.guide.stem[data-g="2"]')).toBeTruthy();
+    expect(rows()[1]?.querySelector('.guide.up.end[data-g="2"]')).toBeTruthy();
+  });
+
+  it("keeps an unavailable workspace's notice connected to its remaining session", () => {
+    const browser = makeBrowserSession({ id: "br-live", name: "Preview", ownerKind: "user", agentId: null });
+    const { container } = renderSidebar([], [browser], (root) => [{ ...root, unavailable: "Offline" }]);
+    expect(container.querySelector('.sb-inline-empty .guide.tail[data-g="2"]')).toBeTruthy();
+    expect(container.querySelector('.sb-sess-group-row .guide.up.end[data-g="2"]')).toBeTruthy();
+  });
 });
 
 describe("WorkbenchSidebarBody default sort & calm recent-activity refresh", () => {

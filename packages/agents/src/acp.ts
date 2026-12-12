@@ -923,6 +923,7 @@ function buildAcpRequestError(
     name: string;
     resumeId?: string | null;
     activeSessionId?: string | null;
+    startupStderr?: string;
     prefix?: string;
     fallback: "protocol_error" | "internal";
   },
@@ -950,6 +951,21 @@ function buildAcpRequestError(
     defaultMessage: `${opts.name} request failed`,
   });
   const combinedText = `${rawDataStr}\n${rawErrMsg}\n${unwrappedBase.message}\n${unwrappedBase.detail ?? ""}`;
+
+  // Some runtimes wrap token refresh transport failures in Authentication required.
+  // A failed lookup is not evidence that the native account was signed out.
+  if (
+    rpcCode === RPC_AUTH_REQUIRED &&
+    /\b(?:no such host|ENOTFOUND|EAI_AGAIN|ECONNREFUSED|ENETUNREACH|dial tcp|x509|TLS handshake timeout|network is unreachable)\b/i.test(
+      `${combinedText}\n${opts.startupStderr ?? ""}`,
+    )
+  ) {
+    return buildAgentError(payload, {
+      code: "network_error",
+      prefix: opts.prefix,
+      nativeCode: String(rpcCode),
+    });
+  }
 
   if (rpcCode === RPC_AUTH_REQUIRED) {
     const baseMsg = unwrappedBase.message.trim();
@@ -2257,6 +2273,7 @@ class AcpSession implements AgentSession {
       executor: this.executor,
       name,
       resumeId,
+      ...(this.executor === "agy" ? { startupStderr: this.#proc.stderrTail(2048) } : {}),
       prefix: `${name} failed to start session`,
       fallback: "protocol_error",
     });
@@ -4310,6 +4327,8 @@ function mergeAcpAuthMethods(
 
 export function createAcpAdapter(config: AcpAgentConfig, options: AdapterOptions): AgentAdapter {
   const baseCapabilities = acpCapabilities(config);
+  // Keep cancellation and cleanup inside the Host deadline, including cold local gateways.
+  const loginBudgetMs = Math.max(config.modelCatalog ? 43_000 : 26_000, config.loginTimeoutMs ?? 0);
   const { switchAccount, readRateLimits: readRateLimitsFn } = config;
   const defaultMethods = config.authMethods
     ? [...config.authMethods]
@@ -4416,6 +4435,7 @@ export function createAcpAdapter(config: AcpAgentConfig, options: AdapterOptions
     id: config.id,
     name: config.name,
     protocol: "ACP",
+    probeTimeoutMs: loginBudgetMs + 2_000,
     capabilities: () => baseCapabilities,
     ...(config.modelEffortOptions || config.dynamicModelEffortOptions
       ? {
@@ -4513,9 +4533,7 @@ export function createAcpAdapter(config: AcpAgentConfig, options: AdapterOptions
         ...(probeOptions?.binaryOverride !== undefined ? { explicitBinary: probeOptions.binaryOverride } : {}),
         ...(config.staticVersion !== undefined ? { staticVersion: config.staticVersion } : {}),
         preferHandshakeVersion: config.preferHandshakeVersion ?? false,
-        // Leave cleanup time within the Host's 45 s ceiling. Initialize and session/new
-        // are sequential RPCs and a cold CLI can spend a full stage budget on each.
-        loginTimeoutMs: config.modelCatalog ? 43_000 : Math.max(26_000, config.loginTimeoutMs ?? 0),
+        loginTimeoutMs: loginBudgetMs,
         ...(signal ? { signal } : {}),
         login: async (binary, env, sig): Promise<ProbeLoginReport> => {
           const now = Date.now();
@@ -4544,7 +4562,7 @@ export function createAcpAdapter(config: AcpAgentConfig, options: AdapterOptions
           );
           const catalogBudgetMs = config.catalogTimeoutMs ?? 12_000;
           const busy = (loadavg()[0] ?? 0) > availableParallelism();
-          const discoverBudgetMs = Math.min(40_000, 2 * catalogBudgetMs + (busy ? 16_000 : 6_000));
+          const discoverBudgetMs = Math.min(loginBudgetMs - 3_000, 2 * catalogBudgetMs + (busy ? 16_000 : 6_000));
           let parallelDiscoverCtrl: AbortController | null = null;
           let parallelDiscoverTimer: ReturnType<typeof setTimeout> | null = null;
           let parallelOnParentAbort: (() => void) | null = null;
@@ -4813,7 +4831,14 @@ export function createAcpAdapter(config: AcpAgentConfig, options: AdapterOptions
               }
               // A local credential file alone cannot confirm that the runtime starts.
               // Preserve partial readiness only after a successful initialize.
-              if (!(error instanceof AgentError && error.code === "unsupported")) {
+              if (error instanceof AgentError && error.code === "unsupported") {
+                // A non-isolated Agent without session/delete must not leave probe sessions behind.
+                report.capabilities = {
+                  ...(report.capabilities ?? baseCapabilities),
+                  modelCatalog: false,
+                  modelEffortOptions: false,
+                };
+              } else {
                 const signedIn = report.state === "ready" || report.state === "partial";
                 report = {
                   ...report,

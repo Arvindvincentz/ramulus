@@ -2,6 +2,26 @@
 
 [English](README.md) · [官网](https://ramulus.dev/zh-CN/) · [文档](https://ramulus.dev/zh-CN/docs/) · [打开 ramulus.app](https://ramulus.app) · [云服务](https://ramulus.dev/zh-CN/cloud/) · [架构](ARCHITECTURE.zh-CN.md) · [设计](DESIGN.zh-CN.md)
 
+**不同的 Agent，不同的设备，同一个工作台。**
+
+在电脑上发起任务，用平板审阅改动，再从手机上批准下一步。Ramulus 是本地优先的工作台，支持 Codex、Claude Code、Gemini CLI 等编程 Agent。
+
+## 开始使用
+
+- **npm + 本地 PWA**。在电脑上运行下方命令，浏览器会打开本机工作台。在「设置 → 通用」选择「安装 Ramulus」，确认后就能从应用图标打开。
+- **[ramulus.app](https://ramulus.app) + npm**。打开网页版或先安装 PWA，再[用 npm 启动并连接这台电脑](scripts/npm/README.zh-CN.md#从-ramulusapp-连接本机)。如果电脑上已运行 Ramulus，选择「配对电脑」并使用邀请即可。
+- **下载 [桌面版或 Android 版](https://github.com/ramulus-ai/ramulus/releases/tag/v0.1.0-beta.1)**。桌面版自带 Host 和 CLI，Android 版与电脑配对。
+
+在装有 Node.js 24.x（最低 24.22.2）和 `tar` 的电脑上运行
+
+```sh
+npx --yes --ignore-scripts ramulus-ai@beta
+```
+
+前台运行时请保留终端。项目、终端和 Agent 都在你的电脑上运行。
+
+[安装 PWA 与后台运行](scripts/npm/README.zh-CN.md#把工作台安装为-pwa) · [无头 Linux](https://github.com/ramulus-ai/ramulus/releases/tag/host-v0.1.0-beta.3) · [从源码启动](#本地开发) · [在线演示](https://ramulus.app/?demo=1)
+
 <p>
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="design/assets/brand/ramulus-connected-obsidian.webp" />
@@ -9,13 +29,9 @@
   </picture>
 </p>
 
-**不同的 Agent，不同的设备，同一个工作台。**
+**一个任务，也能长出许多分支。**
 
-在电脑上发起任务，用平板审阅改动，再从手机上批准下一步。Ramulus 是本地优先的工作台，支持 Codex、Claude Code、Gemini CLI 等编程 Agent。
-
-[桌面端和 Android](https://github.com/ramulus-ai/ramulus/releases/tag/v0.1.0-beta.1) · [通过 npm 启动](scripts/npm/README.zh-CN.md) · [无头 Linux](https://github.com/ramulus-ai/ramulus/releases/tag/host-v0.1.0-beta.3) · [从源码启动](#本地开发) · [在线体验演示](https://ramulus.app/?demo=1)
-
-已有 Node.js 24.x（最低 24.22.2）和 `tar` 时，运行 `npx --yes --ignore-scripts ramulus-ai@beta` 即可在浏览器中打开本地工作台。
+一个 Agent 统筹发版，两个子 Agent 分别跑测试、写发布说明。负责测试的 Agent 还能按平台继续分工。在同一个工作台里，你可以[查看每一层分支](docs/zh-CN/product/work-model.md)。
 
 <p>
   <picture>
@@ -23,10 +39,6 @@
     <img src="design/assets/brand/ramulus-branches-alabaster.webp" alt="一扇 Ramulus 窗口长出两扇小窗口，其中一扇又长出新的分支。" width="100%" />
   </picture>
 </p>
-
-**一个任务，也能长出许多分支。**
-
-一个 Agent 统筹发版，两个子 Agent 分别跑测试、写发布说明。负责测试的 Agent 还能按平台继续分工。在同一个工作台里，你可以[查看每一层分支](docs/zh-CN/product/work-model.md)。
 
 ## 核心特点
 

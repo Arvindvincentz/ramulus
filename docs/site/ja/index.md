@@ -11,7 +11,7 @@ order: 1
 
 **Ramulus**は最初の日から、枝（ramulus）のように**スマホ・タブレット・PC・自前クラウドサーバー・複数 Host・将来の公式マネージドマシン**まであらゆる端末と、**Codex・Claude Code・Antigravity・Pi・Oh My Pi（omp）など 18+ 外部 Agent**を、**ひとつの統一マルチデバイス UI**と**単一の Host ロジック**でつなぐために設計されました。
 
-**Desktop（macOS / Windows / Linux）**・**iOS / Android**・**H5 / Web / PWA**・**CLI**に対応し、クラウド上で直接配信されるインストール不要の PWA **[`ramulus.app`](https://ramulus.app)** もすぐに起動できます。ネイティブ連携に加えて、再帰的オーケストレーション、自動化と実行過程の可視性、洗練された UI/UX、サンドボックス **Generative UI（GenUI）** を一体で備えています。
+[npm でローカル PWA を起動](getting-started/quickstart.md#npm)するか、[ramulus.app](https://ramulus.app) でパソコンを接続するか、デスクトップ版をダウンロードします。プロジェクトと Agent は接続したパソコンで動作します。
 
 ## Ramulus が選ばれる理由
 

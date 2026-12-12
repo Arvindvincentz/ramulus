@@ -1,9 +1,8 @@
 // Frame-paced text reveal for live SSE/streaming updates: absorbs bursty network deltas into
 // 60/120fps motion with word/CJK boundary snapping, adaptive catch-up speed, and instant history/reduced-motion.
-import { useCallback, useContext, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { usePrefersReducedMotion } from "../model/use-resolved-theme.ts";
 import { useTabHidden } from "../shell/context.ts";
-import { DeviceEnvironmentContext } from "../shell/environment.ts";
 import { usePageHidden, useWindowInactive } from "./use-now.ts";
 
 export function prefersReducedMotion(): boolean {
@@ -164,8 +163,8 @@ const VELOCITY_TAU_MS = 95;
 // consume the excess over a short time window instead of queuing seconds of animation.
 const BURST_CATCHUP_MS = 90;
 const NORMAL_BACKLOG_CHARS = 80;
-const MIN_STEP_INTERVAL_MS = 15;
-const TOUCH_STEP_INTERVAL_MS = 32;
+// Let a foreground 120 Hz display advance on every frame, including on touch devices.
+const MIN_STEP_INTERVAL_MS = 8;
 const INACTIVE_WINDOW_STEP_INTERVAL_MS = 80;
 const MAX_OVERSHOOT_DEBT = 2.5;
 
@@ -182,7 +181,7 @@ export function updateArrivalRateEwma(prevCps: number | null, deltaChars: number
  * Computes frame reveal speed (chars/sec) from EWMA arrival rate and buffered backlog:
  * - Small deltas use the normal 28–420 chars/sec reading cadence. Large bursts accelerate
  *   proportionally to the queued text, so the display keeps up with high-throughput streams.
- * - While settling after stream end: finishes draining remaining backlog smoothly within ~260ms.
+ * - While settling after stream end: finishes draining remaining backlog within the settle window.
  */
 export function computeSmoothStreamCps(opts: {
   backlog: number;
@@ -207,10 +206,9 @@ export function computeSmoothStreamCps(opts: {
  * - Initial text already present on mount renders immediately (no replay when switching tabs).
  * - Adapts reveal cadence with an EWMA arrival-rate + velocity-damped pacer
  *   so CJK and English streams flow evenly without stop-start stalls or cellular burst-dumping.
- * - Limits Markdown updates to about 30Hz on touch devices and 60Hz elsewhere.
- *   CSS ink transitions still run at the compositor refresh rate.
+ * - Uses the display cadence down to 8ms per step and slows down in inactive windows.
  * - When `streaming` transitions from `true` to `false`, drains any remaining backlog smoothly
- *   over ~260ms instead of hard-snapping (reduced motion or initial history snaps immediately).
+ *   over the settle window (reduced motion or initial history snaps immediately).
  * - Runs one stable RAF loop started on demand and cancelled only on catch-up, reset, or unmount
  *   so rapid SSE deltas never starve animation frames.
  */
@@ -232,13 +230,8 @@ export function useSmoothStream(text: string, streaming: boolean): string {
   const pageHidden = usePageHidden();
   const windowInactive = useWindowInactive();
   const hidden = tabHidden || pageHidden;
-  const touchClient = useContext(DeviceEnvironmentContext)?.touchClient;
   const stepIntervalRef = useRef(MIN_STEP_INTERVAL_MS);
-  stepIntervalRef.current = windowInactive
-    ? INACTIVE_WINDOW_STEP_INTERVAL_MS
-    : touchClient
-      ? TOUCH_STEP_INTERVAL_MS
-      : MIN_STEP_INTERVAL_MS;
+  stepIntervalRef.current = windowInactive ? INACTIVE_WINDOW_STEP_INTERVAL_MS : MIN_STEP_INTERVAL_MS;
   const wasHidden = useRef(hidden);
   const prefersReduced = usePrefersReducedMotion();
   // Resume at the latest available text, without replaying time spent in another tab.
@@ -408,7 +401,7 @@ export function useSmoothStream(text: string, streaming: boolean): string {
         }
         return;
       }
-      // Stream just ended with buffered characters remaining: glide smoothly to completion over ~260ms.
+      // Stream just ended with buffered characters remaining. Glide to completion.
       if (drainEndAtRef.current === null) {
         drainEndAtRef.current = now + STREAM_SETTLE_MS;
       }

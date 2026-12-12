@@ -876,6 +876,9 @@ export class BrowserCoordinator {
       throw new BrowserError(403, "human_only", "Syncing renderer browser state is restricted to UI clients");
     }
     const session = this.getSession(sessionId, actor);
+    // A debounced mirror from the previous Desktop guest can arrive after escalation.
+    // Its URL, profile and backend are no longer authoritative.
+    if (session.backend === "virtual_display_cdp") return session;
     const nextUrl = patch.url !== undefined ? sanitizeBrowserUrl(patch.url) : session.url;
     const now = this.now();
     const nextState =
@@ -1557,6 +1560,7 @@ export class BrowserCoordinator {
     const session = this.getSession(sessionId, actor);
     const sid = session.id;
     this.assertCanAct(actor);
+    if (isAutonomousBrowserActor(actor)) this.assertHandoffResolved(session);
     // Avoid allocating a duplicate virtual display if already escalated and live.
     if (
       session.backend === "virtual_display_cdp" &&
@@ -2137,9 +2141,7 @@ export class BrowserCoordinator {
     const sid = session.id;
     this.assertCanAct(actor);
     const holderKind: "human" | "agent" = isAutonomousBrowserActor(actor) ? "agent" : "human";
-    if (holderKind === "agent" && session.state === "handoff_waiting") {
-      throw new BrowserError(403, "handoff_waiting", "Browser session is waiting for human handoff resolution");
-    }
+    if (holderKind === "agent") this.assertHandoffResolved(session);
     const existing = this.leases.get(sid);
     if (existing && existing.lease.expiresAt > this.now()) {
       if (existing.lease.holderKind === "agent" && holderKind === "human") {
@@ -2513,6 +2515,12 @@ export class BrowserCoordinator {
   private applyNavPatch(sessionId: string, patch: Partial<BrowserSession>): BrowserSession {
     const cur = this.repo.browserSession(sessionId);
     if (!cur) throw new BrowserError(404, "not_found", `Browser session ${sessionId} not found`);
+    // Navigation and a driver switch may finish while a person is signing in.
+    // Only the handoff lifecycle can release control.
+    if (patch.handoff === undefined && patch.state !== undefined) {
+      if (cur.handoff?.status === "waiting") patch.state = "handoff_waiting";
+      if (cur.handoff?.status === "human_taking_over") patch.state = "human_control";
+    }
     const now = this.now();
     this.lastActivityBySession.set(sessionId, now);
     let changed = false;
@@ -2592,6 +2600,16 @@ export class BrowserCoordinator {
     }
     if (actor.kind === "pet_turn" && (!actor.petPrincipal || actor.petPrincipal.role !== "main")) {
       throw new BrowserError(403, "pet_scope_forbidden", "Browser observation requires a Pet Main turn");
+    }
+  }
+
+  private assertHandoffResolved(session: BrowserSession): void {
+    if (
+      session.state === "handoff_waiting" ||
+      session.handoff?.status === "waiting" ||
+      session.handoff?.status === "human_taking_over"
+    ) {
+      throw new BrowserError(403, "handoff_waiting", "Browser session is waiting for human handoff resolution");
     }
   }
 

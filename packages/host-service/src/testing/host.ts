@@ -7,6 +7,8 @@ import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { localObservationPath, localObservationResponse, readJson, writeJson } from "../private-state.ts";
 import {
+  isSessionEndpoint,
+  launchInSession,
   MANAGED_HOST_LIVENESS_VERSION,
   managedHostLivenessReply,
   managedInstanceId,
@@ -129,7 +131,20 @@ if (existsSync(join(home, "ignore-sigterm"))) {
     // Simulates a Host ignoring SIGTERM during an unresolved stop boundary.
   });
 }
-process.on("message", (message: { type?: unknown; instanceId?: unknown } | null) => {
+process.on("message", (message: { type?: unknown; instanceId?: unknown; endpoint?: unknown } | null) => {
+  if (message?.type === "agent.session" && message.instanceId === id && isSessionEndpoint(message.endpoint)) {
+    const child = launchInSession(message.endpoint, {
+      binary: "/bin/launchctl",
+      args: ["managername"],
+      cwd: home,
+      env: {},
+      input: false,
+      background: false,
+    });
+    child.stdout.on("data", (chunk) => appendFileSync(join(home, "manager"), chunk));
+    child.once("error", () => appendFileSync(join(home, "manager"), "error"));
+    return;
+  }
   if (message?.type === "shutdown" && message.instanceId === id) void close(home, id);
   const reply = managedHostLivenessReply(message, id);
   if (!reply || targetsThisInstance("hang-liveness")) return;

@@ -67,6 +67,147 @@ function ready(binary: string | null = null, version = "1.0.0"): Readiness {
 }
 
 describe("Executors discovery and warm cache", () => {
+  it.each(["needs-login", "ready", "error"] as const)(
+    "rechecks %s with no models once in a new login",
+    async (status) => {
+      const cachePath = join(makeTempDir(), "executors.json");
+      const probe = vi.fn(async (): Promise<Readiness> => ready());
+      probe.mockResolvedValueOnce({
+        ...ready(),
+        status,
+        models: [],
+        ...(status === "error" ? { probeFailure: "timeout" as const } : {}),
+      });
+      const adapters = [makeAdapter("pi", probe), makeAdapter("codex", async () => ready())];
+      const create = (loginSessionId: string) =>
+        new Executors(adapters, makeStore().repo, { cachePath, loginSessionId });
+      const original = create("a");
+      await original.refresh();
+      await original.close();
+      const same = create("a");
+      await same.refresh({ startup: true });
+      expect(probe).toHaveBeenCalledTimes(1);
+      await same.close();
+      const next = create("b");
+      expect(next.info("pi")?.readiness.status).toBe("probing");
+      expect(next.info("codex")?.readiness.status).toBe("ready");
+      await next.refresh({ startup: true });
+      expect(next.info("pi")?.readiness.models).toHaveLength(1);
+      expect(probe).toHaveBeenCalledTimes(2);
+      await next.close();
+    },
+  );
+
+  it("drops a late signed-out result from the retired login while keeping a verified catalog", async () => {
+    let oldSignal: AbortSignal | undefined;
+    let finish!: (value: Readiness) => void;
+    const probe = vi.fn(async (): Promise<Readiness> => ready());
+    probe.mockImplementationOnce((signal?: AbortSignal) => {
+      oldSignal = signal;
+      return new Promise<Readiness>((resolve) => {
+        finish = resolve;
+      });
+    });
+    const stable = vi.fn(async () => ready());
+    const registry = new Executors([makeAdapter("agy", probe), makeAdapter("codex", stable)], makeStore().repo);
+    await registry.refreshOne("codex");
+    const inflight = registry.refreshOne("agy");
+    await registry.recoverLoginSession("b");
+    expect(oldSignal?.aborted).toBe(true);
+    finish({ ...ready(), status: "needs-login", models: [] });
+    await inflight;
+    expect(registry.info("agy")?.readiness.status).toBe("ready");
+    expect(probe).toHaveBeenCalledTimes(2);
+    expect(stable).toHaveBeenCalledTimes(1);
+    await registry.close();
+  });
+
+  it("promotes an empty registration immediately, coalesces selections and retries only once", async () => {
+    vi.useFakeTimers();
+    const probe = vi.fn(async () => ({ ...ready(), models: [] }));
+    const peer = vi.fn(async () => ready());
+    const host = new Executors([makeAdapter("peer", peer)], makeStore().repo);
+    try {
+      await host.registerAdapter(makeAdapter("grove", probe));
+      await Promise.all([host.refreshForUse("grove"), host.refreshForUse("grove")]);
+      expect(probe).toHaveBeenCalledTimes(2);
+      await vi.advanceTimersByTimeAsync(5_001);
+      expect(probe).toHaveBeenCalledTimes(3);
+      await host.refreshForUse("grove");
+      expect(probe).toHaveBeenCalledTimes(3);
+      await host.refreshOne("grove");
+      expect(probe).toHaveBeenCalledTimes(4);
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(probe).toHaveBeenCalledTimes(4);
+      await host.refreshForUse("grove");
+      expect(probe).toHaveBeenCalledTimes(5);
+      host.unregisterAdapter("grove");
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(probe).toHaveBeenCalledTimes(5);
+      expect(peer).not.toHaveBeenCalled();
+    } finally {
+      await host.close();
+      vi.useRealTimers();
+    }
+  });
+
+  it("recovers a first empty registration without user action and checks expiry only on demand", async () => {
+    vi.useFakeTimers();
+    const probe = vi.fn(async (): Promise<Readiness> => ready()).mockResolvedValueOnce({ ...ready(), models: [] });
+    const host = new Executors([], makeStore().repo, { cacheTtlMs: 60_000 });
+    try {
+      await host.registerAdapter(makeAdapter("grove", probe));
+      await vi.advanceTimersByTimeAsync(5_001);
+      expect(host.info("grove")?.readiness.models[0]?.id).toBe("m1");
+      await host.refreshForUse("grove");
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(probe).toHaveBeenCalledTimes(2);
+      await host.refreshForUse("grove");
+      expect(probe).toHaveBeenCalledTimes(3);
+    } finally {
+      await host.close();
+      vi.useRealTimers();
+    }
+  });
+
+  it("checks external installation and login changes without touching healthy or unsupported catalogs", async () => {
+    const binary = join(makeTempDir(), "external");
+    writeFileSync(binary, "v1");
+    const installed = vi
+      .fn(async (): Promise<Readiness> => ready(binary))
+      .mockResolvedValueOnce({ ...ready(), status: "not-installed", models: [] });
+    const login = vi
+      .fn(async (): Promise<Readiness> => ready())
+      .mockResolvedValueOnce({ ...ready(), status: "needs-login", models: [] });
+    const healthy = vi.fn(async () => ready());
+    const unsupported = vi.fn(async () => ({ ...ready(), models: [] }));
+    const host = new Executors(
+      [
+        makeAdapter("external", installed),
+        makeAdapter("login", login),
+        makeAdapter("healthy", healthy),
+        makeAdapter("unsupported", unsupported, false),
+      ],
+      makeStore().repo,
+      { locateBinary: async (id) => (id === "external" ? binary : undefined) },
+    );
+    try {
+      await host.refresh();
+      await host.refreshForUse("unsupported");
+      await host.refreshForUse("login");
+      expect(login).toHaveBeenCalledTimes(1);
+      await Promise.all([host.checkChanges(), host.checkChanges()]);
+      expect(host.info("external")?.readiness.status).toBe("ready");
+      expect(host.info("login")?.readiness.models).toHaveLength(1);
+      expect(installed).toHaveBeenCalledTimes(2);
+      expect(login).toHaveBeenCalledTimes(2);
+      expect(healthy).toHaveBeenCalledTimes(1);
+      expect(unsupported).toHaveBeenCalledTimes(1);
+    } finally {
+      await host.close();
+    }
+  });
+
   it("fills gaps without rechecking warm catalogs or scheduling a second sweep", async () => {
     const cachePath = join(makeTempDir(), "executor-cache.json");
     const warm = vi.fn(async () => ready());
@@ -698,6 +839,7 @@ describe("Executors discovery and warm cache", () => {
     expect(second.info("codex")?.readiness).toEqual({
       ...ready(binary, "1.0.0"),
       modelRevision: first.info("codex")?.readiness.modelRevision,
+      catalogExpiresAt: first.info("codex")?.readiness.catalogExpiresAt,
     });
     vi.useFakeTimers();
     try {

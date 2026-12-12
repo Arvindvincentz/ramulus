@@ -753,6 +753,7 @@ export const BrowserSurface = memo(
         key: partition,
         ref: attachWebview,
         className: "wbb-webview",
+        allowpopups: "true",
         src: initialWebviewSrcRef.current.url,
         partition,
       })

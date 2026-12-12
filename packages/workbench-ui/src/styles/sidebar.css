@@ -119,6 +119,29 @@
   height: 11px;
 }
 
+:root[data-form-factor="tablet"] .sb .sb-filter {
+  --filter-h: 44px;
+  min-height: var(--filter-h);
+  &.lead {
+    margin-top: max(2px, calc((var(--workspace-header-height) - var(--filter-h)) / 2 - 2px));
+  }
+  & > .i {
+    width: var(--icon-sm);
+    height: var(--icon-sm);
+  }
+  .sb-filter-clear {
+    position: relative;
+    width: 24px;
+    height: 24px;
+    margin-inline: 3px 4px;
+  }
+  .sb-filter-clear::after {
+    content: "";
+    position: absolute;
+    inset: -10px;
+  }
+}
+
 /* Quick actions — borderless direct icons aligned on the sidebar's optical spine */
 .sb .sb-create {
   display: flex;
@@ -581,9 +604,13 @@
   display: block;
 }
 
-.sb-agent-node {
+/* Adjacent rails must round to the same pixel at fractional zoom, including
+   where an agent subtree meets the next sibling. Contain layout on the pill. */
+.sb-agent-node,
+.sbb[data-tree] .row {
   position: relative;
-  contain: layout style;
+  contain: style;
+  isolation: isolate;
 }
 
 /* ── Rebuilt TreeRow surface: gutter-separated `.row-pill` ────────────────── */
@@ -597,8 +624,6 @@
   border-radius: 0;
   background: transparent;
   outline: none;
-  position: relative;
-  contain: layout style;
   --row-bg: transparent;
 }
 
@@ -618,6 +643,7 @@
 
 .sbb[data-tree] .row > .row-pill {
   --row-pill-gap: 7px;
+  contain: layout style;
   flex: 1;
   min-width: 0;
   position: relative;
@@ -2188,8 +2214,9 @@
 }
 
 /* ── Workspace Live Runtime Sessions & Host Sessions ──────── */
-.sb-sess-subgroup {
-  margin-top: 2px;
+/* Keep the extra space inside the row so its rails meet both neighboring rows. */
+.sbb[data-tree] .row.sb-sess-group-row {
+  padding-block: 2px;
 }
 
 .sbb[data-tree] .row.sb-sess-group-row > .row-pill {
@@ -2252,15 +2279,16 @@
   background: color-mix(in oklab, var(--brand-accent) 13%, transparent);
   box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--brand-accent) 26%, transparent);
 }
-.sb-sess-mark[data-tone="acting"]::before {
-  content: "";
-  position: absolute;
-  inset: 0;
-  border-radius: inherit;
-  background: color-mix(in oklab, var(--brand-accent) 14%, transparent);
-  pointer-events: none;
-  will-change: opacity;
-  animation: sb-sess-breathe 2.2s ease-in-out infinite;
+@media (prefers-reduced-motion: no-preference) {
+  .sb-sess-mark[data-tone="acting"]::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    border-radius: inherit;
+    background: color-mix(in oklab, var(--brand-accent) 14%, transparent);
+    pointer-events: none;
+    animation: sb-sess-breathe 2.2s ease-in-out infinite;
+  }
 }
 
 .sb-sess-mark[data-tone="attention"] {
@@ -2307,27 +2335,23 @@
   background: var(--brand-accent);
 }
 
-.sb-sess-mark[data-tone="acting"] .sb-sess-dot::after,
-.sb-sess-mark[data-tone="attention"] .sb-sess-dot::after {
-  content: "";
-  position: absolute;
-  inset: -2px;
-  border-radius: var(--radius-round);
-  border: 1.25px solid currentColor;
-  opacity: 0;
-  animation: sb-sess-sonar 2.1s cubic-bezier(0.2, 0.7, 0.3, 1) infinite;
-}
-
-.sb-sess-mark[data-tone="acting"] .sb-sess-dot::after {
-  color: var(--brand-accent);
+@media (prefers-reduced-motion: no-preference) {
+  .sb-sess-mark:is([data-tone="acting"], [data-tone="attention"]) .sb-sess-dot::after {
+    content: "";
+    position: absolute;
+    inset: -2px;
+    border-radius: var(--radius-round);
+    border: 1.25px solid var(--sess-accent);
+    opacity: 0;
+    animation: sb-sess-sonar 2.1s cubic-bezier(0.2, 0.7, 0.3, 1) 2;
+  }
+  .sb-sess-mark[data-tone="acting"] .sb-sess-dot::after {
+    animation-iteration-count: infinite;
+  }
 }
 
 .sb-sess-mark[data-tone="attention"] .sb-sess-dot {
   background: var(--status-attention);
-}
-
-.sb-sess-mark[data-tone="attention"] .sb-sess-dot::after {
-  color: var(--status-attention);
 }
 
 .sb-sess-mark[data-tone="error"] .sb-sess-dot {
@@ -2820,7 +2844,6 @@
   .ws-sig.run,
   .sb-sess-mark,
   .sb-sess-mark .sb-sess-dot,
-  .sb-sess-mark .sb-sess-dot::after,
   .sbb[data-tree] .row.sb-sess-row.is-fresh > .row-pill,
   .sbb[data-tree] .row.sb-sess-row.is-fresh .sb-sess-mark,
   .sbb[data-tree="rails"] .row.sb-sess-row.is-fresh > svg.elbow path,

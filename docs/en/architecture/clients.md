@@ -25,6 +25,8 @@ Desktop keeps separate authorized connections and projections for the local serv
 
 Desktop and CLI can pair an invited device over LAN, Tailscale or a self-hosted Relay. Automatic mode uses those paths in priority order and rechecks the Host identity and device grant on a switch. The Relay forwards encrypted traffic between the clients and the Host. A route change resumes observation and keeps the original command and receipt on its originating Host. [Host setup](../../../apps/host/README.md#device-access) · [CLI](../../../apps/cli/README.md)
 
+The [Host stability and recovery proposal](host-continuity.md) covers fault isolation, guided restarts, delivery checks and database upgrades across local and paired Hosts.
+
 ## Web and H5
 
 - **One build.** Web and H5 are the same browser build: a desktop browser gets Web, a phone or tablet browser gets H5.
@@ -32,6 +34,7 @@ Desktop and CLI can pair an invited device over LAN, Tailscale or a self-hosted 
 - **Authentication.** The Host creates a random access token at first start and stores it in its data directory with owner-only permissions. Desktop and the CLI read it locally. A browser is paired by opening a one-time link (`/pair#<code>`, shown by `ramulus host pair` or in Settings › Connect other devices); the Host exchanges the code for an HttpOnly, `SameSite=Lax` session cookie so PWA standalone launches and magic links preserve the session. Unpaired requests are rejected.
 - **PWA App Shell.** `apps/web/public/manifest.webmanifest` and `apps/web/public/sw.js` provide installable standalone metadata and a lightweight static App Shell cache that strictly bypasses `/api/*`, `/pair`, SSE streams, and non-`GET` requests.
 - **Full screen and installation.** The account menu and Settings › General expose browser full-screen controls where available and guide PWA installation. On HTTP, the installation settings look for a configured HTTPS origin or a private Tailscale Serve route to the same Host. The browser pairs separately at the HTTPS origin. [Host HTTPS setup](../../../apps/host/README.md#device-access)
+- **Connecting a local Host to ramulus.app.** The [npm launcher](../../../scripts/npm/README.md#connect-this-computer-from-ramulusapp) can open installation settings after same-origin pairing. A top-level loopback page can request a one-time device invitation on explicit confirmation. It includes only the current loopback route. After review, ramulus.app receives read and operate access to all workspaces without the local browser cookie or administration rights. An empty Workbench waiting in the same browser profile loads the durable binding after device registration completes. Other devices require a reachable route.
 - **Remote folder browsing.** Without an OS folder dialog, the Workbench uses the authorized Host directory browser (`GET /api/host/fs/list`, available to local operators and `full`-scope devices with `admin` capability) with a manual path fallback.
 
 ## Mobile (Capacitor)

@@ -90,6 +90,7 @@ const native = vi.hoisted(() => {
   const setName = vi.fn();
   const setPath = vi.fn();
   const fromPartition = vi.fn(() => ({
+    on: vi.fn(),
     setPermissionRequestHandler: vi.fn(),
     setPermissionCheckHandler: vi.fn(),
     cookies: { set: vi.fn() },
@@ -526,17 +527,12 @@ describe("Desktop renderer bridge", () => {
     await expect(native.invoke("ramulus:set-appearance", "neon")).rejects.toThrow("Invalid window appearance");
     native.win.setVibrancy.mockClear();
     native.win.setBackgroundColor.mockClear();
-    // Window defaults to opaque (0% translucency); enabling translucency attaches vibrancy before clearing background.
+    // The new window already has the default material. Renderer hydration must not reattach it.
     await expect(bridge.setWindowTranslucency(true, "#f4f5f1")).resolves.toBe(true);
     if (process.platform === "darwin") {
-      expect(native.win.setVibrancy).toHaveBeenCalledExactlyOnceWith("under-window");
-      expect(native.win.setBackgroundColor).toHaveBeenCalledExactlyOnceWith("#00000000");
-      expect(native.win.setVibrancy.mock.invocationCallOrder[0]).toBeLessThan(
-        native.win.setBackgroundColor.mock.invocationCallOrder[0] ?? Number.POSITIVE_INFINITY,
-      );
+      expect(native.win.setVibrancy).not.toHaveBeenCalled();
+      expect(native.win.setBackgroundColor).not.toHaveBeenCalled();
     }
-    native.win.setVibrancy.mockClear();
-    native.win.setBackgroundColor.mockClear();
     await expect(bridge.setWindowTranslucency(false, "#f4f5f1")).resolves.toBe(false);
     if (process.platform === "darwin") {
       expect(native.win.setVibrancy).toHaveBeenCalledExactlyOnceWith(null);
@@ -561,7 +557,7 @@ describe("Desktop renderer bridge", () => {
     await expect(bridge.setWindowTranslucency(true, "#f4f5f1")).resolves.toBe(true);
     if (process.platform === "darwin") {
       expect(native.win.setBackgroundColor).toHaveBeenLastCalledWith("#00000000");
-      expect(native.win.setVibrancy).toHaveBeenLastCalledWith("under-window");
+      expect(native.win.setVibrancy).toHaveBeenLastCalledWith("sidebar");
       // Attaches vibrancy before clearing the opaque canvas so enabling translucency never paints an unbacked frame.
       expect(native.win.setVibrancy.mock.invocationCallOrder.at(-1)).toBeLessThan(
         native.win.setBackgroundColor.mock.invocationCallOrder.at(-1) ?? Number.POSITIVE_INFINITY,
@@ -580,13 +576,13 @@ describe("Desktop renderer bridge", () => {
     await expect(native.invoke("ramulus:set-window-zoom", "bad")).rejects.toThrow("Invalid window zoom factor");
   });
 
-  it("toggles macOS under-window vibrancy in non-flashing order without redundant native calls", async () => {
+  it("toggles macOS sidebar vibrancy in non-flashing order without redundant native calls", async () => {
     await bridge.setWindowTranslucency(false, "#f1eff8");
     native.win.setVibrancy.mockClear();
     native.win.setBackgroundColor.mockClear();
     await expect(bridge.setWindowTranslucency(true, "#f1eff8")).resolves.toBe(true);
     if (process.platform === "darwin") {
-      expect(native.win.setVibrancy).toHaveBeenCalledExactlyOnceWith("under-window");
+      expect(native.win.setVibrancy).toHaveBeenCalledExactlyOnceWith("sidebar");
       expect(native.win.setBackgroundColor).toHaveBeenCalledExactlyOnceWith("#00000000");
       expect(native.win.setVibrancy.mock.invocationCallOrder[0]).toBeLessThan(
         native.win.setBackgroundColor.mock.invocationCallOrder[0] ?? Number.POSITIVE_INFINITY,
@@ -609,7 +605,7 @@ describe("Desktop renderer bridge", () => {
     }
     await expect(bridge.setWindowTranslucency(true, "#f1eff8")).resolves.toBe(true);
     if (process.platform === "darwin") {
-      expect(native.win.setVibrancy).toHaveBeenLastCalledWith("under-window");
+      expect(native.win.setVibrancy).toHaveBeenLastCalledWith("sidebar");
       expect(native.win.setBackgroundColor).toHaveBeenLastCalledWith("#00000000");
       expect(native.win.setVibrancy.mock.invocationCallOrder.at(-1)).toBeLessThan(
         native.win.setBackgroundColor.mock.invocationCallOrder.at(-1) ?? Number.POSITIVE_INFINITY,

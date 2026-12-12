@@ -501,7 +501,13 @@ export function NewAgentDraft({
   // Resolve initial executor, model, effort & Fast from scoped memory / pinned defaults once the snapshot is known.
   // Never writes back into user memory on automatic initialization or cross-Host degradation.
   useEffect(() => {
-    if (!executors.length || executors.some((e) => e.id === prefs.executor)) return;
+    if (!executors.length) return;
+    const current = executors.find((e) => e.id === prefs.executor);
+    if (
+      current &&
+      (prefs.executorTouched || current.readiness.status === "ready" || current.readiness.status === "partial")
+    )
+      return;
     const memory = api.ui.getState().prefs.composer;
     const targetWs = ws?.id ?? wsId;
     const resolvedExec = resolveInitialExecutor({
@@ -511,7 +517,7 @@ export function NewAgentDraft({
       explicitExecutorId: prefs.executorTouched ? prefs.executor : null,
     });
     const e = resolvedExec.executor;
-    if (!e) return;
+    if (!e || e === current) return;
     const sameRaw = Boolean(prefs.executor && rawExecutorKey(prefs.executor) === rawExecutorKey(e.id));
     const canCarryModel =
       sameRaw &&
@@ -1475,15 +1481,9 @@ export function NewAgentDraft({
       <fieldset className="starters" aria-label={t("draft.starters")}>
         {leads.map((l) => (
           <button key={l.key} type="button" className="starter" onClick={() => api.openTab(agentKey(l.open))}>
-            <span className="si">
-              <AgentMark agent={l.mark} label={label.mark(l.mark)} stateLabel={label.state(l.mark)} />
-            </span>
-            <span className="sl">
-              {l.html}
-              <span className="go" aria-hidden="true">
-                ↗
-              </span>
-            </span>
+            <AgentMark agent={l.mark} label={label.mark(l.mark)} stateLabel={label.state(l.mark)} />
+            <span className="ell">{l.html}</span>
+            <Icon name="arrowDiag" cls="sm go" />
           </button>
         ))}
       </fieldset>
@@ -1594,7 +1594,7 @@ export function NewAgentDraft({
   }
 
   return (
-    <div className={openingPrompt ? "conv" : "scroll"}>
+    <div className={openingPrompt ? "conv" : "scroll new-agent-scroll"}>
       <div ref={wrapRef} data-shell-swipe="reading" className={openingPrompt ? "conv" : "newwrap"}>
         {openingPrompt ? (
           <OpeningPrompt

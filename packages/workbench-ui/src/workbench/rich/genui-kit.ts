@@ -607,6 +607,14 @@ export function postRamulusThemeToFrame(
   }
 }
 
+export function postGenuiMotion(iframe: HTMLIFrameElement | null, nonce: string, hidden: boolean): void {
+  try {
+    iframe?.contentWindow?.postMessage({ __ramulusGenuiMotion: true, nonce, hidden }, "*");
+  } catch {
+    // A staging frame can disappear during a stream cutover.
+  }
+}
+
 function formatTokenCss(snapshot: RamulusVisualSnapshot): string {
   const decls = Object.entries(snapshot.tokens)
     .map(([k, v]) => `${k}:${v};`)
@@ -619,6 +627,12 @@ function formatTokenCss(snapshot: RamulusVisualSnapshot): string {
  * indistinguishable from built-in Ramulus Workbench surfaces (DESIGN.md).
  */
 const GENUI_NATIVE_KIT_CSS = `
+:root[data-rm-motion-hidden],:root[data-rm-motion-hidden] *,
+:root[data-rm-motion-hidden]::before,:root[data-rm-motion-hidden]::after,
+:root[data-rm-motion-hidden] *::before,:root[data-rm-motion-hidden] *::after {
+  animation-play-state:paused!important;
+  will-change:auto!important;
+}
 :where(html){margin:0;padding:0;background:transparent;-webkit-text-size-adjust:100%;}
 :where(body){
   margin:0;padding:2px;background:transparent;color:var(--text);
@@ -4931,6 +4945,14 @@ function buildGenuiBridgeScript(
     if (ev.source !== parent) return;
     var data = ev.data;
     if (!data || data.nonce !== nonce) return;
+    if (data.__ramulusGenuiMotion && typeof data.hidden === "boolean") {
+      var root = document.documentElement;
+      if (root.hasAttribute("data-rm-motion-hidden") !== data.hidden) {
+        root.toggleAttribute("data-rm-motion-hidden", data.hidden);
+        global.dispatchEvent(new Event("ramulus:motionchange"));
+      }
+      return;
+    }
     if (data.__ramulusGenuiTheme && data.snapshot) {
       applySnapshot(data.snapshot);
       return;

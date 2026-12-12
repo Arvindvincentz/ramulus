@@ -187,8 +187,8 @@ catalogs:
       specifier: 3.5.0
       version: 3.5.0
     electron:
-      specifier: 44.10.0
-      version: 44.10.0
+      specifier: 45.7.0
+      version: 45.7.0
     electron-updater:
       specifier: 6.8.11
       version: 6.8.11
@@ -365,7 +365,7 @@ importers:
         version: 5.2.0(vite@7.3.7(@types/node@24.19.4)(jiti@2.7.0)(lightningcss@1.33.0)(yaml@2.9.1))
       electron:
         specifier: 'catalog:'
-        version: 44.10.0
+        version: 45.7.0
       electron-vite:
         specifier: 'catalog:'
         version: 5.0.0(vite@7.3.7(@types/node@24.19.4)(jiti@2.7.0)(lightningcss@1.33.0)(yaml@2.9.1))
@@ -3063,8 +3063,8 @@ packages:
       '@swc/core':
         optional: true
 
-  electron@44.10.0:
-    resolution: {integrity: sha512-ss4pCfrQKV4TWkuVYtWB4HmeysPZgB96cSYNKYZv1UVCRP4vQMGNW5oopFbvx6Bbfce1XtP5pm5RDuKehp0svQ==}
+  electron@45.7.0:
+    resolution: {integrity: sha512-NLIUxheb2Q0rw7f046PrNmL/ZcS16PVq3baFNS2qBkfnvB6W2KQc6vYxaUlbmWHHlQI7zagLGajCxzaXRwCxxw==}
     engines: {node: '>= 22.12.0'}
     hasBin: true
 
@@ -6491,7 +6491,7 @@ snapshots:
     transitivePeerDependencies:
       - supports-color
 
-  electron@44.10.0:
+  electron@45.7.0:
     dependencies:
       '@electron-internal/extract-zip': 1.0.10
       '@electron/get': 5.1.0

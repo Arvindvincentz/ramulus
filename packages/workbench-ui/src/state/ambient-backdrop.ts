@@ -1,6 +1,6 @@
 // Device-local Ambient Backdrop presets & custom wallpaper storage (IndexedDB + memory fallback)
-// for platforms without native OS window vibrancy (Web/H5, Capacitor Mobile, Windows/Linux).
-import { useEffect, useState } from "react";
+// macOS blends the tint or photo over the live desktop without the opaque canvas.
+import { useSyncExternalStore } from "react";
 
 export const AMBIENT_BACKDROP_PRESETS = ["palette", "aurora", "dusk", "botanical", "linen", "custom", "none"] as const;
 
@@ -11,6 +11,7 @@ export const DEFAULT_AMBIENT_BACKDROP: AmbientBackdropPreset = "palette";
 export interface AmbientBackdropMeta {
   id: AmbientBackdropPreset;
   labelKey:
+    | "appearance.backdrop.desktop"
     | "appearance.backdrop.palette"
     | "appearance.backdrop.aurora"
     | "appearance.backdrop.dusk"
@@ -30,34 +31,61 @@ export const AMBIENT_BACKDROP_META: readonly AmbientBackdropMeta[] = [
   { id: "none", labelKey: "appearance.backdrop.none" },
 ] as const;
 
+// The device-local default means the native desktop on macOS and palette mist elsewhere.
+export const NATIVE_BACKDROP_META: readonly AmbientBackdropMeta[] = [
+  { id: "palette", labelKey: "appearance.backdrop.desktop" },
+  ...AMBIENT_BACKDROP_META.filter(({ id }) => id !== "palette" && id !== "none"),
+];
+
 export const MAX_WORKBENCH_BACKDROP_BYTES = 12 * 1024 * 1024;
 
 export function isAmbientBackdropPreset(value: unknown): value is AmbientBackdropPreset {
   return typeof value === "string" && (AMBIENT_BACKDROP_PRESETS as readonly string[]).includes(value);
 }
 
+export const DEFAULT_BACKDROP_BLUR = 20;
+export const MAX_BACKDROP_BLUR = 40;
+
+export function defaultBackdropOpacity(native: boolean): number {
+  return native ? 70 : 90;
+}
+
 const DB_NAME = "ramulus-workbench-backdrop-v1";
 const STORE_NAME = "wallpaper";
 const RECORD_KEY = "main";
 
-let memWallpaper: Blob | null = null;
+// Undefined until the first local read, null when no photo is stored.
+let memWallpaper: Blob | null | undefined;
+let photoUrl: string | null | undefined;
 let wallpaperDbPromise: Promise<IDBDatabase | null> | null = null;
 const listeners = new Set<() => void>();
 
-function notifyBackdropChange(): void {
-  for (const fn of listeners) {
-    try {
-      fn();
-    } catch {
-      // Ignore subscriber errors.
-    }
+function publishPhoto(blob: Blob | null, decodedUrl?: string): void {
+  memWallpaper = blob;
+  if (photoUrl) URL.revokeObjectURL(photoUrl);
+  if (listeners.size === 0) {
+    if (decodedUrl) URL.revokeObjectURL(decodedUrl);
+    photoUrl = undefined;
+    return;
   }
+  photoUrl = blob ? (decodedUrl ?? URL.createObjectURL(blob)) : null;
+  for (const listener of listeners) listener();
 }
 
-export function subscribeWorkbenchBackdrop(fn: () => void): () => void {
-  listeners.add(fn);
+// The canvas, settings thumbnail and live preview share one read and one decoded image.
+function subscribePhoto(listener: () => void): () => void {
+  listeners.add(listener);
+  if (listeners.size === 1) {
+    void loadWorkbenchCustomBackdrop().then((blob) => {
+      if (photoUrl === undefined && listeners.size && blob === memWallpaper) publishPhoto(blob);
+    });
+  }
   return () => {
-    listeners.delete(fn);
+    listeners.delete(listener);
+    if (!listeners.size) {
+      if (photoUrl) URL.revokeObjectURL(photoUrl);
+      photoUrl = undefined;
+    }
   };
 }
 
@@ -102,105 +130,72 @@ function openBackdropDb(): Promise<IDBDatabase | null> {
   return promise;
 }
 
-export async function saveWorkbenchCustomBackdrop(blob: Blob): Promise<void> {
+async function writePhoto(blob: Blob | null): Promise<boolean> {
+  const db = await openBackdropDb();
+  if (!db) return false;
+  await new Promise<void>((resolve, reject) => {
+    const tx = db.transaction(STORE_NAME, "readwrite");
+    const store = tx.objectStore(STORE_NAME);
+    if (blob) store.put(blob, RECORD_KEY);
+    else store.delete(RECORD_KEY);
+    tx.oncomplete = () => resolve();
+    tx.onabort = () => reject(tx.error);
+  });
+  return true;
+}
+
+/** Validate before replacing the current image. False means session-only storage. */
+export async function saveWorkbenchCustomBackdrop(blob: Blob): Promise<boolean> {
   if (blob.size > MAX_WORKBENCH_BACKDROP_BYTES) {
     throw new Error("Backdrop image exceeds 12 MiB limit");
   }
-  memWallpaper = blob;
-  const db = await openBackdropDb();
-  if (db) {
-    await new Promise<void>((resolve) => {
-      try {
-        const tx = db.transaction(STORE_NAME, "readwrite");
-        tx.objectStore(STORE_NAME).put(blob, RECORD_KEY);
-        tx.oncomplete = () => resolve();
-        tx.onerror = () => resolve();
-      } catch {
-        resolve();
-      }
-    });
+  if (!blob.type.startsWith("image/")) throw new Error("Invalid image type");
+  const url = URL.createObjectURL(blob);
+  try {
+    const image = new Image();
+    image.src = url;
+    await image.decode();
+    const persisted = await writePhoto(blob);
+    publishPhoto(blob, url);
+    return persisted;
+  } catch (error) {
+    URL.revokeObjectURL(url);
+    throw error;
   }
-  notifyBackdropChange();
 }
 
 export async function loadWorkbenchCustomBackdrop(): Promise<Blob | null> {
-  if (memWallpaper) return memWallpaper;
+  if (memWallpaper !== undefined) return memWallpaper;
   const db = await openBackdropDb();
-  if (!db) return null;
-  const loaded = await new Promise<Blob | null>((resolve) => {
-    try {
-      const tx = db.transaction(STORE_NAME, "readonly");
-      const req = tx.objectStore(STORE_NAME).get(RECORD_KEY);
-      req.onsuccess = () => resolve(req.result instanceof Blob ? req.result : null);
-      req.onerror = () => resolve(null);
-    } catch {
-      resolve(null);
-    }
-  });
-  if (loaded) memWallpaper = loaded;
-  return loaded;
+  const loaded = db
+    ? await new Promise<Blob | null>((resolve) => {
+        try {
+          const tx = db.transaction(STORE_NAME, "readonly");
+          const req = tx.objectStore(STORE_NAME).get(RECORD_KEY);
+          req.onsuccess = () => resolve(req.result instanceof Blob ? req.result : null);
+          req.onerror = () => resolve(null);
+        } catch {
+          resolve(null);
+        }
+      })
+    : null;
+  // A completed save or removal takes precedence over an earlier read.
+  if (memWallpaper === undefined) memWallpaper = loaded;
+  return memWallpaper;
 }
 
 export async function clearWorkbenchCustomBackdrop(): Promise<void> {
-  memWallpaper = null;
-  const db = await openBackdropDb();
-  if (db) {
-    await new Promise<void>((resolve) => {
-      try {
-        const tx = db.transaction(STORE_NAME, "readwrite");
-        tx.objectStore(STORE_NAME).delete(RECORD_KEY);
-        tx.oncomplete = () => resolve();
-        tx.onerror = () => resolve();
-      } catch {
-        resolve();
-      }
-    });
-  }
-  notifyBackdropChange();
+  await writePhoto(null);
+  publishPhoto(null);
 }
 
-/** React hook loading the local IndexedDB custom wallpaper into a managed Object URL when enabled. */
-export function useWorkbenchCustomBackdropUrl(enabled: boolean): string | null {
-  const [url, setUrl] = useState<string | null>(null);
+const snapshot = () => photoUrl;
+const empty = () => null;
 
-  useEffect(() => {
-    if (!enabled) {
-      setUrl(null);
-      return;
-    }
-    let alive = true;
-    let activeUrl: string | null = null;
-    const revoke = () => {
-      if (activeUrl && typeof URL !== "undefined" && typeof URL.revokeObjectURL === "function") {
-        URL.revokeObjectURL(activeUrl);
-      }
-      activeUrl = null;
-    };
-    const refresh = () => {
-      void loadWorkbenchCustomBackdrop().then((blob) => {
-        if (!alive) return;
-        revoke();
-        if (!blob || typeof URL === "undefined" || typeof URL.createObjectURL !== "function") {
-          setUrl(null);
-          return;
-        }
-        activeUrl = URL.createObjectURL(blob);
-        setUrl(activeUrl);
-      });
-    };
-    refresh();
-    const unsub = subscribeWorkbenchBackdrop(refresh);
-    return () => {
-      alive = false;
-      unsub();
-      revoke();
-    };
-  }, [enabled]);
-
-  return url;
+export function useWorkbenchCustomBackdropUrl(): string | null | undefined {
+  return useSyncExternalStore(subscribePhoto, snapshot, empty);
 }
 
-/** Resets in-memory cache for isolated unit tests. */
 export function resetWorkbenchBackdropMemoryForTest(): void {
-  memWallpaper = null;
+  memWallpaper = undefined;
 }

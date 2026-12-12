@@ -8,7 +8,7 @@ import { createFixtureClient } from "../../fixtures/fixture-client.ts";
 import { I18nProvider } from "../../i18n.tsx";
 import type { WorkbenchPlatform } from "../../platform.ts";
 import type { ShellApi } from "../../shell/api.ts";
-import { ShellContext, TabVisibilityContext } from "../../shell/context.ts";
+import { ShellContext, TabVisibilityContext, useTabHidden } from "../../shell/context.ts";
 import { createUiStore, UiContext } from "../../state/ui-store.ts";
 import { Workbench } from "../../Workbench.tsx";
 import {
@@ -21,6 +21,7 @@ import {
   useFileSession,
 } from "../model/file-sessions.ts";
 import { attachmentPreviewKind } from "../rich/AttachmentPreviewModal.tsx";
+import { PreviewSplit } from "./Controls.tsx";
 import { buildSplitRows, parseUnifiedDiff } from "./diff.ts";
 import JsonPreview from "./JsonPreview.tsx";
 import { formatParsedJson, validateJson } from "./json-model.ts";
@@ -692,6 +693,30 @@ describe("performance & virtualization regressions", () => {
     expect(
       parseMarkdownDocument("Price is $5 or $10.\n\nInline $E = mc^2$ works.\n\n$$\n\\int_0^1 x^2\\,dx\n$$\n"),
     ).toBe(parsed);
+  });
+
+  it("pauses only the covered half of a preview and both halves in an inactive tab", () => {
+    const locale = createI18n("en");
+    function Child() {
+      return <span data-hidden={useTabHidden()} />;
+    }
+    const view = (layout: "primary" | "secondary" | "split", hidden = false) => (
+      <I18nProvider i18n={locale}>
+        <TabVisibilityContext.Provider value={hidden}>
+          <PreviewSplit layout={layout} primary={<Child />} secondary={<Child />} />
+        </TabVisibilityContext.Provider>
+      </I18nProvider>
+    );
+    const { container, rerender } = render(view("primary"));
+    const states = () =>
+      Array.from(container.querySelectorAll<HTMLElement>("[data-hidden]"), (el) => el.dataset.hidden);
+    expect(states()).toEqual(["false", "true"]);
+    rerender(view("secondary"));
+    expect(states()).toEqual(["true", "false"]);
+    rerender(view("split", true));
+    expect(states()).toEqual(["true", "true"]);
+    rerender(view("split"));
+    expect(states()).toEqual(["false", "false"]);
   });
 
   it("keeps SourcePreview mounted across Preview / Split / Source mode switches without losing editor DOM", async () => {

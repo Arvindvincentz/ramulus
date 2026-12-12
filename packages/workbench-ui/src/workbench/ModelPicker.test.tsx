@@ -7,8 +7,9 @@ import { createFixtureClient } from "../fixtures/index.ts";
 import { HostProvider } from "../host.tsx";
 import { I18nProvider } from "../i18n.tsx";
 import { ShellContext } from "../shell/context.ts";
+import { buildDeviceEnvironment, DeviceEnvironmentContext } from "../shell/environment.ts";
 import { OverlayLayer, OverlayProvider, useOverlays } from "../ui/overlays.tsx";
-import { ModelChip } from "./ModelPicker.tsx";
+import { ModelChip, type ModelChipProps } from "./ModelPicker.tsx";
 
 afterEach(() => cleanup());
 
@@ -53,18 +54,36 @@ const CODEX_EXEC: ExecutorInfo = {
   },
 };
 
+const SEVEN_EFFORTS = ["low", "medium", "high", "xhigh", "max", "ultra", "persistent"];
+const SEVEN_LABELS = ["Low", "Medium", "High", "Extra high", "Max", "Ultra", "persistent"];
+const SEVEN_LEVEL_EXEC: ExecutorInfo = {
+  ...CODEX_EXEC,
+  readiness: {
+    ...CODEX_EXEC.readiness,
+    models: [{ ...CODEX_EXEC.readiness.models[0]!, efforts: SEVEN_EFFORTS }],
+  },
+};
+
 function Harness({
   exec = CODEX_EXEC,
+  locale = "zh-CN",
   modelId = "gemini-4-hydrogen",
   effort = "medium",
   fast,
+  pinnedDefault,
+  onPinDefault,
+  onClearPinnedDefault,
   onPick = () => {},
   modelEffortOptions,
 }: {
   exec?: ExecutorInfo;
+  locale?: "en" | "zh-CN";
   modelId?: string | null;
   effort?: string | null;
   fast?: boolean;
+  pinnedDefault?: ModelChipProps["pinnedDefault"];
+  onPinDefault?: ModelChipProps["onPinDefault"];
+  onClearPinnedDefault?: ModelChipProps["onClearPinnedDefault"];
   onPick?: (c: { model?: string | null; effort?: string | null; fast?: boolean }) => void;
   modelEffortOptions?: (
     workspaceId: string,
@@ -89,6 +108,9 @@ function Harness({
           modelId={modelId}
           effort={effort}
           {...(fast !== undefined ? { fast } : {})}
+          pinnedDefault={pinnedDefault}
+          onPinDefault={onPinDefault}
+          onClearPinnedDefault={onClearPinnedDefault}
           onPick={onPick}
         />
         <OverlayLayer />
@@ -97,7 +119,7 @@ function Harness({
   }
 
   return (
-    <I18nProvider i18n={createI18n("zh-CN")}>
+    <I18nProvider i18n={createI18n(locale)}>
       <HostProvider store={store}>
         <OverlayProvider>
           <Inner />
@@ -132,6 +154,65 @@ describe("<ModelChip> & ModelPopover", () => {
     fireEvent.click(screen.getByRole("button", { name: "重置为默认" }));
     expect(onPick).toHaveBeenLastCalledWith({ model: "gemini-4-hydrogen", effort: "medium" });
     expect(document.querySelector(".effort-panel")?.getAttribute("data-tier")).toBe("medium");
+  });
+
+  it("keeps all seven native levels in sync with the slider and preserves their full labels", () => {
+    const onPick = vi.fn();
+    render(<Harness exec={SEVEN_LEVEL_EXEC} locale="en" onPick={onPick} />);
+    fireEvent.click(screen.getByRole("button", { name: /Gemini 4 Hydrogen/ }));
+
+    const slider = screen.getByRole("slider", { name: "Reasoning effort" }) as HTMLInputElement;
+    const stops = screen.getByRole("group", { name: "Reasoning effort" }).querySelectorAll("button");
+    expect(Array.from(stops, (button) => button.textContent)).toEqual(SEVEN_LABELS);
+    expect(slider.max).toBe("6");
+    stops.forEach((button, index) => {
+      fireEvent.click(button);
+      expect(slider.valueAsNumber).toBe(index);
+      expect(slider.getAttribute("aria-valuetext")).toBe(button.textContent);
+      expect(button.getAttribute("aria-pressed")).toBe("true");
+      expect(onPick).toHaveBeenLastCalledWith({ model: "gemini-4-hydrogen", effort: SEVEN_EFFORTS[index] });
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Reset to default" }));
+    expect(slider.value).toBe("1");
+    expect(stops[1]?.getAttribute("aria-pressed")).toBe("true");
+    expect(stops[6]?.getAttribute("aria-pressed")).toBe("false");
+  });
+
+  it("shows only the live effort on phones and commits a swipe once on release", () => {
+    const phone = buildDeviceEnvironment("mobile", "web", {
+      primaryPointer: "coarse",
+      canHover: false,
+      lastInput: "touch",
+      keyboardMode: "virtual",
+    });
+    const onPick = vi.fn();
+    render(
+      <DeviceEnvironmentContext.Provider value={phone}>
+        <Harness exec={SEVEN_LEVEL_EXEC} locale="en" onPick={onPick} />
+      </DeviceEnvironmentContext.Provider>,
+    );
+    fireEvent.click(screen.getByRole("button", { name: /Gemini 4 Hydrogen/ }));
+    const slider = screen.getByRole("slider", { name: "Reasoning effort" });
+    const current = () => document.querySelector(".effort-section-head .effort-badge-val");
+    expect(screen.queryByRole("group", { name: "Reasoning effort" })).toBeNull();
+    expect(document.querySelectorAll(".effort-dots i")).toHaveLength(7);
+    expect(current()?.textContent).toBe("Medium");
+
+    fireEvent.pointerDown(slider);
+    for (const [index, label] of SEVEN_LABELS.entries()) {
+      fireEvent.change(slider, { target: { value: String(index) } });
+      expect(current()?.textContent).toBe(label);
+      expect(current()?.getAttribute("data-dir")).toBe("none");
+      expect(slider.getAttribute("aria-valuetext")).toBe(label);
+    }
+    expect(document.querySelector(".effort-ripple, .effort-sparks")).toBeNull();
+    expect(onPick).not.toHaveBeenCalled();
+    fireEvent.pointerUp(window);
+    expect(onPick).toHaveBeenCalledTimes(1);
+    expect(onPick).toHaveBeenCalledWith({ model: "gemini-4-hydrogen", effort: "persistent" });
+    fireEvent.click(screen.getByRole("button", { name: "Reset to default" }));
+    expect(current()?.textContent).toBe("Medium");
+    expect(onPick).toHaveBeenLastCalledWith({ model: "gemini-4-hydrogen", effort: "medium" });
   });
 
   it("supports searchable, keyboard-navigable model browsing and Escape back to effort", () => {
@@ -210,7 +291,52 @@ describe("<ModelChip> & ModelPopover", () => {
     expect(nextFastBtn.getAttribute("aria-pressed")).toBe("false");
   });
 
-  it("exposes the Fast toggle in the model browser footer when the active model has no effort stops", () => {
+  it("keeps Fast and pin as named icon buttons while reset changes only the reasoning level", () => {
+    const onPinDefault = vi.fn();
+    const onClearPinnedDefault = vi.fn();
+    const onPick = vi.fn();
+    const exec = { ...CODEX_EXEC, capabilities: { ...CODEX_EXEC.capabilities, fastTier: true } };
+    const props = { exec, onPinDefault, onClearPinnedDefault, onPick, fast: false };
+    const { rerender } = render(<Harness {...props} locale="en" />);
+    fireEvent.click(screen.getByRole("button", { name: /Gemini 4 Hydrogen/ }));
+    const model = screen.getByTitle("Gemini 4 Hydrogen · router");
+    const card = model.closest(".mv-selection");
+    const pin = screen.getByRole("button", { name: "Pin as default for Codex" });
+    const fast = screen.getByRole("button", { name: "Fast tier" });
+    expect(fast.textContent).toBe("");
+    expect(fast.querySelector('svg[data-ic="bolt"]')).toBeTruthy();
+    expect(pin.textContent).toBe("");
+    expect(pin.querySelector('svg[data-ic="pin"]')).toBeTruthy();
+    expect(card?.contains(pin)).toBe(true);
+    expect(card?.contains(fast)).toBe(true);
+    expect(model.contains(pin)).toBe(false);
+    expect(model.contains(fast)).toBe(false);
+    expect(pin.getAttribute("aria-pressed")).toBe("false");
+    fireEvent.click(fast);
+    fireEvent.click(screen.getByRole("button", { name: "High" }));
+    const reset = screen.getByRole("button", { name: "Reset to default" });
+    expect(reset.closest(".effort-section-head")).toBeTruthy();
+    fireEvent.click(reset);
+    expect(onPick).toHaveBeenLastCalledWith({ model: "gemini-4-hydrogen", effort: "medium", fast: true });
+    expect(fast.getAttribute("aria-pressed")).toBe("true");
+    expect(fast.textContent).toBe("");
+    expect(onPinDefault).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "High" }));
+    fireEvent.click(pin);
+    const saved = { model: "gemini-4-hydrogen", effort: "high", fast: true };
+    expect(onPinDefault).toHaveBeenCalledWith(saved);
+    rerender(<Harness {...props} fast effort="high" locale="en" pinnedDefault={saved} />);
+    fireEvent.click(screen.getByRole("button", { name: /Gemini 4 Hydrogen/ }));
+    const clear = screen.getByRole("button", { name: "Clear pinned model default" });
+    expect(clear.getAttribute("aria-pressed")).toBe("true");
+    expect(clear.textContent).toBe("");
+    expect(clear.querySelector('svg[data-ic="pin"]')).toBeTruthy();
+    fireEvent.click(clear);
+    expect(onClearPinnedDefault).toHaveBeenCalledOnce();
+    expect(onPinDefault).toHaveBeenCalledOnce();
+  });
+
+  it("keeps Fast beside the current model in the browser when the model has no effort stops", () => {
     const onPick = vi.fn();
     const noEffortExec: ExecutorInfo = {
       ...CODEX_EXEC,
@@ -244,6 +370,7 @@ describe("<ModelChip> & ModelPopover", () => {
     expect(document.querySelector('.model-view[data-view="browse"]')).toBeTruthy();
 
     const fastBtn = screen.getByRole("button", { name: "Fast 档位" }) as HTMLButtonElement;
+    expect(fastBtn.closest(".mv-selection")?.querySelector(".mv-trigger-name")?.textContent).toBe("codex/gpt-6-luna");
     expect(fastBtn.disabled).toBe(false);
     expect(fastBtn.getAttribute("aria-pressed")).toBe("false");
 
@@ -475,6 +602,79 @@ describe("<ModelChip> & ModelPopover", () => {
     expect(screen.getByText("GPT-5-Codex", { selector: "b" })).toBeTruthy();
   });
 
+  it("leaves a remembered model alone until the user chooses the native default while empty", () => {
+    const exec = {
+      ...CODEX_EXEC,
+      capabilities: { ...CODEX_EXEC.capabilities, modelEffortOptions: true, fastTier: true },
+      readiness: { ...CODEX_EXEC.readiness, models: [] },
+    };
+    const onPick = vi.fn();
+    const modelEffortOptions = vi.fn();
+    render(
+      <Harness
+        exec={exec}
+        modelId="remembered"
+        effort="high"
+        fast
+        onPick={onPick}
+        modelEffortOptions={modelEffortOptions}
+      />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: /remembered/ }));
+    expect(modelEffortOptions).not.toHaveBeenCalled();
+    expect(onPick).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "使用 Agent 默认模型" }));
+    expect(onPick).toHaveBeenCalledWith({ model: null, effort: null, fast: false });
+  });
+
+  it("restores an empty open catalog and keeps the query without committing a model change", async () => {
+    const client = createFixtureClient({ script: false, latencyMs: 0 });
+    const empty = { ...CODEX_EXEC, readiness: { ...CODEX_EXEC.readiness, models: [] } };
+    const snapshot = await client.snapshot();
+    let complete!: (value: ExecutorInfo) => void;
+    const refreshExecutor = vi.fn(
+      () =>
+        new Promise<ExecutorInfo>((resolve) => {
+          complete = resolve;
+        }),
+    );
+    const store = createHostStore({
+      ...client,
+      snapshot: async () => ({ ...snapshot, executors: [empty] }),
+      refreshExecutor,
+    });
+    const onPick = vi.fn();
+    store.start();
+    try {
+      await waitFor(() => expect(store.getState().connection).toBe("live"));
+      render(
+        <I18nProvider i18n={createI18n("en")}>
+          <HostProvider store={store}>
+            <OverlayProvider>
+              <ModelChip exec={empty} workspaceId="ws-1" modelId={null} effort={null} onPick={onPick} />
+              <OverlayLayer />
+            </OverlayProvider>
+          </HostProvider>
+        </I18nProvider>,
+      );
+      fireEvent.click(screen.getByRole("button", { name: /Default/i }));
+      await waitFor(() =>
+        expect(refreshExecutor).toHaveBeenCalledWith("codex", undefined, expect.any(Function), "auto"),
+      );
+      const search = screen.getByRole("textbox") as HTMLInputElement;
+      fireEvent.change(search, { target: { value: "gpt" } });
+      expect(screen.getByRole("radiogroup").getAttribute("aria-busy")).toBe("true");
+      complete(CODEX_EXEC);
+      expect(await screen.findByRole("menuitemradio", { name: /GPT-5-Codex/ })).toBeTruthy();
+      expect(search.value).toBe("gpt");
+      expect(refreshExecutor).toHaveBeenCalledTimes(1);
+      expect(onPick).not.toHaveBeenCalled();
+    } finally {
+      store.stop();
+      client.dispose();
+    }
+  });
+
   it("keeps the search and selection through a failed refresh and a same-size retry", async () => {
     const updated = {
       ...CODEX_EXEC,
@@ -521,7 +721,7 @@ describe("<ModelChip> & ModelPopover", () => {
       fireEvent.click(screen.getByRole("button", { name: "Retry" }));
       await screen.findByText("GPT replacement");
       expect(refreshExecutor).toHaveBeenCalledTimes(2);
-      expect(refreshExecutor).toHaveBeenLastCalledWith("codex", undefined, expect.any(Function));
+      expect(refreshExecutor).toHaveBeenLastCalledWith("codex", undefined, expect.any(Function), "manual");
       expect(search.value).toBe("GPT");
       expect(screen.getByRole("menuitemradio").getAttribute("aria-checked")).toBe("true");
       expect(screen.queryByRole("alert")).toBeNull();
@@ -549,7 +749,7 @@ describe("<ModelChip> & ModelPopover", () => {
     const ensureSpy = vi.fn(async () => {});
     const fakeStore = {
       ...store,
-      getState: () => ({ ...store.getState(), executors: [compactExec] }),
+      getState: () => ({ ...store.getState(), connection: "live" as const, executors: [compactExec] }),
       ensureExecutorModels: ensureSpy,
     };
 

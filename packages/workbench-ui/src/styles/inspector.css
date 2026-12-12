@@ -80,6 +80,7 @@
 
 .rb[data-right-idle="true"] .rb-in {
   content-visibility: hidden;
+  transition: var(--defer-content-skip);
 }
 
 /* ── 2. Gliding Capsule Inspector Header Track ───────────────────────────── */
@@ -277,6 +278,11 @@
   min-height: var(--tb-btn-size, 32px);
   padding: 0 8px;
   gap: 4px;
+}
+
+/* The scrollable track clips outlines outside the first and last tabs. */
+.app[data-right-seat="sheet"] .rb-tabs .rtab-btn:focus-visible {
+  outline-offset: calc(-1 * var(--focus-ring-width));
 }
 
 .app[data-right-seat="sheet"] .rb-tabs .rtab-btn > .i {

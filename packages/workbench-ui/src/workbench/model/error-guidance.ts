@@ -1,6 +1,6 @@
 // Plain-language error classification, guidance, and diagnostic folding for in-stream Agent error cards.
 // Separates calm human guidance from verbose raw protocol/stack details while surfacing direct recovery routes.
-import type { ItemOf, MissingRuntimeHint } from "@ramulus/core";
+import { type ItemOf, isManagedPreferencesFailure, type MissingRuntimeHint } from "@ramulus/core";
 import type { MessageKey } from "@ramulus/i18n";
 import { classifyUserError } from "../../errors.ts";
 import type { T } from "../../i18n.tsx";
@@ -25,6 +25,7 @@ export interface ErrorCardPresentation {
   icon: IconName;
   title: string;
   guide: string;
+  managedPreferences: boolean;
   statusLabel: string | null;
   reasonPreview: string | null;
   collapsedDetail: string | null;
@@ -173,11 +174,16 @@ export function buildErrorCardPresentation(item: ItemOf<"error">, t: T): ErrorCa
         ? detailClassification
         : null;
 
-  const codeKey = `error.${item.code}` as MessageKey;
+  // Older Hosts persisted this configuration error as a protocol error.
+  const managedPreferences =
+    (item.code === "protocol_error" || item.code === "start_failed") &&
+    isManagedPreferencesFailure(nativeCode, cleanMessage);
+  const code = managedPreferences ? "start_failed" : item.code;
+  const codeKey = `error.${code}` as MessageKey;
   const localizedTitle = t(codeKey);
   const defaultTitle = localizedTitle === codeKey ? t("error.generic") : localizedTitle;
   const title = missingInfo ? missingInfo.message : defaultTitle;
-  const guide = missingInfo?.hint ?? t(errorGuideKey(item.code));
+  const guide = missingInfo?.hint ?? t(managedPreferences ? "error.guide.macPreferences" : errorGuideKey(code));
 
   const verboseMsg = cleanMessage.length > 0 && isVerboseRawMessage(cleanMessage);
   const isDuplicateReason = !cleanMessage || cleanMessage === title.trim() || cleanMessage === guide.trim();
@@ -205,11 +211,12 @@ export function buildErrorCardPresentation(item: ItemOf<"error">, t: T): ErrorCa
     item.recoveryAction === "switch_model" ||
     item.recoveryAction === "reset_session";
 
-  const badgeKey = errorStatusBadgeKey(item.code, item.retryable, Boolean(missingRuntime));
+  const badgeKey = managedPreferences ? null : errorStatusBadgeKey(code, item.retryable, Boolean(missingRuntime));
 
   return {
     tone: isAttention ? "attention" : "error",
-    icon: errorCardIcon(item.code, Boolean(missingRuntime)),
+    managedPreferences,
+    icon: errorCardIcon(code, Boolean(missingRuntime)),
     title,
     guide,
     statusLabel: badgeKey ? t(badgeKey) : null,

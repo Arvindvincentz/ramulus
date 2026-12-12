@@ -11,7 +11,7 @@ order: 1
 
 **Ramulus** 从第一天起的目标，就是像“枝杈（ramulus）”一样**把你的全部设备与所有编程 Agent 连成一体**——无论是你的**手机、平板、电脑、自有云主机、多台 Host，还是后续规划中的官方托管机器**，都通过**一套统一的多端适配 UI** 与**一套权威 Host 逻辑**流畅协作。
 
-全面支持 **Desktop（macOS / Windows / Linux）**、**iOS & Android**、**H5 / Web / PWA** 与 **CLI**，也可以直接打开官方云端托管的即开即用 PWA **[`ramulus.app`](https://ramulus.app)**，免安装即刻上手。
+可以[用 npm 启动本地 PWA](getting-started/quickstart.md#npm)，也可以先打开 [ramulus.app](https://ramulus.app) 连接电脑，或下载桌面版。项目和 Agent 都在你连接的电脑上运行。
 
 ## 为什么选择 Ramulus
 

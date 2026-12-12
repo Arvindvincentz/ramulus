@@ -11,7 +11,7 @@ order: 1
 
 **Ramulus** wurde vom ersten Tag an dafür entworfen, **alle Ihre Geräte**—Smartphone, Tablet, Laptop, Desktop, eigene Cloud-Server, mehrere Hosts und künftige verwaltete Maschinen—mit **Codex, Claude Code, Antigravity, Pi, Oh My Pi (omp) und über 18 externen Agents** über **eine einheitliche Multi-Geräte-UI** und **eine Host-Logik** zu verbinden.
 
-Verfügbar für **Desktop (macOS / Windows / Linux)**, **iOS & Android**, **H5 / Web / PWA** und **CLI** sowie sofort startbar als gehostete Instant-PWA unter **[`ramulus.app`](https://ramulus.app)**. Neben nativer Integration bietet Ramulus rekursive Agent-Orchestrierung, Automatisierung mit voller Sichtbarkeit, durchdachtes UI/UX sowie interaktive **Generative UI (GenUI)**-Karten.
+Sie können [eine lokale PWA mit npm starten](getting-started/quickstart.md#npm), einen Computer auf [ramulus.app](https://ramulus.app) koppeln oder die Desktop-App herunterladen. Projekte und Agents laufen auf dem verbundenen Computer.
 
 ## Warum Ramulus
 

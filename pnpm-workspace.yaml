@@ -84,7 +84,7 @@ catalog:
   d3: 7.9.2
   three: 0.187.0
   katex: 0.19.1
-  electron: 44.10.0
+  electron: 45.7.0
   '@capacitor/core': 8.6.0
   '@capacitor/cli': 8.7.1
   '@capacitor/android': 8.6.0

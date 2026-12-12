@@ -1349,6 +1349,9 @@ describe("Step 7 Tiptap ComposerEditor, triggers, ContextRing & QueueDock conver
   it.each(["probing", "error"] as const)("distinguishes %s from an executor failure", async (status) => {
     const client = createFixtureClient({ script: false, latencyMs: 0 });
     const snapshot = client.snapshot.bind(client);
+    // Keep the simulated outage active when the composer promotes this executor.
+    const refresh = vi.fn(async () => null);
+    client.refreshExecutor = refresh;
     client.snapshot = async (...args) => {
       const snap = await snapshot(...args);
       return {
@@ -1369,6 +1372,7 @@ describe("Step 7 Tiptap ComposerEditor, triggers, ContextRing & QueueDock conver
           const note = document.querySelector(".composer .blocked-note");
           expect(note?.textContent).toContain("Executor readiness test");
           expect(note?.classList.contains("err")).toBe(status === "error");
+          expect(refresh).toHaveBeenCalledWith(expect.any(String), undefined, expect.any(Function), "auto");
         },
         { timeout: 5000 },
       );

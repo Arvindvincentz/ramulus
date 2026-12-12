@@ -1,6 +1,6 @@
 ---
 title: 快速开始
-description: 下载安装包、通过 npm 打开本地工作台，或从源码启动 Ramulus。连接编程 Agent 并打开第一个工作区。
+description: 可以用 npm 启动本地 PWA，也可以先打开 ramulus.app 连接电脑，或下载桌面版。项目和 Agent 都在你连接的电脑上运行。
 section: getting-started
 order: 2
 ---
@@ -9,14 +9,7 @@ order: 2
 
 [English](../../en/getting-started/quickstart.md)
 
-按系统和处理器选择 [Beta 1 安装包](https://github.com/ramulus-ai/ramulus/releases/tag/v0.1.0-beta.1)。桌面版已包含本机 Host 和命令行工具。
-
-- macOS · Apple Silicon (arm64) / Intel (x64) · `.dmg`
-- Windows · x64 · `.exe`
-- Linux · x64 · `.AppImage`, `.deb`, `.rpm`
-- Android · 已签名的 `.apk` · 需与电脑上的 Host 配对
-
-macOS 版本尚未通过 Apple 公证，Windows 安装包尚未签名，系统可能会阻止首次启动。校验值和版本说明见 [GitHub Releases](https://github.com/ramulus-ai/ramulus/releases)。
+可以[用 npm 启动本地 PWA](#npm)，也可以先打开 [ramulus.app](https://ramulus.app) 连接电脑，或下载桌面版。项目和 Agent 都在你连接的电脑上运行。
 
 ## npm
 
@@ -28,7 +21,35 @@ npx --yes --ignore-scripts ramulus-ai@beta
 
 启动器会复用已连接的本机 Host，或按需下载并校验对应平台的 Host。支持 macOS（arm64 或 x64）、Windows x64 和使用 glibc 的 Linux x64。Host 在前台运行时，请保持终端开启。
 
+**安装本地 PWA**。在「设置 → 通用」选择「安装 Ramulus」，按浏览器提示确认。下次使用同一浏览器资料和端口。如果 `--help` 列出了 `pwa`，也可运行 `ramulus-ai pwa`，确认后启动后台 Host。Beta 2 默认在前台运行。
+
 在命令末尾加 `serve` 可只启动服务。加 `app .` 可用桌面版打开当前目录，若尚未安装则打开安装程序。
+
+## 从 ramulus.app 开始
+
+在浏览器中打开 [ramulus.app](https://ramulus.app)，也可以先安装为 PWA。已有邀请时，选择「配对电脑」。第一次在这台电脑上使用时，复制下方命令，在本机终端运行。
+
+```sh
+npx --yes --ignore-scripts ramulus-ai@beta web --pair
+```
+
+浏览器会打开本机工作台，首次使用可以先在这里添加项目文件夹。
+
+- **Beta 2** — 在「设备配对 → 生成设备邀请」中核对权限。只连接本机时，选择「添加自定义地址」，填入本机工作台地址（默认 `http://127.0.0.1:14317`）。生成并复制邀请，回到原窗口选择「配对电脑 → 粘贴邀请码 / 文件」。
+- 如果「设置 → 通用」提供「连接 ramulus.app」，可直接点击，核对所有工作区的访问权限后确认配对。浏览器询问时，请允许访问本地网络。
+
+两个地址各自保存登录状态，选一个安装即可。使用同一浏览器资料时，若原窗口未更新，可以刷新。手机和平板请[配对网络可达的 Host](../guides/multi-host-and-relay.md)。
+
+## 下载桌面版或 Android 版
+
+按系统和处理器选择 [Beta 1 安装包](https://github.com/ramulus-ai/ramulus/releases/tag/v0.1.0-beta.1)。桌面版已包含本机 Host 和命令行工具。
+
+- macOS · Apple Silicon (arm64) / Intel (x64) · `.dmg`
+- Windows · x64 · `.exe`
+- Linux · x64 · `.AppImage`, `.deb`, `.rpm`
+- Android · 已签名的 `.apk` · 需与电脑上的 Host 配对
+
+macOS 版本尚未通过 Apple 公证，Windows 安装包尚未签名，系统可能会阻止首次启动。校验值和版本说明见 [GitHub Releases](https://github.com/ramulus-ai/ramulus/releases)。
 
 ## Linux 便携版 Host · Beta 3
 

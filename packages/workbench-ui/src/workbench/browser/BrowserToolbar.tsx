@@ -7,6 +7,7 @@ import {
   type BrowserBookmark,
   type BrowserHistoryItem,
   type BrowserSearchEngine,
+  browserLibrary,
   useShortcutChord,
   useUi,
 } from "../../state/ui-store.ts";
@@ -17,6 +18,7 @@ const EMPTY_HISTORY: BrowserHistoryItem[] = [];
 const EMPTY_BOOKMARKS: BrowserBookmark[] = [];
 
 export interface BrowserToolbarProps {
+  profileId?: string;
   url: string;
   favicon: string | null;
   loading: boolean;
@@ -44,6 +46,8 @@ export interface BrowserToolbarProps {
   onToggleDevTools?: (() => void) | undefined;
   onToggleCopilot?: (() => void) | undefined;
   onOpenExternal?: (() => void) | undefined;
+  downloads?: number;
+  onOpenActivity?(section: "downloads" | "permissions"): void;
   onOpenMenu(anchor: HTMLElement): void;
   onResetZoom(): void;
   onResetViewport(): void;
@@ -78,8 +82,16 @@ export const BrowserToolbar = memo(function BrowserToolbar(p: BrowserToolbarProp
 
   // Subscribe to history/bookmarks ONLY while the omnibox suggestion dropdown is open so
   // browsing in any tab causes zero re-renders of toolbar chrome across other open tabs.
-  const storeHistory = useUi((s) => (dropdownOpen && !p.history ? s.browserData.history : EMPTY_HISTORY));
-  const storeBookmarks = useUi((s) => (dropdownOpen && !p.bookmarks ? s.browserData.bookmarks : EMPTY_BOOKMARKS));
+  const storeHistory = useUi((s) =>
+    dropdownOpen && !p.history
+      ? browserLibrary(s.browserData, p.profileId ?? s.browserData.activeProfileId).history
+      : EMPTY_HISTORY,
+  );
+  const storeBookmarks = useUi((s) =>
+    dropdownOpen && !p.bookmarks
+      ? browserLibrary(s.browserData, p.profileId ?? s.browserData.activeProfileId).bookmarks
+      : EMPTY_BOOKMARKS,
+  );
   const effectiveHistory = p.history ?? storeHistory;
   const effectiveBookmarks = p.bookmarks ?? storeBookmarks;
 
@@ -382,6 +394,18 @@ export const BrowserToolbar = memo(function BrowserToolbar(p: BrowserToolbarProp
       </form>
 
       <div className="wbb-end-btns">
+        {p.downloads ? (
+          <button
+            className="btn sm"
+            type="button"
+            aria-label={t("browser.downloads")}
+            title={t("browser.downloads")}
+            onClick={() => p.onOpenActivity?.("downloads")}
+          >
+            <Icon name="download" cls="sm" />
+            {p.downloads}
+          </button>
+        ) : null}
         {p.viewportLabel ? (
           <button
             type="button"

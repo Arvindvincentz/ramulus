@@ -31,12 +31,13 @@ describe("effort tier mapping", () => {
     expect(levels).toEqual([0, 1, 2, 3, 4, 5, 6]);
   });
 
-  it("compacts verbose English labels only on dense scales while keeping CJK labels intact", () => {
-    expect(effortCompactLabel("Extra high", "xhigh", true)).toBe("XHigh");
-    expect(effortCompactLabel("Minimal", "minimal", true)).toBe("Min");
-    expect(effortCompactLabel("Medium", "medium", true)).toBe("Med");
-    expect(effortCompactLabel("Extra high", "xhigh", false)).toBe("Extra high");
-    expect(effortCompactLabel("超高", "xhigh", true)).toBe("超高");
-    expect(effortCompactLabel("最少", "minimal", true)).toBe("最少");
+  it("compacts known English chip labels while preserving native and CJK labels", () => {
+    expect(effortCompactLabel("Extra high", "xhigh")).toBe("XHigh");
+    expect(effortCompactLabel("Minimal", "minimal")).toBe("Min");
+    expect(effortCompactLabel("Medium", "medium")).toBe("Med");
+    expect(effortCompactLabel("Medium Fast", "medium-fast")).toBe("Med⚡");
+    expect(effortCompactLabel("persistent", "persistent")).toBe("persistent");
+    expect(effortCompactLabel("超高", "xhigh")).toBe("超高");
+    expect(effortCompactLabel("最少", "minimal")).toBe("最少");
   });
 });

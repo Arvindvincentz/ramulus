@@ -1,7 +1,7 @@
 import { createHostStore, type HostSourceSummary } from "@ramulus/client";
 import type { Agent, AttachmentRef, FileContent, GraphDag, Item, Turn } from "@ramulus/core";
 import { createI18n, translate } from "@ramulus/i18n";
-import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { useEffect, useState } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createFixtureClient } from "../fixtures/index.ts";
@@ -343,6 +343,65 @@ describe("Pillar 3 — Thread touch actions, error retry & double-submit guards"
     fireEvent.click(bubble!);
     expect(row?.getAttribute("data-acts")).toBeNull();
   });
+
+  it.each(["touch", "pen"])(
+    "leaves a %s hold on either message to text selection and keeps explicit actions",
+    (pointerType) => {
+      vi.useFakeTimers();
+      // React replaces a zero event timestamp with wall time. Start both events on the same clock.
+      vi.advanceTimersByTime(1);
+      const quoteMessage = vi.fn();
+      const forkFromTurn = vi.fn();
+      const common = { agentId: "a-1", turnId: "t-1", createdAt: 100 };
+      const entries = buildEntries(
+        [makeTurn({ id: "t-1" })],
+        [
+          { ...common, id: "u", order: 1, kind: "user_message", text: "Select this prompt", mentions: [] },
+          { ...common, id: "a", order: 2, kind: "agent_message", text: "Select this answer", streaming: false },
+        ],
+      );
+      const { container } = render(
+        <Harness>
+          <ThreadView
+            entries={entries}
+            actions={makeActions({ quoteMessage, forkFromTurn })}
+            meta={emptyMeta}
+            freshIds={new Set()}
+          />
+        </Harness>,
+      );
+      const user = container.querySelector<HTMLElement>(".m.user")!;
+      const answer = container.querySelector<HTMLElement>(".m.prose")!;
+      const bubble = user.querySelector<HTMLElement>(".bubble")!;
+      for (const target of [bubble, answer]) {
+        const pointer = { pointerType, pointerId: 1, isPrimary: true };
+        fireEvent.pointerDown(target, pointer);
+        act(() => {
+          vi.advanceTimersByTime(600);
+        });
+        expect(screen.queryByRole("menu")).toBeNull();
+        fireEvent.pointerUp(target, pointer);
+        fireEvent.click(target, { detail: 1 });
+        expect(user.dataset.acts).toBeUndefined();
+      }
+      const selection = window.getSelection()!;
+      try {
+        selection.selectAllChildren(bubble);
+        fireEvent.click(bubble);
+        expect(user.dataset.acts).toBeUndefined();
+        expect(selection.toString()).toContain("Select this prompt");
+      } finally {
+        selection.removeAllRanges();
+      }
+      fireEvent.click(bubble);
+      fireEvent.click(within(user).getByRole("button", { name: "More actions" }));
+      fireEvent.click(screen.getByText("Fork from here"));
+      expect(forkFromTurn).toHaveBeenCalledWith("t-1");
+      fireEvent.click(within(answer).getByRole("button", { name: "More actions" }));
+      fireEvent.click(screen.getByText("Quote in reply"));
+      expect(quoteMessage).toHaveBeenCalledWith("Select this answer");
+    },
+  );
 
   it("surfaces inline error + Retry when ToolRow.loadFullPage fails and succeeds on Retry", async () => {
     let calls = 0;
@@ -699,6 +758,18 @@ describe("Pillar 4 — Smooth streaming pacer & InlineImage / ImageLightbox", ()
     const midStreamingLen = screen.getByTestId("shown").textContent?.length ?? 0;
     expect(midStreamingLen).toBeGreaterThan(0);
     expect(midStreamingLen).toBeLessThan(120);
+
+    // A foreground stream can advance on the next 120 Hz frame, but never before 8ms.
+    act(() => {
+      rafNow += 7;
+      rafQueue.shift()?.(rafNow);
+    });
+    expect(screen.getByTestId("shown").textContent?.length).toBe(midStreamingLen);
+    act(() => {
+      rafNow += 1;
+      rafQueue.shift()?.(rafNow);
+    });
+    expect(screen.getByTestId("shown").textContent?.length).toBeGreaterThan(midStreamingLen);
 
     // Streaming ends -> does NOT hard-snap synchronously; drains smoothly within ~200ms
     rerender(<StreamProbe text={burst} streaming={false} />);

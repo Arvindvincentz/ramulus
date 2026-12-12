@@ -40,17 +40,18 @@ import { stripMarkdownLine } from "../markdown-extensions.ts";
 import { useCssZoom, useShell, useTabHidden } from "../shell/context.ts";
 import { triggerHaptic } from "../shell/environment.ts";
 import { useUi } from "../state/ui-store.ts";
+import { ActivityLabel } from "../ui/ActivityLabel.tsx";
 import { type ApprovalActionOption, ApprovalRequestCard } from "../ui/ApprovalRequestCard.tsx";
 import { Collapsible } from "../ui/Collapsible.tsx";
 import { Disclosure } from "../ui/Disclosure.tsx";
 import { deferredSurface, lazyModule } from "../ui/lazy-chunk.tsx";
+import { trackMotionVisibility } from "../ui/motion-visibility.ts";
 
 const LazyComposioConnectCards = deferredSurface(() =>
   import("../ui/ComposioConnectCard.tsx").then((m) => ({ default: m.ComposioConnectCards })),
 );
 
-import { foldSubmenu, type MenuItem } from "../ui/overlays.tsx";
-import { useLongPress } from "../ui/use-long-press.ts";
+import type { MenuItem } from "../ui/overlays.tsx";
 import { writeClipboardText } from "./actions.tsx";
 import { CarriedContextCard, ForkMarker } from "./CarriedContextCard.tsx";
 import { CodemodeRow } from "./CodemodeRow.tsx";
@@ -84,6 +85,7 @@ import {
   toWorkspaceCandidates,
 } from "./model/file-navigation.ts";
 import { hasRichUserMarkdown, UserMessageContent } from "./UserMessageContent.tsx";
+import { useMessageTap } from "./use-message-tap.ts";
 
 const orchestrationCardsMod = lazyModule(() => import("./OrchestrationCards.tsx"));
 const AgentReportCard = orchestrationCardsMod.pick("AgentReportCard", null);
@@ -596,6 +598,64 @@ function attachmentImageSources(
 
 const ThreadEntriesContext = createContext<RefObject<Entry[]> | null>(null);
 
+function MessageMoreButton({
+  entry,
+  actions,
+  canRestore,
+}: {
+  entry: Extract<Entry, { k: "user" | "prose" }>;
+  actions: UserBubbleActions;
+  canRestore: boolean;
+}) {
+  const api = useShell();
+  const t = useT();
+  const { text, turnId } = entry.item;
+  if (!text || (entry.k === "prose" && entry.item.streaming)) return null;
+
+  const { quoteMessage } = actions;
+  const device = api.platform.device;
+  const committed = entry.k === "prose" || !entry.optimistic;
+  const copyContext = committed && actions.copyContextUpToTurn;
+  const restore = committed && canRestore && actions.restoreInput;
+  // The answer already has a dedicated fork button.
+  const fork = entry.k === "user" && committed && actions.forkFromTurn;
+  if (!quoteMessage && !device?.share && !copyContext && !restore && !fork) return null;
+
+  const open = (ev: React.MouseEvent<HTMLButtonElement>) => {
+    const items: MenuItem[] = [];
+    if (quoteMessage) items.push({ label: t("msg.quoteReply"), icon: "reply", run: () => quoteMessage(text) });
+    if (device?.share) {
+      items.push({
+        label: t("msg.shareText"),
+        icon: "externalLink",
+        run: () => void device.share?.({ text }).catch(() => {}),
+      });
+    }
+    if (fork) {
+      const sub = actions.forkSubtitleForTurn?.(turnId);
+      items.push({ label: t("msg.forkHere"), icon: "branch", ...(sub ? { sub } : {}), run: () => void fork(turnId) });
+    }
+    if (copyContext) {
+      items.push({ label: t("agent.copyContextUpToHere"), icon: "context", run: () => void copyContext(turnId) });
+    }
+    if (restore) items.push({ label: t("msg.restoreHere"), icon: "reset", run: () => restore(turnId) });
+    api.overlays.menu(ev.currentTarget, items, { align: entry.k === "user" ? "end" : "start" });
+  };
+
+  return (
+    <button
+      type="button"
+      className="ibtn"
+      aria-label={t("common.more")}
+      aria-haspopup="menu"
+      data-tip={t("common.more")}
+      onClick={open}
+    >
+      <Icon name="more" />
+    </button>
+  );
+}
+
 function UserBubble({
   e,
   actions,
@@ -620,7 +680,6 @@ function UserBubble({
   const sendKeyPref = useUi((s) => s.prefs.sendKey);
   const threadEntries = useContext(ThreadEntriesContext);
   const rowRef = useRef<HTMLDivElement>(null);
-  const bubbleRef = useRef<HTMLDivElement>(null);
   const editEditorRef = useRef<ComposerEditorHandle>(null);
   const [expanded, setExpanded] = useState(false);
   const [capsuleBodyMounted, setCapsuleBodyMounted] = useState(false);
@@ -688,76 +747,7 @@ function UserBubble({
     return index < 0 ? { sources: imageSources, index: clickedIndex } : { sources, index };
   };
 
-  const longPress = useLongPress({
-    enabled: !editing,
-    haptic: () => triggerHaptic(api.platform, api.ui, "medium"),
-    onLongPress: (ev) => {
-      if (ev.target instanceof HTMLElement && ev.target.closest("button, a, input, textarea")) return;
-      const anchor = bubbleRef.current;
-      if (!anchor) return;
-      const items: MenuItem[] = [];
-      const secondary: MenuItem[] = [];
-      if (e.item.text) {
-        items.push({ label: t("msg.copyText"), icon: "copy", run: () => actions.copy(e.item.text) });
-        if (actions.editAndResend && !e.optimistic) {
-          items.push({ label: t("chat.editResend"), icon: "edit", run: startEdit });
-        }
-        if (actions.quoteMessage) {
-          items.push({ label: t("msg.quoteReply"), icon: "reply", run: () => actions.quoteMessage?.(e.item.text) });
-        }
-        if (hasRichMd) {
-          secondary.push({
-            label: t(rawMode ? "msg.viewRendered" : "msg.viewRaw"),
-            icon: rawMode ? "read" : "code",
-            run: () => {
-              triggerHaptic(api.platform, api.ui, "selection");
-              setRawMode((v) => !v);
-            },
-          });
-        }
-        if (api.platform.device?.share) {
-          secondary.push({
-            label: t("msg.shareText"),
-            icon: "externalLink",
-            run: () => void api.platform.device?.share?.({ text: e.item.text }).catch(() => {}),
-          });
-        }
-      }
-      if (actions.copyContextUpToTurn && !e.optimistic) {
-        secondary.push({
-          label: t("agent.copyContextUpToHere"),
-          icon: "context",
-          run: () => void actions.copyContextUpToTurn?.(e.item.turnId),
-        });
-      }
-      if (canRestore && !e.optimistic) {
-        secondary.push({ label: t("msg.restoreHere"), icon: "reset", run: () => actions.restoreInput(e.item.turnId) });
-      }
-      if (actions.forkFromTurn && !e.optimistic) {
-        const sub = actions.forkSubtitleForTurn?.(e.item.turnId);
-        items.push(
-          { sep: true },
-          {
-            label: t("msg.forkHere"),
-            icon: "branch",
-            ...(sub ? { sub } : {}),
-            run: () => void actions.forkFromTurn?.(e.item.turnId),
-          },
-        );
-      }
-      items.push(...foldSubmenu(t("common.more"), "more", secondary));
-      if (items.length === 0) return;
-      api.overlays.menu(anchor, items, { point: { x: ev.x, y: ev.y } });
-    },
-  });
-
-  const toggleTouchActs = (ev: React.MouseEvent<HTMLDivElement>) => {
-    const target = ev.target as HTMLElement | null;
-    if (target?.closest("button, a, input, textarea, [role='button']")) return;
-    const sel = globalThis.getSelection?.()?.toString();
-    if (sel && sel.trim().length > 0) return;
-    setActsOpen((v) => !v);
-  };
+  const tap = useMessageTap(() => setActsOpen((v) => !v));
 
   if (e.turnOrigin === "auto_resume") {
     return (
@@ -874,15 +864,10 @@ function UserBubble({
             /* biome-ignore lint/a11y/useKeyWithClickEvents: reveals touch action bar when hovering is unavailable */
             /* biome-ignore lint/a11y/noStaticElementInteractions: bubble tap toggles touch action bar without hijacking inner controls */
             <div
-              ref={bubbleRef}
               className="bubble"
               data-rich={hasRichMd && !rawMode ? "true" : undefined}
-              data-pressing={longPress.pressing ? "true" : undefined}
-              onClick={toggleTouchActs}
-              onPointerDown={longPress.onPointerDown}
-              onPointerMove={longPress.onPointerMove}
-              onPointerUp={longPress.onPointerUp}
-              onPointerCancel={longPress.onPointerCancel}
+              onPointerDown={tap.onPointerDown}
+              onClick={tap.onRelease}
             >
               <UserMessageContent
                 text={e.item.text}
@@ -1003,7 +988,8 @@ function UserBubble({
                   <Icon name="edit" />
                 </button>
               ) : null}
-              <CopyButton text={e.item.text} label={t("msg.copy")} onCopy={actions.copy} />
+              <CopyButton text={e.item.text} label={t("msg.copyText")} onCopy={actions.copy} />
+              <MessageMoreButton entry={e} actions={actions} canRestore={canRestore} />
             </fieldset>
           </div>
         </>
@@ -1520,6 +1506,7 @@ const ToolRowBody = memo(function ToolRowBody({ item, actions, live, fresh, find
       data-fresh={fresh ? "true" : undefined}
     >
       <button
+        ref={running ? trackMotionVisibility : undefined}
         type="button"
         className="tool"
         aria-expanded={expandable ? open : undefined}
@@ -1529,9 +1516,13 @@ const ToolRowBody = memo(function ToolRowBody({ item, actions, live, fresh, find
         <span className="tool-ico" data-running={running ? "true" : undefined}>
           <ThreadIcon kind={item.toolKind} live={running} failed={failed} />
         </span>
-        {showVerb ? <span className={`v${running ? " shine" : ""}`}>{verb}</span> : null}
-        <span className={`tg${isExec ? " is-cmd" : ""}${isExec && running ? " shine" : ""}`} title={item.title}>
-          {displayTitle}
+        {showVerb ? (
+          <span className="v">
+            <ActivityLabel active={running && live}>{verb}</ActivityLabel>
+          </span>
+        ) : null}
+        <span className={`tg${isExec ? " is-cmd" : ""}`} title={item.title}>
+          <ActivityLabel active={!showVerb && running && live}>{displayTitle}</ActivityLabel>
         </span>
         {argPreview ? <span className="tool-arg ell">{argPreview}</span> : null}
         {running ? (
@@ -1742,11 +1733,19 @@ const ThinkBody = memo(function ThinkBody({
       data-live={live ? "true" : undefined}
       data-fresh={fresh ? "true" : undefined}
     >
-      <button type="button" className={`act-line${live ? " is-live" : ""}`} aria-expanded={o} onClick={toggle}>
+      <button
+        ref={live ? trackMotionVisibility : undefined}
+        type="button"
+        className={`act-line${live ? " is-live" : ""}`}
+        aria-expanded={o}
+        onClick={toggle}
+      >
         <span className="act-ico">
           <ThreadIcon kind="think" live={live} />
         </span>
-        <span className={`act-title${live ? " shine" : ""}`}>{heading}</span>
+        <span className="act-title">
+          <ActivityLabel active={live}>{heading}</ActivityLabel>
+        </span>
         {!o && preview ? <span className="act-preview ell">{preview}</span> : null}
         <Icon name="chev" cls="chv xs" />
       </button>
@@ -1826,11 +1825,19 @@ function Tools({
       data-live={e.live ? "true" : undefined}
       data-fresh={fresh ? "true" : undefined}
     >
-      <button type="button" className={`act-line${e.live ? " is-live" : ""}`} aria-expanded={o} onClick={toggle}>
+      <button
+        ref={e.live ? trackMotionVisibility : undefined}
+        type="button"
+        className={`act-line${e.live ? " is-live" : ""}`}
+        aria-expanded={o}
+        onClick={toggle}
+      >
         <span className="act-ico">
           <ThreadIcon kind="cluster" live={e.live} />
         </span>
-        <span className={`act-title${e.live ? " shine" : ""}`}>{label}</span>
+        <span className="act-title">
+          <ActivityLabel active={e.live}>{label}</ActivityLabel>
+        </span>
         <WorkBadges stats={e.stats} />
         <Icon name="chev" cls="chv xs" />
       </button>
@@ -2349,6 +2356,7 @@ function Live({ e }: { e: Extract<Entry, { k: "live" }> }) {
 
   return (
     <div
+      ref={waiting ? undefined : trackMotionVisibility}
       className="live"
       data-s={waiting ? "waiting" : "running"}
       data-kind={a.kind}
@@ -2358,7 +2366,7 @@ function Live({ e }: { e: Extract<Entry, { k: "live" }> }) {
     >
       {waiting ? (
         <span className="live-beacon">
-          <ThreadIcon kind={phaseIcon} live cls="live-ti" />
+          <ThreadIcon kind={phaseIcon} cls="live-ti" />
         </span>
       ) : (
         <span className="live-mark">
@@ -2369,7 +2377,9 @@ function Live({ e }: { e: Extract<Entry, { k: "live" }> }) {
         </span>
       )}
       <span className="live-activity" key={activityKey}>
-        <b className={waiting || replying ? undefined : "shine"}>{verbLabel}</b>
+        <b>
+          <ActivityLabel active={!waiting && !replying && !e.optimistic}>{verbLabel}</ActivityLabel>
+        </b>
         {detailText ? <span className={`live-detail${detailMono ? " mono" : ""}`}>{detailText}</span> : null}
       </span>
       {hasStats ? (
@@ -2663,7 +2673,7 @@ function ErrorEntryCard({
   const isResetSession = !isCompact && (item.recoveryAction === "reset_session" || item.code === "session_expired");
   const isSwitchModel = !isRateLimited && (item.recoveryAction === "switch_model" || item.code === "model_unavailable");
   const isOpenLibrary = item.recoveryAction === "open_library" || item.code === "library_configuration";
-  const isStartFailed = item.code === "start_failed";
+  const isStartFailed = item.code === "start_failed" && !pres.managedPreferences;
   const isOverloaded = item.code === "overloaded";
   const isInvalidRequest = item.code === "invalid_request";
   const isAttention = pres.tone === "attention";
@@ -3288,7 +3298,6 @@ const ProseEntryBody = memo(function ProseEntryBody({
 }: ProseEntryProps) {
   const api = useShell();
   const t = useT();
-  const proseRef = useRef<HTMLDivElement>(null);
   const hadFootOnMountRef = useRef(!!e.foot);
   const wasStreamingRef = useRef(e.item.streaming);
   if (e.item.streaming) wasStreamingRef.current = true;
@@ -3324,70 +3333,8 @@ const ProseEntryBody = memo(function ProseEntryBody({
     });
   }, [api.host?.client, api.overlays, e.id, e.item.text, t]);
 
-  const longPress = useLongPress({
-    enabled: !e.item.streaming,
-    haptic: () => triggerHaptic(api.platform, api.ui, "medium"),
-    onLongPress: (ev) => {
-      if (ev.target instanceof HTMLElement && ev.target.closest("button, a, input, textarea")) return;
-      const anchor = proseRef.current;
-      if (!anchor) return;
-      const items: MenuItem[] = [];
-      const secondary: MenuItem[] = [];
-      if (e.item.text) {
-        items.push({
-          label: t("msg.copyText"),
-          icon: "copy",
-          run: () => (actions.copyRich ?? actions.copy)(e.item.text),
-        });
-        if (ttsEnabled) {
-          items.push({
-            label: t(speaking ? "chat.stopReading" : "chat.readAloud"),
-            icon: speaking ? "stop" : "volume",
-            run: toggleReadAloud,
-          });
-        }
-        if (actions.quoteMessage) {
-          items.push({ label: t("msg.quoteReply"), icon: "reply", run: () => actions.quoteMessage?.(e.item.text) });
-        }
-        if (api.platform.device?.share) {
-          secondary.push({
-            label: t("msg.shareText"),
-            icon: "externalLink",
-            run: () => void api.platform.device?.share?.({ text: e.item.text }).catch(() => {}),
-          });
-        }
-      }
-      if (actions.copyContextUpToTurn && !e.item.streaming) {
-        secondary.push({
-          label: t("agent.copyContextUpToHere"),
-          icon: "context",
-          run: () => void actions.copyContextUpToTurn?.(e.item.turnId),
-        });
-      }
-      if (canRestore) {
-        secondary.push({ label: t("msg.restoreHere"), icon: "reset", run: () => actions.restoreInput(e.item.turnId) });
-      }
-      if (actions.forkFromTurn && !e.item.streaming) {
-        const sub = actions.forkSubtitleForTurn?.(e.item.turnId);
-        items.push(
-          { sep: true },
-          {
-            label: t("msg.forkHere"),
-            icon: "branch",
-            ...(sub ? { sub } : {}),
-            run: () => void actions.forkFromTurn?.(e.item.turnId),
-          },
-        );
-      }
-      items.push(...foldSubmenu(t("common.more"), "more", secondary));
-      if (items.length === 0) return;
-      api.overlays.menu(anchor, items, { point: { x: ev.x, y: ev.y } });
-    },
-  });
-
   return (
     <div
-      ref={proseRef}
       className="m prose"
       data-msg-turn-id={e.item.turnId}
       data-msg-entry-id={e.id}
@@ -3398,11 +3345,6 @@ const ProseEntryBody = memo(function ProseEntryBody({
       data-streaming={e.item.streaming ? "true" : undefined}
       data-fresh={fresh && !wasStreamingRef.current ? "true" : undefined}
       data-forking-turn={forkingTurn ? "true" : undefined}
-      data-pressing={longPress.pressing ? "true" : undefined}
-      onPointerDown={longPress.onPointerDown}
-      onPointerMove={longPress.onPointerMove}
-      onPointerUp={longPress.onPointerUp}
-      onPointerCancel={longPress.onPointerCancel}
     >
       <Markdown
         text={e.item.text}
@@ -3467,6 +3409,7 @@ const ProseEntryBody = memo(function ProseEntryBody({
                 {forking ? <span className="spin" /> : <Icon name="branch" cls="sm" />}
               </button>
             ) : null}
+            <MessageMoreButton entry={e} actions={actions} canRestore={canRestore} />
             {checkpoint && checkpoint.files.length > 0 && actions.revertCheckpoint ? (
               checkpoint.revertedAt ? (
                 <span className="pill sm quiet">{t("checkpoint.reverted")}</span>
@@ -4007,6 +3950,7 @@ function renderThreadUnit(
   if (unit.kind === "stack") {
     return (
       <div
+        ref={unit.live && unit.entries.length > 1 ? trackMotionVisibility : undefined}
         className={unit.entries.length > 1 ? "activity-stack" : undefined}
         data-live={unit.live ? "true" : undefined}
         key={unit.key}

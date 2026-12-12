@@ -410,7 +410,11 @@ export interface HostStore {
   /** Hydrates full executor model catalogs (`GET /api/executors/models`) on demand when compact snapshots omitted them. */
   ensureExecutorModels?(executor?: string, signal?: AbortSignal): Promise<void>;
   /** Re-probe just this executor and apply its full catalog even when compact SSE metadata is unchanged. */
-  refreshExecutorModels?(executor: string, signal?: AbortSignal): Promise<ExecutorInfo | null>;
+  refreshExecutorModels?(
+    executor: string,
+    signal?: AbortSignal,
+    mode?: "auto" | "manual",
+  ): Promise<ExecutorInfo | null>;
   /** Hydrates secondary heavy snapshot slices (`GET /api/snapshot/deferred`) on demand when `?deferHeavy=1` omitted them. */
   ensureDeferredSnapshot?(signal?: AbortSignal): Promise<void>;
   /** Speculatively pre-warms an idle resumable Agent's native CLI process (throttled, best-effort). */
@@ -6663,19 +6667,37 @@ export function createHostStore(client: HostClient, options: HostStoreOptions = 
   }
 
   const executorRefreshes = new Map<string, Promise<ExecutorInfo | null>>();
-  async function refreshExecutorModels(executor: string, signal?: AbortSignal): Promise<ExecutorInfo | null> {
+  // A menu opened immediately after selection can reuse the same observation.
+  // A new Host event, account or projection makes the previous entry unreachable.
+  const recentAutomaticChecks = new WeakMap<ExecutorInfo, number>();
+  async function refreshExecutorModels(
+    executor: string,
+    signal?: AbortSignal,
+    mode: "auto" | "manual" = "manual",
+  ): Promise<ExecutorInfo | null> {
     const scope = currentScope();
     if (disposed || !scope || !client.refreshExecutor || signal?.aborted || state.connection === "unauthorized")
       return null;
     const scopeKey = cacheScopeKey(scope);
-    const key = `${scopeKey}:${executor}`;
+    const key = JSON.stringify([scopeKey, executor, mode]);
     const pending = executorRefreshes.get(key);
     if (!signal && pending) return pending;
+    if (mode === "auto" && !signal) {
+      const manual = executorRefreshes.get(JSON.stringify([scopeKey, executor, "manual"]));
+      if (manual) return manual;
+      const observed = state.executors.find((entry) => entry.id === executor);
+      if (observed && (recentAutomaticChecks.get(observed) ?? 0) > Date.now()) return observed;
+    }
     let watermark = executorMutationSeq;
     const request = client
-      .refreshExecutor(executor, signal, (seq) => {
-        watermark = seq;
-      })
+      .refreshExecutor(
+        executor,
+        signal,
+        (seq) => {
+          watermark = seq;
+        },
+        mode,
+      )
       .then((info) => {
         const current = currentScope();
         if (!info || disposed || signal?.aborted || !current || cacheScopeKey(current) !== scopeKey) return null;
@@ -6690,6 +6712,7 @@ export function createHostStore(client: HostClient, options: HostStoreOptions = 
         if (!updated || updated === latest) return latest;
         const executors = state.executors.slice();
         executors[index] = updated;
+        if (mode === "auto") recentAutomaticChecks.set(updated, Date.now() + 5_000);
         set({ ...state, executors }, { treeChanged: true });
         return updated;
       });
@@ -6714,6 +6737,24 @@ export function createHostStore(client: HostClient, options: HostStoreOptions = 
       if (pending) return pending;
     }
     const req = (async () => {
+      // The compact event can win the race with a POST that already returns the full list.
+      if (executor && !signal) {
+        const refreshing =
+          executorRefreshes.get(JSON.stringify([scopeKey, executor, "manual"])) ??
+          executorRefreshes.get(JSON.stringify([scopeKey, executor, "auto"]));
+        if (refreshing) {
+          await refreshing.catch(() => null);
+          const current = currentScope();
+          if (
+            disposed ||
+            !current ||
+            cacheScopeKey(current) !== scopeKey ||
+            state.connection === "unauthorized" ||
+            !state.executors.find((e) => e.id === executor)?.readiness.modelsOmitted
+          )
+            return;
+        }
+      }
       // A compact event can supersede an in-flight read without changing the
       // model count. Only fill matching omissions, then catch up once.
       for (let attempt = 0; attempt < 2; attempt++) {

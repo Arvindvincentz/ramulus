@@ -657,20 +657,45 @@ const RAMULUS_THREE_ADAPTER_JS = `
 
       var rafId = 0;
       var disposed = false;
+      var loopFrame = null;
+      var pausedAt = null;
+      var start = 0;
+      function syncMotion() {
+        if (disposed || !loopFrame) return;
+        if (document.documentElement.hasAttribute("data-rm-motion-hidden")) {
+          if (pausedAt === null) pausedAt = performance.now();
+          if (rafId) cancelAnimationFrame(rafId);
+          rafId = 0;
+        } else if (pausedAt !== null) {
+          start += performance.now() - pausedAt;
+          pausedAt = null;
+          rafId = requestAnimationFrame(loopFrame);
+        }
+      }
+      global.addEventListener("ramulus:motionchange", syncMotion);
       function animate(stepFn) {
+        if (disposed) return;
+        if (rafId) cancelAnimationFrame(rafId);
+        rafId = 0;
+        pausedAt = null;
         var reduced = Boolean(global.ramulus.theme && global.ramulus.theme.reducedMotion);
-        var start = performance.now();
+        start = performance.now();
         function frame(now) {
-          if (disposed) return;
-          var dt = (now - start) / 1000;
+          rafId = 0;
+          if (disposed || pausedAt !== null) return;
+          var dt = Math.max(0, now - start) / 1000;
           if (typeof stepFn === "function") stepFn(dt, { dragging: dragging });
           renderer.render(scene, camera);
-          if (!reduced) rafId = requestAnimationFrame(frame);
+          if (!disposed && loopFrame === frame && pausedAt === null) rafId = requestAnimationFrame(frame);
         }
-        frame(start);
+        loopFrame = reduced ? null : frame;
+        syncMotion();
+        if (pausedAt === null) frame(start);
       }
       function dispose() {
         disposed = true;
+        global.removeEventListener("ramulus:motionchange", syncMotion);
+        loopFrame = null;
         if (rafId) cancelAnimationFrame(rafId);
         if (ro) ro.disconnect();
         if (orbitEnabled) {

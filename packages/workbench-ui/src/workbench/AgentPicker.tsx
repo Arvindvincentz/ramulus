@@ -1,8 +1,9 @@
 // Composer & Design executor/Agent picker: concentric frosted-glass popover matching ModelPicker,
 // with readiness grouping (Ready / Needs setup / More Agents), instant search & keyboard navigation,
 // clean locked-executor summary card, one-click Sign-in / Get routing, and smooth bounded scrolling.
-import type { ExecutorInfo } from "@ramulus/core";
+import { type ExecutorInfo, executorCatalogNeedsRefresh } from "@ramulus/core";
 import { useContext, useEffect, useMemo, useRef, useState } from "react";
+import { useOptionalHostStore, useOptionalHostTree } from "../host.tsx";
 import { useT } from "../i18n.tsx";
 import { ExecLogo, ExecMark, Icon } from "../icons.tsx";
 import type { ShellApi } from "../shell/api.ts";
@@ -11,9 +12,12 @@ import { triggerHaptic, useDeviceEnvironment } from "../shell/environment.ts";
 import { rawExecutorKey } from "../state/permissions.ts";
 import type { Overlays, PopOptions } from "../ui/overlays.tsx";
 import { executorChoices, type Gate } from "./model/composer.ts";
+import { useExecutorInventory } from "./use-executor-catalog.ts";
 import { useListScrollFade } from "./use-list-scroll-fade.ts";
 
 export interface AgentPickerOptions {
+  /** Subscribe to the exact workspace inventory for the lifetime of an open composer menu. */
+  workspaceId?: string | undefined;
   executors: readonly ExecutorInfo[];
   exec?: ExecutorInfo | null | undefined;
   execId: string | null;
@@ -54,6 +58,7 @@ interface AgentChoiceRow {
   checked: boolean;
   actionableAuth: boolean;
   actionableInstall: boolean;
+  actionableProbe: boolean;
   disabled: boolean;
   disabledReason: string;
 }
@@ -132,6 +137,7 @@ export function ExecChip(p: ExecChipProps) {
           api.overlays,
           e.currentTarget,
           {
+            workspaceId: p.workspaceId,
             executors: p.executors,
             exec: p.exec,
             execId: p.execId,
@@ -173,12 +179,20 @@ function AgentPickerPopover(p: AgentPickerOptions & { close: () => void }) {
   const searchRef = useRef<HTMLInputElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
 
-  const allChoices = useMemo(() => executorChoices(p.executors), [p.executors]);
+  const host = useOptionalHostStore();
+  const executors = useOptionalHostTree<readonly ExecutorInfo[]>(
+    (s) => (p.workspaceId === undefined ? p.executors : (host?.executorsForWorkspace?.(p.workspaceId) ?? s.executors)),
+    p.executors,
+  );
+  useExecutorInventory(!fixed && allowActions, p.execId ?? executors[0]?.id);
+  const [checking, setChecking] = useState<string | null>(null);
+  const pendingChoice = useRef<string | null>(null);
+  const allChoices = useMemo(() => executorChoices(executors), [executors]);
   const readyCount = useMemo(() => allChoices.filter((c) => c.gate.enabled).length, [allChoices]);
   const showSearch = !fixed && allChoices.length >= SEARCH_THRESHOLD;
   const canOpenSettings = Boolean(api && (typeof api.openSettings === "function" || api.ui));
   const pinnedRaw = rawExecutorKey(p.pinnedDefaultExecutor);
-  const currentExec = p.exec ?? p.executors.find((e) => e.id === p.execId) ?? null;
+  const currentExec = executors.find((e) => e.id === p.execId) ?? (p.workspaceId === undefined ? p.exec : null);
   const currentRaw = rawExecutorKey(currentExec?.id ?? p.execId);
   const isCurrentPinnedDefault = Boolean(pinnedRaw && currentRaw && pinnedRaw === currentRaw);
 
@@ -189,9 +203,15 @@ function AgentPickerPopover(p: AgentPickerOptions & { close: () => void }) {
       if (!matchesQuery(exec, needle)) continue;
       const actionableAuth = !fixed && allowActions && exec.readiness.status === "needs-login";
       const actionableInstall = !fixed && allowActions && exec.readiness.status === "not-installed";
-      const actionable = actionableAuth || actionableInstall;
+      const actionableProbe =
+        !fixed &&
+        allowActions &&
+        p.workspaceId !== undefined &&
+        !!host?.refreshExecutorModels &&
+        (exec.readiness.status === "error" || exec.readiness.status === "probing");
+      const actionable = actionableAuth || actionableInstall || actionableProbe;
       const checked = exec.id === p.execId;
-      const disabled = fixed ? !checked : !(gate.enabled || actionable);
+      const disabled = fixed ? !checked : checking === exec.id || !(gate.enabled || actionable);
       const disabledReason = fixed
         ? (p.fixedReason ?? t("composer.exec.fixedReason"))
         : (gate.detail ?? t(gate.reason ?? "composer.exec.error"));
@@ -203,6 +223,7 @@ function AgentPickerPopover(p: AgentPickerOptions & { close: () => void }) {
         checked,
         actionableAuth,
         actionableInstall,
+        actionableProbe,
         disabled,
         disabledReason,
       });
@@ -212,7 +233,7 @@ function AgentPickerPopover(p: AgentPickerOptions & { close: () => void }) {
       if (buckets[key].length > 0) ordered.push({ key, items: buckets[key] });
     }
     return ordered;
-  }, [allChoices, q, fixed, allowActions, p.execId, p.fixedReason, t]);
+  }, [allChoices, q, fixed, allowActions, p.execId, p.fixedReason, p.workspaceId, host, checking, t]);
 
   const flatRows = useMemo(() => sections.flatMap((s) => s.items), [sections]);
   const showGroupHeaders = sections.length > 1 || (sections.length === 1 && sections[0]?.key !== "ready");
@@ -245,6 +266,23 @@ function AgentPickerPopover(p: AgentPickerOptions & { close: () => void }) {
   const activateRow = (row: AgentChoiceRow) => {
     if (row.disabled) return;
     triggerHaptic(api?.platform, api?.ui, "selection");
+    pendingChoice.current = row.exec.id;
+    if (row.actionableProbe && host?.refreshExecutorModels) {
+      setChecking(row.exec.id);
+      void host
+        .refreshExecutorModels(row.exec.id, undefined, row.exec.readiness.status === "error" ? "manual" : "auto")
+        .then((updated) => {
+          if (!rootRef.current || pendingChoice.current !== row.exec.id || !updated) return;
+          if (updated.readiness.status !== "ready" && updated.readiness.status !== "partial") return;
+          p.close();
+          if (row.exec.id !== p.execId || p.allowReselect) p.onPick(updated);
+        })
+        .catch(() => api?.overlays.toast(t("changes.refreshFailed"), { kind: "err" }))
+        .finally(() => {
+          if (pendingChoice.current === row.exec.id) setChecking(null);
+        });
+      return;
+    }
     p.close();
     if (row.actionableAuth && api) {
       const hostKey = api.host?.directory?.unscopeExecutorId?.(row.exec.id).hostKey ?? "local";
@@ -253,7 +291,8 @@ function AgentPickerPopover(p: AgentPickerOptions & { close: () => void }) {
           executor: row.exec,
           hostKey,
           onSuccess: () => {
-            if (!fixed) p.onPick(row.exec);
+            const latest = host?.getState().executors.find((e) => e.id === row.exec.id);
+            if (!fixed && latest) p.onPick(latest);
           },
         }),
       );
@@ -262,6 +301,14 @@ function AgentPickerPopover(p: AgentPickerOptions & { close: () => void }) {
     if (row.actionableInstall) {
       openAgentsSettings(api);
       return;
+    }
+    if (
+      host &&
+      p.workspaceId !== undefined &&
+      (host.connectionForWorkspace?.(p.workspaceId) ?? host.getState().connection) === "live" &&
+      executorCatalogNeedsRefresh(row.exec, Date.now())
+    ) {
+      void host.refreshExecutorModels?.(row.exec.id, undefined, "auto").catch(() => {});
     }
     if (!fixed && (row.exec.id !== p.execId || p.allowReselect)) {
       p.onPick(row.exec);
@@ -342,7 +389,7 @@ function AgentPickerPopover(p: AgentPickerOptions & { close: () => void }) {
   };
 
   if (fixed) {
-    const current = p.exec ?? p.executors.find((e) => e.id === p.execId);
+    const current = currentExec;
     const currentStatus = current?.readiness.status;
     const statusText =
       currentStatus === "ready"
@@ -515,7 +562,11 @@ function AgentPickerPopover(p: AgentPickerOptions & { close: () => void }) {
                       {subline ? <small className="ap-row-sub">{subline}</small> : null}
                     </span>
                     <span className="ap-trail">
-                      {row.checked ? (
+                      {checking === row.exec.id ? (
+                        <span className="spin ap-spin" aria-hidden="true" />
+                      ) : row.actionableProbe && status === "error" ? (
+                        <span className="ap-action">{t("common.retry")}</span>
+                      ) : row.checked ? (
                         <Icon name="check" cls="sm ck" />
                       ) : status === "ready" ? (
                         <span className="ap-dot is-ready" aria-hidden="true" />

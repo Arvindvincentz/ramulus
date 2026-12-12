@@ -85,10 +85,12 @@ export {
 } from "./internal/native-gateways.ts";
 export { parseVersion } from "./internal/probe.ts";
 export {
+  type AgentLauncher,
   binaryOverrideVar,
   findAgentBinary,
   invalidateBinaryCache,
   runCommand,
+  setAgentSessionLauncher,
   withDiscoveryPriority,
 } from "./internal/process.ts";
 export {

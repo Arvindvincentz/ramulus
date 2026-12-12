@@ -12,6 +12,7 @@ import {
   type AuthMethodDescriptor,
   canonicalizeEffort,
   type FileDiff,
+  isManagedPreferencesFailure,
   type ModelOption,
   type ModelSelection,
   NativeGoal,
@@ -902,6 +903,14 @@ function buildCodexRpcError(error: unknown, prefix: string, resumeId: string | n
   const message = errorMessage(error);
   if (resumeId && /\b(not found|no rollout|no such|unknown thread|does not exist)\b/i.test(message)) {
     return new AgentError("session_expired", `Codex could not find native thread ${resumeId}: ${message}`);
+  }
+  if (error instanceof RpcError && isManagedPreferencesFailure(String(error.code), message)) {
+    return buildAgentError(message, {
+      code: "start_failed",
+      nativeCode: String(error.code),
+      prefix,
+      retryable: true,
+    });
   }
   const rpcData = error instanceof RpcError ? obj(error.data) : {};
   const providerErrType = str(rpcData.type) || null;

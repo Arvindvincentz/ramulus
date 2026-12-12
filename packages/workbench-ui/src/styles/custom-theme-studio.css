@@ -187,8 +187,8 @@
   padding: 2px;
   border-radius: var(--radius-pill);
   background: color-mix(in oklab, var(--raised) 88%, transparent);
-  backdrop-filter: blur(8px);
-  -webkit-backdrop-filter: blur(8px);
+  backdrop-filter: var(--glass-tip-blur);
+  -webkit-backdrop-filter: var(--glass-tip-blur);
   border: 1px solid color-mix(in oklab, var(--text) 10%, transparent);
   opacity: 0;
   transform: translateY(-2px);

@@ -7,6 +7,8 @@ import { act, cleanup, fireEvent, render, renderHook } from "@testing-library/re
 import { useRef, useState } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { useHostResource } from "../model/use-host-resource.ts";
+import { TabVisibilityContext, useTabHidden } from "../shell/context.ts";
+import { useNow } from "../workbench/use-now.ts";
 import { KeepAlivePanels, usePanelVisible } from "./KeepAlivePanels.tsx";
 import { useDelayedPending } from "./use-delayed-pending.ts";
 import { usePresence } from "./use-presence.ts";
@@ -22,6 +24,78 @@ afterEach(() => {
 });
 
 describe("KeepAlivePanels", () => {
+  it("keeps nested selected slots asleep under hidden tabs and resynchronizes one shared clock on reveal", () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(10000);
+    function Clock() {
+      const visible = usePanelVisible();
+      const hidden = useTabHidden();
+      const now = useNow(true, 250);
+      return (
+        <time data-visible={visible} data-hidden={hidden}>
+          {now}
+        </time>
+      );
+    }
+    function Stack({ hidden = false, selected = true, visible = true }) {
+      return (
+        <TabVisibilityContext.Provider value={hidden}>
+          <KeepAlivePanels
+            activeKey={selected ? "a" : "b"}
+            visible={visible}
+            motion="none"
+            entries={[
+              {
+                key: "a",
+                render: () => (
+                  <KeepAlivePanels activeKey="child" entries={[{ key: "child", render: () => <Clock /> }]} />
+                ),
+              },
+              { key: "b", render: () => null },
+            ]}
+          />
+        </TabVisibilityContext.Provider>
+      );
+    }
+    const { container, rerender } = render(<Stack />);
+    const clock = container.querySelector("time")!;
+    expect(clock.dataset.visible).toBe("true");
+    const timers = vi.getTimerCount();
+    for (const props of [{ hidden: true }, { selected: false }, { visible: false }]) {
+      rerender(<Stack {...props} />);
+      expect(clock.dataset.hidden).toBe("true");
+      expect(clock.dataset.visible).toBe("false");
+      expect(vi.getTimerCount()).toBe(timers - 1);
+    }
+    act(() => {
+      vi.advanceTimersByTime(2000);
+    });
+    expect(clock.textContent).toBe("10000");
+    rerender(<Stack />);
+    expect(container.querySelector("time")).toBe(clock);
+    expect(clock.textContent).toBe("12000");
+    expect(vi.getTimerCount()).toBe(timers);
+  });
+
+  it("cancels a reveal when an outer surface hides it and skips subsequent hidden switches", () => {
+    const cancel = vi.fn();
+    const original = Element.prototype.animate;
+    const animate = vi.fn(() => ({ cancel, finished: Promise.resolve() }) as unknown as Animation);
+    Element.prototype.animate = animate;
+    const entries = ["a", "b"].map((key) => ({ key, render: () => key }));
+    try {
+      const { rerender } = render(<KeepAlivePanels activeKey="a" entries={entries} />);
+      rerender(<KeepAlivePanels activeKey="b" entries={entries} />);
+      rerender(<KeepAlivePanels visible={false} activeKey="b" entries={entries} />);
+      expect(cancel).toHaveBeenCalledTimes(1);
+      rerender(<KeepAlivePanels visible={false} activeKey="a" entries={entries} />);
+      rerender(<KeepAlivePanels activeKey="a" entries={entries} />);
+      expect(animate).toHaveBeenCalledTimes(1);
+    } finally {
+      Element.prototype.animate = original;
+    }
+  });
+
   it("preserves visited panel state, hides inactive slots with data-panel-active, and evicts LRU beyond maxMounted", () => {
     const mounts: string[] = [];
     const unmounts: string[] = [];

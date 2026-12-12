@@ -5,6 +5,7 @@ import type { NestedToolCall } from "@ramulus/core";
 import { Fragment, memo, type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { useT } from "../i18n.tsx";
 import { Icon } from "../icons.tsx";
+import { ActivityLabel } from "../ui/ActivityLabel.tsx";
 import { Collapsible } from "../ui/Collapsible.tsx";
 import { formatCompactDuration } from "./labels.ts";
 import {
@@ -302,8 +303,10 @@ export const CodemodeRow = memo(function CodemodeRow({
         <span className="tool-ico" data-running={running ? "true" : undefined}>
           <ThreadIcon kind="code" live={running} failed={failed} />
         </span>
-        <span className={`v${running ? " shine" : ""}`}>{t("tool.codemode.label")}</span>
-        <span className={`tg cm-summary${running ? " shine" : ""}`} title={fullTooltip}>
+        <span className="v">
+          <ActivityLabel active={running && live}>{t("tool.codemode.label")}</ActivityLabel>
+        </span>
+        <span className="tg cm-summary" title={fullTooltip}>
           <span className="cm-summary-primary">{primarySummary}</span>
           {secondarySummary ? <span className="cm-summary-arg">{secondarySummary}</span> : null}
         </span>

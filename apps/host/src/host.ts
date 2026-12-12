@@ -2,7 +2,13 @@
 import { existsSync, mkdirSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
-import { getNativeSyncSpec, type NativeUsageRootTarget, stripNativeSyncPathEnv } from "@ramulus/agents";
+import {
+  findAgentBinary,
+  getAgentManifest,
+  getNativeSyncSpec,
+  type NativeUsageRootTarget,
+  stripNativeSyncPathEnv,
+} from "@ramulus/agents";
 import {
   type Agent,
   type AgentAdapter,
@@ -14,6 +20,7 @@ import {
   DEFAULT_COMPUTER_SETTINGS,
   DEFAULT_LIBRARY_SETTINGS,
   degradeRamulusMarkup,
+  type ExecutorId,
   type Host,
   HostConnections,
   type HostRoute,
@@ -258,6 +265,7 @@ export interface HostInstance {
 }
 
 export interface HostOptions {
+  loginSessionId?: string | undefined;
   adapters: AgentAdapter[];
   /** Environment for Vault, ProfileService, AuthService, and built-in engine. */
   env?: NodeJS.ProcessEnv;
@@ -886,6 +894,7 @@ export function createHost(rawConfig: HostConfig, options: HostOptions): HostIns
   let customAgentsRef: CustomAgentsService | null = null;
   const executors = new Executors(extensions.adapters(), repo, {
     cachePath: join(config.dataDir, "executor-cache.json"),
+    loginSessionId: options.loginSessionId,
     hostId,
     cacheScope: (id) => {
       const custom = customAgentsRef?.get(id);
@@ -903,6 +912,16 @@ export function createHost(rawConfig: HostConfig, options: HostOptions): HostIns
     managedRoot: agentSoftwareRoot(config.dataDir),
     env: getRuntimeEnv,
     hasInteractiveWork: () => runtimeRef?.hasInteractiveWork() ?? false,
+    ...(options.agentSoftware && {
+      locateBinary: async (id: ExecutorId) => {
+        const command = customAgentsRef?.get(id)?.command ?? getAgentManifest(id)?.command;
+        if (!command) return undefined;
+        const binding = repo.executorBindings(id).find((b) => b.scope.kind === "executor_default");
+        const env = { ...getRuntimeEnv(), ...binding?.envOverrides };
+        const match = await findAgentBinary(id, command, env, agentSoftwareRoot(config.dataDir), binding?.customBinary);
+        return match?.path ?? null;
+      },
+    }),
     resolveProbeOptions: (id) => {
       const launch = authResolver.resolveForTarget({ workspaceId: "", executor: id }, null);
       const env = Object.keys(launch.env).length > 0 ? { ...getRuntimeEnv(), ...launch.env } : undefined;

@@ -1,12 +1,14 @@
 // Child-process plumbing shared by every adapter: binary discovery, bounded commands,
 // process-group spawn, JSON-lines framing and clean termination.
 import { AsyncLocalStorage } from "node:async_hooks";
-import { type ChildProcessWithoutNullStreams, spawn } from "node:child_process";
+import { spawn } from "node:child_process";
+import type { EventEmitter } from "node:events";
 import { accessSync, constants, statSync } from "node:fs";
 import { access, lstat, open, stat } from "node:fs/promises";
 import { homedir, constants as osConstants, setPriority, tmpdir } from "node:os";
 import { delimiter, dirname, isAbsolute, join, resolve } from "node:path";
 import { createInterface } from "node:readline";
+import type { Readable, Writable } from "node:stream";
 import { ManagedNpmExecutor, stripAnsiEscapes } from "@ramulus/core";
 import { readManagedBinary } from "../managed-binary.ts";
 import type { AdapterOptions } from "../types.ts";
@@ -439,6 +441,84 @@ export function sanitizeChildTempEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv 
   return next ?? env;
 }
 
+interface AgentCommand extends EventEmitter {
+  stdout: Readable;
+  stderr: Readable;
+  pid?: number | undefined;
+  kill(signal: NodeJS.Signals): unknown;
+}
+
+export interface AgentChild extends AgentCommand {
+  stdin: Writable;
+}
+
+export type AgentLauncher = (spec: {
+  binary: string;
+  args: readonly string[];
+  cwd: string;
+  env: NodeJS.ProcessEnv;
+  input: boolean;
+  background: boolean;
+}) => AgentChild;
+
+// Installed only by the managed Host composition root. Never select a launcher
+// from a workspace setting, CLI argument or Agent-supplied environment variable.
+let sessionLauncher: AgentLauncher | undefined;
+
+export function setAgentSessionLauncher(launcher: AgentLauncher | undefined) {
+  sessionLauncher = launcher;
+}
+
+export function spawnAgentProcess(
+  binary: string,
+  args: readonly string[],
+  options: { env: NodeJS.ProcessEnv; cwd?: string },
+  input: true,
+): AgentChild;
+export function spawnAgentProcess(
+  binary: string,
+  args: readonly string[],
+  options: { env: NodeJS.ProcessEnv; cwd?: string },
+  input: false,
+): AgentCommand;
+export function spawnAgentProcess(
+  binary: string,
+  args: readonly string[],
+  options: { env: NodeJS.ProcessEnv; cwd?: string },
+  input: boolean,
+): AgentCommand {
+  const env = stripHostInternalEnv(sanitizeChildTempEnv(options.env));
+  if (sessionLauncher) {
+    return sessionLauncher({
+      binary,
+      args,
+      env,
+      cwd: options.cwd ?? process.cwd(),
+      input,
+      background: !!discovery.getStore(),
+    });
+  }
+  const opts = { env, cwd: options.cwd, detached: process.platform !== "win32", windowsHide: true };
+  const child = input
+    ? spawn(binary, args, { ...opts, stdio: "pipe" })
+    : spawn(binary, args, { ...opts, stdio: ["ignore", "pipe", "pipe"] });
+  lowerDiscoveryPriority(child.pid);
+  return child;
+}
+
+export function signalAgentGroup(child: Pick<AgentChild, "pid" | "kill">, signal: NodeJS.Signals) {
+  try {
+    if (process.platform === "win32" || !child.pid) child.kill(signal);
+    else process.kill(-child.pid, signal);
+  } catch {
+    try {
+      child.kill(signal);
+    } catch {
+      // Already gone.
+    }
+  }
+}
+
 /** Run a short command with a hard timeout and process-group cleanup. Never throws. */
 export function runCommand(
   binary: string,
@@ -448,25 +528,18 @@ export function runCommand(
   if (options.signal?.aborted) {
     return Promise.resolve({ ok: false, code: null, stdout: "", stderr: "", failure: "aborted" });
   }
-  const childEnv = stripHostInternalEnv(sanitizeChildTempEnv(options.env));
+
   const timeoutMs = options.timeoutMs ?? 8_000;
   const maxBuffer = 4 * 1024 * 1024;
   return new Promise((done) => {
-    let child: ReturnType<typeof spawn>;
+    let child: AgentCommand;
     try {
-      child = spawn(binary, args, {
-        env: childEnv,
-        cwd: options.cwd,
-        stdio: ["ignore", "pipe", "pipe"],
-        detached: process.platform !== "win32",
-        windowsHide: true,
-      });
+      child = spawnAgentProcess(binary, args, options, false);
     } catch (error) {
       done({ ok: false, code: null, stdout: "", stderr: "", failure: errorMessage(error) });
       return;
     }
 
-    lowerDiscoveryPriority(child.pid);
     const stdoutChunks: Buffer[] = [];
     const stderrChunks: Buffer[] = [];
     let stdoutBytes = 0;
@@ -477,19 +550,7 @@ export function runCommand(
     let timeoutTimer: NodeJS.Timeout | undefined;
     let exitDrainTimer: NodeJS.Timeout | undefined;
 
-    const killGroup = (sig: NodeJS.Signals = "SIGKILL") => {
-      if (child.pid === undefined) return;
-      try {
-        if (process.platform === "win32") child.kill(sig);
-        else process.kill(-child.pid, sig);
-      } catch {
-        try {
-          child.kill(sig);
-        } catch {
-          /* already gone */
-        }
-      }
-    };
+    const killGroup = (sig: NodeJS.Signals = "SIGKILL") => signalAgentGroup(child, sig);
 
     const readText = (chunks: Buffer[]) => (chunks.length > 0 ? Buffer.concat(chunks).toString("utf8") : "");
 
@@ -625,7 +686,7 @@ function installExitHook() {
 
 /** A spawned Agent CLI in its own process group, speaking JSON lines on stdio. */
 export class AgentProcess {
-  readonly child: ChildProcessWithoutNullStreams;
+  readonly child: AgentChild;
   readonly exited: Promise<ExitInfo>;
   #exit: ExitInfo | null = null;
   #stderr = "";
@@ -633,14 +694,7 @@ export class AgentProcess {
 
   constructor(binary: string, args: readonly string[], options: { cwd: string; env: NodeJS.ProcessEnv }) {
     installExitHook();
-    this.child = spawn(binary, args, {
-      cwd: options.cwd,
-      env: stripHostInternalEnv(sanitizeChildTempEnv(options.env)),
-      stdio: ["pipe", "pipe", "pipe"],
-      detached: process.platform !== "win32",
-      windowsHide: true,
-    });
-    lowerDiscoveryPriority(this.child.pid);
+    this.child = spawnAgentProcess(binary, args, options, true);
     live.add(this);
     this.exited = new Promise((resolveExit) => {
       const finish = (info: ExitInfo) => {
@@ -697,17 +751,7 @@ export class AgentProcess {
   }
 
   kill(signal: NodeJS.Signals): void {
-    if (this.#exit || this.child.pid === undefined) return;
-    try {
-      if (process.platform === "win32") this.child.kill(signal);
-      else process.kill(-this.child.pid, signal);
-    } catch {
-      try {
-        this.child.kill(signal);
-      } catch {
-        /* already gone */
-      }
-    }
+    if (!this.#exit) signalAgentGroup(this.child, signal);
   }
 
   /** SIGTERM the process group, SIGKILL after `graceMs`, and wait for exit. */

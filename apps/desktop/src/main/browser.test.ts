@@ -5,6 +5,7 @@ const electronMock = vi.hoisted(() => {
   const sessions = new Map<
     string,
     {
+      on: ReturnType<typeof vi.fn>;
       setPermissionRequestHandler: ReturnType<typeof vi.fn>;
       setPermissionCheckHandler: ReturnType<typeof vi.fn>;
       cookies: { set: ReturnType<typeof vi.fn> };
@@ -23,6 +24,7 @@ const electronMock = vi.hoisted(() => {
       let ses = sessions.get(partition);
       if (!ses) {
         ses = {
+          on: vi.fn(),
           setPermissionRequestHandler: vi.fn(),
           setPermissionCheckHandler: vi.fn(),
           cookies: { set: vi.fn(async () => {}) },
@@ -478,6 +480,9 @@ describe("browser webview security boundary", () => {
     guestEvents.get("will-navigate")?.({ preventDefault: preventNav }, "javascript:alert(1)");
     expect(preventNav).toHaveBeenCalledOnce();
 
+    const bind = handlers.get("ramulus:browser-bind-session");
+    expect(() => bind?.(win, 999, null)).not.toThrow();
+    expect(() => bind?.(win, 999, "other")).toThrow("Unknown browser guest");
     // Owned guest succeeds; foreign guest id is rejected.
     const captureHandler = handlers.get("ramulus:browser-capture");
     await expect(captureHandler?.(win, 77, undefined)).resolves.toEqual({

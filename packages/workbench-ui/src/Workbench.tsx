@@ -68,7 +68,6 @@ import { resolveDisplayScale, ShellContext, setActiveCssZoom, syncViewportNow, u
 import { buildDeviceEnvironment, DeviceEnvironmentContext, useInputModality } from "./shell/environment.ts";
 import { Shell } from "./shell/Shell.tsx";
 import type { DestDef } from "./shell/types.ts";
-import { useWorkbenchCustomBackdropUrl } from "./state/ambient-backdrop.ts";
 import { type DraftMaterial, draftBlobStore } from "./state/draft-store.ts";
 import { ensureBundledFontsLoaded } from "./state/font-loader.ts";
 import { activeKey } from "./state/layout.ts";
@@ -101,6 +100,7 @@ import {
   resolveEffectivePalette,
   syncSystemChromeColor,
 } from "./theme-transition.ts";
+import { BackdropPhoto } from "./ui/BackdropPhoto.tsx";
 import { ErrorBoundary } from "./ui/errors.tsx";
 import { deferredSurface } from "./ui/lazy-chunk.tsx";
 import { OverlayLayer, OverlayProvider, useOverlays } from "./ui/overlays.tsx";
@@ -298,7 +298,6 @@ function ThemeSync({ platform, persistBootCache = true }: { platform: WorkbenchP
   const nativeActive = translucency && (surfaceGlass > 0 || stageGlassUnit > 0);
   const backdropActive =
     !reducedTransparency && !nativeActive && backdrop !== "none" && (surfaceGlass > 0 || stageGlassUnit > 0);
-  const customBackdropUrl = useWorkbenchCustomBackdropUrl(backdropActive && backdrop === "custom");
 
   useLayoutEffect(() => {
     const root = document.documentElement;
@@ -484,9 +483,7 @@ function ThemeSync({ platform, persistBootCache = true }: { platform: WorkbenchP
     return () => window.removeEventListener("ramulus:tier-change", syncChrome);
   }, []);
 
-  return customBackdropUrl ? (
-    <div className="rm-backdrop-img" style={{ backgroundImage: `url(${customBackdropUrl})` }} aria-hidden="true" />
-  ) : null;
+  return (nativeActive || backdropActive) && backdrop === "custom" ? <BackdropPhoto native={nativeActive} /> : null;
 }
 
 type DeepLinkDetail = {
@@ -1646,9 +1643,9 @@ function Root({
       handleDeepLink(item);
     }
 
-    // Consume PWA shortcut (`/?shortcut=new|pet|attention`), Web Share Target, or cold-start Web Push deep links (`/?host=&agent=`).
+    // Consume PWA shortcuts, the launcher's install link, Web Share Target or cold-start Web Push deep links.
     type WebLaunchIntent = {
-      shortcut?: "new" | "pet" | "attention";
+      shortcut?: "new" | "pet" | "attention" | "install";
       shareText?: string;
       hostId?: string;
       agentId?: string;
@@ -1686,7 +1683,12 @@ function Root({
         return true;
       }
       delete win.__ramulusPendingLaunchIntent;
-      if (intent.shortcut === "pet") {
+      if (intent.shortcut === "install" && platform.webApp) {
+        // Let the browser request installation only after a user click. Normal launches still offer onboarding.
+        autoOnboardAttempted.current = true;
+        if (ui.getState().onboarding) api.closeOnboarding(false);
+        api.openSettings("general", "webApp.install");
+      } else if (intent.shortcut === "pet") {
         api.go("pet");
       } else if (intent.shortcut === "attention") {
         api.go("workbench");

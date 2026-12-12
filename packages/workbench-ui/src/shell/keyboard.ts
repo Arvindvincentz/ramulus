@@ -43,6 +43,8 @@ export interface KeyboardState {
   viewportHeight: number;
   /** Interpolate a single large viewport resize; follow smaller keyboard frames directly. */
   viewportDurationMs: number;
+  /** Width of the layout used to measure the keyboard and its moving surfaces. */
+  stableWidth: number;
   /** Last known layout viewport height when the keyboard was closed (for stable FormTier evaluation). */
   stableHeight: number;
 }
@@ -72,6 +74,13 @@ const STREAMING_STEP_WINDOW_MS = 135;
 const STREAM_IDLE_SETTLE_MS = 75;
 const FULL_KEYBOARD_THRESHOLD_PX = 100;
 const ACCESSORY_BAR_MIN_PX = 36;
+const LAYOUT_WIDTH_TOLERANCE_PX = 20;
+
+/** A visual viewport event can precede the shell's resize frame. Never use
+ * the next orientation's height with the previous orientation's width. */
+export function keyboardLayoutHeight(kb: KeyboardState, width: number): number {
+  return kb.rawHeight > 0 && Math.abs(width - kb.stableWidth) <= LAYOUT_WIDTH_TOLERANCE_PX ? kb.stableHeight : 0;
+}
 
 function roundSubpixel(value: number): number {
   return Math.round(value * 100) / 100;
@@ -134,6 +143,7 @@ let state: KeyboardState = {
   viewportOffsetTop: 0,
   viewportHeight: typeof window !== "undefined" ? window.innerHeight : 900,
   viewportDurationMs: 0,
+  stableWidth: typeof window !== "undefined" ? window.innerWidth : 1440,
   stableHeight: typeof window !== "undefined" ? window.innerHeight : 900,
 };
 
@@ -143,7 +153,6 @@ let nativeTargetRaw: number | null = null;
 let nativeDurationOverride: number | null = null;
 let nativeEasingOverride: string | null = null;
 let nativePhaseOverride: KeyboardPhase | null = null;
-let lastWidth = typeof window !== "undefined" ? window.innerWidth : 1440;
 let viewportTransitionUntil = 0;
 let lastViewportResizeAt = 0;
 let lastViewportDelta = 0;
@@ -188,9 +197,10 @@ function computeNext(): void {
   const vvOccludedRaw = Math.max(0, visualShrink - vvOffsetTop);
   const editableFocused = hasFocusedEditable();
   // Keep the pre-focus height through small IME frames, including dismissal after blur.
-  const widthChanged = Math.abs(innerW - lastWidth) > 20;
-  if (widthChanged) lastWidth = innerW;
-  const trackingLayout = editableFocused || (state.open && nativePhaseOverride !== "closed");
+  const widthChanged = Math.abs(innerW - state.stableWidth) > LAYOUT_WIDTH_TOLERANCE_PX;
+  const stableWidth = widthChanged ? innerW : state.stableWidth;
+  const trackingLayout =
+    editableFocused || ((state.open || state.phase === "closing") && nativePhaseOverride !== "closed");
   const stableHeight =
     widthChanged || (!trackingLayout && visualShrink < ACCESSORY_BAR_MIN_PX && nativeRaw === 0)
       ? innerH
@@ -207,14 +217,6 @@ function computeNext(): void {
   } else if (vvOccludedRaw >= ACCESSORY_BAR_MIN_PX && editableFocused && isAppleTouchUA()) {
     // iPadOS shortcut accessory bar above external keyboard (~44-55px)
     vvNetRaw = vvOccludedRaw;
-  }
-
-  // Once the browser viewport catches up after a native close, release the close override so
-  // subsequent browser resizes or non-streaming native events use normal transition timing.
-  if (nativePhaseOverride === "closed" && nativeRaw === 0 && vvOccludedRaw === 0 && shrunkAfterBaseline === 0) {
-    nativePhaseOverride = null;
-    nativeDurationOverride = null;
-    nativeTargetRaw = null;
   }
 
   // Native callbacks already describe the IME. A lagging visualViewport on dismissal
@@ -250,10 +252,13 @@ function computeNext(): void {
     else if (!open && prevOpen) phase = "closing";
     else if (growing && (inset > 0 || rawHeight >= ACCESSORY_BAR_MIN_PX)) phase = "opening";
     else if (shrinking && (prevOpen || state.inset > 0 || state.rawHeight >= ACCESSORY_BAR_MIN_PX)) phase = "closing";
-    else if (open) phase = state.phase === "opening" ? "opening" : "open";
-    else phase = state.phase === "closing" ? "closing" : "closed";
+    // A resize and a scroll notification often describe the same frame.
+    // Keep the active direction until idle, even below the visibility threshold.
+    else if (state.phase !== "opening" && state.phase !== "closing") phase = open ? "open" : "closed";
   }
-  if (durationMs === 0 && !nativePhaseOverride) phase = open ? "open" : "closed";
+  // A rotation can increase the visible height AND the inset together. Neither
+  // change is an IME gesture. Publish the new bounds together before paint.
+  if ((widthChanged || durationMs === 0) && !nativePhaseOverride) phase = open ? "open" : "closed";
   const now = performance.now();
   const vpDelta = viewportHeight - state.viewportHeight;
   const insetDelta = inset - state.inset;
@@ -270,11 +275,12 @@ function computeNext(): void {
   } else if (effectiveDelta !== 0 && (rawHeight > 0 || state.rawHeight > 0 || inset > 0 || state.inset > 0)) {
     const sameDirection = lastViewportDelta !== 0 && Math.sign(effectiveDelta) === Math.sign(lastViewportDelta);
     const rapidFollowup = lastViewportResizeAt > 0 && now - lastViewportResizeAt <= STREAMING_STEP_WINDOW_MS;
-    const jumpThreshold = appleTouch
-      ? ACCESSORY_BAR_MIN_PX
-      : isAndroidUA()
-        ? ANDROID_H5_JUMP_THRESHOLD_PX
-        : FULL_KEYBOARD_THRESHOLD_PX;
+    const jumpThreshold =
+      appleTouch || (prevOpen && open && state.phase === "open")
+        ? ACCESSORY_BAR_MIN_PX
+        : isAndroidUA()
+          ? ANDROID_H5_JUMP_THRESHOLD_PX
+          : FULL_KEYBOARD_THRESHOLD_PX;
     // Distinguish genuine live streaming frames (incremental steps on Android/Blink) from a 2-event
     // accessory-bar + full-keyboard jump. Apple WebKit (iOS/iPadOS Safari & Standalone PWA) NEVER
     // streams 60fps visualViewport frames: rapid consecutive events are `resize` + `scroll` /
@@ -305,6 +311,15 @@ function computeNext(): void {
   }
   const viewportDurationMs = now < viewportTransitionUntil ? activeViewportJumpMs || jumpMs : 0;
 
+  // Consume the terminal native frame *before* releasing its override. Treating
+  // it as a browser resize starts a second, synthetic close after Android stops.
+  if (nativePhaseOverride === "closed" && nativeRaw === 0 && vvOccludedRaw === 0 && shrunkAfterBaseline === 0) {
+    nativePhaseOverride = null;
+    nativeDurationOverride = null;
+    nativeEasingOverride = null;
+    nativeTargetRaw = null;
+  }
+
   if (
     state.inset === inset &&
     state.rawHeight === rawHeight &&
@@ -316,6 +331,7 @@ function computeNext(): void {
     state.viewportOffsetTop === vvOffsetTop &&
     state.viewportHeight === viewportHeight &&
     state.viewportDurationMs === viewportDurationMs &&
+    state.stableWidth === stableWidth &&
     state.stableHeight === stableHeight
   ) {
     return;
@@ -332,6 +348,7 @@ function computeNext(): void {
     viewportOffsetTop: vvOffsetTop,
     viewportHeight,
     viewportDurationMs,
+    stableWidth,
     stableHeight,
   };
   notifyListeners();
@@ -442,6 +459,14 @@ export function getKeyboardState(): KeyboardState {
   return state;
 }
 
+/** Recheck line wrapping after the shell has committed the new dock widths.
+ * A narrow split may be several lines taller than on the viewport event. */
+export function revealRotatedDraft(zoom: number): void {
+  if (state.open && document.activeElement?.closest(".newwrap > .dock")) {
+    keyboardMotionMod?.ensureFocusedEditableVisible(state, zoom);
+  }
+}
+
 export function subscribeKeyboard(listener: (next: KeyboardState) => void): () => void {
   attach();
   listeners.add(listener);
@@ -459,6 +484,7 @@ const ZERO_STATE: KeyboardState = {
   viewportOffsetTop: 0,
   viewportHeight: 900,
   viewportDurationMs: 0,
+  stableWidth: 1440,
   stableHeight: 900,
 };
 
@@ -504,14 +530,16 @@ export function useKeyboardStyles(
     let previous: KeyboardState | undefined;
     let previousViewportLoss = -1;
     let previousVisible: boolean | undefined;
+    let previousOffset: number | undefined;
 
     const commitLayout = (kb: KeyboardState, opts?: { stateOnly?: boolean }) => {
       const appEl = appTarget?.current ?? null;
-      const visible = keyboardVisible(kb) || (kb.phase === "opening" && (kb.targetHeight ?? 0) > 0);
-      if (previous?.viewportOffsetTop !== kb.viewportOffsetTop) {
+      const visible = keyboardVisible(kb);
+      if (previousOffset !== kb.viewportOffsetTop) {
+        previousOffset = kb.viewportOffsetTop;
         style.setProperty("--vv-offset-top", `${kb.viewportOffsetTop}px`);
       }
-      if (previous?.phase !== kb.phase) el.dataset.kbState = kb.phase;
+      if (el.dataset.kbState !== kb.phase) el.dataset.kbState = kb.phase;
       if (previousVisible !== visible) {
         previousVisible = visible;
         if (visible) {
@@ -528,13 +556,12 @@ export function useKeyboardStyles(
           }
         }
       }
-      if (opts?.stateOnly) {
-        previous = {
-          ...kb,
-          inset: previous?.inset ?? kb.inset,
-          viewportHeight: previous?.viewportHeight ?? kb.viewportHeight,
-        };
-        return;
+      // A metadata-only write must not consume the pending geometry or easing.
+      if (opts?.stateOnly) return;
+      // Resizes-content browsers can become wider than tall while typing.
+      // Keep portrait controls sized against the unoccluded tablet.
+      if (appEl && (previous?.stableWidth !== kb.stableWidth || previous.stableHeight !== kb.stableHeight)) {
+        appEl.toggleAttribute("data-portrait", kb.stableWidth < kb.stableHeight);
       }
       // resizes-content browsers have already moved the layout. Release the bottom
       // navigation's clearance there as well as on overlay-keyboard platforms.
@@ -546,19 +573,19 @@ export function useKeyboardStyles(
       if (previous?.inset !== kb.inset || !style.getPropertyValue("--kb-inset")) {
         style.setProperty("--kb-inset", `${kb.inset}px`);
       }
-      const isNative = nativeRaw > 0 || nativePhaseOverride !== null;
-      const duration = isNative ? kb.durationMs : kb.viewportDurationMs;
-      const timing = `${duration}ms`;
-      if (style.getPropertyValue("--kb-duration") !== timing) style.setProperty("--kb-duration", timing);
+      // Settling a discrete jump changes the phase but moves no pixels. Avoid
+      // invalidating every descendant by resetting inherited timing at idle.
+      if (previous?.inset !== kb.inset || previous?.viewportHeight !== kb.viewportHeight) {
+        const isNative = nativeRaw > 0 || nativePhaseOverride !== null;
+        const timing = `${isNative ? kb.durationMs : kb.viewportDurationMs}ms`;
+        if (style.getPropertyValue("--kb-duration") !== timing) style.setProperty("--kb-duration", timing);
+      }
       if (previous?.easing !== kb.easing) style.setProperty("--kb-ease", kb.easing);
       if (
         fitViewport &&
         (previous?.viewportHeight !== kb.viewportHeight || !style.getPropertyValue("--keyboard-viewport-height"))
       ) {
         style.setProperty("--keyboard-viewport-height", `${kb.viewportHeight / zoom}px`);
-      }
-      if (fitViewport && previous?.viewportDurationMs !== kb.viewportDurationMs) {
-        style.setProperty("--keyboard-viewport-duration", `${kb.viewportDurationMs}ms`);
       }
       previous = kb;
     };
@@ -600,10 +627,28 @@ export function useKeyboardStyles(
 
     apply(getKeyboardState());
     const unsubscribe = subscribeKeyboard(apply);
+    // A centered draft can grow below the caret as it wraps or gains
+    // attachments. Keep its send row in view without scrolling the document.
+    let draftObserver: ResizeObserver | undefined;
+    const stopDraftObserver = () => {
+      draftObserver?.disconnect();
+      draftObserver = undefined;
+    };
+    const observeDraft = (target: Element | null) => {
+      stopDraftObserver();
+      const dock = target?.closest(".newwrap > .dock");
+      if (!dock || typeof ResizeObserver === "undefined") return;
+      draftObserver = new ResizeObserver(() => {
+        if (state.phase === "open" && dock.contains(document.activeElement)) motion?.revealFocused(state, zoom);
+      });
+      draftObserver.observe(dock);
+    };
+    observeDraft(document.activeElement);
     let revealRaf = 0;
     const onFocusInReveal = (ev: FocusEvent) => {
-      if (!state.open || state.phase !== "open") return;
       if (!isEditableElement(ev.target as Element | null)) return;
+      observeDraft(ev.target as Element);
+      if (!state.open || state.phase !== "open") return;
       if (typeof requestAnimationFrame !== "function") return;
       cancelAnimationFrame(revealRaf);
       revealRaf = requestAnimationFrame(() => {
@@ -612,11 +657,14 @@ export function useKeyboardStyles(
       });
     };
     document.addEventListener("focusin", onFocusInReveal, true);
+    document.addEventListener("focusout", stopDraftObserver, true);
     return () => {
       disposed = true;
       unsubscribe();
       cancelAnimationFrame(revealRaf);
       document.removeEventListener("focusin", onFocusInReveal, true);
+      document.removeEventListener("focusout", stopDraftObserver, true);
+      stopDraftObserver();
       motion?.dispose();
       for (const key of [
         "--kb-inset",
@@ -625,7 +673,6 @@ export function useKeyboardStyles(
         "--kb-ease",
         "--vv-offset-top",
         "--keyboard-viewport-height",
-        "--keyboard-viewport-duration",
       ]) {
         style.removeProperty(key);
       }
@@ -633,6 +680,7 @@ export function useKeyboardStyles(
       delete el.dataset.kbOpen;
       const appEl = appTarget?.current ?? null;
       if (appEl) {
+        delete appEl.dataset.portrait;
         delete appEl.dataset.kbOpen;
         delete appEl.dataset.mobileKeyboard;
       }

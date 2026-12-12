@@ -19,6 +19,7 @@ describe("official-urls", () => {
     expect(RAMULUS_URLS.webApp).toBe("https://ramulus.app");
     expect(RAMULUS_URLS.cloudApi).toBe("https://api.ramulus.app");
     expect(RAMULUS_URLS.cloudRelay).toBe("wss://relay.ramulus.app");
+    expect(RAMULUS_URLS.githubInstallers).toBe(`${RAMULUS_URLS.githubReleases}/tag/v0.1.0-beta.1`);
     expect(RAMULUS_URLS.github).toBe("https://github.com/ramulus-ai/ramulus");
   });
 

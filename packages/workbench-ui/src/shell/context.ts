@@ -15,7 +15,7 @@ export { useKeyboardInset };
 export const ShellContext = createContext<ShellApi | null>(null);
 export const TabVisibilityContext = createContext(false);
 
-/** True when the enclosing tab or Stage scope is kept alive while hidden. */
+/** True when the enclosing tab, Stage scope or keep-alive panel is hidden. */
 export function useTabHidden(): boolean {
   return useContext(TabVisibilityContext);
 }

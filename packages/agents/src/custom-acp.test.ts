@@ -497,6 +497,14 @@ describe("Custom ACP Agent factory & handshake tester", () => {
     expect(launchPlusNativeAdapter.capabilities().permissionModes).toEqual(["read-only", "auto", "full"]);
   });
 
+  it("reports unavailable discovery when a custom Agent cannot clean up a catalog session", async () => {
+    const adapter = createCustomAcpAdapter(sampleDef, { env: { PATH: process.env.PATH } });
+    const readiness = await adapter.probe();
+    expect(readiness.status).toBe("ready");
+    expect(readiness.capabilities).toMatchObject({ modelCatalog: false, modelEffortOptions: false });
+    expect(readiness.probeFailure).toBeUndefined();
+  });
+
   it("dynamically enables modelEffortOptions on Custom ACP agents advertising thought_level + session/delete", async () => {
     const adapter = createCustomAcpAdapter(
       CustomAcpAgent.parse({

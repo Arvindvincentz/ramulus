@@ -26,6 +26,7 @@ test("doctor explains on-demand startup without masking service failures or fetc
   for (const folder of ["cli", "desktop", "host", "launcher"]) mkdirSync(join(dir, folder));
   for (const file of [
     "launcher/main.mjs",
+    "launcher/pwa.mjs",
     "launcher/assets.mjs",
     "launcher/update.mjs",
     "desktop/app.mjs",

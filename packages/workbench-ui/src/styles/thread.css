@@ -3311,6 +3311,19 @@ button.act-line:active {
 .live .live-activity > b {
   flex: none;
 }
+/* A cached tool or reasoning row may still carry its last live status. */
+.conv[data-executing="false"] .shine > [data-label],
+.conv[data-executing="false"] .activity-stack[data-live="true"] > .m.tight:not(:last-child)::before {
+  display: none;
+}
+.conv[data-executing="false"] .ti.is-live,
+.conv[data-executing="false"] .ti.is-live > .ti-layer,
+.conv[data-executing="false"] .tool-ico[data-running="true"]::after,
+.conv[data-executing="false"] .live-halo,
+.conv[data-executing="false"] .todo li.cur .bx-pulse,
+.conv[data-executing="false"] .stopb::before {
+  animation: none;
+}
 .live-detail {
   min-width: 0;
   overflow: hidden;
@@ -3390,12 +3403,14 @@ button.act-line:active {
   color: inherit;
   contain: layout style;
 }
-.ti.is-live {
-  will-change: transform;
-}
-.ti > svg {
+.ti-layer,
+.ti svg {
+  grid-area: 1 / 1;
+  display: block;
   width: 16px;
   height: 16px;
+}
+.ti svg {
   stroke: currentColor;
   stroke-width: 1.5;
   stroke-linecap: round;
@@ -3428,9 +3443,6 @@ button.act-line:active {
     transform: rotate(18deg) scale(1.06);
   }
 }
-.ti-think .ti-orbit {
-  transform-origin: 9px 9px;
-}
 .ti-cluster .ti-orbit-slow,
 .ti-mcp .ti-orbit-slow,
 .ti-other .ti-orbit-slow {
@@ -3444,68 +3456,113 @@ button.act-line:active {
     transform: rotate(35deg);
   }
 }
-.ti-work .ti-chrono-arc {
-  transform-origin: 9px 9px;
-}
-.ti-search .ti-lens {
-  transform-origin: 8px 8px;
-}
-.ti-edit .ti-nib,
-.ti-write .ti-nib {
-  transform-origin: 9px 9px;
-}
-.ti-read .ti-scan {
-  transform-origin: 6.1px 0;
-}
-.ti-reply .ti-quill {
-  transform-origin: 3.2px 0;
-}
-.ti-edit .ti-inkline,
-.ti-write .ti-inkline {
-  transform-origin: 3px 15.1px;
-}
-.ti-fetch .ti-wave {
-  transform-origin: 12px 6px;
-}
 .ti.is-live {
   contain: strict;
-  will-change: transform, opacity;
 }
-/* Drive live ThreadIcons strictly on the promoted whole-icon container so Chromium never runs
-   per-frame main-thread Skia SVG child repaints across concurrent active threads. */
+/* Only move the outer layers. Keep each SVG drawing static. */
 .ti.is-live svg * {
   animation: none;
 }
 @media (prefers-reduced-motion: no-preference) {
-  .ti-think.is-live,
-  .ti-agent.is-live,
-  .ti-plan.is-live,
-  .ti-waiting.is-live,
-  .ti-work.is-live {
-    animation: ti-whole-breathe 2.4s cubic-bezier(0.45, 0, 0.55, 1) infinite;
+  .ti-work.is-live > .ti-chrono-rotor {
+    animation: ti-spin calc(2 * var(--motion-activity)) linear infinite;
   }
-  .ti-cluster.is-live,
-  .ti-mcp.is-live,
-  .ti-other.is-live {
-    animation: ti-spin 5.2s linear infinite;
+  .ti-think.is-live > .ti-spark {
+    animation: ti-star-breathe 2.6s cubic-bezier(0.45, 0, 0.55, 1) infinite;
   }
-  .ti-execute.is-live,
-  .ti-code.is-live,
-  .ti-read.is-live,
-  .ti-reply.is-live,
-  .ti-fetch.is-live {
-    animation: ti-whole-pulse 1.85s ease-in-out infinite;
+  .ti-think.is-live > .ti-mote-a,
+  .ti-think.is-live > .ti-mote-b {
+    animation:
+      ti-spin 6.4s linear infinite,
+      ti-mote-twinkle calc(2 * var(--motion-activity)) ease-in-out infinite;
   }
-  .ti-search.is-live,
-  .ti-edit.is-live,
-  .ti-write.is-live {
-    animation: ti-whole-float 2.1s ease-in-out infinite;
+  .ti-think.is-live > .ti-mote-b {
+    animation-delay: 0s, var(--motion-activity);
   }
-  .ti-sending.is-live {
-    animation: ti-launch-rise 1.45s cubic-bezier(0.45, 0, 0.55, 1) infinite;
+  .ti-execute.is-live > .ti-prompt,
+  .ti-code.is-live > .ti-prompt {
+    animation: ti-prompt-nudge 1.5s ease-in-out infinite;
+  }
+  .ti-execute.is-live > .ti-cursor,
+  .ti-code.is-live > .ti-cursor {
+    animation: ti-cursor-pulse 1.3s ease-in-out infinite;
   }
   .cm-st.is-running::after {
     animation: ti-cursor-pulse 1.2s ease-in-out infinite;
+  }
+  /* Anchor each line to its left edge in the shared 18-unit viewBox. */
+  .ti-read.is-live > .ti-scan-1,
+  .ti-read.is-live > .ti-scan-2,
+  .ti-read.is-live > .ti-scan-3 {
+    transform-origin: 34% center;
+    animation: ti-scan-sweep calc(1.5 * var(--motion-activity)) ease-in-out infinite;
+  }
+  .ti-read.is-live > .ti-scan-2 {
+    animation-delay: calc(2 * var(--motion-feedback));
+  }
+  .ti-read.is-live > .ti-scan-3 {
+    animation-delay: calc(4 * var(--motion-feedback));
+  }
+  .ti-reply.is-live > .ti-quill-1,
+  .ti-reply.is-live > .ti-quill-2,
+  .ti-reply.is-live > .ti-quill-3 {
+    transform-origin: 18% center;
+    animation: ti-scan-sweep 1.45s ease-in-out infinite;
+  }
+  .ti-reply.is-live > .ti-quill-2 {
+    animation-delay: var(--motion-overlay);
+  }
+  .ti-reply.is-live > .ti-quill-3 {
+    animation-delay: calc(2 * var(--motion-overlay));
+  }
+  .ti-search.is-live {
+    animation: ti-lens-sweep 2.4s ease-in-out infinite;
+  }
+  .ti-search.is-live > .ti-lens-dot {
+    animation: ti-mote-twinkle 1.5s ease-in-out infinite;
+  }
+  .ti-edit.is-live > .ti-nib,
+  .ti-write.is-live > .ti-nib {
+    animation: ti-nib-glide 1.75s ease-in-out infinite;
+  }
+  .ti-edit.is-live > .ti-inkline,
+  .ti-write.is-live > .ti-inkline {
+    transform-origin: 16.67% center;
+    animation: ti-ink-draw 1.75s ease-in-out infinite;
+  }
+  .ti-fetch.is-live > .ti-wave-1,
+  .ti-fetch.is-live > .ti-wave-2 {
+    transform-origin: 66.67% 33.33%;
+    animation: ti-wave-ping 1.8s ease-out infinite;
+  }
+  .ti-fetch.is-live > .ti-wave-2 {
+    animation-delay: 340ms;
+  }
+  .ti-agent.is-live > .ti-branch {
+    stroke-dasharray: 2.2 1.8;
+    transform-origin: 29% 42%;
+    animation: ti-dash-flow 1.4s ease-in-out infinite;
+  }
+  .ti-agent.is-live > .ti-agent-node {
+    transform-origin: 71% 74%;
+    animation: ti-star-breathe 1.8s ease-in-out infinite;
+  }
+  .ti-cluster.is-live > .ti-orbit,
+  .ti-mcp.is-live > .ti-orbit,
+  .ti-other.is-live > .ti-orbit {
+    animation: ti-spin 5.2s linear infinite;
+  }
+  .ti-cluster.is-live > .ti-core,
+  .ti-mcp.is-live > .ti-core,
+  .ti-other.is-live > .ti-core {
+    animation: ti-star-breathe calc(2 * var(--motion-activity)) ease-in-out infinite;
+  }
+  .ti-sending.is-live > .ti-launch {
+    animation: ti-launch-rise 1.45s cubic-bezier(0.45, 0, 0.55, 1) infinite;
+  }
+  .ti-plan.is-live,
+  .ti-waiting.is-live {
+    animation: ti-whole-breathe 2.4s cubic-bezier(0.45, 0, 0.55, 1) infinite;
   }
   [data-tab-hidden="true"] .ti.is-live,
   [data-tab-hidden="true"] .ti.is-live *,
@@ -3533,26 +3590,33 @@ button.act-line:active {
     opacity: 1;
   }
 }
-@keyframes ti-whole-pulse {
+@keyframes ti-star-breathe {
   0%,
   100% {
-    transform: translate3d(0, 0, 0);
-    opacity: 0.68;
-  }
-  50% {
-    transform: translate3d(0, -0.5px, 0);
-    opacity: 1;
-  }
-}
-@keyframes ti-whole-float {
-  0%,
-  100% {
-    transform: translate3d(-0.5px, 0.3px, 0);
+    transform: scale(0.88);
     opacity: 0.78;
   }
   50% {
-    transform: translate3d(0.6px, -0.5px, 0);
+    transform: scale(1.08);
     opacity: 1;
+  }
+}
+@keyframes ti-mote-twinkle {
+  0%,
+  100% {
+    opacity: 0.35;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+@keyframes ti-prompt-nudge {
+  0%,
+  100% {
+    transform: translateX(0);
+  }
+  50% {
+    transform: translateX(1.1px);
   }
 }
 @keyframes ti-cursor-pulse {
@@ -3561,6 +3625,77 @@ button.act-line:active {
     opacity: 0.22;
   }
   50% {
+    opacity: 1;
+  }
+}
+@keyframes ti-scan-sweep {
+  0%,
+  100% {
+    opacity: 0.35;
+    transform: scaleX(0.82);
+  }
+  45% {
+    opacity: 1;
+    transform: scaleX(1.04);
+  }
+}
+@keyframes ti-lens-sweep {
+  0%,
+  100% {
+    transform: translate(-0.6px, -0.5px);
+  }
+  33% {
+    transform: translate(0.8px, -0.3px);
+  }
+  66% {
+    transform: translate(0.2px, 0.8px);
+  }
+}
+@keyframes ti-nib-glide {
+  0%,
+  100% {
+    transform: translate(-1.2px, 0.3px) rotate(0deg);
+  }
+  50% {
+    transform: translate(1.3px, -0.5px) rotate(-7deg);
+  }
+}
+@keyframes ti-ink-draw {
+  0% {
+    transform: scaleX(0.14);
+    opacity: 0.42;
+  }
+  58% {
+    transform: scaleX(1);
+    opacity: 1;
+  }
+  100% {
+    transform: scaleX(0.14);
+    opacity: 0.35;
+  }
+}
+@keyframes ti-wave-ping {
+  0% {
+    transform: scale(0.92);
+    opacity: 0.25;
+  }
+  40% {
+    transform: scale(1.06);
+    opacity: 1;
+  }
+  100% {
+    transform: scale(1.12);
+    opacity: 0.2;
+  }
+}
+@keyframes ti-dash-flow {
+  0%,
+  100% {
+    transform: scale(0.94);
+    opacity: 0.42;
+  }
+  50% {
+    transform: scale(1.03);
     opacity: 1;
   }
 }
@@ -3599,24 +3734,9 @@ button.act-line:active {
   .live-halo {
     animation: live-halo-breathe 4.2s cubic-bezier(0.45, 0, 0.55, 1) infinite;
   }
-  .live-beacon {
-    animation: live-beacon-breathe 2.8s cubic-bezier(0.45, 0, 0.55, 1) infinite;
-  }
   .live .live-activity,
   .live-digest {
     animation: live-activity-fade var(--motion-overlay) var(--ease-soft) both;
-  }
-  .act-line .shine,
-  .live .shine,
-  .tool .shine {
-    color: color-mix(in oklab, var(--text) 88%, var(--brand-accent));
-    contain: style paint;
-    will-change: opacity;
-    animation: tool-step-running 1.9s cubic-bezier(0.42, 0, 0.58, 1) infinite;
-  }
-  .act-line.is-live .act-ico {
-    animation: live-ico-pulse 2.4s ease-in-out infinite;
-    will-change: transform, opacity;
   }
   /* GPU-composited traveling light pulse gliding down the 1px activity spine (zero background-position repaint). */
   .activity-stack[data-live="true"] > .m.tight:not(:last-child)::before {
@@ -3636,7 +3756,6 @@ button.act-line:active {
       transparent 100%
     );
     animation: spine-pulse 2.2s cubic-bezier(0.45, 0, 0.55, 1) infinite;
-    will-change: transform, opacity;
   }
   .tool-ico[data-running="true"]::after {
     animation: running-dot-pulse 1.8s ease-in-out infinite;
@@ -3668,34 +3787,12 @@ button.act-line:active {
     opacity: 1;
   }
 }
-@keyframes live-beacon-breathe {
-  0%,
-  100% {
-    transform: scale(0.95);
-    opacity: 0.85;
-  }
-  50% {
-    transform: scale(1.04);
-    opacity: 1;
-  }
-}
 @keyframes live-activity-fade {
   from {
     opacity: 0.3;
   }
   to {
     opacity: 1;
-  }
-}
-@keyframes live-ico-pulse {
-  0%,
-  100% {
-    opacity: 0.78;
-    transform: scale(0.96);
-  }
-  50% {
-    opacity: 1;
-    transform: scale(1.04);
   }
 }
 @keyframes spine-pulse {
@@ -3723,15 +3820,6 @@ button.act-line:active {
   50% {
     transform: scale(1.06);
     opacity: 0.96;
-  }
-}
-@keyframes tool-step-running {
-  0%,
-  100% {
-    opacity: 0.58;
-  }
-  50% {
-    opacity: 1;
   }
 }
 @keyframes tail-line-in {
@@ -3935,10 +4023,6 @@ button.act-line:active {
 .jump-dock[data-visible="true"] > .jump {
   pointer-events: auto;
 }
-.jump-dock[data-visible="false"] .jump-pulse,
-.jump-dock[data-visible="false"] .jump.is-live .i {
-  animation-play-state: paused;
-}
 .jump-dock[data-visible="false"] > .jump {
   -webkit-backdrop-filter: none;
   backdrop-filter: none;
@@ -3988,13 +4072,16 @@ button.act-line:active {
   background: var(--status-running);
   flex: none;
 }
-/* Finite entrance cues inside the frosted `.jump` pill so `backdrop-filter` is never forced to re-blur at 60/120Hz. */
+/* Only animate the two small marks. A hidden dock has no running animations. */
 @media (prefers-reduced-motion: no-preference) {
-  .jump-pulse {
+  .jump-dock[data-visible="true"] .jump.is-att .jump-pulse {
     animation: running-dot-pulse 1.8s ease-in-out 2;
   }
-  .jump.is-live .i {
-    animation: jump-arrow-bob 1.2s ease-in-out 2;
+  .jump-dock[data-visible="true"] .jump.is-live .jump-pulse {
+    animation: running-dot-pulse 1.8s ease-in-out infinite;
+  }
+  .jump-dock[data-visible="true"] .jump.is-live .i {
+    animation: jump-arrow-bob var(--motion-activity) ease-in-out infinite;
   }
 }
 @keyframes jump-arrow-bob {
@@ -5423,6 +5510,7 @@ button.act-line:active {
   display: inline-flex;
   align-items: center;
   gap: 3.5px;
+  max-width: 10em;
   height: 19px;
   padding: 0 6px 0 5px;
   border-radius: var(--radius-pill);
@@ -5435,6 +5523,11 @@ button.act-line:active {
   transition:
     background var(--motion-surface) var(--ease-standard),
     color var(--motion-surface) var(--ease-standard);
+}
+.chip.model .ef-txt {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
 }
 .chip.model .ef-dot {
   width: 5.5px;
@@ -6982,7 +7075,7 @@ button.act-line:active {
 .starter {
   display: flex;
   align-items: center;
-  gap: 9px;
+  gap: var(--space-1);
   min-width: 0;
   padding: 6px 10px;
   border-radius: var(--radius-control);
@@ -6999,7 +7092,7 @@ button.act-line:active {
     background: color-mix(in oklab, var(--text) 3.8%, transparent);
     color: var(--text);
   }
-  .starter:hover .si {
+  .starter:hover .amark {
     opacity: 1;
   }
   .starter:hover .go {
@@ -7011,29 +7104,16 @@ button.act-line:active {
   outline: var(--focus-ring-width) solid var(--focus);
   outline-offset: -2px;
 }
-.starter .si {
-  width: 18px;
-  height: 18px;
-  flex: none;
-  display: grid;
-  place-items: center;
+.starter .amark {
+  margin-inline-end: var(--space-1);
   color: var(--text);
   opacity: 0.85;
   transition: opacity var(--motion-feedback);
 }
-.starter .si .i {
+.starter .amark .i {
   width: 15px;
   height: 15px;
   stroke-width: 1.6;
-}
-.starter .sl {
-  display: block;
-  flex: 1;
-  min-width: 0;
-  max-width: none;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 .starter u {
   margin: 0 0.15em;
@@ -7043,9 +7123,6 @@ button.act-line:active {
   text-underline-offset: 4px;
 }
 .starter .go {
-  display: inline-block;
-  margin-left: 4px;
-  font-size: var(--text-micro);
   opacity: 0.5;
   transition:
     opacity var(--motion-feedback) var(--ease-standard),
@@ -7129,24 +7206,8 @@ button.act-line:active {
   .conv-swr-bar {
     opacity: 1;
   }
-  .act-line .shine,
-  .live .shine,
-  .tool .shine {
-    background-image: none;
-    color: inherit;
-    animation: none;
-  }
   .activity-stack[data-live="true"] > .m.tight:not(:last-child)::before {
     display: none;
-  }
-}
-@media (forced-colors: active) {
-  .act-line .shine,
-  .live .shine,
-  .tool .shine {
-    background-image: none;
-    color: inherit;
-    animation: none;
   }
 }
 @container pane (max-width: 620px) {
@@ -7874,7 +7935,8 @@ button.fv-wt-pill:active {
   .composer textarea,
   .composer .composer-editor {
     min-height: 36px;
-    max-height: min(140px, calc(var(--vp-h) * 0.24));
+    --composer-window-limit: 140px;
+    max-height: min(var(--composer-window-limit), calc(var(--vp-h) * 0.24));
   }
   .newwrap {
     padding-top: 24px;
@@ -7895,7 +7957,8 @@ button.fv-wt-pill:active {
   .composer textarea,
   .composer .composer-editor {
     min-height: 30px;
-    max-height: min(108px, calc(var(--vp-h) * 0.22));
+    --composer-window-limit: 108px;
+    max-height: min(var(--composer-window-limit), calc(var(--vp-h) * 0.22));
   }
   .cbar {
     margin-top: 4px;
@@ -7908,19 +7971,18 @@ button.fv-wt-pill:active {
     margin-top: 10px;
   }
 }
-:root[data-vh-band="tight"] .dock {
+/* Phone docks and the attached New Agent tray own their keyboard clearance. */
+:root[data-vh-band="tight"]:not([data-tier="mobile"]) .dock:not(.newwrap > .dock) {
   padding-bottom: 8px;
 }
 :root[data-vh-band="tight"] .composer {
   padding-top: 7px;
   padding-bottom: 6px;
 }
-:root[data-vh-band="tight"] .composer :is(textarea, .composer-editor) {
+:root[data-vh-band="tight"] .composer:not(.is-tall) :is(textarea, .composer-editor) {
   min-height: 30px;
-  max-height: min(108px, calc(var(--vp-h) * 0.22));
-}
-:root[data-kb-open="true"] .composer.is-tall :is(textarea, .composer-editor) {
-  max-height: min(120px, calc(var(--vp-h) * 0.28));
+  --composer-window-limit: 108px;
+  max-height: min(var(--composer-window-limit), calc(var(--vp-h) * 0.22));
 }
 /* Narrow conversation composer at rest. The editor stays mounted to preserve the current draft. */
 .composer[data-compact="auto"]:not([data-expanded], [data-morphing], [data-has-blocked], [data-has-materials]) {
@@ -8357,14 +8419,20 @@ button.fv-wt-pill:active {
 }
 
 .pop.model-pop {
-  width: min(316px, calc(var(--vp-w) - 24px));
+  /* Budget one row of labels plus the panel insets. Keep the same width
+     while switching between the model list and the effort view. */
+  --effort-label-size: var(--text-micro);
+  width: min(calc(39 * var(--effort-label-size) + 28px), calc(var(--vp-w) - 24px));
   padding: 8px;
-  border-radius: 20px;
+  border-radius: var(--radius-card);
   display: flex;
   flex-direction: column;
   overflow: hidden;
   transform-origin: center bottom;
   animation: model-pop-in 190ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+:root[data-form-factor="tablet"] .pop.model-pop {
+  --effort-label-size: var(--text-caption);
 }
 @keyframes model-pop-in {
   from {
@@ -9233,6 +9301,7 @@ button.fv-wt-pill:active {
 
 /* View transition between effort instrument and model browser */
 .model-view {
+  --mv-target: 30px;
   display: flex;
   flex-direction: column;
   flex: 1 1 auto;
@@ -9267,23 +9336,41 @@ button.fv-wt-pill:active {
   }
 }
 
-/* Top full-width model switcher button */
-.mv-trigger {
+/* Keep the selected model and the settings saved with it together. */
+.mv-selection {
+  --ibtn-size: var(--mv-target);
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 2px;
+  padding: 4px;
+  border-radius: calc(var(--radius-card) - 8px);
+  background: color-mix(in oklab, var(--text) 4.5%, transparent);
+}
+.model-view[data-view="browse"] .mv-selection {
+  margin-top: 6px;
+}
+.mv-trigger,
+.mv-selected {
+  container: model-identity / inline-size;
   display: flex;
   align-items: center;
-  gap: 10px;
-  width: 100%;
-  padding: 7px 8px 7px 9px;
-  border-radius: 12px;
-  background: color-mix(in oklab, var(--text) 3.5%, transparent);
+  flex: 1 1 0;
+  min-width: 0;
+  gap: 9px;
+  padding: 5px 6px;
+  min-height: var(--mv-target);
+  border-radius: var(--radius-nav);
   text-align: left;
+}
+.mv-trigger {
   transition:
     background var(--motion-feedback) var(--ease-standard),
     transform var(--motion-feedback) var(--ease-standard);
 }
 @media (hover: hover) and (pointer: fine) {
   .mv-trigger:hover {
-    background: color-mix(in oklab, var(--text) 7%, transparent);
+    background: var(--hover);
   }
 }
 .mv-trigger:active {
@@ -9292,9 +9379,9 @@ button.fv-wt-pill:active {
 .mv-trigger-mark {
   display: grid;
   place-items: center;
-  width: 28px;
-  height: 28px;
-  border-radius: 9px;
+  width: 32px;
+  height: 32px;
+  border-radius: var(--radius-nav);
   background: var(--raised);
   box-shadow: 0 1px 2px color-mix(in oklab, var(--text) 10%, transparent);
   flex: none;
@@ -9302,20 +9389,21 @@ button.fv-wt-pill:active {
 .mv-trigger-meta {
   display: flex;
   flex-direction: column;
-  gap: 1px;
+  gap: 2px;
   flex: 1;
   min-width: 0;
 }
-.mv-trigger-head {
+.mv-trigger-head,
+.mv-trigger-sub {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 4px;
   min-width: 0;
+  line-height: var(--leading-control);
 }
 .mv-trigger-name {
   font-size: var(--text-meta);
-  font-weight: 600;
-  line-height: 1.3;
+  font-weight: var(--weight-semibold);
   color: var(--text);
   overflow: hidden;
   text-overflow: ellipsis;
@@ -9323,21 +9411,33 @@ button.fv-wt-pill:active {
   min-width: 0;
 }
 .mv-trigger-sub {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
   font-size: var(--text-caption);
-  line-height: 1.3;
   color: var(--secondary);
+  white-space: nowrap;
+}
+.mv-switch-hint,
+.mv-trigger-sub .mv-def-pill {
+  flex: none;
+}
+/* Give the model name and executor priority over the switch hint and mark. */
+@container model-identity (width < 19em) {
+  .mv-switch-hint {
+    display: none;
+  }
+}
+@container model-identity (width < 16em) {
+  .mv-trigger-mark {
+    display: none;
+  }
+}
+@container model-identity (width < 9em) {
+  .mv-def-pill {
+    display: none;
+  }
 }
 .mv-trigger-go {
-  display: grid;
-  place-items: center;
-  width: 22px;
-  height: 22px;
-  border-radius: var(--radius-round);
-  color: var(--secondary);
   flex: none;
+  color: var(--secondary);
   transition:
     transform var(--motion-feedback) var(--ease-standard),
     color var(--motion-feedback) var(--ease-standard);
@@ -9351,29 +9451,53 @@ button.fv-wt-pill:active {
 
 /* Reasoning effort instrument */
 .effort-panel {
+  container: effort / inline-size;
+  font-size: var(--effort-label-size);
   display: flex;
   flex-direction: column;
   flex: 1 1 auto;
   min-height: 0;
+  overflow-x: hidden;
   overflow-y: auto;
   overscroll-behavior: contain;
-  gap: 10px;
-  padding: 12px 4px 2px;
+  gap: 4px;
+  padding: 8px 4px 2px;
 }
 .effort-section-head {
-  display: flex;
+  display: grid;
+  grid-template-columns: fit-content(48%) minmax(0, 1fr) auto;
+  flex: none;
   align-items: center;
-  justify-content: space-between;
+  min-height: var(--mv-target);
   gap: 8px;
   padding: 0 2px;
+  overflow-wrap: anywhere;
 }
 .effort-title {
   display: inline-flex;
   align-items: center;
   gap: 7px;
   font-size: var(--text-caption);
-  font-weight: 500;
+  font-weight: var(--weight-medium);
   color: var(--secondary);
+}
+.effort-section-head .effort-badge {
+  min-width: 0;
+  justify-self: start;
+}
+.effort-reset,
+.effort-default-tag {
+  grid-column: 3;
+}
+@container effort (width < 26em) {
+  .effort-reset > span,
+  .effort-default-tag > span {
+    display: none;
+  }
+  .effort-section-head .effort-reset {
+    padding: 0;
+    border-radius: var(--radius-round);
+  }
 }
 
 /* 4-bar architectural reasoning-depth meter */
@@ -9475,8 +9599,9 @@ button.fv-wt-pill:active {
   align-items: center;
   justify-content: center;
   min-width: 44px;
-  height: 22px;
-  padding: 0 9px;
+  max-width: 100%;
+  min-height: 22px;
+  padding: 4px 9px;
   border-radius: var(--radius-pill);
   background: var(--eff-tint);
   color: var(--eff-fg);
@@ -9525,17 +9650,21 @@ button.fv-wt-pill:active {
 
 /* Tactile multi-color kinetic effort slider */
 .effort-control {
+  --effort-target: 28px;
   --effort-track-size: 26px;
   --effort-thumb-size: 20px;
   --effort-inset: calc((var(--effort-track-size) - var(--effort-thumb-size)) / 2);
+  --effort-track-pad: max(0px, calc((var(--effort-target) - var(--effort-track-size)) / 2));
   display: flex;
+  flex: none;
   flex-direction: column;
   gap: 5px;
   padding: 0 2px;
 }
 .effort-slider {
-  --effort-travel: 220ms cubic-bezier(0.16, 1, 0.3, 1);
+  --effort-travel: var(--motion-overlay) var(--ease-expo);
   position: relative;
+  margin-block: var(--effort-track-pad);
   height: var(--effort-track-size);
   border-radius: var(--radius-pill);
   isolation: isolate;
@@ -9790,25 +9919,31 @@ button.fv-wt-pill:active {
   transform: scale(0.4);
 }
 
-/* Expanding energy ripple triggered on detent arrival (dual-ring burst on max) */
+/* Clip only the decorative rings. Their transforms must never extend the
+   scroll area, even when the thumb is at the final detent. */
 .effort-ripple {
   position: absolute;
-  top: 50%;
-  width: var(--effort-thumb-size);
-  height: var(--effort-thumb-size);
-  margin: calc(var(--effort-thumb-size) / -2) 0 0 calc(var(--effort-thumb-size) / -2);
-  border-radius: var(--radius-round);
-  border: 2px solid var(--eff-c);
+  inset: 0;
   pointer-events: none;
-  animation: effort-ripple-out 440ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+  overflow: clip;
+  overflow-clip-margin: 6px;
 }
+.effort-ripple::before,
 .effort-ripple[data-tier="max"]::after {
   content: "";
   position: absolute;
-  inset: -2px;
-  border-radius: inherit;
+  top: var(--effort-inset);
+  left: calc(var(--effort-inset) + (100% - var(--effort-track-size)) * var(--p));
+  width: var(--effort-thumb-size);
+  height: var(--effort-thumb-size);
+  border-radius: var(--radius-round);
+  border: 2px solid var(--eff-c);
+  opacity: 0;
+  animation: effort-ripple-out calc(2 * var(--motion-overlay)) var(--ease-expo);
+}
+.effort-ripple[data-tier="max"]::after {
   border: 1.5px solid var(--eff-grad-b);
-  animation: effort-ripple-out 580ms cubic-bezier(0.16, 1, 0.3, 1) 70ms forwards;
+  animation-delay: var(--motion-feedback);
 }
 @keyframes effort-ripple-out {
   from {
@@ -9913,9 +10048,9 @@ button.fv-wt-pill:active {
 }
 .effort-range {
   position: absolute;
-  inset: 0;
+  inset: calc(-1 * var(--effort-track-pad)) 0;
   width: 100%;
-  height: 100%;
+  height: var(--effort-target);
   margin: 0;
   background: transparent;
   -webkit-appearance: none;
@@ -9929,7 +10064,7 @@ button.fv-wt-pill:active {
   outline: none;
 }
 .effort-range::-webkit-slider-runnable-track {
-  height: 100%;
+  height: var(--effort-track-size);
   background: transparent;
 }
 .effort-range::-moz-range-track {
@@ -9949,47 +10084,58 @@ button.fv-wt-pill:active {
   background: transparent;
 }
 
-/* Clickable scale labels aligned pixel-accurately to slider track detents, on one shared baseline */
+/* Labels are useful only while they line up with their detents. A narrower
+   panel or a longer scale keeps the live value and the full-width slider. */
 .effort-stops {
-  position: relative;
-  height: 26px;
+  display: none;
+}
+@container effort (min-width: 39em) {
+  .effort-control:has(.effort-stops):not(:has(.effort-stop:nth-child(8))) {
+    /* Spread short scales across the track, even with just two levels. */
+    --effort-cell: min(7em, 100% / var(--effort-count));
+    .effort-slider {
+      margin-inline: calc((var(--effort-cell) - var(--effort-track-size)) / 2);
+    }
+    .effort-stops {
+      display: grid;
+      grid-template-columns: repeat(var(--effort-count), var(--effort-cell));
+      justify-content: space-between;
+    }
+  }
 }
 .effort-stop {
-  position: absolute;
-  top: 0;
-  height: inherit;
+  position: relative;
   display: inline-flex;
-  align-items: flex-start;
+  align-items: center;
   justify-content: center;
-  min-width: 26px;
-  max-width: 68px;
-  padding: 3px 5px 0;
-  border-radius: 7px;
-  font-size: var(--text-micro);
-  font-weight: 500;
+  min-width: min(100%, var(--effort-target));
+  min-height: var(--effort-target);
+  padding: 5px 2px 7px;
+  border-radius: var(--radius-pill);
+  background: transparent;
+  font-size: inherit;
+  font-weight: var(--weight-medium);
   line-height: 1.25;
   color: var(--secondary);
   text-align: center;
-  left: calc(var(--effort-track-size) / 2 + (100% - var(--effort-track-size)) * var(--sp));
-  transform: translateX(-50%);
+  overflow-wrap: anywhere;
   transition:
     background var(--motion-feedback) var(--ease-standard),
     color var(--motion-feedback) var(--ease-standard);
 }
-.effort-stop[data-edge="start"] {
-  left: 0;
-  transform: none;
-  justify-content: flex-start;
-  padding-left: 5px;
-  text-align: left;
+.effort-stop-lbl {
+  min-width: 0;
+  text-wrap: balance;
 }
-.effort-stop[data-edge="end"] {
-  left: auto;
-  right: 0;
-  transform: none;
-  justify-content: flex-end;
-  padding-right: 5px;
-  text-align: right;
+.effort-stop-def {
+  position: absolute;
+  bottom: 3px;
+  left: 50%;
+  width: 4px;
+  height: 4px;
+  margin-left: -2px;
+  border-radius: var(--radius-round);
+  background: color-mix(in oklab, currentColor 65%, transparent);
 }
 @media (hover: hover) and (pointer: fine) {
   .effort-stop:hover {
@@ -9998,71 +10144,11 @@ button.fv-wt-pill:active {
   }
 }
 .effort-stop[data-active="true"] {
+  font-weight: var(--weight-semibold);
   color: var(--eff-fg);
 }
-.effort-stop-lbl {
-  display: block;
-  max-width: 100%;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.effort-stop-def {
-  position: absolute;
-  bottom: 2px;
-  left: 50%;
-  width: 4px;
-  height: 4px;
-  margin-left: -2px;
-  border-radius: var(--radius-round);
-  background: color-mix(in oklab, var(--secondary) 52%, transparent);
-}
-.effort-stop[data-edge="start"] .effort-stop-def {
-  left: 11px;
-  margin-left: 0;
-}
-.effort-stop[data-edge="end"] .effort-stop-def {
-  left: auto;
-  right: 11px;
-  margin-left: 0;
-}
-.effort-stop[data-active="true"] .effort-stop-def {
-  background: var(--eff-c);
-}
-.effort-stops[data-layout="pills"] {
-  position: static;
-  height: auto;
-  display: flex;
-  flex-wrap: wrap;
-  gap: 5px;
-  padding-top: 2px;
-}
-.effort-stops[data-layout="pills"] .effort-stop {
-  position: relative;
-  left: auto;
-  right: auto;
-  top: auto;
-  transform: none;
-  height: 24px;
-  min-width: 0;
-  max-width: none;
-  align-items: center;
-  justify-content: center;
-  gap: 4px;
-  padding: 0 9px;
-  border-radius: var(--radius-pill);
-  background: color-mix(in oklab, var(--secondary) 8%, transparent);
-  text-align: center;
-}
-.effort-stops[data-layout="pills"] .effort-stop[data-active="true"] {
-  background: var(--eff-tint);
-  color: var(--eff-fg);
-  font-weight: 600;
-}
-.effort-stops[data-layout="pills"] .effort-stop .effort-stop-def {
-  position: static;
-  margin: 0;
-  flex-shrink: 0;
+.effort-stop:focus-visible {
+  outline-offset: -2px;
 }
 
 /* Loading skeleton & inline error for dynamic effort options */
@@ -10097,60 +10183,45 @@ button.fv-wt-pill:active {
   line-height: 1.4;
 }
 
-/* Balanced utility footer: Fast-tier lightning pill (left) + Reset / Default status (right) */
-.effort-foot {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  margin-top: 2px;
-  padding: 8px 2px 0;
-  border-top: 1px solid var(--hairline);
+/* The two glyphs sit directly on the model surface. Keep the full hit
+   area and focus ring, and show the pressed state on the icon itself. */
+.mv-selection .tipwrap {
+  flex: none;
 }
-.effort-fast {
+.mv-selection .ibtn::before {
+  content: none;
+}
+.mv-pin[aria-pressed="true"] .i {
+  color: var(--brand-accent);
+  fill: currentColor;
+}
+.effort-fast[aria-pressed="true"] .i {
+  color: var(--fast-fg);
+  fill: var(--fast-c);
+  animation: fast-bolt-kick var(--motion-overlay) var(--ic-ease-out);
+}
+.mv-selection button:focus-visible,
+.effort-reset:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: -2px;
+}
+.effort-reset {
   display: inline-flex;
   align-items: center;
+  justify-content: center;
   gap: 5px;
-  height: 26px;
-  padding: 0 9px 0 7px;
+  min-height: var(--mv-target);
+  min-width: var(--mv-target);
+  padding: 0 10px;
   border-radius: var(--radius-pill);
-  background: color-mix(in oklab, var(--text) 4.5%, transparent);
   color: var(--secondary);
   font-size: var(--text-caption);
-  font-weight: 500;
+  font-weight: var(--weight-medium);
+  white-space: nowrap;
   transition:
     background var(--motion-feedback) var(--ease-standard),
     color var(--motion-feedback) var(--ease-standard),
-    box-shadow var(--motion-feedback) var(--ease-standard),
     transform var(--motion-feedback) var(--ease-standard);
-}
-.effort-fast .i {
-  width: 13px;
-  height: 13px;
-  transition: transform 180ms cubic-bezier(0.16, 1, 0.3, 1);
-}
-@media (hover: hover) and (pointer: fine) {
-  .effort-fast:not(:disabled):hover {
-    background: var(--fast-tint);
-    color: var(--fast-fg);
-  }
-}
-.effort-fast:not(:disabled):active {
-  transform: scale(0.96);
-}
-.effort-fast[data-active="true"] {
-  background: var(--fast-tint);
-  color: var(--fast-fg);
-  box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--fast-c) 38%, transparent);
-}
-.effort-fast[data-active="true"] .i {
-  fill: color-mix(in oklab, var(--fast-c) 35%, transparent);
-  stroke: var(--fast-c);
-  animation: fast-bolt-kick 240ms cubic-bezier(0.16, 1, 0.3, 1);
-}
-.effort-fast:disabled {
-  opacity: 0.52;
-  cursor: not-allowed;
 }
 @keyframes fast-bolt-kick {
   0% {
@@ -10164,23 +10235,9 @@ button.fv-wt-pill:active {
   }
 }
 
-.effort-reset {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  height: 26px;
-  padding: 0 9px 0 7px;
-  border-radius: var(--radius-pill);
-  color: var(--secondary);
-  font-size: var(--text-caption);
-  font-weight: 500;
-  transition:
-    background var(--motion-feedback) var(--ease-standard),
-    color var(--motion-feedback) var(--ease-standard);
-}
 @media (hover: hover) and (pointer: fine) {
   .effort-reset:hover {
-    background: var(--hover-strong);
+    background-color: var(--hover-strong);
     color: var(--text);
   }
 }
@@ -10195,10 +10252,14 @@ button.fv-wt-pill:active {
   }
 }
 .effort-default-tag {
-  font-size: var(--text-caption);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  min-width: var(--mv-target);
+  padding-inline: 8px;
   color: var(--secondary);
-  opacity: 0.78;
-  padding-right: 4px;
+  font-size: var(--text-caption);
 }
 
 /* ── Model browser view ────────────────────────────────────────────────────────── */
@@ -10436,91 +10497,27 @@ button.fv-wt-pill:active {
   color: var(--secondary);
   text-align: center;
 }
-.mv-foot {
-  display: flex;
-  flex: none;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  margin-top: 6px;
-  padding: 8px 4px 2px;
-  border-top: 1px solid var(--hairline);
-}
-.mv-mem-foot {
-  flex: none;
-  margin-top: 6px;
-  padding-top: 6px;
-  border-top: 1px solid var(--glass-divider);
-}
-.mv-mem-btn {
-  display: flex;
-  align-items: center;
-  gap: 7px;
-  width: 100%;
-  min-height: 30px;
-  padding: 4px 8px;
-  border-radius: var(--radius-nav);
-  font-size: var(--text-caption);
-  font-weight: 500;
-  color: var(--secondary);
-  text-align: left;
-  transition:
-    background var(--motion-feedback) var(--ease-standard),
-    color var(--motion-feedback) var(--ease-standard);
-}
-.mv-mem-btn .i {
-  flex: none;
-  color: inherit;
-}
-.mv-mem-btn:focus-visible {
-  background: var(--hover);
-  color: var(--text);
-  outline: none;
-  box-shadow: inset 0 0 0 2px var(--focus);
-}
-@media (hover: hover) and (pointer: fine) {
-  .mv-mem-btn:hover {
-    background: var(--hover);
-    color: var(--text);
-  }
+/* Preserve the touch targets when landscape chrome leaves little room. */
+:root[data-vh-band="tight"] .effort-panel {
+  gap: 2px;
+  padding-top: 4px;
 }
 .mi.opt small.off {
   color: var(--status-error);
 }
 
 @media (pointer: coarse) {
-  .mv-trigger {
-    min-height: 44px;
+  .model-view {
+    --mv-target: 44px;
+  }
+  .pop.model-pop {
+    --effort-label-size: var(--text-caption);
   }
   .effort-control {
-    --effort-track-size: 38px;
-    --effort-thumb-size: 30px;
+    --effort-target: 44px;
+    --effort-track-size: 34px;
+    --effort-thumb-size: 26px;
   }
-  .effort-stops {
-    height: 38px;
-  }
-  .effort-stop {
-    position: relative;
-    padding-top: 5px;
-    font-size: var(--text-caption);
-  }
-  .effort-stop::after {
-    content: "";
-    position: absolute;
-    inset: -3px 0;
-  }
-  .effort-stops[data-layout="pills"] {
-    height: auto;
-    gap: 6px;
-  }
-  .effort-stops[data-layout="pills"] .effort-stop {
-    min-height: 36px;
-    height: auto;
-    padding: 0 12px;
-  }
-  .effort-fast,
-  .effort-reset,
-  .mv-mem-btn,
   .pp-foot-btn {
     min-height: 40px;
   }
@@ -10549,38 +10546,17 @@ button.fv-wt-pill:active {
   }
 }
 :root[data-pointer="coarse"] {
-  .mv-trigger {
-    min-height: 44px;
+  .model-view {
+    --mv-target: 44px;
+  }
+  .pop.model-pop {
+    --effort-label-size: var(--text-caption);
   }
   .effort-control {
-    --effort-track-size: 38px;
-    --effort-thumb-size: 30px;
+    --effort-target: 44px;
+    --effort-track-size: 34px;
+    --effort-thumb-size: 26px;
   }
-  .effort-stops {
-    height: 38px;
-  }
-  .effort-stop {
-    position: relative;
-    padding-top: 5px;
-    font-size: var(--text-caption);
-  }
-  .effort-stop::after {
-    content: "";
-    position: absolute;
-    inset: -3px 0;
-  }
-  .effort-stops[data-layout="pills"] {
-    height: auto;
-    gap: 6px;
-  }
-  .effort-stops[data-layout="pills"] .effort-stop {
-    min-height: 36px;
-    height: auto;
-    padding: 0 12px;
-  }
-  .effort-fast,
-  .effort-reset,
-  .mv-mem-btn,
   .pp-foot-btn {
     min-height: 40px;
   }
@@ -10629,14 +10605,14 @@ button.fv-wt-pill:active {
   .new-target-seg .nt-chev,
   .model-view[data-nav],
   .effort-badge-val,
-  .effort-ripple,
-  .effort-ripple::after,
+  .effort-ripple::before,
+  .effort-ripple[data-tier="max"]::after,
   .effort-thumb-core,
   .effort-meter i,
   .effort-flow::before,
   .effort-sparks i,
   .effort-sheen::before,
-  .effort-fast[data-active="true"] .i {
+  .effort-fast[aria-pressed="true"] .i {
     animation: none;
   }
   .effort-fill,

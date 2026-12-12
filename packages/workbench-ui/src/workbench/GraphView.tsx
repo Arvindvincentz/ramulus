@@ -30,6 +30,7 @@ import { runCommand, useEnsureDeferredSnapshot, useHostStore, useHostTree } from
 import { useT } from "../i18n.tsx";
 import { BrandEmblem, ExecLogo, Icon } from "../icons.tsx";
 import { useHostResource } from "../model/use-host-resource.ts";
+import { usePrefersReducedMotion } from "../model/use-resolved-theme.ts";
 import { openPetViewTab } from "../pet/keys.ts";
 import { PetAvatar } from "../pet/PetAvatar.tsx";
 import { rawPetId, toPetRef } from "../pet/use-pet.ts";
@@ -39,6 +40,7 @@ import { Collapsible } from "../ui/Collapsible.tsx";
 import { EmptyState } from "../ui/EmptyState.tsx";
 import { useViewportZoomPan } from "../ui/use-viewport-zoom-pan.ts";
 import { archetypeIcon, ROLE_ARCHETYPES } from "./DraftOrchPickers.tsx";
+import { GraphEdgePulse } from "./GraphEdgePulse.tsx";
 import {
   GraphElapsed,
   type GraphInspectorActions,
@@ -64,6 +66,7 @@ import {
   type RoutedGraphEdge,
 } from "./model/delegation-graph.ts";
 import { openWorkspaceFile, openWorkspaceFileLink } from "./model/file-navigation.ts";
+import { usePageHidden, useWindowInactive } from "./use-now.ts";
 
 const MIN_SCALE = 0.42;
 const MAX_SCALE = 2.2;
@@ -311,6 +314,10 @@ export function GraphView({ coordinationId, paneId }: { coordinationId: string; 
   }, []);
 
   const hidden = useTabHidden();
+  const pageHidden = usePageHidden();
+  const inactive = useWindowInactive();
+  const reducedMotion = usePrefersReducedMotion();
+  const showFlow = live && !hidden && !pageHidden && !inactive && !reducedMotion;
   const graphRes = useHostResource<GraphDag>(
     host,
     host.client.graphDag ? `graphDag:${coordinationId}` : null,
@@ -1488,24 +1495,25 @@ export function GraphView({ coordinationId, paneId }: { coordinationId: string; 
                 {sortedEdges.map((re) => {
                   const { dimmed, emphasized } = classifyEdge(re);
                   const markerEnd = markerForEdge(re, dimmed, emphasized);
-                  const showFlowPulse =
-                    !dimmed &&
-                    (re.edge.flowState === "active" ||
-                      (re.edge.isCritical && graph.nodesById.get(re.edge.to)?.isRunning));
                   return (
-                    <g key={re.edge.key}>
-                      <path
-                        d={re.d}
-                        markerEnd={markerEnd}
-                        className={`graph-edge is-${re.edge.kind} is-flow-${re.edge.flowState}${re.edge.isCritical ? " is-crit" : ""}${re.isSkipLayer ? " is-skip" : ""}${emphasized ? " is-emph" : ""}${dimmed ? " is-dim" : ""}`}
-                      />
-                      {showFlowPulse ? (
-                        <path d={re.d} className={`graph-edge-pulse${re.edge.isCritical ? " is-crit" : ""}`} />
-                      ) : null}
-                    </g>
+                    <path
+                      key={re.edge.key}
+                      d={re.d}
+                      markerEnd={markerEnd}
+                      className={`graph-edge is-${re.edge.kind} is-flow-${re.edge.flowState}${re.edge.isCritical ? " is-crit" : ""}${re.isSkipLayer ? " is-skip" : ""}${emphasized ? " is-emph" : ""}${dimmed ? " is-dim" : ""}`}
+                    />
                   );
                 })}
               </svg>
+
+              {showFlow &&
+                sortedEdges.map((re) => {
+                  const { edge } = re;
+                  const target = graph.nodesById.get(edge.to);
+                  if (!target?.isRunning || target.node.offline || classifyEdge(re).dimmed) return null;
+                  if (edge.flowState !== "active" && !edge.isCritical) return null;
+                  return <GraphEdgePulse key={edge.key} d={re.d} critical={edge.isCritical} />;
+                })}
 
               {/* Delicate midpoint pills on dependency edges */}
               {layout.edges.map((re) => {

@@ -19,6 +19,7 @@ import { setActiveCssZoom } from "../shell/context.ts";
 import { getInputModality, setInputModalityForTest } from "../shell/environment.ts";
 import { formatChordText } from "../state/shortcuts.ts";
 import { preloadOnboarding, Workbench } from "../Workbench.tsx";
+import { HostBridgeArt } from "./OnboardingArt.tsx";
 
 beforeAll(() => preloadOnboarding(), 30_000);
 
@@ -50,6 +51,37 @@ function desktopPlatform(): WorkbenchPlatform {
 }
 
 describe("streamlined full-window onboarding", () => {
+  it("shows a generic Agent until connected and previews up to three distinct Agent sessions", () => {
+    const agents = ["codex", "codex", "claude", "pi", "claude"].map((executor, i) => ({
+      id: String(i),
+      title: `Session ${i}`,
+      executor,
+    }));
+    const bridge = (connected: boolean, count: number) => (
+      <HostBridgeArt
+        platformKind="mobile"
+        compact
+        hostName="Lab"
+        connected={connected}
+        pairing={false}
+        agents={agents.slice(0, count)}
+      />
+    );
+    const { container, rerender } = render(bridge(false, 5));
+    const titles = () => Array.from(container.querySelectorAll<HTMLElement>(".ob-bridge-agent"), (node) => node.title);
+    expect(titles()).toEqual([""]);
+    expect(container.querySelector(".ob-bridge-more")).toBeNull();
+    rerender(bridge(true, 0));
+    expect(container.querySelector('.ob-bridge-agent [data-ic="agent"]')).toBeTruthy();
+    rerender(bridge(true, 2));
+    expect(titles()).toEqual(["Session 0", "Session 1"]);
+    rerender(bridge(true, 5));
+    expect(titles()).toEqual(["Session 0", "Session 2", "Session 3"]);
+    expect(container.querySelector(".ob-bridge-more")?.textContent).toBe("+2");
+    rerender(bridge(false, 5));
+    expect(titles()).toEqual([""]);
+  });
+
   it("runs the 4-step Desktop flow (Welcome+AI -> Look & Companion -> Navigation & Rail -> Ready), persists completion, and re-triggers cleanly", async () => {
     const prevW = window.innerWidth;
     const prevH = window.innerHeight;
@@ -342,7 +374,13 @@ describe("streamlined full-window onboarding", () => {
     const prevH = window.innerHeight;
     const prevModality = getInputModality();
     const baseClient = createFixtureClient({ script: false, latencyMs: 0 });
-    const pairMock = vi.fn(async (_code: string) => {});
+    let finishPairing: () => void;
+    const pairMock = vi.fn(
+      (_code: string) =>
+        new Promise<void>((resolve) => {
+          finishPairing = resolve;
+        }),
+    );
     const selectionHaptic = vi.fn();
     const impactHaptic = vi.fn();
     const notifyHaptic = vi.fn();
@@ -406,10 +444,15 @@ describe("streamlined full-window onboarding", () => {
       expect(selectionHaptic).toHaveBeenCalled();
 
       // Tapping Scan Host QR code scans and redeems inline
+      const bridge = mobileDialog.querySelector(".ob-bridge-art");
+      expect(bridge?.getAttribute("data-signal")).toBe("idle");
       fireEvent.click(screen.getByRole("button", { name: /扫描 Host 二维码/ }));
       await waitFor(() => expect(scanQrCode).toHaveBeenCalledOnce());
       await waitFor(() => expect(pairMock).toHaveBeenCalledWith("QRSCAN1234567890"));
+      expect(bridge?.getAttribute("data-signal")).toBe("pairing");
+      await act(async () => finishPairing());
       await waitFor(() => expect(store.getState().connection).toBe("live"));
+      await waitFor(() => expect(bridge?.getAttribute("data-signal")).toBe("connected"));
       expect(notifyHaptic).toHaveBeenCalledWith("success");
 
       // Step 3: Look & Companion shows Phone preview and live in-app translucency
@@ -647,7 +690,13 @@ describe("streamlined full-window onboarding", () => {
       },
     };
     const inspectSpy = vi.fn(async () => inspectedResult);
-    const pairSpy = vi.fn(async () => "host-new");
+    let finishPairing: (key: string) => void;
+    const pairSpy = vi.fn(
+      () =>
+        new Promise<string>((resolve) => {
+          finishPairing = resolve;
+        }),
+    );
 
     const mobileRemotePlatform: WorkbenchPlatform = {
       ...webPlatform(),
@@ -687,9 +736,14 @@ describe("streamlined full-window onboarding", () => {
       expect(await screen.findByText("核对授权范围并命名本机")).toBeTruthy();
       expect(screen.getByText("AAAA · 1111 · BBBB · 2222")).toBeTruthy();
 
+      const bridge = document.querySelector(".ob-bridge-art");
+      expect(bridge?.getAttribute("data-signal")).toBe("connected");
       fireEvent.click(screen.getByRole("button", { name: "确认注册" }));
       await waitFor(() => expect(pairSpy).toHaveBeenCalledTimes(1));
+      expect(bridge?.getAttribute("data-signal")).toBe("pairing");
+      await act(async () => finishPairing("host-new"));
       expect(await screen.findByText("已配对「Lab Linux」")).toBeTruthy();
+      expect(bridge?.getAttribute("data-signal")).toBe("connected");
     } finally {
       setInputModalityForTest(prevModality);
       setViewport(prevW, prevH);

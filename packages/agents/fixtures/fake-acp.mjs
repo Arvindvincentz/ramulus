@@ -1030,6 +1030,8 @@ onFrames((frame) => {
         writeFileSync(join(nativeHome, "discovery-artifact"), "");
         if (process.env.FAKE_ACP_DISCOVERY_STALL) return;
       }
+      if (process.env.FAKE_AUTH_DNS)
+        return error(id, -32000, "Authentication required", "dial tcp: lookup accounts.example: no such host");
       if (process.env.FAKE_AUTH_REQUIRED) return error(id, -32000, "Authentication required");
       if (process.env.FAKE_GOOSE_CONFIG_REQUIRED) {
         return error(

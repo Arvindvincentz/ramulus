@@ -51,6 +51,77 @@ function makeMockAdapter(): WorkbenchBrowserAdapter {
 }
 
 describe("BrowserView end-to-end interactions", () => {
+  it("offers passkey alternatives only in the requesting guest and keeps the virtual browser after switching", async () => {
+    const client = createFixtureClient({ script: false, latencyMs: 0 });
+    const browser = client.browser!;
+    const url = "https://example.test/signin";
+    const session = await browser.openSession({
+      workspaceId: (await client.snapshot()).workspaces[0]!.id,
+      name: "Passkey test",
+      url,
+    });
+    const store = createHostStore(client, { reconnectDelayMs: 50 });
+    let hint: ((id: number) => void) | undefined;
+    const adapter: WorkbenchBrowserAdapter = {
+      ...makeMockAdapter(),
+      nativeWebview: true,
+      onPasskeyHint: (listener) => {
+        hint = listener;
+        return () => {
+          hint = undefined;
+        };
+      },
+    };
+    const openExternal = vi.fn();
+    const escalate = vi.spyOn(browser, "escalate");
+    const { container } = render(
+      <Workbench store={store} platform={{ ...webPlatform(), browser: adapter, openExternal }} storageKey={null} />,
+    );
+    try {
+      fireEvent.keyDown(await screen.findByRole("treeitem", { name: "Passkey test" }), { key: "Enter" });
+      await act(async () => BrowserView.preload());
+      await waitFor(() => expect(container.querySelector(".wbb-webview")).toBeTruthy());
+      const view = container.querySelector(".wbb-webview")!;
+      Object.assign(view, {
+        getWebContentsId: () => 17,
+        canGoBack: () => false,
+        canGoForward: () => false,
+        setZoomFactor: vi.fn(),
+      });
+      fireEvent(view, new Event("dom-ready"));
+      await waitFor(() => expect(hint).toBeDefined());
+      act(() => hint?.(18));
+      expect(container.querySelector(".wbb-passkeys")).toBeNull();
+      act(() => hint?.(17));
+      expect(openExternal).not.toHaveBeenCalled();
+      expect(escalate).not.toHaveBeenCalled();
+      const notice = within(container.querySelector<HTMLElement>(".wbb-passkeys")!);
+      fireEvent.click(notice.getByRole("button", { name: "在系统浏览器中打开" }));
+      expect(openExternal).toHaveBeenCalledExactlyOnceWith(url);
+      fireEvent.click(notice.getByRole("button", { name: "关闭" }));
+      expect(container.querySelector(".wbb-passkeys")).toBeNull();
+      fireEvent.click(screen.getByRole("button", { name: "浏览器菜单" }));
+      fireEvent.click(await screen.findByRole("menuitem", { name: "通行密钥登录" }));
+      escalate.mockRejectedValueOnce(new Error("Display unavailable"));
+      fireEvent.click(await screen.findByRole("button", { name: "在虚拟屏中打开" }));
+      await waitFor(() => expect(escalate).toHaveBeenCalledTimes(1));
+      expect(await screen.findByText("无法打开虚拟屏。请重试，或在系统浏览器中单独登录。")).toBeTruthy();
+      expect(container.querySelector(".wbb-webview")).toBe(view);
+      const retry = screen.getByRole("button", { name: "在虚拟屏中打开" });
+      fireEvent.click(retry);
+      fireEvent.click(retry);
+      await waitFor(() =>
+        expect(store.getState().browserSessions?.find((b) => b.id === session.id)?.backend).toBe("virtual_display_cdp"),
+      );
+      await waitFor(() => expect(container.querySelector(".wbb-webview")).toBeNull());
+      expect(escalate).toHaveBeenCalledTimes(2);
+      expect(hint).toBeUndefined();
+    } finally {
+      store.stop();
+      client.dispose();
+    }
+  });
+
   it("retains an existing Host session URL when its title changes before the first local tab edit", async () => {
     const client = createFixtureClient({ script: false, latencyMs: 0 });
     const browser = client.browser!;

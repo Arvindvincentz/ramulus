@@ -1,6 +1,6 @@
 ---
 title: Início Rápido
-description: Instale o Ramulus, abra o ambiente local com npm ou execute o código-fonte. Conecte um Agent de programação e abra seu primeiro espaço de trabalho.
+description: Você pode iniciar um PWA local com npm, parear um computador em ramulus.app ou baixar o aplicativo para desktop. Os projetos e Agents são executados no computador conectado.
 section: getting-started
 order: 2
 ---
@@ -9,14 +9,7 @@ order: 2
 
 [English](../../en/getting-started/quickstart.md)
 
-Escolha o [instalador da versão beta 1](https://github.com/ramulus-ai/ramulus/releases/tag/v0.1.0-beta.1) para seu sistema e processador. O aplicativo para desktop inclui o Host local e a CLI.
-
-- macOS · Apple Silicon (arm64) / Intel (x64) · `.dmg`
-- Windows · x64 · `.exe`
-- Linux · x64 · `.AppImage`, `.deb`, `.rpm`
-- Android · arquivo `.apk` assinado · emparelhe o aplicativo com o Host do computador
-
-As versões para macOS ainda não passaram pela notarização da Apple, e o instalador para Windows não é assinado. O sistema pode bloquear a primeira execução. Veja as somas de verificação e as notas da versão em [GitHub Releases](https://github.com/ramulus-ai/ramulus/releases).
+Você pode [iniciar um PWA local com npm](#npm), parear um computador em [ramulus.app](https://ramulus.app) ou baixar o aplicativo para desktop. Os projetos e Agents são executados no computador conectado.
 
 ## npm
 
@@ -28,7 +21,35 @@ npx --yes --ignore-scripts ramulus-ai@beta
 
 O iniciador reutiliza um Host local conectado ou baixa e verifica a versão para macOS (arm64 ou x64), Windows x64 ou Linux x64 com glibc. Mantenha o terminal aberto enquanto o Host estiver em primeiro plano.
 
+**Instale o PWA local.** Selecione **Configurações → Geral → Instalar o Ramulus** e confirme no navegador. Use o mesmo perfil e a mesma porta nas próximas vezes. Se `--help` listar `pwa`, execute `ramulus-ai pwa` para iniciar o Host em segundo plano após a confirmação. A versão Beta 2 é executada em primeiro plano por padrão.
+
 Acrescente `serve` ao fim do comando para iniciar o Host sem abrir o navegador. Use `app .` para abrir a pasta atual no aplicativo para desktop ou iniciar o instalador.
+
+## Começar pelo ramulus.app
+
+Abra [ramulus.app](https://ramulus.app) no navegador ou no PWA instalado. Se já tiver um convite, selecione **Parear um computador**. Para começar neste computador, copie o comando a seguir e execute-o no terminal.
+
+```sh
+npx --yes --ignore-scripts ramulus-ai@beta web --pair
+```
+
+Adicione a pasta do projeto na janela local.
+
+- **Beta 2** — Confira as permissões em **Pareamento de dispositivos → Criar convite de dispositivo**. No mesmo computador, escolha **Adicionar endereço personalizado** e insira o endereço local da área de trabalho (por padrão, `http://127.0.0.1:14317`). Crie e copie o convite e escolha **Parear um computador → Colar convite / arquivo** na janela original.
+- Se a opção **Conectar ao ramulus.app** aparecer em **Configurações → Geral**, selecione-a, confira o acesso a todos os espaços de trabalho e confirme. Permita o acesso à rede local se solicitado.
+
+Cada endereço mantém sua própria sessão. Basta instalar um deles. No mesmo perfil, atualize a janela original se necessário. Em celulares ou tablets, [pareie um Host acessível](../guides/multi-host-and-relay.md).
+
+## Baixar para desktop ou Android
+
+Escolha o [instalador da versão beta 1](https://github.com/ramulus-ai/ramulus/releases/tag/v0.1.0-beta.1) para seu sistema e processador. O aplicativo para desktop inclui o Host local e a CLI.
+
+- macOS · Apple Silicon (arm64) / Intel (x64) · `.dmg`
+- Windows · x64 · `.exe`
+- Linux · x64 · `.AppImage`, `.deb`, `.rpm`
+- Android · arquivo `.apk` assinado · emparelhe o aplicativo com o Host do computador
+
+As versões para macOS ainda não passaram pela notarização da Apple, e o instalador para Windows não é assinado. O sistema pode bloquear a primeira execução. Veja as somas de verificação e as notas da versão em [GitHub Releases](https://github.com/ramulus-ai/ramulus/releases).
 
 ## Host portátil para Linux · Beta 3
 

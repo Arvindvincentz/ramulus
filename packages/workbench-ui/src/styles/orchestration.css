@@ -861,7 +861,6 @@
   .orch-corner-dot.is-pulse,
   .orch-progress-seg.is-run,
   .orch-card[data-fresh="true"],
-  .graph-edge-pulse,
   .graph-node-shimmer,
   .graph-node-shimmer::after,
   .graph-node,
@@ -1290,23 +1289,7 @@
   flex-wrap: wrap;
 }
 
-.br.br-btn {
-  appearance: none;
-  border: 1px solid var(--hairline);
-  cursor: pointer;
-  font: inherit;
-  transition:
-    background var(--motion-feedback) var(--ease-standard),
-    border-color var(--motion-feedback) var(--ease-standard);
-}
-@media (hover: hover) and (pointer: fine) {
-  .br.br-btn:hover {
-    background: var(--hover);
-    border-color: var(--border);
-  }
-}
-
-/* ── Phase 5: Cross-Host CompositeProject Organization & Load Capsules ── */
+/* ── Cross-Host project groups ── */
 .sb-group-mode {
   padding: 0 0 6px;
   --seg-h: 24px;
@@ -1333,30 +1316,31 @@
 .sb-host-head {
   display: flex;
   align-items: center;
-  flex-wrap: nowrap;
   gap: 6px;
   min-width: 0;
-  padding: 3px 2px 5px;
-}
-.sb-host-head > .host-chip {
-  min-width: 0;
-  overflow: hidden;
-}
-.sb-comp-hosts {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 4px 10px;
-  padding: 0 12px 4px 36px;
-  font-size: var(--text-micro);
+  padding: 4px 6px;
+  font-size: var(--text-caption);
+  font-weight: var(--weight-semibold);
   color: var(--secondary);
 }
-.sb-comp-host-dot {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  min-width: 0;
-  max-width: 112px;
+.sb-host-state {
+  margin-inline-start: auto;
+  font-weight: var(--weight-medium);
+  color: var(--status-attention);
+}
+.sb-host-head[data-conn="unauthorized"] .sb-host-state {
+  color: var(--status-error);
+}
+.sb-host-head > .btn {
+  min-width: 44px;
+}
+@media (pointer: coarse) {
+  .sb-host-head > .btn.xs {
+    min-height: 44px;
+  }
+}
+:root[data-pointer="coarse"] .sb-host-head > .btn.xs {
+  min-height: 44px;
 }
 .sb-comp-members {
   display: grid;

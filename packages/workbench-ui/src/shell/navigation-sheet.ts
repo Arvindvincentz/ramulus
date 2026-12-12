@@ -81,11 +81,18 @@ export function useNavigationSheet(
           }
         }
       } else {
+        const returning = opener.current;
+        opener.current = null;
+        // The same panel can become a dock on rotation. Keep its focused
+        // search field (and keyboard) instead of focusing the header toggle.
+        const panel = was.rightSheet ? ".rb" : ".sb";
+        const seat = was.rightSheet ? app.dataset.rightSeat : app.dataset.leftSeat;
+        if (seat === "dock" && app.querySelector(`:scope > ${panel}:not([inert])`)?.contains(document.activeElement)) {
+          return;
+        }
         const selected = [
           ...app.querySelectorAll<HTMLElement>('.stage .tab[aria-selected="true"], .mob-title-btn'),
         ].find(focusable);
-        const returning = opener.current;
-        opener.current = null;
         const changed = was.dest !== dest || was.key !== key;
         const preferred = changed ? selected : returning;
         const fallback = [

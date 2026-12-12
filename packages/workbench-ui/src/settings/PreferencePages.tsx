@@ -9,9 +9,12 @@ import { useFormTier, useShell } from "../shell/context.ts";
 import { triggerHaptic, useDeviceEnvironment } from "../shell/environment.ts";
 import {
   AMBIENT_BACKDROP_META,
-  type AmbientBackdropPreset,
   clearWorkbenchCustomBackdrop,
+  DEFAULT_BACKDROP_BLUR,
+  defaultBackdropOpacity,
+  MAX_BACKDROP_BLUR,
   MAX_WORKBENCH_BACKDROP_BYTES,
+  NATIVE_BACKDROP_META,
   saveWorkbenchCustomBackdrop,
   useWorkbenchCustomBackdropUrl,
 } from "../state/ambient-backdrop.ts";
@@ -35,6 +38,7 @@ import { transitionThemePrefs } from "../theme-transition.ts";
 import { Disclosure } from "../ui/Disclosure.tsx";
 import { DisplayZoomControl } from "../ui/DisplayZoomControl.tsx";
 import { LanguagePickerSheet, LanguagePickerTrigger } from "../ui/LanguagePicker.tsx";
+import { RangeSlider } from "../ui/RangeSlider.tsx";
 import { StageScaleControl } from "../ui/StageScaleControl.tsx";
 import { StageTranslucencySlider } from "../ui/StageTranslucencySlider.tsx";
 import { TranslucencySlider } from "../ui/TranslucencySlider.tsx";
@@ -294,7 +298,43 @@ export function Appearance() {
   const [saved, markSaved] = useSavedFlash();
   const backdropFileRef = useRef<HTMLInputElement>(null);
   const hasNativeTranslucency = Boolean(api.platform.window?.translucency);
-  const customBackdropUrl = useWorkbenchCustomBackdropUrl(!hasNativeTranslucency && prefs.backdrop === "custom");
+  const backdrops = hasNativeTranslucency ? NATIVE_BACKDROP_META : AMBIENT_BACKDROP_META;
+  const selectedBackdrop = backdrops.find(({ id }) => id === prefs.backdrop)?.id ?? "palette";
+  const customBackdropUrl = useWorkbenchCustomBackdropUrl();
+  const [editingPhoto, setEditingPhoto] = useState(false);
+  const defaultOpacity = defaultBackdropOpacity(hasNativeTranslucency);
+  const hasPhoto = selectedBackdrop === "custom" && !!customBackdropUrl;
+
+  async function changePhoto(file: File | null) {
+    if (file && !file.type.startsWith("image/")) {
+      api.overlays.toast(t("set.appearance.backdropInvalid"), { kind: "err" });
+      return;
+    }
+    if (file && file.size > MAX_WORKBENCH_BACKDROP_BYTES) {
+      api.overlays.toast(t("set.appearance.backdropTooLarge"), { kind: "err" });
+      return;
+    }
+    setEditingPhoto(true);
+    try {
+      if (file) {
+        const persisted = await saveWorkbenchCustomBackdrop(file);
+        set({ backdrop: "custom" });
+        if (!persisted) {
+          api.overlays.toast(t("set.appearance.backdropTemporary"));
+          return;
+        }
+      } else {
+        await clearWorkbenchCustomBackdrop();
+        set({ backdrop: "palette", backdropOpacity: null, backdropBlur: DEFAULT_BACKDROP_BLUR });
+      }
+      markSaved("backdrop");
+    } catch {
+      api.overlays.toast(t("set.appearance.backdropFailed"), { kind: "err" });
+    } finally {
+      setEditingPhoto(false);
+    }
+  }
+
   const paletteGroup = useId();
   const railPresetGroup = useId();
   const cardPointer = useRef<{ palette: Palette; x: number; y: number } | null>(null);
@@ -606,106 +646,155 @@ export function Appearance() {
             )}
           </Row>
         ) : null}
-        {!hasNativeTranslucency ? (
-          <Row
-            setting="appearance.backdrop"
-            title={t("appearance.backdrop")}
-            sub={t("set.appearance.backdropSub")}
-            saved={saved === "backdrop"}
-            cls="set-row-backdrop"
-            extra={
-              <>
-                <fieldset className="backdrop-grid" aria-label={t("appearance.backdrop")}>
-                  {AMBIENT_BACKDROP_META.map((preset) => {
-                    const active = prefs.backdrop === preset.id;
-                    return (
-                      <button
-                        key={preset.id}
-                        type="button"
-                        aria-pressed={active}
-                        className={`backdrop-card${active ? " is-active" : ""}`}
-                        onClick={() => {
-                          triggerHaptic(api.platform, api.ui, "selection");
-                          set({ backdrop: preset.id as AmbientBackdropPreset });
-                          markSaved("backdrop");
-                        }}
-                      >
-                        <span
-                          className="backdrop-swatch"
-                          data-preset={preset.id}
-                          style={
-                            preset.id === "custom" && customBackdropUrl
-                              ? {
-                                  backgroundImage: `url(${customBackdropUrl})`,
-                                  backgroundSize: "cover",
-                                  backgroundPosition: "center",
-                                }
-                              : undefined
-                          }
-                          aria-hidden="true"
-                        >
-                          {preset.id === "custom" && !customBackdropUrl ? <Icon name="camera" cls="xs" /> : null}
-                        </span>
-                        <span className="backdrop-label ell">{t(preset.labelKey)}</span>
-                      </button>
-                    );
-                  })}
-                </fieldset>
-                {prefs.backdrop === "custom" ? (
-                  <div className="backdrop-custom-bar">
-                    <input
-                      ref={backdropFileRef}
-                      type="file"
-                      accept="image/*"
-                      hidden
-                      onChange={(e) => {
-                        const file = e.currentTarget.files?.[0];
-                        e.currentTarget.value = "";
-                        if (!file) return;
-                        if (!file.type.startsWith("image/")) {
-                          api.overlays.toast(t("set.appearance.backdropInvalid"), { kind: "err" });
+        <Row
+          setting="appearance.backdrop"
+          title={t("appearance.backdrop")}
+          sub={t(hasNativeTranslucency ? "set.appearance.nativeBackdropSub" : "set.appearance.backdropSub")}
+          saved={saved === "backdrop"}
+          cls="set-row-backdrop"
+          extra={
+            <>
+              <fieldset
+                className="backdrop-grid"
+                data-native={hasNativeTranslucency || undefined}
+                disabled={editingPhoto}
+                aria-busy={editingPhoto || customBackdropUrl === undefined}
+                aria-label={t("appearance.backdrop")}
+              >
+                {backdrops.map((preset) => {
+                  const active = selectedBackdrop === preset.id;
+                  return (
+                    <button
+                      key={preset.id}
+                      type="button"
+                      aria-pressed={active}
+                      disabled={preset.id === "custom" && customBackdropUrl === undefined}
+                      className={`backdrop-card${active ? " is-active" : ""}`}
+                      onClick={() => {
+                        triggerHaptic(api.platform, api.ui, "selection");
+                        if (preset.id === "custom" && !customBackdropUrl) {
+                          backdropFileRef.current?.click();
                           return;
                         }
-                        if (file.size > MAX_WORKBENCH_BACKDROP_BYTES) {
-                          api.overlays.toast(t("set.appearance.backdropTooLarge"), { kind: "err" });
-                          return;
-                        }
-                        void saveWorkbenchCustomBackdrop(file)
-                          .then(() => {
-                            set({ backdrop: "custom" });
-                            markSaved("backdrop");
-                          })
-                          .catch(() => {
-                            api.overlays.toast(t("set.appearance.backdropInvalid"), { kind: "err" });
-                          });
+                        set({ backdrop: preset.id });
+                        markSaved("backdrop");
                       }}
-                    />
-                    <button type="button" className="btn sm" onClick={() => backdropFileRef.current?.click()}>
-                      <Icon name="camera" cls="xs" />
-                      <span>
-                        {t(customBackdropUrl ? "set.appearance.backdropReplace" : "set.appearance.backdropUpload")}
-                      </span>
-                    </button>
-                    {customBackdropUrl ? (
-                      <button
-                        type="button"
-                        className="btn sm ghost"
-                        onClick={() => {
-                          void clearWorkbenchCustomBackdrop().then(() => {
-                            set({ backdrop: "palette" });
-                            markSaved("backdrop");
-                          });
-                        }}
+                    >
+                      <span
+                        className="backdrop-swatch"
+                        data-preset={hasNativeTranslucency && preset.id === "palette" ? "desktop" : preset.id}
+                        style={
+                          preset.id === "custom" && customBackdropUrl
+                            ? {
+                                backgroundImage: `url(${customBackdropUrl})`,
+                                backgroundSize: "cover",
+                                backgroundPosition: "center",
+                              }
+                            : undefined
+                        }
+                        aria-hidden="true"
                       >
-                        {t("set.appearance.backdropClear")}
-                      </button>
-                    ) : null}
-                  </div>
-                ) : null}
-              </>
-            }
-          />
-        ) : null}
+                        {preset.id === "custom" && !customBackdropUrl ? <Icon name="camera" cls="xs" /> : null}
+                      </span>
+                      <span className="backdrop-label ell">{t(preset.labelKey)}</span>
+                    </button>
+                  );
+                })}
+              </fieldset>
+              <input
+                ref={backdropFileRef}
+                type="file"
+                accept="image/*"
+                hidden
+                onChange={(event) => {
+                  const file = event.currentTarget.files?.[0];
+                  event.currentTarget.value = "";
+                  if (file) void changePhoto(file);
+                }}
+              />
+              {selectedBackdrop === "custom" || editingPhoto ? (
+                <div className="backdrop-custom-bar">
+                  <button
+                    type="button"
+                    className="btn sm"
+                    disabled={editingPhoto || customBackdropUrl === undefined}
+                    onClick={() => backdropFileRef.current?.click()}
+                  >
+                    <Icon name="camera" cls="xs" />
+                    <span>
+                      {editingPhoto || customBackdropUrl === undefined
+                        ? t("common.loading")
+                        : t(customBackdropUrl ? "set.appearance.backdropReplace" : "set.appearance.backdropUpload")}
+                    </span>
+                  </button>
+                  {hasPhoto ? (
+                    <button
+                      type="button"
+                      className="btn sm ghost"
+                      disabled={editingPhoto}
+                      onClick={() => void changePhoto(null)}
+                    >
+                      {t("set.appearance.backdropClear")}
+                    </button>
+                  ) : null}
+                  <span className="backdrop-off-hint set-sub">{t("set.appearance.backdropOff")}</span>
+                </div>
+              ) : null}
+            </>
+          }
+        />
+        {hasPhoto
+          ? (
+              [
+                {
+                  key: "backdropOpacity",
+                  label: t("set.appearance.backdropOpacity"),
+                  value: prefs.backdropOpacity ?? defaultOpacity,
+                  initial: defaultOpacity,
+                  max: 100,
+                  step: 5,
+                  unit: "%",
+                },
+                {
+                  key: "backdropBlur",
+                  label: t("set.appearance.backdropBlur"),
+                  value: prefs.backdropBlur,
+                  initial: DEFAULT_BACKDROP_BLUR,
+                  max: MAX_BACKDROP_BLUR,
+                  step: 1,
+                  unit: "px",
+                },
+              ] as const
+            ).map(({ key, label, value, initial, max, step, unit }) => (
+              <Row key={key} title={label} saved={saved === key}>
+                <RangeSlider
+                  label={label}
+                  min={0}
+                  max={max}
+                  step={step}
+                  unit={unit}
+                  value={value}
+                  defaultValue={initial}
+                  onChange={(next) => {
+                    set({ [key]: next });
+                    markSaved(key);
+                  }}
+                />
+                <button
+                  type="button"
+                  className="btn xs"
+                  disabled={value === initial}
+                  aria-label={`${t("set.appearance.reset")} · ${label}`}
+                  onClick={() => {
+                    set(key === "backdropOpacity" ? { backdropOpacity: null } : { backdropBlur: initial });
+                    markSaved(key);
+                  }}
+                >
+                  {t("set.appearance.reset")}
+                </button>
+              </Row>
+            ))
+          : null}
         <Row
           setting="appearance.zoom"
           title={t("appearance.zoom")}

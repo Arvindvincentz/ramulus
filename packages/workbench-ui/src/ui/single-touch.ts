@@ -1,3 +1,5 @@
+export const LONG_PRESS_MS = 420;
+
 /** A second contact can land outside the component that owns the first one. */
 export function watchSingleTouch(cancel: () => void): AbortController {
   const controller = new AbortController();

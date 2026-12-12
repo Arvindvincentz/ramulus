@@ -5,7 +5,7 @@
 // - Cancels immediately on move > threshold, scroll, 2nd pointer landing, or `pointercancel`.
 // - Suppresses the trailing synthetic `click` immediately after firing.
 import { type PointerEvent as RPointerEvent, useCallback, useEffect, useRef, useState } from "react";
-import { consumePressClick, watchPress } from "./single-touch.ts";
+import { consumePressClick, LONG_PRESS_MS, watchPress } from "./single-touch.ts";
 
 interface LongPressEvent {
   x: number;
@@ -42,7 +42,7 @@ interface ActivePress {
 export function useLongPress({
   onLongPress,
   onPressChange,
-  delayMs = 420,
+  delayMs = LONG_PRESS_MS,
   moveThresholdPx = 10,
   enabled = true,
   haptic,

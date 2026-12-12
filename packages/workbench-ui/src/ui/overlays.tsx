@@ -1381,6 +1381,8 @@ function Tooltips() {
     document.addEventListener("pointerdown", onPointerDown, { passive: true });
     document.addEventListener("mousedown", clear, { passive: true });
     document.addEventListener("touchstart", markTouch, { passive: true });
+    // A tooltip caches its anchor rect. Nested scrollers do not bubble scroll events.
+    document.addEventListener("scroll", clear, { capture: true, passive: true });
     document.addEventListener("keydown", clear);
     return () => {
       clearTimeout(timer);
@@ -1389,6 +1391,7 @@ function Tooltips() {
       document.removeEventListener("pointerdown", onPointerDown);
       document.removeEventListener("mousedown", clear);
       document.removeEventListener("touchstart", markTouch);
+      document.removeEventListener("scroll", clear, true);
       document.removeEventListener("keydown", clear);
     };
   }, []);

@@ -14,6 +14,7 @@ const CachedExecutor = z.object({
   binaryMtimeMs: z.number().nullable(),
   binarySize: z.number().nullable(),
   scope: z.string().optional(),
+  loginSessionId: z.string().optional(),
   recheck: z.boolean().optional(),
   // Keep the time of an inconclusive attempt independent of the last verified catalog.
   attempt: z
@@ -56,7 +57,10 @@ export class ExecutorCache {
   private readonly path: string | null;
   private readonly root: string | null;
 
-  constructor(path: string | null, root: string | null) {
+  loginSessionId: string | undefined;
+
+  constructor(path: string | null, root: string | null, loginSessionId?: string) {
+    this.loginSessionId = loginSessionId;
     this.path = path;
     this.root = root;
     if (!path) return;
@@ -116,6 +120,7 @@ export class ExecutorCache {
       capabilities: info.capabilities,
       probedAt,
       scope,
+      loginSessionId: this.loginSessionId,
       binaryMtimeMs: binary?.mtimeMs ?? null,
       binarySize: binary?.size ?? null,
     });
@@ -134,7 +139,14 @@ export class ExecutorCache {
   retain(id: string, attempt: NonNullable<CachedExecutor["attempt"]>, reduction?: string): void {
     const previous = this.records.get(id);
     if (!previous) return;
-    this.records.set(id, { ...previous, recheck: true, reduction, hidden: false, attempt });
+    this.records.set(id, {
+      ...previous,
+      loginSessionId: this.loginSessionId,
+      recheck: true,
+      reduction,
+      hidden: false,
+      attempt,
+    });
     this.changed();
   }
 

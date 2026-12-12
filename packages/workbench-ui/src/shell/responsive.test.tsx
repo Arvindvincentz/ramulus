@@ -1235,6 +1235,42 @@ describe("responsive shell transitions and mobile-native UX", () => {
     }
   });
 
+  it("keeps a focused tablet filter when its portrait sheet becomes a landscape dock", async () => {
+    const prevW = window.innerWidth;
+    const prevH = window.innerHeight;
+    const client = createFixtureClient({ script: false, latencyMs: 0 });
+    const store = createHostStore(client);
+    const paint = () => new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+    try {
+      setViewport(820, 1180);
+      render(<Workbench store={store} platform={{ ...webPlatform(), kind: "mobile" }} storageKey={null} synthetic />);
+      await waitFor(() => expect(store.getState().connection).toBe("live"));
+      const app = document.querySelector<HTMLElement>(".app")!;
+      expect(app.hasAttribute("data-portrait")).toBe(true);
+      fireEvent.click(app.querySelector('[data-act="toggle-left"]')!);
+      await act(paint);
+      const filter = app.querySelector<HTMLInputElement>(".sb-filter input")!;
+      filter.focus();
+      fireEvent.change(filter, { target: { value: "work" } });
+      act(() => setViewport(1180, 820));
+      await act(paint);
+      expect(app.hasAttribute("data-portrait")).toBe(false);
+      expect(app.dataset.leftSeat).toBe("dock");
+      expect(document.activeElement).toBe(filter);
+      expect(filter.value).toBe("work");
+      act(() => setViewport(820, 1180));
+      expect(app.dataset.sheet).toBe("off");
+      expect(app.dataset.changingSeats).toBe("true");
+      await act(paint);
+      await act(paint);
+      expect(app.dataset.changingSeats).toBeUndefined();
+    } finally {
+      setViewport(prevW, prevH);
+      store.stop();
+      client.dispose();
+    }
+  });
+
   it("opens and reuses a New Agent tab on a native tablet without focusing its editor", async () => {
     const prevW = window.innerWidth;
     const prevH = window.innerHeight;

@@ -11,7 +11,7 @@ order: 1
 
 **Ramulus** is built from day one to branch out like a *ramulus*—connecting **every device you use** (phone, tablet, laptop, desktop workstation, self-hosted cloud servers, multiple Hosts, and upcoming official hosted machines) with **every coding Agent you trust** through **one responsive multi-device UI** and **one authoritative Host contract**.
 
-Open Ramulus on **Desktop (macOS / Windows / Linux)**, **iOS & Android**, **H5 / Web / PWA**, **CLI**, or launch the cloud-hosted zero-install PWA **[`ramulus.app`](https://ramulus.app)** instantly in any browser.
+Start with [npm and a local PWA](getting-started/quickstart.md#npm), open [ramulus.app](https://ramulus.app) to connect a computer, or download Desktop. Projects and Agents run on the computer you connect.
 
 ## What makes Ramulus different
 

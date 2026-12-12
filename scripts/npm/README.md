@@ -10,6 +10,43 @@ npx --yes --ignore-scripts ramulus-ai@beta
 
 One npm package covers the Workbench and server. For a persistent command, run `npm install -g --ignore-scripts ramulus-ai@beta`. Desktop includes its own CLI.
 
+## Install the Workbench as a PWA
+
+The installed web app opens the Workbench in its own window. Projects, terminals and Agents run on the local Host. You can also use the CLI. For the native tray, embedded browser or computer control, install [Desktop](https://github.com/ramulus-ai/ramulus/releases/tag/v0.1.0-beta.1) separately.
+
+**Published Beta 2.** Run `npx --yes --ignore-scripts ramulus-ai@beta`. In the Workbench choose **Settings → General → Install Ramulus** and confirm in the browser. Keep the terminal open if it started a foreground Host. For background operation, first stop that foreground process with Ctrl+C, run `ramulus-ai service install` using the global command above, review the target, run `ramulus-ai service apply ID` with the returned ID and open `ramulus-ai --port 14317 web` once the service is ready.
+
+**Launchers that list `pwa` in `--help`.** Run the following command from a local terminal. With npx, append `pwa` to the matching package invocation. Beta 2 does not include this subcommand.
+
+```sh
+ramulus-ai pwa
+```
+
+1. Check the displayed Host directory and address. Type `y` to start the background Host. Pressing Enter cancels. The launcher reuses an existing verified standalone Host and leaves Desktop alone. If it reports a foreground Host, keep that Host's terminal open or stop it and repeat the command.
+2. After pairing, select **Install** in the Workbench. If the browser handles installation through its menu, use [Chrome's install command](https://support.google.com/chrome/answer/9658361) or [Safari → File → Add to Dock](https://support.apple.com/104996) on macOS 14 or later. Browser confirmation is required. Keep pairing links private.
+3. Once the background Host is ready you can close the terminal. Open Ramulus from its app icon. The icon needs a running Host. No login item is added. Run `ramulus-ai pwa` again after a reboot. For a new browser profile or an expired session, run `ramulus-ai pwa --pair` in the same environment.
+
+The default standalone origin is `http://127.0.0.1:14317`. If Desktop is also installed, use `ramulus-ai --port 14317 project list` to target the PWA's Host explicitly. For another profile, put the same port before every command, for example `ramulus-ai --port 15317 pwa`. Changing the port changes both the default profile and the installed app's origin. Use the same browser profile and port on later visits.
+
+Use `ramulus-ai service status` to check the Host. Review `ramulus-ai service stop` or `ramulus-ai service start` and confirm with `ramulus-ai service apply ID`. An explicit stop is respected until you start it again. If the result is unclear, use `ramulus-ai service original ID` before retrying. Removing the app in the browser leaves the Host and its data in place.
+
+## Connect this computer from ramulus.app
+
+Open [ramulus.app](https://ramulus.app) on your computer or launch its installed PWA. If your Host is already running, pair using its device invitation. To get started on this computer, run the following in a local terminal.
+
+```sh
+npx --yes --ignore-scripts ramulus-ai@beta web --pair
+```
+
+The browser opens the local Workbench. Leave the foreground Host's terminal open. On first use, add your project folder locally.
+
+- **Published Beta 2** lets you work in that window or install the local PWA. Open **Device pairing → Create device invitation** and review permissions. On the same computer, use **Add custom address** with the local Workbench address (default `http://127.0.0.1:14317`). Create and copy the invitation, then choose **Pair a computer → Paste invite / file** in the original window.
+- **Newer builds with Connect to ramulus.app** offer it under **Settings → General**. Confirm to open a one-time invitation. Review the computer and permissions, then confirm pairing. This authorizes reading and operating all current and future workspaces, including running Agents and terminals. Revoke access in **Device pairing** on the computer.
+
+The shortcut works on the same computer. Use the same browser profile and allow local network access if prompted. If the original window does not update, refresh it or continue in the window that completed pairing. The local address and ramulus.app have separate sessions. Install just the one you want. For other devices, use a reachable LAN, Tailscale or Relay invitation.
+
+## Commands and runtime
+
 Run `ramulus-ai web` locally or `ramulus-ai --port 14317 serve` for an independent server. To migrate an existing server, stop the old process and keep its port and profile. On Linux without Node, use the [portable Host](#linux-over-ssh).
 
 The standalone Host supports macOS on Apple silicon and Intel, Windows x64 and Linux x64 with glibc. If npm is unavailable, download the [Beta 2 archives](https://github.com/ramulus-ai/ramulus/releases/tag/npm-v0.1.0-beta.2), verify SHA-256 against `SHA256SUMS` and run `npm install -g --ignore-scripts ./ramulus-ai-0.1.0-beta.2.tgz`.
@@ -18,6 +55,7 @@ The standalone Host supports macOS on Apple silicon and Intel, Windows x64 and L
 | --- | --- |
 | `ramulus-ai` or `ramulus-ai web` | Reuse an authenticated local Desktop Host or start an independent Host and open the Workbench in your browser. Keep the terminal open for the foreground Host. |
 | `ramulus-ai web --pair` | Open the browser with a fresh one-time pairing link. |
+| `ramulus-ai pwa [--pair]` | Where listed in help, reuse a standalone Host or confirm starting it in the background, then open install and connection settings. |
 | `ramulus-ai serve` | Start the foreground service without opening a browser. |
 | `ramulus-ai host pair` | Print a private pairing link in a second terminal. Keep it out of logs and chat. |
 | `ramulus-ai app .` | Open the current directory with installed Desktop or open a verified installer. Select the folder again after installation. |

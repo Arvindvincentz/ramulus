@@ -3175,6 +3175,36 @@ describe("store", () => {
     expect(store.getState().executors[0]?.readiness.models[1]?.label).toBe("new");
   });
 
+  it("coalesces foreground inventory and selected catalog checks without consuming a manual refresh", async () => {
+    const stream = eventStream();
+    const paths: string[] = [];
+    const store = makeStore(async (input) => {
+      const { pathname, search } = new URL(String(input));
+      if (pathname === "/api/snapshot") return Response.json({ ...snapshot, executors: [compactExec] });
+      if (pathname === "/api/events") return stream.response();
+      if (pathname.startsWith("/api/executors/")) paths.push(pathname + search);
+      return Response.json({
+        ok: true,
+        seq: snapshot.seq,
+        executor: { ...compactExec, readiness: { ...compactExec.readiness, modelsOmitted: false, models: fullModels } },
+      });
+    });
+    await waitForState(store, (s) => s.connection === "live");
+    await Promise.all([store.client.checkExecutorChanges?.(), store.client.checkExecutorChanges?.()]);
+    await Promise.all([
+      store.refreshExecutorModels?.("codex", undefined, "auto"),
+      store.refreshExecutorModels?.("codex", undefined, "auto"),
+      store.ensureExecutorModels?.("codex"),
+    ]);
+    await store.refreshExecutorModels?.("codex", undefined, "auto");
+    await store.refreshExecutorModels?.("codex");
+    expect(paths).toEqual([
+      "/api/executors/refresh?changes=1",
+      "/api/executors/codex/refresh?auto=1",
+      "/api/executors/codex/refresh",
+    ]);
+  });
+
   it("refreshes one catalog once and ignores late hydration and unchanged compact metadata", async () => {
     const stream = eventStream();
     const oldRead = deferred<Response>();

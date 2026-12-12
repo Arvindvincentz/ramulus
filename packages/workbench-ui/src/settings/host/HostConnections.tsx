@@ -298,6 +298,7 @@ export interface PairHostFlowProps {
   initialInvite?: string | undefined;
   repairHostKey?: string | undefined;
   repairHostName?: string | undefined;
+  onPairingChange?: (pairing: boolean) => void;
   onPaired?: ((key: string) => void) | undefined;
   onClose?: (() => void) | undefined;
   onSkip?: (() => void) | undefined;
@@ -519,6 +520,7 @@ export function PairHostFlow({
   repairHostKey,
   repairHostName,
   onPaired,
+  onPairingChange,
   onClose,
   onSkip,
 }: PairHostFlowProps) {
@@ -552,7 +554,13 @@ export function PairHostFlow({
   const [alias, setAlias] = useState("");
   const [inspected, setInspected] = useState<InspectedInvitation>();
   const [pairedResult, setPairedResult] = useState<{ key: string; name: string } | null>(null);
-  const [busy, setBusy] = useState(false);
+  const [operation, setOperation] = useState<"inspect" | "pair" | "decode" | "discard" | null>(null);
+  const busy = operation !== null;
+  useEffect(() => {
+    if (operation !== "pair" || !onPairingChange) return;
+    onPairingChange(true);
+    return () => onPairingChange(false);
+  }, [operation, onPairingChange]);
   const [scanning, setScanning] = useState(false);
   const [cameraOpen, setCameraOpen] = useState(false);
   const [clipboardSuggestion, setClipboardSuggestion] = useState<string | null>(null);
@@ -630,7 +638,7 @@ export function PairHostFlow({
         triggerHaptic(api.platform, api.ui, "error");
         return;
       }
-      setBusy(true);
+      setOperation("inspect");
       setError("");
       try {
         const result = await remote.inspect(parsed.invitation);
@@ -643,7 +651,7 @@ export function PairHostFlow({
         setError(formatUserError(err, t));
         triggerHaptic(api.platform, api.ui, "error");
       } finally {
-        if (mountedRef.current) setBusy(false);
+        if (mountedRef.current) setOperation(null);
       }
     },
     [api.platform, api.ui, busy, remote, t],
@@ -661,7 +669,7 @@ export function PairHostFlow({
         setError(t("err.invalidHostAddress"));
         return;
       }
-      setBusy(true);
+      setOperation("inspect");
       setError("");
       try {
         const result = remote.claimByShortCode
@@ -676,7 +684,7 @@ export function PairHostFlow({
         setError(formatUserError(err, t));
         triggerHaptic(api.platform, api.ui, "error");
       } finally {
-        if (mountedRef.current) setBusy(false);
+        if (mountedRef.current) setOperation(null);
       }
     },
     [api.platform, api.ui, busy, remote, t],
@@ -783,7 +791,7 @@ export function PairHostFlow({
     if (!stored) return;
     setError("");
     setCloudConnectingId(entry.hostId);
-    setBusy(true);
+    setOperation("pair");
     try {
       let active = stored;
       if (active.expiresAt <= Date.now() + 60_000) {
@@ -799,7 +807,7 @@ export function PairHostFlow({
       if (mountedRef.current) setError(formatUserError(err, t));
     } finally {
       if (mountedRef.current) {
-        setBusy(false);
+        setOperation(null);
         setCloudConnectingId(null);
       }
     }
@@ -918,7 +926,7 @@ export function PairHostFlow({
   };
 
   const decodeSelectedQrPhoto = async (file: File) => {
-    setBusy(true);
+    setOperation("decode");
     setError("");
     try {
       const result = await decodeQrFromFile(file);
@@ -928,7 +936,7 @@ export function PairHostFlow({
         triggerHaptic(api.platform, api.ui, "error");
         return;
       }
-      setBusy(false);
+      setOperation(null);
       triggerHaptic(api.platform, api.ui, "selection");
       await handleImportedText(result.value, true);
     } catch (err) {
@@ -936,7 +944,7 @@ export function PairHostFlow({
       setError(formatUserError(err, t));
       triggerHaptic(api.platform, api.ui, "error");
     } finally {
-      if (mountedRef.current) setBusy(false);
+      if (mountedRef.current) setOperation(null);
     }
   };
 
@@ -1075,7 +1083,7 @@ export function PairHostFlow({
   const submit = async (shareWithAi = false) => {
     if (busy) return;
     if (pending) {
-      setBusy(true);
+      setOperation("pair");
       setError("");
       try {
         const key = await remote.resume();
@@ -1084,12 +1092,12 @@ export function PairHostFlow({
       } catch (err) {
         if (mountedRef.current) setError(formatUserError(err, t));
       } finally {
-        if (mountedRef.current) setBusy(false);
+        if (mountedRef.current) setOperation(null);
       }
       return;
     }
     if (inspected) {
-      setBusy(true);
+      setOperation("pair");
       setError("");
       try {
         const key = askAiSharing ? await remote.pair(inspected, name, shareWithAi) : await remote.pair(inspected, name);
@@ -1110,7 +1118,7 @@ export function PairHostFlow({
       } catch (err) {
         if (mountedRef.current) setError(formatUserError(err, t));
       } finally {
-        if (mountedRef.current) setBusy(false);
+        if (mountedRef.current) setOperation(null);
       }
       return;
     }
@@ -1183,7 +1191,7 @@ export function PairHostFlow({
                   })
                   .then(async (ok) => {
                     if (!ok) return;
-                    setBusy(true);
+                    setOperation("discard");
                     try {
                       await remote.discardPending();
                       setInspected(undefined);
@@ -1193,7 +1201,7 @@ export function PairHostFlow({
                     } catch (err) {
                       setError(formatUserError(err, t));
                     } finally {
-                      setBusy(false);
+                      setOperation(null);
                     }
                   });
               }}

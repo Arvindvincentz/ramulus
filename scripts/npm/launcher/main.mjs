@@ -3,10 +3,12 @@ import { spawn, spawnSync } from "node:child_process";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
+import { createInterface } from "node:readline/promises";
 import { setTimeout as wait } from "node:timers/promises";
 import { openDesktop } from "../desktop/app.mjs";
 import { connectionHint, headless, pairingLink, resolveProfile, runtimeEnv, target } from "../host/start.mjs";
 import { fetchAsset, installHost, t, zh } from "./assets.mjs";
+import { installUrl, startForPwa } from "./pwa.mjs";
 import { update } from "./update.mjs";
 
 const root = join(import.meta.dirname, "..");
@@ -19,7 +21,11 @@ const invocation = process.env.npm_command === "exec" ? `npx --yes --ignore-scri
 const pinned = Boolean(process.env.RAMULUS_AGENT_TOKEN || process.env.RAMULUS_AGENT_ID);
 const usage = [
   `Ramulus ${version}`,
-  `${bin} [--port 14317] [web [--pair] | serve | pair | service <install|start|status|restart|stop|apply> | doctor]`,
+  `${bin} [--port 14317] [web [--pair] | pwa [--pair] | serve | pair | service <install|start|status|restart|stop|apply> | doctor]`,
+  t(
+    "pwa opens installation with a standalone Host. Use web --pair to install or connect to ramulus.app.",
+    "pwa 使用独立 Host 并打开安装设置。使用 web --pair 可安装应用或连接 ramulus.app。",
+  ),
   `${bin} app [directory] [--dry-run] | app --download | update [--install]`,
   `${bin} host pair | agents software | project list | cli --help`,
   serverOnly
@@ -30,8 +36,8 @@ const usage = [
       ),
 ].join("\n");
 
-function query(env, cmd) {
-  const r = spawnSync(process.execPath, [cli, "host", cmd, "--json"], {
+function query(env, cmd, entry = cli, ...args) {
+  const r = spawnSync(process.execPath, [entry, "host", cmd, ...args, "--json"], {
     env,
     encoding: "utf8",
     timeout: 15000,
@@ -128,7 +134,7 @@ function chooseProfile(port, explicit) {
   return { ...selected, state: inspect(selected.env) };
 }
 
-function openWeb({ env, state, home, port }, pair) {
+function openWeb({ env, state, home, port }, pair, install = false) {
   if (!running(state)) throw new Error(t("Host is not ready.", "Host 尚未就绪。"));
   const origin = new URL(state.baseUrl);
   if (origin.protocol !== "http:" || !["127.0.0.1", "[::1]", "localhost"].includes(origin.hostname))
@@ -140,6 +146,10 @@ function openWeb({ env, state, home, port }, pair) {
     link = pairingLink(result, origin.origin);
     if (!link) throw new Error(t("No local pairing URL. Run host pair.", "没有可用的本机配对地址，请执行 host pair。"));
   }
+  const pairing = link !== origin.origin;
+  // The web-first quickstart explicitly requests a new pairing. After the
+  // cookie exchange, offer the same install / return choices as `pwa`.
+  if (install || pair) link = installUrl(link);
   const command =
     process.platform === "darwin"
       ? ["/usr/bin/open", link]
@@ -150,18 +160,83 @@ function openWeb({ env, state, home, port }, pair) {
   if (opened.status !== 0) {
     console.error(
       t("Open a private browser link with", "请在另一终端获取浏览器配对链接"),
-      bin,
+      invocation,
       ...(port ? ["--port", port] : []),
       "host pair",
     );
+    process.exitCode = 1;
     return;
   }
-  if (link !== origin.origin) {
+  if (pairing) {
     try {
       writeFileSync(marker, "", { mode: 0o600, flag: "wx" });
     } catch {}
   }
-  console.log(t("Workbench opened. To pair again use web --pair.", "工作台已打开。如需重新配对，请执行 web --pair。"));
+  if (install || pairing) {
+    console.log(
+      t(
+        "Under Settings → General, choose Install Ramulus or Connect to ramulus.app and review the request.",
+        "在「设置 → 通用」选择「安装 Ramulus」或「连接 ramulus.app」，核对后确认。",
+      ),
+    );
+  }
+  if (install) {
+    console.log(t("To pair again, run", "重新配对请运行"), invocation, "--port", port, "pwa --pair");
+  } else {
+    console.log(
+      t("Workbench opened. To pair again use web --pair.", "工作台已打开。如需重新配对，请执行 web --pair。"),
+    );
+  }
+}
+
+async function pwa(port, pair) {
+  if (headless(process.env)) throw new Error(t("Use serve on a headless machine.", "无图形界面时请使用 serve。"));
+  const selected = profile(port, true);
+  const prefix = `${invocation} --port ${port} service`;
+  let state = inspect(selected.env);
+  if (!running(state)) {
+    verifyIdle(state);
+    const dir = await runtime();
+    const env = runtimeEnv(dir, selected.home, port, selected.env);
+    const entry = join(dir, "cli/main.mjs");
+    const started = await startForPwa({
+      home: selected.home,
+      origin: env.RAMULUS_HOST_URL,
+      prefix,
+      request: (cmd, id) => query(env, cmd, entry, id),
+      confirm: async (review) => {
+        console.log(t("Start a background Host", "启动后台 Host"), review.target.baseUrl, "·", review.target.home);
+        console.log(t("Entry", "启动入口"), review.target.candidate.entry);
+        console.log(
+          t(
+            "The Host stays running after you close the terminal. No login item is added.",
+            "关闭终端后 Host 继续运行，不添加系统登录项。",
+          ),
+        );
+        if (!process.stdin.isTTY)
+          throw new Error(`${t("Confirm in a terminal or run", "请在终端确认，或执行")} ${prefix} apply ${review.id}`);
+        const input = createInterface({ input: process.stdin, output: process.stdout });
+        try {
+          const answer = await input.question(t("Start now? [y/N] ", "现在启动？[y/N] "));
+          return /^(y|yes|是)$/i.test(answer.trim());
+        } finally {
+          input.close();
+        }
+      },
+    });
+    if (!started) return console.log(t("Cancelled.", "已取消。"));
+    state = inspect(selected.env);
+  }
+  if (!running(state) || state.baseUrl !== selected.env.RAMULUS_HOST_URL)
+    throw new Error(`${t("Check the local Host with", "请检查本机 Host，运行")} ${prefix} status`);
+  if (state.instance?.managed)
+    console.log(
+      t("Background Host ready. To review stopping it, run", "后台 Host 已就绪。要核对停止操作，请运行"),
+      prefix,
+      "stop",
+    );
+  else console.log(t("Using a foreground Host. Keep its terminal open.", "正在复用前台 Host，请保留原终端。"));
+  openWeb({ ...selected, state }, pair, true);
 }
 
 async function foreground(selected, port, web, pair) {
@@ -232,7 +307,7 @@ async function main(args) {
   const [cmd = serverOnly || headless(process.env) ? "serve" : "web", ...rest] = args;
   if (cmd === "--help" || cmd === "-h") return console.log(usage);
   if (cmd === "--version" || cmd === "-v") return console.log(version);
-  const special = ["app", "serve", "pair", "web", "service", "update"].includes(cmd);
+  const special = ["app", "serve", "pair", "web", "pwa", "service", "update"].includes(cmd);
   if (pinned) {
     if (special || explicit || !process.env.RAMULUS_AGENT_TOKEN?.trim())
       throw new Error(
@@ -244,6 +319,10 @@ async function main(args) {
   if (cmd === "app") return openDesktop({ args: rest, assets, fetchAsset, zh, bin });
   if (cmd === "update") return update(name, version, rest);
   if (cmd === "service") return service(port, rest);
+  if (cmd === "pwa") {
+    if (rest.length && !(rest.length === 1 && rest[0] === "--pair")) throw new Error(usage);
+    return pwa(port, rest[0] === "--pair");
+  }
   if (cmd === "serve" || cmd === "web") {
     if (rest.length && !(cmd === "web" && rest.length === 1 && rest[0] === "--pair")) throw new Error(usage);
     return foreground(chooseProfile(port, explicit || cmd === "serve"), port, cmd === "web", rest[0] === "--pair");

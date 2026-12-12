@@ -1,7 +1,10 @@
+import { createHostStore } from "@ramulus/client";
 import type { ExecutorInfo } from "@ramulus/core";
 import { createI18n } from "@ramulus/i18n";
-import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { createFixtureClient } from "../fixtures/index.ts";
+import { HostProvider } from "../host.tsx";
 import { I18nProvider } from "../i18n.tsx";
 import { ShellContext } from "../shell/context.ts";
 import { OverlayLayer, OverlayProvider, useOverlays } from "../ui/overlays.tsx";
@@ -62,6 +65,7 @@ const SAMPLE_EXECUTORS: ExecutorInfo[] = [
 ];
 
 function Harness({
+  workspaceId,
   executors = SAMPLE_EXECUTORS,
   execId = "codex",
   fixed = false,
@@ -70,6 +74,7 @@ function Harness({
   onPinDefaultExecutor,
   openSettings = vi.fn(),
 }: {
+  workspaceId?: string;
   executors?: ExecutorInfo[];
   execId?: string | null;
   fixed?: boolean;
@@ -85,6 +90,7 @@ function Harness({
     return (
       <ShellContext.Provider value={{ overlays, openSettings } as never}>
         <ExecChip
+          workspaceId={workspaceId}
           executors={executors}
           exec={exec}
           execId={execId}
@@ -108,6 +114,38 @@ function Harness({
 }
 
 describe("<ExecChip> & AgentPickerPopover", () => {
+  it("checks an empty catalog as soon as the user picks a newly available Agent, without opening models", async () => {
+    const client = createFixtureClient({ script: false, latencyMs: 0 });
+    const newAgent = makeExec("grove", "Grove", "ready");
+    newAgent.capabilities.modelCatalog = true;
+    const snapshot = await client.snapshot();
+    const refreshExecutor = vi.fn(async () => newAgent);
+    const store = createHostStore({
+      ...client,
+      snapshot: async () => ({ ...snapshot, executors: [...SAMPLE_EXECUTORS, newAgent] }),
+      refreshExecutor,
+    });
+    const onPick = vi.fn();
+    store.start();
+    try {
+      await waitFor(() => expect(store.getState().connection).toBe("live"));
+      render(
+        <HostProvider store={store}>
+          <Harness workspaceId="ws-1" onPick={onPick} />
+        </HostProvider>,
+      );
+      fireEvent.click(screen.getByRole("button", { name: "执行器：Codex" }));
+      expect(refreshExecutor).not.toHaveBeenCalled();
+      fireEvent.click(screen.getByText("Grove"));
+      expect(onPick).toHaveBeenCalledWith(newAgent);
+      expect(refreshExecutor).toHaveBeenCalledWith("grove", undefined, expect.any(Function), "auto");
+      expect(refreshExecutor).toHaveBeenCalledTimes(1);
+    } finally {
+      store.stop();
+      client.dispose();
+    }
+  });
+
   it("groups external executors by readiness, hides disconnected built-in entries, and picks on click", () => {
     const onPick = vi.fn();
     render(<Harness onPick={onPick} />);

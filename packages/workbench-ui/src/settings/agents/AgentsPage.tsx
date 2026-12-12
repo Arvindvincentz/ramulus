@@ -15,7 +15,7 @@ import type { MessageKey } from "@ramulus/i18n/runtime";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { formatUserError } from "../../errors.ts";
-import { useEnsureExecutorModels, useHostTree } from "../../host.tsx";
+import { useHostTree } from "../../host.tsx";
 import { useLocale, useT } from "../../i18n.tsx";
 import { ExecLogo, Icon, syncCustomExecutorIcons } from "../../icons.tsx";
 import { copyClientText } from "../../platform-io.ts";
@@ -28,6 +28,7 @@ import { Disclosure } from "../../ui/Disclosure.tsx";
 import type { MenuItem } from "../../ui/overlays.tsx";
 import { currentWs } from "../../workbench/actions.tsx";
 import { catalogStatus } from "../../workbench/model/catalog-status.ts";
+import { useActiveExecutorCatalog, useExecutorInventory } from "../../workbench/use-executor-catalog.ts";
 import { CommandLine, HostPicker, PageHead } from "../controls.tsx";
 import { StepUpInlinePanel } from "../host/StepUpInlinePanel.tsx";
 import { AcpRegistrySheet } from "./AcpRegistrySheet.tsx";
@@ -232,7 +233,11 @@ export function AgentsPage({
       ? api.host.directory.executors(effectiveKey).find((entry) => rawExecId(entry.id) === selectedRawId)?.id
       : selectedRawId;
   const catalogOpen = !!catalogId && openCatalog === catalogId;
-  useEnsureExecutorModels(catalogOpen && connected, catalogId ?? undefined);
+  useExecutorInventory(connected, undefined, effectiveKey);
+  const catalog = useActiveExecutorCatalog(selected, !!catalogId && connected, {
+    hydrate: catalogOpen,
+    id: catalogId ?? undefined,
+  });
 
   // Populate advanced binding fields when opening a detail sheet.
   useEffect(() => {
@@ -411,7 +416,6 @@ export function AgentsPage({
       executor: e,
       hostKey: effectiveKey,
       remoteHost: !local,
-      onSuccess: () => refreshOne(e),
     });
   };
 
@@ -1129,6 +1133,27 @@ export function AgentsPage({
                     })}
                   </div>
                 </Disclosure>
+              </div>
+            ) : e.readiness.status === "ready" || e.readiness.status === "partial" ? (
+              <div className="set-section">
+                <div className="set-row">
+                  <span className="set-sub" role="status">
+                    {t(
+                      !e.capabilities.modelCatalog
+                        ? "set.agents.noCatalog"
+                        : catalog.loading
+                          ? "agents.store.probing"
+                          : catalog.failed || e.readiness.probeFailure
+                            ? "changes.refreshFailed"
+                            : "model.emptyDefault",
+                    )}
+                  </span>
+                  {e.capabilities.modelCatalog && connected && !catalog.loading ? (
+                    <button type="button" className="btn xs ghost" onClick={() => refreshOne(e)}>
+                      {t("common.retry")}
+                    </button>
+                  ) : null}
+                </div>
               </div>
             ) : null}
 

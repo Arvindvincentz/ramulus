@@ -4,15 +4,18 @@ import { once } from "node:events";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { serve } from "@hono/node-server";
-import { createAgentAdapters } from "@ramulus/agents";
+import { createAgentAdapters, setAgentSessionLauncher } from "@ramulus/agents";
 import {
   acquireServiceLease,
   HOST_SHUTDOWN_DEADLINE_MS,
+  isSessionEndpoint,
+  launchInSession,
   localObservationPath,
   localObservationResponse,
   MANAGED_HOST_LIVENESS_VERSION,
   managedHostLivenessReply,
   managedInstanceId,
+  readMacSession,
   recordManagedClosure,
 } from "@ramulus/host-service/runtime";
 import { resolveUserShellEnv, sanitizeTempDirEnv } from "@ramulus/host-service/shell-env";
@@ -92,6 +95,7 @@ const bootStart = performance.now();
 const health = new HostHealthRegistry();
 const config = loadConfig(process.env, rawArgs);
 const managed = managedInstanceId();
+const loginSession = readMacSession();
 const devIpc = !managed && process.env.RAMULUS_HOST_DEV === "1" && typeof process.send === "function";
 const selfHotSwap = !devIpc && process.env.RAMULUS_HOST_HOT_SWAP === "1";
 const instanceId = managed ?? randomUUID();
@@ -175,6 +179,7 @@ try {
   });
 }
 const host = createHost(config, {
+  loginSessionId: (await loginSession)?.id,
   instanceId,
   health,
   env: baseEnv,
@@ -540,12 +545,25 @@ process.on("SIGINT", () => void shutdown("SIGINT"));
 process.on("SIGTERM", () => void shutdown("SIGTERM"));
 if (managed) {
   process.on("disconnect", () => void shutdown("supervisor disconnect"));
-  process.on("message", (message: { type?: unknown; instanceId?: unknown } | null) => {
-    if (message?.type === "shutdown" && message.instanceId === managed) void shutdown("supervisor request");
-    if (closing || !process.connected) return;
-    const reply = managedHostLivenessReply(message, managed);
-    if (reply) process.send?.(reply, () => {});
-  });
+  process.on(
+    "message",
+    (message: { type?: unknown; instanceId?: unknown; endpoint?: unknown; sessionId?: unknown } | null) => {
+      if (message?.type === "shutdown" && message.instanceId === managed) void shutdown("supervisor request");
+      if (closing || !process.connected) return;
+      if (process.platform === "darwin" && message?.type === "agent.session" && message.instanceId === managed) {
+        const { endpoint, sessionId } = message;
+        if (isSessionEndpoint(endpoint) && typeof sessionId === "string" && /^[0-9a-f]{1,8}$/.test(sessionId)) {
+          setAgentSessionLauncher((spec) => launchInSession(endpoint, spec));
+          host.runtime.invalidateAllIdleSessions();
+          void host.executors
+            .recoverLoginSession(sessionId)
+            .catch(() => console.warn("[host] Could not recheck Agent availability after login"));
+        }
+      }
+      const reply = managedHostLivenessReply(message, managed);
+      if (reply) process.send?.(reply, () => {});
+    },
+  );
   if (process.connected)
     process.send?.({ type: "ready", instanceId: managed, livenessVersion: MANAGED_HOST_LIVENESS_VERSION }, (error) => {
       if (error) void shutdown("supervisor disconnect");

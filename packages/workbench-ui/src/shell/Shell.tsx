@@ -102,7 +102,7 @@ import {
   useDeviceEnvironment,
   useInputModality,
 } from "./environment.ts";
-import { useKeyboardStyles, useKeyboardValue } from "./keyboard.ts";
+import { keyboardLayoutHeight, revealRotatedDraft, useKeyboardStyles, useKeyboardValue } from "./keyboard.ts";
 import {
   LazyMobileBottomNav,
   LazyMobileHubOverlay,
@@ -133,8 +133,10 @@ import {
   animateSidebarDockEnter,
   animateSidebarDockExit,
   animateStageDockSettle,
+  animateTabletTurn,
   canAnimateStage,
   cancelStageMotion,
+  isTabletTurn,
   SIDEBAR_DOCK_EXIT_MS,
 } from "./stage-motion.ts";
 import { ownsHorizontalScroll, resolveSwipe, type SwipeKind, swipeStart } from "./swipe.ts";
@@ -165,7 +167,7 @@ function useSeats(keyboardAware = false): Seats {
   // Only subscribe to stableHeight when a layout-resizing soft keyboard has actually pushed a tablet
   // into the short-landscape zone (`720 <= w <= 900 && h <= 500`), avoiding full-Shell re-renders on every IME toggle.
   const needsStableHeight = keyboardAware && effW >= 720 && effW <= 900 && effH <= 500;
-  const stableHeight = useKeyboardValue(needsStableHeight, cssZoom, (kb) => (kb.rawHeight > 0 ? kb.stableHeight : 0));
+  const stableHeight = useKeyboardValue(needsStableHeight, cssZoom, (kb) => keyboardLayoutHeight(kb, w));
   const sbw = useUi((s) => s.sbw);
   const rbw = useUi((s) => s.rbw);
   const left = useUi((s) => s.left);
@@ -485,23 +487,45 @@ export const Shell = memo(function Shell({ synthetic, settings }: ShellProps) {
   const prevDockRef = useRef({
     leftOn,
     rightOn,
-    leftSeat: seats.left,
-    rightSeat: seats.right,
+    seats,
     railVisible,
-    compact: seats.compact,
   });
+
+  // A dock becoming a closed sheet must already be off screen on the first
+  // portrait frame. Allow ordinary sheet gestures again after that paint.
+  useLayoutEffect(() => {
+    const app = root.current;
+    if (!app || seats.left !== "sheet" || prevDockRef.current.seats.left !== "dock") return;
+    app.dataset.changingSeats = "true";
+    const restore = () => {
+      delete app.dataset.changingSeats;
+    };
+    let frame = requestAnimationFrame(() => {
+      frame = requestAnimationFrame(restore);
+    });
+    return () => {
+      cancelAnimationFrame(frame);
+      restore();
+    };
+  }, [root, seats.left]);
 
   // Single-pass dock layout paired with synchronized GPU WAAPI enter/exit glides for Left & Right sidebars.
   useLayoutEffect(() => {
     const prev = prevDockRef.current;
-    prevDockRef.current = {
-      leftOn,
-      rightOn,
-      leftSeat: seats.left,
-      rightSeat: seats.right,
-      railVisible,
-      compact: seats.compact,
-    };
+    prevDockRef.current = { leftOn, rightOn, seats, railVisible };
+    if (root.current && env.formFactor === "tablet" && isTabletTurn(prev.seats, seats)) {
+      setLeftDockExiting(false);
+      setRightDockExiting(false);
+      leftFromPeekRef.current = false;
+      rightFromPeekRef.current = false;
+      cancelStageMotion(sidebarRef.current);
+      cancelStageMotion(inspectorRef.current);
+      cancelStageMotion(rbInRef.current);
+      cancelStageMotion(stageRef.current);
+      revealRotatedDraft(cssZoom);
+      animateTabletTurn(root.current, prev.seats, seats);
+      return;
+    }
 
     let stageDeltaX = 0;
 
@@ -509,7 +533,7 @@ export const Shell = memo(function Shell({ synthetic, settings }: ShellProps) {
       setLeftDockExiting(false);
       cancelStageMotion(sidebarRef.current);
       leftFromPeekRef.current = false;
-    } else if (prev.leftSeat === "dock" && !prev.compact && prev.leftOn !== leftOn) {
+    } else if (prev.seats.left === "dock" && prev.leftOn !== leftOn) {
       if (leftOn) {
         setLeftDockExiting(false);
         cancelStageMotion(sidebarRef.current);
@@ -530,7 +554,7 @@ export const Shell = memo(function Shell({ synthetic, settings }: ShellProps) {
       cancelStageMotion(inspectorRef.current);
       cancelStageMotion(rbInRef.current);
       rightFromPeekRef.current = false;
-    } else if (prev.rightSeat === "dock" && !prev.compact && prev.rightOn !== rightOn) {
+    } else if (prev.seats.right === "dock" && prev.rightOn !== rightOn) {
       if (rightOn) {
         setRightDockExiting(false);
         cancelStageMotion(inspectorRef.current);
@@ -552,7 +576,7 @@ export const Shell = memo(function Shell({ synthetic, settings }: ShellProps) {
       }
     }
 
-    if (!seats.compact && !prev.compact && !prev.railVisible && railVisible) {
+    if (!seats.compact && !prev.seats.compact && !prev.railVisible && railVisible) {
       animateRailReveal(root.current?.querySelector<HTMLElement>(".rail") ?? null);
       stageDeltaX -= 18;
     }
@@ -560,7 +584,7 @@ export const Shell = memo(function Shell({ synthetic, settings }: ShellProps) {
     if (stageDeltaX !== 0) {
       animateStageDockSettle(stageRef.current, stageDeltaX);
     }
-  }, [leftOn, rightOn, seats.left, seats.right, seats.compact, railVisible, root]);
+  }, [leftOn, rightOn, seats, env.formFactor, cssZoom, railVisible, root]);
 
   useLayoutEffect(() => {
     if (!leftDockExiting) return;

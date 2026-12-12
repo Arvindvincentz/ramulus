@@ -1,10 +1,15 @@
+import { encodeHostInvitationWebLink, type HostClient } from "@ramulus/client";
+import { isLoopbackHostname, RAMULUS_URLS } from "@ramulus/core";
 import type { WebAppInstallation, WebAppInstallState } from "@ramulus/workbench-ui";
 
 type InstallEvent = Event & {
   prompt(): Promise<{ outcome: "accepted" | "dismissed" }>;
 };
 
-export function createWebAppInstallation(win: Window): WebAppInstallation {
+export function createWebAppInstallation(
+  win: Window,
+  localAccess?: Pick<NonNullable<HostClient["deviceAccess"]>, "invite">,
+): WebAppInstallation {
   const displayMode = win.matchMedia(
     "(display-mode: standalone), (display-mode: minimal-ui), (display-mode: window-controls-overlay)",
   );
@@ -46,6 +51,26 @@ export function createWebAppInstallation(win: Window): WebAppInstallation {
 
   return {
     getState,
+    // Use the Host's revocable device-grant flow. Never pass a local browser
+    // session, operator token, Relay secret or caller-selected destination.
+    ...(localAccess && win.isSecureContext && win.top === win && isLoopbackHostname(win.location.hostname)
+      ? {
+          async connectToWebApp() {
+            const origin = win.location.origin;
+            const invitation = await localAccess.invite({
+              scope: "all_workspaces",
+              capabilities: ["read", "operate"],
+              lanOrigin: origin,
+              relay: false,
+            });
+            const route = invitation.routes.find((route) => route.kind === "lan" && route.origin === origin);
+            if (!route || invitation.expiresAt <= Date.now()) throw new Error("invalid_invite");
+            win.location.assign(
+              encodeHostInvitationWebLink({ ...invitation, routes: [route] }, RAMULUS_URLS.webInvite),
+            );
+          },
+        }
+      : {}),
     subscribe(listener) {
       listeners.add(listener);
       return () => listeners.delete(listener);

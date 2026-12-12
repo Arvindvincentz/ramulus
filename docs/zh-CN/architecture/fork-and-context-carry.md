@@ -200,7 +200,7 @@ flowchart TD
 
 | 入口位置 | 触发方式 | 菜单内容 |
 | :--- | :--- | :--- |
-| **Agent 对话页主体** (`Conversation.tsx`) | 右键 / 移动端长按消息 | 上述完整 5 组菜单（选区/输入框/链接放行原生） |
+| **Agent 对话页主体** (`Conversation.tsx`) | 右键打开对话菜单，点消息下方的 `···` 查看消息操作 | 长按消息正文、已有选区、输入框和链接保留系统原生行为 |
 | **Agent 标签页（Tab）** (`Stage.tsx`) | 右键 / 长按 | 复用 `agentMenuItems`（含 `复制上下文`、`交接给其他 Agent…`、`分叉对话`、`复制原生会话 ID`、`复制 Agent ID`）+ Tab 移动与关闭组 |
 | **侧边栏 Agent 行 / Inspector 血缘行** (`Sidebar.tsx`, `Right.tsx`) | 右键 / 长按 / `···` | 复用统一 `agentMenuItems` |
 | **顶部栏 `···` 操作按钮** (`workbench/index.tsx`) | 点击 / 触控 | 复用统一 `agentMenuItems`（移动端主入口） |
@@ -310,8 +310,8 @@ Host 新增领域模块 `apps/host/src/application/agents/context-bundle.ts`，�
 - **消息上的「在此分叉」**：始终传入真实 `fromTurnId: e.item.turnId`，并根据该执行器在该轮的实际能力诚实展示副文案（`原生从第 N 轮分叉` vs `复制截至第 N 轮上下文并分叉`）。
 - **跨端体验**：
   - **Desktop (`1440×900`)**：完整 5 组右键菜单、双向分屏、并排对照原会话。
-  - **Tablet (`820×1180`)**：长按弹出悬浮菜单，侧栏 Sheet 与分屏完整可用。
-  - **Phone (`390×844`)**：长按或顶部 `···` 呼出自适应 `BottomSheet`（`≥ 44×44px` 触控热区），`CarriedContextCard` 单列紧凑折叠，展开全文走可拖拽全高 Sheet。
+  - **平板（`820×1180`）** 支持消息操作按钮、系统选词、侧栏浮层与分屏。
+  - **手机（`390×844`）** 点消息下方或顶部的 `···` 打开自适应 `BottomSheet`（`≥ 44×44px` 触控热区）。`CarriedContextCard` 单列紧凑折叠，展开全文时打开可拖拽的全高面板。
 
 ---
 

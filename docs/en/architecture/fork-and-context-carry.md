@@ -198,7 +198,7 @@ The menu is organized into **5 clear groups** separated by subtle dividers:
 
 | Surface | Trigger | Menu Coverage |
 | :--- | :--- | :--- |
-| **Agent Conversation Page** (`Conversation.tsx`) | Right-click / mobile long-press | Full 5-group menu above (yields on selection/input/link) |
+| **Agent Conversation Page** (`Conversation.tsx`) | Right-click for the conversation menu or tap `···` below a message for its actions | Long presses on message text, active selections, inputs and links keep their native behavior |
 | **Agent Tab** (`Stage.tsx`) | Right-click / long-press | Shared `agentMenuItems` (`Copy Context`, `Hand off to agent…`, `Fork conversation`, `Copy Native Session ID`, `Copy Agent ID`) + Tab move/close actions |
 | **Sidebar Row / Inspector Lineage Row** (`Sidebar.tsx`, `Right.tsx`) | Right-click / long-press / `···` | Shared `agentMenuItems` |
 | **Top-Bar `···` Button** (`workbench/index.tsx`) | Click / tap | Shared `agentMenuItems` (primary touch entry) |
@@ -302,8 +302,8 @@ When opened via `Hand off to agent…`:
 - **Message-level `Fork here`**: Always passes real `fromTurnId: e.item.turnId` and displays an honest subtitle (`Native fork at turn N` vs `Copy context through turn N & fork`).
 - **Responsive targets**:
   - **Desktop (`1440×900`)**: Full 5-group right-click menu, right/down split panes, side-by-side source comparison.
-  - **Tablet (`820×1180`)**: Long-press menus, Sidebar sheet and split parity.
-  - **Phone (`390×844`)**: Long-press / top `···` opens an adaptive `BottomSheet` (`≥ 44×44px` hit targets); `CarriedContextCard` collapses to a compact single-column card with a full-height draggable sheet for full inspection.
+  - **Tablet (`820×1180`)**: Message action buttons, native text selection, Sidebar sheet and split parity.
+  - **Phone (`390×844`)**: Tap the message or header `···` button to open an adaptive `BottomSheet` (`≥ 44×44px` hit targets). `CarriedContextCard` collapses to a compact single-column card with a full-height draggable sheet for full inspection.
 
 ---
 

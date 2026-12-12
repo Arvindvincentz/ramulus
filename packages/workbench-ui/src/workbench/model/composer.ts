@@ -180,5 +180,9 @@ export function defaultExecutor(
   const ordered = sortByExecutorOrder(executors.filter((exec) => !isDisconnectedBuiltInExecutor(exec)));
   const pick = ordered.find((e) => e.id === preferred);
   if (pick) return pick;
-  return ordered.find((e) => e.readiness.status === "ready" && e.kind === "external") ?? ordered[0];
+  return (
+    ordered.find((e) => e.readiness.status === "ready" && e.kind === "external") ??
+    ordered.find((e) => e.readiness.status === "partial" && e.kind === "external") ??
+    ordered[0]
+  );
 }

@@ -261,7 +261,9 @@ it("refreshes only the owning Host when two catalogs share an executor ID", asyn
   const probe = vi.fn(async () => ({ ...exec, readiness: { ...exec.readiness, version: "2" } }));
   store.directory.clientForHost!("host-b")!.refreshExecutor = probe;
   expect((await store.refreshExecutorModels?.(id))?.id).toBe(id);
-  expect(probe).toHaveBeenCalledWith("codex", undefined, expect.any(Function));
+  expect(probe).toHaveBeenCalledWith("codex", undefined, expect.any(Function), "manual");
+  expect((await store.refreshExecutorModels?.(id, undefined, "auto"))?.id).toBe(id);
+  expect(probe).toHaveBeenLastCalledWith("codex", undefined, expect.any(Function), "auto");
   expect(store.directory.executors("host-b")[0]?.readiness.version).toBe("2");
   expect(store.directory.executors("host-a")[0]?.readiness.version).toBe("1");
   await expect(store.refreshExecutorModels?.("missing~codex")).rejects.toThrow();

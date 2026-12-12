@@ -1,11 +1,9 @@
 // Unified remote-only (`ramulus.app` / unpaired mobile) start surface.
-// Splits visitors cleanly into two clear paths:
-//   1. Existing Ramulus Host owners -> 1-click Ramulus Account connect or QR / invite pairing.
-//   2. First-time visitors without a local download -> OS-aware Desktop install / source CLI guide,
-//      optional zero-install Interactive Browser Demo, and Cloud Hosted Sandbox Host reservation.
+// Put local startup alongside the existing-device path. Phone and tablet users
+// can install the client and pair without being asked to run a terminal.
 import "./remote-start.css";
 import { RAMULUS_URLS, ramulusSiteUrl } from "@ramulus/core";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useLocale, useT } from "../i18n.tsx";
 import { BrandMark, Icon } from "../icons.tsx";
 import { activeCloudUser, ensureFreshCloudSession, useCloudAccountState } from "../model/use-cloud-account.ts";
@@ -13,24 +11,69 @@ import { copyClientText, openExternalUrl } from "../platform-io.ts";
 import { GitHubMark, openCloudSignInDialog } from "../settings/host/cloud-signin-lazy.tsx";
 import { useShell } from "../shell/context.ts";
 import { getDefaultDeviceName, triggerHaptic, useDeviceEnvironment } from "../shell/environment.ts";
-import { Disclosure } from "../ui/Disclosure.tsx";
+import { useWebAppInstallation } from "../shell/window-actions.ts";
 import { CloudSandboxCard } from "./CloudSandboxCard.tsx";
 import { RemoteStartIcon } from "./RemoteStartIcon.tsx";
 
-const SOURCE_QUICKSTART_CMD = `git clone ${RAMULUS_URLS.github}.git && cd ramulus && pnpm install --frozen-lockfile && pnpm dev`;
+// `web --pair` works in the published beta and re-pairs the current browser
+// even when the launcher previously opened a different browser profile.
+const START_COMMAND = "npx --yes --ignore-scripts ramulus-ai@beta web --pair";
 
-function detectVisitorOsLabel(envOs: string): { isDesktopOs: boolean; label: string } {
-  if (envOs === "macos") return { isDesktopOs: true, label: "macOS" };
-  if (envOs === "windows") return { isDesktopOs: true, label: "Windows" };
-  if (envOs === "linux") return { isDesktopOs: true, label: "Linux" };
-  if (typeof navigator !== "undefined") {
-    const ua = navigator.userAgent || "";
-    if (/iPhone|iPad|iPod|Android/i.test(ua)) return { isDesktopOs: false, label: "Desktop" };
-    if (/Mac/i.test(ua)) return { isDesktopOs: true, label: "macOS" };
-    if (/Win/i.test(ua)) return { isDesktopOs: true, label: "Windows" };
-    if (/Linux/i.test(ua)) return { isDesktopOs: true, label: "Linux" };
-  }
-  return { isDesktopOs: false, label: "Desktop" };
+function LocalStart({ guide }: { guide: string }) {
+  const api = useShell();
+  const t = useT();
+  const [attempt, setAttempt] = useState<{ result: "copied" | "manual" } | null>(null);
+  const result = attempt?.result;
+  const watch = api.platform.webApp?.watchLocalPairing;
+  useEffect(() => {
+    if (attempt) return watch?.();
+  }, [attempt, watch]);
+  const copy = async () => {
+    triggerHaptic(api.platform, api.ui, "selection");
+    setAttempt({ result: (await copyClientText(START_COMMAND, api.platform)) ? "copied" : "manual" });
+  };
+  return (
+    <section className="rs-local" data-remote-path="npm" aria-label={t("remoteStart.runHere")}>
+      <div className="rs-local-head">
+        <b>{t("remoteStart.runHere")}</b>
+        <button type="button" className="btn sm ghost" onClick={() => openExternalUrl(guide, api.platform)}>
+          {t("remoteStart.npmGuide")} <Icon name="arrowDiag" cls="xs" />
+        </button>
+      </div>
+      <div className="rs-command">
+        <code onCopy={() => setAttempt({ result: "copied" })}>{START_COMMAND}</code>
+        <button
+          type="button"
+          className="btn sm"
+          data-act="copy-start"
+          aria-label={t("remoteStart.cliCopy")}
+          title={t("remoteStart.cliCopy")}
+          onClick={() => void copy()}
+        >
+          <Icon name={result === "copied" ? "check" : "copy"} cls="sm" />
+        </button>
+      </div>
+      <p aria-live="polite">
+        {!result ? (
+          t("remoteStart.requirements")
+        ) : (
+          <>
+            <b>{t(result === "copied" ? "remoteStart.cliCopied" : "remoteStart.copyManually")}</b>{" "}
+            {t("remoteStart.afterCopy")}
+          </>
+        )}
+      </p>
+    </section>
+  );
+}
+
+function ActionLabel({ full, short }: { full: string; short: string }) {
+  return (
+    <>
+      <span className="rs-action-full">{full}</span>
+      <span className="rs-action-short">{short}</span>
+    </>
+  );
 }
 
 export interface RemoteStartSurfaceProps {
@@ -42,6 +85,7 @@ export function RemoteStartSurface({ variant }: RemoteStartSurfaceProps) {
   const t = useT();
   const locale = useLocale();
   const env = useDeviceEnvironment();
+  const installation = useWebAppInstallation();
   const cloudAcct = useCloudAccountState();
   const cloudUser = activeCloudUser(cloudAcct);
   const [cloudConnectingId, setCloudConnectingId] = useState<string | null>(null);
@@ -53,9 +97,11 @@ export function RemoteStartSurface({ variant }: RemoteStartSurfaceProps) {
   const onlineCloudHosts = cloudUser ? cloudAcct.hosts.filter((h) => h.online) : [];
   const quickCloudHosts = onlineCloudHosts.length > 0 ? onlineCloudHosts : cloudUser ? cloudAcct.hosts : [];
 
-  const osInfo = detectVisitorOsLabel(env.os);
-  const isMobileForm = variant === "mobile" || env.formFactor === "phone" || !osInfo.isDesktopOs;
-  const downloadUrl = RAMULUS_URLS.githubReleases;
+  const osLabel =
+    env.os === "macos" ? "macOS" : env.os === "windows" ? "Windows" : env.os === "linux" ? "Linux" : "Desktop";
+  const isMobileForm =
+    api.platform.kind === "mobile" || env.formFactor !== "desktop" || env.os === "ios" || env.os === "android";
+  const downloadUrl = RAMULUS_URLS.githubInstallers;
   const quickstartUrl = ramulusSiteUrl("/docs/getting-started/quickstart/", locale);
   const websiteUrl = ramulusSiteUrl("/", locale);
 
@@ -113,39 +159,38 @@ export function RemoteStartSurface({ variant }: RemoteStartSurfaceProps) {
     </button>
   );
 
-  const cliDisclosure = (
-    <Disclosure variant="pill" className="rs-cli-disc" summary={t("remoteStart.cliToggle")}>
-      <div className="rs-cli-box">
-        <pre className="rs-cli-code">{SOURCE_QUICKSTART_CMD}</pre>
-        <div className="rs-cli-foot">
-          <button
-            type="button"
-            className="btn xs"
-            onClick={() => void copyInstallInfo(SOURCE_QUICKSTART_CMD, t("remoteStart.cliCopied"))}
-          >
-            <Icon name="copy" cls="xs" />
-            <span>{t("remoteStart.cliCopy")}</span>
-          </button>
-          <button type="button" className="btn xs ghost" onClick={() => openExternalUrl(quickstartUrl, api.platform)}>
-            <Icon name="externalLink" cls="xs" />
-            <span>{t("remoteStart.quickstartDocs")}</span>
-          </button>
-        </div>
-      </div>
-    </Disclosure>
-  );
+  const localStart = !isMobileForm ? <LocalStart guide={`${quickstartUrl}#npm`} /> : null;
+  const installLabel = t(installation.state === "prompting" ? "webApp.installing" : "webApp.install");
+  const install =
+    installation.state && installation.state !== "installed" && installation.state !== "insecure" ? (
+      <button
+        type="button"
+        className="btn"
+        data-act="install-web-app"
+        aria-label={installLabel}
+        disabled={installation.state === "prompting"}
+        onClick={() => {
+          if (installation.state === "ready") return installation.prompt();
+          if (variant === "onboarding") api.closeOnboarding(false);
+          api.openSettings("general", "webApp.install");
+        }}
+      >
+        <Icon name="download" cls="sm" />
+        <ActionLabel full={installLabel} short={t("webApp.installAction")} />
+      </button>
+    ) : null;
 
   // Compact variant embedded inside Onboarding's ConnectStep disclosure for visitors without a computer Host yet.
   if (variant === "onboarding") {
     return (
       <div className="rs-onboarding-stack" data-remote-start="onboarding">
         <div className="rs-onboarding-install">
+          {localStart}
           <p>
-            {isMobileForm
-              ? t("remoteStart.newUserSubMobile")
-              : t("remoteStart.newUserSubDesktop", { os: osInfo.label })}
+            {isMobileForm ? t("remoteStart.newUserSubMobile") : t("remoteStart.newUserSubDesktop", { os: osLabel })}
           </p>
           <div className="rs-card-acts">
+            {install}
             <button
               type="button"
               className="btn sm primary"
@@ -154,7 +199,7 @@ export function RemoteStartSurface({ variant }: RemoteStartSurfaceProps) {
             >
               <Icon name="download" cls="xs" />
               <span>
-                {isMobileForm ? t("remoteStart.downloadDesktop") : t("remoteStart.downloadForOs", { os: osInfo.label })}
+                {isMobileForm ? t("remoteStart.downloadDesktop") : t("remoteStart.downloadForOs", { os: osLabel })}
               </span>
             </button>
             {isMobileForm ? (
@@ -180,7 +225,6 @@ export function RemoteStartSurface({ variant }: RemoteStartSurfaceProps) {
             ) : null}
             {repositoryLink}
           </div>
-          {cliDisclosure}
         </div>
         <CloudSandboxCard compact />
       </div>
@@ -196,6 +240,7 @@ export function RemoteStartSurface({ variant }: RemoteStartSurfaceProps) {
         <Title>{t("remoteStart.heroTitle")}</Title>
         <p>{t("remoteStart.heroBody")}</p>
         <div className="rs-connect" data-remote-path="existing">
+          {install}
           {cloudUser && pairCloudHost && quickCloudHosts.length > 0 ? (
             quickCloudHosts.slice(0, 3).map((entry) => (
               <button
@@ -218,6 +263,7 @@ export function RemoteStartSurface({ variant }: RemoteStartSurfaceProps) {
             <button
               type="button"
               className="btn primary"
+              aria-label={t("cloudAccount.signInCta")}
               data-act={isMobileVariant ? "mob-ramulus-account" : "stage-ramulus-account"}
               onClick={() => {
                 triggerHaptic(api.platform, api.ui, "selection");
@@ -225,7 +271,7 @@ export function RemoteStartSurface({ variant }: RemoteStartSurfaceProps) {
               }}
             >
               <Icon name="user" cls="sm" />
-              <span>{t("cloudAccount.signInCta")}</span>
+              <ActionLabel full={t("cloudAccount.signInCta")} short={t("cloudAccount.signInShort")} />
             </button>
           ) : (
             <button
@@ -241,21 +287,26 @@ export function RemoteStartSurface({ variant }: RemoteStartSurfaceProps) {
               <span>{t("cloudAccount.manageAccount")}</span>
             </button>
           )}
-          {canPairRemote ? (
-            <button
-              type="button"
-              className={`btn${cloudUser && !quickCloudHosts.length ? " primary" : ""}`}
-              data-act={isMobileVariant ? "pair-remote-host" : "stage-pair-remote-host"}
-              onClick={openPairDialog}
-            >
-              {canScanQr ? <Icon name="camera" cls="sm" /> : <RemoteStartIcon name="devices" size={18} />}
-              <span>{t(canScanQr ? "ob.connect.scanQr" : "remoteStart.pairComputer")}</span>
-            </button>
-          ) : null}
         </div>
       </header>
 
+      {localStart}
       <div className="rs-options">
+        {canPairRemote ? (
+          <button
+            type="button"
+            className="rs-option"
+            data-remote-path="pair"
+            data-act={isMobileVariant ? "pair-remote-host" : "stage-pair-remote-host"}
+            onClick={openPairDialog}
+          >
+            <span className="rs-tile is-link">
+              {canScanQr ? <Icon name="camera" cls="sm" /> : <RemoteStartIcon name="devices" />}
+            </span>
+            <span>{t(canScanQr ? "ob.connect.scanQr" : "remoteStart.pairComputer")}</span>
+            <Icon name="arrowR" cls="sm" />
+          </button>
+        ) : null}
         <button
           type="button"
           className="rs-option"
@@ -270,7 +321,7 @@ export function RemoteStartSurface({ variant }: RemoteStartSurfaceProps) {
             <RemoteStartIcon name="desktop" />
           </span>
           <span>
-            {isMobileForm ? t("remoteStart.downloadDesktop") : t("remoteStart.downloadForOs", { os: osInfo.label })}
+            {isMobileForm ? t("remoteStart.downloadDesktop") : t("remoteStart.downloadForOs", { os: osLabel })}
           </span>
           <Icon name="arrowDiag" cls="sm" />
         </button>
@@ -322,7 +373,15 @@ export function RemoteStartSurface({ variant }: RemoteStartSurfaceProps) {
           </button>
         ) : null}
         {repositoryLink}
-        {cliDisclosure}
+        {isMobileForm ? (
+          <button
+            type="button"
+            className="btn ghost"
+            onClick={() => openExternalUrl(`${quickstartUrl}#npm`, api.platform)}
+          >
+            {t("remoteStart.npmGuide")}
+          </button>
+        ) : null}
       </footer>
     </>
   );

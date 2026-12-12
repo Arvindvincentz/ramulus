@@ -70,6 +70,7 @@ import {
   useUi,
 } from "../state/ui-store.ts";
 import { ProjectAvatar, WorkspaceAvatar } from "../ui/EntityAvatar.tsx";
+import { trackMotionVisibility } from "../ui/motion-visibility.ts";
 import { foldSubmenu, type MenuItem } from "../ui/overlays.tsx";
 import { useDelayedPending } from "../ui/use-delayed-pending.ts";
 import {
@@ -87,7 +88,6 @@ import {
   toggleArchive,
   workspaceMenuItems,
 } from "./actions.tsx";
-import { HostChip } from "./HostChip.tsx";
 import { agentKey, graphKey, keyArg, keyType, termKey } from "./keys.ts";
 import { useAgentLabel } from "./labels.ts";
 import {
@@ -357,7 +357,13 @@ const SidebarSessionMark = memo(function SidebarSessionMark({ sess }: { sess: Ru
   const [failedFavicon, setFailedFavicon] = useState<string | null>(null);
   const favErr = favicon !== null && failedFavicon === favicon;
   return (
-    <span className="sb-sess-mark" data-kind={sess.kind} data-tone={sess.tone} aria-hidden="true">
+    <span
+      ref={sess.tone === "acting" ? trackMotionVisibility : undefined}
+      className="sb-sess-mark"
+      data-kind={sess.kind}
+      data-tone={sess.tone}
+      aria-hidden="true"
+    >
       {favicon && !favErr ? (
         <img src={favicon} alt="" className="sb-sess-fav" onError={() => setFailedFavicon(favicon)} />
       ) : (
@@ -1046,23 +1052,34 @@ export const WorkbenchSidebarBody = memo(function WorkbenchSidebarBody() {
   };
 
   const renderHostHeader = (src: HostSourceSummary) => {
+    const name = sourceDisplayName(src) || src.key;
     const offline = src.connection !== "live";
+    const retrying = recheckingHosts.has(src.key);
     return (
-      <div
-        className="sb-host-head"
-        data-host-key={src.key}
-        data-conn={src.connection}
-        data-remote={!src.local ? "true" : undefined}
-      >
-        <HostChip
-          source={src}
-          showLocal
-          retrying={recheckingHosts.has(src.key)}
-          onRetry={offline && api.host.directory ? () => recheckHost(src.key) : undefined}
-        />
+      <div className="sb-host-head" data-host-key={src.key} data-conn={src.connection}>
+        <span className="ell" title={name}>
+          {name}
+        </span>
+        {offline ? <span className="sb-host-state">{t(`conn.${src.connection}`)}</span> : null}
+        {offline && api.host.directory ? (
+          <button
+            type="button"
+            className="btn xs ghost"
+            disabled={retrying}
+            aria-label={`${t("common.retry")} · ${name}`}
+            onClick={() => recheckHost(src.key)}
+          >
+            {retrying ? <span className="spin" /> : t("common.retry")}
+          </button>
+        ) : null}
       </div>
     );
   };
+
+  const renderHostError = (src: HostSourceSummary) =>
+    !src.local && src.connection !== "live" && src.error ? (
+      <SidebarInlineEmpty d={1} text={formatUserError(src.error, t)} />
+    ) : null;
 
   // Memoize structural project/workspace/worktree projections and reorder flags independently of
   // `current`/`activeWsId` so switching tabs or workspaces skips full tree + nudge recomputation.
@@ -1073,7 +1090,6 @@ export const WorkbenchSidebarBody = memo(function WorkbenchSidebarBody() {
         ws: Workspace;
         isFamilyChild: boolean;
         depth: number;
-        parentWsId: string | null;
         parentBranch: string | null;
         filteredRows: { agent: Agent; path: string[] }[] | null;
         roots: Agent[];
@@ -1088,44 +1104,50 @@ export const WorkbenchSidebarBody = memo(function WorkbenchSidebarBody() {
       // Keep Worktree Family members grouped recursively beneath their parent/primary workspace
       const rawWs = workspacesOf(project.id, workspaces, sidebarOrder.workspaces[project.id]);
       const familyEntries = orderWorkspacesAsFamilies(rawWs);
-      const matchedWorkspaces: {
-        ws: Workspace;
-        isFamilyChild: boolean;
-        depth: number;
-        parentWsId: string | null;
-        parentBranch: string | null;
-        filteredRows: { agent: Agent; path: string[] }[] | null;
-        roots: Agent[];
-      }[] = [];
+      const matchedWorkspaces: (typeof out)[number]["workspaces"] = [];
+      const wsFamilyEntries: WorkspaceFamilyEntry[] = [];
+      // The forest is in preorder. Hidden parents pass their nearest visible ancestor
+      // to their children. Keep the actual ancestry intact for reorder operations.
+      const visibleDepthAt: number[] = [];
 
-      for (const { ws, isFamilyChild, depth, parentWsId, parentBranch } of familyEntries) {
+      for (const entry of familyEntries) {
+        const { ws, depth, parentBranch } = entry;
+        const parentDepth = visibleDepthAt[depth - 1] ?? -1;
         const roots = (idx.roots.get(ws.id) ?? []).filter((a) => showArchived || !a.archived);
-        const wsSessions = filterSessionList(runtimeSessionsByWs.get(ws.id) ?? []);
+        let filteredRows = null;
         if (filtering) {
-          const rows = flatAgents(idx, ws.id, showArchived).filter(
+          filteredRows = flatAgents(idx, ws.id, showArchived).filter(
             ({ agent }) =>
               (status === "all" || agentStatusFilter(agent) === status) && matchesWorkbenchQuery(agent, ws, project, q),
           );
           const wsNameMatched = Boolean(
             q && status === "all" && (ws.name.toLowerCase().includes(q) || project.name.toLowerCase().includes(q)),
           );
-          if (rows.length > 0 || wsNameMatched || wsSessions.length > 0) {
-            matchedWorkspaces.push({ ws, isFamilyChild, depth, parentWsId, parentBranch, filteredRows: rows, roots });
+          if (
+            !filteredRows.length &&
+            !wsNameMatched &&
+            !filterSessionList(runtimeSessionsByWs.get(ws.id) ?? []).length
+          ) {
+            visibleDepthAt[depth] = parentDepth;
+            continue;
           }
-        } else {
-          matchedWorkspaces.push({ ws, isFamilyChild, depth, parentWsId, parentBranch, filteredRows: null, roots });
         }
+        // Reserve the last column for agents and sessions. At the limit, worktrees
+        // share a sibling rail so the trunk cannot jump columns between rows.
+        const visibleDepth = Math.min(3, parentDepth + 1);
+        visibleDepthAt[depth] = visibleDepth;
+        matchedWorkspaces.push({
+          ws,
+          isFamilyChild: visibleDepth > 0,
+          depth: visibleDepth,
+          parentBranch,
+          filteredRows,
+          roots,
+        });
+        wsFamilyEntries.push(entry);
       }
 
       if (filtering && !matchedWorkspaces.length) continue;
-      const wsFamilyEntries: WorkspaceFamilyEntry[] = matchedWorkspaces.map(
-        ({ ws, isFamilyChild, depth, parentWsId }) => ({
-          ws,
-          isFamilyChild,
-          depth,
-          parentWsId,
-        }),
-      );
       const visibleWsIds = matchedWorkspaces.map(({ ws }) => ws.id);
       const topLevelWsCount = matchedWorkspaces.filter((x) => !x.isFamilyChild).length;
       out.push({
@@ -1204,16 +1226,11 @@ export const WorkbenchSidebarBody = memo(function WorkbenchSidebarBody() {
         {head}
         {hasRemoteHost && hostSources
           ? hostSources
-              .filter((src) => src.enabled && (multiHost || src.connection !== "live"))
+              .filter((src) => src.enabled && src.connection !== "live")
               .map((src) => (
                 <div key={src.key} className="sb-host-group" data-host-key={src.key} data-conn={src.connection}>
                   {renderHostHeader(src)}
-                  {!src.local && src.connection !== "live" ? (
-                    <SidebarInlineEmpty
-                      d={1}
-                      text={src.error ? formatUserError(src.error, t) : t(`conn.${src.connection}`)}
-                    />
-                  ) : null}
+                  {renderHostError(src)}
                 </div>
               ))
           : null}
@@ -2052,8 +2069,7 @@ export const WorkbenchSidebarBody = memo(function WorkbenchSidebarBody() {
                   {(() => {
                     const wtTreeMeta = wsEntries.map((entry, wi) => {
                       const d0 = entry.depth;
-                      const wtDepth = Math.min(3, d0);
-                      const wsD = 1 + wtDepth;
+                      const wsD = 1 + d0;
                       const entryItems = entry.filteredRows ? entry.filteredRows.map((r) => r.agent) : entry.roots;
                       const entryExpanded = isOpen(`w:${entry.ws.id}`);
                       const allWsSessions = filterSessionList(runtimeSessionsByWs.get(entry.ws.id) ?? []);
@@ -2087,7 +2103,6 @@ export const WorkbenchSidebarBody = memo(function WorkbenchSidebarBody() {
                         }
                       }
                       return {
-                        wtDepth,
                         wsD,
                         entryItems,
                         entrySessions,
@@ -2130,15 +2145,11 @@ export const WorkbenchSidebarBody = memo(function WorkbenchSidebarBody() {
                     return wsEntries.map(({ ws, isFamilyChild, depth, parentBranch, filteredRows, roots }, wi) => {
                       const meta = wtTreeMeta[wi];
                       if (!meta) return null;
-                      const clampedWtDepth = meta.wtDepth;
                       const wsD = meta.wsD;
                       const source = api.host.directory?.sourceForWorkspace(ws.id);
                       const remote = source ? !source.local : isRemote(ws, host);
-                      const hostName = opts?.hideWorkspaceHostPrefix
-                        ? null
-                        : remote
-                          ? (source?.name ?? ws.hostId)
-                          : null;
+                      const hostName =
+                        remote && !opts?.hideWorkspaceHostPrefix ? sourceDisplayName(source) || ws.hostId : null;
                       const expanded = meta.entryExpanded;
                       const signals = workspaceSignals(idx, ws.id);
                       const items = meta.entryItems;
@@ -2172,7 +2183,7 @@ export const WorkbenchSidebarBody = memo(function WorkbenchSidebarBody() {
                         !ownSessionActive;
                       const laterSelfActive = laterSiblingActiveAt(wi, depth);
                       const wtAncestors: { g: number; path: boolean }[] = [];
-                      for (let ancLevel = 1; ancLevel < clampedWtDepth; ancLevel++) {
+                      for (let ancLevel = 1; ancLevel < depth; ancLevel++) {
                         if (hasLaterSiblingAt(wi, ancLevel)) {
                           wtAncestors.push({ g: 1 + ancLevel, path: laterSiblingActiveAt(wi, ancLevel) });
                         }
@@ -2223,13 +2234,14 @@ export const WorkbenchSidebarBody = memo(function WorkbenchSidebarBody() {
                         </span>
                       ) : null;
 
-                      const unavHasNext = items.length > 0 || meta.hasDirectChildWt;
+                      const unavHasNext =
+                        items.length > 0 || wsPendingForks.length > 0 || wsSessions.length > 0 || meta.hasDirectChildWt;
                       const unavRails = ws.unavailable
                         ? buildRowRails({
                             d: childDepth,
                             hasNextSibling: unavHasNext,
                             isSelfOnPath: false,
-                            isAboveActiveSibling: activeItemIdx >= 0 || descendantWtActive,
+                            isAboveActiveSibling: activeItemIdx >= 0 || ownSessionActive || descendantWtActive,
                             hasExpandedChildren: false,
                             childrenContainActive: false,
                             ancestors: childAncestors,
@@ -2271,7 +2283,7 @@ export const WorkbenchSidebarBody = memo(function WorkbenchSidebarBody() {
                         <div
                           key={ws.id}
                           className={`sb-ws-group${isFamilyChild ? " is-wt-child" : ""}`}
-                          data-wt-depth={clampedWtDepth > 0 ? clampedWtDepth : undefined}
+                          data-wt-depth={depth > 0 ? depth : undefined}
                           data-constellation={wtConstellationHit ? "hit" : undefined}
                           data-flip-key={ws.id}
                           data-dragging={isWsDragging ? "true" : undefined}
@@ -2916,7 +2928,7 @@ export const WorkbenchSidebarBody = memo(function WorkbenchSidebarBody() {
   if (hasRemoteHost && hostSources) {
     if (multiHost && sbGroupMode === "project") {
       // Unified CompositeProject mode (default on multi-Host): merges Projects sharing `groupKey`
-      // into one logical Project node with compact per-Host online dots and clean per-Host sub-headers.
+      // into one logical Project node with a name above each Host's workspaces.
       type CompositeBucket = {
         key: string;
         primary: (typeof visibleProjects)[number];
@@ -2924,7 +2936,6 @@ export const WorkbenchSidebarBody = memo(function WorkbenchSidebarBody() {
           entry: (typeof visibleProjects)[number];
           source: HostSourceSummary | undefined;
           hostKey: string;
-          hostLabel: string;
         }>;
       };
       const defaultHostKey = hostSources.find((src) => src.local)?.key ?? hostSources[0]?.key ?? "local";
@@ -2936,15 +2947,14 @@ export const WorkbenchSidebarBody = memo(function WorkbenchSidebarBody() {
         const src =
           api.host.directory?.sourceForProject(entry.project.id) ?? hostSources.find((s) => s.key === defaultHostKey);
         const hostKey = src?.key ?? defaultHostKey;
-        const hostLabel = sourceDisplayName(src) || host?.name || hostKey;
         const existing = bucketByKey.get(cKey);
         if (existing) {
-          existing.members.push({ entry, source: src, hostKey, hostLabel });
+          existing.members.push({ entry, source: src, hostKey });
         } else {
           const bucket: CompositeBucket = {
             key: cKey,
             primary: entry,
-            members: [{ entry, source: src, hostKey, hostLabel }],
+            members: [{ entry, source: src, hostKey }],
           };
           bucketByKey.set(cKey, bucket);
           buckets.push(bucket);
@@ -3061,17 +3071,6 @@ export const WorkbenchSidebarBody = memo(function WorkbenchSidebarBody() {
                       </>
                     }
                   />
-                  <div className="sb-comp-hosts" title={bucket.members.map((m) => m.hostLabel).join(" · ")}>
-                    {bucket.members.map((m) => {
-                      const live = !m.source || m.source.connection === "live";
-                      return (
-                        <span key={m.hostKey} className="sb-comp-host-dot">
-                          <span className="host-chip-dot" data-conn={live ? "live" : "offline"} aria-hidden="true" />
-                          <span className="ell">{m.hostLabel}</span>
-                        </span>
-                      );
-                    })}
-                  </div>
                   <SidebarCollapse open={cpOpen}>
                     {() => (
                       <div className="sb-comp-members">
@@ -3093,13 +3092,7 @@ export const WorkbenchSidebarBody = memo(function WorkbenchSidebarBody() {
             {offlineEmptyHosts.map((src) => (
               <div key={src.key} className="sb-host-group" data-host-key={src.key} data-conn={src.connection}>
                 {renderHostHeader(src)}
-                <SidebarInlineEmpty
-                  d={1}
-                  text={src.error ? formatUserError(src.error, t) : t(`conn.${src.connection}`)}
-                  actionIcon="reload"
-                  actionLabel={t("common.retry")}
-                  onAction={() => recheckHost(src.key)}
-                />
+                {renderHostError(src)}
               </div>
             ))}
             {unboundHostSessionsSection}
@@ -3157,8 +3150,9 @@ export const WorkbenchSidebarBody = memo(function WorkbenchSidebarBody() {
         >
           {hostSources.map((src) => {
             const groupProjects = byHost.get(src.key) ?? [];
-            if (src.local && groupProjects.length === 0 && filtering) return null;
-            if (!src.enabled && groupProjects.length === 0) return null;
+            if (groupProjects.length === 0 && (!src.enabled || src.connection === "live" || (src.local && filtering))) {
+              return null;
+            }
             return (
               <div key={src.key} className="sb-host-group" data-host-key={src.key} data-conn={src.connection}>
                 {multiHost || src.connection !== "live" ? renderHostHeader(src) : null}
@@ -3168,15 +3162,9 @@ export const WorkbenchSidebarBody = memo(function WorkbenchSidebarBody() {
                       renderProjectGroup(entry, idx, groupProjects, src.key, { hideWorkspaceHostPrefix: true }),
                     )}
                   </FlipList>
-                ) : !src.local && src.connection !== "live" ? (
-                  <SidebarInlineEmpty
-                    d={1}
-                    text={src.error ? formatUserError(src.error, t) : t(`conn.${src.connection}`)}
-                    actionIcon="reload"
-                    actionLabel={t("common.retry")}
-                    onAction={() => recheckHost(src.key)}
-                  />
-                ) : null}
+                ) : (
+                  renderHostError(src)
+                )}
               </div>
             );
           })}

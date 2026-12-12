@@ -19,6 +19,7 @@ const writePiState = (next) => {
 };
 
 if (args[0] === "auth" && args[1] === "check") {
+  if (process.env.FAKE_PI_AUTH_FAILURE) process.exit(3);
   const pIdx = args.indexOf("--provider");
   const prov = pIdx >= 0 ? args[pIdx + 1] : null;
   const st = readPiState();
@@ -299,6 +300,7 @@ onFrames((frame) => {
       return respond(id, type, { entries: entries.slice(offset), leafId: entries.at(-1)?.id ?? null });
     }
     case "get_state":
+      if (process.env.FAKE_PI_STATE_FAILURE) return fail(id, type, "get_state timed out");
       return respond(id, type, {
         model,
         thinkingLevel: "medium",

@@ -1,8 +1,8 @@
 // @vitest-environment happy-dom
 import { encodeHostInvitation, encodeHostInvitationWebLink, parseHostInviteInput } from "@ramulus/client";
-import type { HostInvitation } from "@ramulus/core";
-import { describe, expect, it } from "vitest";
-import { createWebBindingsStorage } from "./remote-shell.ts";
+import type { HostBindingsDocument, HostInvitation } from "@ramulus/core";
+import { describe, expect, it, vi } from "vitest";
+import { createWebBindingsStorage, watchLocalPairing } from "./remote-shell.ts";
 import { detectWebRemoteMode, readSavedActiveAgentId, readSavedActiveTarget } from "./web-launch.ts";
 
 function sampleInvitation(): HostInvitation {
@@ -25,6 +25,99 @@ function sampleInvitation(): HostInvitation {
 }
 
 describe("Web/H5 zero-install Remote Relay shell", () => {
+  it("resumes only once for a committed, active local grant and stops watching on cleanup", () => {
+    const source = sampleInvitation();
+    const binding = {
+      ...source,
+      name: "This computer",
+      routes: [{ kind: "lan" as const, origin: "http://127.0.0.1:15417" }],
+      mode: "auto" as const,
+      token: "T".repeat(43),
+      grant: {
+        id: "grant-1",
+        devicePublicKey: "D".repeat(43),
+        name: "Test browser",
+        expiresAt: source.expiresAt,
+        scope: "all_workspaces" as const,
+        capabilities: ["read" as const],
+        paths: ["lan" as const],
+        workspaceIds: [],
+        revokedAt: null,
+      },
+    };
+    const row = { binding, enabled: true };
+    const storage = createWebBindingsStorage("ramulus.test.handoff");
+    const resume = vi.fn();
+    const stop = watchLocalPairing(storage, resume);
+    const signal = (hosts: HostBindingsDocument["hosts"], key = "ramulus.web.remoteBindings.v1") => {
+      storage.save({ hosts, pending: null });
+      window.dispatchEvent(new StorageEvent("storage", { key }));
+    };
+    try {
+      signal([]);
+      signal([row], "other-key");
+      signal([{ ...row, enabled: false }]);
+      signal([{ ...row, binding: { ...binding, routes: source.routes } }]);
+      storage.save({
+        hosts: [row],
+        pending: {
+          invitation: source,
+          name: binding.name,
+          input: {
+            id: source.id,
+            code: source.code,
+            name: binding.name,
+            devicePublicKey: binding.grant.devicePublicKey,
+            deviceToken: binding.token,
+            proof: "P".repeat(43),
+          },
+        },
+      });
+      window.dispatchEvent(new Event("pageshow"));
+      storage.save({
+        hosts: [row],
+        pending: null,
+        pendingRotation: { hostId: source.hostId, grantId: binding.grant.id, token: "U".repeat(43) },
+      });
+      window.dispatchEvent(new Event("pageshow"));
+      signal([{ ...row, binding: { ...binding, grant: { ...binding.grant, revokedAt: Date.now() } } }]);
+      expect(resume).not.toHaveBeenCalled();
+      signal([{ ...row, binding: { ...binding, grant: { ...binding.grant, expiresAt: Date.now() - 1 } } }]);
+      signal([row, { ...row, binding: { ...binding, hostId: "other" } }]);
+      expect(resume).not.toHaveBeenCalled();
+      signal([row]);
+      signal([row]);
+      expect(resume).toHaveBeenCalledOnce();
+      expect(resume).toHaveBeenCalledWith(storage.load());
+      watchLocalPairing(storage, resume)();
+      signal([row]);
+      expect(resume).toHaveBeenCalledOnce();
+    } finally {
+      stop();
+      storage.clear();
+    }
+  });
+
+  it("stops observing after the invitation window and tolerates unreadable browser storage", () => {
+    vi.useFakeTimers();
+    const load = vi.fn(() => {
+      throw new Error("storage unavailable");
+    });
+    const resume = vi.fn();
+    const stop = watchLocalPairing({ load, save: vi.fn(), clear: vi.fn() }, resume);
+    try {
+      window.dispatchEvent(new Event("pageshow"));
+      expect(load).toHaveBeenCalledOnce();
+      vi.advanceTimersByTime(10 * 60_000);
+      window.dispatchEvent(new Event("pageshow"));
+      expect(load).toHaveBeenCalledOnce();
+      expect(resume).not.toHaveBeenCalled();
+    } finally {
+      stop();
+      vi.useRealTimers();
+    }
+  });
+
   it("encodes and detects universal /invite#<payload> URLs without leaking payloads to server paths", () => {
     const inv = sampleInvitation();
     const webUrl = encodeHostInvitationWebLink(inv, "https://relay.example.com");

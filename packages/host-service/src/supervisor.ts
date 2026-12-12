@@ -1,7 +1,17 @@
 import { type ChildProcess, spawn } from "node:child_process";
 import { randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import { once } from "node:events";
-import { accessSync, closeSync, constants, openSync, readSync, realpathSync, rmSync, statSync } from "node:fs";
+import {
+  accessSync,
+  closeSync,
+  constants,
+  existsSync,
+  openSync,
+  readSync,
+  realpathSync,
+  rmSync,
+  statSync,
+} from "node:fs";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { delimiter, isAbsolute, join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
@@ -36,6 +46,7 @@ import {
   pruneJournalOperations,
   readClosure,
   readJournal,
+  readJson,
   rotateLogFileIfOversized,
   type ServiceConfig,
   serviceDir,
@@ -50,6 +61,7 @@ import {
   type ManagedHostLivenessPing,
   type ManagedHostLivenessPong,
 } from "./runtime.ts";
+import { isSessionEndpoint, runSessionLauncher } from "./session-launch.ts";
 import { sanitizeTempDirEnv } from "./shell-env.ts";
 import { serviceStatus } from "./status.ts";
 
@@ -202,6 +214,7 @@ interface StartPreflight {
 }
 
 interface ManagedProcess {
+  launcher?: { sessionId: string; pid: number; socket: string };
   child: ChildProcess;
   id: string;
   startedAt: number;
@@ -1750,7 +1763,7 @@ class Supervisor {
       supervisorEntry: this.startupSupervisorEntry,
       ...(this.startupSupervisorRevision ? { supervisorRevision: this.startupSupervisorRevision } : {}),
       hostEntry: safeRealpath(this.config.entry),
-      ...(process.platform === "darwin" ? { securitySessionId: session?.id ?? null } : {}),
+      ...(process.platform === "darwin" ? { securitySessionId: session?.id ?? null, sessionLaunch: true } : {}),
     };
     writeJson(discoveryPath(this.config.home), record);
     this.syncBuildWatch();
@@ -1837,7 +1850,48 @@ class Supervisor {
       send(response, 200, this.journal.operations[id] ?? null);
     } else if (request.method === "POST") {
       const input = await body(request);
-      if (request.url === "/review" && isAction(input.action)) {
+      if (request.url === "/agent-session" && process.platform === "darwin") {
+        const owned = this.owned;
+        const { instanceId, sessionId, endpoint, pid } = input;
+        const record = readJson<Discovery>(discoveryPath(this.config.home));
+        if (
+          record?.pid !== process.pid ||
+          !record.securitySessionId ||
+          record.securitySessionId === sessionId ||
+          !owned ||
+          this.closing ||
+          !owned.ready ||
+          owned.ended ||
+          !owned.child.connected ||
+          owned.id !== instanceId ||
+          typeof sessionId !== "string" ||
+          !/^[0-9a-f]{1,8}$/.test(sessionId)
+        )
+          throw new Error("The local Host changed during session recovery");
+        if (
+          owned.launcher?.sessionId === sessionId &&
+          processExists(owned.launcher.pid) &&
+          existsSync(owned.launcher.socket)
+        ) {
+          send(response, 200, { active: true, installed: false });
+        } else if (!endpoint) {
+          send(response, 200, { active: false });
+        } else {
+          if (
+            !isSessionEndpoint(endpoint) ||
+            typeof pid !== "number" ||
+            !Number.isSafeInteger(pid) ||
+            pid <= 1 ||
+            !processExists(pid)
+          )
+            throw new Error("Invalid macOS session launcher");
+          owned.launcher = { sessionId, pid, socket: endpoint.socket };
+          owned.child.send({ type: "agent.session", instanceId, endpoint, sessionId }, (error) => {
+            if (error && owned.launcher?.pid === pid) delete owned.launcher;
+          });
+          send(response, 200, { active: true, installed: true });
+        }
+      } else if (request.url === "/review" && isAction(input.action)) {
         send(response, 200, await this.review(input.action));
       } else if (request.url === "/apply" && serviceId(input.id)) {
         send(response, 200, await this.apply(input.id));
@@ -1928,9 +1982,13 @@ async function waitUntil(check: () => boolean, timeout: number) {
   while (!check() && performance.now() < end) await delay(40);
 }
 
-const config = JSON.parse(process.argv[2] ?? "null") as ServiceConfig;
-config.baseUrl = localUrl(config.baseUrl);
-const release = acquireServiceLease(join(serviceDir(config.home), directoryLease), "Local Host supervisor");
-process.once("exit", release);
-config.home = realpathSync(config.home);
-await new Supervisor(config, release).listen();
+if (process.argv[2] === "--agent-session") {
+  await runSessionLauncher();
+} else {
+  const config = JSON.parse(process.argv[2] ?? "null") as ServiceConfig;
+  config.baseUrl = localUrl(config.baseUrl);
+  const release = acquireServiceLease(join(serviceDir(config.home), directoryLease), "Local Host supervisor");
+  process.once("exit", release);
+  config.home = realpathSync(config.home);
+  await new Supervisor(config, release).listen();
+}

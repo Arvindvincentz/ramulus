@@ -185,11 +185,15 @@ Pi 从 `get_entries` 的当前分支读取 `@schovest/pi-goal` 状态，并在 P
 
 ## 发现探测（`probe()`）
 
+Codex 将受管偏好设置同步失败归类为启动失败，并保留原始 RPC 错误码。ACP 刷新令牌时如有明确的网络故障，会报告网络错误。Pi 在无法读取默认模型或部分提供商检查未完成时保留已获取的模型列表。Host 为 Hermes 和 Qoder 预留更长的启动时间，每次探测仍有明确的时间上限。
+
 每次探测都有时限并返回就绪报告。登录状态取自 Agent 自身汇报。Kimi Code、Oh My Pi 和 Hermes Agent 从 ACP 握手读取 CLI 版本，避免重复启动进程。握手未提供版本时，才在剩余时间内运行 `--version`。握手失败时保留原始诊断。
 
 登录握手失败时，探测结果记录失败环节。登录和初始化成功但模型目录读取失败时，适配器报告部分就绪并保留已确认的账号。Hermes 探测在切换到临时主目录之前，将 `HERMES_RUNTIME_DIR` 解析为持久化工具目录的实际路径，避免已安装的启动器保存临时解释器路径。模型目录探测仅将模型元数据放入独立缓存，并跳过用户插件。清理时先核对独立网关的主目录、进程标识和空闲退出参数，再停止网关。
 
 Codex 就绪检查通过同一条 app-server 连接读取账号与模型目录。隔离 Profile 检查仅调用账号与额度 RPC，跳过模型目录拉取。
+
+ACP 可以在初始化时直接返回模型。如果列举模型必须新建会话，而适配器既不能隔离也不能删除该会话，就会将模型选择和推理档位探测标为不可用。Agent 仍可使用原生默认配置。
 
 ACP 模型发现使用空工作目录且不发送任何提示词。命令发现使用所请求的 Workspace，以便 Agent 扫描项目级命令。OpenCode 会在发现后删除临时会话。Gemini、Copilot、Cline、Grok Build、Qoder、Goose、Devin、Antigravity、DeepSeek Harness、Kiro、Kimi Code、CodeBuddy 与 Hermes Agent 使用临时 Agent 数据目录（Qoder 会生成一份剥离 `mcpServers`/`hooks` 且脱敏 Provider API Key 的私有 `settings.json` 副本，确保持久化模型切换绝不触碰 `~/.qoder/settings.json`）。Oh My Pi 保留所选 Profile，并通过 `--session-dir` 重定向会话文件。ACP 推理深度选项对应当前选中的原生模型。
 

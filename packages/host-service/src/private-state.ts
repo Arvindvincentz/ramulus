@@ -286,6 +286,8 @@ export interface Discovery {
   hostEntry?: string;
   /** Hex audit session ID. Null denotes an inconclusive native probe, absent on older builds. */
   securitySessionId?: string | null;
+  /** Only supervisors supporting authenticated temporary Agent launchers set this. */
+  sessionLaunch?: boolean;
 }
 
 export interface JournalHandoff {
