@@ -31,6 +31,14 @@ if (process.argv[2] === "stamp") {
   if (!githubEnv) throw new Error("Stamping requires a GitHub Actions build environment");
   const manifest = new URL("../package.json", import.meta.url);
   const pkg = JSON.parse(await readFile(manifest, "utf8"));
+  // electron-builder reads package.json directly and cannot resolve pnpm's catalog protocol.
+  for (const [group, name] of [
+    ["devDependencies", "electron"],
+    ["dependencies", "electron-updater"],
+  ]) {
+    const installed = new URL(`../node_modules/${name}/package.json`, import.meta.url);
+    pkg[group][name] = JSON.parse(await readFile(installed, "utf8")).version;
+  }
   pkg.version = version;
   await writeFile(manifest, `${JSON.stringify(pkg, null, 2)}\n`);
   await writeFile(
@@ -38,9 +46,9 @@ if (process.argv[2] === "stamp") {
     `RELEASE_CHANNEL=${channel}\nRAMULUS_RELEASE_VERSION=${version}\nVITE_RAMULUS_RELEASE_VERSION=${version}\nRAMULUS_RELEASE_SUMMARY=${summary}\nRAMULUS_RELEASE_IMPORTANT=${important}\n`,
     { flag: "a" },
   );
-} else if (process.argv[2] === "assemble" && tagged) {
+} else if (process.argv[2] === "assemble" && (tagged || process.env.GITHUB_EVENT_NAME === "workflow_dispatch")) {
   const [artifactRoot, outDir] = process.argv.slice(3);
-  const releaseName = process.env.RELEASE_TITLE ?? tag;
+  const releaseName = `${important ? "[important] " : ""}v${version}`;
   const assets = new Set();
   async function describe(platform, arch, extension) {
     const directory = join(artifactRoot, `ramulus-desktop-${platform}-${arch}-${channel}`);
@@ -82,6 +90,8 @@ if (process.argv[2] === "stamp") {
 
   const win = await describe("win", "x64", ".exe");
   const linux = await describe("linux", "x64", ".AppImage");
+  await describe("linux", "x64", ".deb");
+  await describe("linux", "x64", ".rpm");
   const arm64 = await describe("mac", "arm64", ".zip");
   const x64 = await describe("mac", "x64", ".zip");
   await Promise.all([describe("mac", "arm64", ".dmg"), describe("mac", "x64", ".dmg")]);
@@ -108,5 +118,5 @@ if (process.argv[2] === "stamp") {
     await writeFile(join(outDir, `${base}${suffix}.yml`), `${JSON.stringify(metadata, null, 2)}\n`);
   }
 } else {
-  throw new Error("Expected stamp, or assemble <artifacts> <output> on a release tag");
+  throw new Error("Expected stamp, or assemble <artifacts> <output> in a release build");
 }

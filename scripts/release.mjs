@@ -66,7 +66,10 @@ function bundle(dir) {
 }
 
 export function verifyBundle(dir, tag, revision) {
-  const version = releaseVersion(tag);
+  return verifyContents(dir, tag, revision, releaseVersion(tag));
+}
+
+function verifyContents(dir, tag, revision, version) {
   const record = JSON.parse(readFileSync(join(dir, receipt), "utf8"));
   if (record.tag !== tag || record.revision !== revision || record.version !== version) {
     throw new Error("Release receipt does not match the requested tag and source revision");
@@ -144,6 +147,8 @@ if (import.meta.main) {
     if (command === "bundle" && arg && !dest) bundle(resolve(arg));
     else if (command === "verify" && arg && dest && !extra.length)
       verifyBundle(resolve(dest), arg, git("rev-parse", "HEAD"));
+    else if (command === "verify-preview" && ["beta", "stable"].includes(arg) && dest && !extra.length)
+      verifyContents(resolve(dest), null, git("rev-parse", "HEAD"), arg === "beta" ? "0.0.0-beta.0" : "0.0.0");
     else if (command === "stage" && arg && dest && !extra.length) stage(arg, resolve(dest));
     else if (command === "plan" && arg && !dest) plan(arg);
     else {

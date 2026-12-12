@@ -35,7 +35,32 @@ env:
   RIPGREP_VERSION: "14.1.1"
 
 jobs:
+  preflight:
+    name: Check signing configuration
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Check required credentials before building installers
+        env:
+          SIGN_MAC: ${{ github.event_name == 'push' || inputs.require_signing || inputs.sign_macos }}
+          SIGN_WIN: ${{ github.event_name == 'push' || inputs.require_signing }}
+          MAC_CONFIGURED: ${{ secrets.CSC_LINK != '' && secrets.CSC_KEY_PASSWORD != '' && secrets.APPLE_ID != '' && secrets.APPLE_APP_SPECIFIC_PASSWORD != '' && secrets.APPLE_TEAM_ID != '' }}
+          WIN_CONFIGURED: ${{ secrets.WIN_CSC_LINK != '' && secrets.WIN_CSC_KEY_PASSWORD != '' }}
+          WIN_SIGNER_SHA256: ${{ vars.WIN_SIGNER_SHA256 }}
+        run: |
+          failed=0
+          if [[ "$SIGN_MAC" == true && "$MAC_CONFIGURED" != true ]]; then
+            echo '::error::Configure CSC_LINK, CSC_KEY_PASSWORD, APPLE_ID, APPLE_APP_SPECIFIC_PASSWORD and APPLE_TEAM_ID for Mac signing and notarization.'
+            failed=1
+          fi
+          if [[ "$SIGN_WIN" == true && ( "$WIN_CONFIGURED" != true || ! "$WIN_SIGNER_SHA256" =~ ^[[:xdigit:]]{64}$ ) ]]; then
+            echo '::error::Configure WIN_CSC_LINK, WIN_CSC_KEY_PASSWORD and the 64-digit WIN_SIGNER_SHA256 variable for Windows signing.'
+            failed=1
+          fi
+          exit "$failed"
+
   web:
+    needs: preflight
     name: Prepare Web and site handoff
     runs-on: ubuntu-24.04
     timeout-minutes: 15
@@ -72,9 +97,10 @@ jobs:
           retention-days: 14
 
   package:
+    needs: preflight
     name: Package (${{ matrix.platform }}-${{ matrix.arch }})
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 60
+    timeout-minutes: 90
     strategy:
       fail-fast: false
       matrix:
@@ -84,9 +110,10 @@ jobs:
             arch: arm64
             eb_flags: "--mac --arm64"
             uv_target: aarch64-apple-darwin
-            rg_target: aarch64-apple-darwin
+            # The upstream archive links against Homebrew PCRE2. Build the pinned crate with static PCRE2.
+            rg_target: source
             uv_sha256: 9ebfe9f3b51187932ef97270b689da48261acacadd6ea7018d2cc62719c86ffe
-            rg_sha256: 24ad76777745fbff131c8fbc466742b011f925bfa4fffa2ded6def23b5b937be
+            rg_sha256: f77b8032dc584527975f34aa5a897d0ef5a785573fda778771a614ff9da501d9
           - os: macos-15-intel
             platform: mac
             arch: x64
@@ -119,6 +146,17 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
+      - name: Select an Xcode with the Metal SDK required by apple-metal
+        if: matrix.platform == 'mac'
+        shell: bash
+        run: |
+          set -euo pipefail
+          developer=$(find /Applications -maxdepth 1 -name 'Xcode_[0-9]*.app' | sort -V | tail -1)
+          test -n "$developer"
+          export DEVELOPER_DIR="$developer/Contents/Developer"
+          xcodebuild -version
+          echo "DEVELOPER_DIR=$DEVELOPER_DIR" >> "$GITHUB_ENV"
+
       - name: Install Linux native build and packaging dependencies
         if: matrix.platform == 'linux'
         run: |
@@ -144,8 +182,14 @@ jobs:
           node-version-file: .node-version
           cache: pnpm
 
-      - name: Install dependencies
-        run: pnpm install --frozen-lockfile
+      - name: Install dependencies and use locked native prebuilds on Windows and macOS
+        shell: bash
+        run: |
+          if [[ "$RUNNER_OS" == Linux ]]; then
+            pnpm install --frozen-lockfile
+          else
+            pnpm install --frozen-lockfile --ignore-scripts
+          fi
 
       - run: pnpm check:licenses
 
@@ -173,77 +217,23 @@ jobs:
         shell: pwsh
         run: cargo build --locked --release --manifest-path native/computer/Cargo.toml --bin ramulus-computer --bin ramulus-computer-uia
 
-      - name: Download and stage pinned managed runtimes (POSIX)
-        if: matrix.platform != 'win'
+      - name: Stage verified uv, uvx and ripgrep
         shell: bash
         env:
           UV_TARGET: ${{ matrix.uv_target }}
           RG_TARGET: ${{ matrix.rg_target }}
           UV_SHA256: ${{ matrix.uv_sha256 }}
           RG_SHA256: ${{ matrix.rg_sha256 }}
-        run: |
-          set -euo pipefail
-          STAGE_DIR="${RUNNER_TEMP}/ramulus-runtimes"
-          TMP_DL="${RUNNER_TEMP}/ramulus-runtimes-dl"
-          rm -rf "${STAGE_DIR}" "${TMP_DL}"
-          mkdir -p "${STAGE_DIR}" "${TMP_DL}/uv" "${TMP_DL}/rg"
-
-          curl -fsSL "https://github.com/astral-sh/uv/releases/download/${UV_VERSION}/uv-${UV_TARGET}.tar.gz" -o "${TMP_DL}/uv.tar.gz"
-          printf '%s  %s\n' "$UV_SHA256" "${TMP_DL}/uv.tar.gz" | shasum -a 256 -c -
-          tar -xzf "${TMP_DL}/uv.tar.gz" -C "${TMP_DL}/uv"
-          cp "$(find "${TMP_DL}/uv" -type f -name uv | head -n 1)" "${STAGE_DIR}/uv"
-          chmod +x "${STAGE_DIR}/uv"
-          UVX_BIN="$(find "${TMP_DL}/uv" -type f -name uvx | head -n 1 || true)"
-          if [ -n "${UVX_BIN}" ]; then
-            cp "${UVX_BIN}" "${STAGE_DIR}/uvx"
-            chmod +x "${STAGE_DIR}/uvx"
-          fi
-
-          curl -fsSL "https://github.com/BurntSushi/ripgrep/releases/download/${RIPGREP_VERSION}/ripgrep-${RIPGREP_VERSION}-${RG_TARGET}.tar.gz" -o "${TMP_DL}/rg.tar.gz"
-          printf '%s  %s\n' "$RG_SHA256" "${TMP_DL}/rg.tar.gz" | shasum -a 256 -c -
-          tar -xzf "${TMP_DL}/rg.tar.gz" -C "${TMP_DL}/rg"
-          cp "$(find "${TMP_DL}/rg" -type f -name rg | head -n 1)" "${STAGE_DIR}/rg"
-          chmod +x "${STAGE_DIR}/rg"
-
-          echo "RAMULUS_STAGE_RUNTIMES_DIR=${STAGE_DIR}" >> "${GITHUB_ENV}"
-
-      - name: Download and stage pinned managed runtimes (Windows)
-        if: matrix.platform == 'win'
-        shell: pwsh
-        env:
-          UV_TARGET: ${{ matrix.uv_target }}
-          RG_TARGET: ${{ matrix.rg_target }}
-          UV_SHA256: ${{ matrix.uv_sha256 }}
-          RG_SHA256: ${{ matrix.rg_sha256 }}
-        run: |
-          $ErrorActionPreference = "Stop"
-          $stageDir = Join-Path $env:RUNNER_TEMP "ramulus-runtimes"
-          $tmpDl = Join-Path $env:RUNNER_TEMP "ramulus-runtimes-dl"
-          Remove-Item -Recurse -Force -ErrorAction SilentlyContinue $stageDir, $tmpDl
-          New-Item -ItemType Directory -Force -Path $stageDir, "$tmpDl\uv", "$tmpDl\rg" | Out-Null
-
-          Invoke-WebRequest -Uri "https://github.com/astral-sh/uv/releases/download/$($env:UV_VERSION)/uv-$($env:UV_TARGET).zip" -OutFile "$tmpDl\uv.zip"
-          if ((Get-FileHash -LiteralPath "$tmpDl\uv.zip" -Algorithm SHA256).Hash -ne $env:UV_SHA256) { throw "uv checksum mismatch" }
-          Expand-Archive -Path "$tmpDl\uv.zip" -DestinationPath "$tmpDl\uv" -Force
-          Copy-Item (Get-ChildItem "$tmpDl\uv" -Recurse -Filter "uv.exe" | Select-Object -First 1).FullName "$stageDir\uv.exe"
-          $uvx = Get-ChildItem "$tmpDl\uv" -Recurse -Filter "uvx.exe" | Select-Object -First 1
-          if ($uvx) { Copy-Item $uvx.FullName "$stageDir\uvx.exe" }
-
-          Invoke-WebRequest -Uri "https://github.com/BurntSushi/ripgrep/releases/download/$($env:RIPGREP_VERSION)/ripgrep-$($env:RIPGREP_VERSION)-$($env:RG_TARGET).zip" -OutFile "$tmpDl\rg.zip"
-          if ((Get-FileHash -LiteralPath "$tmpDl\rg.zip" -Algorithm SHA256).Hash -ne $env:RG_SHA256) { throw "ripgrep checksum mismatch" }
-          Expand-Archive -Path "$tmpDl\rg.zip" -DestinationPath "$tmpDl\rg" -Force
-          Copy-Item (Get-ChildItem "$tmpDl\rg" -Recurse -Filter "rg.exe" | Select-Object -First 1).FullName "$stageDir\rg.exe"
-
-          "RAMULUS_STAGE_RUNTIMES_DIR=$stageDir" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+        run: bash scripts/stage-release-runtimes.sh
 
       - name: Prepare Desktop bundle resources
         env:
           NODE_OPTIONS: --max-old-space-size=5120
           RAMULUS_REQUIRE_BUNDLED_RUNTIMES: "1"
+          RAMULUS_STAGE_RUNTIMES_DIR: ${{ runner.temp }}/ramulus-runtimes
         run: node apps/desktop/scripts/prepare-bundle.ts --skip-cargo
 
-      - name: Verify prebuilt Linux Host native modules (node-pty and better-sqlite3)
-        if: matrix.platform == 'linux'
+      - name: Load the staged node-pty and better-sqlite3 native modules
         shell: bash
         run: |
           set -euo pipefail
@@ -257,8 +247,15 @@ jobs:
             const db = new Database(":memory:");
             db.exec("SELECT 1");
             db.close();
-            console.log("[release-desktop] verified Linux node-pty and better-sqlite3 native addons.");
+            console.log("[release-desktop] verified node-pty and better-sqlite3 native addons.");
           '
+
+      - name: Install electron-builder under a short path for NSIS
+        if: matrix.platform == 'win'
+        shell: bash
+        run: |
+          npm install --prefix C:/eb --no-fund --no-audit --ignore-scripts "electron-builder@${ELECTRON_BUILDER_VERSION}"
+          test -f C:/eb/node_modules/app-builder-lib/templates/nsis/include/StdUtils.nsh
 
       - name: Build installers with electron-builder
         working-directory: apps/desktop
@@ -301,8 +298,13 @@ jobs:
             "--config.publish.repo=${REPO_NAME}"
           )
 
+          if [[ "$PLATFORM" == win ]]; then
+            builder=(node C:/eb/node_modules/electron-builder/cli.js)
+          else
+            builder=(pnpm dlx "electron-builder@${ELECTRON_BUILDER_VERSION}")
+          fi
           # shellcheck disable=SC2086
-          pnpm dlx "electron-builder@${ELECTRON_BUILDER_VERSION}" \
+          "${builder[@]}" \
             ${EB_FLAGS} \
             --config electron-builder.yml \
             --publish never \
@@ -318,13 +320,16 @@ jobs:
       - name: Include Linux driver source and the locked Plasma protocol archive
         if: matrix.platform == 'linux'
         shell: bash
-        run: bash scripts/linux-driver-source.sh apps/desktop/dist/Ramulus-computer-source.tar.gz
+        run: |
+          cargo fetch --locked --manifest-path native/computer/Cargo.toml
+          bash scripts/linux-driver-source.sh apps/desktop/dist/Ramulus-computer-source.tar.gz
 
       - name: Upload packaged release artifacts
         uses: actions/upload-artifact@v7
         with:
           name: ramulus-desktop-${{ matrix.platform }}-${{ matrix.arch }}-${{ env.RELEASE_CHANNEL }}
           if-no-files-found: error
+          compression-level: 0
           retention-days: 14
           path: |
             apps/desktop/dist/*.dmg
@@ -336,13 +341,10 @@ jobs:
             apps/desktop/dist/*.blockmap
             apps/desktop/dist/Ramulus-computer-source.tar.gz
 
-  publish:
-    name: Publish complete GitHub release
+  assemble:
+    name: Verify release set and generate update manifests
     needs: [package, web]
-    if: github.event_name == 'push' && github.ref_type == 'tag'
     runs-on: ubuntu-24.04
-    permissions:
-      contents: write
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v7
@@ -355,28 +357,63 @@ jobs:
           package-manager-cache: false
       - uses: actions/download-artifact@v8
         with:
-          pattern: ramulus-desktop-*
-          path: ${{ runner.temp }}/desktop-artifacts
+          pattern: ramulus-*
+          path: ${{ runner.temp }}/release
+      - name: Check the Web receipt, installers and Linux source archive
+        shell: bash
+        env:
+          INPUT_CHANNEL: ${{ inputs.channel || 'stable' }}
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          artifacts="$RUNNER_TEMP/release"
+          manifests="$RUNNER_TEMP/desktop-manifests"
+          if [[ "$GITHUB_REF_TYPE" == tag ]]; then
+            node scripts/release.mjs verify "$GITHUB_REF_NAME" "$artifacts/ramulus-web"
+          else
+            node scripts/release.mjs verify-preview "$INPUT_CHANNEL" "$artifacts/ramulus-web"
+          fi
+          node apps/desktop/scripts/release-metadata.mjs assemble "$artifacts" "$manifests"
+          sources=("$artifacts"/ramulus-desktop-linux-*/Ramulus-computer-source.tar.gz)
+          [[ ${#sources[@]} == 1 && -s "${sources[0]}" ]]
+          [[ "$(tar -xOzf "${sources[0]}" Ramulus-computer-source/revision.txt)" == "$(git rev-parse HEAD)" ]]
+          # Bind the second download in the write-enabled job to exactly the inputs checked here.
+          cd "$artifacts"
+          sha256sum ramulus-desktop-*/* ramulus-web/Ramulus-web.tar.gz ramulus-web/ramulus-release.json > "$manifests/SHA256SUMS"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ramulus-manifests
+          path: ${{ runner.temp }}/desktop-manifests/
+          if-no-files-found: error
+          retention-days: 14
+
+  publish:
+    name: Publish complete GitHub release
+    needs: assemble
+    if: github.event_name == 'push' && github.ref_type == 'tag'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    timeout-minutes: 20
+    steps:
       - uses: actions/download-artifact@v8
         with:
-          name: ramulus-web
-          path: ${{ runner.temp }}/handoff
-      - name: Verify artifacts and publish
+          pattern: ramulus-*
+          path: ${{ runner.temp }}/release
+      - name: Publish verified tag assets
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
         run: |
           set -euo pipefail
           shopt -s nullglob
           tag="$GITHUB_REF_NAME"
-          artifacts="$RUNNER_TEMP/desktop-artifacts"
-          manifests="$RUNNER_TEMP/desktop-manifests"
-          node scripts/release.mjs verify "$tag" "$RUNNER_TEMP/handoff"
-          title="$tag"
-          if [[ "$(git for-each-ref --format='%(if)%(tag)%(then)%(subject)%(end)' "refs/tags/$tag")" == '[important] '* ]]; then
-            title="[important] $tag"
-          fi
-          RELEASE_TITLE="$title" node apps/desktop/scripts/release-metadata.mjs assemble "$artifacts" "$manifests"
+          artifacts="$RUNNER_TEMP/release"
+          manifests="$artifacts/ramulus-manifests"
+          cd "$artifacts"
+          sha256sum ramulus-desktop-*/* ramulus-web/Ramulus-web.tar.gz ramulus-web/ramulus-release.json | diff -u "$manifests/SHA256SUMS" -
+          title=$(jq -er '.releaseName' "$manifests"/*-mac.yml)
           channel=stable
           flags=(--title "$title")
           if [[ "$tag" == *-beta.* ]]; then
@@ -389,11 +426,8 @@ jobs:
             "$artifacts/ramulus-desktop-linux-x64-$channel"/*.{AppImage,deb,rpm}
             "$artifacts"/*/*.blockmap "$manifests"/*.yml
           )
-          sources=("$artifacts"/ramulus-desktop-linux-*/Ramulus-computer-source.tar.gz)
-          [[ ${#sources[@]} == 1 && -s "${sources[0]}" ]]
-          [[ "$(tar -xOzf "${sources[0]}" Ramulus-computer-source/revision.txt)" == "$(git rev-parse HEAD)" ]]
-          assets+=("${sources[0]}")
-          assets+=("$RUNNER_TEMP/handoff/Ramulus-web.tar.gz" "$RUNNER_TEMP/handoff/ramulus-release.json")
+          assets+=("$artifacts/ramulus-desktop-linux-x64-$channel/Ramulus-computer-source.tar.gz")
+          assets+=("$artifacts/ramulus-web/Ramulus-web.tar.gz" "$artifacts/ramulus-web/ramulus-release.json")
           if draft="$(gh release view "$tag" --json isDraft --jq .isDraft 2>/dev/null)"; then
             if [[ "$draft" != true ]]; then
               echo "::error::A published release already exists for $tag"
@@ -410,7 +444,7 @@ jobs:
           gh release edit "$tag" --draft=false "${flags[@]}"
           {
             echo "### [$tag]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/tag/$tag)"
-            echo "Desktop and Web artifacts published from $(git rev-parse HEAD)."
+            echo "Desktop and Web artifacts published from $GITHUB_SHA."
             echo "Stage Web and site sources with \`pnpm release stage $tag ../release-$tag\`."
             echo "Mobile builds run separately. No live services were deployed."
           } >> "$GITHUB_STEP_SUMMARY"
