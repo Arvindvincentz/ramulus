@@ -23,6 +23,38 @@ export function target({ platform, arch, report } = process) {
   };
 }
 
+export function headless(env, platform = process.platform) {
+  return Boolean(
+    env.SSH_CONNECTION ||
+      env.SSH_TTY ||
+      env.SSH_CLIENT ||
+      (platform === "linux" && !env.DISPLAY && !env.WAYLAND_DISPLAY),
+  );
+}
+
+export function connectionHint(bin, port, env, t) {
+  const command = [bin, ...(port === "14317" ? [] : ["--port", port]), "pair"].join(" ");
+  const hint = `${t("Pair a trusted browser from another terminal:", "在另一终端配对可信浏览器：")} ${command}`;
+  if (!headless(env)) return hint;
+  const tunnel = `ssh -N -o ExitOnForwardFailure=yes -L 127.0.0.1:${port}:127.0.0.1:${port} user@server`;
+  return [
+    t(
+      "On your computer, replace user@server with your SSH destination:",
+      "在自己的电脑上将 user@server 换成 SSH 目标：",
+    ),
+    tunnel,
+    `${t("On the server, for the first connection only:", "首次连接时，在服务器的另一终端执行：")} ${command}`,
+    `${t("Reconnect with the same tunnel and browser:", "之后用同一隧道和浏览器访问：")} http://127.0.0.1:${port}`,
+  ].join("\n");
+}
+
+export function pairingLink(result, origin) {
+  const prefix = `${origin}/pair#`;
+  return result?.data?.urls?.find(
+    (item) => typeof item === "string" && item.startsWith(prefix) && /^[\w-]+$/.test(item.slice(prefix.length)),
+  );
+}
+
 export function parseCommand(argv, env) {
   const rest = argv.slice();
   let port = env.RAMULUS_NPM_PORT ?? "14317";
@@ -30,6 +62,10 @@ export function parseCommand(argv, env) {
   const mode = rest.shift() ?? "serve";
   if (argv[0] === "serve" && rest[0] === "--port") port = rest.splice(0, 2)[1];
   if (!/^[1-9]\d{3,4}$/.test(port) || +port < 1024 || +port > 65535 || port === "4317") return null;
+  if (mode === "status" || mode === "doctor") {
+    if (rest.length && !(rest.length === 1 && rest[0] === "--json")) return null;
+    return { mode: "cli", port, rest: ["host", mode, ...rest] };
+  }
   if (!(mode === "cli" ? rest.length > 0 : (mode === "serve" || mode === "pair") && rest.length === 0)) return null;
   return { mode, port, rest };
 }
@@ -112,7 +148,7 @@ function fail(message, code = 2) {
 async function main() {
   const t = locale(process.env) ? (_, cn) => cn : (en) => en;
   const args = process.argv.slice(2);
-  const usage = "ramulus-host [--port 14317] [serve | pair | cli <args...>]";
+  const usage = "ramulus-host [--port 14317] [serve | pair | status | doctor | cli <args...>]";
   if (args[0] === "--help" || args[0] === "-h") {
     console.log(usage);
     console.log(
@@ -150,6 +186,7 @@ async function main() {
     if (error.code === "ENOENT") return fail(t("Start this Host first.", "请先启动对应的 Host。"), 1);
     return fail(invalidProfile().message);
   }
+  const bin = existsSync(join(root, "ramulus-host")) ? "./ramulus-host" : "ramulus-host";
   const env = runtimeEnv(root, home, port, process.env);
   for (const key of Object.keys(process.env)) if (/^RAMULUS_/i.test(key)) delete process.env[key];
   Object.assign(process.env, env);
@@ -162,11 +199,7 @@ async function main() {
         return fail(t("Port in use. Choose another port with --port.", "端口已占用，请使用 --port 更换端口。"), 1);
       throw error;
     }
-    const command = `ramulus-host${port === "14317" ? "" : ` --port ${port}`} pair`;
-    console.log(
-      t("Pair a trusted browser from another terminal with", "请在另一终端执行以下命令配对可信浏览器"),
-      command,
-    );
+    console.log(connectionHint(bin, port, env, t));
     return;
   }
   const cli = join(root, "cli/main.mjs");
@@ -188,7 +221,7 @@ async function main() {
     await import("./cli/main.mjs");
     return;
   }
-  const link = query(cli, "pair")?.data?.urls?.find((item) => item.startsWith(`${env.RAMULUS_HOST_URL}/pair#`));
+  const link = pairingLink(query(cli, "pair"), env.RAMULUS_HOST_URL);
   if (!link) return fail(t("Cannot pair. Check the Host and port.", "无法配对，请检查 Host 及端口。"), 1);
   console.error(t("Private one-time link. Open only in your own browser.", "一次性私密链接，仅限本人浏览器打开。"));
   console.log(link);

@@ -45,7 +45,7 @@ pnpm ramulus host use studio --route tailscale # 특정 경로 고정
 # 1. Host 머신에서 범위가 지정된 일회용 초대 발급
 pnpm ramulus host invite \
   --workspace ws-abc123 \
-  --capability read --capability run \
+  --capability read \
   --relay
 
 # 2. 수신 기기(CLI)에서 Host Ed25519 지문을 확인하고 수락

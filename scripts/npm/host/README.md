@@ -2,12 +2,50 @@
 
 # Ramulus Host
 
-This platform-specific package includes the local Host, Web workbench, CLI, terminal and search tools. Use native Node 24.x from 24.22.2 on the indicated system and architecture. Desktop and third-party Agent accounts are separate.
+Run the Host, browser Workbench, CLI, terminal and search tools on your own machine. Your projects and Agent accounts stay on the server. Install Git and the Agent CLIs you need as the same user.
 
-1. Run `ramulus-host serve` in a personal terminal. It runs in the foreground on loopback port 14317 by default.
-2. In another terminal run `ramulus-host pair`. Open the private one-time link in your own browser. Keep it out of chat, logs and shared terminals.
-3. Run `ramulus-host cli status` to check this Host. Use Ctrl+C in the server terminal to stop it.
+## Linux without Node or npm
 
-Set `RAMULUS_NPM_PORT` or pass `--port 15321` before the command in **both** terminals to use another port. The port must be 1024–65535 excluding Desktop's 4317. Each port uses its own persistent profile at `~/.ramulus-host-preview/<port>`. To keep a fixed profile, set `RAMULUS_HOME` in both terminals to an absolute, private directory separate from Desktop. Back up that directory before updates. Uninstalling leaves it intact.
+Use the portable `.tar.gz` for glibc Linux. Choose `arm64` for aarch64 or `x64` for x86_64. Download the matching checksum from the same release. In a fresh directory, replace `ARCHIVE` with the downloaded filename.
 
-The Host respects your saved LAN and Relay settings. A new profile starts locally. See [legal](legal/) for dependency and runtime notices.
+```sh
+sha256sum -c ARCHIVE.sha256 && tar -xzf ARCHIVE
+cd ramulus-host
+./ramulus-host
+```
+
+No root privileges, npm, Desktop or system service are required. Keep this terminal open. The platform npm package uses your own Node 24.x from 24.22.2. For that package, run `ramulus-host` without the `./` prefix.
+
+## Connect from your computer
+
+1. Run the following command **on your computer**. Substitute your SSH alias or destination for `user@server`. Keep the tunnel open. A new profile listens only on loopback. Leave the cloud firewall closed to port 14317.
+
+   ```sh
+   ssh -N -o ExitOnForwardFailure=yes -L 127.0.0.1:14317:127.0.0.1:14317 user@server
+   ```
+
+2. In a second terminal **on the server**, run `./ramulus-host pair` in the same directory. Open the private one-time link in your own browser on your computer. Keep the link out of chat, logs and shared terminals.
+3. Reconnect using the same tunnel and browser at <http://127.0.0.1:14317>. Pair again only if the session expired, was revoked or the browser lost its data. To grant another device limited access, create a workspace invitation with the required permissions instead of sharing your own link.
+
+## Keep it running
+
+On a VPS with a running systemd user manager, you can place the extracted directory at `~/.local/opt/ramulus-host`. Stop the foreground Host with Ctrl+C first. To start at user login, review the included unit and run these commands from that directory.
+
+```sh
+mkdir -p ~/.config/systemd/user
+cp -i ramulus-host.service ~/.config/systemd/user/
+systemctl --user daemon-reload
+systemctl --user enable --now ramulus-host.service
+systemctl --user status ramulus-host.service
+```
+
+Use `systemctl --user disable --now ramulus-host.service` to turn it off. Running after the last logout depends on the server's user manager and linger policy. On UserLAnd or systems without systemd, use a persistent terminal such as tmux if available. Android can stop the Linux session. Restart the same command and reconnect. Do not run two supervisors for one profile.
+
+## Inspect and upgrade
+
+- Run `./ramulus-host status` or `./ramulus-host doctor` on the server. Use `./ramulus-host cli --help` for project commands.
+- If a port is busy, pass `--port 15321` before each command and change both ports in the tunnel. Each port has its own persistent profile at `~/.ramulus-host-preview/<port>`. Ports must be 1024–65535 excluding Desktop's 4317.
+- Set `RAMULUS_HOME` consistently to use a fixed private absolute directory separate from Desktop. A previously configured Host retains its LAN and Relay settings.
+- Stop the Host, back up the profile and your workspaces, and unpack a verified update into a fresh directory. Use the same profile and port. Keep the old program and matching backup until you have verified the update. Removing the program leaves your data intact.
+
+See [legal](legal/) for dependency and runtime notices.

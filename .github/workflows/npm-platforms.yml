@@ -39,6 +39,12 @@ jobs:
             uv_sha256: 4ca84e28b08f48255f95156c5987d61a5e4c51a43372708bc6d84e994eeb7bdb
             rg_target: x86_64-pc-windows-msvc
             rg_sha256: d0f534024c42afd6cb4d38907c25cd2b249b79bbe6cc1dbee8e3e37c2b6e25a1
+          - os: ubuntu-24.04-arm
+            target: linux-arm64-gnu
+            uv_target: aarch64-unknown-linux-gnu
+            uv_sha256: e82b5a3eb19e5087a6ea92800b0402f60378bd395e3483acd0b46124128ab71f
+            rg_target: aarch64-unknown-linux-gnu
+            rg_sha256: c827481c4ff4ea10c9dc7a4022c8de5db34a5737cb74484d62eb94a95841ab2f
           - os: ubuntu-24.04
             target: linux-x64-gnu
             uv_target: x86_64-unknown-linux-gnu
@@ -163,9 +169,18 @@ jobs:
           node scripts/npm/pack.mjs host --version "$VERSION" --out "$RUNNER_TEMP/packed"
       - name: Test offline installation, pairing, workspace, terminal and restart
         run: node scripts/npm/host/smoke.mjs "$RUNNER_TEMP/packed"
+      - name: Package and test the portable Linux Host
+        if: runner.os == 'Linux'
+        run: |
+          set -euo pipefail
+          node_version=$(cat .node-version)
+          archive="node-v$node_version-linux-$(node -p 'process.arch').tar.xz"
+          curl -fsSL --retry 4 --max-time 180 "https://nodejs.org/dist/v$node_version/$archive" -o "$RUNNER_TEMP/$archive"
+          node scripts/npm/host/portable.mjs "$RUNNER_TEMP/packed" "$VERSION" "$RUNNER_TEMP/$archive"
+          node scripts/npm/host/smoke.mjs "$RUNNER_TEMP/packed" --portable
       - uses: actions/upload-artifact@v7
         with:
           name: ramulus-ai-host-${{ matrix.target }}-${{ inputs.version }}
-          path: ${{ runner.temp }}/packed/ramulus-ai-host-${{ matrix.target }}-${{ inputs.version }}.tgz
+          path: ${{ runner.temp }}/packed/ramulus-ai-host-${{ matrix.target }}-${{ inputs.version }}.*
           if-no-files-found: error
           retention-days: 14

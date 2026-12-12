@@ -36,6 +36,28 @@ In Beta 2, `doctor` can report `runtime_missing` before the standalone Host is r
 
 Desktop downloads are pinned to the reviewed installer version in the package. Check the [release notes](https://github.com/ramulus-ai/ramulus/releases/tag/v0.1.0-beta.1) for platform limits, including missing Apple notarization and Windows signing.
 
+## Linux over SSH
+
+Replace `user@server` with your SSH destination on your computer. After connecting, run the second command on a Linux x64 server with Node and tar as described above.
+
+```sh
+ssh -o ExitOnForwardFailure=yes -L 127.0.0.1:14317:127.0.0.1:14317 user@server
+```
+
+```sh
+npx --yes --ignore-scripts @ramulus-ai/host@beta
+```
+
+In another SSH session, run the command below. Open only the one-time link starting with `http://127.0.0.1:14317/pair#` in your own browser.
+
+```sh
+npx --yes --ignore-scripts @ramulus-ai/host@beta host pair
+```
+
+Keep the tunnel open. Leave the public port closed. Return to <http://127.0.0.1:14317> in the same browser. Keep the foreground service running until you stop it with Ctrl+C.
+
+Beta 2 supports Linux x64 with glibc. The next candidate adds Linux ARM64 and portable Linux archives with Node included. In that build, SSH and displayless Linux default to serving. Use `pair` to request just the loopback link. See the [server guide](https://github.com/ramulus-ai/ramulus/blob/main/scripts/npm/host/README.md).
+
 ## Developer packages
 
 Use the [Node SDK](https://github.com/ramulus-ai/ramulus/tree/main/scripts/npm/developer/sdk) to automate a local Host or the [Relay](https://github.com/ramulus-ai/ramulus/tree/main/scripts/npm/developer/relay) to connect remote clients. Start a custom ACP Agent with the [project generator](https://github.com/ramulus-ai/ramulus/tree/main/scripts/npm/developer/create-plugin) and the [plugin SDK](https://github.com/ramulus-ai/ramulus/tree/main/scripts/npm/developer/plugin-sdk). Pin the same release across tools.

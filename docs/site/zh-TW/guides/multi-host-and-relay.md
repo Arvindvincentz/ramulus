@@ -45,7 +45,7 @@ pnpm ramulus host use studio --route tailscale # 固定使用特定路由
 # 1. 在 Host 機器上：簽發限定範圍的一次性邀請
 pnpm ramulus host invite \
   --workspace ws-abc123 \
-  --capability read --capability run \
+  --capability read \
   --relay
 
 # 2. 在接收裝置（CLI）：檢視 Host Ed25519 指紋並確認

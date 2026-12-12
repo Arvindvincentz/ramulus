@@ -43,7 +43,10 @@ For signed artifacts, dispatch Release Mobile with `require_signing` enabled. Ch
 
 ## npm packages
 
-1. Choose an unused version such as `0.1.0-beta.3`. From one clean commit, run [Verify npm Host platforms](../../../.github/workflows/npm-platforms.yml) with that version. Check all four native jobs, the source revision and each artifact digest. Extract the four tested Host tarballs into a new output directory. Keep their bytes unchanged.
+1. Choose an unused version such as `0.1.0-beta.3`. From one clean commit, run [Verify npm Host platforms](../../../.github/workflows/npm-platforms.yml) with that version. Check all five native jobs, the source revision and each artifact digest. Extract the five tested Host tarballs into a new output directory. Keep their bytes unchanged.
+
+   On Linux x64 and ARM64, keep the portable archives separate from npm staging. The [portable builder](../../../scripts/npm/host/portable.mjs) verifies the tested Host tarball and the pinned Node archive, then adds Node, its license and an optional systemd user unit. Review the upstream Node checksums whenever `.node-version` changes. Run both smoke tests, including the extracted launcher with a minimal PATH. Check SSH forwarding, private pairing, rejection of a reused link and reconnect after restart with a fresh user profile. See the [server guide](../../../scripts/npm/host/README.md).
+
 2. Review the Desktop URLs, sizes and SHA-256 values in `scripts/npm/desktop-assets.json` against the published installers. From the same commit and frozen installation run the commands below. The launcher pins the exact Host archives in the output directory.
 
 ```sh
@@ -52,10 +55,10 @@ out=../npm-$version
 node --test scripts/npm/*/*.test.mjs
 node scripts/npm/pack.mjs developer --version "$version" --out "$out"
 node scripts/npm/pack.mjs launcher --version "$version" --out "$out"
-(cd "$out" && shasum -a 256 *.tgz > SHA256SUMS)
+(cd "$out" && shasum -a 256 *.tgz *.tar.gz > SHA256SUMS)
 ```
 
-3. Inspect the ten archives, license inventories and manifests. Test the [launcher](../../../scripts/npm/README.md) with an isolated home and the offline directory. Push an annotated `npm-v$version` tag at the verified commit. Upload the ten tarballs and `SHA256SUMS` to a draft GitHub Release. Match every digest before publishing. Keep npm releases out of Latest and mark betas as prereleases.
+3. Inspect the eleven npm archives and both portable Linux bundles, license inventories and manifests. Test the [launcher](../../../scripts/npm/README.md) with an isolated home and the offline directory. Push an annotated `npm-v$version` tag at the verified commit. Upload the eleven npm tarballs, both Linux `.tar.gz` archives with their `.sha256` files and `SHA256SUMS` to a draft GitHub Release. Match every digest before publishing. Keep npm releases out of Latest and mark betas as prereleases.
 4. Verify the immutable release with `gh release verify "npm-v$version"` and each file with `gh release verify-asset "npm-v$version" "$file"`. Test an anonymous download and a fresh Host start. The launcher requires the GitHub files before registry distribution.
 5. For a first beta, run `npm stage publish "$file" --ignore-scripts --access public --tag beta --registry=https://registry.npmjs.org/` on each verified tarball. For future versions configure each package to trust only staging from `ramulus-ai/ramulus` and `npm-stage.yml` on GitHub. Run [Stage verified npm packages](../../../.github/workflows/npm-stage.yml) on main for each package. Use `latest` only for stable versions.
 6. Inspect `npm stage list --json` and match package names, versions, tags, publishers and checksums. Wait for validation and [approve the batch with 2FA](https://docs.npmjs.com/staged-publishing/). Check each registry tag and SHA-512 integrity against the archive and test a clean install. Check partial results before retrying.

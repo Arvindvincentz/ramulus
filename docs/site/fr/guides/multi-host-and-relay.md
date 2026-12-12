@@ -45,7 +45,7 @@ Chaque invitation est explicitement limitée selon le principe du moindre privil
 # 1. Sur la machine Host : émettre une invitation unique à portée limitée
 pnpm ramulus host invite \
   --workspace ws-abc123 \
-  --capability read --capability run \
+  --capability read \
   --relay
 
 # 2. Sur la machine réceptrice (CLI) : vérifier l'empreinte Ed25519 du Host et confirmer

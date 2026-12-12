@@ -20,17 +20,19 @@ import { target } from "./start.mjs";
 
 const packed = resolve(process.argv[2]);
 const platform = target();
+const portable = process.argv[3] === "--portable";
+const suffix = portable ? ".tar.gz" : ".tgz";
 const prefix = `${platform.name.replace("@ramulus-ai/", "ramulus-ai-")}-`;
-const files = readdirSync(packed).filter((name) => name.startsWith(prefix) && name.endsWith(".tgz"));
+const files = readdirSync(packed).filter((name) => name.startsWith(prefix) && name.endsWith(suffix));
 assert.equal(files.length, 1, "Expected one matching Host package");
-const version = files[0].slice(prefix.length, -4);
+const version = files[0].slice(prefix.length, -suffix.length);
 const cwd = mkdtempSync(join(tmpdir(), "ramulus-smoke-"));
 const home = join(cwd, "user");
 const windows = process.platform === "win32";
 const port = await freePort();
 const origin = `http://127.0.0.1:${port}`;
 const env = {
-  PATH: process.env.PATH,
+  PATH: portable ? "/usr/bin:/bin" : process.env.PATH,
   HOME: home,
   CFFIXED_USER_HOME: home,
   USERPROFILE: home,
@@ -56,8 +58,9 @@ const env = {
   npm_config_update_notifier: "false",
   npm_config_registry: "http://127.0.0.1:9/",
 };
-const pkg = join(cwd, "node_modules", platform.name);
-const entry = join(pkg, "start.mjs");
+const pkg = portable ? join(cwd, "ramulus-host") : join(cwd, "node_modules", platform.name);
+const bin = portable ? join(pkg, "ramulus-host") : process.execPath;
+const entry = portable ? [] : [join(pkg, "start.mjs")];
 const options = { cwd, env, windowsHide: true };
 let child;
 
@@ -76,13 +79,13 @@ function run(bin, args) {
   return res.stdout;
 }
 function cli(...args) {
-  const result = JSON.parse(run(process.execPath, [entry, "cli", ...args, "--json"]));
+  const result = JSON.parse(run(bin, [...entry, "cli", ...args, "--json"]));
   assert.ok(result.ok, "Host CLI command failed");
   return result.data;
 }
 
 async function start() {
-  child = spawn(process.execPath, [entry, "serve"], { ...options, stdio: "ignore" });
+  child = spawn(bin, [...entry, "serve"], { ...options, stdio: "ignore" });
   for (let attempt = 0; attempt < 120; attempt++) {
     assert.equal(child.exitCode, null, "Host exited before startup");
     const response = await fetch(origin, { signal: AbortSignal.timeout(2000) }).catch(() => null);
@@ -91,7 +94,7 @@ async function start() {
         (await response.text()) === readFileSync(join(pkg, "host/web/index.html"), "utf8"),
         "Unexpected Web assets",
       );
-      const status = JSON.parse(run(process.execPath, [entry, "cli", "host", "status", "--json"]));
+      const status = JSON.parse(run(bin, [...entry, "cli", "host", "status", "--json"]));
       assert.equal(status.baseUrl, origin);
       assert.equal(status.connection, "connected");
       assert.equal(status.instance.version, version);
@@ -116,7 +119,7 @@ async function stop() {
 
 async function pair() {
   // Keep the one-time link and session cookie in memory only.
-  const url = run(process.execPath, [entry, "pair"]).trim();
+  const url = run(bin, [...entry, "pair"]).trim();
   assert.ok(url.startsWith(`${origin}/pair#`));
   const exchange = () =>
     fetch(`${origin}/api/pair`, {
@@ -130,20 +133,45 @@ async function pair() {
   assert.equal(response.status, 200);
   assert.ok(response.headers.get("set-cookie")?.toLowerCase().includes("httponly"));
   assert.equal((await exchange()).status, 401);
+  const cookie = response.headers.get("set-cookie").split(";")[0];
+  return async () => {
+    for (const authenticated of [false, true]) {
+      const snapshot = await fetch(`${origin}/api/snapshot`, {
+        headers: { origin, ...(authenticated ? { cookie } : {}) },
+        redirect: "error",
+        signal: AbortSignal.timeout(5000),
+      });
+      assert.equal(snapshot.status, authenticated ? 200 : 401);
+      await snapshot.body?.cancel();
+    }
+  };
 }
 
 try {
   mkdirSync(home);
-  copyFileSync(join(packed, files[0]), join(cwd, "host.tgz"));
-  writeFileSync(join(cwd, "package.json"), '{"private":true}');
-  const npm = join(dirname(process.execPath), "node_modules/npm/bin/npm-cli.js");
-  const args = ["install", "--offline", "--ignore-scripts", "--no-fund", "--no-audit", "./host.tgz"];
-  if (windows && existsSync(npm)) run(process.execPath, [npm, ...args]);
-  else run("npm", args);
+  if (portable) {
+    run("tar", ["-xzf", join(packed, files[0])]);
+    assert.ok(existsSync(join(pkg, "legal/node-LICENSE.txt")));
+    assert.ok(existsSync(join(pkg, "ramulus-host.service")));
+    assert.equal(
+      run(join(pkg, "bin/node"), ["--version"]).trim(),
+      `v${readFileSync(new URL("../../../.node-version", import.meta.url), "utf8").trim()}`,
+    );
+    assert.match(run(bin, ["--help"]), /ramulus-host/);
+  } else {
+    copyFileSync(join(packed, files[0]), join(cwd, "host.tgz"));
+    writeFileSync(join(cwd, "package.json"), '{"private":true}');
+    const npm = join(dirname(process.execPath), "node_modules/npm/bin/npm-cli.js");
+    const args = ["install", "--offline", "--ignore-scripts", "--no-fund", "--no-audit", "./host.tgz"];
+    if (windows && existsSync(npm)) run(process.execPath, [npm, ...args]);
+    else run("npm", args);
+  }
   assert.equal(JSON.parse(readFileSync(join(pkg, "package.json"), "utf8")).version, version);
   for (const name of ["uv", "rg"]) run(join(pkg, "runtimes/bin", name + (windows ? ".exe" : "")), ["--version"]);
   await start();
-  await pair();
+  if (portable) assert.equal(JSON.parse(run(bin, ["status", "--json"])).connection, "connected");
+  const checkSession = await pair();
+  await checkSession();
   const { projectId } = cli("project", "create", "npm");
   const project = join(cwd, "example");
   mkdirSync(project);
@@ -154,9 +182,12 @@ try {
   assert.equal(readFileSync(proof, "utf8").trim(), "ramulus-host");
   await stop();
   await start();
+  await checkSession();
   assert.ok(cli("project", "list").projects.some((p) => p.id === projectId));
   assert.equal(existsSync(join(home, ".ramulus")), false);
-  console.log(`${platform.name}@${version} verified installed Host, Web, CLI, pairing, terminal and restart`);
+  console.log(
+    `${platform.name}@${version} verified ${portable ? "portable" : "installed"} Host, Web, CLI, pairing, terminal and restart`,
+  );
 } finally {
   await stop();
   rmSync(cwd, { force: true, recursive: true, maxRetries: 5 });

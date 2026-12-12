@@ -30,6 +30,26 @@ Der Launcher nutzt einen bereits verbundenen lokalen Host oder lädt die passend
 
 Fügen Sie am Ende des Befehls `serve` hinzu, um den Host ohne Browser zu starten. Mit `app .` öffnen Sie den aktuellen Ordner in der Desktop-App oder starten das Installationsprogramm.
 
+## Linux über SSH
+
+Ersetze `user@server` auf deinem Computer durch dein SSH-Ziel. Führe den zweiten Befehl nach der Anmeldung auf dem Linux-x64-Server mit den oben genannten Versionen von Node und tar aus.
+
+```sh
+ssh -o ExitOnForwardFailure=yes -L 127.0.0.1:14317:127.0.0.1:14317 user@server
+```
+
+```sh
+npx --yes --ignore-scripts @ramulus-ai/host@beta
+```
+
+Führe den folgenden Befehl in einer zweiten SSH-Sitzung aus. Öffne in deinem eigenen Browser nur den Einmallink, der mit `http://127.0.0.1:14317/pair#` beginnt.
+
+```sh
+npx --yes --ignore-scripts @ramulus-ai/host@beta host pair
+```
+
+Lass den Tunnel offen und den öffentlichen Port geschlossen. Rufe später <http://127.0.0.1:14317> im selben Browser auf. Strg+C beendet den Dienst im Vordergrund.
+
 ## Voraussetzungen
 
 **Start aus dem Quellcode** erfordert die folgenden Voraussetzungen und Schritt 1. Wenn Ramulus bereits läuft, fahren Sie mit Schritt 2 fort.

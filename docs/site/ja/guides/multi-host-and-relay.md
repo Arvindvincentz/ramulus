@@ -45,7 +45,7 @@ pnpm ramulus host use studio --route tailscale # 特定ルートに固定
 # 1. Host マシン側：スコープ付きのワンタイム招待を発行
 pnpm ramulus host invite \
   --workspace ws-abc123 \
-  --capability read --capability run \
+  --capability read \
   --relay
 
 # 2. 接続先デバイス側（CLI）：Host の Ed25519 フィンガープリントを確認して確定

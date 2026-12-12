@@ -30,6 +30,26 @@ npx --yes --ignore-scripts ramulus-ai@beta
 
 コマンドの末尾に `serve` を付けると、ブラウザーを開かずに起動します。`app .` を付けるとデスクトップ版で現在のフォルダーを開き、未インストールの場合はインストーラーを起動します。
 
+## SSH 経由で Linux に接続
+
+手元の端末で `user@server` を SSH の接続先に置き換えます。接続後、上記の Node と tar が入った Linux x64 サーバーで 2 行目を実行します。
+
+```sh
+ssh -o ExitOnForwardFailure=yes -L 127.0.0.1:14317:127.0.0.1:14317 user@server
+```
+
+```sh
+npx --yes --ignore-scripts @ramulus-ai/host@beta
+```
+
+別の SSH セッションで次のコマンドを実行します。自分のブラウザで `http://127.0.0.1:14317/pair#` から始まる使い捨てリンクだけを開きます。
+
+```sh
+npx --yes --ignore-scripts @ramulus-ai/host@beta host pair
+```
+
+トンネルを維持し、外部にポートを公開しないでください。次回から同じブラウザで <http://127.0.0.1:14317> を開きます。Ctrl+C でフォアグラウンドサービスを停止できます。
+
 ## 動作要件
 
 **ソースから起動する場合**は以下の動作要件を確認して手順 1 に進みます。すでに Ramulus が起動している場合は手順 2 に進んでください。

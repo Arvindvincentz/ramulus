@@ -45,7 +45,7 @@ pnpm ramulus host use studio --route tailscale # 指定走 Tailscale 路由
 # 1. 在 Host 机器上签发一次性作用域邀请
 pnpm ramulus host invite \
   --workspace ws-abc123 \
-  --capability read --capability run \
+  --capability read \
   --relay
 
 # 2. 在接收设备（CLI）校验 Host Ed25519 指纹并确认配对

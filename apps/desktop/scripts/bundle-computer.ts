@@ -591,6 +591,8 @@ function loadEsbuild(hostRoot: string): typeof import("esbuild") {
 }
 
 export interface BundleHostRuntimeOptions {
+  /** The npm packer emits its own notices and does not distribute Electron. */
+  distribution?: "desktop" | "npm" | undefined;
   managedRuntimes?: StageManagedRuntimesOptions | undefined;
 }
 
@@ -752,9 +754,11 @@ export function bundleHostRuntime(resourcesDir: string, options: BundleHostRunti
 
   stageBuiltinsCatalog(resourcesDir);
   stageManagedRuntimes(resourcesDir, options.managedRuntimes);
-  // Electron downloads its versioned archive on first require, including Chromium notices.
-  require("electron");
-  distributionNotices("desktop", resourcesDir);
+  if (options.distribution !== "npm") {
+    // Electron downloads its versioned archive on first require, including Chromium notices.
+    require("electron");
+    distributionNotices("desktop", resourcesDir);
+  }
   writeHostBuildManifest(resourcesDir, hostOutDir, hostEntryOut);
 
   console.log(`[bundle-computer] bundled local Host runtime at ${hostEntryOut}`);

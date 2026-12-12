@@ -45,7 +45,7 @@ Every invitation is explicitly scoped with least-privilege workspaces and capabi
 # 1. On the Host machine: issue a scoped one-time invitation
 pnpm ramulus host invite \
   --workspace ws-abc123 \
-  --capability read --capability run \
+  --capability read \
   --relay
 
 # 2. On the receiving machine (CLI): inspect Host Ed25519 fingerprint and confirm

@@ -13,7 +13,7 @@
 
 在电脑上发起任务，用平板审阅改动，再从手机上批准下一步。Ramulus 是本地优先的工作台，支持 Codex、Claude Code、Gemini CLI 等编程 Agent。
 
-[桌面端和 Android](https://github.com/ramulus-ai/ramulus/releases/tag/v0.1.0-beta.1) · [通过 npm 启动](scripts/npm/README.zh-CN.md) · [从源码启动](#本地开发) · [在线体验演示](https://ramulus.app/?demo=1)
+[桌面端和 Android](https://github.com/ramulus-ai/ramulus/releases/tag/v0.1.0-beta.1) · [通过 npm 启动](scripts/npm/README.zh-CN.md) · [无头 Linux](scripts/npm/README.zh-CN.md#通过-ssh-连接-linux) · [从源码启动](#本地开发) · [在线体验演示](https://ramulus.app/?demo=1)
 
 已有 Node.js 24.x（最低 24.22.2）和 `tar` 时，运行 `npx --yes --ignore-scripts ramulus-ai@beta` 即可在浏览器中打开本地工作台。
 

@@ -178,7 +178,7 @@ async function stage(root, temp, version) {
   const previous = process.env.RAMULUS_RELEASE_VERSION;
   try {
     process.env.RAMULUS_RELEASE_VERSION = version;
-    bundleHostRuntime(temp, { managedRuntimes: { requireBundled: true } });
+    bundleHostRuntime(temp, { distribution: "npm", managedRuntimes: { requireBundled: true } });
   } finally {
     if (previous === undefined) delete process.env.RAMULUS_RELEASE_VERSION;
     else process.env.RAMULUS_RELEASE_VERSION = previous;

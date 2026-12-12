@@ -30,6 +30,26 @@ npx --yes --ignore-scripts ramulus-ai@beta
 
 在指令末尾加上 `serve` 可只啟動服務。加上 `app .` 可用桌面版開啟目前的資料夾，若尚未安裝則開啟安裝程式。
 
+## 透過 SSH 連線至 Linux
+
+在電腦上將 `user@server` 換成 SSH 目標。登入後，在已安裝上述 Node 和 tar 的 Linux x64 伺服器執行第二個指令。
+
+```sh
+ssh -o ExitOnForwardFailure=yes -L 127.0.0.1:14317:127.0.0.1:14317 user@server
+```
+
+```sh
+npx --yes --ignore-scripts @ramulus-ai/host@beta
+```
+
+在另一個 SSH 終端機執行下列指令。在自己的瀏覽器中只開啟以 `http://127.0.0.1:14317/pair#` 開頭的一次性連結。
+
+```sh
+npx --yes --ignore-scripts @ramulus-ai/host@beta host pair
+```
+
+保持通道開啟，無須開放公網連接埠。之後用同一瀏覽器前往 <http://127.0.0.1:14317>。按 Ctrl+C 即可停止前景服務。
+
 ## 環境需求
 
 **從原始碼啟動**須符合下列環境需求並執行步驟 1。若已啟動 Ramulus，請直接前往步驟 2。

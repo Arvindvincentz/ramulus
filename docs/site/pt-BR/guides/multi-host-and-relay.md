@@ -45,7 +45,7 @@ Todo convite tem escopo explícito de privilégio mínimo com Workspaces e capac
 # 1. Na máquina do Host: emitir um convite único com escopo definido
 pnpm ramulus host invite \
   --workspace ws-abc123 \
-  --capability read --capability run \
+  --capability read \
   --relay
 
 # 2. Na máquina receptora (CLI): conferir a impressão digital Ed25519 do Host e confirmar

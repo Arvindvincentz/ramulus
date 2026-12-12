@@ -13,7 +13,7 @@
 
 Start a task on your laptop, review the changes on your tablet, and approve the next step from your phone. Ramulus is a local-first workbench for Codex, Claude Code, Gemini CLI and more.
 
-[Desktop and Android](https://github.com/ramulus-ai/ramulus/releases/tag/v0.1.0-beta.1) · [Run with npm](scripts/npm/README.md) · [Run from source](#develop-locally) · [Try the browser demo](https://ramulus.app/?demo=1)
+[Desktop and Android](https://github.com/ramulus-ai/ramulus/releases/tag/v0.1.0-beta.1) · [Run with npm](scripts/npm/README.md) · [Headless Linux](scripts/npm/README.md#linux-over-ssh) · [Run from source](#develop-locally) · [Try the browser demo](https://ramulus.app/?demo=1)
 
 With Node.js 24.x (24.22.2 or later) and `tar`, run `npx --yes --ignore-scripts ramulus-ai@beta` to open the local Workbench in your browser.
 

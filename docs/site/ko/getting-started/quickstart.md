@@ -30,6 +30,26 @@ npx --yes --ignore-scripts ramulus-ai@beta
 
 명령 끝에 `serve`를 추가하면 브라우저를 열지 않고 실행합니다. `app .`을 추가하면 데스크톱 앱에서 현재 폴더를 열거나, 앱이 없으면 설치 프로그램을 실행합니다.
 
+## SSH로 Linux 연결
+
+컴퓨터에서 `user@server`를 SSH 접속 대상으로 바꾸세요. 연결한 뒤 위의 Node와 tar가 설치된 Linux x64 서버에서 두 번째 명령을 실행하세요.
+
+```sh
+ssh -o ExitOnForwardFailure=yes -L 127.0.0.1:14317:127.0.0.1:14317 user@server
+```
+
+```sh
+npx --yes --ignore-scripts @ramulus-ai/host@beta
+```
+
+다른 SSH 세션에서 아래 명령을 실행하세요. 본인 브라우저에서 `http://127.0.0.1:14317/pair#`로 시작하는 일회용 링크만 여세요.
+
+```sh
+npx --yes --ignore-scripts @ramulus-ai/host@beta host pair
+```
+
+터널을 유지하고 외부에 포트를 열지 마세요. 다음부터 같은 브라우저에서 <http://127.0.0.1:14317>에 접속하세요. Ctrl+C로 포그라운드 서비스를 중지할 수 있습니다.
+
 ## 사전 요구 사항
 
 **소스에서 실행하려면** 아래 요구 사항을 확인하고 1단계부터 시작하세요. 이미 Ramulus를 실행했다면 2단계로 이동하세요.

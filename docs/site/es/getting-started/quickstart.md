@@ -30,6 +30,26 @@ El lanzador reutiliza un Host local conectado o descarga y verifica la versión 
 
 Añade `serve` al final del comando para iniciar el Host sin abrir el navegador. Con `app .` puedes abrir la carpeta actual en la aplicación de escritorio o iniciar el instalador.
 
+## Linux por SSH
+
+En tu equipo, sustituye `user@server` por tu destino SSH. Tras conectarte, ejecuta el segundo comando en el servidor Linux x64 con Node y tar según lo indicado arriba.
+
+```sh
+ssh -o ExitOnForwardFailure=yes -L 127.0.0.1:14317:127.0.0.1:14317 user@server
+```
+
+```sh
+npx --yes --ignore-scripts @ramulus-ai/host@beta
+```
+
+Ejecuta lo siguiente en otra sesión SSH. En tu navegador personal, abre solo el enlace de un solo uso que empieza por `http://127.0.0.1:14317/pair#`.
+
+```sh
+npx --yes --ignore-scripts @ramulus-ai/host@beta host pair
+```
+
+Mantén el túnel abierto y el puerto público cerrado. Vuelve a <http://127.0.0.1:14317> en el mismo navegador. Ctrl+C detiene el servicio en primer plano.
+
 ## Requisitos previos
 
 **Si vas a ejecutar el código fuente**, revisa los requisitos y sigue el paso 1. Si Ramulus ya está en marcha, pasa al paso 2.

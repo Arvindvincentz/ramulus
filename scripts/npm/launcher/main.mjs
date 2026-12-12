@@ -5,7 +5,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as wait } from "node:timers/promises";
 import { openDesktop } from "../desktop/app.mjs";
-import { resolveProfile, runtimeEnv, target } from "../host/start.mjs";
+import { connectionHint, headless, pairingLink, resolveProfile, runtimeEnv, target } from "../host/start.mjs";
 import { fetchAsset, installHost, t, zh } from "./assets.mjs";
 import { update } from "./update.mjs";
 
@@ -15,15 +15,19 @@ const { name, version } = JSON.parse(readFileSync(join(root, "package.json"), "u
 const assets = JSON.parse(readFileSync(join(root, "assets.json"), "utf8"));
 const serverOnly = name === "@ramulus-ai/host";
 const bin = serverOnly ? "ramulus-host" : "ramulus-ai";
+const invocation = process.env.npm_command === "exec" ? `npx --yes --ignore-scripts ${name}@${version}` : bin;
 const pinned = Boolean(process.env.RAMULUS_AGENT_TOKEN || process.env.RAMULUS_AGENT_ID);
 const usage = [
   `Ramulus ${version}`,
-  `${bin} [--port 14317] [web [--pair] | serve | service <install|start|status|restart|stop|apply> | doctor]`,
+  `${bin} [--port 14317] [web [--pair] | serve | pair | service <install|start|status|restart|stop|apply> | doctor]`,
   `${bin} app [directory] [--dry-run] | app --download | update [--install]`,
   `${bin} host pair | agents software | project list | cli --help`,
   serverOnly
     ? t("Defaults to serve.", "默认使用 serve。")
-    : t("Opens the local Workbench. Use serve without a browser.", "默认打开本地工作台。使用 serve 仅启动服务。"),
+    : t(
+        "Defaults to serve over SSH or on Linux without a display. Use web to open a browser.",
+        "SSH 或无图形界面的 Linux 默认执行 serve。使用 web 打开浏览器。",
+      ),
 ].join("\n");
 
 function query(env, cmd) {
@@ -133,7 +137,7 @@ function openWeb({ env, state, home, port }, pair) {
   const marker = join(home, "host", `npm-web-${origin.port}`);
   if (pair || !existsSync(marker)) {
     const result = query(env, "pair");
-    link = result.data?.urls?.find((s) => s.startsWith(`${origin.origin}/pair#`) && /^[\w-]+$/.test(s.split("#")[1]));
+    link = pairingLink(result, origin.origin);
     if (!link) throw new Error(t("No local pairing URL. Run host pair.", "没有可用的本机配对地址，请执行 host pair。"));
   }
   const command =
@@ -164,6 +168,7 @@ async function foreground(selected, port, web, pair) {
   if (running(selected.state)) {
     console.log(t("Using verified Host", "已连接本机 Host"), selected.state.baseUrl);
     if (web) openWeb(selected, pair);
+    else if (selected.port) console.log(connectionHint(invocation, port, selected.env, t));
     return;
   }
   verifyIdle(selected.state);
@@ -190,7 +195,7 @@ async function foreground(selected, port, web, pair) {
     if (!running(selected.state)) throw new Error(t("Host startup timed out.", "Host 启动超时。"));
     console.log(t("Host ready", "Host 已就绪"), selected.state.baseUrl, "· Ctrl+C");
     if (web) openWeb(selected, pair);
-    else console.log(t("Pair from another terminal", "可在另一终端配对"), bin, "--port", port, "host pair");
+    else console.log(connectionHint(invocation, port, selected.env, t));
     process.exitCode = await stopped;
   } finally {
     process.off("SIGTERM", stop);
@@ -224,10 +229,10 @@ async function main(args) {
   const flag = args[0] === "--port";
   const port = flag ? args.splice(0, 2)[1] : (process.env.RAMULUS_NPM_PORT ?? "14317");
   const explicit = flag || serverOnly || Boolean(process.env.RAMULUS_NPM_HOME || process.env.RAMULUS_NPM_PORT);
-  const [cmd = serverOnly ? "serve" : "web", ...rest] = args;
+  const [cmd = serverOnly || headless(process.env) ? "serve" : "web", ...rest] = args;
   if (cmd === "--help" || cmd === "-h") return console.log(usage);
   if (cmd === "--version" || cmd === "-v") return console.log(version);
-  const special = ["app", "serve", "web", "service", "update"].includes(cmd);
+  const special = ["app", "serve", "pair", "web", "service", "update"].includes(cmd);
   if (pinned) {
     if (special || explicit || !process.env.RAMULUS_AGENT_TOKEN?.trim())
       throw new Error(
@@ -243,6 +248,7 @@ async function main(args) {
     if (rest.length && !(cmd === "web" && rest.length === 1 && rest[0] === "--pair")) throw new Error(usage);
     return foreground(chooseProfile(port, explicit), port, cmd === "web", rest[0] === "--pair");
   }
+  if (cmd === "pair" && rest.length) throw new Error(usage);
   const doctor = cmd === "doctor" && rest.length === 0;
   if (doctor) {
     console.log("Ramulus", version, "· Node", process.versions.node, process.platform, process.arch);
@@ -292,6 +298,16 @@ async function main(args) {
     throw new Error(
       t("No verified Host. Start Desktop or run serve.", "未连接到通过验证的 Host，请启动桌面端或运行 serve。"),
     );
+  }
+  if (cmd === "pair" || (usePreview && cmd === "host" && rest.length === 1 && rest[0] === "pair")) {
+    const origin = new URL(state.baseUrl);
+    if (origin.protocol !== "http:" || !["127.0.0.1", "[::1]", "localhost"].includes(origin.hostname))
+      throw new Error(usage);
+    const link = pairingLink(query(env, "pair"), origin.origin);
+    if (!link) throw new Error(t("No local pairing URL.", "没有可用的本机配对地址。"));
+    console.error(t("Private one-time link. Open only in your own browser.", "一次性私密链接，仅限本人浏览器打开。"));
+    console.log(link);
+    return;
   }
   return runCli(command, env);
 }

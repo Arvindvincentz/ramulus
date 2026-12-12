@@ -30,6 +30,26 @@ The launcher reuses a connected local Host or downloads and verifies one for mac
 
 Append `serve` to run without a browser. Append `app .` to open the current folder in Desktop or launch its installer.
 
+## Linux over SSH
+
+Replace `user@server` with your SSH destination on your computer. After connecting, run the second command on a Linux x64 server with Node and tar as described above.
+
+```sh
+ssh -o ExitOnForwardFailure=yes -L 127.0.0.1:14317:127.0.0.1:14317 user@server
+```
+
+```sh
+npx --yes --ignore-scripts @ramulus-ai/host@beta
+```
+
+In another SSH session, run the command below. Open only the one-time link starting with `http://127.0.0.1:14317/pair#` in your own browser.
+
+```sh
+npx --yes --ignore-scripts @ramulus-ai/host@beta host pair
+```
+
+Keep the tunnel open. Leave the public port closed. Return to <http://127.0.0.1:14317> in the same browser. Keep the foreground service running until you stop it with Ctrl+C.
+
 ## Prerequisites
 
 **Building from source?** Follow the requirements and step 1 below. If Ramulus is already running, continue with step 2.

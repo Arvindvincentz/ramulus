@@ -18,6 +18,7 @@ on:
           - "@ramulus-ai/host-darwin-x64"
           - "@ramulus-ai/host-win32-x64"
           - "@ramulus-ai/host-linux-x64-gnu"
+          - "@ramulus-ai/host-linux-arm64-gnu"
           - "@ramulus-ai/sdk"
           - "@ramulus-ai/relay"
           - "@ramulus-ai/plugin-sdk"

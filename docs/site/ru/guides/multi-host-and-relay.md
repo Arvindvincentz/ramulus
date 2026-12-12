@@ -45,7 +45,7 @@ pnpm ramulus host use studio --route tailscale # Зафиксировать ко
 # 1. На машине Host: выпустить одноразовое приглашение с ограниченной областью
 pnpm ramulus host invite \
   --workspace ws-abc123 \
-  --capability read --capability run \
+  --capability read \
   --relay
 
 # 2. На принимающей машине (CLI): проверить отпечаток Ed25519 Host и подтвердить

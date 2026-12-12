@@ -5,7 +5,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { buildHost, verifyHostStamp } from "./build.mjs";
-import { parseCommand, resolveProfile, runtimeEnv, target } from "./start.mjs";
+import { verifyInputs } from "./portable.mjs";
+import { connectionHint, headless, pairingLink, parseCommand, resolveProfile, runtimeEnv, target } from "./start.mjs";
 
 function fixture(t) {
   const root = mkdtempSync(join(tmpdir(), "npm-host-"));
@@ -26,6 +27,14 @@ test("Host targets include only matching native platforms, with Linux libc metad
     cpu: ["x64"],
     libc: ["glibc"],
   });
+  assert.equal(
+    target({
+      platform: "linux",
+      arch: "arm64",
+      report: { getReport: () => ({ header: { glibcVersionRuntime: "2.41" } }) },
+    }).name,
+    "@ramulus-ai/host-linux-arm64-gnu",
+  );
   assert.equal(linux().name, "@ramulus-ai/host-linux-x64-musl");
   assert.equal(target({ platform: "win32", arch: "arm64" }).name, "@ramulus-ai/host-win32-arm64");
   assert.equal(target({ platform: "darwin", arch: "arm64" }).name, "@ramulus-ai/host-darwin-arm64");
@@ -147,4 +156,54 @@ test("staging refuses to mix old files into a new package", async (t) => {
   writeFileSync(join(dir, "old"), "untouched");
   await assert.rejects(buildHost({ root: dir, dir, version: "1.0.0" }), /empty Host package/);
   assert.equal(existsSync(join(dir, "old")), true);
+});
+
+test("SSH and displayless Linux default to serving without a browser", () => {
+  assert.equal(headless({}, "linux"), true);
+  for (const key of ["SSH_CLIENT", "SSH_TTY", "SSH_CONNECTION"])
+    assert.equal(headless({ [key]: "session", DISPLAY: ":0" }, "linux"), true);
+  assert.equal(headless({ WAYLAND_DISPLAY: "wayland-0" }, "linux"), false);
+  assert.equal(headless({ DISPLAY: ":0" }, "linux"), false);
+  for (const platform of ["darwin", "win32"]) assert.equal(headless({}, platform), false);
+  const hint = connectionHint("ramulus-host", "15233", { SSH_CONNECTION: "sensitive" }, (en) => en);
+  assert.match(hint, /127\.0\.0\.1:15233:127\.0\.0\.1:15233 user@server/);
+  assert.match(hint, /ramulus-host --port 15233 pair/);
+  assert.doesNotMatch(hint, /sensitive|pair#|0\.0\.0\.0|14317/);
+  assert.match(
+    connectionHint("ramulus-host", "14317", { SSH_TTY: "tty" }, (_, cn) => cn),
+    /首次连接/,
+  );
+});
+
+test("pairing uses only a single private link for the verified origin", () => {
+  const origin = "http://127.0.0.1:14317";
+  const urls = [
+    "http://10.0.0.5:14317/pair#private",
+    `${origin}/pair#bad#again`,
+    `${origin}/pair#bad\nlog`,
+    `${origin}/pair#`,
+  ];
+  assert.equal(pairingLink({ data: { urls } }, origin), undefined);
+  const link = `${origin}/pair#example_-`;
+  assert.equal(pairingLink({ data: { urls: [...urls, link] } }, origin), link);
+});
+
+test("portable status and doctor delegate only read-only inspection arguments", () => {
+  for (const mode of ["status", "doctor"]) {
+    assert.deepEqual(parseCommand([mode, "--json"], {}), {
+      mode: "cli",
+      port: "14317",
+      rest: ["host", mode, "--json"],
+    });
+    assert.equal(parseCommand([mode, "--apply"], {}), null);
+  }
+});
+
+test("portable builds reject an unpinned runtime before reading any Host input", (t) => {
+  const dir = fixture(t);
+  const fakeNode = join(dir, "node.tar.xz");
+  writeFileSync(fakeNode, "bad archive");
+  for (const arch of ["x64", "arm64", "ia32"]) {
+    assert.throws(() => verifyInputs(join(dir, "absent.tgz"), fakeNode, arch), /Unexpected Node archive/);
+  }
 });

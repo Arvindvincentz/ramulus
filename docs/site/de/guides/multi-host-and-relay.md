@@ -45,7 +45,7 @@ Jede Einladung ist nach dem Prinzip minimaler Rechte ausdrücklich auf bestimmte
 # 1. Auf dem Host: eine einmalige Einladung mit definiertem Umfang ausstellen
 pnpm ramulus host invite \
   --workspace ws-abc123 \
-  --capability read --capability run \
+  --capability read \
   --relay
 
 # 2. Auf dem empfangenden Gerät (CLI): Ed25519-Fingerabdruck des Hosts prüfen und bestätigen

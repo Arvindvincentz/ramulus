@@ -45,7 +45,7 @@ Cada invitación limita explícitamente los Workspaces y capacidades bajo el pri
 # 1. En la máquina Host: emitir una invitación acotada de un solo uso
 pnpm ramulus host invite \
   --workspace ws-abc123 \
-  --capability read --capability run \
+  --capability read \
   --relay
 
 # 2. En el dispositivo receptor (CLI): verificar la huella Ed25519 del Host y confirmar
