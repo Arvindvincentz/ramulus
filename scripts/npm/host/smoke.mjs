@@ -1,0 +1,164 @@
+// Native release check. Run on the target platform against exactly one packed Host.
+import assert from "node:assert/strict";
+import { spawn, spawnSync } from "node:child_process";
+import { once } from "node:events";
+import {
+  copyFileSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { createServer } from "node:net";
+import { tmpdir } from "node:os";
+import { dirname, join, resolve } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
+import { target } from "./start.mjs";
+
+const packed = resolve(process.argv[2]);
+const platform = target();
+const prefix = `${platform.name.replace("@ramulus-ai/", "ramulus-ai-")}-`;
+const files = readdirSync(packed).filter((name) => name.startsWith(prefix) && name.endsWith(".tgz"));
+assert.equal(files.length, 1, "Expected one matching Host package");
+const version = files[0].slice(prefix.length, -4);
+const cwd = mkdtempSync(join(tmpdir(), "ramulus-smoke-"));
+const home = join(cwd, "user");
+const windows = process.platform === "win32";
+const port = await freePort();
+const origin = `http://127.0.0.1:${port}`;
+const env = {
+  PATH: process.env.PATH,
+  HOME: home,
+  CFFIXED_USER_HOME: home,
+  USERPROFILE: home,
+  USER: "ramulus-smoke",
+  ...(windows
+    ? {
+        SystemRoot: process.env.SystemRoot,
+        ComSpec: process.env.ComSpec,
+        SHELL: "cmd.exe",
+        LOCALAPPDATA: join(home, "local"),
+        APPDATA: join(home, "roaming"),
+        PATHEXT: process.env.PATHEXT,
+      }
+    : {}),
+  TMPDIR: cwd,
+  TEMP: cwd,
+  TMP: cwd,
+  LANG: "en_US.UTF-8",
+  RAMULUS_NPM_PORT: String(port),
+  RAMULUS_HOST_LISTEN: "0.0.0.0",
+  RAMULUS_HOST_URL: "http://127.0.0.1:9",
+  RAMULUS_HOME: join(cwd, "profile"),
+  npm_config_cache: join(cwd, "cache"),
+  npm_config_update_notifier: "false",
+  npm_config_registry: "http://127.0.0.1:9/",
+};
+const pkg = join(cwd, "node_modules", platform.name);
+const entry = join(pkg, "start.mjs");
+const options = { cwd, env, windowsHide: true };
+let child;
+
+async function freePort() {
+  const socket = createServer().listen(0, "127.0.0.1");
+  await once(socket, "listening");
+  const { port } = socket.address();
+  socket.close();
+  await once(socket, "close");
+  return port;
+}
+
+function run(bin, args) {
+  const res = spawnSync(bin, args, { ...options, encoding: "utf8", timeout: 60_000, shell: windows && bin === "npm" });
+  if (res.status !== 0) throw new Error(`Host smoke failed at ${args[0]} (${res.error?.code ?? res.status})`);
+  return res.stdout;
+}
+function cli(...args) {
+  const result = JSON.parse(run(process.execPath, [entry, "cli", ...args, "--json"]));
+  assert.ok(result.ok, "Host CLI command failed");
+  return result.data;
+}
+
+async function start() {
+  child = spawn(process.execPath, [entry, "serve"], { ...options, stdio: "ignore" });
+  for (let attempt = 0; attempt < 120; attempt++) {
+    assert.equal(child.exitCode, null, "Host exited before startup");
+    const response = await fetch(origin, { signal: AbortSignal.timeout(2000) }).catch(() => null);
+    if (response?.ok) {
+      assert.ok(
+        (await response.text()) === readFileSync(join(pkg, "host/web/index.html"), "utf8"),
+        "Unexpected Web assets",
+      );
+      const status = JSON.parse(run(process.execPath, [entry, "cli", "host", "status", "--json"]));
+      assert.equal(status.baseUrl, origin);
+      assert.equal(status.connection, "connected");
+      assert.equal(status.instance.version, version);
+      return;
+    }
+    await delay(250);
+  }
+  throw new Error("Timed out waiting for packaged Host");
+}
+
+async function stop() {
+  if (!child || child.exitCode !== null || child.signalCode) return;
+  const closed = once(child, "exit");
+  child.kill();
+  const force = setTimeout(() => child.kill("SIGKILL"), 12_000);
+  try {
+    await closed;
+  } finally {
+    clearTimeout(force);
+  }
+}
+
+async function pair() {
+  // Keep the one-time link and session cookie in memory only.
+  const url = run(process.execPath, [entry, "pair"]).trim();
+  assert.ok(url.startsWith(`${origin}/pair#`));
+  const exchange = () =>
+    fetch(`${origin}/api/pair`, {
+      method: "POST",
+      body: JSON.stringify({ code: url.split("#")[1] }),
+      headers: { "content-type": "application/json", origin },
+      redirect: "error",
+      signal: AbortSignal.timeout(5000),
+    });
+  const response = await exchange();
+  assert.equal(response.status, 200);
+  assert.ok(response.headers.get("set-cookie")?.toLowerCase().includes("httponly"));
+  assert.equal((await exchange()).status, 401);
+}
+
+try {
+  mkdirSync(home);
+  copyFileSync(join(packed, files[0]), join(cwd, "host.tgz"));
+  writeFileSync(join(cwd, "package.json"), '{"private":true}');
+  const npm = join(dirname(process.execPath), "node_modules/npm/bin/npm-cli.js");
+  const args = ["install", "--offline", "--ignore-scripts", "--no-fund", "--no-audit", "./host.tgz"];
+  if (windows && existsSync(npm)) run(process.execPath, [npm, ...args]);
+  else run("npm", args);
+  assert.equal(JSON.parse(readFileSync(join(pkg, "package.json"), "utf8")).version, version);
+  for (const name of ["uv", "rg"]) run(join(pkg, "runtimes/bin", name + (windows ? ".exe" : "")), ["--version"]);
+  await start();
+  await pair();
+  const { projectId } = cli("project", "create", "npm");
+  const project = join(cwd, "example");
+  mkdirSync(project);
+  const { workspaceId } = cli("workspace", "add", project, "--project", projectId, "--name", "example");
+  cli("terminal", "open", workspaceId, "--name", "smoke", "--cmd", "echo ramulus-host>proof.txt");
+  const proof = join(project, "proof.txt");
+  for (let i = 0; i < 80 && !existsSync(proof); i++) await delay(100);
+  assert.equal(readFileSync(proof, "utf8").trim(), "ramulus-host");
+  await stop();
+  await start();
+  assert.ok(cli("project", "list").projects.some((p) => p.id === projectId));
+  assert.equal(existsSync(join(home, ".ramulus")), false);
+  console.log(`${platform.name}@${version} verified installed Host, Web, CLI, pairing, terminal and restart`);
+} finally {
+  await stop();
+  rmSync(cwd, { force: true, recursive: true, maxRetries: 5 });
+}

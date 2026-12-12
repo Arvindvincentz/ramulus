@@ -204,8 +204,12 @@ function projectNotices(driverLicense) {
 function contents(target, output) {
   if (target === "linux-source") return projectNotices("native/computer/LICENSE.md");
   if (!["desktop", "mobile", "web"].includes(target)) throw new Error(`Unknown distribution ${target}`);
+  return bundledNotices(target, output, target === "desktop" ? ["desktop", "web", "host", "cli"] : [target]);
+}
+
+function bundledNotices(target, output, packages) {
   const notices = new Map();
-  collectNpm(target === "desktop" ? ["desktop", "web", "host", "cli"] : [target], notices);
+  collectNpm(packages, notices);
   const extra = target === "desktop" ? desktopFiles(output, notices) : {};
   // Preserve the original notices together and share byte-identical license texts.
   const groups = new Map();
@@ -226,7 +230,20 @@ function contents(target, output) {
 
 export function distributionNotices(target, output, verifyOnly = false) {
   const dir = target === "linux-source" ? output : join(output, "legal");
-  const expected = contents(target, output);
+  writeNotices(dir, contents(target, output), verifyOnly);
+}
+
+/** Bundle only the production closures used by this npm artifact. Paths are relative to apps/. */
+export function npmNotices(output, packageDirs, verifyOnly = false) {
+  if (packageDirs.some((name) => !/^(?:\.\.\/packages\/)?[a-z][a-z0-9-]*$/.test(name))) {
+    throw new Error("Invalid npm notice source");
+  }
+  const files = bundledNotices("npm", output, packageDirs);
+  writeNotices(output, { LICENSE: files.LICENSE }, verifyOnly);
+  writeNotices(join(output, "legal"), files, verifyOnly);
+}
+
+function writeNotices(dir, expected, verifyOnly) {
   for (const [name, data] of Object.entries(expected)) {
     const path = join(dir, name);
     if (!verifyOnly) {

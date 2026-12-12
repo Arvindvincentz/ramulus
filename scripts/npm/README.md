@@ -1,0 +1,26 @@
+[简体中文](README.zh-CN.md)
+
+# Ramulus for npm
+
+Use the verified archives from [Ramulus releases](https://github.com/ramulus-ai/ramulus/releases). The unscoped package named `ramulus` belongs to a different project. The entry package provides `ramulus-ai`. The optional server-only entry provides `ramulus-host` and defaults to `serve`. Install only one. Desktop already includes its own CLI.
+
+Use Node 24.x from 24.22.2. To test an archive, run `npx --yes --ignore-scripts ./ramulus-ai-VERSION.tgz --help` with the actual filename. Install that file with `npm install -g --ignore-scripts ./ramulus-ai-VERSION.tgz` to use the following commands.
+
+| Command | Effect |
+| --- | --- |
+| `ramulus-ai` or `ramulus-ai web` | Reuse an authenticated local Desktop Host or start an independent Host and open the Workbench in your browser. Keep the terminal open for the foreground Host. |
+| `ramulus-ai web --pair` | Open the browser with a fresh one-time pairing link. |
+| `ramulus-ai serve` | Start the foreground service without opening a browser. |
+| `ramulus-ai host pair` | Print a private pairing link in a second terminal. Keep it out of logs and chat. |
+| `ramulus-ai app .` | Open the current directory with installed Desktop or open a verified installer. Select the folder again after installation. |
+| `ramulus-ai app --download` | Download and verify the matching installer without running it. Add `--dry-run` to see the filename without downloading. |
+| `ramulus-ai service install` | Stage a standalone Host and review starting the background service. Confirm with `ramulus-ai service apply ID`. This does not register a system login item. |
+| `ramulus-ai service status` | Inspect the independent service. Use `service start`, `service stop` or `service restart` to review changes before applying them. |
+| `ramulus-ai doctor` | Inspect the local environment. Run `ramulus-ai cli --help` for project, terminal and Agent commands. |
+| `ramulus-ai update` | Check immutable npm releases on GitHub. Use `update --install` for an existing global npm install. Desktop updates separately. |
+
+Use `ramulus-ai --port 15317 serve` to explicitly select a separate profile. Repeat the same option before other commands. Default standalone data lives at `~/.ramulus-host-preview/14317`. Use a dedicated private absolute directory in `RAMULUS_NPM_HOME` to override it. Standalone Host listens on loopback. Stop it with Ctrl+C in foreground mode. Closing an already connected client leaves an existing service running. No Agent accounts or credits are included.
+
+The launcher downloads a matching release archive only on demand, checks size and SHA-256, and caches it under `~/.ramulus-ai`. For offline use, put matching release files in an absolute directory and set `RAMULUS_NPM_OFFLINE_DIR` to that directory. Set `RAMULUS_NPM_CACHE` to change the private cache. Use an installed system tar. Removing the npm command leaves profiles and cached runtimes intact. Stop the service before removing its runtime. Back up your profile before upgrades.
+
+Desktop downloads are pinned to the reviewed installer version in the package. Check the [release notes](https://github.com/ramulus-ai/ramulus/releases/tag/v0.1.0-beta.1) for platform limits, including missing Apple notarization and Windows signing.

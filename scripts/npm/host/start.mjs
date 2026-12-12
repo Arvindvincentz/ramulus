@@ -1,0 +1,196 @@
+#!/usr/bin/env node
+// This file ships beside the already-bundled Host and CLI, with no repository dependencies.
+import { spawnSync } from "node:child_process";
+import { existsSync, lstatSync, mkdirSync, readFileSync, realpathSync } from "node:fs";
+import { homedir } from "node:os";
+import { isAbsolute, join, relative, resolve, sep } from "node:path";
+
+function locale(env) {
+  const explicit = env.RAMULUS_LOCALE;
+  const selected = explicit && explicit !== "system" ? explicit : env.LC_ALL || env.LC_MESSAGES || env.LANG;
+  return /^(?:zh|yue)(?:[-_.]|$)/i.test(selected ?? Intl.DateTimeFormat().resolvedOptions().locale);
+}
+
+export function target({ platform, arch, report } = process) {
+  if (!["darwin", "win32", "linux"].includes(platform) || !["arm64", "x64"].includes(arch)) return null;
+  const libc = platform === "linux" ? (report.getReport().header.glibcVersionRuntime ? "glibc" : "musl") : null;
+  const suffix = libc === "glibc" ? "-gnu" : libc === "musl" ? "-musl" : "";
+  return {
+    name: `@ramulus-ai/host-${platform}-${arch}${suffix}`,
+    os: [platform],
+    cpu: [arch],
+    ...(libc ? { libc: [libc] } : {}),
+  };
+}
+
+export function parseCommand(argv, env) {
+  const rest = argv.slice();
+  let port = env.RAMULUS_NPM_PORT ?? "14317";
+  if (rest[0] === "--port") port = rest.splice(0, 2)[1];
+  const mode = rest.shift() ?? "serve";
+  if (argv[0] === "serve" && rest[0] === "--port") port = rest.splice(0, 2)[1];
+  if (!/^[1-9]\d{3,4}$/.test(port) || +port < 1024 || +port > 65535 || port === "4317") return null;
+  if (!(mode === "cli" ? rest.length > 0 : (mode === "serve" || mode === "pair") && rest.length === 0)) return null;
+  return { mode, port, rest };
+}
+
+function invalidProfile() {
+  return new Error(
+    locale(process.env)
+      ? "请使用独立于桌面版的私有 Host 目录，并指定绝对路径。"
+      : "Use a private, absolute Host directory separate from Desktop.",
+  );
+}
+
+function privateDirectory(dir, create) {
+  if (create) mkdirSync(dir, { recursive: true, mode: 0o700 });
+  const stat = lstatSync(dir);
+  if (!stat.isDirectory() || (process.getuid && (stat.uid !== process.getuid() || stat.mode & 0o077))) {
+    throw invalidProfile();
+  }
+}
+
+export function resolveProfile(user, configured, port, create) {
+  const base = join(user, ".ramulus-host-preview");
+  const home = configured?.trim() || join(base, port);
+  if (!isAbsolute(home)) throw invalidProfile();
+  const desktop = join(user, ".ramulus");
+  const fromDesktop = relative(desktop, home);
+  if (
+    !relative(user, home) ||
+    (!isAbsolute(fromDesktop) && fromDesktop !== ".." && !fromDesktop.startsWith(`..${sep}`))
+  ) {
+    throw invalidProfile();
+  }
+  if (resolve(home) === resolve(base, port)) privateDirectory(base, create);
+  privateDirectory(home, create);
+  const canonical = realpathSync(home);
+  if ([user, desktop].some((path) => existsSync(path) && realpathSync(path) === canonical)) {
+    throw invalidProfile();
+  }
+  return resolve(home);
+}
+
+export function runtimeEnv(root, home, port, env) {
+  const safe = Object.fromEntries(Object.entries(env).filter(([key]) => !/^RAMULUS_/i.test(key)));
+  return {
+    ...safe,
+    ...(env.RAMULUS_LOCALE ? { RAMULUS_LOCALE: env.RAMULUS_LOCALE } : {}),
+    RAMULUS_HOME: home,
+    RAMULUS_SPACES_DIR: join(home, "spaces"),
+    RAMULUS_HOST_LISTEN: "127.0.0.1",
+    RAMULUS_HOST_PORT: port,
+    RAMULUS_HOST_URL: `http://127.0.0.1:${port}`,
+    RAMULUS_BUILTINS_DIR: join(root, "builtins"),
+    RAMULUS_BUNDLED_RUNTIMES_DIR: join(root, "runtimes"),
+    RAMULUS_WEB_DIST: join(root, "host/web"),
+    RAMULUS_COMPUTER_AUTOSTART: "0",
+    RAMULUS_SKIP_SHELL_ENV: "1",
+  };
+}
+
+function query(cli, command) {
+  const result = spawnSync(process.execPath, [cli, "host", command, "--json"], {
+    encoding: "utf8",
+    timeout: 30000,
+    windowsHide: true,
+  });
+  if (result.status !== 0) return null;
+  try {
+    return JSON.parse(result.stdout);
+  } catch {
+    return null;
+  }
+}
+
+function fail(message, code = 2) {
+  console.error(message);
+  process.exitCode = code;
+}
+
+async function main() {
+  const t = locale(process.env) ? (_, cn) => cn : (en) => en;
+  const args = process.argv.slice(2);
+  const usage = "ramulus-host [--port 14317] [serve | pair | cli <args...>]";
+  if (args[0] === "--help" || args[0] === "-h") {
+    console.log(usage);
+    console.log(
+      t(
+        "Start in the foreground. Use ramulus-host pair in another terminal to open the Web app. Stop with Ctrl+C.",
+        "默认前台运行。在另一个终端执行 ramulus-host pair 获取浏览器配对链接。按 Ctrl+C 停止。",
+      ),
+    );
+    return;
+  }
+  if (process.env.RAMULUS_AGENT_TOKEN || process.env.RAMULUS_AGENT_ID) {
+    return fail(
+      t(
+        "Run this from your own terminal outside a Ramulus Agent session.",
+        "请从 Ramulus Agent 会话外的个人终端运行。",
+      ),
+      3,
+    );
+  }
+  const [major, minor, patch] = process.versions.node.split(".").map(Number);
+  if (major !== 24 || minor < 22 || (minor === 22 && patch < 2)) {
+    return fail(t("Use Node 24.x from 24.22.2.", "请使用 24.22.2 或更高的 24.x 系列 Node。"));
+  }
+  const root = import.meta.dirname;
+  const manifest = JSON.parse(readFileSync(join(root, "package.json"), "utf8"));
+  if (target()?.name !== manifest.name)
+    return fail(t("Use a Host build for this platform.", "请安装对应平台的 Host。"));
+  const cmd = parseCommand(args, process.env);
+  if (!cmd) return fail(usage);
+  const { mode, rest, port } = cmd;
+  let home;
+  try {
+    home = resolveProfile(homedir(), process.env.RAMULUS_HOME?.trim(), port, mode === "serve");
+  } catch (error) {
+    if (error.code === "ENOENT") return fail(t("Start this Host first.", "请先启动对应的 Host。"), 1);
+    return fail(invalidProfile().message);
+  }
+  const env = runtimeEnv(root, home, port, process.env);
+  for (const key of Object.keys(process.env)) if (/^RAMULUS_/i.test(key)) delete process.env[key];
+  Object.assign(process.env, env);
+  if (mode === "serve") {
+    process.argv = [process.execPath, join(root, "host/main.mjs")];
+    try {
+      await import("./host/main.mjs");
+    } catch (error) {
+      if (error.code === "EADDRINUSE")
+        return fail(t("Port in use. Choose another port with --port.", "端口已占用，请使用 --port 更换端口。"), 1);
+      throw error;
+    }
+    const command = `ramulus-host${port === "14317" ? "" : ` --port ${port}`} pair`;
+    console.log(
+      t("Pair a trusted browser from another terminal with", "请在另一终端执行以下命令配对可信浏览器"),
+      command,
+    );
+    return;
+  }
+  const cli = join(root, "cli/main.mjs");
+  // Check the existing Host's nonce proof without sending the operator token to a foreign listener.
+  const localOnly =
+    rest[0] === "host" &&
+    ["doctor", "status", "review", "apply", "restart", "recover", "original", "compact-db"].includes(rest[1]);
+  if (!localOnly && !["version", "--help", "-h"].includes(rest[0])) {
+    const status = query(cli, "status");
+    if (status?.connection !== "connected" || status.baseUrl !== env.RAMULUS_HOST_URL) {
+      return fail(
+        t("Cannot verify this Host. Check the profile and port.", "无法验证 Host，请检查数据目录和端口。"),
+        1,
+      );
+    }
+  }
+  if (mode === "cli") {
+    process.argv = [process.execPath, cli, ...rest];
+    await import("./cli/main.mjs");
+    return;
+  }
+  const link = query(cli, "pair")?.data?.urls?.find((item) => item.startsWith(`${env.RAMULUS_HOST_URL}/pair#`));
+  if (!link) return fail(t("Cannot pair. Check the Host and port.", "无法配对，请检查 Host 及端口。"), 1);
+  console.error(t("Private one-time link. Open only in your own browser.", "一次性私密链接，仅限本人浏览器打开。"));
+  console.log(link);
+}
+
+if (import.meta.main) await main();

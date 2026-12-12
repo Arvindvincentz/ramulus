@@ -1,0 +1,270 @@
+#!/usr/bin/env node
+import { spawn, spawnSync } from "node:child_process";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
+import { join } from "node:path";
+import { setTimeout as wait } from "node:timers/promises";
+import { openDesktop } from "../desktop/app.mjs";
+import { resolveProfile, runtimeEnv, target } from "../host/start.mjs";
+import { fetchAsset, installHost, t, zh } from "./assets.mjs";
+import { update } from "./update.mjs";
+
+const root = join(import.meta.dirname, "..");
+const cli = join(root, "cli", "main.mjs");
+const { name, version } = JSON.parse(readFileSync(join(root, "package.json"), "utf8"));
+const assets = JSON.parse(readFileSync(join(root, "assets.json"), "utf8"));
+const serverOnly = name === "@ramulus-ai/host";
+const bin = serverOnly ? "ramulus-host" : "ramulus-ai";
+const pinned = Boolean(process.env.RAMULUS_AGENT_TOKEN || process.env.RAMULUS_AGENT_ID);
+const usage = [
+  `Ramulus ${version}`,
+  `${bin} [--port 14317] [web [--pair] | serve | service <install|start|status|restart|stop|apply> | doctor]`,
+  `${bin} app [directory] [--dry-run] | app --download | update [--install]`,
+  `${bin} host pair | agents software | project list | cli --help`,
+  serverOnly
+    ? t("Defaults to serve.", "默认使用 serve。")
+    : t("Opens the local Workbench. Use serve without a browser.", "默认打开本地工作台。使用 serve 仅启动服务。"),
+].join("\n");
+
+function query(env, cmd) {
+  const r = spawnSync(process.execPath, [cli, "host", cmd, "--json"], {
+    env,
+    encoding: "utf8",
+    timeout: 15000,
+    windowsHide: true,
+  });
+  if (r.status === 0) {
+    try {
+      return JSON.parse(r.stdout);
+    } catch {}
+  }
+  throw new Error(t("Cannot inspect local Host. Run host doctor.", "无法检查本机 Host。请运行 host doctor。"));
+}
+
+function runCli(args, env, entry = cli) {
+  const child = spawnSync(process.execPath, [entry, ...args], { env, stdio: "inherit", windowsHide: true });
+  process.exitCode = child.status ?? 1;
+}
+
+function compatible() {
+  const [major, minor, patch] = process.versions.node.split(".").map(Number);
+  return major === 24 && (minor > 22 || (minor === 22 && patch >= 2));
+}
+
+function platformAsset() {
+  const packageName = target()?.name;
+  const file = `${packageName?.replace("@ramulus-ai/", "ramulus-ai-")}-${version}.tgz`;
+  return assets.find((a) => a.name === file);
+}
+
+async function runtime() {
+  if (!compatible())
+    throw new Error(t("Local Host needs Node 24.x from 24.22.2.", "本机 Host 需要 Node 24.x，最低 24.22.2。"));
+  const asset = platformAsset();
+  if (!asset)
+    throw new Error(
+      t(
+        "No Host build for this platform. Try app or connect to an existing Host.",
+        "当前平台暂无 Host 安装包。可使用 app 或连接已有 Host。",
+      ),
+    );
+  return installHost(asset, target().name, version);
+}
+
+function profile(port, create) {
+  const home = resolveProfile(homedir(), process.env.RAMULUS_NPM_HOME, port, create);
+  return {
+    home,
+    env: { ...process.env, RAMULUS_HOME: home, RAMULUS_HOST_URL: `http://127.0.0.1:${port}`, RAMULUS_HOST_PORT: port },
+  };
+}
+
+function inspect(env) {
+  const state = query(env, "status");
+  if (!state.baseUrl || !["connected", "unreachable"].includes(state.connection))
+    throw new Error(t("Unknown Host state.", "Host 状态未知。"));
+  return state;
+}
+
+function running(state) {
+  return state?.connection === "connected" && state.state === "running";
+}
+
+function verifyIdle(state) {
+  if (!["absent", "closed"].includes(state.state) || state.connection !== "unreachable") {
+    throw new Error(
+      t("Cannot verify this Host or port. Try another --port.", "无法验证当前 Host 或端口。请用 --port 指定其他端口。"),
+    );
+  }
+  if (state.startup === "suppressed")
+    throw new Error(
+      t("Host was explicitly stopped. Use service start.", "此 Host 已被主动停止。请使用 service start。"),
+    );
+}
+
+function chooseProfile(port, explicit) {
+  // Existing Desktop authorization takes precedence unless the user selected an isolated profile.
+  const desktop = process.env.RAMULUS_HOME || join(homedir(), ".ramulus");
+  if (
+    !explicit &&
+    (existsSync(join(desktop, "host", "token")) || process.env.RAMULUS_HOST_URL || process.env.RAMULUS_HOST_PORT)
+  ) {
+    const state = inspect(process.env);
+    if (running(state)) return { home: desktop, env: process.env, state };
+    verifyIdle(state);
+    throw new Error(
+      t(
+        "Desktop Host is offline. Start Desktop or use --port 14317 for an independent Host.",
+        "桌面 Host 未运行。请启动桌面端，或用 --port 14317 启动独立 Host。",
+      ),
+    );
+  }
+  const selected = profile(port, true);
+  return { ...selected, state: inspect(selected.env) };
+}
+
+function openWeb({ env, state, home }, pair) {
+  if (!running(state)) throw new Error(t("Host is not ready.", "Host 尚未就绪。"));
+  const origin = new URL(state.baseUrl);
+  if (origin.protocol !== "http:" || !["127.0.0.1", "[::1]", "localhost"].includes(origin.hostname))
+    throw new Error("Invalid local Host");
+  let link = origin.origin;
+  const marker = join(home, "host", `npm-web-${origin.port}`);
+  if (pair || !existsSync(marker)) {
+    const result = query(env, "pair");
+    link = result.data?.urls?.find((s) => s.startsWith(`${origin.origin}/pair#`) && /^[\w-]+$/.test(s.split("#")[1]));
+    if (!link) throw new Error(t("No local pairing URL. Run host pair.", "没有可用的本机配对地址，请执行 host pair。"));
+  }
+  const command =
+    process.platform === "darwin"
+      ? ["/usr/bin/open", link]
+      : process.platform === "win32"
+        ? [join(process.env.SystemRoot, "System32", "rundll32.exe"), "url.dll,FileProtocolHandler", link]
+        : ["/usr/bin/xdg-open", link];
+  const opened = spawnSync(command[0], command.slice(1), { stdio: "ignore", timeout: 12000, windowsHide: true });
+  if (opened.status !== 0) {
+    console.error(t("Open a private browser link with", "请在另一终端获取浏览器配对链接"), bin, "host pair");
+    return;
+  }
+  if (link !== origin.origin) {
+    try {
+      writeFileSync(marker, "", { mode: 0o600, flag: "wx" });
+    } catch {}
+  }
+  console.log(t("Workbench opened. To pair again use web --pair.", "工作台已打开。如需重新配对，请执行 web --pair。"));
+}
+
+async function foreground(selected, port, web, pair) {
+  if (running(selected.state)) {
+    console.log(t("Using verified Host", "已连接本机 Host"), selected.state.baseUrl);
+    if (web) openWeb(selected, pair);
+    return;
+  }
+  verifyIdle(selected.state);
+  const dir = await runtime();
+  const child = spawn(process.execPath, [join(dir, "start.mjs"), "serve", "--port", port], {
+    env: selected.env,
+    stdio: ["inherit", "ignore", "inherit"],
+    windowsHide: true,
+  });
+  const stopped = new Promise((done, reject) => {
+    child.once("error", reject);
+    child.once("exit", (code, signal) => done(code ?? (signal === "SIGINT" ? 130 : 1)));
+  });
+  const stop = () => child.kill("SIGTERM");
+  process.once("SIGTERM", stop);
+  process.once("SIGINT", stop);
+  try {
+    for (let i = 0; i < 75; i++) {
+      if (await Promise.race([stopped.then(() => true), wait(260, false)]))
+        throw new Error(t("Host exited before startup.", "Host 在启动完成前退出。"));
+      selected.state = inspect(selected.env);
+      if (running(selected.state)) break;
+    }
+    if (!running(selected.state)) throw new Error(t("Host startup timed out.", "Host 启动超时。"));
+    console.log(t("Host ready", "Host 已就绪"), selected.state.baseUrl, "· Ctrl+C");
+    if (web) openWeb(selected, pair);
+    else console.log(t("Pair from another terminal", "可在另一终端配对"), bin, "--port", port, "host pair");
+    process.exitCode = await stopped;
+  } finally {
+    process.off("SIGTERM", stop);
+    process.off("SIGINT", stop);
+    if (child.exitCode === null && !child.signalCode) stop();
+  }
+}
+
+async function service(port, args) {
+  const [action, ...rest] = args;
+  if (!["install", "start", "status", "restart", "stop", "apply", "original"].includes(action)) throw new Error(usage);
+  const { home, env } = profile(port, true);
+  if (action === "status") return runCli(["host", "status", ...rest], env);
+  const dir = await runtime();
+  const serviceEnv = runtimeEnv(dir, home, port, env);
+  const next = action === "install" ? "start" : action;
+  const command = ["start", "stop", "restart"].includes(next) ? ["review", next] : [next];
+  if (!rest.includes("--json") && command[0] === "review") {
+    console.log(
+      t("Review the target below. To confirm use", "请核对下方目标。确认时请使用"),
+      bin,
+      "--port",
+      port,
+      "service apply <id>",
+    );
+  }
+  return runCli(["host", ...command, ...rest], serviceEnv, join(dir, "cli/main.mjs"));
+}
+
+async function main(args) {
+  const flag = args[0] === "--port";
+  const port = flag ? args.splice(0, 2)[1] : (process.env.RAMULUS_NPM_PORT ?? "14317");
+  const explicit = flag || serverOnly || Boolean(process.env.RAMULUS_NPM_HOME || process.env.RAMULUS_NPM_PORT);
+  const [cmd = serverOnly ? "serve" : "web", ...rest] = args;
+  if (cmd === "--help" || cmd === "-h") return console.log(usage);
+  if (cmd === "--version" || cmd === "-v") return console.log(version);
+  const special = ["app", "serve", "web", "service", "update"].includes(cmd);
+  if (pinned) {
+    if (special || explicit)
+      throw new Error(
+        t("Use a personal terminal outside the Agent session.", "请从 Agent 会话外的个人终端使用此功能。"),
+      );
+    return runCli(cmd === "cli" ? rest : args, process.env);
+  }
+  if (!/^[1-9]\d{3,4}$/.test(port) || +port < 1024 || +port > 65535 || port === "4317") throw new Error(usage);
+  if (cmd === "app") return openDesktop({ args: rest, assets, fetchAsset, zh, bin });
+  if (cmd === "update") return update(name, version, rest);
+  if (cmd === "service") return service(port, rest);
+  if (cmd === "serve" || cmd === "web") {
+    if (rest.length && !(cmd === "web" && rest.length === 1 && rest[0] === "--pair")) throw new Error(usage);
+    return foreground(chooseProfile(port, explicit), port, cmd === "web", rest[0] === "--pair");
+  }
+  if (cmd === "doctor" && rest.length === 0) {
+    console.log("Ramulus", version, "· Node", process.versions.node, process.platform, process.arch);
+    console.log(t("Standalone Host available", "独立 Host 可用"), Boolean(compatible() && platformAsset()));
+  }
+  const command = cmd === "cli" ? rest : args;
+  const standalone = join(homedir(), ".ramulus-host-preview", port);
+  const usePreview =
+    explicit ||
+    (!process.env.RAMULUS_HOME &&
+      !process.env.RAMULUS_HOST_URL &&
+      !process.env.RAMULUS_HOST_PORT &&
+      !existsSync(join(homedir(), ".ramulus", "host", "token")) &&
+      existsSync(join(standalone, "host", "token")));
+  if (!usePreview) return runCli(command, process.env);
+  const { env } = profile(port, true);
+  if (
+    !["doctor", "version", "commands", "schema", "--help", "-h"].includes(command[0]) &&
+    !command.includes("--help") &&
+    !running(inspect(env))
+  ) {
+    throw new Error(t("Start this Host with serve first.", "请先使用 serve 启动对应的 Host。"));
+  }
+  return runCli(command, env);
+}
+
+try {
+  await main(process.argv.slice(2));
+} catch (error) {
+  console.error("Ramulus ·", error.message);
+  process.exitCode = 1;
+}

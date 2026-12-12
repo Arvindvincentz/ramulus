@@ -1,0 +1,26 @@
+[English](README.md)
+
+# 通过 npm 使用 Ramulus
+
+请从 [Ramulus 发行页面](https://github.com/ramulus-ai/ramulus/releases) 获取校验过的压缩包。无作用域的 `ramulus` 属于其他项目。主入口提供 `ramulus-ai` 命令。独立服务器入口提供 `ramulus-host` 命令，默认执行 `serve`。安装其中一个即可。桌面版已自带命令行工具。
+
+使用 Node 24.x，最低 24.22.2。把版本号替换为实际文件名后，运行 `npx --yes --ignore-scripts ./ramulus-ai-VERSION.tgz --help` 即可试用。通过 `npm install -g --ignore-scripts ./ramulus-ai-VERSION.tgz` 安装后可直接使用下列命令。
+
+| 命令 | 功能 |
+| --- | --- |
+| `ramulus-ai` 或 `ramulus-ai web` | 复用通过验证的本机桌面 Host，或启动独立 Host 并打开浏览器工作台。前台运行期间请保留终端。 |
+| `ramulus-ai web --pair` | 用新的一次性配对链接打开浏览器。 |
+| `ramulus-ai serve` | 只启动前台服务，无需浏览器。 |
+| `ramulus-ai host pair` | 在另一终端打印私密配对链接。请勿发到聊天或保存到日志。 |
+| `ramulus-ai app .` | 用已安装的桌面版打开当前目录，或打开已校验的安装程序。完成安装后重新选择目录。 |
+| `ramulus-ai app --download` | 下载、校验对应的安装包，不启动程序。加上 `--dry-run` 只查看文件名。 |
+| `ramulus-ai service install` | 准备独立 Host 并核对后台服务启动请求。使用 `ramulus-ai service apply ID` 确认。不会添加系统登录项。 |
+| `ramulus-ai service status` | 检查独立服务。使用 `service start`、`service stop` 或 `service restart` 核对操作后再确认。 |
+| `ramulus-ai doctor` | 检查本机环境。用 `ramulus-ai cli --help` 查看项目、终端和 Agent 等命令。 |
+| `ramulus-ai update` | 查询 GitHub 已锁定的 npm 发行版本。已使用 npm 全局安装时可用 `update --install` 更新。桌面应用单独升级。 |
+
+使用 `ramulus-ai --port 15317 serve` 明确选择独立目录。后续命令前也要指定同一端口。独立数据默认位于 `~/.ramulus-host-preview/14317`。可通过 `RAMULUS_NPM_HOME` 指定独立、私有的绝对目录。独立 Host 仅监听本机。前台模式下按 Ctrl+C 停止。关闭复用服务的客户端会保留已有的服务。第三方 Agent 的账号和用量需要自行配置。
+
+启动器按需获取对应的发行文件，校验大小与 SHA-256 后缓存到 `~/.ramulus-ai`。离线使用时，可将匹配的发行文件放到同一个绝对目录，用 `RAMULUS_NPM_OFFLINE_DIR` 指向该目录。可通过 `RAMULUS_NPM_CACHE` 更改私有缓存路径。解压需要系统 tar。卸载 npm 命令会保留用户数据和运行缓存。请先停止服务再清理其运行文件，升级前备份数据。
+
+桌面下载使用入口包内已核对的指定版本。请查看[发行说明](https://github.com/ramulus-ai/ramulus/releases/tag/v0.1.0-beta.1)了解平台限制，包括 Apple 公证与 Windows 签名缺失。

@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import { distributionNotices } from "./distribution-notices.mjs";
+import { distributionNotices, npmNotices } from "./distribution-notices.mjs";
 
 import { isExpressionAllowed, reviewedException } from "./license-policy.mjs";
 
@@ -25,6 +25,23 @@ function checkProjectLinks(dir, license = "computer-LICENSE.md") {
   assert.ok(policy.includes(`](${repo}/tree/${revision}/design/assets/brand)`));
   assert.ok(policy.includes(`](${repo}/blob/${revision}/docs/en/engineering/publication.md)`));
 }
+
+test("npm bundles include only the chosen workspaces' closure and verify both license copies", (t) => {
+  const output = mkdtempSync(join(tmpdir(), "npm-notices-"));
+  t.after(() => rmSync(output, { recursive: true, force: true }));
+  const sources = ["../packages/agents", "cli"];
+  npmNotices(output, sources);
+  npmNotices(output, sources, true);
+  checkProjectLinks(join(output, "legal"));
+  assert.deepEqual(readFileSync(join(output, "LICENSE")), readFileSync(join(output, "legal/LICENSE")));
+  const deps = readFileSync(join(output, "legal/dependencies.txt"), "utf8");
+  assert.match(deps, /npm @agentclientprotocol\/sdk@/);
+  assert.match(deps, /npm zod@/);
+  assert.doesNotMatch(deps, /npm (electron|better-sqlite3)@/);
+  assert.throws(() => npmNotices(output, ["../.."]), /Invalid npm notice source/);
+  writeFileSync(join(output, "LICENSE"), "stale");
+  assert.throws(() => npmNotices(output, sources, true), /stale distribution notice/);
+});
 
 test("Linux source archive retains its native license path and has no dangling links", (t) => {
   const root = mkdtempSync(join(tmpdir(), "driver-source-"));

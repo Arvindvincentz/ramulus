@@ -1,0 +1,140 @@
+import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
+import { createReadStream, createWriteStream } from "node:fs";
+import { lstat, mkdir, mkdtemp, readFile, rename, rm } from "node:fs/promises";
+import { homedir } from "node:os";
+import { isAbsolute, join } from "node:path";
+import { pipeline } from "node:stream/promises";
+
+export const zh = /^(zh|yue)/i.test(
+  (process.env.RAMULUS_LOCALE !== "system" && process.env.RAMULUS_LOCALE) ||
+    process.env.LC_ALL ||
+    process.env.LC_MESSAGES ||
+    process.env.LANG ||
+    Intl.DateTimeFormat().resolvedOptions().locale,
+);
+export const t = (en, cn) => (zh ? cn : en);
+export const downloads = "https://github.com/ramulus-ai/ramulus/releases/download/";
+export const cacheRoot = process.env.RAMULUS_NPM_CACHE || join(homedir(), ".ramulus-ai");
+
+export async function privateDir(dir) {
+  if (!isAbsolute(dir)) throw new Error(t("Use an absolute cache path.", "请设置绝对缓存路径。"));
+  await mkdir(dir, { recursive: true, mode: 0o700 });
+  const info = await lstat(dir);
+  if (!info.isDirectory() || (process.getuid && (info.uid !== process.getuid() || info.mode & 0o077))) {
+    throw new Error(t("Use a private cache directory.", "请使用当前用户独占的私有缓存目录。"));
+  }
+}
+
+export function validateAsset({ name, sha256, size, url }) {
+  if (
+    !/^[a-zA-Z0-9][\w.-]+$/.test(name) ||
+    !/^[a-f0-9]{64}$/.test(sha256) ||
+    !Number.isSafeInteger(size) ||
+    size <= 0 ||
+    size > 1024 ** 3 ||
+    !url.startsWith(downloads) ||
+    !/^(npm-)?v\d+\.\d+\.\d+(-beta\.\d+)?$/.test(url.slice(downloads.length).split("/")[0]) ||
+    url !== `${downloads + url.slice(downloads.length).split("/")[0]}/${name}`
+  ) {
+    throw new Error(t("Invalid release manifest.", "发行清单无效。"));
+  }
+}
+
+async function matches(path, asset) {
+  const info = await lstat(path).catch(() => null);
+  if (!info?.isFile() || info.size !== asset.size) return false;
+  const hash = createHash("sha256");
+  for await (const chunk of createReadStream(path)) hash.update(chunk);
+  return hash.digest("hex") === asset.sha256;
+}
+
+async function source(asset, dir) {
+  if (dir) {
+    if (!isAbsolute(dir)) throw new Error(t("Use an absolute offline directory.", "请提供离线文件的绝对目录。"));
+    return createReadStream(join(dir, asset.name));
+  }
+  const result = await fetch(asset.url, { signal: AbortSignal.timeout(300000) });
+  if (!result.ok || !result.url.startsWith("https://")) throw new Error(`HTTP ${result.status}`);
+  return result.body;
+}
+
+export async function fetchAsset(asset, root = cacheRoot, dir = process.env.RAMULUS_NPM_OFFLINE_DIR) {
+  validateAsset(asset);
+  await privateDir(root);
+  const folder = join(root, asset.sha256);
+  await privateDir(folder);
+  const file = join(folder, asset.name);
+  if (await matches(file, asset)) return file;
+  const scratch = await mkdtemp(join(folder, "fetch-"));
+  const temp = join(scratch, asset.name);
+  try {
+    console.error(t("Verifying release file", "正在获取并校验发行文件"), asset.name);
+    let size = 0;
+    await pipeline(
+      await source(asset, dir),
+      async function* (body) {
+        for await (const chunk of body) {
+          size += chunk.length;
+          if (size > asset.size) throw new Error("size");
+          yield chunk;
+        }
+      },
+      createWriteStream(temp, { mode: 0o600, flags: "wx" }),
+    );
+    if (!(await matches(temp, asset))) throw new Error("digest");
+    await rename(temp, file);
+    return file;
+  } catch {
+    if (await matches(file, asset)) return file;
+    throw new Error(
+      t(
+        "Download or SHA-256 check failed. Retry or set RAMULUS_NPM_OFFLINE_DIR.",
+        "下载或 SHA-256 校验失败。请重试或指定 RAMULUS_NPM_OFFLINE_DIR。",
+      ),
+    );
+  } finally {
+    await rm(scratch, { recursive: true, force: true });
+  }
+}
+
+export async function installHost(asset, name, version, root = cacheRoot) {
+  validateAsset(asset);
+  await privateDir(root);
+  const folder = join(root, asset.sha256);
+  await privateDir(folder);
+  const dest = join(folder, "runtime");
+  async function ready(path) {
+    try {
+      if (!(await lstat(path)).isDirectory() || !(await lstat(join(path, "start.mjs"))).isFile()) return false;
+      const pkg = JSON.parse(await readFile(join(path, "package.json"), "utf8"));
+      return pkg.name === name && pkg.version === version;
+    } catch {
+      return false;
+    }
+  }
+  if (await ready(dest)) return dest;
+  const file = await fetchAsset(asset, root);
+  const scratch = await mkdtemp(join(folder, "install-"));
+  try {
+    const tar = process.platform === "win32" ? join(process.env.SystemRoot, "System32", "tar.exe") : "/usr/bin/tar";
+    const result = spawnSync(tar, ["-xzf", file, "-C", scratch], {
+      timeout: 90000,
+      windowsHide: true,
+      env: { ...process.env, TAR_OPTIONS: "" },
+    });
+    const pkg = join(scratch, "package");
+    if (result.status !== 0 || !(await ready(pkg)))
+      throw new Error(
+        t("Cannot unpack Host. Check tar and the package version.", "无法解压 Host，请检查 tar 和安装包版本。"),
+      );
+    try {
+      await rename(pkg, dest);
+    } catch (error) {
+      if (!(await ready(dest))) throw error;
+    }
+    return dest;
+  } finally {
+    await rm(scratch, { recursive: true, force: true });
+  }
+}
