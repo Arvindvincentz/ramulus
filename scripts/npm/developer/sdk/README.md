@@ -4,6 +4,10 @@
 
 Connect trusted Node.js code to an existing local Ramulus Host. Use Node 24.22.2 or later. No Desktop, Host or provider is installed by this package.
 
+```sh
+npm install --save-exact --ignore-scripts @ramulus-ai/sdk@beta
+```
+
 Supply the known loopback origin of your own Host and exactly one credential. Use an existing Agent session's scoped token, or supply the matching local operator token in your own trusted process. Operator credentials carry full local authority. Never expose them to a browser, plugin, logs or source control.
 
 ```js

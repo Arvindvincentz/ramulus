@@ -2,15 +2,18 @@
 
 # Ramulus for npm
 
-Use the verified archives from [Ramulus releases](https://github.com/ramulus-ai/ramulus/releases). The unscoped package named `ramulus` belongs to a different project. The entry package provides `ramulus-ai`. The optional server-only entry provides `ramulus-host` and defaults to `serve`. Install only one. Desktop already includes its own CLI.
-
-Use Node 24.x from 24.22.2 and a system tar utility. Run the [Beta 2 launcher](https://github.com/ramulus-ai/ramulus/releases/tag/npm-v0.1.0-beta.2) directly from GitHub to open the local Workbench. Add `--help` to inspect the commands first.
+With Node.js 24.x (24.22.2 or later) and `tar`, run [Ramulus on npm](https://www.npmjs.com/package/ramulus-ai/v/0.1.0-beta.2) to open the local Workbench in your browser. Keep the `@beta` tag. The package named `ramulus` belongs to a different project. Add `--help` to inspect the commands first.
 
 ```sh
-npx --yes --ignore-scripts https://github.com/ramulus-ai/ramulus/releases/download/npm-v0.1.0-beta.2/ramulus-ai-0.1.0-beta.2.tgz
+npx --yes --ignore-scripts ramulus-ai@beta
 ```
 
-The standalone Host supports macOS on Apple silicon and Intel, Windows x64 and Linux x64 with glibc. To install a downloaded archive, verify its SHA-256 against `SHA256SUMS`, then run `npm install -g --ignore-scripts ./ramulus-ai-VERSION.tgz` with the actual filename.
+For a persistent command, choose one installation. Desktop already includes its own CLI.
+
+- **Workbench and CLI** · `npm install -g --ignore-scripts ramulus-ai@beta` provides the `ramulus-ai` command used below.
+- **Server** · `npm install -g --ignore-scripts @ramulus-ai/host@beta` provides `ramulus-host`, which defaults to `serve`.
+
+The standalone Host supports macOS on Apple silicon and Intel, Windows x64 and Linux x64 with glibc. If npm is unavailable, download the [Beta 2 archives](https://github.com/ramulus-ai/ramulus/releases/tag/npm-v0.1.0-beta.2), verify SHA-256 against `SHA256SUMS` and run `npm install -g --ignore-scripts ./ramulus-ai-0.1.0-beta.2.tgz`.
 
 | Command | Effect |
 | --- | --- |

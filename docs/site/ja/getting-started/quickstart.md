@@ -23,7 +23,7 @@ macOS 版は Apple の公証を受けておらず、Windows 版のインスト�
 Node.js 24.x（24.22.2 以降）と `tar` を用意し、[Beta 2 ランチャー](https://github.com/ramulus-ai/ramulus/releases/tag/npm-v0.1.0-beta.2) を実行すると、ブラウザーでワークベンチが開きます。
 
 ```sh
-npx --yes --ignore-scripts https://github.com/ramulus-ai/ramulus/releases/download/npm-v0.1.0-beta.2/ramulus-ai-0.1.0-beta.2.tgz
+npx --yes --ignore-scripts ramulus-ai@beta
 ```
 
 接続済みのローカル Host があれば再利用し、なければ対応する Host をダウンロードして検証します。対応環境は macOS（arm64 または x64）、Windows x64、glibc 版 Linux x64 です。Host がフォアグラウンドで動作している間は、ターミナルを開いたままにしてください。

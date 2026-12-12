@@ -23,7 +23,7 @@ Die macOS-Versionen sind von Apple noch nicht notarisiert. Das Windows-Installat
 Mit Node.js 24.x (ab 24.22.2) und `tar` können Sie über den [Launcher für Beta 2](https://github.com/ramulus-ai/ramulus/releases/tag/npm-v0.1.0-beta.2) die Arbeitsumgebung im Browser öffnen.
 
 ```sh
-npx --yes --ignore-scripts https://github.com/ramulus-ai/ramulus/releases/download/npm-v0.1.0-beta.2/ramulus-ai-0.1.0-beta.2.tgz
+npx --yes --ignore-scripts ramulus-ai@beta
 ```
 
 Der Launcher nutzt einen bereits verbundenen lokalen Host oder lädt die passende Version herunter und prüft sie. Unterstützt werden macOS (arm64 oder x64), Windows x64 und Linux x64 mit glibc. Lassen Sie das Terminal geöffnet, solange der Host im Vordergrund läuft.

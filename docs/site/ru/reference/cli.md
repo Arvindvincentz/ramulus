@@ -16,7 +16,7 @@ order: 1
 После [установки](../getting-started/quickstart.md#npm) замените `ramulus` в начале примеров ниже на `ramulus-ai cli`. Пакет npm с именем `ramulus` принадлежит другому проекту.
 
 ```sh
-npm install -g --ignore-scripts https://github.com/ramulus-ai/ramulus/releases/download/npm-v0.1.0-beta.2/ramulus-ai-0.1.0-beta.2.tgz
+npm install -g --ignore-scripts ramulus-ai@beta
 ```
 
 Выполните первую команду в одном терминале, а остальные две в другом. Не передавайте ссылки для сопряжения третьим лицам.

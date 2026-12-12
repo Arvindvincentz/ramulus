@@ -23,7 +23,7 @@ The macOS builds lack Apple notarization and the Windows installer is unsigned. 
 With Node.js 24.x (24.22.2 or later) and `tar`, run the [Beta 2 launcher](https://github.com/ramulus-ai/ramulus/releases/tag/npm-v0.1.0-beta.2) to open the Workbench in your browser.
 
 ```sh
-npx --yes --ignore-scripts https://github.com/ramulus-ai/ramulus/releases/download/npm-v0.1.0-beta.2/ramulus-ai-0.1.0-beta.2.tgz
+npx --yes --ignore-scripts ramulus-ai@beta
 ```
 
 The launcher reuses a connected local Host or downloads and verifies one for macOS (arm64 or x64), Windows x64 or Linux x64 with glibc. Keep the terminal open while the Host runs in the foreground.

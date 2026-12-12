@@ -15,6 +15,8 @@
 
 [桌面端和 Android](https://github.com/ramulus-ai/ramulus/releases/tag/v0.1.0-beta.1) · [通过 npm 启动](scripts/npm/README.zh-CN.md) · [从源码启动](#本地开发) · [在线体验演示](https://ramulus.app/?demo=1)
 
+已有 Node.js 24.x（最低 24.22.2）和 `tar` 时，运行 `npx --yes --ignore-scripts ramulus-ai@beta` 即可在浏览器中打开本地工作台。
+
 <p>
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="design/assets/brand/ramulus-branches-obsidian.webp" />

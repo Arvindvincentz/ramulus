@@ -15,6 +15,8 @@ Start a task on your laptop, review the changes on your tablet, and approve the 
 
 [Desktop and Android](https://github.com/ramulus-ai/ramulus/releases/tag/v0.1.0-beta.1) · [Run with npm](scripts/npm/README.md) · [Run from source](#develop-locally) · [Try the browser demo](https://ramulus.app/?demo=1)
 
+With Node.js 24.x (24.22.2 or later) and `tar`, run `npx --yes --ignore-scripts ramulus-ai@beta` to open the local Workbench in your browser.
+
 <p>
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="design/assets/brand/ramulus-branches-obsidian.webp" />

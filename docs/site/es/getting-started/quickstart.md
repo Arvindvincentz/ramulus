@@ -23,7 +23,7 @@ Las versiones de macOS aún no cuentan con la notarización de Apple y el instal
 Con Node.js 24.x (a partir de 24.22.2) y `tar`, ejecuta el [lanzador de la beta 2](https://github.com/ramulus-ai/ramulus/releases/tag/npm-v0.1.0-beta.2) para abrir el entorno de trabajo en el navegador.
 
 ```sh
-npx --yes --ignore-scripts https://github.com/ramulus-ai/ramulus/releases/download/npm-v0.1.0-beta.2/ramulus-ai-0.1.0-beta.2.tgz
+npx --yes --ignore-scripts ramulus-ai@beta
 ```
 
 El lanzador reutiliza un Host local conectado o descarga y verifica la versión adecuada para macOS (arm64 o x64), Windows x64 o Linux x64 con glibc. Mantén abierta la terminal mientras el Host se ejecute en primer plano.

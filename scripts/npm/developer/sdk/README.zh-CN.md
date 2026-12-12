@@ -4,6 +4,10 @@
 
 供可信的 Node.js 程序连接已运行的本机 Ramulus Host。需要 Node 24.22.2 或更高版本。此包不会安装桌面端、Host 或模型服务。
 
+```sh
+npm install --save-exact --ignore-scripts @ramulus-ai/sdk@beta
+```
+
 请显式指定自己的 Host 回环地址，且只提供一种凭据。可以使用现有 Agent 会话的受限令牌，或在可信的本地程序中使用对应的操作员令牌。操作员令牌拥有完整本地权限，禁止将它传到浏览器、插件、日志或源码仓库。
 
 ```js

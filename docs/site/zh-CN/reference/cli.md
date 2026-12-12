@@ -16,7 +16,7 @@ order: 1
 按[快速入门](../getting-started/quickstart.md#npm)安装后，将下文示例开头的 `ramulus` 换成 `ramulus-ai cli`。npm 上名为 `ramulus` 的包属于其他项目。
 
 ```sh
-npm install -g --ignore-scripts https://github.com/ramulus-ai/ramulus/releases/download/npm-v0.1.0-beta.2/ramulus-ai-0.1.0-beta.2.tgz
+npm install -g --ignore-scripts ramulus-ai@beta
 ```
 
 在一个终端执行第一条命令，在另一个终端执行后两条。请勿分享配对链接。

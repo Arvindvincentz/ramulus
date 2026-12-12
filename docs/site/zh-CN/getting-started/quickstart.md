@@ -23,7 +23,7 @@ macOS 版本尚未通过 Apple 公证，Windows 安装包尚未签名，系统�
 准备好 Node.js 24.x（最低 24.22.2）和 `tar` 后，运行 [Beta 2 启动器](https://github.com/ramulus-ai/ramulus/releases/tag/npm-v0.1.0-beta.2)，即可在浏览器中打开工作台。
 
 ```sh
-npx --yes --ignore-scripts https://github.com/ramulus-ai/ramulus/releases/download/npm-v0.1.0-beta.2/ramulus-ai-0.1.0-beta.2.tgz
+npx --yes --ignore-scripts ramulus-ai@beta
 ```
 
 启动器会复用已连接的本机 Host，或按需下载并校验对应平台的 Host。支持 macOS（arm64 或 x64）、Windows x64 和使用 glibc 的 Linux x64。Host 在前台运行时，请保持终端开启。

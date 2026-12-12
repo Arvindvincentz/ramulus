@@ -4,6 +4,10 @@
 
 Build a standalone text Agent using ACP v1 over standard input and output with Node 24.22.2 or later. Ramulus starts it as an external Custom ACP Agent. The Host does not load this module. Review the process and its OS access before registering it.
 
+```sh
+npm install --save-exact --ignore-scripts @ramulus-ai/plugin-sdk@beta
+```
+
 ```js
 import { runTextAgent } from "@ramulus-ai/plugin-sdk";
 

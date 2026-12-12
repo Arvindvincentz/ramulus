@@ -23,7 +23,7 @@ macOS 버전은 Apple 공증을 받지 않았고 Windows 설치 파일은 서명
 Node.js 24.x(24.22.2 이상)와 `tar`를 준비하고 [베타 2 실행기](https://github.com/ramulus-ai/ramulus/releases/tag/npm-v0.1.0-beta.2)를 실행하면 브라우저에서 워크벤치가 열립니다.
 
 ```sh
-npx --yes --ignore-scripts https://github.com/ramulus-ai/ramulus/releases/download/npm-v0.1.0-beta.2/ramulus-ai-0.1.0-beta.2.tgz
+npx --yes --ignore-scripts ramulus-ai@beta
 ```
 
 실행기는 연결된 로컬 Host를 재사용하거나 운영 체제에 맞는 Host를 다운로드하고 검증합니다. macOS(arm64 또는 x64), Windows x64, glibc 기반 Linux x64를 지원합니다. Host가 포그라운드에서 실행되는 동안 터미널을 열어 두세요.

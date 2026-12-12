@@ -4,6 +4,10 @@
 
 使用 Node 24.22.2 或更高版本，通过标准输入输出实现独立的 ACP v1 文本 Agent。Ramulus 以外部自定义 ACP Agent 进程启动它，Host 不加载此模块。请在注册前检查程序与系统权限。
 
+```sh
+npm install --save-exact --ignore-scripts @ramulus-ai/plugin-sdk@beta
+```
+
 ```js
 import { runTextAgent } from "@ramulus-ai/plugin-sdk";
 

@@ -23,7 +23,7 @@ order: 2
 Установите Node.js 24.x (начиная с 24.22.2) и `tar`, затем выполните команду для [бета-версии 2](https://github.com/ramulus-ai/ramulus/releases/tag/npm-v0.1.0-beta.2), чтобы открыть рабочую среду в браузере.
 
 ```sh
-npx --yes --ignore-scripts https://github.com/ramulus-ai/ramulus/releases/download/npm-v0.1.0-beta.2/ramulus-ai-0.1.0-beta.2.tgz
+npx --yes --ignore-scripts ramulus-ai@beta
 ```
 
 Программа использует уже подключённый локальный Host или загружает и проверяет сборку для macOS (arm64 или x64), Windows x64 или Linux x64 с glibc. Пока Host работает на переднем плане, оставьте терминал открытым.
