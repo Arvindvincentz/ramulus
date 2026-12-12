@@ -4,13 +4,17 @@
 
 ## One source for each release
 
-Push daily changes to `origin/main` in `ramulus-ai/ramulus`. Branch pushes run CI without publishing. Start from a clean checkout and substitute the proposed version in this read-only check.
+For daily work, follow the [development and CI workflow](verification.md#daily-workflow). Pushing a branch runs checks without publishing. For a Desktop + Web release, start from a clean checkout of `ramulus-ai/ramulus` at the tip of `origin/main`. Substitute the proposed version in this read-only check.
 
 ```sh
 pnpm release plan v1.4.0-beta.1
 ```
 
-The command checks the single origin push destination, working tree, remote main revision and local and remote tag availability. Review CI, acceptance and signing before creating and pushing the annotated tag below. Once all four Desktop builds and the remote-mode Web build succeed, one GitHub Release carries installers, update manifests, `Ramulus-web.tar.gz` and `ramulus-release.json`. Mobile runs independently.
+The command checks the single origin push destination, working tree, remote main revision and local and remote tag availability. **The tag workflow starts independently of branch CI.** Before pushing a tag, check the following on the same commit.
+
+1. Match the SHA printed by `plan` to a successful [CI run on main](https://github.com/ramulus-ai/ramulus/actions/workflows/ci.yml?query=branch%3Amain) and any applicable Rust checks. Review the [acceptance results](verification.md#acceptance-tiers) and [publication checklist](publication.md).
+2. Rehearse the intended package and signing options in Actions using the [scope table](#choose-the-scope). Verify the run's commit and inspect its artifacts. If the release commit changes, repeat these checks for the new SHA.
+3. When ready to publish, follow the [Desktop checklist](#desktop-checklist) to push just the reviewed annotated tag. Check the resulting GitHub Release for installers, update manifests, `Ramulus-web.tar.gz` and `ramulus-release.json`. Check the Mobile run separately.
 
 ### Stage the same version for the site and Cloud
 
@@ -31,11 +35,12 @@ The script checks out the tag and compares its commit, version, archive and dire
 
 | Goal | Trigger | Result |
 | --- | --- | --- |
-| Rehearse packaging | Run Release Desktop + Web manually in GitHub Actions. Select a branch, `channel` and `require_signing` | Workflow artifacts retained for 14 days without publishing a release. Branch previews use `0.0.0` or `0.0.0-beta.0` |
+| Rehearse packaging | Run [Release Desktop + Web](../../../.github/workflows/release-desktop.yml) manually on the chosen branch and `channel`. Leave both signing options off for an unsigned rehearsal | Workflow artifacts retained for 14 days without publishing a release. Branch previews use `0.0.0` or `0.0.0-beta.0` |
 | Desktop beta | Push a tag like `v1.4.0-beta.1` | A prerelease excluded from Latest |
 | Desktop stable | Push a tag like `v1.4.0` | A full GitHub Release. Verify the Latest target afterwards |
 | Standalone Web | Build and deploy the complete site as described below | Browsers update through a waiting service worker |
 | Mobile only | Run Release Mobile or push `mobile-v*` | Separate mobile artifacts. Tag pushes never upload to TestFlight |
+| [npm packages](#npm-packages) | Run Verify npm Host platforms manually, then follow the separate `npm-v*` release and staging steps | Pushing the tag alone does not publish to npm. Review and approve the staged packages separately |
 
 **Every `v*` tag push also triggers [Release Mobile](../../../.github/workflows/release-mobile.yml).** Desktop publication runs independently of mobile builds and website deployment.
 
@@ -88,7 +93,7 @@ Keep `Ramulus-computer-source.tar.gz` beside the Linux installers on every downl
 ## Desktop checklist
 
 1. Confirm the repository, commit and version. Use the project's pinned Node and pnpm, run `pnpm install --frozen-lockfile` and complete the [relevant acceptance checks](verification.md). Replace the example with an unused version higher than the installed version you intend to update. Numeric components reject leading zeros.
-2. Check [Release Desktop + Web](../../../.github/workflows/release-desktop.yml) permissions and secrets. The publishing job needs `contents: write`. macOS requires `CSC_LINK`, `CSC_KEY_PASSWORD`, `APPLE_ID`, `APPLE_APP_SPECIFIC_PASSWORD` and `APPLE_TEAM_ID`. Windows requires `WIN_CSC_LINK` and `WIN_CSC_KEY_PASSWORD`. Rehearse the release commit with `require_signing` enabled. Leaving it unchecked runs a packaging rehearsal without release signing credentials. Neither manual mode publishes a release.
+2. Check [Release Desktop + Web](../../../.github/workflows/release-desktop.yml) permissions and secrets. The publishing job needs `contents: write`. macOS requires `CSC_LINK`, `CSC_KEY_PASSWORD`, `APPLE_ID`, `APPLE_APP_SPECIFIC_PASSWORD` and `APPLE_TEAM_ID`. Windows requires `WIN_CSC_LINK` and `WIN_CSC_KEY_PASSWORD`. Rehearse the release commit with `require_signing` enabled for both platforms. Use `sign_macos` alone for a Mac signing rehearsal. Manual runs never publish a release.
 
    Set the Actions repository variable `WIN_SIGNER_SHA256` to the [SHA-256 fingerprint](https://learn.microsoft.com/dotnet/api/system.security.cryptography.x509certificates.x509certificate.getcerthashstring) of the approved Windows leaf certificate, as 64 hex digits without separators. Obtain it from the issuer or a separately verified copy of the public certificate. Confirm the publisher and update the fingerprint when the certificate changes.
 

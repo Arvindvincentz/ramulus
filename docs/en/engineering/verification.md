@@ -4,16 +4,39 @@
 
 Operational acceptance runbook for coding agents: [ramulus-acceptance](../../../.agents/skills/ramulus-acceptance/SKILL.md).
 
+## Daily workflow
+
+1. **Develop locally.** Follow [local setup](../../../README.md#develop-locally). Run the affected test file while iterating. Use `pnpm lint` for quick feedback on lint rules.
+2. **Before committing**, run `pnpm verify:changed` and the [acceptance checks](#acceptance-tiers) for the affected paths. The command includes `pnpm check` and selects package type checks and tests. For broad changes to shared contracts or tooling, or when CI is unavailable, run `pnpm verify` locally for the full workspace.
+3. **Review the commit.** Check `git status --short`, stage the intended paths, then run `git diff --cached` and `git diff --cached --check`. Keep local sessions, logs and credentials out of the commit.
+4. **After pushing**, match `git rev-parse HEAD` to the branch run in [GitHub Actions](https://github.com/ramulus-ai/ramulus/actions/workflows/ci.yml). Inspect failed or cancelled jobs before relying on the result. Record the commit, run link and any outstanding acceptance checks. Follow the [release guide](releases.md) when preparing a version.
+
+### What CI covers
+
+[CI](../../../.github/workflows/ci.yml) runs on branch pushes, pull requests targeting `main` and manual dispatch. It scans history for credentials, runs `pnpm check:ci`, checks release and npm scripts, runs workspace type checks and tests, and builds Desktop, Web and Mobile bundles on Linux. Host and Workbench tests run in separate shards. [Rust Computer CI](../../../.github/workflows/ci-rust.yml) runs separately for matching paths or by manual dispatch.
+
+Run these focused checks when the corresponding files change. Workspace verification only runs declared package scripts. Native shells and live Agent turns need separate acceptance.
+
+| Change | Local command | Coverage in CI |
+| --- | --- | --- |
+| Web app | `pnpm --filter @ramulus/web exec vitest run` | CI builds and type-checks Web. The package has no `test` script. |
+| Documentation | `pnpm --filter @ramulus/i18n test src/docs-i18n.test.ts` | The i18n suite checks language pairs and links. Run it directly because docs-only edits can reuse cached test results. |
+| Release or distribution scripts | `node --test scripts/release.test.mjs scripts/distribution-notices.test.mjs scripts/npm/*/*.test.mjs` | CI runs these separately from workspace tests. |
+
+If a job fails, reproduce its command on the same commit. For a timeout, run the affected file in isolation, then retry the wider suite with fewer workers, for example `VITEST_MAX_WORKERS=2 pnpm verify --concurrency=1`. Record both outcomes. After a code fix, check the new commit's run.
+
 ## Code checks
 
 | Check | Command |
 | --- | --- |
 | Changed packages and their dependents | `pnpm verify:changed` |
-| Whole workspace | `pnpm verify` |
+| Whole workspace, excluding builds | `pnpm verify` |
 | Types | `pnpm typecheck`, or `pnpm --filter @ramulus/<name> typecheck` |
 | Unit and integration tests | `pnpm test` or `pnpm test --filter @ramulus/<name>` |
 | Lint, format, architecture, and ratchet | `pnpm check` (`pnpm check:changed` / `pnpm check:staged` for incremental Biome) |
-| Cross-file dead code & unused dependencies | `pnpm lint:deadcode` |
+| Lint only | `pnpm lint` |
+| Workspace checks plus licenses and integration icons | `pnpm check:ci` |
+| Cross-file dead code and unused dependencies, separate from CI | `pnpm lint:deadcode` |
 
 Both verification commands run the workspace Biome check. Changed mode compares the working tree, including staged, unstaged and untracked files, with the merge base of `origin/main` (or local `main`). Set `TURBO_SCM_BASE` to compare with another branch or commit. For example, `TURBO_SCM_BASE=HEAD pnpm verify:changed` checks local edits. When Git cannot find a merge base, the command runs the full verification. Append `--dry=json` to inspect the task selection.
 

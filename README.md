@@ -78,9 +78,13 @@ pnpm dev
 | `pnpm build` | Build Desktop and Web/H5 with the local build cache. |
 | `pnpm ramulus status` | Check the running Host. |
 
-[Release guide](docs/en/engineering/releases.md) · [Publication review](docs/en/engineering/publication.md) · `pnpm release plan <tag>` checks the release target. `pnpm release stage <tag> <directory>` prepares one version for the site and Web.
+See the [Host README](apps/host/README.md) for the default directories and listen options.
 
-See the [Host README](apps/host/README.md) for the default directories and listen options. Run `pnpm verify:changed` for incremental checks or `pnpm verify` for the whole workspace. See the [verification guide](docs/en/engineering/verification.md) for package filters and cache controls.
+### From development to release
+
+1. Run `pnpm verify:changed` locally and exercise the affected workflow. Use the [verification guide](docs/en/engineering/verification.md#daily-workflow) to choose additional tests or run the full workspace locally.
+2. Push the branch and check [CI](https://github.com/ramulus-ai/ramulus/actions/workflows/ci.yml) for that commit. Branch pushes run checks and builds without publishing.
+3. For a release, follow the [publication review](docs/en/engineering/publication.md) and [release guide](docs/en/engineering/releases.md). Rehearse packaging in Actions before pushing a version tag.
 
 ## Repository map
 

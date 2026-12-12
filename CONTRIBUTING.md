@@ -13,27 +13,23 @@ Before writing code, please read:
 Requirements: **Node 24.22.2** (see `.node-version`) and **pnpm 10.28.1**.
 
 ```sh
-pnpm install
+pnpm install --frozen-lockfile
 pnpm dev          # Launch Desktop + local Host
 pnpm dev:web      # Launch Web/H5 dev server (run `pnpm host` in another terminal)
 ```
 
 ## Verification Before Opening a PR
 
-Run the workspace checks matching your changes:
+Follow the [daily workflow](docs/en/engineering/verification.md#daily-workflow). For a typical change, run the following checks before opening a PR.
 
 ```sh
-pnpm check            # Biome format/lint + architecture rules + ratchet
+pnpm verify:changed   # Includes pnpm check, plus affected package type checks and tests
 pnpm check:licenses   # Verify workspace dependency licenses
-pnpm verify:changed   # Incremental typecheck & unit tests for changed packages
 ```
 
-If you touch `native/computer/`, also run:
+For `native/computer/`, use the [Rust checks for the affected crates](docs/en/engineering/verification.md#rust-computer-driver-nativecomputer). Include the [relevant acceptance results](docs/en/engineering/verification.md#acceptance-tiers) and any untested paths in the PR.
 
-```sh
-pnpm computer:check-licenses
-cargo test --manifest-path native/computer/Cargo.toml
-```
+Check the CI run for the revision under review. Release rehearsals and publication follow the separate [release guide](docs/en/engineering/releases.md).
 
 ## Key Engineering Standards
 

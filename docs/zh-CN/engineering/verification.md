@@ -4,16 +4,39 @@
 
 面向编码 Agent 的验收执行手册见项目 Skill：[ramulus-acceptance](../../../.agents/skills/ramulus-acceptance/SKILL.md)。
 
+## 日常流程
+
+1. **本地开发**时按[本地开发指南](../../../README.zh-CN.md#本地开发)启动项目。修改过程中先跑相关测试文件，想快速检查 lint 规则时用 `pnpm lint`。
+2. **提交前**运行 `pnpm verify:changed`，并按影响范围完成[对应验收](#验收分级)。这条命令包含 `pnpm check`，还会对相关包做类型检查和测试。共享契约或工具链改动范围较大、或 CI 不可用时，在本地运行 `pnpm verify` 检查全工作区。
+3. **检查提交内容**时先看 `git status --short`，只暂存本次改动，再运行 `git diff --cached` 和 `git diff --cached --check`。不要提交本地会话、日志和凭据。
+4. **推送后**用 `git rev-parse HEAD` 核对 [GitHub Actions](https://github.com/ramulus-ai/ramulus/actions/workflows/ci.yml) 中该分支的提交。遇到失败或取消的任务，先排查原因。记录提交、运行链接和待验收项。准备发布版本时按[发版指南](releases.md)操作。
+
+### CI 覆盖范围
+
+推送分支、向 `main` 提交拉取请求或手动触发都会运行 [CI](../../../.github/workflows/ci.yml)。它在 Linux 上扫描历史提交中的凭据，运行 `pnpm check:ci`、发版和 npm 脚本测试、工作区类型检查与测试，并构建桌面端、Web 和移动端资源包。Host 和 Workbench 测试各自分片运行。[Rust Computer CI](../../../.github/workflows/ci-rust.yml) 根据路径单独触发，也可手动运行。
+
+全工作区验证只运行各包声明的脚本。改动以下内容时，可在本地直接执行对应检查。原生端和真实 Agent 对话需要单独验收。
+
+| 改动 | 本地命令 | CI 覆盖情况 |
+| --- | --- | --- |
+| Web 应用 | `pnpm --filter @ramulus/web exec vitest run` | CI 会构建 Web 并检查类型。该包没有声明 `test` 脚本，需单独跑测试。 |
+| 文档 | `pnpm --filter @ramulus/i18n test src/docs-i18n.test.ts` | i18n 测试检查双语配对与链接。只改文档时可能命中旧缓存，建议直接运行。 |
+| 发版或分发脚本 | `node --test scripts/release.test.mjs scripts/distribution-notices.test.mjs scripts/npm/*/*.test.mjs` | CI 会在工作区测试之外单独运行这些测试。 |
+
+任务失败时，先在同一提交上复现失败的命令。遇到超时，先单跑相关文件，再降低并发重跑完整套件，例如 `VITEST_MAX_WORKERS=2 pnpm verify --concurrency=1`。记录两次结果。修改代码后，核对新提交的 CI。
+
 ## 代码检查
 
 | 检查 | 命令 |
 | --- | --- |
 | 有改动的包与依赖它们的包 | `pnpm verify:changed` |
-| 全工作区 | `pnpm verify` |
+| 全工作区，不含构建 | `pnpm verify` |
 | 类型 | `pnpm typecheck`，或 `pnpm --filter @ramulus/<name> typecheck` |
 | 单元测试与集成测试 | `pnpm test` 或 `pnpm test --filter @ramulus/<name>` |
 | Lint、格式、架构与棘轮 | `pnpm check`（增量检查可用 `pnpm check:changed` / `pnpm check:staged`） |
-| 跨文件死代码与未使用依赖 | `pnpm lint:deadcode` |
+| 仅检查 lint 规则 | `pnpm lint` |
+| 工作区检查加许可证和集成图标检查 | `pnpm check:ci` |
+| 跨文件死代码与未使用依赖，独立于 CI | `pnpm lint:deadcode` |
 
 两条验证命令都会执行全工作区的 Biome 检查。增量模式将工作树（包括已暂存、未暂存和未跟踪的文件）与 `origin/main` 或本地 `main` 的合并基点比较。用 `TURBO_SCM_BASE` 指定其他分支或提交，例如 `TURBO_SCM_BASE=HEAD pnpm verify:changed` 检查本地改动。Git 找不到合并基点时，命令会执行全量验证。追加 `--dry=json` 可查看任务选择结果。
 

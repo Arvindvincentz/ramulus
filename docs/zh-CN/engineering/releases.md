@@ -4,13 +4,17 @@
 
 ## 一次发布，一个来源
 
-日常只向 `ramulus-ai/ramulus` 的 `origin/main` 推送。普通提交触发 CI，不发版。先在干净的主仓运行以下只读检查，版本号换成本次计划值。
+日常开发按[开发与 CI 流程](verification.md#日常流程)操作，推送分支只做检查和构建，不会发版。准备发布桌面端和 Web 时，使用干净的 `ramulus-ai/ramulus` 工作区，确认当前提交与 `origin/main` 最新提交一致。把版本号换成本次计划值，执行以下只读检查。
 
 ```sh
 pnpm release plan v1.4.0-beta.1
 ```
 
-命令检查唯一的 origin 推送目标、工作区、远端 main 提交和本地及远端同名标签。核实 CI、验收与签名后，再按下方清单创建并推送附注标签。桌面四组构建和远程模式 Web 全部通过后，工作流在同一 GitHub Release 上传安装包、更新清单、`Ramulus-web.tar.gz` 和 `ramulus-release.json`。移动端独立运行。
+命令检查唯一的 origin 推送目标、工作区、远端 main 提交和本地及远端同名标签。**标签触发的发版工作流不会等待分支 CI 通过。** 推送标签前，针对同一提交完成以下核对。
+
+1. 用 `plan` 输出的 SHA 确认 [main 分支 CI](https://github.com/ramulus-ai/ramulus/actions/workflows/ci.yml?query=branch%3Amain) 和适用的 Rust 检查已通过。核对[验收结果](verification.md#验收分级)和[公开发布检查](publication.md)。
+2. 按[发布范围](#先选发布范围)在 Actions 演练打包和签名，确认工作流使用的提交并检查产物。待发布提交发生变化时，按新 SHA 重新核对。
+3. 决定发布后，按[桌面发版清单](#桌面发版清单)只推送本次核对过的附注标签。发布后检查 GitHub Release 中的安装包、更新清单、`Ramulus-web.tar.gz` 和 `ramulus-release.json`，另行核对移动端运行结果。
 
 ### 把同一个版本交给官网和 Cloud
 
@@ -31,11 +35,12 @@ pnpm release stage v1.4.0-beta.1 ../release-v1.4.0-beta.1
 
 | 目标 | 操作 | 结果 |
 | --- | --- | --- |
-| 试打包 | 在 GitHub Actions 手动运行 Release Desktop + Web，选择分支、`channel` 和 `require_signing` | 生成保留 14 天的构建产物，不公开发布。分支预览版本为 `0.0.0` 或 `0.0.0-beta.0` |
+| 试打包 | 手动运行 [Release Desktop + Web](../../../.github/workflows/release-desktop.yml)，选择分支和 `channel`。无签名演练时关闭两个签名选项 | 生成保留 14 天的构建产物，不公开发布。分支预览版本为 `0.0.0` 或 `0.0.0-beta.0` |
 | 桌面测试版 | 推送 `v1.4.0-beta.1` 形式的标签 | 创建预发布版本，不设为 Latest |
 | 桌面稳定版 | 推送 `v1.4.0` 形式的标签 | 创建正式 GitHub Release，发布后核对 Latest 指向 |
 | 独立部署 Web | 按下文构建、部署完整站点 | 浏览器通过等待中的 Service Worker 更新 |
 | 只构建移动端 | 运行 Release Mobile 或推送 `mobile-v*` 标签 | 单独生成移动端产物。推送标签不会上传至 TestFlight |
+| [npm 包](#npm-包) | 手动运行 Verify npm Host platforms，再按独立流程发布 `npm-v*` 版本并暂存待审包 | 单独推送标签不会发布到 npm。暂存的包还需单独审核批准 |
 
 **推送任意 `v*` 标签也会触发 [Release Mobile](../../../.github/workflows/release-mobile.yml)。** 桌面发布、移动构建和网站部署各自独立。
 
@@ -88,7 +93,7 @@ Web 和移动端构建会在 `dist/legal/` 写入根许可、品牌条款、第�
 ## 桌面发版清单
 
 1. 核对仓库、提交及版本。使用项目指定的 Node 和 pnpm，运行 `pnpm install --frozen-lockfile`，完成[对应范围的验收](verification.md)。下方示例版本须换为高于目标用户当前版本、未使用过的版本。数字段禁止前导零。
-2. 核对 [Release Desktop + Web](../../../.github/workflows/release-desktop.yml) 的发布权限与密钥。发布任务需要 `contents: write`。macOS 需要 `CSC_LINK`、`CSC_KEY_PASSWORD`、`APPLE_ID`、`APPLE_APP_SPECIFIC_PASSWORD` 和 `APPLE_TEAM_ID`，Windows 需要 `WIN_CSC_LINK` 和 `WIN_CSC_KEY_PASSWORD`。在待发布的提交上手动勾选 `require_signing` 演练签名。不勾选时只演练打包，不传入正式签名凭据。两种手动模式都不会公开发布。
+2. 核对 [Release Desktop + Web](../../../.github/workflows/release-desktop.yml) 的发布权限与密钥。发布任务需要 `contents: write`。macOS 需要 `CSC_LINK`、`CSC_KEY_PASSWORD`、`APPLE_ID`、`APPLE_APP_SPECIFIC_PASSWORD` 和 `APPLE_TEAM_ID`，Windows 需要 `WIN_CSC_LINK` 和 `WIN_CSC_KEY_PASSWORD`。在待发布的提交上勾选 `require_signing` 演练双平台签名。只演练 Mac 签名时，单独勾选 `sign_macos`。手动运行均不会公开发布。
 
    将 Actions 仓库变量 `WIN_SIGNER_SHA256` 设为已核准的 Windows 签名终端证书的 [SHA-256 指纹](https://learn.microsoft.com/dotnet/api/system.security.cryptography.x509certificates.x509certificate.getcerthashstring)，使用不带分隔符的 64 位十六进制字符串。从签发机构或独立核验过的公开证书副本获取指纹。更换证书时重新核对发布者身份并更新指纹。
 
