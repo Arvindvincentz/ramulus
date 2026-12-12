@@ -11,6 +11,28 @@ order: 1
 
 **CLI `ramulus`** (`@ramulus/cli`) — полноправный клиент поверх `@ramulus/client`, использующий точно такой же HTTP/SSE-контракт Host, как Desktop, Mobile и Web/H5. Он поддерживает как локализованный вывод для чтения в терминале (`en` / `zh-CN`), так и строго детерминированные англоязычные JSON-конверты для скриптов и самооркестрации Agent.
 
+## Запуск через npm
+
+После [установки](../getting-started/quickstart.md#npm) замените `ramulus` в начале примеров ниже на `ramulus-ai cli`. Пакет npm с именем `ramulus` принадлежит другому проекту.
+
+```sh
+npm install -g --ignore-scripts https://github.com/ramulus-ai/ramulus/releases/download/npm-v0.1.0-beta.2/ramulus-ai-0.1.0-beta.2.tgz
+```
+
+Выполните первую команду в одном терминале, а остальные две в другом. Не передавайте ссылки для сопряжения третьим лицам.
+
+```sh
+ramulus-ai serve
+ramulus-ai cli --help
+ramulus-ai project list --json
+```
+
+### Пакеты для разработчиков
+
+- Локальная автоматизация · [`@ramulus-ai/sdk`](https://github.com/ramulus-ai/ramulus/blob/main/scripts/npm/developer/sdk/README.md)
+- Размещение на своём сервере · [`@ramulus-ai/relay`](https://github.com/ramulus-ai/ramulus/blob/main/scripts/npm/developer/relay/README.md)
+- Собственные агенты ACP · [`@ramulus-ai/create-plugin`](https://github.com/ramulus-ai/ramulus/blob/main/scripts/npm/developer/create-plugin/README.md) · [`@ramulus-ai/plugin-sdk`](https://github.com/ramulus-ai/ramulus/blob/main/scripts/npm/developer/plugin-sdk/README.md)
+
 ## Четырёхуровневая справка и самообнаружение
 
 Флаги не нужно угадывать — каждая команда зарегистрирована декларативно и доступна для интроспекции:

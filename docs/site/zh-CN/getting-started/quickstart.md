@@ -1,6 +1,6 @@
 ---
 title: 快速开始
-description: 从源码启动 Ramulus、连接你的第一个外部编程 Agent、导入工作区并跑通首轮原生权限审批对话。
+description: 下载安装包、通过 npm 打开本地工作台，或从源码启动 Ramulus。连接编程 Agent 并打开第一个工作区。
 section: getting-started
 order: 2
 ---
@@ -9,13 +9,30 @@ order: 2
 
 [English](../../en/getting-started/quickstart.md)
 
-在 [GitHub Releases](https://github.com/ramulus-ai/ramulus/releases) 查看桌面安装包和更新说明，按系统和处理器选择文件。如果还没有适合你的安装包，可以按下文从源码启动。
+按系统和处理器选择 [Beta 1 安装包](https://github.com/ramulus-ai/ramulus/releases/tag/v0.1.0-beta.1)。桌面版已包含本机 Host 和命令行工具。
 
 - macOS · Apple Silicon (arm64) / Intel (x64) · `.dmg`
 - Windows · x64 · `.exe`
 - Linux · x64 · `.AppImage`, `.deb`, `.rpm`
+- Android · 已签名的 `.apk` · 需与电脑上的 Host 配对
+
+macOS 版本尚未通过 Apple 公证，Windows 安装包尚未签名，系统可能会阻止首次启动。校验值和版本说明见 [GitHub Releases](https://github.com/ramulus-ai/ramulus/releases)。
+
+## npm
+
+准备好 Node.js 24.x（最低 24.22.2）和 `tar` 后，运行 [Beta 2 启动器](https://github.com/ramulus-ai/ramulus/releases/tag/npm-v0.1.0-beta.2)，即可在浏览器中打开工作台。
+
+```sh
+npx --yes --ignore-scripts https://github.com/ramulus-ai/ramulus/releases/download/npm-v0.1.0-beta.2/ramulus-ai-0.1.0-beta.2.tgz
+```
+
+启动器会复用已连接的本机 Host，或按需下载并校验对应平台的 Host。支持 macOS（arm64 或 x64）、Windows x64 和使用 glibc 的 Linux x64。Host 在前台运行时，请保持终端开启。
+
+在命令末尾加 `serve` 可只启动服务。加 `app .` 可用桌面版打开当前目录，若尚未安装则打开安装程序。
 
 ## 环境要求
+
+**从源码启动**需要满足下列环境要求并执行第 1 步。已经启动 Ramulus 的用户可直接跳到第 2 步。
 
 | 依赖项 | 推荐版本 | 说明 |
 | --- | --- | --- |
@@ -63,7 +80,7 @@ pnpm dev
 
 如果你平时已经在终端里登录并使用 Claude Code、Codex、OpenCode、Gemini CLI 等工具，**无需重复配置**——Ramulus 会自动识别并复用它们的原生认证与配置。
 
-你也可以在 **设置 › Agents** 或命令行中完成探测、安装与登录：
+你可以在 **设置 › Agents** 中检查、安装或登录 Agent。如果已克隆源码，也可以在仓库目录中运行以下命令。
 
 ```sh
 # 查看本机探测到的所有执行器、版本与登录就绪状态

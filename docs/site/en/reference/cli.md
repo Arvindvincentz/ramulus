@@ -11,6 +11,28 @@ order: 1
 
 The **`ramulus` CLI** (`@ramulus/cli`) is a first-class client over `@ramulus/client`—using the exact same Host HTTP/SSE contract as Desktop, Mobile, and Web/H5. It supports both localized human terminal output (`en` / `zh-CN`) and strictly deterministic English JSON envelopes for scripting and Agent self-orchestration.
 
+## Using the npm launcher
+
+After [installing Ramulus](../getting-started/quickstart.md#npm), use `ramulus-ai cli` in place of `ramulus` in the examples below. The npm package named `ramulus` belongs to a different project.
+
+```sh
+npm install -g --ignore-scripts https://github.com/ramulus-ai/ramulus/releases/download/npm-v0.1.0-beta.2/ramulus-ai-0.1.0-beta.2.tgz
+```
+
+Run the first command in one terminal and the other two in a second terminal. Keep pairing links private.
+
+```sh
+ramulus-ai serve
+ramulus-ai cli --help
+ramulus-ai project list --json
+```
+
+### Developer packages
+
+- Local automation · [`@ramulus-ai/sdk`](https://github.com/ramulus-ai/ramulus/blob/main/scripts/npm/developer/sdk/README.md)
+- Self-hosting · [`@ramulus-ai/relay`](https://github.com/ramulus-ai/ramulus/blob/main/scripts/npm/developer/relay/README.md)
+- Custom ACP Agents · [`@ramulus-ai/create-plugin`](https://github.com/ramulus-ai/ramulus/blob/main/scripts/npm/developer/create-plugin/README.md) · [`@ramulus-ai/plugin-sdk`](https://github.com/ramulus-ai/ramulus/blob/main/scripts/npm/developer/plugin-sdk/README.md)
+
 ## Four-Level Help & Self-Discovery
 
 Never guess flags—every command is declaratively registered and introspectable:

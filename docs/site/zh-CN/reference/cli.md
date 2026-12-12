@@ -11,6 +11,28 @@ order: 1
 
 **`ramulus` CLI**（`@ramulus/cli`）是构建在 `@ramulus/client` 之上的一等公民客户端，与桌面端、移动端和 Web/H5 共享同一套 Host HTTP/SSE 契约。它同时支持本地化的人类终端输出（`zh-CN` / `en`）与面向脚本和 Agent 自编排的严格确定性英文 JSON 输出。
 
+## 使用 npm 启动器
+
+按[快速入门](../getting-started/quickstart.md#npm)安装后，将下文示例开头的 `ramulus` 换成 `ramulus-ai cli`。npm 上名为 `ramulus` 的包属于其他项目。
+
+```sh
+npm install -g --ignore-scripts https://github.com/ramulus-ai/ramulus/releases/download/npm-v0.1.0-beta.2/ramulus-ai-0.1.0-beta.2.tgz
+```
+
+在一个终端执行第一条命令，在另一个终端执行后两条。请勿分享配对链接。
+
+```sh
+ramulus-ai serve
+ramulus-ai cli --help
+ramulus-ai project list --json
+```
+
+### 开发者工具
+
+- 本地自动化 · [`@ramulus-ai/sdk`](https://github.com/ramulus-ai/ramulus/blob/main/scripts/npm/developer/sdk/README.zh-CN.md)
+- 自行部署 · [`@ramulus-ai/relay`](https://github.com/ramulus-ai/ramulus/blob/main/scripts/npm/developer/relay/README.zh-CN.md)
+- 自定义 ACP Agent · [`@ramulus-ai/create-plugin`](https://github.com/ramulus-ai/ramulus/blob/main/scripts/npm/developer/create-plugin/README.zh-CN.md) · [`@ramulus-ai/plugin-sdk`](https://github.com/ramulus-ai/ramulus/blob/main/scripts/npm/developer/plugin-sdk/README.zh-CN.md)
+
 ## 四级帮助与机器自发现
 
 所有命令均通过声明式 `CommandRegistry` 注册，随时可自检参数与 Schema：

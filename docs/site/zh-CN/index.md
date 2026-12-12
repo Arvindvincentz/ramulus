@@ -27,7 +27,7 @@ order: 1
 | 你的目标 | 推荐阅读 |
 | --- | --- |
 | 零安装先在浏览器体验完整工作台 | [即开即用 PWA（`ramulus.app`）](https://ramulus.app) |
-| 下载桌面端或从源码启动 | [快速开始](getting-started/quickstart.md) |
+| 下载安装包、通过 npm 启动或从源码运行 | [快速开始](getting-started/quickstart.md) |
 | 理解 Host、Project、Workspace、Worktree 与 Agent | [核心概念与工作模型](getting-started/work-model.md) |
 | 接入 Codex、Claude Code、Antigravity、Pi、omp 或自定义 ACP | [18+ 内置外部 Agent](agents/overview.md) |
 | 在多级 Git Worktree 中并行驱动多个 Agent | [Workbench 与 Git Worktree](guides/workbench-and-worktrees.md) |

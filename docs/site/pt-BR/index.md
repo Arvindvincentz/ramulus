@@ -25,7 +25,7 @@ Disponível para **Desktop (macOS / Windows / Linux)**, **iOS e Android**, **H5 
 
 | Objetivo | Comece por aqui |
 | --- | --- |
-| Baixar o Ramulus ou executar a partir do código-fonte | [Início Rápido](getting-started/quickstart.md) |
+| Baixar o Ramulus ou executá-lo com npm ou a partir do código-fonte | [Início Rápido](getting-started/quickstart.md) |
 | Entender Host, Project, Workspace, Worktree e Agent | [Conceitos Fundamentais e Modelo de Trabalho](getting-started/work-model.md) |
 | Conectar Claude Code, Codex, OpenCode ou ACP personalizado | [18+ Agents Externos Integrados](agents/overview.md) |
 | Executar agentes em paralelo em Git Worktrees empilhados | [Workbench e Git Worktrees](guides/workbench-and-worktrees.md) |

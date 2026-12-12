@@ -1,6 +1,6 @@
 ---
 title: Quick Start
-description: Get Ramulus running from source, connect your first external coding agent, open a workspace, and run your first native-approval turn.
+description: Download Ramulus, start the local Workbench with npm or run from source. Connect a coding Agent and open your first workspace.
 section: getting-started
 order: 2
 ---
@@ -9,13 +9,30 @@ order: 2
 
 [简体中文](../../zh-CN/getting-started/quickstart.md)
 
-Find desktop installers and release notes on [GitHub Releases](https://github.com/ramulus-ai/ramulus/releases). Choose the file for your system and processor. If your build is missing, run from source below.
+Choose the [Beta 1 installer](https://github.com/ramulus-ai/ramulus/releases/tag/v0.1.0-beta.1) for your system and processor. Desktop includes the local Host and CLI.
 
 - macOS · Apple Silicon (arm64) / Intel (x64) · `.dmg`
 - Windows · x64 · `.exe`
 - Linux · x64 · `.AppImage`, `.deb`, `.rpm`
+- Android · signed `.apk` · pair with a Host on your computer
+
+The macOS builds lack Apple notarization and the Windows installer is unsigned. Your system may block first launch. See [GitHub Releases](https://github.com/ramulus-ai/ramulus/releases) for checksums and release notes.
+
+## npm
+
+With Node.js 24.x (24.22.2 or later) and `tar`, run the [Beta 2 launcher](https://github.com/ramulus-ai/ramulus/releases/tag/npm-v0.1.0-beta.2) to open the Workbench in your browser.
+
+```sh
+npx --yes --ignore-scripts https://github.com/ramulus-ai/ramulus/releases/download/npm-v0.1.0-beta.2/ramulus-ai-0.1.0-beta.2.tgz
+```
+
+The launcher reuses a connected local Host or downloads and verifies one for macOS (arm64 or x64), Windows x64 or Linux x64 with glibc. Keep the terminal open while the Host runs in the foreground.
+
+Append `serve` to run without a browser. Append `app .` to open the current folder in Desktop or launch its installer.
 
 ## Prerequisites
+
+**Building from source?** Follow the requirements and step 1 below. If Ramulus is already running, continue with step 2.
 
 | Requirement | Recommended Version | Notes |
 | --- | --- | --- |
@@ -63,7 +80,7 @@ On your computer, review these settings during setup or later as needed.
 
 If you already use Claude Code, Codex, OpenCode, Gemini CLI, or any other supported CLI in your terminal, **no extra login is required**—Ramulus picks up your native authentication automatically.
 
-You can also inspect, install, or sign in via CLI or **Settings › Agents**:
+Use **Settings › Agents** to check, install or sign in to an Agent. From a source checkout, you can also run the following commands.
 
 ```sh
 # List all detected executors, versions, and login readiness

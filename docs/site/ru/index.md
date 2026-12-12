@@ -25,7 +25,7 @@ order: 1
 
 | Задача | С чего начать |
 | --- | --- |
-| Скачать Ramulus или запустить из исходников | [Быстрый старт](getting-started/quickstart.md) |
+| Скачать Ramulus или запустить через npm либо из исходного кода | [Быстрый старт](getting-started/quickstart.md) |
 | Разобраться с Host, Project, Workspace, Worktree и Agent | [Базовые концепции и рабочая модель](getting-started/work-model.md) |
 | Подключить Claude Code, Codex, OpenCode или свой ACP | [18+ встроенных внешних Agent](agents/overview.md) |
 | Запускать агентов параллельно в многоуровневых Git Worktree | [Workbench и Git Worktree](guides/workbench-and-worktrees.md) |

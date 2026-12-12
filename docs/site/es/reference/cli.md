@@ -11,6 +11,28 @@ order: 1
 
 El **CLI `ramulus`** (`@ramulus/cli`) es un cliente de primera clase sobre `@ramulus/client` que utiliza exactamente el mismo contrato HTTP/SSE del Host que Desktop, Mobile y Web/H5. Admite tanto salida de terminal localizada para humanos (`en` / `zh-CN`) como sobres JSON estrictamente deterministas en inglés para scripts y autoorquestación de Agents.
 
+## Uso del lanzador de npm
+
+Tras la [instalación](../getting-started/quickstart.md#npm), sustituye `ramulus` por `ramulus-ai cli` al inicio de los ejemplos siguientes. El paquete de npm llamado `ramulus` pertenece a otro proyecto.
+
+```sh
+npm install -g --ignore-scripts https://github.com/ramulus-ai/ramulus/releases/download/npm-v0.1.0-beta.2/ramulus-ai-0.1.0-beta.2.tgz
+```
+
+Ejecuta el primer comando en una terminal y los otros dos en otra. Mantén en privado los enlaces de vinculación.
+
+```sh
+ramulus-ai serve
+ramulus-ai cli --help
+ramulus-ai project list --json
+```
+
+### Paquetes para desarrolladores
+
+- Automatización local · [`@ramulus-ai/sdk`](https://github.com/ramulus-ai/ramulus/blob/main/scripts/npm/developer/sdk/README.md)
+- Alojamiento propio · [`@ramulus-ai/relay`](https://github.com/ramulus-ai/ramulus/blob/main/scripts/npm/developer/relay/README.md)
+- Agentes ACP personalizados · [`@ramulus-ai/create-plugin`](https://github.com/ramulus-ai/ramulus/blob/main/scripts/npm/developer/create-plugin/README.md) · [`@ramulus-ai/plugin-sdk`](https://github.com/ramulus-ai/ramulus/blob/main/scripts/npm/developer/plugin-sdk/README.md)
+
 ## Ayuda en cuatro niveles y autodescubrimiento
 
 No hace falta adivinar flags: cada comando se registra de forma declarativa y puede inspeccionarse a sí mismo:

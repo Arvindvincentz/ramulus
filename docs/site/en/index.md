@@ -27,7 +27,7 @@ Open Ramulus on **Desktop (macOS / Windows / Linux)**, **iOS & Android**, **H5 /
 | What you want to do | Start here |
 | --- | --- |
 | Try the interface right now with zero install | [Launch instant PWA (`ramulus.app`)](https://ramulus.app) |
-| Download Ramulus or run it from source | [Quick Start](getting-started/quickstart.md) |
+| Download Ramulus or run it with npm or from source | [Quick Start](getting-started/quickstart.md) |
 | Understand Host, Project, Workspace, Worktree & Agent | [Core Concepts & Work Model](getting-started/work-model.md) |
 | Connect Codex, Claude Code, Antigravity, Pi, omp or Custom ACP | [18+ Built-in External Agents](agents/overview.md) |
 | Run parallel agents across stacked Git worktrees | [Workbench & Git Worktrees](guides/workbench-and-worktrees.md) |

@@ -1,6 +1,6 @@
 ---
 title: 빠른 시작
-description: 소스에서 Ramulus를 실행하고 첫 번째 외부 코딩 Agent를 연결한 뒤, Workspace를 열어 네이티브 승인 기반의 첫 턴을 실행합니다.
+description: Ramulus를 설치하거나 npm으로 로컬 워크벤치를 열고, 소스에서 실행하는 방법을 알아보세요. 코딩 Agent를 연결하고 첫 작업 공간을 열어 보세요.
 section: getting-started
 order: 2
 ---
@@ -9,13 +9,30 @@ order: 2
 
 [English](../../en/getting-started/quickstart.md)
 
-[GitHub Releases](https://github.com/ramulus-ai/ramulus/releases)에서 데스크톱 설치 파일과 릴리스 노트를 확인하세요. 운영 체제와 프로세서에 맞는 파일이 없으면 아래 설명에 따라 소스에서 실행할 수 있습니다.
+운영 체제와 프로세서에 맞는 [베타 1 설치 파일](https://github.com/ramulus-ai/ramulus/releases/tag/v0.1.0-beta.1)을 선택하세요. 데스크톱 앱에는 로컬 Host와 CLI가 포함되어 있습니다.
 
 - macOS · Apple Silicon (arm64) / Intel (x64) · `.dmg`
 - Windows · x64 · `.exe`
 - Linux · x64 · `.AppImage`, `.deb`, `.rpm`
+- Android · 서명된 `.apk` · 컴퓨터의 Host와 페어링
+
+macOS 버전은 Apple 공증을 받지 않았고 Windows 설치 파일은 서명되지 않아 운영 체제가 첫 실행을 차단할 수 있습니다. 체크섬과 릴리스 노트는 [GitHub Releases](https://github.com/ramulus-ai/ramulus/releases)에서 확인하세요.
+
+## npm
+
+Node.js 24.x(24.22.2 이상)와 `tar`를 준비하고 [베타 2 실행기](https://github.com/ramulus-ai/ramulus/releases/tag/npm-v0.1.0-beta.2)를 실행하면 브라우저에서 워크벤치가 열립니다.
+
+```sh
+npx --yes --ignore-scripts https://github.com/ramulus-ai/ramulus/releases/download/npm-v0.1.0-beta.2/ramulus-ai-0.1.0-beta.2.tgz
+```
+
+실행기는 연결된 로컬 Host를 재사용하거나 운영 체제에 맞는 Host를 다운로드하고 검증합니다. macOS(arm64 또는 x64), Windows x64, glibc 기반 Linux x64를 지원합니다. Host가 포그라운드에서 실행되는 동안 터미널을 열어 두세요.
+
+명령 끝에 `serve`를 추가하면 브라우저를 열지 않고 실행합니다. `app .`을 추가하면 데스크톱 앱에서 현재 폴더를 열거나, 앱이 없으면 설치 프로그램을 실행합니다.
 
 ## 사전 요구 사항
+
+**소스에서 실행하려면** 아래 요구 사항을 확인하고 1단계부터 시작하세요. 이미 Ramulus를 실행했다면 2단계로 이동하세요.
 
 | 항목 | 권장 버전 | 참고 |
 | --- | --- | --- |
@@ -63,7 +80,7 @@ pnpm dev
 
 이미 터미널에서 Claude Code, Codex, OpenCode, Gemini CLI 등 지원되는 CLI를 사용 중이라면 **추가 로그인이 필요하지 않습니다**. Ramulus가 네이티브 인증 정보를 자동으로 인식합니다.
 
-CLI 또는 **설정 › Agents**에서 직접 확인, 설치, 로그인할 수도 있습니다.
+**설정 › Agents**에서 Agent를 확인하고 설치하거나 로그인할 수 있습니다. 소스를 복제했다면 저장소 디렉터리에서 다음 명령도 사용할 수 있습니다.
 
 ```sh
 # 감지된 모든 실행기, 버전 및 로그인 준비 상태 목록 조회

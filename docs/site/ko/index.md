@@ -25,7 +25,7 @@ order: 1
 
 | 목표 | 바로가기 |
 | --- | --- |
-| 데스크톱 앱 다운로드 또는 소스에서 실행 | [빠른 시작](getting-started/quickstart.md) |
+| 설치 파일 다운로드 또는 npm이나 소스 코드로 실행 | [빠른 시작](getting-started/quickstart.md) |
 | Host, Project, Workspace, Worktree 및 Agent 이해하기 | [핵심 개념과 작업 모델](getting-started/work-model.md) |
 | Claude Code, Codex, OpenCode 또는 Custom ACP 연결하기 | [18개 이상의 내장 외부 Agent](agents/overview.md) |
 | 중첩 Git Worktree에서 여러 Agent 병렬 실행하기 | [Workbench, 화면 분할 및 Git Worktree](guides/workbench-and-worktrees.md) |

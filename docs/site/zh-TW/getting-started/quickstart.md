@@ -1,6 +1,6 @@
 ---
 title: 快速開始
-description: 從原始碼啟動 Ramulus、連接你的第一個外部程式開發 Agent、開啟工作區，並完成首輪原生權限核准對話。
+description: 下載安裝檔、透過 npm 開啟本機工作台，或從原始碼啟動 Ramulus。連接程式開發 Agent 並開啟第一個工作區。
 section: getting-started
 order: 2
 ---
@@ -9,13 +9,30 @@ order: 2
 
 [English](../../en/getting-started/quickstart.md)
 
-在 [GitHub Releases](https://github.com/ramulus-ai/ramulus/releases) 查看桌面版安裝檔與版本說明，依系統和處理器選擇檔案。若尚無適用的版本，可按照下方步驟從原始碼啟動。
+依作業系統和處理器選擇 [Beta 1 安裝檔](https://github.com/ramulus-ai/ramulus/releases/tag/v0.1.0-beta.1)。桌面版已內含本機 Host 和命令列工具。
 
 - macOS · Apple Silicon (arm64) / Intel (x64) · `.dmg`
 - Windows · x64 · `.exe`
 - Linux · x64 · `.AppImage`, `.deb`, `.rpm`
+- Android · 已簽署的 `.apk` · 需與電腦上的 Host 配對
+
+macOS 版本尚未通過 Apple 公證，Windows 安裝檔尚未簽署，系統可能會阻擋首次啟動。請到 [GitHub Releases](https://github.com/ramulus-ai/ramulus/releases) 查看校驗碼和版本說明。
+
+## npm
+
+備妥 Node.js 24.x（最低 24.22.2）和 `tar` 後，執行 [Beta 2 啟動器](https://github.com/ramulus-ai/ramulus/releases/tag/npm-v0.1.0-beta.2) 即可在瀏覽器開啟工作台。
+
+```sh
+npx --yes --ignore-scripts https://github.com/ramulus-ai/ramulus/releases/download/npm-v0.1.0-beta.2/ramulus-ai-0.1.0-beta.2.tgz
+```
+
+啟動器會沿用已連線的本機 Host，或視需要下載並驗證對應平台的 Host。支援 macOS（arm64 或 x64）、Windows x64 和使用 glibc 的 Linux x64。Host 在前景執行時，請保持終端機開啟。
+
+在指令末尾加上 `serve` 可只啟動服務。加上 `app .` 可用桌面版開啟目前的資料夾，若尚未安裝則開啟安裝程式。
 
 ## 環境需求
+
+**從原始碼啟動**須符合下列環境需求並執行步驟 1。若已啟動 Ramulus，請直接前往步驟 2。
 
 | 需求項目 | 建議版本 | 說明 |
 | --- | --- | --- |
@@ -63,7 +80,7 @@ pnpm dev
 
 如果你平時已經在終端機中使用 Claude Code、Codex、OpenCode、Gemini CLI 或其他受支援的 CLI，**不需要任何額外登入**——Ramulus 會自動接續使用你的原生認證狀態。
 
-你也可以透過 CLI 或 **設定 › Agents** 進行檢視、安裝或登入：
+你可以在 **設定 › Agents** 中檢查、安裝或登入 Agent。如果已複製原始碼，也可在儲存庫目錄中執行下列指令。
 
 ```sh
 # 列出所有偵測到的執行器、版本與登入就緒狀態

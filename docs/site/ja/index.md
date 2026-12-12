@@ -25,7 +25,7 @@ order: 1
 
 | 目的 | 最初に読むページ |
 | --- | --- |
-| デスクトップ版の入手とソースからの起動 | [クイックスタート](getting-started/quickstart.md) |
+| インストーラーの入手と npm またはソースからの起動 | [クイックスタート](getting-started/quickstart.md) |
 | Host、Project、Workspace、Worktree、Agent の関係を理解する | [コアコンセプトとワークモデル](getting-started/work-model.md) |
 | Claude Code、Codex、OpenCode、Custom ACP を接続する | [18+ 組み込み外部 Agent](agents/overview.md) |
 | 多層 Git Worktree で複数 Agent を並列実行する | [Workbench・画面分割・Git Worktree](guides/workbench-and-worktrees.md) |

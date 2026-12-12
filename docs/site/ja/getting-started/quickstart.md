@@ -1,6 +1,6 @@
 ---
 title: クイックスタート
-description: ソースから Ramulus を起動し、最初の外部コーディング Agent を接続してワークスペースを開き、ネイティブ権限承認フロー付きの初回ターンを実行します。
+description: Ramulus をインストールする方法、npm でローカルのワークベンチを開く方法、ソースから起動して最初の Agent を接続する方法を紹介します。
 section: getting-started
 order: 2
 ---
@@ -9,13 +9,30 @@ order: 2
 
 [English](../../en/getting-started/quickstart.md)
 
-[GitHub Releases](https://github.com/ramulus-ai/ramulus/releases) でデスクトップ版とリリースノートを確認し、OS と CPU に合うファイルを選んでください。該当するビルドがない場合は、以下の手順でソースから起動できます。
+OS とプロセッサに合う [Beta 1 のインストーラー](https://github.com/ramulus-ai/ramulus/releases/tag/v0.1.0-beta.1) を選んでください。デスクトップ版にはローカル Host と CLI が含まれています。
 
 - macOS · Apple Silicon (arm64) / Intel (x64) · `.dmg`
 - Windows · x64 · `.exe`
 - Linux · x64 · `.AppImage`, `.deb`, `.rpm`
+- Android · 署名済みの `.apk` · パソコン上の Host とペアリング
+
+macOS 版は Apple の公証を受けておらず、Windows 版のインストーラーは未署名です。初回起動時に OS が実行をブロックする場合があります。チェックサムとリリースノートは [GitHub Releases](https://github.com/ramulus-ai/ramulus/releases) にあります。
+
+## npm
+
+Node.js 24.x（24.22.2 以降）と `tar` を用意し、[Beta 2 ランチャー](https://github.com/ramulus-ai/ramulus/releases/tag/npm-v0.1.0-beta.2) を実行すると、ブラウザーでワークベンチが開きます。
+
+```sh
+npx --yes --ignore-scripts https://github.com/ramulus-ai/ramulus/releases/download/npm-v0.1.0-beta.2/ramulus-ai-0.1.0-beta.2.tgz
+```
+
+接続済みのローカル Host があれば再利用し、なければ対応する Host をダウンロードして検証します。対応環境は macOS（arm64 または x64）、Windows x64、glibc 版 Linux x64 です。Host がフォアグラウンドで動作している間は、ターミナルを開いたままにしてください。
+
+コマンドの末尾に `serve` を付けると、ブラウザーを開かずに起動します。`app .` を付けるとデスクトップ版で現在のフォルダーを開き、未インストールの場合はインストーラーを起動します。
 
 ## 動作要件
+
+**ソースから起動する場合**は以下の動作要件を確認して手順 1 に進みます。すでに Ramulus が起動している場合は手順 2 に進んでください。
 
 | 要件 | 推奨バージョン | 備考 |
 | --- | --- | --- |
@@ -63,7 +80,7 @@ pnpm dev
 
 すでにターミナルでClaude Code、Codex、OpenCode、Gemini CLIなどの対応CLIを利用している場合、**追加のログイン作業は不要です**。Ramulusが既存のネイティブ認証をそのまま自動で認識します。
 
-また、CLIや**設定 › Agents**から状態確認・インストール・ログインを行うこともできます。
+**設定 › Agents** で Agent の確認、インストール、ログインができます。ソースをクローンした場合は、リポジトリ内で次のコマンドも使えます。
 
 ```sh
 # 検出されたすべてのエグゼキューター、バージョン、ログイン準備状況を表示

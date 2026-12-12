@@ -1,6 +1,6 @@
 ---
 title: Inicio rápido
-description: Pon en marcha Ramulus desde el código fuente, conecta tu primer Agent externo de programación, abre un Workspace y ejecuta tu primer turno con aprobación nativa.
+description: Instala Ramulus, abre el entorno local con npm o ejecuta el código fuente. Conecta un Agent de programación y abre tu primer espacio de trabajo.
 section: getting-started
 order: 2
 ---
@@ -9,13 +9,30 @@ order: 2
 
 [English](../../en/getting-started/quickstart.md)
 
-Consulta los instaladores de escritorio y las notas de versión en [GitHub Releases](https://github.com/ramulus-ai/ramulus/releases). Elige el archivo para tu sistema y procesador. Si falta, sigue los pasos para ejecutar el código fuente.
+Elige el [instalador de la beta 1](https://github.com/ramulus-ai/ramulus/releases/tag/v0.1.0-beta.1) para tu sistema y procesador. La aplicación de escritorio incluye el Host local y la CLI.
 
 - macOS · Apple Silicon (arm64) / Intel (x64) · `.dmg`
 - Windows · x64 · `.exe`
 - Linux · x64 · `.AppImage`, `.deb`, `.rpm`
+- Android · `.apk` firmado · vincúlalo con el Host de tu ordenador
+
+Las versiones de macOS aún no cuentan con la notarización de Apple y el instalador de Windows no está firmado. El sistema puede bloquear el primer inicio. Consulta las sumas de verificación y las notas de versión en [GitHub Releases](https://github.com/ramulus-ai/ramulus/releases).
+
+## npm
+
+Con Node.js 24.x (a partir de 24.22.2) y `tar`, ejecuta el [lanzador de la beta 2](https://github.com/ramulus-ai/ramulus/releases/tag/npm-v0.1.0-beta.2) para abrir el entorno de trabajo en el navegador.
+
+```sh
+npx --yes --ignore-scripts https://github.com/ramulus-ai/ramulus/releases/download/npm-v0.1.0-beta.2/ramulus-ai-0.1.0-beta.2.tgz
+```
+
+El lanzador reutiliza un Host local conectado o descarga y verifica la versión adecuada para macOS (arm64 o x64), Windows x64 o Linux x64 con glibc. Mantén abierta la terminal mientras el Host se ejecute en primer plano.
+
+Añade `serve` al final del comando para iniciar el Host sin abrir el navegador. Con `app .` puedes abrir la carpeta actual en la aplicación de escritorio o iniciar el instalador.
 
 ## Requisitos previos
+
+**Si vas a ejecutar el código fuente**, revisa los requisitos y sigue el paso 1. Si Ramulus ya está en marcha, pasa al paso 2.
 
 | Requisito | Versión recomendada | Notas |
 | --- | --- | --- |
@@ -63,7 +80,7 @@ En tu ordenador, revisa estos ajustes al iniciar Ramulus o cuando los necesites.
 
 Si ya utilizas Claude Code, Codex, OpenCode, Gemini CLI o cualquier otro CLI compatible en tu terminal, **no necesitas iniciar sesión de nuevo**: Ramulus detecta automáticamente tu autenticación nativa.
 
-También puedes inspeccionar, instalar o iniciar sesión mediante el CLI o desde **Ajustes › Agents**:
+En **Ajustes › Agents** puedes consultar e instalar Agents o iniciar sesión. Si has clonado el repositorio, también puedes ejecutar estos comandos desde su directorio.
 
 ```sh
 # Listar todos los ejecutores detectados, sus versiones y el estado de inicio de sesión

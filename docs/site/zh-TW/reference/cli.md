@@ -11,6 +11,28 @@ order: 1
 
 **`ramulus` CLI**（`@ramulus/cli`）是建立於 `@ramulus/client` 之上的一等公民用戶端，與桌面版、行動版及 Web/H5 使用完全相同的 Host HTTP/SSE 契約。它同時支援在地化的人類終端機輸出（`en` / `zh-CN`）以及專供腳本與 Agent 自我編排使用的嚴格確定性英文 JSON 信封格式。
 
+## 使用 npm 啟動器
+
+依照[快速入門](../getting-started/quickstart.md#npm)安裝後，將下方範例開頭的 `ramulus` 換成 `ramulus-ai cli`。npm 上名為 `ramulus` 的套件屬於其他專案。
+
+```sh
+npm install -g --ignore-scripts https://github.com/ramulus-ai/ramulus/releases/download/npm-v0.1.0-beta.2/ramulus-ai-0.1.0-beta.2.tgz
+```
+
+在一個終端機執行第一個指令，在另一個終端機執行後兩個指令。請勿分享配對連結。
+
+```sh
+ramulus-ai serve
+ramulus-ai cli --help
+ramulus-ai project list --json
+```
+
+### 開發者工具
+
+- 本機自動化 · [`@ramulus-ai/sdk`](https://github.com/ramulus-ai/ramulus/blob/main/scripts/npm/developer/sdk/README.zh-CN.md)
+- 自行部署 · [`@ramulus-ai/relay`](https://github.com/ramulus-ai/ramulus/blob/main/scripts/npm/developer/relay/README.zh-CN.md)
+- 自訂 ACP Agent · [`@ramulus-ai/create-plugin`](https://github.com/ramulus-ai/ramulus/blob/main/scripts/npm/developer/create-plugin/README.zh-CN.md) · [`@ramulus-ai/plugin-sdk`](https://github.com/ramulus-ai/ramulus/blob/main/scripts/npm/developer/plugin-sdk/README.zh-CN.md)
+
 ## 四層級說明與自我探索
 
 不需猜測參數——每道指令皆為宣告式註冊且支援結構化自省：

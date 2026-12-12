@@ -25,7 +25,7 @@ order: 1
 
 | 目標 | 從這裡開始 |
 | --- | --- |
-| 下載桌面版或從原始碼啟動 | [快速開始](getting-started/quickstart.md) |
+| 下載安裝程式、透過 npm 啟動或從原始碼執行 | [快速開始](getting-started/quickstart.md) |
 | 了解 Host、Project、Workspace、Worktree 與 Agent | [核心概念與工作模型](getting-started/work-model.md) |
 | 連接 Claude Code、Codex、OpenCode 或自訂 ACP | [18+ 內建外部 Agent](agents/overview.md) |
 | 在多層級疊層 Git Worktree 中平行執行多個 Agent | [Workbench、多窗格分割與 Git Worktree](guides/workbench-and-worktrees.md) |

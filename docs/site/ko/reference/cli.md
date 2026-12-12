@@ -11,6 +11,28 @@ order: 1
 
 **`ramulus` CLI**(`@ramulus/cli`)는 `@ramulus/client` 위에 구축된 퍼스트클래스 클라이언트로, Desktop, Mobile, Web/H5와 완전히 동일한 Host HTTP/SSE 계약을 사용합니다. 현지화된 사용자용 터미널 출력(`en` / `zh-CN`)과 스크립팅 및 Agent 자체 오케스트레이션을 위한 엄격히 결정적인 영문 JSON 엔벨로프를 모두 지원합니다.
 
+## npm 실행기 사용
+
+[빠른 시작](../getting-started/quickstart.md#npm)에 따라 설치한 후 아래 예제의 첫 단어 `ramulus`를 `ramulus-ai cli`로 바꾸세요. npm의 `ramulus` 패키지는 다른 프로젝트입니다.
+
+```sh
+npm install -g --ignore-scripts https://github.com/ramulus-ai/ramulus/releases/download/npm-v0.1.0-beta.2/ramulus-ai-0.1.0-beta.2.tgz
+```
+
+첫 번째 명령을 실행한 뒤 다른 터미널에서 나머지 두 명령을 실행하세요. 페어링 링크는 공유하지 마세요.
+
+```sh
+ramulus-ai serve
+ramulus-ai cli --help
+ramulus-ai project list --json
+```
+
+### 개발자 패키지
+
+- 로컬 자동화 · [`@ramulus-ai/sdk`](https://github.com/ramulus-ai/ramulus/blob/main/scripts/npm/developer/sdk/README.md)
+- 자체 호스팅 · [`@ramulus-ai/relay`](https://github.com/ramulus-ai/ramulus/blob/main/scripts/npm/developer/relay/README.md)
+- 사용자 지정 ACP 에이전트 · [`@ramulus-ai/create-plugin`](https://github.com/ramulus-ai/ramulus/blob/main/scripts/npm/developer/create-plugin/README.md) · [`@ramulus-ai/plugin-sdk`](https://github.com/ramulus-ai/ramulus/blob/main/scripts/npm/developer/plugin-sdk/README.md)
+
 ## 4단계 도움말 및 자체 탐색
 
 플래그를 추측할 필요가 없습니다. 모든 명령은 선언적으로 등록되어 있으며 스스로 구조를 조회할 수 있습니다.
