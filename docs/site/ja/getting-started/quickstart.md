@@ -30,6 +30,21 @@ npx --yes --ignore-scripts ramulus-ai@beta
 
 コマンドの末尾に `serve` を付けると、ブラウザーを開かずに起動します。`app .` を付けるとデスクトップ版で現在のフォルダーを開き、未インストールの場合はインストーラーを起動します。
 
+## Linux ポータブル版 Host · Beta 3
+
+glibc を使うサーバーで、CPU に合ったアーカイブとチェックサムをダウンロードします。Node は同梱されています。この 2 ファイルだけを置いた新しいディレクトリで実行してください。
+
+- [ARM64 (aarch64)](https://github.com/ramulus-ai/ramulus/releases/download/host-v0.1.0-beta.3/ramulus-ai-host-linux-arm64-gnu-0.1.0-beta.3.tar.gz) · [SHA-256](https://github.com/ramulus-ai/ramulus/releases/download/host-v0.1.0-beta.3/ramulus-ai-host-linux-arm64-gnu-0.1.0-beta.3.tar.gz.sha256)
+- [x64 (x86_64)](https://github.com/ramulus-ai/ramulus/releases/download/host-v0.1.0-beta.3/ramulus-ai-host-linux-x64-gnu-0.1.0-beta.3.tar.gz) · [SHA-256](https://github.com/ramulus-ai/ramulus/releases/download/host-v0.1.0-beta.3/ramulus-ai-host-linux-x64-gnu-0.1.0-beta.3.tar.gz.sha256)
+
+```sh
+sha256sum -c *.tar.gz.sha256 && tar -xzf ./*.tar.gz && cd ramulus-host && ./ramulus-host
+```
+
+下の SSH コマンドでポート 14317 を転送します。初回のみ別の SSH セッションで展開先に移動し、`./ramulus-host pair` を実行します。手元のパソコンで非公開リンクを開きます。npm の手順は不要です。
+
+[サーバーガイド](https://github.com/ramulus-ai/ramulus/blob/host-v0.1.0-beta.3/scripts/npm/host/README.md) · [GitHub Releases](https://github.com/ramulus-ai/ramulus/releases/tag/host-v0.1.0-beta.3)
+
 ## SSH 経由で Linux に接続
 
 手元の端末で `user@server` を SSH の接続先に置き換えます。接続後、上記の Node と tar が入った Linux x64 サーバーで 2 行目を実行します。

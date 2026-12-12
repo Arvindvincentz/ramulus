@@ -30,6 +30,21 @@ npx --yes --ignore-scripts ramulus-ai@beta
 
 在指令末尾加上 `serve` 可只啟動服務。加上 `app .` 可用桌面版開啟目前的資料夾，若尚未安裝則開啟安裝程式。
 
+## Linux 可攜版 Host · Beta 3
+
+在使用 glibc 的伺服器上，依處理器下載壓縮檔與對應的校驗檔。已內含 Node。將兩個檔案放入空目錄，在該目錄執行以下指令。
+
+- [ARM64 (aarch64)](https://github.com/ramulus-ai/ramulus/releases/download/host-v0.1.0-beta.3/ramulus-ai-host-linux-arm64-gnu-0.1.0-beta.3.tar.gz) · [SHA-256](https://github.com/ramulus-ai/ramulus/releases/download/host-v0.1.0-beta.3/ramulus-ai-host-linux-arm64-gnu-0.1.0-beta.3.tar.gz.sha256)
+- [x64 (x86_64)](https://github.com/ramulus-ai/ramulus/releases/download/host-v0.1.0-beta.3/ramulus-ai-host-linux-x64-gnu-0.1.0-beta.3.tar.gz) · [SHA-256](https://github.com/ramulus-ai/ramulus/releases/download/host-v0.1.0-beta.3/ramulus-ai-host-linux-x64-gnu-0.1.0-beta.3.tar.gz.sha256)
+
+```sh
+sha256sum -c *.tar.gz.sha256 && tar -xzf ./*.tar.gz && cd ramulus-host && ./ramulus-host
+```
+
+用下方 SSH 指令轉送 14317 連接埠。首次連線時，在另一個 SSH 終端機進入解壓縮目錄執行 `./ramulus-host pair`，在自己的電腦開啟私密連結。可以略過 npm 步驟。
+
+[伺服器指南](https://github.com/ramulus-ai/ramulus/blob/host-v0.1.0-beta.3/scripts/npm/host/README.md) · [GitHub Releases](https://github.com/ramulus-ai/ramulus/releases/tag/host-v0.1.0-beta.3)
+
 ## 透過 SSH 連線至 Linux
 
 在電腦上將 `user@server` 換成 SSH 目標。登入後，在已安裝上述 Node 和 tar 的 Linux x64 伺服器執行第二個指令。

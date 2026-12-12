@@ -30,6 +30,21 @@ npx --yes --ignore-scripts ramulus-ai@beta
 
 명령 끝에 `serve`를 추가하면 브라우저를 열지 않고 실행합니다. `app .`을 추가하면 데스크톱 앱에서 현재 폴더를 열거나, 앱이 없으면 설치 프로그램을 실행합니다.
 
+## Linux 포터블 Host · Beta 3
+
+glibc를 사용하는 서버에서 CPU에 맞는 압축 파일과 체크섬을 다운로드하세요. Node가 포함되어 있습니다. 두 파일만 담긴 새 디렉터리에서 다음 명령을 실행하세요.
+
+- [ARM64 (aarch64)](https://github.com/ramulus-ai/ramulus/releases/download/host-v0.1.0-beta.3/ramulus-ai-host-linux-arm64-gnu-0.1.0-beta.3.tar.gz) · [SHA-256](https://github.com/ramulus-ai/ramulus/releases/download/host-v0.1.0-beta.3/ramulus-ai-host-linux-arm64-gnu-0.1.0-beta.3.tar.gz.sha256)
+- [x64 (x86_64)](https://github.com/ramulus-ai/ramulus/releases/download/host-v0.1.0-beta.3/ramulus-ai-host-linux-x64-gnu-0.1.0-beta.3.tar.gz) · [SHA-256](https://github.com/ramulus-ai/ramulus/releases/download/host-v0.1.0-beta.3/ramulus-ai-host-linux-x64-gnu-0.1.0-beta.3.tar.gz.sha256)
+
+```sh
+sha256sum -c *.tar.gz.sha256 && tar -xzf ./*.tar.gz && cd ramulus-host && ./ramulus-host
+```
+
+아래 SSH 명령으로 14317 포트를 전달하세요. 처음 연결할 때 다른 SSH 세션에서 압축을 푼 디렉터리로 이동해 `./ramulus-host pair`를 실행하세요. 개인 컴퓨터에서 비공개 링크를 여세요. npm 단계는 건너뛰세요.
+
+[서버 가이드](https://github.com/ramulus-ai/ramulus/blob/host-v0.1.0-beta.3/scripts/npm/host/README.md) · [GitHub Releases](https://github.com/ramulus-ai/ramulus/releases/tag/host-v0.1.0-beta.3)
+
 ## SSH로 Linux 연결
 
 컴퓨터에서 `user@server`를 SSH 접속 대상으로 바꾸세요. 연결한 뒤 위의 Node와 tar가 설치된 Linux x64 서버에서 두 번째 명령을 실행하세요.

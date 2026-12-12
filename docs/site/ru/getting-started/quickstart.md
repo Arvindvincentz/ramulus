@@ -30,6 +30,21 @@ npx --yes --ignore-scripts ramulus-ai@beta
 
 Добавьте `serve` в конце команды, чтобы запустить Host без браузера. С параметром `app .` откроется текущая папка в настольном приложении или запустится установщик.
 
+## Переносной Host для Linux · Beta 3
+
+На сервере с glibc загрузите архив для вашего процессора и файл контрольной суммы. Node уже включён. Выполните команды в новом каталоге только с этими двумя файлами.
+
+- [ARM64 (aarch64)](https://github.com/ramulus-ai/ramulus/releases/download/host-v0.1.0-beta.3/ramulus-ai-host-linux-arm64-gnu-0.1.0-beta.3.tar.gz) · [SHA-256](https://github.com/ramulus-ai/ramulus/releases/download/host-v0.1.0-beta.3/ramulus-ai-host-linux-arm64-gnu-0.1.0-beta.3.tar.gz.sha256)
+- [x64 (x86_64)](https://github.com/ramulus-ai/ramulus/releases/download/host-v0.1.0-beta.3/ramulus-ai-host-linux-x64-gnu-0.1.0-beta.3.tar.gz) · [SHA-256](https://github.com/ramulus-ai/ramulus/releases/download/host-v0.1.0-beta.3/ramulus-ai-host-linux-x64-gnu-0.1.0-beta.3.tar.gz.sha256)
+
+```sh
+sha256sum -c *.tar.gz.sha256 && tar -xzf ./*.tar.gz && cd ramulus-host && ./ramulus-host
+```
+
+Пробросьте порт 14317 командой SSH ниже. При первом подключении откройте второй сеанс SSH и выполните `./ramulus-host pair` в распакованной папке. Откройте личную ссылку на своём компьютере. Шаги npm можно пропустить.
+
+[Руководство по серверу](https://github.com/ramulus-ai/ramulus/blob/host-v0.1.0-beta.3/scripts/npm/host/README.md) · [GitHub Releases](https://github.com/ramulus-ai/ramulus/releases/tag/host-v0.1.0-beta.3)
+
 ## Linux через SSH
 
 На своём компьютере замените `user@server` адресом SSH. После подключения выполните вторую команду на сервере Linux x64 с указанными выше Node и tar.

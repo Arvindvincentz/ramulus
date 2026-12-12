@@ -30,6 +30,21 @@ Le lanceur réutilise un Host local connecté ou télécharge et vérifie la ver
 
 Ajoutez `serve` à la fin de la commande pour démarrer le Host sans ouvrir de navigateur. Avec `app .`, vous ouvrez le dossier courant dans l’application de bureau ou lancez son programme d’installation.
 
+## Host Linux portable · Beta 3
+
+Sur un serveur avec glibc, téléchargez l’archive adaptée au processeur et sa somme de contrôle. Node est inclus. Exécutez ces commandes dans un nouveau dossier contenant uniquement ces deux fichiers.
+
+- [ARM64 (aarch64)](https://github.com/ramulus-ai/ramulus/releases/download/host-v0.1.0-beta.3/ramulus-ai-host-linux-arm64-gnu-0.1.0-beta.3.tar.gz) · [SHA-256](https://github.com/ramulus-ai/ramulus/releases/download/host-v0.1.0-beta.3/ramulus-ai-host-linux-arm64-gnu-0.1.0-beta.3.tar.gz.sha256)
+- [x64 (x86_64)](https://github.com/ramulus-ai/ramulus/releases/download/host-v0.1.0-beta.3/ramulus-ai-host-linux-x64-gnu-0.1.0-beta.3.tar.gz) · [SHA-256](https://github.com/ramulus-ai/ramulus/releases/download/host-v0.1.0-beta.3/ramulus-ai-host-linux-x64-gnu-0.1.0-beta.3.tar.gz.sha256)
+
+```sh
+sha256sum -c *.tar.gz.sha256 && tar -xzf ./*.tar.gz && cd ramulus-host && ./ramulus-host
+```
+
+Redirigez le port 14317 avec la commande SSH ci-dessous. Pour la première connexion, lancez `./ramulus-host pair` dans le dossier extrait via une seconde session SSH. Ouvrez le lien privé sur votre ordinateur. Ignorez les étapes npm.
+
+[Guide du serveur](https://github.com/ramulus-ai/ramulus/blob/host-v0.1.0-beta.3/scripts/npm/host/README.md) · [GitHub Releases](https://github.com/ramulus-ai/ramulus/releases/tag/host-v0.1.0-beta.3)
+
 ## Linux via SSH
 
 Sur votre ordinateur, remplacez `user@server` par votre destination SSH. Une fois connecté, exécutez la seconde commande sur le serveur Linux x64 équipé de Node et tar comme indiqué plus haut.

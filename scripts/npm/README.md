@@ -56,7 +56,7 @@ npx --yes --ignore-scripts @ramulus-ai/host@beta host pair
 
 Keep the tunnel open. Leave the public port closed. Return to <http://127.0.0.1:14317> in the same browser. Keep the foreground service running until you stop it with Ctrl+C.
 
-Beta 2 supports Linux x64 with glibc. The next candidate adds Linux ARM64 and portable Linux archives with Node included. In that build, SSH and displayless Linux default to serving. Use `pair` to request just the loopback link. See the [server guide](https://github.com/ramulus-ai/ramulus/blob/main/scripts/npm/host/README.md).
+[Portable Linux Beta 3](https://github.com/ramulus-ai/ramulus/releases/tag/host-v0.1.0-beta.3) includes Node for glibc x64 and ARM64. After extraction, run `./ramulus-host` and use `./ramulus-host pair` in a second terminal for the first connection. The npm Beta 2 Linux package above still supports x64 only. See the [server guide](https://github.com/ramulus-ai/ramulus/blob/main/scripts/npm/host/README.md).
 
 ## Developer packages
 

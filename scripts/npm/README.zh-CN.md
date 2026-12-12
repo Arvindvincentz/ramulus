@@ -56,7 +56,7 @@ npx --yes --ignore-scripts @ramulus-ai/host@beta host pair
 
 保持隧道开启，无需放行公网端口。之后用同一浏览器访问 <http://127.0.0.1:14317>。保持前台服务运行，按 Ctrl+C 停止。
 
-Beta 2 的 Linux 发行包仅支持 x64 和 glibc。下一版候选包新增 ARM64 和内置 Node 的 Linux 便携包。使用候选包时，SSH 和无显示环境默认只启动服务，用 `pair` 单独获取本机链接。详见[服务器指南](https://github.com/ramulus-ai/ramulus/blob/main/scripts/npm/host/README.zh-CN.md)。
+[Linux 便携版 Beta 3](https://github.com/ramulus-ai/ramulus/releases/tag/host-v0.1.0-beta.3) 支持 glibc x64 和 ARM64，内置 Node。解压后运行 `./ramulus-host`，首次连接时在另一终端运行 `./ramulus-host pair`。上方 npm Beta 2 的 Linux 包仍只支持 x64。详见[服务器指南](https://github.com/ramulus-ai/ramulus/blob/main/scripts/npm/host/README.zh-CN.md)。
 
 ## 开发者工具
 
