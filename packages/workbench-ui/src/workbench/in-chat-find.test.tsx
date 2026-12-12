@@ -1141,6 +1141,8 @@ describe("Conversation full-history find, aroundTurn window, jump & CSS.highligh
       expect(container.textContent).toContain("Viewing turn 2");
       expect(container.textContent).not.toContain("Viewing turns 2–2");
 
+      // The earlier prepend can still be restoring the reading position. Paging ignores those scroll events.
+      await waitFor(() => expect(scroller.dataset.prependSettling).toBeUndefined());
       // Scrolling down to the bottom edge of a historical window auto-loads newer turns and exits history mode.
       mockScrollTop = 400;
       fireEvent.scroll(scroller);

@@ -161,18 +161,21 @@ export function prewarmCommonLanguages(): void {
   if (commonPrewarmScheduled || typeof window === "undefined") return;
   commonPrewarmScheduled = true;
 
+  // A grammar import can finish after its window has closed or been replaced.
+  const owner = window;
+  const isActive = () => globalThis.window === owner && !owner.closed;
   const queue = [...COMMON_PREWARM_LANGUAGES];
   const schedule = (fn: () => void) => {
-    const ric = (window as Window & { requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number })
-      .requestIdleCallback;
-    if (typeof ric === "function") {
-      ric(fn, { timeout: 4000 });
+    if (!isActive()) return;
+    if (typeof owner.requestIdleCallback === "function") {
+      owner.requestIdleCallback(fn, { timeout: 4000 });
     } else {
-      setTimeout(fn, 1200);
+      owner.setTimeout(fn, 1200);
     }
   };
 
   const step = () => {
+    if (!isActive()) return;
     const next = queue.shift();
     if (!next) return;
     const desc = languageForHint(next);
