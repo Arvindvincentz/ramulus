@@ -123,7 +123,7 @@ jobs:
             mkdir "$directory"
             if [[ "$RUNNER_OS" == Windows ]]; then
               fetch_checked "$url.zip" "$directory.zip" "$hash"
-              unzip -q "$directory.zip" -d "$directory"
+              tar.exe -xf "$directory.zip" -C "$directory"
             else
               fetch_checked "$url.tar.gz" "$directory.tar.gz" "$hash"
               tar -xzf "$directory.tar.gz" -C "$directory"
