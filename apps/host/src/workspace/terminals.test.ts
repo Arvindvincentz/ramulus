@@ -1,7 +1,15 @@
 import { describe, expect, it } from "vitest";
-import { TerminalScrollback, terminalEnv, terminalShell, trimScrollback } from "./terminals.ts";
+import { TerminalScrollback, terminalEnv, terminalShell, terminalShellArgs, trimScrollback } from "./terminals.ts";
 
 describe("terminalShell", () => {
+  it("preserves the portable Linux tool path without changing other login shells", () => {
+    const portable = { RAMULUS_PORTABLE_HOST: "1" };
+    expect(terminalShellArgs(portable, "linux")).toEqual([]);
+    expect(terminalShellArgs({}, "linux")).toEqual(["-l"]);
+    expect(terminalShellArgs(portable, "darwin")).toEqual(["-l"]);
+    expect(terminalShellArgs({}, "win32")).toEqual([]);
+  });
+
   it("uses platform defaults when started by a service without SHELL", () => {
     expect(terminalShell({}, "linux")).toMatch(/^\/bin\/(?:ba)?sh$/);
     expect(terminalShell({}, "darwin")).toBe("/bin/zsh");

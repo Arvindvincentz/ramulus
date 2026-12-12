@@ -26,6 +26,12 @@ export function terminalShell(env: NodeJS.ProcessEnv, platform: NodeJS.Platform)
   return existsSync("/bin/bash") ? "/bin/bash" : "/bin/sh";
 }
 
+export function terminalShellArgs(env: NodeJS.ProcessEnv, platform: NodeJS.Platform): string[] {
+  // Linux login profiles can discard the portable launcher's PATH, including Node and the bundled tools.
+  if (platform === "win32" || (platform === "linux" && env.RAMULUS_PORTABLE_HOST === "1")) return [];
+  return ["-l"];
+}
+
 function hasUtf8Locale(value: string | undefined): boolean {
   return !!value && /utf-?8/i.test(value);
 }
@@ -415,7 +421,7 @@ export class Terminals {
       this.helperChecked = true;
     }
     const shell = terminalShell(process.env, process.platform);
-    const pty = spawn(shell, process.platform === "win32" ? [] : ["-l"], {
+    const pty = spawn(shell, terminalShellArgs(process.env, process.platform), {
       name: "xterm-256color",
       cwd,
       cols: Math.max(2, cols),

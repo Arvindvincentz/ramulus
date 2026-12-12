@@ -45,7 +45,7 @@ pnpm release stage v1.4.0-beta.1 ../release-v1.4.0-beta.1
 
 1. 选择尚未使用的版本号，例如 `0.1.0-beta.3`。从干净的同一提交运行 [Host 多平台验证](../../../.github/workflows/npm-platforms.yml)，输入该版本号。核对五个原生平台任务、源提交和每个构建产物的摘要。把验证过的五个 Host 压缩包提取到新的输出目录，保留原始文件内容。
 
-   Linux x64 和 ARM64 便携包单独发布，不进入 npm 暂存流程。[便携包构建器](../../../scripts/npm/host/portable.mjs) 核验已测试的 Host 压缩包和固定版本的 Node 压缩包，再加入 Node、许可文件和可选的 systemd 用户服务。更新 `.node-version` 时同步核对上游 Node 摘要。运行两种安装方式的冒烟测试，使用精简的 PATH 验证解压后的启动器。用全新的用户目录检查 SSH 转发、私密配对、重复链接拒绝和重启后重连。详见[服务器指南](../../../scripts/npm/host/README.zh-CN.md)。
+   Linux x64 和 ARM64 便携包单独发布，不进入 npm 暂存流程。[便携包构建器](../../../scripts/npm/host/portable.mjs) 核验已测试的 Host 压缩包和固定版本的 Node 压缩包，再加入 Node、完整的上游 npm 发行目录（含 npx 和依赖声明）、许可文件和可选的 systemd 用户服务。更新 `.node-version` 时同步核对上游 Node 摘要、npm 版本和许可。运行两种安装方式的冒烟测试。便携版测试从精简的 PATH 启动，离线安装本地工具，并在真实工作台终端通过 npx 运行。用全新的用户目录检查 SSH 转发、私密配对、重复链接拒绝和重启后重连。详见[服务器指南](../../../scripts/npm/host/README.zh-CN.md)。
 
 2. 对照已发布的桌面安装包，核对 `scripts/npm/desktop-assets.json` 中的地址、大小和 SHA-256。使用同一提交和锁定的依赖执行下列命令。启动器会记录输出目录中各个 Host 压缩包的校验值。
 

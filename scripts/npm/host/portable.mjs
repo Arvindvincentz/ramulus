@@ -1,7 +1,16 @@
 // Assemble on the Linux runner from the exact Host archive that passed the npm smoke test.
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  copyFileSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { basename, join, resolve } from "node:path";
 import { releaseVersion } from "../../release-version.mjs";
 import { target } from "./start.mjs";
@@ -10,10 +19,13 @@ const read = (file) => readFileSync(file, "utf8").trim();
 const hash = (file) => createHash("sha256").update(readFileSync(file)).digest("hex");
 const nodeVersion = read(new URL("../../../.node-version", import.meta.url));
 // From the upstream SHASUMS256.txt for this exact Node distribution.
-const nodeHashes = {
+const nodeDistributions = {
   "24.22.2": {
-    arm64: "eb187837a2230d4047161ac0be008584e16b46f726e9c9490ee35dc6b17d9ba8",
-    x64: "48cc0e21e048790e54c0cf5749c2725005313d652651c40b7a21feb9697aaf75",
+    npm: "11.19.1",
+    sha256: {
+      arm64: "eb187837a2230d4047161ac0be008584e16b46f726e9c9490ee35dc6b17d9ba8",
+      x64: "48cc0e21e048790e54c0cf5749c2725005313d652651c40b7a21feb9697aaf75",
+    },
   },
 };
 
@@ -24,6 +36,16 @@ root=$(CDPATH= cd -P -- "$(dirname -- "$0")" && pwd)
 export PATH="$root/bin:$PATH"
 exec "$root/bin/node" "$root/start.mjs" "$@"
 `;
+
+// Upstream bin links use /usr/bin/env node. Direct invocation must also work on a bare server.
+function npmLauncher(command) {
+  return `#!/bin/sh
+set -eu
+here=$(CDPATH= cd -P -- "$(dirname -- "$0")" && pwd)
+export PATH="$here:$PATH"
+exec "$here/node" "$here/../lib/node_modules/npm/bin/${command}-cli.js" "$@"
+`;
+}
 
 const unit = `[Unit]
 Description=Ramulus Host
@@ -39,7 +61,7 @@ WantedBy=default.target
 `;
 
 export function verifyInputs(host, runtime, arch) {
-  const expected = nodeHashes[nodeVersion]?.[arch];
+  const expected = nodeDistributions[nodeVersion]?.sha256[arch];
   if (!expected || hash(runtime) !== expected) throw new Error("Unexpected Node archive");
   const digest = hash(host);
   const name = `ramulus-ai-host-linux-${arch}-gnu-`;
@@ -71,8 +93,22 @@ export function portable(out, version, runtime) {
       if (!read(join(dir, item))) throw new Error(`Missing ${item}`);
     }
     const prefix = `node-v${nodeVersion}-linux-${process.arch}`;
-    tar("-xJf", runtime, "--strip-components=1", `${prefix}/bin/node`);
+    const npmPath = "lib/node_modules/npm";
+    tar("-xJf", runtime, "--strip-components=1", `${prefix}/bin/node`, `${prefix}/${npmPath}`);
     writeFileSync(join(dir, "legal/node-LICENSE.txt"), tar("-xOJf", runtime, `${prefix}/LICENSE`), { flag: "wx" });
+    const npmDir = join(dir, npmPath);
+    const npm = JSON.parse(read(join(npmDir, "package.json")));
+    if (npm.name !== "npm" || npm.version !== nodeDistributions[nodeVersion].npm || !read(join(npmDir, "LICENSE")))
+      throw new Error("Unexpected bundled npm distribution");
+    copyFileSync(join(npmDir, "LICENSE"), join(dir, "legal/npm-LICENSE.txt"));
+    const notices = new URL(`../../licenses/npm-${npm.version}.txt`, import.meta.url);
+    copyFileSync(notices, join(dir, "legal/npm-dependencies.txt"));
+    for (const command of ["npm", "npx"]) {
+      const entry = `bin/${command}-cli.js`;
+      if (npm.bin?.[command] !== entry || !read(join(npmDir, entry))) throw new Error(`Missing ${entry}`);
+      writeFileSync(join(dir, "bin", command), npmLauncher(command), { mode: 0o755, flag: "wx" });
+    }
+    for (const tool of ["uv", "uvx", "rg"]) symlinkSync(`../runtimes/bin/${tool}`, join(dir, "bin", tool));
     writeFileSync(join(dir, "ramulus-host"), launcher, { mode: 0o755, flag: "wx" });
     writeFileSync(join(dir, "ramulus-host.service"), unit, { flag: "wx" });
     tar("-czf", file, "--owner=0", "--group=0", "-C", stage, "ramulus-host");

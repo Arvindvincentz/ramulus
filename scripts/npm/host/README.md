@@ -14,7 +14,28 @@ cd ramulus-host
 ./ramulus-host
 ```
 
-No root privileges, npm, Desktop or system service are required. Keep this terminal open. The platform npm package uses your own Node 24.x from 24.22.2. For that package, run `ramulus-host` without the `./` prefix.
+Keep this terminal open. No root privileges, system Node, Desktop or system service are required. The platform npm package uses your own Node 24.x from 24.22.2. For that package, run `ramulus-host` without the `./` prefix.
+
+## Choosing an installation
+
+All three options run the same Host and Web Workbench for a given version. Choose one per server.
+
+- **Portable Linux** includes the runtime and Web assets for offline startup on x64 and ARM64. Unpack a new directory to update.
+- **`ramulus-ai@beta`** is the general npm launcher. It can use Desktop, open the Workbench in a browser or start an independent Host with `ramulus-ai serve`.
+- **`@ramulus-ai/host@beta`** uses the same npm launcher with an independent Host by default. Both npm launchers need Node and tar. They fetch and verify the matching Host on first use unless already cached or supplied offline. Linux support in npm Beta 2 is x64 only.
+
+## Bundled tools
+
+Portable Beta 3 includes Node, `uv`, `uvx` and `rg`. Builds starting with portable Beta 4 also include npm and npx. In these builds the Workbench terminal inherits the Host's tool path in an interactive, non-login shell. Your interactive shell configuration can still change that path. To check the tools from SSH, run the following commands in the extracted directory.
+
+```sh
+./bin/npm --version
+./bin/npx --version
+./bin/uvx --version
+./bin/rg --version
+```
+
+These commands leave the system PATH unchanged. New npm and Python packages can require network access. Install your own Git and Agent CLIs outside the extracted directory so they survive upgrades.
 
 ## Connect from your computer
 

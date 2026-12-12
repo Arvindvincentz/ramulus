@@ -26,7 +26,7 @@ const prefix = `${platform.name.replace("@ramulus-ai/", "ramulus-ai-")}-`;
 const files = readdirSync(packed).filter((name) => name.startsWith(prefix) && name.endsWith(suffix));
 assert.equal(files.length, 1, "Expected one matching Host package");
 const version = files[0].slice(prefix.length, -suffix.length);
-const cwd = mkdtempSync(join(tmpdir(), "ramulus-smoke-"));
+const cwd = mkdtempSync(join(tmpdir(), portable ? "ramulus portable " : "ramulus-smoke-"));
 const home = join(cwd, "user");
 const windows = process.platform === "win32";
 const port = await freePort();
@@ -73,10 +73,44 @@ async function freePort() {
   return port;
 }
 
-function run(bin, args) {
-  const res = spawnSync(bin, args, { ...options, encoding: "utf8", timeout: 60_000, shell: windows && bin === "npm" });
+function run(bin, args, directory = cwd) {
+  const res = spawnSync(bin, args, {
+    ...options,
+    cwd: directory,
+    encoding: "utf8",
+    timeout: 60_000,
+    shell: windows && bin === "npm",
+  });
   if (res.status !== 0) throw new Error(`Host smoke failed at ${args[0]} (${res.error?.code ?? res.status})`);
   return res.stdout;
+}
+
+function checkPortableTools(project) {
+  const npmDir = join(pkg, "lib/node_modules/npm");
+  const npm = JSON.parse(readFileSync(join(npmDir, "package.json"), "utf8"));
+  assert.deepEqual(readFileSync(join(pkg, "legal/npm-LICENSE.txt")), readFileSync(join(npmDir, "LICENSE")));
+  assert.ok(readFileSync(join(pkg, "legal/npm-dependencies.txt"), "utf8").includes(`npm ${npm.version}`));
+  for (const command of ["npm", "npx"]) assert.equal(run(join(pkg, "bin", command), ["--version"]).trim(), npm.version);
+  for (const tool of ["uv", "uvx", "rg"]) run(join(pkg, "bin", tool), ["--version"]);
+
+  // Exercise an offline tool exactly as a project-local CLI would be installed and invoked.
+  const tool = join(project, "fixture");
+  mkdirSync(tool);
+  writeFileSync(join(project, "package.json"), '{"private":true}');
+  writeFileSync(
+    join(tool, "package.json"),
+    JSON.stringify({ name: "ramulus-local-tool", version: "1.0.0", bin: "run.js" }),
+  );
+  writeFileSync(join(tool, "run.js"), "#!/usr/bin/env node\nconsole.log(process.execPath, process.argv[2]);\n", {
+    mode: 0o755,
+  });
+  run(
+    join(pkg, "bin/npm"),
+    ["install", "--offline", "--ignore-scripts", "--no-fund", "--no-audit", "./fixture"],
+    project,
+  );
+  const output = run(join(pkg, "bin/npx"), ["--offline", "--no", "ramulus-local-tool", "two words"], project);
+  assert.equal(output.trim(), `${join(pkg, "bin/node")} two words`);
 }
 function cli(...args) {
   const result = JSON.parse(run(bin, [...entry, "cli", ...args, "--json"]));
@@ -175,18 +209,22 @@ try {
   const { projectId } = cli("project", "create", "npm");
   const project = join(cwd, "example");
   mkdirSync(project);
+  if (portable) checkPortableTools(project);
   const { workspaceId } = cli("workspace", "add", project, "--project", projectId, "--name", "example");
-  cli("terminal", "open", workspaceId, "--name", "smoke", "--cmd", "echo ramulus-host>proof.txt");
+  const command = portable
+    ? "npm --version && uv --version && uvx --version && rg --version && npx --offline --no ramulus-local-tool ramulus-host >proof.tmp && mv proof.tmp proof.txt"
+    : "echo ramulus-host>proof.txt";
+  cli("terminal", "open", workspaceId, "--name", "smoke", "--cmd", command);
   const proof = join(project, "proof.txt");
-  for (let i = 0; i < 80 && !existsSync(proof); i++) await delay(100);
-  assert.equal(readFileSync(proof, "utf8").trim(), "ramulus-host");
+  for (let i = 0; i < 200 && !existsSync(proof); i++) await delay(100);
+  assert.equal(readFileSync(proof, "utf8").trim(), portable ? `${join(pkg, "bin/node")} ramulus-host` : "ramulus-host");
   await stop();
   await start();
   await checkSession();
   assert.ok(cli("project", "list").projects.some((p) => p.id === projectId));
   assert.equal(existsSync(join(home, ".ramulus")), false);
   console.log(
-    `${platform.name}@${version} verified ${portable ? "portable" : "installed"} Host, Web, CLI, pairing, terminal and restart`,
+    `${platform.name}@${version} verified ${portable ? "portable" : "installed"} Host, Web, CLI, pairing, terminal and restart${portable ? ", offline npm install and npx" : ""}`,
   );
 } finally {
   await stop();

@@ -186,11 +186,13 @@ async function main() {
     if (error.code === "ENOENT") return fail(t("Start this Host first.", "请先启动对应的 Host。"), 1);
     return fail(invalidProfile().message);
   }
-  const bin = existsSync(join(root, "ramulus-host")) ? "./ramulus-host" : "ramulus-host";
+  const portable = existsSync(join(root, "ramulus-host"));
+  const bin = portable ? "./ramulus-host" : "ramulus-host";
   const env = runtimeEnv(root, home, port, process.env);
   for (const key of Object.keys(process.env)) if (/^RAMULUS_/i.test(key)) delete process.env[key];
   Object.assign(process.env, env);
   if (mode === "serve") {
+    if (portable) process.env.RAMULUS_PORTABLE_HOST = "1";
     process.argv = [process.execPath, join(root, "host/main.mjs")];
     try {
       await import("./host/main.mjs");

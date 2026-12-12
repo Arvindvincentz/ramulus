@@ -13,6 +13,8 @@ npx --yes --ignore-scripts ramulus-ai@beta
 - **工作台与命令行** · 运行 `npm install -g --ignore-scripts ramulus-ai@beta`，即可使用下文中的 `ramulus-ai` 命令。
 - **服务器** · 运行 `npm install -g --ignore-scripts @ramulus-ai/host@beta`，即可使用 `ramulus-host` 命令，默认执行 `serve`。
 
+两个命令共用同一套启动器和独立 Host。需要配合桌面端或在本机打开浏览器时选 `ramulus-ai`。独立服务器可以选 `@ramulus-ai/host`。刚装好的 Linux 机器可以直接用[便携版 Host](#通过-ssh-连接-linux)，它自带 Node 和网页资源，支持离线启动。
+
 独立 Host 支持搭载 Apple 芯片或 Intel 处理器的 Mac、Windows x64 和使用 glibc 的 Linux x64。若无法访问 npm 注册表，可从 [GitHub 下载 Beta 2 压缩包](https://github.com/ramulus-ai/ramulus/releases/tag/npm-v0.1.0-beta.2)，对照 `SHA256SUMS` 核对 SHA-256 后运行 `npm install -g --ignore-scripts ./ramulus-ai-0.1.0-beta.2.tgz`。
 
 | 命令 | 功能 |

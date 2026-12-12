@@ -14,7 +14,28 @@ cd ramulus-host
 ./ramulus-host
 ```
 
-无需管理员权限、npm、桌面应用或系统服务。请保留此终端。如果用的是平台专用 npm 包，请准备 Node 24.x，最低版本为 24.22.2，运行下文命令时去掉 `./` 前缀。
+请保留此终端。无需管理员权限、系统 Node、桌面应用或系统服务。如果用的是平台专用 npm 包，请准备 Node 24.x，最低版本为 24.22.2，运行下文命令时去掉 `./` 前缀。
+
+## 选择安装方式
+
+同一版本的三种安装方式使用相同的 Host 和 Web 工作台。每台服务器选一种即可。
+
+- **Linux 便携包**内置运行环境和网页资源，x64 和 ARM64 均可离线启动。升级时将新版解压到新目录。
+- **`ramulus-ai@beta`** 是通用 npm 启动器，可复用桌面端、用浏览器打开工作台，或执行 `ramulus-ai serve` 启动独立 Host。
+- **`@ramulus-ai/host@beta`** 使用同一套 npm 启动器，默认启动独立 Host。两种 npm 入口都需要 Node 和 tar。如果没有缓存或预先准备的离线包，首次使用会下载并校验对应平台的 Host。npm Beta 2 在 Linux 上仅支持 x64。
+
+## 内置工具
+
+便携版 Beta 3 自带 Node、`uv`、`uvx` 和 `rg`。从便携版 Beta 4 开始，还包含 npm 和 npx。新版工作台终端以交互式非登录 Shell 启动，继承 Host 的工具路径。个人交互式 Shell 配置仍可修改该路径。也可以在 SSH 中进入解压目录，运行以下命令检查工具。
+
+```sh
+./bin/npm --version
+./bin/npx --version
+./bin/uvx --version
+./bin/rg --version
+```
+
+这些命令不会修改系统 PATH。获取新的 npm 包或 Python 包可能需要联网。请将 Git 和需要的 Agent 命令行装在解压目录之外，方便升级时保留。
 
 ## 从自己的电脑连接
 
