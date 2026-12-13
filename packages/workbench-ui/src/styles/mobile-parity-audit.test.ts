@@ -236,6 +236,23 @@ describe("Mobile/H5 parity & anti-drift static audit", () => {
   });
 
   it.each([
+    [undefined, "off"],
+    ["unknown", "off"],
+    ["auto", "auto"],
+    ["standard", "standard"],
+    ["large", "large"],
+  ])("applies corner fit %s as %s before mount", (cornerFit, expected) => {
+    const root = document.createElement("html");
+    runInNewContext(generateWorkbenchBootScript(), {
+      document: { documentElement: root, querySelector: () => null },
+      window: { matchMedia: () => ({ matches: false }) },
+      localStorage: { getItem: () => JSON.stringify({ state: { prefs: { cornerFit } } }) },
+      navigator: { language: "en" },
+    });
+    expect(root.dataset.cornerFit).toBe(expected);
+  });
+
+  it.each([
     [75, false, "0.75"],
     [0, false, "0"],
     [75, true, "0"],

@@ -62,20 +62,23 @@ describe("mobile large-corner adaptation, floating sheets & H5 fullscreen contro
       render(<Workbench store={store} platform={platform} synthetic />);
       const root = document.documentElement;
       expect(root.dataset.tier).toBe("mobile");
-      expect(root.dataset.cornerFit).toBe("auto");
-      expect(root.dataset.sheetFloat).toBe("on");
+      expect(root.dataset.cornerFit).toBe("off");
+      expect(root.dataset.sheetFloat).toBeUndefined();
       expect(root.dataset.fullscreen).toBeUndefined();
 
       // Switch to More tab -> verify Screen Corner Fit + quick H5 Fullscreen controls appear
       fireEvent.click(screen.getByRole("button", { name: "更多" }));
       expect(screen.getByText("屏幕圆角避让")).toBeTruthy();
 
-      // Enter H5 fullscreen from More quick control -> activates automatic corner clearance
+      // Entering fullscreen keeps corner fit off until the user opts in.
+      expect(screen.getByRole("button", { name: "关闭", pressed: true })).toBeTruthy();
       const enterFsBtn = screen.getByRole("button", { name: "进入全屏" });
       await act(async () => {
         fireEvent.click(enterFsBtn);
       });
       expect(root.dataset.fullscreen).toBe("true");
+      expect(root.dataset.cornerFit).toBe("off");
+      expect(root.dataset.sheetFloat).toBeUndefined();
       expect(screen.getByRole("button", { name: "退出全屏" })).toBeTruthy();
 
       // Switch preset to Large -> 54px nominal bezel -> 44px concentric sheet bottom radius
@@ -98,6 +101,8 @@ describe("mobile large-corner adaptation, floating sheets & H5 fullscreen contro
 
       // Back to Auto with native Android 12+ RoundedCorner reported -> tracks exact hardware corners
       fireEvent.click(screen.getByRole("button", { name: "自动" }));
+      expect(root.dataset.cornerFit).toBe("auto");
+      expect(root.dataset.sheetFloat).toBe("on");
       act(() => {
         setNativeDisplayCorners({ topLeft: 50, topRight: 50, bottomRight: 50, bottomLeft: 50 });
       });

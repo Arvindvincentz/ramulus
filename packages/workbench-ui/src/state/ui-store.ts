@@ -23,6 +23,7 @@ import { DEFAULT_LOCALE_PREFERENCE, isLocalePreference, type LocalePreference } 
 import { createContext, useContext, useSyncExternalStore } from "react";
 import { createStore, type StoreApi, useStore } from "zustand";
 import {
+  CORNER_FIT_DEFAULT,
   GLASS_DARK_DEFAULT,
   GLASS_DEFAULT,
   STAGE_SCALE_DEFAULT,
@@ -1051,7 +1052,7 @@ export function defaultPrefs(): Prefs {
     zoom: 1,
     stageScale: STAGE_SCALE_DEFAULT,
     textScale: "standard",
-    cornerFit: "auto",
+    cornerFit: CORNER_FIT_DEFAULT,
     fontSmoothing: "antialiased",
     hapticsEnabled: true,
     scrollDismissKeyboard: true,

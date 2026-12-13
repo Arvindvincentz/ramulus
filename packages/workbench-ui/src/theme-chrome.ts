@@ -61,6 +61,7 @@ export const STAGE_GLASS_FOLLOW_RATIO = 0.35;
 export const STAGE_SCALE_MIN = 0.75;
 export const STAGE_SCALE_MAX = 1.5;
 export const STAGE_SCALE_DEFAULT = 1;
+export const CORNER_FIT_DEFAULT = "off";
 
 export function defaultGlassForAppearance(appearance: BootAppearance): number {
   return appearance === "dark" ? GLASS_DARK_DEFAULT : GLASS_DEFAULT;
@@ -168,7 +169,7 @@ export function generateWorkbenchBootScript(): string {
     '  let density = "standard";',
     '  let readingWidth = "standard";',
     '  let textScale = "standard";',
-    '  let cornerFit = "auto";',
+    `  let cornerFit = ${JSON.stringify(CORNER_FIT_DEFAULT)};`,
     '  let fontSmoothing = "antialiased";',
     "  let zoom = 1;",
     "  let proseSize = 15;",
