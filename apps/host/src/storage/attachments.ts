@@ -706,46 +706,9 @@ export class AttachmentStore {
   /** Delete unbound attachments older than `maxAgeMs`; unlink physical blobs only when DB refcount hits zero. */
   gcOrphans(maxAgeMs = 24 * 60 * 60_000): number {
     const cutoff = this.now() - maxAgeMs;
-    const rawOrphans = this.db
+    const orphans = this.db
       .stmt<[number], AttachmentRow>("SELECT * FROM attachments WHERE bound_at IS NULL AND created_at < ?")
       .all(cutoff);
-    if (rawOrphans.length === 0) return 0;
-
-    // Retain unbound attachments actively referenced by cross-device synced drafts.
-    const draftAttachmentIds = new Set<string>();
-    const draftRows = this.db
-      .stmt<[], { attachments_json: string; captures_json: string }>(
-        "SELECT attachments_json, captures_json FROM synced_drafts",
-      )
-      .all();
-    for (const row of draftRows) {
-      try {
-        const atts = JSON.parse(row.attachments_json) as unknown;
-        if (Array.isArray(atts)) {
-          for (const a of atts) {
-            if (a && typeof a === "object" && typeof (a as { id?: unknown }).id === "string") {
-              draftAttachmentIds.add((a as { id: string }).id);
-            }
-          }
-        }
-      } catch {
-        /* ignore malformed json */
-      }
-      try {
-        const caps = JSON.parse(row.captures_json) as unknown;
-        if (Array.isArray(caps)) {
-          for (const c of caps) {
-            const ref = c && typeof c === "object" ? (c as { ref?: unknown }).ref : null;
-            if (ref && typeof ref === "object" && typeof (ref as { id?: unknown }).id === "string") {
-              draftAttachmentIds.add((ref as { id: string }).id);
-            }
-          }
-        }
-      } catch {
-        /* ignore malformed json */
-      }
-    }
-    const orphans = rawOrphans.filter((row) => !draftAttachmentIds.has(row.id));
     if (orphans.length === 0) return 0;
 
     const del = this.db.stmt<[string]>("DELETE FROM attachments WHERE id = ?");

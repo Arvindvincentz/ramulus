@@ -138,7 +138,6 @@ export function attachRefToPetComposer(
       text: nextText,
       matterId: api.host.getState().petDrafts?.[petId]?.matterId ?? null,
       mode: "queue",
-      deviceId: null,
     });
   }
 

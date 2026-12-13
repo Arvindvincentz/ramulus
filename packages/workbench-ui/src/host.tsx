@@ -8,8 +8,7 @@ import {
   type HostState,
   type HostStore,
 } from "@ramulus/client";
-import type { CommandInput, CommandType, Item, Receipt, SyncedDraft, SyncedDraftScope } from "@ramulus/core";
-import { syncedDraftKey } from "@ramulus/core";
+import type { CommandInput, CommandType, Item, Receipt } from "@ramulus/core";
 import {
   type Context,
   createContext,
@@ -171,25 +170,6 @@ export function useStreamingItem<T extends Item | undefined>(item: T, active: bo
     [active, item],
   );
   return useConversationSnapshot(store, active ? item?.agentId : undefined, select);
-}
-
-/**
- * Per-target granular subscription to a Host cross-device synced draft (`agent`, `new_agent`, or `pet`).
- * Fires ONLY when this exact target's synced draft changes — zero cross-pane or sidebar re-renders.
- */
-export function useSyncedDraft(scope: SyncedDraftScope, targetId: string | null | undefined): SyncedDraft | null {
-  const store = useHostStore();
-  const key = targetId ? syncedDraftKey(scope, targetId) : null;
-  const subscribe = useCallback(
-    (listener: () => void) => {
-      if (!key) return () => {};
-      if (store.subscribeSyncedDraft) return store.subscribeSyncedDraft(key, listener);
-      return store.subscribe(listener);
-    },
-    [key, store],
-  );
-  const getSnapshot = useCallback(() => (key ? (store.getState().syncedDrafts?.[key] ?? null) : null), [key, store]);
-  return useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
 }
 
 /**

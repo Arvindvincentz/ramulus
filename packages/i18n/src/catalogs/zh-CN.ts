@@ -1278,6 +1278,7 @@ export const zhCN = {
   "composer.attach.label": "添加",
   "composer.attach.image": "添加图片…",
   "composer.attach.imageUnsupported": "当前执行器不支持图片输入",
+  "composer.attach.missing": "附件已失效，请检查并重新添加缺失的原文件后再发送。",
   "composer.attach.tooLarge": "文件大小超出 20 MB 限制",
   "composer.attach.file": "添加文件…",
   "composer.attach.fileUnsupported": "当前执行器不支持文件附件",
@@ -1448,7 +1449,9 @@ export const zhCN = {
   "draft.note": "发送首条消息时创建会话，未发送草稿与常用偏好会自动保留。",
   "draft.stashedToast": "未发送草稿已暂存，下次新建 Agent 时自动恢复",
   "draft.restoredToast": "已恢复上次未发送的草稿",
-  "draft.stashedBannerTitle": "上次未发送的草稿",
+  "draft.restoreSaved": "恢复已保存的草稿",
+  "draft.discardSaved": "丢弃暂存草稿",
+  "draft.discardedSaved": "已丢弃暂存草稿",
   "draft.noWorkspace": "还没有可用的工作区",
   "draft.noWorkspaceBody": "先添加一个 Host 上的文件夹作为工作区。",
   "draft.wsUnavailable": "工作区暂时不可用：{why}",
@@ -3032,9 +3035,8 @@ export const zhCN = {
   "set.host": "本机与连接",
   "set.computer": "电脑控制",
   "set.data": "同步与数据",
-  "set.data.lead": "管理跨端偏好与草稿同步、本地偏好备份，以及对话导入与加密备份。",
-  "set.data.remoteOnlyNote":
-    "对话导入与 Host 加密备份仅在运行本机 Host 的电脑端可用；跨端偏好与草稿同步在此设备正常生效。",
+  "set.data.lead": "管理跨端偏好同步、本地偏好备份，以及对话导入与加密备份。",
+  "set.data.remoteOnlyNote": "对话导入与 Host 加密备份仅在运行本机 Host 的电脑端可用；跨端偏好同步在此设备正常生效。",
   "set.about": "关于与更新",
   "set.about.lead": "查看当前版本、软件更新、更新日志与使用帮助。",
   "set.rootSub.general": "语言、窗口布局、桌面应用与对话交互",
@@ -5731,9 +5733,6 @@ export const zhCN = {
   "set.sync.now": "立即同步",
   "set.sync.done": "已与 Host 完成同步",
   "set.sync.failed": "同步失败：{message}",
-  "set.sync.drafts": "跨设备同步未发送草稿",
-  "set.sync.draftsSub":
-    "将未发送的对话、新建 Agent 与 Pet 草稿随 Host 同步，便于在其他设备继续编辑；发送或清空后自动清除",
   "set.backup.export": "导出个人配置包",
   "set.backup.exportSub": "导出便携主题、内置字体族、权限默认与编辑习惯（不含任何 API 密钥、凭据或 Host 运行策略）。",
   "set.backup.exportBtn": "导出 JSON",
@@ -6698,7 +6697,6 @@ export const zhCN = {
   "computer.wizard.linux.restartNeededHint":
     "Linux 权限已更新。请点击「重新检测」或重启 Ramulus 电脑控制以使新授权生效。",
 
-  // Wave 4 Track C — Extended Device Capabilities
   "hostAccess.cap.pet": "使用 Pet 伴侣",
   "hostAccess.cap.petDesc": "允许在远端与 Ramulus Pet 交互、管理伴侣偏好与记忆。",
   "hostAccess.cap.plans": "管理定时计划",
@@ -6712,7 +6710,6 @@ export const zhCN = {
   "host.invite.presetPhoneFull": "我的设备（完整控制）",
   "host.invite.presetPhoneFullDesc": "一步到位：日常开发、远程控屏、跨端派发与本机管理全部就绪",
 
-  // Wave 4 Track C — One-Click Web/LAN QR Pairing
   "pair.qr.title": "网页与局域网扫码配对",
   "pair.qr.sub": "一键生成一次性配对二维码，用同一网络下的手机或浏览器扫码即可连接。",
   "pair.qr.generate": "生成配对二维码",
@@ -6769,7 +6766,6 @@ export const zhCN = {
   "host.invite.copiedBtn": "已复制",
   "host.invite.copyFailed": "无法写入剪贴板，请展开下方原始邀请文本手动复制。",
 
-  // Wave 4 Track C — Visual Remote Access & Discovery
   "remoteAccess.title": "远程访问",
   "remoteAccess.tip": "通过端到端加密 Relay、局域网直连或 Tailscale 跨网络访问本机 Host。",
   "remoteAccess.lanEnabled": "允许局域网连接",
@@ -6857,7 +6853,6 @@ export const zhCN = {
   "remoteAccess.loadFailed": "无法读取远程访问设置：{message}",
   "remoteAccess.unavailable": "当前 Host 暂不支持远程访问配置。",
 
-  // Wave 4 Track C — Web/H5 Step-Up Admin Unlock
   "stepUp.title": "解锁管理员控制（12 小时）",
   "stepUp.sub": "远端浏览器会话需通过本机一次性 6 位验证码提权后，方可管理账号、Agent 软件与远程访问设置。",
   "stepUp.unlockBtn": "解锁管理员控制（12 小时）",
@@ -6874,7 +6869,6 @@ export const zhCN = {
   "stepUp.successToast": "已解锁管理员控制（有效期 12 小时）",
   "stepUp.invalidCode": "请输入 6 位验证码",
 
-  // Wave 4 Track C — Offline Outbox Queue
   "outbox.queueBtn": "离线排队",
   "outbox.queueTip": "存入离线发件箱 — 恢复连接后自动发送",
   "outbox.queueAria": "离线排队发送消息",
@@ -6887,32 +6881,6 @@ export const zhCN = {
   "outbox.retry": "重试",
   "outbox.cancel": "取消",
   "outbox.queuedToast": "已加入离线发件箱，恢复连接后自动发送",
-
-  // Wave 4 Track C — Cross-Device Continuity
-  "continuity.resumeDraft": "来自其他设备的草稿",
-  "continuity.fromDevice": "来自 {device} 的草稿",
-  "continuity.conflictBadge": "本机也有草稿",
-  "continuity.applyDraft": "填入",
-  "continuity.appendDraft": "追加",
-  "continuity.replaceDraft": "替换",
-  "continuity.dismissDraft": "丢弃同步草稿",
-  "continuity.dismissLocalDraft": "丢弃暂存草稿",
-  "continuity.expandDraft": "展开全文",
-  "continuity.collapseDraft": "收起",
-  "continuity.attachmentsOnly": "{n} 个附件",
-  "continuity.moreItems": "+{n} 项",
-  "continuity.linesCount": "{n} 行",
-  "continuity.replacedToast": "已替换本地草稿",
-  "continuity.appendedToast": "已追加来自 {device} 的草稿",
-  "continuity.appendedGenericToast": "已追加同步草稿",
-  "continuity.discardedToast": "已丢弃来自 {device} 的草稿",
-  "continuity.discardedGenericToast": "已丢弃同步草稿",
-  "continuity.discardedLocalToast": "已丢弃暂存草稿",
-  "continuity.discardFailed": "丢弃同步草稿失败：{message}",
-  "continuity.badgeTip": "来自 {device} 的草稿：{preview}",
-  "continuity.badgeTipGeneric": "来自其他设备的草稿：{preview}",
-  "continuity.badgeShort": "{device} 草稿",
-  "continuity.badgeShortGeneric": "同步草稿",
 
   // Auth Wizard & Accounts presets (i18n migration)
   "auth.fallback.gatewayLabel": "API Key / 自定义模型网关",
@@ -10352,8 +10320,6 @@ export const zhCN = {
   "cloudSync.handoffStartCta": "从已解锁设备授权",
   "cloudSync.handoffUnlocked": "已通过设备安全交接解锁同步库",
   "cloudSync.handoffWaitingHint": "请在已解锁的设备中输入以下 6 位短码（90 秒内有效）：",
-  "cloudSync.ns.drafts": "未发送草稿",
-  "cloudSync.ns.draftsSub": "跨设备加密备份正在编辑的未发送草稿",
   "cloudSync.ns.prompt_templates": "常用 Prompt 模板",
   "cloudSync.ns.prompt_templatesSub": "可复用的个人提示词片段与指令模板",
   "cloudSync.ns.workspace_blueprints": "换机工作区蓝图",
@@ -10365,12 +10331,11 @@ export const zhCN = {
   "cloudSync.shareMeta": "{size} · 有效期至 {expires}",
   "cloudSync.quickShareMessage": "生成零知识加密分享链接",
   "cloudSync.portableTitle": "已同步的换机蓝图与便携资产",
-  "cloudSync.portableSub": "已从零知识加密库在本地解密。可一键复制 git clone 命令、恢复草稿或导出离线 JSON。",
+  "cloudSync.portableSub": "已从零知识加密库在本地解密。可一键复制 git clone 命令或导出离线 JSON。",
   "cloudSync.portableExportCta": "导出 JSON",
   "cloudSync.portableExported": "已导出便携同步快照 JSON",
   "cloudSync.portableTabWorkspaces": "工作区蓝图",
   "cloudSync.portableTabLibrary": "资产库",
-  "cloudSync.portableTabDrafts": "草稿",
   "cloudSync.portableTabPets": "Pet 人设",
   "cloudSync.portableEmpty": "此分类暂无已解密记录。开启对应同步项后点击「立即同步」即可拉取。",
   "cloudSync.portableNoRemote": "本地工作区（无 Git 远端）",
@@ -10379,8 +10344,6 @@ export const zhCN = {
   "cloudSync.portableCloneCopied": "已复制 git clone 命令",
   "cloudSync.portableCopy": "复制",
   "cloudSync.portableCopied": "已复制到剪贴板",
-  "cloudSync.portableRestoreDraft": "恢复到输入框",
-  "cloudSync.portableDraftRestored": "草稿已恢复到当前工作区输入框",
   "cloudBilling.title": "套餐分级、配额与订阅",
   "cloudBilling.plan.free": "免费版 Free",
   "cloudBilling.plan.plus": "Plus",
@@ -10389,7 +10352,7 @@ export const zhCN = {
   "cloudBilling.global": "国际版 · 美元",
   "cloudBilling.cnPreview":
     "大陆版即将推出，价格和权益可能调整。使用自己的设备，主机和模型费用另计。计划支持微信支付和支付宝按月预付，到期手动续费。",
-  "cloudBilling.cnPlus": "远程连接、审批提醒与草稿同步。",
+  "cloudBilling.cnPlus": "远程连接与审批提醒。",
   "cloudBilling.cnPro": "远程浏览器预览、技能库同步与版本历史。",
   "cloudBilling.cnMax": "多机任务汇总、邮件摘要和更高的画面转发额度。",
   "cloudBilling.cnMinimum": "每月最低 ¥58，主机另计",
@@ -10464,7 +10427,7 @@ export const zhCN = {
   "cloudAccount.signInDialogSub": "账号完全可选 — 本机 Host、局域网、Tailscale 与二维码配对无需账号也能完整使用。",
   "cloudAccount.continueLocalOnly": "继续仅本地使用",
   "cloudAccount.perkZeroQr": "一键发现并连接你的 Mac 与服务器，免扫码、免手填 IP",
-  "cloudAccount.perkE2eeSync": "偏好设置、Skills、角色与草稿零知识端到端加密同步",
+  "cloudAccount.perkE2eeSync": "偏好设置、Skills和角色的零知识端到端加密同步",
   "cloudAccount.perkPushShare": "跨设备审批推送提醒，以及零知识 #k= 加密分享链接",
   "cloudAccount.pickHostSub": "选择账号下在线的电脑 Host，一键即可安全连接。",
   "cloudAccount.signedInToast": "已登录为 {name}",

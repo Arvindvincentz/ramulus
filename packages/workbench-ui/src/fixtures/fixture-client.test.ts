@@ -3,7 +3,6 @@
 import { createHostStore } from "@ramulus/client";
 import {
   CarriedContextBundle,
-  type ContinuityDraftStreamEvent,
   type HistoryIndexStreamEvent,
   type HostEvent,
   type ItemKind,
@@ -130,7 +129,6 @@ describe("fixture client", () => {
       | SlashCommandsStreamEvent
       | WorkspaceChangesStreamEvent
       | HistoryIndexStreamEvent
-      | ContinuityDraftStreamEvent
       | McpOAuthStreamEvent
     )[] = [];
     const reader = (async () => {

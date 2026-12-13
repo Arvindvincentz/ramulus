@@ -10,9 +10,9 @@ import {
   type PetConversationState,
   type PetDelegationTarget,
   type PetFilesResult,
+  type PetLocalDraft,
   type PetMarketPreflightResult,
   type PetOutboxItem,
-  type PetSyncedDraft,
   type PetTriggerPreviewResult,
   type PetTurnTracePage,
 } from "@ramulus/client";
@@ -545,7 +545,7 @@ export function useSelectedPetConfig(petId: string | null | undefined) {
   return { config, hostDefaults, loading, error, refresh: () => refresh(true) };
 }
 
-/** Granular Pet stream hook: virtualized public messages, phase bar, Outbox, synced draft, and 1.2s reconnect state. */
+/** Granular Pet stream hook: virtualized public messages, phase bar, Outbox, local draft, and 1.2s reconnect state. */
 export function usePetStream(
   petId: string | null | undefined,
   matterId?: string | null,
@@ -598,7 +598,7 @@ export function usePetStream(
     ),
   );
 
-  const draft: PetSyncedDraft | null = useSyncExternalStore(
+  const draft: PetLocalDraft | null = useSyncExternalStore(
     subscribe,
     useCallback(
       () => (includeDraft && petId ? (hostStore.getState().petDrafts?.[petId] ?? null) : null),
@@ -692,7 +692,6 @@ export function usePetStream(
           text,
           matterId: opts?.matterId !== undefined ? opts.matterId : (matterId ?? null),
           mode: opts?.mode ?? "queue",
-          deviceId: null,
         });
       };
       if (opts?.immediate) flush();
@@ -858,8 +857,8 @@ function subscribePetOrNoop(
   return hostStore.subscribePet ? hostStore.subscribePet(petId, l, false) : hostStore.subscribe(l);
 }
 
-/** Narrow synced-draft subscription for PetComposer so typing/draft sync never re-renders PetTalkView or PetStream. */
-export function usePetDraft(petId: string | null | undefined, enabled = true): PetSyncedDraft | null {
+/** Narrow local draft subscription for PetComposer so typing never re-renders PetTalkView or PetStream. */
+export function usePetDraft(petId: string | null | undefined, enabled = true): PetLocalDraft | null {
   const hostStore = useHostStore();
   const subscribe = useCallback(
     (l: () => void) => (enabled ? subscribePetOrNoop(hostStore, petId, l) : NOOP_PET_UNSUB),
@@ -880,7 +879,7 @@ function isUnansweredQuestion(m: PetPublicMessage): boolean {
 
 /**
  * Lightweight selector for unanswered Pet questions (used by PetPanel without subscribing to
- * streaming message deltas, phase ticks, outbox, or draft sync).
+ * streaming message deltas, phase ticks, outbox, or draft edits).
  */
 export function usePetPendingQuestions(petId: string | null | undefined) {
   const hostStore = useHostStore();

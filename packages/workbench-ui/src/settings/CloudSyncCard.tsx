@@ -20,7 +20,7 @@ import {
   saveStoredSyncKey,
   sealSyncKeyForHandoff,
 } from "@ramulus/client";
-import type { CloudSyncNamespace, CloudSyncVaultStatus } from "@ramulus/core";
+import { ALL_CLOUD_SYNC_NAMESPACES, type CloudSyncNamespace, type CloudSyncVaultStatus } from "@ramulus/core";
 import { type FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { formatUserError } from "../errors.ts";
 import { useT } from "../i18n.tsx";
@@ -457,7 +457,7 @@ export function CloudSyncCard({ cloudClient: injectedClient, kdfIterationsOverri
 
   const totalCloudRecords = useMemo(() => {
     if (!vaultStatus?.recordCounts) return 0;
-    return Object.values(vaultStatus.recordCounts).reduce((sum, n) => sum + n, 0);
+    return ALL_CLOUD_SYNC_NAMESPACES.reduce((sum, ns) => sum + (vaultStatus.recordCounts[ns] ?? 0), 0);
   }, [vaultStatus]);
 
   const isConfigured = Boolean(vaultStatus?.configured && vaultStatus.vault);

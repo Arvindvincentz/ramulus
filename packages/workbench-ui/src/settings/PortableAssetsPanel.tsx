@@ -1,17 +1,14 @@
 // E2EE Swap-Machine Blueprints & Portable Synced Assets Restore Drawer inside CloudSyncCard.
-// Reads decrypted local portable snapshots (workspace blueprints, library items, drafts, pet personas)
-// and offers 1-click git clone copy, draft restore into composer, and offline JSON export.
 import { useEffect, useMemo, useState } from "react";
 import { useT } from "../i18n.tsx";
 import { Icon } from "../icons.tsx";
 import { type PortableSyncSnapshot, readPortableSyncSnapshot } from "../model/use-cloud-e2ee-sync.ts";
 import { saveClientFile } from "../platform-io.ts";
-import { draftKey } from "../shell/api.ts";
 import { useShell } from "../shell/context.ts";
 import { Disclosure } from "../ui/Disclosure.tsx";
 import { writeClipboardText } from "../workbench/actions.tsx";
 
-type PortableTab = "workspace_blueprints" | "library" | "drafts" | "pet_personas";
+type PortableTab = "workspace_blueprints" | "library" | "pet_personas";
 
 function isSafeCloneUrl(raw: unknown): raw is string {
   if (typeof raw !== "string") return false;
@@ -37,12 +34,11 @@ export function PortableAssetsPanel() {
     () => ({
       workspace_blueprints: Object.keys(snapshot.workspace_blueprints).length,
       library: Object.keys(snapshot.library).length,
-      drafts: Object.keys(snapshot.drafts).length,
       pet_personas: Object.keys(snapshot.pet_personas).length,
     }),
     [snapshot],
   );
-  const totalCount = counts.workspace_blueprints + counts.library + counts.drafts + counts.pet_personas;
+  const totalCount = counts.workspace_blueprints + counts.library + counts.pet_personas;
 
   const handleExportJson = () => {
     void saveClientFile(
@@ -57,23 +53,9 @@ export function PortableAssetsPanel() {
     });
   };
 
-  const handleRestoreDraft = (text: string) => {
-    const activeWs = api.ui.getState().ws ?? api.host.getState().workspaces.find((w) => !w.archived)?.id ?? null;
-    if (!activeWs) {
-      void writeClipboardText(text).then(() => {
-        api.overlays.toast(t("cloudSync.portableCopied"), { kind: "ok" });
-      });
-      return;
-    }
-    const key = draftKey(activeWs);
-    api.ui.getState().set((s) => ({ drafts: { ...s.drafts, [key]: text } }));
-    api.overlays.toast(t("cloudSync.portableDraftRestored"), { kind: "ok" });
-  };
-
   const tabs: Array<{ id: PortableTab; label: string; count: number }> = [
     { id: "workspace_blueprints", label: t("cloudSync.portableTabWorkspaces"), count: counts.workspace_blueprints },
     { id: "library", label: t("cloudSync.portableTabLibrary"), count: counts.library },
-    { id: "drafts", label: t("cloudSync.portableTabDrafts"), count: counts.drafts },
     { id: "pet_personas", label: t("cloudSync.portableTabPets"), count: counts.pet_personas },
   ];
 
@@ -195,42 +177,6 @@ export function PortableAssetsPanel() {
                       <Icon name="copy" cls="xs" />
                       <span>{t("cloudSync.portableCopy")}</span>
                     </button>
-                  </div>
-                );
-              })}
-
-            {tab === "drafts" &&
-              activeEntries.map(([id, rec]) => {
-                const text = typeof rec.text === "string" ? rec.text : "";
-                const preview = text.replace(/\s+/g, " ").trim().slice(0, 110);
-                return (
-                  <div key={id} className="rm-sync-ns-row">
-                    <div className="rm-sync-ns-copy">
-                      <span className="rm-sync-ns-title">{preview || id}</span>
-                      <span className="rm-sync-ns-sub">{text.length} chars</span>
-                    </div>
-                    <div className="rm-sync-acts">
-                      <button
-                        type="button"
-                        className="btn xs primary"
-                        disabled={!text.trim()}
-                        onClick={() => handleRestoreDraft(text)}
-                      >
-                        <span>{t("cloudSync.portableRestoreDraft")}</span>
-                      </button>
-                      <button
-                        type="button"
-                        className="btn xs ghost"
-                        disabled={!text.trim()}
-                        onClick={() => {
-                          void writeClipboardText(text).then(() => {
-                            api.overlays.toast(t("cloudSync.portableCopied"), { kind: "ok" });
-                          });
-                        }}
-                      >
-                        <Icon name="copy" cls="xs" />
-                      </button>
-                    </div>
                   </div>
                 );
               })}

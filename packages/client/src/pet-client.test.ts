@@ -422,7 +422,7 @@ describe("ramulus-pet-v1 IndexedDB cache, scoping, BroadcastChannel, and sweepin
     const resolvedMatter = makePetMatter("pet-1", "mat-3", "resolved");
     await cache1.putPetMatters!(scopeA, "pet-1", [activeMatter, blockedMatter, resolvedMatter]);
 
-    // Write hot memory, synced draft, and outbox item
+    // Write hot memory, local draft, and outbox item
     const memEntry: PetMemoryEntry = {
       id: "mem_abc123",
       tier: "hot",
@@ -448,7 +448,6 @@ describe("ramulus-pet-v1 IndexedDB cache, scoping, BroadcastChannel, and sweepin
       matterId: "mat-1",
       mode: "queue",
       updatedAt: 500,
-      deviceId: "dev-1",
     });
     const outboxItem: PetOutboxItem = {
       commandId: "cmd-offline-1",

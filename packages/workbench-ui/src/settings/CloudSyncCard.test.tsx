@@ -24,7 +24,6 @@ import {
   type CloudSyncVaultMeta,
   type LibraryEntry,
   type PetSummary,
-  type SyncedDraft,
   type Workspace,
 } from "@ramulus/core";
 import { createI18n, translate } from "@ramulus/i18n";
@@ -360,7 +359,7 @@ describe("CloudSyncCard (Zero-Knowledge E2EE Sync UI)", () => {
     });
   });
 
-  it("syncs multi-Host HostDirectory-scoped workspaces, pets, canonical Library entries, and same-Host drafts cleanly against strict cloud-api validation", async () => {
+  it("syncs multi-Host HostDirectory-scoped workspaces, pets and canonical Library entries cleanly against strict cloud-api validation", async () => {
     saveStoredCloudSession(makeSession(MULTIHOST_USER_ID));
     const salt = generateSyncSalt();
     const derived = await deriveSyncKeyMaterial("multi-host-e2ee-passphrase", salt, 100_000);
@@ -395,7 +394,6 @@ describe("CloudSyncCard (Zero-Knowledge E2EE Sync UI)", () => {
       JSON.stringify({
         library: {},
         pet_personas: {},
-        drafts: {},
         prompt_templates: {},
         workspace_blueprints: { [`${macSource}~w-legacy`]: { id: "w-legacy", name: "legacy" } },
       }),
@@ -548,22 +546,6 @@ describe("CloudSyncCard (Zero-Knowledge E2EE Sync UI)", () => {
           updatedAt: 3000,
         } as unknown as PetSummary,
       ],
-      syncedDrafts: {
-        [`agent:${macSource}~a-first1111111`]: {
-          scope: "agent",
-          targetId: `${macSource}~a-first1111111`,
-          workspaceId: `${macSource}~w-0snv9naqtvip`,
-          text: "First unsent draft on Mac",
-          updatedAt: 4000,
-        } as unknown as SyncedDraft,
-        [`agent:${macSource}~a-second222222`]: {
-          scope: "agent",
-          targetId: `${macSource}~a-second222222`,
-          workspaceId: `${macSource}~w-0snv9naqtvip`,
-          text: "Second unsent draft on Mac",
-          updatedAt: 5000,
-        } as unknown as SyncedDraft,
-      },
     };
 
     const fakeHostStore = {
@@ -576,7 +558,6 @@ describe("CloudSyncCard (Zero-Knowledge E2EE Sync UI)", () => {
       reconcileRoutes: false,
     });
     expect(res1).toBeTruthy();
-    // preferences(1) + host_aliases(1) + library(2; localOnly skipped) + pet_personas(1) + drafts(2 distinct!) + workspace_blueprints(2) = 9
     expect([...records.keys()].sort()).toEqual(
       [
         "preferences:global",
@@ -584,13 +565,11 @@ describe("CloudSyncCard (Zero-Knowledge E2EE Sync UI)", () => {
         `library:${macHostId}:lib-b2fq08kvptdj`,
         `library:${tabletHostId}:lib-tablet-skill`,
         `pet_personas:${macHostId}:pet-mochi`,
-        `drafts:agent:${macHostId}:a-first1111111`,
-        `drafts:agent:${macHostId}:a-second222222`,
         `workspace_blueprints:${macHostId}:w-0snv9naqtvip`,
         `workspace_blueprints:${tabletHostId}:w-tablet999999`,
       ].sort(),
     );
-    expect(res1!.pushed).toBe(9);
+    expect(res1!.pushed).toBe(7);
 
     // Every persisted portable snapshot key is valid against CLOUD_SYNC_ID_RE (no raw `%` / `~`)
     const snap = readPortableSyncSnapshot();
@@ -598,7 +577,6 @@ describe("CloudSyncCard (Zero-Knowledge E2EE Sync UI)", () => {
       ...Object.keys(snap.workspace_blueprints),
       ...Object.keys(snap.library),
       ...Object.keys(snap.pet_personas),
-      ...Object.keys(snap.drafts),
     ]) {
       expect(CLOUD_SYNC_ID_RE.test(key)).toBe(true);
     }

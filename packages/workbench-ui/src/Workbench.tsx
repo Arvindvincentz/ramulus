@@ -1453,7 +1453,6 @@ function Root({
             text: nextDraftText,
             matterId: null,
             mode: "queue",
-            deviceId: null,
           });
         }
         if (primaryPet) {
@@ -1949,7 +1948,11 @@ export function Workbench({
       gcTimer = setTimeout(() => {
         gcTimer = null;
         const liveBlobKeys = new Set<string>();
-        for (const list of Object.values(ui.getState().draftMaterials)) {
+        const { draftMaterials, newDraftStash } = ui.getState();
+        for (const list of [
+          ...Object.values(draftMaterials),
+          ...Object.values(newDraftStash).map((stash) => stash.materials),
+        ]) {
           for (const m of list) {
             if ((m.kind === "image" || m.kind === "file") && m.blobKey) liveBlobKeys.add(m.blobKey);
           }

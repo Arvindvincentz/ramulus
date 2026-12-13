@@ -22,7 +22,6 @@ import {
   type PetTokenPrincipal,
   permissionModeAvailable,
   type Receipt,
-  type SyncedDraftScope,
   type WorkspaceArchiveBlocker,
   workspaceNameFromPath,
 } from "@ramulus/core";
@@ -43,7 +42,6 @@ import { executeAgentFork } from "./agents/fork.ts";
 import type { OrchestrationService } from "./agents/orchestration.ts";
 import { type AgentRuntime, RuntimeError } from "./agents/runtime.ts";
 import { CommandError } from "./command-error.ts";
-import type { ContinuityService } from "./continuity.ts";
 import type { KnowledgeCommand, KnowledgeService } from "./knowledge/service.ts";
 import type { LibraryCatalogService } from "./library/catalog.ts";
 import { changeLibrary } from "./library.ts";
@@ -73,7 +71,6 @@ export interface CommandContext {
   profileCatalog?: ProfileCatalog;
   libraryCatalog?: LibraryCatalogService;
   notifications?: NotificationService;
-  continuity?: ContinuityService;
   onLibraryChanged?: () => void;
   onLibrarySkillSaved?: (entryId: string) => void;
   onLibrarySkillRemoved?: (entry: import("@ramulus/core").LibraryEntry, putBack: boolean) => void;
@@ -100,7 +97,6 @@ export interface CommandContext {
     workspaceIds?: readonly string[];
     capabilities?: readonly string[];
     deviceGrant?: DeviceGrant | null;
-    canConsumeSyncedDraft?: () => boolean;
     agentPrincipal?: AgentPrincipal | null;
     petPrincipal?: PetTokenPrincipal | null;
   };
@@ -123,77 +119,6 @@ function commandDigest(cmd: Command): string {
 
 function sameBinding(a: Binding, b: Binding): boolean {
   return a.authorityId === b.authorityId && a.digest === b.digest;
-}
-
-function cleanupSyncedDraftAfterCommand(ctx: CommandContext, cmd: Command, receipt: Receipt): void {
-  const continuity = ctx.continuity;
-  if (!continuity) return;
-  const afterCommit = (publish: () => void) => ctx.repo.afterCommit(publish);
-  const archive = (scope: SyncedDraftScope, targetId: string) =>
-    continuity.deleteDraft(scope, targetId, "archived", null, afterCommit);
-  try {
-    if (cmd.type === "agent.send" || cmd.type === "agent.create" || cmd.type === "pet.send") {
-      const { authority } = ctx;
-      if (!cmd.syncedDraftRevision || authority?.agentPrincipal || authority?.petPrincipal) return;
-      if (authority?.deviceGrant && !authority.canConsumeSyncedDraft?.()) return;
-      // Derive the only eligible draft from the authorized command target.
-      const [scope, targetId] =
-        cmd.type === "agent.send"
-          ? (["agent", cmd.agentId] as const)
-          : cmd.type === "agent.create"
-            ? (["new_agent", cmd.workspaceId] as const)
-            : (["pet", cmd.petId] as const);
-      continuity.deleteDraft(scope, targetId, "sent", cmd.syncedDraftRevision, afterCommit);
-      return;
-    }
-    if (cmd.type === "agent.archive" && cmd.archived) {
-      const affected = (receipt.result?.affectedIds ?? "")
-        .split(",")
-        .map((id) => id.trim())
-        .filter(Boolean);
-      const ids = affected.length > 0 ? affected : [cmd.agentId];
-      for (const id of ids) archive("agent", id);
-      return;
-    }
-    if (cmd.type === "agent.archiveBatch" && cmd.archived) {
-      const affected = (receipt.result?.affectedIds ?? "")
-        .split(",")
-        .map((id) => id.trim())
-        .filter(Boolean);
-      for (const id of affected) archive("agent", id);
-      return;
-    }
-    if (cmd.type === "workspace.archive" && cmd.archived) {
-      archive("new_agent", cmd.workspaceId);
-      return;
-    }
-    if (cmd.type === "worktree.remove") {
-      const removed = (receipt.result?.removedWorkspaceIds ?? "")
-        .split(",")
-        .map((id) => id.trim())
-        .filter(Boolean);
-      const wsIds = removed.length > 0 ? removed : [cmd.workspaceId];
-      for (const id of wsIds) archive("new_agent", id);
-      return;
-    }
-    if (cmd.type === "project.delete") {
-      const removed = (receipt.result?.deletedWorkspaceIds ?? "")
-        .split(",")
-        .map((id) => id.trim())
-        .filter(Boolean);
-      for (const id of removed) archive("new_agent", id);
-      return;
-    }
-    if (cmd.type === "worktree.merge" && cmd.deleteSource) {
-      archive("new_agent", cmd.sourceWorkspaceId);
-      return;
-    }
-    if (cmd.type === "pet.archive") {
-      archive("pet", cmd.petId);
-    }
-  } catch {
-    // Best-effort draft cleanup must never fail an already-accepted command receipt.
-  }
 }
 
 function conflict(commandId: string, at: number): Receipt {
@@ -259,7 +184,6 @@ async function runCommand(ctx: CommandContext, cmd: Command, binding: Binding): 
       }
       const receipt = accept(result);
       repo.saveReceipt(receipt);
-      cleanupSyncedDraftAfterCommand(ctx, cmd, receipt);
       return receipt;
     });
     if (typeof admission !== "function") return admission;
@@ -268,7 +192,6 @@ async function runCommand(ctx: CommandContext, cmd: Command, binding: Binding): 
     const receipt = accept(effectResult ?? null);
     repo.write(() => {
       repo.finishReceipt(receipt);
-      cleanupSyncedDraftAfterCommand(ctx, cmd, receipt);
     });
     return receipt;
   } catch (err) {

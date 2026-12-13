@@ -1886,8 +1886,7 @@
   pointer-events: auto;
 }
 
-/* Unified column measure with the conversation stream above so bubbles, notices,
-   tucked continuity drafts, and the composer share one cohesive architectural axis. */
+/* Keep the composer aligned with the conversation stream. */
 .dock.pet-composer-dock > .dock-in {
   width: 100%;
   max-width: var(--pet-col-width);
@@ -1905,17 +1904,6 @@
    (aligned flush with the conversation stream axis and balanced in the empty sanctuary),
    sculpted with a crisp hairline rim, luminous top highlight, and whisper-tight neutral elevation
    (no muddy edge fog), smoothly blooming into the full composer on focus, attachments, quote, or voice. */
-.dock.pet-composer-dock
-  .continuity-draft:has(+ .composer.pet-composer[data-pet-capsule="true"]:not([data-pet-expanded="true"])) {
-  width: min(calc(100% - 40px), calc(var(--pet-capsule-max-w, 840px) - 40px));
-  margin: 0 auto -18px;
-  padding: 9px 11px 24px;
-}
-
-.dock.pet-composer-dock .continuity-draft + .composer.pet-composer[data-pet-capsule="true"] > .composer-surface {
-  background: var(--raised);
-}
-
 .composer.pet-composer[data-pet-capsule="true"] {
   --pet-capsule-ctl: 36px;
   --pet-capsule-max-w: 840px;

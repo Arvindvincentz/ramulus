@@ -90,11 +90,6 @@ import {
   type StepUpStatus,
   type StepUpVerifyInput,
   type StreamProfile,
-  type SyncedDraft,
-  type SyncedDraftDeleteReason,
-  type SyncedDraftScope,
-  type SyncedDraftUpdate,
-  syncedDraftKey,
   type TailscaleServeEnableInput,
   type TerminalInfo,
   type Turn,
@@ -121,7 +116,6 @@ import {
 } from "./history-federation.ts";
 import {
   type ContextBundleQueryOptions,
-  DraftConflictError,
   type HistoryClient,
   type HistorySearchQuery,
   type HistorySessionsQuery,
@@ -137,8 +131,8 @@ import {
   detectStreamProfile,
   inferDirectRouteKind,
   isLoopbackUrl,
+  type PetLocalDraft,
   type PetOutboxItem,
-  type PetSyncedDraft,
 } from "./local-cache.ts";
 import {
   createRemoteHostConnection,
@@ -186,7 +180,6 @@ interface EntryProjection {
   projectCache: WeakMap<Project, Project>;
   workspaceCache: WeakMap<Workspace, Workspace>;
   executorCache: WeakMap<ExecutorInfo, ExecutorInfo>;
-  syncedDraftCache: WeakMap<SyncedDraft, SyncedDraft>;
 }
 
 export interface HostSourceSummary {
@@ -370,7 +363,6 @@ const NON_TREE_STATE_KEYS = new Set<string>([
   "petCompactions",
   "petHotMemory",
   "petNotifications",
-  "syncedDrafts",
 ] satisfies (keyof HostState)[]);
 
 function scopePetValue<T extends { petId: string }>(value: T, scopeId: (id: string) => string): T {
@@ -796,7 +788,6 @@ export function createHostDirectoryStore(
   const convListeners = new Map<string, Set<() => void>>();
   const observedPetWindows = new Map<string, number>();
   const petListeners = new Map<string, Set<() => void>>();
-  const syncedDraftListeners = new Map<string, Set<() => void>>();
   const projections = new WeakMap<Entry, EntryProjection>();
   const summaryMemos = new WeakMap<Entry, ReturnType<typeof createMemo<HostSourceSummary>>>();
   const lastObservedByEntry = new WeakMap<Entry, string>();
@@ -840,12 +831,11 @@ export function createHostDirectoryStore(
   const memoPetCompactions = createMemo<Readonly<Record<string, readonly PetCompactionProposal[]>>>();
   const memoPetNotifications = createMemo<Readonly<Record<string, readonly PetNotificationDelivery[]>>>();
   const memoPetOutbox = createMemo<Readonly<Record<string, readonly PetOutboxItem[]>>>();
-  const memoPetDrafts = createMemo<Readonly<Record<string, PetSyncedDraft>>>();
+  const memoPetDrafts = createMemo<Readonly<Record<string, PetLocalDraft>>>();
   const memoPetHotMemory = createMemo<Readonly<Record<string, CachedPetHotMemoryRecord>>>();
   const memoKnowledgeSources = createMemo<KnowledgeSource[]>();
   const memoSpecChanges = createMemo<SpecChange[]>();
   const memoNotifications = createMemo<NotificationRecord[]>();
-  const memoSyncedDrafts = createMemo<Readonly<Record<string, SyncedDraft>>>();
   const memoPendingPreviews = createMemo<Readonly<Record<string, AgentPendingPreview>>>();
   const memoComputerSessions = createMemo<ComputerSession[]>();
   const memoTerminals = createMemo<TerminalInfo[]>();
@@ -1243,7 +1233,6 @@ export function createHostDirectoryStore(
         ? previous.workspaceCache
         : new WeakMap<Workspace, Workspace>();
     const executorCache = previous?.executorCache ?? new WeakMap<ExecutorInfo, ExecutorInfo>();
-    const syncedDraftCache = previous?.syncedDraftCache ?? new WeakMap<SyncedDraft, SyncedDraft>();
 
     const projectExecutor = (info: ExecutorInfo): ExecutorInfo => {
       const hit = executorCache.get(info);
@@ -1329,20 +1318,6 @@ export function createHostDirectoryStore(
           : {}),
       };
       agentCache.set(a, next);
-      return next;
-    };
-
-    const projectSyncedDraft = (dr: SyncedDraft): SyncedDraft => {
-      const hit = syncedDraftCache.get(dr);
-      if (hit) return hit;
-      const next: SyncedDraft = {
-        ...dr,
-        targetId: id(dr.targetId),
-        workspaceId: dr.workspaceId ? id(dr.workspaceId) : null,
-        attachments: dr.attachments.map((att) => ({ ...att, id: id(att.id) })),
-        captures: dr.captures.map((cap) => (cap.ref ? { ...cap, ref: { ...cap.ref, id: id(cap.ref.id) } } : cap)),
-      };
-      syncedDraftCache.set(dr, next);
       return next;
     };
 
@@ -1604,15 +1579,6 @@ export function createHostDirectoryStore(
               scheduleId: n.scheduleId ? id(n.scheduleId) : null,
               runId: n.runId ? id(n.runId) : null,
             })),
-      syncedDrafts:
-        cached && old?.syncedDrafts === raw.syncedDrafts
-          ? (cached.syncedDrafts ?? {})
-          : Object.fromEntries(
-              Object.values(raw.syncedDrafts ?? {}).map((dr) => {
-                const scopedDraft = projectSyncedDraft(dr);
-                return [syncedDraftKey(scopedDraft.scope, scopedDraft.targetId), scopedDraft];
-              }),
-            ),
       pendingPreviews:
         cached && old?.pendingPreviews === raw.pendingPreviews
           ? (cached.pendingPreviews ?? {})
@@ -1640,7 +1606,6 @@ export function createHostDirectoryStore(
       projectCache,
       workspaceCache,
       executorCache,
-      syncedDraftCache,
     });
     return projected;
   }
@@ -1936,10 +1901,6 @@ export function createHostDirectoryStore(
               .sort((a, b) => b.updatedAt - a.updatedAt || b.createdAt - a.createdAt)
               .slice(0, 200),
     );
-    const syncedDrafts = memoSyncedDrafts(
-      many.map((s) => s.syncedDrafts),
-      () => (only ? (only.syncedDrafts ?? {}) : Object.assign({}, ...many.map((s) => s.syncedDrafts ?? {}))),
-    );
     const pendingPreviews = memoPendingPreviews(
       many.map((s) => s.pendingPreviews),
       () => (only ? (only.pendingPreviews ?? {}) : Object.assign({}, ...many.map((s) => s.pendingPreviews ?? {}))),
@@ -2105,11 +2066,7 @@ export function createHostDirectoryStore(
       knowledgeSources,
       specChanges,
       notifications,
-      syncedDrafts,
       pendingPreviews,
-      syncedDraftsHydrated:
-        enabledEntries.length > 0 &&
-        enabledEntries.every((entry) => entry.store.getState().syncedDraftsHydrated === true),
       deferredSlicesHydrated:
         enabledEntries.length > 0 &&
         enabledEntries.every((entry) => entry.store.getState().deferredSlicesHydrated !== false),
@@ -2131,7 +2088,6 @@ export function createHostDirectoryStore(
     if (disposed) return;
     const prevConvs = state.conversations;
     const previous = state;
-    const prevSyncedDrafts = state.syncedDrafts;
     state = compose();
     if (treeChanged) {
       for (const listener of treeListeners) listener();
@@ -2146,13 +2102,6 @@ export function createHostDirectoryStore(
     if (petListeners.size && PET_DETAIL_KEYS.some((key) => state[key] !== previous[key])) {
       for (const [petId, set] of petListeners) {
         if (PET_DETAIL_KEYS.some((key) => state[key]?.[petId] !== previous[key]?.[petId])) {
-          for (const listener of set) listener();
-        }
-      }
-    }
-    if (state.syncedDrafts !== prevSyncedDrafts) {
-      for (const [draftKey, set] of syncedDraftListeners) {
-        if (state.syncedDrafts?.[draftKey] !== prevSyncedDrafts?.[draftKey]) {
           for (const listener of set) listener();
         }
       }
@@ -2688,21 +2637,18 @@ export function createHostDirectoryStore(
       treeChanged: boolean;
       convIds?: readonly string[];
       petIds?: readonly string[];
-      syncedDraftKeys?: readonly string[];
     }) => {
       const next = entry.store.getState();
-      // Zero-compose fast path for host.cursor heartbeats (seq-only advance without tree/conv/pet/draft changes).
+      // Skip composition for cursor-only heartbeats.
       if (
         change &&
         !change.treeChanged &&
         (!change.convIds || change.convIds.length === 0) &&
         (!change.petIds || change.petIds.length === 0) &&
-        (!change.syncedDraftKeys || change.syncedDraftKeys.length === 0) &&
         lastRawTree.connection === next.connection &&
         lastRawTree.seq !== next.seq &&
         lastRawTree.conversations === next.conversations &&
-        lastRawTree.changesByWorkspace === next.changesByWorkspace &&
-        lastRawTree.syncedDrafts === next.syncedDrafts
+        lastRawTree.changesByWorkspace === next.changesByWorkspace
       ) {
         const prevProj = projections.get(entry);
         if (prevProj) {
@@ -2722,7 +2668,6 @@ export function createHostDirectoryStore(
         change.convIds &&
         change.convIds.length > 0 &&
         (!change.petIds || change.petIds.length === 0) &&
-        (!change.syncedDraftKeys || change.syncedDraftKeys.length === 0) &&
         lastRawTree.connection === next.connection &&
         lastRawTree.pets === next.pets &&
         lastRawTree.petDelegations === next.petDelegations &&
@@ -6057,121 +6002,6 @@ export function createHostDirectoryStore(
         ids: results.flatMap((r) => r.ids),
       };
     },
-    async listSyncedDrafts(scope?: SyncedDraftScope, signal?: AbortSignal): Promise<SyncedDraft[]> {
-      const results = await Promise.all(
-        [...entries.values()]
-          .filter((e) => e.enabled && e.store.client.listSyncedDrafts)
-          .map(async (entry) => {
-            const listSyncedDrafts = entry.store.client.listSyncedDrafts;
-            if (!listSyncedDrafts) return [];
-            try {
-              const src = sourceId(entry.store.getState(), entry.binding);
-              const rows = await listSyncedDrafts.call(entry.store.client, scope, signal);
-              if (!src) return rows;
-              return rows.map((dr) => ({
-                ...dr,
-                targetId: scoped(src, dr.targetId),
-                workspaceId: dr.workspaceId ? scoped(src, dr.workspaceId) : null,
-                attachments: dr.attachments.map((att) => ({ ...att, id: scoped(src, att.id) })),
-                captures: dr.captures.map((cap) =>
-                  cap.ref ? { ...cap, ref: { ...cap.ref, id: scoped(src, cap.ref.id) } } : cap,
-                ),
-              }));
-            } catch {
-              return [];
-            }
-          }),
-      );
-      return results.flat().sort((a, b) => b.updatedAt - a.updatedAt);
-    },
-    async getSyncedDraft(scope: SyncedDraftScope, targetId: string, signal?: AbortSignal): Promise<SyncedDraft | null> {
-      const { entry, source, value } = resolve(targetId);
-      if (!entry.store.client.getSyncedDraft) return null;
-      const draft = await entry.store.client.getSyncedDraft(scope, value, signal);
-      if (!draft) return null;
-      return {
-        ...draft,
-        targetId: scoped(source, draft.targetId),
-        workspaceId: draft.workspaceId ? scoped(source, draft.workspaceId) : null,
-        attachments: draft.attachments.map((att) => ({ ...att, id: scoped(source, att.id) })),
-        captures: draft.captures.map((cap) =>
-          cap.ref ? { ...cap, ref: { ...cap.ref, id: scoped(source, cap.ref.id) } } : cap,
-        ),
-      };
-    },
-    async saveSyncedDraft(
-      scope: SyncedDraftScope,
-      targetId: string,
-      input: SyncedDraftUpdate,
-      signal?: AbortSignal,
-    ): Promise<SyncedDraft> {
-      const { entry, source, value } = resolve(targetId);
-      if (!entry.store.client.saveSyncedDraft) {
-        throw new HostRequestError(
-          404,
-          "continuity_unavailable",
-          "Cross-device draft sync is unavailable on this Host",
-        );
-      }
-      const unscopeId = (rawId: string) => (rawId.includes("~") ? resolve(rawId).value : rawId);
-      const payload: SyncedDraftUpdate = {
-        ...input,
-        ...(input.attachments
-          ? { attachments: input.attachments.map((att) => ({ ...att, id: unscopeId(att.id) })) }
-          : {}),
-        ...(input.captures
-          ? {
-              captures: input.captures.map((cap) =>
-                cap.ref ? { ...cap, ref: { ...cap.ref, id: unscopeId(cap.ref.id) } } : cap,
-              ),
-            }
-          : {}),
-      };
-      let saved: SyncedDraft;
-      try {
-        saved = await entry.store.client.saveSyncedDraft(scope, value, payload, signal);
-      } catch (err) {
-        if (err instanceof DraftConflictError && err.current) {
-          entry.store.setSyncedDraftState?.(scope, value, err.current);
-          const scopedCurrent: SyncedDraft = {
-            ...err.current,
-            targetId: scoped(source, err.current.targetId),
-            workspaceId: err.current.workspaceId ? scoped(source, err.current.workspaceId) : null,
-            attachments: err.current.attachments.map((att) => ({ ...att, id: scoped(source, att.id) })),
-            captures: err.current.captures.map((cap) =>
-              cap.ref ? { ...cap, ref: { ...cap.ref, id: scoped(source, cap.ref.id) } } : cap,
-            ),
-          };
-          throw new DraftConflictError(err.message, scopedCurrent);
-        }
-        throw err;
-      }
-      entry.store.setSyncedDraftState?.(scope, value, saved);
-      return {
-        ...saved,
-        targetId: scoped(source, saved.targetId),
-        workspaceId: saved.workspaceId ? scoped(source, saved.workspaceId) : null,
-        attachments: saved.attachments.map((att) => ({ ...att, id: scoped(source, att.id) })),
-        captures: saved.captures.map((cap) =>
-          cap.ref ? { ...cap, ref: { ...cap.ref, id: scoped(source, cap.ref.id) } } : cap,
-        ),
-      };
-    },
-    async deleteSyncedDraft(
-      scope: SyncedDraftScope,
-      targetId: string,
-      reason: SyncedDraftDeleteReason,
-      revision: number,
-      signal?: AbortSignal,
-    ): Promise<{ ok: boolean; removed: boolean }> {
-      const { entry, value } = resolve(targetId);
-      if (!entry.store.client.deleteSyncedDraft) {
-        return { ok: true, removed: false };
-      }
-      const res = await entry.store.client.deleteSyncedDraft(scope, value, reason, revision, signal);
-      if (res.removed) entry.store.setSyncedDraftState?.(scope, value, null, revision);
-      return res;
-    },
     async getReadAnchor(agentId: string, signal): Promise<ReadAnchor | null> {
       const { entry, source, value } = route(agentId);
       if (!entry.store.client.getReadAnchor) return null;
@@ -8048,46 +7878,6 @@ export function createHostDirectoryStore(
         if (set?.size === 0) petListeners.delete(petId);
       };
     },
-    subscribeSyncedDraft(key, listener) {
-      let set = syncedDraftListeners.get(key);
-      if (!set) {
-        set = new Set();
-        syncedDraftListeners.set(key, set);
-      }
-      set.add(listener);
-      return () => {
-        set?.delete(listener);
-        if (set?.size === 0) syncedDraftListeners.delete(key);
-      };
-    },
-    async refreshSyncedDrafts(signal) {
-      await Promise.all(
-        [...entries.values()]
-          .filter((e) => e.enabled && e.store.refreshSyncedDrafts)
-          .map((e) => e.store.refreshSyncedDrafts?.(signal)),
-      );
-    },
-    setSyncedDraftState(scope, targetId, draft, revision) {
-      try {
-        const { entry, value } = resolve(targetId);
-        if (!draft) {
-          entry.store.setSyncedDraftState?.(scope, value, null, revision);
-          return;
-        }
-        const unscopeId = (rawId: string) => (rawId.includes("~") ? resolve(rawId).value : rawId);
-        entry.store.setSyncedDraftState?.(scope, value, {
-          ...draft,
-          targetId: value,
-          workspaceId: draft.workspaceId ? unscopeId(draft.workspaceId) : null,
-          attachments: draft.attachments.map((att) => ({ ...att, id: unscopeId(att.id) })),
-          captures: draft.captures.map((cap) =>
-            cap.ref ? { ...cap, ref: { ...cap.ref, id: unscopeId(cap.ref.id) } } : cap,
-          ),
-        });
-      } catch {
-        /* ignore unresolved */
-      }
-    },
     getPetConversation: (petId) => state.petConversations?.[petId],
     setPetScrollAnchor(petId, seq) {
       try {
@@ -8275,7 +8065,6 @@ export function createHostDirectoryStore(
       treeListeners.clear();
       convListeners.clear();
       petListeners.clear();
-      syncedDraftListeners.clear();
       observedPetWindows.clear();
       wsFilesInvalidatedListeners.clear();
       refreshedCapacityByHost.clear();

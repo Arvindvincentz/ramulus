@@ -14,7 +14,6 @@ import {
   type ComputerHandoffState,
   type ComputerSession,
   ComputerSettings,
-  type ContinuityDraftStreamEvent,
   type CrossAgentQuestion,
   clampText,
   DEFAULT_COMPUTER_SETTINGS,
@@ -146,7 +145,6 @@ export type EphemeralEvent =
   | SlashCommandsStreamEvent
   | WorkspaceChangesStreamEvent
   | HistoryIndexStreamEvent
-  | ContinuityDraftStreamEvent
   | McpOAuthStreamEvent
   | PetStreamPhase
   | PetTraceStreamEvent;
@@ -1189,7 +1187,6 @@ export class Repo implements CommandStore, AgentRuntimeStore, ExecutorEventStore
           "DELETE FROM assignments WHERE json_extract(data, '$.fromAgent.agentId') = ? OR json_extract(data, '$.toAgent.agentId') = ?",
         )
         .run(agentId, agentId);
-      this.db.stmt<[string]>("DELETE FROM synced_drafts WHERE scope = 'agent' AND target_id = ?").run(agentId);
       this.db.stmt<[string]>("DELETE FROM agents WHERE id = ?").run(agentId);
     }
 
@@ -1202,7 +1199,6 @@ export class Repo implements CommandStore, AgentRuntimeStore, ExecutorEventStore
     this.db.stmt<[string]>("DELETE FROM computer_sessions WHERE workspace_id = ?").run(id);
     this.db.stmt<[string]>("DELETE FROM runtime_browser_sessions WHERE workspace_id = ?").run(id);
     this.db.stmt<[string]>("DELETE FROM notifications WHERE workspace_id = ?").run(id);
-    this.db.stmt<[string]>("DELETE FROM synced_drafts WHERE workspace_id = ?").run(id);
     this.db.stmt<[string]>("DELETE FROM recent_tabs WHERE workspace_id = ?").run(id);
     this.db.stmt<[string]>("DELETE FROM genui_surfaces WHERE workspace_id = ?").run(id);
     this.db.stmt<[string]>("DELETE FROM executor_bindings WHERE scope_kind = 'workspace' AND scope_id = ?").run(id);

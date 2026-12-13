@@ -23,7 +23,7 @@ import { fileMentions } from "./mentions.ts";
 
 /** Selections above this character threshold default to clean path+range references (toggleable in SnippetPopover). */
 export const LARGE_SELECTION_INLINE_CHARS = 8_000;
-/** Hard cap for stored snippet preview text (matches SyncedDraftSnippet 24k ceiling). */
+/** Hard cap for stored snippet preview text. */
 export const MAX_STORED_SNIPPET_CHARS = 24_000;
 const RECENT_AGENT_DEFAULT_MS = 30 * 60 * 1000;
 const MAX_RECENT_WORKSPACE_AGENTS = 5;
@@ -962,7 +962,6 @@ export async function quickAskWithSelection(
         text: nextDraftText,
         matterId: null,
         mode: "queue",
-        deviceId: null,
       });
     }
     api.openTab(`pet-talk:${target.petId}`, { dest: "pet" });

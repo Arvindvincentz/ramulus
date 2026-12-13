@@ -271,7 +271,6 @@ export const Command = z
     }),
     cmd("agent.create", {
       startAsGoal: z.boolean().optional(),
-      syncedDraftRevision: z.number().int().positive().optional(),
       workspaceId: Id,
       executor: ExecutorId,
       model: z.string().nullable(),
@@ -422,7 +421,6 @@ export const Command = z
       skipContext: z.boolean().optional(),
     }),
     cmd("agent.send", {
-      syncedDraftRevision: z.number().int().positive().optional(),
       agentId: Id,
       text: z.string(),
       mentions: z.array(Mention),
@@ -581,7 +579,6 @@ export const Command = z
       access: z.enum(["read-only", "workspace"]).nullable(),
     }),
     cmd("pet.send", {
-      syncedDraftRevision: z.number().int().positive().optional(),
       petId: Id,
       text: z.string().max(100_000),
       attachments: z.array(AttachmentRef).max(16).optional(),

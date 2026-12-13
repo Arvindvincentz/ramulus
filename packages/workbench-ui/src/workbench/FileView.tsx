@@ -914,7 +914,7 @@ export function FileView({ ws, path, paneId }: { ws: string; path: string; paneI
       const refText = `${fileMentionToken(path)} `;
       const next = prev.trim() ? `${prev.trimEnd()}\n${refText}` : refText;
       api.ui.getState().set((s) => ({ drafts: { ...s.drafts, [draftTarget]: next } }));
-      void host.savePetDraft?.(petId, { text: next, matterId: null, mode: "queue", deviceId: null });
+      void host.savePetDraft?.(petId, { text: next, matterId: null, mode: "queue" });
       api.openTab(`pet-talk:${petId}`, { dest: "pet" });
       return;
     }

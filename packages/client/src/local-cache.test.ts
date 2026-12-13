@@ -799,7 +799,25 @@ it("persists and restores compact Snapshot + ETag alongside CachedHostTree in ra
       expect((await reader.getTree("tree:test"))?.tree.host.id).toBe("h-snap");
       const record = fake.dbs.get("ramulus-tree-v1")?.stores.get("trees")?.records.get("tree:test");
       if (!record) throw new Error("Missing test snapshot");
-      record.snapshot = { seq: 42, host };
+      record.snapshot = { ...snapshot, syncedDrafts: [{ text: "old" }] };
+      const upgraded = createClientCacheStorage();
+      try {
+        const cleaned = await upgraded.getTreeRecord?.("tree:test");
+        expect(cleaned?.tree.tree.host.id).toBe("h-snap");
+        expect(cleaned?.snapshot).toBeUndefined();
+        expect(cleaned?.etag).toBeUndefined();
+        await vi.waitFor(() =>
+          expect(
+            fake.dbs.get("ramulus-tree-v1")?.stores.get("trees")?.records.get("tree:test")?.snapshot,
+          ).toBeUndefined(),
+        );
+      } finally {
+        upgraded.close();
+      }
+      const persisted = fake.dbs.get("ramulus-tree-v1")?.stores.get("trees")?.records.get("tree:test");
+      if (!persisted) throw new Error("Missing cached tree");
+      persisted.snapshot = { seq: 42, host };
+      persisted.etag = 'W/"abc123"';
       const reopened = createClientCacheStorage();
       try {
         const incomplete = await reopened.getTreeRecord?.("tree:test");

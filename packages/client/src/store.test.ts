@@ -6,8 +6,6 @@ import {
   type Item,
   type Snapshot,
   type StreamDelta,
-  type SyncedDraft,
-  syncedDraftKey,
   type Turn,
   toPetSummary,
 } from "@ramulus/core";
@@ -2640,13 +2638,12 @@ describe("store", () => {
     expect(convCalls).toBe(2);
   });
 
-  it("hydrates syncedDrafts from snapshot, updates live via SSE continuity events, and refreshes on reconnect when subscribed", async () => {
+  it("ignores retired drafts in older snapshots and streams without polling on reconnect", async () => {
     const first = eventStream();
     const second = eventStream();
     let streamCount = 0;
     let listDraftsCalls = 0;
-    const delayedList = deferred<Response>();
-    const initialDraft: SyncedDraft = {
+    const initialDraft = {
       scope: "agent",
       targetId: "a1",
       workspaceId: "w1",
@@ -2661,19 +2658,7 @@ describe("store", () => {
       revision: 1,
       updatedAt: 1000,
     };
-    const sseDraft: SyncedDraft = {
-      ...initialDraft,
-      text: "Updated via SSE",
-      revision: 2,
-      updatedAt: 2000,
-    };
-    const postReconnectDraft: SyncedDraft = {
-      ...initialDraft,
-      text: "Updated while disconnected",
-      revision: 3,
-      updatedAt: 3000,
-    };
-
+    const sseDraft = { ...initialDraft, text: "Updated via SSE", revision: 2 };
     const fetch = vi.fn(async (input: RequestInfo | URL) => {
       const url = new URL(String(input));
       if (url.pathname === "/api/snapshot") {
@@ -2681,8 +2666,7 @@ describe("store", () => {
       }
       if (url.pathname === "/api/continuity/drafts") {
         listDraftsCalls++;
-        if (listDraftsCalls === 2) return delayedList.promise;
-        return Response.json({ drafts: [postReconnectDraft] });
+        return Response.json([]);
       }
       if (url.pathname === "/api/events/focus") return Response.json({ ok: true });
       if (url.pathname === "/api/events") {
@@ -2693,15 +2677,7 @@ describe("store", () => {
 
     const store = makeStore(fetch);
     await waitForState(store, (s) => s.connection === "live");
-    const key = syncedDraftKey("agent", "a1");
-    expect(store.getState().syncedDrafts?.[key]?.text).toBe("Initial snapshot draft");
-    // Initial hydration comes from /api/snapshot with zero extra round trips.
-    expect(listDraftsCalls).toBe(0);
-
-    const listener = vi.fn();
-    const unsub = store.subscribeSyncedDraft!(key, listener);
-
-    // Live SSE continuity update arrives without polling
+    expect(store.getState()).not.toHaveProperty("syncedDrafts");
     first.write(
       `event: continuity\ndata: ${JSON.stringify({
         type: "continuity.draft.updated",
@@ -2714,48 +2690,11 @@ describe("store", () => {
         at: 2000,
       })}\n\n`,
     );
-    await vi.waitFor(() => expect(store.getState().syncedDrafts?.[key]?.revision).toBe(2));
-    expect(store.getState().syncedDrafts?.[key]?.text).toBe("Updated via SSE");
-    expect(listener).toHaveBeenCalled();
-
-    // A late delete of the previous revision cannot erase the new draft.
-    store.setSyncedDraftState!("agent", "a1", null, 1);
-    expect(store.getState().syncedDrafts?.[key]?.revision).toBe(2);
-
-    // Live SSE delete clears the entry
-    first.write(
-      `event: continuity\ndata: ${JSON.stringify({
-        type: "continuity.draft.updated",
-        scope: "agent",
-        targetId: "a1",
-        workspaceId: "w1",
-        draft: null,
-        reason: "discarded",
-        revision: 2,
-        at: 2500,
-      })}\n\n`,
-    );
-    await vi.waitFor(() => expect(store.getState().syncedDrafts?.[key]).toBeUndefined());
-
-    // The save response can arrive after the SSE delete.
-    store.setSyncedDraftState!("agent", "a1", sseDraft);
-    expect(store.getState().syncedDrafts?.[key]).toBeUndefined();
-
-    // Brief SSE disconnect + reconnect without snapshot triggers 1 refreshSyncedDrafts() when subscribed
     first.end();
     await second.opened;
-    await vi.waitFor(() => expect(store.getState().syncedDrafts?.[key]?.revision).toBe(3));
-    expect(store.getState().syncedDrafts?.[key]?.text).toBe("Updated while disconnected");
-    expect(listDraftsCalls).toBe(1);
-    const refresh = store.refreshSyncedDrafts!(new AbortController().signal);
-    store.setSyncedDraftState!("agent", "a1", null, 3);
-    const fresh = { ...sseDraft, targetId: "a2", revision: 4 };
-    store.setSyncedDraftState!("agent", "a2", fresh);
-    delayedList.resolve(Response.json({ drafts: [postReconnectDraft] }));
-    await refresh;
-    expect(store.getState().syncedDrafts?.[key]).toBeUndefined();
-    expect(store.getState().syncedDrafts?.[syncedDraftKey("agent", "a2")]).toEqual(fresh);
-    unsub();
+    await waitForState(store, (s) => s.connection === "live");
+    expect(store.getState()).not.toHaveProperty("syncedDrafts");
+    expect(listDraftsCalls).toBe(0);
   });
 
   it("replaces snapshot syncWarnings without count inflation across reconnect resyncs", async () => {
@@ -3249,7 +3188,6 @@ describe("store", () => {
       ...snapshot,
       seq: 10,
       executors: [compactExec],
-      syncedDrafts: [],
     };
     const sharedCache = createClientCacheStorage();
     const treeKey = "tree:test-cold-304";
@@ -3304,13 +3242,12 @@ describe("store", () => {
         },
       });
 
-    // Boot #1: cold 200 populates IDB with compact snapshot + ETag, and sets syncedDraftsHydrated = true.
+    // A cold 200 populates IDB with the compact snapshot and ETag.
     const store1 = createHostStore(makeClient(), { cache: sharedCache, treeCacheKey: treeKey });
     stores.add(store1);
     store1.start();
     await waitForState(store1, (s) => s.connection === "live");
     expect(snapshot200s).toBe(1);
-    expect(store1.getState().syncedDraftsHydrated).toBe(true);
     expect(store1.getState().executors[0]?.readiness.modelsOmitted).toBe(true);
 
     // Lazy single-flight ensureExecutorModels hydrates all 3 models and survives subsequent compact executors.updated SSE.
@@ -3332,7 +3269,6 @@ describe("store", () => {
     expect(snapshot200s).toBe(1);
     expect(snapshot304s).toBe(1);
     expect(store2.getState().seq).toBe(47);
-    expect(store2.getState().syncedDraftsHydrated).toBe(true);
     sharedCache.close();
   });
 

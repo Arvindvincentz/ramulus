@@ -211,11 +211,11 @@ it("forwards zoom-normalized native targetHeight and clears it when settled", ()
 });
 
 describe("keyboard-motion GPU glide math and lifecycle", () => {
-  it("scrolls a synced draft out of the way while keeping the editor and its tray reachable", () => {
+  it("keeps the editor and its tray reachable", () => {
     const scroller = document.body.appendChild(document.createElement("div"));
     scroller.className = "scroll";
     scroller.innerHTML = `<div class="newwrap"><div class="dock">
-      <section class="continuity-draft"></section><div class="composer"><textarea></textarea></div>
+      <div class="composer"><textarea></textarea></div>
     </div><div class="new-composer-tray"></div></div>`;
     const composer = scroller.querySelector<HTMLElement>(".composer")!;
     const tray = scroller.querySelector<HTMLElement>(".new-composer-tray")!;

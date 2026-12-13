@@ -431,7 +431,6 @@ describe("Pet right-sidebar Workspaces tab integration", () => {
             matterId: null,
             mode: "queue",
             updatedAt: 1000,
-            deviceId: null,
           }}
           setDraft={vi.fn()}
           clearDraft={vi.fn()}

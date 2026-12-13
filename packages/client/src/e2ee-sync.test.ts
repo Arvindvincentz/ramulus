@@ -8,6 +8,7 @@ import {
   CLOUD_SYNC_MAX_PUSH_ITEMS,
   type CloudSyncEnvelope,
   type CloudSyncNamespace,
+  CloudSyncPullResponse,
 } from "@ramulus/core";
 import { describe, expect, it } from "vitest";
 import { createCloudClient } from "./cloud-client.ts";
@@ -551,7 +552,28 @@ describe("Layer 2 Zero-Knowledge E2EE Sync Engine", () => {
     ).rejects.toThrow(/rotated/i);
   });
 
-  it("normalizes HostDirectory-scoped IDs, draft keys, and oversized/Unicode IDs into stable collision-free syncIds", () => {
+  it("skips retired envelopes without losing live records or the page cursor", () => {
+    const active = {
+      namespace: "preferences",
+      syncId: "global",
+      cursor: 1,
+      version: 1,
+      ciphertext: "abcdefghijklmnop",
+      iv: "abcdefghijkl",
+      deletedAt: null,
+      updatedAt: 1,
+      sizeBytes: 16,
+    };
+    const retired = { ...active, cursor: 2, namespace: "drafts" };
+    const page = { cursor: 2, hasMore: true, records: [active, retired] };
+    expect(CloudSyncPullResponse.parse(page)).toEqual({ ...page, records: [active] });
+    expect(CloudSyncPullResponse.parse({ ...page, records: [retired] })).toEqual({ ...page, records: [] });
+    expect(CloudSyncPullResponse.safeParse({ ...page, records: [{ ...retired, namespace: "unknown" }] }).success).toBe(
+      false,
+    );
+  });
+
+  it("normalizes HostDirectory-scoped IDs, and oversized/Unicode IDs into stable collision-free syncIds", () => {
     const hostId = "b735dbd3-c7e9-47ca-9c0a-eb82c66bb9fb";
     const epoch = "2a62e1a5-e389-466c-85e1-62a8f23b252a";
     const localSource = encodeURIComponent(JSON.stringify([hostId, epoch, null]));
@@ -566,29 +588,20 @@ describe("Layer 2 Zero-Knowledge E2EE Sync Engine", () => {
     expect(singleHostWs).toBe(localWs);
     expect(CLOUD_SYNC_ID_RE.test(localWs!)).toBe(true);
 
-    // Multiple drafts on the same Host never collide even when source prefix is >100 chars!
-    const draftA = normalizeCloudSyncId(`agent:${localSource}~a-first1111111`);
-    const draftB = normalizeCloudSyncId(`agent:${localSource}~a-second222222`);
-    const draftARemote = normalizeCloudSyncId(`agent:${remoteSource}~a-first1111111`);
-    expect(draftA).toBe(`agent:${hostId}:a-first1111111`);
-    expect(draftARemote).toBe(draftA);
-    expect(draftB).toBe(`agent:${hostId}:a-second222222`);
-    expect(draftA).not.toBe(draftB);
-
     // Already-valid plain IDs pass through untouched
     expect(normalizeCloudSyncId("global")).toBe("global");
     expect(normalizeCloudSyncId("aliases")).toBe("aliases");
 
     // Arbitrary >128-char / Unicode / punctuation IDs stay valid, deterministic, and distinct
-    const long1 = normalizeCloudSyncId(`${"x".repeat(140)}/中文 draft #1`);
-    const long2 = normalizeCloudSyncId(`${"x".repeat(140)}/中文 draft #2`);
+    const long1 = normalizeCloudSyncId(`${"x".repeat(140)}/中文 template #1`);
+    const long2 = normalizeCloudSyncId(`${"x".repeat(140)}/中文 template #2`);
     expect(long1).toBeTruthy();
     expect(long2).toBeTruthy();
     expect(CLOUD_SYNC_ID_RE.test(long1!)).toBe(true);
     expect(CLOUD_SYNC_ID_RE.test(long2!)).toBe(true);
     expect(long1!.length).toBeLessThanOrEqual(128);
     expect(long1).not.toBe(long2);
-    expect(normalizeCloudSyncId(`${"x".repeat(140)}/中文 draft #1`)).toBe(long1);
+    expect(normalizeCloudSyncId(`${"x".repeat(140)}/中文 template #1`)).toBe(long1);
 
     // Empty input returns null
     expect(normalizeCloudSyncId("   ")).toBeNull();
@@ -761,7 +774,9 @@ describe("Layer 2 Zero-Knowledge E2EE Sync Engine", () => {
         JSON.stringify({
           cursor: 3,
           vaultVersion: 1,
+          enabledNamespaces: { drafts: true, library: false },
           versions: {
+            "drafts:one": 2,
             "preferences:global": 2,
             [`workspace_blueprints:${scopedSource}~w-bad`]: 1,
             "library:neg-ver": -5,
@@ -779,6 +794,9 @@ describe("Layer 2 Zero-Knowledge E2EE Sync Engine", () => {
       expect(loaded.versions).toEqual({ "preferences:global": 2 });
       expect(loaded.digests).toEqual({ "preferences:global": "abc" });
       expect(loaded.tombstones).toEqual({});
+      expect(loaded.enabledNamespaces.library).toBe(false);
+      expect(loaded.enabledNamespaces).not.toHaveProperty("drafts");
+      expect(mem.get("ramulus.cloud.sync.state.v1:u_corrupt")).not.toContain("drafts");
     } finally {
       Object.defineProperty(globalThis, "localStorage", { configurable: true, value: prevStorage });
     }

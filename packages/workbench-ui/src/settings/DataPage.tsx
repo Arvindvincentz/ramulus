@@ -1,4 +1,4 @@
-// Settings › Sync & data: unified home for cross-device preference & draft sync,
+// Settings › Sync & data: unified home for cross-device preference sync,
 // local preference snapshot export/import/reset, ChatGPT/Claude import, encrypted Host backups, and scheduled backups.
 import { getLocaleMeta } from "@ramulus/i18n/runtime";
 import { type ChangeEvent, useRef, useState } from "react";
@@ -201,24 +201,6 @@ export function DataPage() {
             ) : null}
           </>
         )}
-        <Row
-          setting="set.sync.drafts"
-          title={t("set.sync.drafts")}
-          sub={t("set.sync.draftsSub")}
-          saved={saved === "draftSync"}
-        >
-          <button
-            type="button"
-            className="switch"
-            role="switch"
-            aria-checked={prefs.draftSyncEnabled}
-            aria-label={t("set.sync.drafts")}
-            onClick={() => {
-              setPrefs({ draftSyncEnabled: !prefs.draftSyncEnabled });
-              markSaved("draftSync");
-            }}
-          />
-        </Row>
       </SetSection>
 
       <SetSection setting="set.backup.localTools" title={t("set.backup.localTools")}>

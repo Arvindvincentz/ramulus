@@ -1,8 +1,8 @@
 // Pet composer: built directly on Ramulus Workbench's shared composer stack
 // (`.dock > .dock-in > .composer`, `ComposerEditor`, `ComposerTriggerPop`,
-// `ExecChip`, `ModelChip`, `SyncedDraftBanner`, `.draft-materials`, `.cbar`,
+// `ExecChip`, `ModelChip`, `.draft-materials`, `.cbar`,
 // `.send` / `.send-split` + `.stopb`, `.composer-voice-status`, and `useImageLightbox`).
-import type { PetSyncedDraft } from "@ramulus/client";
+import type { PetLocalDraft } from "@ramulus/client";
 import type {
   AttachmentRef,
   HostPetDefaults,
@@ -12,7 +12,6 @@ import type {
   PetMatter,
   PetMessageRef,
   PetSummary,
-  SyncedDraft,
   Workspace,
 } from "@ramulus/core";
 import { rawExecutorKey, unscopeIdentifier } from "@ramulus/core";
@@ -36,11 +35,6 @@ import { ComposerTriggerPop } from "../workbench/ComposerTriggerPop.tsx";
 import { ModelChip } from "../workbench/ModelPicker.tsx";
 import { composerGates, defaultModel, modelSupportsFast, resolveModel } from "../workbench/model/composer.ts";
 import { formatSnippetForPrompt, type LongPasteClassification } from "../workbench/model/composer-snippet.ts";
-import {
-  joinDraftTexts,
-  prepareSyncedDraftSend,
-  useSyncedDraftContinuity,
-} from "../workbench/model/draft-continuity.ts";
 import { openWorkspaceFile } from "../workbench/model/file-navigation.ts";
 import { fuzzyScore } from "../workbench/model/mentions.ts";
 import { isDraftMaterialPulsed, useDraftMaterialPulseVersion } from "../workbench/model/selection-handoff.ts";
@@ -60,7 +54,6 @@ import {
   triggerPwaFilePicker,
 } from "../workbench/rich/pwa-file-picker.ts";
 import { SnippetPopover } from "../workbench/SnippetPopover.tsx";
-import { SyncedDraftBanner } from "../workbench/SyncedDraftBanner.tsx";
 import { UserMessageContent } from "../workbench/UserMessageContent.tsx";
 import { useCompactComposer } from "../workbench/use-compact-composer.ts";
 import type { TriggerCandidate, TriggerSection } from "../workbench/use-composer-triggers.ts";
@@ -92,25 +85,12 @@ interface PetDraftAttachment {
   error?: string;
 }
 
-function attachmentRefToDraft(att: AttachmentRef): PetDraftAttachment {
-  return {
-    id: att.id,
-    name: att.name,
-    kind: att.kind === "image" || att.kind === "browser_capture" ? "image" : "file",
-    status: "ready",
-    ...(att.width ? { width: att.width } : {}),
-    ...(att.height ? { height: att.height } : {}),
-    ...(att.size ? { size: att.size } : {}),
-    ref: att,
-  };
-}
-
 export interface PetComposerProps {
   pet: PetSummary;
   pets: readonly PetSummary[];
   matters: readonly PetMatter[];
   activeMatter: PetMatter | null;
-  draft?: PetSyncedDraft | null | undefined;
+  draft?: PetLocalDraft | null | undefined;
   setDraft: (text: string, opts?: { matterId?: string | null; mode?: "queue" | "steer"; immediate?: boolean }) => void;
   clearDraft: () => Promise<void>;
   voice: ReturnType<typeof usePetVoice>;
@@ -134,7 +114,6 @@ export interface PetComposerProps {
   onDismissStageContext?: (() => void) | undefined;
   onRegisterDropIngest?: ((ingest: ((files: FileList | readonly File[]) => void) | null) => void) | undefined;
   onSend: (input: {
-    syncedDraftRevision?: number;
     text: string;
     matterId: string | null;
     mode: "queue" | "steer";
@@ -797,116 +776,6 @@ export const PetComposer = memo(function PetComposer({
     requestAnimationFrame(() => editorRef.current?.focus());
   }, []);
 
-  const applyPetSyncedDraft = useCallback(
-    (synced: SyncedDraft, applyMode: "apply" | "replace") => {
-      const prevText = text;
-      const prevAtts = attachments;
-      syncStateRef.current.lastDraftText = synced.text;
-      setText(synced.text);
-      setAttachments(synced.attachments.map(attachmentRefToDraft));
-      setDraft(synced.text, {
-        matterId: activeMatter?.matterId ?? synced.matterId ?? null,
-        mode: "queue",
-        immediate: true,
-      });
-      triggerHaptic(api.platform, api.ui, "selection");
-      focusEditor();
-      if (applyMode === "replace" && (prevText.trim() || prevAtts.length > 0)) {
-        api.overlays.toast(t("continuity.replacedToast"), {
-          kind: "info",
-          ms: 5000,
-          action: {
-            label: t("common.undo"),
-            run: () => {
-              syncStateRef.current.lastDraftText = prevText;
-              setText(prevText);
-              setAttachments(prevAtts);
-              setDraft(prevText, { matterId: activeMatter?.matterId ?? null, mode: "queue", immediate: true });
-              focusEditor();
-            },
-          },
-        });
-      }
-    },
-    [activeMatter?.matterId, api, attachments, focusEditor, setDraft, t, text],
-  );
-
-  const appendPetSyncedDraft = useCallback(
-    (synced: SyncedDraft) => {
-      const prevText = text;
-      const prevAtts = attachments;
-      const mergedText = joinDraftTexts(text, synced.text);
-      const seen = new Set(attachments.map((a) => a.ref?.id ?? a.id));
-      const mergedAtts = [
-        ...attachments,
-        ...synced.attachments.filter((a) => !seen.has(a.id)).map(attachmentRefToDraft),
-      ];
-      syncStateRef.current.lastDraftText = mergedText;
-      setText(mergedText);
-      setAttachments(mergedAtts);
-      setDraft(mergedText, {
-        matterId: activeMatter?.matterId ?? synced.matterId ?? null,
-        mode: "queue",
-        immediate: true,
-      });
-      triggerHaptic(api.platform, api.ui, "selection");
-      focusEditor();
-      if (prevText.trim() || prevAtts.length > 0) {
-        api.overlays.toast(
-          synced.deviceName
-            ? t("continuity.appendedToast", { device: synced.deviceName })
-            : t("continuity.appendedGenericToast"),
-          {
-            kind: "info",
-            ms: 5000,
-            action: {
-              label: t("common.undo"),
-              run: () => {
-                syncStateRef.current.lastDraftText = prevText;
-                setText(prevText);
-                setAttachments(prevAtts);
-                setDraft(prevText, { matterId: activeMatter?.matterId ?? null, mode: "queue", immediate: true });
-                focusEditor();
-              },
-            },
-          },
-        );
-      }
-    },
-    [activeMatter?.matterId, api, attachments, focusEditor, setDraft, t, text],
-  );
-
-  const draftContinuity = useSyncedDraftContinuity({
-    host: api.host,
-    scope: "pet",
-    targetId: pet.petId,
-    live: hostOnline,
-    canWrite: !disabled,
-    localText: text,
-    localAttachments: readyAttachments,
-    matterId: activeMatter?.matterId ?? null,
-    onApply: applyPetSyncedDraft,
-    onAppend: appendPetSyncedDraft,
-    onDiscarded: (synced, undo) => {
-      api.overlays.toast(
-        synced.deviceName
-          ? t("continuity.discardedToast", { device: synced.deviceName })
-          : t("continuity.discardedGenericToast"),
-        {
-          kind: "info",
-          ms: 6000,
-          action: {
-            label: t("common.undo"),
-            run: () => void undo(),
-          },
-        },
-      );
-    },
-    onDiscardError: (err) => {
-      api.overlays.toast(t("continuity.discardFailed", { message: formatUserError(err, t) }), { kind: "err" });
-    },
-  });
-
   // The Pet editor stays mounted during sends. Keep the next edit intact even
   // if its text eventually becomes identical to the submitted message.
   const composerVersion = useMemo(
@@ -957,13 +826,6 @@ export const PetComposer = memo(function PetComposer({
         }
         const sendMode = overrideMode ?? (running ? primaryHow : "queue");
         await onSend({
-          ...prepareSyncedDraftSend(
-            api.host,
-            "pet",
-            pet.petId,
-            { text, attachments: readyAttachments, matterId: activeMatter?.matterId ?? null },
-            api.ui.getState().prefs.draftSyncEnabled,
-          ),
           text: composedText || (readyAttachments[0]?.name ?? "Attachment"),
           matterId: activeMatter?.matterId ?? null,
           mode: sendMode,
@@ -996,8 +858,6 @@ export const PetComposer = memo(function PetComposer({
       attachedRefs,
       clearDraft,
       disabled,
-      api.host,
-      api.ui,
       composerVersion,
       onClearReplyQuote,
       onSend,
@@ -1369,23 +1229,6 @@ export const PetComposer = memo(function PetComposer({
     <div className="dock pet-composer-dock" data-target={petTargetKey} data-empty={isEmpty ? "true" : undefined}>
       <div className="dock-in">
         {notices ? <div className="pet-composer-notices">{notices}</div> : null}
-        {!disabled && draftContinuity.promptDraft ? (
-          <SyncedDraftBanner
-            draft={draftContinuity.promptDraft}
-            hasLocalContent={draftContinuity.hasLocalContent}
-            matterLabel={
-              draftContinuity.promptDraft.matterId
-                ? (matters.find((m) => m.matterId === draftContinuity.promptDraft?.matterId)?.title ?? null)
-                : null
-            }
-            discarding={draftContinuity.discarding}
-            onApply={draftContinuity.apply}
-            onAppend={draftContinuity.append}
-            onReplace={draftContinuity.replace}
-            onDiscard={() => void draftContinuity.discard()}
-          />
-        ) : null}
-
         {/* biome-ignore lint/a11y/noStaticElementInteractions: dropzone, resting-capsule click surface & Escape keyboard exit */}
         <div
           ref={composerRef}

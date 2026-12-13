@@ -675,7 +675,7 @@ export function buildRamulusEntityIndex(
 }
 
 // Two-level WeakMap cache + slice/tag stability cache so non-entity HostState updates
-// (changesByWorkspace, notifications, syncedDrafts, agent usage/updatedAt/unread, hostSources, etc.)
+// (changesByWorkspace, notifications, agent usage/updatedAt/unread, hostSources, etc.)
 // return the EXACT same `RamulusEntityIndex` reference with zero Map allocations and zero re-renders.
 const stateIndexCache = new WeakMap<HostState, WeakMap<Record<string, HistorySessionSummary>, RamulusEntityIndex>>();
 const EMPTY_KNOWN_SESSIONS: Record<string, HistorySessionSummary> = {};

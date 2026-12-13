@@ -110,7 +110,6 @@ import {
   resolveModel,
 } from "./model/composer.ts";
 import { formatSnippetForPrompt, type LongPasteClassification } from "./model/composer-snippet.ts";
-import { prepareSyncedDraftSend } from "./model/draft-continuity.ts";
 import { openWorkspaceFile } from "./model/file-navigation.ts";
 import { fileMentions } from "./model/mentions.ts";
 import { isDraftMaterialPulsed, useDraftMaterialPulseVersion } from "./model/selection-handoff.ts";
@@ -230,8 +229,7 @@ export interface ComposerProps {
   /** Number of pending permission approval cards currently waiting in this conversation. */
   pendingApprovals?: number;
   followUps?: ReactNode;
-  draftBanner?: ReactNode;
-  draftContinuity?: ReactNode;
+  savedDraft?: { restore: () => void; discard: () => void } | undefined;
   onRetryOutbox?: (itemId: string) => void;
   blocked: {
     text: string;
@@ -980,7 +978,7 @@ export const Composer = memo(function Composer(p: ComposerProps) {
         }
         if (!file) {
           missing = true;
-          throw new Error(t("media.loadFailed"));
+          throw new Error(t("composer.attach.missing"));
         }
 
         if (mat.kind === "file") {
@@ -997,6 +995,7 @@ export const Composer = memo(function Composer(p: ComposerProps) {
           );
           if (!active()) return;
           if (!ref) throw new Error(t("media.loadFailed"));
+          autoRetriedRef.current.delete(matId);
           updateMaterials((list) =>
             list.map((m) => (m.id === matId && m.kind === "file" ? { ...m, status: "ready", ref } : m)),
           );
@@ -1081,6 +1080,7 @@ export const Composer = memo(function Composer(p: ComposerProps) {
         }
         if (!active()) return;
         if (!ref) throw new Error(t("media.loadFailed"));
+        autoRetriedRef.current.delete(matId);
         const uploaded = ref;
         updateMaterials((list) =>
           list.map((m) => {
@@ -1725,7 +1725,8 @@ export const Composer = memo(function Composer(p: ComposerProps) {
           };
         }
       } else if ((mat.kind === "image" || mat.kind === "file") && mat.ref) {
-        attachments.push(mat.ref);
+        // Offline uploads can expire while queued. Keep the local blob for a hash probe and re-upload.
+        if (submission.live || !mat.blobKey) attachments.push(mat.ref);
       } else if (mat.kind === "capture") {
         if (mat.ref) attachments.push(mat.ref);
         if (mat.url || mat.selector || mat.note) {
@@ -1767,13 +1768,14 @@ export const Composer = memo(function Composer(p: ComposerProps) {
     if (!submission.live && canQueueOffline && p.agentId) {
       const pendingBlobs: OutboxPendingBlob[] = [];
       for (const mat of materials) {
-        if ((mat.kind === "image" || mat.kind === "file") && !mat.ref && mat.blobKey) {
+        if ((mat.kind === "image" || mat.kind === "file") && mat.blobKey) {
           pendingBlobs.push({
             blobKey: mat.blobKey,
             workspaceId: p.workspaceId,
             kind: mat.kind,
             name: mat.name,
             mime: mat.mime,
+            ...(mat.ref ? { sha256: mat.ref.sha256 } : {}),
             ...(mat.kind === "image"
               ? {
                   ...(mat.sha256 ? { sha256: mat.sha256 } : {}),
@@ -1787,13 +1789,6 @@ export const Composer = memo(function Composer(p: ComposerProps) {
       }
       outboxStore.getState().enqueue({
         agentId: p.agentId,
-        ...prepareSyncedDraftSend(
-          api.host,
-          "agent",
-          p.agentId,
-          { text: draft, materials },
-          api.ui.getState().prefs.draftSyncEnabled,
-        ),
         text: composedText,
         mentions: [...mergedMentions.values()],
         ...(attachments.length > 0 ? { attachments } : {}),
@@ -2168,8 +2163,6 @@ export const Composer = memo(function Composer(p: ComposerProps) {
           />
         ) : null}
         {p.followUps}
-        {p.draftContinuity}
-        {!hardBlocked ? p.draftBanner : null}
         {outboxItems.length > 0 && p.agentId ? (
           <section className="outbox-bar" aria-label={t("outbox.banner")}>
             <div className="outbox-head">
@@ -2868,6 +2861,7 @@ export const Composer = memo(function Composer(p: ComposerProps) {
               <AttachChip
                 gates={gates}
                 materialCount={materials.length}
+                savedDraft={!draft && !materials.length ? p.savedDraft : undefined}
                 builtinSkills={hardBlocked || !submission.live ? undefined : p.builtinSkills}
                 touchSplit={isTouchOrMobile}
                 virtualKb={isVirtualKb}
@@ -3500,6 +3494,7 @@ export const Composer = memo(function Composer(p: ComposerProps) {
 function AttachChip(p: {
   gates: ComposerGates;
   materialCount: number;
+  savedDraft?: ComposerProps["savedDraft"];
   builtinSkills: ComposerProps["builtinSkills"];
   touchSplit: boolean;
   virtualKb: boolean;
@@ -3618,7 +3613,12 @@ function AttachChip(p: {
         run: p.insertSlash,
       },
     ];
-
+    if (p.savedDraft) {
+      insert.push(
+        { id: "restore-local-draft", label: t("draft.restoreSaved"), icon: "edit", run: p.savedDraft.restore },
+        { id: "discard-local-draft", label: t("draft.discardSaved"), icon: "trash", run: p.savedDraft.discard },
+      );
+    }
     const settings: AttachMenuAction[] = [];
     if (p.builtinSkills) {
       settings.push({

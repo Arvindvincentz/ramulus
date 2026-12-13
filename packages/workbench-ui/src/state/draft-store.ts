@@ -99,7 +99,7 @@ export interface StashedNewDraft {
   materials: DraftMaterial[];
   suite?: string | null;
   profile?: string | null;
-  /** True when stashed by closing the sole tab in a workspace (show recovery banner instead of immediately auto-filling). */
+  /** True when stashed by closing the sole tab in a workspace (restore only on request from the Add menu). */
   requirePrompt?: boolean;
   savedAt: number;
 }

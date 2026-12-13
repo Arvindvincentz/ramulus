@@ -10,7 +10,6 @@ import type {
   ComputerHandoffState,
   ComputerSession,
   ComputerSettings,
-  ContinuityDraftStreamEvent,
   CrossAgentQuestion,
   ExecutorBinding,
   HistoryIndexStreamEvent,
@@ -138,7 +137,6 @@ interface PetStore extends UnitOfWork {
       | SlashCommandsStreamEvent
       | WorkspaceChangesStreamEvent
       | HistoryIndexStreamEvent
-      | ContinuityDraftStreamEvent
       | McpOAuthStreamEvent
       | PetStreamPhase
       | PetTraceStreamEvent,
@@ -287,7 +285,6 @@ export interface CommandStore extends UnitOfWork, WorkspaceReader, AgentRecords,
         | SlashCommandsStreamEvent
         | WorkspaceChangesStreamEvent
         | HistoryIndexStreamEvent
-        | ContinuityDraftStreamEvent
         | McpOAuthStreamEvent
         | PetStreamPhase
         | PetTraceStreamEvent,
@@ -468,7 +465,6 @@ export interface AgentRuntimeStore extends UnitOfWork, WorkspaceReader, AgentRec
       | SlashCommandsStreamEvent
       | WorkspaceChangesStreamEvent
       | HistoryIndexStreamEvent
-      | ContinuityDraftStreamEvent
       | McpOAuthStreamEvent
       | PetStreamPhase
       | PetTraceStreamEvent,

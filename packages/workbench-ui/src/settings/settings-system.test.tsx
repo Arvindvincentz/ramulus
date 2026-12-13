@@ -28,7 +28,6 @@ import {
   syncedPrefsEqual,
 } from "../state/ui-store.ts";
 import { isAchromaticHex, preloadSettings, Workbench } from "../Workbench.tsx";
-import { getContinuityDeviceId } from "../workbench/model/draft-continuity.ts";
 import { SETTING_GROUPS, SETTING_PAGE_BY_ID, searchSettings, visibleSettingPages } from "./registry.ts";
 // These interaction tests exercise the rendered settings pages. Compile the four
 // destinations with the suite so Vite's first transform is outside each interaction.
@@ -203,11 +202,11 @@ describe("Setting Registry, Sync & Cross-Tab Storage", () => {
     expect(codexHits[0]?.target).toBe("agents.codex");
   });
 
-  it("defaults sendBusy to steer, preference sync to off, and draft sync to on", () => {
+  it("defaults sendBusy to steer and preference sync to off", () => {
     const prefs = defaultPrefs();
     expect(prefs.sendBusy).toBe("steer");
     expect(prefs.syncEnabled).toBe(false);
-    expect(prefs.draftSyncEnabled).toBe(true);
+    expect(prefs).not.toHaveProperty("draftSyncEnabled");
   });
 
   it("extracts/applies strictly portable preferences while keeping device-local appearance, locale, notifications, layout, and input settings isolated", () => {
@@ -636,18 +635,7 @@ describe("Setting Registry, Sync & Cross-Tab Storage", () => {
     }
   });
 
-  it("assigns distinct per-tab continuity device IDs and scopes offline outbox storage per environment", () => {
-    sessionStorage.clear();
-    const firstTabId = getContinuityDeviceId();
-    expect(firstTabId).toContain(":");
-    expect(getContinuityDeviceId()).toBe(firstTabId);
-
-    // Simulating a second browser tab (fresh sessionStorage) keeps install prefix but gets a unique tab suffix
-    sessionStorage.clear();
-    const secondTabId = getContinuityDeviceId();
-    expect(secondTabId.split(":")[0]).toBe(firstTabId.split(":")[0]);
-    expect(secondTabId).not.toBe(firstTabId);
-
+  it("scopes offline outbox storage per environment", () => {
     // Memory-only outbox key (fixtures/tests) must never write into shared localStorage key
     localStorage.removeItem(OUTBOX_STORAGE_KEY);
     setOutboxStorageKey(null);
@@ -702,7 +690,7 @@ describe("Settings, Customization & Shortcuts UI Integration", () => {
     }
   });
 
-  it("keeps cross-device preference sync off by default while keeping draft sync on, and reveals Sync now only when opted in", async () => {
+  it("reveals Sync now only when preference sync is enabled", async () => {
     const client = createFixtureClient({ script: false, latencyMs: 0 });
     await client.updatePreferences!({
       version: 1,
@@ -727,9 +715,8 @@ describe("Settings, Customization & Shortcuts UI Integration", () => {
       await within(dlg).findByRole("heading", { name: "同步与数据" }, { timeout: 4_000 });
 
       const prefSwitch = await within(dlg).findByRole("switch", { name: "随 Host 同步个人偏好" });
-      const draftSwitch = within(dlg).getByRole("switch", { name: "跨设备同步未发送草稿" });
+      expect(within(dlg).queryByRole("switch", { name: "跨设备同步未发送草稿" })).toBeNull();
       expect(prefSwitch.getAttribute("aria-checked")).toBe("false");
-      expect(draftSwitch.getAttribute("aria-checked")).toBe("true");
       expect(within(dlg).queryByRole("button", { name: "立即同步" })).toBeNull();
       expect(within(dlg).queryByText(/已连接 Host，更改自动同步/)).toBeNull();
 

@@ -137,6 +137,56 @@ function createLegacyV17Fixture(dbPath: string): void {
 }
 
 describe("SQLite automatic forward migrations", () => {
+  it("retires v29 draft data once, protects recently orphaned files and backs up the original", () => {
+    const dir = makeTempDir("ramulus-retire-drafts-");
+    const path = join(dir, "host.db");
+    const legacy = openDb(path);
+    try {
+      expect(legacy.prepare("SELECT name FROM sqlite_master WHERE name LIKE 'synced_drafts%'").all()).toEqual([]);
+      legacy.exec(`
+        DELETE FROM schema_migrations WHERE version > 29;
+        PRAGMA user_version = 29;
+        CREATE TABLE synced_drafts(scope TEXT, target_id TEXT, text TEXT, attachments_json TEXT, captures_json TEXT);
+        CREATE INDEX synced_drafts_updated ON synced_drafts(target_id);
+        CREATE TRIGGER synced_drafts_del_agent AFTER DELETE ON agents BEGIN DELETE FROM synced_drafts WHERE target_id = OLD.id; END;
+        CREATE TRIGGER synced_drafts_del_workspace AFTER DELETE ON workspaces BEGIN DELETE FROM synced_drafts WHERE target_id = OLD.id; END;
+        CREATE TRIGGER synced_drafts_del_pet AFTER DELETE ON pets BEGIN DELETE FROM synced_drafts WHERE target_id = OLD.pet_id; END;
+        INSERT INTO synced_drafts VALUES ('agent','a','private','[{"id":"file"}]','[{"ref":{"id":"shot"}}]'),
+          ('pet','p','other','broken','[]');
+        INSERT INTO host_kv VALUES ('continuity_draft_seq', '4', 1), ('other', 'keep', 2);
+        INSERT INTO attachments(id,workspace_id,sha256,kind,name,mime,size,created_at)
+          SELECT value,'ws','hash','file',value,'text/plain',10,1 FROM json_each('["file","shot","unrelated"]');
+      `);
+    } finally {
+      legacy.close();
+    }
+    const before = Date.now();
+    for (let i = 0; i < 2; i++) {
+      const db = openDb(path);
+      try {
+        expect(db.pragma("user_version", { simple: true })).toBe(SCHEMA_VERSION);
+        expect(db.prepare("SELECT name FROM sqlite_master WHERE name LIKE 'synced_drafts%'").all()).toEqual([]);
+        expect(db.prepare("SELECT key FROM host_kv WHERE key IN ('continuity_draft_seq','other')").all()).toEqual([
+          { key: "other" },
+        ]);
+        expect(db.prepare("SELECT id FROM attachments WHERE created_at >= ? ORDER BY id").all(before)).toEqual([
+          { id: "file" },
+          { id: "shot" },
+        ]);
+        expect(db.prepare("SELECT count(*) AS n FROM attachments").get()).toEqual({ n: 3 });
+      } finally {
+        db.close();
+      }
+    }
+    const backup = new Database(join(dir, "host.db.pre-v29.bak"), { readonly: true });
+    try {
+      expect(backup.prepare("SELECT text FROM synced_drafts WHERE target_id='a'").get()).toEqual({ text: "private" });
+      expect(backup.pragma("user_version", { simple: true })).toBe(29);
+    } finally {
+      backup.close();
+    }
+  });
+
   it("initializes fresh databases atomically at SCHEMA_VERSION without creating a backup", () => {
     const dir = makeTempDir("ramulus-mig-fresh-");
     const dbPath = join(dir, "host.db");

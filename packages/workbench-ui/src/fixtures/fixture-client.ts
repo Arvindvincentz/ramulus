@@ -8,7 +8,6 @@ import {
   type ComputerStreamConnection,
   type ContextBundleQueryOptions,
   type ConversationSearchOptions,
-  DraftConflictError,
   FileConflictError,
   type HistoryClient,
   type HistorySearchQuery,
@@ -62,7 +61,6 @@ import {
   type ComputerAuditEvent,
   type ComputerFileTransferRecord,
   type ContextCarryPreset,
-  type ContinuityDraftStreamEvent,
   type Conversation,
   type ConversationSearchHit,
   type ConversationSearchResponse,
@@ -199,12 +197,7 @@ import {
   type SuitePackage,
   type SuitePreview,
   type SuitePreviewRole,
-  type SyncedDraft,
-  type SyncedDraftDeleteReason,
-  type SyncedDraftScope,
-  type SyncedDraftUpdate,
   type SystemDoctorReport,
-  syncedDraftKey,
   type TerminalInfo,
   type ToolOutputChunk,
   type Turn,
@@ -253,7 +246,7 @@ export interface FixtureClientOptions {
 
 export type FixtureClient = HostClient & { readonly synthetic: true; dispose(): void };
 
-type Observed = HostEvent | StreamDelta | HistoryIndexStreamEvent | ContinuityDraftStreamEvent | McpOAuthStreamEvent;
+type Observed = HostEvent | StreamDelta | HistoryIndexStreamEvent | McpOAuthStreamEvent;
 type EventInput = HostEvent extends infer E ? (E extends HostEvent ? Omit<E, "seq"> : never) : never;
 
 interface Channel<T> {
@@ -6193,31 +6186,6 @@ export function createFixtureClient(options: FixtureClientOptions = {}): Fixture
           },
         ]
       : [];
-  const fixtureSyncedDrafts = new Map<string, SyncedDraft>();
-  let fixtureDraftSeq = 0;
-  function removeSyncedDraft(
-    scope: SyncedDraftScope,
-    targetId: string,
-    reason: SyncedDraftDeleteReason,
-    revision: number,
-  ) {
-    const key = syncedDraftKey(scope, targetId);
-    const existing = fixtureSyncedDrafts.get(key);
-    if (!existing || existing.revision !== revision) return false;
-    fixtureSyncedDrafts.delete(key);
-    const event: ContinuityDraftStreamEvent = {
-      type: "continuity.draft.updated",
-      scope,
-      targetId,
-      workspaceId: existing.workspaceId,
-      draft: null,
-      revision,
-      reason,
-      at: Date.now(),
-    };
-    for (const observer of observers) push(observer, event);
-    return true;
-  }
   const fixtureReadAnchors = new Map<string, ReadAnchor>();
   let fixtureRecentTabs: RecentTabEntry[] = [];
   let fixtureStepUp: StepUpStatus = { elevated: true, expiresAt: null, loopback: true };
@@ -7098,70 +7066,6 @@ export function createFixtureClient(options: FixtureClientOptions = {}): Fixture
       await wait();
       fixturePushTokens.delete(token);
       return { ok: true };
-    },
-    async listSyncedDrafts(scope?: SyncedDraftScope): Promise<SyncedDraft[]> {
-      await wait();
-      return [...fixtureSyncedDrafts.values()]
-        .filter((d) => !scope || d.scope === scope)
-        .sort((a, b) => b.updatedAt - a.updatedAt)
-        .map((d) => clone(d));
-    },
-    async getSyncedDraft(scope: SyncedDraftScope, targetId: string): Promise<SyncedDraft | null> {
-      await wait();
-      const hit = fixtureSyncedDrafts.get(syncedDraftKey(scope, targetId));
-      return hit ? clone(hit) : null;
-    },
-    async saveSyncedDraft(scope: SyncedDraftScope, targetId: string, input: SyncedDraftUpdate): Promise<SyncedDraft> {
-      await wait();
-      const key = syncedDraftKey(scope, targetId);
-      const existing = fixtureSyncedDrafts.get(key);
-      if (input.baseRevision !== undefined && existing && existing.revision > input.baseRevision) {
-        throw new DraftConflictError("A newer synced draft exists on the Host", clone(existing));
-      }
-      const workspaceId =
-        scope === "agent"
-          ? (state.agents.find((a) => a.id === targetId)?.workspaceId ?? null)
-          : scope === "new_agent"
-            ? targetId
-            : null;
-      const now = Date.now();
-      const next: SyncedDraft = {
-        scope,
-        targetId,
-        workspaceId,
-        text: input.text,
-        attachments: clone(input.attachments ?? []),
-        snippets: clone(input.snippets ?? []),
-        captures: clone(input.captures ?? []),
-        matterId: input.matterId ?? null,
-        revision: ++fixtureDraftSeq,
-        updatedAt: now,
-        deviceId: input.deviceId ?? null,
-        deviceName: input.deviceName ?? null,
-        devicePlatform: input.devicePlatform ?? null,
-      };
-      fixtureSyncedDrafts.set(key, next);
-      const evt: ContinuityDraftStreamEvent = {
-        type: "continuity.draft.updated",
-        scope,
-        targetId,
-        workspaceId,
-        draft: clone(next),
-        revision: next.revision,
-        reason: "saved",
-        at: now,
-      };
-      for (const o of observers) push(o, evt);
-      return clone(next);
-    },
-    async deleteSyncedDraft(
-      scope: SyncedDraftScope,
-      targetId: string,
-      reason: SyncedDraftDeleteReason,
-      revision: number,
-    ): Promise<{ ok: boolean; removed: boolean }> {
-      await wait();
-      return { ok: true, removed: removeSyncedDraft(scope, targetId, reason, revision) };
     },
     async getReadAnchor(agentId: string): Promise<ReadAnchor | null> {
       await wait();
@@ -8325,7 +8229,6 @@ export function createFixtureClient(options: FixtureClientOptions = {}): Fixture
         schedules: state.schedules,
         runs: state.runs,
         notifications: state.notifications,
-        syncedDrafts: [...fixtureSyncedDrafts.values()],
         userPreferences,
         autoResumeSettings: clone(autoResumeSettings),
         permissionSettings: clone(permissionSettings),
@@ -14174,13 +14077,6 @@ export function createFixtureClient(options: FixtureClientOptions = {}): Fixture
         try {
           const cmd = parsed.data;
           const result = apply(cmd);
-          if (cmd.type === "agent.send" && cmd.syncedDraftRevision) {
-            removeSyncedDraft("agent", cmd.agentId, "sent", cmd.syncedDraftRevision);
-          } else if (cmd.type === "agent.create" && cmd.syncedDraftRevision) {
-            removeSyncedDraft("new_agent", cmd.workspaceId, "sent", cmd.syncedDraftRevision);
-          } else if (cmd.type === "pet.send" && cmd.syncedDraftRevision) {
-            removeSyncedDraft("pet", cmd.petId, "sent", cmd.syncedDraftRevision);
-          }
           return receipt(id, { status: "accepted", result, error: null });
         } catch (err) {
           if (!(err instanceof Rejection)) throw err;

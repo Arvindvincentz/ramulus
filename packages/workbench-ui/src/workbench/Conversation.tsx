@@ -15,7 +15,6 @@ import type {
   Receipt,
   ReviewTarget,
   SuitePackage,
-  SyncedDraft,
   Turn,
   TurnCheckpoint,
 } from "@ramulus/core";
@@ -47,7 +46,7 @@ import { draftBlobStore } from "../state/draft-store.ts";
 import { panes } from "../state/layout.ts";
 import { outboxStore, useOutboxForAgent } from "../state/outbox-store.ts";
 import { primaryChord, resolveShortcutEvent } from "../state/shortcuts.ts";
-import { composerOf, type DraftMaterial, newId, useUi } from "../state/ui-store.ts";
+import { composerOf, newId, useUi } from "../state/ui-store.ts";
 import { EmptyState } from "../ui/EmptyState.tsx";
 import { formDialog } from "../ui/form-dialog.tsx";
 import { foldSubmenu, type MenuItem } from "../ui/overlays.tsx";
@@ -91,12 +90,6 @@ import {
 } from "./model/conversation-jump.ts";
 import { createConversationRelationsSelector } from "./model/conversation-relations.ts";
 import {
-  buildMaterialsFromSyncedDraft,
-  joinDraftTexts,
-  mergeDraftMaterials,
-  useSyncedDraftContinuity,
-} from "./model/draft-continuity.ts";
-import {
   buildEntries,
   clearFirstPrompt,
   type Entry,
@@ -110,7 +103,6 @@ import {
 import { openWorkspaceFile, openWorkspaceFileLink, toWorkspaceCandidates } from "./model/file-navigation.ts";
 import { usePendingForks } from "./model/pending-forks.ts";
 import { copyRichMarkdown } from "./rich-copy.ts";
-import { SyncedDraftBanner } from "./SyncedDraftBanner.tsx";
 import {
   OpeningPrompt,
   type ThreadActions,
@@ -141,7 +133,6 @@ interface AcceptedHandoff extends OptimisticSend {
 const EMPTY_ITEMS: Item[] = [];
 const EMPTY_TURNS: Turn[] = [];
 const EMPTY_QUESTIONS: ItemOf<"question">[] = [];
-const EMPTY_DRAFT_MATERIALS: DraftMaterial[] = [];
 const FIND_SCOPES: readonly ConversationSearchScope[] = ["all", "messages", "tools", "errors", "reasoning"];
 const CSS_HIGHLIGHT_ALL = "ramulus-find";
 const CSS_HIGHLIGHT_ACTIVE = "ramulus-find-active";
@@ -637,66 +628,6 @@ function collectLocalFindHits(
   return out;
 }
 
-function ConversationDraftContinuity({
-  agentId,
-  live,
-  canWrite,
-  onApply,
-  onAppend,
-}: {
-  agentId: string;
-  live: boolean;
-  canWrite: boolean;
-  onApply: (draft: SyncedDraft, mode: "apply" | "replace") => void;
-  onAppend: (draft: SyncedDraft) => void;
-}) {
-  const api = useShell();
-  const t = useT();
-  const target = agentKey(agentId);
-  const localText = useUi((s) => s.drafts[target] ?? "");
-  const localMaterials = useUi((s) => s.draftMaterials[target] ?? EMPTY_DRAFT_MATERIALS);
-  const continuity = useSyncedDraftContinuity({
-    host: api.host,
-    scope: "agent",
-    targetId: agentId,
-    live,
-    canWrite,
-    localText,
-    localMaterials,
-    onApply,
-    onAppend,
-    onDiscarded: (draft, undo) => {
-      api.overlays.toast(
-        draft.deviceName
-          ? t("continuity.discardedToast", { device: draft.deviceName })
-          : t("continuity.discardedGenericToast"),
-        {
-          kind: "info",
-          ms: 6000,
-          action: {
-            label: t("common.undo"),
-            run: () => void undo(),
-          },
-        },
-      );
-    },
-    onDiscardError: (err) => {
-      api.overlays.toast(t("continuity.discardFailed", { message: formatUserError(err, t) }), { kind: "err" });
-    },
-  });
-  return continuity.promptDraft ? (
-    <SyncedDraftBanner
-      draft={continuity.promptDraft}
-      hasLocalContent={continuity.hasLocalContent}
-      discarding={continuity.discarding}
-      onApply={continuity.apply}
-      onAppend={continuity.append}
-      onReplace={continuity.replace}
-      onDiscard={() => void continuity.discard()}
-    />
-  ) : null;
-}
-
 export const Conversation = memo(function Conversation({ agentId, paneId }: { agentId: string; paneId: string }) {
   const api = useShell();
   const t = useT();
@@ -973,126 +904,6 @@ export const Conversation = memo(function Conversation({ agentId, paneId }: { ag
   const onComposerFocus = useCallback(() => {
     if (canPrewarmRef.current) api.host.warmAgent?.(agentId);
   }, [agentId, api.host]);
-  const focusComposerEditor = useCallback(() => {
-    requestAnimationFrame(() => {
-      if (typeof document === "undefined") return;
-      const escapedTarget =
-        typeof CSS !== "undefined" && typeof CSS.escape === "function" ? CSS.escape(target) : target;
-      const el = document.querySelector<HTMLElement>(
-        `.dock[data-target="${escapedTarget}"] .composer-editor, .dock[data-target="${escapedTarget}"] textarea`,
-      );
-      if (!el) return;
-      el.focus();
-      if (el instanceof HTMLTextAreaElement) {
-        const len = el.value.length;
-        el.setSelectionRange(len, len);
-      } else if (typeof window !== "undefined") {
-        const sel = window.getSelection();
-        if (sel) {
-          const range = document.createRange();
-          range.selectNodeContents(el);
-          range.collapse(false);
-          sel.removeAllRanges();
-          sel.addRange(range);
-        }
-      }
-    });
-  }, [target]);
-
-  const applySyncedDraft = useCallback(
-    (draft: SyncedDraft, mode: "apply" | "replace") => {
-      const curState = api.ui.getState();
-      const prevText = curState.drafts[target] ?? "";
-      const prevMaterials = curState.draftMaterials[target] ?? EMPTY_DRAFT_MATERIALS;
-      const nextMaterials = buildMaterialsFromSyncedDraft(draft);
-      api.ui.getState().set((s) => {
-        const draftMaterials = { ...s.draftMaterials };
-        if (nextMaterials.length > 0) draftMaterials[target] = nextMaterials;
-        else delete draftMaterials[target];
-        return {
-          drafts: { ...s.drafts, [target]: draft.text },
-          draftMaterials,
-          comp: { ...s.comp, [target]: { ...composerOf(s, target), mode: "agent" } },
-        };
-      });
-      triggerHaptic(api.platform, api.ui, "selection");
-      focusComposerEditor();
-      if (mode === "replace" && (prevText.trim() || prevMaterials.length > 0)) {
-        api.overlays.toast(t("continuity.replacedToast"), {
-          kind: "info",
-          ms: 5000,
-          action: {
-            label: t("common.undo"),
-            run: () => {
-              api.ui.getState().set((s) => {
-                const draftMaterials = { ...s.draftMaterials };
-                if (prevMaterials.length > 0) draftMaterials[target] = prevMaterials;
-                else delete draftMaterials[target];
-                return {
-                  drafts: { ...s.drafts, [target]: prevText },
-                  draftMaterials,
-                };
-              });
-              focusComposerEditor();
-            },
-          },
-        });
-      }
-    },
-    [api, focusComposerEditor, t, target],
-  );
-
-  const appendSyncedDraft = useCallback(
-    (draft: SyncedDraft) => {
-      const curState = api.ui.getState();
-      const prevText = curState.drafts[target] ?? "";
-      const prevMaterials = curState.draftMaterials[target] ?? EMPTY_DRAFT_MATERIALS;
-      const incomingMaterials = buildMaterialsFromSyncedDraft(draft);
-      api.ui.getState().set((s) => {
-        const curText = s.drafts[target] ?? "";
-        const curMaterials = s.draftMaterials[target] ?? EMPTY_DRAFT_MATERIALS;
-        const mergedMaterials = mergeDraftMaterials(curMaterials, incomingMaterials);
-        const draftMaterials = { ...s.draftMaterials };
-        if (mergedMaterials.length > 0) draftMaterials[target] = mergedMaterials;
-        else delete draftMaterials[target];
-        return {
-          drafts: { ...s.drafts, [target]: joinDraftTexts(curText, draft.text) },
-          draftMaterials,
-          comp: { ...s.comp, [target]: { ...composerOf(s, target), mode: "agent" } },
-        };
-      });
-      triggerHaptic(api.platform, api.ui, "selection");
-      focusComposerEditor();
-      if (prevText.trim() || prevMaterials.length > 0) {
-        api.overlays.toast(
-          draft.deviceName
-            ? t("continuity.appendedToast", { device: draft.deviceName })
-            : t("continuity.appendedGenericToast"),
-          {
-            kind: "info",
-            ms: 5000,
-            action: {
-              label: t("common.undo"),
-              run: () => {
-                api.ui.getState().set((s) => {
-                  const draftMaterials = { ...s.draftMaterials };
-                  if (prevMaterials.length > 0) draftMaterials[target] = prevMaterials;
-                  else delete draftMaterials[target];
-                  return {
-                    drafts: { ...s.drafts, [target]: prevText },
-                    draftMaterials,
-                  };
-                });
-                focusComposerEditor();
-              },
-            },
-          },
-        );
-      }
-    },
-    [api, focusComposerEditor, t, target],
-  );
-
   // Sequentially flush offline-queued messages using their original idempotent commandId once reconnected.
   const flushOutbox = useCallback(async () => {
     if (flushingOutboxRef.current || !liveRef.current) return;
@@ -1105,22 +916,55 @@ export const Conversation = memo(function Conversation({ agentId, paneId }: { ag
           .find((item) => item.status === "queued");
         if (!next) break;
         outboxStore.getState().markSending(agentId, next.id);
+        const complete = () => {
+          for (const pb of next.pendingBlobs ?? []) void draftBlobStore.remove(pb.blobKey);
+          outboxStore.getState().remove(agentId, next.id);
+        };
+        // Recover before touching local blobs. Retrying a pre-upgrade payload with
+        // the same command ID but fewer fields would conflict with an existing receipt.
+        if (next.checkReceipt && api.host.recoverReceipt) {
+          try {
+            const receipt = await api.host.recoverReceipt({
+              type: "agent.send",
+              commandId: next.id,
+              agentId,
+              text: next.text,
+              mentions: next.mentions,
+              mode: next.mode ?? "queue",
+              ...(next.attachments?.length ? { attachments: next.attachments } : {}),
+            });
+            if (receipt?.status === "accepted") {
+              complete();
+              continue;
+            }
+            if (receipt?.status === "rejected") {
+              outboxStore
+                .getState()
+                .markFailed(agentId, next.id, receipt.error ? formatUserError(receipt.error, t) : t("err.generic"));
+              continue;
+            }
+          } catch (err) {
+            if (!liveRef.current) outboxStore.getState().markQueued(agentId, next.id);
+            else outboxStore.getState().markFailed(agentId, next.id, formatUserError(err, t));
+            break;
+          }
+        }
         let mergedAttachments: AttachmentRef[] = next.attachments ? [...next.attachments] : [];
         let uploadInterrupted = false;
         let uploadFailedReason: string | null = null;
         if (next.pendingBlobs && next.pendingBlobs.length > 0) {
           for (const pb of next.pendingBlobs) {
             try {
-              const blob = await draftBlobStore.get(pb.blobKey);
-              if (!blob) {
-                uploadFailedReason = t("err.generic");
-                break;
-              }
               let ref: AttachmentRef | null = null;
               if (pb.sha256 && api.host.client.checkAttachmentByHash) {
                 ref = await api.host.client.checkAttachmentByHash(pb.workspaceId, pb.sha256).catch(() => null);
               }
               if (!ref && api.host.client.uploadAttachment) {
+                const blob = await draftBlobStore.get(pb.blobKey);
+                if (!blob) {
+                  uploadFailedReason = t("composer.attach.missing");
+                  break;
+                }
                 ref = await api.host.client.uploadAttachment(pb.workspaceId, {
                   data: blob,
                   name: pb.name,
@@ -1162,22 +1006,26 @@ export const Conversation = memo(function Conversation({ agentId, paneId }: { ag
             agentId,
             text: next.text,
             mentions: next.mentions,
-            ...(next.syncedDraftRevision ? { syncedDraftRevision: next.syncedDraftRevision } : {}),
             ...(mergedAttachments.length > 0 ? { attachments: mergedAttachments } : {}),
             mode: next.mode ?? "queue",
           },
           next.id,
         );
         if (res.receipt?.status === "accepted") {
-          for (const pb of next.pendingBlobs ?? []) {
-            void draftBlobStore.remove(pb.blobKey);
-          }
-          outboxStore.getState().remove(agentId, next.id);
+          complete();
         } else if (res.transportUnknown && !liveRef.current) {
           outboxStore.getState().markQueued(agentId, next.id);
           break;
         } else {
-          outboxStore.getState().markFailed(agentId, next.id, res.error ?? t("err.generic"));
+          outboxStore
+            .getState()
+            .markFailed(
+              agentId,
+              next.id,
+              res.receipt?.error?.code === "attachment_not_found"
+                ? t("composer.attach.missing")
+                : (res.error ?? t("err.generic")),
+            );
         }
       }
     } finally {
@@ -3599,20 +3447,6 @@ export const Conversation = memo(function Conversation({ agentId, paneId }: { ag
   );
 
   const onRetryOutbox = useCallback(() => setOutboxFlushNonce((n) => n + 1), []);
-  const canWriteDraftContinuity = Boolean(canRun && agent && !agent.archived && !ws?.archived && !ws?.unavailable);
-  const draftContinuityNode = useMemo(
-    () => (
-      <ConversationDraftContinuity
-        agentId={agentId}
-        live={live}
-        canWrite={canWriteDraftContinuity}
-        onApply={applySyncedDraft}
-        onAppend={appendSyncedDraft}
-      />
-    ),
-    [agentId, appendSyncedDraft, applySyncedDraft, canWriteDraftContinuity, live],
-  );
-
   // Stabilize all Composer props so high-rate assistant streaming tokens never re-render memo(Composer).
   const agentExecutor = agent?.executor ?? "";
   const agentModel = agent?.model ?? null;
@@ -5203,7 +5037,6 @@ export const Conversation = memo(function Conversation({ agentId, paneId }: { ag
           questions={composerQuestions}
           pendingApprovals={pendingApprovalCount}
           followUps={followUpsNode}
-          draftContinuity={draftContinuityNode}
           onRetryOutbox={onRetryOutbox}
           autoResumeBar={autoResumeBar}
           blocked={blocked}

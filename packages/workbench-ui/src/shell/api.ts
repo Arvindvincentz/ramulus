@@ -907,7 +907,7 @@ export function createShellApi(o: {
             kind: "info",
             ms: 4500,
             action: {
-              label: o.t("continuity.dismissDraft"),
+              label: o.t("draft.discardSaved"),
               run: () => {
                 ui.getState().set((st) => {
                   if (!st.newDraftStash[targetWs]) return {};

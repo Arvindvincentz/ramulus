@@ -7,7 +7,6 @@ import { ExecutorInfo } from "./agent-protocol.ts";
 import { AutoResumeSettings } from "./auto-resume.ts";
 import { BrowserSession } from "./browser.ts";
 import { ComputerSession, ComputerSettings } from "./computer.ts";
-import { SyncedDraft } from "./connectivity.ts";
 import {
   AgentPendingPreview,
   type Conversation,
@@ -163,7 +162,6 @@ const SNAPSHOT_ARRAY_SCHEMAS = {
   knowledgeSources: z.array(KnowledgeSource),
   specChanges: z.array(SpecChange),
   notifications: z.array(NotificationRecord),
-  syncedDrafts: z.array(SyncedDraft),
   turns: z.array(Turn),
   items: z.array(Item),
 };
@@ -815,18 +813,6 @@ export function parseSnapshotResilient(raw: unknown, now = Date.now()): Resilien
     now,
   });
   if (notifications !== undefined) snapshot.notifications = notifications;
-
-  const syncedDrafts = decodeArraySlice({
-    scope,
-    slice: "syncedDrafts",
-    schema: SyncedDraft,
-    arraySchema: SNAPSHOT_ARRAY_SCHEMAS.syncedDrafts,
-    raw: raw.syncedDrafts,
-    required: false,
-    issues,
-    now,
-  });
-  if (syncedDrafts !== undefined) snapshot.syncedDrafts = syncedDrafts;
 
   const userPreferences = decodeOptionalField({
     scope,

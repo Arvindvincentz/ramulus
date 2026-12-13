@@ -290,7 +290,6 @@ describe("Seeded property and fuzz invariants for @ramulus/core resilience", () 
       "computerSessions",
       "terminals",
       "notifications",
-      "syncedDrafts",
       "librarySettings",
       "userPreferences",
       "archivedAgentTotal",

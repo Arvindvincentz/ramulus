@@ -4,7 +4,6 @@ import { readFileSync } from "node:fs";
 import { isAbsolute, join } from "node:path";
 import type { HostClient } from "@ramulus/client/host-client";
 import type {
-  ContinuityDraftStreamEvent,
   HistoryIndexStreamEvent,
   HostEvent,
   McpOAuthStreamEvent,
@@ -272,7 +271,6 @@ export async function waitUntilHostEvent<T>(
         | SlashCommandsStreamEvent
         | WorkspaceChangesStreamEvent
         | HistoryIndexStreamEvent
-        | ContinuityDraftStreamEvent
         | McpOAuthStreamEvent,
     ) => T | null | undefined;
   },

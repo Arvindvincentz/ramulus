@@ -12,7 +12,6 @@ import { useShell } from "../shell/context.ts";
 import { triggerHaptic } from "../shell/environment.ts";
 import { SidebarFilter } from "../shell/TreeRow.tsx";
 import { foldSubmenu, type MenuItem } from "../ui/overlays.tsx";
-import { RemoteDraftBadge } from "../workbench/SyncedDraftBanner.tsx";
 import { type PetDisplayStatus, resolvePetDisplayStatus } from "./display-status.ts";
 import { openPetViewTab } from "./keys.ts";
 import { PetAvatar } from "./PetAvatar.tsx";
@@ -359,7 +358,6 @@ function PetPinTile({
         <span className="pet-pin-copy">
           <span className="pet-pin-name-line">
             <span className="pet-pin-name">{pet.name}</span>
-            <RemoteDraftBadge scope="pet" targetId={pet.petId} variant="pet" />
           </span>
           {status.announce ? (
             <PetStatusLabel status={status} className="pet-pin-status" />
@@ -484,7 +482,6 @@ function PetRow({
                 <Icon name="spark" cls="xs" />
               </span>
             ) : null}
-            <RemoteDraftBadge scope="pet" targetId={pet.petId} variant="pet" />
             {status.announce ? (
               <PetStatusLabel status={status} className="pet-row-status" />
             ) : timeLabel ? (

@@ -402,7 +402,6 @@ export function LookStudio({ onBack }: { onBack?: () => void }) {
         text: prompt,
         matterId: null,
         mode: "queue",
-        deviceId: null,
       });
       setView("talk", { petId });
       api.overlays.toast(t("pet.custom.agentDraftReady"), { kind: "ok" });

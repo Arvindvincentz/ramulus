@@ -21,7 +21,6 @@ import {
   type Snapshot,
   type StepUpStartResult,
   type StepUpStatus,
-  type SyncedDraft,
 } from "@ramulus/core";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { executeCommand } from "../application/commands.ts";
@@ -1868,52 +1867,7 @@ describe("Wave 4 Track A: Multi-Device Connectivity, Discovery, Scope Parity, Pu
     expect(f.host.auth.startStepUp(pair2.sessionId, { now: t + 10 })).toEqual({ ok: false, reason: "rate_limited" });
   });
 
-  it("rechecks the paired operator before consuming a synced draft on native acknowledgement", async () => {
-    const f = await startFixture();
-    const workspaceId = f.host.repo.workspaces()[0]!.id;
-    const first = f.host.continuity.saveDraft("new_agent", workspaceId, workspaceId, { text: "Create a chat" });
-    if (!first.ok) throw new Error("Unable to save initial draft");
-    const created = await executeCommand(f.host, {
-      type: "agent.create",
-      commandId: "new-draft",
-      workspaceId,
-      executor: "codex",
-      model: null,
-      effort: null,
-      permissionMode: "auto",
-      parentId: null,
-      text: first.draft.text,
-      mentions: [],
-      syncedDraftRevision: first.draft.revision,
-    });
-    expect(f.host.continuity.getDraft("new_agent", workspaceId)).toBeNull();
-    const agentId = created.result!.agentId!;
-    const session = await f.adapter.waitForSend(1);
-    const saved = f.host.continuity.saveDraft("agent", agentId, workspaceId, { text: "Adjust" });
-    if (!saved.ok) throw new Error("Unable to save follow-up");
-    const paired = await pairDevice(f.host, { workspaceIds: [workspaceId], capabilities: ["read", "operate"] });
-    vi.spyOn(session, "steer").mockImplementation(async () => {
-      expect(f.host.devices.revoke(paired.grant.id)).toBe(true);
-    });
-    const result = await fetch(f.origin + Routes.commands, {
-      method: "POST",
-      headers: paired.headers,
-      body: JSON.stringify({
-        type: "agent.send",
-        commandId: "steer-draft",
-        agentId,
-        mode: "steer",
-        mentions: [],
-        text: saved.draft.text,
-        syncedDraftRevision: saved.draft.revision,
-      }),
-    });
-    expect(await result.json()).toMatchObject({ status: "accepted" });
-    expect(session.steer).toHaveBeenCalledTimes(1);
-    expect(f.host.continuity.getDraft("agent", agentId)).toEqual(saved.draft);
-  });
-
-  it("persists cross-device drafts, read anchors, and recent tabs with workspace visibility scoping", async () => {
+  it("retires draft routes while preserving scoped read anchors and recent tabs", async () => {
     const cfg = makeConfig();
     const f1 = await startFixture({ config: cfg });
     const visWsId = f1.host.repo.workspaces()[0]!.id;
@@ -1959,204 +1913,19 @@ describe("Wave 4 Track A: Multi-Device Connectivity, Discovery, Scope Parity, Pu
     ).result!.agentId!;
 
     const device = await pairDevice(f1.host, { workspaceIds: [visWsId], capabilities: ["read"] });
-    const runDevice = await pairDevice(f1.host, { workspaceIds: [visWsId], capabilities: ["read", "operate"] });
-
-    // Save drafts for both visible and hidden agents + new_agent workspace draft as operator
-    const putVisDraft = await fetch(f1.origin + ConnectivityRoutes.draft("agent", visAgentId), {
-      method: "PUT",
-      headers: f1.bearer,
-      body: JSON.stringify({
-        text: "Work in progress on desktop",
-        deviceId: "desktop-1",
-        deviceName: "MacBook Pro",
-        devicePlatform: "desktop",
-      }),
-    });
-    expect(putVisDraft.status).toBe(200);
-    const savedVisDraft = (await putVisDraft.json()) as SyncedDraft;
-    expect(savedVisDraft).toMatchObject({
-      scope: "agent",
-      targetId: visAgentId,
-      workspaceId: visWsId,
-      text: "Work in progress on desktop",
-      deviceId: "desktop-1",
-      deviceName: "MacBook Pro",
-      devicePlatform: "desktop",
-      revision: 1,
-    });
-    await fetch(f1.origin + ConnectivityRoutes.draft("agent", hidAgentId), {
-      method: "PUT",
-      headers: f1.bearer,
-      body: JSON.stringify({ text: "Confidential hidden draft", deviceId: "desktop-1" }),
-    });
-    const putNewDraft = await fetch(f1.origin + ConnectivityRoutes.draft("new_agent", visWsId), {
-      method: "PUT",
-      headers: f1.bearer,
-      body: JSON.stringify({ text: "New task from desktop", deviceId: "desktop-1", devicePlatform: "desktop" }),
-    });
-    expect(putNewDraft.status).toBe(200);
-    const newDraft = (await putNewDraft.json()) as SyncedDraft;
-
-    // Empty draft is rejected with 400
-    expect(
-      (
-        await fetch(f1.origin + ConnectivityRoutes.draft("agent", visAgentId), {
-          method: "PUT",
-          headers: f1.bearer,
-          body: JSON.stringify({ text: "   ", deviceId: "desktop-1" }),
-        })
-      ).status,
-    ).toBe(400);
-
-    // Scoped read-only device sees visible drafts only, gets 404 on hidden draft, and gets 403 on write/delete
-    const devDrafts = (await (
-      await fetch(f1.origin + ConnectivityRoutes.drafts, { headers: device.headers })
-    ).json()) as SyncedDraft[];
-    expect(devDrafts.map((d) => `${d.scope}:${d.targetId}`).sort()).toEqual(
-      [`agent:${visAgentId}`, `new_agent:${visWsId}`].sort(),
-    );
-    expect(
-      (await fetch(f1.origin + ConnectivityRoutes.draft("agent", hidAgentId), { headers: device.headers })).status,
-    ).toBe(404);
-    expect(
-      (
-        await fetch(f1.origin + ConnectivityRoutes.draft("agent", visAgentId), {
-          method: "PUT",
-          headers: device.headers,
-          body: JSON.stringify({ text: "Read-only tamper", deviceId: "ro-1" }),
-        })
-      ).status,
-    ).toBe(403);
-    expect(
-      (
-        await fetch(f1.origin + ConnectivityRoutes.draft("agent", visAgentId), {
-          method: "DELETE",
-          headers: device.headers,
-        })
-      ).status,
-    ).toBe(403);
-
-    // Stale baseRevision returns 409 draft_conflict with authoritative currentDraft
-    const conflictRes = await fetch(f1.origin + ConnectivityRoutes.draft("agent", visAgentId), {
-      method: "PUT",
-      headers: runDevice.headers,
-      body: JSON.stringify({
-        text: "Stale phone edit",
-        deviceId: "phone-1",
-        devicePlatform: "mobile",
-        baseRevision: 0,
-      }),
-    });
-    expect(conflictRes.status).toBe(409);
-    const conflictBody = (await conflictRes.json()) as { error: { code: string }; currentDraft: SyncedDraft };
-    expect(conflictBody.error.code).toBe("draft_conflict");
-    expect(conflictBody.currentDraft.revision).toBe(savedVisDraft.revision);
-
-    // Device with `run` capability can update with matching baseRevision; Host stamps authoritative grant name
-    const putFromRunDevice = await fetch(f1.origin + ConnectivityRoutes.draft("agent", visAgentId), {
-      method: "PUT",
-      headers: runDevice.headers,
-      body: JSON.stringify({
-        text: "Updated from paired phone",
-        deviceId: "phone-1",
-        deviceName: "Spoofed Name",
-        devicePlatform: "mobile",
-        baseRevision: savedVisDraft.revision,
-      }),
-    });
-    expect(putFromRunDevice.status).toBe(200);
-    const updatedDraft = (await putFromRunDevice.json()) as SyncedDraft;
-    expect(updatedDraft.revision).toBeGreaterThan(savedVisDraft.revision);
-    expect(updatedDraft.deviceName).toBe(runDevice.grant.name);
-
-    // Attachment validation: rejects foreign workspace attachment, retains valid attachment across gcOrphans
-    const pngBytes = Buffer.from(
-      "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==",
-      "base64",
-    );
-    const visAtt = f1.host.attachments.create(visWsId, {
-      kind: "image",
-      name: "shot.png",
-      mime: "image/png",
-      bytes: pngBytes,
-    });
-    const hidAtt = f1.host.attachments.create(hidWsId, {
-      kind: "image",
-      name: "secret.png",
-      mime: "image/png",
-      bytes: pngBytes,
-    });
-    expect(
-      (
-        await fetch(f1.origin + ConnectivityRoutes.draft("agent", visAgentId), {
-          method: "PUT",
-          headers: f1.bearer,
-          body: JSON.stringify({
-            text: "Sneak foreign attachment",
-            attachments: [hidAtt],
-            deviceId: "desktop-1",
-          }),
-        })
-      ).status,
-    ).toBe(400);
-    const putWithAtt = await fetch(f1.origin + ConnectivityRoutes.draft("agent", visAgentId), {
-      method: "PUT",
-      headers: f1.bearer,
-      body: JSON.stringify({
-        text: "Work in progress on desktop",
-        attachments: [visAtt],
-        deviceId: "desktop-1",
-        deviceName: "MacBook Pro",
-        devicePlatform: "desktop",
-      }),
-    });
-    expect(putWithAtt.status).toBe(200);
-    const withAttDraft = (await putWithAtt.json()) as SyncedDraft;
-    expect(withAttDraft.attachments.map((a) => a.id)).toEqual([visAtt.id]);
-    // Unbound attachment referenced by synced draft survives aggressive orphan GC
-    expect(f1.host.attachments.gcOrphans(-1000)).toBe(1); // deletes hidAtt only
-    expect(f1.host.attachments.get(visAtt.id)).not.toBeNull();
-
-    // Monotonic revision survives DELETE + recreate (so old ackRevision never hides a fresh draft)
-    const newDraftUrl = f1.origin + ConnectivityRoutes.draft("new_agent", visWsId);
-    const del = { method: "DELETE", headers: runDevice.headers };
-    expect((await fetch(newDraftUrl, del)).status).toBe(400);
-    expect(await (await fetch(`${newDraftUrl}?revision=${newDraft.revision + 1}`, del)).json()).toEqual({
-      ok: true,
-      removed: false,
-    });
-    expect(f1.host.continuity.getDraft("new_agent", visWsId)).toEqual(newDraft);
-    const delNewRes = await fetch(`${newDraftUrl}?reason=discarded&revision=${newDraft.revision}`, del);
-    expect(delNewRes.status).toBe(200);
-    const recreatedNew = (await (
-      await fetch(f1.origin + ConnectivityRoutes.draft("new_agent", visWsId), {
-        method: "PUT",
-        headers: f1.bearer,
-        body: JSON.stringify({ text: "Brand new draft after discard", deviceId: "desktop-1" }),
-      })
-    ).json()) as SyncedDraft;
-    expect(recreatedNew.revision).toBeGreaterThan(withAttDraft.revision);
-
-    // Ephemeral SSE event emits continuity.draft.updated to visible device stream and filters hidden workspace
-    const sseEvents: unknown[] = [];
-    const unsub = f1.host.repo.subscribe((ev) => {
-      if (ev.type === "continuity.draft.updated") sseEvents.push(ev);
-    });
-    await fetch(`${newDraftUrl}?reason=cleared&revision=${recreatedNew.revision}`, {
-      method: "DELETE",
-      headers: f1.bearer,
-    });
-    unsub();
-    expect(sseEvents).toContainEqual(
-      expect.objectContaining({
-        type: "continuity.draft.updated",
-        scope: "new_agent",
-        targetId: visWsId,
-        draft: null,
-        revision: recreatedNew.revision,
-        reason: "cleared",
-      }),
-    );
+    const retired = "/api/continuity/drafts";
+    for (const headers of [device.headers, f1.bearer]) {
+      for (const query of ["", "?compact=1&deferHeavy=1"]) {
+        const response = await fetch(`${f1.origin}/api/snapshot${query}`, { headers });
+        expect(response.status).toBe(200);
+        expect(await response.json()).not.toHaveProperty("syncedDrafts");
+      }
+      expect((await fetch(f1.origin + retired, { headers })).status).toBe(404);
+      for (const method of ["GET", "PUT", "DELETE"]) {
+        const response = await fetch(`${f1.origin + retired}/agent/${visAgentId}`, { method, headers });
+        expect(response.status).toBe(404);
+      }
+    }
 
     // Read anchor CRUD & scoping
     const putAnchor = await fetch(f1.origin + ConnectivityRoutes.readAnchor(visAgentId), {
@@ -2240,101 +2009,9 @@ describe("Wave 4 Track A: Multi-Device Connectivity, Discovery, Scope Parity, Pu
       ).status,
     ).toBe(200);
 
-    // Restart Host and verify persistence across restarts + auto-cleanup on agent.send & agent.archive
     await f1.stop();
     const f2 = await startFixture({ config: cfg });
 
-    expect(
-      await (await fetch(f2.origin + ConnectivityRoutes.draft("agent", visAgentId), { headers: f2.bearer })).json(),
-    ).toMatchObject({
-      scope: "agent",
-      targetId: visAgentId,
-      text: "Work in progress on desktop",
-      revision: withAttDraft.revision,
-    });
-    // Release any unresolved run from f1 restart before testing agent.send auto-cleanup
-    await executeCommand(f2.host, {
-      type: "agent.reconcileUnknown",
-      commandId: "cmd-cont-reconcile",
-      agentId: visAgentId,
-      mode: "settle",
-    });
-    // A paired operator can consume its submitted revision through the public
-    // command endpoint. The read-only grant cannot clear it, even with the exact revision.
-    const send = {
-      type: "agent.send",
-      commandId: "cmd-cont-send-clear",
-      syncedDraftRevision: withAttDraft.revision,
-      agentId: visAgentId,
-      text: "Work in progress on desktop",
-      mentions: [],
-      mode: "queue",
-    };
-    const sendAs = (headers: typeof runDevice.headers) =>
-      fetch(f2.origin + Routes.commands, { method: "POST", headers, body: JSON.stringify(send) });
-    expect((await sendAs(device.headers)).status).toBe(403);
-    expect(f2.host.continuity.getDraft("agent", visAgentId)?.revision).toBe(withAttDraft.revision);
-    const sendReceipt = (await (await sendAs(runDevice.headers)).json()) as Receipt;
-    expect(sendReceipt.status).toBe("accepted");
-    expect(
-      await (await fetch(f2.origin + ConnectivityRoutes.draft("agent", visAgentId), { headers: f2.bearer })).json(),
-    ).toBeNull();
-
-    // Archiving an agent also clears its synced draft automatically
-    await fetch(f2.origin + ConnectivityRoutes.draft("agent", hidAgentId), {
-      method: "PUT",
-      headers: f2.bearer,
-      body: JSON.stringify({ text: "Draft before archive", deviceId: "desktop-1" }),
-    });
-    await executeCommand(f2.host, {
-      type: "agent.reconcileUnknown",
-      commandId: "cmd-cont-reconcile-hid",
-      agentId: hidAgentId,
-      mode: "settle",
-    });
-    const archiveReceipt = await executeCommand(f2.host, {
-      type: "agent.archive",
-      commandId: "cmd-cont-archive-hid",
-      agentId: hidAgentId,
-      archived: true,
-    });
-    expect(archiveReceipt.status).toBe("accepted");
-    expect(f2.host.continuity.getDraft("agent", hidAgentId)).toBeNull();
-
-    // Pet scope requires `operate` capability on paired devices
-    const primaryPet = f2.host.repo.primaryPet();
-    if (primaryPet) {
-      const noPetDev = await pairDevice(f2.host, { workspaceIds: [visWsId], capabilities: ["read"] });
-      const petDev = await pairDevice(f2.host, { workspaceIds: [visWsId], capabilities: ["read", "operate"] });
-      expect(
-        (
-          await fetch(f2.origin + ConnectivityRoutes.draft("pet", primaryPet.petId), {
-            method: "PUT",
-            headers: noPetDev.headers,
-            body: JSON.stringify({ text: "No pet cap", deviceId: "p-no" }),
-          })
-        ).status,
-      ).toBe(403);
-      const putPetDraft = await fetch(f2.origin + ConnectivityRoutes.draft("pet", primaryPet.petId), {
-        method: "PUT",
-        headers: petDev.headers,
-        body: JSON.stringify({ text: "Draft for Pet from phone", deviceId: "p-ok", devicePlatform: "mobile" }),
-      });
-      expect(putPetDraft.status).toBe(200);
-      const petDraft = (await putPetDraft.json()) as SyncedDraft;
-      expect(petDraft.scope).toBe("pet");
-      expect(
-        (
-          await fetch(
-            `${f2.origin + ConnectivityRoutes.draft("pet", primaryPet.petId)}?revision=${petDraft.revision}`,
-            {
-              method: "DELETE",
-              headers: petDev.headers,
-            },
-          )
-        ).status,
-      ).toBe(200);
-    }
     expect(
       await (await fetch(f2.origin + ConnectivityRoutes.readAnchor(visAgentId), { headers: f2.bearer })).json(),
     ).toMatchObject({

@@ -1027,22 +1027,6 @@
   opacity: 0.9;
 }
 
-.sb-draft-badge {
-  display: inline-grid;
-  place-items: center;
-  width: 18px;
-  height: 18px;
-  border-radius: var(--radius-round);
-  background: color-mix(in oklab, var(--brand-accent) 13%, transparent);
-  color: var(--brand-accent);
-  flex: none;
-}
-
-.sb-draft-badge .i {
-  width: 11px;
-  height: 11px;
-}
-
 .sbb[data-tree] .tree-count {
   min-width: 17px;
   height: 17px;

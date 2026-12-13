@@ -818,7 +818,6 @@ describe("Compact conversation projection, incremental delta sync, on-demand hyd
 
     // 2. Weak ETag + 304 on high-frequency Continuity, Notifications, and History reads.
     for (const route of [
-      "/api/continuity/drafts",
       "/api/continuity/recent-tabs",
       "/api/notifications",
       "/api/history/sessions",

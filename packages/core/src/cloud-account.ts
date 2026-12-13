@@ -238,7 +238,6 @@ export const CloudSyncNamespace = z.enum([
   "library",
   "host_aliases",
   "pet_personas",
-  "drafts",
   "prompt_templates",
   "workspace_blueprints",
 ]);
@@ -249,7 +248,6 @@ export const ALL_CLOUD_SYNC_NAMESPACES: readonly CloudSyncNamespace[] = [
   "library",
   "host_aliases",
   "pet_personas",
-  "drafts",
   "prompt_templates",
   "workspace_blueprints",
 ];
@@ -296,7 +294,12 @@ export type CloudSyncEnvelope = z.infer<typeof CloudSyncEnvelope>;
 export const CloudSyncPullResponse = z.object({
   cursor: z.number().int().nonnegative(),
   hasMore: z.boolean(),
-  records: z.array(CloudSyncEnvelope),
+  // A page from an older vault can mix retired records with active ones.
+  // Keep the server cursor even when every record on the page is skipped.
+  records: z.preprocess(
+    (records) => (Array.isArray(records) ? records.filter((record) => record?.namespace !== "drafts") : records),
+    z.array(CloudSyncEnvelope),
+  ),
   vault: CloudSyncVaultMeta.nullable().optional(),
 });
 export type CloudSyncPullResponse = z.infer<typeof CloudSyncPullResponse>;

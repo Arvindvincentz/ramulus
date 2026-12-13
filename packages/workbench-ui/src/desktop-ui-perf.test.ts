@@ -298,7 +298,6 @@ describe("workbench UI performance invariants", () => {
     );
     const conv = read("workbench/Conversation.tsx");
     expect(conv).toMatch(/const knownFiles = useMemo\(/);
-    expect(conv).toMatch(/const draftContinuityNode = useMemo\(/);
     expect(conv).toMatch(/const onRetryOutbox = useCallback\(/);
   });
 
@@ -476,9 +475,6 @@ describe("workbench UI performance invariants", () => {
 
     const terminal = read("workbench/TerminalView.tsx");
     expect(terminal).toContain("useTabHidden()");
-
-    const draft = read("workbench/model/draft-continuity.ts");
-    expect(draft).toContain("if (!curLedger.localDirty)");
 
     const scroll = read("workbench/use-thread-scroll.ts");
     expect(scroll).toContain("scheduleScrollBookmark");

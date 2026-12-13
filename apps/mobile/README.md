@@ -94,7 +94,7 @@ Native & PWA icons and splash assets are deterministically generated via `pnpm -
 
 ## AI sharing and store review
 
-Only the native iOS app requests AI sharing permission. When registering a device with more than read access, choose **Pair & allow** to let all Hosts paired on this device send task content to their configured third-party AI services, or **Pair only** to keep sharing off. The choice covers current and future connections, survives restarts and model changes, and can be changed under **Settings → My Hosts**. Existing or Cloud-only connections start with sharing off until you opt in. With sharing off, this device blocks new AI tasks and retries without prompting. Reading, stopping work and disabling schedules remain available. This does not recall synced drafts or uploaded files, or stop running or previously scheduled tasks. Host grants and native Agent permissions remain independent.
+Only the native iOS app requests AI sharing permission. When registering a device with more than read access, choose **Pair & allow** to let all Hosts paired on this device send task content to their configured third-party AI services, or **Pair only** to keep sharing off. The choice covers current and future connections, survives restarts and model changes, and can be changed under **Settings → My Hosts**. Existing or Cloud-only connections start with sharing off until you opt in. With sharing off, this device blocks new AI tasks and retries without prompting. Reading, stopping work and disabling schedules remain available. This does not recall uploaded files, or stop running or previously scheduled tasks. Host grants and native Agent permissions remain independent.
 
 Record the following checks for each release and deployment before submission.
 

@@ -6,7 +6,6 @@ import { runCommand, useHostStore, useHostTree } from "../host.tsx";
 import { useT } from "../i18n.tsx";
 import { draftBlobStore } from "../state/draft-store.ts";
 import { type DraftCommand, useUi, useUiStore } from "../state/ui-store.ts";
-import { prepareSyncedDraftSend } from "./model/draft-continuity.ts";
 
 export interface SubmitMeta {
   rawDraft?: string;
@@ -38,8 +37,8 @@ export function useDraftSubmission(
     if ((host.connectionForWorkspace?.(workspaceId) ?? host.getState().connection) !== "live") return;
     const existing = ui.getState().submissions[target];
     if (existing?.sending || (existing && prepare)) return;
-    const prepared = existing?.command ?? prepare?.(newCommandId());
-    if (!prepared) return;
+    const command = existing?.command ?? prepare?.(newCommandId());
+    if (!command) return;
 
     const sentAt = existing?.sentAt ?? Date.now();
     const rawDraft = existing?.rawDraft ?? meta?.rawDraft;
@@ -52,20 +51,6 @@ export function useDraftSubmission(
     const savedDraft = isFreshSubmit ? (preState.drafts[target] ?? "") : "";
     const savedTokens = isFreshSubmit ? (preState.draftTokens[target] ?? []) : [];
     const curPreMats = preState.draftMaterials[target] ?? [];
-    let command = prepared;
-    if (isFreshSubmit) {
-      const binding = prepareSyncedDraftSend(
-        host,
-        prepared.type === "agent.send" ? "agent" : "new_agent",
-        prepared.type === "agent.send" ? prepared.agentId : workspaceId,
-        { text: savedDraft, materials: curPreMats },
-        preState.prefs.draftSyncEnabled,
-      );
-      // Creating a new worktree can redirect the command to a different Host target.
-      if (prepared.type === "agent.send" || prepared.workspaceId === workspaceId) {
-        command = { ...prepared, ...binding };
-      }
-    }
     const submittedIdSet = materialIds ? new Set(materialIds) : null;
     const optimisticRemovedMats = isFreshSubmit
       ? submittedIdSet
@@ -137,6 +122,7 @@ export function useDraftSubmission(
       return;
     }
 
+    const missingAttachment = receipt?.error?.code === "attachment_not_found";
     const nextTarget = receipt?.status === "accepted" ? onAccepted?.(receipt) : undefined;
     ui.getState().set((s) => {
       const submissions = { ...s.submissions };
@@ -156,7 +142,17 @@ export function useDraftSubmission(
         if (optimisticRemovedMats.length > 0) {
           const curMats = draftMaterials[target] ?? [];
           const curIds = new Set(curMats.map((m) => m.id));
-          const toRestore = optimisticRemovedMats.filter((m) => !curIds.has(m.id));
+          const toRestore = optimisticRemovedMats
+            .filter((m) => !curIds.has(m.id))
+            .map((m) => {
+              // The Host may have reclaimed an unbound upload. Reuse the normal
+              // upload queue only for local originals, never a preview or a thumbnail.
+              if (missingAttachment && (m.kind === "image" || m.kind === "file") && m.blobKey && m.ref) {
+                const { ref: _expired, ...local } = m;
+                return { ...local, status: "uploading" as const };
+              }
+              return m;
+            });
           if (toRestore.length > 0) draftMaterials[target] = [...toRestore, ...curMats];
         }
         return { submissions, drafts, draftTokens, draftMaterials };
@@ -194,7 +190,8 @@ export function useDraftSubmission(
       delete comp[target];
       return { submissions, drafts, draftTokens, draftMaterials, comp };
     });
-    if (message) setError({ message, unknown: receipt?.error?.code === "outcome_unknown" });
+    if (missingAttachment) setError({ message: t("composer.attach.missing"), unknown: false });
+    else if (message) setError({ message, unknown: receipt?.error?.code === "outcome_unknown" });
   }
 
   function discard() {

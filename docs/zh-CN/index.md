@@ -19,6 +19,7 @@
 - [分层](architecture/layering.md) — 各层职责与依赖方向
 - [源码组织](architecture/source-organization.md) — 所有应用和包
 - [客户端](architecture/clients.md) — 基于同一契约的 Desktop、Mobile、Web/H5 和 CLI
+- [本机草稿与恢复](architecture/retire-draft-sync.md) — 本机编辑、离线投递与升级
 - [Host 稳定性、升级与恢复设计](architecture/host-continuity.md) — 减少失联、引导恢复、多 Host 连接切换与数据库安全迁移提案
 - [触控导航与手势](architecture/touch-gestures.md) — 正文横滑、侧栏操作、拖拽取消和回归检查
 - [中继与 Viewer 串流改造方案](architecture/relay-modernization.md) — Cloudflare 部署审计、交互延迟、画质、媒体中继与可选打洞

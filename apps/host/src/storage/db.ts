@@ -23,7 +23,7 @@ export type Db = Database.Database & {
 };
 
 export const MIN_MIGRATABLE_VERSION = 17;
-export const SCHEMA_VERSION = 29;
+export const SCHEMA_VERSION = 30;
 
 const GIB = 1024 ** 3;
 const MIB = 1024 ** 2;
@@ -704,33 +704,6 @@ CREATE INDEX IF NOT EXISTS notifications_active_updated ON notifications(updated
 CREATE INDEX IF NOT EXISTS notifications_unread ON notifications(read_at, dismissed_at, updated_at DESC);
 CREATE INDEX IF NOT EXISTS notifications_agent ON notifications(agent_id);
 CREATE INDEX IF NOT EXISTS notifications_group ON notifications(group_key);
-CREATE TABLE IF NOT EXISTS synced_drafts (
-  scope TEXT NOT NULL,
-  target_id TEXT NOT NULL,
-  workspace_id TEXT,
-  text TEXT NOT NULL,
-  attachments_json TEXT NOT NULL DEFAULT '[]',
-  snippets_json TEXT NOT NULL DEFAULT '[]',
-  captures_json TEXT NOT NULL DEFAULT '[]',
-  matter_id TEXT,
-  revision INTEGER NOT NULL DEFAULT 1,
-  device_id TEXT,
-  device_name TEXT,
-  device_platform TEXT,
-  updated_at INTEGER NOT NULL,
-  PRIMARY KEY (scope, target_id)
-);
-CREATE INDEX IF NOT EXISTS synced_drafts_updated ON synced_drafts(updated_at DESC);
-CREATE INDEX IF NOT EXISTS synced_drafts_workspace ON synced_drafts(workspace_id);
-CREATE TRIGGER IF NOT EXISTS synced_drafts_del_agent AFTER DELETE ON agents BEGIN
-  DELETE FROM synced_drafts WHERE scope = 'agent' AND target_id = OLD.id;
-END;
-CREATE TRIGGER IF NOT EXISTS synced_drafts_del_workspace AFTER DELETE ON workspaces BEGIN
-  DELETE FROM synced_drafts WHERE scope = 'new_agent' AND target_id = OLD.id;
-END;
-CREATE TRIGGER IF NOT EXISTS synced_drafts_del_pet AFTER DELETE ON pets BEGIN
-  DELETE FROM synced_drafts WHERE scope = 'pet' AND target_id = OLD.pet_id;
-END;
 CREATE TABLE IF NOT EXISTS agent_read_anchors (
   agent_id TEXT PRIMARY KEY REFERENCES agents(id) ON DELETE CASCADE,
   last_read_turn_id TEXT,
@@ -2284,6 +2257,35 @@ export const MIGRATIONS: readonly SchemaMigration[] = [
       }
     },
   },
+  {
+    version: 30,
+    name: "retire_cross_device_drafts",
+    up(db) {
+      // Earlier upgrades may have skipped creating one or both optional tables.
+      const hasTable = (name: string) =>
+        db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?").get(name);
+      if (hasTable("synced_drafts") && hasTable("attachments")) {
+        // Give local drafts a full orphan grace period after losing their old retention references.
+        db.prepare(`UPDATE attachments SET created_at = max(created_at, ?)
+          WHERE bound_at IS NULL AND id IN (
+            SELECT json_extract(a.value, '$.id') FROM synced_drafts d,
+              json_each(CASE WHEN json_valid(d.attachments_json) THEN d.attachments_json ELSE '[]' END) a
+              WHERE a.type = 'object'
+            UNION ALL
+            SELECT json_extract(c.value, '$.ref.id') FROM synced_drafts d,
+              json_each(CASE WHEN json_valid(d.captures_json) THEN d.captures_json ELSE '[]' END) c
+              WHERE c.type = 'object'
+          )`).run(Date.now());
+      }
+      db.exec(`
+        DROP TRIGGER IF EXISTS synced_drafts_del_agent;
+        DROP TRIGGER IF EXISTS synced_drafts_del_workspace;
+        DROP TRIGGER IF EXISTS synced_drafts_del_pet;
+        DROP TABLE IF EXISTS synced_drafts;
+      `);
+      if (hasTable("host_kv")) db.exec("DELETE FROM host_kv WHERE key = 'continuity_draft_seq'");
+    },
+  },
 ];
 
 export function openDb(file: string, options?: OpenDbOptions): Db {
@@ -2362,7 +2364,6 @@ export function openDb(file: string, options?: OpenDbOptions): Db {
       "knowledge_sources",
       "spec_changes",
       "notifications",
-      "synced_drafts",
       "user_preferences",
       "device_grants",
     ];

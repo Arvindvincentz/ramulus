@@ -3,7 +3,7 @@
 // PetAvatar SVG engine, Unified Marketplace (fuzzy search, categories, icons, preflight/conflict, install, export, drag-drop),
 // Plans All/Workbench/Pet source filter, Pet list, right sidebar panel,
 // Outbox & 1.2s reconnect grace, PetStream virtualizer & progress retirement, and Settings registry boundaries.
-import type { PetOutboxItem, PetSyncedDraft } from "@ramulus/client";
+import type { PetLocalDraft, PetOutboxItem } from "@ramulus/client";
 import { createHostStore } from "@ramulus/client";
 import { DEFAULT_PET_APPEARANCE, type PetPublicMessage } from "@ramulus/core";
 import { createI18n, translate } from "@ramulus/i18n";
@@ -848,7 +848,7 @@ describe("PetStream virtualizer, progress retirement & Outbox / 1.2s reconnect g
     }
   });
 
-  it("shows cross-device SyncedDraftBanner in PetComposer and keeps new input across a delayed send", async () => {
+  it("keeps new local input across a delayed Pet send", async () => {
     let confirm!: () => void;
     const delayed = new Promise<void>((resolve) => {
       confirm = resolve;
@@ -859,7 +859,7 @@ describe("PetStream virtualizer, progress retirement & Outbox / 1.2s reconnect g
       const summary = useHostTree((s) => s.pets.find((p) => p.petId === "pet-ramulus") ?? null);
       const pets = useHostTree((s) => s.pets);
       const voice = usePetVoice();
-      const [draft, setDraftState] = useState<PetSyncedDraft | null>(null);
+      const [draft, setDraftState] = useState<PetLocalDraft | null>(null);
       if (!summary) return null;
       return (
         <PetComposer
@@ -875,7 +875,6 @@ describe("PetStream virtualizer, progress retirement & Outbox / 1.2s reconnect g
               matterId: opts?.matterId ?? null,
               mode: opts?.mode ?? "queue",
               updatedAt: Date.now(),
-              deviceId: null,
             })
           }
           clearDraft={async () => setDraftState(null)}
@@ -890,54 +889,15 @@ describe("PetStream virtualizer, progress retirement & Outbox / 1.2s reconnect g
     await waitFor(() => expect(ctx.host.getState().connection).toBe("live"));
     await waitFor(() => expect(document.querySelector(".composer .composer-editor")).not.toBeNull());
 
-    // Save a remote Pet draft on Host → live SSE pushes it straight into PetComposer
-    await ctx.fixture.saveSyncedDraft!("pet", "pet-ramulus", {
-      text: "帮我整理一下今天的待办事项",
-      deviceId: "dev-iphone-pet",
-      deviceName: "iPhone 16 Pro",
-      devicePlatform: "mobile",
-    });
-
-    const banner = await waitFor(() => {
-      const el = document.querySelector<HTMLElement>(".continuity-draft");
-      if (!el) throw new Error("Expected Pet SyncedDraftBanner");
-      return el;
-    });
-    expect(within(banner).getByText(/来自 iPhone 16 Pro 的草稿/)).toBeTruthy();
-    expect(within(banner).getByText("帮我整理一下今天的待办事项")).toBeTruthy();
-
-    // Restore puts text into the shared ComposerEditor
-    fireEvent.click(within(banner).getByRole("button", { name: "填入" }));
-    await waitFor(() => {
-      const editor = document.querySelector<HTMLElement>(".composer .composer-editor");
-      expect(editor?.textContent).toBe("帮我整理一下今天的待办事项");
-    });
-
-    fireEvent.click(document.querySelector(".composer .send.morph")!);
-    await waitFor(() => expect(onSend).toHaveBeenCalledWith(expect.objectContaining({ syncedDraftRevision: 1 })));
     const editor = document.querySelector<HTMLElement>(".composer .composer-editor")!;
+    fireEvent(editor, new CustomEvent("ramulus:set-value", { detail: "帮我整理今天的待办事项" }));
+    await waitFor(() => expect(editor.textContent).toBe("帮我整理今天的待办事项"));
+    fireEvent.click(document.querySelector(".composer .send.morph")!);
+    await waitFor(() => expect(onSend).toHaveBeenCalledTimes(1));
     fireEvent(editor, new CustomEvent("ramulus:set-value", { detail: "下一条消息" }));
     confirm();
     await waitFor(() => expect(document.querySelector(".composer .send.morph .spin")).toBeNull());
     expect(editor.textContent).toBe("下一条消息");
-
-    // Save another remote Pet draft and click Discard → deletes from Host
-    await ctx.fixture.saveSyncedDraft!("pet", "pet-ramulus", {
-      text: "不要的另一条 Pet 草稿",
-      deviceId: "dev-ipad-pet",
-      deviceName: "iPad Air",
-      devicePlatform: "web",
-    });
-    const nextBanner = await waitFor(() => {
-      const el = document.querySelector<HTMLElement>(".continuity-draft");
-      if (!el || !el.textContent?.includes("iPad Air")) throw new Error("Expected iPad Pet draft banner");
-      return el;
-    });
-    fireEvent.click(within(nextBanner).getByRole("button", { name: /丢弃|取消/ }));
-    await waitFor(async () => {
-      expect(document.querySelector(".continuity-draft")).toBeNull();
-      expect(await ctx.fixture.getSyncedDraft!("pet", "pet-ramulus")).toBeNull();
-    });
   });
 
   it("reuses Workbench ComposerEditor, ComposerTriggerPop, Exec/Model chips, and running send-split + stopb", async () => {
@@ -1107,7 +1067,6 @@ describe("PetStream virtualizer, progress retirement & Outbox / 1.2s reconnect g
               matterId: "mat-cap",
               mode: "queue",
               updatedAt: 1000,
-              deviceId: null,
             }}
             setDraft={() => {}}
             clearDraft={async () => {}}

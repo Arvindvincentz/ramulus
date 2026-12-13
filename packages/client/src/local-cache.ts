@@ -132,15 +132,14 @@ export const PetOutboxItem = z.object({
 });
 export type PetOutboxItem = z.infer<typeof PetOutboxItem>;
 
-export const PetSyncedDraft = z.object({
+export const PetLocalDraft = z.object({
   petId: z.string(),
   text: z.string().max(100_000),
   matterId: z.string().nullable().default(null),
   mode: z.enum(["queue", "steer"]).default("queue"),
   updatedAt: z.number().int(),
-  deviceId: z.string().max(128).nullable().default(null),
 });
-export type PetSyncedDraft = z.infer<typeof PetSyncedDraft>;
+export type PetLocalDraft = z.infer<typeof PetLocalDraft>;
 
 export interface CachedPetSummariesRecord {
   scope: string;
@@ -182,7 +181,7 @@ export type PetCacheBroadcastEvent =
   | { kind: "messages"; scopeKey: string; petId: string }
   | { kind: "matters"; scopeKey: string; petId: string }
   | { kind: "memory"; scopeKey: string; petId: string }
-  | { kind: "draft"; scopeKey: string; petId: string; draft: PetSyncedDraft | null }
+  | { kind: "draft"; scopeKey: string; petId: string; draft: PetLocalDraft | null }
   | { kind: "outbox"; scopeKey: string; commandId: string; item: PetOutboxItem | null };
 
 const CachedPetSummariesSchema = z.object({
@@ -232,7 +231,7 @@ const CachedPetDraftRecordSchema = z.object({
   key: z.string().optional(),
   scope: z.string(),
   petId: z.string(),
-  draft: PetSyncedDraft,
+  draft: PetLocalDraft,
   cachedAt: z.number().int(),
   lastAccess: z.number().optional(),
 });
@@ -379,9 +378,9 @@ export interface ClientCacheStorage {
   peekPetHotMemory?(scope: CacheScope, petId: string): CachedPetHotMemoryRecord | null;
   getPetHotMemory?(scope: CacheScope, petId: string): Promise<CachedPetHotMemoryRecord | null>;
   putPetHotMemory?(scope: CacheScope, record: Omit<CachedPetHotMemoryRecord, "scope" | "cachedAt">): Promise<void>;
-  peekPetDraft?(scope: CacheScope, petId: string): PetSyncedDraft | null;
-  getPetDraft?(scope: CacheScope, petId: string): Promise<PetSyncedDraft | null>;
-  putPetDraft?(scope: CacheScope, draft: PetSyncedDraft): Promise<void>;
+  peekPetDraft?(scope: CacheScope, petId: string): PetLocalDraft | null;
+  getPetDraft?(scope: CacheScope, petId: string): Promise<PetLocalDraft | null>;
+  putPetDraft?(scope: CacheScope, draft: PetLocalDraft): Promise<void>;
   deletePetDraft?(scope: CacheScope, petId: string): Promise<void>;
   peekPetOutbox?(scope: CacheScope, petId?: string): PetOutboxItem[];
   getPetOutbox?(scope: CacheScope, petId?: string): Promise<PetOutboxItem[]>;
@@ -440,7 +439,7 @@ export function createClientCacheStorage(options?: { disableIdb?: boolean }): Cl
   const petMemoryMem = new Map<string, CachedPetHotMemoryRecord & { key: string; lastAccess: number }>();
   const petDraftsMem = new Map<
     string,
-    { key: string; scope: string; petId: string; draft: PetSyncedDraft; cachedAt: number; lastAccess: number }
+    { key: string; scope: string; petId: string; draft: PetLocalDraft; cachedAt: number; lastAccess: number }
   >();
   const petOutboxMem = new Map<
     string,
@@ -1133,6 +1132,12 @@ export function createClientCacheStorage(options?: { disableIdb?: boolean }): Cl
         const rawPath =
           typeof rec.snapshotPath === "string" && rec.snapshotPath.length > 0 ? rec.snapshotPath : undefined;
         const body = rec.snapshot as Partial<Snapshot> | undefined;
+        // Older compact snapshots can contain unsent text. Retain the offline
+        // tree but invalidate the cached response and its matching validator.
+        if (body && Object.hasOwn(body, "syncedDrafts")) {
+          void this.putTree(key, parsed.data, {});
+          return { tree: parsed.data };
+        }
         const rawSnap =
           rawEtag &&
           body?.host?.id === parsed.data.tree.host.id &&
@@ -1922,7 +1927,7 @@ export function createClientCacheStorage(options?: { disableIdb?: boolean }): Cl
       const scopeKey = cacheScopeKey(scope);
       const fullKey = `${scopeKey}|${draft.petId}`;
       const now = Date.now();
-      const normalized = PetSyncedDraft.parse(draft);
+      const normalized = PetLocalDraft.parse(draft);
       const rec = {
         key: fullKey,
         scope: scopeKey,

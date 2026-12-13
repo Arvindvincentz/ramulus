@@ -887,10 +887,7 @@ export function createHost(rawConfig: HostConfig, options: HostOptions): HostIns
     }
     return saved;
   };
-  const continuity = new ContinuityService(db, {
-    ...(options.runtime?.now ? { now: options.runtime.now } : {}),
-    emitEvent: (event) => repo.delta(event),
-  });
+  const continuity = new ContinuityService(db, options.runtime?.now);
   let customAgentsRef: CustomAgentsService | null = null;
   const executors = new Executors(extensions.adapters(), repo, {
     cachePath: join(config.dataDir, "executor-cache.json"),
@@ -2621,13 +2618,6 @@ export function createHost(rawConfig: HostConfig, options: HostOptions): HostIns
             },
             () => [],
           ),
-          syncedDrafts: onlyDeferred
-            ? []
-            : health.safeSlice(
-                "syncedDrafts",
-                () => continuity.listDrafts(),
-                () => [],
-              ),
           userPreferences: onlyDeferred
             ? null
             : health.safeSlice(

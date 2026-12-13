@@ -14,7 +14,6 @@ import {
   RuntimeSessionOwnerKind,
 } from "./browser.ts";
 import { ComputerHandoffState, ComputerSession, ComputerSettings } from "./computer.ts";
-import { SyncedDraft } from "./connectivity.ts";
 import { HistoryRoutes } from "./history.ts";
 import { Item, Turn } from "./items.ts";
 import { KnowledgeRoutes, KnowledgeSource, SpecChange, SpecCommentThread, SpecTaskLink } from "./knowledge.ts";
@@ -146,7 +145,6 @@ export const Snapshot = z.object({
   knowledgeSources: z.array(KnowledgeSource).optional(),
   specChanges: z.array(SpecChange).optional(),
   notifications: z.array(NotificationRecord).optional(),
-  syncedDrafts: z.array(SyncedDraft).optional(),
   userPreferences: UserPreferencesDocument.nullable().optional(),
   autoResumeSettings: AutoResumeSettings.optional(),
   permissionSettings: HostPermissionSettings.optional(),

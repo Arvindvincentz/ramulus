@@ -379,14 +379,12 @@ export function PetTalkView({ petRef }: PetTalkViewProps) {
   const handleClearMatter = useCallback(() => openMatter(null), [openMatter]);
   const handleSend = useCallback(
     ({
-      syncedDraftRevision,
       text,
       matterId,
       mode,
       attachments,
       refs,
     }: {
-      syncedDraftRevision?: number;
       text: string;
       matterId: string | null;
       mode: "queue" | "steer";
@@ -394,7 +392,6 @@ export function PetTalkView({ petRef }: PetTalkViewProps) {
       refs: PetMessageRef[];
     }) =>
       stream.sendMessage({
-        ...(syncedDraftRevision ? { syncedDraftRevision } : {}),
         text,
         matterId: matterId ?? undefined,
         mode,

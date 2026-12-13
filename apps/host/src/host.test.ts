@@ -1007,7 +1007,7 @@ describe("agent runtime", () => {
   });
 });
 
-describe("synced draft ownership", () => {
+describe("send receipt replay", () => {
   async function running() {
     const h = setup();
     const { workspaceId } = await ready(h);
@@ -1023,46 +1023,28 @@ describe("synced draft ownership", () => {
     });
     const agentId = created.result!.agentId!;
     const session = await h.adapter.waitForSend(1);
-    const save = (text: string, deviceId: string) => {
-      const saved = h.host.continuity.saveDraft("agent", agentId, workspaceId, { text, deviceId });
-      if (!saved.ok) throw new Error("Draft save failed");
-      return saved.draft;
-    };
-    const draft = save("first", "desktop");
-    const input = { agentId, text: draft.text, mentions: [], syncedDraftRevision: draft.revision };
-    const sent = vi.fn();
-    h.host.repo.subscribe((event) => {
-      if (event.type === "continuity.draft.updated" && event.reason === "sent") sent(event);
-    });
-    return { h, session, agentId, input, save, sent };
+    return { h, agentId, session, input: { agentId, text: "Follow up", mentions: [] } };
   }
 
-  it("replays a queue receipt without deleting a later draft or producing another event", async () => {
-    const { h, agentId, input, save, sent } = await running();
+  it("replays a queue receipt once and rejects a changed payload", async () => {
+    const { h, input } = await running();
     const enqueue = vi.spyOn(h.host.runtime, "enqueue");
     const send = () => h.cmd("agent.send", { ...input, mode: "queue" }, "queued");
     const receipt = await send();
     expect(receipt.status).toBe("accepted");
-    expect(h.host.continuity.getDraft("agent", agentId)).toBeNull();
-    const next = save(input.text, "mobile");
     expect(h.host.repo.receipt("queued")).toEqual(receipt);
     expect(await send()).toEqual(receipt);
-    expect(h.host.continuity.getDraft("agent", agentId)).toEqual(next);
     expect(enqueue).toHaveBeenCalledTimes(1);
-    expect(sent).toHaveBeenCalledTimes(1);
-    expect(sent).toHaveBeenCalledWith(expect.objectContaining({ revision: input.syncedDraftRevision }));
-    expect(
-      (await h.cmd("agent.send", { ...input, syncedDraftRevision: next.revision, mode: "queue" }, "queued")).error
-        ?.code,
-    ).toBe("command_conflict");
+    expect((await h.cmd("agent.send", { ...input, text: "Different", mode: "queue" }, "queued")).error?.code).toBe(
+      "command_conflict",
+    );
     await h.host.close();
     const reopened = setup(h.dir);
     expect(reopened.host.repo.receipt("queued")).toEqual(receipt);
-    expect(reopened.host.continuity.getDraft("agent", agentId)).toEqual(next);
   });
 
-  it("keeps a concurrent save across the first native acknowledgement", async () => {
-    const { h, session, agentId, input, save, sent } = await running();
+  it("shares an in-flight native acknowledgement with a concurrent replay", async () => {
+    const { h, session, input } = await running();
     let markStarted!: () => void;
     const started = new Promise<void>((resolve) => {
       markStarted = resolve;
@@ -1077,16 +1059,15 @@ describe("synced draft ownership", () => {
     });
     const pending = h.cmd("agent.send", { ...input, mode: "steer" }, "steered");
     await started;
-    const next = save("not sent", "mobile");
+    const replay = h.cmd("agent.send", { ...input, mode: "steer" }, "steered");
     acknowledge();
     expect((await pending).status).toBe("accepted");
     expect(steer).toHaveBeenCalledTimes(1);
-    expect(h.host.continuity.getDraft("agent", agentId)).toEqual(next);
-    expect(sent).not.toHaveBeenCalled();
+    expect(await replay).toEqual(await pending);
   });
 
-  it.each(["rejected", "outcome_unknown"])("retains the draft after a %s native send and replay", async (status) => {
-    const { h, session, agentId, input, sent } = await running();
+  it.each(["rejected", "outcome_unknown"])("retains the receipt after a %s native send and replay", async (status) => {
+    const { h, session, input } = await running();
     const failure = status === "rejected" ? new RuntimeError("rejected", "Refused") : new Error("Lost acknowledgement");
     const steer = vi.spyOn(session, "steer").mockRejectedValue(failure);
     const send = () => h.cmd("agent.send", { ...input, mode: "steer" }, "failed-steer");
@@ -1096,17 +1077,6 @@ describe("synced draft ownership", () => {
     expect(original?.error?.code).toBe(status);
     expect(await send()).toEqual(original);
     expect(steer).toHaveBeenCalledTimes(1);
-    expect(h.host.continuity.getDraft("agent", agentId)?.revision).toBe(input.syncedDraftRevision);
-    expect(sent).not.toHaveBeenCalled();
-  });
-
-  it("preserves a draft when no revision was submitted or the supplied revision is stale", async () => {
-    const { h, agentId, input, save, sent } = await running();
-    const next = save(input.text, "mobile");
-    await h.cmd("agent.send", { agentId, text: input.text, mentions: [], mode: "queue" });
-    await h.cmd("agent.send", { ...input, mode: "queue" });
-    expect(h.host.continuity.getDraft("agent", agentId)).toEqual(next);
-    expect(sent).not.toHaveBeenCalled();
   });
 });
 

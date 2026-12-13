@@ -75,9 +75,6 @@ import {
   type SpecChange,
   type StreamDelta,
   type StreamProfile,
-  type SyncedDraft,
-  type SyncedDraftScope,
-  syncedDraftKey,
   type TerminalInfo,
   type Turn,
   type UserPreferencesDocument,
@@ -111,8 +108,8 @@ import {
   inferDirectRouteKind,
   isLoopbackUrl,
   MediaFetchScheduler,
+  type PetLocalDraft,
   type PetOutboxItem,
-  type PetSyncedDraft,
   reconcilePetOutboxItem,
 } from "./local-cache.ts";
 import { isTransientHostReadError } from "./remote-host.ts";
@@ -243,7 +240,7 @@ export interface HostState {
   petCompactions?: Readonly<Record<string, readonly PetCompactionProposal[]>>;
   petNotifications?: Readonly<Record<string, readonly PetNotificationDelivery[]>>;
   petOutbox?: Readonly<Record<string, readonly PetOutboxItem[]>>;
-  petDrafts?: Readonly<Record<string, PetSyncedDraft>>;
+  petDrafts?: Readonly<Record<string, PetLocalDraft>>;
   petHotMemory?: Readonly<Record<string, CachedPetHotMemoryRecord>>;
   silentReconnectGrace?: boolean;
   disconnectNoticeVisible?: boolean;
@@ -268,9 +265,6 @@ export interface HostState {
   knowledgeSources?: KnowledgeSource[];
   specChanges?: SpecChange[];
   notifications?: NotificationRecord[];
-  syncedDrafts?: Readonly<Record<string, SyncedDraft>>;
-  /** True once at least one authoritative Host snapshot (including `syncedDrafts`) has hydrated this store. */
-  syncedDraftsHydrated?: boolean;
   /** True once secondary heavy slices (`library`, `reports`, `runs`, `specChanges`, etc.) are hydrated. */
   deferredSlicesHydrated?: boolean;
   /** Compact pending approval/question previews keyed by agentId for zero-N+1 Mobile Hub actions. */
@@ -303,7 +297,6 @@ export interface StoreChange {
   treeChanged: boolean;
   convIds?: readonly string[];
   petIds?: readonly string[];
-  syncedDraftKeys?: readonly string[];
 }
 
 export interface HostStore {
@@ -366,16 +359,10 @@ export interface HostStore {
   reconcilePetOutbox?(petId: string, commandId?: string): Promise<PetOutboxItem[]>;
   retryPetOutboxItem?(petId: string, commandId: string): Promise<PetOutboxItem>;
   dismissPetOutboxItem?(petId: string, commandId: string): Promise<void>;
-  /** Subscribe only to one synced draft key (`agent:<id>`, `new_agent:<wsId>`, `pet:<petId>`). */
-  subscribeSyncedDraft?(key: string, listener: () => void): () => void;
-  /** Re-fetch all visible cross-device synced drafts from the Host (1 lightweight read). */
-  refreshSyncedDrafts?(signal?: AbortSignal): Promise<void>;
-  /** Synchronize a saved, conflicted, or deleted draft directly into the store projection. */
-  setSyncedDraftState?(scope: SyncedDraftScope, targetId: string, draft: SyncedDraft | null, revision?: number): void;
   savePetDraft?(
     petId: string,
-    draft: Omit<PetSyncedDraft, "petId" | "updatedAt"> & { updatedAt?: number },
-  ): Promise<PetSyncedDraft>;
+    draft: Omit<PetLocalDraft, "petId" | "updatedAt"> & { updatedAt?: number },
+  ): Promise<PetLocalDraft>;
   clearPetDraft?(petId: string): Promise<void>;
   /** Notify Host SSE focus filter of currently visible agent IDs to suppress unfocused delta traffic. */
   setObservedAgents?(agentIds: readonly string[] | null): void;
@@ -556,8 +543,6 @@ const initial: HostState = {
   knowledgeSources: [],
   specChanges: [],
   notifications: [],
-  syncedDrafts: {},
-  syncedDraftsHydrated: false,
   pendingPreviews: {},
   conversations: {},
   changesByWorkspace: {},
@@ -906,21 +891,6 @@ function pruneDeletedWorkspaces(s: HostState, workspaceIds: ReadonlySet<string>,
     if (chChanged) changesByWorkspace = nextChanges;
   }
 
-  let syncedDrafts = s.syncedDrafts;
-  if (s.syncedDrafts && (workspaceIds.size > 0 || deletedAgentIds.size > 0)) {
-    let draftChanged = false;
-    const nextDrafts: Record<string, SyncedDraft> = {};
-    for (const [k, d] of Object.entries(s.syncedDrafts)) {
-      const drop =
-        (d.workspaceId !== null && workspaceIds.has(d.workspaceId)) ||
-        (d.scope === "new_agent" && workspaceIds.has(d.targetId)) ||
-        (d.scope === "agent" && deletedAgentIds.has(d.targetId));
-      if (drop) draftChanged = true;
-      else nextDrafts[k] = d;
-    }
-    if (draftChanged) syncedDrafts = nextDrafts;
-  }
-
   let knowledgeSources = s.knowledgeSources;
   let specChanges = s.specChanges;
   if (s.knowledgeSources && (workspaceIds.size > 0 || deletedProjectId)) {
@@ -1002,7 +972,6 @@ function pruneDeletedWorkspaces(s: HostState, workspaceIds: ReadonlySet<string>,
     schedules,
     runs,
     changesByWorkspace,
-    ...(syncedDrafts !== undefined ? { syncedDrafts } : {}),
     ...(pendingPreviews !== undefined ? { pendingPreviews } : {}),
     ...(knowledgeSources !== undefined ? { knowledgeSources } : {}),
     ...(specChanges !== undefined ? { specChanges } : {}),
@@ -2244,7 +2213,6 @@ export function createHostStore(client: HostClient, options: HostStoreOptions = 
   const convListeners = new Map<string, Set<() => void>>();
   const observedPetWindows = new Map<string, number>();
   const petListeners = new Map<string, Set<() => void>>();
-  const syncedDraftListeners = new Map<string, Set<() => void>>();
   const files = createWorkspaceFileIndex(client);
   const loading = new Map<
     string,
@@ -2467,7 +2435,6 @@ export function createHostStore(client: HostClient, options: HostStoreOptions = 
   type PublishOpts = {
     convIds?: readonly string[];
     petIds?: readonly string[];
-    syncedDraftKeys?: readonly string[];
     treeChanged?: boolean;
   };
 
@@ -2475,7 +2442,6 @@ export function createHostStore(client: HostClient, options: HostStoreOptions = 
     treeChanged: boolean;
     convIds: Set<string> | null;
     petIds: Set<string> | null;
-    syncedDraftKeys: Set<string> | null;
     timer: ReturnType<typeof setTimeout> | null;
   } | null = null;
 
@@ -2486,7 +2452,6 @@ export function createHostStore(client: HostClient, options: HostStoreOptions = 
         treeChanged: incomingTree,
         convIds: opts?.convIds ? new Set(opts.convIds) : null,
         petIds: opts?.petIds ? new Set(opts.petIds) : null,
-        syncedDraftKeys: opts?.syncedDraftKeys ? new Set(opts.syncedDraftKeys) : null,
         timer: null,
       };
       return;
@@ -2502,11 +2467,6 @@ export function createHostStore(client: HostClient, options: HostStoreOptions = 
     } else if (pendingPublish.petIds !== null) {
       for (const id of opts.petIds) pendingPublish.petIds.add(id);
     }
-    if (opts?.syncedDraftKeys === undefined) {
-      pendingPublish.syncedDraftKeys = null;
-    } else if (pendingPublish.syncedDraftKeys !== null) {
-      for (const dk of opts.syncedDraftKeys) pendingPublish.syncedDraftKeys.add(dk);
-    }
   };
 
   const clearPendingPublish = () => {
@@ -2521,7 +2481,6 @@ export function createHostStore(client: HostClient, options: HostStoreOptions = 
     const nextPublished = computePublishedState();
     if (nextPublished === prevPublished) return;
     const prevConvs = prevPublished.conversations;
-    const prevSyncedDrafts = prevPublished.syncedDrafts;
     publishedState = nextPublished;
     const treeChanged = opts?.treeChanged ?? true;
     if (treeChanged) {
@@ -2553,25 +2512,11 @@ export function createHostStore(client: HostClient, options: HostStoreOptions = 
         }
       }
     }
-    const draftKeys = opts?.syncedDraftKeys;
-    if (draftKeys) {
-      for (const dk of draftKeys) {
-        const setForDraft = syncedDraftListeners.get(dk);
-        if (setForDraft) for (const l of setForDraft) l();
-      }
-    } else if (nextPublished.syncedDrafts !== prevSyncedDrafts) {
-      for (const [dk, setForDraft] of syncedDraftListeners) {
-        if (nextPublished.syncedDrafts?.[dk] !== prevSyncedDrafts?.[dk]) {
-          for (const l of setForDraft) l();
-        }
-      }
-    }
     if (changeListeners.size > 0) {
       const change: StoreChange = {
         treeChanged,
         ...(convIds ? { convIds } : {}),
         ...(petIds ? { petIds } : {}),
-        ...(draftKeys ? { syncedDraftKeys: draftKeys } : {}),
       };
       for (const l of changeListeners) l(change);
     }
@@ -2588,7 +2533,6 @@ export function createHostStore(client: HostClient, options: HostStoreOptions = 
       treeChanged: batch.treeChanged,
       ...(batch.convIds !== null ? { convIds: [...batch.convIds] } : {}),
       ...(batch.petIds !== null ? { petIds: [...batch.petIds] } : {}),
-      ...(batch.syncedDraftKeys !== null ? { syncedDraftKeys: [...batch.syncedDraftKeys] } : {}),
     });
   };
 
@@ -2621,110 +2565,6 @@ export function createHostStore(client: HostClient, options: HostStoreOptions = 
         flushPendingPublish();
       }, 0);
     }
-  };
-
-  // An SSE delete can beat the HTTP response to the corresponding save. Keep only
-  // recent revisions, scoped to this Host and epoch, without retaining draft contents.
-  const removedDraftRevisions = new Map<string, number>();
-  const applySyncedDraftState = (
-    scope: SyncedDraftScope,
-    targetId: string,
-    draft: SyncedDraft | null,
-    revision?: number,
-  ) => {
-    const key = syncedDraftKey(scope, targetId);
-    const prev = state.syncedDrafts ?? {};
-    const cur = prev[key];
-    if (draft === null) {
-      if (
-        revision === undefined ||
-        (cur && cur.revision > revision) ||
-        (removedDraftRevisions.get(key) ?? 0) >= revision
-      )
-        return;
-      removedDraftRevisions.set(key, revision);
-      if (removedDraftRevisions.size > 256) {
-        const oldest = removedDraftRevisions.keys().next().value;
-        if (oldest !== undefined) removedDraftRevisions.delete(oldest);
-      }
-      if (!cur) return;
-      set(
-        { ...state, syncedDrafts: omitKey(prev, key) },
-        { convIds: [], petIds: [], syncedDraftKeys: [key], treeChanged: false },
-      );
-      return;
-    }
-    if ((removedDraftRevisions.get(key) ?? 0) >= draft.revision || (cur && cur.revision > draft.revision)) return;
-    if (
-      cur &&
-      cur.revision === draft.revision &&
-      cur.text === draft.text &&
-      cur.updatedAt === draft.updatedAt &&
-      cur.deviceId === draft.deviceId
-    ) {
-      return;
-    }
-    set(
-      { ...state, syncedDrafts: { ...prev, [key]: draft } },
-      { convIds: [], petIds: [], syncedDraftKeys: [key], treeChanged: false },
-    );
-  };
-
-  // Merge both list and snapshot reads with the live changes since the request
-  // started. Draft SSE events have independent revisions and no durable tree seq.
-  const mergeSyncedDrafts = (list: readonly SyncedDraft[], baseline: HostState["syncedDrafts"], sameTree: boolean) => {
-    const next: Record<string, SyncedDraft> = {};
-    const current = sameTree ? state.syncedDrafts : undefined;
-    for (const draft of list) {
-      const key = syncedDraftKey(draft.scope, draft.targetId);
-      if ((removedDraftRevisions.get(key) ?? 0) >= draft.revision) continue;
-      const prev = current?.[key];
-      next[key] = prev && prev.revision >= draft.revision ? prev : draft;
-    }
-    if (current && current !== baseline) {
-      for (const [key, draft] of Object.entries(current)) {
-        if (!next[key] && baseline?.[key] !== draft) next[key] = draft;
-      }
-    }
-    return next;
-  };
-
-  let syncedDraftsRefreshInFlight: Promise<void> | null = null;
-  let draftScopeGeneration = 0;
-  const resetDraftScope = () => {
-    removedDraftRevisions.clear();
-    syncedDraftsRefreshInFlight = null;
-    draftScopeGeneration++;
-  };
-  let syncedDraftsStale = false;
-  const refreshSyncedDrafts = (signal?: AbortSignal): Promise<void> => {
-    const listDrafts = client.listSyncedDrafts;
-    if (!listDrafts || disposed) return Promise.resolve();
-    if (syncedDraftsRefreshInFlight && !signal) return syncedDraftsRefreshInFlight;
-    syncedDraftsStale = false;
-    const baseline = state.syncedDrafts;
-    const generation = draftScopeGeneration;
-    const req = listDrafts(undefined, signal)
-      .then((list) => {
-        if (disposed || signal?.aborted || generation !== draftScopeGeneration) return;
-        const nextMap = mergeSyncedDrafts(list, baseline, true);
-        const prevMap = state.syncedDrafts ?? {};
-        const changedKeys = new Set([...Object.keys(prevMap), ...Object.keys(nextMap)]);
-        const diffKeys = Array.from(changedKeys).filter((k) => prevMap[k] !== nextMap[k]);
-        if (diffKeys.length === 0) return;
-        set(
-          { ...state, syncedDrafts: nextMap },
-          { convIds: [], petIds: [], syncedDraftKeys: diffKeys, treeChanged: false },
-        );
-      })
-      .catch(() => {
-        // Best-effort continuity hydration; ignore unsupported/offline errors quietly.
-      })
-      .finally(() => {
-        if (syncedDraftsRefreshInFlight === req) syncedDraftsRefreshInFlight = null;
-      });
-    if (!signal) syncedDraftsRefreshInFlight = req;
-    return req;
   };
 
   const cancelDesyncTimer = (agentId: string) => {
@@ -3935,7 +3775,6 @@ export function createHostStore(client: HostClient, options: HostStoreOptions = 
         selfPurging = false;
       }
     }
-    resetDraftScope();
     set({ ...initial, connection: "unauthorized", connectionError: reason });
     options.onInvalidated?.();
   }
@@ -3961,13 +3800,7 @@ export function createHostStore(client: HostClient, options: HostStoreOptions = 
       selectedConversations.clear();
       const touched = Object.keys(state.conversations);
       const touchedPets = Object.keys(state.petConversations ?? {});
-      resetDraftScope();
-      if (
-        touched.length > 0 ||
-        touchedPets.length > 0 ||
-        Object.keys(state.changesByWorkspace).length > 0 ||
-        Object.keys(state.syncedDrafts ?? {}).length > 0
-      ) {
+      if (touched.length > 0 || touchedPets.length > 0 || Object.keys(state.changesByWorkspace).length > 0) {
         set(
           {
             ...state,
@@ -3977,7 +3810,6 @@ export function createHostStore(client: HostClient, options: HostStoreOptions = 
             petDrafts: {},
             petMatters: {},
             petHotMemory: {},
-            syncedDrafts: {},
             changesByWorkspace: {},
           },
           { convIds: touched, petIds: touchedPets, treeChanged: true },
@@ -4619,7 +4451,6 @@ export function createHostStore(client: HostClient, options: HostStoreOptions = 
       const seed = cachedSnapshot();
       let capturedEtag: string | null = null;
       let capturedPath: string | null = null;
-      const draftBaseline = state.syncedDrafts;
       let snap = await client.snapshot(signal, {
         ...(requireFreshSnapshot ? { skipEarlySnapshot: true } : {}),
         compact: true,
@@ -4730,14 +4561,6 @@ export function createHostStore(client: HostClient, options: HostStoreOptions = 
         arr.push(perm);
         nextPetPermissions[perm.petId] = arr;
       }
-      if (!sameTree) resetDraftScope();
-      let nextSyncedDrafts: Record<string, SyncedDraft>;
-      if (snap.syncedDrafts !== undefined) {
-        syncedDraftsStale = false;
-        nextSyncedDrafts = mergeSyncedDrafts(snap.syncedDrafts, draftBaseline, sameTree);
-      } else {
-        nextSyncedDrafts = sameTree ? (state.syncedDrafts ?? {}) : {};
-      }
       const priorNonSnapshot = sameTree ? (state.syncWarnings ?? []).filter((w) => w.scope !== "snapshot") : [];
       const mergedSyncWarnings =
         snapshotIssues.length > 0 ? mergeSyncWarnings(priorNonSnapshot, snapshotIssues) : priorNonSnapshot;
@@ -4803,9 +4626,6 @@ export function createHostStore(client: HostClient, options: HostStoreOptions = 
         knowledgeSources: keepHydratedDeferred ? (state.knowledgeSources ?? []) : (snap.knowledgeSources ?? []),
         specChanges: keepHydratedDeferred ? (state.specChanges ?? []) : (snap.specChanges ?? []),
         notifications: mergedNotifications,
-        syncedDrafts: nextSyncedDrafts,
-        syncedDraftsHydrated:
-          snap.syncedDrafts !== undefined ? true : sameTree ? Boolean(state.syncedDraftsHydrated) : false,
         deferredSlicesHydrated: snap.deferredSlices ? keepHydratedDeferred : true,
         pendingPreviews: snap.pendingPreviews ?? {},
       });
@@ -5023,10 +4843,6 @@ export function createHostStore(client: HostClient, options: HostStoreOptions = 
             settleAttemptWaiters();
             void flushQueuedPetOutbox();
             if (!needsPostReconnectRefresh || signal.aborted) return;
-            if (!loadedSnapshotInTurn) {
-              if (syncedDraftListeners.size > 0) void refreshSyncedDrafts();
-              else syncedDraftsStale = true;
-            }
             for (const id of watchedChangesRefs.keys()) scheduleObservedChangesReload(id, 60);
             const observedSet = observedAgentIds !== null ? new Set(observedAgentIds) : null;
             for (const [id, conversation] of Object.entries(state.conversations)) {
@@ -5356,8 +5172,6 @@ export function createHostStore(client: HostClient, options: HostStoreOptions = 
               scheduleObservedChangesReload(e.workspaceId, 120);
             } else if (e.type === "history.index.updated") {
               invalidateResource("history:");
-            } else if (e.type === "continuity.draft.updated") {
-              applySyncedDraftState(e.scope, e.targetId, e.draft, e.revision);
             } else if (e.type === "mcp.oauth.updated") {
               set({
                 ...state,
@@ -6861,24 +6675,6 @@ export function createHostStore(client: HostClient, options: HostStoreOptions = 
         if (setForPet?.size === 0) petListeners.delete(petId);
       };
     },
-    subscribeSyncedDraft(key, l) {
-      let setForDraft = syncedDraftListeners.get(key);
-      if (!setForDraft) {
-        setForDraft = new Set();
-        syncedDraftListeners.set(key, setForDraft);
-      }
-      setForDraft.add(l);
-      if (syncedDraftsStale && state.connection === "live") {
-        syncedDraftsStale = false;
-        void refreshSyncedDrafts();
-      }
-      return () => {
-        setForDraft?.delete(l);
-        if (setForDraft?.size === 0) syncedDraftListeners.delete(key);
-      };
-    },
-    refreshSyncedDrafts,
-    setSyncedDraftState: applySyncedDraftState,
     getPetConversation: (petId) => publishedState.petConversations?.[petId],
     setPetScrollAnchor(petId, seq) {
       if (seq === null) petScrollAnchors.delete(petId);
@@ -7109,13 +6905,12 @@ export function createHostStore(client: HostClient, options: HostStoreOptions = 
         dataEpoch: state.host?.dataEpoch ?? "",
         grantId: options.grantId ?? null,
       };
-      const normalized: PetSyncedDraft = {
+      const normalized: PetLocalDraft = {
         petId,
         text: draft.text,
         matterId: draft.matterId ?? null,
         mode: draft.mode ?? "queue",
         updatedAt: draft.updatedAt ?? Date.now(),
-        deviceId: draft.deviceId ?? null,
       };
       await cache.putPetDraft?.(scope, normalized);
       set(
@@ -7219,7 +7014,6 @@ export function createHostStore(client: HostClient, options: HostStoreOptions = 
       treeListeners.clear();
       convListeners.clear();
       petListeners.clear();
-      syncedDraftListeners.clear();
       watchedChangesRefs.clear();
       watchedChangesOrder.length = 0;
       observedPetWindows.clear();

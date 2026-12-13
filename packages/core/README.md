@@ -10,8 +10,6 @@ The optional `aiSharing` flag in `HostBindingsDocument` records a device-wide sh
 
 `goalState` allows observation independently of `goals`. A `SlashCommand` may supply verified `goalActions` and mark `goalRequiresTools` when activation depends on tools excluded in read-only mode.
 
-`agent.send`, `agent.create` and `pet.send` can carry the original `syncedDraftRevision`. On first acceptance, the Host may consume that exact revision on the authorized target. An unbound command or a replayed receipt leaves drafts untouched. Explicit deletion requires a revision, and `continuity.draft.updated` carries the saved or removed revision so clients can ignore stale updates.
-
 `Readiness.catalogExpiresAt` records when the Host should revalidate a populated catalog on use. `executorCatalogNeedsRefresh` distinguishes native discovery from client hydration of `modelsOmitted` entries and skips sign-in, installation and unsupported states.
 
 `Readiness.probeFailure` distinguishes a failed native check from a successfully read empty catalog. `modelRevision` identifies the full catalog even on compact projections. `ExecutorModelsCatalog.revisions` lets a client match each hydrated list to its projection.

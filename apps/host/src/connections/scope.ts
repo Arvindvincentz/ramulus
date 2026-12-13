@@ -1,6 +1,5 @@
 import {
   type Command,
-  type ContinuityDraftStreamEvent,
   type DeviceCapability,
   type DeviceGrant,
   type HistoryIndexStreamEvent,
@@ -659,9 +658,6 @@ export function scopeSnapshot(host: HostInstance, grant: DeviceGrant, snapshot: 
     knowledgeSources,
     specChanges: (snapshot.specChanges ?? []).filter((change) => knowledgeSourceIds.has(change.sourceId)),
     notifications: (snapshot.notifications ?? []).filter((n) => visibleNotification(host, grant, n)),
-    syncedDrafts: (snapshot.syncedDrafts ?? []).filter(
-      (d) => d.scope === "pet" || (d.workspaceId !== null && wsIds.has(d.workspaceId)),
-    ),
   };
 }
 
@@ -677,15 +673,11 @@ export function visibleEvent(
     | SlashCommandsStreamEvent
     | WorkspaceChangesStreamEvent
     | HistoryIndexStreamEvent
-    | ContinuityDraftStreamEvent
     | McpOAuthStreamEvent,
 ): boolean {
   switch (event.type) {
     case "executors.updated":
       return true;
-    case "continuity.draft.updated":
-      if (event.scope === "pet") return grant.capabilities.includes("read");
-      return event.workspaceId !== null && visibleWorkspace(host, grant, event.workspaceId);
     case "history.index.updated":
     case "mcp.oauth.updated":
       return grant.capabilities.includes("read");

@@ -200,16 +200,14 @@ The review covered Host, Client, rendering and platform entry points in parallel
 
 ## 2. A · Send acknowledgement and sync order
 
-### A1 · Acknowledging an earlier message clears the next synced draft
+### A1 · Late acknowledgements and drafts (resolved)
 
-**Controlled, real SQLite.** In [command execution](../../../apps/host/src/application/commands.ts), `cleanupSyncedDraftAfterCommand` and `executeCommand` (126–199, 244–276) can run cleanup after both a prior receipt and a new acknowledgement. [Continuity storage](../../../apps/host/src/application/continuity.ts) deletes by scope and target in `deleteDraft` (277–297). Both probes exercise real Repo, command handling and receipts with controlled runtime calls.
+**Historical SQLite reproduction.** Two probes using real command handling and controlled runtime calls reproduced this behavior before the [retirement of cross-device drafts](../architecture/retire-draft-sync.md).
 
 1. Save revision 1, send `agent.send(queue)` and receive `accepted`. A second device writes revision 2. Looking up the receipt preserves revision 2. Executing the identical principal, command ID and payload again leaves the total enqueue count at 1 and returns the same receipt, yet removes revision 2 and emits another `sent`.
 2. Save revision 1 and delay the first `agent.send(steer)` acknowledgement. Write revision 2 while waiting. Release the acknowledgement. Exactly 1 `steer` call yields `saved(1) → saved(2) → sent(null)`. This path requires no replay.
 
-**Proposed fix.** Return existing receipts directly after authorization and binding checks. Bind the sent draft scope, target and revision at submission. Preserve drafts when that binding is absent. On acceptance, delete conditionally by expected revision and emit the removal in the same transaction only for a matched row. Reading the latest revision at acknowledgement would select the wrong draft. Review New Agent, Pet and bulk cleanup separately for send versus explicit discard semantics.
-
-**Acceptance.** Cover receipt lookup after a lost response, explicit replay, late acknowledgement, identical text with different revisions, two devices, rejection and changed permissions. Assert receipts, events, runtime calls, drafts after database reopen and both editors. The observed loss concerns the Host copy. Local editor behavior needs two-client verification.
+The Host no longer tracks draft revisions or clears drafts during receipt handling. Regression tests cover command replay and newer local input during a delayed acknowledgement.
 
 ### A2 · Snapshots and deferred slices overwrite newer events
 

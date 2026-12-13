@@ -1,6 +1,6 @@
 import type { InviteRequest, Receipt } from "@ramulus/core";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { CommandOutcomeUnknownError, createHostClient, DraftConflictError, HostRequestError } from "./host-client.ts";
+import { CommandOutcomeUnknownError, createHostClient, HostRequestError } from "./host-client.ts";
 import { createHostStore } from "./store.ts";
 
 const receipt: Receipt = { commandId: "c-original", status: "accepted", result: null, error: null, at: 1 };
@@ -720,24 +720,8 @@ describe("Wave 4 connectivity, push, continuity, and step-up methods", () => {
     });
   });
 
-  it("reads, lists, saves, deletes synced drafts (including 409 DraftConflictError), read anchors, and recent tabs", async () => {
-    let draftStatus = 404;
+  it("reads and writes read anchors and recent tabs", async () => {
     let anchorStatus = 404;
-    const savedDraft = {
-      scope: "agent" as const,
-      targetId: "a/1",
-      workspaceId: "ws-1",
-      text: "Hello from iPhone",
-      attachments: [],
-      snippets: [],
-      captures: [],
-      matterId: null,
-      revision: 3,
-      updatedAt: 1234,
-      deviceId: "dev-ios",
-      deviceName: "iPhone",
-      devicePlatform: "mobile" as const,
-    };
     const savedAnchor = { agentId: "a/1", lastReadTurnId: "t-9", updatedAt: 5678 };
     const sampleTabs = [
       {
@@ -753,28 +737,6 @@ describe("Wave 4 connectivity, push, continuity, and step-up methods", () => {
     const client = clientFor(async (input, init) => {
       const url = String(input);
       const method = init?.method ?? "GET";
-      if (url.endsWith("/api/continuity/drafts")) {
-        return Response.json([savedDraft]);
-      }
-      if (url.includes("/api/continuity/drafts/")) {
-        if (method === "GET") {
-          return draftStatus === 404
-            ? Response.json({ error: { code: "not_found", message: "No draft" } }, { status: 404 })
-            : Response.json(savedDraft);
-        }
-        if (method === "DELETE") {
-          expect(new URL(url).searchParams.get("revision")).toBe(String(savedDraft.revision));
-          return Response.json({ ok: true, removed: true });
-        }
-        const body = JSON.parse(String(init?.body ?? "{}")) as { baseRevision?: number };
-        if (body.baseRevision === 1) {
-          return Response.json(
-            { error: { code: "draft_conflict", message: "Newer draft exists" }, currentDraft: savedDraft },
-            { status: 409 },
-          );
-        }
-        return Response.json(savedDraft);
-      }
       if (url.includes("/api/continuity/read-anchor/")) {
         if (method === "GET") {
           return anchorStatus === 404
@@ -787,25 +749,6 @@ describe("Wave 4 connectivity, push, continuity, and step-up methods", () => {
         return Response.json(sampleTabs);
       }
       return new Response(null, { status: 404 });
-    });
-
-    await expect(client.listSyncedDrafts!()).resolves.toEqual([savedDraft]);
-    await expect(client.getSyncedDraft!("agent", "a/1")).resolves.toBeNull();
-    draftStatus = 200;
-    await expect(client.getSyncedDraft!("agent", "a/1")).resolves.toEqual(savedDraft);
-    await expect(
-      client.saveSyncedDraft!("agent", "a/1", { text: "Hello from iPhone", deviceId: "dev-ios" }),
-    ).resolves.toEqual(savedDraft);
-    const conflictErr = await client.saveSyncedDraft!("agent", "a/1", {
-      text: "Stale",
-      deviceId: "dev-ios",
-      baseRevision: 1,
-    }).catch((e: unknown) => e);
-    expect(conflictErr).toBeInstanceOf(DraftConflictError);
-    expect((conflictErr as DraftConflictError).current).toEqual(savedDraft);
-    await expect(client.deleteSyncedDraft!("agent", "a/1", "discarded", savedDraft.revision)).resolves.toEqual({
-      ok: true,
-      removed: true,
     });
 
     await expect(client.getReadAnchor!("a/1")).resolves.toBeNull();

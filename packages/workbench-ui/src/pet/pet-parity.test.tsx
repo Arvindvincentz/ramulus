@@ -174,25 +174,17 @@ describe("Pet Mode Ramulbot parity UI utilities", () => {
     }
   });
 
-  it("keeps Pet talk stage free of starter cards, prevents draft banner collapse, defaults Pet composers to capsule form, and seats narrow message actions in-flow", () => {
+  it("keeps Pet talk stage free of starter cards, defaults Pet composers to capsule form, and seats narrow message actions in-flow", () => {
     const petStreamTsx = readFileSync(resolve(import.meta.dirname, "PetStream.tsx"), "utf8");
     const petStreamCss = readFileSync(resolve(import.meta.dirname, "pet-stream.css"), "utf8");
     const petComposerTsx = readFileSync(resolve(import.meta.dirname, "PetComposer.tsx"), "utf8");
     const petCapsuleMotionTs = readFileSync(resolve(import.meta.dirname, "pet-capsule-motion.ts"), "utf8");
-    const threadCss = readFileSync(resolve(import.meta.dirname, "../styles/thread.css"), "utf8");
 
     // 1. Starter prompt cards removed from empty Pet talk sanctuary
     expect(petStreamTsx).not.toContain("pet-starter-grid");
     expect(petStreamCss).not.toContain(".pet-starter-grid");
 
-    // 2. SyncedDraftBanner (.continuity-draft) never collapses inside flex containers and tucks concentrically into the resting capsule
-    expect(threadCss).toMatch(/\.continuity-draft\s*\{[^}]*width:\s*100%;/);
-    expect(threadCss).toContain(".continuity-draft:has(+ .composer)");
-    expect(petStreamCss).not.toContain(".synced-draft-banner");
     expect(petStreamCss).toMatch(/\.dock\.pet-composer-dock\s*>\s*\.dock-in\s*\{[^}]*align-items:\s*stretch;/);
-    expect(petStreamCss).toContain(
-      '.continuity-draft:has(+ .composer.pet-composer[data-pet-capsule="true"]:not([data-pet-expanded="true"]))',
-    );
 
     // 3. Pet composer always defaults to capsule form across Desktop, Tablet, and Mobile (pure-GPU FLIP bloom/fold)
     expect(petComposerTsx).toContain('data-pet-capsule={petCapsuleEnabled ? "true" : undefined}');

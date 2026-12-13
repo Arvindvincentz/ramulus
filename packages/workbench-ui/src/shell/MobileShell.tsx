@@ -108,7 +108,6 @@ import {
   collectWorkspaceRuntimeSessions,
   type RuntimeSessionView,
 } from "../workbench/model/runtime-sessions.ts";
-import { RemoteDraftBadge } from "../workbench/SyncedDraftBanner.tsx";
 import { useSettledRecentTimestamps } from "../workbench/use-settled-recent.ts";
 import type { ShellApi } from "./api.ts";
 import { useCssZoom, useShell, useStageSplitCapability } from "./context.ts";
@@ -2212,7 +2211,6 @@ const MobileAgentCard = memo(function MobileAgentCard({
                       );
                     })()
                   : null}
-                {!agent.archived ? <RemoteDraftBadge scope="agent" targetId={agent.id} variant="mobile" /> : null}
                 {showCardHostChip && wsSource ? <MobileRemoteHostChip source={wsSource} connection={wsConn} /> : null}
                 {wsName ? (
                   <span className="mob-ws-cap ell">

@@ -197,7 +197,6 @@ export function defaultEnabledNamespaces(): Record<CloudSyncNamespace, boolean> 
     library: true,
     host_aliases: true,
     pet_personas: true,
-    drafts: true,
     prompt_templates: true,
     workspace_blueprints: true,
   };
@@ -253,8 +252,7 @@ function tryDecodeHostIdFromSourceKey(sourceKey: string): string | null {
 }
 
 /**
- * Extracts stable `(hostId, rawId)` (plus an optional leading scope `prefix` such as `"agent"` from
- * `<scope>:<hostSource>~<rawId>` draft keys) from a possibly `HostDirectory`-scoped identifier.
+ * Extracts stable Host and resource IDs from a possibly HostDirectory-scoped identifier.
  * Drops transient `dataEpoch` and device-specific `grantId` so the same entity on a Host produces
  * identical sync identity across Desktop, Web, and paired Mobile clients.
  */
@@ -397,7 +395,12 @@ export function loadLocalSyncState(accountId: string): LocalSyncState {
         }
       }
     }
-    return {
+    const enabledNamespaces = defaults.enabledNamespaces;
+    for (const namespace of ALL_CLOUD_SYNC_NAMESPACES) {
+      const enabled = parsed.enabledNamespaces?.[namespace];
+      if (typeof enabled === "boolean") enabledNamespaces[namespace] = enabled;
+    }
+    const result: LocalSyncState = {
       cursor:
         typeof parsed.cursor === "number" && Number.isFinite(parsed.cursor) && parsed.cursor >= 0
           ? Math.trunc(parsed.cursor)
@@ -409,13 +412,12 @@ export function loadLocalSyncState(accountId: string): LocalSyncState {
       versions,
       digests,
       tombstones,
-      enabledNamespaces: {
-        ...defaults.enabledNamespaces,
-        ...(parsed.enabledNamespaces && typeof parsed.enabledNamespaces === "object" ? parsed.enabledNamespaces : {}),
-      },
+      enabledNamespaces,
       lastSyncedAt: typeof parsed.lastSyncedAt === "number" ? parsed.lastSyncedAt : null,
       lastError: typeof parsed.lastError === "string" ? parsed.lastError : null,
     };
+    if (raw.includes('"drafts"') || raw.includes('"drafts:')) saveLocalSyncState(accountId, result);
+    return result;
   } catch {
     return createEmptyLocalSyncState();
   }

@@ -1,6 +1,6 @@
 import { createHostStore } from "@ramulus/client";
-import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { afterEach, describe, expect, it } from "vitest";
 import { createFixtureClient } from "../fixtures/index.ts";
 import { webPlatform } from "../platform.ts";
 import { preloadSettings, Workbench } from "../Workbench.tsx";
@@ -35,7 +35,7 @@ async function pickExecutorInActiveNew(name: string) {
   await waitFor(() => expect(activeNewWrap()?.querySelector(".chip.prof")?.textContent).toContain(name));
 }
 
-describe("New Agent memory, draft persistence, and continuity", () => {
+describe("New Agent memory, draft persistence, and recovery", () => {
   it("persists Agent, model, effort, Suite/Profile/Grant, and draft text across tab switches, reload, and fresh drafts", async () => {
     const storageKey = "ramulus.test.new-agent-memory.v1";
     const client = createFixtureClient({ script: false, latencyMs: 0 });
@@ -181,37 +181,6 @@ describe("New Agent memory, draft persistence, and continuity", () => {
     client.dispose();
   });
 
-  it("does NOT delete a same-device Host synced new_agent draft when a fresh blank New Agent tab mounts", async () => {
-    const client = createFixtureClient({ script: false, latencyMs: 0 });
-    const deleteSpy = vi.spyOn(client, "deleteSyncedDraft");
-    const store = createHostStore(client, { reconnectDelayMs: 25 });
-    render(<Workbench store={store} platform={webPlatform()} storageKey="ramulus.test.no-self-delete.v1" synthetic />);
-    await waitFor(() => expect(store.getState().connection).toBe("live"));
-
-    // Seed a Host new_agent synced draft owned by THIS exact device ID
-    const deviceId = localStorage.getItem("ramulus.continuity.deviceId.v1") ?? "dev-same-device";
-    localStorage.setItem("ramulus.continuity.deviceId.v1", deviceId);
-    await act(async () => {
-      await client.saveSyncedDraft!("new_agent", "w-main", {
-        text: "之前在同设备同步过的草稿",
-        deviceId,
-        deviceName: "Mac Desktop",
-        devicePlatform: "desktop",
-      });
-    });
-
-    // Opening a brand-new blank New Agent tab must NEVER send DELETE for the Host's synced draft
-    await openNewAgentTab();
-    await new Promise((r) => setTimeout(r, 80));
-
-    expect(deleteSpy).not.toHaveBeenCalled();
-    const surviving = await client.getSyncedDraft!("new_agent", "w-main");
-    expect(surviving?.text).toBe("之前在同设备同步过的草稿");
-
-    store.stop();
-    client.dispose();
-  });
-
   it("stashes a dirty closed New Agent tab and automatically restores it on the next New Agent click", async () => {
     const client = createFixtureClient({ script: false, latencyMs: 0 });
     const store = createHostStore(client, { reconnectDelayMs: 25 });
@@ -279,7 +248,7 @@ describe("New Agent memory, draft persistence, and continuity", () => {
     client.dispose();
   });
 
-  it("shows an inline recovery banner when closing the sole New Agent tab, and restores cleanly", async () => {
+  it("restores the sole closed draft and suite only on request from the Add menu", async () => {
     const client = createFixtureClient({ script: false, latencyMs: 0 });
     const store = createHostStore(client, { reconnectDelayMs: 25 });
     render(<Workbench store={store} platform={webPlatform()} storageKey="ramulus.test.sole-stash.v1" synthetic />);
@@ -310,25 +279,20 @@ describe("New Agent memory, draft persistence, and continuity", () => {
     fireEvent.click(suitePop.querySelector<HTMLButtonElement>('button[data-suite="parallel-fanout"]')!);
     fireEvent.click(within(suitePop).getByRole("button", { name: "完成" }));
 
-    // Close the sole tab -> replacement blank tab mounts with inline recovery banner (does NOT silently refill)
     const soleClose = document.querySelector<HTMLButtonElement>('.tab[aria-selected="true"] .x')!;
     fireEvent.click(soleClose);
 
     await waitFor(() => {
       const wrap = activeNewWrap();
       expect(wrap).not.toBeNull();
-      const banner = wrap!.querySelector(".continuity-draft");
-      expect(banner).not.toBeNull();
-      expect(banner!.textContent).toContain("唯一标签关闭时暂存的草稿");
+      expect(wrap!.textContent).not.toContain("唯一标签关闭时暂存的草稿");
       expect(wrap!.querySelector(".ProseMirror")?.textContent?.trim() ?? "").toBe("");
     });
 
-    // Clicking Apply brings back draft text + Suite cleanly and dismisses the banner
-    const banner = activeNewWrap()!.querySelector<HTMLElement>(".continuity-draft")!;
-    fireEvent.click(within(banner).getByRole("button", { name: "填入" }));
+    fireEvent.click(activeNewWrap()!.querySelector<HTMLElement>("[data-composer-add]")!);
+    fireEvent.click(await screen.findByText("恢复已保存的草稿"));
     await waitFor(() => {
       const wrap = activeNewWrap()!;
-      expect(wrap.querySelector(".continuity-draft")).toBeNull();
       expect(wrap.querySelector(".ProseMirror")?.textContent).toContain("唯一标签关闭时暂存的草稿");
       expect(within(wrap).getByRole("button", { name: /协作 Suite: parallel-fanout/ })).toBeTruthy();
     });

@@ -37,7 +37,6 @@ export const VISIBLE_CLOUD_SYNC_NAMESPACES: readonly CloudSyncNamespace[] = [
   "host_aliases",
   "library",
   "pet_personas",
-  "drafts",
   "workspace_blueprints",
 ];
 
@@ -49,7 +48,6 @@ const VISIBILITY_SYNC_MIN_GAP_MS = 60_000;
 export interface PortableSyncSnapshot {
   library: Record<string, Record<string, unknown>>;
   pet_personas: Record<string, Record<string, unknown>>;
-  drafts: Record<string, Record<string, unknown>>;
   prompt_templates: Record<string, Record<string, unknown>>;
   workspace_blueprints: Record<string, Record<string, unknown>>;
   host_aliases?: Record<string, string>;
@@ -61,7 +59,6 @@ function emptyPortableSnapshot(): PortableSyncSnapshot {
   return {
     library: {},
     pet_personas: {},
-    drafts: {},
     prompt_templates: {},
     workspace_blueprints: {},
     host_aliases: {},
@@ -119,7 +116,6 @@ function loadPortableCache(): PortableSyncSnapshot {
     return {
       library: normalizePortableRecordMap(parsed.library),
       pet_personas: normalizePortableRecordMap(parsed.pet_personas),
-      drafts: normalizePortableRecordMap(parsed.drafts),
       prompt_templates: normalizePortableRecordMap(parsed.prompt_templates),
       workspace_blueprints: normalizePortableRecordMap(parsed.workspace_blueprints),
       host_aliases: parsed.host_aliases && typeof parsed.host_aliases === "object" ? { ...parsed.host_aliases } : {},
@@ -368,48 +364,6 @@ export async function runWorkbenchCloudE2eeSync(
         }
       }
 
-      if (enabledSet.has("drafts")) {
-        const hostState = hostStore.getState();
-        const currentHostId = hostState.host?.id ?? null;
-        const syncedDrafts = hostState.syncedDrafts ?? {};
-        const sortedDrafts = Object.entries(syncedDrafts)
-          .filter(([, draft]) => Boolean(draft && typeof draft.text === "string" && draft.text.trim()))
-          .sort(([, a], [, b]) => (b?.updatedAt ?? 0) - (a?.updatedAt ?? 0))
-          .slice(0, 30);
-        for (const [draftKey, draft] of sortedDrafts) {
-          const colonIdx = draftKey.indexOf(":");
-          const scope =
-            typeof draft.scope === "string" && draft.scope.trim()
-              ? draft.scope.trim()
-              : colonIdx > 0
-                ? draftKey.slice(0, colonIdx).trim()
-                : "draft";
-          const rawTarget =
-            typeof draft.targetId === "string" && draft.targetId.trim()
-              ? draft.targetId.trim()
-              : colonIdx > 0
-                ? draftKey.slice(colonIdx + 1)
-                : draftKey;
-          const { hostId, rawId } = parseCloudSyncEntityId(rawTarget, currentHostId);
-          const syncId = normalizeCloudSyncId(rawId, { prefix: scope, hostId });
-          if (!syncId) continue;
-          const payload = {
-            key: `${scope}:${rawId}`,
-            text: draft.text.slice(0, 16_000),
-            updatedAt: typeof draft.updatedAt === "number" ? draft.updatedAt : Date.now(),
-          };
-          portable.drafts[syncId] = payload;
-          portableDirty = true;
-          out.push({
-            namespace: "drafts",
-            syncId,
-            payload,
-            deletedAt: null,
-            updatedAt: payload.updatedAt,
-          });
-        }
-      }
-
       if (enabledSet.has("prompt_templates")) {
         for (const [tplId, tpl] of Object.entries(portable.prompt_templates)) {
           const syncId = normalizeCloudSyncId(tplId);
@@ -524,12 +478,6 @@ export async function runWorkbenchCloudE2eeSync(
         return;
       }
 
-      if (namespace === "drafts") {
-        portable.drafts[syncId] = payload;
-        portableDirty = true;
-        return;
-      }
-
       if (namespace === "prompt_templates") {
         portable.prompt_templates[syncId] = payload;
         portableDirty = true;
@@ -547,9 +495,6 @@ export async function runWorkbenchCloudE2eeSync(
         portableDirty = true;
       } else if (namespace === "pet_personas") {
         delete portable.pet_personas[syncId];
-        portableDirty = true;
-      } else if (namespace === "drafts") {
-        delete portable.drafts[syncId];
         portableDirty = true;
       } else if (namespace === "prompt_templates") {
         delete portable.prompt_templates[syncId];
@@ -585,6 +530,27 @@ export function useCloudE2eeSync(hostStore: HostStore, uiStore: UiStore): void {
   const runningRef = useRef(false);
 
   useEffect(() => {
+    // Retire device metadata and decrypted copies even for signed-out clients.
+    try {
+      globalThis.sessionStorage?.removeItem("ramulus.continuity.tabId.v1");
+    } catch {
+      // Storage may be restricted.
+    }
+    try {
+      const storage = globalThis.localStorage;
+      storage?.removeItem("ramulus.continuity.deviceId.v1");
+      storage?.removeItem("ramulus.continuity.ledger.v1");
+      const raw = storage?.getItem(PORTABLE_SNAPSHOT_KEY);
+      if (raw?.includes('"drafts"')) {
+        const cache = JSON.parse(raw);
+        if (Object.hasOwn(cache, "drafts")) {
+          delete cache.drafts;
+          storage.setItem(PORTABLE_SNAPSHOT_KEY, JSON.stringify(cache));
+        }
+      }
+    } catch {
+      // Reads and exports also whitelist active namespaces.
+    }
     let disposed = false;
     let debounceTimer: ReturnType<typeof setTimeout> | null = null;
     let lastPrefsTs = uiStore.getState().prefs.prefsUpdatedAt ?? 0;

@@ -53,7 +53,8 @@ export interface OutboxPendingBlob {
 }
 
 export interface OutboxMessage {
-  syncedDraftRevision?: number;
+  /** A previous attempt may already have a durable receipt under the original payload. */
+  checkReceipt?: boolean;
   /** Idempotent commandId passed to `agent.send`. */
   id: string;
   agentId: string;
@@ -69,7 +70,6 @@ export interface OutboxMessage {
 }
 
 interface EnqueueOutboxInput {
-  syncedDraftRevision?: number;
   id?: string | undefined;
   agentId: string;
   text: string;
@@ -168,15 +168,13 @@ function sanitizeStoredItems(raw: unknown): Record<string, OutboxMessage[]> {
       const error = status === "failed" && typeof obj.error === "string" ? obj.error : null;
       const mode = obj.mode === "steer" || obj.mode === "queue" ? obj.mode : undefined;
       clean.push({
+        ...(rawStatus === "sending" || obj.checkReceipt === true || "syncedDraftRevision" in obj
+          ? { checkReceipt: true }
+          : {}),
         id,
         agentId,
         text,
         mentions,
-        ...(typeof obj.syncedDraftRevision === "number" &&
-        Number.isSafeInteger(obj.syncedDraftRevision) &&
-        obj.syncedDraftRevision > 0
-          ? { syncedDraftRevision: obj.syncedDraftRevision }
-          : {}),
         ...(attachments?.length ? { attachments } : {}),
         ...(pendingBlobs?.length ? { pendingBlobs } : {}),
         ...(mode ? { mode } : {}),
@@ -319,7 +317,6 @@ export const outboxStore = createStore<OutboxStoreState>((set, get) => ({
       agentId: input.agentId,
       text: input.text,
       mentions: [...input.mentions],
-      ...(input.syncedDraftRevision ? { syncedDraftRevision: input.syncedDraftRevision } : {}),
       ...(input.attachments?.length ? { attachments: [...input.attachments] } : {}),
       ...(input.pendingBlobs?.length ? { pendingBlobs: [...input.pendingBlobs] } : {}),
       ...(input.mode ? { mode: input.mode } : {}),
@@ -344,7 +341,7 @@ export const outboxStore = createStore<OutboxStoreState>((set, get) => ({
           if (item.id !== id) return item;
           if (item.status === "sending" && !item.error) return item;
           changed = true;
-          return { ...item, status: "sending" as const, error: null };
+          return { ...item, checkReceipt: true, status: "sending" as const, error: null };
         });
         return changed ? next : list;
       }),

@@ -158,7 +158,7 @@ function draftBounds(wrap: HTMLElement, zoom: number) {
   const scroller = wrap.parentElement;
   const dock = wrap.querySelector<HTMLElement>(":scope > .dock");
   if (!scroller || !dock) return null;
-  // A synced draft or a follow-up can precede the editor inside the dock.
+  // A follow-up can precede the editor inside the dock.
   // Let that content scroll above the tabs before clipping any input lines.
   const composer = dock.querySelector<HTMLElement>(".composer");
   const anchor = composer ?? dock;
@@ -370,8 +370,7 @@ function createDockSurfaceEntry({
   z: number;
 }): CapturedSurface {
   const draft = dock.classList.contains("newwrap") ? measureDraft(dock, z) : null;
-  const anchor =
-    draft?.anchor ?? dock.querySelector<HTMLElement>(":scope > .dock-in > .continuity-draft ~ .composer") ?? dock;
+  const anchor = draft?.anchor ?? dock;
   const dockRect = anchor.getBoundingClientRect();
   const parentRect = parent?.getBoundingClientRect();
   const availableAbove =

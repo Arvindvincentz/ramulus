@@ -47,7 +47,6 @@ describe("outboxStore (offline send queue)", () => {
 
   it("recovers interrupted 'sending' entries back to 'queued' on reload while preserving failed errors and original commandId", () => {
     const m1 = outboxStore.getState().enqueue({
-      syncedDraftRevision: 41,
       id: "c-inflight-1",
       agentId: "agent-1",
       text: "In-flight when tab closed",
@@ -69,12 +68,17 @@ describe("outboxStore (offline send queue)", () => {
         .map((m) => m.status),
     ).toEqual(["sending", "failed"]);
 
-    // Simulate reload from persisted localStorage
+    // A pre-upgrade payload must be reconciled before replay.
+    const stored = JSON.parse(localStorage.getItem(OUTBOX_STORAGE_KEY)!);
+    delete stored["agent-1"][0].checkReceipt;
+    stored["agent-1"][0].syncedDraftRevision = 41;
+    stored["agent-1"][0].status = "queued";
+    localStorage.setItem(OUTBOX_STORAGE_KEY, JSON.stringify(stored));
     outboxStore.getState().reloadFromStorage();
     const reloaded = outboxStore.getState().listForAgent("agent-1");
-    expect(reloaded[0]?.syncedDraftRevision).toBe(41);
     expect(reloaded).toHaveLength(2);
-    expect(reloaded[0]).toMatchObject({ id: "c-inflight-1", status: "queued", error: null });
+    expect(reloaded[0]).toMatchObject({ id: "c-inflight-1", status: "queued", error: null, checkReceipt: true });
+    expect(reloaded[0]).not.toHaveProperty("syncedDraftRevision");
     expect(reloaded[1]).toMatchObject({
       id: "c-failed-2",
       status: "failed",

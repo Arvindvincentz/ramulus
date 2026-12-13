@@ -17,7 +17,6 @@ import {
   rawExecutorKey,
   type SuitePackage,
   type SuitePreview,
-  type SyncedDraft,
   unscopeIdentifier,
 } from "@ramulus/core";
 import { type ReactNode, useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
@@ -43,13 +42,7 @@ import {
   resolveWorkspaceOrchDefault,
 } from "../state/composer-memory.ts";
 import { resolvePermission } from "../state/permissions.ts";
-import {
-  composerOf,
-  type DraftMaterial,
-  type DraftSubmission,
-  type StashedNewDraft,
-  useUi,
-} from "../state/ui-store.ts";
+import { composerOf, type DraftSubmission, type StashedNewDraft, useUi } from "../state/ui-store.ts";
 import { EmptyState } from "../ui/EmptyState.tsx";
 import { useDelayedPending } from "../ui/use-delayed-pending.ts";
 import { WizardFooter, WizardHead, WizardStep, WizardToggleList, WizardToggleRow } from "../ui/Wizard.tsx";
@@ -64,17 +57,8 @@ import {
 import { DraftTargetBar, DraftTrayActions } from "./DraftTargetPickers.tsx";
 import { agentKey, wsAndRest } from "./keys.ts";
 import { useAgentLabel } from "./labels.ts";
-import {
-  buildMaterialsFromSyncedDraft,
-  joinDraftTexts,
-  mergeDraftMaterials,
-  useSyncedDraftContinuity,
-} from "./model/draft-continuity.ts";
 import { type OptimisticSend, recordFirstPrompt } from "./model/entries.ts";
-import { StashedDraftBanner, SyncedDraftBanner } from "./SyncedDraftBanner.tsx";
 import { OpeningPrompt } from "./Thread.tsx";
-
-const EMPTY_DRAFT_MATERIALS: DraftMaterial[] = [];
 
 function AgentPeerPermissions({
   peers,
@@ -247,13 +231,6 @@ export function NewAgentDraft({
     },
     [api, isMobileHub, tabKey],
   );
-  const localDraftText = useUi((s) => s.drafts[tabKey] ?? "");
-  const localDraftMaterials = useUi((s) => s.draftMaterials[tabKey] ?? EMPTY_DRAFT_MATERIALS);
-  const wsLive = useHostTree(
-    (s) => (ws ? (api.host.connectionForWorkspace?.(ws.id) ?? s.connection) : s.connection) === "live",
-  );
-  const wsCaps = useHostTree(() => (ws ? api.host.directory?.sourceForWorkspace(ws.id)?.capabilities : null));
-  const wsCanRun = !wsCaps || wsCaps.includes("operate");
 
   const focusNewComposer = useCallback(() => {
     requestAnimationFrame(() => {
@@ -275,130 +252,6 @@ export function NewAgentDraft({
       }
     });
   }, []);
-
-  const applyNewSyncedDraft = useCallback(
-    (draft: SyncedDraft, mode: "apply" | "replace") => {
-      const curState = api.ui.getState();
-      const prevText = curState.drafts[tabKey] ?? "";
-      const prevMaterials = curState.draftMaterials[tabKey] ?? EMPTY_DRAFT_MATERIALS;
-      const nextMaterials = buildMaterialsFromSyncedDraft(draft);
-      api.ui.getState().set((s) => {
-        const draftMaterials = { ...s.draftMaterials };
-        if (nextMaterials.length > 0) draftMaterials[tabKey] = nextMaterials;
-        else delete draftMaterials[tabKey];
-        return {
-          drafts: { ...s.drafts, [tabKey]: draft.text },
-          draftMaterials,
-          comp: { ...s.comp, [tabKey]: { ...composerOf(s, tabKey), mode: "agent" } },
-        };
-      });
-      triggerHaptic(api.platform, api.ui, "selection");
-      focusNewComposer();
-      if (mode === "replace" && (prevText.trim() || prevMaterials.length > 0)) {
-        api.overlays.toast(t("continuity.replacedToast"), {
-          kind: "info",
-          ms: 5000,
-          action: {
-            label: t("common.undo"),
-            run: () => {
-              api.ui.getState().set((s) => {
-                const draftMaterials = { ...s.draftMaterials };
-                if (prevMaterials.length > 0) draftMaterials[tabKey] = prevMaterials;
-                else delete draftMaterials[tabKey];
-                return {
-                  drafts: { ...s.drafts, [tabKey]: prevText },
-                  draftMaterials,
-                };
-              });
-              focusNewComposer();
-            },
-          },
-        });
-      }
-    },
-    [api, focusNewComposer, t, tabKey],
-  );
-
-  const appendNewSyncedDraft = useCallback(
-    (draft: SyncedDraft) => {
-      const curState = api.ui.getState();
-      const prevText = curState.drafts[tabKey] ?? "";
-      const prevMaterials = curState.draftMaterials[tabKey] ?? EMPTY_DRAFT_MATERIALS;
-      const incomingMaterials = buildMaterialsFromSyncedDraft(draft);
-      api.ui.getState().set((s) => {
-        const curText = s.drafts[tabKey] ?? "";
-        const curMaterials = s.draftMaterials[tabKey] ?? EMPTY_DRAFT_MATERIALS;
-        const mergedMaterials = mergeDraftMaterials(curMaterials, incomingMaterials);
-        const draftMaterials = { ...s.draftMaterials };
-        if (mergedMaterials.length > 0) draftMaterials[tabKey] = mergedMaterials;
-        else delete draftMaterials[tabKey];
-        return {
-          drafts: { ...s.drafts, [tabKey]: joinDraftTexts(curText, draft.text) },
-          draftMaterials,
-          comp: { ...s.comp, [tabKey]: { ...composerOf(s, tabKey), mode: "agent" } },
-        };
-      });
-      triggerHaptic(api.platform, api.ui, "selection");
-      focusNewComposer();
-      if (prevText.trim() || prevMaterials.length > 0) {
-        api.overlays.toast(
-          draft.deviceName
-            ? t("continuity.appendedToast", { device: draft.deviceName })
-            : t("continuity.appendedGenericToast"),
-          {
-            kind: "info",
-            ms: 5000,
-            action: {
-              label: t("common.undo"),
-              run: () => {
-                api.ui.getState().set((s) => {
-                  const draftMaterials = { ...s.draftMaterials };
-                  if (prevMaterials.length > 0) draftMaterials[tabKey] = prevMaterials;
-                  else delete draftMaterials[tabKey];
-                  return {
-                    drafts: { ...s.drafts, [tabKey]: prevText },
-                    draftMaterials,
-                  };
-                });
-                focusNewComposer();
-              },
-            },
-          },
-        );
-      }
-    },
-    [api, focusNewComposer, t, tabKey],
-  );
-
-  const draftContinuity = useSyncedDraftContinuity({
-    host: api.host,
-    scope: "new_agent",
-    targetId: ws?.id ?? null,
-    live: wsLive,
-    canWrite: Boolean(ws && !ws.archived && !ws.unavailable && wsCanRun && !waitingRunId),
-    localText: localDraftText,
-    localMaterials: localDraftMaterials,
-    onApply: applyNewSyncedDraft,
-    onAppend: appendNewSyncedDraft,
-    onDiscarded: (draft, undo) => {
-      api.overlays.toast(
-        draft.deviceName
-          ? t("continuity.discardedToast", { device: draft.deviceName })
-          : t("continuity.discardedGenericToast"),
-        {
-          kind: "info",
-          ms: 6000,
-          action: {
-            label: t("common.undo"),
-            run: () => void undo(),
-          },
-        },
-      );
-    },
-    onDiscardError: (err) => {
-      api.overlays.toast(t("continuity.discardFailed", { message: formatUserError(err, t) }), { kind: "err" });
-    },
-  });
 
   const hostStore = useHostStore();
   const listSuites = hostStore.client.listSuites;
@@ -720,7 +573,15 @@ export function NewAgentDraft({
     });
 
   const applyStashedDraft = (stash: StashedNewDraft) => {
-    api.ui.getState().set((s) => {
+    const state = api.ui.getState();
+    if (
+      state.newDraftStash[ws.id] !== stash ||
+      state.drafts[tabKey] ||
+      state.draftMaterials[tabKey]?.length ||
+      state.submissions[tabKey]
+    )
+      return;
+    state.set((s) => {
       const nextStash = { ...s.newDraftStash };
       delete nextStash[ws.id];
       const nextMaterials = { ...s.draftMaterials };
@@ -750,21 +611,21 @@ export function NewAgentDraft({
 
   const dismissStashedDraft = () => {
     const saved = api.ui.getState().newDraftStash[ws.id];
-    if (!saved) return;
+    if (!saved || saved !== stashedDraft) return;
     api.ui.getState().set((s) => {
       if (!s.newDraftStash[ws.id]) return {};
       const nextStash = { ...s.newDraftStash };
       delete nextStash[ws.id];
       return { newDraftStash: nextStash };
     });
-    api.overlays.toast(t("continuity.discardedLocalToast"), {
+    api.overlays.toast(t("draft.discardedSaved"), {
       kind: "info",
       ms: 6000,
       action: {
         label: t("common.undo"),
         run: () => {
           api.ui.getState().set((s) => ({
-            newDraftStash: { ...s.newDraftStash, [ws.id]: saved },
+            newDraftStash: s.newDraftStash[ws.id] ? s.newDraftStash : { ...s.newDraftStash, [ws.id]: saved },
           }));
         },
       },
@@ -1353,24 +1214,10 @@ export function NewAgentDraft({
       newDraft
       autoFocus={!hidden && !env.keyboardAware}
       followUps={mobileFollowUps}
-      draftBanner={
-        openingPrompt ? null : draftContinuity.promptDraft ? (
-          <SyncedDraftBanner
-            draft={draftContinuity.promptDraft}
-            hasLocalContent={draftContinuity.hasLocalContent}
-            discarding={draftContinuity.discarding}
-            onApply={draftContinuity.apply}
-            onAppend={draftContinuity.append}
-            onReplace={draftContinuity.replace}
-            onDiscard={() => void draftContinuity.discard()}
-          />
-        ) : stashedDraft && !localDraftText.trim() && localDraftMaterials.length === 0 ? (
-          <StashedDraftBanner
-            draft={stashedDraft}
-            onApply={() => applyStashedDraft(stashedDraft)}
-            onDiscard={dismissStashedDraft}
-          />
-        ) : null
+      savedDraft={
+        !openingPrompt && stashedDraft
+          ? { restore: () => applyStashedDraft(stashedDraft), discard: dismissStashedDraft }
+          : undefined
       }
       blocked={
         ws.unavailable

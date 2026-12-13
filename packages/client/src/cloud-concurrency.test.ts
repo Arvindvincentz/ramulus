@@ -92,7 +92,7 @@ it("does not advance the pull watermark over another writer and sends the observ
       return Response.json({
         cursor: 3,
         conflicts: [],
-        accepted: [{ namespace: "drafts", syncId: "one", cursor: 3, version: 1, updatedAt: 1 }],
+        accepted: [{ namespace: "prompt_templates", syncId: "one", cursor: 3, version: 1, updatedAt: 1 }],
       });
     },
   });
@@ -104,7 +104,7 @@ it("does not advance the pull watermark over another writer and sends the observ
     accessToken: "token",
     accountId: "u",
     collectLocalRecords: () => [
-      { namespace: "drafts", syncId: "one", payload: { v: 1 }, deletedAt: null, updatedAt: 1 },
+      { namespace: "prompt_templates", syncId: "one", payload: { v: 1 }, deletedAt: null, updatedAt: 1 },
     ],
     applyRemoteRecord: () => {},
     applyRemoteTombstone: () => {},
@@ -163,7 +163,7 @@ it("does not reuse a different login after a refresh conflict", async () => {
   await expect(cloud.refreshSession(initial.refreshToken)).rejects.toMatchObject({ code: "session_changed" });
 });
 
-it("merges local drafts changed since the previous pull before applying the other writer", async () => {
+it("merges local templates changed since the previous pull before applying the other writer", async () => {
   const salt = generateSyncSalt();
   const key = await deriveSyncKeyMaterial("test passphrase", salt, 100000);
   const vaultMeta = {
@@ -174,11 +174,14 @@ it("merges local drafts changed since the previous pull before applying the othe
     createdAt: 1,
     updatedAt: 1,
   };
-  const encrypted = await encryptSyncPayload(key.key, "u", "drafts", "one", 2, { remote: true, updatedAt: 1 });
+  const encrypted = await encryptSyncPayload(key.key, "u", "prompt_templates", "one", 2, {
+    remote: true,
+    updatedAt: 1,
+  });
   const remote = {
     ...encrypted,
     syncId: "one",
-    namespace: "drafts",
+    namespace: "prompt_templates",
     version: 2,
     cursor: 2,
     updatedAt: 1,
@@ -192,14 +195,14 @@ it("merges local drafts changed since the previous pull before applying the othe
       const base = JSON.parse(String(init?.body)).items[0].baseVersion;
       if (base === 1)
         return Response.json(
-          { cursor: 2, conflicts: [{ namespace: "drafts", syncId: "one", remote }], accepted: [] },
+          { cursor: 2, conflicts: [{ namespace: "prompt_templates", syncId: "one", remote }], accepted: [] },
           { status: 409 },
         );
       expect(base).toBe(2);
       return Response.json({
         cursor: 3,
         conflicts: [],
-        accepted: [{ namespace: "drafts", syncId: "one", cursor: 3, version: 3, updatedAt: 1 }],
+        accepted: [{ namespace: "prompt_templates", syncId: "one", cursor: 3, version: 3, updatedAt: 1 }],
       });
     },
   });
@@ -207,8 +210,8 @@ it("merges local drafts changed since the previous pull before applying the othe
     ...createEmptyLocalSyncState(),
     vaultVersion: 1,
     cursor: 1,
-    versions: { "drafts:one": 1 },
-    digests: { "drafts:one": "prior" },
+    versions: { "prompt_templates:one": 1 },
+    digests: { "prompt_templates:one": "prior" },
   };
   const applyRemoteRecord = vi.fn();
   const result = await runE2eeSyncCycle({
@@ -219,7 +222,13 @@ it("merges local drafts changed since the previous pull before applying the othe
     accessToken: "token",
     accountId: "u",
     collectLocalRecords: () => [
-      { namespace: "drafts", syncId: "one", payload: { local: true, updatedAt: 2 }, deletedAt: null, updatedAt: 2 },
+      {
+        namespace: "prompt_templates",
+        syncId: "one",
+        payload: { local: true, updatedAt: 2 },
+        deletedAt: null,
+        updatedAt: 2,
+      },
     ],
     applyRemoteRecord,
     applyRemoteTombstone: () => {},

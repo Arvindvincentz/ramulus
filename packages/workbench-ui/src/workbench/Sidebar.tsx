@@ -123,7 +123,6 @@ import {
   type WorkspaceFamilyEntry,
   workspaceMoveFlags,
 } from "./model/sidebar-order.ts";
-import { RemoteDraftBadge } from "./SyncedDraftBanner.tsx";
 import { useSettledRecentTimestamps } from "./use-settled-recent.ts";
 
 const SIDEBAR_DRAG_TYPE = "application/x-ramulus-sidebar-item";
@@ -1561,7 +1560,6 @@ export const WorkbenchSidebarBody = memo(function WorkbenchSidebarBody() {
               );
             })()
           : null}
-        {!agent.archived ? <RemoteDraftBadge scope="agent" targetId={agent.id} variant="sidebar" /> : null}
       </>
     );
 

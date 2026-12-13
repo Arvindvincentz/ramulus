@@ -386,7 +386,6 @@ describe("Gate 2 Regression: ramulus-pet-v1 IDB isolation across (hostId, dataEp
       matterId: null,
       mode: "queue",
       updatedAt: 100,
-      deviceId: null,
     });
     await cache.putPetOutboxItem!(
       scopeEpoch1Grant1,
@@ -407,7 +406,6 @@ describe("Gate 2 Regression: ramulus-pet-v1 IDB isolation across (hostId, dataEp
       matterId: null,
       mode: "queue",
       updatedAt: 200,
-      deviceId: null,
     });
     await cache.putPetOutboxItem!(
       scopeEpoch1Grant2,
@@ -521,7 +519,7 @@ describe("Gate 2 Regression: ramulus-pet-v1 IDB isolation across (hostId, dataEp
     store.start();
     await vi.waitFor(() => expect(store.getState().connection).toBe("live"));
     await store.loadPetMessages!("pet-1");
-    await store.savePetDraft!("pet-1", { text: "old-epoch-draft", matterId: null, mode: "queue", deviceId: null });
+    await store.savePetDraft!("pet-1", { text: "old-epoch-draft", matterId: null, mode: "queue" });
     store.setPetScrollAnchor!("pet-1", 1);
 
     expect(store.getPetConversation!("pet-1")?.messages[0]?.text).toBe("msg-ep-1");
