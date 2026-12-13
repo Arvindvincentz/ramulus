@@ -29,7 +29,7 @@ pnpm check:licenses   # Verify workspace dependency licenses
 
 For `native/computer/`, use the [Rust checks for the affected crates](docs/en/engineering/verification.md#rust-computer-driver-nativecomputer). Include the [relevant acceptance results](docs/en/engineering/verification.md#acceptance-tiers) and any untested paths in the PR.
 
-Check the CI run for the revision under review. Release rehearsals and publication follow the separate [release guide](docs/en/engineering/releases.md).
+Use a short-lived branch per task. Link the affected acceptance evidence in your PR and resolve review threads. Check `CI gate` on the merge candidate before integration, then check the actual main revision. See [scope, queue and recovery](docs/en/engineering/verification.md#what-ci-covers). Release rehearsals and publication follow the separate [release guide](docs/en/engineering/releases.md).
 
 ## Key Engineering Standards
 

@@ -2,7 +2,6 @@ name: Native mobile checks
 
 on:
   workflow_call:
-  workflow_dispatch:
 
 permissions:
   contents: read
@@ -17,13 +16,19 @@ jobs:
         with:
           persist-credentials: false
       - uses: ./.github/actions/setup
-      - name: Build and launch an unsigned app
+      - uses: actions/download-artifact@v8
+        with:
+          name: ci-mobile-bundle
+          path: apps/mobile/dist
+      - name: Check unsigned Simulator app and privacy manifests
         run: |
-          pnpm accept:mobile build --platform ios
-          pnpm accept:mobile boot --platform ios --headless
-          pnpm accept:mobile install --platform ios
-          pnpm accept:mobile launch --platform ios
-      - if: always()
+          node scripts/accept-mobile.ts build --platform ios --skip-web-build --json > "$RUNNER_TEMP/ios.json"
+          node apps/mobile/scripts/verify-package.mjs "$(jq -er '.appPath' "$RUNNER_TEMP/ios.json")"
+      - id: boot
+        run: pnpm accept:mobile boot --platform ios --headless
+      - run: pnpm accept:mobile install --platform ios
+      - run: pnpm accept:mobile launch --platform ios
+      - if: always() && steps.boot.outcome == 'success'
         run: pnpm accept:mobile shutdown --platform ios
 
   android:
@@ -45,6 +50,10 @@ jobs:
         with:
           gradle-version: "8.14.3"
       - uses: android-actions/setup-android@v4
-      - run: pnpm accept:mobile build --platform android
+      - uses: actions/download-artifact@v8
+        with:
+          name: ci-mobile-bundle
+          path: apps/mobile/dist
+      - run: pnpm accept:mobile build --platform android --skip-web-build
       - run: node scripts/verify-package.mjs android/app/build/outputs/apk/debug/*.apk
         working-directory: apps/mobile

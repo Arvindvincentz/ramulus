@@ -22,6 +22,8 @@ In builds with `pwa`, the [npm launcher](../../scripts/npm/README.md#install-the
 
 On a top-level loopback page, choosing **Connect to ramulus.app** and confirming creates a single-use device invitation. Only the current loopback route is retained in the official `/invite#…` link. The remote page reviews the Host and the read/operate grant for all workspaces. Browser session credentials stay on their original origin. An empty page where the user copied the command watches for up to ten minutes. Once the same browser profile commits the device grant, that page loads the saved connection in place without registering again. The two origins have independent installations and sessions.
 
+Run `pnpm --filter @ramulus/web test` for the browser client suites. Workspace verification and CI run the declared `test` script. Use [isolated acceptance](../../docs/en/engineering/verification.md#full-chain-verification) for browser behavior and real Host connections.
+
 Run `pnpm start:web` to check the built client and browser pairing on the Host. To build the synthetic fixture page, run `pnpm --filter @ramulus/web build:fixtures`. It writes `dist-fixtures/`, which you can serve explicitly with `RAMULUS_WEB_DIST` set to its absolute path.
 
 Production HTML preloads core modules and the selected locale. On an ordinary same-origin visit it starts one speculative snapshot read with a 30 s deadline where supported. The stored validator must match both the query and the current pairing scope. Remote pages, shares, pairing, invitations and URLs with fragments skip that read.

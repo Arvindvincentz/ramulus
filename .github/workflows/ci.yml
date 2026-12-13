@@ -95,6 +95,16 @@ jobs:
           VITE_RAMULUS_WEB_MODE: ${{ matrix.client == 'web' && 'remote' || '' }}
         run: pnpm --filter @ramulus/${{ matrix.client }} build
 
+      - name: Hand off the exact mobile bundle to both native jobs
+        if: matrix.client == 'mobile' && fromJSON(needs.check.outputs.plan).native
+        uses: actions/upload-artifact@v7
+        with:
+          name: ci-mobile-bundle
+          path: apps/mobile/dist/
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 1
+
       - name: Validate site handoff
         if: matrix.client == 'web'
         run: node scripts/release.mjs bundle "$RUNNER_TEMP/handoff"
@@ -145,7 +155,7 @@ jobs:
     uses: ./.github/workflows/ci-rust.yml
 
   native:
-    needs: check
+    needs: [check, build]
     if: fromJSON(needs.check.outputs.plan).native
     uses: ./.github/workflows/ci-native.yml
 

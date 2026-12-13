@@ -170,6 +170,33 @@ test("npm staging verifies the annotated tag's commit independently of dispatch 
   assert.throws(() => npmRevision("../main", () => null));
 });
 
+test("the main ruleset pins the single gate to GitHub Actions and requires the queue", () => {
+  const ruleset = JSON.parse(readFileSync(new URL("../../.github/rulesets/main-ci.json", import.meta.url), "utf8"));
+  assert.deepEqual(ruleset.conditions.ref_name, { include: ["refs/heads/main"], exclude: [] });
+  assert.deepEqual(ruleset.bypass_actors, []);
+  const rules = Object.fromEntries(ruleset.rules.map((r) => [r.type, r.parameters]));
+  assert.deepEqual(rules.required_status_checks.required_status_checks, [
+    { context: "CI gate", integration_id: 15368 },
+  ]);
+  assert.equal(rules.pull_request.required_review_thread_resolution, true);
+  assert.equal(rules.merge_queue.grouping_strategy, "ALLGREEN");
+});
+
+test("native jobs consume one shared mobile build and have no release credentials", () => {
+  const native = readFileSync(new URL("../../.github/workflows/ci-native.yml", import.meta.url), "utf8");
+  assert.equal(native.match(/--skip-web-build/g).length, 2);
+  assert.equal(native.match(/name: ci-mobile-bundle/g).length, 2);
+  assert.doesNotMatch(native, /secrets\.|id-token:\s*write/);
+  for (const input of [
+    "apps/mobile/ios/App/Info.plist",
+    "apps/mobile/android/gradle.properties",
+    "scripts/accept-mobile.ts",
+  ]) {
+    const p = scope(input, "mobile");
+    assert.ok(p.native && p.builds.includes("mobile"));
+  }
+});
+
 test("the required check has no paths filter, and release jobs depend on verified evidence", () => {
   const read = (name) => readFileSync(new URL(`../../.github/workflows/${name}.yml`, import.meta.url), "utf8");
   const ci = read("ci");

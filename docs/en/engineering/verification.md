@@ -9,19 +9,36 @@ Coding agents use [ramulus-dev](../../../.agents/skills/ramulus-dev/SKILL.md) fo
 1. **Develop locally.** Follow [local setup](../../../README.md#develop-locally). Run the affected test file while iterating. Use `pnpm lint` for quick feedback on lint rules.
 2. **Before committing**, run `pnpm verify:changed` and the [acceptance checks](#acceptance-tiers) for the affected paths. The command includes `pnpm check` and selects package type checks and tests. For broad changes to shared contracts or tooling, or when CI is unavailable, run `pnpm verify` locally for the full workspace.
 3. **Review the commit.** Check `git status --short`, stage the intended paths, then run `git diff --cached` and `git diff --cached --check`. Keep local sessions, logs and credentials out of the commit.
-4. **After pushing**, match `git rev-parse HEAD` to the branch run in [GitHub Actions](https://github.com/ramulus-ai/ramulus/actions/workflows/ci.yml). Inspect failed or cancelled jobs before relying on the result. Record the commit, run link and any outstanding acceptance checks. Follow the [release guide](releases.md) when preparing a version.
+4. **Push a short-lived task branch and open a PR to main.** Match [branch feedback](https://github.com/ramulus-ai/ramulus/actions/workflows/branch.yml) to the pushed commit. Inspect [CI](https://github.com/ramulus-ai/ramulus/actions/workflows/ci.yml) on the PR merge result, then the queue candidate. Record the run links and outstanding acceptance work. After merging, check the new main SHA before following the [release guide](releases.md).
 
 ### What CI covers
 
-[CI](../../../.github/workflows/ci.yml) runs on branch pushes, pull requests targeting `main` and manual dispatch. It scans history for credentials, runs `pnpm check:ci`, checks release and npm scripts, runs workspace type checks and tests, and builds Desktop, Web and Mobile bundles on Linux. Host and Workbench tests run in separate shards. [Rust Computer CI](../../../.github/workflows/ci-rust.yml) runs separately for matching paths or by manual dispatch.
+Keep feedback close to the change. Spend integration time on the code that will run together. A passing branch, a green merge candidate and a releasable main commit each answer a different question. Give each task its own branch and, for parallel writers, its own worktree. The author supplies acceptance evidence and fixes failures on that branch. Resolve review threads before joining the queue.
 
-Run these focused checks when the corresponding files change. Workspace verification only runs declared package scripts. Native shells and live Agent turns need separate acceptance.
+| Event | Work and evidence |
+| --- | --- |
+| [Branch push](../../../.github/workflows/branch.yml) | One Linux job scans history, checks policy and docs, runs CI contract tests, then type-checks affected packages and runs their smaller suites. Host and Workbench suites wait for the PR. A new push cancels older feedback. When an open main PR has this exact head, its checks take over. Lookup failure keeps the branch checks. |
+| [PR to main](../../../.github/workflows/ci.yml) | Always check history, formatting, architecture, licenses, CI and release contracts, npm and bilingual links. On the merge result, select affected packages and consumers, shard Host and Workbench tests twice each when selected, build affected Linux bundles and run relevant recovery, Rust and native checks. A newer PR revision supersedes the previous one. |
+| Merge queue | Recheck the entire workspace and three bundles on GitHub’s combined `merge_group` SHA. Include the relevant native jobs. A conflict or failure goes back to the author for a new commit and another queue attempt. |
+| Main push | Run workspace regression and all bundles again on the actual commit, including the recovery smoke and applicable native checks. Each main revision keeps its own run. Fix or revert a broken main via PR and withhold distribution. |
+| Nightly at 19:23 UTC or manual CI dispatch | Run all workspace tests without the Turbo task restore, all bundles, recovery, Rust and both native mobile jobs. Dependency caches stay enabled. Inspect the slowest jobs and historical elapsed-time median in the run summary. A nightly finding needs a reproducer, responsible owner and fix. |
 
-| Change | Local command | Coverage in CI |
-| --- | --- | --- |
-| Web app | `pnpm --filter @ramulus/web exec vitest run` | CI builds and type-checks Web. The package has no `test` script. |
-| Documentation | `pnpm --filter @ramulus/i18n test src/docs-i18n.test.ts` | The i18n suite checks language pairs and links. Run it directly because docs-only edits can reuse cached test results. |
-| Release or distribution scripts | `node --test scripts/release.test.mjs scripts/distribution-notices.test.mjs scripts/npm/*/*.test.mjs` | CI runs these separately from workspace tests. |
+The [planner](../../../scripts/ci/plan.mjs) compares the branch to the merge base with `origin/main`, a PR to its base SHA and the queue to its base SHA. It includes both ends of renames. Turbo selects changed packages and dependents. Unknown scope, root inputs, package manifests, shared Core, fixtures and built-ins expand workspace coverage. A docs-only PR still checks links outside the task cache. For example, a Web-only change runs Web tests, the Web build and Host/H5 smoke. A Workbench change also rebuilds its consuming shells. Run `pnpm verify:changed --dry=json` to inspect local task selection.
+
+[Host/H5 smoke](../../../scripts/accept-env.ts) uses a disposable home, tests WebSocket origin handling, an offline/recovery cycle and a Host restart with retained workspace data. [Rust CI](../../../.github/workflows/ci-rust.yml) checks the daemon, source archive, licenses and portable regression suites on Linux. Formatting and Clippy are advisory. [Mobile CI](../../../.github/workflows/ci-native.yml) launches an unsigned iOS Simulator app before building and inspecting an Android debug APK. Native input changes select these jobs even before nightly. Keep signing keys, personal runners and live model credentials out of PR tests. Run the [acceptance tiers](#acceptance-tiers) separately for rendered UI, platform behavior, external Agents, upgrades and durable recovery.
+
+### Merge policy and recovery
+
+The single required GitHub Actions check is `CI gate`. It runs after dependencies settle and compares each outcome to the plan. Missing evidence, cancellation, failure or an unplanned skip fails the gate. Branch feedback cannot satisfy it. The [ruleset](../../../.github/rulesets/main-ci.json) requires a PR, resolved review threads and the merge queue. It allows zero human approvals by default. Ask the owner to review changes to authorization, storage migrations, workflows and publication. The queue tests up to two candidate groups concurrently, requires each to pass and squash-merges up to two PRs.
+
+Deploy the workflow before switching on the rule. From a clean checkout of a green main revision, an administrator previews with `node scripts/ci/protect-main.mjs` and provisions it once with `node scripts/ci/protect-main.mjs --apply`. Review effective rules using `gh api repos/{owner}/{repo}/rules/branches/main`. Existing rules remain intact. Refresh any older PR by merging the new main and pushing again. If a check is pending, verify the candidate SHA, workflow approval, merge conflicts and the `merge_group` trigger. Rerun infrastructure failures on the same SHA. If a broken trigger blocks all repairs, an administrator can temporarily disable only **Require tested integration on main**, repair the workflow, verify main and re-enable that rule. Never remove the existing history or release-tag protections.
+
+| Local focus | Command |
+| --- | --- |
+| Web tests | `pnpm --filter @ramulus/web test` |
+| Documentation | `pnpm --filter @ramulus/i18n test src/docs-i18n.test.ts` |
+| CI and distribution contracts | `node --test scripts/ci/*.test.mjs scripts/release.test.mjs scripts/distribution-notices.test.mjs scripts/npm/*/*.test.mjs` |
+| Transport and restart | `pnpm accept:env smoke --skip-screenshots --json` |
 
 If a job fails, reproduce its command on the same commit. For a timeout, run the affected file in isolation, then retry the wider suite with fewer workers, for example `VITEST_MAX_WORKERS=2 pnpm verify --concurrency=1`. Record both outcomes. After a code fix, check the new commit's run.
 

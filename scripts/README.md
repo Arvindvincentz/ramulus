@@ -8,6 +8,8 @@ Repository build, check, package, test and verification scripts. Add a script he
 
 [Release guide](../docs/en/engineering/releases.md) · `pnpm release plan <tag>` checks the release target. `pnpm release stage <tag> <directory>` prepares one version for the site and Web.
 
+The [CI scripts](ci/) select checks, validate job outcomes, summarize timing and verify the release commit. The [verification guide](../docs/en/engineering/verification.md#what-ci-covers) covers the event matrix and the one-time main rule setup. Run `node --test scripts/ci/*.test.mjs` to exercise the policy without changing GitHub.
+
 `verify.ts` runs the root check (`biome check --error-on-warnings`, architecture boundaries, and lint ratchet) and workspace verification tasks through Turbo. In changed mode it resolves the Git merge base and passes the changed packages and their dependents to Turbo.
 
 `check-architecture.ts` (`pnpm lint:arch`) verifies pnpm catalog and `workspace:*` dependency hygiene, ensures the workspace dependency graph is acyclic, enforces cross-package layering rules ([Layering](../docs/en/architecture/layering.md)), and ratchets Host `application/` runtime imports from infrastructure modules.
