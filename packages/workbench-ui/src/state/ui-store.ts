@@ -55,7 +55,7 @@ import {
   loadPersistedNewDraftStash,
   type StashedNewDraft,
 } from "./draft-store.ts";
-import { createGroup, type Group } from "./layout.ts";
+import { createGroup, type Group, restoreGroup } from "./layout.ts";
 import {
   defaultShortcutPrefs,
   primaryChord,
@@ -1923,7 +1923,13 @@ function mergePersistedUiState(persisted: Partial<UiState> | null, current: UiSt
     ),
   );
   const rawGroups = p.groups && typeof p.groups === "object" && !Array.isArray(p.groups) ? p.groups : current.groups;
-  const groups = Object.fromEntries(Object.entries(rawGroups).filter(([k]) => k !== "goals" && k !== "wiki"));
+  const groups = Object.fromEntries(
+    Object.entries(rawGroups).flatMap(([scope, raw]) => {
+      if (scope === "goals" || scope === "wiki") return [];
+      const group = restoreGroup(raw);
+      return group ? [[scope, group] as const] : [];
+    }),
+  );
   const rawRtab = p.rtab && typeof p.rtab === "object" && !Array.isArray(p.rtab) ? p.rtab : current.rtab;
   const rtab = Object.fromEntries(Object.entries(rawRtab).filter(([k]) => k !== "goals" && k !== "wiki"));
   const rawFilter = p.filter && typeof p.filter === "object" && !Array.isArray(p.filter) ? p.filter : current.filter;
@@ -1934,6 +1940,8 @@ function mergePersistedUiState(persisted: Partial<UiState> | null, current: UiSt
     ? p.closed.filter(
         (entry) =>
           entry &&
+          typeof entry.scope === "string" &&
+          typeof entry.key === "string" &&
           entry.scope !== "goals" &&
           entry.scope !== "wiki" &&
           !entry.key.startsWith("goal:") &&

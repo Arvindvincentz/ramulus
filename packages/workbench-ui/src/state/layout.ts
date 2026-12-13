@@ -33,6 +33,52 @@ export function createGroup(tabs: string[], id = "p1"): Group {
   return { root: { kind: "pane", id, tabs: [...tabs], act: 0 }, focus: id };
 }
 
+// Persisted layouts reach recursive render and editing code. Bound corrupt chains
+// during restoration and keep the other side of a split when one branch is lost.
+const MAX_RESTORE_DEPTH = 128;
+
+export function restoreGroup(raw: unknown): Group | null {
+  if (!raw || typeof raw !== "object" || !("root" in raw)) return null;
+  const ids = new Set<string>();
+  let nextId = 0;
+  function uniqueId(value: unknown): string {
+    let id = typeof value === "string" ? value : "";
+    while (!id || ids.has(id)) id = `restored-${++nextId}`;
+    ids.add(id);
+    return id;
+  }
+
+  function restoreNode(value: unknown, depth: number): LayoutNode | null {
+    if (depth > MAX_RESTORE_DEPTH || !value || typeof value !== "object") return null;
+    const node = value as Record<string, unknown>;
+    if (node.kind === "split") {
+      const a = restoreNode(node.a, depth + 1);
+      const b = restoreNode(node.b, depth + 1);
+      if (!a || !b) return a ?? b;
+      const dir = node.dir === "col" ? "col" : "row";
+      const ratio = typeof node.ratio === "number" && node.ratio > 0 && node.ratio < 1 ? node.ratio : 0.5;
+      return { kind: "split", id: uniqueId(node.id), dir, ratio, a, b };
+    }
+    if (node.kind !== "pane" || !Array.isArray(node.tabs)) return null;
+    const tabs = node.tabs.filter((tab): tab is string => typeof tab === "string" && tab.length > 0);
+    if (node.tabs.length && !tabs.length && node.keepEmpty !== true) return null;
+    const index = typeof node.act === "number" && Number.isInteger(node.act) ? node.act : 0;
+    const selected = node.tabs[index];
+    const act =
+      typeof selected === "string" && selected ? tabs.indexOf(selected) : Math.max(0, Math.min(index, tabs.length - 1));
+    const pane: PaneNode = { kind: "pane", id: uniqueId(node.id), tabs, act };
+    if (node.keepEmpty === true) pane.keepEmpty = true;
+    return pane;
+  }
+
+  const root = restoreNode(raw.root, 0);
+  if (!root) return null;
+  const leaves = panes(root);
+  const focus = "focus" in raw && typeof raw.focus === "string" ? raw.focus : null;
+  const focused = leaves.find((pane) => pane.id === focus) ?? leaves[0];
+  return focused ? { root, focus: focused.id } : null;
+}
+
 export function panes(n: LayoutNode, out: PaneNode[] = []): PaneNode[] {
   if (n.kind === "pane") out.push(n);
   else {
