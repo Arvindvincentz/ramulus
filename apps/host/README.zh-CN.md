@@ -42,6 +42,8 @@ pnpm host
 
 ## 设备访问
 
+[维护接口](../../docs/zh-CN/architecture/host-continuity.md#web-维护-host) 允许本机操作者、已提权的同源浏览器，或明确授予 `hostMaintenance` 的完整范围管理员设备使用。设备请求需要校验 Host ID 和数据纪元，切换前再核对实时授权。普通 `Bearer`、Agent 和 Pet 令牌不能用于维护。已有设备默认关闭，移除 `admin` 时自动关闭。可选字段保存在现有授权 JSON 中，无需修改数据库结构。
+
 在「设置 › 本机与连接 › 远程访问」中，使用「允许局域网连接」控制 Host 的局域网监听，再从「设备配对」创建二维码或邀请。在「高级网络设置」中可以配置 Tailscale、自建 Relay 或自定义局域网源地址。邀请仍可包含已配置的局域网源地址，供客户端通过反向代理连接。
 
 将 `RAMULUS_LAN_ORIGIN` 和/或 `RAMULUS_TAILSCALE_ORIGIN` 设为客户端可达的受信任 HTTPS 源地址。通过反向代理或 Tailscale Serve 终结 TLS，并将 Host API 与流式响应转发至 Host 的 HTTP 监听端口。请使用客户端信任的证书、为同源 Web/H5 会话保留原始请求源、将明文 HTTP 监听器限定在回环或显式受信任接口上，并关闭流式响应缓冲。Tailscale 源地址直接沿用现有 tailnet 及其访问控制策略。

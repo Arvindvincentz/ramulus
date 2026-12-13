@@ -6,7 +6,7 @@ import {
   type HostSourceSummary,
   type InspectedInvitation,
 } from "@ramulus/client";
-import type { HostInvitation } from "@ramulus/core";
+import type { HostInvitation, HostMaintenanceCommand, HostMaintenanceStatus } from "@ramulus/core";
 import { createI18n, translate } from "@ramulus/i18n";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { useEffect } from "react";
@@ -201,6 +201,68 @@ describe("formatPublicKeyFingerprint", () => {
 });
 
 describe("HostConnections Fleet Cards, Detail Sheet & per-Host concurrency", () => {
+  it("defaults to idle updates for the selected Web Host and submits only the confirmed operation", async () => {
+    const active = makeSource({ key: "active", name: "Laptop" });
+    const target = makeSource({
+      key: "studio",
+      name: "Studio",
+      capabilities: ["read", "admin"],
+      authorization: { device: "Browser", expiresAt: Date.now() + 86_400_000, scope: "full", workspaces: 1 },
+    });
+    const id = "670d421c-15a7-4ed5-8ad4-d66263b9bc2d";
+    const update = { action: "update", version: "1.5.0", mode: "idle" } as const;
+    const impact = { activeAgents: 0, pendingAgents: 0, busyJobs: 1, agents: [] };
+    const baseline: HostMaintenanceStatus = {
+      protocol: 1,
+      version: "1.4.2",
+      source: "npm",
+      state: "running",
+      issue: null,
+      checkedAt: null,
+      update: null,
+      previousVersion: null,
+      activity: impact,
+      operation: null,
+    };
+    const maintenance = vi.fn(async (command: HostMaintenanceCommand): Promise<HostMaintenanceStatus> => {
+      if (command.type === "status") return baseline;
+      if (command.type === "check") {
+        return { ...baseline, checkedAt: Date.now(), update: { kind: "download", version: update.version } };
+      }
+      if (command.type === "review") {
+        return { ...baseline, review: { ...update, id, impact, expiresAt: Date.now() + 90_000 } };
+      }
+      return { ...baseline, state: "busy", operation: { ...update, id, phase: "verifying", updatedAt: Date.now() } };
+    });
+    const client = Object.assign(createFixtureClient({ latencyMs: 0, script: false }), { maintenance });
+    const directory = makeDirectory({ clientForHost: (key) => (key === target.key ? client : undefined) });
+    const sources = [active, target];
+    try {
+      render(
+        <Harness directory={directory} sources={sources}>
+          <HostConnections active={active} sources={sources} select={vi.fn()} />
+        </Harness>,
+      );
+      expect(maintenance).not.toHaveBeenCalled();
+      fireEvent.click(screen.getAllByRole("button", { name: "Inspect Studio" })[0]!);
+      fireEvent.click(await screen.findByRole("button", { name: "Check for updates" }));
+      fireEvent.click(await screen.findByRole("button", { name: "Update" }));
+      expect(await screen.findByText("1 background job")).toBeTruthy();
+      expect(maintenance.mock.calls.map(([command]) => command)).toEqual([
+        { type: "status" },
+        { type: "check" },
+        { type: "review", ...update },
+      ]);
+      fireEvent.click(screen.getByRole("button", { name: "Confirm this change" }));
+      expect(await screen.findByText(/Update Host to v1\.5\.0 · Verifying the package/)).toBeTruthy();
+      expect(maintenance.mock.calls[3]?.[0]).toEqual({ type: "apply", id });
+      expect(screen.queryByRole("button", { name: "Restart" })).toBeNull();
+    } finally {
+      client.dispose();
+      sessionStorage.removeItem("ramulus.maintenance.studio");
+    }
+  });
+
   it("renders Fleet Cards with per-Host busy locks, opens Host Detail Sheet with .seg mode picker, route diagnostics matrix, alias editing & safe Forget", async () => {
     let resolveHostA!: () => void;
     const connectSpy = vi.fn(

@@ -14,6 +14,9 @@
     "./shell-env": "./src/shell-env.ts",
     "./supervisor": "./src/supervisor.ts"
   },
+  "dependencies": {
+    "@ramulus/core": "workspace:*"
+  },
   "scripts": {
     "typecheck": "tsrs -p tsconfig.json --noEmit",
     "test": "vitest run"

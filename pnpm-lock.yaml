@@ -674,7 +674,11 @@ importers:
         specifier: workspace:*
         version: link:../core
 
-  packages/host-service: {}
+  packages/host-service:
+    dependencies:
+      '@ramulus/core':
+        specifier: workspace:*
+        version: link:../core
 
   packages/i18n:
     dependencies:

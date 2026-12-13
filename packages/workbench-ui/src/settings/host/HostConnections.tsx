@@ -79,6 +79,7 @@ import { writeClipboardText } from "../../workbench/actions.tsx";
 import { formatRttMs } from "../../workbench/HostChip.tsx";
 import { Row, SetSection } from "../controls.tsx";
 import { GitHubMark, GoogleMark, openCloudSignInDialog, startCloudOAuthProvider } from "./CloudSignInDialog.tsx";
+import { HostMaintenanceCard } from "./HostMaintenanceCard.tsx";
 import {
   buildRelayRoutesJson,
   generateRelayTokenPair,
@@ -2162,6 +2163,7 @@ function HostDetailSheet({
   const closeBtnRef = useRef<HTMLButtonElement>(null);
   const aliasInputId = useId();
   const [aliasDraft, setAliasDraft] = useState(source.alias ?? "");
+  const [pendingScope, setPendingScope] = useState<string | null>(null);
   const [savingAlias, setSavingAlias] = useState(false);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const copyTimerRef = useRef<number | null>(null);
@@ -2215,7 +2217,7 @@ function HostDetailSheet({
   );
   const wsCount = hostWorkspaces.length || source.authorization?.workspaces || 0;
   const hasAlias = Boolean(source.alias?.trim() && source.name && source.alias.trim() !== source.name);
-  const versionStr = source.host?.version?.trim() || "";
+  const versionStr = api.platform.kind === "web" ? "" : source.host?.version?.trim() || "";
   const headerSub = useMemo(() => {
     if (hasAlias) {
       return [source.name, versionStr ? `v${versionStr}` : null].filter(Boolean).join(" · ");
@@ -2284,8 +2286,17 @@ function HostDetailSheet({
     return { text: t("host.grantExpires", { date: dateStr, days }), tone: "ok" as const };
   }, [locale, source.authorization, t]);
 
+  const maintenanceScope = source.reference ?? source.key;
+  const reconnecting =
+    source.enabled &&
+    source.connection !== "live" &&
+    source.connection !== "unauthorized" &&
+    pendingScope === maintenanceScope;
   const showDegradedAlert =
-    source.enabled && source.connection !== "live" && (Boolean(source.error) || source.connection === "unauthorized");
+    !reconnecting &&
+    source.enabled &&
+    source.connection !== "live" &&
+    (Boolean(source.error) || source.connection === "unauthorized");
 
   return (
     <>
@@ -2309,7 +2320,9 @@ function HostDetailSheet({
           <div className="grow2">
             <div className="sheet-h-title">
               <b className="ell">{displayName}</b>
-              <span className={`set-status ${badge.tone}`}>{badge.label}</span>
+              <span className={`set-status ${reconnecting ? "att" : badge.tone}`}>
+                {reconnecting ? t("conn.reconnecting") : badge.label}
+              </span>
             </div>
             {headerSub ? <span className="set-sub ell">{headerSub}</span> : null}
           </div>
@@ -2419,6 +2432,19 @@ function HostDetailSheet({
               <b className="num">{wsCount}</b>
             </div>
           </div>
+
+          {api.platform.kind === "web" && (
+            <HostMaintenanceCard
+              key={maintenanceScope}
+              scope={maintenanceScope}
+              onPendingChange={setPendingScope}
+              request={dir?.clientForHost?.(source.key)?.maintenance}
+              enabled={source.enabled && open}
+              live={source.connection === "live"}
+              name={displayName}
+              version={source.host?.version}
+            />
+          )}
 
           {/* 3. Route Control & Live Diagnostics Matrix */}
           <div className="set-section host-sheet-sec">
@@ -5040,6 +5066,7 @@ function EditDeviceGrant({ grant, close, saved }: { grant: DeviceGrant; close: (
   const t = useT();
   const workspaces = useHostTree((s) => s.workspaces);
   const [capabilities, setCapabilities] = useState<DeviceCapability[]>(grant.capabilities);
+  const [maintenance, setMaintenance] = useState(grant.hostMaintenance === true);
   const [narrowDispatch, setNarrowDispatch] = useState(() => Boolean(grant.agentDispatchWorkspaceIds?.length));
   const [dispatch, setDispatch] = useState(grant.agentDispatchWorkspaceIds ?? []);
   const [busy, setBusy] = useState(false);
@@ -5068,6 +5095,9 @@ function EditDeviceGrant({ grant, close, saved }: { grant: DeviceGrant; close: (
         void access
           .update(grant.id, {
             capabilities: effectiveCaps,
+            ...(grant.hostMaintenance !== undefined
+              ? { hostMaintenance: maintenance && effectiveCaps.includes("admin") }
+              : {}),
             agentDispatchWorkspaceIds: nextDispatch,
           })
           .then(() => {
@@ -5118,17 +5148,28 @@ function EditDeviceGrant({ grant, close, saved }: { grant: DeviceGrant; close: (
               description={capDescription(t, cap)}
               checked={capabilities.includes(cap)}
               disabled={busy}
-              onChange={(enabled) =>
+              onChange={(enabled) => {
+                if (!enabled && cap === "admin") setMaintenance(false);
                 setCapabilities((current) =>
                   enabled
                     ? current.includes(cap)
                       ? current
                       : [...current, cap]
                     : current.filter((item) => item !== cap),
-                )
-              }
+                );
+              }}
             />
           ))}
+          {grant.hostMaintenance !== undefined && grant.scope === "full" && capabilities.includes("admin") && (
+            <WizardToggleRow
+              icon="reload"
+              title={t("maintenance.permission")}
+              description={t("maintenance.permissionHint")}
+              checked={maintenance}
+              disabled={busy}
+              onChange={setMaintenance}
+            />
+          )}
           {capabilities.includes("dispatch") && targets.length > 0 ? (
             <WizardToggleRow
               icon="folder"
@@ -5285,7 +5326,10 @@ export function AuthorizedDevices() {
                     ))}
                     <span className="peer-dev-exp num">{t("host.deviceValidUntil", { date: expiryText })}</span>
                   </div>
-                  <span className="set-sub">{formatGrantCapabilities(row.capabilities, t)}</span>
+                  <span className="set-sub">
+                    {formatGrantCapabilities(row.capabilities, t)}
+                    {row.hostMaintenance && ` · ${t("maintenance.permission")}`}
+                  </span>
                 </div>
                 {!row.revokedAt ? (
                   <div className="peer-dev-acts">

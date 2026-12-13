@@ -14,10 +14,11 @@ import {
 } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
-import { delimiter, isAbsolute, join } from "node:path";
+import { delimiter, dirname, isAbsolute, join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { promisify, stripVTControlCharacters } from "node:util";
+import type { HostMaintenanceOperation, HostMaintenanceReview } from "@ramulus/core";
 import type {
   LocalHostAction,
   LocalHostAutoUpgradeState,
@@ -32,6 +33,9 @@ import type {
   LocalHostStep,
 } from "./index.ts";
 import { readMacSession } from "./mac-session.ts";
+import { Maintenance, type MaintenanceTarget, type StandaloneSwitch } from "./maintenance.ts";
+import { confirmMaintenance, idleLimit, type MaintenanceRequest } from "./maintenance-ipc.ts";
+import { saveSelection, standaloneEnv, verifyStandalone } from "./maintenance-releases.ts";
 import { canonicalizeNodeExecutable, isVersionedNodePath } from "./node-path.ts";
 import {
   candidateBuild,
@@ -131,6 +135,8 @@ interface HandoffSpec {
 }
 
 interface RestartContext {
+  selection?: StandaloneSwitch;
+  maintenanceVersion?: string;
   reason: "build_outdated" | "operator";
   trigger: "auto" | "operator";
   targetRevisionKey: string;
@@ -318,6 +324,7 @@ class Supervisor {
   private readonly releaseLease: () => void;
   private readonly token = randomBytes(32).toString("hex");
   private readonly journal;
+  private readonly maintenance: Maintenance;
   private readonly reviews = new Map<string, LocalHostReview>();
   private readonly startupSupervisorEntry = safeRealpath(process.argv[1] || fileURLToPath(import.meta.url));
   private readonly startupSupervisorRevision = fileRevision(this.startupSupervisorEntry);
@@ -350,6 +357,99 @@ class Supervisor {
     this.releaseLease = releaseLease;
     this.journal = readJournal(config.home);
     this.autoUpgradeWatch = Boolean(config.autoUpgradeWatch);
+    this.maintenance = new Maintenance({
+      config,
+      supervisor: this.startupSupervisorEntry,
+      supervisorRevision: this.startupSupervisorRevision,
+      journal: this.journal,
+      persist: () => this.persist(),
+      current: (id) =>
+        this.owned?.id === id &&
+        this.owned.ready &&
+        !this.owned.ended &&
+        !this.owned.watchdogRestartRequested &&
+        this.journal.managed?.id === id &&
+        !this.closing,
+      available: () => !this.busy && !this.closing && !this.deferredRestart,
+      observe: () => this.readStatus(),
+      preflight: (build) => this.checkReplacement(build),
+      dispatch: (op, target, impact) => this.dispatchMaintenance(op, target, impact),
+      cancel: async (id) => {
+        if (this.deferredRestart?.id !== id) throw new Error("Deferred restart changed");
+        await this.cancelDeferredRestart();
+      },
+    });
+  }
+
+  private dispatchMaintenance(
+    op: HostMaintenanceOperation,
+    target: MaintenanceTarget,
+    impact: HostMaintenanceReview["impact"],
+  ) {
+    const { build, supervisor, supervisorRevision, selection } = target;
+    if (
+      candidateBuild({ ...this.config, entry: build.entry })?.revision !== build.revision ||
+      fileRevision(supervisor) !== supervisorRevision
+    )
+      return this.maintenance.drop(op.id);
+    const handoff = !!selection || supervisorRevision !== this.startupSupervisorRevision;
+    const context: RestartContext = {
+      reason: op.action === "restart" ? "operator" : "build_outdated",
+      trigger: "operator",
+      targetRevisionKey: computeUpgradeRevisionKey(build.revision, supervisorRevision),
+      ...(selection ? { selection } : {}),
+      ...(op.action !== "restart" ? { maintenanceVersion: op.version } : {}),
+      ...(handoff ? { handoff: { nextEntry: build.entry, nextSupervisorEntry: supervisor } } : {}),
+    };
+    if (op.mode === "idle") {
+      this.deferredRestart = {
+        id: op.id,
+        reason: context.reason,
+        trigger: context.trigger,
+        requestedAt: Date.now(),
+        targetBuild: build,
+        activeAgents: impact.activeAgents,
+        pendingAgents: impact.pendingAgents,
+        busyJobs: impact.busyJobs,
+        handoffSupervisor: handoff,
+      };
+      this.deferredMeta = context;
+      this.deferIdleStreak = 0;
+      this.startDeferPoll();
+      return;
+    }
+    this.maintenance.admitted(op.id);
+    this.clearCrashAutoRestart();
+    this.busy = true;
+    this.admit("restart", op.id, build, undefined, context);
+  }
+
+  private handleMaintenance(owned: ManagedProcess, request: MaintenanceRequest) {
+    const { child, id: instanceId } = owned;
+    const { requestId } = request;
+    if (
+      owned !== this.owned ||
+      owned.ended ||
+      !owned.ready ||
+      !serviceId(requestId) ||
+      !/^[a-f0-9]{64}$/.test(request.actor) ||
+      !request.command
+    )
+      return;
+    const post = (type: string, body: Record<string, unknown>) => {
+      if (!child.connected || owned.ended) return;
+      child.send({ type, requestId, instanceId, ...body }, () => {});
+    };
+    void this.maintenance
+      .request(
+        request,
+        (limit) => confirmMaintenance(child, instanceId, requestId, limit),
+        () => post("maintenance.release", { proof: requestId }),
+      )
+      .then(
+        (result) => post("maintenance.result", { result }),
+        () => post("maintenance.result", { result: { error: "unavailable" } }),
+      );
   }
 
   private resolveRuntimeNode(env: NodeJS.ProcessEnv): { node: string; electronAsNode: boolean } {
@@ -409,6 +509,7 @@ class Supervisor {
     op.updatedAt = Date.now();
     op.settled = outcome === "complete" || outcome === "failed";
     op.outcome = outcome;
+    this.maintenance.settled(op);
     this.persist();
   }
 
@@ -509,7 +610,8 @@ class Supervisor {
     }
   }
 
-  private clearDeferredRestart() {
+  private clearDeferredRestart(cancelled = false) {
+    if (this.deferredRestart) this.maintenance.drop(this.deferredRestart.id, cancelled ? "cancelled" : "changed");
     this.deferredRestart = null;
     this.deferredMeta = null;
     this.deferIdleStreak = 0;
@@ -721,6 +823,7 @@ class Supervisor {
   private async tickBuildWatch() {
     if (
       this.buildWatchInFlight ||
+      this.maintenance.pending ||
       !this.autoUpgradeWatch ||
       this.closing ||
       this.busy ||
@@ -766,7 +869,7 @@ class Supervisor {
 
   // Run the candidate's own read-only check before stopping a working service. Older
   // binaries without the command still perform their authoritative checks under lease.
-  private async checkReplacement(build: LocalHostBuild) {
+  private async checkReplacement(build: LocalHostBuild, expectedHostId?: string) {
     const reviewed = this.journal.managed;
     const current = () => candidateBuild({ ...this.config, entry: build.entry })?.revision === build.revision;
     if (!current()) throw new Error("The reviewed replacement entry changed");
@@ -781,7 +884,7 @@ class Supervisor {
       env: {
         ...env,
         RAMULUS_HOME: this.config.home,
-        RAMULUS_MANAGED_HOST_ID: reviewed?.hostId,
+        RAMULUS_MANAGED_HOST_ID: expectedHostId ?? reviewed?.hostId,
         ELECTRON_RUN_AS_NODE: runtime.electronAsNode ? "1" : undefined,
       },
     });
@@ -793,6 +896,10 @@ class Supervisor {
       this.journal.managed?.id !== reviewed?.id
     )
       throw new Error("The reviewed replacement or database changed during preflight");
+    return {
+      releaseVersion: check.releaseVersion as string | undefined,
+      maintenanceProtocol: check.maintenanceProtocol as number | undefined,
+    };
   }
 
   private async confirmIdle(
@@ -800,15 +907,29 @@ class Supervisor {
     build: LocalHostBuild,
     trigger: RestartContext["trigger"],
     revision: string,
+    schedule?: { id: string; version?: string | undefined },
   ) {
     try {
-      await this.checkReplacement(build);
+      const metadata = await this.checkReplacement(build);
+      if (schedule?.version && (metadata?.maintenanceProtocol !== 1 || metadata.releaseVersion !== schedule.version))
+        throw new Error("Reviewed replacement is incompatible");
     } catch (error) {
       if (trigger === "auto")
         this.recordAutoUpgradeFailure(revision, error instanceof Error ? error.message : String(error));
       throw error;
     }
     if (this.busy || this.closing || owned !== this.owned || owned.ended) return false;
+    if (schedule && this.deferredRestart?.id !== schedule.id) return false;
+    if (!schedule && this.maintenance.pending) return false;
+    if (schedule && this.maintenance.pending) {
+      if (this.deferredMeta?.selection) verifyStandalone(this.config, this.deferredMeta.selection.active);
+      const result = await this.maintenance.confirm(schedule.id, idleLimit);
+      if (result === "denied" && this.deferredRestart?.id === schedule.id) {
+        this.maintenance.drop(schedule.id, "authorization");
+        this.clearDeferredRestart();
+      }
+      return result === "approved" && this.deferredRestart?.id === schedule.id;
+    }
     if (owned.idleReservation) return reserveIdle(owned);
     const fresh = await observe(this.config);
     return fresh.kind === "connected" && fresh.instance.id === owned.id && isObservationIdle(fresh);
@@ -824,6 +945,13 @@ class Supervisor {
     }
     this.deferPollInFlight = true;
     try {
+      if (this.maintenance.pending && (await this.maintenance.confirm(scheduledId)) !== "approved") {
+        if (this.deferredRestart?.id === scheduledId) {
+          this.maintenance.drop(scheduledId, "authorization");
+          this.clearDeferredRestart();
+        }
+        return;
+      }
       const observation = await observe(this.config);
       if (this.deferredRestart?.id !== scheduledId || this.closing || this.busy || this.owned !== owned) return;
       if (observation.kind !== "connected" || observation.instance.id !== owned.id) {
@@ -838,7 +966,10 @@ class Supervisor {
         this.deferIdleStreak += 1;
         if (this.deferIdleStreak >= deferIdleTicks) {
           const scheduled = this.deferredRestart;
-          if (!nextBuild) return;
+          if (!nextBuild) {
+            if (this.maintenance.pending) this.clearDeferredRestart();
+            return;
+          }
           const nextSupervisorEntry = meta?.handoff?.nextSupervisorEntry ?? this.startupSupervisorEntry;
           const nextSupervisorRev = fileRevision(nextSupervisorEntry);
           const needsHandoff = Boolean(
@@ -856,7 +987,13 @@ class Supervisor {
             return;
           }
           try {
-            const idle = await this.confirmIdle(owned, nextBuild, trigger, targetRevisionKey);
+            // The archive may have been staged hours ago. Check the whole tree before executing
+            // the candidate, including its native modules and other files outside the manifest.
+            if (meta?.selection) verifyStandalone(this.config, meta.selection.active);
+            const idle = await this.confirmIdle(owned, nextBuild, trigger, targetRevisionKey, {
+              id: scheduledId,
+              version: meta?.maintenanceVersion,
+            });
             if (
               !idle ||
               this.busy ||
@@ -870,11 +1007,13 @@ class Supervisor {
             }
           } catch (error) {
             if (this.deferredRestart?.id === scheduledId) {
+              this.maintenance.preflightFailed(scheduledId, error);
               this.clearDeferredRestart();
               this.recordPreflightFailure(scheduledId, error);
             }
             return;
           }
+          this.maintenance.admitted(scheduledId);
           this.clearDeferredRestart();
           if (trigger === "auto") {
             const guard = this.journal.autoUpgrade;
@@ -899,6 +1038,7 @@ class Supervisor {
             : undefined;
           this.busy = true;
           this.admit("restart", scheduled.id, nextBuild, undefined, {
+            ...(meta?.selection ? { selection: meta.selection } : {}),
             reason: scheduled.reason,
             trigger,
             targetRevisionKey,
@@ -1018,6 +1158,7 @@ class Supervisor {
   private async apply(id: string) {
     const original = this.journal.operations[id];
     if (original) return original;
+    if (this.maintenance.pending) throw new Error("A reviewed Host operation is in progress");
     if (this.busy || this.closing || this.owned?.watchdogRestartRequested) {
       throw new Error("Another local Host operation is in progress");
     }
@@ -1075,6 +1216,7 @@ class Supervisor {
     };
     this.journal.operations[id] = op;
     this.journal.latest = id;
+    this.maintenance.settled(op);
     this.persist();
     return op;
   }
@@ -1082,7 +1224,7 @@ class Supervisor {
   private async deferRestart(req: LocalHostDeferRestartRequest): Promise<LocalHostDeferRestartResult> {
     const reason = req.reason === "build_outdated" ? "build_outdated" : "operator";
     const trigger = req.trigger === "auto" ? "auto" : "operator";
-    if (this.busy || this.closing || this.owned?.watchdogRestartRequested) {
+    if (this.maintenance.pending || this.busy || this.closing || this.owned?.watchdogRestartRequested) {
       if (trigger === "auto") {
         const { status } = await this.readStatus();
         return { mode: "skipped", skipReason: "not_eligible", status, operation: null, deferred: null };
@@ -1090,7 +1232,7 @@ class Supervisor {
       throw new Error("Another local Host operation is in progress");
     }
     const { status, observation } = await this.readStatus();
-    if (trigger === "auto" && this.journal.suppressed) {
+    if (this.maintenance.pending || (trigger === "auto" && this.journal.suppressed)) {
       return { mode: "skipped", skipReason: "not_eligible", status, operation: null, deferred: null };
     }
     const nextEntry = validateExistingPath(req.nextEntry, "file");
@@ -1159,7 +1301,13 @@ class Supervisor {
         const operation = this.recordPreflightFailure(randomUUID(), error);
         return { mode: "immediate", status: { ...status, operation }, operation, deferred: null };
       }
-      if (this.busy || this.closing || this.owned !== owned || this.deferredMeta !== previous)
+      if (
+        this.maintenance.pending ||
+        this.busy ||
+        this.closing ||
+        this.owned !== owned ||
+        this.deferredMeta !== previous
+      )
         throw new Error("Host changed during review");
     }
     if (confirmed) {
@@ -1225,7 +1373,7 @@ class Supervisor {
       };
       this.persist();
     }
-    this.clearDeferredRestart();
+    this.clearDeferredRestart(true);
     return (await this.readStatus()).status;
   }
 
@@ -1356,12 +1504,22 @@ class Supervisor {
     const handoffRecord: JournalHandoff = {
       operationId: op.id,
       targetBuild: build,
+      ...(restartCtx.selection ? { selection: restartCtx.selection } : {}),
       ...(expectedHostId ? { expectedHostId } : {}),
       reason: restartCtx.reason,
       trigger: restartCtx.trigger,
       targetRevisionKey: restartCtx.targetRevisionKey,
       requestedAt: Date.now(),
     };
+    if (handoffRecord.selection) {
+      // Draining the old child can take time. Recheck before the new supervisor itself executes.
+      try {
+        verifyStandalone(this.config, handoffRecord.selection.active);
+      } catch (error) {
+        if (await this.restoreAfterFailedStart(handoffRecord, op)) return;
+        throw error;
+      }
+    }
     this.journal.handoff = handoffRecord;
     this.journal.suppressed = false;
     this.persist();
@@ -1405,6 +1563,7 @@ class Supervisor {
         env: {
           ...baseEnv,
           RAMULUS_SKIP_SHELL_ENV: "1",
+          ...(restartCtx.selection ? standaloneEnv(build.entry) : {}),
           ...(handoff.nextBuiltinsDir ? { RAMULUS_BUILTINS_DIR: handoff.nextBuiltinsDir } : {}),
           ...(handoff.nextBundledRuntimesDir ? { RAMULUS_BUNDLED_RUNTIMES_DIR: handoff.nextBundledRuntimesDir } : {}),
           ELECTRON_RUN_AS_NODE: runtime.electronAsNode ? "1" : undefined,
@@ -1428,13 +1587,16 @@ class Supervisor {
     this.busy = true;
     this.executing = true;
     const restartCtx: RestartContext = {
+      ...(handoff.selection ? { selection: handoff.selection } : {}),
       reason: handoff.reason,
       trigger: handoff.trigger,
       targetRevisionKey: handoff.targetRevisionKey,
     };
     try {
+      if (handoff.selection) verifyStandalone(this.config, handoff.selection.active);
       await this.start(op, 1, handoff.targetBuild, handoff.expectedHostId, undefined, restartCtx);
     } catch (error) {
+      if (await this.restoreAfterFailedStart(handoff, op)) return;
       const message = error instanceof Error ? error.message : String(error);
       const stillOwned = !!this.owned && !this.owned.ended;
       try {
@@ -1451,6 +1613,46 @@ class Supervisor {
     } finally {
       this.executing = false;
       this.busy = false;
+    }
+  }
+
+  // A failed launch may already have migrated the database. Only the old executable can
+  // attest its own compatibility. Never replace a database or retry an ambiguous shutdown.
+  private async restoreAfterFailedStart(handoff: JournalHandoff, op: LocalHostOperation) {
+    const selection = handoff.selection;
+    if (
+      !selection ||
+      selection.restoring ||
+      !handoff.expectedHostId ||
+      this.owned ||
+      this.journal.managed ||
+      op.outcome !== "pending" ||
+      op.steps[0]?.state !== "closed"
+    )
+      return false;
+    try {
+      const active = verifyStandalone(this.config, selection.previous);
+      const check = await this.checkReplacement(active.build, handoff.expectedHostId);
+      if (
+        check?.maintenanceProtocol !== 1 ||
+        check.releaseVersion !== active.version ||
+        (await observe(this.config)).kind !== "absent"
+      )
+        return false;
+      this.step(op, 1, { state: "not_requested", instanceId: null, message: "Restoring the previous compatible Host" });
+      await this.performSupervisorHandoff(op, active.build, handoff.expectedHostId, {
+        reason: "operator",
+        trigger: "operator",
+        targetRevisionKey: computeUpgradeRevisionKey(active.build.revision, active.supervisorRevision),
+        selection: { active, previous: selection.active, restoring: true },
+        handoff: {
+          nextEntry: active.build.entry,
+          nextSupervisorEntry: join(dirname(active.build.entry), "supervisor.mjs"),
+        },
+      });
+      return true;
+    } catch {
+      return false;
     }
   }
 
@@ -1578,7 +1780,11 @@ class Supervisor {
       }
       return;
     }
-    if (expectedHostId !== undefined && instance.hostId !== expectedHostId) {
+    const selection = restartCtx?.selection;
+    if (
+      (expectedHostId !== undefined && instance.hostId !== expectedHostId) ||
+      (selection && instance.version !== selection.active.version)
+    ) {
       requestShutdown(owned);
       await waitUntil(() => owned.ended, stopTimeout);
       const clean = owned.ended && this.finalizeExit(owned);
@@ -1605,6 +1811,13 @@ class Supervisor {
       this.activeAutoUpgradeStartedAt = null;
     }
     this.step(op, index, { state: "ready", message: `Authenticated Host ${instance.version}` });
+    if (selection?.restoring) {
+      const record = this.journal.maintenance?.find((item) => item.id === op.id);
+      if (record) record.failure = "restored";
+      this.settle(op, "failed");
+      return;
+    }
+    if (selection) saveSelection(this.config, selection.active, selection.previous);
     this.settle(op, "complete");
   }
 
@@ -1640,6 +1853,7 @@ class Supervisor {
           ...(skipShellEnv ? { RAMULUS_SKIP_SHELL_ENV: "1" } : {}),
           RAMULUS_HOME: this.config.home,
           RAMULUS_MANAGED_INSTANCE_ID: id,
+          RAMULUS_MANAGED_MAINTENANCE: "1",
           RAMULUS_MANAGED_HOST_ID: expectedHostId,
           ELECTRON_RUN_AS_NODE: runtime.electronAsNode ? "1" : undefined,
         },
@@ -1688,6 +1902,10 @@ class Supervisor {
             stepName?: unknown;
           } | null,
         ) => {
+          if (message?.type === "maintenance.request" && message.instanceId === owned.id) {
+            this.handleMaintenance(owned, message as MaintenanceRequest);
+            return;
+          }
           if (message?.type === "ready" && message.instanceId === owned.id) {
             owned.ready = true;
             owned.idleReservation = message.idleReservation === true;

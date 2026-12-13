@@ -12,6 +12,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { dirname, join, resolve } from "node:path";
+import type { HostMaintenanceOperation } from "@ramulus/core";
 import type {
   LocalHostActiveAgent,
   LocalHostAutoUpgradeState,
@@ -20,6 +21,7 @@ import type {
   LocalHostInstance,
   LocalHostOperation,
 } from "./index.ts";
+import type { StandaloneSwitch } from "./maintenance.ts";
 import { canonicalizeNodeExecutable } from "./node-path.ts";
 import { resolveRamulusHome } from "./paths.ts";
 
@@ -291,6 +293,7 @@ export interface Discovery {
 }
 
 export interface JournalHandoff {
+  selection?: StandaloneSwitch;
   operationId: string;
   targetBuild: LocalHostBuild;
   expectedHostId?: string;
@@ -301,6 +304,7 @@ export interface JournalHandoff {
 }
 
 export interface Journal {
+  maintenance?: HostMaintenanceOperation[];
   suppressed: boolean;
   latest: string | null;
   operations: Record<string, LocalHostOperation>;
@@ -394,6 +398,9 @@ export function readJournal(home: string): Journal {
     managed,
     terminalState,
   };
+  if (Array.isArray(raw.maintenance)) {
+    journal.maintenance = raw.maintenance.filter((op) => isPlainRecord(op) && serviceId(op.id)).slice(0, 50);
+  }
   if (isPlainRecord(raw.autoUpgrade)) {
     journal.autoUpgrade = raw.autoUpgrade as unknown as LocalHostAutoUpgradeState;
   }

@@ -3423,6 +3423,56 @@ export const fr: Record<keyof typeof zhCN, string> = {
   "sysPerm.item.notifications.desc":
     "Alertes natives lorsqu’un Agent a besoin d’une approbation, pose une question, termine une tâche ou que Pet prend des nouvelles.",
   "sysPerm.item.notifications.sent": "Notification de test envoyée",
+  "maintenance.permission": "Maintenance du Host",
+  "maintenance.permissionHint":
+    "Autoriser cet appareil à rechercher des mises à jour, à changer de version et à redémarrer ce Host.",
+  "maintenance.local": "Ouvrez l’adresse Web de ce Host et associez le navigateur pour gérer le service.",
+  "maintenance.quiet": "Aucun Agent actif ni aucune tâche en arrière-plan détectés",
+  "maintenance.briefOffline": "Les clients seront brièvement déconnectés pendant le redémarrage.",
+  "maintenance.feedError": "Impossible de vérifier la version. Vérifiez la connexion du Host et réessayez.",
+  "maintenance.grant":
+    "Sur le Host, ouvrez Réglages → Jumelage → Appareils autorisés. Modifiez cet appareil, accordez les droits d’administration complets et activez la maintenance du Host.",
+  "maintenance.legacy":
+    "Mettez d’abord à jour le Host et son service de gestion sur l’ordinateur, puis vérifiez à nouveau.",
+  "maintenance.external":
+    "Ce Host s’exécute dans un terminal. Lancez-le en tant que service géré pour activer la maintenance.",
+  "maintenance.offline":
+    "Reconnectez-vous pour vérifier le service. Si le Host est arrêté, démarrez-le sur l’ordinateur.",
+  "maintenance.desktopHint": "Installez d’abord la mise à jour signée dans Ramulus Desktop sur cet ordinateur.",
+  "maintenance.source.desktop": "Ramulus Desktop",
+  "maintenance.source.npm": "Service npm autonome",
+  "maintenance.source.development": "Version de développement",
+  "maintenance.source.custom": "Service personnalisé",
+  "maintenance.source.foreground": "Processus au premier plan",
+  "maintenance.compatible": "Compatible avec la maintenance du Host v{version}",
+  "maintenance.active": "{active, plural, one {# Agent actif} other {# Agents actifs}}",
+  "maintenance.pending": "{pending, plural, one {# en attente} other {# en attente}}",
+  "maintenance.jobs": "{jobs, plural, one {# tâche en arrière-plan} other {# tâches en arrière-plan}}",
+  "maintenance.waiting": "En attente d’inactivité",
+  "maintenance.revoked": "Les autorisations ont changé avant l’exécution. La demande initiale a été interrompue.",
+  "maintenance.idle": "À la fin des tâches",
+  "maintenance.now": "Maintenant",
+  "maintenance.idleHint":
+    "Attend la fin des Agents, des approbations et des tâches en arrière-plan. Vous pouvez fermer cette page.",
+  "maintenance.nowHint":
+    "Redémarre après vérification. Le travail en cours risque d’être interrompu et les clients seront brièvement déconnectés.",
+  "maintenance.rollback": "Revenir à la v{version}",
+  "maintenance.verifying": "Vérification du paquet",
+  "maintenance.preflight": "Vérification de la compatibilité de la base de données",
+  "maintenance.changed": "Le Host, la version ou les tâches en cours ont changé. Vérifiez à nouveau.",
+  "maintenance.preflightTimeout":
+    "Le délai de vérification préalable a expiré. Le Host fonctionne toujours. Réessayez lorsque l’ordinateur est moins sollicité.",
+  "maintenance.database":
+    "Échec du contrôle de la base de données. Vérifiez les migrations et les sauvegardes avant de réessayer.",
+  "maintenance.integrity":
+    "Échec de la vérification du paquet. La version actuelle reste active. Recherchez à nouveau les mises à jour.",
+  "maintenance.download": "Échec du téléchargement. Vérifiez la connexion réseau du Host et réessayez.",
+  "maintenance.restored": "Échec du démarrage. La version compatible précédente est de nouveau active.",
+  "maintenance.interrupted": "La maintenance n’a pas abouti. Vérifiez le diagnostic du service sur l’ordinateur.",
+  "maintenance.installed": "La version installée a changé. Recherchez les mises à jour avant de changer de version.",
+  "maintenance.noBuild": "Aucune version plus récente installée",
+  "maintenance.storage": "Libérez de l’espace sur le Host et réessayez.",
+  "maintenance.reconnect": "Reconnexion pour vérifier l’opération initiale…",
   "host.localService": "Host local",
   "host.serviceRuns": "Le Host continue de fonctionner après la fermeture de l’application de bureau.",
   "host.state.absent": "Non démarré",

@@ -50,6 +50,42 @@ describe("Ramulus CLI framework, 4-level help, Pinned Agent Mode & anti-corrupti
     }
   });
 
+  it("only grants Host maintenance to an existing device through a compatible local operator API", async () => {
+    const grant = {
+      id: "dev-1",
+      name: "Studio",
+      scope: "full",
+      capabilities: ["read", "admin"],
+      paths: [],
+      devicePublicKey: "key",
+      workspaceIds: [],
+      expiresAt: Date.now() + 60000,
+      revokedAt: null,
+    };
+    let supported = false;
+    const writes: unknown[] = [];
+    const mock = await startMockComputerHost((req, path, _query, body) => {
+      if (path === "/api/host/devices") return { body: [supported ? { ...grant, hostMaintenance: false } : grant] };
+      if (path === "/api/host/devices/dev-1" && req.method === "PUT") {
+        writes.push(body);
+        return { body: { ...grant, ...(body as object) } };
+      }
+      return { status: 404 };
+    });
+    const env = { RAMULUS_HOST_URL: mock.baseUrl, RAMULUS_HOME: mock.home };
+    const edit = (value: string, ...extra: string[]) =>
+      runCli(["host", "device-permissions", grant.id, "--host-maintenance", value, ...extra, "--json"], env);
+    expect((await edit("on")).exitCode).toBe(EXIT_USAGE);
+    supported = true;
+    expect((await edit("enable")).exitCode).toBe(EXIT_USAGE);
+    expect((await edit("on", "--host", "remote")).exitCode).toBe(EXIT_USAGE);
+    expect(writes).toHaveLength(0);
+    for (const value of ["on", "off"]) expect((await edit(value)).exitCode).toBe(EXIT_OK);
+    expect(writes).toEqual(
+      [true, false].map((hostMaintenance) => ({ capabilities: grant.capabilities, hostMaintenance })),
+    );
+  });
+
   it("supports H0 Root, H1 Family, H2 Subcommand, H3 Topic Help, fuzzy typo suggestions, commands --json and schema", async () => {
     // H0 Root
     const root = await runCli(["--help"], {});

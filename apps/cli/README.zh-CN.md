@@ -35,6 +35,8 @@ Desktop 与操作者 CLI 共用本机 Host 服务持有的已配对连接记录�
 
 对于已授权 Agent 委派的已配对 Host，可通过 `ramulus agent create --profile coordinator --allow-peer <host-id>` 配合常规工作区、执行器与提示词创建本地协调者。该 Agent 随后即可使用 `ramulus agent delegate --target-host <host-id> --workspace <workspace-id>` 并附带任务目标与标题向对端委派任务。
 
+在目标电脑上运行 `ramulus host devices --json` 找到已配对设备。对已拥有完整范围管理权限的设备，使用 `ramulus host device-permissions <id> --host-maintenance on` 开启 [Web 维护 Host](../../docs/zh-CN/architecture/host-continuity.md#web-维护-host)，用 `off` 关闭。单独使用该选项会保留原有权限。旧 Host 需先在本机完成升级。
+
 ## 电脑控制输入
 
 持有 `computer.control` 权限的操作者或已配对设备可通过 `ramulus computer control take <target> --json` 获取单个目标的控制租约，并将返回的 `sessionId` 与 `id` 传给底层输入命令（例如 `ramulus computer type <sessionId> --lease-id <id> --text "Hello"`）。完成后运行 `ramulus computer control release <sessionId> --lease-id <id>` 释放控制权。Agent 可继续在不传租约 ID 的情况下使用输入命令，由 Host 按其权限策略自动申请租约。

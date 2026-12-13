@@ -3407,6 +3407,56 @@ export const es: Record<keyof typeof zhCN, string> = {
   "sysPerm.item.notifications.desc":
     "Alertas nativas cuando un Agente necesita aprobación, hace una pregunta, termina una tarea o Pet envía un aviso.",
   "sysPerm.item.notifications.sent": "Notificación de prueba enviada",
+  "maintenance.permission": "Mantenimiento del Host",
+  "maintenance.permissionHint":
+    "Permitir que este dispositivo busque actualizaciones, cambie de versión y reinicie el Host.",
+  "maintenance.local": "Abre la dirección web de este Host y vincula el navegador para gestionar el servicio.",
+  "maintenance.quiet": "No se han detectado Agents activos ni tareas en segundo plano",
+  "maintenance.briefOffline": "Los clientes se desconectarán brevemente durante el reinicio.",
+  "maintenance.feedError":
+    "No se ha podido verificar la versión. Comprueba la conexión del Host y vuelve a intentarlo.",
+  "maintenance.grant":
+    "En el Host, ve a Ajustes → Vinculación de dispositivos → Dispositivos autorizados. Edita este dispositivo, concede acceso de administrador completo y activa el mantenimiento del Host.",
+  "maintenance.legacy": "Primero actualiza el Host y su servicio de gestión en el equipo y vuelve a comprobarlo.",
+  "maintenance.external":
+    "Este Host se ejecuta en un terminal. Inícialo como servicio gestionado para habilitar el mantenimiento.",
+  "maintenance.offline":
+    "Vuelve a conectarte para comprobar el servicio. Si el Host se ha detenido, inícialo en el equipo.",
+  "maintenance.desktopHint": "Primero instala la actualización firmada en Ramulus Desktop en este equipo.",
+  "maintenance.source.desktop": "Ramulus Desktop",
+  "maintenance.source.npm": "Servicio npm independiente",
+  "maintenance.source.development": "Versión de desarrollo",
+  "maintenance.source.custom": "Servicio personalizado",
+  "maintenance.source.foreground": "Proceso en primer plano",
+  "maintenance.compatible": "Compatible con el mantenimiento del Host v{version}",
+  "maintenance.active": "{active, plural, one {# Agent en ejecución} other {# Agents en ejecución}}",
+  "maintenance.pending": "{pending, plural, one {# pendiente} other {# pendientes}}",
+  "maintenance.jobs": "{jobs, plural, one {# tarea en segundo plano} other {# tareas en segundo plano}}",
+  "maintenance.waiting": "Esperando inactividad",
+  "maintenance.revoked": "Los permisos cambiaron antes de la ejecución. La solicitud original se detuvo.",
+  "maintenance.idle": "Cuando esté inactivo",
+  "maintenance.now": "Ahora",
+  "maintenance.idleHint":
+    "Espera a que terminen los Agents, las aprobaciones y las tareas en segundo plano. Puedes cerrar esta página.",
+  "maintenance.nowHint":
+    "Reinicia tras las comprobaciones. Puede interrumpir el trabajo y los clientes se desconectarán brevemente.",
+  "maintenance.rollback": "Volver a v{version}",
+  "maintenance.verifying": "Verificando el paquete",
+  "maintenance.preflight": "Comprobando la compatibilidad de la base de datos",
+  "maintenance.changed": "Han cambiado el Host, la versión o las tareas activas. Revisa de nuevo.",
+  "maintenance.preflightTimeout":
+    "Se agotó el tiempo de la comprobación previa. El Host sigue en ejecución. Inténtalo cuando el equipo tenga menos carga.",
+  "maintenance.database":
+    "Falló la comprobación de la base de datos. Revisa las migraciones y copias de seguridad antes de volver a intentarlo.",
+  "maintenance.integrity":
+    "Falló la verificación del paquete. Se mantiene la versión actual. Busca actualizaciones de nuevo.",
+  "maintenance.download": "Falló la descarga. Comprueba la conexión de red del Host e inténtalo de nuevo.",
+  "maintenance.restored": "No se pudo iniciar. Se ha restaurado la versión compatible anterior.",
+  "maintenance.interrupted": "No se completó el mantenimiento. Revisa el diagnóstico del servicio en el equipo.",
+  "maintenance.installed": "La versión instalada ha cambiado. Busca actualizaciones antes de cambiar.",
+  "maintenance.noBuild": "No se ha instalado ninguna versión más reciente",
+  "maintenance.storage": "Libera espacio en el Host e inténtalo de nuevo.",
+  "maintenance.reconnect": "Reconectando para comprobar la operación original…",
   "host.localService": "Host local",
   "host.serviceRuns": "El Host sigue ejecutándose al cerrar la app de escritorio.",
   "host.state.absent": "Sin iniciar",

@@ -50,6 +50,7 @@ import {
   CustomAcpAgentUpdateInput,
   CustomAcpRoutes,
   CustomAcpTestRequest,
+  canMaintainHost,
   DataPortabilityRoutes,
   type DeviceGrant,
   ExecutorBindingUpsertInput,
@@ -59,12 +60,15 @@ import {
   FileWriteInput,
   GenuiPublishInput,
   type HistoryIndexStreamEvent,
+  HOST_MAINTENANCE_PATH,
   HostAccessRoutes,
   HostConnections,
   HostCredentialInput,
   HostCredentialUpdate,
   type HostEvent,
   HostExtensionsRoute,
+  HostMaintenanceCommand,
+  HostMaintenanceStatus,
   HostPermissionUpdate,
   Id,
   InviteCode,
@@ -130,6 +134,7 @@ import {
   VoiceSynthesizeRequest,
   type WorkspaceChangesStreamEvent,
 } from "@ramulus/core";
+import type { MaintenancePort } from "@ramulus/host-service/runtime";
 import { type Context, Hono, type MiddlewareHandler } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { getCookie, setCookie } from "hono/cookie";
@@ -994,7 +999,10 @@ const allowedWorkspace = (c: Context<HostEnv>, host: HostInstance, id: string) =
   return true;
 };
 
-export function createApp(host: HostInstance, options: { relay?: boolean; agentSocket?: boolean } = {}): Hono<HostEnv> {
+export function createApp(
+  host: HostInstance,
+  options: { relay?: boolean; agentSocket?: boolean; maintenance?: MaintenancePort } = {},
+): Hono<HostEnv> {
   const { repo, auth, terminals, config } = host;
   const app = new Hono<HostEnv>();
   const relay = options.relay === true;
@@ -1356,6 +1364,7 @@ export function createApp(host: HostInstance, options: { relay?: boolean; agentS
   };
 
   app.use("/api/*", async (c, next) => {
+    const maintenance = c.req.path === HOST_MAINTENANCE_PATH;
     const operatorOnly = isOperatorOnlyRoute(c.req.path, c.req.method);
     const softwareRoute = isSoftwareRoute(c.req.path);
     const authAdminRoute = isAuthAdminRoute(c.req.path);
@@ -1396,6 +1405,7 @@ export function createApp(host: HostInstance, options: { relay?: boolean; agentS
       c.header("cache-control", "no-store");
       if (
         operatorOnly ||
+        maintenance ||
         isPublicInvitePairingRoute(c.req.path) ||
         softwareRoute ||
         authAdminRoute ||
@@ -1472,6 +1482,37 @@ export function createApp(host: HostInstance, options: { relay?: boolean; agentS
         "operator_required",
         "This operation requires the local Host token or an elevated browser session",
       );
+    }
+    if (maintenance) {
+      c.header("cache-control", "no-store");
+      if (!relay && auth.checkOperator(authorization) && isLoopback(c)) {
+        c.set("access", { authorityId: "local-operator", actorKind: "local-operator", grant: null });
+        return next();
+      }
+      if (!relay && authorization === undefined) {
+        const elevated = stepUpBrowserAccess(c);
+        if (elevated) {
+          c.set("access", elevated);
+          return next();
+        }
+        return fail(c, 403, "operator_required", "An elevated same-origin browser session is required");
+      }
+      if (!authorization?.startsWith("Ramulus-Device ")) {
+        if (!relay && auth.checkBearer(authorization))
+          return fail(c, 403, "maintenance_local_required", "Open the paired Web client on the Host");
+        return fail(c, 403, "maintenance_forbidden", "Host maintenance permission required");
+      }
+      const grant = host.devices.check(authorization, relay);
+      if (!grant) return fail(c, 401, "device_unauthorized", "Device grant is invalid, expired, or revoked");
+      if (
+        c.req.header("x-ramulus-host") !== host.hostId ||
+        c.req.header("x-ramulus-epoch") !== host.identity.identity.dataEpoch
+      ) {
+        return fail(c, 409, "host_identity_changed", "Host identity has changed");
+      }
+      if (!canMaintainHost(grant)) return fail(c, 403, "maintenance_forbidden", "Host maintenance permission required");
+      c.set("access", { authorityId: grant.id, actorKind: "device", grant });
+      return next();
     }
     if (softwareRoute || authAdminRoute) {
       c.header("cache-control", "no-store");
@@ -1742,7 +1783,66 @@ export function createApp(host: HostInstance, options: { relay?: boolean; agentS
     }
     return c.json(grant);
   });
-  app.get(HostAccessRoutes.devices, (c) => c.json(host.devices.list()));
+  app.on(["GET", "POST"], HOST_MAINTENANCE_PATH, limitBody(2048), async (c) => {
+    const access = c.get("access");
+    if (
+      !access ||
+      c.req.path !== HOST_MAINTENANCE_PATH ||
+      agentSocket ||
+      !["local-operator", "browser", "device"].includes(access.actorKind)
+    )
+      return fail(c, 403, "maintenance_forbidden", "Host maintenance permission required");
+    if (!options.maintenance) return fail(c, 501, "maintenance_unsupported", "Host maintenance is unavailable");
+    const read = c.req.method === "GET";
+    const parsed = HostMaintenanceCommand.safeParse(
+      read ? { type: "status", ...c.req.query() } : isJson(c) ? await c.req.json().catch(() => null) : null,
+    );
+    if (!parsed.success || read !== (parsed.data.type === "status"))
+      return fail(c, 400, "bad_request", "Invalid maintenance request");
+    const session = c.get("browserSessionId");
+    const loopback = !relay && isLoopback(c);
+    const epoch = host.identity.identity.dataEpoch;
+    const revision = access.actorKind === "device" ? host.devices.maintenanceRevision(access.authorityId) : "";
+    const authorized = () => {
+      if (epoch !== host.identity.identity.dataEpoch) return false;
+      if (access.actorKind === "device") {
+        const live = host.devices.liveGrant(access.authorityId);
+        return (
+          !!live &&
+          canMaintainHost(live) &&
+          host.devices.maintenanceRevision(live.id) === revision &&
+          (!relay || live.paths.includes("relay"))
+        );
+      }
+      if (access.actorKind === "browser") {
+        return !!session && auth.verifySession(session).ok && (loopback || auth.isStepUpElevated(session).elevated);
+      }
+      return access.actorKind === "local-operator" && loopback;
+    };
+    if (!authorized()) return fail(c, 403, "maintenance_forbidden", "Host maintenance permission required");
+    const actor = createHash("sha256")
+      .update(JSON.stringify([host.hostId, epoch, access.actorKind, access.authorityId, revision]))
+      .digest("hex");
+    const result = await options.maintenance(parsed.data, actor, authorized);
+    if ("error" in result) {
+      if (result.error === "denied")
+        return fail(c, 403, "maintenance_forbidden", "Host maintenance permission required");
+      if (result.error === "changed") return fail(c, 409, "maintenance_changed", "Review the current Host again");
+      if (result.error === "check_failed")
+        return fail(c, 502, "maintenance_check_failed", "Cannot verify the release feed");
+      if (result.error === "preflight_timeout" || result.error === "database_check" || result.error === "storage_full")
+        return fail(c, 503, `maintenance_${result.error}`, "The installed Host did not pass the preflight check");
+      if (result.error === "unsupported") return fail(c, 501, "maintenance_unsupported", "Manage this Host locally");
+      return fail(c, 503, "maintenance_unavailable", "Supervisor unavailable");
+    }
+    if (!authorized()) return fail(c, 403, "maintenance_forbidden", "Host maintenance permission required");
+    const status = HostMaintenanceStatus.safeParse(result.status);
+    return status.success ? c.json(status.data) : fail(c, 503, "maintenance_unavailable", "Supervisor unavailable");
+  });
+
+  app.get(HostAccessRoutes.devices, (c) =>
+    c.json(host.devices.list().map((grant) => ({ ...grant, hostMaintenance: grant.hostMaintenance ?? false }))),
+  );
   app.get(HostAccessRoutes.sessionGrant, (c) => {
     const grant = grantOf(c);
     c.header("cache-control", "no-store");
@@ -1772,6 +1872,9 @@ export function createApp(host: HostInstance, options: { relay?: boolean; agentS
     if (grant.scope !== "full" && capabilities.includes("admin")) {
       return fail(c, 400, "bad_request", "Host administration requires full access scope");
     }
+    if (parsed.data.hostMaintenance && (grant.scope !== "full" || !capabilities.includes("admin"))) {
+      return fail(c, 400, "bad_request", "Host maintenance requires full Host administration");
+    }
     const dispatch =
       parsed.data.agentDispatchWorkspaceIds ??
       (capabilities.includes("dispatch") ? (grant.agentDispatchWorkspaceIds ?? []) : []);
@@ -1786,7 +1889,7 @@ export function createApp(host: HostInstance, options: { relay?: boolean; agentS
     ) {
       return fail(c, 400, "bad_request", "Agent dispatch requires dispatch capability and valid workspace access");
     }
-    const updated = host.devices.updateGrant(id, { capabilities, agentDispatchWorkspaceIds: dispatch });
+    const updated = host.devices.updateGrant(id, { ...parsed.data, agentDispatchWorkspaceIds: dispatch });
     if (updated) invalidateSnapshotCache();
     return updated ? c.json(updated) : fail(c, 404, "not_found", "Device authorization is no longer active");
   });

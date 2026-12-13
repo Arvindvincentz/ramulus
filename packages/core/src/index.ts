@@ -30,6 +30,7 @@ export * from "./history-query.ts";
 export * from "./host-access.ts";
 export * from "./host-extensions.ts";
 export * from "./host-fs.ts";
+export * from "./host-maintenance.ts";
 export * from "./identifiers.ts";
 export * from "./image-dimensions.ts";
 export * from "./items.ts";

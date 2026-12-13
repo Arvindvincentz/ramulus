@@ -15,6 +15,7 @@ import {
   openPairRemoteHostDialog,
   StorageCorruptedNotice,
 } from "./host/HostConnections.tsx";
+import { HostMaintenanceCard } from "./host/HostMaintenanceCard.tsx";
 import { LocalHostCard } from "./host/LocalHostCard.tsx";
 import { CloudHostFleetBanner } from "./host/RamulusAccountCard.tsx";
 import {
@@ -40,8 +41,10 @@ export function HostPage({
   const sources = useHostTree((s) => s.hostSources);
   const [selected, setSelected] = useState(() => sources?.find((s) => s.local)?.key ?? sources?.[0]?.key ?? "local");
   const active = sources?.find((source) => source.key === selected) ?? sources?.[0];
-  const currentHost = active ? active.host : host;
-  const connected = active?.connection ?? connection;
+  const local = sources?.find((source) => source.local);
+  const currentHost = local ? local.host : host;
+  const connected = local?.connection ?? connection;
+  const localScope = local?.reference ?? JSON.stringify([currentHost?.id, currentHost?.dataEpoch]);
   const isRemoteOnly = isRemoteOnlyPlatform(api.platform);
   const hasNoRemoteHosts = isRemoteOnly && (!sources || sources.length === 0);
   const hasLocalSource = !isRemoteOnly && (!sources || sources.some((source) => source.local));
@@ -110,17 +113,28 @@ export function HostPage({
         <div className="set-section">
           <LocalHostCard manager={api.platform.localHost} />
         </div>
+      ) : hasLocalSource && api.platform.kind === "web" ? (
+        <HostMaintenanceCard
+          key={localScope}
+          scope={localScope}
+          request={(local ? api.host.directory?.clientForHost?.(local.key) : api.host.client)?.maintenance}
+          address={api.host.client.baseUrl || t("set.host.sameOrigin")}
+          enabled={local?.enabled !== false}
+          live={connected === "live"}
+          name={currentHost?.name ?? local?.name ?? t("set.host.local")}
+          version={currentHost?.version}
+        />
       ) : hasLocalSource ? (
         <SetSection setting="set.host.service" title={t("set.host.service")}>
           <Row
-            title={currentHost?.name ?? active?.name ?? "—"}
+            title={currentHost?.name ?? local?.name ?? "—"}
             sub={t("set.host.serviceSub", {
               kind: t("set.host.local"),
               version: currentHost?.version ?? "—",
             })}
           >
-            <span className={`set-status ${connected === "live" ? "ok" : active?.enabled === false ? "" : "att"}`}>
-              {active?.enabled === false ? t("conn.paused") : t(`conn.${connected}`)}
+            <span className={`set-status ${connected === "live" ? "ok" : local?.enabled === false ? "" : "att"}`}>
+              {local?.enabled === false ? t("conn.paused") : t(`conn.${connected}`)}
             </span>
           </Row>
           <Row title={t("set.host.address")} sub={api.host.client.baseUrl || t("set.host.sameOrigin")} />

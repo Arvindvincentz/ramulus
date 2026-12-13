@@ -35,6 +35,8 @@ The local Host stores the original pairing request and completed credentials in 
 
 For a paired Host authorized for Agent delegation, create a local coordinator with `ramulus agent create --profile coordinator --allow-peer <host-id>` and the usual workspace, executor and prompt. The Agent can use `ramulus agent delegate --target-host <host-id> --workspace <workspace-id>` with its task objective and title.
 
+On the computer running the Host, use `ramulus host devices --json` to find the paired device. `ramulus host device-permissions <id> --host-maintenance on` enables [Web maintenance](../../docs/en/architecture/host-continuity.md#web-host-maintenance) for a full-scope administrator. Use `off` to remove it. The flag alone preserves the existing capabilities. Update older Hosts locally before using this option.
+
 ## Computer input
 
 Operators and paired devices with `computer.control` acquire control for one target with `ramulus computer control take <target> --json`. Pass the returned `sessionId` and `id` to raw input commands, for example `ramulus computer type <sessionId> --lease-id <id> --text "Hello"`. Release control with `ramulus computer control release <sessionId> --lease-id <id>`. Agents can continue to use raw input commands without a lease ID, with acquisition subject to their Host grant.

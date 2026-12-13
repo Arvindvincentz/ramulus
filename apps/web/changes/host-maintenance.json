@@ -1,0 +1,5 @@
+{
+  "level": "feature",
+  "en": "With maintenance access, restart a paired Host, update its standalone service when idle or return to the previous compatible version.",
+  "zh-CN": "有维护权限的设备可重启已配对的 Host，在空闲时更新独立服务，或回退到兼容版本。"
+}

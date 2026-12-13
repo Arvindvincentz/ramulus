@@ -259,13 +259,15 @@ export const DeviceGrant = InvitePreview.omit({ hostId: true, paths: true, works
   paths: z.array(RouteKind),
   revokedAt: z.number().int().nullable(),
   origin: DeviceGrantOrigin.optional(),
+  /** Post-pairing opt-in. Never inferred from admin, cloud account ownership or invitation presets. */
+  hostMaintenance: z.boolean().optional(),
 });
 export type DeviceGrant = z.infer<typeof DeviceGrant>;
 
 export const UpdateDeviceGrant = InviteRequest.pick({
   capabilities: true,
   agentDispatchWorkspaceIds: true,
-});
+}).extend({ hostMaintenance: z.boolean().optional() });
 export type UpdateDeviceGrant = z.infer<typeof UpdateDeviceGrant>;
 
 export const InviteCode = z.object({ id: Id, code: AccessSecret });

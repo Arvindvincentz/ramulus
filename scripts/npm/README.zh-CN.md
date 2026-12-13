@@ -45,6 +45,8 @@ npx --yes --ignore-scripts ramulus-ai@beta web --pair
 
 快捷连接仅适用于同一台电脑。请在同一浏览器资料中操作，允许浏览器访问本机网络。若原窗口未更新，可刷新或留在完成配对的窗口。本机地址与 ramulus.app 各自保存登录状态，选一个安装即可。其他设备请使用可达的局域网、Tailscale 或 Relay 邀请。
 
+要[通过 Web 维护 Host](../../docs/zh-CN/architecture/host-continuity.md#web-维护-host)，请使用托管的独立服务。如果 Host 正在终端前台运行，请先停止它。保留原端口和配置目录，运行 `ramulus-ai service install`，核对目标后用 `ramulus-ai service apply ID` 确认，再在这台电脑上给已配对设备开启维护权限。Web 端更新会切换该配置目录使用的原生服务和随附工作台。全局 npm 启动器和 ramulus.app 各自独立更新。
+
 ## 命令与运行环境
 
 在本机运行 `ramulus-ai web` 打开工作台。在服务器上运行 `ramulus-ai --port 14317 serve` 启动独立 Host。迁移旧服务时先停止旧进程，保留原端口和数据目录。没有 Node 的 Linux 机器可选用[便携包](#通过-ssh-连接-linux)。

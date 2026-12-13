@@ -3,6 +3,7 @@ import { isAbsolute, relative, sep } from "node:path";
 import {
   AccessSecret,
   type CloudClaimRequest,
+  canMaintainHost,
   cloudClaimProofPayload,
   type DeviceCapability,
   DeviceGrant,
@@ -44,6 +45,13 @@ export class DeviceAccess {
   private readonly disconnect = new Map<string, Set<() => void>>();
   /** Bounded tokenHash -> DeviceGrant LRU cache; invalidated synchronously on revoke/update/rotate. */
   private readonly grantCache = new Map<string, DeviceGrant>();
+  // Reviews and queued authorizations are private to this Host instance. Re-enabling a device
+  // must never revive an earlier review, even if the edit happened between two idle ticks.
+  private readonly maintenanceRevisions = new Map<string, string>();
+
+  maintenanceRevision(id: string) {
+    return this.maintenanceRevisions.get(id) ?? "";
+  }
   /** Ephemeral 10-minute short-code claim map (sha256(XXXX-XXXX) -> signed HostInvitation). */
   private readonly shortCodes = new Map<string, { id: string; invitation: HostInvitation; expiresAt: number }>();
   private readonly claimFailuresByClient = new Map<string, number[]>();
@@ -450,6 +458,7 @@ export class DeviceAccess {
 
   revoke(id: string, now = Date.now()): boolean {
     this.evictGrantFromCache(id);
+    this.maintenanceRevisions.delete(id);
     const result = this.db
       .stmt<[number, string]>("UPDATE device_grants SET revoked_at = COALESCE(revoked_at, ?) WHERE id = ?")
       .run(now, id);
@@ -481,6 +490,11 @@ export class DeviceAccess {
         const next = DeviceGrant.parse({
           ...stored,
           capabilities: [...new Set(["read", ...input.capabilities])],
+          hostMaintenance: canMaintainHost({
+            scope: stored.scope === "full" ? "full" : "restricted",
+            capabilities: input.capabilities,
+            hostMaintenance: input.hostMaintenance ?? stored.hostMaintenance === true,
+          }),
           agentDispatchWorkspaceIds: [...new Set(input.agentDispatchWorkspaceIds ?? [])],
         });
         this.db
@@ -491,6 +505,8 @@ export class DeviceAccess {
       .immediate();
     if (updated) {
       this.evictGrantFromCache(id);
+      if (canMaintainHost(updated)) this.maintenanceRevisions.set(id, randomUUID());
+      else this.maintenanceRevisions.delete(id);
       for (const stop of this.disconnect.get(id) ?? []) {
         try {
           stop();

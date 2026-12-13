@@ -5,9 +5,12 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { serve } from "@hono/node-server";
 import { createAgentAdapters, setAgentSessionLauncher } from "@ramulus/agents";
+import { HOST_MAINTENANCE_PATH } from "@ramulus/core";
 import {
   acquireServiceLease,
+  connectMaintenance,
   HOST_SHUTDOWN_DEADLINE_MS,
+  idleLimit,
   isSessionEndpoint,
   launchInSession,
   localObservationPath,
@@ -17,6 +20,7 @@ import {
   managedInstanceId,
   readMacSession,
   recordManagedClosure,
+  withinLimit,
 } from "@ramulus/host-service/runtime";
 import { resolveUserShellEnv, sanitizeTempDirEnv } from "@ramulus/host-service/shell-env";
 import { type AgentSocketServer, resolveAgentSocketPath, startAgentSocketServer } from "./agent-socket.ts";
@@ -97,7 +101,13 @@ const health = new HostHealthRegistry();
 const config = loadConfig(process.env, rawArgs);
 if (rawArgs.includes("--preflight-host-db")) {
   try {
-    console.log(JSON.stringify(preflightHostUpgrade(join(config.dataDir, "host.db"), process.env)));
+    console.log(
+      JSON.stringify({
+        ...preflightHostUpgrade(join(config.dataDir, "host.db"), process.env),
+        releaseVersion: HOST_VERSION,
+        maintenanceProtocol: 1,
+      }),
+    );
   } catch (error) {
     console.error(formatHostError(error));
     process.exitCode = 1;
@@ -128,6 +138,8 @@ async function dispatch(request: Request, handler: () => Response | Promise<Resp
   if (request.method === "GET" || request.method === "HEAD" || request.method === "OPTIONS") return handler();
   if (Date.now() < holdUntil)
     return new Response("Host is restarting", { status: 503, headers: { "Retry-After": "1" } });
+  // Supervisor RPCs don't mutate application data. Counting the review itself would invent a busy job.
+  if (new URL(request.url).pathname === HOST_MAINTENANCE_PATH) return handler();
   pendingWrites++;
   try {
     return await handler();
@@ -269,7 +281,21 @@ if (boundAddress && typeof boundAddress !== "string") {
   host.setBoundPort(boundAddress.port);
 }
 const detachUpgrade = attachServerUpgrade(server as Parameters<typeof attachServerUpgrade>[0], host);
-app = createApp(host);
+function reserveActivity(limit: typeof idleLimit, expiresAt: number) {
+  const remaining = expiresAt - Date.now();
+  if (
+    closing ||
+    remaining <= 0 ||
+    remaining > 3000 ||
+    pendingWrites ||
+    !withinLimit(limit, host.observeLocalActivity())
+  )
+    return false;
+  holdUntil = expiresAt;
+  return true;
+}
+const maintenance = connectMaintenance(managed, HOST_VERSION, reserveActivity);
+app = createApp(host, { maintenance });
 const resolvedAgentSocketPath = resolveAgentSocketPath(config.dataDir);
 if (resolvedAgentSocketPath) {
   agentApp = createApp(host, { agentSocket: true });
@@ -456,7 +482,7 @@ function syncRelayRuntime(): Promise<void> {
       }
 
       try {
-        relayApp = createApp(host, { relay: true });
+        relayApp = createApp(host, { relay: true, maintenance });
         const connector = await startConfiguredRelay(host, env, (request) => {
           const current = relayApp;
           return current
@@ -609,16 +635,7 @@ if (managed) {
       ) {
         let idle = false;
         try {
-          const activity = host.observeLocalActivity();
-          const remaining = message.expiresAt - Date.now();
-          idle =
-            remaining > 0 &&
-            remaining <= 3000 &&
-            pendingWrites === 0 &&
-            activity.activeAgents === 0 &&
-            activity.pendingAgents === 0 &&
-            activity.busyJobs === 0;
-          if (idle) holdUntil = message.expiresAt;
+          idle = reserveActivity(idleLimit, message.expiresAt);
         } catch {
           /* An unavailable observation must never permit replacement. */
         }

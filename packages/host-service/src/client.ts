@@ -27,6 +27,7 @@ import type {
   LocalHostStatus,
 } from "./index.ts";
 import { hasMacSessionMismatch, readMacSession } from "./mac-session.ts";
+import { selectedStandalone, standaloneEnv } from "./maintenance-releases.ts";
 import { canonicalizeNodeExecutable } from "./node-path.ts";
 import {
   candidateBuild,
@@ -243,6 +244,19 @@ export function createLocalHostControl(
   options?: LocalHostControlOptions,
 ): LocalHostControl {
   const config = localConfig(entry, env, options);
+  const initial = { ...config };
+  function selectInstalled(full: boolean) {
+    if (env.RAMULUS_HOST_ENTRY || options?.preferBundledNode) return;
+    const selected = selectedStandalone(initial, full);
+    if (!selected) return;
+    config.entry = selected;
+    env = { ...env, ...standaloneEnv(selected) };
+  }
+  try {
+    selectInstalled(false);
+  } catch {
+    // Keep diagnostics, stop and original receipts accessible. Launch repeats the full check and fails closed.
+  }
   const tokenPath = join(config.home, "host", "token");
   let autoUpgradeWatchEnabled = Boolean(options?.autoUpgradeWatch);
   let launching: Promise<Discovery> | undefined;
@@ -498,6 +512,7 @@ export function createLocalHostControl(
         await delay(50);
       }
     }
+    selectInstalled(true);
     const directory = serviceDir(config.home);
     mkdirSync(directory, { recursive: true, mode: 0o700 });
     const supervisorLogPath = join(directory, "supervisor.log");

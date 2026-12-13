@@ -2,6 +2,10 @@
 
 [简体中文](README.zh-CN.md)
 
+For [Web maintenance](../../docs/en/architecture/host-continuity.md#web-host-maintenance), the managed child forwards typed requests over its existing private IPC channel. The supervisor holds reviews in memory for 90 seconds. It checks the live child’s authorization before dispatch, rechecks it during idle waits and records up to 50 maintenance receipts in its journal. A new supervisor will not resume an interrupted wait. A confirmed handoff keeps the same operation ID.
+
+The standalone updater selects an immutable native `npm-v` release for the running channel. It checks the expected URL, size and SHA-256 before extracting into a private directory and fingerprints the unpacked tree. After authenticated readiness the supervisor writes `host-service/standalone.json` for future service launches. The record retains the active and previous builds. Rollback and a single automatic recovery attempt after startup failure both require the previous executable to pass its own read-only database check. Neither restores database files. Desktop installation stays under the signed Desktop updater.
+
 The Node supervisor owns one managed Host process per product home. Desktop main and the CLI use its local control API. The Workbench imports only the API types. A foreground Host listens independently and shows up as an external instance.
 
 The supervisor binds an ephemeral loopback port and publishes its address and a per-instance credential in the private product home. It stores review and operation records in the same service directory. Before dispatching, it matches a fresh observation to the reviewed target and replacement entry. The supervisor survives Desktop exit. A managed Host shuts down when its supervisor's IPC channel closes.

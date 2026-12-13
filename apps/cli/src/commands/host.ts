@@ -14,6 +14,7 @@ import type { CommandRegistry } from "../framework/registry.ts";
 import { runHostAccessCommand } from "../host-access.ts";
 import { createHostBindings } from "../host-bindings.ts";
 import { runLocalHostCommand } from "../host-service.ts";
+import { cliText } from "../i18n.ts";
 
 function lanAddresses(port: string): string[] {
   return Object.values(networkInterfaces())
@@ -536,7 +537,7 @@ export function registerHostCommands(registry: CommandRegistry): void {
     subcommand: "device-permissions",
     summary: "Edit an existing device grant on its Host",
     usage:
-      "ramulus host device-permissions <grant-id> [--capability <cap>] [--dispatch-workspace <id> | --clear-dispatch] [--json]",
+      "ramulus host device-permissions <grant-id> [--capability <cap>] [--dispatch-workspace <id> | --clear-dispatch] [--host-maintenance on|off] [--json]",
     flags: [
       {
         name: "capability",
@@ -544,6 +545,14 @@ export function registerHostCommands(registry: CommandRegistry): void {
         description: "Capability to retain or allow: read, operate, computer, admin, dispatch (repeatable)",
       },
       { name: "dispatch-workspace", type: "string[]", description: "Workspace for delegated tasks (repeatable)" },
+      {
+        name: "host-maintenance",
+        type: "string",
+        description: cliText(
+          "Host maintenance for a full administrator (on|off)",
+          "允许完整管理员设备维护 Host（on|off）",
+        ),
+      },
       { name: "clear-dispatch", type: "boolean", description: "Remove all Agent dispatch permissions" },
     ],
     operatorOnly: true,
@@ -566,7 +575,22 @@ export function registerHostCommands(registry: CommandRegistry): void {
       const capabilities = flagList(parsed, "capability");
       const dispatch = flagList(parsed, "dispatch-workspace");
       const clear = flagBool(parsed, "clear-dispatch");
+      const maintenance = flagStr(parsed, "host-maintenance");
+      if (
+        maintenance !== undefined &&
+        (current.hostMaintenance === undefined || !["on", "off"].includes(maintenance))
+      ) {
+        throw new CliError({
+          exitCode: EXIT_USAGE,
+          code: "invalid_host_maintenance",
+          message:
+            current.hostMaintenance === undefined
+              ? cliText("Update the local Host first", "请先在本机更新 Host", env)
+              : "--host-maintenance on|off",
+        });
+      }
       const input = UpdateDeviceGrant.parse({
+        ...(maintenance !== undefined ? { hostMaintenance: maintenance === "on" } : {}),
         capabilities: capabilities.length ? capabilities : current.capabilities,
         ...(clear || dispatch.length ? { agentDispatchWorkspaceIds: clear ? [] : dispatch } : {}),
       });

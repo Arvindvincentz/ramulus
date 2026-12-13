@@ -22,6 +22,41 @@ it.each([401, 403])("honors an early same-origin %i without repeating the anonym
   expect(fetch).not.toHaveBeenCalled();
 });
 
+it("never replays a maintenance write and recovers only by the original ID on the selected Host", async () => {
+  const id = "292e9a4a-0347-48ac-9a77-b9639f1f22e4";
+  const fetch = vi.fn<typeof globalThis.fetch>();
+  const baseUrl = "http://127.0.0.1:13517";
+  const client = createHostClient({ baseUrl, token: "local", fetch, retryDelaysMs: [0, 0] });
+  expect(createHostClient({ baseUrl, agentToken: "agent", fetch }).maintenance).toBeUndefined();
+  fetch.mockRejectedValueOnce(new TypeError("lost reply"));
+  await expect(client.maintenance?.({ type: "apply", id })).rejects.toThrow();
+  expect(fetch).toHaveBeenCalledOnce();
+  expect(fetch.mock.calls[0]?.[1]).toMatchObject({
+    method: "POST",
+    redirect: "error",
+    body: JSON.stringify({ type: "apply", id }),
+  });
+  fetch.mockResolvedValueOnce(
+    Response.json({
+      protocol: 1,
+      version: "1.0.0",
+      source: "npm",
+      state: "running",
+      activity: null,
+      issue: null,
+      checkedAt: null,
+      update: null,
+      previousVersion: null,
+      operation: null,
+      privateHome: "/private",
+    }),
+  );
+  const recovered = await client.maintenance?.({ type: "status", id });
+  expect(recovered).not.toHaveProperty("privateHome");
+  expect(fetch.mock.calls[1]?.[0]).toBe(`${baseUrl}/api/host/maintenance?id=${id}`);
+  expect(fetch).toHaveBeenCalledTimes(2);
+});
+
 describe("command receipts", () => {
   it("does not replay POST on operator token rotation or accelerate a server cooldown", async () => {
     const fetch = vi.fn<typeof globalThis.fetch>(async () =>

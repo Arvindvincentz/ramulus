@@ -2,6 +2,8 @@
 
 [简体中文](README.zh-CN.md)
 
+Use `directory.clientForHost(key)?.maintenance` for a specific [Host](../../docs/en/architecture/host-continuity.md#web-host-maintenance). Keep the original Host identity, data epoch and grant. If confirmation loses its response, call `maintenance({ type: "status", id })` with the review ID. Never replay a write against another route or the default Host. Older Hosts may deny or lack the endpoint.
+
 `dispatchPushNotification` sends a push test without email. Task emails require a verified address, an eligible plan and the account holder's opt-in.
 
 Mobile can register `beforeRemoteCommand` on `createHostDirectoryStore`. Before dispatch, the SDK provides the current projection and command input, including retries from the offline Pet outbox. Rejection or replacement of the connection during review blocks the command. Reads and file uploads use separate APIs.

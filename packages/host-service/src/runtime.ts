@@ -4,6 +4,13 @@ import { DatabaseSync } from "node:sqlite";
 import { closurePath, type HostClosure, serviceId, writeJson } from "./private-state.ts";
 
 export { readMacSession } from "./mac-session.ts";
+export {
+  connectMaintenance,
+  idleLimit,
+  type MaintenancePort,
+  type MaintenanceResult,
+  withinLimit,
+} from "./maintenance-ipc.ts";
 export { localObservationPath, localObservationResponse } from "./private-state.ts";
 export { isSessionEndpoint, launchInSession } from "./session-launch.ts";
 

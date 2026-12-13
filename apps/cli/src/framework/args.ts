@@ -49,6 +49,7 @@ const VALUE_FLAGS = new Set([
   "target-host",
   "allow-peer",
   "dispatch-workspace",
+  "host-maintenance",
   "target-workspace",
   "source",
   "path",

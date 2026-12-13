@@ -1,0 +1,166 @@
+.maint-section .maint-card {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  font-size: var(--text-control);
+  line-height: 1.5;
+}
+
+.maint-main,
+.maint-receipt,
+.maint-details .rm-disc-body,
+.maint-review-activity,
+.maint-impact {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 8px;
+  min-width: 0;
+}
+
+.maint-main,
+.maint-receipt {
+  padding: 14px 16px;
+}
+
+.maint-line,
+.maint-actions,
+.maint-title,
+.maint-version,
+.maint-result,
+.maint-hint,
+.maint-impact li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+}
+
+.maint-line,
+.maint-impact li {
+  justify-content: space-between;
+}
+
+.maint-title {
+  align-items: baseline;
+  gap: 2px 10px;
+}
+
+.maint-hint {
+  align-items: flex-start;
+  color: var(--secondary);
+  flex-wrap: nowrap;
+}
+
+.maint-hint > svg {
+  margin-top: 2px;
+  flex: none;
+}
+
+.maint-receipt {
+  border-top: 1px solid var(--border);
+  background: var(--hover);
+}
+
+.maint-result {
+  flex: 1 1 auto;
+  flex-wrap: nowrap;
+}
+
+.maint-result > :first-child {
+  flex: none;
+}
+
+.maint-version,
+.maint-receipt[data-phase="complete"] .maint-result {
+  color: var(--status-ok);
+  font-weight: 500;
+}
+
+.maint-receipt[data-phase="failed"],
+.maint-review .set-note.err {
+  color: var(--status-error);
+}
+
+.maint-receipt progress {
+  appearance: none;
+  inline-size: 100%;
+  block-size: 7px;
+  border: 0;
+  background: var(--border);
+  border-radius: var(--radius-pill);
+  overflow: hidden;
+}
+
+.maint-receipt progress::-webkit-progress-bar {
+  background: var(--border);
+}
+
+.maint-receipt progress::-webkit-progress-value {
+  border-radius: var(--radius-pill);
+  background: var(--button);
+}
+
+.maint-receipt progress::-moz-progress-bar {
+  border-radius: var(--radius-pill);
+  background: var(--button);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .maint-receipt progress::-webkit-progress-value {
+    transition: width var(--motion-surface) var(--ease-standard);
+  }
+}
+
+.maint-receipt + .maint-details {
+  padding-top: 10px;
+}
+
+.maint-card .maint-details {
+  display: block;
+  margin: 0 14px 12px;
+  max-width: none;
+}
+
+.maint-details .rm-disc-body {
+  align-items: flex-start;
+  color: var(--secondary);
+  font-size: var(--text-caption);
+}
+
+.maint-details code {
+  overflow-wrap: anywhere;
+  user-select: all;
+}
+
+.maint-review .wiz-h h4 {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.maint-review-activity {
+  min-height: 4em;
+}
+
+.maint-impact ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.maint-impact li {
+  padding-block: 4px;
+  flex-wrap: nowrap;
+}
+
+.maint-impact small {
+  flex-shrink: 0;
+  color: var(--secondary);
+  font-size: var(--text-caption);
+}
+
+@media (pointer: coarse) {
+  .maint-section .btn {
+    min-height: 40px;
+  }
+}

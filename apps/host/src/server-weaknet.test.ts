@@ -11,6 +11,7 @@ import {
   type CommandType,
   defaultPermissionPrefs,
   deviceProofPayload,
+  HOST_MAINTENANCE_PATH,
   HostAccessRoutes,
   HostPermissionSettings,
   HostProof,
@@ -18,6 +19,7 @@ import {
   type RedeemInvite,
   Routes,
 } from "@ramulus/core";
+import { connectMaintenance } from "@ramulus/host-service/runtime";
 import { RelayHttpChannel, SocketStream } from "@ramulus/relay-transport";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { executeCommand } from "./application/commands.ts";
@@ -90,12 +92,12 @@ async function setupHost(opts?: { relayRoute?: boolean }) {
 async function redeemDevice(
   host: ReturnType<typeof createHost>,
   workspaceIds: string[],
-  options?: { relay?: boolean; capabilities?: ("read" | "operate")[] },
+  options?: { relay?: boolean; admin?: boolean; capabilities?: ("read" | "operate")[] },
 ) {
   const invite = host.devices.issue({
-    scope: "selected_workspaces",
+    scope: options?.admin ? "full" : "selected_workspaces",
     workspaceIds,
-    capabilities: options?.capabilities ?? ["read"],
+    capabilities: options?.admin ? ["read", "operate", "admin"] : (options?.capabilities ?? ["read"]),
     relay: options?.relay ?? false,
   });
   if (!invite) throw new Error("Failed to issue device invite");
@@ -136,6 +138,28 @@ function verifyProofSignature(proof: HostProof): boolean {
 }
 
 describe("Host weak-network HTTP & SSE optimizations", () => {
+  it("requires both the relay path and explicit maintenance authority on a full-scope device", async () => {
+    const { host, wsId, authHeaders } = await setupHost({ relayRoute: true });
+    const maintenance = vi.fn(connectMaintenance(null, "1.0.0"));
+    const app = createApp(host, { relay: true, maintenance });
+    const read = (headers: Record<string, string>) => app.request(HOST_MAINTENANCE_PATH, { headers });
+    const limited = await redeemDevice(host, [wsId], { relay: true });
+    const lan = await redeemDevice(host, [], { admin: true });
+    const remote = await redeemDevice(host, [], { relay: true, admin: true });
+    expect((await read(authHeaders)).status).toBe(403);
+    expect((await read(limited.headers)).status).toBe(403);
+    expect((await read(remote.headers)).status).toBe(403);
+    for (const { grant } of [lan, remote]) {
+      host.devices.updateGrant(grant.id, { capabilities: grant.capabilities, hostMaintenance: true });
+    }
+    expect((await read(lan.headers)).status).toBe(401);
+    expect(maintenance).not.toHaveBeenCalled();
+    expect(await (await read(remote.headers)).json()).toMatchObject({ state: "external", source: "foreground" });
+    host.devices.revoke(remote.grant.id);
+    expect((await read(remote.headers)).status).toBe(401);
+    expect(maintenance).toHaveBeenCalledOnce();
+  });
+
   it("projects Host permission updates within the device grant and rejects unauthorized writes", async () => {
     const { host, app, authHeaders, wsId } = await setupHost();
     const device = await redeemDevice(host, [wsId], { capabilities: ["read", "operate"] });

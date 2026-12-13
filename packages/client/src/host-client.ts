@@ -109,6 +109,7 @@ import {
   HistorySessionsResponse,
   type HistorySortBy,
   type HistoryTimeBucket,
+  HOST_MAINTENANCE_PATH,
   HookTestResult,
   HostAccessRoutes,
   HostCapacitySnapshot,
@@ -122,6 +123,8 @@ import {
   HostExtensionsRoute,
   HostFsScanResult,
   HostInvitation,
+  HostMaintenanceCommand,
+  HostMaintenanceStatus,
   HostPermissionSettings,
   type HostPermissionUpdate,
   HostPetDefaults,
@@ -977,6 +980,8 @@ export interface HostClient {
   readonly knowledge?: KnowledgeClient;
   readonly history?: HistoryClient;
   readonly pet?: PetClient;
+  /** Machine-specific. Use directory.clientForHost(key), never the default Host of a merged directory. */
+  maintenance?(command: HostMaintenanceCommand, signal?: AbortSignal): Promise<HostMaintenanceStatus>;
   readonly deviceAccess?: {
     invite(request: InviteRequest): Promise<HostInvitation>;
     list(signal?: AbortSignal): Promise<DeviceGrant[]>;
@@ -2534,6 +2539,20 @@ export function createHostClient(options: HostClientOptions): HostClient {
         ? Math.round(elapsed)
         : null;
     },
+    ...(adminAvailable && {
+      maintenance(command: HostMaintenanceCommand, signal?: AbortSignal) {
+        const input = HostMaintenanceCommand.parse(command);
+        if (input.type === "status") {
+          const query = input.id ? `?id=${encodeURIComponent(input.id)}` : "";
+          return json(HostMaintenanceStatus, HOST_MAINTENANCE_PATH + query, { ...operator(signal), retry: false });
+        }
+        return json(HostMaintenanceStatus, HOST_MAINTENANCE_PATH, {
+          ...operator(signal, "POST", input),
+          retry: false,
+          timeoutMs: 25_000,
+        });
+      },
+    }),
     ...(options.device && {
       deviceGrant: (signal?: AbortSignal) =>
         json(DeviceGrant, HostAccessRoutes.sessionGrant, { signal: signal ?? null }),
