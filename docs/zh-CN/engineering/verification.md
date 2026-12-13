@@ -25,7 +25,7 @@
 
 [验证范围计算脚本](../../../scripts/ci/plan.mjs)对分支使用与 `origin/main` 的共同祖先，对 PR 和队列分别使用事件中的基准 SHA。文件重命名同时检查新旧路径。Turbo 选择变更包与下游依赖方。无法确定范围、根目录输入、包清单、共享 Core、测试夹具或内置资源变化时，扩大到整个工作区。只改文档的 PR 仍会绕开任务缓存直接检查链接。例如只改 Web 时执行 Web 测试、Web 构建和 Host/H5 冒烟，修改 Workbench 则还会构建使用它的其他客户端。可运行 `pnpm verify:changed --dry=json` 查看本地任务选择。
 
-[Host/H5 冒烟](../../../scripts/accept-env.ts)使用临时数据目录，验证 WebSocket 来源、离线与恢复、重启后工作区数据保留。[Rust CI](../../../.github/workflows/ci-rust.yml)在 Linux 上检查守护进程、源码归档、许可证并执行可移植的回归测试，格式和 Clippy 结果仅供参考。[移动端 CI](../../../.github/workflows/ci-native.yml)先在 iOS 模拟器上启动未签名应用，再构建和检查 Android 调试 APK。相关原生输入发生变化时提前执行专项任务。PR 检查不接入签名密钥、个人运行器或真实模型凭据。界面渲染、平台行为、外部 Agent、升级与持久化恢复仍按[验收分级](#验收分级)另行验证。
+[Host/H5 冒烟](../../../scripts/accept-env.ts)使用临时数据目录，验证 WebSocket 来源、离线与恢复、重启后工作区数据保留。[Rust CI](../../../.github/workflows/ci-rust.yml)在 Linux 上检查守护进程、源码归档、许可证并执行可移植的回归测试，格式和 Clippy 结果仅供参考。[移动端 CI](../../../.github/workflows/ci-native.yml)先在 iOS 模拟器上启动未签名应用，再构建和检查 Android 调试 APK。iOS 模拟器冷启动最多等待六分钟，安装、启动和关闭都使用启动时返回的同一设备标识。相关原生输入发生变化时提前执行专项任务。PR 检查不接入签名密钥、个人运行器或真实模型凭据。界面渲染、平台行为、外部 Agent、升级与持久化恢复仍按[验收分级](#验收分级)另行验证。
 
 ### 合并规则与故障恢复
 

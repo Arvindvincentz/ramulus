@@ -26,12 +26,18 @@ jobs:
           app="$RUNNER_TEMP/ios/DerivedData/Build/Products/Debug-iphonesimulator/App.app"
           node apps/mobile/scripts/verify-package.mjs "$app"
           echo "SIMULATOR_APP=$app" >> "$GITHUB_ENV"
-      - id: boot
-        run: pnpm accept:mobile boot --platform ios --headless
-      - run: pnpm accept:mobile install --platform ios --app "$SIMULATOR_APP"
-      - run: pnpm accept:mobile launch --platform ios
+      - name: Boot the Simulator and record its device ID
+        id: boot
+        run: |
+          set -euo pipefail
+          device=$(pnpm --silent accept:mobile boot --platform ios --headless --timeout 6m --json |
+            jq -er 'select(.ok and .platform == "ios") | .deviceId')
+          [[ "$device" =~ ^[0-9A-Fa-f-]{36}$ ]]
+          echo "SIMULATOR_UDID=$device" >> "$GITHUB_ENV"
+      - run: pnpm accept:mobile install --platform ios --device "$SIMULATOR_UDID" --app "$SIMULATOR_APP"
+      - run: pnpm accept:mobile launch --platform ios --device "$SIMULATOR_UDID"
       - if: always() && steps.boot.outcome == 'success'
-        run: pnpm accept:mobile shutdown --platform ios
+        run: pnpm accept:mobile shutdown --platform ios --device "$SIMULATOR_UDID"
 
   android:
     name: Android debug APK

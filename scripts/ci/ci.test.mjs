@@ -184,6 +184,10 @@ test("the main ruleset pins the single gate to GitHub Actions and requires the q
 
 test("native jobs consume one shared mobile build and have no release credentials", () => {
   const native = readFileSync(new URL("../../.github/workflows/ci-native.yml", import.meta.url), "utf8");
+  assert.match(native, /boot --platform ios --headless --timeout 6m --json/);
+  for (const command of ["install", "launch", "shutdown"]) {
+    assert.ok(native.includes(`accept:mobile ${command} --platform ios --device "$SIMULATOR_UDID"`));
+  }
   assert.equal(native.match(/--skip-web-build/g).length, 2);
   assert.equal(native.match(/name: ci-mobile-bundle/g).length, 2);
   assert.doesNotMatch(native, /secrets\.|id-token:\s*write/);

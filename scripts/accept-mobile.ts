@@ -433,11 +433,11 @@ interface SimctlListJson {
 }
 
 function readSimctlJson(xcrunBin: string, subArgs: readonly string[]): SimctlListJson {
-  const out = runCmd(xcrunBin, ["simctl", "list", ...subArgs, "--json"], { timeoutMs: 15_000 });
+  const out = runCmd(xcrunBin, ["simctl", "list", ...subArgs, "--json"]);
   return JSON.parse(out) as SimctlListJson;
 }
 
-function listIosSimulators(xcrunBin: string | null): MobileDeviceEntry[] {
+function listIosSimulators(xcrunBin: string | null, options?: { required: boolean }): MobileDeviceEntry[] {
   if (!xcrunBin) return [];
   try {
     const data = readSimctlJson(xcrunBin, ["devices", "available"]);
@@ -457,7 +457,9 @@ function listIosSimulators(xcrunBin: string | null): MobileDeviceEntry[] {
       }
     }
     return out;
-  } catch {
+  } catch (error) {
+    // An inventory failure must never look like an empty pool when choosing or creating a device.
+    if (options?.required) throw error;
     return [];
   }
 }
@@ -482,7 +484,7 @@ function resolveBootedAndroidSerial(adbBin: string, requested?: string): string 
 }
 
 function resolveBootedIosUdid(xcrunBin: string, requested?: string): string {
-  const sims = listIosSimulators(xcrunBin).filter((d) => d.state === "booted");
+  const sims = listIosSimulators(xcrunBin, { required: true }).filter((d) => d.state === "booted");
   if (sims.length === 0) {
     throw new Error("No booted iOS Simulator found. Run `pnpm accept:mobile boot --platform ios` first.");
   }
@@ -889,7 +891,7 @@ async function cmdBoot(parsed: ParsedFlags): Promise<void> {
   const xcrunBin = resolveXcrunBin();
   if (!xcrunBin) throw new Error("iOS Simulator requires macOS with Xcode command line tools (`xcrun simctl`).");
 
-  let sims = listIosSimulators(xcrunBin);
+  let sims = listIosSimulators(xcrunBin, { required: true });
   const alreadyBooted = sims.filter((s) => s.state === "booted");
   const matchingBooted = requested
     ? alreadyBooted.find((s) => s.id === requested || s.name.toLowerCase() === requested.toLowerCase())
@@ -1182,7 +1184,7 @@ async function cmdLaunch(parsed: ParsedFlags): Promise<void> {
   if (clearData) {
     spawnSync(xcrunBin, ["simctl", "terminate", udid, bundleId], { stdio: "ignore" });
   }
-  runCmd(xcrunBin, ["simctl", "launch", udid, bundleId], { timeoutMs: 20_000 });
+  runCmd(xcrunBin, ["simctl", "launch", udid, bundleId]);
   if (deepLink) {
     await delay(500);
     openUrlOnDevice("ios", udid, deepLink, bundleId);
@@ -2338,7 +2340,7 @@ async function cmdShutdown(parsed: ParsedFlags): Promise<void> {
   const xcrunBin = resolveXcrunBin();
   if (!xcrunBin) throw new Error("`xcrun` not found.");
   const udid = resolveBootedIosUdid(xcrunBin, requestedDevice);
-  runCmd(xcrunBin, ["simctl", "shutdown", udid], { timeoutMs: 20_000 });
+  runCmd(xcrunBin, ["simctl", "shutdown", udid]);
   emit({ ok: true, platform: "ios", deviceId: udid, shutdown: true }, json, [
     `[accept:mobile] Shut down iOS Simulator ${udid}`,
   ]);
