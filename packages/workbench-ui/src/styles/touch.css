@@ -521,6 +521,13 @@
   .turn-foot .msg-acts {
     transform: translateY(0);
   }
+  .sbb[data-tree] .row > .row-pill > .hov > .hov-in {
+    overflow: visible;
+  }
+  .sbb[data-tree] .ws-wt-owner-dot,
+  .sbb[data-tree] .ws-wt-owner-dot ~ .row-chev {
+    order: 0;
+  }
 }
 
 :root:is([data-hover="none"], [data-pointer="coarse"])
@@ -569,9 +576,18 @@
   -webkit-backdrop-filter: none;
 }
 
+:root:is([data-hover="none"], [data-pointer="coarse"]) .sbb[data-tree] .row > .row-pill > .hov > .hov-in {
+  overflow: visible;
+}
+
 :root:is([data-hover="none"], [data-pointer="coarse"]) .sbb[data-tree] .row > .row-pill > .hov > .hov-in > * {
   opacity: 1;
   transform: none;
+}
+
+:root:is([data-hover="none"], [data-pointer="coarse"]) .sbb[data-tree] .ws-wt-owner-dot,
+:root:is([data-hover="none"], [data-pointer="coarse"]) .sbb[data-tree] .ws-wt-owner-dot ~ .row-chev {
+  order: 0;
 }
 
 :root:is([data-hover="none"], [data-pointer="coarse"])
@@ -1056,6 +1072,20 @@
   .resizer {
     --resizer-hit-w: 24px;
   }
+  .sbb[data-tree] .row.ws {
+    --owner-secondary: none;
+  }
+  .sbb[data-tree] .ws-wt-owner-dot {
+    width: 26px;
+    height: 26px;
+    min-width: 26px;
+    min-height: 26px;
+  }
+  .sbb[data-tree] .ws-wt-owner-dot::after {
+    content: "";
+    position: absolute;
+    inset: -9px -4px -9px -14px;
+  }
   .sbb[data-tree] .row-chev {
     width: 26px;
     height: 26px;
@@ -1489,6 +1519,20 @@
   }
   .resizer {
     --resizer-hit-w: 24px;
+  }
+  .sbb[data-tree] .row.ws {
+    --owner-secondary: none;
+  }
+  .sbb[data-tree] .ws-wt-owner-dot {
+    width: 26px;
+    height: 26px;
+    min-width: 26px;
+    min-height: 26px;
+  }
+  .sbb[data-tree] .ws-wt-owner-dot::after {
+    content: "";
+    position: absolute;
+    inset: -9px -4px -9px -14px;
   }
   .sbb[data-tree] .row-chev {
     width: 26px;

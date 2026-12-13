@@ -2403,7 +2403,7 @@ export const WorkbenchSidebarBody = memo(function WorkbenchSidebarBody() {
                             aria={joinLocalizedClauses([ws.name, project.name, hostName], locale)}
                             tip={[
                               wtOwnerTip,
-                              (hostName || creator) && ws.branch && ws.name !== ws.branch ? ws.branch : null,
+                              ws.branch && ws.name !== ws.branch ? ws.branch : null,
                               depth >= 2 && parentBranch ? t("wt.lineageFrom", { branch: parentBranch }) : null,
                               ws.path,
                             ]

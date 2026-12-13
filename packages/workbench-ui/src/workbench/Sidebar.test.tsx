@@ -352,6 +352,8 @@ describe("rebuilt destination sidebars", () => {
       try {
         render(<Workbench store={store} platform={webPlatform()} storageKey={null} synthetic />);
         const row = await screen.findByRole("treeitem", { name: /^渲染器实验/ });
+        const mainRow = screen.getByRole("treeitem", { name: /^主检出，Ramulus/ });
+        expect(mainRow.getAttribute("data-tip")).toContain("main");
         const group = row.closest(".sb-ws-group")!;
         expect(group.querySelector('[data-node="a:a-scroll"]')).toBeTruthy();
         expect(group.querySelector('[data-node="a:a-composer"]')).toBeTruthy();

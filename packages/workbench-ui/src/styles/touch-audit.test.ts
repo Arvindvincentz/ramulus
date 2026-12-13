@@ -117,6 +117,7 @@ describe("Phase 2 touch CSS guard & hover isolation audit", () => {
   const indexCss = readFileSync(resolve(STYLES_DIR, "index.css"), "utf8");
   const controlsCss = readFileSync(resolve(STYLES_DIR, "controls.css"), "utf8");
   const mobileCss = readFileSync(resolve(STYLES_DIR, "mobile.css"), "utf8");
+  const sidebarCss = readFileSync(resolve(STYLES_DIR, "sidebar.css"), "utf8");
   const touchCss = readFileSync(resolve(STYLES_DIR, "touch.css"), "utf8");
   const threadCss = readFileSync(resolve(STYLES_DIR, "thread.css"), "utf8");
   const workbenchCss = readFileSync(resolve(STYLES_DIR, "workbench.css"), "utf8");
@@ -271,5 +272,27 @@ describe("Phase 2 touch CSS guard & hover isolation audit", () => {
     // Accessibility: reduced motion & reduced transparency
     expect(touchCss).toContain("@media (prefers-reduced-motion: reduce)");
     expect(touchCss).toContain("@media (prefers-reduced-transparency: reduce)");
+  });
+
+  it("keeps sidebar worktree creator shortcuts borderless, aligned, and 44px-padded on coarse pointers without bloating rows", () => {
+    // Base creator shortcut stays transparent at rest, sizes its mark explicitly, and dims only the mark when archived
+    expect(sidebarCss).not.toContain("--owner-target: 44px;");
+    expect(sidebarCss).not.toMatch(/\.ws-wt-owner-dot\s*>\s*\.amark\s*\{[^}]*transform:\s*scale\(/);
+    expect(sidebarCss).toMatch(/\.ws-wt-owner-dot\s*\{[^}]*background:\s*transparent;/);
+    expect(sidebarCss).toContain(".ws-wt-owner-dot.is-archived > .amark");
+    expect(sidebarCss).not.toMatch(/\.ws-wt-owner-dot\.is-archived\s*\{/);
+
+    // Narrow workspace title containers collapse branch chips before leaving icon-only stubs
+    expect(sidebarCss).toContain("container: ws-title / inline-size;");
+    expect(sidebarCss).toContain("@container ws-title (width < 180px)");
+    expect(sidebarCss).toContain("@container ws-title (width < 250px)");
+    expect(sidebarCss).toContain('.sbb[data-tree="rails"] .ws-two:has(.l1 > .tag) .l2:has(.ws-br)');
+
+    // Touch / no-hover keeps natural trailing order ([creator] [count] [...] [>]) and uses 26px visual circles + ::after hit pads
+    expect(touchCss).toContain(".sbb[data-tree] .ws-wt-owner-dot,");
+    expect(touchCss).toContain(".sbb[data-tree] .ws-wt-owner-dot ~ .row-chev");
+    expect(touchCss).toContain(".sbb[data-tree] .ws-wt-owner-dot::after");
+    expect(touchCss).toContain(".sbb[data-tree] .row > .row-pill > .hov > .hov-in");
+    expect(sidebarCss).toContain(".sbb[data-tree] .ws-wt-owner-dot::after");
   });
 });

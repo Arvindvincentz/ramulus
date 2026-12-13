@@ -1184,7 +1184,11 @@
 
 /* Prevent legacy `.row:focus-within .hov` rule in shell.css from triggering on plain row focus */
 @media (hover: hover) and (pointer: fine) {
-  .sbb[data-tree] .row:focus-within:not(:hover, .menu-open) > .row-pill > .hov:not(:focus-within) {
+  :root:not([data-hover="none"], [data-pointer="coarse"])
+    .sbb[data-tree]
+    .row:focus-within:not(:hover, .menu-open)
+    > .row-pill
+    > .hov:not(:focus-within) {
     grid-template-columns: 0fr;
     margin-inline-start: calc(-1 * var(--row-pill-gap, 7px));
     visibility: hidden;
@@ -1331,6 +1335,7 @@
 
 /* ── Workspace cell (.ws-two) inside Workbench rails tree ─────────────────── */
 .sbb[data-tree="rails"] .ws-two {
+  container: ws-title / inline-size;
   flex: 1;
   min-width: 0;
   overflow: hidden;
@@ -1363,7 +1368,7 @@
   display: inline-block;
   flex: 0 0 auto;
   min-width: 0;
-  max-width: 84px;
+  max-width: 98px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -2153,13 +2158,15 @@
     position: absolute;
     inset: -9px -3px;
   }
-  .sbb[data-tree] .row > .row-pill {
+  .sbb[data-tree] .row > .row-pill,
+  .sbb[data-tree] .row.ws > .row-pill {
     min-height: 38px;
   }
   .sbb[data-tree] .row.agent > .row-pill {
     min-height: 40px;
   }
   .sbb[data-tree] .row .hov :is(.ibtn, .ic) {
+    position: relative;
     width: 26px;
     height: 26px;
     min-width: 26px;
@@ -2169,6 +2176,20 @@
     content: "";
     position: absolute;
     inset: -9px -3px;
+  }
+  .sbb[data-tree] .row.ws {
+    --owner-secondary: none;
+  }
+  .sbb[data-tree] .ws-wt-owner-dot {
+    width: 26px;
+    height: 26px;
+    min-width: 26px;
+    min-height: 26px;
+  }
+  .sbb[data-tree] .ws-wt-owner-dot::after {
+    content: "";
+    position: absolute;
+    inset: -9px -4px -9px -14px;
   }
   .sbb[data-tree] .row-chev {
     width: 26px;
@@ -2205,13 +2226,15 @@
     position: absolute;
     inset: -9px -3px;
   }
-  .sbb[data-tree] .row > .row-pill {
+  .sbb[data-tree] .row > .row-pill,
+  .sbb[data-tree] .row.ws > .row-pill {
     min-height: 38px;
   }
   .sbb[data-tree] .row.agent > .row-pill {
     min-height: 40px;
   }
   .sbb[data-tree] .row .hov :is(.ibtn, .ic) {
+    position: relative;
     width: 26px;
     height: 26px;
     min-width: 26px;
@@ -2221,6 +2244,20 @@
     content: "";
     position: absolute;
     inset: -9px -3px;
+  }
+  .sbb[data-tree] .row.ws {
+    --owner-secondary: none;
+  }
+  .sbb[data-tree] .ws-wt-owner-dot {
+    width: 26px;
+    height: 26px;
+    min-width: 26px;
+    min-height: 26px;
+  }
+  .sbb[data-tree] .ws-wt-owner-dot::after {
+    content: "";
+    position: absolute;
+    inset: -9px -4px -9px -14px;
   }
   .sbb[data-tree] .row-chev {
     width: 26px;
@@ -2747,21 +2784,19 @@
   background: color-mix(in oklab, var(--danger) 14%, transparent);
 }
 
-/* Keep the creator shortcut still as the workspace actions slide into view. */
-.ws-wt-owner-dot ~ .row-chev {
-  order: 2;
-}
-
 .ws-wt-owner-dot {
+  position: relative;
   display: inline-flex;
   flex: none;
-  order: 1;
   align-items: center;
   justify-content: center;
-  width: var(--owner-target, 24px);
-  height: var(--owner-target, 24px);
+  width: max(22px, calc(var(--row-sidebar, 32px) - 8px));
+  height: max(22px, calc(var(--row-sidebar, 32px) - 8px));
+  padding: 0;
+  border: 0;
   border-radius: var(--radius-round);
-  background: var(--chrome-dot-ring, var(--sidebar));
+  background: transparent;
+  cursor: pointer;
   transition:
     background var(--motion-feedback) var(--ease-standard),
     transform var(--motion-feedback) var(--ease-standard);
@@ -2772,30 +2807,57 @@
 }
 
 .ws-wt-owner-dot:active {
+  background: var(--press-wash);
   transform: scale(var(--press-scale-icon));
 }
 
+/* Keep the creator shortcut still as the desktop hover action drawer slides into view. */
 @media (hover: hover) and (pointer: fine) {
-  .ws-wt-owner-dot:hover {
-    background: var(--hover);
+  .ws-wt-owner-dot {
+    order: 1;
   }
-}
 
-:root[data-pointer="coarse"] .row.ws {
-  --owner-target: 44px;
-  --owner-secondary: none;
-}
+  .ws-wt-owner-dot ~ .row-chev {
+    order: 2;
+  }
 
-@media (pointer: coarse) {
-  .row.ws {
-    --owner-target: 44px;
-    --owner-secondary: none;
+  .ws-wt-owner-dot:hover {
+    background: color-mix(in oklab, var(--text) 8%, transparent);
+  }
+
+  .ws-wt-owner-dot:hover > .amark .logo.mono img {
+    opacity: 0.94;
+  }
+
+  .ws-wt-owner-dot.is-archived:hover > .amark {
+    opacity: 0.78;
   }
 }
 
 .ws-wt-owner-dot > .amark {
-  transform: scale(0.76);
-  transform-origin: center;
+  --amark-size: 15px;
+  width: var(--amark-size);
+  height: var(--amark-size);
+  transition: opacity var(--motion-feedback) var(--ease-standard);
+}
+
+.ws-wt-owner-dot > .amark .logo {
+  width: var(--amark-size);
+  height: var(--amark-size);
+}
+
+.ws-wt-owner-dot > .amark .logo.ramulus :is(img, .brand-mark) {
+  width: calc(var(--amark-size) + 1px);
+  height: calc(var(--amark-size) + 1px);
+}
+
+.ws-wt-owner-dot > .amark .logo.mono img {
+  opacity: 0.78;
+  transition: opacity var(--motion-feedback) var(--ease-standard);
+}
+
+:root[data-appearance="dark"] .ws-wt-owner-dot > .amark .logo.mono img {
+  opacity: 0.88;
 }
 
 .ws-wt-owner-dot > .amark .ov {
@@ -2807,27 +2869,30 @@
   mask-image: none;
 }
 
-.ws-wt-owner-dot.is-archived {
-  opacity: 0.48;
-  filter: grayscale(0.4);
+.ws-wt-owner-dot.is-archived > .amark {
+  opacity: 0.5;
+  filter: grayscale(0.45);
 }
 
 .sbb[data-tree="rails"] .row.ws > .row-pill:has(> .ws-wt-owner-dot) {
   container: worktree / inline-size;
 }
 
-.sbb[data-tree="rails"] .ws-two:has(~ .ws-wt-owner-dot) {
-  container: worktree-title / inline-size;
-}
-
-/* Leave enough room for the worktree name before adding a branch chip. */
-@container worktree-title (width < 180px) {
+/* Leave enough room for workspace names (and Main checkout tags) before showing a branch chip. */
+@container ws-title (width < 180px) {
   .sbb[data-tree="rails"] .ws-two .l2:has(.ws-br) {
     display: none;
   }
 }
 
-@container worktree (width < 300px) {
+@container ws-title (width < 250px) {
+  .sbb[data-tree="rails"] .ws-two:has(.l1 > .tag) .l2:has(.ws-br),
+  .sbb[data-tree="rails"] .row.ws.is-wt-child .ws-two .l2:has(.ws-br) {
+    display: none;
+  }
+}
+
+@container worktree (width < 240px) {
   .sbb[data-tree] .row.ws > .row-pill > .ws-wt-owner-dot ~ .row-meta-slot {
     display: var(--owner-secondary, grid);
   }
@@ -2948,6 +3013,9 @@
   .sbb[data-tree] .row > .row-pill > .row-meta-slot,
   .sbb[data-tree] .row-chev,
   .sbb[data-tree] .row-chev .i,
+  .ws-wt-owner-dot,
+  .ws-wt-owner-dot > .amark,
+  .ws-wt-owner-dot > .amark .logo.mono img,
   .sbb[data-tree] .row > .row-pill > .idtw > .amark[data-state="running"] {
     animation: none;
     transition: none;
