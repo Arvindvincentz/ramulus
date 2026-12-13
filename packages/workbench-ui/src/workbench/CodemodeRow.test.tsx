@@ -235,11 +235,6 @@ describe("CodemodeRow thread rendering", () => {
         { ...runningCm, turnId: "t-run" },
       ],
     );
-    const progress = container.querySelector<HTMLButtonElement>(".step-group > .cluster-line")!;
-    expect(progress.getAttribute("aria-expanded")).toBe("false");
-    expect(progress.textContent).toContain("bash");
-    expect(container.querySelector(".cm-live-peek")).toBeNull();
-    fireEvent.click(progress);
     expect(container.querySelector(".cm-live-peek")?.textContent).toContain("pnpm test");
     expect(container.querySelector(".cm-count-pill.is-run")?.textContent).toContain("1 进行中");
 

@@ -110,7 +110,7 @@ export interface OptimisticSend {
   steer?: boolean;
 }
 
-export type FoldableStepEntry = Extract<Entry, { k: "think" | "tools" }>;
+type FoldableStepEntry = Extract<Entry, { k: "think" | "tools" }>;
 
 /** Level-1 blocks inside an expanded Level-0 turn work summary (`Worked for ...`). */
 export type FoldBlock =
@@ -473,18 +473,6 @@ function isFoldableEntry(e: Entry): boolean {
   }
 }
 
-export function stepCluster(
-  first: FoldableStepEntry,
-  entries: FoldableStepEntry[],
-): Extract<FoldBlock, { kind: "cluster" }> {
-  return {
-    kind: "cluster",
-    id: `cluster:${first.id}`,
-    entries,
-    stats: statsOfEntries(entries),
-  };
-}
-
 /** Organizes a folded turn's pre-answer trace into Level-1 commentary, standalone steps & Level-2 clusters. */
 function buildFoldBlocks(run: readonly Entry[]): FoldBlock[] {
   const blocks: FoldBlock[] = [];
@@ -496,7 +484,12 @@ function buildFoldBlocks(run: readonly Entry[]): FoldBlock[] {
     if (atomicSteps === 1 && pending[0]) {
       blocks.push({ kind: "single", entry: pending[0] });
     } else if (pending[0]) {
-      blocks.push(stepCluster(pending[0], pending));
+      blocks.push({
+        kind: "cluster",
+        id: `cluster:${pending[0].id}`,
+        entries: pending,
+        stats: statsOfEntries(pending),
+      });
     }
     pending = [];
   };

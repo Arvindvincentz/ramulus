@@ -772,7 +772,6 @@ export const de: Record<keyof typeof zhCN, string> = {
   "thread.compactBefore": "Vorher {n} Tokens",
   "thread.compactAfter": "Danach {n} Tokens",
   "thread.compactRange": "{before} → {after} Tokens",
-  "thread.toolCalls": "{n, plural, one {# Werkzeugaufruf} other {# Werkzeugaufrufe}}",
   "think.doneShort": "Gedankengang",
   "duration.s": "{s} s",
   "duration.m": "{m} Min.",

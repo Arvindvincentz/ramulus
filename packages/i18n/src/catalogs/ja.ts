@@ -761,7 +761,6 @@ export const ja: Record<keyof typeof zhCN, string> = {
   "thread.compactBefore": "圧縮前 {n} トークン",
   "thread.compactAfter": "圧縮後 {n} トークン",
   "thread.compactRange": "{before} → {after} トークン",
-  "thread.toolCalls": "ツール呼び出し {n} 回",
   "think.doneShort": "思考プロセス",
   "duration.s": "{s} 秒",
   "duration.m": "{m} 分",

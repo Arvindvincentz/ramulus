@@ -1,5 +1,5 @@
 // Pet Turn Detail Inspector: reuses Workbench's shared `<ThreadView>` message stream
-// (UserBubble, Think, ToolRow/StepCluster, Plan, Prose, Live, Fail) for familiar,
+// (UserBubble, Think, ToolRow/activity-stack, Plan, Prose, Live, Fail) for familiar,
 // high-craft turn inspection paired with a compact summary header & opt-in Raw JSON view.
 import "./pet-dest-styles.ts";
 import { type PetArtifact, type PetTurn, petFsWorkspaceId } from "@ramulus/core";

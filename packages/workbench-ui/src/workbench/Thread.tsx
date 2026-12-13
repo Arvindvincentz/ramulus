@@ -66,13 +66,11 @@ import {
   diffCounts,
   type Entry,
   entryKey,
-  type FoldableStepEntry,
   type FoldBlock,
   formatToolInput,
   type OptimisticSend,
   sameEntry,
   shouldShowTurnStatus,
-  stepCluster,
   type ToolCallItem,
   tailLines,
   textExcerpt,
@@ -320,7 +318,7 @@ function entryContainsId(entry: Entry, targetId: string): boolean {
 
 function unitContainsId(unit: ThreadUnit, targetId: string): boolean {
   if (unit.kind === "single") return entryContainsId(unit.entry, targetId);
-  return unit.progress?.id === targetId || unit.cluster.entries.some((entry) => entryContainsId(entry, targetId));
+  return unit.entries.some((entry) => entryContainsId(entry, targetId));
 }
 
 function itemFindState(id: string, meta: ThreadMeta): "active" | "match" | undefined {
@@ -1773,114 +1771,153 @@ const ThinkBody = memo(function ThinkBody({
   );
 });
 
-type Cluster = Extract<FoldBlock, { kind: "cluster" }>;
-type LiveEntry = Extract<Entry, { k: "live" }>;
-
-function stepSummary(t: ReturnType<typeof useT>, stats: WorkStats, reasoning: boolean) {
-  if (!reasoning) return formatWorkCounts(t, stats);
-  const thought = t("think.doneShort");
-  return stats.stepCount ? [thought, t("thread.toolCalls", { n: stats.stepCount })].join(" · ") : thought;
-}
-
-/** Render tools directly beside thoughts, without an extra disclosure per tool batch. */
-function StepRows({
-  entries,
+function Tools({
+  e,
   actions,
   meta,
-  freshIds,
+  fresh,
+  findState,
+  autoExpandKey,
 }: {
-  entries: FoldableStepEntry[];
+  e: Extract<Entry, { k: "tools" }>;
   actions: ThreadActions;
   meta: ThreadMeta;
-  freshIds?: ReadonlySet<string> | undefined;
+  fresh: boolean;
+  findState?: "active" | "match" | undefined;
+  autoExpandKey?: string | null | undefined;
 }) {
-  return entries.map((entry) =>
-    entry.k === "tools" ? (
-      entry.items.map((it) => (
+  const t = useT();
+  // A sequential tool batch has idle gaps between calls. Choose its default on
+  // first display so a status change never opens or closes the reader's list.
+  const initiallyLive = useRef(e.live).current;
+  const [o, toggle] = useFindAwareOpen(actions.agent.id, `tools:${e.id}`, initiallyLive, autoExpandKey);
+  const summaryText = formatWorkCounts(t, e.stats);
+  const label = e.live ? t("tool.running", { what: summaryText }) : summaryText;
+
+  // Track which tool call IDs existed on first sight of this group so newly spawned calls glide in.
+  const seenToolsRef = useRef<Set<string> | null>(null);
+  if (seenToolsRef.current === null) {
+    seenToolsRef.current = new Set(e.items.map((x) => x.id));
+  }
+  const seenTools = seenToolsRef.current;
+
+  // Single standalone completed tool renders directly on 1 crisp line (avoid redundant wrapper).
+  if (!initiallyLive && e.items.length === 1 && e.items[0]) {
+    const single = e.items[0];
+    return (
+      <div className="m tight" data-fresh={fresh ? "true" : undefined}>
         <ToolRow
-          key={it.id}
-          item={it}
+          item={single}
           actions={actions}
-          live={it.status === "running"}
-          fresh={freshIds?.has(it.id) ?? false}
-          findState={itemFindState(it.id, meta)}
-          autoExpandKey={itemAutoExpandKey(it.id, meta)}
+          live={e.live}
+          findState={itemFindState(single.id, meta)}
+          autoExpandKey={itemAutoExpandKey(single.id, meta)}
         />
-      ))
-    ) : (
-      <Think
-        key={entry.id}
-        e={entry}
-        actions={actions}
-        fresh={freshIds?.has(entry.id) ?? false}
-        findState={itemFindState(entry.id, meta)}
-        autoExpandKey={itemAutoExpandKey(entry.id, meta)}
-      />
-    ),
+      </div>
+    );
+  }
+
+  return (
+    <div
+      className="m tight"
+      data-find-entry={!o ? e.id : undefined}
+      data-find-hit={!o ? findState : undefined}
+      data-live={e.live ? "true" : undefined}
+      data-fresh={fresh ? "true" : undefined}
+    >
+      <button
+        ref={e.live ? trackMotionVisibility : undefined}
+        type="button"
+        className={`act-line${e.live ? " is-live" : ""}`}
+        aria-expanded={o}
+        onClick={toggle}
+      >
+        <span className="act-ico">
+          <ThreadIcon kind="cluster" live={e.live} />
+        </span>
+        <span className="act-title">
+          <ActivityLabel active={e.live}>{label}</ActivityLabel>
+        </span>
+        <WorkBadges stats={e.stats} />
+        <Icon name="chev" cls="chv xs" />
+      </button>
+      <Collapsible open={o} className="act-collapse">
+        <div className="act-body">
+          {e.items.map((x) => (
+            <ToolRow
+              key={x.id}
+              item={x}
+              actions={actions}
+              live={x.status === "running"}
+              fresh={!seenTools.has(x.id)}
+              findState={itemFindState(x.id, meta)}
+              autoExpandKey={itemAutoExpandKey(x.id, meta)}
+            />
+          ))}
+        </div>
+      </Collapsible>
+    </div>
   );
 }
 
-/** The current phase doubles as the disclosure, avoiding a second activity strip. */
+/** Level-2 collapsible step cluster inside an expanded Level-0 turn work trace. */
 function StepCluster({
   cluster,
   actions,
   meta,
-  progress,
-  freshIds,
 }: {
-  cluster: Cluster;
+  cluster: Extract<FoldBlock, { kind: "cluster" }>;
   actions: ThreadActions;
   meta: ThreadMeta;
-  progress?: LiveEntry | undefined;
-  freshIds?: ReadonlySet<string>;
 }) {
   const t = useT();
-  const { entries, stats } = cluster;
-  let autoExpandKey: string | null = null;
-  let findState: "match" | "active" | undefined;
-  if (meta.activeFindEntryId || meta.findMatchEntryIds?.size || meta.findAutoExpandEntryIds?.size) {
-    for (const entry of entries) {
-      const state = findStateOfEntry(entry, meta);
-      if (state === "active") {
-        findState = state;
-        autoExpandKey = meta.activeFindEntryId ?? null;
-        break;
-      }
-      findState ??= state;
-      autoExpandKey ??= findAutoExpandTargetInEntry(entry, meta);
-    }
-  }
-  const [open, toggle] = useFindAwareOpen(actions.agent.id, cluster.id, false, autoExpandKey);
+  const clusterAutoExpand =
+    cluster.entries.map((sub) => findAutoExpandTargetInEntry(sub, meta)).find((k) => k !== null) ?? null;
+  const [o, toggle] = useFindAwareOpen(actions.agent.id, cluster.id, false, clusterAutoExpand);
+  const summaryText = formatWorkCounts(t, cluster.stats) || t("tool.process");
+  const clusterFindState = !o
+    ? cluster.entries.reduce<"active" | "match" | undefined>((acc, sub) => {
+        const s = findStateOfEntry(sub, meta);
+        if (s === "active") return "active";
+        return acc ?? s;
+      }, undefined)
+    : undefined;
+
   return (
-    <div
-      className={freshIds ? "m tight work-cluster step-group" : "work-cluster"}
-      data-live={progress ? "true" : undefined}
-      data-find-entry={!open ? entries[0]?.id : undefined}
-      data-find-hit={!open ? findState : undefined}
-    >
-      <button type="button" className="act-line cluster-line" aria-expanded={open} onClick={toggle}>
-        {progress ? (
-          <Live e={progress} groupStats={stats} />
-        ) : (
-          <>
-            <span className="act-ico">
-              <ThreadIcon kind="cluster" />
-            </span>
-            <span className="ell">
-              {stepSummary(
-                t,
-                stats,
-                entries.some((entry) => entry.k === "think"),
-              )}
-            </span>
-            <WorkBadges stats={stats} />
-          </>
-        )}
+    <div className="work-cluster" data-find-hit={clusterFindState}>
+      <button type="button" className="act-line cluster-line" aria-expanded={o} onClick={toggle}>
+        <span className="act-ico">
+          <ThreadIcon kind="cluster" />
+        </span>
+        <span className="act-title">{summaryText}</span>
+        <WorkBadges stats={cluster.stats} />
         <Icon name="chev" cls="chv xs" />
       </button>
-      <Collapsible open={open} className="act-collapse">
+      <Collapsible open={o} className="act-collapse">
         <div className="act-body cluster-body">
-          <StepRows entries={entries} actions={actions} meta={meta} freshIds={freshIds} />
+          {cluster.entries.map((entry) =>
+            entry.k === "tools" ? (
+              entry.items.map((it) => (
+                <ToolRow
+                  key={it.id}
+                  item={it}
+                  actions={actions}
+                  live={false}
+                  findState={itemFindState(it.id, meta)}
+                  autoExpandKey={itemAutoExpandKey(it.id, meta)}
+                />
+              ))
+            ) : (
+              <Think
+                key={entry.id}
+                e={entry}
+                actions={actions}
+                fresh={false}
+                findState={itemFindState(entry.id, meta)}
+                autoExpandKey={itemAutoExpandKey(entry.id, meta)}
+              />
+            ),
+          )}
         </div>
       </Collapsible>
     </div>
@@ -2313,10 +2350,10 @@ function CompactNote({
 }
 
 /** Rich single-line live execution strip: settled phase icon & label, active target, progress stats & 0s+ clock. */
-function Live({ e, groupStats }: { e: LiveEntry; groupStats?: WorkStats }) {
+function Live({ e }: { e: Extract<Entry, { k: "live" }> }) {
   const t = useT();
   const a = useSettledActivity(e.activity);
-  const reasoning = useStreamingItem(e.reasoning, !groupStats && a.kind === "thinking");
+  const reasoning = useStreamingItem(e.reasoning, a.kind === "thinking");
   const waiting = a.kind === "approval" || a.kind === "question";
   const replying = a.kind === "replying";
 
@@ -2332,7 +2369,7 @@ function Live({ e, groupStats }: { e: LiveEntry; groupStats?: WorkStats }) {
     case "thinking":
       phaseIcon = "think";
       verbLabel = t("live.thinking");
-      if (!groupStats) detailText = reasoning ? textExcerpt(reasoning.text, true, 72) : a.preview;
+      detailText = reasoning ? textExcerpt(reasoning.text, true, 72) : a.preview;
       break;
     case "replying":
       phaseIcon = "reply";
@@ -2374,11 +2411,11 @@ function Live({ e, groupStats }: { e: LiveEntry; groupStats?: WorkStats }) {
 
   const ariaLabel = detailText ? `${verbLabel} · ${detailText}` : verbLabel;
   const activityKey = a.kind === "tool" ? `tool:${a.toolKind}` : a.kind;
-  const stats = groupStats ?? e.stats;
-  const hasStats = !replying && stats.stepCount > 0;
+  const hasStats = !replying && e.stats.stepCount > 0;
+  const hasDiff = e.stats.diffStats.add > 0 || e.stats.diffStats.del > 0;
 
   return (
-    <span
+    <div
       ref={waiting ? undefined : trackMotionVisibility}
       className="live"
       data-s={waiting ? "waiting" : "running"}
@@ -2408,12 +2445,17 @@ function Live({ e, groupStats }: { e: LiveEntry; groupStats?: WorkStats }) {
       {hasStats ? (
         <span className="live-digest" aria-hidden="true">
           <span className="live-digest-sep">·</span>
-          <span>{t(groupStats ? "thread.toolCalls" : "live.stepsDone", { n: stats.stepCount })}</span>
-          <WorkBadges stats={stats} />
+          <span>{t("live.stepsDone", { n: e.stats.stepCount })}</span>
+          {hasDiff ? (
+            <span className="diffn">
+              {e.stats.diffStats.add > 0 ? <span className="p">+{e.stats.diffStats.add}</span> : null}
+              {e.stats.diffStats.del > 0 ? <span className="m">−{e.stats.diffStats.del}</span> : null}
+            </span>
+          ) : null}
         </span>
       ) : null}
       {replying ? null : <Elapsed since={e.startedAt} cls="el" />}
-    </span>
+    </div>
   );
 }
 
@@ -2434,16 +2476,10 @@ function Fold({
   autoExpandKey?: string | null | undefined;
 }) {
   const t = useT();
-  const only = e.blocks.length === 1 ? e.blocks[0] : null;
-  const [o, toggle] = useFindAwareOpen(
-    actions.agent.id,
-    only?.kind === "cluster" ? only.id : e.id,
-    false,
-    autoExpandKey,
-  );
+  const [o, toggle] = useFindAwareOpen(actions.agent.id, `fold:${e.turnId}`, false, autoExpandKey);
   const workedTitle =
     e.seconds !== null ? t("turn.worked", { dur: formatHumanDuration(t, e.seconds) }) : t("tool.process");
-  const digest = stepSummary(t, e.stats, e.reasoningCount > 0);
+  const digest = formatWorkCounts(t, e.stats);
 
   return (
     <div
@@ -2494,15 +2530,29 @@ function Fold({
                   </div>
                 );
               case "single":
-                return <StepRows key={block.entry.id} entries={[block.entry]} actions={actions} meta={meta} />;
-              case "cluster":
-                return only ? (
-                  <div className="cluster-body" key={block.id}>
-                    <StepRows entries={block.entries} actions={actions} meta={meta} />
-                  </div>
+                return block.entry.k === "tools" ? (
+                  block.entry.items.map((it) => (
+                    <ToolRow
+                      key={it.id}
+                      item={it}
+                      actions={actions}
+                      live={false}
+                      findState={itemFindState(it.id, meta)}
+                      autoExpandKey={itemAutoExpandKey(it.id, meta)}
+                    />
+                  ))
                 ) : (
-                  <StepCluster key={block.id} cluster={block} actions={actions} meta={meta} />
+                  <Think
+                    key={block.entry.id}
+                    e={block.entry}
+                    actions={actions}
+                    fresh={false}
+                    findState={itemFindState(block.entry.id, meta)}
+                    autoExpandKey={itemAutoExpandKey(block.entry.id, meta)}
+                  />
                 );
+              case "cluster":
+                return <StepCluster key={block.id} cluster={block} actions={actions} meta={meta} />;
               case "entry":
                 return (
                   <EntryView
@@ -3571,9 +3621,14 @@ const EntryView = memo(
         return <Think e={e} actions={actions} fresh={fresh} findState={findState} autoExpandKey={findAutoExpandKey} />;
       case "tools":
         return (
-          <div className="m tight" data-fresh={fresh ? "true" : undefined}>
-            <StepRows entries={[e]} actions={actions} meta={meta} />
-          </div>
+          <Tools
+            e={e}
+            actions={actions}
+            meta={meta}
+            fresh={fresh}
+            findState={findState}
+            autoExpandKey={findAutoExpandKey}
+          />
         );
       case "plan":
         return <Plan item={e.item} fresh={fresh} findState={findState} />;
@@ -3789,7 +3844,7 @@ function renderEntry(
 
 type ThreadUnit =
   | { kind: "single"; key: string; entry: Entry }
-  | { kind: "stack"; key: string; cluster: Cluster; progress: LiveEntry | undefined };
+  | { kind: "stack"; key: string; entries: Entry[]; live: boolean };
 
 const VIRTUALIZE_ENTER_THRESHOLD = 36;
 const VIRTUALIZE_FORCE_THRESHOLD = 96;
@@ -3870,45 +3925,27 @@ function defaultInitialVirtualRect(): { width: number; height: number } {
   return { width: w, height: h };
 }
 
-function stepTurnId(entry: FoldableStepEntry) {
-  return entry.k === "think" ? entry.item.turnId : entry.items[0]?.turnId;
-}
-
 function groupThreadEntries(entries: Entry[]): ThreadUnit[] {
   const units: ThreadUnit[] = [];
   for (let i = 0; i < entries.length; ) {
-    const first = entries[i++] as Entry;
-    if (first.k !== "think" && first.k !== "tools") {
-      units.push({ kind: "single", key: entryKey(first), entry: first });
+    const e = entries[i] as Entry;
+    if (e.k !== "think" && e.k !== "tools") {
+      units.push({ kind: "single", key: entryKey(e), entry: e });
+      i++;
       continue;
     }
-    const turnId = stepTurnId(first);
-    const steps = [first];
-    let next = entries[i];
-    while ((next?.k === "think" || next?.k === "tools") && stepTurnId(next) === turnId) {
-      steps.push(next);
-      next = entries[++i];
-    }
-    // Never absorb approvals, retries, questions or the separate replying indicator.
-    const progress =
-      next?.k === "live" &&
-      next.turn.id === turnId &&
-      (next.activity.kind === "thinking" || next.activity.kind === "tool" || next.activity.kind === "working")
-        ? next
-        : undefined;
-    if (progress) i++;
-    if (!progress && steps.length === 1 && (first.k === "think" || first.items.length === 1)) {
-      units.push({ kind: "single", key: entryKey(first), entry: first });
-    } else {
-      const cluster = stepCluster(first, steps);
-      units.push({ kind: "stack", key: cluster.id, cluster, progress });
-    }
+    let end = i + 1;
+    while (end < entries.length && ["think", "tools"].includes((entries[end] as Entry).k)) end++;
+    const group = entries.slice(i, end);
+    const live = group.some((x) => (x.k === "think" && x.item.streaming) || (x.k === "tools" && x.live));
+    units.push({ kind: "stack", key: `stack-${e.id}`, entries: group, live });
+    i = end;
   }
   return units;
 }
 
 function threadRenderWeight(unit: ThreadUnit): number {
-  if (unit.kind === "stack") return 1;
+  if (unit.kind === "stack") return unit.entries.length;
   const entry = unit.entry;
   if (entry.k === "fold")
     return Math.max(1, Math.min(8, Math.ceil((entry.stats.stepCount + entry.reasoningCount) / 3)));
@@ -3927,7 +3964,7 @@ function threadRenderWeight(unit: ThreadUnit): number {
 export function estimateUnitHeight(unit: ThreadUnit, containerWidth = DEFAULT_VIRTUAL_RECT.width): number {
   const contentWidth = resolveThreadContentWidth(containerWidth);
   const narrow = containerWidth <= 480;
-  if (unit.kind === "stack") return narrow ? 56 : 44;
+  if (unit.kind === "stack") return Math.max(48, unit.entries.length * (narrow ? 46 : 42));
   switch (unit.entry.k) {
     case "user": {
       const bubbleRatio = narrow ? 0.94 : 0.86;
@@ -3971,7 +4008,7 @@ function unitIsPrepended(unit: ThreadUnit, prependedIds?: ReadonlySet<string>): 
   if (!prependedIds || prependedIds.size === 0) return false;
   if (prependedIds.has(unit.key)) return true;
   if (unit.kind === "single") return prependedIds.has(entryKey(unit.entry));
-  return unit.cluster.entries.some((entry) => prependedIds.has(entryKey(entry)));
+  return unit.entries.some((entry) => prependedIds.has(entryKey(entry)));
 }
 
 function renderThreadUnit(
@@ -3983,14 +4020,14 @@ function renderThreadUnit(
 ): ReactNode {
   if (unit.kind === "stack") {
     return (
-      <StepCluster
+      <div
+        ref={unit.live && unit.entries.length > 1 ? trackMotionVisibility : undefined}
+        className={unit.entries.length > 1 ? "activity-stack" : undefined}
+        data-live={unit.live ? "true" : undefined}
         key={unit.key}
-        cluster={unit.cluster}
-        progress={unit.progress}
-        actions={actions}
-        meta={meta}
-        freshIds={freshIds}
-      />
+      >
+        {unit.entries.map((x) => renderEntry(x, actions, meta, freshIds, turnsWithProseFoot))}
+      </div>
     );
   }
   return <Fragment key={unit.key}>{renderEntry(unit.entry, actions, meta, freshIds, turnsWithProseFoot)}</Fragment>;

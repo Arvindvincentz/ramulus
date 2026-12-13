@@ -2332,7 +2332,7 @@ body[data-img-lightbox="gallery"] .toast-host:not([data-placement="top"]) {
 }
 
 /* ── Thinking Peek, Tool Locations, Truncated Output & User Fold ── */
-/* Aligns on the same 7px icon-center spine and 23px text edge as `.act-body` and `.cluster-body` connectors. */
+/* Aligns on the same 7px icon-center spine and 23px text edge as `.act-body` and `.activity-stack` connectors. */
 .think-peek {
   margin: 2px 0 6px 7px;
   padding: 2px 0 2px 15px;

@@ -1902,11 +1902,38 @@ button.act-line:active {
 .act-line.is-live .act-ico {
   color: var(--status-running);
 }
-/* Each disclosure's vertical rule starts on the centre line of its header icon. */
+/* Every process rule sits on the centre of its header icon (7px), so reasoning, tools and plans
+   share one vertical line with the answer's left edge. Inside a group, a connector joins each
+   header icon to the next one without crossing it; an expanded body rides on that connector. */
 .act-body {
   margin: 2px 0 8px 7px;
   padding-left: 15px;
   border-left: 1px solid color-mix(in oklab, var(--hairline) 82%, transparent);
+}
+.activity-stack {
+  margin: 2px 0 14px;
+  padding: 2px 0 3px;
+}
+.activity-stack > .m.tight {
+  display: flow-root;
+  margin-bottom: 1px;
+}
+.activity-stack > .m.tight:last-child {
+  margin-bottom: 0;
+}
+.activity-stack > .m.tight:not(:last-child)::after {
+  content: "";
+  position: absolute;
+  left: 7px;
+  top: 25px;
+  bottom: -5px;
+  width: 1px;
+  border-radius: 999px;
+  background: color-mix(in oklab, var(--hairline) 82%, transparent);
+  pointer-events: none;
+}
+.activity-stack > .m.tight:not(:last-child) :is(.act-body, .think-peek) {
+  border-left-color: transparent;
 }
 /* A compacted context marks a boundary between two stretches of conversation. */
 .compact-note {
@@ -2089,6 +2116,13 @@ button.compact-pill:active {
   margin-bottom: 12px;
   contain: layout style;
 }
+.work-head {
+  min-height: 32px;
+  padding: 2px 6px;
+  margin: 0 -6px;
+  border-radius: var(--radius-nav);
+  gap: 8px;
+}
 .turn-group[data-open="true"] > .work-head {
   color: var(--text);
   background: color-mix(in oklab, var(--text) 3.5%, transparent);
@@ -2117,7 +2151,7 @@ button.compact-pill:active {
   flex: 0 1 auto;
   min-width: 0;
   font-size: var(--text-caption);
-  color: var(--secondary);
+  color: color-mix(in oklab, var(--secondary) 78%, transparent);
 }
 .work-digest::before {
   content: "·";
@@ -2174,46 +2208,15 @@ button.compact-pill:active {
   position: relative;
 }
 .cluster-line {
-  min-height: var(--thread-hit-size, 28px);
-}
-.step-group > .cluster-line,
-.work-head {
-  width: fit-content;
-  max-width: 100%;
-  min-height: var(--thread-hit-size, 34px);
-  border-radius: var(--radius-pill);
-  margin: 0 -8px;
-  padding: 3px 8px;
-}
-.cluster-line > .live {
-  margin: 0;
-  min-width: 0;
-}
-.cluster-line .live-digest + .el::before {
-  content: "·";
-  margin-right: 8px;
-}
-.cluster-line > .chv {
-  flex: none;
-}
-.step-group > .cluster-line[aria-expanded="true"] {
-  background: color-mix(in oklab, var(--text) 3.5%, transparent);
-  color: var(--text);
+  min-height: 28px;
 }
 .cluster-body {
-  position: relative;
   margin: 2px 0 6px 7px;
   padding-left: 15px;
   border-left: 1px solid var(--hairline);
   display: flex;
   flex-direction: column;
   gap: 1px;
-}
-.cluster-body > .m.tight {
-  margin-bottom: 0;
-}
-.cluster-body > .m.tight :is(.act-body, .think-peek) {
-  border-left-color: transparent;
 }
 :root[data-pointer="coarse"] {
   --thread-hit-size: 44px;
@@ -2222,9 +2225,6 @@ button.compact-pill:active {
   :root {
     --thread-hit-size: 44px;
   }
-}
-.cluster-body :is(button.act-line, button.tool) {
-  min-height: var(--thread-hit-size, 28px);
 }
 
 .tool-wrap {
@@ -3380,7 +3380,7 @@ button.compact-pill:active {
 /* Living execution stage: persistent orbital presence mark, gentle icon crossfade,
    quiet activity ticker, silk-soft luminance sweep and smooth log-tail disclosure.
    Offset -4.5px so the 24px halo/beacon centers on the same 7.5px spine as `.act-ico`,
-   `.act-body`, `.cluster-body` and `.think-peek` connectors.
+   `.act-body`, `.cluster-body`, `.think-peek` and `.activity-stack` connectors.
    Under reduced motion, loops pause while keeping crisp static/color state feedback. */
 .live-mark {
   position: relative;
@@ -3448,7 +3448,7 @@ button.compact-pill:active {
 }
 /* A cached tool or reasoning row may still carry its last live status. */
 .conv[data-executing="false"] .shine > [data-label],
-.conv[data-executing="false"] .step-group[data-live="true"] .cluster-body::before {
+.conv[data-executing="false"] .activity-stack[data-live="true"] > .m.tight:not(:last-child)::before {
   display: none;
 }
 .conv[data-executing="false"] .ti.is-live,
@@ -3522,21 +3522,10 @@ button.compact-pill:active {
 }
 @container pane (max-width: 540px) {
   .live-digest,
-  .cluster-line .live-digest .work-badges,
+  .work-digest,
   .act-preview,
   .tool-arg {
     display: none;
-  }
-  .cluster-line .live-digest {
-    display: inline-flex;
-    max-width: 40%;
-  }
-  .cluster-line .live-digest > span:not(.live-digest-sep) {
-    overflow: hidden;
-    text-overflow: ellipsis;
-  }
-  .cluster-body .act-line > .chv {
-    margin-left: auto;
   }
 }
 
@@ -3886,14 +3875,14 @@ button.compact-pill:active {
     animation: live-activity-fade var(--motion-overlay) var(--ease-soft) both;
   }
   /* GPU-composited traveling light pulse gliding down the 1px activity spine (zero background-position repaint). */
-  .step-group[data-live="true"] .cluster-body::before {
+  .activity-stack[data-live="true"] > .m.tight:not(:last-child)::before {
     content: "";
     position: absolute;
-    left: -1.5px;
-    top: 0;
-    height: 42%;
+    left: 6.5px;
+    top: 25px;
+    height: calc((100% - 20px) * 0.42);
     width: 2px;
-    border-radius: var(--radius-pill);
+    border-radius: 999px;
     pointer-events: none;
     z-index: 1;
     background: linear-gradient(
@@ -7382,7 +7371,7 @@ button.compact-pill:active {
   .conv-swr-bar {
     opacity: 1;
   }
-  .step-group[data-live="true"] .cluster-body::before {
+  .activity-stack[data-live="true"] > .m.tight:not(:last-child)::before {
     display: none;
   }
 }

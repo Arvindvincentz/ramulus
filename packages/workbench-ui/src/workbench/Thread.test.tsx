@@ -786,19 +786,19 @@ describe("Conversation stream surface", () => {
     expect(foldHead?.querySelector(".work-diff .p")?.textContent).toBe("+1");
     expect(foldHead?.querySelector(".ti.is-failed")).toBeNull();
 
-    // The live phase is the only header. The tool list stays unmounted until opened.
+    // Live strip keeps its step counter without failure count pills.
     const liveRow = container.querySelector(".live");
-    expect(liveToolsHead?.getAttribute("aria-expanded")).toBe("false");
-    expect(liveToolsHead?.contains(liveRow)).toBe(true);
-    expect(liveRow?.textContent).toContain("2 次工具调用");
-    expect(container.querySelector(".tool-wrap")).toBeNull();
+    expect(liveRow?.textContent).toContain("2 步");
     expect(liveRow?.querySelector(".work-bad-pill")).toBeNull();
 
-    // A single cluster has no second summary row. One click reveals both thought and tools.
-    expect(foldHead?.textContent).toContain("思考过程 · 2 次工具调用");
+    // Expanding Level-0 fold -> Level-2 cluster still surfaces the individual failed ToolRow status.
     if (foldHead) fireEvent.click(foldHead);
-    expect(container.querySelector(".work-body .cluster-line")).toBeNull();
-    expect(container.querySelector('.work-body [data-find-entry="t1-think"]')).toBeTruthy();
+    const clusterHead = container.querySelector<HTMLButtonElement>(".cluster-line");
+    expect(clusterHead).toBeTruthy();
+    expect(clusterHead?.querySelector(".work-bad-pill")).toBeNull();
+    expect(clusterHead?.querySelector(".ti.is-failed")).toBeNull();
+    if (clusterHead) fireEvent.click(clusterHead);
+
     const failedToolBtn = container.querySelector<HTMLButtonElement>('.work-body .tool[data-status="failed"]');
     expect(failedToolBtn).toBeTruthy();
     expect(failedToolBtn?.querySelector(".tm.bad")?.textContent).toBe("exit 1");
@@ -947,11 +947,6 @@ describe("Conversation stream surface", () => {
         </I18nProvider>,
       );
     try {
-      const group = container.querySelector<HTMLButtonElement>(".step-group > .cluster-line")!;
-      expect(group.getAttribute("aria-expanded")).toBe("false");
-      expect(container.textContent).not.toContain(reasoningItem.text);
-      expect(container.querySelectorAll(".live")).toHaveLength(1);
-      fireEvent.click(group);
       const reasoningRow = container.querySelector('[data-find-entry="r1"]');
       expect(reasoningRow).toBeTruthy();
       renderItems(toolItems);
@@ -1001,13 +996,12 @@ describe("Conversation stream surface", () => {
       const secondCall = { ...runningTool, id: "tc2", callId: "call-2", order: 3 };
       renderItems([...idleItems, secondCall]);
       expect(container.querySelector('.tool-wrap[data-find-entry="tc1"]')).toBe(toolRow);
-      expect(container.querySelector(".step-group > .cluster-line")).toBe(group);
-      expect(group.getAttribute("aria-expanded")).toBe("true");
-      expect(container.querySelectorAll(".step-group .tool-wrap")).toHaveLength(2);
-      fireEvent.click(group);
+      const header = toolRow?.closest(".m.tight")?.querySelector("button.act-line");
+      if (!header) throw new Error("Expected tool group header");
+      fireEvent.click(header);
       renderItems([...idleItems, { ...secondCall, status: "completed" }]);
       renderItems([...idleItems, secondCall]);
-      expect(group.getAttribute("aria-expanded")).toBe("false");
+      expect(header.getAttribute("aria-expanded")).toBe("false");
 
       const reply: Extract<Item, { kind: "agent_message" }> = {
         id: "reply",
@@ -1027,7 +1021,7 @@ describe("Conversation stream surface", () => {
       renderItems(finalItems);
       const workingStatus = screen.getByRole("status", { name: "正在处理" });
       expect(workingStatus).toBe(replyStatus);
-      expect(workingStatus.querySelector(".live-mark")).toBeTruthy();
+      expect(workingStatus.querySelector(".live-mark")).toBe(mark1);
       expect(workingStatus.querySelector(".live-ti-swap .ti-work")).toBeTruthy();
       expect(workingStatus.querySelector(".live-digest")?.textContent).toContain("1 步");
       expect(workingStatus.querySelector(".el")?.textContent).toBeTruthy();
@@ -1087,7 +1081,7 @@ describe("Conversation stream surface", () => {
     expect(collapsibleBlock).toMatch(/grid-template-columns:\s*minmax\(0,\s*1fr\);/);
 
     expect(threadCss).toMatch(
-      /\.cluster-body\s*>\s*\.m\.tight\s*:is\(\.act-body,\s*\.think-peek\)\s*\{\s*border-left-color:\s*transparent;\s*\}/,
+      /\.activity-stack\s*>\s*\.m\.tight:not\(:last-child\)\s*:is\(\.act-body,\s*\.think-peek\)\s*\{\s*border-left-color:\s*transparent;\s*\}/,
     );
 
     // 24px live status circle (.live-mark / .live-beacon) centers on the same 7.5px spine axis (-4.5 + 24/2 = 7.5)
@@ -1189,8 +1183,6 @@ describe("Conversation stream surface", () => {
       </I18nProvider>,
     );
 
-    expect(container.querySelector(".think-peek")).toBeNull();
-    fireEvent.click(container.querySelector(".step-group > .cluster-line")!);
     const peekLines = container.querySelectorAll(".think-peek > .think-peek-lines > .ell");
     expect(peekLines).toHaveLength(2);
     expect(peekLines[0]?.textContent).toBe("First reasoning line");
@@ -1306,8 +1298,6 @@ describe("Conversation stream surface", () => {
       </I18nProvider>,
     );
 
-    expect(container.querySelector(".tool-tail")).toBeNull();
-    fireEvent.click(container.querySelector(".step-group > .cluster-line")!);
     const row = container.querySelector<HTMLElement>('.tool-wrap[data-find-entry="tc-tail"]')!;
     expect(row).toBeTruthy();
     expect(row.querySelector(".tail-collapse")?.getAttribute("data-open")).toBe("true");
@@ -2168,6 +2158,294 @@ describe("Conversation stream surface", () => {
     expect(resumed?.aborted).toBe(false);
     view.unmount();
     expect(resumed?.aborted).toBe(true);
+
+    store.stop();
+    client.dispose();
+  });
+
+  it("preserves categorized tool summaries and diff stats alongside reasoning on both running and settled turns", () => {
+    const agent: Agent = {
+      id: "a-reasoning-summary",
+      workspaceId: "w-1",
+      title: "Reasoning Summary Regression",
+      executor: "agy",
+      model: null,
+      effort: null,
+      permissionMode: "auto",
+      state: "running",
+      parentId: null,
+      forkOf: null,
+      attention: null,
+      unread: false,
+      archived: false,
+      pinned: false,
+      nativeRef: null,
+      createdAt: 1000,
+      updatedAt: 2000,
+    };
+    const actions: ThreadActions = {
+      agent,
+      openFile: vi.fn(),
+      openDiff: vi.fn(),
+      answerPermission: vi.fn(),
+      focusQuestion: vi.fn(),
+      stop: vi.fn(),
+      canStop: true,
+      inspectTurn: vi.fn(),
+      checkTurn: vi.fn(),
+      restoreInput: vi.fn(),
+      copy: vi.fn(),
+      onLink: vi.fn(),
+    };
+    const meta: ThreadMeta = {
+      unresolvedTurnId: null,
+      checkingTurn: null,
+      restorableTurnId: null,
+      requestErrors: {},
+      pendingRequests: new Set(),
+    };
+    const i18n = createI18n("en");
+    const client = createFixtureClient({ script: false, latencyMs: 0 });
+    const store = createHostStore(client, { reconnectDelayMs: 50 });
+    const ui = createUiStore(null);
+
+    const turns: Turn[] = [
+      {
+        id: "t-done",
+        agentId: agent.id,
+        index: 1,
+        status: "completed",
+        startedAt: 1000,
+        endedAt: 15_000,
+        message: null,
+      },
+      {
+        id: "t-run",
+        agentId: agent.id,
+        index: 2,
+        status: "running",
+        startedAt: 20_000,
+        endedAt: null,
+        message: null,
+      },
+    ];
+    const items: Item[] = [
+      {
+        id: "u1",
+        agentId: agent.id,
+        turnId: "t-done",
+        order: 0,
+        createdAt: 1000,
+        kind: "user_message",
+        text: "Fix layout",
+        mentions: [],
+      },
+      {
+        id: "r1",
+        agentId: agent.id,
+        turnId: "t-done",
+        order: 1,
+        createdAt: 1500,
+        kind: "reasoning",
+        text: "Inspecting Shell.tsx",
+        streaming: false,
+      },
+      {
+        id: "tc-read",
+        agentId: agent.id,
+        turnId: "t-done",
+        order: 2,
+        createdAt: 2000,
+        kind: "tool_call",
+        callId: "c-read",
+        toolKind: "read",
+        title: "Read Shell.tsx",
+        input: null,
+        output: "ok",
+        status: "completed",
+        exitCode: null,
+        locations: [],
+        diffs: [],
+      },
+      {
+        id: "tc-edit",
+        agentId: agent.id,
+        turnId: "t-done",
+        order: 3,
+        createdAt: 4000,
+        kind: "tool_call",
+        callId: "c-edit",
+        toolKind: "edit",
+        title: "Edit Shell.tsx",
+        input: null,
+        output: "",
+        status: "completed",
+        exitCode: null,
+        locations: [],
+        diffs: [
+          {
+            path: "packages/workbench-ui/src/shell/Shell.tsx",
+            changeKind: "edit",
+            oldText: null,
+            newText: "",
+            patch: "@@ -1 +1,3 @@\n-old\n+new1\n+new2\n+new3",
+            addedLines: 3,
+            removedLines: 1,
+          },
+        ],
+      },
+      {
+        id: "tc-exec",
+        agentId: agent.id,
+        turnId: "t-done",
+        order: 4,
+        createdAt: 6000,
+        kind: "tool_call",
+        callId: "c-exec",
+        toolKind: "execute",
+        title: "pnpm test",
+        input: null,
+        output: "pass",
+        status: "completed",
+        exitCode: 0,
+        locations: [],
+        diffs: [],
+      },
+      {
+        id: "p1",
+        agentId: agent.id,
+        turnId: "t-done",
+        order: 5,
+        createdAt: 14_000,
+        kind: "agent_message",
+        text: "Done.",
+        streaming: false,
+      },
+      {
+        id: "u2",
+        agentId: agent.id,
+        turnId: "t-run",
+        order: 0,
+        createdAt: 20_000,
+        kind: "user_message",
+        text: "Polish styles",
+        mentions: [],
+      },
+      {
+        id: "r2",
+        agentId: agent.id,
+        turnId: "t-run",
+        order: 1,
+        createdAt: 21_000,
+        kind: "reasoning",
+        text: "Checking styles",
+        streaming: false,
+      },
+      {
+        id: "tc-run-edit",
+        agentId: agent.id,
+        turnId: "t-run",
+        order: 2,
+        createdAt: 22_000,
+        kind: "tool_call",
+        callId: "c-run-edit",
+        toolKind: "edit",
+        title: "Edit thread.css",
+        input: null,
+        output: "",
+        status: "completed",
+        exitCode: null,
+        locations: [],
+        diffs: [
+          {
+            path: "packages/workbench-ui/src/styles/thread.css",
+            changeKind: "edit",
+            oldText: null,
+            newText: "",
+            patch: "@@ -1,2 +1,4 @@\n-a\n-b\n+c\n+d\n+e\n+f",
+            addedLines: 4,
+            removedLines: 2,
+          },
+        ],
+      },
+      {
+        id: "tc-run-exec",
+        agentId: agent.id,
+        turnId: "t-run",
+        order: 3,
+        createdAt: 23_000,
+        kind: "tool_call",
+        callId: "c-run-exec",
+        toolKind: "execute",
+        title: "pnpm vitest",
+        input: null,
+        output: "",
+        status: "running",
+        exitCode: null,
+        locations: [],
+        diffs: [],
+      },
+    ];
+
+    function Wrapper() {
+      const overlays = useOverlays();
+      const api = createShellApi({
+        ui,
+        host: store,
+        overlays,
+        platform: webPlatform(),
+        dests: { workbench: workbenchDest() } as ShellApi["dests"],
+        t: (k, values) => translate(i18n, k, values),
+        actions: createWorkbenchActions,
+      });
+      return (
+        <ShellContext.Provider value={api}>
+          <ThreadView entries={buildEntries(turns, items)} actions={actions} meta={meta} freshIds={new Set()} />
+        </ShellContext.Provider>
+      );
+    }
+
+    const { container } = render(
+      <I18nProvider i18n={i18n}>
+        <UiContext.Provider value={ui}>
+          <OverlayProvider>
+            <Wrapper />
+          </OverlayProvider>
+        </UiContext.Provider>
+      </I18nProvider>,
+    );
+
+    // Completed turn with reasoning keeps categorized counts and diff badges on Level-0 Fold and Level-2 StepCluster.
+    const foldHead = container.querySelector<HTMLButtonElement>(".turn-group > .work-head")!;
+    expect(foldHead.textContent).toContain("Read 1 file");
+    expect(foldHead.textContent).toContain("Edited 1 file");
+    expect(foldHead.textContent).toContain("Ran 1 command");
+    expect(foldHead.textContent).not.toContain("tool call");
+    expect(foldHead.querySelector(".work-diff .p")?.textContent).toBe("+3");
+    expect(foldHead.querySelector(".work-diff .m")?.textContent).toBe("−1");
+
+    fireEvent.click(foldHead);
+    const clusterHead = container.querySelector<HTMLButtonElement>(".work-body .cluster-line")!;
+    expect(clusterHead.textContent).toContain("Read 1 file");
+    expect(clusterHead.textContent).toContain("Edited 1 file");
+    expect(clusterHead.textContent).toContain("Ran 1 command");
+    expect(clusterHead.querySelector(".work-diff .p")?.textContent).toBe("+3");
+    expect(clusterHead.querySelector(".work-diff .m")?.textContent).toBe("−1");
+
+    // Running turn with reasoning + tools stays unfolded inside .activity-stack, surfacing inline diffs and whole-turn live stats.
+    expect(container.querySelector(".activity-stack")).toBeTruthy();
+    const liveToolsHead = container.querySelector<HTMLButtonElement>(
+      '.activity-stack .m.tight[data-live="true"] > .act-line',
+    )!;
+    expect(liveToolsHead.getAttribute("aria-expanded")).toBe("true");
+    expect(liveToolsHead.textContent).toContain("Edited 1 file");
+    expect(liveToolsHead.textContent).toContain("Ran 1 command");
+    expect(container.querySelector('[data-find-entry="tc-run-edit"]')).toBeTruthy();
+
+    const liveRow = container.querySelector(".live")!;
+    expect(liveRow.textContent).toContain("2 steps");
+    expect(liveRow.querySelector(".diffn .p")?.textContent).toBe("+4");
+    expect(liveRow.querySelector(".diffn .m")?.textContent).toBe("−2");
 
     store.stop();
     client.dispose();

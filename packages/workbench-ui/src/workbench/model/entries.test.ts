@@ -152,7 +152,7 @@ describe("item → entry mapping", () => {
     expect(entries[3]?.k === "note" && entries[3].compaction?.summary).toBe("summary");
   });
 
-  it("groups consecutive tool calls and keeps a running turn available to the live row", () => {
+  it("groups consecutive tool calls and keeps a running turn unfolded with a live row", () => {
     const items = [user("t1"), tool("t1"), tool("t1", "running", "execute"), prose("t1", true)];
     const e = buildEntries([turn("t1", 1, "running")], items);
     expect(e.map((x) => x.k)).toEqual(["user", "tools", "prose", "live"]);

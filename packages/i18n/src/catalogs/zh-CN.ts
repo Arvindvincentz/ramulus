@@ -758,7 +758,6 @@ export const zhCN = {
   "thread.compactBefore": "压缩前 {n} tokens",
   "thread.compactAfter": "压缩后 {n} tokens",
   "thread.compactRange": "{before} → {after} tokens",
-  "thread.toolCalls": "{n} 次工具调用",
   "think.doneShort": "思考过程",
   "duration.s": "{s} 秒",
   "duration.m": "{m} 分",
