@@ -19,6 +19,7 @@ export interface NativeBinaryValidation {
 
 export interface VerifySelfContainedJsBundleOptions {
   label?: string | undefined;
+  checkDynamicImports?: boolean | undefined;
   allowedExternals?: Iterable<string> | undefined;
   hint?: string | undefined;
 }
@@ -48,7 +49,9 @@ export declare function verifySelfContainedJsBundle(
   options?: VerifySelfContainedJsBundleOptions,
 ): void;
 export declare function verifySelfContainedElectronEntries(appOutRoot: string): void;
+export declare function verifyDesktopBuild(out: string): void;
 export declare function verifyPackagedResources(resourcesDir: string, options?: VerifyPackagedResourcesOptions): void;
+export declare function beforeBuild(context: { appDir: string }): false;
 export default function verifyPackagedHost(context: {
   appOutDir: string;
   packager: { getResourcesDir(appOutDir: string): string; platform?: { nodeName?: NodeJS.Platform } };

@@ -1,10 +1,14 @@
 name: Release Desktop + Web
+run-name: >-
+  Desktop + Web · ${{ inputs.channel }} ·
+  ${{ inputs.operation == 'candidate' && 'signed candidate' || inputs.operation == 'plan' && 'plan' ||
+      inputs.require_signing && 'signing rehearsal' || inputs.sign_macos && 'Mac signing rehearsal' || 'unsigned rehearsal' }}
 
 on:
   workflow_dispatch:
     inputs:
       operation:
-        description: "Rehearse packaging, preview a version or build a signed candidate for approval"
+        description: "Rehearsal is fast and unsigned by default. Candidate signs for release approval."
         type: choice
         default: rehearsal
         options: [rehearsal, plan, candidate]
@@ -25,11 +29,11 @@ on:
           - stable
           - beta
       sign_macos:
-        description: "Sign and notarize both Mac builds during rehearsal without requiring Windows credentials"
+        description: "Optional rehearsal only — test Mac signing and notarization"
         type: boolean
         default: false
       require_signing:
-        description: "Sign and verify macOS and Windows packages, including Apple notarization"
+        description: "Optional rehearsal only — test both signing platforms. Candidates always sign."
         type: boolean
         default: false
 
@@ -64,10 +68,12 @@ jobs:
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@v7
+        if: inputs.operation != 'rehearsal'
         with:
           fetch-depth: 0
           persist-credentials: false
       - uses: actions/setup-node@v7
+        if: inputs.operation != 'rehearsal'
         with:
           node-version-file: .node-version
           package-manager-cache: false
@@ -113,7 +119,7 @@ jobs:
   web:
     needs: preflight
     if: inputs.operation != 'plan'
-    name: Prepare Web and site handoff
+    name: Build shared Desktop clients and prepare Web handoff
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
@@ -136,6 +142,22 @@ jobs:
           CANDIDATE_SUMMARY: ${{ needs.preflight.outputs.summary }}
           INPUT_CHANNEL: ${{ inputs.channel }}
         run: node apps/desktop/scripts/release-metadata.mjs stamp
+      # Produce only portable JS and static assets while the native runners compile Rust.
+      # Capture the same-origin build before the remote build replaces apps/web/dist.
+      - name: Build Desktop and its same-origin Web client
+        env:
+          NODE_OPTIONS: --max-old-space-size=5120
+        run: |
+          pnpm --filter @ramulus/web --filter @ramulus/desktop --parallel build
+          node scripts/ci/desktop-clients.mjs stage
+      - uses: actions/upload-artifact@v7
+        with:
+          name: desktop-clients-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/desktop-clients/
+          compression-level: 1
+          if-no-files-found: error
+          include-hidden-files: true
+          retention-days: 1
       - name: Build remote Web and record its source and checksums
         env:
           NODE_OPTIONS: --max-old-space-size=5120
@@ -160,6 +182,8 @@ jobs:
     runs-on: ${{ matrix.os }}
     # Signed Mac jobs wait for Apple twice, first for the ZIP's app and then for the DMG.
     timeout-minutes: ${{ matrix.platform == 'mac' && (inputs.operation == 'candidate' || inputs.require_signing || inputs.sign_macos) && 150 || 90 }}
+    env:
+      FAST_REHEARSAL: ${{ inputs.operation == 'rehearsal' && !inputs.sign_macos && !inputs.require_signing }}
     strategy:
       fail-fast: false
       matrix:
@@ -202,7 +226,6 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v7
         with:
-          fetch-depth: 0
           persist-credentials: false
 
       - name: Select an Xcode with the Metal SDK required by apple-metal
@@ -266,24 +289,30 @@ jobs:
         uses: Swatinem/rust-cache@v2
         with:
           workspaces: native/computer
+          key: ${{ env.FAST_REHEARSAL == 'true' && 'unsigned-v1' || '' }}
 
       - run: pnpm computer:check-licenses
 
-      - name: Build ramulus-computer (POSIX)
-        if: matrix.platform != 'win'
+      - name: Build the Computer driver and Windows UIA helper
         shell: bash
         run: |
+          set -euo pipefail
+          if [[ "$FAST_REHEARSAL" == true ]]; then
+            # Keep release behavior and the current Git revision, skip whole-program optimization.
+            export CARGO_PROFILE_RELEASE_LTO=off
+            export CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16
+            export CARGO_PROFILE_RELEASE_OPT_LEVEL=1
+          fi
           # Match Electron's macOS minimum. Targeting 10.12 on Intel can bind
           # CoreMedia symbols to an unavailable Swift overlay with newer SDKs.
           if [[ "$RUNNER_OS" == macOS ]]; then
             export MACOSX_DEPLOYMENT_TARGET=13.0
           fi
-          cargo build --locked --release --manifest-path native/computer/Cargo.toml --bin ramulus-computer
-
-      - name: Build ramulus-computer and ramulus-computer-uia (Windows)
-        if: matrix.platform == 'win'
-        shell: pwsh
-        run: cargo build --locked --release --manifest-path native/computer/Cargo.toml --bin ramulus-computer --bin ramulus-computer-uia
+          bins=(--bin ramulus-computer)
+          if [[ "$RUNNER_OS" == Windows ]]; then
+            bins+=(--bin ramulus-computer-uia)
+          fi
+          cargo build --locked --release --manifest-path native/computer/Cargo.toml "${bins[@]}"
 
       - name: Stage verified uv, uvx and ripgrep
         shell: bash
@@ -294,12 +323,22 @@ jobs:
           RG_SHA256: ${{ matrix.rg_sha256 }}
         run: bash scripts/stage-release-runtimes.sh
 
+      # Don't serialize the matrix behind Web. An exact pattern can match zero artifacts
+      # on a fast runner or a package-only retry. In that case build both clients locally.
+      - name: Look for clients built during this attempt
+        uses: actions/download-artifact@v8
+        with:
+          pattern: desktop-clients-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/desktop-clients
+          merge-multiple: true
+          digest-mismatch: error
+
       - name: Prepare Desktop bundle resources
         env:
           NODE_OPTIONS: --max-old-space-size=5120
           RAMULUS_REQUIRE_BUNDLED_RUNTIMES: "1"
           RAMULUS_STAGE_RUNTIMES_DIR: ${{ runner.temp }}/ramulus-runtimes
-        run: node apps/desktop/scripts/prepare-bundle.ts --skip-cargo
+        run: node scripts/ci/desktop-clients.mjs prepare
 
       - name: Check the staged Mac driver's Swift runtime search path
         if: matrix.platform == 'mac'
@@ -342,12 +381,24 @@ jobs:
           set -euo pipefail
           EXTRA_ARGS=()
 
+          if [[ "$FAST_REHEARSAL" == true ]]; then
+            # Exercise every installer format without spending release time on compression.
+            if [[ "$PLATFORM" == linux ]]; then
+              EXTRA_ARGS+=("--config.deb.compression=gz" "--config.rpm.compression=gzip")
+            else
+              export ELECTRON_BUILDER_COMPRESSION_LEVEL=1
+            fi
+          fi
+
           if [[ "$REQUIRE_SIGNING" == true && "$PLATFORM" != linux ]]; then
             if [[ "$PLATFORM" == mac ]]; then
               : "${CSC_LINK:?Missing CSC_LINK}" "${CSC_KEY_PASSWORD:?Missing CSC_KEY_PASSWORD}"
               : "${APPLE_ID:?Missing APPLE_ID}" "${APPLE_APP_SPECIFIC_PASSWORD:?Missing APPLE_APP_SPECIFIC_PASSWORD}" "${APPLE_TEAM_ID:?Missing APPLE_TEAM_ID}"
               # Stapling changes the DMG after builder would write its blockmap. Mac updates use the ZIP.
               EXTRA_ARGS+=("--config.dmg.sign=true" "--config.dmg.writeUpdateInfo=false")
+              # Mark the end of codesigning and the start of stapling without logging
+              # notarytool arguments, credentials or Apple's submission log.
+              export DEBUG=electron-notarize,electron-notarize:staple
             else
               : "${WIN_CSC_LINK:?Missing WIN_CSC_LINK}" "${WIN_CSC_KEY_PASSWORD:?Missing WIN_CSC_KEY_PASSWORD}"
             fi

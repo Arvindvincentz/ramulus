@@ -60,13 +60,17 @@ Desktop tags do not trigger Mobile. For signed Mobile artifacts dispatch on main
 
 ### Rehearse the full release without publishing
 
-Run this command with GitHub CLI, replacing `main` with the target branch. Use the same reviewed commit for the signing rehearsal.
+For a routine packaging check, leave both signing options off. Run this command with GitHub CLI, replacing `main` with the target branch.
 
 ```sh
 gh workflow run release-desktop.yml --ref main -f operation=rehearsal -f channel=beta
 ```
 
 With both signing options off, this run requires no signing credentials. Check the four native packaging jobs and Web, then download `ramulus-manifests`. The read-only assembly job checks the Web receipt and Linux driver source revision, requires both Mac architectures, the Windows installer and all three Linux formats, and generates three update manifests. To check the original artifacts, extract each into its own directory named after the artifact, then run `sha256sum -c ramulus-manifests/SHA256SUMS` from their parent directory. These are rehearsal files. Only a signed candidate can reach the separate approval job.
+
+Unsigned rehearsals build all installer formats. The Computer driver uses optimization level 1, 16 code generation units and no link-time optimization, with a separate Rust cache. The Mac ZIP, Windows installer and Linux DEB and RPM use faster compression. Use a signed candidate for performance and download size measurements. Candidates and explicit signing tests use the normal release settings.
+
+While the native runners compile the Computer driver, the Web job builds the Desktop client and its same-origin Web app in parallel. It saves them in `desktop-clients-<attempt>` for one day before building the separate remote Web archive. Each runner checks the revision, version and file digests before reuse. If the artifact is absent, including on a package-only retry, the runner builds both clients locally. A failed integrity check stops packaging. The intermediate artifact stays out of the release.
 
 Each packaging job starts the staged driver, queries an in-memory SQLite database and runs a command in a terminal. Both Mac jobs target the app's macOS 13 minimum for the driver and check that its Swift search path contains only `/usr/lib/swift`. Unsigned Mac rehearsals repeat the native checks inside the apps from the ZIP and the mounted DMG, and check the Finder background and Applications link.
 
@@ -123,7 +127,7 @@ Keep `Ramulus-computer-source.tar.gz` beside the Linux installers on every downl
 ## Desktop checklist
 
 1. Confirm the repository, commit and version. Use the project's pinned Node and pnpm, run `pnpm install --frozen-lockfile` and complete the [relevant acceptance checks](verification.md). Replace the example with an unused version higher than the installed version you intend to update. Numeric components reject leading zeros.
-2. Check [Release Desktop + Web](../../../.github/workflows/release-desktop.yml) permissions and secrets. The publishing job needs `contents: write`. macOS requires `CSC_LINK`, `CSC_KEY_PASSWORD`, `APPLE_ID`, `APPLE_APP_SPECIFIC_PASSWORD` and `APPLE_TEAM_ID`. Windows requires `WIN_CSC_LINK` and `WIN_CSC_KEY_PASSWORD`. Rehearse the release commit with `require_signing` enabled for both platforms. Use `sign_macos` alone for a Mac signing rehearsal. Store signing secrets in `release-signing`.
+2. Check [Release Desktop + Web](../../../.github/workflows/release-desktop.yml) permissions and secrets. The publishing job needs `contents: write`. macOS requires `CSC_LINK`, `CSC_KEY_PASSWORD`, `APPLE_ID`, `APPLE_APP_SPECIFIC_PASSWORD` and `APPLE_TEAM_ID`. Windows requires `WIN_CSC_LINK` and `WIN_CSC_KEY_PASSWORD`. Store signing secrets in `release-signing`. Sign once when building the candidate. Reserve a separate [signing rehearsal](#apple-signing-rehearsal) for testing signing changes or diagnosing failures.
 
    Set the Actions repository variable `WIN_SIGNER_SHA256` to the [SHA-256 fingerprint](https://learn.microsoft.com/dotnet/api/system.security.cryptography.x509certificates.x509certificate.getcerthashstring) of the approved Windows leaf certificate, as 64 hex digits without separators. Obtain it from the issuer or a separately verified copy of the public certificate. Confirm the publisher and update the fingerprint when the certificate changes.
 

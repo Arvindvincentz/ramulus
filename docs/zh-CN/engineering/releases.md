@@ -60,13 +60,17 @@ pnpm release stage v1.4.0-beta.1 ../release-v1.4.0-beta.1
 
 ### 演练完整流程，保留产物供检查
 
-用 GitHub CLI 运行下面的命令。将 `main` 换成目标分支名，签名演练时使用同一个经过核对的提交。
+日常打包检查请关闭两个签名选项。用 GitHub CLI 运行下面的命令，将 `main` 换成目标分支名。
 
 ```sh
 gh workflow run release-desktop.yml --ref main -f operation=rehearsal -f channel=beta
 ```
 
 两个签名选项都关闭时无需提供签名凭据。先检查四组原生打包和 Web 构建结果，再下载 `ramulus-manifests`。只读汇总任务会比对 Web 回执和 Linux 驱动源码的提交，确认 Mac 两种架构、Windows 安装程序和 Linux 三种格式齐全，再生成三份更新清单。如需复核，将每个产物解压到与其同名的目录，在这些目录的上一级执行 `sha256sum -c ramulus-manifests/SHA256SUMS`。演练文件仅供检查。只有签名候选包才会进入独立审批任务。
+
+无签名演练保留所有安装包格式。Computer 驱动使用独立的 Rust 缓存，优化级别为 1，使用 16 个代码生成单元，关闭链接时优化。Mac ZIP、Windows 安装程序及 Linux DEB 和 RPM 使用更快的压缩设置。请用签名候选包衡量运行性能和下载大小。候选包和专门的签名演练都使用正常发布配置。
+
+各平台编译 Computer 驱动时，Web 任务并行构建桌面客户端及其内置的同源 Web 应用，将两者保存为 `desktop-clients-<attempt>`（保留一天），再单独构建远程 Web 归档。各平台复用前会核对提交、版本和文件摘要。若本次尝试没有这份产物（例如单独重跑打包任务），对应平台会自行构建这两个客户端。完整性校验失败会中止打包。中间产物不随版本发布。
 
 每个打包任务都会启动待打包的原生驱动，查询内存中的 SQLite 数据库，并在终端里运行命令。两个 Mac 任务都按桌面应用支持的最低版本 macOS 13 构建驱动，并检查 Swift 搜索路径是否只有 `/usr/lib/swift`。Mac 无签名演练还会分别用 ZIP 中的应用和挂载后 DMG 中的应用重复原生检查，核对 Finder 背景和「应用程序」链接。
 
@@ -123,7 +127,7 @@ Web 和移动端构建会在 `dist/legal/` 写入根许可、品牌条款、第�
 ## 桌面发版清单
 
 1. 核对仓库、提交及版本。使用项目指定的 Node 和 pnpm，运行 `pnpm install --frozen-lockfile`，完成[对应范围的验收](verification.md)。下方示例版本须换为高于目标用户当前版本、未使用过的版本。数字段禁止前导零。
-2. 核对 [Release Desktop + Web](../../../.github/workflows/release-desktop.yml) 的发布权限与密钥。发布任务需要 `contents: write`。macOS 需要 `CSC_LINK`、`CSC_KEY_PASSWORD`、`APPLE_ID`、`APPLE_APP_SPECIFIC_PASSWORD` 和 `APPLE_TEAM_ID`，Windows 需要 `WIN_CSC_LINK` 和 `WIN_CSC_KEY_PASSWORD`。在待发布的提交上勾选 `require_signing` 演练双平台签名。只演练 Mac 签名时，单独勾选 `sign_macos`。签名密钥放在 `release-signing` 环境。
+2. 核对 [Release Desktop + Web](../../../.github/workflows/release-desktop.yml) 的发布权限与密钥。发布任务需要 `contents: write`。macOS 需要 `CSC_LINK`、`CSC_KEY_PASSWORD`、`APPLE_ID`、`APPLE_APP_SPECIFIC_PASSWORD` 和 `APPLE_TEAM_ID`，Windows 需要 `WIN_CSC_LINK` 和 `WIN_CSC_KEY_PASSWORD`。签名密钥放在 `release-signing` 环境。正常发布只在构建候选包时签名一次。测试签名配置变更或排查故障时，可单独做[签名演练](#apple-签名演练)。
 
    将 Actions 仓库变量 `WIN_SIGNER_SHA256` 设为已核准的 Windows 签名终端证书的 [SHA-256 指纹](https://learn.microsoft.com/dotnet/api/system.security.cryptography.x509certificates.x509certificate.getcerthashstring)，使用不带分隔符的 64 位十六进制字符串。从签发机构或独立核验过的公开证书副本获取指纹。更换证书时重新核对发布者身份并更新指纹。
 

@@ -216,6 +216,26 @@ test("a partial draft resumes only for the same approved tag and matching assets
   assert.throws(() => checkOrigin(info.tag, { ...record, signed: false }, digest, request));
 });
 
+test("only unsigned Desktop rehearsals trade optimization for packaging speed", () => {
+  const workflow = readFileSync(new URL("../../.github/workflows/release-desktop.yml", import.meta.url), "utf8");
+  for (const input of ["sign_macos", "require_signing"]) {
+    const block = workflow.split(`      ${input}:\n`)[1].split("\n        default: ")[1];
+    assert.ok(block.startsWith("false\n"));
+  }
+  assert.match(
+    workflow,
+    /FAST_REHEARSAL: \$\{\{ inputs\.operation == 'rehearsal' && !inputs\.sign_macos && !inputs\.require_signing \}\}/,
+  );
+  const fastPaths = workflow.split('if [[ "$FAST_REHEARSAL" == true ]]; then').slice(1);
+  assert.equal(fastPaths.length, 2);
+  assert.match(fastPaths[0].split("fi\n")[0], /CARGO_PROFILE_RELEASE_LTO=off/);
+  assert.match(fastPaths[1].split("fi\n")[0], /ELECTRON_BUILDER_COMPRESSION_LEVEL=1/);
+  assert.match(workflow, /REQUIRE_SIGNING: \$\{\{ inputs.operation == 'candidate' \|\|/);
+  assert.match(workflow, /Verify release signatures in packaged artifacts\s+if: .*inputs.operation == 'candidate'/);
+  assert.match(workflow, /desktop-clients\.mjs stage[\s\S]*VITE_RAMULUS_WEB_MODE: remote/);
+  assert.match(workflow, /pattern: desktop-clients-\$\{\{ github\.run_attempt \}\}/);
+});
+
 test("release workflows keep fork CI, signing and individual publication destinations separate", () => {
   const read = (file) => readFileSync(new URL(`../../.github/workflows/${file}.yml`, import.meta.url), "utf8");
   const desktop = read("release-desktop");

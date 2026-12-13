@@ -21,6 +21,7 @@ import {
   stageManagedRuntimes,
 } from "../../scripts/bundle-computer.ts";
 import {
+  beforeBuild,
   detectRuntimeShim,
   inspectNativeExecutable,
   RAMULUS_RUNTIME_SHIM_MARKER,
@@ -493,6 +494,19 @@ describe("rebrandMacAppBundle", () => {
 });
 
 describe("verifyPackagedResources self-contained JS bundles", () => {
+  it("skips electron-builder dependency collection only for complete, self-contained Desktop bundles", () => {
+    const appDir = makeTempDir("ramulus-desktop-");
+    const out = join(appDir, "out");
+    for (const dir of ["main", "preload", "renderer"]) mkdirSync(join(out, dir), { recursive: true });
+    writeFileSync(join(out, "main/index.js"), 'import { app } from "electron";');
+    writeFileSync(join(out, "preload/index.cjs"), 'require("electron");');
+    expect(() => beforeBuild({ appDir })).toThrow(/renderer\/index.html/);
+    writeFileSync(join(out, "renderer/index.html"), "<!doctype html>");
+    expect(beforeBuild({ appDir })).toBe(false);
+    writeFileSync(join(out, "main/index.js"), 'await import("electron-updater");');
+    expect(() => beforeBuild({ appDir })).toThrow(/electron-updater/);
+  });
+
   it("rejects unbundled workspace package imports left in Resources/app/out/main or preload", async () => {
     const { verifySelfContainedElectronEntries, verifySelfContainedJsBundle } = await import(
       "../../scripts/verify-packaged-host.mjs"

@@ -36,7 +36,10 @@ export function verifySelfContainedJsBundle(targetPath, options = {}) {
 
   const scanFile = (filePath) => {
     const source = readFileSync(filePath, "utf8");
-    for (const match of source.matchAll(STATIC_IMPORT_RE)) {
+    const imports = source.matchAll(STATIC_IMPORT_RE);
+    // Electron also loads bundled chunks (including the updater) on demand.
+    const dynamic = options.checkDynamicImports ? source.matchAll(/(?<![.$\w])import\s*\(\s*["']([^"'\n]+)["']/g) : [];
+    for (const match of [...imports, ...dynamic]) {
       const spec = match[1] || match[2] || match[3] || match[4];
       if (!spec || spec.startsWith(".") || spec.startsWith("/") || NODE_BUILTIN_SET.has(spec) || allowed.has(spec)) {
         continue;
@@ -81,6 +84,7 @@ export function verifySelfContainedElectronEntries(appOutRoot) {
     verifySelfContainedJsBundle(dir, {
       label: "Packaged Electron main/preload bundle",
       allowedExternals: ["electron"],
+      checkDynamicImports: true,
       hint: "bundle all runtime dependencies in apps/desktop/electron.vite.config.ts",
     });
   }
@@ -577,6 +581,21 @@ export function verifyPackagedResources(resourcesDir, options = {}) {
       }
     }
   }
+}
+
+export function verifyDesktopBuild(out) {
+  for (const entry of ["main/index.js", "preload/index.cjs", "renderer/index.html"]) {
+    const file = statSync(join(out, entry), { throwIfNoEntry: false });
+    if (!file?.isFile() || !file.size) throw new Error(`Missing or empty Desktop entry ${entry}`);
+  }
+  verifySelfContainedElectronEntries(out);
+}
+
+// Returning false tells electron-builder that we handle node_modules ourselves.
+// npmRebuild: false alone still collects and archives the workspace dependencies.
+export function beforeBuild({ appDir }) {
+  verifyDesktopBuild(join(appDir, "out"));
+  return false;
 }
 
 export default function verifyPackagedHost({ appOutDir, packager, arch }) {

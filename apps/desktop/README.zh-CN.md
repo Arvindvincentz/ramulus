@@ -71,6 +71,8 @@ macOS 主窗口的浅色和深色透明度默认均为 `30%`，主区自动跟�
 
 从托盘检查或查看更新时，会打开「关于与更新」页面，显示检查进度或已下载版本的详情。已关闭的提醒不会在托盘面板重复出现。更新卡片提供更新说明链接，保存编辑中的文件后即可重启更新。
 
+Vite 将桌面端依赖打包到 `out/`。打包前，electron-builder 钩子检查入口及其导入，随后跳过向 `app.asar` 复制工作区依赖树的步骤。Host 从 `resources/host/node_modules` 加载原生模块。
+
 安装包的 Host 资源包含监督进程和 WAL 检查点线程。Host 构建清单为这两个入口计算指纹。检查点线程加载随 Host 一起打包的 SQLite 原生模块。
 
 [发版工作流](../../docs/zh-CN/engineering/releases.md)将候选版本 `vMAJOR.MINOR.PATCH` 或 `vMAJOR.MINOR.PATCH-beta.N` 写入桌面端、随附 Host 和 CLI 以及 Web。单行摘要以 `[important] ` 开头时标记为重要更新。候选包必须通过 macOS 签名与公证、Windows 签名验证。维护者批准后，工作流创建附注标签并发布已核验的文件。Mac 的两种架构分别使用对应的 ZIP 更新包。已签名的 DMG 带有独立的公证票据。打包时会将[矢量背景](build/dmg-background.svg)渲染为 1 倍和 2 倍分辨率，访达在背景上显示应用及“应用程序”链接。Linux 应用内更新使用 AppImage，DEB 与 RPM 通过包管理器更新。

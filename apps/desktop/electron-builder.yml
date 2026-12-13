@@ -7,7 +7,8 @@ directories:
 
 asar: true
 artifactName: Ramulus-${version}-${os}-${arch}.${ext}
-npmRebuild: false
+# Vite bundles Electron dependencies. Only the separately staged Host needs native modules.
+beforeBuild: ./scripts/verify-packaged-host.mjs
 afterPack: ./scripts/verify-packaged-host.mjs
 artifactBuildStarted: ./scripts/dmg.mjs
 artifactBuildCompleted: ./scripts/dmg.mjs
