@@ -31,6 +31,21 @@
 
 GitHub Actions 的唯一必需检查为 `CI gate`。它在依赖任务结束后，逐项对照计划与结果。缺少证据、取消、失败或意外跳过都会阻止合并。分支反馈无法替代这项检查。[规则集](../../../.github/rulesets/main-ci.json)要求通过 PR、解决审查对话并加入合并队列。默认无需人工批准。涉及授权、存储迁移、工作流和发布时请负责人审查。队列最多并行验证两组候选结果，每组都要通过，一次最多压缩合并两个 PR。
 
+[主干规则](https://github.com/ramulus-ai/ramulus/rules/29388277)已启用。日常合并时，先核对 PR 的提交和必需检查，再从 GitHub 选择加入[合并队列](https://github.com/ramulus-ai/ramulus/queue/main)。使用 GitHub CLI 时，在确认有合并权限且审核过该提交后执行以下命令。将 `PR` 设为编号，`SHA` 设为审核过的完整分支提交。
+
+```sh
+gh pr checks "$PR" --required --watch &&
+  id=$(gh pr view "$PR" --json id --jq .id) &&
+  gh api graphql -f id="$id" -f sha="$SHA" -f query='
+    mutation($id: ID!, $sha: GitObjectID!) {
+      enqueuePullRequest(input: {pullRequestId: $id, expectedHeadOid: $sha}) {
+        mergeQueueEntry { position state }
+      }
+    }'
+```
+
+若必需检查暂未出现，等 `CI gate` 启动后重试。这条命令直接请求入队，无需开启仓库自动合并。返回的队列位置仅表示入队成功。等队列验证通过并确认 PR 状态为 `MERGED` 后，按最终主干 SHA 查找推送触发的 CI。若 PR 新增提交，先重新审核。日常合并不使用管理员绕过。
+
 先让工作流在主干上运行成功，再启用规则。管理员在干净的主干提交上用 `node scripts/ci/protect-main.mjs` 预览，首次启用时运行 `node scripts/ci/protect-main.mjs --apply`，用 `gh api repos/{owner}/{repo}/rules/branches/main` 核对生效规则。已有规则保持不变。旧 PR 合并最新主干后重新推送。如果检查一直待定，先核对候选 SHA、工作流审批、合并冲突和 `merge_group` 触发器。基础设施故障可在同一提交重跑。触发器损坏且阻塞所有修复时，管理员可暂时仅停用 **Require tested integration on main**，修复工作流、确认主干通过后重新启用。保留原有历史与发布标签保护。
 
 | 本地专项检查 | 命令 |

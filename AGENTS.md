@@ -6,6 +6,7 @@ Read [ARCHITECTURE.md](ARCHITECTURE.md), [DESIGN.md](DESIGN.md) and the README o
 
 - **This is a new project.** Do not import code, conventions, scripts, configuration or rules from other repositories by default. Decisions come from this repository's documents and the owner.
 - **Open questions belong to the owner.** Items listed under "Open questions" in the docs are undecided; raise them instead of choosing silently.
+- **Keep parallel changes isolated.** Give each task a short-lived branch and each concurrent writer a separate worktree. Main requires a PR, resolved review conversations and the GitHub merge queue. Follow the [integration policy](docs/en/engineering/verification.md#merge-policy-and-recovery) for authorized pushes and merges. Record the tested revision at each stage. Branch feedback, a PR merge result and a queue candidate do not establish release readiness for the final main commit.
 
 ## Repository skills
 
