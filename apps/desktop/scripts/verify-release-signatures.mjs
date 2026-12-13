@@ -65,8 +65,11 @@ export function verifyReleaseSignatures(
 ) {
   releaseVersion(`v${version}`);
   function artifact(extension) {
-    const matches = readdirSync(dir).filter((name) => name.endsWith(extension));
-    const [name] = matches;
+    // The DMG artwork lives in dist/.dmg alongside the finished image.
+    const matches = readdirSync(dir, { withFileTypes: true }).filter(
+      (entry) => !entry.isDirectory() && entry.name.endsWith(extension),
+    );
+    const name = matches[0]?.name;
     if (matches.length !== 1 || !name.startsWith(`Ramulus-${version}-`) || !name.endsWith(`-${arch}${extension}`)) {
       throw new Error(`Expected one Ramulus ${version} ${arch} ${extension} in ${dir}`);
     }

@@ -156,6 +156,34 @@ test("only signed DMGs go through the extra notarization step", async () => {
   await assert.rejects(artifactBuildCompleted({ file, packager }, verify), /Apple rejected DMG/);
 });
 
+test("macOS ignores the artwork directory but rejects missing, duplicate or linked archives", (t) => {
+  for (const arch of ["arm64", "x64"]) {
+    const target = { ...desktopArtifacts(t, "mac", arch, ["zip", "dmg"]), teamId: "ABCDE12345" };
+    mkdirSync(join(target.dir, ".dmg"));
+    const base = join(target.dir, `Ramulus-${target.version}-mac-${arch}`);
+    const verify = () =>
+      verifyReleaseSignatures(target, (command, args) => {
+        assert.equal(command, "/usr/bin/codesign");
+        assert.equal(args.at(-1), `${base}.dmg`);
+        throw new Error("Reached signature check");
+      });
+    assert.throws(verify, /Reached signature check/);
+    for (const ext of ["dmg", "zip"]) {
+      const archive = `${base}.${ext}`;
+      const extra = join(target.dir, `extra.${ext}`);
+      writeFileSync(extra, "duplicate");
+      assert.throws(verify, /Expected one/);
+      rmSync(extra);
+      rmSync(archive);
+      assert.throws(verify, /Expected one/);
+      symlinkSync("missing", archive);
+      assert.throws(verify, /Invalid release artifact/);
+      rmSync(archive);
+      writeFileSync(archive, "fixture");
+    }
+  }
+});
+
 test("macOS checks the DMG signature, ticket and Gatekeeper before mounting, then both enclosed apps", (t) => {
   const target = { ...desktopArtifacts(t, "mac", "arm64", ["zip", "dmg"]), teamId: "ABCDE12345" };
   const dmg = join(target.dir, "Ramulus-1.2.3-beta.4-mac-arm64.dmg");
