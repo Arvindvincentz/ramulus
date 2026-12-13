@@ -33,8 +33,8 @@ use image::{
 };
 use ramulus_computer_core::damage_settle::{frame_digest, DamageSignal, Region};
 use ramulus_computer_core::stream_engine::{
-    encode_roi_payload, monotonic_now_us, EncodedCodec, EncodedUnit, NativeVideoSource,
-    StreamPipelineStats, VideoSourceConfig, VideoSourceFactory,
+    encode_roi_payload, monotonic_now_us, EncodedCodec, EncodedUnit, NativeVideoSource, StreamPipelineStats,
+    VideoSourceConfig, VideoSourceFactory,
 };
 use screencapturekit::cm::SCFrameStatus;
 use screencapturekit::prelude::{
@@ -468,7 +468,11 @@ impl VtEncoder {
         unsafe {
             if previous.max_bitrate_bps != config.max_bitrate_bps {
                 let clamped_bps = config.max_bitrate_bps.clamp(100_000, 100_000_000);
-                set_cf_i32(self.session, kVTCompressionPropertyKey_AverageBitRate, clamped_bps as i32);
+                set_cf_i32(
+                    self.session,
+                    kVTCompressionPropertyKey_AverageBitRate,
+                    clamped_bps as i32,
+                );
                 set_data_rate_limits(self.session, clamped_bps);
             }
             if previous.max_fps != config.max_fps {
@@ -603,7 +607,7 @@ unsafe fn set_data_rate_limits(session: VTCompressionSessionRef, bitrate_bps: u3
         &window_secs as *const f64 as *const c_void,
     );
     if !bytes_num.is_null() && !window_num.is_null() {
-        let values = [bytes_num as *const c_void, window_num as *const c_void];
+        let values = [bytes_num, window_num];
         let arr = CFArrayCreate(
             kCFAllocatorDefault,
             values.as_ptr(),
@@ -624,8 +628,8 @@ unsafe fn set_data_rate_limits(session: VTCompressionSessionRef, bitrate_bps: u3
 }
 
 unsafe fn make_force_keyframe_dict() -> CFDictionaryRef {
-    let keys = [kVTEncodeFrameOptionKey_ForceKeyFrame as *const c_void];
-    let vals = [kCFBooleanTrue as *const c_void];
+    let keys = [kVTEncodeFrameOptionKey_ForceKeyFrame];
+    let vals = [kCFBooleanTrue];
     CFDictionaryCreate(
         kCFAllocatorDefault,
         keys.as_ptr(),
@@ -768,7 +772,7 @@ unsafe fn sample_is_keyframe(sample_buffer: CMSampleBufferRef) -> bool {
         return true;
     }
     let mut not_sync: *const c_void = ptr::null();
-    if CFDictionaryGetValueIfPresent(dict, kCMSampleAttachmentKey_NotSync as *const c_void, &mut not_sync) == 0 {
+    if CFDictionaryGetValueIfPresent(dict, kCMSampleAttachmentKey_NotSync, &mut not_sync) == 0 {
         return true;
     }
     if not_sync.is_null() {
@@ -857,6 +861,8 @@ struct EncodedLosslessCrop {
     full_h: u32,
 }
 
+type RgbCropResult = (Vec<u8>, u32, u32, u32, u32, u32, u32);
+
 fn encode_nv12_pixel_buffer_png(pb: RetainedPixelBuffer, roi: Option<[f32; 4]>) -> Result<EncodedLosslessCrop> {
     let (rgb, crop_x, crop_y, crop_w, crop_h, full_w, full_h) = unsafe {
         let ptr = pb.as_ptr();
@@ -864,7 +870,7 @@ fn encode_nv12_pixel_buffer_png(pb: RetainedPixelBuffer, roi: Option<[f32; 4]>) 
         if lock_err != 0 {
             return Err(anyhow!("CVPixelBufferLockBaseAddress failed: {lock_err}"));
         }
-        let res = (|| -> Result<(Vec<u8>, u32, u32, u32, u32, u32, u32)> {
+        let res = (|| -> Result<RgbCropResult> {
             let planes = CVPixelBufferGetPlaneCount(ptr);
             let width = CVPixelBufferGetWidth(ptr);
             let height = CVPixelBufferGetHeight(ptr);
@@ -943,7 +949,7 @@ fn bgra_slice_to_rgb(
     bgra: &[u8],
     stride: usize,
     roi: Option<[f32; 4]>,
-) -> Result<(Vec<u8>, u32, u32, u32, u32, u32, u32)> {
+) -> Result<RgbCropResult> {
     let (crop_x, crop_y, crop_w, crop_h) = resolve_crop_rect(width, height, roi);
     let mut rgb = vec![0u8; crop_w * crop_h * 3];
     for dy in 0..crop_h {
@@ -984,7 +990,7 @@ fn nv12_slices_to_rgb(
     uv_h: usize,
     full_range: bool,
     roi: Option<[f32; 4]>,
-) -> Result<(Vec<u8>, u32, u32, u32, u32, u32, u32)> {
+) -> Result<RgbCropResult> {
     let (crop_x, crop_y, crop_w, crop_h) = resolve_crop_rect(width, height, roi);
 
     let mut rgb = vec![0u8; crop_w * crop_h * 3];
@@ -1005,7 +1011,11 @@ fn nv12_slices_to_rgb(
             let sx = crop_x + dx;
             let (yv, cb, cr) = if fast_bounds {
                 let uvx2 = ((sx >> 1).min(uv_max_x)) << 1;
-                (y_row[sx] as i32, uv_row[uvx2] as i32 - 128, uv_row[uvx2 + 1] as i32 - 128)
+                (
+                    y_row[sx] as i32,
+                    uv_row[uvx2] as i32 - 128,
+                    uv_row[uvx2 + 1] as i32 - 128,
+                )
             } else {
                 let uvx = (sx >> 1).min(uv_max_x);
                 (
@@ -1049,8 +1059,12 @@ fn crop_png_bytes(png_bytes: &[u8], roi: Option<[f32; 4]>) -> Result<EncodedLoss
         let (x0, y0, cw, ch) = resolve_crop_rect(w as usize, h as usize, Some([nx, ny, nw, nh]));
         let cropped = image::imageops::crop_imm(&img, x0 as u32, y0 as u32, cw as u32, ch as u32).to_image();
         let mut out = Vec::new();
-        PngEncoder::new_with_quality(Cursor::new(&mut out), CompressionType::Fast, FilterType::Sub)
-            .write_image(cropped.as_raw(), cw as u32, ch as u32, ColorType::Rgb8.into())?;
+        PngEncoder::new_with_quality(Cursor::new(&mut out), CompressionType::Fast, FilterType::Sub).write_image(
+            cropped.as_raw(),
+            cw as u32,
+            ch as u32,
+            ColorType::Rgb8.into(),
+        )?;
         Ok(EncodedLosslessCrop {
             png: out,
             crop_x: x0 as u32,
@@ -1261,7 +1275,11 @@ impl MacVideoSource {
         }
     }
 
-    fn build_sc_config(config: &VideoSourceConfig, capture_config_fps: u32, target: ResolvedTarget) -> SCStreamConfiguration {
+    fn build_sc_config(
+        config: &VideoSourceConfig,
+        capture_config_fps: u32,
+        target: ResolvedTarget,
+    ) -> SCStreamConfiguration {
         let out_w = (config.width.max(2) & !1).min(7680);
         let out_h = (config.height.max(2) & !1).min(7680);
         // A minimum interval equal to the display period can miss refreshes.
@@ -1297,9 +1315,7 @@ impl MacVideoSource {
             .with_queue_depth(queue_depth);
         if matches!(target, ResolvedTarget::Window { .. }) {
             // Strip macOS drop shadows so normalized click coordinates map 1:1 to window bounds.
-            sc = sc
-                .with_ignores_shadows_single_window(true)
-                .with_should_be_opaque(true);
+            sc = sc.with_ignores_shadows_single_window(true).with_should_be_opaque(true);
         }
         if config.audio_enabled {
             sc = sc
@@ -1750,7 +1766,12 @@ fn submit_buffer_to_encoder(
     capture_ts_us: u64,
     received_at: Instant,
 ) {
-    let max_fps = state.config.lock().unwrap_or_else(|p| p.into_inner()).max_fps.clamp(1, 120);
+    let max_fps = state
+        .config
+        .lock()
+        .unwrap_or_else(|p| p.into_inner())
+        .max_fps
+        .clamp(1, 120);
     let duration_us = 1_000_000u64 / u64::from(max_fps);
 
     let mut enc = state.encoder.lock().unwrap_or_else(|p| p.into_inner());
@@ -1797,11 +1818,7 @@ fn submit_buffer_to_encoder(
 }
 
 fn handle_sc_audio_sample(state: &Arc<StreamSharedState>, sample: &CMSampleBuffer) {
-    let audio_on = state
-        .config
-        .lock()
-        .map(|c| c.audio_enabled)
-        .unwrap_or(false);
+    let audio_on = state.config.lock().map(|c| c.audio_enabled).unwrap_or(false);
     if !audio_on {
         return;
     }
@@ -2130,7 +2147,12 @@ fn lossless_unit(
 fn encode_cached_keyframe(shared: &StreamSharedState) {
     let latest = shared.latest_frame.lock().unwrap_or_else(|p| p.into_inner()).clone();
     let Some(pb) = latest else { return };
-    let max_fps = shared.config.lock().unwrap_or_else(|p| p.into_inner()).max_fps.clamp(1, 120);
+    let max_fps = shared
+        .config
+        .lock()
+        .unwrap_or_else(|p| p.into_inner())
+        .max_fps
+        .clamp(1, 120);
     let duration_us = 1_000_000u64 / u64::from(max_fps);
     let enc = shared.encoder.lock().unwrap_or_else(|p| p.into_inner());
     let pb_w = unsafe { CVPixelBufferGetWidth(pb.as_ptr()) } as u32;
@@ -2334,15 +2356,31 @@ mod tests {
             }
             let retained = unsafe { RetainedPixelBuffer::retain_raw(pb.as_ptr()).unwrap() };
             let full = encode_nv12_pixel_buffer_png(retained.clone(), None).unwrap();
-            assert_eq!((full.crop_x, full.crop_y, full.crop_w, full.crop_h, full.full_w, full.full_h), (0, 0, 64, 64, 64, 64));
+            assert_eq!(
+                (
+                    full.crop_x,
+                    full.crop_y,
+                    full.crop_w,
+                    full.crop_h,
+                    full.full_w,
+                    full.full_h
+                ),
+                (0, 0, 64, 64, 64, 64)
+            );
             assert!(full.png.starts_with(b"\x89PNG\r\n\x1a\n"));
 
             let roi = encode_nv12_pixel_buffer_png(retained.clone(), Some([0.25, 0.25, 0.5, 0.5])).unwrap();
-            assert_eq!((roi.crop_x, roi.crop_y, roi.crop_w, roi.crop_h, roi.full_w, roi.full_h), (16, 16, 32, 32, 64, 64));
+            assert_eq!(
+                (roi.crop_x, roi.crop_y, roi.crop_w, roi.crop_h, roi.full_w, roi.full_h),
+                (16, 16, 32, 32, 64, 64)
+            );
             assert!(roi.png.starts_with(b"\x89PNG\r\n\x1a\n"));
 
             let unit = lossless_unit(retained, Some([0.25, 0.25, 0.5, 0.5]), 99, 2).unwrap();
-            assert_eq!(ramulus_computer_core::stream_engine::decode_roi_header(&unit.data), Some((16, 16, 64, 64)));
+            assert_eq!(
+                ramulus_computer_core::stream_engine::decode_roi_header(&unit.data),
+                Some((16, 16, 64, 64))
+            );
             assert!(unit.data[8..].starts_with(b"\x89PNG\r\n\x1a\n"));
         }
     }

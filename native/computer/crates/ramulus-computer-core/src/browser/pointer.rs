@@ -24,8 +24,7 @@ use super::action_outcome::BrowserAction;
 use super::cdp_ws::CdpConnection;
 use super::engine::{BrowserEngine, ValidatedTab};
 use super::input::{
-    confirm_ref_point, ref_point, refuse_in_focus_emulation, trusted_ref_point,
-    trusted_ref_point_in_place,
+    confirm_ref_point, ref_point, refuse_in_focus_emulation, trusted_ref_point, trusted_ref_point_in_place,
 };
 use super::platform::BrowserVisualActionKind;
 use super::refusal::{BrowserRefusal, BrowserRefusalCode};
@@ -153,18 +152,11 @@ fn finite_pair(args: &Value, x_name: &str, y_name: &str) -> Result<Option<(f64, 
     }
 }
 
-fn one_location(
-    args: &Value,
-    ref_name: &str,
-    x_name: &str,
-    y_name: &str,
-) -> Result<Option<Location>, String> {
+fn one_location(args: &Value, ref_name: &str, x_name: &str, y_name: &str) -> Result<Option<Location>, String> {
     let reference = args.opt_str(ref_name);
     let coords = finite_pair(args, x_name, y_name)?;
     match (reference, coords) {
-        (Some(_), Some(_)) => Err(format!(
-            "pass either {ref_name} or {x_name}/{y_name}, not both"
-        )),
+        (Some(_), Some(_)) => Err(format!("pass either {ref_name} or {x_name}/{y_name}, not both")),
         (Some(reference), None) => Ok(Some(Location::Ref(reference))),
         (None, Some((x, y))) => Ok(Some(Location::Coordinates(x, y))),
         (None, None) => Ok(None),
@@ -177,11 +169,7 @@ fn parse_request(args: &Value) -> Result<PointerRequest, String> {
             .and_then(Value::as_str)
             .ok_or_else(|| "missing required string field: action".to_owned())?,
     )?;
-    let route = InputRoute::parse(
-        args.get("input_route")
-            .and_then(Value::as_str)
-            .unwrap_or("trusted"),
-    )?;
+    let route = InputRoute::parse(args.get("input_route").and_then(Value::as_str).unwrap_or("trusted"))?;
     let foreground = super::tools::parse_delivery_mode(args)?;
     let origin = one_location(args, "ref", "x", "y")?
         .ok_or_else(|| "browser_pointer needs a ref or x/y coordinates".to_owned())?;
@@ -205,9 +193,7 @@ fn parse_request(args: &Value) -> Result<PointerRequest, String> {
     if action == PointerAction::Scroll && delta_x == 0.0 && delta_y == 0.0 {
         return Err("action=scroll requires a non-zero delta_x or delta_y".into());
     }
-    if action != PointerAction::Scroll
-        && (args.get("delta_x").is_some() || args.get("delta_y").is_some())
-    {
+    if action != PointerAction::Scroll && (args.get("delta_x").is_some() || args.get("delta_y").is_some()) {
         return Err("delta_x and delta_y are valid only for action=scroll".into());
     }
 
@@ -238,9 +224,7 @@ fn delivered(action: BrowserAction, delivery: ActualDelivery) -> ActionExecution
 }
 
 fn same_exact_frame(left: &FrameRef, right: &FrameRef) -> bool {
-    left.kind == right.kind
-        && left.oopif_target_id == right.oopif_target_id
-        && left.identity == right.identity
+    left.kind == right.kind && left.oopif_target_id == right.oopif_target_id && left.identity == right.identity
 }
 
 fn stale(message: impl Into<String>) -> BrowserRefusal {
@@ -318,10 +302,7 @@ impl BrowserPointerTool {
         external: &str,
         action: PointerAction,
     ) -> Result<ResolvedRef, BrowserRefusal> {
-        let entry = self
-            .engine
-            .store
-            .resolve_ref(session, target_id, tab_id, external)?;
+        let entry = self.engine.store.resolve_ref(session, target_id, tab_id, external)?;
         let declared = ref_declares_pointer_action(&entry.actions, action);
         if entry.semantic && !declared {
             let required = if action == PointerAction::Scroll {
@@ -348,11 +329,7 @@ impl BrowserPointerTool {
 
     fn trusted_background_refusal(&self, validated: &ValidatedTab) -> Option<BrowserRefusal> {
         if validated.record.cdp_window_id.is_some() {
-            if let Some(limitation) = self
-                .engine
-                .platform
-                .standalone_trusted_input_background_limitation()
-            {
+            if let Some(limitation) = self.engine.platform.standalone_trusted_input_background_limitation() {
                 return Some(
                     BrowserRefusal::new(
                         BrowserRefusalCode::BrowserInputTrustUnavailable,
@@ -482,22 +459,14 @@ impl BrowserPointerTool {
             Ok(value)
                 if value.get("exceptionDetails").is_none()
                     && (!matches!(request.action, PointerAction::Scroll | PointerAction::Drag)
-                        || value.pointer("/result/value").and_then(Value::as_bool)
-                            != Some(false)) =>
+                        || value.pointer("/result/value").and_then(Value::as_bool) != Some(false)) =>
             {
                 Ok(ToolResult::text(format!(
                     "dispatched synthetic {} in {}",
                     request.action.as_str(),
                     validated.tab.tab_id
                 ))
-                .with_structured(self.success_json(
-                    request,
-                    validated,
-                    origin,
-                    destination,
-                    None,
-                    None,
-                ))
+                .with_structured(self.success_json(request, validated, origin, destination, None, None))
                 .with_action_record(delivered(action, ActualDelivery::Background)))
             }
             Ok(value) if value.get("exceptionDetails").is_some() => Err(BrowserRefusal::new(
@@ -573,9 +542,9 @@ impl BrowserPointerTool {
         };
         let destination = match (&request.destination, destination_ref) {
             (Some(Location::Coordinates(x, y)), None) => Some((*x, *y)),
-            (Some(Location::Ref(_)), Some(reference)) => Some(
-                trusted_ref_point(conn, &reference.cdp_session, reference.backend_node_id).await?,
-            ),
+            (Some(Location::Ref(_)), Some(reference)) => {
+                Some(trusted_ref_point(conn, &reference.cdp_session, reference.backend_node_id).await?)
+            }
             (None, None) => None,
             _ => unreachable!("destination resolution matches request"),
         };
@@ -583,8 +552,7 @@ impl BrowserPointerTool {
         // prove the origin again where it now is, without scrolling.
         let origin = match (origin_ref, destination_ref) {
             (Some(reference), Some(_)) => {
-                trusted_ref_point_in_place(conn, &reference.cdp_session, reference.backend_node_id)
-                    .await?
+                trusted_ref_point_in_place(conn, &reference.cdp_session, reference.backend_node_id).await?
             }
             _ => origin,
         };
@@ -619,13 +587,8 @@ impl BrowserPointerTool {
             destination_ref.zip(destination),
         ];
         for (reference, point) in rechecks.into_iter().flatten() {
-            if let Err(refusal) = confirm_ref_point(
-                conn,
-                &reference.cdp_session,
-                reference.backend_node_id,
-                point,
-            )
-            .await
+            if let Err(refusal) =
+                confirm_ref_point(conn, &reference.cdp_session, reference.backend_node_id, point).await
             {
                 return Err(refuse_in_focus_emulation(conn, cdp_session, refusal).await);
             }
@@ -704,14 +667,12 @@ impl BrowserPointerTool {
         let call = |params: Value| conn.call(Some(cdp_session), "Input.dispatchMouseEvent", params);
         match request.action {
             PointerAction::Hover => {
-                call(
-                    json!({ "type": "mouseMoved", "x": origin.0, "y": origin.1, "button": "none" }),
-                )
-                .await?;
+                call(json!({ "type": "mouseMoved", "x": origin.0, "y": origin.1, "button": "none" })).await?;
             }
             PointerAction::RightClick => {
                 for kind in ["mousePressed", "mouseReleased"] {
-                    call(json!({ "type": kind, "x": origin.0, "y": origin.1, "button": "right", "clickCount": 1 })).await?;
+                    call(json!({ "type": kind, "x": origin.0, "y": origin.1, "button": "right", "clickCount": 1 }))
+                        .await?;
                 }
             }
             PointerAction::DoubleClick => {
@@ -726,10 +687,7 @@ impl BrowserPointerTool {
             }
             PointerAction::Drag => {
                 let destination = destination.expect("drag destination validated");
-                call(
-                    json!({ "type": "mouseMoved", "x": origin.0, "y": origin.1, "button": "none" }),
-                )
-                .await?;
+                call(json!({ "type": "mouseMoved", "x": origin.0, "y": origin.1, "button": "none" })).await?;
                 call(json!({ "type": "mousePressed", "x": origin.0, "y": origin.1, "button": "left", "buttons": 1, "clickCount": 1 })).await?;
                 for step in 1..=8 {
                     let progress = f64::from(step) / 8.0;
@@ -750,11 +708,7 @@ impl Tool for BrowserPointerTool {
         &self.def
     }
 
-    async fn protected_resource_ownership(
-        &self,
-        adapter_id: &str,
-        args: &Value,
-    ) -> ProtectedResourceOwnership {
+    async fn protected_resource_ownership(&self, adapter_id: &str, args: &Value) -> ProtectedResourceOwnership {
         if adapter_id == "browser_bound_input" {
             browser_resource_ownership(&self.engine, args).await
         } else {
@@ -799,10 +753,7 @@ impl BrowserPointerTool {
             Err(error) => return Ok(ToolResult::error(error)),
         };
 
-        let _mutation = self
-            .engine
-            .lock_mutation(&session, &target_id, &tab_id)
-            .await?;
+        let _mutation = self.engine.lock_mutation(&session, &target_id, &tab_id).await?;
         let validated = self
             .engine
             .revalidate_for_mutation(&session, &target_id, Some(&tab_id))
@@ -815,47 +766,28 @@ impl BrowserPointerTool {
 
         let origin_ref = match &request.origin {
             Location::Ref(external) => Some(
-                self.resolve_ref(
-                    &session,
-                    &target_id,
-                    &tab_id,
-                    &validated,
-                    external,
-                    request.action,
-                )
-                .await?,
+                self.resolve_ref(&session, &target_id, &tab_id, &validated, external, request.action)
+                    .await?,
             ),
             Location::Coordinates(_, _) => None,
         };
         let destination_ref = match &request.destination {
             Some(Location::Ref(external)) => Some(
-                self.resolve_ref(
-                    &session,
-                    &target_id,
-                    &tab_id,
-                    &validated,
-                    external,
-                    request.action,
-                )
-                .await?,
+                self.resolve_ref(&session, &target_id, &tab_id, &validated, external, request.action)
+                    .await?,
             ),
             _ => None,
         };
 
         if let (Some(origin), Some(destination)) = (&origin_ref, &destination_ref) {
-            if !same_exact_frame(&origin.frame, &destination.frame)
-                || origin.cdp_session != destination.cdp_session
-            {
+            if !same_exact_frame(&origin.frame, &destination.frame) || origin.cdp_session != destination.cdp_session {
                 return Err(BrowserRefusal::new(
                     BrowserRefusalCode::BrowserWrongTargetRefused,
                     "drag origin and destination refs must belong to the exact same live frame",
                 ));
             }
         }
-        if request.action == PointerAction::Drag
-            && origin_ref.is_none()
-            && destination_ref.is_some()
-        {
+        if request.action == PointerAction::Drag && origin_ref.is_none() && destination_ref.is_some() {
             return Err(BrowserRefusal::new(
                 BrowserRefusalCode::BrowserWrongTargetRefused,
                 "a coordinate drag origin cannot prove it shares a frame with destination_ref; use two refs or two coordinate pairs",
@@ -963,10 +895,7 @@ mod tests {
     #[test]
     fn scroll_capability_does_not_authorize_other_pointer_actions() {
         let scroll_only = [BrowserActionKind::Scroll];
-        assert!(ref_declares_pointer_action(
-            &scroll_only,
-            PointerAction::Scroll
-        ));
+        assert!(ref_declares_pointer_action(&scroll_only, PointerAction::Scroll));
         for action in [
             PointerAction::Hover,
             PointerAction::RightClick,
@@ -978,10 +907,7 @@ mod tests {
 
         let pointer = [BrowserActionKind::Pointer];
         assert!(ref_declares_pointer_action(&pointer, PointerAction::Scroll));
-        assert!(ref_declares_pointer_action(
-            &pointer,
-            PointerAction::RightClick
-        ));
+        assert!(ref_declares_pointer_action(&pointer, PointerAction::RightClick));
     }
 
     #[test]

@@ -31,10 +31,7 @@ pub fn is_wk_web_view_app(pid: i32) -> bool {
 
     // Fallback: check otool -L on the executable for WebKit linkage.
     if let Ok(exe) = get_exe_path(pid) {
-        if let Ok(out) = std::process::Command::new("otool")
-            .args(["-L", &exe])
-            .output()
-        {
+        if let Ok(out) = std::process::Command::new("otool").args(["-L", &exe]).output() {
             let text = String::from_utf8_lossy(&out.stdout);
             if text.contains("WebKit.framework") || text.contains("libwebkit") {
                 return true;
@@ -57,11 +54,7 @@ fn get_exe_path(pid: i32) -> anyhow::Result<String> {
 }
 
 fn find_bundle_path_for_app_name(name: &str) -> Option<String> {
-    let dirs = [
-        "/Applications",
-        "/Applications/Utilities",
-        "/System/Applications",
-    ];
+    let dirs = ["/Applications", "/Applications/Utilities", "/System/Applications"];
     let home = std::env::var("HOME").unwrap_or_default();
     let user_apps = format!("{home}/Applications");
 

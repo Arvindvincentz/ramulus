@@ -8,8 +8,8 @@
 //! subscribers are intentionally invisible to the tool result.
 
 use ramulus_computer_contract::{
-    classify_cursor_semantics, CursorAction, CursorBadgeSelection, CursorDelivery,
-    CursorMotionSelection, CursorSemantics, CursorThemeSelection,
+    classify_cursor_semantics, CursorAction, CursorBadgeSelection, CursorDelivery, CursorMotionSelection,
+    CursorSemantics, CursorThemeSelection,
 };
 use serde_json::Value;
 use std::sync::{Arc, OnceLock, RwLock};
@@ -76,15 +76,11 @@ fn sink_slot() -> &'static RwLock<Option<Arc<dyn CursorEventSink>>> {
 /// Install the process-owned overlay sink. Reinstalling replaces a stale sink
 /// from an embedded runtime that has already shut down.
 pub fn install_cursor_event_sink(sink: Arc<dyn CursorEventSink>) {
-    *sink_slot()
-        .write()
-        .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(sink);
+    *sink_slot().write().unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(sink);
 }
 
 pub fn clear_cursor_event_sink() {
-    *sink_slot()
-        .write()
-        .unwrap_or_else(|poisoned| poisoned.into_inner()) = None;
+    *sink_slot().write().unwrap_or_else(|poisoned| poisoned.into_inner()) = None;
 }
 
 fn explicit_session(args: &Value) -> Option<String> {
@@ -171,11 +167,7 @@ fn brings_app_to_front(name: &str) -> bool {
 fn pressed_keys(args: &Value) -> Vec<String> {
     let strings = |value: Option<&Value>| -> Vec<String> {
         match value {
-            Some(Value::Array(items)) => items
-                .iter()
-                .filter_map(Value::as_str)
-                .map(str::to_owned)
-                .collect(),
+            Some(Value::Array(items)) => items.iter().filter_map(Value::as_str).map(str::to_owned).collect(),
             Some(Value::String(text)) => text
                 .split('+')
                 .map(str::trim)
@@ -223,9 +215,7 @@ mod tests {
 
     fn test_sink_guard() -> std::sync::MutexGuard<'static, ()> {
         static TEST_SINK: Mutex<()> = Mutex::new(());
-        TEST_SINK
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
+        TEST_SINK.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 
     #[test]
@@ -249,9 +239,7 @@ mod tests {
         end_tool(active);
 
         clear_cursor_event_sink();
-        let events = events
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let events = events.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
         assert_eq!(events.len(), 2);
         assert!(matches!(
             events[0],
@@ -280,9 +268,7 @@ mod tests {
         }));
         run();
         clear_cursor_event_sink();
-        let events = events
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let events = events.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
         events.clone()
     }
 
@@ -291,10 +277,7 @@ mod tests {
         let _guard = test_sink_guard();
         let events = capture(|| {
             begin_tool("hotkey", &json!({"session":"run","keys":["cmd","c"]}));
-            begin_tool(
-                "press_key",
-                &json!({"session":"run","key":"v","modifiers":["cmd"]}),
-            );
+            begin_tool("press_key", &json!({"session":"run","key":"v","modifiers":["cmd"]}));
             begin_tool("press_key", &json!({"session":"run","key":"return"}));
             begin_tool("type_text", &json!({"session":"run","text":"cmd+c"}));
         });
@@ -356,15 +339,10 @@ mod tests {
             &json!({"session":"run","cursor_motion":{"style":"spring_settle"}}),
         );
         // An invalid selection never reaches the overlay.
-        begin_tool(
-            "start_session",
-            &json!({"session":"run","cursor_motion":{"style":7}}),
-        );
+        begin_tool("start_session", &json!({"session":"run","cursor_motion":{"style":7}}));
 
         clear_cursor_event_sink();
-        let events = events
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let events = events.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
         let selected: Vec<_> = events
             .iter()
             .filter(|event| matches!(event, CursorEvent::SelectMotion { .. }))
@@ -408,10 +386,7 @@ mod tests {
             }]
         );
         // Queued ahead of the action that first shows the cursor.
-        assert!(matches!(
-            events[0],
-            CursorEvent::SetSessionLabelVisible { .. }
-        ));
+        assert!(matches!(events[0], CursorEvent::SetSessionLabelVisible { .. }));
     }
 
     #[test]
@@ -438,9 +413,7 @@ mod tests {
         end_tool(active);
 
         clear_cursor_event_sink();
-        let events = events
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let events = events.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
         assert!(matches!(
             &events[0],
             CursorEvent::SetSessionLabel { session, label }

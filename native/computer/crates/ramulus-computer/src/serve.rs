@@ -29,12 +29,8 @@ use std::sync::{Mutex, OnceLock};
 
 #[cfg(target_os = "windows")]
 use ramulus_computer_core::daemon::named_pipe_exists;
-#[cfg(test)]
-pub use ramulus_computer_core::daemon::is_daemon_listening;
-pub use ramulus_computer_core::daemon::{
-    send_request, DaemonRequest, DaemonResponse, ToolObservationOrigin,
-};
 use ramulus_computer_core::daemon::{probe_presence, DaemonPresence, ToolGate};
+pub use ramulus_computer_core::daemon::{send_request, DaemonRequest, DaemonResponse, ToolObservationOrigin};
 use ramulus_computer_core::paths::AppPaths;
 
 static ACTIVE_PROXY_SESSIONS: OnceLock<Mutex<HashSet<String>>> = OnceLock::new();
@@ -53,8 +49,7 @@ struct TrustedConnectionSession {
     resume_credential: String,
 }
 
-type TrustedResumeRegistry =
-    std::sync::Arc<tokio::sync::Mutex<HashMap<String, TrustedResumeRecord>>>;
+type TrustedResumeRegistry = std::sync::Arc<tokio::sync::Mutex<HashMap<String, TrustedResumeRecord>>>;
 
 fn new_resume_credential() -> String {
     format!("resume-{}", uuid::Uuid::new_v4())
@@ -118,10 +113,7 @@ async fn take_trusted_resume_record(
     Ok(record)
 }
 
-async fn detach_trusted_connection(
-    registry: &TrustedResumeRegistry,
-    connection: TrustedConnectionSession,
-) {
+async fn detach_trusted_connection(registry: &TrustedResumeRegistry, connection: TrustedConnectionSession) {
     connection.session.close();
     let now = std::time::Instant::now();
     let mut records = registry.lock().await;
@@ -226,8 +218,7 @@ fn history_control_response(
             DaemonResponse::err("history_preview_not_admitted", 77)
         };
     };
-    let result: Result<serde_json::Value, ramulus_computer_core::history::HistoryError> = match operation
-    {
+    let result: Result<serde_json::Value, ramulus_computer_core::history::HistoryError> = match operation {
         "status" => serde_json::to_value(history.status()).map_err(|_| {
             ramulus_computer_core::history::HistoryError::new(
                 ramulus_computer_core::history::HistoryHealthCategory::StorageCorrupt,
@@ -317,19 +308,12 @@ async fn history_control_response_async(
     // must not be entered from a Tokio request worker. Keep key creation,
     // deletion, and encrypted-store I/O off the daemon's async executor on all
     // platforms so one control request cannot stall unrelated clients.
-    tokio::task::spawn_blocking(move || {
-        history_control_response(&registry, &request, trusted_cli_request)
-    })
-    .await
-    .unwrap_or_else(|error| {
-        DaemonResponse::err(format!("history_control_worker_failed: {error}"), 1)
-    })
+    tokio::task::spawn_blocking(move || history_control_response(&registry, &request, trusted_cli_request))
+        .await
+        .unwrap_or_else(|error| DaemonResponse::err(format!("history_control_worker_failed: {error}"), 1))
 }
 
-fn history_relaunch_state_response(
-    request: &DaemonRequest,
-    trusted_cli_request: bool,
-) -> DaemonResponse {
+fn history_relaunch_state_response(request: &DaemonRequest, trusted_cli_request: bool) -> DaemonResponse {
     if !trusted_cli_request
         || request.client_kind != Some(ramulus_computer_core::daemon::DaemonClientKind::Cli)
         || request.observation_origin != Some(ToolObservationOrigin::Direct)
@@ -394,10 +378,7 @@ fn daemon_observation_transport(req: &DaemonRequest) -> Option<DaemonTransport> 
 }
 
 fn observe_daemon_result(
-    observation: Option<(
-        ramulus_computer_core::server::ToolObservationTimer,
-        DaemonTransport,
-    )>,
+    observation: Option<(ramulus_computer_core::server::ToolObservationTimer, DaemonTransport)>,
     session_context: Option<ramulus_computer_core::session::SessionToolContext>,
     result: serde_json::Value,
 ) -> serde_json::Value {
@@ -419,10 +400,7 @@ fn observe_daemon_result(
 }
 
 fn observe_daemon_error(
-    observation: Option<(
-        ramulus_computer_core::server::ToolObservationTimer,
-        DaemonTransport,
-    )>,
+    observation: Option<(ramulus_computer_core::server::ToolObservationTimer, DaemonTransport)>,
     exit_code: i32,
 ) {
     let Some((timer, transport)) = observation else {
@@ -450,9 +428,7 @@ async fn invoke_daemon_tool(
     let direct_client_kind = req.client_kind;
     let raw_name = req.name.as_deref().unwrap_or("").to_owned();
     let tool_name = if raw_name == "type_text_chars" {
-        eprintln!(
-            "[ramulus-computer] deprecated tool name 'type_text_chars' — use 'type_text' instead."
-        );
+        eprintln!("[ramulus-computer] deprecated tool name 'type_text_chars' — use 'type_text' instead.");
         "type_text".to_owned()
     } else {
         raw_name
@@ -479,9 +455,7 @@ async fn invoke_daemon_tool(
     });
 
     if let Some(sid) = &effective_session {
-        if !is_session_lifecycle_tool(&tool_name)
-            && sdk.is_session_ended(sid, req.session_id.as_deref())
-        {
+        if !is_session_lifecycle_tool(&tool_name) && sdk.is_session_ended(sid, req.session_id.as_deref()) {
             // An unnamed call's lifecycle id is the transport session, which
             // is not a label the caller can pass back to start_session.
             let public_label = (req.session_id.as_deref() != Some(sid.as_str())).then_some(sid);
@@ -509,12 +483,8 @@ async fn invoke_daemon_tool(
 
     let session_context = observation_transport.and_then(|transport| {
         let transport = match transport {
-            DaemonTransport::McpStdio => {
-                ramulus_computer_core::session::SessionTransport::McpStdio
-            }
-            DaemonTransport::Daemon => {
-                ramulus_computer_core::session::SessionTransport::Daemon
-            }
+            DaemonTransport::McpStdio => ramulus_computer_core::session::SessionTransport::McpStdio,
+            DaemonTransport::Daemon => ramulus_computer_core::session::SessionTransport::Daemon,
         };
         let client_kind = match transport {
             ramulus_computer_core::session::SessionTransport::McpStdio
@@ -549,11 +519,7 @@ async fn invoke_daemon_tool(
             return DaemonResponse::err(error, 1);
         }
     };
-    DaemonResponse::ok(observe_daemon_result(
-        observation,
-        session_context,
-        result_value,
-    ))
+    DaemonResponse::ok(observe_daemon_result(observation, session_context, result_value))
 }
 
 /// Read the PID stored in `pid_file_path`, if any.
@@ -576,9 +542,7 @@ fn remove_owned_pid_file(pid_file_path: &str) {
 /// whether that daemon answers or still holds the lock while it starts.
 fn already_running_message(socket_path: &str, pid: Option<u32>) -> String {
     let pid_hint = pid.map(|pid| format!(" (pid {pid})")).unwrap_or_default();
-    format!(
-        "Ramulus Computer daemon is already running on {socket_path}{pid_hint}. Run `ramulus-computer stop` first."
-    )
+    format!("Ramulus Computer daemon is already running on {socket_path}{pid_hint}. Run `ramulus-computer stop` first.")
 }
 
 /// How long a launch waits for the daemon lock. `stop` returns once the old
@@ -663,10 +627,7 @@ fn secure_local_socket(socket_path: &str) -> anyhow::Result<()> {
 /// other's socket and orphan a daemon. The kernel drops the lock when the
 /// returned file closes or the process dies.
 #[cfg(unix)]
-fn claim_standalone_socket(
-    socket_path: &str,
-    wait: std::time::Duration,
-) -> anyhow::Result<std::fs::File> {
+fn claim_standalone_socket(socket_path: &str, wait: std::time::Duration) -> anyhow::Result<std::fs::File> {
     claim_daemon_lock(&AppPaths::pipe_lock_for(socket_path), socket_path, wait)
 }
 
@@ -684,10 +645,7 @@ fn remove_stale_socket(socket_path: &str) {
 }
 
 #[cfg(unix)]
-fn prepare_embedded_socket_path(
-    socket_path: &str,
-    embedded: bool,
-) -> anyhow::Result<Option<std::fs::File>> {
+fn prepare_embedded_socket_path(socket_path: &str, embedded: bool) -> anyhow::Result<Option<std::fs::File>> {
     if !embedded {
         return claim_standalone_socket(socket_path, DAEMON_LOCK_WAIT).map(Some);
     }
@@ -719,12 +677,7 @@ fn claim_socket(socket_path: &str) -> anyhow::Result<Option<std::fs::File>> {
         if embedded {
             return Ok(None);
         }
-        claim_daemon_lock(
-            &AppPaths::pipe_lock_for(socket_path),
-            socket_path,
-            DAEMON_LOCK_WAIT,
-        )
-        .map(Some)
+        claim_daemon_lock(&AppPaths::pipe_lock_for(socket_path), socket_path, DAEMON_LOCK_WAIT).map(Some)
     }
     #[cfg(not(any(unix, target_os = "windows")))]
     {
@@ -769,8 +722,7 @@ impl<R: tokio::io::AsyncRead + Unpin> tokio::io::AsyncRead for PrefixedRead<R> {
 async fn wait_for_termination_signal() {
     #[cfg(unix)]
     {
-        let mut sigterm =
-            tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()).ok();
+        let mut sigterm = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()).ok();
         let ctrl_c = tokio::signal::ctrl_c();
         match sigterm.as_mut() {
             Some(term) => {
@@ -865,10 +817,7 @@ fn daemon_metadata_response(sdk: &crate::sdk_adapter::SdkAdapter) -> DaemonRespo
 
 fn shutdown_response(request: &DaemonRequest) -> (DaemonResponse, bool) {
     if request.method == "shutdown" {
-        return (
-            DaemonResponse::ok(serde_json::json!({"shutdown": true})),
-            true,
-        );
+        return (DaemonResponse::ok(serde_json::json!({"shutdown": true})), true);
     }
     let expected_pid = request
         .args
@@ -879,10 +828,7 @@ fn shutdown_response(request: &DaemonRequest) -> (DaemonResponse, bool) {
         .filter(|pid| *pid != 0);
     let Some(expected_pid) = expected_pid else {
         return (
-            DaemonResponse::err(
-                "shutdown_if_pid requires a positive integer expected_pid",
-                64,
-            ),
+            DaemonResponse::err("shutdown_if_pid requires a positive integer expected_pid", 64),
             false,
         );
     };
@@ -896,10 +842,7 @@ fn shutdown_response(request: &DaemonRequest) -> (DaemonResponse, bool) {
             false,
         );
     }
-    (
-        DaemonResponse::ok(serde_json::json!({"shutdown": true})),
-        true,
-    )
+    (DaemonResponse::ok(serde_json::json!({"shutdown": true})), true)
 }
 
 async fn wait_for_parent_stdin_eof() {
@@ -950,9 +893,7 @@ fn wait_for_stdin_eof_blocking(cancel: &std::sync::atomic::AtomicBool) {
         if ready == 0 {
             continue;
         }
-        if (pfd.revents & (libc::POLLHUP | libc::POLLERR | libc::POLLNVAL)) != 0
-            && (pfd.revents & libc::POLLIN) == 0
-        {
+        if (pfd.revents & (libc::POLLHUP | libc::POLLERR | libc::POLLNVAL)) != 0 && (pfd.revents & libc::POLLIN) == 0 {
             return;
         }
         if (pfd.revents & libc::POLLIN) != 0 {
@@ -1020,17 +961,13 @@ fn authenticate_embedded_host_connection(stream: &tokio::net::UnixStream) -> any
         .ok_or_else(|| anyhow::anyhow!("trusted host peer PID is unavailable"))?;
     let expected_parent = unsafe { libc::getppid() };
     if peer_pid != expected_parent {
-        anyhow::bail!(
-            "trusted service session peer pid {peer_pid} does not match embedded host pid {expected_parent}"
-        );
+        anyhow::bail!("trusted service session peer pid {peer_pid} does not match embedded host pid {expected_parent}");
     }
     Ok(())
 }
 
 #[cfg(target_os = "macos")]
-fn history_cli_executable_path(
-    stream: &tokio::net::UnixStream,
-) -> anyhow::Result<std::path::PathBuf> {
+fn history_cli_executable_path(stream: &tokio::net::UnixStream) -> anyhow::Result<std::path::PathBuf> {
     use std::os::unix::ffi::OsStringExt as _;
 
     let peer_pid = stream
@@ -1039,8 +976,7 @@ fn history_cli_executable_path(
         .pid()
         .ok_or_else(|| anyhow::anyhow!("history control peer PID is unavailable"))?;
     let mut buffer = vec![0_u8; libc::PROC_PIDPATHINFO_MAXSIZE as usize];
-    let length =
-        unsafe { libc::proc_pidpath(peer_pid, buffer.as_mut_ptr().cast(), buffer.len() as u32) };
+    let length = unsafe { libc::proc_pidpath(peer_pid, buffer.as_mut_ptr().cast(), buffer.len() as u32) };
     if length <= 0 {
         anyhow::bail!("history control peer executable path is unavailable");
     }
@@ -1049,15 +985,11 @@ fn history_cli_executable_path(
         .position(|byte| *byte == 0)
         .unwrap_or(length as usize);
     buffer.truncate(path_length);
-    Ok(std::path::PathBuf::from(std::ffi::OsString::from_vec(
-        buffer,
-    )))
+    Ok(std::path::PathBuf::from(std::ffi::OsString::from_vec(buffer)))
 }
 
 #[cfg(target_os = "linux")]
-fn history_cli_executable_path(
-    stream: &tokio::net::UnixStream,
-) -> anyhow::Result<std::path::PathBuf> {
+fn history_cli_executable_path(stream: &tokio::net::UnixStream) -> anyhow::Result<std::path::PathBuf> {
     let peer_pid = stream
         .peer_cred()
         .map_err(|error| anyhow::anyhow!("read history control peer credentials: {error}"))?
@@ -1077,10 +1009,7 @@ fn history_cli_authentication_path(
     executable_path.map(std::path::Path::to_path_buf)
 }
 
-async fn authenticate_history_cli_request(
-    method: &str,
-    executable_path: Option<&std::path::Path>,
-) -> bool {
+async fn authenticate_history_cli_request(method: &str, executable_path: Option<&std::path::Path>) -> bool {
     let Some(executable_path) = history_cli_authentication_path(method, executable_path) else {
         return false;
     };
@@ -1094,18 +1023,9 @@ fn service_authorization_status(trusted_host_connection: bool) -> serde_json::Va
         let object = status
             .as_object_mut()
             .expect("authorization status is always an object");
-        object.insert(
-            "session_mode_delegation_enabled".into(),
-            serde_json::Value::Bool(true),
-        );
-        object.insert(
-            "session_mode_delegation_ready".into(),
-            serde_json::Value::Bool(true),
-        );
-        object.insert(
-            "session_mode_delegation_blocker".into(),
-            serde_json::Value::Null,
-        );
+        object.insert("session_mode_delegation_enabled".into(), serde_json::Value::Bool(true));
+        object.insert("session_mode_delegation_ready".into(), serde_json::Value::Bool(true));
+        object.insert("session_mode_delegation_blocker".into(), serde_json::Value::Null);
         object.insert(
             "session_mode_binding".into(),
             serde_json::Value::String("authenticated_embedded_host_connection".into()),
@@ -1137,13 +1057,7 @@ mod peer_authentication_tests {
     #[test]
     fn only_history_methods_select_the_peer_for_authentication() {
         let path = std::path::Path::new("/installed/cua-driver");
-        for method in [
-            "list",
-            "metadata",
-            "authorization_status",
-            "call",
-            "shutdown",
-        ] {
+        for method in ["list", "metadata", "authorization_status", "call", "shutdown"] {
             assert_eq!(history_cli_authentication_path(method, Some(path)), None);
         }
         for method in ["history_control", "history_relaunch_state"] {
@@ -1189,8 +1103,7 @@ mod peer_authentication_tests {
 
     #[test]
     fn pid_bound_shutdown_accepts_only_the_current_process() {
-        let (response, should_shutdown) =
-            shutdown_response(&shutdown_request(std::process::id().into()));
+        let (response, should_shutdown) = shutdown_response(&shutdown_request(std::process::id().into()));
         assert!(response.ok);
         assert!(should_shutdown);
 
@@ -1203,8 +1116,7 @@ mod peer_authentication_tests {
 
     #[test]
     fn pid_bound_shutdown_rejects_malformed_pid() {
-        let (response, should_shutdown) =
-            shutdown_response(&shutdown_request(serde_json::json!("1")));
+        let (response, should_shutdown) = shutdown_response(&shutdown_request(serde_json::json!("1")));
         assert!(!response.ok);
         assert!(!should_shutdown);
         assert_eq!(response.exit_code, Some(64));
@@ -1304,8 +1216,7 @@ async fn serve_claimed_socket_with_media(
         remove_stale_socket(socket_path);
     }
 
-    let listener =
-        UnixListener::bind(socket_path).map_err(|e| anyhow::anyhow!("bind {socket_path}: {e}"))?;
+    let listener = UnixListener::bind(socket_path).map_err(|e| anyhow::anyhow!("bind {socket_path}: {e}"))?;
     secure_local_socket(socket_path)?;
     let bound_socket = socket_identity(socket_path)?;
 
@@ -1323,9 +1234,7 @@ async fn serve_claimed_socket_with_media(
 
     let (stream_engine, v2_server, _) = crate::v2_backend::build_ipc_v2_hub(sdk.clone());
 
-    eprintln!(
-        "Ramulus Computer daemon listening on {socket_path} (media: {media_socket_path})"
-    );
+    eprintln!("Ramulus Computer daemon listening on {socket_path} (media: {media_socket_path})");
 
     // Compare the bound socket itself, not the spelling of its path. Follow a
     // symlinked default socket: clients reach whatever it points at.
@@ -1349,8 +1258,7 @@ async fn serve_claimed_socket_with_media(
     // Shutdown channel.
     let (shutdown_tx, mut shutdown_rx) = tokio::sync::oneshot::channel::<()>();
     let shutdown_tx = std::sync::Arc::new(tokio::sync::Mutex::new(Some(shutdown_tx)));
-    let trusted_resume_registry: TrustedResumeRegistry =
-        std::sync::Arc::new(tokio::sync::Mutex::new(HashMap::new()));
+    let trusted_resume_registry: TrustedResumeRegistry = std::sync::Arc::new(tokio::sync::Mutex::new(HashMap::new()));
     let mut connection_tasks = tokio::task::JoinSet::new();
     let parent_liveness = async {
         if ramulus_computer_core::parent_liveness_stdin_enabled() {
@@ -1840,9 +1748,7 @@ async fn serve_claimed_socket_with_media(
 }
 
 #[cfg(target_os = "windows")]
-unsafe fn security_attrs_from_sddl(
-    sddl: &str,
-) -> Option<(SecurityAttributesRaw, *mut std::ffi::c_void)> {
+unsafe fn security_attrs_from_sddl(sddl: &str) -> Option<(SecurityAttributesRaw, *mut std::ffi::c_void)> {
     #[link(name = "advapi32")]
     extern "system" {
         fn ConvertStringSecurityDescriptorToSecurityDescriptorW(
@@ -1916,13 +1822,7 @@ unsafe fn current_user_sid_string() -> Option<String> {
         return None;
     }
     let mut required = 0_u32;
-    let _ = GetTokenInformation(
-        token,
-        TOKEN_USER_CLASS,
-        std::ptr::null_mut(),
-        0,
-        &mut required,
-    );
+    let _ = GetTokenInformation(token, TOKEN_USER_CLASS, std::ptr::null_mut(), 0, &mut required);
     if required == 0 {
         let _ = CloseHandle(token);
         return None;
@@ -1947,9 +1847,7 @@ unsafe fn current_user_sid_string() -> Option<String> {
     if ConvertSidToStringSidW(token_user.user.sid, &mut string_sid) == 0 || string_sid.is_null() {
         return None;
     }
-    let length = (0..)
-        .find(|&index| *string_sid.add(index) == 0)
-        .unwrap_or(0);
+    let length = (0..).find(|&index| *string_sid.add(index) == 0).unwrap_or(0);
     let sid = String::from_utf16_lossy(std::slice::from_raw_parts(string_sid, length));
     let _ = LocalFree(string_sid.cast());
     (!sid.is_empty()).then_some(sid)
@@ -1959,10 +1857,7 @@ unsafe fn current_user_sid_string() -> Option<String> {
 unsafe fn named_pipe_client_process_id(pipe: *mut std::ffi::c_void) -> Option<u32> {
     #[link(name = "kernel32")]
     extern "system" {
-        fn GetNamedPipeClientProcessId(
-            pipe: *mut std::ffi::c_void,
-            client_process_id: *mut u32,
-        ) -> i32;
+        fn GetNamedPipeClientProcessId(pipe: *mut std::ffi::c_void, client_process_id: *mut u32) -> i32;
     }
     let mut client_process_id = 0_u32;
     (GetNamedPipeClientProcessId(pipe, &mut client_process_id) != 0 && client_process_id != 0)
@@ -1982,11 +1877,7 @@ unsafe fn named_pipe_client_sid(pipe: *mut std::ffi::c_void) -> Option<String> {
     }
     #[link(name = "kernel32")]
     extern "system" {
-        fn OpenProcess(
-            desired_access: u32,
-            inherit_handle: i32,
-            process_id: u32,
-        ) -> *mut std::ffi::c_void;
+        fn OpenProcess(desired_access: u32, inherit_handle: i32, process_id: u32) -> *mut std::ffi::c_void;
         fn CloseHandle(handle: *mut std::ffi::c_void) -> i32;
         fn LocalFree(memory: *mut std::ffi::c_void) -> *mut std::ffi::c_void;
     }
@@ -2022,13 +1913,7 @@ unsafe fn named_pipe_client_sid(pipe: *mut std::ffi::c_void) -> Option<String> {
         return None;
     }
     let mut required = 0_u32;
-    let _ = GetTokenInformation(
-        token,
-        TOKEN_USER_CLASS,
-        std::ptr::null_mut(),
-        0,
-        &mut required,
-    );
+    let _ = GetTokenInformation(token, TOKEN_USER_CLASS, std::ptr::null_mut(), 0, &mut required);
     if required == 0 {
         let _ = CloseHandle(token);
         return None;
@@ -2050,9 +1935,7 @@ unsafe fn named_pipe_client_sid(pipe: *mut std::ffi::c_void) -> Option<String> {
     if ConvertSidToStringSidW(token_user.user.sid, &mut string_sid) == 0 || string_sid.is_null() {
         return None;
     }
-    let length = (0..)
-        .find(|&index| *string_sid.add(index) == 0)
-        .unwrap_or(0);
+    let length = (0..).find(|&index| *string_sid.add(index) == 0).unwrap_or(0);
     let sid = String::from_utf16_lossy(std::slice::from_raw_parts(string_sid, length));
     let _ = LocalFree(string_sid.cast());
     (!sid.is_empty()).then_some(sid)
@@ -2075,9 +1958,7 @@ fn named_pipe_host_pid_is_authorized(expected: Option<u32>, actual: Option<u32>)
 /// levels differ. Every accepted instance is additionally checked against the
 /// connected client's process token before request parsing.
 #[cfg(target_os = "windows")]
-unsafe fn build_pipe_security_attrs(
-    _embedded: bool,
-) -> Option<(SecurityAttributesRaw, *mut std::ffi::c_void)> {
+unsafe fn build_pipe_security_attrs(_embedded: bool) -> Option<(SecurityAttributesRaw, *mut std::ffi::c_void)> {
     let sid = current_user_sid_string()?;
     security_attrs_from_sddl(&format!("D:P(A;;GA;;;{sid})S:(ML;;NW;;;LW)"))
 }
@@ -2131,14 +2012,12 @@ async fn serve_claimed_socket_with_media(
     };
 
     // Pipe names are case-insensitive.
-    let pid_file_path = pid_file.and_then(|pid_file| {
-        pid_file.path(|| socket_path.eq_ignore_ascii_case(&default_socket_path()))
-    });
+    let pid_file_path =
+        pid_file.and_then(|pid_file| pid_file.path(|| socket_path.eq_ignore_ascii_case(&default_socket_path())));
 
     let (shutdown_tx, mut shutdown_rx) = tokio::sync::oneshot::channel::<()>();
     let shutdown_tx = std::sync::Arc::new(tokio::sync::Mutex::new(Some(shutdown_tx)));
-    let trusted_resume_registry: TrustedResumeRegistry =
-        std::sync::Arc::new(tokio::sync::Mutex::new(HashMap::new()));
+    let trusted_resume_registry: TrustedResumeRegistry = std::sync::Arc::new(tokio::sync::Mutex::new(HashMap::new()));
     let mut connection_tasks = tokio::task::JoinSet::new();
     let parent_liveness = async {
         if ramulus_computer_core::parent_liveness_stdin_enabled() {
@@ -2735,14 +2614,8 @@ mod named_pipe_authentication_tests {
     fn missing_or_foreign_sid_is_rejected_before_request_parsing() {
         assert!(!named_pipe_sid_is_authorized(None, Some("S-1-5-21-1")));
         assert!(!named_pipe_sid_is_authorized(Some("S-1-5-21-1"), None));
-        assert!(!named_pipe_sid_is_authorized(
-            Some("S-1-5-21-1"),
-            Some("S-1-5-21-2")
-        ));
-        assert!(named_pipe_sid_is_authorized(
-            Some("S-1-5-21-1"),
-            Some("s-1-5-21-1")
-        ));
+        assert!(!named_pipe_sid_is_authorized(Some("S-1-5-21-1"), Some("S-1-5-21-2")));
+        assert!(named_pipe_sid_is_authorized(Some("S-1-5-21-1"), Some("s-1-5-21-1")));
     }
 
     #[test]
@@ -2758,8 +2631,8 @@ mod named_pipe_authentication_tests {
 #[cfg(all(test, target_os = "windows"))]
 mod pipe_release_tests {
     use super::{
-        claim_daemon_lock, is_released, probe_presence, serve_claimed_socket, serving_daemon,
-        stop_daemon, AppPaths, DaemonPresence, PidFile, StopOutcome,
+        claim_daemon_lock, is_released, probe_presence, serve_claimed_socket, serving_daemon, stop_daemon, AppPaths,
+        DaemonPresence, PidFile, StopOutcome,
     };
     use std::time::Duration;
     use tokio::net::windows::named_pipe::ServerOptions;
@@ -2780,24 +2653,15 @@ mod pipe_release_tests {
 
     #[tokio::test(flavor = "multi_thread")]
     async fn a_daemon_whose_pipe_never_answers_has_not_released() {
-        let pipe = format!(
-            r"\\.\pipe\cua-driver-release-{}",
-            uuid::Uuid::new_v4().simple()
-        );
+        let pipe = format!(r"\\.\pipe\cua-driver-release-{}", uuid::Uuid::new_v4().simple());
         let _lock_file = RemoveLockFile(AppPaths::pipe_lock_for(&pipe));
         // One instance that never answers. The first probe connects to it and
         // holds it waiting for a reply, so every later check finds it busy.
-        let instance = ServerOptions::new()
-            .first_pipe_instance(true)
-            .create(&pipe)
-            .unwrap();
+        let instance = ServerOptions::new().first_pipe_instance(true).create(&pipe).unwrap();
 
         // An embedded daemon takes no lock.
         let probe = pipe.clone();
-        assert_eq!(
-            blocking(move || probe_presence(&probe)).await,
-            DaemonPresence::Absent
-        );
+        assert_eq!(blocking(move || probe_presence(&probe)).await, DaemonPresence::Absent);
         let probe = pipe.clone();
         assert!(!blocking(move || is_released(&probe)).await);
         let probe = pipe.clone();
@@ -2810,8 +2674,7 @@ mod pipe_release_tests {
             StopOutcome::StillStarting
         );
 
-        let lock =
-            claim_daemon_lock(&AppPaths::pipe_lock_for(&pipe), &pipe, Duration::ZERO).unwrap();
+        let lock = claim_daemon_lock(&AppPaths::pipe_lock_for(&pipe), &pipe, Duration::ZERO).unwrap();
         let probe = pipe.clone();
         assert_eq!(
             blocking(move || probe_presence(&probe)).await,
@@ -2847,19 +2710,12 @@ mod pipe_release_tests {
     async fn a_launch_never_serves_beside_a_pipe_taken_after_its_check() {
         let _guard = crate::test_runtime_lock().lock().await;
         let (_driver, sdk, _calls) = crate::probe_sdk().await;
-        let pipe = format!(
-            r"\\.\pipe\cua-driver-late-{}",
-            uuid::Uuid::new_v4().simple()
-        );
+        let pipe = format!(r"\\.\pipe\cua-driver-late-{}", uuid::Uuid::new_v4().simple());
         let _lock_file = RemoveLockFile(AppPaths::pipe_lock_for(&pipe));
         // The launch found nothing and claimed its lock; a lockless embedded
         // daemon then takes the name before the launch binds.
-        let lock =
-            claim_daemon_lock(&AppPaths::pipe_lock_for(&pipe), &pipe, Duration::ZERO).unwrap();
-        let _embedded = ServerOptions::new()
-            .first_pipe_instance(true)
-            .create(&pipe)
-            .unwrap();
+        let lock = claim_daemon_lock(&AppPaths::pipe_lock_for(&pipe), &pipe, Duration::ZERO).unwrap();
+        let _embedded = ServerOptions::new().first_pipe_instance(true).create(&pipe).unwrap();
         // The PID file names the daemon that holds the pipe.
         let pid_dir = tempfile::tempdir().unwrap();
         let pid_file = pid_dir.path().join("daemon.pid");
@@ -2877,9 +2733,7 @@ mod pipe_release_tests {
         .expect("the launch gives up at once")
         .unwrap_err();
         assert!(
-            error
-                .to_string()
-                .contains("is already held by another process"),
+            error.to_string().contains("is already held by another process"),
             "{error}"
         );
         assert_eq!(std::fs::read_to_string(&pid_file).unwrap(), "4242");
@@ -2917,10 +2771,7 @@ mod pipe_shutdown_tests {
     async fn shutdown_drains_open_connections_and_releases_proxy_sessions() {
         let _guard = crate::test_runtime_lock().lock().await;
         let (_driver, sdk, _calls) = crate::probe_sdk().await;
-        let pipe = format!(
-            r"\\.\pipe\cua-driver-drain-{}",
-            uuid::Uuid::new_v4().simple()
-        );
+        let pipe = format!(r"\\.\pipe\cua-driver-drain-{}", uuid::Uuid::new_v4().simple());
         let directory = tempfile::tempdir().unwrap();
         let pid_file = directory.path().join("driver.pid");
         let session = format!("drain-{}", uuid::Uuid::new_v4().simple());
@@ -2946,11 +2797,10 @@ mod pipe_shutdown_tests {
             request(&mut stopper, serde_json::json!({"method": "shutdown"})).await;
             control
         };
-        let (served, mut control) = tokio::time::timeout(Duration::from_secs(10), async {
-            tokio::join!(serve, clients)
-        })
-        .await
-        .expect("the daemon exits after shutdown");
+        let (served, mut control) =
+            tokio::time::timeout(Duration::from_secs(10), async { tokio::join!(serve, clients) })
+                .await
+                .expect("the daemon exits after shutdown");
         served.unwrap();
 
         // The control connection was still open; shutdown must have closed it.
@@ -2987,9 +2837,7 @@ pub const INHERITED_SOCKET_LOCK_FD_ENV: &str = "RAMULUS_COMPUTER_INHERITED_SOCKE
 fn adopt_inherited_socket_lock(socket_path: &str) -> Option<std::fs::File> {
     use std::os::fd::FromRawFd as _;
     use std::os::unix::fs::MetadataExt as _;
-    let fd: libc::c_int = crate::env_vars::var(INHERITED_SOCKET_LOCK_FD_ENV)?
-        .parse()
-        .ok()?;
+    let fd: libc::c_int = crate::env_vars::var(INHERITED_SOCKET_LOCK_FD_ENV)?.parse().ok()?;
     if fd < 0 {
         return None;
     }
@@ -3139,8 +2987,8 @@ fn stop_daemon(
         let presence = probe_presence(socket_path);
         // A daemon that does not answer yet holds the lock or still holds
         // its endpoint; an embedded daemon takes no lock.
-        let not_answering = matches!(presence, DaemonPresence::Starting { .. })
-            || endpoint_still_held(socket_path, &presence);
+        let not_answering =
+            matches!(presence, DaemonPresence::Starting { .. }) || endpoint_still_held(socket_path, &presence);
         match presence {
             DaemonPresence::Serving { .. } => break,
             _ if not_answering && waited < starting_wait => {}
@@ -3176,9 +3024,9 @@ fn endpoint_still_held(socket_path: &str, presence: &DaemonPresence) -> bool {
         DaemonPresence::Stale { .. } => socket_accepts(socket_path),
         #[cfg(unix)]
         DaemonPresence::Absent => {
-            std::fs::metadata(socket_path).is_ok_and(|metadata| {
-                std::os::unix::fs::FileTypeExt::is_socket(&metadata.file_type())
-            }) && socket_accepts(socket_path)
+            std::fs::metadata(socket_path)
+                .is_ok_and(|metadata| std::os::unix::fs::FileTypeExt::is_socket(&metadata.file_type()))
+                && socket_accepts(socket_path)
         }
         #[cfg(target_os = "windows")]
         _ => named_pipe_exists(socket_path),
@@ -3257,9 +3105,7 @@ fn is_released(socket_path: &str) -> bool {
             !named_pipe_exists(socket_path)
         }
         #[cfg(not(any(unix, target_os = "windows")))]
-        DaemonPresence::Absent | DaemonPresence::Stale { .. } | DaemonPresence::Starting { .. } => {
-            true
-        }
+        DaemonPresence::Absent | DaemonPresence::Stale { .. } | DaemonPresence::Starting { .. } => true,
     }
 }
 
@@ -3325,9 +3171,7 @@ pub fn run_status_cmd(socket_path: &str, pid_file_path: Option<&str>) {
                 println!(
                     "  permission mode: {} ({})",
                     status["permission_mode"].as_str().unwrap_or("invalid"),
-                    status["permission_mode_source"]
-                        .as_str()
-                        .unwrap_or("unknown source")
+                    status["permission_mode_source"].as_str().unwrap_or("unknown source")
                 );
                 println!(
                     "  user policy: configured={}, active={}, valid={}",
@@ -3340,9 +3184,7 @@ pub fn run_status_cmd(socket_path: &str, pid_file_path: Option<&str>) {
                 }
                 println!(
                     "  managed policy: configured={}, active={}, valid={}",
-                    status["managed_policy_configured"]
-                        .as_bool()
-                        .unwrap_or(false),
+                    status["managed_policy_configured"].as_bool().unwrap_or(false),
                     status["managed_policy_active"].as_bool().unwrap_or(false),
                     status["managed_policy_valid"].as_bool().unwrap_or(false),
                 );
@@ -3351,24 +3193,16 @@ pub fn run_status_cmd(socket_path: &str, pid_file_path: Option<&str>) {
                 }
                 println!(
                     "  authorization host: {} ({})",
-                    status["authorization_host"]
-                        .as_str()
-                        .unwrap_or("unavailable"),
-                    status["authorization_host_assurance"]
-                        .as_str()
-                        .unwrap_or("unavailable")
+                    status["authorization_host"].as_str().unwrap_or("unavailable"),
+                    status["authorization_host_assurance"].as_str().unwrap_or("unavailable")
                 );
                 println!(
                     "  capability manifest: configured={}, approved_at_startup={}, valid={}",
-                    status["capability_manifest_configured"]
-                        .as_bool()
-                        .unwrap_or(false),
+                    status["capability_manifest_configured"].as_bool().unwrap_or(false),
                     status["capability_manifest_approved_at_startup"]
                         .as_bool()
                         .unwrap_or(false),
-                    status["capability_manifest_valid"]
-                        .as_bool()
-                        .unwrap_or(false),
+                    status["capability_manifest_valid"].as_bool().unwrap_or(false),
                 );
                 if let Some(manifest) = status["capability_manifest"].as_object() {
                     println!(
@@ -3414,12 +3248,10 @@ fn report_not_serving(socket_path: &str, presence: DaemonPresence) {
             }
             eprintln!("Ramulus Computer daemon is not running");
             #[cfg(unix)]
-            if std::fs::symlink_metadata(socket_path).is_ok_and(|metadata| {
-                !std::os::unix::fs::FileTypeExt::is_socket(&metadata.file_type())
-            }) {
-                eprintln!(
-                    "  {socket_path} exists and is not a socket; a launch cannot bind there until it is moved"
-                );
+            if std::fs::symlink_metadata(socket_path)
+                .is_ok_and(|metadata| !std::os::unix::fs::FileTypeExt::is_socket(&metadata.file_type()))
+            {
+                eprintln!("  {socket_path} exists and is not a socket; a launch cannot bind there until it is moved");
             }
         }
     }
@@ -3471,9 +3303,7 @@ pub fn run_sessions_list_cmd(socket_path: &str, json: bool) {
         Ok(response) => {
             eprintln!(
                 "{}",
-                response
-                    .error
-                    .unwrap_or_else(|| "session listing failed".to_owned())
+                response.error.unwrap_or_else(|| "session listing failed".to_owned())
             );
             std::process::exit(response.exit_code.unwrap_or(1));
         }
@@ -3551,8 +3381,7 @@ mod daemon_ownership_tests {
             drop(first);
         });
 
-        let second =
-            super::claim_daemon_lock(&lock_path, "pipe", std::time::Duration::from_secs(5));
+        let second = super::claim_daemon_lock(&lock_path, "pipe", std::time::Duration::from_secs(5));
 
         release.join().unwrap();
         assert!(second.is_ok());
@@ -3595,10 +3424,7 @@ mod socket_tests {
         std::fs::set_permissions(&socket, std::fs::Permissions::from_mode(0o770)).unwrap();
 
         secure_local_socket(socket.to_str().unwrap()).unwrap();
-        assert_eq!(
-            std::fs::metadata(&socket).unwrap().permissions().mode() & 0o777,
-            0o600
-        );
+        assert_eq!(std::fs::metadata(&socket).unwrap().permissions().mode() & 0o777, 0o600);
     }
 
     #[test]
@@ -3654,9 +3480,9 @@ mod socket_tests {
 #[cfg(all(test, unix))]
 mod presence_tests {
     use super::{
-        claim_daemon_lock, claim_socket, is_released, probe_presence, remove_stale_socket,
-        run_serve, send_request, serve_claimed_socket, serving_daemon, stop_daemon, AppPaths,
-        DaemonPresence, DaemonRequest, StopOutcome, ToolGate,
+        claim_daemon_lock, claim_socket, is_released, probe_presence, remove_stale_socket, run_serve, send_request,
+        serve_claimed_socket, serving_daemon, stop_daemon, AppPaths, DaemonPresence, DaemonRequest, StopOutcome,
+        ToolGate,
     };
     use std::time::Duration;
 
@@ -3733,10 +3559,7 @@ mod presence_tests {
             StopOutcome::StillStarting
         );
         remove_stale_socket(path);
-        assert!(
-            socket.exists(),
-            "a socket that still listens is never cleared"
-        );
+        assert!(socket.exists(), "a socket that still listens is never cleared");
 
         drop(listener);
         assert!(is_released(path));
@@ -3765,12 +3588,8 @@ mod presence_tests {
         let directory = tempfile::Builder::new().prefix("rmc-").tempdir_in("/tmp").unwrap();
         let socket = directory.path().join("driver.sock");
         let path = socket.to_str().unwrap().to_owned();
-        let fifo = std::ffi::CString::new(
-            AppPaths::pipe_lock_for(&path)
-                .into_os_string()
-                .into_encoded_bytes(),
-        )
-        .unwrap();
+        let fifo =
+            std::ffi::CString::new(AppPaths::pipe_lock_for(&path).into_os_string().into_encoded_bytes()).unwrap();
         assert_eq!(unsafe { libc::mkfifo(fifo.as_ptr(), 0o600) }, 0);
         let (presence_tx, presence_rx) = std::sync::mpsc::channel();
         std::thread::spawn(move || {
@@ -3835,10 +3654,7 @@ mod presence_tests {
         assert!(!is_released(path));
         assert_eq!(serving_daemon(path), Some(None));
         remove_stale_socket(path);
-        assert!(
-            socket.exists(),
-            "a socket that still listens is never cleared"
-        );
+        assert!(socket.exists(), "a socket that still listens is never cleared");
         assert!(
             started.elapsed() < Duration::from_secs(15),
             "probing a full accept queue took {:?}",
@@ -3892,10 +3708,7 @@ mod presence_tests {
         });
         tokio::time::sleep(claim_after).await;
         let lock = claim_socket(&socket).unwrap();
-        assert!(matches!(
-            presence(&socket).await,
-            DaemonPresence::Starting { .. }
-        ));
+        assert!(matches!(presence(&socket).await, DaemonPresence::Starting { .. }));
         tokio::time::sleep(Duration::from_millis(300).saturating_sub(claim_after)).await;
         assert!(!stop.is_finished(), "stop gave up on a starting daemon");
         let server = tokio::spawn({
@@ -4033,10 +3846,7 @@ mod gate_tests {
             return None;
         }
         let refusal = result.pointer("/structuredContent/refusal")?;
-        Some((
-            refusal.get("code")?.as_str()?,
-            refusal.get("message")?.as_str()?,
-        ))
+        Some((refusal.get("code")?.as_str()?, refusal.get("message")?.as_str()?))
     }
 
     fn call_req(sid: Option<&str>) -> DaemonRequest {
@@ -4070,9 +3880,7 @@ mod gate_tests {
                 activity_observer: None,
             });
         let direct_driver = driver.clone();
-        let sdk = crate::sdk_adapter::SdkAdapter::load(driver)
-            .await
-            .expect("SDK adapter");
+        let sdk = crate::sdk_adapter::SdkAdapter::load(driver).await.expect("SDK adapter");
         let direct = direct_driver
             .call_tool("probe".into(), "{}".into())
             .await
@@ -4121,19 +3929,15 @@ mod gate_tests {
             .expect("unknown call response");
         assert!(!response.ok);
         assert_eq!(response.exit_code, Some(64));
-        assert_eq!(
-            response.error.as_deref(),
-            Some("Unknown tool: get_active_window")
-        );
+        assert_eq!(response.error.as_deref(), Some("Unknown tool: get_active_window"));
 
         // 1. LIVE session call → tool runs.
         let socket1 = socket.clone();
         let s1 = sid.to_owned();
-        let resp =
-            tokio::task::spawn_blocking(move || send_request(&socket1, &call_req(Some(&s1))))
-                .await
-                .unwrap()
-                .expect("live call response");
+        let resp = tokio::task::spawn_blocking(move || send_request(&socket1, &call_req(Some(&s1))))
+            .await
+            .unwrap()
+            .expect("live call response");
         assert!(resp.ok, "live-session call should succeed");
         assert_eq!(
             PROBE_INVOCATIONS.load(Ordering::SeqCst),
@@ -4162,11 +3966,10 @@ mod gate_tests {
         //    success that silently does nothing).
         let socket3 = socket.clone();
         let s3 = sid.to_owned();
-        let resp =
-            tokio::task::spawn_blocking(move || send_request(&socket3, &call_req(Some(&s3))))
-                .await
-                .unwrap()
-                .expect("ended call response");
+        let resp = tokio::task::spawn_blocking(move || send_request(&socket3, &call_req(Some(&s3))))
+            .await
+            .unwrap()
+            .expect("ended call response");
         assert_eq!(
             ended_refusal(&resp),
             Some((
@@ -4206,11 +4009,10 @@ mod gate_tests {
         // 3c. A call on the revived id now RUNS again.
         let socket3c = socket.clone();
         let s3c = sid.to_owned();
-        let resp =
-            tokio::task::spawn_blocking(move || send_request(&socket3c, &call_req(Some(&s3c))))
-                .await
-                .unwrap()
-                .expect("revived call response");
+        let resp = tokio::task::spawn_blocking(move || send_request(&socket3c, &call_req(Some(&s3c))))
+            .await
+            .unwrap()
+            .expect("revived call response");
         assert!(resp.ok, "call on a revived session should succeed");
         assert_eq!(
             PROBE_INVOCATIONS.load(Ordering::SeqCst),
@@ -4237,11 +4039,10 @@ mod gate_tests {
 
         let socket3e = socket.clone();
         let s3e = sid.to_owned();
-        let resp =
-            tokio::task::spawn_blocking(move || send_request(&socket3e, &call_req(Some(&s3e))))
-                .await
-                .unwrap()
-                .expect("bulk-revoked call response");
+        let resp = tokio::task::spawn_blocking(move || send_request(&socket3e, &call_req(Some(&s3e))))
+            .await
+            .unwrap()
+            .expect("bulk-revoked call response");
         assert_eq!(
             ended_refusal(&resp).map(|(code, _)| code),
             Some("session_ended"),
@@ -4268,9 +4069,7 @@ mod gate_tests {
         assert_eq!(result.get("isError"), Some(&serde_json::Value::Bool(true)));
         assert_eq!(
             result.pointer("/structuredContent/refusal/code"),
-            Some(&serde_json::Value::String(
-                "authorization_suspended".to_owned()
-            )),
+            Some(&serde_json::Value::String("authorization_suspended".to_owned())),
             "anonymous calls must not bypass a terminal runtime revocation"
         );
         assert_eq!(
@@ -4317,9 +4116,7 @@ mod gate_tests {
                 authorization_host: None,
                 activity_observer: None,
             });
-        let sdk = crate::sdk_adapter::SdkAdapter::load(driver)
-            .await
-            .expect("SDK adapter");
+        let sdk = crate::sdk_adapter::SdkAdapter::load(driver).await.expect("SDK adapter");
         let socket = format!(
             "/tmp/cua-driver-label-test-{}-{}.sock",
             std::process::id(),
@@ -4358,11 +4155,7 @@ mod gate_tests {
         };
         let ran = |resp: &ramulus_computer_core::daemon::DaemonResponse| {
             resp.ok
-                && resp
-                    .result
-                    .as_ref()
-                    .and_then(|result| result.get("isError"))
-                    != Some(&serde_json::Value::Bool(true))
+                && resp.result.as_ref().and_then(|result| result.get("isError")) != Some(&serde_json::Value::Bool(true))
         };
         let (a, b, c) = (
             "label-test-transport-a",
@@ -4373,9 +4166,7 @@ mod gate_tests {
         // Transport A uses two labels and explicitly ends one of them.
         assert!(ran(&send("call", Some("probe"), Some("calc"), a).await));
         assert!(ran(&send("call", Some("probe"), Some("done"), a).await));
-        assert!(ran(
-            &send("call", Some("end_session"), Some("done"), a).await
-        ));
+        assert!(ran(&send("call", Some("end_session"), Some("done"), a).await));
         let ended = send("call", Some("probe"), Some("done"), a).await;
         assert_eq!(
             ended_refusal(&ended).map(|(code, _)| code),
@@ -4386,10 +4177,7 @@ mod gate_tests {
         // A's process exits: its control connection ends its transport.
         assert!(send("session_end", None, None, a).await.ok);
         let late = send("call", Some("probe"), Some("calc"), a).await;
-        assert!(
-            !ran(&late),
-            "a late call from the closed transport stays refused"
-        );
+        assert!(!ran(&late), "a late call from the closed transport stays refused");
         assert_eq!(PROBE_INVOCATIONS.load(Ordering::SeqCst), 2);
 
         // The next transport reuses the label A never ended.
@@ -4407,9 +4195,7 @@ mod gate_tests {
             )),
             "{still_ended:?}"
         );
-        assert!(ran(
-            &send("call", Some("start_session"), Some("done"), b).await
-        ));
+        assert!(ran(&send("call", Some("start_session"), Some("done"), b).await));
         assert!(ran(&send("call", Some("probe"), Some("done"), b).await));
         assert_eq!(PROBE_INVOCATIONS.load(Ordering::SeqCst), 4);
 
@@ -4447,9 +4233,7 @@ mod gate_tests {
                 authorization_host: None,
                 activity_observer: None,
             });
-        let sdk = crate::sdk_adapter::SdkAdapter::load(driver)
-            .await
-            .expect("SDK adapter");
+        let sdk = crate::sdk_adapter::SdkAdapter::load(driver).await.expect("SDK adapter");
         let socket = format!(
             "/tmp/cua-driver-owned-test-{}-{}.sock",
             std::process::id(),
@@ -4500,11 +4284,7 @@ mod gate_tests {
 
         let started = send("call", Some("start_session"), Some("ra-transport"), mcp).await;
         assert!(started.ok, "{started:?}");
-        assert!(
-            send("call", Some("probe"), Some("ra-transport"), mcp)
-                .await
-                .ok
-        );
+        assert!(send("call", Some("probe"), Some("ra-transport"), mcp).await.ok);
         assert_eq!(PROBE_INVOCATIONS.load(Ordering::SeqCst), 1);
 
         let foreign = refusal(&send("call", Some("probe"), Some("ra-transport"), cli).await);
@@ -4525,11 +4305,11 @@ mod gate_tests {
             .unwrap();
         assert!(hint.contains("Make the call from that connection, or use a new session label."));
         assert!(result.pointer("/structuredContent/next_call").is_none());
-        assert!(result["content"].as_array().unwrap().iter().any(|item| {
-            item["text"]
-                .as_str()
-                .is_some_and(|text| text.contains(hint))
-        }));
+        assert!(result["content"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|item| { item["text"].as_str().is_some_and(|text| text.contains(hint)) }));
         let serialized = result.to_string();
         assert!(!serialized.contains(mcp));
         assert!(!serialized.contains(cli));
@@ -4546,10 +4326,7 @@ mod gate_tests {
         let after = send("call", Some("probe"), Some("ra-transport"), cli).await;
         assert!(after.ok, "{after:?}");
         assert_ne!(
-            after
-                .result
-                .as_ref()
-                .and_then(|result| result.get("isError")),
+            after.result.as_ref().and_then(|result| result.get("isError")),
             Some(&Value::Bool(true)),
             "{after:?}"
         );
@@ -4564,10 +4341,7 @@ mod gate_tests {
         )
         .await;
         assert_eq!(refusal(&reverse)["owner_transport"], "cli");
-        assert_eq!(
-            refusal(&reverse)["code"],
-            "session_owned_by_other_transport"
-        );
+        assert_eq!(refusal(&reverse)["code"], "session_owned_by_other_transport");
         let repeated = send("call", Some("start_session"), Some("ra-transport"), cli).await;
         assert_ne!(repeated.result.unwrap()["isError"], true);
 
@@ -4622,34 +4396,21 @@ mod permission_gate_tests {
                     .expect("daemon response")
             }
         };
-        let request =
-            |method: &str, name: Option<&str>, args, session: Option<&str>| DaemonRequest {
-                method: method.into(),
-                name: name.map(str::to_owned),
-                args,
-                session_id: session.map(str::to_owned),
-                observation_origin: None,
-                client_kind: None,
-            };
-        let ended = "pending-ended-session";
-        let probe = |session| {
-            request(
-                "call",
-                Some("get_screen_size"),
-                Some(serde_json::json!({})),
-                session,
-            )
+        let request = |method: &str, name: Option<&str>, args, session: Option<&str>| DaemonRequest {
+            method: method.into(),
+            name: name.map(str::to_owned),
+            args,
+            session_id: session.map(str::to_owned),
+            observation_origin: None,
+            client_kind: None,
         };
+        let ended = "pending-ended-session";
+        let probe = |session| request("call", Some("get_screen_size"), Some(serde_json::json!({})), session);
         let refusals = || {
             [
                 (
                     "unknown tool",
-                    request(
-                        "call",
-                        Some("no_such_tool"),
-                        Some(serde_json::json!({})),
-                        None,
-                    ),
+                    request("call", Some("no_such_tool"), Some(serde_json::json!({})), None),
                 ),
                 ("ended session", probe(Some(ended))),
                 (
@@ -4665,21 +4426,14 @@ mod permission_gate_tests {
         };
 
         assert!(send(probe(Some(ended))).await.ok);
-        assert!(
-            send(request("session_end", None, None, Some(ended)))
-                .await
-                .ok
-        );
+        assert!(send(request("session_end", None, None, Some(ended))).await.ok);
         assert_eq!(calls.load(Ordering::SeqCst), 1);
 
         driver.set_awaiting_permissions(true);
         let mut proxied = probe(None);
         proxied.observation_origin = Some(ToolObservationOrigin::McpProxy);
         let proxied = send(proxied).await;
-        assert!(
-            proxied.ok,
-            "the MCP proxy forwards the refusal as a tool result"
-        );
+        assert!(proxied.ok, "the MCP proxy forwards the refusal as a tool result");
         assert_eq!(
             proxied.result.as_ref().and_then(refusal_code),
             Some("permissions_pending")
@@ -4697,11 +4451,7 @@ mod permission_gate_tests {
                 pending.error
             );
         }
-        assert_eq!(
-            calls.load(Ordering::SeqCst),
-            1,
-            "no tool may run while pending"
-        );
+        assert_eq!(calls.load(Ordering::SeqCst), 1, "no tool may run while pending");
 
         driver.set_awaiting_permissions(false);
         let [unknown, ended_session, failed_authorization] = refusals();
@@ -4711,22 +4461,14 @@ mod permission_gate_tests {
             ended_refused.result.as_ref().and_then(refusal_code),
             Some("session_ended")
         );
-        for ((label, call), (code, text)) in [unknown, failed_authorization].into_iter().zip([
-            (64, "Unknown tool: no_such_tool"),
-            (1, "own authorization process"),
-        ]) {
+        for ((label, call), (code, text)) in [unknown, failed_authorization]
+            .into_iter()
+            .zip([(64, "Unknown tool: no_such_tool"), (1, "own authorization process")])
+        {
             let refused = send(call).await;
-            assert_eq!(
-                refused.exit_code,
-                Some(code),
-                "{label}: {:?}",
-                refused.error
-            );
+            assert_eq!(refused.exit_code, Some(code), "{label}: {:?}", refused.error);
             assert!(
-                refused
-                    .error
-                    .as_deref()
-                    .is_some_and(|message| message.contains(text)),
+                refused.error.as_deref().is_some_and(|message| message.contains(text)),
                 "{label}: {:?}",
                 refused.error
             );
@@ -4784,23 +4526,14 @@ mod permission_gate_tests {
             bounded_manifest_path: None,
         };
         // The `trusted_session_call` arm calls this bound session directly.
-        let connection = bind_trusted_connection(&sdk, options, "trusted-pending".into())
-            .expect("bind trusted session");
-        let call = || {
-            connection
-                .session
-                .call_tool("get_screen_size".into(), "{}".into())
-        };
+        let connection =
+            bind_trusted_connection(&sdk, options, "trusted-pending".into()).expect("bind trusted session");
+        let call = || connection.session.call_tool("get_screen_size".into(), "{}".into());
 
         driver.set_awaiting_permissions(true);
-        let pending: serde_json::Value =
-            serde_json::from_str(&call().await.expect("refusal result").raw_json).unwrap();
+        let pending: serde_json::Value = serde_json::from_str(&call().await.expect("refusal result").raw_json).unwrap();
         assert_eq!(refusal_code(&pending), Some("permissions_pending"));
-        assert_eq!(
-            calls.load(Ordering::SeqCst),
-            0,
-            "no tool may run while pending"
-        );
+        assert_eq!(calls.load(Ordering::SeqCst), 0, "no tool may run while pending");
 
         driver.set_awaiting_permissions(false);
         assert!(!call().await.expect("tool result").is_error);
@@ -4833,9 +4566,7 @@ mod permission_gate_tests {
                         }
                     }
                 });
-                super::run_serve(sdk.clone(), &socket, None)
-                    .await
-                    .expect("serve");
+                super::run_serve(sdk.clone(), &socket, None).await.expect("serve");
                 assert_eq!(
                     calls.load(Ordering::SeqCst),
                     1,
@@ -4860,20 +4591,20 @@ mod permission_gate_tests {
         }
         let mut child = Reaped(
             std::process::Command::new(std::env::current_exe().unwrap())
-            .args([
-                "--exact",
-                "serve::permission_gate_tests::socket_trusted_session_call_waits_for_the_permission_gate",
-                "--nocapture",
-                "--test-threads=1",
-            ])
-            .env(CHILD_SOCKET_ENV, &socket)
-            .env(ramulus_computer_core::EMBEDDED_ENV, "1")
-            .env_remove(ramulus_computer_core::PARENT_LIVENESS_STDIN_ENV)
-            .env_remove("RAMULUS_COMPUTER_MCP_HTTP_PORT")
-            .env_remove("RAMULUS_COMPUTER_ENVELOPE_HTTP_PORT")
-            .stdin(std::process::Stdio::piped())
-            .spawn()
-            .expect("spawn embedded daemon"),
+                .args([
+                    "--exact",
+                    "serve::permission_gate_tests::socket_trusted_session_call_waits_for_the_permission_gate",
+                    "--nocapture",
+                    "--test-threads=1",
+                ])
+                .env(CHILD_SOCKET_ENV, &socket)
+                .env(ramulus_computer_core::EMBEDDED_ENV, "1")
+                .env_remove(ramulus_computer_core::PARENT_LIVENESS_STDIN_ENV)
+                .env_remove("RAMULUS_COMPUTER_MCP_HTTP_PORT")
+                .env_remove("RAMULUS_COMPUTER_ENVELOPE_HTTP_PORT")
+                .stdin(std::process::Stdio::piped())
+                .spawn()
+                .expect("spawn embedded daemon"),
         );
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
         while !socket.exists() {
@@ -4929,11 +4660,7 @@ mod permission_gate_tests {
         );
         assert!(bound.ok, "parent peer must bind: {:?}", bound.error);
 
-        let pending = tool_result(send(
-            "trusted_session_call",
-            Some("get_screen_size"),
-            probe(),
-        ));
+        let pending = tool_result(send("trusted_session_call", Some("get_screen_size"), probe()));
         assert_eq!(refusal_code(&pending), Some("permissions_pending"));
 
         let mut stdin = child.0.stdin.take().unwrap();
@@ -4941,11 +4668,7 @@ mod permission_gate_tests {
         // A refused call never reaches the tool, so polling keeps the
         // child's exactly-once count meaningful.
         let opened = loop {
-            let result = tool_result(send(
-                "trusted_session_call",
-                Some("get_screen_size"),
-                probe(),
-            ));
+            let result = tool_result(send("trusted_session_call", Some("get_screen_size"), probe()));
             if refusal_code(&result) != Some("permissions_pending") {
                 break result;
             }
@@ -5058,10 +4781,7 @@ mod trusted_resume_tests {
         let registry: TrustedResumeRegistry = Arc::new(Mutex::new(HashMap::from([
             ("expired-target".into(), record(now, "expired-target-lease")),
             ("expired-orphan".into(), record(now, "expired-orphan-lease")),
-            (
-                "live".into(),
-                record(now + Duration::from_secs(60), "live-lease"),
-            ),
+            ("live".into(), record(now + Duration::from_secs(60), "live-lease")),
         ])));
 
         let error = take_trusted_resume_record(&registry, "expired-target")
@@ -5129,10 +4849,7 @@ mod service_authorization_status_tests {
         let embedded = service_authorization_status(true);
         assert_eq!(embedded["session_mode_delegation_enabled"], true);
         assert_eq!(embedded["session_mode_delegation_ready"], true);
-        assert_eq!(
-            embedded["session_mode_delegation_blocker"],
-            serde_json::Value::Null
-        );
+        assert_eq!(embedded["session_mode_delegation_blocker"], serde_json::Value::Null);
         assert_eq!(
             embedded["session_mode_binding"],
             "authenticated_embedded_host_connection"
@@ -5155,10 +4872,7 @@ mod session_boundary_tests {
         inject_browser_approvals("browser_download", &mut raw_download, Some(session));
         assert!(raw_download.get(MCP_HOST_DOWNLOAD_APPROVAL_ARG).is_none());
 
-        active_proxy_sessions()
-            .lock()
-            .unwrap()
-            .insert(session.to_owned());
+        active_proxy_sessions().lock().unwrap().insert(session.to_owned());
         let mut proxy_download = json!({"destination_root": "/private/path"});
         inject_browser_approvals("browser_download", &mut proxy_download, Some(session));
         active_proxy_sessions().lock().unwrap().remove(session);
@@ -5179,10 +4893,7 @@ mod ipc_v2_serve_tests {
     async fn daemon_multiplexes_v2_control_and_legacy_jsonl_plus_media_pipe() {
         let _guard = crate::test_runtime_lock().lock().await;
         let (_driver, sdk, _calls) = crate::probe_sdk().await;
-        let dir = tempfile::Builder::new()
-            .prefix("rmc-v2-")
-            .tempdir_in("/tmp")
-            .unwrap();
+        let dir = tempfile::Builder::new().prefix("rmc-v2-").tempdir_in("/tmp").unwrap();
         let ctrl_sock = dir.path().join("ctrl.sock");
         let media_sock = dir.path().join("media.sock");
         let ctrl_path = ctrl_sock.to_string_lossy().into_owned();
@@ -5191,20 +4902,11 @@ mod ipc_v2_serve_tests {
         let ctrl_srv = ctrl_path.clone();
         let media_srv = media_path.clone();
         let server_task = tokio::spawn(async move {
-            let _ = serve_claimed_socket_with_media(
-                sdk,
-                &ctrl_srv,
-                Some(&media_srv),
-                None,
-                None,
-            )
-            .await;
+            let _ = serve_claimed_socket_with_media(sdk, &ctrl_srv, Some(&media_srv), None, None).await;
         });
 
         let deadline = std::time::Instant::now() + Duration::from_secs(5);
-        while (!ctrl_sock.exists() || !media_sock.exists())
-            && std::time::Instant::now() < deadline
-        {
+        while (!ctrl_sock.exists() || !media_sock.exists()) && std::time::Instant::now() < deadline {
             tokio::time::sleep(Duration::from_millis(15)).await;
         }
         assert!(ctrl_sock.exists(), "control socket bound");
@@ -5257,11 +4959,11 @@ mod ipc_v2_serve_tests {
                             .as_array()
                             .is_some_and(|arr| arr.iter().any(|v| v == "videotoolbox")))
             }));
-            assert!(seen.iter().any(|m| m["id"] == 11 && m["result"]["accentRgb"] == json!([16, 128, 96])));
+            assert!(seen
+                .iter()
+                .any(|m| m["id"] == 11 && m["result"]["accentRgb"] == json!([16, 128, 96])));
             assert!(seen.iter().any(|m| {
-                m["id"] == 12
-                    && m["result"]["targets"].is_array()
-                    && m["result"]["geometryEpoch"].is_number()
+                m["id"] == 12 && m["result"]["targets"].is_array() && m["result"]["geometryEpoch"].is_number()
             }));
         }
 
@@ -5269,10 +4971,7 @@ mod ipc_v2_serve_tests {
         {
             let mut media = UnixStream::connect(&media_path).await.unwrap();
             let sid = b"nonexistent-stream";
-            media
-                .write_all(&(sid.len() as u32).to_le_bytes())
-                .await
-                .unwrap();
+            media.write_all(&(sid.len() as u32).to_le_bytes()).await.unwrap();
             media.write_all(sid).await.unwrap();
             let _ = media.flush().await;
         }

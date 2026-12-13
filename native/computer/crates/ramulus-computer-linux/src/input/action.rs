@@ -44,9 +44,7 @@ enum ActionPhase {
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
-    mutex
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
+    mutex.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
 impl Action {
@@ -218,9 +216,7 @@ mod tests {
         );
 
         let expired = Action::new(Duration::ZERO);
-        expired
-            .admit(|| panic!("sent after the deadline"))
-            .unwrap_err();
+        expired.admit(|| panic!("sent after the deadline")).unwrap_err();
     }
 
     #[test]
@@ -341,13 +337,9 @@ mod tests {
     async fn a_timed_out_input_worker_sends_nothing_more() {
         use std::sync::atomic::{AtomicUsize, Ordering};
         let sent = Arc::new(AtomicUsize::new(0));
-        let result = spawn_blocking_bounded(
-            "test input",
-            Duration::from_millis(100),
-            sending_worker(sent.clone()),
-        )
-        .await
-        .unwrap();
+        let result = spawn_blocking_bounded("test input", Duration::from_millis(100), sending_worker(sent.clone()))
+            .await
+            .unwrap();
         assert!(result.is_err());
         let at_timeout = sent.load(Ordering::SeqCst);
         tokio::time::sleep(Duration::from_millis(300)).await;
@@ -358,14 +350,8 @@ mod tests {
     async fn an_input_worker_whose_caller_was_dropped_sends_nothing_more() {
         use std::sync::atomic::{AtomicUsize, Ordering};
         let sent = Arc::new(AtomicUsize::new(0));
-        let call = spawn_blocking_bounded(
-            "test input",
-            Duration::from_secs(60),
-            sending_worker(sent.clone()),
-        );
-        assert!(tokio::time::timeout(Duration::from_millis(100), call)
-            .await
-            .is_err());
+        let call = spawn_blocking_bounded("test input", Duration::from_secs(60), sending_worker(sent.clone()));
+        assert!(tokio::time::timeout(Duration::from_millis(100), call).await.is_err());
         let at_drop = sent.load(Ordering::SeqCst);
         tokio::time::sleep(Duration::from_millis(300)).await;
         assert!(sent.load(Ordering::SeqCst) <= at_drop + 1);
@@ -381,14 +367,10 @@ mod tests {
             .unwrap();
         let started = Instant::now();
         let inner = runtime
-            .block_on(spawn_blocking_bounded(
-                "inner",
-                Duration::from_secs(60),
-                || {
-                    std::thread::sleep(Duration::from_millis(400));
-                    Ok(())
-                },
-            ))
+            .block_on(spawn_blocking_bounded("inner", Duration::from_secs(60), || {
+                std::thread::sleep(Duration::from_millis(400));
+                Ok(())
+            }))
             .unwrap();
         assert!(inner.is_err());
         assert!(started.elapsed() < Duration::from_secs(5));
@@ -406,20 +388,16 @@ mod tests {
             DesktopCall::acquire()
                 .await
                 .unwrap()
-                .scope(spawn_blocking_bounded(
-                    "call 1",
-                    Duration::from_millis(50),
-                    move || {
-                        std::thread::sleep(Duration::from_millis(100));
-                        let action = current().unwrap();
-                        *cleanup.lock().unwrap() = Some(std::thread::spawn(move || {
-                            let _desktop = action;
-                            std::thread::sleep(Duration::from_millis(300));
-                            events.lock().unwrap().push("call 1 released its press");
-                        }));
-                        Ok(())
-                    },
-                ))
+                .scope(spawn_blocking_bounded("call 1", Duration::from_millis(50), move || {
+                    std::thread::sleep(Duration::from_millis(100));
+                    let action = current().unwrap();
+                    *cleanup.lock().unwrap() = Some(std::thread::spawn(move || {
+                        let _desktop = action;
+                        std::thread::sleep(Duration::from_millis(300));
+                        events.lock().unwrap().push("call 1 released its press");
+                    }));
+                    Ok(())
+                }))
                 .await
                 .unwrap()
         };
@@ -432,10 +410,7 @@ mod tests {
         if let Some(cleanup) = cleanup.lock().unwrap().take() {
             cleanup.join().unwrap();
         }
-        assert_eq!(
-            *events.lock().unwrap(),
-            ["call 1 released its press", "call 2 pressed"]
-        );
+        assert_eq!(*events.lock().unwrap(), ["call 1 released its press", "call 2 pressed"]);
     }
 
     #[test]
@@ -447,11 +422,9 @@ mod tests {
             .build()
             .unwrap();
         let inner = runtime
-            .block_on(spawn_blocking_bounded(
-                "inner",
-                Duration::from_secs(60),
-                || Ok(current().unwrap()),
-            ))
+            .block_on(spawn_blocking_bounded("inner", Duration::from_secs(60), || {
+                Ok(current().unwrap())
+            }))
             .unwrap()
             .unwrap();
         assert!(Arc::ptr_eq(&inner, &outer));

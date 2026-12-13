@@ -149,11 +149,7 @@ pub(crate) fn refusal_for(
 /// Guard a desktop-target pointer action whose events land at `points`
 /// (screen points). Returns the refusal for the first point over a background
 /// app, or `None` when every point may proceed.
-pub(crate) async fn check(
-    tool: &'static str,
-    args: &Value,
-    points: Vec<(f64, f64)>,
-) -> Option<ToolResult> {
+pub(crate) async fn check(tool: &'static str, args: &Value, points: Vec<(f64, f64)>) -> Option<ToolResult> {
     let delivery = DeliveryMode::from_args(args);
     if delivery.is_foreground() {
         return None;

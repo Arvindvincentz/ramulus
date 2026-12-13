@@ -19,9 +19,7 @@ pub trait ToolInput: Serialize + DeserializeOwned + JsonSchema {
     }
 
     fn input_schema() -> Value {
-        let schema = schema_settings()
-            .into_generator()
-            .into_root_schema_for::<Self>();
+        let schema = schema_settings().into_generator().into_root_schema_for::<Self>();
         let mut value = serde_json::to_value(schema).expect("tool input schema serializes");
         normalize_schema(&mut value);
         value
@@ -36,10 +34,7 @@ fn normalize_schema(value: &mut Value) {
                 object.remove("default");
             }
             if let Some(types) = object.get("type").and_then(Value::as_array).cloned() {
-                let kept: Vec<_> = types
-                    .into_iter()
-                    .filter(|ty| ty.as_str() != Some("null"))
-                    .collect();
+                let kept: Vec<_> = types.into_iter().filter(|ty| ty.as_str() != Some("null")).collect();
                 let Ok([one]) = <[Value; 1]>::try_from(kept) else {
                     panic!("exactly one non-null type, got {}", object["type"]);
                 };
@@ -56,12 +51,8 @@ fn normalize_schema(value: &mut Value) {
                 object
                     .entry("properties")
                     .or_insert_with(|| Value::Object(serde_json::Map::new()));
-                object
-                    .entry("required")
-                    .or_insert_with(|| Value::Array(Vec::new()));
-                object
-                    .entry("additionalProperties")
-                    .or_insert(Value::Bool(true));
+                object.entry("required").or_insert_with(|| Value::Array(Vec::new()));
+                object.entry("additionalProperties").or_insert(Value::Bool(true));
             }
             for child in object.values_mut() {
                 normalize_schema(child);
@@ -166,9 +157,7 @@ fn capture_scope_schema(_: &mut SchemaGenerator) -> Schema {
     })
 }
 
-#[derive(
-    Debug, Clone, Copy, Default, Serialize, Deserialize, JsonSchema, PartialEq, Eq,
-)]
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum CaptureScope {
     #[default]
@@ -848,9 +837,7 @@ impl TryFrom<ClickWireInput> for ClickInput {
     fn try_from(wire: ClickWireInput) -> Result<Self, Self::Error> {
         let position = match (wire.x, wire.y, wire.element_token, wire.capture_id) {
             (Some(x), Some(y), None, None) => ClickPosition::Coordinates { x, y },
-            (Some(x), Some(y), None, Some(capture_id)) => {
-                ClickPosition::CapturedCoordinates { x, y, capture_id }
-            }
+            (Some(x), Some(y), None, Some(capture_id)) => ClickPosition::CapturedCoordinates { x, y, capture_id },
             (None, None, Some(element_token), None) => ClickPosition::Element { element_token },
             _ => return Err("click requires exactly x and y, or element_token".into()),
         };
@@ -1119,14 +1106,10 @@ impl ToolInput for HotkeyInput {
     const TOOL_NAME: &'static str = "hotkey";
 }
 
-fn at_least_two_keys<'de, D: serde::Deserializer<'de>>(
-    deserializer: D,
-) -> Result<Vec<String>, D::Error> {
+fn at_least_two_keys<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<Vec<String>, D::Error> {
     let keys = Vec::<String>::deserialize(deserializer)?;
     if keys.len() < 2 {
-        return Err(serde::de::Error::custom(
-            "hotkey.keys must contain at least two keys",
-        ));
+        return Err(serde::de::Error::custom("hotkey.keys must contain at least two keys"));
     }
     Ok(keys)
 }
@@ -1152,10 +1135,7 @@ mod tests {
         }
         let parsed: HotkeyInput = serde_json::from_value(json!({"keys": ["ctrl", "c"]})).unwrap();
         assert_eq!(parsed.keys, vec!["ctrl", "c"]);
-        assert_eq!(
-            HotkeyInput::input_schema()["properties"]["keys"]["minItems"],
-            2
-        );
+        assert_eq!(HotkeyInput::input_schema()["properties"]["keys"]["minItems"], 2);
     }
 
     #[test]
@@ -1203,10 +1183,7 @@ mod tests {
             wire.as_object_mut()
                 .unwrap()
                 .extend(position.as_object().unwrap().clone());
-            assert!(
-                serde_json::from_value::<ClickInput>(wire.clone()).is_err(),
-                "{wire}"
-            );
+            assert!(serde_json::from_value::<ClickInput>(wire.clone()).is_err(), "{wire}");
         }
         assert!(serde_json::from_value::<ClickInput>(json!({"x":1,"y":2})).is_err());
         let mut input = ClickInput {
@@ -1220,10 +1197,7 @@ mod tests {
             count: None,
         };
         assert!(input.validate().is_ok());
-        input.position = ClickPosition::Coordinates {
-            x: f64::NAN,
-            y: 2.0,
-        };
+        input.position = ClickPosition::Coordinates { x: f64::NAN, y: 2.0 };
         assert!(input.validate().is_err());
         input.position = ClickPosition::Element {
             element_token: "s00000001:0".into(),
@@ -1231,10 +1205,7 @@ mod tests {
         assert!(input.validate().is_err());
         input.position = ClickPosition::Coordinates { x: 1.0, y: 2.0 };
         input.delivery_mode = InputDeliveryMode::Background;
-        assert_eq!(
-            input.validate().unwrap_err(),
-            ClickInput::DESKTOP_BACKGROUND_MESSAGE
-        );
+        assert_eq!(input.validate().unwrap_err(), ClickInput::DESKTOP_BACKGROUND_MESSAGE);
     }
 
     #[test]
@@ -1261,9 +1232,7 @@ mod tests {
         let schema = StartSessionInput::input_schema();
         assert_eq!(schema["additionalProperties"], true);
         assert_eq!(schema["required"], json!([]));
-        assert!(schema["properties"]["capture_scope"]
-            .get("default")
-            .is_none());
+        assert!(schema["properties"]["capture_scope"].get("default").is_none());
         assert_eq!(
             schema["properties"]["capture_scope"]["enum"],
             json!(["auto", "window", "desktop"])
@@ -1316,19 +1285,13 @@ mod tests {
         assert_eq!(target["type"], "object");
         assert!(target.get("anyOf").is_none());
         assert!(target.get("oneOf").is_none());
-        assert_eq!(
-            target["properties"]["kind"]["enum"],
-            json!(["window", "desktop"])
-        );
+        assert_eq!(target["properties"]["kind"]["enum"], json!(["window", "desktop"]));
         assert_eq!(
             MoveCursorInput::input_schema()["properties"]["scope"]["enum"],
             json!(["desktop"])
         );
         let effects = SetAgentCursorMotionInput::input_schema()["properties"]["effects"].clone();
         assert_eq!(effects["properties"]["trail"]["type"], "string");
-        assert_eq!(
-            effects["properties"]["trail"]["enum"],
-            json!(["on", "off", "default"])
-        );
+        assert_eq!(effects["properties"]["trail"]["enum"], json!(["on", "off", "default"]));
     }
 }

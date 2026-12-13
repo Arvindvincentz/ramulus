@@ -2,8 +2,7 @@
 // Copyright (c) 2026 Cua AI, Inc.
 
 use ramulus_computer_contract::{
-    manifest, ParseVisualRegionsInput, ParseVisualRegionsOutput, VisualParseError,
-    VisualParseErrorCode,
+    manifest, ParseVisualRegionsInput, ParseVisualRegionsOutput, VisualParseError, VisualParseErrorCode,
 };
 use serde::{de::DeserializeOwned, Serialize};
 use serde_json::Value;
@@ -84,10 +83,7 @@ fn visual_tool_contract_publishes_stable_request_output_and_error_schemas() {
         .into_iter()
         .find(|tool| tool.name == "parse_visual_regions")
         .expect("visual parser tool contract");
-    assert_eq!(
-        contract.input_schema["required"],
-        serde_json::json!(["capture_id"])
-    );
+    assert_eq!(contract.input_schema["required"], serde_json::json!(["capture_id"]));
     assert_eq!(
         contract.success_output_schema.as_ref().unwrap()["properties"]["schema"]["const"],
         "cua.visual_regions_v1"

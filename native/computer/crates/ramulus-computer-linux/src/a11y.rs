@@ -63,9 +63,7 @@ pub fn ensure_chromium_accessibility_enabled() {
     ADVERTISED.call_once(|| {
         let mode = advertise_mode_from(
             std::env::var_os("RAMULUS_COMPUTER_DISABLE_A11Y_ADVERTISE").is_some(),
-            std::env::var("RAMULUS_COMPUTER_A11Y_ADVERTISE_MODE")
-                .ok()
-                .as_deref(),
+            std::env::var("RAMULUS_COMPUTER_A11Y_ADVERTISE_MODE").ok().as_deref(),
             std::env::var("XDG_CURRENT_DESKTOP")
                 .or_else(|_| std::env::var("XDG_SESSION_DESKTOP"))
                 .or_else(|_| std::env::var("DESKTOP_SESSION"))
@@ -73,9 +71,7 @@ pub fn ensure_chromium_accessibility_enabled() {
                 .as_deref(),
         );
         if mode == AdvertiseMode::None {
-            tracing::debug!(
-                "accessibility advertisement disabled; leaving session status untouched"
-            );
+            tracing::debug!("accessibility advertisement disabled; leaving session status untouched");
             return;
         }
         if let Err(error) = advertise_accessibility_to_session(mode) {
@@ -95,9 +91,7 @@ fn advertise_accessibility_to_session(mode: AdvertiseMode) -> anyhow::Result<()>
     std::thread::Builder::new()
         .name("cua-a11y-advertise".into())
         .spawn(move || {
-            let runtime = tokio::runtime::Builder::new_current_thread()
-                .enable_all()
-                .build()?;
+            let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build()?;
             runtime.block_on(advertise_accessibility(mode))
         })
         .context("spawning the accessibility-advertise thread")?
@@ -119,31 +113,19 @@ async fn advertise_accessibility(mode: AdvertiseMode) -> anyhow::Result<()> {
     // a flag is currently false, so an active Orca session stays authoritative
     // and we avoid emitting a redundant PropertiesChanged.
     if mode == AdvertiseMode::All && !is_flag_set(&status, SCREEN_READER_ENABLED_PROPERTY).await {
-        status
-            .set_property(SCREEN_READER_ENABLED_PROPERTY, true)
-            .await?;
+        status.set_property(SCREEN_READER_ENABLED_PROPERTY, true).await?;
     }
     if !is_flag_set(&status, ACCESSIBILITY_IS_ENABLED_PROPERTY).await {
-        status
-            .set_property(ACCESSIBILITY_IS_ENABLED_PROPERTY, true)
-            .await?;
+        status.set_property(ACCESSIBILITY_IS_ENABLED_PROPERTY, true).await?;
     }
     Ok(())
 }
 
-fn advertise_mode_from(
-    disabled: bool,
-    configured: Option<&str>,
-    desktop: Option<&str>,
-) -> AdvertiseMode {
+fn advertise_mode_from(disabled: bool, configured: Option<&str>, desktop: Option<&str>) -> AdvertiseMode {
     if disabled {
         return AdvertiseMode::None;
     }
-    match configured
-        .map(str::trim)
-        .map(str::to_ascii_lowercase)
-        .as_deref()
-    {
+    match configured.map(str::trim).map(str::to_ascii_lowercase).as_deref() {
         Some("all") => AdvertiseMode::All,
         Some("is_enabled_only") => AdvertiseMode::IsEnabledOnly,
         Some("none") => AdvertiseMode::None,
@@ -232,10 +214,7 @@ mod tests {
 
     #[test]
     fn non_gnome_default_preserves_chromium_compatibility() {
-        assert_eq!(
-            advertise_mode_from(false, None, Some("KDE")),
-            AdvertiseMode::All
-        );
+        assert_eq!(advertise_mode_from(false, None, Some("KDE")), AdvertiseMode::All);
     }
 
     #[test]
@@ -256,9 +235,6 @@ mod tests {
 
     #[test]
     fn legacy_disable_wins_over_explicit_mode() {
-        assert_eq!(
-            advertise_mode_from(true, Some("all"), Some("KDE")),
-            AdvertiseMode::None
-        );
+        assert_eq!(advertise_mode_from(true, Some("all"), Some("KDE")), AdvertiseMode::None);
     }
 }

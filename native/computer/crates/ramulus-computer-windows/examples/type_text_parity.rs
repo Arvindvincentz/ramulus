@@ -46,10 +46,7 @@ fn main() {
     }
 
     // 1. Missing text error.
-    let r1 = req(
-        &mut pipe,
-        r#"{"method":"call","name":"type_text","args":{"pid":1}}"#,
-    );
+    let r1 = req(&mut pipe, r#"{"method":"call","name":"type_text","args":{"pid":1}}"#);
     let e1 = extract_text(&serde_json::from_str(r1.trim()).unwrap());
     assert!(
         e1.contains("text") && e1.to_lowercase().contains("required"),
@@ -71,10 +68,7 @@ fn main() {
 
     // 3. Real type against Chrome address bar — we can't reliably target it
     // here; just send to Chrome's window and verify the response text format.
-    let lw = req(
-        &mut pipe,
-        r#"{"method":"call","name":"list_windows","args":{}}"#,
-    );
+    let lw = req(&mut pipe, r#"{"method":"call","name":"list_windows","args":{}}"#);
     let lwv: serde_json::Value = serde_json::from_str(lw.trim()).unwrap();
     let wins = lwv
         .pointer("/result/structuredContent/windows")
@@ -92,10 +86,7 @@ fn main() {
         })
         .expect("no target");
     let pid = target.pointer("/pid").and_then(|n| n.as_u64()).unwrap();
-    let wid = target
-        .pointer("/window_id")
-        .and_then(|n| n.as_u64())
-        .unwrap();
+    let wid = target.pointer("/window_id").and_then(|n| n.as_u64()).unwrap();
     let tt = format!(
         r#"{{"method":"call","name":"type_text","args":{{"pid":{pid},"window_id":{wid},"text":"hello","delay_ms":10}}}}"#
     );
@@ -105,8 +96,7 @@ fn main() {
     // Swift format: "✅ Typed N char(s) on pid X via CGEvent (Yms delay)."
     // Windows variant: "✅ Typed N char(s) on pid X via PostMessage (Yms delay)."
     assert!(
-        t3.starts_with(&format!("✅ Typed 5 char(s) on pid {pid} via PostMessage"))
-            && t3.contains("10ms delay"),
+        t3.starts_with(&format!("✅ Typed 5 char(s) on pid {pid} via PostMessage")) && t3.contains("10ms delay"),
         "Type text response doesn't match Swift-shape format: {t3:?}"
     );
 

@@ -45,10 +45,7 @@ fn main() {
             .unwrap_or_default()
     }
 
-    let lw = req(
-        &mut pipe,
-        r#"{"method":"call","name":"list_windows","args":{}}"#,
-    );
+    let lw = req(&mut pipe, r#"{"method":"call","name":"list_windows","args":{}}"#);
     let lwv: serde_json::Value = serde_json::from_str(lw.trim()).unwrap();
     let wins = lwv
         .pointer("/result/structuredContent/windows")
@@ -66,32 +63,23 @@ fn main() {
         })
         .expect("no target");
     let pid = target.pointer("/pid").and_then(|n| n.as_u64()).unwrap();
-    let wid = target
-        .pointer("/window_id")
-        .and_then(|n| n.as_u64())
-        .unwrap();
+    let wid = target.pointer("/window_id").and_then(|n| n.as_u64()).unwrap();
 
     // 1. Missing target.
     let r1 = req(
         &mut pipe,
-        &format!(
-            r#"{{"method":"call","name":"right_click","args":{{"pid":{pid},"window_id":{wid}}}}}"#
-        ),
+        &format!(r#"{{"method":"call","name":"right_click","args":{{"pid":{pid},"window_id":{wid}}}}}"#),
     );
     let v1: serde_json::Value = serde_json::from_str(r1.trim()).unwrap();
-    assert!(extract_text(&v1)
-        .contains("Provide element_token or (x, y) to address the right-click target"));
+    assert!(extract_text(&v1).contains("Provide element_token or (x, y) to address the right-click target"));
     println!("Missing-target err OK");
 
     // 2. Partial xy.
     let r2 = req(
         &mut pipe,
-        &format!(
-            r#"{{"method":"call","name":"right_click","args":{{"pid":{pid},"window_id":{wid},"x":50}}}}"#
-        ),
+        &format!(r#"{{"method":"call","name":"right_click","args":{{"pid":{pid},"window_id":{wid},"x":50}}}}"#),
     );
-    assert!(extract_text(&serde_json::from_str(r2.trim()).unwrap())
-        .contains("Provide both x and y together"));
+    assert!(extract_text(&serde_json::from_str(r2.trim()).unwrap()).contains("Provide both x and y together"));
     println!("Partial-xy err OK");
 
     // 3. Both modes.
@@ -101,27 +89,20 @@ fn main() {
             r#"{{"method":"call","name":"right_click","args":{{"pid":{pid},"window_id":{wid},"element_token":"s00000000:0","x":50,"y":50}}}}"#
         ),
     );
-    assert!(
-        extract_text(&serde_json::from_str(r3.trim()).unwrap()).contains("element_token is stale")
-    );
+    assert!(extract_text(&serde_json::from_str(r3.trim()).unwrap()).contains("element_token is stale"));
     println!("Both-modes err OK");
 
     // 4. A stale element_token without window_id.
     let r4 = req(
         &mut pipe,
-        &format!(
-            r#"{{"method":"call","name":"right_click","args":{{"pid":{pid},"element_token":"s00000000:0"}}}}"#
-        ),
+        &format!(r#"{{"method":"call","name":"right_click","args":{{"pid":{pid},"element_token":"s00000000:0"}}}}"#),
     );
-    assert!(
-        extract_text(&serde_json::from_str(r4.trim()).unwrap()).contains("element_token is stale")
-    );
+    assert!(extract_text(&serde_json::from_str(r4.trim()).unwrap()).contains("element_token is stale"));
     println!("Element-without-window err OK");
 
     // 5. Real pixel right-click.
-    let rc = format!(
-        r#"{{"method":"call","name":"right_click","args":{{"pid":{pid},"window_id":{wid},"x":300,"y":300}}}}"#
-    );
+    let rc =
+        format!(r#"{{"method":"call","name":"right_click","args":{{"pid":{pid},"window_id":{wid},"x":300,"y":300}}}}"#);
     let r5 = req(&mut pipe, &rc);
     let v5: serde_json::Value = serde_json::from_str(r5.trim()).unwrap();
     let t5 = extract_text(&v5);

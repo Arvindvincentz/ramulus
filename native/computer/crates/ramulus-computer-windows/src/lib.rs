@@ -174,7 +174,6 @@ pub fn register_tools_with_cursor_and_provider(
 }
 
 /// Construct the Windows WGC + Media Foundation hardware video factory.
-pub fn video_source_factory(
-) -> std::sync::Arc<dyn ramulus_computer_core::stream_engine::VideoSourceFactory> {
+pub fn video_source_factory() -> std::sync::Arc<dyn ramulus_computer_core::stream_engine::VideoSourceFactory> {
     stream_source::video_source_factory()
 }

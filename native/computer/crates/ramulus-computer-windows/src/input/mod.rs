@@ -19,26 +19,25 @@ pub mod mouse;
 
 pub(crate) use inject::{force_foreground_assisted, force_foreground_attached};
 pub use inject::{
-    inject_click_screen, point_in_window_bounds, point_on_virtual_desktop, window_is_iconic,
-    ForegroundLockGuard, NoActivateGuard,
+    inject_click_screen, point_in_window_bounds, point_on_virtual_desktop, window_is_iconic, ForegroundLockGuard,
+    NoActivateGuard,
 };
 pub use keyboard::{
-    exe_path_routes_as_xaml, has_xaml_descendant_window, is_packaged_exe_path, is_xaml_host_class,
-    is_xaml_host_hwnd, post_char, post_key, post_type_text, post_type_text_with_delay,
-    send_key_synthesized, send_key_synthesized_after_focus, send_text_synthesized,
-    send_text_synthesized_after_focus, send_text_synthesized_paced_after_focus,
-    wait_for_focused_descendant,
+    exe_path_routes_as_xaml, has_xaml_descendant_window, is_packaged_exe_path, is_xaml_host_class, is_xaml_host_hwnd,
+    post_char, post_key, post_type_text, post_type_text_with_delay, send_key_synthesized,
+    send_key_synthesized_after_focus, send_text_synthesized, send_text_synthesized_after_focus,
+    send_text_synthesized_paced_after_focus, wait_for_focused_descendant,
 };
 pub use mouse::{
-    has_chromium_descendant, is_chromium_target_window, post_click, post_click_screen,
-    send_click_synthesized, send_click_synthesized_active_mods,
-    send_click_synthesized_desktop_mods, send_click_synthesized_mods, send_wheel_synthesized,
+    has_chromium_descendant, is_chromium_target_window, post_click, post_click_screen, send_click_synthesized,
+    send_click_synthesized_active_mods, send_click_synthesized_desktop_mods, send_click_synthesized_mods,
+    send_wheel_synthesized,
 };
 
 use windows::Win32::Foundation::{CloseHandle, HANDLE, HWND};
 use windows::Win32::Security::{
-    GetSidSubAuthority, GetSidSubAuthorityCount, GetTokenInformation, TokenIntegrityLevel,
-    TOKEN_MANDATORY_LABEL, TOKEN_QUERY,
+    GetSidSubAuthority, GetSidSubAuthorityCount, GetTokenInformation, TokenIntegrityLevel, TOKEN_MANDATORY_LABEL,
+    TOKEN_QUERY,
 };
 use windows::Win32::System::Threading::{
     GetCurrentProcess, OpenProcess, OpenProcessToken, PROCESS_QUERY_LIMITED_INFORMATION,
@@ -139,8 +138,7 @@ pub fn post_message_blocked_by_uipi(hwnd: u64) -> Option<String> {
         return None;
     }
     let own = unsafe { process_integrity_rid(GetCurrentProcess()) }?;
-    let target_handle =
-        unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) }.ok()?;
+    let target_handle = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) }.ok()?;
     let target = unsafe { process_integrity_rid(target_handle) };
     let _ = unsafe { CloseHandle(target_handle) };
     let target = target?;

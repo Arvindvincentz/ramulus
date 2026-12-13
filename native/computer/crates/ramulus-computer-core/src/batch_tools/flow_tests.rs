@@ -37,10 +37,7 @@ impl Ui {
             return vec![("AXButton", "Done".into(), None)];
         }
         if window_id == 8 {
-            return vec![
-                ("AXButton", "Discard".into(), None),
-                ("AXButton", "Keep".into(), None),
-            ];
+            return vec![("AXButton", "Discard".into(), None), ("AXButton", "Keep".into(), None)];
         }
         match self.screen {
             0 => vec![
@@ -126,8 +123,7 @@ impl Tool for Fake {
                         element["value"] = json!(value);
                     }
                     elements.push(element);
-                    ui.last_labels
-                        .push((format!("s{snapshot:08x}:{index}"), label.clone()));
+                    ui.last_labels.push((format!("s{snapshot:08x}:{index}"), label.clone()));
                 }
                 if ui.screen == 1 && window_id == 7 {
                     markdown.push_str("  - AXStaticText \"Step 2 of 2\"\n");
@@ -151,9 +147,7 @@ impl Tool for Fake {
                     return ToolResult::error(format!("{name}: stale or unknown element_token {token}"));
                 };
                 match (name.as_str(), label.as_str()) {
-                    ("set_value", "Email") => {
-                        ui.email = args["value"].as_str().unwrap_or_default().to_owned()
-                    }
+                    ("set_value", "Email") => ui.email = args["value"].as_str().unwrap_or_default().to_owned(),
                     ("click", "Next") => ui.screen = 1,
                     ("click", "Back") => ui.dialog_open = true,
                     ("click", "Keep") | ("click", "Discard") => ui.dialog_open = false,
@@ -175,11 +169,11 @@ impl Harness {
     fn new() -> Self {
         let ui = Arc::new(Mutex::new(Ui::default()));
         let mut registry = ToolRegistry::new();
-        for name in super::BATCHABLE_TOOLS.iter().copied().chain([
-            "get_window_state",
-            "list_windows",
-            "list_apps",
-        ]) {
+        for name in super::BATCHABLE_TOOLS
+            .iter()
+            .copied()
+            .chain(["get_window_state", "list_windows", "list_apps"])
+        {
             registry.register(Box::new(Fake {
                 def: ToolDef {
                     name: name.into(),
@@ -261,20 +255,13 @@ async fn one_batch_crosses_screens_by_name() {
     // The Keep button lives in the dialog window that opened on top: the
     // app-level target found it there without a window id.
     assert_eq!(structured["steps"][3]["target"]["window"]["window_id"], 8);
-    assert!(
-        text(&result).contains("on [2] AXButton \"Keep\""),
-        "{}",
-        text(&result)
-    );
+    assert!(text(&result).contains("on [2] AXButton \"Keep\""), "{}", text(&result));
 
     let clicks = harness.calls("click");
     assert_eq!(clicks.len(), 3);
     assert_eq!(clicks[0]["pid"], 42);
     assert_eq!(clicks[0]["window_id"], 7);
-    assert!(
-        clicks[0].get("role").is_none(),
-        "selector keys never reach the tool"
-    );
+    assert!(clicks[0].get("role").is_none(), "selector keys never reach the tool");
     assert!(clicks[0]["element_token"].as_str().unwrap().ends_with(":2"));
     assert_eq!(harness.ui.lock().unwrap().email, "ada@example.com");
 
@@ -338,10 +325,7 @@ async fn a_missing_target_waits_then_names_the_nearest_elements() {
         message.contains("1. click ERROR (find): no button \"Submit\""),
         "{message}"
     );
-    assert!(
-        message.contains("nearest: [2] AXButton \"Next\""),
-        "{message}"
-    );
+    assert!(message.contains("nearest: [2] AXButton \"Next\""), "{message}");
     assert!(message.contains("waited"), "{message}");
     assert!(elapsed >= Duration::from_millis(500), "{elapsed:?}");
     assert!(elapsed < Duration::from_millis(2_000), "{elapsed:?}");
@@ -382,10 +366,7 @@ async fn a_failed_expect_stops_the_batch_and_says_what_was_found() {
     assert!(harness.calls("click").is_empty(), "later steps never run");
     // The failed batch is still observed, in the window it was working in.
     assert_eq!(structured["observation"]["ok"], true);
-    assert_eq!(
-        harness.calls("get_window_state").last().unwrap()["window_id"],
-        7
-    );
+    assert_eq!(harness.calls("get_window_state").last().unwrap()["window_id"], 7);
 }
 
 #[tokio::test]
@@ -406,19 +387,13 @@ async fn bad_v2_steps_are_rejected_before_anything_runs() {
     for (step, needle) in [
         (json!({"click": {"pid": 1}, "args": {}}), "drop `args`"),
         (json!({"click": {}, "press_key": {}}), "one action per step"),
-        (
-            json!({"drag": {"app": "Demo", "name": "x"}}),
-            "drag takes coordinates",
-        ),
+        (json!({"drag": {"app": "Demo", "name": "x"}}), "drag takes coordinates"),
         (
             json!({"click": {"app": "Demo", "name": "x", "element_token": "s1:1"}}),
             "not both",
         ),
         (json!({"click": {"name": "Next"}}), "no window"),
-        (
-            json!({"wait_for": {"app": "Demo"}}),
-            "needs `role`, `name` or `text`",
-        ),
+        (json!({"wait_for": {"app": "Demo"}}), "needs `role`, `name` or `text`"),
         (json!({"expect": []}), "1 to 4 checks"),
         (json!({}), "empty step"),
         (
@@ -467,10 +442,7 @@ async fn a_popup_on_top_does_not_hide_the_main_window() {
     let structured = result.structured_content.clone().unwrap();
     assert_eq!(structured["steps"][0]["target"]["window"]["window_id"], 7);
     // The observation follows the window the batch acted in, not the popup.
-    assert_eq!(
-        harness.calls("get_window_state").last().unwrap()["window_id"],
-        7
-    );
+    assert_eq!(harness.calls("get_window_state").last().unwrap()["window_id"], 7);
 
     // A miss names the window with the most elements, and says how many
     // windows were searched.
@@ -491,14 +463,8 @@ async fn a_check_only_step_names_the_window_to_observe() {
         .run(json!({"steps": [{"expect": {"app": "Demo", "text": "Email", "timeout_ms": 0}}], "observe": true}))
         .await;
     assert_ne!(result.is_error, Some(true), "{}", text(&result));
-    assert_eq!(
-        result.structured_content.unwrap()["observation"]["ok"],
-        true
-    );
-    assert_eq!(
-        harness.calls("get_window_state").last().unwrap()["window_id"],
-        7
-    );
+    assert_eq!(result.structured_content.unwrap()["observation"]["ok"], true);
+    assert_eq!(harness.calls("get_window_state").last().unwrap()["window_id"], 7);
 }
 
 #[tokio::test]
@@ -542,8 +508,5 @@ async fn a_trailing_get_window_state_in_shorthand_is_the_observation() {
     let structured = result.structured_content.unwrap();
     assert_eq!(structured["total"], 1, "the read is not a step");
     assert_eq!(structured["observation"]["ok"], true);
-    assert_eq!(
-        harness.calls("get_window_state").last().unwrap()["window_id"],
-        7
-    );
+    assert_eq!(harness.calls("get_window_state").last().unwrap()["window_id"], 7);
 }

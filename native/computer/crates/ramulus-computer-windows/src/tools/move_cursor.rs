@@ -53,13 +53,11 @@ impl Tool for MoveCursorTool {
             let x = input.x;
             let y = input.y;
             return match crate::input::mouse::move_cursor_desktop(x as i32, y as i32) {
-                Ok(()) => ToolResult::text(format!(
-                    "Moved the OS pointer to ({x:.1}, {y:.1}) (scope:desktop)."
-                ))
-                .with_action_record(ActionExecutionRecord::cursor_move(
-                    ActionTransport::WindowsSetCursorPos,
-                    &args,
-                )),
+                Ok(()) => ToolResult::text(format!("Moved the OS pointer to ({x:.1}, {y:.1}) (scope:desktop)."))
+                    .with_action_record(ActionExecutionRecord::cursor_move(
+                        ActionTransport::WindowsSetCursorPos,
+                        &args,
+                    )),
                 Err(error) => ToolResult::error(error.to_string()),
             };
         }
@@ -69,9 +67,7 @@ impl Tool for MoveCursorTool {
         // including for an unnamed implicit session.
         let cursor_key = resolve_cursor_key(&args);
         if !cursor_key.is_empty() {
-            self.state
-                .cursor_registry
-                .update_position(&cursor_key, x, y);
+            self.state.cursor_registry.update_position(&cursor_key, x, y);
         }
         crate::overlay::send_command(cursor_key.clone(), ramulus_computer_overlay::OverlayCommand::Unpin);
         // End pointing upper-left (45°) — matches Swift's
@@ -85,10 +81,8 @@ impl Tool for MoveCursorTool {
         } else {
             cursor_key.as_str()
         };
-        ToolResult::text(format!("Agent cursor '{shown}' moved to ({x:.1}, {y:.1})."))
-            .with_action_record(ActionExecutionRecord::cursor_move(
-                ActionTransport::AgentCursorOverlay,
-                &args,
-            ))
+        ToolResult::text(format!("Agent cursor '{shown}' moved to ({x:.1}, {y:.1}).")).with_action_record(
+            ActionExecutionRecord::cursor_move(ActionTransport::AgentCursorOverlay, &args),
+        )
     }
 }

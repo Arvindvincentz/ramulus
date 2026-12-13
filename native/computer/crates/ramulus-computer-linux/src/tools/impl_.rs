@@ -24,8 +24,8 @@ use super::{
     check_permissions::CheckPermissionsTool,
     click::ClickTool,
     cursor_tools::{
-        GetAgentCursorStateV2Tool, SetAgentCursorBadgeTool, SetAgentCursorEnabledV2Tool,
-        SetAgentCursorMotionV2Tool, SetAgentCursorThemeTool,
+        GetAgentCursorStateV2Tool, SetAgentCursorBadgeTool, SetAgentCursorEnabledV2Tool, SetAgentCursorMotionV2Tool,
+        SetAgentCursorThemeTool,
     },
     double_click::DoubleClickTool,
     drag::DragTool,
@@ -105,12 +105,7 @@ fn desktop_point_window_resolver() -> ramulus_computer_core::window_target::Desk
 /// the highest `z_index` (bottom-to-top stacking position) wins, so an
 /// app's own dialog beats the main window it covers. Windows without a
 /// stacking position rank lowest.
-fn topmost_window_at(
-    windows: &[crate::x11::WindowInfo],
-    pid: u32,
-    sx: f64,
-    sy: f64,
-) -> Option<u64> {
+fn topmost_window_at(windows: &[crate::x11::WindowInfo], pid: u32, sx: f64, sy: f64) -> Option<u64> {
     windows
         .iter()
         .filter(|w| w.pid == Some(pid) && w.is_on_screen && w.width > 0 && w.height > 0)
@@ -130,8 +125,7 @@ fn topmost_window_at(
 /// toplevel (see [`crate::x11::pick_pid_window`]). A dialog the app just
 /// opened therefore receives the following `type_text` / `press_key` even
 /// while the main window is still the WM's active window.
-pub(crate) fn pid_fallback_window_resolver(
-) -> ramulus_computer_core::window_target::PidFallbackWindowResolver {
+pub(crate) fn pid_fallback_window_resolver() -> ramulus_computer_core::window_target::PidFallbackWindowResolver {
     Arc::new(|pid| {
         let pid = u32::try_from(pid).ok()?;
         if crate::wayland::is_wayland() && crate::wayland::niri::is_session() {
@@ -213,10 +207,7 @@ mod pid_window_resolver_tests {
     fn point_resolver_ignores_windows_without_a_stacking_position_when_one_has_it() {
         let ranked = win(2, Some(0), true, 400, 300);
         let unranked = win(1, None, true, 1920, 1080);
-        assert_eq!(
-            topmost_window_at(&[ranked, unranked], 7, 10.0, 10.0),
-            Some(2)
-        );
+        assert_eq!(topmost_window_at(&[ranked, unranked], 7, 10.0, 10.0), Some(2));
     }
 
     #[test]
@@ -233,29 +224,14 @@ mod pid_window_resolver_tests {
             Some(3)
         );
         // 2. no focus in the pid: its topmost transient dialog.
-        assert_eq!(
-            crate::x11::pick_pid_window(&windows, None, transient, Some(1)),
-            Some(2)
-        );
+        assert_eq!(crate::x11::pick_pid_window(&windows, None, transient, Some(1)), Some(2));
         // 3. no dialog: the WM's active window when it is the pid's.
-        assert_eq!(
-            crate::x11::pick_pid_window(&windows, None, |_| None, Some(3)),
-            Some(3)
-        );
+        assert_eq!(crate::x11::pick_pid_window(&windows, None, |_| None, Some(3)), Some(3));
         // 4. otherwise the largest mapped toplevel (never the unmapped one).
-        assert_eq!(
-            crate::x11::pick_pid_window(&windows, None, |_| None, None),
-            Some(1)
-        );
-        assert_eq!(
-            crate::x11::pick_pid_window(&windows, None, |_| None, Some(99)),
-            Some(1)
-        );
+        assert_eq!(crate::x11::pick_pid_window(&windows, None, |_| None, None), Some(1));
+        assert_eq!(crate::x11::pick_pid_window(&windows, None, |_| None, Some(99)), Some(1));
         // A focused window that is not the pid's is ignored.
-        assert_eq!(
-            crate::x11::pick_pid_window(&windows, Some(42), |_| None, None),
-            Some(1)
-        );
+        assert_eq!(crate::x11::pick_pid_window(&windows, Some(42), |_| None, None), Some(1));
     }
 
     #[test]
@@ -326,9 +302,7 @@ fn token_pid_resolver(state: Arc<ToolState>) -> ramulus_computer_core::window_ta
 /// The window a `snapshot_id` was published for (the element cache lane of
 /// that pid), so pid-only element actions follow the snapshot to its popup
 /// or dialog.
-fn snapshot_window_resolver(
-    state: Arc<ToolState>,
-) -> ramulus_computer_core::window_target::SnapshotWindowResolver {
+fn snapshot_window_resolver(state: Arc<ToolState>) -> ramulus_computer_core::window_target::SnapshotWindowResolver {
     Arc::new(move |pid, handle| {
         let pid = i32::try_from(pid).ok()?;
         let id = ramulus_computer_core::element_token::parse_snapshot_handle(handle)?;
@@ -365,8 +339,8 @@ pub fn load_driver_config() -> DriverConfig {
     {
         cfg.capture_mode = v;
     }
-    if let Some(v) = ramulus_computer_core::config_file::read_config_value("max_image_dimension")
-        .and_then(|v| v.as_u64())
+    if let Some(v) =
+        ramulus_computer_core::config_file::read_config_value("max_image_dimension").and_then(|v| v.as_u64())
     {
         if let Ok(v32) = u32::try_from(v) {
             cfg.max_image_dimension = v32;
@@ -426,11 +400,8 @@ impl ToolState {
         pid: u32,
         window_id: Option<u64>,
     ) -> Result<ZoomContext, ToolResult> {
-        self.snapshots.zoom(
-            pid as i32,
-            window_id,
-            args.get("_session_id").and_then(Value::as_str),
-        )
+        self.snapshots
+            .zoom(pid as i32, window_id, args.get("_session_id").and_then(Value::as_str))
     }
 }
 
@@ -502,12 +473,8 @@ pub(crate) fn window_record_json(w: &crate::x11::WindowInfo) -> Value {
     })
 }
 
-pub(crate) fn visible_live_desktop_windows(
-    mut windows: Vec<crate::x11::WindowInfo>,
-) -> Vec<crate::x11::WindowInfo> {
-    windows.retain(|window| {
-        window.is_on_screen && window.pid.is_none_or(crate::proc_fs::is_process_live)
-    });
+pub(crate) fn visible_live_desktop_windows(mut windows: Vec<crate::x11::WindowInfo>) -> Vec<crate::x11::WindowInfo> {
+    windows.retain(|window| window.is_on_screen && window.pid.is_none_or(crate::proc_fs::is_process_live));
     windows
 }
 
@@ -532,9 +499,7 @@ mod list_windows_tests {
         let rec = window_record_json(&w);
 
         // Canonical cross-platform shape: nested `bounds` object.
-        let bounds = rec
-            .get("bounds")
-            .expect("record must carry a `bounds` object");
+        let bounds = rec.get("bounds").expect("record must carry a `bounds` object");
         assert_eq!(bounds["x"], json!(10));
         assert_eq!(bounds["y"], json!(20));
         assert_eq!(bounds["width"], json!(300));
@@ -594,15 +559,9 @@ mod list_windows_tests {
             window(5, None, false),
         ]);
 
-        assert_eq!(
-            windows.iter().map(|w| w.xid).collect::<Vec<_>>(),
-            vec![1, 4]
-        );
+        assert_eq!(windows.iter().map(|w| w.xid).collect::<Vec<_>>(), vec![1, 4]);
         let record = window_record_json(&windows[0]);
-        assert_eq!(
-            record["bounds"],
-            json!({"x": 10, "y": 20, "width": 300, "height": 400})
-        );
+        assert_eq!(record["bounds"], json!({"x": 10, "y": 20, "width": 300, "height": 400}));
         assert_eq!(record["app_name"], json!("native-wayland-app"));
         assert_eq!(record["is_on_screen"], json!(true));
         assert_eq!(record["z_index"], Value::Null);
@@ -656,8 +615,7 @@ pub(crate) fn popup_menu_elements(
             && x + frame["w"].as_i64().unwrap_or(0) <= width as i64 + 2
             && y + frame["h"].as_i64().unwrap_or(0) <= height as i64 + 2
     };
-    let role_of =
-        |entry: &serde_json::Value| entry["role"].as_str().unwrap_or("").to_ascii_lowercase();
+    let role_of = |entry: &serde_json::Value| entry["role"].as_str().unwrap_or("").to_ascii_lowercase();
     // A container whose frame covers most of the popup: the list behind a
     // combo box / completer, the menu behind a context menu.
     let popup_area = u64::from(width) * u64::from(height);
@@ -668,15 +626,7 @@ pub(crate) fn popup_menu_elements(
             let role = role_of(entry);
             matches!(
                 role.as_str(),
-                "list"
-                    | "list box"
-                    | "menu"
-                    | "tree"
-                    | "tree table"
-                    | "table"
-                    | "panel"
-                    | "scroll pane"
-                    | "filler"
+                "list" | "list box" | "menu" | "tree" | "tree table" | "table" | "panel" | "scroll pane" | "filler"
             )
         })
         .filter(|entry| {
@@ -692,12 +642,7 @@ pub(crate) fn popup_menu_elements(
     if let Some(container) = container {
         let parent_of: std::collections::HashMap<u64, u64> = elements
             .iter()
-            .filter_map(|entry| {
-                Some((
-                    entry["element_index"].as_u64()?,
-                    entry["parent_index"].as_u64()?,
-                ))
-            })
+            .filter_map(|entry| Some((entry["element_index"].as_u64()?, entry["parent_index"].as_u64()?)))
             .collect();
         let descends = |mut idx: u64| {
             for _ in 0..64 {
@@ -749,9 +694,7 @@ pub(crate) fn popup_menu_elements(
 /// come first, in walk order; frameless ones follow. A client that caps the
 /// result then still shows the document, toolbar and sidebar controls.
 pub(crate) fn framed_elements_first(elements: Vec<serde_json::Value>) -> Vec<serde_json::Value> {
-    let (framed, frameless): (Vec<_>, Vec<_>) = elements
-        .into_iter()
-        .partition(|entry| entry.get("frame").is_some());
+    let (framed, frameless): (Vec<_>, Vec<_>) = elements.into_iter().partition(|entry| entry.get("frame").is_some());
     framed.into_iter().chain(frameless).collect()
 }
 
@@ -786,9 +729,7 @@ impl WindowOverlays {
                     ""
                 },
                 owning_pid
-                    .map(|owner| format!(
-                        ", owned by a different process pid {owner}, not pid {pid}"
-                    ))
+                    .map(|owner| format!(", owned by a different process pid {owner}, not pid {pid}"))
                     .unwrap_or_default(),
             ));
         }
@@ -798,10 +739,7 @@ impl WindowOverlays {
                 "popup (window_id {id}, bounds x={} y={} {}x{}) is open: call \
                  get_window_state(pid={pid}, window_id={id}) to index its items and click them \
                  by element_token.",
-                popup["bounds"]["x"],
-                popup["bounds"]["y"],
-                popup["bounds"]["width"],
-                popup["bounds"]["height"]
+                popup["bounds"]["x"], popup["bounds"]["y"], popup["bounds"]["width"], popup["bounds"]["height"]
             ));
         }
         (!parts.is_empty()).then(|| parts.join(" "))
@@ -809,10 +747,7 @@ impl WindowOverlays {
 }
 
 pub(crate) fn rects_intersect(a: (i32, i32, u32, u32), b: (i32, i32, u32, u32)) -> bool {
-    a.0 < b.0 + b.2 as i32
-        && a.0 + a.2 as i32 > b.0
-        && a.1 < b.1 + b.3 as i32
-        && a.1 + a.3 as i32 > b.1
+    a.0 < b.0 + b.2 as i32 && a.0 + a.2 as i32 > b.0 && a.1 < b.1 + b.3 as i32 && a.1 + a.3 as i32 > b.1
 }
 
 pub(crate) fn chromium_family_program(program: &str) -> bool {
@@ -861,17 +796,12 @@ pub(crate) fn resolve_element_local_coords(
     };
 
     if crate::wayland::is_wayland() {
-        let (window_x, window_y, window_width, window_height) =
-            crate::wayland::window_geometry(xid)
-                .ok_or_else(|| anyhow::anyhow!("No Wayland geometry for window {xid}"))?;
+        let (window_x, window_y, window_width, window_height) = crate::wayland::window_geometry(xid)
+            .ok_or_else(|| anyhow::anyhow!("No Wayland geometry for window {xid}"))?;
         if window_width == 0 || window_height == 0 {
             anyhow::bail!("Wayland window {xid} has no usable geometry");
         }
-        return Ok((
-            xid,
-            screen_cx - window_x as f64,
-            screen_cy - window_y as f64,
-        ));
+        return Ok((xid, screen_cx - window_x as f64, screen_cy - window_y as f64));
     }
 
     use x11rb::connection::Connection;
@@ -879,9 +809,7 @@ pub(crate) fn resolve_element_local_coords(
     use x11rb::rust_connection::RustConnection;
     let (conn, screen_num) = RustConnection::connect(None)?;
     let root = conn.setup().roots[screen_num].root;
-    let reply = conn
-        .translate_coordinates(xid as u32, root, 0, 0)?
-        .reply()?;
+    let reply = conn.translate_coordinates(xid as u32, root, 0, 0)?.reply()?;
     let local_x = screen_cx - reply.dst_x as f64;
     let local_y = screen_cy - reply.dst_y as f64;
     Ok((xid, local_x, local_y))
@@ -990,9 +918,7 @@ pub(crate) fn window_scope_unproven_refusal(tool: &str, xid: u64, reason: &str) 
 /// a GNOME Shell need no proof.
 pub(crate) async fn prove_token_element(
     pid: u32,
-    resolved: &ramulus_computer_core::element_token::ResolvedElement<
-        crate::atspi::snapshot::CachedElement,
-    >,
+    resolved: &ramulus_computer_core::element_token::ResolvedElement<crate::atspi::snapshot::CachedElement>,
     tool: &str,
 ) -> Result<Option<crate::atspi::TokenElement>, ToolResult> {
     let ramulus_computer_core::element_token::ResolvedElement::Element {
@@ -1005,11 +931,7 @@ pub(crate) async fn prove_token_element(
     };
     let (xid, identity) = (*window_id, element.identity.clone());
     let proof = tokio::task::spawn_blocking(move || {
-        crate::atspi::require_window_element(
-            pid,
-            xid,
-            crate::atspi::WindowElement::Identity(identity),
-        )
+        crate::atspi::require_window_element(pid, xid, crate::atspi::WindowElement::Identity(identity))
     })
     .await
     .unwrap_or_else(|error| Err(anyhow::anyhow!("task error: {error}")));
@@ -1022,23 +944,17 @@ pub(crate) async fn prove_token_element(
 /// tool's own stale-token handling.
 pub(crate) async fn refuse_if_disabled(
     pid: u32,
-    resolved: &ramulus_computer_core::element_token::ResolvedElement<
-        crate::atspi::snapshot::CachedElement,
-    >,
+    resolved: &ramulus_computer_core::element_token::ResolvedElement<crate::atspi::snapshot::CachedElement>,
     tool: &str,
 ) -> Option<ToolResult> {
-    let ramulus_computer_core::element_token::ResolvedElement::Element {
-        window_id, element, ..
-    } = resolved
-    else {
+    let ramulus_computer_core::element_token::ResolvedElement::Element { window_id, element, .. } = resolved else {
         return None;
     };
     let (window_id, observed) = (*window_id, element.clone());
-    let enabled =
-        tokio::task::spawn_blocking(move || crate::atspi::element_enabled_observed(&observed))
-            .await
-            .ok()?
-            .ok()?;
+    let enabled = tokio::task::spawn_blocking(move || crate::atspi::element_enabled_observed(&observed))
+        .await
+        .ok()?
+        .ok()?;
     (enabled == Some(false)).then(|| element_disabled_refusal(pid, window_id, tool))
 }
 
@@ -1072,20 +988,14 @@ pub(crate) fn token_element_for(
 /// The object an element token observed no longer answers: the token is
 /// stale. Nothing reached that object, and it is never retargeted by index
 /// after a window proof.
-pub(crate) fn stale_observed_element(
-    tool: &str,
-    idx: usize,
-    error: &anyhow::Error,
-) -> Option<ToolResult> {
-    error
-        .is::<crate::atspi::native::CachedElementGone>()
-        .then(|| {
-            ToolResult::error(format!(
-                "{tool}: stale_element_token: observed AT-SPI object [{idx}] is no longer \
+pub(crate) fn stale_observed_element(tool: &str, idx: usize, error: &anyhow::Error) -> Option<ToolResult> {
+    error.is::<crate::atspi::native::CachedElementGone>().then(|| {
+        ToolResult::error(format!(
+            "{tool}: stale_element_token: observed AT-SPI object [{idx}] is no longer \
                  present ({error}); re-snapshot with get_window_state"
-            ))
-            .with_structured(json!({ "code": "stale_element_token", "effect": "none" }))
-        })
+        ))
+        .with_structured(json!({ "code": "stale_element_token", "effect": "none" }))
+    })
 }
 
 pub(crate) fn window_local_to_screen(xid: u64, x: f64, y: f64) -> anyhow::Result<(f64, f64)> {
@@ -1095,17 +1005,14 @@ pub(crate) fn window_local_to_screen(xid: u64, x: f64, y: f64) -> anyhow::Result
 
     let (conn, screen_num) = RustConnection::connect(None)?;
     let root = conn.setup().roots[screen_num].root;
-    let reply = conn
-        .translate_coordinates(xid as u32, root, 0, 0)?
-        .reply()?;
+    let reply = conn.translate_coordinates(xid as u32, root, 0, 0)?.reply()?;
     Ok((reply.dst_x as f64 + x, reply.dst_y as f64 + y))
 }
 
 /// Either `coordinate_frame:"desktop"` or `scope:"desktop"` marks `x,y` as
 /// desktop (screen) pixels; both are translated exactly once by the caller.
 pub(crate) fn desktop_frame_requested(args: &Value) -> bool {
-    coordinate_frame_is_desktop(args)
-        || args.get("scope").and_then(Value::as_str) == Some("desktop")
+    coordinate_frame_is_desktop(args) || args.get("scope").and_then(Value::as_str) == Some("desktop")
 }
 
 /// Convert desktop (screen) coordinates to `xid`'s window-local frame so the
@@ -1132,8 +1039,7 @@ pub(crate) fn desktop_frame_unmapped(xid: u64, error: anyhow::Error) -> ToolResu
 #[cfg(test)]
 #[test]
 fn a_niri_desktop_frame_window_refusal_is_structured() {
-    let refused =
-        desktop_frame_unmapped(31, crate::wayland::niri::desktop_frame_window_refusal(31));
+    let refused = desktop_frame_unmapped(31, crate::wayland::niri::desktop_frame_window_refusal(31));
     let structured = refused.structured_content.unwrap();
     assert_eq!(structured["code"], "foreground_unavailable");
     assert_eq!(structured["effect"], "none");
@@ -1183,10 +1089,7 @@ async fn a_timed_out_call_holds_the_desktop_until_its_late_cleanup_is_done() {
         .unwrap()
         .scope(async { events.lock().unwrap().push("call 2 typed") })
         .await;
-    assert_eq!(
-        *events.lock().unwrap(),
-        ["call 1 gave focus back", "call 2 typed"]
-    );
+    assert_eq!(*events.lock().unwrap(), ["call 1 gave focus back", "call 2 typed"]);
 }
 
 #[cfg(test)]
@@ -1245,27 +1148,17 @@ async fn a_cancelled_x11_press_is_recorded_before_the_next_call_on_its_cursor() 
     let first = {
         let state = state.clone();
         async move {
-            call.scope(press_and_record_x11_hold(
-                state,
-                "default".to_owned(),
-                hold(1),
-                || {
-                    std::thread::sleep(std::time::Duration::from_millis(300));
-                    Ok(())
-                },
-            ))
+            call.scope(press_and_record_x11_hold(state, "default".to_owned(), hold(1), || {
+                std::thread::sleep(std::time::Duration::from_millis(300));
+                Ok(())
+            }))
             .await
         }
     };
     let _ = tokio::time::timeout(std::time::Duration::from_millis(50), first).await;
     // Call 2 on the same cursor checks for a hold once it has the desktop.
     let _call = DesktopCall::acquire().await.unwrap();
-    let held = state
-        .mouse_hold
-        .lock()
-        .unwrap()
-        .get("default")
-        .map(|hold| hold.xid);
+    let held = state.mouse_hold.lock().unwrap().get("default").map(|hold| hold.xid);
     assert_eq!(
         held,
         Some(1),
@@ -1377,8 +1270,7 @@ pub(crate) fn typing_budget(chars: usize, niri: bool) -> std::time::Duration {
 /// The budget of a `type_text` call that types `text`, whichever input route it
 /// takes. libei text with line breaks takes time between its parts.
 pub(crate) fn text_typing_budget(text: &str) -> std::time::Duration {
-    typing_budget(text.chars().count(), crate::wayland::niri::is_session())
-        + crate::wayland::text_pacing(text)
+    typing_budget(text.chars().count(), crate::wayland::niri::is_session()) + crate::wayland::text_pacing(text)
 }
 
 #[cfg(test)]
@@ -1415,9 +1307,8 @@ pub(crate) fn atspi_outcome_unknown(
     } else {
         RequestedDelivery::Background
     };
-    let mut record =
-        ActionExecutionRecord::builder(ActionEffect::Unverifiable, transport, requested)
-            .actual_delivery(ActualDelivery::Unknown);
+    let mut record = ActionExecutionRecord::builder(ActionEffect::Unverifiable, transport, requested)
+        .actual_delivery(ActualDelivery::Unknown);
     if let Some(detail) = detail {
         record = record.detail(detail);
     }
@@ -1473,8 +1364,7 @@ pub(crate) fn with_cleanup_warning(mut result: ToolResult, warning: Option<Strin
     let Some(warning) = warning else {
         return result;
     };
-    if let Some(ramulus_computer_core::protocol::Content::Text { text, .. }) = result.content.first_mut()
-    {
+    if let Some(ramulus_computer_core::protocol::Content::Text { text, .. }) = result.content.first_mut() {
         text.push_str(&format!(" Warning: {warning}."));
     }
     if let Some(Value::Object(structured)) = result.structured_content.as_mut() {
@@ -1532,8 +1422,7 @@ pub(crate) fn input_error_result(e: anyhow::Error) -> ToolResult {
 #[cfg(test)]
 #[test]
 fn a_refused_text_says_why_instead_of_blaming_a_window() {
-    let mut refused =
-        input_error_result(crate::wayland::type_text_focused("abc\u{8}").unwrap_err());
+    let mut refused = input_error_result(crate::wayland::type_text_focused("abc\u{8}").unwrap_err());
     ramulus_computer_core::recovery_hint::annotate(
         "type_text",
         &ramulus_computer_core::recovery_hint::Seed::from_args(&json!({})),
@@ -1618,9 +1507,7 @@ pub(crate) fn apply_foreground_report(v: &mut Value, report: &crate::input::Fore
                 "detail": format!("focus_after={}; {change}", report.focus_after.as_str()),
             })
         }
-        None if report.focus_after == crate::input::FocusAfter::Elsewhere
-            && !report.keyboard_grabbed =>
-        {
+        None if report.focus_after == crate::input::FocusAfter::Elsewhere && !report.keyboard_grabbed => {
             v["effect"] = json!("suspected_noop");
             v["warning"] = json!(
                 "input focus left the target process before the post-check; the input \
@@ -1649,11 +1536,7 @@ pub(crate) fn apply_foreground_report(v: &mut Value, report: &crate::input::Fore
             ),
         }),
     };
-    let mut items = v
-        .get("evidence")
-        .and_then(Value::as_array)
-        .cloned()
-        .unwrap_or_default();
+    let mut items = v.get("evidence").and_then(Value::as_array).cloned().unwrap_or_default();
     items.push(evidence);
     v["evidence"] = json!(items);
 }
@@ -1702,8 +1585,7 @@ mod pointer_argument_tests {
 
     #[test]
     fn pid_only_pointer_call_is_refused_not_clicked_at_origin() {
-        let refusal = require_point_args("click", &json!({"target_id": "s1:147", "pid": 1867}))
-            .expect("refused");
+        let refusal = require_point_args("click", &json!({"target_id": "s1:147", "pid": 1867})).expect("refused");
         assert_eq!(refusal.is_error, Some(true));
         let structured = refusal.structured_content.expect("structured");
         assert_eq!(structured["code"], "invalid_arguments");
@@ -1713,11 +1595,7 @@ mod pointer_argument_tests {
 
     #[test]
     fn complete_point_passes() {
-        assert!(require_point_args(
-            "click",
-            &json!({"pid": 1, "window_id": 2, "x": 3, "y": 4.5})
-        )
-        .is_none());
+        assert!(require_point_args("click", &json!({"pid": 1, "window_id": 2, "x": 3, "y": 4.5})).is_none());
         assert!(require_point_args("click", &json!({"x": 1, "y": null})).is_some());
         assert!(require_point_args("click", &json!({"y": 1})).is_some());
     }
@@ -2039,12 +1917,11 @@ pub(crate) fn unavailable_webkit_keyboard_background(
     pid: u32,
     delivery: crate::input::delivery::DeliveryMode,
 ) -> Option<ToolResult> {
-    (!delivery.is_foreground() && is_webkitgtk_embedder(pid) && !crate::wayland::is_inject_mode())
-        .then(|| {
-            crate::input::delivery::background_unavailable_error(
-                crate::input::delivery::BackgroundUnavailable::FocusedInputOnly,
-            )
-        })
+    (!delivery.is_foreground() && is_webkitgtk_embedder(pid) && !crate::wayland::is_inject_mode()).then(|| {
+        crate::input::delivery::background_unavailable_error(
+            crate::input::delivery::BackgroundUnavailable::FocusedInputOnly,
+        )
+    })
 }
 
 /// Operator-facing hint attached to a background keyboard refusal on X11: the
@@ -2059,9 +1936,7 @@ const UINPUT_KEYBOARD_HINT: &str = "Background keyboard delivery on X11 needs a 
 fn with_uinput_hint(mut refusal: ToolResult) -> ToolResult {
     refusal
         .content
-        .push(ramulus_computer_core::protocol::Content::text(
-            UINPUT_KEYBOARD_HINT,
-        ));
+        .push(ramulus_computer_core::protocol::Content::text(UINPUT_KEYBOARD_HINT));
     if let Some(structured) = refusal.structured_content.as_mut() {
         structured["hint"] = json!(UINPUT_KEYBOARD_HINT);
     }
@@ -2188,13 +2063,7 @@ mod qt_shortcut_tests {
         ));
         for modifier in ["alt", "super", "Control", "meta"] {
             assert!(
-                qt_shortcut_background_must_refuse(
-                    false,
-                    false,
-                    true,
-                    Some(false),
-                    &mods(&[modifier])
-                ),
+                qt_shortcut_background_must_refuse(false, false, true, Some(false), &mods(&[modifier])),
                 "{modifier}"
             );
         }
@@ -2261,15 +2130,9 @@ mod qt_shortcut_tests {
 
     #[test]
     fn qt_is_recognised_from_its_gui_library() {
-        assert!(maps_indicate_qt(
-            "7f /usr/lib/x86_64-linux-gnu/libQt5Gui.so.5.15.13\n"
-        ));
-        assert!(maps_indicate_qt(
-            "7f /usr/lib/x86_64-linux-gnu/libQt6Gui.so.6.6.2\n"
-        ));
-        assert!(!maps_indicate_qt(
-            "7f /usr/lib/x86_64-linux-gnu/libgtk-3.so.0\n"
-        ));
+        assert!(maps_indicate_qt("7f /usr/lib/x86_64-linux-gnu/libQt5Gui.so.5.15.13\n"));
+        assert!(maps_indicate_qt("7f /usr/lib/x86_64-linux-gnu/libQt6Gui.so.6.6.2\n"));
+        assert!(!maps_indicate_qt("7f /usr/lib/x86_64-linux-gnu/libgtk-3.so.0\n"));
     }
 }
 
@@ -2304,9 +2167,7 @@ pub(crate) fn background_virtual_key(
             Err(error) if error.is::<crate::input::PopupOwnerGone>() => {}
             delivered => return delivered,
         }
-        return crate::input::send_keys_under_popup_grab(pid, popup, || {
-            crate::input::send_key_xtest(key, modifiers)
-        });
+        return crate::input::send_keys_under_popup_grab(pid, popup, || crate::input::send_key_xtest(key, modifiers));
     }
     crate::input::send_virtual_keyboard_key(cursor_id, xid, key, modifiers)
 }
@@ -2332,9 +2193,7 @@ pub(crate) fn background_virtual_text(
 }
 
 pub(crate) fn is_popup_keyboard_grab(error: &anyhow::Error) -> bool {
-    error
-        .downcast_ref::<crate::input::PopupKeyboardGrab>()
-        .is_some()
+    error.downcast_ref::<crate::input::PopupKeyboardGrab>().is_some()
 }
 
 /// Deliver a background key/chord: prefer the focus-free real-input route
@@ -2367,11 +2226,7 @@ pub(crate) fn background_key_route(
             }
             Err(error) if crate::input::is_uinput_unavailable(&error) => return Err(error),
             Err(error) if is_popup_keyboard_grab(&error) => return Err(error),
-            Err(error)
-                if is_grab_focus_failure(&error)
-                    || is_gtk_process(pid)
-                    || synthetic_pointer_is_dropped(pid) =>
-            {
+            Err(error) if is_grab_focus_failure(&error) || is_gtk_process(pid) || synthetic_pointer_is_dropped(pid) => {
                 return Err(error.context("virtual master keyboard delivery failed"));
             }
             Err(error) if qt_shortcut_synthetic_is_lost(pid, xid, &owned_modifiers(modifiers)) => {
@@ -2407,19 +2262,16 @@ const GRAB_FOCUS_FAILURE_PREFIX: &str = "grab_focus_failed";
 /// AT-SPI `Component.GrabFocus` on the addressed element, for the background
 /// keyboard routes. Failures carry a prefix so the caller never mistakes them
 /// for a delivery failure worth a synthetic-event fallback.
-fn grab_focus_for_background(
-    pid: u32,
-    element: Option<&crate::atspi::TokenElement>,
-) -> anyhow::Result<()> {
+fn grab_focus_for_background(pid: u32, element: Option<&crate::atspi::TokenElement>) -> anyhow::Result<()> {
     let Some(element) = element else {
         return Ok(());
     };
     let index = element.index;
     match crate::atspi::focus_token(pid, element) {
         Ok(true) => Ok(()),
-        Ok(false) => anyhow::bail!(
-            "{GRAB_FOCUS_FAILURE_PREFIX}: AT-SPI Component.GrabFocus returned false for element {index}"
-        ),
+        Ok(false) => {
+            anyhow::bail!("{GRAB_FOCUS_FAILURE_PREFIX}: AT-SPI Component.GrabFocus returned false for element {index}")
+        }
         Err(error) => Err(error.context(format!(
             "{GRAB_FOCUS_FAILURE_PREFIX}: AT-SPI Component.GrabFocus for element {index}"
         ))),
@@ -2442,16 +2294,11 @@ pub(crate) fn attach_focus_guard(
     };
     let summary = report.summary();
     if !summary.is_empty() {
-        result
-            .content
-            .push(ramulus_computer_core::protocol::Content::text(
-                summary.trim().to_owned(),
-            ));
+        result.content.push(ramulus_computer_core::protocol::Content::text(
+            summary.trim().to_owned(),
+        ));
     }
-    let mut structured = result
-        .structured_content
-        .take()
-        .unwrap_or_else(|| json!({}));
+    let mut structured = result.structured_content.take().unwrap_or_else(|| json!({}));
     for (key, value) in report.to_json().as_object().into_iter().flatten() {
         structured[key] = value.clone();
     }
@@ -2480,11 +2327,7 @@ pub(crate) fn key_route_result(action: &str, route: KeyRoute, mode_label: &str) 
             report.focus_after.as_str(),
             report.focus_note()
         ))
-        .with_structured(foreground_structured(
-            "key_events_fg",
-            report,
-            serde_json::Map::new(),
-        )),
+        .with_structured(foreground_structured("key_events_fg", report, serde_json::Map::new())),
         KeyRoute::Mpx(report) => {
             let mut structured = report.to_json();
             structured["verified"] = json!(false);
@@ -2537,10 +2380,8 @@ pub(crate) fn key_route_result(action: &str, route: KeyRoute, mode_label: &str) 
             text.push_str(&report.delivery_notes());
             ToolResult::text(text).with_structured(structured)
         }
-        KeyRoute::Synthetic | KeyRoute::Terminal => {
-            ToolResult::text(format!("{action} (delivery_mode={mode_label})."))
-                .with_structured(json!({ "verified": false, "delivery_mode": mode_label }))
-        }
+        KeyRoute::Synthetic | KeyRoute::Terminal => ToolResult::text(format!("{action} (delivery_mode={mode_label})."))
+            .with_structured(json!({ "verified": false, "delivery_mode": mode_label })),
     }
 }
 
@@ -2595,9 +2436,7 @@ mod synthetic_pointer_tests {
         assert!(synthetic_pointer_background_must_refuse(false, false, true));
         assert!(!synthetic_pointer_background_must_refuse(false, true, true));
         assert!(!synthetic_pointer_background_must_refuse(true, false, true));
-        assert!(!synthetic_pointer_background_must_refuse(
-            false, false, false
-        ));
+        assert!(!synthetic_pointer_background_must_refuse(false, false, false));
     }
 }
 
@@ -2635,8 +2474,7 @@ pub(crate) fn unavailable_chromium_background(
     // Chromium is an XInput2 client: real (non-synthetic) events from the MPX
     // virtual master pointer/keyboard reach its renderer like the private
     // compositor's do, so only the synthetic-XSendEvent-only host must refuse.
-    let focus_free_real_input =
-        crate::wayland::is_inject_mode() || crate::input::real_pointer_input_available();
+    let focus_free_real_input = crate::wayland::is_inject_mode() || crate::input::real_pointer_input_available();
     if chromium_background_must_refuse(delivery.is_foreground(), focus_free_real_input, true) {
         Some(crate::input::delivery::background_unavailable_error(
             crate::input::delivery::BackgroundUnavailable::ChromiumInput,
@@ -2646,11 +2484,7 @@ pub(crate) fn unavailable_chromium_background(
     }
 }
 
-pub(crate) fn chromium_background_must_refuse(
-    foreground: bool,
-    focus_free_inject_mode: bool,
-    chromium: bool,
-) -> bool {
+pub(crate) fn chromium_background_must_refuse(foreground: bool, focus_free_inject_mode: bool, chromium: bool) -> bool {
     chromium && !foreground && !focus_free_inject_mode
 }
 
@@ -2665,9 +2499,7 @@ pub(crate) fn window_screen_center(xid: u64) -> anyhow::Result<(i32, i32)> {
     let (conn, screen_num) = RustConnection::connect(None)?;
     let root = conn.setup().roots[screen_num].root;
     let geom = conn.get_geometry(xid as u32)?.reply()?;
-    let trans = conn
-        .translate_coordinates(xid as u32, root, 0, 0)?
-        .reply()?;
+    let trans = conn.translate_coordinates(xid as u32, root, 0, 0)?.reply()?;
     Ok((
         trans.dst_x as i32 + geom.width as i32 / 2,
         trans.dst_y as i32 + geom.height as i32 / 2,
@@ -2759,11 +2591,7 @@ impl PointerRoute {
                 v["popup"] = popup.to_json();
             }
             if !effect.popups.is_empty() {
-                v["popups"] = json!(effect
-                    .popups
-                    .iter()
-                    .map(|p| p.to_json())
-                    .collect::<Vec<_>>());
+                v["popups"] = json!(effect.popups.iter().map(|p| p.to_json()).collect::<Vec<_>>());
             }
             // Evidence the action record can publish. A popup (menu, popover,
             // combo list) appearing is a window change the public contract
@@ -2852,10 +2680,7 @@ impl PointerRoute {
                     popup.y,
                     popup.width,
                     popup.height,
-                    popup
-                        .pid
-                        .map(|p| p.to_string())
-                        .unwrap_or_else(|| "<pid>".to_owned()),
+                    popup.pid.map(|p| p.to_string()).unwrap_or_else(|| "<pid>".to_owned()),
                     popup.window,
                     popup.window
                 ));
@@ -2927,9 +2752,7 @@ impl PointerRoute {
             ),
             _ => format!(
                 "(delivery_mode={mode_label}{}); not verified — confirm with a screenshot.",
-                self.path()
-                    .map(|p| format!(", path={p}"))
-                    .unwrap_or_default()
+                self.path().map(|p| format!(", path={p}")).unwrap_or_default()
             ),
         }
     }
@@ -2983,15 +2806,8 @@ fn popup_list(popups: &[crate::input::PopupWindow]) -> String {
 /// a coordinate-frame mistake is visible: `window_point` is what the caller
 /// passed (window-local pixels after zoom / resize translation),
 /// `screen_point` is where that lands on the screen.
-pub(crate) fn with_pixel_points(
-    mut result: ToolResult,
-    screen: Option<(i32, i32)>,
-    window: (i32, i32),
-) -> ToolResult {
-    let mut structured = result
-        .structured_content
-        .take()
-        .unwrap_or_else(|| json!({}));
+pub(crate) fn with_pixel_points(mut result: ToolResult, screen: Option<(i32, i32)>, window: (i32, i32)) -> ToolResult {
+    let mut structured = result.structured_content.take().unwrap_or_else(|| json!({}));
     structured["window_point"] = json!([window.0, window.1]);
     let mut note = format!(" [window_point=({}, {})", window.0, window.1);
     if let Some((sx, sy)) = screen {
@@ -3000,15 +2816,12 @@ pub(crate) fn with_pixel_points(
     }
     note.push(']');
     result.structured_content = Some(structured);
-    if let Some(ramulus_computer_core::protocol::Content::Text { text, .. }) = result.content.first_mut()
-    {
+    if let Some(ramulus_computer_core::protocol::Content::Text { text, .. }) = result.content.first_mut() {
         text.push_str(&note);
     } else {
         result
             .content
-            .push(ramulus_computer_core::protocol::Content::text(
-                note.trim().to_owned(),
-            ));
+            .push(ramulus_computer_core::protocol::Content::text(note.trim().to_owned()));
     }
     result
 }
@@ -3047,21 +2860,15 @@ pub(crate) fn x11_pixel_click_no_focus_steal(
                 }
                 Err(error) if crate::input::is_uinput_unavailable(&error) => return Err(error),
                 Err(error)
-                    if error
-                        .downcast_ref::<crate::input::TargetOccluded>()
-                        .is_some()
-                        || error
-                            .downcast_ref::<crate::input::PointOutsideWindow>()
-                            .is_some() =>
+                    if error.downcast_ref::<crate::input::TargetOccluded>().is_some()
+                        || error.downcast_ref::<crate::input::PointOutsideWindow>().is_some() =>
                 {
                     return Err(error)
                 }
                 // The synthetic fallback is a silent no-op on GTK/VCL/Qt:
                 // report the real-input failure instead of a click that
                 // changed nothing.
-                Err(error)
-                    if crate::x11::window_pid(xid).is_some_and(synthetic_pointer_is_dropped) =>
-                {
+                Err(error) if crate::x11::window_pid(xid).is_some_and(synthetic_pointer_is_dropped) => {
                     tracing::warn!("MPX click failed on a toolkit that drops synthetic pointer events: {error:#}");
                     return Err(BackgroundPointerFailed {
                         reason: format!("{error:#}"),
@@ -3189,9 +2996,7 @@ pub(crate) fn isolated_hyprland_background(delivery: crate::input::delivery::Del
 }
 
 pub(crate) fn hyprland_foreground(delivery: crate::input::delivery::DeliveryMode) -> bool {
-    delivery.is_foreground()
-        && crate::wayland::is_wayland()
-        && crate::wayland::hyprland::is_session()
+    delivery.is_foreground() && crate::wayland::is_wayland() && crate::wayland::hyprland::is_session()
 }
 
 /// AT-SPI roles whose `activate`/`press` action does not move the widget
@@ -3225,17 +3030,12 @@ enum WmChord {
 /// do nothing. Recognise them so the tool can act (close the window through
 /// EWMH) or refuse with a typed reason instead of reporting `unverifiable`.
 fn wm_chord_kind(key: &str, modifiers: &[String]) -> Option<WmChord> {
-    let mods: Vec<String> = modifiers
-        .iter()
-        .map(|m| m.trim().to_ascii_lowercase())
-        .collect();
+    let mods: Vec<String> = modifiers.iter().map(|m| m.trim().to_ascii_lowercase()).collect();
     let has = |names: &[&str]| mods.iter().any(|m| names.contains(&m.as_str()));
     let alt = has(&["alt", "alt_l", "alt_r", "option"]);
     let ctrl = has(&["ctrl", "control", "ctrl_l", "ctrl_r"]);
     let shift = has(&["shift", "shift_l", "shift_r"]);
-    let super_ = has(&[
-        "super", "super_l", "super_r", "meta", "win", "cmd", "command", "hyper",
-    ]);
+    let super_ = has(&["super", "super_l", "super_r", "meta", "win", "cmd", "command", "hyper"]);
     let key_lower = key.trim().to_ascii_lowercase();
     if super_ {
         return Some(WmChord::Unavailable);
@@ -3271,8 +3071,7 @@ pub(crate) async fn wm_chord_background(
     modifiers: &[String],
     delivery: crate::input::delivery::DeliveryMode,
 ) -> Option<ToolResult> {
-    if delivery.is_foreground() || crate::wayland::is_wayland() || crate::wayland::is_inject_mode()
-    {
+    if delivery.is_foreground() || crate::wayland::is_wayland() || crate::wayland::is_inject_mode() {
         return None;
     }
     let chord = wm_chord_kind(key, modifiers)?;
@@ -3288,15 +3087,14 @@ pub(crate) async fn wm_chord_background(
                  kill_app) to close one, or retry with delivery_mode:\"foreground\"."
             );
             Some(
-                ToolResult::error(format!("Refused {display} on pid {pid}: {hint}"))
-                    .with_structured(json!({
-                        "code": "wm_chord_unavailable",
-                        "effect": "refused",
-                        "verified": false,
-                        "delivery_mode": "background",
-                        "chord": display,
-                        "hint": hint,
-                    })),
+                ToolResult::error(format!("Refused {display} on pid {pid}: {hint}")).with_structured(json!({
+                    "code": "wm_chord_unavailable",
+                    "effect": "refused",
+                    "verified": false,
+                    "delivery_mode": "background",
+                    "chord": display,
+                    "hint": hint,
+                })),
             )
         }
     }
@@ -3305,10 +3103,9 @@ pub(crate) async fn wm_chord_background(
 /// Alt+F4 in background mode: ask the WM to close the window
 /// (`_NET_CLOSE_WINDOW` -> `WM_DELETE_WINDOW`) and watch it go.
 async fn close_window_background(pid: u32, xid: u64, display: &str) -> ToolResult {
-    let before: Vec<crate::x11::WindowInfo> =
-        tokio::task::spawn_blocking(move || crate::x11::list_windows(Some(pid)))
-            .await
-            .unwrap_or_default();
+    let before: Vec<crate::x11::WindowInfo> = tokio::task::spawn_blocking(move || crate::x11::list_windows(Some(pid)))
+        .await
+        .unwrap_or_default();
     let title = before
         .iter()
         .find(|w| w.xid == xid)
@@ -3334,17 +3131,15 @@ async fn close_window_background(pid: u32, xid: u64, display: &str) -> ToolResul
     let mut closed = false;
     while std::time::Instant::now() < deadline {
         tokio::time::sleep(std::time::Duration::from_millis(100)).await;
-        let viewable =
-            tokio::task::spawn_blocking(move || crate::x11::window_is_viewable(xid)).await;
+        let viewable = tokio::task::spawn_blocking(move || crate::x11::window_is_viewable(xid)).await;
         if matches!(viewable, Ok(false)) {
             closed = true;
             break;
         }
     }
-    let after: Vec<crate::x11::WindowInfo> =
-        tokio::task::spawn_blocking(move || crate::x11::list_windows(Some(pid)))
-            .await
-            .unwrap_or_default();
+    let after: Vec<crate::x11::WindowInfo> = tokio::task::spawn_blocking(move || crate::x11::list_windows(Some(pid)))
+        .await
+        .unwrap_or_default();
     let new_windows: Vec<&crate::x11::WindowInfo> = after
         .iter()
         .filter(|w| w.is_on_screen && !before.iter().any(|old| old.xid == w.xid))
@@ -3483,17 +3278,10 @@ pub(crate) fn hyprland_input_result(result: anyhow::Result<Value>, foreground: b
                      {detail}"
                 ))
                 .with_structured(json!({"ok": true, "admission": "user"}))
-                .with_action_record(
-                    outcome
-                        .detail(detail)
-                        .build()
-                        .expect("isolated input record is valid"),
-                )
+                .with_action_record(outcome.detail(detail).build().expect("isolated input record is valid"))
             } else {
-                ToolResult::text(
-                    "Dispatched exact-target Hyprland input; application effect is unverifiable.",
-                )
-                .with_action_record(outcome.build().expect("isolated input record is valid"))
+                ToolResult::text("Dispatched exact-target Hyprland input; application effect is unverifiable.")
+                    .with_action_record(outcome.build().expect("isolated input record is valid"))
             }
         }
         Ok(mut value) => {
@@ -3514,14 +3302,8 @@ pub(crate) fn hyprland_input_result(result: anyhow::Result<Value>, foreground: b
                     true,
                 );
             }
-            let code = value["code"]
-                .as_str()
-                .unwrap_or("protocol_error")
-                .to_owned();
-            let detail = value["detail"]
-                .as_str()
-                .unwrap_or("input refused")
-                .to_owned();
+            let code = value["code"].as_str().unwrap_or("protocol_error").to_owned();
+            let detail = value["detail"].as_str().unwrap_or("input refused").to_owned();
             let refusal = if code == "stale_geometry" {
                 "stale_observation"
             } else {
@@ -3536,11 +3318,7 @@ pub(crate) fn hyprland_input_result(result: anyhow::Result<Value>, foreground: b
             }
             value["reason"] = json!(code);
             value["code"] = json!(refusal);
-            value["route"] = json!(if foreground {
-                "global_input"
-            } else {
-                "synthetic_events"
-            });
+            value["route"] = json!(if foreground { "global_input" } else { "synthetic_events" });
             value["verified"] = json!(false);
             let delivered = value["delivery"]["delivered_count"]
                 .as_u64()
@@ -3568,22 +3346,18 @@ pub(crate) fn hyprland_input_result(result: anyhow::Result<Value>, foreground: b
                 .with_structured(value)
                 .with_action_record(outcome)
         }
-        Err(error) if error.is::<crate::wayland::hyprland_input::LaneBusy>() => {
-            hyprland_input_result(
-                Ok(json!({
-                    "ok": false, "code": "lane_busy", "detail": error.to_string()
-                })),
-                foreground,
-            )
-        }
-        Err(error) if error.is::<crate::wayland::hyprland_input::ActionCancelled>() => {
-            hyprland_input_result(
-                Ok(json!({
-                    "ok": false, "code": "cancelled", "detail": error.to_string()
-                })),
-                foreground,
-            )
-        }
+        Err(error) if error.is::<crate::wayland::hyprland_input::LaneBusy>() => hyprland_input_result(
+            Ok(json!({
+                "ok": false, "code": "lane_busy", "detail": error.to_string()
+            })),
+            foreground,
+        ),
+        Err(error) if error.is::<crate::wayland::hyprland_input::ActionCancelled>() => hyprland_input_result(
+            Ok(json!({
+                "ok": false, "code": "cancelled", "detail": error.to_string()
+            })),
+            foreground,
+        ),
         Err(error) => {
             let count = error
                 .downcast_ref::<crate::wayland::hyprland_input::DispatchUnknown>()
@@ -3615,10 +3389,7 @@ pub(crate) fn hyprland_input_result(result: anyhow::Result<Value>, foreground: b
     }
 }
 
-pub(crate) fn isolated_hyprland_task_error(
-    error: tokio::task::JoinError,
-    acknowledged: bool,
-) -> ToolResult {
+pub(crate) fn isolated_hyprland_task_error(error: tokio::task::JoinError, acknowledged: bool) -> ToolResult {
     isolated_hyprland_result(Err(crate::wayland::hyprland_input::unknown_dispatch(
         error.into(),
         u32::from(acknowledged),
@@ -3627,9 +3398,7 @@ pub(crate) fn isolated_hyprland_task_error(
 
 pub(crate) fn spawn_isolated_hyprland(
     args: &Value,
-    work: impl FnOnce(crate::wayland::hyprland_input::ActionCancellation) -> anyhow::Result<Value>
-        + Send
-        + 'static,
+    work: impl FnOnce(crate::wayland::hyprland_input::ActionCancellation) -> anyhow::Result<Value> + Send + 'static,
 ) -> Result<
     (
         crate::wayland::hyprland_input::CancelOnDrop,
@@ -3638,8 +3407,8 @@ pub(crate) fn spawn_isolated_hyprland(
     ToolResult,
 > {
     use ramulus_computer_core::session;
-    let owner = named_session_cursor_key(args)
-        .ok_or_else(|| isolated_hyprland_refusal("authenticated lifecycle required"))?;
+    let owner =
+        named_session_cursor_key(args).ok_or_else(|| isolated_hyprland_refusal("authenticated lifecycle required"))?;
     let transport_owner = args
         .get("_transport_session_id")
         .and_then(Value::as_str)
@@ -3712,10 +3481,7 @@ pub(crate) async fn foreground_hyprland_action(
     hyprland_input_result(
         match dispatch.await {
             Ok(result) => result,
-            Err(error) => Err(crate::wayland::hyprland_input::unknown_dispatch(
-                error.into(),
-                0,
-            )),
+            Err(error) => Err(crate::wayland::hyprland_input::unknown_dispatch(error.into(), 0)),
         },
         true,
     )
@@ -3727,18 +3493,10 @@ pub(crate) fn foreground_hyprland_key(
 ) -> Result<crate::wayland::hyprland_input::Action, ToolResult> {
     let parts: Vec<&str> = key.split('+').collect();
     let key = if parts.len() > 1 && key != "+" {
-        if parts[..parts.len() - 1]
-            .iter()
-            .any(|part| !is_modifier(part))
-            || parts.last() == Some(&"")
-        {
+        if parts[..parts.len() - 1].iter().any(|part| !is_modifier(part)) || parts.last() == Some(&"") {
             return Err(foreground_hyprland_refusal("invalid modified key chord"));
         }
-        modifiers.extend(
-            parts[..parts.len() - 1]
-                .iter()
-                .map(|part| part.to_lowercase()),
-        );
+        modifiers.extend(parts[..parts.len() - 1].iter().map(|part| part.to_lowercase()));
         parts.last().unwrap().to_string()
     } else {
         key
@@ -3772,13 +3530,8 @@ pub(crate) async fn focus_hyprland_foreground(
         .await;
     }
     if let Some(element) = element {
-        let activation = foreground_hyprland_action(
-            args,
-            pid,
-            xid,
-            crate::wayland::hyprland_input::Action::Activate,
-        )
-        .await;
+        let activation =
+            foreground_hyprland_action(args, pid, xid, crate::wayland::hyprland_input::Action::Activate).await;
         if activation.is_error == Some(true) {
             return Err(activation);
         }
@@ -3807,15 +3560,13 @@ async fn isolated_worker_retains_lifecycle_until_native_work_exits() {
     .unwrap();
     let (started, ready) = tokio::sync::oneshot::channel();
     let (release, released) = std::sync::mpsc::channel();
-    let (cancellation, dispatch) = spawn_isolated_hyprland(
-        &json!({"_session_id":sid,"_transport_session_id":owner}),
-        move |_| {
+    let (cancellation, dispatch) =
+        spawn_isolated_hyprland(&json!({"_session_id":sid,"_transport_session_id":owner}), move |_| {
             started.send(()).unwrap();
             released.recv().unwrap();
             Ok(json!({"ok":true}))
-        },
-    )
-    .unwrap();
+        })
+        .unwrap();
     ready.await.unwrap();
     drop(cancellation);
     drop(caller);
@@ -3841,9 +3592,7 @@ fn isolated_background_routes_do_not_reprobe_availability_before_primary_fallbac
         let body = source.rsplit_once(start).unwrap().1;
         let invoke = body.split_once("async fn invoke").unwrap().1;
         assert_eq!(
-            invoke
-                .matches("isolated_hyprland_background(delivery)")
-                .count(),
+            invoke.matches("isolated_hyprland_background(delivery)").count(),
             1,
             "{start}"
         );
@@ -3868,10 +3617,7 @@ fn background_keyboard_refusal_names_missing_atspi_bus() {
             })
             .collect()
     };
-    let (missing, reachable) = (
-        background_keyboard_refusal(false),
-        background_keyboard_refusal(true),
-    );
+    let (missing, reachable) = (background_keyboard_refusal(false), background_keyboard_refusal(true));
     for needle in [
         "AT-SPI is unavailable",
         "at-spi-bus-launcher",
@@ -3970,10 +3716,7 @@ fn session_end_releases_only_its_hold_before_discarding_state() {
     assert_eq!(released, vec![(session_id.to_owned(), hold.button)]);
     let mut holds = state.mouse_hold.lock().unwrap();
     assert!(!holds.contains_key(session_id));
-    assert_eq!(
-        holds.get("other-session").unwrap().button,
-        other_hold.button
-    );
+    assert_eq!(holds.get("other-session").unwrap().button, other_hold.button);
     assert!(holds.insert(session_id.to_owned(), hold).is_none());
 }
 
@@ -4002,18 +3745,9 @@ fn failed_session_end_release_remains_retryable_and_bounded() {
     })
     .expect_err("a failed compositor release must fail session cleanup");
     assert!(failure.contains("compositor disconnected"));
+    assert_eq!(attempts, 1, "one cleanup pass must make one bounded attempt");
     assert_eq!(
-        attempts, 1,
-        "one cleanup pass must make one bounded attempt"
-    );
-    assert_eq!(
-        state
-            .mouse_hold
-            .lock()
-            .unwrap()
-            .get(session_id)
-            .unwrap()
-            .button,
+        state.mouse_hold.lock().unwrap().get(session_id).unwrap().button,
         hold.button,
         "failed cleanup must retain the hold for the next session-end retry"
     );
@@ -4039,10 +3773,7 @@ fn failed_session_end_release_remains_retryable_and_bounded() {
 fn a_user_admitted_dispatch_says_the_user_qualified_it() {
     let user = isolated_hyprland_result(Ok(json!({"ok": true, "admission": "user"})));
     assert_eq!(user.is_error, None);
-    assert_eq!(
-        user.structured_content.as_ref().unwrap()["admission"],
-        "user"
-    );
+    assert_eq!(user.structured_content.as_ref().unwrap()["admission"], "user");
     assert!(serde_json::to_string(&user.content)
         .unwrap()
         .contains("not qualified by Cua"));
@@ -4086,21 +3817,10 @@ fn isolated_hyprland_refused_partial_and_unknown_outcomes_stay_distinct() {
     assert_eq!(content["reason"], "lane_busy");
     assert_eq!(content["effect"], "refused");
     assert!(content.get("delivery").is_none());
-    assert!(busy
-        .action_record
-        .unwrap()
-        .public_result()
-        .unwrap()
-        .delivery
-        .is_none());
+    assert!(busy.action_record.unwrap().public_result().unwrap().delivery.is_none());
 
-    let refused = isolated_hyprland_result(Ok(
-        json!({"ok":false,"code":"stale_target","detail":"stale_target"}),
-    ));
-    assert_eq!(
-        refused.structured_content.as_ref().unwrap()["effect"],
-        "refused"
-    );
+    let refused = isolated_hyprland_result(Ok(json!({"ok":false,"code":"stale_target","detail":"stale_target"})));
+    assert_eq!(refused.structured_content.as_ref().unwrap()["effect"], "refused");
     let public = refused.action_record.unwrap().public_result().unwrap();
     assert!(public.delivery.is_none());
     public.validate_invariants().unwrap();
@@ -4114,19 +3834,11 @@ fn isolated_hyprland_refused_partial_and_unknown_outcomes_stay_distinct() {
         assert_eq!(value["code"], "stale_observation");
         assert_eq!(value["reason"], "stale_geometry");
         assert_eq!(value["effect"], "refused");
-        assert!(stale
-            .action_record
-            .unwrap()
-            .public_result()
-            .unwrap()
-            .delivery
-            .is_none());
+        assert!(stale.action_record.unwrap().public_result().unwrap().delivery.is_none());
     }
 
-    let partial = isolated_hyprland_result(Ok(
-        json!({"ok":false,"code":"cancelled","detail":"cancelled",
-        "effect":"partial","delivery":{"mode":"background","delivered_count":1}}),
-    ));
+    let partial = isolated_hyprland_result(Ok(json!({"ok":false,"code":"cancelled","detail":"cancelled",
+        "effect":"partial","delivery":{"mode":"background","delivered_count":1}})));
     let public = partial.action_record.unwrap().public_result().unwrap();
     assert_eq!(public.effect, ramulus_computer_contract::ActionEffect::Partial);
     assert_eq!(public.delivery.unwrap().delivered_count, Some(1));
@@ -4145,39 +3857,27 @@ fn isolated_hyprland_refused_partial_and_unknown_outcomes_stay_distinct() {
     public.validate_invariants().unwrap();
     assert_eq!(public.effect, ramulus_computer_contract::ActionEffect::Partial);
     let delivery = public.delivery.unwrap();
-    assert_eq!(
-        delivery.mode,
-        ramulus_computer_contract::ActionDeliveryMode::Background
-    );
+    assert_eq!(delivery.mode, ramulus_computer_contract::ActionDeliveryMode::Background);
     assert_eq!(delivery.delivered_count, Some(3));
 
     let unknown = isolated_hyprland_result(Err(anyhow::anyhow!("connection lost")));
     let public = unknown.action_record.unwrap().public_result().unwrap();
-    assert_eq!(
-        public.effect,
-        ramulus_computer_contract::ActionEffect::Unverifiable
-    );
+    assert_eq!(public.effect, ramulus_computer_contract::ActionEffect::Unverifiable);
     assert_eq!(
         public.delivery.as_ref().unwrap().mode,
         ramulus_computer_contract::ActionDeliveryMode::Unknown
     );
     assert_eq!(public.delivery.unwrap().delivered_count, None);
 
-    let unknown_after_start = isolated_hyprland_result(Err(
-        crate::wayland::hyprland_input::unknown_dispatch(anyhow::anyhow!("connection lost"), 1),
-    ));
-    let public = unknown_after_start
-        .action_record
-        .unwrap()
-        .public_result()
-        .unwrap();
+    let unknown_after_start = isolated_hyprland_result(Err(crate::wayland::hyprland_input::unknown_dispatch(
+        anyhow::anyhow!("connection lost"),
+        1,
+    )));
+    let public = unknown_after_start.action_record.unwrap().public_result().unwrap();
     public.validate_invariants().unwrap();
     assert_eq!(public.effect, ramulus_computer_contract::ActionEffect::Partial);
     let delivery = public.delivery.unwrap();
-    assert_eq!(
-        delivery.mode,
-        ramulus_computer_contract::ActionDeliveryMode::Unknown
-    );
+    assert_eq!(delivery.mode, ramulus_computer_contract::ActionDeliveryMode::Unknown);
     assert_eq!(delivery.delivered_count, Some(1));
 }
 
@@ -4233,10 +3933,7 @@ fn foreground_hyprland_reports_foreground_and_preserves_partial_progress() {
     ] {
         let result = hyprland_input_result(Ok(reply), true);
         let record = result.action_record.unwrap();
-        assert_eq!(
-            record.transport,
-            ActionTransport::LinuxHyprlandForegroundInput
-        );
+        assert_eq!(record.transport, ActionTransport::LinuxHyprlandForegroundInput);
         assert_eq!(record.requested_delivery, RequestedDelivery::Foreground);
         let public = record.public_result().unwrap();
         public.validate_invariants().unwrap();
@@ -4258,8 +3955,7 @@ fn foreground_hyprland_reports_foreground_and_preserves_partial_progress() {
         Ok(json!({"ok":false,"code":"foreground_partial_unknown","detail":"focus changed"})),
     ] {
         let unknown = hyprland_input_result(reply, true);
-        let value =
-            serde_json::to_value(unknown.action_record.unwrap().public_result().unwrap()).unwrap();
+        let value = serde_json::to_value(unknown.action_record.unwrap().public_result().unwrap()).unwrap();
         assert_eq!(value["delivery"]["mode"], "unknown");
         assert_ne!(value["effect"], "refused");
     }
@@ -4338,11 +4034,7 @@ pub(crate) fn mouse_hold_json(cursor_id: &str, hold: Option<&MouseHoldState>) ->
     }
 }
 
-pub(crate) fn held_target_mismatch(
-    args: &Value,
-    cursor_id: &str,
-    hold: &MouseHoldState,
-) -> Option<ToolResult> {
+pub(crate) fn held_target_mismatch(args: &Value, cursor_id: &str, hold: &MouseHoldState) -> Option<ToolResult> {
     match args.opt_u32("pid") {
         Ok(Some(pid)) if pid != hold.pid => {
             return Some(
@@ -4554,11 +4246,7 @@ mod desktop_click_arrival_tests {
                 .env_remove("CUA_INJECT_SOCKET")
                 .output()
                 .unwrap();
-            assert!(
-                output.status.success(),
-                "{}",
-                String::from_utf8_lossy(&output.stdout)
-            );
+            assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stdout));
             return;
         }
         assert!(crate::wayland::is_wayland());
@@ -4567,8 +4255,7 @@ mod desktop_click_arrival_tests {
         let reveals = Cell::new(0);
         let clicks = Cell::new(0);
         prepare_desktop_click_cursor(
-            crate::overlay::wayland_overlay_backend()
-                == crate::overlay::WaylandOverlayBackend::LayerShell,
+            crate::overlay::wayland_overlay_backend() == crate::overlay::WaylandOverlayBackend::LayerShell,
             async { panic!("unavailable layer-shell must not gate clicks") },
             async { reveals.set(reveals.get() + 1) },
         )
@@ -4600,10 +4287,7 @@ mod desktop_click_arrival_tests {
             Ok(())
         }
         .await;
-        assert_eq!(
-            result.unwrap_err().to_string(),
-            "Wayland arrival renderer unavailable"
-        );
+        assert_eq!(result.unwrap_err().to_string(), "Wayland arrival renderer unavailable");
         assert_eq!(arrival_attempts.get(), 1);
         assert_eq!(native_clicks.get(), 0);
         assert_eq!(x11_reveals.get(), 0);
@@ -4657,13 +4341,7 @@ mod desktop_click_arrival_tests {
 /// Keep the logical cursor position in sync with every visibly targeted
 /// pointer action. Overlay delivery is intentionally best-effort: registry
 /// state is still updated when no renderer is running or its queue is closed.
-pub(crate) async fn reveal_pointer_action_for(
-    state: &ToolState,
-    cursor_id: &str,
-    sx: f64,
-    sy: f64,
-    click_pulse: bool,
-) {
+pub(crate) async fn reveal_pointer_action_for(state: &ToolState, cursor_id: &str, sx: f64, sy: f64, click_pulse: bool) {
     reveal_pointer_action_target_for(state, cursor_id, sx, sy, click_pulse, None).await;
 }
 
@@ -4705,14 +4383,12 @@ pub(crate) fn emit_cursor_hook(cursor_id: &str, x: f64, y: f64, pressed: bool) {
     if cursor_id.is_empty() || ramulus_computer_core::session::is_session_ended(cursor_id) {
         return;
     }
-    ramulus_computer_core::cursor_hook::push_cursor_event(
-        ramulus_computer_core::cursor_hook::CursorHookEvent {
-            cursor_id: cursor_id.to_owned(),
-            x,
-            y,
-            pressed,
-        },
-    );
+    ramulus_computer_core::cursor_hook::push_cursor_event(ramulus_computer_core::cursor_hook::CursorHookEvent {
+        cursor_id: cursor_id.to_owned(),
+        x,
+        y,
+        pressed,
+    });
 }
 
 pub(crate) fn keyboard_window_center(xid: u64) -> Option<(f64, f64)> {
@@ -4824,12 +4500,11 @@ pub(crate) async fn position_named_session_keyboard_cursor(
             .get(&cursor_id)
             .and_then(|cursor| cursor.x.zip(cursor.y))
     });
-    let explicit = tokio::task::spawn_blocking(move || {
-        explicit_keyboard_cursor_target(pid, xid, element.as_ref(), pixel_target)
-    })
-    .await
-    .ok()
-    .flatten();
+    let explicit =
+        tokio::task::spawn_blocking(move || explicit_keyboard_cursor_target(pid, xid, element.as_ref(), pixel_target))
+            .await
+            .ok()
+            .flatten();
 
     let fallback = if named_cursor_id.is_some()
         && explicit.is_none()
@@ -4846,8 +4521,7 @@ pub(crate) async fn position_named_session_keyboard_cursor(
         (None, None)
     };
 
-    let Some((sx, sy)) =
-        ramulus_computer_overlay::keyboard_cursor_target(explicit, remembered, fallback.0, fallback.1)
+    let Some((sx, sy)) = ramulus_computer_overlay::keyboard_cursor_target(explicit, remembered, fallback.0, fallback.1)
     else {
         return;
     };
@@ -4893,8 +4567,7 @@ pub(crate) fn is_terminal_process(pid: u32) -> bool {
 }
 
 fn terminal_descendant_ttys(pid: u32) -> Vec<PathBuf> {
-    let mut parent_to_children: std::collections::HashMap<u32, Vec<u32>> =
-        std::collections::HashMap::new();
+    let mut parent_to_children: std::collections::HashMap<u32, Vec<u32>> = std::collections::HashMap::new();
     let proc_dir = std::path::Path::new("/proc");
     let entries = match fs::read_dir(proc_dir) {
         Ok(entries) => entries,
@@ -4917,10 +4590,7 @@ fn terminal_descendant_ttys(pid: u32) -> Vec<PathBuf> {
             .find(|l| l.starts_with("PPid:"))
             .and_then(|l| l[5..].trim().parse::<u32>().ok());
         if let Some(parent_pid) = parent_pid {
-            parent_to_children
-                .entry(parent_pid)
-                .or_default()
-                .push(child_pid);
+            parent_to_children.entry(parent_pid).or_default().push(child_pid);
         }
     }
 
@@ -5026,11 +4696,7 @@ pub(crate) async fn focus_by_pixel(
     if from_zoom {
         click_args["from_zoom"] = json!(true);
     }
-    let focus = ClickTool {
-        state: state.clone(),
-    }
-    .invoke(click_args)
-    .await;
+    let focus = ClickTool { state: state.clone() }.invoke(click_args).await;
     if focus.is_error == Some(true) {
         return Err(focus);
     }
@@ -5051,8 +4717,7 @@ pub(crate) fn nested_inject_focus_point(
     (x, y): (f64, f64),
 ) -> Result<(f64, f64), ToolResult> {
     if desktop_frame_requested(args) {
-        return desktop_to_window_local(window_id, x, y)
-            .map_err(|error| desktop_frame_unmapped(window_id, error));
+        return desktop_to_window_local(window_id, x, y).map_err(|error| desktop_frame_unmapped(window_id, error));
     }
     if args.bool_or("from_zoom", false) {
         return state
@@ -5076,24 +4741,21 @@ pub(crate) async fn focus_nested_inject_target(
 ) -> Result<(), ToolResult> {
     if let Some(element) = element {
         let index = element.index;
-        return match tokio::task::spawn_blocking(move || crate::atspi::focus_token(pid, &element))
-            .await
-        {
+        return match tokio::task::spawn_blocking(move || crate::atspi::focus_token(pid, &element)).await {
             Ok(Ok(true)) => Ok(()),
             Ok(Ok(false)) => Err(ToolResult::error(format!(
                 "AT-SPI Component.GrabFocus returned false for element {index}"
             ))),
-            Ok(Err(error)) => Err(stale_observed_element("focus", index, &error)
-                .unwrap_or_else(|| ToolResult::error(error.to_string()))),
+            Ok(Err(error)) => {
+                Err(stale_observed_element("focus", index, &error)
+                    .unwrap_or_else(|| ToolResult::error(error.to_string())))
+            }
             Err(error) => Err(ToolResult::error(format!("Task error: {error}"))),
         };
     }
     if let Some(pixel) = pixel {
         let (x, y) = nested_inject_focus_point(state, args, pid, window_id, pixel)?;
-        return match tokio::task::spawn_blocking(move || {
-            crate::wayland::inject_click(pid, window_id, x, y, 1, 1)
-        })
-        .await
+        return match tokio::task::spawn_blocking(move || crate::wayland::inject_click(pid, window_id, x, y, 1, 1)).await
         {
             Ok(Ok(())) => Ok(()),
             Ok(Err(error)) => Err(ToolResult::error(error.to_string())),
@@ -5106,16 +4768,7 @@ pub(crate) async fn focus_nested_inject_target(
 pub(crate) fn is_modifier(k: &str) -> bool {
     matches!(
         k.to_lowercase().as_str(),
-        "ctrl"
-            | "control"
-            | "shift"
-            | "alt"
-            | "super"
-            | "meta"
-            | "cmd"
-            | "command"
-            | "win"
-            | "windows"
+        "ctrl" | "control" | "shift" | "alt" | "super" | "meta" | "cmd" | "command" | "win" | "windows"
     )
 }
 
@@ -5137,8 +4790,8 @@ pub(crate) fn values_agree(wanted: &str, observed: &str) -> bool {
 pub(crate) fn x11_screen_size() -> anyhow::Result<(u32, u32)> {
     use x11rb::connection::Connection;
     use x11rb::rust_connection::RustConnection;
-    let (conn, screen_num) = RustConnection::connect(None)
-        .map_err(|e| anyhow::anyhow!("{e}{}", crate::no_display_hint()))?;
+    let (conn, screen_num) =
+        RustConnection::connect(None).map_err(|e| anyhow::anyhow!("{e}{}", crate::no_display_hint()))?;
     let setup = conn.setup();
     let screen = &setup.roots[screen_num];
     let w = screen.width_in_pixels as u32;
@@ -5191,11 +4844,7 @@ pub(crate) fn normalize_desktop_capture_for_action_frame(
     }
 
     let image = image::load_from_memory_with_format(&png, image::ImageFormat::Png)?;
-    let resized = image.resize_exact(
-        action_width,
-        action_height,
-        image::imageops::FilterType::Lanczos3,
-    );
+    let resized = image.resize_exact(action_width, action_height, image::imageops::FilterType::Lanczos3);
     let mut encoded = std::io::Cursor::new(Vec::new());
     resized.write_to(&mut encoded, image::ImageFormat::Png)?;
     Ok((encoded.into_inner(), action_width, action_height, scale_x))
@@ -5238,9 +4887,7 @@ pub fn build_registry_with_provider(
                             .zoom_context(args, pid, args.opt_u64("window_id"))
                             .ok()?
                             .zoom_to_window(x, y);
-                    } else if let Ok(ratio) =
-                        screenshot_scale(&state, args, pid, args.opt_u64("window_id"))
-                    {
+                    } else if let Ok(ratio) = screenshot_scale(&state, args, pid, args.opt_u64("window_id")) {
                         x *= ratio;
                         y *= ratio;
                     }
@@ -5250,79 +4897,63 @@ pub fn build_registry_with_provider(
     }
     let cursor_outcome_reader = {
         let cursor_registry = state.cursor_registry.clone();
-        ramulus_computer_core::session::register_scoped_cursor_outcome_reader(std::sync::Arc::new(
-            move |session_id| {
-                let state = cursor_registry.get(session_id);
-                let motion_customized = state.is_some()
-                    && crate::overlay::current_motion_for(session_id)
-                        != ramulus_computer_overlay::MotionConfig::default();
-                let active_cursor_count = cursor_registry
-                    .all_states()
-                    .iter()
-                    .filter(|state| state.config.cursor_id != "default")
-                    .count()
-                    .max(1);
-                match state {
-                    Some(state) => ramulus_computer_core::session::bounded_cursor_outcome(
-                        true,
-                        state.config.enabled,
-                        crate::overlay::is_visible_for_session(session_id),
-                        Some(state.config.theme_id.as_str()),
-                        motion_customized,
-                        active_cursor_count,
-                    ),
-                    None => ramulus_computer_core::session::bounded_cursor_outcome(
-                        false,
-                        false,
-                        false,
-                        None,
-                        false,
-                        active_cursor_count,
-                    ),
-                }
-            },
-        ))
+        ramulus_computer_core::session::register_scoped_cursor_outcome_reader(std::sync::Arc::new(move |session_id| {
+            let state = cursor_registry.get(session_id);
+            let motion_customized = state.is_some()
+                && crate::overlay::current_motion_for(session_id) != ramulus_computer_overlay::MotionConfig::default();
+            let active_cursor_count = cursor_registry
+                .all_states()
+                .iter()
+                .filter(|state| state.config.cursor_id != "default")
+                .count()
+                .max(1);
+            match state {
+                Some(state) => ramulus_computer_core::session::bounded_cursor_outcome(
+                    true,
+                    state.config.enabled,
+                    crate::overlay::is_visible_for_session(session_id),
+                    Some(state.config.theme_id.as_str()),
+                    motion_customized,
+                    active_cursor_count,
+                ),
+                None => ramulus_computer_core::session::bounded_cursor_outcome(
+                    false,
+                    false,
+                    false,
+                    None,
+                    false,
+                    active_cursor_count,
+                ),
+            }
+        }))
     };
     let session_end_hook = {
         let cursor_registry = state.cursor_registry.clone();
         let state_for_session_end = state.clone();
-        ramulus_computer_core::session::register_scoped_fallible_session_end_hook(
-            "linux_input",
-            move |session_id| {
-                if crate::wayland::is_wayland() {
-                    release_mouse_hold_for_session(
-                        &state_for_session_end,
-                        session_id,
-                        |cursor_id, held| {
-                            crate::wayland::persistent_vptr::release_at_session_end(
-                                cursor_id,
-                                held.button,
-                            )
-                        },
-                    )?;
-                    // A press the tool never recorded (its recording failed
-                    // and its release was not confirmed) is released too.
-                    crate::wayland::persistent_vptr::release_unrecorded_at_session_end(session_id)
-                        .map_err(|error| error.to_string())?;
-                } else {
-                    clear_mouse_hold_after_release(&state_for_session_end, session_id);
-                }
+        ramulus_computer_core::session::register_scoped_fallible_session_end_hook("linux_input", move |session_id| {
+            if crate::wayland::is_wayland() {
+                release_mouse_hold_for_session(&state_for_session_end, session_id, |cursor_id, held| {
+                    crate::wayland::persistent_vptr::release_at_session_end(cursor_id, held.button)
+                })?;
+                // A press the tool never recorded (its recording failed
+                // and its release was not confirmed) is released too.
+                crate::wayland::persistent_vptr::release_unrecorded_at_session_end(session_id)
+                    .map_err(|error| error.to_string())?;
+            } else {
+                clear_mouse_hold_after_release(&state_for_session_end, session_id);
+            }
 
-                state_for_session_end
-                    .snapshots
-                    .retire_session_screenshots(session_id);
-                cursor_registry.remove(session_id);
-                crate::overlay::remove_cursor(session_id.to_owned());
-                crate::input::forget_master_pointer(session_id);
-                crate::wayland::hyprland_input::cleanup_session(session_id);
-                Ok(())
-            },
-        )
+            state_for_session_end.snapshots.retire_session_screenshots(session_id);
+            cursor_registry.remove(session_id);
+            crate::overlay::remove_cursor(session_id.to_owned());
+            crate::input::forget_master_pointer(session_id);
+            crate::wayland::hyprland_input::cleanup_session(session_id);
+            Ok(())
+        })
     };
-    let session_revive_hook =
-        ramulus_computer_core::session::register_scoped_session_revive_hook(move |session_id| {
-            crate::overlay::revive_cursor(session_id.to_owned());
-        });
+    let session_revive_hook = ramulus_computer_core::session::register_scoped_session_revive_hook(move |session_id| {
+        crate::overlay::revive_cursor(session_id.to_owned());
+    });
     r.retain_cursor_outcome_reader(cursor_outcome_reader);
     r.retain_session_end_hook(session_end_hook);
     r.retain_session_revive_hook(session_revive_hook);
@@ -5345,19 +4976,13 @@ pub fn build_registry_with_provider(
     }
     r.register(Box::new(ListAppsTool));
     r.register(Box::new(ListWindowsTool));
-    r.register(Box::new(GetWindowStateTool {
-        state: state.clone(),
-    }));
-    r.register(Box::new(
-        ramulus_computer_core::expectation::VerifyStateTool::new(std::sync::Arc::new(
-            ramulus_computer_core::expectation::ToolObservationProvider::new(
-                std::sync::Arc::new(ListWindowsTool),
-                std::sync::Arc::new(GetWindowStateTool {
-                    state: state.clone(),
-                }),
-            ),
+    r.register(Box::new(GetWindowStateTool { state: state.clone() }));
+    r.register(Box::new(ramulus_computer_core::expectation::VerifyStateTool::new(
+        std::sync::Arc::new(ramulus_computer_core::expectation::ToolObservationProvider::new(
+            std::sync::Arc::new(ListWindowsTool),
+            std::sync::Arc::new(GetWindowStateTool { state: state.clone() }),
         )),
-    ));
+    )));
     r.register(Box::new(LaunchAppTool));
     r.register(Box::new(KillAppTool));
     let pid_window_candidates: PidWindowGuardParts = (
@@ -5371,78 +4996,52 @@ pub fn build_registry_with_provider(
     r.register(Box::new(SetWindowFrameTool));
     r.register(Box::new(InvokeMenuTool));
     r.register(pid_window_guarded(
-        ClickTool {
-            state: state.clone(),
-        },
+        ClickTool { state: state.clone() },
         &pid_window_candidates,
     ));
     r.register(pid_window_guarded(
-        DoubleClickTool {
-            state: state.clone(),
-        },
+        DoubleClickTool { state: state.clone() },
         &pid_window_candidates,
     ));
     r.register(pid_window_guarded(
-        RightClickTool {
-            state: state.clone(),
-        },
+        RightClickTool { state: state.clone() },
         &pid_window_candidates,
     ));
     r.register(pid_window_guarded(
-        DragTool {
-            state: state.clone(),
-        },
+        DragTool { state: state.clone() },
         &pid_window_candidates,
     ));
     r.register(pid_window_guarded(
-        MouseButtonDownTool {
-            state: state.clone(),
-        },
+        MouseButtonDownTool { state: state.clone() },
         &pid_window_candidates,
     ));
     r.register(pid_window_guarded(
-        MouseDragTool {
-            state: state.clone(),
-        },
+        MouseDragTool { state: state.clone() },
         &pid_window_candidates,
     ));
     r.register(pid_window_guarded(
-        MouseButtonUpTool {
-            state: state.clone(),
-        },
+        MouseButtonUpTool { state: state.clone() },
         &pid_window_candidates,
     ));
-    r.register(Box::new(ParallelMouseDragTool {
-        state: state.clone(),
-    }));
+    r.register(Box::new(ParallelMouseDragTool { state: state.clone() }));
     r.register(pid_window_guarded(
-        TypeTextTool {
-            state: state.clone(),
-        },
+        TypeTextTool { state: state.clone() },
         &pid_window_candidates,
     ));
     r.register(pid_window_guarded(
-        PressKeyTool {
-            state: state.clone(),
-        },
+        PressKeyTool { state: state.clone() },
         &pid_window_candidates,
     ));
     r.register(pid_window_guarded(
-        HotkeyTool {
-            state: state.clone(),
-        },
+        HotkeyTool { state: state.clone() },
         &pid_window_candidates,
     ));
     r.register(pid_window_guarded(
-        SetValueTool {
-            state: state.clone(),
-        },
+        SetValueTool { state: state.clone() },
         &pid_window_candidates,
     ));
     r.register(pid_window_guarded(
-        ScrollTool {
-            state: state.clone(),
-        },
+        ScrollTool { state: state.clone() },
         &pid_window_candidates,
     ));
     ramulus_computer_core::clipboard::register_clipboard_tools(
@@ -5453,43 +5052,25 @@ pub fn build_registry_with_provider(
     // `get_window_state` for a window or `get_desktop_state` for the display.
     let _ = compat; // legacy flag; no current tool-surface effect
     r.register(Box::new(GetScreenSizeTool));
-    r.register(Box::new(GetDesktopStateTool {
-        state: state.clone(),
-    }));
+    r.register(Box::new(GetDesktopStateTool { state: state.clone() }));
     r.register(Box::new(GetCursorPositionTool));
-    r.register(Box::new(MoveCursorTool {
-        state: state.clone(),
-    }));
-    r.register(Box::new(SetAgentCursorEnabledV2Tool {
-        state: state.clone(),
-    }));
+    r.register(Box::new(MoveCursorTool { state: state.clone() }));
+    r.register(Box::new(SetAgentCursorEnabledV2Tool { state: state.clone() }));
     r.register(Box::new(SetAgentCursorMotionV2Tool));
-    r.register(Box::new(GetAgentCursorStateV2Tool {
-        state: state.clone(),
-    }));
-    r.register(Box::new(SetAgentCursorThemeTool {
-        state: state.clone(),
-    }));
+    r.register(Box::new(GetAgentCursorStateV2Tool { state: state.clone() }));
+    r.register(Box::new(SetAgentCursorThemeTool { state: state.clone() }));
     r.register(Box::new(SetAgentCursorBadgeTool));
     r.register(Box::new(CheckPermissionsTool));
     // `health_report` — single-call cross-platform driver diagnostics.
     // Stable schema_version="1" contract for downstream consumers. Linux skips
     // tcc_* and bundle_identity with "not applicable on Linux".
-    r.register(Box::new(
-        ramulus_computer_core::health_report::HealthReportTool::new(std::sync::Arc::new(
-            crate::health_report::LinuxHealthProvider,
-        )),
-    ));
-    r.register(Box::new(GetConfigTool {
-        state: state.clone(),
-    }));
-    r.register(Box::new(SetConfigTool {
-        state: state.clone(),
-    }));
+    r.register(Box::new(ramulus_computer_core::health_report::HealthReportTool::new(
+        std::sync::Arc::new(crate::health_report::LinuxHealthProvider),
+    )));
+    r.register(Box::new(GetConfigTool { state: state.clone() }));
+    r.register(Box::new(SetConfigTool { state: state.clone() }));
     r.register(Box::new(GetAccessibilityTreeTool));
-    r.register(Box::new(ZoomTool {
-        state: state.clone(),
-    }));
+    r.register(Box::new(ZoomTool { state: state.clone() }));
     // Cross-platform `page` tool definition lives in mcp-server; Linux plugs
     // in its AT-SPI + CDP backend here.
     r.register(Box::new(ramulus_computer_core::page::PageTool::new(Arc::new(
@@ -5530,8 +5111,7 @@ mod pid_window_target_tests {
 
     #[test]
     fn same_pid_sibling_windows_are_ambiguous() {
-        let candidates =
-            window_target_candidates_for_pid([window(7, 42), window(8, 42), window(9, 99)], 42);
+        let candidates = window_target_candidates_for_pid([window(7, 42), window(8, 42), window(9, 99)], 42);
         assert!(matches!(
             resolve_pid_window_target(candidates),
             PidWindowTargetResolution::Ambiguous(windows)
@@ -5546,15 +5126,13 @@ mod desktop_capture_frame_tests {
 
     fn png(width: u32, height: u32) -> Vec<u8> {
         let rgba = vec![0x7f; (width * height * 4) as usize];
-        ramulus_computer_core::image_utils::encode_rgba_to_png(&rgba, width, height)
-            .expect("encode fixture")
+        ramulus_computer_core::image_utils::encode_rgba_to_png(&rgba, width, height).expect("encode fixture")
     }
 
     #[test]
     fn native_wayland_capture_is_resized_to_the_reported_action_frame() {
         let (normalized, width, height, scale) =
-            normalize_desktop_capture_for_action_frame(png(3200, 2000), 1600, 1000)
-                .expect("normalize 2x capture");
+            normalize_desktop_capture_for_action_frame(png(3200, 2000), 1600, 1000).expect("normalize 2x capture");
 
         assert_eq!((width, height), (1600, 1000));
         assert_eq!(
@@ -5588,19 +5166,13 @@ mod background_keyboard_route_tests {
 
     #[test]
     fn key_combos_split_into_modifiers_and_key() {
-        assert_eq!(
-            split_key_combo("alt+F4"),
-            (vec!["alt".to_owned()], "F4".to_owned())
-        );
+        assert_eq!(split_key_combo("alt+F4"), (vec!["alt".to_owned()], "F4".to_owned()));
         assert_eq!(
             split_key_combo("ctrl+shift+t"),
             (vec!["ctrl".to_owned(), "shift".to_owned()], "t".to_owned())
         );
         assert_eq!(split_key_combo("+"), (vec![], "+".to_owned()));
-        assert_eq!(
-            split_key_combo("ctrl++"),
-            (vec!["ctrl".to_owned()], "+".to_owned())
-        );
+        assert_eq!(split_key_combo("ctrl++"), (vec!["ctrl".to_owned()], "+".to_owned()));
         assert_eq!(split_key_combo("Return"), (vec![], "Return".to_owned()));
         // Not a modifier prefix: left untouched for the keysym resolver.
         assert_eq!(split_key_combo("a+b"), (vec![], "a+b".to_owned()));
@@ -5609,34 +5181,13 @@ mod background_keyboard_route_tests {
     #[test]
     fn wm_chords_are_recognised() {
         let m = |xs: &[&str]| xs.iter().map(|x| x.to_string()).collect::<Vec<_>>();
-        assert_eq!(
-            wm_chord_kind("F4", &m(&["alt"])),
-            Some(WmChord::CloseWindow)
-        );
-        assert_eq!(
-            wm_chord_kind("f4", &m(&["Alt_L"])),
-            Some(WmChord::CloseWindow)
-        );
-        assert_eq!(
-            wm_chord_kind("Tab", &m(&["alt"])),
-            Some(WmChord::Unavailable)
-        );
-        assert_eq!(
-            wm_chord_kind("Tab", &m(&["alt", "shift"])),
-            Some(WmChord::Unavailable)
-        );
-        assert_eq!(
-            wm_chord_kind("a", &m(&["super"])),
-            Some(WmChord::Unavailable)
-        );
-        assert_eq!(
-            wm_chord_kind("t", &m(&["ctrl", "alt"])),
-            Some(WmChord::Unavailable)
-        );
-        assert_eq!(
-            wm_chord_kind("F4", &m(&["ctrl", "alt"])),
-            Some(WmChord::Unavailable)
-        );
+        assert_eq!(wm_chord_kind("F4", &m(&["alt"])), Some(WmChord::CloseWindow));
+        assert_eq!(wm_chord_kind("f4", &m(&["Alt_L"])), Some(WmChord::CloseWindow));
+        assert_eq!(wm_chord_kind("Tab", &m(&["alt"])), Some(WmChord::Unavailable));
+        assert_eq!(wm_chord_kind("Tab", &m(&["alt", "shift"])), Some(WmChord::Unavailable));
+        assert_eq!(wm_chord_kind("a", &m(&["super"])), Some(WmChord::Unavailable));
+        assert_eq!(wm_chord_kind("t", &m(&["ctrl", "alt"])), Some(WmChord::Unavailable));
+        assert_eq!(wm_chord_kind("F4", &m(&["ctrl", "alt"])), Some(WmChord::Unavailable));
         // Application chords stay with the application.
         assert_eq!(wm_chord_kind("c", &m(&["ctrl"])), None);
         assert_eq!(wm_chord_kind("F4", &m(&["ctrl"])), None);
@@ -5688,10 +5239,7 @@ mod visibility_tests {
             .map(|e| e["element_index"].as_u64().unwrap())
             .collect();
         assert_eq!(kept, vec![2]);
-        assert_eq!(
-            popup_menu_elements(elements[..1].to_vec(), (0, 0), 200, 400).len(),
-            1
-        );
+        assert_eq!(popup_menu_elements(elements[..1].to_vec(), (0, 0), 200, 400).len(), 1);
     }
 
     #[test]
@@ -5753,15 +5301,10 @@ mod visibility_tests {
         };
         let note = overlays.follow_up(5).unwrap();
         assert!(
-            note.contains(
-                "dialog \"Position and Size\" (window_id 71, transient of window 3, modal)"
-            ),
+            note.contains("dialog \"Position and Size\" (window_id 71, transient of window 3, modal)"),
             "{note}"
         );
-        assert!(
-            note.contains("get_window_state(pid=5, window_id=71)"),
-            "{note}"
-        );
+        assert!(note.contains("get_window_state(pid=5, window_id=71)"), "{note}");
         assert!(
             note.contains("popup (window_id 72, bounds x=10 y=30 200x400)"),
             "{note}"
@@ -5790,10 +5333,7 @@ mod visibility_tests {
             note.contains("owned by a different process pid 999, not pid 5"),
             "{note}"
         );
-        assert!(
-            note.contains("get_window_state(pid=5, window_id=90)"),
-            "{note}"
-        );
+        assert!(note.contains("get_window_state(pid=5, window_id=90)"), "{note}");
     }
 }
 
@@ -5820,12 +5360,7 @@ mod cursor_hook_emission_tests {
         let seen = seen.lock().unwrap();
         assert_eq!(seen.len(), 2);
         assert_eq!(
-            (
-                seen[0].cursor_id.as_str(),
-                seen[0].x,
-                seen[0].y,
-                seen[0].pressed
-            ),
+            (seen[0].cursor_id.as_str(), seen[0].x, seen[0].y, seen[0].pressed),
             ("agent-7", 10.0, 20.0, false)
         );
         assert!(seen[1].pressed);

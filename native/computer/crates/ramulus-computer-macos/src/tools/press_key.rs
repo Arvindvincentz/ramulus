@@ -3,24 +3,22 @@
 
 use async_trait::async_trait;
 use core_foundation::base::CFRelease;
+use libc;
 use ramulus_computer_contract::PressKeyInput;
 use ramulus_computer_core::{
     action_record::{
-        ActionEffect, ActionEscalation, ActionEvidence, ActionExecutionRecord, ActionTransport,
-        ActualDelivery, EscalationKind, EvidenceKind, RequestedDelivery,
+        ActionEffect, ActionEscalation, ActionEvidence, ActionExecutionRecord, ActionTransport, ActualDelivery,
+        EscalationKind, EvidenceKind, RequestedDelivery,
     },
     protocol::ToolResult,
     tool::{Tool, ToolDef},
     tool_args::parse_typed_projection,
 };
-use libc;
 use serde_json::Value;
 use std::sync::Arc;
 
 use crate::apps;
-use crate::ax::bindings::{
-    copy_bool_attr, copy_string_attr, focused_element_of_pid, AXUIElementRef,
-};
+use crate::ax::bindings::{copy_bool_attr, copy_string_attr, focused_element_of_pid, AXUIElementRef};
 use crate::focus_guard;
 use crate::window_change_detector::WindowChangeDetector;
 use ramulus_computer_core::security_prompt::PromptInput;
@@ -117,8 +115,7 @@ fn dispatch_with_ax_oracle(
     // and give up after the bound.
     let changed = match (&before, element_ptr) {
         (Some(before), Some(ptr)) => poll_until(AX_ORACLE_WAIT, AX_ORACLE_POLL, || {
-            read_ax_key_state(pid, window_id, ptr)
-                .is_some_and(|after| ax_state_changed(before, &after))
+            read_ax_key_state(pid, window_id, ptr).is_some_and(|after| ax_state_changed(before, &after))
         }),
         _ => false,
     };
@@ -137,11 +134,7 @@ const AX_ORACLE_WAIT: std::time::Duration = std::time::Duration::from_millis(60)
 const AX_ORACLE_POLL: std::time::Duration = std::time::Duration::from_millis(5);
 
 /// Read `done` every `poll` until it holds or `wait` passes; whether it held.
-fn poll_until(
-    wait: std::time::Duration,
-    poll: std::time::Duration,
-    mut done: impl FnMut() -> bool,
-) -> bool {
+fn poll_until(wait: std::time::Duration, poll: std::time::Duration, mut done: impl FnMut() -> bool) -> bool {
     let deadline = std::time::Instant::now() + wait;
     loop {
         std::thread::sleep(poll.min(deadline.saturating_duration_since(std::time::Instant::now())));
@@ -168,20 +161,14 @@ fn delivered_structured(confirmed: bool, foreground: bool, chromium_embedder: bo
         "effect": if confirmed { "confirmed" } else { "unverifiable" },
     });
     if !confirmed {
-        if let Some(escalation) =
-            super::chromium_background_key_escalation(foreground, chromium_embedder)
-        {
+        if let Some(escalation) = super::chromium_background_key_escalation(foreground, chromium_embedder) {
             structured["escalation"] = escalation;
         }
     }
     structured
 }
 
-fn action_record(
-    confirmed: bool,
-    foreground: bool,
-    chromium_embedder: bool,
-) -> ActionExecutionRecord {
+fn action_record(confirmed: bool, foreground: bool, chromium_embedder: bool) -> ActionExecutionRecord {
     let effect = if confirmed {
         ActionEffect::Confirmed
     } else {
@@ -202,13 +189,11 @@ fn action_record(
     } else {
         ActualDelivery::Background
     };
-    let mut record =
-        ActionExecutionRecord::builder(effect, transport, requested).actual_delivery(actual);
+    let mut record = ActionExecutionRecord::builder(effect, transport, requested).actual_delivery(actual);
     if confirmed {
         record = record.evidence(ActionEvidence {
             kind: EvidenceKind::AccessibilityReadback,
-            detail: "the same native AX element changed value or selection after the key post"
-                .into(),
+            detail: "the same native AX element changed value or selection after the key post".into(),
         });
     } else {
         record = record.evidence(ActionEvidence {
@@ -233,12 +218,7 @@ fn action_record(
 /// background press, addressed by element or to the window's focus (not the
 /// pixel form, whose click is gated on its own), of a key that opens a popup
 /// menu. Foreground presses are the caller's explicit choice and go through.
-fn key_may_open_background_popup(
-    foreground: bool,
-    pixel_form: bool,
-    key: &str,
-    modifiers: &[&str],
-) -> bool {
+fn key_may_open_background_popup(foreground: bool, pixel_form: bool, key: &str, modifiers: &[&str]) -> bool {
     !foreground && !pixel_form && crate::input::keyboard::opens_popup_menu(key, modifiers)
 }
 
@@ -259,8 +239,7 @@ fn popup_key_refusal(
             true,
         ),
     };
-    let refusal = (unsafe { copy_string_attr(element, "AXRole") }.as_deref()
-        == Some("AXPopUpButton")
+    let refusal = (unsafe { copy_string_attr(element, "AXRole") }.as_deref() == Some("AXPopUpButton")
         && !super::set_value::popup_menu_is_open(element)
         && crate::key_focus_guard::menu_open_would_raise(pid, window_id))
     .then(|| {
@@ -365,17 +344,15 @@ impl Tool for PressKeyTool {
             })
             .await;
             return match result {
-                Ok(Ok(())) => ToolResult::text(format!("Pressed '{key}' on the desktop."))
-                    .with_structured(serde_json::json!({
+                Ok(Ok(())) => {
+                    ToolResult::text(format!("Pressed '{key}' on the desktop.")).with_structured(serde_json::json!({
                         "scope": "desktop",
                         "path": "hid",
                         "effect": "unverifiable"
-                    })),
-                Ok(Err(error)) => {
-                    crate::security_prompt::tool_result(&error).unwrap_or_else(|| {
-                        ToolResult::error(format!("desktop press_key failed: {error}"))
-                    })
+                    }))
                 }
+                Ok(Err(error)) => crate::security_prompt::tool_result(&error)
+                    .unwrap_or_else(|| ToolResult::error(format!("desktop press_key failed: {error}"))),
                 Err(error) => ToolResult::error(format!("desktop press_key task failed: {error}")),
             };
         }
@@ -425,9 +402,7 @@ impl Tool for PressKeyTool {
         let px = args.get("x").and_then(|v| v.as_f64());
         let py = args.get("y").and_then(|v| v.as_f64());
         if px.is_some() && py.is_some() && element_index.is_some() {
-            return ToolResult::error(
-                "Pass either element_token (ax) or x,y (px) to press_key, not both.",
-            );
+            return ToolResult::error("Pass either element_token (ax) or x,y (px) to press_key, not both.");
         }
 
         let pre_focus_ptr: Option<usize> = pre_focus_guard.as_ref().map(|g| g.as_ptr());
@@ -507,10 +482,7 @@ impl Tool for PressKeyTool {
         // plain background path (the focus-click already handled fronting if fg).
         let px_focus = {
             if let (Some(cx), Some(cy)) = (px, py) {
-                let from_zoom = args
-                    .get("from_zoom")
-                    .and_then(|v| v.as_bool())
-                    .unwrap_or(false);
+                let from_zoom = args.get("from_zoom").and_then(|v| v.as_bool()).unwrap_or(false);
                 if let Err(e) = super::focus_by_pixel(
                     &self.state,
                     pid,
@@ -539,22 +511,14 @@ impl Tool for PressKeyTool {
         if !px_focus {
             let element_center = match pre_focus_guard.clone() {
                 Some(guard) => tokio::task::spawn_blocking(move || unsafe {
-                    crate::ax::bindings::element_screen_center(
-                        guard.as_ptr() as crate::ax::bindings::AXUIElementRef
-                    )
+                    crate::ax::bindings::element_screen_center(guard.as_ptr() as crate::ax::bindings::AXUIElementRef)
                 })
                 .await
                 .ok()
                 .flatten(),
                 None => None,
             };
-            super::cursor_tools::position_keyboard_cursor(
-                &self.state,
-                &args,
-                window_id,
-                element_center,
-            )
-            .await;
+            super::cursor_tools::position_keyboard_cursor(&self.state, &args, window_id, element_center).await;
         }
 
         // ── Focus-suppression wrap (Swift WindowChangeDetector + FocusGuard) ──
@@ -569,103 +533,72 @@ impl Tool for PressKeyTool {
         let snapshot = WindowChangeDetector::snapshot(prior_front);
         let prompt = PromptInput::from_args(&args);
 
-        let result = focus_guard::with_focus_suppressed(
-            Some(pid),
-            prior_front,
-            "press_key.CGEvent",
-            || async move {
-                tokio::task::spawn_blocking(move || {
-                    let pre_focus_ptr = pre_focus_guard.as_ref().map(|guard| guard.as_ptr());
-                    let m: Vec<&str> = modifiers.iter().map(String::as_str).collect();
-                    // Foreground rung: keep the exact target frontmost through a genuine
-                    // physical HID key down/up pair, then restore. PID-routed events without the
-                    // authentication envelope reach NSMenu, but Chromium/Electron may
-                    // silently discard them even while frontmost; the guarded HID route
-                    // is accepted by both. Skipped when px-focus already handled the
-                    // target-specific foreground transition.
-                    if fg && !px_focus {
-                        let wid = window_id.ok_or_else(|| {
-                            anyhow::anyhow!(
-                                "delivery_mode=foreground requires window_id for press_key"
+        let result = focus_guard::with_focus_suppressed(Some(pid), prior_front, "press_key.CGEvent", || async move {
+            tokio::task::spawn_blocking(move || {
+                let pre_focus_ptr = pre_focus_guard.as_ref().map(|guard| guard.as_ptr());
+                let m: Vec<&str> = modifiers.iter().map(String::as_str).collect();
+                // Foreground rung: keep the exact target frontmost through a genuine
+                // physical HID key down/up pair, then restore. PID-routed events without the
+                // authentication envelope reach NSMenu, but Chromium/Electron may
+                // silently discard them even while frontmost; the guarded HID route
+                // is accepted by both. Skipped when px-focus already handled the
+                // target-specific foreground transition.
+                if fg && !px_focus {
+                    let wid = window_id
+                        .ok_or_else(|| anyhow::anyhow!("delivery_mode=foreground requires window_id for press_key"))?;
+                    return dispatch_with_ax_oracle(pid, window_id, pre_focus_ptr, || {
+                        crate::input::skylight::with_foreground_hid_activation(pid as libc::pid_t, wid, || {
+                            // Activation may replace the first responder; confirm inside the HID guard.
+                            crate::input::ax_actions::with_confirmed_key_focus(
+                                pre_focus_ptr,
+                                crate::input::ax_actions::focus_element,
+                                |target| crate::input::ax_actions::element_has_keyboard_focus(pid, target),
+                                || crate::input::keyboard::press_key_bare_global(prompt, pid, &key, &m),
                             )
-                        })?;
-                        return dispatch_with_ax_oracle(pid, window_id, pre_focus_ptr, || {
-                            crate::input::skylight::with_foreground_hid_activation(
-                                pid as libc::pid_t,
-                                wid,
-                                || {
-                                    // Activation may replace the first responder; confirm inside the HID guard.
-                                    crate::input::ax_actions::with_confirmed_key_focus(
-                                        pre_focus_ptr,
-                                        crate::input::ax_actions::focus_element,
-                                        |target| {
-                                            crate::input::ax_actions::element_has_keyboard_focus(
-                                                pid, target,
-                                            )
-                                        },
-                                        || {
-                                            crate::input::keyboard::press_key_bare_global(
-                                                prompt, pid, &key, &m,
-                                            )
-                                        },
-                                    )
-                                },
-                            )
-                        });
+                        })
+                    });
+                }
+                // locked_input under a lock: the key alone, only while the
+                // gate still holds, with nothing read back.
+                if let Some(wid) = window_id.filter(|_| under_lock) {
+                    if !crate::input::keyboard::press_key_while(pid, &key, &m, || {
+                        super::locked_keys_may_send(pid, wid)
+                    })? {
+                        anyhow::bail!("{}", super::LOCKED_KEYS_STOPPED);
                     }
-                    // locked_input under a lock: the key alone, only while the
-                    // gate still holds, with nothing read back.
-                    if let Some(wid) = window_id.filter(|_| under_lock) {
-                        if !crate::input::keyboard::press_key_while(pid, &key, &m, || {
-                            super::locked_keys_may_send(pid, wid)
-                        })? {
-                            anyhow::bail!("{}", super::LOCKED_KEYS_STOPPED);
-                        }
-                        return Ok(false);
-                    }
-                    // background (default): auth-envelope post, no raise.
-                    dispatch_with_ax_oracle(pid, window_id, pre_focus_ptr, || {
-                        crate::input::ax_actions::with_confirmed_key_focus(
-                            pre_focus_ptr,
-                            crate::input::ax_actions::focus_element,
-                            |target| {
-                                crate::input::ax_actions::element_has_keyboard_focus(pid, target)
-                            },
-                            || crate::input::keyboard::press_key(pid, &key, &m),
-                        )
-                    })
+                    return Ok(false);
+                }
+                // background (default): auth-envelope post, no raise.
+                dispatch_with_ax_oracle(pid, window_id, pre_focus_ptr, || {
+                    crate::input::ax_actions::with_confirmed_key_focus(
+                        pre_focus_ptr,
+                        crate::input::ax_actions::focus_element,
+                        |target| crate::input::ax_actions::element_has_keyboard_focus(pid, target),
+                        || crate::input::keyboard::press_key(pid, &key, &m),
+                    )
                 })
-                .await
-            },
-        )
+            })
+            .await
+        })
         .await;
 
         let changes = super::finish_window_observation(snapshot).await;
 
         let delivery_outcome = match result {
             Ok(result) => map_delivery_outcome(result),
-            Err(error) => {
-                PressKeyDeliveryOutcome::Failed(anyhow::anyhow!("posting task failed: {error}"))
-            }
+            Err(error) => PressKeyDeliveryOutcome::Failed(anyhow::anyhow!("posting task failed: {error}")),
         };
 
         match delivery_outcome {
-            outcome @ (PressKeyDeliveryOutcome::Confirmed
-            | PressKeyDeliveryOutcome::Unverifiable) => {
+            outcome @ (PressKeyDeliveryOutcome::Confirmed | PressKeyDeliveryOutcome::Unverifiable) => {
                 let confirmed = matches!(outcome, PressKeyDeliveryOutcome::Confirmed);
-                let label = if fg {
-                    " (delivery_mode:foreground)"
-                } else {
-                    ""
-                };
+                let label = if fg { " (delivery_mode:foreground)" } else { "" };
                 let chromium_embedder = !fg
                     && !confirmed
                     && !under_lock
-                    && tokio::task::spawn_blocking(move || {
-                        super::type_text::is_chromium_embedder(pid)
-                    })
-                    .await
-                    .unwrap_or(false);
+                    && tokio::task::spawn_blocking(move || super::type_text::is_chromium_embedder(pid))
+                        .await
+                        .unwrap_or(false);
                 let mut structured = delivered_structured(confirmed, fg, chromium_embedder);
                 changes.add_window_identity(&mut structured);
                 let note = if under_lock {
@@ -681,11 +614,7 @@ impl Tool for PressKeyTool {
                     changes.result_suffix()
                 ))
                 .with_structured(structured)
-                .with_action_record(action_record(
-                    confirmed,
-                    fg,
-                    chromium_embedder,
-                ))
+                .with_action_record(action_record(confirmed, fg, chromium_embedder))
             }
             PressKeyDeliveryOutcome::Failed(error) => delivery_failed(error),
         }
@@ -699,14 +628,10 @@ mod tests {
     #[test]
     fn the_oracle_returns_on_the_first_changed_read() {
         let mut reads = 0;
-        assert!(poll_until(
-            std::time::Duration::from_secs(5),
-            AX_ORACLE_POLL,
-            || {
-                reads += 1;
-                reads == 2
-            }
-        ));
+        assert!(poll_until(std::time::Duration::from_secs(5), AX_ORACLE_POLL, || {
+            reads += 1;
+            reads == 2
+        }));
         assert_eq!(reads, 2, "no read after the change");
     }
 
@@ -719,10 +644,7 @@ mod tests {
 
     #[test]
     fn locked_input_is_an_advertised_boolean() {
-        assert_eq!(
-            def().input_schema["properties"]["locked_input"]["type"],
-            "boolean"
-        );
+        assert_eq!(def().input_schema["properties"]["locked_input"]["type"], "boolean");
     }
 
     #[test]
@@ -749,10 +671,7 @@ mod tests {
             failure.structured_content.as_ref().unwrap()["code"],
             "target_focus_unconfirmed"
         );
-        assert_eq!(
-            failure.structured_content.as_ref().unwrap()["effect"],
-            "refused"
-        );
+        assert_eq!(failure.structured_content.as_ref().unwrap()["effect"], "refused");
         let events = events.borrow();
         assert!(events.len() >= 4);
         for pair in events.chunks(2) {
@@ -855,10 +774,7 @@ mod tests {
         assert!(unverifiable.escalation.is_none());
 
         let confirmed = action_record(true, false, false).public_result().unwrap();
-        assert_eq!(
-            confirmed.effect,
-            ramulus_computer_contract::ActionEffect::Confirmed
-        );
+        assert_eq!(confirmed.effect, ramulus_computer_contract::ActionEffect::Confirmed);
         assert_eq!(confirmed.evidence.unwrap().len(), 1);
         assert!(confirmed.escalation.is_none());
     }
@@ -879,10 +795,7 @@ mod tests {
             })
         );
         let public = action_record(false, false, true).public_result().unwrap();
-        assert_eq!(
-            public.effect,
-            ramulus_computer_contract::ActionEffect::Unverifiable
-        );
+        assert_eq!(public.effect, ramulus_computer_contract::ActionEffect::Unverifiable);
         assert_eq!(
             public.escalation.unwrap().target,
             ramulus_computer_contract::ActionEscalationTarget::Foreground
@@ -911,10 +824,7 @@ mod tests {
                 serde_json::json!({"path": "key_events", "verified": true, "effect": "confirmed"}),
             ),
         ] {
-            assert_eq!(
-                delivered_structured(confirmed, foreground, chromium_embedder),
-                expected
-            );
+            assert_eq!(delivered_structured(confirmed, foreground, chromium_embedder), expected);
             let public = action_record(confirmed, foreground, chromium_embedder)
                 .public_result()
                 .unwrap();
@@ -932,42 +842,22 @@ mod tests {
         child.wait().expect("wait for child exit");
         let failure = delivery_failed(validate_post_target(pid).unwrap_err());
         assert_eq!(failure.is_error, Some(true));
-        assert_eq!(
-            failure.structured_content.unwrap()["code"],
-            "delivery_failed"
-        );
+        assert_eq!(failure.structured_content.unwrap()["code"], "delivery_failed");
     }
 
     #[test]
     fn keys_that_open_a_popup_menu_are_checked_only_in_the_background() {
         for key in ["down", "up", "space", " ", "return", "enter", "ArrowDown"] {
-            assert!(
-                super::key_may_open_background_popup(false, false, key, &[]),
-                "{key}"
-            );
+            assert!(super::key_may_open_background_popup(false, false, key, &[]), "{key}");
             // Foreground stays the caller's explicit choice.
-            assert!(
-                !super::key_may_open_background_popup(true, false, key, &[]),
-                "{key}"
-            );
+            assert!(!super::key_may_open_background_popup(true, false, key, &[]), "{key}");
             // The pixel form's focus click is gated on its own.
-            assert!(
-                !super::key_may_open_background_popup(false, true, key, &[]),
-                "{key}"
-            );
+            assert!(!super::key_may_open_background_popup(false, true, key, &[]), "{key}");
         }
         // Letters type-select an item without opening the menu.
         for key in ["o", "f", "1", "tab", "escape", "left"] {
-            assert!(
-                !super::key_may_open_background_popup(false, false, key, &[]),
-                "{key}"
-            );
+            assert!(!super::key_may_open_background_popup(false, false, key, &[]), "{key}");
         }
-        assert!(!super::key_may_open_background_popup(
-            false,
-            false,
-            "down",
-            &["cmd"]
-        ));
+        assert!(!super::key_may_open_background_popup(false, false, "down", &["cmd"]));
     }
 }

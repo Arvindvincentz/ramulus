@@ -58,9 +58,7 @@ fn main() {
     std::thread::sleep(Duration::from_millis(1500));
 
     // Find overlay HWND (class name matches what overlay.rs registers).
-    let class_name: Vec<u16> = OsStr::new("Cua.AgentCursorOverlay\0")
-        .encode_wide()
-        .collect();
+    let class_name: Vec<u16> = OsStr::new("Cua.AgentCursorOverlay\0").encode_wide().collect();
     let hwnd = unsafe {
         FindWindowW(
             windows::core::PCWSTR(class_name.as_ptr()),
@@ -144,11 +142,7 @@ fn main() {
             nonzero, max_a
         );
         if nonzero > 0 {
-            println!(
-                "centroid: ({}, {})",
-                sum_x / nonzero as i64,
-                sum_y / nonzero as i64
-            );
+            println!("centroid: ({}, {})", sum_x / nonzero as i64, sum_y / nonzero as i64);
         }
 
         SelectObject(mem_dc, old);

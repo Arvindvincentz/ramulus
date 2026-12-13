@@ -8,9 +8,7 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use thiserror::Error;
 
-use crate::remote::{
-    DriverChannelCapabilities, DriverEnvelopeChannel, DriverRequestEnvelope, DriverResponseEnvelope,
-};
+use crate::remote::{DriverChannelCapabilities, DriverEnvelopeChannel, DriverRequestEnvelope, DriverResponseEnvelope};
 use crate::{CuaDriver, CuaDriverSession, DriverError, TrustedSessionOptions};
 
 /// Opaque context established by the authenticated carrier, not guest claims.
@@ -65,9 +63,7 @@ pub struct ForeignDriverBoundChannel {
 #[async_trait]
 pub trait ForeignDriverEnvelopeChannel: Send + Sync + 'static {
     fn identity(&self) -> Result<ForeignDriverChannelIdentity, ForeignDriverChannelError>;
-    async fn negotiate(
-        &self,
-    ) -> Result<ForeignDriverChannelCapabilities, ForeignDriverChannelError>;
+    async fn negotiate(&self) -> Result<ForeignDriverChannelCapabilities, ForeignDriverChannelError>;
     async fn exchange(
         &self,
         request: ForeignDriverRequestEnvelope,
@@ -95,11 +91,7 @@ impl ForeignChannelAdapter {
 #[async_trait]
 impl DriverEnvelopeChannel for ForeignChannelAdapter {
     async fn negotiate(&self) -> Result<DriverChannelCapabilities, String> {
-        let capabilities = self
-            .channel
-            .negotiate()
-            .await
-            .map_err(|error| error.to_string())?;
+        let capabilities = self.channel.negotiate().await.map_err(|error| error.to_string())?;
         Ok(DriverChannelCapabilities {
             minimum_envelope_version: capabilities.minimum_envelope_version,
             maximum_envelope_version: capabilities.maximum_envelope_version,
@@ -107,10 +99,7 @@ impl DriverEnvelopeChannel for ForeignChannelAdapter {
         })
     }
 
-    async fn exchange(
-        &self,
-        request: DriverRequestEnvelope,
-    ) -> Result<DriverResponseEnvelope, String> {
+    async fn exchange(&self, request: DriverRequestEnvelope) -> Result<DriverResponseEnvelope, String> {
         let request = ForeignDriverRequestEnvelope {
             envelope_version: request.envelope_version,
             request_id: request.request_id,
@@ -140,10 +129,7 @@ impl DriverEnvelopeChannel for ForeignChannelAdapter {
         })
     }
 
-    async fn bind_session(
-        &self,
-        options: TrustedSessionOptions,
-    ) -> Result<Arc<dyn DriverEnvelopeChannel>, String> {
+    async fn bind_session(&self, options: TrustedSessionOptions) -> Result<Arc<dyn DriverEnvelopeChannel>, String> {
         let channel = self
             .channel
             .bind_session(options)
@@ -161,9 +147,7 @@ impl DriverEnvelopeChannel for ForeignChannelAdapter {
                 let _ = channel.close().await;
                 return Err(match result {
                     Err(reason) => reason,
-                    Ok(_) => {
-                        "remote bound session changed principal or connection generation".into()
-                    }
+                    Ok(_) => "remote bound session changed principal or connection generation".into(),
                 });
             }
         };
@@ -178,10 +162,7 @@ impl DriverEnvelopeChannel for ForeignChannelAdapter {
     }
 
     async fn close(&self) -> Result<(), String> {
-        self.channel
-            .close()
-            .await
-            .map_err(|error| error.to_string())
+        self.channel.close().await.map_err(|error| error.to_string())
     }
 
     fn authenticated_principal(&self) -> &str {
@@ -194,12 +175,8 @@ impl DriverEnvelopeChannel for ForeignChannelAdapter {
 }
 
 /// Connect the canonical typed Driver to a host-provided remote carrier.
-pub fn connect_remote_channel(
-    channel: Arc<dyn ForeignDriverEnvelopeChannel>,
-) -> Result<Arc<CuaDriver>, DriverError> {
-    CuaDriver::connect_remote(
-        ForeignChannelAdapter::new(channel).map_err(|reason| DriverError::Remote { reason })?,
-    )
+pub fn connect_remote_channel(channel: Arc<dyn ForeignDriverEnvelopeChannel>) -> Result<Arc<CuaDriver>, DriverError> {
+    CuaDriver::connect_remote(ForeignChannelAdapter::new(channel).map_err(|reason| DriverError::Remote { reason })?)
 }
 
 /// Bind a logical remote session without serializing its authority.
@@ -226,9 +203,7 @@ mod tests {
             })
         }
 
-        async fn negotiate(
-            &self,
-        ) -> Result<ForeignDriverChannelCapabilities, ForeignDriverChannelError> {
+        async fn negotiate(&self) -> Result<ForeignDriverChannelCapabilities, ForeignDriverChannelError> {
             unreachable!()
         }
 
@@ -276,21 +251,14 @@ mod tests {
             arguments: None,
             deadline_unix_ms: u64::MAX as u128,
         };
-        assert_eq!(
-            adapter.exchange(request.clone()).await.unwrap().result,
-            None
-        );
+        assert_eq!(adapter.exchange(request.clone()).await.unwrap().result, None);
         request.arguments = Some(serde_json::Value::Null);
         assert_eq!(
             adapter.exchange(request.clone()).await.unwrap().result,
             Some(serde_json::Value::Null)
         );
         request.deadline_unix_ms += 1;
-        assert!(adapter
-            .exchange(request)
-            .await
-            .unwrap_err()
-            .contains("deadline"));
+        assert!(adapter.exchange(request).await.unwrap_err().contains("deadline"));
         assert_eq!(carrier.0.load(Ordering::SeqCst), 2);
     }
 }

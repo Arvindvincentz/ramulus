@@ -142,13 +142,8 @@ pub fn trail(traj: &Trajectory, t: f64) -> Vec<TrailSeg> {
         let s = traj.sample_at(t - spec.secs + spec.secs * k);
         anchor(s.x, s.y, s.heading, spec.anchor_offset)
     };
-    let pts: Vec<(f64, f64)> = (0..=steps)
-        .map(|i| anchor_at(i as f64 / steps as f64))
-        .collect();
-    let length: f64 = pts
-        .windows(2)
-        .map(|w| (w[1].0 - w[0].0).hypot(w[1].1 - w[0].1))
-        .sum();
+    let pts: Vec<(f64, f64)> = (0..=steps).map(|i| anchor_at(i as f64 / steps as f64)).collect();
+    let length: f64 = pts.windows(2).map(|w| (w[1].0 - w[0].0).hypot(w[1].1 - w[0].1)).sum();
     let fade = (length / spec.fade_len).min(1.0);
     let mut out = Vec::with_capacity(steps);
     for (i, w) in pts.windows(2).enumerate() {
@@ -208,11 +203,7 @@ pub fn squish(age: f64) -> f64 {
         SQUISH * (age / 0.05).min(1.0)
     } else {
         let after = age - PRESS;
-        SQUISH
-            * ((after / 0.22).min(1.0) * std::f64::consts::PI * 1.5)
-                .cos()
-                .max(0.0)
-            * (1.0 - after / 0.22).max(0.0)
+        SQUISH * ((after / 0.22).min(1.0) * std::f64::consts::PI * 1.5).cos().max(0.0) * (1.0 - after / 0.22).max(0.0)
     }
 }
 
@@ -223,11 +214,7 @@ pub fn motion_frame(traj: &Trajectory, t: f64, pos: (f64, f64), blend: bool) -> 
     let fx = traj.effects;
     EffectFrame {
         glow: (fx.glow && blend).then(|| glow(traj, t, pos)).flatten(),
-        trail: if fx.trail && blend {
-            trail(traj, t)
-        } else {
-            Vec::new()
-        },
+        trail: if fx.trail && blend { trail(traj, t) } else { Vec::new() },
         magnet: fx.magnet.then(|| magnet(traj, t)).flatten(),
         ripple: None,
         squish: 0.0,

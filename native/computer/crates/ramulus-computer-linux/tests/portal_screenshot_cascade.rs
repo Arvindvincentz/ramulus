@@ -142,9 +142,7 @@ fn start_private_bus(directory: &Path) -> Option<PrivateBus> {
 /// Capture the display through the public cascade while the fake portal on
 /// a private bus gives `answer`. `None` when the test is skipped.
 fn capture_with_portal_answer(answer: Answer) -> Option<anyhow::Result<Vec<u8>>> {
-    let _env = ENV_LOCK
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let _env = ENV_LOCK.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
     let directory = tempfile::Builder::new()
         .prefix("cua-portal-cascade-")
         .tempdir_in("/tmp")
@@ -156,10 +154,7 @@ fn capture_with_portal_answer(answer: Answer) -> Option<anyhow::Result<Vec<u8>>>
             .expect("private bus address")
             .name("org.freedesktop.portal.Desktop")
             .expect("portal name")
-            .serve_at(
-                "/org/freedesktop/portal/desktop",
-                FakeScreenshotPortal { answer },
-            )
+            .serve_at("/org/freedesktop/portal/desktop", FakeScreenshotPortal { answer })
             .expect("serve fake portal")
             .build()
             .await

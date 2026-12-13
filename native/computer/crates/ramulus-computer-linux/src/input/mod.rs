@@ -32,13 +32,13 @@ pub mod targeted;
 pub use focus_guard::{FocusGuardReport, FocusSnapshot, SameAppWindow};
 pub use foreground::{FocusAfter, ForegroundOptions, ForegroundReport};
 pub use hover::{
-    clamp_dwell as clamp_hover_dwell, send_real_pointer_hover, send_virtual_pointer_hover,
-    HoverObservation, HoverPopup, VirtualPointerHover, MPX_HOVER_PATH, REAL_HOVER_PATH,
+    clamp_dwell as clamp_hover_dwell, send_real_pointer_hover, send_virtual_pointer_hover, HoverObservation,
+    HoverPopup, VirtualPointerHover, MPX_HOVER_PATH, REAL_HOVER_PATH,
 };
 pub use mpx_keyboard::{
-    real_keyboard_input_available, send_popup_keyboard_key, send_popup_keyboard_text,
-    send_popup_keyboard_text_paced, send_virtual_keyboard_key, send_virtual_keyboard_text,
-    send_virtual_keyboard_text_paced, KeyboardDeliveryReport, MPX_UINPUT_PATH,
+    real_keyboard_input_available, send_popup_keyboard_key, send_popup_keyboard_text, send_popup_keyboard_text_paced,
+    send_virtual_keyboard_key, send_virtual_keyboard_text, send_virtual_keyboard_text_paced, KeyboardDeliveryReport,
+    MPX_UINPUT_PATH,
 };
 
 use anyhow::{anyhow, bail, Context, Result};
@@ -146,18 +146,9 @@ fn path_cumulative(path: &[(i32, i32)]) -> (Vec<f64>, f64) {
 /// waypoints. Evaluated with meval (sin/cos/^/etc.); non-finite outputs
 /// (ln of a negative, 1/0, …) are dropped. Errors on a bad expression or
 /// fewer than 2 finite points.
-pub fn sample_function(
-    expr: &str,
-    x_from: f64,
-    x_to: f64,
-    samples: u64,
-) -> Result<Vec<(f64, f64)>> {
-    let parsed: meval::Expr = expr
-        .parse()
-        .map_err(|e| anyhow!("invalid fn '{expr}': {e}"))?;
-    let f = parsed
-        .bind("x")
-        .map_err(|e| anyhow!("fn must be in terms of x: {e}"))?;
+pub fn sample_function(expr: &str, x_from: f64, x_to: f64, samples: u64) -> Result<Vec<(f64, f64)>> {
+    let parsed: meval::Expr = expr.parse().map_err(|e| anyhow!("invalid fn '{expr}': {e}"))?;
+    let f = parsed.bind("x").map_err(|e| anyhow!("fn must be in terms of x: {e}"))?;
     let n = samples.max(2);
     let mut pts = Vec::with_capacity(n as usize);
     for i in 0..n {
@@ -179,11 +170,10 @@ fn point_on_path(path: &[(i32, i32)], cum: &[f64], total: f64, t: f64) -> (i32, 
         return *path.last().unwrap();
     }
     let d = t.clamp(0.0, 1.0) * total;
-    let mut i =
-        match cum.binary_search_by(|v| v.partial_cmp(&d).unwrap_or(std::cmp::Ordering::Less)) {
-            Ok(i) => i,
-            Err(i) => i.saturating_sub(1),
-        };
+    let mut i = match cum.binary_search_by(|v| v.partial_cmp(&d).unwrap_or(std::cmp::Ordering::Less)) {
+        Ok(i) => i,
+        Err(i) => i.saturating_sub(1),
+    };
     if i >= path.len() - 1 {
         i = path.len() - 2;
     }
@@ -209,8 +199,7 @@ static MPX_POINTERS: OnceLock<Mutex<HashMap<String, MasterPointerIds>>> = OnceLo
 /// Each session's master pointer name, so a removal can check that the
 /// session's device id still names its own pair.
 static MPX_POINTER_NAMES: OnceLock<Mutex<HashMap<String, String>>> = OnceLock::new();
-static UINPUT_POINTERS: OnceLock<Mutex<HashMap<String, Arc<Mutex<VirtualDevice>>>>> =
-    OnceLock::new();
+static UINPUT_POINTERS: OnceLock<Mutex<HashMap<String, Arc<Mutex<VirtualDevice>>>>> = OnceLock::new();
 static XLIB_THREADS_READY: OnceLock<Result<(), String>> = OnceLock::new();
 /// Serialises every MPX operation against the idle reaper (and each other),
 /// so a retained master pair is never torn down while a call is using it.
@@ -296,11 +285,7 @@ fn track_click_popups(cursor_id: &str, opened: impl IntoIterator<Item = u64>) {
     windows.dedup();
 }
 
-fn popup_owner(
-    window: u64,
-    appeared: &HashMap<String, ClickPopups>,
-    live: impl Fn(&str) -> bool,
-) -> Option<String> {
+fn popup_owner(window: u64, appeared: &HashMap<String, ClickPopups>, live: impl Fn(&str) -> bool) -> Option<String> {
     appeared
         .iter()
         .find(|(id, popups)| popups.windows.contains(&window) && live(id))
@@ -312,9 +297,7 @@ fn popup_owner(
 pub struct PopupOwnerGone;
 
 fn popup_owner_guard(popup: u64) -> Result<(std::sync::MutexGuard<'static, ()>, String)> {
-    let guard = MPX_OP_LOCK
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let guard = MPX_OP_LOCK.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
     let appeared = mpx_click_popups().lock().unwrap();
     let pointers = mpx_pointers().lock().unwrap();
     let owner = popup_owner(popup, &appeared, |id| pointers.contains_key(id));
@@ -326,18 +309,14 @@ fn popup_owner_guard(popup: u64) -> Result<(std::sync::MutexGuard<'static, ()>, 
 /// use, and make sure the idle reaper is running. Hold the guard for the
 /// whole operation.
 fn mpx_op_guard(cursor_id: &str) -> std::sync::MutexGuard<'static, ()> {
-    let guard = MPX_OP_LOCK
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let guard = MPX_OP_LOCK.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
     mark_mpx_use(cursor_id);
     MPX_IDLE_REAPER.call_once(|| {
         std::thread::Builder::new()
             .name("cua-mpx-idle-reaper".into())
             .spawn(|| loop {
                 sleep(MPX_IDLE_REAPER_PERIOD);
-                let _op = MPX_OP_LOCK
-                    .lock()
-                    .unwrap_or_else(|poisoned| poisoned.into_inner());
+                let _op = MPX_OP_LOCK.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
                 let stale = {
                     let last_use = mpx_last_use().lock().unwrap();
                     stale_cursor_ids(&last_use, std::time::Instant::now(), MPX_IDLE_TTL)
@@ -378,13 +357,10 @@ fn master_pointer_name(cursor_id: &str) -> String {
     // Preserve ordinary operation, with the legacy name and cleanup behavior.
     let prefix = "CUA ";
     let suffix = format!(" mp-{}-{nonce}", std::process::id());
-    let max_cursor_bytes = EVDEV_UINPUT_NAME_MAX_BYTES
-        .saturating_sub(prefix.len() + suffix.len() + UINPUT_POINTER_SUFFIX.len());
+    let max_cursor_bytes =
+        EVDEV_UINPUT_NAME_MAX_BYTES.saturating_sub(prefix.len() + suffix.len() + UINPUT_POINTER_SUFFIX.len());
     let cursor_id = sanitize_device_name(cursor_id);
-    format!(
-        "{prefix}{}{suffix}",
-        truncate_utf8(&cursor_id, max_cursor_bytes)
-    )
+    format!("{prefix}{}{suffix}", truncate_utf8(&cursor_id, max_cursor_bytes))
 }
 
 fn slave_pointer_name(master_name: &str) -> String {
@@ -400,10 +376,7 @@ fn truncate_utf8(value: &str, max_bytes: usize) -> &str {
 }
 
 fn sanitize_device_name(value: &str) -> String {
-    value
-        .chars()
-        .map(|ch| if ch.is_control() { '_' } else { ch })
-        .collect()
+    value.chars().map(|ch| if ch.is_control() { '_' } else { ch }).collect()
 }
 
 fn normalize_uinput_device_name(name: &str) -> String {
@@ -420,10 +393,7 @@ fn panic_payload_message(payload: &(dyn std::any::Any + Send)) -> &str {
 }
 
 pub(crate) fn uinput_unavailable(reason: impl Into<String>) -> anyhow::Error {
-    UinputUnavailable {
-        reason: reason.into(),
-    }
-    .into()
+    UinputUnavailable { reason: reason.into() }.into()
 }
 
 fn guarded_uinput_creation<T>(name: &str, create: impl FnOnce(&str) -> Result<T>) -> Result<T> {
@@ -471,8 +441,7 @@ fn open_named_display(name: *const std::ffi::c_char) -> Result<*mut x11::xlib::D
 
 fn xi2_query_devices(display: *mut x11::xlib::Display) -> Result<Vec<(i32, i32, String)>> {
     let mut count = 0;
-    let ptr =
-        unsafe { x11::xinput2::XIQueryDevice(display, x11::xinput2::XIAllDevices, &mut count) };
+    let ptr = unsafe { x11::xinput2::XIQueryDevice(display, x11::xinput2::XIAllDevices, &mut count) };
     if ptr.is_null() {
         bail!("XIQueryDevice returned null");
     }
@@ -482,9 +451,7 @@ fn xi2_query_devices(display: *mut x11::xlib::Display) -> Result<Vec<(i32, i32, 
         let name = if info.name.is_null() {
             String::new()
         } else {
-            unsafe { CStr::from_ptr(info.name) }
-                .to_string_lossy()
-                .into_owned()
+            unsafe { CStr::from_ptr(info.name) }.to_string_lossy().into_owned()
         };
         out.push((info.deviceid, info._use, name));
     }
@@ -497,9 +464,7 @@ fn x_server_vendor(display: *mut x11::xlib::Display) -> String {
     if ptr.is_null() {
         return String::new();
     }
-    unsafe { CStr::from_ptr(ptr) }
-        .to_string_lossy()
-        .into_owned()
+    unsafe { CStr::from_ptr(ptr) }.to_string_lossy().into_owned()
 }
 
 fn supports_parallel_pointer_injection(display: *mut x11::xlib::Display) -> Result<()> {
@@ -666,10 +631,7 @@ fn ensure_master_pointer(cursor_id: &str) -> Result<MasterPointerIds> {
     ensure_master_pointer_for_session(cursor_id, crate::desktop::kde_x11())
 }
 
-fn ensure_master_pointer_for_session(
-    cursor_id: &str,
-    unsafe_hotplug_session: bool,
-) -> Result<MasterPointerIds> {
+fn ensure_master_pointer_for_session(cursor_id: &str, unsafe_hotplug_session: bool) -> Result<MasterPointerIds> {
     if unsafe_hotplug_session {
         return Err(uinput_unavailable(
             "disabled on KDE Plasma X11; retry with delivery_mode='foreground'",
@@ -732,10 +694,7 @@ fn take_master_pair(display: *mut x11::xlib::Display, cursor_id: &str) -> Result
         keyboard_id: pair.keyboard_id,
         _slave_pointer_id: slave_pointer_id,
     };
-    mpx_pointers()
-        .lock()
-        .unwrap()
-        .insert(cursor_id.to_owned(), ids);
+    mpx_pointers().lock().unwrap().insert(cursor_id.to_owned(), ids);
     mpx_pointer_names()
         .lock()
         .unwrap()
@@ -748,9 +707,7 @@ fn take_master_pair(display: *mut x11::xlib::Display, cursor_id: &str) -> Result
 }
 
 pub fn forget_master_pointer(cursor_id: &str) {
-    let _op = MPX_OP_LOCK
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let _op = MPX_OP_LOCK.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
     forget_master_pointer_locked(cursor_id);
 }
 
@@ -806,9 +763,7 @@ fn spawn_popup_waiter(cursor_id: String, remove_by: Instant) -> Result<()> {
             let mut quiet = None;
             loop {
                 sleep(Duration::from_millis(100));
-                let _op = MPX_OP_LOCK
-                    .lock()
-                    .unwrap_or_else(|poisoned| poisoned.into_inner());
+                let _op = MPX_OP_LOCK.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
                 let mut tracked = mpx_click_popups().lock().unwrap();
                 let Some(popups) = tracked.get(&cursor_id) else {
                     return;
@@ -850,11 +805,7 @@ fn release_master_pair(cursor_id: &str) {
         return;
     };
     MasterMode::current().retire(display, ids.pointer_id, &pointer_name);
-    tracing::debug!(
-        cursor_id,
-        pointer_id = ids.pointer_id,
-        "released MPX master pair"
-    );
+    tracing::debug!(cursor_id, pointer_id = ids.pointer_id, "released MPX master pair");
     unsafe { x11::xlib::XCloseDisplay(display) };
 }
 
@@ -906,9 +857,7 @@ struct ClaimedPair {
 /// Master pointers with their paired master keyboard (`attachment`).
 fn xi2_master_pointers(display: *mut x11::xlib::Display) -> Result<Vec<(i32, i32, String)>> {
     let mut count = 0;
-    let ptr = unsafe {
-        x11::xinput2::XIQueryDevice(display, x11::xinput2::XIAllMasterDevices, &mut count)
-    };
+    let ptr = unsafe { x11::xinput2::XIQueryDevice(display, x11::xinput2::XIAllMasterDevices, &mut count) };
     if ptr.is_null() {
         bail!("XIQueryDevice returned null");
     }
@@ -918,9 +867,7 @@ fn xi2_master_pointers(display: *mut x11::xlib::Display) -> Result<Vec<(i32, i32
         if info._use != x11::xinput2::XIMasterPointer || info.name.is_null() {
             continue;
         }
-        let name = unsafe { CStr::from_ptr(info.name) }
-            .to_string_lossy()
-            .into_owned();
+        let name = unsafe { CStr::from_ptr(info.name) }.to_string_lossy().into_owned();
         out.push((info.deviceid, info.attachment, name));
     }
     unsafe { x11::xinput2::XIFreeDeviceInfo(ptr) };
@@ -932,11 +879,7 @@ fn holder_atom(display: *mut x11::xlib::Display) -> x11::xlib::Atom {
 }
 
 /// The holder mark on `pointer_id`, or `None` when it has none.
-fn read_holder_mark(
-    display: *mut x11::xlib::Display,
-    pointer_id: i32,
-    atom: x11::xlib::Atom,
-) -> Option<Vec<u8>> {
+fn read_holder_mark(display: *mut x11::xlib::Display, pointer_id: i32, atom: x11::xlib::Atom) -> Option<Vec<u8>> {
     let mut type_ret: x11::xlib::Atom = 0;
     let mut format_ret: std::os::raw::c_int = 0;
     let mut num_items: std::os::raw::c_ulong = 0;
@@ -960,27 +903,20 @@ fn read_holder_mark(
         )
     };
     unsafe { x11::xlib::XSetErrorHandler(previous_handler) };
-    let mark =
-        (rc == x11::xlib::Success as i32 && type_ret == x11::xlib::XA_STRING && format_ret == 8)
-            .then(|| {
-                if data.is_null() || num_items == 0 {
-                    Vec::new()
-                } else {
-                    unsafe { std::slice::from_raw_parts(data, num_items as usize) }.to_vec()
-                }
-            });
+    let mark = (rc == x11::xlib::Success as i32 && type_ret == x11::xlib::XA_STRING && format_ret == 8).then(|| {
+        if data.is_null() || num_items == 0 {
+            Vec::new()
+        } else {
+            unsafe { std::slice::from_raw_parts(data, num_items as usize) }.to_vec()
+        }
+    });
     if !data.is_null() {
         unsafe { x11::xlib::XFree(data as *mut _) };
     }
     mark
 }
 
-fn write_holder_mark(
-    display: *mut x11::xlib::Display,
-    pointer_id: i32,
-    atom: x11::xlib::Atom,
-    mark: &[u8],
-) {
+fn write_holder_mark(display: *mut x11::xlib::Display, pointer_id: i32, atom: x11::xlib::Atom, mark: &[u8]) {
     // Xlib copies the bytes; an empty mark still needs a valid pointer.
     let mut bytes = mark.to_vec();
     bytes.push(0);
@@ -1015,10 +951,7 @@ fn own_holder_mark(owner: Option<&mpx_owner::Owner>) -> Vec<u8> {
 /// process dies, so it is caught and the grab always released. A nested call
 /// on the display that already holds the grab runs `f` under that grab, since
 /// an inner `XUngrabServer` would release the outer one.
-fn with_server_grabbed<T>(
-    display: *mut x11::xlib::Display,
-    f: impl FnOnce() -> Result<T>,
-) -> Result<T> {
+fn with_server_grabbed<T>(display: *mut x11::xlib::Display, f: impl FnOnce() -> Result<T>) -> Result<T> {
     if GRABBED_DISPLAY.get() == display {
         return f();
     }
@@ -1053,15 +986,8 @@ fn claim_master_pair(display: *mut x11::xlib::Display, base: &str) -> Result<Cla
             if !name.starts_with("CUA ") {
                 continue;
             }
-            let holder = pair_holder(
-                read_holder_mark(display, pointer_id, atom).as_deref(),
-                &name,
-            );
-            let gone = |owner: &mpx_owner::Owner| {
-                current
-                    .as_ref()
-                    .is_some_and(|current| owner.stale_in(current))
-            };
+            let holder = pair_holder(read_holder_mark(display, pointer_id, atom).as_deref(), &name);
+            let gone = |owner: &mpx_owner::Owner| current.as_ref().is_some_and(|current| owner.stale_in(current));
             if pair_claimable(&holder, gone) {
                 write_holder_mark(display, pointer_id, atom, &mark);
                 return Ok(ClaimedPair {
@@ -1152,9 +1078,7 @@ pub(crate) fn release_orphaned_master_pairs() {
     let Ok(owner) = mpx_owner::Owner::current() else {
         return;
     };
-    let _op = MPX_OP_LOCK
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let _op = MPX_OP_LOCK.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
     let Ok(display) = open_display() else {
         return;
     };
@@ -1167,14 +1091,9 @@ pub(crate) fn release_orphaned_master_pairs() {
             if !name.starts_with("CUA ") {
                 continue;
             }
-            let holder = pair_holder(
-                read_holder_mark(display, pointer_id, atom).as_deref(),
-                &name,
-            );
-            let creator_gone = || {
-                mpx_owner::Owner::from_pointer_name(&name)
-                    .is_some_and(|creator| creator.stale_in(&owner))
-            };
+            let holder = pair_holder(read_holder_mark(display, pointer_id, atom).as_deref(), &name);
+            let creator_gone =
+                || mpx_owner::Owner::from_pointer_name(&name).is_some_and(|creator| creator.stale_in(&owner));
             if mode.reaps(&holder, |holder| holder.stale_in(&owner), creator_gone) {
                 mode.retire(display, pointer_id, &name);
                 match mode {
@@ -1182,10 +1101,9 @@ pub(crate) fn release_orphaned_master_pairs() {
                         device_id = pointer_id,
                         "returned orphaned Cua MPX master pair to the pool"
                     ),
-                    MasterMode::Remove => tracing::info!(
-                        device_id = pointer_id,
-                        "removed orphaned Cua MPX master pair"
-                    ),
+                    MasterMode::Remove => {
+                        tracing::info!(device_id = pointer_id, "removed orphaned Cua MPX master pair")
+                    }
                 }
             }
         }
@@ -1205,8 +1123,7 @@ enum MasterMode {
 
 impl MasterMode {
     fn current() -> Self {
-        *MASTER_MODE
-            .get_or_init(|| Self::from_env(std::env::var(REMOVE_MASTERS_ENV).ok().as_deref()))
+        *MASTER_MODE.get_or_init(|| Self::from_env(std::env::var(REMOVE_MASTERS_ENV).ok().as_deref()))
     }
 
     fn from_env(value: Option<&str>) -> Self {
@@ -1254,11 +1171,7 @@ impl MasterMode {
 /// left alone. A protocol error (the pair already gone) must not reach Xlib's
 /// default handler, which exits the process, so the removal is confirmed by
 /// reading the hierarchy back instead.
-fn remove_master_pointer(
-    display: *mut x11::xlib::Display,
-    pointer_id: i32,
-    pointer_name: &str,
-) -> Result<()> {
+fn remove_master_pointer(display: *mut x11::xlib::Display, pointer_id: i32, pointer_name: &str) -> Result<()> {
     with_server_grabbed(display, || {
         let present = || -> Result<bool> {
             Ok(xi2_master_pointers(display)?
@@ -1273,14 +1186,11 @@ fn remove_master_pointer(
         for (device_id, use_, device_name) in xi2_query_devices(display)? {
             if device_name == "Virtual core pointer" && use_ == x11::xinput2::XIMasterPointer {
                 return_pointer = Some(device_id);
-            } else if device_name == "Virtual core keyboard"
-                && use_ == x11::xinput2::XIMasterKeyboard
-            {
+            } else if device_name == "Virtual core keyboard" && use_ == x11::xinput2::XIMasterKeyboard {
                 return_keyboard = Some(device_id);
             }
         }
-        let (Some(return_pointer), Some(return_keyboard)) = (return_pointer, return_keyboard)
-        else {
+        let (Some(return_pointer), Some(return_keyboard)) = (return_pointer, return_keyboard) else {
             bail!("cannot remove MPX master without its virtual core return devices");
         };
 
@@ -1337,12 +1247,7 @@ fn create_uinput_pointer(name: &str) -> Result<VirtualDevice> {
 /// named `device_name` as a slave of kind `use_` (`XISlavePointer` /
 /// `XISlaveKeyboard`). udev + xf86-input-libinput do the hotplug on a real
 /// Xorg; Xvfb/Xtigervnc never will, which is what the timeout covers.
-fn wait_for_slave_id(
-    display: *mut x11::xlib::Display,
-    device_name: &str,
-    use_: i32,
-    timeout: Duration,
-) -> Result<i32> {
+fn wait_for_slave_id(display: *mut x11::xlib::Display, device_name: &str, use_: i32, timeout: Duration) -> Result<i32> {
     let deadline = crate::interaction::operation_deadline(timeout);
     loop {
         for (device_id, seen_use, seen_name) in xi2_query_devices(display)? {
@@ -1383,11 +1288,7 @@ fn set_flat_pointer_accel(display: *mut x11::xlib::Display, slave_pointer_id: i3
     // and makes drag endpoints drift off-target by a few pixels.
     // Best-effort: the property only exists under xf86-input-libinput.
     unsafe {
-        let prop = x11::xlib::XInternAtom(
-            display,
-            c"libinput Accel Profile Enabled".as_ptr(),
-            x11::xlib::True,
-        );
+        let prop = x11::xlib::XInternAtom(display, c"libinput Accel Profile Enabled".as_ptr(), x11::xlib::True);
         if prop == 0 {
             return;
         }
@@ -1433,27 +1334,10 @@ fn set_flat_pointer_accel(display: *mut x11::xlib::Display, slave_pointer_id: i3
     }
 }
 
-fn warp_master_pointer(
-    display: *mut x11::xlib::Display,
-    ids: MasterPointerIds,
-    x: i32,
-    y: i32,
-) -> Result<()> {
+fn warp_master_pointer(display: *mut x11::xlib::Display, ids: MasterPointerIds, x: i32, y: i32) -> Result<()> {
     let root = unsafe { x11::xlib::XDefaultRootWindow(display) };
-    let rc = unsafe {
-        x11::xinput2::XIWarpPointer(
-            display,
-            ids.pointer_id,
-            0,
-            root,
-            0.0,
-            0.0,
-            0,
-            0,
-            x as f64,
-            y as f64,
-        )
-    };
+    let rc =
+        unsafe { x11::xinput2::XIWarpPointer(display, ids.pointer_id, 0, root, 0.0, 0.0, 0, 0, x as f64, y as f64) };
     // XSync (not XFlush): the button press that follows is emitted through
     // uinput on a separate kernel pipeline, and races ahead of a merely
     // queued warp request. Once XSync returns the server has executed the
@@ -1479,26 +1363,17 @@ fn is_override_redirect(display: *mut x11::xlib::Display, window: x11::xlib::Win
 
 /// Direct child of the root window under screen point `(x, y)`: the WM frame
 /// of a managed toplevel, or an override-redirect popup (menu, tooltip).
-fn root_child_under_point(
-    display: *mut x11::xlib::Display,
-    x: i32,
-    y: i32,
-) -> Option<x11::xlib::Window> {
+fn root_child_under_point(display: *mut x11::xlib::Display, x: i32, y: i32) -> Option<x11::xlib::Window> {
     let root = unsafe { x11::xlib::XDefaultRootWindow(display) };
     let mut child: x11::xlib::Window = 0;
     let mut dx = 0;
     let mut dy = 0;
-    let rc = unsafe {
-        x11::xlib::XTranslateCoordinates(display, root, root, x, y, &mut dx, &mut dy, &mut child)
-    };
+    let rc = unsafe { x11::xlib::XTranslateCoordinates(display, root, root, x, y, &mut dx, &mut dy, &mut child) };
     (rc != 0 && child != 0).then_some(child)
 }
 
 /// The root child (WM frame or the window itself) that contains `window`.
-fn root_child_of(
-    display: *mut x11::xlib::Display,
-    window: x11::xlib::Window,
-) -> Option<x11::xlib::Window> {
+fn root_child_of(display: *mut x11::xlib::Display, window: x11::xlib::Window) -> Option<x11::xlib::Window> {
     let root = unsafe { x11::xlib::XDefaultRootWindow(display) };
     let previous_handler = unsafe { x11::xlib::XSetErrorHandler(Some(ignore_x_error)) };
     let mut current = window;
@@ -1508,16 +1383,8 @@ fn root_child_of(
         let mut parent: x11::xlib::Window = 0;
         let mut children: *mut x11::xlib::Window = ptr::null_mut();
         let mut count: std::os::raw::c_uint = 0;
-        let rc = unsafe {
-            x11::xlib::XQueryTree(
-                display,
-                current,
-                &mut root_ret,
-                &mut parent,
-                &mut children,
-                &mut count,
-            )
-        };
+        let rc =
+            unsafe { x11::xlib::XQueryTree(display, current, &mut root_ret, &mut parent, &mut children, &mut count) };
         if !children.is_null() {
             unsafe { x11::xlib::XFree(children as *mut _) };
         }
@@ -1551,9 +1418,7 @@ fn xinput_opcode(display: *mut x11::xlib::Display) -> Option<std::os::raw::c_int
     let mut opcode = 0;
     let mut event = 0;
     let mut error = 0;
-    let present = unsafe {
-        x11::xlib::XQueryExtension(display, name.as_ptr(), &mut opcode, &mut event, &mut error)
-    };
+    let present = unsafe { x11::xlib::XQueryExtension(display, name.as_ptr(), &mut opcode, &mut event, &mut error) };
     if present != 0 {
         Some(opcode)
     } else {
@@ -1640,9 +1505,7 @@ fn release_stuck_virtual_input(
         let mut keyboard = keyboard.lock().unwrap();
         let mut any = false;
         for code in MODIFIER_EVDEV_CODES {
-            any |= keyboard
-                .emit(&[InputEvent::new(EventType::KEY, code, 0)])
-                .is_ok();
+            any |= keyboard.emit(&[InputEvent::new(EventType::KEY, code, 0)]).is_ok();
         }
         if any {
             released.push(format!("modifiers(base=0x{:x})", mods.base));
@@ -1674,12 +1537,7 @@ fn release_stuck_virtual_input(
 fn thaw_device(display: *mut x11::xlib::Display, device_id: i32) {
     unsafe {
         let prev = x11::xlib::XSetErrorHandler(Some(ignore_x_error));
-        x11::xinput2::XIAllowEvents(
-            display,
-            device_id,
-            x11::xinput2::XIAsyncDevice,
-            x11::xlib::CurrentTime,
-        );
+        x11::xinput2::XIAllowEvents(display, device_id, x11::xinput2::XIAsyncDevice, x11::xlib::CurrentTime);
         x11::xlib::XSync(display, 0);
         x11::xlib::XSetErrorHandler(prev);
     }
@@ -1746,9 +1604,7 @@ fn x_server_time(display: *mut x11::xlib::Display) -> x11::xlib::Time {
         x11::xlib::XSync(display, 0);
         let mut time: x11::xlib::Time = x11::xlib::CurrentTime;
         let mut ev: x11::xlib::XEvent = std::mem::zeroed();
-        while x11::xlib::XCheckWindowEvent(display, win, x11::xlib::PropertyChangeMask, &mut ev)
-            != 0
-        {
+        while x11::xlib::XCheckWindowEvent(display, win, x11::xlib::PropertyChangeMask, &mut ev) != 0 {
             if ev.get_type() == x11::xlib::PropertyNotify {
                 time = ev.property.time;
             }
@@ -1776,8 +1632,7 @@ fn ewmh_activate_window(
         ev.message_type = atom;
         ev.format = 32;
         ev.data.set_long(0, 2); // source indication: pager/tool
-        ev.data
-            .set_long(1, x_server_time(display) as std::os::raw::c_long);
+        ev.data.set_long(1, x_server_time(display) as std::os::raw::c_long);
         ev.data.set_long(2, current_active as std::os::raw::c_long);
         x11::xlib::XSendEvent(
             display,
@@ -1848,11 +1703,7 @@ fn button_code(button: u8) -> Result<Key> {
 
 fn emit_button(device: &mut VirtualDevice, button: u8, press: bool) -> Result<()> {
     let code = button_code(button)?;
-    device.emit(&[InputEvent::new(
-        EventType::KEY,
-        code.0,
-        if press { 1 } else { 0 },
-    )])?;
+    device.emit(&[InputEvent::new(EventType::KEY, code.0, if press { 1 } else { 0 })])?;
     Ok(())
 }
 
@@ -1870,18 +1721,10 @@ fn release_button_best_effort(device: &Arc<Mutex<VirtualDevice>>, button: u8) {
 fn emit_relative_motion(device: &mut VirtualDevice, dx: i32, dy: i32) -> Result<()> {
     let mut events = Vec::with_capacity(2);
     if dx != 0 {
-        events.push(InputEvent::new(
-            EventType::RELATIVE,
-            RelativeAxisType::REL_X.0,
-            dx,
-        ));
+        events.push(InputEvent::new(EventType::RELATIVE, RelativeAxisType::REL_X.0, dx));
     }
     if dy != 0 {
-        events.push(InputEvent::new(
-            EventType::RELATIVE,
-            RelativeAxisType::REL_Y.0,
-            dy,
-        ));
+        events.push(InputEvent::new(EventType::RELATIVE, RelativeAxisType::REL_Y.0, dy));
     }
     if events.is_empty() {
         return Ok(());
@@ -1904,12 +1747,7 @@ fn emit_scroll(device: &mut VirtualDevice, horizontal: bool, value: i32) -> Resu
 }
 
 pub fn send_parallel_virtual_pointer_drags(drags: &[(String, VirtualPointerDrag)]) -> Result<()> {
-    let _op = mpx_op_guard(
-        drags
-            .first()
-            .map(|(id, _)| id.as_str())
-            .unwrap_or("default"),
-    );
+    let _op = mpx_op_guard(drags.first().map(|(id, _)| id.as_str()).unwrap_or("default"));
     for (cursor_id, _) in drags {
         mark_mpx_use(cursor_id);
     }
@@ -1982,12 +1820,9 @@ pub fn send_parallel_virtual_pointer_drags(drags: &[(String, VirtualPointerDrag)
         // point must not be covered by another toplevel.
         for item in &active {
             let start = *item.drag.path.first().unwrap_or(&(0, 0));
-            if let PointCover::Occluded(occluded) = occluding_window(
-                display,
-                item.drag.target_window as x11::xlib::Window,
-                start.0,
-                start.1,
-            )? {
+            if let PointCover::Occluded(occluded) =
+                occluding_window(display, item.drag.target_window as x11::xlib::Window, start.0, start.1)?
+            {
                 return Err(occluded.into());
             }
             thaw_device(display, item.ids.pointer_id);
@@ -2133,9 +1968,7 @@ impl std::fmt::Display for TargetOccluded {
             } else {
                 format!(" \"{}\"", self.covering_title)
             },
-            self.covering_pid
-                .map(|pid| format!(" (pid {pid})"))
-                .unwrap_or_default(),
+            self.covering_pid.map(|pid| format!(" (pid {pid})")).unwrap_or_default(),
         )
     }
 }
@@ -2213,10 +2046,7 @@ impl std::error::Error for PointOutsideWindow {}
 
 /// Screen-space `(x, y, width, height)` of `window`, or `None` when it is
 /// gone.
-fn window_screen_bounds(
-    display: *mut x11::xlib::Display,
-    window: x11::xlib::Window,
-) -> Option<(i32, i32, u32, u32)> {
+fn window_screen_bounds(display: *mut x11::xlib::Display, window: x11::xlib::Window) -> Option<(i32, i32, u32, u32)> {
     let previous_handler = unsafe { x11::xlib::XSetErrorHandler(Some(ignore_x_error)) };
     let mut root: x11::xlib::Window = 0;
     let (mut gx, mut gy) = (0i32, 0i32);
@@ -2238,11 +2068,7 @@ fn window_screen_bounds(
     if rc != 0 && root != 0 {
         let (mut dx, mut dy) = (0i32, 0i32);
         let mut child: x11::xlib::Window = 0;
-        let ok = unsafe {
-            x11::xlib::XTranslateCoordinates(
-                display, window, root, 0, 0, &mut dx, &mut dy, &mut child,
-            )
-        };
+        let ok = unsafe { x11::xlib::XTranslateCoordinates(display, window, root, 0, 0, &mut dx, &mut dy, &mut child) };
         if ok != 0 {
             result = Some((dx, dy, width, height));
         }
@@ -2378,12 +2204,8 @@ fn popup_is_passive(display: *mut x11::xlib::Display, window: x11::xlib::Window)
     let mut result = false;
     if rc == 0 && !prop.is_null() {
         if actual_format == 32 && nitems > 0 {
-            let atoms = unsafe {
-                std::slice::from_raw_parts(prop as *const std::os::raw::c_ulong, nitems as usize)
-            };
-            result = atoms
-                .iter()
-                .any(|atom| passive.contains(&(*atom as x11::xlib::Atom)));
+            let atoms = unsafe { std::slice::from_raw_parts(prop as *const std::os::raw::c_ulong, nitems as usize) };
+            result = atoms.iter().any(|atom| passive.contains(&(*atom as x11::xlib::Atom)));
         }
         unsafe { x11::xlib::XFree(prop as *mut _) };
     }
@@ -2425,8 +2247,7 @@ pub fn core_focus_owner_pid() -> Option<u32> {
     let mut owner = None;
     let mut current = focus;
     for _ in 0..8 {
-        if current == 0 || current == root || current == x11::xlib::PointerRoot as x11::xlib::Window
-        {
+        if current == 0 || current == root || current == x11::xlib::PointerRoot as x11::xlib::Window {
             break;
         }
         if let Some(pid) = crate::x11::window_pid(current as u64) {
@@ -2438,16 +2259,7 @@ pub fn core_focus_owner_pid() -> Option<u32> {
         let mut children: *mut x11::xlib::Window = ptr::null_mut();
         let mut n: std::os::raw::c_uint = 0;
         let previous_handler = unsafe { x11::xlib::XSetErrorHandler(Some(ignore_x_error)) };
-        let rc = unsafe {
-            x11::xlib::XQueryTree(
-                display,
-                current,
-                &mut qroot,
-                &mut parent,
-                &mut children,
-                &mut n,
-            )
-        };
+        let rc = unsafe { x11::xlib::XQueryTree(display, current, &mut qroot, &mut parent, &mut children, &mut n) };
         unsafe {
             x11::xlib::XSync(display, 0);
             x11::xlib::XSetErrorHandler(previous_handler);
@@ -2637,11 +2449,7 @@ impl ForeignWindowEffect {
 
 /// The topmost managed toplevel under the screen point that belongs to a
 /// pid other than `target_pid`, with that pid's toplevels at this moment.
-fn foreign_toplevel_under(
-    target_pid: Option<u32>,
-    x: i32,
-    y: i32,
-) -> Option<(crate::x11::WindowInfo, Vec<u64>)> {
+fn foreign_toplevel_under(target_pid: Option<u32>, x: i32, y: i32) -> Option<(crate::x11::WindowInfo, Vec<u64>)> {
     let windows = crate::x11::list_windows(None);
     let hit = windows
         .iter()
@@ -2660,23 +2468,15 @@ fn foreign_toplevel_under(
     if target_pid == Some(pid) {
         return None;
     }
-    let owned = windows
-        .iter()
-        .filter(|w| w.pid == Some(pid))
-        .map(|w| w.xid)
-        .collect();
+    let owned = windows.iter().filter(|w| w.pid == Some(pid)).map(|w| w.xid).collect();
     Some((hit, owned))
 }
 
 /// Re-read the foreign toplevel after the action.
-fn foreign_window_effect(
-    before: Option<(crate::x11::WindowInfo, Vec<u64>)>,
-) -> Option<ForeignWindowEffect> {
+fn foreign_window_effect(before: Option<(crate::x11::WindowInfo, Vec<u64>)>) -> Option<ForeignWindowEffect> {
     let (hit, owned) = before?;
     let pid = hit.pid?;
-    let title_after = crate::x11::window_info(hit.xid)
-        .map(|w| w.title)
-        .unwrap_or_default();
+    let title_after = crate::x11::window_info(hit.xid).map(|w| w.title).unwrap_or_default();
     let new_windows = crate::x11::list_windows(Some(pid))
         .into_iter()
         .filter(|w| !owned.contains(&w.xid) && w.is_on_screen)
@@ -2718,10 +2518,7 @@ fn new_popups(before: &[PopupWindow], after: Vec<PopupWindow>) -> Vec<PopupWindo
 /// Debug overrides for the multi-click cadence (milliseconds), read once.
 fn click_cadence() -> (u64, u64) {
     fn env_ms(name: &str, default: u64) -> u64 {
-        std::env::var(name)
-            .ok()
-            .and_then(|v| v.parse().ok())
-            .unwrap_or(default)
+        std::env::var(name).ok().and_then(|v| v.parse().ok()).unwrap_or(default)
     }
     (
         env_ms("CUA_MPX_PRESS_MS", 12),
@@ -2769,10 +2566,7 @@ fn root_region_pixels(cx: i32, cy: i32) -> Option<(Vec<u8>, usize, usize)> {
 
 /// Percentage of pixels outside the central mask whose 8-bit channels differ
 /// by more than a small tolerance between two captures of the same region.
-pub(crate) fn region_diff_pct(
-    before: &(Vec<u8>, usize, usize),
-    after: &(Vec<u8>, usize, usize),
-) -> Option<f64> {
+pub(crate) fn region_diff_pct(before: &(Vec<u8>, usize, usize), after: &(Vec<u8>, usize, usize)) -> Option<f64> {
     let (a, w, h) = before;
     let (b, w2, h2) = after;
     if w != w2 || h != h2 || a.len() != b.len() || *w == 0 || *h == 0 {
@@ -2783,9 +2577,7 @@ pub(crate) fn region_diff_pct(
     let mut counted = 0usize;
     for y in 0..*h {
         for x in 0..*w {
-            if (x as i32 - cx).abs() <= EFFECT_MASK_HALF
-                && (y as i32 - cy).abs() <= EFFECT_MASK_HALF
-            {
+            if (x as i32 - cx).abs() <= EFFECT_MASK_HALF && (y as i32 - cy).abs() <= EFFECT_MASK_HALF {
                 continue;
             }
             counted += 1;
@@ -2808,8 +2600,7 @@ pub(crate) fn region_diff_pct(
 fn window_title_for_report(display: *mut x11::xlib::Display, window: x11::xlib::Window) -> String {
     fn name_of(display: *mut x11::xlib::Display, window: x11::xlib::Window) -> Option<String> {
         unsafe {
-            let net_name =
-                x11::xlib::XInternAtom(display, c"_NET_WM_NAME".as_ptr(), x11::xlib::True);
+            let net_name = x11::xlib::XInternAtom(display, c"_NET_WM_NAME".as_ptr(), x11::xlib::True);
             for prop in [net_name, x11::xlib::XA_WM_NAME] {
                 if prop == 0 {
                     continue;
@@ -2835,13 +2626,7 @@ fn window_title_for_report(display: *mut x11::xlib::Display, window: x11::xlib::
                 );
                 if rc == x11::xlib::Success as i32 && !data.is_null() {
                     let text = if format_ret == 8 && nitems > 0 {
-                        Some(
-                            String::from_utf8_lossy(std::slice::from_raw_parts(
-                                data,
-                                nitems as usize,
-                            ))
-                            .into_owned(),
-                        )
+                        Some(String::from_utf8_lossy(std::slice::from_raw_parts(data, nitems as usize)).into_owned())
                     } else {
                         None
                     };
@@ -2870,25 +2655,13 @@ fn window_title_for_report(display: *mut x11::xlib::Display, window: x11::xlib::
 }
 
 /// Direct children of `window` (empty on error).
-fn window_children(
-    display: *mut x11::xlib::Display,
-    window: x11::xlib::Window,
-) -> Vec<x11::xlib::Window> {
+fn window_children(display: *mut x11::xlib::Display, window: x11::xlib::Window) -> Vec<x11::xlib::Window> {
     let mut root_ret: x11::xlib::Window = 0;
     let mut parent: x11::xlib::Window = 0;
     let mut children: *mut x11::xlib::Window = ptr::null_mut();
     let mut count: std::os::raw::c_uint = 0;
     let previous_handler = unsafe { x11::xlib::XSetErrorHandler(Some(ignore_x_error)) };
-    let rc = unsafe {
-        x11::xlib::XQueryTree(
-            display,
-            window,
-            &mut root_ret,
-            &mut parent,
-            &mut children,
-            &mut count,
-        )
-    };
+    let rc = unsafe { x11::xlib::XQueryTree(display, window, &mut root_ret, &mut parent, &mut children, &mut count) };
     unsafe { x11::xlib::XSetErrorHandler(previous_handler) };
     if rc == 0 || children.is_null() {
         return Vec::new();
@@ -2903,12 +2676,7 @@ fn window_children(
 /// target itself (its WM frame) or over an override-redirect popup (a menu or
 /// combo list the click is meant to reach, or the agent-cursor overlay);
 /// `Ok(Some(_))` names the window that covers the point instead.
-fn occluding_window(
-    display: *mut x11::xlib::Display,
-    window: x11::xlib::Window,
-    x: i32,
-    y: i32,
-) -> Result<PointCover> {
+fn occluding_window(display: *mut x11::xlib::Display, window: x11::xlib::Window, x: i32, y: i32) -> Result<PointCover> {
     if let Some(bounds) = window_screen_bounds(display, window) {
         if !bounds_contain(bounds, x, y) {
             return Ok(PointCover::Outside(PointOutsideWindow {
@@ -2929,8 +2697,8 @@ fn occluding_window(
             let covering_client = window_children(display, under)
                 .into_iter()
                 .find(|kid| crate::x11::window_pid(*kid).is_some());
-            let covering_pid = crate::x11::window_pid(under)
-                .or_else(|| covering_client.and_then(crate::x11::window_pid));
+            let covering_pid =
+                crate::x11::window_pid(under).or_else(|| covering_client.and_then(crate::x11::window_pid));
             unsafe {
                 x11::xlib::XSync(display, 0);
                 x11::xlib::XSetErrorHandler(previous_handler);
@@ -3028,10 +2796,7 @@ fn pointer_effect(
 /// Land a discrete click via the MPX real-input pipeline (see
 /// [`VirtualPointerClick`]). Refuses with [`TargetOccluded`] when another
 /// toplevel covers the point. Returns the post-checks the tool reports.
-pub fn send_virtual_pointer_click(
-    cursor_id: &str,
-    click: &VirtualPointerClick,
-) -> Result<PointerEffect> {
+pub fn send_virtual_pointer_click(cursor_id: &str, click: &VirtualPointerClick) -> Result<PointerEffect> {
     let _op = mpx_op_guard(cursor_id);
     let display = open_display()?;
     supports_parallel_pointer_injection(display)?;
@@ -3058,11 +2823,7 @@ pub fn send_virtual_pointer_click(
         thaw_device(display, ids.pointer_id);
         warp_master_pointer(display, ids, click.x, click.y)?;
         let popups_before = mapped_popups(display);
-        let foreign_before = foreign_toplevel_under(
-            crate::x11::window_pid(click.target_window),
-            click.x,
-            click.y,
-        );
+        let foreign_before = foreign_toplevel_under(crate::x11::window_pid(click.target_window), click.x, click.y);
         let before = root_region_pixels(click.x, click.y);
         let (press_ms, gap_ms) = click_cadence();
         let train = (|| -> Result<()> {
@@ -3126,10 +2887,7 @@ pub fn send_virtual_pointer_click(
 /// `path[0]`, glide through the waypoints, release at the end. Same delivery
 /// rules as [`send_virtual_pointer_click`] (no shield grab, occlusion refusal
 /// at the press point, focus saved and restored).
-pub fn send_virtual_pointer_drag(
-    cursor_id: &str,
-    drag: &VirtualPointerDrag,
-) -> Result<PointerEffect> {
+pub fn send_virtual_pointer_drag(cursor_id: &str, drag: &VirtualPointerDrag) -> Result<PointerEffect> {
     let _op = mpx_op_guard(cursor_id);
     let display = open_display()?;
     supports_parallel_pointer_injection(display)?;
@@ -3161,8 +2919,7 @@ pub fn send_virtual_pointer_drag(
         thaw_device(display, ids.pointer_id);
         warp_master_pointer(display, ids, start.0, start.1)?;
         let popups_before = mapped_popups(display);
-        let foreign_before =
-            foreign_toplevel_under(crate::x11::window_pid(drag.target_window), end.0, end.1);
+        let foreign_before = foreign_toplevel_under(crate::x11::window_pid(drag.target_window), end.0, end.1);
         let before = root_region_pixels(end.0, end.1);
         let gesture = (|| -> Result<()> {
             {
@@ -3286,10 +3043,7 @@ pub fn send_virtual_pointer_scroll(cursor_id: &str, scroll: &VirtualPointerScrol
 }
 
 /// Where the server has the master pointer `pointer_id` now.
-fn master_pointer_position(
-    display: *mut x11::xlib::Display,
-    pointer_id: i32,
-) -> Option<(i32, i32)> {
+fn master_pointer_position(display: *mut x11::xlib::Display, pointer_id: i32) -> Option<(i32, i32)> {
     let root = unsafe { x11::xlib::XDefaultRootWindow(display) };
     let (mut root_ret, mut child_ret) = (0, 0);
     let (mut rx, mut ry, mut wx, mut wy) = (0f64, 0f64, 0f64, 0f64);
@@ -3422,9 +3176,7 @@ unsafe extern "C" fn ignore_x_error(
 
 fn restore_focus_state(display: *mut x11::xlib::Display, saved: &SavedFocus) {
     let cleanup = std::time::Instant::now() + crate::interaction::CLEANUP_CAP;
-    let nap = |wait: Duration| {
-        sleep(wait.min(cleanup.saturating_duration_since(std::time::Instant::now())))
-    };
+    let nap = |wait: Duration| sleep(wait.min(cleanup.saturating_duration_since(std::time::Instant::now())));
     // Let the release/focus events from the drag settle before reading the
     // post-drag state, so we don't race the WM's own focus update.
     unsafe { x11::xlib::XSync(display, 0) };
@@ -3535,12 +3287,7 @@ fn restore_focus_state(display: *mut x11::xlib::Display, saved: &SavedFocus) {
             return;
         }
         let prev_handler = x11::xlib::XSetErrorHandler(Some(ignore_x_error));
-        x11::xlib::XSetInputFocus(
-            display,
-            saved.core_focus,
-            saved.core_revert_to,
-            x11::xlib::CurrentTime,
-        );
+        x11::xlib::XSetInputFocus(display, saved.core_focus, saved.core_revert_to, x11::xlib::CurrentTime);
         x11::xlib::XSync(display, 0);
         x11::xlib::XSetErrorHandler(prev_handler);
     }
@@ -3579,10 +3326,7 @@ fn is_own_dialog(conn: &RustConnection, previous_pid: u32, active: x11::xlib::Wi
         return true;
     }
     let atom = |name: &str| crate::x11::get_atom(conn, name).ok();
-    let (Some(window_type), Some(dialog)) = (
-        atom("_NET_WM_WINDOW_TYPE"),
-        atom("_NET_WM_WINDOW_TYPE_DIALOG"),
-    ) else {
+    let (Some(window_type), Some(dialog)) = (atom("_NET_WM_WINDOW_TYPE"), atom("_NET_WM_WINDOW_TYPE_DIALOG")) else {
         return false;
     };
     windows(window_type, AtomEnum::ATOM.into()).contains(&dialog)
@@ -3649,10 +3393,7 @@ fn window_path_at_point(
     Ok(path)
 }
 
-fn deepest_event_target(
-    path: &[(Window, i32, i32, EventMask)],
-    required_masks: EventMask,
-) -> (Window, i32, i32) {
+fn deepest_event_target(path: &[(Window, i32, i32, EventMask)], required_masks: EventMask) -> (Window, i32, i32) {
     path.iter()
         .rev()
         .find(|(_, _, _, selected)| selected.contains(required_masks))
@@ -3692,12 +3433,7 @@ fn resolve_event_target(conn: &RustConnection, xid: u64, x: i32, y: i32) -> Resu
     build_event_target(conn, xid, x, y, window, local_x, local_y)
 }
 
-fn resolve_click_event_target(
-    conn: &RustConnection,
-    xid: u64,
-    x: i32,
-    y: i32,
-) -> Result<EventTarget> {
+fn resolve_click_event_target(conn: &RustConnection, xid: u64, x: i32, y: i32) -> Result<EventTarget> {
     let top = xid as Window;
     let path = window_path_at_point(conn, top, x, y)?;
     // Button bindings commonly select only ButtonPress (Tk's <Button-1> is one
@@ -3773,12 +3509,7 @@ impl Delivered {
 
     /// The release of the latest held `detail` pressed by `kind + 1` went out.
     fn released(&mut self, release: u8, detail: u8) {
-        if let Some(press) = self
-            .0
-            .iter_mut()
-            .rev()
-            .find(|press| **press == (release, detail, true))
-        {
+        if let Some(press) = self.0.iter_mut().rev().find(|press| **press == (release, detail, true)) {
             press.2 = false;
         }
     }
@@ -3810,7 +3541,7 @@ impl Drop for Delivered {
         if self.0.is_empty() {
             return;
         }
-        let presses: Vec<_> = self.0.drain(..).collect();
+        let presses = std::mem::take(&mut self.0);
         let release = move |conn: &RustConnection| -> Result<()> {
             use x11rb::protocol::xtest::ConnectionExt as _;
             for &(kind, detail, _) in presses.iter().rev() {
@@ -3842,9 +3573,9 @@ fn send_abandoned(
         })();
         let _ = done.send(released);
     });
-    finished.recv_timeout(ABANDONED_RELEASE_WAIT).map_err(|_| {
-        anyhow!("the X server did not take the events within {ABANDONED_RELEASE_WAIT:?}")
-    })?
+    finished
+        .recv_timeout(ABANDONED_RELEASE_WAIT)
+        .map_err(|_| anyhow!("the X server did not take the events within {ABANDONED_RELEASE_WAIT:?}"))?
 }
 
 /// Send a synthetic FocusIn event to a window without changing the actual X11 input focus.
@@ -3903,14 +3634,7 @@ pub fn send_click(xid: u64, x: i32, y: i32, count: usize, button: u8) -> Result<
 /// Send a target-addressed X11 click whose event-state mask carries the named
 /// modifiers. Unlike a plain AT-SPI action, this preserves multi-selection
 /// semantics without changing the X input focus.
-pub fn send_click_with_modifiers(
-    xid: u64,
-    x: i32,
-    y: i32,
-    count: usize,
-    button: u8,
-    modifiers: &[&str],
-) -> Result<()> {
+pub fn send_click_with_modifiers(xid: u64, x: i32, y: i32, count: usize, button: u8, modifiers: &[&str]) -> Result<()> {
     let (conn, _) = connect_x11_for_input()?;
     let root = conn.setup().roots[0].root;
     let modifier_state = modifiers_to_state(modifiers);
@@ -3945,20 +3669,16 @@ pub fn send_click_with_modifiers(
             root_y: target.root_y,
             event_x: target.local_x,
             event_y: target.local_y,
-            state: KeyButMask::from(
-                u16::from(modifier_state) | u16::from(button_state_mask(button)),
-            ),
+            state: KeyButMask::from(u16::from(modifier_state) | u16::from(button_state_mask(button))),
             same_screen: true,
         };
 
         // The event mask selects recipients independently of the payload type.
         // Select the press client for both payloads so a press-only toolkit
         // binding (such as Tk's <Button-1>) receives one coherent click.
-        admitted(|| conn.send_event(false, target.window, EventMask::BUTTON_PRESS, press))?
-            .check()?;
+        admitted(|| conn.send_event(false, target.window, EventMask::BUTTON_PRESS, press))?.check()?;
         crate::interaction::pause(Duration::from_millis(CLICK_DELAY_MS));
-        admitted(|| conn.send_event(false, target.window, EventMask::BUTTON_PRESS, release))?
-            .check()?;
+        admitted(|| conn.send_event(false, target.window, EventMask::BUTTON_PRESS, release))?.check()?;
 
         if count > 1 {
             crate::interaction::pause(Duration::from_millis(80));
@@ -4007,9 +3727,7 @@ pub fn send_motion(xid: u64, x: i32, y: i32, button: Option<u8>) -> Result<()> {
         root_y: target.root_y,
         event_x: target.local_x,
         event_y: target.local_y,
-        state: button
-            .map(button_state_mask)
-            .unwrap_or_else(|| KeyButMask::from(0u16)),
+        state: button.map(button_state_mask).unwrap_or_else(|| KeyButMask::from(0u16)),
         same_screen: true,
     };
     admitted(|| conn.send_event(false, target.window, EventMask::POINTER_MOTION, motion))?;
@@ -4134,9 +3852,8 @@ fn type_text_in_spare_batches<G>(
                 Some(key) => key,
                 None if spares > 0 && remapped == spares => break,
                 None => {
-                    let (keycode, guard) = remap(ch, &mut mapping).map_err(|error| {
-                        anyhow::anyhow!("typed {typed} of {total} characters: {error:#}")
-                    })?;
+                    let (keycode, guard) = remap(ch, &mut mapping)
+                        .map_err(|error| anyhow::anyhow!("typed {typed} of {total} characters: {error:#}"))?;
                     remapped += 1;
                     guards.extend(guard);
                     resolved.insert(ch, (keycode, false));
@@ -4317,12 +4034,7 @@ struct CapsLockOff<'a> {
 impl<'a> CapsLockOff<'a> {
     fn engage(conn: &'a RustConnection, lock_keycodes: &[u8]) -> Result<Option<Self>> {
         let root = conn.setup().roots[0].root;
-        if !conn
-            .query_pointer(root)?
-            .reply()?
-            .mask
-            .contains(KeyButMask::LOCK)
-        {
+        if !conn.query_pointer(root)?.reply()?.mask.contains(KeyButMask::LOCK) {
             return Ok(None);
         }
         let Some(keycode) = lock_keycodes.iter().copied().find(|&k| k != 0) else {
@@ -4435,12 +4147,7 @@ pub fn send_key_xtest(key: &str, modifiers: &[&str]) -> Result<()> {
 
     // Press modifiers (+ auto-Shift), tap the key, release in reverse order.
     let mut delivered = Delivered::default();
-    for kc in mod_keycodes
-        .iter()
-        .copied()
-        .chain(auto_shift_kc)
-        .chain([keycode])
-    {
+    for kc in mod_keycodes.iter().copied().chain(auto_shift_kc).chain([keycode]) {
         delivered.press(KEY_PRESS_EVENT, kc, || {
             conn.xtest_fake_input(KEY_PRESS_EVENT, kc, 0, x11rb::NONE, 0, 0, 0)
         })?;
@@ -4635,58 +4342,22 @@ pub fn send_drag_xtest_desktop_with_modifiers(
                 conn.xtest_fake_input(KEY_PRESS_EVENT, keycode, 0, x11rb::NONE, 0, 0, 0)
             })?;
         }
-        admitted(|| {
-            conn.xtest_fake_input(
-                MOTION_NOTIFY_EVENT,
-                0,
-                0,
-                root,
-                from_x as i16,
-                from_y as i16,
-                0,
-            )
-        })?;
+        admitted(|| conn.xtest_fake_input(MOTION_NOTIFY_EVENT, 0, 0, root, from_x as i16, from_y as i16, 0))?;
         delivered.press(BUTTON_PRESS_EVENT, button, || {
-            conn.xtest_fake_input(
-                BUTTON_PRESS_EVENT,
-                button,
-                0,
-                root,
-                from_x as i16,
-                from_y as i16,
-                0,
-            )
+            conn.xtest_fake_input(BUTTON_PRESS_EVENT, button, 0, root, from_x as i16, from_y as i16, 0)
         })?;
         conn.flush()?;
         for step in 1..=steps {
             let t = step as f64 / steps as f64;
             let x = from_x as f64 + (to_x - from_x) as f64 * t;
             let y = from_y as f64 + (to_y - from_y) as f64 * t;
-            admitted(|| {
-                conn.xtest_fake_input(
-                    MOTION_NOTIFY_EVENT,
-                    0,
-                    0,
-                    root,
-                    x.round() as i16,
-                    y.round() as i16,
-                    0,
-                )
-            })?;
+            admitted(|| conn.xtest_fake_input(MOTION_NOTIFY_EVENT, 0, 0, root, x.round() as i16, y.round() as i16, 0))?;
             conn.flush()?;
             if delay > 0 {
                 crate::interaction::pause(Duration::from_millis(delay));
             }
         }
-        conn.xtest_fake_input(
-            BUTTON_RELEASE_EVENT,
-            button,
-            0,
-            root,
-            to_x as i16,
-            to_y as i16,
-            0,
-        )?;
+        conn.xtest_fake_input(BUTTON_RELEASE_EVENT, button, 0, root, to_x as i16, to_y as i16, 0)?;
         delivered.released(BUTTON_RELEASE_EVENT, button);
         Ok(())
     })();
@@ -4720,16 +4391,9 @@ pub fn send_key_at(xid: u64, x: i32, y: i32, key: &str, modifiers: &[&str]) -> R
     send_key_to_target(xid, Some((x, y)), key, modifiers)
 }
 
-fn send_key_to_target(
-    xid: u64,
-    point: Option<(i32, i32)>,
-    key: &str,
-    modifiers: &[&str],
-) -> Result<()> {
+fn send_key_to_target(xid: u64, point: Option<(i32, i32)>, key: &str, modifiers: &[&str]) -> Result<()> {
     let (conn, _) = connect_x11_for_input()?;
-    let target = point
-        .map(|(x, y)| resolve_event_target(&conn, xid, x, y))
-        .transpose()?;
+    let target = point.map(|(x, y)| resolve_event_target(&conn, xid, x, y)).transpose()?;
     let window = target.map(|target| target.window).unwrap_or(xid as u32);
     let root = conn.setup().roots[0].root;
 
@@ -4751,8 +4415,7 @@ fn send_key_to_target(
     let mut modifier_keycodes = Vec::new();
     for modifier in modifiers {
         let modifier_keysym = key_name_to_keysym(modifier)?;
-        let (modifier_keycode, guard) =
-            keycode_for_keysym(&conn, &mut mapping, modifier_keysym, modifier)?;
+        let (modifier_keycode, guard) = keycode_for_keysym(&conn, &mut mapping, modifier_keysym, modifier)?;
         if let Some(guard) = guard {
             remap_guards.push(guard);
         }
@@ -4962,10 +4625,7 @@ mod admission_tests {
         };
         let pressed_by = std::time::Instant::now() + Duration::from_secs(2);
         while !held() {
-            assert!(
-                std::time::Instant::now() < pressed_by,
-                "the drag never pressed"
-            );
+            assert!(std::time::Instant::now() < pressed_by, "the drag never pressed");
             sleep(Duration::from_millis(20));
         }
         action.abandon();
@@ -5060,9 +4720,7 @@ mod spare_keycode_restore_tests {
                 .unwrap();
         }
         reader.map_window(win).unwrap();
-        reader
-            .set_input_focus(InputFocus::PARENT, win, 0u32)
-            .unwrap();
+        reader.set_input_focus(InputFocus::PARENT, win, 0u32).unwrap();
         reader.get_input_focus().unwrap().reply().unwrap();
 
         let count = TEXT.chars().count();
@@ -5090,8 +4748,7 @@ mod spare_keycode_restore_tests {
                     Event::ClientMessage(mut pong) if answers_ping => {
                         pong.response_type = CLIENT_MESSAGE_EVENT;
                         pong.window = root;
-                        let mask =
-                            EventMask::SUBSTRUCTURE_NOTIFY | EventMask::SUBSTRUCTURE_REDIRECT;
+                        let mask = EventMask::SUBSTRUCTURE_NOTIFY | EventMask::SUBSTRUCTURE_REDIRECT;
                         reader.send_event(false, root, mask, pong).unwrap();
                         reader.flush().unwrap();
                         if keys.len() == count && ready.is_none() {
@@ -5198,13 +4855,7 @@ mod own_dialog_tests {
                 set32(&conn, win, "_NET_WM_PID", AtomEnum::CARDINAL, &[pid]);
             }
             if transient != 0 {
-                set32(
-                    &conn,
-                    win,
-                    "WM_TRANSIENT_FOR",
-                    AtomEnum::WINDOW,
-                    &[transient],
-                );
+                set32(&conn, win, "WM_TRANSIENT_FOR", AtomEnum::WINDOW, &[transient]);
             }
             conn.map_window(win).unwrap();
             win
@@ -5250,15 +4901,8 @@ mod own_dialog_tests {
         // The WM honors every activation, except the first delayed request opens a dialog.
         for delayed in [false, true] {
             drain(&wm);
-            set32(
-                &conn,
-                root,
-                "_NET_ACTIVE_WINDOW",
-                AtomEnum::WINDOW,
-                &[sibling],
-            );
-            conn.set_input_focus(InputFocus::PARENT, sibling, 0u32)
-                .unwrap();
+            set32(&conn, root, "_NET_ACTIVE_WINDOW", AtomEnum::WINDOW, &[sibling]);
+            conn.set_input_focus(InputFocus::PARENT, sibling, 0u32).unwrap();
             conn.get_input_focus().unwrap().reply().unwrap();
             let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
             let done = stop.clone();
@@ -5271,8 +4915,7 @@ mod own_dialog_tests {
                             let target = if first { dialog } else { event.window };
                             first = false;
                             set32(&wm, root, "_NET_ACTIVE_WINDOW", AtomEnum::WINDOW, &[target]);
-                            wm.set_input_focus(InputFocus::PARENT, target, 0u32)
-                                .unwrap();
+                            wm.set_input_focus(InputFocus::PARENT, target, 0u32).unwrap();
                             wm.flush().unwrap();
                         }
                         _ => std::thread::sleep(Duration::from_millis(1)),
@@ -5294,13 +4937,7 @@ mod own_dialog_tests {
         }
         // A click that closed the saved window leaves nothing to re-activate.
         drain(&wm);
-        set32(
-            &conn,
-            root,
-            "_NET_ACTIVE_WINDOW",
-            AtomEnum::WINDOW,
-            &[sibling],
-        );
+        set32(&conn, root, "_NET_ACTIVE_WINDOW", AtomEnum::WINDOW, &[sibling]);
         conn.destroy_window(main).unwrap();
         conn.get_input_focus().unwrap().reply().unwrap();
         restore_focus_state(
@@ -5376,14 +5013,9 @@ mod caps_lock_tests {
         conn.set_input_focus(InputFocus::PARENT, win, 0u32).unwrap();
         let modmap = conn.get_modifier_mapping().unwrap().reply().unwrap();
         let kpm = modmap.keycodes_per_modifier() as usize;
-        let lock = modmap.keycodes[kpm..2 * kpm]
-            .iter()
-            .copied()
-            .find(|&k| k != 0)
-            .unwrap();
+        let lock = modmap.keycodes[kpm..2 * kpm].iter().copied().find(|&k| k != 0).unwrap();
         for kind in [KEY_PRESS_EVENT, KEY_RELEASE_EVENT] {
-            conn.xtest_fake_input(kind, lock, 0, x11rb::NONE, 0, 0, 0)
-                .unwrap();
+            conn.xtest_fake_input(kind, lock, 0, x11rb::NONE, 0, 0, 0).unwrap();
         }
         conn.get_input_focus().unwrap().reply().unwrap();
         assert!(locked(&conn, root));
@@ -5403,11 +5035,9 @@ mod caps_lock_tests {
             assert!(!press.state.contains(KeyButMask::LOCK));
             let syms = &mapping.keysyms[(press.detail as usize - 8) * per..];
             let alphabetic = char::from_u32(syms[0]).is_some_and(|c| c.is_ascii_lowercase());
-            let shifted = press.state.contains(KeyButMask::SHIFT)
-                ^ (alphabetic && press.state.contains(KeyButMask::LOCK));
-            if let Some(c) =
-                char::from_u32(syms[usize::from(shifted)]).filter(char::is_ascii_graphic)
-            {
+            let shifted =
+                press.state.contains(KeyButMask::SHIFT) ^ (alphabetic && press.state.contains(KeyButMask::LOCK));
+            if let Some(c) = char::from_u32(syms[usize::from(shifted)]).filter(char::is_ascii_graphic) {
                 typed.push(c);
             }
         }
@@ -5435,14 +5065,9 @@ mod caps_lock_tests {
         let root = conn.setup().roots[screen].root;
         let modmap = conn.get_modifier_mapping().unwrap().reply().unwrap();
         let kpm = modmap.keycodes_per_modifier() as usize;
-        let lock = modmap.keycodes[kpm..2 * kpm]
-            .iter()
-            .copied()
-            .find(|&k| k != 0)
-            .unwrap();
+        let lock = modmap.keycodes[kpm..2 * kpm].iter().copied().find(|&k| k != 0).unwrap();
         for kind in [KEY_PRESS_EVENT, KEY_RELEASE_EVENT] {
-            conn.xtest_fake_input(kind, lock, 0, x11rb::NONE, 0, 0, 0)
-                .unwrap();
+            conn.xtest_fake_input(kind, lock, 0, x11rb::NONE, 0, 0, 0).unwrap();
         }
         conn.get_input_focus().unwrap().reply().unwrap();
         assert!(locked(&conn, root));
@@ -5465,18 +5090,15 @@ mod caps_lock_tests {
         }
         action.abandon();
         typing.join().unwrap().unwrap_err();
-        assert!(
-            locked(&conn, root),
-            "the abandoned typing left Caps Lock off"
-        );
+        assert!(locked(&conn, root), "the abandoned typing left Caps Lock off");
     }
 }
 
 #[cfg(test)]
 mod key_name_alias_tests {
     use super::{
-        char_to_keycode_shift, key_name_to_keysym, reserve_spare_keycode,
-        type_text_in_spare_batches, GetKeyboardMappingReply,
+        char_to_keycode_shift, key_name_to_keysym, reserve_spare_keycode, type_text_in_spare_batches,
+        GetKeyboardMappingReply,
     };
 
     #[test]
@@ -5498,14 +5120,10 @@ mod key_name_alias_tests {
             "a你好你世a世",
             &mapping,
             |ch, mapping| {
-                reserve_spare_keycode(
-                    mapping,
-                    super::mpx_keyboard::keysym_for_char(ch),
-                    |spare, _, _, _| {
-                        log.borrow_mut().push(("remap", spare));
-                        Ok(Restore(spare, &log))
-                    },
-                )
+                reserve_spare_keycode(mapping, super::mpx_keyboard::keysym_for_char(ch), |spare, _, _, _| {
+                    log.borrow_mut().push(("remap", spare));
+                    Ok(Restore(spare, &log))
+                })
                 .map(|(keycode, guard)| (keycode, Some(guard)))
             },
             |keycode, _| {
@@ -5579,12 +5197,8 @@ mod key_name_alias_tests {
             "你好",
             &mapping,
             |ch, mapping| {
-                reserve_spare_keycode(
-                    mapping,
-                    super::mpx_keyboard::keysym_for_char(ch),
-                    |_, _, _, _| Ok(()),
-                )
-                .map(|(keycode, guard)| (keycode, Some(guard)))
+                reserve_spare_keycode(mapping, super::mpx_keyboard::keysym_for_char(ch), |_, _, _, _| Ok(()))
+                    .map(|(keycode, guard)| (keycode, Some(guard)))
             },
             |keycode, _| {
                 events.push(keycode);
@@ -5672,12 +5286,7 @@ mod key_name_alias_tests {
             sequence: 0,
             keysyms,
         };
-        for (ch, keycode, needs_shift) in [
-            ('H', 43, true),
-            ('@', 11, true),
-            ('h', 43, false),
-            ('2', 11, false),
-        ] {
+        for (ch, keycode, needs_shift) in [('H', 43, true), ('@', 11, true), ('h', 43, false), ('2', 11, false)] {
             assert_eq!(
                 char_to_keycode_shift(&mapping, ch as u32),
                 Some((keycode, needs_shift)),
@@ -5705,10 +5314,7 @@ mod key_name_alias_tests {
         // "cmd": common cross-platform prompt name for the Super/Meta/Windows
         // key; must alias to the same keysym as "super"/"meta"/"win".
         assert_eq!(key_name_to_keysym("cmd").unwrap(), 0xFFEB);
-        assert_eq!(
-            key_name_to_keysym("cmd").unwrap(),
-            key_name_to_keysym("super").unwrap()
-        );
+        assert_eq!(key_name_to_keysym("cmd").unwrap(), key_name_to_keysym("super").unwrap());
     }
 }
 
@@ -5726,12 +5332,9 @@ pub(crate) struct RemappedKeycode<'a> {
 
 impl Drop for RemappedKeycode<'_> {
     fn drop(&mut self) {
-        let _ = self.conn.change_keyboard_mapping(
-            1,
-            self.keycode,
-            self.keysyms_per_keycode,
-            &self.original_keysyms,
-        );
+        let _ = self
+            .conn
+            .change_keyboard_mapping(1, self.keycode, self.keysyms_per_keycode, &self.original_keysyms);
         let _ = self.conn.get_input_focus().map(|cookie| cookie.reply());
     }
 }
@@ -5746,10 +5349,7 @@ pub(crate) struct BorrowedKeycodes<'a> {
 
 impl<'a> BorrowedKeycodes<'a> {
     fn new(guards: Vec<RemappedKeycode<'a>>) -> Self {
-        Self {
-            guards,
-            last_key: None,
-        }
+        Self { guards, last_key: None }
     }
 
     fn push(&mut self, guard: RemappedKeycode<'a>) {
@@ -5768,9 +5368,8 @@ impl<'a> BorrowedKeycodes<'a> {
     }
 
     fn idle_left(&self) -> Duration {
-        self.last_key.map_or(Duration::ZERO, |at| {
-            SPARE_KEYCODE_IDLE.saturating_sub(at.elapsed())
-        })
+        self.last_key
+            .map_or(Duration::ZERO, |at| SPARE_KEYCODE_IDLE.saturating_sub(at.elapsed()))
     }
 
     fn restore(&mut self) {
@@ -5972,9 +5571,7 @@ fn sync_client(conn: &RustConnection, window: Option<Window>) -> ClientSync {
             .ok()
             .map(|reply| reply.atom)
     };
-    let (Some(window), Some(protocols), Some(ping)) =
-        (window, atom("WM_PROTOCOLS"), atom("_NET_WM_PING"))
-    else {
+    let (Some(window), Some(protocols), Some(ping)) = (window, atom("WM_PROTOCOLS"), atom("_NET_WM_PING")) else {
         return ClientSync::Unsupported;
     };
     let Some(window) = ping_window(conn, window, protocols, ping) else {
@@ -5985,9 +5582,7 @@ fn sync_client(conn: &RustConnection, window: Option<Window>) -> ClientSync {
     let serial = PING_SERIAL.fetch_add(1, Ordering::Relaxed).max(1);
     let event = ClientMessageEvent::new(32, window, protocols, [ping, serial, window, 0, 0]);
     if conn.change_window_attributes(root, &listen).is_err()
-        || conn
-            .send_event(false, window, EventMask::NO_EVENT, event)
-            .is_err()
+        || conn.send_event(false, window, EventMask::NO_EVENT, event).is_err()
         || conn.flush().is_err()
     {
         return ClientSync::Unanswered;
@@ -5996,8 +5591,7 @@ fn sync_client(conn: &RustConnection, window: Option<Window>) -> ClientSync {
     while std::time::Instant::now() < deadline {
         match conn.poll_for_event() {
             Ok(Some(x11rb::protocol::Event::ClientMessage(pong)))
-                if pong.type_ == protocols
-                    && pong.data.as_data32()[..3] == [ping, serial, window] =>
+                if pong.type_ == protocols && pong.data.as_data32()[..3] == [ping, serial, window] =>
             {
                 return ClientSync::Confirmed;
             }
@@ -6009,12 +5603,7 @@ fn sync_client(conn: &RustConnection, window: Option<Window>) -> ClientSync {
     ClientSync::Unanswered
 }
 
-fn ping_window(
-    conn: &RustConnection,
-    focus: Window,
-    protocols: Atom,
-    ping: Atom,
-) -> Option<Window> {
+fn ping_window(conn: &RustConnection, focus: Window, protocols: Atom, ping: Atom) -> Option<Window> {
     if focus == x11rb::NONE || focus == u32::from(InputFocus::POINTER_ROOT) {
         return None;
     }
@@ -6063,10 +5652,7 @@ pub fn inject_tk_send(text: &str) -> Result<bool> {
     // Tcl's `send` command: `send <target-app-name> <tcl-command>`.
     // We target "cua-tk-target" (the name the test app registers with) and
     // insert at the entry widget's current cursor position.
-    let tcl_text = text
-        .replace("\\", "\\\\")
-        .replace("{", "\\{")
-        .replace("}", "\\}");
+    let tcl_text = text.replace("\\", "\\\\").replace("{", "\\{").replace("}", "\\}");
 
     // Tk's `send` is synchronous: it blocks the sender until the *target's* Tcl
     // event loop services the request and replies. If the target is wedged, or
@@ -6153,10 +5739,9 @@ exit 0"#,
 #[cfg(test)]
 mod path_tests {
     use super::{
-        click_event_target, create_uinput_pointer, ensure_master_pointer_for_session,
-        guarded_uinput_creation, is_uinput_unavailable, master_pointer_name, modifiers_to_state,
-        mpx_op_guard, normalize_uinput_device_name, path_cumulative, point_on_path,
-        real_pointer_capabilities_available, sample_function, slave_pointer_name,
+        click_event_target, create_uinput_pointer, ensure_master_pointer_for_session, guarded_uinput_creation,
+        is_uinput_unavailable, master_pointer_name, modifiers_to_state, mpx_op_guard, normalize_uinput_device_name,
+        path_cumulative, point_on_path, real_pointer_capabilities_available, sample_function, slave_pointer_name,
         EVDEV_UINPUT_NAME_MAX_BYTES, UINPUT_POINTER_SUFFIX,
     };
     use x11rb::protocol::xproto::{EventMask, KeyButMask};
@@ -6196,12 +5781,7 @@ mod path_tests {
     #[test]
     fn synthetic_click_keeps_release_on_press_recipient() {
         let path = [
-            (
-                10,
-                394,
-                220,
-                EventMask::BUTTON_PRESS | EventMask::BUTTON_RELEASE,
-            ),
+            (10, 394, 220, EventMask::BUTTON_PRESS | EventMask::BUTTON_RELEASE),
             (11, 24, 30, EventMask::BUTTON_PRESS),
             (12, 6, 8, EventMask::BUTTON_RELEASE),
         ];
@@ -6212,18 +5792,8 @@ mod path_tests {
     #[test]
     fn synthetic_click_uses_deepest_common_target_for_both_events() {
         let path = [
-            (
-                10,
-                394,
-                220,
-                EventMask::BUTTON_PRESS | EventMask::BUTTON_RELEASE,
-            ),
-            (
-                11,
-                24,
-                30,
-                EventMask::BUTTON_PRESS | EventMask::BUTTON_RELEASE,
-            ),
+            (10, 394, 220, EventMask::BUTTON_PRESS | EventMask::BUTTON_RELEASE),
+            (11, 24, 30, EventMask::BUTTON_PRESS | EventMask::BUTTON_RELEASE),
             (12, 6, 8, EventMask::NO_EVENT),
         ];
 
@@ -6301,10 +5871,7 @@ mod path_tests {
         assert!(matches!(due, Some(Some(_))));
         super::forget_master_pointer_locked(cursor_id);
         assert_eq!(popup_removal_due(cursor_id), due);
-        assert!(!super::mpx_last_use()
-            .lock()
-            .unwrap()
-            .contains_key(cursor_id));
+        assert!(!super::mpx_last_use().lock().unwrap().contains_key(cursor_id));
     }
 
     #[test]
@@ -6325,9 +5892,7 @@ mod path_tests {
         super::track_click_popups(cursor_id, [5, 3]);
         super::track_click_popups(cursor_id, []);
         super::track_click_popups(cursor_id, [3, 7]);
-        let windows = super::mpx_click_popups().lock().unwrap()[cursor_id]
-            .windows
-            .clone();
+        let windows = super::mpx_click_popups().lock().unwrap()[cursor_id].windows.clone();
         assert_eq!(windows, vec![3, 5, 7]);
     }
 
@@ -6377,15 +5942,9 @@ mod path_tests {
             ("combo".to_owned(), ClickPopups::default()),
         ]);
         let live = |_: &str| true;
-        assert_eq!(
-            popup_owner(25165852, &appeared, live).as_deref(),
-            Some("ctx")
-        );
+        assert_eq!(popup_owner(25165852, &appeared, live).as_deref(), Some("ctx"));
         assert_eq!(popup_owner(25165982, &appeared, live), None);
-        assert_eq!(
-            popup_owner(25165852, &appeared, |id: &str| id != "ctx"),
-            None
-        );
+        assert_eq!(popup_owner(25165852, &appeared, |id: &str| id != "ctx"), None);
     }
 
     #[test]
@@ -6406,9 +5965,7 @@ mod path_tests {
 
     #[test]
     fn keys_for_a_popup_neither_stamp_nor_recreate_the_owner_pair() {
-        use super::{
-            mpx_last_use, mpx_pointers, popup_owner_guard, MasterPointerIds, PopupOwnerGone,
-        };
+        use super::{mpx_last_use, mpx_pointers, popup_owner_guard, MasterPointerIds, PopupOwnerGone};
         let gone = popup_owner_guard(90_001).unwrap_err();
         assert!(gone.is::<PopupOwnerGone>());
         super::track_click_popups("popup-owner-live", [90_001]);
@@ -6422,9 +5979,7 @@ mod path_tests {
         );
         assert_eq!(popup_owner_guard(90_001).unwrap().1, "popup-owner-live");
         super::track_click_popups("popup-owner-next", [90_001]);
-        assert!(popup_owner_guard(90_001)
-            .unwrap_err()
-            .is::<PopupOwnerGone>());
+        assert!(popup_owner_guard(90_001).unwrap_err().is::<PopupOwnerGone>());
         mpx_pointers().lock().unwrap().insert(
             "popup-owner-next".to_owned(),
             MasterPointerIds {
@@ -6477,80 +6032,58 @@ mod path_tests {
 
         let exact_multibyte = format!("{}鼠", "a".repeat(75));
         assert_eq!(exact_multibyte.len(), EVDEV_UINPUT_NAME_MAX_BYTES);
-        assert_eq!(
-            normalize_uinput_device_name(&exact_multibyte),
-            exact_multibyte
-        );
+        assert_eq!(normalize_uinput_device_name(&exact_multibyte), exact_multibyte);
 
         let split_multibyte = format!("{}鼠", "a".repeat(77));
         let normalized = normalize_uinput_device_name(&split_multibyte);
         assert_eq!(normalized, "a".repeat(77));
         assert!(normalized.is_char_boundary(normalized.len()));
 
-        assert_eq!(
-            normalize_uinput_device_name("CUA\0pointer\n"),
-            "CUA_pointer_"
-        );
+        assert_eq!(normalize_uinput_device_name("CUA\0pointer\n"), "CUA_pointer_");
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 1)]
     async fn uinput_creation_panic_is_contained_and_daemon_worker_remains_usable() {
-        let failed = tokio::task::spawn_blocking(|| {
-            guarded_uinput_creation::<()>("panic", |_| panic!("synthetic evdev panic"))
-        })
-        .await
-        .expect("the blocking worker must not unwind");
+        let failed =
+            tokio::task::spawn_blocking(|| guarded_uinput_creation::<()>("panic", |_| panic!("synthetic evdev panic")))
+                .await
+                .expect("the blocking worker must not unwind");
         let error = failed.expect_err("the panic must become an error");
         assert!(is_uinput_unavailable(&error));
         assert!(error.to_string().contains("device creation panicked"));
 
-        let subsequent = tokio::task::spawn_blocking(|| {
-            guarded_uinput_creation("subsequent", |name| Ok(name.to_owned()))
-        })
-        .await
-        .expect("the runtime must remain usable after the contained panic")
-        .expect("a subsequent device operation must succeed");
+        let subsequent =
+            tokio::task::spawn_blocking(|| guarded_uinput_creation("subsequent", |name| Ok(name.to_owned())))
+                .await
+                .expect("the runtime must remain usable after the contained panic")
+                .expect("a subsequent device operation must succeed");
         assert_eq!(subsequent, "subsequent");
     }
 
     #[test]
     fn uinput_creation_error_is_stably_typed() {
-        let error =
-            guarded_uinput_creation::<()>("failure", |_| anyhow::bail!("permission denied"))
-                .expect_err("the injected builder error must be returned");
+        let error = guarded_uinput_creation::<()>("failure", |_| anyhow::bail!("permission denied"))
+            .expect_err("the injected builder error must be returned");
         assert!(is_uinput_unavailable(&error));
-        assert_eq!(
-            error.to_string(),
-            "Linux uinput device unavailable: permission denied"
-        );
+        assert_eq!(error.to_string(), "Linux uinput device unavailable: permission denied");
     }
 
     #[test]
     #[ignore = "requires a writable /dev/uinput device"]
     fn real_uinput_accepts_normalized_overlong_multibyte_name() {
         let overlong_name = format!("CUA {}{UINPUT_POINTER_SUFFIX}", "鼠".repeat(100));
-        let device = create_uinput_pointer(&overlong_name)
-            .expect("normalized device name should create a real uinput pointer");
+        let device =
+            create_uinput_pointer(&overlong_name).expect("normalized device name should create a real uinput pointer");
         drop(device);
     }
 
     #[test]
     fn real_pointer_capabilities_require_uinput_access() {
-        assert!(real_pointer_capabilities_available(
-            true, false, true, false
-        ));
-        assert!(!real_pointer_capabilities_available(
-            true, false, false, false
-        ));
-        assert!(!real_pointer_capabilities_available(
-            false, false, true, false
-        ));
-        assert!(!real_pointer_capabilities_available(
-            true, true, true, false
-        ));
-        assert!(!real_pointer_capabilities_available(
-            true, false, true, true
-        ));
+        assert!(real_pointer_capabilities_available(true, false, true, false));
+        assert!(!real_pointer_capabilities_available(true, false, false, false));
+        assert!(!real_pointer_capabilities_available(false, false, true, false));
+        assert!(!real_pointer_capabilities_available(true, true, true, false));
+        assert!(!real_pointer_capabilities_available(true, false, true, true));
     }
 
     #[test]
@@ -6656,10 +6189,7 @@ mod type_pacing_tests {
         assert!(pacing.is_batched());
         assert_eq!(pacing.hold(), Duration::ZERO);
         assert_eq!(pacing.gap(), Duration::ZERO);
-        assert_eq!(
-            TypePacing::from_args(&serde_json::json!({})),
-            TypePacing::default()
-        );
+        assert_eq!(TypePacing::from_args(&serde_json::json!({})), TypePacing::default());
     }
 
     #[test]
@@ -6674,9 +6204,7 @@ mod type_pacing_tests {
     #[test]
     fn batches_sync_with_the_server_every_sixteen_keys() {
         let pacing = TypePacing::default();
-        let boundaries: Vec<usize> = (1..=48)
-            .filter(|&sent| pacing.batch_boundary(sent))
-            .collect();
+        let boundaries: Vec<usize> = (1..=48).filter(|&sent| pacing.batch_boundary(sent)).collect();
         assert_eq!(boundaries, vec![16, 32, 48]);
     }
 
@@ -6701,36 +6229,23 @@ mod mpx_pool_tests {
         let name = format!("{} pointer", owner.master_name(1));
         assert_eq!(pair_holder(Some(b""), &name), PairHolder::Free);
         assert_eq!(
-            pair_holder(
-                Some(owner.holder_token().as_bytes()),
-                "CUA anything pointer"
-            ),
+            pair_holder(Some(owner.holder_token().as_bytes()), "CUA anything pointer"),
             PairHolder::Owner(owner.clone())
         );
         // A pair with no mark yet is held by the creator named in its name.
         assert_eq!(pair_holder(None, &name), PairHolder::Owner(owner));
         // Legacy names, foreign masters and unverifiable marks are never ours.
-        assert_eq!(
-            pair_holder(None, "CUA cursor mp-12-3 pointer"),
-            PairHolder::Unknown
-        );
-        assert_eq!(
-            pair_holder(None, "Virtual core pointer"),
-            PairHolder::Unknown
-        );
+        assert_eq!(pair_holder(None, "CUA cursor mp-12-3 pointer"), PairHolder::Unknown);
+        assert_eq!(pair_holder(None, "Virtual core pointer"), PairHolder::Unknown);
         assert_eq!(pair_holder(Some(b"?"), &name), PairHolder::Unknown);
     }
 
     #[test]
     fn only_free_pairs_and_pairs_whose_holder_is_gone_are_taken() {
         let owner = this_process();
-        assert!(pair_claimable(&PairHolder::Free, |_| panic!(
-            "free needs no check"
-        )));
+        assert!(pair_claimable(&PairHolder::Free, |_| panic!("free needs no check")));
         assert!(pair_claimable(&PairHolder::Owner(owner.clone()), |_| true));
-        assert!(!pair_claimable(&PairHolder::Owner(owner.clone()), |_| {
-            false
-        }));
+        assert!(!pair_claimable(&PairHolder::Owner(owner.clone()), |_| { false }));
         assert!(!pair_claimable(&PairHolder::Unknown, |_| true));
         // This live process's own pair is never taken from under it.
         assert!(!pair_claimable(&PairHolder::Owner(owner.clone()), |held| {
@@ -6741,14 +6256,7 @@ mod mpx_pool_tests {
     #[test]
     fn only_a_remove_mpx_masters_value_of_1_turns_removal_on() {
         assert_eq!(MasterMode::from_env(Some("1")), MasterMode::Remove);
-        for value in [
-            None,
-            Some(""),
-            Some("0"),
-            Some("true"),
-            Some("yes"),
-            Some(" 1"),
-        ] {
+        for value in [None, Some(""), Some("0"), Some("true"), Some("yes"), Some(" 1")] {
             assert_eq!(MasterMode::from_env(value), MasterMode::Pool, "{value:?}");
         }
     }
@@ -6762,18 +6270,14 @@ mod mpx_pool_tests {
     }
 
     #[test]
-    fn the_startup_reaper_pools_gone_holders_and_with_removal_also_removes_free_pairs_of_gone_creators(
-    ) {
+    fn the_startup_reaper_pools_gone_holders_and_with_removal_also_removes_free_pairs_of_gone_creators() {
         let owner = this_process();
         let held = PairHolder::Owner(owner);
         let unread = || -> bool { panic!("only a free pair under removal reads its creator") };
         for mode in [MasterMode::Pool, MasterMode::Remove] {
             assert!(mode.reaps(&held, |_| true, unread), "{mode:?}");
             assert!(!mode.reaps(&held, |_| false, unread), "{mode:?}");
-            assert!(
-                !mode.reaps(&PairHolder::Unknown, |_| true, unread),
-                "{mode:?}"
-            );
+            assert!(!mode.reaps(&PairHolder::Unknown, |_| true, unread), "{mode:?}");
         }
         assert!(!MasterMode::Pool.reaps(&PairHolder::Free, |_| true, unread));
         assert!(MasterMode::Remove.reaps(&PairHolder::Free, |_| true, || true));
@@ -6810,10 +6314,7 @@ mod mpx_pool_tests {
         let text = std::fs::read_to_string(&input).unwrap();
         let lines: Vec<&str> = text.lines().collect();
         let body = |head: &str, end: &str| {
-            let start = lines
-                .iter()
-                .position(|line| line.starts_with(head))
-                .unwrap();
+            let start = lines.iter().position(|line| line.starts_with(head)).unwrap();
             let len = lines[start..].iter().position(|line| *line == end).unwrap();
             start + 1..start + len + 2
         };

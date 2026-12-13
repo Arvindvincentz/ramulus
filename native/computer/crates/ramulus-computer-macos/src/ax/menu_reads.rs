@@ -29,13 +29,7 @@ use super::batch::ChildrenRead;
 pub(crate) fn is_native_menu_subtree_root(role: &str) -> bool {
     matches!(
         role,
-        "AXMenuBar"
-            | "AXMenuBarItem"
-            | "AXMenu"
-            | "AXMenuItem"
-            | "AXExtrasMenuBar"
-            | "AXPopUpButton"
-            | "AXMenuButton"
+        "AXMenuBar" | "AXMenuBarItem" | "AXMenu" | "AXMenuItem" | "AXExtrasMenuBar" | "AXPopUpButton" | "AXMenuButton"
     )
 }
 
@@ -78,19 +72,10 @@ mod tests {
     #[test]
     fn closed_menu_titles_and_items_are_never_opened() {
         for role in ["AXMenuBarItem", "AXMenuItem"] {
-            assert!(
-                !may_read_children(role, Some(false), false),
-                "{role} closed"
-            );
-            assert!(
-                !may_read_children(role, None, false),
-                "{role} unknown state"
-            );
+            assert!(!may_read_children(role, Some(false), false), "{role} closed");
+            assert!(!may_read_children(role, None, false), "{role} unknown state");
             assert!(may_read_children(role, Some(true), true), "{role} open");
-            assert!(
-                may_read_children(role, Some(true), false),
-                "{role} selected"
-            );
+            assert!(may_read_children(role, Some(true), false), "{role} selected");
         }
     }
 
@@ -101,25 +86,13 @@ mod tests {
             !may_read_children("AXMenu", None, false),
             "closed menu under a popup button"
         );
-        assert!(
-            may_read_children("AXMenu", Some(true), true),
-            "open submenu"
-        );
-        assert!(
-            !may_read_children("AXMenu", Some(false), false),
-            "closed submenu"
-        );
+        assert!(may_read_children("AXMenu", Some(true), true), "open submenu");
+        assert!(!may_read_children("AXMenu", Some(false), false), "closed submenu");
     }
 
     #[test]
     fn non_menu_roles_are_always_read() {
-        for role in [
-            "AXWindow",
-            "AXGroup",
-            "AXPopUpButton",
-            "AXWebArea",
-            "AXMenuBar",
-        ] {
+        for role in ["AXWindow", "AXGroup", "AXPopUpButton", "AXWebArea", "AXMenuBar"] {
             assert!(may_read_children(role, None, false), "{role}");
             assert!(may_read_children(role, None, true), "{role}");
         }

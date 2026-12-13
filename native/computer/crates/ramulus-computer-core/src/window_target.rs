@@ -54,15 +54,13 @@ pub fn resolve_pid_window_target(
     }
 }
 
-pub type WindowTargetCandidates =
-    Arc<dyn Fn(i64) -> Vec<WindowTargetCandidate> + Send + Sync + 'static>;
+pub type WindowTargetCandidates = Arc<dyn Fn(i64) -> Vec<WindowTargetCandidate> + Send + Sync + 'static>;
 
 /// `(pid, x, y)` in the desktop action frame -> the pid's topmost on-screen
 /// window covering that point. Lets a desktop-grounded pixel action name a
 /// multi-window app by pid alone. Pixels from a capped `get_desktop_state`
 /// image were already mapped back by `desktop_capture_scale` at dispatch.
-pub type DesktopPointWindowResolver =
-    Arc<dyn Fn(i64, f64, f64) -> Option<u64> + Send + Sync + 'static>;
+pub type DesktopPointWindowResolver = Arc<dyn Fn(i64, f64, f64) -> Option<u64> + Send + Sync + 'static>;
 
 /// `pid` -> the window a pid-only action without a point should mean: the
 /// pid's currently active (focused) window, else its topmost on-screen one.
@@ -164,14 +162,8 @@ impl Tool for PidOnlyWindowTargetGuard {
         self.inner.has_independent_input_lane(args)
     }
 
-    async fn protected_resource_ownership(
-        &self,
-        adapter_id: &str,
-        args: &Value,
-    ) -> ProtectedResourceOwnership {
-        self.inner
-            .protected_resource_ownership(adapter_id, args)
-            .await
+    async fn protected_resource_ownership(&self, adapter_id: &str, args: &Value) -> ProtectedResourceOwnership {
+        self.inner.protected_resource_ownership(adapter_id, args).await
     }
 
     async fn protected_resource_scope(
@@ -195,9 +187,7 @@ impl Tool for PidOnlyWindowTargetGuard {
 
     async fn invoke(&self, mut args: Value) -> ToolResult {
         if let Some(resolver) = &self.token_pid_resolver {
-            if let Err(refusal) =
-                crate::element_token::fill_pid_from_token(&mut args, |args| resolver(args))
-            {
+            if let Err(refusal) = crate::element_token::fill_pid_from_token(&mut args, |args| resolver(args)) {
                 return refusal;
             }
         }
@@ -207,9 +197,7 @@ impl Tool for PidOnlyWindowTargetGuard {
         let has_pid = args.get("pid").is_some_and(|value| !value.is_null());
         if (args.get("scope").and_then(Value::as_str) == Some("desktop") && !has_pid)
             || args.get("window_id").is_some_and(|value| !value.is_null())
-            || args
-                .get("element_token")
-                .is_some_and(|value| !value.is_null())
+            || args.get("element_token").is_some_and(|value| !value.is_null())
         {
             return self.inner.invoke(args).await;
         }
@@ -223,9 +211,7 @@ impl Tool for PidOnlyWindowTargetGuard {
         // "snapshot belongs to window_id X".
         if let (Some(resolver), Some(handle)) = (
             self.snapshot_resolver.clone(),
-            args.get("snapshot_id")
-                .and_then(Value::as_str)
-                .map(str::to_owned),
+            args.get("snapshot_id").and_then(Value::as_str).map(str::to_owned),
         ) {
             if let Some(window_id) = resolver(pid, &handle) {
                 if let Some(object) = args.as_object_mut() {
@@ -238,24 +224,19 @@ impl Tool for PidOnlyWindowTargetGuard {
         let candidates = match tokio::task::spawn_blocking(move || candidates(pid)).await {
             Ok(candidates) => candidates,
             Err(error) => {
-                return ToolResult::error(format!(
-                    "Could not enumerate eligible windows for pid {pid}: {error}"
-                ))
-                .with_structured(serde_json::json!({
-                    "code": "window_target_resolution_failed",
-                    "effect": "refused",
-                    "pid": pid
-                }))
+                return ToolResult::error(format!("Could not enumerate eligible windows for pid {pid}: {error}"))
+                    .with_structured(serde_json::json!({
+                        "code": "window_target_resolution_failed",
+                        "effect": "refused",
+                        "pid": pid
+                    }))
             }
         };
         match resolve_pid_window_target(candidates) {
             PidWindowTargetResolution::NotFound => {
                 let mut message = format!("No eligible top-level windows found for pid {pid}.");
                 if let Some(note) = self.not_found_note.clone() {
-                    let note = tokio::task::spawn_blocking(move || note(pid))
-                        .await
-                        .ok()
-                        .flatten();
+                    let note = tokio::task::spawn_blocking(move || note(pid)).await.ok().flatten();
                     if let Some(note) = note {
                         message.push(' ');
                         message.push_str(&note);
@@ -275,17 +256,13 @@ impl Tool for PidOnlyWindowTargetGuard {
                 self.inner.invoke(args).await
             }
             PidWindowTargetResolution::Ambiguous(candidates) => {
-                if let (Some(resolver), Some((x, y))) =
-                    (self.point_resolver.clone(), desktop_frame_point(&args))
-                {
+                if let (Some(resolver), Some((x, y))) = (self.point_resolver.clone(), desktop_frame_point(&args)) {
                     let hit = tokio::task::spawn_blocking(move || resolver(pid, x, y))
                         .await
                         .ok()
                         .flatten();
                     if let Some(window_id) = hit {
-                        if let Some(candidate) =
-                            candidates.iter().find(|c| c.window_id == window_id)
-                        {
+                        if let Some(candidate) = candidates.iter().find(|c| c.window_id == window_id) {
                             if let Some(object) = args.as_object_mut() {
                                 object.insert("window_id".to_owned(), window_id.into());
                             }
@@ -301,17 +278,10 @@ impl Tool for PidOnlyWindowTargetGuard {
                 // means the pid's focused toplevel — the open dialog when
                 // there is one, exactly as a pid-only key resolves.
                 let carries_desktop_point = desktop_frame_point(&args).is_some();
-                if let (Some(resolver), false) =
-                    (self.fallback_resolver.clone(), carries_desktop_point)
-                {
-                    let hit = tokio::task::spawn_blocking(move || resolver(pid))
-                        .await
-                        .ok()
-                        .flatten();
+                if let (Some(resolver), false) = (self.fallback_resolver.clone(), carries_desktop_point) {
+                    let hit = tokio::task::spawn_blocking(move || resolver(pid)).await.ok().flatten();
                     if let Some(window_id) = hit {
-                        if let Some(candidate) =
-                            candidates.iter().find(|c| c.window_id == window_id)
-                        {
+                        if let Some(candidate) = candidates.iter().find(|c| c.window_id == window_id) {
                             if let Some(object) = args.as_object_mut() {
                                 object.insert("window_id".to_owned(), window_id.into());
                             }
@@ -350,11 +320,7 @@ pub fn describe_candidates(candidates: &[WindowTargetCandidate]) -> String {
                 "window_id {} \"{}\" ({kind}{})",
                 candidate.window_id,
                 candidate.title,
-                if candidate.is_on_screen {
-                    ""
-                } else {
-                    ", off-screen"
-                }
+                if candidate.is_on_screen { "" } else { ", off-screen" }
             )
         })
         .collect::<Vec<_>>()
@@ -387,19 +353,14 @@ fn note_resolved_window(mut result: ToolResult, candidate: &WindowTargetCandidat
         "title": candidate.title,
         "transient_for": candidate.transient_for,
     });
-    match result
-        .structured_content
-        .as_mut()
-        .and_then(Value::as_object_mut)
-    {
+    match result.structured_content.as_mut().and_then(Value::as_object_mut) {
         Some(object) => {
             object.insert("resolved_window".to_owned(), resolved_window);
         }
         // The inner tool did not attach structured content of its own: give
         // the resolution note somewhere to live rather than dropping it.
         None => {
-            result.structured_content =
-                Some(serde_json::json!({ "resolved_window": resolved_window }));
+            result.structured_content = Some(serde_json::json!({ "resolved_window": resolved_window }));
         }
     }
     result
@@ -422,9 +383,7 @@ mod z_index_tests {
 
     #[test]
     fn front_to_back_order_normalizes_to_zero_based_higher_is_frontmost() {
-        let indices: Vec<_> = (0..3)
-            .map(|position| z_index_from_front_to_back(3, position))
-            .collect();
+        let indices: Vec<_> = (0..3).map(|position| z_index_from_front_to_back(3, position)).collect();
         assert_eq!(indices, vec![2, 1, 0]);
         assert_eq!(z_index_from_front_to_back(0, 0), 0);
         assert_eq!(z_index_from_front_to_back(3, 7), 0);
@@ -474,10 +433,7 @@ mod tests {
 
     #[test]
     fn resolver_reports_zero_one_and_many() {
-        assert_eq!(
-            resolve_pid_window_target([]),
-            PidWindowTargetResolution::NotFound
-        );
+        assert_eq!(resolve_pid_window_target([]), PidWindowTargetResolution::NotFound);
         assert_eq!(
             resolve_pid_window_target([candidate(7)]),
             PidWindowTargetResolution::Resolved(candidate(7))
@@ -509,17 +465,11 @@ mod tests {
     #[test]
     fn the_guard_keeps_its_tool_on_the_lane_the_tool_attests() {
         let guard = |tool: Box<dyn Tool>| PidOnlyWindowTargetGuard::new(tool, Arc::new(|_| vec![]));
-        let plain = guard(Box::new(EchoTool {
-            calls: Arc::default(),
-        }));
+        let plain = guard(Box::new(EchoTool { calls: Arc::default() }));
         assert!(!plain.has_independent_input_lane(&serde_json::json!({"own_seat": true})));
 
         let attesting = guard(Box::new(LaneAttestingTool(
-            EchoTool {
-                calls: Arc::default(),
-            }
-            .def()
-            .clone(),
+            EchoTool { calls: Arc::default() }.def().clone(),
         )));
         assert!(attesting.has_independent_input_lane(&serde_json::json!({"own_seat": true})));
         assert!(!attesting.has_independent_input_lane(&serde_json::json!({})));
@@ -528,33 +478,23 @@ mod tests {
     #[tokio::test]
     async fn not_found_refusal_carries_the_platform_note_for_that_pid() {
         let calls = Arc::new(AtomicUsize::new(0));
-        let guard = PidOnlyWindowTargetGuard::new(
-            Box::new(EchoTool {
-                calls: calls.clone(),
-            }),
-            Arc::new(|_| Vec::new()),
-        )
-        .with_not_found_note(Arc::new(|pid| (pid == 42).then(|| "why".to_owned())));
+        let guard =
+            PidOnlyWindowTargetGuard::new(Box::new(EchoTool { calls: calls.clone() }), Arc::new(|_| Vec::new()))
+                .with_not_found_note(Arc::new(|pid| (pid == 42).then(|| "why".to_owned())));
         let text = |result: &ToolResult| match &result.content[0] {
             crate::protocol::Content::Text { text, .. } => text.clone(),
             other => panic!("expected text, got {other:?}"),
         };
 
         let noted = guard.invoke(serde_json::json!({"pid": 42})).await;
-        assert_eq!(
-            text(&noted),
-            "No eligible top-level windows found for pid 42. why"
-        );
+        assert_eq!(text(&noted), "No eligible top-level windows found for pid 42. why");
         assert_eq!(
             noted.structured_content.as_ref().expect("structured")["code"],
             "window_target_not_found"
         );
 
         let silent = guard.invoke(serde_json::json!({"pid": 7})).await;
-        assert_eq!(
-            text(&silent),
-            "No eligible top-level windows found for pid 7."
-        );
+        assert_eq!(text(&silent), "No eligible top-level windows found for pid 7.");
         assert_eq!(calls.load(Ordering::SeqCst), 0);
     }
 
@@ -562,9 +502,7 @@ mod tests {
     async fn ambiguity_refuses_before_invoking_action_with_recovery_metadata() {
         let calls = Arc::new(AtomicUsize::new(0));
         let guard = PidOnlyWindowTargetGuard::new(
-            Box::new(EchoTool {
-                calls: calls.clone(),
-            }),
+            Box::new(EchoTool { calls: calls.clone() }),
             Arc::new(|_| vec![candidate(7), candidate(8)]),
         );
         let result = guard.invoke(serde_json::json!({"pid": 42})).await;
@@ -581,9 +519,7 @@ mod tests {
     async fn unique_pid_target_is_promoted_to_explicit_window_id() {
         let calls = Arc::new(AtomicUsize::new(0));
         let guard = PidOnlyWindowTargetGuard::new(
-            Box::new(EchoTool {
-                calls: calls.clone(),
-            }),
+            Box::new(EchoTool { calls: calls.clone() }),
             Arc::new(|_| vec![candidate(7)]),
         );
         let result = guard.invoke(serde_json::json!({"pid": 42})).await;
@@ -596,9 +532,7 @@ mod tests {
     async fn desktop_scope_with_pid_still_resolves_the_window() {
         let calls = Arc::new(AtomicUsize::new(0));
         let guard = PidOnlyWindowTargetGuard::new(
-            Box::new(EchoTool {
-                calls: calls.clone(),
-            }),
+            Box::new(EchoTool { calls: calls.clone() }),
             Arc::new(|_| vec![candidate(7)]),
         );
         let result = guard
@@ -614,20 +548,14 @@ mod tests {
     async fn windowless_desktop_scope_passes_through() {
         let calls = Arc::new(AtomicUsize::new(0));
         let guard = PidOnlyWindowTargetGuard::new(
-            Box::new(EchoTool {
-                calls: calls.clone(),
-            }),
+            Box::new(EchoTool { calls: calls.clone() }),
             Arc::new(|_| vec![candidate(7), candidate(8)]),
         );
         let result = guard
             .invoke(serde_json::json!({"scope": "desktop", "x": 1, "y": 2}))
             .await;
         assert_eq!(calls.load(Ordering::SeqCst), 1);
-        assert!(result
-            .structured_content
-            .unwrap()
-            .get("window_id")
-            .is_none());
+        assert!(result.structured_content.unwrap().get("window_id").is_none());
     }
 
     #[tokio::test]
@@ -638,9 +566,7 @@ mod tests {
         ] {
             let calls = Arc::new(AtomicUsize::new(0));
             let guard = PidOnlyWindowTargetGuard::new(
-                Box::new(EchoTool {
-                    calls: calls.clone(),
-                }),
+                Box::new(EchoTool { calls: calls.clone() }),
                 Arc::new(|_| panic!("explicit targets must not enumerate windows")),
             );
             let expected = args.clone();
@@ -654,9 +580,7 @@ mod tests {
     async fn a_token_only_call_takes_its_pid_from_the_token() {
         let calls = Arc::new(AtomicUsize::new(0));
         let guard = PidOnlyWindowTargetGuard::new(
-            Box::new(EchoTool {
-                calls: calls.clone(),
-            }),
+            Box::new(EchoTool { calls: calls.clone() }),
             Arc::new(|_| panic!("a token target must not enumerate windows")),
         )
         .with_token_pid_resolver(Arc::new(|args| {
@@ -668,20 +592,12 @@ mod tests {
             }
         }));
 
-        let result = guard
-            .invoke(serde_json::json!({"element_token": "s00000001:2"}))
-            .await;
+        let result = guard.invoke(serde_json::json!({"element_token": "s00000001:2"})).await;
         assert_eq!(calls.load(Ordering::SeqCst), 1);
         assert_eq!(result.structured_content.unwrap()["pid"], 42);
 
-        let stale = guard
-            .invoke(serde_json::json!({"element_token": "s000000ff:0"}))
-            .await;
-        assert_eq!(
-            calls.load(Ordering::SeqCst),
-            1,
-            "a stale token never reaches the tool"
-        );
+        let stale = guard.invoke(serde_json::json!({"element_token": "s000000ff:0"})).await;
+        assert_eq!(calls.load(Ordering::SeqCst), 1, "a stale token never reaches the tool");
         assert_eq!(stale.is_error, Some(true));
         assert_eq!(
             stale.structured_content.unwrap()["refusal"]["code"],
@@ -710,19 +626,11 @@ mod tests {
                 },
             ]
         });
-        let resolver: DesktopPointWindowResolver =
-            Arc::new(|_pid, x, _y| if x > 100.0 { Some(22) } else { Some(11) });
-        let guard = PidOnlyWindowTargetGuard::new(
-            Box::new(EchoTool {
-                calls: calls.clone(),
-            }),
-            candidates,
-        )
-        .with_point_resolver(resolver);
+        let resolver: DesktopPointWindowResolver = Arc::new(|_pid, x, _y| if x > 100.0 { Some(22) } else { Some(11) });
+        let guard = PidOnlyWindowTargetGuard::new(Box::new(EchoTool { calls: calls.clone() }), candidates)
+            .with_point_resolver(resolver);
         // Window-frame pixels: still ambiguous.
-        let result = guard
-            .invoke(serde_json::json!({"pid": 7, "x": 150, "y": 5}))
-            .await;
+        let result = guard.invoke(serde_json::json!({"pid": 7, "x": 150, "y": 5})).await;
         assert_eq!(result.is_error, Some(true));
         assert_eq!(calls.load(Ordering::SeqCst), 0);
         // Desktop-frame pixels: resolved to the covering window.
@@ -755,24 +663,15 @@ mod tests {
             ]
         });
         let fallback: PidFallbackWindowResolver = Arc::new(|_pid| Some(22));
-        let guard = PidOnlyWindowTargetGuard::new(
-            Box::new(EchoTool {
-                calls: calls.clone(),
-            }),
-            candidates,
-        )
-        .with_fallback_resolver(fallback);
+        let guard = PidOnlyWindowTargetGuard::new(Box::new(EchoTool { calls: calls.clone() }), candidates)
+            .with_fallback_resolver(fallback);
         // Keyboard-style call (no point): resolved to the active window.
-        let result = guard
-            .invoke(serde_json::json!({"pid": 7, "text": "hi"}))
-            .await;
+        let result = guard.invoke(serde_json::json!({"pid": 7, "text": "hi"})).await;
         assert_ne!(result.is_error, Some(true), "{result:?}");
         assert_eq!(calls.load(Ordering::SeqCst), 1);
         // Window-local pixels resolve the same way: they are relative to the
         // window the call resolves to, and the pid's focused toplevel is it.
-        let result = guard
-            .invoke(serde_json::json!({"pid": 7, "x": 1, "y": 2}))
-            .await;
+        let result = guard.invoke(serde_json::json!({"pid": 7, "x": 1, "y": 2})).await;
         assert_ne!(result.is_error, Some(true), "{result:?}");
         assert_eq!(calls.load(Ordering::SeqCst), 2);
         // A desktop-frame point that no window claimed stays ambiguous: it
@@ -795,8 +694,7 @@ mod tests {
                 unreachable!()
             }
             async fn invoke(&self, args: Value) -> ToolResult {
-                self.0
-                    .store(args["window_id"].as_u64().unwrap_or(0), Ordering::SeqCst);
+                self.0.store(args["window_id"].as_u64().unwrap_or(0), Ordering::SeqCst);
                 ToolResult::text("Typed 'hi'.")
             }
         }
@@ -821,8 +719,8 @@ mod tests {
         });
         // The dialog is the pid's focused toplevel.
         let fallback: PidFallbackWindowResolver = Arc::new(|_pid| Some(7));
-        let guard = PidOnlyWindowTargetGuard::new(Box::new(Echo(seen.clone())), candidates)
-            .with_fallback_resolver(fallback);
+        let guard =
+            PidOnlyWindowTargetGuard::new(Box::new(Echo(seen.clone())), candidates).with_fallback_resolver(fallback);
         for args in [
             serde_json::json!({"pid": 5, "text": "hi", "x": 120, "y": 80}),
             serde_json::json!({"pid": 5, "x": 120, "y": 80, "coordinate_frame": "window"}),
@@ -835,9 +733,7 @@ mod tests {
                 _ => panic!("text"),
             };
             assert!(
-                text.ends_with(
-                    "[pid-only target resolved to window 7 \"Position and Size\" (an open dialog)]"
-                ),
+                text.ends_with("[pid-only target resolved to window 7 \"Position and Size\" (an open dialog)]"),
                 "{text}"
             );
             let structured = result.structured_content.unwrap();
@@ -895,8 +791,7 @@ mod visibility_tests {
                 unreachable!()
             }
             async fn invoke(&self, args: Value) -> ToolResult {
-                self.0
-                    .store(args["window_id"].as_u64().unwrap_or(0), Ordering::SeqCst);
+                self.0.store(args["window_id"].as_u64().unwrap_or(0), Ordering::SeqCst);
                 ToolResult::text("ok")
             }
         }
@@ -904,8 +799,8 @@ mod visibility_tests {
         let candidates: WindowTargetCandidates = Arc::new(|_| vec![]);
         let resolver: SnapshotWindowResolver =
             Arc::new(|pid, handle| (pid == 5 && handle == "s00000004").then_some(8395475));
-        let guard = PidOnlyWindowTargetGuard::new(Box::new(Echo(seen.clone())), candidates)
-            .with_snapshot_resolver(resolver);
+        let guard =
+            PidOnlyWindowTargetGuard::new(Box::new(Echo(seen.clone())), candidates).with_snapshot_resolver(resolver);
         let result = guard
             .invoke(serde_json::json!({"pid": 5, "element_index": 12, "snapshot_id": "s00000004"}))
             .await;
@@ -915,8 +810,7 @@ mod visibility_tests {
 
     #[test]
     fn auto_resolved_pid_only_actions_say_which_window_received_them() {
-        let result =
-            ToolResult::text("Pressed Escape.").with_structured(serde_json::json!({"path": "mpx"}));
+        let result = ToolResult::text("Pressed Escape.").with_structured(serde_json::json!({"path": "mpx"}));
         let result = note_resolved_window(result, &candidates()[1]);
         let text = match &result.content[0] {
             Content::Text { text, .. } => text.clone(),

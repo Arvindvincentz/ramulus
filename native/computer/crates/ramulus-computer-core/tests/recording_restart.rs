@@ -8,9 +8,7 @@
 use std::path::{Path, PathBuf};
 
 use ramulus_computer_core::recording::{RecordingSession, StopBy};
-use ramulus_computer_core::video::{
-    set_video_backend_factory, VideoBackend, VideoBackendFactory, VideoMetadata,
-};
+use ramulus_computer_core::video::{set_video_backend_factory, VideoBackend, VideoBackendFactory, VideoMetadata};
 use serde_json::Value;
 
 struct FakeFactory;
@@ -53,10 +51,7 @@ fn restart_finalizes_the_previous_recording() {
 
     let old = manifest(&first);
     assert_eq!(old["video"]["finalized"], true, "{old}");
-    assert_eq!(
-        old["video"]["absolute_path"],
-        utf8(&first.join("recording.mp4"))
-    );
+    assert_eq!(old["video"]["absolute_path"], utf8(&first.join("recording.mp4")));
     assert!(first.join("recording.mp4").exists());
 
     let state = session.current_state();
@@ -77,9 +72,7 @@ fn restart_into_an_unusable_directory_keeps_the_live_recording() {
     let session = RecordingSession::new();
     session.start(utf8(&live), true, None).unwrap();
 
-    assert!(session
-        .start(utf8(&blocker.join("child")), true, None)
-        .is_err());
+    assert!(session.start(utf8(&blocker.join("child")), true, None).is_err());
 
     assert!(!live.join("recording.mp4").exists(), "video kept running");
     let state = session.current_state();
@@ -93,13 +86,9 @@ fn restart_into_an_unusable_directory_keeps_the_live_recording() {
 fn a_stop_for_an_earlier_generation_leaves_the_newer_recording_running() {
     let root = tempfile::tempdir().unwrap();
     let session = RecordingSession::new();
-    session
-        .start(utf8(&root.path().join("first")), false, None)
-        .unwrap();
+    session.start(utf8(&root.path().join("first")), false, None).unwrap();
     let read = session.current_state().generation.unwrap();
-    session
-        .start(utf8(&root.path().join("second")), false, None)
-        .unwrap();
+    session.start(utf8(&root.path().join("second")), false, None).unwrap();
 
     session.stop(StopBy::Generation(read)).unwrap();
     assert!(session.current_state().enabled, "newer recording survives");

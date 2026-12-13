@@ -19,9 +19,7 @@ use serde_json::Value;
 
 // The styles, timing modes and effect switches live in `ramulus-computer-motion`, the
 // single source of truth for cursor motion shared with `@trycua/cursor-motion`.
-pub use ramulus_computer_motion::{
-    MotionEffects, MotionStyle, MotionTiming, ResolvedEffects, DEFAULT_FIXED_MS,
-};
+pub use ramulus_computer_motion::{MotionEffects, MotionStyle, MotionTiming, ResolvedEffects, DEFAULT_FIXED_MS};
 
 /// Runtime-tunable timing and path-shape parameters.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -110,22 +108,10 @@ impl MotionConfig {
             arc_size: clamp(arc_size.unwrap_or(self.arc_size), 0.0, 1.0),
             arc_flow: clamp(arc_flow.unwrap_or(self.arc_flow), -1.0, 1.0),
             spring: clamp(spring.unwrap_or(self.spring), 0.3, 1.0),
-            glide_duration_ms: clamp(
-                glide_duration_ms.unwrap_or(self.glide_duration_ms),
-                0.0,
-                5000.0,
-            ),
-            dwell_after_click_ms: clamp(
-                dwell_after_click_ms.unwrap_or(self.dwell_after_click_ms),
-                0.0,
-                5000.0,
-            ),
+            glide_duration_ms: clamp(glide_duration_ms.unwrap_or(self.glide_duration_ms), 0.0, 5000.0),
+            dwell_after_click_ms: clamp(dwell_after_click_ms.unwrap_or(self.dwell_after_click_ms), 0.0, 5000.0),
             idle_hide_ms: clamp(idle_hide_ms.unwrap_or(self.idle_hide_ms), 0.0, 60_000.0),
-            press_duration_ms: clamp(
-                press_duration_ms.unwrap_or(self.press_duration_ms),
-                0.0,
-                5000.0,
-            ),
+            press_duration_ms: clamp(press_duration_ms.unwrap_or(self.press_duration_ms), 0.0, 5000.0),
             peak_speed: self.peak_speed,
             min_start_speed: self.min_start_speed,
             min_end_speed: self.min_end_speed,
@@ -190,8 +176,7 @@ impl MotionConfig {
             None | Some(Value::Null) => {}
             Some(Value::Object(map)) => {
                 for (key, value) in map {
-                    let flag =
-                        crate::motion_defaults::effect_flag(&format!("effects.{key}"), value)?;
+                    let flag = crate::motion_defaults::effect_flag(&format!("effects.{key}"), value)?;
                     match key.as_str() {
                         "trail" => out.effects.trail = flag,
                         "glow" => out.effects.glow = flag,

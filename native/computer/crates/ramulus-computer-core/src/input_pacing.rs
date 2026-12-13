@@ -62,9 +62,7 @@ fn parse_ms(raw: Option<&str>) -> Option<Duration> {
 
 /// Resolve a mouse gap from a raw environment value. Pure.
 pub fn mouse_gap_from_raw(raw: Option<&str>, default_gap: Duration) -> Duration {
-    parse_ms(raw)
-        .unwrap_or(default_gap)
-        .clamp(MIN_MOUSE_GAP, MAX_MOUSE_GAP)
+    parse_ms(raw).unwrap_or(default_gap).clamp(MIN_MOUSE_GAP, MAX_MOUSE_GAP)
 }
 
 /// Resolve the WebKit settle cap from a raw environment value. Pure.
@@ -178,10 +176,7 @@ mod tests {
         assert_eq!(webkit_settle_cap_from_raw(None), ms(800));
         assert_eq!(webkit_settle_cap_from_raw(Some("0")), ms(0));
         assert_eq!(webkit_settle_cap_from_raw(Some("250")), ms(250));
-        assert_eq!(
-            webkit_settle_cap_from_raw(Some("99999")),
-            MAX_WEBKIT_SETTLE_CAP
-        );
+        assert_eq!(webkit_settle_cap_from_raw(Some("99999")), MAX_WEBKIT_SETTLE_CAP);
         assert_eq!(webkit_settle_cap_from_raw(Some("x")), ms(800));
     }
 
@@ -248,14 +243,7 @@ mod tests {
                 .map(|_| {
                     let start = std::time::Instant::now();
                     let focused = move || start.elapsed() >= ms(focus_after);
-                    wait_until_stable(
-                        ms(800),
-                        ms(4),
-                        ms(8),
-                        focused,
-                        || start.elapsed(),
-                        std::thread::sleep,
-                    );
+                    wait_until_stable(ms(800), ms(4), ms(8), focused, || start.elapsed(), std::thread::sleep);
                     start.elapsed().as_secs_f64() * 1e3
                 })
                 .collect();
@@ -267,14 +255,7 @@ mod tests {
             );
         }
         let start = std::time::Instant::now();
-        wait_until_stable(
-            ms(800),
-            ms(4),
-            ms(8),
-            || false,
-            || start.elapsed(),
-            std::thread::sleep,
-        );
+        wait_until_stable(ms(800), ms(4), ms(8), || false, || start.elapsed(), std::thread::sleep);
         println!(
             "focus never lands: capped at {:.0} ms",
             start.elapsed().as_secs_f64() * 1e3

@@ -25,9 +25,7 @@ use chacha20poly1305::{
     aead::{Aead, KeyInit, Payload},
     ChaCha20Poly1305, Key, Nonce,
 };
-use coset::{
-    iana, AsCborValue, CoseEncrypt0, CoseEncrypt0Builder, HeaderBuilder, TaggedCborSerializable,
-};
+use coset::{iana, AsCborValue, CoseEncrypt0, CoseEncrypt0Builder, HeaderBuilder, TaggedCborSerializable};
 use hkdf::Hkdf;
 use hmac::{Hmac, Mac};
 use serde::{Deserialize, Serialize};
@@ -37,8 +35,7 @@ use time::{format_description::well_known::Rfc3339, OffsetDateTime};
 use zeroize::Zeroizing;
 
 use crate::action_record::{
-    ActionEffect, ActionExecutionRecord, ActionRoute, ActualDelivery, EscalationKind,
-    ProjectedEvidenceKind,
+    ActionEffect, ActionExecutionRecord, ActionRoute, ActualDelivery, EscalationKind, ProjectedEvidenceKind,
 };
 use crate::{
     protocol::ToolResult,
@@ -148,20 +145,13 @@ pub fn purge_offline(
 
     let mut removed_files = 0;
     for path in history_chunk_paths(root)? {
-        fs::remove_file(path)
-            .map_err(|_| HistoryError::new(HistoryHealthCategory::StorageUnavailable))?;
+        fs::remove_file(path).map_err(|_| HistoryError::new(HistoryHealthCategory::StorageUnavailable))?;
         removed_files += 1;
     }
-    for name in [
-        "state.json",
-        "state.json.tmp",
-        "admission.json",
-        "admission.json.tmp",
-    ] {
+    for name in ["state.json", "state.json.tmp", "admission.json", "admission.json.tmp"] {
         let path = root.join(name);
         if path.exists() {
-            fs::remove_file(path)
-                .map_err(|_| HistoryError::new(HistoryHealthCategory::StorageUnavailable))?;
+            fs::remove_file(path).map_err(|_| HistoryError::new(HistoryHealthCategory::StorageUnavailable))?;
             removed_files += 1;
         }
     }
@@ -190,8 +180,8 @@ pub fn prepare_history_root(root: &Path) -> Result<(), HistoryError> {
             return Err(HistoryError::new(HistoryHealthCategory::StorageUnavailable));
         }
     }
-    let metadata = fs::symlink_metadata(root)
-        .map_err(|_| HistoryError::new(HistoryHealthCategory::StorageUnavailable))?;
+    let metadata =
+        fs::symlink_metadata(root).map_err(|_| HistoryError::new(HistoryHealthCategory::StorageUnavailable))?;
     if metadata.file_type().is_symlink() || !metadata.is_dir() {
         return Err(HistoryError::new(HistoryHealthCategory::StorageUnavailable));
     }
@@ -277,11 +267,8 @@ fn reject_unsafe_root_components(_root: &Path) -> Result<(), HistoryError> {
 
 fn validate_history_root_layout(root: &Path) -> Result<(), HistoryError> {
     let mut marker_seen = false;
-    for entry in fs::read_dir(root)
-        .map_err(|_| HistoryError::new(HistoryHealthCategory::StorageUnavailable))?
-    {
-        let entry =
-            entry.map_err(|_| HistoryError::new(HistoryHealthCategory::StorageUnavailable))?;
+    for entry in fs::read_dir(root).map_err(|_| HistoryError::new(HistoryHealthCategory::StorageUnavailable))? {
+        let entry = entry.map_err(|_| HistoryError::new(HistoryHealthCategory::StorageUnavailable))?;
         let name = entry.file_name();
         let name = name
             .to_str()
@@ -295,14 +282,11 @@ fn validate_history_root_layout(root: &Path) -> Result<(), HistoryError> {
         match name {
             ROOT_MARKER_NAME => {
                 marker_seen = true;
-                if !kind.is_file()
-                    || fs::read(entry.path()).ok().as_deref() != Some(ROOT_MARKER_CONTENT)
-                {
+                if !kind.is_file() || fs::read(entry.path()).ok().as_deref() != Some(ROOT_MARKER_CONTENT) {
                     return Err(HistoryError::new(HistoryHealthCategory::StorageUnavailable));
                 }
             }
-            "admission.json" | "admission.json.tmp" | "state.json" | "state.json.tmp"
-            | "writer.lock" => {
+            "admission.json" | "admission.json.tmp" | "state.json" | "state.json.tmp" | "writer.lock" => {
                 if !kind.is_file() {
                     return Err(HistoryError::new(HistoryHealthCategory::StorageUnavailable));
                 }
@@ -323,11 +307,8 @@ fn validate_chunks_layout(path: &Path, is_directory: bool) -> Result<(), History
     if !is_directory {
         return Err(HistoryError::new(HistoryHealthCategory::StorageUnavailable));
     }
-    for entry in fs::read_dir(path)
-        .map_err(|_| HistoryError::new(HistoryHealthCategory::StorageUnavailable))?
-    {
-        let entry =
-            entry.map_err(|_| HistoryError::new(HistoryHealthCategory::StorageUnavailable))?;
+    for entry in fs::read_dir(path).map_err(|_| HistoryError::new(HistoryHealthCategory::StorageUnavailable))? {
+        let entry = entry.map_err(|_| HistoryError::new(HistoryHealthCategory::StorageUnavailable))?;
         let kind = entry
             .file_type()
             .map_err(|_| HistoryError::new(HistoryHealthCategory::StorageUnavailable))?;
@@ -682,8 +663,7 @@ impl HistoryManager {
         self.require_enabled()?;
         self.persist_state_values(true, true)?;
         self.paused.store(true, Ordering::Release);
-        if let Err(error) = self.send_and_flush(self.control_event(HistoryControlOperation::Pause))
-        {
+        if let Err(error) = self.send_and_flush(self.control_event(HistoryControlOperation::Pause)) {
             self.paused.store(false, Ordering::Release);
             let _ = self.persist_state_values(true, false);
             return Err(error);
@@ -696,8 +676,7 @@ impl HistoryManager {
         let _control = self.control.lock().unwrap();
         self.require_enabled()?;
         self.persist_state_values(true, false)?;
-        if let Err(error) = self.send_and_flush(self.control_event(HistoryControlOperation::Resume))
-        {
+        if let Err(error) = self.send_and_flush(self.control_event(HistoryControlOperation::Resume)) {
             let _ = self.persist_state_values(true, true);
             return Err(error);
         }
@@ -735,19 +714,12 @@ impl HistoryManager {
         // destroying the keys and removing the unreadable ciphertext.
         let references = self.key_provider.references(&self.config.namespace)?;
         for reference in references {
-            if let Err(error) = self
-                .key_provider
-                .destroy(&self.config.namespace, &reference)
-            {
+            if let Err(error) = self.key_provider.destroy(&self.config.namespace, &reference) {
                 *self.health.lock().unwrap() = error.category;
                 return Err(error);
             }
         }
-        if !self
-            .key_provider
-            .references(&self.config.namespace)?
-            .is_empty()
-        {
+        if !self.key_provider.references(&self.config.namespace)?.is_empty() {
             let error = HistoryError::new(HistoryHealthCategory::KeyDestroyFailed);
             *self.health.lock().unwrap() = error.category;
             return Err(error);
@@ -776,10 +748,7 @@ impl HistoryManager {
         let writer_guard = self.writer.lock().unwrap();
         let writer_active = writer_guard.is_some();
         let (mut events, one_shot_lease) = if let Some(writer) = writer_guard.as_ref() {
-            (
-                read_snapshot_sender(&writer.tx, self.config.retention_days)?,
-                None,
-            )
+            (read_snapshot_sender(&writer.tx, self.config.retention_days)?, None)
         } else {
             let lease = WriterLease::acquire(&self.config.root)?;
             prune_expired_chunks(&self.config.root, self.config.retention_days)?;
@@ -800,8 +769,7 @@ impl HistoryManager {
             .max()
             .unwrap_or(0)
             .saturating_add(1);
-        self.next_sequence
-            .fetch_max(next_sequence, Ordering::Relaxed);
+        self.next_sequence.fetch_max(next_sequence, Ordering::Relaxed);
         let session = query
             .session_id
             .as_deref()
@@ -809,23 +777,17 @@ impl HistoryManager {
             .transpose()?;
         let retention_cutoff = OffsetDateTime::now_utc()
             - time::Duration::seconds(
-                i64::try_from(self.config.retention_days.saturating_mul(24 * 60 * 60))
-                    .unwrap_or(i64::MAX),
+                i64::try_from(self.config.retention_days.saturating_mul(24 * 60 * 60)).unwrap_or(i64::MAX),
             );
         events.retain(|event| {
             self.config.retention_days > 0
-                && OffsetDateTime::parse(&event.time, &Rfc3339)
-                    .is_ok_and(|event_time| event_time >= retention_cutoff)
+                && OffsetDateTime::parse(&event.time, &Rfc3339).is_ok_and(|event_time| event_time >= retention_cutoff)
                 && session.as_ref().is_none_or(|session| {
                     event.data.session_id.as_ref() == Some(session)
                         || event.data.session_id.as_deref() == query.session_id.as_deref()
                 })
-                && query
-                    .since_sequence
-                    .is_none_or(|since| event.data.sequence >= since)
-                && query
-                    .until_sequence
-                    .is_none_or(|until| event.data.sequence <= until)
+                && query.since_sequence.is_none_or(|since| event.data.sequence >= since)
+                && query.until_sequence.is_none_or(|until| event.data.sequence <= until)
         });
         let limit = query.limit.unwrap_or(50).clamp(1, MAX_QUERY_LIMIT);
         if events.len() > limit {
@@ -883,10 +845,7 @@ impl HistoryManager {
             .into_iter()
             .next()
             .unwrap_or_else(|| format!("tool.{tool_name}"));
-        let application_pid = args
-            .get("pid")
-            .and_then(Value::as_i64)
-            .filter(|pid| *pid > 0);
+        let application_pid = args.get("pid").and_then(Value::as_i64).filter(|pid| *pid > 0);
         let application_window_id = args.get("window_id").and_then(Value::as_u64);
         let pending = PendingHistoryAction {
             action_id,
@@ -910,12 +869,7 @@ impl HistoryManager {
         Some(pending)
     }
 
-    pub fn finish_action(
-        &self,
-        pending: PendingHistoryAction,
-        record: Option<&ActionExecutionRecord>,
-        failed: bool,
-    ) {
+    pub fn finish_action(&self, pending: PendingHistoryAction, record: Option<&ActionExecutionRecord>, failed: bool) {
         // A pending action owns its admission decision. Pause suppresses new
         // begins, but must not split an already-started action pair. Disable
         // still closes the writer and therefore drops the completion safely.
@@ -930,9 +884,7 @@ impl HistoryManager {
                     .delivery
                     .as_ref()
                     .map(|delivery| delivery_name(delivery.actual).to_owned()),
-                delivered_count: projection
-                    .delivery
-                    .and_then(|delivery| delivery.delivered_count),
+                delivered_count: projection.delivery.and_then(|delivery| delivery.delivered_count),
                 evidence_kinds: projection
                     .evidence
                     .unwrap_or_default()
@@ -990,9 +942,7 @@ impl HistoryManager {
     }
 
     fn is_capturing(&self) -> bool {
-        self.config.admitted
-            && self.enabled.load(Ordering::Acquire)
-            && !self.paused.load(Ordering::Acquire)
+        self.config.admitted && self.enabled.load(Ordering::Acquire) && !self.paused.load(Ordering::Acquire)
     }
 
     fn require_enabled(&self) -> Result<(), HistoryError> {
@@ -1024,11 +974,7 @@ impl HistoryManager {
             self.key_provider.as_ref(),
             self.config.quota_bytes,
         )?;
-        let max_sequence = existing
-            .iter()
-            .map(|event| event.data.sequence)
-            .max()
-            .unwrap_or(0);
+        let max_sequence = existing.iter().map(|event| event.data.sequence).max().unwrap_or(0);
         let mut store = HistoryStore::create_with_lease(
             &self.config.root,
             &self.config.namespace,
@@ -1076,10 +1022,7 @@ impl HistoryManager {
                 )
             })
             .map_err(|_| HistoryError::new(HistoryHealthCategory::WriterStopped))?;
-        *slot = Some(WriterHandle {
-            tx,
-            join: Some(join),
-        });
+        *slot = Some(WriterHandle { tx, join: Some(join) });
         Ok(())
     }
 
@@ -1167,8 +1110,7 @@ impl HistoryManager {
                 })
                 .is_err()
             {
-                self.pending_dropped_events
-                    .fetch_add(pending, Ordering::Relaxed);
+                self.pending_dropped_events.fetch_add(pending, Ordering::Relaxed);
             }
         }
         event.data.sequence = self.next_sequence.fetch_add(1, Ordering::Relaxed);
@@ -1303,8 +1245,7 @@ impl Tool for HistoryStatusTool {
     async fn invoke(&self, _args: Value) -> ToolResult {
         let status = serde_json::to_value(self.manager.status())
             .expect("HistoryStatus contains only infallibly serializable fields");
-        ToolResult::text("Computer History status returned as structured metadata.")
-            .with_structured(status)
+        ToolResult::text("Computer History status returned as structured metadata.").with_structured(status)
     }
 }
 
@@ -1364,10 +1305,7 @@ impl Tool for HistoryQueryTool {
             return ToolResult::error("since_sequence must not exceed until_sequence")
                 .with_structured(serde_json::json!({"code": "invalid_history_query_range"}));
         }
-        match self
-            .manager
-            .query(query, HistoryAccessOperation::AgentQuery)
-        {
+        match self.manager.query(query, HistoryAccessOperation::AgentQuery) {
             Ok(events) => ToolResult::text(format!(
                 "Returned {} encrypted Computer History metadata event(s).",
                 events.len()
@@ -1377,10 +1315,8 @@ impl Tool for HistoryQueryTool {
                 "metadata_only": true,
                 "model_context_disclosure": true
             })),
-            Err(error) => {
-                ToolResult::error(format!("Computer History query refused: {}", error.code()))
-                    .with_structured(serde_json::json!({"code": error.code()}))
-            }
+            Err(error) => ToolResult::error(format!("Computer History query refused: {}", error.code()))
+                .with_structured(serde_json::json!({"code": error.code()})),
         }
     }
 }
@@ -1405,11 +1341,7 @@ struct WriterContext {
     retention_days: u64,
 }
 
-fn writer_loop(
-    store: &mut HistoryStore,
-    rx: mpsc::Receiver<WriterMessage>,
-    context: WriterContext,
-) {
+fn writer_loop(store: &mut HistoryStore, rx: mpsc::Receiver<WriterMessage>, context: WriterContext) {
     let WriterContext {
         health,
         dropped_events,
@@ -1490,12 +1422,7 @@ fn writer_loop(
                     .map(|category| Err(HistoryError::new(category)))
                     .unwrap_or_else(|| {
                         store.checkpoint_retention(retention_days)?;
-                        HistoryStore::read_all(
-                            &store.root,
-                            &namespace,
-                            key_provider.as_ref(),
-                            quota_bytes,
-                        )
+                        HistoryStore::read_all(&store.root, &namespace, key_provider.as_ref(), quota_bytes)
                     });
                 let _ = response.send(result);
             }
@@ -1548,9 +1475,7 @@ impl<'de> Deserialize<'de> for NoncePrefix {
             where
                 E: serde::de::Error,
             {
-                let bytes: [u8; 4] = value
-                    .try_into()
-                    .map_err(|_| E::invalid_length(value.len(), &self))?;
+                let bytes: [u8; 4] = value.try_into().map_err(|_| E::invalid_length(value.len(), &self))?;
                 Ok(NoncePrefix(bytes))
             }
 
@@ -1594,8 +1519,7 @@ impl WriterLease {
     fn acquire(root: &Path) -> Result<Self, HistoryError> {
         prepare_history_root(root)?;
         let file = secure_open_lock_file(&root.join("writer.lock"))?;
-        fs2::FileExt::try_lock_exclusive(&file)
-            .map_err(|_| HistoryError::new(HistoryHealthCategory::WriterStopped))?;
+        fs2::FileExt::try_lock_exclusive(&file).map_err(|_| HistoryError::new(HistoryHealthCategory::WriterStopped))?;
         Ok(Self { _file: file })
     }
 }
@@ -1631,8 +1555,7 @@ impl HistoryStore {
         }
         let chunk_id = opaque_id(&uuid::Uuid::new_v4().to_string());
         let mut prefix = [0_u8; 4];
-        getrandom::fill(&mut prefix)
-            .map_err(|_| HistoryError::new(HistoryHealthCategory::KeyUnavailable))?;
+        getrandom::fill(&mut prefix).map_err(|_| HistoryError::new(HistoryHealthCategory::KeyUnavailable))?;
         let header = ChunkHeader(
             HISTORY_PROFILE_VERSION,
             iana::Algorithm::ChaCha20Poly1305 as i64,
@@ -1672,8 +1595,8 @@ impl HistoryStore {
         if directory_bytes(&self.root) >= self.quota_bytes {
             return Err(HistoryError::new(HistoryHealthCategory::QuotaReached));
         }
-        let plaintext = serde_json::to_vec(event)
-            .map_err(|_| HistoryError::new(HistoryHealthCategory::StorageCorrupt))?;
+        let plaintext =
+            serde_json::to_vec(event).map_err(|_| HistoryError::new(HistoryHealthCategory::StorageCorrupt))?;
         let chunk_key = derive_chunk_key(&self.key, &self.header)?;
         let mut nonce = [0_u8; 12];
         nonce[..4].copy_from_slice(self.header.6.as_bytes());
@@ -1682,8 +1605,8 @@ impl HistoryStore {
             .next_nonce_counter
             .checked_add(1)
             .ok_or_else(|| HistoryError::new(HistoryHealthCategory::StorageCorrupt))?;
-        let cipher_key = Key::try_from(chunk_key.as_slice())
-            .map_err(|_| HistoryError::new(HistoryHealthCategory::KeyCorrupt))?;
+        let cipher_key =
+            Key::try_from(chunk_key.as_slice()).map_err(|_| HistoryError::new(HistoryHealthCategory::KeyCorrupt))?;
         let cipher = ChaCha20Poly1305::new(&cipher_key);
         let protected = HeaderBuilder::new()
             .algorithm(iana::Algorithm::ChaCha20Poly1305)
@@ -1693,15 +1616,8 @@ impl HistoryStore {
             .protected(protected)
             .unprotected(unprotected)
             .try_create_ciphertext(&plaintext, &self.header_bytes, |plaintext, aad| {
-                let nonce =
-                    Nonce::try_from(nonce.as_slice()).map_err(|_| chacha20poly1305::Error)?;
-                cipher.encrypt(
-                    &nonce,
-                    Payload {
-                        msg: plaintext,
-                        aad,
-                    },
-                )
+                let nonce = Nonce::try_from(nonce.as_slice()).map_err(|_| chacha20poly1305::Error)?;
+                cipher.encrypt(&nonce, Payload { msg: plaintext, aad })
             })
             .map_err(|_| HistoryError::new(HistoryHealthCategory::StorageUnavailable))?
             .build();
@@ -1750,8 +1666,7 @@ impl HistoryStore {
     fn read_events(&mut self) -> Result<Vec<HistoryEvent>, HistoryError> {
         self.flush()?;
         let bytes = read_bounded(&self.path, self.quota_bytes)?;
-        let (_, _, events, _) =
-            decode_chunk_bytes(&bytes, &self.header, &self.header_bytes, &self.key)?;
+        let (_, _, events, _) = decode_chunk_bytes(&bytes, &self.header, &self.header_bytes, &self.key)?;
         Ok(events)
     }
 
@@ -1798,8 +1713,8 @@ fn decode_chunk(
     key_provider: &dyn KeyProvider,
 ) -> Result<(ChunkHeader, Vec<u8>, Vec<HistoryEvent>, u64), HistoryError> {
     let mut cursor = Cursor::new(bytes);
-    let header: ChunkHeader = ciborium::de::from_reader(&mut cursor)
-        .map_err(|_| HistoryError::new(HistoryHealthCategory::StorageCorrupt))?;
+    let header: ChunkHeader =
+        ciborium::de::from_reader(&mut cursor).map_err(|_| HistoryError::new(HistoryHealthCategory::StorageCorrupt))?;
     validate_header(&header)?;
     let header_end = cursor.position() as usize;
     let header_bytes = bytes[..header_end].to_vec();
@@ -1815,11 +1730,11 @@ fn decode_chunk_bytes(
     key: &[u8],
 ) -> Result<(ChunkHeader, Vec<u8>, Vec<HistoryEvent>, u64), HistoryError> {
     let mut cursor = Cursor::new(bytes);
-    let _: ChunkHeader = ciborium::de::from_reader(&mut cursor)
-        .map_err(|_| HistoryError::new(HistoryHealthCategory::StorageCorrupt))?;
+    let _: ChunkHeader =
+        ciborium::de::from_reader(&mut cursor).map_err(|_| HistoryError::new(HistoryHealthCategory::StorageCorrupt))?;
     let chunk_key = derive_chunk_key(key, header)?;
-    let cipher_key = Key::try_from(chunk_key.as_slice())
-        .map_err(|_| HistoryError::new(HistoryHealthCategory::KeyCorrupt))?;
+    let cipher_key =
+        Key::try_from(chunk_key.as_slice()).map_err(|_| HistoryError::new(HistoryHealthCategory::KeyCorrupt))?;
     let cipher = ChaCha20Poly1305::new(&cipher_key);
     let mut events = Vec::new();
     let mut expected_counter = 0_u64;
@@ -1854,39 +1769,25 @@ fn decode_chunk_bytes(
             header_bytes,
             || HistoryError::new(HistoryHealthCategory::StorageCorrupt),
             |ciphertext, aad| {
-                let nonce = Nonce::try_from(nonce)
-                    .map_err(|_| HistoryError::new(HistoryHealthCategory::StorageCorrupt))?;
+                let nonce =
+                    Nonce::try_from(nonce).map_err(|_| HistoryError::new(HistoryHealthCategory::StorageCorrupt))?;
                 cipher
-                    .decrypt(
-                        &nonce,
-                        Payload {
-                            msg: ciphertext,
-                            aad,
-                        },
-                    )
+                    .decrypt(&nonce, Payload { msg: ciphertext, aad })
                     .map_err(|_| HistoryError::new(HistoryHealthCategory::StorageCorrupt))
             },
         )?;
-        let event: HistoryEvent = serde_json::from_slice(&plaintext)
-            .map_err(|_| HistoryError::new(HistoryHealthCategory::StorageCorrupt))?;
+        let event: HistoryEvent =
+            serde_json::from_slice(&plaintext).map_err(|_| HistoryError::new(HistoryHealthCategory::StorageCorrupt))?;
         validate_event(&event)?;
         events.push(event);
     }
-    Ok((
-        header.clone(),
-        header_bytes.to_vec(),
-        events,
-        expected_counter,
-    ))
+    Ok((header.clone(), header_bytes.to_vec(), events, expected_counter))
 }
 
 fn validate_cose_headers(encrypted: &CoseEncrypt0) -> Result<(), HistoryError> {
     let protected = &encrypted.protected.header;
     let unprotected = &encrypted.unprotected;
-    let protected_exact = protected.alg
-        == Some(coset::Algorithm::Assigned(
-            iana::Algorithm::ChaCha20Poly1305,
-        ))
+    let protected_exact = protected.alg == Some(coset::Algorithm::Assigned(iana::Algorithm::ChaCha20Poly1305))
         && protected.crit.is_empty()
         && protected.content_type.is_none()
         && protected.key_id.is_empty()
@@ -1928,8 +1829,7 @@ fn derive_chunk_key(key: &[u8], header: &ChunkHeader) -> Result<Zeroizing<Vec<u8
     if key.len() != 32 {
         return Err(HistoryError::new(HistoryHealthCategory::KeyCorrupt));
     }
-    let salt = decode_hex_128(&header.5)
-        .ok_or_else(|| HistoryError::new(HistoryHealthCategory::StorageCorrupt))?;
+    let salt = decode_hex_128(&header.5).ok_or_else(|| HistoryError::new(HistoryHealthCategory::StorageCorrupt))?;
     let hkdf = Hkdf::<Sha256>::new(Some(&salt), key);
     let mut info = Vec::with_capacity(CHUNK_KEY_INFO.len() + header.4.len() + 8);
     info.extend_from_slice(CHUNK_KEY_INFO);
@@ -1996,8 +1896,7 @@ fn validate_event(event: &HistoryEvent) -> Result<(), HistoryError> {
     {
         return Err(HistoryError::new(HistoryHealthCategory::StorageCorrupt));
     }
-    let value = serde_json::to_value(event)
-        .map_err(|_| HistoryError::new(HistoryHealthCategory::StorageCorrupt))?;
+    let value = serde_json::to_value(event).map_err(|_| HistoryError::new(HistoryHealthCategory::StorageCorrupt))?;
     reject_forbidden_fields(&value)?;
     Ok(())
 }
@@ -2029,19 +1928,14 @@ fn valid_payload_for_event(event_type: &str, payload: &HistoryPayload) -> bool {
                     | "dom"
                     | "trusted_input"
                     | "unknown"
-            ) && delivery.as_deref().is_none_or(|value| {
-                matches!(
-                    value,
-                    "background" | "foreground" | "not_applicable" | "unknown"
-                )
-            }) && evidence_kinds.len() <= 16
+            ) && delivery
+                .as_deref()
+                .is_none_or(|value| matches!(value, "background" | "foreground" | "not_applicable" | "unknown"))
+                && evidence_kinds.len() <= 16
                 && evidence_kinds.iter().all(|value| {
                     matches!(
                         value.as_str(),
-                        "accessibility_readback"
-                            | "browser_readback"
-                            | "value_readback"
-                            | "window_change"
+                        "accessibility_readback" | "browser_readback" | "value_readback" | "window_change"
                     )
                 })
                 && escalation_kind.as_deref().is_none_or(|value| {
@@ -2059,12 +1953,8 @@ fn valid_payload_for_event(event_type: &str, payload: &HistoryPayload) -> bool {
                     )
                 })
         }
-        ("cua-driver.history.session_started.v0", HistoryPayload::Session { phase }) => {
-            phase == "started"
-        }
-        ("cua-driver.history.session_ended.v0", HistoryPayload::Session { phase }) => {
-            phase == "ended"
-        }
+        ("cua-driver.history.session_started.v0", HistoryPayload::Session { phase }) => phase == "started",
+        ("cua-driver.history.session_ended.v0", HistoryPayload::Session { phase }) => phase == "ended",
         ("cua-driver.history.access.v0", HistoryPayload::Access { operation, .. }) => {
             matches!(operation.as_str(), "agent_query" | "local_cli")
         }
@@ -2125,19 +2015,14 @@ fn reject_forbidden_fields(value: &Value) -> Result<(), HistoryError> {
 }
 
 fn sanitize_application_identity(mut identity: ApplicationIdentity) -> Option<ApplicationIdentity> {
-    identity.bundle_id = identity
-        .bundle_id
-        .and_then(|value| bounded_string(value, 160));
-    identity.display_name = identity
-        .display_name
-        .and_then(|value| bounded_string(value, 120));
+    identity.bundle_id = identity.bundle_id.and_then(|value| bounded_string(value, 160));
+    identity.display_name = identity.display_name.and_then(|value| bounded_string(value, 120));
     (identity.bundle_id.is_some() || identity.display_name.is_some()).then_some(identity)
 }
 
 fn bounded_string(value: String, max: usize) -> Option<String> {
     let value = value.trim();
-    (!value.is_empty() && value.len() <= max && !value.contains(['\n', '\r']))
-        .then(|| value.to_owned())
+    (!value.is_empty() && value.len() <= max && !value.contains(['\n', '\r'])).then(|| value.to_owned())
 }
 
 fn opaque_id(value: &str) -> String {
@@ -2232,17 +2117,14 @@ fn write_state(root: &Path, state: &PersistedState) -> Result<(), HistoryError> 
     prepare_history_root(root)?;
     let temporary = root.join("state.json.tmp");
     if temporary.exists() {
-        fs::remove_file(&temporary)
-            .map_err(|_| HistoryError::new(HistoryHealthCategory::StorageUnavailable))?;
+        fs::remove_file(&temporary).map_err(|_| HistoryError::new(HistoryHealthCategory::StorageUnavailable))?;
     }
-    let bytes = serde_json::to_vec(state)
-        .map_err(|_| HistoryError::new(HistoryHealthCategory::StorageUnavailable))?;
+    let bytes = serde_json::to_vec(state).map_err(|_| HistoryError::new(HistoryHealthCategory::StorageUnavailable))?;
     let mut file = secure_create_new_file(&temporary)?;
     file.write_all(&bytes)
         .and_then(|_| file.sync_data())
         .map_err(|_| HistoryError::new(HistoryHealthCategory::StorageUnavailable))?;
-    fs::rename(&temporary, state_path(root))
-        .map_err(|_| HistoryError::new(HistoryHealthCategory::StorageUnavailable))
+    fs::rename(&temporary, state_path(root)).map_err(|_| HistoryError::new(HistoryHealthCategory::StorageUnavailable))
 }
 
 fn history_chunk_paths(root: &Path) -> Result<Vec<PathBuf>, HistoryError> {
@@ -2250,18 +2132,13 @@ fn history_chunk_paths(root: &Path) -> Result<Vec<PathBuf>, HistoryError> {
     if !directory.exists() {
         return Ok(Vec::new());
     }
-    let entries = fs::read_dir(directory)
-        .map_err(|_| HistoryError::new(HistoryHealthCategory::StorageUnavailable))?;
+    let entries = fs::read_dir(directory).map_err(|_| HistoryError::new(HistoryHealthCategory::StorageUnavailable))?;
     let mut paths = Vec::new();
     for entry in entries {
-        let entry =
-            entry.map_err(|_| HistoryError::new(HistoryHealthCategory::StorageUnavailable))?;
+        let entry = entry.map_err(|_| HistoryError::new(HistoryHealthCategory::StorageUnavailable))?;
         let path = entry.path();
         if path.extension().and_then(|value| value.to_str()) == Some("cborseq")
-            && entry
-                .file_type()
-                .map(|kind| kind.is_file())
-                .unwrap_or(false)
+            && entry.file_type().map(|kind| kind.is_file()).unwrap_or(false)
         {
             paths.push(path);
         }
@@ -2271,8 +2148,7 @@ fn history_chunk_paths(root: &Path) -> Result<Vec<PathBuf>, HistoryError> {
 
 fn remove_history_files(root: &Path) -> Result<(), HistoryError> {
     for path in history_chunk_paths(root)? {
-        fs::remove_file(path)
-            .map_err(|_| HistoryError::new(HistoryHealthCategory::StorageUnavailable))?;
+        fs::remove_file(path).map_err(|_| HistoryError::new(HistoryHealthCategory::StorageUnavailable))?;
     }
     Ok(())
 }
@@ -2281,19 +2157,14 @@ fn prune_expired_chunks(root: &Path, retention_days: u64) -> Result<(), HistoryE
     prune_expired_chunks_except(root, retention_days, None)
 }
 
-fn prune_expired_chunks_except(
-    root: &Path,
-    retention_days: u64,
-    except: Option<&Path>,
-) -> Result<(), HistoryError> {
+fn prune_expired_chunks_except(root: &Path, retention_days: u64, except: Option<&Path>) -> Result<(), HistoryError> {
     let retention = Duration::from_secs(retention_days.saturating_mul(24 * 60 * 60));
     let now = SystemTime::now();
     for path in history_chunk_paths(root)? {
         if except.is_some_and(|except| except == path) {
             continue;
         }
-        let metadata = fs::metadata(&path)
-            .map_err(|_| HistoryError::new(HistoryHealthCategory::StorageUnavailable))?;
+        let metadata = fs::metadata(&path).map_err(|_| HistoryError::new(HistoryHealthCategory::StorageUnavailable))?;
         let modified = metadata
             .modified()
             .map_err(|_| HistoryError::new(HistoryHealthCategory::StorageUnavailable))?;
@@ -2302,8 +2173,7 @@ fn prune_expired_chunks_except(
             .map(|age| age >= retention)
             .unwrap_or(false);
         if expired {
-            fs::remove_file(path)
-                .map_err(|_| HistoryError::new(HistoryHealthCategory::StorageUnavailable))?;
+            fs::remove_file(path).map_err(|_| HistoryError::new(HistoryHealthCategory::StorageUnavailable))?;
         }
     }
     Ok(())
@@ -2333,13 +2203,11 @@ fn directory_bytes(root: &Path) -> u64 {
 }
 
 fn read_bounded(path: &Path, limit: u64) -> Result<Vec<u8>, HistoryError> {
-    let metadata = fs::metadata(path)
-        .map_err(|_| HistoryError::new(HistoryHealthCategory::StorageUnavailable))?;
+    let metadata = fs::metadata(path).map_err(|_| HistoryError::new(HistoryHealthCategory::StorageUnavailable))?;
     if metadata.len() > limit.max(1) {
         return Err(HistoryError::new(HistoryHealthCategory::QuotaReached));
     }
-    let mut file = File::open(path)
-        .map_err(|_| HistoryError::new(HistoryHealthCategory::StorageUnavailable))?;
+    let mut file = File::open(path).map_err(|_| HistoryError::new(HistoryHealthCategory::StorageUnavailable))?;
     let mut bytes = Vec::with_capacity(metadata.len() as usize);
     file.read_to_end(&mut bytes)
         .map_err(|_| HistoryError::new(HistoryHealthCategory::StorageUnavailable))?;
@@ -2360,8 +2228,7 @@ fn secure_create_dir(path: &Path) -> Result<(), HistoryError> {
 
 #[cfg(not(unix))]
 fn secure_create_dir(path: &Path) -> Result<(), HistoryError> {
-    fs::create_dir_all(path)
-        .map_err(|_| HistoryError::new(HistoryHealthCategory::StorageUnavailable))
+    fs::create_dir_all(path).map_err(|_| HistoryError::new(HistoryHealthCategory::StorageUnavailable))
 }
 
 #[cfg(unix)]
@@ -2502,11 +2369,7 @@ mod tests {
     #[test]
     fn history_tool_descriptions_are_deprecated_and_do_not_ask_for_a_first_call() {
         let temp = tempfile::tempdir().unwrap();
-        let manager = HistoryManager::new(
-            config(temp.path()),
-            Arc::new(MemoryKeyProvider::default()),
-            None,
-        );
+        let manager = HistoryManager::new(config(temp.path()), Arc::new(MemoryKeyProvider::default()), None);
         let status = HistoryStatusTool::new(Arc::clone(&manager));
         let query = HistoryQueryTool::new(manager);
         let status_description = &status.def().description;
@@ -2535,11 +2398,7 @@ mod tests {
     #[test]
     fn history_consultation_keeps_closed_schemas_and_annotations() {
         let temp = tempfile::tempdir().unwrap();
-        let manager = HistoryManager::new(
-            config(temp.path()),
-            Arc::new(MemoryKeyProvider::default()),
-            None,
-        );
+        let manager = HistoryManager::new(config(temp.path()), Arc::new(MemoryKeyProvider::default()), None);
         let status = HistoryStatusTool::new(Arc::clone(&manager));
         let query = HistoryQueryTool::new(manager);
 
@@ -2587,11 +2446,7 @@ mod tests {
     #[tokio::test]
     async fn history_query_ignores_trusted_mcp_session_metadata() {
         let temp = tempfile::tempdir().unwrap();
-        let manager = HistoryManager::new(
-            config(temp.path()),
-            Arc::new(MemoryKeyProvider::default()),
-            None,
-        );
+        let manager = HistoryManager::new(config(temp.path()), Arc::new(MemoryKeyProvider::default()), None);
         manager.enable().unwrap();
         let result = HistoryQueryTool::new(manager)
             .invoke(serde_json::json!({
@@ -2676,18 +2531,10 @@ mod tests {
     #[test]
     fn implicit_sessions_use_keyed_ids_that_can_be_queried_as_opaque_ids() {
         let temp = tempfile::tempdir().unwrap();
-        let manager = HistoryManager::new(
-            config(temp.path()),
-            Arc::new(MemoryKeyProvider::default()),
-            None,
-        );
+        let manager = HistoryManager::new(config(temp.path()), Arc::new(MemoryKeyProvider::default()), None);
         manager.enable().unwrap();
         assert!(manager
-            .begin_action(
-                "click",
-                &serde_json::json!({}),
-                Some("private-runtime-session"),
-            )
+            .begin_action("click", &serde_json::json!({}), Some("private-runtime-session"),)
             .is_some());
         manager.flush().unwrap();
         let all = manager
@@ -2732,11 +2579,7 @@ mod tests {
         );
         manager.enable().unwrap();
         let pending = manager
-            .begin_action(
-                "click",
-                &serde_json::json!({"pid": 42, "window_id": 9001}),
-                None,
-            )
+            .begin_action("click", &serde_json::json!({"pid": 42, "window_id": 9001}), None)
             .unwrap();
         manager.finish_action(pending, None, false);
         manager.flush().unwrap();
@@ -2773,16 +2616,11 @@ mod tests {
     #[test]
     fn chunk_header_encodes_nonce_prefix_as_cbor_bytes() {
         let temp = tempfile::tempdir().unwrap();
-        let manager = HistoryManager::new(
-            config(temp.path()),
-            Arc::new(MemoryKeyProvider::default()),
-            None,
-        );
+        let manager = HistoryManager::new(config(temp.path()), Arc::new(MemoryKeyProvider::default()), None);
         manager.enable().unwrap();
         manager.disable().unwrap();
         let path = history_chunk_paths(temp.path()).unwrap().pop().unwrap();
-        let value: coset::cbor::value::Value =
-            ciborium::de::from_reader(File::open(path).unwrap()).unwrap();
+        let value: coset::cbor::value::Value = ciborium::de::from_reader(File::open(path).unwrap()).unwrap();
         let coset::cbor::value::Value::Array(fields) = value else {
             panic!("history header must be a CBOR array")
         };
@@ -2879,30 +2717,17 @@ mod tests {
             .protected(protected)
             .unprotected(unprotected)
             .try_create_ciphertext(&plaintext, &header_bytes, |plaintext, aad| {
-                let nonce =
-                    Nonce::try_from(nonce.as_slice()).map_err(|_| chacha20poly1305::Error)?;
-                cipher.encrypt(
-                    &nonce,
-                    Payload {
-                        msg: plaintext,
-                        aad,
-                    },
-                )
+                let nonce = Nonce::try_from(nonce.as_slice()).map_err(|_| chacha20poly1305::Error)?;
+                cipher.encrypt(&nonce, Payload { msg: plaintext, aad })
             })
             .unwrap()
             .build();
         let mut chunk = header_bytes;
         chunk.extend(encrypted.to_tagged_vec().unwrap());
         secure_create_dir(&chunks_dir(temp.path())).unwrap();
-        fs::write(
-            chunks_dir(temp.path()).join(format!("{}.cborseq", header.5)),
-            chunk,
-        )
-        .unwrap();
+        fs::write(chunks_dir(temp.path()).join(format!("{}.cborseq", header.5)), chunk).unwrap();
 
-        let events =
-            HistoryStore::read_all(temp.path(), "test", keys.as_ref(), DEFAULT_QUOTA_BYTES)
-                .unwrap();
+        let events = HistoryStore::read_all(temp.path(), "test", keys.as_ref(), DEFAULT_QUOTA_BYTES).unwrap();
         assert_eq!(events.len(), 1);
         assert_eq!(events[0].id, event.id);
         assert_eq!(events[0].data.sequence, 1);
@@ -2911,11 +2736,7 @@ mod tests {
     #[test]
     fn privacy_validator_rejects_forbidden_field_names() {
         let temp = tempfile::tempdir().unwrap();
-        let manager = HistoryManager::new(
-            config(temp.path()),
-            Arc::new(MemoryKeyProvider::default()),
-            None,
-        );
+        let manager = HistoryManager::new(config(temp.path()), Arc::new(MemoryKeyProvider::default()), None);
         let mut event = manager.control_event(HistoryControlOperation::Enable);
         let mut value = serde_json::to_value(&event).unwrap();
         value["data"]["clipboard"] = Value::String("secret".to_owned());
@@ -2927,34 +2748,22 @@ mod tests {
     #[test]
     fn disabled_or_paused_capture_never_enqueues_actions() {
         let temp = tempfile::tempdir().unwrap();
-        let manager = HistoryManager::new(
-            config(temp.path()),
-            Arc::new(MemoryKeyProvider::default()),
-            None,
-        );
+        let manager = HistoryManager::new(config(temp.path()), Arc::new(MemoryKeyProvider::default()), None);
         assert!(manager
             .begin_action("click", &serde_json::json!({"session":"secret/path"}), None,)
             .is_none());
         manager.enable().unwrap();
         manager.pause().unwrap();
-        assert!(manager
-            .begin_action("click", &serde_json::json!({}), None)
-            .is_none());
+        assert!(manager.begin_action("click", &serde_json::json!({}), None).is_none());
     }
 
     #[test]
     fn the_next_accepted_action_reports_pending_drops() {
         let temp = tempfile::tempdir().unwrap();
-        let manager = HistoryManager::new(
-            config(temp.path()),
-            Arc::new(MemoryKeyProvider::default()),
-            None,
-        );
+        let manager = HistoryManager::new(config(temp.path()), Arc::new(MemoryKeyProvider::default()), None);
         manager.enable().unwrap();
         manager.record_drop();
-        assert!(manager
-            .begin_action("click", &serde_json::json!({}), None)
-            .is_some());
+        assert!(manager.begin_action("click", &serde_json::json!({}), None).is_some());
         manager.flush().unwrap();
         let events = manager
             .query(
@@ -2978,20 +2787,14 @@ mod tests {
     #[test]
     fn concurrent_capture_preserves_strict_stream_sequence_order() {
         let temp = tempfile::tempdir().unwrap();
-        let manager = HistoryManager::new(
-            config(temp.path()),
-            Arc::new(MemoryKeyProvider::default()),
-            None,
-        );
+        let manager = HistoryManager::new(config(temp.path()), Arc::new(MemoryKeyProvider::default()), None);
         manager.enable().unwrap();
         let mut threads = Vec::new();
         for _ in 0..8 {
             let manager = manager.clone();
             threads.push(thread::spawn(move || {
                 for _ in 0..32 {
-                    assert!(manager
-                        .begin_action("click", &serde_json::json!({}), None)
-                        .is_some());
+                    assert!(manager.begin_action("click", &serde_json::json!({}), None).is_some());
                 }
             }));
         }
@@ -3016,11 +2819,7 @@ mod tests {
     #[test]
     fn disabled_capture_remains_queryable() {
         let temp = tempfile::tempdir().unwrap();
-        let manager = HistoryManager::new(
-            config(temp.path()),
-            Arc::new(MemoryKeyProvider::default()),
-            None,
-        );
+        let manager = HistoryManager::new(config(temp.path()), Arc::new(MemoryKeyProvider::default()), None);
         manager.enable().unwrap();
         manager.disable().unwrap();
         let events = manager
@@ -3056,8 +2855,7 @@ mod tests {
 
         let wrong_key_temp = tempfile::tempdir().unwrap();
         let original_keys = Arc::new(MemoryKeyProvider::default());
-        let original_manager =
-            HistoryManager::new(config(wrong_key_temp.path()), original_keys, None);
+        let original_manager = HistoryManager::new(config(wrong_key_temp.path()), original_keys, None);
         original_manager.enable().unwrap();
         original_manager.disable().unwrap();
         drop(original_manager);
@@ -3108,8 +2906,7 @@ mod tests {
                     coset::cbor::value::Value::Bool(true),
                 )),
                 1 => {
-                    encrypted.protected.header.alg =
-                        Some(coset::Algorithm::Assigned(iana::Algorithm::A128GCM));
+                    encrypted.protected.header.alg = Some(coset::Algorithm::Assigned(iana::Algorithm::A128GCM));
                     encrypted.protected.original_data = None;
                 }
                 _ => {
@@ -3172,9 +2969,7 @@ mod tests {
             .query(HistoryQuery::default(), HistoryAccessOperation::LocalCli)
             .unwrap()
             .is_empty());
-        assert!(history_chunk_paths(disabled_temp.path())
-            .unwrap()
-            .is_empty());
+        assert!(history_chunk_paths(disabled_temp.path()).unwrap().is_empty());
 
         let active_temp = tempfile::tempdir().unwrap();
         let mut immediate = config(active_temp.path());
@@ -3186,9 +2981,7 @@ mod tests {
             .unwrap()
             .is_empty());
         assert!(active.status().enabled);
-        assert!(active
-            .begin_action("click", &serde_json::json!({}), None)
-            .is_some());
+        assert!(active.begin_action("click", &serde_json::json!({}), None).is_some());
         active.flush().unwrap();
     }
 
@@ -3407,9 +3200,7 @@ mod tests {
         let manager = HistoryManager::new(config(temp.path()), keys.clone(), None);
         manager.enable().unwrap();
         assert_eq!(
-            purge_offline(temp.path(), "test", keys.as_ref())
-                .unwrap_err()
-                .category,
+            purge_offline(temp.path(), "test", keys.as_ref()).unwrap_err().category,
             HistoryHealthCategory::WriterStopped
         );
         manager.disable().unwrap();
@@ -3484,9 +3275,7 @@ mod tests {
         let keys = MemoryKeyProvider::default();
         keys.load_or_create("test").unwrap();
         assert_eq!(
-            purge_offline(&linked_root, "test", &keys)
-                .unwrap_err()
-                .category,
+            purge_offline(&linked_root, "test", &keys).unwrap_err().category,
             HistoryHealthCategory::StorageUnavailable
         );
         assert_eq!(keys.references("test").unwrap().len(), 1);
@@ -3561,13 +3350,9 @@ mod tests {
         let admitted = HistoryManager::new(config(temp.path()), keys.clone(), None);
         assert!(!admitted.status().enabled);
         admitted.enable().unwrap();
-        let pending = admitted
-            .begin_action("click", &serde_json::json!({}), None)
-            .unwrap();
+        let pending = admitted.begin_action("click", &serde_json::json!({}), None).unwrap();
         admitted.pause().unwrap();
-        assert!(admitted
-            .begin_action("click", &serde_json::json!({}), None)
-            .is_none());
+        assert!(admitted.begin_action("click", &serde_json::json!({}), None).is_none());
         admitted.finish_action(pending, None, false);
         admitted.flush_writer().unwrap();
         drop(admitted);
@@ -3594,11 +3379,8 @@ mod tests {
     fn lifecycle_state_write_failures_do_not_create_split_brain_enablement() {
         let enable_temp = tempfile::tempdir().unwrap();
         fs::create_dir(enable_temp.path().join("state.json")).unwrap();
-        let failed_enable = HistoryManager::new(
-            config(enable_temp.path()),
-            Arc::new(MemoryKeyProvider::default()),
-            None,
-        );
+        let failed_enable =
+            HistoryManager::new(config(enable_temp.path()), Arc::new(MemoryKeyProvider::default()), None);
         assert_eq!(
             failed_enable.enable().unwrap_err().category,
             HistoryHealthCategory::StorageUnavailable

@@ -52,45 +52,48 @@ impl Tool for DebugWindowInfoTool {
     async fn invoke(&self, args: Value) -> ToolResult {
         let pid_v: u32 = match args.get("pid").and_then(|v| v.as_u64()) {
             Some(p) if p > 0 && p <= u32::MAX as u64 => p as u32,
-            _ => {
-                return ToolResult::error("debug_window_info: missing or invalid `pid`".to_string())
-            }
+            _ => return ToolResult::error("debug_window_info: missing or invalid `pid`".to_string()),
         };
 
         let outcome = tokio::task::spawn_blocking(move || -> serde_json::Value {
             use windows::core::BOOL;
             use windows::Win32::Foundation::{CloseHandle, HWND, LPARAM, TRUE};
             use windows::Win32::System::Com::{
-                CoCreateInstance, CoInitializeEx, CoUninitialize,
-                CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED,
+                CoCreateInstance, CoInitializeEx, CoUninitialize, CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED,
             };
             use windows::Win32::System::RemoteDesktop::ProcessIdToSessionId;
             use windows::Win32::System::Threading::{
-                GetCurrentProcessId, OpenProcess,
-                QueryFullProcessImageNameW, PROCESS_NAME_FORMAT,
+                GetCurrentProcessId, OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_FORMAT,
                 PROCESS_QUERY_LIMITED_INFORMATION,
             };
             use windows::Win32::UI::Accessibility::{
-                CUIAutomation, IUIAutomation,
-                UIA_InvokePatternId, UIA_TextPatternId, UIA_TogglePatternId,
-                UIA_ValuePatternId, UIA_LegacyIAccessiblePatternId,
-                UIA_SelectionItemPatternId, UIA_ExpandCollapsePatternId,
+                CUIAutomation, IUIAutomation, UIA_ExpandCollapsePatternId, UIA_InvokePatternId,
+                UIA_LegacyIAccessiblePatternId, UIA_SelectionItemPatternId, UIA_TextPatternId, UIA_TogglePatternId,
+                UIA_ValuePatternId,
             };
             use windows::Win32::UI::WindowsAndMessaging::{
-                EnumWindows, GetClassNameW, GetWindow, GetWindowTextW,
-                GetWindowThreadProcessId, IsWindowVisible, GW_OWNER,
+                EnumWindows, GetClassNameW, GetWindow, GetWindowTextW, GetWindowThreadProcessId, IsWindowVisible,
+                GW_OWNER,
             };
 
             // Helper: read class name + title
             fn class_name(h: HWND) -> Option<String> {
                 let mut buf = [0u16; 256];
                 let n = unsafe { GetClassNameW(h, &mut buf) };
-                if n <= 0 { None } else { Some(String::from_utf16_lossy(&buf[..n as usize])) }
+                if n <= 0 {
+                    None
+                } else {
+                    Some(String::from_utf16_lossy(&buf[..n as usize]))
+                }
             }
             fn window_title(h: HWND) -> Option<String> {
                 let mut buf = [0u16; 512];
                 let n = unsafe { GetWindowTextW(h, &mut buf) };
-                if n <= 0 { None } else { Some(String::from_utf16_lossy(&buf[..n as usize])) }
+                if n <= 0 {
+                    None
+                } else {
+                    Some(String::from_utf16_lossy(&buf[..n as usize]))
+                }
             }
 
             // ── Process info: session id + exe path
@@ -103,18 +106,15 @@ impl Tool for DebugWindowInfoTool {
                         let mut buf = [0u16; 1024];
                         let mut len: u32 = buf.len() as u32;
                         let ok = QueryFullProcessImageNameW(
-                            h, PROCESS_NAME_FORMAT(0),
+                            h,
+                            PROCESS_NAME_FORMAT(0),
                             windows::core::PWSTR(buf.as_mut_ptr()),
                             &mut len,
                         );
                         let _ = CloseHandle(h);
                         if ok.is_ok() && len > 0 {
                             let path = String::from_utf16_lossy(&buf[..len as usize]);
-                            let base = path
-                                .rsplit(['\\', '/'])
-                                .next()
-                                .unwrap_or(&path)
-                                .to_ascii_lowercase();
+                            let base = path.rsplit(['\\', '/']).next().unwrap_or(&path).to_ascii_lowercase();
                             (Some(path), Some(base))
                         } else {
                             (None, None)
@@ -125,7 +125,10 @@ impl Tool for DebugWindowInfoTool {
             };
 
             // ── Enumerate top-level visible windows owned by this pid
-            struct Ctx { target_pid: u32, hwnds: Vec<isize> }
+            struct Ctx {
+                target_pid: u32,
+                hwnds: Vec<isize>,
+            }
             extern "system" fn enum_cb(hwnd: HWND, lparam: LPARAM) -> BOOL {
                 unsafe {
                     let ctx = &mut *(lparam.0 as *mut Ctx);
@@ -141,17 +144,17 @@ impl Tool for DebugWindowInfoTool {
                     TRUE
                 }
             }
-            let mut ctx = Ctx { target_pid: pid_v, hwnds: vec![] };
-            let _ = unsafe {
-                EnumWindows(Some(enum_cb), LPARAM(&mut ctx as *mut Ctx as isize))
+            let mut ctx = Ctx {
+                target_pid: pid_v,
+                hwnds: vec![],
             };
+            let _ = unsafe { EnumWindows(Some(enum_cb), LPARAM(&mut ctx as *mut Ctx as isize)) };
 
             // ── Init UIA (best-effort; non-fatal if it fails)
             let mut focused_info: Option<serde_json::Value> = None;
             let coinit_ok = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED).is_ok() };
-            if let Ok(uia) = unsafe {
-                CoCreateInstance::<_, IUIAutomation>(&CUIAutomation, None, CLSCTX_INPROC_SERVER)
-            } {
+            if let Ok(uia) = unsafe { CoCreateInstance::<_, IUIAutomation>(&CUIAutomation, None, CLSCTX_INPROC_SERVER) }
+            {
                 if let Ok(focused) = unsafe { uia.GetFocusedElement() } {
                     // Patterns we care about for input routing
                     let pattern_ids = [
@@ -178,18 +181,19 @@ impl Tool for DebugWindowInfoTool {
                         .ok()
                         .map(|b| b.to_string())
                         .unwrap_or_default();
-                    let ctype = unsafe { focused.CurrentControlType() }
-                        .map(|t| t.0)
-                        .unwrap_or(0);
+                    let ctype = unsafe { focused.CurrentControlType() }.map(|t| t.0).unwrap_or(0);
                     let value_ro = if patterns.contains(&"Value") {
                         unsafe {
-                            focused.GetCurrentPattern(UIA_ValuePatternId)
+                            focused
+                                .GetCurrentPattern(UIA_ValuePatternId)
                                 .and_then(|p| p.cast::<windows::Win32::UI::Accessibility::IUIAutomationValuePattern>())
                                 .and_then(|vp| vp.CurrentIsReadOnly())
                                 .map(|b| b.as_bool())
                                 .ok()
                         }
-                    } else { None };
+                    } else {
+                        None
+                    };
                     focused_info = Some(serde_json::json!({
                         "name": name,
                         "class_name": class,
@@ -200,19 +204,21 @@ impl Tool for DebugWindowInfoTool {
                 }
             }
             if coinit_ok {
-                unsafe { CoUninitialize(); }
+                unsafe {
+                    CoUninitialize();
+                }
             }
 
             // ── Build per-window JSON
             // Use the router's own helpers so this report matches its routing.
-            let windows_json: Vec<serde_json::Value> = ctx.hwnds.iter()
+            let windows_json: Vec<serde_json::Value> = ctx
+                .hwnds
+                .iter()
                 .map(|&h| {
                     let hwnd = HWND(h as *mut _);
                     let cls = class_name(hwnd);
                     let title = window_title(hwnd);
-                    let xaml_class_match = cls.as_deref()
-                        .map(crate::input::is_xaml_host_class)
-                        .unwrap_or(false);
+                    let xaml_class_match = cls.as_deref().map(crate::input::is_xaml_host_class).unwrap_or(false);
                     let xaml_descendant_match = crate::input::has_xaml_descendant_window(h as u64);
                     serde_json::json!({
                         "hwnd": h,
@@ -228,7 +234,9 @@ impl Tool for DebugWindowInfoTool {
                 .as_deref()
                 .map(crate::input::is_packaged_exe_path)
                 .unwrap_or(false);
-            let exe_descendant_evidence = ctx.hwnds.iter()
+            let exe_descendant_evidence = ctx
+                .hwnds
+                .iter()
                 .any(|&h| crate::input::has_xaml_descendant_window(h as u64));
             // An unambiguous UWP basename decides alone; an ambiguous one
             // (`notepad.exe`) needs corroboration — see `AMBIGUOUS_XAML_HOST_EXES`.
@@ -259,7 +267,8 @@ impl Tool for DebugWindowInfoTool {
                 "xaml_routing_recommended": exe_xaml_match
                     || ctx.hwnds.iter().any(|&h| crate::input::is_xaml_host_hwnd(h as u64)),
             })
-        }).await;
+        })
+        .await;
 
         match outcome {
             Ok(j) => {

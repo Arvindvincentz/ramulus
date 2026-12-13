@@ -58,10 +58,7 @@ fn main() {
     println!("Missing-pid err OK: {e1:?}");
 
     // 2. Missing keys.
-    let r2 = req(
-        &mut pipe,
-        r#"{"method":"call","name":"hotkey","args":{"pid":1}}"#,
-    );
+    let r2 = req(&mut pipe, r#"{"method":"call","name":"hotkey","args":{"pid":1}}"#);
     let v2: serde_json::Value = serde_json::from_str(r2.trim()).unwrap();
     let e2 = extract_text(&v2);
     assert!(
@@ -72,10 +69,7 @@ fn main() {
 
     // 3. Real hotkey against Chrome — ctrl+end (scroll to bottom; harmless).
     // Foreground: a background chord is refused on these targets (#7711).
-    let lw = req(
-        &mut pipe,
-        r#"{"method":"call","name":"list_windows","args":{}}"#,
-    );
+    let lw = req(&mut pipe, r#"{"method":"call","name":"list_windows","args":{}}"#);
     let lwv: serde_json::Value = serde_json::from_str(lw.trim()).unwrap();
     let wins = lwv
         .pointer("/result/structuredContent/windows")
@@ -93,10 +87,7 @@ fn main() {
         })
         .expect("no target");
     let pid = target.pointer("/pid").and_then(|n| n.as_u64()).unwrap();
-    let wid = target
-        .pointer("/window_id")
-        .and_then(|n| n.as_u64())
-        .unwrap();
+    let wid = target.pointer("/window_id").and_then(|n| n.as_u64()).unwrap();
     let hk = format!(
         r#"{{"method":"call","name":"hotkey","args":{{"pid":{pid},"window_id":{wid},"keys":["ctrl","end"],"delivery_mode":"foreground"}}}}"#
     );

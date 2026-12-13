@@ -30,8 +30,8 @@ use std::time::{Duration, Instant};
 use ramulus_computer_core::damage_settle::{frame_digest, Armed, DamageSignal, Region};
 use screencapturekit::cm::SCFrameStatus;
 use screencapturekit::prelude::{
-    CGRect, CMSampleBuffer, CMSampleBufferExt, CMSampleBufferSCExt, CMTime, ErrorHandler,
-    SCContentFilter, SCShareableContent, SCStream, SCStreamConfiguration, SCStreamOutputType,
+    CGRect, CMSampleBuffer, CMSampleBufferExt, CMSampleBufferSCExt, CMTime, ErrorHandler, SCContentFilter,
+    SCShareableContent, SCStream, SCStreamConfiguration, SCStreamOutputType,
 };
 
 use crate::windows::WindowBounds;
@@ -176,21 +176,12 @@ pub(crate) fn stop_watcher_for_display(display_id: u32) {
 /// still starting or stopping), or when capture is not allowed; the caller
 /// then sleeps the fixed time.
 pub fn arm_for_window(bounds: &WindowBounds) -> Option<Armed> {
-    if !crate::permissions::status::screen_recording_granted()
-        || !crate::capture_consent::direct_capture_consented()
-    {
+    if !crate::permissions::status::screen_recording_granted() || !crate::capture_consent::direct_capture_consented() {
         return None;
     }
-    let display = display_at(
-        bounds.x + bounds.width / 2.0,
-        bounds.y + bounds.height / 2.0,
-    )?;
+    let display = display_at(bounds.x + bounds.width / 2.0, bounds.y + bounds.height / 2.0)?;
     let mut watchers = watchers();
-    if let Some(ext) = watchers
-        .external
-        .iter()
-        .find(|ext| ext.display_id == display)
-    {
+    if let Some(ext) = watchers.external.iter().find(|ext| ext.display_id == display) {
         let region = ext.region(bounds);
         let signal = Arc::clone(&ext.signal);
         let snapshot = Arc::clone(&ext.snapshot_digest);
@@ -254,8 +245,7 @@ fn start_watching(display_id: u32) {
 }
 
 fn start(display_id: u32) -> anyhow::Result<Watcher> {
-    let content = SCShareableContent::get()
-        .map_err(|e| anyhow::anyhow!("SCShareableContent::get failed: {e}"))?;
+    let content = SCShareableContent::get().map_err(|e| anyhow::anyhow!("SCShareableContent::get failed: {e}"))?;
     let display = content
         .displays()
         .into_iter()
@@ -272,9 +262,8 @@ fn start(display_id: u32) -> anyhow::Result<Watcher> {
         .with_excluding_applications(&own_app.iter().collect::<Vec<_>>(), &[])
         .build();
 
-    let height = (u64::from(WATCH_WIDTH) * u64::from(display.height())
-        / u64::from(display.width().max(1)))
-    .max(1) as u32;
+    let height =
+        (u64::from(WATCH_WIDTH) * u64::from(display.height()) / u64::from(display.width().max(1))).max(1) as u32;
     let config = SCStreamConfiguration::new()
         .with_width(WATCH_WIDTH)
         .with_height(height)

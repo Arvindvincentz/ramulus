@@ -151,9 +151,7 @@ fn list_windows_inner(filter_pid: Option<u32>) -> Result<Vec<WindowInfo>> {
         let (x, y, w, h) = if let Some(g) = geom {
             // Translate to root coordinates.
             let trans = conn.translate_coordinates(xid, root, 0, 0)?.reply().ok();
-            let (rx, ry) = trans
-                .map(|t| (t.dst_x as i32, t.dst_y as i32))
-                .unwrap_or((0, 0));
+            let (rx, ry) = trans.map(|t| (t.dst_x as i32, t.dst_y as i32)).unwrap_or((0, 0));
             (rx, ry, g.width as u32, g.height as u32)
         } else {
             (0, 0, 0, 0)
@@ -203,10 +201,7 @@ fn window_is_listable(source: WindowSource, title: &str) -> bool {
     source != WindowSource::RootChildren || !title.trim().is_empty()
 }
 
-pub(crate) fn get_window_list(
-    conn: &RustConnection,
-    root: Window,
-) -> Result<(Vec<Window>, WindowSource)> {
+pub(crate) fn get_window_list(conn: &RustConnection, root: Window) -> Result<(Vec<Window>, WindowSource)> {
     let mut ewmh = false;
     let atoms = [
         ("_NET_CLIENT_LIST_STACKING", WindowSource::ClientList),
@@ -219,10 +214,7 @@ pub(crate) fn get_window_list(
                 .reply()
             {
                 ewmh |= reply.type_ != x11rb::NONE;
-                let windows: Vec<Window> = reply
-                    .value32()
-                    .map(|iter| iter.collect())
-                    .unwrap_or_default();
+                let windows: Vec<Window> = reply.value32().map(|iter| iter.collect()).unwrap_or_default();
                 if client_list_property(reply.type_, windows.as_slice()).is_some() {
                     return Ok((windows, source));
                 }
@@ -249,10 +241,7 @@ pub(crate) fn get_window_list(
             .into_iter()
             .zip(windows)
             .map(|((attrs, wm, tree), &w)| {
-                let valid = attrs
-                    .reply()
-                    .ok()
-                    .is_some_and(|a| a.map_state == MapState::VIEWABLE)
+                let valid = attrs.reply().ok().is_some_and(|a| a.map_state == MapState::VIEWABLE)
                     && wm.reply().ok().is_some_and(|r| {
                         valid_wm_state(
                             r.value32()
@@ -264,20 +253,14 @@ pub(crate) fn get_window_list(
                 let client = if valid {
                     let owner = conn.get_property(false, w, pid, AtomEnum::CARDINAL, 0, 1)?;
                     let title = conn.get_property(false, w, name, AtomEnum::ANY, 0, 1024)?;
-                    let legacy =
-                        conn.get_property(false, w, AtomEnum::WM_NAME, AtomEnum::ANY, 0, 1024)?;
-                    let owner = owner
-                        .reply()
-                        .ok()
-                        .and_then(|r| r.value32().and_then(|mut v| v.next()));
+                    let legacy = conn.get_property(false, w, AtomEnum::WM_NAME, AtomEnum::ANY, 0, 1024)?;
+                    let owner = owner.reply().ok().and_then(|r| r.value32().and_then(|mut v| v.next()));
                     let title = title
                         .reply()
                         .ok()
                         .filter(|r| !r.value.is_empty())
                         .or_else(|| legacy.reply().ok());
-                    title.is_some_and(|r| {
-                        client_has_identity(owner, &String::from_utf8_lossy(&r.value))
-                    })
+                    title.is_some_and(|r| client_has_identity(owner, &String::from_utf8_lossy(&r.value)))
                 } else {
                     false
                 };
@@ -375,13 +358,7 @@ pub fn set_window_frame(
         32,
         xid,
         atom,
-        ClientMessageData::from([
-            fields | source_indication,
-            x as u32,
-            y as u32,
-            width,
-            height,
-        ]),
+        ClientMessageData::from([fields | source_indication, x as u32, y as u32, width, height]),
     );
     let mutation_error = conn
         .send_event(
@@ -411,8 +388,7 @@ pub fn set_window_frame(
             break;
         }
         std::thread::sleep(
-            std::time::Duration::from_millis(40)
-                .min(deadline.saturating_duration_since(std::time::Instant::now())),
+            std::time::Duration::from_millis(40).min(deadline.saturating_duration_since(std::time::Instant::now())),
         );
     }
     let confirmed = observed
@@ -465,14 +441,7 @@ pub fn transient_for(xid: u64) -> Option<u64> {
     let (conn, screen_num) = RustConnection::connect(None).ok()?;
     let root = conn.setup().roots[screen_num].root;
     let reply = conn
-        .get_property(
-            false,
-            xid,
-            AtomEnum::WM_TRANSIENT_FOR,
-            AtomEnum::WINDOW,
-            0,
-            1,
-        )
+        .get_property(false, xid, AtomEnum::WM_TRANSIENT_FOR, AtomEnum::WINDOW, 0, 1)
         .ok()?
         .reply()
         .ok()?;
@@ -566,12 +535,7 @@ pub fn pick_pid_window(
     }
     on_screen
         .iter()
-        .max_by_key(|w| {
-            (
-                u64::from(w.width) * u64::from(w.height),
-                w.z_index.unwrap_or(0),
-            )
-        })
+        .max_by_key(|w| (u64::from(w.width) * u64::from(w.height), w.z_index.unwrap_or(0)))
         .map(|w| w.xid)
 }
 
@@ -584,11 +548,7 @@ pub fn window_info(xid: u64) -> Option<WindowInfo> {
     let root = conn.setup().roots[screen_num].root;
     let attributes = conn.get_window_attributes(window).ok()?.reply().ok()?;
     let geom = conn.get_geometry(window).ok()?.reply().ok()?;
-    let trans = conn
-        .translate_coordinates(window, root, 0, 0)
-        .ok()?
-        .reply()
-        .ok()?;
+    let trans = conn.translate_coordinates(window, root, 0, 0).ok()?.reply().ok()?;
     let pid = get_window_pid(&conn, window).ok().flatten();
     let title = get_window_title(&conn, window).unwrap_or_default();
     let app_name = get_window_class(&conn, window)
@@ -613,8 +573,7 @@ pub fn window_info(xid: u64) -> Option<WindowInfo> {
 /// Alt+F4 does through mutter's passive grab, which a virtual keyboard cannot
 /// reach. Only a window of `pid` is accepted.
 pub fn close_window(xid: u64, pid: u32) -> Result<()> {
-    let window =
-        u32::try_from(xid).map_err(|_| anyhow::anyhow!("window_id is out of X11 range"))?;
+    let window = u32::try_from(xid).map_err(|_| anyhow::anyhow!("window_id is out of X11 range"))?;
     let (conn, screen_num) = RustConnection::connect(None)?;
     let root = conn.setup().roots[screen_num].root;
     match OwnerResolver::new(&conn).owner_pid(window) {
@@ -623,12 +582,7 @@ pub fn close_window(xid: u64, pid: u32) -> Result<()> {
         None => anyhow::bail!("window_id {xid} has no verifiable owner pid ({UNATTRIBUTED_OWNER})"),
     }
     let atom = get_atom(&conn, "_NET_CLOSE_WINDOW")?;
-    let event = ClientMessageEvent::new(
-        32,
-        window,
-        atom,
-        ClientMessageData::from([0u32, 1u32, 0, 0, 0]),
-    );
+    let event = ClientMessageEvent::new(32, window, atom, ClientMessageData::from([0u32, 1u32, 0, 0, 0]));
     conn.send_event(
         false,
         root,
@@ -648,10 +602,8 @@ pub fn window_is_modal(xid: u64) -> bool {
     let Ok((conn, _)) = RustConnection::connect(None) else {
         return false;
     };
-    let (Ok(state_atom), Ok(modal_atom)) = (
-        get_atom(&conn, "_NET_WM_STATE"),
-        get_atom(&conn, "_NET_WM_STATE_MODAL"),
-    ) else {
+    let (Ok(state_atom), Ok(modal_atom)) = (get_atom(&conn, "_NET_WM_STATE"), get_atom(&conn, "_NET_WM_STATE_MODAL"))
+    else {
         return false;
     };
     conn.get_property(false, xid, state_atom, AtomEnum::ATOM, 0, 64)
@@ -742,8 +694,7 @@ impl<'c> OwnerResolver<'c> {
 
     fn xres_pid(&self, window: Window) -> Option<u32> {
         use crate::x11_client_pid::{
-            client_base, client_machine_is_local, select_owner_pid, xres_supports_client_ids,
-            XresClientValue,
+            client_base, client_machine_is_local, select_owner_pid, xres_supports_client_ids, XresClientValue,
         };
         let available = *self.xres.get_or_init(|| {
             self.conn
@@ -803,14 +754,7 @@ impl<'c> OwnerResolver<'c> {
 /// `WM_CLIENT_MACHINE`, `None` when unset. Errors when the window is gone.
 fn get_client_machine(conn: &RustConnection, window: Window) -> Result<Option<String>> {
     let reply = conn
-        .get_property(
-            false,
-            window,
-            AtomEnum::WM_CLIENT_MACHINE,
-            AtomEnum::ANY,
-            0,
-            256,
-        )?
+        .get_property(false, window, AtomEnum::WM_CLIENT_MACHINE, AtomEnum::ANY, 0, 256)?
         .reply()?;
     if reply.type_ == x11rb::NONE {
         return Ok(None);
@@ -823,10 +767,7 @@ pub(crate) fn get_window_title(conn: &RustConnection, window: Window) -> Result<
     // Try _NET_WM_NAME (UTF-8) first.
     if let Ok(atom) = get_atom(conn, "_NET_WM_NAME") {
         if let Ok(utf8_atom) = get_atom(conn, "UTF8_STRING") {
-            if let Ok(reply) = conn
-                .get_property(false, window, atom, utf8_atom, 0, 1024)?
-                .reply()
-            {
+            if let Ok(reply) = conn.get_property(false, window, atom, utf8_atom, 0, 1024)?.reply() {
                 if !reply.value.is_empty() {
                     return Ok(String::from_utf8_lossy(&reply.value).into_owned());
                 }
@@ -962,15 +903,13 @@ mod tests {
         })
         .unwrap();
         assert!(clients.is_none());
-        let selected = clients
-            .filter(|clients| !clients.is_empty())
-            .unwrap_or_else(|| {
-                roots
-                    .iter()
-                    .copied()
-                    .filter(|_| fallback_window_is_listable(MapState::VIEWABLE))
-                    .collect()
-            });
+        let selected = clients.filter(|clients| !clients.is_empty()).unwrap_or_else(|| {
+            roots
+                .iter()
+                .copied()
+                .filter(|_| fallback_window_is_listable(MapState::VIEWABLE))
+                .collect()
+        });
         assert_eq!(selected, roots);
     }
 
@@ -1008,10 +947,7 @@ mod tests {
         assert!(window_is_listable(WindowSource::ClientList, ""));
         assert!(window_is_listable(WindowSource::ClientList, "Save Changes"));
         assert!(window_is_listable(WindowSource::UnorderedClientList, ""));
-        assert!(window_is_listable(
-            WindowSource::RootChildren,
-            "Save Changes"
-        ));
+        assert!(window_is_listable(WindowSource::RootChildren, "Save Changes"));
         assert!(!window_is_listable(WindowSource::RootChildren, " "));
     }
 
@@ -1057,10 +993,7 @@ mod tests {
         // GIMP-style separate-process export dialog: xid 90 belongs to pid 999
         // (not the target pid 7) but is WM_TRANSIENT_FOR the target's own
         // window (10).
-        let windows = vec![
-            win(10, Some(7), "GIMP"),
-            win(90, Some(999), "Export Image as JPEG"),
-        ];
+        let windows = vec![win(10, Some(7), "GIMP"), win(90, Some(999), "Export Image as JPEG")];
         let cross = list_cross_pid_transient_windows_with(7, windows, |xid| match xid {
             90 => Some(10),
             _ => None,
@@ -1112,8 +1045,7 @@ mod tests {
     #[test]
     fn no_own_windows_for_the_pid_yields_nothing_to_correlate_against() {
         let windows = vec![win(90, Some(999), "orphan dialog")];
-        let cross =
-            list_cross_pid_transient_windows_with(7, windows, |xid| (xid == 90).then_some(10));
+        let cross = list_cross_pid_transient_windows_with(7, windows, |xid| (xid == 90).then_some(10));
         assert!(cross.is_empty());
     }
 }

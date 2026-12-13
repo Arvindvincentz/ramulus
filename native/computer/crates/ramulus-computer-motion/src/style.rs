@@ -97,10 +97,7 @@ impl MotionStyle {
                 ripple: true,
                 ..none
             },
-            Self::Adaptive => ResolvedEffects {
-                squish: true,
-                ..none
-            },
+            Self::Adaptive => ResolvedEffects { squish: true, ..none },
             Self::Classic => none,
         }
     }
@@ -156,9 +153,7 @@ impl MotionTiming {
     }
 
     pub fn parse(value: &str) -> Option<Self> {
-        Self::ALL
-            .into_iter()
-            .find(|timing| timing.as_str() == value)
+        Self::ALL.into_iter().find(|timing| timing.as_str() == value)
     }
 
     /// Minimum move time of the floor modes (`relaxed`, `steady`, `calm`).

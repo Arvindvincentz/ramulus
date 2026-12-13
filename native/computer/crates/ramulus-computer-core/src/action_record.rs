@@ -20,11 +20,7 @@ pub enum ActionEffect {
 /// Classify an idempotent native mutation using an independent value readback.
 /// A missing readback never confirms success, while a readable unchanged value
 /// is stronger evidence of a no-op than of an unknown outcome.
-pub fn effect_from_value_readback(
-    confirmed: bool,
-    changed: bool,
-    readback_available: bool,
-) -> ActionEffect {
+pub fn effect_from_value_readback(confirmed: bool, changed: bool, readback_available: bool) -> ActionEffect {
     if confirmed && readback_available {
         ActionEffect::Confirmed
     } else if changed || !readback_available {
@@ -176,9 +172,7 @@ impl ActionTransport {
             | Self::LinuxWaylandVirtualPointer
             | Self::LinuxHyprlandForegroundInput
             | Self::LinuxCuaCompositorInject => ActionRoute::GlobalInput,
-            Self::WindowsSetWindowPos | Self::LinuxX11ConfigureWindow | Self::MacosAppleEvent => {
-                ActionRoute::SystemApi
-            }
+            Self::WindowsSetWindowPos | Self::LinuxX11ConfigureWindow | Self::MacosAppleEvent => ActionRoute::SystemApi,
             Self::BrowserCdpRuntimeFunction => ActionRoute::Dom,
             Self::BrowserCdpInputMouse | Self::BrowserCdpInputKey => ActionRoute::TrustedInput,
         }
@@ -278,11 +272,7 @@ pub struct ActionExecutionRecord {
 }
 
 impl ActionExecutionRecord {
-    pub fn new(
-        effect: ActionEffect,
-        transport: ActionTransport,
-        requested_delivery: RequestedDelivery,
-    ) -> Self {
+    pub fn new(effect: ActionEffect, transport: ActionTransport, requested_delivery: RequestedDelivery) -> Self {
         Self {
             effect,
             transport,
@@ -311,11 +301,7 @@ impl ActionExecutionRecord {
     /// so the effect is unverifiable and no app delivery applies, whether the
     /// user's real pointer or only the drawn agent cursor moved.
     pub fn cursor_move(transport: ActionTransport, args: &serde_json::Value) -> Self {
-        let mut record = Self::new(
-            ActionEffect::Unverifiable,
-            transport,
-            requested_delivery(args),
-        );
+        let mut record = Self::new(ActionEffect::Unverifiable, transport, requested_delivery(args));
         record.actual_delivery = Some(ActualDelivery::NotApplicable);
         record
     }
@@ -325,9 +311,7 @@ impl ActionExecutionRecord {
             ActionEffect::Confirmed if projected_evidence(&self.evidence).is_none() => {
                 Err(ActionRecordValidationError::ConfirmedRequiresEvidence)
             }
-            ActionEffect::Partial
-                if self.actual_delivery.is_none() || self.delivered_count.is_none() =>
-            {
+            ActionEffect::Partial if self.actual_delivery.is_none() || self.delivered_count.is_none() => {
                 Err(ActionRecordValidationError::PartialRequiresDeliveredCount)
             }
             ActionEffect::Refused if self.actual_delivery.is_some() => {
@@ -340,9 +324,7 @@ impl ActionExecutionRecord {
         }
     }
 
-    pub fn stable_projection(
-        &self,
-    ) -> Result<ActionOutcomeProjection, ActionRecordValidationError> {
+    pub fn stable_projection(&self) -> Result<ActionOutcomeProjection, ActionRecordValidationError> {
         self.validate()?;
         Ok(ActionOutcomeProjection {
             effect: self.effect,
@@ -360,9 +342,7 @@ impl ActionExecutionRecord {
     /// record. This is intentionally constructive: request data, raw
     /// transports, diagnostic detail, and non-publishable evidence never
     /// enter the value that is serialized for MCP or SDK clients.
-    pub fn public_result(
-        &self,
-    ) -> Result<ramulus_computer_contract::ActionResult, ActionRecordValidationError> {
+    pub fn public_result(&self) -> Result<ramulus_computer_contract::ActionResult, ActionRecordValidationError> {
         let projection = self.stable_projection()?;
         Ok(ramulus_computer_contract::ActionResult {
             effect: match projection.effect {
@@ -384,15 +364,9 @@ impl ActionExecutionRecord {
                 .delivery
                 .map(|delivery| ramulus_computer_contract::ActionDelivery {
                     mode: match delivery.actual {
-                        ActualDelivery::Background => {
-                            ramulus_computer_contract::ActionDeliveryMode::Background
-                        }
-                        ActualDelivery::Foreground => {
-                            ramulus_computer_contract::ActionDeliveryMode::Foreground
-                        }
-                        ActualDelivery::NotApplicable => {
-                            ramulus_computer_contract::ActionDeliveryMode::NotApplicable
-                        }
+                        ActualDelivery::Background => ramulus_computer_contract::ActionDeliveryMode::Background,
+                        ActualDelivery::Foreground => ramulus_computer_contract::ActionDeliveryMode::Foreground,
+                        ActualDelivery::NotApplicable => ramulus_computer_contract::ActionDeliveryMode::NotApplicable,
                         ActualDelivery::Unknown => ramulus_computer_contract::ActionDeliveryMode::Unknown,
                     },
                     delivered_count: delivery.delivered_count,
@@ -416,28 +390,22 @@ impl ActionExecutionRecord {
                     .collect()
             }),
             escalation: projection.escalation.map(|escalation| {
-                use ramulus_computer_contract::{
-                    ActionEscalation, ActionEscalationReason, ActionEscalationTarget,
-                };
+                use ramulus_computer_contract::{ActionEscalation, ActionEscalationReason, ActionEscalationTarget};
 
                 let (target, reason) = match escalation.kind {
-                    EscalationKind::ActivateTarget
-                    | EscalationKind::RetryWithForegroundDelivery => (
+                    EscalationKind::ActivateTarget | EscalationKind::RetryWithForegroundDelivery => (
                         ActionEscalationTarget::Foreground,
                         ActionEscalationReason::DeliveryFailed,
                     ),
-                    EscalationKind::RetryWithPixelTarget => (
-                        ActionEscalationTarget::Pixel,
-                        ActionEscalationReason::EffectUnconfirmed,
-                    ),
-                    EscalationKind::RetryWithPageAction => (
-                        ActionEscalationTarget::Page,
-                        ActionEscalationReason::EffectUnconfirmed,
-                    ),
-                    EscalationKind::RefreshPageState => (
-                        ActionEscalationTarget::Page,
-                        ActionEscalationReason::RouteUnavailable,
-                    ),
+                    EscalationKind::RetryWithPixelTarget => {
+                        (ActionEscalationTarget::Pixel, ActionEscalationReason::EffectUnconfirmed)
+                    }
+                    EscalationKind::RetryWithPageAction => {
+                        (ActionEscalationTarget::Page, ActionEscalationReason::EffectUnconfirmed)
+                    }
+                    EscalationKind::RefreshPageState => {
+                        (ActionEscalationTarget::Page, ActionEscalationReason::RouteUnavailable)
+                    }
                     EscalationKind::RequestPermission | EscalationKind::ElevateAccess => (
                         ActionEscalationTarget::Session,
                         ActionEscalationReason::PermissionRequired,
@@ -467,14 +435,13 @@ impl ActionExecutionRecord {
             // data.
             summary: None,
             error: match projection.effect {
-                ActionEffect::Refused => {
-                    self.refusal
-                        .as_ref()
-                        .map(|refusal| ramulus_computer_contract::ActionError {
-                            code: refusal.code.clone(),
-                            hint: refusal.hint.clone(),
-                        })
-                }
+                ActionEffect::Refused => self
+                    .refusal
+                    .as_ref()
+                    .map(|refusal| ramulus_computer_contract::ActionError {
+                        code: refusal.code.clone(),
+                        hint: refusal.hint.clone(),
+                    }),
                 _ => None,
             },
             // The dispatch seam adds these after the record is projected.
@@ -492,11 +459,7 @@ impl ActionExecutionRecord {
     /// `Unknown` rather than copying a requested delivery mode when the old
     /// payload did not prove what actually happened. Platform producers can
     /// attach a richer record directly as they are migrated.
-    pub fn from_legacy(
-        tool_name: &str,
-        args: &serde_json::Value,
-        structured: &serde_json::Value,
-    ) -> Option<Self> {
+    pub fn from_legacy(tool_name: &str, args: &serde_json::Value, structured: &serde_json::Value) -> Option<Self> {
         if !is_action_tool(tool_name) {
             return None;
         }
@@ -540,9 +503,7 @@ impl ActionExecutionRecord {
             });
         }
         if let Some(escalation) = structured.get("escalation") {
-            let recommendation = escalation
-                .get("recommended")
-                .and_then(serde_json::Value::as_str);
+            let recommendation = escalation.get("recommended").and_then(serde_json::Value::as_str);
             let kind = match recommendation {
                 Some("foreground") => Some(EscalationKind::RetryWithForegroundDelivery),
                 Some("px" | "pixel") => Some(EscalationKind::RetryWithPixelTarget),
@@ -563,10 +524,7 @@ impl ActionExecutionRecord {
         // Producers may declare explicit evidence items (`{kind, detail}`);
         // only the kinds the public contract publishes can carry a
         // `confirmed` effect (screenshot comparisons stay internal).
-        if let Some(items) = structured
-            .get("evidence")
-            .and_then(serde_json::Value::as_array)
-        {
+        if let Some(items) = structured.get("evidence").and_then(serde_json::Value::as_array) {
             for item in items {
                 let kind = match item.get("kind").and_then(serde_json::Value::as_str) {
                     Some("accessibility_readback") => EvidenceKind::AccessibilityReadback,
@@ -647,10 +605,7 @@ pub fn is_action_tool(tool_name: &str) -> bool {
 }
 
 fn requested_delivery(args: &serde_json::Value) -> RequestedDelivery {
-    match args
-        .get("delivery_mode")
-        .and_then(serde_json::Value::as_str)
-    {
+    match args.get("delivery_mode").and_then(serde_json::Value::as_str) {
         Some("foreground") => RequestedDelivery::Foreground,
         Some("background") => RequestedDelivery::Background,
         _ if args.get("scope").and_then(serde_json::Value::as_str) == Some("desktop") => {
@@ -669,11 +624,7 @@ fn legacy_refusal(structured: &serde_json::Value) -> Option<ActionRefusal> {
         .and_then(serde_json::Value::as_str)?;
     let hint = ["/refusal/hint", "/refusal/message", "/hint", "/message"]
         .iter()
-        .find_map(|pointer| {
-            structured
-                .pointer(pointer)
-                .and_then(serde_json::Value::as_str)
-        })
+        .find_map(|pointer| structured.pointer(pointer).and_then(serde_json::Value::as_str))
         .map(str::to_owned);
     Some(ActionRefusal {
         code: code.to_owned(),
@@ -707,25 +658,17 @@ fn legacy_has_publishable_readback(tool_name: &str, structured: &serde_json::Val
             .get("evidence")
             .and_then(serde_json::Value::as_array)
             .is_some_and(|evidence| {
-                evidence.iter().any(|item| {
-                    item.get("kind").and_then(serde_json::Value::as_str)
-                        == Some("accessibility_readback")
-                })
+                evidence
+                    .iter()
+                    .any(|item| item.get("kind").and_then(serde_json::Value::as_str) == Some("accessibility_readback"))
             });
 
     (value_readback_tool || click_selection_readback)
-        && structured
-            .get("verified")
-            .and_then(serde_json::Value::as_bool)
-            == Some(true)
+        && structured.get("verified").and_then(serde_json::Value::as_bool) == Some(true)
         && structured.get("effect").and_then(serde_json::Value::as_str) == Some("confirmed")
 }
 
-fn transport_from_legacy(
-    tool_name: &str,
-    args: &serde_json::Value,
-    raw_path: Option<&str>,
-) -> Option<ActionTransport> {
+fn transport_from_legacy(tool_name: &str, args: &serde_json::Value, raw_path: Option<&str>) -> Option<ActionTransport> {
     let path = raw_path.unwrap_or("");
     let transport = match path {
         "ax" | "ax_fg" => {
@@ -760,18 +703,15 @@ fn transport_from_legacy(
         // set_value's keyboard fallback on Linux: the field (or combo box)
         // is clicked open with the session's MPX pointer, or with XTest in
         // the foreground, and typed into or picked from.
-        "mpx_uinput" | "mpx_pointer" | "click_type_mpx" | "click_select_mpx" => {
-            ActionTransport::LinuxX11MpxUinput
-        }
+        "mpx_uinput" | "mpx_pointer" | "click_type_mpx" | "click_select_mpx" => ActionTransport::LinuxX11MpxUinput,
         "click_type_fg" | "click_select_fg" => ActionTransport::LinuxXTest,
         "x11_xsendevent" => ActionTransport::LinuxXSendEvent,
-        "x11_pixel" | "x11_pixel_fg" | "x11_xtest_fg" | "xtest" | "xtest_desktop"
-        | "xtest_core_grab" => ActionTransport::LinuxXTest,
+        "x11_pixel" | "x11_pixel_fg" | "x11_xtest_fg" | "xtest" | "xtest_desktop" | "xtest_core_grab" => {
+            ActionTransport::LinuxXTest
+        }
         "wayland_activate" | "wayland_focused" => ActionTransport::LinuxLibei,
         "wayland_desktop" => ActionTransport::LinuxWaylandVirtualPointer,
-        "cua_compositor_inject" | "wayland_cua_compositor" => {
-            ActionTransport::LinuxCuaCompositorInject
-        }
+        "cua_compositor_inject" | "wayland_cua_compositor" => ActionTransport::LinuxCuaCompositorInject,
         "hid" | "cgevent_hid" | "cgevent_fg" => ActionTransport::MacosCgEventHid,
         // A GTK 3 app held AppKit-active by the activation event, with the
         // click posted to its pid as NSEvent-built events.
@@ -780,11 +720,7 @@ fn transport_from_legacy(
         // main process (CDP Input or sendInputEvent).
         "trusted" => ActionTransport::BrowserCdpInputMouse,
         "cgevent" => {
-            if args
-                .get("delivery_mode")
-                .and_then(serde_json::Value::as_str)
-                == Some("foreground")
-            {
+            if args.get("delivery_mode").and_then(serde_json::Value::as_str) == Some("foreground") {
                 ActionTransport::MacosCgEventHid
             } else {
                 ActionTransport::MacosCgEventPid
@@ -792,10 +728,7 @@ fn transport_from_legacy(
         }
         "key_events" | "key_events_fg" => {
             let foreground = path.ends_with("_fg")
-                || args
-                    .get("delivery_mode")
-                    .and_then(serde_json::Value::as_str)
-                    == Some("foreground");
+                || args.get("delivery_mode").and_then(serde_json::Value::as_str) == Some("foreground");
             if cfg!(target_os = "macos") {
                 if foreground {
                     ActionTransport::MacosCgEventHid
@@ -818,21 +751,13 @@ fn transport_from_legacy(
         }
         "pixel" => {
             if cfg!(target_os = "macos") {
-                if args
-                    .get("delivery_mode")
-                    .and_then(serde_json::Value::as_str)
-                    == Some("foreground")
-                {
+                if args.get("delivery_mode").and_then(serde_json::Value::as_str) == Some("foreground") {
                     ActionTransport::MacosCgEventHid
                 } else {
                     ActionTransport::MacosCgEventPid
                 }
             } else if cfg!(target_os = "windows") {
-                if args
-                    .get("delivery_mode")
-                    .and_then(serde_json::Value::as_str)
-                    == Some("foreground")
-                {
+                if args.get("delivery_mode").and_then(serde_json::Value::as_str) == Some("foreground") {
                     ActionTransport::WindowsSendInput
                 } else {
                     ActionTransport::WindowsTargetedInjection
@@ -857,19 +782,11 @@ fn transport_from_legacy(
                 ActionTransport::LinuxXTest
             }
         }
-        "" if matches!(
-            tool_name,
-            "type_text" | "type_text_chars" | "press_key" | "hotkey"
-        ) =>
-        {
+        "" if matches!(tool_name, "type_text" | "type_text_chars" | "press_key" | "hotkey") => {
             if cfg!(target_os = "macos") {
                 ActionTransport::MacosCgEventPid
             } else if cfg!(target_os = "windows") {
-                if args
-                    .get("delivery_mode")
-                    .and_then(serde_json::Value::as_str)
-                    == Some("foreground")
-                {
+                if args.get("delivery_mode").and_then(serde_json::Value::as_str) == Some("foreground") {
                     ActionTransport::WindowsSendInput
                 } else {
                     ActionTransport::WindowsPostMessage
@@ -901,21 +818,13 @@ fn transport_from_legacy(
         ) =>
         {
             if cfg!(target_os = "macos") {
-                if args
-                    .get("delivery_mode")
-                    .and_then(serde_json::Value::as_str)
-                    == Some("foreground")
-                {
+                if args.get("delivery_mode").and_then(serde_json::Value::as_str) == Some("foreground") {
                     ActionTransport::MacosCgEventHid
                 } else {
                     ActionTransport::MacosCgEventPid
                 }
             } else if cfg!(target_os = "windows") {
-                if args
-                    .get("delivery_mode")
-                    .and_then(serde_json::Value::as_str)
-                    == Some("foreground")
-                {
+                if args.get("delivery_mode").and_then(serde_json::Value::as_str) == Some("foreground") {
                     ActionTransport::WindowsSendInput
                 } else {
                     ActionTransport::WindowsTargetedInjection
@@ -959,19 +868,14 @@ fn actual_delivery_from_legacy(
 /// branch even when the old payload omitted a path or reused a background path
 /// label such as Windows `pixel`. Prefer an explicit producer-emitted mode when
 /// one exists.
-fn structured_delivery_mode(
-    args: &serde_json::Value,
-    structured: &serde_json::Value,
-) -> Option<ActualDelivery> {
+fn structured_delivery_mode(args: &serde_json::Value, structured: &serde_json::Value) -> Option<ActualDelivery> {
     let mode = structured
         .get("delivery_mode")
         .or_else(|| args.get("delivery_mode"))
         .and_then(serde_json::Value::as_str);
     match mode {
         Some("foreground") => Some(ActualDelivery::Foreground),
-        Some("background") if structured.get("delivery_mode").is_some() => {
-            Some(ActualDelivery::Background)
-        }
+        Some("background") if structured.get("delivery_mode").is_some() => Some(ActualDelivery::Background),
         // A requested background mode alone is not proof when the legacy
         // producer returned no route. Keep it unknown until the path branch
         // below establishes background delivery.
@@ -1113,16 +1017,8 @@ fn transport_name(transport: ActionTransport) -> &'static str {
 pub struct ActionExecutionRecordBuilder(ActionExecutionRecord);
 
 impl ActionExecutionRecordBuilder {
-    pub fn new(
-        effect: ActionEffect,
-        transport: ActionTransport,
-        requested_delivery: RequestedDelivery,
-    ) -> Self {
-        Self(ActionExecutionRecord::new(
-            effect,
-            transport,
-            requested_delivery,
-        ))
+    pub fn new(effect: ActionEffect, transport: ActionTransport, requested_delivery: RequestedDelivery) -> Self {
+        Self(ActionExecutionRecord::new(effect, transport, requested_delivery))
     }
 
     pub fn actual_delivery(mut self, delivery: ActualDelivery) -> Self {
@@ -1227,10 +1123,7 @@ mod tests {
 
     #[test]
     fn value_readback_never_claims_unobserved_success() {
-        assert_eq!(
-            effect_from_value_readback(true, false, true),
-            ActionEffect::Confirmed
-        );
+        assert_eq!(effect_from_value_readback(true, false, true), ActionEffect::Confirmed);
         assert_eq!(
             effect_from_value_readback(false, true, true),
             ActionEffect::Unverifiable
@@ -1253,14 +1146,11 @@ mod tests {
     fn every_transport_maps_to_one_of_the_six_stable_routes() {
         let mut routes = Vec::new();
         for transport in ActionTransport::ALL {
-            let record = ActionExecutionRecord::builder(
-                ActionEffect::Unverifiable,
-                *transport,
-                RequestedDelivery::Foreground,
-            )
-            .actual_delivery(ActualDelivery::Unknown)
-            .build()
-            .unwrap();
+            let record =
+                ActionExecutionRecord::builder(ActionEffect::Unverifiable, *transport, RequestedDelivery::Foreground)
+                    .actual_delivery(ActualDelivery::Unknown)
+                    .build()
+                    .unwrap();
             let route = record.stable_projection().unwrap().route;
             assert_eq!(route, transport.route());
             routes.push(route);
@@ -1283,10 +1173,7 @@ mod tests {
         .actual_delivery(ActualDelivery::Foreground)
         .build()
         .unwrap();
-        assert_eq!(
-            record.stable_projection().unwrap().route,
-            ActionRoute::GlobalInput
-        );
+        assert_eq!(record.stable_projection().unwrap().route, ActionRoute::GlobalInput);
         assert_eq!(
             ActionTransport::LinuxHyprlandIsolatedInput.route(),
             ActionRoute::SyntheticEvents
@@ -1353,10 +1240,7 @@ mod tests {
         )
         .actual_delivery(ActualDelivery::Unknown)
         .build();
-        assert_eq!(
-            delivery,
-            Err(ActionRecordValidationError::RefusedCannotHaveDelivery)
-        );
+        assert_eq!(delivery, Err(ActionRecordValidationError::RefusedCannotHaveDelivery));
 
         let evidence = ActionExecutionRecord::builder(
             ActionEffect::Refused,
@@ -1365,10 +1249,7 @@ mod tests {
         )
         .evidence(evidence())
         .build();
-        assert_eq!(
-            evidence,
-            Err(ActionRecordValidationError::RefusedCannotHaveEvidence)
-        );
+        assert_eq!(evidence, Err(ActionRecordValidationError::RefusedCannotHaveEvidence));
     }
 
     #[test]
@@ -1698,10 +1579,7 @@ mod tests {
             detail: "pixels changed".to_owned(),
         })
         .build();
-        assert_eq!(
-            record,
-            Err(ActionRecordValidationError::ConfirmedRequiresEvidence)
-        );
+        assert_eq!(record, Err(ActionRecordValidationError::ConfirmedRequiresEvidence));
     }
 
     #[test]
@@ -1740,14 +1618,8 @@ mod tests {
         use ramulus_computer_contract::ActionCommit;
         let args = serde_json::json!({ "pid": 42, "window_id": 77 });
         for (raw, expected) in [
-            (
-                serde_json::json!("committed"),
-                Some(ActionCommit::Committed),
-            ),
-            (
-                serde_json::json!("not_committed"),
-                Some(ActionCommit::NotCommitted),
-            ),
+            (serde_json::json!("committed"), Some(ActionCommit::Committed)),
+            (serde_json::json!("not_committed"), Some(ActionCommit::NotCommitted)),
             (serde_json::json!("unproven"), Some(ActionCommit::Unproven)),
             (serde_json::json!(true), None),
             (serde_json::json!("yes"), None),
@@ -1762,10 +1634,7 @@ mod tests {
             let record = ActionExecutionRecord::from_legacy("set_value", &args, &structured)
                 .expect("legacy set_value should normalize");
             assert_eq!(record.committed, expected, "{structured}");
-            assert_eq!(
-                record.public_result().expect("public result").committed,
-                expected
-            );
+            assert_eq!(record.public_result().expect("public result").committed, expected);
         }
     }
 
@@ -1967,10 +1836,7 @@ mod tests {
         assert_eq!(record.actual_delivery, Some(ActualDelivery::Foreground));
 
         let public = record.public_result().expect("public ActionResult");
-        assert_eq!(
-            public.effect,
-            ramulus_computer_contract::ActionEffect::Unverifiable
-        );
+        assert_eq!(public.effect, ramulus_computer_contract::ActionEffect::Unverifiable);
         assert_eq!(public.route, ramulus_computer_contract::ActionRoute::GlobalInput);
         assert_eq!(
             public.delivery.map(|delivery| delivery.mode),
@@ -2134,12 +2000,8 @@ mod tests {
         ];
 
         for tool in tools {
-            let record = ActionExecutionRecord::from_legacy(
-                tool,
-                &serde_json::json!({}),
-                &serde_json::Value::Null,
-            )
-            .unwrap_or_else(|| panic!("legacy text-only action {tool} must normalize"));
+            let record = ActionExecutionRecord::from_legacy(tool, &serde_json::json!({}), &serde_json::Value::Null)
+                .unwrap_or_else(|| panic!("legacy text-only action {tool} must normalize"));
             assert_eq!(
                 record.effect,
                 ActionEffect::Unverifiable,

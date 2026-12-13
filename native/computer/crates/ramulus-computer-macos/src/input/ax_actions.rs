@@ -33,13 +33,9 @@ pub fn select_nearest_container(element_ptr: usize) -> Option<String> {
 
     for _ in 0..MAX_SELECTION_ANCESTORS {
         let role = unsafe { copy_string_attr(current, "AXRole") }.unwrap_or_default();
-        if is_selectable_container_role(&role)
-            && unsafe { copy_bool_attr(current, "AXSelected") }.is_some()
-        {
+        if is_selectable_container_role(&role) && unsafe { copy_bool_attr(current, "AXSelected") }.is_some() {
             let err = unsafe { set_bool_attr_true(current, "AXSelected") };
-            if err == kAXErrorSuccess
-                && unsafe { copy_bool_attr(current, "AXSelected") } == Some(true)
-            {
+            if err == kAXErrorSuccess && unsafe { copy_bool_attr(current, "AXSelected") } == Some(true) {
                 if owns_current {
                     unsafe { CFRelease(current as CFTypeRef) };
                 }
@@ -146,9 +142,7 @@ pub fn capture_nearest_container_selection(element_ptr: usize) -> Option<Selecti
 
     for _ in 0..MAX_SELECTION_ANCESTORS {
         let role = unsafe { copy_string_attr(current, "AXRole") }.unwrap_or_default();
-        if is_selectable_container_role(&role)
-            && unsafe { copy_bool_attr(current, "AXSelected") }.is_some()
-        {
+        if is_selectable_container_role(&role) && unsafe { copy_bool_attr(current, "AXSelected") }.is_some() {
             if !owns_current {
                 unsafe { CFRetain(current as CFTypeRef) };
             }
@@ -158,8 +152,7 @@ pub fn capture_nearest_container_selection(element_ptr: usize) -> Option<Selecti
             let mut peer_model_observed = false;
             if let Some(parent) = parent {
                 for child in unsafe { copy_children(parent) } {
-                    let is_target =
-                        unsafe { CFEqual(child as CFTypeRef, target as CFTypeRef) != 0 };
+                    let is_target = unsafe { CFEqual(child as CFTypeRef, target as CFTypeRef) != 0 };
                     peer_model_observed |= is_target;
                     if !is_target && unsafe { copy_bool_attr(child, "AXSelected") } == Some(true) {
                         peers.push(child);
@@ -237,10 +230,7 @@ const ACTIVATION_ENABLE_POLL: std::time::Duration = std::time::Duration::from_mi
 /// still read `AXEnabled=false` for a moment. Re-read until it reports enabled
 /// or the settle window ends, then refuse. A control that stays disabled costs
 /// one settle window before the refusal.
-pub fn ensure_ax_action_enabled_after_activation(
-    element_ptr: usize,
-    action: &str,
-) -> anyhow::Result<()> {
+pub fn ensure_ax_action_enabled_after_activation(element_ptr: usize, action: &str) -> anyhow::Result<()> {
     let deadline = std::time::Instant::now() + ACTIVATION_ENABLE_SETTLE;
     loop {
         let enabled = unsafe { copy_bool_attr(element_ptr as AXUIElementRef, "AXEnabled") };
@@ -375,10 +365,7 @@ mod tests {
     fn action_names_accept_the_tree_spelling_and_refuse_unknown_ones() {
         use super::map_action;
         assert_eq!(map_action("press").unwrap(), "AXPress");
-        assert_eq!(
-            map_action("show_alternate_ui").unwrap(),
-            "AXShowAlternateUI"
-        );
+        assert_eq!(map_action("show_alternate_ui").unwrap(), "AXShowAlternateUI");
         assert_eq!(map_action("showalternateui").unwrap(), "AXShowAlternateUI");
         assert_eq!(map_action("AXShowDefaultUI").unwrap(), "AXShowDefaultUI");
         assert_eq!(map_action("right_click").unwrap(), "AXShowMenu");

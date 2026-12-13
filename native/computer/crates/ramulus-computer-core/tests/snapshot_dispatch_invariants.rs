@@ -35,17 +35,11 @@ fn background_window_sources_delegate_without_space_queries_or_refiltering() {
         assert!(!body.to_lowercase().contains("space"));
     }
 
-    let detector =
-        include_str!("../../ramulus-computer-macos/src/window_change_detector.rs").replace("\r\n", "\n");
-    let start = detector
-        .find("fn host_windows() -> Vec<WindowInfo> {")
-        .unwrap();
+    let detector = include_str!("../../ramulus-computer-macos/src/window_change_detector.rs").replace("\r\n", "\n");
+    let start = detector.find("fn host_windows() -> Vec<WindowInfo> {").unwrap();
     let body = start + detector[start..].find('{').unwrap() + 1;
     let end = body + detector[body..].find("\n}\n").unwrap();
-    let body: String = detector[body..end]
-        .chars()
-        .filter(|c| !c.is_whitespace())
-        .collect();
+    let body: String = detector[body..end].chars().filter(|c| !c.is_whitespace()).collect();
     assert_eq!(body, "windows::visible_windows_without_spaces()");
 }
 
@@ -116,10 +110,7 @@ impl Tool for ProbeTool {
             Ok(resolved) => resolved,
             Err(refusal) => return refusal,
         };
-        let ResolvedElement::Element {
-            element: revision, ..
-        } = resolved
-        else {
+        let ResolvedElement::Element { element: revision, .. } = resolved else {
             return ToolResult::error("test requires a snapshot-bound target");
         };
         self.state.observed.lock().unwrap().push(revision);
@@ -191,11 +182,7 @@ impl Fixture {
                 self.context.clone(),
             )
             .await;
-        assert_ne!(
-            result.is_error,
-            Some(true),
-            "registry refused fixture read: {result:?}"
-        );
+        assert_ne!(result.is_error, Some(true), "registry refused fixture read: {result:?}");
         result
     }
 
@@ -248,8 +235,10 @@ async fn dispatch_never_pairs_old_identity_with_pending_capture_payload() {
     let replacement = tokio::time::timeout(WAIT, reader).await.unwrap().unwrap();
     assert_ne!(replacement.is_error, Some(true));
     let action = action.expect("registry action waited on the entire paused capture");
-    assert!(observed.is_empty() || observed == vec![1],
-        "real registry admitted identity from snapshot 1 against payload {observed:?}; response: {action:?}");
+    assert!(
+        observed.is_empty() || observed == vec![1],
+        "real registry admitted identity from snapshot 1 against payload {observed:?}; response: {action:?}"
+    );
 }
 
 #[tokio::test]

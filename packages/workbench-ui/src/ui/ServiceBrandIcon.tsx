@@ -610,9 +610,6 @@ export function inferServiceBrand(signals: ServiceBrandSignals): ServiceBrandSlu
   return null;
 }
 
-/** Alias for `inferServiceBrand`. */
-export const inferBrandFromSignals = inferServiceBrand;
-
 export function ServiceBrandSvg({ slug, className = "svc-brand-svg" }: { slug: ServiceBrandSlug; className?: string }) {
   switch (slug) {
     case "ramulus":

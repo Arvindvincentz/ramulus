@@ -46,10 +46,7 @@ fn main() {
     }
 
     // 1. Missing key error.
-    let r1 = req(
-        &mut pipe,
-        r#"{"method":"call","name":"press_key","args":{"pid":1}}"#,
-    );
+    let r1 = req(&mut pipe, r#"{"method":"call","name":"press_key","args":{"pid":1}}"#);
     let v1: serde_json::Value = serde_json::from_str(r1.trim()).unwrap();
     let err1 = extract_text(&v1);
     assert!(
@@ -72,10 +69,7 @@ fn main() {
     println!("Element-without-window err OK");
 
     // 3. Press a key against a real window.
-    let lw = req(
-        &mut pipe,
-        r#"{"method":"call","name":"list_windows","args":{}}"#,
-    );
+    let lw = req(&mut pipe, r#"{"method":"call","name":"list_windows","args":{}}"#);
     let lwv: serde_json::Value = serde_json::from_str(lw.trim()).unwrap();
     let wins = lwv
         .pointer("/result/structuredContent/windows")
@@ -94,14 +88,10 @@ fn main() {
         })
         .expect("no chrome/notepad");
     let pid = target.pointer("/pid").and_then(|n| n.as_u64()).unwrap();
-    let wid = target
-        .pointer("/window_id")
-        .and_then(|n| n.as_u64())
-        .unwrap();
+    let wid = target.pointer("/window_id").and_then(|n| n.as_u64()).unwrap();
     // Press End key (safe — scrolls to bottom of page; doesn't modify content).
-    let press_req = format!(
-        r#"{{"method":"call","name":"press_key","args":{{"pid":{pid},"window_id":{wid},"key":"end"}}}}"#
-    );
+    let press_req =
+        format!(r#"{{"method":"call","name":"press_key","args":{{"pid":{pid},"window_id":{wid},"key":"end"}}}}"#);
     let r3 = req(&mut pipe, &press_req);
     let v3: serde_json::Value = serde_json::from_str(r3.trim()).unwrap();
     let text3 = extract_text(&v3);

@@ -125,10 +125,7 @@ pub fn plan(turns: &[TurnSpan], duration_ms: Option<f64>) -> Vec<Segment> {
         None => {
             // Unknown length: play whatever follows the last window at real
             // speed rather than guess where the video ends.
-            if let Some(last) = segments
-                .last_mut()
-                .filter(|last| last.kind == SegmentKind::RealTime)
-            {
+            if let Some(last) = segments.last_mut().filter(|last| last.kind == SegmentKind::RealTime) {
                 last.end_ms = None;
             } else {
                 segments.push(Segment {
@@ -197,10 +194,7 @@ mod tests {
     #[test]
     fn idle_stretches_between_turns_become_skips() {
         // Two turns with long thinking pauses around them in a 20 s video.
-        let segments = plan(
-            &[turn(5000.0, 5200.0), turn(12000.0, 12400.0)],
-            Some(20000.0),
-        );
+        let segments = plan(&[turn(5000.0, 5200.0), turn(12000.0, 12400.0)], Some(20000.0));
         assert_eq!(
             segments,
             vec![
@@ -219,11 +213,7 @@ mod tests {
     fn close_turns_and_short_gaps_play_at_real_speed() {
         // Windows overlap (merge), then a 600 ms gap stays real time.
         let segments = plan(
-            &[
-                turn(500.0, 600.0),
-                turn(1000.0, 1200.0),
-                turn(3600.0, 3700.0),
-            ],
+            &[turn(500.0, 600.0), turn(1000.0, 1200.0), turn(3600.0, 3700.0)],
             Some(5200.0),
         );
         assert_eq!(segments, vec![real(0.0, 5200.0)]);

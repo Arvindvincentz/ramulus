@@ -46,16 +46,10 @@ fn main() {
     }
 
     // 1. get_config — text starts with "✅ " followed by pretty JSON.
-    let r1 = req(
-        &mut pipe,
-        r#"{"method":"call","name":"get_config","args":{}}"#,
-    );
+    let r1 = req(&mut pipe, r#"{"method":"call","name":"get_config","args":{}}"#);
     let v1: serde_json::Value = serde_json::from_str(r1.trim()).unwrap();
     let t1 = extract_text(&v1);
-    assert!(
-        t1.starts_with("✅ "),
-        "get_config text should start with '✅ ': {t1:?}"
-    );
+    assert!(t1.starts_with("✅ "), "get_config text should start with '✅ ': {t1:?}");
     // Pretty JSON should contain schema_version and capture_mode keys.
     assert!(
         t1.contains("\"schema_version\"") && t1.contains("\"capture_mode\""),
@@ -106,17 +100,11 @@ fn main() {
         r#"{"method":"call","name":"set_config","args":{"key":"bogus","value":42}}"#,
     );
     let e4 = extract_text(&serde_json::from_str(r4.trim()).unwrap());
-    assert!(
-        e4.contains("Unknown config key"),
-        "Unknown-key wording wrong: {e4:?}"
-    );
+    assert!(e4.contains("Unknown config key"), "Unknown-key wording wrong: {e4:?}");
     println!("set_config unknown-key err OK");
 
     // 5. set_config missing inputs error.
-    let r5 = req(
-        &mut pipe,
-        r#"{"method":"call","name":"set_config","args":{}}"#,
-    );
+    let r5 = req(&mut pipe, r#"{"method":"call","name":"set_config","args":{}}"#);
     let e5 = extract_text(&serde_json::from_str(r5.trim()).unwrap());
     assert!(
         e5.to_lowercase().contains("required") || e5.to_lowercase().contains("missing"),

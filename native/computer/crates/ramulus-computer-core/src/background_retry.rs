@@ -20,8 +20,7 @@
 //! their own policies and do not call this module.
 
 use crate::background_input::{
-    refusal_codes, BackgroundInputDecision, BackgroundRefusal, BackgroundTargetFacts,
-    ElementAncestry,
+    refusal_codes, BackgroundInputDecision, BackgroundRefusal, BackgroundTargetFacts, ElementAncestry,
 };
 use std::time::Duration;
 
@@ -81,20 +80,13 @@ enum Transient {
 }
 
 /// Whether `refusal` was decided from facts that may simply be late.
-fn transient_cause(
-    facts: &BackgroundTargetFacts,
-    refusal: &BackgroundRefusal,
-) -> Option<Transient> {
+fn transient_cause(facts: &BackgroundTargetFacts, refusal: &BackgroundRefusal) -> Option<Transient> {
     match refusal.code {
         refusal_codes::APP_UNRESPONSIVE => Some(Transient::Unresponsive),
-        refusal_codes::MINIMIZED_OR_HIDDEN
-            if facts.target_minimized.is_none() || facts.app_hidden.is_none() =>
-        {
+        refusal_codes::MINIMIZED_OR_HIDDEN if facts.target_minimized.is_none() || facts.app_hidden.is_none() => {
             Some(Transient::Unproven)
         }
-        refusal_codes::ELEMENT_OUTSIDE_TARGET_WINDOW
-            if facts.element == ElementAncestry::Unproven =>
-        {
+        refusal_codes::ELEMENT_OUTSIDE_TARGET_WINDOW if facts.element == ElementAncestry::Unproven => {
             Some(Transient::Unproven)
         }
         refusal_codes::OFF_SPACE_OR_AX_UNRESOLVED => Some(Transient::Unproven),
@@ -235,10 +227,7 @@ mod tests {
         }
     }
 
-    fn run(
-        script: &mut Script,
-        action: BackgroundAction,
-    ) -> (BackgroundInputDecision, RetryReport) {
+    fn run(script: &mut Script, action: BackgroundAction) -> (BackgroundInputDecision, RetryReport) {
         let (_, decision, report) = decide_with_retry(script, RetryPolicy::DEFAULT, |facts| {
             decide_background_input(TARGET, facts, action)
         });
@@ -367,11 +356,7 @@ mod tests {
         let BackgroundInputDecision::Refuse(refusal) = decision else {
             unreachable!()
         };
-        assert!(
-            refusal.reason.contains("waited 6.5 s"),
-            "reason: {}",
-            refusal.reason
-        );
+        assert!(refusal.reason.contains("waited 6.5 s"), "reason: {}", refusal.reason);
         assert!(refusal.reason.contains("for the app to answer"));
     }
 

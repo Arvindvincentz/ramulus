@@ -55,10 +55,7 @@ fn main() {
     }
 
     // 1. Missing target error
-    let r0 = req(
-        &mut pipe,
-        r#"{"method":"call","name":"launch_app","args":{}}"#,
-    );
+    let r0 = req(&mut pipe, r#"{"method":"call","name":"launch_app","args":{}}"#);
     let v0: serde_json::Value = serde_json::from_str(r0.trim()).expect("parse");
     let err0 = v0
         .pointer("/result/content/0/text")
@@ -85,9 +82,7 @@ fn main() {
 
     let header = text.lines().next().unwrap_or("");
     assert!(
-        header.starts_with("✅ Launched ")
-            && header.contains(" (pid ")
-            && header.ends_with("in background."),
+        header.starts_with("✅ Launched ") && header.contains(" (pid ") && header.ends_with("in background."),
         "Header {header:?} doesn't match Swift format `✅ Launched <name> (pid X) in background.`"
     );
 
@@ -111,21 +106,16 @@ fn main() {
         .pointer("/result/structuredContent/windows")
         .and_then(|w| w.as_array())
         .expect("windows");
-    let bundle_id = v
-        .pointer("/result/structuredContent/bundle_id")
-        .expect("bundle_id key");
+    let bundle_id = v.pointer("/result/structuredContent/bundle_id").expect("bundle_id key");
 
-    println!("Structured: pid={pid} name={name:?} running={running} active={active} windows={} bundle_id={bundle_id}", windows.len());
-
-    assert!(
-        pid > 0,
-        "pid must be captured (ShellExecuteEx pid or packaged-app pid)"
+    println!(
+        "Structured: pid={pid} name={name:?} running={running} active={active} windows={} bundle_id={bundle_id}",
+        windows.len()
     );
+
+    assert!(pid > 0, "pid must be captured (ShellExecuteEx pid or packaged-app pid)");
     assert!(running, "running must be true");
-    assert!(
-        !active,
-        "active must be false (background launch — Swift's invariant)"
-    );
+    assert!(!active, "active must be false (background launch — Swift's invariant)");
     // bundle_id is either null (plain Win32 launch — Win10 / unpackaged
     // Notepad) or an AUMID string (Win11 — `notepad` resolved through
     // shell:AppsFolder to the packaged Notepad). Both are correct.
@@ -172,11 +162,7 @@ fn main() {
             let p = pid_aumid.expect("pid must be present when bundle_id is");
             assert!(p > 0, "AUMID launch returned bundle_id but pid={p}");
             println!("AUMID launch returned pid={p}, bundle_id={b}");
-            assert_eq!(
-                b.as_str(),
-                Some(aumid),
-                "bundle_id must round-trip the AUMID passed in"
-            );
+            assert_eq!(b.as_str(), Some(aumid), "bundle_id must round-trip the AUMID passed in");
         }
         None => {
             // No bundle_id in structuredContent — the AUMID launch
@@ -191,11 +177,7 @@ fn main() {
             let err_text = v_aumid
                 .pointer("/error")
                 .and_then(|e| e.as_str())
-                .or_else(|| {
-                    v_aumid
-                        .pointer("/result/content/0/text")
-                        .and_then(|t| t.as_str())
-                })
+                .or_else(|| v_aumid.pointer("/result/content/0/text").and_then(|t| t.as_str()))
                 .unwrap_or("");
             let err_lower = err_text.to_lowercase();
             // Windows surfaces "AUMID not registered for current user"
@@ -213,8 +195,7 @@ fn main() {
             // sessions (services / SSH) fails fast with a descriptive
             // error rather than hanging. This is correct behavior, not a
             // regression — accept it the same way we accept "not installed".
-            let looks_like_session_0 =
-                err_lower.contains("interactive session") || err_lower.contains("session 0");
+            let looks_like_session_0 = err_lower.contains("interactive session") || err_lower.contains("session 0");
             assert!(
                 looks_like_not_installed || looks_like_session_0,
                 "AUMID launch of {aumid:?} failed with an unexpected error \

@@ -49,44 +49,39 @@ fn drop_schemars_numeric_format(schema: &mut Schema) {
 
 pub use cursor::CursorEffectSetting;
 pub use cursor::{
-    classify_cursor_semantics, CursorAction, CursorDelivery, CursorMotionEffects,
-    CursorMotionEffectsOutput, CursorMotionStyle, CursorMotionTiming, CursorPlayback,
-    CursorReducedMotion, CursorSemantics, CursorTarget, CursorThemeSelection,
+    classify_cursor_semantics, CursorAction, CursorDelivery, CursorMotionEffects, CursorMotionEffectsOutput,
+    CursorMotionStyle, CursorMotionTiming, CursorPlayback, CursorReducedMotion, CursorSemantics, CursorTarget,
+    CursorThemeSelection,
 };
 pub use inputs::{
-    ActionTarget, CaptureScope, ClickButton, ClickInput, ClickPosition, ClipboardReadInput,
-    ClipboardWriteInput, CursorBadgeSelection, CursorMotionSelection, DesktopScope, DragInput,
-    EndSessionInput, GetAgentCursorStateInput, GetCursorPositionInput, GetDesktopStateInput,
-    GetScreenSizeInput, GetSessionInput, HotkeyInput, InputDeliveryMode, InvokeMenuInput,
-    LegacyClickInput, ListSessionsInput, MoveCursorInput, PressKeyInput, ScrollBy, ScrollDirection,
+    ActionTarget, CaptureScope, ClickButton, ClickInput, ClickPosition, ClipboardReadInput, ClipboardWriteInput,
+    CursorBadgeSelection, CursorMotionSelection, DesktopScope, DragInput, EndSessionInput, GetAgentCursorStateInput,
+    GetCursorPositionInput, GetDesktopStateInput, GetScreenSizeInput, GetSessionInput, HotkeyInput, InputDeliveryMode,
+    InvokeMenuInput, LegacyClickInput, ListSessionsInput, MoveCursorInput, PressKeyInput, ScrollBy, ScrollDirection,
     ScrollInput, SetAgentCursorBadgeInput, SetAgentCursorEnabledInput, SetAgentCursorMotionInput,
     SetAgentCursorThemeInput, SetWindowFrameInput, StartSessionInput, ToolInput, TypeTextInput,
     MULTI_CALL_SESSION_DESCRIPTION,
 };
 pub use outputs::{
-    advertised_output_schema, conforming_error_envelope, is_refusal_envelope,
-    refusal_envelope_schema, ActionCommit, ActionDelivery, ActionDeliveryMode, ActionEffect,
-    ActionError, ActionEscalation, ActionEscalationReason, ActionEscalationTarget, ActionEvidence,
-    ActionEvidenceKind, ActionNextCall, ActionResult, ActionResultValidationError, ActionRoute,
-    AgentOverlayCapture, AgentOverlayCaptureStatus, ClipboardReadOutput, ClipboardWriteOutput,
-    CursorBadgeOutput, CursorMotionOutput, CursorPointOutput, CursorPositionOutput,
+    advertised_output_schema, conforming_error_envelope, is_refusal_envelope, refusal_envelope_schema, ActionCommit,
+    ActionDelivery, ActionDeliveryMode, ActionEffect, ActionError, ActionEscalation, ActionEscalationReason,
+    ActionEscalationTarget, ActionEvidence, ActionEvidenceKind, ActionNextCall, ActionResult,
+    ActionResultValidationError, ActionRoute, AgentOverlayCapture, AgentOverlayCaptureStatus, ClipboardReadOutput,
+    ClipboardWriteOutput, CursorBadgeOutput, CursorMotionOutput, CursorPointOutput, CursorPositionOutput,
     CursorThemeOutput, CursorVisualOutput, DesktopStateOutput, EffectiveScope, EndSessionOutput,
-    GetAgentCursorStateOutput, ListSessionsOutput, ScreenSizeOutput, SessionClientKindOutput,
-    SessionLifecycleState, SessionOutput, SessionStateOutput, SessionTransportOutput,
-    SetAgentCursorBadgeOutput, SetAgentCursorEnabledOutput, SetAgentCursorMotionOutput,
-    SetAgentCursorThemeOutput, StartSessionOutput, ToolOutput, TOOL_INVOCATION_FAILED_CODE,
+    GetAgentCursorStateOutput, ListSessionsOutput, ScreenSizeOutput, SessionClientKindOutput, SessionLifecycleState,
+    SessionOutput, SessionStateOutput, SessionTransportOutput, SetAgentCursorBadgeOutput, SetAgentCursorEnabledOutput,
+    SetAgentCursorMotionOutput, SetAgentCursorThemeOutput, StartSessionOutput, ToolOutput, TOOL_INVOCATION_FAILED_CODE,
 };
 pub use verification::{
-    BoundsExpectation, ElementPredicate, ElementSelector, PredicateOutcome, StatePredicate,
-    UnknownReason, VerificationStatus, VerifyStateInput, VerifyStateOutput, WindowPredicate,
-    VERIFY_STATE_DEFAULT_TIMEOUT_MS,
+    BoundsExpectation, ElementPredicate, ElementSelector, PredicateOutcome, StatePredicate, UnknownReason,
+    VerificationStatus, VerifyStateInput, VerifyStateOutput, WindowPredicate, VERIFY_STATE_DEFAULT_TIMEOUT_MS,
 };
 pub use visual::{
-    ParseVisualRegionsInput, ParseVisualRegionsOptions, ParseVisualRegionsOutput,
-    VisualActionCoordinateSpace, VisualCaptureProvenance, VisualCaptureSource,
-    VisualContractValidationError, VisualParseError, VisualParseErrorCode, VisualParseTiming,
-    VisualParseWarning, VisualParserMetadata, VisualRegion, VisualRegionBounds, VisualRegionKind,
-    VisualScreenshotReference, VISUAL_REGIONS_SCHEMA,
+    ParseVisualRegionsInput, ParseVisualRegionsOptions, ParseVisualRegionsOutput, VisualActionCoordinateSpace,
+    VisualCaptureProvenance, VisualCaptureSource, VisualContractValidationError, VisualParseError,
+    VisualParseErrorCode, VisualParseTiming, VisualParseWarning, VisualParserMetadata, VisualRegion,
+    VisualRegionBounds, VisualRegionKind, VisualScreenshotReference, VISUAL_REGIONS_SCHEMA,
 };
 
 /// Shape version for the MCP `tools/list` result emitted by cua-driver.
@@ -142,18 +137,7 @@ pub fn is_desktop_action_result_tool(name: &str) -> bool {
     is_action_result_tool(name) && !name.starts_with("browser_")
 }
 
-#[derive(
-    Debug,
-    Clone,
-    Copy,
-    Serialize,
-    Deserialize,
-    schemars::JsonSchema,
-    PartialEq,
-    Eq,
-    PartialOrd,
-    Ord,
-)]
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, schemars::JsonSchema, PartialEq, Eq, PartialOrd, Ord)]
 #[serde(rename_all = "snake_case")]
 pub enum Platform {
     Macos,
@@ -266,10 +250,7 @@ pub fn tool_contract(name: &str) -> Option<ToolContract> {
 }
 
 fn cached_tool_contract(name: &str) -> Option<&'static ToolContract> {
-    cached_manifest()
-        .tools
-        .iter()
-        .find(|tool| tool.name == name)
+    cached_manifest().tools.iter().find(|tool| tool.name == name)
 }
 
 #[derive(Debug)]
@@ -314,9 +295,7 @@ fn tool_index() -> &'static BTreeMap<String, ToolIndexEntry> {
 /// Return capability tokens for one published tool without rebuilding schemas
 /// on every live `tools/list` entry.
 pub fn tool_capabilities(name: &str) -> Option<Vec<String>> {
-    tool_index()
-        .get(name)
-        .map(|entry| entry.capabilities.clone())
+    tool_index().get(name).map(|entry| entry.capabilities.clone())
 }
 
 /// Names owned by a published portable input projection.
@@ -439,10 +418,7 @@ mod tests {
                 assert!(schema["properties"][property].get("format").is_none());
             }
             assert_eq!(schema["properties"]["created_at"]["format"], "date-time");
-            assert_eq!(
-                schema["properties"]["format"],
-                serde_json::json!({"type": "string"})
-            );
+            assert_eq!(schema["properties"]["format"], serde_json::json!({"type": "string"}));
             assert_eq!(schema["required"], serde_json::json!(["format"]));
             assert_eq!(
                 schema["properties"]["annotation"]["const"],
@@ -462,11 +438,7 @@ mod tests {
     #[test]
     fn manifest_is_sorted_and_versioned() {
         let manifest = manifest();
-        let names: Vec<_> = manifest
-            .tools
-            .iter()
-            .map(|tool| tool.name.as_str())
-            .collect();
+        let names: Vec<_> = manifest.tools.iter().map(|tool| tool.name.as_str()).collect();
         let mut sorted = names.clone();
         sorted.sort_unstable();
         assert_eq!(names, sorted);
@@ -533,8 +505,8 @@ mod tests {
             serde_json::json!(["pid", "window_id", "expect"])
         );
         assert_eq!(
-            contract.input_schema["properties"]["expect"]["items"]["properties"]["element"]
-                ["properties"]["exists"]["type"],
+            contract.input_schema["properties"]["expect"]["items"]["properties"]["element"]["properties"]["exists"]
+                ["type"],
             serde_json::json!("boolean")
         );
         assert!(
@@ -604,9 +576,7 @@ mod tests {
     fn delivery_mode_capability_matches_the_typed_input_schema() {
         for tool in manifest().tools {
             assert_eq!(
-                tool.input_schema
-                    .pointer("/properties/delivery_mode")
-                    .is_some(),
+                tool.input_schema.pointer("/properties/delivery_mode").is_some(),
                 tool.capabilities
                     .iter()
                     .any(|capability| capability == "input.delivery_mode"),
@@ -671,9 +641,7 @@ mod tests {
 
     #[test]
     fn invoke_menu_discloses_background_save_automation_consent() {
-        let description = tool_contract("invoke_menu")
-            .expect("invoke_menu contract")
-            .description;
+        let description = tool_contract("invoke_menu").expect("invoke_menu contract").description;
         for phrase in [
             "On macOS, a disabled Save (⌘S) in a background document window",
             "known document path",
@@ -705,11 +673,7 @@ mod tests {
         );
         assert_eq!(
             contract.capabilities,
-            vec![
-                "menu.path.invoke",
-                "accessibility.menu.native",
-                "input.delivery_mode"
-            ]
+            vec!["menu.path.invoke", "accessibility.menu.native", "input.delivery_mode"]
         );
         assert_eq!(
             contract.input_schema["properties"]["delivery_mode"]["enum"],
@@ -739,11 +703,9 @@ mod tests {
             ),
             Ok(true)
         );
-        assert!(validate_success_output(
-            "list_windows",
-            serde_json::json!({"windows": [{"z_index": "unknown"}]}),
-        )
-        .is_err());
+        assert!(
+            validate_success_output("list_windows", serde_json::json!({"windows": [{"z_index": "unknown"}]}),).is_err()
+        );
     }
 
     #[test]
@@ -759,11 +721,7 @@ mod tests {
             "type_text",
         ] {
             let contract = tool_contract(name).expect("desktop action contract");
-            assert_eq!(
-                contract.success_output_schema,
-                Some(expected.clone()),
-                "{name}"
-            );
+            assert_eq!(contract.success_output_schema, Some(expected.clone()), "{name}");
             assert_eq!(
                 contract.success_output_schema.as_ref().expect("schema")["additionalProperties"],
                 false,
@@ -819,11 +777,9 @@ mod tests {
             }),
         )
         .is_err());
-        assert!(validate_success_output(
-            "end_session",
-            serde_json::json!({"session": "run", "active": true}),
-        )
-        .is_err());
+        assert!(
+            validate_success_output("end_session", serde_json::json!({"session": "run", "active": true}),).is_err()
+        );
     }
 
     #[test]

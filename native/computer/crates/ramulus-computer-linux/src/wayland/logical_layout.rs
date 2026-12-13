@@ -108,13 +108,11 @@ impl Dispatch<wl_registry::WlRegistry, ()> for Report {
         match interface.as_str() {
             "wl_output" => {
                 let index = state.outputs.len();
-                let output =
-                    registry.bind::<wl_output::WlOutput, _, _>(name, version.min(4), qh, index);
+                let output = registry.bind::<wl_output::WlOutput, _, _>(name, version.min(4), qh, index);
                 state.outputs.push((output, None, OutputRect::default()));
             }
             "zxdg_output_manager_v1" => {
-                state.manager =
-                    Some(registry.bind::<ZxdgOutputManagerV1, _, _>(name, version.min(3), qh, ()));
+                state.manager = Some(registry.bind::<ZxdgOutputManagerV1, _, _>(name, version.min(3), qh, ()));
             }
             _ => {}
         }
@@ -135,10 +133,7 @@ impl Dispatch<wl_output::WlOutput, usize> for Report {
         };
         match event {
             wl_output::Event::Mode {
-                flags,
-                width,
-                height,
-                ..
+                flags, width, height, ..
             } => {
                 let current = matches!(
                     flags,
@@ -153,9 +148,7 @@ impl Dispatch<wl_output::WlOutput, usize> for Report {
                 use wl_output::Transform as Turn;
                 rect.quarter_turned = matches!(
                     transform,
-                    wayland_client::WEnum::Value(
-                        Turn::_90 | Turn::_270 | Turn::Flipped90 | Turn::Flipped270
-                    )
+                    wayland_client::WEnum::Value(Turn::_90 | Turn::_270 | Turn::Flipped90 | Turn::Flipped270)
                 );
             }
             _ => {}
@@ -214,11 +207,7 @@ fn announces_kwin(interface: &str) -> bool {
 /// pixel (0, 0) at its top-left layout point, and the largest output scale,
 /// which is the scale a whole-desktop capture is rendered at.
 fn frame_of(compositor: Compositor, outputs: &[OutputRect]) -> anyhow::Result<DesktopFrame> {
-    anyhow::ensure!(
-        !outputs.is_empty(),
-        "{} announced no output layout",
-        compositor.name()
-    );
+    anyhow::ensure!(!outputs.is_empty(), "{} announced no output layout", compositor.name());
     let frame_outputs = outputs
         .iter()
         .map(|output| {
@@ -336,10 +325,7 @@ fn reported_version(support: &str) -> Option<((u32, u32), String)> {
     Some((release, version.to_owned()))
 }
 
-fn distorted_capture(
-    outputs: &[OutputRect],
-    support: impl FnOnce() -> Option<String>,
-) -> Option<DistortedCapture> {
+fn distorted_capture(outputs: &[OutputRect], support: impl FnOnce() -> Option<String>) -> Option<DistortedCapture> {
     let turned: Vec<String> = outputs
         .iter()
         .filter(|output| output.quarter_turned)
@@ -406,8 +392,7 @@ pub(crate) fn screen_report() -> anyhow::Result<Option<(DesktopFrame, serde_json
     Ok(Some((frame, serde_json::Value::Array(monitors))))
 }
 
-const UNASKED: &str =
-    "the Wayland compositor could not be asked whether it is KWin or GNOME Mutter";
+const UNASKED: &str = "the Wayland compositor could not be asked whether it is KWin or GNOME Mutter";
 
 fn query() -> anyhow::Result<Option<(Compositor, Vec<OutputRect>)>> {
     let connection = Connection::connect_to_env().context(UNASKED)?;
@@ -435,10 +420,7 @@ fn query_on(connection: &Connection) -> anyhow::Result<Option<(Compositor, Vec<O
     queue
         .roundtrip(&mut report)
         .with_context(|| format!("{name}'s output layout could not be read"))?;
-    Ok(Some((
-        compositor,
-        report.outputs.into_iter().map(|o| o.2).collect(),
-    )))
+    Ok(Some((compositor, report.outputs.into_iter().map(|o| o.2).collect())))
 }
 
 #[cfg(test)]
@@ -472,24 +454,14 @@ mod tests {
     #[test]
     fn frame_is_the_bounding_box_of_every_output_in_logical_pixels() {
         let frame = frame_of(Compositor::KWin, &two_monitors()).unwrap();
-        assert_eq!(
-            (frame.x, frame.y, frame.width, frame.height),
-            (0, 0, 2912, 1536)
-        );
+        assert_eq!((frame.x, frame.y, frame.width, frame.height), (0, 0, 2912, 1536));
     }
 
     #[test]
     fn a_layout_away_from_the_origin_maps_frame_pixels_onto_its_outputs() {
         // Only the output at (864, 0) is left on.
-        let frame = frame_of(
-            Compositor::KWin,
-            &[output(864, 0, 1920, 1080, (1920, 1080))],
-        )
-        .unwrap();
-        assert_eq!(
-            (frame.x, frame.y, frame.width, frame.height),
-            (864, 0, 1920, 1080)
-        );
+        let frame = frame_of(Compositor::KWin, &[output(864, 0, 1920, 1080, (1920, 1080))]).unwrap();
+        assert_eq!((frame.x, frame.y, frame.width, frame.height), (864, 0, 1920, 1080));
         assert_eq!(frame.to_layout(0, 0), (864, 0));
         assert_eq!(frame.to_layout(1919, 1079), (2783, 1079));
 
@@ -502,10 +474,7 @@ mod tests {
             ],
         )
         .unwrap();
-        assert_eq!(
-            (frame.x, frame.y, frame.width, frame.height),
-            (-1920, -200, 3840, 1280)
-        );
+        assert_eq!((frame.x, frame.y, frame.width, frame.height), (-1920, -200, 3840, 1280));
         assert_eq!(frame.to_layout(1920, 200), (0, 0));
         assert!(frame.output_contains_layout(-1920, -200));
         assert!(!frame.output_contains_layout(-1, 900));
@@ -550,9 +519,7 @@ mod tests {
         let low = output(0, 0, 1920, 1080, (1920, 1080));
         let high = output(1920, 0, 960, 540, (1920, 1080));
         assert_eq!(
-            frame_of(Compositor::KWin, &[low.clone(), high.clone()])
-                .unwrap()
-                .scale,
+            frame_of(Compositor::KWin, &[low.clone(), high.clone()]).unwrap().scale,
             2.0
         );
         assert_eq!(frame_of(Compositor::KWin, &[high, low]).unwrap().scale, 2.0);
@@ -595,9 +562,7 @@ mod tests {
         let mut unsized_output = output(0, 0, 0, 0, (1920, 1080));
         unsized_output.name = "DP-1".into();
         assert_eq!(
-            frame_of(Compositor::KWin, &[unsized_output])
-                .unwrap_err()
-                .to_string(),
+            frame_of(Compositor::KWin, &[unsized_output]).unwrap_err().to_string(),
             "KWin output \"DP-1\" has no logical size: 0x0"
         );
     }
@@ -626,10 +591,7 @@ mod tests {
 
     #[test]
     fn a_quarter_turned_output_is_distorted_below_the_first_good_release() {
-        let outputs = [
-            turned_output("DP-1", 0),
-            output(1080, 0, 1920, 1080, (1920, 1080)),
-        ];
+        let outputs = [turned_output("DP-1", 0), output(1080, 0, 1920, 1080, (1920, 1080))];
         assert_eq!(
             distorted_capture(&outputs, || support("6.3.6")),
             Some(DistortedCapture {
@@ -657,17 +619,11 @@ mod tests {
 
     #[test]
     fn only_a_point_on_a_distorted_output_is_refused() {
-        let outputs = [
-            turned_output("DP-1", 0),
-            output(1080, 0, 1920, 1080, (1920, 1080)),
-        ];
+        let outputs = [turned_output("DP-1", 0), output(1080, 0, 1920, 1080, (1920, 1080))];
         let frame = frame_of(Compositor::KWin, &outputs).unwrap();
         let distorted = distorted_capture(&outputs, || support("6.3.6")).unwrap();
         assert_eq!(
-            distorted
-                .admit(&frame, (5, 6), (5, 6))
-                .unwrap_err()
-                .to_string(),
+            distorted.admit(&frame, (5, 6), (5, 6)).unwrap_err().to_string(),
             "desktop point (5, 6) is on DP-1, a rotated output that KWin 6.3.6 captures \
              distorted, so the screenshot does not match the screen there; KWin 6.6 and later \
              capture it correctly"
@@ -705,12 +661,7 @@ mod tests {
 
     fn word(bytes: &[u8], index: usize) -> u32 {
         let start = index * 4;
-        u32::from_ne_bytes([
-            bytes[start],
-            bytes[start + 1],
-            bytes[start + 2],
-            bytes[start + 3],
-        ])
+        u32::from_ne_bytes([bytes[start], bytes[start + 1], bytes[start + 2], bytes[start + 3]])
     }
 
     /// Serves one client: enough of `wl_display`, `wl_registry`,
@@ -804,10 +755,7 @@ mod tests {
         .unwrap();
         assert_eq!(compositor, Compositor::KWin);
         let frame = frame_of(Compositor::KWin, &outputs).unwrap();
-        assert_eq!(
-            (frame.x, frame.y, frame.width, frame.height),
-            (-100, 0, 2884, 1080)
-        );
+        assert_eq!((frame.x, frame.y, frame.width, frame.height), (-100, 0, 2884, 1080));
     }
 
     #[test]
@@ -842,10 +790,7 @@ mod tests {
         .unwrap();
         assert_eq!(compositor, Compositor::Mutter);
         let frame = frame_of(compositor, &outputs).unwrap();
-        assert_eq!(
-            (frame.x, frame.y, frame.width, frame.height),
-            (0, 0, 2560, 1440)
-        );
+        assert_eq!((frame.x, frame.y, frame.width, frame.height), (0, 0, 2560, 1440));
     }
 
     #[test]
@@ -884,10 +829,7 @@ mod tests {
             ..Script::default()
         })
         .unwrap_err();
-        assert_eq!(
-            error.to_string(),
-            "KWin did not announce zxdg_output_manager_v1"
-        );
+        assert_eq!(error.to_string(), "KWin did not announce zxdg_output_manager_v1");
     }
 
     #[test]

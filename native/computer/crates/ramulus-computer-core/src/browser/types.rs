@@ -25,12 +25,7 @@ pub struct Rect {
 
 impl Rect {
     pub fn new(x: f64, y: f64, width: f64, height: f64) -> Self {
-        Self {
-            x,
-            y,
-            width,
-            height,
-        }
+        Self { x, y, width, height }
     }
 
     /// Whether every edge of `self` is within `tolerance` device pixels of
@@ -332,8 +327,7 @@ mod tests {
             "owner_pid": 42,
             "detail": "legacy proof"
         });
-        let proof: EndpointOwnershipProof =
-            serde_json::from_value(legacy).expect("deserialize legacy endpoint proof");
+        let proof: EndpointOwnershipProof = serde_json::from_value(legacy).expect("deserialize legacy endpoint proof");
         assert_eq!(proof.owner_pid, 42);
         assert_eq!(proof.listener_pid, None);
         assert!(serde_json::to_value(&proof)
@@ -354,8 +348,7 @@ mod tests {
     #[test]
     fn endpoint_transport_and_access_class_have_stable_public_names() {
         assert_eq!(
-            serde_json::to_value(EndpointTransport::DevToolsActivePort)
-                .expect("serialize endpoint transport"),
+            serde_json::to_value(EndpointTransport::DevToolsActivePort).expect("serialize endpoint transport"),
             "dev_tools_active_port"
         );
         assert_eq!(

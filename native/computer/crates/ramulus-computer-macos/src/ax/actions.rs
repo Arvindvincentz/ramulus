@@ -61,10 +61,7 @@ pub fn split(mut advertised: Vec<String>) -> ElementActions {
 
 fn custom_action_name(raw: &str) -> &str {
     let first_line = raw.lines().next().unwrap_or_default();
-    first_line
-        .strip_prefix("Name:")
-        .unwrap_or(first_line)
-        .trim()
+    first_line.strip_prefix("Name:").unwrap_or(first_line).trim()
 }
 
 #[cfg(test)]

@@ -42,9 +42,8 @@ use ramulus_computer_core::pointer_shape::{BackendNames, HitTest, PointerShapeBa
 use windows::core::PCWSTR;
 use windows::Win32::Foundation::{HWND, LPARAM, POINT, RECT, WPARAM};
 use windows::Win32::UI::WindowsAndMessaging::{
-    GetAncestor, GetCursorInfo, GetCursorPos, GetWindowRect, LoadCursorW, SendMessageTimeoutW,
-    SetCursorPos, WindowFromPoint, CURSORINFO, CURSOR_SHOWING, GA_ROOT, SMTO_ABORTIFHUNG,
-    WM_NCHITTEST,
+    GetAncestor, GetCursorInfo, GetCursorPos, GetWindowRect, LoadCursorW, SendMessageTimeoutW, SetCursorPos,
+    WindowFromPoint, CURSORINFO, CURSOR_SHOWING, GA_ROOT, SMTO_ABORTIFHUNG, WM_NCHITTEST,
 };
 
 use crate::pointer_shape_map::{resolve_uia_chain, shape_for_idc, shape_for_nchittest, IDC_IDS};
@@ -60,8 +59,7 @@ fn standard_cursors() -> &'static [(isize, u16)] {
             .iter()
             .filter_map(|&id| {
                 // MAKEINTRESOURCE: the id in the low word of the pointer.
-                let handle =
-                    unsafe { LoadCursorW(None, PCWSTR(id as usize as *const u16)) }.ok()?;
+                let handle = unsafe { LoadCursorW(None, PCWSTR(id as usize as *const u16)) }.ok()?;
                 (!handle.0.is_null()).then_some((handle.0 as isize, id))
             })
             .collect()
@@ -112,16 +110,14 @@ impl PointerShapeBackend for WindowsPointerShapes {
         let root = unsafe { GetAncestor(hwnd, GA_ROOT) };
         let root = if root.0.is_null() { hwnd } else { root };
         let mut frame_rect = RECT::default();
-        let frame = unsafe { GetWindowRect(root, &mut frame_rect) }
-            .ok()
-            .map(|_| {
-                ScreenRect::new(
-                    frame_rect.left as f64,
-                    frame_rect.top as f64,
-                    (frame_rect.right - frame_rect.left) as f64,
-                    (frame_rect.bottom - frame_rect.top) as f64,
-                )
-            });
+        let frame = unsafe { GetWindowRect(root, &mut frame_rect) }.ok().map(|_| {
+            ScreenRect::new(
+                frame_rect.left as f64,
+                frame_rect.top as f64,
+                (frame_rect.right - frame_rect.left) as f64,
+                (frame_rect.bottom - frame_rect.top) as f64,
+            )
+        });
 
         if let Some(shape) = nc_hit_test(root, sx, sy).and_then(shape_for_nchittest) {
             return Some(HitTest {

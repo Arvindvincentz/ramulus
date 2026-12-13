@@ -32,21 +32,14 @@ impl Owner {
     pub(super) fn current() -> io::Result<Self> {
         let pid = std::process::id();
         let own_stat = fs::read_to_string("/proc/self/stat")?;
-        if own_stat
-            .split_whitespace()
-            .next()
-            .and_then(|p| p.parse::<u32>().ok())
-            != Some(pid)
-        {
+        if own_stat.split_whitespace().next().and_then(|p| p.parse::<u32>().ok()) != Some(pid) {
             return Err(io::Error::other("procfs exposes another PID namespace"));
         }
         let start_ticks = start_ticks(&own_stat)?;
         // A procfs mounted from another PID namespace cannot be used to
         // identify peers through namespace-local PIDs.
         if process_start(pid)? != start_ticks {
-            return Err(io::Error::other(
-                "procfs does not identify this PID namespace",
-            ));
+            return Err(io::Error::other("procfs does not identify this PID namespace"));
         }
         let boot = fs::read_to_string("/proc/sys/kernel/random/boot_id")?;
         let namespace = fs::read_link("/proc/self/ns/pid")?;
@@ -92,10 +85,7 @@ impl Owner {
     }
 
     pub(super) fn from_pointer_name(name: &str) -> Option<Self> {
-        let mut parts = name
-            .strip_prefix("CUA v1.")?
-            .strip_suffix(" pointer")?
-            .split('.');
+        let mut parts = name.strip_prefix("CUA v1.")?.strip_suffix(" pointer")?.split('.');
         let domain = parts.next()?;
         let process = parts.next()?;
         let nonce = parts.next()?;
@@ -193,10 +183,7 @@ mod tests {
             ..owner()
         };
         let token = owner.holder_token();
-        assert_eq!(
-            Owner::from_holder_token(token.as_bytes()),
-            Some(owner.clone())
-        );
+        assert_eq!(Owner::from_holder_token(token.as_bytes()), Some(owner.clone()));
         let name = owner.master_name(9);
         assert!(name.starts_with(&format!("CUA {token}.")));
         for bad in [&b""[..], b"?", b"v1.bad.bad", b"v1.only", b"\xff\xfe"] {
@@ -220,11 +207,7 @@ mod tests {
             domain: [8; 16],
             ..owner.clone()
         };
-        assert!(!foreign.stale_with(
-            &owner,
-            |_| panic!("foreign domain"),
-            |_| panic!("foreign domain")
-        ));
+        assert!(!foreign.stale_with(&owner, |_| panic!("foreign domain"), |_| panic!("foreign domain")));
     }
 
     #[test]

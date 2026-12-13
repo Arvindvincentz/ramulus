@@ -98,9 +98,7 @@ static DETACHED: Mutex<Option<(u64, Option<SuppressionLease>)>> = Mutex::new(Non
 static NEXT_DETACHED: AtomicU64 = AtomicU64::new(1);
 
 fn detached() -> std::sync::MutexGuard<'static, Option<(u64, Option<SuppressionLease>)>> {
-    DETACHED
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
+    DETACHED.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
 /// Keep `lease` armed after its action returned, replacing any earlier one.
@@ -191,10 +189,7 @@ impl UndoWatch {
     }
 
     fn left(&self) -> std::sync::MutexGuard<'_, bool> {
-        self.0
-            .left
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
+        self.0.left.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
     /// Whether the activation just observed may be undone. Call it only when
@@ -210,16 +205,10 @@ impl UndoWatch {
     /// own window never disable focus restoration.
     pub fn decide_for(&self, activated_pid: Option<i32>, restore_to: Option<i32>) -> Decision {
         let armed_at = self.0.armed_at;
-        self.decide_with(Epoch::now, || {
-            user_switched_for(armed_at, activated_pid, restore_to)
-        })
+        self.decide_with(Epoch::now, || user_switched_for(armed_at, activated_pid, restore_to))
     }
 
-    fn decide_with(
-        &self,
-        now: impl FnOnce() -> Epoch,
-        user_switched: impl FnOnce() -> bool,
-    ) -> Decision {
+    fn decide_with(&self, now: impl FnOnce() -> Epoch, user_switched: impl FnOnce() -> bool) -> Decision {
         let mut left = self.left();
         if !*left && self.0.armed == now() && !user_switched() {
             Decision::Undo
@@ -270,8 +259,7 @@ const USER_INPUT_EVENTS: [u32; 13] = [1, 2, 3, 4, 6, 7, 10, 11, 12, 22, 25, 26, 
 /// action that posts at the HID tap (foreground delivery, a desktop-scope
 /// click) is visible here; that errs toward waiting, never toward flashing.
 pub fn user_activity() -> ramulus_computer_core::user_activity::Activity {
-    let button_held =
-        (0..3).any(|button| unsafe { CGEventSourceButtonState(HID_SYSTEM_STATE, button) });
+    let button_held = (0..3).any(|button| unsafe { CGEventSourceButtonState(HID_SYSTEM_STATE, button) });
     let since_last_input = USER_INPUT_EVENTS
         .into_iter()
         .map(|kind| unsafe { CGEventSourceSecondsSinceLastEventType(HID_SYSTEM_STATE, kind) })
@@ -280,8 +268,7 @@ pub fn user_activity() -> ramulus_computer_core::user_activity::Activity {
         .map(std::time::Duration::from_secs_f64);
     let since_pointer_motion = {
         const MOUSE_MOVED: u32 = 5;
-        let since =
-            unsafe { CGEventSourceSecondsSinceLastEventType(HID_SYSTEM_STATE, MOUSE_MOVED) };
+        let since = unsafe { CGEventSourceSecondsSinceLastEventType(HID_SYSTEM_STATE, MOUSE_MOVED) };
         (since.is_finite() && since >= 0.0).then(|| std::time::Duration::from_secs_f64(since))
     };
     ramulus_computer_core::user_activity::Activity {
@@ -332,32 +319,24 @@ fn evaluate_user_switch(signals: UserSwitchSignals) -> bool {
     // If the user's physical cursor is still over a normal window of their own
     // app (`restore_to`), their recent click was inside their own app — not on
     // the background target, Dock, or menu bar.
-    if let (Some(restore_pid), Some((cursor_pid, cursor_layer))) =
-        (signals.restore_to, signals.cursor_topmost_window)
-    {
-        if cursor_layer == 0 && cursor_pid == restore_pid && Some(cursor_pid) != signals.activated_pid
-        {
+    if let (Some(restore_pid), Some((cursor_pid, cursor_layer))) = (signals.restore_to, signals.cursor_topmost_window) {
+        if cursor_layer == 0 && cursor_pid == restore_pid && Some(cursor_pid) != signals.activated_pid {
             return false;
         }
     }
     true
 }
 
-fn user_switched_for(
-    armed_at: Instant,
-    activated_pid: Option<i32>,
-    restore_to: Option<i32>,
-) -> bool {
+fn user_switched_for(armed_at: Instant, activated_pid: Option<i32>, restore_to: Option<i32>) -> bool {
     let flags = unsafe { CGEventSourceFlagsState(HID_SYSTEM_STATE) };
-    let cmd_tab_active = (flags & COMMAND_FLAG_MASK) != 0
-        && unsafe { CGEventSourceKeyState(HID_SYSTEM_STATE, TAB_KEY_CODE) };
+    let cmd_tab_active =
+        (flags & COMMAND_FLAG_MASK) != 0 && unsafe { CGEventSourceKeyState(HID_SYSTEM_STATE, TAB_KEY_CODE) };
     if cmd_tab_active {
         return true;
     }
 
     let left = unsafe { CGEventSourceSecondsSinceLastEventType(HID_SYSTEM_STATE, LEFT_MOUSE_DOWN) };
-    let right =
-        unsafe { CGEventSourceSecondsSinceLastEventType(HID_SYSTEM_STATE, RIGHT_MOUSE_DOWN) };
+    let right = unsafe { CGEventSourceSecondsSinceLastEventType(HID_SYSTEM_STATE, RIGHT_MOUSE_DOWN) };
     let since_mouse_down_s = [left, right]
         .into_iter()
         .filter(|v| v.is_finite() && *v >= 0.0)
@@ -368,9 +347,8 @@ fn user_switched_for(
 
     // Only hit-test the pointer when a recent post-arm click is actually a
     // candidate, keeping the common idle/typing path zero-allocation.
-    let needs_pointer_check = since_mouse_down_s.is_some_and(|since| {
-        since < USER_MOUSE_SWITCH_WINDOW_S && since <= watch_age_s + PRE_ARM_GRACE_S
-    });
+    let needs_pointer_check = since_mouse_down_s
+        .is_some_and(|since| since < USER_MOUSE_SWITCH_WINDOW_S && since <= watch_age_s + PRE_ARM_GRACE_S);
     let (cursor_on_virtual_display, cursor_topmost_window) = if needs_pointer_check {
         match crate::input::mouse::current_desktop_pointer_position() {
             Some((cx, cy)) => {
@@ -437,10 +415,7 @@ mod tests {
         assert_eq!(watch.decide_with(|| armed, || false), Decision::Undo);
         // The driver activated an app since the watcher was armed.
         let watch = UndoWatch::armed_at(armed);
-        assert_eq!(
-            watch.decide_with(|| armed.next(), || false),
-            Decision::Leave
-        );
+        assert_eq!(watch.decide_with(|| armed.next(), || false), Decision::Leave);
         // The user clicked or held a modifier just now.
         let watch = UndoWatch::armed_at(armed);
         assert_eq!(watch.decide_with(|| armed, || true), Decision::Leave);

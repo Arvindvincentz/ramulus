@@ -47,9 +47,7 @@ impl SurfaceGeometry {
     /// fitting the surface to that would hide every cursor.
     pub fn is_usable(&self) -> bool {
         let f = self.frame;
-        [f.x, f.y, f.width, f.height, self.scale]
-            .iter()
-            .all(|v| v.is_finite())
+        [f.x, f.y, f.width, f.height, self.scale].iter().all(|v| v.is_finite())
             && f.width >= 1.0
             && f.height >= 1.0
             && self.scale > 0.0
@@ -109,11 +107,7 @@ impl SurfaceFit {
     /// adapter must refit its surface to, or `None` when the surface already
     /// matches or the reading is unusable (the surface keeps its last good
     /// fit rather than collapsing).
-    pub fn observe(
-        &mut self,
-        now: Instant,
-        reading: Option<SurfaceGeometry>,
-    ) -> Option<SurfaceGeometry> {
+    pub fn observe(&mut self, now: Instant, reading: Option<SurfaceGeometry>) -> Option<SurfaceGeometry> {
         self.last_check = Some(now);
         let reading = reading.filter(SurfaceGeometry::is_usable)?;
         if self.applied == Some(reading) {
@@ -130,9 +124,8 @@ mod tests {
 
     use super::*;
     use crate::{
-        paint_cursor, track_pointer_command, CompiledAnimation, CompiledDrawCommand, CompiledFrame,
-        CompiledGeometry, CompiledTheme, CompiledTransform, CursorAction, CursorConfig,
-        RenderStateCore,
+        paint_cursor, track_pointer_command, CompiledAnimation, CompiledDrawCommand, CompiledFrame, CompiledGeometry,
+        CompiledTheme, CompiledTransform, CursorAction, CursorConfig, RenderStateCore,
     };
 
     fn display(width: f64, height: f64) -> SurfaceGeometry {
@@ -269,13 +262,9 @@ mod tests {
         assert!(!fit.due(start + SURFACE_REFIT_INTERVAL / 2));
         assert!(fit.due(start + SURFACE_REFIT_INTERVAL));
 
-        let virtual_screen =
-            SurfaceGeometry::new(ScreenFrame::new(-1920.0, 0.0, 3360.0, 1080.0), 2.0);
+        let virtual_screen = SurfaceGeometry::new(ScreenFrame::new(-1920.0, 0.0, 3360.0, 1080.0), 2.0);
         let later = start + SURFACE_REFIT_INTERVAL;
-        assert_eq!(
-            fit.observe(later, Some(virtual_screen)),
-            Some(virtual_screen)
-        );
+        assert_eq!(fit.observe(later, Some(virtual_screen)), Some(virtual_screen));
         assert_eq!(virtual_screen.surface_point(-1900.0, 10.0), (20.0, 10.0));
         assert_eq!(virtual_screen.pixel_size(), (6720, 2160));
         // A surface whose origin is not the global origin (a secondary

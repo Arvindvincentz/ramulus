@@ -17,8 +17,7 @@ static DEF: std::sync::OnceLock<ToolDef> = std::sync::OnceLock::new();
 fn def() -> &'static ToolDef {
     DEF.get_or_init(|| ToolDef {
         name: "get_cursor_position".into(),
-        description: "Return the current mouse cursor position in screen points (origin top-left)."
-            .into(),
+        description: "Return the current mouse cursor position in screen points (origin top-left).".into(),
         input_schema: serde_json::json!({"type":"object","properties":{
             "session": ramulus_computer_core::tool_schema::session_schema()
         },"additionalProperties":false}),
@@ -36,9 +35,7 @@ impl Tool for GetCursorPositionTool {
     }
 
     async fn invoke(&self, args: Value) -> ToolResult {
-        if let Err(result) =
-            parse_typed_input::<GetCursorPositionInput>("get_cursor_position", args)
-        {
+        if let Err(result) = parse_typed_input::<GetCursorPositionInput>("get_cursor_position", args) {
             return result;
         }
         // Create a null event and query its location to get cursor position.

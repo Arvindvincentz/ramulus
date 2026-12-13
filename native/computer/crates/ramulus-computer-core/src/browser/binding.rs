@@ -80,8 +80,7 @@ pub fn cardinality_exact_candidate(
         return Some(candidate);
     }
     let representatives = window_representatives(native_title, candidates);
-    (representatives.len() == 1 && representatives[0].cdp_window_id.is_some())
-        .then(|| representatives[0].clone())
+    (representatives.len() == 1 && representatives[0].cdp_window_id.is_some()).then(|| representatives[0].clone())
 }
 
 /// Whether the native window title plausibly displays this tab's title.
@@ -126,10 +125,7 @@ pub fn selected_tab_target_id<'a>(
 /// the engine retains every original page target as a tab capability.
 /// Candidates without a CDP window id remain independent because they
 /// cannot prove they share a native surface.
-fn window_representatives(
-    native_title: &str,
-    candidates: &[CdpWindowCandidate],
-) -> Vec<CdpWindowCandidate> {
+fn window_representatives(native_title: &str, candidates: &[CdpWindowCandidate]) -> Vec<CdpWindowCandidate> {
     let mut representatives: Vec<CdpWindowCandidate> = Vec::new();
     for candidate in candidates {
         let Some(window_id) = candidate.cdp_window_id else {
@@ -141,8 +137,7 @@ fn window_representatives(
             .find(|existing| existing.cdp_window_id == Some(window_id))
         {
             Some(existing)
-                if !title_matches(native_title, &existing.title)
-                    && title_matches(native_title, &candidate.title) =>
+                if !title_matches(native_title, &existing.title) && title_matches(native_title, &candidate.title) =>
             {
                 *existing = candidate.clone();
             }
@@ -155,11 +150,7 @@ fn window_representatives(
 
 /// Correlate `native` against `candidates` with unique-or-refuse
 /// semantics. `tolerance` is in device pixels (see [`Rect::approx_eq`]).
-pub fn correlate(
-    native: &NativeWindowInfo,
-    candidates: &[CdpWindowCandidate],
-    tolerance: f64,
-) -> BindingOutcome {
+pub fn correlate(native: &NativeWindowInfo, candidates: &[CdpWindowCandidate], tolerance: f64) -> BindingOutcome {
     let candidates = window_representatives(&native.title, candidates);
     let bounds_matches: Vec<&CdpWindowCandidate> = if native.geometry_exact {
         candidates
@@ -237,10 +228,7 @@ pub fn correlate_with_native_windows(
         let Some(bounds) = candidate.bounds else {
             return original;
         };
-        if geometries
-            .insert(id, bounds)
-            .is_some_and(|previous| previous != bounds)
-        {
+        if geometries.insert(id, bounds).is_some_and(|previous| previous != bounds) {
             // The window moved during collection; mixing tab geometries can
             // manufacture a unique mapping that no single snapshot proves.
             return original;
@@ -262,9 +250,7 @@ pub fn correlate_with_native_windows(
         return original;
     }
     let Some(requested) = windows.iter().position(|window| {
-        window.window_id == native.window_id
-            && window.title == native.title
-            && window.bounds == native.bounds
+        window.window_id == native.window_id && window.title == native.title && window.bounds == native.bounds
     }) else {
         return original;
     };
@@ -279,9 +265,9 @@ pub fn correlate_with_native_windows(
                         .iter()
                         .any(|candidate| {
                             candidate.cdp_window_id == Some(*id)
-                                && candidate.bounds.is_some_and(|bounds| {
-                                    bounds.approx_eq(&window.bounds, tolerance)
-                                })
+                                && candidate
+                                    .bounds
+                                    .is_some_and(|bounds| bounds.approx_eq(&window.bounds, tolerance))
                                 && title_matches(&window.title, &candidate.title)
                         })
                         .then_some(index)
@@ -405,17 +391,14 @@ pub fn diagnose_unbound_window(
     candidates: &[CdpWindowCandidate],
     tolerance: f64,
 ) -> Option<CorrelationLoss> {
-    let mut bounds = candidates
-        .iter()
-        .filter_map(|candidate| candidate.bounds)
-        .peekable();
+    let mut bounds = candidates.iter().filter_map(|candidate| candidate.bounds).peekable();
     bounds.peek()?;
-    (native.geometry_exact
-        && bounds.all(|bounds| is_thumbnail_of(&native.bounds, &bounds, tolerance)))
-    .then_some(CorrelationLoss {
-        cause: LOSS_NATIVE_WINDOW_THUMBNAIL,
-        hint: THUMBNAIL_HINT,
-    })
+    (native.geometry_exact && bounds.all(|bounds| is_thumbnail_of(&native.bounds, &bounds, tolerance))).then_some(
+        CorrelationLoss {
+            cause: LOSS_NATIVE_WINDOW_THUMBNAIL,
+            hint: THUMBNAIL_HINT,
+        },
+    )
 }
 
 /// Classify an ambiguous bind. [`correlate`] is ambiguous either because
@@ -466,9 +449,7 @@ fn window_matching(edges: &[Vec<usize>], excluded: Option<(usize, usize)>) -> Op
                 continue;
             }
             seen[right] = true;
-            if owners[right].is_none()
-                || assign(owners[right].unwrap(), edges, excluded, seen, owners)
-            {
+            if owners[right].is_none() || assign(owners[right].unwrap(), edges, excluded, seen, owners) {
                 owners[right] = Some(left);
                 return true;
             }
@@ -477,13 +458,7 @@ fn window_matching(edges: &[Vec<usize>], excluded: Option<(usize, usize)>) -> Op
     }
     let mut owners = vec![None; edges.len()];
     for left in 0..edges.len() {
-        if !assign(
-            left,
-            edges,
-            excluded,
-            &mut vec![false; edges.len()],
-            &mut owners,
-        ) {
+        if !assign(left, edges, excluded, &mut vec![false; edges.len()], &mut owners) {
             return None;
         }
     }
@@ -648,10 +623,7 @@ mod tests {
     #[test]
     fn selected_tab_requires_one_unique_native_title_match() {
         let tabs = [cand("first", "Checkout", B), cand("second", "Cart", B)];
-        assert_eq!(
-            selected_tab_target_id("Cart - Chrome", &tabs, Some(1)),
-            Some("second")
-        );
+        assert_eq!(selected_tab_target_id("Cart - Chrome", &tabs, Some(1)), Some("second"));
 
         let duplicate_titles = [cand("first", "Checkout", B), cand("second", "Checkout", B)];
         assert_eq!(
@@ -666,10 +638,7 @@ mod tests {
         );
 
         let empty_titles = [cand("first", "", B), cand("second", "", B)];
-        assert_eq!(
-            selected_tab_target_id("Chrome", &empty_titles, Some(1)),
-            None
-        );
+        assert_eq!(selected_tab_target_id("Chrome", &empty_titles, Some(1)), None);
     }
 
     #[test]
@@ -677,10 +646,7 @@ mod tests {
         let one = [embedded_cand("only", "Fixture")];
         assert_eq!(selected_tab_target_id("Fixture", &one, None), Some("only"));
 
-        let two = [
-            embedded_cand("first", "Fixture"),
-            embedded_cand("second", "Fixture"),
-        ];
+        let two = [embedded_cand("first", "Fixture"), embedded_cand("second", "Fixture")];
         assert_eq!(selected_tab_target_id("Fixture", &two, None), None);
     }
 
@@ -745,12 +711,7 @@ mod tests {
     fn cardinality_never_picks_between_multiple_cdp_windows() {
         let mut second = cand("t2", "Docs", B);
         second.cdp_window_id = Some(2);
-        assert!(cardinality_exact_candidate(
-            "Docs - Chrome",
-            &[cand("t1", "Docs", B), second],
-            Some(true)
-        )
-        .is_none());
+        assert!(cardinality_exact_candidate("Docs - Chrome", &[cand("t1", "Docs", B), second], Some(true)).is_none());
     }
 
     #[test]
@@ -782,8 +743,7 @@ mod tests {
     fn embedded_fallback_requires_both_singleton_proofs() {
         let one = [embedded_cand("t1", "Fixture")];
         assert_eq!(
-            embedded_single_page_candidate(&one, Some(true))
-                .map(|candidate| candidate.cdp_target_id),
+            embedded_single_page_candidate(&one, Some(true)).map(|candidate| candidate.cdp_target_id),
             Some("t1".to_owned())
         );
         assert!(embedded_single_page_candidate(&one, Some(false)).is_none());
@@ -816,11 +776,7 @@ mod tests {
         }
     }
 
-    fn shared_bounds_fixture() -> (
-        NativeWindowInfo,
-        Vec<NativeWindowInfo>,
-        Vec<CdpWindowCandidate>,
-    ) {
+    fn shared_bounds_fixture() -> (NativeWindowInfo, Vec<NativeWindowInfo>, Vec<CdpWindowCandidate>) {
         let a = native("Page X - Chrome", B);
         let mut b = native("Other page - Chrome", B);
         b.window_id = 8;
@@ -838,10 +794,7 @@ mod tests {
     #[test]
     fn peer_native_titles_disambiguate_a_duplicate_background_tab() {
         let (a, windows, candidates) = shared_bounds_fixture();
-        assert_eq!(
-            correlate(&a, &candidates, 4.0),
-            BindingOutcome::Ambiguous(2)
-        );
+        assert_eq!(correlate(&a, &candidates, 4.0), BindingOutcome::Ambiguous(2));
         for candidates in [candidates.clone(), candidates.into_iter().rev().collect()] {
             let result = correlate_with_native_windows(&a, &candidates, &windows, 4.0);
             assert!(
@@ -894,22 +847,13 @@ mod tests {
         let mut third_tab = cand("third", "Other page", B);
         third_tab.cdp_window_id = Some(3);
         candidates.push(third_tab);
-        assert!(
-            matches!(correlate_with_native_windows(&a, &candidates, &windows, 4.0),
-            BindingOutcome::Bound { candidate, quality: BindingQuality::Exact } if candidate.cdp_window_id == Some(1))
-        );
+        assert!(matches!(correlate_with_native_windows(&a, &candidates, &windows, 4.0),
+            BindingOutcome::Bound { candidate, quality: BindingQuality::Exact } if candidate.cdp_window_id == Some(1)));
     }
 
     #[test]
     fn matching_agrees_with_every_three_by_three_assignment() {
-        let permutations = [
-            [0, 1, 2],
-            [0, 2, 1],
-            [1, 0, 2],
-            [1, 2, 0],
-            [2, 0, 1],
-            [2, 1, 0],
-        ];
+        let permutations = [[0, 1, 2], [0, 2, 1], [1, 0, 2], [1, 2, 0], [2, 0, 1], [2, 1, 0]];
         for bits in 0..512 {
             let edges = (0..3)
                 .map(|left| {
@@ -921,8 +865,7 @@ mod tests {
             for excluded in [None, Some((0, 0)), Some((0, 1)), Some((0, 2))] {
                 let expected = permutations.iter().any(|assignment| {
                     (0..3).all(|left| {
-                        edges[left].contains(&assignment[left])
-                            && excluded != Some((left, assignment[left]))
+                        edges[left].contains(&assignment[left]) && excluded != Some((left, assignment[left]))
                     })
                 });
                 assert_eq!(
@@ -969,10 +912,7 @@ mod tests {
         let window = native("Docs - Chrome", frame);
         let mut other = cand("B", "Mail", frame);
         other.cdp_window_id = Some(2);
-        let candidates = [
-            cand("A", "Docs", Rect::new(40.0, 65.0, 1200.0, 800.0)),
-            other,
-        ];
+        let candidates = [cand("A", "Docs", Rect::new(40.0, 65.0, 1200.0, 800.0)), other];
         let loss = diagnose_correlation_loss(
             &window,
             Some(1),
@@ -1021,20 +961,14 @@ mod tests {
         // A thumbnail whose title two windows hold is title-only ambiguity,
         // not a shared frame (trycua/cua#8714).
         let thumb = native("Docs - Chrome", Rect::new(-262.0, 300.0, 190.0, 157.0));
-        assert!(matches!(
-            correlate(&thumb, &shared, 4.0),
-            BindingOutcome::Ambiguous(2)
-        ));
+        assert!(matches!(correlate(&thumb, &shared, 4.0), BindingOutcome::Ambiguous(2)));
         assert_eq!(
             diagnose_ambiguous_window(&thumb, &shared, 4.0).cause,
             LOSS_NATIVE_WINDOW_THUMBNAIL
         );
         let mut moved = second;
         moved.bounds = Some(Rect::new(300.0, 300.0, 900.0, 700.0));
-        let apart = [
-            cand("A", "Docs", Rect::new(500.0, 25.0, 1000.0, 800.0)),
-            moved,
-        ];
+        let apart = [cand("A", "Docs", Rect::new(500.0, 25.0, 1000.0, 800.0)), moved];
         assert_eq!(
             diagnose_ambiguous_window(&window, &apart, 4.0).cause,
             LOSS_TITLES_AMBIGUOUS

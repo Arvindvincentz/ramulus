@@ -47,8 +47,8 @@ use anyhow::{bail, Result};
 use base64::{engine::general_purpose::STANDARD as BASE64, Engine as _};
 use windows::Win32::Foundation::HWND;
 use windows::Win32::Graphics::Gdi::{
-    BitBlt, CreateCompatibleBitmap, CreateCompatibleDC, DeleteDC, DeleteObject, GetDC, GetDIBits,
-    SelectObject, BITMAPINFO, BITMAPINFOHEADER, BI_RGB, DIB_RGB_COLORS, RGBQUAD, SRCCOPY,
+    BitBlt, CreateCompatibleBitmap, CreateCompatibleDC, DeleteDC, DeleteObject, GetDC, GetDIBits, SelectObject,
+    BITMAPINFO, BITMAPINFOHEADER, BI_RGB, DIB_RGB_COLORS, RGBQUAD, SRCCOPY,
 };
 use windows::Win32::Graphics::Gdi::{GetWindowDC, ReleaseDC};
 use windows::Win32::Storage::Xps::{PrintWindow, PRINT_WINDOW_FLAGS};
@@ -201,7 +201,9 @@ fn validate_wgc_frame(pixels: &[u8], width: u32, height: u32) -> Result<()> {
         bail!("WGC returned invalid BGRA dimensions or buffer length");
     }
     if pixels
-        .chunks_exact(4)
+        .as_chunks::<4>()
+        .0
+        .iter()
         .all(|pixel| pixel[0] == 0 && pixel[1] == 0 && pixel[2] == 0)
     {
         bail!("WGC returned an entirely RGB-black frame");
@@ -249,16 +251,13 @@ fn normalize_wgc_frame(
     dwm: Option<Bounds>,
 ) -> Result<(Vec<u8>, u32, u32, FrameGeometry)> {
     validate_wgc_frame(&pixels, width, height)?;
-    let matches =
-        |frame: FrameGeometry| frame.width as u32 == width && frame.height as u32 == height;
+    let matches = |frame: FrameGeometry| frame.width as u32 == width && frame.height as u32 == height;
     let source = if matches(window) {
         window
     } else {
         dwm.and_then(FrameGeometry::from_bounds)
             .filter(|frame| window.cropped(dwm) != window && matches(*frame))
-            .ok_or_else(|| {
-                anyhow::anyhow!("WGC frame dimensions do not match current window bounds")
-            })?
+            .ok_or_else(|| anyhow::anyhow!("WGC frame dimensions do not match current window bounds"))?
     };
     let frame = source.cropped(dwm);
     if frame == source {
@@ -271,8 +270,7 @@ fn normalize_wgc_frame(
     let mut cropped = vec![0; crop_stride * frame.height as usize];
     for row in 0..frame.height as usize {
         let start = (y + row) * stride + x * 4;
-        cropped[row * crop_stride..(row + 1) * crop_stride]
-            .copy_from_slice(&pixels[start..start + crop_stride]);
+        cropped[row * crop_stride..(row + 1) * crop_stride].copy_from_slice(&pixels[start..start + crop_stride]);
     }
     validate_wgc_frame(&cropped, frame.width as u32, frame.height as u32)?;
     Ok((cropped, frame.width as u32, frame.height as u32, frame))
@@ -290,9 +288,7 @@ fn screenshot_window_via_wgc_checked(hwnd: u64) -> Result<(Vec<u8>, u32, u32, Fr
             tracing::warn!(target: "cua-driver", "screenshot: hardware WGC unusable for hwnd 0x{hwnd:x}: {error}; retrying with software WARP.");
             crate::wgc::screenshot_window_via_wgc_software(hwnd)
                 .and_then(validate)
-                .map_err(|software| {
-                    anyhow::anyhow!("hardware WGC failed: {error}; software WGC failed: {software}")
-                })
+                .map_err(|software| anyhow::anyhow!("hardware WGC failed: {error}; software WGC failed: {software}"))
         }
     }
 }
@@ -309,9 +305,7 @@ fn screenshot_window_via_wgc_checked(hwnd: u64) -> Result<(Vec<u8>, u32, u32, Fr
 /// screenshot returned LibreOffice's pixels).
 unsafe fn target_is_obscured(target: HWND) -> bool {
     use windows::Win32::Foundation::{POINT, RECT};
-    use windows::Win32::UI::WindowsAndMessaging::{
-        GetAncestor, GetWindowRect, WindowFromPoint, GA_ROOT,
-    };
+    use windows::Win32::UI::WindowsAndMessaging::{GetAncestor, GetWindowRect, WindowFromPoint, GA_ROOT};
 
     if target.0.is_null() {
         return false;
@@ -358,12 +352,7 @@ fn monitor_bounds() -> Vec<Bounds> {
     use windows::Win32::Foundation::{LPARAM, RECT};
     use windows::Win32::Graphics::Gdi::{EnumDisplayMonitors, HDC, HMONITOR};
 
-    unsafe extern "system" fn collect(
-        _monitor: HMONITOR,
-        _hdc: HDC,
-        rect: *mut RECT,
-        data: LPARAM,
-    ) -> BOOL {
+    unsafe extern "system" fn collect(_monitor: HMONITOR, _hdc: HDC, rect: *mut RECT, data: LPARAM) -> BOOL {
         let bounds = &mut *(data.0 as *mut Vec<Bounds>);
         if let Some(rect) = rect.as_ref() {
             bounds.push((rect.left, rect.top, rect.right, rect.bottom));
@@ -425,8 +414,8 @@ unsafe fn screenshot_via_screen_region(hwnd: HWND) -> Result<(Vec<u8>, i32, i32,
     // DPI-unaware/system-aware processes), and BitBlt operates in physical
     // pixels too — use the rect as-is. Scaling by DPI/96 here would shift
     // and oversize the captured screen region (issue #1879).
-    let (geometry, dwm_bounds) = window_geometry(hwnd)
-        .map_err(|error| anyhow::anyhow!("screen-region fallback: {error}"))?;
+    let (geometry, dwm_bounds) =
+        window_geometry(hwnd).map_err(|error| anyhow::anyhow!("screen-region fallback: {error}"))?;
     // Match PrintWindow's DWM crop and the bitmap_to_screen input mapping.
     // Capturing the raw GetWindowRect would include invisible shadow margins
     // and shift clicks derived from the screenshot by those margins.
@@ -436,16 +425,9 @@ unsafe fn screenshot_via_screen_region(hwnd: HWND) -> Result<(Vec<u8>, i32, i32,
     let w = geometry.width;
     let h = geometry.height;
 
-    let target = (
-        physical_left,
-        physical_top,
-        physical_left + w,
-        physical_top + h,
-    );
+    let target = (physical_left, physical_top, physical_left + w, physical_top + h);
     if !monitors_cover(target, &monitor_bounds()) {
-        bail!(
-            "screen-region fallback: window is partly off-screen; bring it fully on-screen first"
-        );
+        bail!("screen-region fallback: window is partly off-screen; bring it fully on-screen first");
     }
 
     let screen_dc = GetDC(Some(HWND(std::ptr::null_mut()))); // NULL HWND → desktop DC
@@ -550,11 +532,7 @@ pub fn screenshot_window_bytes_with_occlusion(hwnd: u64) -> Result<(Vec<u8>, boo
 
 /// Capture the final input point against the exact source frame. WGC frame
 /// dimensions must agree with the window geometry before accepting an origin.
-pub(crate) fn screenshot_window_click_target(
-    hwnd: u64,
-    screen_x: i32,
-    screen_y: i32,
-) -> Option<(Vec<u8>, f64, f64)> {
+pub(crate) fn screenshot_window_click_target(hwnd: u64, screen_x: i32, screen_y: i32) -> Option<(Vec<u8>, f64, f64)> {
     let (png, occluded, geometry) = screenshot_window_mapped(hwnd).ok()?;
     if occluded {
         return None;
@@ -572,9 +550,7 @@ fn screenshot_window_mapped(hwnd: u64) -> Result<(Vec<u8>, bool, Option<FrameGeo
     // the composited pixels instead — that is the only truthful image of a
     // layered surface anyway.
     let layered: bool = unsafe {
-        use windows::Win32::UI::WindowsAndMessaging::{
-            GetWindowLongPtrW, GWL_EXSTYLE, WS_EX_LAYERED,
-        };
+        use windows::Win32::UI::WindowsAndMessaging::{GetWindowLongPtrW, GWL_EXSTYLE, WS_EX_LAYERED};
         let target = HWND(hwnd as *mut _);
         (GetWindowLongPtrW(target, GWL_EXSTYLE) as u32 & WS_EX_LAYERED.0) != 0
     };
@@ -612,11 +588,7 @@ fn screenshot_window_mapped(hwnd: u64) -> Result<(Vec<u8>, bool, Option<FrameGeo
                 let occluded = unsafe { target_is_obscured(target) };
                 match unsafe { screenshot_via_screen_region(target) } {
                     Ok((pixels, width, height, geometry)) => Ok((
-                        ramulus_computer_core::image_utils::encode_bgra_to_png(
-                            &pixels,
-                            width as u32,
-                            height as u32,
-                        )?,
+                        ramulus_computer_core::image_utils::encode_bgra_to_png(&pixels, width as u32, height as u32)?,
                         occluded,
                         Some(geometry),
                     )),
@@ -665,9 +637,7 @@ pub fn screenshot_window(hwnd: u64) -> Result<(String, u32, u32)> {
 /// shown, unmoved and uncovered both before and after the capture, it covers
 /// exactly one monitor, and duplication succeeds, so the caller keeps the
 /// PrintWindow / WGC / BitBlt ladder for every other case.
-unsafe fn screenshot_via_dxgi_duplication(
-    hwnd: HWND,
-) -> Option<(Vec<u8>, i32, i32, FrameGeometry)> {
+unsafe fn screenshot_via_dxgi_duplication(hwnd: HWND) -> Option<(Vec<u8>, i32, i32, FrameGeometry)> {
     use ramulus_computer_overlay::capture_exclusion::{capture_excluding_overlays, ResidualCheck};
     use windows::Win32::Foundation::RECT;
 
@@ -709,13 +679,7 @@ unsafe fn screenshot_via_dxgi_duplication(
         captured.desktop_rect.right,
         captured.desktop_rect.bottom,
     ))?;
-    let pixels = crop_bgra(
-        &captured.bgra,
-        captured.width,
-        captured.height,
-        monitor,
-        frame,
-    )?;
+    let pixels = crop_bgra(&captured.bgra, captured.width, captured.height, monitor, frame)?;
     tracing::debug!(
         target: "cua-driver",
         "screenshot: captured window via DXGI Desktop Duplication ({}x{})",
@@ -728,13 +692,7 @@ unsafe fn screenshot_via_dxgi_duplication(
 /// Cut `frame` (screen coordinates) out of a tightly packed BGRA image of
 /// `source`. `None` when the image is not `source`-sized or `frame` is not
 /// inside it.
-fn crop_bgra(
-    pixels: &[u8],
-    width: u32,
-    height: u32,
-    source: FrameGeometry,
-    frame: FrameGeometry,
-) -> Option<Vec<u8>> {
+fn crop_bgra(pixels: &[u8], width: u32, height: u32, source: FrameGeometry, frame: FrameGeometry) -> Option<Vec<u8>> {
     if source.width as u32 != width
         || source.height as u32 != height
         || pixels.len() != width as usize * height as usize * 4
@@ -762,15 +720,9 @@ fn crop_bgra(
 /// has `frame` as its DWM frame, and no shown window above it in z-order
 /// overlaps `frame`. Only `overlay`, the
 /// Driver's cursor overlay while it is excluded from capture, is not counted.
-unsafe fn duplication_shows_target(
-    target: HWND,
-    frame: FrameGeometry,
-    overlay: Option<HWND>,
-) -> bool {
+unsafe fn duplication_shows_target(target: HWND, frame: FrameGeometry, overlay: Option<HWND>) -> bool {
     use windows::Win32::Foundation::RECT;
-    use windows::Win32::UI::WindowsAndMessaging::{
-        GetAncestor, GetWindow, GetWindowRect, GA_ROOT, GW_HWNDPREV,
-    };
+    use windows::Win32::UI::WindowsAndMessaging::{GetAncestor, GetWindow, GetWindowRect, GA_ROOT, GW_HWNDPREV};
 
     // A child window can be clipped by its parent or covered by a sibling,
     // which the z-order walk below does not see; only top-level windows.
@@ -778,10 +730,7 @@ unsafe fn duplication_shows_target(
     if root != target
         || !window_is_shown(root)
         || !window_is_opaque(root)
-        || window_geometry(target)
-            .map(|(window, dwm)| window.cropped(dwm))
-            .ok()
-            != Some(frame)
+        || window_geometry(target).map(|(window, dwm)| window.cropped(dwm)).ok() != Some(frame)
     {
         return false;
     }
@@ -805,9 +754,7 @@ unsafe fn duplication_shows_target(
 /// True when `window_rect` covers the whole monitor nearest `hwnd`, the only
 /// shape duplication can serve, so other windows skip the overlay exclusion.
 unsafe fn covers_its_monitor(hwnd: HWND, window_rect: windows::Win32::Foundation::RECT) -> bool {
-    use windows::Win32::Graphics::Gdi::{
-        GetMonitorInfoW, MonitorFromWindow, MONITORINFO, MONITOR_DEFAULTTONEAREST,
-    };
+    use windows::Win32::Graphics::Gdi::{GetMonitorInfoW, MonitorFromWindow, MONITORINFO, MONITOR_DEFAULTTONEAREST};
 
     let mut info = MONITORINFO {
         cbSize: std::mem::size_of::<MONITORINFO>() as u32,
@@ -853,9 +800,7 @@ unsafe fn window_is_shown(window: HWND) -> bool {
         && cloaked == 0
 }
 
-unsafe fn screenshot_window_bytes_with_occlusion_unsafe(
-    hwnd: u64,
-) -> Result<(Vec<u8>, bool, Option<FrameGeometry>)> {
+unsafe fn screenshot_window_bytes_with_occlusion_unsafe(hwnd: u64) -> Result<(Vec<u8>, bool, Option<FrameGeometry>)> {
     use windows::Win32::Foundation::RECT;
     use windows::Win32::UI::WindowsAndMessaging::{GetWindowRect, IsIconic};
 
@@ -966,9 +911,8 @@ unsafe fn screenshot_window_bytes_with_occlusion_unsafe(
     // matching the bitmap.
     let mut win_rect = RECT::default();
     GetWindowRect(hwnd, &mut win_rect)?;
-    let geometry =
-        FrameGeometry::from_bounds((win_rect.left, win_rect.top, win_rect.right, win_rect.bottom))
-            .ok_or_else(|| anyhow::anyhow!("Window has invalid bounds"))?;
+    let geometry = FrameGeometry::from_bounds((win_rect.left, win_rect.top, win_rect.right, win_rect.bottom))
+        .ok_or_else(|| anyhow::anyhow!("Window has invalid bounds"))?;
     let w = geometry.width;
     let h = geometry.height;
 
@@ -1054,8 +998,7 @@ unsafe fn screenshot_window_bytes_with_occlusion_unsafe(
     // captured bitmap. A 1-px inset on each side removes the hairline
     // without losing actual UI content — anything that close to the
     // edge is window-frame chrome, not content.
-    let cropped_geometry =
-        geometry.cropped(dwm_rect.map(|dwm| (dwm.left, dwm.top, dwm.right, dwm.bottom)));
+    let cropped_geometry = geometry.cropped(dwm_rect.map(|dwm| (dwm.left, dwm.top, dwm.right, dwm.bottom)));
     let (pixels, w, h) = if cropped_geometry != geometry {
         let off_x = cropped_geometry.left - geometry.left;
         let off_y = cropped_geometry.top - geometry.top;
@@ -1067,8 +1010,7 @@ unsafe fn screenshot_window_bytes_with_occlusion_unsafe(
         for row in 0..crop_h as usize {
             let src_row = (off_y as usize + row) * stride_full + (off_x as usize) * 4;
             let dst_row = row * stride_crop;
-            cropped[dst_row..dst_row + stride_crop]
-                .copy_from_slice(&pixels[src_row..src_row + stride_crop]);
+            cropped[dst_row..dst_row + stride_crop].copy_from_slice(&pixels[src_row..src_row + stride_crop]);
         }
         (cropped, crop_w, crop_h)
     } else {
@@ -1104,11 +1046,7 @@ unsafe fn screenshot_window_bytes_with_occlusion_unsafe(
         match screenshot_via_screen_region(hwnd) {
             Ok((alt_pixels, alt_w, alt_h, geometry)) => {
                 return Ok((
-                    ramulus_computer_core::image_utils::encode_bgra_to_png(
-                        &alt_pixels,
-                        alt_w as u32,
-                        alt_h as u32,
-                    )?,
+                    ramulus_computer_core::image_utils::encode_bgra_to_png(&alt_pixels, alt_w as u32, alt_h as u32)?,
                     occluded,
                     Some(geometry),
                 ));
@@ -1179,8 +1117,7 @@ pub fn screenshot_display_bytes() -> Result<Vec<u8>> {
             bottom: h,
         };
         let mut foreground_rect = RECT::default();
-        let fullscreen_foreground = GetWindowRect(GetForegroundWindow(), &mut foreground_rect)
-            .is_ok()
+        let fullscreen_foreground = GetWindowRect(GetForegroundWindow(), &mut foreground_rect).is_ok()
             && crate::dxgi_duplication::rect_covers(foreground_rect, primary_rect);
         if let Some(captured) = fullscreen_foreground
             .then(|| crate::dxgi_duplication::capture_output_covered_by(primary_rect).ok())
@@ -1331,18 +1268,9 @@ mod duplication_crop_tests {
     fn crop_rejects_a_frame_outside_the_monitor_or_a_mismatched_image() {
         let monitor = geometry(0, 0, 4, 3);
         let pixels = vec![0u8; 4 * 3 * 4];
-        assert_eq!(
-            crop_bgra(&pixels, 4, 3, monitor, geometry(-1, 0, 4, 3)),
-            None
-        );
-        assert_eq!(
-            crop_bgra(&pixels, 4, 3, monitor, geometry(0, 0, 5, 3)),
-            None
-        );
-        assert_eq!(
-            crop_bgra(&pixels, 5, 3, monitor, geometry(0, 0, 4, 3)),
-            None
-        );
+        assert_eq!(crop_bgra(&pixels, 4, 3, monitor, geometry(-1, 0, 4, 3)), None);
+        assert_eq!(crop_bgra(&pixels, 4, 3, monitor, geometry(0, 0, 5, 3)), None);
+        assert_eq!(crop_bgra(&pixels, 5, 3, monitor, geometry(0, 0, 4, 3)), None);
     }
 }
 
@@ -1402,9 +1330,7 @@ mod wgc_validation_tests {
             (&[][..], u32::MAX, u32::MAX),
         ] {
             assert_eq!(
-                validate_wgc_frame(pixels, width, height)
-                    .unwrap_err()
-                    .to_string(),
+                validate_wgc_frame(pixels, width, height).unwrap_err().to_string(),
                 "WGC returned invalid BGRA dimensions or buffer length"
             );
         }
@@ -1418,8 +1344,7 @@ mod wgc_validation_tests {
             let pixels = (0..width * height)
                 .flat_map(|index| [index as u8 + 1, 0, 0, 255])
                 .collect();
-            let (pixels, width, height, geometry) =
-                normalize_wgc_frame(pixels, width, height, window, dwm).unwrap();
+            let (pixels, width, height, geometry) = normalize_wgc_frame(pixels, width, height, window, dwm).unwrap();
             assert_eq!((width, height), (2, 3));
             assert_eq!((geometry.left, geometry.top), (103, 201));
             assert_eq!(&pixels[..4], &[first_pixel, 0, 0, 255]);
@@ -1443,9 +1368,6 @@ mod wgc_validation_tests {
         let mut pixels = vec![0; 5 * 5 * 4];
         pixels[0] = 1;
         let error = normalize_wgc_frame(pixels, 5, 5, window, Some((0, 0, 5, 5))).unwrap_err();
-        assert_eq!(
-            error.to_string(),
-            "WGC returned an entirely RGB-black frame"
-        );
+        assert_eq!(error.to_string(), "WGC returned an entirely RGB-black frame");
     }
 }

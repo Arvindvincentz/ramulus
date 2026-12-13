@@ -189,9 +189,7 @@ pub(super) fn dispatch_until<S: 'static>(
     done: impl Fn(&S) -> bool,
 ) -> Result<()> {
     loop {
-        queue
-            .dispatch_pending(state)
-            .context("wayland dispatch failed")?;
+        queue.dispatch_pending(state).context("wayland dispatch failed")?;
         if done(state) {
             return Ok(());
         }
@@ -225,8 +223,7 @@ pub(super) fn dispatch_until<S: 'static>(
             Ok(_) => {}
             // Another reader (none in practice — one connection per capture)
             // or a spurious wakeup; loop and retry.
-            Err(wayland_client::backend::WaylandError::Io(e))
-                if e.kind() == std::io::ErrorKind::WouldBlock => {}
+            Err(wayland_client::backend::WaylandError::Io(e)) if e.kind() == std::io::ErrorKind::WouldBlock => {}
             Err(e) => return Err(e).context("wayland read failed"),
         }
     }
@@ -256,24 +253,12 @@ struct ShmBuffer {
 }
 
 impl ShmBuffer {
-    fn create(
-        shm: &WlShm,
-        qh: &QueueHandle<CaptureState>,
-        params: (wl_shm::Format, u32, u32, u32),
-    ) -> Result<Self> {
+    fn create(shm: &WlShm, qh: &QueueHandle<CaptureState>, params: (wl_shm::Format, u32, u32, u32)) -> Result<Self> {
         let (format, width, height, stride) = params;
         let len = validated_buffer_len(format, width, height, stride)?;
         let file = create_shm_file(len)?;
         let pool = shm.create_pool(file.as_fd(), len as i32, qh, ());
-        let buffer = pool.create_buffer(
-            0,
-            width as i32,
-            height as i32,
-            stride as i32,
-            format,
-            qh,
-            (),
-        );
+        let buffer = pool.create_buffer(0, width as i32, height as i32, stride as i32, format, qh, ());
         Ok(ShmBuffer { file, pool, buffer })
     }
 
@@ -285,18 +270,10 @@ impl ShmBuffer {
 
 /// Copy shm rows into a tightly packed buffer, dropping stride padding and
 /// un-flipping when the compositor reported y_invert.
-fn validated_buffer_len(
-    format: wl_shm::Format,
-    width: u32,
-    height: u32,
-    stride: u32,
-) -> Result<u64> {
+fn validated_buffer_len(format: wl_shm::Format, width: u32, height: u32, stride: u32) -> Result<u64> {
     if !matches!(
         format,
-        wl_shm::Format::Argb8888
-            | wl_shm::Format::Xrgb8888
-            | wl_shm::Format::Abgr8888
-            | wl_shm::Format::Xbgr8888
+        wl_shm::Format::Argb8888 | wl_shm::Format::Xrgb8888 | wl_shm::Format::Abgr8888 | wl_shm::Format::Xbgr8888
     ) {
         bail!("unsupported wl_shm capture format {format:?}");
     }
@@ -342,7 +319,7 @@ pub fn frame_to_rgba8(frame: &RawFrame) -> Result<Vec<u8>> {
         // Memory order B,G,R,[A|X] — swap to R,G,B,A.
         wl_shm::Format::Argb8888 | wl_shm::Format::Xrgb8888 => {
             let opaque = frame.format == wl_shm::Format::Xrgb8888;
-            for px in rgba.chunks_exact_mut(4) {
+            for px in rgba.as_chunks_mut::<4>().0 {
                 px.swap(0, 2);
                 if opaque {
                     px[3] = 0xFF;
@@ -352,7 +329,7 @@ pub fn frame_to_rgba8(frame: &RawFrame) -> Result<Vec<u8>> {
         // Memory order already R,G,B,[A|X].
         wl_shm::Format::Abgr8888 | wl_shm::Format::Xbgr8888 => {
             if frame.format == wl_shm::Format::Xbgr8888 {
-                for px in rgba.chunks_exact_mut(4) {
+                for px in rgba.as_chunks_mut::<4>().0 {
                     px[3] = 0xFF;
                 }
             }
@@ -388,13 +365,9 @@ pub fn capture_toplevel_frame(address: u64, overlay_cursor: bool) -> Result<RawF
     let deadline = Instant::now() + CAPTURE_DEADLINE;
     let _registry = conn.display().get_registry(&qh, ());
     conn.display().sync(&qh, ());
-    dispatch_until(
-        &mut queue,
-        &mut state,
-        deadline,
-        "registry enumeration",
-        |s| s.registry_done,
-    )?;
+    dispatch_until(&mut queue, &mut state, deadline, "registry enumeration", |s| {
+        s.registry_done
+    })?;
     let shm = state.shm.clone().context("compositor lacks wl_shm")?;
     let manager = state
         .manager
@@ -404,13 +377,9 @@ pub fn capture_toplevel_frame(address: u64, overlay_cursor: bool) -> Result<RawF
     let frame = manager.capture_toplevel(overlay_cursor as i32, handle, &qh, ());
 
     // Phase 1: buffer params (buffer → buffer_done).
-    dispatch_until(
-        &mut queue,
-        &mut state,
-        deadline,
-        "toplevel buffer params",
-        |s| s.buffer_done || s.failed,
-    )?;
+    dispatch_until(&mut queue, &mut state, deadline, "toplevel buffer params", |s| {
+        s.buffer_done || s.failed
+    })?;
     if state.failed {
         frame.destroy();
         bail!("toplevel export failed for window 0x{address:x} (handle 0x{handle:08x})");
@@ -430,13 +399,9 @@ pub fn capture_toplevel_frame(address: u64, overlay_cursor: bool) -> Result<RawF
         }
     };
     frame.copy(&shm_buf.buffer, 1);
-    let copy_result = dispatch_until(
-        &mut queue,
-        &mut state,
-        deadline,
-        "toplevel frame copy",
-        |s| s.ready || s.failed,
-    );
+    let copy_result = dispatch_until(&mut queue, &mut state, deadline, "toplevel frame copy", |s| {
+        s.ready || s.failed
+    });
 
     frame.destroy();
     let (format, width, height, stride) = params;
@@ -511,10 +476,7 @@ mod tests {
             format: wl_shm::Format::Xrgb8888,
             data: vec![0x10, 0x20, 0x30, 0x00], // B,G,R,X
         };
-        assert_eq!(
-            frame_to_rgba8(&frame).unwrap(),
-            vec![0x30, 0x20, 0x10, 0xFF]
-        );
+        assert_eq!(frame_to_rgba8(&frame).unwrap(), vec![0x30, 0x20, 0x10, 0xFF]);
 
         let frame = RawFrame {
             width: 1,
@@ -522,10 +484,7 @@ mod tests {
             format: wl_shm::Format::Abgr8888,
             data: vec![0x10, 0x20, 0x30, 0x77], // already R,G,B,A
         };
-        assert_eq!(
-            frame_to_rgba8(&frame).unwrap(),
-            vec![0x10, 0x20, 0x30, 0x77]
-        );
+        assert_eq!(frame_to_rgba8(&frame).unwrap(), vec![0x10, 0x20, 0x30, 0x77]);
     }
 
     #[test]

@@ -99,9 +99,10 @@ pub fn screenshot_via_ext_copy() -> anyhow::Result<Vec<u8>> {
         .output
         .clone()
         .ok_or_else(|| anyhow::anyhow!("compositor exposed no wl_output"))?;
-    let source_mgr = state.source_mgr.clone().ok_or_else(|| {
-        anyhow::anyhow!("compositor does not expose ext_output_image_capture_source_manager_v1")
-    })?;
+    let source_mgr = state
+        .source_mgr
+        .clone()
+        .ok_or_else(|| anyhow::anyhow!("compositor does not expose ext_output_image_capture_source_manager_v1"))?;
     let source: ExtImageCaptureSourceV1 = source_mgr.create_source(&output, &qh, ());
     copy_source(&conn, &mut queue, &mut state, source, None)
 }
@@ -116,19 +117,12 @@ pub fn screenshot_toplevel(identifier: &str) -> anyhow::Result<Vec<u8>> {
 /// [`screenshot_toplevel`] on the attested niri socket, with every round
 /// trip bounded by `deadline`, so a stalled niri ends the copy instead of
 /// hanging it.
-pub(super) fn screenshot_niri_toplevel(
-    identifier: &str,
-    deadline: std::time::Instant,
-) -> anyhow::Result<Vec<u8>> {
+pub(super) fn screenshot_niri_toplevel(identifier: &str, deadline: std::time::Instant) -> anyhow::Result<Vec<u8>> {
     let conn = Connection::from_socket(super::niri::attested_wayland_socket()?)?;
     toplevel_copy(conn, identifier, Some(deadline))
 }
 
-fn toplevel_copy(
-    conn: Connection,
-    identifier: &str,
-    deadline: Option<std::time::Instant>,
-) -> anyhow::Result<Vec<u8>> {
+fn toplevel_copy(conn: Connection, identifier: &str, deadline: Option<std::time::Instant>) -> anyhow::Result<Vec<u8>> {
     let mut queue = conn.new_event_queue::<CapState>();
     let qh = queue.handle();
     conn.display().get_registry(&qh, ());
@@ -142,9 +136,7 @@ fn toplevel_copy(
         anyhow::bail!("compositor does not expose ext_foreign_toplevel_list_v1");
     }
     let source_mgr = state.toplevel_source_mgr.clone().ok_or_else(|| {
-        anyhow::anyhow!(
-            "compositor does not expose ext_foreign_toplevel_image_capture_source_manager_v1"
-        )
+        anyhow::anyhow!("compositor does not expose ext_foreign_toplevel_image_capture_source_manager_v1")
     })?;
     for _ in 0..3 {
         sync(&conn, &mut queue, &mut state, deadline)?;
@@ -182,20 +174,17 @@ fn copy_source(
     deadline: Option<std::time::Instant>,
 ) -> anyhow::Result<Vec<u8>> {
     let qh = queue.handle();
-    let copy_mgr = state.copy_mgr.clone().ok_or_else(|| {
-        anyhow::anyhow!("compositor does not expose ext_image_copy_capture_manager_v1")
-    })?;
+    let copy_mgr = state
+        .copy_mgr
+        .clone()
+        .ok_or_else(|| anyhow::anyhow!("compositor does not expose ext_image_copy_capture_manager_v1"))?;
     let shm = state
         .shm
         .clone()
         .ok_or_else(|| anyhow::anyhow!("compositor does not expose wl_shm"))?;
 
-    let session: ExtImageCopyCaptureSessionV1 = copy_mgr.create_session(
-        &source,
-        ext_image_copy_capture_manager_v1::Options::empty(),
-        &qh,
-        (),
-    );
+    let session: ExtImageCopyCaptureSessionV1 =
+        copy_mgr.create_session(&source, ext_image_copy_capture_manager_v1::Options::empty(), &qh, ());
 
     // Wait for the session to announce buffer dimensions + format + done.
     let within = |wait: Duration| {
@@ -230,28 +219,25 @@ fn copy_source(
     let stride = if state.stride > 0 {
         state.stride
     } else {
-        state.width.checked_mul(4).ok_or_else(|| {
-            anyhow::anyhow!(
-                "compositor advertised width that overflows stride: {}",
-                state.width
-            )
-        })?
+        state
+            .width
+            .checked_mul(4)
+            .ok_or_else(|| anyhow::anyhow!("compositor advertised width that overflows stride: {}", state.width))?
     };
     if stride < state.width.saturating_mul(4) {
         anyhow::bail!(
             "compositor stride {} is smaller than width*4 {}; refusing to allocate (would alias rows)",
-            stride, state.width.saturating_mul(4)
+            stride,
+            state.width.saturating_mul(4)
         );
     }
-    let size = (stride as usize)
-        .checked_mul(state.height as usize)
-        .ok_or_else(|| {
-            anyhow::anyhow!(
-                "compositor buffer size overflows usize: stride={} height={}",
-                stride,
-                state.height
-            )
-        })?;
+    let size = (stride as usize).checked_mul(state.height as usize).ok_or_else(|| {
+        anyhow::anyhow!(
+            "compositor buffer size overflows usize: stride={} height={}",
+            stride,
+            state.height
+        )
+    })?;
 
     // Allocate the wl_shm buffer.
     let (fd, ptr) = super::anon_shm(size)?;
@@ -264,15 +250,7 @@ fn copy_source(
             state.fmt.unwrap()
         )
     })?;
-    let buffer: WlBuffer = pool.create_buffer(
-        0,
-        state.width as i32,
-        state.height as i32,
-        stride as i32,
-        fmt,
-        &qh,
-        (),
-    );
+    let buffer: WlBuffer = pool.create_buffer(0, state.width as i32, state.height as i32, stride as i32, fmt, &qh, ());
 
     // Create + run the frame.
     let frame: ExtImageCopyCaptureFrameV1 = session.create_frame(&qh, ());
@@ -287,10 +265,7 @@ fn copy_source(
     }
     if state.failed {
         super::cleanup_mmap(ptr, size, fd);
-        anyhow::bail!(
-            "ext-image-copy-capture frame failed (reason={:?})",
-            state.fail_reason
-        );
+        anyhow::bail!("ext-image-copy-capture frame failed (reason={:?})", state.fail_reason);
     }
     if !state.ready {
         super::cleanup_mmap(ptr, size, fd);
@@ -345,12 +320,7 @@ fn encode_buffer_to_png(
         .ok_or_else(|| anyhow::anyhow!("internal: buffer dims mismatch ({}x{})", width, height))?;
     let mut out: Vec<u8> = Vec::new();
     use image::ImageEncoder;
-    PngEncoder::new(&mut out).write_image(
-        img.as_raw(),
-        width,
-        height,
-        image::ExtendedColorType::Rgba8,
-    )?;
+    PngEncoder::new(&mut out).write_image(img.as_raw(), width, height, image::ExtendedColorType::Rgba8)?;
     Ok(out)
 }
 
@@ -376,41 +346,25 @@ impl Dispatch<wl_registry::WlRegistry, ()> for CapState {
             match interface.as_str() {
                 "wl_output" if !state.toplevel_capture => {
                     if state.output.is_none() {
-                        state.output =
-                            Some(registry.bind::<WlOutput, _, _>(name, version.min(4), qh, ()));
+                        state.output = Some(registry.bind::<WlOutput, _, _>(name, version.min(4), qh, ()));
                     }
                 }
                 "wl_shm" => {
                     state.shm = Some(registry.bind::<WlShm, _, _>(name, 1, qh, ()));
                 }
                 "ext_foreign_toplevel_list_v1" if state.toplevel_capture => {
-                    state.toplevel_list =
-                        Some(registry.bind::<ExtForeignToplevelListV1, _, _>(name, 1, qh, ()));
+                    state.toplevel_list = Some(registry.bind::<ExtForeignToplevelListV1, _, _>(name, 1, qh, ()));
                 }
-                "ext_foreign_toplevel_image_capture_source_manager_v1"
-                    if state.toplevel_capture =>
-                {
-                    state.toplevel_source_mgr = Some(
-                        registry.bind::<ExtForeignToplevelImageCaptureSourceManagerV1, _, _>(
-                            name,
-                            1,
-                            qh,
-                            (),
-                        ),
-                    );
+                "ext_foreign_toplevel_image_capture_source_manager_v1" if state.toplevel_capture => {
+                    state.toplevel_source_mgr =
+                        Some(registry.bind::<ExtForeignToplevelImageCaptureSourceManagerV1, _, _>(name, 1, qh, ()));
                 }
                 "ext_output_image_capture_source_manager_v1" if !state.toplevel_capture => {
                     state.source_mgr =
-                        Some(registry.bind::<ExtOutputImageCaptureSourceManagerV1, _, _>(
-                            name,
-                            1,
-                            qh,
-                            (),
-                        ));
+                        Some(registry.bind::<ExtOutputImageCaptureSourceManagerV1, _, _>(name, 1, qh, ()));
                 }
                 "ext_image_copy_capture_manager_v1" => {
-                    state.copy_mgr =
-                        Some(registry.bind::<ExtImageCopyCaptureManagerV1, _, _>(name, 1, qh, ()));
+                    state.copy_mgr = Some(registry.bind::<ExtImageCopyCaptureManagerV1, _, _>(name, 1, qh, ()));
                 }
                 _ => {}
             }
@@ -419,26 +373,11 @@ impl Dispatch<wl_registry::WlRegistry, ()> for CapState {
 }
 
 impl Dispatch<WlOutput, ()> for CapState {
-    fn event(
-        _: &mut Self,
-        _: &WlOutput,
-        _: <WlOutput as Proxy>::Event,
-        _: &(),
-        _: &Connection,
-        _: &QueueHandle<Self>,
-    ) {
+    fn event(_: &mut Self, _: &WlOutput, _: <WlOutput as Proxy>::Event, _: &(), _: &Connection, _: &QueueHandle<Self>) {
     }
 }
 impl Dispatch<WlShm, ()> for CapState {
-    fn event(
-        _: &mut Self,
-        _: &WlShm,
-        _: <WlShm as Proxy>::Event,
-        _: &(),
-        _: &Connection,
-        _: &QueueHandle<Self>,
-    ) {
-    }
+    fn event(_: &mut Self, _: &WlShm, _: <WlShm as Proxy>::Event, _: &(), _: &Connection, _: &QueueHandle<Self>) {}
 }
 impl Dispatch<WlShmPool, ()> for CapState {
     fn event(
@@ -452,14 +391,7 @@ impl Dispatch<WlShmPool, ()> for CapState {
     }
 }
 impl Dispatch<WlBuffer, ()> for CapState {
-    fn event(
-        _: &mut Self,
-        _: &WlBuffer,
-        _: <WlBuffer as Proxy>::Event,
-        _: &(),
-        _: &Connection,
-        _: &QueueHandle<Self>,
-    ) {
+    fn event(_: &mut Self, _: &WlBuffer, _: <WlBuffer as Proxy>::Event, _: &(), _: &Connection, _: &QueueHandle<Self>) {
     }
 }
 impl Dispatch<ExtOutputImageCaptureSourceManagerV1, ()> for CapState {

@@ -72,10 +72,7 @@ fn main() {
         r#"{"method":"call","name":"set_agent_cursor_enabled","args":{"enabled":false}}"#,
     );
     let t3 = extract_text(&serde_json::from_str(r3.trim()).unwrap());
-    assert_eq!(
-        t3, "✅ Agent cursor disabled.",
-        "Disabled text wrong: {t3:?}"
-    );
+    assert_eq!(t3, "✅ Agent cursor disabled.", "Disabled text wrong: {t3:?}");
     println!("Disabled OK");
 
     // Re-enable for subsequent tests.

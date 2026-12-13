@@ -46,10 +46,7 @@ fn main() {
         String::from_utf8_lossy(&out).into_owned()
     }
 
-    let resp = req(
-        &mut pipe,
-        r#"{"method":"call","name":"get_screen_size","args":{}}"#,
-    );
+    let resp = req(&mut pipe, r#"{"method":"call","name":"get_screen_size","args":{}}"#);
     let v: serde_json::Value = serde_json::from_str(resp.trim()).expect("parse JSON");
     let text = v
         .pointer("/result/content/0/text")

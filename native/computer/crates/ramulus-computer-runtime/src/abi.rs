@@ -9,13 +9,11 @@
 use crate::runtime::{DriverRuntime, RuntimeCreateError, RuntimeOptions, RuntimeSession};
 use crate::{DriverError, DriverMetadata};
 use ramulus_computer_core::{
-    authorization::{
-        PermissionMode, DANGEROUS_BYPASS_ENV, DISABLE_UNRESTRICTED_ENV, PERMISSION_MODE_ENV,
-    },
+    authorization::{PermissionMode, DANGEROUS_BYPASS_ENV, DISABLE_UNRESTRICTED_ENV, PERMISSION_MODE_ENV},
     session_authorization::{DelegatedSessionRequest, SessionModeCeiling},
     session_manifest::{
-        load_manifest, CAPABILITY_MANIFEST_APPROVED_ENV, CAPABILITY_MANIFEST_FILE_ENV,
-        SESSION_POLICY_APPROVED_ENV, SESSION_POLICY_FILE_ENV,
+        load_manifest, CAPABILITY_MANIFEST_APPROVED_ENV, CAPABILITY_MANIFEST_FILE_ENV, SESSION_POLICY_APPROVED_ENV,
+        SESSION_POLICY_FILE_ENV,
     },
 };
 use serde::Deserialize;
@@ -145,12 +143,8 @@ pub struct CuaDriverOperation {
 
 /// Completion callback for asynchronous operations. It is called exactly once
 /// unless the process terminates. Result and error buffers are caller-owned.
-pub type CuaDriverCompletionV1 = extern "C" fn(
-    context: *mut c_void,
-    status: CuaDriverStatus,
-    result: CuaDriverBuffer,
-    error: CuaDriverBuffer,
-);
+pub type CuaDriverCompletionV1 =
+    extern "C" fn(context: *mut c_void, status: CuaDriverStatus, result: CuaDriverBuffer, error: CuaDriverBuffer);
 
 #[derive(Debug)]
 struct AbiFailure {
@@ -192,8 +186,7 @@ impl AbiRuntimeAuthorizationOptions {
     fn capability_manifest_path(&self) -> Result<Option<&str>, AbiFailure> {
         if self.compatibility_capability_manifest_path.is_some()
             && self.compatibility_bounded_manifest_path.is_some()
-            && self.compatibility_capability_manifest_path
-                != self.compatibility_bounded_manifest_path
+            && self.compatibility_capability_manifest_path != self.compatibility_bounded_manifest_path
         {
             return Err(AbiFailure::new(
                 CuaDriverStatus::InvalidArgument,
@@ -207,25 +200,19 @@ impl AbiRuntimeAuthorizationOptions {
     }
 }
 
-fn validate_explicit_authorization_sources(
-    authorization: &AbiRuntimeAuthorizationOptions,
-) -> Result<(), AbiFailure> {
+fn validate_explicit_authorization_sources(authorization: &AbiRuntimeAuthorizationOptions) -> Result<(), AbiFailure> {
     ramulus_computer_core::policy::validate_configured_policy().map_err(|error| {
         AbiFailure::new(
             CuaDriverStatus::InvalidArgument,
             format!("configured policy is invalid: {error}"),
         )
     })?;
-    if std::env::var_os(PERMISSION_MODE_ENV).is_some()
-        || std::env::var_os(DANGEROUS_BYPASS_ENV).is_some()
-    {
+    if std::env::var_os(PERMISSION_MODE_ENV).is_some() || std::env::var_os(DANGEROUS_BYPASS_ENV).is_some() {
         let compatibility_mode =
             ramulus_computer_core::authorization::configured_permission_mode().map_err(|error| {
                 AbiFailure::new(
                     CuaDriverStatus::InvalidArgument,
-                    format!(
-                        "explicit runtime authorization conflicts with invalid compatibility environment: {error}"
-                    ),
+                    format!("explicit runtime authorization conflicts with invalid compatibility environment: {error}"),
                 )
             })?;
         if compatibility_mode != authorization.compatibility_mode {
@@ -240,10 +227,7 @@ fn validate_explicit_authorization_sources(
         }
     }
 
-    if authorization
-        .allowed_modes
-        .contains(&PermissionMode::Unrestricted)
-        && environment_flag(DISABLE_UNRESTRICTED_ENV)
+    if authorization.allowed_modes.contains(&PermissionMode::Unrestricted) && environment_flag(DISABLE_UNRESTRICTED_ENV)
     {
         return Err(AbiFailure::new(
             CuaDriverStatus::InvalidArgument,
@@ -266,25 +250,21 @@ fn validate_explicit_authorization_sources(
         .or(legacy_environment_manifest)
         .map(std::path::PathBuf::from);
     if let Some(environment_manifest) = environment_manifest {
-        let Some(explicit_manifest) = authorization
-            .capability_manifest_path()?
-            .map(std::path::Path::new)
-        else {
+        let Some(explicit_manifest) = authorization.capability_manifest_path()?.map(std::path::Path::new) else {
             return Err(AbiFailure::new(
                 CuaDriverStatus::InvalidArgument,
                 "explicit runtime authorization conflicts with a compatibility capability-manifest environment value",
             ));
         };
-        let environment_manifest =
-            std::fs::canonicalize(&environment_manifest).map_err(|error| {
-                AbiFailure::new(
-                    CuaDriverStatus::InvalidArgument,
-                    format!(
-                        "canonicalize compatibility capability manifest {}: {error}",
-                        environment_manifest.display()
-                    ),
-                )
-            })?;
+        let environment_manifest = std::fs::canonicalize(&environment_manifest).map_err(|error| {
+            AbiFailure::new(
+                CuaDriverStatus::InvalidArgument,
+                format!(
+                    "canonicalize compatibility capability manifest {}: {error}",
+                    environment_manifest.display()
+                ),
+            )
+        })?;
         let explicit_manifest = std::fs::canonicalize(explicit_manifest).map_err(|error| {
             AbiFailure::new(
                 CuaDriverStatus::InvalidArgument,
@@ -300,8 +280,7 @@ fn validate_explicit_authorization_sources(
                 "explicit compatibility capability manifest conflicts with the trusted environment path",
             ));
         }
-    } else if (environment_flag(CAPABILITY_MANIFEST_APPROVED_ENV)
-        || environment_flag(SESSION_POLICY_APPROVED_ENV))
+    } else if (environment_flag(CAPABILITY_MANIFEST_APPROVED_ENV) || environment_flag(SESSION_POLICY_APPROVED_ENV))
         && authorization.capability_manifest_path()?.is_none()
     {
         return Err(AbiFailure::new(
@@ -342,12 +321,8 @@ fn runtime_options_from_abi(options: AbiDriverOptions) -> Result<RuntimeOptions,
 }
 
 fn environment_flag(name: &str) -> bool {
-    std::env::var(name).is_ok_and(|value| {
-        matches!(
-            value.trim().to_ascii_lowercase().as_str(),
-            "1" | "true" | "yes" | "on"
-        )
-    })
+    std::env::var(name)
+        .is_ok_and(|value| matches!(value.trim().to_ascii_lowercase().as_str(), "1" | "true" | "yes" | "on"))
 }
 
 #[derive(Debug, Deserialize)]
@@ -432,26 +407,18 @@ unsafe fn input_bytes<'a>(data: *const u8, len: usize) -> Result<&'a [u8], AbiFa
     Ok(std::slice::from_raw_parts(data, len))
 }
 
-unsafe fn required_handle<'a>(
-    handle: *mut CuaDriverHandle,
-) -> Result<&'a CuaDriverHandle, AbiFailure> {
-    handle.as_ref().ok_or_else(|| {
-        AbiFailure::new(
-            CuaDriverStatus::NullPointer,
-            "driver handle must not be null",
-        )
-    })
+unsafe fn required_handle<'a>(handle: *mut CuaDriverHandle) -> Result<&'a CuaDriverHandle, AbiFailure> {
+    handle
+        .as_ref()
+        .ok_or_else(|| AbiFailure::new(CuaDriverStatus::NullPointer, "driver handle must not be null"))
 }
 
 unsafe fn required_session_handle<'a>(
     handle: *mut CuaDriverSessionHandle,
 ) -> Result<&'a CuaDriverSessionHandle, AbiFailure> {
-    handle.as_ref().ok_or_else(|| {
-        AbiFailure::new(
-            CuaDriverStatus::NullPointer,
-            "session handle must not be null",
-        )
-    })
+    handle
+        .as_ref()
+        .ok_or_else(|| AbiFailure::new(CuaDriverStatus::NullPointer, "session handle must not be null"))
 }
 
 fn metadata_json() -> Result<String, AbiFailure> {
@@ -484,10 +451,7 @@ impl AbiExecutor {
     fn check_ready(&self) -> Result<(), AbiFailure> {
         #[cfg(target_os = "windows")]
         if let Some(error) = self.dpi_failure.get() {
-            return Err(AbiFailure::new(
-                CuaDriverStatus::RuntimeUnavailable,
-                error.clone(),
-            ));
+            return Err(AbiFailure::new(CuaDriverStatus::RuntimeUnavailable, error.clone()));
         }
         Ok(())
     }
@@ -585,10 +549,7 @@ fn build_abi_executor() -> Result<AbiExecutor, String> {
         runtime.shutdown_background();
         return Err(error);
     }
-    Ok(AbiExecutor {
-        runtime,
-        dpi_failure,
-    })
+    Ok(AbiExecutor { runtime, dpi_failure })
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -625,8 +586,7 @@ async fn invoke_runtime_to_json(
         }
     }
     .ok_or_else(|| AbiFailure::new(CuaDriverStatus::Shutdown, shutdown_message))?;
-    serde_json::to_string(&result)
-        .map_err(|error| AbiFailure::new(CuaDriverStatus::Internal, error.to_string()))
+    serde_json::to_string(&result).map_err(|error| AbiFailure::new(CuaDriverStatus::Internal, error.to_string()))
 }
 
 // Embedded tool invocations run on the ABI-owned executor rather than the
@@ -659,9 +619,7 @@ where
     F: Future<Output = Result<String, AbiFailure>> + Send + 'static,
 {
     let state = Arc::new(OperationState::new());
-    let operation = Box::new(CuaDriverOperation {
-        state: state.clone(),
-    });
+    let operation = Box::new(CuaDriverOperation { state: state.clone() });
     let context = context as usize;
     executor.spawn(async move {
         // A nested task converts a native panic into a JoinError so it cannot
@@ -706,13 +664,11 @@ where
 
 #[no_mangle]
 /// Read the runtime ABI version into `out_version`.
-pub unsafe extern "C" fn cua_driver_abi_version_v1(
-    out_version: *mut CuaDriverAbiVersion,
-) -> CuaDriverStatus {
+pub unsafe extern "C" fn cua_driver_abi_version_v1(out_version: *mut CuaDriverAbiVersion) -> CuaDriverStatus {
     with_ffi_guard(ptr::null_mut(), || {
-        let out_version = out_version.as_mut().ok_or_else(|| {
-            AbiFailure::new(CuaDriverStatus::NullPointer, "out_version must not be null")
-        })?;
+        let out_version = out_version
+            .as_mut()
+            .ok_or_else(|| AbiFailure::new(CuaDriverStatus::NullPointer, "out_version must not be null"))?;
         *out_version = CuaDriverAbiVersion {
             struct_size: std::mem::size_of::<CuaDriverAbiVersion>() as u32,
             major: CUA_DRIVER_ABI_MAJOR,
@@ -742,11 +698,7 @@ pub unsafe extern "C" fn cua_driver_buffer_free_v1(buffer: *mut CuaDriverBuffer)
             return;
         };
         if !buffer.data.is_null() && buffer.capacity > 0 {
-            drop(Vec::from_raw_parts(
-                buffer.data,
-                buffer.len,
-                buffer.capacity,
-            ));
+            drop(Vec::from_raw_parts(buffer.data, buffer.len, buffer.capacity));
         }
         *buffer = CuaDriverBuffer::empty();
     }));
@@ -763,9 +715,9 @@ pub unsafe extern "C" fn cua_driver_create_v1(
     out_error: *mut CuaDriverBuffer,
 ) -> CuaDriverStatus {
     with_ffi_guard(out_error, || {
-        let out_handle = out_handle.as_mut().ok_or_else(|| {
-            AbiFailure::new(CuaDriverStatus::NullPointer, "out_handle must not be null")
-        })?;
+        let out_handle = out_handle
+            .as_mut()
+            .ok_or_else(|| AbiFailure::new(CuaDriverStatus::NullPointer, "out_handle must not be null"))?;
         *out_handle = ptr::null_mut();
         let bytes = input_bytes(options_json, options_len)?;
         let options = if bytes.is_empty() {
@@ -812,12 +764,9 @@ pub unsafe extern "C" fn cua_driver_is_available_v1(
 ) -> CuaDriverStatus {
     with_ffi_guard(out_error, || {
         let driver = required_handle(handle)?;
-        let out_available = out_available.as_mut().ok_or_else(|| {
-            AbiFailure::new(
-                CuaDriverStatus::NullPointer,
-                "out_available must not be null",
-            )
-        })?;
+        let out_available = out_available
+            .as_mut()
+            .ok_or_else(|| AbiFailure::new(CuaDriverStatus::NullPointer, "out_available must not be null"))?;
         // `runtime.is_running()` only describes shutdown state. An embedded
         // Windows runtime is also unavailable once its owned executor has
         // lost the physical-pixel DPI contract.
@@ -841,9 +790,9 @@ pub unsafe extern "C" fn cua_driver_metadata_json_v1(
                 "the Cua Driver SDK has been shut down",
             ));
         }
-        let out_json = out_json.as_mut().ok_or_else(|| {
-            AbiFailure::new(CuaDriverStatus::NullPointer, "out_json must not be null")
-        })?;
+        let out_json = out_json
+            .as_mut()
+            .ok_or_else(|| AbiFailure::new(CuaDriverStatus::NullPointer, "out_json must not be null"))?;
         *out_json = CuaDriverBuffer::from_string(metadata_json()?);
         Ok(())
     })
@@ -858,15 +807,13 @@ pub unsafe extern "C" fn cua_driver_list_tools_json_v1(
 ) -> CuaDriverStatus {
     with_ffi_guard(out_error, || {
         let driver = required_handle(handle)?;
-        let tools = driver.runtime.tools_list().ok_or_else(|| {
-            AbiFailure::new(
-                CuaDriverStatus::Shutdown,
-                "the Cua Driver SDK has been shut down",
-            )
-        })?;
-        let out_json = out_json.as_mut().ok_or_else(|| {
-            AbiFailure::new(CuaDriverStatus::NullPointer, "out_json must not be null")
-        })?;
+        let tools = driver
+            .runtime
+            .tools_list()
+            .ok_or_else(|| AbiFailure::new(CuaDriverStatus::Shutdown, "the Cua Driver SDK has been shut down"))?;
+        let out_json = out_json
+            .as_mut()
+            .ok_or_else(|| AbiFailure::new(CuaDriverStatus::NullPointer, "out_json must not be null"))?;
         *out_json = CuaDriverBuffer::from_string(
             serde_json::to_string(&tools)
                 .map_err(|error| AbiFailure::new(CuaDriverStatus::Internal, error.to_string()))?,
@@ -891,18 +838,11 @@ pub unsafe extern "C" fn cua_driver_invoke_v1(
 ) -> CuaDriverStatus {
     with_ffi_guard(out_error, || {
         let driver = required_handle(handle)?;
-        let callback = callback.ok_or_else(|| {
-            AbiFailure::new(
-                CuaDriverStatus::NullPointer,
-                "completion callback must not be null",
-            )
-        })?;
-        let out_operation = out_operation.as_mut().ok_or_else(|| {
-            AbiFailure::new(
-                CuaDriverStatus::NullPointer,
-                "out_operation must not be null",
-            )
-        })?;
+        let callback = callback
+            .ok_or_else(|| AbiFailure::new(CuaDriverStatus::NullPointer, "completion callback must not be null"))?;
+        let out_operation = out_operation
+            .as_mut()
+            .ok_or_else(|| AbiFailure::new(CuaDriverStatus::NullPointer, "out_operation must not be null"))?;
         *out_operation = ptr::null_mut();
         let name = std::str::from_utf8(input_bytes(name, name_len)?)
             .map_err(|error| {
@@ -918,8 +858,8 @@ pub unsafe extern "C" fn cua_driver_invoke_v1(
                 "tool name must not be empty",
             ));
         }
-        let arguments: Value = serde_json::from_slice(input_bytes(arguments_json, arguments_len)?)
-            .map_err(|error| {
+        let arguments: Value =
+            serde_json::from_slice(input_bytes(arguments_json, arguments_len)?).map_err(|error| {
                 AbiFailure::new(
                     CuaDriverStatus::InvalidArgument,
                     format!("invalid tool arguments JSON: {error}"),
@@ -957,12 +897,12 @@ pub unsafe extern "C" fn cua_driver_session_create_v1(
 ) -> CuaDriverStatus {
     with_ffi_guard(out_error, || {
         let driver = required_handle(handle)?;
-        let out_session = out_session.as_mut().ok_or_else(|| {
-            AbiFailure::new(CuaDriverStatus::NullPointer, "out_session must not be null")
-        })?;
+        let out_session = out_session
+            .as_mut()
+            .ok_or_else(|| AbiFailure::new(CuaDriverStatus::NullPointer, "out_session must not be null"))?;
         *out_session = ptr::null_mut();
-        let options: AbiTrustedSessionOptions =
-            serde_json::from_slice(input_bytes(options_json, options_len)?).map_err(|error| {
+        let options: AbiTrustedSessionOptions = serde_json::from_slice(input_bytes(options_json, options_len)?)
+            .map_err(|error| {
                 AbiFailure::new(
                     CuaDriverStatus::InvalidArgument,
                     format!("invalid trusted session options JSON: {error}"),
@@ -1003,20 +943,17 @@ pub unsafe extern "C" fn cua_driver_session_create_v1(
             idle_ttl: Duration::from_secs(options.idle_ttl_seconds),
             capability_manifest,
         };
-        let session = driver
-            .runtime
-            .create_trusted_session(request)
-            .map_err(|error| {
-                let status = if matches!(
-                    error,
-                    ramulus_computer_core::session_authorization::SessionAuthorizationError::RuntimeUnavailable
-                ) {
-                    CuaDriverStatus::Shutdown
-                } else {
-                    CuaDriverStatus::InvalidArgument
-                };
-                AbiFailure::new(status, error.to_string())
-            })?;
+        let session = driver.runtime.create_trusted_session(request).map_err(|error| {
+            let status = if matches!(
+                error,
+                ramulus_computer_core::session_authorization::SessionAuthorizationError::RuntimeUnavailable
+            ) {
+                CuaDriverStatus::Shutdown
+            } else {
+                CuaDriverStatus::InvalidArgument
+            };
+            AbiFailure::new(status, error.to_string())
+        })?;
         *out_session = Box::into_raw(Box::new(CuaDriverSessionHandle { session }));
         Ok(())
     })
@@ -1051,18 +988,11 @@ pub unsafe extern "C" fn cua_driver_session_invoke_v1(
 ) -> CuaDriverStatus {
     with_ffi_guard(out_error, || {
         let session = required_session_handle(handle)?;
-        let callback = callback.ok_or_else(|| {
-            AbiFailure::new(
-                CuaDriverStatus::NullPointer,
-                "completion callback must not be null",
-            )
-        })?;
-        let out_operation = out_operation.as_mut().ok_or_else(|| {
-            AbiFailure::new(
-                CuaDriverStatus::NullPointer,
-                "out_operation must not be null",
-            )
-        })?;
+        let callback = callback
+            .ok_or_else(|| AbiFailure::new(CuaDriverStatus::NullPointer, "completion callback must not be null"))?;
+        let out_operation = out_operation
+            .as_mut()
+            .ok_or_else(|| AbiFailure::new(CuaDriverStatus::NullPointer, "out_operation must not be null"))?;
         *out_operation = ptr::null_mut();
         let name = std::str::from_utf8(input_bytes(name, name_len)?)
             .map_err(|error| {
@@ -1078,8 +1008,8 @@ pub unsafe extern "C" fn cua_driver_session_invoke_v1(
                 "tool name must not be empty",
             ));
         }
-        let arguments: Value = serde_json::from_slice(input_bytes(arguments_json, arguments_len)?)
-            .map_err(|error| {
+        let arguments: Value =
+            serde_json::from_slice(input_bytes(arguments_json, arguments_len)?).map_err(|error| {
                 AbiFailure::new(
                     CuaDriverStatus::InvalidArgument,
                     format!("invalid tool arguments JSON: {error}"),
@@ -1123,18 +1053,11 @@ pub unsafe extern "C" fn cua_driver_shutdown_v1(
 ) -> CuaDriverStatus {
     with_ffi_guard(out_error, || {
         let driver = required_handle(handle)?;
-        let callback = callback.ok_or_else(|| {
-            AbiFailure::new(
-                CuaDriverStatus::NullPointer,
-                "completion callback must not be null",
-            )
-        })?;
-        let out_operation = out_operation.as_mut().ok_or_else(|| {
-            AbiFailure::new(
-                CuaDriverStatus::NullPointer,
-                "out_operation must not be null",
-            )
-        })?;
+        let callback = callback
+            .ok_or_else(|| AbiFailure::new(CuaDriverStatus::NullPointer, "completion callback must not be null"))?;
+        let out_operation = out_operation
+            .as_mut()
+            .ok_or_else(|| AbiFailure::new(CuaDriverStatus::NullPointer, "out_operation must not be null"))?;
         *out_operation = ptr::null_mut();
         let runtime = driver.runtime.clone();
         let executor = abi_executor_for_cleanup()?.handle().clone();
@@ -1370,8 +1293,7 @@ impl NativeAbiDriver {
         let options = options.to_string();
         let mut handle = ptr::null_mut();
         let mut error = CuaDriverBuffer::empty();
-        let status =
-            unsafe { ffi::create(options.as_ptr(), options.len(), &mut handle, &mut error) };
+        let status = unsafe { ffi::create(options.as_ptr(), options.len(), &mut handle, &mut error) };
         status_result(status, &mut error, "create embedded runtime")?;
         let runtime_scope_key = unsafe {
             handle
@@ -1397,9 +1319,7 @@ impl NativeAbiDriver {
                 reason: format!("invalid configured host options: {error}"),
             })?;
         let mut runtime_options =
-            runtime_options_from_abi(options).map_err(|error| DriverError::Configuration {
-                reason: error.message,
-            })?;
+            runtime_options_from_abi(options).map_err(|error| DriverError::Configuration { reason: error.message })?;
         runtime_options.authorization_host = Some(provider);
         runtime_options.activity_observer = activity_observer;
         Self::create_for_host(runtime_options)
@@ -1414,17 +1334,13 @@ impl NativeAbiDriver {
                 reason: format!("invalid configured host options: {error}"),
             })?;
         let mut runtime_options =
-            runtime_options_from_abi(options).map_err(|error| DriverError::Configuration {
-                reason: error.message,
-            })?;
+            runtime_options_from_abi(options).map_err(|error| DriverError::Configuration { reason: error.message })?;
         runtime_options.activity_observer = Some(observer);
         Self::create_for_host(runtime_options)
     }
 
     pub(crate) fn create_for_host(options: RuntimeOptions) -> Result<Self, DriverError> {
-        require_physical_pixel_executor().map_err(|error| DriverError::Protocol {
-            reason: error.message,
-        })?;
+        require_physical_pixel_executor().map_err(|error| DriverError::Protocol { reason: error.message })?;
         let runtime = DriverRuntime::create(options).map_err(map_runtime_create_error)?;
         let runtime_scope_key = runtime.runtime_scope_key();
         let handle = Box::into_raw(Box::new(CuaDriverHandle { runtime })).cast::<ffi::Handle>();
@@ -1453,9 +1369,7 @@ impl NativeAbiDriver {
                 reason: format!("invalid configured host options: {error}"),
             })?;
         let mut runtime_options =
-            runtime_options_from_abi(options).map_err(|error| DriverError::Configuration {
-                reason: error.message,
-            })?;
+            runtime_options_from_abi(options).map_err(|error| DriverError::Configuration { reason: error.message })?;
         runtime_options.cursor = cursor;
         runtime_options.host_owns_permission_ux = host_owns_permission_ux;
         runtime_options.host_bundle_id = host_bundle_id;
@@ -1553,11 +1467,7 @@ impl NativeAbiDriver {
 
     fn read_json(
         &self,
-        function: unsafe extern "C" fn(
-            *mut ffi::Handle,
-            *mut CuaDriverBuffer,
-            *mut CuaDriverBuffer,
-        ) -> CuaDriverStatus,
+        function: unsafe extern "C" fn(*mut ffi::Handle, *mut CuaDriverBuffer, *mut CuaDriverBuffer) -> CuaDriverStatus,
         operation: &str,
     ) -> Result<String, DriverError> {
         let mut result = CuaDriverBuffer::empty();
@@ -1619,13 +1529,8 @@ impl NativeAbiDriver {
         })
     }
 
-    pub(crate) async fn invoke_from_trusted_adapter(
-        &self,
-        name: &str,
-        arguments: Value,
-    ) -> Result<Value, DriverError> {
-        self.invoke_from_trusted_adapter_inner(name, arguments, false)
-            .await
+    pub(crate) async fn invoke_from_trusted_adapter(&self, name: &str, arguments: Value) -> Result<Value, DriverError> {
+        self.invoke_from_trusted_adapter_inner(name, arguments, false).await
     }
 
     pub(crate) async fn invoke_from_trusted_adapter_with_native_window_pixels(
@@ -1633,8 +1538,7 @@ impl NativeAbiDriver {
         name: &str,
         arguments: Value,
     ) -> Result<Value, DriverError> {
-        self.invoke_from_trusted_adapter_inner(name, arguments, true)
-            .await
+        self.invoke_from_trusted_adapter_inner(name, arguments, true).await
     }
 
     async fn invoke_from_trusted_adapter_inner(
@@ -1698,20 +1602,14 @@ impl NativeAbiDriver {
         let (receiver, guard) = {
             let (sender, receiver) = oneshot::channel();
             let context = Box::into_raw(Box::new(CallbackContext { sender })).cast::<c_void>();
-            let operation = match start_invoke_completion(
-                runtime,
-                name.to_owned(),
-                arguments,
-                mode,
-                rust_completion,
-                context,
-            ) {
-                Ok(operation) => operation,
-                Err(error) => {
-                    unsafe { drop(Box::from_raw(context.cast::<CallbackContext>())) };
-                    return Err(map_status(error.status, error.message, name));
-                }
-            };
+            let operation =
+                match start_invoke_completion(runtime, name.to_owned(), arguments, mode, rust_completion, context) {
+                    Ok(operation) => operation,
+                    Err(error) => {
+                        unsafe { drop(Box::from_raw(context.cast::<CallbackContext>())) };
+                        return Err(map_status(error.status, error.message, name));
+                    }
+                };
             (
                 receiver,
                 OperationGuard {
@@ -1839,11 +1737,7 @@ impl Drop for NativeAbiSession {
     }
 }
 
-fn status_result(
-    status: CuaDriverStatus,
-    error: &mut CuaDriverBuffer,
-    operation: &str,
-) -> Result<(), DriverError> {
+fn status_result(status: CuaDriverStatus, error: &mut CuaDriverBuffer, operation: &str) -> Result<(), DriverError> {
     let message = unsafe { copy_and_free_buffer(error) };
     if status == CuaDriverStatus::Ok {
         Ok(())
@@ -1871,12 +1765,8 @@ fn runtime_create_failure(error: RuntimeCreateError) -> AbiFailure {
             CuaDriverStatus::RuntimeConflict,
             "runtime_already_exists: one direct Cua Driver runtime is already active in this process",
         ),
-        RuntimeCreateError::Authorization(reason) => {
-            AbiFailure::new(CuaDriverStatus::InvalidArgument, reason)
-        }
-        RuntimeCreateError::Unavailable(reason) => {
-            AbiFailure::new(CuaDriverStatus::RuntimeUnavailable, reason)
-        }
+        RuntimeCreateError::Authorization(reason) => AbiFailure::new(CuaDriverStatus::InvalidArgument, reason),
+        RuntimeCreateError::Unavailable(reason) => AbiFailure::new(CuaDriverStatus::RuntimeUnavailable, reason),
     }
 }
 

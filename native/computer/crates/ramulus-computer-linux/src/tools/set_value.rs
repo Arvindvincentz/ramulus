@@ -12,11 +12,10 @@ use std::sync::Arc;
 use crate::atspi::native::{OptionPick, OptionPickSent};
 
 use super::impl_::{
-    attach_focus_guard, background_virtual_key, background_virtual_text, foreground_budget,
-    input_error_result, non_ax_escalation, position_named_session_keyboard_cursor,
-    prove_token_element, refuse_if_disabled, resolve_cursor_key, resolve_element_local_coords,
-    spawn_blocking_bounded, stale_observed_element, values_agree, window_local_to_screen,
-    with_cleanup_warning, x11_pixel_click_no_focus_steal, ToolState,
+    attach_focus_guard, background_virtual_key, background_virtual_text, foreground_budget, input_error_result,
+    non_ax_escalation, position_named_session_keyboard_cursor, prove_token_element, refuse_if_disabled,
+    resolve_cursor_key, resolve_element_local_coords, spawn_blocking_bounded, stale_observed_element, values_agree,
+    window_local_to_screen, with_cleanup_warning, x11_pixel_click_no_focus_steal, ToolState,
 };
 
 // ── set_value ─────────────────────────────────────────────────────────────────
@@ -72,31 +71,17 @@ impl Tool for SetValueTool {
             return refusal;
         }
         let (token, xid) = match (token, &resolved) {
-            (
-                Some(token),
-                ramulus_computer_core::element_token::ResolvedElement::Element { window_id, .. },
-            ) => (token, *window_id),
-            _ => {
-                return ToolResult::error(
-                    "set_value requires element_token to address the target element.",
-                )
+            (Some(token), ramulus_computer_core::element_token::ResolvedElement::Element { window_id, .. }) => {
+                (token, *window_id)
             }
+            _ => return ToolResult::error("set_value requires element_token to address the target element."),
         };
         let idx = token.index;
         let value_for_task = value.clone();
         let xid_opt = Some(xid);
         let delivery = crate::input::delivery::DeliveryMode::from_args(&args);
         let cursor_id = resolve_cursor_key(&args);
-        position_named_session_keyboard_cursor(
-            &self.state,
-            &args,
-            pid,
-            xid,
-            Some(token.clone()),
-            None,
-            true,
-        )
-        .await;
+        position_named_session_keyboard_cursor(&self.state, &args, pid, xid, Some(token.clone()), None, true).await;
         // 1. Focus-free accessibility write on the exact snapshot object.
         let target = token.clone();
         let ax = spawn_blocking_bounded("set_value", foreground_budget(0), move || {
@@ -106,11 +91,10 @@ impl Tool for SetValueTool {
         let ax_error = match ax {
             Ok(Ok(())) => {
                 let target = token.clone();
-                let readback =
-                    tokio::task::spawn_blocking(move || crate::atspi::read_value_token(&target))
-                        .await
-                        .ok()
-                        .flatten();
+                let readback = tokio::task::spawn_blocking(move || crate::atspi::read_value_token(&target))
+                    .await
+                    .ok()
+                    .flatten();
                 return set_value_result(idx, &value, "ax", readback, None);
             }
             Ok(Err(error)) if crate::atspi::native::is_no_value_route(&error) => error,
@@ -122,8 +106,7 @@ impl Tool for SetValueTool {
                 return pick_sent_result(idx, &value, "ax", readback, &error);
             }
             Ok(Err(error)) => {
-                return stale_observed_element("set_value", idx, &error)
-                    .unwrap_or_else(|| input_error_result(error))
+                return stale_observed_element("set_value", idx, &error).unwrap_or_else(|| input_error_result(error))
             }
             Err(error) => return ToolResult::error(format!("Task error: {error}")),
         };
@@ -187,12 +170,7 @@ impl Tool for SetValueTool {
                         crate::input::ForegroundOptions::pointer(),
                         crate::interaction::session_policy().menu,
                         || {
-                            crate::input::send_click_xtest_desktop(
-                                sx.round() as i32,
-                                sy.round() as i32,
-                                1,
-                                1,
-                            )?;
+                            crate::input::send_click_xtest_desktop(sx.round() as i32, sy.round() as i32, 1, 1)?;
                             std::thread::sleep(std::time::Duration::from_millis(80));
                             crate::input::send_key_xtest("a", &["ctrl"])?;
                             crate::input::send_type_text_xtest(&value_for_keys)?;
@@ -223,11 +201,10 @@ impl Tool for SetValueTool {
             Ok(Ok((guard, warning))) => {
                 // Let the toolkit commit on focus-out before reading back.
                 tokio::time::sleep(std::time::Duration::from_millis(150)).await;
-                let readback =
-                    tokio::task::spawn_blocking(move || crate::atspi::read_value_token(&token))
-                        .await
-                        .ok()
-                        .flatten();
+                let readback = tokio::task::spawn_blocking(move || crate::atspi::read_value_token(&token))
+                    .await
+                    .ok()
+                    .flatten();
                 let result = set_value_result(
                     idx,
                     &value,
@@ -242,9 +219,7 @@ impl Tool for SetValueTool {
                 );
                 with_cleanup_warning(result, warning)
             }
-            Ok(Err(error)) if crate::atspi::native::is_no_such_option(&error) => {
-                no_such_option_result(idx, &error)
-            }
+            Ok(Err(error)) if crate::atspi::native::is_no_such_option(&error) => no_such_option_result(idx, &error),
             Ok(Err(error)) if error.is::<OptionPickSent>() => {
                 let path = if foreground_route {
                     "click_select_fg"
@@ -268,10 +243,8 @@ fn no_such_option_result(idx: usize, error: &anyhow::Error) -> ToolResult {
         .map(|rest| rest.trim_start_matches(':').trim())
         .unwrap_or(&detail)
         .to_owned();
-    ToolResult::error(format!(
-        "set_value: element [{idx}] has {detail}; nothing was changed."
-    ))
-    .with_structured(json!({ "code": "option_not_found", "detail": detail, "effect": "none" }))
+    ToolResult::error(format!("set_value: element [{idx}] has {detail}; nothing was changed."))
+        .with_structured(json!({ "code": "option_not_found", "detail": detail, "effect": "none" }))
 }
 
 /// How long `set_value` waits for an opened combo box popup to list its
@@ -344,29 +317,22 @@ fn pick_then_close(
     std::thread::sleep(std::time::Duration::from_millis(150));
     let closed = close();
     picked?;
-    Ok(closed.err().map(|error| {
-        format!("closing the combo box popup after the pick failed ({error:#}), so it may still be open")
-    }))
+    Ok(closed
+        .err()
+        .map(|error| format!("closing the combo box popup after the pick failed ({error:#}), so it may still be open")))
 }
 
 #[cfg(test)]
 #[test]
 fn a_failed_popup_close_never_turns_a_pick_into_an_error() {
     let closing_fails = || Err(anyhow::anyhow!("virtual keyboard unavailable"));
-    let warning =
-        pick_then_close(|| Ok("Medium".into()), closing_fails).expect("the option was picked");
+    let warning = pick_then_close(|| Ok("Medium".into()), closing_fails).expect("the option was picked");
     assert!(
         warning.is_some_and(|warning| warning.contains("virtual keyboard unavailable")),
         "a failed close is reported beside the pick"
     );
-    assert_eq!(
-        pick_then_close(|| Ok("Medium".into()), || Ok(())).unwrap(),
-        None
-    );
-    let failed = pick_then_close(
-        || Err(anyhow::anyhow!("no option named Huge")),
-        closing_fails,
-    );
+    assert_eq!(pick_then_close(|| Ok("Medium".into()), || Ok(())).unwrap(), None);
+    let failed = pick_then_close(|| Err(anyhow::anyhow!("no option named Huge")), closing_fails);
     assert_eq!(failed.unwrap_err().to_string(), "no option named Huge");
 }
 
@@ -387,9 +353,7 @@ fn pick_listed_option(
         let waiting = std::time::Instant::now() < deadline;
         match pick {
             OptionPick::Picked { name } => return Ok(name),
-            OptionPick::NoMatch { options } => {
-                return Err(crate::atspi::no_such_option(value, &options))
-            }
+            OptionPick::NoMatch { options } => return Err(crate::atspi::no_such_option(value, &options)),
             OptionPick::NoOptions | OptionPick::Unavailable if waiting => {
                 std::thread::sleep(std::time::Duration::from_millis(100));
             }
@@ -431,11 +395,8 @@ fn pick_sent_result(
         }
         structured["note"] = json!(note);
     }
-    if let Some(ramulus_computer_core::protocol::Content::Text { text, .. }) = result.content.first_mut()
-    {
-        text.push_str(&format!(
-            " Note: {note}. Read it back before picking again."
-        ));
+    if let Some(ramulus_computer_core::protocol::Content::Text { text, .. }) = result.content.first_mut() {
+        text.push_str(&format!(" Note: {note}. Read it back before picking again."));
     }
     result
 }
@@ -452,10 +413,7 @@ fn set_value_result(
     let normalised_path = readback
         .as_deref()
         .is_some_and(|seen| path_normalised_to_basename(value, seen));
-    let verified = readback
-        .as_deref()
-        .is_some_and(|seen| values_agree(value, seen))
-        || normalised_path;
+    let verified = readback.as_deref().is_some_and(|seen| values_agree(value, seen)) || normalised_path;
     let mut structured = json!({
         "path": path,
         "verified": verified,
@@ -507,22 +465,10 @@ mod set_value_tests {
 
     #[test]
     fn a_file_chooser_keeping_the_basename_counts_as_committed() {
-        assert!(path_normalised_to_basename(
-            "/home/user/Desktop/tone.wav",
-            "tone.wav"
-        ));
-        assert!(!path_normalised_to_basename(
-            "/home/user/Desktop/tone.wav",
-            "other.wav"
-        ));
+        assert!(path_normalised_to_basename("/home/user/Desktop/tone.wav", "tone.wav"));
+        assert!(!path_normalised_to_basename("/home/user/Desktop/tone.wav", "other.wav"));
         assert!(!path_normalised_to_basename("tone.wav", "tone.wav"));
-        let ok = set_value_result(
-            3,
-            "/home/user/Desktop/tone.wav",
-            "ax",
-            Some("tone.wav".into()),
-            None,
-        );
+        let ok = set_value_result(3, "/home/user/Desktop/tone.wav", "ax", Some("tone.wav".into()), None);
         let s = ok.structured_content.unwrap();
         assert_eq!(s["verified"], true);
         assert_eq!(s["effect"], "confirmed");
@@ -572,10 +518,7 @@ mod set_value_tests {
 
     #[test]
     fn an_unreadable_popup_is_never_reported_as_having_no_such_option() {
-        let error = pick_listed_option("Blue", std::time::Duration::ZERO, || {
-            Ok(OptionPick::Unavailable)
-        })
-        .unwrap_err();
+        let error = pick_listed_option("Blue", std::time::Duration::ZERO, || Ok(OptionPick::Unavailable)).unwrap_err();
         assert!(!crate::atspi::native::is_no_such_option(&error), "{error}");
     }
 
@@ -615,10 +558,7 @@ mod set_value_tests {
             assert_eq!(s["verified"], false);
             assert_eq!(s["effect"], "unverifiable");
             assert!(s.get("escalation").is_none(), "{s}");
-            assert!(s["note"]
-                .as_str()
-                .unwrap()
-                .contains("may have taken effect"));
+            assert!(s["note"].as_str().unwrap().contains("may have taken effect"));
         }
     }
 }

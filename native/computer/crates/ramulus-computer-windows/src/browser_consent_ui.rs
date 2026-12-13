@@ -10,9 +10,7 @@ use ramulus_computer_core::browser::{
 };
 use windows::core::Interface;
 use windows::Win32::Foundation::HWND;
-use windows::Win32::UI::Accessibility::{
-    IUIAutomationElement, IUIAutomationInvokePattern, UIA_InvokePatternId,
-};
+use windows::Win32::UI::Accessibility::{IUIAutomationElement, IUIAutomationInvokePattern, UIA_InvokePatternId};
 use windows::Win32::UI::WindowsAndMessaging::GetWindowThreadProcessId;
 
 use crate::uia::UiaNode;
@@ -62,16 +60,11 @@ fn is_in_web_content(nodes: &[UiaNode], node: &UiaNode) -> bool {
 }
 
 fn is_trusted_prompt_node(nodes: &[UiaNode], node: &UiaNode) -> bool {
-    !node.in_web_content
-        && !node.control_type.eq_ignore_ascii_case("Document")
-        && !is_in_web_content(nodes, node)
+    !node.in_web_content && !node.control_type.eq_ignore_ascii_case("Document") && !is_in_web_content(nodes, node)
 }
 
 fn node_name(node: &UiaNode) -> Option<&str> {
-    node.name
-        .as_deref()
-        .map(str::trim)
-        .filter(|name| !name.is_empty())
+    node.name.as_deref().map(str::trim).filter(|name| !name.is_empty())
 }
 
 fn subtree_end(nodes: &[UiaNode], root_index: usize) -> usize {
@@ -114,9 +107,7 @@ fn has_pane_rooted_title_binding(nodes: &[UiaNode], pane_index: usize, name: &st
     let end = subtree_end(nodes, pane_index);
     let descendants = &nodes[(pane_index + 1)..end];
     let has_title = descendants.iter().any(|node| {
-        is_trusted_prompt_node(nodes, node)
-            && node.control_type == "Text"
-            && node_name(node) == Some(name)
+        is_trusted_prompt_node(nodes, node) && node.control_type == "Text" && node_name(node) == Some(name)
     });
     let has_nested_window = descendants
         .iter()
@@ -148,8 +139,9 @@ fn native_prompt_surfaces(nodes: &[UiaNode]) -> Vec<(usize, usize)> {
                         })
                         .then_some((root_index, end))
                 }
-                "Pane" if root.depth > 1 => has_pane_rooted_title_binding(nodes, root_index, name)
-                    .then_some((root_index, end)),
+                "Pane" if root.depth > 1 => {
+                    has_pane_rooted_title_binding(nodes, root_index, name).then_some((root_index, end))
+                }
                 _ => None,
             }
         })
@@ -226,18 +218,14 @@ fn select_language_independent_actions(
         }
     }
     pairwise_gaps.sort_by_key(|(gap, _, _)| *gap);
-    let [(standard_gap, first_standard, second_standard), (extra_gap, _, _), _] =
-        pairwise_gaps.as_slice()
-    else {
+    let [(standard_gap, first_standard, second_standard), (extra_gap, _, _), _] = pairwise_gaps.as_slice() else {
         return Err(BrowserRefusal::new(
             BrowserRefusalCode::BrowserWrongTargetRefused,
             "the native Chromium consent buttons did not form one exact non-overlapping dialog row",
         ));
     };
-    let first_width = i64::from(candidates[*first_standard].rect.2)
-        - i64::from(candidates[*first_standard].rect.0);
-    let second_width = i64::from(candidates[*second_standard].rect.2)
-        - i64::from(candidates[*second_standard].rect.0);
+    let first_width = i64::from(candidates[*first_standard].rect.2) - i64::from(candidates[*first_standard].rect.0);
+    let second_width = i64::from(candidates[*second_standard].rect.2) - i64::from(candidates[*second_standard].rect.0);
     if *standard_gap >= *extra_gap
         || *standard_gap > first_width.max(second_width)
         || *extra_gap < standard_gap.saturating_mul(2)
@@ -251,14 +239,8 @@ fn select_language_independent_actions(
     let extra_index = (0..candidates.len())
         .find(|index| index != first_standard && index != second_standard)
         .expect("three candidates and a two-button pair");
-    let first_to_extra = edge_gap(
-        candidates[*first_standard].rect,
-        candidates[extra_index].rect,
-    );
-    let second_to_extra = edge_gap(
-        candidates[*second_standard].rect,
-        candidates[extra_index].rect,
-    );
+    let first_to_extra = edge_gap(candidates[*first_standard].rect, candidates[extra_index].rect);
+    let second_to_extra = edge_gap(candidates[*second_standard].rect, candidates[extra_index].rect);
     let allow_index = match (first_to_extra, second_to_extra) {
         (Some(first_gap), Some(second_gap)) if first_gap < second_gap => *first_standard,
         (Some(first_gap), Some(second_gap)) if second_gap < first_gap => *second_standard,
@@ -274,10 +256,7 @@ fn select_language_independent_actions(
     } else {
         *first_standard
     };
-    if focused_indices
-        .first()
-        .is_some_and(|focused| *focused != cancel_index)
-    {
+    if focused_indices.first().is_some_and(|focused| *focused != cancel_index) {
         return Err(BrowserRefusal::new(
             BrowserRefusalCode::BrowserWrongTargetRefused,
             "the native Chromium consent prompt focus contradicted the structural cancel button",
@@ -330,10 +309,7 @@ where
 }
 
 /// `None` unless a native surface carries three Chromium buttons; translate or password bubbles are not consent prompts.
-fn exact_consent_actions_with<F>(
-    nodes: &[UiaNode],
-    mut properties: F,
-) -> Result<Option<(usize, usize)>, BrowserRefusal>
+fn exact_consent_actions_with<F>(nodes: &[UiaNode], mut properties: F) -> Result<Option<(usize, usize)>, BrowserRefusal>
 where
     F: FnMut(usize) -> Result<(String, bool), BrowserRefusal>,
 {
@@ -371,10 +347,7 @@ where
     }
 }
 
-fn exact_allow_button_with<F>(
-    nodes: &[UiaNode],
-    properties: F,
-) -> Result<Option<usize>, BrowserRefusal>
+fn exact_allow_button_with<F>(nodes: &[UiaNode], properties: F) -> Result<Option<usize>, BrowserRefusal>
 where
     F: FnMut(usize) -> Result<(String, bool), BrowserRefusal>,
 {
@@ -444,9 +417,7 @@ pub fn dismiss(pid: u32, hwnd: u64) -> Result<bool, BrowserRefusal> {
     }
 }
 
-pub async fn handle(
-    request: BrowserConsentRequest,
-) -> Result<BrowserConsentOutcome, BrowserRefusal> {
+pub async fn handle(request: BrowserConsentRequest) -> Result<BrowserConsentOutcome, BrowserRefusal> {
     let pid = u32::try_from(request.pid).map_err(|_| {
         BrowserRefusal::new(
             BrowserRefusalCode::BrowserWrongTargetRefused,
@@ -458,16 +429,14 @@ pub async fn handle(
     loop {
         prove_window_owner(request.window_id, pid)?;
         let hwnd = request.window_id;
-        let tree = tokio::task::spawn_blocking(move || {
-            ConsentNodes(crate::uia::walk_tree(hwnd, None).nodes)
-        })
-        .await
-        .map_err(|error| {
-            BrowserRefusal::new(
-                BrowserRefusalCode::BrowserRouteUnavailable,
-                format!("could not inspect the browser consent UI: {error}"),
-            )
-        })?;
+        let tree = tokio::task::spawn_blocking(move || ConsentNodes(crate::uia::walk_tree(hwnd, None).nodes))
+            .await
+            .map_err(|error| {
+                BrowserRefusal::new(
+                    BrowserRefusalCode::BrowserRouteUnavailable,
+                    format!("could not inspect the browser consent UI: {error}"),
+                )
+            })?;
         match exact_allow_button(&tree.0) {
             Ok(Some(element)) => {
                 // UIA Invoke is a synchronous cross-process call that can
@@ -594,11 +563,7 @@ mod tests {
             vtable: *const IUnknown_Vtbl,
             released: Option<tokio::sync::oneshot::Sender<()>>,
         }
-        unsafe extern "system" fn query(
-            _: *mut c_void,
-            _: *const GUID,
-            _: *mut *mut c_void,
-        ) -> HRESULT {
+        unsafe extern "system" fn query(_: *mut c_void, _: *const GUID, _: *mut *mut c_void) -> HRESULT {
             HRESULT(0x8000_4002u32 as i32)
         }
         unsafe extern "system" fn retain(_: *mut c_void) -> u32 {
@@ -653,10 +618,7 @@ mod tests {
                 "Autoriser le débogage à distance ?",
                 ["Désactiver", "Autoriser", "Annuler"],
             ),
-            (
-                "هل تريد السماح بتصحيح الأخطاء عن بُعد؟",
-                ["تعطيل", "سماح", "إلغاء"],
-            ),
+            ("هل تريد السماح بتصحيح الأخطاء عن بُعد؟", ["تعطيل", "سماح", "إلغاء"]),
         ] {
             assert_eq!(
                 exact_allow_button_with(&prompt(title, labels), properties).unwrap(),
@@ -667,14 +629,8 @@ mod tests {
 
     #[test]
     fn cancel_matcher_selects_the_structural_default_action() {
-        let nodes = prompt(
-            "Allow remote debugging?",
-            ["Turn off in settings", "Allow", "Cancel"],
-        );
-        assert_eq!(
-            exact_consent_actions_with(&nodes, properties).unwrap(),
-            Some((12, 13))
-        );
+        let nodes = prompt("Allow remote debugging?", ["Turn off in settings", "Allow", "Cancel"]);
+        assert_eq!(exact_consent_actions_with(&nodes, properties).unwrap(), Some((12, 13)));
     }
 
     #[test]
@@ -694,14 +650,8 @@ mod tests {
 
     #[test]
     fn matcher_supports_chromium_153_pane_rooted_prompt() {
-        let nodes = chromium_153_prompt(
-            "Allow remote debugging?",
-            ["Turn off in settings", "Allow", "Cancel"],
-        );
-        assert_eq!(
-            exact_consent_actions_with(&nodes, properties).unwrap(),
-            Some((12, 13))
-        );
+        let nodes = chromium_153_prompt("Allow remote debugging?", ["Turn off in settings", "Allow", "Cancel"]);
+        assert_eq!(exact_consent_actions_with(&nodes, properties).unwrap(), Some((12, 13)));
         assert_eq!(
             exact_allow_button_with(
                 &chromium_153_prompt(
@@ -719,46 +669,28 @@ mod tests {
     fn pane_rooted_prompt_requires_a_title_binding_and_no_nested_window() {
         let mut one_title_left = pane_rooted_prompt("opaque title", ["A", "B", "C"]);
         one_title_left[1].name = Some("different direct title".to_owned());
-        assert_eq!(
-            exact_allow_button_with(&one_title_left, properties).unwrap(),
-            Some(12)
-        );
+        assert_eq!(exact_allow_button_with(&one_title_left, properties).unwrap(), Some(12));
 
         let mut no_title = pane_rooted_prompt("opaque title", ["A", "B", "C"]);
         no_title[1].name = Some("different direct title".to_owned());
         no_title[2].name = Some("different nested title".to_owned());
-        assert_eq!(
-            exact_allow_button_with(&no_title, properties).unwrap(),
-            None
-        );
+        assert_eq!(exact_allow_button_with(&no_title, properties).unwrap(), None);
 
         let mut untitled_153 = chromium_153_prompt("opaque title", ["A", "B", "C"]);
         untitled_153[1].name = Some("different title".to_owned());
-        assert_eq!(
-            exact_allow_button_with(&untitled_153, properties).unwrap(),
-            None
-        );
+        assert_eq!(exact_allow_button_with(&untitled_153, properties).unwrap(), None);
 
         let mut web_title = chromium_153_prompt("opaque title", ["A", "B", "C"]);
         web_title[1].in_web_content = true;
-        assert_eq!(
-            exact_allow_button_with(&web_title, properties).unwrap(),
-            None
-        );
+        assert_eq!(exact_allow_button_with(&web_title, properties).unwrap(), None);
 
         let mut nested_window = pane_rooted_prompt("opaque title", ["A", "B", "C"]);
         nested_window.insert(2, dialog_node("Window", "unrelated native window", 3));
-        assert_eq!(
-            exact_allow_button_with(&nested_window, properties).unwrap(),
-            None
-        );
+        assert_eq!(exact_allow_button_with(&nested_window, properties).unwrap(), None);
 
         let mut browser_root = pane_rooted_prompt("opaque title", ["A", "B", "C"]);
         browser_root[0].depth = 1;
-        assert_eq!(
-            exact_allow_button_with(&browser_root, properties).unwrap(),
-            None
-        );
+        assert_eq!(exact_allow_button_with(&browser_root, properties).unwrap(), None);
     }
 
     #[test]
@@ -771,9 +703,7 @@ mod tests {
             }
         }
         nodes.extend(repeated);
-        assert!(exact_allow_button_with(&nodes, properties)
-            .unwrap()
-            .is_some());
+        assert!(exact_allow_button_with(&nodes, properties).unwrap().is_some());
     }
 
     #[test]
@@ -782,9 +712,7 @@ mod tests {
         nodes.extend(pane_rooted_prompt("second opaque title", ["D", "E", "F"]));
 
         assert_eq!(
-            exact_allow_button_with(&nodes, properties)
-                .unwrap_err()
-                .code,
+            exact_allow_button_with(&nodes, properties).unwrap_err().code,
             BrowserRefusalCode::BrowserWrongTargetRefused
         );
     }
@@ -822,25 +750,16 @@ mod tests {
         let mut duplicate = nodes[4].clone();
         duplicate.element_ptr = 99;
         nodes.push(duplicate);
-        assert_eq!(
-            exact_allow_button_with(&nodes, properties).unwrap(),
-            Some(12)
-        );
+        assert_eq!(exact_allow_button_with(&nodes, properties).unwrap(), Some(12));
     }
 
     #[test]
     fn matcher_is_direction_independent_for_rtl_dialog_layouts() {
-        let mut nodes = prompt(
-            "هل تريد السماح بتصحيح الأخطاء عن بُعد؟",
-            ["تعطيل", "سماح", "إلغاء"],
-        );
+        let mut nodes = prompt("هل تريد السماح بتصحيح الأخطاء عن بُعد؟", ["تعطيل", "سماح", "إلغاء"]);
         nodes[3].rect = Some((600, 343, 780, 399));
         nodes[4].rect = Some((299, 343, 396, 399));
         nodes[5].rect = Some((191, 343, 288, 399));
-        assert_eq!(
-            exact_allow_button_with(&nodes, properties).unwrap(),
-            Some(12)
-        );
+        assert_eq!(exact_allow_button_with(&nodes, properties).unwrap(), Some(12));
     }
 
     #[test]
@@ -850,10 +769,7 @@ mod tests {
             ["Desactivar", "Permitir", "Cancelar"],
         );
         assert_eq!(
-            exact_allow_button_with(&nodes, |_| {
-                Ok((CHROMIUM_DIALOG_BUTTON_CLASS.to_owned(), false))
-            })
-            .unwrap(),
+            exact_allow_button_with(&nodes, |_| { Ok((CHROMIUM_DIALOG_BUTTON_CLASS.to_owned(), false)) }).unwrap(),
             Some(12)
         );
     }
@@ -873,9 +789,7 @@ mod tests {
         let mut equidistant = nodes;
         equidistant[3].rect = Some((-5700, 343, -5560, 399));
         assert_eq!(
-            exact_allow_button_with(&equidistant, properties)
-                .unwrap_err()
-                .code,
+            exact_allow_button_with(&equidistant, properties).unwrap_err().code,
             BrowserRefusalCode::BrowserWrongTargetRefused
         );
     }
@@ -927,14 +841,8 @@ mod tests {
             "Allow remote debugging?",
             ["Turn off in settings", "Allow", "Cancel"],
         ));
-        assert_eq!(
-            exact_consent_actions_with(&nodes, properties).unwrap(),
-            Some((12, 13))
-        );
-        assert_eq!(
-            exact_allow_button_with(&translate_bubble(), properties).unwrap(),
-            None
-        );
+        assert_eq!(exact_consent_actions_with(&nodes, properties).unwrap(), Some((12, 13)));
+        assert_eq!(exact_allow_button_with(&translate_bubble(), properties).unwrap(), None);
     }
 
     #[test]

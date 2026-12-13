@@ -20,8 +20,8 @@
 //! this file must observe the *undeclared* state.
 
 use ramulus_computer_core::cursor_hook::{
-    cursor_hook_enabled, cursor_hook_supported, declare_cursor_hook_emitter, push_cursor_event,
-    set_cursor_hook_fn, CursorHookEvent,
+    cursor_hook_enabled, cursor_hook_supported, declare_cursor_hook_emitter, push_cursor_event, set_cursor_hook_fn,
+    CursorHookEvent,
 };
 use std::sync::{
     atomic::{AtomicUsize, Ordering},

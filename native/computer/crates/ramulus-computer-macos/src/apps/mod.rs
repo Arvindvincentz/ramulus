@@ -117,13 +117,7 @@ fn path_of_pid(pid: i32) -> Option<String> {
     }
     const PROC_PIDPATHINFO_MAXSIZE: usize = 4 * 1024;
     let mut buf = vec![0u8; PROC_PIDPATHINFO_MAXSIZE];
-    let len = unsafe {
-        proc_pidpath(
-            pid,
-            buf.as_mut_ptr() as *mut c_void,
-            PROC_PIDPATHINFO_MAXSIZE as u32,
-        )
-    };
+    let len = unsafe { proc_pidpath(pid, buf.as_mut_ptr() as *mut c_void, PROC_PIDPATHINFO_MAXSIZE as u32) };
     if len <= 0 {
         return None;
     }
@@ -162,9 +156,8 @@ fn executable_bundles_electron(path: &str) -> bool {
 /// of from AppKit's cache.
 fn is_background_bundle(app_path: &str) -> bool {
     let path = std::path::Path::new(app_path).join("Contents/Info.plist");
-    read_bundle_plist(&path).is_some_and(|plist| {
-        plist_flag(&plist, "LSUIElement") || plist_flag(&plist, "LSBackgroundOnly")
-    })
+    read_bundle_plist(&path)
+        .is_some_and(|plist| plist_flag(&plist, "LSUIElement") || plist_flag(&plist, "LSBackgroundOnly"))
 }
 
 /// Where a user-launchable application lives. Mirrors the roots
@@ -202,14 +195,8 @@ fn list_running_apps_from_process_table() -> Vec<AppInfo> {
         .into_iter()
         .map(|w| w.pid)
         .collect();
-    let mut app_roots: Vec<String> = APP_DIRECTORY_PREFIXES
-        .iter()
-        .map(|root| (*root).to_owned())
-        .collect();
-    app_roots.push(format!(
-        "{}/Applications/",
-        std::env::var("HOME").unwrap_or_default()
-    ));
+    let mut app_roots: Vec<String> = APP_DIRECTORY_PREFIXES.iter().map(|root| (*root).to_owned()).collect();
+    app_roots.push(format!("{}/Applications/", std::env::var("HOME").unwrap_or_default()));
     running_apps_from_processes(&processes, front, &windowed, &app_roots)
 }
 
@@ -227,11 +214,9 @@ fn running_apps_from_processes(
     app_roots: &[String],
 ) -> Vec<AppInfo> {
     let mut background: std::collections::HashMap<String, bool> = std::collections::HashMap::new();
-    let mut meta: std::collections::HashMap<String, Option<AppInfo>> =
-        std::collections::HashMap::new();
+    let mut meta: std::collections::HashMap<String, Option<AppInfo>> = std::collections::HashMap::new();
     // bundle path -> the pids of its live, user-facing processes.
-    let mut by_bundle: std::collections::HashMap<String, Vec<i32>> =
-        std::collections::HashMap::new();
+    let mut by_bundle: std::collections::HashMap<String, Vec<i32>> = std::collections::HashMap::new();
     let mut apps: Vec<AppInfo> = Vec::new();
 
     for (pid, exec_path) in processes {
@@ -346,10 +331,7 @@ fn enumerate_running_apps() -> (Vec<AppInfo>, RunningAppStates) {
                 continue;
             }
             let bundle_id = app.bundleIdentifier().map(|value| value.to_string());
-            let launch_path = app
-                .bundleURL()
-                .and_then(|url| url.path())
-                .map(|path| path.to_string());
+            let launch_path = app.bundleURL().and_then(|url| url.path()).map(|path| path.to_string());
             if let Some(bid) = bundle_id.as_deref() {
                 if !bid.is_empty() {
                     states.entry(bid.to_owned()).or_insert_with(Vec::new).push((
@@ -403,8 +385,7 @@ pub fn launch_app(bundle_id: &str) -> anyhow::Result<i32> {
     // alias/cryptex metadata Safari (and other Cryptex-installed apps)
     // need to relaunch from `/System/Cryptexes/App/...`.
     let cfg = background_launch_config(Some(bundle_id.to_owned()));
-    nsworkspace::open_application(bundle_id, &cfg)
-        .with_context(|| format!("Failed to launch {bundle_id}"))
+    nsworkspace::open_application(bundle_id, &cfg).with_context(|| format!("Failed to launch {bundle_id}"))
 }
 
 /// Launch the app a name resolved to via NSWorkspace. Background-only.
@@ -412,8 +393,7 @@ pub fn launch_app(bundle_id: &str) -> anyhow::Result<i32> {
 pub(crate) fn launch_located(located: AppLocator) -> anyhow::Result<i32> {
     let (app_ref, bid) = located.app_ref_and_bundle_id();
     let cfg = background_launch_config(bid);
-    nsworkspace::open_application(&app_ref, &cfg)
-        .with_context(|| format!("Failed to launch '{app_ref}'"))
+    nsworkspace::open_application(&app_ref, &cfg).with_context(|| format!("Failed to launch '{app_ref}'"))
 }
 
 fn background_launch_config(apple_event_bundle_id: Option<String>) -> nsworkspace::OpenConfig {
@@ -436,11 +416,7 @@ pub fn launch_with_urls_by_bundle(
     env: &std::collections::HashMap<String, String>,
     creates_new_instance: bool,
 ) -> anyhow::Result<i32> {
-    if additional_args.is_empty()
-        && env.is_empty()
-        && !creates_new_instance
-        && finder_folder_handoff(bundle_id, urls)
-    {
+    if additional_args.is_empty() && env.is_empty() && !creates_new_instance && finder_folder_handoff(bundle_id, urls) {
         return open_finder_folders(urls);
     }
 
@@ -506,9 +482,7 @@ pub(crate) fn launch_with_urls_located(
 }
 
 pub(crate) fn finder_folder_handoff(bundle_id: &str, urls: &[String]) -> bool {
-    bundle_id == "com.apple.finder"
-        && !urls.is_empty()
-        && urls.iter().all(|url| std::path::Path::new(url).is_dir())
+    bundle_id == "com.apple.finder" && !urls.is_empty() && urls.iter().all(|url| std::path::Path::new(url).is_dir())
 }
 
 fn open_finder_folders(urls: &[String]) -> anyhow::Result<i32> {
@@ -539,9 +513,7 @@ fn open_finder_folders(urls: &[String]) -> anyhow::Result<i32> {
         .into_iter()
         .find(|app| app.bundle_id.as_deref() == Some("com.apple.finder") && app.pid > 0)
         .map(|app| app.pid)
-        .ok_or_else(|| {
-            anyhow::anyhow!("Finder accepted the folder open request but is not running")
-        })
+        .ok_or_else(|| anyhow::anyhow!("Finder accepted the folder open request but is not running"))
 }
 
 fn select_finder_folders(urls: &[String]) -> anyhow::Result<()> {
@@ -566,11 +538,7 @@ struct FinderFolderRequest {
 #[link(name = "System", kind = "framework")]
 extern "C" {
     static _dispatch_main_q: u8;
-    fn dispatch_async_f(
-        queue: *const c_void,
-        context: *mut c_void,
-        work: unsafe extern "C" fn(*mut c_void),
-    );
+    fn dispatch_async_f(queue: *const c_void, context: *mut c_void, work: unsafe extern "C" fn(*mut c_void));
 }
 
 unsafe extern "C" fn open_finder_folders_on_main(context: *mut c_void) {
@@ -768,15 +736,14 @@ pub(crate) fn merge_app_lists(
     running_states: &RunningAppStates,
 ) -> Vec<AppInfo> {
     // Lookup: bundle_id → (launch_path, last_used) from the installed scan.
-    let installed_by_bundle: std::collections::HashMap<String, (Option<String>, Option<String>)> =
-        installed
-            .iter()
-            .filter_map(|a| {
-                a.bundle_id
-                    .clone()
-                    .map(|b| (b, (a.launch_path.clone(), a.last_used.clone())))
-            })
-            .collect();
+    let installed_by_bundle: std::collections::HashMap<String, (Option<String>, Option<String>)> = installed
+        .iter()
+        .filter_map(|a| {
+            a.bundle_id
+                .clone()
+                .map(|b| (b, (a.launch_path.clone(), a.last_used.clone())))
+        })
+        .collect();
     // Backfill running entries with the launch_path the installed scan resolved.
     for app in running.iter_mut() {
         if let Some(bid) = &app.bundle_id {
@@ -791,16 +758,13 @@ pub(crate) fn merge_app_lists(
         }
     }
 
-    let installed_bundle_counts = installed
-        .iter()
-        .filter_map(|app| app.bundle_id.clone())
-        .fold(
-            std::collections::HashMap::<String, usize>::new(),
-            |mut counts, bundle| {
-                *counts.entry(bundle).or_default() += 1;
-                counts
-            },
-        );
+    let installed_bundle_counts = installed.iter().filter_map(|app| app.bundle_id.clone()).fold(
+        std::collections::HashMap::<String, usize>::new(),
+        |mut counts, bundle| {
+            *counts.entry(bundle).or_default() += 1;
+            counts
+        },
+    );
 
     // Upgrade installed entries whose live process runs outside the Regular
     // list. Prefer the exact bundle path so duplicate debug/release copies do
@@ -833,11 +797,7 @@ pub(crate) fn merge_app_lists(
         running.iter().filter_map(|a| a.bundle_id.clone()).collect();
 
     // Remove apps already in running list.
-    installed.retain(|a| {
-        !a.bundle_id
-            .as_ref()
-            .is_some_and(|b| running_bundles.contains(b))
-    });
+    installed.retain(|a| !a.bundle_id.as_ref().is_some_and(|b| running_bundles.contains(b)));
 
     running.extend(installed);
     running
@@ -962,8 +922,7 @@ fn fs_last_used(path: &std::path::Path) -> Option<String> {
 
 fn read_bundle_plist(path: &std::path::Path) -> Option<CFDictionary> {
     let bytes = std::fs::read(path).ok()?;
-    let (plist, _) =
-        create_with_data(CFData::from_buffer(&bytes), kCFPropertyListImmutable).ok()?;
+    let (plist, _) = create_with_data(CFData::from_buffer(&bytes), kCFPropertyListImmutable).ok()?;
     unsafe { CFType::wrap_under_create_rule(plist) }.downcast_into::<CFDictionary>()
 }
 
@@ -987,8 +946,7 @@ fn plist_flag(plist: &CFDictionary, key: &str) -> bool {
         return bool::from(value);
     }
     if let Some(value) = value.downcast::<CFNumber>() {
-        return unsafe { CFNumberIsFloatType(value.as_concrete_TypeRef()) == 0 }
-            && value.to_i64() == Some(1);
+        return unsafe { CFNumberIsFloatType(value.as_concrete_TypeRef()) == 0 } && value.to_i64() == Some(1);
     }
     value.downcast::<CFString>().is_some_and(|value| {
         let raw = value.to_string();
@@ -1214,10 +1172,7 @@ fn parse_procargs2_argv0(buffer: &[u8]) -> Option<String> {
     let after_path = &rest[rest.iter().position(|byte| *byte == 0)?..];
     let start = after_path.iter().position(|byte| *byte != 0)?;
     let argv = &after_path[start..];
-    let end = argv
-        .iter()
-        .position(|byte| *byte == 0)
-        .unwrap_or(argv.len());
+    let end = argv.iter().position(|byte| *byte == 0).unwrap_or(argv.len());
     Some(String::from_utf8_lossy(&argv[..end]).into_owned())
 }
 
@@ -1233,11 +1188,7 @@ pub fn format_app_list(apps: &[AppInfo]) -> String {
         total - running.len()
     )];
     for app in &running {
-        let bundle = app
-            .bundle_id
-            .as_deref()
-            .map(|b| format!(" [{b}]"))
-            .unwrap_or_default();
+        let bundle = app.bundle_id.as_deref().map(|b| format!(" [{b}]")).unwrap_or_default();
         lines.push(format!("- {} (pid {}){}", app.name, app.pid, bundle));
     }
     lines.join("\n")
@@ -1245,10 +1196,7 @@ pub fn format_app_list(apps: &[AppInfo]) -> String {
 
 #[cfg(test)]
 mod plist_tests {
-    use super::{
-        bundle_id_for_app_path, bundle_names_at, is_background_bundle, read_app_plist,
-        read_bundle_plist,
-    };
+    use super::{bundle_id_for_app_path, bundle_names_at, is_background_bundle, read_app_plist, read_bundle_plist};
     use core_foundation::{
         base::TCFType,
         propertylist::{create_data, kCFPropertyListBinaryFormat_v1_0},
@@ -1278,8 +1226,7 @@ mod plist_tests {
 </dict>"#,
         );
         let dictionary = read_bundle_plist(&path).unwrap();
-        let binary =
-            create_data(dictionary.as_CFTypeRef(), kCFPropertyListBinaryFormat_v1_0).unwrap();
+        let binary = create_data(dictionary.as_CFTypeRef(), kCFPropertyListBinaryFormat_v1_0).unwrap();
 
         for bytes in [std::fs::read(&path).unwrap(), binary.bytes().to_vec()] {
             std::fs::write(&path, bytes).unwrap();
@@ -1361,10 +1308,7 @@ mod plist_tests {
                 ("<array><string>item</string></array>", false),
                 ("<dict/>", false),
             ] {
-                let path = write_plist(
-                    temp.path(),
-                    &format!("<dict><key>{key}</key>{value}</dict>"),
-                );
+                let path = write_plist(temp.path(), &format!("<dict><key>{key}</key>{value}</dict>"));
                 let bundle = path.parent().unwrap().parent().unwrap().to_str().unwrap();
                 assert_eq!(is_background_bundle(bundle), expected, "{key}: {value}");
             }
@@ -1390,13 +1334,7 @@ mod plist_tests {
         let missing = temp.path().join("Missing.app/Contents/Info.plist");
         assert!(read_app_plist(&missing).is_none());
         assert!(!is_background_bundle(
-            missing
-                .parent()
-                .unwrap()
-                .parent()
-                .unwrap()
-                .to_str()
-                .unwrap()
+            missing.parent().unwrap().parent().unwrap().to_str().unwrap()
         ));
 
         let path = write_plist(
@@ -1415,8 +1353,7 @@ mod tests {
     #[test]
     fn procargs2_argv0_skips_the_executable_path_and_padding() {
         let mut buffer = 2_i32.to_ne_bytes().to_vec();
-        buffer
-            .extend_from_slice(b"/Applications/Brave Browser.app/Contents/MacOS/Brave Browser    ");
+        buffer.extend_from_slice(b"/Applications/Brave Browser.app/Contents/MacOS/Brave Browser    ");
         buffer.extend_from_slice(b"Brave Browser Helper (Renderer) --type=renderer ");
         assert_eq!(
             super::parse_procargs2_argv0(&buffer).as_deref(),
@@ -1442,8 +1379,8 @@ mod tests {
         assert_eq!(super::get_app_name_for_pid(pid), Some(expected));
     }
     use super::{
-        all_pids, bundle_root_of_executable, bundles_electron, executable_bundles_electron,
-        finder_folder_handoff, merge_app_lists, path_of_pid, running_apps_from_processes, AppInfo,
+        all_pids, bundle_root_of_executable, bundles_electron, executable_bundles_electron, finder_folder_handoff,
+        merge_app_lists, path_of_pid, running_apps_from_processes, AppInfo,
     };
     use std::collections::HashSet;
 
@@ -1464,11 +1401,10 @@ mod tests {
         pairs.iter().fold(
             super::RunningAppStates::new(),
             |mut states, (bundle, pid, active, path)| {
-                states.entry((*bundle).to_owned()).or_default().push((
-                    *pid,
-                    *active,
-                    path.map(str::to_owned),
-                ));
+                states
+                    .entry((*bundle).to_owned())
+                    .or_default()
+                    .push((*pid, *active, path.map(str::to_owned)));
                 states
             },
         )
@@ -1490,11 +1426,7 @@ mod tests {
             Ok(super::AppLocator::Path(p)) if p == expected
         ));
         // A missing bundle is still "not installed".
-        let missing = dir
-            .path()
-            .join("Missing.app")
-            .to_string_lossy()
-            .into_owned();
+        let missing = dir.path().join("Missing.app").to_string_lossy().into_owned();
         assert!(super::locate_by_name(&missing).is_err());
     }
 
@@ -1505,10 +1437,7 @@ mod tests {
         let exe = root.join("Fake.app/Contents/MacOS/Fake");
         std::fs::create_dir_all(exe.parent().unwrap()).unwrap();
         assert!(!executable_bundles_electron(exe.to_str().unwrap()));
-        std::fs::create_dir_all(
-            root.join("Fake.app/Contents/Frameworks/Electron Framework.framework"),
-        )
-        .unwrap();
+        std::fs::create_dir_all(root.join("Fake.app/Contents/Frameworks/Electron Framework.framework")).unwrap();
         assert!(executable_bundles_electron(exe.to_str().unwrap()));
         std::fs::remove_dir_all(&root).unwrap();
     }
@@ -1522,21 +1451,13 @@ mod tests {
         let merged = merge_app_lists(
             vec![],
             vec![entry],
-            &states(&[(
-                "com.trycua.driver",
-                31438,
-                false,
-                Some("/Applications/CuaDriver.app"),
-            )]),
+            &states(&[("com.trycua.driver", 31438, false, Some("/Applications/CuaDriver.app"))]),
         );
         assert_eq!(merged.len(), 1);
         assert!(merged[0].running);
         assert_eq!(merged[0].pid, 31438);
         // The upgrade must not clobber the fields the installed scan owns.
-        assert_eq!(
-            merged[0].launch_path.as_deref(),
-            Some("/Applications/CuaDriver.app")
-        );
+        assert_eq!(merged[0].launch_path.as_deref(), Some("/Applications/CuaDriver.app"));
     }
 
     #[test]
@@ -1562,31 +1483,19 @@ mod tests {
         let merged = merge_app_lists(
             running,
             installed,
-            &states(&[(
-                "com.apple.Safari",
-                100,
-                true,
-                Some("/Applications/Safari.app"),
-            )]),
+            &states(&[("com.apple.Safari", 100, true, Some("/Applications/Safari.app"))]),
         );
         assert_eq!(merged.len(), 1);
         assert!(merged[0].running);
         assert_eq!(merged[0].pid, 100);
-        assert_eq!(
-            merged[0].launch_path.as_deref(),
-            Some("/Applications/Safari.app")
-        );
+        assert_eq!(merged[0].launch_path.as_deref(), Some("/Applications/Safari.app"));
     }
 
     #[test]
     fn accessory_process_without_installed_bundle_adds_no_entry() {
         // A background helper with a bundle id but no installed .app must not
         // materialize a row just because it appears in the states map.
-        let merged = merge_app_lists(
-            vec![],
-            vec![],
-            &states(&[("dev.helper.agent", 9, false, None)]),
-        );
+        let merged = merge_app_lists(vec![], vec![], &states(&[("dev.helper.agent", 9, false, None)]));
         assert!(merged.is_empty());
     }
 
@@ -1600,12 +1509,7 @@ mod tests {
         let merged = merge_app_lists(
             vec![],
             vec![release, debug],
-            &states(&[(
-                "com.trycua.driver",
-                42,
-                false,
-                Some("/Users/test/CuaDriver.app"),
-            )]),
+            &states(&[("com.trycua.driver", 42, false, Some("/Users/test/CuaDriver.app"))]),
         );
 
         assert!(!merged[0].running);
@@ -1646,9 +1550,7 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         std::fs::create_dir_all(root.path().join("com.example.notes Helper.app")).unwrap();
         let roots = [root.path().to_path_buf()];
-        let known = |id: &str| {
-            (id == "com.example.notes").then(|| super::AppLocator::BundleId(id.to_owned()))
-        };
+        let known = |id: &str| (id == "com.example.notes").then(|| super::AppLocator::BundleId(id.to_owned()));
         assert!(matches!(
             super::locate_in("com.example.notes", &roots, known),
             Ok(super::AppLocator::BundleId(id)) if id == "com.example.notes"
@@ -1667,10 +1569,7 @@ mod tests {
     fn finder_folder_handoff_is_narrowly_selected() {
         let folder = std::env::temp_dir().to_string_lossy().into_owned();
 
-        assert!(finder_folder_handoff(
-            "com.apple.finder",
-            std::slice::from_ref(&folder)
-        ));
+        assert!(finder_folder_handoff("com.apple.finder", std::slice::from_ref(&folder)));
         assert!(!finder_folder_handoff("com.apple.TextEdit", &[folder]));
         assert!(!finder_folder_handoff(
             "com.apple.finder",
@@ -1725,11 +1624,7 @@ mod tests {
         let launched = [(4242, regular.clone()), (4243, "/usr/bin/ssh".to_owned())];
         let apps = running_apps_from_processes(&launched, None, &nothing, &roots);
         assert_eq!(pid_of(&apps, "CuaAppProbe"), Some(4242));
-        assert_eq!(
-            apps.len(),
-            1,
-            "a non-bundled process is not an app: {apps:?}"
-        );
+        assert_eq!(apps.len(), 1, "a non-bundled process is not an app: {apps:?}");
         assert!(!apps[0].active);
 
         let exited = [(4243, "/usr/bin/ssh".to_owned())];
@@ -1807,10 +1702,7 @@ mod tests {
 
         let elsewhere = ["/Applications/".to_owned()];
         let apps = running_apps_from_processes(&processes, None, &HashSet::new(), &elsewhere);
-        assert!(
-            apps.is_empty(),
-            "windowless system bundle admitted: {apps:?}"
-        );
+        assert!(apps.is_empty(), "windowless system bundle admitted: {apps:?}");
         let apps = running_apps_from_processes(&processes, None, &HashSet::from([12]), &elsewhere);
         assert_eq!(pid_of(&apps, "CuaService"), Some(12));
     }
@@ -1823,8 +1715,7 @@ mod tests {
         let own = std::process::id() as i32;
         assert!(all_pids().contains(&own));
         let path = path_of_pid(own).expect("own executable path");
-        let expected = std::fs::canonicalize(std::env::current_exe().expect("current exe"))
-            .expect("canonical exe");
+        let expected = std::fs::canonicalize(std::env::current_exe().expect("current exe")).expect("canonical exe");
         assert_eq!(std::path::Path::new(&path), expected);
     }
 
@@ -1874,10 +1765,6 @@ mod tests {
         for h in handles {
             h.join().unwrap();
         }
-        assert_eq!(
-            scans.load(Ordering::SeqCst),
-            1,
-            "cold cache scanned more than once"
-        );
+        assert_eq!(scans.load(Ordering::SeqCst), 1, "cold cache scanned more than once");
     }
 }

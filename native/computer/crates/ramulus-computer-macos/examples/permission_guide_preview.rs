@@ -19,9 +19,7 @@ fn main() {
     use ramulus_computer_macos::permissions::panel::{self, PanelHooks, PanelOpts};
     use ramulus_computer_macos::permissions::PermissionsStatus;
 
-    let step = std::env::args()
-        .nth(1)
-        .unwrap_or_else(|| "accessibility".to_owned());
+    let step = std::env::args().nth(1).unwrap_or_else(|| "accessibility".to_owned());
     let status = PermissionsStatus {
         accessibility: step != "accessibility",
         screen_recording: step == "done",
@@ -37,10 +35,7 @@ fn main() {
     }
     let outcome = panel::show_modal(PanelOpts {
         initial_status: status,
-        already_requested: vec![
-            MissingPermission::Accessibility,
-            MissingPermission::ScreenRecording,
-        ],
+        already_requested: vec![MissingPermission::Accessibility, MissingPermission::ScreenRecording],
         hooks,
     });
     println!("{outcome:?}");

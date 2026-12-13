@@ -15,10 +15,10 @@ import { useViewportZoomPan, type ViewportTransform } from "../../ui/use-viewpor
 import { createWheelSwipeController } from "../../ui/use-wheel-swipe.ts";
 import type { PreviewZoom } from "../preview/Controls.tsx";
 import { getCachedImageDim, isUrlDecoded, markUrlDecoded } from "./image-decode-cache.ts";
-import { formatAspectRatio, formatImageBytes, type ImageBackdrop, type ImageSlideDirection } from "./image-format.ts";
+import { formatImageBytes, type ImageBackdrop, type ImageSlideDirection } from "./image-format.ts";
 import { effectiveDevicePixelRatio } from "./image-policy.ts";
 
-export { formatAspectRatio, formatImageBytes, type ImageBackdrop, type ImageSlideDirection };
+export { formatImageBytes, type ImageBackdrop, type ImageSlideDirection };
 
 const MIN_REL_SCALE = 0.25;
 const MAX_REL_SCALE = 16;

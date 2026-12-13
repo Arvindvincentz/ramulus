@@ -118,15 +118,11 @@ fn widen_integer_property(property: &mut Value) {
     };
     let widened = match object.get_mut("type") {
         Some(Value::String(kind)) if kind == "integer" => {
-            object.insert(
-                "type".into(),
-                Value::Array(vec!["integer".into(), "string".into()]),
-            );
+            object.insert("type".into(), Value::Array(vec!["integer".into(), "string".into()]));
             true
         }
         Some(Value::Array(kinds))
-            if kinds.iter().any(|kind| kind == "integer")
-                && !kinds.iter().any(|kind| kind == "string") =>
+            if kinds.iter().any(|kind| kind == "integer") && !kinds.iter().any(|kind| kind == "string") =>
         {
             kinds.push("string".into());
             true
@@ -237,10 +233,7 @@ mod tests {
             schema["properties"]["target"]["anyOf"][0]["properties"]["window_id"],
             json!({"type": ["integer", "null", "string"], "pattern": DECIMAL_WINDOW_ID_PATTERN})
         );
-        assert_eq!(
-            schema["properties"]["focused_window_id"]["pattern"],
-            "^[1-9][0-9]*$"
-        );
+        assert_eq!(schema["properties"]["focused_window_id"]["pattern"], "^[1-9][0-9]*$");
         assert_eq!(schema["properties"]["pid"], json!({"type": "integer"}));
     }
 }

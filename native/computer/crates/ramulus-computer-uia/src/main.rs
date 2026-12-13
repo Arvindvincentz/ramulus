@@ -94,9 +94,7 @@ struct SecurityAttributesRaw {
 }
 
 #[cfg(target_os = "windows")]
-unsafe fn security_attrs_from_sddl(
-    sddl: &str,
-) -> Option<(SecurityAttributesRaw, *mut std::ffi::c_void)> {
+unsafe fn security_attrs_from_sddl(sddl: &str) -> Option<(SecurityAttributesRaw, *mut std::ffi::c_void)> {
     #[link(name = "advapi32")]
     extern "system" {
         fn ConvertStringSecurityDescriptorToSecurityDescriptorW(
@@ -110,12 +108,8 @@ unsafe fn security_attrs_from_sddl(
     let sddl: Vec<u16> = format!("{sddl}\0").encode_utf16().collect();
     let mut descriptor = std::ptr::null_mut();
     let mut descriptor_size = 0_u32;
-    let ok = ConvertStringSecurityDescriptorToSecurityDescriptorW(
-        sddl.as_ptr(),
-        1,
-        &mut descriptor,
-        &mut descriptor_size,
-    );
+    let ok =
+        ConvertStringSecurityDescriptorToSecurityDescriptorW(sddl.as_ptr(), 1, &mut descriptor, &mut descriptor_size);
     if ok == 0 || descriptor.is_null() {
         return None;
     }
@@ -159,13 +153,7 @@ unsafe fn token_user_sid(token: *mut std::ffi::c_void) -> Option<String> {
 
     const TOKEN_USER_CLASS: u32 = 1;
     let mut required = 0_u32;
-    let _ = GetTokenInformation(
-        token,
-        TOKEN_USER_CLASS,
-        std::ptr::null_mut(),
-        0,
-        &mut required,
-    );
+    let _ = GetTokenInformation(token, TOKEN_USER_CLASS, std::ptr::null_mut(), 0, &mut required);
     if required == 0 {
         let _ = CloseHandle(token);
         return None;
@@ -187,9 +175,7 @@ unsafe fn token_user_sid(token: *mut std::ffi::c_void) -> Option<String> {
     if ConvertSidToStringSidW(token_user.user.sid, &mut string_sid) == 0 || string_sid.is_null() {
         return None;
     }
-    let length = (0..)
-        .find(|&index| *string_sid.add(index) == 0)
-        .unwrap_or(0);
+    let length = (0..).find(|&index| *string_sid.add(index) == 0).unwrap_or(0);
     let sid = String::from_utf16_lossy(std::slice::from_raw_parts(string_sid, length));
     let _ = LocalFree(string_sid.cast());
     (!sid.is_empty()).then_some(sid)
@@ -222,15 +208,8 @@ unsafe fn current_user_sid_string() -> Option<String> {
 unsafe fn named_pipe_client_identity(pipe: *mut std::ffi::c_void) -> Option<(u32, String)> {
     #[link(name = "kernel32")]
     extern "system" {
-        fn GetNamedPipeClientProcessId(
-            pipe: *mut std::ffi::c_void,
-            client_process_id: *mut u32,
-        ) -> i32;
-        fn OpenProcess(
-            desired_access: u32,
-            inherit_handle: i32,
-            process_id: u32,
-        ) -> *mut std::ffi::c_void;
+        fn GetNamedPipeClientProcessId(pipe: *mut std::ffi::c_void, client_process_id: *mut u32) -> i32;
+        fn OpenProcess(desired_access: u32, inherit_handle: i32, process_id: u32) -> *mut std::ffi::c_void;
         fn CloseHandle(handle: *mut std::ffi::c_void) -> i32;
     }
     #[link(name = "advapi32")]
@@ -275,11 +254,7 @@ fn authorized_parent_pid_from_args() -> anyhow::Result<u32> {
 unsafe fn exit_when_authorized_parent_exits(parent_pid: u32) -> anyhow::Result<()> {
     #[link(name = "kernel32")]
     extern "system" {
-        fn OpenProcess(
-            desired_access: u32,
-            inherit_handle: i32,
-            process_id: u32,
-        ) -> *mut std::ffi::c_void;
+        fn OpenProcess(desired_access: u32, inherit_handle: i32, process_id: u32) -> *mut std::ffi::c_void;
         fn WaitForSingleObject(handle: *mut std::ffi::c_void, milliseconds: u32) -> u32;
         fn CloseHandle(handle: *mut std::ffi::c_void) -> i32;
     }
@@ -314,9 +289,7 @@ fn main() -> anyhow::Result<()> {
 
     let authorized_parent_pid = authorized_parent_pid_from_args()?;
     unsafe { exit_when_authorized_parent_exits(authorized_parent_pid)? };
-    let rt = tokio::runtime::Builder::new_multi_thread()
-        .enable_all()
-        .build()?;
+    let rt = tokio::runtime::Builder::new_multi_thread().enable_all().build()?;
     rt.block_on(async_main(authorized_parent_pid))
 }
 
@@ -331,8 +304,8 @@ async fn async_main(authorized_parent_pid: u32) -> anyhow::Result<()> {
     let pipe_path = pipe_path();
     eprintln!("ramulus-computer-uia: {tool_count} tools registered; listening on {pipe_path}");
 
-    let owner_sid = unsafe { current_user_sid_string() }
-        .ok_or_else(|| anyhow::anyhow!("resolve current Windows user SID"))?;
+    let owner_sid =
+        unsafe { current_user_sid_string() }.ok_or_else(|| anyhow::anyhow!("resolve current Windows user SID"))?;
     let pipe_security = unsafe { security_attrs_from_sddl(&current_user_pipe_sddl(&owner_sid)) }
         .ok_or_else(|| anyhow::anyhow!("build current-user UIAccess pipe security descriptor"))?;
     // Hold the descriptor for the worker lifetime. Windows reclaims it at
@@ -352,13 +325,9 @@ async fn async_main(authorized_parent_pid: u32) -> anyhow::Result<()> {
             .await
             .map_err(|e| anyhow::anyhow!("named pipe connect: {e}"))?;
 
-        let client_identity = unsafe {
-            named_pipe_client_identity(server.as_raw_handle().cast::<std::ffi::c_void>())
-        };
+        let client_identity = unsafe { named_pipe_client_identity(server.as_raw_handle().cast::<std::ffi::c_void>()) };
         if !ramulus_computer_uia::client_identity_is_authorized(
-            client_identity
-                .as_ref()
-                .map(|(pid, sid)| (*pid, sid.as_str())),
+            client_identity.as_ref().map(|(pid, sid)| (*pid, sid.as_str())),
             authorized_parent_pid,
             &owner_sid,
         ) {
@@ -381,11 +350,8 @@ async fn async_main(authorized_parent_pid: u32) -> anyhow::Result<()> {
                     Err(e) => {
                         let _ = writer
                             .write_all(
-                                (serde_json::to_string(&PipeResponse::err(
-                                    format!("JSON parse error: {e}"),
-                                    65,
-                                ))
-                                .unwrap()
+                                (serde_json::to_string(&PipeResponse::err(format!("JSON parse error: {e}"), 65))
+                                    .unwrap()
                                     + "\n")
                                     .as_bytes(),
                             )
@@ -404,10 +370,7 @@ async fn async_main(authorized_parent_pid: u32) -> anyhow::Result<()> {
 }
 
 #[cfg(target_os = "windows")]
-async fn handle_request(
-    reg: &ramulus_computer_core::tool::ToolRegistry,
-    req: PipeRequest,
-) -> PipeResponse {
+async fn handle_request(reg: &ramulus_computer_core::tool::ToolRegistry, req: PipeRequest) -> PipeResponse {
     match req.method.as_str() {
         "list" => {
             let tools: Vec<serde_json::Value> = reg
@@ -444,9 +407,7 @@ async fn handle_request(
             } else {
                 raw
             };
-            let args = req
-                .args
-                .unwrap_or(serde_json::Value::Object(serde_json::Map::new()));
+            let args = req.args.unwrap_or(serde_json::Value::Object(serde_json::Map::new()));
             if reg.get_def(&tool_name).is_none() {
                 return PipeResponse::err(format!("Unknown tool: {tool_name}"), 64);
             }
@@ -459,9 +420,9 @@ async fn handle_request(
                     ramulus_computer_core::protocol::Content::Text { text, .. } => {
                         serde_json::json!({"type":"text","text":text})
                     }
-                    ramulus_computer_core::protocol::Content::Image {
-                        data, mime_type, ..
-                    } => serde_json::json!({"type":"image","data":data,"mimeType":mime_type}),
+                    ramulus_computer_core::protocol::Content::Image { data, mime_type, .. } => {
+                        serde_json::json!({"type":"image","data":data,"mimeType":mime_type})
+                    }
                 })
                 .collect();
             let mut result_obj = serde_json::json!({"content": content, "isError": is_err});
@@ -490,9 +451,7 @@ async fn handle_request(
             // Worker shutdown is unsupported in the prototype — restarting requires
             // ShellExecute which the main daemon doesn't have a clean path to. Treat
             // as a no-op for now; the supervising launcher can taskkill the process.
-            PipeResponse::ok(
-                serde_json::json!({"shutdown": false, "reason": "uia worker ignores shutdown"}),
-            )
+            PipeResponse::ok(serde_json::json!({"shutdown": false, "reason": "uia worker ignores shutdown"}))
         }
         other => PipeResponse::err(format!("Unknown method: {other}"), 65),
     }

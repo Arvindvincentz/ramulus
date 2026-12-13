@@ -12,24 +12,15 @@ use serde_json::{json, Value};
 use std::sync::Arc;
 
 use super::impl_::{
-    bitmap_to_screen, overlay_glide_to, pin_overlay_above, resolve_cursor_key,
-    restore_foreground_polling_best_effort, screenshot_scale, winui3_background_gesture, ToolState,
+    bitmap_to_screen, overlay_glide_to, pin_overlay_above, resolve_cursor_key, restore_foreground_polling_best_effort,
+    screenshot_scale, winui3_background_gesture, ToolState,
 };
 
-async fn track_overlay_drag(
-    key: String,
-    from: (f64, f64),
-    to: (f64, f64),
-    duration_ms: u64,
-    steps: usize,
-) {
+async fn track_overlay_drag(key: String, from: (f64, f64), to: (f64, f64), duration_ms: u64, steps: usize) {
     if key.is_empty() || !crate::overlay::is_enabled(&key) {
         return;
     }
-    crate::overlay::send_command(
-        key.clone(),
-        ramulus_computer_overlay::OverlayCommand::SetPressed(true),
-    );
+    crate::overlay::send_command(key.clone(), ramulus_computer_overlay::OverlayCommand::SetPressed(true));
     let steps = steps.max(1);
     let step_delay = std::time::Duration::from_millis(duration_ms / steps as u64);
     for index in 0..=steps {
@@ -179,23 +170,15 @@ impl Tool for DragTool {
         }
 
         // Accepts numeric JSON as either float or integer — coerce both to f64.
-        let coerce = |key: &str| -> Option<f64> {
-            args.opt_f64(key)
-                .or_else(|| args.opt_i64(key).map(|i| i as f64))
-        };
+        let coerce = |key: &str| -> Option<f64> { args.opt_f64(key).or_else(|| args.opt_i64(key).map(|i| i as f64)) };
         let from_x_opt = coerce("from_x");
         let from_y_opt = coerce("from_y");
         let to_x_opt = coerce("to_x");
         let to_y_opt = coerce("to_y");
-        let (mut from_x, mut from_y, mut to_x, mut to_y) =
-            match (from_x_opt, from_y_opt, to_x_opt, to_y_opt) {
-                (Some(a), Some(b), Some(c), Some(d)) => (a, b, c, d),
-                _ => {
-                    return ToolResult::error(
-                        "from_x, from_y, to_x, and to_y are all required (window-local pixels).",
-                    )
-                }
-            };
+        let (mut from_x, mut from_y, mut to_x, mut to_y) = match (from_x_opt, from_y_opt, to_x_opt, to_y_opt) {
+            (Some(a), Some(b), Some(c), Some(d)) => (a, b, c, d),
+            _ => return ToolResult::error("from_x, from_y, to_x, and to_y are all required (window-local pixels)."),
+        };
 
         let hwnd_opt = args.opt_u64("window_id");
         let duration_ms = args.u64_or("duration_ms", 500);
@@ -229,17 +212,12 @@ impl Tool for DragTool {
         let hwnd = match hwnd_opt {
             Some(h) => h,
             None => {
-                let windows =
-                    tokio::task::spawn_blocking(move || crate::win32::list_windows(Some(pid)))
-                        .await
-                        .unwrap_or_default();
+                let windows = tokio::task::spawn_blocking(move || crate::win32::list_windows(Some(pid)))
+                    .await
+                    .unwrap_or_default();
                 match windows.first() {
                     Some(w) => w.hwnd,
-                    None => {
-                        return ToolResult::error(format!(
-                            "No windows found for pid {pid}. Provide window_id."
-                        ))
-                    }
+                    None => return ToolResult::error(format!("No windows found for pid {pid}. Provide window_id.")),
                 }
             }
         };
@@ -270,9 +248,7 @@ impl Tool for DragTool {
         // synthetic-pen drag injection instead of refusing. No foreground swap,
         // no cursor move; the target is held non-activatable + cloaked for the
         // stroke (mirrors the click pen path).
-        if delivery.is_background()
-            && crate::input::delivery::would_be_silently_dropped(hwnd, EventKind::MouseMove)
-        {
+        if delivery.is_background() && crate::input::delivery::would_be_silently_dropped(hwnd, EventKind::MouseMove) {
             let target = hwnd;
             let btn = button.clone();
             pin_overlay_above(&cursor_key, hwnd);
@@ -285,15 +261,7 @@ impl Tool for DragTool {
                 },
             );
             let inj = tokio::task::spawn_blocking(move || {
-                crate::input::inject::inject_drag_screen(
-                    target,
-                    sx_from,
-                    sy_from,
-                    sx_to,
-                    sy_to,
-                    steps.max(8),
-                    &btn,
-                )
+                crate::input::inject::inject_drag_screen(target, sx_from, sy_from, sx_to, sy_to, steps.max(8), &btn)
             });
             let visual_drag = track_overlay_drag(
                 cursor_key.clone(),
@@ -309,11 +277,7 @@ impl Tool for DragTool {
                          from screen ({sx_from},{sy_from}) → ({sx_to},{sy_to}) \
                          (delivery_mode:background, PostMessage would have been dropped)."
                 )),
-                Ok(Err(e)) => crate::input::delivery::background_injection_error(
-                    hwnd,
-                    EventKind::MouseMove,
-                    &e,
-                ),
+                Ok(Err(e)) => crate::input::delivery::background_injection_error(hwnd, EventKind::MouseMove, &e),
                 Err(e) => ToolResult::error(format!("Task error: {e}")),
             };
         }
@@ -326,9 +290,7 @@ impl Tool for DragTool {
         if delivery == DeliveryMode::Foreground {
             let btn_fg = button.clone();
             pin_overlay_above(&cursor_key, hwnd);
-            let prev_fg_addr = unsafe {
-                windows::Win32::UI::WindowsAndMessaging::GetForegroundWindow().0 as usize
-            };
+            let prev_fg_addr = unsafe { windows::Win32::UI::WindowsAndMessaging::GetForegroundWindow().0 as usize };
             let send_result = tokio::task::spawn_blocking(move || {
                 let modifier_refs: Vec<&str> = modifiers.iter().map(String::as_str).collect();
                 crate::input::mouse::send_drag_synthesized_active(
@@ -432,16 +394,7 @@ impl Tool for DragTool {
             // Screen-coord, deepest-child variant: routes the gesture to the
             // child control under the start point (e.g. a WinForms Panel),
             // not the top-level frame that would ignore it.
-            crate::input::mouse::post_drag_screen(
-                hwnd,
-                sx_from,
-                sy_from,
-                sx_to,
-                sy_to,
-                duration_ms,
-                steps,
-                &button_c,
-            )
+            crate::input::mouse::post_drag_screen(hwnd, sx_from, sy_from, sx_to, sy_to, duration_ms, steps, &button_c)
         });
         let visual_drag = track_overlay_drag(
             cursor_key.clone(),
@@ -498,11 +451,7 @@ mod drag_modifier_tests {
                 args["delivery_mode"] = delivery;
             }
             let result = tool.invoke(args).await;
-            assert_eq!(
-                result.is_error,
-                Some(true),
-                "modified background drag was not refused"
-            );
+            assert_eq!(result.is_error, Some(true), "modified background drag was not refused");
             let structured = result.structured_content.expect("structured refusal");
             assert_eq!(structured["code"], "background_unavailable");
             assert_eq!(structured["effect"], "refused");

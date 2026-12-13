@@ -5,8 +5,7 @@
 //! Command-line interface for `ramulus-computer`.
 
 use ramulus_computer_core::daemon::{
-    probe_presence, send_request, DaemonClientKind, DaemonPresence, DaemonRequest,
-    ToolObservationOrigin, ToolGate,
+    probe_presence, send_request, DaemonClientKind, DaemonPresence, DaemonRequest, ToolGate, ToolObservationOrigin,
 };
 use serde_json::{json, Value};
 use std::io::Read;
@@ -192,8 +191,12 @@ pub fn parse_command() -> Command {
                         grants.push(rest[idx + 1].clone());
                         idx += 2;
                     }
-                    "--no-overlay" | "--cursor-theme" | "--cursor-reduced-motion"
-                    | "--glide-ms" | "--dwell-ms" | "--idle-hide-ms" => {
+                    "--no-overlay"
+                    | "--cursor-theme"
+                    | "--cursor-reduced-motion"
+                    | "--glide-ms"
+                    | "--dwell-ms"
+                    | "--idle-hide-ms" => {
                         // Consumed by `CursorConfig::from_args()` directly from `std::env::args()`.
                         idx += if rest[idx] == "--no-overlay" { 1 } else { 2 };
                     }
@@ -267,10 +270,7 @@ pub fn parse_command() -> Command {
                     }
                 }
             }
-            Command::Stop {
-                socket,
-                expected_pid,
-            }
+            Command::Stop { socket, expected_pid }
         }
         "revoke" => {
             let mut socket = None;
@@ -297,11 +297,7 @@ pub fn parse_command() -> Command {
                     }
                 }
             }
-            Command::Revoke {
-                socket,
-                session,
-                all,
-            }
+            Command::Revoke { socket, session, all }
         }
         "sessions" => {
             let mut socket = None;
@@ -324,10 +320,7 @@ pub fn parse_command() -> Command {
                     }
                 }
             }
-            Command::Sessions {
-                socket,
-                json: json_out,
-            }
+            Command::Sessions { socket, json: json_out }
         }
         "permissions" => {
             let mut sub = String::from("status");
@@ -522,10 +515,7 @@ pub fn run_status_json(socket_path: &str) {
 }
 
 fn extract_tool_payload(result: Value) -> (Value, bool) {
-    let is_error = result
-        .get("isError")
-        .and_then(Value::as_bool)
-        .unwrap_or(false);
+    let is_error = result.get("isError").and_then(Value::as_bool).unwrap_or(false);
     if let Some(structured) = result.get("structuredContent") {
         return (structured.clone(), is_error);
     }
@@ -587,9 +577,7 @@ pub fn run_call(tool: &str, json_args: Option<String>, socket: Option<String>) {
         }
         Ok(resp) => {
             let code = resp.exit_code.unwrap_or(1);
-            let msg = resp
-                .error
-                .unwrap_or_else(|| "daemon tool call failed".to_owned());
+            let msg = resp.error.unwrap_or_else(|| "daemon tool call failed".to_owned());
             println!("{}", json!({ "error": { "code": "daemon_error", "message": msg } }));
             std::process::exit(code);
         }
@@ -604,10 +592,7 @@ pub fn run_permissions_cmd(subcommand: &str, socket: Option<String>, json_out: b
     let socket_path = socket.unwrap_or_else(crate::serve::default_socket_path);
     match subcommand {
         "status" => {
-            let running = matches!(
-                probe_presence(&socket_path),
-                DaemonPresence::Serving { .. }
-            );
+            let running = matches!(probe_presence(&socket_path), DaemonPresence::Serving { .. });
             if running {
                 let req = DaemonRequest {
                     method: "call".to_owned(),
@@ -619,18 +604,14 @@ pub fn run_permissions_cmd(subcommand: &str, socket: Option<String>, json_out: b
                 };
                 if let Ok(resp) = send_request(&socket_path, &req) {
                     if resp.ok {
-                        let (mut payload, _) =
-                            extract_tool_payload(resp.result.unwrap_or_else(|| json!({})));
+                        let (mut payload, _) = extract_tool_payload(resp.result.unwrap_or_else(|| json!({})));
                         if let Some(obj) = payload.as_object_mut() {
                             obj.entry("daemon_running").or_insert(Value::Bool(true));
                         }
                         if json_out {
                             println!("{payload}");
                         } else {
-                            println!(
-                                "{}",
-                                serde_json::to_string_pretty(&payload).unwrap_or_default()
-                            );
+                            println!("{}", serde_json::to_string_pretty(&payload).unwrap_or_default());
                         }
                         return;
                     }
@@ -661,19 +642,14 @@ pub fn run_permissions_cmd(subcommand: &str, socket: Option<String>, json_out: b
             if json_out {
                 println!("{payload}");
             } else {
-                println!(
-                    "{}",
-                    serde_json::to_string_pretty(&payload).unwrap_or_default()
-                );
+                println!("{}", serde_json::to_string_pretty(&payload).unwrap_or_default());
             }
         }
         "grant" => {
             #[cfg(target_os = "macos")]
             {
                 let opts = ramulus_computer_macos::permissions::GateOpts::from_env_and_flag(false);
-                if let Err(err) =
-                    ramulus_computer_macos::permissions::run_if_needed_with_observer(opts, |_, _| {})
-                {
+                if let Err(err) = ramulus_computer_macos::permissions::run_if_needed_with_observer(opts, |_, _| {}) {
                     eprintln!("ramulus-computer permissions grant: {err}");
                     std::process::exit(1);
                 }

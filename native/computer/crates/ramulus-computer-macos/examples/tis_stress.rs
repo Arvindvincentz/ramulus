@@ -142,29 +142,19 @@ mod stress {
 
     pub fn main() {
         let args: Vec<String> = std::env::args().collect();
-        let threads: usize = arg(&args, "--threads")
-            .and_then(|v| v.parse().ok())
-            .unwrap_or(8);
-        let calls: usize = arg(&args, "--calls")
-            .and_then(|v| v.parse().ok())
-            .unwrap_or(500);
+        let threads: usize = arg(&args, "--threads").and_then(|v| v.parse().ok()).unwrap_or(8);
+        let calls: usize = arg(&args, "--calls").and_then(|v| v.parse().ok()).unwrap_or(500);
         let switch_to = arg(&args, "--switch");
-        let switch_every: usize = arg(&args, "--switch-every")
-            .and_then(|v| v.parse().ok())
-            .unwrap_or(25);
+        let switch_every: usize = arg(&args, "--switch-every").and_then(|v| v.parse().ok()).unwrap_or(25);
         let raw = args.iter().any(|a| a == "--raw");
         let appkit = !args.iter().any(|a| a == "--no-appkit");
 
         if args.iter().any(|a| a == "--switch-only") {
             // Switch layouts for a daemon under test; this process stays non-UI.
             let target = switch_to.expect("--switch-only needs --switch <id>");
-            let count: usize = arg(&args, "--switch-count")
-                .and_then(|v| v.parse().ok())
-                .unwrap_or(40);
+            let count: usize = arg(&args, "--switch-count").and_then(|v| v.parse().ok()).unwrap_or(40);
             let pause = std::time::Duration::from_millis(
-                arg(&args, "--interval-ms")
-                    .and_then(|v| v.parse().ok())
-                    .unwrap_or(250),
+                arg(&args, "--interval-ms").and_then(|v| v.parse().ok()).unwrap_or(250),
             );
             let original = input_source::run(current_source_id).unwrap_or_default();
             let mut switches = 0;
@@ -190,9 +180,7 @@ mod stress {
         let done = Arc::new(AtomicUsize::new(0));
         let switches = Arc::new(AtomicUsize::new(0));
         let started = Instant::now();
-        eprintln!(
-        "tis_stress: threads={threads} calls={calls} raw={raw} appkit={appkit} switch={switch_to:?}"
-    );
+        eprintln!("tis_stress: threads={threads} calls={calls} raw={raw} appkit={appkit} switch={switch_to:?}");
 
         let worker = {
             let done = Arc::clone(&done);
@@ -214,12 +202,11 @@ mod stress {
                             for i in 0..calls.div_ceil(threads) {
                                 if t == 0 && i > 0 && i.is_multiple_of(switch_every) {
                                     if let Some(target) = &switch_to {
-                                        let id =
-                                            if switches.load(Ordering::Relaxed).is_multiple_of(2) {
-                                                target.clone()
-                                            } else {
-                                                original.clone()
-                                            };
+                                        let id = if switches.load(Ordering::Relaxed).is_multiple_of(2) {
+                                            target.clone()
+                                        } else {
+                                            original.clone()
+                                        };
                                         if raw {
                                             select_source(&id);
                                         } else {

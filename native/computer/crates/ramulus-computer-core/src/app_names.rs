@@ -96,10 +96,7 @@ pub fn preferred(language: &str, languages: &[String]) -> bool {
             return true;
         }
         let parts: Vec<&str> = wanted.split('-').collect();
-        !region.is_empty()
-            && !region.contains('-')
-            && parts[0] == tongue
-            && parts[1..].contains(&region)
+        !region.is_empty() && !region.contains('-') && parts[0] == tongue && parts[1..].contains(&region)
     })
 }
 
@@ -171,11 +168,7 @@ pub fn lookup(query: &str, apps: &[NamedApp], languages: &[String]) -> Result<us
     for (name, (_, index)) in shown.iter().zip(&ranked) {
         // Two apps shown under one name are told apart by their titles.
         let shared = shown.iter().filter(|other| *other == name).count() > 1;
-        let name = if shared {
-            apps[*index].title.as_str()
-        } else {
-            name
-        };
+        let name = if shared { apps[*index].title.as_str() } else { name };
         if !suggestions.iter().any(|known| known == name) {
             suggestions.push(name.to_owned());
         }
@@ -240,10 +233,7 @@ mod tests {
     fn a_localized_name_finds_the_app_in_any_case() {
         let apps = [
             app("Calculator", &[("Calculator", "")]),
-            app(
-                "Chess",
-                &[("Chess", ""), ("Échecs", "fr"), ("Schach", "de")],
-            ),
+            app("Chess", &[("Chess", ""), ("Échecs", "fr"), ("Schach", "de")]),
         ];
         assert_eq!(lookup("Échecs", &apps, &langs(&["en-US"])), Ok(1));
         assert_eq!(lookup("ÉCHECS", &apps, &langs(&["fr-FR"])), Ok(1));
@@ -254,10 +244,7 @@ mod tests {
 
     #[test]
     fn an_exact_name_wins_over_a_longer_one_it_starts() {
-        let apps = [
-            app("Notes Plus", &[("Notes Plus", "")]),
-            app("Notes", &[("Notes", "")]),
-        ];
+        let apps = [app("Notes Plus", &[("Notes Plus", "")]), app("Notes", &[("Notes", "")])];
         assert_eq!(lookup("notes", &apps, &[]), Ok(1));
     }
 
@@ -282,10 +269,7 @@ mod tests {
             lookup("adobe indesign", &apps, &[]),
             Err(NameMiss {
                 ambiguous: true,
-                suggestions: vec![
-                    "Adobe InDesign 2025".to_owned(),
-                    "Adobe InDesign 2026".to_owned()
-                ],
+                suggestions: vec!["Adobe InDesign 2025".to_owned(), "Adobe InDesign 2026".to_owned()],
             })
         );
         assert_eq!(lookup("Adobe InDesign 2026", &apps, &[]), Ok(1));
@@ -297,10 +281,7 @@ mod tests {
             id: Some("com.example.notes".to_owned()),
             ..app("Notes", names)
         };
-        let apps = [
-            copy(&[("Notes", "")]),
-            copy(&[("Notes", ""), ("Notes Beta", "")]),
-        ];
+        let apps = [copy(&[("Notes", "")]), copy(&[("Notes", ""), ("Notes Beta", "")])];
         assert_eq!(lookup("notes", &apps, &[]), Ok(0));
         // A name only the second copy ships launches that copy.
         assert_eq!(lookup("notes beta", &apps, &[]), Ok(1));

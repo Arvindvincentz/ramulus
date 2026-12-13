@@ -35,20 +35,10 @@ fn main() {
         .args(["dump-docs", "--type", "mcp"])
         .output()
         .expect("run");
-    let v2: serde_json::Value =
-        serde_json::from_str(&String::from_utf8_lossy(&out2.stdout)).expect("valid JSON");
-    assert!(
-        v2.get("cli").is_none(),
-        "--type=mcp should NOT have 'cli' key"
-    );
-    assert!(
-        v2.get("version").is_some(),
-        "--type=mcp top-level should have version"
-    );
-    assert!(
-        v2.get("tools").is_some(),
-        "--type=mcp top-level should have tools"
-    );
+    let v2: serde_json::Value = serde_json::from_str(&String::from_utf8_lossy(&out2.stdout)).expect("valid JSON");
+    assert!(v2.get("cli").is_none(), "--type=mcp should NOT have 'cli' key");
+    assert!(v2.get("version").is_some(), "--type=mcp top-level should have version");
+    assert!(v2.get("tools").is_some(), "--type=mcp top-level should have tools");
     println!("dump-docs --type=mcp OK");
 
     // 3. --type=cli → CLI section only (stub on Rust).
@@ -56,16 +46,9 @@ fn main() {
         .args(["dump-docs", "--type", "cli"])
         .output()
         .expect("run");
-    let v3: serde_json::Value =
-        serde_json::from_str(&String::from_utf8_lossy(&out3.stdout)).expect("valid JSON");
-    assert!(
-        v3.get("mcp").is_none(),
-        "--type=cli should NOT have 'mcp' key"
-    );
-    assert!(
-        v3.get("version").is_some(),
-        "--type=cli should have version"
-    );
+    let v3: serde_json::Value = serde_json::from_str(&String::from_utf8_lossy(&out3.stdout)).expect("valid JSON");
+    assert!(v3.get("mcp").is_none(), "--type=cli should NOT have 'mcp' key");
+    assert!(v3.get("version").is_some(), "--type=cli should have version");
     println!("dump-docs --type=cli OK");
 
     // 4. --pretty: should have multi-line output.

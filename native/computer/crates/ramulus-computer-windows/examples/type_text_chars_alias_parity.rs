@@ -61,17 +61,11 @@ fn main() {
         !r1.contains("\"type_text_chars\""),
         "type_text_chars should NOT appear in tools/list (Swift alias convention)"
     );
-    assert!(
-        r1.contains("\"type_text\""),
-        "type_text should appear in tools/list"
-    );
+    assert!(r1.contains("\"type_text\""), "type_text should appear in tools/list");
     println!("tools/list excludes type_text_chars ✓");
 
     // 2. Invoking `type_text_chars` should still work — resolves to `type_text`.
-    let lw = req(
-        &mut pipe,
-        r#"{"method":"call","name":"list_windows","args":{}}"#,
-    );
+    let lw = req(&mut pipe, r#"{"method":"call","name":"list_windows","args":{}}"#);
     let lwv: serde_json::Value = serde_json::from_str(lw.trim()).unwrap();
     let wins = lwv
         .pointer("/result/structuredContent/windows")
@@ -89,15 +83,10 @@ fn main() {
         })
         .expect("no target");
     let pid = target.pointer("/pid").and_then(|n| n.as_u64()).unwrap();
-    let wid = target
-        .pointer("/window_id")
-        .and_then(|n| n.as_u64())
-        .unwrap();
+    let wid = target.pointer("/window_id").and_then(|n| n.as_u64()).unwrap();
     let r2 = req(
         &mut pipe,
-        &format!(
-            r#"{{"method":"call","name":"type_text_chars","args":{{"pid":{pid},"window_id":{wid},"text":"x"}}}}"#
-        ),
+        &format!(r#"{{"method":"call","name":"type_text_chars","args":{{"pid":{pid},"window_id":{wid},"text":"x"}}}}"#),
     );
     let t2 = extract_text(&serde_json::from_str(r2.trim()).unwrap());
     println!("type_text_chars resp: {t2:?}");

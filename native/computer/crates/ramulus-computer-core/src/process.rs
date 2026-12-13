@@ -115,9 +115,7 @@ impl ManagedChild {
 
     /// [`Child::wait_with_output`], reaping through [`wait`](Self::wait).
     pub fn wait_with_output(mut self) -> io::Result<Output> {
-        fn drain<R: Read + Send + 'static>(
-            pipe: Option<R>,
-        ) -> std::thread::JoinHandle<io::Result<Vec<u8>>> {
+        fn drain<R: Read + Send + 'static>(pipe: Option<R>) -> std::thread::JoinHandle<io::Result<Vec<u8>>> {
             std::thread::spawn(move || {
                 let mut bytes = Vec::new();
                 if let Some(mut pipe) = pipe {
@@ -293,10 +291,7 @@ impl DetachedBuilder {
         program: impl AsRef<OsStr>,
         args: impl IntoIterator<Item = S>,
     ) -> io::Result<u32> {
-        let args = args
-            .into_iter()
-            .map(|arg| arg.as_ref().to_owned())
-            .collect::<Vec<_>>();
+        let args = args.into_iter().map(|arg| arg.as_ref().to_owned()).collect::<Vec<_>>();
         #[cfg(unix)]
         {
             use std::process::Stdio;
@@ -361,13 +356,12 @@ mod win {
         CreateToolhelp32Snapshot, Thread32First, Thread32Next, TH32CS_SNAPTHREAD, THREADENTRY32,
     };
     use windows::Win32::System::JobObjects::{
-        AssignProcessToJobObject, CreateJobObjectW, JobObjectExtendedLimitInformation,
-        SetInformationJobObject, TerminateJobObject, JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
-        JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
+        AssignProcessToJobObject, CreateJobObjectW, JobObjectExtendedLimitInformation, SetInformationJobObject,
+        TerminateJobObject, JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
     };
     use windows::Win32::System::Threading::{
-        CreateProcessW, OpenThread, ResumeThread, CREATE_NEW_PROCESS_GROUP, DETACHED_PROCESS,
-        PROCESS_CREATION_FLAGS, PROCESS_INFORMATION, STARTUPINFOW, THREAD_SUSPEND_RESUME,
+        CreateProcessW, OpenThread, ResumeThread, CREATE_NEW_PROCESS_GROUP, DETACHED_PROCESS, PROCESS_CREATION_FLAGS,
+        PROCESS_INFORMATION, STARTUPINFOW, THREAD_SUSPEND_RESUME,
     };
 
     pub(super) const CREATE_NO_WINDOW: u32 = windows::Win32::System::Threading::CREATE_NO_WINDOW.0;
@@ -441,8 +435,7 @@ mod win {
             more = Thread32Next(snapshot, &mut entry).is_ok();
         }
         let _ = CloseHandle(snapshot);
-        let thread_id = thread_id
-            .ok_or_else(|| io::Error::other(format!("no thread found for suspended {pid}")))?;
+        let thread_id = thread_id.ok_or_else(|| io::Error::other(format!("no thread found for suspended {pid}")))?;
         let thread = OpenThread(THREAD_SUSPEND_RESUME, false, thread_id)?;
         let resumed = ResumeThread(thread);
         let _ = CloseHandle(thread);
@@ -452,15 +445,8 @@ mod win {
         Ok(())
     }
 
-    pub(super) fn spawn_detached(
-        program: &OsStr,
-        args: &[OsString],
-        no_window: bool,
-    ) -> io::Result<u32> {
-        let wide_program = program
-            .encode_wide()
-            .chain(std::iter::once(0))
-            .collect::<Vec<_>>();
+    pub(super) fn spawn_detached(program: &OsStr, args: &[OsString], no_window: bool) -> io::Result<u32> {
+        let wide_program = program.encode_wide().chain(std::iter::once(0)).collect::<Vec<_>>();
         let mut command_line = command_line(program, args);
         let startup = STARTUPINFOW {
             cb: std::mem::size_of::<STARTUPINFOW>() as u32,
@@ -508,10 +494,7 @@ mod win {
 
     fn append_argument(line: &mut Vec<u16>, argument: impl IntoIterator<Item = u16>) {
         let argument = argument.into_iter().collect::<Vec<_>>();
-        let quote = argument.is_empty()
-            || argument
-                .iter()
-                .any(|value| matches!(*value, 0x20 | 0x09 | 0x22));
+        let quote = argument.is_empty() || argument.iter().any(|value| matches!(*value, 0x20 | 0x09 | 0x22));
         if !quote {
             line.extend(argument);
             return;
@@ -543,9 +526,7 @@ mod win {
         use windows::Win32::System::JobObjects::{
             JobObjectBasicProcessIdList, QueryInformationJobObject, JOBOBJECT_BASIC_PROCESS_ID_LIST,
         };
-        use windows::Win32::System::Threading::{
-            OpenProcess, WaitForSingleObject, PROCESS_SYNCHRONIZE,
-        };
+        use windows::Win32::System::Threading::{OpenProcess, WaitForSingleObject, PROCESS_SYNCHRONIZE};
 
         #[repr(C)]
         struct ProcessIds {
@@ -567,9 +548,7 @@ mod win {
             .expect("query job process ids");
             let count = ids.list.NumberOfProcessIdsInList as usize;
             let base = std::ptr::addr_of!(ids.list.ProcessIdList) as *const usize;
-            (0..count)
-                .map(|index| unsafe { *base.add(index) } as u32)
-                .collect()
+            (0..count).map(|index| unsafe { *base.add(index) } as u32).collect()
         }
 
         #[test]
@@ -591,10 +570,7 @@ mod win {
                 if pids.len() >= 2 {
                     break pids;
                 }
-                assert!(
-                    Instant::now() < deadline,
-                    "ping never joined the job: {pids:?}"
-                );
+                assert!(Instant::now() < deadline, "ping never joined the job: {pids:?}");
                 std::thread::sleep(Duration::from_millis(50));
             };
             let handles = pids
@@ -612,11 +588,8 @@ mod win {
         #[test]
         fn command_line_quotes_like_the_msvc_runtime_parses() {
             let args = ["serve", "", r#"a "b""#, r"c d\", r"e\f", "plain"].map(OsString::from);
-            let line = String::from_utf16(&command_line(
-                OsStr::new(r"C:\Program Files\cua\cua-driver.exe"),
-                &args,
-            ))
-            .unwrap();
+            let line =
+                String::from_utf16(&command_line(OsStr::new(r"C:\Program Files\cua\cua-driver.exe"), &args)).unwrap();
             assert_eq!(
                 line,
                 "\"C:\\Program Files\\cua\\cua-driver.exe\" serve \"\" \"a \\\"b\\\"\" \"c d\\\\\" e\\f plain\0"
@@ -667,16 +640,12 @@ mod tests {
 
     #[test]
     fn dropping_a_kill_with_owner_child_kills_its_process_group() {
-        let (child, grandchild) =
-            spawn_shell_with_grandchild(ManagedChild::builder().kill_with_owner().reap_on_drop());
+        let (child, grandchild) = spawn_shell_with_grandchild(ManagedChild::builder().kill_with_owner().reap_on_drop());
         let leader = child.id() as i32;
         assert!(alive(grandchild));
         drop(child);
         assert!(!alive(leader), "reap_on_drop must leave no zombie leader");
-        assert!(
-            wait_gone(grandchild),
-            "grandchild {grandchild} outlived the drop"
-        );
+        assert!(wait_gone(grandchild), "grandchild {grandchild} outlived the drop");
     }
 
     #[test]
@@ -701,10 +670,7 @@ mod tests {
             child.owner.is_none(),
             "a reaped leader's group id must never be signalled again"
         );
-        assert!(
-            wait_gone(grandchild),
-            "grandchild {grandchild} outlived the leader"
-        );
+        assert!(wait_gone(grandchild), "grandchild {grandchild} outlived the leader");
     }
 
     #[test]
@@ -731,36 +697,24 @@ mod tests {
             unsafe { libc::kill(pid, libc::SIGKILL) };
         }
         waiter.join().unwrap();
-        assert_eq!(
-            result,
-            Ok(Some(true)),
-            "wait must close stdin so cat sees EOF"
-        );
+        assert_eq!(result, Ok(Some(true)), "wait must close stdin so cat sees EOF");
     }
 
     #[test]
     fn kill_reaches_the_whole_group() {
-        let (mut child, grandchild) =
-            spawn_shell_with_grandchild(ManagedChild::builder().kill_with_owner());
+        let (mut child, grandchild) = spawn_shell_with_grandchild(ManagedChild::builder().kill_with_owner());
         child.kill().unwrap();
         child.wait().unwrap();
-        assert!(
-            wait_gone(grandchild),
-            "grandchild {grandchild} outlived kill"
-        );
+        assert!(wait_gone(grandchild), "grandchild {grandchild} outlived kill");
     }
 
     #[test]
     fn reap_on_drop_alone_kills_only_the_child() {
-        let (child, grandchild) =
-            spawn_shell_with_grandchild(ManagedChild::builder().reap_on_drop());
+        let (child, grandchild) = spawn_shell_with_grandchild(ManagedChild::builder().reap_on_drop());
         let leader = child.id() as i32;
         drop(child);
         assert!(!alive(leader), "reap_on_drop must reap the child");
-        assert!(
-            alive(grandchild),
-            "without kill_with_owner the group is left alone"
-        );
+        assert!(alive(grandchild), "without kill_with_owner the group is left alone");
         // SAFETY: the test started this sleep and still owns it.
         unsafe { libc::kill(grandchild, libc::SIGKILL) };
     }

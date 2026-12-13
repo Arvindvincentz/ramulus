@@ -8,15 +8,18 @@ use std::time::{Duration, Instant};
 
 use anyhow::{ensure, Context};
 use tokio::io::AsyncReadExt;
-use wayland_client::{protocol::{wl_callback, wl_registry}, Connection, Dispatch, EventQueue, Proxy, QueueHandle};
-use wayland_protocols_plasma::plasma_window_management::client::org_kde_plasma_window_management::{
-    self as management, OrgKdePlasmaWindowManagement,
+use wayland_client::{
+    protocol::{wl_callback, wl_registry},
+    Connection, Dispatch, EventQueue, Proxy, QueueHandle,
+};
+use wayland_protocols_plasma::plasma_window_management::client::org_kde_plasma_stacking_order::{
+    self as stacking, OrgKdePlasmaStackingOrder,
 };
 use wayland_protocols_plasma::plasma_window_management::client::org_kde_plasma_window::{
     self as plasma_window, OrgKdePlasmaWindow,
 };
-use wayland_protocols_plasma::plasma_window_management::client::org_kde_plasma_stacking_order::{
-    self as stacking, OrgKdePlasmaStackingOrder,
+use wayland_protocols_plasma::plasma_window_management::client::org_kde_plasma_window_management::{
+    self as management, OrgKdePlasmaWindowManagement,
 };
 use zbus::zvariant::{Fd, OwnedValue};
 
@@ -149,13 +152,9 @@ impl Plasma {
         connection.display().sync(&queue.handle(), ());
         let mut state = Windows::default();
         let deadline = Instant::now() + TIMEOUT;
-        super::hyprland_capture::dispatch_until(
-            &mut queue,
-            &mut state,
-            deadline,
-            "KWin registry",
-            |state| state.roundtrips == 1,
-        )?;
+        super::hyprland_capture::dispatch_until(&mut queue, &mut state, deadline, "KWin registry", |state| {
+            state.roundtrips == 1
+        })?;
         let manager = state
             .manager
             .clone()
@@ -173,28 +172,20 @@ impl Plasma {
     fn roundtrip(&mut self, what: &str, done: impl Fn(&Windows) -> bool) -> anyhow::Result<()> {
         self.connection.display().sync(&self.queue.handle(), ());
         let target = self.state.roundtrips + 1;
-        super::hyprland_capture::dispatch_until(
-            &mut self.queue,
-            &mut self.state,
-            self.deadline,
-            what,
-            |state| state.roundtrips == target && done(state),
-        )
+        super::hyprland_capture::dispatch_until(&mut self.queue, &mut self.state, self.deadline, what, |state| {
+            state.roundtrips == target && done(state)
+        })
     }
 }
 
 fn window_snapshot(connection: Connection) -> anyhow::Result<(Vec<String>, Vec<String>)> {
     let mut plasma = Plasma::connect(connection)?;
     if plasma.manager.version() >= 17 {
-        plasma
-            .manager
-            .get_stacking_order(&plasma.queue.handle(), ());
+        plasma.manager.get_stacking_order(&plasma.queue.handle(), ());
     }
     plasma.roundtrip("KWin windows", |state| state.stacking_complete)?;
     let Windows {
-        mut uuids,
-        stacking,
-        ..
+        mut uuids, stacking, ..
     } = plasma.state;
     uuids.sort();
     uuids.dedup();
@@ -273,10 +264,7 @@ pub(crate) fn may_be_session() -> bool {
 
 fn desktop_may_be_kde(desktop: Option<&str>) -> bool {
     desktop.is_none_or(|desktop| {
-        desktop.trim().is_empty()
-            || desktop
-                .split(':')
-                .any(|name| name.trim().eq_ignore_ascii_case("kde"))
+        desktop.trim().is_empty() || desktop.split(':').any(|name| name.trim().eq_ignore_ascii_case("kde"))
     })
 }
 
@@ -297,9 +285,7 @@ pub(crate) fn known_id_for(uuid: &str) -> Option<u64> {
 }
 
 fn listed(window_id: u64) -> bool {
-    ids()
-        .lock()
-        .is_ok_and(|ids| ids.uuid_for(window_id).is_some())
+    ids().lock().is_ok_and(|ids| ids.uuid_for(window_id).is_some())
 }
 
 pub(super) fn run<T: Send + 'static>(
@@ -323,23 +309,16 @@ pub(super) fn run<T: Send + 'static>(
 async fn owner(connection: &zbus::Connection) -> anyhow::Result<String> {
     let dbus = zbus::fdo::DBusProxy::new(connection).await?;
     let owner = dbus.get_name_owner(KWIN.try_into()?).await?;
-    let pid = dbus
-        .get_connection_unix_process_id(owner.clone().into())
-        .await?;
+    let pid = dbus.get_connection_unix_process_id(owner.clone().into()).await?;
     let uid = dbus.get_connection_unix_user(owner.clone().into()).await?;
     ensure!(
-        uid == super::kwin_helper::current_uid()
-            && super::kwin_helper::is_trusted_kwin_process(pid),
+        uid == super::kwin_helper::current_uid() && super::kwin_helper::is_trusted_kwin_process(pid),
         "KWin D-Bus owner is not the trusted session compositor"
     );
     Ok(owner.to_string())
 }
 
-async fn info(
-    connection: &zbus::Connection,
-    owner: &str,
-    uuid: &str,
-) -> anyhow::Result<Properties> {
+async fn info(connection: &zbus::Connection, owner: &str, uuid: &str) -> anyhow::Result<Properties> {
     let proxy = zbus::Proxy::new(connection, owner, "/KWin", KWIN).await?;
     proxy
         .call("getWindowInfo", &(uuid,))
@@ -353,9 +332,7 @@ fn same_uuid(left: &str, right: &str) -> bool {
 }
 
 fn number(properties: &Properties, name: &str) -> anyhow::Result<u32> {
-    let value = properties
-        .get(name)
-        .with_context(|| format!("KWin omitted {name}"))?;
+    let value = properties.get(name).with_context(|| format!("KWin omitted {name}"))?;
     u32::try_from(value)
         .ok()
         .or_else(|| i32::try_from(value).ok().and_then(|n| n.try_into().ok()))
@@ -363,24 +340,16 @@ fn number(properties: &Properties, name: &str) -> anyhow::Result<u32> {
 }
 
 fn text<'a>(properties: &'a Properties, name: &str) -> anyhow::Result<&'a str> {
-    <&str>::try_from(
-        properties
-            .get(name)
-            .context(format!("KWin omitted {name}"))?,
-    )
-    .with_context(|| format!("KWin returned invalid {name}"))
+    <&str>::try_from(properties.get(name).context(format!("KWin omitted {name}"))?)
+        .with_context(|| format!("KWin returned invalid {name}"))
 }
 
 fn coordinate(properties: &Properties, name: &str) -> anyhow::Result<f64> {
-    let value = properties
-        .get(name)
-        .with_context(|| format!("KWin omitted {name}"))?;
+    let value = properties.get(name).with_context(|| format!("KWin omitted {name}"))?;
     f64::try_from(value)
         .ok()
         .or_else(|| i32::try_from(value).ok().map(f64::from))
-        .filter(|number| {
-            number.is_finite() && *number >= i32::MIN as f64 && *number <= i32::MAX as f64
-        })
+        .filter(|number| number.is_finite() && *number >= i32::MIN as f64 && *number <= i32::MAX as f64)
         .with_context(|| format!("KWin returned invalid {name}"))
 }
 
@@ -405,10 +374,8 @@ fn on_current_activity(properties: &Properties, current: Option<&str>) -> anyhow
     let Some(activities) = properties.get("activities") else {
         return Ok(true);
     };
-    let activities = Vec::<String>::try_from(activities.try_clone()?)
-        .context("KWin returned invalid activities")?;
-    Ok(activities.is_empty()
-        || current.is_some_and(|current| activities.iter().any(|id| id == current)))
+    let activities = Vec::<String>::try_from(activities.try_clone()?).context("KWin returned invalid activities")?;
+    Ok(activities.is_empty() || current.is_some_and(|current| activities.iter().any(|id| id == current)))
 }
 
 pub fn list_windows() -> anyhow::Result<Vec<WindowInfo>> {
@@ -444,10 +411,7 @@ pub fn list_windows() -> anyhow::Result<Vec<WindowInfo>> {
             );
             let width = coordinate(&properties, "width")?;
             let height = coordinate(&properties, "height")?;
-            ensure!(
-                width >= 0.0 && height >= 0.0,
-                "KWin returned negative dimensions"
-            );
+            ensure!(width >= 0.0 && height >= 0.0, "KWin returned negative dimensions");
             let (width, height) = (width.round() as u32, height.round() as u32);
             let desktops = Vec::<String>::try_from(
                 properties
@@ -455,11 +419,7 @@ pub fn list_windows() -> anyhow::Result<Vec<WindowInfo>> {
                     .context("KWin omitted desktops")?
                     .try_clone()?,
             )?;
-            let minimized = bool::try_from(
-                properties
-                    .get("minimized")
-                    .context("KWin omitted minimized")?,
-            )?;
+            let minimized = bool::try_from(properties.get("minimized").context("KWin omitted minimized")?)?;
             windows.push(WindowInfo {
                 xid: ids()
                     .lock()
@@ -506,8 +466,7 @@ pub fn activate(window_id: u64, pid: Option<u32>) -> anyhow::Result<()> {
     );
     let plasma = Plasma::connect(Connection::connect_to_env()?)
         .context("foreground_unavailable: KWin window management protocol unavailable")?;
-    request_active(plasma, uuid)
-        .context("foreground_unavailable: KWin did not confirm the window became active")
+    request_active(plasma, uuid).context("foreground_unavailable: KWin did not confirm the window became active")
 }
 
 /// Ask KWin to activate `uuid` and wait until it reports Active as of after the
@@ -559,10 +518,7 @@ pub fn capture(window_id: u64, pid: Option<u32>) -> anyhow::Result<Vec<u8>> {
             "KWin window identity mismatch"
         );
         let actual_pid = owning_pid(&before, announced)?;
-        ensure!(
-            pid.is_none_or(|pid| pid == actual_pid),
-            "KWin window PID mismatch"
-        );
+        ensure!(pid.is_none_or(|pid| pid == actual_pid), "KWin window PID mismatch");
         let (result, mut reader) = request_image(
             &connection,
             &owner,
@@ -608,13 +564,11 @@ fn logical_size(pixels: (u32, u32), scale: f64, frame: (u32, u32)) -> anyhow::Re
         (f64::from(pixels.0) / scale).round() as u32,
         (f64::from(pixels.1) / scale).round() as u32,
     );
-    Ok(
-        if size.0.abs_diff(frame.0) <= 1 && size.1.abs_diff(frame.1) <= 1 {
-            frame
-        } else {
-            size
-        },
-    )
+    Ok(if size.0.abs_diff(frame.0) <= 1 && size.1.abs_diff(frame.1) <= 1 {
+        frame
+    } else {
+        size
+    })
 }
 
 /// KWin renders a window at its output's scale even when asked for logical
@@ -633,10 +587,7 @@ fn to_window_frame(png: Vec<u8>, width: u32, height: u32) -> anyhow::Result<Vec<
     Ok(out.into_inner())
 }
 
-async fn read_image(
-    result: &Properties,
-    reader: &mut tokio::net::UnixStream,
-) -> anyhow::Result<Vec<u8>> {
+async fn read_image(result: &Properties, reader: &mut tokio::net::UnixStream) -> anyhow::Result<Vec<u8>> {
     let (width, height, stride, format) = (
         number(result, "width")?,
         number(result, "height")?,
@@ -690,22 +641,14 @@ async fn request_image(
     let (reader, writer) = std::os::unix::net::UnixStream::pair()?;
     reader.set_nonblocking(true)?;
     let reader = tokio::net::UnixStream::from_std(reader)?;
-    let proxy =
-        zbus::Proxy::new(connection, owner, "/org/kde/KWin/ScreenShot2", SCREENSHOT).await?;
+    let proxy = zbus::Proxy::new(connection, owner, "/org/kde/KWin/ScreenShot2", SCREENSHOT).await?;
     let pipe = Fd::from(writer.as_fd());
     let result: Properties = match window {
-        Some(window) => {
-            proxy
-                .call("CaptureWindow", &(window, options, pipe))
-                .await?
-        }
+        Some(window) => proxy.call("CaptureWindow", &(window, options, pipe)).await?,
         None => proxy.call("CaptureWorkspace", &(options, pipe)).await?,
     };
     drop(writer);
-    ensure!(
-        text(&result, "type")? == "raw",
-        "KWin screenshot is not raw image data"
-    );
+    ensure!(text(&result, "type")? == "raw", "KWin screenshot is not raw image data");
     Ok((result, reader))
 }
 
@@ -724,30 +667,19 @@ fn image_size(width: u32, height: u32, stride: u32, format: u32) -> anyhow::Resu
     Ok(size as usize)
 }
 
-fn decode(
-    width: u32,
-    height: u32,
-    stride: u32,
-    format: u32,
-    pixels: &[u8],
-) -> anyhow::Result<Vec<u8>> {
+fn decode(width: u32, height: u32, stride: u32, format: u32, pixels: &[u8]) -> anyhow::Result<Vec<u8>> {
     ensure!(
         pixels.len() == image_size(width, height, stride, format)?,
         "KWin screenshot data length mismatch"
     );
     let mut rgba = Vec::with_capacity(width as usize * height as usize * 4);
     for row in pixels.chunks_exact(stride as usize) {
-        for pixel in row[..width as usize * 4].chunks_exact(4) {
+        for pixel in row[..width as usize * 4].as_chunks::<4>().0 {
             let mut color = if format <= 6 {
-                let argb = u32::from_ne_bytes(pixel.try_into()?);
-                [
-                    (argb >> 16) as u8,
-                    (argb >> 8) as u8,
-                    argb as u8,
-                    (argb >> 24) as u8,
-                ]
+                let argb = u32::from_ne_bytes(*pixel);
+                [(argb >> 16) as u8, (argb >> 8) as u8, argb as u8, (argb >> 24) as u8]
             } else {
-                pixel.try_into()?
+                *pixel
             };
             if matches!(format, 4 | 16) {
                 color[3] = 255;
@@ -778,10 +710,7 @@ mod tests {
             .unwrap();
         let png = encoded.into_inner();
         let scaled = to_window_frame(png.clone(), 800, 720).unwrap();
-        assert_eq!(
-            crate::capture::png_dimensions_pub(&scaled).unwrap(),
-            (800, 720)
-        );
+        assert_eq!(crate::capture::png_dimensions_pub(&scaled).unwrap(), (800, 720));
         // Already in the frame: the same bytes, no needless recompression.
         assert_eq!(to_window_frame(png.clone(), 1000, 900).unwrap(), png);
         assert_eq!(
@@ -795,10 +724,7 @@ mod tests {
         // KWin 6.6 answers getWindowInfo without a pid field.
         let without: Properties = [("caption".to_string(), OwnedValue::from(1i32))].into();
         assert_eq!(owning_pid(&without, Some(42)).unwrap(), 42);
-        assert_eq!(
-            owning_pid(&without, None).unwrap_err().to_string(),
-            "KWin omitted pid"
-        );
+        assert_eq!(owning_pid(&without, None).unwrap_err().to_string(), "KWin omitted pid");
 
         // A newer KWin's own answer wins over the announcement.
         let with: Properties = [("pid".to_string(), OwnedValue::from(7i32))].into();
@@ -812,36 +738,20 @@ mod tests {
         assert!(!is_active(Some(0)));
         assert!(!is_active(Some(!active)));
         assert!(is_active(Some(active)));
-        assert!(is_active(Some(
-            active | management::State::Maximized as u32
-        )));
+        assert!(is_active(Some(active | management::State::Maximized as u32)));
     }
 
     #[test]
     fn a_capture_keeps_its_own_size_when_the_window_was_resized_around_it() {
         // Scale 1.25, 800x720 window: the physical image lands on its frame.
-        assert_eq!(
-            logical_size((1000, 900), 1.25, (800, 720)).unwrap(),
-            (800, 720)
-        );
+        assert_eq!(logical_size((1000, 900), 1.25, (800, 720)).unwrap(), (800, 720));
         // Rounding at a fractional scale leaves it a pixel off: the frame wins.
-        assert_eq!(
-            logical_size((1002, 900), 1.25, (801, 720)).unwrap(),
-            (801, 720)
-        );
+        assert_eq!(logical_size((1002, 900), 1.25, (801, 720)).unwrap(), (801, 720));
         // Resized to 600x400 after the image was taken: not stretched to fit.
+        assert_eq!(logical_size((1000, 900), 1.25, (600, 400)).unwrap(), (800, 720));
+        assert_eq!(logical_size((800, 720), 1.0, (600, 400)).unwrap(), (800, 720));
         assert_eq!(
-            logical_size((1000, 900), 1.25, (600, 400)).unwrap(),
-            (800, 720)
-        );
-        assert_eq!(
-            logical_size((800, 720), 1.0, (600, 400)).unwrap(),
-            (800, 720)
-        );
-        assert_eq!(
-            logical_size((800, 720), 0.0, (800, 720))
-                .unwrap_err()
-                .to_string(),
+            logical_size((800, 720), 0.0, (800, 720)).unwrap_err().to_string(),
             "KWin returned invalid scale"
         );
     }
@@ -908,28 +818,20 @@ mod tests {
 
     #[zbus::interface(name = "org.kde.KWin.ScreenShot2")]
     impl FakeScreenShot2 {
-        async fn capture_workspace(
-            &self,
-            options: Properties,
-            pipe: zbus::zvariant::OwnedFd,
-        ) -> Properties {
+        async fn capture_workspace(&self, options: Properties, pipe: zbus::zvariant::OwnedFd) -> Properties {
             use std::io::Write;
             *self.asked.lock().unwrap() = Some(options);
             // Format 5 (ARGB32), stride padded to 16 bytes: red, green, blue on
             // the first row, white on the second.
             let mut pixels = Vec::new();
             for row in [[0xFFFF_0000u32, 0xFF00_FF00, 0xFF00_00FF], [0xFFFF_FFFF; 3]] {
-                row.iter()
-                    .for_each(|pixel| pixels.extend(pixel.to_ne_bytes()));
+                row.iter().for_each(|pixel| pixels.extend(pixel.to_ne_bytes()));
                 pixels.extend([0; 4]);
             }
             let mut pipe = std::fs::File::from(std::os::fd::OwnedFd::from(pipe));
             pipe.write_all(&pixels).unwrap();
             [
-                (
-                    "type",
-                    OwnedValue::from(zbus::zvariant::Str::from(self.kind)),
-                ),
+                ("type", OwnedValue::from(zbus::zvariant::Str::from(self.kind))),
                 ("width", 3u32.into()),
                 ("height", 2u32.into()),
                 ("stride", 16u32.into()),
@@ -988,9 +890,7 @@ mod tests {
                 .build()
                 .await?;
             let owner = kwin.unique_name().unwrap().to_string();
-            let client = zbus::connection::Builder::address(address.trim())?
-                .build()
-                .await?;
+            let client = zbus::connection::Builder::address(address.trim())?.build().await?;
             workspace_image(&client, &owner).await
         };
         let result = tokio::runtime::Runtime::new()
@@ -1031,10 +931,7 @@ mod tests {
         let Some((png, _)) = workspace_from_fake("png") else {
             return;
         };
-        assert_eq!(
-            png.unwrap_err().to_string(),
-            "KWin screenshot is not raw image data"
-        );
+        assert_eq!(png.unwrap_err().to_string(), "KWin screenshot is not raw image data");
     }
 
     fn string(value: &str) -> Vec<u8> {
@@ -1089,22 +986,14 @@ mod tests {
         // read set_state. Active at bind but inactive by then: the bind-time flag
         // is stale and must not count. Granted: confirmed. Active at bind with no
         // change: still active as of the sync reply, so confirmed.
-        for (before, after, confirmed) in [
-            (active, Some(0), false),
-            (0, Some(active), true),
-            (active, None, true),
-        ] {
+        for (before, after, confirmed) in [(active, Some(0), false), (0, Some(active), true), (active, None, true)] {
             let (client, mut server) = UnixStream::pair().unwrap();
-            server
-                .set_read_timeout(Some(Duration::from_secs(3)))
-                .unwrap();
+            server.set_read_timeout(Some(Duration::from_secs(3))).unwrap();
             let fixture = std::thread::spawn(move || {
                 let (mut registry, mut manager, mut window) = (0, 0, 0);
                 let mut requested = None;
                 while let Some((id, opcode, payload)) = receive(&mut server) {
-                    let argument = |offset: usize| {
-                        u32::from_ne_bytes(payload[offset..offset + 4].try_into().unwrap())
-                    };
+                    let argument = |offset: usize| u32::from_ne_bytes(payload[offset..offset + 4].try_into().unwrap());
                     if id == 1 && opcode == 1 {
                         registry = argument(0);
                         let mut global = 7u32.to_ne_bytes().to_vec();
@@ -1117,20 +1006,15 @@ mod tests {
                         send(&mut server, 1, 1, &callback.to_ne_bytes());
                     } else if id == registry && opcode == 0 {
                         manager = argument(payload.len() - 4);
-                    } else if id == manager
-                        && opcode == u32::from(management::REQ_GET_WINDOW_BY_UUID_OPCODE)
-                    {
+                    } else if id == manager && opcode == u32::from(management::REQ_GET_WINDOW_BY_UUID_OPCODE) {
                         window = argument(0);
                         send(&mut server, window, state_changed, &before.to_ne_bytes());
-                    } else if id == window
-                        && opcode == u32::from(plasma_window::REQ_SET_STATE_OPCODE)
-                    {
+                    } else if id == window && opcode == u32::from(plasma_window::REQ_SET_STATE_OPCODE) {
                         requested = Some((argument(0), argument(4)));
                         if let Some(after) = after {
                             send(&mut server, window, state_changed, &after.to_ne_bytes());
                         }
-                    } else if id == window && opcode == u32::from(plasma_window::REQ_DESTROY_OPCODE)
-                    {
+                    } else if id == window && opcode == u32::from(plasma_window::REQ_DESTROY_OPCODE) {
                         break;
                     } else {
                         panic!("unexpected Wayland request {id}/{opcode}");
@@ -1140,11 +1024,7 @@ mod tests {
             });
             let plasma = Plasma::connect(Connection::from_socket(client).unwrap()).unwrap();
             let result = request_active(plasma, "window".into());
-            assert_eq!(
-                result.is_ok(),
-                confirmed,
-                "{before} then {after:?}: {result:?}"
-            );
+            assert_eq!(result.is_ok(), confirmed, "{before} then {after:?}: {result:?}");
             if !confirmed {
                 assert_eq!(
                     result.unwrap_err().to_string(),
@@ -1177,18 +1057,14 @@ mod tests {
         }
         for advertised in [12u32, 13, 14, 15, 16, 17, 20] {
             let (client, mut server) = UnixStream::pair().unwrap();
-            server
-                .set_read_timeout(Some(Duration::from_secs(2)))
-                .unwrap();
+            server.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
             let fixture = std::thread::spawn(move || {
                 let mut registry = 0;
                 let mut manager = 0;
                 let mut bound = None;
                 let mut requested_stacking = false;
                 while let Some((id, opcode, payload)) = receive(&mut server) {
-                    let argument = |offset| {
-                        u32::from_ne_bytes(payload[offset..offset + 4].try_into().unwrap())
-                    };
+                    let argument = |offset| u32::from_ne_bytes(payload[offset..offset + 4].try_into().unwrap());
                     if id == 1 && opcode == 1 {
                         registry = argument(0);
                         let mut global = 7u32.to_ne_bytes().to_vec();
@@ -1349,18 +1225,13 @@ mod tests {
         for (args, error) in [
             ((0, 1, 4, 6), "KWin screenshot dimensions out of range"),
             ((1, 0, 4, 6), "KWin screenshot dimensions out of range"),
-            (
-                (16385, 1, 65540, 6),
-                "KWin screenshot dimensions out of range",
-            ),
+            ((16385, 1, 65540, 6), "KWin screenshot dimensions out of range"),
             ((1, 1, 3, 6), "KWin screenshot stride is too small"),
             ((1, 1, 4, 99), "Unsupported KWin screenshot format 99"),
             ((1, 2, u32::MAX, 6), "KWin screenshot exceeds 128 MiB"),
         ] {
             assert_eq!(
-                image_size(args.0, args.1, args.2, args.3)
-                    .unwrap_err()
-                    .to_string(),
+                image_size(args.0, args.1, args.2, args.3).unwrap_err().to_string(),
                 error
             );
         }

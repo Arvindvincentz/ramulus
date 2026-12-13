@@ -73,12 +73,11 @@ pub fn shape_for_uia(node: &UiaHitNode) -> Option<SystemCursorShape> {
     let editable_value = node.value_read_only == Some(false);
     let shape = match node.control_type {
         EDIT => SystemCursorShape::Text,
-        DOCUMENT if node.text_pattern && node.value_read_only != Some(true) => {
-            SystemCursorShape::Text
-        }
+        DOCUMENT if node.text_pattern && node.value_read_only != Some(true) => SystemCursorShape::Text,
         COMBO_BOX if editable_value => SystemCursorShape::Text,
-        HYPERLINK | BUTTON | SPLIT_BUTTON | CHECK_BOX | RADIO_BUTTON | MENU_ITEM | TAB_ITEM
-        | COMBO_BOX => SystemCursorShape::Pointer,
+        HYPERLINK | BUTTON | SPLIT_BUTTON | CHECK_BOX | RADIO_BUTTON | MENU_ITEM | TAB_ITEM | COMBO_BOX => {
+            SystemCursorShape::Pointer
+        }
         _ => return None,
     };
     Some(shape)
@@ -89,10 +88,7 @@ pub fn shape_for_uia(node: &UiaHitNode) -> Option<SystemCursorShape> {
 /// whether the hit sits inside a `Document` (a browser page), where plain
 /// text shows the I-beam. Returns the shape and the index of the deciding
 /// element.
-pub fn resolve_uia_chain(
-    chain: &[UiaHitNode],
-    in_document: bool,
-) -> (SystemCursorShape, Option<usize>) {
+pub fn resolve_uia_chain(chain: &[UiaHitNode], in_document: bool) -> (SystemCursorShape, Option<usize>) {
     for (i, node) in chain.iter().take(4).enumerate() {
         if let Some(shape) = shape_for_uia(node) {
             return (shape, Some(i));
@@ -101,11 +97,7 @@ pub fn resolve_uia_chain(
             break;
         }
     }
-    if in_document
-        && chain
-            .first()
-            .is_some_and(|n| n.control_type == control_type::TEXT)
-    {
+    if in_document && chain.first().is_some_and(|n| n.control_type == control_type::TEXT) {
         return (SystemCursorShape::Text, Some(0));
     }
     (SystemCursorShape::Default, None)
@@ -140,28 +132,27 @@ pub fn shape_for_nchittest(code: isize) -> Option<SystemCursorShape> {
 /// Every standard system cursor id (`IDC_*`), in the order the readout
 /// loads and compares them.
 pub const IDC_IDS: [u16; 16] = [
-    32512, 32513, 32514, 32515, 32516, 32642, 32643, 32644, 32645, 32646, 32648, 32649, 32650,
-    32651, 32671, 32672,
+    32512, 32513, 32514, 32515, 32516, 32642, 32643, 32644, 32645, 32646, 32648, 32649, 32650, 32651, 32671, 32672,
 ];
 
 /// The shape of a standard system cursor id, `None` for an unknown id.
 pub fn shape_for_idc(id: u16) -> Option<SystemCursorShape> {
     Some(match id {
-        32512 => SystemCursorShape::Default,   // IDC_ARROW
-        32513 => SystemCursorShape::Text,      // IDC_IBEAM
-        32514 => SystemCursorShape::Wait,      // IDC_WAIT
-        32515 => SystemCursorShape::Crosshair, // IDC_CROSS
-        32516 => SystemCursorShape::Default,   // IDC_UPARROW
+        32512 => SystemCursorShape::Default,                                // IDC_ARROW
+        32513 => SystemCursorShape::Text,                                   // IDC_IBEAM
+        32514 => SystemCursorShape::Wait,                                   // IDC_WAIT
+        32515 => SystemCursorShape::Crosshair,                              // IDC_CROSS
+        32516 => SystemCursorShape::Default,                                // IDC_UPARROW
         32642 => SystemCursorShape::Resize(ResizeAxis::NorthWestSouthEast), // IDC_SIZENWSE
         32643 => SystemCursorShape::Resize(ResizeAxis::NorthEastSouthWest), // IDC_SIZENESW
-        32644 => SystemCursorShape::Resize(ResizeAxis::EastWest), // IDC_SIZEWE
-        32645 => SystemCursorShape::Resize(ResizeAxis::NorthSouth), // IDC_SIZENS
-        32646 => SystemCursorShape::Resize(ResizeAxis::All), // IDC_SIZEALL
-        32648 => SystemCursorShape::NotAllowed, // IDC_NO
-        32649 => SystemCursorShape::Pointer,   // IDC_HAND
-        32650 => SystemCursorShape::Progress,  // IDC_APPSTARTING
-        32651 => SystemCursorShape::Default,   // IDC_HELP
-        32671 | 32672 => SystemCursorShape::Pointer, // IDC_PIN, IDC_PERSON
+        32644 => SystemCursorShape::Resize(ResizeAxis::EastWest),           // IDC_SIZEWE
+        32645 => SystemCursorShape::Resize(ResizeAxis::NorthSouth),         // IDC_SIZENS
+        32646 => SystemCursorShape::Resize(ResizeAxis::All),                // IDC_SIZEALL
+        32648 => SystemCursorShape::NotAllowed,                             // IDC_NO
+        32649 => SystemCursorShape::Pointer,                                // IDC_HAND
+        32650 => SystemCursorShape::Progress,                               // IDC_APPSTARTING
+        32651 => SystemCursorShape::Default,                                // IDC_HELP
+        32671 | 32672 => SystemCursorShape::Pointer,                        // IDC_PIN, IDC_PERSON
         _ => return None,
     })
 }
@@ -173,10 +164,7 @@ mod tests {
 
     #[test]
     fn edits_and_writable_documents_are_ibeams() {
-        assert_eq!(
-            shape_for_uia(&UiaHitNode::of(EDIT)),
-            Some(SystemCursorShape::Text)
-        );
+        assert_eq!(shape_for_uia(&UiaHitNode::of(EDIT)), Some(SystemCursorShape::Text));
         let doc = UiaHitNode {
             text_pattern: true,
             ..UiaHitNode::of(DOCUMENT)
@@ -186,11 +174,7 @@ mod tests {
             value_read_only: Some(true),
             ..doc.clone()
         };
-        assert_eq!(
-            shape_for_uia(&read_only),
-            None,
-            "a read-only page is not a text box"
-        );
+        assert_eq!(shape_for_uia(&read_only), None, "a read-only page is not a text box");
         assert_eq!(shape_for_uia(&UiaHitNode::of(DOCUMENT)), None);
     }
 
@@ -234,41 +218,18 @@ mod tests {
     #[test]
     fn labels_walk_up_to_their_control() {
         let chain = [UiaHitNode::of(TEXT), UiaHitNode::of(BUTTON)];
-        assert_eq!(
-            resolve_uia_chain(&chain, false),
-            (SystemCursorShape::Pointer, Some(1))
-        );
-        let chain = [
-            UiaHitNode::of(IMAGE),
-            UiaHitNode::of(GROUP),
-            UiaHitNode::of(HYPERLINK),
-        ];
-        assert_eq!(
-            resolve_uia_chain(&chain, true),
-            (SystemCursorShape::Pointer, Some(2))
-        );
-        let chain = [
-            UiaHitNode::of(TEXT),
-            UiaHitNode::of(PANE),
-            UiaHitNode::of(BUTTON),
-        ];
-        assert_eq!(
-            resolve_uia_chain(&chain, false),
-            (SystemCursorShape::Default, None)
-        );
+        assert_eq!(resolve_uia_chain(&chain, false), (SystemCursorShape::Pointer, Some(1)));
+        let chain = [UiaHitNode::of(IMAGE), UiaHitNode::of(GROUP), UiaHitNode::of(HYPERLINK)];
+        assert_eq!(resolve_uia_chain(&chain, true), (SystemCursorShape::Pointer, Some(2)));
+        let chain = [UiaHitNode::of(TEXT), UiaHitNode::of(PANE), UiaHitNode::of(BUTTON)];
+        assert_eq!(resolve_uia_chain(&chain, false), (SystemCursorShape::Default, None));
     }
 
     #[test]
     fn page_text_is_an_ibeam() {
         let chain = [UiaHitNode::of(TEXT), UiaHitNode::of(GROUP)];
-        assert_eq!(
-            resolve_uia_chain(&chain, true),
-            (SystemCursorShape::Text, Some(0))
-        );
-        assert_eq!(
-            resolve_uia_chain(&chain, false).0,
-            SystemCursorShape::Default
-        );
+        assert_eq!(resolve_uia_chain(&chain, true), (SystemCursorShape::Text, Some(0)));
+        assert_eq!(resolve_uia_chain(&chain, false).0, SystemCursorShape::Default);
     }
 
     #[test]
@@ -279,22 +240,10 @@ mod tests {
         assert_eq!(shape_for_nchittest(HTRIGHT), r(ResizeAxis::EastWest));
         assert_eq!(shape_for_nchittest(HTTOP), r(ResizeAxis::NorthSouth));
         assert_eq!(shape_for_nchittest(HTBOTTOM), r(ResizeAxis::NorthSouth));
-        assert_eq!(
-            shape_for_nchittest(HTTOPLEFT),
-            r(ResizeAxis::NorthWestSouthEast)
-        );
-        assert_eq!(
-            shape_for_nchittest(HTBOTTOMRIGHT),
-            r(ResizeAxis::NorthWestSouthEast)
-        );
-        assert_eq!(
-            shape_for_nchittest(HTTOPRIGHT),
-            r(ResizeAxis::NorthEastSouthWest)
-        );
-        assert_eq!(
-            shape_for_nchittest(HTBOTTOMLEFT),
-            r(ResizeAxis::NorthEastSouthWest)
-        );
+        assert_eq!(shape_for_nchittest(HTTOPLEFT), r(ResizeAxis::NorthWestSouthEast));
+        assert_eq!(shape_for_nchittest(HTBOTTOMRIGHT), r(ResizeAxis::NorthWestSouthEast));
+        assert_eq!(shape_for_nchittest(HTTOPRIGHT), r(ResizeAxis::NorthEastSouthWest));
+        assert_eq!(shape_for_nchittest(HTBOTTOMLEFT), r(ResizeAxis::NorthEastSouthWest));
         for other in [0, 1, 2, 18, -1] {
             assert_eq!(shape_for_nchittest(other), None, "{other}");
         }

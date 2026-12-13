@@ -22,11 +22,7 @@ use std::{
 #[link(name = "System", kind = "framework")]
 extern "C" {
     static _dispatch_main_q: u8;
-    fn dispatch_async_f(
-        queue: *const c_void,
-        context: *mut c_void,
-        work: unsafe extern "C" fn(*mut c_void),
-    );
+    fn dispatch_async_f(queue: *const c_void, context: *mut c_void, work: unsafe extern "C" fn(*mut c_void));
 }
 
 /// Whether an AX mutation against `pid` must run on the main thread before
@@ -56,11 +52,7 @@ where
 /// needs: inline for another process or on the main thread, else on AppKit's
 /// main queue, waiting at most `timeout`. On timeout the queued work is
 /// cancelled so a stale window change cannot fire after the caller gave up.
-pub(crate) fn run_ax_mutation<F, T>(
-    pid: i32,
-    timeout: Duration,
-    work: F,
-) -> Result<T, RecvTimeoutError>
+pub(crate) fn run_ax_mutation<F, T>(pid: i32, timeout: Duration, work: F) -> Result<T, RecvTimeoutError>
 where
     F: FnOnce() -> T + Send + 'static,
     T: Send + 'static,
@@ -78,11 +70,7 @@ where
     });
     unsafe {
         let main_queue = &raw const _dispatch_main_q as *const c_void;
-        dispatch_async_f(
-            main_queue,
-            Box::into_raw(request).cast::<c_void>(),
-            run_request::<F, T>,
-        );
+        dispatch_async_f(main_queue, Box::into_raw(request).cast::<c_void>(), run_request::<F, T>);
     }
     let result = rx.recv_timeout(timeout);
     if result.is_err() {
@@ -107,11 +95,9 @@ mod tests {
     #[test]
     fn other_process_runs_inline_on_the_calling_thread() {
         let caller = std::thread::current().id();
-        let ran_on = run_ax_mutation(
-            (std::process::id() as i32).wrapping_add(1),
-            Duration::ZERO,
-            || std::thread::current().id(),
-        );
+        let ran_on = run_ax_mutation((std::process::id() as i32).wrapping_add(1), Duration::ZERO, || {
+            std::thread::current().id()
+        });
         assert_eq!(ran_on, Ok(caller));
     }
 
@@ -122,11 +108,9 @@ mod tests {
         let ran = Arc::new(AtomicBool::new(false));
         let flag = Arc::clone(&ran);
         let result = std::thread::spawn(move || {
-            run_ax_mutation(
-                std::process::id() as i32,
-                Duration::from_millis(50),
-                move || flag.store(true, Ordering::Release),
-            )
+            run_ax_mutation(std::process::id() as i32, Duration::from_millis(50), move || {
+                flag.store(true, Ordering::Release)
+            })
         })
         .join()
         .unwrap();

@@ -26,11 +26,7 @@ static CURTAINS: Mutex<Option<HashMap<u32, CurtainHandle>>> = Mutex::new(None);
 
 extern "C" {
     static _dispatch_main_q: u8;
-    fn dispatch_async_f(
-        queue: *const c_void,
-        context: *mut c_void,
-        work: unsafe extern "C" fn(*mut c_void),
-    );
+    fn dispatch_async_f(queue: *const c_void, context: *mut c_void, work: unsafe extern "C" fn(*mut c_void));
 }
 
 fn on_main_thread() -> bool {

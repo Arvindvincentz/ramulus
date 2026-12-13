@@ -23,9 +23,7 @@ fn process_locks() -> &'static Mutex<HashMap<i32, Weak<AsyncMutex<()>>>> {
 }
 
 fn process_lock(pid: i32) -> Arc<AsyncMutex<()>> {
-    let mut locks = process_locks()
-        .lock()
-        .unwrap_or_else(|error| error.into_inner());
+    let mut locks = process_locks().lock().unwrap_or_else(|error| error.into_inner());
     locks.retain(|_, lock| lock.strong_count() > 0);
     if let Some(lock) = locks.get(&pid).and_then(Weak::upgrade) {
         return lock;
@@ -50,9 +48,7 @@ pub(crate) async fn with_held_lease<T>(pid: i32, future: impl Future<Output = T>
 }
 
 pub(crate) fn held_by_current_task(pid: i32) -> bool {
-    HELD_PID
-        .try_with(|held_pid| *held_pid == pid)
-        .unwrap_or(false)
+    HELD_PID.try_with(|held_pid| *held_pid == pid).unwrap_or(false)
 }
 
 #[cfg(test)]

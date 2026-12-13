@@ -15,57 +15,54 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use ramulus_computer_core::browser::platform::{
-    BrowserConsentOutcome, BrowserConsentRequest, BrowserPlatform, BrowserVisualAction,
-    BrowserVisualActionKind, ExistingProfileSetupOutcome, ExistingProfileSetupRequest,
-    IsolatedBrowserProcess, PrepareAction, PrepareOutcome, PrepareRequest,
+    BrowserConsentOutcome, BrowserConsentRequest, BrowserPlatform, BrowserVisualAction, BrowserVisualActionKind,
+    ExistingProfileSetupOutcome, ExistingProfileSetupRequest, IsolatedBrowserProcess, PrepareAction, PrepareOutcome,
+    PrepareRequest,
 };
 use ramulus_computer_core::browser::refusal::{BrowserRefusal, BrowserRefusalCode};
 use ramulus_computer_core::browser::types::{
-    BrowserClassification, BrowserEngineFamily, BrowserProcessRole, BrowserProduct,
-    EndpointOwnershipMethod, EndpointOwnershipProof, EndpointTransport, NativeOwnershipMethod,
-    NativeOwnershipProof, NativeWindowInfo, OwnedEndpoint, ProcessFingerprint, Rect,
+    BrowserClassification, BrowserEngineFamily, BrowserProcessRole, BrowserProduct, EndpointOwnershipMethod,
+    EndpointOwnershipProof, EndpointTransport, NativeOwnershipMethod, NativeOwnershipProof, NativeWindowInfo,
+    OwnedEndpoint, ProcessFingerprint, Rect,
 };
 use ramulus_computer_core::browser::{
-    existing_profile_setup_descriptor, fetch_json_version_ws_url, is_electron_app_layout,
-    is_firefox, parse_devtools_active_port, BrowserCursorTracker,
+    existing_profile_setup_descriptor, fetch_json_version_ws_url, is_electron_app_layout, is_firefox,
+    parse_devtools_active_port, BrowserCursorTracker,
 };
 
 use crate::browser_installation_path::{
-    plain_windows_path, resolve_installation, InstallationEntry, InstallationFs,
-    InstallationResolution,
+    plain_windows_path, resolve_installation, InstallationEntry, InstallationFs, InstallationResolution,
 };
 use crate::browser_isolated_selection::{
-    decide_isolated_browser, InstallationWriteAccess, IsolatedBrowserDecision,
-    IsolatedCandidateFacts, NO_PROTECTED_BROWSER_MESSAGE,
+    decide_isolated_browser, InstallationWriteAccess, IsolatedBrowserDecision, IsolatedCandidateFacts,
+    NO_PROTECTED_BROWSER_MESSAGE,
 };
 use crate::browser_standard_user::{
-    browser_launch_context, require_profile_writable, spawn_with_token, with_impersonation,
-    BrowserLaunchContext,
+    browser_launch_context, require_profile_writable, spawn_with_token, with_impersonation, BrowserLaunchContext,
 };
 use windows::core::{BOOL, PCWSTR};
 use windows::Win32::Foundation::{
     CloseHandle, ERROR_INSUFFICIENT_BUFFER, E_ACCESSDENIED, FILETIME, HWND, LPARAM, NO_ERROR, RECT,
 };
 use windows::Win32::Graphics::Gdi::{
-    EnumDisplayMonitors, GetMonitorInfoW, MonitorFromWindow, HDC, HMONITOR, MONITORINFO,
-    MONITOR_DEFAULTTONEAREST,
+    EnumDisplayMonitors, GetMonitorInfoW, MonitorFromWindow, HDC, HMONITOR, MONITORINFO, MONITOR_DEFAULTTONEAREST,
 };
 use windows::Win32::NetworkManagement::IpHelper::{
-    GetExtendedTcpTable, MIB_TCP6ROW_OWNER_PID, MIB_TCP6TABLE_OWNER_PID, MIB_TCPROW_OWNER_PID,
-    MIB_TCPTABLE_OWNER_PID, TCP_TABLE_OWNER_PID_LISTENER,
+    GetExtendedTcpTable, MIB_TCP6ROW_OWNER_PID, MIB_TCP6TABLE_OWNER_PID, MIB_TCPROW_OWNER_PID, MIB_TCPTABLE_OWNER_PID,
+    TCP_TABLE_OWNER_PID_LISTENER,
 };
 use windows::Win32::Networking::WinSock::{AF_INET, AF_INET6};
 use windows::Win32::Storage::FileSystem::{
     CreateFileW, DELETE, FILE_ADD_FILE, FILE_ADD_SUBDIRECTORY, FILE_APPEND_DATA, FILE_DELETE_CHILD,
-    FILE_FLAGS_AND_ATTRIBUTES, FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT,
-    FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE, FILE_WRITE_ATTRIBUTES, FILE_WRITE_DATA,
-    FILE_WRITE_EA, OPEN_EXISTING, WRITE_DAC, WRITE_OWNER,
+    FILE_FLAGS_AND_ATTRIBUTES, FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT, FILE_SHARE_DELETE,
+    FILE_SHARE_READ, FILE_SHARE_WRITE, FILE_WRITE_ATTRIBUTES, FILE_WRITE_DATA, FILE_WRITE_EA, OPEN_EXISTING, WRITE_DAC,
+    WRITE_OWNER,
 };
 use windows::Win32::System::Com::CoTaskMemFree;
 use windows::Win32::System::SystemInformation::GetSystemDirectoryW;
 use windows::Win32::System::Threading::{
-    GetProcessTimes, OpenProcess, QueryFullProcessImageNameW, CREATE_NO_WINDOW,
-    PROCESS_NAME_FORMAT, PROCESS_QUERY_LIMITED_INFORMATION,
+    GetProcessTimes, OpenProcess, QueryFullProcessImageNameW, CREATE_NO_WINDOW, PROCESS_NAME_FORMAT,
+    PROCESS_QUERY_LIMITED_INFORMATION,
 };
 use windows::Win32::UI::HiDpi::{GetDpiForMonitor, GetDpiForWindow, MDT_EFFECTIVE_DPI};
 use windows::Win32::UI::Shell::{
@@ -97,19 +94,14 @@ impl Default for WindowsBrowserPlatform {
 fn is_chromium(name: &str) -> bool {
     let name = name.to_ascii_lowercase();
     let products = [
-        "chrome", "chromium", "electron", "msedge", "brave", "vivaldi", "opera", "arc", "thorium",
-        "iridium", "yandex",
+        "chrome", "chromium", "electron", "msedge", "brave", "vivaldi", "opera", "arc", "thorium", "iridium", "yandex",
     ];
     name.split(|ch: char| !ch.is_ascii_alphanumeric())
         .any(|token| products.contains(&token))
 }
 
 fn browser_product(name: &str) -> BrowserProduct {
-    let executable = name
-        .rsplit(['/', '\\'])
-        .next()
-        .unwrap_or(name)
-        .to_ascii_lowercase();
+    let executable = name.rsplit(['/', '\\']).next().unwrap_or(name).to_ascii_lowercase();
     let executable = executable.trim_end_matches(".exe");
     match executable {
         "chrome" => BrowserProduct::GoogleChrome,
@@ -186,8 +178,7 @@ fn known_folder_path(id: &windows::core::GUID) -> Result<PathBuf, BrowserRefusal
     })
 }
 
-fn isolated_browser_candidates(
-) -> Result<Vec<(PathBuf, PathBuf, &'static str, &'static str)>, BrowserRefusal> {
+fn isolated_browser_candidates() -> Result<Vec<(PathBuf, PathBuf, &'static str, &'static str)>, BrowserRefusal> {
     let program_files = known_folder_path(&FOLDERID_ProgramFiles)?;
     let program_files_x86 = known_folder_path(&FOLDERID_ProgramFilesX86)?;
     Ok(isolated_browser_candidates_from_roots(
@@ -238,11 +229,7 @@ fn parse_distinguished_name(subject: &str) -> Option<Vec<(String, String)>> {
         }
         if index >= chars.len() {
             // An empty subject has no attributes; a trailing separator is malformed.
-            return if attributes.is_empty() {
-                Some(attributes)
-            } else {
-                None
-            };
+            return if attributes.is_empty() { Some(attributes) } else { None };
         }
 
         let type_start = index;
@@ -255,11 +242,7 @@ fn parse_distinguished_name(subject: &str) -> Option<Vec<(String, String)>> {
         if index >= chars.len() {
             return None;
         }
-        let attribute_type = chars[type_start..index]
-            .iter()
-            .collect::<String>()
-            .trim()
-            .to_owned();
+        let attribute_type = chars[type_start..index].iter().collect::<String>().trim().to_owned();
         if attribute_type.is_empty() {
             return None;
         }
@@ -296,10 +279,7 @@ fn parse_distinguished_name(subject: &str) -> Option<Vec<(String, String)>> {
             while chars.get(index).is_some_and(|c| c.is_whitespace()) {
                 index += 1;
             }
-            if chars
-                .get(index)
-                .is_some_and(|c| !matches!(c, ',' | ';' | '+'))
-            {
+            if chars.get(index).is_some_and(|c| !matches!(c, ',' | ';' | '+')) {
                 return None;
             }
         } else {
@@ -360,39 +340,26 @@ fn decode_dn_escape(rest: &[char]) -> Option<(String, usize)> {
     Some((first.to_string(), 1))
 }
 
-fn has_trusted_authenticode_identity(
-    executable: &std::path::Path,
-    expected_cn: &str,
-    expected_org: &str,
-) -> bool {
+fn has_trusted_authenticode_identity(executable: &std::path::Path, expected_cn: &str, expected_org: &str) -> bool {
     let Ok(output) = authenticode_output(executable) else {
         return false;
     };
     output.status.success()
-        && authenticode_identity_matches(
-            &String::from_utf8_lossy(&output.stdout),
-            expected_cn,
-            expected_org,
-        )
+        && authenticode_identity_matches(&String::from_utf8_lossy(&output.stdout), expected_cn, expected_org)
 }
 
 fn authenticode_output(executable: &std::path::Path) -> std::io::Result<std::process::Output> {
     // Some Windows PowerShell 5.1 builds cannot resolve a `\\?\` verbatim
     // path through `-LiteralPath` ("A drive named '\?\C' does not exist"),
     // which would make every candidate look unsigned. Pass the plain path.
-    let executable = executable
-        .to_str()
-        .and_then(plain_windows_path)
-        .ok_or_else(|| {
-            std::io::Error::other(format!(
-                "browser executable {} has no plain Win32 path",
-                executable.display()
-            ))
-        })?;
+    let executable = executable.to_str().and_then(plain_windows_path).ok_or_else(|| {
+        std::io::Error::other(format!(
+            "browser executable {} has no plain Win32 path",
+            executable.display()
+        ))
+    })?;
     let Ok(system32) = system_directory_path() else {
-        return Err(std::io::Error::other(
-            "could not resolve the Windows system directory",
-        ));
+        return Err(std::io::Error::other("could not resolve the Windows system directory"));
     };
     let powershell = system32.join(r"WindowsPowerShell\v1.0\powershell.exe");
     std::process::Command::new(powershell)
@@ -494,9 +461,7 @@ fn current_token_write_probe(path: &std::path::Path, directory: bool, link: bool
                 return WriteProbe::Granted(name);
             }
             Err(error) if error.code() == E_ACCESSDENIED => {}
-            Err(error) => {
-                return WriteProbe::Failed(format!("{name} probe failed closed: {error}"))
-            }
+            Err(error) => return WriteProbe::Failed(format!("{name} probe failed closed: {error}")),
         }
     }
     WriteProbe::Denied
@@ -519,9 +484,7 @@ struct WindowsInstallationFs;
 impl InstallationFs for WindowsInstallationFs {
     fn entry(&self, path: &str) -> Result<InstallationEntry, String> {
         match std::fs::symlink_metadata(path) {
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-                Ok(InstallationEntry::Missing)
-            }
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(InstallationEntry::Missing),
             Err(error) => Err(error.to_string()),
             // std reports name-surrogate reparse points (junctions and
             // symbolic links) as symlinks.
@@ -559,8 +522,7 @@ fn windows_installation_write_access_with(
         write_access: InstallationWriteAccess::Untrusted,
         reason: Some(reason),
     };
-    let (Some(executable_text), Some(root_text)) = (executable.to_str(), trusted_root.to_str())
-    else {
+    let (Some(executable_text), Some(root_text)) = (executable.to_str(), trusted_root.to_str()) else {
         return untrusted("installation path is not valid Unicode".to_owned());
     };
     let resolved = match resolve_installation(executable_text, root_text, fs) {
@@ -583,10 +545,7 @@ fn windows_installation_write_access_with(
             WriteProbe::Denied => continue,
             WriteProbe::Granted(right) => {
                 write_access = InstallationWriteAccess::WritableByLaunchToken;
-                reason = Some(format!(
-                    "launch token was granted {right} on {}",
-                    target.path
-                ));
+                reason = Some(format!("launch token was granted {right} on {}", target.path));
             }
             WriteProbe::Failed(error) => {
                 write_access = InstallationWriteAccess::Untrusted;
@@ -626,27 +585,22 @@ fn launch_token_installation_write_access(
 ) -> CandidateInstallation {
     match context {
         BrowserLaunchContext::Driver => windows_installation_write_access(executable, trusted_root),
-        BrowserLaunchContext::StandardUser(token) => with_impersonation(token, || {
-            windows_installation_write_access(executable, trusted_root)
-        })
-        .unwrap_or_else(|error| CandidateInstallation {
-            installed: true,
-            executable: None,
-            write_access: InstallationWriteAccess::Untrusted,
-            reason: Some(format!(
-                "could not impersonate the standard-user launch token: {error}"
-            )),
-        }),
+        BrowserLaunchContext::StandardUser(token) => {
+            with_impersonation(token, || windows_installation_write_access(executable, trusted_root)).unwrap_or_else(
+                |error| CandidateInstallation {
+                    installed: true,
+                    executable: None,
+                    write_access: InstallationWriteAccess::Untrusted,
+                    reason: Some(format!("could not impersonate the standard-user launch token: {error}")),
+                },
+            )
+        }
     }
 }
 
 #[cfg(test)]
-fn trusted_windows_installation(
-    executable: &std::path::Path,
-    trusted_root: &std::path::Path,
-) -> bool {
-    windows_installation_write_access(executable, trusted_root).write_access
-        == InstallationWriteAccess::Protected
+fn trusted_windows_installation(executable: &std::path::Path, trusted_root: &std::path::Path) -> bool {
+    windows_installation_write_access(executable, trusted_root).write_access == InstallationWriteAccess::Protected
 }
 
 fn isolated_browser_product_name(executable: &std::path::Path) -> &'static str {
@@ -721,10 +675,7 @@ fn parse_windows_command_line(command_line: &str) -> Vec<String> {
 fn is_windows_absolute_path(path: &std::path::Path) -> bool {
     let value = path.as_os_str().to_string_lossy();
     let bytes = value.as_bytes();
-    (bytes.len() >= 3
-        && bytes[0].is_ascii_alphabetic()
-        && bytes[1] == b':'
-        && matches!(bytes[2], b'\\' | b'/'))
+    (bytes.len() >= 3 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':' && matches!(bytes[2], b'\\' | b'/'))
         || value.starts_with(r"\\")
 }
 
@@ -772,13 +723,7 @@ async fn browser_command_line(pid: u32) -> Result<String, BrowserRefusal> {
     );
     let output = tokio::process::Command::new(powershell)
         .creation_flags(CREATE_NO_WINDOW.0)
-        .args([
-            "-NoLogo",
-            "-NoProfile",
-            "-NonInteractive",
-            "-Command",
-            &script,
-        ])
+        .args(["-NoLogo", "-NoProfile", "-NonInteractive", "-Command", &script])
         .stdin(Stdio::null())
         .stderr(Stdio::null())
         .output()
@@ -805,10 +750,7 @@ async fn browser_command_line(pid: u32) -> Result<String, BrowserRefusal> {
     Ok(command_line)
 }
 
-async fn active_port_endpoint(
-    pid: u32,
-    product: BrowserProduct,
-) -> Result<Option<OwnedEndpoint>, BrowserRefusal> {
+async fn active_port_endpoint(pid: u32, product: BrowserProduct) -> Result<Option<OwnedEndpoint>, BrowserRefusal> {
     let default = default_user_data_dir(product);
     let user_data_dir = match browser_command_line(pid).await {
         Ok(command_line) => user_data_dir_from_command_line(&command_line, default.clone())?,
@@ -844,18 +786,13 @@ async fn active_port_endpoint(
             method: EndpointOwnershipMethod::DevtoolsActivePortsFile,
             owner_pid: i64::from(pid),
             listener_pid: Some(i64::from(pid)),
-            detail: Some(
-                "exact OS-reported argv profile port file plus loopback listener owner".to_owned(),
-            ),
+            detail: Some("exact OS-reported argv profile port file plus loopback listener owner".to_owned()),
         },
     }))
 }
 
 fn allows_embedded_descendant_endpoint(executable_path: &str) -> bool {
-    let executable = executable_path
-        .rsplit(['/', '\\'])
-        .next()
-        .unwrap_or(executable_path);
+    let executable = executable_path.rsplit(['/', '\\']).next().unwrap_or(executable_path);
     browser_product(executable) == BrowserProduct::Other && !is_chromium(executable)
 }
 
@@ -945,25 +882,21 @@ fn canonical_discovered_websocket_url(url: &str, expected_port: u16) -> Option<S
     ["ws://127.0.0.1:", "ws://[::1]:", "ws://localhost:"]
         .iter()
         .find_map(|prefix| websocket_port_and_suffix(url, prefix))
-        .and_then(|(port, suffix)| {
-            (port == expected_port).then(|| format!("ws://127.0.0.1:{expected_port}{suffix}"))
-        })
+        .and_then(|(port, suffix)| (port == expected_port).then(|| format!("ws://127.0.0.1:{expected_port}{suffix}")))
 }
 
 fn process_identity(pid: u32) -> Result<(u64, Option<String>), BrowserRefusal> {
-    let handle =
-        unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) }.map_err(|_| {
-            BrowserRefusal::new(
-                BrowserRefusalCode::BrowserBindingStale,
-                format!("browser process {pid} is no longer available"),
-            )
-        })?;
+    let handle = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) }.map_err(|_| {
+        BrowserRefusal::new(
+            BrowserRefusalCode::BrowserBindingStale,
+            format!("browser process {pid} is no longer available"),
+        )
+    })?;
     let mut created = FILETIME::default();
     let mut exited = FILETIME::default();
     let mut kernel = FILETIME::default();
     let mut user = FILETIME::default();
-    let times =
-        unsafe { GetProcessTimes(handle, &mut created, &mut exited, &mut kernel, &mut user) };
+    let times = unsafe { GetProcessTimes(handle, &mut created, &mut exited, &mut kernel, &mut user) };
     let mut path_buf = [0u16; 1024];
     let mut path_len = path_buf.len() as u32;
     let path = unsafe {
@@ -1017,13 +950,10 @@ fn cdp_comparable_window_bounds(window_id: u64) -> Result<Rect, BrowserRefusal> 
     let monitor_rect = monitor_info(window_monitor).map(|(rect, _)| rect);
     let window_display = monitor_rect.and_then(|rect| {
         displays.iter().position(|display| {
-            (display.left, display.top, display.right, display.bottom)
-                == (rect.left, rect.top, rect.right, rect.bottom)
+            (display.left, display.top, display.right, display.bottom) == (rect.left, rect.top, rect.right, rect.bottom)
         })
     });
-    if let Some(bounds) =
-        window_display.and_then(|index| physical_window_to_chromium_dip(physical, &displays, index))
-    {
+    if let Some(bounds) = window_display.and_then(|index| physical_window_to_chromium_dip(physical, &displays, index)) {
         return Ok(bounds);
     }
     // Fallback (display layout unavailable or not edge-connected to the
@@ -1063,19 +993,11 @@ fn monitor_info(monitor: HMONITOR) -> Option<(RECT, bool)> {
     };
     unsafe { GetMonitorInfoW(monitor, &mut info) }
         .as_bool()
-        .then_some((
-            info.rcMonitor,
-            info.dwFlags & MONITORINFOF_PRIMARY_FLAG != 0,
-        ))
+        .then_some((info.rcMonitor, info.dwFlags & MONITORINFOF_PRIMARY_FLAG != 0))
 }
 
 fn physical_displays() -> Vec<PhysicalDisplay> {
-    unsafe extern "system" fn collect(
-        monitor: HMONITOR,
-        _hdc: HDC,
-        _clip: *mut RECT,
-        data: LPARAM,
-    ) -> BOOL {
+    unsafe extern "system" fn collect(monitor: HMONITOR, _hdc: HDC, _clip: *mut RECT, data: LPARAM) -> BOOL {
         let displays = &mut *(data.0 as *mut Vec<PhysicalDisplay>);
         if let Some((rect, primary)) = monitor_info(monitor) {
             let (mut dpi_x, mut dpi_y) = (0u32, 0u32);
@@ -1147,10 +1069,7 @@ fn chromium_dip_origins(displays: &[PhysicalDisplay]) -> Vec<Option<(f64, f64)>>
     let Some(primary) = displays.iter().position(|display| display.primary) else {
         return origins;
     };
-    origins[primary] = Some((
-        f64::from(displays[primary].left),
-        f64::from(displays[primary].top),
-    ));
+    origins[primary] = Some((f64::from(displays[primary].left), f64::from(displays[primary].top)));
     let mut remaining: Vec<usize> = (0..displays.len()).filter(|&i| i != primary).collect();
     let mut parents = vec![primary];
     while let Some(parent_index) = parents.pop() {
@@ -1199,9 +1118,7 @@ fn physical_window_to_chromium_dip(
     display_index: usize,
 ) -> Option<Rect> {
     let display = displays.get(display_index)?;
-    let (origin_x, origin_y) = chromium_dip_origins(displays)
-        .get(display_index)
-        .copied()??;
+    let (origin_x, origin_y) = chromium_dip_origins(displays).get(display_index).copied()??;
     let scale = display.scale;
     Some(Rect::new(
         origin_x + f64::from(physical.0 - display.left) / scale,
@@ -1217,11 +1134,7 @@ fn overlay_window_and_scale(window_id: u64) -> Option<(u64, f64)> {
         return None;
     }
     let root = unsafe { GetAncestor(hwnd, GA_ROOT) };
-    let overlay_window = if root.0.is_null() {
-        window_id
-    } else {
-        root.0 as u64
-    };
+    let overlay_window = if root.0.is_null() { window_id } else { root.0 as u64 };
     let dpi = unsafe { GetDpiForWindow(hwnd) };
     let scale = if dpi == 0 { 1.0 } else { f64::from(dpi) / 96.0 };
     Some((overlay_window, scale))
@@ -1261,19 +1174,13 @@ fn select_loopback_listeners(rows: &[TcpOwnerRow], allowed_pids: &[u32]) -> Vec<
 /// `R` must be a Windows owner-table row whose every bit pattern is valid.
 /// `row_offset` must identify the first row in the table; invalid offsets are
 /// bounds-checked and refused rather than read.
-unsafe fn decode_owner_table<R: Copy>(
-    bytes: &[u8],
-    row_offset: usize,
-) -> Result<Vec<R>, BrowserRefusal> {
-    let count_bytes: [u8; 4] = bytes
-        .get(..4)
-        .and_then(|part| part.try_into().ok())
-        .ok_or_else(|| {
-            BrowserRefusal::new(
-                BrowserRefusalCode::BrowserRouteUnavailable,
-                "Windows returned a truncated TCP owner table",
-            )
-        })?;
+unsafe fn decode_owner_table<R: Copy>(bytes: &[u8], row_offset: usize) -> Result<Vec<R>, BrowserRefusal> {
+    let count_bytes: [u8; 4] = bytes.get(..4).and_then(|part| part.try_into().ok()).ok_or_else(|| {
+        BrowserRefusal::new(
+            BrowserRefusalCode::BrowserRouteUnavailable,
+            "Windows returned a truncated TCP owner table",
+        )
+    })?;
     let count = u32::from_ne_bytes(count_bytes) as usize;
     let row_size = std::mem::size_of::<R>();
     if row_offset < count_bytes.len() || row_size == 0 {
@@ -1338,8 +1245,7 @@ fn query_tcp_owner_table_with(
                     "Windows returned an oversized TCP owner table",
                 ));
             }
-            let bytes =
-                unsafe { std::slice::from_raw_parts(buffer.as_ptr().cast::<u8>(), returned) };
+            let bytes = unsafe { std::slice::from_raw_parts(buffer.as_ptr().cast::<u8>(), returned) };
             return Ok(bytes.to_vec());
         }
         if status != ERROR_INSUFFICIENT_BUFFER.0 {
@@ -1353,22 +1259,13 @@ fn query_tcp_owner_table_with(
 
     Err(BrowserRefusal::new(
         BrowserRefusalCode::BrowserRouteUnavailable,
-        format!(
-            "Windows TCP owner table changed during {TCP_OWNER_TABLE_READ_ATTEMPTS} consecutive reads"
-        ),
+        format!("Windows TCP owner table changed during {TCP_OWNER_TABLE_READ_ATTEMPTS} consecutive reads"),
     ))
 }
 
 fn query_tcp_owner_table(address_family: u32) -> Result<Vec<u8>, BrowserRefusal> {
     query_tcp_owner_table_with(|buffer, size| unsafe {
-        GetExtendedTcpTable(
-            buffer,
-            size,
-            false,
-            address_family,
-            TCP_TABLE_OWNER_PID_LISTENER,
-            0,
-        )
+        GetExtendedTcpTable(buffer, size, false, address_family, TCP_TABLE_OWNER_PID_LISTENER, 0)
     })
 }
 
@@ -1408,10 +1305,7 @@ fn windows_loopback_listeners_with(
     if let Ok(ipv4) = ipv4 {
         rows.extend(
             unsafe {
-                decode_owner_table::<MIB_TCPROW_OWNER_PID>(
-                    &ipv4,
-                    std::mem::offset_of!(MIB_TCPTABLE_OWNER_PID, table),
-                )
+                decode_owner_table::<MIB_TCPROW_OWNER_PID>(&ipv4, std::mem::offset_of!(MIB_TCPTABLE_OWNER_PID, table))
             }?
             .into_iter()
             .map(|row| TcpOwnerRow {
@@ -1424,10 +1318,7 @@ fn windows_loopback_listeners_with(
     if let Ok(ipv6) = ipv6 {
         rows.extend(
             unsafe {
-                decode_owner_table::<MIB_TCP6ROW_OWNER_PID>(
-                    &ipv6,
-                    std::mem::offset_of!(MIB_TCP6TABLE_OWNER_PID, table),
-                )
+                decode_owner_table::<MIB_TCP6ROW_OWNER_PID>(&ipv6, std::mem::offset_of!(MIB_TCP6TABLE_OWNER_PID, table))
             }?
             .into_iter()
             .map(|row| TcpOwnerRow {
@@ -1456,9 +1347,7 @@ pub(crate) fn system_directory_path() -> Result<PathBuf, BrowserRefusal> {
     Ok(PathBuf::from(String::from_utf16_lossy(&buffer[..length])))
 }
 
-async fn native_loopback_listeners(
-    allowed_pids: &[u32],
-) -> Result<Vec<(u16, u32)>, BrowserRefusal> {
+async fn native_loopback_listeners(allowed_pids: &[u32]) -> Result<Vec<(u16, u32)>, BrowserRefusal> {
     let allowed_pids = allowed_pids.to_vec();
     tokio::task::spawn_blocking(move || windows_loopback_listeners(&allowed_pids))
         .await
@@ -1470,18 +1359,15 @@ async fn native_loopback_listeners(
         })?
 }
 
-async fn raw_loopback_listeners_for_process_tree(
-    root_pid: u32,
-) -> Result<Vec<(u16, u32)>, BrowserRefusal> {
-    let allowed_pids =
-        tokio::task::spawn_blocking(move || crate::win32::list_descendants(root_pid))
-            .await
-            .map_err(|error| {
-                BrowserRefusal::new(
-                    BrowserRefusalCode::BrowserRouteUnavailable,
-                    format!("could not inspect browser process tree: {error}"),
-                )
-            })?;
+async fn raw_loopback_listeners_for_process_tree(root_pid: u32) -> Result<Vec<(u16, u32)>, BrowserRefusal> {
+    let allowed_pids = tokio::task::spawn_blocking(move || crate::win32::list_descendants(root_pid))
+        .await
+        .map_err(|error| {
+            BrowserRefusal::new(
+                BrowserRefusalCode::BrowserRouteUnavailable,
+                format!("could not inspect browser process tree: {error}"),
+            )
+        })?;
     let observed = native_loopback_listeners(&allowed_pids).await?;
     tokio::task::spawn_blocking(move || {
         observed
@@ -1498,9 +1384,7 @@ async fn raw_loopback_listeners_for_process_tree(
     })
 }
 
-async fn loopback_listeners_for_process_tree(
-    root_pid: u32,
-) -> Result<Vec<(u16, u32)>, BrowserRefusal> {
+async fn loopback_listeners_for_process_tree(root_pid: u32) -> Result<Vec<(u16, u32)>, BrowserRefusal> {
     let tree = tokio::task::spawn_blocking(move || {
         let processes = crate::win32::list_processes();
         lifetime_scoped_descendants_from_processes(root_pid, &processes, |pid| {
@@ -1538,26 +1422,19 @@ async fn loopback_listeners_for_process_tree(
 }
 
 async fn loopback_listeners_for_exact_pid(pid: u32) -> Result<Vec<(u16, u32)>, BrowserRefusal> {
-    let expected_started =
-        tokio::task::spawn_blocking(move || process_identity(pid).map(|identity| identity.0))
-            .await
-            .map_err(|error| {
-                BrowserRefusal::new(
-                    BrowserRefusalCode::BrowserRouteUnavailable,
-                    format!("could not inspect browser process identity: {error}"),
-                )
-            })??;
+    let expected_started = tokio::task::spawn_blocking(move || process_identity(pid).map(|identity| identity.0))
+        .await
+        .map_err(|error| {
+            BrowserRefusal::new(
+                BrowserRefusalCode::BrowserRouteUnavailable,
+                format!("could not inspect browser process identity: {error}"),
+            )
+        })??;
     let observed = native_loopback_listeners(&[pid]).await?;
     tokio::task::spawn_blocking(move || {
-        retain_identity_matched_listeners(
-            observed,
-            &HashMap::from([(pid, expected_started)]),
-            |candidate_pid| {
-                process_identity(candidate_pid)
-                    .ok()
-                    .map(|identity| identity.0)
-            },
-        )
+        retain_identity_matched_listeners(observed, &HashMap::from([(pid, expected_started)]), |candidate_pid| {
+            process_identity(candidate_pid).ok().map(|identity| identity.0)
+        })
     })
     .await
     .map_err(|error| {
@@ -1669,14 +1546,10 @@ where
     unreachable!("the bounded endpoint-discovery loop always returns")
 }
 
-async fn exact_browser_endpoints_for_pid(
-    pid: u32,
-) -> Result<Vec<(u16, String, u32)>, BrowserRefusal> {
-    retry_empty_endpoint_discovery(
-        ENDPOINT_DISCOVERY_ATTEMPTS,
-        ENDPOINT_DISCOVERY_RETRY_DELAY,
-        || browser_endpoints_once(pid),
-    )
+async fn exact_browser_endpoints_for_pid(pid: u32) -> Result<Vec<(u16, String, u32)>, BrowserRefusal> {
+    retry_empty_endpoint_discovery(ENDPOINT_DISCOVERY_ATTEMPTS, ENDPOINT_DISCOVERY_RETRY_DELAY, || {
+        browser_endpoints_once(pid)
+    })
     .await
 }
 
@@ -1694,9 +1567,7 @@ async fn root_can_use_embedded_descendant_endpoint(pid: u32) -> Result<bool, Bro
     })?
 }
 
-async fn embedded_browser_endpoints_once(
-    pid: u32,
-) -> Result<Vec<(u16, String, u32)>, BrowserRefusal> {
+async fn embedded_browser_endpoints_once(pid: u32) -> Result<Vec<(u16, String, u32)>, BrowserRefusal> {
     let mut endpoints = Vec::new();
     for (port, listener_pid) in loopback_listeners_for_process_tree(pid).await? {
         let is_webview_runtime = tokio::task::spawn_blocking(move || {
@@ -1734,17 +1605,13 @@ async fn browser_endpoints_for_pid(pid: u32) -> Result<Vec<(u16, String, u32)>, 
     // WebView2 child owns DevTools. Standalone Chromium/Electron executables
     // never enter this fallback: their endpoint must be owned by the exact
     // approved pid.
-    retry_empty_endpoint_discovery(
-        ENDPOINT_DISCOVERY_ATTEMPTS,
-        ENDPOINT_DISCOVERY_RETRY_DELAY,
-        || embedded_browser_endpoints_once(pid),
-    )
+    retry_empty_endpoint_discovery(ENDPOINT_DISCOVERY_ATTEMPTS, ENDPOINT_DISCOVERY_RETRY_DELAY, || {
+        embedded_browser_endpoints_once(pid)
+    })
     .await
 }
 
-async fn loopback_listeners_for_spawned_tree(
-    root_pid: u32,
-) -> Result<Vec<(u16, u32)>, BrowserRefusal> {
+async fn loopback_listeners_for_spawned_tree(root_pid: u32) -> Result<Vec<(u16, u32)>, BrowserRefusal> {
     match loopback_listeners_for_process_tree(root_pid).await {
         Ok(listeners) => Ok(listeners),
         // Edge on Windows ARM can transfer the browser role to a descendant
@@ -1790,11 +1657,9 @@ async fn spawned_browser_endpoints_for_pid(
     root_pid: u32,
     expected_ws_url: &str,
 ) -> Result<Vec<(u16, String, u32)>, BrowserRefusal> {
-    retry_empty_endpoint_discovery(
-        ENDPOINT_DISCOVERY_ATTEMPTS,
-        ENDPOINT_DISCOVERY_RETRY_DELAY,
-        || spawned_browser_endpoints_once(root_pid, expected_ws_url),
-    )
+    retry_empty_endpoint_discovery(ENDPOINT_DISCOVERY_ATTEMPTS, ENDPOINT_DISCOVERY_RETRY_DELAY, || {
+        spawned_browser_endpoints_once(root_pid, expected_ws_url)
+    })
     .await
 }
 
@@ -1818,9 +1683,7 @@ fn owned_endpoint_from_listener(
             // the narrow Windows launcher-handoff promotion path.
             owner_pid: root_pid,
             listener_pid: Some(i64::from(listener_pid)),
-            detail: Some(format!(
-                "{context}; exact loopback listener pid {listener_pid}"
-            )),
+            detail: Some(format!("{context}; exact loopback listener pid {listener_pid}")),
         },
     }
 }
@@ -1857,10 +1720,7 @@ fn select_unique_owned_endpoint(
     }
 }
 
-async fn loopback_port_is_owned_with_retry(
-    pid: u32,
-    expected_port: u16,
-) -> Result<bool, BrowserRefusal> {
+async fn loopback_port_is_owned_with_retry(pid: u32, expected_port: u16) -> Result<bool, BrowserRefusal> {
     retry_port_ownership(
         ENDPOINT_DISCOVERY_ATTEMPTS,
         ENDPOINT_DISCOVERY_RETRY_DELAY,
@@ -1921,10 +1781,8 @@ impl BrowserPlatform for WindowsBrowserPlatform {
             // Resolves junctions and symbolic links that keep the installation
             // layout and probes every object on the resolved chain, so the
             // executable is the real file in plain drive form.
-            let installation =
-                launch_token_installation_write_access(&context, &candidate, &trusted_root);
-            let Some(executable) = installation.executable.filter(|_| installation.installed)
-            else {
+            let installation = launch_token_installation_write_access(&context, &candidate, &trusted_root);
+            let Some(executable) = installation.executable.filter(|_| installation.installed) else {
                 diagnostics.push(serde_json::json!({
                     "candidate": candidate.display().to_string(),
                     "installed": installation.installed,
@@ -1947,11 +1805,7 @@ impl BrowserPlatform for WindowsBrowserPlatform {
             // The signature of a writable candidate is read only to explain
             // the refusal; such a candidate is never launched.
             let vendor_signed = write_access != InstallationWriteAccess::Untrusted
-                && has_trusted_authenticode_identity(
-                    std::path::Path::new(&executable),
-                    expected_cn,
-                    expected_org,
-                );
+                && has_trusted_authenticode_identity(std::path::Path::new(&executable), expected_cn, expected_org);
             diagnostics.push(serde_json::json!({
                 "candidate": candidate.display().to_string(),
                 "installed": true,
@@ -2041,20 +1895,12 @@ impl BrowserPlatform for WindowsBrowserPlatform {
             &action.cdp_target_id,
             action.tab_is_active,
         );
-        let cursor_enabled = self
-            .cursor_registry
-            .get_or_create(&action.session)
-            .config
-            .enabled;
+        let cursor_enabled = self.cursor_registry.get_or_create(&action.session).config.enabled;
         for (key, visible) in visibility_updates {
             let enabled = if key == action.session {
                 visible && cursor_enabled
             } else {
-                visible
-                    && self
-                        .cursor_registry
-                        .get(&key)
-                        .is_some_and(|state| state.config.enabled)
+                visible && self.cursor_registry.get(&key).is_some_and(|state| state.config.enabled)
             };
             crate::overlay::send_command(key, ramulus_computer_overlay::OverlayCommand::SetEnabled(enabled));
         }
@@ -2114,9 +1960,7 @@ impl BrowserPlatform for WindowsBrowserPlatform {
             let electron_app = process_identity(pid_u32)
                 .ok()
                 .and_then(|(_, executable)| executable)
-                .is_some_and(|executable| {
-                    is_electron_app_layout(std::path::Path::new(&executable))
-                });
+                .is_some_and(|executable| is_electron_app_layout(std::path::Path::new(&executable)));
             Some((name, electron_app))
         })
         .await
@@ -2195,29 +2039,24 @@ impl BrowserPlatform for WindowsBrowserPlatform {
         })
     }
 
-    async fn native_window(
-        &self,
-        pid: i64,
-        window_id: u64,
-    ) -> Result<NativeWindowInfo, BrowserRefusal> {
+    async fn native_window(&self, pid: i64, window_id: u64) -> Result<NativeWindowInfo, BrowserRefusal> {
         let pid_u32 = u32::try_from(pid).map_err(|_| {
             BrowserRefusal::new(
                 BrowserRefusalCode::BrowserWrongTargetRefused,
                 format!("pid {pid} is outside the Windows process-id range"),
             )
         })?;
-        let window = tokio::task::spawn_blocking(move || {
-            crate::win32::find_window_by_pid_and_handle(pid_u32, window_id)
-        })
-        .await
-        .ok()
-        .flatten()
-        .ok_or_else(|| {
-            BrowserRefusal::new(
-                BrowserRefusalCode::BrowserBindingStale,
-                format!("Windows window {window_id} is not owned by pid {pid}"),
-            )
-        })?;
+        let window =
+            tokio::task::spawn_blocking(move || crate::win32::find_window_by_pid_and_handle(pid_u32, window_id))
+                .await
+                .ok()
+                .flatten()
+                .ok_or_else(|| {
+                    BrowserRefusal::new(
+                        BrowserRefusalCode::BrowserBindingStale,
+                        format!("Windows window {window_id} is not owned by pid {pid}"),
+                    )
+                })?;
         // CDP Browser.getWindowBounds reports Chromium's outer Win32 rect,
         // including the invisible resize border. General window enumeration
         // intentionally uses DWM's visible frame instead, so obtain the
@@ -2237,11 +2076,7 @@ impl BrowserPlatform for WindowsBrowserPlatform {
         })
     }
 
-    async fn is_only_exact_native_window(
-        &self,
-        pid: i64,
-        window_id: u64,
-    ) -> Result<Option<bool>, BrowserRefusal> {
+    async fn is_only_exact_native_window(&self, pid: i64, window_id: u64) -> Result<Option<bool>, BrowserRefusal> {
         let pid_u32 = u32::try_from(pid).map_err(|_| {
             BrowserRefusal::new(
                 BrowserRefusalCode::BrowserWrongTargetRefused,
@@ -2264,10 +2099,7 @@ impl BrowserPlatform for WindowsBrowserPlatform {
         Ok(Some(windows.len() == 1 && windows[0] == window_id))
     }
 
-    async fn discover_owned_endpoint(
-        &self,
-        pid: i64,
-    ) -> Result<Option<OwnedEndpoint>, BrowserRefusal> {
+    async fn discover_owned_endpoint(&self, pid: i64) -> Result<Option<OwnedEndpoint>, BrowserRefusal> {
         let pid_u32 = u32::try_from(pid).map_err(|_| {
             BrowserRefusal::new(
                 BrowserRefusalCode::BrowserWrongTargetRefused,
@@ -2301,10 +2133,7 @@ impl BrowserPlatform for WindowsBrowserPlatform {
         )
     }
 
-    async fn discover_existing_profile_endpoint(
-        &self,
-        pid: i64,
-    ) -> Result<Option<OwnedEndpoint>, BrowserRefusal> {
+    async fn discover_existing_profile_endpoint(&self, pid: i64) -> Result<Option<OwnedEndpoint>, BrowserRefusal> {
         let pid_u32 = u32::try_from(pid).map_err(|_| {
             BrowserRefusal::new(
                 BrowserRefusalCode::BrowserWrongTargetRefused,
@@ -2393,18 +2222,17 @@ impl BrowserPlatform for WindowsBrowserPlatform {
         // transient identity-reproof failure must not make an old exact-pid
         // listener appear newly created after the approved setup action.
         let listeners_before = unfiltered_loopback_ports_for_exact_pid(pid_u32).await?;
-        let handle =
-            tokio::task::spawn_blocking(move || crate::browser_setup_ui::enable(hwnd, descriptor))
-                .await
-                .map_err(|error| {
-                    BrowserRefusal::new(
-                        BrowserRefusalCode::BrowserRouteUnavailable,
-                        format!(
-                            "could not inspect {}'s remote-debugging setup UI: {error}",
-                            descriptor.product_name
-                        ),
-                    )
-                })??;
+        let handle = tokio::task::spawn_blocking(move || crate::browser_setup_ui::enable(hwnd, descriptor))
+            .await
+            .map_err(|error| {
+                BrowserRefusal::new(
+                    BrowserRefusalCode::BrowserRouteUnavailable,
+                    format!(
+                        "could not inspect {}'s remote-debugging setup UI: {error}",
+                        descriptor.product_name
+                    ),
+                )
+            })??;
         let opened_setup_page = handle.opened_setup_page;
         let enabled_remote_debugging = handle.enabled_remote_debugging;
         let setup_was_already_enabled = !enabled_remote_debugging;
@@ -2433,19 +2261,11 @@ impl BrowserPlatform for WindowsBrowserPlatform {
             let mut endpoints = Vec::new();
             for port in &ports {
                 if let Some(ws_url) = browser_websocket_url(*port).await {
-                    endpoints.push((
-                        *port,
-                        ws_url,
-                        "Windows exact browser-pid owner plus /json/version",
-                    ));
+                    endpoints.push((*port, ws_url, "Windows exact browser-pid owner plus /json/version"));
                 }
             }
             if endpoints.is_empty() {
-                match select_provisional_setup_port(
-                    &ports,
-                    &listeners_before,
-                    setup_was_already_enabled,
-                ) {
+                match select_provisional_setup_port(&ports, &listeners_before, setup_was_already_enabled) {
                     Ok(Some(port)) => endpoints.push((
                         port,
                         format!("ws://127.0.0.1:{port}/devtools/browser"),
@@ -2490,7 +2310,7 @@ impl BrowserPlatform for WindowsBrowserPlatform {
                             listener_pid: None,
                             detail: Some((*detail).to_owned()),
                         },
-                    })
+                    });
                 }
                 [] if std::time::Instant::now() < deadline => {
                     tokio::time::sleep(Duration::from_millis(100)).await;
@@ -2499,9 +2319,9 @@ impl BrowserPlatform for WindowsBrowserPlatform {
                     break Err(BrowserRefusal::new(
                         BrowserRefusalCode::BrowserRequiresSetup,
                         format!(
-                            "{} did not expose a uniquely exact-pid-owned loopback endpoint after the exact setup action",
-                            descriptor.product_name
-                        ),
+                        "{} did not expose a uniquely exact-pid-owned loopback endpoint after the exact setup action",
+                        descriptor.product_name
+                    ),
                     ))
                 }
                 _ => {
@@ -2547,29 +2367,21 @@ impl BrowserPlatform for WindowsBrowserPlatform {
         &self,
         request: ExistingProfileSetupRequest,
     ) -> Result<bool, BrowserRefusal> {
-        tokio::task::spawn_blocking(move || {
-            crate::browser_setup_ui::commit_pending(request.window_id)
-        })
-        .await
-        .map_err(|error| {
-            BrowserRefusal::new(
-                BrowserRefusalCode::BrowserRouteUnavailable,
-                format!("could not commit exact browser setup cleanup: {error}"),
-            )
-        })?
+        tokio::task::spawn_blocking(move || crate::browser_setup_ui::commit_pending(request.window_id))
+            .await
+            .map_err(|error| {
+                BrowserRefusal::new(
+                    BrowserRefusalCode::BrowserRouteUnavailable,
+                    format!("could not commit exact browser setup cleanup: {error}"),
+                )
+            })?
     }
 
-    fn cleanup_existing_profile_setup(
-        &self,
-        request: ExistingProfileSetupRequest,
-    ) -> Result<bool, BrowserRefusal> {
+    fn cleanup_existing_profile_setup(&self, request: ExistingProfileSetupRequest) -> Result<bool, BrowserRefusal> {
         let descriptor = existing_profile_setup_descriptor(request.browser).ok_or_else(|| {
             BrowserRefusal::new(
                 BrowserRefusalCode::BrowserRouteUnavailable,
-                format!(
-                    "existing-profile cleanup is not implemented for {:?}",
-                    request.browser
-                ),
+                format!("existing-profile cleanup is not implemented for {:?}", request.browser),
             )
         })?;
         let pid = u32::try_from(request.pid).map_err(|_| {
@@ -2589,16 +2401,14 @@ impl BrowserPlatform for WindowsBrowserPlatform {
         request: ExistingProfileSetupRequest,
         error: BrowserRefusal,
     ) -> BrowserRefusal {
-        tokio::task::spawn_blocking(move || {
-            crate::browser_setup_ui::abort_pending(request.window_id, error)
-        })
-        .await
-        .unwrap_or_else(|join_error| {
-            BrowserRefusal::new(
-                BrowserRefusalCode::BrowserRouteUnavailable,
-                format!("could not roll back exact browser setup: {join_error}"),
-            )
-        })
+        tokio::task::spawn_blocking(move || crate::browser_setup_ui::abort_pending(request.window_id, error))
+            .await
+            .unwrap_or_else(|join_error| {
+                BrowserRefusal::new(
+                    BrowserRefusalCode::BrowserRouteUnavailable,
+                    format!("could not roll back exact browser setup: {join_error}"),
+                )
+            })
     }
 
     async fn dismiss_abandoned_existing_profile_consent(
@@ -2633,15 +2443,14 @@ impl BrowserPlatform for WindowsBrowserPlatform {
                 format!("pid {pid} is outside the Windows process-id range"),
             )
         })?;
-        let (start_time, executable) =
-            tokio::task::spawn_blocking(move || process_identity(pid_u32))
-                .await
-                .map_err(|error| {
-                    BrowserRefusal::new(
-                        BrowserRefusalCode::BrowserRouteUnavailable,
-                        format!("process fingerprint task failed: {error}"),
-                    )
-                })??;
+        let (start_time, executable) = tokio::task::spawn_blocking(move || process_identity(pid_u32))
+            .await
+            .map_err(|error| {
+                BrowserRefusal::new(
+                    BrowserRefusalCode::BrowserRouteUnavailable,
+                    format!("process fingerprint task failed: {error}"),
+                )
+            })??;
         Ok(ProcessFingerprint {
             pid,
             start_time: Some(start_time),
@@ -2649,10 +2458,7 @@ impl BrowserPlatform for WindowsBrowserPlatform {
         })
     }
 
-    async fn prepare_endpoint(
-        &self,
-        request: PrepareRequest,
-    ) -> Result<PrepareOutcome, BrowserRefusal> {
+    async fn prepare_endpoint(&self, request: PrepareRequest) -> Result<PrepareOutcome, BrowserRefusal> {
         let Some(pid) = request.pid else {
             return Err(BrowserRefusal::new(
                 BrowserRefusalCode::BrowserRequiresSetup,
@@ -2755,8 +2561,7 @@ mod tests {
 
     #[test]
     fn process_fingerprint_uses_manifest_canonical_executable_path() {
-        let (_started, executable) =
-            process_identity(std::process::id()).expect("current process fingerprint");
+        let (_started, executable) = process_identity(std::process::id()).expect("current process fingerprint");
         let expected = std::fs::canonicalize(std::env::current_exe().expect("current executable"))
             .expect("canonical current executable")
             .to_string_lossy()
@@ -2784,10 +2589,7 @@ mod tests {
             write!(file, "version: 3\nallow:\n  tools: [get_window_state, click]\nresources:\n  apps:\n    - executable: {}\n      windows: all\n",
                 serde_json::to_string(&executable).unwrap()).unwrap();
             let manifest = load_manifest(file.path()).unwrap();
-            for (adapter, kind) in [
-                ("private_observation", "window"),
-                ("desktop_input", "window_input"),
-            ] {
+            for (adapter, kind) in [("private_observation", "window"), ("desktop_input", "window_input")] {
                 let resource = serde_json::json!({
                     "kind": kind,
                     "pid": pid,
@@ -2796,8 +2598,11 @@ mod tests {
                     "bundle_id": null,
                     "launch_path": null,
                 });
-                assert_eq!(manifest.authorize_protected_resource(adapter, &resource).is_ok(), allowed,
-                    "{adapter} must use the live executable fingerprint even without an installed-app match");
+                assert_eq!(
+                    manifest.authorize_protected_resource(adapter, &resource).is_ok(),
+                    allowed,
+                    "{adapter} must use the live executable fingerprint even without an installed-app match"
+                );
             }
         }
     }
@@ -2835,11 +2640,7 @@ mod tests {
     #[test]
     fn authenticode_identity_requires_valid_exact_publisher_fields() {
         let details = "Valid\r\nCN=Google LLC, O=Google LLC, L=Mountain View\r\n";
-        assert!(authenticode_identity_matches(
-            details,
-            "CN=Google LLC",
-            "O=Google LLC"
-        ));
+        assert!(authenticode_identity_matches(details, "CN=Google LLC", "O=Google LLC"));
         assert!(!authenticode_identity_matches(
             "NotSigned\r\nCN=Google LLC, O=Google LLC\r\n",
             "CN=Google LLC",
@@ -2873,10 +2674,7 @@ mod tests {
             ),
         ] {
             let details = format!("Valid\r\n{subject}\r\n");
-            assert!(
-                authenticode_identity_matches(&details, cn, org),
-                "{subject}"
-            );
+            assert!(authenticode_identity_matches(&details, cn, org), "{subject}");
         }
         assert!(!authenticode_identity_matches(
             "Valid\r\nCN=Microsoft Corporation, O=Google LLC\r\n",
@@ -2928,19 +2726,13 @@ mod tests {
             "CN=Example, Inc.",
             "O=Example, Inc."
         ));
-        assert!(!authenticode_identity_matches(
-            details,
-            "CN=Example",
-            "O=Example"
-        ));
+        assert!(!authenticode_identity_matches(details, "CN=Example", "O=Example"));
     }
 
     #[test]
     fn distinguished_name_parser_handles_rfc4514_forms() {
-        let parsed = parse_distinguished_name(
-            r#"CN="Say ""Hi"", Ltd" + OU=Unit, O=A\;B, L=Trailing\ , C=US"#,
-        )
-        .expect("well-formed subject");
+        let parsed = parse_distinguished_name(r#"CN="Say ""Hi"", Ltd" + OU=Unit, O=A\;B, L=Trailing\ , C=US"#)
+            .expect("well-formed subject");
         assert_eq!(
             parsed,
             vec![
@@ -2951,10 +2743,7 @@ mod tests {
                 ("C".to_owned(), "US".to_owned()),
             ]
         );
-        assert_eq!(
-            parse_distinguished_name("O=Caf\\C3\\A9").unwrap()[0].1,
-            "Café"
-        );
+        assert_eq!(parse_distinguished_name("O=Caf\\C3\\A9").unwrap()[0].1, "Café");
         assert!(parse_distinguished_name("CN=\"unterminated").is_none());
         assert!(parse_distinguished_name("CN=\"quoted\" junk").is_none());
         assert!(parse_distinguished_name("CN=Google LLC,").is_none());
@@ -3010,11 +2799,7 @@ mod tests {
             PlainTreeFs.entry(path)
         }
         fn canonical(&self, path: &str) -> Result<String, String> {
-            let relocated = path.replacen(
-                r"C:\Program Files\Google\Chrome\Application",
-                self.target,
-                1,
-            );
+            let relocated = path.replacen(r"C:\Program Files\Google\Chrome\Application", self.target, 1);
             Ok(format!(r"\\?\{relocated}"))
         }
     }
@@ -3024,12 +2809,7 @@ mod tests {
         probe: impl FnMut(&std::path::Path, bool, bool) -> WriteProbe,
     ) -> CandidateInstallation {
         let root = std::path::Path::new(r"C:\Program Files");
-        windows_installation_write_access_with(
-            &root.join(r"Google\Chrome\Application\chrome.exe"),
-            root,
-            fs,
-            probe,
-        )
+        windows_installation_write_access_with(&root.join(r"Google\Chrome\Application\chrome.exe"), root, fs, probe)
     }
 
     #[test]
@@ -3104,11 +2884,7 @@ mod tests {
             protected.executable.as_deref(),
             Some(r"E:\Program Files\Google\Chrome\Application\chrome.exe")
         );
-        assert!(probed.contains(&(
-            PathBuf::from(r"C:\Program Files\Google\Chrome\Application"),
-            true,
-            true
-        )));
+        assert!(probed.contains(&(PathBuf::from(r"C:\Program Files\Google\Chrome\Application"), true, true)));
 
         // The junction itself, each real directory, and the real root must
         // all deny write access.
@@ -3147,12 +2923,9 @@ mod tests {
     #[test]
     fn installed_vendor_browser_tree_is_accepted_only_for_a_nonwritable_token() {
         let candidates = isolated_browser_candidates().expect("trusted Known Folder roots");
-        let installed = candidates
-            .iter()
-            .find(|(candidate, _, expected_cn, expected_org)| {
-                candidate.is_file()
-                    && has_trusted_authenticode_identity(candidate, expected_cn, expected_org)
-            });
+        let installed = candidates.iter().find(|(candidate, _, expected_cn, expected_org)| {
+            candidate.is_file() && has_trusted_authenticode_identity(candidate, expected_cn, expected_org)
+        });
         let Some(installed) = installed else {
             let diagnostics = candidates
                 .iter()
@@ -3176,9 +2949,7 @@ mod tests {
                     }
                 })
                 .collect::<Vec<_>>();
-            panic!(
-                "Windows CI image must provide signed Chrome or Edge; diagnostics: {diagnostics:?}"
-            );
+            panic!("Windows CI image must provide signed Chrome or Edge; diagnostics: {diagnostics:?}");
         };
 
         // An elevated host (GitHub-hosted Windows runs tests elevated) must
@@ -3187,21 +2958,19 @@ mod tests {
         let context = browser_launch_context().expect("browser launch context");
         if matches!(context, BrowserLaunchContext::StandardUser(_)) {
             assert_eq!(
-                launch_token_installation_write_access(&context, &installed.0, &installed.1)
-                    .write_access,
+                launch_token_installation_write_access(&context, &installed.0, &installed.1).write_access,
                 InstallationWriteAccess::Protected,
                 "the standard-user launch token must not be able to modify {}",
                 installed.0.display()
             );
             let selected = WindowsBrowserPlatform::default()
                 .isolated_browser_executable()
-                .expect(
-                    "an elevated Driver selects a protected browser for its standard-user token",
-                );
+                .expect("an elevated Driver selects a protected browser for its standard-user token");
             let selected_path = selected.strip_prefix(r"\\?\").unwrap_or(&selected);
             assert!(
-                candidates.iter().any(|(candidate, _, _, _)| selected_path
-                    .eq_ignore_ascii_case(&candidate.to_string_lossy())),
+                candidates
+                    .iter()
+                    .any(|(candidate, _, _, _)| selected_path.eq_ignore_ascii_case(&candidate.to_string_lossy())),
                 "selected executable must be a trusted candidate: {selected}"
             );
             return;
@@ -3241,9 +3010,7 @@ mod tests {
                 std::env::var_os("CUA_TEST_REQUIRE_PROTECTED_WINDOWS_BROWSER").is_none(),
                 "the standalone-browser runner must provide a vendor-signed browser tree protected from its current token: {diagnostics:?}"
             );
-            eprintln!(
-                "installed browser correctly refused for this write-capable runner token: {diagnostics:?}"
-            );
+            eprintln!("installed browser correctly refused for this write-capable runner token: {diagnostics:?}");
         }
     }
     use std::sync::atomic::{AtomicUsize, Ordering};
@@ -3286,10 +3053,7 @@ mod tests {
             local_port: 9222,
             owner_pid: 43,
         };
-        assert_eq!(
-            select_loopback_listeners(&[row, row], &[42, 43]),
-            vec![(9222, 43)]
-        );
+        assert_eq!(select_loopback_listeners(&[row, row], &[42, 43]), vec![(9222, 43)]);
     }
 
     #[test]
@@ -3317,9 +3081,7 @@ mod tests {
         assert!(truncated.message.contains("truncated TCP owner table"));
 
         let invalid_offset = unsafe { decode_owner_table::<u32>(&[0; 8], 3) }.unwrap_err();
-        assert!(invalid_offset
-            .message
-            .contains("invalid TCP owner table layout"));
+        assert!(invalid_offset.message.contains("invalid TCP owner table layout"));
 
         let impossible_count = u32::MAX.to_ne_bytes();
         let invalid = unsafe { decode_owner_table::<u32>(&impossible_count, 4) }.unwrap_err();
@@ -3340,9 +3102,7 @@ mod tests {
             dwOwningPid: 42,
         };
         let ipv4_bytes = owner_table_bytes(ipv4_offset, &[ipv4_row]);
-        let decoded_ipv4 =
-            unsafe { decode_owner_table::<MIB_TCPROW_OWNER_PID>(&ipv4_bytes, ipv4_offset) }
-                .unwrap();
+        let decoded_ipv4 = unsafe { decode_owner_table::<MIB_TCPROW_OWNER_PID>(&ipv4_bytes, ipv4_offset) }.unwrap();
         assert_eq!(decoded_ipv4, vec![ipv4_row]);
 
         let ipv6_offset = std::mem::offset_of!(MIB_TCP6TABLE_OWNER_PID, table);
@@ -3359,9 +3119,7 @@ mod tests {
             dwOwningPid: 43,
         };
         let ipv6_bytes = owner_table_bytes(ipv6_offset, &[ipv6_row]);
-        let decoded_ipv6 =
-            unsafe { decode_owner_table::<MIB_TCP6ROW_OWNER_PID>(&ipv6_bytes, ipv6_offset) }
-                .unwrap();
+        let decoded_ipv6 = unsafe { decode_owner_table::<MIB_TCP6ROW_OWNER_PID>(&ipv6_bytes, ipv6_offset) }.unwrap();
         assert_eq!(decoded_ipv6, vec![ipv6_row]);
     }
 
@@ -3400,15 +3158,13 @@ mod tests {
         // fields of a listening row have no documented meaning.
         const LISTEN: u32 = MIB_TCP_STATE_LISTEN.0 as u32;
         let ipv4_offset = std::mem::offset_of!(MIB_TCPTABLE_OWNER_PID, table);
-        let row = |state: u32, local_port: u16, remote_addr: Ipv4Addr, remote_port: u16| {
-            MIB_TCPROW_OWNER_PID {
-                dwState: state,
-                dwLocalAddr: u32::from_ne_bytes(Ipv4Addr::LOCALHOST.octets()),
-                dwLocalPort: u32::from(local_port.to_be()),
-                dwRemoteAddr: u32::from_ne_bytes(remote_addr.octets()),
-                dwRemotePort: u32::from(remote_port.to_be()),
-                dwOwningPid: 42,
-            }
+        let row = |state: u32, local_port: u16, remote_addr: Ipv4Addr, remote_port: u16| MIB_TCPROW_OWNER_PID {
+            dwState: state,
+            dwLocalAddr: u32::from_ne_bytes(Ipv4Addr::LOCALHOST.octets()),
+            dwLocalPort: u32::from(local_port.to_be()),
+            dwRemoteAddr: u32::from_ne_bytes(remote_addr.octets()),
+            dwRemotePort: u32::from(remote_port.to_be()),
+            dwOwningPid: 42,
         };
         let ipv4 = owner_table_bytes(
             ipv4_offset,
@@ -3511,9 +3267,7 @@ mod tests {
             ERROR_INSUFFICIENT_BUFFER.0
         })
         .unwrap_err();
-        assert!(oversized
-            .message
-            .contains("TCP owner table exceeded 67108864 bytes"));
+        assert!(oversized.message.contains("TCP owner table exceeded 67108864 bytes"));
 
         let mut calls = 0;
         let churn = query_tcp_owner_table_with(|buffer, size| {
@@ -3588,11 +3342,7 @@ mod tests {
 
         let selected = select_unique_owned_endpoint(
             42,
-            vec![(
-                9222,
-                "ws://127.0.0.1:9222/devtools/browser/edge".to_owned(),
-                43,
-            )],
+            vec![(9222, "ws://127.0.0.1:9222/devtools/browser/edge".to_owned(), 43)],
             "verified process tree",
             EndpointTransport::LegacyJsonVersion,
         )
@@ -3604,16 +3354,8 @@ mod tests {
         let ambiguous = select_unique_owned_endpoint(
             42,
             vec![
-                (
-                    9222,
-                    "ws://127.0.0.1:9222/devtools/browser/a".to_owned(),
-                    43,
-                ),
-                (
-                    9333,
-                    "ws://127.0.0.1:9333/devtools/browser/b".to_owned(),
-                    44,
-                ),
+                (9222, "ws://127.0.0.1:9222/devtools/browser/a".to_owned(), 43),
+                (9333, "ws://127.0.0.1:9333/devtools/browser/b".to_owned(), 44),
             ],
             "verified process tree",
             EndpointTransport::LegacyJsonVersion,
@@ -3636,10 +3378,7 @@ mod tests {
     #[test]
     fn classifier_covers_embedded_and_standalone_chromium() {
         assert!(is_chromium("CuaTestHarness.Electron.exe"));
-        assert_eq!(
-            browser_product("CuaTestHarness.Electron.exe"),
-            BrowserProduct::Electron
-        );
+        assert_eq!(browser_product("CuaTestHarness.Electron.exe"), BrowserProduct::Electron);
         assert!(is_chromium("msedge.exe"));
         assert!(!is_chromium("firefox.exe"));
         assert!(!is_chromium("Operator.exe"));
@@ -3663,9 +3402,7 @@ mod tests {
         assert!(is_embedded_webview_runtime(
             r"C:\Program Files (x86)\Microsoft\EdgeWebView\Application\msedgewebview2.exe"
         ));
-        assert!(!is_embedded_webview_runtime(
-            r"D:\fixtures\CuaTestHarness.Electron.exe"
-        ));
+        assert!(!is_embedded_webview_runtime(r"D:\fixtures\CuaTestHarness.Electron.exe"));
     }
 
     #[test]
@@ -3709,10 +3446,8 @@ mod tests {
             (45, 400),
         ]);
 
-        let tree = lifetime_scoped_descendants_from_processes(42, &processes, |pid| {
-            starts.get(&pid).copied()
-        })
-        .expect("live root");
+        let tree = lifetime_scoped_descendants_from_processes(42, &processes, |pid| starts.get(&pid).copied())
+            .expect("live root");
         assert_eq!(tree.pids, vec![42, 43, 45]);
         assert!(!tree.pids.contains(&44));
     }
@@ -3738,10 +3473,8 @@ mod tests {
         ];
         let starts = HashMap::from([(42, 100), (44, 300)]);
 
-        let tree = lifetime_scoped_descendants_from_processes(42, &processes, |pid| {
-            starts.get(&pid).copied()
-        })
-        .expect("live root");
+        let tree = lifetime_scoped_descendants_from_processes(42, &processes, |pid| starts.get(&pid).copied())
+            .expect("live root");
         assert_eq!(tree.pids, vec![42]);
     }
 
@@ -3757,9 +3490,7 @@ mod tests {
         ]);
 
         assert_eq!(
-            retain_identity_matched_listeners(observed, &expected, |pid| {
-                current.get(&pid).copied()
-            }),
+            retain_identity_matched_listeners(observed, &expected, |pid| { current.get(&pid).copied() }),
             vec![(9222, 42)]
         );
     }
@@ -3775,10 +3506,7 @@ mod tests {
             Some("ws://127.0.0.1:9222/devtools/browser/id".to_owned())
         );
         assert_eq!(
-            canonical_discovered_websocket_url(
-                "ws://127.0.0.1:9333/devtools/browser/foreign",
-                9222
-            ),
+            canonical_discovered_websocket_url("ws://127.0.0.1:9333/devtools/browser/foreign", 9222),
             None
         );
         assert_eq!(
@@ -3786,17 +3514,11 @@ mod tests {
             None
         );
         assert_eq!(
-            canonical_discovered_websocket_url(
-                "ws://127.0.0.1.evil.test:9222/devtools/browser/id",
-                9222
-            ),
+            canonical_discovered_websocket_url("ws://127.0.0.1.evil.test:9222/devtools/browser/id", 9222),
             None
         );
         assert_eq!(
-            canonical_discovered_websocket_url(
-                "ws://user@127.0.0.1:9222/devtools/browser/id",
-                9222
-            ),
+            canonical_discovered_websocket_url("ws://user@127.0.0.1:9222/devtools/browser/id", 9222),
             None
         );
     }
@@ -3824,10 +3546,7 @@ mod tests {
             select_provisional_setup_port(&[9222], &[9222], true).unwrap(),
             Some(9222)
         );
-        assert_eq!(
-            select_provisional_setup_port(&[9222], &[9222], false).unwrap(),
-            None
-        );
+        assert_eq!(select_provisional_setup_port(&[9222], &[9222], false).unwrap(), None);
     }
 
     #[test]
@@ -3844,11 +3563,8 @@ mod tests {
             ]
         );
         assert_eq!(
-            user_data_dir_from_command_line(
-                r#"chrome.exe "--user-data-dir=C:\Profiles\Personal Browser""#,
-                None,
-            )
-            .expect("one absolute custom profile"),
+            user_data_dir_from_command_line(r#"chrome.exe "--user-data-dir=C:\Profiles\Personal Browser""#, None,)
+                .expect("one absolute custom profile"),
             Some(PathBuf::from(r#"C:\Profiles\Personal Browser"#))
         );
     }
@@ -3925,11 +3641,7 @@ mod tests {
         assert_eq!(calls.load(Ordering::SeqCst), 3);
         assert_eq!(
             endpoints,
-            vec![(
-                9222,
-                "ws://127.0.0.1:9222/devtools/browser/proven".to_owned(),
-                43,
-            )]
+            vec![(9222, "ws://127.0.0.1:9222/devtools/browser/proven".to_owned(), 43,)]
         );
     }
 

@@ -186,10 +186,7 @@ impl PixelCatalog {
             );
         }
         if !matches!(format.scanline_pad, 8 | 16 | 32) {
-            bail!(
-                "unsupported X11 scanline pad {} for depth {depth}",
-                format.scanline_pad
-            );
+            bail!("unsupported X11 scanline pad {} for depth {depth}", format.scanline_pad);
         }
 
         let row_bits = u64::from(w)
@@ -230,10 +227,7 @@ impl PixelCatalog {
             .iter()
             .find(|visual| visual.visual_id == visual_id)
             .ok_or_else(|| anyhow!("unknown X11 visual 0x{visual_id:x} for depth {depth}"))?;
-        if !matches!(
-            visual.class,
-            VisualClass::TRUE_COLOR | VisualClass::DIRECT_COLOR
-        ) {
+        if !matches!(visual.class, VisualClass::TRUE_COLOR | VisualClass::DIRECT_COLOR) {
             bail!(
                 "unsupported X11 visual class {:?} for visual 0x{visual_id:x}",
                 visual.class
@@ -295,18 +289,21 @@ fn query_direct_colors(
     for start in (0..entries).step_by(1024) {
         let pixels: Vec<_> = (start..entries.min(start + 1024))
             .map(|index| {
-                masks.iter().fold(0, |pixel, mask| {
-                    pixel | ((index << mask.trailing_zeros()) & mask)
-                })
+                masks
+                    .iter()
+                    .fold(0, |pixel, mask| pixel | ((index << mask.trailing_zeros()) & mask))
             })
             .collect();
         let reply = conn.query_colors(attributes.colormap, &pixels)?.reply()?;
         if reply.colors.len() != pixels.len() {
             bail!("X11 QueryColors returned an incomplete DirectColor map");
         }
-        colors.extend(reply.colors.iter().map(|color| {
-            [color.red, color.green, color.blue].map(|value| ((u32::from(value) + 128) / 257) as u8)
-        }));
+        colors.extend(
+            reply
+                .colors
+                .iter()
+                .map(|color| [color.red, color.green, color.blue].map(|value| ((u32::from(value) + 128) / 257) as u8)),
+        );
     }
     Ok(colors)
 }
@@ -346,13 +343,7 @@ fn packed_zpixmap_to_png(data: &[u8], w: u32, h: u32, decoder: PixelDecoder) -> 
 /// Decode a ZPixmap to RGBA. With `alpha`, the pixel bits outside the RGB
 /// masks are the alpha channel, as in a depth-32 ARGB visual; otherwise every
 /// pixel is opaque.
-fn packed_zpixmap_to_rgba(
-    data: &[u8],
-    w: u32,
-    h: u32,
-    decoder: &PixelDecoder,
-    alpha: bool,
-) -> Result<Vec<u8>> {
+fn packed_zpixmap_to_rgba(data: &[u8], w: u32, h: u32, decoder: &PixelDecoder, alpha: bool) -> Result<Vec<u8>> {
     if data.len() != decoder.layout.len {
         bail!(
             "pixel buffer length {} != expected {} ({}x{})",
@@ -368,11 +359,7 @@ fn packed_zpixmap_to_rgba(
         .ok_or_else(|| anyhow!("window geometry {w}x{h} overflows RGBA length"))?;
     let alpha_mask = if alpha {
         let bits = decoder.layout.bytes_per_pixel * 8;
-        let pixel_mask = if bits >= 32 {
-            u32::MAX
-        } else {
-            (1u32 << bits) - 1
-        };
+        let pixel_mask = if bits >= 32 { u32::MAX } else { (1u32 << bits) - 1 };
         let mask = pixel_mask & !(decoder.red_mask | decoder.green_mask | decoder.blue_mask);
         (mask != 0).then_some(mask)
     } else {
@@ -385,22 +372,19 @@ fn packed_zpixmap_to_rgba(
             let start = x * decoder.layout.bytes_per_pixel;
             let bytes = &row[start..start + decoder.layout.bytes_per_pixel];
             let pixel = if decoder.layout.byte_order == ImageOrder::LSB_FIRST {
-                bytes.iter().enumerate().fold(0u32, |value, (index, byte)| {
-                    value | (u32::from(*byte) << (index * 8))
-                })
-            } else if decoder.layout.byte_order == ImageOrder::MSB_FIRST {
                 bytes
                     .iter()
-                    .fold(0u32, |value, byte| (value << 8) | u32::from(*byte))
+                    .enumerate()
+                    .fold(0u32, |value, (index, byte)| value | (u32::from(*byte) << (index * 8)))
+            } else if decoder.layout.byte_order == ImageOrder::MSB_FIRST {
+                bytes.iter().fold(0u32, |value, byte| (value << 8) | u32::from(*byte))
             } else {
                 bail!("unsupported X11 image byte order");
             };
             let masks = [decoder.red_mask, decoder.green_mask, decoder.blue_mask];
             for (channel, mask) in masks.into_iter().enumerate() {
                 let value = match &decoder.direct_colors {
-                    Some(colors) => {
-                        colors[((pixel & mask) >> mask.trailing_zeros()) as usize][channel]
-                    }
+                    Some(colors) => colors[((pixel & mask) >> mask.trailing_zeros()) as usize][channel],
                     None => component_to_u8(pixel, mask),
                 };
                 rgba.push(value);
@@ -479,11 +463,7 @@ impl XShmState {
     /// - Same-DISPLAY `Unsupported` at/after deadline: reset to `Uninit`, `Ok(())`.
     /// - Different-DISPLAY `Unsupported`: reset to `Uninit`, `Ok(())`.
     /// - `Ready` / `Uninit`: leave state, `Ok(())`.
-    fn consume_init_backoff(
-        &mut self,
-        display: &str,
-        now: Instant,
-    ) -> std::result::Result<(), String> {
+    fn consume_init_backoff(&mut self, display: &str, now: Instant) -> std::result::Result<(), String> {
         match self {
             Self::Unsupported {
                 display: d,
@@ -515,10 +495,7 @@ impl Drop for XShmSession {
 /// Run `map` after a server SHM segment has been created. On map error,
 /// invoke `cleanup` exactly once (best-effort detach) and return the
 /// original map error unchanged. Success path never calls cleanup.
-fn map_created_segment_with_cleanup<T>(
-    map: impl FnOnce() -> Result<T>,
-    cleanup: impl FnOnce(),
-) -> Result<T> {
+fn map_created_segment_with_cleanup<T>(map: impl FnOnce() -> Result<T>, cleanup: impl FnOnce()) -> Result<T> {
     match map() {
         Ok(v) => Ok(v),
         Err(e) => {
@@ -601,8 +578,7 @@ impl XShmSession {
         // Grow: detach old segment and drop old mapping before allocating.
         self.detach_buffer()?;
 
-        let size_u32 =
-            u32::try_from(need).map_err(|_| anyhow!("SHM buffer size {need} does not fit u32"))?;
+        let size_u32 = u32::try_from(need).map_err(|_| anyhow!("SHM buffer size {need} does not fit u32"))?;
         let seg = self
             .conn
             .generate_id()
@@ -720,11 +696,9 @@ impl XShmSession {
             data,
             w,
             h,
-            decoder: self
-                .pixels
-                .decoder(w, h, reply.depth, reply.visual, |visual| {
-                    query_direct_colors(&self.conn, window, visual)
-                })?,
+            decoder: self.pixels.decoder(w, h, reply.depth, reply.visual, |visual| {
+                query_direct_colors(&self.conn, window, visual)
+            })?,
         })
     }
 }
@@ -763,11 +737,7 @@ fn capture_raw_via_xshm_state(guard: &mut XShmState, display: &str, xid: u64) ->
         Ok(()) => {}
         Err(e) => {
             let reason = format!("{e:#}");
-            *guard = XShmState::unsupported_after_init_failure(
-                display.to_string(),
-                reason.clone(),
-                Instant::now(),
-            );
+            *guard = XShmState::unsupported_after_init_failure(display.to_string(), reason.clone(), Instant::now());
             bail!("MIT-SHM init failed for DISPLAY={display}: {reason}");
         }
     }
@@ -805,9 +775,7 @@ fn capture_raw_via_xshm_state(guard: &mut XShmState, display: &str, xid: u64) ->
                     let combined = format!("first: {first_err:#}; retry: {second_err:#}");
                     // Request/capture failures never enter Unsupported.
                     *guard = XShmState::after_capture_retry_failure();
-                    bail!(
-                        "MIT-SHM capture failed after reconnect for DISPLAY={display}: {combined}"
-                    );
+                    bail!("MIT-SHM capture failed after reconnect for DISPLAY={display}: {combined}");
                 }
             }
         }
@@ -817,9 +785,7 @@ fn capture_raw_via_xshm_state(guard: &mut XShmState, display: &str, xid: u64) ->
 fn ensure_xshm_ready(guard: &mut XShmState, display: &str) -> Result<()> {
     match guard {
         XShmState::Ready(session) if session.display == display => Ok(()),
-        XShmState::Unsupported {
-            display: d, reason, ..
-        } if d == display => {
+        XShmState::Unsupported { display: d, reason, .. } if d == display => {
             // Defensive: call sites should consume backoff first.
             bail!("MIT-SHM disabled for DISPLAY={display}: {reason}");
         }
@@ -850,8 +816,7 @@ fn capture_via_persistent_xgetimage(xid: u64) -> Result<Vec<u8>> {
     let display = current_display();
     let mut guard = lock_mutex(xgetimage_state());
 
-    ensure_xgetimage_ready(&mut guard, &display)
-        .map_err(|e| anyhow!("XGetImage connect: {e:#}"))?;
+    ensure_xgetimage_ready(&mut guard, &display).map_err(|e| anyhow!("XGetImage connect: {e:#}"))?;
 
     let first = match guard.as_mut() {
         Some(session) => session.capture_raw(xid),
@@ -866,9 +831,9 @@ fn capture_via_persistent_xgetimage(xid: u64) -> Result<Vec<u8>> {
             ensure_xgetimage_ready(&mut guard, &display)
                 .map_err(|e| anyhow!("XGetImage reconnect after error ({first_err:#}): {e:#}"))?;
             match guard.as_mut() {
-                Some(session) => session.capture_raw(xid).map_err(|e| {
-                    anyhow!("XGetImage failed after reconnect (first: {first_err:#}): {e:#}")
-                })?,
+                Some(session) => session
+                    .capture_raw(xid)
+                    .map_err(|e| anyhow!("XGetImage failed after reconnect (first: {first_err:#}): {e:#}"))?,
                 None => {
                     bail!("XGetImage session missing after reconnect (first: {first_err:#})")
                 }
@@ -893,14 +858,10 @@ fn ensure_xgetimage_ready(guard: &mut Option<XGetImageSession>, display: &str) -
 
 impl XGetImageSession {
     fn connect(display: String) -> Result<Self> {
-        let (conn, _screen) = x11rb::rust_connection::RustConnection::connect(Some(&display))
-            .map_err(|e| anyhow!("{e}"))?;
+        let (conn, _screen) =
+            x11rb::rust_connection::RustConnection::connect(Some(&display)).map_err(|e| anyhow!("{e}"))?;
         let pixels = PixelCatalog::from_setup(conn.setup());
-        Ok(Self {
-            display,
-            conn,
-            pixels,
-        })
+        Ok(Self { display, conn, pixels })
     }
 
     fn capture_raw(&mut self, xid: u64) -> Result<RawFrame> {
@@ -920,15 +881,7 @@ impl XGetImageSession {
 
         let img = self
             .conn
-            .get_image(
-                ImageFormat::Z_PIXMAP,
-                window,
-                0,
-                0,
-                geom.width,
-                geom.height,
-                !0u32,
-            )
+            .get_image(ImageFormat::Z_PIXMAP, window, 0, 0, geom.width, geom.height, !0u32)
             .map_err(|e| anyhow!("get_image request: {e}"))?
             .reply()
             .map_err(|e| anyhow!("get_image reply: {e}"))?;
@@ -989,13 +942,7 @@ pub(crate) fn capture_screen_rgba_raw() -> Result<(Vec<u8>, u32, u32)> {
                 let mut guard = lock_mutex(xshm_state());
                 if let Ok(frame) = capture_raw_via_xshm_state(&mut guard, &display, root) {
                     drop(guard);
-                    let rgba = packed_zpixmap_to_rgba(
-                        &frame.data,
-                        frame.w,
-                        frame.h,
-                        &frame.decoder,
-                        false,
-                    )?;
+                    let rgba = packed_zpixmap_to_rgba(&frame.data, frame.w, frame.h, &frame.decoder, false)?;
                     return Ok((rgba, frame.w, frame.h));
                 }
             }
@@ -1015,8 +962,7 @@ pub(crate) fn capture_window_rgba_raw(xid: u64) -> Result<(Vec<u8>, u32, u32)> {
         let mut guard = lock_mutex(xshm_state());
         if let Ok(frame) = capture_raw_via_xshm_state(&mut guard, &display, xid) {
             drop(guard);
-            let rgba =
-                packed_zpixmap_to_rgba(&frame.data, frame.w, frame.h, &frame.decoder, false)?;
+            let rgba = packed_zpixmap_to_rgba(&frame.data, frame.w, frame.h, &frame.decoder, false)?;
             return Ok((rgba, frame.w, frame.h));
         }
     }
@@ -1069,9 +1015,7 @@ pub fn screenshot_display_bytes_with_coverage() -> Result<(Vec<u8>, DisplayCover
 /// The X11 root window: the last display capture route on every desktop.
 pub(crate) fn screenshot_display_bytes_x11() -> Result<Vec<u8>> {
     // Try `import -window root png:-` (ImageMagick).
-    let out = Command::new("import")
-        .args(["-window", "root", "png:-"])
-        .output();
+    let out = Command::new("import").args(["-window", "root", "png:-"]).output();
     if let Ok(o) = out {
         if o.status.success() && !o.stdout.is_empty() {
             return Ok(o.stdout);
@@ -1081,8 +1025,8 @@ pub(crate) fn screenshot_display_bytes_x11() -> Result<Vec<u8>> {
     use x11rb::connection::Connection;
     use x11rb::protocol::xproto::*;
     use x11rb::rust_connection::RustConnection;
-    let (conn, screen_num) = RustConnection::connect(None)
-        .map_err(|e| anyhow::anyhow!("{e}{}", crate::no_display_hint()))?;
+    let (conn, screen_num) =
+        RustConnection::connect(None).map_err(|e| anyhow::anyhow!("{e}{}", crate::no_display_hint()))?;
     let root = conn.setup().roots[screen_num].root;
     let pixels = PixelCatalog::from_setup(conn.setup());
     // Get root geometry.
@@ -1123,15 +1067,7 @@ pub fn x11_root_unreadable() -> Result<bool> {
         .map_err(|e| anyhow!("{e}{}", crate::no_display_hint()))?;
     let root = conn.setup().roots[screen_num].root;
     let read = conn
-        .get_image(
-            x11rb::protocol::xproto::ImageFormat::Z_PIXMAP,
-            root,
-            0,
-            0,
-            1,
-            1,
-            !0u32,
-        )?
+        .get_image(x11rb::protocol::xproto::ImageFormat::Z_PIXMAP, root, 0, 0, 1, 1, !0u32)?
         .reply();
     match read {
         Ok(_) => Ok(false),
@@ -1167,10 +1103,8 @@ impl Rect {
     fn intersect(self, other: Rect) -> Option<Rect> {
         let x0 = self.x.max(other.x);
         let y0 = self.y.max(other.y);
-        let x1 =
-            (i64::from(self.x) + i64::from(self.w)).min(i64::from(other.x) + i64::from(other.w));
-        let y1 =
-            (i64::from(self.y) + i64::from(self.h)).min(i64::from(other.y) + i64::from(other.h));
+        let x1 = (i64::from(self.x) + i64::from(self.w)).min(i64::from(other.x) + i64::from(other.w));
+        let y1 = (i64::from(self.y) + i64::from(self.h)).min(i64::from(other.y) + i64::from(other.h));
         (x1 > i64::from(x0) && y1 > i64::from(y0)).then(|| Rect {
             x: x0,
             y: y0,
@@ -1206,13 +1140,7 @@ fn read_drawable_rgba(
     let decoder = pixels.decoder(rect.w, rect.h, img.depth, img.visual, |visual| {
         query_direct_colors(conn, drawable, visual)
     })?;
-    packed_zpixmap_to_rgba(
-        &img.data,
-        rect.w,
-        rect.h,
-        &decoder,
-        alpha && img.depth == 32,
-    )
+    packed_zpixmap_to_rgba(&img.data, rect.w, rect.h, &decoder, alpha && img.depth == 32)
 }
 
 /// Whether `error` is the reply to a request about a window that was
@@ -1305,7 +1233,12 @@ fn paint_layers(screen_w: u32, screen_h: u32, layers: &[(Rect, Vec<u8>)]) -> Vec
         for (row, line) in rgba.chunks_exact(row_len).enumerate() {
             let start = ((rect.y as usize + row) * screen_w as usize + rect.x as usize) * 4;
             let target = &mut canvas[start..start + row_len];
-            for (dst, src) in target.chunks_exact_mut(4).zip(line.chunks_exact(4)) {
+            for (dst, src) in target
+                .as_chunks_mut::<4>()
+                .0
+                .iter_mut()
+                .zip(line.as_chunks::<4>().0.iter())
+            {
                 let keep = 255 - u16::from(src[3]);
                 for channel in 0..3 {
                     let under = (u16::from(dst[channel]) * keep + 127) / 255;
@@ -1325,8 +1258,8 @@ pub fn screenshot_root_region_png(x: i32, y: i32, width: u32, height: u32) -> Re
     use x11rb::connection::Connection;
     use x11rb::protocol::xproto::*;
     use x11rb::rust_connection::RustConnection;
-    let (conn, screen_num) = RustConnection::connect(None)
-        .map_err(|e| anyhow::anyhow!("{e}{}", crate::no_display_hint()))?;
+    let (conn, screen_num) =
+        RustConnection::connect(None).map_err(|e| anyhow::anyhow!("{e}{}", crate::no_display_hint()))?;
     let root = conn.setup().roots[screen_num].root;
     let geom = conn.get_geometry(root)?.reply()?;
     let (sw, sh) = (i32::from(geom.width), i32::from(geom.height));
@@ -1336,9 +1269,7 @@ pub fn screenshot_root_region_png(x: i32, y: i32, width: u32, height: u32) -> Re
     let y1 = (y.saturating_add(height as i32)).clamp(0, sh);
     let (w, h) = ((x1 - x0) as u32, (y1 - y0) as u32);
     if w == 0 || h == 0 {
-        anyhow::bail!(
-            "window rectangle {x},{y} {width}x{height} lies outside the {sw}x{sh} screen"
-        );
+        anyhow::bail!("window rectangle {x},{y} {width}x{height} lies outside the {sw}x{sh} screen");
     }
     let img = conn
         .get_image(
@@ -1425,15 +1356,15 @@ mod tests {
         // Width 3 at 24bpp with 32-bit scanline padding: 9 payload bytes +
         // 3 ignored padding bytes per row. Colors are deliberately varied.
         let packed = [
-            0x33, 0x22, 0x11, 0x66, 0x55, 0x44, 0x99, 0x88, 0x77, 0xde, 0xad, 0xbe, 0xcc, 0xbb,
-            0xaa, 0xff, 0xee, 0xdd, 0x03, 0x02, 0x01, 0xef, 0xca, 0xfe,
+            0x33, 0x22, 0x11, 0x66, 0x55, 0x44, 0x99, 0x88, 0x77, 0xde, 0xad, 0xbe, 0xcc, 0xbb, 0xaa, 0xff, 0xee, 0xdd,
+            0x03, 0x02, 0x01, 0xef, 0xca, 0xfe,
         ];
         let png = packed_zpixmap_to_png(&packed, 3, 2, decoder).expect("decode little-endian");
         assert_eq!(
             decode_png_rgba(&png),
             vec![
-                0x11, 0x22, 0x33, 0xff, 0x44, 0x55, 0x66, 0xff, 0x77, 0x88, 0x99, 0xff, 0xaa, 0xbb,
-                0xcc, 0xff, 0xdd, 0xee, 0xff, 0xff, 0x01, 0x02, 0x03, 0xff,
+                0x11, 0x22, 0x33, 0xff, 0x44, 0x55, 0x66, 0xff, 0x77, 0x88, 0x99, 0xff, 0xaa, 0xbb, 0xcc, 0xff, 0xdd,
+                0xee, 0xff, 0xff, 0x01, 0x02, 0x03, 0xff,
             ]
         );
     }
@@ -1478,9 +1409,7 @@ mod tests {
             visuals: vec![valid],
         };
         let decoder = catalog
-            .decoder(3, 2, 24, 0x21, |_| {
-                panic!("TrueColor does not query a colormap")
-            })
+            .decoder(3, 2, 24, 0x21, |_| panic!("TrueColor does not query a colormap"))
             .expect("valid decoder");
         assert_eq!(decoder.layout.bytes_per_pixel, 3);
         assert_eq!(decoder.layout.stride, 12);
@@ -1488,9 +1417,7 @@ mod tests {
 
         catalog.visuals[0].red_mask = 0x00f0_f000;
         let err = catalog
-            .decoder(3, 2, 24, 0x21, |_| {
-                panic!("TrueColor does not query a colormap")
-            })
+            .decoder(3, 2, 24, 0x21, |_| panic!("TrueColor does not query a colormap"))
             .err()
             .expect("non-contiguous mask must fail");
         assert!(format!("{err:#}").contains("not contiguous"));
@@ -1517,9 +1444,7 @@ mod tests {
         };
         let decoder = catalog
             .decoder(1, 1, 16, 0x42, |_| {
-                Ok((0..64)
-                    .map(|index| [100 + index, 200 - index, index * 2])
-                    .collect())
+                Ok((0..64).map(|index| [100 + index, 200 - index, index * 2]).collect())
             })
             .expect("DirectColor decoder");
         let png = packed_zpixmap_to_png(&[0x08, 0x43, 0xde, 0xad], 1, 1, decoder)
@@ -1549,11 +1474,7 @@ mod tests {
         )
         .expect_err("map failure must propagate");
 
-        assert_eq!(
-            cleanups.get(),
-            1,
-            "cleanup must run exactly once on map error"
-        );
+        assert_eq!(cleanups.get(), 1, "cleanup must run exactly once on map error");
         let msg = format!("{err:#}");
         assert!(
             msg.contains("mmap failed"),
@@ -1564,8 +1485,7 @@ mod tests {
     #[test]
     fn xshm_same_display_unsupported_blocked_before_retry_deadline() {
         let t0 = Instant::now();
-        let mut state =
-            XShmState::unsupported_after_init_failure(":0".into(), "connect refused".into(), t0);
+        let mut state = XShmState::unsupported_after_init_failure(":0".into(), "connect refused".into(), t0);
         let before = t0 + Duration::from_secs(29);
         let err = state
             .consume_init_backoff(":0", before)
@@ -1590,11 +1510,7 @@ mod tests {
     #[test]
     fn xshm_same_display_unsupported_becomes_uninit_at_retry_deadline() {
         let t0 = Instant::now();
-        let mut state = XShmState::unsupported_after_init_failure(
-            ":0".into(),
-            "shm_query_version failed".into(),
-            t0,
-        );
+        let mut state = XShmState::unsupported_after_init_failure(":0".into(), "shm_query_version failed".into(), t0);
         let at_deadline = t0 + XSHM_INIT_RETRY_BACKOFF;
         state
             .consume_init_backoff(":0", at_deadline)
@@ -1608,8 +1524,7 @@ mod tests {
     #[test]
     fn xshm_same_display_unsupported_becomes_uninit_after_retry_deadline() {
         let t0 = Instant::now();
-        let mut state =
-            XShmState::unsupported_after_init_failure(":1".into(), "extension missing".into(), t0);
+        let mut state = XShmState::unsupported_after_init_failure(":1".into(), "extension missing".into(), t0);
         let after = t0 + XSHM_INIT_RETRY_BACKOFF + Duration::from_millis(1);
         state
             .consume_init_backoff(":1", after)
@@ -1620,8 +1535,7 @@ mod tests {
     #[test]
     fn xshm_different_display_unsupported_is_immediately_probeable() {
         let t0 = Instant::now();
-        let mut state =
-            XShmState::unsupported_after_init_failure(":0".into(), "init failed on :0".into(), t0);
+        let mut state = XShmState::unsupported_after_init_failure(":0".into(), "init failed on :0".into(), t0);
         // Still well inside the 30s window for :0.
         let now = t0 + Duration::from_secs(1);
         state
@@ -1642,8 +1556,7 @@ mod tests {
         );
         // Explicit counter-check: constructing init-failure Unsupported is a
         // different path and must remain distinct from capture retry policy.
-        let init_fail =
-            XShmState::unsupported_after_init_failure(":0".into(), "init".into(), Instant::now());
+        let init_fail = XShmState::unsupported_after_init_failure(":0".into(), "init".into(), Instant::now());
         assert!(matches!(init_fail, XShmState::Unsupported { .. }));
         assert!(!matches!(
             XShmState::after_capture_retry_failure(),
@@ -1655,8 +1568,7 @@ mod tests {
     fn xshm_success_short_circuits_other_linux_capture_backends() {
         use std::rc::Rc;
 
-        let png = ramulus_computer_core::image_utils::encode_rgba_to_png(&[255, 0, 0, 255], 1, 1)
-            .expect("1x1 PNG");
+        let png = ramulus_computer_core::image_utils::encode_rgba_to_png(&[255, 0, 0, 255], 1, 1).expect("1x1 PNG");
         assert!(!png.is_empty());
 
         let xshm_calls = Rc::new(Cell::new(0u32));
@@ -1709,13 +1621,8 @@ mod tests {
     #[test]
     fn empty_fast_paths_fall_through_to_imagemagick() {
         let png = vec![1, 2, 3];
-        let result = capture_window_with_backends(
-            42,
-            |_| Ok(Vec::new()),
-            |_| Ok(Vec::new()),
-            |_| Ok(png.clone()),
-        )
-        .expect("fallback succeeds");
+        let result = capture_window_with_backends(42, |_| Ok(Vec::new()), |_| Ok(Vec::new()), |_| Ok(png.clone()))
+            .expect("fallback succeeds");
         assert_eq!(result, png);
     }
 
@@ -1931,15 +1838,9 @@ mod tests {
                     flags: ColorFlag::RED | ColorFlag::GREEN | ColorFlag::BLUE,
                 })
                 .collect();
-            fixture
-                .conn
-                .store_colors(colormap, &colors)
-                .unwrap()
-                .check()
-                .unwrap();
+            fixture.conn.store_colors(colormap, &colors).unwrap().check().unwrap();
             for frame in [
-                shm.capture_raw(u64::from(window))
-                    .expect("DirectColor SHM capture"),
+                shm.capture_raw(u64::from(window)).expect("DirectColor SHM capture"),
                 xget.capture_raw(u64::from(window))
                     .expect("DirectColor XGetImage capture"),
             ] {
@@ -1966,23 +1867,12 @@ mod tests {
                 }
             }
         }
-        fixture
-            .conn
-            .destroy_window(window)
-            .unwrap()
-            .check()
-            .unwrap();
-        fixture
-            .conn
-            .free_colormap(colormap)
-            .unwrap()
-            .check()
-            .unwrap();
+        fixture.conn.destroy_window(window).unwrap().check().unwrap();
+        fixture.conn.free_colormap(colormap).unwrap().check().unwrap();
     }
 
     fn raw_frame_png(frame: RawFrame) -> Vec<u8> {
-        packed_zpixmap_to_png(&frame.data, frame.w, frame.h, frame.decoder)
-            .expect("encode raw frame")
+        packed_zpixmap_to_png(&frame.data, frame.w, frame.h, frame.decoder).expect("encode raw frame")
     }
 
     fn percentile_micros(samples: &mut [u128], percentile: usize) -> u128 {
@@ -2011,19 +1901,11 @@ mod tests {
         const IMPORT_REPEATS: usize = 10;
 
         let display = std::env::var("DISPLAY").expect("DISPLAY must be set");
-        let second_display =
-            std::env::var("CUA_X11_SECOND_DISPLAY").expect("CUA_X11_SECOND_DISPLAY must be set");
-        let restart_display =
-            std::env::var("CUA_X11_RESTART_DISPLAY").expect("CUA_X11_RESTART_DISPLAY must be set");
-        assert_ne!(
-            display, second_display,
-            "tests require distinct DISPLAY values"
-        );
+        let second_display = std::env::var("CUA_X11_SECOND_DISPLAY").expect("CUA_X11_SECOND_DISPLAY must be set");
+        let restart_display = std::env::var("CUA_X11_RESTART_DISPLAY").expect("CUA_X11_RESTART_DISPLAY must be set");
+        assert_ne!(display, second_display, "tests require distinct DISPLAY values");
         assert_ne!(display, restart_display, "restart DISPLAY must be distinct");
-        assert_ne!(
-            second_display, restart_display,
-            "restart DISPLAY must be distinct"
-        );
+        assert_ne!(second_display, restart_display, "restart DISPLAY must be distinct");
         let fixture = create_live_fixture(&display, W1, H1);
         let second_fixture = create_live_fixture(&second_display, W1, H1);
 
@@ -2050,8 +1932,7 @@ mod tests {
             xget.capture_raw(u64::from(fixture.window))
                 .expect("initial XGetImage capture"),
         );
-        let import_png = capture_via_import(u64::from(fixture.window))
-            .expect("initial ImageMagick capture oracle");
+        let import_png = capture_via_import(u64::from(fixture.window)).expect("initial ImageMagick capture oracle");
         let shm_rgba = decode_png_rgba(&shm_png);
         assert_eq!(shm_rgba, decode_png_rgba(&xget_png));
         assert_eq!(shm_rgba, decode_png_rgba(&import_png));
@@ -2082,8 +1963,7 @@ mod tests {
         }
         for _ in 0..IMPORT_REPEATS {
             let started = Instant::now();
-            let _ = capture_via_import(u64::from(fixture.window))
-                .expect("repeated ImageMagick capture");
+            let _ = capture_via_import(u64::from(fixture.window)).expect("repeated ImageMagick capture");
             import_micros.push(started.elapsed().as_micros());
         }
 
@@ -2091,9 +1971,7 @@ mod tests {
             .conn
             .configure_window(
                 fixture.window,
-                &ConfigureWindowAux::new()
-                    .width(u32::from(W2))
-                    .height(u32::from(H2)),
+                &ConfigureWindowAux::new().width(u32::from(W2)).height(u32::from(H2)),
             )
             .expect("resize request")
             .check()
@@ -2107,16 +1985,9 @@ mod tests {
             xget.capture_raw(u64::from(fixture.window))
                 .expect("resized XGetImage capture"),
         );
-        let resized_import = capture_via_import(u64::from(fixture.window))
-            .expect("resized ImageMagick capture oracle");
-        assert_eq!(
-            decode_png_rgba(&resized_shm),
-            decode_png_rgba(&resized_xget)
-        );
-        assert_eq!(
-            decode_png_rgba(&resized_shm),
-            decode_png_rgba(&resized_import)
-        );
+        let resized_import = capture_via_import(u64::from(fixture.window)).expect("resized ImageMagick capture oracle");
+        assert_eq!(decode_png_rgba(&resized_shm), decode_png_rgba(&resized_xget));
+        assert_eq!(decode_png_rgba(&resized_shm), decode_png_rgba(&resized_import));
         assert_eq!(
             ramulus_computer_core::image_utils::png_dimensions(&resized_shm).unwrap(),
             (u32::from(W2), u32::from(H2))
@@ -2176,21 +2047,14 @@ mod tests {
         let mut restart_server = XvfbServer::start(&restart_display);
         let restart_fixture = create_live_fixture(&restart_display, W1, H1);
         let mut restart_state = XShmState::Uninit;
-        capture_raw_via_xshm_state(
-            &mut restart_state,
-            &restart_display,
-            u64::from(restart_fixture.window),
-        )
-        .expect("initial capture on restart DISPLAY");
+        capture_raw_via_xshm_state(&mut restart_state, &restart_display, u64::from(restart_fixture.window))
+            .expect("initial capture on restart DISPLAY");
         restart_server.stop();
-        let disconnected = match capture_raw_via_xshm_state(
-            &mut restart_state,
-            &restart_display,
-            u64::from(restart_fixture.window),
-        ) {
-            Ok(_) => panic!("capture must fail while restart DISPLAY is down"),
-            Err(error) => error,
-        };
+        let disconnected =
+            match capture_raw_via_xshm_state(&mut restart_state, &restart_display, u64::from(restart_fixture.window)) {
+                Ok(_) => panic!("capture must fail while restart DISPLAY is down"),
+                Err(error) => error,
+            };
         assert!(
             format!("{disconnected:#}").contains("capture failed after reconnect"),
             "unexpected disconnect error: {disconnected:#}"
@@ -2208,17 +2072,14 @@ mod tests {
             )
             .expect("capture after same-DISPLAY server restart"),
         );
-        let mut restarted_xget = XGetImageSession::connect(restart_display.clone())
-            .expect("connect restarted XGetImage");
+        let mut restarted_xget =
+            XGetImageSession::connect(restart_display.clone()).expect("connect restarted XGetImage");
         let restarted_xget = raw_frame_png(
             restarted_xget
                 .capture_raw(u64::from(restarted_fixture.window))
                 .expect("XGetImage capture after server restart"),
         );
-        assert_eq!(
-            decode_png_rgba(&restarted_shm),
-            decode_png_rgba(&restarted_xget)
-        );
+        assert_eq!(decode_png_rgba(&restarted_shm), decode_png_rgba(&restarted_xget));
         drop(restart_state);
         drop(restarted_fixture);
         restart_server.stop();
@@ -2263,14 +2124,8 @@ mod tests {
     #[test]
     fn rect_intersection_clips_to_the_screen() {
         let screen = rect(0, 0, 100, 50);
-        assert_eq!(
-            rect(-10, 40, 30, 30).intersect(screen),
-            Some(rect(0, 40, 20, 10))
-        );
-        assert_eq!(
-            rect(90, -5, 20, 10).intersect(screen),
-            Some(rect(90, 0, 10, 5))
-        );
+        assert_eq!(rect(-10, 40, 30, 30).intersect(screen), Some(rect(0, 40, 20, 10)));
+        assert_eq!(rect(90, -5, 20, 10).intersect(screen), Some(rect(90, 0, 10, 5)));
         assert_eq!(rect(100, 0, 10, 10).intersect(screen), None);
         assert_eq!(rect(-20, 0, 20, 10).intersect(screen), None);
     }
@@ -2337,53 +2192,41 @@ mod tests {
     #[test]
     fn window_races_are_told_apart_from_other_read_failures() {
         let x11_error = |error_kind| {
-            anyhow::Error::from(x11rb::errors::ReplyError::X11Error(
-                x11rb::x11_utils::X11Error {
-                    error_kind,
-                    error_code: 0,
-                    sequence: 2,
-                    bad_value: 0,
-                    minor_opcode: 0,
-                    major_opcode: 73,
-                    extension_name: None,
-                    request_name: Some("GetImage"),
-                },
-            ))
+            anyhow::Error::from(x11rb::errors::ReplyError::X11Error(x11rb::x11_utils::X11Error {
+                error_kind,
+                error_code: 0,
+                sequence: 2,
+                bad_value: 0,
+                minor_opcode: 0,
+                major_opcode: 73,
+                extension_name: None,
+                request_name: Some("GetImage"),
+            }))
         };
         use x11rb::protocol::ErrorKind;
         for gone in [ErrorKind::Match, ErrorKind::Window, ErrorKind::Drawable] {
             assert!(is_window_gone(&x11_error(gone)), "{gone:?}");
         }
         assert!(!is_window_gone(&x11_error(ErrorKind::Alloc)));
-        assert!(!is_window_gone(&anyhow!(
-            "unknown X11 visual 0x42 for depth 32"
-        )));
+        assert!(!is_window_gone(&anyhow!("unknown X11 visual 0x42 for depth 32")));
     }
 
     #[test]
     fn only_a_badmatch_reply_marks_the_root_unreadable() {
         let x11_error = |error_kind, error_code| {
-            anyhow::Error::from(x11rb::errors::ReplyError::X11Error(
-                x11rb::x11_utils::X11Error {
-                    error_kind,
-                    error_code,
-                    sequence: 2,
-                    bad_value: 1242,
-                    minor_opcode: 0,
-                    major_opcode: 73,
-                    extension_name: None,
-                    request_name: Some("GetImage"),
-                },
-            ))
+            anyhow::Error::from(x11rb::errors::ReplyError::X11Error(x11rb::x11_utils::X11Error {
+                error_kind,
+                error_code,
+                sequence: 2,
+                bad_value: 1242,
+                minor_opcode: 0,
+                major_opcode: 73,
+                extension_name: None,
+                request_name: Some("GetImage"),
+            }))
         };
-        assert!(is_root_unreadable(&x11_error(
-            x11rb::protocol::ErrorKind::Match,
-            8
-        )));
-        assert!(!is_root_unreadable(&x11_error(
-            x11rb::protocol::ErrorKind::Drawable,
-            9
-        )));
+        assert!(is_root_unreadable(&x11_error(x11rb::protocol::ErrorKind::Match, 8)));
+        assert!(!is_root_unreadable(&x11_error(x11rb::protocol::ErrorKind::Drawable, 9)));
         assert!(!is_root_unreadable(&anyhow!("connection reset")));
     }
 
@@ -2462,10 +2305,7 @@ mod tests {
             .to_rgb8();
         assert_eq!(
             image.dimensions(),
-            (
-                u32::from(screen.width_in_pixels),
-                u32::from(screen.height_in_pixels)
-            )
+            (u32::from(screen.width_in_pixels), u32::from(screen.height_in_pixels))
         );
         let at = |x, y| image.get_pixel(x, y).0;
         assert_eq!(at(41, 31), [0, 255, 0], "bottom window border");

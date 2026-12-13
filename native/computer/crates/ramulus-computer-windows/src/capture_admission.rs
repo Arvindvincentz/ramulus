@@ -4,8 +4,8 @@
 use std::sync::Arc;
 
 use ramulus_computer_core::capture_runtime::{
-    CaptureActionRequest, CapturePublication, CaptureService, CaptureTarget,
-    EncodedScreenshotDimensions, NativeActionDimensions, ScreenshotToActionTransform,
+    CaptureActionRequest, CapturePublication, CaptureService, CaptureTarget, EncodedScreenshotDimensions,
+    NativeActionDimensions, ScreenshotToActionTransform,
 };
 use serde_json::Value;
 
@@ -85,18 +85,10 @@ impl WindowsCaptureBridge {
         geometry: CaptureGeometry,
     ) -> anyhow::Result<Option<String>> {
         let binding = self.service.binding_from_args(args)?;
-        let encoded_dimensions =
-            EncodedScreenshotDimensions::new(geometry.encoded_width, geometry.encoded_height)?;
-        let native_action_dimensions =
-            NativeActionDimensions::new(geometry.native_width, geometry.native_height)?;
-        let screenshot_to_action = ScreenshotToActionTransform::new(
-            geometry.scale_x,
-            0.0,
-            0.0,
-            geometry.scale_y,
-            0.0,
-            0.0,
-        )?;
+        let encoded_dimensions = EncodedScreenshotDimensions::new(geometry.encoded_width, geometry.encoded_height)?;
+        let native_action_dimensions = NativeActionDimensions::new(geometry.native_width, geometry.native_height)?;
+        let screenshot_to_action =
+            ScreenshotToActionTransform::new(geometry.scale_x, 0.0, 0.0, geometry.scale_y, 0.0, 0.0)?;
         let capture_id = self.service.publish(CapturePublication {
             png_bytes,
             target: target.core(),
@@ -157,16 +149,10 @@ fn live_geometry(target: WindowsCaptureTarget) -> anyhow::Result<CaptureGeometry
             use windows::Win32::Foundation::HWND;
             use windows::Win32::UI::WindowsAndMessaging::{GetWindowThreadProcessId, IsWindow};
             let hwnd = HWND(window_id as usize as *mut std::ffi::c_void);
-            anyhow::ensure!(
-                unsafe { IsWindow(Some(hwnd)).as_bool() },
-                "native window was replaced"
-            );
+            anyhow::ensure!(unsafe { IsWindow(Some(hwnd)).as_bool() }, "native window was replaced");
             let mut owner_pid = 0_u32;
             unsafe { GetWindowThreadProcessId(hwnd, Some(&mut owner_pid)) };
-            anyhow::ensure!(
-                owner_pid == pid,
-                "native window owner changed after capture"
-            );
+            anyhow::ensure!(owner_pid == pid, "native window owner changed after capture");
             crate::capture::screenshot_window_bytes(window_id)?
         }
         WindowsCaptureTarget::PrimaryDesktop => crate::capture::screenshot_display_bytes()?,
@@ -202,10 +188,7 @@ mod tests {
 
     fn publish(bridge: &WindowsCaptureBridge, target: WindowsCaptureTarget) -> String {
         let mut publication_args = args();
-        publication_args
-            .as_object_mut()
-            .unwrap()
-            .remove("capture_id");
+        publication_args.as_object_mut().unwrap().remove("capture_id");
         bridge
             .publish(
                 &publication_args,
@@ -242,21 +225,12 @@ mod tests {
     #[test]
     fn target_mismatch_refuses_before_dispatch() {
         let bridge = WindowsCaptureBridge::new(Arc::new(CaptureService::default()));
-        let capture_id = publish(
-            &bridge,
-            WindowsCaptureTarget::Window {
-                pid: 7,
-                window_id: 70,
-            },
-        );
+        let capture_id = publish(&bridge, WindowsCaptureTarget::Window { pid: 7, window_id: 70 });
         let mut request = args();
         request["capture_id"] = json!(capture_id);
         let admission = bridge.admit_click_with_geometry(
             &request,
-            WindowsCaptureTarget::Window {
-                pid: 7,
-                window_id: 71,
-            },
+            WindowsCaptureTarget::Window { pid: 7, window_id: 71 },
             CaptureGeometry::new(1, 1, 1, 1).unwrap(),
             0.0,
             0.0,
@@ -265,10 +239,7 @@ mod tests {
         if admission.is_ok() {
             dispatches += 1;
         }
-        assert_eq!(
-            admission_error_code(&admission.unwrap_err()),
-            "capture_target_mismatch"
-        );
+        assert_eq!(admission_error_code(&admission.unwrap_err()), "capture_target_mismatch");
         assert_eq!(dispatches, 0);
     }
 
@@ -279,13 +250,8 @@ mod tests {
         let capture_id = publish(&bridge, target);
         let mut request = args();
         request["capture_id"] = json!(capture_id);
-        let admission = bridge.admit_click_with_geometry(
-            &request,
-            target,
-            CaptureGeometry::new(1, 1, 1, 1).unwrap(),
-            5.0,
-            0.0,
-        );
+        let admission =
+            bridge.admit_click_with_geometry(&request, target, CaptureGeometry::new(1, 1, 1, 1).unwrap(), 5.0, 0.0);
         assert_eq!(
             admission_error_code(&admission.unwrap_err()),
             "capture_coordinate_invalid"
@@ -300,21 +266,13 @@ mod tests {
         bridge.service.retire_session_id("capture-test");
         let mut request = args();
         request["capture_id"] = json!(capture_id);
-        let admission = bridge.admit_click_with_geometry(
-            &request,
-            target,
-            CaptureGeometry::new(1, 1, 1, 1).unwrap(),
-            0.0,
-            0.0,
-        );
+        let admission =
+            bridge.admit_click_with_geometry(&request, target, CaptureGeometry::new(1, 1, 1, 1).unwrap(), 0.0, 0.0);
         let mut dispatches = 0;
         if admission.is_ok() {
             dispatches += 1;
         }
-        assert_eq!(
-            admission_error_code(&admission.unwrap_err()),
-            "capture_not_found"
-        );
+        assert_eq!(admission_error_code(&admission.unwrap_err()), "capture_not_found");
         assert_eq!(dispatches, 0);
     }
 
@@ -341,13 +299,8 @@ mod tests {
             "capture_id": capture_id,
             "_session_id": "another-session",
         });
-        let admission = bridge.admit_click_with_geometry(
-            &request,
-            target,
-            CaptureGeometry::new(1, 1, 1, 1).unwrap(),
-            0.0,
-            0.0,
-        );
+        let admission =
+            bridge.admit_click_with_geometry(&request, target, CaptureGeometry::new(1, 1, 1, 1).unwrap(), 0.0, 0.0);
         assert_eq!(
             admission_error_code(&admission.unwrap_err()),
             "capture_generation_mismatch"
@@ -357,38 +310,21 @@ mod tests {
     #[test]
     fn live_resize_refuses_before_dispatch_without_consuming_capture() {
         let bridge = WindowsCaptureBridge::new(Arc::new(CaptureService::default()));
-        let target = WindowsCaptureTarget::Window {
-            pid: 7,
-            window_id: 70,
-        };
+        let target = WindowsCaptureTarget::Window { pid: 7, window_id: 70 };
         let capture_id = publish(&bridge, target);
         let mut request = args();
         request["capture_id"] = json!(capture_id);
         let mut dispatches = 0;
-        let refusal = bridge.admit_click_with_geometry(
-            &request,
-            target,
-            CaptureGeometry::new(1, 1, 2, 1).unwrap(),
-            0.25,
-            0.25,
-        );
+        let refusal =
+            bridge.admit_click_with_geometry(&request, target, CaptureGeometry::new(1, 1, 2, 1).unwrap(), 0.25, 0.25);
         if refusal.is_ok() {
             dispatches += 1;
         }
         assert_eq!(dispatches, 0);
-        assert_eq!(
-            admission_error_code(&refusal.unwrap_err()),
-            "capture_frame_mismatch"
-        );
+        assert_eq!(admission_error_code(&refusal.unwrap_err()), "capture_frame_mismatch");
         assert_eq!(
             bridge
-                .admit_click_with_geometry(
-                    &request,
-                    target,
-                    CaptureGeometry::new(1, 1, 1, 1).unwrap(),
-                    0.25,
-                    0.25,
-                )
+                .admit_click_with_geometry(&request, target, CaptureGeometry::new(1, 1, 1, 1).unwrap(), 0.25, 0.25,)
                 .unwrap(),
             Some((0.25, 0.25))
         );

@@ -74,14 +74,10 @@ impl Tool for MoveCursorTool {
             };
             let (x, y) = (input.x, input.y);
             let (x, y) = super::desktop_screenshot_point(x, y);
-            if let Some(refusal) =
-                super::desktop_pointer_guard::check("move_cursor", &args, vec![(x, y)]).await
-            {
+            if let Some(refusal) = super::desktop_pointer_guard::check("move_cursor", &args, vec![(x, y)]).await {
                 return refusal;
             }
-            let result =
-                tokio::task::spawn_blocking(move || crate::input::mouse::move_cursor_desktop(x, y))
-                    .await;
+            let result = tokio::task::spawn_blocking(move || crate::input::mouse::move_cursor_desktop(x, y)).await;
             let note = if ramulus_computer_core::agent_cursor::overlay_suppressed(
                 &super::cursor_tools::resolve_cursor_key(&args),
             ) {
@@ -95,16 +91,12 @@ impl Tool for MoveCursorTool {
                     .unwrap_or_default()
             };
             return match result {
-                Ok(Ok(())) => ToolResult::text(format!(
-                    "Moved the real desktop pointer to ({x:.1}, {y:.1}).{note}"
-                ))
-                .with_action_record(ActionExecutionRecord::cursor_move(
-                    ActionTransport::MacosCgEventHid,
-                    &args,
-                )),
-                Ok(Err(error)) => {
-                    ToolResult::error(format!("desktop pointer move failed: {error}"))
-                }
+                Ok(Ok(())) => ToolResult::text(format!("Moved the real desktop pointer to ({x:.1}, {y:.1}).{note}"))
+                    .with_action_record(ActionExecutionRecord::cursor_move(
+                        ActionTransport::MacosCgEventHid,
+                        &args,
+                    )),
+                Ok(Err(error)) => ToolResult::error(format!("desktop pointer move failed: {error}")),
                 Err(error) => ToolResult::error(format!("desktop pointer task failed: {error}")),
             };
         }
@@ -123,10 +115,7 @@ impl Tool for MoveCursorTool {
             Err(e) => return e,
         };
         let cursor_id = super::cursor_tools::resolve_cursor_key(&args);
-        crate::cursor::overlay::send_command(
-            cursor_id.clone(),
-            ramulus_computer_overlay::OverlayCommand::Unpin,
-        );
+        crate::cursor::overlay::send_command(cursor_id.clone(), ramulus_computer_overlay::OverlayCommand::Unpin);
 
         self.state.cursor_registry.update_position(&cursor_id, x, y);
         // Drive the DRAWN cursor via the same path as click's animation. A raw
@@ -137,13 +126,9 @@ impl Tool for MoveCursorTool {
         // then glides in, identical to `click`. No-op for an empty (anonymous)
         // key or when the overlay is disabled for this cursor.
         crate::cursor::overlay::animate_cursor_to(cursor_id.clone(), x, y).await;
-        ToolResult::text(format!(
-            "Agent cursor '{cursor_id}' moved to ({x:.1}, {y:.1})."
-        ))
-        .with_action_record(ActionExecutionRecord::cursor_move(
-            ActionTransport::AgentCursorOverlay,
-            &args,
-        ))
+        ToolResult::text(format!("Agent cursor '{cursor_id}' moved to ({x:.1}, {y:.1}).")).with_action_record(
+            ActionExecutionRecord::cursor_move(ActionTransport::AgentCursorOverlay, &args),
+        )
     }
 }
 
@@ -172,11 +157,7 @@ impl MoveCursorTool {
             Err(refusal) => return refusal,
         };
         let (screen_x, screen_y, local_x, local_y) = frame.to_screen(x * ratio, y * ratio);
-        if local_x < 0.0
-            || local_y < 0.0
-            || local_x > frame.bounds.width
-            || local_y > frame.bounds.height
-        {
+        if local_x < 0.0 || local_y < 0.0 || local_x > frame.bounds.width || local_y > frame.bounds.height {
             return ToolResult::error(format!(
                 "move_cursor: window-local point ({local_x:.1}, {local_y:.1}) pt lies outside \
                  window {wid}'s {:.0}×{:.0} pt frame. Re-read coordinates from a fresh \
@@ -205,18 +186,15 @@ impl MoveCursorTool {
         }
         // Background app: try the hover routes that leave the real pointer alone.
         let chromium = tokio::task::spawn_blocking(move || {
-            super::type_text::is_chromium_identity(
-                &crate::apps::bundle_id_for_pid(pid).unwrap_or_default(),
-            )
+            super::type_text::is_chromium_identity(&crate::apps::bundle_id_for_pid(pid).unwrap_or_default())
         })
         .await
         .unwrap_or(false);
-        let ax = tokio::task::spawn_blocking(move || {
-            crate::input::hover::reveal_alternate_ui(pid, wid, screen_x, screen_y)
-        })
-        .await
-        .ok()
-        .flatten();
+        let ax =
+            tokio::task::spawn_blocking(move || crate::input::hover::reveal_alternate_ui(pid, wid, screen_x, screen_y))
+                .await
+                .ok()
+                .flatten();
         if let Some(reveal) = ax {
             let label = if reveal.label.is_empty() {
                 String::new()
@@ -383,10 +361,7 @@ mod tests {
             .contains("refuses unless delivery_mode is \"foreground\""));
         assert!(def.description.contains("browser_pointer hover"));
         let mode = &def.input_schema["properties"]["delivery_mode"];
-        assert_eq!(
-            mode["enum"],
-            serde_json::json!(["background", "foreground"])
-        );
+        assert_eq!(mode["enum"], serde_json::json!(["background", "foreground"]));
     }
 
     #[test]

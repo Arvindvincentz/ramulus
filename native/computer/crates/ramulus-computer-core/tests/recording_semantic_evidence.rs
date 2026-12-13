@@ -5,8 +5,7 @@ use ramulus_computer_core::action_record::{
     ActionEffect, ActionExecutionRecord, ActionTransport, ActualDelivery, RequestedDelivery,
 };
 use ramulus_computer_core::recording::{
-    set_ax_snapshot_fn, set_element_bounds_fn, set_screenshot_fn, RecordingCaller,
-    RecordingSession, StopBy,
+    set_ax_snapshot_fn, set_element_bounds_fn, set_screenshot_fn, RecordingCaller, RecordingSession, StopBy,
 };
 use serde_json::{json, Value};
 
@@ -44,9 +43,7 @@ fn macos_semantic_activation_without_a_point_preserves_truth_without_a_marker() 
     recording.stop(StopBy::Anyone).unwrap();
 
     let turn = directory.path().join("turn-00001");
-    let read_json = |name: &str| -> Value {
-        serde_json::from_slice(&std::fs::read(turn.join(name)).unwrap()).unwrap()
-    };
+    let read_json = |name: &str| -> Value { serde_json::from_slice(&std::fs::read(turn.join(name)).unwrap()).unwrap() };
     let recorded = read_json("action.json");
     let evidence = read_json("evidence.json");
     assert_eq!(recorded["action_truth"]["transport"], "macos_ax_action");

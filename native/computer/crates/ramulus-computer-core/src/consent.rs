@@ -130,9 +130,7 @@ impl ApprovalBroker {
     }
 
     pub fn provider_id(&self) -> Option<&'static str> {
-        self.provider
-            .as_ref()
-            .map(|provider| provider.provider_id())
+        self.provider.as_ref().map(|provider| provider.provider_id())
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -304,11 +302,7 @@ pub struct ProtectedResourceOwnershipStore {
 }
 
 impl ProtectedResourceOwnershipStore {
-    pub fn mark_driver_owned_process(
-        &self,
-        session: &str,
-        fingerprint: crate::browser::ProcessFingerprint,
-    ) {
+    pub fn mark_driver_owned_process(&self, session: &str, fingerprint: crate::browser::ProcessFingerprint) {
         self.processes_by_session
             .lock()
             .unwrap()
@@ -341,11 +335,7 @@ impl ProtectedResourceOwnershipStore {
 
     /// Re-prove ownership against a fresh platform fingerprint. Identity drift
     /// is terminal for the record and removes it immediately.
-    pub fn reprove_driver_owned_process(
-        &self,
-        session: &str,
-        current: &crate::browser::ProcessFingerprint,
-    ) -> bool {
+    pub fn reprove_driver_owned_process(&self, session: &str, current: &crate::browser::ProcessFingerprint) -> bool {
         let mut sessions = self.processes_by_session.lock().unwrap();
         let Some(processes) = sessions.get_mut(session) else {
             return false;
@@ -407,9 +397,7 @@ impl ProtectedResourceGrants {
             .iter()
             .find(|descriptor| descriptor.id == adapter_id)
             .ok_or_else(|| {
-                ConsentError::Provider(format!(
-                    "protected resource adapter '{adapter_id}' is not registered"
-                ))
+                ConsentError::Provider(format!("protected resource adapter '{adapter_id}' is not registered"))
             })?;
         if let Some(manifest) = context.capability_manifest() {
             manifest
@@ -418,10 +406,7 @@ impl ProtectedResourceGrants {
         }
         let profile_behavior = if adapter_id == "process_control"
             && context.mode() == PermissionMode::Standard
-            && resource
-                .get("driver_owned")
-                .and_then(Value::as_bool)
-                .unwrap_or(false)
+            && resource.get("driver_owned").and_then(Value::as_bool).unwrap_or(false)
         {
             // Standard's process-control capability is ownership-dependent:
             // an attested runtime-launched process remains available, while a
@@ -441,9 +426,7 @@ impl ProtectedResourceGrants {
             }
             ModeBehavior::AllowWithoutGrant => {
                 context.capability_manifest().ok_or_else(|| {
-                    ConsentError::BoundedResource(
-                        "bounded mode has no approved capability manifest".to_owned(),
-                    )
+                    ConsentError::BoundedResource("bounded mode has no approved capability manifest".to_owned())
                 })?;
                 return Ok(None);
             }
@@ -454,12 +437,7 @@ impl ProtectedResourceGrants {
         let episode = episode_status(identity.lifecycle());
         let cacheable = matches!(episode, EpisodeStatus::Absent | EpisodeStatus::Live(_));
         let resource_digest = digest_resource(adapter_id, &resource);
-        let key = resource_grant_key(
-            identity,
-            live_episode(episode),
-            adapter_id,
-            &resource_digest,
-        );
+        let key = resource_grant_key(identity, live_episode(episode), adapter_id, &resource_digest);
         if cacheable {
             if let Some(grant) = self.lookup(&key, context) {
                 return Ok(Some(grant));
@@ -707,10 +685,7 @@ mod tests {
             "test.protected-provider"
         }
 
-        async fn request_consent(
-            &self,
-            request: &ConsentRequest,
-        ) -> Result<ProviderDecision, String> {
+        async fn request_consent(&self, request: &ConsentRequest) -> Result<ProviderDecision, String> {
             self.requests.fetch_add(1, Ordering::SeqCst);
             Ok(ProviderDecision {
                 action: self.action,
@@ -743,9 +718,7 @@ mod tests {
         )
     }
 
-    fn authorization_context(
-        mode: PermissionMode,
-    ) -> Arc<crate::session_authorization::EffectiveAuthorizationContext> {
+    fn authorization_context(mode: PermissionMode) -> Arc<crate::session_authorization::EffectiveAuthorizationContext> {
         let ceiling = crate::session_authorization::SessionModeCeiling::for_trusted_sessions(
             [mode],
             mode == PermissionMode::Unrestricted,
@@ -826,9 +799,8 @@ mod tests {
 
     #[test]
     fn provider_identity_is_runtime_scoped() {
-        let with_provider = crate::tool::ToolRegistry::new_with_protected_consent_provider(Some(
-            provider(ConsentAction::Accept),
-        ));
+        let with_provider =
+            crate::tool::ToolRegistry::new_with_protected_consent_provider(Some(provider(ConsentAction::Accept)));
         let without_provider = crate::tool::ToolRegistry::new();
 
         assert_eq!(
@@ -925,8 +897,7 @@ mod tests {
     async fn capability_manifest_resources_narrow_standard_and_unrestricted_without_prompting() {
         for mode in [PermissionMode::Standard, PermissionMode::Unrestricted] {
             let provider = provider(ConsentAction::Accept);
-            let grants =
-                ProtectedResourceGrants::new(Arc::new(ApprovalBroker::new(Some(provider.clone()))));
+            let grants = ProtectedResourceGrants::new(Arc::new(ApprovalBroker::new(Some(provider.clone()))));
             let context = authorization_context_with_manifest(mode);
 
             assert!(grants
@@ -971,10 +942,7 @@ mod tests {
             "test.gated-provider"
         }
 
-        async fn request_consent(
-            &self,
-            request: &ConsentRequest,
-        ) -> Result<ProviderDecision, String> {
+        async fn request_consent(&self, request: &ConsentRequest) -> Result<ProviderDecision, String> {
             self.requests.fetch_add(1, Ordering::SeqCst);
             self.gate.acquire().await.unwrap().forget();
             Ok(ProviderDecision {
@@ -989,9 +957,9 @@ mod tests {
             gate: tokio::sync::Semaphore::new(0),
             requests: AtomicU64::new(0),
         });
-        let grants = Arc::new(ProtectedResourceGrants::new(Arc::new(ApprovalBroker::new(
-            Some(provider.clone()),
-        ))));
+        let grants = Arc::new(ProtectedResourceGrants::new(Arc::new(ApprovalBroker::new(Some(
+            provider.clone(),
+        )))));
         (provider, grants)
     }
 
@@ -1093,10 +1061,7 @@ mod tests {
         // Its next episode is asked again.
         assert!(start_episode(&session));
         provider.gate.add_permits(1);
-        assert!(ask_history(&grants, &context, &caller)
-            .await
-            .unwrap()
-            .is_some());
+        assert!(ask_history(&grants, &context, &caller).await.unwrap().is_some());
         assert_eq!(provider.requests.load(Ordering::SeqCst), 2);
         for session in [&other, &session] {
             crate::session::end_session(session);
@@ -1107,8 +1072,7 @@ mod tests {
     #[tokio::test]
     async fn an_approval_for_an_already_ended_episode_covers_one_call() {
         let provider = provider(ConsentAction::Accept);
-        let grants =
-            ProtectedResourceGrants::new(Arc::new(ApprovalBroker::new(Some(provider.clone()))));
+        let grants = ProtectedResourceGrants::new(Arc::new(ApprovalBroker::new(Some(provider.clone()))));
         let context = authorization_context(PermissionMode::Standard);
         let caller = identity(&context, "public-ended-before-consent");
         let session = caller.lifecycle().unwrap().to_owned();
@@ -1137,8 +1101,7 @@ mod tests {
     #[tokio::test]
     async fn a_grant_is_reused_within_its_episode_only() {
         let provider = provider(ConsentAction::Accept);
-        let grants =
-            ProtectedResourceGrants::new(Arc::new(ApprovalBroker::new(Some(provider.clone()))));
+        let grants = ProtectedResourceGrants::new(Arc::new(ApprovalBroker::new(Some(provider.clone()))));
         let context = authorization_context(PermissionMode::Standard);
         let caller = identity(&context, "public-episode-reuse");
         let session = caller.lifecycle().unwrap().to_owned();
@@ -1172,8 +1135,7 @@ mod tests {
     #[tokio::test]
     async fn grant_keys_resolve_from_the_dispatch_identity() {
         let provider = provider(ConsentAction::Accept);
-        let grants =
-            ProtectedResourceGrants::new(Arc::new(ApprovalBroker::new(Some(provider.clone()))));
+        let grants = ProtectedResourceGrants::new(Arc::new(ApprovalBroker::new(Some(provider.clone()))));
         let context = authorization_context(PermissionMode::Standard);
         let authorize = |identity: DispatchIdentity| {
             let grants = &grants;
@@ -1210,9 +1172,7 @@ mod tests {
 
         // Ending a session revokes every grant its lifecycle id holds, and
         // only those. A transport id is not a session end.
-        assert!(grants
-            .revoke_session(a_over_one.transport().unwrap())
-            .is_empty());
+        assert!(grants.revoke_session(a_over_one.transport().unwrap()).is_empty());
         let revoked = grants.revoke_session(a_over_one.lifecycle().unwrap());
         assert_eq!(revoked.len(), 2);
         assert!(!first.is_live());
@@ -1225,8 +1185,7 @@ mod tests {
     #[tokio::test]
     async fn reserved_argument_keys_cannot_select_another_sessions_grant() {
         let provider = provider(ConsentAction::Accept);
-        let grants =
-            ProtectedResourceGrants::new(Arc::new(ApprovalBroker::new(Some(provider.clone()))));
+        let grants = ProtectedResourceGrants::new(Arc::new(ApprovalBroker::new(Some(provider.clone()))));
         let context = authorization_context(PermissionMode::Standard);
         let victim = identity_over(&context, "victim", Some("victim-transport"));
         grants

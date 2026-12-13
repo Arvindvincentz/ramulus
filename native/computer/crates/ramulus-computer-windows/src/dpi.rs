@@ -23,8 +23,7 @@ use windows::Win32::UI::HiDpi::{
 /// in either case, because Windows would virtualize capture and input
 /// coordinates.
 pub fn use_per_monitor_v2_for_current_thread() -> Result<(), String> {
-    let previous =
-        unsafe { SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) };
+    let previous = unsafe { SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) };
     if previous.0.is_null() {
         return Err(format!(
             "SetThreadDpiAwarenessContext(PER_MONITOR_AWARE_V2) failed: {}",
@@ -78,9 +77,7 @@ mod tests {
                 .join()
                 .unwrap();
             assert_eq!(child, Ok(true));
-            assert!(unsafe {
-                AreDpiAwarenessContextsEqual(host_dpi, GetThreadDpiAwarenessContext()).as_bool()
-            });
+            assert!(unsafe { AreDpiAwarenessContextsEqual(host_dpi, GetThreadDpiAwarenessContext()).as_bool() });
         })
         .join()
         .unwrap();

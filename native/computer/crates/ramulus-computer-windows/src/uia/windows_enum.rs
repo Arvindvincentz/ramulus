@@ -26,13 +26,11 @@ use windows::Win32::System::Com::{
 };
 use windows::Win32::System::Variant::VT_BSTR;
 use windows::Win32::UI::Accessibility::{
-    CUIAutomation, IUIAutomation, IUIAutomationElement, IUIAutomationInvokePattern,
-    IUIAutomationTogglePattern, TreeScope_Children, TreeScope_Subtree,
-    UIA_AcceleratorKeyPropertyId, UIA_ButtonControlTypeId, UIA_CheckBoxControlTypeId,
-    UIA_HyperlinkControlTypeId, UIA_InvokePatternId, UIA_ListItemControlTypeId,
-    UIA_MenuItemControlTypeId, UIA_RadioButtonControlTypeId, UIA_SplitButtonControlTypeId,
-    UIA_TabItemControlTypeId, UIA_TogglePatternId, UIA_TreeItemControlTypeId, UIA_CONTROLTYPE_ID,
-    UIA_PROPERTY_ID,
+    CUIAutomation, IUIAutomation, IUIAutomationElement, IUIAutomationInvokePattern, IUIAutomationTogglePattern,
+    TreeScope_Children, TreeScope_Subtree, UIA_AcceleratorKeyPropertyId, UIA_ButtonControlTypeId,
+    UIA_CheckBoxControlTypeId, UIA_HyperlinkControlTypeId, UIA_InvokePatternId, UIA_ListItemControlTypeId,
+    UIA_MenuItemControlTypeId, UIA_RadioButtonControlTypeId, UIA_SplitButtonControlTypeId, UIA_TabItemControlTypeId,
+    UIA_TogglePatternId, UIA_TreeItemControlTypeId, UIA_CONTROLTYPE_ID, UIA_PROPERTY_ID,
 };
 
 /// HRESULT for "COM already initialized in another mode on this thread."
@@ -163,10 +161,7 @@ where
 /// Run a focused-document probe for `target`. The error carries whether the
 /// probe it concerns is for `target`: always for a timeout, and for `Busy`
 /// only when the probe still holding the gate was admitted for that window.
-pub(crate) fn run_focused_document_uia<T, F>(
-    target: u64,
-    f: F,
-) -> Result<T, (UiaDeadlineError, bool)>
+pub(crate) fn run_focused_document_uia<T, F>(target: u64, f: F) -> Result<T, (UiaDeadlineError, bool)>
 where
     T: Send + 'static,
     F: FnOnce(Arc<AtomicBool>) -> T + Send + 'static,
@@ -177,9 +172,7 @@ where
     static ADMITTED_TARGET: Mutex<u64> = Mutex::new(0);
     const FOCUSED_DOCUMENT_PROBE_TIMEOUT: Duration = Duration::from_secs(2);
     let permit = {
-        let mut admitted = ADMITTED_TARGET
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
+        let mut admitted = ADMITTED_TARGET.lock().unwrap_or_else(PoisonError::into_inner);
         let Some(permit) = GATE
             .get_or_init(|| Arc::new(SingleFlight::new(Duration::ZERO)))
             .try_acquire()
@@ -266,8 +259,7 @@ pub(crate) fn probe_desktop_availability() -> Result<(), String> {
 fn probe_desktop_availability_unbounded() -> Result<(), String> {
     // Declared first so UIA interfaces are released before COM is uninitialized.
     let _com = ComInit::new();
-    let automation =
-        get_uia().ok_or_else(|| "CoCreateInstance(CUIAutomation) failed".to_owned())?;
+    let automation = get_uia().ok_or_else(|| "CoCreateInstance(CUIAutomation) failed".to_owned())?;
     unsafe {
         let root = automation
             .GetRootElement()
@@ -348,9 +340,7 @@ fn is_coord_independent_action(elem: &IUIAutomationElement) -> windows::core::Re
     ))
 }
 
-fn point_pattern_available<T>(
-    result: windows::core::Result<T>,
-) -> Result<bool, PointInvokeOutcome> {
+fn point_pattern_available<T>(result: windows::core::Result<T>) -> Result<bool, PointInvokeOutcome> {
     match result {
         Ok(_) => Ok(true),
         // GetCurrentPattern returns a null interface for an unsupported pattern;
@@ -358,8 +348,7 @@ fn point_pattern_available<T>(
         Err(error)
             if error.code().is_ok()
                 || error.code() == windows::Win32::Foundation::E_NOINTERFACE
-                || error.code().0 as u32
-                    == windows::Win32::UI::Accessibility::UIA_E_NOTSUPPORTED =>
+                || error.code().0 as u32 == windows::Win32::UI::Accessibility::UIA_E_NOTSUPPORTED =>
         {
             Ok(false)
         }
@@ -456,18 +445,16 @@ fn try_invoke_in_window_at_point_unbounded(
             // Invoke does nothing on them, only Expand opens the submenu.
             // (See FreeCAD finding 2026-05-21: clicking File menu via Invoke
             // returned ✅ but the menu never opened.)
-            let has_invoke =
-                match point_pattern_available(elem.GetCurrentPattern(UIA_InvokePatternId)) {
-                    Ok(available) => available,
-                    Err(outcome) => return outcome,
-                };
-            let has_expand =
-                match point_pattern_available(elem.GetCurrentPattern(
-                    windows::Win32::UI::Accessibility::UIA_ExpandCollapsePatternId,
-                )) {
-                    Ok(available) => available,
-                    Err(outcome) => return outcome,
-                };
+            let has_invoke = match point_pattern_available(elem.GetCurrentPattern(UIA_InvokePatternId)) {
+                Ok(available) => available,
+                Err(outcome) => return outcome,
+            };
+            let has_expand = match point_pattern_available(
+                elem.GetCurrentPattern(windows::Win32::UI::Accessibility::UIA_ExpandCollapsePatternId),
+            ) {
+                Ok(available) => available,
+                Err(outcome) => return outcome,
+            };
             if !has_invoke && !has_expand {
                 continue;
             }
@@ -519,8 +506,7 @@ fn try_invoke_in_window_at_point_unbounded(
         // in that case. Pure-Invoke leaves (buttons, links, etc.) go
         // through Invoke as before.
         let winner_has_expand = match point_pattern_available(
-            winner
-                .GetCurrentPattern(windows::Win32::UI::Accessibility::UIA_ExpandCollapsePatternId),
+            winner.GetCurrentPattern(windows::Win32::UI::Accessibility::UIA_ExpandCollapsePatternId),
         ) {
             Ok(available) => available,
             Err(outcome) => return outcome,
@@ -537,11 +523,10 @@ fn try_invoke_in_window_at_point_unbounded(
             }
             if winner_has_expand {
                 // A failed activation may already have taken effect. Do not replay it.
-                if let Ok(pat) = winner.GetCurrentPattern(
-                    windows::Win32::UI::Accessibility::UIA_ExpandCollapsePatternId,
-                ) {
-                    if let Ok(ec) = pat
-                        .cast::<windows::Win32::UI::Accessibility::IUIAutomationExpandCollapsePattern>()
+                if let Ok(pat) =
+                    winner.GetCurrentPattern(windows::Win32::UI::Accessibility::UIA_ExpandCollapsePatternId)
+                {
+                    if let Ok(ec) = pat.cast::<windows::Win32::UI::Accessibility::IUIAutomationExpandCollapsePattern>()
                     {
                         if cancelled.load(Ordering::Acquire) {
                             return Timeout;
@@ -606,17 +591,14 @@ fn try_invoke_accelerator_in_window_unbounded(
     if hwnd == 0 {
         bail!("invalid target hwnd 0");
     }
-    let target = canonical_accelerator(combo)
-        .ok_or_else(|| anyhow::anyhow!("invalid accelerator combo `{combo}`"))?;
+    let target = canonical_accelerator(combo).ok_or_else(|| anyhow::anyhow!("invalid accelerator combo `{combo}`"))?;
     let uia = get_uia().ok_or_else(|| anyhow::anyhow!("UI Automation is unavailable"))?;
 
     unsafe {
         let root = uia
             .ElementFromHandle(HWND(hwnd as *mut _))
             .with_context(|| format!("ElementFromHandle(0x{hwnd:x}) failed"))?;
-        let cond = uia
-            .CreateTrueCondition()
-            .context("CreateTrueCondition failed")?;
+        let cond = uia.CreateTrueCondition().context("CreateTrueCondition failed")?;
         let arr = root
             .FindAll(TreeScope_Subtree, &cond)
             .with_context(|| format!("FindAll(TreeScope_Subtree) on 0x{hwnd:x} failed"))?;
@@ -636,17 +618,14 @@ fn try_invoke_accelerator_in_window_unbounded(
             };
             // Primary match: the UIA AcceleratorKey property — the conventional
             // place a WinUI / XAML control advertises its shortcut.
-            let mut accelerator: Option<String> =
-                read_current_bstr(&elem, UIA_AcceleratorKeyPropertyId);
+            let mut accelerator: Option<String> = read_current_bstr(&elem, UIA_AcceleratorKeyPropertyId);
             // Fallback match: many shipping XAML apps (e.g. modern Notepad)
             // don't set AcceleratorKey at all and instead encode the shortcut
             // in the visible element name as a parenthetical hint like
             // "Bold (Ctrl+B)". Scan the Name property for that pattern so
             // toolbar buttons remain reachable via hotkey.
             if accelerator.is_none() {
-                if let Some(name) =
-                    read_current_bstr(&elem, windows::Win32::UI::Accessibility::UIA_NamePropertyId)
-                {
+                if let Some(name) = read_current_bstr(&elem, windows::Win32::UI::Accessibility::UIA_NamePropertyId) {
                     if let Some(extracted) = extract_shortcut_from_name(&name) {
                         accelerator = Some(extracted);
                     }
@@ -701,10 +680,7 @@ fn try_invoke_accelerator_in_window_unbounded(
     }
 }
 
-fn read_current_bstr(
-    element: &IUIAutomationElement,
-    property_id: UIA_PROPERTY_ID,
-) -> Option<String> {
+fn read_current_bstr(element: &IUIAutomationElement, property_id: UIA_PROPERTY_ID) -> Option<String> {
     unsafe {
         let variant = element.GetCurrentPropertyValue(property_id).ok()?;
         if variant.vt() == VT_BSTR {
@@ -858,11 +834,7 @@ fn extract_shortcut_from_name(name: &str) -> Option<String> {
 
 /// Hit chain (nearest first), each node's bounds `[x, y, w, h]`, and whether
 /// the hit is inside a `Document`.
-pub(crate) type PointShapeChain = (
-    Vec<crate::pointer_shape_map::UiaHitNode>,
-    Vec<Option<[f64; 4]>>,
-    bool,
-);
+pub(crate) type PointShapeChain = (Vec<crate::pointer_shape_map::UiaHitNode>, Vec<Option<[f64; 4]>>, bool);
 
 /// Budget for the presence hit-test's UIA work. Short: a hover cursor that
 /// misses its deadline just falls back to the arrow.
@@ -881,12 +853,9 @@ const POINT_SHAPE_DOCUMENT_DEPTH: usize = 16;
 /// [`try_invoke_in_window_at_point`]), the answer degrades to the arrow.
 /// `None` when UIA is unavailable, busy with another call, or over budget.
 pub(crate) fn point_shape_chain(sx: i32, sy: i32) -> Option<PointShapeChain> {
-    run_uia_with_deadline(
-        "pointer shape hit-test",
-        POINT_SHAPE_TIMEOUT,
-        "the arrow",
-        move || point_shape_chain_unbounded(sx, sy),
-    )
+    run_uia_with_deadline("pointer shape hit-test", POINT_SHAPE_TIMEOUT, "the arrow", move || {
+        point_shape_chain_unbounded(sx, sy)
+    })
     .ok()
     .flatten()
 }
@@ -894,9 +863,7 @@ pub(crate) fn point_shape_chain(sx: i32, sy: i32) -> Option<PointShapeChain> {
 fn point_shape_chain_unbounded(sx: i32, sy: i32) -> Option<PointShapeChain> {
     use crate::pointer_shape_map::{control_type, is_generic_control, UiaHitNode};
     use windows::Win32::Foundation::POINT;
-    use windows::Win32::UI::Accessibility::{
-        IUIAutomationValuePattern, UIA_TextPatternId, UIA_ValuePatternId,
-    };
+    use windows::Win32::UI::Accessibility::{IUIAutomationValuePattern, UIA_TextPatternId, UIA_ValuePatternId};
 
     // Keep this first so COM interfaces drop before CoUninitialize.
     let _com = ComInit::new();
@@ -937,17 +904,14 @@ fn point_shape_chain_unbounded(sx: i32, sy: i32) -> Option<PointShapeChain> {
             elements.push(parent);
         }
         let in_document = chain[0].control_type == control_type::TEXT && {
-            let mut found = chain
-                .iter()
-                .any(|n| n.control_type == control_type::DOCUMENT);
+            let mut found = chain.iter().any(|n| n.control_type == control_type::DOCUMENT);
             let mut current = elements[elements.len() - 1].clone();
             let mut depth = elements.len();
             while !found && depth < POINT_SHAPE_DOCUMENT_DEPTH {
                 let Ok(parent) = walker.GetParentElement(&current) else {
                     break;
                 };
-                found =
-                    parent.CurrentControlType().map(|c| c.0).unwrap_or(0) == control_type::DOCUMENT;
+                found = parent.CurrentControlType().map(|c| c.0).unwrap_or(0) == control_type::DOCUMENT;
                 current = parent;
                 depth += 1;
             }
@@ -972,10 +936,7 @@ mod tests {
         for (error, expected) in [
             (UiaDeadlineError::Busy, PointInvokeOutcome::Busy),
             (UiaDeadlineError::Timeout, PointInvokeOutcome::Timeout),
-            (
-                UiaDeadlineError::Unavailable,
-                PointInvokeOutcome::Unavailable,
-            ),
+            (UiaDeadlineError::Unavailable, PointInvokeOutcome::Unavailable),
         ] {
             assert_eq!(PointInvokeOutcome::from_worker(Err(error)), expected);
         }
@@ -986,15 +947,9 @@ mod tests {
         use windows::core::{Error, HRESULT};
         use windows::Win32::Foundation::{E_FAIL, E_NOINTERFACE, E_POINTER};
         assert_eq!(point_pattern_available(Ok(())), Ok(true));
-        assert_eq!(
-            point_pattern_available::<()>(Err(Error::empty())),
-            Ok(false)
-        );
+        assert_eq!(point_pattern_available::<()>(Err(Error::empty())), Ok(false));
         for code in [E_NOINTERFACE, HRESULT(0x80040204u32 as i32)] {
-            assert_eq!(
-                point_pattern_available::<()>(Err(Error::from_hresult(code))),
-                Ok(false)
-            );
+            assert_eq!(point_pattern_available::<()>(Err(Error::from_hresult(code))), Ok(false));
         }
         for code in [E_FAIL, E_POINTER] {
             assert_eq!(
@@ -1043,24 +998,23 @@ mod tests {
         let side_effects = Arc::new(AtomicUsize::new(0));
 
         let first_start = Instant::now();
-        let result =
-            run_uia_single_flight(&gate, "test wedge", Duration::from_millis(20), "test", {
-                let starts = Arc::clone(&starts);
-                let active = Arc::clone(&active);
-                let max_active = Arc::clone(&max_active);
-                let side_effects = Arc::clone(&side_effects);
-                move |cancelled| {
-                    starts.fetch_add(1, Ordering::AcqRel);
-                    let current = active.fetch_add(1, Ordering::AcqRel) + 1;
-                    max_active.fetch_max(current, Ordering::AcqRel);
-                    started_tx.send(()).unwrap();
-                    release_rx.recv().unwrap();
-                    if !cancelled.load(Ordering::Acquire) {
-                        side_effects.fetch_add(1, Ordering::AcqRel);
-                    }
-                    active.fetch_sub(1, Ordering::AcqRel);
+        let result = run_uia_single_flight(&gate, "test wedge", Duration::from_millis(20), "test", {
+            let starts = Arc::clone(&starts);
+            let active = Arc::clone(&active);
+            let max_active = Arc::clone(&max_active);
+            let side_effects = Arc::clone(&side_effects);
+            move |cancelled| {
+                starts.fetch_add(1, Ordering::AcqRel);
+                let current = active.fetch_add(1, Ordering::AcqRel) + 1;
+                max_active.fetch_max(current, Ordering::AcqRel);
+                started_tx.send(()).unwrap();
+                release_rx.recv().unwrap();
+                if !cancelled.load(Ordering::Acquire) {
+                    side_effects.fetch_add(1, Ordering::AcqRel);
                 }
-            });
+                active.fetch_sub(1, Ordering::AcqRel);
+            }
+        });
         assert!(matches!(result, Err(UiaDeadlineError::Timeout)));
         assert_eq!(
             PointInvokeOutcome::from_worker(result.map(|()| PointInvokeOutcome::Miss)),
@@ -1072,15 +1026,9 @@ mod tests {
         let retries_start = Instant::now();
         for _ in 0..100 {
             let starts = Arc::clone(&starts);
-            let retry = run_uia_single_flight(
-                &gate,
-                "test retry",
-                Duration::from_secs(1),
-                "test",
-                move |_| {
-                    starts.fetch_add(1, Ordering::AcqRel);
-                },
-            );
+            let retry = run_uia_single_flight(&gate, "test retry", Duration::from_secs(1), "test", move |_| {
+                starts.fetch_add(1, Ordering::AcqRel);
+            });
             assert!(matches!(retry, Err(UiaDeadlineError::Busy)));
             assert_eq!(
                 PointInvokeOutcome::from_worker(retry.map(|()| PointInvokeOutcome::Miss)),
@@ -1099,19 +1047,18 @@ mod tests {
         assert!(!gate.is_in_flight());
         assert_eq!(side_effects.load(Ordering::Acquire), 0);
 
-        let recovered =
-            run_uia_single_flight(&gate, "test recovery", Duration::from_secs(1), "test", {
-                let starts = Arc::clone(&starts);
-                let active = Arc::clone(&active);
-                let max_active = Arc::clone(&max_active);
-                move |_| {
-                    starts.fetch_add(1, Ordering::AcqRel);
-                    let current = active.fetch_add(1, Ordering::AcqRel) + 1;
-                    max_active.fetch_max(current, Ordering::AcqRel);
-                    active.fetch_sub(1, Ordering::AcqRel);
-                    42
-                }
-            });
+        let recovered = run_uia_single_flight(&gate, "test recovery", Duration::from_secs(1), "test", {
+            let starts = Arc::clone(&starts);
+            let active = Arc::clone(&active);
+            let max_active = Arc::clone(&max_active);
+            move |_| {
+                starts.fetch_add(1, Ordering::AcqRel);
+                let current = active.fetch_add(1, Ordering::AcqRel) + 1;
+                max_active.fetch_max(current, Ordering::AcqRel);
+                active.fetch_sub(1, Ordering::AcqRel);
+                42
+            }
+        });
         assert!(matches!(recovered, Ok(42)));
         assert_eq!(starts.load(Ordering::Acquire), 2);
         assert_eq!(max_active.load(Ordering::Acquire), 1);

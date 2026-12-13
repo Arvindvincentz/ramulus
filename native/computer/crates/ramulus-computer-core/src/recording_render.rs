@@ -92,13 +92,8 @@ pub struct RenderResult {
 
 /// Render a recording directory at `input_dir` into a polished mp4 at
 /// `output_path`.
-pub fn render(
-    input_dir: &Path,
-    output_path: &Path,
-    opts: &RenderOptions,
-) -> anyhow::Result<RenderResult> {
-    let traj =
-        load(input_dir).map_err(|e: LoadError| anyhow::anyhow!("load {input_dir:?}: {e}"))?;
+pub fn render(input_dir: &Path, output_path: &Path, opts: &RenderOptions) -> anyhow::Result<RenderResult> {
+    let traj = load(input_dir).map_err(|e: LoadError| anyhow::anyhow!("load {input_dir:?}: {e}"))?;
     let ffmpeg = find_ffmpeg().ok_or_else(|| {
         anyhow::anyhow!(
             "ffmpeg not found on PATH. Install with: \
@@ -144,17 +139,10 @@ pub fn render(
         //   - s=WxH: output size matches input
         let video_w = traj.metadata.video_width as f64;
         let video_h = traj.metadata.video_height as f64;
-        let (zoom_expr, x_expr, y_expr) = build_zoompan_expressions(
-            &regions,
-            video_w,
-            video_h,
-            traj.metadata.display_scale_factor,
-        );
+        let (zoom_expr, x_expr, y_expr) =
+            build_zoompan_expressions(&regions, video_w, video_h, traj.metadata.display_scale_factor);
         let expr_dump = input_dir.join("render.expression.txt");
-        let _ = std::fs::write(
-            &expr_dump,
-            format!("z:\n{zoom_expr}\n\nx:\n{x_expr}\n\ny:\n{y_expr}\n"),
-        );
+        let _ = std::fs::write(&expr_dump, format!("z:\n{zoom_expr}\n\nx:\n{x_expr}\n\ny:\n{y_expr}\n"));
         format!(
             "zoompan=z='{z}':x='{x}':y='{y}':d=1:s={w}x{h}:fps=30",
             z = zoom_expr,
@@ -233,9 +221,7 @@ pub fn render(
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::piped());
-    let out = cmd
-        .output()
-        .map_err(|e| anyhow::anyhow!("spawn ffmpeg: {e}"))?;
+    let out = cmd.output().map_err(|e| anyhow::anyhow!("spawn ffmpeg: {e}"))?;
     if !out.status.success() {
         let stderr = String::from_utf8_lossy(&out.stderr);
         anyhow::bail!("ffmpeg failed (exit {}): {stderr}", out.status);
@@ -260,11 +246,7 @@ pub fn render(
 /// before the split. Without that, frames out of zoompan keep durations
 /// that `setpts` does not rescale, and frame-rate conversion pads the
 /// output to the unscaled end. The caller sets the output rate with `-r`.
-fn build_fast_forward_graph(
-    zoom_chain: &str,
-    segments: &[Segment],
-    label_height: Option<u32>,
-) -> String {
+fn build_fast_forward_graph(zoom_chain: &str, segments: &[Segment], label_height: Option<u32>) -> String {
     let n = segments.len();
     let mut graph = String::from("[0:v]");
     if !zoom_chain.is_empty() {
@@ -421,10 +403,8 @@ fn build_zoompan_expressions(
         let ease = format!("(1-pow(1-({phase}),5))");
         let region_z = format!("(1+{ease}*({peak_scale}-1))");
         // x = clip(focus - iw/(2*z), 0, iw - iw/z)
-        let region_x =
-            format!("max(0,min({video_w}-{video_w}/{region_z},{fx_px}-{video_w}/(2*{region_z})))");
-        let region_y =
-            format!("max(0,min({video_h}-{video_h}/{region_z},{fy_px}-{video_h}/(2*{region_z})))");
+        let region_x = format!("max(0,min({video_w}-{video_w}/{region_z},{fx_px}-{video_w}/(2*{region_z})))");
+        let region_y = format!("max(0,min({video_h}-{video_h}/{region_z},{fy_px}-{video_h}/(2*{region_z})))");
 
         z_expr = format!("if(between(time,{start_s},{end_s}),{region_z},{z_expr})");
         x_expr = format!("if(between(time,{start_s},{end_s}),{region_x},{x_expr})");

@@ -20,9 +20,7 @@ impl Tool for GetCursorPositionTool {
     fn def(&self) -> &ToolDef {
         GCP_DEF.get_or_init(|| ToolDef {
             name: "get_cursor_position".into(),
-            description:
-                "Return the current mouse cursor position in screen points (origin top-left)."
-                    .into(),
+            description: "Return the current mouse cursor position in screen points (origin top-left).".into(),
             input_schema: json!({"type":"object","properties":{
                 "session": ramulus_computer_core::tool_schema::session_schema()
             },"additionalProperties":false}),
@@ -33,8 +31,7 @@ impl Tool for GetCursorPositionTool {
         })
     }
     async fn invoke(&self, args: Value) -> ToolResult {
-        if let Err(error) = parse_typed_input::<GetCursorPositionInput>("get_cursor_position", args)
-        {
+        if let Err(error) = parse_typed_input::<GetCursorPositionInput>("get_cursor_position", args) {
             return error;
         }
         use windows::Win32::Foundation::POINT;
@@ -44,7 +41,6 @@ impl Tool for GetCursorPositionTool {
             let _ = GetCursorPos(&mut pt);
         }
         // Text format matches Swift `GetCursorPositionTool` 1:1.
-        ToolResult::text(format!("✅ Cursor at ({}, {})", pt.x, pt.y))
-            .with_structured(json!({ "x": pt.x, "y": pt.y }))
+        ToolResult::text(format!("✅ Cursor at ({}, {})", pt.x, pt.y)).with_structured(json!({ "x": pt.x, "y": pt.y }))
     }
 }

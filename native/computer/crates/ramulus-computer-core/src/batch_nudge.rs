@@ -93,9 +93,7 @@ impl Tracker {
         }
         let streak = self.streaks.get(session).copied();
         let count = match streak {
-            Some(streak) if now.saturating_duration_since(streak.last) <= STREAK_GAP => {
-                streak.count + 1
-            }
+            Some(streak) if now.saturating_duration_since(streak.last) <= STREAK_GAP => streak.count + 1,
             _ => 1,
         };
         if self.streaks.len() >= MAX_SESSIONS && !self.streaks.contains_key(session) {
@@ -108,8 +106,7 @@ impl Tracker {
                 self.streaks.remove(&oldest);
             }
         }
-        self.streaks
-            .insert(session.to_owned(), Streak { count, last: now });
+        self.streaks.insert(session.to_owned(), Streak { count, last: now });
         count % STREAK_LEN == 0
     }
 }
@@ -118,21 +115,13 @@ static TRACKER: Mutex<Option<Tracker>> = Mutex::new(None);
 
 fn note(session: &str, tool: &str, now: Instant) -> bool {
     let mut guard = TRACKER.lock().unwrap_or_else(|e| e.into_inner());
-    guard
-        .get_or_insert_with(Tracker::default)
-        .note(session, tool, now)
+    guard.get_or_insert_with(Tracker::default).note(session, tool, now)
 }
 
 /// Add the nudge to `result` when `tool`, called directly in `session`, makes
 /// a streak. Call once per tool call at the dispatch seam, with the call's
 /// public `session` label and whether the call is a step of a batch.
-pub fn annotate(
-    tool: &str,
-    session: Option<&str>,
-    in_batch: bool,
-    args: &Value,
-    result: &mut ToolResult,
-) {
+pub fn annotate(tool: &str, session: Option<&str>, in_batch: bool, args: &Value, result: &mut ToolResult) {
     if in_batch || result.is_error == Some(true) {
         return;
     }
@@ -169,8 +158,7 @@ mod tests {
     }
 
     fn action_result() -> ToolResult {
-        ToolResult::text("done")
-            .with_structured(json!({ "effect": "confirmed", "route": "accessibility" }))
+        ToolResult::text("done").with_structured(json!({ "effect": "confirmed", "route": "accessibility" }))
     }
 
     #[test]
@@ -245,17 +233,11 @@ mod tests {
         let mut tracker = Tracker::default();
         let t0 = Instant::now();
         for i in 0..(MAX_SESSIONS + 50) {
-            tracker.note(
-                &format!("s{i}"),
-                "click",
-                t0 + Duration::from_millis(i as u64),
-            );
+            tracker.note(&format!("s{i}"), "click", t0 + Duration::from_millis(i as u64));
         }
         assert_eq!(tracker.streaks.len(), MAX_SESSIONS);
         // The newest sessions survive; the oldest were dropped.
-        assert!(tracker
-            .streaks
-            .contains_key(&format!("s{}", MAX_SESSIONS + 49)));
+        assert!(tracker.streaks.contains_key(&format!("s{}", MAX_SESSIONS + 49)));
         assert!(!tracker.streaks.contains_key("s0"));
     }
 
@@ -285,10 +267,7 @@ mod tests {
         let mut second = action_result();
         annotate("click", Some(session), false, &args, &mut action_result());
         annotate("click", Some(session), false, &args, &mut second);
-        let hint = second.structured_content.unwrap()["hint"]
-            .as_str()
-            .unwrap()
-            .to_owned();
+        let hint = second.structured_content.unwrap()["hint"].as_str().unwrap().to_owned();
         assert!(hint.starts_with(NUDGE), "{hint}");
         assert!(hint.contains("run_steps({pid:42,window_id:7,"), "{hint}");
     }
@@ -312,13 +291,7 @@ mod tests {
     #[test]
     fn an_error_is_never_nudged() {
         let session = "nudge-annotate-error";
-        annotate(
-            "click",
-            Some(session),
-            false,
-            &no_args(),
-            &mut action_result(),
-        );
+        annotate("click", Some(session), false, &no_args(), &mut action_result());
         let mut refused = ToolResult::error("refused")
             .with_structured(json!({ "code": "background_unavailable", "effect": "refused" }));
         annotate("click", Some(session), false, &no_args(), &mut refused);
@@ -335,13 +308,7 @@ mod tests {
                 "hint": "Read what changed before repeating.",
             }))
         };
-        annotate(
-            "click",
-            Some(session),
-            false,
-            &no_args(),
-            &mut unverifiable(),
-        );
+        annotate("click", Some(session), false, &no_args(), &mut unverifiable());
         let mut third = unverifiable();
         annotate("click", Some(session), false, &no_args(), &mut third);
         assert_eq!(
@@ -353,13 +320,7 @@ mod tests {
     #[test]
     fn a_result_that_is_not_an_action_result_is_left_alone() {
         let session = "nudge-annotate-read";
-        annotate(
-            "click",
-            Some(session),
-            false,
-            &no_args(),
-            &mut action_result(),
-        );
+        annotate("click", Some(session), false, &no_args(), &mut action_result());
         // The second direct action has no `effect`: nothing to attach a hint to.
         let mut odd = ToolResult::text("done").with_structured(json!({ "ok": true }));
         annotate("click", Some(session), false, &no_args(), &mut odd);

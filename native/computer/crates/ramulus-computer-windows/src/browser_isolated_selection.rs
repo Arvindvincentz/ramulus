@@ -60,9 +60,7 @@ impl IsolatedCandidateFacts {
 
     /// Whether this candidate satisfies every isolated-launch requirement.
     pub(crate) fn launchable(&self) -> bool {
-        self.installed
-            && self.write_access == InstallationWriteAccess::Protected
-            && self.vendor_signed
+        self.installed && self.write_access == InstallationWriteAccess::Protected && self.vendor_signed
     }
 }
 
@@ -82,10 +80,7 @@ pub(crate) fn decide_isolated_browser(
     candidates: &[IsolatedCandidateFacts],
     launch_token: BrowserLaunchToken,
 ) -> IsolatedBrowserDecision {
-    if let Some(index) = candidates
-        .iter()
-        .position(IsolatedCandidateFacts::launchable)
-    {
+    if let Some(index) = candidates.iter().position(IsolatedCandidateFacts::launchable) {
         return IsolatedBrowserDecision::Launch(index);
     }
     let mut writable_products: Vec<&str> = Vec::new();
@@ -151,10 +146,7 @@ mod tests {
             IsolatedCandidateFacts::missing("Chrome"),
             IsolatedCandidateFacts::missing("Edge"),
         ];
-        assert_eq!(
-            refusal_message(decide(&facts)),
-            NO_PROTECTED_BROWSER_MESSAGE
-        );
+        assert_eq!(refusal_message(decide(&facts)), NO_PROTECTED_BROWSER_MESSAGE);
         assert_eq!(refusal_message(decide(&[])), NO_PROTECTED_BROWSER_MESSAGE);
     }
 
@@ -162,39 +154,21 @@ mod tests {
     fn installed_but_unsigned_candidate_keeps_generic_message() {
         let facts = [
             candidate("Chrome", InstallationWriteAccess::Protected, false),
-            candidate(
-                "Edge",
-                InstallationWriteAccess::WritableByLaunchToken,
-                false,
-            ),
+            candidate("Edge", InstallationWriteAccess::WritableByLaunchToken, false),
         ];
-        assert_eq!(
-            refusal_message(decide(&facts)),
-            NO_PROTECTED_BROWSER_MESSAGE
-        );
+        assert_eq!(refusal_message(decide(&facts)), NO_PROTECTED_BROWSER_MESSAGE);
     }
 
     #[test]
     fn untrusted_location_keeps_generic_message() {
-        let facts = [candidate(
-            "Chrome",
-            InstallationWriteAccess::Untrusted,
-            false,
-        )];
-        assert_eq!(
-            refusal_message(decide(&facts)),
-            NO_PROTECTED_BROWSER_MESSAGE
-        );
+        let facts = [candidate("Chrome", InstallationWriteAccess::Untrusted, false)];
+        assert_eq!(refusal_message(decide(&facts)), NO_PROTECTED_BROWSER_MESSAGE);
     }
 
     #[test]
     fn signed_but_writable_candidates_get_elevated_token_message() {
         let facts = [
-            candidate(
-                "Chrome",
-                InstallationWriteAccess::WritableByLaunchToken,
-                true,
-            ),
+            candidate("Chrome", InstallationWriteAccess::WritableByLaunchToken, true),
             IsolatedCandidateFacts::missing("Chrome"),
             candidate("Edge", InstallationWriteAccess::WritableByLaunchToken, true),
             candidate("Edge", InstallationWriteAccess::WritableByLaunchToken, true),
@@ -205,10 +179,7 @@ mod tests {
         assert!(message.contains("current non-elevated token"));
         assert!(message.contains("default permissions"));
 
-        let message = refusal_message(decide_isolated_browser(
-            &facts,
-            BrowserLaunchToken::StandardUser,
-        ));
+        let message = refusal_message(decide_isolated_browser(&facts, BrowserLaunchToken::StandardUser));
         assert!(message.starts_with("installed vendor-signed Chrome/Edge is writable"));
         assert!(message.contains("even by the standard-user token"));
         assert!(message.contains("default permissions"));
@@ -241,11 +212,7 @@ mod tests {
     #[test]
     fn one_protected_signed_candidate_wins_over_writable_ones() {
         let facts = [
-            candidate(
-                "Chrome",
-                InstallationWriteAccess::WritableByLaunchToken,
-                true,
-            ),
+            candidate("Chrome", InstallationWriteAccess::WritableByLaunchToken, true),
             IsolatedCandidateFacts::missing("Chrome"),
             candidate("Edge", InstallationWriteAccess::Protected, true),
             candidate("Edge", InstallationWriteAccess::Protected, true),
@@ -257,12 +224,7 @@ mod tests {
     fn launchable_requires_every_condition() {
         assert!(candidate("Chrome", InstallationWriteAccess::Protected, true).launchable());
         assert!(!candidate("Chrome", InstallationWriteAccess::Protected, false).launchable());
-        assert!(!candidate(
-            "Chrome",
-            InstallationWriteAccess::WritableByLaunchToken,
-            true
-        )
-        .launchable());
+        assert!(!candidate("Chrome", InstallationWriteAccess::WritableByLaunchToken, true).launchable());
         assert!(!candidate("Chrome", InstallationWriteAccess::Untrusted, true).launchable());
         let mut missing = candidate("Chrome", InstallationWriteAccess::Protected, true);
         missing.installed = false;

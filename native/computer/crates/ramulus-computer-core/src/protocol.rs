@@ -25,10 +25,7 @@ impl Request {
     }
 
     pub fn tool_call(&self) -> anyhow::Result<ToolCall> {
-        let params = self
-            .params
-            .as_ref()
-            .ok_or_else(|| anyhow::anyhow!("missing params"))?;
+        let params = self.params.as_ref().ok_or_else(|| anyhow::anyhow!("missing params"))?;
         let name = params
             .get("name")
             .and_then(|v| v.as_str())
@@ -145,10 +142,7 @@ pub struct ReportedAgentContext {
 
 impl ReportedAgentContext {
     fn has_any_value(&self) -> bool {
-        self.provider.is_some()
-            || self.model.is_some()
-            || self.agent_name.is_some()
-            || self.agent_version.is_some()
+        self.provider.is_some() || self.model.is_some() || self.agent_name.is_some() || self.agent_version.is_some()
     }
 }
 
@@ -223,12 +217,7 @@ impl Response {
         Self::error_with_data(id, code, message, None)
     }
 
-    pub fn error_with_data(
-        id: Value,
-        code: i64,
-        message: impl Into<String>,
-        data: Option<Value>,
-    ) -> Self {
+    pub fn error_with_data(id: Value, code: i64, message: impl Into<String>, data: Option<Value>) -> Self {
         Self {
             jsonrpc: "2.0",
             id,
@@ -332,10 +321,7 @@ impl ToolResult {
         self
     }
 
-    pub fn with_action_record(
-        mut self,
-        record: crate::action_record::ActionExecutionRecord,
-    ) -> Self {
+    pub fn with_action_record(mut self, record: crate::action_record::ActionExecutionRecord) -> Self {
         self.action_record = Some(record);
         self
     }
@@ -431,10 +417,7 @@ mod image_mime_type_tests {
         let c = Content::image_png("ZmFrZQ==".into());
         let v = serde_json::to_value(&c).expect("serialize");
         assert_eq!(v.get("type").and_then(|t| t.as_str()), Some("image"));
-        assert_eq!(
-            v.get("mimeType").and_then(|t| t.as_str()),
-            Some("image/png")
-        );
+        assert_eq!(v.get("mimeType").and_then(|t| t.as_str()), Some("image/png"));
         assert_eq!(v.get("data").and_then(|t| t.as_str()), Some("ZmFrZQ=="));
     }
 
@@ -443,10 +426,7 @@ mod image_mime_type_tests {
         let c = Content::image_jpeg("ZmFrZQ==".into());
         let v = serde_json::to_value(&c).expect("serialize");
         assert_eq!(v.get("type").and_then(|t| t.as_str()), Some("image"));
-        assert_eq!(
-            v.get("mimeType").and_then(|t| t.as_str()),
-            Some("image/jpeg")
-        );
+        assert_eq!(v.get("mimeType").and_then(|t| t.as_str()), Some("image/jpeg"));
     }
 
     /// Text parts must not grow a mimeType field — the field belongs to
@@ -457,10 +437,7 @@ mod image_mime_type_tests {
         let c = Content::text("hi");
         let v = serde_json::to_value(&c).expect("serialize");
         assert_eq!(v.get("type").and_then(|t| t.as_str()), Some("text"));
-        assert!(
-            v.get("mimeType").is_none(),
-            "text content must not carry mimeType"
-        );
+        assert!(v.get("mimeType").is_none(), "text content must not carry mimeType");
     }
 }
 
@@ -479,18 +456,16 @@ mod action_record_wire_tests {
             "effect": "unverifiable",
         });
         let plain = ToolResult::text("clicked").with_structured(legacy.clone());
-        let with_truth = ToolResult::text("clicked")
-            .with_structured(legacy)
-            .with_action_record(
-                ActionExecutionRecord::builder(
-                    ActionEffect::Unverifiable,
-                    ActionTransport::MacosCgEventPid,
-                    RequestedDelivery::Background,
-                )
-                .actual_delivery(ActualDelivery::Background)
-                .build()
-                .expect("valid action record"),
-            );
+        let with_truth = ToolResult::text("clicked").with_structured(legacy).with_action_record(
+            ActionExecutionRecord::builder(
+                ActionEffect::Unverifiable,
+                ActionTransport::MacosCgEventPid,
+                RequestedDelivery::Background,
+            )
+            .actual_delivery(ActualDelivery::Background)
+            .build()
+            .expect("valid action record"),
+        );
         assert_eq!(
             serde_json::to_value(plain).expect("serialize plain result"),
             serde_json::to_value(with_truth).expect("serialize result with internal truth"),
@@ -514,9 +489,7 @@ mod agent_instruction_tests {
         assert!(instructions.contains("typed browser tools"));
         assert!(instructions.contains("`get_browser_state({pid, window_id})`"));
         assert!(instructions.contains("`detail.next_call` (`browser_prepare`)"));
-        assert!(
-            instructions.contains("`browser_pointer` (hover, drag); never desktop pointer tools")
-        );
+        assert!(instructions.contains("`browser_pointer` (hover, drag); never desktop pointer tools"));
         assert!(instructions.contains("No shell"));
         // The efficient workflow must be front-loaded: targeted read, act by
         // token, verify at checkpoints.
@@ -525,8 +498,7 @@ mod agent_instruction_tests {
         assert!(instructions.contains("Verify at checkpoints, not after every action"));
         // An action a dialog interrupted (a consent overlay that blocks a
         // submit) may not have run; dismissing the dialog does not finish it.
-        assert!(instructions
-            .contains("After a dialog interrupts an action, check it happened; redo if not."));
+        assert!(instructions.contains("After a dialog interrupts an action, check it happened; redo if not."));
         assert!(
             instructions.find("Read narrowly") < instructions.find("Act by `element_token`"),
             "the targeted read must precede acting"
@@ -571,9 +543,8 @@ mod agent_instruction_tests {
             // Keeps the narrow exception narrow: ask first, own prompts only,
             // explicit owner authorization; MACOS.md holds the detail.
             assert!(instructions.contains("ask the user"));
-            assert!(instructions.contains(
-                "approve Ramulus Computer's own prompts only if the owner explicitly authorized it"
-            ));
+            assert!(instructions
+                .contains("approve Ramulus Computer's own prompts only if the owner explicitly authorized it"));
             assert!(instructions.contains("(MACOS.md)"));
             assert!(instructions.contains("`check_permissions`"));
         }
@@ -587,9 +558,7 @@ mod agent_instruction_tests {
             .expect("initialize result should carry agent instructions");
 
         assert!(instructions.contains("`start_session` is optional"));
-        assert!(
-            instructions.contains("repeat a short `session` label on every call that accepts it")
-        );
+        assert!(instructions.contains("repeat a short `session` label on every call that accepts it"));
         assert!(
             !instructions.contains("`start_session(session)` once"),
             "initialize instructions must not require explicit session setup"
@@ -669,10 +638,7 @@ mod initialize_metadata_tests {
 
         let debug = format!("{metadata:?}");
         for forbidden in ["secret", "prompt", "task", "arbitrary", "payload"] {
-            assert!(
-                !debug.contains(forbidden),
-                "metadata leaked {forbidden}: {debug}"
-            );
+            assert!(!debug.contains(forbidden), "metadata leaked {forbidden}: {debug}");
         }
     }
 
@@ -687,13 +653,7 @@ mod initialize_metadata_tests {
         assert_eq!(metadata.client_name.as_deref(), Some("clientname"));
         assert!(metadata.client_version.is_none());
         assert_eq!(
-            metadata
-                .reported_agent_context
-                .unwrap()
-                .model
-                .unwrap()
-                .chars()
-                .count(),
+            metadata.reported_agent_context.unwrap().model.unwrap().chars().count(),
             MAX_METADATA_CHARS
         );
     }

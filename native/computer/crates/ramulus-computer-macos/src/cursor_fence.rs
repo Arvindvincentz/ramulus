@@ -81,11 +81,8 @@ extern "C" {
 
     fn CFRelease(cf: *const c_void);
     fn CFRetain(cf: *const c_void) -> *const c_void;
-    fn CFMachPortCreateRunLoopSource(
-        allocator: *const c_void,
-        port: CFMachPortRef,
-        order: isize,
-    ) -> CFRunLoopSourceRef;
+    fn CFMachPortCreateRunLoopSource(allocator: *const c_void, port: CFMachPortRef, order: isize)
+        -> CFRunLoopSourceRef;
     fn CFMachPortInvalidate(port: CFMachPortRef);
     fn CFRunLoopGetCurrent() -> CFRunLoopRef;
     fn CFRunLoopAddSource(rl: CFRunLoopRef, source: CFRunLoopSourceRef, mode: CFStringRef);
@@ -313,8 +310,7 @@ pub fn rescue_cursor_if_stranded(current_x: f64, current_y: f64) -> bool {
         return false;
     }
     let fallback = last_physical_position();
-    let Some((rx, ry)) = clamp_point_to_physical_rects(current_x, current_y, &g.physical, fallback)
-    else {
+    let Some((rx, ry)) = clamp_point_to_physical_rects(current_x, current_y, &g.physical, fallback) else {
         return false;
     };
     drop(g);
@@ -346,15 +342,15 @@ pub fn clamp_point_to_physical_rects(
     }
     let nearest = physical
         .iter()
-        .min_by(|a, b| {
-            a.squared_distance_to(x, y)
-                .total_cmp(&b.squared_distance_to(x, y))
-        })?;
+        .min_by(|a, b| a.squared_distance_to(x, y).total_cmp(&b.squared_distance_to(x, y)))?;
     let (cx, cy) = nearest.clamp_point(x, y, 2.0);
     if cx.is_finite() && cy.is_finite() {
         Some((cx, cy))
     } else {
-        fallback.or_else(|| Some((nearest.x + nearest.width * 0.5, nearest.y + nearest.height * 0.5)))
+        fallback.or(Some((
+            nearest.x + nearest.width * 0.5,
+            nearest.y + nearest.height * 0.5,
+        )))
     }
 }
 
@@ -403,9 +399,7 @@ unsafe extern "C" fn event_tap_callback(
     event: CGEventRef,
     user_info: *mut c_void,
 ) -> CGEventRef {
-    if event_type == K_CG_EVENT_TAP_DISABLED_BY_TIMEOUT
-        || event_type == K_CG_EVENT_TAP_DISABLED_BY_USER_INPUT
-    {
+    if event_type == K_CG_EVENT_TAP_DISABLED_BY_TIMEOUT || event_type == K_CG_EVENT_TAP_DISABLED_BY_USER_INPUT {
         if !user_info.is_null() {
             let ctx = &*(user_info as *const TapContext);
             if !ctx.tap.is_null() {
@@ -415,16 +409,12 @@ unsafe extern "C" fn event_tap_callback(
         return event;
     }
 
-    if event.is_null()
-        || !ENABLED.load(Ordering::Acquire)
-        || SYNTHETIC_DEPTH.load(Ordering::Acquire) > 0
-    {
+    if event.is_null() || !ENABLED.load(Ordering::Acquire) || SYNTHETIC_DEPTH.load(Ordering::Acquire) > 0 {
         return event;
     }
 
     // Never interfere with Ramulus-generated synthetic input events.
-    if CGEventGetIntegerValueField(event, K_CG_EVENT_SOURCE_USER_DATA) == RAMULUS_SYNTHETIC_USER_DATA
-    {
+    if CGEventGetIntegerValueField(event, K_CG_EVENT_SOURCE_USER_DATA) == RAMULUS_SYNTHETIC_USER_DATA {
         return event;
     }
 
@@ -451,9 +441,7 @@ unsafe extern "C" fn event_tap_callback(
 
     if point_in_any(loc.x, loc.y, &g.virtual_displays) {
         let fallback = last_physical().try_lock().ok().and_then(|l| *l);
-        if let Some((cx, cy)) =
-            clamp_point_to_physical_rects(loc.x, loc.y, &g.physical, fallback)
-        {
+        if let Some((cx, cy)) = clamp_point_to_physical_rects(loc.x, loc.y, &g.physical, fallback) {
             let clamped = CGPoint::new(cx, cy);
             drop(g);
             let _ = warp_cursor_zero_suppress(clamped);
@@ -563,8 +551,8 @@ mod tests {
         ];
 
         // Cursor drifted into a bottom-right parked virtual display at (3520, 910).
-        let (cx, cy) = clamp_point_to_physical_rects(3520.0, 910.0, &physical, Some((100.0, 100.0)))
-            .expect("clamped coordinate");
+        let (cx, cy) =
+            clamp_point_to_physical_rects(3520.0, 910.0, &physical, Some((100.0, 100.0))).expect("clamped coordinate");
         assert!(point_in_any(cx, cy, &physical));
         // Inset 2px inside right/bottom bezel of external monitor (x: 1440..3488, y: -252..900).
         assert!((cx - 3485.0).abs() < 1e-6, "cx={cx}");

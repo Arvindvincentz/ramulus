@@ -25,10 +25,10 @@
 use std::collections::HashMap;
 use std::sync::OnceLock;
 
-use ramulus_computer_core::cursor_shape::{ResizeAxis, SystemCursorShape};
 use objc2::rc::Retained;
 use objc2_app_kit::{NSCursor, NSImage};
 use objc2_foundation::NSData;
+use ramulus_computer_core::cursor_shape::{ResizeAxis, SystemCursorShape};
 
 /// A cursor's identity: hot spot rounded to whole pixels plus a hash of its
 /// image bytes. Two cursors with the same fingerprint are the same cursor.
@@ -55,8 +55,7 @@ fn hash_bytes(bytes: &[u8]) -> u64 {
 /// `msg_send!` and null-checks the result itself.
 macro_rules! standard_cursor {
     ($selector:ident) => {{
-        let raw: *mut objc2::runtime::AnyObject =
-            unsafe { objc2::msg_send![objc2::class!(NSCursor), $selector] };
+        let raw: *mut objc2::runtime::AnyObject = unsafe { objc2::msg_send![objc2::class!(NSCursor), $selector] };
         if raw.is_null() {
             None
         } else {
@@ -97,11 +96,7 @@ fn tiff_bytes(cursor: &NSCursor) -> Option<Vec<u8>> {
 fn fingerprint(cursor: &NSCursor) -> Option<Fingerprint> {
     let bytes = tiff_bytes(cursor)?;
     let spot = unsafe { cursor.hotSpot() };
-    Some((
-        spot.x.round() as i64,
-        spot.y.round() as i64,
-        hash_bytes(&bytes),
-    ))
+    Some((spot.x.round() as i64, spot.y.round() as i64, hash_bytes(&bytes)))
 }
 
 /// The standard-cursor fingerprint table, built once on first use.
@@ -131,19 +126,10 @@ fn standard_table() -> &'static HashMap<Fingerprint, SystemCursorShape> {
                 standard_cursor!(IBeamCursorForVerticalLayout),
                 SystemCursorShape::VerticalText,
             ),
-            (
-                standard_cursor!(pointingHandCursor),
-                SystemCursorShape::Pointer,
-            ),
+            (standard_cursor!(pointingHandCursor), SystemCursorShape::Pointer),
             (standard_cursor!(openHandCursor), SystemCursorShape::Grab),
-            (
-                standard_cursor!(closedHandCursor),
-                SystemCursorShape::Grabbing,
-            ),
-            (
-                standard_cursor!(crosshairCursor),
-                SystemCursorShape::Crosshair,
-            ),
+            (standard_cursor!(closedHandCursor), SystemCursorShape::Grabbing),
+            (standard_cursor!(crosshairCursor), SystemCursorShape::Crosshair),
             (
                 standard_cursor!(operationNotAllowedCursor),
                 SystemCursorShape::NotAllowed,
@@ -305,9 +291,7 @@ mod tests {
             "this test was run without AppKit; it can only assert anything \
              where the standard cursor singletons are available"
         );
-        let (Some(arrow), Some(ibeam)) =
-            (standard_cursor!(arrowCursor), standard_cursor!(IBeamCursor))
-        else {
+        let (Some(arrow), Some(ibeam)) = (standard_cursor!(arrowCursor), standard_cursor!(IBeamCursor)) else {
             return;
         };
         let arrow_print = fingerprint(&arrow).expect("arrow fingerprint");
@@ -317,13 +301,7 @@ mod tests {
             "arrow and I-beam fingerprint identically; every shape would \
              collapse to one value"
         );
-        assert_eq!(
-            standard_table().get(&arrow_print),
-            Some(&SystemCursorShape::Default)
-        );
-        assert_eq!(
-            standard_table().get(&ibeam_print),
-            Some(&SystemCursorShape::Text)
-        );
+        assert_eq!(standard_table().get(&arrow_print), Some(&SystemCursorShape::Default));
+        assert_eq!(standard_table().get(&ibeam_print), Some(&SystemCursorShape::Text));
     }
 }

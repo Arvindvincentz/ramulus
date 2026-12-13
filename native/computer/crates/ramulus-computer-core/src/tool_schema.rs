@@ -288,11 +288,7 @@ pub fn shared_schema_violations(tool_name: &str, input_schema: &Value) -> Vec<St
         let got: Vec<String> = input_schema
             .get("required")
             .and_then(|r| r.as_array())
-            .map(|a| {
-                a.iter()
-                    .filter_map(|v| v.as_str().map(str::to_owned))
-                    .collect()
-            })
+            .map(|a| a.iter().filter_map(|v| v.as_str().map(str::to_owned)).collect())
             .unwrap_or_default();
         let mut got_sorted = got.clone();
         got_sorted.sort();
@@ -330,10 +326,7 @@ mod tests {
 
     #[test]
     fn first_snapshot_grace_never_overrides_an_explicit_timeout() {
-        assert_eq!(
-            resolve_timeout_ms_with_first_snapshot_grace(None, false, 2_000),
-            2_000
-        );
+        assert_eq!(resolve_timeout_ms_with_first_snapshot_grace(None, false, 2_000), 2_000);
         assert_eq!(
             resolve_timeout_ms_with_first_snapshot_grace(None, true, 2_000),
             TIMEOUT_MS_DEFAULT
@@ -429,10 +422,7 @@ mod tests {
         ] {
             let tool = json!({ "type": "object", "required": required, "properties": {} });
             let v = shared_schema_violations(tool_name, &tool);
-            assert!(
-                v.iter().any(|s| s.contains("required")),
-                "{tool_name}: {v:?}"
-            );
+            assert!(v.iter().any(|s| s.contains("required")), "{tool_name}: {v:?}");
         }
         let set_value = json!({ "type": "object", "required": ["value"], "properties": {} });
         assert!(shared_schema_violations("set_value", &set_value).is_empty());
@@ -442,9 +432,7 @@ mod tests {
         let schema = element_token_schema();
         assert_eq!(schema["pattern"], "^s[0-9a-f]{8}:[0-9]+$");
         let validator = jsonschema::validator_for(&schema).expect("element token schema compiles");
-        for (snapshot_id, element_index) in
-            [(0_u32, 0_usize), (1_u32, 42_usize), (u32::MAX, usize::MAX)]
-        {
+        for (snapshot_id, element_index) in [(0_u32, 0_usize), (1_u32, 42_usize), (u32::MAX, usize::MAX)] {
             let token = crate::element_token::token_for(snapshot_id, element_index);
             assert!(
                 validator.is_valid(&json!(token)),

@@ -70,8 +70,7 @@ pub const CONSENT_UNREADABLE_CODE: &str = "direct_capture_consent_unreadable";
 /// machines where nobody is at the screen).
 pub const ALLOW_ALERT_ENV: &str = "RAMULUS_COMPUTER_ALLOW_CAPTURE_CONSENT_ALERT";
 
-const APPROVALS_RELATIVE_PATH: &str =
-    "Library/Group Containers/group.com.apple.replayd/ScreenCaptureApprovals.plist";
+const APPROVALS_RELATIVE_PATH: &str = "Library/Group Containers/group.com.apple.replayd/ScreenCaptureApprovals.plist";
 
 /// How long a "no consent yet" answer is reused before the file is read again.
 const NEGATIVE_RECHECK: Duration = Duration::from_secs(2);
@@ -114,8 +113,7 @@ pub fn capture_blocked_reason() -> Option<String> {
     let approvals = approvals_path()?;
     let bundle_id = crate::tools::main_bundle_identifier();
     let evidence = crate::tools::driver_daemon_direct_capture_evidence_store();
-    let message = match consent_state(&approvals, &bundle, bundle_id.as_deref(), evidence.as_ref())
-    {
+    let message = match consent_state(&approvals, &bundle, bundle_id.as_deref(), evidence.as_ref()) {
         ConsentState::Recorded | ConsentState::Unknown => {
             RECORDED.store(true, Ordering::Relaxed);
             return None;
@@ -292,9 +290,7 @@ impl BoundedFileReader {
             .spawn(move || {
                 let result = match std::fs::read(&worker.path) {
                     Ok(bytes) => BoundedRead::Bytes(bytes),
-                    Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-                        BoundedRead::NotFound
-                    }
+                    Err(error) if error.kind() == std::io::ErrorKind::NotFound => BoundedRead::NotFound,
                     Err(_) => BoundedRead::Failed,
                 };
                 // Publish and free the slot together, under the slot lock: a
@@ -306,10 +302,7 @@ impl BoundedFileReader {
                         *done = Some(result);
                     }
                     if let Ok(mut slot) = slot {
-                        if slot
-                            .as_ref()
-                            .is_some_and(|current| Arc::ptr_eq(current, &worker))
-                        {
+                        if slot.as_ref().is_some_and(|current| Arc::ptr_eq(current, &worker)) {
                             *slot = None;
                         }
                     }
@@ -338,9 +331,7 @@ fn consent_state(
         BoundedRead::TimedOut => return ConsentState::TimedOut,
     };
     match approval_keys(&bytes) {
-        Some(keys) if keys.iter().any(|key| key_names_app(key, bundle, bundle_id)) => {
-            ConsentState::Recorded
-        }
+        Some(keys) if keys.iter().any(|key| key_names_app(key, bundle, bundle_id)) => ConsentState::Recorded,
         Some(_) => ConsentState::Missing,
         None => ConsentState::Unknown,
     }
@@ -351,9 +342,7 @@ fn approval_keys(bytes: &[u8]) -> Option<Vec<String>> {
     use core_foundation::base::TCFType;
     use core_foundation::data::CFData;
     use core_foundation::dictionary::CFDictionary;
-    use core_foundation::propertylist::{
-        create_with_data, kCFPropertyListImmutable, CFPropertyList,
-    };
+    use core_foundation::propertylist::{create_with_data, kCFPropertyListImmutable, CFPropertyList};
     use core_foundation::string::CFString;
 
     let (plist, _) = create_with_data(CFData::from_buffer(bytes), kCFPropertyListImmutable).ok()?;
@@ -422,9 +411,8 @@ fn app_bundle_of(executable: &Path) -> Option<PathBuf> {
     let macos = executable.parent()?;
     let contents = macos.parent()?;
     let bundle = contents.parent()?;
-    let is_bundle = macos.file_name()? == "MacOS"
-        && contents.file_name()? == "Contents"
-        && bundle.extension()? == "app";
+    let is_bundle =
+        macos.file_name()? == "MacOS" && contents.file_name()? == "Contents" && bundle.extension()? == "app";
     is_bundle.then(|| bundle.to_path_buf())
 }
 
@@ -442,9 +430,7 @@ mod tests {
     #[test]
     fn app_bundle_is_found_only_for_bundled_executables() {
         assert_eq!(
-            app_bundle_of(Path::new(
-                "/Applications/CuaDriver.app/Contents/MacOS/cua-driver"
-            )),
+            app_bundle_of(Path::new("/Applications/CuaDriver.app/Contents/MacOS/cua-driver")),
             Some(PathBuf::from("/Applications/CuaDriver.app"))
         );
         assert_eq!(app_bundle_of(Path::new("/usr/local/bin/cua-driver")), None);
@@ -457,18 +443,9 @@ mod tests {
     #[test]
     fn approval_key_matches_the_bundle_url() {
         let bundle = Path::new("/Users/lume/My Apps/CuaDriver.app");
-        assert!(key_names_bundle(
-            "file:///Users/lume/My%20Apps/CuaDriver.app/",
-            bundle
-        ));
-        assert!(!key_names_bundle(
-            "file:///Users/lume/Other/CuaDriver.app/",
-            bundle
-        ));
-        assert!(!key_names_bundle(
-            "/Users/lume/My Apps/CuaDriver.app",
-            bundle
-        ));
+        assert!(key_names_bundle("file:///Users/lume/My%20Apps/CuaDriver.app/", bundle));
+        assert!(!key_names_bundle("file:///Users/lume/Other/CuaDriver.app/", bundle));
+        assert!(!key_names_bundle("/Users/lume/My Apps/CuaDriver.app", bundle));
     }
 
     fn write_plist(path: &Path, xml_keys: &[&str]) {
@@ -500,26 +477,14 @@ mod tests {
         let id = Some("com.trycua.driver");
 
         let _ = std::fs::remove_file(&file);
-        assert_eq!(
-            consent_state(&file, bundle, id, None),
-            ConsentState::Missing
-        );
+        assert_eq!(consent_state(&file, bundle, id, None), ConsentState::Missing);
 
         write_plist(&file, &["file:///Applications/Other.app/"]);
-        assert_eq!(
-            consent_state(&file, bundle, id, None),
-            ConsentState::Missing
-        );
+        assert_eq!(consent_state(&file, bundle, id, None), ConsentState::Missing);
 
         write_plist(&file, &["com.trycua.driver"]);
-        assert_eq!(
-            consent_state(&file, bundle, id, None),
-            ConsentState::Recorded
-        );
-        assert_eq!(
-            consent_state(&file, bundle, None, None),
-            ConsentState::Missing
-        );
+        assert_eq!(consent_state(&file, bundle, id, None), ConsentState::Recorded);
+        assert_eq!(consent_state(&file, bundle, None, None), ConsentState::Missing);
         assert_eq!(
             consent_state(&file, bundle, Some("com.trycua.driver.local"), None),
             ConsentState::Missing
@@ -527,21 +492,12 @@ mod tests {
 
         write_plist(
             &file,
-            &[
-                "file:///Applications/Other.app/",
-                "file:///Applications/CuaDriver.app/",
-            ],
+            &["file:///Applications/Other.app/", "file:///Applications/CuaDriver.app/"],
         );
-        assert_eq!(
-            consent_state(&file, bundle, id, None),
-            ConsentState::Recorded
-        );
+        assert_eq!(consent_state(&file, bundle, id, None), ConsentState::Recorded);
 
         std::fs::write(&file, b"not a plist").unwrap();
-        assert_eq!(
-            consent_state(&file, bundle, id, None),
-            ConsentState::Unknown
-        );
+        assert_eq!(consent_state(&file, bundle, id, None), ConsentState::Unknown);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -588,19 +544,13 @@ mod tests {
         let plain = dir.path().join("plain.plist");
         assert_eq!(READER.read(&plain, timeout), BoundedRead::NotFound);
         std::fs::write(&plain, b"ok").unwrap();
-        assert_eq!(
-            READER.read(&plain, timeout),
-            BoundedRead::Bytes(b"ok".to_vec())
-        );
+        assert_eq!(READER.read(&plain, timeout), BoundedRead::Bytes(b"ok".to_vec()));
     }
 
     #[test]
     fn account_home_wins_over_a_private_home() {
         assert_eq!(
-            resolve_account_home(
-                Some("/Users/alice"),
-                Some(OsString::from("/tmp/driver-state"))
-            ),
+            resolve_account_home(Some("/Users/alice"), Some(OsString::from("/tmp/driver-state"))),
             Some(PathBuf::from("/Users/alice"))
         );
     }
@@ -628,8 +578,7 @@ mod tests {
     #[test]
     fn approvals_path_uses_the_current_account_home() {
         let uid = unsafe { libc::geteuid() };
-        let account = crate::apps::launch_env::user_account(uid)
-            .expect("the test user has an account record");
+        let account = crate::apps::launch_env::user_account(uid).expect("the test user has an account record");
         assert_eq!(
             approvals_path(),
             Some(Path::new(&account.home).join(APPROVALS_RELATIVE_PATH))
@@ -651,12 +600,9 @@ mod tests {
             file
         };
         let resolved = |account: &Path| {
-            resolve_account_home(
-                account.to_str(),
-                Some(private_home.path().as_os_str().to_owned()),
-            )
-            .unwrap()
-            .join(APPROVALS_RELATIVE_PATH)
+            resolve_account_home(account.to_str(), Some(private_home.path().as_os_str().to_owned()))
+                .unwrap()
+                .join(APPROVALS_RELATIVE_PATH)
         };
 
         // The approval lives under the account home only.
@@ -666,35 +612,20 @@ mod tests {
         );
         let path = resolved(account_home.path());
         assert!(path.starts_with(account_home.path()));
-        assert_eq!(
-            consent_state(&path, bundle, id, None),
-            ConsentState::Recorded
-        );
+        assert_eq!(consent_state(&path, bundle, id, None), ConsentState::Recorded);
         write_plist(&approvals_in(account_home.path()), &["com.trycua.driver"]);
-        assert_eq!(
-            consent_state(&path, bundle, id, None),
-            ConsentState::Recorded
-        );
+        assert_eq!(consent_state(&path, bundle, id, None), ConsentState::Recorded);
 
         // No approval for this app in the account home: still Missing, even
         // though the private HOME holds a file naming the app.
-        write_plist(
-            &approvals_in(account_home.path()),
-            &["file:///Applications/Other.app/"],
-        );
+        write_plist(&approvals_in(account_home.path()), &["file:///Applications/Other.app/"]);
         write_plist(
             &approvals_in(private_home.path()),
             &["file:///Applications/CuaDriver.app/", "com.trycua.driver"],
         );
-        assert_eq!(
-            consent_state(&path, bundle, id, None),
-            ConsentState::Missing
-        );
+        assert_eq!(consent_state(&path, bundle, id, None), ConsentState::Missing);
         std::fs::remove_file(account_home.path().join(APPROVALS_RELATIVE_PATH)).unwrap();
-        assert_eq!(
-            consent_state(&path, bundle, id, None),
-            ConsentState::Missing
-        );
+        assert_eq!(consent_state(&path, bundle, id, None), ConsentState::Missing);
     }
 
     #[test]
@@ -705,39 +636,20 @@ mod tests {
         let id = Some("com.trycua.driver");
         let release = "/Applications/CuaDriver.app/Contents/MacOS/cua-driver";
         let evidence_for = |executable: &str, attribution: Option<&str>| {
-            crate::tools::consent_evidence_store_for_identity(
-                executable,
-                home.path(),
-                attribution,
-                true,
-            )
+            crate::tools::consent_evidence_store_for_identity(executable, home.path(), attribution, true)
         };
-        let evidence =
-            evidence_for(release, Some("driver-daemon")).expect("release evidence store");
+        let evidence = evidence_for(release, Some("driver-daemon")).expect("release evidence store");
 
-        assert_eq!(
-            consent_state(&file, bundle, id, Some(&evidence)),
-            ConsentState::Missing
-        );
+        assert_eq!(consent_state(&file, bundle, id, Some(&evidence)), ConsentState::Missing);
         write_plist(&file, &["file:///Applications/Other.app/"]);
-        assert_eq!(
-            consent_state(&file, bundle, id, Some(&evidence)),
-            ConsentState::Missing
-        );
+        assert_eq!(consent_state(&file, bundle, id, Some(&evidence)), ConsentState::Missing);
 
         // A grant on macOS 14, or by a process answering to another app,
         // never raised this bundle's alert.
-        evidence
-            .record_now(false)
-            .expect("record grant verification");
-        assert_eq!(
-            consent_state(&file, bundle, id, Some(&evidence)),
-            ConsentState::Missing
-        );
+        evidence.record_now(false).expect("record grant verification");
+        assert_eq!(consent_state(&file, bundle, id, Some(&evidence)), ConsentState::Missing);
 
-        evidence
-            .record_now(true)
-            .expect("record grant verification");
+        evidence.record_now(true).expect("record grant verification");
         assert_eq!(
             consent_state(&file, bundle, id, Some(&evidence)),
             ConsentState::Recorded
@@ -753,32 +665,20 @@ mod tests {
             Some("driver-daemon"),
         )
         .expect("local evidence store");
-        assert_eq!(
-            consent_state(&file, bundle, id, Some(&local)),
-            ConsentState::Missing
-        );
+        assert_eq!(consent_state(&file, bundle, id, Some(&local)), ConsentState::Missing);
 
         // Embedded in a host, or launched by a caller, the alert names that
         // app, so the driver's own grant does not count.
         for attribution in [Some("host"), Some("caller"), None] {
             assert_eq!(
-                consent_state(
-                    &file,
-                    bundle,
-                    id,
-                    evidence_for(release, attribution).as_ref()
-                ),
+                consent_state(&file, bundle, id, evidence_for(release, attribution).as_ref()),
                 ConsentState::Missing
             );
         }
         // A daemon macOS does not hold responsible for itself raises the
         // alert for whichever app it answers to.
-        let reparented = crate::tools::consent_evidence_store_for_identity(
-            release,
-            home.path(),
-            Some("driver-daemon"),
-            false,
-        );
+        let reparented =
+            crate::tools::consent_evidence_store_for_identity(release, home.path(), Some("driver-daemon"), false);
         assert_eq!(
             consent_state(&file, bundle, id, reparented.as_ref()),
             ConsentState::Missing

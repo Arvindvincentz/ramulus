@@ -64,9 +64,7 @@ impl AppPaths {
     /// Resolve every location for `namespace`, reading variables through
     /// `env`.
     pub fn from_env(namespace: &str, env: &dyn Fn(&str) -> Option<OsString>) -> Self {
-        let user_home = env("HOME")
-            .or_else(|| env("USERPROFILE"))
-            .map(PathBuf::from);
+        let user_home = env("HOME").or_else(|| env("USERPROFILE")).map(PathBuf::from);
         let home = user_home
             .as_ref()
             .map(|user_home| user_home.join(format!(".{namespace}")));
@@ -82,9 +80,7 @@ impl AppPaths {
         let skills_dir = skills_home(namespace, env).map(|home| home.join("skills"));
         Self {
             config_file: home.as_ref().map(|home| home.join("config.json")),
-            telemetry_dir: env(TELEMETRY_HOME_OVERRIDE)
-                .map(PathBuf::from)
-                .or_else(|| home.clone()),
+            telemetry_dir: env(TELEMETRY_HOME_OVERRIDE).map(PathBuf::from).or_else(|| home.clone()),
             pipe_lock: pipe_lock(&socket, env),
             cache_dir: PathBuf::from(cache_dir),
             user_home,

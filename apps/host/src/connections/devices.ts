@@ -1,5 +1,4 @@
 import { createHash, createPublicKey, randomBytes, randomUUID, timingSafeEqual, verify } from "node:crypto";
-import { isAbsolute, relative, sep } from "node:path";
 import {
   AccessSecret,
   type CloudClaimRequest,
@@ -35,11 +34,6 @@ const equal = (a: string, b: string) => timingSafeEqual(Buffer.from(a, "hex"), B
 
 type InviteRecord = { code_hash: string; expires_at: number; grant_id: string | null; data: string };
 type GrantRecord = { token_hash: string; revoked_at: number | null; data: string };
-
-export function pathWithin(root: string, path: string): boolean {
-  const rel = relative(root, path);
-  return !isAbsolute(rel) && rel !== ".." && !rel.startsWith(`..${sep}`);
-}
 
 export class DeviceAccess {
   private readonly disconnect = new Map<string, Set<() => void>>();

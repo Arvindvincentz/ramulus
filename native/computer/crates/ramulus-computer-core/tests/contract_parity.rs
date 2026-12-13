@@ -57,9 +57,6 @@ fn canonical_core_contracts_match_live_registry() {
             entry["annotations"]["openWorldHint"], contract.annotations.open_world,
             "openWorldHint"
         );
-        assert_eq!(
-            entry["capabilities"],
-            serde_json::json!(contract.capabilities)
-        );
+        assert_eq!(entry["capabilities"], serde_json::json!(contract.capabilities));
     }
 }

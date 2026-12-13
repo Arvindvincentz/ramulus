@@ -48,9 +48,7 @@ pub fn apply_config_args(args: &Value) -> Result<Option<FastPathMode>, String> {
         _ => None,
     };
     let Some(m) = parsed else {
-        return Err(format!(
-            "fast_path must be one of off, shadow, guard, on (got {raw})"
-        ));
+        return Err(format!("fast_path must be one of off, shadow, guard, on (got {raw})"));
     };
     set_mode(m);
     Ok(Some(m))
@@ -63,12 +61,7 @@ pub fn config_value() -> Value {
 
 /// The summary attached to an action that passed (or, in shadow mode,
 /// would have failed) its checks.
-pub fn check_summary(
-    verdict: &Verdict,
-    class: Option<TargetClass>,
-    verified: &str,
-    check_ms: f64,
-) -> Value {
+pub fn check_summary(verdict: &Verdict, class: Option<TargetClass>, verified: &str, check_ms: f64) -> Value {
     let mut out = json!({
         "mode": mode().as_str(),
         "verified": verified,
@@ -150,9 +143,7 @@ pub fn annotate(result: &mut ToolResult, summary: Value) {
 pub fn gray_from_captured(img: &crate::image_utils::CapturedImage) -> Option<GrayImage> {
     use crate::image_utils::CapturedImage;
     match img {
-        CapturedImage::Rgba(f) => {
-            GrayImage::from_rgba(f.width as usize, f.height as usize, &f.rgba)
-        }
+        CapturedImage::Rgba(f) => GrayImage::from_rgba(f.width as usize, f.height as usize, &f.rgba),
         CapturedImage::Png(bytes) => {
             let decoded = image::load_from_memory(bytes).ok()?.to_luma8();
             let (w, h) = decoded.dimensions();
@@ -216,9 +207,7 @@ pub fn delta_target(args: &Value, store: &GuardStore) -> Option<(i32, u64)> {
         .get("element_token")
         .and_then(Value::as_str)
         .and_then(crate::element_token::parse_token)?;
-    store
-        .element(snapshot, index)
-        .map(|(pid, window, _)| (pid, window))
+    store.element(snapshot, index).map(|(pid, window, _)| (pid, window))
 }
 
 /// Append a delta read to an action result: its text after the action's,
@@ -242,12 +231,7 @@ fn annotate_delta(result: &mut ToolResult, delta: Value) {
         Some(Value::Object(map)) => map,
         _ => {
             result.structured_content = Some(json!({}));
-            result
-                .structured_content
-                .as_mut()
-                .unwrap()
-                .as_object_mut()
-                .unwrap()
+            result.structured_content.as_mut().unwrap().as_object_mut().unwrap()
         }
     };
     let entry = map
@@ -279,15 +263,7 @@ mod tests {
 
     #[test]
     fn refusal_payload_names_reason_and_fresh_read() {
-        let r = refusal(
-            "click",
-            Reason::Moved,
-            "moved 40 pt",
-            None,
-            7,
-            Some(3),
-            1.23,
-        );
+        let r = refusal("click", Reason::Moved, "moved 40 pt", None, 7, Some(3), 1.23);
         assert_eq!(r.is_error, Some(true));
         let s = r.structured_content.unwrap();
         assert_eq!(s["code"], "target_changed");

@@ -10,11 +10,10 @@
 //! all samples once with `samples()` rather than calling across the FFI every
 //! frame.
 
-use ramulus_computer_motion as cm;
 use ramulus_computer_contract::{
-    CursorEffectSetting, CursorMotionEffects, CursorMotionEffectsOutput, CursorMotionStyle,
-    CursorMotionTiming,
+    CursorEffectSetting, CursorMotionEffects, CursorMotionEffectsOutput, CursorMotionStyle, CursorMotionTiming,
 };
+use ramulus_computer_motion as cm;
 use std::sync::Arc;
 
 fn style_in(style: CursorMotionStyle) -> cm::MotionStyle {
@@ -304,15 +303,11 @@ impl From<CursorMotionSpec> for cm::MotionSpec {
                 CursorEase::InOutCubic => cm::Ease::InOutCubic,
                 CursorEase::InOutSine => cm::Ease::InOutSine,
                 CursorEase::OutCubic => cm::Ease::OutCubic,
-                CursorEase::CubicBezier { x1, y1, x2, y2 } => {
-                    cm::Ease::CubicBezier { x1, y1, x2, y2 }
-                }
+                CursorEase::CubicBezier { x1, y1, x2, y2 } => cm::Ease::CubicBezier { x1, y1, x2, y2 },
             },
             settle: match s.settle {
                 CursorSettle::None => cm::Settle::None,
-                CursorSettle::FollowThrough { amount, max_pt, at } => {
-                    cm::Settle::FollowThrough { amount, max_pt, at }
-                }
+                CursorSettle::FollowThrough { amount, max_pt, at } => cm::Settle::FollowThrough { amount, max_pt, at },
                 CursorSettle::Spring {
                     amount,
                     max_pt,
@@ -410,15 +405,11 @@ impl From<cm::MotionSpec> for CursorMotionSpec {
                 cm::Ease::InOutCubic => CursorEase::InOutCubic,
                 cm::Ease::InOutSine => CursorEase::InOutSine,
                 cm::Ease::OutCubic => CursorEase::OutCubic,
-                cm::Ease::CubicBezier { x1, y1, x2, y2 } => {
-                    CursorEase::CubicBezier { x1, y1, x2, y2 }
-                }
+                cm::Ease::CubicBezier { x1, y1, x2, y2 } => CursorEase::CubicBezier { x1, y1, x2, y2 },
             },
             settle: match s.settle {
                 cm::Settle::None => CursorSettle::None,
-                cm::Settle::FollowThrough { amount, max_pt, at } => {
-                    CursorSettle::FollowThrough { amount, max_pt, at }
-                }
+                cm::Settle::FollowThrough { amount, max_pt, at } => CursorSettle::FollowThrough { amount, max_pt, at },
                 cm::Settle::Spring {
                     amount,
                     max_pt,
@@ -474,10 +465,7 @@ impl From<cm::MotionSpec> for CursorMotionSpec {
 
 /// The spec behind a built-in style (`signature_arc`, `spring_settle` and
 /// `comet_swoop`); `None` for the simulated styles.
-pub fn cursor_motion_spec_for_style(
-    style: CursorMotionStyle,
-    params: CursorMotionParams,
-) -> Option<CursorMotionSpec> {
+pub fn cursor_motion_spec_for_style(style: CursorMotionStyle, params: CursorMotionParams) -> Option<CursorMotionSpec> {
     cm::MotionSpec::for_style(style_in(style), &params.into()).map(Into::into)
 }
 
@@ -654,32 +642,21 @@ impl CursorTrajectory {
 }
 
 /// Plan one move for a built-in style.
-pub fn plan_cursor_move(
-    params: CursorMotionParams,
-    request: CursorMoveRequest,
-) -> Arc<CursorTrajectory> {
+pub fn plan_cursor_move(params: CursorMotionParams, request: CursorMoveRequest) -> Arc<CursorTrajectory> {
     Arc::new(CursorTrajectory {
         inner: cm::plan_move(&params.into(), &request.into()),
     })
 }
 
 /// Plan one move for a custom spec.
-pub fn plan_cursor_spec(
-    spec: CursorMotionSpec,
-    request: CursorMoveRequest,
-) -> Arc<CursorTrajectory> {
+pub fn plan_cursor_spec(spec: CursorMotionSpec, request: CursorMoveRequest) -> Arc<CursorTrajectory> {
     Arc::new(CursorTrajectory {
         inner: cm::plan_spec(&spec.into(), &request.into()),
     })
 }
 
 /// Click effects (ripple, squish) `age` seconds after a click at `(x, y)`.
-pub fn cursor_click_effects(
-    effects: CursorMotionEffectsOutput,
-    age: f64,
-    x: f64,
-    y: f64,
-) -> CursorEffectFrame {
+pub fn cursor_click_effects(effects: CursorMotionEffectsOutput, age: f64, x: f64, y: f64) -> CursorEffectFrame {
     let mut frame = cm::EffectFrame::default();
     cm::effects::add_click(&mut frame, effects_in(effects), age, (x, y));
     frame.into()
@@ -719,9 +696,6 @@ mod tests {
         let spec = cursor_motion_spec_for_style(CursorMotionStyle::CometSwoop, params).unwrap();
         let from_spec = plan_cursor_spec(spec, request);
         assert_eq!(from_spec.samples(), ffi.samples());
-        assert!(!ffi
-            .effect_frame(ffi.duration() / 2.0, true)
-            .trail
-            .is_empty());
+        assert!(!ffi.effect_frame(ffi.duration() / 2.0, true).trail.is_empty());
     }
 }

@@ -72,10 +72,7 @@ const kCGNullWindowID: u32 = 0;
 
 #[link(name = "CoreGraphics", kind = "framework")]
 extern "C" {
-    fn CGWindowListCopyWindowInfo(
-        option: u32,
-        relativeToWindow: u32,
-    ) -> core_foundation::array::CFArrayRef;
+    fn CGWindowListCopyWindowInfo(option: u32, relativeToWindow: u32) -> core_foundation::array::CFArrayRef;
     fn CGWindowListCreateDescriptionFromArray(
         windowArray: core_foundation::array::CFArrayRef,
     ) -> core_foundation::array::CFArrayRef;
@@ -102,8 +99,7 @@ pub(crate) fn describe_window(window_id: u32) -> Option<WindowDescription> {
     }
     // A CGWindowID array holds the ids themselves, not CFNumbers.
     let mut ids = [window_id as usize as *const c_void];
-    let request =
-        unsafe { CFArrayCreate(kCFAllocatorDefault, ids.as_mut_ptr(), 1, std::ptr::null()) };
+    let request = unsafe { CFArrayCreate(kCFAllocatorDefault, ids.as_mut_ptr(), 1, std::ptr::null()) };
     if request.is_null() {
         return None;
     }
@@ -148,12 +144,7 @@ pub(crate) fn all_windows_without_spaces() -> Vec<WindowInfo> {
 }
 
 fn all_layer0(spaces: bool) -> WindowEnumeration {
-    enumerate_windows(
-        kCGWindowListExcludeDesktopElements,
-        LayerFilter::ZeroOnly,
-        None,
-        spaces,
-    )
+    enumerate_windows(kCGWindowListExcludeDesktopElements, LayerFilter::ZeroOnly, None, spaces)
 }
 
 /// Enumerate only on-screen windows.
@@ -269,12 +260,7 @@ pub(crate) fn on_screen_windows_any_layer() -> Vec<WindowInfo> {
 /// top (Chrome's omnibox dropdown, a context menu), and the click goes to the
 /// window underneath it instead (issue #4242). Such a surface is untitled or
 /// above the normal window layer.
-pub(crate) fn same_app_surface_over(
-    pid: i32,
-    target: u32,
-    x: f64,
-    y: f64,
-) -> Option<WindowDescription> {
+pub(crate) fn same_app_surface_over(pid: i32, target: u32, x: f64, y: f64) -> Option<WindowDescription> {
     surface_over_in(on_screen_descriptions(), pid, target, x, y)
 }
 
@@ -294,9 +280,7 @@ fn descriptions(options: u32) -> Vec<WindowDescription> {
         return Vec::new();
     }
     let raw: CFArray<CFTypeRef> = unsafe { CFArray::wrap_under_create_rule(raw_ref as _) };
-    raw.iter()
-        .filter_map(|item| parse_description(*item))
-        .collect()
+    raw.iter().filter_map(|item| parse_description(*item)).collect()
 }
 
 /// [`same_app_surface_over`] over a front-to-back on-screen window list.
@@ -307,9 +291,7 @@ fn surface_over_in(
     x: f64,
     y: f64,
 ) -> Option<WindowDescription> {
-    let above = windows
-        .iter()
-        .position(|window| window.window_id == target)?;
+    let above = windows.iter().position(|window| window.window_id == target)?;
     windows
         .into_iter()
         .take(above)
@@ -317,12 +299,7 @@ fn surface_over_in(
         .filter(|window| window.layer != 0 || window.title.trim().is_empty())
         .find(|window| {
             let b = &window.bounds;
-            b.width >= 2.0
-                && b.height >= 2.0
-                && x >= b.x
-                && x < b.x + b.width
-                && y >= b.y
-                && y < b.y + b.height
+            b.width >= 2.0 && b.height >= 2.0 && x >= b.x && x < b.x + b.width && y >= b.y && y < b.y + b.height
         })
 }
 
@@ -385,12 +362,7 @@ pub fn topmost_window_at_point(x: f64, y: f64) -> Option<DisplayHitWindow> {
     topmost_window_at_point_in(&on_screen_descriptions(), x, y, std::process::id() as i32)
 }
 
-fn topmost_window_at_point_in(
-    windows: &[WindowDescription],
-    x: f64,
-    y: f64,
-    own_pid: i32,
-) -> Option<DisplayHitWindow> {
+fn topmost_window_at_point_in(windows: &[WindowDescription], x: f64, y: f64, own_pid: i32) -> Option<DisplayHitWindow> {
     windows
         .iter()
         .find(|w| {
@@ -412,10 +384,8 @@ fn topmost_window_at_point_in(
 fn window_belongs_to_display(window: &WindowBounds, display: &WindowBounds) -> bool {
     let cx = window.x + window.width * 0.5;
     let cy = window.y + window.height * 0.5;
-    let center_inside = cx >= display.x
-        && cx < display.x + display.width
-        && cy >= display.y
-        && cy < display.y + display.height;
+    let center_inside =
+        cx >= display.x && cx < display.x + display.width && cy >= display.y && cy < display.y + display.height;
     if center_inside {
         return true;
     }
@@ -427,11 +397,7 @@ fn window_belongs_to_display(window: &WindowBounds, display: &WindowBounds) -> b
 /// `display_bounds`, excluding this process's own windows and non-interactive
 /// overlay/system helpers.
 pub fn topmost_layer0_window_on_display(display_bounds: &WindowBounds) -> Option<DisplayHitWindow> {
-    topmost_layer0_window_on_display_in(
-        &on_screen_descriptions(),
-        display_bounds,
-        std::process::id() as i32,
-    )
+    topmost_layer0_window_on_display_in(&on_screen_descriptions(), display_bounds, std::process::id() as i32)
 }
 
 fn topmost_layer0_window_on_display_in(
@@ -482,9 +448,7 @@ pub(crate) fn uncovered_bounds(target: u32) -> Option<WindowBounds> {
 
 /// [`uncovered_bounds`] over a front-to-back on-screen window list.
 fn uncovered_in(windows: &[WindowDescription], target: u32, own_pid: i32) -> Option<WindowBounds> {
-    let at = windows
-        .iter()
-        .position(|window| window.window_id == target)?;
+    let at = windows.iter().position(|window| window.window_id == target)?;
     let bounds = windows[at].bounds.clone();
     windows[..at]
         .iter()
@@ -585,13 +549,7 @@ pub(crate) fn prefer_layer0(windows: &mut Vec<WindowInfo>) {
 /// `get_window_state` tell "no such window" apart from "exists, but is not a
 /// layer-0 window" (issue #2237).
 pub(crate) fn all_windows_any_layer() -> Vec<WindowInfo> {
-    enumerate_windows(
-        kCGWindowListExcludeDesktopElements,
-        LayerFilter::AnyLayer,
-        None,
-        false,
-    )
-    .windows
+    enumerate_windows(kCGWindowListExcludeDesktopElements, LayerFilter::AnyLayer, None, false).windows
 }
 
 /// `kCGModalPanelWindowLevel`: the layer of an app's alerts, open and save
@@ -683,8 +641,7 @@ fn parse_description(item: core_foundation::base::CFTypeRef) -> Option<WindowDes
         return None;
     }
 
-    let dict: CFDictionary<*const c_void, *const c_void> =
-        unsafe { CFDictionary::wrap_under_get_rule(item as _) };
+    let dict: CFDictionary<*const c_void, *const c_void> = unsafe { CFDictionary::wrap_under_get_rule(item as _) };
 
     // Helper: get number from dict by key string.
     let get_num = |key: &str| -> i64 {
@@ -744,8 +701,7 @@ fn parse_description(item: core_foundation::base::CFTypeRef) -> Option<WindowDes
             .and_then(|v| unsafe {
                 let v = *v;
                 if CFGetTypeID(v) == CFDictionary::<*const c_void, *const c_void>::type_id() {
-                    let bd: CFDictionary<*const c_void, *const c_void> =
-                        CFDictionary::wrap_under_get_rule(v as _);
+                    let bd: CFDictionary<*const c_void, *const c_void> = CFDictionary::wrap_under_get_rule(v as _);
                     let x = get_bounds_num(&bd, "X");
                     let y = get_bounds_num(&bd, "Y");
                     let w = get_bounds_num(&bd, "Width");
@@ -780,23 +736,14 @@ fn parse_description(item: core_foundation::base::CFTypeRef) -> Option<WindowDes
     })
 }
 
-fn enumerate_windows(
-    options: u32,
-    layers: LayerFilter,
-    pid_filter: Option<i32>,
-    spaces: bool,
-) -> WindowEnumeration {
+fn enumerate_windows(options: u32, layers: LayerFilter, pid_filter: Option<i32>, spaces: bool) -> WindowEnumeration {
     use core_foundation::{
         array::CFArray,
         base::{CFTypeRef, TCFType},
     };
 
-    let space_query = spaces
-        .then(crate::input::skylight::SpaceQuery::new)
-        .flatten();
-    let current_space_id = space_query
-        .as_ref()
-        .and_then(|query| query.current_space_id());
+    let space_query = spaces.then(crate::input::skylight::SpaceQuery::new).flatten();
+    let current_space_id = space_query.as_ref().and_then(|query| query.current_space_id());
 
     let raw_ref = unsafe { CGWindowListCopyWindowInfo(options, kCGNullWindowID) };
     if raw_ref.is_null() {
@@ -895,9 +842,9 @@ fn apply_live_z_order(windows: &mut [WindowInfo], on_screen_front_to_back: &[u32
         .map(|(position, &window_id)| (window_id, position))
         .collect();
     for window in windows {
-        window.z_index = positions.get(&window.window_id).map(|&position| {
-            ramulus_computer_core::window_target::z_index_from_front_to_back(total, position)
-        });
+        window.z_index = positions
+            .get(&window.window_id)
+            .map(|&position| ramulus_computer_core::window_target::z_index_from_front_to_back(total, position));
     }
 }
 
@@ -921,28 +868,18 @@ pub(crate) fn normalize_z_indices(windows: &mut [WindowInfo]) {
     }
 }
 
-fn apply_window_space_metadata(
-    window: &mut WindowInfo,
-    space_ids: Option<Vec<u64>>,
-    current_space_id: Option<u64>,
-) {
+fn apply_window_space_metadata(window: &mut WindowInfo, space_ids: Option<Vec<u64>>, current_space_id: Option<u64>) {
     window.on_current_space = window_on_current_space(space_ids.as_deref(), current_space_id);
     window.current_space_id = current_space_id;
     window.space_ids = space_ids;
 }
 
-fn window_on_current_space(
-    space_ids: Option<&[u64]>,
-    current_space_id: Option<u64>,
-) -> Option<bool> {
+fn window_on_current_space(space_ids: Option<&[u64]>, current_space_id: Option<u64>) -> Option<bool> {
     Some(space_ids?.contains(&current_space_id?))
 }
 
 fn get_bounds_num(
-    dict: &core_foundation::dictionary::CFDictionary<
-        *const std::os::raw::c_void,
-        *const std::os::raw::c_void,
-    >,
+    dict: &core_foundation::dictionary::CFDictionary<*const std::os::raw::c_void, *const std::os::raw::c_void>,
     key: &str,
 ) -> f64 {
     use core_foundation::{
@@ -976,9 +913,7 @@ fn get_bounds_num(
 /// stay listed in `AXWindows`; these helpers have neither, so no AX tool can
 /// read, move, or focus them (issue #4525).
 fn may_be_ax_less_helper(window: &WindowInfo) -> bool {
-    !window.is_on_screen
-        && window.title.trim().is_empty()
-        && window.space_ids.as_ref().is_none_or(Vec::is_empty)
+    !window.is_on_screen && window.title.trim().is_empty() && window.space_ids.as_ref().is_none_or(Vec::is_empty)
 }
 
 /// Drop helper-shaped windows that `pid`'s `AXWindows` does not list.
@@ -1017,9 +952,7 @@ pub(crate) fn retain_ax_reachable(windows: &mut Vec<WindowInfo>, current_space_i
 }
 
 pub fn window_info_by_id(window_id: u32) -> Option<WindowInfo> {
-    all_windows_any_layer()
-        .into_iter()
-        .find(|w| w.window_id == window_id)
+    all_windows_any_layer().into_iter().find(|w| w.window_id == window_id)
 }
 
 /// The live owner and logical bounds of an addressable top-level window.
@@ -1081,10 +1014,7 @@ pub enum WindowOwner {
     /// `com.apple.appkit.xpc.openAndSavePanelService`, so the panel's
     /// CGWindowID belongs to that service and not to the app that opened it
     /// (issue #2237).
-    ForeignPid {
-        owner_pid: i32,
-        owner_app_name: String,
-    },
+    ForeignPid { owner_pid: i32, owner_app_name: String },
     /// WindowServer has no record of the id — closed, stale, or fabricated.
     Unknown,
 }
@@ -1136,9 +1066,7 @@ pub fn resolve_main_window_id(pid: i32) -> anyhow::Result<u32> {
     let largest = pid_windows.iter().max_by(|a, b| {
         let area_a = a.bounds.width * a.bounds.height;
         let area_b = b.bounds.width * b.bounds.height;
-        area_a
-            .partial_cmp(&area_b)
-            .unwrap_or(std::cmp::Ordering::Equal)
+        area_a.partial_cmp(&area_b).unwrap_or(std::cmp::Ordering::Equal)
     });
     Ok(largest.unwrap().window_id)
 }
@@ -1169,16 +1097,10 @@ pub(crate) fn new_menu_windows(pid: i32, before: &[u32]) -> Option<usize> {
 /// (polled for up to 400 ms), `Some(false)` when one still is, `None` when
 /// that could not be read.
 pub(crate) fn wait_for_new_menus_closed(pid: i32, before: &[u32]) -> Option<bool> {
-    poll_until_no_menu(
-        || new_menu_windows(pid, before),
-        std::time::Duration::from_millis(400),
-    )
+    poll_until_no_menu(|| new_menu_windows(pid, before), std::time::Duration::from_millis(400))
 }
 
-fn poll_until_no_menu(
-    mut open_menus: impl FnMut() -> Option<usize>,
-    timeout: std::time::Duration,
-) -> Option<bool> {
+fn poll_until_no_menu(mut open_menus: impl FnMut() -> Option<usize>, timeout: std::time::Duration) -> Option<bool> {
     let deadline = std::time::Instant::now() + timeout;
     loop {
         if open_menus()? == 0 {
@@ -1197,22 +1119,21 @@ mod tests {
 
     #[test]
     fn the_window_list_admits_modal_panels_and_no_other_accessory_layer() {
-        let window =
-            |layer: i32, alpha: f64, width: f64, height: f64, title: &str| WindowDescription {
-                window_id: 1,
-                pid: 1,
-                app_name: "App".into(),
-                title: title.into(),
-                bounds: WindowBounds {
-                    x: 0.0,
-                    y: 0.0,
-                    width,
-                    height,
-                },
-                layer,
-                is_on_screen: true,
-                alpha,
-            };
+        let window = |layer: i32, alpha: f64, width: f64, height: f64, title: &str| WindowDescription {
+            window_id: 1,
+            pid: 1,
+            app_name: "App".into(),
+            title: title.into(),
+            bounds: WindowBounds {
+                x: 0.0,
+                y: 0.0,
+                width,
+                height,
+            },
+            layer,
+            is_on_screen: true,
+            alpha,
+        };
         let panel = |layer| window(layer, 1.0, 420.0, 180.0, "");
         // Floating panels, the Dock, the menu bar, status items, pop-up menus.
         for accessory in [-1, 3, 20, 24, 25, 101] {
@@ -1225,27 +1146,9 @@ mod tests {
         let helper = window(MODAL_PANEL_LAYER, 0.0, 4.0, 4.0, "");
         assert!(!LayerFilter::ZeroAndModalPanels.admits(&helper));
         // Each condition alone excludes a layer-8 window.
-        assert!(!LayerFilter::ZeroAndModalPanels.admits(&window(
-            MODAL_PANEL_LAYER,
-            0.0,
-            420.0,
-            180.0,
-            ""
-        )));
-        assert!(!LayerFilter::ZeroAndModalPanels.admits(&window(
-            MODAL_PANEL_LAYER,
-            1.0,
-            4.0,
-            180.0,
-            ""
-        )));
-        assert!(!LayerFilter::ZeroAndModalPanels.admits(&window(
-            MODAL_PANEL_LAYER,
-            1.0,
-            420.0,
-            4.0,
-            ""
-        )));
+        assert!(!LayerFilter::ZeroAndModalPanels.admits(&window(MODAL_PANEL_LAYER, 0.0, 420.0, 180.0, "")));
+        assert!(!LayerFilter::ZeroAndModalPanels.admits(&window(MODAL_PANEL_LAYER, 1.0, 4.0, 180.0, "")));
+        assert!(!LayerFilter::ZeroAndModalPanels.admits(&window(MODAL_PANEL_LAYER, 1.0, 420.0, 4.0, "")));
         // Normal windows are not size- or alpha-filtered here.
         assert!(LayerFilter::ZeroAndModalPanels.admits(&window(0, 0.0, 4.0, 4.0, "")));
         assert!(!LayerFilter::ZeroOnly.admits(&panel(MODAL_PANEL_LAYER)));
@@ -1299,11 +1202,7 @@ mod tests {
             );
         }
         assert_eq!(describe_window(u32::MAX), None);
-        eprintln!(
-            "{} windows, {} desktop elements",
-            every.len(),
-            desktop_elements
-        );
+        eprintln!("{} windows, {} desktop elements", every.len(), desktop_elements);
     }
 
     /// Median of 50 lookups, enumeration against single-window description.
@@ -1328,9 +1227,7 @@ mod tests {
             .expect("a visible window")
             .window_id;
         let old_info = median_us(|| {
-            let _ = all_windows_any_layer()
-                .into_iter()
-                .find(|w| w.window_id == target);
+            let _ = all_windows_any_layer().into_iter().find(|w| w.window_id == target);
         });
         let new_info = median_us(|| {
             let _ = describe_window(target);
@@ -1352,23 +1249,15 @@ mod tests {
 
     #[test]
     fn bounds_numbers_preserve_finite_values_and_default_non_finite_or_missing_values() {
-        use core_foundation::{
-            base::TCFType, dictionary::CFDictionary, number::CFNumber, string::CFString,
-        };
+        use core_foundation::{base::TCFType, dictionary::CFDictionary, number::CFNumber, string::CFString};
 
         let bounds = CFDictionary::from_CFType_pairs(&[
-            (
-                CFString::new("X").as_CFType(),
-                CFNumber::from(12.5).as_CFType(),
-            ),
+            (CFString::new("X").as_CFType(), CFNumber::from(12.5).as_CFType()),
             (
                 CFString::new("Y").as_CFType(),
                 CFNumber::from(f64::INFINITY).as_CFType(),
             ),
-            (
-                CFString::new("Width").as_CFType(),
-                CFNumber::from(f64::NAN).as_CFType(),
-            ),
+            (CFString::new("Width").as_CFType(), CFNumber::from(f64::NAN).as_CFType()),
             (
                 CFString::new("Height").as_CFType(),
                 CFNumber::from(f64::NEG_INFINITY).as_CFType(),
@@ -1434,14 +1323,7 @@ mod tests {
         }
     }
 
-    fn surface(
-        window_id: u32,
-        pid: i32,
-        title: &str,
-        layer: i32,
-        x: f64,
-        y: f64,
-    ) -> WindowDescription {
+    fn surface(window_id: u32, pid: i32, title: &str, layer: i32, x: f64, y: f64) -> WindowDescription {
         WindowDescription {
             window_id,
             pid,
@@ -1477,10 +1359,7 @@ mod tests {
         // The omnibox dropdown: an untitled layer-0 window of Chrome's pid.
         let popup = surface(11, 42, "", 0, 100., 50.);
         let windows = vec![popup.clone(), chrome_main()];
-        assert_eq!(
-            surface_over_in(windows.clone(), 42, 10, 150., 80.),
-            Some(popup)
-        );
+        assert_eq!(surface_over_in(windows.clone(), 42, 10, 150., 80.), Some(popup));
         // Outside the popup the main window is on top.
         assert_eq!(surface_over_in(windows, 42, 10, 150., 400.), None);
     }
@@ -1531,11 +1410,7 @@ mod tests {
             ..surface(22, 99, "", 0, 50., 20.)
         };
         assert_eq!(
-            uncovered_in(
-                &[apart.clone(), overlay, transparent, target.clone()],
-                10,
-                7
-            ),
+            uncovered_in(&[apart.clone(), overlay, transparent, target.clone()], 10, 7),
             Some(target.bounds.clone())
         );
         assert_eq!(uncovered_in(&[over.clone(), target.clone()], 10, 7), None);
@@ -1598,10 +1473,7 @@ mod tests {
         // Without the service no window is an indicator, and a widget no
         // window contains marks none.
         assert!(sharing_indicators_in(&windows, |_| false).is_empty());
-        let stray = [
-            sized(20, SERVICE, 2000., 2000., (14., 14.)),
-            windows[2].clone(),
-        ];
+        let stray = [sized(20, SERVICE, 2000., 2000., (14., 14.)), windows[2].clone()];
         assert!(sharing_indicators_in(&stray, |pid| pid == SERVICE).is_empty());
     }
 
@@ -1661,10 +1533,7 @@ mod tests {
             window.z_index = z;
         }
         normalize_z_indices(&mut windows);
-        assert_eq!(
-            windows.map(|w| w.z_index),
-            [Some(1), None, Some(0), Some(2)]
-        );
+        assert_eq!(windows.map(|w| w.z_index), [Some(1), None, Some(0), Some(2)]);
     }
 
     #[test]
@@ -1689,10 +1558,7 @@ mod tests {
         };
         let mut windows = vec![accessory, window(42, 800, "TextEdit")];
         prefer_layer0(&mut windows);
-        assert_eq!(
-            windows.iter().map(|w| w.window_id).collect::<Vec<_>>(),
-            [42]
-        );
+        assert_eq!(windows.iter().map(|w| w.window_id).collect::<Vec<_>>(), [42]);
     }
 
     #[test]
@@ -1702,10 +1568,7 @@ mod tests {
             ..window(194, 800, "OnboardingApp")
         }];
         prefer_layer0(&mut windows);
-        assert_eq!(
-            windows.iter().map(|w| w.window_id).collect::<Vec<_>>(),
-            [194]
-        );
+        assert_eq!(windows.iter().map(|w| w.window_id).collect::<Vec<_>>(), [194]);
     }
 
     #[test]
@@ -1715,10 +1578,7 @@ mod tests {
         assert_eq!(poll_until_no_menu(|| None, timeout), None);
         assert_eq!(poll_until_no_menu(|| Some(1), timeout), Some(false));
         let mut reads = [Some(1), Some(0)].into_iter();
-        assert_eq!(
-            poll_until_no_menu(|| reads.next().flatten(), timeout),
-            Some(true)
-        );
+        assert_eq!(poll_until_no_menu(|| reads.next().flatten(), timeout), Some(true));
     }
 
     fn helper(window_id: u32, pid: i32) -> WindowInfo {
@@ -1741,10 +1601,7 @@ mod tests {
             asked.push(pid);
             Some([58].into_iter().collect())
         });
-        assert_eq!(
-            windows.iter().map(|w| w.window_id).collect::<Vec<_>>(),
-            [58]
-        );
+        assert_eq!(windows.iter().map(|w| w.window_id).collect::<Vec<_>>(), [58]);
         assert_eq!(asked, [3018], "AXWindows is read once per pid");
     }
 
@@ -1776,10 +1633,7 @@ mod tests {
     #[test]
     fn owner_resolves_same_pid() {
         let windows = vec![window(42, 800, "TextEdit")];
-        assert_eq!(
-            resolve_window_owner_in(&windows, 800, 42),
-            WindowOwner::SamePid
-        );
+        assert_eq!(resolve_window_owner_in(&windows, 800, 42), WindowOwner::SamePid);
     }
 
     /// Issue #2237: TextEdit's Open panel is a layer-0 CGWindow owned by
@@ -1813,20 +1667,14 @@ mod tests {
     fn owner_is_unknown_for_zero_id() {
         // kCGNullWindowID is never a real window number.
         let windows = vec![window(42, 800, "TextEdit")];
-        assert_eq!(
-            resolve_window_owner_in(&windows, 800, 0),
-            WindowOwner::Unknown
-        );
+        assert_eq!(resolve_window_owner_in(&windows, 800, 0), WindowOwner::Unknown);
     }
 
     #[test]
     fn owner_is_unknown_after_the_window_closes() {
         // Stale id: it was enumerated once, then the panel was dismissed.
         let before = vec![window(42, 900, "Open and Save Panel Service")];
-        assert_eq!(
-            resolve_window_owner_in(&before, 900, 42),
-            WindowOwner::SamePid
-        );
+        assert_eq!(resolve_window_owner_in(&before, 900, 42), WindowOwner::SamePid);
         assert_eq!(resolve_window_owner_in(&[], 900, 42), WindowOwner::Unknown);
     }
 
@@ -1843,10 +1691,10 @@ mod tests {
             alpha,
         };
         let list = vec![
-            desc(1, 999, 1000, 1.0, 0.0, 0.0, 1440.0, 900.0), // own overlay
-            desc(2, 200, 0, 0.0, 100.0, 100.0, 400.0, 400.0), // transparent
+            desc(1, 999, 1000, 1.0, 0.0, 0.0, 1440.0, 900.0),   // own overlay
+            desc(2, 200, 0, 0.0, 100.0, 100.0, 400.0, 400.0),   // transparent
             desc(3, 300, 101, 1.0, 120.0, 120.0, 100.0, 100.0), // popup menu
-            desc(4, 400, 0, 1.0, 100.0, 100.0, 500.0, 500.0), // layer-0 app
+            desc(4, 400, 0, 1.0, 100.0, 100.0, 500.0, 500.0),   // layer-0 app
         ];
         // Inside popup menu hits layer-101 popup first.
         let hit_popup = topmost_window_at_point_in(&list, 150.0, 150.0, 999).unwrap();

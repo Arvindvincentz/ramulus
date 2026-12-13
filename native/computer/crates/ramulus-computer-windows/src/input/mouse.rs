@@ -16,19 +16,17 @@ use windows::Win32::Graphics::Gdi::{ClientToScreen, ScreenToClient};
 use windows::Win32::System::Diagnostics::Debug::{self, GetThreadContext, CONTEXT};
 use windows::Win32::System::Threading;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    SendInput, INPUT, INPUT_0, INPUT_MOUSE, MOUSEEVENTF_ABSOLUTE, MOUSEEVENTF_HWHEEL,
-    MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP, MOUSEEVENTF_MIDDLEDOWN, MOUSEEVENTF_MIDDLEUP,
-    MOUSEEVENTF_MOVE, MOUSEEVENTF_RIGHTDOWN, MOUSEEVENTF_RIGHTUP, MOUSEEVENTF_VIRTUALDESK,
-    MOUSEEVENTF_WHEEL, MOUSEINPUT,
+    SendInput, INPUT, INPUT_0, INPUT_MOUSE, MOUSEEVENTF_ABSOLUTE, MOUSEEVENTF_HWHEEL, MOUSEEVENTF_LEFTDOWN,
+    MOUSEEVENTF_LEFTUP, MOUSEEVENTF_MIDDLEDOWN, MOUSEEVENTF_MIDDLEUP, MOUSEEVENTF_MOVE, MOUSEEVENTF_RIGHTDOWN,
+    MOUSEEVENTF_RIGHTUP, MOUSEEVENTF_VIRTUALDESK, MOUSEEVENTF_WHEEL, MOUSEINPUT,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    ChildWindowFromPointEx, GetAncestor, GetClassLongPtrW, GetCursorPos, GetForegroundWindow,
-    GetSystemMetrics, GetWindowLongPtrW, PostMessageW, SetCursorPos, SetWindowPos, WindowFromPoint,
-    CS_DBLCLKS, CWP_SKIPDISABLED, CWP_SKIPINVISIBLE, CWP_SKIPTRANSPARENT, GA_ROOT, GCL_STYLE,
-    GWL_EXSTYLE, HWND_NOTOPMOST, HWND_TOP, HWND_TOPMOST, SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN,
-    SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, WM_LBUTTONDBLCLK,
-    WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDBLCLK, WM_MBUTTONDOWN, WM_MBUTTONUP, WM_MOUSEMOVE,
-    WM_RBUTTONDBLCLK, WM_RBUTTONDOWN, WM_RBUTTONUP, WS_EX_TOPMOST,
+    ChildWindowFromPointEx, GetAncestor, GetClassLongPtrW, GetCursorPos, GetForegroundWindow, GetSystemMetrics,
+    GetWindowLongPtrW, PostMessageW, SetCursorPos, SetWindowPos, WindowFromPoint, CS_DBLCLKS, CWP_SKIPDISABLED,
+    CWP_SKIPINVISIBLE, CWP_SKIPTRANSPARENT, GA_ROOT, GCL_STYLE, GWL_EXSTYLE, HWND_NOTOPMOST, HWND_TOP, HWND_TOPMOST,
+    SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN, SWP_NOACTIVATE, SWP_NOMOVE,
+    SWP_NOSIZE, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDBLCLK, WM_MBUTTONDOWN, WM_MBUTTONUP,
+    WM_MOUSEMOVE, WM_RBUTTONDBLCLK, WM_RBUTTONDOWN, WM_RBUTTONUP, WS_EX_TOPMOST,
 };
 
 const MK_LBUTTON: u32 = 0x0001;
@@ -298,13 +296,7 @@ pub fn post_drag_screen(
     button: &str,
 ) -> Result<()> {
     let root_hwnd = HWND(root as *mut _);
-    let (target, c_from) = deepest_child(
-        root_hwnd,
-        POINT {
-            x: sx_from,
-            y: sy_from,
-        },
-    );
+    let (target, c_from) = deepest_child(root_hwnd, POINT { x: sx_from, y: sy_from });
     let mut c_to = POINT { x: sx_to, y: sy_to };
     unsafe {
         let _ = ScreenToClient(target, &mut c_to);
@@ -326,18 +318,8 @@ pub fn post_drag_screen(
     };
     unsafe {
         // Pre-drag MOUSEMOVE (wParam=0, no buttons down yet) then DOWN at from.
-        PostMessageW(
-            Some(target),
-            WM_MOUSEMOVE,
-            WPARAM(0),
-            make_lparam(c_from.x, c_from.y),
-        )?;
-        PostMessageW(
-            Some(target),
-            down_msg,
-            wparam,
-            make_lparam(c_from.x, c_from.y),
-        )?;
+        PostMessageW(Some(target), WM_MOUSEMOVE, WPARAM(0), make_lparam(c_from.x, c_from.y))?;
+        PostMessageW(Some(target), down_msg, wparam, make_lparam(c_from.x, c_from.y))?;
     }
     sleep(Duration::from_millis(CLICK_DELAY_MS));
     for i in 1..=steps {
@@ -382,8 +364,7 @@ fn make_lparam(x: i32, y: i32) -> LPARAM {
             let clamp = |v: i32| v.clamp(i16::MIN as i32, i16::MAX as i32);
             let cx = clamp(x);
             let cy = clamp(y);
-            let packed =
-                crate::lparam::pack_xy(cx, cy).expect("clamped values always fit in i16 range");
+            let packed = crate::lparam::pack_xy(cx, cy).expect("clamped values always fit in i16 range");
             LPARAM(packed as isize)
         }
     }
@@ -493,13 +474,7 @@ pub fn has_chromium_descendant(hwnd: u64) -> bool {
 /// wrong window. Callers should funnel Chromium coord clicks through the
 /// uia worker (the MCP proxy already prefers the uia pipe over the regular
 /// pipe when both are running).
-pub fn send_click_synthesized(
-    target: u64,
-    sx: i32,
-    sy: i32,
-    count: usize,
-    button: &str,
-) -> Result<()> {
+pub fn send_click_synthesized(target: u64, sx: i32, sy: i32, count: usize, button: &str) -> Result<()> {
     send_click_synthesized_mods(target, sx, sy, count, button, &[])
 }
 
@@ -518,15 +493,7 @@ pub fn send_click_synthesized_mods(
     button: &str,
     modifiers: &[&str],
 ) -> Result<()> {
-    send_click_synthesized_mods_impl(
-        target,
-        sx,
-        sy,
-        count,
-        button,
-        modifiers,
-        ClickMode::NonActivating,
-    )
+    send_click_synthesized_mods_impl(target, sx, sy, count, button, modifiers, ClickMode::NonActivating)
 }
 
 /// SendInput click for an explicit foreground request. Unlike the historical
@@ -600,20 +567,14 @@ fn send_click_synthesized_mods_impl(
     // Math lives in `crate::virtualdesk` so it can be unit-tested cross-platform
     // (no Win32 runtime required) — see issue #1979 for the negative-offset
     // multi-monitor case the tests there pin down.
-    let (vd_x, vd_y) = unsafe {
-        (
-            GetSystemMetrics(SM_XVIRTUALSCREEN),
-            GetSystemMetrics(SM_YVIRTUALSCREEN),
-        )
-    };
+    let (vd_x, vd_y) = unsafe { (GetSystemMetrics(SM_XVIRTUALSCREEN), GetSystemMetrics(SM_YVIRTUALSCREEN)) };
     let (vd_w, vd_h) = unsafe {
         (
             GetSystemMetrics(SM_CXVIRTUALSCREEN).max(1),
             GetSystemMetrics(SM_CYVIRTUALSCREEN).max(1),
         )
     };
-    let (norm_x, norm_y) =
-        crate::virtualdesk::to_virtualdesk_absolute(sx, sy, vd_x, vd_y, vd_w, vd_h);
+    let (norm_x, norm_y) = crate::virtualdesk::to_virtualdesk_absolute(sx, sy, vd_x, vd_y, vd_w, vd_h);
 
     let move_input = INPUT {
         r#type: INPUT_MOUSE,
@@ -759,11 +720,7 @@ fn send_click_synthesized_mods_impl(
         // Retained-mode frameworks establish capture/focus on mouse-down and can
         // lose the click if the real cursor is warped away while those queued
         // messages are still being dispatched. A desktop click restores nothing.
-        sleep(Duration::from_millis(if mode == ClickMode::Window {
-            120
-        } else {
-            40
-        }));
+        sleep(Duration::from_millis(if mode == ClickMode::Window { 120 } else { 40 }));
         if !was_topmost && !activate {
             let _ = SetWindowPos(
                 target,
@@ -977,11 +934,7 @@ fn send_drag_synthesized_impl(
     };
 
     let steps = steps.max(1);
-    let step_delay_ms = if steps > 1 {
-        duration_ms / steps as u64
-    } else {
-        0
-    };
+    let step_delay_ms = if steps > 1 { duration_ms / steps as u64 } else { 0 };
 
     unsafe {
         let prev_fg = GetForegroundWindow();
@@ -1060,10 +1013,7 @@ fn send_drag_synthesized_impl(
             let deadline = std::time::Instant::now() + DRAG_START_HIT_TEST_TIMEOUT;
             while !crate::input::inject::target_visible_at_point(target, sx_from, sy_from) {
                 if std::time::Instant::now() >= deadline {
-                    let owner = WindowFromPoint(POINT {
-                        x: sx_from,
-                        y: sy_from,
-                    });
+                    let owner = WindowFromPoint(POINT { x: sx_from, y: sy_from });
                     bail!(
                         "foreground_unavailable: the drag start ({sx_from},{sy_from}) is covered \
                          by HWND {:?}, not target HWND {:?}; no mouse input was sent",
@@ -1102,20 +1052,14 @@ fn send_drag_synthesized_impl(
         // 1. Move + press at the start of the drag.
         let (nfx, nfy) = norm(sx_from, sy_from);
         let _ = SetCursorPos(sx_from, sy_from);
-        let prelude = [
-            make_input(nfx, nfy, MOUSEEVENTF_MOVE),
-            make_input(nfx, nfy, down_flag),
-        ];
+        let prelude = [make_input(nfx, nfy, MOUSEEVENTF_MOVE), make_input(nfx, nfy, down_flag)];
         let sent = SendInput(&prelude, std::mem::size_of::<INPUT>() as i32);
         if sent as usize != prelude.len() {
             // Records insert in order, so a short prelude never pressed the button.
             let _ = release_modifiers();
             restore(true);
             drop(noactivate);
-            bail!(
-                "SendInput drag-prelude inserted {sent}/{} events",
-                prelude.len()
-            );
+            bail!("SendInput drag-prelude inserted {sent}/{} events", prelude.len());
         }
 
         // 2. Interpolate the path. SetCursorPos + MOUSEEVENTF_MOVE in lockstep
@@ -1285,8 +1229,7 @@ pub fn window_root_at_point(x: i32, y: i32) -> Result<u64> {
 
 /// Move the real OS pointer to a desktop coordinate.
 pub fn move_cursor_desktop(x: i32, y: i32) -> Result<()> {
-    unsafe { SetCursorPos(x, y) }
-        .map_err(|error| anyhow::anyhow!("SetCursorPos({x}, {y}) failed: {error}"))
+    unsafe { SetCursorPos(x, y) }.map_err(|error| anyhow::anyhow!("SetCursorPos({x}, {y}) failed: {error}"))
 }
 
 /// Classify a `WM_NCHITTEST` result into the non-client regions where a
@@ -1315,9 +1258,7 @@ pub fn classify_nc_move_resize_hit(hit: isize) -> Option<&'static str> {
 /// cannot wedge the daemon; timeouts fail open (`None`) — the posted drag
 /// then proceeds exactly as before this check existed.
 pub fn non_client_move_resize_hit(root: u64, sx: i32, sy: i32) -> Option<&'static str> {
-    use windows::Win32::UI::WindowsAndMessaging::{
-        SendMessageTimeoutW, SMTO_ABORTIFHUNG, WM_NCHITTEST,
-    };
+    use windows::Win32::UI::WindowsAndMessaging::{SendMessageTimeoutW, SMTO_ABORTIFHUNG, WM_NCHITTEST};
     if root == 0 {
         return None;
     }
@@ -1396,14 +1337,11 @@ mod wheel_tests {
     use windows::Win32::Graphics::Gdi::ScreenToClient;
     use windows::Win32::System::LibraryLoader::GetModuleHandleW;
     use windows::Win32::UI::Controls::WM_MOUSELEAVE;
-    use windows::Win32::UI::Input::KeyboardAndMouse::{
-        TrackMouseEvent, TME_LEAVE, TRACKMOUSEEVENT,
-    };
+    use windows::Win32::UI::Input::KeyboardAndMouse::{TrackMouseEvent, TME_LEAVE, TRACKMOUSEEVENT};
     use windows::Win32::UI::WindowsAndMessaging::{
-        CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetCursorPos,
-        GetWindowLongPtrW, PeekMessageW, RegisterClassW, SetWindowLongPtrW, UnregisterClassW,
-        CS_DBLCLKS, GWLP_USERDATA, MSG, PM_REMOVE, WINDOW_EX_STYLE, WM_LBUTTONDBLCLK,
-        WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WNDCLASSW, WS_POPUP,
+        CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetCursorPos, GetWindowLongPtrW,
+        PeekMessageW, RegisterClassW, SetWindowLongPtrW, UnregisterClassW, CS_DBLCLKS, GWLP_USERDATA, MSG, PM_REMOVE,
+        WINDOW_EX_STYLE, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WNDCLASSW, WS_POPUP,
     };
 
     const TRACE_CAPACITY: usize = 1024;
@@ -1444,8 +1382,7 @@ mod wheel_tests {
         }
 
         fn on_button(&self) -> bool {
-            BUTTON.contains(&self.x.load(Ordering::Acquire))
-                && BUTTON.contains(&self.y.load(Ordering::Acquire))
+            BUTTON.contains(&self.x.load(Ordering::Acquire)) && BUTTON.contains(&self.y.load(Ordering::Acquire))
         }
 
         fn move_to(&self, x: i32, y: i32) {
@@ -1475,10 +1412,7 @@ mod wheel_tests {
 
         fn snapshot(&self) -> Vec<u32> {
             let len = self.len.load(Ordering::Acquire);
-            assert!(
-                len <= TRACE_CAPACITY,
-                "trace overflowed with {len} messages"
-            );
+            assert!(len <= TRACE_CAPACITY, "trace overflowed with {len} messages");
             self.messages[..len]
                 .iter()
                 .map(|msg| msg.load(Ordering::Acquire))
@@ -1490,12 +1424,7 @@ mod wheel_tests {
     /// The cursor is not over the window, so Windows posts `WM_MOUSELEAVE`
     /// at once. The leave moves the pointer to the real cursor clamped to the
     /// window, which is off the button and cancels a pending press.
-    unsafe extern "system" fn sdl_like_window_proc(
-        hwnd: HWND,
-        msg: u32,
-        wparam: WPARAM,
-        lparam: LPARAM,
-    ) -> LRESULT {
+    unsafe extern "system" fn sdl_like_window_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
         let trace = GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *const MouseTrace;
         let Some(trace) = trace.as_ref() else {
             return DefWindowProcW(hwnd, msg, wparam, lparam);
@@ -1601,10 +1530,7 @@ mod wheel_tests {
         fn finish(mut self, expected: usize) -> (Vec<u32>, usize) {
             let deadline = Instant::now() + PUMP_TIMEOUT;
             while self.trace.len.load(Ordering::Acquire) < expected {
-                assert!(
-                    Instant::now() < deadline,
-                    "pump recorded {expected} messages in time"
-                );
+                assert!(Instant::now() < deadline, "pump recorded {expected} messages in time");
                 std::thread::sleep(Duration::from_millis(1));
             }
             self.stop.store(true, Ordering::Release);
@@ -1613,10 +1539,7 @@ mod wheel_tests {
                 .expect("pump thread stopped in time");
             let pump = self.pump.take().expect("pump thread");
             pump.join().expect("pump thread panicked");
-            (
-                self.trace.snapshot(),
-                self.trace.clicks.load(Ordering::Acquire),
-            )
+            (self.trace.snapshot(), self.trace.clicks.load(Ordering::Acquire))
         }
     }
 
@@ -1699,10 +1622,7 @@ mod wheel_tests {
         let window = PumpedWindow::spawn("CuaPostedClickSdlDouble");
         post_click_on(window.hwnd, ON_BUTTON, ON_BUTTON, 2, "left").expect("post double click");
         let (trace, clicks) = window.finish(2 * 4);
-        let messages: Vec<u32> = trace
-            .into_iter()
-            .filter(|&msg| msg != WM_MOUSELEAVE)
-            .collect();
+        let messages: Vec<u32> = trace.into_iter().filter(|&msg| msg != WM_MOUSELEAVE).collect();
 
         assert_eq!(
             messages,
@@ -1742,13 +1662,7 @@ mod wheel_tests {
     fn wheel_data_is_signed_wheel_delta_per_tick_bit_cast_to_u32() {
         // +ticks scroll up / right; -ticks down / left. The signed notch count
         // is carried as a two's-complement u32 in `mouseData`.
-        for (ticks, expected) in [
-            (0, 0u32),
-            (1, 120),
-            (3, 360),
-            (-1, 0xFFFF_FF88),
-            (-3, 0xFFFF_FE98),
-        ] {
+        for (ticks, expected) in [(0, 0u32), (1, 120), (3, 360), (-1, 0xFFFF_FF88), (-3, 0xFFFF_FE98)] {
             assert_eq!(wheel_mouse_data(ticks), expected, "ticks={ticks}");
         }
     }

@@ -5,7 +5,8 @@
 
 /// Refusal text for a `launch_app` call that tries to enable Chromium
 /// DevTools. `browser_prepare` owns that transition.
-pub const REMOTE_DEBUGGING_LAUNCH_REFUSAL: &str = "Chromium remote-debugging flags moved to browser_prepare so DevTools is never enabled on an unproven user profile";
+pub const REMOTE_DEBUGGING_LAUNCH_REFUSAL: &str =
+    "Chromium remote-debugging flags moved to browser_prepare so DevTools is never enabled on an unproven user profile";
 
 /// Whether a launch argument, executable path, or command line carries a
 /// Chromium remote-debugging switch in any spelling or case.
@@ -28,10 +29,7 @@ mod tests {
         ] {
             assert!(contains_remote_debugging_flag(flagged), "{flagged}");
         }
-        for clean in [
-            "--user-data-dir=/tmp/profile",
-            r#"--user-data-dir=C:\Temp\profile"#,
-        ] {
+        for clean in ["--user-data-dir=/tmp/profile", r#"--user-data-dir=C:\Temp\profile"#] {
             assert!(!contains_remote_debugging_flag(clean), "{clean}");
         }
     }

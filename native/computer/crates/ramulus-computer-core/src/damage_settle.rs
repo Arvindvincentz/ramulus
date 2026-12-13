@@ -40,9 +40,7 @@ pub fn frame_digest(bytes: &[u8], row_bytes: usize, stride: usize, rows: usize) 
         .chunks(stride)
         .take(rows)
         .flat_map(|row| &row[..row_bytes.min(row.len())])
-        .fold(OFFSET, |hash, byte| {
-            (hash ^ u64::from(*byte)).wrapping_mul(PRIME)
-        })
+        .fold(OFFSET, |hash, byte| (hash ^ u64::from(*byte)).wrapping_mul(PRIME))
 }
 
 /// A rectangle in the watcher's frame coordinates.
@@ -128,12 +126,7 @@ impl DamageSignal {
     /// for a later change or the cap.
     pub fn frame(&self, digest: u64, dirty: Option<&[Region]>) {
         let mut state = self.lock();
-        if state.failed
-            || state
-                .digest
-                .replace(digest)
-                .is_none_or(|last| last == digest)
-        {
+        if state.failed || state.digest.replace(digest).is_none_or(|last| last == digest) {
             return;
         }
         let mut woke = false;
@@ -172,11 +165,7 @@ impl DamageSignal {
         !state.failed && state.arms.iter().any(|arm| !arm.changed)
     }
 
-    fn arm_with_baseline(
-        self: &Arc<Self>,
-        region: Region,
-        baseline: Option<Option<u64>>,
-    ) -> Option<Armed> {
+    fn arm_with_baseline(self: &Arc<Self>, region: Region, baseline: Option<Option<u64>>) -> Option<Armed> {
         let mut state = self.lock();
         if state.failed {
             return None;
@@ -204,8 +193,7 @@ impl DamageSignal {
     /// arm and nobody armed it for [`IDLE_STOP`].
     pub fn should_stop(&self, now: Instant) -> bool {
         let state = self.lock();
-        state.failed
-            || (state.arms.is_empty() && now.saturating_duration_since(state.last_use) >= IDLE_STOP)
+        state.failed || (state.arms.is_empty() && now.saturating_duration_since(state.last_use) >= IDLE_STOP)
     }
 }
 
@@ -222,11 +210,7 @@ impl Armed {
         let deadline = Instant::now() + cap;
         let mut state = self.signal.lock();
         loop {
-            if state
-                .arms
-                .iter()
-                .any(|arm| arm.id == self.id && arm.changed)
-            {
+            if state.arms.iter().any(|arm| arm.id == self.id && arm.changed) {
                 return Damage::Changed;
             }
             if state.failed {
@@ -306,18 +290,9 @@ mod tests {
         let padded = [1, 2, 9, 9, 3, 4, 7, 7];
         let other_padding = [1, 2, 0, 0, 3, 4, 0, 0];
         let changed = [1, 2, 9, 9, 3, 5, 7, 7];
-        assert_eq!(
-            frame_digest(&padded, 2, 4, 2),
-            frame_digest(&other_padding, 2, 4, 2)
-        );
-        assert_ne!(
-            frame_digest(&padded, 2, 4, 2),
-            frame_digest(&changed, 2, 4, 2)
-        );
-        assert_eq!(
-            frame_digest(&padded, 2, 4, 1),
-            frame_digest(&[1, 2], 2, 2, 1)
-        );
+        assert_eq!(frame_digest(&padded, 2, 4, 2), frame_digest(&other_padding, 2, 4, 2));
+        assert_ne!(frame_digest(&padded, 2, 4, 2), frame_digest(&changed, 2, 4, 2));
+        assert_eq!(frame_digest(&padded, 2, 4, 1), frame_digest(&[1, 2], 2, 2, 1));
     }
 
     #[test]

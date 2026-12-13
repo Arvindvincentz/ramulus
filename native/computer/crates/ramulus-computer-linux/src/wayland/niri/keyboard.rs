@@ -40,8 +40,7 @@ use wayland_client::protocol::{wl_callback, wl_keyboard, wl_registry, wl_seat};
 use wayland_client::{Connection, Dispatch, EventQueue, Proxy, QueueHandle, WEnum};
 
 use super::super::text_keys::{
-    chromium_receives, evdev_in, find_key, level_mods, refused, text_sym, with_line_feeds, xkb1,
-    Xkb1, CHROMIUM_CODES,
+    chromium_receives, evdev_in, find_key, level_mods, refused, text_sym, with_line_feeds, xkb1, Xkb1, CHROMIUM_CODES,
 };
 use super::super::virtual_keyboard::protocol::zwp_virtual_keyboard_manager_v1::ZwpVirtualKeyboardManagerV1;
 use super::super::virtual_keyboard::protocol::zwp_virtual_keyboard_v1::ZwpVirtualKeyboardV1;
@@ -163,12 +162,7 @@ fn split<'t>(
 /// Put each of `syms` on a spare key of `map` and prove every other key, the
 /// layouts and the modifiers unchanged. Returns the extended keymap compiled
 /// and the exact text that was proven.
-fn extend(
-    xkb: &Xkb1,
-    map: &str,
-    keymap: &xkb::Keymap,
-    syms: &[xkb::Keysym],
-) -> Result<(xkb::Keymap, String)> {
+fn extend(xkb: &Xkb1, map: &str, keymap: &xkb::Keymap, syms: &[xkb::Keysym]) -> Result<(xkb::Keymap, String)> {
     let spare = spare_keys(keymap);
     if syms.len() > spare.len() {
         return Err(refused("more missing symbols than spare keys"));
@@ -176,26 +170,15 @@ fn extend(
     let entries: String = spare
         .iter()
         .zip(syms)
-        .map(|((_, name), &sym)| {
-            format!(
-                "replace key <{name}> {{ [ {} ] }};\n",
-                xkb::keysym_get_name(sym)
-            )
-        })
+        .map(|((_, name), &sym)| format!("replace key <{name}> {{ [ {} ] }};\n", xkb::keysym_get_name(sym)))
         .collect();
     let end = symbols_end(map).ok_or_else(|| refused("niri's keymap has an unexpected layout"))?;
     let (head, tail) = map.split_at(end);
     let text = format!("{head}{entries}{tail}");
     let extended = compile(&text)?;
-    let used: Vec<xkb::Keycode> = spare
-        .iter()
-        .take(syms.len())
-        .map(|(code, _)| *code)
-        .collect();
+    let used: Vec<xkb::Keycode> = spare.iter().take(syms.len()).map(|(code, _)| *code).collect();
     if !unchanged(xkb, keymap, &extended, &used) {
-        return Err(refused(
-            "extending niri's keymap would change existing keys",
-        ));
+        return Err(refused("extending niri's keymap would change existing keys"));
     }
     Ok((extended, text))
 }
@@ -216,11 +199,7 @@ fn spare_keys(keymap: &xkb::Keymap) -> Vec<(xkb::Keycode, String)> {
         .partition(|(code, _)| evdev_in(*code, &CHROMIUM_CODES));
     let chromium: Vec<_> = known
         .into_iter()
-        .chain(
-            defined
-                .into_iter()
-                .filter(|(code, _)| evdev_in(*code, &[BORROWABLE])),
-        )
+        .chain(defined.into_iter().filter(|(code, _)| evdev_in(*code, &[BORROWABLE])))
         .collect();
     if chromium.is_empty() {
         unknown
@@ -241,12 +220,7 @@ fn symbols_end(map: &str) -> Option<usize> {
 
 /// Every key but `added` is the same in both keymaps, and each of `added`
 /// had no symbols or is borrowable, and now types only its one symbol.
-fn unchanged(
-    xkb: &Xkb1,
-    original: &xkb::Keymap,
-    extended: &xkb::Keymap,
-    added: &[xkb::Keycode],
-) -> bool {
+fn unchanged(xkb: &Xkb1, original: &xkb::Keymap, extended: &xkb::Keymap, added: &[xkb::Keycode]) -> bool {
     let mods = |map: &xkb::Keymap| -> Vec<String> {
         (0..map.num_mods())
             .map(|index| map.mod_get_name(index).to_owned())
@@ -259,17 +233,11 @@ fn unchanged(
             .filter(|code| !added.contains(code))
             .all(|code| same_key(xkb, original, extended, code))
         && added.iter().all(|&code| {
-            (original.num_layouts_for_key(code) == 0 || evdev_in(code, &[BORROWABLE]))
-                && inert(extended, code)
+            (original.num_layouts_for_key(code) == 0 || evdev_in(code, &[BORROWABLE])) && inert(extended, code)
         })
 }
 
-fn same_key(
-    xkb: &Xkb1,
-    original: &xkb::Keymap,
-    extended: &xkb::Keymap,
-    code: xkb::Keycode,
-) -> bool {
+fn same_key(xkb: &Xkb1, original: &xkb::Keymap, extended: &xkb::Keymap, code: xkb::Keycode) -> bool {
     let layouts = original.num_layouts_for_key(code);
     layouts == extended.num_layouts_for_key(code)
         && (0..layouts).all(|layout| {
@@ -297,8 +265,7 @@ fn inert(map: &xkb::Keymap, code: xkb::Keycode) -> bool {
 }
 
 fn compile(map: &str) -> Result<xkb::Keymap> {
-    let context =
-        xkb::Context::new(xkb::CONTEXT_NO_DEFAULT_INCLUDES | xkb::CONTEXT_NO_ENVIRONMENT_NAMES);
+    let context = xkb::Context::new(xkb::CONTEXT_NO_DEFAULT_INCLUDES | xkb::CONTEXT_NO_ENVIRONMENT_NAMES);
     xkb::Keymap::new_from_string(
         &context,
         map.to_owned(),
@@ -316,11 +283,7 @@ fn find(xkb: &Xkb1, map: &xkb::Keymap, group: u32, sym: xkb::Keysym) -> Option<K
         state.update_mask(modifiers, 0, 0, 0, 0, group);
         (state.key_get_one_sym(code) == sym).then_some((modifiers.count_ones(), modifiers))
     })?;
-    Some(Key {
-        code,
-        modifiers,
-        group,
-    })
+    Some(Key { code, modifiers, group })
 }
 
 /// The key `name` (an X keysym name, exact or else in any case) with
@@ -366,10 +329,9 @@ pub(in crate::wayland) fn type_text(expected: Option<u64>, text: &str) -> Result
     if text.is_empty() {
         return Ok(());
     }
-    let (total, sent, typed, finished) =
-        run_session(expected, text.chars().count(), |xkb, map, group| {
-            plan_text(xkb, map, group, text)
-        })?;
+    let (total, sent, typed, finished) = run_session(expected, text.chars().count(), |xkb, map, group| {
+        plan_text(xkb, map, group, text)
+    })?;
     outcome(sent, total, typed, finished)
 }
 
@@ -377,11 +339,7 @@ pub(in crate::wayland) fn type_text(expected: Option<u64>, text: &str) -> Result
 /// `shift`, `alt`, `logo`) held, into the niri window that has keyboard
 /// focus, which must be `expected` when the caller activated one. The
 /// modifiers are held through the keyboard's modifier state.
-pub(in crate::wayland) fn press(
-    expected: Option<u64>,
-    modifiers: &[String],
-    name: &str,
-) -> Result<()> {
+pub(in crate::wayland) fn press(expected: Option<u64>, modifiers: &[String], name: &str) -> Result<()> {
     let (_, sent, typed, finished) = run_session(expected, 1, |xkb, map, group| {
         Ok(vec![Part {
             keys: vec![plan_key(xkb, map, group, modifiers, name)?],
@@ -405,9 +363,7 @@ const REPORT_MARGIN: Duration = Duration::from_secs(2);
 /// of the tool call it serves.
 fn session_deadline(now: Instant, keys: usize, call: Option<Instant>) -> Instant {
     let own = now + call_budget(keys);
-    call.map_or(own, |call| {
-        own.min(call.checked_sub(REPORT_MARGIN).unwrap_or(call))
-    })
+    call.map_or(own, |call| own.min(call.checked_sub(REPORT_MARGIN).unwrap_or(call)))
 }
 
 /// One call's keyboard session: bind a keyboard to the window with keyboard
@@ -437,10 +393,7 @@ fn run_session(
     let mut sent = Sent::default();
     let typed = type_parts(&mut keyboard, &parts, group, deadline, &mut sent, |sent| {
         let observed = super::keyboard_focus().map_err(super::input_unavailable)?;
-        if crate::interaction::policy::focused(
-            &target,
-            &crate::interaction::facts::Fact::Known(observed),
-        ) {
+        if crate::interaction::policy::focused(&target, &crate::interaction::facts::Fact::Known(observed)) {
             return Ok(());
         }
         Err(focus_moved(target, observed, sent))
@@ -461,10 +414,7 @@ fn closing_group(current: Result<u32>, start: u32) -> u32 {
 fn admitted_target(expected: Option<u64>, focused: Option<u64>) -> Result<u64> {
     match (expected, focused) {
         (Some(expected), focused)
-            if crate::interaction::policy::focused(
-                &expected,
-                &crate::interaction::facts::Fact::Known(focused),
-            ) =>
+            if crate::interaction::policy::focused(&expected, &crate::interaction::facts::Fact::Known(focused)) =>
         {
             Ok(expected)
         }
@@ -487,9 +437,7 @@ fn admitted_target(expected: Option<u64>, focused: Option<u64>) -> Result<u64> {
 fn focus_moved(target: u64, focused: Option<u64>, sent: usize) -> anyhow::Error {
     let now = focused.map_or_else(|| "no window".to_owned(), |id| format!("window {id}"));
     if sent == 0 {
-        return anyhow!(
-            "foreground_unavailable: niri keyboard focus moved from window {target} to {now}"
-        );
+        return anyhow!("foreground_unavailable: niri keyboard focus moved from window {target} to {now}");
     }
     anyhow!(
         "foreground_unavailable: niri keyboard focus moved from window {target} to {now}; \
@@ -525,9 +473,7 @@ fn outcome(sent: Sent, total: usize, typed: Result<()>, finished: Result<()>) ->
         (Ok(()), Err(error)) => Err(error.context(format!(
             "typed all {total} characters, but could not put niri's keymap back"
         ))),
-        (Err(typed), Err(error)) => Err(anyhow!(
-            "{typed:#}; also could not put niri's keymap back: {error:#}"
-        )),
+        (Err(typed), Err(error)) => Err(anyhow!("{typed:#}; also could not put niri's keymap back: {error:#}")),
     }
 }
 
@@ -598,8 +544,7 @@ struct Keyboard {
 impl Keyboard {
     fn bind(deadline: Instant) -> Result<Self> {
         let socket = super::attested_wayland_socket()?;
-        let connection =
-            Connection::from_socket(socket).context("connect to niri's Wayland display")?;
+        let connection = Connection::from_socket(socket).context("connect to niri's Wayland display")?;
         let mut queue = connection.new_event_queue::<State>();
         let handle = queue.handle();
         connection.display().get_registry(&handle, ());
@@ -618,10 +563,7 @@ impl Keyboard {
         if let Some(error) = state.error.take() {
             bail!("{error}");
         }
-        let base = state
-            .keymap
-            .take()
-            .context("niri sent no keyboard keymap")?;
+        let base = state.keymap.take().context("niri sent no keyboard keymap")?;
         let device = manager.create_virtual_keyboard(&seat, &handle, ());
         device.keymap(1, base.file.as_fd(), base.size);
         Ok(Self {
@@ -641,20 +583,13 @@ impl Keyboard {
     fn finish(mut self, group: u32) -> Result<()> {
         let deadline = Instant::now() + crate::interaction::CLEANUP_CAP;
         for code in std::mem::take(&mut self.pressed) {
-            self.device
-                .key(super::super::event_time_ms(), code, KEY_RELEASED);
+            self.device.key(super::super::event_time_ms(), code, KEY_RELEASED);
         }
         if self.extended {
-            self.device
-                .keymap(1, self.base.file.as_fd(), self.base.size);
+            self.device.keymap(1, self.base.file.as_fd(), self.base.size);
         }
         self.device.modifiers(0, 0, 0, group);
-        let restored = super::super::bounded_roundtrip(
-            &self.connection,
-            &mut self.queue,
-            &mut self.state,
-            deadline,
-        );
+        let restored = super::super::bounded_roundtrip(&self.connection, &mut self.queue, &mut self.state, deadline);
         self.device.destroy();
         let flushed = self.queue.flush().context("flush to niri");
         restored.and(flushed)
@@ -688,12 +623,7 @@ impl Strokes for Keyboard {
         })?
         .context("flush to niri")?;
         self.pressed.push(key.code);
-        super::super::bounded_roundtrip(
-            &self.connection,
-            &mut self.queue,
-            &mut self.state,
-            deadline,
-        )?;
+        super::super::bounded_roundtrip(&self.connection, &mut self.queue, &mut self.state, deadline)?;
         self.pressed.clear();
         Ok(())
     }
@@ -716,9 +646,7 @@ fn keymap_file(map: &str) -> Result<File> {
 
 fn read_keymap(fd: OwnedFd, size: u32) -> Result<Keymap, String> {
     if size == 0 || size > MAX_KEYMAP {
-        return Err(format!(
-            "niri's keymap size {size} is outside 1..={MAX_KEYMAP}"
-        ));
+        return Err(format!("niri's keymap size {size} is outside 1..={MAX_KEYMAP}"));
     }
     let file = File::from(fd);
     let mut bytes = vec![0; size as usize];
@@ -747,9 +675,7 @@ impl Dispatch<wl_registry::WlRegistry, ()> for State {
         } = event
         {
             if interface == wl_seat::WlSeat::interface().name {
-                state
-                    .seats
-                    .add(registry.bind(name, version.min(7), handle, ()));
+                state.seats.add(registry.bind(name, version.min(7), handle, ()));
             } else if interface == ZwpVirtualKeyboardManagerV1::interface().name {
                 state.manager = Some(registry.bind(name, 1, handle, ()));
             }
@@ -828,10 +754,7 @@ mod tests {
     fn every_character_goes_out_on_its_own_key_in_the_layout() {
         // `wtype` would put `.` on code 14 (Backspace) here, deleting the m.
         let typed = codes(0, "abcdefghijklm.n");
-        assert_eq!(
-            typed,
-            [30, 48, 46, 32, 18, 33, 34, 35, 23, 36, 37, 38, 50, 52, 49]
-        );
+        assert_eq!(typed, [30, 48, 46, 32, 18, 33, 34, 35, 23, 36, 37, 38, 50, 52, 49]);
         // A second call starting with a space: `wtype` puts it on code 1
         // (Escape), so Chromium drops it.
         let typed = codes(0, " a. b, c");
@@ -896,18 +819,14 @@ mod tests {
     #[test]
     fn a_symbol_the_layout_lacks_goes_on_a_spare_key_and_every_other_key_stays() {
         let original = compile(US_DE).unwrap();
-        let [part] =
-            <[Part; 1]>::try_from(plan_text(xkb1().unwrap(), US_DE, 0, "a→😀").unwrap()).unwrap();
+        let [part] = <[Part; 1]>::try_from(plan_text(xkb1().unwrap(), US_DE, 0, "a→😀").unwrap()).unwrap();
         let extended = compile(part.extended.as_deref().unwrap()).unwrap();
         assert_eq!(part.keys[0].code, 30);
         let state = xkb::State::new(&extended);
         for (key, c) in part.keys.iter().zip("a→😀".chars()).skip(1) {
             let code = xkb::Keycode::new(key.code + 8);
             assert!(evdev_in(code, &CHROMIUM_CODES), "{c} on code {}", key.code);
-            assert_eq!(
-                state.key_get_one_sym(code),
-                text_sym(xkb1().unwrap(), c).unwrap()
-            );
+            assert_eq!(state.key_get_one_sym(code), text_sym(xkb1().unwrap(), c).unwrap());
         }
         let used: Vec<xkb::Keycode> = part.keys[1..]
             .iter()
@@ -920,23 +839,17 @@ mod tests {
     fn a_symbol_only_on_a_key_chromium_drops_goes_on_a_spare_key() {
         // US has `EuroSign` only on <I443> (evdev 435): past Xwayland's last
         // keycode and without a DOM code, so Chromium dropped the €.
-        let [part] =
-            <[Part; 1]>::try_from(plan_text(xkb1().unwrap(), US_DE, 0, "a€").unwrap()).unwrap();
+        let [part] = <[Part; 1]>::try_from(plan_text(xkb1().unwrap(), US_DE, 0, "a€").unwrap()).unwrap();
         assert!(part.extended.is_some());
         let euro = xkb::Keycode::new(part.keys[1].code + 8);
-        assert!(
-            chromium_receives(part.keys[1].code),
-            "€ on code {}",
-            part.keys[1].code
-        );
+        assert!(chromium_receives(part.keys[1].code), "€ on code {}", part.keys[1].code);
         let extended = compile(part.extended.as_deref().unwrap()).unwrap();
         assert_eq!(
             xkb::State::new(&extended).key_get_one_sym(euro),
             text_sym(xkb1().unwrap(), '€').unwrap()
         );
         // German has it on AltGr+E, which every client receives.
-        let [part] =
-            <[Part; 1]>::try_from(plan_text(xkb1().unwrap(), US_DE, 1, "€").unwrap()).unwrap();
+        let [part] = <[Part; 1]>::try_from(plan_text(xkb1().unwrap(), US_DE, 1, "€").unwrap()).unwrap();
         assert!(part.extended.is_none());
         assert_eq!(part.keys[0].code, 18);
     }
@@ -949,10 +862,7 @@ mod tests {
             .collect();
         let parts = plan_text(xkb1().unwrap(), US_DE, 0, &text).unwrap();
         assert_eq!(parts.len(), 2);
-        assert_eq!(
-            parts.iter().map(|part| part.keys.len()).sum::<usize>(),
-            spare + 1
-        );
+        assert_eq!(parts.iter().map(|part| part.keys.len()).sum::<usize>(), spare + 1);
         assert!(parts.iter().all(|part| part.extended.is_some()));
     }
 
@@ -1181,9 +1091,7 @@ mod tests {
         let parts = plan_text(xkb1().unwrap(), US_DE, 0, "hello").unwrap();
         let mut recorder = Recorder::default();
         let mut sent = Sent::default();
-        let typed = type_parts(&mut recorder, &parts, 0, Instant::now(), &mut sent, |_| {
-            Ok(())
-        });
+        let typed = type_parts(&mut recorder, &parts, 0, Instant::now(), &mut sent, |_| Ok(()));
         assert!(recorder.events.is_empty());
         assert!(typed.unwrap_err().to_string().contains("ran out of time"));
     }

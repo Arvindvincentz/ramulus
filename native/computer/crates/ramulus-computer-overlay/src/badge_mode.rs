@@ -77,12 +77,9 @@ pub fn parse_value(value: &Value) -> Result<Option<BadgeMode>, String> {
     let name = value
         .as_str()
         .ok_or_else(|| format!("{BADGES_KEY} must be a string, got {value}"))?;
-    BadgeMode::parse(name).map(Some).ok_or_else(|| {
-        format!(
-            "unknown {BADGES_KEY} value `{name}`; expected one of {}",
-            allowed()
-        )
-    })
+    BadgeMode::parse(name)
+        .map(Some)
+        .ok_or_else(|| format!("unknown {BADGES_KEY} value `{name}`; expected one of {}", allowed()))
 }
 
 /// Read the saved mode from `path`. A missing file or an invalid value falls
@@ -132,8 +129,7 @@ pub fn set_at(path: &Path, value: &Value) -> Result<BadgeMode, String> {
         std::fs::create_dir_all(parent).map_err(|error| error.to_string())?;
     }
     let body = serde_json::to_string_pretty(&root).map_err(|error| error.to_string())?;
-    std::fs::write(path, body)
-        .map_err(|error| format!("failed to persist {BADGES_KEY}: {error}"))?;
+    std::fs::write(path, body).map_err(|error| format!("failed to persist {BADGES_KEY}: {error}"))?;
     Ok(mode.unwrap_or_default())
 }
 
@@ -292,12 +288,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("cua-badge-mode-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let path = dir.join("config.json");
-        crate::motion_defaults::set_key_at(
-            &path,
-            crate::motion_defaults::STYLE_KEY,
-            &json!("magnetic"),
-        )
-        .unwrap();
+        crate::motion_defaults::set_key_at(&path, crate::motion_defaults::STYLE_KEY, &json!("magnetic")).unwrap();
         assert_eq!(load_from(&path), BadgeMode::Minimal);
 
         assert_eq!(set_at(&path, &json!("verbose")), Ok(BadgeMode::Verbose));
@@ -310,11 +301,7 @@ mod tests {
         );
 
         assert!(set_at(&path, &json!("loud")).is_err());
-        assert_eq!(
-            load_from(&path),
-            BadgeMode::Verbose,
-            "invalid writes change nothing"
-        );
+        assert_eq!(load_from(&path), BadgeMode::Verbose, "invalid writes change nothing");
 
         assert_eq!(set_at(&path, &json!("default")), Ok(BadgeMode::Minimal));
         let text = std::fs::read_to_string(&path).unwrap();
@@ -324,10 +311,7 @@ mod tests {
 
     #[test]
     fn key_combos_need_a_modifier_and_use_platform_spelling() {
-        assert_eq!(
-            format_key_combo_for(&keys(&["cmd", "c"]), true).as_deref(),
-            Some("⌘C")
-        );
+        assert_eq!(format_key_combo_for(&keys(&["cmd", "c"]), true).as_deref(), Some("⌘C"));
         assert_eq!(
             format_key_combo_for(&keys(&["shift", "cmd", "z"]), true).as_deref(),
             Some("⇧⌘Z")

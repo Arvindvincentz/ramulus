@@ -11,11 +11,10 @@ use serde_json::{json, Value};
 use std::sync::Arc;
 
 use super::impl_::{
-    coordinate_frame_schema, desktop_frame_requested, desktop_frame_unmapped,
-    desktop_to_window_local, foreground_budget, input_error_result, mouse_button_name,
-    mouse_hold_json, overlay_glide_to_for, overlay_snap_to_for, parse_mouse_button,
-    persistent_pointer_coordinates, press_and_record_x11_hold, resolve_cursor_key,
-    screenshot_scale, spawn_blocking_bounded, window_local_to_screen, MouseHoldState, ToolState,
+    coordinate_frame_schema, desktop_frame_requested, desktop_frame_unmapped, desktop_to_window_local,
+    foreground_budget, input_error_result, mouse_button_name, mouse_hold_json, overlay_glide_to_for,
+    overlay_snap_to_for, parse_mouse_button, persistent_pointer_coordinates, press_and_record_x11_hold,
+    resolve_cursor_key, screenshot_scale, spawn_blocking_bounded, window_local_to_screen, MouseHoldState, ToolState,
 };
 
 // ── mouse_button_down / mouse_drag / mouse_button_up ────────────────────────
@@ -52,14 +51,7 @@ impl Tool for MouseButtonDownTool {
 
     async fn invoke(&self, args: Value) -> ToolResult {
         let cursor_id = resolve_cursor_key(&args);
-        if let Some(held) = self
-            .state
-            .mouse_hold
-            .lock()
-            .unwrap()
-            .get(&cursor_id)
-            .cloned()
-        {
+        if let Some(held) = self.state.mouse_hold.lock().unwrap().get(&cursor_id).cloned() {
             return ToolResult::error(format!(
                 "Cursor '{cursor_id}' already has a held mouse button. Call mouse_button_up first."
             ))
@@ -113,9 +105,7 @@ impl Tool for MouseButtonDownTool {
             cursor_id.clone(),
             ramulus_computer_overlay::OverlayCommand::PinAbove(xid),
         );
-        if let Ok(Ok((sx, sy))) =
-            tokio::task::spawn_blocking(move || window_local_to_screen(xid, x, y)).await
-        {
+        if let Ok(Ok((sx, sy))) = tokio::task::spawn_blocking(move || window_local_to_screen(xid, x, y)).await {
             overlay_glide_to_for(&cursor_id, sx, sy).await;
             crate::overlay::send_command_for(
                 cursor_id.clone(),
@@ -131,24 +121,13 @@ impl Tool for MouseButtonDownTool {
         // the existing input::send_button_down behaviour.
         let result = if is_wl {
             let cid = cursor_id.clone();
-            let aimed = match persistent_pointer_coordinates(
-                is_wl,
-                xid,
-                xi,
-                yi,
-                crate::wayland::window_local_to_output,
-            ) {
+            let aimed = match persistent_pointer_coordinates(is_wl, xid, xi, yi, crate::wayland::window_local_to_output)
+            {
                 Ok(point) => point,
                 Err(error) => return input_error_result(error),
             };
             let state = self.state.clone();
-            let hold = MouseHoldState {
-                pid,
-                xid,
-                button,
-                x,
-                y,
-            };
+            let hold = MouseHoldState { pid, xid, button, x, y };
             spawn_blocking_bounded("mouse_button_down", foreground_budget(0), move || {
                 crate::wayland::persistent_vptr::press(&cid, xid, aimed, button, || {
                     state.mouse_hold.lock().unwrap().insert(cid.clone(), hold);
@@ -156,13 +135,7 @@ impl Tool for MouseButtonDownTool {
             })
             .await
         } else {
-            let hold = MouseHoldState {
-                pid,
-                xid,
-                button,
-                x,
-                y,
-            };
+            let hold = MouseHoldState { pid, xid, button, x, y };
             press_and_record_x11_hold(self.state.clone(), cursor_id.clone(), hold, move || {
                 crate::input::send_button_down(xid, xi, yi, button)
             })
@@ -170,19 +143,9 @@ impl Tool for MouseButtonDownTool {
         };
         match result {
             Ok(Ok(())) => {
-                let hold = MouseHoldState {
-                    pid,
-                    xid,
-                    button,
-                    x,
-                    y,
-                };
-                if let Ok(Ok((sx, sy))) =
-                    tokio::task::spawn_blocking(move || window_local_to_screen(xid, x, y)).await
-                {
-                    self.state
-                        .cursor_registry
-                        .update_position(&cursor_id, sx, sy);
+                let hold = MouseHoldState { pid, xid, button, x, y };
+                if let Ok(Ok((sx, sy))) = tokio::task::spawn_blocking(move || window_local_to_screen(xid, x, y)).await {
+                    self.state.cursor_registry.update_position(&cursor_id, sx, sy);
                     overlay_snap_to_for(&cursor_id, sx, sy, None);
                     crate::overlay::send_command_for(
                         cursor_id.clone(),
@@ -199,12 +162,10 @@ impl Tool for MouseButtonDownTool {
                 &cursor_id,
                 self.state.mouse_hold.lock().unwrap().get(&cursor_id),
             )),
-            Err(e) => {
-                ToolResult::error(format!("Task error: {e}")).with_structured(mouse_hold_json(
-                    &cursor_id,
-                    self.state.mouse_hold.lock().unwrap().get(&cursor_id),
-                ))
-            }
+            Err(e) => ToolResult::error(format!("Task error: {e}")).with_structured(mouse_hold_json(
+                &cursor_id,
+                self.state.mouse_hold.lock().unwrap().get(&cursor_id),
+            )),
         }
     }
 }

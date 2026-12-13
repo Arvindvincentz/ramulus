@@ -17,13 +17,13 @@ Use one branch per task and a separate worktree for each concurrent writer. Bran
 
 | Event | Work and evidence |
 | --- | --- |
-| [PR to main](../../../.github/workflows/ci.yml) | Always check history, formatting, architecture, licenses, CI and release contracts, npm and bilingual links. On the merge result, select affected packages and consumers, shard Host and Workbench tests twice each when selected, build affected Linux bundles and run relevant recovery, Rust and native checks. A newer PR revision supersedes the previous one. |
-| Main push | Run workspace regression and all bundles on the final commit, including the recovery smoke and applicable Rust and native checks. Each main revision keeps its own run. Fix or revert a broken main via PR and withhold distribution. |
-| Nightly at 19:23 UTC or manual CI dispatch | Run all workspace tests without the Turbo task restore, all bundles, recovery, Rust and both native mobile jobs. Dependency caches stay enabled. Inspect the slowest jobs and historical elapsed-time median in the run summary. A nightly finding needs a reproducer, responsible owner and fix. |
+| [PR to main](../../../.github/workflows/ci.yml) | Run a lightweight manifest-only `plan` job first so policy checks (`check`: gitleaks history scan, zero-warning Biome, architecture boundaries, Knip dead-code/dependency audit, licenses, CI/release contracts and bilingual links) fan out in parallel with affected package verification (with read-only Turbo cache restore), Host (×3) and Workbench (×4) test shards, affected Linux bundles, recovery + headless browser smoke, and applicable Rust and mobile native checks. A newer PR revision supersedes the previous one. |
+| Main push | Run workspace regression (updating the shared Turbo cache), all bundles, recovery + headless browser smoke and applicable Rust and mobile native checks on the final commit. Each main revision keeps its own run. Fix or revert a broken main via PR and withhold distribution. |
+| Nightly at 19:23 UTC or manual CI dispatch | Run all workspace tests without the Turbo task restore, all bundles, recovery + headless browser smoke, Linux/macOS/Windows Rust checks, both native mobile jobs, and npm + RustSec/OSV dependency vulnerability audits. Dependency caches stay enabled. Inspect the slowest jobs and historical elapsed-time median in the run summary; [nightly failure alerts](../../../.github/workflows/ci-nightly-alert.yml) track scheduled failures in an issue and close it on recovery. A nightly finding needs a reproducer, responsible owner and fix. |
 
-The [planner](../../../scripts/ci/plan.mjs) compares a PR to its base SHA and a main push to the previous tip. It includes both ends of renames. Turbo selects changed packages and dependents. Shared Core, package manifests, fixtures, built-ins and unclassified root inputs expand workspace coverage. An unknown diff runs all checks. Documentation and CI policy tests alone need only the initial checks and gate. A Web-only change runs Web tests, the Web build and Host/H5 smoke. A Workbench change also rebuilds its consuming shells. Run `pnpm verify:changed --dry=json` to inspect local task selection.
+The [planner](../../../scripts/ci/plan.mjs) compares a PR to its base SHA and a main push to the previous tip without needing `pnpm install`. It includes both ends of renames and resolves transitive workspace consumers directly from `package.json` manifests (mirroring Turbo's `transit` test/README boundary). Shared Core, package manifests, fixtures, built-ins and unclassified root inputs expand workspace coverage. An unknown diff runs all checks. Documentation and CI policy tests alone need only the plan, policy checks and gate. A Web-only change runs Web tests, the Web build and Host/H5 smoke. A Workbench change also rebuilds its consuming shells. Run `pnpm verify:changed --dry=json` to inspect local task selection.
 
-[Host/H5 smoke](../../../scripts/accept-env.ts) uses a disposable home, tests WebSocket origin handling, an offline/recovery cycle and a Host restart with retained workspace data. [Rust CI](../../../.github/workflows/ci-rust.yml) checks the daemon, source archive, licenses and portable regression suites on Linux. Formatting and Clippy are advisory.
+[Host/H5 smoke](../../../scripts/accept-env.ts) uses a disposable home, tests WebSocket origin handling, an offline/recovery cycle, a Host restart with retained workspace data, and a headless Chromium mount check (`--browser-smoke`, verifying zero uncaught exceptions and zero console errors). [Rust CI](../../../.github/workflows/ci-rust.yml) checks licenses, formatting (`cargo fmt --check`), Clippy (`-D warnings`), daemon compilation, Linux driver source archive integrity, and portable + OS-specific crate tests across Linux, macOS and Windows.
 
 Platform changes select the [iOS Simulator launch](../../../.github/workflows/ci-ios.yml) or the [Android debug APK check](../../../.github/workflows/ci-android.yml) independently. Shared mobile tooling and Capacitor configuration select both in parallel using the same mobile bundle. The iOS job allows six minutes for cold boot and uses the returned Simulator ID for installation, launch and shutdown. Keep signing keys, personal runners and live model credentials out of PR tests. Run the [acceptance tiers](#acceptance-tiers) separately for rendered UI, platform behavior, external Agents, upgrades and durable recovery.
 
@@ -47,7 +47,7 @@ For initial setup, deploy the workflow first. From a clean checkout of a green m
 | Web tests | `pnpm --filter @ramulus/web test` |
 | Documentation | `pnpm --filter @ramulus/i18n test src/docs-i18n.test.ts` |
 | CI and distribution contracts | `node --test scripts/ci/*.test.mjs scripts/release.test.mjs scripts/distribution-notices.test.mjs scripts/npm/*/*.test.mjs` |
-| Transport and restart | `pnpm accept:env smoke --skip-screenshots --json` |
+| Transport, restart and headless mount | `pnpm accept:env smoke --skip-screenshots --browser-smoke --json` |
 
 If a job fails, reproduce its command on the same commit. For a timeout, run the affected file in isolation, then retry the wider suite with fewer workers, for example `VITEST_MAX_WORKERS=2 pnpm verify --concurrency=1`. Record both outcomes. After a code fix, check the new commit's run.
 
@@ -59,10 +59,10 @@ If a job fails, reproduce its command on the same commit. For a timeout, run the
 | Whole workspace, excluding builds | `pnpm verify` |
 | Types | `pnpm typecheck`, or `pnpm --filter @ramulus/<name> typecheck` |
 | Unit and integration tests | `pnpm test` or `pnpm test --filter @ramulus/<name>` |
-| Lint, format, architecture, and ratchet | `pnpm check` (`pnpm check:changed` / `pnpm check:staged` for incremental Biome) |
+| Lint, format, architecture, and dead code | `pnpm check` (`pnpm check:changed` / `pnpm check:staged` for incremental Biome) |
 | Lint only | `pnpm lint` |
 | Workspace checks plus licenses and integration icons | `pnpm check:ci` |
-| Cross-file dead code and unused dependencies, separate from CI | `pnpm lint:deadcode` |
+| Cross-file dead code and unused dependencies (included in `check` / `check:ci`) | `pnpm lint:deadcode` |
 
 Both verification commands run the workspace Biome check. Changed mode compares the working tree, including staged, unstaged and untracked files, with the merge base of `origin/main` (or local `main`). Set `TURBO_SCM_BASE` to compare with another branch or commit. For example, `TURBO_SCM_BASE=HEAD pnpm verify:changed` checks local edits. When Git cannot find a merge base, the command runs the full verification. Append `--dry=json` to inspect the task selection.
 

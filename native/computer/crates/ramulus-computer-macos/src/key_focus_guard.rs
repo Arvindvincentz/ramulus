@@ -119,9 +119,8 @@ fn put_front_window_back(front: i32) -> bool {
 fn activate_with_all_windows(front: i32) -> bool {
     use objc2_app_kit::{NSApplicationActivationOptions, NSRunningApplication};
     unsafe {
-        NSRunningApplication::runningApplicationWithProcessIdentifier(front).is_some_and(|app| {
-            app.activateWithOptions(NSApplicationActivationOptions::NSApplicationActivateAllWindows)
-        })
+        NSRunningApplication::runningApplicationWithProcessIdentifier(front)
+            .is_some_and(|app| app.activateWithOptions(NSApplicationActivationOptions::NSApplicationActivateAllWindows))
     }
 }
 
@@ -170,11 +169,7 @@ pub fn menu_open_would_raise(pid: i32, window_id: u32) -> bool {
     window_below_another_app(&windows, pid, window_id)
 }
 
-fn window_below_another_app(
-    windows: &[crate::windows::WindowInfo],
-    pid: i32,
-    window_id: u32,
-) -> bool {
+fn window_below_another_app(windows: &[crate::windows::WindowInfo], pid: i32, window_id: u32) -> bool {
     let Some(target) = windows
         .iter()
         .find(|w| w.window_id == window_id && w.pid == pid && w.is_on_screen)
@@ -300,9 +295,7 @@ fn watch_order_after_action(target: i32, front: i32, order: bool, undo: UndoWatc
         undo,
     };
     {
-        let mut map = watching
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut map = watching.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let running = map.contains_key(&target);
         map.insert(target, watch);
         if running {
@@ -325,9 +318,7 @@ fn watch_order_after_action(target: i32, front: i32, order: bool, undo: UndoWatc
                     .get(&target)
                     .cloned();
                 let Some(current) = current else { return };
-                if reverts < MAX_RESTORES_PER_WATCH
-                    && revert_self_activation(target, current.front, &current.undo)
-                {
+                if reverts < MAX_RESTORES_PER_WATCH && revert_self_activation(target, current.front, &current.undo) {
                     reverts += 1;
                 }
                 if current.order
@@ -337,13 +328,8 @@ fn watch_order_after_action(target: i32, front: i32, order: bool, undo: UndoWatc
                 {
                     restores += 1;
                 }
-                let mut map = watching
-                    .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner);
-                if map
-                    .get(&target)
-                    .is_none_or(|watch| Instant::now() >= watch.until)
-                {
+                let mut map = watching.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+                if map.get(&target).is_none_or(|watch| Instant::now() >= watch.until) {
                     map.remove(&target);
                     return;
                 }
@@ -400,11 +386,7 @@ extern "C" {
 
 #[link(name = "CoreFoundation", kind = "framework")]
 extern "C" {
-    fn CFMachPortCreateRunLoopSource(
-        allocator: *const c_void,
-        port: *mut c_void,
-        order: isize,
-    ) -> *mut c_void;
+    fn CFMachPortCreateRunLoopSource(allocator: *const c_void, port: *mut c_void, order: isize) -> *mut c_void;
     fn CFMachPortInvalidate(port: *mut c_void);
     fn CFRunLoopGetCurrent() -> *mut c_void;
     fn CFRunLoopAddSource(rl: *mut c_void, source: *mut c_void, mode: *const c_void);
@@ -450,9 +432,7 @@ fn state() -> &'static Mutex<State> {
 }
 
 fn lock() -> std::sync::MutexGuard<'static, State> {
-    state()
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
+    state().lock().unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
 static RELEASED: AtomicU64 = AtomicU64::new(0);
@@ -525,10 +505,7 @@ pub fn protect(target_pid: i32) -> Option<Lease> {
     {
         let mut st = lock();
         let epoch = undo.epoch();
-        let entry = st
-            .guarded
-            .entry(target_pid)
-            .or_insert((0, Instant::now(), epoch));
+        let entry = st.guarded.entry(target_pid).or_insert((0, Instant::now(), epoch));
         entry.0 += 1;
         entry.1 = Instant::now() + TAIL;
         entry.2 = epoch;
@@ -563,9 +540,9 @@ pub fn protect(target_pid: i32) -> Option<Lease> {
 fn is_guarded(pid: i32) -> bool {
     let epoch = Epoch::now();
     let st = lock();
-    st.guarded.get(&pid).is_some_and(|&(leases, until, armed)| {
-        guard_applies(leases, until, armed, Instant::now(), epoch)
-    })
+    st.guarded
+        .get(&pid)
+        .is_some_and(|&(leases, until, armed)| guard_applies(leases, until, armed, Instant::now(), epoch))
 }
 
 /// Pure part of [`is_guarded`], for tests.
@@ -648,13 +625,7 @@ extern "C" fn tap_callback(
             CGEventGetIntegerValueField(event, FIELD_THIEF_PID),
         )
     };
-    match classify_notice(
-        event_type,
-        subtype,
-        thief,
-        std::process::id() as i32,
-        is_guarded,
-    ) {
+    match classify_notice(event_type, subtype, thief, std::process::id() as i32, is_guarded) {
         NoticeAction::Pass => event,
         NoticeAction::DropOwn => std::ptr::null_mut(),
         NoticeAction::ReleaseAndDrop => {
@@ -753,9 +724,7 @@ extern "C" fn target_tap_callback(
             CGEventGetIntegerValueField(event, FIELD_THIEF_PID),
         )
     };
-    let in_lookup = lock()
-        .lookup_until
-        .is_some_and(|until| Instant::now() < until);
+    let in_lookup = lock().lookup_until.is_some_and(|until| Instant::now() < until);
     if in_lookup && is_own_theft_notice(event_type, subtype, thief, std::process::id() as i32) {
         std::ptr::null_mut()
     } else {
@@ -804,11 +773,7 @@ fn spawn_tap(
         return None;
     }
     match rx.recv_timeout(Duration::from_secs(2)) {
-        Ok(Some((port, run_loop))) => Some(Tap {
-            pid,
-            port,
-            run_loop,
-        }),
+        Ok(Some((port, run_loop))) => Some(Tap { pid, port, run_loop }),
         _ => None,
     }
 }
@@ -829,8 +794,7 @@ fn schedule_idle_teardown() {
             std::thread::sleep(TAIL + Duration::from_secs(1));
             let mut st = lock();
             let now = Instant::now();
-            st.guarded
-                .retain(|_, (leases, until, _)| *leases > 0 || now < *until);
+            st.guarded.retain(|_, (leases, until, _)| *leases > 0 || now < *until);
             let idle: Vec<i32> = st
                 .target_taps
                 .keys()
@@ -965,25 +929,13 @@ mod tests {
     #[test]
     fn other_apps_and_other_notices_pass_through() {
         // An app the driver is not acting on keeps normal macOS behaviour.
-        assert_eq!(
-            classify_notice(21, 0x4000, 7, OWN, |pid| pid == 42),
-            NoticeAction::Pass
-        );
+        assert_eq!(classify_notice(21, 0x4000, 7, OWN, |pid| pid == 42), NoticeAction::Pass);
         // "Key focus returned" and other subtypes are never touched.
-        assert_eq!(
-            classify_notice(21, 0x8000, 42, OWN, |_| true),
-            NoticeAction::Pass
-        );
+        assert_eq!(classify_notice(21, 0x8000, 42, OWN, |_| true), NoticeAction::Pass);
         // Other event types are never touched.
-        assert_eq!(
-            classify_notice(13, 0x4000, 42, OWN, |_| true),
-            NoticeAction::Pass
-        );
+        assert_eq!(classify_notice(13, 0x4000, 42, OWN, |_| true), NoticeAction::Pass);
         // A malformed pid passes.
-        assert_eq!(
-            classify_notice(21, 0x4000, i64::MAX, OWN, |_| true),
-            NoticeAction::Pass
-        );
+        assert_eq!(classify_notice(21, 0x4000, i64::MAX, OWN, |_| true), NoticeAction::Pass);
     }
 
     #[test]

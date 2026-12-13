@@ -9,9 +9,7 @@ use ramulus_computer_core::{
 };
 use serde_json::{json, Value};
 
-use super::impl_::{
-    is_chromium_browser_target, restore_foreground_polling_best_effort, split_launchable_target,
-};
+use super::impl_::{is_chromium_browser_target, restore_foreground_polling_best_effort, split_launchable_target};
 
 /// Index of the first URL not already consumed as the primary shell target.
 /// An explicit app target consumes no URL; a URLs-only launch consumes index 0.
@@ -52,10 +50,7 @@ fn inject_chromium_anti_throttling_flags(extra_args: &mut Vec<String>) {
             .unwrap_or(false)
     });
     if !has_occlusion {
-        if let Some(idx) = extra_args
-            .iter()
-            .position(|a| a.starts_with("--disable-features="))
-        {
+        if let Some(idx) = extra_args.iter().position(|a| a.starts_with("--disable-features=")) {
             extra_args[idx] = format!("{},{OCCLUSION_FEATURE}", extra_args[idx]);
         } else {
             extra_args.insert(0, format!("--disable-features={OCCLUSION_FEATURE}"));
@@ -106,11 +101,8 @@ struct LaunchTargetShape {
 ///   `path` / `launch_path`) → RESTORE. The intent is hidden-launch +
 ///   background drive; the no-foreground contract applies.
 fn should_restore_foreground_after_launch(shape: LaunchTargetShape) -> bool {
-    let has_app_identifier = shape.has_aumid
-        || shape.has_bundle_id
-        || shape.has_name
-        || shape.has_path
-        || shape.has_launch_path;
+    let has_app_identifier =
+        shape.has_aumid || shape.has_bundle_id || shape.has_name || shape.has_path || shape.has_launch_path;
     // URLs-only carve-out: when the caller passed urls AND no
     // app-identifying field, skip the restore.
     if shape.has_urls && !has_app_identifier {
@@ -184,33 +176,17 @@ impl Tool for LaunchAppTool {
     }
 
     async fn invoke(&self, args: Value) -> ToolResult {
-        let launch_path_opt = args
-            .get("launch_path")
-            .and_then(|v| v.as_str())
-            .map(str::to_owned);
+        let launch_path_opt = args.get("launch_path").and_then(|v| v.as_str()).map(str::to_owned);
         let path_opt = args.get("path").and_then(|v| v.as_str()).map(str::to_owned);
         let name_opt = args.get("name").and_then(|v| v.as_str()).map(str::to_owned);
-        let bundle_id_opt = args
-            .get("bundle_id")
-            .and_then(|v| v.as_str())
-            .map(str::to_owned);
-        let aumid_opt = args
-            .get("aumid")
-            .and_then(|v| v.as_str())
-            .map(str::to_owned);
+        let bundle_id_opt = args.get("bundle_id").and_then(|v| v.as_str()).map(str::to_owned);
+        let aumid_opt = args.get("aumid").and_then(|v| v.as_str()).map(str::to_owned);
         let urls: Vec<String> = args
             .get("urls")
             .and_then(|v| v.as_array())
-            .map(|a| {
-                a.iter()
-                    .filter_map(|v| v.as_str().map(str::to_owned))
-                    .collect()
-            })
+            .map(|a| a.iter().filter_map(|v| v.as_str().map(str::to_owned)).collect())
             .unwrap_or_default();
-        let start_minimized = args
-            .get("start_minimized")
-            .and_then(|v| v.as_bool())
-            .unwrap_or(false);
+        let start_minimized = args.get("start_minimized").and_then(|v| v.as_bool()).unwrap_or(false);
         // `nShow` for the ShellExecuteEx-based launches. SW_SHOWNOACTIVATE
         // keeps the new window from grabbing focus but still renders it on
         // top of the previous frontmost window. SW_SHOWMINNOACTIVE both
@@ -234,10 +210,8 @@ impl Tool for LaunchAppTool {
         // here (before the launch) so the new soffice.bin pid won't be
         // in the snapshot.
         let pre_launch_pids: std::sync::Arc<std::collections::HashSet<u32>> = if start_minimized {
-            let pids: std::collections::HashSet<u32> = crate::win32::list_processes()
-                .into_iter()
-                .map(|p| p.pid)
-                .collect();
+            let pids: std::collections::HashSet<u32> =
+                crate::win32::list_processes().into_iter().map(|p| p.pid).collect();
             std::sync::Arc::new(pids)
         } else {
             std::sync::Arc::new(std::collections::HashSet::new())
@@ -275,11 +249,7 @@ impl Tool for LaunchAppTool {
         let mut extra_args: Vec<String> = args
             .get("additional_arguments")
             .and_then(|v| v.as_array())
-            .map(|a| {
-                a.iter()
-                    .filter_map(|v| v.as_str().map(str::to_owned))
-                    .collect()
-            })
+            .map(|a| a.iter().filter_map(|v| v.as_str().map(str::to_owned)).collect())
             .unwrap_or_default();
         if args.get("cdp_debugging_port").is_some() {
             return ToolResult::error(
@@ -294,9 +264,7 @@ impl Tool for LaunchAppTool {
             .chain(extra_args.iter().map(String::as_str))
             .any(ramulus_computer_core::launch_guard::contains_remote_debugging_flag)
         {
-            return ToolResult::error(
-                ramulus_computer_core::launch_guard::REMOTE_DEBUGGING_LAUNCH_REFUSAL,
-            );
+            return ToolResult::error(ramulus_computer_core::launch_guard::REMOTE_DEBUGGING_LAUNCH_REFUSAL);
         }
 
         // Resolve target — launch_path > path > aumid > name > bundle_id
@@ -368,10 +336,7 @@ impl Tool for LaunchAppTool {
             None
         } else if let Some(a) = aumid_opt.clone() {
             Some(a)
-        } else if let Some(b) = bundle_id_opt
-            .clone()
-            .filter(|s| crate::launch_uwp::is_aumid(s))
-        {
+        } else if let Some(b) = bundle_id_opt.clone().filter(|s| crate::launch_uwp::is_aumid(s)) {
             Some(b)
         } else if let Some(n) = name_opt.clone() {
             // The cold AppsFolder COM walk can stop making progress when its
@@ -458,10 +423,7 @@ impl Tool for LaunchAppTool {
         } else {
             None
         };
-        if foreground_lock
-            .as_ref()
-            .is_some_and(|guard| !guard.acquired())
-        {
+        if foreground_lock.as_ref().is_some_and(|guard| !guard.acquired()) {
             return ToolResult::error(
                 "Background minimized launch is unavailable because Windows did not grant the \
                  foreground lock required to prevent the new process from activating. No process \
@@ -482,17 +444,11 @@ impl Tool for LaunchAppTool {
         let pid = if let Some(aumid) = aumid_for_uwp.clone() {
             let aumid_clone = aumid.clone();
             let args_clone = extra_joined.clone();
-            let activation = tokio::task::spawn_blocking(move || {
-                crate::launch_uwp::launch_uwp(&aumid_clone, &args_clone)
-            })
-            .await;
+            let activation =
+                tokio::task::spawn_blocking(move || crate::launch_uwp::launch_uwp(&aumid_clone, &args_clone)).await;
             match activation {
                 Ok(Ok(p)) => p,
-                Ok(Err(e)) => {
-                    return ToolResult::error(format!(
-                        "Failed to activate packaged app {aumid:?}: {e}"
-                    ))
-                }
+                Ok(Err(e)) => return ToolResult::error(format!("Failed to activate packaged app {aumid:?}: {e}")),
                 Err(e) => return ToolResult::error(format!("Task error: {e}")),
             }
         } else {
@@ -528,12 +484,11 @@ impl Tool for LaunchAppTool {
                 use windows::core::{PCWSTR, PWSTR};
                 use windows::Win32::Foundation::CloseHandle;
                 use windows::Win32::System::Threading::{
-                    CreateProcessW, GetProcessId, PROCESS_CREATION_FLAGS, PROCESS_INFORMATION,
-                    STARTF_USESHOWWINDOW, STARTUPINFOW,
+                    CreateProcessW, GetProcessId, PROCESS_CREATION_FLAGS, PROCESS_INFORMATION, STARTF_USESHOWWINDOW,
+                    STARTUPINFOW,
                 };
                 use windows::Win32::UI::Shell::{
-                    ShellExecuteExW, SEE_MASK_FLAG_NO_UI, SEE_MASK_NOCLOSEPROCESS,
-                    SHELLEXECUTEINFOW,
+                    ShellExecuteExW, SEE_MASK_FLAG_NO_UI, SEE_MASK_NOCLOSEPROCESS, SHELLEXECUTEINFOW,
                 };
 
                 fn to_wide(s: &str) -> Vec<u16> {
@@ -549,22 +504,15 @@ impl Tool for LaunchAppTool {
 
                 use crate::standard_user_launch::AppLaunchToken;
                 let pid = if direct_minimized_exe {
-                    let target = target_for_shell
-                        .as_deref()
-                        .expect("checked executable path");
+                    let target = target_for_shell.as_deref().expect("checked executable path");
                     let command_line_text = if extra_for_shell.is_empty() {
                         format!(r#""{target}""#)
                     } else {
                         format!(r#""{target}" {extra_for_shell}"#)
                     };
                     if let AppLaunchToken::StandardUser(token) = &launch_token {
-                        crate::standard_user_launch::create_process(
-                            token,
-                            target,
-                            &command_line_text,
-                            n_show_for_shell,
-                        )
-                        .map_err(anyhow::Error::msg)?
+                        crate::standard_user_launch::create_process(token, target, &command_line_text, n_show_for_shell)
+                            .map_err(anyhow::Error::msg)?
                     } else {
                         let mut command_line = to_wide(&command_line_text);
                         let startup = STARTUPINFOW {
@@ -715,11 +663,7 @@ impl Tool for LaunchAppTool {
             let spawned_pid_for_restore = pid;
             let target_foreground_addr = foreground_before_addr;
             tokio::spawn(async move {
-                restore_foreground_polling_best_effort(
-                    target_foreground_addr,
-                    spawned_pid_for_restore,
-                )
-                .await;
+                restore_foreground_polling_best_effort(target_foreground_addr, spawned_pid_for_restore).await;
             });
         }
 
@@ -782,10 +726,9 @@ impl Tool for LaunchAppTool {
         // frame can lag the activation by a few hundred ms.
         if aumid_for_uwp.is_some() {
             for _ in 0..10 {
-                let host =
-                    tokio::task::spawn_blocking(move || crate::win32::resolve_uwp_host_window(pid))
-                        .await
-                        .unwrap_or(None);
+                let host = tokio::task::spawn_blocking(move || crate::win32::resolve_uwp_host_window(pid))
+                    .await
+                    .unwrap_or(None);
                 if let Some(w) = host {
                     windows_json = vec![json!({
                         "window_id": w.hwnd, "title": w.title,
@@ -813,13 +756,19 @@ impl Tool for LaunchAppTool {
                 .unwrap_or_default();
             if !wins.is_empty() {
                 let window_count = wins.len();
-                windows_json = wins.iter().enumerate().map(|(position, w)| json!({
-                    "window_id": w.hwnd, "title": w.title,
-                    "bounds":    { "x": w.x, "y": w.y, "width": w.width, "height": w.height },
-                    "layer":     0,
-                    "z_index":   z_index_from_front_to_back(window_count, position),
-                    "is_on_screen": w.is_on_screen,
-                })).collect();
+                windows_json = wins
+                    .iter()
+                    .enumerate()
+                    .map(|(position, w)| {
+                        json!({
+                            "window_id": w.hwnd, "title": w.title,
+                            "bounds":    { "x": w.x, "y": w.y, "width": w.width, "height": w.height },
+                            "layer":     0,
+                            "z_index":   z_index_from_front_to_back(window_count, position),
+                            "is_on_screen": w.is_on_screen,
+                        })
+                    })
+                    .collect();
                 break;
             }
             tokio::time::sleep(std::time::Duration::from_millis(200)).await;
@@ -847,40 +796,40 @@ impl Tool for LaunchAppTool {
             let max_candidate_attempts: usize = if is_slow_launcher { 30 } else { 3 };
 
             let basename_clone = basename_for_match.clone();
-            let candidates_initial = tokio::task::spawn_blocking(move || {
-                crate::win32::related_processes(pid, &basename_clone)
-            })
-            .await
-            .unwrap_or_default();
+            let candidates_initial =
+                tokio::task::spawn_blocking(move || crate::win32::related_processes(pid, &basename_clone))
+                    .await
+                    .unwrap_or_default();
 
             // For slow launchers we may also need to RE-SCAN candidates over
             // time, because the wrapper may not have spawned its child yet
             // when we first scanned. Cap total wait at ~12s (slow) / 0.6s (fast).
             let mut tried: std::collections::HashSet<u32> = std::collections::HashSet::new();
             tried.insert(pid); // already tried in the primary loop
-            let mut candidate_queue: Vec<u32> = candidates_initial
-                .into_iter()
-                .filter(|p| tried.insert(*p))
-                .collect();
+            let mut candidate_queue: Vec<u32> = candidates_initial.into_iter().filter(|p| tried.insert(*p)).collect();
             let mut total_attempts: usize = 0;
             'outer: loop {
                 while let Some(candidate_pid) = candidate_queue.pop() {
                     for _ in 0..max_candidate_attempts {
                         total_attempts += 1;
-                        let wins = tokio::task::spawn_blocking(move || {
-                            crate::win32::list_windows(Some(candidate_pid))
-                        })
-                        .await
-                        .unwrap_or_default();
+                        let wins = tokio::task::spawn_blocking(move || crate::win32::list_windows(Some(candidate_pid)))
+                            .await
+                            .unwrap_or_default();
                         if !wins.is_empty() {
                             let window_count = wins.len();
-                            windows_json = wins.iter().enumerate().map(|(position, w)| json!({
-                                "window_id": w.hwnd, "title": w.title,
-                                "bounds": { "x": w.x, "y": w.y, "width": w.width, "height": w.height },
-                                "layer": 0,
-                                "z_index": z_index_from_front_to_back(window_count, position),
-                                "is_on_screen": w.is_on_screen,
-                            })).collect();
+                            windows_json = wins
+                                .iter()
+                                .enumerate()
+                                .map(|(position, w)| {
+                                    json!({
+                                        "window_id": w.hwnd, "title": w.title,
+                                        "bounds": { "x": w.x, "y": w.y, "width": w.width, "height": w.height },
+                                        "layer": 0,
+                                        "z_index": z_index_from_front_to_back(window_count, position),
+                                        "is_on_screen": w.is_on_screen,
+                                    })
+                                })
+                                .collect();
                             resolved_pid = candidate_pid;
                             break 'outer;
                         }
@@ -897,11 +846,9 @@ impl Tool for LaunchAppTool {
                 tokio::time::sleep(std::time::Duration::from_millis(500)).await;
                 total_attempts += 3; // count the 500ms wait as 3 attempts
                 let basename_rescan = basename_for_match.clone();
-                let fresh = tokio::task::spawn_blocking(move || {
-                    crate::win32::related_processes(pid, &basename_rescan)
-                })
-                .await
-                .unwrap_or_default();
+                let fresh = tokio::task::spawn_blocking(move || crate::win32::related_processes(pid, &basename_rescan))
+                    .await
+                    .unwrap_or_default();
                 let new_ones: Vec<u32> = fresh.into_iter().filter(|p| tried.insert(*p)).collect();
                 candidate_queue = new_ones;
                 // Continue the outer loop regardless — even with empty
@@ -935,10 +882,7 @@ impl Tool for LaunchAppTool {
         if start_minimized {
             // First, minimize anything already resolved (covers the common
             // single-process path where windows_json was populated).
-            let immediate_hwnds: Vec<u64> = windows_json
-                .iter()
-                .filter_map(|w| w["window_id"].as_u64())
-                .collect();
+            let immediate_hwnds: Vec<u64> = windows_json.iter().filter_map(|w| w["window_id"].as_u64()).collect();
             // Capture pid + basename for the post-launch polling task to
             // pick up launcher-stub child processes.
             let stub_basename = target_file_opt
@@ -989,9 +933,7 @@ impl Tool for LaunchAppTool {
             (async move {
                 use std::collections::HashSet;
                 use windows::Win32::Foundation::HWND;
-                use windows::Win32::UI::WindowsAndMessaging::{
-                    IsIconic, ShowWindow, SW_SHOWMINNOACTIVE,
-                };
+                use windows::Win32::UI::WindowsAndMessaging::{IsIconic, ShowWindow, SW_SHOWMINNOACTIVE};
                 let _foreground_lock = launch_foreground_lock;
                 let mut minimized: HashSet<u64> = immediate_hwnds_for_poll.into_iter().collect();
                 let mut idle_ticks_after_any_hit: u8 = 0;
@@ -1010,9 +952,7 @@ impl Tool for LaunchAppTool {
                                 .collect();
                         crate::win32::list_processes()
                             .into_iter()
-                            .filter(|p| {
-                                !pre_pids_clone.contains(&p.pid) && related.contains(&p.pid)
-                            })
+                            .filter(|p| !pre_pids_clone.contains(&p.pid) && related.contains(&p.pid))
                             .map(|p| p.pid)
                             .collect()
                     })
@@ -1020,11 +960,9 @@ impl Tool for LaunchAppTool {
                     .unwrap_or_default();
                     let mut tick_hits: usize = 0;
                     for cpid in family_new_pids {
-                        let wins = tokio::task::spawn_blocking(move || {
-                            crate::win32::list_windows(Some(cpid))
-                        })
-                        .await
-                        .unwrap_or_default();
+                        let wins = tokio::task::spawn_blocking(move || crate::win32::list_windows(Some(cpid)))
+                            .await
+                            .unwrap_or_default();
                         for w in wins {
                             let is_new = minimized.insert(w.hwnd);
                             if is_new {
@@ -1077,9 +1015,7 @@ impl Tool for LaunchAppTool {
                 let wid = w["window_id"].as_u64().unwrap_or(0);
                 summary.push_str(&format!("\n- {title_disp} [window_id: {wid}]"));
             }
-            summary.push_str(&format!(
-                "\n→ Call get_window_state(pid: {pid}, window_id) to inspect."
-            ));
+            summary.push_str(&format!("\n→ Call get_window_state(pid: {pid}, window_id) to inspect."));
         }
         // `bundle_id` is the AUMID when we went through the packaged-app
         // path (so the caller can round-trip the same value to relaunch),
@@ -1103,9 +1039,7 @@ impl Tool for LaunchAppTool {
 
 #[cfg(test)]
 mod launch_focus_restore_decision_tests {
-    use super::{
-        first_unopened_shell_url_index, should_restore_foreground_after_launch, LaunchTargetShape,
-    };
+    use super::{first_unopened_shell_url_index, should_restore_foreground_after_launch, LaunchTargetShape};
 
     #[test]
     fn only_app_identifying_launches_restore_foreground() {
@@ -1136,11 +1070,7 @@ mod launch_focus_restore_decision_tests {
                 has_launch_path: fields.contains(&"launch_path"),
                 has_urls: fields.contains(&"urls"),
             };
-            assert_eq!(
-                should_restore_foreground_after_launch(shape),
-                restore,
-                "{fields:?}"
-            );
+            assert_eq!(should_restore_foreground_after_launch(shape), restore, "{fields:?}");
         }
     }
 
@@ -1162,8 +1092,7 @@ mod chromium_flag_injection_tests {
     #[test]
     fn detects_bare_browser_names() {
         for name in [
-            "msedge", "chrome", "brave", "opera", "vivaldi", "chromium", "thorium", "iridium",
-            "browser", "arc",
+            "msedge", "chrome", "brave", "opera", "vivaldi", "chromium", "thorium", "iridium", "browser", "arc",
         ] {
             assert!(is_chromium_browser_target(name), "{name} should match");
             assert!(
@@ -1228,10 +1157,7 @@ mod chromium_flag_injection_tests {
         let mut args = vec!["--disable-features=Foo,Bar".to_string()];
         inject_chromium_anti_throttling_flags(&mut args);
         // Should NOT have two --disable-features= entries.
-        let dfe: Vec<_> = args
-            .iter()
-            .filter(|a| a.starts_with("--disable-features="))
-            .collect();
+        let dfe: Vec<_> = args.iter().filter(|a| a.starts_with("--disable-features=")).collect();
         assert_eq!(dfe.len(), 1);
         assert!(dfe[0].contains("CalculateNativeWinOcclusion"));
         assert!(dfe[0].contains("Foo"));
@@ -1260,9 +1186,7 @@ mod chromium_flag_injection_tests {
         assert!(args
             .iter()
             .any(|a| a == "--disable-features=CalculateNativeWinOcclusion"));
-        assert!(args
-            .iter()
-            .any(|a| a == "--disable-backgrounding-occluded-windows"));
+        assert!(args.iter().any(|a| a == "--disable-backgrounding-occluded-windows"));
         assert!(args.iter().any(|a| a == "--disable-renderer-backgrounding"));
     }
 }

@@ -2,8 +2,7 @@
 // Copyright (c) 2026 Cua AI, Inc.
 
 use ramulus_computer_overlay::{
-    render_frame, CursorAction, CursorConfig, DeliveryModifier, OverlayCommand, RenderStateCore,
-    TargetModifier,
+    render_frame, CursorAction, CursorConfig, DeliveryModifier, OverlayCommand, RenderStateCore, TargetModifier,
 };
 use std::{
     fs,
@@ -142,11 +141,7 @@ fn export_state(output: &Path, state: GalleryState) {
         core.placed = true;
         core.heading = f64::from(std::f32::consts::FRAC_PI_4);
         if let Some(session_label) = state.session_label {
-            core.apply_command_base(
-                OverlayCommand::SetSessionLabel(session_label.into()),
-                false,
-                false,
-            );
+            core.apply_command_base(OverlayCommand::SetSessionLabel(session_label.into()), false, false);
         }
         core.apply_command_base(
             OverlayCommand::BeginAction {
@@ -180,10 +175,7 @@ mod tests {
     fn preview_inventory_covers_every_runtime_combination_once() {
         let root = Path::new("gallery");
         let states = preview_states(root);
-        assert_eq!(
-            states.len(),
-            CursorAction::ALL.len() * DELIVERIES.len() * TARGETS.len()
-        );
+        assert_eq!(states.len(), CursorAction::ALL.len() * DELIVERIES.len() * TARGETS.len());
 
         let slugs = states
             .iter()

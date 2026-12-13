@@ -164,11 +164,7 @@ pub struct ActionSpan {
 
 pub fn generate_zoom_regions(clicks: &[ClickEvent], default_scale: f64) -> Vec<ZoomRegion> {
     let mut sorted: Vec<&ClickEvent> = clicks.iter().collect();
-    sorted.sort_by(|a, b| {
-        a.t_ms
-            .partial_cmp(&b.t_ms)
-            .unwrap_or(std::cmp::Ordering::Equal)
-    });
+    sorted.sort_by(|a, b| a.t_ms.partial_cmp(&b.t_ms).unwrap_or(std::cmp::Ordering::Equal));
 
     let mut out: Vec<ZoomRegion> = Vec::with_capacity(sorted.len());
     for click in &sorted {
@@ -220,11 +216,7 @@ pub fn generate_zoom_regions(clicks: &[ClickEvent], default_scale: f64) -> Vec<Z
 /// Sampling the zoom curve at playback time `t_ms`. Returns
 /// `(scale, focus_x, focus_y)`. When `t` is outside all regions returns
 /// `(1.0, cursor_x, cursor_y)` (resting state — follow cursor at no zoom).
-pub fn sample_curve(
-    t_ms: f64,
-    regions: &[ZoomRegion],
-    cursor_samples: &[CursorSample],
-) -> (f64, f64, f64) {
+pub fn sample_curve(t_ms: f64, regions: &[ZoomRegion], cursor_samples: &[CursorSample]) -> (f64, f64, f64) {
     // Default resting state: 1× zoom following the cursor.
     let resting = || -> (f64, f64, f64) {
         if let Some(pos) = position_at(t_ms, cursor_samples) {
@@ -234,9 +226,7 @@ pub fn sample_curve(
         }
     };
 
-    let region = regions
-        .iter()
-        .find(|r| t_ms >= r.start_ms && t_ms <= r.end_ms);
+    let region = regions.iter().find(|r| t_ms >= r.start_ms && t_ms <= r.end_ms);
     let region = match region {
         Some(r) => r,
         None => return resting(),
@@ -249,13 +239,7 @@ pub fn sample_curve(
     // Phase progress with cubic-bezier(0.16, 1, 0.3, 1) easing.
     let phase_progress = if t_ms < in_end {
         let span = zoom_in.max(1e-6);
-        cubic_bezier(
-            0.16,
-            1.0,
-            0.3,
-            1.0,
-            clamp01((t_ms - region.start_ms) / span),
-        )
+        cubic_bezier(0.16, 1.0, 0.3, 1.0, clamp01((t_ms - region.start_ms) / span))
     } else if t_ms > out_start {
         let span = zoom_out.max(1e-6);
         let tail = clamp01((region.end_ms - t_ms) / span);
@@ -328,11 +312,7 @@ pub fn position_at(t_ms: f64, samples: &[CursorSample]) -> Option<(f64, f64)> {
     let before = &samples[lo];
     let after = &samples[hi];
     let span = after.t_ms - before.t_ms;
-    let u = if span > 0.0 {
-        (t_ms - before.t_ms) / span
-    } else {
-        0.0
-    };
+    let u = if span > 0.0 { (t_ms - before.t_ms) / span } else { 0.0 };
     Some((lerp(before.x, after.x, u), lerp(before.y, after.y, u)))
 }
 
@@ -460,10 +440,7 @@ mod tests {
         );
         // At the click moment, should be near peak zoom.
         let (scale, fx, fy) = sample_curve(5000.0, &regions, &[]);
-        assert!(
-            scale > 1.5,
-            "expected near-peak zoom at click time, got {scale}"
-        );
+        assert!(scale > 1.5, "expected near-peak zoom at click time, got {scale}");
         assert!((fx - 100.0).abs() < 0.5);
         assert!((fy - 200.0).abs() < 0.5);
     }

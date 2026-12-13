@@ -12,8 +12,8 @@ use core_graphics::{
     event::{CGEvent, CGEventFlags},
     event_source::{CGEventSource, CGEventSourceStateID},
 };
-use ramulus_computer_core::security_prompt::PromptInput;
 use foreign_types::ForeignType;
+use ramulus_computer_core::security_prompt::PromptInput;
 use std::sync::{Arc, Mutex};
 
 use super::input_source;
@@ -90,17 +90,11 @@ pub fn press_key_while(
             modifier_flags(modifiers) | modifier_flags(&["shift"]),
         )
     } else {
-        (
-            target_key_code(pid, key, modifiers)?,
-            modifier_flags(modifiers),
-        )
+        (target_key_code(pid, key, modifiers)?, modifier_flags(modifiers))
     };
 
     let [down, up] = pid_key_press(key_code, flags);
-    let (down, up) = (
-        key_event(down.0, down.1, down.2)?,
-        key_event(up.0, up.1, up.2)?,
-    );
+    let (down, up) = (key_event(down.0, down.1, down.2)?, key_event(up.0, up.1, up.2)?);
     let submit_down = prepare_keyboard_event(pid, &down);
     if !may_send() {
         return Ok(false);
@@ -138,11 +132,7 @@ fn char_key_events(source: &CGEventSource, ch: char) -> anyhow::Result<(CGEvent,
     }
 }
 
-fn key_events(
-    source: &CGEventSource,
-    key_code: u16,
-    payload: Option<&str>,
-) -> anyhow::Result<(CGEvent, CGEvent)> {
+fn key_events(source: &CGEventSource, key_code: u16, payload: Option<&str>) -> anyhow::Result<(CGEvent, CGEvent)> {
     let make = |down: bool| -> anyhow::Result<CGEvent> {
         let event = CGEvent::new_keyboard_event(source.clone(), key_code, down)
             .map_err(|_| anyhow::anyhow!("CGEvent keyboard event failed"))?;
@@ -389,10 +379,7 @@ pub(super) fn with_global_modifier_keys<T>(
         let Some((key_code, flag)) = modifier_key_code_and_flag(modifier) else {
             continue;
         };
-        if pressed
-            .iter()
-            .any(|(pressed_code, _)| *pressed_code == key_code)
-        {
+        if pressed.iter().any(|(pressed_code, _)| *pressed_code == key_code) {
             continue;
         }
         active_flags |= flag;
@@ -459,12 +446,7 @@ pub(crate) mod hid_sink {
     }
 }
 
-fn post_global_key(
-    source: &CGEventSource,
-    key_code: u16,
-    key_down: bool,
-    flags: CGEventFlags,
-) -> anyhow::Result<()> {
+fn post_global_key(source: &CGEventSource, key_code: u16, key_down: bool, flags: CGEventFlags) -> anyhow::Result<()> {
     let event = CGEvent::new_keyboard_event(source.clone(), key_code, key_down)
         .map_err(|_| anyhow::anyhow!("CGEvent keyboard event creation failed"))?;
     event.set_flags(flags);
@@ -472,11 +454,7 @@ fn post_global_key(
     Ok(())
 }
 
-fn release_global_modifiers(
-    source: &CGEventSource,
-    pressed: &[(u16, CGEventFlags)],
-    mut active_flags: CGEventFlags,
-) {
+fn release_global_modifiers(source: &CGEventSource, pressed: &[(u16, CGEventFlags)], mut active_flags: CGEventFlags) {
     for &(key_code, flag) in pressed.iter().rev() {
         active_flags.remove(flag);
         if let Ok(event) = CGEvent::new_keyboard_event(source.clone(), key_code, false) {
@@ -489,9 +467,7 @@ fn release_global_modifiers(
 
 fn modifier_key_code_and_flag(modifier: &str) -> Option<(u16, CGEventFlags)> {
     match modifier.to_lowercase().as_str() {
-        "cmd" | "command" | "super" | "meta" | "win" => {
-            Some((55, CGEventFlags::CGEventFlagCommand))
-        }
+        "cmd" | "command" | "super" | "meta" | "win" => Some((55, CGEventFlags::CGEventFlagCommand)),
         "shift" => Some((56, CGEventFlags::CGEventFlagShift)),
         "option" | "alt" => Some((58, CGEventFlags::CGEventFlagAlternate)),
         "ctrl" | "control" => Some((59, CGEventFlags::CGEventFlagControl)),
@@ -519,10 +495,7 @@ pub(super) fn with_pid_modifier_keys<T>(
         let Some((key_code, flag)) = modifier_key_code_and_flag(modifier) else {
             continue;
         };
-        if pressed
-            .iter()
-            .any(|(pressed_code, _)| *pressed_code == key_code)
-        {
+        if pressed.iter().any(|(pressed_code, _)| *pressed_code == key_code) {
             continue;
         }
         active_flags |= flag;
@@ -539,11 +512,7 @@ pub(super) fn with_pid_modifier_keys<T>(
     result
 }
 
-fn release_pid_modifiers(
-    pid: i32,
-    pressed: &[(u16, CGEventFlags)],
-    mut active_flags: CGEventFlags,
-) {
+fn release_pid_modifiers(pid: i32, pressed: &[(u16, CGEventFlags)], mut active_flags: CGEventFlags) {
     for &(key_code, flag) in pressed.iter().rev() {
         active_flags.remove(flag);
         let _ = post_key(pid, key_code, false, active_flags);
@@ -554,11 +523,7 @@ fn release_pid_modifiers(
 /// Type Unicode text into the frontmost application through the global HID
 /// queue. When `inter_char_delay_ms == 0`, batches up to 16 UTF-16 units per
 /// event pair (`plan_chunks`) instead of sleeping 16ms per character.
-pub fn type_text_global(
-    prompt: PromptInput,
-    text: &str,
-    inter_char_delay_ms: u64,
-) -> anyhow::Result<()> {
+pub fn type_text_global(prompt: PromptInput, text: &str, inter_char_delay_ms: u64) -> anyhow::Result<()> {
     crate::security_prompt::refuse_frontmost_keys(prompt)?;
 
     let source = CGEventSource::new(CGEventSourceStateID::HIDSystemState)
@@ -825,11 +790,7 @@ pub fn interactive_type_text(pid: Option<i32>, text: &str) -> anyhow::Result<()>
 /// Sharing forward virtual keycodes and modifier transitions, not the Unicode
 /// payload carried by keycode 0, so the ordinary text synthesis path cannot be
 /// used for them.
-pub fn type_text_physical_global(
-    prompt: PromptInput,
-    text: &str,
-    inter_char_delay_ms: u64,
-) -> anyhow::Result<()> {
+pub fn type_text_physical_global(prompt: PromptInput, text: &str, inter_char_delay_ms: u64) -> anyhow::Result<()> {
     crate::security_prompt::refuse_frontmost_keys(prompt)?;
 
     // Validate the complete payload before posting its first event. A string
@@ -866,12 +827,7 @@ pub fn type_text_physical_global(
 /// key carries no flags arrives as the bare key: `cmd+a` inserts a literal `a`.
 /// Remote-input clients such as Screen Sharing re-derive modifiers from the
 /// keycode transitions and ignore the flags, so both consumers are served.
-pub fn press_key_bare_global(
-    prompt: PromptInput,
-    pid: i32,
-    key: &str,
-    modifiers: &[&str],
-) -> anyhow::Result<()> {
+pub fn press_key_bare_global(prompt: PromptInput, pid: i32, key: &str, modifiers: &[&str]) -> anyhow::Result<()> {
     crate::security_prompt::refuse_frontmost_keys(prompt)?;
 
     let key_code = target_key_code(pid, key, modifiers)?;
@@ -903,10 +859,7 @@ pub fn press_key_bare_global(
 /// The chord's transitions with the flags each one carries. A modifier's own
 /// down is the first event that holds its flag and its up is the first that has
 /// dropped it again, so the base key always sees the full chord.
-fn bare_chord_transitions(
-    key_code: u16,
-    modifier_keys: &[(u16, CGEventFlags)],
-) -> Vec<(u16, bool, CGEventFlags)> {
+fn bare_chord_transitions(key_code: u16, modifier_keys: &[(u16, CGEventFlags)]) -> Vec<(u16, bool, CGEventFlags)> {
     let mut transitions = Vec::with_capacity(modifier_keys.len() * 2 + 2);
     let mut flags = CGEventFlags::CGEventFlagNull;
     let mut releases = Vec::with_capacity(modifier_keys.len());
@@ -1011,9 +964,7 @@ fn physical_key_for_char(ch: char) -> Option<(u16, bool)> {
             .map(|code| (code, ch.is_ascii_uppercase()));
     }
     if ch.is_ascii_digit() {
-        return key_name_to_code(&ch.to_string())
-            .ok()
-            .map(|code| (code, false));
+        return key_name_to_code(&ch.to_string()).ok().map(|code| (code, false));
     }
 
     let (base, shift) = match ch {
@@ -1093,12 +1044,7 @@ fn key_event(key_code: u16, key_down: bool, flags: CGEventFlags) -> anyhow::Resu
     Ok(event)
 }
 
-fn post_key_no_auth(
-    pid: i32,
-    key_code: u16,
-    key_down: bool,
-    flags: CGEventFlags,
-) -> anyhow::Result<()> {
+fn post_key_no_auth(pid: i32, key_code: u16, key_down: bool, flags: CGEventFlags) -> anyhow::Result<()> {
     let source = CGEventSource::new(CGEventSourceStateID::HIDSystemState)
         .map_err(|_| anyhow::anyhow!("CGEventSource::new failed"))?;
     let event = CGEvent::new_keyboard_event(source, key_code, key_down)
@@ -1116,9 +1062,7 @@ fn modifier_flags(modifiers: &[&str]) -> CGEventFlags {
     let mut flags = CGEventFlags::CGEventFlagNull;
     for m in modifiers {
         match m.to_lowercase().as_str() {
-            "cmd" | "command" | "super" | "meta" | "win" => {
-                flags |= CGEventFlags::CGEventFlagCommand
-            }
+            "cmd" | "command" | "super" | "meta" | "win" => flags |= CGEventFlags::CGEventFlagCommand,
             "shift" => flags |= CGEventFlags::CGEventFlagShift,
             "option" | "alt" => flags |= CGEventFlags::CGEventFlagAlternate,
             "ctrl" | "control" => flags |= CGEventFlags::CGEventFlagControl,
@@ -1154,10 +1098,7 @@ fn canonical_key_name(key: &str) -> String {
     if lower.chars().count() < 2 {
         return lower;
     }
-    let compact: String = lower
-        .chars()
-        .filter(|c| !matches!(c, ' ' | '_' | '-'))
-        .collect();
+    let compact: String = lower.chars().filter(|c| !matches!(c, ' ' | '_' | '-')).collect();
     match compact.as_str() {
         "pgdn" | "pgdown" => "pagedown",
         "pgup" => "pageup",
@@ -1281,10 +1222,7 @@ impl KeyLayout {
             .filter(|(_, typed)| typed.is_control())
             .map(|&(code, _)| code)
             .collect();
-        let control = control
-            .into_iter()
-            .filter(|(code, _)| !named.contains(code))
-            .collect();
+        let control = control.into_iter().filter(|(code, _)| !named.contains(code)).collect();
         Self {
             plain,
             command,
@@ -1305,11 +1243,7 @@ impl KeyLayout {
 /// key for, a named key, and every key when the layout could not be read keep
 /// the US position, as macOS does for a shortcut whose character is not on
 /// the layout.
-fn chord_key_code(
-    key: &str,
-    modifiers: &[&str],
-    layout: Option<&KeyLayout>,
-) -> anyhow::Result<u16> {
+fn chord_key_code(key: &str, modifiers: &[&str], layout: Option<&KeyLayout>) -> anyhow::Result<u16> {
     let us = key_name_to_code(key);
     let name = canonical_key_name(key);
     let mut chars = name.chars();
@@ -1320,9 +1254,9 @@ fn chord_key_code(
         return us;
     }
     let held = |code: u16| {
-        modifiers.iter().any(|modifier| {
-            modifier_key_code_and_flag(modifier).is_some_and(|(key, _)| key == code)
-        })
+        modifiers
+            .iter()
+            .any(|modifier| modifier_key_code_and_flag(modifier).is_some_and(|(key, _)| key == code))
     };
     let character = character.to_lowercase().next().unwrap_or(character);
     let (keys, control) = if held(55) {
@@ -1337,15 +1271,14 @@ fn chord_key_code(
     };
     let codes: Vec<u16> = keys
         .iter()
-        .filter(|&&(_, typed)| {
-            typed.to_lowercase().eq(std::iter::once(character)) || Some(typed) == control
-        })
+        .filter(|&&(_, typed)| typed.to_lowercase().eq(std::iter::once(character)) || Some(typed) == control)
         .map(|&(code, _)| code)
         .collect();
     let keycap = codes.iter().copied().find(|code| {
-        layout.plain.iter().any(|&(key, typed)| {
-            key == *code && typed.to_lowercase().eq(std::iter::once(character))
-        })
+        layout
+            .plain
+            .iter()
+            .any(|&(key, typed)| key == *code && typed.to_lowercase().eq(std::iter::once(character)))
     });
     match us {
         Ok(code) if codes.contains(&code) => Ok(code),
@@ -1358,11 +1291,7 @@ fn chord_key_code(
 /// positions to a guest whose layout this host cannot read, so it keeps the US
 /// positions its text path (`physical_key_for_char`) assumes too: the host
 /// layout would press AZERTY's A key (US Q) for `cmd+a` on a US guest.
-fn target_key_code(
-    pid: impl Into<Option<i32>>,
-    key: &str,
-    modifiers: &[&str],
-) -> anyhow::Result<u16> {
+fn target_key_code(pid: impl Into<Option<i32>>, key: &str, modifiers: &[&str]) -> anyhow::Result<u16> {
     let screen_sharing = pid.into().is_some_and(is_screen_sharing_pid);
     chord_key_code(key, modifiers, target_layout(screen_sharing).as_deref())
 }
@@ -1468,8 +1397,7 @@ fn read_current_layout() -> Option<KeyLayout> {
                             &mut length,
                             unicode.as_mut_ptr(),
                         );
-                        let mut typed =
-                            char::decode_utf16(unicode[..length.min(4)].iter().copied());
+                        let mut typed = char::decode_utf16(unicode[..length.min(4)].iter().copied());
                         match (status, typed.next(), typed.next()) {
                             (0, Some(Ok(character)), None) => Some((code, character)),
                             _ => None,
@@ -1496,10 +1424,7 @@ fn unknown_key_message(key: &str) -> String {
              part as the key and the rest as modifiers, e.g. key:\"{}\" with modifiers:{:?}, \
              or use the hotkey tool with keys:{:?}.",
             name[0],
-            modifiers
-                .iter()
-                .map(|m| m.to_lowercase())
-                .collect::<Vec<_>>(),
+            modifiers.iter().map(|m| m.to_lowercase()).collect::<Vec<_>>(),
             parts
         );
     }
@@ -1517,16 +1442,7 @@ mod tests {
 
     #[test]
     fn arrows_space_and_return_open_a_popup_menu_letters_do_not() {
-        for key in [
-            "down",
-            "Up",
-            "space",
-            " ",
-            "return",
-            "enter",
-            "kp_enter",
-            "ArrowDown",
-        ] {
+        for key in ["down", "Up", "space", " ", "return", "enter", "kp_enter", "ArrowDown"] {
             assert!(opens_popup_menu(key, &[]), "{key}");
         }
         for key in ["o", "O", "7", "tab", "escape", "left", "right"] {
@@ -1549,9 +1465,7 @@ mod tests {
             ("press_key_bare_global", |prompt| {
                 press_key_bare_global(prompt, -1, "return", &["cmd"])
             }),
-            ("type_text_global", |prompt| {
-                type_text_global(prompt, "ab", 0)
-            }),
+            ("type_text_global", |prompt| type_text_global(prompt, "ab", 0)),
             ("type_text_physical_global", |prompt| {
                 type_text_physical_global(prompt, "ab", 0)
             }),
@@ -1561,9 +1475,7 @@ mod tests {
             let capture = hid_sink::Capture::start();
             let error = primitive(PromptInput::Refuse).expect_err(name);
             assert_eq!(
-                error
-                    .downcast_ref::<PromptProtected>()
-                    .map(|p| p.owner.as_str()),
+                error.downcast_ref::<PromptProtected>().map(|p| p.owner.as_str()),
                 Some("SecurityAgent"),
                 "{name}: {error}"
             );
@@ -1622,11 +1534,7 @@ mod tests {
                 Some((55, CGEventFlags::CGEventFlagCommand)),
                 "{name}"
             );
-            assert_eq!(
-                modifier_flags(&[name]),
-                CGEventFlags::CGEventFlagCommand,
-                "{name}"
-            );
+            assert_eq!(modifier_flags(&[name]), CGEventFlags::CGEventFlagCommand, "{name}");
             assert_eq!(key_name_to_code(name).unwrap(), 55, "{name}");
         }
     }
@@ -1694,19 +1602,13 @@ mod tests {
     #[test]
     fn bare_modifier_events_derive_type_and_flags_from_default_source() {
         let shift_down = create_bare_keyboard_event(SHIFT_KEY_CODE, true).unwrap();
-        assert_eq!(
-            shift_down.get_type() as u32,
-            CGEventType::FlagsChanged as u32
-        );
+        assert_eq!(shift_down.get_type() as u32, CGEventType::FlagsChanged as u32);
         assert!(
-            shift_down
-                .get_flags()
-                .contains(CGEventFlags::CGEventFlagShift),
+            shift_down.get_flags().contains(CGEventFlags::CGEventFlagShift),
             "bare Shift down must derive the active Shift flag"
         );
         assert_eq!(
-            shift_down
-                .get_integer_value_field(core_graphics::event::EventField::EVENT_SOURCE_STATE_ID),
+            shift_down.get_integer_value_field(core_graphics::event::EventField::EVENT_SOURCE_STATE_ID),
             CGEventSourceStateID::CombinedSessionState as i64,
             "NULL source must resolve to the default combined-session state, not HID state"
         );
@@ -1714,17 +1616,14 @@ mod tests {
         let shift_up = create_bare_keyboard_event(SHIFT_KEY_CODE, false).unwrap();
         assert_eq!(shift_up.get_type() as u32, CGEventType::FlagsChanged as u32);
         assert!(
-            !shift_up
-                .get_flags()
-                .contains(CGEventFlags::CGEventFlagShift),
+            !shift_up.get_flags().contains(CGEventFlags::CGEventFlagShift),
             "bare Shift up must derive cleared Shift state"
         );
 
         let z_down = create_bare_keyboard_event(6, true).unwrap();
         assert_eq!(z_down.get_type() as u32, CGEventType::KeyDown as u32);
         assert_eq!(
-            z_down
-                .get_integer_value_field(core_graphics::event::EventField::KEYBOARD_EVENT_KEYCODE),
+            z_down.get_integer_value_field(core_graphics::event::EventField::KEYBOARD_EVENT_KEYCODE),
             6
         );
     }
@@ -1734,10 +1633,7 @@ mod tests {
         let chord = modifier_flags(&["cmd", "shift"]);
         assert_eq!(
             pid_key_press(33, chord),
-            [
-                (33, true, chord),
-                (33, false, CGEventFlags::CGEventFlagShift),
-            ]
+            [(33, true, chord), (33, false, CGEventFlags::CGEventFlagShift),]
         );
         let all = modifier_flags(&["cmd", "shift", "ctrl", "option"]);
         assert_eq!(
@@ -1789,33 +1685,23 @@ mod tests {
     #[test]
     fn bare_base_key_carries_the_chord_flags_the_default_source_cannot_derive() {
         let command_down = create_bare_keyboard_event(55, true).unwrap();
-        assert_eq!(
-            command_down.get_type() as u32,
-            CGEventType::FlagsChanged as u32
-        );
+        assert_eq!(command_down.get_type() as u32, CGEventType::FlagsChanged as u32);
         assert!(
-            command_down
-                .get_flags()
-                .contains(CGEventFlags::CGEventFlagCommand),
+            command_down.get_flags().contains(CGEventFlags::CGEventFlagCommand),
             "bare Command down must derive the active Command flag"
         );
 
         let bare_base = create_bare_keyboard_event(0, true).unwrap();
         assert!(
-            !bare_base
-                .get_flags()
-                .contains(CGEventFlags::CGEventFlagCommand),
+            !bare_base.get_flags().contains(CGEventFlags::CGEventFlagCommand),
             "the default source cannot derive Command for a non-modifier keycode"
         );
 
-        let (code, down, flags) =
-            bare_chord_transitions(0, &[(55, CGEventFlags::CGEventFlagCommand)])[1];
+        let (code, down, flags) = bare_chord_transitions(0, &[(55, CGEventFlags::CGEventFlagCommand)])[1];
         let carried = create_bare_keyboard_event(code, down).unwrap();
         carried.set_flags(flags);
         assert!(
-            carried
-                .get_flags()
-                .contains(CGEventFlags::CGEventFlagCommand),
+            carried.get_flags().contains(CGEventFlags::CGEventFlagCommand),
             "the chord's base key must carry Command"
         );
     }
@@ -1863,10 +1749,7 @@ mod tests {
         let return_code = key_name_to_code("return").unwrap();
         assert_eq!(control_key_for_char('\n'), Some(return_code));
         assert_eq!(control_key_for_char('\r'), Some(return_code));
-        assert_eq!(
-            control_key_for_char('\t'),
-            Some(key_name_to_code("tab").unwrap())
-        );
+        assert_eq!(control_key_for_char('\t'), Some(key_name_to_code("tab").unwrap()));
         for ch in ['a', ' ', '/', ':', 'é'] {
             assert_eq!(control_key_for_char(ch), None, "{ch:?}");
         }
@@ -1878,10 +1761,7 @@ mod tests {
     fn layout([plain, command, control]: [&str; 3]) -> KeyLayout {
         let keys = |row: &str| -> Vec<(u16, char)> {
             assert_eq!(row.chars().count(), 51);
-            (0u16..)
-                .zip(row.chars())
-                .filter(|&(_, typed)| typed != '\0')
-                .collect()
+            (0u16..).zip(row.chars()).filter(|&(_, typed)| typed != '\0').collect()
         };
         KeyLayout::new(keys(plain), keys(command), keys(control))
     }
@@ -2004,13 +1884,7 @@ mod tests {
 
     #[test]
     fn named_keys_keep_their_positions() {
-        for (key, us) in [
-            ("return", 36),
-            ("left", 123),
-            ("f5", 96),
-            ("space", 49),
-            ("tab", 48),
-        ] {
+        for (key, us) in [("return", 36), ("left", 123), ("f5", 96), ("space", 49), ("tab", 48)] {
             assert_eq!(code(key, &["ctrl"], FRENCH), us, "{key}");
         }
         assert_eq!(chord_key_code("a", &["cmd"], None).unwrap(), 0);
@@ -2111,7 +1985,8 @@ mod bench {
             .ok()
             .and_then(|v| v.parse().ok())
             .expect("set CUA_BENCH_PID to a running app's pid");
-        let text = "The quick brown fox jumps over the lazy dog. 0123456789 hello there, world! Cua Driver type_text bench.";
+        let text =
+            "The quick brown fox jumps over the lazy dog. 0123456789 hello there, world! Cua Driver type_text bench.";
         assert!(text.chars().count() >= 100);
         for (label, delay) in [
             ("paced (before, delay_ms=30)", 30u64),

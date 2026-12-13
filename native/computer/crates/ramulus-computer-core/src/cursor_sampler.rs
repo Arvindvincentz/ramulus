@@ -66,11 +66,7 @@ impl CursorSampler {
                         // Write one JSON object per line. We hand-format
                         // the trivial shape rather than pulling serde_json
                         // into the hot loop — keeps wakeup-cost bounded.
-                        let _ = writeln!(
-                            writer,
-                            "{{\"t_ms\":{:.3},\"x\":{:.2},\"y\":{:.2}}}",
-                            t_ms, x, y
-                        );
+                        let _ = writeln!(writer, "{{\"t_ms\":{:.3},\"x\":{:.2},\"y\":{:.2}}}", t_ms, x, y);
                         count += 1;
                     }
                 }
@@ -224,11 +220,7 @@ fn hyprland_socket_path(env: impl Fn(&str) -> Option<std::ffi::OsString>) -> Opt
     }
     let signature = env("HYPRLAND_INSTANCE_SIGNATURE")?;
     let signature = signature.to_str()?;
-    if signature.is_empty()
-        || signature == "."
-        || signature == ".."
-        || signature.contains(['/', '\0'])
-    {
+    if signature.is_empty() || signature == "." || signature == ".." || signature.contains(['/', '\0']) {
         return None;
     }
     let runtime = env("XDG_RUNTIME_DIR")
@@ -309,9 +301,7 @@ fn query_hyprland_cursor(path: &std::path::Path, stop: &AtomicBool) -> Option<(f
             // thread was descheduled past the check above.
             Ok(0) if stop.load(Ordering::Relaxed) || Instant::now() >= deadline => return None,
             Ok(0) => return parse_hypr_cursorpos_json(&reply),
-            Ok(n) if reply.len() + n <= HYPRLAND_REPLY_LIMIT => {
-                reply.extend_from_slice(&chunk[..n])
-            }
+            Ok(n) if reply.len() + n <= HYPRLAND_REPLY_LIMIT => reply.extend_from_slice(&chunk[..n]),
             Ok(_) => return None,
             Err(error) if error.kind() == ErrorKind::WouldBlock => {
                 std::thread::sleep(Duration::from_millis(1));
@@ -323,12 +313,7 @@ fn query_hyprland_cursor(path: &std::path::Path, stop: &AtomicBool) -> Option<(f
 }
 
 #[cfg(target_os = "linux")]
-fn write_all_deadline(
-    stream: &mut impl Write,
-    mut data: &[u8],
-    deadline: Instant,
-    stop: &AtomicBool,
-) -> Option<()> {
+fn write_all_deadline(stream: &mut impl Write, mut data: &[u8], deadline: Instant, stop: &AtomicBool) -> Option<()> {
     use std::io::ErrorKind;
     while !data.is_empty() {
         if stop.load(Ordering::Relaxed) || Instant::now() >= deadline {
@@ -367,10 +352,7 @@ mod linux_cursor_tests {
     use std::os::unix::net::UnixListener;
     use std::sync::atomic::AtomicUsize;
 
-    fn server(
-        reply: &'static [u8],
-        delay: Duration,
-    ) -> (tempfile::TempDir, PathBuf, JoinHandle<()>) {
+    fn server(reply: &'static [u8], delay: Duration) -> (tempfile::TempDir, PathBuf, JoinHandle<()>) {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("ipc.sock");
         let listener = UnixListener::bind(&path).unwrap();
@@ -380,9 +362,7 @@ mod linux_cursor_tests {
             loop {
                 match listener.accept() {
                     Ok((mut stream, _)) => {
-                        stream
-                            .set_read_timeout(Some(Duration::from_secs(1)))
-                            .unwrap();
+                        stream.set_read_timeout(Some(Duration::from_secs(1))).unwrap();
                         let mut request = Vec::new();
                         stream.read_to_end(&mut request).unwrap();
                         assert_eq!(request, HYPRLAND_CURSORPOS_REQUEST);
@@ -390,10 +370,7 @@ mod linux_cursor_tests {
                         let _ = stream.write_all(reply);
                         break;
                     }
-                    Err(error)
-                        if error.kind() == std::io::ErrorKind::WouldBlock
-                            && Instant::now() < deadline =>
-                    {
+                    Err(error) if error.kind() == std::io::ErrorKind::WouldBlock && Instant::now() < deadline => {
                         std::thread::sleep(Duration::from_millis(1));
                     }
                     _ => break,
@@ -429,22 +406,12 @@ mod linux_cursor_tests {
         ] {
             let mut values = base.to_vec();
             values.push((key, value));
-            assert_eq!(
-                environment_path(&values),
-                None,
-                "inherited signature in {key}={value}"
-            );
+            assert_eq!(environment_path(&values), None, "inherited signature in {key}={value}");
         }
         assert_eq!(environment_path(&[]), None);
-        assert_eq!(
-            environment_path(&[("HYPRLAND_INSTANCE_SIGNATURE", "")]),
-            None
-        );
+        assert_eq!(environment_path(&[("HYPRLAND_INSTANCE_SIGNATURE", "")]), None);
         for signature in ["../escape", "/absolute", ".", "..", "bad\0signature"] {
-            assert_eq!(
-                environment_path(&[("HYPRLAND_INSTANCE_SIGNATURE", signature)]),
-                None
-            );
+            assert_eq!(environment_path(&[("HYPRLAND_INSTANCE_SIGNATURE", signature)]), None);
         }
         let mut values = base.to_vec();
         values.extend([
@@ -471,11 +438,7 @@ mod linux_cursor_tests {
                 ("XDG_CURRENT_DESKTOP", current),
                 ("XDG_SESSION_DESKTOP", session),
             ]);
-            assert_eq!(
-                path.is_some(),
-                supported,
-                "current={current}, session={session}"
-            );
+            assert_eq!(path.is_some(), supported, "current={current}, session={session}");
         }
     }
 
@@ -497,10 +460,7 @@ mod linux_cursor_tests {
         assert_eq!(query_hyprland_cursor(&path, &AtomicBool::new(false)), None);
         let elapsed = start.elapsed();
         release.join().unwrap();
-        assert!(
-            elapsed < Duration::from_millis(300),
-            "connect took {elapsed:?}"
-        );
+        assert!(elapsed < Duration::from_millis(300), "connect took {elapsed:?}");
     }
 
     #[test]
@@ -522,10 +482,7 @@ mod linux_cursor_tests {
         let elapsed = start.elapsed();
         handle.join().unwrap();
         assert_eq!(result, None, "accepted reply after deadline");
-        assert!(
-            elapsed < Duration::from_millis(300),
-            "query took {elapsed:?}"
-        );
+        assert!(elapsed < Duration::from_millis(300), "query took {elapsed:?}");
     }
 
     #[test]
@@ -544,15 +501,12 @@ mod linux_cursor_tests {
             let listener = UnixListener::bind(&path).unwrap();
             listener.set_nonblocking(true).unwrap();
             let (started_tx, started_rx) = std::sync::mpsc::channel();
-            let sampler = CursorSampler::start_with_sample(
-                dir.path().join("cursor.jsonl"),
-                Instant::now(),
-                move |stop| {
+            let sampler =
+                CursorSampler::start_with_sample(dir.path().join("cursor.jsonl"), Instant::now(), move |stop| {
                     started_tx.send(Instant::now()).unwrap();
                     query_hyprland_cursor(&path, stop)
-                },
-            )
-            .unwrap();
+                })
+                .unwrap();
             let query_started = started_rx.recv_timeout(Duration::from_secs(1)).unwrap();
             let mut stream = loop {
                 match listener.accept() {
@@ -564,9 +518,7 @@ mod linux_cursor_tests {
                     Err(error) => panic!("accept failed: {error}"),
                 }
             };
-            stream
-                .set_read_timeout(Some(Duration::from_secs(1)))
-                .unwrap();
+            stream.set_read_timeout(Some(Duration::from_secs(1))).unwrap();
             let mut request = Vec::new();
             stream.read_to_end(&mut request).unwrap();
             assert_eq!(request, HYPRLAND_CURSORPOS_REQUEST);
@@ -592,14 +544,15 @@ mod linux_cursor_tests {
         let path = dir.path().join("cursor.jsonl");
         let remaining = Arc::new(AtomicUsize::new(3));
         let remaining_for_sample = remaining.clone();
-        let sampler = CursorSampler::start_with_sample(path.clone(), Instant::now(), move |_| {
-            match remaining_for_sample.fetch_sub(1, Ordering::Relaxed) {
-                3 => Some((1.5, 2.25)),
-                2 => Some((f64::NAN, 1.0)),
-                _ => None,
-            }
-        })
-        .unwrap();
+        let sampler =
+            CursorSampler::start_with_sample(path.clone(), Instant::now(), move |_| {
+                match remaining_for_sample.fetch_sub(1, Ordering::Relaxed) {
+                    3 => Some((1.5, 2.25)),
+                    2 => Some((f64::NAN, 1.0)),
+                    _ => None,
+                }
+            })
+            .unwrap();
         std::thread::sleep(Duration::from_millis(120));
         let count = sampler.stop();
         let text = std::fs::read_to_string(&path).unwrap();

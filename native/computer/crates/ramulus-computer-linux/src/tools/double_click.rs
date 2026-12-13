@@ -13,15 +13,13 @@ use std::sync::Arc;
 use super::{
     click::ClickTool,
     impl_::{
-        checked_element_local_coords, coordinate_frame_schema, desktop_frame_requested,
-        desktop_frame_unmapped, desktop_to_window_local, element_screen_center_and_rect,
-        foreground_budget, hyprland_foreground, input_error_result, prove_token_element,
-        refuse_if_disabled, require_point_args, resolve_cursor_key, reveal_pointer_action_for,
-        reveal_pointer_action_target_for, screenshot_scale, spawn_blocking_bounded,
+        checked_element_local_coords, coordinate_frame_schema, desktop_frame_requested, desktop_frame_unmapped,
+        desktop_to_window_local, element_screen_center_and_rect, foreground_budget, hyprland_foreground,
+        input_error_result, prove_token_element, refuse_if_disabled, require_point_args, resolve_cursor_key,
+        reveal_pointer_action_for, reveal_pointer_action_target_for, screenshot_scale, spawn_blocking_bounded,
         unavailable_chromium_background, unavailable_synthetic_pointer_background,
-        unavailable_wayland_focused_input_background, unavailable_webkit_background,
-        window_local_to_screen, with_pixel_points, x11_pixel_click_no_focus_steal, AimedPoint,
-        PointerRoute, ToolState,
+        unavailable_wayland_focused_input_background, unavailable_webkit_background, window_local_to_screen,
+        with_pixel_points, x11_pixel_click_no_focus_steal, AimedPoint, PointerRoute, ToolState,
     },
 };
 
@@ -106,9 +104,7 @@ impl Tool for DoubleClickTool {
             return refusal;
         }
         let window_id_resolved: Option<u64> = match &resolved {
-            ramulus_computer_core::element_token::ResolvedElement::Element { window_id, .. } => {
-                Some(*window_id)
-            }
+            ramulus_computer_core::element_token::ResolvedElement::Element { window_id, .. } => Some(*window_id),
             ramulus_computer_core::element_token::ResolvedElement::None => args.opt_u64("window_id"),
         };
         if let Some(token) = token {
@@ -121,24 +117,15 @@ impl Tool for DoubleClickTool {
             .await;
             return match result {
                 Ok(Ok((xid, lx, ly))) => {
-                    if let Ok(Ok(((sx, sy), rect))) = tokio::task::spawn_blocking(move || {
-                        element_screen_center_and_rect(pid, &token, Some(xid))
-                    })
-                    .await
+                    if let Ok(Ok(((sx, sy), rect))) =
+                        tokio::task::spawn_blocking(move || element_screen_center_and_rect(pid, &token, Some(xid)))
+                            .await
                     {
                         crate::overlay::send_command_for(
                             cursor_id.clone(),
                             ramulus_computer_overlay::OverlayCommand::PinAbove(xid),
                         );
-                        reveal_pointer_action_target_for(
-                            &self.state,
-                            &cursor_id,
-                            sx,
-                            sy,
-                            true,
-                            Some(rect),
-                        )
-                        .await;
+                        reveal_pointer_action_target_for(&self.state, &cursor_id, sx, sy, true, Some(rect)).await;
                     }
                     let lxi = lx as i32;
                     let lyi = ly as i32;
@@ -174,8 +161,7 @@ impl Tool for DoubleClickTool {
                                     crate::input::ForegroundOptions::pointer(),
                                     crate::interaction::session_policy().gesture,
                                     || {
-                                        let (sx, sy) =
-                                            window_local_to_screen(xid, lxi as f64, lyi as f64)?;
+                                        let (sx, sy) = window_local_to_screen(xid, lxi as f64, lyi as f64)?;
                                         crate::input::send_click_xtest_desktop(
                                             sx.round() as i32,
                                             sy.round() as i32,
@@ -184,10 +170,8 @@ impl Tool for DoubleClickTool {
                                         )
                                     },
                                 )
-                                .map(|((), report)| {
-                                    PointerRoute::Foreground {
-                                        menu_open: report.menu_open,
-                                    }
+                                .map(|((), report)| PointerRoute::Foreground {
+                                    menu_open: report.menu_open,
                                 });
                             }
                             x11_pixel_click_no_focus_steal(&cursor_id_for_task, xid, lxi, lyi, 1, 2)
@@ -265,10 +249,7 @@ impl Tool for DoubleClickTool {
         } else {
             None
         };
-        let glide_target = if let Some(AimedPoint {
-            point: (sx, sy), ..
-        }) = wayland_output_point
-        {
+        let glide_target = if let Some(AimedPoint { point: (sx, sy), .. }) = wayland_output_point {
             Some((sx as f64, sy as f64))
         } else {
             tokio::task::spawn_blocking(move || window_local_to_screen(xid, x, y))
@@ -286,8 +267,7 @@ impl Tool for DoubleClickTool {
             foreground_budget(0),
             move || -> anyhow::Result<PointerRoute> {
                 if crate::wayland::is_inject_mode() {
-                    return crate::wayland::inject_click(pid, xid, x, y, 2, 1)
-                        .map(|()| PointerRoute::Wayland);
+                    return crate::wayland::inject_click(pid, xid, x, y, 2, 1).map(|()| PointerRoute::Wayland);
                 }
                 if crate::wayland::is_wayland() {
                     let aimed = wayland_output_point.unwrap_or_else(|| (xi, yi).into());
@@ -309,18 +289,11 @@ impl Tool for DoubleClickTool {
                             // XSendEvent button events are dropped by GTK/Qt and the MPX
                             // uinput path needs /dev/uinput (absent on Xvfb/Xtigervnc), so
                             // neither lands. Mirrors the single-click foreground path.
-                            if let Ok((sx, sy)) = window_local_to_screen(xid, xi as f64, yi as f64)
-                            {
-                                crate::input::send_click_xtest_desktop(
-                                    sx.round() as i32,
-                                    sy.round() as i32,
-                                    1,
-                                    2,
-                                )?;
+                            if let Ok((sx, sy)) = window_local_to_screen(xid, xi as f64, yi as f64) {
+                                crate::input::send_click_xtest_desktop(sx.round() as i32, sy.round() as i32, 1, 2)?;
                                 return Ok(());
                             }
-                            x11_pixel_click_no_focus_steal(&cursor_id_for_task, xid, xi, yi, 1, 2)
-                                .map(|_| ())
+                            x11_pixel_click_no_focus_steal(&cursor_id_for_task, xid, xi, yi, 1, 2).map(|_| ())
                         },
                     )
                     .map(|((), report)| PointerRoute::Foreground {

@@ -72,9 +72,7 @@ fn registry() -> Arc<ToolRegistry> {
 }
 
 async fn call(registry: &ToolRegistry, tool: &str, args: Value) -> ToolResult {
-    registry
-        .invoke_with_context(tool, args, unrestricted_context())
-        .await
+    registry.invoke_with_context(tool, args, unrestricted_context()).await
 }
 
 fn hint(result: &ToolResult) -> Option<String> {
@@ -101,10 +99,7 @@ async fn the_second_direct_action_carries_the_nudge_after_its_own_hint() {
     assert!(second.starts_with(&own), "{second}");
     assert!(second.contains(NUDGE), "{second}");
     // The nudge names the window the action targeted, ready to send.
-    assert!(
-        second.contains("run_steps({pid:42,window_id:7,"),
-        "{second}"
-    );
+    assert!(second.contains("run_steps({pid:42,window_id:7,"), "{second}");
 
     // The nudge repeats on every second direct action, not on the one between.
     let third = call(

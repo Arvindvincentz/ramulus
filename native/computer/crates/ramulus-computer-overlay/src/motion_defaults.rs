@@ -307,9 +307,7 @@ pub fn set_key_at(path: &Path, key: &str, value: &Value) -> Result<SavedMotionDe
         cursor.insert("motion".into(), motion);
     }
     if cursor.is_empty() {
-        root.as_object_mut()
-            .expect("root is an object")
-            .remove("cursor");
+        root.as_object_mut().expect("root is an object").remove("cursor");
     }
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent).map_err(|error| error.to_string())?;
@@ -336,16 +334,12 @@ static ACTIVE: RwLock<SavedMotionDefaults> = RwLock::new(SavedMotionDefaults {
 
 /// Defaults new cursors currently start from.
 pub fn active() -> SavedMotionDefaults {
-    *ACTIVE
-        .read()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
+    *ACTIVE.read().unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
 /// Replace the process-wide copy.
 pub fn set_active(saved: SavedMotionDefaults) {
-    *ACTIVE
-        .write()
-        .unwrap_or_else(|poisoned| poisoned.into_inner()) = saved;
+    *ACTIVE.write().unwrap_or_else(|poisoned| poisoned.into_inner()) = saved;
 }
 
 /// Return the active process-wide motion defaults (pushed via `daemon.configure`).
@@ -371,8 +365,7 @@ mod tests {
     use super::*;
 
     fn temp_path(name: &str) -> PathBuf {
-        let dir =
-            std::env::temp_dir().join(format!("cua-motion-defaults-{name}-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("cua-motion-defaults-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         dir.join("config.json")
     }
@@ -415,11 +408,7 @@ mod tests {
     fn writes_keep_unrelated_keys_and_clear_cleanly() {
         let path = temp_path("keep");
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-        std::fs::write(
-            &path,
-            r#"{"max_image_dimension": 800, "cursor": {"other": 1}}"#,
-        )
-        .unwrap();
+        std::fs::write(&path, r#"{"max_image_dimension": 800, "cursor": {"other": 1}}"#).unwrap();
         set_key_at(&path, STYLE_KEY, &json!("classic")).unwrap();
         let root: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
         assert_eq!(root["max_image_dimension"], 800);
@@ -454,11 +443,7 @@ mod tests {
     fn invalid_saved_values_fall_back_to_built_ins() {
         let path = temp_path("invalid");
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-        std::fs::write(
-            &path,
-            r#"{"cursor":{"motion":{"style":"wobble","timing":"fixed"}}}"#,
-        )
-        .unwrap();
+        std::fs::write(&path, r#"{"cursor":{"motion":{"style":"wobble","timing":"fixed"}}}"#).unwrap();
         let saved = load_from(&path);
         assert_eq!(saved.style, None);
         assert_eq!(saved.timing, Some(MotionTiming::Fixed));
@@ -476,16 +461,12 @@ mod tests {
         .apply(&mut motion);
         assert_eq!(motion.style, MotionStyle::Magnetic);
         // start_session cursor_motion applies on top.
-        let motion = motion
-            .with_style_args(&json!({"style": "comet_swoop"}))
-            .unwrap();
+        let motion = motion.with_style_args(&json!({"style": "comet_swoop"})).unwrap();
         assert_eq!(motion.style, MotionStyle::CometSwoop);
         // A later set_agent_cursor_motion wins; omitted fields keep the session value.
         let motion = motion.with_style_args(&json!({"timing": "fitts"})).unwrap();
         assert_eq!(motion.style, MotionStyle::CometSwoop);
-        let motion = motion
-            .with_style_args(&json!({"style": "spring_settle"}))
-            .unwrap();
+        let motion = motion.with_style_args(&json!({"style": "spring_settle"})).unwrap();
         assert_eq!(motion.style, MotionStyle::SpringSettle);
     }
 
@@ -493,20 +474,13 @@ mod tests {
     fn start_session_motion_args_apply_over_the_current_motion() {
         let base = MotionConfig::default();
         let motion = base
-            .with_motion_args(
-                &json!({"style": "magnetic", "effects": {"trail": true}, "glide_duration_ms": 900}),
-            )
+            .with_motion_args(&json!({"style": "magnetic", "effects": {"trail": true}, "glide_duration_ms": 900}))
             .unwrap();
         assert_eq!(motion.style, MotionStyle::Magnetic);
         assert_eq!(motion.effects.trail, Some(true));
         assert_eq!(motion.glide_duration_ms, 900.0);
-        let error = base
-            .with_motion_args(&json!({"style": "wobble"}))
-            .unwrap_err();
-        assert!(
-            error.contains("signature_arc") && error.contains("classic"),
-            "{error}"
-        );
+        let error = base.with_motion_args(&json!({"style": "wobble"})).unwrap_err();
+        assert!(error.contains("signature_arc") && error.contains("classic"), "{error}");
     }
 
     #[test]
@@ -537,8 +511,7 @@ mod tests {
                 let mut effects = Map::new();
                 effects.insert(name.to_owned(), value.clone());
                 let args = json!({"session": "test", "effects": effects});
-                let typed: SetAgentCursorMotionInput =
-                    serde_json::from_value(args.clone()).unwrap();
+                let typed: SetAgentCursorMotionInput = serde_json::from_value(args.clone()).unwrap();
                 let wire = serde_json::to_value(typed).unwrap();
                 let direct = base.with_style_args(&args).unwrap();
                 let roundtrip = base.with_style_args(&wire).unwrap();
@@ -576,16 +549,12 @@ mod tests {
 
         let base = MotionConfig::default();
         let set = base
-            .with_style_args(
-                &json!({"effects": {"trail": "off", "glow": "on", "ripple": "default"}}),
-            )
+            .with_style_args(&json!({"effects": {"trail": "off", "glow": "on", "ripple": "default"}}))
             .unwrap();
         assert_eq!(set.effects.trail, Some(false));
         assert_eq!(set.effects.glow, Some(true));
         assert_eq!(set.effects.ripple, None);
-        let kept = set
-            .with_style_args(&json!({"effects": {"trail": "on"}}))
-            .unwrap();
+        let kept = set.with_style_args(&json!({"effects": {"trail": "on"}})).unwrap();
         assert_eq!(kept.effects.trail, Some(true));
         assert_eq!(kept.effects.glow, Some(true));
 

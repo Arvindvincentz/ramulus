@@ -75,8 +75,7 @@ pub(crate) fn text_actions(text: &str) -> Result<Vec<Action>> {
         .map(|byte| {
             let (keycode, shift) = match byte {
                 b'a'..=b'z' | b'A'..=b'Z' | b'0'..=b'9' => (
-                    super::key_to_evdev(&(byte as char).to_string())
-                        .context("unsupported text key")?,
+                    super::key_to_evdev(&(byte as char).to_string()).context("unsupported text key")?,
                     byte.is_ascii_uppercase(),
                 ),
                 b' ' => (57, false),
@@ -147,10 +146,7 @@ pub(crate) fn scroll_actions(
     amount: usize,
     by: ramulus_computer_contract::ScrollBy,
 ) -> Result<Vec<Action>> {
-    ensure!(
-        (1..=MAX_SCROLL_AMOUNT).contains(&amount),
-        "unsupported scroll amount"
-    );
+    ensure!((1..=MAX_SCROLL_AMOUNT).contains(&amount), "unsupported scroll amount");
     ensure!(
         matches!(direction, "up" | "down" | "left" | "right"),
         "unsupported scroll direction"
@@ -247,9 +243,7 @@ fn partial_unknown_cause(reply: &Value) -> String {
         reply[field]
             .as_str()
             .filter(|text| {
-                !text.is_empty()
-                    && text.len() <= 64
-                    && text.bytes().all(|b| b.is_ascii_lowercase() || b == b'_')
+                !text.is_empty() && text.len() <= 64 && text.bytes().all(|b| b.is_ascii_lowercase() || b == b'_')
             })
             .map(str::to_owned)
     };
@@ -275,12 +269,9 @@ pub fn enabled() -> bool {
         && (protocol() == InputProtocol::Experiment
             || (0..MAX_LANES).any(|lane| {
                 socket_path(lane).ok().is_some_and(|path| {
-                    std::fs::symlink_metadata(path)
-                        .ok()
-                        .is_some_and(|metadata| {
-                            metadata.file_type().is_socket()
-                                && metadata.uid() == unsafe { libc::geteuid() }
-                        })
+                    std::fs::symlink_metadata(path).ok().is_some_and(|metadata| {
+                        metadata.file_type().is_socket() && metadata.uid() == unsafe { libc::geteuid() }
+                    })
                 })
             }))
 }
@@ -393,10 +384,8 @@ struct Client {
 }
 
 fn socket_path(lane: usize) -> Result<PathBuf> {
-    let runtime =
-        PathBuf::from(std::env::var_os("XDG_RUNTIME_DIR").context("missing XDG_RUNTIME_DIR")?);
-    let signature =
-        std::env::var("HYPRLAND_INSTANCE_SIGNATURE").context("missing Hyprland instance")?;
+    let runtime = PathBuf::from(std::env::var_os("XDG_RUNTIME_DIR").context("missing XDG_RUNTIME_DIR")?);
+    let signature = std::env::var("HYPRLAND_INSTANCE_SIGNATURE").context("missing Hyprland instance")?;
     ensure!(runtime.is_absolute(), "XDG_RUNTIME_DIR must be absolute");
     ensure!(
         !signature.is_empty()
@@ -407,19 +396,13 @@ fn socket_path(lane: usize) -> Result<PathBuf> {
             && signature != "..",
         "invalid Hyprland instance"
     );
-    Ok(runtime
-        .join("hypr")
-        .join(signature)
-        .join(protocol().socket_name(lane)?))
+    Ok(runtime.join("hypr").join(signature).join(protocol().socket_name(lane)?))
 }
 
 fn hex_field(value: &Value, name: &str) -> Result<String> {
     let field = value[name].as_str().context("missing protocol hex field")?;
     ensure!(
-        field.len() == 32
-            && field
-                .bytes()
-                .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)),
+        field.len() == 32 && field.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)),
         "invalid {name}"
     );
     Ok(field.to_owned())
@@ -523,11 +506,7 @@ impl Client {
         cancellation: ActionCancellation,
     ) -> Result<Option<Self>> {
         cancellation.check()?;
-        let socket = socket2::Socket::new(
-            socket2::Domain::UNIX,
-            socket2::Type::from(libc::SOCK_SEQPACKET),
-            None,
-        )?;
+        let socket = socket2::Socket::new(socket2::Domain::UNIX, socket2::Type::from(libc::SOCK_SEQPACKET), None)?;
         socket.connect_timeout(&socket2::SockAddr::unix(&path)?, TIMEOUT)?;
         socket.set_nonblocking(true)?;
         let mut client = Self {
@@ -553,11 +532,7 @@ impl Client {
         }
     }
 
-    fn attest_and_handshake(
-        &mut self,
-        lane: usize,
-        attest: impl FnOnce(&Self) -> Result<()>,
-    ) -> Result<bool> {
+    fn attest_and_handshake(&mut self, lane: usize, attest: impl FnOnce(&Self) -> Result<()>) -> Result<bool> {
         attest(self)?;
         self.handshake(lane)
     }
@@ -572,8 +547,7 @@ impl Client {
             "isolated input protocol mismatch; no downgrade is permitted"
         );
         self.epoch = hex_field(&hello, "epoch")?;
-        self.foreground_supported =
-            self.protocol == InputProtocol::Production && hello["foreground_target"] == true;
+        self.foreground_supported = self.protocol == InputProtocol::Production && hello["foreground_target"] == true;
         self.hover_supported = self.protocol == InputProtocol::Production && hello["hover"] == true;
         if self.protocol == InputProtocol::Experiment {
             self.challenge = hex_field(&hello, "challenge")?;
@@ -605,18 +579,9 @@ impl Client {
     }
 
     fn send_packet(&self, packet: &str, deadline: Instant) -> Result<()> {
-        ensure!(
-            packet.len() <= MAX_PACKET && packet.is_ascii(),
-            "invalid input packet"
-        );
+        ensure!(packet.len() <= MAX_PACKET && packet.is_ascii(), "invalid input packet");
         loop {
-            wait(
-                &self.socket,
-                &self.owner,
-                &self.cancellation,
-                libc::POLLOUT,
-                deadline,
-            )?;
+            wait(&self.socket, &self.owner, &self.cancellation, libc::POLLOUT, deadline)?;
             let count = unsafe {
                 libc::send(
                     self.socket.as_raw_fd(),
@@ -644,13 +609,7 @@ impl Client {
     fn receive(&self, deadline: Instant) -> Result<Value> {
         let mut bytes = [0u8; MAX_PACKET];
         loop {
-            wait(
-                &self.socket,
-                &self.owner,
-                &self.cancellation,
-                libc::POLLIN,
-                deadline,
-            )?;
+            wait(&self.socket, &self.owner, &self.cancellation, libc::POLLIN, deadline)?;
             let count = unsafe {
                 libc::recv(
                     self.socket.as_raw_fd(),
@@ -717,9 +676,7 @@ impl Client {
             return Ok(target);
         }
         let token = hex_field(&target, "target")?;
-        let revision = target["revision"]
-            .as_u64()
-            .context("missing target revision")?;
+        let revision = target["revision"].as_u64().context("missing target revision")?;
         let width = target["width"].as_f64().context("missing target width")?;
         let height = target["height"].as_f64().context("missing target height")?;
         ensure!(
@@ -756,9 +713,7 @@ impl Client {
                 unknown_dispatch(error, 0)
             }
         })?;
-        let mut reply = self
-            .receive(deadline)
-            .map_err(|error| unknown_dispatch(error, 0))?;
+        let mut reply = self.receive(deadline).map_err(|error| unknown_dispatch(error, 0))?;
         let acknowledged = reply["ok"] == true && reply["phase"] == "started";
         if acknowledged {
             if !is_drag {
@@ -774,10 +729,7 @@ impl Client {
                 .receive(operation_deadline(TIMEOUT))
                 .map_err(|error| unknown_dispatch(error, 1))?;
         }
-        if route == DeliveryRoute::Foreground
-            && reply["ok"] == false
-            && reply["code"] == "foreground_partial_unknown"
-        {
+        if route == DeliveryRoute::Foreground && reply["ok"] == false && reply["code"] == "foreground_partial_unknown" {
             return Err(unknown_dispatch(
                 anyhow::anyhow!(
                     "foreground activation or input may have started{}",
@@ -844,14 +796,7 @@ impl Action {
         }
     }
 
-    fn packet(
-        &self,
-        sequence: u64,
-        token: &str,
-        revision: u64,
-        width: f64,
-        height: f64,
-    ) -> Result<String> {
+    fn packet(&self, sequence: u64, token: &str, revision: u64, width: f64, height: f64) -> Result<String> {
         let point = |x: f64, y: f64| -> Result<()> {
             ensure!(
                 x.is_finite() && y.is_finite() && x >= 0.0 && y >= 0.0 && x < width && y < height,
@@ -866,12 +811,7 @@ impl Action {
                 ensure!((1..=57).contains(keycode), "unsupported text key");
                 format!("KEY {prefix} {keycode} {}", u8::from(*shift))
             }
-            Self::Click {
-                x,
-                y,
-                button,
-                count,
-            } => {
+            Self::Click { x, y, button, count } => {
                 point(*x, *y)?;
                 ensure!(
                     (1..=2).contains(count),
@@ -886,8 +826,8 @@ impl Action {
                 format!("CLICK {prefix} {x} {y} {button} {count}")
             }
             Self::Key { key, modifiers } => {
-                let keycode = super::key_to_evdev(key)
-                    .context("key has no evdev mapping; Unicode text is unsupported")?;
+                let keycode =
+                    super::key_to_evdev(key).context("key has no evdev mapping; Unicode text is unsupported")?;
                 let mut mask = 0;
                 for modifier in modifiers {
                     mask |= match modifier.to_ascii_lowercase().as_str() {
@@ -994,9 +934,7 @@ fn session_client(owner: &str) -> Result<Arc<SessionClient>> {
         !owner.is_empty() && owner != "default",
         "authenticated lifecycle required"
     );
-    let mut clients = clients()
-        .lock()
-        .map_err(|_| anyhow::anyhow!("input pool poisoned"))?;
+    let mut clients = clients().lock().map_err(|_| anyhow::anyhow!("input pool poisoned"))?;
     if let Some(client) = clients.get(owner) {
         return Ok(client.clone());
     }
@@ -1006,9 +944,10 @@ fn session_client(owner: &str) -> Result<Arc<SessionClient>> {
     // Never wait for a per-session mutex while holding the pool lock.
     clients.retain(|_, client| {
         Arc::strong_count(client) > 1
-            || client.client.try_lock().map_or(true, |slot| {
-                slot.as_ref().is_some_and(|client| !client.peer_closed())
-            })
+            || client
+                .client
+                .try_lock()
+                .map_or(true, |slot| slot.as_ref().is_some_and(|client| !client.peer_closed()))
     });
     if clients.len() >= MAX_LANES {
         return Err(LaneBusy.into());
@@ -1115,15 +1054,7 @@ fn execute_routed(
     cancellation: ActionCancellation,
     route: DeliveryRoute,
 ) -> Result<Value> {
-    execute_actions_routed(
-        owner,
-        (pid, address),
-        vec![action],
-        started,
-        cancellation,
-        route,
-        false,
-    )
+    execute_actions_routed(owner, (pid, address), vec![action], started, cancellation, route, false)
 }
 
 pub(crate) fn execute_foreground_text(
@@ -1133,14 +1064,7 @@ pub(crate) fn execute_foreground_text(
     text: &str,
     cancellation: ActionCancellation,
 ) -> Result<Value> {
-    execute_text_routed(
-        owner,
-        pid,
-        address,
-        text,
-        cancellation,
-        DeliveryRoute::Foreground,
-    )
+    execute_text_routed(owner, pid, address, text, cancellation, DeliveryRoute::Foreground)
 }
 
 pub(crate) fn execute_background_text(
@@ -1150,14 +1074,7 @@ pub(crate) fn execute_background_text(
     text: &str,
     cancellation: ActionCancellation,
 ) -> Result<Value> {
-    execute_text_routed(
-        owner,
-        pid,
-        address,
-        text,
-        cancellation,
-        DeliveryRoute::Background,
-    )
+    execute_text_routed(owner, pid, address, text, cancellation, DeliveryRoute::Background)
 }
 
 pub(crate) fn execute_scroll(
@@ -1167,14 +1084,7 @@ pub(crate) fn execute_scroll(
     actions: Vec<Action>,
     cancellation: ActionCancellation,
 ) -> Result<Value> {
-    execute_scroll_routed(
-        owner,
-        pid,
-        address,
-        actions,
-        cancellation,
-        DeliveryRoute::Background,
-    )
+    execute_scroll_routed(owner, pid, address, actions, cancellation, DeliveryRoute::Background)
 }
 
 pub(crate) fn execute_foreground_scroll(
@@ -1184,14 +1094,7 @@ pub(crate) fn execute_foreground_scroll(
     actions: Vec<Action>,
     cancellation: ActionCancellation,
 ) -> Result<Value> {
-    execute_scroll_routed(
-        owner,
-        pid,
-        address,
-        actions,
-        cancellation,
-        DeliveryRoute::Foreground,
-    )
+    execute_scroll_routed(owner, pid, address, actions, cancellation, DeliveryRoute::Foreground)
 }
 
 /// One packet keeps the single-action reply; several run as a paced sequence
@@ -1209,15 +1112,7 @@ fn execute_scroll_routed(
         "scroll requires wheel actions"
     );
     let sequence = actions.len() > 1;
-    execute_actions_routed(
-        owner,
-        (pid, address),
-        actions,
-        None,
-        cancellation,
-        route,
-        sequence,
-    )
+    execute_actions_routed(owner, (pid, address), actions, None, cancellation, route, sequence)
 }
 
 fn execute_text_routed(
@@ -1229,20 +1124,8 @@ fn execute_text_routed(
     route: DeliveryRoute,
 ) -> Result<Value> {
     let actions = text_actions(text)?;
-    ensure!(
-        !actions.is_empty(),
-        "{} text must not be empty",
-        route.mode()
-    );
-    execute_actions_routed(
-        owner,
-        (pid, address),
-        actions,
-        None,
-        cancellation,
-        route,
-        true,
-    )
+    ensure!(!actions.is_empty(), "{} text must not be empty", route.mode());
+    execute_actions_routed(owner, (pid, address), actions, None, cancellation, route, true)
 }
 
 /// `target` is the exact (pid, Hyprland window address) the actions go to.
@@ -1258,10 +1141,7 @@ fn execute_actions_routed(
     let (pid, address) = target;
     cancellation.check()?;
     ensure!(enabled(), "Hyprland isolated input is unavailable");
-    ensure!(
-        pid > 0 && address > 0,
-        "exact pid and window address required"
-    );
+    ensure!(pid > 0 && address > 0, "exact pid and window address required");
     let owner = owner.context("authenticated lifecycle required")?;
     ensure!(
         route == DeliveryRoute::Background || protocol() == InputProtocol::Production,
@@ -1302,11 +1182,8 @@ fn execute_actions_routed(
             )
         })?);
     }
-    slot.as_mut()
-        .context("missing input connection")?
-        .cancellation = cancellation;
-    let mut value =
-        dispatch_actions_in_slot(&mut slot, actions, started, route, text, Client::attest)?;
+    slot.as_mut().context("missing input connection")?.cancellation = cancellation;
+    let mut value = dispatch_actions_in_slot(&mut slot, actions, started, route, text, Client::attest)?;
     if admission == Admission::User {
         value["admission"] = json!("user");
     }
@@ -1384,10 +1261,8 @@ fn execute_text_actions(
                 if delivered == 0 {
                     return Err(error);
                 }
-                return Ok(
-                    json!({"ok":false,"code":interrupted_code,"detail":error.to_string(),
-                        "effect":"partial","delivery":{"mode":route.mode(),"delivered_count":delivered}}),
-                );
+                return Ok(json!({"ok":false,"code":interrupted_code,"detail":error.to_string(),
+                        "effect":"partial","delivery":{"mode":route.mode(),"delivered_count":delivered}}));
             }
         }
     }
@@ -1428,15 +1303,11 @@ fn dispatch_in_slot(
 /// never wake the display, unlock, or retry here. For an older plugin that
 /// does not name it, use only what the compositor reports: a session lock,
 /// then an output in standby.
-fn explain_session_unavailable(
-    value: &mut Value,
-    projected: impl FnOnce() -> Option<&'static str>,
-) {
+fn explain_session_unavailable(value: &mut Value, projected: impl FnOnce() -> Option<&'static str>) {
     let unavailable = value["ok"] == false
-        && ["code", "detail", "reason"].iter().any(|field| {
-            value[*field] == "session_unavailable"
-                || value[*field] == "foreground_session_unavailable"
-        });
+        && ["code", "detail", "reason"]
+            .iter()
+            .any(|field| value[*field] == "session_unavailable" || value[*field] == "foreground_session_unavailable");
     if !unavailable {
         return;
     }
@@ -1515,12 +1386,7 @@ mod tests {
         }
     }
 
-    fn serve_key_target(
-        peer: &socket2::Socket,
-        route: DeliveryRoute,
-        sequence: u64,
-        revision: u64,
-    ) {
+    fn serve_key_target(peer: &socket2::Socket, route: DeliveryRoute, sequence: u64, revision: u64) {
         let token = format!("{sequence:032x}");
         assert_eq!(read_packet(peer), target_command(route));
         peer.send(
@@ -1530,10 +1396,7 @@ mod tests {
             .as_bytes(),
         )
         .unwrap();
-        assert_eq!(
-            read_packet(peer),
-            format!("KEY {sequence} {token} {revision} 30 0")
-        );
+        assert_eq!(read_packet(peer), format!("KEY {sequence} {token} {revision} 30 0"));
     }
 
     /// Send one raw packet through the production dispatch path.
@@ -1575,19 +1438,11 @@ mod tests {
     #[test]
     fn scroll_line_keeps_ten_units_per_detent_in_each_direction() {
         use ramulus_computer_contract::ScrollBy::Line;
-        for (direction, axis, sign) in [
-            ("up", 0, -1),
-            ("down", 0, 1),
-            ("left", 1, -1),
-            ("right", 1, 1),
-        ] {
+        for (direction, axis, sign) in [("up", 0, -1), ("down", 0, 1), ("left", 1, -1), ("right", 1, 1)] {
             let actions = scroll_actions(None, direction, 3, Line).unwrap();
             assert_eq!(actions.len(), 1);
             let packet = actions[0].packet(1, TOKEN, 1, 100.0, 100.0).unwrap();
-            assert_eq!(
-                packet,
-                format!("SCROLL 1 {TOKEN} 1 50 50 {axis} {}", 30 * sign)
-            );
+            assert_eq!(packet, format!("SCROLL 1 {TOKEN} 1 50 50 {axis} {}", 30 * sign));
         }
     }
 
@@ -1642,8 +1497,7 @@ mod tests {
 
     #[test]
     fn multi_packet_scroll_reports_packets_and_interruption_honestly() {
-        let actions =
-            scroll_actions(None, "down", 50, ramulus_computer_contract::ScrollBy::Page).unwrap();
+        let actions = scroll_actions(None, "down", 50, ramulus_computer_contract::ScrollBy::Page).unwrap();
         let mut calls = 0;
         let result = execute_text_actions(actions, DeliveryRoute::Foreground, |_| {
             calls += 1;
@@ -1654,8 +1508,7 @@ mod tests {
         assert_eq!(result["delivery"]["delivered_count"], 2);
         assert_eq!(result["route"], "primary_foreground");
 
-        let actions =
-            scroll_actions(None, "down", 50, ramulus_computer_contract::ScrollBy::Page).unwrap();
+        let actions = scroll_actions(None, "down", 50, ramulus_computer_contract::ScrollBy::Page).unwrap();
         let mut calls = 0;
         let result = execute_text_actions(actions, DeliveryRoute::Background, |_| {
             calls += 1;
@@ -1751,11 +1604,9 @@ mod tests {
     #[test]
     fn text_dispatch_paces_acknowledged_keys() {
         let started = Instant::now();
-        let result = execute_text_actions(
-            text_actions("abc").unwrap(),
-            DeliveryRoute::Background,
-            |_| Ok(json!({"ok":true})),
-        )
+        let result = execute_text_actions(text_actions("abc").unwrap(), DeliveryRoute::Background, |_| {
+            Ok(json!({"ok":true}))
+        })
         .unwrap();
         assert_eq!(result["delivery"]["delivered_count"], 3);
         assert!(started.elapsed() >= TEXT_ACTION_GAP + TEXT_ACTION_GAP);
@@ -1783,10 +1634,7 @@ mod tests {
         )
         .unwrap();
         assert_eq!(result["route"], "synthetic_events");
-        assert_eq!(
-            result["delivery"],
-            json!({"mode":"background","delivered_count":3})
-        );
+        assert_eq!(result["delivery"], json!({"mode":"background","delivered_count":3}));
         assert_eq!(test_attestations(), 3);
         assert!(slot.is_some());
         drop(slot);
@@ -1889,10 +1737,7 @@ mod tests {
                     .as_bytes(),
                 )
                 .unwrap();
-                assert_eq!(
-                    read_packet(&peer),
-                    format!("KEY {sequence} {TOKEN} 1 {keycode} 0")
-                );
+                assert_eq!(read_packet(&peer), format!("KEY {sequence} {TOKEN} 1 {keycode} 0"));
                 let reply = if sequence == 1 {
                     json!({"ok":true,"effect":"unverifiable","route":"primary_foreground"})
                 } else {
@@ -1987,9 +1832,7 @@ mod tests {
                 );
             });
             assert_eq!(
-                client
-                    .bind_target(&Action::Activate, DeliveryRoute::Foreground)
-                    .is_ok(),
+                client.bind_target(&Action::Activate, DeliveryRoute::Foreground).is_ok(),
                 expected_ok
             );
             drop(client);
@@ -2020,9 +1863,7 @@ mod tests {
             1,
         );
         assert!(error.is::<DispatchUnknown>());
-        assert!(error
-            .to_string()
-            .contains("unavailable: compositor_dpms_off"));
+        assert!(error.to_string().contains("unavailable: compositor_dpms_off"));
         // Anything but a plain identifier is dropped.
         let hostile = json!({"ok":false,"code":"foreground_partial_unknown",
             "detail":"Window \"secret\"","unavailable":"x y"});
@@ -2032,8 +1873,7 @@ mod tests {
     #[test]
     fn session_refusals_name_the_failed_predicate_without_guessing() {
         let refusal = |predicate: Option<&str>| {
-            let mut value =
-                json!({"ok":false,"code":"foreground_unavailable","detail":"session_unavailable"});
+            let mut value = json!({"ok":false,"code":"foreground_unavailable","detail":"session_unavailable"});
             if let Some(predicate) = predicate {
                 value["unavailable"] = json!(predicate);
             }
@@ -2167,10 +2007,7 @@ mod tests {
         .unwrap();
         assert!(acknowledgement.blocking_recv().is_ok());
         assert_eq!(reply["effect"], "partial");
-        assert_eq!(
-            reply["delivery"],
-            json!({"mode":"foreground","delivered_count":1})
-        );
+        assert_eq!(reply["delivery"], json!({"mode":"foreground","delivered_count":1}));
         server.join().unwrap();
     }
 
@@ -2182,15 +2019,11 @@ mod tests {
             peer.send(br#"{"ok":true,"effect":"unverifiable","route":"synthetic_events"}"#)
                 .unwrap();
         });
-        assert!(dispatch(
-            &client,
-            "KEY synthetic",
-            false,
-            None,
-            DeliveryRoute::Foreground
-        )
-        .unwrap_err()
-        .is::<DispatchUnknown>());
+        assert!(
+            dispatch(&client, "KEY synthetic", false, None, DeliveryRoute::Foreground)
+                .unwrap_err()
+                .is::<DispatchUnknown>()
+        );
         server.join().unwrap();
     }
 
@@ -2198,30 +2031,23 @@ mod tests {
     fn foreground_partial_unknown_keeps_only_proven_acknowledgements() {
         for started in [false, true] {
             let (client, peer) = test_connection();
-            let packet = if started {
-                "DRAG synthetic"
-            } else {
-                "KEY synthetic"
-            };
+            let packet = if started { "DRAG synthetic" } else { "KEY synthetic" };
             let server = std::thread::spawn(move || {
                 assert_eq!(read_packet(&peer), packet);
                 if started {
                     peer.send(br#"{"ok":true,"phase":"started"}"#).unwrap();
                 }
-                peer.send(br#"{"ok":false,"code":"foreground_partial_unknown","detail":"foreground_partial_unknown"}"#).unwrap();
+                peer.send(br#"{"ok":false,"code":"foreground_partial_unknown","detail":"foreground_partial_unknown"}"#)
+                    .unwrap();
                 let mut byte = [0u8];
                 assert_eq!(
                     unsafe { libc::recv(peer.as_raw_fd(), byte.as_mut_ptr().cast(), 1, 0) },
                     0
                 );
             });
-            let error =
-                dispatch(&client, packet, started, None, DeliveryRoute::Foreground).unwrap_err();
+            let error = dispatch(&client, packet, started, None, DeliveryRoute::Foreground).unwrap_err();
             assert_eq!(
-                error
-                    .downcast_ref::<DispatchUnknown>()
-                    .unwrap()
-                    .acknowledged_phases,
+                error.downcast_ref::<DispatchUnknown>().unwrap().acknowledged_phases,
                 u32::from(started)
             );
             drop(client);
@@ -2237,34 +2063,19 @@ mod tests {
             peer.send(br#"{"ok":true,"effect":"unverifiable","route":"primary_foreground"}"#)
                 .unwrap();
             assert_eq!(read_packet(&peer), "KEY synthetic");
-            peer.send(br#"{"ok":false,"code":"foreground_partial_unknown","detail":"foreground_partial_unknown"}"#).unwrap();
+            peer.send(br#"{"ok":false,"code":"foreground_partial_unknown","detail":"foreground_partial_unknown"}"#)
+                .unwrap();
             let mut byte = [0u8];
             assert_eq!(
                 unsafe { libc::recv(peer.as_raw_fd(), byte.as_mut_ptr().cast(), 1, 0) },
                 0
             );
         });
-        let error = execute_text_actions(
-            text_actions("abc").unwrap(),
-            DeliveryRoute::Foreground,
-            |_| {
-                dispatch(
-                    &client,
-                    "KEY synthetic",
-                    false,
-                    None,
-                    DeliveryRoute::Foreground,
-                )
-            },
-        )
+        let error = execute_text_actions(text_actions("abc").unwrap(), DeliveryRoute::Foreground, |_| {
+            dispatch(&client, "KEY synthetic", false, None, DeliveryRoute::Foreground)
+        })
         .unwrap_err();
-        assert_eq!(
-            error
-                .downcast_ref::<DispatchUnknown>()
-                .unwrap()
-                .acknowledged_phases,
-            1
-        );
+        assert_eq!(error.downcast_ref::<DispatchUnknown>().unwrap().acknowledged_phases, 1);
         drop(client);
         server.join().unwrap();
     }
@@ -2274,16 +2085,10 @@ mod tests {
         let (client, peer) = test_connection();
         let server = std::thread::spawn(move || {
             assert_eq!(read_packet(&peer), "KEY synthetic");
-            peer.send(br#"{"ok":false,"code":"foreground_partial_unknown","detail":"foreground_partial_unknown"}"#).unwrap();
+            peer.send(br#"{"ok":false,"code":"foreground_partial_unknown","detail":"foreground_partial_unknown"}"#)
+                .unwrap();
         });
-        let reply = dispatch(
-            &client,
-            "KEY synthetic",
-            false,
-            None,
-            DeliveryRoute::Background,
-        )
-        .unwrap();
+        let reply = dispatch(&client, "KEY synthetic", false, None, DeliveryRoute::Background).unwrap();
         assert_eq!(reply["ok"], false);
         assert_eq!(reply["code"], "foreground_partial_unknown");
         server.join().unwrap();
@@ -2333,29 +2138,20 @@ mod tests {
     fn foreground_text_stops_after_refusal_or_cancellation_without_replay() {
         for cancel in [false, true] {
             let mut calls = 0;
-            let reply = execute_text_actions(
-                text_actions("abc").unwrap(),
-                DeliveryRoute::Foreground,
-                |_| {
-                    calls += 1;
-                    match calls {
-                        1 => Ok(json!({"ok":true})),
-                        2 if cancel => Err(ActionCancelled.into()),
-                        2 => Ok(
-                            json!({"ok":false,"code":"target_changed","detail":"target_changed"}),
-                        ),
-                        _ => panic!("replayed text after interrupted dispatch"),
-                    }
-                },
-            )
+            let reply = execute_text_actions(text_actions("abc").unwrap(), DeliveryRoute::Foreground, |_| {
+                calls += 1;
+                match calls {
+                    1 => Ok(json!({"ok":true})),
+                    2 if cancel => Err(ActionCancelled.into()),
+                    2 => Ok(json!({"ok":false,"code":"target_changed","detail":"target_changed"})),
+                    _ => panic!("replayed text after interrupted dispatch"),
+                }
+            })
             .unwrap();
             assert_eq!(calls, 2);
             assert_eq!(reply["ok"], false);
             assert_eq!(reply["effect"], "partial");
-            assert_eq!(
-                reply["delivery"],
-                json!({"mode":"foreground","delivered_count":1})
-            );
+            assert_eq!(reply["delivery"], json!({"mode":"foreground","delivered_count":1}));
             assert!(terminal_connection_result(&reply));
         }
     }
@@ -2388,9 +2184,7 @@ mod tests {
             "plugin_shutdown",
             "generation_exhausted",
         ] {
-            assert!(terminal_connection_result(
-                &json!({"ok": false, "code": code})
-            ));
+            assert!(terminal_connection_result(&json!({"ok": false, "code": code})));
         }
         for value in [
             json!({"ok": true}),
@@ -2413,14 +2207,8 @@ mod tests {
         *a.client.lock().unwrap() = Some(claim_available(|lane| fake_claim(lane, &pool)).unwrap());
         *b.client.lock().unwrap() = Some(claim_available(|lane| fake_claim(lane, &pool)).unwrap());
         assert!(!Arc::ptr_eq(&a, &b));
-        assert!(Arc::ptr_eq(
-            &a,
-            &session_client("input-pool-test-a").unwrap()
-        ));
-        assert!(session_client("input-pool-test-c")
-            .err()
-            .unwrap()
-            .is::<LaneBusy>());
+        assert!(Arc::ptr_eq(&a, &session_client("input-pool-test-a").unwrap()));
+        assert!(session_client("input-pool-test-c").err().unwrap().is::<LaneBusy>());
         let a_lock = a.client.lock().unwrap();
         // No global action mutex: another seat remains independently usable.
         assert!(b.client.try_lock().is_ok());
@@ -2431,10 +2219,7 @@ mod tests {
         let reclaimed = claim_available(|lane| fake_claim(lane, &pool)).unwrap();
         assert_eq!(reclaimed.lane, Some(0));
         *c.client.lock().unwrap() = Some(reclaimed);
-        assert!(Arc::ptr_eq(
-            &b,
-            &session_client("input-pool-test-b").unwrap()
-        ));
+        assert!(Arc::ptr_eq(&b, &session_client("input-pool-test-b").unwrap()));
         cleanup_session("input-pool-test-b");
         cleanup_session("input-pool-test-c");
         let runtime = session_client("__cua_runtime_test:pending").unwrap();
@@ -2482,8 +2267,7 @@ mod tests {
             }
             let pool = Arc::new(Mutex::new([None, None]));
             let third = session_client("input-failed-third").unwrap();
-            *third.client.lock().unwrap() =
-                Some(claim_available(|lane| fake_claim(lane, &pool)).unwrap());
+            *third.client.lock().unwrap() = Some(claim_available(|lane| fake_claim(lane, &pool)).unwrap());
             assert_eq!(third.client.lock().unwrap().as_ref().unwrap().lane, Some(0));
             cleanup_session("input-failed-third");
             cleanup_session("input-failed-a");
@@ -2497,13 +2281,9 @@ mod tests {
         let pool = Arc::new(Mutex::new([None, None]));
         for owner in ["input-reconnect-a", "input-reconnect-b"] {
             let client = session_client(owner).unwrap();
-            *client.client.lock().unwrap() =
-                Some(claim_available(|lane| fake_claim(lane, &pool)).unwrap());
+            *client.client.lock().unwrap() = Some(claim_available(|lane| fake_claim(lane, &pool)).unwrap());
         }
-        assert!(session_client("input-reconnect-c")
-            .err()
-            .unwrap()
-            .is::<LaneBusy>());
+        assert!(session_client("input-reconnect-c").err().unwrap().is::<LaneBusy>());
         {
             let client = session_client("input-reconnect-a").unwrap();
             let mut slot = client.client.lock().unwrap();
@@ -2515,11 +2295,7 @@ mod tests {
         assert_eq!(c.client.lock().unwrap().as_ref().unwrap().lane, Some(0));
         let b = session_client("input-reconnect-b").unwrap();
         assert_eq!(b.client.lock().unwrap().as_ref().unwrap().lane, Some(1));
-        for owner in [
-            "input-reconnect-a",
-            "input-reconnect-b",
-            "input-reconnect-c",
-        ] {
+        for owner in ["input-reconnect-a", "input-reconnect-b", "input-reconnect-c"] {
             cleanup_session(owner);
         }
     }
@@ -2530,13 +2306,9 @@ mod tests {
         let pool = Arc::new(Mutex::new([None, None]));
         for owner in ["input-idle-a", "input-idle-b"] {
             let client = session_client(owner).unwrap();
-            *client.client.lock().unwrap() =
-                Some(claim_available(|lane| fake_claim(lane, &pool)).unwrap());
+            *client.client.lock().unwrap() = Some(claim_available(|lane| fake_claim(lane, &pool)).unwrap());
         }
-        assert!(session_client("input-idle-c")
-            .err()
-            .unwrap()
-            .is::<LaneBusy>());
+        assert!(session_client("input-idle-c").err().unwrap().is::<LaneBusy>());
         // The compositor revokes both idle connections; neither owner calls
         // again to discover EOF or explicitly clean up its cached client.
         *pool.lock().unwrap() = [None, None];
@@ -2567,10 +2339,7 @@ mod tests {
         assert!(Arc::ptr_eq(&session, &resumed));
         let (_guard, cancellation) = ActionCancellation::invocation();
         let mut slot = resumed.lock(&cancellation).unwrap();
-        assert!(
-            slot.is_none(),
-            "closed idle peer must be discarded before dispatch"
-        );
+        assert!(slot.is_none(), "closed idle peer must be discarded before dispatch");
         assert!(session.client.try_lock().is_err());
         let (mut replacement, peer) = test_connection();
         replacement.cancellation = cancellation;
@@ -2607,13 +2376,7 @@ mod tests {
             |_| Ok(()),
             |client| {
                 client.request("TARGET synthetic")?;
-                dispatch(
-                    client,
-                    "CLICK synthetic",
-                    false,
-                    None,
-                    DeliveryRoute::Background,
-                )
+                dispatch(client, "CLICK synthetic", false, None, DeliveryRoute::Background)
             },
         )
         .unwrap();
@@ -2655,13 +2418,7 @@ mod tests {
                 |_| Ok(()),
                 |client| {
                     dispatches += 1;
-                    dispatch(
-                        client,
-                        "CLICK synthetic",
-                        false,
-                        None,
-                        DeliveryRoute::Background,
-                    )
+                    dispatch(client, "CLICK synthetic", false, None, DeliveryRoute::Background)
                 },
             )
             .unwrap_err();
@@ -2678,18 +2435,14 @@ mod tests {
         let pool = Arc::new(Mutex::new([None, None]));
         for owner in ["input-live-a", "input-live-b"] {
             let client = session_client(owner).unwrap();
-            *client.client.lock().unwrap() =
-                Some(claim_available(|lane| fake_claim(lane, &pool)).unwrap());
+            *client.client.lock().unwrap() = Some(claim_available(|lane| fake_claim(lane, &pool)).unwrap());
         }
         {
             let pool = pool.lock().unwrap();
             pool[0].as_ref().unwrap().send(b"").unwrap();
             pool[1].as_ref().unwrap().send(b"pending reply").unwrap();
         }
-        assert!(session_client("input-live-c")
-            .err()
-            .unwrap()
-            .is::<LaneBusy>());
+        assert!(session_client("input-live-c").err().unwrap().is::<LaneBusy>());
         // Reclaim only the closed peer, preserving the other idle client.
         pool.lock().unwrap()[0] = None;
         let c = session_client("input-live-c").unwrap();
@@ -2725,17 +2478,11 @@ mod tests {
         });
         waiting.recv().unwrap();
         let b = session_client("input-pending-b").unwrap();
-        assert!(session_client("input-pending-c")
-            .err()
-            .unwrap()
-            .is::<LaneBusy>());
+        assert!(session_client("input-pending-c").err().unwrap().is::<LaneBusy>());
         assert!(Arc::ptr_eq(&active, &session_client(owner).unwrap()));
         drop(slot);
         drop(active);
-        assert!(session_client("input-pending-c")
-            .err()
-            .unwrap()
-            .is::<LaneBusy>());
+        assert!(session_client("input-pending-c").err().unwrap().is::<LaneBusy>());
         release.send(()).unwrap();
         waiter.join().unwrap();
         let c = session_client("input-pending-c").unwrap();
@@ -2755,9 +2502,7 @@ mod tests {
             format!("HOVER 7 {TOKEN} 4 2.5 3")
         );
         for (x, y) in [(f64::NAN, 1.0), (-1.0, 1.0), (100.0, 1.0), (1.0, 80.0)] {
-            assert!(Action::Hover { x, y }
-                .packet(1, TOKEN, 1, 100.0, 80.0)
-                .is_err());
+            assert!(Action::Hover { x, y }.packet(1, TOKEN, 1, 100.0, 80.0).is_err());
         }
     }
 
@@ -2916,15 +2661,9 @@ mod tests {
     #[test]
     fn malformed_responses_and_tokens_refuse() {
         assert!(validate_reply(&json!({"ok": false})).is_err());
-        assert!(validate_reply(
-            &json!({"ok":false,"code":"permission_required","detail":"pending"})
-        )
-        .is_ok());
+        assert!(validate_reply(&json!({"ok":false,"code":"permission_required","detail":"pending"})).is_ok());
         assert!(hex_field(&json!({"target":"../invalid"}), "target").is_err());
-        assert_eq!(
-            hex_field(&json!({"target":TOKEN}), "target").unwrap(),
-            TOKEN
-        );
+        assert_eq!(hex_field(&json!({"target":TOKEN}), "target").unwrap(), TOKEN);
     }
 
     fn test_connection() -> (Client, socket2::Socket) {
@@ -2967,8 +2706,7 @@ mod tests {
 
     fn read_packet(peer: &socket2::Socket) -> String {
         let mut bytes = [0u8; MAX_PACKET];
-        let count =
-            unsafe { libc::recv(peer.as_raw_fd(), bytes.as_mut_ptr().cast(), bytes.len(), 0) };
+        let count = unsafe { libc::recv(peer.as_raw_fd(), bytes.as_mut_ptr().cast(), bytes.len(), 0) };
         assert!(count > 0);
         String::from_utf8(bytes[..count as usize].to_vec()).unwrap()
     }
@@ -3054,20 +2792,10 @@ mod tests {
         drop(first);
         let mut byte = [0u8];
         assert_eq!(
-            unsafe {
-                libc::recv(
-                    peer.as_raw_fd(),
-                    byte.as_mut_ptr().cast(),
-                    1,
-                    libc::MSG_DONTWAIT,
-                )
-            },
+            unsafe { libc::recv(peer.as_raw_fd(), byte.as_mut_ptr().cast(), 1, libc::MSG_DONTWAIT,) },
             -1
         );
-        assert_eq!(
-            std::io::Error::last_os_error().kind(),
-            std::io::ErrorKind::WouldBlock
-        );
+        assert_eq!(std::io::Error::last_os_error().kind(), std::io::ErrorKind::WouldBlock);
         // The first connection is still usable; cancellation didn't clear it.
         peer.send(br#"{"ok":true}"#).unwrap();
         assert_eq!(
@@ -3109,15 +2837,7 @@ mod tests {
                 let result = dispatch_in_slot(
                     &mut slot,
                     |_| Ok(()),
-                    |client| {
-                        dispatch(
-                            client,
-                            "DRAG synthetic",
-                            true,
-                            Some(started),
-                            DeliveryRoute::Background,
-                        )
-                    },
+                    |client| dispatch(client, "DRAG synthetic", true, Some(started), DeliveryRoute::Background),
                 );
                 assert!(slot.is_none());
                 finished.send(result).unwrap();
@@ -3133,13 +2853,7 @@ mod tests {
             .unwrap()
             .unwrap()
             .unwrap_err();
-        assert_eq!(
-            error
-                .downcast_ref::<DispatchUnknown>()
-                .unwrap()
-                .acknowledged_phases,
-            1
-        );
+        assert_eq!(error.downcast_ref::<DispatchUnknown>().unwrap().acknowledged_phases, 1);
         server.join().unwrap();
         other_peer.send(br#"{"ok":true}"#).unwrap();
         assert_eq!(other.receive(Instant::now() + TIMEOUT).unwrap()["ok"], true);
@@ -3166,20 +2880,10 @@ mod tests {
         }
         let mut byte = [0u8];
         assert_eq!(
-            unsafe {
-                libc::recv(
-                    peer.as_raw_fd(),
-                    byte.as_mut_ptr().cast(),
-                    1,
-                    libc::MSG_DONTWAIT,
-                )
-            },
+            unsafe { libc::recv(peer.as_raw_fd(), byte.as_mut_ptr().cast(), 1, libc::MSG_DONTWAIT,) },
             -1
         );
-        assert_eq!(
-            std::io::Error::last_os_error().kind(),
-            std::io::ErrorKind::WouldBlock
-        );
+        assert_eq!(std::io::Error::last_os_error().kind(), std::io::ErrorKind::WouldBlock);
     }
 
     #[test]
@@ -3204,10 +2908,7 @@ mod tests {
                 },
                 -1
             );
-            assert_eq!(
-                std::io::Error::last_os_error().kind(),
-                std::io::ErrorKind::WouldBlock
-            );
+            assert_eq!(std::io::Error::last_os_error().kind(), std::io::ErrorKind::WouldBlock);
         }
     }
 
@@ -3220,11 +2921,7 @@ mod tests {
                 client.cancellation = cancellation;
                 let (started, acknowledged) = tokio::sync::oneshot::channel();
                 let (finished, done) = std::sync::mpsc::channel();
-                let packet = if is_drag {
-                    "DRAG synthetic"
-                } else {
-                    "CLICK synthetic"
-                };
+                let packet = if is_drag { "DRAG synthetic" } else { "CLICK synthetic" };
                 let server = std::thread::spawn(move || {
                     assert_eq!(read_packet(&peer), packet);
                     if is_drag {
@@ -3247,10 +2944,7 @@ mod tests {
                         },
                         -1
                     );
-                    assert_eq!(
-                        std::io::Error::last_os_error().kind(),
-                        std::io::ErrorKind::WouldBlock
-                    );
+                    assert_eq!(std::io::Error::last_os_error().kind(), std::io::ErrorKind::WouldBlock);
                 });
                 let error = dispatch(&client, packet, is_drag, Some(started), route).unwrap_err();
                 let unknown = error.downcast_ref::<DispatchUnknown>().unwrap();
@@ -3271,9 +2965,7 @@ mod tests {
             Some(json!({"ok":true,"effect":"invalid"})),
         ] {
             let (client, peer) = test_connection();
-            let expected_cancel = final_reply
-                .as_ref()
-                .is_some_and(|value| value["ok"] == false);
+            let expected_cancel = final_reply.as_ref().is_some_and(|value| value["ok"] == false);
             let server = std::thread::spawn(move || {
                 assert_eq!(read_packet(&peer), "DRAG synthetic");
                 peer.send(br#"{"ok":true,"phase":"started"}"#).unwrap();
@@ -3293,10 +2985,7 @@ mod tests {
             if expected_cancel {
                 let reply = result.unwrap();
                 assert_eq!(reply["effect"], "partial");
-                assert_eq!(
-                    reply["delivery"],
-                    json!({"mode":"background","delivered_count":1})
-                );
+                assert_eq!(reply["delivery"], json!({"mode":"background","delivered_count":1}));
             } else {
                 assert_eq!(
                     result
@@ -3317,21 +3006,8 @@ mod tests {
         let server = std::thread::spawn(move || {
             assert_eq!(read_packet(&peer), "CLICK synthetic");
         });
-        let result = dispatch(
-            &client,
-            "CLICK synthetic",
-            false,
-            None,
-            DeliveryRoute::Background,
-        )
-        .unwrap_err();
-        assert_eq!(
-            result
-                .downcast_ref::<DispatchUnknown>()
-                .unwrap()
-                .acknowledged_phases,
-            0
-        );
+        let result = dispatch(&client, "CLICK synthetic", false, None, DeliveryRoute::Background).unwrap_err();
+        assert_eq!(result.downcast_ref::<DispatchUnknown>().unwrap().acknowledged_phases, 0);
         server.join().unwrap();
     }
 
@@ -3342,12 +3018,8 @@ mod tests {
         client.challenge.clear();
         let server = std::thread::spawn(move || {
             assert_eq!(read_packet(&peer), "HELLO");
-            peer.send(
-                json!({"ok":true,"protocol":3,"epoch":TOKEN})
-                    .to_string()
-                    .as_bytes(),
-            )
-            .unwrap();
+            peer.send(json!({"ok":true,"protocol":3,"epoch":TOKEN}).to_string().as_bytes())
+                .unwrap();
             assert_eq!(read_packet(&peer), "CLAIM");
             peer.send(br#"{"ok":true,"lane":1}"#).unwrap();
         });
@@ -3371,9 +3043,7 @@ mod tests {
                 let mut bytes = [0u8; MAX_PACKET];
                 // Closing after the refused HELLO must be the next event:
                 // no CLAIM, TARGET, APPROVE, or input packet is sent.
-                let count = unsafe {
-                    libc::recv(peer.as_raw_fd(), bytes.as_mut_ptr().cast(), bytes.len(), 0)
-                };
+                let count = unsafe { libc::recv(peer.as_raw_fd(), bytes.as_mut_ptr().cast(), bytes.len(), 0) };
                 assert_eq!(count, 0);
             });
             assert!(client.handshake(0).is_err());
@@ -3442,10 +3112,7 @@ mod tests {
 
     // A compositor-side pool, deliberately independent of Driver's CLIENTS.
     // Retaining the peer models a reservation until the claimant disconnects.
-    fn fake_claim(
-        lane: usize,
-        pool: &Arc<Mutex<[Option<socket2::Socket>; MAX_LANES]>>,
-    ) -> Result<Option<Client>> {
+    fn fake_claim(lane: usize, pool: &Arc<Mutex<[Option<socket2::Socket>; MAX_LANES]>>) -> Result<Option<Client>> {
         let (mut client, peer) = test_connection();
         let pool = pool.clone();
         let server = std::thread::spawn(move || {
@@ -3455,22 +3122,13 @@ mod tests {
             let mut pool = pool.lock().unwrap();
             if let Some(occupied) = pool[lane].as_ref() {
                 let mut byte = [0u8];
-                let count = unsafe {
-                    libc::recv(
-                        occupied.as_raw_fd(),
-                        byte.as_mut_ptr().cast(),
-                        1,
-                        libc::MSG_DONTWAIT,
-                    )
-                };
+                let count =
+                    unsafe { libc::recv(occupied.as_raw_fd(), byte.as_mut_ptr().cast(), 1, libc::MSG_DONTWAIT) };
                 if count == 0 {
                     pool[lane] = None;
                 } else {
                     assert_eq!(count, -1);
-                    assert_eq!(
-                        std::io::Error::last_os_error().kind(),
-                        std::io::ErrorKind::WouldBlock
-                    );
+                    assert_eq!(std::io::Error::last_os_error().kind(), std::io::ErrorKind::WouldBlock);
                 }
             }
             if pool[lane].is_some() {
@@ -3527,18 +3185,9 @@ mod tests {
     #[test]
     fn malformed_or_unexpected_handshake_never_tries_another_lane() {
         let cases = [
-            (
-                json!({"ok":true,"protocol":1,"epoch":TOKEN,"challenge":TOKEN}),
-                None,
-            ),
-            (
-                json!({"ok":true,"protocol":0,"epoch":"bad","challenge":TOKEN}),
-                None,
-            ),
-            (
-                json!({"ok":false,"code":"lane_busy","detail":"lane_busy"}),
-                None,
-            ),
+            (json!({"ok":true,"protocol":1,"epoch":TOKEN,"challenge":TOKEN}), None),
+            (json!({"ok":true,"protocol":0,"epoch":"bad","challenge":TOKEN}), None),
+            (json!({"ok":false,"code":"lane_busy","detail":"lane_busy"}), None),
             (hello_reply(), Some(json!({"ok":true}))),
             (hello_reply(), Some(json!({"ok":true,"lane":1}))),
             (hello_reply(), Some(json!({"ok":true,"lane":2}))),
@@ -3638,10 +3287,7 @@ mod tests {
             .contains("session ending"));
         assert!(start.elapsed() < Duration::from_millis(750));
         terminator.join().unwrap();
-        assert!(
-            !session::is_session_ended(sid),
-            "cleanup still waits for the guard"
-        );
+        assert!(!session::is_session_ended(sid), "cleanup still waits for the guard");
         drop(client); // execute_with_started drops exactly this connection on error.
         let mut byte = [0u8];
         assert_eq!(
@@ -3667,20 +3313,10 @@ mod tests {
             .contains("session ending"));
         let mut byte = [0u8];
         assert_eq!(
-            unsafe {
-                libc::recv(
-                    peer.as_raw_fd(),
-                    byte.as_mut_ptr().cast(),
-                    1,
-                    libc::MSG_DONTWAIT,
-                )
-            },
+            unsafe { libc::recv(peer.as_raw_fd(), byte.as_mut_ptr().cast(), 1, libc::MSG_DONTWAIT,) },
             -1
         );
-        assert_eq!(
-            std::io::Error::last_os_error().kind(),
-            std::io::ErrorKind::WouldBlock
-        );
+        assert_eq!(std::io::Error::last_os_error().kind(), std::io::ErrorKind::WouldBlock);
     }
 
     #[test]
@@ -3689,25 +3325,13 @@ mod tests {
         let server = std::thread::spawn(move || {
             for _ in 0..2 {
                 let mut packet = [0u8; 64];
-                assert!(
-                    unsafe {
-                        libc::recv(
-                            peer.as_raw_fd(),
-                            packet.as_mut_ptr().cast(),
-                            packet.len(),
-                            0,
-                        )
-                    } > 0
-                );
+                assert!(unsafe { libc::recv(peer.as_raw_fd(), packet.as_mut_ptr().cast(), packet.len(), 0,) } > 0);
                 peer.send(br#"{"ok":false,"code":"permission_required","detail":"pending"}"#)
                     .unwrap();
             }
         });
         for _ in 0..2 {
-            assert_eq!(
-                client.request("HELLO").unwrap()["code"],
-                "permission_required"
-            );
+            assert_eq!(client.request("HELLO").unwrap()["code"], "permission_required");
         }
         server.join().unwrap();
     }
@@ -3717,23 +3341,10 @@ mod tests {
         let (client, peer) = test_connection();
         let server = std::thread::spawn(move || {
             let mut packet = [0u8; 64];
-            assert!(
-                unsafe {
-                    libc::recv(
-                        peer.as_raw_fd(),
-                        packet.as_mut_ptr().cast(),
-                        packet.len(),
-                        0,
-                    )
-                } > 0
-            );
+            assert!(unsafe { libc::recv(peer.as_raw_fd(), packet.as_mut_ptr().cast(), packet.len(), 0,) } > 0);
             peer.send(&vec![b' '; MAX_PACKET + 1]).unwrap();
         });
-        assert!(client
-            .request("HELLO")
-            .unwrap_err()
-            .to_string()
-            .contains("oversized"));
+        assert!(client.request("HELLO").unwrap_err().to_string().contains("oversized"));
         server.join().unwrap();
     }
 }

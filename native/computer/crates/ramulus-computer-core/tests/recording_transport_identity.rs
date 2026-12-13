@@ -29,10 +29,7 @@ impl ToolProvider for CaptureProvider {
     }
 
     async fn invoke_tool(&self, name: &str, arguments: Value) -> Result<Value, String> {
-        self.calls
-            .lock()
-            .unwrap()
-            .push((name.to_owned(), arguments));
+        self.calls.lock().unwrap().push((name.to_owned(), arguments));
         Ok(json!({
             "content": [{"type": "text", "text": "ok"}],
             "isError": false
@@ -52,17 +49,13 @@ fn tool_call(id: u64, name: &str, arguments: Value) -> Request {
 
 async fn dispatch(provider: &CaptureProvider, id: u64, name: &str, arguments: Value) {
     let request = tool_call(id, name, arguments);
-    let _ =
-        handle_request_with_transport_session(request, json!(id), provider, "transport-1").await;
+    let _ = handle_request_with_transport_session(request, json!(id), provider, "transport-1").await;
 }
 
 #[test]
 fn start_recording_contract_accepts_a_public_session_label() {
     let tool = StartRecordingTool::new(Arc::new(RecordingSession::new()));
-    assert_eq!(
-        tool.def().input_schema["properties"]["session"]["type"],
-        "string"
-    );
+    assert_eq!(tool.def().input_schema["properties"]["session"]["type"], "string");
 }
 
 #[tokio::test]
@@ -76,20 +69,8 @@ async fn named_and_implicit_recording_calls_share_the_transport_resolved_identit
         json!({"output_dir": "/tmp/named", "session": "demo"}),
     )
     .await;
-    dispatch(
-        &provider,
-        2,
-        "click",
-        json!({"x": 1, "y": 2, "session": "demo"}),
-    )
-    .await;
-    dispatch(
-        &provider,
-        3,
-        "start_recording",
-        json!({"output_dir": "/tmp/implicit"}),
-    )
-    .await;
+    dispatch(&provider, 2, "click", json!({"x": 1, "y": 2, "session": "demo"})).await;
+    dispatch(&provider, 3, "start_recording", json!({"output_dir": "/tmp/implicit"})).await;
     dispatch(&provider, 4, "click", json!({"x": 3, "y": 4})).await;
 
     let calls = provider.calls.lock().unwrap();

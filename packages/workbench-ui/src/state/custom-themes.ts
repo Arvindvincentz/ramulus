@@ -1,7 +1,7 @@
 // OKLCH procedural custom theme engine, WCAG contrast auditing, share codec, and zero-FOUC boot cache.
 // Pure TypeScript with zero React or DOM coupling (except tiny guarded boot-cache helpers).
 
-import { type BootAppearance, type BootPalette, PALETTE_CHROME_COLORS } from "../theme-chrome.ts";
+import type { BootAppearance, BootPalette } from "../theme-chrome.ts";
 
 export const CUSTOM_THEME_SLOT_KEYS = [
   "surface",
@@ -989,22 +989,6 @@ export function resolveActiveCustomThemePreset(
   const targetId = appearance === "dark" && darkThemeActive ? darkCustomThemeId : customThemeId;
   if (!targetId) return null;
   return customThemes.find((t) => t.id === targetId) ?? null;
-}
-
-/** Resolves `{ surface, sidebar }` chrome colors for either an active custom theme or built-in palette fallback. */
-export function resolveChromeColorsForAppearance(
-  builtInPalette: BootPalette,
-  appearance: BootAppearance,
-  activeCustomTheme: CustomThemePreset | null,
-): { surface: string; sidebar: string } {
-  if (activeCustomTheme) {
-    const derived = deriveCustomThemeTokens(
-      appearance === "dark" ? activeCustomTheme.dark : activeCustomTheme.light,
-      appearance,
-    );
-    return { surface: derived.surface, sidebar: derived.sidebar };
-  }
-  return PALETTE_CHROME_COLORS[builtInPalette]?.[appearance] ?? PALETTE_CHROME_COLORS.neutral[appearance];
 }
 
 /** Writes or clears the synchronous pre-first-paint custom theme cache in localStorage. */

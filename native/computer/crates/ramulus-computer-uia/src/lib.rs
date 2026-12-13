@@ -19,18 +19,16 @@ where
             let value = args
                 .next()
                 .ok_or_else(|| anyhow::anyhow!("--authorized-parent-pid requires a value"))?;
-            let pid = value.parse::<u32>().map_err(|_| {
-                anyhow::anyhow!("--authorized-parent-pid must be a positive process id")
-            })?;
+            let pid = value
+                .parse::<u32>()
+                .map_err(|_| anyhow::anyhow!("--authorized-parent-pid must be a positive process id"))?;
             if pid == 0 {
                 anyhow::bail!("--authorized-parent-pid must be a positive process id");
             }
             return Ok(pid);
         }
     }
-    anyhow::bail!(
-        "missing --authorized-parent-pid; the UIAccess worker may only be launched by ramulus-computer serve"
-    )
+    anyhow::bail!("missing --authorized-parent-pid; the UIAccess worker may only be launched by ramulus-computer serve")
 }
 
 #[cfg(target_os = "windows")]
@@ -49,12 +47,9 @@ mod authorization_tests {
     #[test]
     fn launch_requires_explicit_parent_pid() {
         assert!(authorized_parent_pid_from(Vec::<String>::new()).is_err());
-        assert!(
-            authorized_parent_pid_from(vec!["--authorized-parent-pid".into(), "0".into()]).is_err()
-        );
+        assert!(authorized_parent_pid_from(vec!["--authorized-parent-pid".into(), "0".into()]).is_err());
         assert_eq!(
-            authorized_parent_pid_from(vec!["--authorized-parent-pid".into(), "4242".into()])
-                .unwrap(),
+            authorized_parent_pid_from(vec!["--authorized-parent-pid".into(), "4242".into()]).unwrap(),
             4242
         );
     }

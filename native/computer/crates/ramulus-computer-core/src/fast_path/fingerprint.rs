@@ -78,10 +78,7 @@ pub fn verify_element(
     }
     if let Some(role) = now.role.as_deref() {
         if role != fp.role {
-            return Verdict::refuse(
-                Reason::RoleChanged,
-                format!("role was {} and is now {role}", fp.role),
-            );
+            return Verdict::refuse(Reason::RoleChanged, format!("role was {} and is now {role}", fp.role));
         }
     }
     if fp.subrole.is_some() && now.subrole.is_some() && fp.subrole != now.subrole {
@@ -89,10 +86,7 @@ pub fn verify_element(
     }
     if let (Some(a), Some(b)) = (&fp.identifier, &now.identifier) {
         if a != b {
-            return Verdict::refuse(
-                Reason::Relabelled,
-                format!("identifier was {a:?} and is now {b:?}"),
-            );
+            return Verdict::refuse(Reason::Relabelled, format!("identifier was {a:?} and is now {b:?}"));
         }
     }
     let (was, is) = (norm(&fp.label), norm(&now.label));
@@ -108,10 +102,7 @@ pub fn verify_element(
     }
     if let Some(parent) = &now.parent_label {
         if norm(parent) != norm(&fp.parent_label) {
-            return Verdict::refuse(
-                Reason::Relabelled,
-                "the element now sits in another container",
-            );
+            return Verdict::refuse(Reason::Relabelled, "the element now sits in another container");
         }
     }
     if delivery == Delivery::Semantic {
@@ -140,12 +131,8 @@ pub fn verify_element(
         return Verdict::Relocated { dx, dy };
     }
     match hit {
-        Some(HitOutcome::Other) => {
-            Verdict::refuse(Reason::HitMismatch, "another element is at the click point")
-        }
-        Some(HitOutcome::Nothing) => {
-            Verdict::refuse(Reason::HitMismatch, "nothing is at the click point")
-        }
+        Some(HitOutcome::Other) => Verdict::refuse(Reason::HitMismatch, "another element is at the click point"),
+        Some(HitOutcome::Nothing) => Verdict::refuse(Reason::HitMismatch, "nothing is at the click point"),
         _ => Verdict::Ok,
     }
 }

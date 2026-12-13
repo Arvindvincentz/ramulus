@@ -103,11 +103,6 @@ export function contrastRatio(hexA: string, hexB: string): number {
   return (Math.max(la, lb) + 0.05) / (Math.min(la, lb) + 0.05);
 }
 
-/** WCAG 2.1 contrast ratio of a #rrggbb fill against pure white (#ffffff). */
-export function contrastWithWhite(hex: string): number {
-  return contrastRatio(hex, "#ffffff");
-}
-
 /** Relative luminance of a #rrggbb color (0 = black, 1 = white). */
 export function hexLuminance(hex: string): number {
   const rgb = parseHex(hex);

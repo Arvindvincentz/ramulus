@@ -20,18 +20,8 @@ use serde_json::json;
 #[ignore = "needs an X11 session with a window manager, AT-SPI, xdotool, PyQt and GTK 3"]
 fn background_hotkey_to_an_inactive_qt_window_fires_or_refuses() {
     let dir = tempfile::tempdir().unwrap();
-    let qt = Fixture::start(
-        QT_FIXTURE,
-        &[&qt_version()],
-        dir.path(),
-        "cua-honesty-qt-hotkey",
-    );
-    let user = Fixture::start(
-        GTK_FIXTURE,
-        &["user"],
-        dir.path(),
-        "cua-honesty-user-hotkey",
-    );
+    let qt = Fixture::start(QT_FIXTURE, &[&qt_version()], dir.path(), "cua-honesty-qt-hotkey");
+    let user = Fixture::start(GTK_FIXTURE, &["user"], dir.path(), "cua-honesty-user-hotkey");
     let registry = ramulus_computer_linux::tools::build_registry(false);
     let rt = runtime();
     for _ in 0..3 {

@@ -270,8 +270,7 @@ mod tests {
         );
         assert_eq!(schema["properties"]["timeout_ms"]["maximum"], 10_000);
         assert_eq!(schema["properties"]["stable_samples"]["maximum"], 5);
-        let selector = &schema["properties"]["expect"]["items"]["properties"]["element"]
-            ["properties"]["selector"];
+        let selector = &schema["properties"]["expect"]["items"]["properties"]["element"]["properties"]["selector"];
         assert_eq!(selector["properties"]["role"]["minLength"], 1);
         assert_eq!(selector["properties"]["label_contains"]["minLength"], 1);
         assert_eq!(schema["additionalProperties"], false);
@@ -301,19 +300,14 @@ mod tests {
             }],
         };
         assert!(output.validate().is_ok());
-        assert_eq!(
-            serde_json::to_value(output).unwrap()["status"],
-            json!("unknown")
-        );
+        assert_eq!(serde_json::to_value(output).unwrap()["status"], json!("unknown"));
         let schema = VerifyStateOutput::output_schema();
         let predicate = &schema["properties"]["predicates"]["items"];
         for field in ["unknown_reason", "observed_json"] {
             assert!(
                 predicate["properties"][field]["anyOf"]
                     .as_array()
-                    .is_some_and(|variants| variants
-                        .iter()
-                        .any(|variant| variant["type"] == "null")),
+                    .is_some_and(|variants| variants.iter().any(|variant| variant["type"] == "null")),
                 "{field} must be required and nullable"
             );
         }

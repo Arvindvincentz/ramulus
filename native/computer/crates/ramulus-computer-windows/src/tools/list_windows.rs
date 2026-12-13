@@ -59,8 +59,7 @@ impl Tool for ListWindowsTool {
         let (mut windows, pid_to_name) = tokio::task::spawn_blocking(move || {
             let wins = crate::win32::list_windows(filter_pid);
             let procs = crate::win32::list_processes();
-            let map: std::collections::HashMap<u32, String> =
-                procs.into_iter().map(|p| (p.pid, p.name)).collect();
+            let map: std::collections::HashMap<u32, String> = procs.into_iter().map(|p| (p.pid, p.name)).collect();
             (wins, map)
         })
         .await
@@ -160,9 +159,7 @@ impl Tool for ListWindowsTool {
             } else {
                 " [off-screen]"
             };
-            lines.push(format!(
-                "- {app} (pid {pid}) {title_disp} [window_id: {wid}]{tag}"
-            ));
+            lines.push(format!("- {app} (pid {pid}) {title_disp} [window_id: {wid}]{tag}"));
         }
 
         // Legacy alias: keep the old flat fields under each record for any

@@ -231,17 +231,13 @@ pub fn probe_presence(socket_path: &str) -> DaemonPresence {
     }
     let lock_path = crate::paths::AppPaths::pipe_lock_for(socket_path);
     if lock_is_held(&lock_path) {
-        return DaemonPresence::Starting {
-            lock_held: lock_path,
-        };
+        return DaemonPresence::Starting { lock_held: lock_path };
     }
     // A named pipe vanishes with its last server, so only Unix leaves a file.
     #[cfg(unix)]
     {
         use std::os::unix::fs::FileTypeExt as _;
-        if std::fs::symlink_metadata(socket_path)
-            .is_ok_and(|metadata| metadata.file_type().is_socket())
-        {
+        if std::fs::symlink_metadata(socket_path).is_ok_and(|metadata| metadata.file_type().is_socket()) {
             return DaemonPresence::Stale {
                 socket_file: socket_path.into(),
             };
@@ -299,8 +295,8 @@ const DAEMON_OVERHEAD_ALLOWANCE: Duration = Duration::from_secs(30);
 /// budget a caller can ask any tool for ([`crate::tool_schema::TIMEOUT_MS_MAX`])
 /// fits under it with [`DAEMON_OVERHEAD_ALLOWANCE`] to spare, so a tool that
 /// legitimately uses its whole budget still gets its result delivered.
-pub const REPLY_DEADLINE: Duration = Duration::from_millis(crate::tool_schema::TIMEOUT_MS_MAX)
-    .saturating_add(DAEMON_OVERHEAD_ALLOWANCE);
+pub const REPLY_DEADLINE: Duration =
+    Duration::from_millis(crate::tool_schema::TIMEOUT_MS_MAX).saturating_add(DAEMON_OVERHEAD_ALLOWANCE);
 
 /// Send one newline-delimited request and read one response.
 ///
@@ -312,19 +308,14 @@ pub fn send_request(socket_path: &str, request: &DaemonRequest) -> anyhow::Resul
 }
 
 #[cfg(any(unix, windows))]
-fn exchange(
-    socket_path: &str,
-    request: &DaemonRequest,
-    reply_deadline: Duration,
-) -> anyhow::Result<DaemonResponse> {
+fn exchange(socket_path: &str, request: &DaemonRequest, reply_deadline: Duration) -> anyhow::Result<DaemonResponse> {
     use crate::ipc::{ConnectPolicy, ExchangeError, LocalIpcClient};
 
     // One deadline covers connecting, writing and reading, so a short
     // `reply_deadline` such as the presence probe's bounds the whole exchange.
     let reply_by = std::time::Instant::now() + reply_deadline;
-    let mut client =
-        LocalIpcClient::connect(socket_path, ConnectPolicy::REQUEST.within(reply_deadline))
-            .map_err(|error| anyhow::anyhow!("connect to {socket_path}: {error}"))?;
+    let mut client = LocalIpcClient::connect(socket_path, ConnectPolicy::REQUEST.within(reply_deadline))
+        .map_err(|error| anyhow::anyhow!("connect to {socket_path}: {error}"))?;
     let response_line = client
         .exchange_line(serde_json::to_string(request)?.as_bytes(), reply_by)
         .map_err(|error| match error {
@@ -346,8 +337,8 @@ pub fn send_request(socket_path: &str, _request: &DaemonRequest) -> anyhow::Resu
 #[cfg(test)]
 mod tests {
     use super::{
-        current_daemon_metadata, DaemonClientKind, DaemonRequest, DaemonResponse,
-        ToolObservationOrigin, DAEMON_OVERHEAD_ALLOWANCE, REPLY_DEADLINE,
+        current_daemon_metadata, DaemonClientKind, DaemonRequest, DaemonResponse, ToolObservationOrigin,
+        DAEMON_OVERHEAD_ALLOWANCE, REPLY_DEADLINE,
     };
     use std::time::Duration;
 
@@ -424,10 +415,7 @@ mod tests {
     fn metadata_is_versioned_and_process_bound() {
         let metadata = current_daemon_metadata();
         assert_eq!(metadata.pid, std::process::id());
-        assert_eq!(
-            metadata.contract_version,
-            ramulus_computer_contract::CONTRACT_VERSION
-        );
+        assert_eq!(metadata.contract_version, ramulus_computer_contract::CONTRACT_VERSION);
         assert_eq!(
             metadata.mcp_protocol_version,
             ramulus_computer_contract::MCP_PROTOCOL_VERSION
@@ -473,8 +461,7 @@ mod tests {
             observation_origin: None,
             client_kind: None,
         };
-        let error = super::exchange(path.to_str().unwrap(), &request, Duration::from_millis(300))
-            .unwrap_err();
+        let error = super::exchange(path.to_str().unwrap(), &request, Duration::from_millis(300)).unwrap_err();
         assert_eq!(
             error.to_string(),
             "timed out after 300ms waiting for daemon response (received 6 bytes so far); \
@@ -491,10 +478,7 @@ mod tests {
         use tokio::net::windows::named_pipe::ServerOptions;
 
         let name = format!(r"\\.\pipe\cua-driver-stalled-reply-{}", std::process::id());
-        let server = ServerOptions::new()
-            .first_pipe_instance(true)
-            .create(&name)
-            .unwrap();
+        let server = ServerOptions::new().first_pipe_instance(true).create(&name).unwrap();
         let (release_tx, release_rx) = tokio::sync::oneshot::channel::<()>();
         let served = tokio::spawn(async move {
             server.connect().await.unwrap();

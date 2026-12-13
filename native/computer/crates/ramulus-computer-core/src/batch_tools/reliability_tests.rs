@@ -77,10 +77,7 @@ async fn batch_level_pid_and_window_id_are_the_default_window() {
     }
     // A step's own window wins over the batch default.
     let click = harness.last("click");
-    assert_eq!(
-        (click["pid"].clone(), click["window_id"].clone()),
-        (json!(5), json!(6))
-    );
+    assert_eq!((click["pid"].clone(), click["window_id"].clone()), (json!(5), json!(6)));
 
     // Observe needs no window of its own when the batch names one.
     let result = harness
@@ -111,11 +108,7 @@ async fn an_empty_extra_step_field_is_ignored() {
         .run(json!({"steps": [{"tool": "click", "args": {"pid": 7}, "args2": {"x": 1}}]}))
         .await;
     assert_eq!(refused.is_error, Some(true));
-    assert!(
-        text(&refused).contains("unknown field `args2`"),
-        "{}",
-        text(&refused)
-    );
+    assert!(text(&refused).contains("unknown field `args2`"), "{}", text(&refused));
 }
 
 #[tokio::test]
@@ -153,7 +146,8 @@ async fn a_step_refused_for_background_delivery_says_how_or_falls_back() {
 #[tokio::test]
 async fn an_explicit_background_step_is_never_sent_in_the_foreground() {
     let harness = Harness::new();
-    let refused = "Background pixel click is not available for pid 2261. Retry this action with delivery_mode:\"foreground\".";
+    let refused =
+        "Background pixel click is not available for pid 2261. Retry this action with delivery_mode:\"foreground\".";
     // The step's own mode, and run_steps' default, both opt out of the
     // fallback: explicit "background" is strict.
     for batch in [
@@ -169,11 +163,7 @@ async fn an_explicit_background_step_is_never_sent_in_the_foreground() {
         assert_eq!(result.is_error, Some(true));
         assert_eq!(harness.hits("click"), before + 1, "{}", text(&result));
         assert_eq!(harness.last("click")["delivery_mode"], "background");
-        assert!(
-            !text(&result).contains("foreground_fallback"),
-            "{}",
-            text(&result)
-        );
+        assert!(!text(&result).contains("foreground_fallback"), "{}", text(&result));
     }
 }
 
@@ -205,20 +195,14 @@ async fn a_step_whose_input_may_have_landed_is_never_replayed() {
     ] {
         let before = harness.hits("click");
         let result = harness
-            .run(
-                json!({"pid": 1, "window_id": 2, "foreground_fallback": true, "steps": [
-                    {"tool": "click", "args": {"x": 3, "y": 4, "fail_message": hint,
-                                               "fail_structured": structured}}
-                ]}),
-            )
+            .run(json!({"pid": 1, "window_id": 2, "foreground_fallback": true, "steps": [
+                {"tool": "click", "args": {"x": 3, "y": 4, "fail_message": hint,
+                                           "fail_structured": structured}}
+            ]}))
             .await;
         assert_eq!(result.is_error, Some(true));
         assert_eq!(harness.hits("click"), before + 1, "replayed: {structured}");
-        assert!(
-            !text(&result).contains("foreground_fallback"),
-            "{}",
-            text(&result)
-        );
+        assert!(!text(&result).contains("foreground_fallback"), "{}", text(&result));
     }
 
     // A refusal raised before any input was sent, or one that proves nothing
@@ -231,18 +215,12 @@ async fn a_step_whose_input_may_have_landed_is_never_replayed() {
     ] {
         let before = harness.hits("click");
         let _ = harness
-            .run(
-                json!({"pid": 1, "window_id": 2, "foreground_fallback": true, "steps": [
-                    {"tool": "click", "args": {"x": 3, "y": 4, "fail_message": hint,
-                                               "fail_structured": structured}}
-                ]}),
-            )
+            .run(json!({"pid": 1, "window_id": 2, "foreground_fallback": true, "steps": [
+                {"tool": "click", "args": {"x": 3, "y": 4, "fail_message": hint,
+                                           "fail_structured": structured}}
+            ]}))
             .await;
-        assert_eq!(
-            harness.hits("click"),
-            before + 2,
-            "not replayed: {structured}"
-        );
+        assert_eq!(harness.hits("click"), before + 2, "not replayed: {structured}");
         assert_eq!(harness.last("click")["delivery_mode"], "foreground");
     }
 }
@@ -252,8 +230,7 @@ fn a_failed_batch_keeps_the_step_report_readable() {
     // v037c: a failed batch returned its step report plus a full read
     // (~4 100 characters); the client cut it to "1. click ok: ... AXCh",
     // hiding why step 2 failed.
-    let report =
-        "run_steps: step 2 of 2 failed\n1. click ok\n2. click ERROR (action): why".to_owned();
+    let report = "run_steps: step 2 of 2 failed\n1. click ok\n2. click ERROR (action): why".to_owned();
     let mut content = vec![
         crate::protocol::Content::text(report.clone()),
         crate::protocol::Content::text("x".repeat(6_000)),
@@ -281,11 +258,7 @@ async fn a_failed_batch_with_a_long_read_stays_within_the_budget() {
         ], "observe": true}))
         .await;
     assert_eq!(result.is_error, Some(true));
-    assert!(
-        text(&result).contains("2. click ERROR"),
-        "{}",
-        text(&result)
-    );
+    assert!(text(&result).contains("2. click ERROR"), "{}", text(&result));
     assert!(text(&result).chars().count() <= super::super::ERROR_TEXT_BUDGET + 200);
 }
 
@@ -304,10 +277,7 @@ async fn batch_level_delivery_mode_is_the_steps_default() {
     assert_ne!(result.is_error, Some(true), "{}", text(&result));
     let calls = harness.calls["click"].lock().unwrap().clone();
     assert_eq!(calls[0]["delivery_mode"], "foreground");
-    assert_eq!(
-        calls[1]["delivery_mode"], "background",
-        "a step's own mode wins"
-    );
+    assert_eq!(calls[1]["delivery_mode"], "background", "a step's own mode wins");
 }
 
 // ── read steps ───────────────────────────────────────────────────────────
@@ -326,10 +296,7 @@ async fn a_trailing_zoom_runs_after_the_batch_and_a_screenshot_step_is_observe()
     // zoom crops the latest screenshot, so the end read took one first.
     assert_eq!(harness.last("get_window_state")["include_screenshot"], true);
     let zoom = harness.last("zoom");
-    assert_eq!(
-        zoom["x2"], 980.0,
-        "zoom's own x/y/width/height aliases apply"
-    );
+    assert_eq!(zoom["x2"], 980.0, "zoom's own x/y/width/height aliases apply");
     assert!(text(&result).contains("zoom: ok"), "{}", text(&result));
 
     let result = harness
@@ -400,10 +367,7 @@ async fn a_dialog_holding_focus_is_read_after_the_failure() {
     assert_eq!(result.is_error, Some(true));
     let observed = harness.last("get_window_state");
     assert_eq!(observed["pid"], 13051);
-    assert_eq!(
-        observed["window_id"], 1112,
-        "the dialog, not the blocked window"
-    );
+    assert_eq!(observed["window_id"], 1112, "the dialog, not the blocked window");
     assert!(
         text(&result).contains("recovery read: window 1112"),
         "{}",
@@ -424,10 +388,7 @@ async fn a_window_never_captured_gets_a_screenshot_after_a_pixel_failure() {
     let observed = harness.last("get_window_state");
     assert_eq!(observed["window_id"], 1320);
     assert_eq!(observed["include_screenshot"], true);
-    assert_eq!(
-        observed["query"], "AXTextField",
-        "the caller's observe is kept"
-    );
+    assert_eq!(observed["query"], "AXTextField", "the caller's observe is kept");
 }
 
 #[test]
@@ -443,22 +404,12 @@ fn focus_holder_and_row_parsing() {
         None
     );
     assert_eq!(
-        super::super::row_role_and_label(
-            "  - [14] AXButton \"Cinder decision LHP-CINDER\" [actions=[press]]"
-        ),
-        Some((
-            "AXButton".to_owned(),
-            "Cinder decision LHP-CINDER".to_owned()
-        ))
+        super::super::row_role_and_label("  - [14] AXButton \"Cinder decision LHP-CINDER\" [actions=[press]]"),
+        Some(("AXButton".to_owned(), "Cinder decision LHP-CINDER".to_owned()))
     );
     assert_eq!(
-        super::super::row_role_and_label(
-            "- [17] AXButton (Lighthouse lunch hold (protected)) [actions=[press]]"
-        ),
-        Some((
-            "AXButton".to_owned(),
-            "Lighthouse lunch hold (protected)".to_owned()
-        ))
+        super::super::row_role_and_label("- [17] AXButton (Lighthouse lunch hold (protected)) [actions=[press]]"),
+        Some(("AXButton".to_owned(), "Lighthouse lunch hold (protected)".to_owned()))
     );
     assert_eq!(
         super::super::row_role_and_label("- [12] AXStaticText = \"Boreal review\""),
@@ -486,10 +437,7 @@ async fn a_menu_bar_item_token_runs_as_invoke_menu() {
     // is checked here; the real tool reports its own outcome.
     let menu = harness.last("invoke_menu");
     assert_eq!(menu["path"], json!(["Sheet", "Navigate", "To Next Sheet"]));
-    assert_eq!(
-        (menu["pid"].clone(), menu["window_id"].clone()),
-        (json!(80), json!(90))
-    );
+    assert_eq!((menu["pid"].clone(), menu["window_id"].clone()), (json!(80), json!(90)));
     assert!(
         text(&result).contains("ran as invoke_menu Sheet > Navigate > To Next Sheet"),
         "{}",
@@ -553,10 +501,7 @@ impl Tool for Rerender {
                 }))
             }
             "click" => {
-                let token = args["element_token"]
-                    .as_str()
-                    .unwrap_or_default()
-                    .to_owned();
+                let token = args["element_token"].as_str().unwrap_or_default().to_owned();
                 state.sent.push(args.clone());
                 let current = format!("s{:08x}:", state.snapshot);
                 if !token.starts_with(&current) {
@@ -594,9 +539,7 @@ impl Tool for Rerender {
     }
 }
 
-fn rerender_registry(
-    rows: Vec<(&'static str, &'static str)>,
-) -> (Arc<ToolRegistry>, Arc<Mutex<RerenderState>>) {
+fn rerender_registry(rows: Vec<(&'static str, &'static str)>) -> (Arc<ToolRegistry>, Arc<Mutex<RerenderState>>) {
     let state = Arc::new(Mutex::new(RerenderState {
         snapshot: 40,
         rows,
@@ -648,10 +591,7 @@ async fn a_stale_element_token_is_found_again_by_its_role_and_label() {
         )
         .await;
     assert_ne!(result.is_error, Some(true), "{}", text(&result));
-    assert_eq!(
-        state.lock().unwrap().clicked,
-        vec!["Cinder decision LHP-CINDER"]
-    );
+    assert_eq!(state.lock().unwrap().clicked, vec!["Cinder decision LHP-CINDER"]);
     assert!(text(&result).contains("went stale"), "{}", text(&result));
 }
 

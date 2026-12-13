@@ -15,8 +15,7 @@ use std::sync::Arc;
 
 use crate::apps;
 use crate::ax::bindings::{
-    copy_children, copy_element_attr, copy_string_attr, kAXErrorSuccess, perform_action,
-    AXUIElementRef,
+    copy_children, copy_element_attr, copy_string_attr, kAXErrorSuccess, perform_action, AXUIElementRef,
 };
 use crate::focus_guard;
 use crate::window_change_detector::WindowChangeDetector;
@@ -166,9 +165,7 @@ impl Tool for ScrollTool {
                 ScrollDirection::Left => (0, step),
             };
             let (x, y) = super::desktop_screenshot_point(x, y);
-            if let Some(refusal) =
-                super::desktop_pointer_guard::check("scroll", &args, vec![(x, y)]).await
-            {
+            if let Some(refusal) = super::desktop_pointer_guard::check("scroll", &args, vec![(x, y)]).await {
                 return refusal;
             }
             let prompt = ramulus_computer_core::security_prompt::PromptInput::from_args(&args);
@@ -185,11 +182,8 @@ impl Tool for ScrollTool {
                     "path": "hid",
                     "effect": "unverifiable"
                 })),
-                Ok(Err(error)) => {
-                    crate::security_prompt::tool_result(&error).unwrap_or_else(|| {
-                        ToolResult::error(format!("desktop scroll failed: {error}"))
-                    })
-                }
+                Ok(Err(error)) => crate::security_prompt::tool_result(&error)
+                    .unwrap_or_else(|| ToolResult::error(format!("desktop scroll failed: {error}"))),
                 Err(error) => ToolResult::error(format!("desktop scroll task failed: {error}")),
             };
         }
@@ -204,8 +198,7 @@ impl Tool for ScrollTool {
         let delivery_mode = super::DeliveryMode::parse(args.opt_str("delivery_mode").as_deref());
         // Electron/Chromium drop background wheel events and keystrokes; a
         // background scroll there goes through accessibility instead (below).
-        let electron_background =
-            !delivery_mode.is_foreground() && crate::browser::ElectronJs::is_electron(pid);
+        let electron_background = !delivery_mode.is_foreground() && crate::browser::ElectronJs::is_electron(pid);
         let direction = match args.require_str("direction") {
             Ok(v) => v,
             Err(e) => return e,
@@ -260,52 +253,47 @@ impl Tool for ScrollTool {
                 let direction_for_ax = direction.clone();
                 let by_for_ax = by.clone();
                 let foreground = delivery_mode.is_foreground();
-                let ax_result =
-                    tokio::task::spawn_blocking(move || -> anyhow::Result<(bool, bool)> {
-                        if foreground {
-                            let mut delivered = false;
-                            let fronted = crate::input::skylight::with_foreground_assist(
-                                pid as libc::pid_t,
-                                wid,
-                                || {
-                                    delivered = unsafe {
-                                        scroll_native_text_area(
-                                            element_guard.as_ptr() as AXUIElementRef,
-                                            &direction_for_ax,
-                                            &by_for_ax,
-                                            amount,
-                                        )
-                                    };
-                                    std::thread::sleep(std::time::Duration::from_millis(100));
-                                    Ok(())
-                                },
-                            )?;
-                            Ok((delivered, fronted))
-                        } else {
-                            Ok((
-                                unsafe {
-                                    scroll_native_text_area(
-                                        element_guard.as_ptr() as AXUIElementRef,
-                                        &direction_for_ax,
-                                        &by_for_ax,
-                                        amount,
-                                    )
-                                },
-                                false,
-                            ))
-                        }
-                    })
-                    .await;
+                let ax_result = tokio::task::spawn_blocking(move || -> anyhow::Result<(bool, bool)> {
+                    if foreground {
+                        let mut delivered = false;
+                        let fronted = crate::input::skylight::with_foreground_assist(pid as libc::pid_t, wid, || {
+                            delivered = unsafe {
+                                scroll_native_text_area(
+                                    element_guard.as_ptr() as AXUIElementRef,
+                                    &direction_for_ax,
+                                    &by_for_ax,
+                                    amount,
+                                )
+                            };
+                            std::thread::sleep(std::time::Duration::from_millis(100));
+                            Ok(())
+                        })?;
+                        Ok((delivered, fronted))
+                    } else {
+                        Ok((
+                            unsafe {
+                                scroll_native_text_area(
+                                    element_guard.as_ptr() as AXUIElementRef,
+                                    &direction_for_ax,
+                                    &by_for_ax,
+                                    amount,
+                                )
+                            },
+                            false,
+                        ))
+                    }
+                })
+                .await;
                 match ax_result {
                     Ok(Ok((true, fronted))) => {
                         return ToolResult::text(format!(
-                        "✅ Scrolled native macOS control {direction} by {by} × {amount} through AX."
-                    ))
-                    .with_structured(serde_json::json!({
-                        "path": if fronted { "ax_fg" } else { "ax" },
-                        "verified": false,
-                        "effect": "unverifiable"
-                    }));
+                            "✅ Scrolled native macOS control {direction} by {by} × {amount} through AX."
+                        ))
+                        .with_structured(serde_json::json!({
+                            "path": if fronted { "ax_fg" } else { "ax" },
+                            "verified": false,
+                            "effect": "unverifiable"
+                        }));
                     }
                     Ok(Ok((false, _))) => {}
                     Ok(Err(error)) => {
@@ -325,12 +313,8 @@ impl Tool for ScrollTool {
         // cursor. This is the ONLY way to scroll a nested overflow:auto region
         // that never takes keyboard focus (the keystroke path below no-ops on
         // it). No user-facing flag: presence of a target IS the switch.
-        let x_arg = args
-            .opt_f64("x")
-            .or_else(|| args.opt_i64("x").map(|v| v as f64));
-        let y_arg = args
-            .opt_f64("y")
-            .or_else(|| args.opt_i64("y").map(|v| v as f64));
+        let x_arg = args.opt_f64("x").or_else(|| args.opt_i64("x").map(|v| v as f64));
+        let y_arg = args.opt_f64("y").or_else(|| args.opt_i64("y").map(|v| v as f64));
 
         // Per-notch step + direction→delta mapping (sign convention lives
         // here; the mouse primitive stays sign-agnostic). macOS: +y reveals
@@ -400,15 +384,10 @@ impl Tool for ScrollTool {
                 // and nested overflow regions never receive it.
                 semantic_gate?;
                 unsafe {
-                    crate::ax::bindings::perform_action(
-                        element_ptr as AXUIElementRef,
-                        "AXScrollToVisible",
-                    );
+                    crate::ax::bindings::perform_action(element_ptr as AXUIElementRef, "AXScrollToVisible");
                 }
                 std::thread::sleep(std::time::Duration::from_millis(40));
-                let rect = unsafe {
-                    crate::ax::bindings::element_screen_rect(element_ptr as AXUIElementRef)
-                };
+                let rect = unsafe { crate::ax::bindings::element_screen_rect(element_ptr as AXUIElementRef) };
                 let bounds = wid.and_then(crate::windows::window_bounds_by_id);
                 let window = bounds.as_ref().map(|b| [b.x, b.y, b.width, b.height]);
                 Ok(rect.map(|rect| {
@@ -477,9 +456,7 @@ impl Tool for ScrollTool {
             return electron_reveal_scroll(
                 pid,
                 window_id,
-                wheel_target
-                    .as_ref()
-                    .map(|target| (target.screen_x, target.screen_y)),
+                wheel_target.as_ref().map(|target| (target.screen_x, target.screen_y)),
                 &direction,
                 (step.unsigned_abs() as usize * amount) as f64,
                 pre_focus_ptr,
@@ -491,8 +468,7 @@ impl Tool for ScrollTool {
         if let Some(target) = wheel_target {
             if !delivery_mode.is_foreground() {
                 if let Some(wid) = target.wid {
-                    if let (Some((lx, ly)), Some(bounds)) =
-                        (target.win_local, crate::windows::window_bounds_by_id(wid))
+                    if let (Some((lx, ly)), Some(bounds)) = (target.win_local, crate::windows::window_bounds_by_id(wid))
                     {
                         if lx < 0.0 || ly < 0.0 || lx > bounds.width || ly > bounds.height {
                             return ToolResult::error(format!(
@@ -548,11 +524,9 @@ impl Tool for ScrollTool {
                 target.rect,
             )
             .await;
-            self.state.cursor_registry.update_position(
-                &cursor_key,
-                target.screen_x,
-                target.screen_y,
-            );
+            self.state
+                .cursor_registry
+                .update_position(&cursor_key, target.screen_x, target.screen_y);
 
             let prior_front = apps::frontmost_pid();
             let snapshot = WindowChangeDetector::snapshot(prior_front);
@@ -572,11 +546,8 @@ impl Tool for ScrollTool {
             // waits before switching focus back.
             let wait_after_last_tick =
                 fg || pre_focus_ptr.is_some() || post_action_wait::current() != PostActionWait::None;
-            let result = focus_guard::with_focus_suppressed(
-                Some(pid),
-                prior_front,
-                "scroll.CGScrollWheel",
-                || async move {
+            let result =
+                focus_guard::with_focus_suppressed(Some(pid), prior_front, "scroll.CGScrollWheel", || async move {
                     tokio::task::spawn_blocking(move || -> anyhow::Result<()> {
                         let do_it = move || -> anyhow::Result<()> {
                             crate::input::mouse::scroll_wheel_at_xy(
@@ -594,27 +565,18 @@ impl Tool for ScrollTool {
                         // Foreground rung: brief front → wheel → restore prior frontmost.
                         match (fg, wid) {
                             (true, Some(w)) => {
-                                crate::input::skylight::with_foreground_assist(
-                                    pid as libc::pid_t,
-                                    w,
-                                    do_it,
-                                )?;
+                                crate::input::skylight::with_foreground_assist(pid as libc::pid_t, w, do_it)?;
                                 Ok(())
                             }
                             _ => do_it(),
                         }
                     })
                     .await
-                },
-            )
-            .await;
+                })
+                .await;
 
             let changes = super::finish_window_observation(snapshot).await;
-            let mode_label = if fg {
-                " (delivery_mode:foreground)"
-            } else {
-                ""
-            };
+            let mode_label = if fg { " (delivery_mode:foreground)" } else { "" };
             return match result {
                 Ok(Ok(())) => ToolResult::text(format!(
                     "✅ Sent {direction} scroll by {by} × {amount} via pixel wheel at \
@@ -626,7 +588,7 @@ impl Tool for ScrollTool {
                     "path": if fg { "cgevent_fg" } else { "cgevent" }, "verified": false, "effect": "unverifiable"
                 })),
                 Ok(Err(e)) => ToolResult::error(format!("Wheel scroll failed: {e}")),
-                Err(e)     => ToolResult::error(format!("Task error: {e}")),
+                Err(e) => ToolResult::error(format!("Task error: {e}")),
             };
         }
 
@@ -681,31 +643,24 @@ impl Tool for ScrollTool {
         let prior_front = apps::frontmost_pid();
         let snapshot = WindowChangeDetector::snapshot(prior_front);
 
-        let result = focus_guard::with_focus_suppressed(
-            Some(pid),
-            prior_front,
-            "scroll.CGEvent",
-            || async move {
-                // Pre-focus the element under suppression so its
-                // side-effects are captured by the snapshot + lease.
-                if let Some(guard) = pre_focus_guard {
-                    let _ = tokio::task::spawn_blocking(move || {
-                        crate::input::ax_actions::focus_element(guard.as_ptr())
-                    })
-                    .await;
-                    tokio::time::sleep(std::time::Duration::from_millis(30)).await;
-                }
+        let result = focus_guard::with_focus_suppressed(Some(pid), prior_front, "scroll.CGEvent", || async move {
+            // Pre-focus the element under suppression so its
+            // side-effects are captured by the snapshot + lease.
+            if let Some(guard) = pre_focus_guard {
+                let _ =
+                    tokio::task::spawn_blocking(move || crate::input::ax_actions::focus_element(guard.as_ptr())).await;
+                tokio::time::sleep(std::time::Duration::from_millis(30)).await;
+            }
 
-                tokio::task::spawn_blocking(move || {
-                    for _ in 0..amount {
-                        crate::input::keyboard::press_key(pid, &key, &[])?;
-                        std::thread::sleep(std::time::Duration::from_millis(50));
-                    }
-                    Ok::<(), anyhow::Error>(())
-                })
-                .await
-            },
-        )
+            tokio::task::spawn_blocking(move || {
+                for _ in 0..amount {
+                    crate::input::keyboard::press_key(pid, &key, &[])?;
+                    std::thread::sleep(std::time::Duration::from_millis(50));
+                }
+                Ok::<(), anyhow::Error>(())
+            })
+            .await
+        })
         .await;
 
         let changes = super::finish_window_observation(snapshot).await;
@@ -746,11 +701,7 @@ async fn electron_reveal_scroll(
         )
     };
     let window = window_id.and_then(crate::windows::window_bounds_by_id);
-    let Some(point) = point.or_else(|| {
-        window
-            .as_ref()
-            .map(|b| (b.x + b.width / 2.0, b.y + b.height / 2.0))
-    }) else {
+    let Some(point) = point.or_else(|| window.as_ref().map(|b| (b.x + b.width / 2.0, b.y + b.height / 2.0))) else {
         return unavailable();
     };
     if let Some(wid) = window_id {
@@ -799,12 +750,7 @@ async fn electron_reveal_scroll(
     }
 }
 
-unsafe fn scroll_native_text_area(
-    element: AXUIElementRef,
-    direction: &str,
-    by: &str,
-    amount: usize,
-) -> bool {
+unsafe fn scroll_native_text_area(element: AXUIElementRef, direction: &str, by: &str, amount: usize) -> bool {
     if copy_string_attr(element, "AXRole").as_deref() != Some("AXTextArea") {
         return false;
     }
@@ -823,11 +769,7 @@ unsafe fn scroll_native_text_area(
     }
 
     let reverse = direction == "up";
-    let base = if by == "page" && buttons.len() >= 4 {
-        2
-    } else {
-        0
-    };
+    let base = if by == "page" && buttons.len() >= 4 { 2 } else { 0 };
     let index = base + usize::from(reverse);
     let mut delivered = false;
     if let Some(target) = buttons.get(index).copied() {
@@ -845,11 +787,7 @@ unsafe fn scroll_native_text_area(
     delivered
 }
 
-unsafe fn collect_ax_buttons(
-    element: AXUIElementRef,
-    depth: usize,
-    buttons: &mut Vec<AXUIElementRef>,
-) {
+unsafe fn collect_ax_buttons(element: AXUIElementRef, depth: usize, buttons: &mut Vec<AXUIElementRef>) {
     if depth >= 4 || buttons.len() >= 4 {
         return;
     }
@@ -898,10 +836,7 @@ mod tests {
     #[test]
     fn element_wheel_point_uses_the_visible_part_of_an_element_above_the_window() {
         assert_eq!(
-            element_wheel_point(
-                [100.0, -400.0, 200.0, 600.0],
-                Some([0.0, 100.0, 800.0, 600.0])
-            ),
+            element_wheel_point([100.0, -400.0, 200.0, 600.0], Some([0.0, 100.0, 800.0, 600.0])),
             (200.0, 150.0)
         );
     }
@@ -916,9 +851,6 @@ mod tests {
 
     #[test]
     fn element_wheel_point_is_the_element_center_without_window_bounds() {
-        assert_eq!(
-            element_wheel_point([0.0, 50.0, 800.0, 3000.0], None),
-            (400.0, 1550.0)
-        );
+        assert_eq!(element_wheel_point([0.0, 50.0, 800.0, 3000.0], None), (400.0, 1550.0));
     }
 }

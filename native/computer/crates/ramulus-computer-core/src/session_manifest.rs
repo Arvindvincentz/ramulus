@@ -135,10 +135,7 @@ impl SessionManifest {
     pub fn authorize_call(&self, tool: &str, args: &serde_json::Value) -> Result<(), String> {
         match tool {
             "browser_prepare"
-                if args
-                    .pointer("/strategy/kind")
-                    .and_then(serde_json::Value::as_str)
-                    == Some("existing_profile") =>
+                if args.pointer("/strategy/kind").and_then(serde_json::Value::as_str) == Some("existing_profile") =>
             {
                 let pid = args
                     .get("pid")
@@ -147,12 +144,8 @@ impl SessionManifest {
                 let window_id = args
                     .get("window_id")
                     .and_then(serde_json::Value::as_u64)
-                    .ok_or_else(|| {
-                        "bounded existing-profile access requires window_id".to_owned()
-                    })?;
-                if !self.existing_profile_kind
-                    && !self.existing_profiles.contains(&(pid, window_id))
-                {
+                    .ok_or_else(|| "bounded existing-profile access requires window_id".to_owned())?;
+                if !self.existing_profile_kind && !self.existing_profiles.contains(&(pid, window_id)) {
                     return Err(format!(
                         "browser pid {pid} window {window_id} is outside the capability manifest"
                     ));
@@ -209,9 +202,10 @@ impl SessionManifest {
     fn launch_grant_for_bundle_id(&self, bundle_id: &str) -> bool {
         self.applications.iter().any(|application| {
             application.launch
-                && application.bundle_id.as_deref().is_some_and(|allowed| {
-                    !is_windows_path_identity(allowed) && allowed == bundle_id
-                })
+                && application
+                    .bundle_id
+                    .as_deref()
+                    .is_some_and(|allowed| !is_windows_path_identity(allowed) && allowed == bundle_id)
         })
     }
 
@@ -226,15 +220,12 @@ impl SessionManifest {
                     .as_deref()
                     .is_some_and(|allowed| Path::new(path).is_absolute() && allowed == path)
                     || windows_path.as_deref().is_some_and(|actual| {
-                        [
-                            application.bundle_id.as_deref(),
-                            application.executable.as_deref(),
-                        ]
-                        .into_iter()
-                        .flatten()
-                        .filter(|allowed| is_windows_path_identity(allowed))
-                        .filter_map(normalize_windows_executable_path)
-                        .any(|allowed| allowed == actual)
+                        [application.bundle_id.as_deref(), application.executable.as_deref()]
+                            .into_iter()
+                            .flatten()
+                            .filter(|allowed| is_windows_path_identity(allowed))
+                            .filter_map(normalize_windows_executable_path)
+                            .any(|allowed| allowed == actual)
                     }))
         })
     }
@@ -252,11 +243,7 @@ impl SessionManifest {
     /// Match the implementation-attested resource of an active adapter
     /// against the immutable capability manifest. A tool allow-list entry alone
     /// never widens the resources approved at launch.
-    pub fn authorize_protected_resource(
-        &self,
-        adapter_id: &str,
-        resource: &serde_json::Value,
-    ) -> Result<(), String> {
+    pub fn authorize_protected_resource(&self, adapter_id: &str, resource: &serde_json::Value) -> Result<(), String> {
         let kind = resource
             .get("kind")
             .and_then(serde_json::Value::as_str)
@@ -279,29 +266,27 @@ impl SessionManifest {
                     .contains(operation)
                     .then_some(())
                     .ok_or_else(|| {
-                        format!(
-                            "computer history operation '{operation}' is outside the capability manifest"
-                        )
+                        format!("computer history operation '{operation}' is outside the capability manifest")
                     })
             }
             "private_observation" => match kind {
                 "window" => self.authorize_desktop_window(resource),
                 "application" => self.authorize_desktop_application(resource),
-                "display" => self.desktop_display.then_some(()).ok_or_else(|| {
-                    "desktop display observation is outside the capability manifest".to_owned()
-                }),
-                "browser_target" | "authenticated_browser_tab" => {
-                    self.authorize_resource_origin(resource)
-                }
+                "display" => self
+                    .desktop_display
+                    .then_some(())
+                    .ok_or_else(|| "desktop display observation is outside the capability manifest".to_owned()),
+                "browser_target" | "authenticated_browser_tab" => self.authorize_resource_origin(resource),
                 "session_trajectory_recording" => Ok(()),
                 _ => refused(),
             },
             "desktop_input" => match kind {
                 "window_input" => self.authorize_desktop_window(resource),
                 "application_input" => self.authorize_desktop_application(resource),
-                "display_input" => self.desktop_display.then_some(()).ok_or_else(|| {
-                    "desktop-wide input is outside the capability manifest".to_owned()
-                }),
+                "display_input" => self
+                    .desktop_display
+                    .then_some(())
+                    .ok_or_else(|| "desktop-wide input is outside the capability manifest".to_owned()),
                 _ => refused(),
             },
             "file_transfer_and_output" => {
@@ -319,9 +304,7 @@ impl SessionManifest {
                 }
                 self.authorize_clipboard(resource)
             }
-            "browser_bound_input" | "browser_consequential_action" => {
-                self.authorize_resource_origin(resource)
-            }
+            "browser_bound_input" | "browser_consequential_action" => self.authorize_resource_origin(resource),
             "process_control" => {
                 let pid = resource
                     .pointer("/fingerprint/pid")
@@ -351,25 +334,19 @@ impl SessionManifest {
                 if self.terminable_pids.contains(&pid) || app_allowed {
                     Ok(())
                 } else {
-                    Err(format!(
-                        "process pid {pid} is outside the capability manifest"
-                    ))
+                    Err(format!("process pid {pid} is outside the capability manifest"))
                 }
             }
             "driver_configuration" => {
                 let changes = resource
                     .get("exact_changes")
                     .and_then(serde_json::Value::as_object)
-                    .ok_or_else(|| {
-                        "driver configuration did not attest exact changes".to_owned()
-                    })?;
+                    .ok_or_else(|| "driver configuration did not attest exact changes".to_owned())?;
                 for (key, value) in changes {
                     if !self
                         .configuration_changes
                         .iter()
-                        .any(|(allowed_key, allowed_value)| {
-                            allowed_key == key && allowed_value == value
-                        })
+                        .any(|(allowed_key, allowed_value)| allowed_key == key && allowed_value == value)
                     {
                         return Err(format!(
                             "driver configuration change '{key}' is outside the capability manifest"
@@ -423,14 +400,8 @@ impl SessionManifest {
         }
     }
 
-    fn resource_matches_application(
-        &self,
-        resource: &serde_json::Value,
-        require_all_windows: bool,
-    ) -> bool {
-        let bundle_id = resource
-            .get("bundle_id")
-            .and_then(serde_json::Value::as_str);
+    fn resource_matches_application(&self, resource: &serde_json::Value, require_all_windows: bool) -> bool {
+        let bundle_id = resource.get("bundle_id").and_then(serde_json::Value::as_str);
         // The process path the platform adapter read from the OS for this
         // exact pid. It is the only identity an `executable` grant accepts.
         // `bundle_id` and `launch_path` come from `list_apps`, which on Windows
@@ -444,13 +415,15 @@ impl SessionManifest {
             .and_then(serde_json::Value::as_str);
         self.applications.iter().any(|application| {
             (!require_all_windows || application.all_windows)
-                && (application.bundle_id.as_deref().is_some_and(|allowed| {
-                    bundle_grant_matches(allowed, bundle_id, attested_executable)
-                }) || application
-                    .executable
+                && (application
+                    .bundle_id
                     .as_deref()
-                    .zip(attested_executable)
-                    .is_some_and(|(allowed, actual)| allowed == actual))
+                    .is_some_and(|allowed| bundle_grant_matches(allowed, bundle_id, attested_executable))
+                    || application
+                        .executable
+                        .as_deref()
+                        .zip(attested_executable)
+                        .is_some_and(|(allowed, actual)| allowed == actual))
         })
     }
 
@@ -490,28 +463,15 @@ impl SessionManifest {
             };
             for path in paths {
                 let Some(path) = path.as_str() else {
-                    return Err(format!(
-                        "file resource attested a non-string {key} under files.deny"
-                    ));
+                    return Err(format!("file resource attested a non-string {key} under files.deny"));
                 };
-                if self
-                    .denied_roots
-                    .iter()
-                    .any(|root| path_within(Path::new(path), root))
-                {
+                if self.denied_roots.iter().any(|root| path_within(Path::new(path), root)) {
                     return Err(format!(
                         "the path '{path}' is denied by the capability manifest files.deny"
                     ));
                 }
-                if key.ends_with("_directory")
-                    || key.ends_with("_root")
-                    || key == "canonical_link_targets"
-                {
-                    if let Some(root) = self
-                        .denied_roots
-                        .iter()
-                        .find(|root| path_within(root, Path::new(path)))
-                    {
+                if key.ends_with("_directory") || key.ends_with("_root") || key == "canonical_link_targets" {
+                    if let Some(root) = self.denied_roots.iter().find(|root| path_within(root, Path::new(path))) {
                         return Err(format!(
                             "the directory '{path}' contains '{}', which the capability manifest files.deny denies",
                             root.display()
@@ -551,29 +511,18 @@ impl SessionManifest {
         }
     }
 
-    fn authorize_file_resource(
-        &self,
-        kind: &str,
-        resource: &serde_json::Value,
-    ) -> Result<(), String> {
-        let all_allowed =
-            |values: &serde_json::Value, allowed: &HashSet<String>, roots: &[PathGrant]| {
-                values.as_array().is_some_and(|values| {
-                    !values.is_empty()
-                        && values.iter().all(|value| {
-                            value
-                                .as_str()
-                                .is_some_and(|path| path_allowed(path, allowed, roots))
-                        })
-                })
-            };
+    fn authorize_file_resource(&self, kind: &str, resource: &serde_json::Value) -> Result<(), String> {
+        let all_allowed = |values: &serde_json::Value, allowed: &HashSet<String>, roots: &[PathGrant]| {
+            values.as_array().is_some_and(|values| {
+                !values.is_empty()
+                    && values
+                        .iter()
+                        .all(|value| value.as_str().is_some_and(|path| path_allowed(path, allowed, roots)))
+            })
+        };
         match kind {
             "browser_upload" => {
-                if all_allowed(
-                    &resource["canonical_paths"],
-                    &self.readable_paths,
-                    &self.readable_roots,
-                ) {
+                if all_allowed(&resource["canonical_paths"], &self.readable_paths, &self.readable_roots) {
                     Ok(())
                 } else {
                     Err("one or more upload paths are outside the capability manifest".to_owned())
@@ -642,17 +591,11 @@ impl SessionManifest {
             .is_some_and(|expires_unix_ms| expires_unix_ms < now_unix_ms())
     }
 
-    pub fn validate_for_mode(
-        &self,
-        mode: crate::authorization::PermissionMode,
-    ) -> Result<(), String> {
+    pub fn validate_for_mode(&self, mode: crate::authorization::PermissionMode) -> Result<(), String> {
         if mode == crate::authorization::PermissionMode::Bounded
             && (self.expires_unix_ms.is_none() || self.idle_timeout.is_none())
         {
-            return Err(
-                "bounded mode requires capability manifest expires_after and idle_timeout"
-                    .to_owned(),
-            );
+            return Err("bounded mode requires capability manifest expires_after and idle_timeout".to_owned());
         }
         if self.is_expired() {
             return Err("capability manifest expired".to_owned());
@@ -860,24 +803,16 @@ pub fn configured_capability_manifest() -> Result<Option<&'static SessionManifes
 }
 
 pub fn capability_manifest_configured() -> bool {
-    std::env::var_os(CAPABILITY_MANIFEST_FILE_ENV).is_some()
-        || std::env::var_os(SESSION_POLICY_FILE_ENV).is_some()
+    std::env::var_os(CAPABILITY_MANIFEST_FILE_ENV).is_some() || std::env::var_os(SESSION_POLICY_FILE_ENV).is_some()
 }
 
 pub fn capability_manifest_approved() -> bool {
-    [
-        CAPABILITY_MANIFEST_APPROVED_ENV,
-        SESSION_POLICY_APPROVED_ENV,
-    ]
-    .into_iter()
-    .any(|name| {
-        std::env::var(name).is_ok_and(|value| {
-            matches!(
-                value.trim().to_ascii_lowercase().as_str(),
-                "1" | "true" | "yes" | "on"
-            )
+    [CAPABILITY_MANIFEST_APPROVED_ENV, SESSION_POLICY_APPROVED_ENV]
+        .into_iter()
+        .any(|name| {
+            std::env::var(name)
+                .is_ok_and(|value| matches!(value.trim().to_ascii_lowercase().as_str(), "1" | "true" | "yes" | "on"))
         })
-    })
 }
 
 fn load_configured_manifest() -> Result<Option<SessionManifest>, String> {
@@ -897,22 +832,14 @@ fn load_configured_manifest() -> Result<Option<SessionManifest>, String> {
 /// Load and validate an immutable capability manifest for a trusted
 /// runtime/session constructor.
 pub fn load_manifest(path: &Path) -> Result<SessionManifest, String> {
-    let bytes = std::fs::read(path).map_err(|error| {
-        format!(
-            "failed to read capability manifest {}: {error}",
-            path.display()
-        )
-    })?;
+    let bytes = std::fs::read(path)
+        .map_err(|error| format!("failed to read capability manifest {}: {error}", path.display()))?;
     if bytes.is_empty() {
         return Err(format!("capability manifest {} is empty", path.display()));
     }
     #[cfg(feature = "yaml")]
-    let raw: RawManifest = serde_yaml_ng::from_slice(&bytes).map_err(|error| {
-        format!(
-            "failed to parse capability manifest {}: {error}",
-            path.display()
-        )
-    })?;
+    let raw: RawManifest = serde_yaml_ng::from_slice(&bytes)
+        .map_err(|error| format!("failed to parse capability manifest {}: {error}", path.display()))?;
     #[cfg(not(feature = "yaml"))]
     return Err("capability manifest support requires the yaml feature".to_owned());
 
@@ -980,21 +907,18 @@ pub fn load_manifest(path: &Path) -> Result<SessionManifest, String> {
             return Err("capability manifest version 3 must not declare mode".to_owned());
         }
         if version < 3 && (expires_after.is_none() || idle_timeout.is_none()) {
-            return Err(
-                "legacy capability manifests require expires_after and idle_timeout".to_owned(),
-            );
+            return Err("legacy capability manifests require expires_after and idle_timeout".to_owned());
         }
         let expires_after = expires_after.as_deref().map(parse_duration).transpose()?;
         let idle_timeout = idle_timeout.as_deref().map(parse_duration).transpose()?;
-        if expires_after.is_some_and(|duration| {
-            duration.is_zero() || duration > Duration::from_secs(24 * 60 * 60)
-        }) {
+        if expires_after.is_some_and(|duration| duration.is_zero() || duration > Duration::from_secs(24 * 60 * 60)) {
             return Err("expires_after must be greater than zero and no more than 24h".to_owned());
         }
-        if idle_timeout.is_some_and(|idle| {
-            idle.is_zero() || expires_after.is_some_and(|expires| idle > expires)
-        }) {
-            return Err("idle_timeout must be greater than zero and no more than expires_after when both are declared".to_owned());
+        if idle_timeout.is_some_and(|idle| idle.is_zero() || expires_after.is_some_and(|expires| idle > expires)) {
+            return Err(
+                "idle_timeout must be greater than zero and no more than expires_after when both are declared"
+                    .to_owned(),
+            );
         }
         let allow = validate_tools("allow", allow.tools)?;
         let mut deny = validate_tools("deny", deny.tools)?;
@@ -1033,10 +957,7 @@ pub fn load_manifest(path: &Path) -> Result<SessionManifest, String> {
         let mut existing_profiles = HashSet::new();
         for profile in raw_existing_profiles {
             if profile.pid <= 0 || profile.window_id == 0 {
-                return Err(
-                    "browser existing_profiles entries require positive pid and window_id"
-                        .to_owned(),
-                );
+                return Err("browser existing_profiles entries require positive pid and window_id".to_owned());
             }
             if !existing_profiles.insert((profile.pid, profile.window_id)) {
                 return Err(format!(
@@ -1046,9 +967,7 @@ pub fn load_manifest(path: &Path) -> Result<SessionManifest, String> {
             }
         }
         if version == 1 && !raw_browser_profiles.is_empty() {
-            return Err(
-                "browser profiles require capability manifest version 2 or later".to_owned(),
-            );
+            return Err("browser profiles require capability manifest version 2 or later".to_owned());
         }
         let mut existing_profile_kind = false;
         for profile in raw_browser_profiles {
@@ -1074,13 +993,9 @@ pub fn load_manifest(path: &Path) -> Result<SessionManifest, String> {
                 return Err(format!("browser origins repeats '{origin}'"));
             }
         }
-        let desktop_applications =
-            validate_positive_pids("desktop applications", raw_desktop_applications)?;
+        let desktop_applications = validate_positive_pids("desktop applications", raw_desktop_applications)?;
         if version == 1 && !raw_applications.is_empty() {
-            return Err(
-                "application identity resources require capability manifest version 2 or later"
-                    .to_owned(),
-            );
+            return Err("application identity resources require capability manifest version 2 or later".to_owned());
         }
         let applications = validate_applications(raw_applications)?;
         let mut desktop_windows = HashSet::new();
@@ -1125,26 +1040,18 @@ pub fn load_manifest(path: &Path) -> Result<SessionManifest, String> {
         for change in raw_configuration_changes {
             let key = change.key.trim();
             if key.is_empty() || key == "capture_scope" {
-                return Err(
-                    "driver_configuration changes require a non-retired config key".to_owned(),
-                );
+                return Err("driver_configuration changes require a non-retired config key".to_owned());
             }
             if configuration_changes
                 .iter()
-                .any(|(existing_key, existing_value)| {
-                    existing_key == key && existing_value == &change.value
-                })
+                .any(|(existing_key, existing_value)| existing_key == key && existing_value == &change.value)
             {
-                return Err(format!(
-                    "driver_configuration changes repeats exact change '{key}'"
-                ));
+                return Err(format!("driver_configuration changes repeats exact change '{key}'"));
             }
             configuration_changes.push((key.to_owned(), change.value));
         }
         if version < 3 && !raw_computer_history_operations.is_empty() {
-            return Err(
-                "computer_history resources require capability manifest version 3".to_owned(),
-            );
+            return Err("computer_history resources require capability manifest version 3".to_owned());
         }
         let mut computer_history_operations = HashSet::new();
         for operation in raw_computer_history_operations {
@@ -1181,10 +1088,7 @@ pub fn load_manifest(path: &Path) -> Result<SessionManifest, String> {
                 "verify_state",
                 "get_desktop_state",
             ];
-            if let Some(tool) = ORIGIN_BYPASS_TOOLS
-                .iter()
-                .find(|tool| allow.contains(**tool))
-            {
+            if let Some(tool) = ORIGIN_BYPASS_TOOLS.iter().find(|tool| allow.contains(**tool)) {
                 return Err(format!(
                     "origin-scoped capability manifests cannot allow '{tool}' because it bypasses the typed browser origin adapter"
                 ));
@@ -1241,9 +1145,7 @@ fn validate_tools(section: &str, tools: Vec<String>) -> Result<HashSet<String>, 
             ));
         }
         if !validated.insert(canonical.clone()) {
-            return Err(format!(
-                "capability manifest {section}.tools repeats '{canonical}'"
-            ));
+            return Err(format!("capability manifest {section}.tools repeats '{canonical}'"));
         }
     }
     Ok(validated)
@@ -1271,9 +1173,7 @@ fn validate_positive_pids(section: &str, pids: Vec<i64>) -> Result<HashSet<i64>,
 }
 
 #[cfg(feature = "yaml")]
-fn validate_applications(
-    applications: Vec<RawApplicationResource>,
-) -> Result<Vec<ApplicationGrant>, String> {
+fn validate_applications(applications: Vec<RawApplicationResource>) -> Result<Vec<ApplicationGrant>, String> {
     let mut validated = Vec::new();
     for raw in applications {
         let bundle_id = raw
@@ -1285,30 +1185,20 @@ fn validate_applications(
             .map(|value| value.trim().to_owned())
             .filter(|value| !value.is_empty());
         if bundle_id.is_some() == executable.is_some() {
-            return Err(
-                "each application resource must declare exactly one of bundle_id or executable"
-                    .to_owned(),
-            );
+            return Err("each application resource must declare exactly one of bundle_id or executable".to_owned());
         }
         let executable = executable
             .map(|path| {
                 let path = Path::new(&path);
                 if !path.is_absolute() {
-                    return Err(
-                        "application executable identities must be canonical absolute paths"
-                            .to_owned(),
-                    );
+                    return Err("application executable identities must be canonical absolute paths".to_owned());
                 }
                 canonical_manifest_path(path)
             })
             .transpose()?;
         let all_windows = match raw.windows.as_deref().unwrap_or("all") {
             "all" => true,
-            other => {
-                return Err(format!(
-                    "unsupported application windows scope '{other}'; expected all"
-                ))
-            }
+            other => return Err(format!("unsupported application windows scope '{other}'; expected all")),
         };
         let terminate = match raw.terminate.as_deref().unwrap_or("deny") {
             "deny" => TerminationGrant::Deny,
@@ -1395,15 +1285,9 @@ fn validate_manifest_paths(section: &str, paths: Vec<String>) -> Result<HashSet<
             ));
         }
         if path.parent().is_none() {
-            return Err(format!(
-                "{section} path '{raw}' must not name a filesystem root"
-            ));
+            return Err(format!("{section} path '{raw}' must not name a filesystem root"));
         }
-        if trimmed.len()
-            > path
-                .components()
-                .next()
-                .map_or(0, |root| root.as_os_str().len())
+        if trimmed.len() > path.components().next().map_or(0, |root| root.as_os_str().len())
             && (trimmed.ends_with('/') || trimmed.ends_with('\\'))
         {
             return Err(format!(
@@ -1412,13 +1296,10 @@ fn validate_manifest_paths(section: &str, paths: Vec<String>) -> Result<HashSet<
         }
         let normalized = path.to_string_lossy().into_owned();
         if normalized != trimmed {
-            return Err(format!(
-                "{section} path '{raw}' must use its normalized spelling"
-            ));
+            return Err(format!("{section} path '{raw}' must use its normalized spelling"));
         }
-        let canonical = canonical_manifest_path(path).map_err(|error| {
-            format!("{section} path '{raw}' could not be resolved safely: {error}")
-        })?;
+        let canonical = canonical_manifest_path(path)
+            .map_err(|error| format!("{section} path '{raw}' could not be resolved safely: {error}"))?;
         if !validated.insert(canonical.clone()) {
             return Err(format!("{section} repeats path '{canonical}'"));
         }
@@ -1592,10 +1473,8 @@ fn canonical_manifest_path(path: &Path) -> Result<String, String> {
     let mut canonical = std::fs::canonicalize(existing).map_err(|error| error.to_string())?;
     for component in suffix.into_iter().rev() {
         let component_path = PathBuf::from(&component);
-        if !matches!(
-            component_path.components().next(),
-            Some(Component::Normal(_))
-        ) || component_path.components().count() != 1
+        if !matches!(component_path.components().next(), Some(Component::Normal(_)))
+            || component_path.components().count() != 1
         {
             return Err("path contains an unsafe component".to_owned());
         }
@@ -1609,12 +1488,9 @@ fn canonical_origin(raw: &str) -> Result<String, String> {
     if value == "about:blank" {
         return Ok(value.to_owned());
     }
-    let parsed =
-        url::Url::parse(value).map_err(|_| format!("invalid browser URL or origin '{raw}'"))?;
+    let parsed = url::Url::parse(value).map_err(|_| format!("invalid browser URL or origin '{raw}'"))?;
     if !matches!(parsed.scheme(), "http" | "https") {
-        return Err(format!(
-            "browser URL or origin '{raw}' must use http or https"
-        ));
+        return Err(format!("browser URL or origin '{raw}' must use http or https"));
     }
     let host = parsed
         .host_str()
@@ -1631,9 +1507,7 @@ fn canonical_origin(raw: &str) -> Result<String, String> {
 fn parse_duration(raw: &str) -> Result<Duration, String> {
     let value = raw.trim();
     if value.len() < 2 {
-        return Err(format!(
-            "invalid duration '{raw}'; use forms such as 30m or 8h"
-        ));
+        return Err(format!("invalid duration '{raw}'; use forms such as 30m or 8h"));
     }
     let (number, unit) = value.split_at(value.len() - 1);
     let number = number
@@ -1643,11 +1517,7 @@ fn parse_duration(raw: &str) -> Result<Duration, String> {
         "s" => number,
         "m" => number.saturating_mul(60),
         "h" => number.saturating_mul(60 * 60),
-        _ => {
-            return Err(format!(
-                "invalid duration unit in '{raw}'; expected s, m, or h"
-            ))
-        }
+        _ => return Err(format!("invalid duration unit in '{raw}'; expected s, m, or h")),
     };
     Ok(Duration::from_secs(seconds))
 }
@@ -1699,9 +1569,7 @@ ask:
     #[cfg(feature = "yaml")]
     #[test]
     fn version_three_removes_mode_and_ask_and_allows_optional_lifetimes() {
-        let loaded =
-            manifest("version: 3\nallow:\n  tools: [get_config]\ndeny:\n  tools: [page]\n")
-                .unwrap();
+        let loaded = manifest("version: 3\nallow:\n  tools: [get_config]\ndeny:\n  tools: [page]\n").unwrap();
         assert_eq!(loaded.version(), 3);
         assert_eq!(loaded.expires_unix_ms(), None);
         assert_eq!(loaded.idle_timeout(), None);
@@ -1715,11 +1583,9 @@ ask:
             .validate_for_mode(crate::authorization::PermissionMode::Bounded)
             .is_err());
 
-        assert!(
-            manifest("version: 3\nmode: bounded\nallow:\n  tools: [get_config]\n")
-                .unwrap_err()
-                .contains("must not declare mode")
-        );
+        assert!(manifest("version: 3\nmode: bounded\nallow:\n  tools: [get_config]\n")
+            .unwrap_err()
+            .contains("must not declare mode"));
         assert!(
             manifest("version: 3\nallow:\n  tools: [get_config]\nask:\n  tools: [page]\n")
                 .unwrap_err()
@@ -1779,9 +1645,7 @@ resources:
         );
         assert_eq!(
             launch(serde_json::json!({"launch_path": format!("{executable} --flag")})).unwrap_err(),
-            format!(
-                "launch_app launch_path '{executable} --flag' is outside the capability manifest"
-            )
+            format!("launch_app launch_path '{executable} --flag' is outside the capability manifest")
         );
 
         // A granted identity does not admit a second, platform-preferred one.
@@ -1817,10 +1681,8 @@ resources:
     #[cfg(feature = "yaml")]
     #[test]
     fn version_three_lifetimes_are_enforced_when_declared() {
-        let loaded = manifest(
-            "version: 3\nexpires_after: 1h\nidle_timeout: 5m\nallow:\n  tools: [get_config]\n",
-        )
-        .unwrap();
+        let loaded =
+            manifest("version: 3\nexpires_after: 1h\nidle_timeout: 5m\nallow:\n  tools: [get_config]\n").unwrap();
         assert!(loaded.expires_unix_ms().is_some());
         assert_eq!(loaded.idle_timeout(), Some(Duration::from_secs(5 * 60)));
         assert!(loaded
@@ -2027,9 +1889,7 @@ allow:
                 &serde_json::json!({"kind": "application_input", "pid": 42}),
             )
             .unwrap();
-        assert!(manifest
-            .authorize_browser_url("https://evil.example/redirect")
-            .is_err());
+        assert!(manifest.authorize_browser_url("https://evil.example/redirect").is_err());
     }
 
     #[cfg(feature = "yaml")]
@@ -2146,10 +2006,7 @@ allow:
             )
             .is_err());
         assert!(loaded
-            .authorize_protected_resource(
-                "private_observation",
-                &serde_json::json!({"kind": "display"}),
-            )
+            .authorize_protected_resource("private_observation", &serde_json::json!({"kind": "display"}),)
             .is_err());
 
         loaded
@@ -2336,10 +2193,7 @@ allow:
                     continue;
                 }
                 let error = loaded
-                    .authorize_protected_resource(
-                        "file_transfer_and_output",
-                        &resource_for(operation, &path).unwrap(),
-                    )
+                    .authorize_protected_resource("file_transfer_and_output", &resource_for(operation, &path).unwrap())
                     .unwrap_err();
                 assert!(
                     error.contains("denied by the capability manifest files.deny"),
@@ -2392,8 +2246,7 @@ allow:
                 "content_kind": content_kind,
             })
         };
-        let undeclared =
-            manifest("version: 3\nallow:\n  tools: [clipboard_read, clipboard_write]\n").unwrap();
+        let undeclared = manifest("version: 3\nallow:\n  tools: [clipboard_read, clipboard_write]\n").unwrap();
         assert_eq!(
             undeclared
                 .authorize_protected_resource("clipboard", &clipboard("write", "text"))
@@ -2413,11 +2266,7 @@ allow:
 "#,
         )
         .unwrap();
-        for (operation, content_kind) in [
-            ("read", "types"),
-            ("read", "text_and_types"),
-            ("write", "text"),
-        ] {
+        for (operation, content_kind) in [("read", "types"), ("read", "text_and_types"), ("write", "text")] {
             loaded
                 .authorize_protected_resource("clipboard", &clipboard(operation, content_kind))
                 .unwrap();
@@ -2502,9 +2351,7 @@ allow:
         let dir = tempfile::tempdir().unwrap();
         let link = dir.path().join("broken-output");
         symlink(dir.path().join("missing-target"), &link).unwrap();
-        let error =
-            validate_manifest_paths("files.write", vec![link.to_string_lossy().into_owned()])
-                .unwrap_err();
+        let error = validate_manifest_paths("files.write", vec![link.to_string_lossy().into_owned()]).unwrap_err();
         assert!(error.contains("broken symbolic link"));
     }
 
@@ -2559,12 +2406,8 @@ allow:
         assert!(is_windows_path_identity(r"\\?\C:\tools\app.exe"));
         assert!(is_windows_path_identity(r"\\server\share\app.exe"));
         // Package and bundle identities are not paths.
-        assert!(!is_windows_path_identity(
-            "Microsoft.WindowsNotepad_8wekyb3d8bbwe"
-        ));
-        assert!(!is_windows_path_identity(
-            "Microsoft.WindowsNotepad_8wekyb3d8bbwe!App"
-        ));
+        assert!(!is_windows_path_identity("Microsoft.WindowsNotepad_8wekyb3d8bbwe"));
+        assert!(!is_windows_path_identity("Microsoft.WindowsNotepad_8wekyb3d8bbwe!App"));
         assert!(!is_windows_path_identity("com.apple.Safari"));
         assert!(!is_windows_path_identity("chrome.exe"));
     }
@@ -2580,11 +2423,7 @@ allow:
             r"C:\Program Files\\Google\Chrome\Application\chrome.exe",
             r"  C:\Program Files\Google\Chrome\Application\chrome.exe  ",
         ] {
-            assert_eq!(
-                normalize_windows_executable_path(variant),
-                expected,
-                "{variant}"
-            );
+            assert_eq!(normalize_windows_executable_path(variant), expected, "{variant}");
         }
         assert_eq!(
             normalize_windows_executable_path(r"\\?\UNC\Server\Share\Tools\App.exe"),
@@ -2641,11 +2480,7 @@ allow:
             Some(GRANTED_CHROME),
         ));
         // Fail closed when the path cannot be resolved or is unusable.
-        assert!(!bundle_grant_matches(
-            GRANTED_CHROME,
-            Some(GRANTED_CHROME),
-            None
-        ));
+        assert!(!bundle_grant_matches(GRANTED_CHROME, Some(GRANTED_CHROME), None));
         assert!(!bundle_grant_matches(
             GRANTED_CHROME,
             Some(GRANTED_CHROME),
@@ -2662,21 +2497,9 @@ allow:
     fn package_and_bundle_identity_grants_still_match_the_claimed_identity() {
         let family = "Microsoft.WindowsNotepad_8wekyb3d8bbwe";
         assert!(bundle_grant_matches(family, Some(family), None));
-        assert!(!bundle_grant_matches(
-            family,
-            Some("Other.App_8wekyb3d8bbwe"),
-            None
-        ));
-        assert!(!bundle_grant_matches(
-            family,
-            None,
-            Some(r"C:\Windows\notepad.exe")
-        ));
-        assert!(bundle_grant_matches(
-            "com.apple.Safari",
-            Some("com.apple.Safari"),
-            None
-        ));
+        assert!(!bundle_grant_matches(family, Some("Other.App_8wekyb3d8bbwe"), None));
+        assert!(!bundle_grant_matches(family, None, Some(r"C:\Windows\notepad.exe")));
+        assert!(bundle_grant_matches("com.apple.Safari", Some("com.apple.Safari"), None));
         assert!(!bundle_grant_matches("com.apple.Safari", None, None));
     }
 
@@ -2717,30 +2540,18 @@ allow:
             ("desktop_input", "window_input"),
             ("desktop_input", "application_input"),
         ] {
-            let outcome = |fingerprint| {
-                loaded.authorize_protected_resource(adapter, &resource(kind, fingerprint))
-            };
+            let outcome = |fingerprint| loaded.authorize_protected_resource(adapter, &resource(kind, fingerprint));
             // The genuine program, in any spelling the OS may report.
             outcome(at(GRANTED_CHROME)).unwrap();
-            outcome(at(
-                r"\\?\C:\Program Files\Google\Chrome\Application\chrome.exe",
-            ))
-            .unwrap();
+            outcome(at(r"\\?\C:\Program Files\Google\Chrome\Application\chrome.exe")).unwrap();
             // A different program that only shares the file name.
-            assert!(
-                outcome(at(r"C:\Users\victim\chrome.exe")).is_err(),
-                "{adapter}/{kind}"
-            );
+            assert!(outcome(at(r"C:\Users\victim\chrome.exe")).is_err(), "{adapter}/{kind}");
             // No resolvable path: refused.
             assert!(
-                outcome(serde_json::json!({"pid": 42, "start_time": 1, "executable": null}))
-                    .is_err(),
+                outcome(serde_json::json!({"pid": 42, "start_time": 1, "executable": null})).is_err(),
                 "{adapter}/{kind}"
             );
-            assert!(
-                outcome(serde_json::Value::Null).is_err(),
-                "{adapter}/{kind}"
-            );
+            assert!(outcome(serde_json::Value::Null).is_err(), "{adapter}/{kind}");
         }
     }
 
@@ -2779,8 +2590,7 @@ resources:
             ("desktop_input", "window_input"),
             ("desktop_input", "application_input"),
         ] {
-            let outcome =
-                |extra| loaded.authorize_protected_resource(adapter, &resource(kind, extra));
+            let outcome = |extra| loaded.authorize_protected_resource(adapter, &resource(kind, extra));
             // The granted image, attested by the OS.
             outcome(serde_json::json!({
                 "fingerprint": attested(Some(&executable)),

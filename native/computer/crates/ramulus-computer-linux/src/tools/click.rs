@@ -14,28 +14,23 @@ use std::sync::Arc;
 use crate::routes::LinuxPointer as _;
 
 use super::impl_::{
-    apply_foreground_report, atspi_click_outcome_unknown, atspi_outcome_unknown,
-    attach_focus_guard, capture_admission_error, checked_element_local_coords,
-    coordinate_frame_schema, desktop_click_awaits_cursor_arrival, desktop_frame_requested,
-    desktop_frame_unmapped, desktop_input_space, desktop_to_window_local, element_is_menu_role,
-    element_needs_real_click, element_screen_center, emit_cursor_hook, foreground_budget,
-    foreground_hyprland_action, foreground_hyprland_refusal, foreground_structured,
-    hyprland_foreground, input_error_result, isolated_hyprland_action,
-    isolated_hyprland_background, isolated_hyprland_refusal, isolated_hyprland_result,
-    isolated_hyprland_task_error, named_session_cursor_key, non_ax_escalation, parse_mouse_button,
-    prepare_desktop_click_cursor, prove_token_element, push_evidence, refuse_if_disabled,
-    require_point_args, resolve_cursor_key, resolve_element_local_coords,
-    reveal_pointer_action_for, reveal_pointer_action_target_for, screenshot_scale,
-    spawn_blocking_bounded, spawn_isolated_hyprland, synthetic_pointer_is_dropped,
-    unavailable_chromium_background, unavailable_wayland_focused_input_background,
-    window_local_to_screen, window_scope_unproven_refusal, with_pixel_points,
-    x11_pixel_click_no_focus_steal, AimedPoint, CoordinateContext, PointerRoute, ToolState,
+    apply_foreground_report, atspi_click_outcome_unknown, atspi_outcome_unknown, attach_focus_guard,
+    capture_admission_error, checked_element_local_coords, coordinate_frame_schema,
+    desktop_click_awaits_cursor_arrival, desktop_frame_requested, desktop_frame_unmapped, desktop_input_space,
+    desktop_to_window_local, element_is_menu_role, element_needs_real_click, element_screen_center, emit_cursor_hook,
+    foreground_budget, foreground_hyprland_action, foreground_hyprland_refusal, foreground_structured,
+    hyprland_foreground, input_error_result, isolated_hyprland_action, isolated_hyprland_background,
+    isolated_hyprland_refusal, isolated_hyprland_result, isolated_hyprland_task_error, named_session_cursor_key,
+    non_ax_escalation, parse_mouse_button, prepare_desktop_click_cursor, prove_token_element, push_evidence,
+    refuse_if_disabled, require_point_args, resolve_cursor_key, resolve_element_local_coords,
+    reveal_pointer_action_for, reveal_pointer_action_target_for, screenshot_scale, spawn_blocking_bounded,
+    spawn_isolated_hyprland, synthetic_pointer_is_dropped, unavailable_chromium_background,
+    unavailable_wayland_focused_input_background, window_local_to_screen, window_scope_unproven_refusal,
+    with_pixel_points, x11_pixel_click_no_focus_steal, AimedPoint, CoordinateContext, PointerRoute, ToolState,
 };
 
 #[cfg(test)]
-use super::impl_::{
-    chromium_background_must_refuse, maps_indicate_gtk, stale_observed_element, token_element_for,
-};
+use super::impl_::{chromium_background_must_refuse, maps_indicate_gtk, stale_observed_element, token_element_for};
 
 /// A snapshot frame `(x, y, w, h)` as the overlay target rect, only when it
 /// is non-empty and actually contains the glide point (a redirected press or
@@ -43,12 +38,7 @@ use super::impl_::{
 fn frame_target_rect(bounds: Option<(i32, i32, u32, u32)>, sx: f64, sy: f64) -> Option<[f64; 4]> {
     let (x, y, w, h) = bounds?;
     let rect = [f64::from(x), f64::from(y), f64::from(w), f64::from(h)];
-    (w > 0
-        && h > 0
-        && sx >= rect[0]
-        && sy >= rect[1]
-        && sx <= rect[0] + rect[2]
-        && sy <= rect[1] + rect[3])
+    (w > 0 && h > 0 && sx >= rect[0] && sy >= rect[1] && sx <= rect[0] + rect[2] && sy <= rect[1] + rect[3])
         .then_some(rect)
 }
 
@@ -60,18 +50,18 @@ fn element_click_placement(
 ) -> Result<Option<(u64, f64, f64)>, ToolResult> {
     match placement {
         Ok(point) => Ok(Some(point)),
-        Err(error) if crate::atspi::is_window_membership_unproven(&error) => Err(
-            window_scope_unproven_refusal("click", xid.unwrap_or(0), &error.to_string()),
-        ),
+        Err(error) if crate::atspi::is_window_membership_unproven(&error) => Err(window_scope_unproven_refusal(
+            "click",
+            xid.unwrap_or(0),
+            &error.to_string(),
+        )),
         Err(_) => Ok(None),
     }
 }
 
 #[cfg(test)]
 mod token_window_scope_tests {
-    use super::{
-        element_click_placement, prove_token_element, stale_observed_element, token_element_for,
-    };
+    use super::{element_click_placement, prove_token_element, stale_observed_element, token_element_for};
     use crate::atspi::native::{window_element_membership, ObjectRef};
     use crate::atspi::snapshot::{cached_element, forget_window, update_snapshot, CachedElement};
     use crate::atspi::{AtspiIdentity, AtspiNode, Snapshots, TokenElement, WindowProof};
@@ -138,9 +128,7 @@ mod token_window_scope_tests {
         assert_eq!(refusal.is_error, Some(true));
         let structured = refusal.structured_content.as_ref().expect("structured");
         assert_eq!(structured["status"], "refused");
-        structured["refusal"]["code"]
-            .as_str()
-            .expect("refusal code")
+        structured["refusal"]["code"].as_str().expect("refusal code")
     }
 
     #[test]
@@ -148,12 +136,10 @@ mod token_window_scope_tests {
         // The membership walk no longer finds the element in window 2's scope.
         let proven = |membership: anyhow::Result<()>| membership.map(|()| WindowProof::Proven);
         let unproven = proven(window_element_membership(Some(0), None, || false));
-        let refusal =
-            token_element_for("click", 2, 3, observed("/a"), unproven).expect_err("refused");
+        let refusal = token_element_for("click", 2, 3, observed("/a"), unproven).expect_err("refused");
         assert_eq!(refusal_code(&refusal), "window_scope_unproven");
         let gone = proven(window_element_membership(None, Some(0), || true));
-        let refusal =
-            token_element_for("type_text", 2, 3, observed("/a"), gone).expect_err("refused");
+        let refusal = token_element_for("type_text", 2, 3, observed("/a"), gone).expect_err("refused");
         assert_eq!(refusal_code(&refusal), "window_scope_unproven");
         assert!(token_element_for("click", 2, 3, observed("/a"), Ok(WindowProof::Proven)).is_ok());
     }
@@ -164,10 +150,7 @@ mod token_window_scope_tests {
         let refusal = element_click_placement(unproven, Some(2)).expect_err("refused");
         assert_eq!(refusal_code(&refusal), "window_scope_unproven");
         // Any other lookup failure only skips the cursor glide.
-        let other = element_click_placement(
-            Err(anyhow::anyhow!("element exposes no Component interface")),
-            Some(2),
-        );
+        let other = element_click_placement(Err(anyhow::anyhow!("element exposes no Component interface")), Some(2));
         assert!(matches!(other, Ok(None)));
         assert!(matches!(
             element_click_placement(Ok((2, 10.0, 20.0)), Some(2)),
@@ -178,10 +161,7 @@ mod token_window_scope_tests {
     #[tokio::test]
     async fn a_target_without_an_element_token_needs_no_membership_walk() {
         let none = ResolvedElement::<CachedElement>::None;
-        assert!(matches!(
-            prove_token_element(1, &none, "click").await,
-            Ok(None)
-        ));
+        assert!(matches!(prove_token_element(1, &none, "click").await, Ok(None)));
     }
 
     #[test]
@@ -189,11 +169,10 @@ mod token_window_scope_tests {
         // Both windows' snapshots are retained: in the runtime store and in the
         // (pid, window) side index.
         let snapshots = Snapshots::new();
-        let tokens =
-            [(WINDOW_A, "/window_a/text"), (WINDOW_B, "/window_b/text")].map(|(window, path)| {
-                let payload = update_snapshot(PID, window, &[text_field(path)], &[]);
-                (snapshots.publish(PID as i32, window, payload), window, path)
-            });
+        let tokens = [(WINDOW_A, "/window_a/text"), (WINDOW_B, "/window_b/text")].map(|(window, path)| {
+            let payload = update_snapshot(PID, window, &[text_field(path)], &[]);
+            (snapshots.publish(PID as i32, window, payload), window, path)
+        });
         let mut pid_only = Vec::new();
         for (snapshot, window, path) in tokens {
             let args = serde_json::json!({ "element_token": token_for(snapshot, INDEX) });
@@ -207,10 +186,9 @@ mod token_window_scope_tests {
             };
             assert_eq!(window_id, window);
             // The fresh walk scoped to the window finds the observed identity.
-            let proof =
-                window_element_membership(Some(0), Some(0), || true).map(|()| WindowProof::Proven);
-            let token = token_element_for("type_text", window_id, element_index, element, proof)
-                .expect("membership proven");
+            let proof = window_element_membership(Some(0), Some(0), || true).map(|()| WindowProof::Proven);
+            let token =
+                token_element_for("type_text", window_id, element_index, element, proof).expect("membership proven");
             // Text, focus, value and scroll dispatch address this object.
             assert_eq!(token.object().expect("addressable").path, path);
             assert!(!token.may_reresolve, "a proven token never re-resolves");
@@ -227,8 +205,7 @@ mod token_window_scope_tests {
     fn only_an_unproven_session_may_re_resolve_a_token_index() {
         let proven = TokenElement::new(INDEX, observed("/window_b/text"), WindowProof::Proven);
         assert!(!proven.may_reresolve);
-        let unproven =
-            TokenElement::new(INDEX, observed("/window_b/text"), WindowProof::NotRequired);
+        let unproven = TokenElement::new(INDEX, observed("/window_b/text"), WindowProof::NotRequired);
         assert!(unproven.may_reresolve);
     }
 
@@ -279,10 +256,7 @@ async fn attach_focused_cell(mut result: ToolResult, pid: u32) -> ToolResult {
         .push(ramulus_computer_core::protocol::Content::text(format!(
             "focus: cell {name}"
         )));
-    let mut structured = result
-        .structured_content
-        .take()
-        .unwrap_or_else(|| json!({}));
+    let mut structured = result.structured_content.take().unwrap_or_else(|| json!({}));
     structured["focused_cell"] = json!(name);
     push_evidence(
         &mut structured,
@@ -305,12 +279,7 @@ fn coordinate_click_context(
     resolve_context()
 }
 
-fn element_click_prefers_ax(
-    hyprland_foreground: bool,
-    button: u8,
-    count: usize,
-    has_modifiers: bool,
-) -> bool {
+fn element_click_prefers_ax(hyprland_foreground: bool, button: u8, count: usize, has_modifiers: bool) -> bool {
     !has_modifiers && (!hyprland_foreground || (button == 1 && count == 1))
 }
 
@@ -374,11 +343,7 @@ fn atspi_input_that_may_have_landed_is_reported_without_a_retry_hint() {
             "accessibility",
         ),
         (
-            atspi_click_outcome_unknown(
-                "the point (4.0, 5.0)",
-                DeliveryMode::BackgroundPreferred,
-                &sent,
-            ),
+            atspi_click_outcome_unknown("the point (4.0, 5.0)", DeliveryMode::BackgroundPreferred, &sent),
             "accessibility",
         ),
         (
@@ -397,10 +362,7 @@ fn atspi_input_that_may_have_landed_is_reported_without_a_retry_hint() {
         assert!(structured.get("escalation").is_none(), "{structured}");
         assert!(structured.get("suggestion").is_none(), "{structured}");
         let text = wire["content"][0]["text"].as_str().unwrap();
-        assert!(
-            !text.contains("Retry this action with delivery_mode"),
-            "{text}"
-        );
+        assert!(!text.contains("Retry this action with delivery_mode"), "{text}");
         if route.is_empty() {
             assert_eq!(structured["effect"], "unknown");
             continue;
@@ -560,25 +522,17 @@ impl ClickTool {
                 // Web content is exempt: Chromium's GetAccessibleAtPoint
                 // answers with an unrelated `panel` for web elements, so it
                 // cannot vouch for (or against) the point.
-                let owned_ref = observed
-                    .object_ref
-                    .clone()
-                    .filter(|_| !observed.in_web_content);
+                let owned_ref = observed.object_ref.clone().filter(|_| !observed.in_web_content);
                 let (sx, sy, redirect_note) = if let Some(oref) = owned_ref {
-                    let (pid_c, oref_c, sx_i, sy_i) =
-                        (pid, oref, sx.round() as i32, sy.round() as i32);
+                    let (pid_c, oref_c, sx_i, sy_i) = (pid, oref, sx.round() as i32, sy.round() as i32);
                     let ownership = tokio::task::spawn_blocking(move || {
-                        crate::atspi::native::hit_test::point_ownership(
-                            pid_c, xid, &oref_c, sx_i, sy_i,
-                        )
+                        crate::atspi::native::hit_test::point_ownership(pid_c, xid, &oref_c, sx_i, sy_i)
                     })
                     .await
                     .unwrap_or(crate::atspi::native::hit_test::PointOwnership::Unknown);
                     match ownership {
                         crate::atspi::native::hit_test::PointOwnership::Redirect {
-                            target,
-                            screen_point,
-                            ..
+                            target, screen_point, ..
                         } => (
                             screen_point.0 as f64,
                             screen_point.1 as f64,
@@ -615,31 +569,25 @@ impl ClickTool {
                     .is_none()
                     .then(|| frame_target_rect(observed.bounds, sx, sy))
                     .flatten();
-                reveal_pointer_action_target_for(&self.state, cursor_id, sx, sy, true, target_rect)
-                    .await;
+                reveal_pointer_action_target_for(&self.state, cursor_id, sx, sy, true, target_rect).await;
                 let modifier_owned = modifiers.to_vec();
-                let result = spawn_blocking_bounded(
-                    "foreground element click",
-                    foreground_budget(0),
-                    move || {
-                        let modifier_refs: Vec<&str> =
-                            modifier_owned.iter().map(String::as_str).collect();
-                        crate::interaction::with_x11_foreground(
-                            xid,
-                            crate::input::ForegroundOptions::pointer(),
-                            crate::interaction::session_policy().click,
-                            || {
-                                crate::input::send_click_xtest_desktop_with_modifiers(
-                                    sx.round() as i32,
-                                    sy.round() as i32,
-                                    button,
-                                    count,
-                                    &modifier_refs,
-                                )
-                            },
-                        )
-                    },
-                )
+                let result = spawn_blocking_bounded("foreground element click", foreground_budget(0), move || {
+                    let modifier_refs: Vec<&str> = modifier_owned.iter().map(String::as_str).collect();
+                    crate::interaction::with_x11_foreground(
+                        xid,
+                        crate::input::ForegroundOptions::pointer(),
+                        crate::interaction::session_policy().click,
+                        || {
+                            crate::input::send_click_xtest_desktop_with_modifiers(
+                                sx.round() as i32,
+                                sy.round() as i32,
+                                button,
+                                count,
+                                &modifier_refs,
+                            )
+                        },
+                    )
+                })
                 .await;
                 let window_point = crate::x11::window_info(xid)
                     .map(|w| (sx.round() as i32 - w.x, sy.round() as i32 - w.y))
@@ -656,10 +604,7 @@ impl ClickTool {
                             } else {
                                 "; not verified — confirm with a screenshot.".to_owned()
                             },
-                            redirect_note
-                                .as_deref()
-                                .map(|n| format!(" ({n})."))
-                                .unwrap_or_default(),
+                            redirect_note.as_deref().map(|n| format!(" ({n}).")).unwrap_or_default(),
                             report.focus_note(),
                         ))
                         .with_structured(foreground_structured(
@@ -667,11 +612,7 @@ impl ClickTool {
                             report,
                             serde_json::Map::new(),
                         ));
-                        with_pixel_points(
-                            result,
-                            Some((sx.round() as i32, sy.round() as i32)),
-                            window_point,
-                        )
+                        with_pixel_points(result, Some((sx.round() as i32, sy.round() as i32)), window_point)
                     }
                     Ok(Err(e)) => input_error_result(e),
                     Err(e) => ToolResult::error(format!("Task error: {e}")),
@@ -690,11 +631,7 @@ impl ClickTool {
                         "reason": reason,
                     }));
                 };
-                if observed.object_ref.is_none()
-                    || button != 1
-                    || count != 1
-                    || !modifiers.is_empty()
-                {
+                if observed.object_ref.is_none() || button != 1 || count != 1 || !modifiers.is_empty() {
                     return ToolResult::error(format!(
                         "click: element [{idx}] (pid {pid}) has no usable on-screen bounds \
                          ({reason}); a real pointer click cannot reach it and this click \
@@ -716,18 +653,14 @@ impl ClickTool {
                     ramulus_computer_overlay::OverlayCommand::PinAbove(xid),
                 );
                 let observed_for_ax = observed.clone();
-                let result = spawn_blocking_bounded(
-                    "foreground element action",
-                    foreground_budget(0),
-                    move || {
-                        crate::interaction::with_x11_foreground(
-                            xid,
-                            crate::input::ForegroundOptions::pointer(),
-                            crate::interaction::session_policy().click,
-                            || crate::atspi::perform_action_observed(&observed_for_ax),
-                        )
-                    },
-                )
+                let result = spawn_blocking_bounded("foreground element action", foreground_budget(0), move || {
+                    crate::interaction::with_x11_foreground(
+                        xid,
+                        crate::input::ForegroundOptions::pointer(),
+                        crate::interaction::session_policy().click,
+                        || crate::atspi::perform_action_observed(&observed_for_ax),
+                    )
+                })
                 .await;
                 match result {
                     Ok(Ok(((action, suspected_noop, unacknowledged), report))) => {
@@ -778,12 +711,7 @@ impl ClickTool {
 /// whose element has no usable bounds. A `doAction` that failed after it was
 /// sent may have clicked, so it is an unknown outcome, never the
 /// "no input was sent" bounds refusal that invites a second click.
-fn foreground_ax_action_error(
-    pid: u32,
-    idx: usize,
-    reason: &str,
-    error: anyhow::Error,
-) -> ToolResult {
+fn foreground_ax_action_error(pid: u32, idx: usize, reason: &str, error: anyhow::Error) -> ToolResult {
     if crate::atspi::input_may_have_landed(&error) {
         return atspi_click_outcome_unknown(
             &format!("element [{idx}] (pid {pid})"),
@@ -829,10 +757,7 @@ fn a_boundless_foreground_click_whose_action_may_have_landed_is_not_refused() {
     assert_eq!(result.is_error, Some(true));
     let wire = serde_json::to_value(&result).unwrap();
     let structured = &wire["structuredContent"];
-    assert_ne!(
-        structured["code"], "element_bounds_unavailable",
-        "{structured}"
-    );
+    assert_ne!(structured["code"], "element_bounds_unavailable", "{structured}");
     assert_eq!(structured["effect"], "unverifiable");
     assert_eq!(structured["delivery"], json!({"mode": "unknown"}));
     assert!(structured.get("escalation").is_none(), "{structured}");
@@ -845,10 +770,7 @@ fn a_boundless_foreground_click_whose_action_may_have_landed_is_not_refused() {
     let unsent = anyhow::anyhow!("element has no Action interface");
     let refusal = foreground_ax_action_error(123, 4, "menu_closed", unsent);
     let wire = serde_json::to_value(&refusal).unwrap();
-    assert_eq!(
-        wire["structuredContent"]["code"],
-        "element_bounds_unavailable"
-    );
+    assert_eq!(wire["structuredContent"]["code"], "element_bounds_unavailable");
     assert_eq!(wire["structuredContent"]["effect"], "none");
 }
 
@@ -863,12 +785,7 @@ fn decide_foreground_element_placement(
 ) -> (Option<u64>, ForegroundElementPlacement) {
     let xid = xid_hint
         .or_else(|| placement.map(|(xid, ..)| xid).filter(|xid| *xid != 0))
-        .or_else(|| {
-            crate::x11::list_windows(Some(pid))
-                .into_iter()
-                .next()
-                .map(|w| w.xid)
-        });
+        .or_else(|| crate::x11::list_windows(Some(pid)).into_iter().next().map(|w| w.xid));
     // The object's own state decides whether it is on screen at all: a menu
     // item in a closed menu still answers a (stale or zero) extent.
     let showing = match crate::atspi::element_showing_observed(observed) {
@@ -885,10 +802,7 @@ fn decide_foreground_element_placement(
         return (
             xid,
             ForegroundElementPlacement::NoPoint {
-                reason: format!(
-                    "the {} is not showing (its menu or page is closed)",
-                    observed.role
-                ),
+                reason: format!("the {} is not showing (its menu or page is closed)", observed.role),
             },
         );
     }
@@ -901,9 +815,8 @@ fn decide_foreground_element_placement(
         );
     };
     let (px, py) = (sx.round() as i32, sy.round() as i32);
-    let inside = |w: &crate::x11::WindowInfo| {
-        px >= w.x && py >= w.y && px < w.x + w.width as i32 && py < w.y + w.height as i32
-    };
+    let inside =
+        |w: &crate::x11::WindowInfo| px >= w.x && py >= w.y && px < w.x + w.width as i32 && py < w.y + w.height as i32;
     if crate::x11::window_info(placed_xid).is_some_and(|w| inside(&w)) {
         return (
             xid,
@@ -1045,9 +958,7 @@ impl Tool for ClickTool {
             let n = click_train(u64::from(n));
             let space = match desktop_input_space().await {
                 Ok(space) => space,
-                Err(error) => {
-                    return ToolResult::error(format!("desktop-scope click failed: {error}"))
-                }
+                Err(error) => return ToolResult::error(format!("desktop-scope click failed: {error}")),
             };
             let (action_x, action_y) = if let Some(capture_id) = args.opt_str("capture_id") {
                 match crate::capture_action_frame::admit_desktop_click(
@@ -1080,17 +991,10 @@ impl Tool for ClickTool {
                 ),
                 async {
                     self.state.cursor_registry.set_enabled(&cursor_id, true);
-                    self.state.cursor_registry.update_position(
-                        &cursor_id,
-                        f64::from(overlay_x),
-                        f64::from(overlay_y),
-                    );
-                    emit_cursor_hook(
-                        &cursor_id,
-                        f64::from(overlay_x),
-                        f64::from(overlay_y),
-                        false,
-                    );
+                    self.state
+                        .cursor_registry
+                        .update_position(&cursor_id, f64::from(overlay_x), f64::from(overlay_y));
+                    emit_cursor_hook(&cursor_id, f64::from(overlay_x), f64::from(overlay_y), false);
                     crate::wayland::overlay::animate_and_wait(
                         cursor_id.clone(),
                         f64::from(overlay_x),
@@ -1193,17 +1097,13 @@ impl Tool for ClickTool {
             ramulus_computer_core::element_token::ResolvedElement::None => None,
         };
         let window_id_resolved: Option<u64> = match &resolved {
-            ramulus_computer_core::element_token::ResolvedElement::Element { window_id, .. } => {
-                Some(*window_id)
-            }
+            ramulus_computer_core::element_token::ResolvedElement::Element { window_id, .. } => Some(*window_id),
             ramulus_computer_core::element_token::ResolvedElement::None => window_id_arg,
         };
 
         if capture_id_arg.is_some() && elem_idx_resolved.is_some() {
-            return ToolResult::error(
-                "click.capture_id is only valid with x/y coordinates, not an element target.",
-            )
-            .with_structured(json!({ "code": "invalid_arguments" }));
+            return ToolResult::error("click.capture_id is only valid with x/y coordinates, not an element target.")
+                .with_structured(json!({ "code": "invalid_arguments" }));
         }
 
         if let Some(token) = token {
@@ -1228,12 +1128,7 @@ impl Tool for ClickTool {
                 tokio::task::spawn_blocking(move || -> anyhow::Result<(u64, f64, f64)> {
                     let (cx, cy) = element_screen_center(pid, &placed, xid_hint)?;
                     let xid = xid_hint
-                        .or_else(|| {
-                            crate::x11::list_windows(Some(pid))
-                                .into_iter()
-                                .next()
-                                .map(|w| w.xid)
-                        })
+                        .or_else(|| crate::x11::list_windows(Some(pid)).into_iter().next().map(|w| w.xid))
                         .unwrap_or(0);
                     Ok((xid, cx, cy))
                 }),
@@ -1252,14 +1147,10 @@ impl Tool for ClickTool {
             // window and XTest-click the element's screen centre. No AT-SPI
             // action, no second tree walk. Element bounds come from the
             // (bounded) placement above.
-            if delivery.is_foreground()
-                && !crate::wayland::is_wayland()
-                && !hyprland_foreground(delivery)
-            {
+            if delivery.is_foreground() && !crate::wayland::is_wayland() && !hyprland_foreground(delivery) {
                 return self
                     .foreground_element_click(
-                        &cursor_id, pid, idx, &observed, xid_hint, placement, button, count,
-                        &modifiers,
+                        &cursor_id, pid, idx, &observed, xid_hint, placement, button, count, &modifiers,
                     )
                     .await;
             }
@@ -1287,9 +1178,7 @@ impl Tool for ClickTool {
             // for offscreen controls; other pointer gestures need raw input.
             let foreground_hyprland = hyprland_foreground(delivery);
             if foreground_hyprland && window_id_resolved.is_none() {
-                return foreground_hyprland_refusal(
-                    "an exact window_id or window-bound element token is required",
-                );
+                return foreground_hyprland_refusal("an exact window_id or window-bound element token is required");
             }
             // An AT-SPI action can open a menu or press a button, but it cannot
             // give an entry / spin button / slider the widget focus a following
@@ -1313,10 +1202,9 @@ impl Tool for ClickTool {
             let menu_entry_on_screen = real_pointer && element_is_menu_role(&observed.role) && {
                 // A bounded D-Bus round-trip: off the runtime thread.
                 let observed_for_state = observed.clone();
-                let showing = tokio::task::spawn_blocking(move || {
-                    crate::atspi::element_showing_observed(&observed_for_state)
-                })
-                .await;
+                let showing =
+                    tokio::task::spawn_blocking(move || crate::atspi::element_showing_observed(&observed_for_state))
+                        .await;
                 !matches!(showing, Ok(Ok(false)))
             };
             let real_click_role = real_pointer && (needs_real_click || menu_entry_on_screen);
@@ -1335,14 +1223,7 @@ impl Tool for ClickTool {
                     crate::input::delivery::BackgroundUnavailable::FocusedInputOnly,
                 );
             }
-            if !real_click_role
-                && element_click_prefers_ax(
-                    foreground_hyprland,
-                    button,
-                    count,
-                    !modifiers.is_empty(),
-                )
-            {
+            if !real_click_role && element_click_prefers_ax(foreground_hyprland, button, count, !modifiers.is_empty()) {
                 let observed_for_ax = observed.clone();
                 let guard_pid = (!delivery.is_foreground()).then_some(pid);
                 let ax_result = match tokio::time::timeout(
@@ -1355,8 +1236,7 @@ impl Tool for ClickTool {
                             Some(pid) => crate::input::focus_guard::guarded(Some(pid), || {
                                 crate::atspi::perform_action_observed(&observed_for_ax)
                             }),
-                            None => crate::atspi::perform_action_observed(&observed_for_ax)
-                                .map(|value| (value, None)),
+                            None => crate::atspi::perform_action_observed(&observed_for_ax).map(|value| (value, None)),
                         }
                     }),
                 )
@@ -1380,8 +1260,7 @@ impl Tool for ClickTool {
                         );
                     }
                     return attach_focus_guard(
-                        ToolResult::text(format!("Clicked element [{idx}] (pid {pid})."))
-                            .with_structured(structured),
+                        ToolResult::text(format!("Clicked element [{idx}] (pid {pid}).")).with_structured(structured),
                         guard.as_ref(),
                     );
                 }
@@ -1409,11 +1288,7 @@ impl Tool for ClickTool {
                 // pointer click on top of it would click twice.
                 if let Ok(Err(error)) = &ax_result {
                     if crate::atspi::input_may_have_landed(error) {
-                        return atspi_click_outcome_unknown(
-                            &format!("element [{idx}] (pid {pid})"),
-                            delivery,
-                            error,
-                        );
+                        return atspi_click_outcome_unknown(&format!("element [{idx}] (pid {pid})"), delivery, error);
                     }
                 }
             }
@@ -1422,21 +1297,13 @@ impl Tool for ClickTool {
                     return foreground_hyprland_refusal("modified clicks are unsupported");
                 }
                 let Some(xid) = window_id_resolved else {
-                    return foreground_hyprland_refusal(
-                        "an exact window_id or window-bound element token is required",
-                    );
+                    return foreground_hyprland_refusal("an exact window_id or window-bound element token is required");
                 };
-                let point = tokio::task::spawn_blocking(move || {
-                    resolve_element_local_coords(pid, &token, Some(xid))
-                })
-                .await;
+                let point =
+                    tokio::task::spawn_blocking(move || resolve_element_local_coords(pid, &token, Some(xid))).await;
                 let (x, y) = match point {
                     Ok(Ok((_, x, y))) => (x, y),
-                    _ => {
-                        return foreground_hyprland_refusal(
-                            "could not resolve exact element coordinates",
-                        )
-                    }
+                    _ => return foreground_hyprland_refusal("could not resolve exact element coordinates"),
                 };
                 return foreground_hyprland_action(
                     &args,
@@ -1459,30 +1326,27 @@ impl Tool for ClickTool {
                     );
                 }
                 let Some(exact_xid) = window_id_resolved else {
-                    return isolated_hyprland_refusal(
-                        "an exact window_id or window-bound element token is required",
-                    );
+                    return isolated_hyprland_refusal("an exact window_id or window-bound element token is required");
                 };
                 let owner = named_session_cursor_key(&args);
-                let (_cancellation, dispatch) =
-                    match spawn_isolated_hyprland(&args, move |cancellation| {
-                        let (_, x, y) = resolve_element_local_coords(pid, &token, Some(exact_xid))?;
-                        crate::wayland::hyprland_input::execute(
-                            owner,
-                            pid,
-                            exact_xid,
-                            crate::wayland::hyprland_input::Action::Click {
-                                x,
-                                y,
-                                button: u32::from(button),
-                                count,
-                            },
-                            cancellation,
-                        )
-                    }) {
-                        Ok(dispatch) => dispatch,
-                        Err(refusal) => return refusal,
-                    };
+                let (_cancellation, dispatch) = match spawn_isolated_hyprland(&args, move |cancellation| {
+                    let (_, x, y) = resolve_element_local_coords(pid, &token, Some(exact_xid))?;
+                    crate::wayland::hyprland_input::execute(
+                        owner,
+                        pid,
+                        exact_xid,
+                        crate::wayland::hyprland_input::Action::Click {
+                            x,
+                            y,
+                            button: u32::from(button),
+                            count,
+                        },
+                        cancellation,
+                    )
+                }) {
+                    Ok(dispatch) => dispatch,
+                    Err(refusal) => return refusal,
+                };
                 return match dispatch.await {
                     Ok(result) => isolated_hyprland_result(result),
                     Err(error) => isolated_hyprland_task_error(error, false),
@@ -1534,8 +1398,8 @@ impl Tool for ClickTool {
                     // ignore a targeted XSendEvent; limiting XTest to modified
                     // clicks made those rows addressable but not selectable.
                     if delivery.is_foreground() && !crate::wayland::is_wayland() {
-                        let (_, sx, sy) = placement
-                            .ok_or_else(|| anyhow::anyhow!("element screen bounds unavailable"))?;
+                        let (_, sx, sy) =
+                            placement.ok_or_else(|| anyhow::anyhow!("element screen bounds unavailable"))?;
                         crate::interaction::with_x11_foreground(
                             xid2,
                             crate::input::ForegroundOptions::pointer(),
@@ -1687,8 +1551,7 @@ impl Tool for ClickTool {
                         .zoom_context(&args, pid, Some(xid))
                         .map(CoordinateContext::Zoom)
                 } else {
-                    screenshot_scale(&self.state, &args, pid, Some(xid))
-                        .map(CoordinateContext::Screenshot)
+                    screenshot_scale(&self.state, &args, pid, Some(xid)).map(CoordinateContext::Screenshot)
                 }
             }) {
                 Ok(context) => context,
@@ -1730,10 +1593,7 @@ impl Tool for ClickTool {
         } else {
             None
         };
-        let glide_target = if let Some(AimedPoint {
-            point: (sx, sy), ..
-        }) = wayland_output_point
-        {
+        let glide_target = if let Some(AimedPoint { point: (sx, sy), .. }) = wayland_output_point {
             Some((sx as f64, sy as f64))
         } else {
             tokio::task::spawn_blocking(move || window_local_to_screen(xid, x, y))
@@ -1746,8 +1606,7 @@ impl Tool for ClickTool {
         }
 
         let (xi, yi) = (x as i32, y as i32);
-        let pixel_screen_point =
-            glide_target.map(|(sx, sy)| (sx.round() as i32, sy.round() as i32));
+        let pixel_screen_point = glide_target.map(|(sx, sy)| (sx.round() as i32, sy.round() as i32));
         let aimed = wayland_output_point.unwrap_or_else(|| (xi, yi).into());
         let (output_x, output_y) = aimed.point;
         if hyprland_foreground(delivery) {
@@ -1772,9 +1631,7 @@ impl Tool for ClickTool {
         }
         if isolated_background {
             if !modifiers.is_empty() {
-                return isolated_hyprland_refusal(
-                    "modified clicks are unsupported by isolated input",
-                );
+                return isolated_hyprland_refusal("modified clicks are unsupported by isolated input");
             }
             if button == 1 && count == 1 {
                 let semantic = tokio::task::spawn_blocking(move || {
@@ -1783,19 +1640,13 @@ impl Tool for ClickTool {
                 .await;
                 match &semantic {
                     Ok(Ok(Some(_))) => {
-                        return ToolResult::text("Dispatched AT-SPI click.").with_structured(
-                            json!({
-                                "path": "wayland_atspi", "verified": false, "effect": "unverifiable"
-                            }),
-                        );
+                        return ToolResult::text("Dispatched AT-SPI click.").with_structured(json!({
+                            "path": "wayland_atspi", "verified": false, "effect": "unverifiable"
+                        }));
                     }
                     // Sent and failed: an isolated pointer click would click twice.
                     Ok(Err(error)) if crate::atspi::input_may_have_landed(error) => {
-                        return atspi_click_outcome_unknown(
-                            &format!("the point ({x:.1}, {y:.1})"),
-                            delivery,
-                            error,
-                        );
+                        return atspi_click_outcome_unknown(&format!("the point ({x:.1}, {y:.1})"), delivery, error);
                     }
                     _ => {}
                 }
@@ -1978,12 +1829,7 @@ impl Tool for ClickTool {
         } else {
             "background"
         };
-        if chromium_atspi_only
-            && !matches!(
-                &result,
-                Ok(Ok(("background_unavailable_chromium", _, _, _)))
-            )
-        {
+        if chromium_atspi_only && !matches!(&result, Ok(Ok(("background_unavailable_chromium", _, _, _)))) {
             if let Some(capture_id) = capture_id_arg.as_deref() {
                 // Dispatched (or failed after dispatch): the capture is spent
                 // exactly as a plain admission would have spent it.
@@ -2000,17 +1846,11 @@ impl Tool for ClickTool {
         }
         let outcome = match result {
             Ok(Err(error)) if crate::atspi::input_may_have_landed(&error) => {
-                atspi_click_outcome_unknown(
-                    &format!("the point ({x:.1}, {y:.1})"),
-                    delivery,
-                    &error,
-                )
+                atspi_click_outcome_unknown(&format!("the point ({x:.1}, {y:.1})"), delivery, &error)
             }
-            Ok(Ok(("background_unavailable", _, _, _))) => {
-                crate::input::delivery::background_unavailable_error(
-                    crate::input::delivery::BackgroundUnavailable::FocusedInputOnly,
-                )
-            }
+            Ok(Ok(("background_unavailable", _, _, _))) => crate::input::delivery::background_unavailable_error(
+                crate::input::delivery::BackgroundUnavailable::FocusedInputOnly,
+            ),
             Ok(Ok(("background_unavailable_chromium", _, _, _))) => {
                 crate::input::delivery::background_unavailable_error(
                     crate::input::delivery::BackgroundUnavailable::ChromiumInput,
@@ -2107,10 +1947,7 @@ mod click_button_schema_tests {
             .expect("button.description present");
         let lc = desc.to_ascii_lowercase();
         assert!(lc.contains("left"), "description should mention default");
-        assert!(
-            lc.contains("wayland"),
-            "description should call out wayland fallback"
-        );
+        assert!(lc.contains("wayland"), "description should call out wayland fallback");
     }
 
     #[test]

@@ -74,10 +74,7 @@ impl Tool for ZoomTool {
             None => return ToolResult::error("Missing required integer field window_id."),
         };
         use ramulus_computer_core::tool_args::ArgsExt;
-        let coerce = |k: &str| {
-            args.opt_f64(k)
-                .or_else(|| args.opt_i64(k).map(|i| i as f64))
-        };
+        let coerce = |k: &str| args.opt_f64(k).or_else(|| args.opt_i64(k).map(|i| i as f64));
         let (x1, y1, x2, y2) = match (coerce("x1"), coerce("y1"), coerce("x2"), coerce("y2")) {
             (Some(a), Some(b), Some(c), Some(d)) => (a, b, c, d),
             _ => return ToolResult::error("Missing required region coordinates (x1, y1, x2, y2)."),
@@ -98,14 +95,15 @@ impl Tool for ZoomTool {
         // ratio so the crop lands on the intended region; the zoom context then
         // holds native-pixel values, which is what `from_zoom` clicks expect.
         let session_id = args.opt_str("_session_id");
-        let (pid, screenshot) = match self.state.snapshots.screenshot_context_for_zoom(
-            requested_pid,
-            hwnd,
-            session_id.as_deref(),
-        ) {
-            Ok(context) => context,
-            Err(refusal) => return refusal,
-        };
+        let (pid, screenshot) =
+            match self
+                .state
+                .snapshots
+                .screenshot_context_for_zoom(requested_pid, hwnd, session_id.as_deref())
+            {
+                Ok(context) => context,
+                Err(refusal) => return refusal,
+            };
         let (nx1, ny1, nx2, ny2) = (
             x1 * screenshot.scale,
             y1 * screenshot.scale,
@@ -211,8 +209,7 @@ mod snapshot_coordinate_tests {
     fn resolver_refuses_cached_center_read_while_minimized() {
         use crate::uia::snapshot::{RetainedElement, SnapshotKind};
         use windows::Win32::UI::WindowsAndMessaging::{
-            GetSystemMetrics, SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN,
-            SM_YVIRTUALSCREEN,
+            GetSystemMetrics, SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN,
         };
         let (x, y, w, h) = unsafe {
             (

@@ -139,9 +139,7 @@ impl BackgroundUnavailable {
 /// Build the structured `background_unavailable` error returned when a
 /// `delivery_mode:"background"` injection has no Wayland backend. Mirrors the
 /// Windows silent-drop error so callers branch on `code` identically.
-pub fn background_unavailable_error(
-    reason: BackgroundUnavailable,
-) -> ramulus_computer_core::protocol::ToolResult {
+pub fn background_unavailable_error(reason: BackgroundUnavailable) -> ramulus_computer_core::protocol::ToolResult {
     let detail = reason.detail();
     ramulus_computer_core::delivery::background_unavailable_result(
         format!(
@@ -200,9 +198,7 @@ mod tests {
             .collect();
         assert_eq!(en, vec!["background", "foreground"]);
         assert_eq!(s["default"], "background");
-        let description = s["description"]
-            .as_str()
-            .expect("delivery_mode description");
+        let description = s["description"].as_str().expect("delivery_mode description");
         assert!(!description.contains("bring_to_front"));
     }
 }

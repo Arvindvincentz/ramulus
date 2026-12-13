@@ -37,8 +37,7 @@ impl KeyProvider for KeyringKeyProvider {
             Ok(bytes) => key(service, bytes),
             Err(KeyringError::NoEntry) => {
                 let mut bytes = Zeroizing::new(vec![0_u8; 32]);
-                getrandom::fill(&mut bytes)
-                    .map_err(|_| HistoryError::new(HistoryHealthCategory::KeyUnavailable))?;
+                getrandom::fill(&mut bytes).map_err(|_| HistoryError::new(HistoryHealthCategory::KeyUnavailable))?;
                 entry.set_secret(&bytes).map_err(map_keyring_error)?;
                 let verified = Zeroizing::new(entry.get_secret().map_err(map_keyring_error)?);
                 if verified.as_slice() != bytes.as_slice() {
@@ -57,9 +56,7 @@ impl KeyProvider for KeyringKeyProvider {
         }
         key(
             service.clone(),
-            Self::entry(&service)?
-                .get_secret()
-                .map_err(map_keyring_error)?,
+            Self::entry(&service)?.get_secret().map_err(map_keyring_error)?,
         )
     }
 
@@ -162,9 +159,7 @@ mod tests {
             KeyringKeyProvider::service("cua-driver-local").unwrap()
         );
         assert_eq!(
-            KeyringKeyProvider::service("../escape")
-                .unwrap_err()
-                .category,
+            KeyringKeyProvider::service("../escape").unwrap_err().category,
             HistoryHealthCategory::KeyUnavailable
         );
         assert_eq!(
@@ -172,15 +167,11 @@ mod tests {
             HistoryHealthCategory::KeyUnavailable
         );
         assert_eq!(
-            KeyringKeyProvider::service(&"a".repeat(65))
-                .unwrap_err()
-                .category,
+            KeyringKeyProvider::service(&"a".repeat(65)).unwrap_err().category,
             HistoryHealthCategory::KeyUnavailable
         );
         assert_eq!(
-            KeyringKeyProvider::service("caf\u{e9}")
-                .unwrap_err()
-                .category,
+            KeyringKeyProvider::service("caf\u{e9}").unwrap_err().category,
             HistoryHealthCategory::KeyUnavailable
         );
         assert!(KeyringKeyProvider::service(&"a".repeat(64)).is_ok());
@@ -193,10 +184,7 @@ mod tests {
             std::io::ErrorKind::PermissionDenied,
             "synthetic locked vault",
         )));
-        assert_eq!(
-            map_keyring_error(error).category,
-            HistoryHealthCategory::KeyLocked
-        );
+        assert_eq!(map_keyring_error(error).category, HistoryHealthCategory::KeyLocked);
     }
 
     #[test]
@@ -213,11 +201,7 @@ mod tests {
         let _cleanup = CredentialCleanup(entry);
         assert_eq!(created.bytes.len(), 32);
         assert_eq!(
-            provider
-                .load(&namespace, &created.reference)
-                .unwrap()
-                .bytes
-                .as_slice(),
+            provider.load(&namespace, &created.reference).unwrap().bytes.as_slice(),
             created.bytes.as_slice()
         );
         assert!(provider.references(&other_namespace).unwrap().is_empty());

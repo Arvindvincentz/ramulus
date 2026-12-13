@@ -2,8 +2,8 @@
 // Copyright (c) 2026 Cua AI, Inc.
 
 use ramulus_computer_core::capture_runtime::{
-    CaptureActionRequest, CapturePublication, CaptureService, CaptureTarget,
-    EncodedScreenshotDimensions, NativeActionDimensions, ScreenshotToActionTransform,
+    CaptureActionRequest, CapturePublication, CaptureService, CaptureTarget, EncodedScreenshotDimensions,
+    NativeActionDimensions, ScreenshotToActionTransform,
 };
 use serde_json::Value;
 
@@ -29,14 +29,8 @@ fn publish(
     let capture_id = service.publish(CapturePublication {
         png_bytes: png_bytes.to_vec(),
         target,
-        encoded_dimensions: EncodedScreenshotDimensions::new(
-            encoded_dimensions.0,
-            encoded_dimensions.1,
-        )?,
-        native_action_dimensions: NativeActionDimensions::new(
-            native_action_dimensions.0,
-            native_action_dimensions.1,
-        )?,
+        encoded_dimensions: EncodedScreenshotDimensions::new(encoded_dimensions.0, encoded_dimensions.1)?,
+        native_action_dimensions: NativeActionDimensions::new(native_action_dimensions.0, native_action_dimensions.1)?,
         screenshot_to_action,
         session_id: binding.session_id().into(),
         session_generation: binding.session_generation(),
@@ -87,10 +81,7 @@ pub fn publish_desktop(
 /// a `native` action frame. The resizer preserves aspect ratio before rounding
 /// each encoded axis, so both ratios are derived independently: a one-pixel
 /// rounded height must not skew Y coordinates.
-fn scaled_transform(
-    encoded: (u32, u32),
-    native: (u32, u32),
-) -> anyhow::Result<ScreenshotToActionTransform> {
+fn scaled_transform(encoded: (u32, u32), native: (u32, u32)) -> anyhow::Result<ScreenshotToActionTransform> {
     anyhow::ensure!(
         encoded.0 > 0 && encoded.1 > 0,
         "capture has an empty encoded frame: {}x{}",
@@ -99,9 +90,7 @@ fn scaled_transform(
     );
     let scale_x = f64::from(native.0) / f64::from(encoded.0);
     let scale_y = f64::from(native.1) / f64::from(encoded.1);
-    Ok(ScreenshotToActionTransform::new(
-        scale_x, 0.0, 0.0, scale_y, 0.0, 0.0,
-    )?)
+    Ok(ScreenshotToActionTransform::new(scale_x, 0.0, 0.0, scale_y, 0.0, 0.0)?)
 }
 
 /// Whether admitting a click spends its capture.
@@ -169,10 +158,7 @@ fn live_action_dimensions(target: &CaptureTarget) -> anyhow::Result<NativeAction
             } else {
                 crate::x11::window_belongs_to_pid(*window_id, *pid)
             };
-            anyhow::ensure!(
-                identity_matches,
-                "native window identity changed after capture"
-            );
+            anyhow::ensure!(identity_matches, "native window identity changed after capture");
             let png = crate::routes::routes().capture_window(*window_id, Some(*pid))?;
             crate::capture::png_dimensions_pub(&png)?
         }
@@ -291,8 +277,7 @@ mod tests {
 
     fn png(width: u32, height: u32, value: u8) -> Vec<u8> {
         let rgba = vec![value; (width * height * 4) as usize];
-        ramulus_computer_core::image_utils::encode_rgba_to_png(&rgba, width, height)
-            .expect("encode fixture")
+        ramulus_computer_core::image_utils::encode_rgba_to_png(&rgba, width, height).expect("encode fixture")
     }
 
     fn args(session: &str) -> Value {
@@ -341,16 +326,8 @@ mod tests {
     fn window_publication_digests_the_exact_returned_png() {
         let service = CaptureService::default();
         let delivered = png(2, 2, 0x41);
-        let id = publish_window(
-            &service,
-            &args("digest"),
-            &delivered,
-            41,
-            99,
-            (2, 2),
-            (4, 4),
-        )
-        .expect("publish window capture");
+        let id = publish_window(&service, &args("digest"), &delivered, 41, 99, (2, 2), (4, 4))
+            .expect("publish window capture");
         let binding = service.binding_from_args(&args("digest")).unwrap();
         let capture = service
             .read_for_perception(service.parse_capture_id(&id).unwrap(), &binding)
@@ -365,16 +342,7 @@ mod tests {
     fn target_mismatch_does_not_consume_but_successful_admission_does() {
         let service = CaptureService::default();
         let call_args = args("one-action");
-        let id = publish_window(
-            &service,
-            &call_args,
-            &png(10, 10, 0x22),
-            7,
-            11,
-            (10, 10),
-            (20, 20),
-        )
-        .unwrap();
+        let id = publish_window(&service, &call_args, &png(10, 10, 0x22), 7, 11, (10, 10), (20, 20)).unwrap();
 
         assert!(admit_window(&service, &call_args, &id, 7, 12, (2.0, 3.0), (20, 20)).is_err());
         assert_eq!(
@@ -400,16 +368,7 @@ mod tests {
     fn window_transform_preserves_each_rounded_axis() {
         let service = CaptureService::default();
         let call_args = args("rounding");
-        let id = publish_window(
-            &service,
-            &call_args,
-            &png(3, 2, 0x33),
-            8,
-            13,
-            (3, 2),
-            (5, 3),
-        )
-        .unwrap();
+        let id = publish_window(&service, &call_args, &png(3, 2, 0x33), 8, 13, (3, 2), (5, 3)).unwrap();
 
         let (x, y) = admit_window(&service, &call_args, &id, 8, 13, (1.0, 1.0), (5, 3)).unwrap();
         assert_eq!(x, 5.0 / 3.0);
@@ -424,10 +383,7 @@ mod tests {
 
         let refusal = admit_desktop(&service, &args("other"), &id, (2.0, 1.0), (4, 3))
             .expect_err("cross-session admission must fail");
-        assert_eq!(
-            admission_error_code(&refusal),
-            "capture_generation_mismatch"
-        );
+        assert_eq!(admission_error_code(&refusal), "capture_generation_mismatch");
         assert_eq!(
             admit_desktop(&service, &owner, &id, (2.0, 1.0), (4, 3)).unwrap(),
             (2.0, 1.0)
@@ -442,14 +398,7 @@ mod tests {
 
         let service = CaptureService::default();
         let call_args = args("hidpi");
-        let id = publish_desktop(
-            &service,
-            &call_args,
-            &png(logical.0, logical.1, 0x31),
-            logical,
-            logical,
-        )
-        .unwrap();
+        let id = publish_desktop(&service, &call_args, &png(logical.0, logical.1, 0x31), logical, logical).unwrap();
         assert_eq!(
             admit_desktop(&service, &call_args, &id, (800.0, 500.0), logical).unwrap(),
             (800.0, 500.0)
@@ -464,14 +413,7 @@ mod tests {
 
         let service = CaptureService::default();
         let call_args = args("multi-output");
-        let id = publish_desktop(
-            &service,
-            &call_args,
-            &png(logical.0, logical.1, 0x51),
-            logical,
-            logical,
-        )
-        .unwrap();
+        let id = publish_desktop(&service, &call_args, &png(logical.0, logical.1, 0x51), logical, logical).unwrap();
         // A point on the second output maps to the same frame coordinate.
         assert_eq!(
             admit_desktop(&service, &call_args, &id, (2000.0, 500.0), logical).unwrap(),
@@ -511,16 +453,7 @@ mod tests {
     fn live_resize_refuses_before_dispatch_without_consuming_capture() {
         let service = CaptureService::default();
         let call_args = args("resize");
-        let id = publish_window(
-            &service,
-            &call_args,
-            &png(4, 3, 0x44),
-            8,
-            13,
-            (4, 3),
-            (8, 6),
-        )
-        .unwrap();
+        let id = publish_window(&service, &call_args, &png(4, 3, 0x44), 8, 13, (4, 3), (8, 6)).unwrap();
         let mut dispatches = 0;
         let refusal = admit_window(&service, &call_args, &id, 8, 13, (1.25, 1.5), (9, 6));
         if refusal.is_ok() {
@@ -531,8 +464,7 @@ mod tests {
             .unwrap_err()
             .downcast_ref::<ramulus_computer_core::capture_runtime::CaptureActionError>()
             .is_some_and(|error| {
-                *error
-                == ramulus_computer_core::capture_runtime::CaptureActionError::NativeActionFrameMismatch
+                *error == ramulus_computer_core::capture_runtime::CaptureActionError::NativeActionFrameMismatch
             }));
         assert_eq!(
             admit_window(&service, &call_args, &id, 8, 13, (1.25, 1.5), (8, 6),).unwrap(),

@@ -8,9 +8,7 @@
 //! that must remain consistent across platforms and themes.
 
 use crate::{DeliveryModifier, TargetModifier};
-use tiny_skia::{
-    Color, FillRule, LineCap, LineJoin, Paint, Path, PathBuilder, Pixmap, Rect, Stroke, Transform,
-};
+use tiny_skia::{Color, FillRule, LineCap, LineJoin, Paint, Path, PathBuilder, Pixmap, Rect, Stroke, Transform};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BadgeGlyph {
@@ -86,14 +84,7 @@ fn rounded_rect(rect: Rect, radius: f32) -> Option<Path> {
         y + height - radius,
     );
     builder.line_to(x, y + radius);
-    builder.cubic_to(
-        x,
-        y + radius - radius * K,
-        x + radius - radius * K,
-        y,
-        x + radius,
-        y,
-    );
+    builder.cubic_to(x, y + radius - radius * K, x + radius - radius * K, y, x + radius, y);
     builder.close();
     builder.finish()
 }
@@ -140,12 +131,7 @@ fn circle_path(x: f32, y: f32, radius: f32) -> Option<Path> {
     PathBuilder::from_circle(x, y, radius)
 }
 
-pub(crate) fn paint_badge_chip(
-    pixmap: &mut Pixmap,
-    chip: BadgeChip,
-    session_fill: [u8; 4],
-    alpha: f32,
-) {
+pub(crate) fn paint_badge_chip(pixmap: &mut Pixmap, chip: BadgeChip, session_fill: [u8; 4], alpha: f32) {
     let alpha = alpha.clamp(0.0, 1.0);
     if alpha <= 0.0 {
         return;
@@ -158,10 +144,7 @@ pub(crate) fn paint_badge_chip(
     if chip.filled {
         pixmap.fill_path(
             &well,
-            &paint_color(
-                [session_fill[0], session_fill[1], session_fill[2], 220],
-                alpha,
-            ),
+            &paint_color([session_fill[0], session_fill[1], session_fill[2], 220], alpha),
             FillRule::Winding,
             Transform::identity(),
             None,
@@ -191,9 +174,7 @@ pub(crate) fn paint_badge_chip(
     match chip.glyph {
         BadgeGlyph::Background => {
             for (offset, opacity) in [(0.0, 0.58), (2.4 * scale, 1.0)] {
-                let Some(layer_rect) =
-                    Rect::from_xywh(left + offset, top + offset, 7.0 * scale, 7.0 * scale)
-                else {
+                let Some(layer_rect) = Rect::from_xywh(left + offset, top + offset, 7.0 * scale, 7.0 * scale) else {
                     continue;
                 };
                 if let Some(layer) = rounded_rect(layer_rect, 1.8 * scale) {
@@ -202,24 +183,18 @@ pub(crate) fn paint_badge_chip(
             }
         }
         BadgeGlyph::Foreground => {
-            let Some(window_rect) = Rect::from_xywh(left, top + scale, 10.0 * scale, 9.0 * scale)
-            else {
+            let Some(window_rect) = Rect::from_xywh(left, top + scale, 10.0 * scale, 9.0 * scale) else {
                 return;
             };
             if let Some(window) = rounded_rect(window_rect, 1.8 * scale) {
                 stroke_path(pixmap, &window, width, alpha);
             }
-            if let Some(title) = line_path(&[
-                (left + scale, top + 3.6 * scale),
-                (right - scale, top + 3.6 * scale),
-            ]) {
+            if let Some(title) = line_path(&[(left + scale, top + 3.6 * scale), (right - scale, top + 3.6 * scale)]) {
                 stroke_path(pixmap, &title, width, alpha);
             }
         }
         BadgeGlyph::Ax => {
-            if let Some(connectors) =
-                line_path(&[(cx, top + scale), (cx, cy), (left + scale, bottom - scale)])
-            {
+            if let Some(connectors) = line_path(&[(cx, top + scale), (cx, cy), (left + scale, bottom - scale)]) {
                 stroke_path(pixmap, &connectors, width, alpha);
             }
             if let Some(right_connector) = line_path(&[(cx, cy), (right - scale, bottom - scale)]) {
@@ -243,16 +218,8 @@ pub(crate) fn paint_badge_chip(
         }
         BadgeGlyph::Pixel => {
             for points in [
-                [
-                    (left, top + 3.0 * scale),
-                    (left, top),
-                    (left + 3.0 * scale, top),
-                ],
-                [
-                    (right - 3.0 * scale, top),
-                    (right, top),
-                    (right, top + 3.0 * scale),
-                ],
+                [(left, top + 3.0 * scale), (left, top), (left + 3.0 * scale, top)],
+                [(right - 3.0 * scale, top), (right, top), (right, top + 3.0 * scale)],
                 [
                     (right, bottom - 3.0 * scale),
                     (right, bottom),

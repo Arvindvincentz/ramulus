@@ -20,10 +20,8 @@ fn outer_frame_for_visible_request(
     let (visible_x, visible_y, visible_width, visible_height) = visible_before;
     let left = i64::from(visible_x) - i64::from(outer_x);
     let top = i64::from(visible_y) - i64::from(outer_y);
-    let right = i64::from(outer_x) + i64::from(outer_width)
-        - (i64::from(visible_x) + i64::from(visible_width));
-    let bottom = i64::from(outer_y) + i64::from(outer_height)
-        - (i64::from(visible_y) + i64::from(visible_height));
+    let right = i64::from(outer_x) + i64::from(outer_width) - (i64::from(visible_x) + i64::from(visible_width));
+    let bottom = i64::from(outer_y) + i64::from(outer_height) - (i64::from(visible_y) + i64::from(visible_height));
     let adjusted = (
         i64::from(requested_x) - left,
         i64::from(requested_y) - top,
@@ -34,8 +32,7 @@ fn outer_frame_for_visible_request(
         return Err("visible-frame adjustment produced a non-positive outer size".to_owned());
     }
     let to_i32 = |value: i64| {
-        i32::try_from(value)
-            .map_err(|_| "visible-frame adjustment exceeded Windows coordinate range".to_owned())
+        i32::try_from(value).map_err(|_| "visible-frame adjustment exceeded Windows coordinate range".to_owned())
     };
     Ok((
         to_i32(adjusted.0)?,
@@ -53,8 +50,8 @@ static SET_WINDOW_FRAME_DEF: std::sync::OnceLock<ToolDef> = std::sync::OnceLock:
 impl Tool for SetWindowFrameTool {
     fn def(&self) -> &ToolDef {
         SET_WINDOW_FRAME_DEF.get_or_init(|| {
-            let contract = ramulus_computer_contract::tool_contract("set_window_frame")
-                .expect("set_window_frame contract");
+            let contract =
+                ramulus_computer_contract::tool_contract("set_window_frame").expect("set_window_frame contract");
             ToolDef {
                 name: contract.name,
                 description: contract.description,
@@ -70,8 +67,8 @@ impl Tool for SetWindowFrameTool {
     async fn invoke(&self, args: Value) -> ToolResult {
         use ramulus_computer_contract::SetWindowFrameInput;
         use ramulus_computer_core::action_record::{
-            effect_from_value_readback, ActionEvidence, ActionExecutionRecord, ActionTransport,
-            ActualDelivery, EvidenceKind, RequestedDelivery,
+            effect_from_value_readback, ActionEvidence, ActionExecutionRecord, ActionTransport, ActualDelivery,
+            EvidenceKind, RequestedDelivery,
         };
 
         let input: SetWindowFrameInput =
@@ -84,20 +81,14 @@ impl Tool for SetWindowFrameTool {
                 Foundation::{HWND, RECT},
                 Graphics::Dwm::{DwmGetWindowAttribute, DWMWA_EXTENDED_FRAME_BOUNDS},
                 UI::WindowsAndMessaging::{
-                    GetWindowRect, GetWindowThreadProcessId, IsIconic, IsWindow, IsZoomed,
-                    SetWindowPos, SWP_NOACTIVATE, SWP_NOZORDER,
+                    GetWindowRect, GetWindowThreadProcessId, IsIconic, IsWindow, IsZoomed, SetWindowPos,
+                    SWP_NOACTIVATE, SWP_NOZORDER,
                 },
             };
 
             let values = [input.x, input.y, input.width, input.height];
-            if values.iter().any(|value| !value.is_finite())
-                || input.width <= 0.0
-                || input.height <= 0.0
-            {
-                return Err(
-                    "x/y must be finite and width/height must be finite positive numbers"
-                        .to_owned(),
-                );
+            if values.iter().any(|value| !value.is_finite()) || input.width <= 0.0 || input.height <= 0.0 {
+                return Err("x/y must be finite and width/height must be finite positive numbers".to_owned());
             }
             let to_i32 = |name: &str, value: f64| -> Result<i32, String> {
                 let rounded = value.round();
@@ -138,10 +129,7 @@ impl Tool for SetWindowFrameTool {
                     input.window_id
                 ));
             }
-            let read_frames = |hwnd: HWND| -> Result<
-                ((i32, i32, i32, i32), (i32, i32, i32, i32)),
-                String,
-            > {
+            let read_frames = |hwnd: HWND| -> Result<((i32, i32, i32, i32), (i32, i32, i32, i32)), String> {
                 let mut outer = RECT::default();
                 unsafe { GetWindowRect(hwnd, &mut outer) }
                     .map_err(|error| format!("could not read the current window frame: {error}"))?;
@@ -175,8 +163,7 @@ impl Tool for SetWindowFrameTool {
             };
             let (outer_before, before) = read_frames(hwnd)?;
             let requested = (x, y, width, height);
-            let outer_requested =
-                outer_frame_for_visible_request(requested, outer_before, before)?;
+            let outer_requested = outer_frame_for_visible_request(requested, outer_before, before)?;
             let mutation_error = unsafe {
                 SetWindowPos(
                     hwnd,
@@ -202,13 +189,7 @@ impl Tool for SetWindowFrameTool {
                 std::thread::sleep(std::time::Duration::from_millis(40));
             }
             let changed = observed.is_some_and(|observed| before != observed);
-            Ok((
-                requested,
-                outer_requested,
-                observed,
-                changed,
-                mutation_error,
-            ))
+            Ok((requested, outer_requested, observed, changed, mutation_error))
         })
         .await;
 
@@ -216,9 +197,7 @@ impl Tool for SetWindowFrameTool {
             Ok(Ok(outcome)) => outcome,
             Ok(Err(error)) => return ToolResult::error(format!("set_window_frame: {error}")),
             Err(error) => {
-                return ToolResult::error(format!(
-                    "set_window_frame: blocking task failed: {error}"
-                ));
+                return ToolResult::error(format!("set_window_frame: blocking task failed: {error}"));
             }
         };
         let confirmed = observed == Some(requested);
@@ -260,12 +239,7 @@ mod set_window_frame_geometry_tests {
     #[test]
     fn compensates_for_invisible_resize_borders() {
         assert_eq!(
-            outer_frame_for_visible_request(
-                (65, 52, 872, 626),
-                (40, 40, 886, 633),
-                (47, 40, 872, 626),
-            )
-            .unwrap(),
+            outer_frame_for_visible_request((65, 52, 872, 626), (40, 40, 886, 633), (47, 40, 872, 626),).unwrap(),
             (58, 52, 886, 633)
         );
     }
@@ -273,12 +247,7 @@ mod set_window_frame_geometry_tests {
     #[test]
     fn leaves_outer_request_unchanged_when_dwm_bounds_are_unavailable() {
         assert_eq!(
-            outer_frame_for_visible_request(
-                (-25, 10, 640, 480),
-                (20, 30, 800, 600),
-                (20, 30, 800, 600),
-            )
-            .unwrap(),
+            outer_frame_for_visible_request((-25, 10, 640, 480), (20, 30, 800, 600), (20, 30, 800, 600),).unwrap(),
             (-25, 10, 640, 480)
         );
     }

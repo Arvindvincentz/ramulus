@@ -129,8 +129,7 @@ mod tests {
     #[test]
     fn other_values_are_invalid() {
         for value in [json!(null), json!("off"), json!(0), json!(true)] {
-            let (_, structured) =
-                from_args("click", &json!({"post_action_wait": value})).unwrap_err();
+            let (_, structured) = from_args("click", &json!({"post_action_wait": value})).unwrap_err();
             assert_eq!(structured["code"], "invalid_arguments", "{value}");
         }
     }

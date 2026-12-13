@@ -13,9 +13,9 @@
 
 use async_trait::async_trait;
 use ramulus_computer_core::health_report::{
-    CheckData, CheckEntry, HealthCheckProvider, NAME_AX_CAPABILITY, NAME_BINARY_VERSION,
-    NAME_BUNDLE_IDENTITY, NAME_PLATFORM_SUPPORTED, NAME_SCREEN_CAPTURE_CAPABILITY,
-    NAME_SESSION_ACTIVE, NAME_TCC_ACCESSIBILITY, NAME_TCC_SCREEN_RECORDING,
+    CheckData, CheckEntry, HealthCheckProvider, NAME_AX_CAPABILITY, NAME_BINARY_VERSION, NAME_BUNDLE_IDENTITY,
+    NAME_PLATFORM_SUPPORTED, NAME_SCREEN_CAPTURE_CAPABILITY, NAME_SESSION_ACTIVE, NAME_TCC_ACCESSIBILITY,
+    NAME_TCC_SCREEN_RECORDING,
 };
 
 /// Doctor entry that surfaces which wlroots manager globals the running
@@ -75,13 +75,11 @@ impl HealthCheckProvider for LinuxHealthProvider {
 pub(crate) fn check_platform_supported() -> CheckEntry {
     let arch = arch_label();
     let os_version = os_release_pretty_name().unwrap_or_else(|| "Linux".to_owned());
-    CheckEntry::pass(NAME_PLATFORM_SUPPORTED, format!("{os_version} ({arch})")).with_data(
-        CheckData {
-            os_version: Some(os_version),
-            architecture: Some(arch.to_owned()),
-            ..Default::default()
-        },
-    )
+    CheckEntry::pass(NAME_PLATFORM_SUPPORTED, format!("{os_version} ({arch})")).with_data(CheckData {
+        os_version: Some(os_version),
+        architecture: Some(arch.to_owned()),
+        ..Default::default()
+    })
 }
 
 fn skip_not_applicable(name: &str) -> CheckEntry {
@@ -93,9 +91,7 @@ async fn check_ax_capability() -> CheckEntry {
     // `org.a11y.Bus` being reachable on the session bus. Falls back to X11
     // reachability for X / XWayland sessions.
     if is_wayland_session() {
-        let bus_ok = tokio::task::spawn_blocking(probe_a11y_bus)
-            .await
-            .unwrap_or(false);
+        let bus_ok = tokio::task::spawn_blocking(probe_a11y_bus).await.unwrap_or(false);
         if bus_ok {
             return CheckEntry::pass(
                 NAME_AX_CAPABILITY,
@@ -113,17 +109,13 @@ async fn check_ax_capability() -> CheckEntry {
     // Mirror the existing `check_permissions` Linux probe: X11
     // connectivity is the AX prerequisite (AT-SPI is over D-Bus, but
     // input/readback need an X server). Cheap and side-effect-free.
-    let x11_ok = tokio::task::spawn_blocking(probe_x11_connect)
-        .await
-        .unwrap_or(false);
+    let x11_ok = tokio::task::spawn_blocking(probe_x11_connect).await.unwrap_or(false);
     if x11_ok {
         // X11 input works, but AT-SPI *inspection* (get_window_state) also needs
         // org.a11y.Bus on the session bus. Probe it so we don't claim AX works
         // when the tree would come back empty — the DBUS_SESSION_BUS_ADDRESS-
         // unset / a11y-bridge-off case the daemon now auto-recovers at startup.
-        let a11y_ok = tokio::task::spawn_blocking(probe_a11y_bus)
-            .await
-            .unwrap_or(false);
+        let a11y_ok = tokio::task::spawn_blocking(probe_a11y_bus).await.unwrap_or(false);
         if a11y_ok {
             return CheckEntry::pass(
                 NAME_AX_CAPABILITY,
@@ -390,9 +382,7 @@ fn kwin_capture_first(kwin: &KwinSwitch) -> Option<CheckEntry> {
     let problem = match entry {
         KwinEntry::Current => None,
         KwinEntry::Missing => Some("There is no desktop entry for it".to_owned()),
-        KwinEntry::Other(path) => {
-            Some(format!("The desktop entry {path} names another executable"))
-        }
+        KwinEntry::Other(path) => Some(format!("The desktop entry {path} names another executable")),
         KwinEntry::Ungranted(path) => Some(format!(
             "The desktop entry {path} doesn't grant window management and ScreenShot2"
         )),
@@ -459,11 +449,7 @@ async fn check_wayland_backend() -> CheckEntry {
         remote_desktop_portal_reachable,
         target_activation_available(),
     );
-    if let Some(note) = tokio::task::spawn_blocking(compositor_note)
-        .await
-        .ok()
-        .flatten()
-    {
+    if let Some(note) = tokio::task::spawn_blocking(compositor_note).await.ok().flatten() {
         entry.message = format!("{} {note}", entry.message);
     }
     entry
@@ -560,9 +546,7 @@ fn classify_wayland_backend(
     if snap.foreign_toplevel && snap.screencopy && snap.wl_shm {
         return CheckEntry::pass(
             NAME_WAYLAND_BACKEND,
-            format!(
-                "Core wlroots manager globals available; some optional globals missing ({msg})."
-            ),
+            format!("Core wlroots manager globals available; some optional globals missing ({msg})."),
         );
     }
     CheckEntry::fail(
@@ -598,10 +582,7 @@ pub(crate) const START_ATSPI_BUS_HINT: &str = "Start the AT-SPI bus \
 #[cfg(target_os = "linux")]
 pub(crate) fn probe_a11y_bus() -> bool {
     use atspi::zbus;
-    let rt = match tokio::runtime::Builder::new_current_thread()
-        .enable_all()
-        .build()
-    {
+    let rt = match tokio::runtime::Builder::new_current_thread().enable_all().build() {
         Ok(rt) => rt,
         Err(_) => return false,
     };
@@ -675,8 +656,7 @@ fn portal_input_enabled() -> bool {
 
 #[cfg(target_os = "linux")]
 fn target_activation_available() -> bool {
-    crate::wayland::kwin_helper::available()
-        || crate::wayland::shell_helper::list_windows(None).is_some()
+    crate::wayland::kwin_helper::available() || crate::wayland::shell_helper::list_windows(None).is_some()
 }
 
 #[cfg(not(target_os = "linux"))]
@@ -729,9 +709,7 @@ fn probe_portal_remote_desktop() -> anyhow::Result<bool> {
         let rt = tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .build()
-            .map_err(|e| {
-                anyhow::anyhow!("failed to build tokio runtime for RemoteDesktop probe: {e}")
-            })?;
+            .map_err(|e| anyhow::anyhow!("failed to build tokio runtime for RemoteDesktop probe: {e}"))?;
 
         rt.block_on(async {
             let probe = tokio::time::timeout(crate::wayland::portal::PROBE_TIMEOUT, async {
@@ -747,10 +725,7 @@ fn probe_portal_remote_desktop() -> anyhow::Result<bool> {
                 Ok(Ok(_)) => Ok(true),
                 Ok(Err(e)) => {
                     let msg = format!("{e}");
-                    if msg.contains("ServiceUnknown")
-                        || msg.contains("NameHasNoOwner")
-                        || msg.contains("NotFound")
-                    {
+                    if msg.contains("ServiceUnknown") || msg.contains("NameHasNoOwner") || msg.contains("NotFound") {
                         Ok(false)
                     } else {
                         Err(anyhow::anyhow!("portal RemoteDesktop probe failed: {e}"))
@@ -817,11 +792,7 @@ mod tests {
     fn kwin_message(entry: KwinEntry) -> String {
         let entry = kwin_capture_first(&KwinSwitch::On(entry)).unwrap();
         assert_eq!(entry.status, CheckStatus::Pass);
-        assert!(
-            entry.message.contains("KWin ScreenShot2 first"),
-            "{}",
-            entry.message
-        );
+        assert!(entry.message.contains("KWin ScreenShot2 first"), "{}", entry.message);
         entry.message
     }
 
@@ -855,8 +826,7 @@ mod tests {
         let readable = wayland_x11_fallback_entry(X11RootRead::Readable).unwrap();
         assert_eq!(readable.status, CheckStatus::Pass);
         assert!(
-            readable.message.contains("falls back to X11")
-                && readable.message.contains("root window is readable"),
+            readable.message.contains("falls back to X11") && readable.message.contains("root window is readable"),
             "{}",
             readable.message
         );
@@ -865,12 +835,8 @@ mod tests {
         assert_eq!(unreadable.status, CheckStatus::Pass);
         assert!(
             unreadable.message.contains("WSLg")
-                && unreadable
-                    .message
-                    .contains("each frame has X11 windows only")
-                && unreadable
-                    .message
-                    .contains("native Wayland windows are missing"),
+                && unreadable.message.contains("each frame has X11 windows only")
+                && unreadable.message.contains("native Wayland windows are missing"),
             "{}",
             unreadable.message
         );
@@ -900,9 +866,7 @@ mod tests {
     fn kwin_capture_on_without_a_desktop_entry_says_to_turn_it_on_again() {
         let message = kwin_message(KwinEntry::Missing);
         assert!(
-            message.ends_with(&format!(
-                " There is no desktop entry for it, so {TURN_ON_AGAIN}"
-            )),
+            message.ends_with(&format!(" There is no desktop entry for it, so {TURN_ON_AGAIN}")),
             "{message}"
         );
     }
@@ -971,11 +935,7 @@ mod tests {
 
         assert_eq!(entry.status, CheckStatus::Fail);
         assert!(entry.message.contains("portal/libei"), "{}", entry.message);
-        assert!(entry
-            .hint
-            .as_deref()
-            .unwrap_or("")
-            .contains("xdg-desktop-portal"));
+        assert!(entry.hint.as_deref().unwrap_or("").contains("xdg-desktop-portal"));
     }
 
     #[test]
@@ -992,16 +952,8 @@ mod tests {
         let entry = classify_wayland_backend(&snap, true, true, false);
 
         assert_eq!(entry.status, CheckStatus::Fail);
-        assert!(
-            entry.message.contains("target-activation"),
-            "{}",
-            entry.message
-        );
-        assert!(
-            entry.message.contains("wrong application"),
-            "{}",
-            entry.message
-        );
+        assert!(entry.message.contains("target-activation"), "{}", entry.message);
+        assert!(entry.message.contains("wrong application"), "{}", entry.message);
     }
 
     #[tokio::test]
@@ -1009,10 +961,7 @@ mod tests {
         let provider = Arc::new(LinuxHealthProvider);
         let tool = HealthReportTool::new(provider);
         let result = tool.invoke(serde_json::json!({})).await;
-        assert!(
-            result.is_error.is_none(),
-            "health_report must never set isError"
-        );
+        assert!(result.is_error.is_none(), "health_report must never set isError");
         let structured = result.structured_content.expect("structured payload");
         assert_eq!(structured["platform"], "linux");
         assert_eq!(structured["schema_version"], "1");
@@ -1031,11 +980,7 @@ mod tests {
             .iter()
             .map(|c| (c["name"].as_str().unwrap(), c))
             .collect();
-        for name in [
-            NAME_TCC_ACCESSIBILITY,
-            NAME_TCC_SCREEN_RECORDING,
-            NAME_BUNDLE_IDENTITY,
-        ] {
+        for name in [NAME_TCC_ACCESSIBILITY, NAME_TCC_SCREEN_RECORDING, NAME_BUNDLE_IDENTITY] {
             let entry = by_name[name];
             assert_eq!(entry["status"], "skip", "{name} must be skipped on Linux");
             assert_eq!(entry["message"], "not applicable on Linux");

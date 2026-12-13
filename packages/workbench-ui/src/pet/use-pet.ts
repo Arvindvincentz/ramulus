@@ -4,7 +4,6 @@ import {
   type ConnectionStatus,
   cacheScopeKey,
   type HostSourceSummary,
-  type HostState,
   type HostStore,
   type MediaPriority,
   type PetConversationState,
@@ -26,7 +25,6 @@ import {
   type HostPetDefaultsPatch,
   type PetAppearance,
   type PetArtifact,
-  type PetCapabilityStatus,
   type PetCompactionProposal,
   type PetConfigurePatch,
   type PetDelegation,
@@ -1708,40 +1706,6 @@ export function usePetNotifications(petId: string | null | undefined) {
   return { rules, deliveries, loading, refresh, updateRule, testWebhook };
 }
 
-/** Capabilities hook: 32 KiB instruction budget, 5-level `discoveredSkills`, and `effectiveGrants`. */
-export function usePetCapabilities(petId: string | null | undefined) {
-  const hostStore = useHostStore();
-  const [capabilities, setCapabilities] = useState<PetCapabilityStatus | null>(null);
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-
-  const refresh = useCallback(async () => {
-    if (!petId || !hostStore.client.pet) return null;
-    setLoading(true);
-    setError(null);
-    try {
-      const res = await hostStore.client.pet.capabilities(petId);
-      setCapabilities(res);
-      return res;
-    } catch (err) {
-      setError(formatUserError(err));
-      return null;
-    } finally {
-      setLoading(false);
-    }
-  }, [hostStore, petId]);
-
-  useEffect(() => {
-    if (!petId) {
-      setCapabilities(null);
-      return;
-    }
-    void refresh();
-  }, [petId, refresh]);
-
-  return { capabilities, loading, error, refresh };
-}
-
 /** Pet directory file & content inspection hook (`GET /api/pets/:petId/files`). */
 export function usePetFiles(petId: string | null | undefined, path = "") {
   const hostStore = useHostStore();
@@ -2405,4 +2369,4 @@ export function usePatReaction(speciesId: string, locale: PetLocale, customLines
   return { patted, patTier, squished, bubble, pat, pressHandlers };
 }
 
-export type { HostState, PetDelegationTarget, PetOutboxItem };
+export type { PetDelegationTarget, PetOutboxItem };

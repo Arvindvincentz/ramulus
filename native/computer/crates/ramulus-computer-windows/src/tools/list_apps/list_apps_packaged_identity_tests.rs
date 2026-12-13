@@ -47,10 +47,7 @@ fn running_store_app_matches_its_installed_entry_by_aumid() {
 
 #[test]
 fn aumid_match_ignores_ascii_case() {
-    let identity = package(
-        Some(NOTEPAD),
-        Some("microsoft.windowsnotepad_8wekyb3d8bbwe!app"),
-    );
+    let identity = package(Some(NOTEPAD), Some("microsoft.windowsnotepad_8wekyb3d8bbwe!app"));
     assert_eq!(packaged_installed_match(&identity, &installed()), Some(2));
 }
 
@@ -77,22 +74,14 @@ fn packaged_helper_without_aumid_matches_its_only_family_entry() {
 #[test]
 fn family_fallback_refuses_an_ambiguous_family() {
     let mut apps = installed();
-    apps.push(app(
-        "uwp",
-        NOTEPAD,
-        &format!(r"shell:appsFolder\{NOTEPAD}!Second"),
-    ));
+    apps.push(app("uwp", NOTEPAD, &format!(r"shell:appsFolder\{NOTEPAD}!Second")));
     let identity = package(Some(NOTEPAD), None);
     assert_eq!(packaged_installed_match(&identity, &apps), None);
 }
 
 #[test]
 fn desktop_entries_are_never_package_matches() {
-    let apps = vec![app(
-        "desktop",
-        NOTEPAD,
-        &format!(r"shell:appsFolder\{NOTEPAD}!App"),
-    )];
+    let apps = vec![app("desktop", NOTEPAD, &format!(r"shell:appsFolder\{NOTEPAD}!App"))];
     let identity = package(Some(NOTEPAD), Some(&format!("{NOTEPAD}!App")));
     assert_eq!(packaged_installed_match(&identity, &apps), None);
 }
@@ -100,11 +89,7 @@ fn desktop_entries_are_never_package_matches() {
 #[test]
 fn aumid_match_uses_the_manifest_application_id_not_app() {
     const PAINT: &str = "Contoso.Paint_8wekyb3d8bbwe";
-    let apps = vec![app(
-        "uwp",
-        PAINT,
-        &format!(r"shell:appsFolder\{PAINT}!Editor"),
-    )];
+    let apps = vec![app("uwp", PAINT, &format!(r"shell:appsFolder\{PAINT}!Editor"))];
     let identity = package(Some(PAINT), Some(&format!("{PAINT}!Editor")));
     assert_eq!(packaged_installed_match(&identity, &apps), Some(0));
 }

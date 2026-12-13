@@ -35,22 +35,13 @@ fn main() {
             vec!["--client", "cursor"],
             vec!["\"type\": \"stdio\"", "\"mcpServers\""],
         ),
-        (
-            vec!["--client", "openclaw"],
-            vec!["openclaw mcp set cua-driver"],
-        ),
+        (vec!["--client", "openclaw"], vec!["openclaw mcp set cua-driver"]),
         (
             vec!["--client", "opencode"],
             vec!["opencode.ai/config.json", "\"type\": \"local\""],
         ),
-        (
-            vec!["--client", "hermes"],
-            vec!["mcp_servers:", "cua-driver:"],
-        ),
-        (
-            vec!["--client", "pi"],
-            vec!["does not support MCP natively"],
-        ),
+        (vec!["--client", "hermes"], vec!["mcp_servers:", "cua-driver:"]),
+        (vec!["--client", "pi"], vec!["does not support MCP natively"]),
         (
             vec!["--client", "prime-agent"],
             vec!["No MCP registration is required", "skills install"],

@@ -13,8 +13,8 @@ use std::sync::{Mutex, PoisonError};
 
 use libspa::sys::{spa_dict, spa_direction, spa_hook, spa_pod};
 use pipewire_sys::{
-    pw_buffer, pw_context, pw_core, pw_loop, pw_main_loop, pw_properties, pw_proxy, pw_stream,
-    pw_stream_events, pw_stream_flags,
+    pw_buffer, pw_context, pw_core, pw_loop, pw_main_loop, pw_properties, pw_proxy, pw_stream, pw_stream_events,
+    pw_stream_flags,
 };
 
 const SONAME: &str = "libpipewire-0.3.so.0";
@@ -76,10 +76,7 @@ mod tests {
             .err()
             .expect("no such library")
             .to_string();
-        assert!(
-            error.contains("libpipewire-cua-test-absent.so.0"),
-            "{error}"
-        );
+        assert!(error.contains("libpipewire-cua-test-absent.so.0"), "{error}");
         assert!(error.contains("libpipewire-0.3-0"), "{error}");
     }
 
@@ -98,20 +95,14 @@ mod tests {
     fn the_crate_does_not_link_libpipewire() {
         // Keep the capture code live in this binary; the linker would not
         // record a library that only dead code references.
-        std::hint::black_box(
-            crate::wayland::portal_screencast::run_frame_stream::<NoSink> as *const (),
-        );
+        std::hint::black_box(crate::wayland::portal_screencast::run_frame_stream::<NoSink> as *const ());
         let exe = std::env::current_exe().unwrap();
         let output = std::process::Command::new("readelf")
             .arg("-d")
             .arg(&exe)
             .output()
             .expect("readelf (binutils) is needed to inspect the test binary");
-        assert!(
-            output.status.success(),
-            "readelf -d {} failed",
-            exe.display()
-        );
+        assert!(output.status.success(), "readelf -d {} failed", exe.display());
         let dynamic = String::from_utf8_lossy(&output.stdout);
         assert!(dynamic.contains("(NEEDED)"), "{dynamic}");
         assert!(!dynamic.contains("libpipewire"), "{dynamic}");

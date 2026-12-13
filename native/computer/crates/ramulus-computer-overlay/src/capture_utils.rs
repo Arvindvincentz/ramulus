@@ -29,10 +29,7 @@ pub struct CropResult {
 impl CropResult {
     /// Convert a zoom-image coordinate `(px, py)` back to full-window pixel coordinates.
     pub fn zoom_to_window(&self, px: f64, py: f64) -> (f64, f64) {
-        (
-            self.origin_x + px * self.scale_inv,
-            self.origin_y + py * self.scale_inv,
-        )
+        (self.origin_x + px * self.scale_inv, self.origin_y + py * self.scale_inv)
     }
 }
 
@@ -81,10 +78,7 @@ pub fn crop_png_to_jpeg(
 
     // Encode as JPEG.
     let mut buf = Vec::new();
-    out.write_to(
-        &mut std::io::Cursor::new(&mut buf),
-        image::ImageFormat::Jpeg,
-    )?;
+    out.write_to(&mut std::io::Cursor::new(&mut buf), image::ImageFormat::Jpeg)?;
 
     Ok(CropResult {
         jpeg_bytes: buf,

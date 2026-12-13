@@ -21,10 +21,10 @@ impl CdpClient {
     /// target and no page.
     pub async fn evaluate_node(javascript: &str, port: u16) -> anyhow::Result<String> {
         let json = http_get_json(port).await?;
-        let targets: serde_json::Value = serde_json::from_str(&json)
-            .map_err(|e| anyhow::anyhow!("inspector /json parse error: {e}"))?;
-        let ws_url = node_target_ws_url(&targets)
-            .ok_or_else(|| anyhow::anyhow!("no node target on inspector port {port}"))?;
+        let targets: serde_json::Value =
+            serde_json::from_str(&json).map_err(|e| anyhow::anyhow!("inspector /json parse error: {e}"))?;
+        let ws_url =
+            node_target_ws_url(&targets).ok_or_else(|| anyhow::anyhow!("no node target on inspector port {port}"))?;
         let connection = CdpConnection::connect(&ws_url)
             .await
             .map_err(|e| anyhow::anyhow!("WebSocket connect failed: {e}"))?;
@@ -175,11 +175,7 @@ impl CdpSessionCache {
         let arc = self.get_or_connect(port, target_url_contains).await?;
         {
             let mut session = arc.lock().await;
-            if session
-                .ensure_target(port, target_url_contains)
-                .await
-                .is_ok()
-            {
+            if session.ensure_target(port, target_url_contains).await.is_ok() {
                 return do_evaluate(&mut session, javascript).await;
             }
         }
@@ -208,12 +204,7 @@ impl CdpSessionCache {
     /// attached — a browser with more than one tab open has no other way to
     /// know which one the caller means (CDP target ids have no relation to
     /// a window_id).
-    pub async fn insert_text(
-        &self,
-        text: &str,
-        port: u16,
-        target_url_contains: Option<&str>,
-    ) -> anyhow::Result<()> {
+    pub async fn insert_text(&self, text: &str, port: u16, target_url_contains: Option<&str>) -> anyhow::Result<()> {
         let arc = self.get_or_connect(port, target_url_contains).await?;
         let first_attempt = {
             let mut session = arc.lock().await;
@@ -384,8 +375,7 @@ impl CdpSession {
                 })
             }
             Err(page_discovery_err) => {
-                Self::connect_via_browser_endpoint(port, target_url_contains, page_discovery_err)
-                    .await
+                Self::connect_via_browser_endpoint(port, target_url_contains, page_discovery_err).await
             }
         }
     }
@@ -417,11 +407,7 @@ impl CdpSession {
     /// via `Target.getTargets`/`Target.attachToTarget` does NOT reopen the
     /// socket, so it doesn't re-trigger Chrome's confirmation popup —
     /// that's the whole reason this exists instead of always reconnecting.
-    async fn ensure_target(
-        &mut self,
-        port: u16,
-        target_url_contains: Option<&str>,
-    ) -> anyhow::Result<()> {
+    async fn ensure_target(&mut self, port: u16, target_url_contains: Option<&str>) -> anyhow::Result<()> {
         if self.session_id.is_some() {
             // Flattened browser-endpoint mode: always re-resolve + reattach
             // on the SAME connection (Target.getTargets/attachToTarget,
@@ -446,35 +432,21 @@ impl CdpSession {
         }
     }
 
-    async fn attach_to_target(
-        &mut self,
-        port: u16,
-        target_url_contains: Option<&str>,
-    ) -> anyhow::Result<()> {
-        let targets = self
-            .call("Target.getTargets", serde_json::json!({}))
-            .await?;
-        let infos = targets["targetInfos"]
-            .as_array()
-            .cloned()
-            .unwrap_or_default();
+    async fn attach_to_target(&mut self, port: u16, target_url_contains: Option<&str>) -> anyhow::Result<()> {
+        let targets = self.call("Target.getTargets", serde_json::json!({})).await?;
+        let infos = targets["targetInfos"].as_array().cloned().unwrap_or_default();
         let pages: Vec<&serde_json::Value> = infos
             .iter()
             .filter(|t| t.get("type").and_then(|v| v.as_str()) == Some("page"))
             .collect();
-        let target = pick_page(pages.iter().copied(), target_url_contains).ok_or_else(|| {
-            anyhow::anyhow!("Target.getTargets returned no page target on port {port}")
-        })?;
+        let target = pick_page(pages.iter().copied(), target_url_contains)
+            .ok_or_else(|| anyhow::anyhow!("Target.getTargets returned no page target on port {port}"))?;
         let target_id = target
             .get("targetId")
             .and_then(|v| v.as_str())
             .ok_or_else(|| anyhow::anyhow!("Target.getTargets entry missing targetId"))?
             .to_owned();
-        let target_url = target
-            .get("url")
-            .and_then(|v| v.as_str())
-            .unwrap_or("")
-            .to_owned();
+        let target_url = target.get("url").and_then(|v| v.as_str()).unwrap_or("").to_owned();
 
         let attach = self
             .call(
@@ -492,14 +464,8 @@ impl CdpSession {
     }
 
     /// Send one command through the shared event-aware CDP demultiplexer.
-    async fn call(
-        &mut self,
-        method: &str,
-        params: serde_json::Value,
-    ) -> anyhow::Result<serde_json::Value> {
-        self.connection
-            .call(self.session_id.as_deref(), method, params)
-            .await
+    async fn call(&mut self, method: &str, params: serde_json::Value) -> anyhow::Result<serde_json::Value> {
+        self.connection.call(self.session_id.as_deref(), method, params).await
     }
 }
 
@@ -508,10 +474,7 @@ impl CdpSession {
 /// discovery. Errors (not just returns None) so `CdpSession::connect` can
 /// report exactly why the classic path failed if the browser-endpoint
 /// fallback also fails.
-async fn ws_url_for_page_target(
-    port: u16,
-    target_url_contains: Option<&str>,
-) -> anyhow::Result<(String, String)> {
+async fn ws_url_for_page_target(port: u16, target_url_contains: Option<&str>) -> anyhow::Result<(String, String)> {
     let json = http_get_json(port).await?;
     let targets: serde_json::Value =
         serde_json::from_str(&json).map_err(|e| anyhow::anyhow!("CDP /json parse error: {e}"))?;
@@ -530,15 +493,9 @@ async fn ws_url_for_page_target(
     let ws_url = target
         .get("webSocketDebuggerUrl")
         .and_then(|v| v.as_str())
-        .ok_or_else(|| {
-            anyhow::anyhow!("No page target with webSocketDebuggerUrl found on port {port}")
-        })?
+        .ok_or_else(|| anyhow::anyhow!("No page target with webSocketDebuggerUrl found on port {port}"))?
         .to_owned();
-    let target_url = target
-        .get("url")
-        .and_then(|v| v.as_str())
-        .unwrap_or("")
-        .to_owned();
+    let target_url = target.get("url").and_then(|v| v.as_str()).unwrap_or("").to_owned();
     Ok((ws_url, target_url))
 }
 
@@ -556,10 +513,7 @@ fn node_target_ws_url(targets: &serde_json::Value) -> Option<String> {
 
 fn parse_cdp_result(obj: &serde_json::Value) -> anyhow::Result<String> {
     if let Some(err) = obj.get("error") {
-        let msg = err
-            .get("message")
-            .and_then(|v| v.as_str())
-            .unwrap_or("unknown error");
+        let msg = err.get("message").and_then(|v| v.as_str()).unwrap_or("unknown error");
         anyhow::bail!("CDP error: {msg}");
     }
     let result = &obj["result"];
@@ -623,8 +577,7 @@ async fn http_get_json(port: u16) -> anyhow::Result<String> {
             .await
             .map_err(|e| anyhow::anyhow!("TCP connect error: {e}"))?;
 
-        let req =
-            format!("GET /json HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\n\r\n");
+        let req = format!("GET /json HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\n\r\n");
         stream.write_all(req.as_bytes()).await?;
 
         // Chrome's CDP HTTP server ignores our `Connection: close` request
@@ -761,22 +714,13 @@ mod tests {
                     }
                     other => panic!("unexpected method {other}"),
                 };
-                websocket
-                    .send(Message::Text(response.to_string()))
-                    .await
-                    .unwrap();
+                websocket.send(Message::Text(response.to_string())).await.unwrap();
             }
         });
 
         let cache = CdpSessionCache::new();
-        assert_eq!(
-            cache.evaluate("1", port, Some("#window-a")).await.unwrap(),
-            "value-1"
-        );
-        assert_eq!(
-            cache.evaluate("2", port, Some("#window-a")).await.unwrap(),
-            "value-2"
-        );
+        assert_eq!(cache.evaluate("1", port, Some("#window-a")).await.unwrap(), "value-1");
+        assert_eq!(cache.evaluate("2", port, Some("#window-a")).await.unwrap(), "value-2");
         server.await.unwrap();
         assert_eq!(accepted.load(Ordering::SeqCst), 2);
     }
@@ -828,26 +772,18 @@ mod tests {
                     "Runtime.evaluate" => break,
                     other => panic!("unexpected method {other}"),
                 };
-                websocket
-                    .send(Message::Text(response.to_string()))
-                    .await
-                    .unwrap();
+                websocket.send(Message::Text(response.to_string())).await.unwrap();
             }
             websocket.close(None).await.unwrap();
 
-            if let Ok(Ok((mut retry, _))) =
-                tokio::time::timeout(Duration::from_millis(250), listener.accept()).await
-            {
+            if let Ok(Ok((mut retry, _))) = tokio::time::timeout(Duration::from_millis(250), listener.accept()).await {
                 accepted_by_server.fetch_add(1, Ordering::SeqCst);
                 let _ = retry.read(&mut request).await.unwrap();
             }
         });
 
         let cache = CdpSessionCache::new();
-        assert!(cache
-            .evaluate("sideEffect()", port, Some("#window-a"))
-            .await
-            .is_err());
+        assert!(cache.evaluate("sideEffect()", port, Some("#window-a")).await.is_err());
         server.await.unwrap();
         assert_eq!(accepted.load(Ordering::SeqCst), 2);
     }

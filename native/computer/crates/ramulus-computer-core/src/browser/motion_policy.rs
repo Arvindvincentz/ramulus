@@ -14,9 +14,7 @@ impl BrowserMotionPolicy {
         match value {
             "reduce" => Ok(Self::Reduce),
             "default" => Ok(Self::Default),
-            other => Err(format!(
-                "mode must be \"reduce\" or \"default\", got {other:?}"
-            )),
+            other => Err(format!("mode must be \"reduce\" or \"default\", got {other:?}")),
         }
     }
 

@@ -22,8 +22,7 @@ use std::ptr;
 use std::time::{Duration, Instant};
 
 use ashpd::desktop::screencast::{
-    CursorMode, OpenPipeWireRemoteOptions, Screencast, SelectSourcesOptions, SourceType,
-    StartCastOptions, Streams,
+    CursorMode, OpenPipeWireRemoteOptions, Screencast, SelectSourcesOptions, SourceType, StartCastOptions, Streams,
 };
 use ashpd::desktop::{CreateSessionOptions, PersistMode, Session};
 use ashpd::enumflags2::BitFlags;
@@ -123,9 +122,7 @@ impl ScreencastSession {
                     .map_err(|e| anyhow::anyhow!("portal start failed: {e}"))?
                     .response()
                     .map_err(|e| {
-                        anyhow::anyhow!(
-                            "portal ScreenCast start was refused (consent denied or dialog dismissed): {e}"
-                        )
+                        anyhow::anyhow!("portal ScreenCast start was refused (consent denied or dialog dismissed): {e}")
                     })?,
                 Err(_) => {
                     let _ = session.close().await;
@@ -175,10 +172,7 @@ impl ScreencastSession {
     pub fn pipewire_fd(&self) -> anyhow::Result<OwnedFd> {
         let dup_fd = unsafe { libc::dup(self.fd.as_raw_fd()) };
         if dup_fd < 0 {
-            anyhow::bail!(
-                "dup of portal PipeWire fd failed: {}",
-                std::io::Error::last_os_error()
-            );
+            anyhow::bail!("dup of portal PipeWire fd failed: {}", std::io::Error::last_os_error());
         }
         Ok(unsafe { OwnedFd::from_raw_fd(dup_fd) })
     }
@@ -228,16 +222,9 @@ impl<'a> Frame<'a> {
     /// Rejects frames a producer described inconsistently: an unsupported
     /// format, empty dimensions, rows narrower than `width` pixels, or a
     /// payload shorter than `stride * height`.
-    pub fn new(
-        width: u32,
-        height: u32,
-        stride: u32,
-        format: VideoFormat,
-        pixels: &'a [u8],
-    ) -> anyhow::Result<Self> {
-        let format = RawFormat::from_video_format(format).ok_or_else(|| {
-            anyhow::anyhow!("portal ScreenCast negotiated unsupported pixel format {format:?}")
-        })?;
+    pub fn new(width: u32, height: u32, stride: u32, format: VideoFormat, pixels: &'a [u8]) -> anyhow::Result<Self> {
+        let format = RawFormat::from_video_format(format)
+            .ok_or_else(|| anyhow::anyhow!("portal ScreenCast negotiated unsupported pixel format {format:?}"))?;
         if width == 0 || height == 0 {
             anyhow::bail!("portal ScreenCast produced an empty {width}x{height} frame");
         }
@@ -457,12 +444,8 @@ impl<S: FrameSink> Pump<S> {
         // `Data` is a transparent wrapper around `spa_data`.
         let data = &mut *(*buffer).datas.cast::<Data>();
         let chunk = data.chunk();
-        let (offset, chunk_size, chunk_stride, chunk_flags) = (
-            chunk.offset() as usize,
-            chunk.size(),
-            chunk.stride(),
-            chunk.flags(),
-        );
+        let (offset, chunk_size, chunk_stride, chunk_flags) =
+            (chunk.offset() as usize, chunk.size(), chunk.stride(), chunk.flags());
         // A producer marks buffers it could not fill; they carry no
         // frame and go straight back to it.
         if chunk_flags.contains(ChunkFlags::CORRUPTED) {
@@ -538,13 +521,7 @@ unsafe fn settle<S>(pump: &RefCell<Pump<S>>) {
     }
 }
 
-unsafe extern "C" fn on_core_error<S>(
-    data: *mut c_void,
-    id: u32,
-    _seq: c_int,
-    res: c_int,
-    message: *const c_char,
-) {
+unsafe extern "C" fn on_core_error<S>(data: *mut c_void, id: u32, _seq: c_int, res: c_int, message: *const c_char) {
     if id == pw_sys::PW_ID_CORE {
         pump::<S>(data).borrow_mut().core_error = Some(format!("{} ({res})", lossy(message)));
     }
@@ -578,11 +555,7 @@ unsafe extern "C" fn on_state_changed<S: FrameSink>(
     settle(pump);
 }
 
-unsafe extern "C" fn on_param_changed<S: FrameSink>(
-    data: *mut c_void,
-    id: u32,
-    param: *const spa_sys::spa_pod,
-) {
+unsafe extern "C" fn on_param_changed<S: FrameSink>(data: *mut c_void, id: u32, param: *const spa_sys::spa_pod) {
     if !param.is_null() && id == ParamType::Format.as_raw() {
         pump::<S>(data).borrow_mut().negotiate(Pod::from_raw(param));
     }
@@ -663,10 +636,7 @@ fn timespec(duration: Duration) -> spa_sys::timespec {
 }
 
 fn creation_failed(what: &str) -> anyhow::Error {
-    anyhow::anyhow!(
-        "pipewire {what} failed: {}",
-        std::io::Error::last_os_error()
-    )
+    anyhow::anyhow!("pipewire {what} failed: {}", std::io::Error::last_os_error())
 }
 
 /// Connect to the PipeWire remote behind a portal ScreenCast and feed frames
@@ -677,12 +647,7 @@ fn creation_failed(what: &str) -> anyhow::Error {
 /// Only raw shared-memory formats are offered (no DMA-BUF modifier
 /// negotiation) so the compositor falls back to memfd buffers that
 /// `MAP_BUFFERS` can expose as plain byte slices.
-pub fn run_frame_stream<S: FrameSink>(
-    fd: OwnedFd,
-    node_id: u32,
-    options: StreamOptions,
-    sink: S,
-) -> anyhow::Result<S> {
+pub fn run_frame_stream<S: FrameSink>(fd: OwnedFd, node_id: u32, options: StreamOptions, sink: S) -> anyhow::Result<S> {
     let pw = libpipewire()?;
 
     // Compositors typically pick BGRx/BGRA on Linux desktops; the alternates
@@ -712,10 +677,7 @@ pub fn run_frame_stream<S: FrameSink>(
                 width: 1920,
                 height: 1080
             },
-            Rectangle {
-                width: 1,
-                height: 1
-            },
+            Rectangle { width: 1, height: 1 },
             Rectangle {
                 width: 7680,
                 height: 4320
@@ -728,21 +690,14 @@ pub fn run_frame_stream<S: FrameSink>(
             Fraction,
             Fraction { num: 30, denom: 1 },
             Fraction { num: 0, denom: 1 },
-            Fraction {
-                num: 1000,
-                denom: 1
-            }
+            Fraction { num: 1000, denom: 1 }
         ),
     );
-    let values: Vec<u8> = PodSerializer::serialize(
-        std::io::Cursor::new(Vec::new()),
-        &libspa::pod::Value::Object(obj),
-    )
-    .map_err(|e| anyhow::anyhow!("EnumFormat pod serialization failed: {e}"))?
-    .0
-    .into_inner();
-    let enum_format = Pod::from_bytes(&values)
-        .ok_or_else(|| anyhow::anyhow!("EnumFormat pod parse-back failed"))?;
+    let values: Vec<u8> = PodSerializer::serialize(std::io::Cursor::new(Vec::new()), &libspa::pod::Value::Object(obj))
+        .map_err(|e| anyhow::anyhow!("EnumFormat pod serialization failed: {e}"))?
+        .0
+        .into_inner();
+    let enum_format = Pod::from_bytes(&values).ok_or_else(|| anyhow::anyhow!("EnumFormat pod parse-back failed"))?;
 
     let pump = Box::new(RefCell::new(Pump {
         pw,
@@ -789,14 +744,7 @@ pub fn run_frame_stream<S: FrameSink>(
         core_events.version = pw_sys::PW_VERSION_CORE_EVENTS;
         core_events.error = Some(on_core_error::<S>);
         let _core_listener = Listener::add(core_events, |hook, events| {
-            spa_interface_call_method!(
-                core,
-                pw_sys::pw_core_methods,
-                add_listener,
-                hook,
-                events,
-                data
-            );
+            spa_interface_call_method!(core, pw_sys::pw_core_methods, add_listener, hook, events, data);
         });
 
         // A producer that stops casting removes its node, but libpipewire parks a
@@ -818,14 +766,7 @@ pub fn run_frame_stream<S: FrameSink>(
         registry_events.version = pw_sys::PW_VERSION_REGISTRY_EVENTS;
         registry_events.global_remove = Some(on_global_remove::<S>);
         let _registry_listener = Listener::add(registry_events, |hook, events| {
-            spa_interface_call_method!(
-                registry,
-                pw_sys::pw_registry_methods,
-                add_listener,
-                hook,
-                events,
-                data
-            );
+            spa_interface_call_method!(registry, pw_sys::pw_registry_methods, add_listener, hook, events, data);
         });
 
         let item = |key: &'static [u8], value: &'static CStr| spa_sys::spa_dict_item {
@@ -892,18 +833,9 @@ pub fn run_frame_stream<S: FrameSink>(
         if ticker.is_null() {
             return Err(creation_failed("timer source"));
         }
-        let _ticker = Release(move || {
-            spa_interface_call_method!(
-                utils,
-                spa_sys::spa_loop_utils_methods,
-                destroy_source,
-                ticker
-            )
-        });
-        let (mut value, mut interval) = (
-            timespec(options.tick_interval),
-            timespec(options.tick_interval),
-        );
+        let _ticker =
+            Release(move || spa_interface_call_method!(utils, spa_sys::spa_loop_utils_methods, destroy_source, ticker));
+        let (mut value, mut interval) = (timespec(options.tick_interval), timespec(options.tick_interval));
         let res = spa_interface_call_method!(
             utils,
             spa_sys::spa_loop_utils_methods,
@@ -975,10 +907,7 @@ mod tests {
         let frame = Frame::new(2, 2, 12, VideoFormat::BGRA, &pixels).unwrap();
         let mut packed = Vec::new();
         frame.pack_rows(&mut packed);
-        assert_eq!(
-            packed,
-            [1, 2, 3, 4, 5, 6, 7, 8, 13, 14, 15, 16, 17, 18, 19, 20]
-        );
+        assert_eq!(packed, [1, 2, 3, 4, 5, 6, 7, 8, 13, 14, 15, 16, 17, 18, 19, 20]);
     }
 
     #[test]
@@ -994,8 +923,8 @@ mod tests {
             .expect("server-sent node errors are terminal");
         assert!(error.contains("target not found"), "{error}");
 
-        let removed = stream_loss(&StreamState::Unconnected, None)
-            .expect("a stream that drops to Unconnected never reconnects");
+        let removed =
+            stream_loss(&StreamState::Unconnected, None).expect("a stream that drops to Unconnected never reconnects");
         assert!(removed.contains("removed the source"), "{removed}");
 
         let lost = stream_loss(&StreamState::Unconnected, Some("connection error (-32)"))
@@ -1005,11 +934,7 @@ mod tests {
 
     #[test]
     fn pauses_and_connection_progress_keep_the_capture_alive() {
-        for state in [
-            StreamState::Connecting,
-            StreamState::Paused,
-            StreamState::Streaming,
-        ] {
+        for state in [StreamState::Connecting, StreamState::Paused, StreamState::Streaming] {
             assert_eq!(stream_loss(&state, Some("stale core error")), None);
         }
     }

@@ -40,12 +40,7 @@ fn master_pointers(conn: &RustConnection) -> Vec<(u16, String)> {
         .infos
         .into_iter()
         .filter(|info| info.type_ == DeviceType::MASTER_POINTER)
-        .map(|info| {
-            (
-                info.deviceid,
-                String::from_utf8_lossy(&info.name).into_owned(),
-            )
-        })
+        .map(|info| (info.deviceid, String::from_utf8_lossy(&info.name).into_owned()))
         .collect()
 }
 
@@ -92,10 +87,7 @@ fn target_window(conn: &RustConnection, root: u32) -> u32 {
 
 fn qt_window() -> Option<Child> {
     let python = std::env::var("CUA_TEST_QT6_PYTHON").ok()?;
-    let child = Command::new(python)
-        .args(["-c", QT_WINDOW])
-        .spawn()
-        .unwrap();
+    let child = Command::new(python).args(["-c", QT_WINDOW]).spawn().unwrap();
     std::thread::sleep(Duration::from_secs(3));
     Some(child)
 }
@@ -120,20 +112,12 @@ fn ending_sessions_frees_and_reuses_master_pairs_without_removing_any() {
 
     let mut pairs = Vec::new();
     for session in ["mpx-pool-a", "mpx-pool-b", "mpx-pool-a"] {
-        send_virtual_keyboard_text_paced(session, u64::from(window), "a", TypePacing::default())
-            .unwrap();
+        send_virtual_keyboard_text_paced(session, u64::from(window), "a", TypePacing::default()).unwrap();
         let during = master_pointers(&conn);
-        let added: Vec<_> = during
-            .iter()
-            .filter(|p| !before.contains(p))
-            .cloned()
-            .collect();
+        let added: Vec<_> = during.iter().filter(|p| !before.contains(p)).cloned().collect();
         forget_master_pointer(session);
         let after = master_pointers(&conn);
-        assert_eq!(
-            after, during,
-            "ending '{session}' changed the master pointers"
-        );
+        assert_eq!(after, during, "ending '{session}' changed the master pointers");
         pairs.push(added);
     }
 

@@ -26,10 +26,7 @@ impl ElectronJs {
         let could_be_electron = crate::apps::bundle_name_for_pid(pid)
             .and_then(|name| find_bundle_path_for_app(&name))
             .is_some_and(|bp| {
-                std::path::Path::new(&format!(
-                    "{bp}/Contents/Frameworks/Electron Framework.framework"
-                ))
-                .exists()
+                std::path::Path::new(&format!("{bp}/Contents/Frameworks/Electron Framework.framework")).exists()
             });
         if !could_be_electron {
             return false;
@@ -129,20 +126,12 @@ fn exe_has_electron_framework(pid: i32) -> bool {
     std::path::Path::new(&exe)
         .parent()
         .and_then(std::path::Path::parent)
-        .is_some_and(|contents| {
-            contents
-                .join("Frameworks/Electron Framework.framework")
-                .exists()
-        })
+        .is_some_and(|contents| contents.join("Frameworks/Electron Framework.framework").exists())
 }
 
 /// Find the .app bundle path for an app by name (searches common locations).
 fn find_bundle_path_for_app(name: &str) -> Option<String> {
-    let dirs = [
-        "/Applications",
-        "/Applications/Utilities",
-        "/System/Applications",
-    ];
+    let dirs = ["/Applications", "/Applications/Utilities", "/System/Applications"];
     let home = std::env::var("HOME").unwrap_or_default();
     let user_apps = format!("{home}/Applications");
 

@@ -185,14 +185,9 @@ mod live_frame {
     impl LatestFrame {
         pub(super) fn lossless(&self, roi: Option<[f32; 4]>) -> Result<EncodedUnit> {
             let started = Instant::now();
-            let (png, cx, cy, width, height) = super::rgba_or_bgra_to_png_roi_with_origin(
-                &self.pixels,
-                self.width,
-                self.height,
-                self.is_bgra,
-                roi,
-            )
-            .map_err(|e| anyhow!(e))?;
+            let (png, cx, cy, width, height) =
+                super::rgba_or_bgra_to_png_roi_with_origin(&self.pixels, self.width, self.height, self.is_bgra, roi)
+                    .map_err(|e| anyhow!(e))?;
             let data = if roi.is_some() {
                 encode_roi_payload(
                     cx.min(u32::from(u16::MAX)) as u16,
@@ -750,7 +745,10 @@ mod imp {
             .await?
         }
 
-        fn start_lossless_refresh(&self, roi: Option<[f32; 4]>) -> Option<tokio::task::JoinHandle<Result<EncodedUnit>>> {
+        fn start_lossless_refresh(
+            &self,
+            roi: Option<[f32; 4]>,
+        ) -> Option<tokio::task::JoinHandle<Result<EncodedUnit>>> {
             let frame = self.latest_frame()?;
             Some(tokio::task::spawn_blocking(move || frame.lossless(roi)))
         }
@@ -810,7 +808,7 @@ mod tests {
     #[test]
     fn rgba_and_bgra_png_roi_crop_accurately() {
         let mut rgba = vec![0u8; 8 * 8 * 4];
-        for px in rgba.chunks_exact_mut(4) {
+        for px in rgba.as_chunks_mut::<4>().0 {
             px.copy_from_slice(&[47, 107, 85, 255]);
         }
         let (full, fw, fh) = rgba_or_bgra_to_png_roi(&rgba, 8, 8, false, None).unwrap();

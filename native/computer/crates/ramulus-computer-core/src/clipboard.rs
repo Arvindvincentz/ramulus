@@ -6,9 +6,7 @@
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use ramulus_computer_contract::{
-    ClipboardReadInput, ClipboardReadOutput, ClipboardWriteInput, ClipboardWriteOutput,
-};
+use ramulus_computer_contract::{ClipboardReadInput, ClipboardReadOutput, ClipboardWriteInput, ClipboardWriteOutput};
 use serde_json::Value;
 
 use crate::{
@@ -39,8 +37,8 @@ pub fn register_clipboard_tools(registry: &mut ToolRegistry, backend: Arc<dyn Cl
 }
 
 fn contract_def(name: &str) -> ToolDef {
-    let contract = ramulus_computer_contract::tool_contract(name)
-        .unwrap_or_else(|| panic!("missing {name} clipboard contract"));
+    let contract =
+        ramulus_computer_contract::tool_contract(name).unwrap_or_else(|| panic!("missing {name} clipboard contract"));
     ToolDef::from_contract(&contract)
 }
 
@@ -52,16 +50,14 @@ fn normalize_types(mut types: Vec<String>) -> Vec<String> {
 
 fn unavailable(operation: &str, error: impl Into<String>) -> ToolResult {
     let message = error.into();
-    ToolResult::error(format!("Clipboard {operation} is unavailable: {message}")).with_structured(
-        serde_json::json!({
-            "supported": false,
-            "capability": format!("clipboard.{operation}"),
-            "status": "unavailable",
-            "error_code": "clipboard_unavailable",
-            "privacy_sensitive": true,
-            "content_redacted_from_telemetry": true,
-        }),
-    )
+    ToolResult::error(format!("Clipboard {operation} is unavailable: {message}")).with_structured(serde_json::json!({
+        "supported": false,
+        "capability": format!("clipboard.{operation}"),
+        "status": "unavailable",
+        "error_code": "clipboard_unavailable",
+        "privacy_sensitive": true,
+        "content_redacted_from_telemetry": true,
+    }))
 }
 
 pub struct ClipboardReadTool {
@@ -84,11 +80,7 @@ impl Tool for ClipboardReadTool {
         let backend = self.backend.clone();
         let result = tokio::task::spawn_blocking(move || {
             let types = normalize_types(backend.available_formats()?);
-            let text = if input.include_text {
-                backend.read_text()?
-            } else {
-                None
-            };
+            let text = if input.include_text { backend.read_text()? } else { None };
             Ok::<_, String>((types, text))
         })
         .await;
@@ -108,11 +100,7 @@ impl Tool for ClipboardReadTool {
         ToolResult::text(format!(
             "Clipboard read succeeded ({} available type(s); text {}).",
             output.types.len(),
-            if input.include_text {
-                "requested"
-            } else {
-                "omitted"
-            }
+            if input.include_text { "requested" } else { "omitted" }
         ))
         .with_structured(serde_json::to_value(output).expect("clipboard output serializes"))
     }
@@ -139,9 +127,7 @@ impl Tool for ClipboardWriteTool {
             + usize::from(input.image_path.is_some())
             + usize::from(input.file_path.is_some());
         if supplied != 1 {
-            return ToolResult::error(
-                "clipboard_write requires exactly one of text, image_path, or file_path",
-            );
+            return ToolResult::error("clipboard_write requires exactly one of text, image_path, or file_path");
         }
 
         let backend = self.backend.clone();
@@ -304,9 +290,6 @@ mod tests {
         assert_eq!(output["status"], "unavailable");
         assert_eq!(output["error_code"], "clipboard_unavailable");
         assert_eq!(output["content_redacted_from_telemetry"], true);
-        assert!(output
-            .to_string()
-            .find("no display clipboard provider")
-            .is_none());
+        assert!(output.to_string().find("no display clipboard provider").is_none());
     }
 }

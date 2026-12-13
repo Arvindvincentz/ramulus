@@ -66,10 +66,7 @@ pub(crate) fn unavailable(window_id: u64) -> anyhow::Error {
 /// would reach a window other than `window_id`. Fails when the gate held any
 /// event back, even if `body` succeeded, since then not all of its input
 /// landed. A gate already armed on this thread for the same window is reused.
-pub(crate) fn gated<T>(
-    window_id: u64,
-    body: impl FnOnce() -> anyhow::Result<T>,
-) -> anyhow::Result<T> {
+pub(crate) fn gated<T>(window_id: u64, body: impl FnOnce() -> anyhow::Result<T>) -> anyhow::Result<T> {
     match ARMED.with(Cell::get) {
         Some(armed) if armed == window_id => return body(),
         Some(armed) => anyhow::bail!(
@@ -81,8 +78,8 @@ pub(crate) fn gated<T>(
     let uuid = kwin_capture::uuid_for(window_id).ok_or_else(|| unavailable(window_id))?;
     let owner = kwin_helper::gate_owner().ok_or_else(|| unavailable(window_id))?;
     let client = libei_client()?;
-    let gate = kwin_helper::InputGate::arm(&owner, &uuid, &client)
-        .map_err(|error| error.context(unavailable(window_id)))?;
+    let gate =
+        kwin_helper::InputGate::arm(&owner, &uuid, &client).map_err(|error| error.context(unavailable(window_id)))?;
     let result = {
         let _armed = Armed::bind(window_id);
         body()
@@ -114,8 +111,8 @@ pub(crate) fn activate_for_input(window_id: u64, pid: Option<u32>) -> anyhow::Re
 
 /// The handle of KWin's active window, to give focus back to afterwards.
 pub(crate) fn active_window() -> anyhow::Result<Option<u64>> {
-    let owner = kwin_helper::gate_owner()
-        .ok_or_else(|| anyhow::anyhow!("the Cua KWin helper's input gate is not loaded"))?;
+    let owner =
+        kwin_helper::gate_owner().ok_or_else(|| anyhow::anyhow!("the Cua KWin helper's input gate is not loaded"))?;
     Ok(kwin_helper::active_uuid(&owner)?.and_then(|uuid| kwin_capture::known_id_for(&uuid)))
 }
 
@@ -220,8 +217,7 @@ mod tests {
 
     #[test]
     fn a_failed_body_keeps_its_error_and_names_the_held_back_input() {
-        let error =
-            verdict::<()>(7, Err(anyhow::anyhow!("libei closed")), counts(0, 3)).unwrap_err();
+        let error = verdict::<()>(7, Err(anyhow::anyhow!("libei closed")), counts(0, 3)).unwrap_err();
         let text = format!("{error:#}");
         assert!(text.contains("libei closed"), "{text}");
         assert!(text.contains("KWin held back 3 event(s)"), "{text}");
@@ -258,10 +254,7 @@ mod tests {
         })
         .unwrap_err();
         assert!(!ran.get());
-        assert!(
-            error.to_string().contains("already bound to window 1"),
-            "{error}"
-        );
+        assert!(error.to_string().contains("already bound to window 1"), "{error}");
         assert_eq!(gated(1, || Ok("reused")).unwrap(), "reused");
     }
 

@@ -8,8 +8,8 @@ use std::time::{Duration, Instant};
 
 use anyhow::{bail, Result};
 use ramulus_computer_linux::input::{
-    send_click, send_key, send_key_at, send_key_xtest, send_type_text, send_type_text_with_delay,
-    send_type_text_xtest, send_type_text_xtest_paced, TypePacing,
+    send_click, send_key, send_key_at, send_key_xtest, send_type_text, send_type_text_with_delay, send_type_text_xtest,
+    send_type_text_xtest_paced, TypePacing,
 };
 use x11rb::connection::Connection;
 use x11rb::protocol::xproto::*;
@@ -31,13 +31,7 @@ fn connect() -> Result<(RustConnection, usize)> {
     Ok(x11rb::connect(None)?)
 }
 
-fn event_window(
-    conn: &RustConnection,
-    parent: Window,
-    x: i16,
-    y: i16,
-    event_mask: EventMask,
-) -> Result<Window> {
+fn event_window(conn: &RustConnection, parent: Window, x: i16, y: i16, event_mask: EventMask) -> Result<Window> {
     let window = conn.generate_id()?;
     conn.create_window(
         x11rb::COPY_DEPTH_FROM_PARENT,
@@ -50,9 +44,7 @@ fn event_window(
         0,
         WindowClass::INPUT_OUTPUT,
         0,
-        &CreateWindowAux::new()
-            .override_redirect(1)
-            .event_mask(event_mask),
+        &CreateWindowAux::new().override_redirect(1).event_mask(event_mask),
     )?
     .check()?;
     conn.map_window(window)?.check()?;
@@ -63,13 +55,7 @@ fn event_window(
 }
 
 fn input_window(conn: &RustConnection, parent: Window, x: i16, y: i16) -> Result<Window> {
-    let window = event_window(
-        conn,
-        parent,
-        x,
-        y,
-        EventMask::KEY_PRESS | EventMask::KEY_RELEASE,
-    )?;
+    let window = event_window(conn, parent, x, y, EventMask::KEY_PRESS | EventMask::KEY_RELEASE)?;
     let attributes = conn.get_window_attributes(window)?.reply()?;
     assert!(attributes.your_event_mask.contains(EventMask::KEY_PRESS));
     assert!(attributes.your_event_mask.contains(EventMask::KEY_RELEASE));
@@ -145,8 +131,7 @@ fn focused_input_window(conn: &RustConnection, screen: usize) -> Result<Window> 
 
 #[test]
 #[ignore = "requires an isolated X11 display"]
-fn background_click_delivers_complete_sequence_to_press_recipient_without_focus_change(
-) -> Result<()> {
+fn background_click_delivers_complete_sequence_to_press_recipient_without_focus_change() -> Result<()> {
     let (owner, screen) = connect()?;
     let root = owner.setup().roots[screen].root;
     let target = event_window(&owner, root, 0, 0, EventMask::NO_EVENT)?;
@@ -192,11 +177,7 @@ fn background_click_delivers_complete_sequence_to_press_recipient_without_focus_
         assert_eq!(event.event, target);
         assert_ne!(event.event, leaf);
         assert_eq!((event.event_x, event.event_y), (30, 30));
-        assert_ne!(
-            event.response_type & 0x80,
-            0,
-            "expected XSendEvent delivery"
-        );
+        assert_ne!(event.response_type & 0x80, 0, "expected XSendEvent delivery");
     }
     assert_no_button_events(&release_observer, "release observer")?;
     assert_no_button_events(&owner, "owner")?;
@@ -230,10 +211,7 @@ fn xtest_key_taps_have_a_delivered_hold_interval() -> Result<()> {
         // scheduling cannot make a buffered press/release pair look held.
         let held_ms = release.time.wrapping_sub(press.time);
         eprintln!("Up modifiers={modifiers:?}: delivered hold={held_ms} ms");
-        assert!(
-            held_ms >= 5,
-            "key-down and key-up arrived only {held_ms} ms apart"
-        );
+        assert!(held_ms >= 5, "key-down and key-up arrived only {held_ms} ms apart");
 
         if !modifiers.is_empty() {
             assert!(events[0].0 && !events[3].0);
@@ -274,18 +252,11 @@ fn background_keys_deliver_complete_sequences_without_changing_focus() -> Result
             let press_index = usize::from(modified);
             for (_, event) in &events {
                 assert_eq!(event.event, destination);
-                assert_ne!(
-                    event.response_type & 0x80,
-                    0,
-                    "expected XSendEvent delivery"
-                );
+                assert_ne!(event.response_type & 0x80, 0, "expected XSendEvent delivery");
             }
             assert!(events[press_index].0 && !events[press_index + 1].0);
             assert_key(&conn, &events[press_index].1, 0xff52)?;
-            assert_eq!(
-                events[press_index].1.detail,
-                events[press_index + 1].1.detail
-            );
+            assert_eq!(events[press_index].1.detail, events[press_index + 1].1.detail);
             if modified {
                 assert!(events[0].0 && !events[3].0);
                 assert_key(&conn, &events[0].1, 0xffe3)?;
@@ -346,10 +317,7 @@ fn text_delivers_distinct_unmapped_keysyms_on_both_paths() -> Result<()> {
             sender.join().unwrap()?;
             Ok(())
         })?;
-        assert_eq!(
-            conn.get_keyboard_mapping(8, 248)?.reply()?.keysyms,
-            before.keysyms
-        );
+        assert_eq!(conn.get_keyboard_mapping(8, 248)?.reply()?.keysyms, before.keysyms);
     }
     Ok(())
 }
@@ -368,11 +336,7 @@ fn xtest_text_holds_each_key_on_a_borrowed_keycode() -> Result<()> {
     // Batched text sends an in-map key's press and release together. A key
     // on a borrowed keycode is held, so the client is not handed a backlog.
     // XTEST timestamps come from the server.
-    assert!(
-        held(&events[2..]) >= 5,
-        "borrowed key held {} ms",
-        held(&events[2..])
-    );
+    assert!(held(&events[2..]) >= 5, "borrowed key held {} ms", held(&events[2..]));
     Ok(())
 }
 
@@ -399,10 +363,7 @@ fn xtest_text_fails_when_no_spare_keycode_is_left() -> Result<()> {
     let (conn, screen) = connect()?;
     let window = focused_input_window(&conn, screen)?;
     let spare = spare_keycodes(&conn)?;
-    let per = conn
-        .get_keyboard_mapping(spare[0], 1)?
-        .reply()?
-        .keysyms_per_keycode;
+    let per = conn.get_keyboard_mapping(spare[0], 1)?.reply()?.keysyms_per_keycode;
     let bind = |keysym: u32| -> Result<()> {
         for &keycode in &spare {
             conn.change_keyboard_mapping(1, keycode, per, &vec![keysym; usize::from(per)])?;
@@ -418,10 +379,7 @@ fn xtest_text_fails_when_no_spare_keycode_is_left() -> Result<()> {
     bind(0)?;
     for result in results {
         let error = result.expect_err("typing without a spare keycode reported success");
-        assert!(
-            error.to_string().starts_with("typed 0 of 3 characters"),
-            "{error:#}"
-        );
+        assert!(error.to_string().starts_with("typed 0 of 3 characters"), "{error:#}");
     }
     let deadline = Instant::now() + Duration::from_millis(100);
     while Instant::now() < deadline {
@@ -444,13 +402,8 @@ fn text_types_more_distinct_unmapped_characters_than_spare_keycodes() -> Result<
     let (conn, screen) = connect()?;
     let window = focused_input_window(&conn, screen)?;
     let spare = spare_keycodes(&conn)?;
-    let (&free, taken) = spare
-        .split_last()
-        .expect("the test display has no spare keycode");
-    let per = conn
-        .get_keyboard_mapping(free, 1)?
-        .reply()?
-        .keysyms_per_keycode;
+    let (&free, taken) = spare.split_last().expect("the test display has no spare keycode");
+    let per = conn.get_keyboard_mapping(free, 1)?.reply()?.keysyms_per_keycode;
     let bind = |keysym: u32| -> Result<()> {
         for &keycode in taken {
             conn.change_keyboard_mapping(1, keycode, per, &vec![keysym; usize::from(per)])?;
@@ -482,20 +435,14 @@ fn xtest_text_gives_each_missing_character_its_own_keycode() -> Result<()> {
     let (conn, screen) = connect()?;
     focused_input_window(&conn, screen)?;
     let spare = spare_keycodes(&conn)?;
-    assert!(
-        spare.len() >= 2,
-        "the test display has fewer than 2 spare keycodes"
-    );
+    assert!(spare.len() >= 2, "the test display has fewer than 2 spare keycodes");
     send_type_text_xtest("\u{4f60}\u{597d}\u{4f60}")?;
     let presses: Vec<u8> = keyboard_events(&conn, 6)?
         .into_iter()
         .filter(|(pressed, _)| *pressed)
         .map(|(_, event)| event.detail)
         .collect();
-    assert!(
-        presses.iter().all(|keycode| spare.contains(keycode)),
-        "{presses:?}"
-    );
+    assert!(presses.iter().all(|keycode| spare.contains(keycode)), "{presses:?}");
     assert_ne!(presses[0], presses[1], "{presses:?}");
     assert_eq!(presses[0], presses[2], "{presses:?}");
     Ok(())
@@ -504,31 +451,20 @@ fn xtest_text_gives_each_missing_character_its_own_keycode() -> Result<()> {
 fn ping_window(conn: &RustConnection, screen: usize) -> Result<(Window, Atom, Atom)> {
     let root = conn.setup().roots[screen].root;
     let window = focused_input_window(conn, screen)?;
-    let atom = |name: &str| -> Result<Atom> {
-        Ok(conn.intern_atom(false, name.as_bytes())?.reply()?.atom)
-    };
+    let atom = |name: &str| -> Result<Atom> { Ok(conn.intern_atom(false, name.as_bytes())?.reply()?.atom) };
     let (protocols, ping, active) = (
         atom("WM_PROTOCOLS")?,
         atom("_NET_WM_PING")?,
         atom("_NET_ACTIVE_WINDOW")?,
     );
-    conn.change_property32(
-        PropMode::REPLACE,
-        window,
-        protocols,
-        AtomEnum::ATOM,
-        &[ping],
-    )?;
+    conn.change_property32(PropMode::REPLACE, window, protocols, AtomEnum::ATOM, &[ping])?;
     conn.change_property32(PropMode::REPLACE, root, active, AtomEnum::WINDOW, &[window])?;
     conn.get_input_focus()?.reply()?;
     Ok((root, protocols, ping))
 }
 
 fn clear_active_window(conn: &RustConnection, root: Window) -> Result<()> {
-    let active = conn
-        .intern_atom(false, b"_NET_ACTIVE_WINDOW")?
-        .reply()?
-        .atom;
+    let active = conn.intern_atom(false, b"_NET_ACTIVE_WINDOW")?.reply()?.atom;
     conn.delete_property(root, active)?;
     conn.get_input_focus()?.reply()?;
     Ok(())
@@ -575,9 +511,7 @@ fn type_with_pings(
                 presses.push(event.detail);
                 on_press(event.detail)?;
             }
-            Some(Event::ClientMessage(event))
-                if event.type_ == protocols && event.data.as_data32()[0] == ping =>
-            {
+            Some(Event::ClientMessage(event)) if event.type_ == protocols && event.data.as_data32()[0] == ping => {
                 let data = event.data.as_data32();
                 pings.push(data);
                 on_ping(data, &presses)?;
@@ -661,9 +595,7 @@ fn xtest_text_ignores_a_late_reply_to_an_earlier_ping() -> Result<()> {
             };
             pong(&conn, root, protocols, stale)?;
             std::thread::sleep(Duration::from_millis(200));
-            let keycode = *presses
-                .last()
-                .expect("the key arrives before the last ping");
+            let keycode = *presses.last().expect("the key arrives before the last ping");
             assert!(
                 keysyms_of(&conn, keycode)?.contains(&NI),
                 "keycode {keycode} restored on the reply to an earlier ping"
@@ -684,23 +616,12 @@ fn xtest_text_restores_the_keycode_of_a_client_that_never_answers() -> Result<()
     let (conn, screen) = connect()?;
     let (root, protocols, ping) = ping_window(&conn, screen)?;
     let before = spare_keycodes(&conn)?;
-    let typed = type_with_pings(
-        &conn,
-        "\u{4f60}",
-        protocols,
-        ping,
-        |_| Ok(()),
-        |_, _| Ok(()),
-    )?;
+    let typed = type_with_pings(&conn, "\u{4f60}", protocols, ping, |_| Ok(()), |_, _| Ok(()))?;
     clear_active_window(&conn, root)?;
     typed.result?;
     assert_eq!(typed.presses.len(), 1, "{:?}", typed.presses);
     assert_eq!(spare_keycodes(&conn)?, before);
-    assert_eq!(
-        typed.pings.len(),
-        1,
-        "a client that missed a ping is pinged again"
-    );
+    assert_eq!(typed.pings.len(), 1, "a client that missed a ping is pinged again");
     assert!(
         typed.elapsed < Duration::from_millis(2500),
         "typing took {:?}",
@@ -715,13 +636,8 @@ fn xtest_text_rebinds_a_spare_keycode_only_after_the_client_confirms() -> Result
     let (conn, screen) = connect()?;
     let (root, protocols, ping) = ping_window(&conn, screen)?;
     let spare = spare_keycodes(&conn)?;
-    let (&free, others) = spare
-        .split_last()
-        .expect("the test display has no spare keycode");
-    let per = conn
-        .get_keyboard_mapping(free, 1)?
-        .reply()?
-        .keysyms_per_keycode;
+    let (&free, others) = spare.split_last().expect("the test display has no spare keycode");
+    let per = conn.get_keyboard_mapping(free, 1)?.reply()?.keysyms_per_keycode;
     let bind = |keysym: u32| -> Result<()> {
         for &keycode in others {
             conn.change_keyboard_mapping(1, keycode, per, &vec![keysym; usize::from(per)])?;
@@ -730,14 +646,7 @@ fn xtest_text_rebinds_a_spare_keycode_only_after_the_client_confirms() -> Result
         Ok(())
     };
     bind(0x7e1)?;
-    let silent = type_with_pings(
-        &conn,
-        "\u{4f60}\u{597d}",
-        protocols,
-        ping,
-        |_| Ok(()),
-        |_, _| Ok(()),
-    )?;
+    let silent = type_with_pings(&conn, "\u{4f60}\u{597d}", protocols, ping, |_| Ok(()), |_, _| Ok(()))?;
     let after_silent = spare_keycodes(&conn)?;
     let answered = type_with_pings(
         &conn,
@@ -753,10 +662,7 @@ fn xtest_text_rebinds_a_spare_keycode_only_after_the_client_confirms() -> Result
     let error = silent
         .result
         .expect_err("rebound a keycode the client had not confirmed");
-    assert!(
-        error.to_string().starts_with("typed 1 of 2 characters"),
-        "{error:#}"
-    );
+    assert!(error.to_string().starts_with("typed 1 of 2 characters"), "{error:#}");
     assert_eq!(silent.presses, vec![free]);
     assert_eq!(after_silent, vec![free]);
     answered.result?;
@@ -766,13 +672,7 @@ fn xtest_text_rebinds_a_spare_keycode_only_after_the_client_confirms() -> Result
 }
 
 fn take_ping(conn: &RustConnection, window: Window, protocols: Atom, ping: Atom) -> Result<()> {
-    conn.change_property32(
-        PropMode::REPLACE,
-        window,
-        protocols,
-        AtomEnum::ATOM,
-        &[ping],
-    )?;
+    conn.change_property32(PropMode::REPLACE, window, protocols, AtomEnum::ATOM, &[ping])?;
     conn.get_input_focus()?.reply()?;
     Ok(())
 }
@@ -834,11 +734,7 @@ fn xtest_text_pings_the_ancestor_of_a_focused_child_window() -> Result<()> {
     typed.result?;
     assert_eq!(typed.presses.len(), 1, "{:?}", typed.presses);
     assert!(!typed.pings.is_empty());
-    assert!(
-        typed.pings.iter().all(|data| data[2] == parent),
-        "{:?}",
-        typed.pings
-    );
+    assert!(typed.pings.iter().all(|data| data[2] == parent), "{:?}", typed.pings);
     assert_eq!(spare_keycodes(&conn)?, before);
     Ok(())
 }
@@ -921,11 +817,7 @@ fn xtest_text_syncs_before_restoring_when_sending_a_key_fails() -> Result<()> {
         |_| Ok(()),
         |data, _| {
             std::thread::sleep(Duration::from_millis(200));
-            assert_ne!(
-                spare_keycodes(&conn)?,
-                before,
-                "keycode restored before the pong"
-            );
+            assert_ne!(spare_keycodes(&conn)?, before, "keycode restored before the pong");
             pong(&conn, root, protocols, data)
         },
     )?;

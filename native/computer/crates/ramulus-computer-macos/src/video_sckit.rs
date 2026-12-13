@@ -38,12 +38,10 @@ use std::time::{Duration, Instant};
 
 use ramulus_computer_core::video::{VideoBackend, VideoBackendFactory, VideoMetadata};
 
-use screencapturekit::prelude::{
-    SCContentFilter, SCShareableContent, SCStream, SCStreamConfiguration,
-};
+use screencapturekit::prelude::{SCContentFilter, SCShareableContent, SCStream, SCStreamConfiguration};
 use screencapturekit::recording_output::{
-    SCRecordingOutput, SCRecordingOutputCodec, SCRecordingOutputConfiguration,
-    SCRecordingOutputDelegate, SCRecordingOutputFileType,
+    SCRecordingOutput, SCRecordingOutputCodec, SCRecordingOutputConfiguration, SCRecordingOutputDelegate,
+    SCRecordingOutputFileType,
 };
 
 /// Upper bound on how long `stop()` waits for SCRecordingOutput to finish
@@ -159,10 +157,7 @@ impl SckitVideoBackend {
     fn start(output_path: &Path) -> anyhow::Result<Self> {
         if let Some(parent) = output_path.parent() {
             std::fs::create_dir_all(parent).map_err(|e| {
-                anyhow::anyhow!(
-                    "failed to create recording output directory {}: {e}",
-                    parent.display()
-                )
+                anyhow::anyhow!("failed to create recording output directory {}: {e}", parent.display())
             })?;
         }
         // SCRecordingOutput appends-or-fails on an existing file; match the
@@ -171,15 +166,11 @@ impl SckitVideoBackend {
             Ok(()) => {}
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
             Err(e) => {
-                anyhow::bail!(
-                    "failed to remove stale recording file {}: {e}",
-                    output_path.display()
-                );
+                anyhow::bail!("failed to remove stale recording file {}: {e}", output_path.display());
             }
         }
 
-        let content = SCShareableContent::get()
-            .map_err(|e| anyhow::anyhow!("SCShareableContent::get failed: {e}"))?;
+        let content = SCShareableContent::get().map_err(|e| anyhow::anyhow!("SCShareableContent::get failed: {e}"))?;
         let displays = content.displays();
         let display = displays
             .into_iter()
@@ -211,14 +202,13 @@ impl SckitVideoBackend {
 
         let finish = Arc::new(RecordingFinishSignal::default());
         let recording =
-            SCRecordingOutput::new_with_delegate(&rec_config, FinishDelegate(finish.clone()))
-                .ok_or_else(|| {
-                    anyhow::anyhow!(
-                "SCRecordingOutput::new_with_delegate returned nil — macOS 15.0+ is required for \
+            SCRecordingOutput::new_with_delegate(&rec_config, FinishDelegate(finish.clone())).ok_or_else(|| {
+                anyhow::anyhow!(
+                    "SCRecordingOutput::new_with_delegate returned nil — macOS 15.0+ is required for \
                  native ScreenCaptureKit video; older macOS needs to use the ffmpeg \
                  backend (currently disabled on macOS)."
-            )
-                })?;
+                )
+            })?;
 
         let stream = SCStream::new(&filter, &config);
         stream
@@ -347,9 +337,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("cua-sck-finish-{}", std::process::id()));
         let path = dir.join("recording.mp4");
         for _ in 0..5 {
-            let backend = SckitVideoBackendFactory
-                .start(&path)
-                .expect("start sckit recording");
+            let backend = SckitVideoBackendFactory.start(&path).expect("start sckit recording");
             thread::sleep(Duration::from_millis(120));
             let meta = backend.stop().expect("stop sckit recording");
             assert!(meta.finalized);

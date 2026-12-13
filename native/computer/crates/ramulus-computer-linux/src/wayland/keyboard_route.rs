@@ -44,9 +44,7 @@ pub(crate) fn note(route: KeyboardVia) {
 /// Run `body` and return the last route its keyboard input went out on, or
 /// `None` when it sent no keyboard input. Must run on the thread that sends
 /// the input.
-pub fn tracked<T>(
-    body: impl FnOnce() -> anyhow::Result<T>,
-) -> anyhow::Result<(T, Option<KeyboardVia>)> {
+pub fn tracked<T>(body: impl FnOnce() -> anyhow::Result<T>) -> anyhow::Result<(T, Option<KeyboardVia>)> {
     LAST.with(|last| last.set(None));
     let value = body()?;
     Ok((value, LAST.with(Cell::take)))

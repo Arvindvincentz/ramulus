@@ -37,9 +37,13 @@ impl Tool for GetConfigTool {
                 \"get_window_state\": {\"max_elements\": 250, \"max_depth\": 25, \
                 \"saved\": {\"max_elements\": null, \"max_depth\": null}}\n  }\n\n\
                 `capture_mode` is deprecated and no longer affects behavior — \
-                `get_window_state` always returns both the UIA tree and a screenshot.".into(),
+                `get_window_state` always returns both the UIA tree and a screenshot."
+                .into(),
             input_schema: json!({"type":"object","properties":{},"additionalProperties":false}),
-            read_only: true, destructive: false, idempotent: true, open_world: false,
+            read_only: true,
+            destructive: false,
+            idempotent: true,
+            open_world: false,
         })
     }
     async fn invoke(&self, args: Value) -> ToolResult {

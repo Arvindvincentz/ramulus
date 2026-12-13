@@ -33,13 +33,12 @@ impl ServiceSessionClient {
         options: TrustedSessionOptions,
         client_kind: DaemonClientKind,
     ) -> Result<Arc<Self>, DriverError> {
-        let metadata =
-            ramulus_computer_core::daemon::request_daemon_metadata(&socket_path).map_err(|error| {
-                DriverError::Transport {
-                    socket_path: socket_path.clone(),
-                    reason: format!("read service compatibility metadata: {error}"),
-                }
-            })?;
+        let metadata = ramulus_computer_core::daemon::request_daemon_metadata(&socket_path).map_err(|error| {
+            DriverError::Transport {
+                socket_path: socket_path.clone(),
+                reason: format!("read service compatibility metadata: {error}"),
+            }
+        })?;
         crate::validate_daemon_metadata(&metadata)?;
         let client = connect(&socket_path)?;
         let client = Arc::new(Self {
@@ -72,11 +71,7 @@ impl ServiceSessionClient {
         Ok(client)
     }
 
-    pub(crate) async fn invoke(
-        self: &Arc<Self>,
-        name: &str,
-        arguments: Value,
-    ) -> Result<Value, DriverError> {
+    pub(crate) async fn invoke(self: &Arc<Self>, name: &str, arguments: Value) -> Result<Value, DriverError> {
         let client = self.clone();
         let name = name.to_owned();
         tokio::task::spawn_blocking(move || {
@@ -126,10 +121,7 @@ impl ServiceSessionClient {
         let action_call = request.method == "trusted_session_call";
         let line = exchange(&mut connection.client, &request, REPLY_DEADLINE).map_err(|error| {
             connection.closed = true;
-            self.connection_failure(
-                action_call,
-                describe(error, "trusted service request", REPLY_DEADLINE),
-            )
+            self.connection_failure(action_call, describe(error, "trusted service request", REPLY_DEADLINE))
         })?;
         let response: DaemonResponse = serde_json::from_str(&line).map_err(|error| {
             connection.closed = true;
@@ -150,10 +142,7 @@ impl ServiceSessionClient {
                 message: response
                     .error
                     .unwrap_or_else(|| "trusted service request failed".into()),
-                error_code: response
-                    .exit_code
-                    .map(|code| code.to_string())
-                    .unwrap_or_default(),
+                error_code: response.exit_code.map(|code| code.to_string()).unwrap_or_default(),
             });
         }
         Ok(response.result.unwrap_or(Value::Null))
@@ -180,16 +169,13 @@ impl ServiceSessionClient {
                 client_kind: None,
             };
             let line =
-                exchange(&mut connection.client, &request, REPLY_DEADLINE).map_err(|error| {
-                    DriverError::Transport {
-                        socket_path: self.socket_path.clone(),
-                        reason: describe(error, "trusted session resume", REPLY_DEADLINE),
-                    }
+                exchange(&mut connection.client, &request, REPLY_DEADLINE).map_err(|error| DriverError::Transport {
+                    socket_path: self.socket_path.clone(),
+                    reason: describe(error, "trusted session resume", REPLY_DEADLINE),
                 })?;
-            let response: DaemonResponse =
-                serde_json::from_str(&line).map_err(|error| DriverError::Protocol {
-                    reason: format!("parse trusted session resume response: {error}"),
-                })?;
+            let response: DaemonResponse = serde_json::from_str(&line).map_err(|error| DriverError::Protocol {
+                reason: format!("parse trusted session resume response: {error}"),
+            })?;
             if response.ok {
                 let rotated = response
                     .result
@@ -205,11 +191,9 @@ impl ServiceSessionClient {
                 return Ok(());
             }
 
-            let reason = response
-                .error
-                .unwrap_or_else(|| "trusted session resume failed".into());
-            let registration_race = reason.contains("unavailable or already used")
-                && attempt < RESUME_REGISTRATION_RETRIES;
+            let reason = response.error.unwrap_or_else(|| "trusted session resume failed".into());
+            let registration_race =
+                reason.contains("unavailable or already used") && attempt < RESUME_REGISTRATION_RETRIES;
             if registration_race {
                 std::thread::sleep(RESUME_REGISTRATION_DELAY);
                 continue;
@@ -250,8 +234,7 @@ fn exchange(
     request: &DaemonRequest,
     reply_deadline: Duration,
 ) -> Result<String, ExchangeError> {
-    let frame = serde_json::to_vec(request)
-        .map_err(|error| ExchangeError::Write(std::io::Error::other(error)))?;
+    let frame = serde_json::to_vec(request).map_err(|error| ExchangeError::Write(std::io::Error::other(error)))?;
     client.exchange_line(&frame, Instant::now() + reply_deadline)
 }
 
@@ -268,11 +251,9 @@ fn describe(error: ExchangeError, what: &str, reply_deadline: Duration) -> Strin
 }
 
 fn connect(socket_path: &str) -> Result<LocalIpcClient, DriverError> {
-    LocalIpcClient::connect(socket_path, ConnectPolicy::REQUEST).map_err(|error| {
-        DriverError::Transport {
-            socket_path: socket_path.to_owned(),
-            reason: format!("connect trusted service session: {error}"),
-        }
+    LocalIpcClient::connect(socket_path, ConnectPolicy::REQUEST).map_err(|error| DriverError::Transport {
+        socket_path: socket_path.to_owned(),
+        reason: format!("connect trusted service session: {error}"),
     })
 }
 
@@ -445,10 +426,7 @@ mod tests {
                 ..
             })
         ));
-        let resumed = client
-            .invoke("get_session", serde_json::json!({}))
-            .await
-            .unwrap();
+        let resumed = client.invoke("get_session", serde_json::json!({})).await.unwrap();
         assert_eq!(resumed["resumed"], true);
         server.join().unwrap();
     }

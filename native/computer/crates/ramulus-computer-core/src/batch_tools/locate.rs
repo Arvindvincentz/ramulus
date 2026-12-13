@@ -160,10 +160,7 @@ impl Check {
         let object = raw
             .as_object()
             .ok_or("must be an object such as {\"role\":\"button\",\"name\":\"Save\"}")?;
-        if let Some(key) = object
-            .keys()
-            .find(|key| !CHECK_KEYS.contains(&key.as_str()))
-        {
+        if let Some(key) = object.keys().find(|key| !CHECK_KEYS.contains(&key.as_str())) {
             return Err(format!(
                 "unknown field `{key}`; a check takes {}",
                 CHECK_KEYS.join(", ")
@@ -179,21 +176,13 @@ impl Check {
         let value_contains = opt_string(object, "value_contains")?;
         let enabled = opt_bool(object, "enabled")?;
         let selected = opt_bool(object, "selected")?;
-        if gone
-            && (value.is_some()
-                || value_contains.is_some()
-                || enabled.is_some()
-                || selected.is_some())
-        {
+        if gone && (value.is_some() || value_contains.is_some() || enabled.is_some() || selected.is_some()) {
             return Err("`gone:true` cannot be combined with value/enabled/selected".to_owned());
         }
         if element.text.is_some()
             && element.role.is_none()
             && element.name.is_none()
-            && (value.is_some()
-                || value_contains.is_some()
-                || enabled.is_some()
-                || selected.is_some())
+            && (value.is_some() || value_contains.is_some() || enabled.is_some() || selected.is_some())
         {
             return Err(
                 "value/enabled/selected need `role` or `name`; `text` alone only checks that the text is shown"
@@ -205,9 +194,7 @@ impl Check {
             Some(value) => value
                 .as_u64()
                 .filter(|ms| *ms <= MAX_CHECK_TIMEOUT_MS)
-                .ok_or_else(|| {
-                    format!("`timeout_ms` must be an integer 0 to {MAX_CHECK_TIMEOUT_MS}")
-                })?,
+                .ok_or_else(|| format!("`timeout_ms` must be an integer 0 to {MAX_CHECK_TIMEOUT_MS}"))?,
         };
         Ok(Self {
             window,
@@ -238,20 +225,14 @@ impl Check {
             out.push_str(if enabled { ", enabled" } else { ", disabled" });
         }
         if let Some(selected) = self.selected {
-            out.push_str(if selected {
-                ", selected"
-            } else {
-                ", not selected"
-            });
+            out.push_str(if selected { ", selected" } else { ", not selected" });
         }
         out
     }
 }
 
 /// Split the selector keys out of an action's arguments.
-pub(crate) fn take_selector(
-    args: &mut Map<String, Value>,
-) -> Result<(WindowSpec, ElementSpec), String> {
+pub(crate) fn take_selector(args: &mut Map<String, Value>) -> Result<(WindowSpec, ElementSpec), String> {
     let mut picked = Map::new();
     for key in SELECTOR_KEYS {
         if let Some(value) = args.remove(*key) {
@@ -260,9 +241,7 @@ pub(crate) fn take_selector(
     }
     let element = element_spec(&picked)?;
     if element.text.is_some() {
-        return Err(
-            "`text` only works in wait_for/expect; target an element by role and name".to_owned(),
-        );
+        return Err("`text` only works in wait_for/expect; target an element by role and name".to_owned());
     }
     let mut window = window_spec(&picked)?;
     // A malformed pid/window_id is left to the tool's schema check, which
@@ -282,8 +261,7 @@ fn element_spec(object: &Map<String, Value>) -> Result<ElementSpec, String> {
         Some(value) => Some(
             value
                 .as_u64()
-                .ok_or("`nth` must be a non-negative integer (0 is the first match)")?
-                as usize,
+                .ok_or("`nth` must be a non-negative integer (0 is the first match)")? as usize,
         ),
     };
     Ok(ElementSpec {
@@ -422,11 +400,7 @@ impl Miss {
     fn worth_waiting(&self) -> bool {
         matches!(
             self.code,
-            "not_found"
-                | "app_not_found"
-                | "window_not_found"
-                | "still_present"
-                | "unexpected_state"
+            "not_found" | "app_not_found" | "window_not_found" | "still_present" | "unexpected_state"
         )
     }
 
@@ -579,9 +553,7 @@ impl<'a> Locator<'a> {
             }
         }
         if let Some(window_id) = spec.window_id {
-            candidates.retain(|window| {
-                window.get("window_id").and_then(Value::as_u64) == Some(window_id)
-            });
+            candidates.retain(|window| window.get("window_id").and_then(Value::as_u64) == Some(window_id));
         }
         if let Some(title) = &spec.title {
             let before: Vec<String> = candidates
@@ -615,31 +587,16 @@ impl<'a> Locator<'a> {
         let mut ranked: Vec<(usize, &Value)> = candidates.into_iter().enumerate().collect();
         ranked.sort_by_key(|(order, window)| {
             let on_screen = window.get("is_on_screen").and_then(Value::as_bool) != Some(false);
-            let z = window
-                .get("z_index")
-                .and_then(Value::as_i64)
-                .unwrap_or(i64::MIN);
+            let z = window.get("z_index").and_then(Value::as_i64).unwrap_or(i64::MIN);
             std::cmp::Reverse((on_screen, z, std::cmp::Reverse(*order)))
         });
         Ok(ranked
             .into_iter()
             .map(|(_, window)| Window {
-                pid: window
-                    .get("pid")
-                    .and_then(Value::as_i64)
-                    .unwrap_or_default(),
-                window_id: window
-                    .get("window_id")
-                    .and_then(Value::as_u64)
-                    .unwrap_or_default(),
-                app: window
-                    .get("app_name")
-                    .and_then(Value::as_str)
-                    .map(str::to_owned),
-                title: window
-                    .get("title")
-                    .and_then(Value::as_str)
-                    .map(str::to_owned),
+                pid: window.get("pid").and_then(Value::as_i64).unwrap_or_default(),
+                window_id: window.get("window_id").and_then(Value::as_u64).unwrap_or_default(),
+                app: window.get("app_name").and_then(Value::as_str).map(str::to_owned),
+                title: window.get("title").and_then(Value::as_str).map(str::to_owned),
                 on_screen: window.get("is_on_screen").and_then(Value::as_bool) != Some(false),
             })
             .collect())
@@ -655,11 +612,7 @@ impl<'a> Locator<'a> {
         }
         let windows = self.listed_windows(spec).await?;
         let on_screen: Vec<Window> = windows.iter().filter(|w| w.on_screen).cloned().collect();
-        let mut pool = if on_screen.is_empty() {
-            windows
-        } else {
-            on_screen
-        };
+        let mut pool = if on_screen.is_empty() { windows } else { on_screen };
         pool.truncate(MAX_WINDOWS_SEARCHED);
         Ok(pool)
     }
@@ -742,12 +695,7 @@ impl<'a> Locator<'a> {
     }
 
     /// Find exactly one element, waiting up to `timeout` for it to appear.
-    pub async fn find(
-        &self,
-        window: &WindowSpec,
-        element: &ElementSpec,
-        timeout: Duration,
-    ) -> Result<Found, Miss> {
+    pub async fn find(&self, window: &WindowSpec, element: &ElementSpec, timeout: Duration) -> Result<Found, Miss> {
         let started = Instant::now();
         let deadline = (started + timeout).min(self.deadline);
         loop {
@@ -793,28 +741,17 @@ impl<'a> Locator<'a> {
         }
         let (_, mut miss) = best_miss.expect("search_windows is never empty");
         if windows.len() > 1 {
-            miss.message = format!(
-                "{} (searched {} windows of the app)",
-                miss.message,
-                windows.len()
-            );
+            miss.message = format!("{} (searched {} windows of the app)", miss.message, windows.len());
         }
         Err(miss)
     }
 
     /// One pass of a check over the windows it names. A presence check
     /// holds when any window satisfies it; `gone` holds when none shows it.
-    async fn check_once(
-        &self,
-        check: &Check,
-        spec: &WindowSpec,
-        started: Instant,
-    ) -> Result<Checked, Miss> {
+    async fn check_once(&self, check: &Check, spec: &WindowSpec, started: Instant) -> Result<Checked, Miss> {
         let windows = match self.search_windows(spec).await {
             Ok(windows) => windows,
-            Err(miss)
-                if check.gone && matches!(miss.code, "window_not_found" | "app_not_found") =>
-            {
+            Err(miss) if check.gone && matches!(miss.code, "window_not_found" | "app_not_found") => {
                 return Ok(Checked {
                     window: None,
                     observed: Some(format!("{} is closed", spec.describe())),
@@ -858,11 +795,7 @@ impl<'a> Locator<'a> {
             }),
             Some((_, mut miss)) => {
                 if windows.len() > 1 {
-                    miss.message = format!(
-                        "{} (searched {} windows of the app)",
-                        miss.message,
-                        windows.len()
-                    );
+                    miss.message = format!("{} (searched {} windows of the app)", miss.message, windows.len());
                 }
                 Err(miss)
             }
@@ -886,11 +819,7 @@ impl<'a> Locator<'a> {
                 Err(miss) => {
                     if Instant::now() + POLL_INTERVAL > deadline {
                         let mut miss = miss;
-                        miss.message = format!(
-                            "{} (checked for {} ms)",
-                            miss.message,
-                            started.elapsed().as_millis()
-                        );
+                        miss.message = format!("{} (checked for {} ms)", miss.message, started.elapsed().as_millis());
                         return Err(miss);
                     }
                     tokio::time::sleep(POLL_INTERVAL).await;
@@ -929,20 +858,14 @@ pub(crate) fn matches<'r>(read: &'r Read, spec: &ElementSpec) -> Vec<&'r Value> 
             if exact.is_empty() {
                 by_role
                     .into_iter()
-                    .filter(|element| {
-                        label_of(element).is_some_and(|label| has_word_start(&fold(label), &needle))
-                    })
+                    .filter(|element| label_of(element).is_some_and(|label| has_word_start(&fold(label), &needle)))
                     .collect()
             } else {
                 exact
             }
         }
     };
-    let visible: Vec<&Value> = named
-        .iter()
-        .copied()
-        .filter(|element| has_area(element))
-        .collect();
+    let visible: Vec<&Value> = named.iter().copied().filter(|element| has_area(element)).collect();
     if visible.is_empty() {
         named
     } else {
@@ -957,10 +880,7 @@ fn bare_role(role: &str) -> String {
         .filter(char::is_ascii_alphanumeric)
         .flat_map(|c| c.to_lowercase())
         .collect();
-    folded
-        .strip_prefix("ax")
-        .map(str::to_owned)
-        .unwrap_or(folded)
+    folded.strip_prefix("ax").map(str::to_owned).unwrap_or(folded)
 }
 
 /// Narrow several matches to the ones the caller most plausibly meant: those
@@ -995,12 +915,7 @@ fn narrow<'r>(found: Vec<&'r Value>, spec: &ElementSpec) -> Vec<&'r Value> {
             _ => &[],
         };
         let rule: Box<dyn Fn(&Value) -> bool> = if usable.is_empty() {
-            Box::new(|e: &Value| {
-                !matches!(
-                    role_family(&role_of(e)).as_str(),
-                    "statictext" | "image" | "group"
-                )
-            })
+            Box::new(|e: &Value| !matches!(role_family(&role_of(e)).as_str(), "statictext" | "image" | "group"))
         } else {
             Box::new(move |e: &Value| usable.contains(&role_family(&role_of(e)).as_str()))
         };
@@ -1107,11 +1022,7 @@ fn pick(read: &Read, spec: &ElementSpec) -> Result<Found, Miss> {
             ));
         }
     };
-    if chosen
-        .get("element_token")
-        .and_then(Value::as_str)
-        .is_none()
-    {
+    if chosen.get("element_token").and_then(Value::as_str).is_none() {
         return Err(Miss::new(
             "not_addressable",
             format!(
@@ -1184,10 +1095,8 @@ fn evaluate(check: &Check, read: &Read) -> Result<Option<String>, Miss> {
         )
         .in_window(window));
     }
-    let needs_fields = check.value.is_some()
-        || check.value_contains.is_some()
-        || check.enabled.is_some()
-        || check.selected.is_some();
+    let needs_fields =
+        check.value.is_some() || check.value_contains.is_some() || check.enabled.is_some() || check.selected.is_some();
     if !needs_fields {
         let observed = structured
             .first()
@@ -1225,10 +1134,7 @@ fn evaluate(check: &Check, read: &Read) -> Result<Option<String>, Miss> {
 }
 
 fn fields_hold(check: &Check, element: &Value) -> bool {
-    let value = element
-        .get("value")
-        .and_then(Value::as_str)
-        .unwrap_or_default();
+    let value = element.get("value").and_then(Value::as_str).unwrap_or_default();
     if let Some(expected) = &check.value {
         if value.trim() != expected.trim() {
             return false;
@@ -1241,12 +1147,7 @@ fn fields_hold(check: &Check, element: &Value) -> bool {
     }
     if let Some(expected) = check.enabled {
         // Elements report `enabled` only when the platform knows it.
-        if element
-            .get("enabled")
-            .and_then(Value::as_bool)
-            .unwrap_or(true)
-            != expected
-        {
+        if element.get("enabled").and_then(Value::as_bool).unwrap_or(true) != expected {
             return false;
         }
     }
@@ -1264,14 +1165,13 @@ fn fields_hold(check: &Check, element: &Value) -> bool {
 /// because AXSelected means list selection, not checked. Otherwise the
 /// platform's `selected` flag, else that value.
 fn selected_state(element: &Value) -> Option<bool> {
-    let checked = element
-        .get("value")
-        .and_then(Value::as_str)
-        .and_then(|value| match value.trim().to_ascii_lowercase().as_str() {
+    let checked = element.get("value").and_then(Value::as_str).and_then(|value| {
+        match value.trim().to_ascii_lowercase().as_str() {
             "1" | "true" | "on" | "checked" => Some(true),
             "0" | "false" | "off" | "unchecked" => Some(false),
             _ => None,
-        });
+        }
+    });
     let toggle = element
         .get("role")
         .and_then(Value::as_str)
@@ -1391,10 +1291,7 @@ fn near_misses(read: &Read, spec: &ElementSpec) -> String {
             return 0;
         };
         let label_words = words(label);
-        words(name)
-            .iter()
-            .filter(|word| label_words.contains(word))
-            .count()
+        words(name).iter().filter(|word| label_words.contains(word)).count()
     };
     let mut ranked: Vec<(usize, &Value)> = pool
         .iter()
@@ -1434,10 +1331,7 @@ fn near_misses(read: &Read, spec: &ElementSpec) -> String {
 }
 
 pub(crate) fn describe_element(element: &Value) -> String {
-    let role = element
-        .get("role")
-        .and_then(Value::as_str)
-        .unwrap_or("element");
+    let role = element.get("role").and_then(Value::as_str).unwrap_or("element");
     let mut out = match element.get("element_index").and_then(Value::as_u64) {
         Some(index) => format!("[{index}] {role}"),
         None => role.to_owned(),
@@ -1544,14 +1438,11 @@ pub(crate) fn role_family(role: &str) -> String {
         .filter(char::is_ascii_alphanumeric)
         .flat_map(|c| c.to_lowercase())
         .collect();
-    let normalized = normalized
-        .strip_prefix("ax")
-        .unwrap_or(&normalized)
-        .to_owned();
+    let normalized = normalized.strip_prefix("ax").unwrap_or(&normalized).to_owned();
     let family = match normalized.as_str() {
         "button" | "pushbutton" | "togglebutton" => "button",
-        "textfield" | "textarea" | "textbox" | "edit" | "entry" | "input" | "searchfield"
-        | "securetextfield" | "passwordtext" | "text" => "textfield",
+        "textfield" | "textarea" | "textbox" | "edit" | "entry" | "input" | "searchfield" | "securetextfield"
+        | "passwordtext" | "text" => "textfield",
         "statictext" | "label" | "static" => "statictext",
         "link" | "hyperlink" => "link",
         "checkbox" | "checkbutton" | "check" => "checkbox",
@@ -1647,10 +1538,7 @@ mod tests {
 
     #[test]
     fn ambiguity_lists_candidates_and_nth_picks_one() {
-        let read = read(
-            vec![element(4, "AXButton", "OK"), element(9, "AXButton", "OK")],
-            "",
-        );
+        let read = read(vec![element(4, "AXButton", "OK"), element(9, "AXButton", "OK")], "");
         let spec = ElementSpec {
             role: Some("button".into()),
             name: Some("OK".into()),
@@ -1658,24 +1546,14 @@ mod tests {
         };
         let miss = pick(&read, &spec).unwrap_err();
         assert_eq!(miss.code, "ambiguous");
-        assert!(
-            miss.message.contains("nth 1: [9] AXButton \"OK\""),
-            "{}",
-            miss.message
-        );
-        let second = ElementSpec {
-            nth: Some(1),
-            ..spec
-        };
+        assert!(miss.message.contains("nth 1: [9] AXButton \"OK\""), "{}", miss.message);
+        let second = ElementSpec { nth: Some(1), ..spec };
         assert_eq!(pick(&read, &second).unwrap().element["element_index"], 9);
     }
 
     #[test]
     fn a_missing_cell_address_points_to_the_name_box() {
-        let read = read(
-            vec![element(3, "AXTextField", "A1")],
-            "- [0] AXWindow \"Doc\"\n",
-        );
+        let read = read(vec![element(3, "AXTextField", "A1")], "- [0] AXWindow \"Doc\"\n");
         let spec = ElementSpec {
             role: Some("AXTextField".into()),
             name: Some("A8".into()),
@@ -1688,10 +1566,7 @@ mod tests {
             name: Some("Save".into()),
             ..Default::default()
         };
-        assert!(!pick(&read, &other)
-            .unwrap_err()
-            .message
-            .contains("Name Box"));
+        assert!(!pick(&read, &other).unwrap_err().message.contains("Name Box"));
         assert!(is_cell_address("AB120") && !is_cell_address("A0") && !is_cell_address("Q3 plan"));
     }
 
@@ -1710,11 +1585,7 @@ mod tests {
         };
         let miss = pick(&read, &spec).unwrap_err();
         assert_eq!(miss.code, "not_addressable");
-        assert!(
-            miss.message.contains("no element index"),
-            "{}",
-            miss.message
-        );
+        assert!(miss.message.contains("no element index"), "{}", miss.message);
         assert!(miss.message.contains("by pixel"), "{}", miss.message);
         assert!(!miss.worth_waiting());
     }
@@ -1743,10 +1614,7 @@ mod tests {
 
         // v037a: role "textfield" matched AXTextField "A1" and AXTextArea "A1".
         let cells = read(
-            vec![
-                element(3, "AXTextField", "A1"),
-                element(67, "AXTextArea", "A1"),
-            ],
+            vec![element(3, "AXTextField", "A1"), element(67, "AXTextArea", "A1")],
             "",
         );
         let field = ElementSpec {
@@ -1756,10 +1624,7 @@ mod tests {
         };
         assert_eq!(pick(&cells, &field).unwrap().element["element_index"], 3);
         // Two of the exact role stay ambiguous.
-        let twins = read(
-            vec![element(1, "AXButton", "OK"), element(2, "AXButton", "OK")],
-            "",
-        );
+        let twins = read(vec![element(1, "AXButton", "OK"), element(2, "AXButton", "OK")], "");
         let ok = ElementSpec {
             role: Some("button".into()),
             name: Some("OK".into()),
@@ -1781,10 +1646,7 @@ mod tests {
         let alone = read(vec![caption.clone()], "");
         assert_eq!(pick(&alone, &total).unwrap_err().code, "not_found");
         let with_control = read(vec![caption, element(5, "AXButton", "Total")], "");
-        assert_eq!(
-            pick(&with_control, &total).unwrap().element["element_index"],
-            5
-        );
+        assert_eq!(pick(&with_control, &total).unwrap().element["element_index"], 5);
     }
 
     #[test]
@@ -1838,8 +1700,7 @@ mod tests {
         let miss = pick(&read, &spec).unwrap_err();
         assert_eq!(miss.code, "not_found");
         assert!(
-            miss.message
-                .contains("nearest: [1] AXButton \"Save Draft\""),
+            miss.message.contains("nearest: [1] AXButton \"Save Draft\""),
             "{}",
             miss.message
         );
@@ -1861,11 +1722,7 @@ mod tests {
         .is_ok());
         let wrong = evaluate(&check(json!({"name": "Email", "value": "bob"})), &read).unwrap_err();
         assert_eq!(wrong.code, "unexpected_state");
-        assert!(
-            wrong.message.contains("value=\"ada@example.com\""),
-            "{}",
-            wrong.message
-        );
+        assert!(wrong.message.contains("value=\"ada@example.com\""), "{}", wrong.message);
         assert!(evaluate(&check(json!({"text": "saved to disk"})), &read).is_ok());
         assert!(evaluate(&check(json!({"text": "Error", "gone": true})), &read).is_ok());
         let still = evaluate(&check(json!({"text": "Saved", "gone": true})), &read).unwrap_err();
@@ -1890,10 +1747,7 @@ mod tests {
             0,
         )
         .unwrap();
-        assert_eq!(
-            evaluate(&check, &read).unwrap_err().code,
-            "unexpected_state"
-        );
+        assert_eq!(evaluate(&check, &read).unwrap_err().code, "unexpected_state");
     }
 
     #[test]
@@ -1901,10 +1755,7 @@ mod tests {
         for (raw, needle) in [
             (json!({}), "needs `role`, `name` or `text`"),
             (json!({"name": "x", "bogus": 1}), "unknown field `bogus`"),
-            (
-                json!({"name": "x", "gone": true, "value": "y"}),
-                "cannot be combined",
-            ),
+            (json!({"name": "x", "gone": true, "value": "y"}), "cannot be combined"),
             (json!({"text": "x", "value": "y"}), "need `role` or `name`"),
             (json!({"name": "x", "timeout_ms": 60000}), "timeout_ms"),
             (json!({"name": "x", "label": "y"}), "not both"),
@@ -1916,11 +1767,10 @@ mod tests {
 
     #[test]
     fn selector_keys_leave_the_action_arguments() {
-        let mut args =
-            json!({"role": "button", "name": "Go", "app": "Safari", "pid": 3, "count": 2})
-                .as_object()
-                .cloned()
-                .unwrap();
+        let mut args = json!({"role": "button", "name": "Go", "app": "Safari", "pid": 3, "count": 2})
+            .as_object()
+            .cloned()
+            .unwrap();
         let (window, element) = take_selector(&mut args).unwrap();
         assert_eq!(window.app.as_deref(), Some("Safari"));
         assert_eq!(window.pid, Some(3));

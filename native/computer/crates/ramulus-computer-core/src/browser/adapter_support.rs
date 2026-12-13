@@ -44,13 +44,7 @@ pub fn parse_devtools_active_port(text: &str) -> Option<(u16, &str)> {
 pub fn loopback_websocket_port(url: &str) -> Option<u16> {
     ["ws://127.0.0.1:", "ws://localhost:", "ws://[::1]:"]
         .iter()
-        .find_map(|prefix| {
-            url.strip_prefix(prefix)?
-                .split('/')
-                .next()?
-                .parse::<u16>()
-                .ok()
-        })
+        .find_map(|prefix| url.strip_prefix(prefix)?.split('/').next()?.parse::<u16>().ok())
 }
 
 /// Read `webSocketDebuggerUrl` from `GET /json/version` on `127.0.0.1:<port>`.
@@ -61,12 +55,8 @@ pub fn loopback_websocket_port(url: &str) -> Option<u16> {
 /// listener port (and canonicalize it if they need to) before trusting it.
 pub async fn fetch_json_version_ws_url(port: u16) -> Option<String> {
     tokio::time::timeout(Duration::from_secs(2), async move {
-        let mut stream = tokio::net::TcpStream::connect(("127.0.0.1", port))
-            .await
-            .ok()?;
-        let request = format!(
-            "GET /json/version HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\n\r\n"
-        );
+        let mut stream = tokio::net::TcpStream::connect(("127.0.0.1", port)).await.ok()?;
+        let request = format!("GET /json/version HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\n\r\n");
         stream.write_all(request.as_bytes()).await.ok()?;
         let mut bytes = Vec::new();
         let mut chunk = [0u8; 4096];
@@ -176,12 +166,7 @@ impl BrowserCursorTracker {
         self.bindings
             .iter()
             .filter(|(_, binding)| binding.window_id == window_id)
-            .map(|(key, binding)| {
-                (
-                    key.clone(),
-                    key == session && binding.cdp_target_id == cdp_target_id,
-                )
-            })
+            .map(|(key, binding)| (key.clone(), key == session && binding.cdp_target_id == cdp_target_id))
             .collect()
     }
 }
@@ -194,13 +179,8 @@ mod tests {
     #[test]
     fn active_port_parser_requires_one_exact_browser_path() {
         assert_eq!(
-            parse_devtools_active_port(
-                "9222\n/devtools/browser/f1d991b4-2694-4b28-b63a-1f2a8da3a435\n"
-            ),
-            Some((
-                9222,
-                "/devtools/browser/f1d991b4-2694-4b28-b63a-1f2a8da3a435"
-            ))
+            parse_devtools_active_port("9222\n/devtools/browser/f1d991b4-2694-4b28-b63a-1f2a8da3a435\n"),
+            Some((9222, "/devtools/browser/f1d991b4-2694-4b28-b63a-1f2a8da3a435"))
         );
         assert_eq!(
             parse_devtools_active_port("9222\n/devtools/browser/abc_123\n"),
@@ -265,14 +245,8 @@ mod tests {
             dir.join(name)
         };
         assert!(is_electron_app_layout(&install("obsidian", "app.asar")));
-        assert!(is_electron_app_layout(&install(
-            "unpacked",
-            "app/package.json"
-        )));
-        assert!(is_electron_app_layout(&install(
-            "electron",
-            "default_app.asar"
-        )));
+        assert!(is_electron_app_layout(&install("unpacked", "app/package.json")));
+        assert!(is_electron_app_layout(&install("electron", "default_app.asar")));
         // Chrome's resources hold paks and locales, never an app bundle.
         assert!(!is_electron_app_layout(&install("chrome", "resources.pak")));
         assert!(!is_electron_app_layout(&install("empty-app", "app/README")));
@@ -302,10 +276,7 @@ mod tests {
         back_to_red.sort();
         assert_eq!(
             back_to_red,
-            vec![
-                ("session-blue".to_owned(), false),
-                ("session-red".to_owned(), true)
-            ]
+            vec![("session-blue".to_owned(), false), ("session-red".to_owned(), true)]
         );
 
         let other_window = tracker.update("session-green", 88, "tab-C", true);
@@ -318,10 +289,7 @@ mod tests {
 
     /// Serve one canned response per accepted connection and report each
     /// request. `hold_open` keeps the socket open after the response.
-    async fn serve_once(
-        response: Vec<u8>,
-        hold_open: bool,
-    ) -> (u16, tokio::sync::oneshot::Receiver<String>) {
+    async fn serve_once(response: Vec<u8>, hold_open: bool) -> (u16, tokio::sync::oneshot::Receiver<String>) {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let port = listener.local_addr().unwrap().port();
         let (tx, rx) = tokio::sync::oneshot::channel();
@@ -376,9 +344,7 @@ mod tests {
         let url = fetch_json_version_ws_url(port).await;
         assert_eq!(
             request.await.unwrap(),
-            format!(
-                "GET /json/version HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\n\r\n"
-            )
+            format!("GET /json/version HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\n\r\n")
         );
         // Raw URL: neither host nor port is canonicalised or checked here, and
         // the open socket proves the read stopped at Content-Length.
@@ -398,12 +364,7 @@ mod tests {
     #[tokio::test]
     async fn json_version_probe_refuses_oversized_missing_or_malformed_bodies() {
         let oversized = format!("{{\"pad\":\"{}\"}}", "a".repeat(CAP));
-        for body in [
-            oversized.as_str(),
-            "{}",
-            r#"{"webSocketDebuggerUrl":7}"#,
-            "not json",
-        ] {
+        for body in [oversized.as_str(), "{}", r#"{"webSocketDebuggerUrl":7}"#, "not json"] {
             let (port, _) = serve_once(http_ok(body, true), false).await;
             assert_eq!(fetch_json_version_ws_url(port).await, None, "{body:.40}");
         }

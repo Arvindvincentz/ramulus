@@ -77,9 +77,7 @@ pub fn resolve_window_for_recording(window_id: Option<u64>, pid: Option<i64>) ->
         }
     }
     let pid = u32::try_from(pid?).ok()?;
-    crate::win32::list_windows(Some(pid))
-        .first()
-        .map(|window| window.hwnd)
+    crate::win32::list_windows(Some(pid)).first().map(|window| window.hwnd)
 }
 
 #[cfg(target_os = "windows")]
@@ -128,23 +126,16 @@ pub fn app_state_json_for(
     }
     let pid = u32::try_from(pid?).ok()?;
     let hwnd = resolve_window_for_recording(window_id, Some(pid.into()))?;
-    let mut walk = ramulus_computer_core::walk_budget::WalkBudget::new(
-        budget.timeout_ms,
-        crate::uia::DEFAULT_MAX_TOTAL_ELEMENTS,
-    );
-    let mut result =
-        crate::uia::walk_tree_budgeted(hwnd, None, crate::uia::DEFAULT_MAX_DEPTH, &mut walk);
+    let mut walk =
+        ramulus_computer_core::walk_budget::WalkBudget::new(budget.timeout_ms, crate::uia::DEFAULT_MAX_TOTAL_ELEMENTS);
+    let mut result = crate::uia::walk_tree_budgeted(hwnd, None, crate::uia::DEFAULT_MAX_DEPTH, &mut walk);
     let kind = if result.nodes.iter().any(|node| node.msaa_role.is_some()) {
         SnapshotKind::Msaa
     } else {
         SnapshotKind::Uia
     };
     let _native_payload = UiaSnapshot::from_nodes(&mut result.nodes, kind);
-    let element_count = result
-        .nodes
-        .iter()
-        .filter(|n| n.element_index.is_some())
-        .count();
+    let element_count = result.nodes.iter().filter(|n| n.element_index.is_some()).count();
     let mut payload = serde_json::json!({
         "pid": pid,
         "window_id": hwnd,
@@ -164,10 +155,7 @@ pub fn element_window_local_xy(
     let cache = current_runtime_store::<UiaSnapshot>()?;
     let pid_u32 = u32::try_from(pid).ok()?;
     let resolved = cache.resolve(pid_u32 as i32, args).ok()?;
-    let ramulus_computer_core::element_token::ResolvedElement::Element {
-        window_id, element, ..
-    } = resolved
-    else {
+    let ramulus_computer_core::element_token::ResolvedElement::Element { window_id, element, .. } = resolved else {
         return None;
     };
     if !capture_point {

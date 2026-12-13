@@ -37,8 +37,7 @@ fn close(path: &str, a: &Value, b: &Value, worst: &mut f64) {
 
 #[test]
 fn golden_fixture_matches_the_crate() {
-    let fixture: Value =
-        serde_json::from_str(include_str!("../fixtures/golden.json")).expect("golden json");
+    let fixture: Value = serde_json::from_str(include_str!("../fixtures/golden.json")).expect("golden json");
     let mut worst = 0.0;
     close("golden", &golden_cases::golden(), &fixture, &mut worst);
 }

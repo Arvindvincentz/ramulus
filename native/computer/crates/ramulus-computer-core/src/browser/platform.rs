@@ -17,9 +17,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitStatus};
 
 use super::refusal::BrowserRefusal;
-use super::types::{
-    BrowserClassification, BrowserProduct, NativeWindowInfo, OwnedEndpoint, ProcessFingerprint,
-};
+use super::types::{BrowserClassification, BrowserProduct, NativeWindowInfo, OwnedEndpoint, ProcessFingerprint};
 
 /// Root process of a driver-owned isolated browser that core launched.
 ///
@@ -433,11 +431,7 @@ pub trait BrowserPlatform: Send + Sync {
     /// returns a guard only when `window_id` is on another Space than the
     /// user's active one, where the browser's consent window stays out of
     /// sight.
-    fn guard_background_attach(
-        &self,
-        _browser_pid: i64,
-        _window_id: u64,
-    ) -> Option<Box<dyn BrowserForegroundWatch>> {
+    fn guard_background_attach(&self, _browser_pid: i64, _window_id: u64) -> Option<Box<dyn BrowserForegroundWatch>> {
         None
     }
 
@@ -447,10 +441,7 @@ pub trait BrowserPlatform: Send + Sync {
     /// front when the watch starts has not come forward unless it is
     /// activated again. `None` (the default) leaves the guard's own report
     /// and the end-of-call [`Self::frontmost_app_pid`] check.
-    fn watch_browser_foreground(
-        &self,
-        _browser_pid: i64,
-    ) -> Option<Box<dyn BrowserForegroundWatch>> {
+    fn watch_browser_foreground(&self, _browser_pid: i64) -> Option<Box<dyn BrowserForegroundWatch>> {
         None
     }
 
@@ -479,20 +470,13 @@ pub trait BrowserPlatform: Send + Sync {
     /// Resolve native metadata (title, normalized bounds, ownership
     /// proof) for one window of `pid`. Must fail — not guess — when the
     /// window does not exist or is not attributable to `pid`.
-    async fn native_window(
-        &self,
-        pid: i64,
-        window_id: u64,
-    ) -> Result<NativeWindowInfo, BrowserRefusal>;
+    async fn native_window(&self, pid: i64, window_id: u64) -> Result<NativeWindowInfo, BrowserRefusal>;
 
     /// A complete snapshot of the process's titled native browser surfaces.
     /// Every entry must carry exact geometry and ownership. Used only to
     /// resolve same-bounds ambiguity; platforms unable to attest the complete
     /// set return None and retain the existing conservative refusal.
-    async fn native_windows(
-        &self,
-        _pid: i64,
-    ) -> Result<Option<Vec<NativeWindowInfo>>, BrowserRefusal> {
+    async fn native_windows(&self, _pid: i64) -> Result<Option<Vec<NativeWindowInfo>>, BrowserRefusal> {
         Ok(None)
     }
 
@@ -502,20 +486,13 @@ pub trait BrowserPlatform: Send + Sync {
     /// system cannot prove cardinality. Used for embedded Chromium endpoints
     /// that omit Browser.getWindowForTarget and standalone browsers whose
     /// bounds were overridden by a tiling compositor.
-    async fn is_only_exact_native_window(
-        &self,
-        pid: i64,
-        window_id: u64,
-    ) -> Result<Option<bool>, BrowserRefusal>;
+    async fn is_only_exact_native_window(&self, pid: i64, window_id: u64) -> Result<Option<bool>, BrowserRefusal>;
 
     /// Discover a loopback DevTools endpoint owned by `pid`, with an
     /// explicit ownership proof. `Ok(None)` means "no endpoint right
     /// now" (core maps that to `browser_requires_setup`); it must NOT
     /// silently start one — setup belongs to [`Self::prepare_endpoint`].
-    async fn discover_owned_endpoint(
-        &self,
-        pid: i64,
-    ) -> Result<Option<OwnedEndpoint>, BrowserRefusal>;
+    async fn discover_owned_endpoint(&self, pid: i64) -> Result<Option<OwnedEndpoint>, BrowserRefusal>;
 
     /// Attest the exact private-profile endpoint emitted by a browser process
     /// that core just spawned. The default keeps ordinary exact-pid ownership.
@@ -538,10 +515,7 @@ pub trait BrowserPlatform: Send + Sync {
     /// discovery path. Platforms may additionally return a uniquely proven
     /// browser-level route that does not expose HTTP discovery, but must not
     /// open its WebSocket or interact with consent UI here.
-    async fn discover_existing_profile_endpoint(
-        &self,
-        pid: i64,
-    ) -> Result<Option<OwnedEndpoint>, BrowserRefusal> {
+    async fn discover_existing_profile_endpoint(&self, pid: i64) -> Result<Option<OwnedEndpoint>, BrowserRefusal> {
         self.discover_owned_endpoint(pid).await
     }
 
@@ -584,10 +558,7 @@ pub trait BrowserPlatform: Send + Sync {
     /// Restore a browser-owned remote-debugging setting that Cua enabled for
     /// an existing-profile grant. Core calls this only when the last grant for
     /// the process ends and only when setup recorded that Cua changed it.
-    fn cleanup_existing_profile_setup(
-        &self,
-        _request: ExistingProfileSetupRequest,
-    ) -> Result<bool, BrowserRefusal> {
+    fn cleanup_existing_profile_setup(&self, _request: ExistingProfileSetupRequest) -> Result<bool, BrowserRefusal> {
         Ok(false)
     }
 
@@ -637,10 +608,7 @@ pub trait BrowserPlatform: Send + Sync {
     /// from the `browser_prepare` tool. Adapters gate disruptive or
     /// consent-requiring paths on the request's explicit fields and
     /// refuse with `browser_consent_required` otherwise.
-    async fn prepare_endpoint(
-        &self,
-        request: PrepareRequest,
-    ) -> Result<PrepareOutcome, BrowserRefusal>;
+    async fn prepare_endpoint(&self, request: PrepareRequest) -> Result<PrepareOutcome, BrowserRefusal>;
 }
 
 #[cfg(test)]
@@ -714,12 +682,10 @@ mod tests {
         ),
         (
             "ramulus-computer-macos/src/browser/platform.rs",
-            &[
-                (
-                    "discover_spawned_endpoint",
-                    "the spawned browser owns its listener; launcher handoff is Windows-only",
-                ),
-            ],
+            &[(
+                "discover_spawned_endpoint",
+                "the spawned browser owns its listener; launcher handoff is Windows-only",
+            )],
         ),
         (
             "ramulus-computer-windows/src/browser_platform.rs",
@@ -776,16 +742,10 @@ mod tests {
         let mut methods = Vec::new();
         for (offset, _) in block.match_indices("\n    ") {
             let line = &block[offset + 5..];
-            let Some(rest) = line
-                .strip_prefix("fn ")
-                .or_else(|| line.strip_prefix("async fn "))
-            else {
+            let Some(rest) = line.strip_prefix("fn ").or_else(|| line.strip_prefix("async fn ")) else {
                 continue;
             };
-            let name: String = rest
-                .chars()
-                .take_while(|c| c.is_alphanumeric() || *c == '_')
-                .collect();
+            let name: String = rest.chars().take_while(|c| c.is_alphanumeric() || *c == '_').collect();
             let has_body = rest
                 .chars()
                 .find(|c| *c == '{' || *c == ';')
@@ -799,24 +759,20 @@ mod tests {
     #[test]
     fn every_platform_declares_the_browser_platform_defaults_it_accepts() {
         let crates = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
-        let trait_methods = block_methods(item_block(
-            include_str!("platform.rs"),
-            "pub trait BrowserPlatform",
-        ));
+        let trait_methods = block_methods(item_block(include_str!("platform.rs"), "pub trait BrowserPlatform"));
         let defaulted: std::collections::BTreeSet<_> = trait_methods
             .iter()
             .filter(|(_, has_body)| *has_body)
             .map(|(name, _)| name.as_str())
             .collect();
         assert!(
-            defaulted.contains("visualize_browser_action")
-                && defaulted.contains("discover_spawned_endpoint"),
+            defaulted.contains("visualize_browser_action") && defaulted.contains("discover_spawned_endpoint"),
             "trait parse lost known defaulted methods: {defaulted:?}"
         );
 
         for (path, accepted) in ACCEPTED_DEFAULTS {
-            let source = std::fs::read_to_string(crates.join(path))
-                .unwrap_or_else(|error| panic!("read {path}: {error}"));
+            let source =
+                std::fs::read_to_string(crates.join(path)).unwrap_or_else(|error| panic!("read {path}: {error}"));
             let overridden: std::collections::BTreeSet<_> =
                 block_methods(item_block(&source, "impl BrowserPlatform for "))
                     .into_iter()
@@ -827,8 +783,7 @@ mod tests {
                 .copied()
                 .filter(|name| !overridden.contains(*name))
                 .collect();
-            let declared: std::collections::BTreeSet<_> =
-                accepted.iter().map(|(name, _)| *name).collect();
+            let declared: std::collections::BTreeSet<_> = accepted.iter().map(|(name, _)| *name).collect();
             assert_eq!(
                 left_default, declared,
                 "{path}: the BrowserPlatform defaults it leaves in place must match its \
@@ -848,12 +803,8 @@ mod tests {
         std::fs::write(&first, b"first").expect("first candidate");
         std::fs::write(&second, b"second").expect("second candidate");
 
-        let selected = select_isolated_browser_executable([
-            canonical_root.join("missing"),
-            first.clone(),
-            second,
-        ])
-        .expect("select installed browser");
+        let selected = select_isolated_browser_executable([canonical_root.join("missing"), first.clone(), second])
+            .expect("select installed browser");
 
         assert_eq!(
             std::path::PathBuf::from(selected),
@@ -873,8 +824,8 @@ mod tests {
         std::fs::write(&arbitrary, b"not a browser").expect("arbitrary executable fixture");
         symlink(&arbitrary, &redirected).expect("redirected browser fixture");
 
-        let error = select_isolated_browser_executable([redirected])
-            .expect_err("redirected browser path must fail closed");
+        let error =
+            select_isolated_browser_executable([redirected]).expect_err("redirected browser path must fail closed");
         assert_eq!(
             error.code,
             super::super::refusal::BrowserRefusalCode::BrowserRouteUnavailable

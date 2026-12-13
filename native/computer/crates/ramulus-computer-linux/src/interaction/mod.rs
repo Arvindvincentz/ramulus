@@ -121,8 +121,7 @@ pub fn with_target_foreground<T>(
         return body();
     }
     if crate::desktop::desktop() == Desktop::X11 {
-        return with_x11_foreground(window_id, ForegroundOptions::pointer(), mode, body)
-            .map(|(value, _report)| value);
+        return with_x11_foreground(window_id, ForegroundOptions::pointer(), mode, body).map(|(value, _report)| value);
     }
     let body = || {
         let focused = if niri::is_session() {
@@ -148,10 +147,7 @@ pub fn with_target_foreground<T>(
         );
     }
     if let Some(window) = sway_ipc::window_for_id(window_id) {
-        policy::identity(
-            &(pid, window_id),
-            &facts::Fact::Known(Some((window.pid, window.id))),
-        )?;
+        policy::identity(&(pid, window_id), &facts::Fact::Known(Some((window.pid, window.id))))?;
         return transaction(
             &mut (),
             |()| {
@@ -163,9 +159,7 @@ pub fn with_target_foreground<T>(
             },
             |(), _| sway_ipc::focus(pid, window_id, confirm()),
             body,
-            |(), prior, cleanup| {
-                prior.map_or(Ok(()), |(pid, prior)| sway_ipc::focus(pid, prior, cleanup))
-            },
+            |(), prior, cleanup| prior.map_or(Ok(()), |(pid, prior)| sway_ipc::focus(pid, prior, cleanup)),
         );
     }
     if crate::wayland::is_kwin_window(window_id) {
@@ -176,11 +170,7 @@ pub fn with_target_foreground<T>(
         // focus moves again is held back and fails the call.
         return transaction(
             &mut (),
-            |()| {
-                Ok(Some(
-                    kwin_gate::active_window()?.filter(|prior| *prior != window_id),
-                ))
-            },
+            |()| Ok(Some(kwin_gate::active_window()?.filter(|prior| *prior != window_id))),
             |(), _| Ok(()),
             || {
                 kwin_gate::gated(window_id, || {
@@ -204,10 +194,7 @@ pub fn with_target_foreground<T>(
                 if policy::focused(&(Some(pid), window_id), &facts::Fact::Known(prior)) {
                     return Ok(None);
                 }
-                policy::restore(facts::Fact::Known(
-                    prior.and_then(|(pid, id)| pid.map(|pid| (pid, id))),
-                ))
-                .map(Some)
+                policy::restore(facts::Fact::Known(prior.and_then(|(pid, id)| pid.map(|pid| (pid, id))))).map(Some)
             },
             |(), _| shell_helper::trusted_focus_window(pid, window_id, confirm()),
             body,
@@ -270,15 +257,7 @@ pub fn with_x11_foreground<T>(
         .as_ref()
         .and_then(|r| r.as_ref().filter(|r| kept_focus(r))?.grab_held_by);
     let unrestored = restored.and_then(|r| unrestored_reason(r.as_ref()));
-    let ran = ran.map(|(value, report)| {
-        (
-            value,
-            ForegroundReport {
-                menu_open,
-                ..report
-            },
-        )
-    });
+    let ran = ran.map(|(value, report)| (value, ForegroundReport { menu_open, ..report }));
     match (ran, unrestored) {
         (ran, None) => ran,
         (Ok(_), Some(why)) => {
@@ -341,9 +320,7 @@ pub(crate) fn transaction<A, S, T>(
         (Ok(value), Ok(())) => Ok(value),
         (Err(error), Ok(())) => Err(error),
         // The body sent its input: say so, so the caller does not repeat it.
-        (Ok(_), Err(error)) => {
-            Err(error.context("the input was sent, but the prior focus could not be restored"))
-        }
+        (Ok(_), Err(error)) => Err(error.context("the input was sent, but the prior focus could not be restored")),
         (Err(error), Err(restore)) => {
             let note = format!("{error}; the prior focus also could not be restored: {restore:#}");
             Err(error.context(note))
@@ -367,9 +344,7 @@ std::thread_local! {
 /// this one until it does. The holder's waits are bounded, and a caller
 /// whose own call ends stops waiting.
 fn hold_transaction() -> Result<HeldTransaction> {
-    let already_held = HOLDS_TRANSACTION
-        .try_with(std::cell::Cell::get)
-        .unwrap_or(false);
+    let already_held = HOLDS_TRANSACTION.try_with(std::cell::Cell::get).unwrap_or(false);
     if already_held {
         // The outer transaction already holds focus for its body, so this one
         // takes no lock and its drop must not release the outer one.
@@ -434,10 +409,7 @@ pub fn pause(cap: Duration) {
 /// receives the same absolute deadline for its own round trips.
 /// A compositor that accepts a request has not applied it: only the
 /// read-back says it did.
-pub fn confirm<E>(
-    deadline: Instant,
-    mut confirmed: impl FnMut(Instant) -> Result<bool, E>,
-) -> Result<bool, E> {
+pub fn confirm<E>(deadline: Instant, mut confirmed: impl FnMut(Instant) -> Result<bool, E>) -> Result<bool, E> {
     while Instant::now() < deadline {
         if confirmed(deadline)? {
             return Ok(Instant::now() < deadline);
@@ -470,9 +442,7 @@ pub fn settled<T, K: PartialEq, E>(
             break;
         }
         let next = observe(deadline)?;
-        if Instant::now() < deadline
-            && policy::settled(&key(&last), &facts::Fact::Known(key(&next)))
-        {
+        if Instant::now() < deadline && policy::settled(&key(&last), &facts::Fact::Known(key(&next))) {
             return Ok(next);
         }
         last = next;
@@ -579,9 +549,7 @@ mod tests {
         });
         assert_eq!((expired, reads), (Ok(false), 0));
         assert_eq!(
-            confirm(Instant::now() + Duration::from_secs(1), |_| Err::<bool, _>(
-                "unknown"
-            )),
+            confirm(Instant::now() + Duration::from_secs(1), |_| Err::<bool, _>("unknown")),
             Err("unknown")
         );
     }
@@ -649,10 +617,7 @@ mod tests {
         // waited for its own lock fails here instead of hanging the suite.
         let _bound = bind(Action::new(Duration::from_millis(200)));
         drop(hold_transaction().unwrap());
-        assert!(
-            outer.guard.is_some(),
-            "a nested hold released the outer transaction"
-        );
+        assert!(outer.guard.is_some(), "a nested hold released the outer transaction");
         let (entered, entered_rx) = std::sync::mpsc::channel();
         let other = std::thread::spawn(move || {
             let held = hold_transaction();

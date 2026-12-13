@@ -49,8 +49,7 @@ pub fn is_embedded_sentinel(value: Option<&std::ffi::OsStr>) -> bool {
     value.is_some_and(|v| v == "1")
 }
 
-static NO_PERMISSIONS_GATE_FLAG: std::sync::atomic::AtomicBool =
-    std::sync::atomic::AtomicBool::new(false);
+static NO_PERMISSIONS_GATE_FLAG: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 /// Set when `serve --no-permissions-gate` is active for this daemon process.
 pub fn set_no_permissions_gate_mode(enabled: bool) {

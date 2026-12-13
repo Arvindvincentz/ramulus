@@ -14,8 +14,8 @@ use crate::{
 use fontdue::layout::{CoordinateSystem, Layout, LayoutSettings, TextStyle};
 use std::sync::OnceLock;
 use tiny_skia::{
-    Color, GradientStop, LinearGradient, Paint, Path, PathBuilder, Pixmap, PixmapPaint, Point,
-    Rect, SpreadMode, Stroke, Transform,
+    Color, GradientStop, LinearGradient, Paint, Path, PathBuilder, Pixmap, PixmapPaint, Point, Rect, SpreadMode,
+    Stroke, Transform,
 };
 
 pub const MAX_SESSION_LABEL_CHARS: usize = 28;
@@ -34,10 +34,7 @@ const SYSTEM_FONT_PATHS: &[&str] = &[
     "/System/Library/Fonts/Helvetica.ttc",
 ];
 #[cfg(target_os = "windows")]
-const SYSTEM_FONT_PATHS: &[&str] = &[
-    r"C:\Windows\Fonts\segoeui.ttf",
-    r"C:\Windows\Fonts\arial.ttf",
-];
+const SYSTEM_FONT_PATHS: &[&str] = &[r"C:\Windows\Fonts\segoeui.ttf", r"C:\Windows\Fonts\arial.ttf"];
 #[cfg(target_os = "linux")]
 const SYSTEM_FONT_PATHS: &[&str] = &[
     "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
@@ -138,18 +135,12 @@ fn text_bounds(layout: &Layout) -> Option<TextBounds> {
     if glyphs.is_empty() {
         return None;
     }
-    let min_x = glyphs
-        .iter()
-        .map(|glyph| glyph.x)
-        .fold(f32::INFINITY, f32::min);
+    let min_x = glyphs.iter().map(|glyph| glyph.x).fold(f32::INFINITY, f32::min);
     let max_x = glyphs
         .iter()
         .map(|glyph| glyph.x + glyph.width as f32)
         .fold(f32::NEG_INFINITY, f32::max);
-    let min_y = glyphs
-        .iter()
-        .map(|glyph| glyph.y)
-        .fold(f32::INFINITY, f32::min);
+    let min_y = glyphs.iter().map(|glyph| glyph.y).fold(f32::INFINITY, f32::min);
     let max_y = glyphs
         .iter()
         .map(|glyph| glyph.y + glyph.height as f32)
@@ -270,14 +261,7 @@ fn rounded_rect(rect: Rect, radius: f32) -> Option<Path> {
         y + height - radius,
     );
     builder.line_to(x, y + radius);
-    builder.cubic_to(
-        x,
-        y + radius - radius * K,
-        x + radius - radius * K,
-        y,
-        x + radius,
-        y,
-    );
+    builder.cubic_to(x, y + radius - radius * K, x + radius - radius * K, y, x + radius, y);
     builder.close();
     builder.finish()
 }
@@ -287,12 +271,7 @@ fn mixed_channel(base: u8, accent: u8, accent_weight: f32) -> u8 {
     ((base as f32 * (1.0 - weight)) + (accent as f32 * weight)).round() as u8
 }
 
-fn session_tinted_color(
-    base: [u8; 3],
-    session_fill: [u8; 4],
-    accent_weight: f32,
-    alpha: u8,
-) -> Color {
+fn session_tinted_color(base: [u8; 3], session_fill: [u8; 4], accent_weight: f32, alpha: u8) -> Color {
     Color::from_rgba8(
         mixed_channel(base[0], session_fill[0], accent_weight),
         mixed_channel(base[1], session_fill[1], accent_weight),
@@ -379,11 +358,7 @@ pub fn session_badge_layout(input: SessionBadgeInput<'_>) -> Option<SessionBadge
         None
     };
     let text_width = label_data.as_ref().map_or(0.0, |(_, bounds)| bounds.width);
-    let minimum_width = if show_label {
-        55.0 * scale
-    } else {
-        fixed_width
-    };
+    let minimum_width = if show_label { 55.0 * scale } else { fixed_width };
     let badge_width = (fixed_width + text_width)
         .min(BADGE_MAX_WIDTH * scale)
         .max(minimum_width);
@@ -392,14 +367,8 @@ pub fn session_badge_layout(input: SessionBadgeInput<'_>) -> Option<SessionBadge
     let unclamped_y = input.cursor.1 + BADGE_CURSOR_GAP * scale;
     let (x, y) = if let Some((clip_width, clip_height)) = input.clip {
         (
-            unclamped_x.clamp(
-                2.0 * scale,
-                (clip_width - badge_width - 2.0 * scale).max(2.0 * scale),
-            ),
-            unclamped_y.clamp(
-                2.0 * scale,
-                (clip_height - badge_height - 2.0 * scale).max(2.0 * scale),
-            ),
+            unclamped_x.clamp(2.0 * scale, (clip_width - badge_width - 2.0 * scale).max(2.0 * scale)),
+            unclamped_y.clamp(2.0 * scale, (clip_height - badge_height - 2.0 * scale).max(2.0 * scale)),
         )
     } else {
         (unclamped_x, unclamped_y)
@@ -436,12 +405,7 @@ pub fn session_badge_layout(input: SessionBadgeInput<'_>) -> Option<SessionBadge
     });
     let chip_y = y + (badge_height - BADGE_CHIP_SIZE * scale) * 0.5;
     let delivery_chip = delivery.and_then(|delivery| {
-        let rect = Rect::from_xywh(
-            cursor_x,
-            chip_y,
-            BADGE_CHIP_SIZE * scale,
-            BADGE_CHIP_SIZE * scale,
-        )?;
+        let rect = Rect::from_xywh(cursor_x, chip_y, BADGE_CHIP_SIZE * scale, BADGE_CHIP_SIZE * scale)?;
         cursor_x += (BADGE_CHIP_SIZE + BADGE_CHIP_GAP) * scale;
         Some(BadgeChip {
             glyph: BadgeGlyph::from(delivery),
@@ -450,12 +414,7 @@ pub fn session_badge_layout(input: SessionBadgeInput<'_>) -> Option<SessionBadge
         })
     });
     let target_chip = target.and_then(|target| {
-        let rect = Rect::from_xywh(
-            cursor_x,
-            chip_y,
-            BADGE_CHIP_SIZE * scale,
-            BADGE_CHIP_SIZE * scale,
-        )?;
+        let rect = Rect::from_xywh(cursor_x, chip_y, BADGE_CHIP_SIZE * scale, BADGE_CHIP_SIZE * scale)?;
         Some(BadgeChip {
             glyph: BadgeGlyph::from(target),
             rect,
@@ -477,12 +436,7 @@ pub fn session_badge_layout(input: SessionBadgeInput<'_>) -> Option<SessionBadge
 }
 
 /// Paint the badge below the cursor without rotating it with cursor heading.
-pub fn paint_session_badge(
-    pixmap: &mut Pixmap,
-    layout: &SessionBadgeLayout,
-    session_fill: [u8; 4],
-    alpha_scale: f32,
-) {
+pub fn paint_session_badge(pixmap: &mut Pixmap, layout: &SessionBadgeLayout, session_fill: [u8; 4], alpha_scale: f32) {
     let Some(font) = font() else {
         return;
     };
@@ -500,15 +454,7 @@ pub fn paint_session_badge(
         return;
     };
 
-    paint_diffuse_glow(
-        pixmap,
-        rect,
-        layout.corner_radius,
-        scale,
-        [0, 0, 0],
-        8.0 * opacity,
-        2.0,
-    );
+    paint_diffuse_glow(pixmap, rect, layout.corner_radius, scale, [0, 0, 0], 8.0 * opacity, 2.0);
     paint_diffuse_glow(
         pixmap,
         rect,
@@ -540,9 +486,8 @@ pub fn paint_session_badge(
         Transform::identity(),
     );
     let background = Paint {
-        shader: background_shader.unwrap_or_else(|| {
-            tiny_skia::Shader::SolidColor(Color::from_rgba8(18, 22, 28, (242.0 * opacity) as u8))
-        }),
+        shader: background_shader
+            .unwrap_or_else(|| tiny_skia::Shader::SolidColor(Color::from_rgba8(18, 22, 28, (242.0 * opacity) as u8))),
         anti_alias: true,
         ..Default::default()
     };
@@ -584,13 +529,14 @@ pub fn paint_session_badge(
             if metrics.width == 0 || metrics.height == 0 {
                 continue;
             }
-            let Some(mut glyph_pixmap) = Pixmap::new(metrics.width as u32, metrics.height as u32)
-            else {
+            let Some(mut glyph_pixmap) = Pixmap::new(metrics.width as u32, metrics.height as u32) else {
                 continue;
             };
             for (pixel, coverage) in glyph_pixmap
                 .data_mut()
-                .chunks_exact_mut(4)
+                .as_chunks_mut::<4>()
+                .0
+                .iter_mut()
                 .zip(bitmap.iter().copied())
             {
                 let alpha = ((coverage as f32) * label_opacity) as u8;
@@ -657,10 +603,7 @@ mod tests {
                 "badge paints at {scale}x"
             );
             assert_ne!(blue.data(), purple.data(), "{scale}x");
-            assert!(
-                hidden.data().chunks_exact(4).all(|pixel| pixel[3] == 0),
-                "{scale}x"
-            );
+            assert!(hidden.data().chunks_exact(4).all(|pixel| pixel[3] == 0), "{scale}x");
 
             // Without chips, only the pill paints, so the session colour must
             // tint the pill itself rather than just the chips.
@@ -775,9 +718,7 @@ mod tests {
                 .unwrap();
                 let rect = layout.rect;
                 let (l, t, r, b) = label_ink(&layout);
-                let right_edge = layout
-                    .delivery_chip
-                    .map_or(r, |chip| chip.rect.x() + chip.rect.width());
+                let right_edge = layout.delivery_chip.map_or(r, |chip| chip.rect.x() + chip.rect.width());
                 let left_gap = l - rect.x();
                 let right_gap = rect.x() + rect.width() - right_edge;
                 let tolerance = 1.0 * scale.max(1.0) + 0.01;

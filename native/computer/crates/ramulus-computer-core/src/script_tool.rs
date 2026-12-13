@@ -115,11 +115,7 @@ fn disabled_from(
     let config_value = config
         .and_then(|path| std::fs::read_to_string(path).ok())
         .and_then(|text| serde_json::from_str::<Value>(&text).ok())?;
-    if config_value
-        .get(DISABLE_CONFIG_KEY)
-        .and_then(Value::as_bool)
-        == Some(true)
-    {
+    if config_value.get(DISABLE_CONFIG_KEY).and_then(Value::as_bool) == Some(true) {
         return Some(format!("\"{DISABLE_CONFIG_KEY}\": true in config.json"));
     }
     if config_value.get(LEGACY_CONFIG_KEY).and_then(Value::as_bool) == Some(false) {
@@ -231,19 +227,13 @@ impl Tool for RunScriptTool {
     async fn invoke(&self, args: Value) -> ToolResult {
         let registry = match self.registry.lock().unwrap().upgrade() {
             Some(registry) => registry,
-            None => {
-                return ToolResult::error(
-                    "run_script is not available: registry not initialised yet.",
-                )
-            }
+            None => return ToolResult::error("run_script is not available: registry not initialised yet."),
         };
         let request = match Request::parse(&args) {
             Ok(request) => request,
             Err(message) => {
                 return ToolResult::error(format!("run_script rejected: {message}"))
-                    .with_structured(
-                        json!({"ok": false, "code": "invalid_script", "detail": message}),
-                    )
+                    .with_structured(json!({"ok": false, "code": "invalid_script", "detail": message}))
             }
         };
         run(&registry, request).await
@@ -262,11 +252,7 @@ impl Request {
     fn parse(args: &Value) -> Result<Self, String> {
         let object = args.as_object().ok_or("arguments must be a JSON object")?;
         if let Some(key) = object.keys().find(|key| {
-            !key.starts_with('_')
-                && !matches!(
-                    key.as_str(),
-                    "script" | "timeout_ms" | "max_calls" | "session"
-                )
+            !key.starts_with('_') && !matches!(key.as_str(), "script" | "timeout_ms" | "max_calls" | "session")
         }) {
             return Err(format!("unknown field `{key}`"));
         }
@@ -283,9 +269,7 @@ impl Request {
             Some(value) => value
                 .as_u64()
                 .filter(|ms| (100..=MAX_TIMEOUT_MS).contains(ms))
-                .ok_or_else(|| {
-                    format!("`timeout_ms` must be an integer 100 to {MAX_TIMEOUT_MS}")
-                })?,
+                .ok_or_else(|| format!("`timeout_ms` must be an integer 100 to {MAX_TIMEOUT_MS}"))?,
         };
         let max_calls = match object.get("max_calls") {
             None | Some(Value::Null) => DEFAULT_MAX_CALLS,
@@ -358,12 +342,7 @@ async fn run(registry: &ToolRegistry, request: Request) -> ToolResult {
         return ToolResult::error(format!("run_script could not start its engine: {error}"));
     }
 
-    let mut api = Api::new(
-        registry,
-        request.session.clone(),
-        deadline,
-        request.disallow_foreground,
-    );
+    let mut api = Api::new(registry, request.session.clone(), deadline, request.disallow_foreground);
     let mut log: Vec<CallRecord> = Vec::new();
     let hard_stop = deadline + SHUTDOWN_GRACE;
     let outcome = loop {
@@ -396,13 +375,7 @@ async fn run(registry: &ToolRegistry, request: Request) -> ToolResult {
             }
         }
     };
-    render(
-        outcome,
-        log,
-        api.images,
-        started.elapsed(),
-        request.max_calls,
-    )
+    render(outcome, log, api.images, started.elapsed(), request.max_calls)
 }
 
 /// Executes the script's operations through the registry.
@@ -416,12 +389,7 @@ struct Api<'a> {
 }
 
 impl<'a> Api<'a> {
-    fn new(
-        registry: &'a ToolRegistry,
-        session: Option<String>,
-        deadline: Instant,
-        disallow_foreground: bool,
-    ) -> Self {
+    fn new(registry: &'a ToolRegistry, session: Option<String>, deadline: Instant, disallow_foreground: bool) -> Self {
         Self {
             registry,
             locator: Locator::new(registry, session.clone(), deadline),
@@ -434,10 +402,7 @@ impl<'a> Api<'a> {
 
     async fn dispatch(&mut self, op: &str, args: Value) -> Result<Value, HostError> {
         let Value::Object(mut args) = args else {
-            return Err(HostError::new(
-                "arguments must be an object",
-                "invalid_args",
-            ));
+            return Err(HostError::new("arguments must be an object", "invalid_args"));
         };
         // Runtime-private fields are never reachable from a script.
         if let Some(key) = args.keys().find(|key| key.starts_with('_')) {
@@ -447,10 +412,7 @@ impl<'a> Api<'a> {
             ));
         }
         match args.get("session").and_then(Value::as_str) {
-            Some(own)
-                if Some(own) != self.session.as_deref()
-                    && !(self.session.is_none() && own == "default") =>
-            {
+            Some(own) if Some(own) != self.session.as_deref() && !(self.session.is_none() && own == "default") => {
                 return Err(HostError::new(
                     "a script runs in its run_script call's session; drop `session`",
                     "invalid_args",
@@ -489,11 +451,7 @@ impl<'a> Api<'a> {
         }
     }
 
-    async fn invoke(
-        &mut self,
-        tool: &str,
-        mut args: Map<String, Value>,
-    ) -> Result<Value, HostError> {
+    async fn invoke(&mut self, tool: &str, mut args: Map<String, Value>) -> Result<Value, HostError> {
         if self.disallow_foreground {
             if args
                 .get("delivery_mode")
@@ -505,11 +463,7 @@ impl<'a> Api<'a> {
                     "isolation_denied",
                 ));
             }
-            if args
-                .get("foreground_fallback")
-                .and_then(Value::as_bool)
-                == Some(true)
-            {
+            if args.get("foreground_fallback").and_then(Value::as_bool) == Some(true) {
                 return Err(HostError::new(
                     "foreground_fallback is disallowed by Computer isolation policy",
                     "isolation_denied",
@@ -531,8 +485,7 @@ impl<'a> Api<'a> {
                 .and_then(|def| def.input_schema.pointer("/properties/delivery_mode"))
                 .is_some()
             {
-                args.entry("delivery_mode")
-                    .or_insert_with(|| json!("background"));
+                args.entry("delivery_mode").or_insert_with(|| json!("background"));
             }
         }
         if let Some(session) = &self.session {
@@ -546,9 +499,7 @@ impl<'a> Api<'a> {
         } else {
             crate::step_pacing::StepPacing::Single
         };
-        let result =
-            crate::step_pacing::scope(pacing, self.registry.invoke(tool, Value::Object(args)))
-                .await;
+        let result = crate::step_pacing::scope(pacing, self.registry.invoke(tool, Value::Object(args))).await;
         let mut text = String::new();
         for content in &result.content {
             match content {
@@ -600,10 +551,7 @@ impl<'a> Api<'a> {
             pid: args.get("pid").and_then(Value::as_i64),
             window_id: args.get("window_id").and_then(Value::as_u64),
             app: args.get("app").and_then(Value::as_str).map(str::to_owned),
-            title: args
-                .get("window")
-                .and_then(Value::as_str)
-                .map(str::to_owned),
+            title: args.get("window").and_then(Value::as_str).map(str::to_owned),
         };
         if spec.is_empty() {
             return Err(HostError::new(
@@ -642,11 +590,9 @@ impl<'a> Api<'a> {
     /// (topmost first): addressable ones with their element_token, then
     /// matching display-only text rows, whose `value` holds the text.
     async fn find(&mut self, mut args: Map<String, Value>) -> Result<Value, HostError> {
-        let text = args
-            .remove("text")
-            .and_then(|value| value.as_str().map(str::to_owned));
-        let (window, element) = locate::take_selector(&mut args)
-            .map_err(|message| HostError::new(message, "invalid_args"))?;
+        let text = args.remove("text").and_then(|value| value.as_str().map(str::to_owned));
+        let (window, element) =
+            locate::take_selector(&mut args).map_err(|message| HostError::new(message, "invalid_args"))?;
         let spec = ElementSpec {
             nth: None,
             text,
@@ -719,12 +665,10 @@ impl<'a> Api<'a> {
             Some(value) => value
                 .as_u64()
                 .filter(|ms| *ms <= locate::MAX_CHECK_TIMEOUT_MS)
-                .ok_or_else(|| {
-                    HostError::new("`timeout_ms` must be an integer 0 to 10000", "invalid_args")
-                })?,
+                .ok_or_else(|| HostError::new("`timeout_ms` must be an integer 0 to 10000", "invalid_args"))?,
         };
-        let (window, element) = locate::take_selector(&mut args)
-            .map_err(|message| HostError::new(message, "invalid_args"))?;
+        let (window, element) =
+            locate::take_selector(&mut args).map_err(|message| HostError::new(message, "invalid_args"))?;
         let mut target = None;
         if !element.is_empty() {
             if tool == "drag" {
@@ -733,10 +677,7 @@ impl<'a> Api<'a> {
                     "invalid_args",
                 ));
             }
-            if let Some(conflict) = ["element_token", "x", "y"]
-                .iter()
-                .find(|key| args.contains_key(**key))
-            {
+            if let Some(conflict) = ["element_token", "x", "y"].iter().find(|key| args.contains_key(**key)) {
                 return Err(HostError::new(
                     format!("target by role/name OR by `{conflict}`, not both"),
                     "invalid_args",
@@ -749,10 +690,7 @@ impl<'a> Api<'a> {
                 .map_err(|miss| HostError::new(miss.message, miss.code))?;
             args.insert("pid".into(), json!(found.window.pid));
             args.insert("window_id".into(), json!(found.window.window_id));
-            args.insert(
-                "element_token".into(),
-                json!(found.token().unwrap_or_default()),
-            );
+            args.insert("element_token".into(), json!(found.token().unwrap_or_default()));
             target = Some(json!({"window": found.window.to_json(), "element": found.describe()}));
         } else if window.window_id.is_none()
             && (window.pid.is_some() || window.app.is_some() || window.title.is_some())
@@ -810,8 +748,7 @@ fn render(
     let outcome = outcome.unwrap_or_else(|| engine::Outcome {
         result: Err(engine::Failure {
             kind: FailureKind::Timeout,
-            message: "the script did not stop after its wall-time limit; its engine was abandoned"
-                .into(),
+            message: "the script did not stop after its wall-time limit; its engine was abandoned".into(),
             line: None,
             op: None,
             code: None,
@@ -851,10 +788,7 @@ fn render(
                 "run_script: ok in {elapsed_ms} ms, {} driver call(s)",
                 outcome.calls
             ));
-            lines.push(format!(
-                "return value: {}",
-                clip(&value.to_string(), RETURN_TEXT_LIMIT)
-            ));
+            lines.push(format!("return value: {}", clip(&value.to_string(), RETURN_TEXT_LIMIT)));
             false
         }
         Err(failure) => {
@@ -863,9 +797,9 @@ fn render(
             let failed_call = failure
                 .call
                 .and_then(|number| log.iter().find(|record| record.number == number));
-            let line = failure.line.or(failed_call
-                .map(|record| record.line)
-                .filter(|line| *line > 0));
+            let line = failure
+                .line
+                .or(failed_call.map(|record| record.line).filter(|line| *line > 0));
             let mut location = Vec::new();
             if let Some(line) = line {
                 location.push(format!("line {line}"));
@@ -904,11 +838,7 @@ fn render(
         lines.push(format!(
             "console ({} line(s){}):",
             outcome.console.len(),
-            if outcome.console_truncated {
-                ", truncated"
-            } else {
-                ""
-            }
+            if outcome.console_truncated { ", truncated" } else { "" }
         ));
         lines.extend(outcome.console.iter().map(|line| format!("  {line}")));
     }

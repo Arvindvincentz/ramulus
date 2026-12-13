@@ -33,10 +33,7 @@ impl<T: Clone + Send + Sync + 'static> Drop for Payload<T> {
 }
 
 fn payload<T: Clone + Send + Sync + 'static>(elements: Vec<T>) -> Payload<T> {
-    Payload {
-        elements,
-        drops: None,
-    }
+    Payload { elements, drops: None }
 }
 
 fn resolve<T: Clone + Send + Sync + 'static>(
@@ -45,10 +42,7 @@ fn resolve<T: Clone + Send + Sync + 'static>(
     index: usize,
 ) -> Result<(u64, usize, T), String> {
     cache
-        .resolve(
-            42,
-            &serde_json::json!({ "element_token": token_for(snapshot, index) }),
-        )
+        .resolve(42, &serde_json::json!({ "element_token": token_for(snapshot, index) }))
         .map(|result| match result {
             ResolvedElement::Element {
                 window_id: window,
@@ -83,10 +77,7 @@ fn replacement_invalidates_every_old_member_and_admits_new_members() {
     let second = cache.publish(42, 7, payload(vec![10, 11]));
     assert_ne!(first, second);
     for index in 0..2 {
-        assert_eq!(
-            resolve(&cache, first, index),
-            Err("stale_element_token".to_owned())
-        );
+        assert_eq!(resolve(&cache, first, index), Err("stale_element_token".to_owned()));
         assert_eq!(resolve(&cache, second, index), Ok((7, index, index + 10)));
     }
 }
@@ -101,15 +92,10 @@ fn resolving_does_not_change_publication_order_eviction() {
     assert_eq!(resolve(&cache, first, 0), Ok((1, 0, 1)));
     let latest = cache.publish(42, LRU_CAP_PER_PID as u64 + 1, payload(vec![1]));
     ids.push(latest);
-    assert_eq!(
-        resolve(&cache, first, 0),
-        Err("stale_element_token".to_owned())
-    );
+    assert_eq!(resolve(&cache, first, 0), Err("stale_element_token".to_owned()));
     assert!(resolve(&cache, latest, 0).is_ok());
     assert_eq!(
-        ids.iter()
-            .filter(|id| resolve(&cache, **id, 0).is_ok())
-            .count(),
+        ids.iter().filter(|id| resolve(&cache, **id, 0).is_ok()).count(),
         LRU_CAP_PER_PID
     );
 }
@@ -126,10 +112,7 @@ fn clearing_one_runtime_preserves_other_runtime_same_window() {
     };
     let (first_cache, first) = make("invariant-a");
     let (second_cache, second) = make("invariant-b");
-    assert_eq!(
-        resolve(&second_cache, first, 0),
-        Err("stale_element_token".to_owned())
-    );
+    assert_eq!(resolve(&second_cache, first, 0), Err("stale_element_token".to_owned()));
     assert_eq!(retire_runtime_scope("invariant-a"), 1);
     assert_eq!(retire_runtime_scope("invariant-a"), 0);
     with_runtime_scope("invariant-a".into(), || {

@@ -92,9 +92,7 @@ const BRAVE: BrowserSetupDescriptor = BrowserSetupDescriptor {
     tab_close_labels: BRAVE_TAB_CLOSE_LABELS,
 };
 
-pub fn existing_profile_setup_descriptor(
-    product: BrowserProduct,
-) -> Option<&'static BrowserSetupDescriptor> {
+pub fn existing_profile_setup_descriptor(product: BrowserProduct) -> Option<&'static BrowserSetupDescriptor> {
     match product {
         BrowserProduct::GoogleChrome => Some(&CHROME),
         BrowserProduct::Chromium => Some(&CHROMIUM),
@@ -132,14 +130,9 @@ mod tests {
         assert_eq!(brave.product, BrowserProduct::Brave);
         assert_eq!(brave.setup_url, "brave://inspect/#remote-debugging");
         assert_eq!(brave.document_url, "chrome://inspect/#remote-debugging");
-        assert!(brave
-            .page_titles
-            .contains(&"Inspect with Chrome Developer Tools"));
+        assert!(brave.page_titles.contains(&"Inspect with Chrome Developer Tools"));
         assert_eq!(brave.page_heading, "Remote debugging");
-        assert_eq!(
-            brave.checkbox_label,
-            "Allow remote debugging for this browser instance"
-        );
+        assert_eq!(brave.checkbox_label, "Allow remote debugging for this browser instance");
         assert!(brave.tab_close_labels.contains(&"Close"));
         for product in [
             BrowserProduct::Firefox,

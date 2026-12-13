@@ -64,10 +64,7 @@ impl Path {
             );
         }
         if frac < 0.0 {
-            return Pt::new(
-                self.p0.x + self.t0.x * -frac * len,
-                self.p0.y + self.t0.y * -frac * len,
-            );
+            return Pt::new(self.p0.x + self.t0.x * -frac * len, self.p0.y + self.t0.y * -frac * len);
         }
         let target = frac * len;
         let (mut lo, mut hi) = (0usize, self.ss.len() - 1);

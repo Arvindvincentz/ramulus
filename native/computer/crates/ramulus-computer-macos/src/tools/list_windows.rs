@@ -76,11 +76,7 @@ impl Tool for ListWindowsTool {
                 let names: Vec<&str> = std::iter::once(w.app_name.as_str())
                     .chain(bundle_names.iter().map(String::as_str))
                     .collect();
-                ramulus_computer_core::tool_args::app_filter_matches(
-                    &filter,
-                    &names,
-                    bundle_id.as_deref(),
-                )
+                ramulus_computer_core::tool_args::app_filter_matches(&filter, &names, bundle_id.as_deref())
             });
         }
         crate::windows::retain_ax_reachable(&mut windows, current_space_id);
@@ -92,19 +88,14 @@ impl Tool for ListWindowsTool {
             .map(|w| classified_window_record_json(w, &indicators))
             .collect();
 
-        ToolResult::text(format_window_list(&windows, &indicators)).with_structured(
-            serde_json::json!({
-                "windows": windows_json,
-                "current_space_id": current_space_id
-            }),
-        )
+        ToolResult::text(format_window_list(&windows, &indicators)).with_structured(serde_json::json!({
+            "windows": windows_json,
+            "current_space_id": current_space_id
+        }))
     }
 }
 
-fn format_window_list(
-    windows: &[crate::windows::WindowInfo],
-    indicators: &std::collections::HashSet<u32>,
-) -> String {
+fn format_window_list(windows: &[crate::windows::WindowInfo], indicators: &std::collections::HashSet<u32>) -> String {
     let mut lines = vec![format!("Found {} window(s).", windows.len())];
     for w in windows {
         let title = if w.title.is_empty() {
@@ -148,10 +139,7 @@ pub(super) fn window_record_json(w: &crate::windows::WindowInfo) -> Value {
 }
 
 /// [`window_record_json`] plus `kind` when `w` is a window-sharing indicator.
-fn classified_window_record_json(
-    w: &crate::windows::WindowInfo,
-    indicators: &std::collections::HashSet<u32>,
-) -> Value {
+fn classified_window_record_json(w: &crate::windows::WindowInfo, indicators: &std::collections::HashSet<u32>) -> Value {
     let mut record = window_record_json(w);
     if indicators.contains(&w.window_id) {
         record["kind"] = ramulus_computer_contract::WINDOW_KIND_SHARING_INDICATOR.into();
@@ -200,23 +188,11 @@ mod tests {
         };
 
         assert_eq!(window_record_json(&window)["z_index"], serde_json::json!(7));
-        assert_eq!(
-            window_record_json(&window)["current_space_id"],
-            serde_json::json!(1)
-        );
-        assert_eq!(
-            window_record_json(&window)["on_current_space"],
-            serde_json::json!(true)
-        );
+        assert_eq!(window_record_json(&window)["current_space_id"], serde_json::json!(1));
+        assert_eq!(window_record_json(&window)["on_current_space"], serde_json::json!(true));
     }
 
-    fn window(
-        window_id: u32,
-        pid: i32,
-        app: &str,
-        title: &str,
-        on_screen: bool,
-    ) -> crate::windows::WindowInfo {
+    fn window(window_id: u32, pid: i32, app: &str, title: &str, on_screen: bool) -> crate::windows::WindowInfo {
         crate::windows::WindowInfo {
             window_id,
             pid,
@@ -243,18 +219,12 @@ mod tests {
             z_index: None,
             ..window(10701, 65305, "Calculator", "", false)
         };
-        assert_eq!(
-            window_record_json(&window)["z_index"],
-            serde_json::Value::Null
-        );
+        assert_eq!(window_record_json(&window)["z_index"], serde_json::Value::Null);
     }
 
     #[test]
     fn empty_list_keeps_the_count_only_header() {
-        assert_eq!(
-            format_window_list(&[], &Default::default()),
-            "Found 0 window(s)."
-        );
+        assert_eq!(format_window_list(&[], &Default::default()), "Found 0 window(s).");
     }
 
     #[test]
@@ -285,10 +255,7 @@ mod tests {
         let document = window(10870, 758, "TextEdit", "Untitled", true);
         let tagged = classified_window_record_json(&indicator, &indicators);
         let plain = classified_window_record_json(&document, &indicators);
-        assert_eq!(
-            tagged["kind"],
-            serde_json::json!("window_sharing_indicator")
-        );
+        assert_eq!(tagged["kind"], serde_json::json!("window_sharing_indicator"));
         assert_eq!(plain.get("kind"), None);
         let record: ramulus_computer_contract::WindowInfo =
             serde_json::from_value(tagged).expect("record matches the contract");

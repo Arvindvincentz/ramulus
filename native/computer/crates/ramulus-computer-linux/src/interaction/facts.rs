@@ -43,17 +43,11 @@ pub fn locked() -> Fact<bool> {
     let (service, path) = if gnome {
         ("org.gnome.ScreenSaver", "/org/gnome/ScreenSaver")
     } else {
-        (
-            "org.freedesktop.ScreenSaver",
-            "/org/freedesktop/ScreenSaver",
-        )
+        ("org.freedesktop.ScreenSaver", "/org/freedesktop/ScreenSaver")
     };
-    let wait = super::operation_deadline(LOCK_PROBE_CAP)
-        .saturating_duration_since(std::time::Instant::now());
+    let wait = super::operation_deadline(LOCK_PROBE_CAP).saturating_duration_since(std::time::Instant::now());
     let probe = std::thread::spawn(move || -> Result<bool> {
-        let runtime = tokio::runtime::Builder::new_current_thread()
-            .enable_all()
-            .build()?;
+        let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build()?;
         runtime.block_on(async {
             tokio::time::timeout(wait, screensaver_active(service, path))
                 .await
@@ -77,9 +71,7 @@ async fn screensaver_active(service: &str, path: &str) -> Result<bool> {
     )
     .await?;
     let owner: String = bus.call("GetNameOwner", &(service,)).await?;
-    let owner_pid: u32 = bus
-        .call("GetConnectionUnixProcessID", &(owner.as_str(),))
-        .await?;
+    let owner_pid: u32 = bus.call("GetConnectionUnixProcessID", &(owner.as_str(),)).await?;
     let system = zbus::Connection::system().await?;
     let logind = zbus::Proxy::new(
         &system,
@@ -89,9 +81,7 @@ async fn screensaver_active(service: &str, path: &str) -> Result<bool> {
     )
     .await?;
     let theirs: OwnedObjectPath = logind.call("GetSessionByPID", &(owner_pid,)).await?;
-    let ours: OwnedObjectPath = logind
-        .call("GetSessionByPID", &(std::process::id(),))
-        .await?;
+    let ours: OwnedObjectPath = logind.call("GetSessionByPID", &(std::process::id(),)).await?;
     ensure!(
         theirs == ours,
         "its owner runs in logind session {}, not this process's {}",

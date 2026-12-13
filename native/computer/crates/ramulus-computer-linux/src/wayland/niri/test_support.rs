@@ -43,14 +43,7 @@ pub(super) fn workspace(id: u64, output: &str, active: bool, active_window: Opti
         "is_active": active, "is_focused": active, "active_window_id": active_window})
 }
 
-pub(super) fn output(
-    name: &str,
-    x: i32,
-    y: i32,
-    mode: (u32, u32),
-    scale: f64,
-    transform: &str,
-) -> Value {
+pub(super) fn output(name: &str, x: i32, y: i32, mode: (u32, u32), scale: f64, transform: &str) -> Value {
     let width = (f64::from(mode.0) / scale) as u32;
     let height = (f64::from(mode.1) / scale) as u32;
     json!({"name": name, "make": "Smithay", "model": "Winit", "serial": null, "physical_size": null,
@@ -59,12 +52,7 @@ pub(super) fn output(
         "logical": {"x": x, "y": y, "width": width, "height": height, "scale": scale, "transform": transform}})
 }
 
-pub(super) fn scene(
-    windows: Vec<Value>,
-    workspaces: Vec<Value>,
-    outputs: Vec<Value>,
-    overview: bool,
-) -> Scene {
+pub(super) fn scene(windows: Vec<Value>, workspaces: Vec<Value>, outputs: Vec<Value>, overview: bool) -> Scene {
     Scene {
         windows: serde_json::from_value(Value::Array(windows)).unwrap(),
         workspaces: serde_json::from_value(Value::Array(workspaces)).unwrap(),
@@ -84,10 +72,7 @@ pub(super) fn scene(
 pub(super) fn one_output(windows: Vec<Value>) -> Scene {
     scene(
         windows,
-        vec![
-            workspace(1, "winit", true, None),
-            workspace(2, "winit", false, None),
-        ],
+        vec![workspace(1, "winit", true, None), workspace(2, "winit", false, None)],
         vec![output("winit", 0, 0, (1280, 720), 1.5, "Flipped180")],
         false,
     )
@@ -206,9 +191,7 @@ impl Fake {
     }
 
     pub(super) fn active(&self, id: u64) -> bool {
-        self.workspaces
-            .iter()
-            .any(|w| w["id"] == id && w["is_active"] == true)
+        self.workspaces.iter().any(|w| w["id"] == id && w["is_active"] == true)
     }
 
     pub(super) fn focused(&self) -> Option<u64> {
@@ -229,15 +212,8 @@ pub(super) fn fake_ipc(fake: &Arc<Mutex<Fake>>) -> Ipc<impl FnMut(Instant) -> Re
             std::thread::spawn(move || {
                 let mut lines = Lines::new(server);
                 while let Ok(Some(line)) = lines.next(Instant::now() + Duration::from_secs(2)) {
-                    let reply = fake
-                        .lock()
-                        .unwrap()
-                        .reply(std::str::from_utf8(&line).unwrap());
-                    if lines
-                        .stream
-                        .write_all(format!("{reply}\n").as_bytes())
-                        .is_err()
-                    {
+                    let reply = fake.lock().unwrap().reply(std::str::from_utf8(&line).unwrap());
+                    if lines.stream.write_all(format!("{reply}\n").as_bytes()).is_err() {
                         return;
                     }
                 }

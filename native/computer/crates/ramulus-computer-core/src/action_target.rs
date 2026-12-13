@@ -47,14 +47,9 @@ pub fn normalize_action_target(tool_name: &str, args: &mut Value) -> Result<(), 
         return Ok(());
     };
     if !supports_typed_target(tool_name) {
-        return Err(invalid_target(format!(
-            "{tool_name} does not accept a per-call target"
-        )));
+        return Err(invalid_target(format!("{tool_name} does not accept a per-call target")));
     }
-    if object.contains_key("scope")
-        || object.contains_key("pid")
-        || object.contains_key("window_id")
-    {
+    if object.contains_key("scope") || object.contains_key("pid") || object.contains_key("window_id") {
         return Err(invalid_target(
             "target cannot be combined with legacy scope, pid, or window_id fields",
         ));
@@ -75,9 +70,7 @@ pub fn normalize_action_target(tool_name: &str, args: &mut Value) -> Result<(), 
                 .filter(|window_id| *window_id > 0)
                 .ok_or_else(|| invalid_target("window target requires a positive window_id"))?;
             if target.len() != 3 {
-                return Err(invalid_target(
-                    "window target accepts only kind, pid, and window_id",
-                ));
+                return Err(invalid_target("window target accepts only kind, pid, and window_id"));
             }
             object.insert("scope".into(), Value::String("window".into()));
             object.insert("pid".into(), Value::Number(pid.into()));
@@ -90,14 +83,10 @@ pub fn normalize_action_target(tool_name: &str, args: &mut Value) -> Result<(), 
                 .filter(|display_id| !display_id.is_empty())
                 .ok_or_else(|| invalid_target("desktop target requires display_id"))?;
             if target.len() != 2 {
-                return Err(invalid_target(
-                    "desktop target accepts only kind and display_id",
-                ));
+                return Err(invalid_target("desktop target accepts only kind and display_id"));
             }
             if display_id != "primary" {
-                return Err(invalid_target(
-                    "this release supports only display_id='primary'",
-                ));
+                return Err(invalid_target("this release supports only display_id='primary'"));
             }
             object.insert("scope".into(), Value::String("desktop".into()));
         }
@@ -115,13 +104,9 @@ pub fn normalize_action_target(tool_name: &str, args: &mut Value) -> Result<(), 
 /// the window's local frame (`coordinate_frame: "desktop"`); backends that do
 /// not implement the translation keep the explicit refusal rather than
 /// silently reading desktop pixels as window-local ones.
-fn normalize_desktop_frame_for_window(
-    object: &mut serde_json::Map<String, Value>,
-) -> Result<(), ToolResult> {
+fn normalize_desktop_frame_for_window(object: &mut serde_json::Map<String, Value>) -> Result<(), ToolResult> {
     if !desktop_frame_for_window_supported() {
-        return Err(invalid_target(
-            "desktop scope cannot be combined with pid or window_id",
-        ));
+        return Err(invalid_target("desktop scope cannot be combined with pid or window_id"));
     }
     object.remove("scope");
     object.insert("coordinate_frame".into(), Value::String("desktop".into()));
@@ -230,10 +215,7 @@ mod tests {
         let mut args = json!({"scope": "desktop", "pid": 7, "x": 1, "y": 2});
         let result = normalize_action_target("click", &mut args);
         if cfg!(target_os = "linux") {
-            assert!(
-                result.is_ok(),
-                "Linux maps desktop-frame points into the window"
-            );
+            assert!(result.is_ok(), "Linux maps desktop-frame points into the window");
             assert!(args.get("scope").is_none());
             assert_eq!(args["coordinate_frame"], "desktop");
             assert_eq!(args["pid"], 7);
@@ -252,30 +234,15 @@ mod tests {
             "delivery_mode": "background"
         });
         for (tool, args) in [
-            (
-                "click",
-                json!({"scope": "desktop", "delivery_mode": "foreground"}),
-            ),
-            (
-                "click",
-                json!({"scope": "window", "delivery_mode": "background"}),
-            ),
-            (
-                "scroll",
-                json!({"scope": "desktop", "delivery_mode": "foreground"}),
-            ),
-            (
-                "scroll",
-                json!({"scope": "window", "delivery_mode": "background"}),
-            ),
+            ("click", json!({"scope": "desktop", "delivery_mode": "foreground"})),
+            ("click", json!({"scope": "window", "delivery_mode": "background"})),
+            ("scroll", json!({"scope": "desktop", "delivery_mode": "foreground"})),
+            ("scroll", json!({"scope": "window", "delivery_mode": "background"})),
             // An absent delivery_mode keeps the legacy desktop route.
             ("scroll", json!({"scope": "desktop"})),
             ("drag", desktop_background),
         ] {
-            assert!(
-                enforce_delivery_target(tool, &args).is_ok(),
-                "{tool}: {args}"
-            );
+            assert!(enforce_delivery_target(tool, &args).is_ok(), "{tool}: {args}");
         }
     }
 }

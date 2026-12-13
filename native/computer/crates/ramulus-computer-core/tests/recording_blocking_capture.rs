@@ -75,10 +75,7 @@ async fn longest_timer_gap_during_recorded_action() -> Duration {
         let registry = registry.clone();
         async move {
             registry
-                .invoke(
-                    "click",
-                    json!({"pid": 4201, "window_id": 7, "x": 1, "y": 1}),
-                )
+                .invoke("click", json!({"pid": 4201, "window_id": 7, "x": 1, "y": 1}))
                 .await
         }
     });

@@ -5,17 +5,13 @@ use async_trait::async_trait;
 use ramulus_computer_core::{
     protocol::ToolResult,
     tool::{Tool, ToolDef},
-    window_target::{
-        describe_candidates, resolve_pid_window_target, PidWindowTargetResolution,
-        WindowTargetCandidate,
-    },
+    window_target::{describe_candidates, resolve_pid_window_target, PidWindowTargetResolution, WindowTargetCandidate},
 };
 use serde_json::{json, Value};
 use std::sync::Arc;
 
 use super::impl_::{
-    framed_elements_first, non_ax_escalation, popup_menu_elements, rects_intersect, ToolState,
-    WindowOverlays,
+    framed_elements_first, non_ax_escalation, popup_menu_elements, rects_intersect, ToolState, WindowOverlays,
 };
 use crate::routes::LinuxCapture as _;
 
@@ -108,16 +104,10 @@ mod pid_read_tests {
 
     #[test]
     fn a_pid_s_only_listed_window_is_read_even_off_screen() {
-        assert_eq!(
-            listed_pid_window(vec![candidate(5, false)]),
-            PidRead::Window(5)
-        );
+        assert_eq!(listed_pid_window(vec![candidate(5, false)]), PidRead::Window(5));
         assert_eq!(listed_pid_window(Vec::new()), PidRead::NotFound);
         let several = vec![candidate(5, false), candidate(6, true)];
-        assert_eq!(
-            listed_pid_window(several.clone()),
-            PidRead::Ambiguous(several)
-        );
+        assert_eq!(listed_pid_window(several.clone()), PidRead::Ambiguous(several));
     }
 }
 
@@ -127,27 +117,17 @@ mod megapixel_cap_tests {
 
     #[test]
     fn a_window_shot_above_the_api_threshold_is_capped_below_it() {
-        let edge =
-            megapixel_long_edge_cap(1568, 861, WINDOW_SCREENSHOT_MAX_PIXELS).expect("capped");
+        let edge = megapixel_long_edge_cap(1568, 861, WINDOW_SCREENSHOT_MAX_PIXELS).expect("capped");
         let scale = edge as f64 / 1568.0;
-        let (w, h) = (
-            (1568.0 * scale).round() as u64,
-            (861.0 * scale).round() as u64,
-        );
+        let (w, h) = ((1568.0 * scale).round() as u64, (861.0 * scale).round() as u64);
         assert!(w * h <= WINDOW_SCREENSHOT_MAX_PIXELS, "{w}x{h}");
         assert!((1440..1568).contains(&edge), "{edge}");
     }
 
     #[test]
     fn a_shot_within_the_threshold_is_left_alone() {
-        assert_eq!(
-            megapixel_long_edge_cap(1280, 800, WINDOW_SCREENSHOT_MAX_PIXELS),
-            None
-        );
-        assert_eq!(
-            megapixel_long_edge_cap(0, 800, WINDOW_SCREENSHOT_MAX_PIXELS),
-            None
-        );
+        assert_eq!(megapixel_long_edge_cap(1280, 800, WINDOW_SCREENSHOT_MAX_PIXELS), None);
+        assert_eq!(megapixel_long_edge_cap(0, 800, WINDOW_SCREENSHOT_MAX_PIXELS), None);
     }
 }
 
@@ -163,18 +143,14 @@ fn with_x11_screenshot_frames(
     match dip_window_frame(window, &elements) {
         Some((root, origin, scale)) => {
             let root_frame = elements[root]["frame"].clone();
-            let mut elements = ramulus_computer_core::element_frame::with_screenshot_frames(
-                elements,
-                origin,
-                scale * capture_scale,
-            );
+            let mut elements =
+                ramulus_computer_core::element_frame::with_screenshot_frames(elements, origin, scale * capture_scale);
             // The root is the whole capture; its DIP size was rounded. Any
             // element with the root's bounds, such as a second maximized
             // window, covers the same pixels.
             for entry in &mut elements {
                 if entry["frame"] == root_frame {
-                    entry["screenshot_frame"] =
-                        json!({ "x": 0, "y": 0, "w": delivered.0, "h": delivered.1 });
+                    entry["screenshot_frame"] = json!({ "x": 0, "y": 0, "w": delivered.0, "h": delivered.1 });
                 }
             }
             elements
@@ -193,10 +169,7 @@ fn with_x11_screenshot_frames(
 /// pixels, so its frame is the X11 window rectangle divided by that scale.
 /// Only the shallowest top-level frames are windows; an application-wide tree
 /// holds several, and one that matches the window in pixels means no scale.
-fn dip_window_frame(
-    window: (i32, i32, i32, i32),
-    elements: &[Value],
-) -> Option<(usize, (f64, f64), f64)> {
+fn dip_window_frame(window: (i32, i32, i32, i32), elements: &[Value]) -> Option<(usize, (f64, f64), f64)> {
     let (wx, wy, ww, wh) = window;
     let top_level_depth = |entry: &Value| {
         let role = entry["role"].as_str()?.to_ascii_lowercase();
@@ -222,13 +195,8 @@ fn dip_window_frame(
         return None;
     }
     // Of several DIP frames, the one closest to the window is its own.
-    let miss = |frame: &[f64; 4], scale: f64| -> f64 {
-        frame
-            .iter()
-            .zip(window)
-            .map(|(f, w)| (f * scale - w).abs())
-            .sum()
-    };
+    let miss =
+        |frame: &[f64; 4], scale: f64| -> f64 { frame.iter().zip(window).map(|(f, w)| (f * scale - w).abs()).sum() };
     fits.into_iter()
         .min_by(|a, b| miss(&a.1, a.2).total_cmp(&miss(&b.1, b.2)))
         .map(|(index, frame, scale)| (index, (frame[0], frame[1]), scale))
@@ -265,10 +233,7 @@ mod x11_screenshot_frame_tests {
     use super::with_x11_screenshot_frames;
     use serde_json::json;
 
-    fn frames(
-        window: (i32, i32, i32, i32),
-        elements: Vec<serde_json::Value>,
-    ) -> Vec<serde_json::Value> {
+    fn frames(window: (i32, i32, i32, i32), elements: Vec<serde_json::Value>) -> Vec<serde_json::Value> {
         let delivered = (window.2 as u32, window.3 as u32);
         with_x11_screenshot_frames(window, elements, delivered, 1.0)
             .into_iter()
@@ -356,9 +321,7 @@ mod x11_screenshot_frame_tests {
 
     #[test]
     fn the_dip_root_spans_the_capture_despite_rounding() {
-        let elements = vec![
-            json!({"role": "frame", "depth": 0, "frame": {"x": 520, "y": 220, "w": 920, "h": 680}}),
-        ];
+        let elements = vec![json!({"role": "frame", "depth": 0, "frame": {"x": 520, "y": 220, "w": 920, "h": 680}})];
         assert_eq!(
             frames((1040, 440, 1840, 1361), elements)[0],
             json!({"x": 0, "y": 0, "w": 1840, "h": 1361})
@@ -368,9 +331,7 @@ mod x11_screenshot_frame_tests {
     #[test]
     fn an_odd_dip_width_still_fits_a_far_origin() {
         // 801 pixels are 400.5 DIPs, reported as 401.
-        let elements = vec![
-            json!({"role": "frame", "depth": 0, "frame": {"x": 960, "y": 220, "w": 401, "h": 300}}),
-        ];
+        let elements = vec![json!({"role": "frame", "depth": 0, "frame": {"x": 960, "y": 220, "w": 401, "h": 300}})];
         assert_eq!(
             frames((1920, 440, 801, 600), elements)[0],
             json!({"x": 0, "y": 0, "w": 801, "h": 600})
@@ -399,10 +360,7 @@ mod x11_screenshot_frame_tests {
             json!({"role": "frame", "depth": 0, "frame": root}),
         ];
         let capture = json!({"x": 0, "y": 0, "w": 1920, "h": 1055});
-        assert_eq!(
-            frames((0, 0, 1920, 1055), elements),
-            vec![capture.clone(), capture]
-        );
+        assert_eq!(frames((0, 0, 1920, 1055), elements), vec![capture.clone(), capture]);
     }
 
     #[test]
@@ -421,9 +379,7 @@ mod x11_screenshot_frame_tests {
 
     #[test]
     fn an_odd_pixel_origin_maps_the_frame_to_the_capture_origin() {
-        let elements = vec![
-            json!({"role": "frame", "depth": 0, "frame": {"x": 520, "y": 220, "w": 920, "h": 680}}),
-        ];
+        let elements = vec![json!({"role": "frame", "depth": 0, "frame": {"x": 520, "y": 220, "w": 920, "h": 680}})];
         assert_eq!(
             frames((1041, 441, 1840, 1360), elements)[0],
             json!({"x": 0, "y": 0, "w": 1840, "h": 1360})
@@ -440,8 +396,7 @@ fn annotate_markdown_with_frames(
     elements: &[Value],
     display_frames: &[Option<(i64, i64, i64, i64)>],
 ) -> Option<String> {
-    let mut frames: std::collections::HashMap<u64, (i64, i64, i64, i64)> =
-        std::collections::HashMap::new();
+    let mut frames: std::collections::HashMap<u64, (i64, i64, i64, i64)> = std::collections::HashMap::new();
     for entry in elements {
         let (Some(index), Some(frame)) = (
             entry["element_index"].as_u64(),
@@ -459,13 +414,11 @@ fn annotate_markdown_with_frames(
     // Display-only rows are the unindexed lines, in the order the walk saw
     // them; align only when the counts agree (a filtered read does not).
     let unindexed = |line: &str| {
-        let rest = line
-            .trim_end_matches('\n')
-            .trim_start_matches([' ', '-', '+', '~']);
+        let rest = line.trim_end_matches('\n').trim_start_matches([' ', '-', '+', '~']);
         !rest.starts_with('[') && !rest.is_empty()
     };
-    let display_aligned = !display_frames.is_empty()
-        && markdown.lines().filter(|l| unindexed(l)).count() == display_frames.len();
+    let display_aligned =
+        !display_frames.is_empty() && markdown.lines().filter(|l| unindexed(l)).count() == display_frames.len();
     if frames.is_empty() && !display_aligned {
         return None;
     }
@@ -513,8 +466,7 @@ mod row_bounds_tests {
 
     #[test]
     fn rows_gain_centre_and_size_from_screenshot_frames() {
-        let md =
-            "- [0] frame \"A\"\n  - [1] push button \"Share\" [actions=[click]]\n  - label \"x\"\n";
+        let md = "- [0] frame \"A\"\n  - [1] push button \"Share\" [actions=[click]]\n  - label \"x\"\n";
         let elements = vec![
             json!({"element_index": 1, "screenshot_frame": {"x": 100, "y": 40, "w": 60, "h": 20}}),
             json!({"element_index": 7}),
@@ -533,10 +485,7 @@ mod row_bounds_tests {
         let md = "- frame = \"W\"\n  - label = \"Hover here\"\n    - [0] push button \"Go\"\n";
         let display = vec![None, Some((10, 20, 100, 30))];
         let out = annotate_markdown_with_frames(md, &[], &display).unwrap();
-        assert!(
-            out.contains("label = \"Hover here\" @(60,35) 100x30\n"),
-            "{out}"
-        );
+        assert!(out.contains("label = \"Hover here\" @(60,35) 100x30\n"), "{out}");
         assert!(out.contains("- frame = \"W\"\n"), "{out}");
         // A filtered read has fewer rows than the walk: nothing is guessed.
         assert_eq!(
@@ -571,10 +520,7 @@ fn build_element_entry(
         && n.description
             .as_deref()
             .is_some_and(|d| d.starts_with(crate::atspi::native::UNLABELLED_NOTE_PREFIX));
-    let label = n
-        .name
-        .clone()
-        .or_else(|| n.description.clone().filter(|_| !unlabelled));
+    let label = n.name.clone().or_else(|| n.description.clone().filter(|_| !unlabelled));
     let mut entry = json!({
         "element_index": idx,
         "role": n.role,
@@ -606,12 +552,7 @@ fn build_element_entry(
     if let Some(selected) = n.selected {
         entry["selected"] = json!(selected);
     }
-    let actions: Vec<String> = n
-        .actions
-        .iter()
-        .filter(|a| !a.trim().is_empty())
-        .cloned()
-        .collect();
+    let actions: Vec<String> = n.actions.iter().filter(|a| !a.trim().is_empty()).cloned().collect();
     if !actions.is_empty() {
         entry["actions"] = json!(actions);
     }
@@ -632,10 +573,7 @@ fn window_overlays(pid: u32, xid: u64) -> WindowOverlays {
         window_rect: crate::x11::window_info(xid).map(|w| (w.x, w.y, w.width, w.height)),
         ..Default::default()
     };
-    let over = |rect: (i32, i32, u32, u32)| {
-        out.window_rect
-            .is_some_and(|target| rects_intersect(rect, target))
-    };
+    let over = |rect: (i32, i32, u32, u32)| out.window_rect.is_some_and(|target| rects_intersect(rect, target));
     let mut covers = false;
     for window in crate::x11::list_windows(Some(pid)) {
         if window.xid == xid || !window.is_on_screen || window.width == 0 || window.height == 0 {
@@ -684,9 +622,7 @@ fn window_overlays(pid: u32, xid: u64) -> WindowOverlays {
         }
         // Desktop-wide override-redirect windows that are nobody's menu:
         // mutter's guard window and the driver's own cursor overlay.
-        if popup.pid.is_none()
-            && (popup.title.contains("guard window") || popup.title.starts_with("Cua."))
-        {
+        if popup.pid.is_none() && (popup.title.contains("guard window") || popup.title.starts_with("Cua.")) {
             continue;
         }
         covers |= over((popup.x, popup.y, popup.width, popup.height));
@@ -854,9 +790,7 @@ impl Tool for GetWindowStateTool {
                     super::impl_::pid_fallback_window_resolver()(i64::from(pid))
                         .map(PidRead::Window)
                         .unwrap_or_else(|| {
-                            listed_pid_window(super::impl_::pid_window_target_candidates(
-                                i64::from(pid),
-                            ))
+                            listed_pid_window(super::impl_::pid_window_target_candidates(i64::from(pid)))
                         })
                 })
                 .await
@@ -867,11 +801,9 @@ impl Tool for GetWindowStateTool {
                         return ambiguous_pid_read(pid, candidates);
                     }
                     PidRead::NotFound => {
-                        let message = tokio::task::spawn_blocking(move || {
-                            crate::atspi::no_windows_error(pid)
-                        })
-                        .await
-                        .unwrap_or_else(|error| format!("Task error: {error}"));
+                        let message = tokio::task::spawn_blocking(move || crate::atspi::no_windows_error(pid))
+                            .await
+                            .unwrap_or_else(|error| format!("Task error: {error}"));
                         return ToolResult::error(message);
                     }
                 }
@@ -926,10 +858,7 @@ impl Tool for GetWindowStateTool {
         // `include_accessibility_tree` (default true) mirrors include_screenshot:
         // set false to SKIP the AT-SPI walk and return just the screenshot +
         // window metadata (the capture-only / preview path).
-        let want_tree = args
-            .get("include_accessibility_tree")
-            .and_then(|v| v.as_bool())
-            != Some(false);
+        let want_tree = args.get("include_accessibility_tree").and_then(|v| v.as_bool()) != Some(false);
         // screenshot_out_file: when set, write the PNG to disk and surface the
         // path instead of embedding base64 in the response. `~` expands.
         let screenshot_out_file = args.opt_str("screenshot_out_file").map(|s| {
@@ -944,19 +873,14 @@ impl Tool for GetWindowStateTool {
         // walker's built-in ones apply (#22865). `display_only` is the public
         // form of the internal observation-only read: pixels for a preview,
         // with no snapshot or capture change.
-        let observation_only = display_only
-            || args
-                .get("_observation_only")
-                .and_then(|value| value.as_bool())
-                == Some(true);
+        let observation_only =
+            display_only || args.get("_observation_only").and_then(|value| value.as_bool()) == Some(true);
         let walk_defaults = ramulus_computer_core::walk_defaults::active();
         let max_elements = view.max_elements(&args, WALK_LIMITS, walk_defaults, observation_only);
         let max_depth = view.max_depth(&args, WALK_LIMITS, walk_defaults, observation_only);
         let timeout_ms = linux_snapshot_timeout_ms(
             args.get("timeout_ms"),
-            self.state
-                .snapshots
-                .contains_semantic_window(pid as i32, xid),
+            self.state.snapshots.contains_semantic_window(pid as i32, xid),
         );
         let walk_timeout = std::time::Duration::from_millis(timeout_ms);
 
@@ -1174,24 +1098,17 @@ impl Tool for GetWindowStateTool {
             Ok(Ok((tree_opt, shot_opt, bounds, screenshot_error, overlays, binds_window))) => {
                 let mut content = Vec::new();
                 let mut structured = json!({ "window_id": xid, "pid": pid });
-                let screenshot_scale = shot_opt.as_ref().map(|(_, _, w, _, original_w, _)| {
-                    original_w.map_or(1.0, |ow| ow as f64 / *w as f64)
-                });
+                let screenshot_scale = shot_opt
+                    .as_ref()
+                    .map(|(_, _, w, _, original_w, _)| original_w.map_or(1.0, |ow| ow as f64 / *w as f64));
                 let mut published_snapshot = false;
                 let mut invalidated = Vec::new();
 
                 if let Some(mut tr) = tree_opt {
                     let source_trusted = tr.trusted;
                     let source_degraded_reason = tr.degraded_reason.clone();
-                    let count = tr
-                        .nodes
-                        .iter()
-                        .filter(|n| n.element_index.is_some())
-                        .count();
-                    let mut header = format!(
-                        "window_id={xid} pid={pid} elements={count} walk_ms={}\n",
-                        tr.elapsed_ms
-                    );
+                    let count = tr.nodes.iter().filter(|n| n.element_index.is_some()).count();
+                    let mut header = format!("window_id={xid} pid={pid} elements={count} walk_ms={}\n", tr.elapsed_ms);
                     if tr.truncated {
                         header.push_str(&ramulus_computer_core::walk_budget::truncation_note(
                             tr.truncation_reason.as_deref(),
@@ -1240,11 +1157,7 @@ impl Tool for GetWindowStateTool {
                     // the window's scope (`snapshot_binds_window`).
                     let target_scoped = binds_window;
                     if !observation_only && !target_scoped {
-                        invalidated.extend(state.snapshots.remove(
-                            pid as i32,
-                            xid,
-                            session_id.as_deref(),
-                        ));
+                        invalidated.extend(state.snapshots.remove(pid as i32, xid, session_id.as_deref()));
                         crate::atspi::snapshot::forget_window(pid, xid);
                     }
                     let (snapshot_id, replaced) = (!observation_only && target_scoped)
@@ -1252,9 +1165,7 @@ impl Tool for GetWindowStateTool {
                             state.snapshots.publish_for_session(
                                 pid as i32,
                                 xid,
-                                crate::atspi::snapshot::update_snapshot(
-                                    pid, xid, &tr.nodes, &tr.bounds,
-                                ),
+                                crate::atspi::snapshot::update_snapshot(pid, xid, &tr.nodes, &tr.bounds),
                                 session_id.as_deref(),
                                 screenshot_scale,
                             )
@@ -1287,19 +1198,13 @@ impl Tool for GetWindowStateTool {
                     let x11_window = (!crate::wayland::is_wayland())
                         .then(|| crate::atspi::native::x11_window_geometry(xid))
                         .flatten();
-                    let bounds_by_idx: HashMap<usize, (i32, i32, u32, u32)> = bounds
-                        .into_iter()
-                        .map(|(i, x, y, w, h)| (i, (x, y, w, h)))
-                        .collect();
+                    let bounds_by_idx: HashMap<usize, (i32, i32, u32, u32)> =
+                        bounds.into_iter().map(|(i, x, y, w, h)| (i, (x, y, w, h))).collect();
                     let elements: Vec<serde_json::Value> = tr
                         .nodes
                         .iter()
                         .filter_map(|n| {
-                            build_element_entry(
-                                n,
-                                snapshot_id,
-                                bounds_by_idx.get(&n.element_index?).copied(),
-                            )
+                            build_element_entry(n, snapshot_id, bounds_by_idx.get(&n.element_index?).copied())
                         })
                         .collect();
                     let elements = ramulus_computer_core::element_query::project_elements_for_query(
@@ -1330,12 +1235,9 @@ impl Tool for GetWindowStateTool {
                     // the open menu's items, the ones drawn inside the popup,
                     // instead of the whole application.
                     let elements = match (&popup_meta, tr.window_scoped) {
-                        (Some(popup), false) => popup_menu_elements(
-                            elements,
-                            (popup.x, popup.y),
-                            popup.width,
-                            popup.height,
-                        ),
+                        (Some(popup), false) => {
+                            popup_menu_elements(elements, (popup.x, popup.y), popup.width, popup.height)
+                        }
                         _ => elements,
                     };
                     structured["total_element_count"] = json!(count);
@@ -1375,8 +1277,7 @@ impl Tool for GetWindowStateTool {
                         content[markdown_slot] =
                             ramulus_computer_core::protocol::Content::text(markdown_header + &annotated);
                         structured["tree_markdown"] = json!(annotated);
-                        structured["tree_markdown_bounds"] =
-                            json!("center_x,center_y wxh in window screenshot pixels");
+                        structured["tree_markdown_bounds"] = json!("center_x,center_y wxh in window screenshot pixels");
                     }
                     structured["elements"] = json!(elements);
                     // Display-only rows of a window-scoped native walk. An
@@ -1390,9 +1291,8 @@ impl Tool for GetWindowStateTool {
                     }
                     // Surface 6: snapshot id mirror for debug correlation.
                     if let Some(snapshot_id) = snapshot_id {
-                        structured["snapshot_id"] = json!(
-                            ramulus_computer_core::element_token::format_snapshot_id(snapshot_id)
-                        );
+                        structured["snapshot_id"] =
+                            json!(ramulus_computer_core::element_token::format_snapshot_id(snapshot_id));
                     }
                     structured["_note"] = json!(
                         "Prefer `elements` — `tree_markdown` will continue to work \
@@ -1412,22 +1312,20 @@ impl Tool for GetWindowStateTool {
                         structured["degraded_reason"] = json!("accessibility_window_identity_unproven: tree is application-scoped; exact-window element tokens and bounds are unavailable");
                     } else if !source_trusted {
                         structured["degraded"] = json!(true);
-                        structured["degraded_reason"] = json!(source_degraded_reason
-                            .unwrap_or_else(|| {
-                                "x11_property_fallback_partial: AT-SPI was unavailable and \
+                        structured["degraded_reason"] = json!(source_degraded_reason.unwrap_or_else(|| {
+                            "x11_property_fallback_partial: AT-SPI was unavailable and \
                                  Cua Driver only recovered window metadata. Treat it as \
                                  discovery evidence; it cannot prove checked state."
-                                    .to_owned()
-                            }));
+                                .to_owned()
+                        }));
                     } else if count == 0 && tr.truncated {
                         structured["degraded"] = json!(true);
-                        structured["degraded_reason"] =
-                            json!(ramulus_computer_core::walk_budget::truncation_note(
-                                tr.truncation_reason.as_deref(),
-                                timeout_ms,
-                                tr.nodes_visited,
-                                tr.nodes_pending,
-                            ));
+                        structured["degraded_reason"] = json!(ramulus_computer_core::walk_budget::truncation_note(
+                            tr.truncation_reason.as_deref(),
+                            timeout_ms,
+                            tr.nodes_visited,
+                            tr.nodes_pending,
+                        ));
                     } else if count == 0 {
                         structured["degraded"] = json!(true);
                         structured["degraded_reason"] = json!(
@@ -1454,9 +1352,7 @@ impl Tool for GetWindowStateTool {
                 // keeps its tokens valid. Only a window with no element
                 // snapshot yet gets a new capture-only one.
                 let mut refreshed = None;
-                if let (false, false, Some(scale)) =
-                    (observation_only, published_snapshot, screenshot_scale)
-                {
+                if let (false, false, Some(scale)) = (observation_only, published_snapshot, screenshot_scale) {
                     refreshed = state.snapshots.refresh_screenshot_for_session(
                         pid as i32,
                         xid,
@@ -1529,8 +1425,7 @@ impl Tool for GetWindowStateTool {
                 }
                 if let Some(reason) = &screenshot_error {
                     structured["screenshot_frame_valid"] = json!(false);
-                    structured["screenshot_error"] =
-                        surface_identity_unproven_error(xid, reason.clone());
+                    structured["screenshot_error"] = surface_identity_unproven_error(xid, reason.clone());
                 }
                 // Window identity metadata (additive): app + title + on-screen
                 // rectangle for the requested window_id, useful on the
@@ -1686,10 +1581,7 @@ mod display_only_tests {
         let tool = GetWindowStateTool {
             state: ToolState::new(),
         };
-        assert_eq!(
-            tool.def().input_schema["properties"]["display_only"]["type"],
-            "boolean"
-        );
+        assert_eq!(tool.def().input_schema["properties"]["display_only"]["type"], "boolean");
     }
 
     #[tokio::test]

@@ -43,8 +43,7 @@ use windows::Win32::UI::Accessibility::IUIAutomationElement;
 
 #[repr(C)]
 struct FakeVtbl {
-    query_interface:
-        unsafe extern "system" fn(*mut c_void, *const GUID, *mut *mut c_void) -> HRESULT,
+    query_interface: unsafe extern "system" fn(*mut c_void, *const GUID, *mut *mut c_void) -> HRESULT,
     add_ref: unsafe extern "system" fn(*mut c_void) -> u32,
     release: unsafe extern "system" fn(*mut c_void) -> u32,
 }
@@ -280,10 +279,7 @@ fn exact_snapshot_retains_matching_identity_and_geometry() {
     drop(guard);
     unsafe { touch_vtable(cloned.as_ptr()) };
     drop(cloned);
-    assert_eq!(
-        unsafe { (*(ptr as *const FakeObj)).refcount.load(Ordering::SeqCst) },
-        0
-    );
+    assert_eq!(unsafe { (*(ptr as *const FakeObj)).refcount.load(Ordering::SeqCst) }, 0);
     assert_eq!(hits.load(Ordering::SeqCst), 0);
 }
 
@@ -295,11 +291,7 @@ fn eviction_remove_and_clear_release_payload_but_not_acquired_guard() {
     let first = cache.publish(PID as i32, HWND, snapshot_with(vec![ptr]));
     let guard = acquire(&cache, first, 0).unwrap();
     for offset in 1..=ramulus_computer_core::element_token::LRU_CAP_PER_PID {
-        cache.publish(
-            PID as i32,
-            HWND + offset as u64,
-            snapshot_with(vec![make_fake(hits)]),
-        );
+        cache.publish(PID as i32, HWND + offset as u64, snapshot_with(vec![make_fake(hits)]));
     }
     assert!(acquire(&cache, first, 0).is_none());
     unsafe { touch_vtable(guard.as_ptr()) };
@@ -308,11 +300,7 @@ fn eviction_remove_and_clear_release_payload_but_not_acquired_guard() {
     cache.remove(PID as i32, HWND, None);
     assert!(acquire(&cache, removed, 0).is_none());
     assert_eq!(
-        unsafe {
-            (*(removed_ptr as *const FakeObj))
-                .refcount
-                .load(Ordering::SeqCst)
-        },
+        unsafe { (*(removed_ptr as *const FakeObj)).refcount.load(Ordering::SeqCst) },
         0
     );
     assert_eq!(cache.clear(), 1);
@@ -320,10 +308,7 @@ fn eviction_remove_and_clear_release_payload_but_not_acquired_guard() {
     drop(cache);
     unsafe { touch_vtable(guard.as_ptr()) };
     drop(guard);
-    assert_eq!(
-        unsafe { (*(ptr as *const FakeObj)).refcount.load(Ordering::SeqCst) },
-        0
-    );
+    assert_eq!(unsafe { (*(ptr as *const FakeObj)).refcount.load(Ordering::SeqCst) }, 0);
     assert_eq!(hits.load(Ordering::SeqCst), 0);
 }
 
@@ -358,29 +343,17 @@ async fn detached_worker_keeps_only_admitted_target_and_geometry() {
     drop(guard);
     cache.clear();
     assert_eq!(
-        unsafe {
-            (*(sibling as *const FakeObj))
-                .refcount
-                .load(Ordering::SeqCst)
-        },
+        unsafe { (*(sibling as *const FakeObj)).refcount.load(Ordering::SeqCst) },
         0
     );
     assert_eq!(
-        unsafe {
-            (*(target as *const FakeObj))
-                .refcount
-                .load(Ordering::SeqCst)
-        },
+        unsafe { (*(target as *const FakeObj)).refcount.load(Ordering::SeqCst) },
         1
     );
     resume_tx.send(()).unwrap();
     done_rx.recv().unwrap();
     assert_eq!(
-        unsafe {
-            (*(target as *const FakeObj))
-                .refcount
-                .load(Ordering::SeqCst)
-        },
+        unsafe { (*(target as *const FakeObj)).refcount.load(Ordering::SeqCst) },
         0
     );
     assert_eq!(hits.load(Ordering::SeqCst), 0);
@@ -440,16 +413,10 @@ async fn cancelled_caller_keeps_the_blocking_workers_native_target_alive() {
     caller.abort();
     assert!(caller.await.unwrap_err().is_cancelled());
     cache.clear();
-    assert_eq!(
-        unsafe { (*(ptr as *const FakeObj)).refcount.load(Ordering::SeqCst) },
-        1
-    );
+    assert_eq!(unsafe { (*(ptr as *const FakeObj)).refcount.load(Ordering::SeqCst) }, 1);
     release_tx.send(()).unwrap();
     finished_rx.await.unwrap();
-    assert_eq!(
-        unsafe { (*(ptr as *const FakeObj)).refcount.load(Ordering::SeqCst) },
-        0
-    );
+    assert_eq!(unsafe { (*(ptr as *const FakeObj)).refcount.load(Ordering::SeqCst) }, 0);
     assert_eq!(hits.load(Ordering::SeqCst), 0);
 }
 
@@ -458,10 +425,7 @@ fn unpublished_payload_releases_its_walker_retain() {
     let hits = Box::leak(Box::new(AtomicUsize::new(0)));
     let ptr = make_fake(hits);
     drop(snapshot_with(vec![ptr]));
-    assert_eq!(
-        unsafe { (*(ptr as *const FakeObj)).refcount.load(Ordering::SeqCst) },
-        0
-    );
+    assert_eq!(unsafe { (*(ptr as *const FakeObj)).refcount.load(Ordering::SeqCst) }, 0);
     assert_eq!(hits.load(Ordering::SeqCst), 0);
 }
 

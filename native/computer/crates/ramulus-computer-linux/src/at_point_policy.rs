@@ -31,12 +31,7 @@ pub(crate) fn is_top_level_shell_role(role: &str) -> bool {
 pub(crate) fn cmdline_is_chromium_helper(raw: &[u8]) -> bool {
     String::from_utf8_lossy(raw)
         .split(|ch: char| ch == '\0' || ch.is_whitespace())
-        .any(|arg| {
-            matches!(
-                arg,
-                "--type=renderer" | "--type=zygote" | "--type=gpu-process"
-            )
-        })
+        .any(|arg| matches!(arg, "--type=renderer" | "--type=zygote" | "--type=gpu-process"))
 }
 
 #[cfg(test)]
@@ -92,9 +87,7 @@ mod tests {
 
     #[test]
     fn unrelated_processes_are_not_chromium_helpers() {
-        assert!(!cmdline_is_chromium_helper(
-            b"/usr/bin/gedit\0--new-window\0"
-        ));
+        assert!(!cmdline_is_chromium_helper(b"/usr/bin/gedit\0--new-window\0"));
         assert!(!cmdline_is_chromium_helper(
             b"/usr/bin/python3 tool.py --type=renderer-like\0"
         ));

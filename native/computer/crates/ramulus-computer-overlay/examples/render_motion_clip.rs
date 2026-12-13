@@ -15,8 +15,7 @@
 //! the default). The float and the halo are on, as by default.
 
 use ramulus_computer_overlay::{
-    paint_cursor, CursorAction, CursorConfig, CursorOptions, OverlayCommand, RenderStateCore,
-    RotateMode,
+    paint_cursor, CursorAction, CursorConfig, CursorOptions, OverlayCommand, RenderStateCore, RotateMode,
 };
 use std::io::Write;
 use tiny_skia::{Color, FillRule, Paint, PathBuilder, Pixmap, Rect, Transform};
@@ -91,13 +90,7 @@ fn fill_rect(pm: &mut Pixmap, x: f32, y: f32, w: f32, h: f32, r: f32, rgb: u32) 
         pb.close();
     }
     if let Some(path) = pb.finish() {
-        pm.fill_path(
-            &path,
-            &paint,
-            FillRule::Winding,
-            Transform::identity(),
-            None,
-        );
+        pm.fill_path(&path, &paint, FillRule::Winding, Transform::identity(), None);
     }
 }
 
@@ -112,27 +105,11 @@ fn window(pm: &mut Pixmap, x: f32, dark: bool, scene: &Scene, t: f64) {
     fill_rect(pm, x, y, w, 30.0, 10.0, bar);
     fill_rect(pm, x, y + 20.0, w, 10.0, 0.0, bar);
     for (i, c) in [0xFF5F57u32, 0xFEBC2E, 0x28C840].iter().enumerate() {
-        fill_rect(
-            pm,
-            x + 14.0 + i as f32 * 16.0,
-            y + 10.0,
-            10.0,
-            10.0,
-            5.0,
-            *c,
-        );
+        fill_rect(pm, x + 14.0 + i as f32 * 16.0, y + 10.0, 10.0, 10.0, 5.0, *c);
     }
     fill_rect(pm, x, y + 30.0, 96.0, h - 30.0, 0.0, side);
     for i in 0..7 {
-        fill_rect(
-            pm,
-            x + 14.0,
-            y + 50.0 + i as f32 * 26.0,
-            64.0,
-            8.0,
-            4.0,
-            line,
-        );
+        fill_rect(pm, x + 14.0, y + 50.0 + i as f32 * 26.0, 64.0, 8.0, 4.0, line);
     }
     // Content rows; the dark window's list scrolls.
     let offset = if dark { scene.scroll as f32 } else { 0.0 };
@@ -142,32 +119,14 @@ fn window(pm: &mut Pixmap, x: f32, dark: bool, scene: &Scene, t: f64) {
             continue;
         }
         let len = 120.0 + ((i * 53) % 110) as f32;
-        fill_rect(
-            pm,
-            x + 116.0,
-            ry,
-            len,
-            9.0,
-            4.5,
-            if i % 4 == 0 { strong } else { line },
-        );
+        fill_rect(pm, x + 116.0, ry, len, 9.0, 4.5, if i % 4 == 0 { strong } else { line });
     }
     // A button near the bottom right; it flashes when clicked.
     let (bx, by) = (x + w - 120.0, y + h - 52.0);
     let flash = scene.clicked.is_some_and(|(cx, cy, at)| {
-        (cx - f64::from(bx + 50.0)).abs() < 60.0
-            && (cy - f64::from(by + 15.0)).abs() < 40.0
-            && t - at < 0.25
+        (cx - f64::from(bx + 50.0)).abs() < 60.0 && (cy - f64::from(by + 15.0)).abs() < 40.0 && t - at < 0.25
     });
-    fill_rect(
-        pm,
-        bx,
-        by,
-        100.0,
-        30.0,
-        8.0,
-        if flash { 0x1D4ED8 } else { button },
-    );
+    fill_rect(pm, bx, by, 100.0, 30.0, 8.0, if flash { 0x1D4ED8 } else { button });
     fill_rect(pm, bx + 26.0, by + 12.0, 48.0, 6.0, 3.0, 0xFFFFFF);
 }
 
@@ -178,25 +137,9 @@ fn background(scene: &Scene, t: f64) -> Pixmap {
     window(&mut pm, 420.0, true, scene, t);
     // The card the drag carries.
     let (cx, cy) = scene.card;
-    fill_rect(
-        &mut pm,
-        cx as f32 - 36.0,
-        cy as f32 - 14.0,
-        72.0,
-        40.0,
-        8.0,
-        0xF59E0B,
-    );
+    fill_rect(&mut pm, cx as f32 - 36.0, cy as f32 - 14.0, 72.0, 40.0, 8.0, 0xF59E0B);
     if scene.dragging {
-        fill_rect(
-            &mut pm,
-            cx as f32 - 30.0,
-            cy as f32 - 4.0,
-            40.0,
-            6.0,
-            3.0,
-            0xFFFFFF,
-        );
+        fill_rect(&mut pm, cx as f32 - 30.0, cy as f32 - 4.0, 40.0, 6.0, 3.0, 0xFFFFFF);
     }
     pm
 }
@@ -313,11 +256,7 @@ fn main() {
                     scene.scroll = 120.0 * (p * p * (3.0 - 2.0 * p));
                     frame(&mut core, &mut scene, t);
                 }
-                core.apply_command_base(
-                    OverlayCommand::EndAction(CursorAction::Scroll),
-                    false,
-                    false,
-                );
+                core.apply_command_base(OverlayCommand::EndAction(CursorAction::Scroll), false, false);
             }
             Step::Wait(secs) => {
                 for _ in 0..(secs * FPS) as usize {

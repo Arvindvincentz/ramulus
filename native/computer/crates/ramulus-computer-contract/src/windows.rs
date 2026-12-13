@@ -157,8 +157,7 @@ impl ToolInput for GetWindowStateInput {
                 "timeout_ms must be between {TIMEOUT_MS_MIN} and {TIMEOUT_MS_MAX} milliseconds"
             ));
         }
-        if self.include_accessibility_tree == Some(false) && self.include_screenshot == Some(false)
-        {
+        if self.include_accessibility_tree == Some(false) && self.include_screenshot == Some(false) {
             return Err("window observation requires accessibility or screenshot capture".into());
         }
         Ok(())
@@ -436,9 +435,7 @@ impl ToolOutput for WindowStateOutput {
                 return Err("returned_element_count does not match elements".into());
             }
         }
-        if let (Some(total), Some(returned)) =
-            (self.total_element_count, self.returned_element_count)
-        {
+        if let (Some(total), Some(returned)) = (self.total_element_count, self.returned_element_count) {
             if returned > total {
                 return Err("returned_element_count exceeds total_element_count".into());
             }
@@ -459,8 +456,7 @@ mod tests {
             json!({"bundle_id":null, "kind":"desktop", "launch_path":"C:\\Example.exe", "last_used":null}),
             json!({"bundle_id":null, "kind":null, "launch_path":null, "last_used":null}),
         ] {
-            let mut app =
-                json!({"pid":7,"name":"Example","running":true,"active":false,"windows":[]});
+            let mut app = json!({"pid":7,"name":"Example","running":true,"active":false,"windows":[]});
             app.as_object_mut()
                 .unwrap()
                 .extend(metadata.as_object().unwrap().clone());
@@ -482,8 +478,7 @@ mod tests {
                 .as_object_mut()
                 .unwrap()
                 .extend(metadata.as_object().unwrap().clone());
-            let output: ListWindowsOutput =
-                serde_json::from_value(json!({"windows":[window]})).unwrap();
+            let output: ListWindowsOutput = serde_json::from_value(json!({"windows":[window]})).unwrap();
             assert_eq!(output.windows[0].window_id, 9007199254740993);
         }
         let missing = json!({"windows":[{"window_id":1,"pid":null,"app_name":"Example","title":"Document","bounds":{"x":0,"y":0,"width":100,"height":80},"is_on_screen":true}]});
@@ -513,19 +508,13 @@ mod tests {
 
     #[test]
     fn images_are_envelope_only_and_not_structured_schema_fields() {
-        let mut output: WindowStateOutput =
-            serde_json::from_value(json!({"pid":7,"window_id":9})).unwrap();
+        let mut output: WindowStateOutput = serde_json::from_value(json!({"pid":7,"window_id":9})).unwrap();
         output.images.push(SnapshotImage {
             mime_type: "image/png".into(),
             data_base64: "aGVsbG8=".into(),
         });
-        assert!(serde_json::to_value(&output)
-            .unwrap()
-            .get("images")
-            .is_none());
-        assert!(WindowStateOutput::output_schema()["properties"]
-            .get("images")
-            .is_none());
+        assert!(serde_json::to_value(&output).unwrap().get("images").is_none());
+        assert!(WindowStateOutput::output_schema()["properties"].get("images").is_none());
         assert_eq!(
             GetWindowStateInput::input_schema()["properties"]["max_elements"]["minimum"],
             1

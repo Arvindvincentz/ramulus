@@ -15,9 +15,8 @@ use std::sync::Arc;
 use crate::routes::LinuxPointer as _;
 
 use super::impl_::{
-    foreground_budget, input_error_result, isolated_hyprland_background, named_session_cursor_key,
-    resolve_cursor_key, reveal_pointer_action_for, screenshot_scale, spawn_blocking_bounded,
-    spawn_isolated_hyprland, ToolState,
+    foreground_budget, input_error_result, isolated_hyprland_background, named_session_cursor_key, resolve_cursor_key,
+    reveal_pointer_action_for, screenshot_scale, spawn_blocking_bounded, spawn_isolated_hyprland, ToolState,
 };
 
 // ── move_cursor ───────────────────────────────────────────────────────────────
@@ -87,13 +86,9 @@ impl Tool for MoveCursorTool {
             })
             .await;
             return match result {
-                Ok(Ok(transport)) => {
-                    ToolResult::text(format!("Moved the real desktop pointer to ({xi}, {yi})."))
-                        .with_action_record(ActionExecutionRecord::cursor_move(transport, &args))
-                }
-                Ok(Err(error)) if crate::input::foreground::error_code(&error).is_some() => {
-                    input_error_result(error)
-                }
+                Ok(Ok(transport)) => ToolResult::text(format!("Moved the real desktop pointer to ({xi}, {yi})."))
+                    .with_action_record(ActionExecutionRecord::cursor_move(transport, &args)),
+                Ok(Err(error)) if crate::input::foreground::error_code(&error).is_some() => input_error_result(error),
                 Ok(Err(error)) => ToolResult::error(error.to_string()),
                 Err(error) => ToolResult::error(format!("Task error: {error}")),
             };
@@ -145,11 +140,7 @@ impl MoveCursorTool {
         }
         let screen = if crate::wayland::is_wayland() {
             let (lx, ly) = (x.round() as i32, y.round() as i32);
-            match tokio::task::spawn_blocking(move || {
-                crate::wayland::window_local_to_output(xid, lx, ly)
-            })
-            .await
-            {
+            match tokio::task::spawn_blocking(move || crate::wayland::window_local_to_output(xid, lx, ly)).await {
                 Ok(Ok(aimed)) => Some((aimed.point.0 as f64, aimed.point.1 as f64)),
                 Ok(Err(error)) => return input_error_result(error),
                 Err(error) => return ToolResult::error(format!("Task error: {error}")),
@@ -168,15 +159,11 @@ impl MoveCursorTool {
         if let Some((sx, sy)) = screen {
             reveal_pointer_action_for(&self.state, &cursor_id, sx, sy, false).await;
         }
-        let moved = format!(
-            "Agent cursor '{cursor_id}' moved over window {xid} at ({shot_x:.0}, {shot_y:.0})"
-        );
+        let moved = format!("Agent cursor '{cursor_id}' moved over window {xid} at ({shot_x:.0}, {shot_y:.0})");
         let delivery = crate::input::delivery::DeliveryMode::from_args(args);
         if !crate::wayland::is_wayland() {
             if let Some((sx, sy)) = screen {
-                return self
-                    .hover_x11(args, pid, xid, (shot_x, shot_y), (sx, sy), &moved)
-                    .await;
+                return self.hover_x11(args, pid, xid, (shot_x, shot_y), (sx, sy), &moved).await;
             }
         }
         if !isolated_hyprland_background(delivery) {
@@ -355,11 +342,7 @@ fn x11_hover_result(
 ) -> ToolResult {
     use ramulus_computer_core::protocol::Content;
     let foreground = obs.hover_device_id.is_none();
-    let popups: Vec<Value> = obs
-        .popups
-        .iter()
-        .map(|hover| hover.popup.to_json())
-        .collect();
+    let popups: Vec<Value> = obs.popups.iter().map(|hover| hover.popup.to_json()).collect();
     let real_pointer_moved_by_driver = foreground;
     let mut text = if foreground {
         format!(
@@ -405,9 +388,7 @@ fn x11_hover_result(
         ));
     }
     if let Some(pct) = obs.effect.region_diff_pct {
-        text.push_str(&format!(
-            " {pct:.1}% of the pixels around the point changed."
-        ));
+        text.push_str(&format!(" {pct:.1}% of the pixels around the point changed."));
         if obs.popups.is_empty() && tooltip_text.is_empty() && pct < 0.5 {
             text.push_str(" Nothing visible reacted; hover-only controls may need get_window_state to confirm.");
         }
@@ -519,14 +500,7 @@ mod x11_hover_result_tests {
     #[test]
     fn foreground_hover_says_it_moved_the_real_pointer() {
         let args = json!({"pid": 1, "window_id": 9, "x": 10, "y": 20});
-        let result = x11_hover_result(
-            "moved",
-            &args,
-            (10.0, 20.0),
-            (110.0, 220.0),
-            &observation(true),
-            &[],
-        );
+        let result = x11_hover_result("moved", &args, (10.0, 20.0), (110.0, 220.0), &observation(true), &[]);
         assert!(text(&result).contains("REAL pointer"));
         let structured = result.structured_content.unwrap();
         assert_eq!(structured["real_pointer_moved_by_driver"], true);
@@ -551,19 +525,13 @@ mod window_hover_result_tests {
 
     #[test]
     fn delivered_hover_names_its_route() {
-        let text = text(
-            HoverOutcome::Delivered,
-            ActionTransport::LinuxHyprlandIsolatedInput,
-        );
+        let text = text(HoverOutcome::Delivered, ActionTransport::LinuxHyprlandIsolatedInput);
         assert!(text.contains("through Cua's own input seat"), "{text}");
     }
 
     #[test]
     fn an_overlay_only_move_says_the_app_saw_no_hover() {
-        let text = text(
-            HoverOutcome::Unavailable,
-            ActionTransport::AgentCursorOverlay,
-        );
+        let text = text(HoverOutcome::Unavailable, ActionTransport::AgentCursorOverlay);
         assert!(text.contains("saw no hover"), "{text}");
     }
 

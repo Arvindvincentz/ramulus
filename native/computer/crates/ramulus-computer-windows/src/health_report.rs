@@ -13,9 +13,9 @@
 
 use async_trait::async_trait;
 use ramulus_computer_core::health_report::{
-    CheckData, CheckEntry, HealthCheckProvider, NAME_AX_CAPABILITY, NAME_BINARY_VERSION,
-    NAME_BUNDLE_IDENTITY, NAME_PLATFORM_SUPPORTED, NAME_SCREEN_CAPTURE_CAPABILITY,
-    NAME_SESSION_ACTIVE, NAME_TCC_ACCESSIBILITY, NAME_TCC_SCREEN_RECORDING,
+    CheckData, CheckEntry, HealthCheckProvider, NAME_AX_CAPABILITY, NAME_BINARY_VERSION, NAME_BUNDLE_IDENTITY,
+    NAME_PLATFORM_SUPPORTED, NAME_SCREEN_CAPTURE_CAPABILITY, NAME_SESSION_ACTIVE, NAME_TCC_ACCESSIBILITY,
+    NAME_TCC_SCREEN_RECORDING,
 };
 
 /// Windows canonical check names — the same Swift-PR contract, with
@@ -70,11 +70,7 @@ pub(crate) fn check_platform_supported() -> CheckEntry {
     // so reaching this code path already implies a supported platform.
     let arch = arch_label();
     let os_version = ver_string().unwrap_or_else(|| "unknown".to_owned());
-    CheckEntry::pass(
-        NAME_PLATFORM_SUPPORTED,
-        format!("Windows {os_version} ({arch})"),
-    )
-    .with_data(CheckData {
+    CheckEntry::pass(NAME_PLATFORM_SUPPORTED, format!("Windows {os_version} ({arch})")).with_data(CheckData {
         os_version: Some(os_version),
         architecture: Some(arch.to_owned()),
         ..Default::default()
@@ -145,8 +141,7 @@ fn probe_d3d11_device() -> Result<(), String> {
     use windows::Win32::Graphics::{
         Direct3D::{D3D_DRIVER_TYPE_HARDWARE, D3D_FEATURE_LEVEL_11_0},
         Direct3D11::{
-            D3D11CreateDevice, ID3D11Device, ID3D11DeviceContext, D3D11_CREATE_DEVICE_BGRA_SUPPORT,
-            D3D11_SDK_VERSION,
+            D3D11CreateDevice, ID3D11Device, ID3D11DeviceContext, D3D11_CREATE_DEVICE_BGRA_SUPPORT, D3D11_SDK_VERSION,
         },
     };
     let mut device: Option<ID3D11Device> = None;
@@ -230,10 +225,7 @@ mod tests {
         let provider = Arc::new(WindowsHealthProvider);
         let tool = HealthReportTool::new(provider);
         let result = tool.invoke(serde_json::json!({})).await;
-        assert!(
-            result.is_error.is_none(),
-            "health_report must never set isError"
-        );
+        assert!(result.is_error.is_none(), "health_report must never set isError");
         let structured = result.structured_content.expect("structured payload");
         assert_eq!(structured["platform"], "win32");
         assert_eq!(structured["schema_version"], "1");
@@ -256,11 +248,7 @@ mod tests {
             .map(|c| (c["name"].as_str().unwrap(), c))
             .collect();
         assert_eq!(by_name[NAME_SESSION_ACTIVE]["status"], "pass");
-        for name in [
-            NAME_TCC_ACCESSIBILITY,
-            NAME_TCC_SCREEN_RECORDING,
-            NAME_BUNDLE_IDENTITY,
-        ] {
+        for name in [NAME_TCC_ACCESSIBILITY, NAME_TCC_SCREEN_RECORDING, NAME_BUNDLE_IDENTITY] {
             let entry = by_name[name];
             assert_eq!(
                 entry["status"], "skip",

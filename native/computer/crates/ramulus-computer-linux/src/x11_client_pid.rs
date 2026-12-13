@@ -207,10 +207,7 @@ mod tests {
                 value: &b,
             },
         ];
-        assert_eq!(
-            select_owner_pid(&duplicated, OWN_BASE, OWN_PID, TK_BASE),
-            None
-        );
+        assert_eq!(select_owner_pid(&duplicated, OWN_BASE, OWN_PID, TK_BASE), None);
         // A CLIENT_XID value is not a PID.
         let wrong_mask = [
             base,
@@ -220,10 +217,7 @@ mod tests {
                 value: &a,
             },
         ];
-        assert_eq!(
-            select_owner_pid(&wrong_mask, OWN_BASE, OWN_PID, TK_BASE),
-            None
-        );
+        assert_eq!(select_owner_pid(&wrong_mask, OWN_BASE, OWN_PID, TK_BASE), None);
     }
 
     #[test]
@@ -253,10 +247,7 @@ mod tests {
             mask: LOCAL_CLIENT_PID_MASK,
             value: &own,
         }];
-        assert_eq!(
-            select_owner_pid(&values, OWN_BASE, OWN_PID, OWN_BASE),
-            Some(OWN_PID)
-        );
+        assert_eq!(select_owner_pid(&values, OWN_BASE, OWN_PID, OWN_BASE), Some(OWN_PID));
     }
 
     #[test]
@@ -271,23 +262,14 @@ mod tests {
     fn wm_client_machine_must_be_absent_or_this_host() {
         assert!(client_machine_is_local(None, Some("ci-runner")));
         assert!(client_machine_is_local(Some(""), None));
-        assert!(client_machine_is_local(
-            Some("ci-runner"),
-            Some("ci-runner")
-        ));
+        assert!(client_machine_is_local(Some("ci-runner"), Some("ci-runner")));
         assert!(client_machine_is_local(
             Some("CI-Runner.example.com"),
             Some("ci-runner")
         ));
-        assert!(client_machine_is_local(
-            Some("ci-runner"),
-            Some("ci-runner.local\n")
-        ));
+        assert!(client_machine_is_local(Some("ci-runner"), Some("ci-runner.local\n")));
         // An SSH-forwarded client names its remote host.
-        assert!(!client_machine_is_local(
-            Some("build-box"),
-            Some("ci-runner")
-        ));
+        assert!(!client_machine_is_local(Some("build-box"), Some("ci-runner")));
         // Unknown local hostname: cannot prove a named machine is local.
         assert!(!client_machine_is_local(Some("ci-runner"), None));
     }

@@ -10,10 +10,9 @@ use serde_json::{json, Value};
 use std::sync::Arc;
 
 use super::impl_::{
-    bitmap_to_screen, chromium_click_short_circuit, element_target_rect, overlay_glide_to,
-    overlay_glide_to_target, pin_overlay_above, resolve_cursor_key,
-    resolve_onscreen_point_with_scroll, restore_foreground_polling_best_effort, screenshot_scale,
-    winui3_background_gesture, ToolState,
+    bitmap_to_screen, chromium_click_short_circuit, element_target_rect, overlay_glide_to, overlay_glide_to_target,
+    pin_overlay_above, resolve_cursor_key, resolve_onscreen_point_with_scroll, restore_foreground_polling_best_effort,
+    screenshot_scale, winui3_background_gesture, ToolState,
 };
 
 // ── double_click ──────────────────────────────────────────────────────────────
@@ -73,9 +72,7 @@ impl Tool for DoubleClickTool {
             Err(e) => return e,
         };
         let (elem_idx, hwnd_opt, admitted) = resolved.into_parts(args.opt_u64("window_id"));
-        if let Some(refusal) =
-            super::impl_::refuse_if_disabled(pid, &admitted, "double_click").await
-        {
+        if let Some(refusal) = super::impl_::refuse_if_disabled(pid, &admitted, "double_click").await {
             return refusal;
         }
         let x = args.opt_f64("x");
@@ -92,9 +89,7 @@ impl Tool for DoubleClickTool {
             return ToolResult::error("Provide either element_token or (x, y), not both.");
         }
         if elem_idx.is_none() && !has_xy {
-            return ToolResult::error(
-                "Provide element_token or (x, y) to address the double-click target.",
-            );
+            return ToolResult::error("Provide element_token or (x, y) to address the double-click target.");
         }
 
         // Resolve HWND: explicit, or auto from pid.
@@ -112,11 +107,7 @@ impl Tool for DoubleClickTool {
                 .unwrap_or_default();
                 match windows.first() {
                     Some(w) => w.hwnd,
-                    None => {
-                        return ToolResult::error(format!(
-                            "No windows found for pid {pid}. Provide window_id."
-                        ))
-                    }
+                    None => return ToolResult::error(format!("No windows found for pid {pid}. Provide window_id.")),
                 }
             }
         };
@@ -131,14 +122,7 @@ impl Tool for DoubleClickTool {
                 }
             };
             let recorded_center = (cx, cy);
-            let (cx, cy) = match resolve_onscreen_point_with_scroll(
-                &admitted,
-                hwnd,
-                idx,
-                cx,
-                cy,
-                "double-clicking",
-            ) {
+            let (cx, cy) = match resolve_onscreen_point_with_scroll(&admitted, hwnd, idx, cx, cy, "double-clicking") {
                 Ok(p) => p,
                 Err(result) => return result,
             };
@@ -147,10 +131,7 @@ impl Tool for DoubleClickTool {
                 &cursor_key,
                 cx as f64,
                 cy as f64,
-                element_target_rect(
-                    admitted.as_ref(),
-                    (cx - recorded_center.0, cy - recorded_center.1),
-                ),
+                element_target_rect(admitted.as_ref(), (cx - recorded_center.0, cy - recorded_center.1)),
             )
             .await;
             crate::overlay::send_command(
@@ -169,9 +150,7 @@ impl Tool for DoubleClickTool {
             // swap. If the element has no InvokePattern, a background double-
             // click isn't expressible → structured error.
             if delivery.is_background() {
-                if let Some(r) =
-                    winui3_background_gesture(&admitted, pid, hwnd, Some(idx), 2, "left").await
-                {
+                if let Some(r) = winui3_background_gesture(&admitted, pid, hwnd, Some(idx), 2, "left").await {
                     return r;
                 }
             }
@@ -198,31 +177,18 @@ impl Tool for DoubleClickTool {
                     Ok(Ok(())) => ToolResult::text(format!(
                         "✅ Injected double-click to [{idx}] at screen ({cx},{cy}) (background, no foreground swap)."
                     )),
-                    Ok(Err(e)) => crate::input::delivery::background_injection_error(
-                        hwnd,
-                        EventKind::MouseClick,
-                        &e,
-                    ),
+                    Ok(Err(e)) => crate::input::delivery::background_injection_error(hwnd, EventKind::MouseClick, &e),
                     Err(e) => ToolResult::error(format!("Task error: {e}")),
                 };
             }
             // delivery_mode:"foreground" — route through SendInput at the cached coords.
             if delivery == DeliveryMode::Foreground {
-                let prev_fg_addr = unsafe {
-                    windows::Win32::UI::WindowsAndMessaging::GetForegroundWindow().0 as usize
-                };
+                let prev_fg_addr = unsafe { windows::Win32::UI::WindowsAndMessaging::GetForegroundWindow().0 as usize };
                 let send_result = tokio::task::spawn_blocking({
                     let admitted = admitted.clone();
                     move || {
                         let _admission = &admitted;
-                        crate::input::send_click_synthesized_active_mods(
-                            hwnd,
-                            cx,
-                            cy,
-                            2,
-                            "left",
-                            &[],
-                        )
+                        crate::input::send_click_synthesized_active_mods(hwnd, cx, cy, 2, "left", &[])
                     }
                 })
                 .await;
@@ -236,9 +202,7 @@ impl Tool for DoubleClickTool {
                 };
             }
             // Chromium/Electron silently drops PostMessage clicks (#1984) — route via SendInput.
-            if let Some(r) =
-                chromium_click_short_circuit(hwnd, cx, cy, 2, "left", pid, "double-click").await
-            {
+            if let Some(r) = chromium_click_short_circuit(hwnd, cx, cy, 2, "left", pid, "double-click").await {
                 return r;
             }
             let result = tokio::task::spawn_blocking({
@@ -260,10 +224,7 @@ impl Tool for DoubleClickTool {
                 Err(e) => ToolResult::error(format!("Task error: {e}")),
             }
         } else if let (Some(mut px), Some(mut py)) = (x, y) {
-            let from_zoom = args
-                .get("from_zoom")
-                .and_then(|v| v.as_bool())
-                .unwrap_or(false);
+            let from_zoom = args.get("from_zoom").and_then(|v| v.as_bool()).unwrap_or(false);
             if from_zoom {
                 match self.state.zoom_context(&args, pid, Some(hwnd)) {
                     Ok(ctx) => {
@@ -296,9 +257,7 @@ impl Tool for DoubleClickTool {
             // cached element, which the pixel path doesn't have → structured
             // error (caller retries with delivery_mode:foreground or uses element_index).
             if delivery.is_background() {
-                if let Some(r) =
-                    winui3_background_gesture(&admitted, pid, hwnd, None, 2, "left").await
-                {
+                if let Some(r) = winui3_background_gesture(&admitted, pid, hwnd, None, 2, "left").await {
                     return r;
                 }
             }
@@ -329,21 +288,12 @@ impl Tool for DoubleClickTool {
             }
             // delivery_mode:"foreground" — SendInput at screen coords with FG swap.
             if delivery == DeliveryMode::Foreground {
-                let prev_fg_addr = unsafe {
-                    windows::Win32::UI::WindowsAndMessaging::GetForegroundWindow().0 as usize
-                };
+                let prev_fg_addr = unsafe { windows::Win32::UI::WindowsAndMessaging::GetForegroundWindow().0 as usize };
                 let send_result = tokio::task::spawn_blocking({
                     let admitted = admitted.clone();
                     move || {
                         let _admission = &admitted;
-                        crate::input::send_click_synthesized_active_mods(
-                            hwnd,
-                            sx_i,
-                            sy_i,
-                            2,
-                            "left",
-                            &[],
-                        )
+                        crate::input::send_click_synthesized_active_mods(hwnd, sx_i, sy_i, 2, "left", &[])
                     }
                 })
                 .await;
@@ -358,9 +308,7 @@ impl Tool for DoubleClickTool {
             }
             let (xi, yi) = (px as i32, py as i32);
             // Chromium/Electron silently drops PostMessage clicks (#1984) — route via SendInput.
-            if let Some(r) =
-                chromium_click_short_circuit(hwnd, sx_i, sy_i, 2, "left", pid, "double-click").await
-            {
+            if let Some(r) = chromium_click_short_circuit(hwnd, sx_i, sy_i, 2, "left", pid, "double-click").await {
                 return r;
             }
             let result = tokio::task::spawn_blocking({

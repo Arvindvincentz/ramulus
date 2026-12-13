@@ -62,11 +62,7 @@ pub const NAME_WINDOWSERVER_CONNECTION: &str = "windowserver_connection";
 /// apply on a platform simply isn't present in that platform's `names`
 /// vector, so the overall rollup ignores it.
 pub fn core_check_names() -> &'static [&'static str] {
-    &[
-        NAME_BINARY_VERSION,
-        NAME_PLATFORM_SUPPORTED,
-        NAME_SESSION_ACTIVE,
-    ]
+    &[NAME_BINARY_VERSION, NAME_PLATFORM_SUPPORTED, NAME_SESSION_ACTIVE]
 }
 
 // ── Output model ─────────────────────────────────────────────────────────────
@@ -163,11 +159,7 @@ impl CheckEntry {
     /// Build a `Fail` entry. `hint` is required on the contract level —
     /// taking it as a non-`Option` argument makes the requirement
     /// explicit at the call site rather than catching it in a test.
-    pub fn fail(
-        name: impl Into<String>,
-        message: impl Into<String>,
-        hint: impl Into<String>,
-    ) -> Self {
+    pub fn fail(name: impl Into<String>, message: impl Into<String>, hint: impl Into<String>) -> Self {
         Self {
             name: name.into(),
             status: CheckStatus::Fail,
@@ -278,11 +270,7 @@ pub trait HealthCheckProvider: Send + Sync {
 ///     from a newer driver build).
 ///   - Otherwise `skip` filters out from the full canonical list.
 ///   - Empty filters → run everything.
-pub fn select_checks(
-    all_checks: &[&str],
-    include: &BTreeSet<String>,
-    skip: &BTreeSet<String>,
-) -> BTreeSet<String> {
+pub fn select_checks(all_checks: &[&str], include: &BTreeSet<String>, skip: &BTreeSet<String>) -> BTreeSet<String> {
     let all: BTreeSet<String> = all_checks.iter().map(|s| (*s).to_owned()).collect();
     if !include.is_empty() {
         return all.intersection(include).cloned().collect();
@@ -482,15 +470,14 @@ impl Tool for HealthReportTool {
         // whose run_check bodies are synchronous still runs them back
         // to back; migrating such probes to worker threads is per-probe
         // work gated on native thread-safety and is tracked separately.
-        let checks: Vec<CheckEntry> =
-            futures_util::future::join_all(all.iter().map(|name| async {
-                if !to_run.contains(*name) {
-                    CheckEntry::skip(*name, "Skipped by include/skip filter.")
-                } else {
-                    self.provider.run_check(name).await
-                }
-            }))
-            .await;
+        let checks: Vec<CheckEntry> = futures_util::future::join_all(all.iter().map(|name| async {
+            if !to_run.contains(*name) {
+                CheckEntry::skip(*name, "Skipped by include/skip filter.")
+            } else {
+                self.provider.run_check(name).await
+            }
+        }))
+        .await;
 
         let report = Report {
             schema_version: "1".to_owned(),
@@ -632,19 +619,13 @@ mod tests {
 
     #[test]
     fn all_pass_is_ok() {
-        let checks: Vec<_> = macos_names()
-            .iter()
-            .map(|n| CheckEntry::pass(*n, "ok"))
-            .collect();
+        let checks: Vec<_> = macos_names().iter().map(|n| CheckEntry::pass(*n, "ok")).collect();
         assert_eq!(compute_overall(&checks), Overall::Ok);
     }
 
     #[test]
     fn all_skip_is_ok() {
-        let checks: Vec<_> = macos_names()
-            .iter()
-            .map(|n| CheckEntry::skip(*n, "skipped"))
-            .collect();
+        let checks: Vec<_> = macos_names().iter().map(|n| CheckEntry::skip(*n, "skipped")).collect();
         assert_eq!(compute_overall(&checks), Overall::Ok);
     }
 
@@ -707,10 +688,7 @@ mod tests {
         });
         let tool = HealthReportTool::new(provider);
         let result = tool.invoke(json!({})).await;
-        assert!(
-            result.is_error.is_none(),
-            "health_report must never set isError"
-        );
+        assert!(result.is_error.is_none(), "health_report must never set isError");
         let structured = result.structured_content.expect("structured payload");
         // Top-level keys must match the documented schema verbatim.
         assert_eq!(structured["schema_version"], "1");
@@ -735,9 +713,7 @@ mod tests {
             fail_names: BTreeSet::new(),
         });
         let tool = HealthReportTool::new(provider);
-        let result = tool
-            .invoke(json!({ "skip": [NAME_TCC_ACCESSIBILITY] }))
-            .await;
+        let result = tool.invoke(json!({ "skip": [NAME_TCC_ACCESSIBILITY] })).await;
         let structured = result.structured_content.expect("structured");
         let checks = structured["checks"].as_array().unwrap();
         let entry = checks
@@ -755,9 +731,7 @@ mod tests {
             fail_names: BTreeSet::new(),
         });
         let tool = HealthReportTool::new(provider);
-        let result = tool
-            .invoke(json!({ "include": [NAME_BINARY_VERSION] }))
-            .await;
+        let result = tool.invoke(json!({ "include": [NAME_BINARY_VERSION] })).await;
         let structured = result.structured_content.expect("structured");
         let checks = structured["checks"].as_array().unwrap();
         let ran: Vec<&str> = checks
@@ -808,8 +782,7 @@ mod tests {
         // — this test fails loudly the moment that drift starts.
         let description = &def().description;
         assert!(
-            description.contains(r#"schema_version="1""#)
-                || description.contains(r#"schema_version: "1""#),
+            description.contains(r#"schema_version="1""#) || description.contains(r#"schema_version: "1""#),
             "schema_version=1 must be documented in the tool description"
         );
     }
@@ -893,11 +866,7 @@ mod tests {
         assert_eq!(reported, vec!["slow", "mid", "fast"], "canonical order");
 
         let done = completed.lock().unwrap().clone();
-        assert_eq!(
-            done,
-            vec!["fast", "mid", "slow"],
-            "completion follows delays"
-        );
+        assert_eq!(done, vec!["fast", "mid", "slow"], "completion follows delays");
         assert!(
             max_active.load(std::sync::atomic::Ordering::SeqCst) >= 2,
             "checks never overlapped — high-water mark {}",
@@ -935,11 +904,7 @@ mod tests {
         let completed = provider.completed.clone();
         let tool = HealthReportTool::new(Arc::new(provider));
 
-        let out = tokio::time::timeout(
-            std::time::Duration::from_millis(150),
-            tool.invoke(json!({})),
-        )
-        .await;
+        let out = tokio::time::timeout(std::time::Duration::from_millis(150), tool.invoke(json!({}))).await;
         assert!(out.is_err(), "expected the report to be cancelled");
         assert_eq!(started.lock().unwrap().len(), 3, "all checks had started");
         assert_eq!(completed.lock().unwrap().clone(), vec!["fast"]);

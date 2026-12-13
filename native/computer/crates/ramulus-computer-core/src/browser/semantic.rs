@@ -283,11 +283,7 @@ impl DomIndex {
     fn is_ancestor_of(&self, ancestor: i64, mut descendant: i64) -> bool {
         let mut visited = HashSet::new();
         while visited.insert(descendant) {
-            let Some(parent) = self
-                .nodes
-                .get(&descendant)
-                .and_then(|node| node.parent_backend_node_id)
-            else {
+            let Some(parent) = self.nodes.get(&descendant).and_then(|node| node.parent_backend_node_id) else {
                 return false;
             };
             if parent == ancestor {
@@ -417,10 +413,7 @@ pub(crate) fn build_layout_index(snapshot: &Value) -> LayoutIndex {
         return out;
     };
     for document in documents {
-        let Some(backend_ids) = document
-            .pointer("/nodes/backendNodeId")
-            .and_then(Value::as_array)
-        else {
+        let Some(backend_ids) = document.pointer("/nodes/backendNodeId").and_then(Value::as_array) else {
             continue;
         };
         let layout = document.get("layout").unwrap_or(&Value::Null);
@@ -508,12 +501,7 @@ pub(crate) fn parse_viewport(metrics: &Value) -> Viewport {
     let width = viewport.get("clientWidth").and_then(Value::as_f64);
     let height = viewport.get("clientHeight").and_then(Value::as_f64);
     Viewport {
-        rect: width.zip(height).map(|(width, height)| Rect {
-            x,
-            y,
-            width,
-            height,
-        }),
+        rect: width.zip(height).map(|(width, height)| Rect { x, y, width, height }),
     }
 }
 
@@ -537,11 +525,7 @@ pub(crate) fn compose_accessibility_tree(
         if ax.get("ignored").and_then(Value::as_bool) == Some(true) {
             continue;
         }
-        let ax_id = ax
-            .get("nodeId")
-            .and_then(Value::as_str)
-            .unwrap_or("")
-            .to_owned();
+        let ax_id = ax.get("nodeId").and_then(Value::as_str).unwrap_or("").to_owned();
         if ax_id.is_empty() {
             continue;
         }
@@ -562,19 +546,11 @@ pub(crate) fn compose_accessibility_tree(
         let document_order = dom_meta.map_or(fallback_order, |meta| meta.order);
         nodes.push(SemanticNode {
             ax_id,
-            parent_ax_id: ax
-                .get("parentId")
-                .and_then(Value::as_str)
-                .map(str::to_owned),
+            parent_ax_id: ax.get("parentId").and_then(Value::as_str).map(str::to_owned),
             child_ax_ids: ax
                 .get("childIds")
                 .and_then(Value::as_array)
-                .map(|ids| {
-                    ids.iter()
-                        .filter_map(Value::as_str)
-                        .map(str::to_owned)
-                        .collect()
-                })
+                .map(|ids| ids.iter().filter_map(Value::as_str).map(str::to_owned).collect())
                 .unwrap_or_default(),
             backend_node_id,
             role,
@@ -617,9 +593,7 @@ fn apply_page_occlusion(nodes: &mut [SemanticNode], dom: &DomIndex, layout: &Lay
         let covered = layout.nodes.iter().any(|(&backend, overlay)| {
             if backend == target_backend
                 || dom.shares_dom_branch(backend, target_backend)
-                || overlay
-                    .paint_order
-                    .is_none_or(|paint| paint <= target_paint)
+                || overlay.paint_order.is_none_or(|paint| paint <= target_paint)
                 || !overlay
                     .styles
                     .get("position")
@@ -653,10 +627,7 @@ fn supplement_dom_actions(
         .iter()
         .filter_map(|node| node.backend_node_id)
         .collect::<HashSet<_>>();
-    let expected_frame = frame
-        .identity
-        .as_ref()
-        .map(|identity| identity.frame_id.as_str());
+    let expected_frame = frame.identity.as_ref().map(|identity| identity.frame_id.as_str());
     let by_backend = nodes
         .iter()
         .filter_map(|node| Some((node.backend_node_id?, node.ax_id.clone())))
@@ -718,11 +689,7 @@ fn supplement_dom_actions(
             backend_node_id: Some(backend_node_id),
             role,
             name,
-            value: meta
-                .attrs
-                .get("value")
-                .cloned()
-                .and_then(clean_semantic_text),
+            value: meta.attrs.get("value").cloned().and_then(clean_semantic_text),
             states,
             frame: frame.clone(),
             visibility,
@@ -737,13 +704,10 @@ fn attributes(node: &Value) -> HashMap<String, String> {
         .and_then(Value::as_array)
         .map(|attrs| {
             attrs
-                .chunks_exact(2)
-                .filter_map(|pair| {
-                    Some((
-                        pair[0].as_str()?.to_ascii_lowercase(),
-                        pair[1].as_str()?.to_owned(),
-                    ))
-                })
+                .as_chunks::<2>()
+                .0
+                .iter()
+                .filter_map(|pair| Some((pair[0].as_str()?.to_ascii_lowercase(), pair[1].as_str()?.to_owned())))
                 .collect()
         })
         .unwrap_or_default()
@@ -757,9 +721,8 @@ fn statically_hidden(attrs: &HashMap<String, String>) -> bool {
 }
 
 fn statically_transparent(attrs: &HashMap<String, String>) -> bool {
-    inline_style(attrs).any(|(property, value)| {
-        property.trim().eq_ignore_ascii_case("opacity") && hiding_style(property, value)
-    })
+    inline_style(attrs)
+        .any(|(property, value)| property.trim().eq_ignore_ascii_case("opacity") && hiding_style(property, value))
 }
 
 fn inline_style(attrs: &HashMap<String, String>) -> impl Iterator<Item = (&str, &str)> {
@@ -787,15 +750,9 @@ fn layout_hidden(layout: &LayoutMeta) -> bool {
         .any(|(property, value)| hiding_style(property, value))
 }
 
-fn classify_visibility(
-    dom: Option<&DomMeta>,
-    layout: Option<&LayoutMeta>,
-    viewport: &Viewport,
-) -> BrowserVisibility {
+fn classify_visibility(dom: Option<&DomMeta>, layout: Option<&LayoutMeta>, viewport: &Viewport) -> BrowserVisibility {
     let rendered = layout.is_some_and(|layout| layout.bounds.is_some_and(Rect::has_area));
-    if dom.is_some_and(|meta| meta.transparent || (meta.css_hidden && !rendered))
-        || layout.is_some_and(layout_hidden)
-    {
+    if dom.is_some_and(|meta| meta.transparent || (meta.css_hidden && !rendered)) || layout.is_some_and(layout_hidden) {
         return BrowserVisibility::CssHidden;
     }
     let Some(layout) = layout else {
@@ -851,13 +808,14 @@ fn action_kinds(
         actions.push(BrowserActionKind::Click);
     }
     let tag = dom.map(|meta| meta.tag.as_str()).unwrap_or("");
-    let editable = states.get("editable").is_some_and(|value| {
-        value.as_bool() == Some(true) || value.as_str().is_some_and(|value| value != "false")
-    }) || dom.is_some_and(|meta| {
-        meta.attrs
-            .get("contenteditable")
-            .is_some_and(|value| value.is_empty() || value.eq_ignore_ascii_case("true"))
-    });
+    let editable = states
+        .get("editable")
+        .is_some_and(|value| value.as_bool() == Some(true) || value.as_str().is_some_and(|value| value != "false"))
+        || dom.is_some_and(|meta| {
+            meta.attrs
+                .get("contenteditable")
+                .is_some_and(|value| value.is_empty() || value.eq_ignore_ascii_case("true"))
+        });
     let file_input = tag == "input"
         && dom.is_some_and(|meta| {
             meta.attrs
@@ -866,19 +824,13 @@ fn action_kinds(
         });
     if file_input {
         actions.push(BrowserActionKind::Upload);
-    } else if matches!(role, "textbox" | "searchbox")
-        || matches!(tag, "input" | "textarea")
-        || editable
-    {
+    } else if matches!(role, "textbox" | "searchbox") || matches!(tag, "input" | "textarea") || editable {
         actions.push(BrowserActionKind::Type);
     }
     if actions.is_empty()
         && dom.is_some_and(|meta| {
             meta.attrs.contains_key("onclick")
-                || meta
-                    .attrs
-                    .get("tabindex")
-                    .is_some_and(|value| value != "-1")
+                || meta.attrs.get("tabindex").is_some_and(|value| value != "-1")
                 || (!matches!(meta.tag.as_str(), "html" | "body")
                     && layout.is_some_and(|layout| {
                         layout
@@ -917,19 +869,11 @@ fn layout_is_scrollable(layout: &LayoutMeta) -> bool {
         return false;
     };
     let scrollable_axis = |overflow: Option<&String>, scroll_extent: f64, client_extent: f64| {
-        overflow.is_some_and(|value| {
-            matches!(
-                value.to_ascii_lowercase().as_str(),
-                "auto" | "scroll" | "overlay"
-            )
-        }) && scroll_extent > client_extent + 0.5
+        overflow.is_some_and(|value| matches!(value.to_ascii_lowercase().as_str(), "auto" | "scroll" | "overlay"))
+            && scroll_extent > client_extent + 0.5
     };
     scrollable_axis(layout.styles.get("overflow-x"), scroll.width, client.width)
-        || scrollable_axis(
-            layout.styles.get("overflow-y"),
-            scroll.height,
-            client.height,
-        )
+        || scrollable_axis(layout.styles.get("overflow-y"), scroll.height, client.height)
 }
 
 fn ax_states(node: &Value) -> BTreeMap<String, Value> {
@@ -954,10 +898,7 @@ fn ax_states(node: &Value) -> BTreeMap<String, Value> {
                     KEPT.contains(&name).then(|| {
                         (
                             name.to_owned(),
-                            property
-                                .pointer("/value/value")
-                                .cloned()
-                                .unwrap_or(Value::Null),
+                            property.pointer("/value/value").cloned().unwrap_or(Value::Null),
                         )
                     })
                 })
@@ -980,8 +921,9 @@ fn clean_semantic_text(value: String) -> Option<String> {
     let normalized = value
         .chars()
         .map(|ch| match ch {
-            '\u{feff}' | '\u{200b}' | '\u{200c}' | '\u{200d}' | '\u{2060}' | '\u{00a0}'
-            | '\u{2007}' | '\u{202f}' => ' ',
+            '\u{feff}' | '\u{200b}' | '\u{200c}' | '\u{200d}' | '\u{2060}' | '\u{00a0}' | '\u{2007}' | '\u{202f}' => {
+                ' '
+            }
             '\u{e000}'..='\u{f8ff}' => ' ',
             _ => ch,
         })
@@ -1033,11 +975,7 @@ fn rank(node: &SemanticNode) -> u8 {
     }
 }
 
-fn scoped_indices(
-    nodes: &[SemanticNode],
-    query: Option<&str>,
-    scope: Option<&SemanticScope>,
-) -> Vec<usize> {
+fn scoped_indices(nodes: &[SemanticNode], query: Option<&str>, scope: Option<&SemanticScope>) -> Vec<usize> {
     let by_ax_id: HashMap<AxNodeKey<'_>, usize> = nodes
         .iter()
         .enumerate()
@@ -1046,8 +984,7 @@ fn scoped_indices(
     let mut allowed = HashSet::new();
     if let Some(scope) = scope {
         if let Some(root) = nodes.iter().find(|node| {
-            node.backend_node_id == Some(scope.backend_node_id)
-                && node.frame.oopif_target_id == scope.oopif_target_id
+            node.backend_node_id == Some(scope.backend_node_id) && node.frame.oopif_target_id == scope.oopif_target_id
         }) {
             let mut stack = vec![root.ax_key(&root.ax_id)];
             while let Some(ax_id) = stack.pop() {
@@ -1062,8 +999,7 @@ fn scoped_indices(
         }
     }
     let query = query.map(|value| value.trim().to_ascii_lowercase());
-    let in_scope =
-        |node: &SemanticNode| scope.is_none() || allowed.contains(&node.ax_key(&node.ax_id));
+    let in_scope = |node: &SemanticNode| scope.is_none() || allowed.contains(&node.ax_key(&node.ax_id));
     let exact_match_exists = query.as_ref().is_some_and(|query| {
         !query.is_empty()
             && nodes
@@ -1108,15 +1044,11 @@ fn query_score(node: &SemanticNode, query: &str) -> usize {
     if node_contains_query(node, &query) {
         return usize::MAX;
     }
-    let fields = [
-        Some(node.role.as_str()),
-        node.name.as_deref(),
-        node.value.as_deref(),
-    ]
-    .into_iter()
-    .flatten()
-    .map(str::to_ascii_lowercase)
-    .collect::<Vec<_>>();
+    let fields = [Some(node.role.as_str()), node.name.as_deref(), node.value.as_deref()]
+        .into_iter()
+        .flatten()
+        .map(str::to_ascii_lowercase)
+        .collect::<Vec<_>>();
     query
         .split(|character: char| !character.is_alphanumeric())
         .filter(|term| !term.is_empty())
@@ -1170,9 +1102,7 @@ fn render_outline(nodes: &[SemanticNode], selected: &HashSet<usize>) -> String {
             if !visited.insert(parent_idx) {
                 break;
             }
-            if selected.contains(&parent_idx)
-                && !matches!(nodes[parent_idx].role.as_str(), "rootwebarea" | "webarea")
-            {
+            if selected.contains(&parent_idx) && !matches!(nodes[parent_idx].role.as_str(), "rootwebarea" | "webarea") {
                 depth += 1;
             }
             parent = nodes[parent_idx].parent_ax_id.as_deref();
@@ -1330,18 +1260,11 @@ mod tests {
         ));
 
         let scoped = document.page(0, 300, None, Some(&main_scope(101)));
-        let mut names: Vec<_> = scoped
-            .selected
-            .iter()
-            .filter_map(|node| node.name.as_deref())
-            .collect();
+        let mut names: Vec<_> = scoped.selected.iter().filter_map(|node| node.name.as_deref()).collect();
         names.sort_unstable();
         assert_eq!(names, vec!["Main button", "Main group"]);
         let queried = document.page(0, 300, Some("Main button"), None);
-        assert_eq!(
-            queried.outline,
-            "- group \"Main group\"\n  - button \"Main button\""
-        );
+        assert_eq!(queried.outline, "- group \"Main group\"\n  - button \"Main button\"");
     }
 
     #[test]
@@ -1370,11 +1293,7 @@ mod tests {
             backend_node_id: 101,
         };
         let scoped = document.page(0, 300, None, Some(&scope));
-        let mut names: Vec<_> = scoped
-            .selected
-            .iter()
-            .filter_map(|node| node.name.as_deref())
-            .collect();
+        let mut names: Vec<_> = scoped.selected.iter().filter_map(|node| node.name.as_deref()).collect();
         names.sort_unstable();
         assert_eq!(names, vec!["Child button", "Child group"]);
     }
@@ -1418,10 +1337,7 @@ mod tests {
             ]}),
         ));
         let page = document.page(0, 300, None, None);
-        assert_eq!(
-            page.outline,
-            "- button \"Main button\"\n- button \"Child button\""
-        );
+        assert_eq!(page.outline, "- button \"Main button\"\n- button \"Child button\"");
     }
 
     #[test]
@@ -1479,13 +1395,7 @@ mod tests {
              "backendDOMNodeId": 2, "role": {"value": "button"},
              "name": {"value": "Reply"}}
         ]});
-        let document = compose_accessibility_tree(
-            &ax,
-            &dom,
-            &LayoutIndex::default(),
-            &Viewport::default(),
-            frame(),
-        );
+        let document = compose_accessibility_tree(&ax, &dom, &LayoutIndex::default(), &Viewport::default(), frame());
         let page = document.page(0, 300, None, None);
         assert_eq!(page.omissions.css_hidden, 1);
         let actionable = page
@@ -1575,10 +1485,7 @@ mod tests {
             .iter()
             .filter_map(|node| Some((node.name.as_deref()?, node.visibility)))
             .collect::<Vec<_>>();
-        assert_eq!(
-            names,
-            vec![("Business name", BrowserVisibility::InViewport)]
-        );
+        assert_eq!(names, vec![("Business name", BrowserVisibility::InViewport)]);
     }
 
     #[test]
@@ -1758,10 +1665,7 @@ mod tests {
         ]});
         let document = compose_accessibility_tree(&ax, &dom, &layout, &viewport, frame());
         let page = document.page(0, 300, None, None);
-        assert!(page
-            .selected
-            .iter()
-            .all(|node| node.name.as_deref() != Some("Covered")));
+        assert!(page.selected.iter().all(|node| node.name.as_deref() != Some("Covered")));
         assert_eq!(page.omissions.page_occluded, 1);
     }
 

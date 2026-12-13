@@ -17,13 +17,13 @@
 
 | 触发时机 | 执行内容与证据 |
 | --- | --- |
-| [向 main 提交 PR](../../../.github/workflows/ci.yml) | 每次检查历史、格式、架构、许可证、CI 与发布契约、npm 和双语链接。针对预合并结果选择受影响包和下游模块，按需将 Host 和 Workbench 各拆为两片测试，构建受影响的 Linux 资源包，执行相关恢复、Rust 和原生专项检查。新版本取代上次 PR 检查。 |
-| 推送主干 | 在实际合入的提交上执行工作区回归、三端构建、恢复冒烟和适用的 Rust 与原生检查。每个主干提交保留独立记录。主干出错时暂停发布，通过 PR 修复或回退。 |
-| 每日 UTC 19:23（北京时间次日 03:23）或手动触发 CI | 不恢复 Turbo 任务缓存，执行全部工作区测试、三端构建、恢复检查、Rust 与两个移动原生任务。保留依赖缓存。运行摘要列出最慢任务与近期耗时中位数。对夜间发现的问题记录复现步骤、负责人和修复结果。 |
+| [向 main 提交 PR](../../../.github/workflows/ci.yml) | 先运行无需 `pnpm install` 的轻量 `plan` 任务，随后并行展开策略校验（`check`：gitleaks 历史扫描、零警告 Biome、架构边界、Knip 死代码与依赖审计、许可证、CI/发布契约和双语链接）、受影响包验证（只读恢复 Turbo 缓存）、Host（×3）与 Workbench（×4）分片测试、受影响的 Linux 产物构建、恢复加无头浏览器挂载冒烟，以及命中的 Rust 和移动原生专项检查。新版本取代上次 PR 检查。 |
+| 推送主干 | 在实际合入的提交上执行工作区回归（并回写共享 Turbo 缓存）、三端构建、恢复加无头浏览器冒烟和适用的 Rust 与原生检查。每个主干提交保留独立记录。主干出错时暂停发布，通过 PR 修复或回退。 |
+| 每日 UTC 19:23（北京时间次日 03:23）或手动触发 CI | 不恢复 Turbo 任务缓存，执行全部工作区测试、三端构建、恢复加无头浏览器冒烟、Linux/macOS/Windows 三端 Rust 检查、两个移动原生任务，以及 npm 与 RustSec/OSV 依赖漏洞审计。保留依赖缓存。运行摘要列出最慢任务与近期耗时中位数；[夜间失败告警](../../../.github/workflows/ci-nightly-alert.yml)会自动登记定时失败的 Issue 并在恢复后关闭。对夜间发现的问题记录复现步骤、负责人和修复结果。 |
 
-[验证范围计算脚本](../../../scripts/ci/plan.mjs)对 PR 使用基准 SHA，对主干推送使用推送前的提交。文件重命名同时检查新旧路径。Turbo 选择变更包与下游依赖方。共享 Core、包清单、测试夹具、内置资源或未分类的根目录输入变化时，扩大到整个工作区。无法确定差异时运行全部检查。只改文档或 CI 规则测试时，仅运行基础检查和最终门禁。只改 Web 时执行 Web 测试、Web 构建和 Host/H5 冒烟，修改 Workbench 则还会构建使用它的其他客户端。可运行 `pnpm verify:changed --dry=json` 查看本地任务选择。
+[验证范围计算脚本](../../../scripts/ci/plan.mjs)无需安装依赖即可对 PR 使用基准 SHA、对主干推送使用推送前的提交，同时检查文件重命名的新旧路径，并直接基于 `package.json` 清单解析受影响包及传递依赖方（与 Turbo 的 `transit` 测试/README 边界保持一致）。共享 Core、包清单、测试夹具、内置资源或未分类的根目录输入变化时，扩大到整个工作区。无法确定差异时运行全部检查。只改文档或 CI 规则测试时，仅运行范围计算、基础检查和最终门禁。只改 Web 时执行 Web 测试、Web 构建和 Host/H5 冒烟，修改 Workbench 则还会构建使用它的其他客户端。可运行 `pnpm verify:changed --dry=json` 查看本地任务选择。
 
-[Host/H5 冒烟](../../../scripts/accept-env.ts)使用临时数据目录，验证 WebSocket 来源、离线与恢复、重启后工作区数据保留。[Rust CI](../../../.github/workflows/ci-rust.yml)在 Linux 上检查守护进程、源码归档、许可证并执行可移植的回归测试，格式和 Clippy 结果仅供参考。
+[Host/H5 冒烟](../../../scripts/accept-env.ts)使用临时数据目录，验证 WebSocket 来源、离线与恢复、重启后工作区数据保留，并通过 `--browser-smoke` 启动系统无头 Chromium 验证首屏挂载、零未捕获异常与零控制台错误。[Rust CI](../../../.github/workflows/ci-rust.yml)跨 Linux、macOS 和 Windows 强制检查许可证、格式化（`cargo fmt --check`）、Clippy（`-D warnings`）、守护进程编译、Linux 驱动源码归档，以及可移植与平台专属 crate 测试。
 
 平台专属改动分别触发 [iOS 模拟器启动](../../../.github/workflows/ci-ios.yml)或 [Android 调试 APK 检查](../../../.github/workflows/ci-android.yml)。共享移动端工具或 Capacitor 配置变化时，两端使用同一份移动端资源包并行验证。iOS 模拟器冷启动最多等待六分钟，安装、启动和关闭都使用启动时返回的同一设备标识。PR 检查不接入签名密钥、个人运行器或真实模型凭据。界面渲染、平台行为、外部 Agent、升级与持久化恢复仍按[验收分级](#验收分级)另行验证。
 
@@ -47,7 +47,7 @@ gh pr checks "$PR" --required --watch &&
 | Web 测试 | `pnpm --filter @ramulus/web test` |
 | 文档 | `pnpm --filter @ramulus/i18n test src/docs-i18n.test.ts` |
 | CI 与分发契约 | `node --test scripts/ci/*.test.mjs scripts/release.test.mjs scripts/distribution-notices.test.mjs scripts/npm/*/*.test.mjs` |
-| 传输与重启 | `pnpm accept:env smoke --skip-screenshots --json` |
+| 传输、重启与无头首屏挂载 | `pnpm accept:env smoke --skip-screenshots --browser-smoke --json` |
 
 任务失败时，先在同一提交上复现失败的命令。遇到超时，先单跑相关文件，再降低并发重跑完整套件，例如 `VITEST_MAX_WORKERS=2 pnpm verify --concurrency=1`。记录两次结果。修改代码后，核对新提交的 CI。
 
@@ -59,10 +59,10 @@ gh pr checks "$PR" --required --watch &&
 | 全工作区，不含构建 | `pnpm verify` |
 | 类型 | `pnpm typecheck`，或 `pnpm --filter @ramulus/<name> typecheck` |
 | 单元测试与集成测试 | `pnpm test` 或 `pnpm test --filter @ramulus/<name>` |
-| Lint、格式、架构与棘轮 | `pnpm check`（增量检查可用 `pnpm check:changed` / `pnpm check:staged`） |
+| Lint、格式、架构与死代码 | `pnpm check`（增量检查可用 `pnpm check:changed` / `pnpm check:staged`） |
 | 仅检查 lint 规则 | `pnpm lint` |
 | 工作区检查加许可证和集成图标检查 | `pnpm check:ci` |
-| 跨文件死代码与未使用依赖，独立于 CI | `pnpm lint:deadcode` |
+| 跨文件死代码与未使用依赖（已纳入 `check` / `check:ci`） | `pnpm lint:deadcode` |
 
 两条验证命令都会执行全工作区的 Biome 检查。增量模式将工作树（包括已暂存、未暂存和未跟踪的文件）与 `origin/main` 或本地 `main` 的合并基点比较。用 `TURBO_SCM_BASE` 指定其他分支或提交，例如 `TURBO_SCM_BASE=HEAD pnpm verify:changed` 检查本地改动。Git 找不到合并基点时，命令会执行全量验证。追加 `--dry=json` 可查看任务选择结果。
 

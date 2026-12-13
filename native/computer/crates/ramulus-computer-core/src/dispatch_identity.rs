@@ -99,10 +99,7 @@ impl DispatchIdentity {
             .and_then(Value::as_str)
             .filter(|label| !label.is_empty());
         let private = |id: &str| SessionId(runtime.private_id(id));
-        let mut lifecycle = trusted_session
-            .filter(|id| !id.is_empty())
-            .or(label)
-            .map(private);
+        let mut lifecycle = trusted_session.filter(|id| !id.is_empty()).or(label).map(private);
         // A trusted transport id is kept as given, even an empty one: it is
         // the context's own binding, not caller input.
         let mut transport = trusted_transport.map(private);
@@ -240,13 +237,9 @@ mod tests {
             &json!({"session": "__cua_runtime_r2:victim", "cursor_id": "__cua_runtime_r2:c"}),
             true,
         );
-        assert_eq!(
-            other.lifecycle(),
-            Some("__cua_runtime_r1:__cua_runtime_r2:victim")
-        );
+        assert_eq!(other.lifecycle(), Some("__cua_runtime_r1:__cua_runtime_r2:victim"));
         assert_eq!(other.public_label(), None);
-        let mut args =
-            json!({"session": "__cua_runtime_r2:victim", "cursor_id": "__cua_runtime_r2:c"});
+        let mut args = json!({"session": "__cua_runtime_r2:victim", "cursor_id": "__cua_runtime_r2:c"});
         other.stamp(&mut args);
         assert_eq!(args["session"], "__cua_runtime_r1:__cua_runtime_r2:victim");
         assert_eq!(args["cursor_id"], "__cua_runtime_r1:__cua_runtime_r2:c");
@@ -265,8 +258,7 @@ mod tests {
 
     #[test]
     fn implicit_sessions_follow_the_transport_else_the_runtime() {
-        let over_transport =
-            DispatchIdentity::resolve(runtime(), None, Some("http-1"), &json!({}), true);
+        let over_transport = DispatchIdentity::resolve(runtime(), None, Some("http-1"), &json!({}), true);
         assert_eq!(over_transport.lifecycle(), Some("__cua_runtime_r1:http-1"));
         assert_eq!(over_transport.transport(), Some("__cua_runtime_r1:http-1"));
 
@@ -280,13 +272,7 @@ mod tests {
 
     #[test]
     fn an_empty_trusted_transport_is_kept_as_the_owner() {
-        let identity = DispatchIdentity::resolve(
-            runtime(),
-            None,
-            Some(""),
-            &json!({"session": "label"}),
-            true,
-        );
+        let identity = DispatchIdentity::resolve(runtime(), None, Some(""), &json!({"session": "label"}), true);
         assert_eq!(identity.lifecycle(), Some("__cua_runtime_r1:label"));
         assert_eq!(identity.transport(), Some(""));
         assert_eq!(identity.owner(), Some(""));
@@ -301,8 +287,7 @@ mod tests {
 
     #[test]
     fn the_shared_default_label_keeps_its_process_scope() {
-        let identity =
-            DispatchIdentity::resolve(runtime(), None, None, &json!({"session": "default"}), true);
+        let identity = DispatchIdentity::resolve(runtime(), None, None, &json!({"session": "default"}), true);
         assert_eq!(identity.lifecycle(), Some("default"));
         assert_eq!(identity.public_label(), None);
         let mut args = json!({"session": "default", "cursor_id": "default"});

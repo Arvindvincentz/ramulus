@@ -12,14 +12,11 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use ramulus_computer_core::interactive_input::gestures::{Gesture, GestureFolder};
-use ramulus_computer_core::interactive_input::{
-    InteractiveInputEvent, Modifier, PointerButton, PointerPhase,
-};
+use ramulus_computer_core::interactive_input::{InteractiveInputEvent, Modifier, PointerButton, PointerPhase};
 use ramulus_computer_core::ipc_v2::{
-    apply_core_daemon_configure, runtime_tuning, AgentToolParams, DaemonCapabilities,
-    DaemonHelloResult, InputKeyParams, InputPointerParams, InputTextParams, IpcV2Backend,
-    IpcV2Server, PermissionsStatusResult, RpcError, TargetBounds, TargetSummary,
-    VirtualDisplaySummary,
+    apply_core_daemon_configure, runtime_tuning, AgentToolParams, DaemonCapabilities, DaemonHelloResult,
+    InputKeyParams, InputPointerParams, InputTextParams, IpcV2Backend, IpcV2Server, PermissionsStatusResult, RpcError,
+    TargetBounds, TargetSummary, VirtualDisplaySummary,
 };
 use ramulus_computer_core::stream_engine::{StreamEngine, VideoSourceFactory};
 use serde_json::{json, Value};
@@ -35,6 +32,7 @@ struct ResolvedTargetInfo {
 struct PointerSessionState {
     folder: GestureFolder,
     modifiers: Vec<String>,
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
     held_button: Option<String>,
     /// Active background window captured at `pointer_down` for zero-warp live dragging.
     #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
@@ -47,6 +45,7 @@ struct PointerSessionState {
     /// Last normal app window hit on a display / virtual-display session so
     /// subsequent display-scoped keyboard input routes directly to that window
     /// in the background instead of falling through to global HID.
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
     last_display_window: Option<(i64, u64)>,
 }
 
@@ -60,11 +59,7 @@ pub struct DaemonIpcV2Backend {
 }
 
 impl DaemonIpcV2Backend {
-    pub fn new(
-        sdk: Arc<SdkAdapter>,
-        stream_engine: Arc<StreamEngine>,
-        encoders: Vec<String>,
-    ) -> Arc<Self> {
+    pub fn new(sdk: Arc<SdkAdapter>, stream_engine: Arc<StreamEngine>, encoders: Vec<String>) -> Arc<Self> {
         Arc::new(Self {
             sdk,
             stream_engine,
@@ -179,9 +174,7 @@ impl DaemonIpcV2Backend {
 
     #[cfg(target_os = "macos")]
     fn logical_display_xy(target: &TargetSummary, nx: f64, ny: f64) -> (f64, f64) {
-        let offset = |unit: f64, length: f64| {
-            (unit.clamp(0.0, 1.0) * length).min((length - 0.5).max(0.0))
-        };
+        let offset = |unit: f64, length: f64| (unit.clamp(0.0, 1.0) * length).min((length - 0.5).max(0.0));
         (
             target.bounds.x + offset(nx, target.bounds.width),
             target.bounds.y + offset(ny, target.bounds.height),
@@ -208,9 +201,7 @@ impl DaemonIpcV2Backend {
                     .to_owned(),
             ),
             cursor_guard_active: Some(ramulus_computer_macos::cursor_fence::is_active()),
-            physical_display_count: Some(
-                ramulus_computer_macos::virtual_display::physical_display_count() as u32,
-            ),
+            physical_display_count: Some(ramulus_computer_macos::virtual_display::physical_display_count() as u32),
         }
     }
 
@@ -272,30 +263,20 @@ impl DaemonIpcV2Backend {
 
     #[cfg(target_os = "macos")]
     fn remember_display_window(&self, session_key: &str, pid: i64, window_id: u64) {
-        let mut sessions = self
-            .pointer_sessions
-            .lock()
-            .unwrap_or_else(|p| p.into_inner());
-        sessions.entry(session_key.to_owned()).or_default().last_display_window =
-            Some((pid, window_id));
+        let mut sessions = self.pointer_sessions.lock().unwrap_or_else(|p| p.into_inner());
+        sessions.entry(session_key.to_owned()).or_default().last_display_window = Some((pid, window_id));
     }
 
     #[cfg(target_os = "macos")]
     fn window_local_logical_xy(bounds: &TargetBounds, lx: f64, ly: f64) -> (f64, f64) {
         let max_x = (bounds.width - 0.5).max(0.0);
         let max_y = (bounds.height - 0.5).max(0.0);
-        (
-            (lx - bounds.x).clamp(0.0, max_x),
-            (ly - bounds.y).clamp(0.0, max_y),
-        )
+        ((lx - bounds.x).clamp(0.0, max_x), (ly - bounds.y).clamp(0.0, max_y))
     }
 
     #[cfg(target_os = "macos")]
     fn extract_scroll_deltas(&self, session_key: &str, dx: f64, dy: f64) -> (f64, f64) {
-        let mut sessions = self
-            .pointer_sessions
-            .lock()
-            .unwrap_or_else(|p| p.into_inner());
+        let mut sessions = self.pointer_sessions.lock().unwrap_or_else(|p| p.into_inner());
         if sessions.len() > 64 && !sessions.contains_key(session_key) {
             sessions.retain(|k, s| k == session_key || s.held_button.is_some());
         }
@@ -346,11 +327,7 @@ impl DaemonIpcV2Backend {
     /// display session) delivers directly to `(pid, window_id)` in background
     /// instead of hitting global HID.
     #[cfg(target_os = "macos")]
-    fn resolve_display_keyboard_window(
-        &self,
-        target: &TargetSummary,
-        session_key: &str,
-    ) -> Option<TargetSummary> {
+    fn resolve_display_keyboard_window(&self, target: &TargetSummary, session_key: &str) -> Option<TargetSummary> {
         let display_bounds = ramulus_computer_macos::windows::WindowBounds {
             x: target.bounds.x,
             y: target.bounds.y,
@@ -358,19 +335,12 @@ impl DaemonIpcV2Backend {
             height: target.bounds.height,
         };
         let remembered = {
-            let sessions = self
-                .pointer_sessions
-                .lock()
-                .unwrap_or_else(|p| p.into_inner());
-            sessions
-                .get(session_key)
-                .and_then(|s| s.last_display_window)
+            let sessions = self.pointer_sessions.lock().unwrap_or_else(|p| p.into_inner());
+            sessions.get(session_key).and_then(|s| s.last_display_window)
         };
         if let Some((_, wid)) = remembered {
             if let Ok(wid_u32) = u32::try_from(wid) {
-                if let Some(hit) =
-                    ramulus_computer_macos::windows::window_on_display(wid_u32, &display_bounds)
-                {
+                if let Some(hit) = ramulus_computer_macos::windows::window_on_display(wid_u32, &display_bounds) {
                     return Some(self.target_from_hit_window(hit, target.display_id));
                 }
             }
@@ -393,22 +363,15 @@ impl DaemonIpcV2Backend {
             args.insert("session".into(), json!(sid));
         }
         let is_agent = actor_kind == Some("agent");
-        args.insert(
-            "_input_origin".into(),
-            json!(gesture_input_origin(actor_kind)),
-        );
+        args.insert("_input_origin".into(), json!(gesture_input_origin(actor_kind)));
         if ramulus_computer_core::post_action_wait::accepts(tool) {
             args.insert("post_action_wait".into(), json!("none"));
         }
         if target.window_id.is_none()
             && !is_agent
-            && matches!(
-                tool,
-                "click" | "double_click" | "right_click" | "drag" | "scroll"
-            )
+            && matches!(tool, "click" | "double_click" | "right_click" | "drag" | "scroll")
         {
-            args.entry("delivery_mode")
-                .or_insert_with(|| json!("foreground"));
+            args.entry("delivery_mode").or_insert_with(|| json!("foreground"));
         }
         let value = if target.window_id.is_some() {
             self.sdk
@@ -521,8 +484,7 @@ impl IpcV2Backend for DaemonIpcV2Backend {
             encoders: self.encoders.clone(),
             capabilities: DaemonCapabilities {
                 virtual_display: cfg!(target_os = "macos"),
-                pointer_shape: ramulus_computer_core::pointer_shape::pointer_shape_backend()
-                    .is_some(),
+                pointer_shape: ramulus_computer_core::pointer_shape::pointer_shape_backend().is_some(),
                 background_input: true,
             },
         }
@@ -545,9 +507,7 @@ impl IpcV2Backend for DaemonIpcV2Backend {
                 .and_then(Value::as_str)
             {
                 if let Some(parsed) =
-                    ramulus_computer_macos::virtual_display::VirtualDisplayPlacement::parse(
-                        raw_placement,
-                    )
+                    ramulus_computer_macos::virtual_display::VirtualDisplayPlacement::parse(raw_placement)
                 {
                     let _ = tokio::task::spawn_blocking(move || {
                         ramulus_computer_macos::virtual_display::set_placement(parsed);
@@ -570,11 +530,9 @@ impl IpcV2Backend for DaemonIpcV2Backend {
         #[cfg(target_os = "macos")]
         {
             let fresh = tokio::task::spawn_blocking(|| {
-                ramulus_computer_macos::permissions::fresh_status_bounded(
-                    std::time::Duration::from_secs(2),
-                )
-                .ok()
-                .map(|s| (s.accessibility, s.screen_recording))
+                ramulus_computer_macos::permissions::fresh_status_bounded(std::time::Duration::from_secs(2))
+                    .ok()
+                    .map(|s| (s.accessibility, s.screen_recording))
             })
             .await
             .ok()
@@ -606,19 +564,14 @@ impl IpcV2Backend for DaemonIpcV2Backend {
         #[cfg(target_os = "macos")]
         {
             let mut out = Vec::new();
-            let virtual_ids: std::collections::HashSet<u32> =
-                ramulus_computer_macos::virtual_display::list()
-                    .into_iter()
-                    .map(|d| d.display_id)
-                    .collect();
+            let virtual_ids: std::collections::HashSet<u32> = ramulus_computer_macos::virtual_display::list()
+                .into_iter()
+                .map(|d| d.display_id)
+                .collect();
             let main_id = unsafe {
                 extern "C" {
                     fn CGMainDisplayID() -> u32;
-                    fn CGGetOnlineDisplayList(
-                        max: u32,
-                        displays: *mut u32,
-                        count: *mut u32,
-                    ) -> i32;
+                    fn CGGetOnlineDisplayList(max: u32, displays: *mut u32, count: *mut u32) -> i32;
                 }
                 let main = CGMainDisplayID();
                 let mut ids = [0u32; 32];
@@ -655,10 +608,7 @@ impl IpcV2Backend for DaemonIpcV2Backend {
                         pixel_scale: Some(if is_virtual {
                             b.scale
                         } else {
-                            ramulus_computer_macos::display_backing_scale_at(
-                                b.x + b.width * 0.5,
-                                b.y + b.height * 0.5,
-                            )
+                            ramulus_computer_macos::display_backing_scale_at(b.x + b.width * 0.5, b.y + b.height * 0.5)
                         }),
                         space_id: None,
                         on_current_space: Some(true),
@@ -677,10 +627,7 @@ impl IpcV2Backend for DaemonIpcV2Backend {
                 // (<= 44pt tall), tiny utility widgets, and unnamed off-space Cocoa helper ghosts.
                 if w.layer != 0
                     || w.pid == own_pid
-                    || ramulus_computer_macos::windows::is_non_interactive_layer0_window(
-                        &w.app_name,
-                        &w.title,
-                    )
+                    || ramulus_computer_macos::windows::is_non_interactive_layer0_window(&w.app_name, &w.title)
                     || w.bounds.width < 80.0
                     || w.bounds.height <= 44.0
                     || (w.title.is_empty() && w.on_current_space != Some(true))
@@ -689,8 +636,7 @@ impl IpcV2Backend for DaemonIpcV2Backend {
                 }
                 let bg_capable = *bg_capable_cache.entry(w.pid).or_insert_with(|| {
                     ramulus_computer_macos::input::pointer_toolkit::detect(w.pid).is_none()
-                        && ramulus_computer_macos::input::keyboard::key_forwarder_for_pid(w.pid)
-                            .is_none()
+                        && ramulus_computer_macos::input::keyboard::key_forwarder_for_pid(w.pid).is_none()
                 });
                 let title = if w.title.is_empty() {
                     w.app_name.clone()
@@ -728,11 +674,7 @@ impl IpcV2Backend for DaemonIpcV2Backend {
         #[cfg(not(target_os = "macos"))]
         {
             let mut out = Vec::new();
-            let screen = self
-                .sdk
-                .invoke_raw("get_screen_size", json!({}))
-                .await
-                .ok();
+            let screen = self.sdk.invoke_raw("get_screen_size", json!({})).await.ok();
             let (sw, sh) = screen
                 .as_ref()
                 .and_then(|v| {
@@ -785,10 +727,7 @@ impl IpcV2Backend for DaemonIpcV2Backend {
                     if bw <= 1.0 || bh <= 1.0 {
                         continue;
                     }
-                    let app_name = w
-                        .get("app_name")
-                        .and_then(Value::as_str)
-                        .map(str::to_owned);
+                    let app_name = w.get("app_name").and_then(Value::as_str).map(str::to_owned);
                     let title = w
                         .get("title")
                         .and_then(Value::as_str)
@@ -823,10 +762,7 @@ impl IpcV2Backend for DaemonIpcV2Backend {
         }
     }
 
-    async fn resolve_target_bounds(
-        &self,
-        target_id: Option<&str>,
-    ) -> Result<(TargetBounds, u32), RpcError> {
+    async fn resolve_target_bounds(&self, target_id: Option<&str>) -> Result<(TargetBounds, u32), RpcError> {
         let tid = target_id.unwrap_or("primary");
         let resolved = self.resolve_target(tid).await?;
         Ok((resolved.summary.bounds, resolved.summary.geometry_epoch))
@@ -854,12 +790,7 @@ impl IpcV2Backend for DaemonIpcV2Backend {
             let create_name = display_name.clone();
             let requested_scale = scale.unwrap_or(2.0);
             let info = tokio::task::spawn_blocking(move || {
-                ramulus_computer_macos::virtual_display::create_with_scale(
-                    width,
-                    height,
-                    requested_scale,
-                    &create_name,
-                )
+                ramulus_computer_macos::virtual_display::create_with_scale(width, height, requested_scale, &create_name)
             })
             .await
             .map_err(|e| RpcError::internal(e.to_string()))?
@@ -912,12 +843,7 @@ impl IpcV2Backend for DaemonIpcV2Backend {
         #[cfg(target_os = "macos")]
         {
             let info = tokio::task::spawn_blocking(move || {
-                ramulus_computer_macos::virtual_display::resize_with_scale(
-                    display_id,
-                    width,
-                    height,
-                    scale,
-                )
+                ramulus_computer_macos::virtual_display::resize_with_scale(display_id, width, height, scale)
             })
             .await
             .map_err(|e| RpcError::internal(e.to_string()))?
@@ -937,12 +863,10 @@ impl IpcV2Backend for DaemonIpcV2Backend {
     async fn display_remove(&self, display_id: u32) -> Result<(), RpcError> {
         #[cfg(target_os = "macos")]
         {
-            tokio::task::spawn_blocking(move || {
-                ramulus_computer_macos::virtual_display::remove(display_id)
-            })
-            .await
-            .map_err(|e| RpcError::internal(e.to_string()))?
-            .map_err(RpcError::invalid_params)?;
+            tokio::task::spawn_blocking(move || ramulus_computer_macos::virtual_display::remove(display_id))
+                .await
+                .map_err(|e| RpcError::internal(e.to_string()))?
+                .map_err(RpcError::invalid_params)?;
             let next_epoch = self.epoch.fetch_add(1, Ordering::AcqRel) + 1;
             self.stream_engine.sync_geometry_epoch(next_epoch).await;
             Ok(())
@@ -989,20 +913,11 @@ impl IpcV2Backend for DaemonIpcV2Backend {
         }
     }
 
-    async fn display_move_window(
-        &self,
-        display_id: u32,
-        pid: i32,
-        window_id: u32,
-    ) -> Result<Value, RpcError> {
+    async fn display_move_window(&self, display_id: u32, pid: i32, window_id: u32) -> Result<Value, RpcError> {
         #[cfg(target_os = "macos")]
         {
             let bounds = tokio::task::spawn_blocking(move || {
-                ramulus_computer_macos::virtual_display::move_window_to_display(
-                    pid,
-                    window_id,
-                    display_id,
-                )
+                ramulus_computer_macos::virtual_display::move_window_to_display(pid, window_id, display_id)
             })
             .await
             .map_err(|e| RpcError::internal(e.to_string()))?
@@ -1029,21 +944,12 @@ impl IpcV2Backend for DaemonIpcV2Backend {
         }
     }
 
-    async fn display_launch(
-        &self,
-        display_id: u32,
-        app: Option<&str>,
-        url: Option<&str>,
-    ) -> Result<Value, RpcError> {
+    async fn display_launch(&self, display_id: u32, app: Option<&str>, url: Option<&str>) -> Result<Value, RpcError> {
         #[cfg(target_os = "macos")]
         {
             let app_owned = app.map(str::to_owned);
             let url_owned = url.map(str::to_owned);
-            let launched = app_owned
-                .as_deref()
-                .or(url_owned.as_deref())
-                .unwrap_or("")
-                .to_owned();
+            let launched = app_owned.as_deref().or(url_owned.as_deref()).unwrap_or("").to_owned();
             let (pid, window_id, moved) = tokio::task::spawn_blocking(move || {
                 ramulus_computer_macos::virtual_display::launch_on_display(
                     display_id,
@@ -1076,11 +982,10 @@ impl IpcV2Backend for DaemonIpcV2Backend {
     async fn display_curtain(&self, display_id: u32, active: bool) -> Result<Value, RpcError> {
         #[cfg(target_os = "macos")]
         {
-            let (is_active, supported) = tokio::task::spawn_blocking(move || {
-                ramulus_computer_macos::curtain::set_curtain(display_id, active)
-            })
-            .await
-            .map_err(|e| RpcError::internal(e.to_string()))?;
+            let (is_active, supported) =
+                tokio::task::spawn_blocking(move || ramulus_computer_macos::curtain::set_curtain(display_id, active))
+                    .await
+                    .map_err(|e| RpcError::internal(e.to_string()))?;
             Ok(json!({
                 "displayId": display_id,
                 "active": is_active,
@@ -1191,9 +1096,7 @@ impl IpcV2Backend for DaemonIpcV2Backend {
         {
             let rescued = tokio::task::spawn_blocking(|| {
                 ramulus_computer_macos::input::mouse::current_desktop_pointer_position()
-                    .is_some_and(|(x, y)| {
-                        ramulus_computer_macos::cursor_fence::rescue_cursor_if_stranded(x, y)
-                    })
+                    .is_some_and(|(x, y)| ramulus_computer_macos::cursor_fence::rescue_cursor_if_stranded(x, y))
             })
             .await
             .unwrap_or(false);
@@ -1272,13 +1175,10 @@ impl IpcV2Backend for DaemonIpcV2Backend {
                     if preserve {
                         if is_human && is_virtual {
                             let active_drag = {
-                                let sessions = self
-                                    .pointer_sessions
-                                    .lock()
-                                    .unwrap_or_else(|p| p.into_inner());
-                                sessions.get(session_key).and_then(|s| {
-                                    Some((s.active_bg_drag.clone()?, s.held_button.clone()?))
-                                })
+                                let sessions = self.pointer_sessions.lock().unwrap_or_else(|p| p.into_inner());
+                                sessions
+                                    .get(session_key)
+                                    .and_then(|s| Some((s.active_bg_drag.clone()?, s.held_button.clone()?)))
                             };
                             if let Some(((pid, wid, bounds), held_btn)) = active_drag {
                                 let (wlx, wly) = Self::window_local_logical_xy(&bounds, lx, ly);
@@ -1291,21 +1191,14 @@ impl IpcV2Backend for DaemonIpcV2Backend {
                                 .await
                                 .map_err(|e| RpcError::internal(e.to_string()))?
                                 .map_err(|e| RpcError::internal(e.to_string()))?;
-                            } else if let Some(win) =
-                                self.resolve_display_pointer_window(&target, session_key, lx, ly)
+                            } else if let Some(win) = self.resolve_display_pointer_window(&target, session_key, lx, ly)
                             {
                                 if let (Some(pid), Some(wid)) = (win.pid, win.window_id) {
                                     let (wlx, wly) = Self::window_local_logical_xy(&win.bounds, lx, ly);
                                     tokio::task::spawn_blocking(move || {
                                         let mod_refs: Vec<&str> = mod_strings.iter().map(String::as_str).collect();
                                         ramulus_computer_macos::input::mouse::human_move_window(
-                                            pid as i32,
-                                            wid as u32,
-                                            lx,
-                                            ly,
-                                            wlx,
-                                            wly,
-                                            &mod_refs,
+                                            pid as i32, wid as u32, lx, ly, wlx, wly, &mod_refs,
                                         )
                                     })
                                     .await
@@ -1317,18 +1210,13 @@ impl IpcV2Backend for DaemonIpcV2Backend {
                         return Ok(json!({ "ok": true, "geometryEpoch": target.geometry_epoch }));
                     }
                     let held = {
-                        let sessions = self
-                            .pointer_sessions
-                            .lock()
-                            .unwrap_or_else(|p| p.into_inner());
+                        let sessions = self.pointer_sessions.lock().unwrap_or_else(|p| p.into_inner());
                         sessions.get(session_key).and_then(|s| s.held_button.clone())
                     };
                     tokio::task::spawn_blocking(move || {
                         let mod_refs: Vec<&str> = mod_strings.iter().map(String::as_str).collect();
                         if let Some(held_btn) = held {
-                            ramulus_computer_macos::input::mouse::human_drag_step_desktop(
-                                lx, ly, &held_btn, &mod_refs,
-                            )
+                            ramulus_computer_macos::input::mouse::human_drag_step_desktop(lx, ly, &held_btn, &mod_refs)
                         } else {
                             ramulus_computer_macos::input::mouse::human_move_desktop(lx, ly)
                         }
@@ -1368,15 +1256,7 @@ impl IpcV2Backend for DaemonIpcV2Backend {
                                         tokio::task::spawn_blocking(move || {
                                             let mod_refs: Vec<&str> = mod_strings.iter().map(String::as_str).collect();
                                             ramulus_computer_macos::input::mouse::human_click_window(
-                                                pid as i32,
-                                                wid as u32,
-                                                lx,
-                                                ly,
-                                                wlx,
-                                                wly,
-                                                eff_btn,
-                                                count,
-                                                &mod_refs,
+                                                pid as i32, wid as u32, lx, ly, wlx, wly, eff_btn, count, &mod_refs,
                                             )
                                         })
                                         .await
@@ -1406,9 +1286,7 @@ impl IpcV2Backend for DaemonIpcV2Backend {
                             None
                         };
                         let _restore = if preserve {
-                            ramulus_computer_macos::input::mouse::ViewerPointerRestore::capture(
-                                lx, ly,
-                            )
+                            ramulus_computer_macos::input::mouse::ViewerPointerRestore::capture(lx, ly)
                         } else {
                             None
                         };
@@ -1431,25 +1309,14 @@ impl IpcV2Backend for DaemonIpcV2Backend {
                     }
                     let smooth = params.smooth.unwrap_or(true);
                     if prefer_bg_window {
-                        if let Some(win) =
-                            self.resolve_display_pointer_window(&target, session_key, lx, ly)
-                        {
+                        if let Some(win) = self.resolve_display_pointer_window(&target, session_key, lx, ly) {
                             if is_human {
                                 if let (Some(pid), Some(wid)) = (win.pid, win.window_id) {
                                     let (wlx, wly) = Self::window_local_logical_xy(&win.bounds, lx, ly);
                                     tokio::task::spawn_blocking(move || {
                                         let mod_refs: Vec<&str> = mod_strings.iter().map(String::as_str).collect();
                                         ramulus_computer_macos::input::mouse::human_scroll_window(
-                                            pid as i32,
-                                            wid as u32,
-                                            lx,
-                                            ly,
-                                            wlx,
-                                            wly,
-                                            dx,
-                                            dy,
-                                            smooth,
-                                            &mod_refs,
+                                            pid as i32, wid as u32, lx, ly, wlx, wly, dx, dy, smooth, &mod_refs,
                                         )
                                     })
                                     .await
@@ -1470,14 +1337,8 @@ impl IpcV2Backend for DaemonIpcV2Backend {
                                 map.insert("amount".into(), json!(clicks));
                                 map.insert("x".into(), json!(wx));
                                 map.insert("y".into(), json!(wy));
-                                self.invoke_gesture(
-                                    &win,
-                                    params.session_id.as_deref(),
-                                    actor_opt,
-                                    "scroll",
-                                    map,
-                                )
-                                .await?;
+                                self.invoke_gesture(&win, params.session_id.as_deref(), actor_opt, "scroll", map)
+                                    .await?;
                                 return Ok(json!({ "ok": true, "geometryEpoch": target.geometry_epoch }));
                             }
                         }
@@ -1485,9 +1346,7 @@ impl IpcV2Backend for DaemonIpcV2Backend {
                     // Scrolling never transfers macOS foreground app focus, so skip VirtualDisplayFocusRestore.
                     tokio::task::spawn_blocking(move || {
                         let _restore = if preserve {
-                            ramulus_computer_macos::input::mouse::ViewerPointerRestore::capture(
-                                lx, ly,
-                            )
+                            ramulus_computer_macos::input::mouse::ViewerPointerRestore::capture(lx, ly)
                         } else {
                             None
                         };
@@ -1508,9 +1367,7 @@ impl IpcV2Backend for DaemonIpcV2Backend {
                         params.to_ny.unwrap_or(params.ny),
                     );
                     if prefer_bg_window {
-                        if let Some(win) =
-                            self.resolve_display_pointer_window(&target, session_key, lx, ly)
-                        {
+                        if let Some(win) = self.resolve_display_pointer_window(&target, session_key, lx, ly) {
                             if !is_window_chrome_point(&win.bounds, lx, ly) {
                                 if is_human {
                                     if let (Some(pid), Some(wid)) = (win.pid, win.window_id) {
@@ -1544,14 +1401,8 @@ impl IpcV2Backend for DaemonIpcV2Backend {
                                     map.insert("to_y".into(), json!(ty));
                                     map.insert("duration_ms".into(), json!(120));
                                     map.insert("steps".into(), json!(10));
-                                    self.invoke_gesture(
-                                        &win,
-                                        params.session_id.as_deref(),
-                                        actor_opt,
-                                        "drag",
-                                        map,
-                                    )
-                                    .await?;
+                                    self.invoke_gesture(&win, params.session_id.as_deref(), actor_opt, "drag", map)
+                                        .await?;
                                     return Ok(json!({ "ok": true, "geometryEpoch": target.geometry_epoch }));
                                 }
                             }
@@ -1564,9 +1415,7 @@ impl IpcV2Backend for DaemonIpcV2Backend {
                             None
                         };
                         let _restore = if preserve {
-                            ramulus_computer_macos::input::mouse::ViewerPointerRestore::capture(
-                                to_lx, to_ly,
-                            )
+                            ramulus_computer_macos::input::mouse::ViewerPointerRestore::capture(to_lx, to_ly)
                         } else {
                             None
                         };
@@ -1588,10 +1437,7 @@ impl IpcV2Backend for DaemonIpcV2Backend {
                             let _ = self.resolve_display_pointer_window(&target, session_key, lx, ly);
                         }
                         {
-                            let mut sessions = self
-                                .pointer_sessions
-                                .lock()
-                                .unwrap_or_else(|p| p.into_inner());
+                            let mut sessions = self.pointer_sessions.lock().unwrap_or_else(|p| p.into_inner());
                             let state = sessions.entry(session_key.to_owned()).or_default();
                             state.held_button = is_down.then(|| button_str.to_owned());
                             if !is_down {
@@ -1599,8 +1445,7 @@ impl IpcV2Backend for DaemonIpcV2Backend {
                             }
                         }
                         tokio::task::spawn_blocking(move || {
-                            let mod_refs: Vec<&str> =
-                                mod_strings.iter().map(String::as_str).collect();
+                            let mod_refs: Vec<&str> = mod_strings.iter().map(String::as_str).collect();
                             ramulus_computer_macos::input::mouse::human_pointer_button_desktop(
                                 lx,
                                 ly,
@@ -1619,27 +1464,19 @@ impl IpcV2Backend for DaemonIpcV2Backend {
                     // directly to background app windows with zero hardware mouse warp and real-time drag!
                     if is_human && is_virtual && preserve {
                         if is_down {
-                            if let Some(win) =
-                                self.resolve_display_pointer_window(&target, session_key, lx, ly)
-                            {
+                            if let Some(win) = self.resolve_display_pointer_window(&target, session_key, lx, ly) {
                                 if !is_window_chrome_point(&win.bounds, lx, ly) {
                                     if let (Some(pid), Some(wid)) = (win.pid, win.window_id) {
-                                        let (wlx, wly) =
-                                            Self::window_local_logical_xy(&win.bounds, lx, ly);
+                                        let (wlx, wly) = Self::window_local_logical_xy(&win.bounds, lx, ly);
                                         {
-                                            let mut sessions = self
-                                                .pointer_sessions
-                                                .lock()
-                                                .unwrap_or_else(|p| p.into_inner());
-                                            let state =
-                                                sessions.entry(session_key.to_owned()).or_default();
+                                            let mut sessions =
+                                                self.pointer_sessions.lock().unwrap_or_else(|p| p.into_inner());
+                                            let state = sessions.entry(session_key.to_owned()).or_default();
                                             state.held_button = Some(button_str.to_owned());
-                                            state.active_bg_drag =
-                                                Some((pid as i32, wid as u32, win.bounds.clone()));
+                                            state.active_bg_drag = Some((pid as i32, wid as u32, win.bounds.clone()));
                                         }
                                         tokio::task::spawn_blocking(move || {
-                                            let mod_refs: Vec<&str> =
-                                                mod_strings.iter().map(String::as_str).collect();
+                                            let mod_refs: Vec<&str> = mod_strings.iter().map(String::as_str).collect();
                                             ramulus_computer_macos::input::mouse::human_pointer_button_window(
                                                 pid as i32,
                                                 wid as u32,
@@ -1662,10 +1499,7 @@ impl IpcV2Backend for DaemonIpcV2Backend {
                             }
                         } else {
                             let active_drag = {
-                                let mut sessions = self
-                                    .pointer_sessions
-                                    .lock()
-                                    .unwrap_or_else(|p| p.into_inner());
+                                let mut sessions = self.pointer_sessions.lock().unwrap_or_else(|p| p.into_inner());
                                 sessions.get_mut(session_key).and_then(|s| {
                                     s.held_button = None;
                                     s.active_bg_drag.take()
@@ -1674,8 +1508,7 @@ impl IpcV2Backend for DaemonIpcV2Backend {
                             if let Some((pid, wid, bounds)) = active_drag {
                                 let (wlx, wly) = Self::window_local_logical_xy(&bounds, lx, ly);
                                 tokio::task::spawn_blocking(move || {
-                                    let mod_refs: Vec<&str> =
-                                        mod_strings.iter().map(String::as_str).collect();
+                                    let mod_refs: Vec<&str> = mod_strings.iter().map(String::as_str).collect();
                                     ramulus_computer_macos::input::mouse::human_pointer_button_window(
                                         pid,
                                         wid,
@@ -1697,16 +1530,9 @@ impl IpcV2Backend for DaemonIpcV2Backend {
                         }
                     }
                     // Same-host chrome / empty-desktop / Agent mode: fold down->up into atomic click/drag.
-                    let phase = if is_down {
-                        PointerPhase::Down
-                    } else {
-                        PointerPhase::Up
-                    };
+                    let phase = if is_down { PointerPhase::Down } else { PointerPhase::Up };
                     let gestures = {
-                        let mut sessions = self
-                            .pointer_sessions
-                            .lock()
-                            .unwrap_or_else(|p| p.into_inner());
+                        let mut sessions = self.pointer_sessions.lock().unwrap_or_else(|p| p.into_inner());
                         let state = sessions.entry(session_key.to_owned()).or_default();
                         state.folder.fold(
                             &[InteractiveInputEvent::Pointer {
@@ -1739,29 +1565,16 @@ impl IpcV2Backend for DaemonIpcV2Backend {
                                 let mstrs = modifiers_to_strings(&modifiers);
                                 let count = usize::from(params.click_count.unwrap_or(1).max(1));
                                 if prefer_bg_window {
-                                    if let Some(win) = self.resolve_display_pointer_window(
-                                        &target,
-                                        session_key,
-                                        clx,
-                                        cly,
-                                    ) {
+                                    if let Some(win) =
+                                        self.resolve_display_pointer_window(&target, session_key, clx, cly)
+                                    {
                                         if is_human && !is_window_chrome_point(&win.bounds, clx, cly) {
                                             if let (Some(pid), Some(wid)) = (win.pid, win.window_id) {
-                                                let (wlx, wly) =
-                                                    Self::window_local_logical_xy(&win.bounds, clx, cly);
+                                                let (wlx, wly) = Self::window_local_logical_xy(&win.bounds, clx, cly);
                                                 tokio::task::spawn_blocking(move || {
-                                                    let mrefs: Vec<&str> =
-                                                        mstrs.iter().map(String::as_str).collect();
+                                                    let mrefs: Vec<&str> = mstrs.iter().map(String::as_str).collect();
                                                     ramulus_computer_macos::input::mouse::human_click_window(
-                                                        pid as i32,
-                                                        wid as u32,
-                                                        clx,
-                                                        cly,
-                                                        wlx,
-                                                        wly,
-                                                        bstr,
-                                                        count,
-                                                        &mrefs,
+                                                        pid as i32, wid as u32, clx, cly, wlx, wly, bstr, count, &mrefs,
                                                     )
                                                 })
                                                 .await
@@ -1789,11 +1602,8 @@ impl IpcV2Backend for DaemonIpcV2Backend {
                                         None
                                     };
                                     let _restore =
-                                        ramulus_computer_macos::input::mouse::ViewerPointerRestore::capture(
-                                            clx, cly,
-                                        );
-                                    let mrefs: Vec<&str> =
-                                        mstrs.iter().map(String::as_str).collect();
+                                        ramulus_computer_macos::input::mouse::ViewerPointerRestore::capture(clx, cly);
+                                    let mrefs: Vec<&str> = mstrs.iter().map(String::as_str).collect();
                                     ramulus_computer_macos::input::mouse::human_click_desktop(
                                         clx, cly, bstr, count, &mrefs, true,
                                     )
@@ -1817,16 +1627,14 @@ impl IpcV2Backend for DaemonIpcV2Backend {
                                 };
                                 let mstrs = modifiers_to_strings(&modifiers);
                                 if prefer_bg_window {
-                                    if let Some(win) = self.resolve_display_pointer_window(
-                                        &target,
-                                        session_key,
-                                        flx,
-                                        fly,
-                                    ) {
+                                    if let Some(win) =
+                                        self.resolve_display_pointer_window(&target, session_key, flx, fly)
+                                    {
                                         if !is_window_chrome_point(&win.bounds, flx, fly) {
                                             if is_human {
                                                 if let (Some(pid), Some(wid)) = (win.pid, win.window_id) {
-                                                    let from_local = Self::window_local_logical_xy(&win.bounds, flx, fly);
+                                                    let from_local =
+                                                        Self::window_local_logical_xy(&win.bounds, flx, fly);
                                                     let to_local = Self::window_local_logical_xy(&win.bounds, tlx, tly);
                                                     tokio::task::spawn_blocking(move || {
                                                         let mrefs: Vec<&str> =
@@ -1877,11 +1685,8 @@ impl IpcV2Backend for DaemonIpcV2Backend {
                                         None
                                     };
                                     let _restore =
-                                        ramulus_computer_macos::input::mouse::ViewerPointerRestore::capture(
-                                            tlx, tly,
-                                        );
-                                    let mrefs: Vec<&str> =
-                                        mstrs.iter().map(String::as_str).collect();
+                                        ramulus_computer_macos::input::mouse::ViewerPointerRestore::capture(tlx, tly);
+                                    let mrefs: Vec<&str> = mstrs.iter().map(String::as_str).collect();
                                     ramulus_computer_macos::input::mouse::human_drag_desktop(
                                         flx, fly, tlx, tly, bstr, &mrefs,
                                     )
@@ -1917,10 +1722,7 @@ impl IpcV2Backend for DaemonIpcV2Backend {
                 match params.action.as_str() {
                     "move" | "pointer_move" => {
                         let held = {
-                            let sessions = self
-                                .pointer_sessions
-                                .lock()
-                                .unwrap_or_else(|p| p.into_inner());
+                            let sessions = self.pointer_sessions.lock().unwrap_or_else(|p| p.into_inner());
                             sessions.get(session_key).and_then(|s| s.held_button.clone())
                         };
                         tokio::task::spawn_blocking(move || {
@@ -1944,17 +1746,23 @@ impl IpcV2Backend for DaemonIpcV2Backend {
                         let is_down = matches!(params.action.as_str(), "down" | "pointer_down");
                         let click_count = i64::from(params.click_count.unwrap_or(1).max(1));
                         {
-                            let mut sessions = self
-                                .pointer_sessions
-                                .lock()
-                                .unwrap_or_else(|p| p.into_inner());
+                            let mut sessions = self.pointer_sessions.lock().unwrap_or_else(|p| p.into_inner());
                             let state = sessions.entry(session_key.to_owned()).or_default();
                             state.held_button = is_down.then(|| button_str.to_owned());
                         }
                         tokio::task::spawn_blocking(move || {
                             let mrefs: Vec<&str> = mod_strings.iter().map(String::as_str).collect();
                             ramulus_computer_macos::input::mouse::human_pointer_button_window(
-                                pid_i32, wid_u32, lx, ly, wlx, wly, button_str, is_down, click_count, &mrefs,
+                                pid_i32,
+                                wid_u32,
+                                lx,
+                                ly,
+                                wlx,
+                                wly,
+                                button_str,
+                                is_down,
+                                click_count,
+                                &mrefs,
                             )
                         })
                         .await
@@ -1985,11 +1793,8 @@ impl IpcV2Backend for DaemonIpcV2Backend {
                         return Ok(json!({ "ok": true, "geometryEpoch": target.geometry_epoch }));
                     }
                     "wheel" | "scroll" => {
-                        let (dx, dy) = self.extract_scroll_deltas(
-                            session_key,
-                            params.dx.unwrap_or(0.0),
-                            params.dy.unwrap_or(0.0),
-                        );
+                        let (dx, dy) =
+                            self.extract_scroll_deltas(session_key, params.dx.unwrap_or(0.0), params.dy.unwrap_or(0.0));
                         if dx == 0.0 && dy == 0.0 {
                             return Ok(json!({ "ok": true, "geometryEpoch": target.geometry_epoch }));
                         }
@@ -2047,14 +1852,8 @@ impl IpcV2Backend for DaemonIpcV2Backend {
                     if cfg!(target_os = "macos") && actor_opt == Some("human") {
                         map.insert("delivery_mode".into(), json!("foreground"));
                     }
-                    self.invoke_gesture(
-                        &target,
-                        params.session_id.as_deref(),
-                        actor_opt,
-                        "move_cursor",
-                        map,
-                    )
-                    .await?;
+                    self.invoke_gesture(&target, params.session_id.as_deref(), actor_opt, "move_cursor", map)
+                        .await?;
                 }
             }
             "click" | "double_click" | "right_click" => {
@@ -2090,14 +1889,8 @@ impl IpcV2Backend for DaemonIpcV2Backend {
                     map.insert("duration_ms".into(), json!(120));
                     map.insert("steps".into(), json!(10));
                 }
-                self.invoke_gesture(
-                    &target,
-                    params.session_id.as_deref(),
-                    actor_opt,
-                    "drag",
-                    map,
-                )
-                .await?;
+                self.invoke_gesture(&target, params.session_id.as_deref(), actor_opt, "drag", map)
+                    .await?;
             }
             "wheel" | "scroll" => {
                 let dx = params.dx.unwrap_or(0.0);
@@ -2117,14 +1910,8 @@ impl IpcV2Backend for DaemonIpcV2Backend {
                 map.insert("amount".into(), json!(clicks));
                 map.insert("x".into(), json!(x));
                 map.insert("y".into(), json!(y));
-                self.invoke_gesture(
-                    &target,
-                    params.session_id.as_deref(),
-                    actor_opt,
-                    "scroll",
-                    map,
-                )
-                .await?;
+                self.invoke_gesture(&target, params.session_id.as_deref(), actor_opt, "scroll", map)
+                    .await?;
             }
             "down" | "pointer_down" | "up" | "pointer_up" => {
                 let phase = if params.action == "down" || params.action == "pointer_down" {
@@ -2176,14 +1963,8 @@ impl IpcV2Backend for DaemonIpcV2Backend {
                             map.insert("from_y".into(), json!(fy));
                             map.insert("to_x".into(), json!(tx));
                             map.insert("to_y".into(), json!(ty));
-                            self.invoke_gesture(
-                                &target,
-                                params.session_id.as_deref(),
-                                actor_opt,
-                                "drag",
-                                map,
-                            )
-                            .await?;
+                            self.invoke_gesture(&target, params.session_id.as_deref(), actor_opt, "drag", map)
+                                .await?;
                         }
                         _ => {}
                     }
@@ -2201,6 +1982,7 @@ impl IpcV2Backend for DaemonIpcV2Backend {
 
     async fn input_key(&self, params: InputKeyParams) -> Result<Value, RpcError> {
         let resolved = self.resolve_target(&params.target_id).await?;
+        #[cfg_attr(not(target_os = "macos"), allow(unused_mut))]
         let mut target = resolved.summary;
         let session_key = params.session_id.as_deref().unwrap_or("default");
         let actor_opt = params.actor_kind.as_deref();
@@ -2211,15 +1993,7 @@ impl IpcV2Backend for DaemonIpcV2Backend {
             && params.key.as_deref().is_some_and(|k| {
                 matches!(
                     k.to_ascii_lowercase().as_str(),
-                    "shift"
-                        | "control"
-                        | "ctrl"
-                        | "alt"
-                        | "option"
-                        | "command"
-                        | "cmd"
-                        | "meta"
-                        | "super"
+                    "shift" | "control" | "ctrl" | "alt" | "option" | "command" | "cmd" | "meta" | "super"
                 )
             });
 
@@ -2252,10 +2026,7 @@ impl IpcV2Backend for DaemonIpcV2Backend {
                         return Err(RpcError::invalid_params("input.key requires 'key'"));
                     };
                     if is_bare_modifier {
-                        let mut sessions = self
-                            .pointer_sessions
-                            .lock()
-                            .unwrap_or_else(|p| p.into_inner());
+                        let mut sessions = self.pointer_sessions.lock().unwrap_or_else(|p| p.into_inner());
                         let state = sessions.entry(session_key.to_owned()).or_default();
                         let k_low = key_raw.to_ascii_lowercase();
                         if params.op == "up" {
@@ -2267,10 +2038,7 @@ impl IpcV2Backend for DaemonIpcV2Backend {
                     }
                     let mut mods = params.modifiers.clone();
                     if mods.is_empty() {
-                        let sessions = self
-                            .pointer_sessions
-                            .lock()
-                            .unwrap_or_else(|p| p.into_inner());
+                        let sessions = self.pointer_sessions.lock().unwrap_or_else(|p| p.into_inner());
                         if let Some(st) = sessions.get(session_key) {
                             mods = st.modifiers.clone();
                         }
@@ -2333,20 +2101,10 @@ impl IpcV2Backend for DaemonIpcV2Backend {
                         tokio::task::spawn_blocking(move || {
                             let mrefs: Vec<&str> = mods_owned.iter().map(String::as_str).collect();
                             ramulus_computer_macos::input::keyboard::interactive_key_event(
-                                target_pid,
-                                &key_owned,
-                                None,
-                                true,
-                                false,
-                                &mrefs,
+                                target_pid, &key_owned, None, true, false, &mrefs,
                             )?;
                             ramulus_computer_macos::input::keyboard::interactive_key_event(
-                                target_pid,
-                                &key_owned,
-                                None,
-                                false,
-                                false,
-                                &mrefs,
+                                target_pid, &key_owned, None, false, false, &mrefs,
                             )
                         })
                         .await
@@ -2374,14 +2132,8 @@ impl IpcV2Backend for DaemonIpcV2Backend {
                     .ok_or_else(|| RpcError::invalid_params("hotkey requires 'keys'"))?;
                 let mut map = serde_json::Map::new();
                 map.insert("keys".into(), json!(keys));
-                self.invoke_gesture(
-                    &target,
-                    params.session_id.as_deref(),
-                    actor_opt,
-                    "hotkey",
-                    map,
-                )
-                .await?;
+                self.invoke_gesture(&target, params.session_id.as_deref(), actor_opt, "hotkey", map)
+                    .await?;
             }
             "press" | "down" => {
                 let key = params
@@ -2390,10 +2142,7 @@ impl IpcV2Backend for DaemonIpcV2Backend {
                     .ok_or_else(|| RpcError::invalid_params("input.key requires 'key'"))?;
                 // Bare modifiers during down/up update active modifier state instead of failing.
                 if is_bare_modifier {
-                    let mut sessions = self
-                        .pointer_sessions
-                        .lock()
-                        .unwrap_or_else(|p| p.into_inner());
+                    let mut sessions = self.pointer_sessions.lock().unwrap_or_else(|p| p.into_inner());
                     let state = sessions.entry(session_key.to_owned()).or_default();
                     let k_low = key.to_ascii_lowercase();
                     if !state.modifiers.contains(&k_low) {
@@ -2405,10 +2154,7 @@ impl IpcV2Backend for DaemonIpcV2Backend {
                 map.insert("key".into(), json!(key));
                 let mut mods = params.modifiers.clone();
                 if mods.is_empty() {
-                    let sessions = self
-                        .pointer_sessions
-                        .lock()
-                        .unwrap_or_else(|p| p.into_inner());
+                    let sessions = self.pointer_sessions.lock().unwrap_or_else(|p| p.into_inner());
                     if let Some(st) = sessions.get(session_key) {
                         mods = st.modifiers.clone();
                     }
@@ -2416,31 +2162,20 @@ impl IpcV2Backend for DaemonIpcV2Backend {
                 if !mods.is_empty() {
                     map.insert("modifiers".into(), json!(mods));
                 }
-                self.invoke_gesture(
-                    &target,
-                    params.session_id.as_deref(),
-                    actor_opt,
-                    "press_key",
-                    map,
-                )
-                .await?;
+                self.invoke_gesture(&target, params.session_id.as_deref(), actor_opt, "press_key", map)
+                    .await?;
             }
             "up" => {
                 if let Some(key) = params.key.as_deref() {
                     let k_low = key.to_ascii_lowercase();
-                    let mut sessions = self
-                        .pointer_sessions
-                        .lock()
-                        .unwrap_or_else(|p| p.into_inner());
+                    let mut sessions = self.pointer_sessions.lock().unwrap_or_else(|p| p.into_inner());
                     if let Some(st) = sessions.get_mut(session_key) {
                         st.modifiers.retain(|m| m != &k_low);
                     }
                 }
             }
             other => {
-                return Err(RpcError::invalid_params(format!(
-                    "unsupported input.key op '{other}'"
-                )));
+                return Err(RpcError::invalid_params(format!("unsupported input.key op '{other}'")));
             }
         }
         Ok(json!({ "ok": true }))
@@ -2448,14 +2183,14 @@ impl IpcV2Backend for DaemonIpcV2Backend {
 
     async fn input_text(&self, params: InputTextParams) -> Result<Value, RpcError> {
         let resolved = self.resolve_target(&params.target_id).await?;
+        #[cfg_attr(not(target_os = "macos"), allow(unused_mut))]
         let mut target = resolved.summary;
+        #[cfg_attr(not(target_os = "macos"), allow(unused_variables))]
         let session_key = params.session_id.as_deref().unwrap_or("default");
         let actor_opt = params.actor_kind.as_deref();
 
         #[cfg(target_os = "macos")]
-        if target.window_id.is_none()
-            && (Self::is_virtual_target(&target) || actor_opt == Some("agent"))
-        {
+        if target.window_id.is_none() && (Self::is_virtual_target(&target) || actor_opt == Some("agent")) {
             if let Some(win) = self.resolve_display_keyboard_window(&target, session_key) {
                 target = win;
             } else {
@@ -2481,14 +2216,8 @@ impl IpcV2Backend for DaemonIpcV2Backend {
         let mut map = serde_json::Map::new();
         map.insert("text".into(), json!(params.text));
         map.insert("literal".into(), json!(true));
-        self.invoke_gesture(
-            &target,
-            params.session_id.as_deref(),
-            actor_opt,
-            "type_text",
-            map,
-        )
-        .await?;
+        self.invoke_gesture(&target, params.session_id.as_deref(), actor_opt, "type_text", map)
+            .await?;
         Ok(json!({ "ok": true }))
     }
 
@@ -2502,16 +2231,12 @@ impl IpcV2Backend for DaemonIpcV2Backend {
                 )));
             }
         };
-        let session_key = params
-            .session
-            .clone()
-            .filter(|s| !s.is_empty())
-            .or_else(|| {
-                args.get("session")
-                    .and_then(Value::as_str)
-                    .filter(|s| !s.is_empty())
-                    .map(str::to_owned)
-            });
+        let session_key = params.session.clone().filter(|s| !s.is_empty()).or_else(|| {
+            args.get("session")
+                .and_then(Value::as_str)
+                .filter(|s| !s.is_empty())
+                .map(str::to_owned)
+        });
         if let Some(session) = &session_key {
             args.entry("session").or_insert_with(|| json!(session));
         }
@@ -2563,16 +2288,11 @@ impl IpcV2Backend for DaemonIpcV2Backend {
 }
 
 #[cfg(target_os = "macos")]
-fn capture_display_screenshot_macos(
-    display_id: u32,
-    format: &str,
-    jpeg_quality: u8,
-) -> Result<Value, String> {
+fn capture_display_screenshot_macos(display_id: u32, format: &str, jpeg_quality: u8) -> Result<Value, String> {
     use base64::Engine as _;
 
-    let (png_bytes, _) =
-        ramulus_computer_macos::capture::screenshot_display_id_bytes_excluding_overlay(display_id)
-            .map_err(|e| format!("failed to capture display {display_id}: {e}"))?;
+    let (png_bytes, _) = ramulus_computer_macos::capture::screenshot_display_id_bytes_excluding_overlay(display_id)
+        .map_err(|e| format!("failed to capture display {display_id}: {e}"))?;
     let decoded = image::load_from_memory(&png_bytes)
         .map_err(|e| format!("failed to decode screenshot for display {display_id}: {e}"))?;
     let width = decoded.width();
@@ -2629,9 +2349,7 @@ pub fn platform_video_source_factory() -> Arc<dyn VideoSourceFactory> {
             async fn open_source(
                 &self,
                 _target_id: &str,
-            ) -> anyhow::Result<
-                Box<dyn ramulus_computer_core::stream_engine::NativeVideoSource>,
-            > {
+            ) -> anyhow::Result<Box<dyn ramulus_computer_core::stream_engine::NativeVideoSource>> {
                 anyhow::bail!("video source unsupported on this OS")
             }
         }
@@ -2642,21 +2360,11 @@ pub fn platform_video_source_factory() -> Arc<dyn VideoSourceFactory> {
 pub fn platform_available_encoders() -> Vec<String> {
     #[cfg(target_os = "macos")]
     {
-        vec![
-            "videotoolbox".into(),
-            "h264".into(),
-            "hevc".into(),
-            "lossless".into(),
-        ]
+        vec!["videotoolbox".into(), "h264".into(), "hevc".into(), "lossless".into()]
     }
     #[cfg(target_os = "windows")]
     {
-        vec![
-            "mf".into(),
-            "h264".into(),
-            "hevc".into(),
-            "lossless".into(),
-        ]
+        vec!["mf".into(), "h264".into(), "hevc".into(), "lossless".into()]
     }
     #[cfg(target_os = "linux")]
     {
@@ -2718,10 +2426,7 @@ pub fn restore_platform_virtual_displays_on_exit() {
         ramulus_computer_macos::curtain::clear_all();
         let restored = ramulus_computer_macos::virtual_display::restore_windows_on_exit();
         if restored > 0 {
-            tracing::info!(
-                restored,
-                "restored windows from virtual displays before exit"
-            );
+            tracing::info!(restored, "restored windows from virtual displays before exit");
         }
     }
 }
@@ -2733,11 +2438,7 @@ struct SessionActionHintGuard {
 }
 
 impl SessionActionHintGuard {
-    fn new(
-        map: Arc<Mutex<HashMap<String, &'static str>>>,
-        session_id: String,
-        action: &'static str,
-    ) -> Self {
+    fn new(map: Arc<Mutex<HashMap<String, &'static str>>>, session_id: String, action: &'static str) -> Self {
         let previous = {
             let mut guard = map.lock().unwrap_or_else(|p| p.into_inner());
             guard.insert(session_id.clone(), action)
@@ -2787,8 +2488,8 @@ fn fallback_screen_norm(x: f64, y: f64) -> (f64, f64) {
             width: 1.0,
             height: 1.0,
         };
-        let display_id = ramulus_computer_macos::virtual_display::display_id_for_bounds(&pt_bounds)
-            .unwrap_or_else(|| unsafe {
+        let display_id =
+            ramulus_computer_macos::virtual_display::display_id_for_bounds(&pt_bounds).unwrap_or_else(|| unsafe {
                 extern "C" {
                     fn CGMainDisplayID() -> u32;
                 }
@@ -2825,10 +2526,7 @@ fn normalize_cursor_session_id(cursor_id: &str) -> &str {
     cursor_id
 }
 
-fn install_cursor_pose_hook(
-    server: &Arc<IpcV2Server>,
-    action_hints: Arc<Mutex<HashMap<String, &'static str>>>,
-) {
+fn install_cursor_pose_hook(server: &Arc<IpcV2Server>, action_hints: Arc<Mutex<HashMap<String, &'static str>>>) {
     let slot = CURSOR_BRIDGE.get_or_init(|| Mutex::new(None));
     *slot.lock().unwrap_or_else(|p| p.into_inner()) = Some(Arc::new(ActiveCursorBridge {
         server: Arc::downgrade(server),
@@ -2837,9 +2535,7 @@ fn install_cursor_pose_hook(
     }));
 
     let _ = ramulus_computer_core::cursor_hook::set_cursor_hook_fn(|ev| {
-        if ev.cursor_id.is_empty()
-            || ramulus_computer_core::agent_cursor::overlay_suppressed(&ev.cursor_id)
-        {
+        if ev.cursor_id.is_empty() || ramulus_computer_core::agent_cursor::overlay_suppressed(&ev.cursor_id) {
             return;
         }
         let session_id = normalize_cursor_session_id(&ev.cursor_id);
@@ -2900,14 +2596,11 @@ fn install_cursor_pose_hook(
     });
 }
 
-pub fn build_ipc_v2_hub(
-    sdk: Arc<SdkAdapter>,
-) -> (Arc<StreamEngine>, Arc<IpcV2Server>, Arc<DaemonIpcV2Backend>) {
+pub fn build_ipc_v2_hub(sdk: Arc<SdkAdapter>) -> (Arc<StreamEngine>, Arc<IpcV2Server>, Arc<DaemonIpcV2Backend>) {
     let _ = install_platform_pointer_shape_backend();
     let factory = platform_video_source_factory();
     let stream_engine = StreamEngine::new(factory);
-    let backend =
-        DaemonIpcV2Backend::new(sdk, Arc::clone(&stream_engine), platform_available_encoders());
+    let backend = DaemonIpcV2Backend::new(sdk, Arc::clone(&stream_engine), platform_available_encoders());
     let server = IpcV2Server::new(backend.clone(), Arc::clone(&stream_engine));
     install_cursor_pose_hook(&server, Arc::clone(&backend.agent_action_hints));
     (stream_engine, server, backend)
@@ -3037,11 +2730,7 @@ mod permissions_status_tests {
         );
         assert_eq!(
             super::display_target_descriptor(2, 1, false, 2560, 1440),
-            (
-                "display:2".to_owned(),
-                "display",
-                "Display 2 (2560x1440)".to_owned()
-            )
+            ("display:2".to_owned(), "display", "Display 2 (2560x1440)".to_owned())
         );
         assert_eq!(
             super::display_target_descriptor(47, 1, true, 1440, 900),
@@ -3070,10 +2759,7 @@ mod permissions_status_tests {
             super::normalize_cursor_session_id("__cua_runtime_abc123:cs-xyz789"),
             "cs-xyz789"
         );
-        assert_eq!(
-            super::normalize_cursor_session_id("cs-plain"),
-            "cs-plain"
-        );
+        assert_eq!(super::normalize_cursor_session_id("cs-plain"), "cs-plain");
     }
 
     #[test]

@@ -11,14 +11,10 @@
 use std::collections::HashMap;
 use std::sync::{Mutex, OnceLock};
 
-use wayland_client::{
-    event_created_child, protocol::wl_registry, Connection, Dispatch, Proxy, QueueHandle,
-};
+use wayland_client::{event_created_child, protocol::wl_registry, Connection, Dispatch, Proxy, QueueHandle};
 use wayland_protocols::ext::foreign_toplevel_list::v1::client::{
     ext_foreign_toplevel_handle_v1::{self as ext_handle, ExtForeignToplevelHandleV1},
-    ext_foreign_toplevel_list_v1::{
-        self as ext_list, ExtForeignToplevelListV1, EVT_TOPLEVEL_OPCODE,
-    },
+    ext_foreign_toplevel_list_v1::{self as ext_list, ExtForeignToplevelListV1, EVT_TOPLEVEL_OPCODE},
 };
 
 use crate::x11::WindowInfo;
@@ -84,16 +80,8 @@ impl Dispatch<wl_registry::WlRegistry, ()> for State {
         } = event
         {
             if interface == ExtForeignToplevelListV1::interface().name {
-                state.manager = Some(registry.bind::<ExtForeignToplevelListV1, _, _>(
-                    name,
-                    version.min(1),
-                    qh,
-                    (),
-                ));
-            } else if let Some(index) = TOPLEVEL_CAPTURE_GLOBALS
-                .iter()
-                .position(|global| *global == interface)
-            {
+                state.manager = Some(registry.bind::<ExtForeignToplevelListV1, _, _>(name, version.min(1), qh, ()));
+            } else if let Some(index) = TOPLEVEL_CAPTURE_GLOBALS.iter().position(|global| *global == interface) {
                 state.capture_globals[index] = true;
             }
         }
@@ -280,30 +268,16 @@ fn merge_atspi_records(
     let mut out = Vec::with_capacity(native.len() + atspi.len());
     let unique_title: Vec<bool> = native
         .iter()
-        .map(|(_, record)| {
-            native
-                .iter()
-                .filter(|(_, other)| other.title == record.title)
-                .count()
-                == 1
-        })
+        .map(|(_, record)| native.iter().filter(|(_, other)| other.title == record.title).count() == 1)
         .collect();
     let unique_app_id: Vec<bool> = native
         .iter()
-        .map(|(_, record)| {
-            native
-                .iter()
-                .filter(|(_, other)| other.app_id == record.app_id)
-                .count()
-                == 1
-        })
+        .map(|(_, record)| native.iter().filter(|(_, other)| other.app_id == record.app_id).count() == 1)
         .collect();
 
     for (position, (id, record)) in native.into_iter().enumerate() {
-        let title_matches =
-            |window: &WindowInfo| !record.title.is_empty() && window.title == record.title;
-        let app_id_matches =
-            |window: &WindowInfo| !record.app_id.is_empty() && window.app_name == record.app_id;
+        let title_matches = |window: &WindowInfo| !record.title.is_empty() && window.title == record.title;
+        let app_id_matches = |window: &WindowInfo| !record.app_id.is_empty() && window.app_name == record.app_id;
         let matching_atspi = if unambiguous {
             unique_title[position]
                 .then(|| sole_match(&atspi, &claimed, title_matches))
@@ -317,9 +291,7 @@ fn merge_atspi_records(
             atspi
                 .iter()
                 .enumerate()
-                .find_map(|(index, window)| {
-                    (!claimed[index] && title_matches(window)).then_some(index)
-                })
+                .find_map(|(index, window)| (!claimed[index] && title_matches(window)).then_some(index))
                 .or_else(|| unique_match(&atspi, &claimed, app_id_matches))
         };
 
@@ -364,11 +336,7 @@ fn merge_atspi_records(
     out
 }
 
-fn unique_match(
-    windows: &[WindowInfo],
-    claimed: &[bool],
-    predicate: impl Fn(&WindowInfo) -> bool,
-) -> Option<usize> {
+fn unique_match(windows: &[WindowInfo], claimed: &[bool], predicate: impl Fn(&WindowInfo) -> bool) -> Option<usize> {
     let mut matches = windows
         .iter()
         .enumerate()
@@ -379,11 +347,7 @@ fn unique_match(
 
 /// The one window of all `windows`, claimed or not, that `predicate`
 /// accepts, provided no earlier record claimed it.
-fn sole_match(
-    windows: &[WindowInfo],
-    claimed: &[bool],
-    predicate: impl Fn(&WindowInfo) -> bool,
-) -> Option<usize> {
+fn sole_match(windows: &[WindowInfo], claimed: &[bool], predicate: impl Fn(&WindowInfo) -> bool) -> Option<usize> {
     let index = unique_match(windows, &vec![false; windows.len()], predicate)?;
     (!claimed[index]).then_some(index)
 }
@@ -451,10 +415,7 @@ mod tests {
     #[test]
     fn merge_recovers_metadata_and_preserves_unmatched_records() {
         let native = vec![
-            (
-                window_id(EXT_ID_NAMESPACE_START),
-                record("a", "Editor", "org.editor"),
-            ),
+            (window_id(EXT_ID_NAMESPACE_START), record("a", "Editor", "org.editor")),
             (
                 window_id(EXT_ID_NAMESPACE_START + 1),
                 record("b", "Other", "org.viewer"),
@@ -487,10 +448,7 @@ mod tests {
     #[test]
     fn merge_does_not_guess_ambiguous_app_ids() {
         let merged = merge_atspi_records(
-            vec![(
-                window_id(EXT_ID_NAMESPACE_START),
-                record("a", "", "org.same"),
-            )],
+            vec![(window_id(EXT_ID_NAMESPACE_START), record("a", "", "org.same"))],
             vec![
                 atspi(11, 101, "One", "org.same", 10),
                 atspi(12, 202, "Two", "org.same", 30),
@@ -507,14 +465,8 @@ mod tests {
     fn merge_pairs_repeated_exact_titles_one_to_one() {
         let merged = merge_atspi_records(
             vec![
-                (
-                    window_id(EXT_ID_NAMESPACE_START),
-                    record("a", "Document", ""),
-                ),
-                (
-                    window_id(EXT_ID_NAMESPACE_START + 1),
-                    record("b", "Document", ""),
-                ),
+                (window_id(EXT_ID_NAMESPACE_START), record("a", "Document", "")),
+                (window_id(EXT_ID_NAMESPACE_START + 1), record("b", "Document", "")),
             ],
             vec![
                 atspi(11, 101, "Document", "first", 10),
@@ -531,22 +483,13 @@ mod tests {
     fn capturable_merge_refuses_repeated_titles_and_app_ids() {
         let merged = merge_atspi_records(
             vec![
-                (
-                    window_id(EXT_ID_NAMESPACE_START),
-                    record("a", "Document", "org.first"),
-                ),
+                (window_id(EXT_ID_NAMESPACE_START), record("a", "Document", "org.first")),
                 (
                     window_id(EXT_ID_NAMESPACE_START + 1),
                     record("b", "Document", "org.second"),
                 ),
-                (
-                    window_id(EXT_ID_NAMESPACE_START + 2),
-                    record("c", "", "org.same"),
-                ),
-                (
-                    window_id(EXT_ID_NAMESPACE_START + 3),
-                    record("d", "", "org.same"),
-                ),
+                (window_id(EXT_ID_NAMESPACE_START + 2), record("c", "", "org.same")),
+                (window_id(EXT_ID_NAMESPACE_START + 3), record("d", "", "org.same")),
                 (
                     window_id(EXT_ID_NAMESPACE_START + 4),
                     record("e", "Unique", "org.unique"),
@@ -570,18 +513,12 @@ mod tests {
     fn capturable_merge_counts_windows_an_earlier_record_claimed() {
         let merged = merge_atspi_records(
             vec![
-                (
-                    window_id(EXT_ID_NAMESPACE_START),
-                    record("a", "Untitled", "org.editor"),
-                ),
+                (window_id(EXT_ID_NAMESPACE_START), record("a", "Untitled", "org.editor")),
                 (
                     window_id(EXT_ID_NAMESPACE_START + 1),
                     record("b", "Shared", "org.other"),
                 ),
-                (
-                    window_id(EXT_ID_NAMESPACE_START + 2),
-                    record("c", "Viewer A", "org.c"),
-                ),
+                (window_id(EXT_ID_NAMESPACE_START + 2), record("c", "Viewer A", "org.c")),
                 (
                     window_id(EXT_ID_NAMESPACE_START + 3),
                     record("d", "Unlisted", "org.viewer"),
@@ -619,19 +556,11 @@ mod tests {
     #[test]
     fn id_registry_skips_collisions_and_reports_exhaustion() {
         let mut registry = IdRegistry::default();
-        registry
-            .by_id
-            .insert(EXT_ID_NAMESPACE_START, "already-used".to_owned());
-        assert_eq!(
-            registry.id_for("next").unwrap(),
-            window_id(EXT_ID_NAMESPACE_START + 1)
-        );
+        registry.by_id.insert(EXT_ID_NAMESPACE_START, "already-used".to_owned());
+        assert_eq!(registry.id_for("next").unwrap(), window_id(EXT_ID_NAMESPACE_START + 1));
 
         registry.next = Some(EXT_ID_NAMESPACE_END);
-        assert_eq!(
-            registry.id_for("last").unwrap(),
-            window_id(EXT_ID_NAMESPACE_END)
-        );
+        assert_eq!(registry.id_for("last").unwrap(), window_id(EXT_ID_NAMESPACE_END));
         assert!(registry.id_for("exhausted").is_err());
     }
 }

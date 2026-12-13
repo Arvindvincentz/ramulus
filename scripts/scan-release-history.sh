@@ -7,10 +7,26 @@ if [[ $(git rev-parse --is-shallow-repository) != false ]]; then
 fi
 scan_dir=$(mktemp -d)
 trap 'rm -rf "$scan_dir"' EXIT
-curl --fail --silent --show-error --location --max-time 90 --retry 2 \
-  https://github.com/gitleaks/gitleaks/releases/download/v8.30.1/gitleaks_8.30.1_linux_x64.tar.gz \
-  --output "$scan_dir/gitleaks.tgz"
-echo "551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb  $scan_dir/gitleaks.tgz" | sha256sum --check
+gitleaks_version="8.30.1"
+gitleaks_sha256="551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb"
+gitleaks_archive="gitleaks_${gitleaks_version}_linux_x64.tgz"
+cache_dir="${GITLEAKS_CACHE_DIR:-}"
+cached_archive="${cache_dir:+$cache_dir/$gitleaks_archive}"
+
+if [[ -n "$cached_archive" && -f "$cached_archive" ]] &&
+  printf '%s  %s\n' "$gitleaks_sha256" "$cached_archive" | sha256sum --check --status; then
+  cp "$cached_archive" "$scan_dir/gitleaks.tgz"
+else
+  curl --fail --silent --show-error --location --max-time 90 --retry 2 \
+    "https://github.com/gitleaks/gitleaks/releases/download/v${gitleaks_version}/gitleaks_${gitleaks_version}_linux_x64.tar.gz" \
+    --output "$scan_dir/gitleaks.tgz"
+  printf '%s  %s\n' "$gitleaks_sha256" "$scan_dir/gitleaks.tgz" | sha256sum --check
+  if [[ -n "$cache_dir" ]]; then
+    mkdir -p "$cache_dir"
+    cp "$scan_dir/gitleaks.tgz" "$cached_archive.tmp.$$"
+    mv "$cached_archive.tmp.$$" "$cached_archive"
+  fi
+fi
 tar -xzf "$scan_dir/gitleaks.tgz" -C "$scan_dir" gitleaks
 # The root cannot record its own commit ID. Bind reviewed findings to its exact
 # file contents before materializing normal, commit-specific fingerprints.

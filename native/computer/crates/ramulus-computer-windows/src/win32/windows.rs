@@ -25,13 +25,10 @@ use std::sync::Mutex;
 use windows::core::BOOL;
 use windows::core::PCWSTR;
 use windows::Win32::Foundation::{HWND, LPARAM, RECT, TRUE};
-use windows::Win32::Graphics::Dwm::{
-    DwmGetWindowAttribute, DWMWA_CLOAKED, DWMWA_EXTENDED_FRAME_BOUNDS,
-};
+use windows::Win32::Graphics::Dwm::{DwmGetWindowAttribute, DWMWA_CLOAKED, DWMWA_EXTENDED_FRAME_BOUNDS};
 use windows::Win32::UI::WindowsAndMessaging::{
-    EnumChildWindows, EnumWindows, FindWindowExW, GetClassNameW, GetWindow, GetWindowRect,
-    GetWindowTextLengthW, GetWindowTextW, GetWindowThreadProcessId, IsIconic, IsWindow,
-    IsWindowVisible, GW_OWNER,
+    EnumChildWindows, EnumWindows, FindWindowExW, GetClassNameW, GetWindow, GetWindowRect, GetWindowTextLengthW,
+    GetWindowTextW, GetWindowThreadProcessId, IsIconic, IsWindow, IsWindowVisible, GW_OWNER,
 };
 
 #[derive(Debug, Clone)]
@@ -56,11 +53,7 @@ struct EnumState {
 /// List top-level visible windows in z-order, front first. If `filter_pid`
 /// is Some, only that process's windows.
 pub fn list_windows(filter_pid: Option<u32>) -> Vec<WindowInfo> {
-    let mut windows = merge_top_level_windows(
-        enumerate_via_enum_windows(),
-        top_level_handles(),
-        immersive_window_info,
-    );
+    let mut windows = merge_top_level_windows(enumerate_via_enum_windows(), top_level_handles(), immersive_window_info);
     if let Some(pid) = filter_pid {
         windows.retain(|w| w.pid == pid);
     }
@@ -90,8 +83,7 @@ fn merge_top_level_windows(
 fn top_level_handles() -> Vec<u64> {
     let mut handles = Vec::new();
     let mut after = HWND::default();
-    while let Ok(next) = unsafe { FindWindowExW(None, Some(after), PCWSTR::null(), PCWSTR::null()) }
-    {
+    while let Ok(next) = unsafe { FindWindowExW(None, Some(after), PCWSTR::null(), PCWSTR::null()) } {
         if next.0.is_null() {
             break;
         }
@@ -147,9 +139,7 @@ pub(crate) enum PidWindowLookup {
 /// which resolves immersive windows and names the owning pid of a
 /// mismatched HWND.
 pub(crate) fn lookup_window_for_pid(pid: u32, hwnd: u64) -> PidWindowLookup {
-    lookup_window_for_pid_with(pid, hwnd, find_window_by_pid_and_handle, || {
-        list_windows(None)
-    })
+    lookup_window_for_pid_with(pid, hwnd, find_window_by_pid_and_handle, || list_windows(None))
 }
 
 fn lookup_window_for_pid_with(
@@ -168,11 +158,7 @@ fn lookup_window_for_pid_with(
     }
 }
 
-fn exact_window_from_probe(
-    pid: u32,
-    hwnd: u64,
-    probe: impl FnOnce(u64) -> Option<WindowInfo>,
-) -> Option<WindowInfo> {
+fn exact_window_from_probe(pid: u32, hwnd: u64, probe: impl FnOnce(u64) -> Option<WindowInfo>) -> Option<WindowInfo> {
     probe(hwnd).filter(|window| window.pid == pid && window.hwnd == hwnd)
 }
 
@@ -205,8 +191,7 @@ fn post_action_foreground_allowed(relation: PostActionForegroundRelation) -> boo
         || (relation.actual_live
             && relation.actual_visible
             && relation.same_pid
-            && ((relation.target_identity_live
-                && (relation.exact_match || relation.ownership_reaches_target))
+            && ((relation.target_identity_live && (relation.exact_match || relation.ownership_reaches_target))
                 || (relation.target_dismissed && relation.actual_is_prior_owner)))
 }
 
@@ -220,11 +205,7 @@ fn target_dismissed(current_pid: Option<u32>, snapshot_pid: u32, hidden: bool) -
     }
 }
 
-fn owner_chain_reaches_target(
-    target: u64,
-    actual: u64,
-    mut owner_of: impl FnMut(u64) -> Option<u64>,
-) -> bool {
+fn owner_chain_reaches_target(target: u64, actual: u64, mut owner_of: impl FnMut(u64) -> Option<u64>) -> bool {
     let mut current = actual;
     for _ in 0..64 {
         let Some(owner) = owner_of(current) else {
@@ -271,10 +252,7 @@ pub(crate) fn capture_foreground_target(target: u64) -> Option<ForegroundTarget>
 /// A dismiss action may instead destroy the requested owned modal; that is
 /// accepted only when foreground returns to its snapshotted same-process owner.
 /// Unrelated same-process siblings and foreign foreground windows fail closed.
-pub(crate) fn foreground_matches_target_or_owned_window(
-    target: ForegroundTarget,
-    actual: u64,
-) -> bool {
+pub(crate) fn foreground_matches_target_or_owned_window(target: ForegroundTarget, actual: u64) -> bool {
     foreground_matches(target, actual, false)
 }
 
@@ -386,9 +364,7 @@ pub(crate) fn list_windows_via_win32(filter_pid: Option<u32>) -> Vec<WindowInfo>
 /// top-level window. No pid filter is applied here — the caller does that on
 /// the merged list.
 fn enumerate_via_enum_windows() -> Vec<WindowInfo> {
-    let state = Mutex::new(EnumState {
-        windows: Vec::new(),
-    });
+    let state = Mutex::new(EnumState { windows: Vec::new() });
     let state_ptr = &state as *const Mutex<EnumState> as isize;
     unsafe {
         let _ = EnumWindows(Some(enum_windows_cb), LPARAM(state_ptr));
@@ -457,12 +433,7 @@ fn get_window_bounds(hwnd: HWND) -> (i32, i32, i32, i32) {
             // Fallback to GetWindowRect.
             let _ = GetWindowRect(hwnd, &mut rect);
         }
-        (
-            rect.left,
-            rect.top,
-            rect.right - rect.left,
-            rect.bottom - rect.top,
-        )
+        (rect.left, rect.top, rect.right - rect.left, rect.bottom - rect.top)
     }
 }
 
@@ -627,9 +598,7 @@ pub fn resolve_uwp_host_window(app_pid: u32) -> Option<WindowInfo> {
 /// need for attribution.
 pub fn resolve_uwp_app_pid(host_pid: u32, frame_hwnd: u64) -> Option<u32> {
     let frame = HWND(frame_hwnd as *mut _);
-    if unsafe { IsWindow(Some(frame)) }.0 == 0
-        || window_class_name(frame) != "ApplicationFrameWindow"
-    {
+    if unsafe { IsWindow(Some(frame)) }.0 == 0 || window_class_name(frame) != "ApplicationFrameWindow" {
         return None;
     }
 
@@ -648,10 +617,7 @@ pub fn resolve_uwp_app_pid(host_pid: u32, frame_hwnd: u64) -> Option<u32> {
         let scan = &mut *(lparam.0 as *mut ChildScan);
         let mut child_pid = 0;
         GetWindowThreadProcessId(child, Some(&mut child_pid));
-        if child_pid != 0
-            && child_pid != scan.host_pid
-            && window_class_name(child) == "Windows.UI.Core.CoreWindow"
-        {
+        if child_pid != 0 && child_pid != scan.host_pid && window_class_name(child) == "Windows.UI.Core.CoreWindow" {
             scan.app_pid = Some(child_pid);
             return windows::Win32::Foundation::FALSE;
         }
@@ -682,10 +648,7 @@ pub(crate) fn hosted_app_pid(host_pid: u32, frame_hwnd: u64) -> Option<u32> {
     let trusted = crate::browser_platform::system_directory_path()
         .ok()?
         .join("ApplicationFrameHost.exe");
-    if !host
-        .to_string_lossy()
-        .eq_ignore_ascii_case(&trusted.to_string_lossy())
-    {
+    if !host.to_string_lossy().eq_ignore_ascii_case(&trusted.to_string_lossy()) {
         return None;
     }
     resolve_uwp_app_pid(host_pid, frame_hwnd)
@@ -694,9 +657,8 @@ pub(crate) fn hosted_app_pid(host_pid: u32, frame_hwnd: u64) -> Option<u32> {
 #[cfg(test)]
 mod exact_window_tests {
     use super::{
-        exact_window_from_probe, lookup_window_for_pid_with, merge_top_level_windows,
-        owner_chain_reaches_target, post_action_foreground_allowed, target_dismissed,
-        PidWindowLookup, PostActionForegroundRelation, WindowInfo,
+        exact_window_from_probe, lookup_window_for_pid_with, merge_top_level_windows, owner_chain_reaches_target,
+        post_action_foreground_allowed, target_dismissed, PidWindowLookup, PostActionForegroundRelation, WindowInfo,
     };
     use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -780,11 +742,7 @@ mod exact_window_tests {
         assert!(exact_window_from_probe(42, 7, |_| Some(window(42, 8))).is_none());
     }
 
-    fn relation(
-        exact_match: bool,
-        same_pid: bool,
-        ownership_reaches_target: bool,
-    ) -> PostActionForegroundRelation {
+    fn relation(exact_match: bool, same_pid: bool, ownership_reaches_target: bool) -> PostActionForegroundRelation {
         PostActionForegroundRelation {
             exact_match,
             target_identity_live: true,
@@ -816,12 +774,8 @@ mod exact_window_tests {
 
     #[test]
     fn unrelated_same_pid_sibling_and_foreign_foreground_are_denied() {
-        assert!(!post_action_foreground_allowed(relation(
-            false, true, false
-        )));
-        assert!(!post_action_foreground_allowed(relation(
-            false, false, true
-        )));
+        assert!(!post_action_foreground_allowed(relation(false, true, false)));
+        assert!(!post_action_foreground_allowed(relation(false, false, true)));
         assert!(!owner_chain_reaches_target(10, 30, |hwnd| {
             (hwnd == 30).then_some(40)
         }));
@@ -889,19 +843,14 @@ mod hung_window_tests {
     use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
     use windows::Win32::System::LibraryLoader::GetModuleHandleW;
     use windows::Win32::UI::WindowsAndMessaging::{
-        CreateWindowExW, DefWindowProcW, DispatchMessageW, PeekMessageW, RegisterClassW, MSG,
-        PM_REMOVE, WINDOW_EX_STYLE, WNDCLASSW, WS_OVERLAPPEDWINDOW, WS_VISIBLE,
+        CreateWindowExW, DefWindowProcW, DispatchMessageW, PeekMessageW, RegisterClassW, MSG, PM_REMOVE,
+        WINDOW_EX_STYLE, WNDCLASSW, WS_OVERLAPPEDWINDOW, WS_VISIBLE,
     };
 
     const HOST_ENV: &str = "CUA_TEST_HUNG_WINDOW_HOST";
     const TITLE: &str = "cua list_windows hung window";
 
-    unsafe extern "system" fn window_proc(
-        hwnd: HWND,
-        msg: u32,
-        wparam: WPARAM,
-        lparam: LPARAM,
-    ) -> LRESULT {
+    unsafe extern "system" fn window_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
         DefWindowProcW(hwnd, msg, wparam, lparam)
     }
 
@@ -985,9 +934,7 @@ mod hung_window_tests {
                 }
             }
         });
-        let hung = rx
-            .recv_timeout(Duration::from_secs(30))
-            .expect("host window created");
+        let hung = rx.recv_timeout(Duration::from_secs(30)).expect("host window created");
 
         let started = Instant::now();
         let windows = list_windows(None);

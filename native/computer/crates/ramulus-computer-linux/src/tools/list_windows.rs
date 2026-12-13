@@ -28,9 +28,8 @@ fn retain_listed(
         windows.retain(|window| window.is_on_screen);
     }
     if let Some(filter) = app {
-        windows.retain(|window| {
-            ramulus_computer_core::tool_args::app_filter_matches(filter, &[&window.app_name], None)
-        });
+        windows
+            .retain(|window| ramulus_computer_core::tool_args::app_filter_matches(filter, &[&window.app_name], None));
     }
     let mut stacked: Vec<usize> = windows.iter().filter_map(|w| w.z_index).collect();
     stacked.sort_unstable();
@@ -69,10 +68,9 @@ impl Tool for ListWindowsTool {
         use ramulus_computer_core::tool_args::ArgsExt;
         let filter_pid = args.opt_u64("pid").map(|v| v as u32);
         let on_screen_only = args.bool_or("on_screen_only", false);
-        let mut windows =
-            tokio::task::spawn_blocking(move || crate::wayland::list_windows_dispatch(filter_pid))
-                .await
-                .unwrap_or_default();
+        let mut windows = tokio::task::spawn_blocking(move || crate::wayland::list_windows_dispatch(filter_pid))
+            .await
+            .unwrap_or_default();
         let none_listed = windows.is_empty();
         retain_listed(
             &mut windows,
@@ -103,14 +101,10 @@ impl Tool for ListWindowsTool {
         }
         // Only in the text: a structured field would change the cross-platform
         // output record and its generated bindings.
-        if let (true, Some(note)) = (
-            none_listed,
-            filter_pid.and_then(crate::atspi::unlisted_window_note),
-        ) {
+        if let (true, Some(note)) = (none_listed, filter_pid.and_then(crate::atspi::unlisted_window_note)) {
             lines.push(note);
         }
-        let structured =
-            json!({ "windows": windows.iter().map(window_record_json).collect::<Vec<_>>() });
+        let structured = json!({ "windows": windows.iter().map(window_record_json).collect::<Vec<_>>() });
         ToolResult::text(lines.join("\n")).with_structured(structured)
     }
 }
@@ -134,11 +128,7 @@ mod tests {
         }
     }
 
-    fn listed(
-        mut windows: Vec<WindowInfo>,
-        on_screen_only: bool,
-        app: Option<&str>,
-    ) -> Vec<(u64, Option<usize>)> {
+    fn listed(mut windows: Vec<WindowInfo>, on_screen_only: bool, app: Option<&str>) -> Vec<(u64, Option<usize>)> {
         // pid 99 has exited.
         retain_listed(&mut windows, on_screen_only, app, |pid| pid != 99);
         windows.iter().map(|w| (w.xid, w.z_index)).collect()
@@ -161,22 +151,13 @@ mod tests {
         );
         assert_eq!(
             listed(windows, false, None),
-            vec![
-                (1, Some(0)),
-                (3, Some(1)),
-                (4, Some(2)),
-                (5, None),
-                (6, Some(3))
-            ]
+            vec![(1, Some(0)), (3, Some(1)), (4, Some(2)), (5, None), (6, Some(3))]
         );
     }
 
     #[test]
     fn unordered_windows_stay_null() {
-        let windows = vec![
-            window(1, 10, "a", true, None),
-            window(2, 10, "b", true, None),
-        ];
+        let windows = vec![window(1, 10, "a", true, None), window(2, 10, "b", true, None)];
         assert_eq!(listed(windows, false, None), vec![(1, None), (2, None)]);
     }
 }

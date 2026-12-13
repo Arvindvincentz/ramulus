@@ -62,14 +62,15 @@ impl Tool for ZoomTool {
             },
         };
         let session_id = args.opt_str("_session_id");
-        let (pid, screenshot) = match self.state.snapshots.screenshot_context_for_zoom(
-            requested_pid,
-            xid,
-            session_id.as_deref(),
-        ) {
-            Ok(context) => context,
-            Err(refusal) => return refusal,
-        };
+        let (pid, screenshot) =
+            match self
+                .state
+                .snapshots
+                .screenshot_context_for_zoom(requested_pid, xid, session_id.as_deref())
+            {
+                Ok(context) => context,
+                Err(refusal) => return refusal,
+            };
         let x1 = match args.opt_f64("x1") {
             Some(v) => v,
             None => return ToolResult::error("Missing x1"),
@@ -128,9 +129,7 @@ impl Tool for ZoomTool {
                 ToolResult {
                     content: vec![
                         Content::image_jpeg(b64),
-                        Content::text(format!(
-                            "Zoom ({x1:.0},{y1:.0})–({x2:.0},{y2:.0}) → {w}×{h} px JPEG."
-                        )),
+                        Content::text(format!("Zoom ({x1:.0},{y1:.0})–({x2:.0},{y2:.0}) → {w}×{h} px JPEG.")),
                     ],
                     is_error: None,
                     // Surface 7: `mime_type` mirrors the MCP image part's `mimeType`

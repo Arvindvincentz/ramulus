@@ -56,9 +56,7 @@ fn reason(turn: TypingTurn) -> &'static str {
 }
 
 /// The tool result for a failed foreground input call.
-pub(crate) fn foreground_input_error(
-    error: anyhow::Error,
-) -> ramulus_computer_core::protocol::ToolResult {
+pub(crate) fn foreground_input_error(error: anyhow::Error) -> ramulus_computer_core::protocol::ToolResult {
     let kept = error.downcast_ref::<ForegroundNotRestored>().is_some();
     let result = ramulus_computer_core::protocol::ToolResult::error(error.to_string());
     if kept {
@@ -110,10 +108,7 @@ mod tests {
             .into(),
         );
         let text = serde_json::to_value(&result.content).unwrap().to_string();
-        assert!(
-            text.contains("text_delivery_stalled: unit 3 of 5"),
-            "{text}"
-        );
+        assert!(text.contains("text_delivery_stalled: unit 3 of 5"), "{text}");
         assert!(
             text.contains("Focus was not restored: the target window stays in front"),
             "{text}"

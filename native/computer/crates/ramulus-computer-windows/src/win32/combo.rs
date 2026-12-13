@@ -25,8 +25,8 @@
 use windows::core::PCWSTR;
 use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
 use windows::Win32::UI::WindowsAndMessaging::{
-    FindWindowExW, GetClassNameW, GetDlgCtrlID, GetParent, GetWindowLongW, SendMessageTimeoutW,
-    GWL_STYLE, SMTO_ABORTIFHUNG,
+    FindWindowExW, GetClassNameW, GetDlgCtrlID, GetParent, GetWindowLongW, SendMessageTimeoutW, GWL_STYLE,
+    SMTO_ABORTIFHUNG,
 };
 
 const CB_ERR: isize = -1;
@@ -164,9 +164,7 @@ fn option_text(combo: isize, index: usize) -> Option<String> {
     if copied < 0 {
         return None;
     }
-    Some(String::from_utf16_lossy(
-        &buf[..(copied as usize).min(len as usize)],
-    ))
+    Some(String::from_utf16_lossy(&buf[..(copied as usize).min(len as usize)]))
 }
 
 fn selected_index(combo: isize) -> Option<usize> {
@@ -182,17 +180,10 @@ fn options(combo: isize) -> Vec<String> {
 
 fn edit_child(combo: isize) -> Option<isize> {
     let class = wide("Edit");
-    unsafe {
-        FindWindowExW(
-            Some(hwnd(combo)),
-            None,
-            PCWSTR(class.as_ptr()),
-            PCWSTR::null(),
-        )
-    }
-    .ok()
-    .filter(|edit| !edit.is_invalid())
-    .map(|edit| edit.0 as isize)
+    unsafe { FindWindowExW(Some(hwnd(combo)), None, PCWSTR(class.as_ptr()), PCWSTR::null()) }
+        .ok()
+        .filter(|edit| !edit.is_invalid())
+        .map(|edit| edit.0 as isize)
 }
 
 /// Send a combo notification to the combo's parent, as the control does.
@@ -201,13 +192,7 @@ fn notify_parent(combo: isize, code: u16) -> bool {
         return false;
     };
     let id = unsafe { GetDlgCtrlID(hwnd(combo)) };
-    send(
-        parent.0 as isize,
-        WM_COMMAND,
-        command_wparam(id, code),
-        combo,
-    )
-    .is_some()
+    send(parent.0 as isize, WM_COMMAND, command_wparam(id, code), combo).is_some()
 }
 
 /// The native combo box behind a UIA element's window handle: the combo
@@ -238,13 +223,8 @@ pub fn combo_for_window(raw: isize) -> Option<Combo> {
 /// the app, as described in the module docs.
 pub fn set_value(combo: Combo, value: &str) -> anyhow::Result<ComboWrite> {
     let text = wide(value);
-    let found = send(
-        combo.hwnd,
-        CB_FINDSTRINGEXACT,
-        usize::MAX,
-        text.as_ptr() as isize,
-    )
-    .ok_or_else(|| anyhow::anyhow!("the combo box did not answer CB_FINDSTRINGEXACT"))?;
+    let found = send(combo.hwnd, CB_FINDSTRINGEXACT, usize::MAX, text.as_ptr() as isize)
+        .ok_or_else(|| anyhow::anyhow!("the combo box did not answer CB_FINDSTRINGEXACT"))?;
     let selected = (found != CB_ERR).then_some(found as usize);
     let before = selected_index(combo.hwnd);
 
@@ -309,9 +289,7 @@ mod tests {
     #[test]
     fn combo_classes_include_subclasses_but_not_ex_or_list() {
         assert!(is_combo_class("ComboBox"));
-        assert!(is_combo_class(
-            "WindowsForms10.COMBOBOX.app.0.29c74c7_r10_ad1"
-        ));
+        assert!(is_combo_class("WindowsForms10.COMBOBOX.app.0.29c74c7_r10_ad1"));
         assert!(!is_combo_class("ComboBoxEx32"));
         assert!(!is_combo_class("ComboLBox"));
         assert!(!is_combo_class("Edit"));
@@ -339,25 +317,10 @@ mod tests {
             readback_text: text.map(str::to_owned),
             readback_index: index,
         };
-        assert!(write_verified(
-            &applied(Some(2), Some("Blue"), Some(2)),
-            "blue"
-        ));
-        assert!(!write_verified(
-            &applied(Some(2), Some("Red"), Some(0)),
-            "Blue"
-        ));
-        assert!(write_verified(
-            &applied(None, Some("Custom"), None),
-            "Custom"
-        ));
-        assert!(!write_verified(
-            &applied(None, Some("Small"), Some(0)),
-            "Custom"
-        ));
-        assert!(!write_verified(
-            &ComboWrite::NoSuchOption { options: vec![] },
-            "x"
-        ));
+        assert!(write_verified(&applied(Some(2), Some("Blue"), Some(2)), "blue"));
+        assert!(!write_verified(&applied(Some(2), Some("Red"), Some(0)), "Blue"));
+        assert!(write_verified(&applied(None, Some("Custom"), None), "Custom"));
+        assert!(!write_verified(&applied(None, Some("Small"), Some(0)), "Custom"));
+        assert!(!write_verified(&ComboWrite::NoSuchOption { options: vec![] }, "x"));
     }
 }

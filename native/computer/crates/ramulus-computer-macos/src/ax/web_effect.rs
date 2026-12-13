@@ -24,9 +24,7 @@ use std::time::{Duration, Instant};
 use core_foundation::base::{CFRelease, CFTypeRef};
 
 use super::batch::{NodeAttr, NodeAttributes};
-use super::bindings::{
-    copy_element_attr, copy_string_attr, AXUIElementRef, AXUIElementSetMessagingTimeout,
-};
+use super::bindings::{copy_element_attr, copy_string_attr, AXUIElementRef, AXUIElementSetMessagingTimeout};
 use super::menu_reads::{children_read_for, is_native_menu_subtree_root, may_read_children};
 use super::snapshot::RetainedElement;
 
@@ -75,11 +73,7 @@ impl PageProbe {
         }
         let window = web_window_containing(element)?;
         let before = read_window(pid, window.as_ptr() as AXUIElementRef)?;
-        Some(Self {
-            pid,
-            window,
-            before,
-        })
+        Some(Self { pid, window, before })
     }
 
     /// Watch the window until it changes or `SETTLE` after `pressed_at` runs
@@ -213,13 +207,11 @@ unsafe fn read_window(pid: i32, window: AXUIElementRef) -> Option<u64> {
         let in_page = parent_in_page || role.as_deref() == Some("AXWebArea");
         // Sticky: once inside a native menu, stay there even through
         // intermediate AXGroup/AXScrollArea wrappers.
-        let in_native_menu = !in_page
-            && (parent_in_native_menu || role.as_deref().is_some_and(is_native_menu_subtree_root));
+        let in_native_menu =
+            !in_page && (parent_in_native_menu || role.as_deref().is_some_and(is_native_menu_subtree_root));
         let is_window = el == window;
         let digested: &[NodeAttr] = if in_page { &PAGE_ATTRS } else { &CHROME_ATTRS };
-        if digested.iter().any(|&attr| attrs.read_failed(attr))
-            || (is_window && attrs.read_failed(NodeAttr::Title))
-        {
+        if digested.iter().any(|&attr| attrs.read_failed(attr)) || (is_window && attrs.read_failed(NodeAttr::Title)) {
             return None;
         }
         if is_window {
@@ -251,9 +243,7 @@ unsafe fn read_window(pid: i32, window: AXUIElementRef) -> Option<u64> {
         };
         NodeFacts {
             subrole: attrs.string(NodeAttr::Subrole),
-            value: attrs
-                .stringish(NodeAttr::Value)
-                .map(|value| value.state_value),
+            value: attrs.stringish(NodeAttr::Value).map(|value| value.state_value),
             enabled: attrs.bool(NodeAttr::Enabled),
             selected: attrs.bool(NodeAttr::Selected),
             children: children.len(),
@@ -267,11 +257,7 @@ unsafe fn read_window(pid: i32, window: AXUIElementRef) -> Option<u64> {
         .hash(&mut hasher);
         drop(attrs);
         for child in children.into_iter().rev() {
-            stack.push((
-                RetainedElement::retain(child as usize),
-                in_page,
-                in_native_menu,
-            ));
+            stack.push((RetainedElement::retain(child as usize), in_page, in_native_menu));
             CFRelease(child as CFTypeRef);
         }
     }
@@ -306,10 +292,7 @@ mod tests {
         let (outcome, reads) = run(7, &[]);
         assert_eq!(outcome, PageChange::Unchanged);
         let expected = SETTLE.as_millis().div_ceil(POLL.as_millis()) as usize + 1;
-        assert_eq!(
-            reads, expected,
-            "reads until the window is spent, then stops"
-        );
+        assert_eq!(reads, expected, "reads until the window is spent, then stops");
     }
 
     #[test]

@@ -12,9 +12,7 @@ use serde::de::{Deserialize, Deserializer, MapAccess, SeqAccess, Visitor};
 use serde_json::{json, Value};
 use tokio::sync::{oneshot, watch};
 
-use crate::remote::{
-    DriverChannelCapabilities, DriverEnvelopeChannel, DriverRequestEnvelope, DriverResponseEnvelope,
-};
+use crate::remote::{DriverChannelCapabilities, DriverEnvelopeChannel, DriverRequestEnvelope, DriverResponseEnvelope};
 use crate::{CuaDriver, DriverError, TrustedSessionOptions};
 
 const PROTOCOL: &str = "2025-06-18";
@@ -57,10 +55,7 @@ pub enum DriverServiceTransportError {
 /// an active response stream during receiver teardown.
 #[async_trait]
 pub trait DriverServiceTransport: Send + Sync + 'static {
-    async fn send(
-        &self,
-        request: DriverServiceRequest,
-    ) -> Result<DriverServiceResponse, DriverServiceTransportError>;
+    async fn send(&self, request: DriverServiceRequest) -> Result<DriverServiceResponse, DriverServiceTransportError>;
 }
 
 #[derive(Default)]
@@ -100,9 +95,7 @@ pub fn open_mcp_driver_channel(
     authenticated_principal: String,
 ) -> Result<Arc<McpDriverChannel>, DriverError> {
     if authenticated_principal.trim().is_empty() {
-        return Err(remote(
-            "Driver service requires a host authenticated principal".into(),
-        ));
+        return Err(remote("Driver service requires a host authenticated principal".into()));
     }
     let inner = Arc::new_cyclic(|this| Inner {
         transport,
@@ -144,9 +137,7 @@ impl McpDriverChannel {
         });
         let result = tokio::time::timeout(Duration::from_secs(120), rx)
             .await
-            .map_err(|_| {
-                remote("MCP Driver initialization timed out; completion is unknown".into())
-            })?
+            .map_err(|_| remote("MCP Driver initialization timed out; completion is unknown".into()))?
             .map_err(|_| remote("MCP Driver initialization failed".into()))?;
         guard.0.take();
         result.map_err(remote)
@@ -278,9 +269,7 @@ impl Inner {
             }
             // Preserve allocated state even when the following body is invalid.
             state.session = Some(sessions[0].to_owned());
-        } else if !sessions.is_empty()
-            && (sessions.len() != 1 || Some(sessions[0]) != state.session.as_deref())
-        {
+        } else if !sessions.is_empty() && (sessions.len() != 1 || Some(sessions[0]) != state.session.as_deref()) {
             state.broken = true;
             return Err("MCP Driver session changed unexpectedly".into());
         }
@@ -291,13 +280,7 @@ impl Inner {
         Ok(response)
     }
 
-    async fn rpc(
-        &self,
-        method: &str,
-        params: Value,
-        timeout_ms: u64,
-        initializing: bool,
-    ) -> Result<Value, String> {
+    async fn rpc(&self, method: &str, params: Value, timeout_ms: u64, initializing: bool) -> Result<Value, String> {
         if self.state.lock().unwrap().broken {
             return Err("MCP Driver carrier is closed".into());
         }
@@ -344,9 +327,7 @@ impl Inner {
         if self.state.lock().unwrap().closed {
             return Err("Driver connection was closed during initialization".into());
         }
-        let result = self
-            .rpc("cua/driver/v1/open", json!({}), 120000, false)
-            .await?;
+        let result = self.rpc("cua/driver/v1/open", json!({}), 120000, false).await?;
         let malformed = "Driver service negotiation is malformed or incompatible";
         let connection = result
             .get("connection_id")
@@ -360,16 +341,10 @@ impl Inner {
             .ok_or(malformed)?;
         // Capture receiver ownership before validating the remaining negotiation.
         self.state.lock().unwrap().connection = Some(connection.to_owned());
-        self.generation
-            .set(generation.to_owned())
-            .map_err(|_| malformed)?;
+        self.generation.set(generation.to_owned()).map_err(|_| malformed)?;
         let caps: DriverChannelCapabilities =
-            serde_json::from_value(result.get("capabilities").cloned().ok_or(malformed)?)
-                .map_err(|_| malformed)?;
-        if caps.minimum_envelope_version > 1
-            || caps.maximum_envelope_version < 1
-            || !caps.supports_cancellation
-        {
+            serde_json::from_value(result.get("capabilities").cloned().ok_or(malformed)?).map_err(|_| malformed)?;
+        if caps.minimum_envelope_version > 1 || caps.maximum_envelope_version < 1 || !caps.supports_cancellation {
             return Err(malformed.into());
         }
         let public = result
@@ -414,9 +389,7 @@ impl Inner {
         // Dropping a foreign close future must not drop the teardown operation.
         tokio::spawn(async move { inner.cleanup_run().await })
             .await
-            .map_err(|_| {
-                "Driver cleanup failed; remote session cleanup is unconfirmed".to_owned()
-            })?
+            .map_err(|_| "Driver cleanup failed; remote session cleanup is unconfirmed".to_owned())?
     }
 
     async fn cleanup_run(&self) -> Result<(), String> {
@@ -433,10 +406,7 @@ impl Inner {
             .await
             .is_err()
         {
-            return Err(
-                "Driver initialization drain timed out; remote session cleanup is unconfirmed"
-                    .into(),
-            );
+            return Err("Driver initialization drain timed out; remote session cleanup is unconfirmed".into());
         }
         let mut memo = self.cleanup.lock().await;
         if let Some(result) = memo.as_ref() {
@@ -474,9 +444,9 @@ impl Inner {
         let mut cancellation = Vec::new();
         for id in ids {
             let inner = self.this.upgrade().unwrap();
-            cancellation.push(tokio::spawn(async move {
-                inner.cleanup_rpc("cancel", Some(&id)).await
-            }));
+            cancellation.push(tokio::spawn(
+                async move { inner.cleanup_rpc("cancel", Some(&id)).await },
+            ));
         }
         if tokio::time::timeout(CLEANUP, async {
             for task in cancellation {
@@ -486,9 +456,7 @@ impl Inner {
         .await
         .is_err()
         {
-            return Err(
-                "Driver cancellation timed out; remote session cleanup is unconfirmed".into(),
-            );
+            return Err("Driver cancellation timed out; remote session cleanup is unconfirmed".into());
         }
         if tokio::time::timeout(CLEANUP, async {
             for mut response in pending {
@@ -502,9 +470,7 @@ impl Inner {
         .await
         .is_err()
         {
-            return Err(
-                "Driver response drain timed out; remote session cleanup is unconfirmed".into(),
-            );
+            return Err("Driver response drain timed out; remote session cleanup is unconfirmed".into());
         }
         if has_connection {
             let inner = self.this.upgrade().unwrap();
@@ -515,12 +481,7 @@ impl Inner {
             .await
             {
                 Ok(result) => confirmed &= matches!(result, Ok(Ok(()))),
-                Err(_) => {
-                    return Err(
-                        "Driver receiver close timed out; remote session cleanup is unconfirmed"
-                            .into(),
-                    )
-                }
+                Err(_) => return Err("Driver receiver close timed out; remote session cleanup is unconfirmed".into()),
             }
         }
         let inner = self.this.upgrade().unwrap();
@@ -553,10 +514,7 @@ impl DriverEnvelopeChannel for Inner {
             .ok_or_else(|| "Driver connection is not open".into())
     }
 
-    async fn exchange(
-        &self,
-        request: DriverRequestEnvelope,
-    ) -> Result<DriverResponseEnvelope, String> {
+    async fn exchange(&self, request: DriverRequestEnvelope) -> Result<DriverResponseEnvelope, String> {
         let now = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .map_err(|_| "Driver clock is invalid")?
@@ -566,8 +524,7 @@ impl DriverEnvelopeChannel for Inner {
             return Err("Driver request deadline has expired".into());
         }
         let mut params = self.params()?;
-        params["envelope"] =
-            serde_json::to_value(&request).map_err(|_| "Driver request is malformed")?;
+        params["envelope"] = serde_json::to_value(&request).map_err(|_| "Driver request is malformed")?;
         if serde_json::to_vec(&params)
             .map_err(|_| "Driver request is malformed")?
             .len()
@@ -590,9 +547,7 @@ impl DriverEnvelopeChannel for Inner {
         let mut guard = CancelOnDrop(Some(inner.clone()));
         let id = request.request_id.clone();
         let exchange = tokio::spawn(async move {
-            let result = inner
-                .rpc("cua/driver/v1/exchange", params, timeout + 4000, false)
-                .await;
+            let result = inner.rpc("cua/driver/v1/exchange", params, timeout + 4000, false).await;
             inner.state.lock().unwrap().pending.remove(&id);
             done.send_replace(true);
             result
@@ -609,33 +564,19 @@ impl DriverEnvelopeChannel for Inner {
             Ok(Ok(Err(error))) => Err(error),
             _ => Err("Driver request deadline has expired; completion is unknown".into()),
         };
-        if result
-            .as_ref()
-            .map_or(true, |response| !response.completion_known)
-        {
-            self.state
-                .lock()
-                .unwrap()
-                .cancelled
-                .insert(request.request_id);
+        if result.as_ref().map_or(true, |response| !response.completion_known) {
+            self.state.lock().unwrap().cancelled.insert(request.request_id);
             let _ = self.close_owned().await;
         }
         guard.0.take();
         result
     }
 
-    async fn bind_session(
-        &self,
-        _: TrustedSessionOptions,
-    ) -> Result<Arc<dyn DriverEnvelopeChannel>, String> {
+    async fn bind_session(&self, _: TrustedSessionOptions) -> Result<Arc<dyn DriverEnvelopeChannel>, String> {
         Err("Fleet Driver connections use a host-bound session; rebinding is unsupported".into())
     }
     async fn cancel(&self, request_id: &str) -> Result<(), String> {
-        self.state
-            .lock()
-            .unwrap()
-            .cancelled
-            .insert(request_id.into());
+        self.state.lock().unwrap().cancelled.insert(request_id.into());
         self.close_owned().await
     }
     async fn close(&self) -> Result<(), String> {
@@ -649,10 +590,7 @@ impl DriverEnvelopeChannel for Inner {
     }
 }
 
-fn decode_envelope(
-    value: Value,
-    request: &DriverRequestEnvelope,
-) -> Result<DriverResponseEnvelope, String> {
+fn decode_envelope(value: Value, request: &DriverRequestEnvelope) -> Result<DriverResponseEnvelope, String> {
     let mut response: DriverResponseEnvelope = serde_json::from_value(value.clone())
         .map_err(|_| "Driver response is malformed; completion is unknown".to_owned())?;
     if response.envelope_version != request.envelope_version
@@ -731,10 +669,7 @@ fn decode_rpc(response: &DriverServiceResponse, id: &str) -> Result<Value, Strin
         return Err(malformed());
     }
     if let Some(error) = message.get("error") {
-        let code = error
-            .get("code")
-            .and_then(Value::as_i64)
-            .ok_or_else(malformed)?;
+        let code = error.get("code").and_then(Value::as_i64).ok_or_else(malformed)?;
         return Err(match code {
             -32404 | -32409 => "MCP Driver connection is stale or unavailable",
             -32601 => "MCP endpoint does not support typed Driver envelopes",

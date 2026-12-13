@@ -67,11 +67,12 @@ pub const DECIDING_ANCESTORS: usize = 3;
 pub fn shape_for_atspi_role(role: &str, editable: bool) -> Option<SystemCursorShape> {
     let role = role.trim().to_ascii_lowercase();
     match role.as_str() {
-        "text" | "entry" | "password text" | "terminal" | "document text" | "paragraph"
-        | "spin button" | "editbar" | "date editor" => Some(SystemCursorShape::Text),
-        "link" | "push button" | "button" | "toggle button" | "check box" | "radio button"
-        | "menu item" | "check menu item" | "radio menu item" | "page tab" | "combo box"
-        | "push button menu" | "menu" => Some(SystemCursorShape::Pointer),
+        "text" | "entry" | "password text" | "terminal" | "document text" | "paragraph" | "spin button" | "editbar"
+        | "date editor" => Some(SystemCursorShape::Text),
+        "link" | "push button" | "button" | "toggle button" | "check box" | "radio button" | "menu item"
+        | "check menu item" | "radio menu item" | "page tab" | "combo box" | "push button menu" | "menu" => {
+            Some(SystemCursorShape::Pointer)
+        }
         _ if editable => Some(SystemCursorShape::Text),
         _ => None,
     }
@@ -109,9 +110,9 @@ pub fn shape_for_xcursor_name(name: &str) -> SystemCursorShape {
         return Unknown;
     }
     match name.to_ascii_lowercase().as_str() {
-        "left_ptr" | "default" | "arrow" | "top_left_arrow" | "right_ptr" | "context-menu"
-        | "help" | "question_arrow" | "whats_this" | "copy" | "alias" | "link" | "dnd-copy"
-        | "dnd-link" | "dnd-none" | "center_ptr" => Default,
+        "left_ptr" | "default" | "arrow" | "top_left_arrow" | "right_ptr" | "context-menu" | "help"
+        | "question_arrow" | "whats_this" | "copy" | "alias" | "link" | "dnd-copy" | "dnd-link" | "dnd-none"
+        | "center_ptr" => Default,
         "xterm" | "text" | "ibeam" | "cell" => Text,
         "vertical-text" => VerticalText,
         "hand1"
@@ -128,12 +129,9 @@ pub fn shape_for_xcursor_name(name: &str) -> SystemCursorShape {
         | "00000000000000020006000e7e9ffc3f"
         | "08e8e1c95fe2fc01f976f1e063a24ccd"
         | "3ecb610c1bf2410f44200f48c40d3599" => Progress,
-        "crossed_circle"
-        | "not-allowed"
-        | "forbidden"
-        | "no-drop"
-        | "circle"
-        | "03b6e0fcb3499374a867c041f52298f0" => NotAllowed,
+        "crossed_circle" | "not-allowed" | "forbidden" | "no-drop" | "circle" | "03b6e0fcb3499374a867c041f52298f0" => {
+            NotAllowed
+        }
         "crosshair" | "cross" | "tcross" | "cross_reverse" | "diamond_cross" => Crosshair,
         "fleur"
         | "move"
@@ -208,11 +206,7 @@ mod tests {
         ] {
             assert_eq!(shape_for_atspi_role(role, false), Some(Text), "{role}");
         }
-        assert_eq!(
-            shape_for_atspi_role("panel", true),
-            Some(Text),
-            "editable state"
-        );
+        assert_eq!(shape_for_atspi_role("panel", true), Some(Text), "editable state");
     }
 
     #[test]
@@ -266,11 +260,7 @@ mod tests {
 
     #[test]
     fn busy_anywhere_is_progress() {
-        let chain = [
-            RoleSample::new("frame", false, true),
-            s("panel"),
-            s("entry"),
-        ];
+        let chain = [RoleSample::new("frame", false, true), s("panel"), s("entry")];
         assert_eq!(shape_for_atspi_chain(&chain), (Progress, Some(0)));
         assert_eq!(shape_for_atspi_chain(&[]), (Default, None));
     }

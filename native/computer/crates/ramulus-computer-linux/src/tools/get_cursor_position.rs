@@ -22,9 +22,7 @@ impl Tool for GetCursorPositionTool {
     fn def(&self) -> &ToolDef {
         GCP_DEF.get_or_init(|| ToolDef {
             name: "get_cursor_position".into(),
-            description:
-                "Return the current mouse cursor position in screen points (origin top-left)."
-                    .into(),
+            description: "Return the current mouse cursor position in screen points (origin top-left).".into(),
             input_schema: json!({"type":"object","properties":{
                 "session": ramulus_computer_core::tool_schema::session_schema()
             },"additionalProperties":false}),
@@ -35,13 +33,10 @@ impl Tool for GetCursorPositionTool {
         })
     }
     async fn invoke(&self, args: Value) -> ToolResult {
-        if let Err(result) =
-            parse_typed_input::<GetCursorPositionInput>("get_cursor_position", args)
-        {
+        if let Err(result) = parse_typed_input::<GetCursorPositionInput>("get_cursor_position", args) {
             return result;
         }
-        let result =
-            tokio::task::spawn_blocking(|| crate::routes::routes().cursor_position()).await;
+        let result = tokio::task::spawn_blocking(|| crate::routes::routes().cursor_position()).await;
         match result {
             Ok(Ok(CursorReadout::Compositor(x, y))) => {
                 ToolResult::text(format!("✅ Cursor at ({x}, {y}) in the desktop frame"))
@@ -55,11 +50,10 @@ impl Tool for GetCursorPositionTool {
             .with_structured(json!({
                 "x": x, "y": y, "source": "synthetic"
             })),
-            Ok(Ok(CursorReadout::Unsupported {
-                last_synthetic: None,
-            })) => ToolResult::text(
-                "Cursor position unknown on Wayland — no move_cursor has been issued in this process yet.".to_string()
-            ).with_structured(json!({ "source": "synthetic", "available": false })),
+            Ok(Ok(CursorReadout::Unsupported { last_synthetic: None })) => ToolResult::text(
+                "Cursor position unknown on Wayland — no move_cursor has been issued in this process yet.".to_string(),
+            )
+            .with_structured(json!({ "source": "synthetic", "available": false })),
             // Text format matches Swift `GetCursorPositionTool` 1:1.
             Ok(Ok(CursorReadout::X11(x, y))) => ToolResult::text(format!("✅ Cursor at ({x}, {y})"))
                 .with_structured(json!({ "x": x, "y": y, "source": "x11" })),

@@ -11,15 +11,16 @@
 use serde_json::Value;
 
 use crate::action_record::{
-    ActionEffect, ActionEscalation, ActionExecutionRecord, ActionExecutionRecordBuilder,
-    ActionTransport, ActualDelivery, EscalationKind, RequestedDelivery,
+    ActionEffect, ActionEscalation, ActionExecutionRecord, ActionExecutionRecordBuilder, ActionTransport,
+    ActualDelivery, EscalationKind, RequestedDelivery,
 };
 use crate::protocol::ToolResult;
 
 use super::refusal::BrowserRefusal;
 
 /// Why a click that opened a page-owned dialog asks for a page action.
-const DIALOG_OPENED: &str = "the click opened a page-owned JavaScript dialog; resolve it with browser_dialog, then refresh page state";
+const DIALOG_OPENED: &str =
+    "the click opened a page-owned JavaScript dialog; resolve it with browser_dialog, then refresh page state";
 
 /// One browser input call: the CDP transport it uses and the delivery mode
 /// the caller asked for. Both come from the request, so a refusal carries
@@ -60,8 +61,7 @@ impl BrowserAction {
 
     /// Delivered, with no readback of what the page did with it.
     pub(crate) fn unverifiable(self, delivery: ActualDelivery) -> ActionExecutionRecordBuilder {
-        self.record(ActionEffect::Unverifiable)
-            .actual_delivery(delivery)
+        self.record(ActionEffect::Unverifiable).actual_delivery(delivery)
     }
 
     /// Delivered, and the page then opened a dialog that blocks any readback.
@@ -102,9 +102,7 @@ impl BrowserAction {
     pub(crate) fn finish(self, outcome: Result<ToolResult, BrowserRefusal>) -> ToolResult {
         match outcome {
             Ok(result) => result,
-            Err(refusal) => refusal
-                .to_tool_result()
-                .with_action_record(self.refused(&refusal)),
+            Err(refusal) => refusal.to_tool_result().with_action_record(self.refused(&refusal)),
         }
     }
 }
@@ -186,9 +184,7 @@ mod tests {
             ),
             // Typing: every character, a proven prefix, or nothing.
             (
-                keys.unverifiable(ActualDelivery::Background)
-                    .delivered_count(3)
-                    .build(),
+                keys.unverifiable(ActualDelivery::Background).delivered_count(3).build(),
                 json!({"effect": "unverifiable", "route": "trusted_input", "delivery": {"mode": "background", "delivered_count": 3}}),
             ),
             (
@@ -203,11 +199,7 @@ mod tests {
             // code asks for.
             (
                 Ok(dom.refused(&refusal(BrowserRefusalCode::BrowserRefStale))),
-                refused(
-                    "dom",
-                    "browser_ref_stale",
-                    Some(("page", "route_unavailable")),
-                ),
+                refused("dom", "browser_ref_stale", Some(("page", "route_unavailable"))),
             ),
             (
                 Ok(foreground.refused(&refusal(BrowserRefusalCode::BrowserWrongTargetRefused))),
@@ -269,14 +261,8 @@ mod tests {
     fn requested_delivery_follows_the_request() {
         for (args, requested) in [
             (json!({}), RequestedDelivery::NotApplicable),
-            (
-                json!({"delivery_mode": "background"}),
-                RequestedDelivery::Background,
-            ),
-            (
-                json!({"delivery_mode": "foreground"}),
-                RequestedDelivery::Foreground,
-            ),
+            (json!({"delivery_mode": "background"}), RequestedDelivery::Background),
+            (json!({"delivery_mode": "foreground"}), RequestedDelivery::Foreground),
         ] {
             assert_eq!(BrowserAction::pointer(&args).requested, requested, "{args}");
         }

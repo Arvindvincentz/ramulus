@@ -167,17 +167,13 @@ fn validate_destination_root(raw: &str) -> Result<PathBuf, ToolResult> {
         ));
     }
     if !metadata.is_dir() {
-        return Err(ToolResult::error(
-            "destination_root must be an existing directory",
-        ));
+        return Err(ToolResult::error("destination_root must be an existing directory"));
     }
 
-    let canonical = std::fs::canonicalize(path)
-        .map_err(|_| ToolResult::error("destination_root could not be canonicalized"))?;
+    let canonical =
+        std::fs::canonicalize(path).map_err(|_| ToolResult::error("destination_root could not be canonicalized"))?;
     if canonical != path {
-        return Err(ToolResult::error(
-            "destination_root must already be in canonical form",
-        ));
+        return Err(ToolResult::error("destination_root must already be in canonical form"));
     }
     Ok(canonical)
 }
@@ -200,11 +196,7 @@ fn download_path_for_cdp(path: &Path) -> String {
 }
 
 fn main_frame_id(frame_tree: &Value) -> Option<&str> {
-    frame_tree
-        .get("frameTree")?
-        .get("frame")?
-        .get("id")?
-        .as_str()
+    frame_tree.get("frameTree")?.get("frame")?.get("id")?.as_str()
 }
 
 fn is_safe_guid(guid: &str) -> bool {
@@ -274,11 +266,7 @@ async fn await_download(
                 if event.params.get("frameId").and_then(Value::as_str) != Some(expected_frame_id) {
                     continue;
                 }
-                *observed_guid = event
-                    .params
-                    .get("guid")
-                    .and_then(Value::as_str)
-                    .map(str::to_owned);
+                *observed_guid = event.params.get("guid").and_then(Value::as_str).map(str::to_owned);
             }
             "Browser.downloadProgress" => {
                 let Some(guid) = observed_guid.as_deref() else {
@@ -288,16 +276,8 @@ async fn await_download(
                     continue;
                 }
                 match event.params.get("state").and_then(Value::as_str) {
-                    Some("completed") => {
-                        return DownloadEventOutcome::Completed {
-                            guid: guid.to_owned(),
-                        }
-                    }
-                    Some("canceled") => {
-                        return DownloadEventOutcome::Canceled {
-                            guid: guid.to_owned(),
-                        }
-                    }
+                    Some("completed") => return DownloadEventOutcome::Completed { guid: guid.to_owned() },
+                    Some("canceled") => return DownloadEventOutcome::Canceled { guid: guid.to_owned() },
                     _ => {}
                 }
             }
@@ -350,11 +330,7 @@ impl Tool for BrowserDownloadTool {
             | (_, _, _, _, Err(error)) => return error,
         };
 
-        if args
-            .get(MCP_HOST_DOWNLOAD_APPROVAL_ARG)
-            .and_then(Value::as_bool)
-            != Some(true)
-        {
+        if args.get(MCP_HOST_DOWNLOAD_APPROVAL_ARG).and_then(Value::as_bool) != Some(true) {
             return consent_required();
         }
         let destination_root = match validate_destination_root(&destination_raw) {
@@ -366,11 +342,7 @@ impl Tool for BrowserDownloadTool {
             Err(error) => return error,
         };
 
-        let _mutation = match self
-            .engine
-            .lock_mutation(&session, &target_id, &tab_id)
-            .await
-        {
+        let _mutation = match self.engine.lock_mutation(&session, &target_id, &tab_id).await {
             Ok(guard) => guard,
             Err(refusal) => return refusal.to_tool_result(),
         };
@@ -386,11 +358,7 @@ impl Tool for BrowserDownloadTool {
             Ok(validated) => validated,
             Err(refusal) => return refusal.to_tool_result(),
         };
-        let entry = match self
-            .engine
-            .store
-            .resolve_ref(&session, &target_id, &tab_id, &ext_ref)
-        {
+        let entry = match self.engine.store.resolve_ref(&session, &target_id, &tab_id, &ext_ref) {
             Ok(entry) => entry,
             Err(refusal) => return refusal.to_tool_result(),
         };
@@ -528,14 +496,11 @@ impl Tool for BrowserDownloadTool {
         reset_download_behavior(&validated.conn).await;
 
         match outcome {
-            Ok(DownloadEventOutcome::Completed { guid }) => {
-                match completed_download_size(&destination_root, &guid) {
-                    Ok(bytes) => ToolResult::text("browser download completed").with_structured(
-                        json!({ "status": "completed", "download_id": guid, "bytes": bytes }),
-                    ),
-                    Err(refusal) => refusal.to_tool_result(),
-                }
-            }
+            Ok(DownloadEventOutcome::Completed { guid }) => match completed_download_size(&destination_root, &guid) {
+                Ok(bytes) => ToolResult::text("browser download completed")
+                    .with_structured(json!({ "status": "completed", "download_id": guid, "bytes": bytes })),
+                Err(refusal) => refusal.to_tool_result(),
+            },
             Ok(DownloadEventOutcome::Canceled { guid }) => {
                 remove_proven_partial(&destination_root, Some(&guid));
                 BrowserRefusal::new(
@@ -622,10 +587,7 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let canonical = std::fs::canonicalize(root.path()).unwrap();
         std::fs::write(canonical.join("opaque-guid"), b"abc").unwrap();
-        assert_eq!(
-            completed_download_size(&canonical, "opaque-guid").unwrap(),
-            3
-        );
+        assert_eq!(completed_download_size(&canonical, "opaque-guid").unwrap(), 3);
         assert!(completed_download_size(&canonical, "../escape").is_err());
         assert!(completed_download_size(&canonical, "missing").is_err());
     }
@@ -674,9 +636,7 @@ mod tests {
         );
         for out_of_range in [0, MAX_DOWNLOAD_TIMEOUT_MS + 1] {
             assert_eq!(
-                refusal_text(resolve_download_timeout(
-                    &json!({ "timeout_ms": out_of_range })
-                )),
+                refusal_text(resolve_download_timeout(&json!({ "timeout_ms": out_of_range }))),
                 "timeout_ms must be between 1 and 600000"
             );
         }
@@ -688,9 +648,7 @@ mod tests {
         // asked for, which is the failure this parameter exists to remove.
         for wrong_type in [json!("soon"), json!(1.5), json!(-1), json!(null)] {
             assert_eq!(
-                refusal_text(resolve_download_timeout(
-                    &json!({ "timeout_ms": wrong_type })
-                )),
+                refusal_text(resolve_download_timeout(&json!({ "timeout_ms": wrong_type }))),
                 "timeout_ms must be a positive integer number of milliseconds"
             );
         }
@@ -701,10 +659,7 @@ mod tests {
         let schema = json!({ "properties": { "timeout_ms": download_timeout_schema() } });
         let mut args = json!({ "timeout_ms": "60000" });
         crate::tool::coerce_string_scalars(&schema, &mut args);
-        assert_eq!(
-            resolve_download_timeout(&args).unwrap(),
-            Duration::from_secs(60)
-        );
+        assert_eq!(resolve_download_timeout(&args).unwrap(), Duration::from_secs(60));
     }
 
     #[test]

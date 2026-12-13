@@ -46,11 +46,7 @@ struct Bundle {
 
 /// The bundle in `roots` that `query` names in any language it ships, by an
 /// exact name or the start of one; several equally good bundles are refused.
-pub(crate) fn find(
-    query: &str,
-    roots: &[PathBuf],
-    languages: &[String],
-) -> Result<PathBuf, NameMiss> {
+pub(crate) fn find(query: &str, roots: &[PathBuf], languages: &[String]) -> Result<PathBuf, NameMiss> {
     let bundles = scan(roots);
     let apps: Vec<NamedApp> = bundles.iter().map(|bundle| bundle.app.clone()).collect();
     let query = query.trim().trim_end_matches(".app");
@@ -68,10 +64,7 @@ pub(crate) fn preferred_languages() -> Vec<String> {
         return Vec::new();
     }
     let languages = unsafe { CFArray::<CFString>::wrap_under_create_rule(raw) };
-    languages
-        .iter()
-        .map(|language| language.to_string())
-        .collect()
+    languages.iter().map(|language| language.to_string()).collect()
 }
 
 /// The `.app` bundles inside each root and one folder down (Adobe's
@@ -120,13 +113,8 @@ fn load_bundle(path: PathBuf) -> Bundle {
         .map(|stem| stem.to_string_lossy().into_owned())
         .unwrap_or_default();
     let info = read_bundle_plist(&path.join("Contents/Info.plist"));
-    let own = info
-        .as_ref()
-        .map(|info| named(info, ""))
-        .unwrap_or_default();
-    let title = own
-        .first()
-        .map_or_else(|| stem.clone(), |name| name.text.clone());
+    let own = info.as_ref().map(|info| named(info, "")).unwrap_or_default();
+    let title = own.first().map_or_else(|| stem.clone(), |name| name.text.clone());
     let mut names = vec![AppName::new(stem, "")];
     names.extend(own);
     names.extend(localized_names(&path.join("Contents/Resources")));
@@ -135,9 +123,7 @@ fn load_bundle(path: PathBuf) -> Bundle {
         app: NamedApp {
             title,
             names,
-            id: info
-                .as_ref()
-                .and_then(|info| plist_string(info, "CFBundleIdentifier")),
+            id: info.as_ref().and_then(|info| plist_string(info, "CFBundleIdentifier")),
         },
     }
 }
@@ -151,9 +137,7 @@ fn localized_names(resources: &Path) -> Vec<AppName> {
         for (key, value) in keys.into_iter().zip(values) {
             let key = unsafe { CFType::wrap_under_get_rule(key) };
             let value = unsafe { CFType::wrap_under_get_rule(value) };
-            let (Some(language), Some(strings)) =
-                (key.downcast::<CFString>(), value.downcast::<CFDictionary>())
-            else {
+            let (Some(language), Some(strings)) = (key.downcast::<CFString>(), value.downcast::<CFDictionary>()) else {
                 continue;
             };
             names.extend(named(&strings, &language_code(&language.to_string())));
@@ -225,17 +209,12 @@ mod tests {
     fn an_app_one_folder_down_is_found_by_its_name() {
         let root = tempfile::tempdir().unwrap();
         let indesign = bundle(
-            &root
-                .path()
-                .join("Adobe InDesign 2026/Adobe InDesign 2026.app"),
+            &root.path().join("Adobe InDesign 2026/Adobe InDesign 2026.app"),
             "com.adobe.InDesign",
             "",
         );
         let roots = [root.path().to_path_buf()];
-        assert_eq!(
-            find("Adobe InDesign 2026", &roots, &[]),
-            Ok(indesign.clone())
-        );
+        assert_eq!(find("Adobe InDesign 2026", &roots, &[]), Ok(indesign.clone()));
         assert_eq!(
             find("indesign", &roots, &[]).unwrap_err().suggestions,
             ["Adobe InDesign 2026"]
@@ -289,10 +268,7 @@ mod tests {
         std::fs::write(german.join("InfoPlist.strings"), strings).unwrap();
         let roots = [root.path().to_path_buf()];
 
-        assert_eq!(
-            find("échecs", &roots, &langs(&["en-US"])),
-            Ok(chess.clone())
-        );
+        assert_eq!(find("échecs", &roots, &langs(&["en-US"])), Ok(chess.clone()));
         assert_eq!(find("Échecs", &roots, &langs(&["fr-FR"])), Ok(chess));
         assert_eq!(find("post", &roots, &langs(&["de-DE"])), Ok(mail));
     }
@@ -301,16 +277,12 @@ mod tests {
     fn two_apps_answering_to_a_name_are_refused_with_suggestions() {
         let root = tempfile::tempdir().unwrap();
         bundle(
-            &root
-                .path()
-                .join("Adobe InDesign 2025/Adobe InDesign 2025.app"),
+            &root.path().join("Adobe InDesign 2025/Adobe InDesign 2025.app"),
             "com.adobe.InDesign.2025",
             "",
         );
         bundle(
-            &root
-                .path()
-                .join("Adobe InDesign 2026/Adobe InDesign 2026.app"),
+            &root.path().join("Adobe InDesign 2026/Adobe InDesign 2026.app"),
             "com.adobe.InDesign",
             "",
         );
@@ -319,10 +291,7 @@ mod tests {
             find("Adobe InDesign", &roots, &[]),
             Err(NameMiss {
                 ambiguous: true,
-                suggestions: vec![
-                    "Adobe InDesign 2025".to_owned(),
-                    "Adobe InDesign 2026".to_owned()
-                ],
+                suggestions: vec!["Adobe InDesign 2025".to_owned(), "Adobe InDesign 2026".to_owned()],
             })
         );
     }
@@ -375,16 +344,8 @@ mod tests {
     #[test]
     fn a_root_that_is_a_bundle_is_scanned_as_that_bundle() {
         let root = tempfile::tempdir().unwrap();
-        let finder = bundle(
-            &root.path().join("CoreServices/Finder.app"),
-            "com.apple.finder",
-            "",
-        );
-        bundle(
-            &root.path().join("CoreServices/Siri.app"),
-            "com.apple.Siri",
-            "",
-        );
+        let finder = bundle(&root.path().join("CoreServices/Finder.app"), "com.apple.finder", "");
+        bundle(&root.path().join("CoreServices/Siri.app"), "com.apple.Siri", "");
         let roots = [finder.clone()];
         assert_eq!(find("finder", &roots, &[]), Ok(finder));
         assert!(find("siri", &roots, &[]).is_err());

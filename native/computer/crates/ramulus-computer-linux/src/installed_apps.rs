@@ -66,8 +66,7 @@ impl InstalledApp {
 /// `applications/` subdir (defaults to
 /// `/usr/local/share/applications:/usr/share/applications`).
 pub fn list_installed_apps() -> Vec<InstalledApp> {
-    let mut seen: std::collections::HashMap<String, InstalledApp> =
-        std::collections::HashMap::new();
+    let mut seen: std::collections::HashMap<String, InstalledApp> = std::collections::HashMap::new();
     for root in xdg_application_dirs() {
         let Ok(entries) = fs::read_dir(&root) else {
             continue;
@@ -110,8 +109,7 @@ fn xdg_application_dirs() -> Vec<PathBuf> {
     if !xdg_data_home.is_empty() {
         out.push(PathBuf::from(format!("{xdg_data_home}/applications")));
     }
-    let xdg_data_dirs =
-        std::env::var("XDG_DATA_DIRS").unwrap_or_else(|_| "/usr/local/share:/usr/share".to_owned());
+    let xdg_data_dirs = std::env::var("XDG_DATA_DIRS").unwrap_or_else(|_| "/usr/local/share:/usr/share".to_owned());
     for d in xdg_data_dirs.split(':').filter(|s| !s.is_empty()) {
         out.push(PathBuf::from(format!("{d}/applications")));
     }
@@ -272,10 +270,7 @@ mod tests {
     #[test]
     fn strips_field_codes() {
         assert_eq!(strip_exec_field_codes("firefox %U"), "firefox");
-        assert_eq!(
-            strip_exec_field_codes("/usr/bin/gedit %f"),
-            "/usr/bin/gedit"
-        );
+        assert_eq!(strip_exec_field_codes("/usr/bin/gedit %f"), "/usr/bin/gedit");
         assert_eq!(strip_exec_field_codes("xterm -e %F"), "xterm -e");
     }
 

@@ -9,8 +9,8 @@
 //! AppKit window frames use a bottom-left origin. Keeping both frames here
 //! prevents either convention from leaking into cursor state or rendering.
 
-use ramulus_computer_overlay::{ScreenFrame, SurfaceGeometry};
 use objc2_foundation::{NSPoint, NSRect, NSSize};
+use ramulus_computer_overlay::{ScreenFrame, SurfaceGeometry};
 
 pub(crate) type DisplayId = u32;
 
@@ -64,10 +64,7 @@ pub(crate) struct DisplayLayout {
 
 impl DisplayLayout {
     pub(crate) fn display_at(&self, x: f64, y: f64) -> Option<DisplayGeometry> {
-        self.displays
-            .iter()
-            .copied()
-            .find(|display| display.contains(x, y))
+        self.displays.iter().copied().find(|display| display.contains(x, y))
     }
 
     pub(crate) fn primary_height(&self) -> Option<f64> {
@@ -106,20 +103,13 @@ pub(crate) fn active_layout(generation: u64) -> Result<DisplayLayout, i32> {
                 y: bounds.origin.y,
                 width,
                 height,
-                backing_scale: if scale.is_finite() && scale > 0.0 {
-                    scale
-                } else {
-                    1.0
-                },
+                backing_scale: if scale.is_finite() && scale > 0.0 { scale } else { 1.0 },
                 is_primary: id == primary_id,
             })
         })
         .collect::<Vec<_>>();
     displays.sort_by_key(|display| (!display.is_primary, display.id));
-    Ok(DisplayLayout {
-        generation,
-        displays,
-    })
+    Ok(DisplayLayout { generation, displays })
 }
 
 #[cfg(test)]
@@ -229,10 +219,7 @@ mod tests {
             .collect::<Vec<_>>();
         assert_eq!(
             frames,
-            vec![
-                (0.0, 0.0, 1728.0, 1117.0),
-                (-4333.0, 1117.0, 5120.0, 1440.0)
-            ]
+            vec![(0.0, 0.0, 1728.0, 1117.0), (-4333.0, 1117.0, 5120.0, 1440.0)]
         );
         assert_eq!(layout.display_at(800.0, 500.0).unwrap().id, 1);
         assert_eq!(layout.display_at(-2000.0, -700.0).unwrap().id, 2);

@@ -130,10 +130,7 @@ mod tests {
 
     #[test]
     fn record_keeps_known_fields_and_matches_the_contract() {
-        let record = app_record_json(&app(
-            Some("org.example.App"),
-            Some("/Applications/Example.app"),
-        ));
+        let record = app_record_json(&app(Some("org.example.App"), Some("/Applications/Example.app")));
         assert_eq!(record["bundle_id"], "org.example.App");
         assert_eq!(record["launch_path"], "/Applications/Example.app");
         assert!(record.get("last_used").is_none());

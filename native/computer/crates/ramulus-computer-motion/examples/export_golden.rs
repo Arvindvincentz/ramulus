@@ -12,8 +12,5 @@
 mod golden_cases;
 
 fn main() {
-    println!(
-        "{}",
-        serde_json::to_string(&golden_cases::golden()).unwrap()
-    );
+    println!("{}", serde_json::to_string(&golden_cases::golden()).unwrap());
 }

@@ -11,26 +11,20 @@ use std::{
 
 use core_foundation::base::{CFEqual, CFRelease, CFRetain, CFTypeRef};
 use ramulus_computer_core::browser::{
-    BrowserProduct, BrowserRefusal, BrowserRefusalCode, BrowserSetupDescriptor,
-    EXISTING_PROFILE_SETUP_READY_TIMEOUT,
+    BrowserProduct, BrowserRefusal, BrowserRefusalCode, BrowserSetupDescriptor, EXISTING_PROFILE_SETUP_READY_TIMEOUT,
 };
 use ramulus_computer_core::security_prompt::PromptInput;
 
 use crate::ax::bindings::{
-    copy_binary_attr, copy_string_attr, element_screen_center, focused_element_of_pid,
-    kAXErrorSuccess, perform_action, set_bool_attr_true, set_string_attr, AXUIElementRef,
+    copy_binary_attr, copy_string_attr, element_screen_center, focused_element_of_pid, kAXErrorSuccess, perform_action,
+    set_bool_attr_true, set_string_attr, AXUIElementRef,
 };
-use crate::ax::tree::{
-    walk_native_chrome_bounded, walk_tree, AXNode, TreeWalkResult, DEFAULT_MAX_ELEMENTS,
-};
+use crate::ax::tree::{walk_native_chrome_bounded, walk_tree, AXNode, TreeWalkResult, DEFAULT_MAX_ELEMENTS};
 
 /// Products whose remote-debugging checkbox can ignore AXPress, so a single
 /// foreground-assisted click on the exact control is allowed as a fallback.
 fn uses_trusted_checkbox_fallback(product: BrowserProduct) -> bool {
-    matches!(
-        product,
-        BrowserProduct::MicrosoftEdge | BrowserProduct::Brave
-    )
+    matches!(product, BrowserProduct::MicrosoftEdge | BrowserProduct::Brave)
 }
 
 /// How long one setup step waits for the browser's accessibility tree to
@@ -165,8 +159,7 @@ fn distinct_elements<'a>(
         if !distinct.iter().any(|(_, prior)| {
             prior.element_index.is_some()
                 && node.element_index.is_some()
-                && (prior.element_ptr == node.element_ptr
-                    || same_element(prior.element_ptr, node.element_ptr))
+                && (prior.element_ptr == node.element_ptr || same_element(prior.element_ptr, node.element_ptr))
         }) {
             distinct.push((index, node));
         }
@@ -174,16 +167,12 @@ fn distinct_elements<'a>(
     distinct
 }
 
-fn unique_actionable(
-    nodes: &[AXNode],
-    role: &str,
-    label: &str,
-    action: &str,
-) -> Result<Option<usize>, BrowserRefusal> {
+fn unique_actionable(nodes: &[AXNode], role: &str, label: &str, action: &str) -> Result<Option<usize>, BrowserRefusal> {
     let matches = distinct_elements(
-        nodes.iter().enumerate().filter(|(_, node)| {
-            node.role == role && field_equals(node, label) && has_action(node, action)
-        }),
+        nodes
+            .iter()
+            .enumerate()
+            .filter(|(_, node)| node.role == role && field_equals(node, label) && has_action(node, action)),
         is_same_element,
     );
     match matches.as_slice() {
@@ -201,9 +190,10 @@ fn unique_actionable(
 /// the only one of these, it is the address field. Page fields are web content.
 fn native_pressable_fields(nodes: &[AXNode]) -> Vec<(usize, &AXNode)> {
     distinct_elements(
-        nodes.iter().enumerate().filter(|(_, node)| {
-            node.role == "AXTextField" && !node.in_web_content && has_action(node, "AXPress")
-        }),
+        nodes
+            .iter()
+            .enumerate()
+            .filter(|(_, node)| node.role == "AXTextField" && !node.in_web_content && has_action(node, "AXPress")),
         is_same_element,
     )
 }
@@ -214,10 +204,7 @@ fn native_pressable_fields(nodes: &[AXNode]) -> Vec<(usize, &AXNode)> {
 /// window's one native pressable text field, the field [`unique_omnibox`]
 /// presses. A find bar or other native field open beside it leaves only a
 /// labelled field, or none.
-fn setup_url_omniboxes<'a>(
-    nodes: &'a [AXNode],
-    descriptor: &BrowserSetupDescriptor,
-) -> Vec<(usize, &'a AXNode)> {
+fn setup_url_omniboxes<'a>(nodes: &'a [AXNode], descriptor: &BrowserSetupDescriptor) -> Vec<(usize, &'a AXNode)> {
     let sole_field = match native_pressable_fields(nodes).as_slice() {
         [(index, _)] => Some(*index),
         _ => None,
@@ -244,11 +231,7 @@ fn omnibox_reads_setup_url(nodes: &[AXNode], descriptor: &BrowserSetupDescriptor
     !setup_url_omniboxes(nodes, descriptor).is_empty()
 }
 
-fn initial_setup_tree(
-    pid: i32,
-    window_id: u32,
-    descriptor: &BrowserSetupDescriptor,
-) -> TreeWalkResult {
+fn initial_setup_tree(pid: i32, window_id: u32, descriptor: &BrowserSetupDescriptor) -> TreeWalkResult {
     let native = walk_native_chrome_bounded(pid, window_id, DEFAULT_MAX_ELEMENTS);
     if !omnibox_reads_setup_url(&native.nodes, descriptor) {
         return native;
@@ -259,13 +242,9 @@ fn initial_setup_tree(
 
 fn setup_page_proven(nodes: &[AXNode], descriptor: &BrowserSetupDescriptor) -> bool {
     let exact_url = setup_url_omniboxes(nodes, descriptor).len() == 1;
-    let exact_page = nodes.iter().any(|node| {
-        node.role == "AXWebArea"
-            && descriptor
-                .page_titles
-                .iter()
-                .any(|title| field_equals(node, title))
-    });
+    let exact_page = nodes
+        .iter()
+        .any(|node| node.role == "AXWebArea" && descriptor.page_titles.iter().any(|title| field_equals(node, title)));
     let exact_heading = nodes
         .iter()
         .any(|node| node.role == "AXHeading" && field_equals(node, descriptor.page_heading));
@@ -292,11 +271,7 @@ fn native_setup_page_proven(nodes: &[AXNode], descriptor: &BrowserSetupDescripto
     exact_urls == 1 && exact_selected_tabs == 1 && !omnibox_popup_open
 }
 
-fn native_setup_page_committed(
-    pid: i32,
-    nodes: &[AXNode],
-    descriptor: &BrowserSetupDescriptor,
-) -> bool {
+fn native_setup_page_committed(pid: i32, nodes: &[AXNode], descriptor: &BrowserSetupDescriptor) -> bool {
     if !native_setup_page_proven(nodes, descriptor) {
         return false;
     }
@@ -324,10 +299,7 @@ fn exact_setup_checkbox(
     if tree.truncated {
         return Err(BrowserRefusal::new(
             BrowserRefusalCode::BrowserWrongTargetRefused,
-            format!(
-                "{}'s setup accessibility proof was truncated",
-                descriptor.product_name
-            ),
+            format!("{}'s setup accessibility proof was truncated", descriptor.product_name),
         ));
     }
     let nodes = &tree.nodes;
@@ -337,13 +309,8 @@ fn exact_setup_checkbox(
     unique_actionable(nodes, "AXCheckBox", descriptor.checkbox_label, "AXPress")
 }
 
-fn unique_omnibox(
-    nodes: &[AXNode],
-    descriptor: &BrowserSetupDescriptor,
-) -> Result<usize, BrowserRefusal> {
-    if let Some(element) =
-        unique_actionable(nodes, "AXTextField", "Address and search bar", "AXPress")?
-    {
+fn unique_omnibox(nodes: &[AXNode], descriptor: &BrowserSetupDescriptor) -> Result<usize, BrowserRefusal> {
+    if let Some(element) = unique_actionable(nodes, "AXTextField", "Address and search bar", "AXPress")? {
         return Ok(element);
     }
     match native_pressable_fields(nodes).as_slice() {
@@ -368,9 +335,9 @@ fn unique_omnibox(
 fn is_exact_setup_suggestion(value: &str, setup_url: &str) -> bool {
     let value = value.trim();
     value.eq_ignore_ascii_case(setup_url)
-        || value.strip_prefix(setup_url).is_some_and(|suffix| {
-            suffix.eq_ignore_ascii_case(", press Tab then Enter to Remove Suggestion.")
-        })
+        || value
+            .strip_prefix(setup_url)
+            .is_some_and(|suffix| suffix.eq_ignore_ascii_case(", press Tab then Enter to Remove Suggestion."))
 }
 
 fn node_is_exact_setup_suggestion(node: &AXNode, setup_url: &str) -> bool {
@@ -430,14 +397,11 @@ fn exact_omnibox_suggestion(
         .find(|(_, node)| node.depth <= popup.depth)
         .map_or(nodes.len(), |(index, _)| index);
     let matches = distinct_elements(
-        nodes[popup_index + 1..end]
-            .iter()
-            .enumerate()
-            .filter(|(_, node)| {
-                node.role == "AXMenuItem"
-                    && node_is_exact_setup_suggestion(node, descriptor.setup_url)
-                    && has_action(node, "AXPress")
-            }),
+        nodes[popup_index + 1..end].iter().enumerate().filter(|(_, node)| {
+            node.role == "AXMenuItem"
+                && node_is_exact_setup_suggestion(node, descriptor.setup_url)
+                && has_action(node, "AXPress")
+        }),
         is_same_element,
     );
     match matches.as_slice() {
@@ -482,11 +446,7 @@ fn structural_new_tab_button(
     {
         return Ok(None);
     }
-    let Some(top) = tab_frames
-        .iter()
-        .map(|frame| frame[1])
-        .min_by(f64::total_cmp)
-    else {
+    let Some(top) = tab_frames.iter().map(|frame| frame[1]).min_by(f64::total_cmp) else {
         return Ok(None);
     };
     let row = tab_frames
@@ -508,10 +468,7 @@ fn structural_new_tab_button(
             let Some(index) = parent else {
                 return false;
             };
-            let Some(ancestor) = nodes
-                .iter()
-                .find(|candidate| candidate.element_index == Some(index))
-            else {
+            let Some(ancestor) = nodes.iter().find(|candidate| candidate.element_index == Some(index)) else {
                 return false;
             };
             if is_tab(ancestor) {
@@ -543,10 +500,7 @@ fn structural_new_tab_button(
     }
 }
 
-fn new_tab_button(
-    nodes: &[AXNode],
-    descriptor: &BrowserSetupDescriptor,
-) -> Result<usize, BrowserRefusal> {
+fn new_tab_button(nodes: &[AXNode], descriptor: &BrowserSetupDescriptor) -> Result<usize, BrowserRefusal> {
     if let Some(element) = unique_actionable(nodes, "AXButton", "New Tab", "AXPress")? {
         return Ok(element);
     }
@@ -564,8 +518,7 @@ fn new_tab_button(
 /// Set while [`with_background_key_window`] runs: the browser window is key
 /// inside the browser on purpose, so the self-activation guard must not hand
 /// key focus back to the user's window in the middle of it.
-pub(crate) static BACKGROUND_KEY_TURN: std::sync::atomic::AtomicBool =
-    std::sync::atomic::AtomicBool::new(false);
+pub(crate) static BACKGROUND_KEY_TURN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 /// Run `body` with the approved browser window made key inside the browser
 /// only: a focus record goes to that window and none to the user's front app,
@@ -602,9 +555,7 @@ fn select_new_tab_close_button(
             node.role == "AXRadioButton"
                 && !node.in_web_content
                 && node.element_index.is_some()
-                && !prior_tabs
-                    .iter()
-                    .any(|prior| same_element(*prior, node.element_ptr))
+                && !prior_tabs.iter().any(|prior| same_element(*prior, node.element_ptr))
         }),
         &same_element,
     );
@@ -614,10 +565,7 @@ fn select_new_tab_close_button(
         _ => {
             return Err(BrowserRefusal::new(
                 BrowserRefusalCode::BrowserWrongTargetRefused,
-                format!(
-                    "{} exposed multiple new tab candidates",
-                    descriptor.product_name
-                ),
+                format!("{} exposed multiple new tab candidates", descriptor.product_name),
             ))
         }
     };
@@ -631,9 +579,7 @@ fn select_new_tab_close_button(
         after[tab_index + 1..end]
             .iter()
             .enumerate()
-            .filter(|(_, node)| {
-                node.role == "AXButton" && !node.in_web_content && has_action(node, "AXPress")
-            })
+            .filter(|(_, node)| node.role == "AXButton" && !node.in_web_content && has_action(node, "AXPress"))
     };
     let mut close_buttons = distinct_elements(
         tab_buttons().filter(|(_, node)| {
@@ -798,19 +744,10 @@ fn setup_geometry(
     })
 }
 
-fn pixel_to_screen(
-    window_frame: [f64; 4],
-    pixel: (u32, u32),
-    geometry: SetupGeometry,
-) -> (f64, f64, f64, f64) {
+fn pixel_to_screen(window_frame: [f64; 4], pixel: (u32, u32), geometry: SetupGeometry) -> (f64, f64, f64, f64) {
     let local_x = f64::from(pixel.0) / geometry.scale_x;
     let local_y = f64::from(pixel.1) / geometry.scale_y;
-    (
-        window_frame[0] + local_x,
-        window_frame[1] + local_y,
-        local_x,
-        local_y,
-    )
+    (window_frame[0] + local_x, window_frame[1] + local_y, local_x, local_y)
 }
 
 fn unique_pixel_checkbox(
@@ -857,11 +794,7 @@ fn is_chrome_blue(pixel: image::Rgba<u8>) -> bool {
     blue > 140 && blue > red.saturating_add(35) && blue > green
 }
 
-fn has_checkbox_border_coverage(
-    component: &[(u32, u32)],
-    bounds: (u32, u32, u32, u32),
-    scale: f64,
-) -> bool {
+fn has_checkbox_border_coverage(component: &[(u32, u32)], bounds: (u32, u32, u32, u32), scale: f64) -> bool {
     let (min_x, min_y, max_x, max_y) = bounds;
     let width = max_x - min_x + 1;
     let height = max_y - min_y + 1;
@@ -876,9 +809,7 @@ fn has_checkbox_border_coverage(
         let edge_pixels = component
             .iter()
             .filter(|(sample_x, component_y)| {
-                *component_y == sample_y
-                    && *sample_x >= min_x + corner_inset
-                    && *sample_x <= max_x - corner_inset
+                *component_y == sample_y && *sample_x >= min_x + corner_inset && *sample_x <= max_x - corner_inset
             })
             .count() as u32;
         edge_pixels * 3 >= horizontal_span * 2
@@ -887,9 +818,7 @@ fn has_checkbox_border_coverage(
         let edge_pixels = component
             .iter()
             .filter(|(component_x, sample_y)| {
-                *component_x == sample_x
-                    && *sample_y >= min_y + corner_inset
-                    && *sample_y <= max_y - corner_inset
+                *component_x == sample_x && *sample_y >= min_y + corner_inset && *sample_y <= max_y - corner_inset
             })
             .count() as u32;
         edge_pixels * 3 >= vertical_span * 2
@@ -948,9 +877,7 @@ fn detect_checkbox_pixels(
                         let next_x = next_x as u32;
                         let next_y = next_y as u32;
                         let next_local = ((next_y - top) * width + (next_x - left)) as usize;
-                        if !visited[next_local]
-                            && is_checkbox_edge_pixel(*image.get_pixel(next_x, next_y))
-                        {
+                        if !visited[next_local] && is_checkbox_edge_pixel(*image.get_pixel(next_x, next_y)) {
                             visited[next_local] = true;
                             queue.push_back((next_x, next_y));
                         }
@@ -973,19 +900,13 @@ fn detect_checkbox_pixels(
             if component.len() < (perimeter / 3) as usize {
                 continue;
             }
-            if !has_checkbox_border_coverage(
-                component.as_slice(),
-                (min_x, min_y, max_x, max_y),
-                scale,
-            ) {
+            if !has_checkbox_border_coverage(component.as_slice(), (min_x, min_y, max_x, max_y), scale) {
                 continue;
             }
             let center_x = (min_x + max_x) / 2;
             let center_y = (min_y + max_y) / 2;
             let blue_pixels = (min_y..=max_y)
-                .flat_map(|sample_y| {
-                    (min_x..=max_x).map(move |sample_x| *image.get_pixel(sample_x, sample_y))
-                })
+                .flat_map(|sample_y| (min_x..=max_x).map(move |sample_x| *image.get_pixel(sample_x, sample_y)))
                 .filter(|pixel| is_chrome_blue(*pixel))
                 .count();
             let area = (component_width * component_height) as usize;
@@ -995,8 +916,8 @@ fn detect_checkbox_pixels(
                 let center = *image.get_pixel(center_x, center_y);
                 let [red, green, blue, _] = center.0;
                 let light_center = red >= 235 && green >= 235 && blue >= 235;
-                let dark_center = red.max(green).max(blue) <= 100
-                    && red.max(green).max(blue) - red.min(green).min(blue) <= 18;
+                let dark_center =
+                    red.max(green).max(blue) <= 100 && red.max(green).max(blue) - red.min(green).min(blue) <= 18;
                 if !light_center && !dark_center {
                     continue;
                 }
@@ -1021,10 +942,7 @@ fn exact_pixel_setup_checkbox(
     if tree.truncated {
         return Err(BrowserRefusal::new(
             BrowserRefusalCode::BrowserWrongTargetRefused,
-            format!(
-                "{}'s setup accessibility proof was truncated",
-                descriptor.product_name
-            ),
+            format!("{}'s setup accessibility proof was truncated", descriptor.product_name),
         ));
     }
     let nodes = &tree.nodes;
@@ -1032,10 +950,7 @@ fn exact_pixel_setup_checkbox(
         return Ok(None);
     }
     let window_frames = distinct_elements(
-        nodes
-            .iter()
-            .enumerate()
-            .filter(|(_, node)| node.role == "AXWindow"),
+        nodes.iter().enumerate().filter(|(_, node)| node.role == "AXWindow"),
         is_same_element,
     )
     .iter()
@@ -1108,20 +1023,16 @@ fn exact_pixel_setup_checkbox(
             )
         })?
         .to_rgba8();
-    let geometry = setup_geometry(
-        capture_frame,
-        *omnibox_frame,
-        (screenshot.width(), screenshot.height()),
-    )
-    .map_err(|cause| {
-        BrowserRefusal::new(
-            BrowserRefusalCode::BrowserWrongTargetRefused,
-            format!(
-                "{}'s setup screenshot geometry was refused: {cause}",
-                descriptor.product_name,
-            ),
-        )
-    })?;
+    let geometry =
+        setup_geometry(capture_frame, *omnibox_frame, (screenshot.width(), screenshot.height())).map_err(|cause| {
+            BrowserRefusal::new(
+                BrowserRefusalCode::BrowserWrongTargetRefused,
+                format!(
+                    "{}'s setup screenshot geometry was refused: {cause}",
+                    descriptor.product_name,
+                ),
+            )
+        })?;
     let matches = detect_checkbox_pixels(
         &screenshot,
         geometry.search,
@@ -1142,10 +1053,7 @@ fn press_pixel_checkbox(
     // background.
     let background = super::platform::guarded_attach_active();
     let click = |delivery: crate::input::mouse::WindowClickDelivery| -> anyhow::Result<()> {
-        if matches!(
-            delivery,
-            crate::input::mouse::WindowClickDelivery::Foreground
-        ) {
+        if matches!(delivery, crate::input::mouse::WindowClickDelivery::Foreground) {
             std::thread::sleep(Duration::from_millis(60));
             if crate::apps::frontmost_pid() != Some(pid) {
                 anyhow::bail!("the approved browser lost foreground before the setup click");
@@ -1184,9 +1092,7 @@ fn press_pixel_checkbox(
             }
             let refreshed = exact_pixel_setup_checkbox(pid, &current, window_id, descriptor, true)
                 .map_err(|error| anyhow::anyhow!(error.message))?
-                .ok_or_else(|| {
-                    anyhow::anyhow!("the exact setup checkbox disappeared before the click")
-                })?;
+                .ok_or_else(|| anyhow::anyhow!("the exact setup checkbox disappeared before the click"))?;
             if !checkbox.same_control_as(refreshed, 3.0) || checkbox.state != refreshed.state {
                 anyhow::bail!("the exact setup checkbox changed before the click");
             }
@@ -1194,10 +1100,7 @@ fn press_pixel_checkbox(
         })();
         release_actionable_nodes(&current.nodes);
         let refreshed = validation?;
-        if matches!(
-            delivery,
-            crate::input::mouse::WindowClickDelivery::Background
-        ) {
+        if matches!(delivery, crate::input::mouse::WindowClickDelivery::Background) {
             if !toggle_checkbox_by_keyboard(pid, window_id, descriptor) {
                 anyhow::bail!("the exact setup checkbox could not be toggled in the background");
             }
@@ -1229,19 +1132,12 @@ fn press_pixel_checkbox(
 /// focus and send Space to the browser's pid while its window is key inside
 /// the browser only. Works for a window on another Space, where a pointer
 /// event cannot land. The caller re-reads the checkbox state.
-fn toggle_checkbox_by_keyboard(
-    pid: i32,
-    window_id: u32,
-    descriptor: &BrowserSetupDescriptor,
-) -> bool {
+fn toggle_checkbox_by_keyboard(pid: i32, window_id: u32, descriptor: &BrowserSetupDescriptor) -> bool {
     let find = |tree: &TreeWalkResult| {
         let matches = tree
             .nodes
             .iter()
-            .filter(|node| {
-                node.role == "AXCheckBox"
-                    && node.title.as_deref() == Some(descriptor.checkbox_label)
-            })
+            .filter(|node| node.role == "AXCheckBox" && node.title.as_deref() == Some(descriptor.checkbox_label))
             .map(|node| node.element_ptr)
             .collect::<Vec<_>>();
         match matches.as_slice() {
@@ -1305,10 +1201,7 @@ fn remote_debugging_cleanup_required(enabled: bool, mutation_possible: bool) -> 
 
 impl SetupUiHandle {
     fn rollback_remote_debugging(&mut self, pid: i32, window_id: u32) -> bool {
-        if !remote_debugging_cleanup_required(
-            self.enabled_remote_debugging,
-            self.remote_debugging_mutation_possible,
-        ) {
+        if !remote_debugging_cleanup_required(self.enabled_remote_debugging, self.remote_debugging_mutation_possible) {
             return true;
         }
         let deadline = Instant::now() + SETUP_UI_UPDATE_TIMEOUT;
@@ -1324,8 +1217,7 @@ impl SetupUiHandle {
                         Ok(CheckboxState::Off) => Some(true),
                         Ok(CheckboxState::On) => {
                             if !pressed_rollback {
-                                let pressed =
-                                    unsafe { perform_action(element as AXUIElementRef, "AXPress") };
+                                let pressed = unsafe { perform_action(element as AXUIElementRef, "AXPress") };
                                 if pressed == kAXErrorSuccess {
                                     pressed_rollback = true;
                                     None
@@ -1335,8 +1227,7 @@ impl SetupUiHandle {
                             } else if uses_trusted_checkbox_fallback(self.descriptor.product)
                                 && !trusted_fallback_attempted
                             {
-                                let center =
-                                    unsafe { element_screen_center(element as AXUIElementRef) };
+                                let center = unsafe { element_screen_center(element as AXUIElementRef) };
                                 trusted_fallback_attempted = true;
                                 release_actionable_nodes(&tree.nodes);
                                 let Some((x, y)) = center else {
@@ -1344,25 +1235,19 @@ impl SetupUiHandle {
                                 };
                                 self.foregrounded_window = true;
                                 self.injected_global_input = true;
-                                let restored = crate::input::skylight::with_foreground_assist(
-                                    pid,
-                                    window_id,
-                                    || {
-                                        std::thread::sleep(Duration::from_millis(60));
-                                        if crate::apps::frontmost_pid() != Some(pid) {
-                                            anyhow::bail!(
-                                                "the approved browser lost foreground before the rollback click"
-                                            );
-                                        }
-                                        crate::input::mouse::click_at_xy_desktop_preserving_cursor(
-                                            PromptInput::Refuse,
-                                            x,
-                                            y,
-                                        )?;
-                                        std::thread::sleep(Duration::from_millis(60));
-                                        Ok(())
-                                    },
-                                )
+                                let restored = crate::input::skylight::with_foreground_assist(pid, window_id, || {
+                                    std::thread::sleep(Duration::from_millis(60));
+                                    if crate::apps::frontmost_pid() != Some(pid) {
+                                        anyhow::bail!("the approved browser lost foreground before the rollback click");
+                                    }
+                                    crate::input::mouse::click_at_xy_desktop_preserving_cursor(
+                                        PromptInput::Refuse,
+                                        x,
+                                        y,
+                                    )?;
+                                    std::thread::sleep(Duration::from_millis(60));
+                                    Ok(())
+                                })
                                 .unwrap_or(false);
                                 if !restored {
                                     return false;
@@ -1443,8 +1328,7 @@ impl SetupUiHandle {
     }
 
     pub fn abort(mut self, pid: i32, window_id: u32, error: BrowserRefusal) -> BrowserRefusal {
-        let enabled_remote_debugging =
-            self.enabled_remote_debugging || self.remote_debugging_mutation_possible;
+        let enabled_remote_debugging = self.enabled_remote_debugging || self.remote_debugging_mutation_possible;
         let restored_remote_debugging = self.rollback_remote_debugging(pid, window_id);
         let used_bounded_pixel_fallback = self.used_bounded_pixel_fallback;
         let opened_setup_page = self.opened_setup_page;
@@ -1469,11 +1353,7 @@ impl SetupUiHandle {
         }))
     }
 
-    pub fn close_for_success(
-        mut self,
-        pid: i32,
-        window_id: u32,
-    ) -> Result<Option<bool>, BrowserRefusal> {
+    pub fn close_for_success(mut self, pid: i32, window_id: u32) -> Result<Option<bool>, BrowserRefusal> {
         let Some(element) = self.close_button.take() else {
             return Ok(None);
         };
@@ -1522,11 +1402,7 @@ fn pending_setups() -> &'static Mutex<HashMap<PendingSetupKey, SetupUiHandle>> {
     PENDING.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
-pub fn retain_pending(
-    pid: i32,
-    window_id: u32,
-    handle: SetupUiHandle,
-) -> Result<(), BrowserRefusal> {
+pub fn retain_pending(pid: i32, window_id: u32, handle: SetupUiHandle) -> Result<(), BrowserRefusal> {
     let mut pending = pending_setups().lock().unwrap();
     if pending.contains_key(&(pid, window_id)) {
         drop(pending);
@@ -1644,17 +1520,17 @@ fn set_remote_debugging(
                                 descriptor.product_name
                             )
                         };
-                        return Err(BrowserRefusal::new(
-                            BrowserRefusalCode::BrowserWrongTargetRefused,
-                            reason,
-                        )
-                        .with_detail(serde_json::json!({
-                            "setup_side_effects": {
-                                "opened_setup_page": "unknown",
-                                "closed_setup_page": false,
-                                "enabled_remote_debugging": false,
-                            }
-                        })));
+                        return Err(
+                            BrowserRefusal::new(BrowserRefusalCode::BrowserWrongTargetRefused, reason).with_detail(
+                                serde_json::json!({
+                                    "setup_side_effects": {
+                                        "opened_setup_page": "unknown",
+                                        "closed_setup_page": false,
+                                        "enabled_remote_debugging": false,
+                                    }
+                                }),
+                            ),
+                        );
                     }
                     Err(error) => {
                         release_actionable_nodes(&initial.nodes);
@@ -1711,9 +1587,7 @@ fn set_remote_debugging(
                 ));
             }
             handle.focused_setup_address_field = true;
-            let wrote_url = unsafe {
-                set_string_attr(omnibox as AXUIElementRef, "AXValue", descriptor.setup_url)
-            };
+            let wrote_url = unsafe { set_string_attr(omnibox as AXUIElementRef, "AXValue", descriptor.setup_url) };
             if wrote_url != kAXErrorSuccess {
                 release_actionable_nodes(&created.nodes);
                 return Err(handle.abort(
@@ -1734,9 +1608,8 @@ fn set_remote_debugging(
                 .nodes
                 .iter()
                 .any(|node| node.element_ptr == omnibox && has_action(node, "AXConfirm"));
-            let confirmed = can_confirm
-                && unsafe { perform_action(omnibox as AXUIElementRef, "AXConfirm") }
-                    == kAXErrorSuccess;
+            let confirmed =
+                can_confirm && unsafe { perform_action(omnibox as AXUIElementRef, "AXConfirm") } == kAXErrorSuccess;
             unsafe { CFRetain(omnibox as CFTypeRef) };
             release_actionable_nodes(&created.nodes);
             if !exact_value {
@@ -1761,12 +1634,10 @@ fn set_remote_debugging(
                 let tree = walk_tree(pid, Some(window_id), None);
                 let shown = tree.nodes.iter().any(|node| {
                     node.role == "AXWindow"
-                        && node.title.as_deref().is_some_and(|title| {
-                            descriptor
-                                .page_titles
-                                .iter()
-                                .any(|page| title.starts_with(page))
-                        })
+                        && node
+                            .title
+                            .as_deref()
+                            .is_some_and(|title| descriptor.page_titles.iter().any(|page| title.starts_with(page)))
                 });
                 release_actionable_nodes(&tree.nodes);
                 shown
@@ -1824,8 +1695,7 @@ fn set_remote_debugging(
                 match suggestion {
                     Ok(Some((popup, suggestion))) => {
                         unsafe { CFRelease(omnibox as CFTypeRef) };
-                        let navigation =
-                            unsafe { perform_action(suggestion as AXUIElementRef, "AXPress") };
+                        let navigation = unsafe { perform_action(suggestion as AXUIElementRef, "AXPress") };
                         release_actionable_nodes(&popup.nodes);
                         if navigation != kAXErrorSuccess {
                             return Err(handle.abort(
@@ -1844,92 +1714,60 @@ fn set_remote_debugging(
                     Ok(None) => {
                         handle.foregrounded_window = true;
                         handle.injected_global_input = true;
-                        let navigated = crate::input::skylight::with_foreground_assist(
-                            pid,
-                            window_id,
-                            || {
-                                std::thread::sleep(Duration::from_millis(60));
-                                if crate::apps::frontmost_pid() != Some(pid) {
-                                    anyhow::bail!(
-                                        "the approved browser lost foreground before setup navigation"
-                                    );
-                                }
-                                let exact_value = unsafe {
-                                    copy_string_attr(omnibox as AXUIElementRef, "AXValue")
-                                }
-                                .is_some_and(|value| {
-                                    value.trim().eq_ignore_ascii_case(descriptor.setup_url)
-                                });
-                                if !exact_value {
-                                    anyhow::bail!(
-                                        "the exact address field no longer contained the fixed setup URL"
-                                    );
-                                }
-                                let focused = unsafe {
-                                    perform_action(omnibox as AXUIElementRef, "AXPress")
-                                };
-                                if focused != kAXErrorSuccess {
-                                    anyhow::bail!(
-                                        "the exact address field became stale before setup navigation"
-                                    );
-                                }
-                                let _ = unsafe {
-                                    set_bool_attr_true(omnibox as AXUIElementRef, "AXFocused")
-                                };
-                                std::thread::sleep(Duration::from_millis(60));
-                                let focused_element = unsafe { focused_element_of_pid(pid) };
-                                let exact_focus = focused_element.is_some_and(|element| {
-                                    let matches = is_same_element(element as usize, omnibox);
-                                    unsafe { CFRelease(element as CFTypeRef) };
-                                    matches
-                                });
-                                if !exact_focus {
-                                    anyhow::bail!(
-                                        "the exact address field did not own keyboard focus"
-                                    );
-                                }
-                                crate::input::keyboard::press_key_global(
-                                    PromptInput::Refuse,
-                                    "a",
-                                    &["cmd"],
-                                )?;
-                                std::thread::sleep(Duration::from_millis(30));
-                                crate::input::keyboard::type_text(pid, descriptor.setup_url)?;
-                                // The omnibox applies queued keystrokes
-                                // asynchronously; a single fixed-delay read
-                                // can observe a prefix of the URL. Poll the
-                                // exact value within a bound before refusing.
-                                let typed = await_exact_value(
-                                    || unsafe {
-                                        copy_string_attr(omnibox as AXUIElementRef, "AXValue")
-                                    },
-                                    descriptor.setup_url,
-                                    TYPED_URL_SETTLE_TIMEOUT,
-                                    Duration::from_millis(50),
+                        let navigated = crate::input::skylight::with_foreground_assist(pid, window_id, || {
+                            std::thread::sleep(Duration::from_millis(60));
+                            if crate::apps::frontmost_pid() != Some(pid) {
+                                anyhow::bail!("the approved browser lost foreground before setup navigation");
+                            }
+                            let exact_value = unsafe { copy_string_attr(omnibox as AXUIElementRef, "AXValue") }
+                                .is_some_and(|value| value.trim().eq_ignore_ascii_case(descriptor.setup_url));
+                            if !exact_value {
+                                anyhow::bail!("the exact address field no longer contained the fixed setup URL");
+                            }
+                            let focused = unsafe { perform_action(omnibox as AXUIElementRef, "AXPress") };
+                            if focused != kAXErrorSuccess {
+                                anyhow::bail!("the exact address field became stale before setup navigation");
+                            }
+                            let _ = unsafe { set_bool_attr_true(omnibox as AXUIElementRef, "AXFocused") };
+                            std::thread::sleep(Duration::from_millis(60));
+                            let focused_element = unsafe { focused_element_of_pid(pid) };
+                            let exact_focus = focused_element.is_some_and(|element| {
+                                let matches = is_same_element(element as usize, omnibox);
+                                unsafe { CFRelease(element as CFTypeRef) };
+                                matches
+                            });
+                            if !exact_focus {
+                                anyhow::bail!("the exact address field did not own keyboard focus");
+                            }
+                            crate::input::keyboard::press_key_global(PromptInput::Refuse, "a", &["cmd"])?;
+                            std::thread::sleep(Duration::from_millis(30));
+                            crate::input::keyboard::type_text(pid, descriptor.setup_url)?;
+                            // The omnibox applies queued keystrokes
+                            // asynchronously; a single fixed-delay read
+                            // can observe a prefix of the URL. Poll the
+                            // exact value within a bound before refusing.
+                            let typed = await_exact_value(
+                                || unsafe { copy_string_attr(omnibox as AXUIElementRef, "AXValue") },
+                                descriptor.setup_url,
+                                TYPED_URL_SETTLE_TIMEOUT,
+                                Duration::from_millis(50),
+                            );
+                            if let Err(observed) = typed {
+                                anyhow::bail!(
+                                    "trusted setup typing did not retain the fixed URL (observed {} of {} characters)",
+                                    observed.map_or(0, |value| value.trim().chars().count()),
+                                    descriptor.setup_url.chars().count()
                                 );
-                                if let Err(observed) = typed {
-                                    anyhow::bail!(
-                                        "trusted setup typing did not retain the fixed URL (observed {} of {} characters)",
-                                        observed.map_or(0, |value| value.trim().chars().count()),
-                                        descriptor.setup_url.chars().count()
-                                    );
-                                }
-                                crate::input::keyboard::press_key_global(
-                                    PromptInput::Refuse,
-                                    "return",
-                                    &[],
-                                )?;
-                                std::thread::sleep(Duration::from_millis(100));
-                                Ok(())
-                            },
-                        )
+                            }
+                            crate::input::keyboard::press_key_global(PromptInput::Refuse, "return", &[])?;
+                            std::thread::sleep(Duration::from_millis(100));
+                            Ok(())
+                        })
                         .and_then(|fronted| {
                             if fronted {
                                 Ok(())
                             } else {
-                                Err(anyhow::anyhow!(
-                                    "the bounded setup foreground assist was unavailable"
-                                ))
+                                Err(anyhow::anyhow!("the bounded setup foreground assist was unavailable"))
                             }
                         });
                         unsafe { CFRelease(omnibox as CFTypeRef) };
@@ -1968,9 +1806,7 @@ fn set_remote_debugging(
     let deadline = budget.step(EXISTING_PROFILE_SETUP_READY_TIMEOUT);
     loop {
         let mut tree = walk_tree(pid, Some(window_id), None);
-        if super::platform::guarded_attach_active()
-            && !tree.nodes.iter().any(|node| node.role == "AXCheckBox")
-        {
+        if super::platform::guarded_attach_active() && !tree.nodes.iter().any(|node| node.role == "AXCheckBox") {
             // A page loaded while Chrome is on another Space can be missing
             // from the window-scoped walk; the application walk reaches it.
             let app_tree = walk_tree(pid, None, None);
@@ -1987,10 +1823,7 @@ fn set_remote_debugging(
                 let value = unsafe { copy_binary_attr(element as AXUIElementRef, "AXValue") };
                 match checkbox_state(value) {
                     Ok(state) if (state == CheckboxState::On) == desired_enabled => {
-                        if desired_enabled
-                            && (handle.enable_attempted
-                                || handle.remote_debugging_mutation_possible)
-                        {
+                        if desired_enabled && (handle.enable_attempted || handle.remote_debugging_mutation_possible) {
                             handle.enabled_remote_debugging = true;
                         } else if !desired_enabled {
                             handle.enabled_remote_debugging = false;
@@ -2003,14 +1836,17 @@ fn set_remote_debugging(
                         if !handle.enable_attempted {
                             handle.enable_attempted = true;
                             handle.remote_debugging_mutation_possible = true;
-                            let pressed =
-                                unsafe { perform_action(element as AXUIElementRef, "AXPress") };
+                            let pressed = unsafe { perform_action(element as AXUIElementRef, "AXPress") };
                             release_actionable_nodes(&tree.nodes);
                             if pressed != kAXErrorSuccess {
-                                return Err(handle.abort(pid, window_id, BrowserRefusal::new(
-                                    BrowserRefusalCode::BrowserWrongTargetRefused,
-                                    "the exact remote-debugging checkbox became stale before AXPress",
-                                )));
+                                return Err(handle.abort(
+                                    pid,
+                                    window_id,
+                                    BrowserRefusal::new(
+                                        BrowserRefusalCode::BrowserWrongTargetRefused,
+                                        "the exact remote-debugging checkbox became stale before AXPress",
+                                    ),
+                                ));
                             }
                             continue;
                         }
@@ -2018,8 +1854,7 @@ fn set_remote_debugging(
                         if uses_trusted_checkbox_fallback(descriptor.product)
                             && !handle.trusted_checkbox_fallback_attempted
                         {
-                            let center =
-                                unsafe { element_screen_center(element as AXUIElementRef) };
+                            let center = unsafe { element_screen_center(element as AXUIElementRef) };
                             handle.trusted_checkbox_fallback_attempted = true;
                             release_actionable_nodes(&tree.nodes);
                             let Some((x, y)) = center else {
@@ -2034,25 +1869,15 @@ fn set_remote_debugging(
                             };
                             handle.foregrounded_window = true;
                             handle.injected_global_input = true;
-                            let clicked = crate::input::skylight::with_foreground_assist(
-                                pid,
-                                window_id,
-                                || {
-                                    std::thread::sleep(Duration::from_millis(60));
-                                    if crate::apps::frontmost_pid() != Some(pid) {
-                                        anyhow::bail!(
-                                            "the approved browser lost foreground before the setup click"
-                                        );
-                                    }
-                                    crate::input::mouse::click_at_xy_desktop_preserving_cursor(
-                                        PromptInput::Refuse,
-                                        x,
-                                        y,
-                                    )?;
-                                    std::thread::sleep(Duration::from_millis(60));
-                                    Ok(())
-                                },
-                            )
+                            let clicked = crate::input::skylight::with_foreground_assist(pid, window_id, || {
+                                std::thread::sleep(Duration::from_millis(60));
+                                if crate::apps::frontmost_pid() != Some(pid) {
+                                    anyhow::bail!("the approved browser lost foreground before the setup click");
+                                }
+                                crate::input::mouse::click_at_xy_desktop_preserving_cursor(PromptInput::Refuse, x, y)?;
+                                std::thread::sleep(Duration::from_millis(60));
+                                Ok(())
+                            })
                             .and_then(|fronted| {
                                 if fronted {
                                     Ok(())
@@ -2087,87 +1912,83 @@ fn set_remote_debugging(
                     }
                 }
             }
-            Ok(None) => match exact_pixel_setup_checkbox(
-                pid,
-                &tree,
-                window_id,
-                descriptor,
-                handle.setup_navigation_committed,
-            ) {
-                Ok(Some(checkbox)) if (checkbox.state == CheckboxState::On) == desired_enabled => {
-                    handle.used_bounded_pixel_fallback = true;
-                    if handle
-                        .pixel_checkbox
-                        .is_some_and(|original| !original.same_control_as(checkbox, 3.0))
-                    {
-                        release_actionable_nodes(&tree.nodes);
-                        return Err(handle.abort(
-                            pid,
-                            window_id,
-                            BrowserRefusal::new(
-                                BrowserRefusalCode::BrowserWrongTargetRefused,
-                                format!(
-                                    "the exact {} remote-debugging checkbox changed identity after the setup click",
-                                    descriptor.product_name
-                                ),
-                            ),
-                        ));
-                    }
-                    if desired_enabled && handle.remote_debugging_mutation_possible {
-                        handle.enabled_remote_debugging = true;
-                    } else if !desired_enabled {
-                        handle.enabled_remote_debugging = false;
-                        handle.remote_debugging_mutation_possible = false;
-                    }
-                    release_actionable_nodes(&tree.nodes);
-                    return Ok(handle);
-                }
-                Ok(Some(checkbox))
-                    if pixel_checkbox_click_allowed(
-                        handle.pixel_checkbox_attempts,
-                        handle.last_pixel_checkbox_attempt,
-                        Instant::now(),
-                        handle.pixel_checkbox,
-                        checkbox,
-                    ) =>
-                {
-                    handle.pixel_checkbox_attempts += 1;
-                    handle.last_pixel_checkbox_attempt = Some(Instant::now());
-                    handle.remote_debugging_mutation_possible = true;
-                    handle.pixel_checkbox.get_or_insert(checkbox);
-                    handle.used_bounded_pixel_fallback = true;
-                    release_actionable_nodes(&tree.nodes);
-                    handle.injected_global_input = true;
-                    match press_pixel_checkbox(
-                        pid,
-                        window_id,
-                        checkbox,
-                        descriptor,
-                        handle.setup_navigation_committed,
-                    ) {
-                        Ok(fronted) => handle.foregrounded_window |= fronted,
-                        Err(error) => {
+            Ok(None) => {
+                match exact_pixel_setup_checkbox(pid, &tree, window_id, descriptor, handle.setup_navigation_committed) {
+                    Ok(Some(checkbox)) if (checkbox.state == CheckboxState::On) == desired_enabled => {
+                        handle.used_bounded_pixel_fallback = true;
+                        if handle
+                            .pixel_checkbox
+                            .is_some_and(|original| !original.same_control_as(checkbox, 3.0))
+                        {
+                            release_actionable_nodes(&tree.nodes);
                             return Err(handle.abort(
                                 pid,
                                 window_id,
                                 BrowserRefusal::new(
                                     BrowserRefusalCode::BrowserWrongTargetRefused,
                                     format!(
-                                        "could not toggle the exact {} remote-debugging checkbox: {error}",
+                                        "the exact {} remote-debugging checkbox changed identity after the setup click",
                                         descriptor.product_name
                                     ),
                                 ),
                             ));
                         }
+                        if desired_enabled && handle.remote_debugging_mutation_possible {
+                            handle.enabled_remote_debugging = true;
+                        } else if !desired_enabled {
+                            handle.enabled_remote_debugging = false;
+                            handle.remote_debugging_mutation_possible = false;
+                        }
+                        release_actionable_nodes(&tree.nodes);
+                        return Ok(handle);
                     }
-                    continue;
+                    Ok(Some(checkbox))
+                        if pixel_checkbox_click_allowed(
+                            handle.pixel_checkbox_attempts,
+                            handle.last_pixel_checkbox_attempt,
+                            Instant::now(),
+                            handle.pixel_checkbox,
+                            checkbox,
+                        ) =>
+                    {
+                        handle.pixel_checkbox_attempts += 1;
+                        handle.last_pixel_checkbox_attempt = Some(Instant::now());
+                        handle.remote_debugging_mutation_possible = true;
+                        handle.pixel_checkbox.get_or_insert(checkbox);
+                        handle.used_bounded_pixel_fallback = true;
+                        release_actionable_nodes(&tree.nodes);
+                        handle.injected_global_input = true;
+                        match press_pixel_checkbox(
+                            pid,
+                            window_id,
+                            checkbox,
+                            descriptor,
+                            handle.setup_navigation_committed,
+                        ) {
+                            Ok(fronted) => handle.foregrounded_window |= fronted,
+                            Err(error) => {
+                                return Err(handle.abort(
+                                    pid,
+                                    window_id,
+                                    BrowserRefusal::new(
+                                        BrowserRefusalCode::BrowserWrongTargetRefused,
+                                        format!(
+                                            "could not toggle the exact {} remote-debugging checkbox: {error}",
+                                            descriptor.product_name
+                                        ),
+                                    ),
+                                ));
+                            }
+                        }
+                        continue;
+                    }
+                    Ok(Some(_)) | Ok(None) => release_actionable_nodes(&tree.nodes),
+                    Err(error) => {
+                        release_actionable_nodes(&tree.nodes);
+                        return Err(handle.abort(pid, window_id, error));
+                    }
                 }
-                Ok(Some(_)) | Ok(None) => release_actionable_nodes(&tree.nodes),
-                Err(error) => {
-                    release_actionable_nodes(&tree.nodes);
-                    return Err(handle.abort(pid, window_id, error));
-                }
-            },
+            }
             Err(error) => {
                 release_actionable_nodes(&tree.nodes);
                 return Err(handle.abort(pid, window_id, error));
@@ -2198,11 +2019,7 @@ pub fn enable(
     set_remote_debugging(pid, window_id, descriptor, true)
 }
 
-pub fn disable(
-    pid: i32,
-    window_id: u32,
-    descriptor: &'static BrowserSetupDescriptor,
-) -> Result<bool, BrowserRefusal> {
+pub fn disable(pid: i32, window_id: u32, descriptor: &'static BrowserSetupDescriptor) -> Result<bool, BrowserRefusal> {
     let handle = set_remote_debugging(pid, window_id, descriptor, false)?;
     Ok(handle.close().unwrap_or(false))
 }
@@ -2220,10 +2037,7 @@ mod tests {
     fn setup_ui_steps_allow_slow_browsers_within_the_overall_setup_budget() {
         // Brave with ~40 tabs took ~2.8 s to expose a new tab in the AX tree.
         assert!(SETUP_UI_UPDATE_TIMEOUT >= Duration::from_secs(5));
-        assert!(
-            SETUP_UI_UPDATE_TIMEOUT
-                <= ramulus_computer_core::browser::EXISTING_PROFILE_SETUP_READY_TIMEOUT
-        );
+        assert!(SETUP_UI_UPDATE_TIMEOUT <= ramulus_computer_core::browser::EXISTING_PROFILE_SETUP_READY_TIMEOUT);
     }
 
     #[test]
@@ -2248,10 +2062,7 @@ mod tests {
         assert_eq!(clock, overall);
         // A step that starts after the budget is spent gets no time.
         let late = overall + Duration::from_secs(1);
-        assert_eq!(
-            step_deadline(overall, late, SETUP_UI_UPDATE_TIMEOUT),
-            overall
-        );
+        assert_eq!(step_deadline(overall, late, SETUP_UI_UPDATE_TIMEOUT), overall);
     }
 
     #[test]
@@ -2263,9 +2074,7 @@ mod tests {
 
     #[test]
     fn trusted_checkbox_fallback_is_limited_to_edge_and_brave() {
-        assert!(uses_trusted_checkbox_fallback(
-            BrowserProduct::MicrosoftEdge
-        ));
+        assert!(uses_trusted_checkbox_fallback(BrowserProduct::MicrosoftEdge));
         assert!(uses_trusted_checkbox_fallback(BrowserProduct::Brave));
         for product in [
             BrowserProduct::GoogleChrome,
@@ -2348,10 +2157,7 @@ mod tests {
             .map(|element| tree_node("AXButton", Some("New Tab"), element.0 as usize, 1))
             .collect::<Vec<_>>();
 
-        assert_eq!(
-            new_tab_button(&nodes, chrome()).unwrap(),
-            elements[0].0 as usize
-        );
+        assert_eq!(new_tab_button(&nodes, chrome()).unwrap(), elements[0].0 as usize);
     }
 
     #[test]
@@ -2453,14 +2259,8 @@ mod tests {
         };
         // Sanity: an unchanged decoy makes the row ambiguous.
         assert!(decoy(&|_| {}).is_err());
-        assert_eq!(
-            decoy(&|node| node.parent_element_index = Some(4)).unwrap(),
-            Some(106)
-        );
-        assert_eq!(
-            decoy(&|node| node.in_web_content = true).unwrap(),
-            Some(106)
-        );
+        assert_eq!(decoy(&|node| node.parent_element_index = Some(4)).unwrap(), Some(106));
+        assert_eq!(decoy(&|node| node.in_web_content = true).unwrap(), Some(106));
         assert_eq!(
             decoy(&|node| node.actions = vec!["AXShowMenu".to_owned()]).unwrap(),
             Some(106)
@@ -2523,16 +2323,10 @@ mod tests {
         // The bubble may come before or after the tab strip in the walk.
         let mut after_strip = localized_tab_strip();
         after_strip.extend(bubble.iter().cloned());
-        assert_eq!(
-            structural_new_tab_button(&after_strip, same).unwrap(),
-            Some(106)
-        );
+        assert_eq!(structural_new_tab_button(&after_strip, same).unwrap(), Some(106));
         let mut before_strip = localized_tab_strip();
         before_strip.splice(1..1, bubble);
-        assert_eq!(
-            structural_new_tab_button(&before_strip, same).unwrap(),
-            Some(106)
-        );
+        assert_eq!(structural_new_tab_button(&before_strip, same).unwrap(), Some(106));
     }
 
     #[test]
@@ -2571,10 +2365,7 @@ mod tests {
         after.push(tree_node("AXButton", Some("静音"), 21, 3));
         let mut partial = tree(after);
         partial.truncated = true;
-        assert_eq!(
-            new_tab_close_button(&before, &partial, chrome()).unwrap(),
-            None
-        );
+        assert_eq!(new_tab_close_button(&before, &partial, chrome()).unwrap(), None);
     }
 
     #[test]
@@ -2615,8 +2406,7 @@ mod tests {
         after.push(tree_node("AXButton", Some("新标签页"), 30, 1));
 
         assert_eq!(
-            select_new_tab_close_button(&before, &after, |left, right| left == right, chrome())
-                .unwrap(),
+            select_new_tab_close_button(&before, &after, |left, right| left == right, chrome()).unwrap(),
             Some(21)
         );
 
@@ -2644,10 +2434,7 @@ mod tests {
         address.value = Some("https://example.com/".to_owned());
         let mut find_bar = omnibox.clone();
         find_bar.title = Some("查找".to_owned());
-        assert!(!omnibox_reads_setup_url(
-            &[address.clone(), find_bar.clone()],
-            chrome()
-        ));
+        assert!(!omnibox_reads_setup_url(&[address.clone(), find_bar.clone()], chrome()));
         assert!(!native_setup_page_proven(
             &[address.clone(), find_bar.clone()],
             chrome()
@@ -2676,17 +2463,9 @@ mod tests {
         omnibox.element_ptr = field.0 as usize;
         let mut hidden = node("AXTextField", None, None, &["AXShowMenu", "AXConfirm"]);
         hidden.element_ptr = other.0 as usize;
-        let mut tab = tree_node(
-            "AXRadioButton",
-            Some(chrome().page_titles[0]),
-            other.0 as usize,
-            1,
-        );
+        let mut tab = tree_node("AXRadioButton", Some(chrome().page_titles[0]), other.0 as usize, 1);
         tab.selected = Some(true);
-        assert!(omnibox_reads_setup_url(
-            &[omnibox.clone(), hidden.clone()],
-            chrome()
-        ));
+        assert!(omnibox_reads_setup_url(&[omnibox.clone(), hidden.clone()], chrome()));
         assert!(native_setup_page_proven(&[omnibox, hidden, tab], chrome()));
     }
 
@@ -2702,10 +2481,7 @@ mod tests {
         let mut page_field = node("AXTextField", Some("搜索"), None, &["AXPress"]);
         page_field.element_ptr = 31;
         page_field.in_web_content = true;
-        assert_eq!(
-            unique_omnibox(&[omnibox.clone(), page_field], chrome()).unwrap(),
-            30
-        );
+        assert_eq!(unique_omnibox(&[omnibox.clone(), page_field], chrome()).unwrap(), 30);
 
         // Two distinct native fields refuse; real elements, because
         // distinct_elements compares them with CFEqual.
@@ -2746,9 +2522,7 @@ mod tests {
             );
             nodes.push(tree_node(role, Some(label), distinct.0 as usize, 1));
             assert_eq!(
-                unique_actionable(&nodes, role, label, "AXPress")
-                    .unwrap_err()
-                    .code,
+                unique_actionable(&nodes, role, label, "AXPress").unwrap_err().code,
                 BrowserRefusalCode::BrowserWrongTargetRefused
             );
         }
@@ -2759,21 +2533,11 @@ mod tests {
         let first = ApplicationElement::new(std::process::id() as i32);
         let repeated = ApplicationElement::new(std::process::id() as i32);
         let distinct = ApplicationElement::new(std::process::id() as i32 + 1);
-        let mut omnibox = tree_node(
-            "AXTextField",
-            Some("Address and search bar"),
-            first.0 as usize,
-            1,
-        );
+        let mut omnibox = tree_node("AXTextField", Some("Address and search bar"), first.0 as usize, 1);
         omnibox.value = Some(chrome().setup_url.into());
         let mut repeated_omnibox = omnibox.clone();
         repeated_omnibox.element_ptr = repeated.0 as usize;
-        let mut tab = tree_node(
-            "AXRadioButton",
-            Some(chrome().page_titles[0]),
-            first.0 as usize,
-            1,
-        );
+        let mut tab = tree_node("AXRadioButton", Some(chrome().page_titles[0]), first.0 as usize, 1);
         tab.selected = Some(true);
         let mut repeated_tab = tab.clone();
         repeated_tab.element_ptr = repeated.0 as usize;
@@ -2795,24 +2559,13 @@ mod tests {
                 Some(chrome().setup_url),
                 &["AXPress"],
             ),
-            node(
-                "AXCheckBox",
-                Some(chrome().checkbox_label),
-                None,
-                &["AXPress"],
-            ),
+            node("AXCheckBox", Some(chrome().checkbox_label), None, &["AXPress"]),
         ];
-        assert_eq!(
-            exact_setup_checkbox(&tree(nodes.clone()), chrome()).unwrap(),
-            Some(7)
-        );
+        assert_eq!(exact_setup_checkbox(&tree(nodes.clone()), chrome()).unwrap(), Some(7));
 
         let mut wrong_url = nodes.clone();
         wrong_url[2].value = Some("https://example.test/".to_owned());
-        assert_eq!(
-            exact_setup_checkbox(&tree(wrong_url), chrome()).unwrap(),
-            None
-        );
+        assert_eq!(exact_setup_checkbox(&tree(wrong_url), chrome()).unwrap(), None);
     }
 
     #[test]
@@ -2832,12 +2585,7 @@ mod tests {
             node("AXHeading", Some(chrome().page_heading), None, &[]),
             field(),
             field(),
-            node(
-                "AXCheckBox",
-                Some(chrome().checkbox_label),
-                None,
-                &["AXPress"],
-            ),
+            node("AXCheckBox", Some(chrome().checkbox_label), None, &["AXPress"]),
         ];
         nodes[2].element_ptr = first.0 as usize;
         nodes[3].element_ptr = second.0 as usize;
@@ -2857,25 +2605,13 @@ mod tests {
                 Some(chrome().setup_url),
                 &["AXPress"],
             ),
-            node(
-                "AXCheckBox",
-                Some(chrome().checkbox_label),
-                None,
-                &["AXPress"],
-            ),
-            node(
-                "AXCheckBox",
-                Some(chrome().checkbox_label),
-                None,
-                &["AXPress"],
-            ),
+            node("AXCheckBox", Some(chrome().checkbox_label), None, &["AXPress"]),
+            node("AXCheckBox", Some(chrome().checkbox_label), None, &["AXPress"]),
         ];
         nodes[3].element_ptr = first.0 as usize;
         nodes[4].element_ptr = second.0 as usize;
         assert_eq!(
-            exact_setup_checkbox(&tree(nodes), chrome())
-                .unwrap_err()
-                .code,
+            exact_setup_checkbox(&tree(nodes), chrome()).unwrap_err().code,
             BrowserRefusalCode::BrowserWrongTargetRefused
         );
     }
@@ -2954,12 +2690,7 @@ mod tests {
             Some(chrome().setup_url),
             &["AXPress"],
         );
-        let mut selected_tab = node(
-            "AXRadioButton",
-            Some(chrome().page_titles[0]),
-            Some("1"),
-            &["AXPress"],
-        );
+        let mut selected_tab = node("AXRadioButton", Some(chrome().page_titles[0]), Some("1"), &["AXPress"]);
         selected_tab.selected = Some(true);
         assert!(native_setup_page_proven(
             &[omnibox.clone(), selected_tab.clone()],
@@ -2967,10 +2698,7 @@ mod tests {
         ));
 
         selected_tab.selected = Some(false);
-        assert!(!native_setup_page_proven(
-            &[omnibox.clone(), selected_tab],
-            chrome()
-        ));
+        assert!(!native_setup_page_proven(&[omnibox.clone(), selected_tab], chrome()));
         let mut wrong_url = omnibox;
         wrong_url.value = Some("https://example.test/".to_owned());
         assert!(!native_setup_page_proven(&[wrong_url], chrome()));
@@ -2986,12 +2714,7 @@ mod tests {
                     &["AXPress"],
                 ),
                 {
-                    let mut tab = node(
-                        "AXRadioButton",
-                        Some(chrome().page_titles[0]),
-                        Some("1"),
-                        &["AXPress"],
-                    );
+                    let mut tab = node("AXRadioButton", Some(chrome().page_titles[0]), Some("1"), &["AXPress"]);
                     tab.selected = Some(true);
                     tab
                 },
@@ -3015,11 +2738,9 @@ mod tests {
             window_scope: Some(crate::ax::WindowScope::Matched),
             ax_enumeration: None,
         };
-        assert!(
-            exact_pixel_setup_checkbox(0, &truncated, 0, chrome(), false)
-                .unwrap()
-                .is_none()
-        );
+        assert!(exact_pixel_setup_checkbox(0, &truncated, 0, chrome(), false)
+            .unwrap()
+            .is_none());
         assert_eq!(
             exact_pixel_setup_checkbox(0, &truncated, 0, chrome(), true)
                 .unwrap_err()
@@ -3034,14 +2755,7 @@ mod tests {
 
     #[test]
     fn only_the_setup_url_in_the_omnibox_makes_the_page_part_of_the_proof() {
-        let omnibox = |url: &str| {
-            node(
-                "AXTextField",
-                Some("Address and search bar"),
-                Some(url),
-                &["AXPress"],
-            )
-        };
+        let omnibox = |url: &str| node("AXTextField", Some("Address and search bar"), Some(url), &["AXPress"]);
         assert!(omnibox_reads_setup_url(
             &[omnibox(" CHROME://inspect/#remote-debugging ")],
             chrome()
@@ -3049,12 +2763,7 @@ mod tests {
         assert!(!omnibox_reads_setup_url(
             &[
                 omnibox("https://example.com/"),
-                node(
-                    "AXWebArea",
-                    Some("Inspect with Chrome Developer Tools"),
-                    None,
-                    &[]
-                )
+                node("AXWebArea", Some("Inspect with Chrome Developer Tools"), None, &[])
             ],
             chrome()
         ));
@@ -3063,8 +2772,7 @@ mod tests {
 
     #[test]
     fn pixel_checkbox_detector_distinguishes_off_and_on() {
-        let mut unchecked =
-            image::RgbaImage::from_pixel(400, 250, image::Rgba([255, 255, 255, 255]));
+        let mut unchecked = image::RgbaImage::from_pixel(400, 250, image::Rgba([255, 255, 255, 255]));
         for coordinate in 100..=112 {
             unchecked.put_pixel(coordinate, 80, image::Rgba([120, 120, 120, 255]));
             unchecked.put_pixel(coordinate, 92, image::Rgba([120, 120, 120, 255]));
@@ -3228,17 +2936,10 @@ mod tests {
                 image.put_pixel(left + coordinate, 80, image::Rgba([120, 120, 120, 255]));
                 image.put_pixel(left + coordinate, 92, image::Rgba([120, 120, 120, 255]));
                 image.put_pixel(left, 80 + coordinate, image::Rgba([120, 120, 120, 255]));
-                image.put_pixel(
-                    left + 12,
-                    80 + coordinate,
-                    image::Rgba([120, 120, 120, 255]),
-                );
+                image.put_pixel(left + 12, 80 + coordinate, image::Rgba([120, 120, 120, 255]));
             }
         }
-        assert_eq!(
-            detect_checkbox_pixels(&image, (50, 50, 200, 150), 1.0).len(),
-            2
-        );
+        assert_eq!(detect_checkbox_pixels(&image, (50, 50, 200, 150), 1.0).len(), 2);
     }
 
     #[test]
@@ -3271,21 +2972,12 @@ mod tests {
     #[test]
     fn pixel_checkbox_detector_enforces_bounded_zoom_geometry() {
         fn outlined_box(side: u32) -> image::RgbaImage {
-            let mut image =
-                image::RgbaImage::from_pixel(100, 100, image::Rgba([255, 255, 255, 255]));
+            let mut image = image::RgbaImage::from_pixel(100, 100, image::Rgba([255, 255, 255, 255]));
             for coordinate in 0..side {
                 image.put_pixel(20 + coordinate, 20, image::Rgba([120, 120, 120, 255]));
-                image.put_pixel(
-                    20 + coordinate,
-                    20 + side - 1,
-                    image::Rgba([120, 120, 120, 255]),
-                );
+                image.put_pixel(20 + coordinate, 20 + side - 1, image::Rgba([120, 120, 120, 255]));
                 image.put_pixel(20, 20 + coordinate, image::Rgba([120, 120, 120, 255]));
-                image.put_pixel(
-                    20 + side - 1,
-                    20 + coordinate,
-                    image::Rgba([120, 120, 120, 255]),
-                );
+                image.put_pixel(20 + side - 1, 20 + coordinate, image::Rgba([120, 120, 120, 255]));
             }
             image
         }
@@ -3306,10 +2998,7 @@ mod tests {
         assert_eq!(geometry.scale_x, 2.0);
         assert_eq!(geometry.scale_y, 2.0);
         assert_eq!(geometry.search, (120, 140, 320, 380));
-        assert_eq!(
-            pixel_to_screen(frame, (212, 172), geometry),
-            (6.0, 136.0, 106.0, 86.0)
-        );
+        assert_eq!(pixel_to_screen(frame, (212, 172), geometry), (6.0, 136.0, 106.0, 86.0));
 
         assert!(setup_geometry(frame, omnibox, (800, 400)).is_err());
         assert!(setup_geometry([0.0, 0.0, 0.0, 250.0], omnibox, (800, 500)).is_err());
@@ -3325,11 +3014,9 @@ mod tests {
             scale_x: 1.0,
             scale_y: 1.0,
         };
-        assert!(
-            unique_pixel_checkbox(&[], [0.0, 0.0, 400.0, 250.0], geometry, chrome())
-                .unwrap()
-                .is_none()
-        );
+        assert!(unique_pixel_checkbox(&[], [0.0, 0.0, 400.0, 250.0], geometry, chrome())
+            .unwrap()
+            .is_none());
         assert_eq!(
             unique_pixel_checkbox(
                 &[(106, 86, CheckboxState::Off), (166, 86, CheckboxState::On)],
@@ -3386,16 +3073,8 @@ mod tests {
         assert!(original.same_control_as(near, 3.0));
         assert!(!original.same_control_as(far, 3.0));
         assert!(!original.same_control_as(resized, 3.0));
-        assert!(frames_agree(
-            [0.0, 50.0, 400.0, 250.0],
-            [0.5, 49.5, 400.5, 250.5],
-            1.0
-        ));
-        assert!(!frames_agree(
-            [0.0, 50.0, 400.0, 250.0],
-            [0.0, 50.0, 405.0, 250.0],
-            1.0
-        ));
+        assert!(frames_agree([0.0, 50.0, 400.0, 250.0], [0.5, 49.5, 400.5, 250.5], 1.0));
+        assert!(!frames_agree([0.0, 50.0, 400.0, 250.0], [0.0, 50.0, 405.0, 250.0], 1.0));
         assert!(remote_debugging_cleanup_required(false, true));
         assert!(!remote_debugging_cleanup_required(false, false));
     }
@@ -3470,8 +3149,7 @@ mod tests {
             tree_node("AXButton", Some("Close"), 21, 2),
         ];
         assert_eq!(
-            select_new_tab_close_button(&before, &after, |left, right| left == right, chrome(),)
-                .unwrap(),
+            select_new_tab_close_button(&before, &after, |left, right| left == right, chrome(),).unwrap(),
             Some(21)
         );
     }
@@ -3510,13 +3188,7 @@ mod tests {
             tree_node("AXButton", Some("Close"), 421, 2),
         ];
         assert_eq!(
-            select_new_tab_close_button(
-                &before,
-                &after,
-                |left, right| left % 100 == right % 100,
-                chrome(),
-            )
-            .unwrap(),
+            select_new_tab_close_button(&before, &after, |left, right| left % 100 == right % 100, chrome(),).unwrap(),
             Some(21)
         );
     }
@@ -3573,8 +3245,7 @@ mod tests {
         outside.depth = 1;
 
         assert_eq!(
-            exact_omnibox_suggestion(&[omnibox, popup, menu, exact, search, outside], chrome())
-                .unwrap(),
+            exact_omnibox_suggestion(&[omnibox, popup, menu, exact, search, outside], chrome()).unwrap(),
             Some(42)
         );
     }
@@ -3618,12 +3289,7 @@ mod tests {
         let first = ApplicationElement::new(std::process::id() as i32);
         let repeated = ApplicationElement::new(std::process::id() as i32);
         let distinct = ApplicationElement::new(std::process::id() as i32 + 1);
-        let mut omnibox = tree_node(
-            "AXTextField",
-            Some("Address and search bar"),
-            first.0 as usize,
-            0,
-        );
+        let mut omnibox = tree_node("AXTextField", Some("Address and search bar"), first.0 as usize, 0);
         omnibox.value = Some(chrome().setup_url.into());
         let mut repeated_omnibox = omnibox.clone();
         repeated_omnibox.element_ptr = repeated.0 as usize;
@@ -3632,19 +3298,9 @@ mod tests {
             repeated_omnibox,
             tree_node("AXWebArea", Some("Omnibox Popup"), first.0 as usize, 1),
             tree_node("AXMenuItem", Some(chrome().setup_url), first.0 as usize, 2),
-            tree_node(
-                "AXMenuItem",
-                Some(chrome().setup_url),
-                repeated.0 as usize,
-                2,
-            ),
+            tree_node("AXMenuItem", Some(chrome().setup_url), repeated.0 as usize, 2),
             tree_node("AXWebArea", Some("Omnibox Popup"), repeated.0 as usize, 1),
-            tree_node(
-                "AXMenuItem",
-                Some(chrome().setup_url),
-                repeated.0 as usize,
-                2,
-            ),
+            tree_node("AXMenuItem", Some(chrome().setup_url), repeated.0 as usize, 2),
         ];
         assert_eq!(
             exact_omnibox_suggestion(&nodes, chrome()).unwrap(),
@@ -3652,12 +3308,7 @@ mod tests {
         );
         nodes.insert(
             5,
-            tree_node(
-                "AXMenuItem",
-                Some(chrome().setup_url),
-                distinct.0 as usize,
-                2,
-            ),
+            tree_node("AXMenuItem", Some(chrome().setup_url), distinct.0 as usize, 2),
         );
         assert_eq!(
             exact_omnibox_suggestion(&nodes, chrome()).unwrap_err().code,

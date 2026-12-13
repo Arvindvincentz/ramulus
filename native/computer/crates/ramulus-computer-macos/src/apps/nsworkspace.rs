@@ -198,12 +198,7 @@ pub(crate) fn open_in_this_process(request: &LaunchRequest) -> Result<i32, Launc
     let running = if request.urls.is_empty() {
         open_application_in_this_process(&request.app, &cfg, &request.environment)?
     } else {
-        open_urls_with_application_in_this_process(
-            &request.urls,
-            &request.app,
-            &cfg,
-            &request.environment,
-        )?
+        open_urls_with_application_in_this_process(&request.urls, &request.app, &cfg, &request.environment)?
     };
     Ok(unsafe { running.processIdentifier() })
 }
@@ -216,10 +211,7 @@ fn open_application_in_this_process(
     let ws = unsafe { NSWorkspace::sharedWorkspace() };
     let url = resolve_application_url(&ws, app_url)?;
     let reconciliation = Reconciliation::new(cfg);
-    let event = application_event(
-        reconciliation.target_already_running(),
-        cfg.creates_new_instance,
-    );
+    let event = application_event(reconciliation.target_already_running(), cfg.creates_new_instance);
     let reopening = event == ApplicationEvent::Reopen;
     let config = build_configuration(cfg, event, environment);
 
@@ -269,11 +261,7 @@ fn unhide_without_activating(running: &NSRunningApplication) {
 ///
 /// Returns the pid of the app. Like [`open_application`], the call is made
 /// by the launch helper.
-pub fn open_urls_with_application(
-    urls: &[String],
-    app_url: &str,
-    cfg: &OpenConfig,
-) -> Result<i32, LaunchError> {
+pub fn open_urls_with_application(urls: &[String], app_url: &str, cfg: &OpenConfig) -> Result<i32, LaunchError> {
     super::launch_helper::launch(&LaunchRequest::new(app_url, urls, cfg))
 }
 
@@ -288,10 +276,7 @@ fn open_urls_with_application_in_this_process(
     let config = build_configuration(cfg, ApplicationEvent::Open, environment);
     let reconciliation = Reconciliation::new(cfg);
 
-    let ns_urls: Vec<Retained<NSURL>> = urls
-        .iter()
-        .map(|u| file_or_app_url(u))
-        .collect::<Result<_, _>>()?;
+    let ns_urls: Vec<Retained<NSURL>> = urls.iter().map(|u| file_or_app_url(u)).collect::<Result<_, _>>()?;
     let ns_array = NSArray::from_vec(ns_urls);
 
     let (tx, rx) = std::sync::mpsc::sync_channel::<CompletionResult>(1);
@@ -306,12 +291,7 @@ fn open_urls_with_application_in_this_process(
         ?app_url, urls_len = urls.len(), "calling openURLs:withApplicationAtURL");
 
     unsafe {
-        ws.openURLs_withApplicationAtURL_configuration_completionHandler(
-            &ns_array,
-            &url,
-            &config,
-            Some(&block),
-        );
+        ws.openURLs_withApplicationAtURL_configuration_completionHandler(&ns_array, &url, &config, Some(&block));
     }
 
     wait_for_completion(rx, reconciliation)
@@ -336,11 +316,7 @@ fn build_configuration(
         config.setCreatesNewApplicationInstance(cfg.creates_new_instance);
 
         if !cfg.arguments.is_empty() {
-            let strs: Vec<Retained<NSString>> = cfg
-                .arguments
-                .iter()
-                .map(|a| NSString::from_str(a))
-                .collect();
+            let strs: Vec<Retained<NSString>> = cfg.arguments.iter().map(|a| NSString::from_str(a)).collect();
             let arr = NSArray::from_vec(strs);
             config.setArguments(&arr);
         }
@@ -350,10 +326,8 @@ fn build_configuration(
         // in the launch helper, whose own environment is this same launch
         // environment, so the merge adds nothing of the driver's.
         let entries: Vec<(&String, &String)> = environment.iter().collect();
-        let keys: Vec<Retained<NSString>> =
-            entries.iter().map(|(k, _)| NSString::from_str(k)).collect();
-        let vals: Vec<Retained<NSString>> =
-            entries.iter().map(|(_, v)| NSString::from_str(v)).collect();
+        let keys: Vec<Retained<NSString>> = entries.iter().map(|(k, _)| NSString::from_str(k)).collect();
+        let vals: Vec<Retained<NSString>> = entries.iter().map(|(_, v)| NSString::from_str(v)).collect();
         let key_refs: Vec<&NSString> = keys.iter().map(|s| s.as_ref()).collect();
         let dict = NSDictionary::from_vec(&key_refs, vals);
         config.setEnvironment(&dict);
@@ -373,14 +347,10 @@ fn build_configuration(
 /// when available — they preserve the NSURL exactly as LaunchServices
 /// hands it back, which is the only thing that reliably launches
 /// Cryptex-installed apps (Safari, etc).
-fn resolve_application_url(
-    ws: &NSWorkspace,
-    app_ref: &str,
-) -> Result<Retained<NSURL>, LaunchError> {
+fn resolve_application_url(ws: &NSWorkspace, app_ref: &str) -> Result<Retained<NSURL>, LaunchError> {
     // Heuristic: bundle ids contain at least one '.' and no '/' and no
     // '://'. Otherwise treat as a path / URL string.
-    let looks_like_bundle_id =
-        !app_ref.contains('/') && !app_ref.contains("://") && app_ref.contains('.');
+    let looks_like_bundle_id = !app_ref.contains('/') && !app_ref.contains("://") && app_ref.contains('.');
     if looks_like_bundle_id {
         let ns = NSString::from_str(app_ref);
         if let Some(url) = unsafe { ws.URLForApplicationWithBundleIdentifier(&ns) } {
@@ -437,10 +407,7 @@ struct Reconciliation {
 impl Reconciliation {
     fn new(cfg: &OpenConfig) -> Self {
         let bundle_id = cfg.apple_event_bundle_id.clone();
-        let pids_before_request = bundle_id
-            .as_deref()
-            .map(running_pids_for_bundle)
-            .unwrap_or_default();
+        let pids_before_request = bundle_id.as_deref().map(running_pids_for_bundle).unwrap_or_default();
         Self {
             bundle_id,
             pids_before_request,
@@ -460,8 +427,7 @@ impl Reconciliation {
 
 fn running_pids_for_bundle(bundle_id: &str) -> HashSet<i32> {
     let bundle_id = NSString::from_str(bundle_id);
-    let running =
-        unsafe { NSRunningApplication::runningApplicationsWithBundleIdentifier(&bundle_id) };
+    let running = unsafe { NSRunningApplication::runningApplicationsWithBundleIdentifier(&bundle_id) };
     let mut pids = HashSet::new();
     unsafe {
         for index in 0..running.count() {
@@ -481,9 +447,8 @@ fn running_application_for_bundle(
     require_new_pid: bool,
 ) -> Option<Retained<NSRunningApplication>> {
     let current_pids = running_pids_for_bundle(bundle_id);
-    reconciliation_pid(&current_pids, pids_before_request, require_new_pid).and_then(|pid| unsafe {
-        NSRunningApplication::runningApplicationWithProcessIdentifier(pid)
-    })
+    reconciliation_pid(&current_pids, pids_before_request, require_new_pid)
+        .and_then(|pid| unsafe { NSRunningApplication::runningApplicationWithProcessIdentifier(pid) })
 }
 
 fn reconciliation_pid(
@@ -504,31 +469,29 @@ fn reconciliation_pid(
 fn make_completion_block(
     tx: Arc<std::sync::Mutex<Option<std::sync::mpsc::SyncSender<CompletionResult>>>>,
 ) -> RcBlock<dyn Fn(*mut NSRunningApplication, *mut NSError)> {
-    RcBlock::new(
-        move |app_ptr: *mut NSRunningApplication, err_ptr: *mut NSError| {
-            let result: CompletionResult = unsafe {
-                if !err_ptr.is_null() {
-                    let err = &*err_ptr;
-                    let desc = err.localizedDescription();
-                    Err(LaunchError::Cocoa(desc.to_string()))
-                } else if let Some(app_ref) = NonNull::new(app_ptr) {
-                    // `Retained::retain` bumps the refcount so we own it
-                    // beyond the block scope.
-                    match Retained::retain(app_ref.as_ptr()) {
-                        Some(r) => Ok(r),
-                        None => Err(LaunchError::NoApp),
-                    }
-                } else {
-                    Err(LaunchError::NoApp)
+    RcBlock::new(move |app_ptr: *mut NSRunningApplication, err_ptr: *mut NSError| {
+        let result: CompletionResult = unsafe {
+            if !err_ptr.is_null() {
+                let err = &*err_ptr;
+                let desc = err.localizedDescription();
+                Err(LaunchError::Cocoa(desc.to_string()))
+            } else if let Some(app_ref) = NonNull::new(app_ptr) {
+                // `Retained::retain` bumps the refcount so we own it
+                // beyond the block scope.
+                match Retained::retain(app_ref.as_ptr()) {
+                    Some(r) => Ok(r),
+                    None => Err(LaunchError::NoApp),
                 }
-            };
-            // Take the sender out so the channel closes after one send.
-            let sender = tx.lock().ok().and_then(|mut guard| guard.take());
-            if let Some(s) = sender {
-                let _ = s.send(result);
+            } else {
+                Err(LaunchError::NoApp)
             }
-        },
-    )
+        };
+        // Take the sender out so the channel closes after one send.
+        let sender = tx.lock().ok().and_then(|mut guard| guard.take());
+        if let Some(s) = sender {
+            let _ = s.send(result);
+        }
+    })
 }
 
 /// Wait for either the completion callback or actual process registration.
@@ -595,8 +558,8 @@ fn wait_for_launch_signal<T>(
 #[cfg(test)]
 mod tests {
     use super::{
-        application_event, reconciliation_pid, wait_for_launch_signal, ApplicationEvent,
-        LaunchError, K_AE_OPEN_APPLICATION, K_AE_REOPEN_APPLICATION,
+        application_event, reconciliation_pid, wait_for_launch_signal, ApplicationEvent, LaunchError,
+        K_AE_OPEN_APPLICATION, K_AE_REOPEN_APPLICATION,
     };
     use std::collections::HashSet;
     use std::sync::mpsc;
@@ -606,15 +569,10 @@ mod tests {
     fn missing_callback_reconciles_registered_process() {
         let (_tx, rx) = mpsc::sync_channel(1);
         let mut polls = 0;
-        let result = wait_for_launch_signal(
-            rx,
-            Duration::from_millis(100),
-            Duration::from_millis(1),
-            || {
-                polls += 1;
-                (polls == 3).then_some(4242)
-            },
-        );
+        let result = wait_for_launch_signal(rx, Duration::from_millis(100), Duration::from_millis(1), || {
+            polls += 1;
+            (polls == 3).then_some(4242)
+        });
 
         assert_eq!(result.unwrap(), 4242);
     }
@@ -622,15 +580,9 @@ mod tests {
     #[test]
     fn queued_callback_error_wins_over_process_reconciliation() {
         let (tx, rx) = mpsc::sync_channel(1);
-        tx.send(Err(LaunchError::Cocoa("denied".to_owned())))
-            .unwrap();
+        tx.send(Err(LaunchError::Cocoa("denied".to_owned()))).unwrap();
 
-        let result = wait_for_launch_signal(
-            rx,
-            Duration::from_millis(100),
-            Duration::from_millis(1),
-            || Some(4242),
-        );
+        let result = wait_for_launch_signal(rx, Duration::from_millis(100), Duration::from_millis(1), || Some(4242));
 
         assert!(matches!(result, Err(LaunchError::Cocoa(message)) if message == "denied"));
     }
@@ -638,12 +590,7 @@ mod tests {
     #[test]
     fn no_callback_or_process_returns_precise_bounded_timeout() {
         let (_tx, rx) = mpsc::sync_channel::<Result<i32, LaunchError>>(1);
-        let result = wait_for_launch_signal(
-            rx,
-            Duration::from_millis(5),
-            Duration::from_millis(1),
-            || None,
-        );
+        let result = wait_for_launch_signal(rx, Duration::from_millis(5), Duration::from_millis(1), || None);
 
         assert!(matches!(result, Err(LaunchError::Timeout)));
     }
@@ -651,18 +598,9 @@ mod tests {
     #[test]
     fn new_instance_reconciliation_rejects_preexisting_pid() {
         let before = HashSet::from([100]);
-        assert_eq!(
-            reconciliation_pid(&HashSet::from([100]), &before, true),
-            None
-        );
-        assert_eq!(
-            reconciliation_pid(&HashSet::from([100, 200]), &before, true),
-            Some(200)
-        );
-        assert_eq!(
-            reconciliation_pid(&HashSet::from([100]), &before, false),
-            Some(100)
-        );
+        assert_eq!(reconciliation_pid(&HashSet::from([100]), &before, true), None);
+        assert_eq!(reconciliation_pid(&HashSet::from([100, 200]), &before, true), Some(200));
+        assert_eq!(reconciliation_pid(&HashSet::from([100]), &before, false), Some(100));
     }
 
     #[test]
@@ -693,8 +631,7 @@ mod tests {
 /// is not exposed by `objc2-foundation 0.2.2`.
 mod apple_event {
     use super::{
-        NSAppleEventDescriptor, NSString, Retained, K_ANY_TRANSACTION_ID,
-        K_AUTO_GENERATE_RETURN_ID, K_CORE_EVENT_CLASS,
+        NSAppleEventDescriptor, NSString, Retained, K_ANY_TRANSACTION_ID, K_AUTO_GENERATE_RETURN_ID, K_CORE_EVENT_CLASS,
     };
     use objc2::msg_send_id;
     use objc2::rc::Allocated;

@@ -72,14 +72,7 @@ const QUIRKS: &[Quirk] = &[
 pub(super) fn admit(pid: u32, address: u64, keyboard: bool) -> Result<Admission, &'static str> {
     let window = super::hyprland::window_for_address(address).ok_or("target_unavailable")?;
     let user_apps = xdg_config_dir().map(|dir| dir.join(USER_APPS));
-    admit_target(
-        pid,
-        window.pid,
-        window.xwayland,
-        keyboard,
-        QUIRKS,
-        user_apps.as_deref(),
-    )
+    admit_target(pid, window.pid, window.xwayland, keyboard, QUIRKS, user_apps.as_deref())
 }
 
 /// `window_pid` and `xwayland` are what the compositor reports for the window.
@@ -100,24 +93,16 @@ fn admit_target(
         Some(true) => return Err("client_xwayland"),
         None => return Err("client_unattested"),
     }
-    let maps =
-        std::fs::File::open(format!("/proc/{pid}/maps")).map_err(|_| "target_unavailable")?;
-    let applicable: Vec<&Quirk> = quirks
-        .iter()
-        .filter(|quirk| quirk.keyboard == keyboard)
-        .collect();
+    let maps = std::fs::File::open(format!("/proc/{pid}/maps")).map_err(|_| "target_unavailable")?;
+    let applicable: Vec<&Quirk> = quirks.iter().filter(|quirk| quirk.keyboard == keyboard).collect();
     if applicable.is_empty() {
         return Ok(Admission::Driver);
     }
     let Some(quirk) = quirk_in(BufReader::new(maps), &applicable) else {
         return Ok(Admission::Driver);
     };
-    let listed = std::fs::read_link(format!("/proc/{pid}/exe")).is_ok_and(|executable| {
-        user_apps
-            .map(user_listed)
-            .unwrap_or_default()
-            .contains(&executable)
-    });
+    let listed = std::fs::read_link(format!("/proc/{pid}/exe"))
+        .is_ok_and(|executable| user_apps.map(user_listed).unwrap_or_default().contains(&executable));
     if listed {
         Ok(Admission::User)
     } else {
@@ -130,8 +115,7 @@ fn admit_target(
 /// nothing.
 fn user_listed(path: &Path) -> Vec<PathBuf> {
     let mut text = String::new();
-    let read =
-        std::fs::File::open(path).and_then(|file| file.take(64 * 1024).read_to_string(&mut text));
+    let read = std::fs::File::open(path).and_then(|file| file.take(64 * 1024).read_to_string(&mut text));
     if read.is_err() {
         return Vec::new();
     }
@@ -148,10 +132,7 @@ fn user_listed(path: &Path) -> Vec<PathBuf> {
 fn quirk_in<'a>(maps: impl BufRead, quirks: &[&'a Quirk]) -> Option<&'a Quirk> {
     maps.lines().map_while(Result::ok).find_map(|line| {
         let file = line.rsplit('/').next()?;
-        quirks
-            .iter()
-            .copied()
-            .find(|quirk| file.starts_with(quirk.library))
+        quirks.iter().copied().find(|quirk| file.starts_with(quirk.library))
     })
 }
 
@@ -248,25 +229,11 @@ mod tests {
         let pid = std::process::id();
         let quirk = quirk_matching_this_process();
         assert_eq!(
-            admit_target(
-                pid,
-                pid,
-                Some(false),
-                true,
-                std::slice::from_ref(&quirk),
-                None
-            ),
+            admit_target(pid, pid, Some(false), true, std::slice::from_ref(&quirk), None),
             Err("client_quirk_test")
         );
         assert_eq!(
-            admit_target(
-                pid,
-                pid,
-                Some(false),
-                false,
-                std::slice::from_ref(&quirk),
-                None
-            ),
+            admit_target(pid, pid, Some(false), false, std::slice::from_ref(&quirk), None),
             Ok(Admission::Driver)
         );
     }
@@ -339,14 +306,7 @@ mod tests {
         let missing = other.path().with_extension("absent");
         for list in [other.path(), relative.path(), commented.path(), &missing] {
             assert_eq!(
-                admit_target(
-                    pid,
-                    pid,
-                    Some(false),
-                    true,
-                    std::slice::from_ref(&quirk),
-                    Some(list)
-                ),
+                admit_target(pid, pid, Some(false), true, std::slice::from_ref(&quirk), Some(list)),
                 Err("client_quirk_test"),
                 "{}",
                 list.display()

@@ -183,56 +183,6 @@ function computerTone(status: ComputerSession["state"]): EntityStatusTone {
   return "muted";
 }
 
-export function entityKindToIcon(kind: RamulusEntityKind): InlineTokenIconKind {
-  switch (kind) {
-    case "agent":
-      return "agent";
-    case "session":
-      return "session";
-    case "workspace":
-      return "worktree";
-    case "project":
-      return "project";
-    case "coordination":
-      return "coordination";
-    case "assignment":
-      return "assignment";
-    case "report":
-      return "report";
-    case "question":
-      return "question";
-    case "worktree_op":
-      return "worktree";
-    case "pet":
-      return "pet";
-    case "matter":
-      return "matter";
-    case "spec":
-      return "spec";
-    case "plan":
-    case "run":
-      return "plan";
-    case "computer":
-      return "computer";
-    case "artifact":
-      return "artifact";
-    case "file":
-      return "file";
-    case "diff":
-      return "diff";
-    case "host":
-      return "host";
-    case "library":
-      return "skill";
-    case "terminal":
-      return "terminal";
-    case "browser":
-      return "browser";
-    case "genui":
-      return "design";
-  }
-}
-
 function escapeRegexLiteral(value: string): string {
   return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }

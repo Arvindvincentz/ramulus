@@ -24,9 +24,9 @@ pub mod skylight;
 
 pub use ax_actions::perform_ax_action;
 pub use interactive::{
-    GesturePhase, InteractiveDeliveryMode, InteractiveInputBatch, InteractiveInputConfig,
-    InteractiveInputError, InteractiveInputEvent, InteractiveInputReceipt, InteractiveInputSession,
-    KeyState, Modifier, PointerButton, PointerPhase,
+    GesturePhase, InteractiveDeliveryMode, InteractiveInputBatch, InteractiveInputConfig, InteractiveInputError,
+    InteractiveInputEvent, InteractiveInputReceipt, InteractiveInputSession, KeyState, Modifier, PointerButton,
+    PointerPhase,
 };
 pub use keyboard::{hotkey, press_key, type_text};
 pub use mouse::click_at_xy;

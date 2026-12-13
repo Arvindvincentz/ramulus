@@ -157,12 +157,8 @@ impl ActivationLease {
                     }
                     std::thread::sleep(Duration::from_millis(25));
                 }
-                Decision::Activate {
-                    deactivate_previous,
-                } => {
-                    let previous = deactivate_previous
-                        .then_some(t.pid.zip(Some(t.window_id)))
-                        .flatten();
+                Decision::Activate { deactivate_previous } => {
+                    let previous = deactivate_previous.then_some(t.pid.zip(Some(t.window_id))).flatten();
                     t.pid = Some(pid);
                     t.window_id = window_id;
                     t.phase = Phase::Activating;
@@ -219,11 +215,7 @@ impl Drop for ActivationLease {
             std::thread::sleep(IDLE_DEACTIVATE);
             let window_id = {
                 let mut t = lock();
-                if t.pid != Some(pid)
-                    || t.generation != generation
-                    || t.holders > 0
-                    || t.phase != Phase::Active
-                {
+                if t.pid != Some(pid) || t.generation != generation || t.holders > 0 || t.phase != Phase::Active {
                     return;
                 }
                 t.phase = Phase::Deactivating;
@@ -390,12 +382,7 @@ pub fn click(
 }
 
 #[cfg(target_os = "macos")]
-fn post_ns_mouse_event(
-    pid: i32,
-    window_id: u32,
-    screen: (f64, f64),
-    event: PlannedMouseEvent,
-) -> anyhow::Result<()> {
+fn post_ns_mouse_event(pid: i32, window_id: u32, screen: (f64, f64), event: PlannedMouseEvent) -> anyhow::Result<()> {
     use objc2::{class, msg_send, runtime::AnyObject};
     use objc2_foundation::NSPoint;
     let posted = unsafe {

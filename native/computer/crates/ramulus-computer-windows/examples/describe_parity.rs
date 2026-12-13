@@ -71,10 +71,7 @@ fn main() {
         .collect();
     let mut sorted = listed.clone();
     sorted.sort();
-    assert_eq!(
-        listed, sorted,
-        "available tools should be sorted alphabetically"
-    );
+    assert_eq!(listed, sorted, "available tools should be sorted alphabetically");
     println!("describe unknown-tool OK ({} tools listed)", listed.len());
 
     println!("\n✅ PASS: describe known/unknown paths + Swift sort verified");

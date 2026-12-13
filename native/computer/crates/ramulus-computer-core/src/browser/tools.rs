@@ -15,8 +15,8 @@ use async_trait::async_trait;
 use serde_json::{json, Value};
 
 use crate::action_record::{
-    effect_from_value_readback, ActionEffect, ActionEscalation, ActionEvidence,
-    ActionExecutionRecord, ActualDelivery, EscalationKind, EvidenceKind,
+    effect_from_value_readback, ActionEffect, ActionEscalation, ActionEvidence, ActionExecutionRecord, ActualDelivery,
+    EscalationKind, EvidenceKind,
 };
 use crate::protocol::{Content, ToolResult};
 use crate::tool::{ProtectedResourceOwnership, Tool, ToolDef, ToolRegistry};
@@ -26,14 +26,13 @@ use super::action_outcome::BrowserAction;
 use super::cdp_ws::CdpConnection;
 use super::download::BrowserDownloadTool;
 use super::engine::{
-    BrowserEngine, BrowserTabScreenshot, CaptureTabScreenshotError, TabScreenshotRequest,
-    ViewportClip, DIALOG_SUBSCRIPTION_TIMEOUT,
+    BrowserEngine, BrowserTabScreenshot, CaptureTabScreenshotError, TabScreenshotRequest, ViewportClip,
+    DIALOG_SUBSCRIPTION_TIMEOUT,
 };
 use super::input::{confirm_ref_point, ref_point, refuse_in_focus_emulation, trusted_ref_point};
 use super::motion_policy::BrowserMotionPolicy;
 use super::platform::{
-    BrowserVisualActionKind, PrepareAction, PrepareProfile, PrepareProfileMode, PrepareRequest,
-    PrepareStrategy,
+    BrowserVisualActionKind, PrepareAction, PrepareProfile, PrepareProfileMode, PrepareRequest, PrepareStrategy,
 };
 use super::pointer::BrowserPointerTool;
 use super::refusal::{BrowserRefusal, BrowserRefusalCode};
@@ -95,12 +94,7 @@ struct DomClickObservation {
     page_changed: bool,
 }
 
-async fn read_dom_click_state(
-    conn: &CdpConnection,
-    cdp: &str,
-    object_id: &str,
-    budget: Duration,
-) -> Option<Value> {
+async fn read_dom_click_state(conn: &CdpConnection, cdp: &str, object_id: &str, budget: Duration) -> Option<Value> {
     tokio::time::timeout(
         budget,
         conn.call(
@@ -153,9 +147,7 @@ async fn observe_dom_click(
         // keeps a full budget. Clipping an in-flight read to the window's
         // remainder reported a slow-but-answering page as "readback
         // unavailable" instead of "state unchanged".
-        if let Some(after) =
-            read_dom_click_state(conn, cdp, object_id, DOM_CLICK_READBACK_DEADLINE).await
-        {
+        if let Some(after) = read_dom_click_state(conn, cdp, object_id, DOM_CLICK_READBACK_DEADLINE).await {
             if dom_click_state_changed(&before, &after) {
                 return DomClickObservation {
                     effect: effect_from_value_readback(true, true, true),
@@ -196,8 +188,7 @@ fn click_readback_action_record(
         builder = builder.escalation(ActionEscalation {
             kind: EscalationKind::RetryWithPageAction,
             detail: Some(if observation.readback_available {
-                "bounded semantic target state remained unchanged; application effect is unverifiable"
-                    .to_owned()
+                "bounded semantic target state remained unchanged; application effect is unverifiable".to_owned()
             } else {
                 "semantic target readback was unavailable".to_owned()
             }),
@@ -276,10 +267,7 @@ fn schema_ref() -> Value {
     })
 }
 
-pub(crate) async fn browser_resource_ownership(
-    engine: &BrowserEngine,
-    args: &Value,
-) -> ProtectedResourceOwnership {
+pub(crate) async fn browser_resource_ownership(engine: &BrowserEngine, args: &Value) -> ProtectedResourceOwnership {
     let Some(session) = args
         .get("session")
         .and_then(Value::as_str)
@@ -299,9 +287,7 @@ pub(crate) async fn browser_resource_ownership(
     let Some(pid) = pid else {
         return ProtectedResourceOwnership::UserOwned;
     };
-    if engine
-        .is_driver_owned_pid_for_session(&runtime_session, pid)
-        .await
+    if engine.is_driver_owned_pid_for_session(&runtime_session, pid).await
         || engine.is_driver_owned_pid_for_session(session, pid).await
     {
         ProtectedResourceOwnership::DriverOwned
@@ -333,9 +319,7 @@ pub(crate) async fn browser_protected_resource_scope(
     let runtime_session = crate::tool::current_dispatch_authorization_context()
         .map(|context| context.runtime_session_key(session))
         .unwrap_or_else(|| session.to_owned());
-    let (validated, live_origin) = engine
-        .attest_protected_tab(&runtime_session, target_id, tab_id)
-        .await?;
+    let (validated, live_origin) = engine.attest_protected_tab(&runtime_session, target_id, tab_id).await?;
     let target = validated.record;
     let tab = validated.tab;
     let requested_origin = if tool_name == "browser_navigate" {
@@ -346,8 +330,7 @@ pub(crate) async fn browser_protected_resource_scope(
         if requested.to_ascii_lowercase().starts_with("about:") {
             Some("about:".to_owned())
         } else {
-            let parsed = url::Url::parse(requested)
-                .map_err(|_| "the destination URL is invalid".to_owned())?;
+            let parsed = url::Url::parse(requested).map_err(|_| "the destination URL is invalid".to_owned())?;
             Some(parsed.origin().ascii_serialization())
         }
     } else {
@@ -381,8 +364,7 @@ pub(crate) async fn browser_protected_resource_scope(
                 .unwrap_or("background")
                 .to_owned(),
         );
-        resource["prompt_text_present"] =
-            Value::Bool(args.get("prompt_text").and_then(Value::as_str).is_some());
+        resource["prompt_text_present"] = Value::Bool(args.get("prompt_text").and_then(Value::as_str).is_some());
     }
     Ok(Some(resource))
 }
@@ -450,9 +432,7 @@ const SCREENSHOT_OPTION_FIELDS: [&str; 4] = [
 /// Map a failed tab capture onto the tool's two error shapes.
 fn capture_error_result(error: CaptureTabScreenshotError) -> ToolResult {
     match error {
-        CaptureTabScreenshotError::InvalidArguments(detail) => {
-            invalid_browser_state_arguments(detail)
-        }
+        CaptureTabScreenshotError::InvalidArguments(detail) => invalid_browser_state_arguments(detail),
         CaptureTabScreenshotError::Refusal(refusal) => refusal.to_tool_result(),
     }
 }
@@ -509,9 +489,7 @@ fn present(args: &Value, field: &str) -> bool {
 }
 
 fn screenshot_options_present(args: &Value) -> bool {
-    SCREENSHOT_OPTION_FIELDS
-        .iter()
-        .any(|field| present(args, field))
+    SCREENSHOT_OPTION_FIELDS.iter().any(|field| present(args, field))
 }
 
 /// Resolve the long-edge cap and encoding for a requested tab screenshot.
@@ -526,15 +504,12 @@ fn screenshot_request(args: &Value) -> Result<TabScreenshotRequest, ToolResult> 
     .map_err(invalid_browser_state_arguments)?;
     let max_dim = match args.get("max_image_dimension") {
         None | Some(Value::Null) => 0,
-        Some(value) => value
-            .as_u64()
-            .and_then(|dim| u32::try_from(dim).ok())
-            .ok_or_else(|| {
-                invalid_browser_state_arguments(format!(
-                    "max_image_dimension must be an integer from 0 to {}, got {value}",
-                    u32::MAX
-                ))
-            })?,
+        Some(value) => value.as_u64().and_then(|dim| u32::try_from(dim).ok()).ok_or_else(|| {
+            invalid_browser_state_arguments(format!(
+                "max_image_dimension must be an integer from 0 to {}, got {value}",
+                u32::MAX
+            ))
+        })?,
     };
     Ok(TabScreenshotRequest {
         max_dim,
@@ -682,11 +657,7 @@ impl Tool for GetBrowserStateTool {
         &self.def
     }
 
-    async fn protected_resource_ownership(
-        &self,
-        adapter_id: &str,
-        args: &Value,
-    ) -> ProtectedResourceOwnership {
+    async fn protected_resource_ownership(&self, adapter_id: &str, args: &Value) -> ProtectedResourceOwnership {
         if adapter_id == "private_observation" {
             browser_resource_ownership(&self.engine, args).await
         } else {
@@ -699,9 +670,7 @@ impl Tool for GetBrowserStateTool {
         adapter_id: &str,
         args: &Value,
     ) -> Result<Option<Value>, crate::tool::ProtectedResourceScopeError> {
-        if adapter_id == "private_observation"
-            && args.get("target_id").and_then(Value::as_str).is_some()
-        {
+        if adapter_id == "private_observation" && args.get("target_id").and_then(Value::as_str).is_some() {
             browser_protected_resource_scope(&self.engine, args, "get_browser_state").await
         } else {
             Ok(None)
@@ -712,18 +681,12 @@ impl Tool for GetBrowserStateTool {
         let include_screenshot = match args.get("include_screenshot") {
             None => false,
             Some(Value::Bool(include)) => *include,
-            Some(_) => {
-                return ToolResult::error(
-                    "Field include_screenshot has wrong type: expected boolean",
-                )
-            }
+            Some(_) => return ToolResult::error("Field include_screenshot has wrong type: expected boolean"),
         };
         let include_snapshot = match args.get("include_snapshot") {
             None | Some(Value::Null) => None,
             Some(Value::Bool(include)) => Some(*include),
-            Some(_) => {
-                return ToolResult::error("Field include_snapshot has wrong type: expected boolean")
-            }
+            Some(_) => return ToolResult::error("Field include_snapshot has wrong type: expected boolean"),
         };
         // Snapshot mode: target_id (+ tab_id) — uses existing capabilities.
         if let Some(target_id) = args.opt_str("target_id") {
@@ -766,13 +729,9 @@ impl Tool for GetBrowserStateTool {
                          with include_snapshot: false",
                     );
                 }
-                return self
-                    .screenshot_only(&session, &target_id, &tab_id, screenshot)
-                    .await;
+                return self.screenshot_only(&session, &target_id, &tab_id, screenshot).await;
             }
-            let snapshot_format = args
-                .opt_str("snapshot_format")
-                .unwrap_or_else(|| "dom_refs_v1".into());
+            let snapshot_format = args.opt_str("snapshot_format").unwrap_or_else(|| "dom_refs_v1".into());
             if snapshot_format != "dom_refs_v1" && snapshot_format != "semantic_v2" {
                 return ToolResult::error(format!(
                     "snapshot_format must be \"dom_refs_v1\" or \"semantic_v2\", got {snapshot_format:?}"
@@ -783,9 +742,7 @@ impl Tool for GetBrowserStateTool {
                     || args.opt_str("query").is_some()
                     || args.opt_str("continuation").is_some())
             {
-                return ToolResult::error(
-                    "scope_ref, query, and continuation require snapshot_format=\"semantic_v2\"",
-                );
+                return ToolResult::error("scope_ref, query, and continuation require snapshot_format=\"semantic_v2\"");
             }
             if snapshot_format == "semantic_v2" {
                 let snapshot = match self
@@ -801,16 +758,8 @@ impl Tool for GetBrowserStateTool {
                     .await
                 {
                     Ok(outcome) => {
-                        let refs = outcome
-                            .refs
-                            .iter()
-                            .map(semantic_ref_value)
-                            .collect::<Vec<_>>();
-                        let content_refs = outcome
-                            .content_refs
-                            .iter()
-                            .map(semantic_ref_value)
-                            .collect::<Vec<_>>();
+                        let refs = outcome.refs.iter().map(semantic_ref_value).collect::<Vec<_>>();
+                        let content_refs = outcome.content_refs.iter().map(semantic_ref_value).collect::<Vec<_>>();
                         ToolResult::text(format!(
                             "semantic snapshot p{} of {}: {} action ref(s), {} content ref(s)",
                             outcome.snapshot_id,
@@ -871,11 +820,7 @@ impl Tool for GetBrowserStateTool {
                 }
                 return snapshot;
             }
-            let snapshot = match self
-                .engine
-                .snapshot_tab(&session, &target_id, &tab_id)
-                .await
-            {
+            let snapshot = match self.engine.snapshot_tab(&session, &target_id, &tab_id).await {
                 Ok(outcome) => {
                     let ref_list: Vec<Value> = outcome
                         .refs
@@ -1123,9 +1068,7 @@ impl Tool for BrowserPrepareTool {
             None | Some(Value::Null) => None,
             Some(value) => match serde_json::from_value::<PrepareProfile>(value.clone()) {
                 Ok(profile) => Some(profile),
-                Err(error) => {
-                    return ToolResult::error(format!("invalid browser profile request: {error}"))
-                }
+                Err(error) => return ToolResult::error(format!("invalid browser profile request: {error}")),
             },
         };
         let strategy = match args.get("strategy") {
@@ -1184,11 +1127,7 @@ impl Tool for BrowserPrepareTool {
                     .and_then(|mode| isolated_session_lifecycle(&session, &owner_transport, mode));
                 let text = format!(
                     "browser_prepare: {} — {}",
-                    if prepared {
-                        "endpoint available"
-                    } else {
-                        "no endpoint"
-                    },
+                    if prepared { "endpoint available" } else { "no endpoint" },
                     outcome.message
                 );
                 let mut structured = json!({
@@ -1235,17 +1174,9 @@ impl Tool for BrowserPrepareTool {
 /// background route, so the refusal leads with it.
 const BROWSER_PREPARE_BACKGROUND_SUGGESTION: &str = "Not blocked: use get_window_state on this window and act through the accessibility tree (set_value, click by element token). If the first read shows only browser chrome and no AXWebArea, read the window again after a moment. Use delivery_mode:\"foreground\" only if that fails and nobody is using the screen.";
 
-fn isolated_session_lifecycle(
-    session: &str,
-    owner_transport: &str,
-    mode: PrepareProfileMode,
-) -> Option<Value> {
-    let snapshot = crate::session::session_snapshot(
-        session,
-        owner_transport,
-        crate::session::DEFAULT_SESSION_IDLE_TTL,
-    )
-    .filter(|snapshot| !snapshot.ending)?;
+fn isolated_session_lifecycle(session: &str, owner_transport: &str, mode: PrepareProfileMode) -> Option<Value> {
+    let snapshot = crate::session::session_snapshot(session, owner_transport, crate::session::DEFAULT_SESSION_IDLE_TTL)
+        .filter(|snapshot| !snapshot.ending)?;
     Some(json!({
         "owner": "session",
         "idle_expires_in_seconds": snapshot.idle_ttl.as_secs(),
@@ -1301,11 +1232,7 @@ impl Tool for BrowserMotionPolicyTool {
         &self.def
     }
 
-    async fn protected_resource_ownership(
-        &self,
-        adapter_id: &str,
-        args: &Value,
-    ) -> ProtectedResourceOwnership {
+    async fn protected_resource_ownership(&self, adapter_id: &str, args: &Value) -> ProtectedResourceOwnership {
         if adapter_id == "browser_bound_input" {
             browser_resource_ownership(&self.engine, args).await
         } else {
@@ -1343,11 +1270,7 @@ impl Tool for BrowserMotionPolicyTool {
             Err(error) => return error,
         };
 
-        let _mutation = match self
-            .engine
-            .lock_mutation(&session, &target_id, &tab_id)
-            .await
-        {
+        let _mutation = match self.engine.lock_mutation(&session, &target_id, &tab_id).await {
             Ok(guard) => guard,
             Err(refusal) => return refusal.to_tool_result(),
         };
@@ -1422,17 +1345,16 @@ impl Tool for BrowserMotionPolicyTool {
         };
 
         match applied {
-            Ok(()) => ToolResult::text(format!("browser motion policy for {tab_id}: {mode}"))
-                .with_structured(json!({
-                    "status": "ok",
-                    "target_id": target_id,
-                    "tab_id": tab_id,
-                    "mode": mode,
-                    "prefer_reduced_motion": motion_policy.prefers_reduced_motion(),
-                    "browser_generation": validated.record.generation,
-                    "scope": "driver_owned_tab",
-                    "css_injected": false,
-                })),
+            Ok(()) => ToolResult::text(format!("browser motion policy for {tab_id}: {mode}")).with_structured(json!({
+                "status": "ok",
+                "target_id": target_id,
+                "tab_id": tab_id,
+                "mode": mode,
+                "prefer_reduced_motion": motion_policy.prefers_reduced_motion(),
+                "browser_generation": validated.record.generation,
+                "scope": "driver_owned_tab",
+                "css_injected": false,
+            })),
             Err(error) => ToolResult::error(format!("Emulation.setEmulatedMedia failed: {error}")),
         }
     }
@@ -1484,11 +1406,7 @@ impl Tool for BrowserNavigateTool {
         &self.def
     }
 
-    async fn protected_resource_ownership(
-        &self,
-        adapter_id: &str,
-        args: &Value,
-    ) -> ProtectedResourceOwnership {
+    async fn protected_resource_ownership(&self, adapter_id: &str, args: &Value) -> ProtectedResourceOwnership {
         if adapter_id == "browser_bound_input" {
             browser_resource_ownership(&self.engine, args).await
         } else {
@@ -1522,20 +1440,13 @@ impl Tool for BrowserNavigateTool {
             Err(e) => return e,
         };
         let lower = url.to_ascii_lowercase();
-        if !(lower.starts_with("http://")
-            || lower.starts_with("https://")
-            || lower.starts_with("about:"))
-        {
+        if !(lower.starts_with("http://") || lower.starts_with("https://") || lower.starts_with("about:")) {
             return ToolResult::error(format!(
                 "browser_navigate only accepts http/https/about URLs, got: {url}"
             ));
         }
 
-        let _mutation = match self
-            .engine
-            .lock_mutation(&session, &target_id, &tab_id)
-            .await
-        {
+        let _mutation = match self.engine.lock_mutation(&session, &target_id, &tab_id).await {
             Ok(guard) => guard,
             Err(refusal) => return refusal.to_tool_result(),
         };
@@ -1550,11 +1461,7 @@ impl Tool for BrowserNavigateTool {
 
         match validated
             .conn
-            .call(
-                Some(&validated.cdp_session),
-                "Page.navigate",
-                json!({ "url": url }),
-            )
+            .call(Some(&validated.cdp_session), "Page.navigate", json!({ "url": url }))
             .await
         {
             Ok(result) => {
@@ -1645,11 +1552,7 @@ impl Tool for BrowserClickTool {
         &self.def
     }
 
-    async fn protected_resource_ownership(
-        &self,
-        adapter_id: &str,
-        args: &Value,
-    ) -> ProtectedResourceOwnership {
+    async fn protected_resource_ownership(&self, adapter_id: &str, args: &Value) -> ProtectedResourceOwnership {
         if adapter_id == "browser_bound_input" {
             browser_resource_ownership(&self.engine, args).await
         } else {
@@ -1677,8 +1580,7 @@ impl Tool for BrowserClickTool {
 
 impl BrowserClickTool {
     async fn run(&self, args: Value, action: BrowserAction) -> Result<ToolResult, BrowserRefusal> {
-        let (target_id, tab_id) = match (args.require_str("target_id"), args.require_str("tab_id"))
-        {
+        let (target_id, tab_id) = match (args.require_str("target_id"), args.require_str("tab_id")) {
             (Ok(t), Ok(tab)) => (t, tab),
             (Err(e), _) | (_, Err(e)) => return Ok(e),
         };
@@ -1686,9 +1588,7 @@ impl BrowserClickTool {
             Ok(s) => s,
             Err(e) => return Ok(e),
         };
-        let route = args
-            .opt_str("input_route")
-            .unwrap_or_else(|| "trusted".into());
+        let route = args.opt_str("input_route").unwrap_or_else(|| "trusted".into());
         if route != "trusted" && route != "dom_event" {
             return Ok(ToolResult::error(format!(
                 "input_route must be \"trusted\" or \"dom_event\", got {route:?}"
@@ -1701,9 +1601,7 @@ impl BrowserClickTool {
             _ => return Ok(ToolResult::error("pass both x and y, or neither")),
         };
         if ext_ref.is_none() && coords.is_none() {
-            return Ok(ToolResult::error(
-                "browser_click needs a ref or x/y coordinates",
-            ));
+            return Ok(ToolResult::error("browser_click needs a ref or x/y coordinates"));
         }
         if route == "dom_event" && ext_ref.is_none() {
             return Ok(ToolResult::error("input_route=dom_event requires a ref"));
@@ -1715,20 +1613,13 @@ impl BrowserClickTool {
 
         // Resolve the ref BEFORE revalidation? No — revalidate first so a
         // stale binding refuses before we touch the page at all.
-        let _mutation = self
-            .engine
-            .lock_mutation(&session, &target_id, &tab_id)
-            .await?;
+        let _mutation = self.engine.lock_mutation(&session, &target_id, &tab_id).await?;
         let validated = self
             .engine
             .revalidate_for_mutation(&session, &target_id, Some(&tab_id))
             .await?;
         if route == "trusted" && !foreground && validated.record.cdp_window_id.is_some() {
-            if let Some(limitation) = self
-                .engine
-                .platform
-                .standalone_trusted_input_background_limitation()
-            {
+            if let Some(limitation) = self.engine.platform.standalone_trusted_input_background_limitation() {
                 return Err(BrowserRefusal::new(
                     BrowserRefusalCode::BrowserInputTrustUnavailable,
                     format!(
@@ -1748,10 +1639,7 @@ impl BrowserClickTool {
 
         // A page-owned dialog blocks the renderer, so any frame revalidation
         // below would wait out its timeout. Refuse before touching the page.
-        if let Some(open) = validated
-            .conn
-            .dialog_state(validated.tab.cdp_target_id.as_str())
-        {
+        if let Some(open) = validated.conn.dialog_state(validated.tab.cdp_target_id.as_str()) {
             let remedy = if open.detached {
                 "its CDP session was detached, so browser_dialog cannot resolve it; close it in the browser"
             } else {
@@ -1759,10 +1647,7 @@ impl BrowserClickTool {
             };
             return Err(BrowserRefusal::new(
                 BrowserRefusalCode::BrowserActionUnavailable,
-                format!(
-                    "a {} dialog is already open on the exact tab; {remedy}",
-                    open.kind
-                ),
+                format!("a {} dialog is already open on the exact tab; {remedy}", open.kind),
             )
             .with_detail(json!({ "dialog": dialog_block(&open) })));
         }
@@ -1771,10 +1656,7 @@ impl BrowserClickTool {
         // the session (tab or contained OOPIF child) its node lives in.
         let (backend_node_id, frame_kind, cdp_session) = match &ext_ref {
             Some(r) => {
-                let entry = self
-                    .engine
-                    .store
-                    .resolve_ref(&session, &target_id, &tab_id, r)?;
+                let entry = self.engine.store.resolve_ref(&session, &target_id, &tab_id, r)?;
                 if entry.semantic && !entry.actions.contains(&BrowserActionKind::Click) {
                     return Err(BrowserRefusal::new(
                         BrowserRefusalCode::BrowserActionUnavailable,
@@ -1783,13 +1665,7 @@ impl BrowserClickTool {
                 }
                 let frame_session = self
                     .engine
-                    .frame_session_for_mutation(
-                        &session,
-                        &target_id,
-                        &tab_id,
-                        &validated,
-                        &entry.frame,
-                    )
+                    .frame_session_for_mutation(&session, &target_id, &tab_id, &validated, &entry.frame)
                     .await?;
                 (
                     Some(entry.backend_node_id),
@@ -1808,11 +1684,7 @@ impl BrowserClickTool {
         if route == "dom_event" {
             let backend = backend_node_id.expect("checked above");
             let resolved = match conn
-                .call(
-                    Some(cdp),
-                    "DOM.resolveNode",
-                    json!({ "backendNodeId": backend }),
-                )
+                .call(Some(cdp), "DOM.resolveNode", json!({ "backendNodeId": backend }))
                 .await
             {
                 Ok(v) => v,
@@ -1840,18 +1712,10 @@ impl BrowserClickTool {
             // must not turn a valid DOM-event action into a refusal.
             if let Ok((x, y)) = ref_point(conn, cdp, backend).await {
                 self.engine
-                    .visualize_browser_action(
-                        &session,
-                        &validated,
-                        cdp,
-                        x,
-                        y,
-                        BrowserVisualActionKind::Click,
-                    )
+                    .visualize_browser_action(&session, &validated, cdp, x, y, BrowserVisualActionKind::Click)
                     .await;
             }
-            let before =
-                read_dom_click_state(conn, cdp, &object_id, DOM_CLICK_BASELINE_DEADLINE).await;
+            let before = read_dom_click_state(conn, cdp, &object_id, DOM_CLICK_BASELINE_DEADLINE).await;
             let click = conn.call(
                 Some(cdp),
                 "Runtime.callFunctionOn",
@@ -1908,11 +1772,7 @@ impl BrowserClickTool {
                             ext_ref.as_deref().unwrap_or("?")
                         ),
                     };
-                    let action_record = click_readback_action_record(
-                        &observation,
-                        action,
-                        ActualDelivery::Background,
-                    );
+                    let action_record = click_readback_action_record(&observation, action, ActualDelivery::Background);
                     Ok(ToolResult::text(text).with_action_record(action_record))
                 }
                 (Ok(_), Some(open)) => {
@@ -1951,14 +1811,7 @@ impl BrowserClickTool {
         };
 
         self.engine
-            .visualize_browser_action(
-                &session,
-                &validated,
-                cdp,
-                x,
-                y,
-                BrowserVisualActionKind::Click,
-            )
+            .visualize_browser_action(&session, &validated, cdp, x, y, BrowserVisualActionKind::Click)
             .await;
 
         // A ref-targeted trusted click gets the same bounded target readback
@@ -1966,11 +1819,7 @@ impl BrowserClickTool {
         // reported like one that toggled it. Coordinate clicks have no node.
         let readback_object = match backend_node_id {
             Some(backend) => conn
-                .call(
-                    Some(cdp),
-                    "DOM.resolveNode",
-                    json!({ "backendNodeId": backend }),
-                )
+                .call(Some(cdp), "DOM.resolveNode", json!({ "backendNodeId": backend }))
                 .await
                 .ok()
                 .and_then(|resolved| {
@@ -1982,9 +1831,7 @@ impl BrowserClickTool {
             None => None,
         };
         let before = match readback_object.as_deref() {
-            Some(object_id) => {
-                read_dom_click_state(conn, cdp, object_id, DOM_CLICK_BASELINE_DEADLINE).await
-            }
+            Some(object_id) => read_dom_click_state(conn, cdp, object_id, DOM_CLICK_BASELINE_DEADLINE).await,
             None => None,
         };
         let ref_targeted = backend_node_id.is_some();
@@ -1999,9 +1846,7 @@ impl BrowserClickTool {
         {
             return Err(BrowserRefusal::new(
                 BrowserRefusalCode::BrowserInputTrustUnavailable,
-                format!(
-                    "the target tab could not enter CDP focus emulation for trusted input: {error}"
-                ),
+                format!("the target tab could not enter CDP focus emulation for trusted input: {error}"),
             ));
         }
         tokio::time::sleep(std::time::Duration::from_millis(25)).await;
@@ -2359,11 +2204,7 @@ enum EnterDelivery {
 }
 
 /// Press Enter as a complete keyDown/char/keyUp sequence.
-async fn press_enter(
-    conn: &CdpConnection,
-    cdp: &str,
-    delivery: &mut EnterDelivery,
-) -> anyhow::Result<()> {
+async fn press_enter(conn: &CdpConnection, cdp: &str, delivery: &mut EnterDelivery) -> anyhow::Result<()> {
     *delivery = EnterDelivery::Uncertain;
     for phase in ["keyDown", "char", "keyUp"] {
         conn.call(Some(cdp), "Input.dispatchKeyEvent", enter_key_event(phase))
@@ -2380,11 +2221,7 @@ async fn press_enter(
 /// to *set* a field that already holds text — a caller who tries ends up with
 /// the old and the new value concatenated. Both delivery paths replace the
 /// current selection, so selecting everything first turns "insert" into "set".
-async fn select_all_in_element(
-    conn: &CdpConnection,
-    cdp: &str,
-    object_id: &str,
-) -> Result<usize, String> {
+async fn select_all_in_element(conn: &CdpConnection, cdp: &str, object_id: &str) -> Result<usize, String> {
     let selected = conn
         .call(
             Some(cdp),
@@ -2427,11 +2264,7 @@ async fn enter_focus_emulation(
     let mut focus_error = None;
     for _ in 0..20 {
         if let Err(error) = conn
-            .call(
-                Some(cdp),
-                "DOM.focus",
-                json!({ "backendNodeId": backend_node_id }),
-            )
+            .call(Some(cdp), "DOM.focus", json!({ "backendNodeId": backend_node_id }))
             .await
         {
             focus_error = Some(error.to_string());
@@ -2454,11 +2287,7 @@ async fn enter_focus_emulation(
         ) {
             tokio::time::sleep(std::time::Duration::from_millis(100)).await;
             if let Err(error) = conn
-                .call(
-                    Some(cdp),
-                    "DOM.focus",
-                    json!({ "backendNodeId": backend_node_id }),
-                )
+                .call(Some(cdp), "DOM.focus", json!({ "backendNodeId": backend_node_id }))
                 .await
             {
                 focus_error = Some(error.to_string());
@@ -2478,9 +2307,7 @@ async fn enter_focus_emulation(
         .await;
     Err(format!(
         "the exact editable ref did not become focus-ready under CDP emulation{}",
-        focus_error
-            .map(|error| format!(": {error}"))
-            .unwrap_or_default()
+        focus_error.map(|error| format!(": {error}")).unwrap_or_default()
     ))
 }
 
@@ -2546,11 +2373,7 @@ impl Tool for BrowserTypeTool {
         &self.def
     }
 
-    async fn protected_resource_ownership(
-        &self,
-        adapter_id: &str,
-        args: &Value,
-    ) -> ProtectedResourceOwnership {
+    async fn protected_resource_ownership(&self, adapter_id: &str, args: &Value) -> ProtectedResourceOwnership {
         if adapter_id == "browser_bound_input" {
             browser_resource_ownership(&self.engine, args).await
         } else {
@@ -2598,10 +2421,7 @@ impl BrowserTypeTool {
         }
         let replace = args.opt_bool("replace").unwrap_or(false);
 
-        let _mutation = self
-            .engine
-            .lock_mutation(&session, &target_id, &tab_id)
-            .await?;
+        let _mutation = self.engine.lock_mutation(&session, &target_id, &tab_id).await?;
         let validated = self
             .engine
             .revalidate_for_mutation(&session, &target_id, Some(&tab_id))
@@ -2611,10 +2431,7 @@ impl BrowserTypeTool {
             Ok(value) => value,
             Err(error) => return Ok(error),
         };
-        let entry = self
-            .engine
-            .store
-            .resolve_ref(&session, &target_id, &tab_id, &ext_ref)?;
+        let entry = self.engine.store.resolve_ref(&session, &target_id, &tab_id, &ext_ref)?;
         if entry.semantic && !entry.actions.contains(&BrowserActionKind::Type) {
             return Err(BrowserRefusal::new(
                 BrowserRefusalCode::BrowserActionUnavailable,
@@ -2710,10 +2527,7 @@ impl BrowserTypeTool {
                     .await;
                 // Guessing "multiline" on a failed probe would send the newline
                 // through insertText, which a single-line input drops silently.
-                match single_line
-                    .ok()
-                    .and_then(|value| value["result"]["value"].as_bool())
-                {
+                match single_line.ok().and_then(|value| value["result"]["value"].as_bool()) {
                     Some(true) => (rest.to_string(), true),
                     Some(false) => (text, false),
                     None => {
@@ -2732,14 +2546,7 @@ impl BrowserTypeTool {
         // best-effort: editability/input semantics never depend on the overlay.
         if let Ok((x, y)) = ref_point(conn, cdp, entry.backend_node_id).await {
             self.engine
-                .visualize_browser_action(
-                    &session,
-                    &validated,
-                    cdp,
-                    x,
-                    y,
-                    BrowserVisualActionKind::Type,
-                )
+                .visualize_browser_action(&session, &validated, cdp, x, y, BrowserVisualActionKind::Type)
                 .await;
         }
 
@@ -2751,9 +2558,7 @@ impl BrowserTypeTool {
             // inactive tab drops without focus emulation.
             let emulate_focus = replace || submit_enter;
             if emulate_focus {
-                if let Err(detail) =
-                    enter_focus_emulation(conn, cdp, entry.backend_node_id, &object_id).await
-                {
+                if let Err(detail) = enter_focus_emulation(conn, cdp, entry.backend_node_id, &object_id).await {
                     return Err(BrowserRefusal::new(
                         BrowserRefusalCode::BrowserInputTrustUnavailable,
                         format!("the inactive tab could not prepare trusted key input: {detail}"),
@@ -2817,8 +2622,7 @@ impl BrowserTypeTool {
                     }
                 }
             } else {
-                conn.call(Some(cdp), "Input.insertText", json!({ "text": text }))
-                    .await
+                conn.call(Some(cdp), "Input.insertText", json!({ "text": text })).await
             };
             let inserted = call.is_ok();
             if inserted && submit_enter {
@@ -2853,9 +2657,7 @@ impl BrowserTypeTool {
             {
                 return Err(BrowserRefusal::new(
                     BrowserRefusalCode::BrowserInputTrustUnavailable,
-                    format!(
-                        "the inactive tab could not enter CDP focus emulation for trusted keystrokes: {error}"
-                    ),
+                    format!("the inactive tab could not enter CDP focus emulation for trusted keystrokes: {error}"),
                 ));
             }
             let mut focus_ready = false;
@@ -3004,18 +2806,13 @@ impl BrowserTypeTool {
                         json!({ "type": "keyUp", "key": key }),
                     )
                 };
-                let down = conn
-                    .call(Some(cdp), "Input.dispatchKeyEvent", down_params)
-                    .await;
+                let down = conn.call(Some(cdp), "Input.dispatchKeyEvent", down_params).await;
                 let character = if down.is_ok() {
-                    conn.call(Some(cdp), "Input.dispatchKeyEvent", char_params)
-                        .await
+                    conn.call(Some(cdp), "Input.dispatchKeyEvent", char_params).await
                 } else {
                     Ok(json!({}))
                 };
-                let up = conn
-                    .call(Some(cdp), "Input.dispatchKeyEvent", up_params)
-                    .await;
+                let up = conn.call(Some(cdp), "Input.dispatchKeyEvent", up_params).await;
                 if let Err(e) = down.and(character).and(up) {
                     result = Err(e);
                     break;
@@ -3051,11 +2848,7 @@ impl BrowserTypeTool {
                 } else {
                     String::new()
                 },
-                if enter_pressed {
-                    " and pressed Enter"
-                } else {
-                    ""
-                }
+                if enter_pressed { " and pressed Enter" } else { "" }
             ))
             .with_structured(json!({
                 "status": "ok",
@@ -3085,32 +2878,32 @@ impl BrowserTypeTool {
             )),
             Err(e) => {
                 let refusal = BrowserRefusal::new(
-                BrowserRefusalCode::BrowserInputIncomplete,
-                if enter == EnterDelivery::Uncertain {
-                    format!(
-                        "trusted Input typed all {requested_chars} character(s), but the \
+                    BrowserRefusalCode::BrowserInputIncomplete,
+                    if enter == EnterDelivery::Uncertain {
+                        format!(
+                            "trusted Input typed all {requested_chars} character(s), but the \
                          trailing Enter key press failed partway, so the page may or may not \
                          have acted on it; read the page before retrying: {e}"
-                    )
-                } else if enter_pressed {
-                    // Only the focus-emulation cleanup after the Enter failed.
-                    format!(
-                        "trusted Input typed all {requested_chars} character(s) and pressed \
+                        )
+                    } else if enter_pressed {
+                        // Only the focus-emulation cleanup after the Enter failed.
+                        format!(
+                            "trusted Input typed all {requested_chars} character(s) and pressed \
                          Enter, but focus emulation could not be turned off: {e}"
-                    )
-                } else {
-                    format!(
+                        )
+                    } else {
+                        format!(
                         "trusted Input typing stopped after {delivered_chars} of {requested_chars} character(s): {e}"
                     )
-                },
-            )
-            .with_detail(json!({
-                "requested_chars": requested_chars,
-                "delivered_chars": delivered_chars,
-                "enter_pressed": enter_pressed,
-                "enter_uncertain": enter == EnterDelivery::Uncertain,
-                "retryable": false,
-            }));
+                    },
+                )
+                .with_detail(json!({
+                    "requested_chars": requested_chars,
+                    "delivered_chars": delivered_chars,
+                    "enter_pressed": enter_pressed,
+                    "enter_uncertain": enter == EnterDelivery::Uncertain,
+                    "retryable": false,
+                }));
                 if delivered_count == 0 {
                     return Err(refusal);
                 }
@@ -3195,11 +2988,7 @@ impl Tool for BrowserSelectTool {
         &self.def
     }
 
-    async fn protected_resource_ownership(
-        &self,
-        adapter_id: &str,
-        args: &Value,
-    ) -> ProtectedResourceOwnership {
+    async fn protected_resource_ownership(&self, adapter_id: &str, args: &Value) -> ProtectedResourceOwnership {
         if adapter_id == "browser_bound_input" {
             browser_resource_ownership(&self.engine, args).await
         } else {
@@ -3237,11 +3026,7 @@ impl Tool for BrowserSelectTool {
             Ok(session) => session,
             Err(error) => return error,
         };
-        let _mutation = match self
-            .engine
-            .lock_mutation(&session, &target_id, &tab_id)
-            .await
-        {
+        let _mutation = match self.engine.lock_mutation(&session, &target_id, &tab_id).await {
             Ok(guard) => guard,
             Err(refusal) => return refusal.to_tool_result(),
         };
@@ -3253,11 +3038,7 @@ impl Tool for BrowserSelectTool {
             Ok(validated) => validated,
             Err(refusal) => return refusal.to_tool_result(),
         };
-        let entry = match self
-            .engine
-            .store
-            .resolve_ref(&session, &target_id, &tab_id, &ext_ref)
-        {
+        let entry = match self.engine.store.resolve_ref(&session, &target_id, &tab_id, &ext_ref) {
             Ok(entry) => entry,
             Err(refusal) => return refusal.to_tool_result(),
         };
@@ -3312,8 +3093,7 @@ impl Tool for BrowserSelectTool {
             }
         };
         if let Some(reason) = outcome["refused"].as_str() {
-            return BrowserRefusal::new(BrowserRefusalCode::BrowserActionUnavailable, reason)
-                .to_tool_result();
+            return BrowserRefusal::new(BrowserRefusalCode::BrowserActionUnavailable, reason).to_tool_result();
         }
         let Some(changed) = outcome["changed"].as_bool() else {
             return BrowserRefusal::new(
@@ -3391,15 +3171,8 @@ impl Tool for BrowserDialogTool {
         &self.def
     }
 
-    async fn protected_resource_ownership(
-        &self,
-        adapter_id: &str,
-        args: &Value,
-    ) -> ProtectedResourceOwnership {
-        if matches!(
-            adapter_id,
-            "private_observation" | "browser_consequential_action"
-        ) {
+    async fn protected_resource_ownership(&self, adapter_id: &str, args: &Value) -> ProtectedResourceOwnership {
+        if matches!(adapter_id, "private_observation" | "browser_consequential_action") {
             browser_resource_ownership(&self.engine, args).await
         } else {
             ProtectedResourceOwnership::UserOwned
@@ -3411,10 +3184,7 @@ impl Tool for BrowserDialogTool {
         adapter_id: &str,
         args: &Value,
     ) -> Result<Option<Value>, crate::tool::ProtectedResourceScopeError> {
-        if matches!(
-            adapter_id,
-            "private_observation" | "browser_consequential_action"
-        ) {
+        if matches!(adapter_id, "private_observation" | "browser_consequential_action") {
             browser_protected_resource_scope(&self.engine, args, "browser_dialog").await
         } else {
             Ok(None)
@@ -3433,9 +3203,7 @@ impl Tool for BrowserDialogTool {
         if !matches!(action.as_str(), "inspect" | "accept" | "dismiss") {
             return ToolResult::error("action must be inspect, accept, or dismiss");
         }
-        let delivery_mode = args
-            .opt_str("delivery_mode")
-            .unwrap_or_else(|| "background".into());
+        let delivery_mode = args.opt_str("delivery_mode").unwrap_or_else(|| "background".into());
         if !matches!(delivery_mode.as_str(), "background" | "foreground") {
             return ToolResult::error("delivery_mode must be background or foreground");
         }
@@ -3443,11 +3211,7 @@ impl Tool for BrowserDialogTool {
             Ok(session) => session,
             Err(error) => return error,
         };
-        let _mutation = match self
-            .engine
-            .lock_mutation(&session, &target_id, &tab_id)
-            .await
-        {
+        let _mutation = match self.engine.lock_mutation(&session, &target_id, &tab_id).await {
             Ok(guard) => guard,
             Err(refusal) => return refusal.to_tool_result(),
         };
@@ -3477,12 +3241,7 @@ impl Tool for BrowserDialogTool {
             // short subscription deadline rather than the full call timeout.
             conn.register_dialog_session(cdp_session, cdp_target_id);
             if let Err(error) = conn
-                .call_with_timeout(
-                    Some(cdp_session),
-                    "Page.enable",
-                    json!({}),
-                    DIALOG_SUBSCRIPTION_TIMEOUT,
-                )
+                .call_with_timeout(Some(cdp_session), "Page.enable", json!({}), DIALOG_SUBSCRIPTION_TIMEOUT)
                 .await
             {
                 if conn.dialog_state(cdp_target_id).is_none() {
@@ -3499,13 +3258,12 @@ impl Tool for BrowserDialogTool {
 
         let Some(dialog) = conn.dialog_state(cdp_target_id) else {
             return if action == "inspect" {
-                ToolResult::text(format!(
-                    "no page-owned JavaScript dialog is open in {tab_id}"
-                ))
-                .with_structured(json!({
-                    "status": "ok", "target_id": target_id, "tab_id": tab_id,
-                    "present": false
-                }))
+                ToolResult::text(format!("no page-owned JavaScript dialog is open in {tab_id}")).with_structured(
+                    json!({
+                        "status": "ok", "target_id": target_id, "tab_id": tab_id,
+                        "present": false
+                    }),
+                )
             } else {
                 BrowserRefusal::new(
                     BrowserRefusalCode::BrowserActionUnavailable,
@@ -3516,12 +3274,11 @@ impl Tool for BrowserDialogTool {
         };
         let dialog_id = dialog_capability_id(dialog.generation);
         if action == "inspect" {
-            return ToolResult::text(format!("{} dialog is open in {tab_id}", dialog.kind))
-                .with_structured(json!({
-                    "status": "ok", "target_id": target_id, "tab_id": tab_id,
-                    "present": true, "dialog_id": dialog_id, "kind": dialog.kind,
-                    "resolvable": !dialog.detached
-                }));
+            return ToolResult::text(format!("{} dialog is open in {tab_id}", dialog.kind)).with_structured(json!({
+                "status": "ok", "target_id": target_id, "tab_id": tab_id,
+                "present": true, "dialog_id": dialog_id, "kind": dialog.kind,
+                "resolvable": !dialog.detached
+            }));
         }
         if dialog.detached {
             // Chromium lets only the session that saw the dialog open resolve
@@ -3554,26 +3311,20 @@ impl Tool for BrowserDialogTool {
             params["promptText"] = Value::String(text);
         }
         match conn
-            .call(
-                Some(&dialog.session_id),
-                "Page.handleJavaScriptDialog",
-                params,
-            )
+            .call(Some(&dialog.session_id), "Page.handleJavaScriptDialog", params)
             .await
         {
             Ok(_) => {
                 conn.clear_dialog_state(cdp_target_id, dialog.generation);
-                ToolResult::text(format!("{action}ed {} dialog in {tab_id}", dialog.kind))
-                    .with_structured(json!({
-                        "status": "ok", "target_id": target_id, "tab_id": tab_id,
-                        "dialog_id": dialog_id, "kind": dialog.kind, "action": action
-                    }))
+                ToolResult::text(format!("{action}ed {} dialog in {tab_id}", dialog.kind)).with_structured(json!({
+                    "status": "ok", "target_id": target_id, "tab_id": tab_id,
+                    "dialog_id": dialog_id, "kind": dialog.kind, "action": action
+                }))
             }
             // The journal only mirrors Chromium. If the close event was lost,
             // the dialog's own session saying none is showing wins.
             Err(error)
-                if error.to_string().contains("(-32602)")
-                    && error.to_string().contains("No dialog is showing") =>
+                if error.to_string().contains("(-32602)") && error.to_string().contains("No dialog is showing") =>
             {
                 conn.clear_dialog_state(cdp_target_id, dialog.generation);
                 BrowserRefusal::new(
@@ -3633,14 +3384,10 @@ impl BrowserSetInputFilesTool {
 
 fn validated_upload_paths(args: &Value) -> Result<Vec<String>, ToolResult> {
     let Some(files) = args.get("files").and_then(Value::as_array) else {
-        return Err(ToolResult::error(
-            "files must be a non-empty array of absolute paths",
-        ));
+        return Err(ToolResult::error("files must be a non-empty array of absolute paths"));
     };
     if files.is_empty() || files.len() > 32 {
-        return Err(ToolResult::error(
-            "files must contain between 1 and 32 paths",
-        ));
+        return Err(ToolResult::error("files must contain between 1 and 32 paths"));
     }
     files
         .iter()
@@ -3689,11 +3436,7 @@ impl Tool for BrowserSetInputFilesTool {
             Ok(session) => session,
             Err(error) => return error,
         };
-        let _mutation = match self
-            .engine
-            .lock_mutation(&session, &target_id, &tab_id)
-            .await
-        {
+        let _mutation = match self.engine.lock_mutation(&session, &target_id, &tab_id).await {
             Ok(guard) => guard,
             Err(refusal) => return refusal.to_tool_result(),
         };
@@ -3705,11 +3448,7 @@ impl Tool for BrowserSetInputFilesTool {
             Ok(validated) => validated,
             Err(refusal) => return refusal.to_tool_result(),
         };
-        let entry = match self
-            .engine
-            .store
-            .resolve_ref(&session, &target_id, &tab_id, &ext_ref)
-        {
+        let entry = match self.engine.store.resolve_ref(&session, &target_id, &tab_id, &ext_ref) {
             Ok(entry) => entry,
             Err(refusal) => return refusal.to_tool_result(),
         };
@@ -3751,13 +3490,9 @@ impl Tool for BrowserSetInputFilesTool {
         let is_file_input = node["nodeName"]
             .as_str()
             .is_some_and(|name| name.eq_ignore_ascii_case("input"))
-            && attributes.chunks_exact(2).any(|pair| {
-                pair[0]
-                    .as_str()
-                    .is_some_and(|name| name.eq_ignore_ascii_case("type"))
-                    && pair[1]
-                        .as_str()
-                        .is_some_and(|value| value.eq_ignore_ascii_case("file"))
+            && attributes.as_chunks::<2>().0.iter().any(|pair| {
+                pair[0].as_str().is_some_and(|name| name.eq_ignore_ascii_case("type"))
+                    && pair[1].as_str().is_some_and(|value| value.eq_ignore_ascii_case("file"))
             });
         if !is_file_input {
             return BrowserRefusal::new(
@@ -3775,11 +3510,10 @@ impl Tool for BrowserSetInputFilesTool {
             )
             .await
         {
-            Ok(_) => ToolResult::text(format!("assigned {} file(s) in {tab_id}", files.len()))
-                .with_structured(json!({
-                    "status": "ok", "target_id": target_id, "tab_id": tab_id,
-                    "ref": ext_ref, "frame": entry.frame.kind.as_str(), "file_count": files.len()
-                })),
+            Ok(_) => ToolResult::text(format!("assigned {} file(s) in {tab_id}", files.len())).with_structured(json!({
+                "status": "ok", "target_id": target_id, "tab_id": tab_id,
+                "ref": ext_ref, "frame": entry.frame.kind.as_str(), "file_count": files.len()
+            })),
             Err(error) => BrowserRefusal::new(
                 BrowserRefusalCode::BrowserActionUnavailable,
                 format!("the browser refused the exact file input assignment: {error}"),
@@ -3792,12 +3526,9 @@ impl Tool for BrowserSetInputFilesTool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::browser::platform::{
-        BrowserPlatform, PrepareAction, PrepareOutcome, PrepareRequest,
-    };
+    use crate::browser::platform::{BrowserPlatform, PrepareAction, PrepareOutcome, PrepareRequest};
     use crate::browser::types::{
-        BrowserClassification, BrowserEngineFamily, BrowserProduct, NativeWindowInfo,
-        OwnedEndpoint, ProcessFingerprint,
+        BrowserClassification, BrowserEngineFamily, BrowserProduct, NativeWindowInfo, OwnedEndpoint, ProcessFingerprint,
     };
 
     /// Minimal adapter: pid 1 is a CDP-capable browser with no endpoint
@@ -3830,9 +3561,7 @@ mod tests {
 
     impl MockPlatform {
         fn devtools_endpoint(&self, pid: i64) -> Option<OwnedEndpoint> {
-            use crate::browser::types::{
-                EndpointOwnershipMethod, EndpointOwnershipProof, EndpointTransport,
-            };
+            use crate::browser::types::{EndpointOwnershipMethod, EndpointOwnershipProof, EndpointTransport};
             let port = self.devtools.as_ref()?.local_addr().unwrap().port();
             Some(OwnedEndpoint {
                 ws_url: format!("ws://127.0.0.1:{port}/devtools/browser/mock"),
@@ -3850,10 +3579,7 @@ mod tests {
 
     #[async_trait]
     impl BrowserPlatform for MockPlatform {
-        async fn classify_browser(
-            &self,
-            pid: i64,
-        ) -> Result<BrowserClassification, BrowserRefusal> {
+        async fn classify_browser(&self, pid: i64) -> Result<BrowserClassification, BrowserRefusal> {
             Ok(match pid {
                 1 => BrowserClassification {
                     is_browser: true,
@@ -3903,11 +3629,7 @@ mod tests {
             })
         }
 
-        async fn native_window(
-            &self,
-            pid: i64,
-            window_id: u64,
-        ) -> Result<NativeWindowInfo, BrowserRefusal> {
+        async fn native_window(&self, pid: i64, window_id: u64) -> Result<NativeWindowInfo, BrowserRefusal> {
             assert!(
                 !matches!(pid, 3 | 4),
                 "unsupported browser engines must refuse before native-window probing"
@@ -3935,17 +3657,11 @@ mod tests {
             Ok(Some(true))
         }
 
-        async fn discover_owned_endpoint(
-            &self,
-            pid: i64,
-        ) -> Result<Option<OwnedEndpoint>, BrowserRefusal> {
+        async fn discover_owned_endpoint(&self, pid: i64) -> Result<Option<OwnedEndpoint>, BrowserRefusal> {
             Ok(self.devtools_endpoint(pid))
         }
 
-        async fn process_fingerprint(
-            &self,
-            pid: i64,
-        ) -> Result<ProcessFingerprint, BrowserRefusal> {
+        async fn process_fingerprint(&self, pid: i64) -> Result<ProcessFingerprint, BrowserRefusal> {
             Ok(ProcessFingerprint {
                 pid,
                 start_time: Some(1 + self.start_time.load(std::sync::atomic::Ordering::SeqCst)),
@@ -3953,10 +3669,7 @@ mod tests {
             })
         }
 
-        async fn prepare_endpoint(
-            &self,
-            request: PrepareRequest,
-        ) -> Result<PrepareOutcome, BrowserRefusal> {
+        async fn prepare_endpoint(&self, request: PrepareRequest) -> Result<PrepareOutcome, BrowserRefusal> {
             let pid = request.pid.expect("prepare_endpoint receives a pid");
             let endpoint = self.devtools_endpoint(pid).ok_or_else(|| {
                 BrowserRefusal::new(
@@ -3985,25 +3698,18 @@ mod tests {
         }
 
         fn security_prompt_open(&self) -> bool {
-            self.launches
-                .prompt_open
-                .load(std::sync::atomic::Ordering::SeqCst)
+            self.launches.prompt_open.load(std::sync::atomic::Ordering::SeqCst)
         }
 
         fn managed_extension_policy(&self, _executable: &str) -> Option<String> {
-            self.launches
-                .managed_extension_policy
-                .lock()
-                .unwrap()
-                .clone()
+            self.launches.managed_extension_policy.lock().unwrap().clone()
         }
 
         fn spawn_isolated_browser(
             &self,
             command: std::process::Command,
             profile: &std::path::Path,
-        ) -> Result<Box<dyn crate::browser::platform::IsolatedBrowserProcess>, BrowserRefusal>
-        {
+        ) -> Result<Box<dyn crate::browser::platform::IsolatedBrowserProcess>, BrowserRefusal> {
             use std::sync::atomic::Ordering;
             self.launches.spawned.fetch_add(1, Ordering::SeqCst);
             self.launches.launched_args.lock().unwrap().push(
@@ -4126,12 +3832,7 @@ mod tests {
     }
 
     #[cfg(unix)]
-    async fn prepare_isolated(
-        engine: &Arc<BrowserEngine>,
-        session: &str,
-        owner: &str,
-        profile: Value,
-    ) -> Value {
+    async fn prepare_isolated(engine: &Arc<BrowserEngine>, session: &str, owner: &str, profile: Value) -> Value {
         let result = BrowserPrepareTool::new(engine.clone())
             .invoke(json!({
                 "allow_launch": true,
@@ -4141,28 +3842,19 @@ mod tests {
             }))
             .await;
         let structured = structured(&result).clone();
-        assert_eq!(
-            structured["action"], "launched_isolated_browser",
-            "{structured}"
-        );
+        assert_eq!(structured["action"], "launched_isolated_browser", "{structured}");
         structured
     }
 
     fn structured(result: &ToolResult) -> &Value {
-        result
-            .structured_content
-            .as_ref()
-            .expect("structured content")
+        result.structured_content.as_ref().expect("structured content")
     }
 
     #[test]
     fn tool_annotations_and_schemas() {
         let e = engine();
         let state = GetBrowserStateTool::new(e.clone());
-        assert!(
-            state.def().read_only,
-            "get_browser_state must be strictly read-only"
-        );
+        assert!(state.def().read_only, "get_browser_state must be strictly read-only");
         assert!(state.def().idempotent);
         assert_eq!(
             state.def().input_schema["properties"]["include_screenshot"]["default"],
@@ -4186,46 +3878,22 @@ mod tests {
         );
 
         for (def, name) in [
-            (
-                BrowserPrepareTool::new(e.clone()).def().clone(),
-                "browser_prepare",
-            ),
-            (
-                BrowserNavigateTool::new(e.clone()).def().clone(),
-                "browser_navigate",
-            ),
+            (BrowserPrepareTool::new(e.clone()).def().clone(), "browser_prepare"),
+            (BrowserNavigateTool::new(e.clone()).def().clone(), "browser_navigate"),
             (
                 BrowserMotionPolicyTool::new(e.clone()).def().clone(),
                 "browser_motion_policy",
             ),
-            (
-                BrowserClickTool::new(e.clone()).def().clone(),
-                "browser_click",
-            ),
-            (
-                BrowserTypeTool::new(e.clone()).def().clone(),
-                "browser_type",
-            ),
-            (
-                BrowserSelectTool::new(e.clone()).def().clone(),
-                "browser_select",
-            ),
-            (
-                BrowserDialogTool::new(e.clone()).def().clone(),
-                "browser_dialog",
-            ),
+            (BrowserClickTool::new(e.clone()).def().clone(), "browser_click"),
+            (BrowserTypeTool::new(e.clone()).def().clone(), "browser_type"),
+            (BrowserSelectTool::new(e.clone()).def().clone(), "browser_select"),
+            (BrowserDialogTool::new(e.clone()).def().clone(), "browser_dialog"),
             (
                 BrowserSetInputFilesTool::new(e.clone()).def().clone(),
                 "browser_set_input_files",
             ),
-            (
-                BrowserDownloadTool::new(e.clone()).def().clone(),
-                "browser_download",
-            ),
-            (
-                BrowserPointerTool::new(e.clone()).def().clone(),
-                "browser_pointer",
-            ),
+            (BrowserDownloadTool::new(e.clone()).def().clone(), "browser_download"),
+            (BrowserPointerTool::new(e.clone()).def().clone(), "browser_pointer"),
         ] {
             assert_eq!(def.name, name);
             assert!(!def.read_only, "{name} is a mutation");
@@ -4407,9 +4075,7 @@ mod tests {
                  numbers, got {got}"
             )
         };
-        let range = |got: &str| {
-            format!("screenshot_clip needs x >= 0, y >= 0, width > 0, and height > 0, got {got}")
-        };
+        let range = |got: &str| format!("screenshot_clip needs x >= 0, y >= 0, width > 0, and height > 0, got {got}");
         for (clip, expected) in [
             (json!([0, 0, 10, 10]), shape("[0,0,10,10]")),
             (
@@ -4554,10 +4220,7 @@ mod tests {
         let result = tool
             .invoke(json!({ "pid": 2, "window_id": 7, "session": "public-run" }))
             .await;
-        assert_eq!(
-            structured(&result)["refusal"]["code"],
-            "browser_route_unavailable"
-        );
+        assert_eq!(structured(&result)["refusal"]["code"], "browser_route_unavailable");
         assert_ne!(
             result.is_error,
             Some(true),
@@ -4571,10 +4234,7 @@ mod tests {
         let result = tool
             .invoke(json!({ "pid": 2, "window_id": 7, "_session_id": "run-1" }))
             .await;
-        assert_eq!(
-            structured(&result)["refusal"]["code"],
-            "browser_route_unavailable"
-        );
+        assert_eq!(structured(&result)["refusal"]["code"], "browser_route_unavailable");
     }
 
     #[tokio::test]
@@ -4583,18 +4243,9 @@ mod tests {
         let result = tool
             .invoke(json!({ "pid": 3, "window_id": 7, "_session_id": "run-1" }))
             .await;
-        assert_eq!(
-            structured(&result)["refusal"]["code"],
-            "browser_route_unavailable"
-        );
-        assert_eq!(
-            structured(&result)["refusal"]["detail"]["engine_family"],
-            "webkit"
-        );
-        assert_eq!(
-            structured(&result)["refusal"]["detail"]["product"],
-            "safari"
-        );
+        assert_eq!(structured(&result)["refusal"]["code"], "browser_route_unavailable");
+        assert_eq!(structured(&result)["refusal"]["detail"]["engine_family"], "webkit");
+        assert_eq!(structured(&result)["refusal"]["detail"]["product"], "safari");
         assert_eq!(
             structured(&result)["refusal"]["detail"]["limitation"],
             "no_attachable_runtime_endpoint"
@@ -4626,14 +4277,8 @@ mod tests {
             .await;
         let refusal = &structured(&result)["refusal"];
         assert_eq!(refusal["code"], "browser_requires_setup");
-        assert_eq!(
-            refusal["detail"]["reason"],
-            "embedded_application_endpoint_closed"
-        );
-        assert!(refusal["message"]
-            .as_str()
-            .unwrap()
-            .contains("--remote-debugging-port"));
+        assert_eq!(refusal["detail"]["reason"], "embedded_application_endpoint_closed");
+        assert!(refusal["message"].as_str().unwrap().contains("--remote-debugging-port"));
         assert_eq!(
             refusal["detail"]["next_call"],
             json!({
@@ -4675,10 +4320,7 @@ mod tests {
                 "session": "run-1"
             }))
             .await;
-        assert_eq!(
-            structured(&result)["refusal"]["code"],
-            "browser_route_unavailable"
-        );
+        assert_eq!(structured(&result)["refusal"]["code"], "browser_route_unavailable");
     }
 
     #[tokio::test]
@@ -4691,10 +4333,7 @@ mod tests {
                 "session": "pid-free-isolated-run"
             }))
             .await;
-        assert_eq!(
-            structured(&result)["refusal"]["code"],
-            "browser_route_unavailable"
-        );
+        assert_eq!(structured(&result)["refusal"]["code"], "browser_route_unavailable");
     }
 
     #[tokio::test]
@@ -4724,10 +4363,7 @@ mod tests {
             let result = tool.invoke(request).await;
             assert_eq!(result.is_error, Some(true));
             let body = serde_json::to_string(&result.content).expect("serialize tool error");
-            assert!(
-                body.contains("Missing required integer field: pid"),
-                "{body}"
-            );
+            assert!(body.contains("Missing required integer field: pid"), "{body}");
         }
     }
 
@@ -4735,10 +4371,7 @@ mod tests {
     #[tokio::test]
     async fn existing_profile_requests_never_launch_a_browser() {
         let launches = Arc::new(LaunchSignals::default());
-        let tool = BrowserPrepareTool::new(observed_launching_engine(
-            std::time::Duration::ZERO,
-            launches.clone(),
-        ));
+        let tool = BrowserPrepareTool::new(observed_launching_engine(std::time::Duration::ZERO, launches.clone()));
         for request in [
             json!({
                 "pid": 1,
@@ -4803,11 +4436,7 @@ mod tests {
             crate::session::end_session(&session);
             let args = launches.launched_args.lock().unwrap().pop().unwrap();
             for switch in switches {
-                assert_eq!(
-                    args.iter().any(|arg| arg == switch),
-                    kept,
-                    "{switch}: {args:?}"
-                );
+                assert_eq!(args.iter().any(|arg| arg == switch), kept, "{switch}: {args:?}");
             }
             assert!(args.iter().any(|arg| arg == "--disable-default-apps"));
         }
@@ -4821,10 +4450,7 @@ mod tests {
         use std::sync::atomic::Ordering;
         let launches = Arc::new(LaunchSignals::default());
         launches.prompt_open.store(true, Ordering::SeqCst);
-        let tool = BrowserPrepareTool::new(observed_launching_engine(
-            std::time::Duration::ZERO,
-            launches.clone(),
-        ));
+        let tool = BrowserPrepareTool::new(observed_launching_engine(std::time::Duration::ZERO, launches.clone()));
         for _ in 0..5 {
             let result = tool
                 .invoke(json!({
@@ -4846,10 +4472,7 @@ mod tests {
         use std::sync::atomic::Ordering;
         let launches = Arc::new(LaunchSignals::default());
         launches.prompt_on_launch.store(true, Ordering::SeqCst);
-        let tool = BrowserPrepareTool::new(observed_launching_engine(
-            std::time::Duration::ZERO,
-            launches.clone(),
-        ));
+        let tool = BrowserPrepareTool::new(observed_launching_engine(std::time::Duration::ZERO, launches.clone()));
         let request = json!({
             "allow_launch": true,
             "profile": { "mode": "isolated_new" },
@@ -4857,10 +4480,7 @@ mod tests {
         });
         let first = tool.invoke(request.clone()).await;
         let refusal = &structured(&first)["refusal"];
-        assert_eq!(
-            refusal["detail"]["reason"], "security_prompt_appeared",
-            "{refusal}"
-        );
+        assert_eq!(refusal["detail"]["reason"], "security_prompt_appeared", "{refusal}");
         assert_eq!(launches.spawned.load(Ordering::SeqCst), 1);
 
         // Even after the person dismisses the prompt, an immediate retry is
@@ -4868,10 +4488,7 @@ mod tests {
         launches.prompt_open.store(false, Ordering::SeqCst);
         let retry = tool.invoke(request).await;
         let refusal = &structured(&retry)["refusal"];
-        assert_eq!(
-            refusal["detail"]["reason"], "isolated_launch_backoff",
-            "{refusal}"
-        );
+        assert_eq!(refusal["detail"]["reason"], "isolated_launch_backoff", "{refusal}");
         assert_eq!(launches.spawned.load(Ordering::SeqCst), 1);
     }
 
@@ -4888,10 +4505,7 @@ mod tests {
             .await;
         let structured = structured(&result);
         assert_eq!(structured["refusal"]["code"], "browser_consent_required");
-        assert_eq!(
-            structured["refusal"]["detail"]["authorization_required"],
-            true
-        );
+        assert_eq!(structured["refusal"]["detail"]["authorization_required"], true);
     }
 
     #[tokio::test]
@@ -4906,10 +4520,7 @@ mod tests {
                 "session": "existing-conflict"
             }))
             .await;
-        assert_eq!(
-            structured(&result)["refusal"]["code"],
-            "browser_consent_required"
-        );
+        assert_eq!(structured(&result)["refusal"]["code"], "browser_consent_required");
     }
 
     #[cfg(unix)]
@@ -4921,9 +4532,7 @@ mod tests {
             (Some(std::time::Duration::from_secs(1234)), 1234),
         ] {
             let (session, owner) = start_lifecycle_session(idle_ttl);
-            let prepared =
-                prepare_isolated(&engine, &session, &owner, json!({ "mode": "isolated_new" }))
-                    .await;
+            let prepared = prepare_isolated(&engine, &session, &owner, json!({ "mode": "isolated_new" })).await;
             assert_eq!(
                 prepared["lifecycle"],
                 json!({
@@ -4942,8 +4551,7 @@ mod tests {
     async fn preparation_longer_than_the_idle_ttl_still_publishes_the_ttl() {
         let engine = slow_launching_engine(std::time::Duration::from_millis(2100));
         let (session, owner) = start_lifecycle_session(Some(std::time::Duration::from_secs(1)));
-        let prepared =
-            prepare_isolated(&engine, &session, &owner, json!({ "mode": "isolated_new" })).await;
+        let prepared = prepare_isolated(&engine, &session, &owner, json!({ "mode": "isolated_new" })).await;
         assert_eq!(prepared["lifecycle"]["idle_expires_in_seconds"], 1);
         crate::session::end_session(&session);
     }
@@ -4954,8 +4562,7 @@ mod tests {
         use crate::session::{SessionClientKind, SessionTransport};
         let engine = launching_engine();
         let (session, owner) = start_lifecycle_session(None);
-        let live =
-            prepare_isolated(&engine, &session, &owner, json!({ "mode": "isolated_new" })).await;
+        let live = prepare_isolated(&engine, &session, &owner, json!({ "mode": "isolated_new" })).await;
         assert_eq!(live["lifecycle"]["owner"], "session", "{live}");
         let guard = crate::session::begin_session_dispatch(
             &session,
@@ -4967,8 +4574,7 @@ mod tests {
         )
         .unwrap();
         assert!(crate::session::end_session_for_owner(&session, &owner));
-        let prepared =
-            prepare_isolated(&engine, &session, &owner, json!({ "mode": "isolated_new" })).await;
+        let prepared = prepare_isolated(&engine, &session, &owner, json!({ "mode": "isolated_new" })).await;
         assert!(prepared.get("lifecycle").is_none(), "{prepared}");
         drop(guard);
     }
@@ -4986,10 +4592,7 @@ mod tests {
             json!({ "mode": "isolated_named", "name": name }),
         )
         .await;
-        assert_eq!(
-            prepared["lifecycle"]["profile_persists_after_session"],
-            true
-        );
+        assert_eq!(prepared["lifecycle"]["profile_persists_after_session"], true);
         assert_eq!(prepared["lifecycle"]["process_ends_with_session"], true);
         crate::session::end_session(&session);
         let root = std::env::var_os("RAMULUS_COMPUTER_BROWSER_PROFILE_ROOT").unwrap();
@@ -5015,17 +4618,10 @@ mod tests {
         assert!(discovered.get("lifecycle").is_none(), "{discovered}");
 
         let foreign_owner = format!("browser-lifecycle-foreign-{}", uuid::Uuid::new_v4());
-        let foreign = prepare_isolated(
-            &engine,
-            &session,
-            &foreign_owner,
-            json!({ "mode": "isolated_new" }),
-        )
-        .await;
+        let foreign = prepare_isolated(&engine, &session, &foreign_owner, json!({ "mode": "isolated_new" })).await;
         assert!(foreign.get("lifecycle").is_none(), "{foreign}");
 
-        let owned =
-            prepare_isolated(&engine, &session, &owner, json!({ "mode": "isolated_new" })).await;
+        let owned = prepare_isolated(&engine, &session, &owner, json!({ "mode": "isolated_new" })).await;
         assert_eq!(owned["lifecycle"]["owner"], "session");
         crate::session::end_session(&session);
     }
@@ -5037,8 +4633,7 @@ mod tests {
         // launch record for it may outlive the idle sweep.
         let engine = launching_engine();
         let (session, owner) = start_lifecycle_session(None);
-        let prepared =
-            prepare_isolated(&engine, &session, &owner, json!({ "mode": "isolated_new" })).await;
+        let prepared = prepare_isolated(&engine, &session, &owner, json!({ "mode": "isolated_new" })).await;
         let pid = prepared["prepared_pid"].as_i64().expect("prepared pid");
         let launched_app = pid + 1;
         let ownership = engine.protected_resource_ownership.clone();
@@ -5075,8 +4670,7 @@ mod tests {
         launching_engine();
         let engine = BrowserEngine::new(platform.clone());
         let (session, owner) = start_lifecycle_session(None);
-        let prepared =
-            prepare_isolated(&engine, &session, &owner, json!({ "mode": "isolated_new" })).await;
+        let prepared = prepare_isolated(&engine, &session, &owner, json!({ "mode": "isolated_new" })).await;
         let pid = prepared["prepared_pid"].as_i64().expect("prepared pid");
         let args = json!({ "session": session, "pid": pid });
         assert_eq!(
@@ -5085,9 +4679,7 @@ mod tests {
         );
 
         // The browser exits and the session's next launch_app gets its pid.
-        platform
-            .start_time
-            .store(1, std::sync::atomic::Ordering::SeqCst);
+        platform.start_time.store(1, std::sync::atomic::Ordering::SeqCst);
         let reused = ProcessFingerprint {
             pid,
             start_time: Some(2),
@@ -5191,8 +4783,7 @@ mod tests {
                 ws_url: "ws://127.0.0.1:9222/devtools/browser/x".into(),
                 endpoint_owner_pid: 1,
                 endpoint_transport: crate::browser::types::EndpointTransport::LegacyJsonVersion,
-                endpoint_access_class:
-                    crate::browser::types::EndpointAccessClass::EmbeddedApplication,
+                endpoint_access_class: crate::browser::types::EndpointAccessClass::EmbeddedApplication,
                 generation: 0,
                 transport_session: None,
                 fingerprint: ProcessFingerprint {
@@ -5253,8 +4844,7 @@ mod tests {
                 ws_url: "ws://127.0.0.1:9222/devtools/browser/x".into(),
                 endpoint_owner_pid: 1,
                 endpoint_transport: crate::browser::types::EndpointTransport::LegacyJsonVersion,
-                endpoint_access_class:
-                    crate::browser::types::EndpointAccessClass::EmbeddedApplication,
+                endpoint_access_class: crate::browser::types::EndpointAccessClass::EmbeddedApplication,
                 generation: 0,
                 transport_session: None,
                 fingerprint: ProcessFingerprint {
@@ -5277,10 +4867,7 @@ mod tests {
                 "url": "https://example.test", "_session_id": "run-1"
             }))
             .await;
-        assert_eq!(
-            structured(&result)["refusal"]["code"],
-            "browser_binding_stale"
-        );
+        assert_eq!(structured(&result)["refusal"]["code"], "browser_binding_stale");
     }
 
     #[tokio::test]
@@ -5298,8 +4885,7 @@ mod tests {
                 ws_url: "ws://127.0.0.1:9222/devtools/browser/x".into(),
                 endpoint_owner_pid: 1,
                 endpoint_transport: crate::browser::types::EndpointTransport::LegacyJsonVersion,
-                endpoint_access_class:
-                    crate::browser::types::EndpointAccessClass::EmbeddedApplication,
+                endpoint_access_class: crate::browser::types::EndpointAccessClass::EmbeddedApplication,
                 generation: 0,
                 transport_session: None,
                 fingerprint: ProcessFingerprint {
@@ -5317,10 +4903,6 @@ mod tests {
         );
         assert_eq!(e.store.target_count(sid), 1);
         crate::session::fire_session_end(sid);
-        assert_eq!(
-            e.store.target_count(sid),
-            0,
-            "session end must clean the store"
-        );
+        assert_eq!(e.store.target_count(sid), 0, "session end must clean the store");
     }
 }

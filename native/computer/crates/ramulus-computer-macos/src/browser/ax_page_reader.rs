@@ -303,13 +303,7 @@ mod web_area_tests {
 
     #[test]
     fn a_selector_the_ax_tree_cannot_express_has_no_role_filter() {
-        for selector in [
-            "select#model",
-            "nav",
-            "div.menu",
-            "input[type=text]",
-            "a, button",
-        ] {
+        for selector in ["select#model", "nav", "div.menu", "input[type=text]", "a, button"] {
             assert_eq!(AxRoleFilter::from_css(selector), None, "{selector}");
         }
     }
@@ -327,9 +321,6 @@ mod web_area_tests {
     fn the_wildcard_returns_every_row() {
         let page = AXPageReader::web_area_markdown(TREE).expect("web area");
         let filter = AxRoleFilter::from_css(" * ").expect("wildcard");
-        assert_eq!(
-            AXPageReader::query(filter, &page).len(),
-            page.lines().count()
-        );
+        assert_eq!(AXPageReader::query(filter, &page).len(), page.lines().count());
     }
 }

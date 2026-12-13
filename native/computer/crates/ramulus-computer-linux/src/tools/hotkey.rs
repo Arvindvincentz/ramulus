@@ -12,14 +12,12 @@ use serde_json::{json, Value};
 use std::sync::Arc;
 
 use super::impl_::{
-    background_key_route, focus_by_pixel, focus_hyprland_foreground, focus_nested_inject_target,
-    foreground_budget, foreground_hyprland_action, foreground_hyprland_key,
-    foreground_hyprland_refusal, hyprland_foreground, input_error_result,
-    invalid_pointer_arguments, is_chromium_embedder, is_modifier, isolated_hyprland_action,
-    isolated_hyprland_background, isolated_hyprland_refusal, key_route_result,
-    position_named_session_keyboard_cursor, prove_token_element, resolve_cursor_key,
-    resolve_element_local_coords, spawn_blocking_bounded, stale_observed_element,
-    unavailable_chromium_background, unavailable_gtk_keyboard_background,
+    background_key_route, focus_by_pixel, focus_hyprland_foreground, focus_nested_inject_target, foreground_budget,
+    foreground_hyprland_action, foreground_hyprland_key, foreground_hyprland_refusal, hyprland_foreground,
+    input_error_result, invalid_pointer_arguments, is_chromium_embedder, is_modifier, isolated_hyprland_action,
+    isolated_hyprland_background, isolated_hyprland_refusal, key_route_result, position_named_session_keyboard_cursor,
+    prove_token_element, resolve_cursor_key, resolve_element_local_coords, spawn_blocking_bounded,
+    stale_observed_element, unavailable_chromium_background, unavailable_gtk_keyboard_background,
     unavailable_qt_shortcut_background, unavailable_wayland_focused_input_background,
     unavailable_webkit_keyboard_background, wm_chord_background, KeyRoute, ToolState,
 };
@@ -73,34 +71,26 @@ impl Tool for HotkeyTool {
                 return ToolResult::error("hotkey.keys must contain at least two keys.")
                     .with_structured(json!({ "code": "invalid_arguments" }));
             }
-            let modifiers: Vec<String> = keys
-                .iter()
-                .filter(|key| is_modifier(key))
-                .cloned()
-                .collect();
+            let modifiers: Vec<String> = keys.iter().filter(|key| is_modifier(key)).cloned().collect();
             let Some(key) = keys.iter().rev().find(|key| !is_modifier(key)).cloned() else {
                 return ToolResult::error("keys must include at least one non-modifier key.");
             };
             let display = keys.join("+");
-            position_named_session_keyboard_cursor(&self.state, &args, 0, 0, None, None, false)
-                .await;
+            position_named_session_keyboard_cursor(&self.state, &args, 0, 0, None, None, false).await;
             let wayland = crate::wayland::is_wayland();
             let path = if wayland { "wayland_focused" } else { "xtest" };
-            let result =
-                spawn_blocking_bounded("desktop hotkey", foreground_budget(1), move || {
-                    if wayland {
-                        crate::wayland::hotkey_focused(&keys)
-                    } else {
-                        let refs: Vec<&str> = modifiers.iter().map(String::as_str).collect();
-                        crate::input::send_key_xtest(&key, &refs)
-                    }
-                })
-                .await;
+            let result = spawn_blocking_bounded("desktop hotkey", foreground_budget(1), move || {
+                if wayland {
+                    crate::wayland::hotkey_focused(&keys)
+                } else {
+                    let refs: Vec<&str> = modifiers.iter().map(String::as_str).collect();
+                    crate::input::send_key_xtest(&key, &refs)
+                }
+            })
+            .await;
             return match result {
                 Ok(Ok(())) => ToolResult::text(format!("Pressed desktop hotkey {display}."))
-                    .with_structured(
-                        json!({"scope":"desktop","path":path,"effect":"unverifiable"}),
-                    ),
+                    .with_structured(json!({"scope":"desktop","path":path,"effect":"unverifiable"})),
                 Ok(Err(error)) => ToolResult::error(error.to_string()),
                 Err(error) => ToolResult::error(format!("Task error: {error}")),
             };
@@ -122,9 +112,7 @@ impl Tool for HotkeyTool {
             ramulus_computer_core::element_token::ResolvedElement::None => None,
         };
         let xid_opt = match &resolved {
-            ramulus_computer_core::element_token::ResolvedElement::Element { window_id, .. } => {
-                Some(*window_id)
-            }
+            ramulus_computer_core::element_token::ResolvedElement::Element { window_id, .. } => Some(*window_id),
             ramulus_computer_core::element_token::ResolvedElement::None => window_id_arg,
         };
 
@@ -169,21 +157,14 @@ impl Tool for HotkeyTool {
                         }
                         w.xid
                     }
-                    None => {
-                        return ToolResult::error(format!(
-                            "No windows found for pid {pid}. Provide window_id."
-                        ))
-                    }
+                    None => return ToolResult::error(format!("No windows found for pid {pid}. Provide window_id.")),
                 }
             }
         };
 
         // Parse keys array (preferred) or fall back to legacy key+modifiers.
         let (key, mods) = if let Some(arr) = args.get("keys").and_then(|v| v.as_array()) {
-            let keys: Vec<String> = arr
-                .iter()
-                .filter_map(|v| v.as_str().map(str::to_owned))
-                .collect();
+            let keys: Vec<String> = arr.iter().filter_map(|v| v.as_str().map(str::to_owned)).collect();
             let modifiers: Vec<String> = keys.iter().filter(|k| is_modifier(k)).cloned().collect();
             let non_mods: Vec<String> = keys.iter().filter(|k| !is_modifier(k)).cloned().collect();
             if non_mods.is_empty() {
@@ -194,9 +175,7 @@ impl Tool for HotkeyTool {
             let mods: Vec<String> = args.str_array("modifiers");
             (k, mods)
         } else {
-            return ToolResult::error(
-                "Provide 'keys' array (e.g. [\"ctrl\",\"c\"]) or 'key'+'modifiers' parameters.",
-            );
+            return ToolResult::error("Provide 'keys' array (e.g. [\"ctrl\",\"c\"]) or 'key'+'modifiers' parameters.");
         };
 
         let key_display = format!("{}+{}", mods.join("+"), key);
@@ -206,15 +185,12 @@ impl Tool for HotkeyTool {
 
         if isolated_hyprland_background(delivery) {
             if xid_opt.is_none() {
-                return isolated_hyprland_refusal(
-                    "an exact window_id is required for isolated hotkeys",
-                );
+                return isolated_hyprland_refusal("an exact window_id is required for isolated hotkeys");
             }
-            if resolved_element_index.is_some()
-                || args.get("x").is_some()
-                || args.get("y").is_some()
-            {
-                return isolated_hyprland_refusal("isolated hotkeys address the exact top-level; first click the child explicitly");
+            if resolved_element_index.is_some() || args.get("x").is_some() || args.get("y").is_some() {
+                return isolated_hyprland_refusal(
+                    "isolated hotkeys address the exact top-level; first click the child explicitly",
+                );
             }
             if let Some(keys) = args.get("keys").and_then(Value::as_array) {
                 if keys
@@ -224,21 +200,15 @@ impl Tool for HotkeyTool {
                     != 1
                     || keys.iter().any(|value| !value.is_string())
                 {
-                    return isolated_hyprland_refusal(
-                        "isolated hotkeys require exactly one non-modifier key",
-                    );
+                    return isolated_hyprland_refusal("isolated hotkeys require exactly one non-modifier key");
                 }
             }
-            position_named_session_keyboard_cursor(&self.state, &args, pid, xid, None, None, false)
-                .await;
+            position_named_session_keyboard_cursor(&self.state, &args, pid, xid, None, None, false).await;
             return isolated_hyprland_action(
                 &args,
                 pid,
                 xid,
-                crate::wayland::hyprland_input::Action::Key {
-                    key,
-                    modifiers: mods,
-                },
+                crate::wayland::hyprland_input::Action::Key { key, modifiers: mods },
             )
             .await;
         }
@@ -270,9 +240,7 @@ impl Tool for HotkeyTool {
             );
         }
         if px.is_some() && resolved_element_index.is_some() {
-            return ToolResult::error(
-                "Pass either element_token (ax) or x,y (px) to hotkey, not both.",
-            );
+            return ToolResult::error("Pass either element_token (ax) or x,y (px) to hotkey, not both.");
         }
 
         if hyprland_foreground(delivery) {
@@ -287,60 +255,34 @@ impl Tool for HotkeyTool {
                         .count()
                         != 1
                 {
-                    return foreground_hyprland_refusal(
-                        "hotkeys require exactly one non-modifier key",
-                    );
+                    return foreground_hyprland_refusal("hotkeys require exactly one non-modifier key");
                 }
             }
             let action = match foreground_hyprland_key(key, mods) {
                 Ok(action) => action,
                 Err(error) => return error,
             };
-            if let Err(error) =
-                focus_hyprland_foreground(&self.state, &args, pid, xid, token.clone(), px.zip(py))
-                    .await
+            if let Err(error) = focus_hyprland_foreground(&self.state, &args, pid, xid, token.clone(), px.zip(py)).await
             {
                 return error;
             }
             if px.is_none() {
-                position_named_session_keyboard_cursor(
-                    &self.state,
-                    &args,
-                    pid,
-                    xid,
-                    token.clone(),
-                    None,
-                    false,
-                )
-                .await;
+                position_named_session_keyboard_cursor(&self.state, &args, pid, xid, token.clone(), None, false).await;
             }
             return foreground_hyprland_action(&args, pid, xid, action).await;
         }
 
-        position_named_session_keyboard_cursor(
-            &self.state,
-            &args,
-            pid,
-            xid,
-            token.clone(),
-            px.zip(py),
-            false,
-        )
-        .await;
+        position_named_session_keyboard_cursor(&self.state, &args, pid, xid, token.clone(), px.zip(py), false).await;
 
         if crate::wayland::is_inject_mode() {
             if let Err(error) =
-                focus_nested_inject_target(&self.state, &args, pid, xid, token.clone(), px.zip(py))
-                    .await
+                focus_nested_inject_target(&self.state, &args, pid, xid, token.clone(), px.zip(py)).await
             {
                 return error;
             }
             let mut chord = mods.clone();
             chord.push(key.clone());
-            let result = tokio::task::spawn_blocking(move || {
-                crate::wayland::inject_hotkey(pid, xid, &chord)
-            })
-            .await;
+            let result = tokio::task::spawn_blocking(move || crate::wayland::inject_hotkey(pid, xid, &chord)).await;
             return match result {
                 Ok(Ok(())) => ToolResult::text(format!(
                     "Pressed hotkey '{key_display}' (focus-free via cua-compositor)."
@@ -355,18 +297,14 @@ impl Tool for HotkeyTool {
         // the renderer still drops the virtual-keyboard chord.
         if delivery.is_foreground() && crate::wayland::is_wayland() && is_chromium_embedder(pid) {
             if let Some(element) = token.clone() {
-                let coordinates = tokio::task::spawn_blocking(move || {
-                    resolve_element_local_coords(pid, &element, Some(xid))
-                })
-                .await;
+                let coordinates =
+                    tokio::task::spawn_blocking(move || resolve_element_local_coords(pid, &element, Some(xid))).await;
                 let (_, x, y) = match coordinates {
                     Ok(Ok(value)) => value,
                     Ok(Err(error)) => return ToolResult::error(error.to_string()),
                     Err(error) => return ToolResult::error(format!("Task error: {error}")),
                 };
-                if let Err(error) =
-                    focus_by_pixel(&self.state, pid, Some(xid), (x, y), true, &args, false).await
-                {
+                if let Err(error) = focus_by_pixel(&self.state, pid, Some(xid), (x, y), true, &args, false).await {
                     return error;
                 }
             }
@@ -376,8 +314,7 @@ impl Tool for HotkeyTool {
         // does it inside `background_key_route`, under the focus guard.
         if let Some(element) = token.clone().filter(|_| delivery.is_foreground()) {
             let element_index = element.index;
-            let focused =
-                tokio::task::spawn_blocking(move || crate::atspi::focus_token(pid, &element)).await;
+            let focused = tokio::task::spawn_blocking(move || crate::atspi::focus_token(pid, &element)).await;
             match focused {
                 Ok(Ok(true)) => {}
                 Ok(Ok(false)) => {
@@ -421,53 +358,41 @@ impl Tool for HotkeyTool {
         let deliver_fg = delivery.is_foreground();
         let cursor_id = resolve_cursor_key(&args);
 
-        let result = spawn_blocking_bounded(
-            "hotkey",
-            foreground_budget(1),
-            move || -> anyhow::Result<KeyRoute> {
-                if crate::wayland::is_wayland() {
-                    // Native Wayland: focus the exact target, send the chord to
-                    // the focused surface, and give the focus back, as
-                    // press_key does.
-                    let mut combo: Vec<String> = mods_for_wayland.clone();
-                    combo.push(key_for_wayland.clone());
-                    return crate::interaction::with_target_foreground(
-                        pid,
-                        xid,
-                        crate::interaction::session_policy().key,
-                        || crate::wayland::hotkey_focused(&combo),
-                    )
-                    .map(|()| KeyRoute::Synthetic);
-                }
-                let m: Vec<&str> = mods.iter().map(String::as_str).collect();
-                // foreground: activate the target first, then inject the accelerator
-                // as REAL key events via XTest. Synthetic XSendEvent keys
-                // (`send_key`) are dropped by GTK/Qt/Chromium/Firefox, so the
-                // foreground rung must use XTest, which reaches the focused window.
-                if deliver_fg {
-                    return crate::interaction::with_x11_foreground(
-                        xid,
-                        crate::input::ForegroundOptions::keyboard(),
-                        crate::interaction::session_policy().key,
-                        || crate::input::send_key_xtest(&key, &m),
-                    )
-                    .map(|((), report)| KeyRoute::Foreground(report));
-                }
-                background_key_route(&cursor_id, pid, xid, px_target, &key, &m, token.as_ref())
-            },
-        )
+        let result = spawn_blocking_bounded("hotkey", foreground_budget(1), move || -> anyhow::Result<KeyRoute> {
+            if crate::wayland::is_wayland() {
+                // Native Wayland: focus the exact target, send the chord to
+                // the focused surface, and give the focus back, as
+                // press_key does.
+                let mut combo: Vec<String> = mods_for_wayland.clone();
+                combo.push(key_for_wayland.clone());
+                return crate::interaction::with_target_foreground(
+                    pid,
+                    xid,
+                    crate::interaction::session_policy().key,
+                    || crate::wayland::hotkey_focused(&combo),
+                )
+                .map(|()| KeyRoute::Synthetic);
+            }
+            let m: Vec<&str> = mods.iter().map(String::as_str).collect();
+            // foreground: activate the target first, then inject the accelerator
+            // as REAL key events via XTest. Synthetic XSendEvent keys
+            // (`send_key`) are dropped by GTK/Qt/Chromium/Firefox, so the
+            // foreground rung must use XTest, which reaches the focused window.
+            if deliver_fg {
+                return crate::interaction::with_x11_foreground(
+                    xid,
+                    crate::input::ForegroundOptions::keyboard(),
+                    crate::interaction::session_policy().key,
+                    || crate::input::send_key_xtest(&key, &m),
+                )
+                .map(|((), report)| KeyRoute::Foreground(report));
+            }
+            background_key_route(&cursor_id, pid, xid, px_target, &key, &m, token.as_ref())
+        })
         .await;
-        let mode_label = if deliver_fg {
-            "foreground"
-        } else {
-            "background"
-        };
+        let mode_label = if deliver_fg { "foreground" } else { "background" };
         match result {
-            Ok(Ok(route)) => key_route_result(
-                &format!("Pressed {key_display} on pid {pid}"),
-                route,
-                mode_label,
-            ),
+            Ok(Ok(route)) => key_route_result(&format!("Pressed {key_display} on pid {pid}"), route, mode_label),
             Ok(Err(e)) => input_error_result(e),
             Err(e) => ToolResult::error(format!("Task error: {e}")),
         }

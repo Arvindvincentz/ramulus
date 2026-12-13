@@ -288,11 +288,7 @@ impl Tool for RunStepsTool {
     async fn invoke(&self, args: Value) -> ToolResult {
         let registry = match self.registry.lock().unwrap().upgrade() {
             Some(registry) => registry,
-            None => {
-                return ToolResult::error(
-                    "run_steps is not available: registry not initialised yet.",
-                )
-            }
+            None => return ToolResult::error("run_steps is not available: registry not initialised yet."),
         };
         let plan = match Plan::parse(&registry, &args) {
             Ok(plan) => plan,
@@ -436,9 +432,7 @@ impl Plan {
             Some(value) => value
                 .as_u64()
                 .filter(|ms| *ms <= MAX_DELAY_MS)
-                .ok_or_else(|| {
-                    PlanError::batch(format!("`delay_ms` must be an integer 0 to {MAX_DELAY_MS}"))
-                })?,
+                .ok_or_else(|| PlanError::batch(format!("`delay_ms` must be an integer 0 to {MAX_DELAY_MS}")))?,
         };
         // The trusted label the dispatcher recorded for this call's public
         // session. Every step runs in that one session.
@@ -455,9 +449,7 @@ impl Plan {
         let default_window = batch_window(object)?;
         let mut default_delivery = match object.get("delivery_mode") {
             None | Some(Value::Null) => None,
-            Some(Value::String(mode)) if matches!(mode.as_str(), "background" | "foreground") => {
-                Some(mode.clone())
-            }
+            Some(Value::String(mode)) if matches!(mode.as_str(), "background" | "foreground") => Some(mode.clone()),
             Some(_) => {
                 return Err(PlanError::batch(
                     "`delivery_mode` must be \"background\" or \"foreground\"",
@@ -467,11 +459,7 @@ impl Plan {
         let foreground_fallback = match object.get("foreground_fallback") {
             None | Some(Value::Null) => false,
             Some(Value::Bool(flag)) => *flag,
-            Some(_) => {
-                return Err(PlanError::batch(
-                    "`foreground_fallback` must be true or false",
-                ))
-            }
+            Some(_) => return Err(PlanError::batch("`foreground_fallback` must be true or false")),
         };
         if disallow_foreground {
             if default_delivery.as_deref() == Some("foreground") {
@@ -595,13 +583,15 @@ impl Plan {
             }
             // An `element_token` names its snapshot, and so its window; a
             // token the runtime no longer holds names nothing (fail closed).
-            let names_window = step.action.as_ref().is_some_and(|action| {
-                !action.window.is_empty() || token_window(registry, &action.args).is_some()
-            }) || step
-                .wait_for
-                .iter()
-                .chain(step.expect.iter())
-                .any(|check| !check.window.is_empty());
+            let names_window = step
+                .action
+                .as_ref()
+                .is_some_and(|action| !action.window.is_empty() || token_window(registry, &action.args).is_some())
+                || step
+                    .wait_for
+                    .iter()
+                    .chain(step.expect.iter())
+                    .any(|check| !check.window.is_empty());
             let needs_window = step
                 .action
                 .as_ref()
@@ -640,19 +630,13 @@ impl Plan {
         }
         let observe = match observe_value.as_ref() {
             None => None,
-            Some(value) => Some(parse_observe(
-                registry,
-                value,
-                has_window,
-                session.as_deref(),
-            )?),
+            Some(value) => Some(parse_observe(registry, value, has_window, session.as_deref())?),
         };
         for (tool, args) in &mut tail_reads {
             if let Some(def) = registry.get_def(tool) {
                 crate::tool::coerce_string_scalars(&def.input_schema, args);
             }
-            prepare_args(args, session.as_deref())
-                .map_err(|message| PlanError::batch(format!("{tool}: {message}")))?;
+            prepare_args(args, session.as_deref()).map_err(|message| PlanError::batch(format!("{tool}: {message}")))?;
             crate::tool::normalize_argument_aliases(tool, args)
                 .map_err(|message| PlanError::batch(format!("{tool}: {message}")))?;
         }
@@ -680,12 +664,8 @@ impl Plan {
         if let Some(observe) = &self.observe {
             let plain_view = observe.get("query").is_none()
                 && observe.get("max_depth").is_none()
-                && observe.get("since").and_then(Value::as_str)
-                    == Some(crate::window_state_view::SINCE_LATEST);
-            if let (true, Some(max_elements)) = (
-                plain_view,
-                observe.get("max_elements").and_then(Value::as_u64),
-            ) {
+                && observe.get("since").and_then(Value::as_str) == Some(crate::window_state_view::SINCE_LATEST);
+            if let (true, Some(max_elements)) = (plain_view, observe.get("max_elements").and_then(Value::as_u64)) {
                 locator = locator.with_observe_baseline(max_elements);
             }
         }
@@ -719,10 +699,7 @@ impl Plan {
                     step.label(),
                     Phase::Budget,
                     "time_budget",
-                    format!(
-                        "the batch used its {} s budget before this step",
-                        MAX_BATCH_MS / 1000
-                    ),
+                    format!("the batch used its {} s budget before this step", MAX_BATCH_MS / 1000),
                     json!({}),
                 )
             } else {
@@ -958,11 +935,7 @@ async fn run_step(
         if !window.is_empty() {
             *context = window.clone();
         }
-        let window_spec = if window.is_empty() {
-            context.clone()
-        } else {
-            window
-        };
+        let window_spec = if window.is_empty() { context.clone() } else { window };
         if !element.is_empty() {
             let element = ElementSpec {
                 action: Some(tool),
@@ -973,19 +946,12 @@ async fn run_step(
                     let object = args.as_object_mut().expect("object");
                     object.insert("pid".into(), json!(found.window.pid));
                     object.insert("window_id".into(), json!(found.window.window_id));
-                    object.insert(
-                        "element_token".into(),
-                        json!(found.token().unwrap_or_default()),
-                    );
+                    object.insert("element_token".into(), json!(found.token().unwrap_or_default()));
                     report["target"] = json!({
                         "window": found.window.to_json(),
                         "element": found.describe(),
                     });
-                    notes.push(format!(
-                        "on {} in {}",
-                        found.describe(),
-                        found.window.describe()
-                    ));
+                    notes.push(format!("on {} in {}", found.describe(), found.window.describe()));
                     *last_window = Some(found.window);
                 }
                 Err(miss) => {
@@ -1001,16 +967,12 @@ async fn run_step(
                     let object = args.as_object_mut().expect("object");
                     object.insert("pid".into(), json!(resolved.pid));
                     if accepts(registry, tool, "window_id") {
-                        object
-                            .entry("window_id")
-                            .or_insert_with(|| json!(resolved.window_id));
+                        object.entry("window_id").or_insert_with(|| json!(resolved.window_id));
                     }
                     report["target"] = json!({ "window": resolved.to_json() });
                     *last_window = Some(resolved);
                 }
-                Err(miss) => {
-                    return failure(index, label, Phase::Find, miss.code, miss.message, report)
-                }
+                Err(miss) => return failure(index, label, Phase::Find, miss.code, miss.message, report),
             }
         } else if let (Some(pid), Some(window_id)) = (
             args.get("pid").and_then(Value::as_i64),
@@ -1043,10 +1005,7 @@ async fn run_step(
             if let Some((menu_args, note)) = menu_bar_route(&args, &result) {
                 report["refound"] = json!(note);
                 result = registry.invoke("invoke_menu", menu_args.clone()).await;
-                attempt = StepAttempt::MenuRoute {
-                    args: menu_args,
-                    note,
-                };
+                attempt = StepAttempt::MenuRoute { args: menu_args, note };
             }
         }
         if result.is_error == Some(true) && matches!(attempt, StepAttempt::Original) {
@@ -1086,13 +1045,9 @@ async fn run_step(
         }
         if fell_back {
             if ok {
-                notes.push(
-                    "background delivery was refused, so it ran in the foreground".to_owned(),
-                );
+                notes.push("background delivery was refused, so it ran in the foreground".to_owned());
             } else {
-                message = format!(
-                    "background delivery was refused, and the foreground retry failed: {message}"
-                );
+                message = format!("background delivery was refused, and the foreground retry failed: {message}");
             }
         }
         if let Some(note) = attempt.note() {
@@ -1117,11 +1072,7 @@ async fn run_step(
             // says what to do next without a second tool call, and the
             // refusal's structured reason, which the bounded message may cut.
             for key in ["hint", "next_call", "reason", "type_select"] {
-                if let Some(value) = result
-                    .structured_content
-                    .as_ref()
-                    .and_then(|value| value.get(key))
-                {
+                if let Some(value) = result.structured_content.as_ref().and_then(|value| value.get(key)) {
                     report[key] = value.clone();
                 }
             }
@@ -1210,23 +1161,12 @@ async fn run_step(
     }
 }
 
-fn failure(
-    index: usize,
-    label: &str,
-    phase: Phase,
-    code: &str,
-    message: String,
-    mut report: Value,
-) -> StepOutcome {
+fn failure(index: usize, label: &str, phase: Phase, code: &str, message: String, mut report: Value) -> StepOutcome {
     report["ok"] = json!(false);
     report["code"] = json!(code);
     report["message"] = json!(message);
     StepOutcome {
-        line: format!(
-            "{}. {label} ERROR ({}): {message}",
-            index + 1,
-            phase.as_str()
-        ),
+        line: format!("{}. {label} ERROR ({}): {message}", index + 1, phase.as_str()),
         report: with_phase(report, phase),
         ok: false,
     }
@@ -1277,9 +1217,7 @@ fn fill_observed_window(args: &mut Value, last: Option<&Window>) -> bool {
         return false;
     };
     object.entry("pid").or_insert_with(|| json!(window.pid));
-    object
-        .entry("window_id")
-        .or_insert_with(|| json!(window.window_id));
+    object.entry("window_id").or_insert_with(|| json!(window.window_id));
     true
 }
 
@@ -1314,9 +1252,7 @@ fn read_step(step: &Value) -> Option<(&'static str, Value)> {
     let (name, args) = match object.get("tool") {
         Some(tool) => (tool.as_str()?, object.get("args")),
         None => {
-            let mut keys = object
-                .keys()
-                .filter(|key| !STEP_KEYS.contains(&key.as_str()));
+            let mut keys = object.keys().filter(|key| !STEP_KEYS.contains(&key.as_str()));
             let key = keys.next()?;
             if keys.next().is_some() {
                 return None;
@@ -1401,10 +1337,7 @@ impl Recovery {
 fn focus_holder(message: &str) -> Option<u64> {
     let end = message.find("of the same app holds focus")?;
     let start = message[..end].rfind("window_id ")? + "window_id ".len();
-    let digits: String = message[start..]
-        .chars()
-        .take_while(char::is_ascii_digit)
-        .collect();
+    let digits: String = message[start..].chars().take_while(char::is_ascii_digit).collect();
     digits.parse().ok()
 }
 
@@ -1535,30 +1468,19 @@ fn stale_element(result: &ToolResult) -> bool {
             .or_else(|| value.pointer("/refusal/code"))
             .and_then(Value::as_str)
     });
-    if matches!(
-        code,
-        Some("element_outside_target_window" | "stale_element_token")
-    ) {
+    if matches!(code, Some("element_outside_target_window" | "stale_element_token")) {
         return true;
     }
     let message = bounded_message(result);
-    [
-        "element_outside_target_window",
-        "element_token is stale",
-        "-25202",
-    ]
-    .iter()
-    .any(|needle| message.contains(needle))
+    ["element_outside_target_window", "element_token is stale", "-25202"]
+        .iter()
+        .any(|needle| message.contains(needle))
 }
 
 /// Act again on a target whose element token went stale: find the element
 /// with the same role and label (exact, and unique) in the same window, and
 /// return the arguments with its fresh token plus a note saying so.
-async fn refind_stale_target(
-    locator: &Locator<'_>,
-    args: &Value,
-    result: &ToolResult,
-) -> Option<(Value, String)> {
+async fn refind_stale_target(locator: &Locator<'_>, args: &Value, result: &ToolResult) -> Option<(Value, String)> {
     if !stale_element(result) {
         return None;
     }
@@ -1568,11 +1490,7 @@ async fn refind_stale_target(
     let stored = crate::window_state_view::snapshot_row(snapshot_id, row)?;
     let (role, label) = row_role_and_label(&stored.line)?;
     let window = WindowSpec {
-        pid: Some(
-            args.get("pid")
-                .and_then(Value::as_i64)
-                .unwrap_or(stored.pid),
-        ),
+        pid: Some(args.get("pid").and_then(Value::as_i64).unwrap_or(stored.pid)),
         window_id: Some(
             args.get("window_id")
                 .and_then(Value::as_u64)
@@ -1620,10 +1538,7 @@ fn menu_bar_route(args: &Value, result: &ToolResult) -> Option<(Value, String)> 
     let row: u64 = row.parse().ok()?;
     let path = crate::window_state_view::snapshot_menu_path(snapshot_id, row)?;
     let stored = crate::window_state_view::snapshot_row(snapshot_id, row)?;
-    let pid = args
-        .get("pid")
-        .and_then(Value::as_i64)
-        .unwrap_or(stored.pid);
+    let pid = args.get("pid").and_then(Value::as_i64).unwrap_or(stored.pid);
     let window_id = args
         .get("window_id")
         .and_then(Value::as_u64)
@@ -1680,9 +1595,9 @@ fn parse_step(
     session: Option<&str>,
     inherits_window: bool,
 ) -> Result<Step, PlanError> {
-    let object = raw.as_object().ok_or_else(|| {
-        PlanError::step(index, "must be an object: {tool, args} or {<tool>: args}")
-    })?;
+    let object = raw
+        .as_object()
+        .ok_or_else(|| PlanError::step(index, "must be an object: {tool, args} or {<tool>: args}"))?;
     // The action: `{tool, args}`, or the shorthand `{<tool>: args}`.
     // An extra field that is empty (`"args2": {}`, `null`) says nothing; a
     // step is only refused for fields that carry something.
@@ -1700,15 +1615,14 @@ fn parse_step(
     // beside `tool`. With no `args`, those fields are the arguments; mixing
     // them with `args` stays an error.
     let args_absent = matches!(object.get("args"), None | Some(Value::Null));
-    let flat_args: Option<Value> =
-        (object.get("tool").is_some() && !shorthand.is_empty() && args_absent).then(|| {
-            Value::Object(
-                shorthand
-                    .iter()
-                    .map(|key| ((*key).clone(), object[key.as_str()].clone()))
-                    .collect(),
-            )
-        });
+    let flat_args: Option<Value> = (object.get("tool").is_some() && !shorthand.is_empty() && args_absent).then(|| {
+        Value::Object(
+            shorthand
+                .iter()
+                .map(|key| ((*key).clone(), object[key.as_str()].clone()))
+                .collect(),
+        )
+    });
     let (name, raw_args) = match (object.get("tool"), shorthand.as_slice()) {
         (Some(tool), [_, ..]) if flat_args.is_some() => (
             Some(
@@ -1767,10 +1681,7 @@ fn parse_step(
             .ok_or_else(|| {
                 PlanError::step(
                     index,
-                    format!(
-                        "`timeout_ms` must be an integer 0 to {}",
-                        locate::MAX_CHECK_TIMEOUT_MS
-                    ),
+                    format!("`timeout_ms` must be an integer 0 to {}", locate::MAX_CHECK_TIMEOUT_MS),
                 )
             })?,
     };
@@ -1793,9 +1704,8 @@ fn parse_step(
             .iter()
             .enumerate()
             .map(|(nth, raw)| {
-                Check::parse(raw, locate::DEFAULT_EXPECT_TIMEOUT_MS).map_err(|message| {
-                    PlanError::step(index, format!("expect {}: {message}", nth + 1))
-                })
+                Check::parse(raw, locate::DEFAULT_EXPECT_TIMEOUT_MS)
+                    .map_err(|message| PlanError::step(index, format!("expect {}: {message}", nth + 1)))
             })
             .collect::<Result<_, _>>()?,
         Some(raw) => vec![Check::parse(raw, locate::DEFAULT_EXPECT_TIMEOUT_MS)
@@ -1849,16 +1759,9 @@ fn parse_action(
     // "press" with a target and no key is an AX press of that element.
     let pressed_element = name == "press"
         && args.get("key").is_none()
-        && [
-            "element_token",
-            "element_index",
-            "role",
-            "name",
-            "label",
-            "x",
-        ]
-        .iter()
-        .any(|key| args.get(*key).is_some());
+        && ["element_token", "element_index", "role", "name", "label", "x"]
+            .iter()
+            .any(|key| args.get(*key).is_some());
     let name = if pressed_element {
         "click"
     } else {
@@ -1960,8 +1863,7 @@ fn parse_observe(
     if let Some(def) = registry.get_def(OBSERVE_TOOL) {
         crate::tool::coerce_string_scalars(&def.input_schema, &mut args);
     }
-    prepare_args(&mut args, session)
-        .map_err(|message| PlanError::batch(format!("observe: {message}")))?;
+    prepare_args(&mut args, session).map_err(|message| PlanError::batch(format!("observe: {message}")))?;
     let object = args.as_object_mut().expect("object");
     // The window comes from the last window the batch used, so the common
     // "act, then look at the same window" case needs no repetition.
@@ -1971,9 +1873,7 @@ fn parse_observe(
             "observe: `pid` and `window_id` are required (no step names a window to inherit from)",
         ));
     }
-    object
-        .entry("include_screenshot")
-        .or_insert(Value::Bool(false));
+    object.entry("include_screenshot").or_insert(Value::Bool(false));
     object
         .entry("max_elements")
         .or_insert_with(|| json!(DEFAULT_OBSERVE_MAX_ELEMENTS));
@@ -1985,10 +1885,7 @@ fn parse_observe(
             object.remove("since");
         }
         None if !full_output => {
-            object.insert(
-                "since".to_owned(),
-                json!(crate::window_state_view::SINCE_LATEST),
-            );
+            object.insert("since".to_owned(), json!(crate::window_state_view::SINCE_LATEST));
         }
         _ => {}
     }
@@ -2069,10 +1966,7 @@ fn prepare_args(args: &mut Value, session: Option<&str>) -> Result<(), String> {
     if let Some(key) = object.keys().find(|key| key.starts_with('_')) {
         return Err(format!("`{key}` is reserved and cannot be set"));
     }
-    let own = object
-        .get("session")
-        .and_then(Value::as_str)
-        .filter(|s| !s.is_empty());
+    let own = object.get("session").and_then(Value::as_str).filter(|s| !s.is_empty());
     match (own, session) {
         (Some(own), Some(batch)) if own != batch => Err(format!(
             "session `{own}` differs from the batch's session `{batch}`; a batch runs in one session"
@@ -2088,17 +1982,12 @@ fn prepare_args(args: &mut Value, session: Option<&str>) -> Result<(), String> {
     }
 }
 
-fn validate_against_schema(
-    registry: &ToolRegistry,
-    tool: &str,
-    args: &Value,
-) -> Result<(), String> {
+fn validate_against_schema(registry: &ToolRegistry, tool: &str, args: &Value) -> Result<(), String> {
     let def = registry
         .get_def(tool)
         .ok_or_else(|| format!("tool `{tool}` is not available on this platform"))?;
     let schema = crate::tool::advertised_runtime_input_schema(&def.name, &def.input_schema);
-    let validator = jsonschema::validator_for(&schema)
-        .map_err(|error| format!("input schema is unusable: {error}"))?;
+    let validator = jsonschema::validator_for(&schema).map_err(|error| format!("input schema is unusable: {error}"))?;
     validator.validate(args).map_err(|error| {
         let path = error.instance_path().to_string();
         if path.is_empty() {

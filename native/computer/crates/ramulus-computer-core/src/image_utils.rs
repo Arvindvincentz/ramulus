@@ -39,7 +39,9 @@ pub fn png_bytes_to_jpeg(png_bytes: &[u8], quality: u8) -> Result<Vec<u8>> {
 
     // RGBA → RGB if needed (drop the alpha channel — JPEG can't store it).
     let rgb_buf: Vec<u8> = if color == ColorType::Rgba8 {
-        buf.chunks_exact(4)
+        buf.as_chunks::<4>()
+            .0
+            .iter()
             .flat_map(|px| [px[0], px[1], px[2]])
             .collect()
     } else {
@@ -92,11 +94,7 @@ impl ScreenshotEncoding {
             None | Some(Value::Null) => None,
             Some(Value::String(s)) if s == "png" => Some(false),
             Some(Value::String(s)) if s == "jpeg" => Some(true),
-            Some(other) => {
-                return Err(format!(
-                    "{format_name} must be \"png\" or \"jpeg\", got {other}"
-                ))
-            }
+            Some(other) => return Err(format!("{format_name} must be \"png\" or \"jpeg\", got {other}")),
         };
         let quality = match quality {
             None | Some(Value::Null) => None,
@@ -104,8 +102,8 @@ impl ScreenshotEncoding {
                 Some(q) if (1..=u64::from(MAX_JPEG_QUALITY)).contains(&q) => Some(q as u8),
                 _ => {
                     return Err(format!(
-                    "{quality_name} must be an integer from 1 to {MAX_JPEG_QUALITY}, got {value}"
-                ))
+                        "{quality_name} must be an integer from 1 to {MAX_JPEG_QUALITY}, got {value}"
+                    ))
                 }
             },
         };
@@ -113,9 +111,7 @@ impl ScreenshotEncoding {
             (Some(true), quality) => Ok(Self::Jpeg {
                 quality: quality.unwrap_or(DEFAULT_JPEG_QUALITY),
             }),
-            (_, Some(_)) => Err(format!(
-                "{quality_name} applies only with {format_name}: \"jpeg\""
-            )),
+            (_, Some(_)) => Err(format!("{quality_name} applies only with {format_name}: \"jpeg\"")),
             (_, None) => Ok(Self::Png),
         }
     }
@@ -192,8 +188,8 @@ impl CapturedImage {
         if encoding == ScreenshotEncoding::Png && !needs_resize(w, h, max_dim) {
             return Ok((encode_rgba_to_png(&rgba, w, h)?, w, h));
         }
-        let buffer: ImageBuffer<image::Rgba<u8>, Vec<u8>> = ImageBuffer::from_raw(w, h, rgba)
-            .ok_or_else(|| anyhow!("invalid RGBA buffer for w={w} h={h}"))?;
+        let buffer: ImageBuffer<image::Rgba<u8>, Vec<u8>> =
+            ImageBuffer::from_raw(w, h, rgba).ok_or_else(|| anyhow!("invalid RGBA buffer for w={w} h={h}"))?;
         let mut img = DynamicImage::ImageRgba8(buffer);
         if needs_resize(w, h, max_dim) {
             let (new_w, new_h) = resized_dimensions(w, h, max_dim);
@@ -223,10 +219,7 @@ fn needs_resize(w: u32, h: u32, max_dim: u32) -> bool {
 /// Dimensions after scaling the long edge down to `max_dim`, aspect kept.
 fn resized_dimensions(w: u32, h: u32, max_dim: u32) -> (u32, u32) {
     let scale = (max_dim as f64) / (w.max(h) as f64);
-    (
-        (w as f64 * scale).round() as u32,
-        (h as f64 * scale).round() as u32,
-    )
+    ((w as f64 * scale).round() as u32, (h as f64 * scale).round() as u32)
 }
 
 // ── Downscale ─────────────────────────────────────────────────────────────
@@ -254,12 +247,11 @@ impl ImageDimensionLimits {
     /// ceiling: an unlimited (`0`) ceiling defers to the cap, otherwise the
     /// tighter of the two wins. Returns `0` only when nothing imposes a limit.
     pub fn resolve(self) -> u32 {
-        self.max_image_dimension
-            .unwrap_or(match self.legacy_max_dimension {
-                Some(cap) if self.configured == 0 => cap,
-                Some(cap) => self.configured.min(cap),
-                None => self.configured,
-            })
+        self.max_image_dimension.unwrap_or(match self.legacy_max_dimension {
+            Some(cap) if self.configured == 0 => cap,
+            Some(cap) => self.configured.min(cap),
+            None => self.configured,
+        })
     }
 }
 
@@ -285,12 +277,12 @@ pub fn resize_png_if_needed(png_bytes: &[u8], max_dim: u32) -> Result<Vec<u8>> {
     decoder.read_image(&mut buf)?;
 
     let img = match color {
-        ColorType::Rgba8 => DynamicImage::ImageRgba8(
-            ImageBuffer::from_raw(w, h, buf).ok_or_else(|| anyhow!("invalid RGBA buffer"))?,
-        ),
-        ColorType::Rgb8 => DynamicImage::ImageRgb8(
-            ImageBuffer::from_raw(w, h, buf).ok_or_else(|| anyhow!("invalid RGB buffer"))?,
-        ),
+        ColorType::Rgba8 => {
+            DynamicImage::ImageRgba8(ImageBuffer::from_raw(w, h, buf).ok_or_else(|| anyhow!("invalid RGBA buffer"))?)
+        }
+        ColorType::Rgb8 => {
+            DynamicImage::ImageRgb8(ImageBuffer::from_raw(w, h, buf).ok_or_else(|| anyhow!("invalid RGB buffer"))?)
+        }
         _ => bail!("unsupported color type for resize: {color:?}"),
     };
 
@@ -317,11 +309,7 @@ pub fn write_crosshair_png(png_bytes: &[u8], cx: f64, cy: f64, path: &str) -> Re
     let path = if let Some(rest) = path.strip_prefix('~') {
         let home = std::env::var("HOME")
             .or_else(|_| std::env::var("USERPROFILE"))
-            .map_err(|_| {
-                anyhow::anyhow!(
-                    "Cannot expand `~` in path {path:?}: neither HOME nor USERPROFILE is set"
-                )
-            })?;
+            .map_err(|_| anyhow::anyhow!("Cannot expand `~` in path {path:?}: neither HOME nor USERPROFILE is set"))?;
         if home.is_empty() {
             anyhow::bail!("Cannot expand `~` in path {path:?}: HOME/USERPROFILE is empty");
         }
@@ -342,16 +330,11 @@ pub fn crosshair_png_bytes(png_bytes: &[u8], cx: f64, cy: f64) -> Result<Vec<u8>
     draw_crosshair(&mut img, cx, cy);
 
     let mut out = Vec::new();
-    DynamicImage::ImageRgba8(img)
-        .write_to(&mut std::io::Cursor::new(&mut out), ImageFormat::Png)?;
+    DynamicImage::ImageRgba8(img).write_to(&mut std::io::Cursor::new(&mut out), ImageFormat::Png)?;
     Ok(out)
 }
 
-fn validate_crosshair_point(
-    img: &ImageBuffer<image::Rgba<u8>, Vec<u8>>,
-    cx: f64,
-    cy: f64,
-) -> Result<()> {
+fn validate_crosshair_point(img: &ImageBuffer<image::Rgba<u8>, Vec<u8>>, cx: f64, cy: f64) -> Result<()> {
     if !cx.is_finite()
         || !cy.is_finite()
         || cx < 0.0
@@ -374,12 +357,12 @@ fn decode_png_to_rgba8(png_bytes: &[u8]) -> Result<ImageBuffer<image::Rgba<u8>, 
     decoder.read_image(&mut buf)?;
 
     let img: DynamicImage = match color {
-        ColorType::Rgba8 => DynamicImage::ImageRgba8(
-            ImageBuffer::from_raw(w, h, buf).ok_or_else(|| anyhow!("invalid RGBA buffer"))?,
-        ),
-        ColorType::Rgb8 => DynamicImage::ImageRgb8(
-            ImageBuffer::from_raw(w, h, buf).ok_or_else(|| anyhow!("invalid RGB buffer"))?,
-        ),
+        ColorType::Rgba8 => {
+            DynamicImage::ImageRgba8(ImageBuffer::from_raw(w, h, buf).ok_or_else(|| anyhow!("invalid RGBA buffer"))?)
+        }
+        ColorType::Rgb8 => {
+            DynamicImage::ImageRgb8(ImageBuffer::from_raw(w, h, buf).ok_or_else(|| anyhow!("invalid RGB buffer"))?)
+        }
         _ => bail!("unsupported color type for crosshair: {color:?}"),
     };
     Ok(img.to_rgba8())
@@ -473,16 +456,12 @@ pub fn png_dimensions(data: &[u8]) -> Result<(u32, u32)> {
 /// Caller guarantees `rgba.len() == w * h * 4`.
 pub fn encode_rgba_to_png(rgba: &[u8], w: u32, h: u32) -> Result<Vec<u8>> {
     if rgba.len() as u64 != (w as u64) * (h as u64) * 4 {
-        bail!(
-            "encode_rgba_to_png: buffer size {} != w({w}) * h({h}) * 4",
-            rgba.len()
-        );
+        bail!("encode_rgba_to_png: buffer size {} != w({w}) * h({h}) * 4", rgba.len());
     }
-    let buf: ImageBuffer<image::Rgba<u8>, Vec<u8>> = ImageBuffer::from_raw(w, h, rgba.to_vec())
-        .ok_or_else(|| anyhow!("invalid RGBA buffer for w={w} h={h}"))?;
+    let buf: ImageBuffer<image::Rgba<u8>, Vec<u8>> =
+        ImageBuffer::from_raw(w, h, rgba.to_vec()).ok_or_else(|| anyhow!("invalid RGBA buffer for w={w} h={h}"))?;
     let mut out = Vec::new();
-    DynamicImage::ImageRgba8(buf)
-        .write_to(&mut std::io::Cursor::new(&mut out), ImageFormat::Png)?;
+    DynamicImage::ImageRgba8(buf).write_to(&mut std::io::Cursor::new(&mut out), ImageFormat::Png)?;
     Ok(out)
 }
 
@@ -492,7 +471,7 @@ pub fn encode_rgba_to_png(rgba: &[u8], w: u32, h: u32) -> Result<Vec<u8>> {
 /// [`encode_rgba_to_png`]. Caller guarantees the buffer's size invariant.
 pub fn encode_bgra_to_png(bgra: &[u8], w: u32, h: u32) -> Result<Vec<u8>> {
     let mut rgba = bgra.to_vec();
-    for px in rgba.chunks_exact_mut(4) {
+    for px in rgba.as_chunks_mut::<4>().0 {
         px.swap(0, 2); // B ↔ R
     }
     encode_rgba_to_png(&rgba, w, h)
@@ -518,11 +497,7 @@ mod tests {
                 ]);
             }
         }
-        RgbaFrame {
-            width,
-            height,
-            rgba,
-        }
+        RgbaFrame { width, height, rgba }
     }
 
     #[test]
@@ -530,10 +505,7 @@ mod tests {
         let frame = CapturedImage::Rgba(gradient_frame(300, 200));
         let png = frame.clone().into_png().unwrap();
         for max_dim in [0, 300, 1366, 120, 77] {
-            let (bytes, w, h) = frame
-                .clone()
-                .encode(max_dim, ScreenshotEncoding::Png)
-                .unwrap();
+            let (bytes, w, h) = frame.clone().encode(max_dim, ScreenshotEncoding::Png).unwrap();
             let expected = resize_png_if_needed(&png, max_dim).unwrap();
             assert_eq!(bytes, expected, "max_dim {max_dim}");
             assert_eq!((w, h), png_dimensions(&expected).unwrap());
@@ -544,15 +516,9 @@ mod tests {
     fn jpeg_keeps_the_resized_dimensions() {
         for image in [
             CapturedImage::Rgba(gradient_frame(300, 200)),
-            CapturedImage::Png(
-                CapturedImage::Rgba(gradient_frame(300, 200))
-                    .into_png()
-                    .unwrap(),
-            ),
+            CapturedImage::Png(CapturedImage::Rgba(gradient_frame(300, 200)).into_png().unwrap()),
         ] {
-            let (bytes, w, h) = image
-                .encode(150, ScreenshotEncoding::Jpeg { quality: 80 })
-                .unwrap();
+            let (bytes, w, h) = image.encode(150, ScreenshotEncoding::Jpeg { quality: 80 }).unwrap();
             assert_eq!((w, h), (150, 100));
             assert_eq!(&bytes[..3], &[0xFF, 0xD8, 0xFF], "JPEG SOI marker");
             let decoded = image::load_from_memory_with_format(&bytes, ImageFormat::Jpeg).unwrap();

@@ -4,15 +4,11 @@
 //! macOS adapters for encrypted Computer History.
 
 use ramulus_computer_core::history::{
-    ApplicationIdentity, ApplicationIdentityProvider, HistoryError, HistoryHealthCategory,
-    HistoryKey, KeyProvider,
+    ApplicationIdentity, ApplicationIdentityProvider, HistoryError, HistoryHealthCategory, HistoryKey, KeyProvider,
 };
 use security_framework::{
     access_control::{ProtectionMode, SecAccessControl},
-    passwords::{
-        delete_generic_password_options, generic_password, set_generic_password_options,
-        PasswordOptions,
-    },
+    passwords::{delete_generic_password_options, generic_password, set_generic_password_options, PasswordOptions},
 };
 use std::sync::Arc;
 use zeroize::Zeroizing;
@@ -52,17 +48,12 @@ impl MacosKeychainKeyProvider {
         options
     }
 
-    fn creation_options(
-        service: &str,
-        data_protection: bool,
-    ) -> Result<PasswordOptions, HistoryError> {
+    fn creation_options(service: &str, data_protection: bool) -> Result<PasswordOptions, HistoryError> {
         let mut options = Self::lookup_options(service, data_protection);
         if data_protection {
-            let access = SecAccessControl::create_with_protection(
-                Some(ProtectionMode::AccessibleWhenUnlockedThisDeviceOnly),
-                0,
-            )
-            .map_err(map_keychain_error)?;
+            let access =
+                SecAccessControl::create_with_protection(Some(ProtectionMode::AccessibleWhenUnlockedThisDeviceOnly), 0)
+                    .map_err(map_keychain_error)?;
             options.set_access_control(access);
         }
         options.set_label("Cua Driver Computer History encryption key");
@@ -79,20 +70,15 @@ impl KeyProvider for MacosKeychainKeyProvider {
             Ok(bytes) => key(service, bytes),
             Err(error) if error.code() == -25300 => {
                 let mut bytes = Zeroizing::new(vec![0_u8; 32]);
-                getrandom::fill(&mut bytes)
-                    .map_err(|_| HistoryError::new(HistoryHealthCategory::KeyUnavailable))?;
-                set_generic_password_options(
-                    &bytes,
-                    Self::creation_options(&service, data_protection)?,
-                )
-                .map_err(map_keychain_error)?;
+                getrandom::fill(&mut bytes).map_err(|_| HistoryError::new(HistoryHealthCategory::KeyUnavailable))?;
+                set_generic_password_options(&bytes, Self::creation_options(&service, data_protection)?)
+                    .map_err(map_keychain_error)?;
                 // Read back through the same device-only item before any
                 // encrypted file is created. This detects locked/inaccessible
                 // Keychain state and prevents a plaintext or replacement-key
                 // fallback.
                 let verified = Zeroizing::new(
-                    generic_password(Self::lookup_options(&service, data_protection))
-                        .map_err(map_keychain_error)?,
+                    generic_password(Self::lookup_options(&service, data_protection)).map_err(map_keychain_error)?,
                 );
                 if verified.as_slice() != bytes.as_slice() {
                     return Err(HistoryError::new(HistoryHealthCategory::KeyCorrupt));
@@ -108,20 +94,14 @@ impl KeyProvider for MacosKeychainKeyProvider {
         if reference != service {
             return Err(HistoryError::new(HistoryHealthCategory::KeyUnavailable));
         }
-        let bytes = generic_password(Self::lookup_options(
-            &service,
-            Self::uses_data_protection(namespace),
-        ))
-        .map_err(map_keychain_error)?;
+        let bytes = generic_password(Self::lookup_options(&service, Self::uses_data_protection(namespace)))
+            .map_err(map_keychain_error)?;
         key(service, bytes)
     }
 
     fn references(&self, namespace: &str) -> Result<Vec<String>, HistoryError> {
         let service = Self::service(namespace)?;
-        match generic_password(Self::lookup_options(
-            &service,
-            Self::uses_data_protection(namespace),
-        )) {
+        match generic_password(Self::lookup_options(&service, Self::uses_data_protection(namespace))) {
             Ok(bytes) => {
                 let _bytes = Zeroizing::new(bytes);
                 Ok(vec![service])
@@ -209,9 +189,7 @@ mod tests {
         );
         assert!(MacosKeychainKeyProvider::service("../escape").is_err());
         assert!(MacosKeychainKeyProvider::uses_data_protection("cua-driver"));
-        assert!(!MacosKeychainKeyProvider::uses_data_protection(
-            "cua-driver-local"
-        ));
+        assert!(!MacosKeychainKeyProvider::uses_data_protection("cua-driver-local"));
     }
 
     #[test]

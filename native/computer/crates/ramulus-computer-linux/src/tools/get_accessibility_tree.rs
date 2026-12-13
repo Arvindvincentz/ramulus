@@ -80,9 +80,7 @@ impl Tool for GetAccessibilityTreeTool {
                     w.y
                 ));
             }
-            lines.push(
-                "→ Call get_window_state(pid, window_id) to inspect a window's UI.".to_owned(),
-            );
+            lines.push("→ Call get_window_state(pid, window_id) to inspect a window's UI.".to_owned());
         }
 
         let structured = json!({

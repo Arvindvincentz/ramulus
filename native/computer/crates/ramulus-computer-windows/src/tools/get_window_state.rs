@@ -116,10 +116,7 @@ mod get_window_state_actions_tests {
             "- [1] Edit \"Password\" [password actions=[set_value]]"
         );
         n.is_password = Some(false);
-        assert_eq!(
-            format_node_line(&n),
-            "- [1] Edit \"Password\" [actions=[set_value]]"
-        );
+        assert_eq!(format_node_line(&n), "- [1] Edit \"Password\" [actions=[set_value]]");
 
         n.element_index = None;
         n.is_password = Some(true);
@@ -142,10 +139,7 @@ mod get_window_state_actions_tests {
 
 /// Build a single structured element entry for `get_window_state`.
 /// Returns `None` when the node has no `element_index` (non-actionable rows).
-fn build_element_entry(
-    n: &crate::uia::UiaNode,
-    snapshot_id: Option<u32>,
-) -> Option<serde_json::Value> {
+fn build_element_entry(n: &crate::uia::UiaNode, snapshot_id: Option<u32>) -> Option<serde_json::Value> {
     let idx = n.element_index?;
     // `label`: name → value → automation_id → help_text.
     let label = n
@@ -205,9 +199,7 @@ fn build_element_entry(
 /// The walk's display-only rows (static text, read-only values) as
 /// `observations`. They carry no `element_index` or `element_token` because
 /// no action can target them (#2958).
-fn build_observations(
-    nodes: &[crate::uia::UiaNode],
-) -> Vec<ramulus_computer_contract::WindowObservation> {
+fn build_observations(nodes: &[crate::uia::UiaNode]) -> Vec<ramulus_computer_contract::WindowObservation> {
     nodes
         .iter()
         .filter(|n| n.element_index.is_none())
@@ -224,14 +216,12 @@ fn build_observations(
                 depth: n.depth as u32,
                 label,
                 value,
-                frame: n
-                    .rect
-                    .map(|(l, t, r, b)| ramulus_computer_contract::ElementFrame {
-                        x: f64::from(l),
-                        y: f64::from(t),
-                        w: f64::from((r - l).max(0)),
-                        h: f64::from((b - t).max(0)),
-                    }),
+                frame: n.rect.map(|(l, t, r, b)| ramulus_computer_contract::ElementFrame {
+                    x: f64::from(l),
+                    y: f64::from(t),
+                    w: f64::from((r - l).max(0)),
+                    h: f64::from((b - t).max(0)),
+                }),
                 parent_index: n.parent_element_index.map(|i| i as u64),
                 in_web_content: n.in_web_content.then_some(true),
             })
@@ -377,22 +367,22 @@ impl Tool for GetWindowStateTool {
             Some(v) => v as u32,
             None => return ToolResult::error("Missing required integer field pid."),
         };
-        let hwnd =
-            match args.get("window_id").and_then(|v| v.as_u64()) {
-                Some(v) => v,
-                None => return ToolResult::error(
+        let hwnd = match args.get("window_id").and_then(|v| v.as_u64()) {
+            Some(v) => v,
+            None => {
+                return ToolResult::error(
                     "Missing required integer field window_id. Use `list_windows` to enumerate \
                  the target app's windows, or read `launch_app`'s `windows` array.",
-                ),
-            };
+                )
+            }
+        };
         // Validate window belongs to pid — Swift's hard error. The exact HWND is
         // probed through Win32 first; the desktop-wide UIA union (2 s deadline)
         // is consulted only on a miss (#4416).
         use crate::win32::PidWindowLookup;
-        let lookup =
-            tokio::task::spawn_blocking(move || crate::win32::lookup_window_for_pid(pid, hwnd))
-                .await
-                .unwrap_or(PidWindowLookup::Missing);
+        let lookup = tokio::task::spawn_blocking(move || crate::win32::lookup_window_for_pid(pid, hwnd))
+            .await
+            .unwrap_or(PidWindowLookup::Missing);
         let window = match lookup {
             PidWindowLookup::Found(window) => window,
             PidWindowLookup::OtherPid(owner) => {
@@ -412,13 +402,7 @@ impl Tool for GetWindowStateTool {
         // the lookup we already did, plus the owning process's executable
         // name. Names the surface on the capture-only path, where no UIA tree
         // identifies it.
-        let win_geom = Some((
-            window.title.clone(),
-            window.x,
-            window.y,
-            window.width,
-            window.height,
-        ));
+        let win_geom = Some((window.title.clone(), window.x, window.y, window.width, window.height));
         let app_name = tokio::task::spawn_blocking(move || {
             crate::win32::list_processes()
                 .into_iter()
@@ -435,11 +419,7 @@ impl Tool for GetWindowStateTool {
         let max_image_dimension = match args.get("max_image_dimension") {
             Some(value) => match value.as_u64().and_then(|v| u32::try_from(v).ok()) {
                 Some(value) => Some(value),
-                None => {
-                    return ToolResult::error(
-                        "max_image_dimension must be an integer between 0 and 4294967295.",
-                    )
-                }
+                None => return ToolResult::error("max_image_dimension must be an integer between 0 and 4294967295."),
             },
             None => None,
         };
@@ -473,11 +453,8 @@ impl Tool for GetWindowStateTool {
         let screenshot_out_file = args.opt_str("screenshot_out_file");
         // `display_only` is the public form of the internal observation-only
         // read: pixels for a preview, with no snapshot or capture change.
-        let observation_only = display_only
-            || args
-                .get("_observation_only")
-                .and_then(|value| value.as_bool())
-                == Some(true);
+        let observation_only =
+            display_only || args.get("_observation_only").and_then(|value| value.as_bool()) == Some(true);
         // Optional caps — when omitted, fall back to the saved defaults or
         // the walker's built-in ones (#22865).
         let walk_defaults = ramulus_computer_core::walk_defaults::active();
@@ -498,10 +475,7 @@ impl Tool for GetWindowStateTool {
         // `include_accessibility_tree` (default true) mirrors include_screenshot:
         // set false to SKIP the UIA walk and return just the screenshot + window
         // metadata (the capture-only / preview path).
-        let do_tree = args
-            .get("include_accessibility_tree")
-            .and_then(|v| v.as_bool())
-            != Some(false);
+        let do_tree = args.get("include_accessibility_tree").and_then(|v| v.as_bool()) != Some(false);
         let do_shot = include_screenshot != Some(false) || screenshot_out_file.is_some();
         if !do_tree && !do_shot {
             return ToolResult::error(
@@ -521,20 +495,16 @@ impl Tool for GetWindowStateTool {
         // error, and the screenshot below still comes back.
         let tree_result = if do_tree {
             let tree_task = tokio::task::spawn_blocking(move || {
-                let mut budget =
-                    ramulus_computer_core::walk_budget::WalkBudget::new(timeout_ms, max_elements);
+                let mut budget = ramulus_computer_core::walk_budget::WalkBudget::new(timeout_ms, max_elements);
                 let iconic_before = crate::input::window_is_iconic(hwnd);
-                let mut tree =
-                    crate::uia::walk_tree_budgeted(hwnd, q.as_deref(), max_depth, &mut budget);
+                let mut tree = crate::uia::walk_tree_budgeted(hwnd, q.as_deref(), max_depth, &mut budget);
                 let kind = if tree.nodes.iter().any(|node| node.msaa_role.is_some()) {
                     crate::uia::snapshot::SnapshotKind::Msaa
                 } else {
                     crate::uia::snapshot::SnapshotKind::Uia
                 };
                 let payload = crate::uia::snapshot::UiaSnapshot::from_nodes(&mut tree.nodes, kind)
-                    .with_read_while_minimized(
-                        iconic_before || crate::input::window_is_iconic(hwnd),
-                    );
+                    .with_read_while_minimized(iconic_before || crate::input::window_is_iconic(hwnd));
                 (tree, payload, budget.outcome())
             });
             let started = std::time::Instant::now();
@@ -544,10 +514,8 @@ impl Tool for GetWindowStateTool {
                 Ok(Err(e)) => return ToolResult::error(format!("UIA walk task panicked: {e}")),
                 Err(_elapsed) => {
                     let class = crate::input::delivery::read_class_name(hwnd);
-                    let walk = ramulus_computer_core::walk_budget::WalkOutcome::timed_out(
-                        timeout_ms,
-                        started.elapsed(),
-                    );
+                    let walk =
+                        ramulus_computer_core::walk_budget::WalkOutcome::timed_out(timeout_ms, started.elapsed());
                     let tree = crate::uia::UiaTreeResult {
                         tree_markdown: format!(
                             "(The UIA provider for hwnd 0x{hwnd:x}, class '{class}', did not \
@@ -557,10 +525,8 @@ impl Tool for GetWindowStateTool {
                         nodes: Vec::new(),
                         elements_complete: false,
                     };
-                    let payload = crate::uia::snapshot::UiaSnapshot::from_nodes(
-                        &mut [],
-                        crate::uia::snapshot::SnapshotKind::Uia,
-                    );
+                    let payload =
+                        crate::uia::snapshot::UiaSnapshot::from_nodes(&mut [], crate::uia::snapshot::SnapshotKind::Uia);
                     Some((tree, payload, walk))
                 }
             }
@@ -586,10 +552,7 @@ impl Tool for GetWindowStateTool {
                         // no out_file) → embed base64.
                         if let Some(ref path) = out_file {
                             std::fs::write(path, &png)?;
-                            (
-                                Some((None, Some(path.clone()), w, h, native_w, native_h, png)),
-                                None,
-                            )
+                            (Some((None, Some(path.clone()), w, h, native_w, native_h, png)), None)
                         } else {
                             use base64::{engine::general_purpose::STANDARD as B64, Engine as _};
                             (
@@ -605,21 +568,19 @@ impl Tool for GetWindowStateTool {
             };
             Ok((screenshot, screenshot_err))
         });
-        let result: anyhow::Result<_> =
-            match tokio::time::timeout(UIA_SCREENSHOT_TIMEOUT, blocking).await {
-                Ok(join_result) => join_result
-                    .map_err(|e| anyhow::anyhow!("task panic: {e}"))
-                    .and_then(|r| r),
-                Err(_elapsed) => Ok((
-                    None,
-                    Some(format!(
-                        "window capture did not finish within {}s",
-                        UIA_SCREENSHOT_TIMEOUT.as_secs()
-                    )),
+        let result: anyhow::Result<_> = match tokio::time::timeout(UIA_SCREENSHOT_TIMEOUT, blocking).await {
+            Ok(join_result) => join_result
+                .map_err(|e| anyhow::anyhow!("task panic: {e}"))
+                .and_then(|r| r),
+            Err(_elapsed) => Ok((
+                None,
+                Some(format!(
+                    "window capture did not finish within {}s",
+                    UIA_SCREENSHOT_TIMEOUT.as_secs()
                 )),
-            };
-        let result =
-            result.map(|(screenshot, screenshot_err)| (tree_result, screenshot, screenshot_err));
+            )),
+        };
+        let result = result.map(|(screenshot, screenshot_err)| (tree_result, screenshot, screenshot_err));
 
         match result {
             Ok((tree_opt, screenshot_opt, screenshot_err)) => {
@@ -633,11 +594,7 @@ impl Tool for GetWindowStateTool {
 
                 if let Some((tr, payload, walk)) = tree_opt {
                     let is_msaa = tr.nodes.iter().any(|node| node.msaa_role.is_some());
-                    let count = tr
-                        .nodes
-                        .iter()
-                        .filter(|n| n.element_index.is_some())
-                        .count();
+                    let count = tr.nodes.iter().filter(|n| n.element_index.is_some()).count();
                     let mut header = format!("window_id={hwnd} pid={pid} elements={count}\n");
                     if let Some(note) = walk.note() {
                         header.push_str(&note);
@@ -651,8 +608,7 @@ impl Tool for GetWindowStateTool {
                     // Verification consumes only structured rows, which still
                     // omit non-actionable UIA nodes on Windows. A complete
                     // native walk cannot prove absence in that projection.
-                    structured["elements_complete"] =
-                        json!(tr.elements_complete && !observation_only);
+                    structured["elements_complete"] = json!(tr.elements_complete && !observation_only);
                     structured["tree_markdown"] = json!(tr.tree_markdown);
                     walk.apply(&mut structured);
 
@@ -710,9 +666,8 @@ impl Tool for GetWindowStateTool {
                     );
                     // Surface 6: snapshot id mirror for debug correlation.
                     if let Some(snapshot_id) = snapshot_id {
-                        structured["snapshot_id"] = json!(
-                            ramulus_computer_core::element_token::format_snapshot_id(snapshot_id)
-                        );
+                        structured["snapshot_id"] =
+                            json!(ramulus_computer_core::element_token::format_snapshot_id(snapshot_id));
                     }
                     structured["_note"] = json!(
                         "Prefer `elements` — `tree_markdown` will continue to work \
@@ -762,9 +717,7 @@ impl Tool for GetWindowStateTool {
                 // keeps its tokens valid. Only a window with no element
                 // snapshot yet gets a new, empty one.
                 let mut refreshed = None;
-                if let (false, false, Some(scale)) =
-                    (observation_only, published_snapshot, screenshot_scale)
-                {
+                if let (false, false, Some(scale)) = (observation_only, published_snapshot, screenshot_scale) {
                     refreshed = state.snapshots.refresh_screenshot_for_session(
                         pid as i32,
                         hwnd,
@@ -812,30 +765,24 @@ impl Tool for GetWindowStateTool {
                 if let Some((b64_opt, file_path, w, h, native_w, native_h, png)) = screenshot_opt {
                     let capture_id = if !observation_only {
                         if let Some(bridge) = &state.capture_bridge {
-                            let geometry = match crate::capture_admission::CaptureGeometry::new(
-                                w, h, native_w, native_h,
-                            ) {
-                                Ok(geometry) => geometry,
-                                Err(error) => {
-                                    return ToolResult::error(format!(
-                                        "Window capture geometry is invalid: {error}"
-                                    ))
-                                }
-                            };
+                            let geometry =
+                                match crate::capture_admission::CaptureGeometry::new(w, h, native_w, native_h) {
+                                    Ok(geometry) => geometry,
+                                    Err(error) => {
+                                        return ToolResult::error(format!(
+                                            "Window capture geometry is invalid: {error}"
+                                        ))
+                                    }
+                                };
                             match bridge.publish(
                                 &args,
                                 png,
-                                crate::capture_admission::WindowsCaptureTarget::Window {
-                                    pid,
-                                    window_id: hwnd,
-                                },
+                                crate::capture_admission::WindowsCaptureTarget::Window { pid, window_id: hwnd },
                                 geometry,
                             ) {
                                 Ok(capture_id) => capture_id,
                                 Err(error) => {
-                                    return ToolResult::error(format!(
-                                        "Window capture publication failed: {error}"
-                                    ))
+                                    return ToolResult::error(format!("Window capture publication failed: {error}"))
                                 }
                             }
                         } else {
@@ -858,11 +805,7 @@ impl Tool for GetWindowStateTool {
                     }
                     structured["screenshot_width"] = json!(w);
                     structured["screenshot_height"] = json!(h);
-                    ramulus_computer_core::element_frame::publish_frame_scale(
-                        &mut structured,
-                        w,
-                        native_w,
-                    );
+                    ramulus_computer_core::element_frame::publish_frame_scale(&mut structured, w, native_w);
                     // Surface 7: mirror the MCP image part's `mimeType` onto
                     // the structured payload so consumers don't have to sniff
                     // magic bytes off the base64 to know the format.
@@ -894,8 +837,7 @@ impl Tool for GetWindowStateTool {
                     if !title.is_empty() {
                         structured["window_title"] = json!(title);
                     }
-                    structured["window_bounds"] =
-                        json!({ "x": x, "y": y, "width": w, "height": h });
+                    structured["window_bounds"] = json!({ "x": x, "y": y, "width": w, "height": h });
                 }
                 if let Some(name) = app_name.as_deref().filter(|n| !n.is_empty()) {
                     structured["app_name"] = json!(name);
@@ -983,10 +925,7 @@ mod display_only_tests {
         let tool = GetWindowStateTool {
             state: ToolState::new(None),
         };
-        assert_eq!(
-            tool.def().input_schema["properties"]["display_only"]["type"],
-            "boolean"
-        );
+        assert_eq!(tool.def().input_schema["properties"]["display_only"]["type"], "boolean");
     }
 
     #[tokio::test]

@@ -68,10 +68,7 @@ impl SessionModeCeiling {
     }
 
     #[cfg(test)]
-    fn delegated(
-        allowed_modes: impl IntoIterator<Item = PermissionMode>,
-        unrestricted_acknowledged: bool,
-    ) -> Self {
+    fn delegated(allowed_modes: impl IntoIterator<Item = PermissionMode>, unrestricted_acknowledged: bool) -> Self {
         Self {
             allowed_modes: allowed_modes.into_iter().collect(),
             unrestricted_acknowledged,
@@ -99,15 +96,11 @@ impl SessionModeCeiling {
         }
         if max_session_ttl.is_zero() || max_idle_ttl.is_zero() || max_idle_ttl > max_session_ttl {
             return Err(
-                "runtime authorization ceiling TTLs must be non-zero and idle TTL cannot exceed session TTL"
-                    .to_owned(),
+                "runtime authorization ceiling TTLs must be non-zero and idle TTL cannot exceed session TTL".to_owned(),
             );
         }
         if allowed_modes.contains(&PermissionMode::Unrestricted) && !unrestricted_acknowledged {
-            return Err(
-                "unrestricted runtime ceiling requires trusted launch-time acknowledgement"
-                    .to_owned(),
-            );
+            return Err("unrestricted runtime ceiling requires trusted launch-time acknowledgement".to_owned());
         }
         Ok(Self {
             allowed_modes,
@@ -121,8 +114,7 @@ impl SessionModeCeiling {
     }
 
     pub fn allows(&self, mode: PermissionMode) -> bool {
-        self.allowed_modes.contains(&mode)
-            && (mode != PermissionMode::Unrestricted || self.unrestricted_acknowledged)
+        self.allowed_modes.contains(&mode) && (mode != PermissionMode::Unrestricted || self.unrestricted_acknowledged)
     }
 
     pub fn allowed_mode_names(&self) -> Vec<&'static str> {
@@ -211,10 +203,7 @@ impl AuthorizationPhase {
     pub fn refusal(self) -> Option<(&'static str, &'static str)> {
         match self {
             Self::Active { .. } => None,
-            Self::IdleExpired => Some((
-                "permission_denied",
-                "authorization context idle timeout exceeded",
-            )),
+            Self::IdleExpired => Some(("permission_denied", "authorization context idle timeout exceeded")),
             Self::Expired => Some(("permission_denied", "authorization context expired")),
             Self::Revoked => Some((
                 "authorization_revoked",
@@ -237,11 +226,7 @@ struct AuthorizationClock {
 }
 
 impl AuthorizationClock {
-    fn new(
-        expires_at: Option<Instant>,
-        idle_ttl: Option<Duration>,
-        manifest: Option<&SessionManifest>,
-    ) -> Self {
+    fn new(expires_at: Option<Instant>, idle_ttl: Option<Duration>, manifest: Option<&SessionManifest>) -> Self {
         let manifest_idle = manifest.and_then(SessionManifest::idle_timeout);
         Self {
             expires_at,
@@ -313,15 +298,11 @@ impl AuthorizationClock {
 /// terminal for the whole daemon instance, and status reports that clock.
 fn compatibility_clock(manifest: Option<&SessionManifest>) -> Arc<AuthorizationClock> {
     static CONFIGURED: OnceLock<Arc<AuthorizationClock>> = OnceLock::new();
-    let configured = crate::session_manifest::configured_capability_manifest()
-        .ok()
-        .flatten();
+    let configured = crate::session_manifest::configured_capability_manifest().ok().flatten();
     match (manifest, configured) {
-        (Some(manifest), Some(configured)) if manifest.sha256() == configured.sha256() => {
-            CONFIGURED
-                .get_or_init(|| Arc::new(AuthorizationClock::new(None, None, Some(configured))))
-                .clone()
-        }
+        (Some(manifest), Some(configured)) if manifest.sha256() == configured.sha256() => CONFIGURED
+            .get_or_init(|| Arc::new(AuthorizationClock::new(None, None, Some(configured))))
+            .clone(),
         (manifest, _) => Arc::new(AuthorizationClock::new(None, None, manifest)),
     }
 }
@@ -349,10 +330,7 @@ impl EffectiveAuthorizationContext {
 
     #[doc(hidden)]
     pub fn runtime_session_key(&self, public_session: &str) -> String {
-        format!(
-            "__cua_runtime_{}:{public_session}",
-            self.runtime_scope_key()
-        )
+        format!("__cua_runtime_{}:{public_session}", self.runtime_scope_key())
     }
 
     pub fn mode(&self) -> PermissionMode {
@@ -368,9 +346,7 @@ impl EffectiveAuthorizationContext {
     }
 
     pub fn capability_manifest_sha256(&self) -> Option<&str> {
-        self.capability_manifest
-            .as_deref()
-            .map(SessionManifest::sha256)
+        self.capability_manifest.as_deref().map(SessionManifest::sha256)
     }
 
     pub fn public_session(&self) -> Option<&str> {
@@ -464,15 +440,9 @@ impl std::fmt::Debug for EffectiveAuthorizationContext {
             .field("mode", &self.mode)
             .field("sessions", &"[redacted]")
             .field("host_lease", &self.host_lease.is_some())
-            .field(
-                "capability_manifest_sha256",
-                &self.capability_manifest_sha256(),
-            )
+            .field("capability_manifest_sha256", &self.capability_manifest_sha256())
             .field("user_policy_bound", &self.user_policy_sha256.is_some())
-            .field(
-                "managed_policy_bound",
-                &self.managed_policy_sha256.is_some(),
-            )
+            .field("managed_policy_bound", &self.managed_policy_sha256.is_some())
             .field("expires_unix_ms", &self.expires_unix_ms)
             .finish()
     }
@@ -488,10 +458,7 @@ impl std::fmt::Debug for DelegatedSessionRequest {
             .field("idle_ttl", &self.idle_ttl)
             .field(
                 "capability_manifest_sha256",
-                &self
-                    .capability_manifest
-                    .as_deref()
-                    .map(SessionManifest::sha256),
+                &self.capability_manifest.as_deref().map(SessionManifest::sha256),
             )
             .finish()
     }
@@ -607,10 +574,7 @@ impl SessionAuthorizationRegistry {
     /// [`EffectiveAuthorizationContext::runtime_session_key`]).
     #[doc(hidden)]
     pub fn runtime_session_key(&self, public_session: &str) -> String {
-        format!(
-            "__cua_runtime_{}:{public_session}",
-            self.daemon_generation.0.simple()
-        )
+        format!("__cua_runtime_{}:{public_session}", self.daemon_generation.0.simple())
     }
 
     pub fn legacy_context(&self) -> Result<Arc<EffectiveAuthorizationContext>, String> {
@@ -661,9 +625,7 @@ impl SessionAuthorizationRegistry {
         if !self.ceiling.delegation_enabled {
             return Err(SessionAuthorizationError::DelegationDisabled);
         }
-        if host.daemon_generation != self.daemon_generation
-            || connection.daemon_generation != self.daemon_generation
-        {
+        if host.daemon_generation != self.daemon_generation || connection.daemon_generation != self.daemon_generation {
             return Err(SessionAuthorizationError::GenerationMismatch);
         }
         if connection.host_lease != host.id {
@@ -677,10 +639,7 @@ impl SessionAuthorizationRegistry {
         }
         if request.ttl.is_zero()
             || request.idle_ttl.is_zero()
-            || self
-                .ceiling
-                .max_session_ttl
-                .is_none_or(|maximum| request.ttl > maximum)
+            || self.ceiling.max_session_ttl.is_none_or(|maximum| request.ttl > maximum)
             || self
                 .ceiling
                 .max_idle_ttl
@@ -700,9 +659,7 @@ impl SessionAuthorizationRegistry {
             return Err(SessionAuthorizationError::InvalidManifest);
         }
         let mut state = self.state.lock().unwrap();
-        state
-            .by_connection
-            .retain(|_, context| !context.is_expired());
+        state.by_connection.retain(|_, context| !context.is_expired());
         if state.by_connection.contains_key(&connection.id) {
             return Err(SessionAuthorizationError::ConnectionAlreadyBound);
         }
@@ -958,9 +915,10 @@ mod tests {
 
     #[test]
     fn mode_outside_explicit_ceiling_is_denied() {
-        let registry = SessionAuthorizationRegistry::delegated_for_test(
-            SessionModeCeiling::delegated([PermissionMode::Standard], false),
-        );
+        let registry = SessionAuthorizationRegistry::delegated_for_test(SessionModeCeiling::delegated(
+            [PermissionMode::Standard],
+            false,
+        ));
         let (host, connection) = registry.trusted_pair_for_test(None);
         assert_eq!(
             registry
@@ -994,11 +952,7 @@ mod tests {
         let (_, foreign_host_connection) = registry_a.trusted_pair_for_test(None);
         assert_eq!(
             registry_a
-                .bind_delegated_session(
-                    &host_a,
-                    &foreign_host_connection,
-                    request(PermissionMode::Standard)
-                )
+                .bind_delegated_session(&host_a, &foreign_host_connection, request(PermissionMode::Standard))
                 .unwrap_err(),
             SessionAuthorizationError::HostLeaseMismatch
         );
@@ -1012,9 +966,10 @@ mod tests {
 
     #[test]
     fn unrestricted_requires_separate_launch_acknowledgement() {
-        let registry = SessionAuthorizationRegistry::delegated_for_test(
-            SessionModeCeiling::delegated([PermissionMode::Unrestricted], false),
-        );
+        let registry = SessionAuthorizationRegistry::delegated_for_test(SessionModeCeiling::delegated(
+            [PermissionMode::Unrestricted],
+            false,
+        ));
         let (host, connection) = registry.trusted_pair_for_test(None);
         assert_eq!(
             registry
@@ -1026,9 +981,10 @@ mod tests {
 
     #[test]
     fn public_and_transport_session_substitution_is_denied() {
-        let registry = SessionAuthorizationRegistry::delegated_for_test(
-            SessionModeCeiling::delegated([PermissionMode::Unrestricted], true),
-        );
+        let registry = SessionAuthorizationRegistry::delegated_for_test(SessionModeCeiling::delegated(
+            [PermissionMode::Unrestricted],
+            true,
+        ));
         let (host, connection) = registry.trusted_pair_for_test(None);
         registry
             .bind_delegated_session(&host, &connection, request(PermissionMode::Unrestricted))
@@ -1056,9 +1012,10 @@ mod tests {
 
     #[test]
     fn connection_binding_is_single_use() {
-        let registry = SessionAuthorizationRegistry::delegated_for_test(
-            SessionModeCeiling::delegated([PermissionMode::Standard], false),
-        );
+        let registry = SessionAuthorizationRegistry::delegated_for_test(SessionModeCeiling::delegated(
+            [PermissionMode::Standard],
+            false,
+        ));
         let (host, connection) = registry.trusted_pair_for_test(None);
         registry
             .bind_delegated_session(&host, &connection, request(PermissionMode::Standard))
@@ -1073,9 +1030,10 @@ mod tests {
 
     #[test]
     fn live_public_and_transport_session_labels_are_unique() {
-        let registry = SessionAuthorizationRegistry::delegated_for_test(
-            SessionModeCeiling::delegated([PermissionMode::Standard], false),
-        );
+        let registry = SessionAuthorizationRegistry::delegated_for_test(SessionModeCeiling::delegated(
+            [PermissionMode::Standard],
+            false,
+        ));
         let (host, connection_a) = registry.trusted_pair_for_test(None);
         let (_, connection_b) = registry.trusted_pair_for_test(Some(&host));
         registry
@@ -1104,9 +1062,10 @@ mod tests {
 
     #[test]
     fn expired_session_labels_can_be_rebound_on_a_new_connection() {
-        let registry = SessionAuthorizationRegistry::delegated_for_test(
-            SessionModeCeiling::delegated([PermissionMode::Standard], false),
-        );
+        let registry = SessionAuthorizationRegistry::delegated_for_test(SessionModeCeiling::delegated(
+            [PermissionMode::Standard],
+            false,
+        ));
         let (host, expired_connection) = registry.trusted_pair_for_test(None);
         let mut short = request(PermissionMode::Standard);
         short.ttl = Duration::from_millis(1);
@@ -1118,11 +1077,7 @@ mod tests {
 
         let (_, replacement_connection) = registry.trusted_pair_for_test(Some(&host));
         registry
-            .bind_delegated_session(
-                &host,
-                &replacement_connection,
-                request(PermissionMode::Standard),
-            )
+            .bind_delegated_session(&host, &replacement_connection, request(PermissionMode::Standard))
             .expect("expired labels must not remain reserved");
         assert_eq!(
             registry
@@ -1135,20 +1090,15 @@ mod tests {
 
     #[test]
     fn ttl_constraints_fail_closed() {
-        let registry = SessionAuthorizationRegistry::delegated_for_test(
-            SessionModeCeiling::delegated([PermissionMode::Standard], false),
-        );
+        let registry = SessionAuthorizationRegistry::delegated_for_test(SessionModeCeiling::delegated(
+            [PermissionMode::Standard],
+            false,
+        ));
         let invalid = [
             (Duration::ZERO, Duration::from_secs(1)),
             (Duration::from_secs(1), Duration::ZERO),
-            (
-                DEFAULT_MAX_SESSION_TTL + Duration::from_secs(1),
-                Duration::from_secs(1),
-            ),
-            (
-                Duration::from_secs(60),
-                DEFAULT_MAX_IDLE_TTL + Duration::from_secs(1),
-            ),
+            (DEFAULT_MAX_SESSION_TTL + Duration::from_secs(1), Duration::from_secs(1)),
+            (Duration::from_secs(60), DEFAULT_MAX_IDLE_TTL + Duration::from_secs(1)),
             (Duration::from_secs(1), Duration::from_secs(2)),
         ];
         for (ttl, idle_ttl) in invalid {
@@ -1167,9 +1117,10 @@ mod tests {
 
     #[test]
     fn absolute_and_idle_expiry_are_terminal() {
-        let registry = SessionAuthorizationRegistry::delegated_for_test(
-            SessionModeCeiling::delegated([PermissionMode::Standard], false),
-        );
+        let registry = SessionAuthorizationRegistry::delegated_for_test(SessionModeCeiling::delegated(
+            [PermissionMode::Standard],
+            false,
+        ));
         let (host, absolute_connection) = registry.trusted_pair_for_test(None);
         let mut absolute = request(PermissionMode::Standard);
         absolute.ttl = Duration::from_millis(1);
@@ -1191,26 +1142,22 @@ mod tests {
         idle.transport_session = "transport-idle".to_owned();
         idle.ttl = Duration::from_secs(1);
         idle.idle_ttl = Duration::from_millis(1);
-        registry
-            .bind_delegated_session(&host, &idle_connection, idle)
-            .unwrap();
+        registry.bind_delegated_session(&host, &idle_connection, idle).unwrap();
         let context = registry
             .resolve_delegated(&idle_connection, "public-idle", "transport-idle")
             .unwrap();
         std::thread::sleep(Duration::from_millis(3));
         assert!(context.is_expired());
         assert!(context.commit_authorized_dispatch().is_err());
-        assert_eq!(
-            registry.status_json()["delegated_session_counts"]["standard"],
-            0
-        );
+        assert_eq!(registry.status_json()["delegated_session_counts"]["standard"], 0);
     }
 
     #[test]
     fn idle_expiry_is_one_terminal_phase_that_a_refused_call_cannot_refresh() {
-        let registry = SessionAuthorizationRegistry::delegated_for_test(
-            SessionModeCeiling::delegated([PermissionMode::Standard], false),
-        );
+        let registry = SessionAuthorizationRegistry::delegated_for_test(SessionModeCeiling::delegated(
+            [PermissionMode::Standard],
+            false,
+        ));
         let (host, connection) = registry.trusted_pair_for_test(None);
         registry
             .bind_delegated_session(&host, &connection, request(PermissionMode::Standard))
@@ -1238,32 +1185,29 @@ mod tests {
 
     #[test]
     fn absolute_expiry_takes_precedence_over_idle_expiry() {
-        let registry = SessionAuthorizationRegistry::delegated_for_test(
-            SessionModeCeiling::delegated([PermissionMode::Standard], false),
-        );
+        let registry = SessionAuthorizationRegistry::delegated_for_test(SessionModeCeiling::delegated(
+            [PermissionMode::Standard],
+            false,
+        ));
         let (host, connection) = registry.trusted_pair_for_test(None);
         let mut short = request(PermissionMode::Standard);
         short.ttl = Duration::from_millis(5);
         short.idle_ttl = Duration::from_millis(5);
-        registry
-            .bind_delegated_session(&host, &connection, short)
-            .unwrap();
+        registry.bind_delegated_session(&host, &connection, short).unwrap();
         let context = registry
             .resolve_delegated(&connection, "public-a", "transport-a")
             .unwrap();
         std::thread::sleep(Duration::from_millis(10));
         assert_eq!(context.phase(), AuthorizationPhase::Expired);
-        assert_eq!(
-            context.commit_authorized_dispatch(),
-            Err(AuthorizationPhase::Expired)
-        );
+        assert_eq!(context.commit_authorized_dispatch(), Err(AuthorizationPhase::Expired));
     }
 
     #[test]
     fn revocation_replaces_any_phase_with_revoked() {
-        let registry = SessionAuthorizationRegistry::delegated_for_test(
-            SessionModeCeiling::delegated([PermissionMode::Standard], false),
-        );
+        let registry = SessionAuthorizationRegistry::delegated_for_test(SessionModeCeiling::delegated(
+            [PermissionMode::Standard],
+            false,
+        ));
         let (host, connection_a) = registry.trusted_pair_for_test(None);
         let (_, connection_b) = registry.trusted_pair_for_test(Some(&host));
         registry
@@ -1272,9 +1216,7 @@ mod tests {
         let mut second = request(PermissionMode::Standard);
         second.public_session = "public-b".to_owned();
         second.transport_session = "transport-b".to_owned();
-        registry
-            .bind_delegated_session(&host, &connection_b, second)
-            .unwrap();
+        registry.bind_delegated_session(&host, &connection_b, second).unwrap();
         let active = registry
             .resolve_delegated(&connection_a, "public-a", "transport-a")
             .unwrap();
@@ -1288,10 +1230,7 @@ mod tests {
         for context in [&active, &idle] {
             assert_eq!(context.phase(), AuthorizationPhase::Revoked);
             assert!(context.is_revoked());
-            assert_eq!(
-                context.commit_authorized_dispatch(),
-                Err(AuthorizationPhase::Revoked)
-            );
+            assert_eq!(context.commit_authorized_dispatch(), Err(AuthorizationPhase::Revoked));
         }
     }
 
@@ -1305,23 +1244,20 @@ mod tests {
         )
         .unwrap();
         let manifest = Arc::new(crate::session_manifest::load_manifest(file.path()).unwrap());
-        let registry =
-            SessionAuthorizationRegistry::delegated_for_test(SessionModeCeiling::delegated(
-                [
-                    PermissionMode::Standard,
-                    PermissionMode::Bounded,
-                    PermissionMode::Unrestricted,
-                ],
-                true,
-            ));
+        let registry = SessionAuthorizationRegistry::delegated_for_test(SessionModeCeiling::delegated(
+            [
+                PermissionMode::Standard,
+                PermissionMode::Bounded,
+                PermissionMode::Unrestricted,
+            ],
+            true,
+        ));
         for mode in [
             PermissionMode::Standard,
             PermissionMode::Bounded,
             PermissionMode::Unrestricted,
         ] {
-            let context = registry
-                .compatibility_context(mode, Some(manifest.clone()))
-                .unwrap();
+            let context = registry.compatibility_context(mode, Some(manifest.clone())).unwrap();
             context.backdate_idle_for_test(Duration::from_secs(2));
             assert_eq!(
                 context.phase(),
@@ -1335,16 +1271,11 @@ mod tests {
         let (host, connection) = registry.trusted_pair_for_test(None);
         let mut delegated = request(PermissionMode::Bounded);
         delegated.capability_manifest = Some(manifest);
-        registry
-            .bind_delegated_session(&host, &connection, delegated)
-            .unwrap();
+        registry.bind_delegated_session(&host, &connection, delegated).unwrap();
         let context = registry
             .resolve_delegated(&connection, "public-a", "transport-a")
             .unwrap();
-        assert_eq!(
-            context.lifecycle_idle_ttl_override(),
-            Some(Duration::from_secs(1))
-        );
+        assert_eq!(context.lifecycle_idle_ttl_override(), Some(Duration::from_secs(1)));
         context.backdate_idle_for_test(Duration::from_secs(2));
         assert_eq!(
             context.commit_authorized_dispatch(),
@@ -1354,9 +1285,10 @@ mod tests {
 
     #[test]
     fn connection_authority_cannot_be_replayed_on_another_connection() {
-        let registry = SessionAuthorizationRegistry::delegated_for_test(
-            SessionModeCeiling::delegated([PermissionMode::Unrestricted], true),
-        );
+        let registry = SessionAuthorizationRegistry::delegated_for_test(SessionModeCeiling::delegated(
+            [PermissionMode::Unrestricted],
+            true,
+        ));
         let (host, connection) = registry.trusted_pair_for_test(None);
         let (_, other_connection) = registry.trusted_pair_for_test(Some(&host));
         registry
@@ -1373,9 +1305,10 @@ mod tests {
     #[cfg(feature = "yaml")]
     #[test]
     fn capability_manifests_are_stored_per_connection_context() {
-        let registry = SessionAuthorizationRegistry::delegated_for_test(
-            SessionModeCeiling::delegated([PermissionMode::Bounded], false),
-        );
+        let registry = SessionAuthorizationRegistry::delegated_for_test(SessionModeCeiling::delegated(
+            [PermissionMode::Bounded],
+            false,
+        ));
         let (host, connection_a) = registry.trusted_pair_for_test(None);
         let (_, connection_b) = registry.trusted_pair_for_test(Some(&host));
         let manifest_a = manifest_with_allowed_tool("click");
@@ -1417,23 +1350,18 @@ mod tests {
     #[cfg(feature = "yaml")]
     #[test]
     fn capability_manifest_is_optional_except_in_bounded_mode() {
-        let registry =
-            SessionAuthorizationRegistry::delegated_for_test(SessionModeCeiling::delegated(
-                [
-                    PermissionMode::Standard,
-                    PermissionMode::Bounded,
-                    PermissionMode::Unrestricted,
-                ],
-                true,
-            ));
+        let registry = SessionAuthorizationRegistry::delegated_for_test(SessionModeCeiling::delegated(
+            [
+                PermissionMode::Standard,
+                PermissionMode::Bounded,
+                PermissionMode::Unrestricted,
+            ],
+            true,
+        ));
         let (host, bounded_connection) = registry.trusted_pair_for_test(None);
         assert_eq!(
             registry
-                .bind_delegated_session(
-                    &host,
-                    &bounded_connection,
-                    request(PermissionMode::Bounded)
-                )
+                .bind_delegated_session(&host, &bounded_connection, request(PermissionMode::Bounded))
                 .unwrap_err(),
             SessionAuthorizationError::MissingBoundedManifest
         );
@@ -1471,9 +1399,10 @@ mod tests {
 
     #[test]
     fn host_revocation_is_scoped_to_that_host() {
-        let registry = SessionAuthorizationRegistry::delegated_for_test(
-            SessionModeCeiling::delegated([PermissionMode::Standard], false),
-        );
+        let registry = SessionAuthorizationRegistry::delegated_for_test(SessionModeCeiling::delegated(
+            [PermissionMode::Standard],
+            false,
+        ));
         let (host_a, connection_a) = registry.trusted_pair_for_test(None);
         let (host_b, connection_b) = registry.trusted_pair_for_test(None);
         registry
@@ -1500,9 +1429,10 @@ mod tests {
 
     #[test]
     fn revocation_invalidates_already_resolved_contexts() {
-        let registry = SessionAuthorizationRegistry::delegated_for_test(
-            SessionModeCeiling::delegated([PermissionMode::Standard], false),
-        );
+        let registry = SessionAuthorizationRegistry::delegated_for_test(SessionModeCeiling::delegated(
+            [PermissionMode::Standard],
+            false,
+        ));
         let (host, connection) = registry.trusted_pair_for_test(None);
         registry
             .bind_delegated_session(&host, &connection, request(PermissionMode::Standard))
@@ -1518,9 +1448,10 @@ mod tests {
 
     #[test]
     fn runtime_revocation_invalidates_every_live_context() {
-        let registry = SessionAuthorizationRegistry::delegated_for_test(
-            SessionModeCeiling::delegated([PermissionMode::Standard], false),
-        );
+        let registry = SessionAuthorizationRegistry::delegated_for_test(SessionModeCeiling::delegated(
+            [PermissionMode::Standard],
+            false,
+        ));
         let (host, connection_a) = registry.trusted_pair_for_test(None);
         let (_, connection_b) = registry.trusted_pair_for_test(Some(&host));
         registry
@@ -1529,9 +1460,7 @@ mod tests {
         let mut second = request(PermissionMode::Standard);
         second.public_session = "public-b".to_owned();
         second.transport_session = "transport-b".to_owned();
-        registry
-            .bind_delegated_session(&host, &connection_b, second)
-            .unwrap();
+        registry.bind_delegated_session(&host, &connection_b, second).unwrap();
         let context_a = registry
             .resolve_delegated(&connection_a, "public-a", "transport-a")
             .unwrap();
@@ -1547,11 +1476,10 @@ mod tests {
 
     #[test]
     fn status_is_content_free_and_truthful_about_unavailable_binding() {
-        let registry =
-            SessionAuthorizationRegistry::delegated_for_test(SessionModeCeiling::delegated(
-                [PermissionMode::Standard, PermissionMode::Unrestricted],
-                true,
-            ));
+        let registry = SessionAuthorizationRegistry::delegated_for_test(SessionModeCeiling::delegated(
+            [PermissionMode::Standard, PermissionMode::Unrestricted],
+            true,
+        ));
         let status = registry.status_json();
         assert_eq!(status["session_mode_delegation_enabled"], true);
         assert_eq!(status["session_mode_delegation_ready"], false);
@@ -1566,17 +1494,16 @@ mod tests {
 
     #[test]
     fn debug_output_redacts_authority_and_session_labels() {
-        let registry = SessionAuthorizationRegistry::delegated_for_test(
-            SessionModeCeiling::delegated([PermissionMode::Standard], false),
-        );
+        let registry = SessionAuthorizationRegistry::delegated_for_test(SessionModeCeiling::delegated(
+            [PermissionMode::Standard],
+            false,
+        ));
         let (host, connection) = registry.trusted_pair_for_test(None);
         let request = request(PermissionMode::Standard);
         let request_debug = format!("{request:?}");
         assert!(!request_debug.contains("public-a"));
         assert!(!request_debug.contains("transport-a"));
-        registry
-            .bind_delegated_session(&host, &connection, request)
-            .unwrap();
+        registry.bind_delegated_session(&host, &connection, request).unwrap();
         let context = registry
             .resolve_delegated(&connection, "public-a", "transport-a")
             .unwrap();

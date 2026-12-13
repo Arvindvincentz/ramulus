@@ -45,9 +45,7 @@ fn frame(kind: u32, payload: &[u8]) -> Vec<u8> {
 
 fn read_reply(stream: &mut impl Read, kind: u32) -> Result<Vec<u8>> {
     let mut header = [0u8; 14];
-    stream
-        .read_exact(&mut header)
-        .context("Sway IPC reply unavailable")?;
+    stream.read_exact(&mut header).context("Sway IPC reply unavailable")?;
     if &header[..6] != MAGIC {
         bail!("Sway IPC reply has no i3-ipc header");
     }
@@ -59,9 +57,7 @@ fn read_reply(stream: &mut impl Read, kind: u32) -> Result<Vec<u8>> {
         bail!("Sway IPC reply exceeds size limit");
     }
     let mut payload = vec![0u8; length];
-    stream
-        .read_exact(&mut payload)
-        .context("Sway IPC reply truncated")?;
+    stream.read_exact(&mut payload).context("Sway IPC reply truncated")?;
     Ok(payload)
 }
 
@@ -90,8 +86,7 @@ struct Outcome {
 }
 
 fn command_outcome(command: &str, reply: &[u8]) -> Result<()> {
-    let outcomes: Vec<Outcome> =
-        serde_json::from_slice(reply).context("invalid Sway command reply")?;
+    let outcomes: Vec<Outcome> = serde_json::from_slice(reply).context("invalid Sway command reply")?;
     if outcomes.is_empty() {
         bail!("Sway ran no command for `{command}`");
     }
@@ -171,10 +166,7 @@ fn collect(node: &Node, windows: &mut Vec<Window>) {
             // leave that origin at zero and expose the title-bar inset only
             // through `deco_rect`; use it as the content origin in that shape.
             let inferred_top_inset = if node.window_rect.height > 0 {
-                node.rect
-                    .height
-                    .saturating_sub(node.window_rect.height)
-                    .max(0)
+                node.rect.height.saturating_sub(node.window_rect.height).max(0)
             } else {
                 0
             };

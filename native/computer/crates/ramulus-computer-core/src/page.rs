@@ -164,17 +164,9 @@ impl Tool for PageTool {
                 let attributes: Vec<String> = args
                     .get("attributes")
                     .and_then(|v| v.as_array())
-                    .map(|arr| {
-                        arr.iter()
-                            .filter_map(|v| v.as_str().map(str::to_owned))
-                            .collect()
-                    })
+                    .map(|arr| arr.iter().filter_map(|v| v.as_str().map(str::to_owned)).collect())
                     .unwrap_or_default();
-                match self
-                    .backend
-                    .query_dom(pid, window_id, &selector, &attributes)
-                    .await
-                {
+                match self.backend.query_dom(pid, window_id, &selector, &attributes).await {
                     Ok(result) => result,
                     Err(e) => ToolResult::error(format!("DOM query failed: {e}")),
                 }
@@ -286,9 +278,7 @@ mod tests {
                 .await;
             assert_eq!(result.is_error, Some(true), "{action}");
             assert!(
-                serde_json::to_string(&result)
-                    .unwrap()
-                    .contains("was removed"),
+                serde_json::to_string(&result).unwrap().contains("was removed"),
                 "{action}"
             );
         }

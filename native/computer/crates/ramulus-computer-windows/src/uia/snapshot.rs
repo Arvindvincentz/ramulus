@@ -21,11 +21,7 @@ pub struct RetainedElement {
 
 #[cfg(test)]
 impl RetainedElement {
-    pub(crate) fn detached(
-        kind: SnapshotKind,
-        center: (i32, i32),
-        read_while_minimized: bool,
-    ) -> Self {
+    pub(crate) fn detached(kind: SnapshotKind, center: (i32, i32), read_while_minimized: bool) -> Self {
         Self {
             ptr: 0,
             kind,
@@ -76,8 +72,7 @@ impl RetainedElement {
     /// HWND of its nearest raw-view ancestor that has one.
     pub fn nearest_native_window_handle(&self) -> Option<u64> {
         use windows::Win32::System::Com::{
-            CoCreateInstance, CoInitializeEx, CoUninitialize, CLSCTX_INPROC_SERVER,
-            COINIT_MULTITHREADED,
+            CoCreateInstance, CoInitializeEx, CoUninitialize, CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED,
         };
         use windows::Win32::UI::Accessibility::{CUIAutomation, IUIAutomation};
 
@@ -123,12 +118,8 @@ impl RetainedElement {
         if !self.is_uia() || self.ptr == 0 {
             return None;
         }
-        let element = std::mem::ManuallyDrop::new(unsafe {
-            IUIAutomationElement::from_raw(self.ptr as *mut _)
-        });
-        unsafe { element.CurrentIsEnabled() }
-            .ok()
-            .map(|value| value.as_bool())
+        let element = std::mem::ManuallyDrop::new(unsafe { IUIAutomationElement::from_raw(self.ptr as *mut _) });
+        unsafe { element.CurrentIsEnabled() }.ok().map(|value| value.as_bool())
     }
 
     pub fn element_has_keyboard_focus(&self) -> Option<bool> {
@@ -241,10 +232,7 @@ impl SnapshotPayload for UiaSnapshot {
     }
 
     fn retain(&self, index: usize) -> Option<Self::Element> {
-        self.elements
-            .get(index)
-            .filter(|element| element.ptr != 0)
-            .cloned()
+        self.elements.get(index).filter(|element| element.ptr != 0).cloned()
     }
 }
 

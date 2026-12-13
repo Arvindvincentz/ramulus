@@ -19,9 +19,8 @@ use crate::tool::{Tool, ToolDef};
 use crate::tool_args::parse_typed_input;
 use async_trait::async_trait;
 use ramulus_computer_contract::{
-    CaptureScope, CursorMotionStyle, EndSessionInput, GetSessionInput, ListSessionsInput,
-    ListSessionsOutput, SessionClientKindOutput, SessionLifecycleState, SessionOutput,
-    SessionTransportOutput, StartSessionInput,
+    CaptureScope, CursorMotionStyle, EndSessionInput, GetSessionInput, ListSessionsInput, ListSessionsOutput,
+    SessionClientKindOutput, SessionLifecycleState, SessionOutput, SessionTransportOutput, StartSessionInput,
 };
 use serde_json::{json, Value};
 use std::sync::OnceLock;
@@ -93,9 +92,7 @@ fn lifecycle_output(snapshot: crate::session::LifecycleSessionSnapshot) -> Sessi
             crate::session::SessionClientKind::Direct => SessionClientKindOutput::Direct,
             crate::session::SessionClientKind::Mcp => SessionClientKindOutput::Mcp,
             crate::session::SessionClientKind::PythonSdk => SessionClientKindOutput::PythonSdk,
-            crate::session::SessionClientKind::TypescriptSdk => {
-                SessionClientKindOutput::TypescriptSdk
-            }
+            crate::session::SessionClientKind::TypescriptSdk => SessionClientKindOutput::TypescriptSdk,
         },
         transport: match snapshot.transport {
             crate::session::SessionTransport::Cli => SessionTransportOutput::Cli,
@@ -114,9 +111,8 @@ fn lifecycle_output(snapshot: crate::session::LifecycleSessionSnapshot) -> Sessi
 /// values, before any session state changes.
 fn invalid_cursor_motion(args: &Value) -> Option<ToolResult> {
     let motion = args.get("cursor_motion").filter(|value| !value.is_null())?;
-    let reject = |message: String| {
-        Some(ToolResult::error(message).with_structured(json!({ "code": "invalid_cursor_motion" })))
-    };
+    let reject =
+        |message: String| Some(ToolResult::error(message).with_structured(json!({ "code": "invalid_cursor_motion" })));
     let Some(motion) = motion.as_object() else {
         return reject("start_session.cursor_motion must be an object.".into());
     };
@@ -127,9 +123,7 @@ fn invalid_cursor_motion(args: &Value) -> Option<ToolResult> {
         if !valid {
             return reject(format!(
                 "invalid cursor_motion.style {style}; expected one of {}",
-                CursorMotionStyle::ALL
-                    .map(CursorMotionStyle::as_str)
-                    .join(", ")
+                CursorMotionStyle::ALL.map(CursorMotionStyle::as_str).join(", ")
             ));
         }
     }
@@ -161,14 +155,14 @@ impl Tool for StartSessionTool {
 
     async fn invoke(&self, args: Value) -> ToolResult {
         let Some(id) = session_id_of(&args) else {
-            return ToolResult::error("start_session requires an authenticated transport lease or a non-empty `session` label.");
+            return ToolResult::error(
+                "start_session requires an authenticated transport lease or a non-empty `session` label.",
+            );
         };
         if let Some(raw) = args.get("capture_scope") {
             let Some(raw) = raw.as_str() else {
-                return ToolResult::error(
-                    "start_session.capture_scope must be one of: auto, window, desktop.",
-                )
-                .with_structured(json!({ "code": "invalid_capture_scope" }));
+                return ToolResult::error("start_session.capture_scope must be one of: auto, window, desktop.")
+                    .with_structured(json!({ "code": "invalid_capture_scope" }));
             };
             if CaptureScope::parse(raw).is_none() {
                 return ToolResult::error(format!(
@@ -195,14 +189,12 @@ impl Tool for StartSessionTool {
         if let Some(requested) = requested {
             if let Some(existing) = get_session(&id) {
                 if existing.policy != requested {
-                    return ToolResult::error(
-                        "session already uses a different deprecated capture policy",
-                    )
-                    .with_structured(json!({
-                        "code": "session_policy_conflict",
-                        "capture_scope": existing.policy.as_str(),
-                        "requested_capture_scope": requested.as_str(),
-                    }));
+                    return ToolResult::error("session already uses a different deprecated capture policy")
+                        .with_structured(json!({
+                            "code": "session_policy_conflict",
+                            "capture_scope": existing.policy.as_str(),
+                            "requested_capture_scope": requested.as_str(),
+                        }));
                 }
             }
         }
@@ -220,10 +212,7 @@ impl Tool for StartSessionTool {
         ) {
             Ok(revived) => revived,
             Err(crate::session::DispatchRefusal::OwnedByOtherTransport(holder)) => {
-                return crate::tool::session_owned_by_other_transport_refusal(
-                    public_label.as_deref(),
-                    holder,
-                );
+                return crate::tool::session_owned_by_other_transport_refusal(public_label.as_deref(), holder);
             }
             Err(_) => {
                 return ToolResult::error("session is not available to this transport")
@@ -233,10 +222,7 @@ impl Tool for StartSessionTool {
         let scope = if legacy_capture {
             match bind_session(&id, requested) {
                 Ok((bound, _)) => bound,
-                Err(BindError::Conflict {
-                    existing,
-                    requested,
-                }) => {
+                Err(BindError::Conflict { existing, requested }) => {
                     return ToolResult::error(format!(
                         "session '{id}' already uses capture_scope='{existing}'; capture scope is immutable until the session ends"
                     ))
@@ -253,9 +239,7 @@ impl Tool for StartSessionTool {
                 }
             }
         } else {
-            get_session(&id).unwrap_or_else(|| {
-                crate::capture_scope::SessionCaptureScope::new(CaptureScope::Auto)
-            })
+            get_session(&id).unwrap_or_else(|| crate::capture_scope::SessionCaptureScope::new(CaptureScope::Auto))
         };
         // Platform overlays keep their own late-command tombstones. Clear
         // those only after core revival and capture-policy binding both
@@ -305,8 +289,7 @@ impl Tool for GetSessionTool {
                 .with_structured(json!({ "code": "session_not_started" }));
         };
         let owner = owner_transport_of(&args, &id);
-        let Some(snapshot) =
-            crate::session::session_snapshot(&id, &owner, crate::session::DEFAULT_SESSION_IDLE_TTL)
+        let Some(snapshot) = crate::session::session_snapshot(&id, &owner, crate::session::DEFAULT_SESSION_IDLE_TTL)
         else {
             return ToolResult::error("session is not visible to this transport")
                 .with_structured(json!({ "code": "session_not_started" }));
@@ -347,10 +330,7 @@ impl Tool for ListSessionsTool {
         }
         let offset = match input.cursor.as_deref() {
             None => 0,
-            Some(cursor) => match cursor
-                .strip_prefix("o:")
-                .and_then(|v| v.parse::<usize>().ok())
-            {
+            Some(cursor) => match cursor.strip_prefix("o:").and_then(|v| v.parse::<usize>().ok()) {
                 Some(offset) => offset,
                 None => {
                     return ToolResult::error("list_sessions.cursor is invalid")
@@ -358,8 +338,7 @@ impl Tool for ListSessionsTool {
                 }
             },
         };
-        let sessions =
-            crate::session::list_session_snapshots(owner, crate::session::DEFAULT_SESSION_IDLE_TTL);
+        let sessions = crate::session::list_session_snapshots(owner, crate::session::DEFAULT_SESSION_IDLE_TTL);
         let end = (offset + limit as usize).min(sessions.len());
         let page = sessions
             .get(offset..end)
@@ -444,8 +423,8 @@ impl Tool for EndSessionTool {
 }
 
 fn session_tool_def(name: &str) -> ToolDef {
-    let contract = ramulus_computer_contract::tool_contract(name)
-        .unwrap_or_else(|| panic!("canonical contract missing {name}"));
+    let contract =
+        ramulus_computer_contract::tool_contract(name).unwrap_or_else(|| panic!("canonical contract missing {name}"));
     ToolDef::from_contract(&contract)
 }
 
@@ -463,14 +442,8 @@ mod tests {
 
     #[test]
     fn session_id_of_prefers_public_and_uses_trusted_implicit_fallback() {
-        assert_eq!(
-            session_id_of(&json!({ "session": "a" })).as_deref(),
-            Some("a")
-        );
-        assert_eq!(
-            session_id_of(&json!({ "_session_id": "b" })).as_deref(),
-            Some("b")
-        );
+        assert_eq!(session_id_of(&json!({ "session": "a" })).as_deref(), Some("a"));
+        assert_eq!(session_id_of(&json!({ "_session_id": "b" })).as_deref(), Some("b"));
         assert_eq!(
             session_id_of(&json!({ "session": "", "_session_id": "c" })).as_deref(),
             Some("c")
@@ -559,26 +532,17 @@ mod tests {
     async fn live_policy_is_immutable_and_ended_id_gets_fresh_policy() {
         let id = format!("session-tool-policy-{}", std::process::id());
         let start = StartSessionTool;
-        let first = start
-            .invoke(json!({"session": id, "capture_scope": "window"}))
-            .await;
+        let first = start.invoke(json!({"session": id, "capture_scope": "window"})).await;
         assert_ne!(first.is_error, Some(true));
-        assert_eq!(
-            first.structured_content.as_ref().unwrap()["capture_scope"],
-            "window"
-        );
+        assert_eq!(first.structured_content.as_ref().unwrap()["capture_scope"], "window");
 
-        let conflict = start
-            .invoke(json!({"session": id, "capture_scope": "desktop"}))
-            .await;
+        let conflict = start.invoke(json!({"session": id, "capture_scope": "desktop"})).await;
         assert_eq!(conflict.is_error, Some(true));
         assert_eq!(result_code(&conflict), Some("session_policy_conflict"));
 
         EndSessionTool.invoke(json!({"session": id})).await;
         assert!(get_session(&id).is_none());
-        let revived = start
-            .invoke(json!({"session": id, "capture_scope": "desktop"}))
-            .await;
+        let revived = start.invoke(json!({"session": id, "capture_scope": "desktop"})).await;
         assert_ne!(revived.is_error, Some(true));
         let structured = revived.structured_content.as_ref().unwrap();
         assert_eq!(structured["capture_scope"], "desktop");
@@ -599,26 +563,17 @@ mod tests {
         });
         let start = StartSessionTool;
 
-        let fresh = start
-            .invoke(json!({"session": id, "capture_scope": "window"}))
-            .await;
+        let fresh = start.invoke(json!({"session": id, "capture_scope": "window"})).await;
         assert_ne!(fresh.is_error, Some(true));
         assert_eq!(notifications.load(Ordering::SeqCst), 0);
 
         EndSessionTool.invoke(json!({"session": id})).await;
-        let revived = start
-            .invoke(json!({"session": id, "capture_scope": "desktop"}))
-            .await;
+        let revived = start.invoke(json!({"session": id, "capture_scope": "desktop"})).await;
         assert_ne!(revived.is_error, Some(true));
-        assert_eq!(
-            revived.structured_content.as_ref().unwrap()["revived"],
-            true
-        );
+        assert_eq!(revived.structured_content.as_ref().unwrap()["revived"], true);
         assert_eq!(notifications.load(Ordering::SeqCst), 1);
 
-        let idempotent = start
-            .invoke(json!({"session": id, "capture_scope": "desktop"}))
-            .await;
+        let idempotent = start.invoke(json!({"session": id, "capture_scope": "desktop"})).await;
         assert_ne!(idempotent.is_error, Some(true));
         assert_eq!(notifications.load(Ordering::SeqCst), 1);
         EndSessionTool.invoke(json!({"session": id})).await;
@@ -630,18 +585,17 @@ mod tests {
         let calls = Arc::new(AtomicUsize::new(0));
         let calls_for_hook = calls.clone();
         let observed_id = id.clone();
-        let _registration =
-            crate::session::register_scoped_fallible_session_end_hook("recording", move |ended| {
-                if ended != observed_id {
-                    return Ok(());
-                }
-                let call = calls_for_hook.fetch_add(1, Ordering::SeqCst);
-                if call < 2 {
-                    Err("failed at /Users/private/recording.mov".into())
-                } else {
-                    Ok(())
-                }
-            });
+        let _registration = crate::session::register_scoped_fallible_session_end_hook("recording", move |ended| {
+            if ended != observed_id {
+                return Ok(());
+            }
+            let call = calls_for_hook.fetch_add(1, Ordering::SeqCst);
+            if call < 2 {
+                Err("failed at /Users/private/recording.mov".into())
+            } else {
+                Ok(())
+            }
+        });
 
         let started = StartSessionTool.invoke(json!({"session": id})).await;
         assert_ne!(started.is_error, Some(true));
@@ -683,22 +637,12 @@ mod tests {
         assert_eq!(get.is_error, Some(true));
         assert_eq!(result_code(&get), Some("session_not_started"));
 
-        let list = ListSessionsTool
-            .invoke(json!({"_transport_session_id": owner_b}))
-            .await;
-        assert_eq!(
-            list.structured_content.as_ref().unwrap()["sessions"],
-            json!([])
-        );
+        let list = ListSessionsTool.invoke(json!({"_transport_session_id": owner_b})).await;
+        assert_eq!(list.structured_content.as_ref().unwrap()["sessions"], json!([]));
 
         let ended = EndSessionTool.invoke(foreign.clone()).await;
         assert_ne!(ended.is_error, Some(true), "end remains non-enumerating");
-        assert!(crate::session::session_snapshot(
-            &id,
-            &owner_a,
-            crate::session::DEFAULT_SESSION_IDLE_TTL
-        )
-        .is_some());
+        assert!(crate::session::session_snapshot(&id, &owner_a, crate::session::DEFAULT_SESSION_IDLE_TTL).is_some());
 
         let stolen = StartSessionTool.invoke(foreign).await;
         assert_eq!(stolen.is_error, Some(true));

@@ -161,10 +161,7 @@ mod tests {
         let path = dir.path().join("cua-driver");
         std::fs::write(&path, b"old").unwrap();
         let old = image_of(&path);
-        assert!(judge(
-            ImageFile { links: 0, ..old },
-            std::fs::metadata(&path)
-        ));
+        assert!(judge(ImageFile { links: 0, ..old }, std::fs::metadata(&path)));
         std::fs::remove_file(&path).unwrap();
         assert!(judge(old, std::fs::metadata(&path)));
     }

@@ -2,8 +2,7 @@
 // Copyright (c) 2026 Cua AI, Inc.
 
 use ramulus_computer_core::recording::{
-    now_ms, set_ax_snapshot_fn, set_element_bounds_fn, set_screenshot_fn, RecordingCaller,
-    RecordingSession, StopBy,
+    now_ms, set_ax_snapshot_fn, set_element_bounds_fn, set_screenshot_fn, RecordingCaller, RecordingSession, StopBy,
 };
 use serde_json::{json, Value};
 use std::time::Duration;
@@ -42,10 +41,9 @@ fn action_json_timestamp_is_the_documented_iso_8601_wall_clock_time() {
     recording.stop(StopBy::Anyone).unwrap();
     let latest = OffsetDateTime::now_utc().unix_timestamp_nanos() / 1_000_000;
 
-    let recorded: Value = serde_json::from_slice(
-        &std::fs::read(directory.path().join("turn-00001").join("action.json")).unwrap(),
-    )
-    .unwrap();
+    let recorded: Value =
+        serde_json::from_slice(&std::fs::read(directory.path().join("turn-00001").join("action.json")).unwrap())
+            .unwrap();
     let timestamp = recorded["timestamp"].as_str().unwrap();
     let parsed = OffsetDateTime::parse(timestamp, &Rfc3339)
         .unwrap_or_else(|error| panic!("timestamp {timestamp:?} is not ISO-8601: {error}"));

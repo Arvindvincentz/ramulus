@@ -114,11 +114,7 @@ pub fn load_from(path: &Path, limits: WalkLimits) -> WalkDefaults {
 /// Validate and persist the walk keys present in `args` to `path`, keeping
 /// every other key in the file. Nothing is written when any value is invalid.
 /// Returns the saved defaults and the keys written.
-pub fn set_at(
-    path: &Path,
-    args: &Value,
-    limits: WalkLimits,
-) -> Result<(WalkDefaults, Vec<&'static str>), String> {
+pub fn set_at(path: &Path, args: &Value, limits: WalkLimits) -> Result<(WalkDefaults, Vec<&'static str>), String> {
     let mut updates = Vec::new();
     for key in KEYS {
         if let Some(value) = args.get(key) {
@@ -154,8 +150,7 @@ pub fn set_at(
         std::fs::create_dir_all(parent).map_err(|error| error.to_string())?;
     }
     let body = serde_json::to_string_pretty(&root).map_err(|error| error.to_string())?;
-    std::fs::write(path, body)
-        .map_err(|error| format!("failed to persist get_window_state defaults: {error}"))?;
+    std::fs::write(path, body).map_err(|error| format!("failed to persist get_window_state defaults: {error}"))?;
     Ok((load_from(path, limits), keys))
 }
 
@@ -186,10 +181,7 @@ pub fn load_active(_limits: WalkLimits) -> WalkDefaults {
 
 /// Update active in-memory walk overrides pushed via `daemon.configure`.
 /// Pass `Some(Some(n))` with `n > 0` to set, or `Some(None)` / `Some(Some(0))` to clear.
-pub fn set_runtime_overrides(
-    max_elements: Option<Option<usize>>,
-    max_depth: Option<Option<usize>>,
-) {
+pub fn set_runtime_overrides(max_elements: Option<Option<usize>>, max_depth: Option<Option<usize>>) {
     if let Some(el) = max_elements {
         let v = el.filter(|&n| n > 0).map(|n| n.min(50_000)).unwrap_or(0);
         MAX_ELEMENTS.store(v, Ordering::Relaxed);
@@ -324,12 +316,7 @@ mod tests {
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         std::fs::write(&path, r#"{"max_image_dimension": 1568}"#).unwrap();
 
-        let (saved, keys) = set_at(
-            &path,
-            &json!({MAX_ELEMENTS_KEY: 800, MAX_DEPTH_KEY: 12}),
-            MAC,
-        )
-        .unwrap();
+        let (saved, keys) = set_at(&path, &json!({MAX_ELEMENTS_KEY: 800, MAX_DEPTH_KEY: 12}), MAC).unwrap();
         assert_eq!(keys, [MAX_ELEMENTS_KEY, MAX_DEPTH_KEY]);
         assert_eq!(
             saved,
@@ -353,12 +340,7 @@ mod tests {
     fn zero_default_and_null_clear_the_saved_value() {
         let dir = tempfile::tempdir().unwrap();
         let path = config_path(&dir);
-        set_at(
-            &path,
-            &json!({MAX_ELEMENTS_KEY: 800, MAX_DEPTH_KEY: 12}),
-            MAC,
-        )
-        .unwrap();
+        set_at(&path, &json!({MAX_ELEMENTS_KEY: 800, MAX_DEPTH_KEY: 12}), MAC).unwrap();
 
         let (saved, _) = set_at(&path, &json!({MAX_ELEMENTS_KEY: "default"}), MAC).unwrap();
         assert_eq!(saved.max_elements, None);
@@ -427,12 +409,7 @@ mod tests {
     fn a_saved_value_out_of_range_for_this_platform_reads_as_unset() {
         let dir = tempfile::tempdir().unwrap();
         let path = config_path(&dir);
-        set_at(
-            &path,
-            &json!({MAX_ELEMENTS_KEY: 4000, MAX_DEPTH_KEY: 40}),
-            LINUX,
-        )
-        .unwrap();
+        set_at(&path, &json!({MAX_ELEMENTS_KEY: 4000, MAX_DEPTH_KEY: 40}), LINUX).unwrap();
         assert_eq!(load_from(&path, MAC), WalkDefaults::default());
         std::fs::write(&path, r#"{"get_window_state": {"max_elements": "x"}}"#).unwrap();
         assert_eq!(load_from(&path, MAC), WalkDefaults::default());

@@ -94,9 +94,8 @@ pub(in crate::wayland) fn xkb1() -> Result<&'static Xkb1> {
 
 fn load_xkb1(soname: &str) -> Result<Xkb1> {
     // SAFETY: libxkbcommon has no load-time initialisers with preconditions.
-    unsafe { Xkb1::open(soname) }.map_err(|_| {
-        refused("typing needs libxkbcommon 1.0 or later (libxkbcommon0 on Debian and Ubuntu)")
-    })
+    unsafe { Xkb1::open(soname) }
+        .map_err(|_| refused("typing needs libxkbcommon 1.0 or later (libxkbcommon0 on Debian and Ubuntu)"))
 }
 
 /// `text` with every line ending a line feed, so a Windows line ending is one
@@ -202,12 +201,7 @@ pub(in crate::wayland) fn find_key<T>(
                     continue;
                 };
                 let evdev = raw - EVDEV_OFFSET;
-                let rank = (
-                    !chromium_receives(evdev),
-                    !is_typing_key(evdev),
-                    modifiers,
-                    evdev,
-                );
+                let rank = (!chromium_receives(evdev), !is_typing_key(evdev), modifiers, evdev);
                 if best.as_ref().is_none_or(|(known, _)| rank < *known) {
                     best = Some((rank, answer));
                 }
@@ -228,16 +222,14 @@ pub(in crate::wayland) fn modifier_chords(map: &xkb::Keymap, group: u32) -> Vec<
     /// More than any real layout has: Shift, AltGr and a level 5 key.
     const MOST_MODIFIER_KEYS: usize = 5;
     let commands = command_modifiers(map);
-    let mut found: Vec<(u32, u32)> = (map.min_keycode().raw().max(EVDEV_OFFSET)
-        ..=map.max_keycode().raw())
+    let mut found: Vec<(u32, u32)> = (map.min_keycode().raw().max(EVDEV_OFFSET)..=map.max_keycode().raw())
         .filter(|raw| chromium_receives(raw - EVDEV_OFFSET))
         .filter_map(|raw| {
             let mut state = xkb::State::new(map);
             state.update_mask(0, 0, 0, 0, 0, group);
             state.update_key(xkb::Keycode::new(raw), xkb::KeyDirection::Down);
             let held = state.serialize_mods(xkb::STATE_MODS_DEPRESSED);
-            let sticky = state.serialize_mods(xkb::STATE_MODS_LATCHED)
-                | state.serialize_mods(xkb::STATE_MODS_LOCKED);
+            let sticky = state.serialize_mods(xkb::STATE_MODS_LATCHED) | state.serialize_mods(xkb::STATE_MODS_LOCKED);
             (held != 0
                 && held & commands == 0
                 && sticky == 0
@@ -294,11 +286,7 @@ mod tests {
             .arg(&exe)
             .output()
             .expect("readelf (binutils) is needed to inspect the test binary");
-        assert!(
-            output.status.success(),
-            "readelf failed for {}",
-            exe.display()
-        );
+        assert!(output.status.success(), "readelf failed for {}", exe.display());
         let versions = String::from_utf8_lossy(&output.stdout);
         let xkb = versions
             .split("File: ")

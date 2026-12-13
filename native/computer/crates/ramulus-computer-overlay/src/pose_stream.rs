@@ -17,10 +17,7 @@ use std::time::Instant;
 
 use serde_json::json;
 
-use crate::{
-    CursorConfig, CursorKey, KeyedOverlayCommand, OverlayCommand, OverlayMsg, RenderMap,
-    RenderStateCore,
-};
+use crate::{CursorConfig, CursorKey, KeyedOverlayCommand, OverlayCommand, OverlayMsg, RenderMap, RenderStateCore};
 
 /// Sample spacing of a [`PoseTrack`]. Also the 60 Hz cap for `cursor.pose` streaming.
 pub const POSE_STEP_SECS: f64 = 1.0 / 60.0;
@@ -558,10 +555,7 @@ mod tests {
                 "{mode:?}: settled and upright at arrival"
             );
             assert!(
-                track
-                    .samples
-                    .iter()
-                    .any(|s| s.float_dx.hypot(s.float_dy) > 1.0),
+                track.samples.iter().any(|s| s.float_dx.hypot(s.float_dy) > 1.0),
                 "{mode:?}: floats while travelling"
             );
             assert!(
@@ -569,11 +563,7 @@ mod tests {
                 "{mode:?}: sways while travelling"
             );
             assert!(track.samples.windows(2).all(|w| w[0].t < w[1].t));
-            let peak = track
-                .samples
-                .iter()
-                .map(|s| s.rotation.abs())
-                .fold(0.0, f64::max);
+            let peak = track.samples.iter().map(|s| s.rotation.abs()).fold(0.0, f64::max);
             match mode {
                 RotateMode::Off => assert!(peak <= FLOAT_TILT_RADIANS + 1e-9, "only the tilt"),
                 RotateMode::Lean => {
@@ -589,36 +579,22 @@ mod tests {
         let now = Instant::now();
         let mut model = placed_model("s", opts(RotateMode::Lean), now);
         model.apply(&cmd("s", OverlayCommand::SetPressed(true)), true, now);
-        let track = model
-            .apply(&cmd("s", move_to(700.0, 160.0)), true, now)
-            .unwrap();
-        let peak = track
-            .samples
-            .iter()
-            .map(|s| s.rotation.abs())
-            .fold(0.0, f64::max);
+        let track = model.apply(&cmd("s", move_to(700.0, 160.0)), true, now).unwrap();
+        let peak = track.samples.iter().map(|s| s.rotation.abs()).fold(0.0, f64::max);
         assert!(
             peak > 0.05 && peak <= LEAN_MAX_DRAG_RADIANS + FLOAT_TILT_RADIANS + 1e-9,
             "{peak}"
         );
-        assert!(track
-            .samples
-            .iter()
-            .any(|s| s.float_dx.hypot(s.float_dy) > 1.0));
+        assert!(track.samples.iter().any(|s| s.float_dx.hypot(s.float_dy) > 1.0));
         let drop = arrival_sample(&track);
-        assert_eq!(
-            (drop.float_dx, drop.float_dy, drop.rotation),
-            (0.0, 0.0, 0.0)
-        );
+        assert_eq!((drop.float_dx, drop.float_dy, drop.rotation), (0.0, 0.0, 0.0));
     }
 
     #[test]
     fn short_hops_stay_upright_and_snaps_keep_the_resting_loop() {
         let now = Instant::now();
         let mut model = placed_model("s", opts(RotateMode::Heading), now);
-        let hop = model
-            .apply(&cmd("s", move_to(120.0, 110.0)), true, now)
-            .unwrap();
+        let hop = model.apply(&cmd("s", move_to(120.0, 110.0)), true, now).unwrap();
         // Only the float tilt, which eases out; no heading turn.
         assert!(hop
             .samples
@@ -651,13 +627,9 @@ mod tests {
     fn the_float_phase_runs_on_across_moves() {
         let now = Instant::now();
         let mut model = placed_model("s", opts(RotateMode::Heading), now);
-        let first = model
-            .apply(&cmd("s", move_to(700.0, 400.0)), true, now)
-            .unwrap();
+        let first = model.apply(&cmd("s", move_to(700.0, 400.0)), true, now).unwrap();
         let later = now + Duration::from_secs_f64(first.samples.last().unwrap().t + 0.7);
-        let second = model
-            .apply(&cmd("s", move_to(200.0, 500.0)), true, later)
-            .unwrap();
+        let second = model.apply(&cmd("s", move_to(200.0, 500.0)), true, later).unwrap();
         // The second track starts on the clock the first one left off at,
         // 0.7 s on, rather than from phase 0.
         let carried = first.rest.phase_secs + 0.7;
@@ -672,9 +644,7 @@ mod tests {
         let mut model = placed_model("s", opts(RotateMode::Off), now);
         // Two seconds into the loop the resting cursor is at its peak lift.
         let later = now + Duration::from_secs(2);
-        let track = model
-            .apply(&cmd("s", move_to(900.0, 600.0)), true, later)
-            .unwrap();
+        let track = model.apply(&cmd("s", move_to(900.0, 600.0)), true, later).unwrap();
         let first = track.samples[0];
         assert!(
             (first.float_dy + FLOAT_LIFT_PT + crate::cursor_pose::FLOAT_BOB_PT).abs() < 0.05,
@@ -700,20 +670,13 @@ mod tests {
             ..opts(RotateMode::Lean)
         };
         let mut model = placed_model("s", options, now);
-        let track = model
-            .apply(&cmd("s", move_to(900.0, 600.0)), true, now)
-            .unwrap();
-        assert!(track
-            .samples
-            .iter()
-            .all(|s| s.float_dy == 0.0 && s.float_dx == 0.0));
+        let track = model.apply(&cmd("s", move_to(900.0, 600.0)), true, now).unwrap();
+        assert!(track.samples.iter().all(|s| s.float_dy == 0.0 && s.float_dx == 0.0));
         assert_eq!(model.look("s").unwrap().float, None);
 
         let mut model = placed_model("r", opts(RotateMode::Heading), now);
         model.cursor_mut("r").unwrap().visual.reduced_motion = crate::ReducedMotion::On;
-        let track = model
-            .apply(&cmd("r", move_to(900.0, 600.0)), true, now)
-            .unwrap();
+        let track = model.apply(&cmd("r", move_to(900.0, 600.0)), true, now).unwrap();
         assert!(track
             .samples
             .iter()
@@ -750,37 +713,27 @@ mod tests {
         let mut model = placed_model("a", opts(RotateMode::Off), now);
         model.apply(&cmd("a", move_to(500.0, 400.0)), true, now);
         model.cursor_mut("b").unwrap().options_override = Some(opts(RotateMode::Off));
-        let track = model
-            .apply(&cmd("b", move_to(900.0, 700.0)), true, now)
-            .unwrap();
+        let track = model.apply(&cmd("b", move_to(900.0, 700.0)), true, now).unwrap();
         let start = track.samples[0];
         assert!((start.x - 500.0).abs() < 1.0 && (start.y - 400.0).abs() < 1.0);
         // A session that does not reach the surface sends nothing.
-        assert!(model
-            .apply(&cmd("c", move_to(10.0, 10.0)), false, now)
-            .is_none());
+        assert!(model.apply(&cmd("c", move_to(10.0, 10.0)), false, now).is_none());
     }
 
     #[test]
     fn the_json_carries_every_sample_and_the_look() {
         let now = Instant::now();
         let mut model = placed_model("s", opts(RotateMode::Lean), now);
-        let track = model
-            .apply(&cmd("s", move_to(640.0, 480.0)), true, now)
-            .unwrap();
+        let track = model.apply(&cmd("s", move_to(640.0, 480.0)), true, now).unwrap();
         let parsed: serde_json::Value = serde_json::from_str(&track.to_json()).unwrap();
         let samples = parsed["samples"].as_array().unwrap();
         assert_eq!(samples.len(), track.samples.len());
         assert!(samples.iter().all(|s| s.as_array().unwrap().len() == 6));
-        assert_eq!(
-            parsed["arrival"].as_f64().unwrap(),
-            round(track.arrival.unwrap(), 4)
-        );
+        assert_eq!(parsed["arrival"].as_f64().unwrap(), round(track.arrival.unwrap(), 4));
         assert_eq!(parsed["rest"].as_array().unwrap().len(), 3);
         assert!(track.release_secs() > 0.0);
 
-        let look: serde_json::Value =
-            serde_json::from_str(&model.look("s").unwrap().to_json()).unwrap();
+        let look: serde_json::Value = serde_json::from_str(&model.look("s").unwrap().to_json()).unwrap();
         assert!(look["halo"]["rgb"].as_str().unwrap().starts_with('#'));
         assert_eq!(look["halo"]["stops"].as_array().unwrap().len(), 3);
         assert_eq!(look["float"]["secs"].as_f64().unwrap(), 4.0);
@@ -792,8 +745,6 @@ mod tests {
         let now = Instant::now();
         let mut model = placed_model("s", opts(RotateMode::Off), now);
         model.apply(&OverlayMsg::Remove("s".into()), true, now);
-        assert!(model
-            .apply(&cmd("s", move_to(300.0, 300.0)), true, now)
-            .is_none());
+        assert!(model.apply(&cmd("s", move_to(300.0, 300.0)), true, now).is_none());
     }
 }

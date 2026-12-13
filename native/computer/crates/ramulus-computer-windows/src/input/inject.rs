@@ -37,27 +37,22 @@ use std::thread::sleep;
 use std::time::Duration;
 
 use windows::Win32::Foundation::{HANDLE, HWND, POINT, RECT};
-use windows::Win32::System::Com::{
-    CoCreateInstance, CoInitializeEx, CLSCTX_ALL, COINIT_MULTITHREADED,
-};
+use windows::Win32::System::Com::{CoCreateInstance, CoInitializeEx, CLSCTX_ALL, COINIT_MULTITHREADED};
 use windows::Win32::System::Threading::{AttachThreadInput, GetCurrentThreadId};
 use windows::Win32::UI::Controls::{
-    CreateSyntheticPointerDevice, DestroySyntheticPointerDevice, HSYNTHETICPOINTERDEVICE,
-    POINTER_FEEDBACK_DEFAULT, POINTER_TYPE_INFO, POINTER_TYPE_INFO_0,
+    CreateSyntheticPointerDevice, DestroySyntheticPointerDevice, HSYNTHETICPOINTERDEVICE, POINTER_FEEDBACK_DEFAULT,
+    POINTER_TYPE_INFO, POINTER_TYPE_INFO_0,
 };
-use windows::Win32::UI::Input::KeyboardAndMouse::{
-    keybd_event, KEYBD_EVENT_FLAGS, KEYEVENTF_KEYUP,
-};
+use windows::Win32::UI::Input::KeyboardAndMouse::{keybd_event, KEYBD_EVENT_FLAGS, KEYEVENTF_KEYUP};
 use windows::Win32::UI::Input::Pointer::{
-    InjectSyntheticPointerInput, POINTER_FLAG_DOWN, POINTER_FLAG_INCONTACT, POINTER_FLAG_INRANGE,
-    POINTER_FLAG_UP, POINTER_FLAG_UPDATE, POINTER_INFO, POINTER_PEN_INFO, POINTER_TOUCH_INFO,
+    InjectSyntheticPointerInput, POINTER_FLAG_DOWN, POINTER_FLAG_INCONTACT, POINTER_FLAG_INRANGE, POINTER_FLAG_UP,
+    POINTER_FLAG_UPDATE, POINTER_INFO, POINTER_PEN_INFO, POINTER_TOUCH_INFO,
 };
 use windows::Win32::UI::Shell::{IVirtualDesktopManager, VirtualDesktopManager};
 use windows::Win32::UI::WindowsAndMessaging::{
-    GetAncestor, GetCursorPos, GetForegroundWindow, GetWindowLongPtrW, GetWindowThreadProcessId,
-    IsWindow, LockSetForegroundWindow, SetCursorPos, SetForegroundWindow, SetWindowLongPtrW,
-    WindowFromPoint, GA_ROOT, GWL_EXSTYLE, LSFW_LOCK, LSFW_UNLOCK, PT_PEN, PT_TOUCH,
-    WS_EX_NOACTIVATE,
+    GetAncestor, GetCursorPos, GetForegroundWindow, GetWindowLongPtrW, GetWindowThreadProcessId, IsWindow,
+    LockSetForegroundWindow, SetCursorPos, SetForegroundWindow, SetWindowLongPtrW, WindowFromPoint, GA_ROOT,
+    GWL_EXSTYLE, LSFW_LOCK, LSFW_UNLOCK, PT_PEN, PT_TOUCH, WS_EX_NOACTIVATE,
 };
 
 #[derive(Default)]
@@ -237,11 +232,10 @@ impl Drop for NoActivateGuard {
 fn on_current_task_view_desktop(root: HWND) -> bool {
     unsafe {
         let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
-        let manager: IVirtualDesktopManager =
-            match CoCreateInstance(&VirtualDesktopManager, None, CLSCTX_ALL) {
-                Ok(manager) => manager,
-                Err(_) => return true,
-            };
+        let manager: IVirtualDesktopManager = match CoCreateInstance(&VirtualDesktopManager, None, CLSCTX_ALL) {
+            Ok(manager) => manager,
+            Err(_) => return true,
+        };
         manager
             .IsWindowOnCurrentVirtualDesktop(root)
             .map_or(true, |on| on.as_bool())
@@ -279,23 +273,13 @@ impl std::error::Error for StrokeInterrupted {}
 /// `SM_XVIRTUALSCREEN`/`SM_YVIRTUALSCREEN` pixels away, on another monitor.
 /// See #1981.
 fn screen_to_injection_point(sx: i32, sy: i32, virtual_left: i32, virtual_top: i32) -> (i32, i32) {
-    (
-        sx.saturating_sub(virtual_left),
-        sy.saturating_sub(virtual_top),
-    )
+    (sx.saturating_sub(virtual_left), sy.saturating_sub(virtual_top))
 }
 
 /// [`screen_to_injection_point`] against the live virtual-desktop origin.
 fn injection_point(sx: i32, sy: i32) -> (i32, i32) {
-    use windows::Win32::UI::WindowsAndMessaging::{
-        GetSystemMetrics, SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN,
-    };
-    let (left, top) = unsafe {
-        (
-            GetSystemMetrics(SM_XVIRTUALSCREEN),
-            GetSystemMetrics(SM_YVIRTUALSCREEN),
-        )
-    };
+    use windows::Win32::UI::WindowsAndMessaging::{GetSystemMetrics, SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN};
+    let (left, top) = unsafe { (GetSystemMetrics(SM_XVIRTUALSCREEN), GetSystemMetrics(SM_YVIRTUALSCREEN)) };
     screen_to_injection_point(sx, sy, left, top)
 }
 
@@ -346,8 +330,7 @@ fn pen_taps(sx: i32, sy: i32, barrel: bool, count: usize) -> Result<()> {
             sleep(Duration::from_millis(25));
             let r2 = InjectSyntheticPointerInput(dev, &[up]);
             if let Err(e) = r1.and(r2) {
-                result =
-                    Err(StrokeInterrupted(format!("InjectSyntheticPointerInput(pen): {e}")).into());
+                result = Err(StrokeInterrupted(format!("InjectSyntheticPointerInput(pen): {e}")).into());
                 break;
             }
             if i + 1 < n {
@@ -376,13 +359,7 @@ fn pen_taps(sx: i32, sy: i32, barrel: bool, count: usize) -> Result<()> {
 /// path for both buttons — `InjectTouchInput` proved unreliable for left-clicks
 /// on Chromium content (returned errors), whereas synthetic-pen injection lands
 /// reliably and routes by coordinate with no foreground dependency.
-pub fn inject_click_screen(
-    target: u64,
-    sx: i32,
-    sy: i32,
-    count: usize,
-    button: &str,
-) -> Result<()> {
+pub fn inject_click_screen(target: u64, sx: i32, sy: i32, count: usize, button: &str) -> Result<()> {
     if target == 0 {
         bail!("inject_click_screen: null target window");
     }
@@ -503,8 +480,7 @@ fn point_in_rect(x: i32, y: i32, left: i32, top: i32, width: i32, height: i32) -
 /// when a transient `IsIconic` query races with UIA/GetWindowRect state.
 pub fn point_on_virtual_desktop(x: i32, y: i32) -> bool {
     use windows::Win32::UI::WindowsAndMessaging::{
-        GetSystemMetrics, SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN,
-        SM_YVIRTUALSCREEN,
+        GetSystemMetrics, SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN,
     };
     unsafe {
         point_in_rect(
@@ -542,9 +518,8 @@ mod task_view_desktop_tests {
     use windows::Win32::System::LibraryLoader::GetModuleHandleW;
     use windows::Win32::System::Registry::{RegGetValueW, HKEY_CURRENT_USER, RRF_RT_REG_BINARY};
     use windows::Win32::UI::WindowsAndMessaging::{
-        CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, PeekMessageW,
-        RegisterClassW, ShowWindow, UnregisterClassW, MSG, PM_REMOVE, SW_SHOWNOACTIVATE,
-        WINDOW_EX_STYLE, WNDCLASSW, WS_OVERLAPPEDWINDOW,
+        CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, PeekMessageW, RegisterClassW, ShowWindow,
+        UnregisterClassW, MSG, PM_REMOVE, SW_SHOWNOACTIVATE, WINDOW_EX_STYLE, WNDCLASSW, WS_OVERLAPPEDWINDOW,
     };
 
     /// How long Explorer gets to act on a style change before we look.
@@ -552,12 +527,7 @@ mod task_view_desktop_tests {
     /// Roughly how long a posted click burst keeps the guard armed.
     const HOLD: Duration = Duration::from_millis(100);
 
-    unsafe extern "system" fn window_proc(
-        hwnd: HWND,
-        msg: u32,
-        wparam: WPARAM,
-        lparam: LPARAM,
-    ) -> LRESULT {
+    unsafe extern "system" fn window_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
         DefWindowProcW(hwnd, msg, wparam, lparam)
     }
 
@@ -600,7 +570,9 @@ mod task_view_desktop_tests {
             return Vec::new();
         }
         bytes[..len as usize]
-            .chunks_exact(16)
+            .as_chunks::<16>()
+            .0
+            .iter()
             .map(|b| {
                 GUID::from_values(
                     u32::from_le_bytes([b[0], b[1], b[2], b[3]]),
@@ -621,8 +593,7 @@ mod task_view_desktop_tests {
         unsafe {
             let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
             let manager: IVirtualDesktopManager =
-                CoCreateInstance(&VirtualDesktopManager, None, CLSCTX_ALL)
-                    .expect("virtual desktop manager");
+                CoCreateInstance(&VirtualDesktopManager, None, CLSCTX_ALL).expect("virtual desktop manager");
             let desktop_of = |hwnd: HWND| manager.GetWindowDesktopId(hwnd).unwrap_or_default();
             let instance = GetModuleHandleW(None).expect("module handle");
             let class = WNDCLASSW {
@@ -651,13 +622,8 @@ mod task_view_desktop_tests {
             )
             .expect("create window");
             let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
-            let registered = pump_until(Duration::from_secs(3), || {
-                desktop_of(hwnd) != GUID::zeroed()
-            });
-            assert!(
-                registered,
-                "the shell assigned the window a Task View desktop"
-            );
+            let registered = pump_until(Duration::from_secs(3), || desktop_of(hwnd) != GUID::zeroed());
+            assert!(registered, "the shell assigned the window a Task View desktop");
             let current = desktop_of(hwnd);
             let other = task_view_desktop_ids()
                 .into_iter()
@@ -876,9 +842,7 @@ fn touch_drag(sx0: i32, sy0: i32, sx1: i32, sy1: i32, steps: usize) -> Result<()
             let _ = SetCursorPos(cpos.x, cpos.y);
         }
         // device intentionally NOT destroyed — see TOUCH_DEV.
-        res.map_err(|e| {
-            StrokeInterrupted(format!("InjectSyntheticPointerInput(touch drag): {e}"))
-        })?;
+        res.map_err(|e| StrokeInterrupted(format!("InjectSyntheticPointerInput(touch drag): {e}")))?;
     }
     Ok(())
 }
@@ -1039,10 +1003,7 @@ mod injection_point_tests {
 
     #[test]
     fn monitor_above_primary_shifts_y() {
-        assert_eq!(
-            screen_to_injection_point(-5, -10, -1920, -1080),
-            (1915, 1070)
-        );
+        assert_eq!(screen_to_injection_point(-5, -10, -1920, -1080), (1915, 1070));
     }
 
     #[test]

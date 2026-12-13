@@ -27,10 +27,7 @@ pub(crate) async fn fresh_session_connection() -> anyhow::Result<zbus::Connectio
 /// process. Each portal purpose owns one token because the portal binds the
 /// token to the exact sources or devices that were selected.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[cfg_attr(
-    not(all(feature = "portal-input", feature = "portal-capture")),
-    allow(dead_code)
-)]
+#[cfg_attr(not(all(feature = "portal-input", feature = "portal-capture")), allow(dead_code))]
 pub enum RestoreToken {
     /// RemoteDesktop keyboard + pointer for the libei input backend.
     RemoteDesktopInput,
@@ -38,10 +35,7 @@ pub enum RestoreToken {
     ScreencastVideo,
 }
 
-#[cfg_attr(
-    not(any(feature = "portal-input", feature = "portal-capture")),
-    allow(dead_code)
-)]
+#[cfg_attr(not(any(feature = "portal-input", feature = "portal-capture")), allow(dead_code))]
 impl RestoreToken {
     fn file_name(self) -> &'static str {
         match self {
@@ -80,12 +74,8 @@ fn read_restore_token_at(path: &Path) -> Option<String> {
 
 fn write_restore_token_at(path: &Path, token: &str) -> anyhow::Result<()> {
     if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent).map_err(|e| {
-            anyhow::anyhow!(
-                "failed to create {} for restore_token: {e}",
-                parent.display()
-            )
-        })?;
+        std::fs::create_dir_all(parent)
+            .map_err(|e| anyhow::anyhow!("failed to create {} for restore_token: {e}", parent.display()))?;
     }
     use std::io::Write;
     use std::os::unix::fs::OpenOptionsExt;
@@ -96,18 +86,9 @@ fn write_restore_token_at(path: &Path, token: &str) -> anyhow::Result<()> {
         .write(true)
         .mode(0o600)
         .open(path)
-        .map_err(|e| {
-            anyhow::anyhow!(
-                "failed to open portal restore_token at {}: {e}",
-                path.display()
-            )
-        })?;
-    file.write_all(token.as_bytes()).map_err(|e| {
-        anyhow::anyhow!(
-            "failed to write portal restore_token to {}: {e}",
-            path.display()
-        )
-    })
+        .map_err(|e| anyhow::anyhow!("failed to open portal restore_token at {}: {e}", path.display()))?;
+    file.write_all(token.as_bytes())
+        .map_err(|e| anyhow::anyhow!("failed to write portal restore_token to {}: {e}", path.display()))
 }
 
 #[cfg(test)]
@@ -120,10 +101,7 @@ mod tests {
         let base = Path::new("/cfg");
         let input = restore_token_path_in(base, RestoreToken::RemoteDesktopInput);
         let video = restore_token_path_in(base, RestoreToken::ScreencastVideo);
-        assert_eq!(
-            input,
-            PathBuf::from("/cfg/cua-driver/libei-persistent.token")
-        );
+        assert_eq!(input, PathBuf::from("/cfg/cua-driver/libei-persistent.token"));
         assert_ne!(input, video);
         assert_eq!(video.parent(), input.parent());
     }

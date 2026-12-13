@@ -56,24 +56,14 @@ pub fn toplevel_capture_size(id: u64, pid: Option<u32>) -> Result<Option<(u32, u
         .map_err(str::to_owned)
 }
 
-pub(super) fn capture_plan_in(
-    scene: &Scene,
-    id: u64,
-    pid: Option<u32>,
-) -> Result<CapturePlan, &'static str> {
+pub(super) fn capture_plan_in(scene: &Scene, id: u64, pid: Option<u32>) -> Result<CapturePlan, &'static str> {
     let window = owned_window(scene, id, pid)?;
-    let placed = window
-        .placement
-        .as_ref()
-        .map_err(|unplaced| unplaced.reason())?;
+    let placed = window.placement.as_ref().map_err(|unplaced| unplaced.reason())?;
     let output = scene
         .outputs
         .get(&placed.output)
         .ok_or("niri reports no output for the window")?;
-    let logical = output
-        .logical
-        .as_ref()
-        .ok_or("the window's output is not enabled")?;
+    let logical = output.logical.as_ref().ok_or("the window's output is not enabled")?;
     if !placed.rect.inside(&placed.area) {
         return Err("the window extends past its output's edge");
     }
@@ -84,8 +74,7 @@ pub(super) fn capture_plan_in(
         .current_mode
         .and_then(|index| output.modes.get(index))
         .ok_or("niri reports no current mode for the output")?;
-    let transform =
-        transform_code(&logical.transform).map_err(|_| "unknown niri output transform")?;
+    let transform = transform_code(&logical.transform).map_err(|_| "unknown niri output transform")?;
     let scale = logical.scale;
     // Round only in pixel space: the fractional origin is what niri drew.
     let pixels = Rect::from_f64(
@@ -117,12 +106,7 @@ pub fn capture_window(
     capture_display: impl FnOnce(Option<&str>) -> Result<DisplayCapture>,
 ) -> Result<(Vec<u8>, CapturePlan), String> {
     let mut ipc = ipc();
-    capture_window_in(
-        |deadline| ipc.scene_until(deadline),
-        id,
-        pid,
-        capture_display,
-    )
+    capture_window_in(|deadline| ipc.scene_until(deadline), id, pid, capture_display)
 }
 
 fn capture_window_in(
@@ -266,10 +250,7 @@ mod tests {
         );
         let placed = placement(&scene, 7).unwrap();
         assert!(placed.hits(400, 100));
-        assert!(
-            !placed.hits(401, 100),
-            "x=401 is also on the tile from 400.667"
-        );
+        assert!(!placed.hits(401, 100), "x=401 is also on the tile from 400.667");
     }
 
     #[test]
@@ -305,10 +286,7 @@ mod tests {
             |_| display("winit", (1280, 720)),
         )
         .unwrap_err();
-        assert_eq!(
-            error,
-            "the niri window or its output changed during capture"
-        );
+        assert_eq!(error, "the niri window or its output changed during capture");
     }
 
     #[test]
@@ -337,10 +315,7 @@ mod tests {
             |_| display("winit", (1280, 720)),
         )
         .unwrap_err();
-        assert_eq!(
-            error,
-            "the niri window or its output changed during capture"
-        );
+        assert_eq!(error, "the niri window or its output changed during capture");
     }
 
     #[test]
@@ -367,10 +342,7 @@ mod tests {
             None,
             |_| display("winit", (1280, 720)),
         );
-        assert_eq!(
-            moving.unwrap_err(),
-            "the niri window or its output is still changing"
-        );
+        assert_eq!(moving.unwrap_err(), "the niri window or its output is still changing");
     }
 
     #[test]
@@ -391,10 +363,7 @@ mod tests {
     fn crop_uses_the_window_output_and_refuses_overlap_and_other_pids() {
         let two_outputs = scene(
             vec![floating(7, 2, (100.0, 60.0), (300, 200))],
-            vec![
-                workspace(1, "DP-1", true, None),
-                workspace(2, "DP-2", true, None),
-            ],
+            vec![workspace(1, "DP-1", true, None), workspace(2, "DP-2", true, None)],
             vec![
                 output("DP-1", 0, 0, (1920, 1080), 1.0, "Normal"),
                 output("DP-2", 1920, 0, (1920, 1080), 1.0, "Normal"),

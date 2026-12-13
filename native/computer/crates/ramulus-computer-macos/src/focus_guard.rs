@@ -144,11 +144,7 @@ where
 /// Most action tools should prefer `with_focus_suppressed` with an
 /// explicit `prior_frontmost` captured *before* the snapshot, so the
 /// wildcard lease + targeted lease both restore to the same pid.
-pub async fn with_focus_suppressed_now<F, Fut, R>(
-    target_pid: Option<i32>,
-    origin: &'static str,
-    f: F,
-) -> R
+pub async fn with_focus_suppressed_now<F, Fut, R>(target_pid: Option<i32>, origin: &'static str, f: F) -> R
 where
     F: FnOnce() -> Fut,
     Fut: std::future::Future<Output = R>,

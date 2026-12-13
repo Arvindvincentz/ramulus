@@ -61,9 +61,7 @@ pub fn is_refusal_envelope(value: &Value) -> bool {
 }
 
 fn has_refusal_marker(object: &Map<String, Value>) -> bool {
-    REFUSAL_MARKER_KEYS
-        .iter()
-        .any(|marker| object.contains_key(*marker))
+    REFUSAL_MARKER_KEYS.iter().any(|marker| object.contains_key(*marker))
 }
 
 /// Guarantee a structured error payload is recognisable as a refusal.
@@ -85,10 +83,7 @@ pub fn conforming_error_envelope(structured: Value) -> Value {
         }
     };
     if !has_refusal_marker(&object) {
-        object.insert(
-            "code".into(),
-            Value::String(TOOL_INVOCATION_FAILED_CODE.into()),
-        );
+        object.insert("code".into(), Value::String(TOOL_INVOCATION_FAILED_CODE.into()));
     }
     Value::Object(object)
 }
@@ -110,30 +105,18 @@ pub fn conforming_error_envelope(structured: Value) -> Value {
 /// Integer window-id properties also accept the decimal string the MCP
 /// boundary emits for ids a JSON double cannot hold; see [`crate::window_id`].
 pub fn advertised_output_schema(success: Value) -> Value {
-    let mut schema =
-        serde_json::json!({ "type": "object", "anyOf": [success, refusal_envelope_schema()] });
+    let mut schema = serde_json::json!({ "type": "object", "anyOf": [success, refusal_envelope_schema()] });
     crate::window_id::accept_decimal_window_ids(&mut schema);
     schema
 }
 
-pub(crate) fn output_schema_with_additional_properties<T: JsonSchema>(
-    additional_properties: bool,
-) -> Value {
-    let mut schema = serde_json::to_value(
-        schema_settings()
-            .into_generator()
-            .into_root_schema_for::<T>(),
-    )
-    .expect("JSON Schema serializes");
+pub(crate) fn output_schema_with_additional_properties<T: JsonSchema>(additional_properties: bool) -> Value {
+    let mut schema = serde_json::to_value(schema_settings().into_generator().into_root_schema_for::<T>())
+        .expect("JSON Schema serializes");
     strip_schema_titles(&mut schema);
     if let Some(object) = schema.as_object_mut() {
-        object.insert(
-            "additionalProperties".into(),
-            Value::Bool(additional_properties),
-        );
-        object
-            .entry("properties")
-            .or_insert_with(|| Value::Object(Map::new()));
+        object.insert("additionalProperties".into(), Value::Bool(additional_properties));
+        object.entry("properties").or_insert_with(|| Value::Object(Map::new()));
     }
     schema
 }
@@ -154,9 +137,7 @@ fn strip_schema_titles(value: &mut Value) {
             for (key, child) in object.iter_mut() {
                 if key == "properties" || key == "patternProperties" {
                     match child {
-                        Value::Object(properties) => {
-                            properties.values_mut().for_each(strip_schema_titles)
-                        }
+                        Value::Object(properties) => properties.values_mut().for_each(strip_schema_titles),
                         other => strip_schema_titles(other),
                     }
                 } else {
@@ -316,15 +297,11 @@ pub struct CursorMotionOutput {
 
 // Optional enums advertise the bare string enum (Gemini rejects `null` in
 // `enum`); an older daemon simply omits the field.
-fn cursor_motion_style_output_schema(
-    generator: &mut schemars::SchemaGenerator,
-) -> schemars::Schema {
+fn cursor_motion_style_output_schema(generator: &mut schemars::SchemaGenerator) -> schemars::Schema {
     <crate::CursorMotionStyle as JsonSchema>::json_schema(generator)
 }
 
-fn cursor_motion_timing_output_schema(
-    generator: &mut schemars::SchemaGenerator,
-) -> schemars::Schema {
+fn cursor_motion_timing_output_schema(generator: &mut schemars::SchemaGenerator) -> schemars::Schema {
     <crate::CursorMotionTiming as JsonSchema>::json_schema(generator)
 }
 
@@ -775,11 +752,7 @@ pub struct ActionResult {
     /// the target class and the changed regions since the last read, as one
     /// JSON object. Absent when the flag is off, so default results are
     /// unchanged.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        with = "optional_json_object_text"
-    )]
+    #[serde(default, skip_serializing_if = "Option::is_none", with = "optional_json_object_text")]
     #[schemars(schema_with = "object_schema")]
     pub fast_path: Option<String>,
 }
@@ -798,26 +771,20 @@ pub struct ActionNextCall {
 
 /// Serde adapter: a JSON object on the wire, JSON text in the record.
 mod json_object_text {
-    use serde::{
-        de::Error as _, ser::Error as _, Deserialize, Deserializer, Serialize, Serializer,
-    };
+    use serde::{de::Error as _, ser::Error as _, Deserialize, Deserializer, Serialize, Serializer};
     use serde_json::Value;
 
     pub fn serialize<S: Serializer>(text: &str, serializer: S) -> Result<S::Ok, S::Error> {
         match serde_json::from_str::<Value>(text).map_err(S::Error::custom)? {
             value @ Value::Object(_) => value.serialize(serializer),
-            _ => Err(S::Error::custom(
-                "next_call arguments must be a JSON object",
-            )),
+            _ => Err(S::Error::custom("next_call arguments must be a JSON object")),
         }
     }
 
     pub fn deserialize<'de, D: Deserializer<'de>>(deserializer: D) -> Result<String, D::Error> {
         match Value::deserialize(deserializer)? {
             value @ Value::Object(_) => Ok(value.to_string()),
-            _ => Err(D::Error::custom(
-                "next_call arguments must be a JSON object",
-            )),
+            _ => Err(D::Error::custom("next_call arguments must be a JSON object")),
         }
     }
 }
@@ -827,25 +794,18 @@ mod optional_json_object_text {
     use serde::{Deserialize, Deserializer, Serializer};
     use serde_json::Value;
 
-    pub fn serialize<S: Serializer>(
-        text: &Option<String>,
-        serializer: S,
-    ) -> Result<S::Ok, S::Error> {
+    pub fn serialize<S: Serializer>(text: &Option<String>, serializer: S) -> Result<S::Ok, S::Error> {
         match text {
             Some(text) => super::json_object_text::serialize(text, serializer),
             None => serializer.serialize_none(),
         }
     }
 
-    pub fn deserialize<'de, D: Deserializer<'de>>(
-        deserializer: D,
-    ) -> Result<Option<String>, D::Error> {
-        Ok(
-            Option::<Value>::deserialize(deserializer)?.and_then(|v| match v {
-                Value::Object(_) => Some(v.to_string()),
-                _ => None,
-            }),
-        )
+    pub fn deserialize<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<String>, D::Error> {
+        Ok(Option::<Value>::deserialize(deserializer)?.and_then(|v| match v {
+            Value::Object(_) => Some(v.to_string()),
+            _ => None,
+        }))
     }
 }
 
@@ -875,12 +835,7 @@ impl std::error::Error for ActionResultValidationError {}
 impl ActionResult {
     pub fn validate_invariants(&self) -> Result<(), ActionResultValidationError> {
         match self.effect {
-            ActionEffect::Confirmed
-                if self
-                    .evidence
-                    .as_ref()
-                    .is_none_or(|evidence| evidence.is_empty()) =>
-            {
+            ActionEffect::Confirmed if self.evidence.as_ref().is_none_or(|evidence| evidence.is_empty()) => {
                 Err(ActionResultValidationError::ConfirmedRequiresEvidence)
             }
             ActionEffect::Partial
@@ -908,8 +863,7 @@ impl ActionResult {
 
 impl ToolOutput for ActionResult {
     fn validate(&self) -> Result<(), String> {
-        self.validate_invariants()
-            .map_err(|error| error.to_string())
+        self.validate_invariants().map_err(|error| error.to_string())
     }
 
     fn output_schema() -> Value {
@@ -1007,10 +961,7 @@ mod tests {
             result.committed = Some(verdict);
             let payload = serde_json::to_value(&result).unwrap();
             assert_eq!(payload["committed"], json!(wire));
-            assert_eq!(
-                serde_json::from_value::<ActionResult>(payload).unwrap(),
-                result
-            );
+            assert_eq!(serde_json::from_value::<ActionResult>(payload).unwrap(), result);
         }
     }
 
@@ -1032,10 +983,7 @@ mod tests {
         strip_schema_titles(&mut schema);
 
         assert!(schema.get("title").is_none(), "annotation must be stripped");
-        assert!(
-            schema.get("description").is_none(),
-            "annotation must be stripped"
-        );
+        assert!(schema.get("description").is_none(), "annotation must be stripped");
         let properties = schema["properties"].as_object().expect("properties map");
         assert!(
             properties.contains_key("title"),
@@ -1081,13 +1029,7 @@ mod tests {
         );
         assert_eq!(
             properties["effect"]["enum"],
-            json!([
-                "confirmed",
-                "partial",
-                "unverifiable",
-                "suspected_noop",
-                "refused"
-            ])
+            json!(["confirmed", "partial", "unverifiable", "suspected_noop", "refused"])
         );
         assert_eq!(
             properties["route"]["enum"],
@@ -1176,10 +1118,7 @@ mod tests {
             ("extensions", json!({})),
         ] {
             let mut value = serde_json::to_value(&result).expect("serialize");
-            value
-                .as_object_mut()
-                .expect("object")
-                .insert(legacy.0.into(), legacy.1);
+            value.as_object_mut().expect("object").insert(legacy.0.into(), legacy.1);
             assert!(
                 serde_json::from_value::<ActionResult>(value).is_err(),
                 "accepted legacy field {}",
@@ -1250,10 +1189,7 @@ mod tests {
         });
         let result = serde_json::from_value::<ActionResult>(wire.clone()).expect("hint");
         assert_eq!(result.validate_invariants(), Ok(()));
-        assert_eq!(
-            result.hint.as_deref(),
-            Some("Read what changed before clicking again.")
-        );
+        assert_eq!(result.hint.as_deref(), Some("Read what changed before clicking again."));
         let call = result.next_call.as_ref().expect("next_call");
         assert_eq!(call.tool, "get_window_state");
         // The record keeps the arguments as JSON text, so every SDK language reads them.

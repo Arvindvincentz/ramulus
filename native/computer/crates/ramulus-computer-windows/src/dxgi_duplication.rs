@@ -40,12 +40,10 @@ use windows::Win32::Graphics::Direct3D11::{
     D3D11_CREATE_DEVICE_BGRA_SUPPORT, D3D11_MAPPED_SUBRESOURCE, D3D11_MAP_READ, D3D11_SDK_VERSION,
     D3D11_TEXTURE2D_DESC, D3D11_USAGE_STAGING,
 };
-use windows::Win32::Graphics::Dxgi::Common::{
-    DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_MODE_ROTATION_IDENTITY,
-};
+use windows::Win32::Graphics::Dxgi::Common::{DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_MODE_ROTATION_IDENTITY};
 use windows::Win32::Graphics::Dxgi::{
-    CreateDXGIFactory1, IDXGIFactory1, IDXGIOutput1, IDXGIOutputDuplication, IDXGIResource,
-    DXGI_ERROR_WAIT_TIMEOUT, DXGI_OUTDUPL_FRAME_INFO,
+    CreateDXGIFactory1, IDXGIFactory1, IDXGIOutput1, IDXGIOutputDuplication, IDXGIResource, DXGI_ERROR_WAIT_TIMEOUT,
+    DXGI_OUTDUPL_FRAME_INFO,
 };
 
 /// Timeout passed to each `AcquireNextFrame` call. A static desktop can make
@@ -85,8 +83,7 @@ unsafe fn capture_output_covered_by_impl(window_rect: RECT) -> Result<CapturedOu
         bail!("DXGI duplication: window rectangle is empty");
     }
 
-    let factory: IDXGIFactory1 =
-        CreateDXGIFactory1().context("DXGI duplication: CreateDXGIFactory1 failed")?;
+    let factory: IDXGIFactory1 = CreateDXGIFactory1().context("DXGI duplication: CreateDXGIFactory1 failed")?;
 
     let mut attached = Vec::new();
     let mut adapter_index = 0;
@@ -103,10 +100,7 @@ unsafe fn capture_output_covered_by_impl(window_rect: RECT) -> Result<CapturedOu
             }
         }
     }
-    let monitors: Vec<RECT> = attached
-        .iter()
-        .map(|(_, _, desc)| desc.DesktopCoordinates)
-        .collect();
+    let monitors: Vec<RECT> = attached.iter().map(|(_, _, desc)| desc.DesktopCoordinates).collect();
     let Some(index) = single_covered_monitor(window_rect, &monitors) else {
         bail!("DXGI duplication: the window rectangle does not cover exactly one monitor");
     };
@@ -186,9 +180,7 @@ unsafe fn acquire_frame(
     loop {
         let remaining = deadline.saturating_duration_since(Instant::now());
         if remaining.is_zero() {
-            bail!(
-                "DXGI duplication: no presented desktop frame within {ACQUIRE_TOTAL_TIMEOUT_MS} ms"
-            );
+            bail!("DXGI duplication: no presented desktop frame within {ACQUIRE_TOTAL_TIMEOUT_MS} ms");
         }
         let step = (remaining.as_millis() as u32).clamp(1, ACQUIRE_STEP_TIMEOUT_MS);
         let mut frame_info = DXGI_OUTDUPL_FRAME_INFO::default();
@@ -209,8 +201,7 @@ unsafe fn acquire_frame(
                 if frame_info.ProtectedContentMaskedOut.as_bool() {
                     bail!("DXGI duplication: protected content is masked out of the frame");
                 }
-                let resource = resource
-                    .context("DXGI duplication: AcquireNextFrame returned no desktop resource")?;
+                let resource = resource.context("DXGI duplication: AcquireNextFrame returned no desktop resource")?;
                 let texture: ID3D11Texture2D = resource
                     .cast()
                     .context("DXGI duplication: desktop resource is not a 2D texture")?;
@@ -352,32 +343,17 @@ mod tests {
     #[test]
     fn window_spanning_two_monitors_covers_no_single_monitor() {
         let monitors = [rect(0, 0, 1920, 1080), rect(1920, 0, 3840, 1080)];
-        assert_eq!(
-            single_covered_monitor(rect(0, 0, 3840, 1080), &monitors),
-            None
-        );
-        assert_eq!(
-            single_covered_monitor(rect(1920, 0, 3840, 1080), &monitors),
-            Some(1)
-        );
-        assert_eq!(
-            single_covered_monitor(rect(0, 0, 1280, 720), &monitors),
-            None
-        );
+        assert_eq!(single_covered_monitor(rect(0, 0, 3840, 1080), &monitors), None);
+        assert_eq!(single_covered_monitor(rect(1920, 0, 3840, 1080), &monitors), Some(1));
+        assert_eq!(single_covered_monitor(rect(0, 0, 1280, 720), &monitors), None);
     }
 
     #[test]
     fn window_reaching_onto_a_second_monitor_is_rejected() {
         let monitors = [rect(0, 0, 1920, 1080), rect(1920, 0, 3840, 1080)];
-        assert_eq!(
-            single_covered_monitor(rect(0, 0, 2000, 1080), &monitors),
-            None
-        );
+        assert_eq!(single_covered_monitor(rect(0, 0, 2000, 1080), &monitors), None);
         // Touching the neighbour's edge is not overlap.
-        assert_eq!(
-            single_covered_monitor(rect(0, 0, 1920, 1080), &monitors),
-            Some(0)
-        );
+        assert_eq!(single_covered_monitor(rect(0, 0, 1920, 1080), &monitors), Some(0));
     }
 
     #[test]

@@ -727,19 +727,6 @@ export function archetypeLabel(t: T, archetype: RoleArchetype): string {
   return val === key ? archetype : val;
 }
 
-export function suiteCategoryIcon(category: SuiteCategory): IconName {
-  switch (category) {
-    case "delivery":
-      return "branch";
-    case "quality":
-      return "checks";
-    case "knowledge":
-      return "wiki";
-    case "multi-host":
-      return "server";
-  }
-}
-
 export function suiteCategoryLabel(t: T, category: SuiteCategory | "all"): string {
   if (category === "all") return t("draft.orch.suite.catAll");
   const key = `library.suite.cat.${category}` as MessageKey;

@@ -82,10 +82,7 @@ fn assert_refusal(response: &DriverResponseEnvelope, code: &str, known: bool) {
     assert_eq!(response.error_code.as_deref(), Some(code));
     assert_eq!(response.completion_known, known);
     assert!(response.result.is_none());
-    assert!(response
-        .error
-        .as_ref()
-        .is_some_and(|error| !error.is_empty()));
+    assert!(response.error.as_ref().is_some_and(|error| !error.is_empty()));
 }
 
 // Polling once proves dispatch or queue registration without scheduler sleeps.
@@ -107,9 +104,7 @@ async fn dropping_an_in_flight_exchange_closes_only_its_session() {
     drop(exchange);
     assert_eq!(executor.closes.load(Ordering::SeqCst), 1);
     assert_refusal(
-        &receiver
-            .exchange(receiver.generation(), request("after-drop"))
-            .await,
+        &receiver.exchange(receiver.generation(), request("after-drop")).await,
         "connection_closed",
         true,
     );
@@ -172,10 +167,7 @@ async fn window_observation_is_advertised_and_dispatches_without_changing_result
     let executor = FakeExecutor::new(native.clone(), false);
     let receiver = DriverEnvelopeReceiver::new(executor.clone());
     let calls = [
-        (
-            ListWindowsInput::TOOL_NAME,
-            json!({"pid": 42, "on_screen_only": true}),
-        ),
+        (ListWindowsInput::TOOL_NAME, json!({"pid": 42, "on_screen_only": true})),
         (
             GetWindowStateInput::TOOL_NAME,
             json!({
@@ -192,10 +184,7 @@ async fn window_observation_is_advertised_and_dispatches_without_changing_result
     for (name, arguments) in &calls {
         assert!(ramulus_computer_contract::tool_contract(name).is_some());
         // NativeExecutor::list_tools uses this same predicate to advertise tools.
-        assert!(
-            remote_tool(name),
-            "{name} must appear in remote tool discovery"
-        );
+        assert!(remote_tool(name), "{name} must appear in remote tool discovery");
         let mut envelope = request(name);
         envelope.name = Some((*name).into());
         envelope.arguments = Some(arguments.clone());
@@ -221,9 +210,7 @@ async fn preserves_native_tool_error_code_and_message() {
     let expected = error.to_string();
     *executor.error.lock().unwrap() = Some(error);
     let receiver = DriverEnvelopeReceiver::new(executor.clone());
-    let response = receiver
-        .exchange(receiver.generation(), request("error"))
-        .await;
+    let response = receiver.exchange(receiver.generation(), request("error")).await;
     assert_refusal(&response, "stale_target", true);
     assert_eq!(response.error.as_deref(), Some(expected.as_str()));
     assert_eq!(executor.count(), 1);
@@ -307,12 +294,7 @@ async fn stale_generation_cannot_exchange_or_cancel_current_request() {
     );
     assert!(receiver.cancel("stale", "one").is_err());
     assert_eq!(executor.count(), 0);
-    assert!(
-        receiver
-            .exchange(receiver.generation(), request("one"))
-            .await
-            .ok
-    );
+    assert!(receiver.exchange(receiver.generation(), request("one")).await.ok);
     assert_eq!(executor.count(), 1);
 }
 
@@ -320,16 +302,9 @@ async fn stale_generation_cannot_exchange_or_cancel_current_request() {
 async fn duplicate_completed_request_is_not_replayed_and_completion_is_unknown() {
     let executor = FakeExecutor::new(json!({"acted": true}), false);
     let receiver = DriverEnvelopeReceiver::new(executor.clone());
-    assert!(
-        receiver
-            .exchange(receiver.generation(), request("one"))
-            .await
-            .ok
-    );
+    assert!(receiver.exchange(receiver.generation(), request("one")).await.ok);
     assert_refusal(
-        &receiver
-            .exchange(receiver.generation(), request("one"))
-            .await,
+        &receiver.exchange(receiver.generation(), request("one")).await,
         "duplicate_request",
         false,
     );
@@ -343,18 +318,11 @@ async fn close_after_completion_is_idempotent_and_isolated() {
     let receiver = DriverEnvelopeReceiver::new(executor.clone());
     let other = DriverEnvelopeReceiver::new(other_executor.clone());
     assert_ne!(receiver.generation(), other.generation());
-    assert!(
-        receiver
-            .exchange(receiver.generation(), request("one"))
-            .await
-            .ok
-    );
+    assert!(receiver.exchange(receiver.generation(), request("one")).await.ok);
     receiver.close();
     receiver.close();
     assert_refusal(
-        &receiver
-            .exchange(receiver.generation(), request("two"))
-            .await,
+        &receiver.exchange(receiver.generation(), request("two")).await,
         "connection_closed",
         true,
     );
@@ -371,9 +339,7 @@ async fn early_cancel_prevents_delayed_exchange() {
     let receiver = DriverEnvelopeReceiver::new(executor.clone());
     receiver.cancel(receiver.generation(), "early").unwrap();
     receiver.cancel(receiver.generation(), "early").unwrap();
-    let response = receiver
-        .exchange(receiver.generation(), request("early"))
-        .await;
+    let response = receiver.exchange(receiver.generation(), request("early")).await;
     assert!(!response.ok);
     assert_eq!(executor.count(), 0);
 }
@@ -386,9 +352,7 @@ async fn in_flight_cancel_has_unknown_completion_and_closes_connection() {
     assert_pending(exchange.as_mut()).await;
     assert_eq!(executor.count(), 1);
     assert_refusal(
-        &receiver
-            .exchange(receiver.generation(), request("running"))
-            .await,
+        &receiver.exchange(receiver.generation(), request("running")).await,
         "duplicate_request",
         false,
     );
@@ -396,9 +360,7 @@ async fn in_flight_cancel_has_unknown_completion_and_closes_connection() {
     assert_refusal(&exchange.await, "action_interrupted", false);
     assert_eq!(executor.closes.load(Ordering::SeqCst), 1);
     assert_refusal(
-        &receiver
-            .exchange(receiver.generation(), request("later"))
-            .await,
+        &receiver.exchange(receiver.generation(), request("later")).await,
         "connection_closed",
         true,
     );
@@ -420,12 +382,7 @@ async fn queued_cancel_proves_nonexecution_and_keeps_connection_open() {
     executor.release.notify_one();
     assert!(first.await.ok);
     executor.release.notify_one();
-    assert!(
-        receiver
-            .exchange(receiver.generation(), request("later"))
-            .await
-            .ok
-    );
+    assert!(receiver.exchange(receiver.generation(), request("later")).await.ok);
     assert_eq!(executor.count(), 2);
 }
 
@@ -438,9 +395,7 @@ async fn timeout_after_dispatch_has_unknown_completion() {
     let mut exchange = Box::pin(receiver.exchange(receiver.generation(), envelope));
     assert_pending(exchange.as_mut()).await;
     assert_eq!(executor.count(), 1);
-    let response = tokio::time::timeout(Duration::from_secs(5), exchange)
-        .await
-        .unwrap();
+    let response = tokio::time::timeout(Duration::from_secs(5), exchange).await.unwrap();
     assert_refusal(&response, "action_interrupted", false);
     assert_eq!(executor.closes.load(Ordering::SeqCst), 1);
 }
@@ -449,12 +404,7 @@ async fn timeout_after_dispatch_has_unknown_completion() {
 async fn ledger_capacity_is_bounded_without_evicting_request_identities() {
     let executor = FakeExecutor::new(Value::Null, false);
     let receiver = DriverEnvelopeReceiver::new(executor.clone());
-    assert!(
-        receiver
-            .exchange(receiver.generation(), request("completed"))
-            .await
-            .ok
-    );
+    assert!(receiver.exchange(receiver.generation(), request("completed")).await.ok);
     for index in 1..MAX_REQUESTS {
         receiver
             .cancel(receiver.generation(), &format!("cancelled-{index}"))
@@ -462,20 +412,14 @@ async fn ledger_capacity_is_bounded_without_evicting_request_identities() {
     }
     assert_eq!(receiver.state.lock().unwrap().requests.len(), MAX_REQUESTS);
     assert_refusal(
-        &receiver
-            .exchange(receiver.generation(), request("overflow"))
-            .await,
+        &receiver.exchange(receiver.generation(), request("overflow")).await,
         "connection_full",
         true,
     );
     assert!(receiver.cancel(receiver.generation(), "overflow").is_err());
-    receiver
-        .cancel(receiver.generation(), "cancelled-1")
-        .unwrap();
+    receiver.cancel(receiver.generation(), "cancelled-1").unwrap();
     assert_refusal(
-        &receiver
-            .exchange(receiver.generation(), request("completed"))
-            .await,
+        &receiver.exchange(receiver.generation(), request("completed")).await,
         "duplicate_request",
         false,
     );

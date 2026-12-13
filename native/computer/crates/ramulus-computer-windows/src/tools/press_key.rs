@@ -12,8 +12,8 @@ use serde_json::{json, Value};
 use std::sync::Arc;
 
 use super::impl_::{
-    bitmap_to_screen, focus_by_pixel, focus_cached_element_for_foreground,
-    position_keyboard_cursor, resolve_onscreen_point_with_scroll, ToolState,
+    bitmap_to_screen, focus_by_pixel, focus_cached_element_for_foreground, position_keyboard_cursor,
+    resolve_onscreen_point_with_scroll, ToolState,
 };
 
 /// Resolve only the admitted control's native message target. UIA SetFocus
@@ -26,9 +26,9 @@ fn native_background_key_target(
     use windows::Win32::Foundation::HWND;
     use windows::Win32::UI::WindowsAndMessaging::{GetWindowThreadProcessId, IsChild};
 
-    let target = element.native_window_handle().ok_or_else(|| {
-        anyhow::anyhow!("background_unavailable: exact element has no native keyboard target")
-    })?;
+    let target = element
+        .native_window_handle()
+        .ok_or_else(|| anyhow::anyhow!("background_unavailable: exact element has no native keyboard target"))?;
     let native = HWND(target as *mut _);
     let mut target_pid = 0;
     let thread = unsafe { GetWindowThreadProcessId(native, Some(&mut target_pid)) };
@@ -36,9 +36,7 @@ fn native_background_key_target(
         || target_pid != pid
         || (target != owner && !unsafe { IsChild(HWND(owner as *mut _), native).as_bool() })
     {
-        anyhow::bail!(
-            "background_unavailable: exact element's native keyboard target is outside the admitted window"
-        );
+        anyhow::bail!("background_unavailable: exact element's native keyboard target is outside the admitted window");
     }
     Ok(target)
 }
@@ -198,14 +196,9 @@ impl Tool for PressKeyTool {
             let py = args.get("y").and_then(|v| v.as_f64());
             if let (Some(cx), Some(cy)) = (px, py) {
                 if elem_idx.is_some() {
-                    return ToolResult::error(
-                        "Pass either element_token (ax) or x,y (px) to press_key, not both.",
-                    );
+                    return ToolResult::error("Pass either element_token (ax) or x,y (px) to press_key, not both.");
                 }
-                let from_zoom = args
-                    .get("from_zoom")
-                    .and_then(|v| v.as_bool())
-                    .unwrap_or(false);
+                let from_zoom = args.get("from_zoom").and_then(|v| v.as_bool()).unwrap_or(false);
                 if let Err(e) = focus_by_pixel(
                     &self.state,
                     pid,
@@ -242,11 +235,7 @@ impl Tool for PressKeyTool {
                 .unwrap_or_default();
                 match windows.first() {
                     Some(w) => w.hwnd,
-                    None => {
-                        return ToolResult::error(format!(
-                            "No windows found for pid {pid}. Provide window_id."
-                        ))
-                    }
+                    None => return ToolResult::error(format!("No windows found for pid {pid}. Provide window_id.")),
                 }
             }
         };
@@ -258,9 +247,7 @@ impl Tool for PressKeyTool {
         } else {
             EventKind::KeyCombo
         };
-        if delivery.is_background()
-            && crate::input::delivery::would_be_silently_dropped(hwnd, event_kind)
-        {
+        if delivery.is_background() && crate::input::delivery::would_be_silently_dropped(hwnd, event_kind) {
             return crate::input::delivery::background_unavailable_error(hwnd, event_kind);
         }
 
@@ -288,12 +275,7 @@ impl Tool for PressKeyTool {
                     let native = admitted
                         .as_ref()
                         .and_then(|element| element.nearest_native_window_handle());
-                    element_in_embedded_webview(
-                        native,
-                        hwnd,
-                        crate::input::is_chromium_target_window,
-                        native_parent,
-                    )
+                    element_in_embedded_webview(native, hwnd, crate::input::is_chromium_target_window, native_parent)
                 }
             })
             .await
@@ -301,9 +283,9 @@ impl Tool for PressKeyTool {
         // Native controls are addressed directly below; only the existing
         // WebView focus-click route needs an activation guard.
         let mut noact = if background_webview_focus {
-            Some(crate::input::NoActivateGuard::arm(
-                windows::Win32::Foundation::HWND(hwnd as *mut _),
-            ))
+            Some(crate::input::NoActivateGuard::arm(windows::Win32::Foundation::HWND(
+                hwnd as *mut _,
+            )))
         } else {
             None
         };
@@ -313,17 +295,11 @@ impl Tool for PressKeyTool {
                     "Element {idx} not in cache for hwnd={hwnd}. Call get_window_state first."
                 ));
             };
-            let (cx, cy) = match resolve_onscreen_point_with_scroll(
-                &admitted,
-                hwnd,
-                idx,
-                cx,
-                cy,
-                "focusing for key delivery",
-            ) {
-                Ok(point) => point,
-                Err(result) => return result,
-            };
+            let (cx, cy) =
+                match resolve_onscreen_point_with_scroll(&admitted, hwnd, idx, cx, cy, "focusing for key delivery") {
+                    Ok(point) => point,
+                    Err(result) => return result,
+                };
             let (px, py) = screen_to_bitmap(hwnd, cx, cy);
             // Release the outer guard before the shared pixel helper. ClickTool
             // owns a guard around the click itself, then releases it before its
@@ -375,7 +351,7 @@ impl Tool for PressKeyTool {
                     "✅ Sent {key_display} via SendInput on pid {raw_pid} (delivery_mode:foreground)."
                 )),
                 Ok(Err(e)) => crate::typing_turn::foreground_input_error(e),
-                Err(e)     => ToolResult::error(format!("Task error: {e}")),
+                Err(e) => ToolResult::error(format!("Task error: {e}")),
             };
         }
         let result = tokio::task::spawn_blocking({
@@ -384,9 +360,9 @@ impl Tool for PressKeyTool {
                 let _admission = &admitted;
                 let m: Vec<&str> = mods.iter().map(String::as_str).collect();
                 if elem_idx.is_some() && delivery.is_background() && !background_webview_focus {
-                    let element = admitted.as_ref().ok_or_else(|| {
-                        anyhow::anyhow!("background_unavailable: missing admitted keyboard element")
-                    })?;
+                    let element = admitted
+                        .as_ref()
+                        .ok_or_else(|| anyhow::anyhow!("background_unavailable: missing admitted keyboard element"))?;
                     let target = native_background_key_target(element, hwnd, pid)?;
                     crate::input::keyboard::post_key_to_hwnd(target, &key, &m)
                 } else {
@@ -449,29 +425,14 @@ mod tests {
 
     #[test]
     fn native_control_beside_a_webview_keeps_its_exact_hwnd() {
-        assert!(!element_in_embedded_webview(
-            Some(EDIT),
-            OWNER,
-            is_chromium,
-            parent
-        ));
+        assert!(!element_in_embedded_webview(Some(EDIT), OWNER, is_chromium, parent));
         // A windowless native control's nearest HWND is the owner itself.
-        assert!(!element_in_embedded_webview(
-            Some(OWNER),
-            OWNER,
-            is_chromium,
-            parent
-        ));
+        assert!(!element_in_embedded_webview(Some(OWNER), OWNER, is_chromium, parent));
     }
 
     #[test]
     fn element_without_a_windowed_ancestor_is_not_webview_content() {
-        assert!(!element_in_embedded_webview(
-            None,
-            OWNER,
-            is_chromium,
-            parent
-        ));
+        assert!(!element_in_embedded_webview(None, OWNER, is_chromium, parent));
     }
 
     #[test]
@@ -488,11 +449,6 @@ mod tests {
             is_chromium,
             parent
         ));
-        assert!(element_in_embedded_webview(
-            Some(RENDERER),
-            OWNER,
-            is_chromium,
-            parent
-        ));
+        assert!(element_in_embedded_webview(Some(RENDERER), OWNER, is_chromium, parent));
     }
 }

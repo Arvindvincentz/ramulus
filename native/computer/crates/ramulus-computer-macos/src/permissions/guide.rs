@@ -93,8 +93,7 @@ pub const WINDOW_TITLE: &str = "Set up Cua Driver";
 pub const DONE_TITLE: &str = "All set. Cua Driver can now use this Mac.";
 pub const OPEN_SETTINGS_BUTTON: &str = "Open System Settings";
 pub const NOT_NOW_BUTTON: &str = "Not Now";
-pub const ADD_HINT: &str =
-    "If Cua Driver isn't in the list, click + under it and choose Cua Driver in Applications.";
+pub const ADD_HINT: &str = "If Cua Driver isn't in the list, click + under it and choose Cua Driver in Applications.";
 pub const OR_DRAG: &str = " Or drag this into it:";
 pub const TILE_NAME: &str = "Cua Driver";
 pub const TILE_DRAG_LABEL: &str = "Drag";
@@ -177,11 +176,7 @@ impl GuideMachine {
     /// and drops the other, which left Cua Driver out of the Screen
     /// Recording list).
     pub fn pending_request(&self, status: PermissionsStatus) -> Option<MissingPermission> {
-        next_request(
-            status,
-            self.asked_accessibility,
-            self.asked_screen_recording,
-        )
+        next_request(status, self.asked_accessibility, self.asked_screen_recording)
     }
 
     /// Record that `permission` was requested.
@@ -354,9 +349,7 @@ impl ResumeMarker {
 }
 
 fn unix_secs(time: SystemTime) -> u64 {
-    time.duration_since(UNIX_EPOCH)
-        .map(|d| d.as_secs())
-        .unwrap_or(0)
+    time.duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
 }
 
 /// The `serve` arguments safe to replay, without approval-bypass flags.
@@ -398,11 +391,7 @@ pub fn marker_path_for(exe: &Path, home: &Path) -> Option<PathBuf> {
         .ancestors()
         .find(|p| p.extension().and_then(|e| e.to_str()) == Some("app"))?;
     let stem = app.file_stem()?.to_str()?;
-    Some(
-        home.join("Library/Caches")
-            .join(stem)
-            .join("permission-guide.json"),
-    )
+    Some(home.join("Library/Caches").join(stem).join("permission-guide.json"))
 }
 
 fn marker_path() -> Option<PathBuf> {
@@ -538,18 +527,9 @@ mod tests {
 
     #[test]
     fn step_follows_the_first_switch_that_is_off() {
-        assert_eq!(
-            GuideStep::for_status(st(false, false)),
-            GuideStep::Accessibility
-        );
-        assert_eq!(
-            GuideStep::for_status(st(false, true)),
-            GuideStep::Accessibility
-        );
-        assert_eq!(
-            GuideStep::for_status(st(true, false)),
-            GuideStep::ScreenRecording
-        );
+        assert_eq!(GuideStep::for_status(st(false, false)), GuideStep::Accessibility);
+        assert_eq!(GuideStep::for_status(st(false, true)), GuideStep::Accessibility);
+        assert_eq!(GuideStep::for_status(st(true, false)), GuideStep::ScreenRecording);
         assert_eq!(GuideStep::for_status(st(true, true)), GuideStep::Done);
     }
 
@@ -598,10 +578,7 @@ mod tests {
         assert!(m.on_status(st(true, false)).is_empty());
 
         // Second switch on: done, nothing more to open or ask.
-        assert_eq!(
-            m.on_status(st(true, true)),
-            vec![GuideEffect::Show(GuideStep::Done)]
-        );
+        assert_eq!(m.on_status(st(true, true)), vec![GuideEffect::Show(GuideStep::Done)]);
         assert_eq!(m.step(), GuideStep::Done);
     }
 
@@ -637,11 +614,7 @@ mod tests {
 
     #[test]
     fn copy_is_plain_words() {
-        let steps = [
-            GuideStep::Accessibility,
-            GuideStep::ScreenRecording,
-            GuideStep::Done,
-        ];
+        let steps = [GuideStep::Accessibility, GuideStep::ScreenRecording, GuideStep::Done];
         let mut all: Vec<&str> = vec![
             WINDOW_TITLE,
             DONE_TITLE,
@@ -685,20 +658,13 @@ mod tests {
             GuideStep::Done.copy().title,
             "All set. Cua Driver can now use this Mac."
         );
-        assert!(GuideStep::ScreenRecording
-            .copy()
-            .note
-            .contains("Quit & Reopen"));
+        assert!(GuideStep::ScreenRecording.copy().note.contains("Quit & Reopen"));
     }
 
     #[test]
     fn every_name_in_the_copy_follows_the_host_app() {
         let mut all = vec![WINDOW_TITLE, DONE_TITLE, ADD_HINT, TILE_NAME, TILE_TOOLTIP];
-        for step in [
-            GuideStep::Accessibility,
-            GuideStep::ScreenRecording,
-            GuideStep::Done,
-        ] {
+        for step in [GuideStep::Accessibility, GuideStep::ScreenRecording, GuideStep::Done] {
             let c = step.copy();
             all.extend([c.title, c.why, c.how, c.note]);
         }
@@ -750,13 +716,8 @@ mod tests {
     fn marker_path_is_per_app_bundle() {
         let home = Path::new("/Users/u");
         assert_eq!(
-            marker_path_for(
-                Path::new("/Applications/CuaDriver.app/Contents/MacOS/cua-driver"),
-                home
-            ),
-            Some(PathBuf::from(
-                "/Users/u/Library/Caches/CuaDriver/permission-guide.json"
-            ))
+            marker_path_for(Path::new("/Applications/CuaDriver.app/Contents/MacOS/cua-driver"), home),
+            Some(PathBuf::from("/Users/u/Library/Caches/CuaDriver/permission-guide.json"))
         );
         assert_eq!(
             marker_path_for(
@@ -767,10 +728,7 @@ mod tests {
                 "/Users/u/Library/Caches/CuaDriverLocal/permission-guide.json"
             ))
         );
-        assert_eq!(
-            marker_path_for(Path::new("/usr/local/bin/cua-driver"), home),
-            None
-        );
+        assert_eq!(marker_path_for(Path::new("/usr/local/bin/cua-driver"), home), None);
     }
 
     #[test]
@@ -802,18 +760,10 @@ mod tests {
         .collect();
         assert_eq!(
             replayable_serve_args(&args),
-            vec![
-                "serve",
-                "--socket",
-                "/tmp/s.sock",
-                "--no-automation-prompts"
-            ]
+            vec!["serve", "--socket", "/tmp/s.sock", "--no-automation-prompts"]
         );
         // Anything but `serve` relaunches as plain `serve`.
-        assert_eq!(
-            replayable_serve_args(&["mcp".to_owned()]),
-            vec!["serve".to_owned()]
-        );
+        assert_eq!(replayable_serve_args(&["mcp".to_owned()]), vec!["serve".to_owned()]);
         assert_eq!(replayable_serve_args(&[]), vec!["serve".to_owned()]);
     }
 }

@@ -24,9 +24,10 @@ impl From<(i32, i32)> for AimedPoint {
 }
 
 fn placed_or_refuse(window: &Window) -> Result<&Placed> {
-    window.placement.as_ref().map_err(|unplaced| {
-        foreground_unavailable(format!("niri window {}: {}", window.id, unplaced.reason()))
-    })
+    window
+        .placement
+        .as_ref()
+        .map_err(|unplaced| foreground_unavailable(format!("niri window {}: {}", window.id, unplaced.reason())))
 }
 
 /// The refusal for window-coordinate input on `window_id` when niri shows it
@@ -95,11 +96,7 @@ impl<C: FnMut(Instant) -> Result<UnixStream>> PointerGate<C> {
             let scene = self.ipc.scene().map_err(input_unavailable)?;
             let window = scene.window(id).map_err(input_unavailable)?;
             pointer_admission(&window, &self.points)?;
-            let pid = scene
-                .windows
-                .iter()
-                .find(|w| w.id == id)
-                .and_then(|w| w.pid);
+            let pid = scene.windows.iter().find(|w| w.id == id).and_then(|w| w.pid);
             confirm_focus(
                 &mut self.ipc,
                 id,
@@ -107,8 +104,7 @@ impl<C: FnMut(Instant) -> Result<UnixStream>> PointerGate<C> {
                 interaction::operation_deadline(FOCUS_CONFIRM_TIMEOUT),
             )?;
         }
-        let current =
-            pointer_space_of(&self.ipc.query(Request::Outputs)?).map_err(input_unavailable)?;
+        let current = pointer_space_of(&self.ipc.query(Request::Outputs)?).map_err(input_unavailable)?;
         super::super::pointer_space_holds(self.space, current)
     }
 }
@@ -155,8 +151,7 @@ pub fn prepare_target(
     match target {
         Target::Window(id) => {
             let rect = gate_pointer(&scene, id, points)?;
-            activate_in(&mut gate.ipc, id, None, FOCUS_CONFIRM_TIMEOUT)
-                .map_err(input_unavailable)?;
+            activate_in(&mut gate.ipc, id, None, FOCUS_CONFIRM_TIMEOUT).map_err(input_unavailable)?;
             gate.window = Some(id);
             gate.points = admitted_on(points, rect);
         }
@@ -171,11 +166,7 @@ fn settled_window(scene: impl FnMut(Instant) -> Result<Scene>, id: u64) -> Resul
     settled(
         scene,
         |scene| scene.window(id).map(|window| window.placement).ok(),
-        || {
-            foreground_unavailable(format!(
-                "niri window {id} is still moving; take a new screenshot"
-            ))
-        },
+        || foreground_unavailable(format!("niri window {id} is still moving; take a new screenshot")),
     )
 }
 
@@ -205,14 +196,9 @@ fn admitted_on(points: &[AimedPoint], rect: Rect) -> Vec<AimedPoint> {
 
 fn pointer_admission(window: &Window, points: &[AimedPoint]) -> Result<()> {
     let placed = placed_or_refuse(window)?;
-    for &AimedPoint {
-        point: (x, y),
-        rect,
-    } in points
-    {
-        let moved_from = rect.filter(|expected| {
-            !policy::fresh(expected, &interaction::facts::Fact::Known(placed.rect))
-        });
+    for &AimedPoint { point: (x, y), rect } in points {
+        let moved_from =
+            rect.filter(|expected| !policy::fresh(expected, &interaction::facts::Fact::Known(placed.rect)));
         let point = Point {
             fresh: moved_from.is_none(),
             on_window: placed.covers(x, y),
@@ -235,9 +221,9 @@ fn pointer_admission(window: &Window, points: &[AimedPoint]) -> Result<()> {
                 "point ({x}, {y}) is past the edge of niri output {}, where window {} is not shown",
                 placed.output, window.id
             ),
-            Err(Miss::Obscured) => format!(
-                "point ({x}, {y}) lies under another floating window, and niri reports no stacking order"
-            ),
+            Err(Miss::Obscured) => {
+                format!("point ({x}, {y}) lies under another floating window, and niri reports no stacking order")
+            }
         };
         return Err(foreground_unavailable(reason));
     }
@@ -330,14 +316,7 @@ mod tests {
             },
             7,
         );
-        assert_eq!(
-            placed_window(&settling.unwrap(), 7)
-                .placement
-                .unwrap()
-                .rect
-                .x,
-            100
-        );
+        assert_eq!(placed_window(&settling.unwrap(), 7).placement.unwrap().rect.x, 100);
         let mut x = 0.0;
         let moving = settled_window(
             |_| {
@@ -358,10 +337,7 @@ mod tests {
     fn window_coordinate_pointer_input_refuses_several_outputs() {
         let two_outputs = scene(
             vec![floating(7, 1, (100.0, 60.0), (300, 200))],
-            vec![
-                workspace(1, "DP-1", true, None),
-                workspace(2, "DP-2", true, None),
-            ],
+            vec![workspace(1, "DP-1", true, None), workspace(2, "DP-2", true, None)],
             vec![
                 output("DP-1", 0, 0, (1920, 1080), 1.0, "Normal"),
                 output("DP-2", 1920, 0, (1920, 1080), 1.0, "Normal"),
@@ -428,9 +404,7 @@ mod tests {
             pointer_admission(&tall, &[(150, 500).into()]).unwrap_err().to_string(),
             "foreground_unavailable: point (150, 500) is past the edge of niri output winit, where window 9 is not shown"
         );
-        let tiled = one_output(vec![tiled(5, 1, (402.0, 448.0))])
-            .window(5)
-            .unwrap();
+        let tiled = one_output(vec![tiled(5, 1, (402.0, 448.0))]).window(5).unwrap();
         assert_eq!(
             pointer_admission(&tiled, &[aimed_on((150, 100), rect)])
                 .unwrap_err()
@@ -480,9 +454,7 @@ mod tests {
         let scene = tiled_scene(Some(5));
         desktop_admission(&scene, &[(2500, 400).into(), (2100, 100).into()]).unwrap();
         assert_eq!(
-            desktop_admission(&scene, &[(10, 100).into()])
-                .unwrap_err()
-                .to_string(),
+            desktop_admission(&scene, &[(10, 100).into()]).unwrap_err().to_string(),
             "foreground_unavailable: point (10, 100) is outside every niri output the get_desktop_state capture shows"
         );
     }

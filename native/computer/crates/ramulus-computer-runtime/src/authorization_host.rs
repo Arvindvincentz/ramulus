@@ -9,9 +9,7 @@
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use ramulus_computer_core::consent::{
-    ConsentAction, ConsentRequest, ProtectedConsentProvider, ProviderDecision,
-};
+use ramulus_computer_core::consent::{ConsentAction, ConsentRequest, ProtectedConsentProvider, ProviderDecision};
 use thiserror::Error;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -78,9 +76,7 @@ impl SdkDriverAuthorizationHost {
         Arc::new(Self { host })
     }
 
-    pub(crate) fn adapt(
-        host: Option<Arc<dyn DriverAuthorizationHost>>,
-    ) -> Option<Arc<dyn ProtectedConsentProvider>> {
+    pub(crate) fn adapt(host: Option<Arc<dyn DriverAuthorizationHost>>) -> Option<Arc<dyn ProtectedConsentProvider>> {
         host.map(|host| Self::new(host) as Arc<dyn ProtectedConsentProvider>)
     }
 }

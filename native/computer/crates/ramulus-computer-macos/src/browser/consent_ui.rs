@@ -100,7 +100,8 @@ fn consent_surface_ids(
 }
 
 pub(super) const CHINESE_PROMPT: &str = "要允许远程调试吗？";
-const CHINESE_WARNING: &str = "为进行调试，一款外部应用请求完全控制此 Chrome 会话，包括访问您保存的数据、Cookie 和网站数据，以及前往任意网址。";
+const CHINESE_WARNING: &str =
+    "为进行调试，一款外部应用请求完全控制此 Chrome 会话，包括访问您保存的数据、Cookie 和网站数据，以及前往任意网址。";
 
 fn has_text(node: &AXNode, expected: &str) -> bool {
     [
@@ -124,10 +125,7 @@ fn sheet_subtree(nodes: &[AXNode], sheet_index: usize) -> &[AXNode] {
 }
 
 fn chinese_sheet(sheet: &[AXNode]) -> bool {
-    has_text(&sheet[0], CHINESE_PROMPT)
-        && sheet[1..]
-            .iter()
-            .any(|node| has_text(node, CHINESE_WARNING))
+    has_text(&sheet[0], CHINESE_PROMPT) && sheet[1..].iter().any(|node| has_text(node, CHINESE_WARNING))
 }
 
 fn consent_sheets(nodes: &[AXNode]) -> impl Iterator<Item = &[AXNode]> {
@@ -156,27 +154,22 @@ fn exact_button(nodes: &[AXNode], allow: bool) -> Result<Option<usize>, BrowserR
         let chinese = chinese_sheet(sheet);
         let mut allows = Vec::new();
         let mut cancels = Vec::new();
-        for node in sheet.iter().filter(|node| {
-            node.role == "AXButton" && node.actions.iter().any(|action| action == "AXPress")
-        }) {
+        for node in sheet
+            .iter()
+            .filter(|node| node.role == "AXButton" && node.actions.iter().any(|action| action == "AXPress"))
+        {
             let (is_allow, is_cancel) = if chinese {
                 (has_text(node, "允许"), has_text(node, "取消"))
             } else {
                 let text = normalized_text(node);
-                let id = node
-                    .identifier
-                    .as_deref()
-                    .unwrap_or_default()
-                    .to_ascii_lowercase();
+                let id = node.identifier.as_deref().unwrap_or_default().to_ascii_lowercase();
                 (
                     matches!(text.as_str(), "allow" | "allow remote debugging")
-                        || (id.contains("allow")
-                            && (id.contains("debug") || id.contains("confirm"))),
+                        || (id.contains("allow") && (id.contains("debug") || id.contains("confirm"))),
                     text == "cancel",
                 )
             };
-            if (is_allow && is_cancel)
-                || (chinese && (is_allow || is_cancel) && has_text(node, "在“设置”中关闭"))
+            if (is_allow && is_cancel) || (chinese && (is_allow || is_cancel) && has_text(node, "在“设置”中关闭"))
             {
                 return Err(BrowserRefusal::new(
                     BrowserRefusalCode::BrowserWrongTargetRefused,
@@ -243,11 +236,7 @@ impl Drop for ConsentTrees {
 fn read_consent_trees(pid: i32, window_id: u32) -> Result<ConsentTrees, BrowserRefusal> {
     let mut trees = ConsentTrees(Vec::new());
     for candidate in consent_surface_ids(crate::windows::all_windows(), pid, window_id) {
-        trees.push(walk_native_chrome_bounded(
-            pid,
-            candidate,
-            CONSENT_MAX_ELEMENTS,
-        ))?;
+        trees.push(walk_native_chrome_bounded(pid, candidate, CONSENT_MAX_ELEMENTS))?;
     }
     Ok(trees)
 }
@@ -264,9 +253,7 @@ fn settled_after_scan(
     if deadline_expired {
         return Err(BrowserRefusal::new(
             BrowserRefusalCode::BrowserWrongTargetRefused,
-            format!(
-                "Chrome remote-debugging consent did not settle for reconnect attempt {attempt}"
-            ),
+            format!("Chrome remote-debugging consent did not settle for reconnect attempt {attempt}"),
         ));
     }
     Ok(None)
@@ -280,10 +267,7 @@ pub fn dismiss(pid: i32, approved_window_id: u32) -> Result<bool, BrowserRefusal
     let mut dismissed = false;
     loop {
         let trees = read_consent_trees(pid, approved_window_id)?;
-        let prompt_present = trees
-            .0
-            .iter()
-            .any(|nodes| remote_debugging_sheet_present(nodes));
+        let prompt_present = trees.0.iter().any(|nodes| remote_debugging_sheet_present(nodes));
         if !prompt_present {
             return Ok(dismissed);
         }
@@ -328,9 +312,7 @@ pub fn dismiss(pid: i32, approved_window_id: u32) -> Result<bool, BrowserRefusal
     }
 }
 
-pub async fn handle(
-    request: BrowserConsentRequest,
-) -> Result<BrowserConsentOutcome, BrowserRefusal> {
+pub async fn handle(request: BrowserConsentRequest) -> Result<BrowserConsentOutcome, BrowserRefusal> {
     let pid = i32::try_from(request.pid).map_err(|_| {
         BrowserRefusal::new(
             BrowserRefusalCode::BrowserWrongTargetRefused,
@@ -355,10 +337,7 @@ pub async fn handle(
                     format!("could not inspect the browser consent UI: {error}"),
                 )
             })??;
-        let prompt_present = trees
-            .0
-            .iter()
-            .any(|nodes| remote_debugging_sheet_present(nodes));
+        let prompt_present = trees.0.iter().any(|nodes| remote_debugging_sheet_present(nodes));
         saw_prompt |= prompt_present;
         if let Some(outcome) = settled_after_scan(
             accepted_prompt,
@@ -659,10 +638,7 @@ mod tests {
                 _ => nodes[3].title = Some("在“设置”中关闭".to_owned()),
             }
             for result in [exact_allow_button(&nodes), exact_cancel_button(&nodes)] {
-                assert_eq!(
-                    result.unwrap_err().code,
-                    BrowserRefusalCode::BrowserWrongTargetRefused
-                );
+                assert_eq!(result.unwrap_err().code, BrowserRefusalCode::BrowserWrongTargetRefused);
             }
         }
         let mut nodes = captured_chinese_sheet();
@@ -707,10 +683,7 @@ mod tests {
             }
             Ok::<_, BrowserRefusal>(())
         })();
-        assert_eq!(
-            result.unwrap_err().code,
-            BrowserRefusalCode::BrowserWrongTargetRefused
-        );
+        assert_eq!(result.unwrap_err().code, BrowserRefusalCode::BrowserWrongTargetRefused);
         assert_eq!(unsafe { CFGetRetainCount(ptr) }, baseline);
     }
 }

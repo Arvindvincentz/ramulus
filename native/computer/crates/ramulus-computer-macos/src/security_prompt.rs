@@ -202,8 +202,7 @@ fn is_consent_window(pid: i32, window_id: u32) -> bool {
 /// read must not make a consent alert look like one without consent buttons.
 fn alert_content(pid: i32, window_id: u32) -> Option<AlertContent> {
     use crate::ax::bindings::{
-        ax_get_window_id, copy_ax_windows_or_error, AXUIElementCreateApplication,
-        AXUIElementSetMessagingTimeout,
+        ax_get_window_id, copy_ax_windows_or_error, AXUIElementCreateApplication, AXUIElementSetMessagingTimeout,
     };
     use core_foundation::base::{CFRelease, CFTypeRef};
 
@@ -267,8 +266,7 @@ unsafe fn read_alert_element(
             content.button_titles.push(label.unwrap_or_default());
         }
         Some("AXTextField") => {
-            content.has_secure_field |=
-                read_string(element, "AXSubrole")?.as_deref() == Some("AXSecureTextField");
+            content.has_secure_field |= read_string(element, "AXSubrole")?.as_deref() == Some("AXSecureTextField");
         }
         _ => {}
     }
@@ -277,10 +275,7 @@ unsafe fn read_alert_element(
 
 /// A string attribute: `Some(None)` when the element has no such value,
 /// `None` when the read failed.
-unsafe fn read_string(
-    element: crate::ax::bindings::AXUIElementRef,
-    attribute: &str,
-) -> Option<Option<String>> {
+unsafe fn read_string(element: crate::ax::bindings::AXUIElementRef, attribute: &str) -> Option<Option<String>> {
     use crate::ax::bindings::{kAXErrorSuccess, AXUIElementCopyAttributeValue};
     use core_foundation::{
         base::{CFGetTypeID, CFRelease, CFTypeRef, TCFType},
@@ -299,18 +294,14 @@ unsafe fn read_string(
         CFRelease(value);
         return Some(None);
     }
-    Some(Some(
-        CFString::wrap_under_create_rule(value as _).to_string(),
-    ))
+    Some(Some(CFString::wrap_under_create_rule(value as _).to_string()))
 }
 
 /// An element's children, or `None` when the read failed.
 unsafe fn read_children(
     element: crate::ax::bindings::AXUIElementRef,
 ) -> Option<Vec<crate::ax::bindings::AXUIElementRef>> {
-    use crate::ax::bindings::{
-        kAXErrorSuccess, AXUIElementCopyAttributeValue, AXUIElementGetTypeID,
-    };
+    use crate::ax::bindings::{kAXErrorSuccess, AXUIElementCopyAttributeValue, AXUIElementGetTypeID};
     use core_foundation::{
         array::CFArray,
         base::{CFGetTypeID, CFRelease, CFRetain, CFTypeRef, TCFType},
@@ -368,10 +359,7 @@ fn consent_labels() -> &'static [String] {
     ];
     static LABELS: std::sync::OnceLock<Vec<String>> = std::sync::OnceLock::new();
     LABELS.get_or_init(|| {
-        let tables: Vec<Vec<String>> = TABLES
-            .iter()
-            .map(|(path, keys)| button_labels(path, keys))
-            .collect();
+        let tables: Vec<Vec<String>> = TABLES.iter().map(|(path, keys)| button_labels(path, keys)).collect();
         merge_label_tables(tables)
     })
 }
@@ -403,8 +391,7 @@ fn button_labels(path: &str, key_prefixes: &[&str]) -> Vec<String> {
     let Ok(bytes) = std::fs::read(path) else {
         return Vec::new();
     };
-    let Ok((plist, _)) = create_with_data(CFData::from_buffer(&bytes), kCFPropertyListImmutable)
-    else {
+    let Ok((plist, _)) = create_with_data(CFData::from_buffer(&bytes), kCFPropertyListImmutable) else {
         return Vec::new();
     };
     let plist = unsafe { CFType::wrap_under_create_rule(plist) };
@@ -506,10 +493,7 @@ mod tests {
 
     #[test]
     fn only_keychain_and_password_prompts_hold_up_browser_launches() {
-        assert!(is_keychain_prompt_owner(
-            Some("com.apple.SecurityAgent"),
-            None
-        ));
+        assert!(is_keychain_prompt_owner(Some("com.apple.SecurityAgent"), None));
         assert!(is_keychain_prompt_owner(None, Some("SecurityAgent")));
         assert!(is_keychain_prompt_owner(None, Some("coreautha")));
         for (bundle, name) in [
@@ -521,10 +505,7 @@ mod tests {
             ("com.apple.UserNotificationCenter", "UserNotificationCenter"),
             ("com.google.Chrome", "Google Chrome"),
         ] {
-            assert!(
-                !is_keychain_prompt_owner(Some(bundle), Some(name)),
-                "{name}"
-            );
+            assert!(!is_keychain_prompt_owner(Some(bundle), Some(name)), "{name}");
         }
         // Every keychain prompt owner is also a prompt that input never reaches.
         for (bundle, name) in KEYCHAIN_PROMPT_OWNERS {
@@ -550,13 +531,15 @@ mod tests {
     #[test]
     fn the_system_consent_labels_include_allow_and_dont_allow() {
         // Read from the OS's own tables; English must be among the languages.
+        // macOS 15 uses a typographic apostrophe ("Don’t Allow"), while newer tables may also include ASCII.
         let labels = consent_labels();
-        for label in ["Allow", "Don’t Allow", "Don't Allow"] {
-            assert!(
-                labels.iter().any(|known| known == label),
-                "{label} in {labels:?}"
-            );
-        }
+        assert!(labels.iter().any(|known| known == "Allow"), "Allow in {labels:?}");
+        assert!(
+            labels
+                .iter()
+                .any(|known| known == "Don’t Allow" || known == "Don't Allow"),
+            "Don’t Allow / Don't Allow in {labels:?}"
+        );
         for not_consent in ["Ignore", "Report…", "OK", "Cancel"] {
             assert!(
                 !labels.iter().any(|known| known == not_consent),
@@ -580,11 +563,7 @@ mod tests {
                 PromptOwner::Always => None,
                 PromptOwner::ConsentAlertsOnly => {
                     let content = alert_content(window.pid, window.window_id);
-                    assert!(
-                        content.is_some(),
-                        "window {} did not read",
-                        window.window_id
-                    );
+                    assert!(content.is_some(), "window {} did not read", window.window_id);
                     Some((
                         content.map(|content| content.button_titles),
                         is_consent_window(window.pid, window.window_id),
@@ -592,19 +571,11 @@ mod tests {
                 }
             };
             let b = &window.bounds;
-            let refused = refuse_point(
-                PromptInput::Refuse,
-                b.x + b.width / 2.0,
-                b.y + b.height / 2.0,
-            )
-            .err()
-            .map(|refusal| refusal.owner);
+            let refused = refuse_point(PromptInput::Refuse, b.x + b.width / 2.0, b.y + b.height / 2.0)
+                .err()
+                .map(|refusal| refusal.owner);
             if consent.is_none() || consent.as_ref().is_some_and(|(_, consent)| *consent) {
-                assert!(
-                    refused.is_some(),
-                    "prompt window {} not refused",
-                    window.window_id
-                );
+                assert!(refused.is_some(), "prompt window {} not refused", window.window_id);
             }
             assert!(refuse_point(PromptInput::Allow, b.x + 1.0, b.y + 1.0).is_ok());
             println!(

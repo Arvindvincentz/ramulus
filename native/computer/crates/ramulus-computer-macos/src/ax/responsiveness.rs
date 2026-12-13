@@ -115,10 +115,7 @@ mod tests {
         let long = Duration::from_millis(1_900);
         assert!(waited_out_timeout(kAXErrorCannotComplete, long));
         // A launching app or a process with no AX server refuses at once.
-        assert!(!waited_out_timeout(
-            kAXErrorCannotComplete,
-            Duration::from_millis(3)
-        ));
+        assert!(!waited_out_timeout(kAXErrorCannotComplete, Duration::from_millis(3)));
         // Other errors are not a blocked main thread, however long they took.
         assert!(!waited_out_timeout(kAXErrorFailure, long));
         assert!(!waited_out_timeout(kAXErrorAPIDisabled, long));

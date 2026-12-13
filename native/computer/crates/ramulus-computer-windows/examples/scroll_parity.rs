@@ -46,10 +46,7 @@ fn main() {
     }
 
     // Missing direction error.
-    let r1 = req(
-        &mut pipe,
-        r#"{"method":"call","name":"scroll","args":{"pid":1}}"#,
-    );
+    let r1 = req(&mut pipe, r#"{"method":"call","name":"scroll","args":{"pid":1}}"#);
     let e1 = extract_text(&serde_json::from_str(r1.trim()).unwrap());
     assert!(
         e1.contains("direction") && e1.to_lowercase().contains("required"),
@@ -70,10 +67,7 @@ fn main() {
     println!("Element-without-window err OK");
 
     // Real scroll against Chrome.
-    let lw = req(
-        &mut pipe,
-        r#"{"method":"call","name":"list_windows","args":{}}"#,
-    );
+    let lw = req(&mut pipe, r#"{"method":"call","name":"list_windows","args":{}}"#);
     let lwv: serde_json::Value = serde_json::from_str(lw.trim()).unwrap();
     let wins = lwv
         .pointer("/result/structuredContent/windows")
@@ -91,10 +85,7 @@ fn main() {
         })
         .expect("no target");
     let pid = target.pointer("/pid").and_then(|n| n.as_u64()).unwrap();
-    let wid = target
-        .pointer("/window_id")
-        .and_then(|n| n.as_u64())
-        .unwrap();
+    let wid = target.pointer("/window_id").and_then(|n| n.as_u64()).unwrap();
     let sc = format!(
         r#"{{"method":"call","name":"scroll","args":{{"pid":{pid},"window_id":{wid},"direction":"down","by":"page","amount":2}}}}"#
     );
@@ -102,9 +93,7 @@ fn main() {
     let t3 = extract_text(&serde_json::from_str(r3.trim()).unwrap());
     println!("Scroll resp: {t3:?}");
     assert!(
-        t3.starts_with(&format!(
-            "✅ Scrolled pid {pid} down via 2× SB_PAGEDOWN message(s)"
-        )),
+        t3.starts_with(&format!("✅ Scrolled pid {pid} down via 2× SB_PAGEDOWN message(s)")),
         "Scroll text doesn't match Swift-shape format: {t3:?}"
     );
 

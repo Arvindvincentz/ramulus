@@ -193,9 +193,7 @@ pub fn validate_batch(batch: &InteractiveInputBatch) -> Result<u64, InteractiveI
                     "pointer coordinates must be finite and within [0, 1]".to_owned(),
                 ));
             }
-            InteractiveInputEvent::Scroll {
-                delta_x, delta_y, ..
-            } if !delta_x.is_finite() || !delta_y.is_finite() => {
+            InteractiveInputEvent::Scroll { delta_x, delta_y, .. } if !delta_x.is_finite() || !delta_y.is_finite() => {
                 return Err(InteractiveInputError::InvalidBatch(
                     "scroll deltas must be finite".to_owned(),
                 ));
@@ -380,9 +378,7 @@ pub fn resolve_delivery(
         TargetedDelivery::Background => DeliveryUsed::Background,
         TargetedDelivery::Foreground => return Ok((DeliveryUsed::Foreground, None)),
         TargetedDelivery::Auto if has_target => DeliveryUsed::Background,
-        TargetedDelivery::Auto if allow_auto_foreground => {
-            return Ok((DeliveryUsed::Foreground, None))
-        }
+        TargetedDelivery::Auto if allow_auto_foreground => return Ok((DeliveryUsed::Foreground, None)),
         TargetedDelivery::Auto => {
             return Err(TargetedInputError::WouldRequireActivation(format!(
                 "no window can be addressed for background {what}, and AUTO may not use \
@@ -396,9 +392,7 @@ pub fn resolve_delivery(
     match requested {
         TargetedDelivery::Auto if allow_auto_foreground => Ok((
             DeliveryUsed::Foreground,
-            Some(format!(
-                "AUTO chose foreground: {toolkit} ignores synthetic {what}"
-            )),
+            Some(format!("AUTO chose foreground: {toolkit} ignores synthetic {what}")),
         )),
         TargetedDelivery::Auto => Err(TargetedInputError::WouldRequireActivation(format!(
             "{toolkit} ignores synthetic {what}, and AUTO may not use foreground delivery \
@@ -457,9 +451,7 @@ mod tests {
         assert!(validate_batch(&too_many).is_err());
         let empty_text = InteractiveInputBatch {
             first_sequence: 0,
-            events: vec![InteractiveInputEvent::TextCommit {
-                text: String::new(),
-            }],
+            events: vec![InteractiveInputEvent::TextCommit { text: String::new() }],
         };
         assert!(validate_batch(&empty_text).is_err());
     }
@@ -497,57 +489,28 @@ mod tests {
         assert_eq!(TargetedButton::from_name("RIGHT"), TargetedButton::Right);
         assert_eq!(TargetedButton::from_name("middle"), TargetedButton::Middle);
         assert_eq!(TargetedButton::from_name("back"), TargetedButton::Back);
-        assert_eq!(
-            TargetedButton::from_name("forward"),
-            TargetedButton::Forward
-        );
+        assert_eq!(TargetedButton::from_name("forward"), TargetedButton::Forward);
         assert_eq!(TargetedButton::from_name("other"), TargetedButton::Left);
     }
 
     #[test]
     fn explicit_modes_are_honoured_for_ordinary_targets() {
         let r = |d, t| resolve_delivery(d, t, None, true, "pointer events").unwrap();
-        assert_eq!(
-            r(TargetedDelivery::Background, true).0,
-            DeliveryUsed::Background
-        );
-        assert_eq!(
-            r(TargetedDelivery::Foreground, true).0,
-            DeliveryUsed::Foreground
-        );
-        assert_eq!(
-            r(TargetedDelivery::Foreground, false).0,
-            DeliveryUsed::Foreground
-        );
-        assert_eq!(
-            r(TargetedDelivery::Auto, true),
-            (DeliveryUsed::Background, None)
-        );
+        assert_eq!(r(TargetedDelivery::Background, true).0, DeliveryUsed::Background);
+        assert_eq!(r(TargetedDelivery::Foreground, true).0, DeliveryUsed::Foreground);
+        assert_eq!(r(TargetedDelivery::Foreground, false).0, DeliveryUsed::Foreground);
+        assert_eq!(r(TargetedDelivery::Auto, true), (DeliveryUsed::Background, None));
         assert_eq!(r(TargetedDelivery::Auto, false).0, DeliveryUsed::Foreground);
     }
 
     #[test]
     fn toolkits_that_drop_synthetic_input_are_never_faked() {
         // AUTO escalates, with a note.
-        let (used, note) = resolve_delivery(
-            TargetedDelivery::Auto,
-            true,
-            Some("GTK3"),
-            true,
-            "key events",
-        )
-        .unwrap();
+        let (used, note) = resolve_delivery(TargetedDelivery::Auto, true, Some("GTK3"), true, "key events").unwrap();
         assert_eq!(used, DeliveryUsed::Foreground);
         assert!(note.unwrap().contains("GTK3"));
         // AUTO without permission to escalate refuses.
-        let error = resolve_delivery(
-            TargetedDelivery::Auto,
-            true,
-            Some("GTK3"),
-            false,
-            "key events",
-        )
-        .unwrap_err();
+        let error = resolve_delivery(TargetedDelivery::Auto, true, Some("GTK3"), false, "key events").unwrap_err();
         assert_eq!(error.code(), "would_require_activation");
         // Explicit BACKGROUND refuses even when escalation would be allowed.
         let error = resolve_delivery(
@@ -558,10 +521,7 @@ mod tests {
             "pointer events",
         )
         .unwrap_err();
-        assert!(matches!(
-            error,
-            TargetedInputError::WouldRequireActivation(_)
-        ));
+        assert!(matches!(error, TargetedInputError::WouldRequireActivation(_)));
         // Explicit FOREGROUND is unaffected by the toolkit.
         assert_eq!(
             resolve_delivery(TargetedDelivery::Foreground, true, Some("GTK4"), false, "x")
@@ -573,8 +533,7 @@ mod tests {
 
     #[test]
     fn auto_without_a_target_or_escalation_refuses() {
-        let error = resolve_delivery(TargetedDelivery::Auto, false, None, false, "pointer events")
-            .unwrap_err();
+        let error = resolve_delivery(TargetedDelivery::Auto, false, None, false, "pointer events").unwrap_err();
         assert_eq!(error.code(), "would_require_activation");
     }
 }

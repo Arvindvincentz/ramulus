@@ -319,10 +319,7 @@ mod tests {
             panic!("a held button must not become idle");
         };
         assert!(waited >= quick().bound, "{waited:?}");
-        assert!(
-            waited < quick().bound + Duration::from_millis(150),
-            "{waited:?}"
-        );
+        assert!(waited < quick().bound + Duration::from_millis(150), "{waited:?}");
     }
 
     #[test]

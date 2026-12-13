@@ -5,10 +5,8 @@ use super::*;
 
 const WINDOW: &Value = &Value::Null;
 
-const ELECTRON_SCROLL: &str =
-    "Electron/Chromium windows drop background wheel events and keystrokes on macOS";
-const ELECTRON_TEXT: &str =
-    "The Electron AX target cannot establish a safe exact background text route";
+const ELECTRON_SCROLL: &str = "Electron/Chromium windows drop background wheel events and keystrokes on macOS";
+const ELECTRON_TEXT: &str = "The Electron AX target cannot establish a safe exact background text route";
 
 fn seed(args: Value) -> Seed {
     Seed::from_args(&args)
@@ -23,8 +21,7 @@ fn structured(value: Value) -> Map<String, Value> {
 }
 
 fn hint_for(tool: &str, seed: &Seed, is_error: bool, value: Value) -> RecoveryHint {
-    recovery_for(tool, seed, is_error, &structured(value))
-        .unwrap_or_else(|| panic!("no hint for {tool}"))
+    recovery_for(tool, seed, is_error, &structured(value)).unwrap_or_else(|| panic!("no hint for {tool}"))
 }
 
 fn call_value(hint: &RecoveryHint) -> Value {
@@ -123,22 +120,13 @@ fn every_hint_variant_stays_within_the_length_limit() {
             "click",
             json!({"code": "background_unavailable", "escalation": {"recommended": "foreground"}}),
         ),
-        (
-            "browser_prepare",
-            json!({"code": "browser_consent_required"}),
-        ),
-        (
-            "get_browser_state",
-            json!({"code": "browser_consent_required"}),
-        ),
+        ("browser_prepare", json!({"code": "browser_consent_required"})),
+        ("get_browser_state", json!({"code": "browser_consent_required"})),
         (
             "browser_prepare",
             json!({"code": "browser_consent_required", "detail": {"reason": "browser_consent_unanswered"}}),
         ),
-        (
-            "browser_click",
-            json!({"code": "browser_input_trust_unavailable"}),
-        ),
+        ("browser_click", json!({"code": "browser_input_trust_unavailable"})),
         (
             "type_text",
             json!({"code": "type_text_incomplete", "delivered_chars": 12}),
@@ -148,13 +136,8 @@ fn every_hint_variant_stays_within_the_length_limit() {
         .into_iter()
         .filter_map(|(tool, value)| {
             let hint = hint_for(tool, &seed, true, value.clone());
-            (hint.hint.chars().count() > MAX_HINT_CHARS).then(|| {
-                format!(
-                    "{tool} {value}: {} chars: {}",
-                    hint.hint.chars().count(),
-                    hint.hint
-                )
-            })
+            (hint.hint.chars().count() > MAX_HINT_CHARS)
+                .then(|| format!("{tool} {value}: {} chars: {}", hint.hint.chars().count(), hint.hint))
         })
         .collect();
     assert!(too_long.is_empty(), "{too_long:#?}");
@@ -296,9 +279,7 @@ fn a_desktop_point_over_a_background_app_points_at_the_window_target() {
             "window": {"pid": 811, "window_id": 659, "app_name": "Notes"},
         }),
     );
-    assert!(hint
-        .hint
-        .contains("target {kind:\"window\", pid, window_id}"));
+    assert!(hint.hint.contains("target {kind:\"window\", pid, window_id}"));
     assert_eq!(
         call_value(&hint),
         json!({
@@ -320,20 +301,13 @@ fn a_menu_item_disabled_in_the_background_points_at_the_control_in_the_window() 
             "refusal": {"code": "background_unavailable", "message": "disabled"},
         }),
     );
-    assert!(hint
-        .hint
-        .contains("bring_to_front first only if the user allows"));
+    assert!(hint.hint.contains("bring_to_front first only if the user allows"));
     assert_eq!(call_value(&hint)["tool"], "get_window_state");
 }
 
 #[test]
 fn a_stale_element_token_asks_for_a_fresh_read_of_the_same_window() {
-    let hint = hint_for(
-        "click",
-        &window_seed(),
-        true,
-        json!({"code": "stale_element_token"}),
-    );
+    let hint = hint_for("click", &window_seed(), true, json!({"code": "stale_element_token"}));
     assert_eq!(
         hint.hint,
         "That element_token comes from an older read. Read the window again for fresh tokens, then act \
@@ -397,15 +371,8 @@ fn window_lookup_refusals_list_the_app_windows() {
 
 #[test]
 fn a_point_outside_the_window_asks_for_the_screenshot_only() {
-    let hint = hint_for(
-        "click",
-        &window_seed(),
-        true,
-        json!({"code": "point_outside_window"}),
-    );
-    assert!(hint
-        .hint
-        .contains("pixels of that window's latest screenshot"));
+    let hint = hint_for("click", &window_seed(), true, json!({"code": "point_outside_window"}));
+    assert!(hint.hint.contains("pixels of that window's latest screenshot"));
     assert_eq!(
         call_value(&hint),
         json!({
@@ -423,12 +390,7 @@ fn a_point_outside_the_window_asks_for_the_screenshot_only() {
 #[test]
 fn a_security_prompt_refusal_tells_the_agent_to_leave_it_to_the_user() {
     let result = crate::security_prompt::refusal("SecurityAgent");
-    let hint = hint_for(
-        "click",
-        &window_seed(),
-        true,
-        result.structured_content.unwrap(),
-    );
+    let hint = hint_for("click", &window_seed(), true, result.structured_content.unwrap());
     assert!(hint.hint.contains("the user's call"), "{}", hint.hint);
     assert!(hint.next_call.is_none(), "no tool call answers a prompt");
 }
@@ -474,10 +436,7 @@ fn session_codes_name_start_session() {
         true,
         json!({"code": "session_not_started"}),
     );
-    assert_eq!(
-        call_value(&missing),
-        json!({"tool": "start_session", "arguments": {}})
-    );
+    assert_eq!(call_value(&missing), json!({"tool": "start_session", "arguments": {}}));
 }
 
 #[test]
@@ -640,9 +599,7 @@ fn trusted_input_refusals_name_the_alternative_route_the_producer_gave() {
         }}),
     );
     assert!(hint.hint.contains("input_route:\"dom_event\""));
-    assert!(hint
-        .hint
-        .contains("only if the user allows the window to come forward"));
+    assert!(hint.hint.contains("only if the user allows the window to come forward"));
 }
 
 #[test]
@@ -691,10 +648,7 @@ fn unverifiable_actions_read_what_changed() {
                 json!({"effect": effect, "route": "synthetic_events"}),
             );
             assert!(!hint.hint.is_empty(), "{tool} {effect}");
-            assert!(
-                hint.hint.chars().count() <= MAX_HINT_CHARS,
-                "{tool} {effect}"
-            );
+            assert!(hint.hint.chars().count() <= MAX_HINT_CHARS, "{tool} {effect}");
             assert_eq!(call_value(&hint), read_changes, "{tool} {effect}");
         }
     }
@@ -724,34 +678,15 @@ fn unverifiable_browser_actions_read_the_page() {
             "{tool}"
         );
     }
-    let typed = hint_for(
-        "browser_type",
-        &seed,
-        false,
-        json!({"effect": "unverifiable"}),
-    );
-    assert!(typed
-        .hint
-        .starts_with("The text was typed but not read back."));
+    let typed = hint_for("browser_type", &seed, false, json!({"effect": "unverifiable"}));
+    assert!(typed.hint.starts_with("The text was typed but not read back."));
 }
 
 #[test]
 fn confirmed_results_and_other_tools_get_no_hint() {
     let seed = window_seed();
-    assert!(recovery_for(
-        "click",
-        &seed,
-        false,
-        &structured(json!({"effect": "confirmed"}))
-    )
-    .is_none());
-    assert!(recovery_for(
-        "click",
-        &seed,
-        false,
-        &structured(json!({"effect": "partial"}))
-    )
-    .is_none());
+    assert!(recovery_for("click", &seed, false, &structured(json!({"effect": "confirmed"}))).is_none());
+    assert!(recovery_for("click", &seed, false, &structured(json!({"effect": "partial"}))).is_none());
     // Not an action tool: its `effect` field means something else.
     assert!(recovery_for(
         "get_window_state",
@@ -769,13 +704,7 @@ fn confirmed_results_and_other_tools_get_no_hint() {
     )
     .is_none());
     // An unknown code has no hint.
-    assert!(recovery_for(
-        "click",
-        &seed,
-        true,
-        &structured(json!({"code": "something_new"}))
-    )
-    .is_none());
+    assert!(recovery_for("click", &seed, true, &structured(json!({"code": "something_new"}))).is_none());
 }
 
 #[test]
@@ -786,10 +715,7 @@ fn a_refused_action_result_is_read_by_its_error_code() {
         false,
         json!({"effect": "refused", "route": "synthetic_events", "error": {"code": "point_outside_window"}}),
     );
-    assert_eq!(
-        call_value(&hint)["arguments"]["include_accessibility_tree"],
-        false
-    );
+    assert_eq!(call_value(&hint)["arguments"]["include_accessibility_tree"], false);
 }
 
 fn error_with(structured: Value) -> ToolResult {
@@ -845,10 +771,7 @@ fn annotate_covers_browser_refusals_that_are_not_errors() {
     let out = result.structured_content.expect("structured");
     assert_eq!(out["refusal"]["code"], "browser_ref_stale");
     assert_eq!(out["next_call"]["tool"], "get_browser_state");
-    assert!(
-        result.is_error.is_none(),
-        "a refusal stays a non-error result"
-    );
+    assert!(result.is_error.is_none(), "a refusal stays a non-error result");
 }
 
 #[test]
@@ -861,10 +784,7 @@ fn annotate_covers_unverifiable_action_results() {
     annotate("drag", &window_seed(), &mut result);
     let out = result.structured_content.expect("structured");
     assert_eq!(out["effect"], "unverifiable");
-    assert!(out["hint"]
-        .as_str()
-        .unwrap()
-        .starts_with("The drag was posted"));
+    assert!(out["hint"].as_str().unwrap().starts_with("The drag was posted"));
     assert_eq!(out["next_call"]["arguments"]["since"], "latest");
 }
 
@@ -872,10 +792,7 @@ fn annotate_covers_unverifiable_action_results() {
 fn annotate_leaves_confirmed_results_and_plain_successes_alone() {
     let mut confirmed = ToolResult::text("ok").with_structured(json!({"effect": "confirmed"}));
     annotate("click", &window_seed(), &mut confirmed);
-    assert_eq!(
-        confirmed.structured_content,
-        Some(json!({"effect": "confirmed"}))
-    );
+    assert_eq!(confirmed.structured_content, Some(json!({"effect": "confirmed"})));
 
     let mut plain = ToolResult::text("ok");
     annotate("click", &window_seed(), &mut plain);
@@ -888,10 +805,7 @@ fn a_missing_required_argument_gains_an_invalid_arguments_code_and_a_hint() {
     annotate("drag", &window_seed(), &mut result);
     let out = result.structured_content.expect("structured");
     assert_eq!(out["code"], "invalid_arguments");
-    assert!(out["hint"]
-        .as_str()
-        .unwrap()
-        .contains("required argument is missing"));
+    assert!(out["hint"].as_str().unwrap().contains("required argument is missing"));
 
     let mut other = ToolResult::error("something else went wrong");
     annotate("drag", &window_seed(), &mut other);
@@ -1006,12 +920,8 @@ fn every_new_refusal_code_has_a_next_step() {
 
 #[test]
 fn a_refusal_text_ends_with_the_hint_so_text_only_clients_read_it() {
-    let mut refused = ToolResult::error(
-        "click failed: refusing AXPress: the target reports AXEnabled=false",
-    )
-    .with_structured(
-        json!({"code": "element_disabled", "effect": "refused", "pid": 4242, "window_id": 17}),
-    );
+    let mut refused = ToolResult::error("click failed: refusing AXPress: the target reports AXEnabled=false")
+        .with_structured(json!({"code": "element_disabled", "effect": "refused", "pid": 4242, "window_id": 17}));
     annotate("click", &window_seed(), &mut refused);
     let text = match &refused.content[0] {
         Content::Text { text, .. } => text.clone(),
@@ -1022,10 +932,7 @@ fn a_refusal_text_ends_with_the_hint_so_text_only_clients_read_it() {
         .unwrap()
         .to_owned();
     let mut lines = text.lines();
-    assert!(lines
-        .next()
-        .unwrap()
-        .starts_with("click failed: refusing AXPress"));
+    assert!(lines.next().unwrap().starts_with("click failed: refusing AXPress"));
     assert_eq!(lines.next().unwrap(), format!("Next: {hint}"));
 
     // A second pass, or a producer that already wrote the hint, adds nothing.
@@ -1055,11 +962,7 @@ fn an_unanswered_browser_prompt_asks_the_user_to_allow_and_retries_the_attach() 
             "detail": {"reason": "browser_consent_unanswered"},
         }}),
     );
-    assert!(
-        hint.hint.contains("Allow remote debugging?"),
-        "{}",
-        hint.hint
-    );
+    assert!(hint.hint.contains("Allow remote debugging?"), "{}", hint.hint);
     assert!(!hint.hint.contains("Retrying will not"), "{}", hint.hint);
     let call = call_value(&hint);
     assert_eq!(call["tool"], "browser_prepare");

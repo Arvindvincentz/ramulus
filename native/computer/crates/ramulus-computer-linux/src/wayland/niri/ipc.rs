@@ -79,10 +79,7 @@ fn connect(timeout: Duration) -> Result<UnixStream> {
 
 /// The attestation, the IPC connection, and whether the answer is lasting:
 /// a socket nobody serves, or two different live peers. A timeout is not.
-pub(super) fn probe(
-    pinned: Option<libc::pid_t>,
-    deadline: Instant,
-) -> (Attestation, Option<UnixStream>, bool) {
+pub(super) fn probe(pinned: Option<libc::pid_t>, deadline: Instant) -> (Attestation, Option<UnixStream>, bool) {
     let ipc = time_remaining(deadline).and_then(connect);
     let ipc_peer = ipc
         .as_ref()
@@ -96,12 +93,9 @@ pub(super) fn probe(
         Err(_) => Err(anyhow!("not checked")),
     };
     let lasting = match &ipc {
-        Err(error) => error.downcast_ref::<io::Error>().is_some_and(|error| {
-            matches!(
-                error.kind(),
-                io::ErrorKind::NotFound | io::ErrorKind::ConnectionRefused
-            )
-        }),
+        Err(error) => error
+            .downcast_ref::<io::Error>()
+            .is_some_and(|error| matches!(error.kind(), io::ErrorKind::NotFound | io::ErrorKind::ConnectionRefused)),
         Ok(_) => ipc_peer.is_ok() && wayland_peer.is_ok(),
     };
     (attest(pinned, ipc_peer, wayland_peer), ipc.ok(), lasting)
@@ -129,8 +123,7 @@ pub fn is_session() -> bool {
     if UNRELATED.get().is_some() {
         return false;
     }
-    let (attestation, _, lasting) =
-        probe(None, crate::interaction::operation_deadline(QUERY_TIMEOUT));
+    let (attestation, _, lasting) = probe(None, crate::interaction::operation_deadline(QUERY_TIMEOUT));
     match probed(attestation, lasting) {
         Probed::Niri(pid) => {
             let pinned = *RECOGNIZED.get_or_init(|| pid);
@@ -165,9 +158,7 @@ enum Probed {
 fn probed(attestation: Attestation, lasting: bool) -> Probed {
     match attestation {
         Attestation::Attested(pid) => Probed::Niri(pid),
-        Attestation::Unrelated(reason) | Attestation::Refused(reason) if lasting => {
-            Probed::NotNiri(reason)
-        }
+        Attestation::Unrelated(reason) | Attestation::Refused(reason) if lasting => Probed::NotNiri(reason),
         Attestation::Unrelated(reason) | Attestation::Refused(reason) => Probed::Unknown(reason),
     }
 }
@@ -255,8 +246,7 @@ impl Lines {
     }
 
     pub(super) fn send(&mut self, line: &str, deadline: Instant) -> Result<()> {
-        self.stream
-            .set_write_timeout(Some(time_remaining(deadline)?))?;
+        self.stream.set_write_timeout(Some(time_remaining(deadline)?))?;
         self.stream.write_all(line.as_bytes())?;
         self.stream.write_all(b"\n")?;
         Ok(())
@@ -266,10 +256,7 @@ impl Lines {
     pub(super) fn next(&mut self, deadline: Instant) -> Result<Option<Vec<u8>>> {
         let mut chunk = [0u8; 8192];
         loop {
-            if let Some(end) = self.buffer[self.scanned..]
-                .iter()
-                .position(|byte| *byte == b'\n')
-            {
+            if let Some(end) = self.buffer[self.scanned..].iter().position(|byte| *byte == b'\n') {
                 let mut line: Vec<u8> = self.buffer.drain(..=self.scanned + end).collect();
                 line.pop();
                 self.scanned = 0;
@@ -289,12 +276,7 @@ impl Lines {
                     }
                     self.buffer.extend_from_slice(&chunk[..count]);
                 }
-                Err(error)
-                    if matches!(
-                        error.kind(),
-                        io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut
-                    ) =>
-                {
+                Err(error) if matches!(error.kind(), io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut) => {
                     return Ok(None)
                 }
                 Err(error) => return Err(error).context("niri IPC reply unavailable"),
@@ -310,12 +292,9 @@ impl Lines {
 
     /// The reply line to the request sent last.
     fn reply(&mut self, deadline: Instant) -> Result<serde_json::Value> {
-        let line = self.next(deadline)?.ok_or_else(|| {
-            anyhow::Error::from(io::Error::new(
-                io::ErrorKind::TimedOut,
-                "niri IPC reply timed out",
-            ))
-        })?;
+        let line = self
+            .next(deadline)?
+            .ok_or_else(|| anyhow::Error::from(io::Error::new(io::ErrorKind::TimedOut, "niri IPC reply timed out")))?;
         serde_json::from_slice(&line).context("invalid niri IPC JSON")
     }
 }
@@ -328,9 +307,7 @@ pub(super) fn reply_ok(request: &str, reply: serde_json::Value) -> Result<serde_
     if let Some(error) = reply.remove("Err") {
         bail!(
             "niri refused {request}: {}",
-            error
-                .as_str()
-                .map_or_else(|| error.to_string(), str::to_owned)
+            error.as_str().map_or_else(|| error.to_string(), str::to_owned)
         );
     }
     reply
@@ -375,11 +352,7 @@ impl<C: FnMut(Instant) -> Result<UnixStream>> Ipc<C> {
         self.query_until(request, deadline)
     }
 
-    pub(super) fn query_until<T: DeserializeOwned>(
-        &mut self,
-        request: Request,
-        deadline: Instant,
-    ) -> Result<T> {
+    pub(super) fn query_until<T: DeserializeOwned>(&mut self, request: Request, deadline: Instant) -> Result<T> {
         let name = format!("{request:?}");
         let name = name.as_str();
         let mut lines = self.connection(deadline)?;
@@ -406,11 +379,7 @@ impl<C: FnMut(Instant) -> Result<UnixStream>> Ipc<C> {
     /// An action that gives back focus the call took. It is cleanup, like
     /// a button release, so it goes out also once the call ran out of time,
     /// within the transaction's one `cleanup` deadline.
-    pub(super) fn restore_action(
-        &mut self,
-        action: serde_json::Value,
-        cleanup: Instant,
-    ) -> Result<()> {
+    pub(super) fn restore_action(&mut self, action: serde_json::Value, cleanup: Instant) -> Result<()> {
         self.send_action(action, Some(cleanup))
     }
 
@@ -423,9 +392,7 @@ impl<C: FnMut(Instant) -> Result<UnixStream>> Ipc<C> {
         } else {
             crate::input::action::admit(|| lines.send(&request, deadline))??;
         }
-        let reply = lines
-            .reply(deadline)
-            .context("niri action outcome is unknown")?;
+        let reply = lines.reply(deadline).context("niri action outcome is unknown")?;
         self.lines = Some(lines);
         match reply_ok(&request, reply)? {
             serde_json::Value::String(handled) if handled == "Handled" => Ok(()),
@@ -556,10 +523,7 @@ pub(super) fn valid_dimensions(width: u32, height: u32) -> bool {
 
 impl IpcLogical {
     pub(super) fn checked(&self) -> Result<&Self> {
-        if !self.scale.is_finite()
-            || self.scale <= 0.0
-            || !valid_dimensions(self.width, self.height)
-        {
+        if !self.scale.is_finite() || self.scale <= 0.0 || !valid_dimensions(self.width, self.height) {
             bail!("invalid niri output geometry");
         }
         Ok(self)
@@ -579,15 +543,11 @@ impl IpcOutput {
             .current_mode
             .and_then(|index| self.modes.get(index))
             .with_context(|| format!("niri output {} has no current mode", self.name))?;
-        let (width, height) = super::super::logical_output_size(
-            (mode.width, mode.height),
-            transform_code(&logical.transform)?,
-        );
+        let (width, height) =
+            super::super::logical_output_size((mode.width, mode.height), transform_code(&logical.transform)?);
         let width = (f64::from(width) / logical.scale).ceil();
         let height = (f64::from(height) / logical.scale).ceil();
-        if !(1.0..=f64::from(u32::MAX)).contains(&width)
-            || !(1.0..=f64::from(u32::MAX)).contains(&height)
-        {
+        if !(1.0..=f64::from(u32::MAX)).contains(&width) || !(1.0..=f64::from(u32::MAX)).contains(&height) {
             bail!("invalid niri output mode");
         }
         Ok(Some(Rect {
@@ -621,9 +581,7 @@ mod tests {
         // A host desktop's inherited NIRI_SOCKET next to a nested compositor.
         assert_eq!(
             attest(None, Ok(10), Ok(20)),
-            Attestation::Unrelated(
-                "NIRI_SOCKET is served by pid 10 but WAYLAND_DISPLAY by pid 20".into()
-            )
+            Attestation::Unrelated("NIRI_SOCKET is served by pid 10 but WAYLAND_DISPLAY by pid 20".into())
         );
         assert!(matches!(
             attest(None, Err(anyhow!("connection refused")), Ok(20)),
@@ -634,7 +592,8 @@ mod tests {
 
     #[test]
     fn a_probe_that_may_pass_leaves_the_session_unknown_and_refusing() {
-        let timed_out = "niri IPC or WAYLAND_DISPLAY peer is unavailable (IPC: niri IPC timed out, Wayland: not checked)";
+        let timed_out =
+            "niri IPC or WAYLAND_DISPLAY peer is unavailable (IPC: niri IPC timed out, Wayland: not checked)";
         assert_eq!(
             probed(Attestation::Unrelated(timed_out.into()), false),
             Probed::Unknown(timed_out.into())
@@ -664,15 +623,11 @@ mod tests {
         }
         assert_eq!(
             attest(Some(20), Ok(20), Ok(30)),
-            Attestation::Refused(
-                "NIRI_SOCKET is served by pid 20 but WAYLAND_DISPLAY by pid 30".into()
-            )
+            Attestation::Refused("NIRI_SOCKET is served by pid 20 but WAYLAND_DISPLAY by pid 30".into())
         );
         assert_eq!(
             attest(Some(20), Ok(40), Ok(40)),
-            Attestation::Refused(
-                "niri was recognised as pid 20, but the compositor is now pid 40".into()
-            )
+            Attestation::Refused("niri was recognised as pid 20, but the compositor is now pid 40".into())
         );
     }
 
@@ -745,15 +700,8 @@ mod tests {
                     let mut lines = Lines::new(server);
                     while let Ok(Some(line)) = lines.next(Instant::now() + Duration::from_secs(2)) {
                         std::thread::sleep(Duration::from_millis(40));
-                        let reply = fake
-                            .lock()
-                            .unwrap()
-                            .reply(std::str::from_utf8(&line).unwrap());
-                        if lines
-                            .stream
-                            .write_all(format!("{reply}\n").as_bytes())
-                            .is_err()
-                        {
+                        let reply = fake.lock().unwrap().reply(std::str::from_utf8(&line).unwrap());
+                        if lines.stream.write_all(format!("{reply}\n").as_bytes()).is_err() {
                             return;
                         }
                     }
@@ -788,12 +736,7 @@ mod tests {
         }
         assert_eq!(
             deadlines,
-            vec![
-                action.deadline(),
-                action.deadline(),
-                action.deadline(),
-                cleanup
-            ]
+            vec![action.deadline(), action.deadline(), action.deadline(), cleanup]
         );
     }
 
@@ -824,9 +767,9 @@ mod tests {
         )
         .action(focus_window_action(7))
         .unwrap_err();
-        assert!(error.to_string().ends_with(
-            "niri refused {\"Action\":{\"FocusWindow\":{\"id\":7}}}: error parsing request"
-        ));
+        assert!(error
+            .to_string()
+            .ends_with("niri refused {\"Action\":{\"FocusWindow\":{\"id\":7}}}: error parsing request"));
     }
 
     #[test]
@@ -838,15 +781,11 @@ mod tests {
         };
         let oversize = reply(vec![b' '; MAX_REPLY_BYTES + 1]);
         assert!(format!("{oversize:#}").contains("niri IPC reply exceeds size limit"));
-        let id_as_string =
-            br#"{"Ok":{"Windows":[{"id":"7","pid":1,"workspace_id":1,"is_focused":false}]}}
+        let id_as_string = br#"{"Ok":{"Windows":[{"id":"7","pid":1,"workspace_id":1,"is_focused":false}]}}
 "#;
-        assert!(
-            format!("{:#}", reply(id_as_string.to_vec())).contains("invalid niri Windows reply")
-        );
+        assert!(format!("{:#}", reply(id_as_string.to_vec())).contains("invalid niri Windows reply"));
         let other_variant = b"{\"Ok\":{\"Workspaces\":[]}}\n";
-        assert!(format!("{:#}", reply(other_variant.to_vec()))
-            .contains("niri reply to Windows has no Windows"));
+        assert!(format!("{:#}", reply(other_variant.to_vec())).contains("niri reply to Windows has no Windows"));
     }
 
     #[test]

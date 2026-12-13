@@ -70,32 +70,6 @@ type FlatDiffRow =
       key: string;
     };
 
-const DIFF_RATIO_PIPS = [
-  { id: "p1", pos: 0 },
-  { id: "p2", pos: 1 },
-  { id: "p3", pos: 2 },
-  { id: "p4", pos: 3 },
-  { id: "p5", pos: 4 },
-] as const;
-
-/** Compact 5-pip visual diff balance meter (+additions / -deletions). */
-export function DiffRatioBar({ additions, deletions }: { additions: number; deletions: number }) {
-  const total = additions + deletions;
-  if (total <= 0) return null;
-  const pips = DIFF_RATIO_PIPS.length;
-  let addPips = Math.round((additions / total) * pips);
-  if (additions > 0 && addPips === 0) addPips = 1;
-  if (deletions > 0 && addPips === pips) addPips = pips - 1;
-  const delPips = deletions > 0 ? pips - addPips : 0;
-  return (
-    <span className="diff-ratio-bar" aria-hidden="true">
-      {DIFF_RATIO_PIPS.map((pip) => (
-        <i key={pip.id} className={pip.pos < addPips ? "is-add" : pip.pos < addPips + delPips ? "is-del" : "is-eq"} />
-      ))}
-    </span>
-  );
-}
-
 /** Parses `@@ -10,5 +12,7 @@ export function foo()` into range pill + context label. */
 function splitHunkHeader(header: string): { range: string; context: string } {
   const match = /^(@@\s+[^@]+@@)(.*)$/.exec(header);

@@ -11,9 +11,7 @@ use ramulus_computer_core::{
 use serde_json::{json, Value};
 use std::sync::Arc;
 
-use super::impl_::{
-    normalize_desktop_capture_for_action_frame, window_record_json, x11_screen_size, ToolState,
-};
+use super::impl_::{normalize_desktop_capture_for_action_frame, window_record_json, x11_screen_size, ToolState};
 
 #[cfg(test)]
 use super::impl_::maps_indicate_synthetic_pointer_dropped;
@@ -32,13 +30,17 @@ impl Tool for GetDesktopStateTool {
             name: "get_desktop_state".into(),
             description: "Capture the full display in the desktop action coordinate frame. \
                 Use the returned PNG directly as the coordinate source for actions whose target is \
-                {kind:\"desktop\",display_id:\"primary\"}. No AT-SPI walk.".into(),
+                {kind:\"desktop\",display_id:\"primary\"}. No AT-SPI walk."
+                .into(),
             input_schema: json!({"type":"object","properties":{
                 "session": ramulus_computer_core::tool_schema::session_schema(),
                 "screenshot_out_file":{"type":"string","description":"Write PNG here instead of base64."},
                 "max_image_dimension": ramulus_computer_core::tool_schema::desktop_max_image_dimension_schema()
             },"additionalProperties":false}),
-            read_only: true, destructive: false, idempotent: false, open_world: false,
+            read_only: true,
+            destructive: false,
+            idempotent: false,
+            open_world: false,
         })
     }
 
@@ -62,12 +64,11 @@ impl Tool for GetDesktopStateTool {
             // reported) instead of being baked over the controls it reads.
             // Hyprland: read the desktop frame once. The screenshot, its action
             // size and the window geometry below all use it.
-            let hyprland_plan =
-                if crate::wayland::is_wayland() && crate::wayland::hyprland::is_session() {
-                    Some(crate::wayland::hyprland::desktop_capture_plan()?)
-                } else {
-                    None
-                };
+            let hyprland_plan = if crate::wayland::is_wayland() && crate::wayland::hyprland::is_session() {
+                Some(crate::wayland::hyprland::desktop_capture_plan()?)
+            } else {
+                None
+            };
             // niri: the single output's frame, read before the capture and
             // compared after it.
             let niri_frame = (crate::wayland::is_wayland() && crate::wayland::niri::is_session())
@@ -98,8 +99,7 @@ impl Tool for GetDesktopStateTool {
                             ),
                             _ => crate::capture::screenshot_display_bytes_with_coverage()?,
                         };
-                        let (png, residual) =
-                            crate::overlay_capture::verify_hidden_capture(png, hidden);
+                        let (png, residual) = crate::overlay_capture::verify_hidden_capture(png, hidden);
                         Ok::<_, anyhow::Error>(((png, coverage), residual))
                     },
                 )?;
@@ -156,8 +156,7 @@ impl Tool for GetDesktopStateTool {
             // Which pid owns which window is what the agent needs before its
             // first click; without it the first action guesses `pid: 1`.
             let mut windows = crate::wayland::list_windows_dispatch(None);
-            windows
-                .retain(|w| w.is_on_screen && w.pid.is_some_and(crate::proc_fs::is_process_live));
+            windows.retain(|w| w.is_on_screen && w.pid.is_some_and(crate::proc_fs::is_process_live));
             if let Some(frame) = &hyprland_frame {
                 // Window geometry is in layout coordinates; screenshot pixel
                 // (0, 0) is the frame origin. Refuse rather than pair this
@@ -263,10 +262,7 @@ impl Tool for GetDesktopStateTool {
                 } else {
                     String::new()
                 };
-                ramulus_computer_overlay::capture_exclusion::append_summary_note(
-                    &mut frame_note,
-                    &overlay_capture,
-                );
+                ramulus_computer_overlay::capture_exclusion::append_summary_note(&mut frame_note, &overlay_capture);
                 if let Some(distorted) = kwin_distorted {
                     frame_note.push_str(&format!(
                         "; KWin {} captures rotated output {} distorted: this screenshot does \
@@ -301,11 +297,7 @@ impl Tool for GetDesktopStateTool {
 }
 
 /// Name a partial desktop capture in the summary and the structured result.
-fn report_coverage(
-    coverage: crate::capture::DisplayCoverage,
-    frame_note: &mut String,
-    structured: &mut Value,
-) {
+fn report_coverage(coverage: crate::capture::DisplayCoverage, frame_note: &mut String, structured: &mut Value) {
     if coverage == crate::capture::DisplayCoverage::Screen {
         return;
     }
@@ -323,8 +315,7 @@ fn desktop_window_lines(windows: &[crate::x11::WindowInfo], frame_scale: f64) ->
     if windows.is_empty() {
         return "\nVisible windows: none (use list_windows / launch_app).".to_owned();
     }
-    let mut out =
-        String::from("\nVisible windows (use these pid + window_id values in every tool call):");
+    let mut out = String::from("\nVisible windows (use these pid + window_id values in every tool call):");
     for w in windows {
         let title = if w.title.is_empty() {
             "(no title)".to_owned()
@@ -357,27 +348,17 @@ mod background_budget_tests {
 
     #[test]
     fn synthetic_pointer_drop_detection_covers_gtk_vcl_and_qt() {
-        assert!(maps_indicate_synthetic_pointer_dropped(
-            "7f /usr/lib/libgtk-3.so.0\n"
-        ));
-        assert!(maps_indicate_synthetic_pointer_dropped(
-            "7f /usr/lib/libgtk-4.so.1\n"
-        ));
+        assert!(maps_indicate_synthetic_pointer_dropped("7f /usr/lib/libgtk-3.so.0\n"));
+        assert!(maps_indicate_synthetic_pointer_dropped("7f /usr/lib/libgtk-4.so.1\n"));
         assert!(maps_indicate_synthetic_pointer_dropped(
             "7f /opt/libreoffice/program/libmergedlo.so\n"
         ));
-        assert!(maps_indicate_synthetic_pointer_dropped(
-            "7f /usr/lib/libvcllo.so\n"
-        ));
-        assert!(maps_indicate_synthetic_pointer_dropped(
-            "7f /usr/lib/libQt5Gui.so.5\n"
-        ));
+        assert!(maps_indicate_synthetic_pointer_dropped("7f /usr/lib/libvcllo.so\n"));
+        assert!(maps_indicate_synthetic_pointer_dropped("7f /usr/lib/libQt5Gui.so.5\n"));
         assert!(!maps_indicate_synthetic_pointer_dropped(
             "7f /usr/lib/libgtk-x11-2.0.so.0\n"
         ));
-        assert!(!maps_indicate_synthetic_pointer_dropped(
-            "7f /usr/lib/libX11.so.6\n"
-        ));
+        assert!(!maps_indicate_synthetic_pointer_dropped("7f /usr/lib/libX11.so.6\n"));
     }
 
     #[test]

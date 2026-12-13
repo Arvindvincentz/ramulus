@@ -234,23 +234,12 @@ fn chromium_browser_window(pid: i32) -> bool {
         crate::apps::bundle_id_for_pid(pid).unwrap_or_default()
     )
     .to_ascii_lowercase();
-    identity
-        .split(|ch: char| !ch.is_ascii_alphanumeric())
-        .any(|token| {
-            matches!(
-                token,
-                "chrome"
-                    | "chromium"
-                    | "brave"
-                    | "edge"
-                    | "vivaldi"
-                    | "opera"
-                    | "arc"
-                    | "thorium"
-                    | "iridium"
-                    | "yandex"
-            )
-        })
+    identity.split(|ch: char| !ch.is_ascii_alphanumeric()).any(|token| {
+        matches!(
+            token,
+            "chrome" | "chromium" | "brave" | "edge" | "vivaldi" | "opera" | "arc" | "thorium" | "iridium" | "yandex"
+        )
+    })
 }
 
 #[async_trait]
@@ -283,16 +272,12 @@ impl Tool for GetWindowStateTool {
         // `com.apple.appkit.xpc.openAndSavePanelService`, so the owner-mismatch
         // shape is routine, and the caller must be told the real owner pid.
         {
-            let owner = match tokio::task::spawn_blocking(move || {
-                crate::windows::resolve_window_owner(pid, window_id)
-            })
-            .await
+            let owner = match tokio::task::spawn_blocking(move || crate::windows::resolve_window_owner(pid, window_id))
+                .await
             {
                 Ok(owner) => owner,
                 Err(e) => {
-                    return ToolResult::error(format!(
-                        "window ownership lookup for window_id {window_id} failed: {e}"
-                    ))
+                    return ToolResult::error(format!("window ownership lookup for window_id {window_id} failed: {e}"))
                 }
             };
             if let Some(scope) = crate::ax::window_scope::scope_from_owner(&owner) {
@@ -354,10 +339,7 @@ impl Tool for GetWindowStateTool {
         // capture-only / preview path. With BOTH the tree and the screenshot
         // opted out there is nothing to return, so refuse rather than emit an
         // empty payload.
-        let want_tree = args
-            .get("include_accessibility_tree")
-            .and_then(|v| v.as_bool())
-            != Some(false);
+        let want_tree = args.get("include_accessibility_tree").and_then(|v| v.as_bool()) != Some(false);
         if !want_tree && !should_capture {
             return ToolResult::error(
                 "Nothing to return: both include_accessibility_tree:false and \
@@ -383,13 +365,11 @@ impl Tool for GetWindowStateTool {
         ) {
             Ok(encoding) => encoding,
             Err(detail) => {
-                return ToolResult::error(format!("get_window_state: {detail}")).with_structured(
-                    serde_json::json!({
-                        "code": "invalid_arguments",
-                        "tool": "get_window_state",
-                        "detail": detail,
-                    }),
-                );
+                return ToolResult::error(format!("get_window_state: {detail}")).with_structured(serde_json::json!({
+                    "code": "invalid_arguments",
+                    "tool": "get_window_state",
+                    "detail": detail,
+                }));
             }
         };
         let jpeg = encoding != ramulus_computer_core::image_utils::ScreenshotEncoding::Png;
@@ -398,11 +378,8 @@ impl Tool for GetWindowStateTool {
         // a trusted direct in-process invocation can enable this mode.
         // `display_only` is the public form of the same mode: pixels for a
         // preview, with no snapshot or capture change.
-        let observation_only = display_only
-            || args
-                .get("_observation_only")
-                .and_then(|value| value.as_bool())
-                == Some(true);
+        let observation_only =
+            display_only || args.get("_observation_only").and_then(|value| value.as_bool()) == Some(true);
         // Optional caps — when omitted, fall back to the saved defaults or
         // the AX walker's own.
         let walk_defaults = ramulus_computer_core::walk_defaults::active();
@@ -437,8 +414,7 @@ impl Tool for GetWindowStateTool {
             });
             // A launching app is waited on for up to `timeout_ms` before the
             // walk's own `timeout_ms` starts (see `ax::launch`).
-            let backstop =
-                std::time::Duration::from_millis(timeout_ms) * 2 + AX_WALK_BACKSTOP_GRACE;
+            let backstop = std::time::Duration::from_millis(timeout_ms) * 2 + AX_WALK_BACKSTOP_GRACE;
             match tokio::time::timeout(backstop, walk_future).await {
                 Ok(Ok((tree, payload))) => (Some(tree), Some(payload)),
                 Ok(Err(e)) => return ToolResult::error(format!("AX tree walk failed: {e}")),
@@ -571,9 +547,7 @@ impl Tool for GetWindowStateTool {
             match res {
                 Ok(Ok((png, file_path, w, h, orig_w, orig_h, bounds, scale, guard_read))) => {
                     if let Some(read) = guard_read {
-                        self.state
-                            .guard_store
-                            .put_image(session_id.as_deref(), pid, read);
+                        self.state.guard_store.put_image(session_id.as_deref(), pid, read);
                     }
                     if !observation_only {
                         screenshot_resize_scale = Some(orig_w as f64 / w as f64);
@@ -581,9 +555,7 @@ impl Tool for GetWindowStateTool {
                     Some((png, file_path, w, h, orig_w, orig_h, bounds, scale))
                 }
                 Ok(Err(e)) => {
-                    tracing::warn!(
-                        "Screenshot frame could not be verified for window {window_id}: {e:?}"
-                    );
+                    tracing::warn!("Screenshot frame could not be verified for window {window_id}: {e:?}");
                     screenshot_frame_error = Some(e);
                     None
                 }
@@ -598,9 +570,7 @@ impl Tool for GetWindowStateTool {
 
         // Capture screenshot dimensions before consuming.
         let screenshot_dims = screenshot.as_ref().map(|(_, _, w, h, _, _, _, _)| (*w, *h));
-        let screenshot_file_path = screenshot
-            .as_ref()
-            .and_then(|(_, fp, _, _, _, _, _, _)| fp.clone());
+        let screenshot_file_path = screenshot.as_ref().and_then(|(_, fp, _, _, _, _, _, _)| fp.clone());
         let screenshot_frame = screenshot
             .as_ref()
             .map(|(_, _, _, _, _, _, bounds, scale)| (bounds.clone(), *scale));
@@ -641,9 +611,7 @@ impl Tool for GetWindowStateTool {
         }
 
         if content.is_empty() {
-            return ToolResult::error(
-                "No content produced (neither AX tree nor screenshot succeeded)",
-            );
+            return ToolResult::error("No content produced (neither AX tree nor screenshot succeeded)");
         }
 
         let element_count = tree_result
@@ -670,15 +638,10 @@ impl Tool for GetWindowStateTool {
         // A screenshot-only read adds an image but no new element rows, so it
         // refreshes the current snapshot's frame and keeps its tokens valid.
         let refreshed = match (&prepared_snapshot, screenshot_resize_scale) {
-            (None, Some(scale)) if scope_matched && !observation_only => {
-                self.state.snapshots.refresh_screenshot_for_session(
-                    pid,
-                    u64::from(window_id),
-                    session_id.as_deref(),
-                    scale,
-                    window_size,
-                )
-            }
+            (None, Some(scale)) if scope_matched && !observation_only => self
+                .state
+                .snapshots
+                .refresh_screenshot_for_session(pid, u64::from(window_id), session_id.as_deref(), scale, window_size),
             _ => None,
         };
         let snapshot_payload = prepared_snapshot.or_else(|| {
@@ -750,11 +713,8 @@ impl Tool for GetWindowStateTool {
             (None, Some(r)) if scope_matched => build_elements_array_with_token(&r.nodes, None),
             _ => Vec::new(),
         };
-        let elements_json = ramulus_computer_core::element_query::project_elements_for_query(
-            elements_json,
-            query.as_deref(),
-            &tree_md,
-        );
+        let elements_json =
+            ramulus_computer_core::element_query::project_elements_for_query(elements_json, query.as_deref(), &tree_md);
         // Screenshot pixels of the delivered capture: window origin in screen
         // points, delivered pixels per point (backing scale x downsizing).
         let elements_json = match (screenshot_frame.as_ref(), screenshot_dims) {
@@ -826,10 +786,7 @@ impl Tool for GetWindowStateTool {
             structured["capture_id"] = serde_json::json!(capture_id);
         }
         // Set only when the window scope is unresolved (issue #4039).
-        if let Some(summary) = tree_result
-            .as_ref()
-            .and_then(|result| result.ax_enumeration.as_ref())
-        {
+        if let Some(summary) = tree_result.as_ref().and_then(|result| result.ax_enumeration.as_ref()) {
             structured["ax_enumeration"] = serde_json::json!({
                 "children_count": summary.children_count,
                 "windows_count": summary.windows_count,
@@ -896,8 +853,7 @@ impl Tool for GetWindowStateTool {
             }
             Degradation::AppUnresponsive => {
                 structured["degraded"] = serde_json::json!(true);
-                structured["degraded_reason"] =
-                    serde_json::json!(crate::ax::responsiveness::unresponsive_reason(pid));
+                structured["degraded_reason"] = serde_json::json!(crate::ax::responsiveness::unresponsive_reason(pid));
                 structured["escalation"] = serde_json::json!({
                     "recommended": "wait",
                     "reason": "the app's main thread is not answering, so no delivery mode \
@@ -1036,18 +992,15 @@ impl Tool for GetWindowStateTool {
             structured["off_space_staleness"] = serde_json::json!(note);
             content.push(Content::text(note));
         }
-        if let Some(note) = web_content_pending_note(
-            tree_result.is_some(),
-            crate::ax::enablement::web_content_pending(pid),
-        ) {
+        if let Some(note) =
+            web_content_pending_note(tree_result.is_some(), crate::ax::enablement::web_content_pending(pid))
+        {
             structured["web_content_pending"] = serde_json::json!(note);
             content.push(Content::text(note));
         }
         ramulus_computer_core::window_inspection::mark_browser_chrome_capture_coverage(
             &mut structured,
-            chromium.then_some(
-                ramulus_computer_core::window_inspection::BrowserChromeCaptureCoverage::MayBeIncomplete,
-            ),
+            chromium.then_some(ramulus_computer_core::window_inspection::BrowserChromeCaptureCoverage::MayBeIncomplete),
         );
         if display_only {
             ramulus_computer_core::window_state_view::mark_display_only(&mut structured);
@@ -1082,10 +1035,7 @@ impl Tool for GetWindowStateTool {
 /// Describe the app's focused UI element as `[N] Role "title"` when it is one
 /// of the indexed rows of this walk. Called only for a `since` read that found
 /// no change.
-fn focused_element_description(
-    pid: i32,
-    tree: Option<&crate::ax::tree::TreeWalkResult>,
-) -> Option<String> {
+fn focused_element_description(pid: i32, tree: Option<&crate::ax::tree::TreeWalkResult>) -> Option<String> {
     use crate::ax::bindings::{copy_element_attr, AXUIElementCreateApplication};
     use core_foundation::base::{CFEqual, CFRelease, CFTypeRef};
     let tree = tree?;
@@ -1109,11 +1059,7 @@ fn focused_element_description(
                 .or(node.description.as_deref())
                 .or(node.identifier.as_deref());
             match label {
-                Some(label) => format!(
-                    "[{}] {} \"{label}\"",
-                    node.element_index.unwrap_or_default(),
-                    node.role
-                ),
+                Some(label) => format!("[{}] {} \"{label}\"", node.element_index.unwrap_or_default(), node.role),
                 None => format!("[{}] {}", node.element_index.unwrap_or_default(), node.role),
             }
         });
@@ -1135,11 +1081,7 @@ fn focused_element_description(
 /// walking under `owner_pid` while echoing the requested pid would hand back
 /// indices the caller replays against the wrong key. One retry with the named
 /// pid is correct and cheap.
-fn window_scope_refusal(
-    pid: i32,
-    window_id: u32,
-    scope: &crate::ax::WindowScope,
-) -> Option<ToolResult> {
+fn window_scope_refusal(pid: i32, window_id: u32, scope: &crate::ax::WindowScope) -> Option<ToolResult> {
     use crate::ax::WindowScope;
     match scope {
         // Resolved, or resolvable-as-degraded — the caller gets a response.
@@ -1399,8 +1341,7 @@ fn element_entry(node: &crate::ax::tree::AXNode, snapshot_id: Option<u32>) -> se
         // one in the per-pid LRU). See ramulus-computer-core's
         // `element_token` module.
         if let Some(sid) = snapshot_id {
-            entry["element_token"] =
-                serde_json::json!(ramulus_computer_core::element_token::token_for(sid, idx));
+            entry["element_token"] = serde_json::json!(ramulus_computer_core::element_token::token_for(sid, idx));
         }
     }
     if let Some(label) = label {
@@ -1523,16 +1464,12 @@ mod window_scope_contract_tests {
 
     fn structured(result: ToolResult) -> serde_json::Value {
         assert_eq!(result.is_error, Some(true), "must be an error result");
-        result
-            .structured_content
-            .expect("refusals carry structured content")
+        result.structured_content.expect("refusals carry structured content")
     }
 
     #[test]
     fn stale_window_id_is_a_structured_not_found() {
-        let s = structured(
-            window_scope_refusal(800, 67340, &WindowScope::NotFound).expect("must refuse"),
-        );
+        let s = structured(window_scope_refusal(800, 67340, &WindowScope::NotFound).expect("must refuse"));
         assert_eq!(s["code"], "window_id_not_found");
         assert_eq!(s["pid"], 800);
         assert_eq!(s["window_id"], 67340);
@@ -1624,9 +1561,7 @@ mod window_scope_contract_tests {
         let reason = ax_window_unresolved_reason(800, 11, 0, error, None);
         assert!(reason.contains("AXError -25204 (kAXErrorCannotComplete)"));
         assert!(!reason.contains("none of the 0 AXWindow"));
-        assert!(
-            ax_window_unresolved_reason(800, 11, 2, None, None).contains("none of the 2 AXWindow")
-        );
+        assert!(ax_window_unresolved_reason(800, 11, 2, None, None).contains("none of the 2 AXWindow"));
     }
 
     /// #7672: an app's own popup window resolves to no AXWindow, but its
@@ -1662,12 +1597,7 @@ mod window_scope_contract_tests {
         );
         // A walk cut short for another reason after resolving keeps its rung.
         assert_eq!(
-            degradation_for(
-                true,
-                0,
-                Some(&WindowScope::Matched),
-                Some(WalkStop::AppLookupTimeout)
-            ),
+            degradation_for(true, 0, Some(&WindowScope::Matched), Some(WalkStop::AppLookupTimeout)),
             Degradation::AxTreeEmpty
         );
     }
@@ -1686,15 +1616,9 @@ mod window_scope_contract_tests {
             }),
             None,
         );
-        assert_eq!(
-            explain_locked_screen(unresolved, true),
-            Degradation::ScreenLocked
-        );
+        assert_eq!(explain_locked_screen(unresolved, true), Degradation::ScreenLocked);
         assert_eq!(explain_locked_screen(unresolved, false), unresolved);
-        assert_eq!(
-            explain_locked_screen(Degradation::None, true),
-            Degradation::None
-        );
+        assert_eq!(explain_locked_screen(Degradation::None, true), Degradation::None);
     }
 
     #[test]
@@ -1733,23 +1657,13 @@ mod window_scope_contract_tests {
             Degradation::AppUnresponsive
         );
         assert_eq!(
-            degradation_for(
-                true,
-                244,
-                Some(&WindowScope::Matched),
-                Some(WalkStop::AppUnresponsive)
-            ),
+            degradation_for(true, 244, Some(&WindowScope::Matched), Some(WalkStop::AppUnresponsive)),
             Degradation::AppUnresponsive,
             "a walk the app stopped answering part-way is degraded too"
         );
         // A plain timeout of a responsive app keeps its old rung.
         assert_eq!(
-            degradation_for(
-                true,
-                244,
-                Some(&WindowScope::Matched),
-                Some(WalkStop::Timeout)
-            ),
+            degradation_for(true, 244, Some(&WindowScope::Matched), Some(WalkStop::Timeout)),
             Degradation::None
         );
         assert_eq!(
@@ -1775,10 +1689,7 @@ mod window_scope_contract_tests {
             "app_lookup_timeout",
             "app_unresponsive",
         ] {
-            assert!(
-                description.contains(code),
-                "tool description must advertise {code}"
-            );
+            assert!(description.contains(code), "tool description must advertise {code}");
         }
     }
 
@@ -1828,16 +1739,8 @@ mod window_scope_contract_tests {
             assert!(props.get(name).is_some(), "schema must advertise {name}");
         }
         assert_eq!(d.input_schema["additionalProperties"], false);
-        for needle in [
-            "at most 250 nodes",
-            "since:",
-            "full_output:true",
-            "tree_format",
-        ] {
-            assert!(
-                d.description.contains(needle),
-                "description must mention {needle}"
-            );
+        for needle in ["at most 250 nodes", "since:", "full_output:true", "tree_format"] {
+            assert!(d.description.contains(needle), "description must mention {needle}");
         }
     }
 }
@@ -2027,10 +1930,7 @@ mod tests {
         ];
         assert!(bundles_own_renderer(wechat));
         assert!(bundles_own_renderer(["Electron Framework.framework"]));
-        assert!(bundles_own_renderer([
-            "QtGui.framework",
-            "QtCore.framework"
-        ]));
+        assert!(bundles_own_renderer(["QtGui.framework", "QtCore.framework"]));
         assert!(!bundles_own_renderer(["Sparkle.framework"]));
         assert!(!bundles_own_renderer(std::iter::empty()));
     }
@@ -2041,10 +1941,7 @@ mod tests {
     #[test]
     fn display_only_is_advertised() {
         let tool = GetWindowStateTool::new(Arc::new(ToolState::new(false, false, None)));
-        assert_eq!(
-            tool.def().input_schema["properties"]["display_only"]["type"],
-            "boolean"
-        );
+        assert_eq!(tool.def().input_schema["properties"]["display_only"]["type"], "boolean");
     }
 
     #[tokio::test]
@@ -2136,15 +2033,8 @@ mod tests {
             ),
         ];
         let elements = build_elements_array_with_token(&nodes, None);
-        assert_eq!(
-            elements.len(),
-            3,
-            "non-actionable rows must be filtered out"
-        );
-        let indices: Vec<u64> = elements
-            .iter()
-            .map(|e| e["element_index"].as_u64().unwrap())
-            .collect();
+        assert_eq!(elements.len(), 3, "non-actionable rows must be filtered out");
+        let indices: Vec<u64> = elements.iter().map(|e| e["element_index"].as_u64().unwrap()).collect();
         assert_eq!(
             indices,
             vec![0, 1, 2],
@@ -2174,11 +2064,7 @@ mod tests {
         assert!(elements.iter().all(|e| e.get("display_only").is_none()));
 
         let observations = build_observations(&nodes);
-        assert_eq!(
-            observations.len(),
-            1,
-            "a text-less sheet row is not an observation"
-        );
+        assert_eq!(observations.len(), 1, "a text-less sheet row is not an observation");
         let wire = serde_json::to_value(&observations[0]).unwrap();
         assert_eq!(
             wire,
@@ -2234,10 +2120,7 @@ mod tests {
         nodes[0].value = Some("i love u".into());
         let entry = &build_elements_array_with_token(&nodes, None)[0];
         assert_eq!(entry["label"], "Compose message", "label stays the title");
-        assert_eq!(
-            entry["value"], "i love u",
-            "value must be surfaced separately"
-        );
+        assert_eq!(entry["value"], "i love u", "value must be surfaced separately");
     }
 
     #[test]
@@ -2261,10 +2144,7 @@ mod tests {
         nodes[0].enabled = Some(true);
         nodes[0].selected = Some(false);
         let entry = &build_elements_array_with_token(&nodes, None)[0];
-        assert_eq!(
-            entry["value"], "8",
-            "numeric AXValue surfaces via value_state"
-        );
+        assert_eq!(entry["value"], "8", "numeric AXValue surfaces via value_state");
         assert_eq!(entry["value_description"], "8 dB");
         assert_eq!(entry["min"], 2.0);
         assert_eq!(entry["max"], 8.0);
@@ -2326,15 +2206,7 @@ mod tests {
 
     #[test]
     fn checkbox_value_state_normalizes_to_selected() {
-        let mut nodes = vec![node(
-            Some(0),
-            "AXCheckBox",
-            Some("I agree"),
-            0,
-            None,
-            None,
-            vec![],
-        )];
+        let mut nodes = vec![node(Some(0), "AXCheckBox", Some("I agree"), 0, None, None, vec![])];
         nodes[0].value_state = Some("0".into());
         let entry = &build_elements_array_with_token(&nodes, None)[0];
         assert_eq!(entry["selected"], false);
@@ -2345,14 +2217,7 @@ mod tests {
         // Stock behaviour is unchanged for elements without control state.
         let nodes = vec![node(Some(0), "AXButton", Some("OK"), 0, None, None, vec![])];
         let entry = &build_elements_array_with_token(&nodes, None)[0];
-        for key in [
-            "value_description",
-            "min",
-            "max",
-            "enabled",
-            "selected",
-            "url",
-        ] {
+        for key in ["value_description", "min", "max", "enabled", "selected", "url"] {
             assert!(entry.get(key).is_none(), "{key} must be omitted");
         }
     }
@@ -2396,10 +2261,7 @@ mod tests {
             field.placeholder = Some(" Search chatrooms, participants ".into());
             element_entry(&field, None)
         };
-        assert_eq!(
-            placeholder_only["placeholder"],
-            "Search chatrooms, participants"
-        );
+        assert_eq!(placeholder_only["placeholder"], "Search chatrooms, participants");
         assert!(placeholder_only.get("title").is_none());
         assert!(placeholder_only.get("description").is_none());
         assert!(placeholder_only.get("subrole").is_none());
@@ -2442,10 +2304,7 @@ mod tests {
         assert_eq!(unnamed["label"], "Search chatrooms, participants");
         assert_eq!(unnamed["value"], "Search chatrooms, participants");
         for key in ["title", "description", "placeholder", "subrole"] {
-            assert!(
-                unnamed.get(key).is_none(),
-                "{key} must not come from AXValue"
-            );
+            assert!(unnamed.get(key).is_none(), "{key} must not come from AXValue");
         }
 
         let send_button = element_entry(
@@ -2475,15 +2334,7 @@ mod tests {
     fn elements_omit_degenerate_min_max_range() {
         // WebKit reports AXMinValue/AXMaxValue as 0.0/0.0 on non-range
         // controls (checkboxes, radios) — a degenerate range is omitted.
-        let mut nodes = vec![node(
-            Some(0),
-            "AXCheckBox",
-            Some("On"),
-            0,
-            None,
-            None,
-            vec![],
-        )];
+        let mut nodes = vec![node(Some(0), "AXCheckBox", Some("On"), 0, None, None, vec![])];
         nodes[0].min_value = Some(0.0);
         nodes[0].max_value = Some(0.0);
         let entry = &build_elements_array_with_token(&nodes, None)[0];
@@ -2584,10 +2435,7 @@ mod tests {
         assert_eq!(entries.len(), 3);
         // Every entry must have BOTH fields (additive contract).
         for e in &entries {
-            assert!(
-                e.get("element_index").is_some(),
-                "element_index must remain"
-            );
+            assert!(e.get("element_index").is_some(), "element_index must remain");
             let tok = e
                 .get("element_token")
                 .and_then(|v| v.as_str())

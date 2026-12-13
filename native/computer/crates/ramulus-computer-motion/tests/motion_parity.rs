@@ -35,8 +35,7 @@ fn pt(v: &Value) -> Pt {
 
 #[test]
 fn shipped_styles_match_the_motion_lab() {
-    let fixture: Value =
-        serde_json::from_str(include_str!("fixtures/motion_parity.json")).expect("fixture json");
+    let fixture: Value = serde_json::from_str(include_str!("fixtures/motion_parity.json")).expect("fixture json");
     let fixed_ms = fixture["fixed_ms"].as_f64().unwrap();
     let mut checked = 0;
     let mut worst = (0.0f64, String::new());
@@ -54,13 +53,7 @@ fn shipped_styles_match_the_motion_lab() {
             .as_array()
             .unwrap()
             .iter()
-            .map(|s| {
-                (
-                    s[0].as_f64().unwrap(),
-                    s[1].as_f64().unwrap(),
-                    s[2].as_f64().unwrap(),
-                )
-            })
+            .map(|s| (s[0].as_f64().unwrap(), s[1].as_f64().unwrap(), s[2].as_f64().unwrap()))
             .collect();
         let ctx = MoveCtx { from, aim, target };
 
@@ -122,19 +115,12 @@ fn shipped_styles_match_the_motion_lab() {
             raw
         };
 
-        let name = format!(
-            "{lab_id}/{}/{}#{}",
-            case["timing"], case["scene"], case["index"]
-        );
+        let name = format!("{lab_id}/{}/{}#{}", case["timing"], case["scene"], case["index"]);
         let lab_end = lab.last().unwrap().0;
         let rust_end = rust.last().unwrap().t;
         // The classic glide is integrated per frame, so it may end one
         // 120 Hz frame apart from the lab.
-        let tol_ms = if style == MotionStyle::Classic {
-            12.0
-        } else {
-            1.0
-        };
+        let tol_ms = if style == MotionStyle::Classic { 12.0 } else { 1.0 };
         let duration_ok = (lab_end - rust_end).abs() <= tol_ms;
         assert!(
             duration_ok || style == MotionStyle::Classic,
@@ -157,18 +143,12 @@ fn shipped_styles_match_the_motion_lab() {
         checked += 1;
     }
     assert!(checked > 400, "checked {checked} cases");
-    assert!(
-        classic_misses.len() <= 2,
-        "classic misses: {classic_misses:?}"
-    );
+    assert!(classic_misses.len() <= 2, "classic misses: {classic_misses:?}");
     assert!(
         worst.0 <= TOLERANCE_PT,
         "worst deviation {:.3} pt at {}",
         worst.0,
         worst.1
     );
-    eprintln!(
-        "motion parity: {checked} cases, worst {:.4} pt at {}",
-        worst.0, worst.1
-    );
+    eprintln!("motion parity: {checked} cases, worst {:.4} pt at {}", worst.0, worst.1);
 }

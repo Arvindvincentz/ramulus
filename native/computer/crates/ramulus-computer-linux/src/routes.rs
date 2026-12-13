@@ -199,14 +199,7 @@ pub(crate) fn display_routes(desktop: Desktop) -> Vec<DisplayRoute> {
     if compositor == Compositor::Hyprland {
         routes.push(HyprlandOutputs);
     }
-    routes.extend([
-        GnomeHelper,
-        KWinWorkspace,
-        WlrScreencopy,
-        ExtImageCopy,
-        Portal,
-        X11Root,
-    ]);
+    routes.extend([GnomeHelper, KWinWorkspace, WlrScreencopy, ExtImageCopy, Portal, X11Root]);
     routes
 }
 
@@ -230,9 +223,9 @@ pub(crate) fn keyboard_routes(desktop: Desktop) -> Vec<KeyboardRoute> {
         // `CUA_INJECT_SOCKET` classifies as `Injected` only beside a
         // `WAYLAND_DISPLAY`, so X11 keeps the route, which reads the variable
         // itself.
-        Desktop::X11
-        | Desktop::XWayland(Compositor::Injected)
-        | Desktop::Wayland(Compositor::Injected) => vec![Injected, VirtualKeyboard, Wtype],
+        Desktop::X11 | Desktop::XWayland(Compositor::Injected) | Desktop::Wayland(Compositor::Injected) => {
+            vec![Injected, VirtualKeyboard, Wtype]
+        }
         Desktop::XWayland(_) => vec![VirtualKeyboard, Wtype],
         Desktop::Wayland(_) => vec![Niri, VirtualKeyboard, Wtype],
     }
@@ -261,11 +254,7 @@ pub(crate) trait LinuxPointer {
         ticks: u32,
         amount: usize,
     ) -> anyhow::Result<()>;
-    fn drag_desktop(
-        &self,
-        space: &crate::wayland::DesktopInputSpace,
-        drag: DesktopDrag<'_>,
-    ) -> anyhow::Result<()>;
+    fn drag_desktop(&self, space: &crate::wayland::DesktopInputSpace, drag: DesktopDrag<'_>) -> anyhow::Result<()>;
     fn move_cursor_desktop(
         &self,
         space: &crate::wayland::DesktopInputSpace,
@@ -373,30 +362,22 @@ impl LinuxCapture for LinuxRoutes {
     }
 
     fn capture_window(&self, xid: u64, pid: Option<u32>) -> anyhow::Result<Vec<u8>> {
-        first_route("window capture", &self.window_capture, |route| {
-            route.run(xid, pid)
-        })
+        first_route("window capture", &self.window_capture, |route| route.run(xid, pid))
     }
 }
 
 #[cfg(target_os = "linux")]
 impl LinuxKeyboard for LinuxRoutes {
     fn type_text(&self, window: Option<u64>, text: &str) -> anyhow::Result<()> {
-        first_route("keyboard", &self.keyboard, |route| {
-            route.type_text(window, text)
-        })
+        first_route("keyboard", &self.keyboard, |route| route.type_text(window, text))
     }
 
     fn press_key(&self, window: Option<u64>, key: &str) -> anyhow::Result<()> {
-        first_route("keyboard", &self.keyboard, |route| {
-            route.press_key(window, key)
-        })
+        first_route("keyboard", &self.keyboard, |route| route.press_key(window, key))
     }
 
     fn hotkey(&self, window: Option<u64>, keys: &[String]) -> anyhow::Result<()> {
-        first_route("keyboard", &self.keyboard, |route| {
-            route.hotkey(window, keys)
-        })
+        first_route("keyboard", &self.keyboard, |route| route.hotkey(window, keys))
     }
 }
 
@@ -428,11 +409,7 @@ impl LinuxPointer for LinuxRoutes {
         })
     }
 
-    fn drag_desktop(
-        &self,
-        space: &crate::wayland::DesktopInputSpace,
-        drag: DesktopDrag<'_>,
-    ) -> anyhow::Result<()> {
+    fn drag_desktop(&self, space: &crate::wayland::DesktopInputSpace, drag: DesktopDrag<'_>) -> anyhow::Result<()> {
         first_route("desktop pointer", &self.desktop_pointer, |route| {
             route.drag(space, drag)
         })
@@ -458,11 +435,7 @@ impl LinuxOverlay for LinuxRoutes {
 #[cfg(target_os = "linux")]
 impl LinuxCursorReadout for LinuxRoutes {
     fn cursor_position(&self) -> anyhow::Result<CursorReadout> {
-        first_route(
-            "cursor readout",
-            &self.cursor_readout,
-            CursorReadoutRoute::read,
-        )
+        first_route("cursor readout", &self.cursor_readout, CursorReadoutRoute::read)
     }
 }
 
@@ -470,10 +443,7 @@ static ROUTES: RwLock<Option<Arc<LinuxRoutes>>> = RwLock::new(None);
 
 /// This session's routes, chosen on first use.
 pub(crate) fn routes() -> Arc<LinuxRoutes> {
-    let known = ROUTES
-        .read()
-        .unwrap_or_else(PoisonError::into_inner)
-        .clone();
+    let known = ROUTES.read().unwrap_or_else(PoisonError::into_inner).clone();
     known.unwrap_or_else(|| rebuild(crate::desktop::desktop()))
 }
 
@@ -500,11 +470,7 @@ mod tests {
         let mut desktops = vec![Desktop::X11];
         desktops.extend(COMPOSITORS.map(Desktop::XWayland));
         for desktop in desktops {
-            assert_eq!(
-                display_routes(desktop),
-                [DisplayRoute::X11Root],
-                "{desktop:?}"
-            );
+            assert_eq!(display_routes(desktop), [DisplayRoute::X11Root], "{desktop:?}");
             assert_eq!(window_routes(desktop), [WindowRoute::X11], "{desktop:?}");
         }
     }
@@ -512,28 +478,15 @@ mod tests {
     #[test]
     fn wayland_display_capture_ends_in_the_portal_then_x11() {
         use DisplayRoute::*;
-        let tail = [
-            GnomeHelper,
-            KWinWorkspace,
-            WlrScreencopy,
-            ExtImageCopy,
-            Portal,
-            X11Root,
-        ];
+        let tail = [GnomeHelper, KWinWorkspace, WlrScreencopy, ExtImageCopy, Portal, X11Root];
         let with = |head: &[DisplayRoute]| [head, &tail[..]].concat();
         assert_eq!(display_routes(Desktop::Wayland(Compositor::Injected)), tail);
         assert_eq!(
             display_routes(Desktop::Wayland(Compositor::Hyprland)),
             with(&[Niri, HyprlandOutputs])
         );
-        assert_eq!(
-            display_routes(Desktop::Wayland(Compositor::Niri)),
-            with(&[Niri])
-        );
-        assert_eq!(
-            display_routes(Desktop::Wayland(Compositor::Other)),
-            with(&[Niri])
-        );
+        assert_eq!(display_routes(Desktop::Wayland(Compositor::Niri)), with(&[Niri]));
+        assert_eq!(display_routes(Desktop::Wayland(Compositor::Other)), with(&[Niri]));
     }
 
     #[test]
@@ -543,10 +496,7 @@ mod tests {
             window_routes(Desktop::Wayland(Compositor::Injected)),
             [KWin, CuaCompositor]
         );
-        assert_eq!(
-            window_routes(Desktop::Wayland(Compositor::Hyprland)),
-            [KWin, Hyprland]
-        );
+        assert_eq!(window_routes(Desktop::Wayland(Compositor::Hyprland)), [KWin, Hyprland]);
         for compositor in [Compositor::Niri, Compositor::Other] {
             assert_eq!(
                 window_routes(Desktop::Wayland(compositor)),
@@ -595,34 +545,16 @@ mod tests {
                 Desktop::XWayland(Compositor::Injected),
                 &[Injected, VirtualKeyboard, Wtype],
             ),
-            (
-                Desktop::XWayland(Compositor::Hyprland),
-                &[VirtualKeyboard, Wtype],
-            ),
-            (
-                Desktop::XWayland(Compositor::Niri),
-                &[VirtualKeyboard, Wtype],
-            ),
-            (
-                Desktop::XWayland(Compositor::Other),
-                &[VirtualKeyboard, Wtype],
-            ),
+            (Desktop::XWayland(Compositor::Hyprland), &[VirtualKeyboard, Wtype]),
+            (Desktop::XWayland(Compositor::Niri), &[VirtualKeyboard, Wtype]),
+            (Desktop::XWayland(Compositor::Other), &[VirtualKeyboard, Wtype]),
             (
                 Desktop::Wayland(Compositor::Injected),
                 &[Injected, VirtualKeyboard, Wtype],
             ),
-            (
-                Desktop::Wayland(Compositor::Hyprland),
-                &[Niri, VirtualKeyboard, Wtype],
-            ),
-            (
-                Desktop::Wayland(Compositor::Niri),
-                &[Niri, VirtualKeyboard, Wtype],
-            ),
-            (
-                Desktop::Wayland(Compositor::Other),
-                &[Niri, VirtualKeyboard, Wtype],
-            ),
+            (Desktop::Wayland(Compositor::Hyprland), &[Niri, VirtualKeyboard, Wtype]),
+            (Desktop::Wayland(Compositor::Niri), &[Niri, VirtualKeyboard, Wtype]),
+            (Desktop::Wayland(Compositor::Other), &[Niri, VirtualKeyboard, Wtype]),
         ];
         for (desktop, routes) in table {
             assert_eq!(keyboard_routes(desktop), routes, "{desktop:?}");
@@ -634,11 +566,7 @@ mod tests {
         use crate::overlay::WaylandOverlayBackend::*;
         assert_eq!(overlay_routes(Desktop::X11), [OverlayRoute::X11Owner]);
         for compositor in COMPOSITORS {
-            assert_eq!(
-                overlay_routes(Desktop::XWayland(compositor)),
-                [],
-                "{compositor:?}"
-            );
+            assert_eq!(overlay_routes(Desktop::XWayland(compositor)), [], "{compositor:?}");
             assert_eq!(
                 overlay_routes(Desktop::Wayland(compositor)),
                 [SemanticShellHelper, LayerShell, LegacyShellHelper].map(OverlayRoute::Wayland),
@@ -692,15 +620,11 @@ mod tests {
         };
         assert_eq!(first_route("test", &[0, 1, 2], &mut run).unwrap(), "done");
         assert_eq!(
-            first_route("test", &[0, 2, 1], &mut run)
-                .unwrap_err()
-                .to_string(),
+            first_route("test", &[0, 2, 1], &mut run).unwrap_err().to_string(),
             "refused"
         );
         assert_eq!(
-            first_route("test", &[0, 0], &mut run)
-                .unwrap_err()
-                .to_string(),
+            first_route("test", &[0, 0], &mut run).unwrap_err().to_string(),
             "no Linux test route applies to this desktop"
         );
         assert_eq!(tried, [0, 1, 0, 2, 0, 0]);

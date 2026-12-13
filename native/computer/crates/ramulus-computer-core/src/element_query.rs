@@ -23,24 +23,16 @@ pub const MAX_OBSERVATIONS: usize = 500;
 /// query (case-insensitive, `a|b` for either), as its filtered Markdown does. The
 /// list stops at [`MAX_OBSERVATIONS`] and then says so with
 /// `observations_truncated: true`.
-pub fn publish_observations(
-    structured: &mut Value,
-    rows: Vec<WindowObservation>,
-    query: Option<&str>,
-) {
+pub fn publish_observations(structured: &mut Value, rows: Vec<WindowObservation>, query: Option<&str>) {
     let query = query.map(Query::parse);
     let mut kept: Vec<WindowObservation> = rows
         .into_iter()
         .filter(|row| {
             query.as_ref().is_none_or(|query| {
-                [
-                    Some(row.role.as_str()),
-                    row.label.as_deref(),
-                    row.value.as_deref(),
-                ]
-                .into_iter()
-                .flatten()
-                .any(|text| query.matches(text))
+                [Some(row.role.as_str()), row.label.as_deref(), row.value.as_deref()]
+                    .into_iter()
+                    .flatten()
+                    .any(|text| query.matches(text))
             })
         })
         .collect();
@@ -279,36 +271,23 @@ mod tests {
             tree,
             "- [0] Window \"Doc\"\n  - [1] Edit value=\"Save\nSave as\n- Save copy\"\n  - [2] Button \"Save\"\n"
         );
-        assert_eq!(
-            matching_rows(&tree, "save"),
-            3,
-            "filter_tree's reading of it"
-        );
+        assert_eq!(matching_rows(&tree, "save"), 3, "filter_tree's reading of it");
         let (tree, cut) = filter_rows(&walked, &save, 1);
         assert!(cut);
         assert!(!tree.contains("[2]"), "{tree}");
 
         // A row shows the lines that match, as filter_tree does, so a blank
         // line inside its value never ends the tree early.
-        let notes = rows(&[
-            (0, "- [0] Edit value=\"Notes\n\nApply\""),
-            (0, "- [1] Button \"OK\""),
-        ]);
+        let notes = rows(&[(0, "- [0] Edit value=\"Notes\n\nApply\""), (0, "- [1] Button \"OK\"")]);
         let (tree, _) = filter_rows(&notes, &Query::parse("apply"), usize::MAX);
         assert_eq!(tree, "- [0] Edit value=\"Notes\nApply\"\n");
         assert_eq!(matching_rows(&tree, "apply"), 1);
 
         // A row matched only by a continuation line keeps its indexed first
         // line, so its element survives the projection.
-        let edit = rows(&[
-            (0, "- [0] Window \"W\""),
-            (1, "- [1] Edit value=\"Notes\n    Apply\""),
-        ]);
+        let edit = rows(&[(0, "- [0] Window \"W\""), (1, "- [1] Edit value=\"Notes\n    Apply\"")]);
         let (tree, _) = filter_rows(&edit, &Query::parse("apply"), usize::MAX);
-        assert_eq!(
-            tree,
-            "- [0] Window \"W\"\n  - [1] Edit value=\"Notes\n    Apply\"\n"
-        );
+        assert_eq!(tree, "- [0] Window \"W\"\n  - [1] Edit value=\"Notes\n    Apply\"\n");
         let elements = (0..2).map(|i| json!({ "element_index": i })).collect();
         let kept = project_elements_for_query(elements, Some("apply"), &tree);
         assert_eq!(kept.len(), 2, "{kept:?}");
@@ -394,10 +373,7 @@ mod tests {
         let mut structured = json!({});
         publish_observations(
             &mut structured,
-            vec![
-                text("AXStaticText", "4+2"),
-                text("AXStaticText", "Result 6"),
-            ],
+            vec![text("AXStaticText", "4+2"), text("AXStaticText", "Result 6")],
             Some("result"),
         );
         let rows = structured["observations"].as_array().unwrap();
@@ -405,11 +381,7 @@ mod tests {
         assert_eq!(rows[0]["value"], "Result 6");
 
         let mut by_role = json!({});
-        publish_observations(
-            &mut by_role,
-            vec![text("AXStaticText", "6")],
-            Some("statictext"),
-        );
+        publish_observations(&mut by_role, vec![text("AXStaticText", "6")], Some("statictext"));
         assert_eq!(by_role["observations"].as_array().unwrap().len(), 1);
     }
 
@@ -441,19 +413,13 @@ mod tests {
             .map(|n| text("AXStaticText", &n.to_string()))
             .collect();
         publish_observations(&mut structured, rows, None);
-        assert_eq!(
-            structured["observations"].as_array().unwrap().len(),
-            MAX_OBSERVATIONS
-        );
+        assert_eq!(structured["observations"].as_array().unwrap().len(), MAX_OBSERVATIONS);
         assert_eq!(structured["observations_truncated"], true);
     }
 
     #[test]
     fn absent_query_returns_every_element() {
         let elements = vec![json!({ "element_index": 7 })];
-        assert_eq!(
-            project_elements_for_query(elements.clone(), None, ""),
-            elements
-        );
+        assert_eq!(project_elements_for_query(elements.clone(), None, ""), elements);
     }
 }

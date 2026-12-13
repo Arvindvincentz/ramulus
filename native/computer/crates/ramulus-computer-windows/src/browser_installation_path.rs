@@ -35,9 +35,7 @@ pub(crate) const MAX_REPARSE_HOPS: usize = 8;
 /// Verbatim forms with no plain equivalent, such as `\\?\Volume{...}\` or
 /// `\\?\GLOBALROOT\`, return `None` so callers fail closed.
 pub(crate) fn plain_windows_path(path: &str) -> Option<String> {
-    let verbatim = path
-        .strip_prefix(r"\\?\")
-        .or_else(|| path.strip_prefix(r"\??\"));
+    let verbatim = path.strip_prefix(r"\\?\").or_else(|| path.strip_prefix(r"\??\"));
     let Some(rest) = verbatim else {
         return Some(path.to_owned());
     };
@@ -65,8 +63,7 @@ pub(crate) fn plain_windows_path(path: &str) -> Option<String> {
 
 fn strip_prefix_ignore_ascii_case<'a>(value: &'a str, prefix: &str) -> Option<&'a str> {
     let head = value.get(..prefix.len())?;
-    head.eq_ignore_ascii_case(prefix)
-        .then(|| &value[prefix.len()..])
+    head.eq_ignore_ascii_case(prefix).then(|| &value[prefix.len()..])
 }
 
 /// Split an absolute local drive path into `["C:", component, ...]`.
@@ -77,11 +74,7 @@ fn strip_prefix_ignore_ascii_case<'a>(value: &'a str, prefix: &str) -> Option<&'
 fn drive_components(path: &str) -> Option<Vec<String>> {
     let plain = plain_windows_path(path)?;
     let bytes = plain.as_bytes();
-    if bytes.len() < 3
-        || !bytes[0].is_ascii_alphabetic()
-        || bytes[1] != b':'
-        || !matches!(bytes[2], b'\\' | b'/')
-    {
+    if bytes.len() < 3 || !bytes[0].is_ascii_alphabetic() || bytes[1] != b':' || !matches!(bytes[2], b'\\' | b'/') {
         return None;
     }
     let mut components = vec![plain[..2].to_ascii_uppercase()];
@@ -115,11 +108,7 @@ fn same_component(left: &str, right: &str) -> bool {
 }
 
 fn same_components(left: &[String], right: &[String]) -> bool {
-    left.len() == right.len()
-        && left
-            .iter()
-            .zip(right)
-            .all(|(left, right)| same_component(left, right))
+    left.len() == right.len() && left.iter().zip(right).all(|(left, right)| same_component(left, right))
 }
 
 /// What a path names, without following a link at its final component.
@@ -203,9 +192,7 @@ pub(crate) fn resolve_installation(
             let current_path = join_components(&current);
             let entry = match fs.entry(&current_path) {
                 Ok(entry) => entry,
-                Err(error) => {
-                    return Untrusted(format!("could not inspect {current_path}: {error}"))
-                }
+                Err(error) => return Untrusted(format!("could not inspect {current_path}: {error}")),
             };
             match entry {
                 InstallationEntry::Missing => return Missing,
@@ -279,15 +266,11 @@ pub(crate) fn resolve_installation(
     // else (above the trusted root or above a link's new root) would make the
     // operating system open a different file, so require both views to agree.
     match fs.canonical(executable).map(|path| drive_components(&path)) {
-        Ok(Some(canonical)) if same_components(&canonical, &resolved) => {
-            Resolved(ResolvedInstallation {
-                executable: resolved_path,
-                probes,
-            })
-        }
-        Ok(_) => Untrusted(format!(
-            "{executable} resolves somewhere other than {resolved_path}"
-        )),
+        Ok(Some(canonical)) if same_components(&canonical, &resolved) => Resolved(ResolvedInstallation {
+            executable: resolved_path,
+            probes,
+        }),
+        Ok(_) => Untrusted(format!("{executable} resolves somewhere other than {resolved_path}")),
         Err(error) => Untrusted(format!("could not resolve {executable}: {error}")),
     }
 }
@@ -300,8 +283,7 @@ mod tests {
     #[test]
     fn plain_windows_path_strips_verbatim_prefixes() {
         assert_eq!(
-            plain_windows_path(r"\\?\C:\Program Files\Google\Chrome\Application\chrome.exe")
-                .as_deref(),
+            plain_windows_path(r"\\?\C:\Program Files\Google\Chrome\Application\chrome.exe").as_deref(),
             Some(r"C:\Program Files\Google\Chrome\Application\chrome.exe")
         );
         assert_eq!(
@@ -345,11 +327,7 @@ mod tests {
         );
         assert_eq!(
             drive_components(r"E:/Program Files/Google"),
-            Some(vec![
-                "E:".to_owned(),
-                "Program Files".to_owned(),
-                "Google".to_owned()
-            ])
+            Some(vec!["E:".to_owned(), "Program Files".to_owned(), "Google".to_owned()])
         );
         for path in [
             r"\\server\share\Program Files",
@@ -374,20 +352,16 @@ mod tests {
 
     impl FakeFs {
         fn dir(mut self, path: &str) -> Self {
-            self.entries
-                .insert(path.to_lowercase(), InstallationEntry::Directory);
+            self.entries.insert(path.to_lowercase(), InstallationEntry::Directory);
             self
         }
         fn file(mut self, path: &str) -> Self {
-            self.entries
-                .insert(path.to_lowercase(), InstallationEntry::File);
+            self.entries.insert(path.to_lowercase(), InstallationEntry::File);
             self
         }
         fn link(mut self, path: &str, target: &str) -> Self {
-            self.entries.insert(
-                path.to_lowercase(),
-                InstallationEntry::Link(target.to_owned()),
-            );
+            self.entries
+                .insert(path.to_lowercase(), InstallationEntry::Link(target.to_owned()));
             self
         }
         /// Directories for `path` and each of its ancestors.
@@ -407,11 +381,7 @@ mod tests {
             if components.len() > 1 {
                 let parent = join_components(&components[..components.len() - 1]);
                 let parent = plain_windows_path(&self.canonical(&parent)?).ok_or("bad parent")?;
-                let real = format!(
-                    r"{}\{}",
-                    parent.trim_end_matches('\\'),
-                    components.last().unwrap()
-                );
+                let real = format!(r"{}\{}", parent.trim_end_matches('\\'), components.last().unwrap());
                 if real.to_lowercase() != path.to_lowercase() {
                     return self.entry(&real);
                 }
@@ -424,8 +394,7 @@ mod tests {
         }
 
         fn canonical(&self, path: &str) -> Result<String, String> {
-            self.resolve(path, 0)
-                .map(|resolved| format!(r"\\?\{resolved}"))
+            self.resolve(path, 0).map(|resolved| format!(r"\\?\{resolved}"))
         }
     }
 
@@ -505,10 +474,7 @@ mod tests {
             &fs,
         ));
         assert_eq!(resolved.executable, CHROME);
-        assert!(resolved
-            .probes
-            .iter()
-            .all(|probe| !probe.path.starts_with(r"\\")));
+        assert!(resolved.probes.iter().all(|probe| !probe.path.starts_with(r"\\")));
     }
 
     #[test]
@@ -538,11 +504,7 @@ mod tests {
                 probe(r"E:\Program Files\Google", true, false),
                 probe(r"E:\Program Files\Google\Chrome", true, false),
                 probe(r"E:\Program Files\Google\Chrome\Application", true, false),
-                probe(
-                    r"E:\Program Files\Google\Chrome\Application\chrome.exe",
-                    false,
-                    false
-                ),
+                probe(r"E:\Program Files\Google\Chrome\Application\chrome.exe", false, false),
             ]
         );
     }
@@ -551,10 +513,7 @@ mod tests {
     fn every_link_in_a_chain_and_each_new_root_are_probed() {
         let fs = FakeFs::default()
             .tree(r"C:\Program Files\Google")
-            .link(
-                r"C:\Program Files\Google\Chrome",
-                r"\??\E:\Apps\Google\Chrome",
-            )
+            .link(r"C:\Program Files\Google\Chrome", r"\??\E:\Apps\Google\Chrome")
             .tree(r"E:\Apps\Google")
             .link(r"E:\Apps\Google\Chrome", r"F:\Program Files\Google\Chrome")
             .tree(r"F:\Program Files\Google\Chrome\Application")
@@ -627,18 +586,12 @@ mod tests {
             .tree(r"C:\Users\Public\Downloads")
             .file(r"C:\Users\Public\Downloads\chrome.exe");
         let reason = untrusted_reason(resolve_installation(CHROME, ROOT, &fs));
-        assert!(
-            reason.contains("does not keep the installation layout"),
-            "{reason}"
-        );
+        assert!(reason.contains("does not keep the installation layout"), "{reason}");
 
         // The file name itself must be kept too.
         let fs = FakeFs::default()
             .tree(r"C:\Program Files\Google\Chrome\Application")
-            .link(
-                CHROME,
-                r"C:\Program Files\Google\Chrome\Application\other.exe",
-            )
+            .link(CHROME, r"C:\Program Files\Google\Chrome\Application\other.exe")
             .file(r"C:\Program Files\Google\Chrome\Application\other.exe");
         untrusted_reason(resolve_installation(CHROME, ROOT, &fs));
     }
@@ -715,25 +668,15 @@ mod tests {
         let fs = FakeFs::default()
             .tree(r"D:\UserControlled")
             .file(r"D:\UserControlled\chrome.exe");
-        untrusted_reason(resolve_installation(
-            r"D:\UserControlled\chrome.exe",
-            ROOT,
-            &fs,
-        ));
+        untrusted_reason(resolve_installation(r"D:\UserControlled\chrome.exe", ROOT, &fs));
         untrusted_reason(resolve_installation(ROOT, ROOT, &fs));
 
         let fs = FakeFs::default().tree(r"C:\Program Files\Google");
-        assert_eq!(
-            resolve_installation(CHROME, ROOT, &fs),
-            InstallationResolution::Missing
-        );
+        assert_eq!(resolve_installation(CHROME, ROOT, &fs), InstallationResolution::Missing);
         let fs = FakeFs::default()
             .tree(r"C:\Program Files\Google\Chrome\Application")
             .tree(CHROME);
-        assert_eq!(
-            resolve_installation(CHROME, ROOT, &fs),
-            InstallationResolution::Missing
-        );
+        assert_eq!(resolve_installation(CHROME, ROOT, &fs), InstallationResolution::Missing);
     }
 
     #[test]

@@ -122,19 +122,14 @@ fn defer_menu_button(
     element_index: Option<usize>,
     element: AXUIElementRef,
 ) -> Option<ToolResult> {
-    if super::set_value::popup_menu_is_open(element)
-        || !crate::key_focus_guard::menu_open_would_raise(pid, window_id)
-    {
+    if super::set_value::popup_menu_is_open(element) || !crate::key_focus_guard::menu_open_would_raise(pid, window_id) {
         return None;
     }
     let policy = user_activity::Policy::DEFAULT;
     match user_activity::wait_until_idle(&policy, crate::focus_arbiter::user_activity) {
         user_activity::Outcome::Idle { .. } => None,
         user_activity::Outcome::Busy { waited } => Some(user_activity::busy_result(
-            &format!(
-                "pressing {}",
-                describe(element_index, "AXMenuButton", &label(element))
-            ),
+            &format!("pressing {}", describe(element_index, "AXMenuButton", &label(element))),
             waited,
             &policy,
         )),
@@ -164,9 +159,7 @@ pub(super) fn background_menu_refusal(
     if unsafe { copy_string_attr(element, "AXRole") }.as_deref() == Some("AXMenuButton") {
         return defer_menu_button(pid, window_id, element_index, element);
     }
-    if let Some(refusal) =
-        super::set_value::background_popup_open_refusal(pid, window_id, element_index, element)
-    {
+    if let Some(refusal) = super::set_value::background_popup_open_refusal(pid, window_id, element_index, element) {
         return Some(refusal);
     }
     // A web page's elements all advertise AXShowMenu, and a right-click there
@@ -174,11 +167,7 @@ pub(super) fn background_menu_refusal(
     // nothing says one opens, so web content keeps its delivery.
     if !context
         || matches!(
-            super::type_text::classify_target_web_area(
-                pid,
-                Some((element as usize, None)),
-                Some(window_id),
-            ),
+            super::type_text::classify_target_web_area(pid, Some((element as usize, None)), Some(window_id),),
             super::type_text::WebAreaClassification::WebContent
         )
         || !unsafe { copy_action_names(element) }
@@ -226,10 +215,7 @@ mod tests {
         );
         assert_eq!(refused.is_error, Some(true));
         let message = text(&refused);
-        assert!(
-            message.contains("[3] AXPopUpButton \"Priority\""),
-            "{message}"
-        );
+        assert!(message.contains("[3] AXPopUpButton \"Priority\""), "{message}");
         assert!(message.contains("\"Low\""), "{message}");
         assert!(message.contains("bring_to_front"), "{message}");
         let data = refused.structured_content.expect("structured");
@@ -251,10 +237,7 @@ mod tests {
             None,
         );
         let message = text(&refused);
-        assert!(
-            message.contains("the AXButton \"Context\" at that point"),
-            "{message}"
-        );
+        assert!(message.contains("the AXButton \"Context\" at that point"), "{message}");
         assert!(message.contains("invoke_menu"), "{message}");
         let data = refused.structured_content.expect("structured");
         assert_eq!(data["reason"], CONTEXT_MENU_WOULD_RAISE);

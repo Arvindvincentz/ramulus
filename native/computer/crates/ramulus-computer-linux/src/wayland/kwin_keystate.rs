@@ -84,18 +84,8 @@ impl Dispatch<wl_registry::WlRegistry, ()> for State {
 }
 
 impl Dispatch<OrgKdeKwinKeystate, ()> for State {
-    fn event(
-        state: &mut Self,
-        _: &OrgKdeKwinKeystate,
-        event: Event,
-        _: &(),
-        _: &Connection,
-        _: &QueueHandle<Self>,
-    ) {
-        let Event::StateChanged {
-            key,
-            state: key_state,
-        } = event;
+    fn event(state: &mut Self, _: &OrgKdeKwinKeystate, event: Event, _: &(), _: &Connection, _: &QueueHandle<Self>) {
+        let Event::StateChanged { key, state: key_state } = event;
         state.locks.apply(key, key_state);
     }
 }

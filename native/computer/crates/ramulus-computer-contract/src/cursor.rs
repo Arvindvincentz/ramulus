@@ -10,18 +10,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 #[derive(
-    Debug,
-    Clone,
-    Copy,
-    Default,
-    Serialize,
-    Deserialize,
-    schemars::JsonSchema,
-    PartialEq,
-    Eq,
-    Hash,
-    PartialOrd,
-    Ord,
+    Debug, Clone, Copy, Default, Serialize, Deserialize, schemars::JsonSchema, PartialEq, Eq, Hash, PartialOrd, Ord,
 )]
 #[serde(rename_all = "snake_case")]
 pub enum CursorAction {
@@ -78,9 +67,7 @@ impl CursorAction {
             Self::Idle => CursorPlayback::Resting,
             Self::Observe | Self::Scroll | Self::Transfer | Self::Record => CursorPlayback::Loop,
             Self::Drag | Self::Text => CursorPlayback::Held,
-            Self::Click | Self::Key | Self::Navigate | Self::App | Self::System => {
-                CursorPlayback::OneShot
-            }
+            Self::Click | Self::Key | Self::Navigate | Self::App | Self::System => CursorPlayback::OneShot,
         }
     }
 
@@ -136,17 +123,7 @@ pub enum CursorTarget {
     Desktop,
 }
 
-#[derive(
-    Debug,
-    Clone,
-    Copy,
-    Default,
-    Serialize,
-    Deserialize,
-    schemars::JsonSchema,
-    PartialEq,
-    Eq,
-)]
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, schemars::JsonSchema, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum CursorReducedMotion {
     #[default]
@@ -155,9 +132,7 @@ pub enum CursorReducedMotion {
     Off,
 }
 
-#[derive(
-    Debug, Clone, Serialize, Deserialize, schemars::JsonSchema, PartialEq, Eq,
-)]
+#[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema, PartialEq, Eq)]
 pub struct CursorThemeSelection {
     pub theme_id: String,
     #[serde(default)]
@@ -167,18 +142,7 @@ pub struct CursorThemeSelection {
 // Trajectory style of the agent cursor. The motion-lab candidate ids are
 // accepted as aliases on input; outputs always use the snake_case names.
 // Variants carry no doc comments so the schema stays a plain string enum.
-#[derive(
-    Debug,
-    Clone,
-    Copy,
-    Default,
-    Serialize,
-    Deserialize,
-    schemars::JsonSchema,
-    PartialEq,
-    Eq,
-    Hash,
-)]
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, schemars::JsonSchema, PartialEq, Eq, Hash)]
 #[serde(rename_all = "snake_case")]
 pub enum CursorMotionStyle {
     #[default]
@@ -233,18 +197,7 @@ impl CursorMotionStyle {
 }
 
 // How long each agent cursor move takes.
-#[derive(
-    Debug,
-    Clone,
-    Copy,
-    Default,
-    Serialize,
-    Deserialize,
-    schemars::JsonSchema,
-    PartialEq,
-    Eq,
-    Hash,
-)]
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, schemars::JsonSchema, PartialEq, Eq, Hash)]
 #[serde(rename_all = "snake_case")]
 pub enum CursorMotionTiming {
     Native,
@@ -321,15 +274,12 @@ impl CursorEffectSetting {
 impl<'de> Deserialize<'de> for CursorEffectSetting {
     fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         let value = Value::deserialize(deserializer)?;
-        Self::from_json(&value).ok_or_else(|| {
-            serde::de::Error::custom(format!("expected on, off or default, got {value}"))
-        })
+        Self::from_json(&value)
+            .ok_or_else(|| serde::de::Error::custom(format!("expected on, off or default, got {value}")))
     }
 }
 
-fn deserialize_present_cursor_effect<'de, D>(
-    deserializer: D,
-) -> Result<Option<CursorEffectSetting>, D::Error>
+fn deserialize_present_cursor_effect<'de, D>(deserializer: D) -> Result<Option<CursorEffectSetting>, D::Error>
 where
     D: serde::Deserializer<'de>,
 {
@@ -338,17 +288,7 @@ where
 
 /// Per-effect overrides for the agent cursor. An omitted field keeps the current setting.
 /// `on` and `off` set it; `default` restores the style default.
-#[derive(
-    Debug,
-    Clone,
-    Copy,
-    Default,
-    Serialize,
-    Deserialize,
-    schemars::JsonSchema,
-    PartialEq,
-    Eq,
-)]
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, schemars::JsonSchema, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct CursorMotionEffects {
     /// Short fading trail behind the cursor.
@@ -394,17 +334,7 @@ pub struct CursorMotionEffects {
 }
 
 /// Effects in use after applying overrides to the style's defaults.
-#[derive(
-    Debug,
-    Clone,
-    Copy,
-    Default,
-    Serialize,
-    Deserialize,
-    schemars::JsonSchema,
-    PartialEq,
-    Eq,
-)]
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, schemars::JsonSchema, PartialEq, Eq)]
 pub struct CursorMotionEffectsOutput {
     pub trail: bool,
     pub glow: bool,
@@ -464,36 +394,28 @@ pub fn classify_cursor_semantics(name: &str, args: &Value) -> Option<CursorSeman
         | "browser_tabs"
         | "browser_get_tabs" => CursorAction::Observe,
 
-        "click"
-        | "double_click"
-        | "right_click"
-        | "browser_click"
-        | "browser_double_click"
-        | "browser_right_click" => CursorAction::Click,
+        "click" | "double_click" | "right_click" | "browser_click" | "browser_double_click" | "browser_right_click" => {
+            CursorAction::Click
+        }
 
         "drag" | "browser_drag" => CursorAction::Drag,
         "scroll" | "browser_scroll" => CursorAction::Scroll,
         "type_text" | "set_value" | "browser_type" | "browser_fill" => CursorAction::Text,
         "press_key" | "hotkey" | "browser_press_key" | "browser_hotkey" => CursorAction::Key,
 
-        "move_cursor" | "browser_navigate" | "browser_go_back" | "browser_go_forward"
-        | "browser_reload" | "browser_new_tab" | "browser_close_tab" | "browser_select_tab" => {
-            CursorAction::Navigate
-        }
+        "move_cursor" | "browser_navigate" | "browser_go_back" | "browser_go_forward" | "browser_reload"
+        | "browser_new_tab" | "browser_close_tab" | "browser_select_tab" => CursorAction::Navigate,
 
-        "launch_app" | "activate_app" | "bring_to_front" | "set_window_frame" | "invoke_menu"
-        | "list_apps" | "list_windows" | "kill_app" | "agent_display" => CursorAction::App,
+        "launch_app" | "activate_app" | "bring_to_front" | "set_window_frame" | "invoke_menu" | "list_apps"
+        | "list_windows" | "kill_app" | "agent_display" => CursorAction::App,
 
         "upload_file" | "download_file" | "copy_file" | "move_file" => CursorAction::Transfer,
 
-        "start_recording" | "stop_recording" | "get_recording_state" | "replay_trajectory" => {
-            CursorAction::Record
-        }
+        "start_recording" | "stop_recording" | "get_recording_state" | "replay_trajectory" => CursorAction::Record,
 
-        "start_session" | "end_session" | "check_permissions" | "get_config" | "set_config"
-        | "health_report" | "browser_prepare" | "browser_close" | "browser_release"
-        | "browser_activate" | "install_ffmpeg" | "install_extension" | "check_update"
-        | "update" => CursorAction::System,
+        "start_session" | "end_session" | "check_permissions" | "get_config" | "set_config" | "health_report"
+        | "browser_prepare" | "browser_close" | "browser_release" | "browser_activate" | "install_ffmpeg"
+        | "install_extension" | "check_update" | "update" => CursorAction::System,
 
         "set_agent_cursor_enabled"
         | "set_agent_cursor_motion"
@@ -507,10 +429,7 @@ pub fn classify_cursor_semantics(name: &str, args: &Value) -> Option<CursorSeman
         Some(CursorTarget::Browser)
     } else if matches!(name, "set_window_frame" | "invoke_menu") {
         Some(CursorTarget::Desktop)
-    } else if args
-        .get("element_token")
-        .is_some_and(|value| !value.is_null())
-    {
+    } else if args.get("element_token").is_some_and(|value| !value.is_null()) {
         Some(CursorTarget::Ax)
     } else if args.get("x").is_some() || args.get("y").is_some() {
         Some(CursorTarget::Pixel)
@@ -528,15 +447,13 @@ pub fn classify_cursor_semantics(name: &str, args: &Value) -> Option<CursorSeman
             _ => None,
         })
         .or_else(|| {
-            args.get("background")
-                .and_then(Value::as_bool)
-                .map(|background| {
-                    if background {
-                        CursorDelivery::Background
-                    } else {
-                        CursorDelivery::Foreground
-                    }
-                })
+            args.get("background").and_then(Value::as_bool).map(|background| {
+                if background {
+                    CursorDelivery::Background
+                } else {
+                    CursorDelivery::Foreground
+                }
+            })
         });
 
     Some(CursorSemantics {
@@ -593,10 +510,7 @@ mod tests {
             })
         );
         assert_eq!(
-            classify_cursor_semantics(
-                "set_window_frame",
-                &json!({"pid": 7, "window_id": 9, "x": 0, "y": 0})
-            ),
+            classify_cursor_semantics("set_window_frame", &json!({"pid": 7, "window_id": 9, "x": 0, "y": 0})),
             Some(CursorSemantics {
                 action: CursorAction::App,
                 delivery: None,
@@ -607,10 +521,7 @@ mod tests {
 
     #[test]
     fn cursor_configuration_does_not_animate_itself() {
-        assert_eq!(
-            classify_cursor_semantics("set_agent_cursor_theme", &json!({})),
-            None
-        );
+        assert_eq!(classify_cursor_semantics("set_agent_cursor_theme", &json!({})), None);
     }
 
     #[test]
@@ -644,17 +555,13 @@ mod tests {
         assert_eq!(CursorEffectSetting::Default.override_value(), None);
 
         let set: CursorMotionEffects =
-            serde_json::from_value(json!({"trail": "off", "ripple": "default", "glow": true}))
-                .unwrap();
+            serde_json::from_value(json!({"trail": "off", "ripple": "default", "glow": true})).unwrap();
         assert_eq!(set.trail, Some(CursorEffectSetting::Off));
         assert_eq!(set.ripple, Some(CursorEffectSetting::Default));
         assert_eq!(set.glow, Some(CursorEffectSetting::On));
         assert!(set.magnet.is_none());
         let omitted: CursorMotionEffects = serde_json::from_value(json!({})).unwrap();
-        assert!(
-            omitted.trail.is_none(),
-            "omitted field must not update an override"
-        );
+        assert!(omitted.trail.is_none(), "omitted field must not update an override");
         let reset: CursorMotionEffects = serde_json::from_value(json!({"trail": null})).unwrap();
         assert_eq!(
             reset.trail,

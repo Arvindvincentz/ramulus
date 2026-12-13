@@ -159,12 +159,7 @@ impl WindowKeyScope {
 /// document is key again. When the previous key window was such a dialog it
 /// is gone now, so key goes to the frontmost window that was on screen
 /// before: its document, which brings the dialog and the window order back.
-fn restore_target(
-    target: u32,
-    previous: Option<u32>,
-    order_before: &[u32],
-    on_screen_now: &[u32],
-) -> Option<u32> {
+fn restore_target(target: u32, previous: Option<u32>, order_before: &[u32], on_screen_now: &[u32]) -> Option<u32> {
     let present = |w: &u32| *w != target && on_screen_now.contains(w);
     previous
         .filter(present)
@@ -221,8 +216,7 @@ impl Drop for WindowKeyScope {
 
 fn set_app_focused_window(pid: pid_t, wid: u32) -> bool {
     use crate::ax::bindings::{
-        ax_get_window_id, copy_ax_windows, AXUIElementCreateApplication,
-        AXUIElementSetAttributeValue,
+        ax_get_window_id, copy_ax_windows, AXUIElementCreateApplication, AXUIElementSetAttributeValue,
     };
     use core_foundation::{
         base::{CFRelease, TCFType},
@@ -285,9 +279,7 @@ pub fn post_window_key_records(pid: pid_t, current: Option<u32>, target: u32) ->
     if !get_process_psn_for_window(target, pid, &mut psn) {
         return false;
     }
-    let send = |record: &[u8; 0xF8]| {
-        note_post_status(unsafe { post(psn.as_ptr() as *const c_void, record.as_ptr()) })
-    };
+    let send = |record: &[u8; 0xF8]| note_post_status(unsafe { post(psn.as_ptr() as *const c_void, record.as_ptr()) });
     let mut ok = true;
     if let Some(current) = defocused(current, target) {
         let mut defocus = focus_record(current);
@@ -411,8 +403,7 @@ type GetConnectionPSNFn = unsafe extern "C" fn(u32, *mut c_void) -> i32;
 /// record is dropped.
 pub const WINDOWSERVER_INVALID_CONNECTION: i32 = 1002;
 
-static WINDOWSERVER_CONNECTION_INVALID: std::sync::atomic::AtomicBool =
-    std::sync::atomic::AtomicBool::new(false);
+static WINDOWSERVER_CONNECTION_INVALID: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 /// Record the status of one `SLPSPostEventRecordTo` and report success. A
 /// 1002 is remembered for the life of the process so tools and `health_report`
@@ -469,10 +460,7 @@ fn ensure_skylight_loaded() {
     LOADED.get_or_init(|| {
         let path = b"/System/Library/PrivateFrameworks/SkyLight.framework/SkyLight\0";
         unsafe {
-            libc::dlopen(
-                path.as_ptr() as *const c_char,
-                libc::RTLD_LAZY | libc::RTLD_GLOBAL,
-            );
+            libc::dlopen(path.as_ptr() as *const c_char, libc::RTLD_LAZY | libc::RTLD_GLOBAL);
         }
     });
 }
@@ -601,10 +589,9 @@ pub fn is_available() -> bool {
 /// `true` when the focus-without-raise SPIs resolved, including either the
 /// modern window-owner PSN lookup or the deprecated pid fallback.
 pub fn is_focus_without_raise_available() -> bool {
-    let has_psn_lookup = (connection_id_fn().is_some()
-        && get_window_owner_fn().is_some()
-        && get_connection_psn_fn().is_some())
-        || get_process_for_pid_fn().is_some();
+    let has_psn_lookup =
+        (connection_id_fn().is_some() && get_window_owner_fn().is_some() && get_connection_psn_fn().is_some())
+            || get_process_for_pid_fn().is_some();
     get_front_process_fn().is_some() && has_psn_lookup && post_event_record_to_fn().is_some()
 }
 
@@ -646,8 +633,7 @@ fn class_responds_to_selector(cls: *mut c_void, sel: *mut c_void) -> bool {
     }
     type RespondsToFn = unsafe extern "C" fn(*mut c_void, *mut c_void) -> bool;
     static SYM: OnceLock<Option<RespondsToFn>> = OnceLock::new();
-    let f =
-        *SYM.get_or_init(|| find_sym(b"class_respondsToSelector\0").map(|p| unsafe { as_fn(p) }));
+    let f = *SYM.get_or_init(|| find_sym(b"class_respondsToSelector\0").map(|p| unsafe { as_fn(p) }));
     match f {
         Some(f) => unsafe { f(cls, sel) },
         None => false,
@@ -780,8 +766,7 @@ pub fn window_parent_id(window_id: u32) -> Option<u32> {
 
     let cid = main_connection_id()?;
     let query_windows: QueryWindows = unsafe { as_fn(find_sym(b"SLSWindowQueryWindows\0")?) };
-    let copy_windows: CopyWindows =
-        unsafe { as_fn(find_sym(b"SLSWindowQueryResultCopyWindows\0")?) };
+    let copy_windows: CopyWindows = unsafe { as_fn(find_sym(b"SLSWindowQueryResultCopyWindows\0")?) };
     let advance: Advance = unsafe { as_fn(find_sym(b"SLSWindowIteratorAdvance\0")?) };
     let parent_of: GetU32 = unsafe { as_fn(find_sym(b"SLSWindowIteratorGetParentID\0")?) };
     let window_of: GetU32 = unsafe { as_fn(find_sym(b"SLSWindowIteratorGetWindowID\0")?) };
@@ -828,8 +813,7 @@ pub(crate) struct SpaceQuery {
 impl SpaceQuery {
     pub(crate) fn new() -> Option<Self> {
         let connection_id = main_connection_id()?;
-        let current_space_id =
-            nonzero_space_id(get_active_space_fn().map(|f| unsafe { f(connection_id) }));
+        let current_space_id = nonzero_space_id(get_active_space_fn().map(|f| unsafe { f(connection_id) }));
         Some(Self {
             connection_id,
             current_space_id,
@@ -855,19 +839,13 @@ impl SpaceQuery {
         let window_number = CFNumber::from(window_id as i64);
         let window_ref = window_number.as_concrete_TypeRef() as *const c_void;
         let windows = CFArray::<CFTypeRef>::from_copyable(&[window_ref]);
-        let result_ptr = unsafe {
-            copy_spaces(
-                self.connection_id,
-                0x7,
-                windows.as_concrete_TypeRef() as *const c_void,
-            )
-        };
+        let result_ptr =
+            unsafe { copy_spaces(self.connection_id, 0x7, windows.as_concrete_TypeRef() as *const c_void) };
         if result_ptr.is_null() {
             return None;
         }
 
-        let result: CFArray<CFTypeRef> =
-            unsafe { CFArray::wrap_under_create_rule(result_ptr as _) };
+        let result: CFArray<CFTypeRef> = unsafe { CFArray::wrap_under_create_rule(result_ptr as _) };
         let mut space_ids = Vec::with_capacity(result.len() as usize);
         for item in result.iter() {
             let item = *item;
@@ -898,10 +876,7 @@ impl SpaceQuery {
         }
         let display = unsafe { CFString::wrap_under_create_rule(display_ptr as _) };
         nonzero_space_id(Some(unsafe {
-            get_current_space(
-                self.connection_id,
-                display.as_concrete_TypeRef() as *const c_void,
-            )
+            get_current_space(self.connection_id, display.as_concrete_TypeRef() as *const c_void)
         }))
     }
 }
@@ -1014,12 +989,7 @@ pub fn key_focus_pid() -> Option<pid_t> {
     let mut psn = [0u8; 8];
     // Room for whatever the second out-parameter holds (a connection id).
     let mut second = [0u64; 2];
-    let err = unsafe {
-        get(
-            psn.as_mut_ptr() as *mut c_void,
-            second.as_mut_ptr() as *mut c_void,
-        )
-    };
+    let err = unsafe { get(psn.as_mut_ptr() as *mut c_void, second.as_mut_ptr() as *mut c_void) };
     if err != 0 || psn == [0u8; 8] {
         return None;
     }
@@ -1050,9 +1020,7 @@ pub fn front_process_pid() -> Option<pid_t> {
 
 /// Whether the key-focus theft SPIs resolve on this system.
 pub fn key_focus_theft_available() -> bool {
-    steal_key_focus_fn().is_some()
-        && release_key_focus_fn().is_some()
-        && main_connection_id().is_some()
+    steal_key_focus_fn().is_some() && release_key_focus_fn().is_some() && main_connection_id().is_some()
 }
 
 /// Steal key focus for this process's own connection and return the theft id.
@@ -1102,11 +1070,7 @@ pub fn activate_without_raise(target_pid: pid_t, target_wid: u32) -> bool {
 
 /// [`activate_without_raise`] with the defocus record to the current front
 /// process made optional (`defocus_front`).
-pub fn activate_without_raise_with(
-    target_pid: pid_t,
-    target_wid: u32,
-    defocus_front: bool,
-) -> bool {
+pub fn activate_without_raise_with(target_pid: pid_t, target_wid: u32, defocus_front: bool) -> bool {
     crate::focus_arbiter::end_detached();
     let post_fn = match post_event_record_to_fn() {
         Some(f) => f,
@@ -1141,13 +1105,12 @@ pub fn activate_without_raise_with(
 
     // Step 3: defocus previous front.
     buf[0x8A] = 0x02;
-    let defocus_ok = !defocus_front
-        || note_post_status(unsafe { post_fn(prev_psn.as_ptr() as *const c_void, buf.as_ptr()) });
+    let defocus_ok =
+        !defocus_front || note_post_status(unsafe { post_fn(prev_psn.as_ptr() as *const c_void, buf.as_ptr()) });
 
     // Step 4: focus target.
     buf[0x8A] = 0x01;
-    let focus_ok =
-        note_post_status(unsafe { post_fn(target_psn.as_ptr() as *const c_void, buf.as_ptr()) });
+    let focus_ok = note_post_status(unsafe { post_fn(target_psn.as_ptr() as *const c_void, buf.as_ptr()) });
 
     defocus_ok && focus_ok
 }
@@ -1198,13 +1161,11 @@ pub fn restore_focus_after_without_raise(
 
     let mut buf = focus_record(target_wid);
     buf[0x8A] = 0x02;
-    let defocus_ok =
-        note_post_status(unsafe { post_fn(target_psn.as_ptr() as *const c_void, buf.as_ptr()) });
+    let defocus_ok = note_post_status(unsafe { post_fn(target_psn.as_ptr() as *const c_void, buf.as_ptr()) });
 
     let mut buf = focus_record(previous_wid);
     buf[0x8A] = 0x01;
-    let focus_ok =
-        note_post_status(unsafe { post_fn(previous_psn.as_ptr() as *const c_void, buf.as_ptr()) });
+    let focus_ok = note_post_status(unsafe { post_fn(previous_psn.as_ptr() as *const c_void, buf.as_ptr()) });
 
     defocus_ok && focus_ok
 }
@@ -1307,11 +1268,9 @@ pub fn key_window_of_pid(pid: pid_t) -> Option<u32> {
 /// Falls back to `GetProcessForPID(pid)` when the SkyLight path fails.
 pub fn get_process_psn_for_window(window_id: u32, pid: libc::pid_t, out_psn: &mut [u8; 8]) -> bool {
     // Try modern path: CGSMainConnectionID → SLSGetWindowOwner → SLSGetConnectionPSN
-    if let (Some(get_owner), Some(get_psn), Some(conn_id_fn)) = (
-        get_window_owner_fn(),
-        get_connection_psn_fn(),
-        connection_id_fn(),
-    ) {
+    if let (Some(get_owner), Some(get_psn), Some(conn_id_fn)) =
+        (get_window_owner_fn(), get_connection_psn_fn(), connection_id_fn())
+    {
         let main_cid = unsafe { conn_id_fn() };
         let mut owner_cid: u32 = 0;
         let ok = unsafe { get_owner(main_cid, window_id, &mut owner_cid) } == 0;
@@ -1418,9 +1377,7 @@ pub fn restore_user_front_and_key(pid: libc::pid_t, preferred_key_wid: Option<u3
         return true;
     }
     if wid.is_none() {
-        if let (Some(set_front), Some(get_pid_psn)) =
-            (set_front_process_fn(), get_process_for_pid_fn())
-        {
+        if let (Some(set_front), Some(get_pid_psn)) = (set_front_process_fn(), get_process_for_pid_fn()) {
             let mut psn = [0u8; 8];
             if unsafe { get_pid_psn(pid, psn.as_mut_ptr() as *mut c_void) } == 0
                 && unsafe { set_front(psn.as_ptr() as *const c_void, 0, 0x200) } == 0
@@ -1432,9 +1389,7 @@ pub fn restore_user_front_and_key(pid: libc::pid_t, preferred_key_wid: Option<u3
     }
     let appkit_ok = unsafe {
         objc2_app_kit::NSRunningApplication::runningApplicationWithProcessIdentifier(pid)
-            .is_some_and(|app| {
-                app.activateWithOptions(objc2_app_kit::NSApplicationActivationOptions(0))
-            })
+            .is_some_and(|app| app.activateWithOptions(objc2_app_kit::NSApplicationActivationOptions(0)))
     };
     skylight_ok || appkit_ok
 }
@@ -1489,8 +1444,7 @@ fn exact_window_key(target_pid: libc::pid_t, target_wid: u32) -> bool {
     }
     for event_kind in [0x01, 0x02] {
         let record = make_key_window_record(target_wid, event_kind);
-        if !note_post_status(unsafe { post(target_psn.as_ptr() as *const c_void, record.as_ptr()) })
-        {
+        if !note_post_status(unsafe { post(target_psn.as_ptr() as *const c_void, record.as_ptr()) }) {
             return false;
         }
     }
@@ -1540,9 +1494,7 @@ fn foreground_turn() -> ForegroundTurn {
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
     HOLDS_FOREGROUND_LOCK.with(|held| held.set(true));
-    ForegroundTurn {
-        _guard: Some(guard),
-    }
+    ForegroundTurn { _guard: Some(guard) }
 }
 
 /// Tool-agnostic foreground-assist: briefly front `window_id`, wait for the
@@ -1677,9 +1629,9 @@ fn focus_failure_hint(pid: libc::pid_t, target_wid: u32) -> String {
         .filter(|focused| !focused.is(target_wid))
         .map(|focused| focused.own);
     focus_failure_hint_from(
-        target.as_ref().map(|window| {
-            window.is_on_screen && window.bounds.width >= 2.0 && window.bounds.height >= 2.0
-        }),
+        target
+            .as_ref()
+            .map(|window| window.is_on_screen && window.bounds.width >= 2.0 && window.bounds.height >= 2.0),
         focused.map(|window_id| {
             let title = crate::windows::describe_window(window_id)
                 .map(|window| window.title)
@@ -1689,18 +1641,13 @@ fn focus_failure_hint(pid: libc::pid_t, target_wid: u32) -> String {
     )
 }
 
-fn focus_failure_hint_from(
-    target_visible: Option<bool>,
-    focused_other: Option<(u32, String)>,
-) -> String {
+fn focus_failure_hint_from(target_visible: Option<bool>, focused_other: Option<(u32, String)>) -> String {
     match (target_visible, focused_other) {
         (Some(false), Some((window_id, title))) => format!(
             ": the target is not a visible window and cannot take keyboard focus; the \
              app's focused window is window_id {window_id} \"{title}\", act on that instead"
         ),
-        (Some(false), None) => {
-            ": the target is not a visible window and cannot take keyboard focus".to_owned()
-        }
+        (Some(false), None) => ": the target is not a visible window and cannot take keyboard focus".to_owned(),
         (_, Some((window_id, title))) => format!(
             ": window_id {window_id} \"{title}\" of the same app holds focus (an open \
              dialog or panel); act on that window_id, or close it first"
@@ -1714,10 +1661,7 @@ fn focus_failure_hint_from(
 /// `target_wid` would type into that sibling instead (#3574). An app that
 /// reports no focused window keeps best-effort delivery.
 pub fn sibling_window_focused(pid: libc::pid_t, target_wid: u32) -> bool {
-    sibling_holds_focus(
-        crate::ax::bindings::focused_window_id_of_pid(pid),
-        target_wid,
-    )
+    sibling_holds_focus(crate::ax::bindings::focused_window_id_of_pid(pid), target_wid)
 }
 
 /// Take the focus from a sibling for `target_wid` by the exact-window
@@ -1747,10 +1691,7 @@ pub fn sibling_focus_refusal(pid: libc::pid_t, target_wid: u32, started: bool) -
     anyhow::anyhow!("{outcome}{}", focus_failure_hint(pid, target_wid))
 }
 
-fn sibling_holds_focus(
-    focused: Option<crate::ax::exact_target::AxWindowId>,
-    target_wid: u32,
-) -> bool {
+fn sibling_holds_focus(focused: Option<crate::ax::exact_target::AxWindowId>, target_wid: u32) -> bool {
     focused.is_some_and(|window| !window.is(target_wid))
 }
 
@@ -1783,8 +1724,7 @@ pub fn with_foreground_hid_activation(
     action: impl FnOnce() -> anyhow::Result<()>,
 ) -> anyhow::Result<()> {
     let _turn = foreground_turn();
-    let set_front = set_front_process_fn()
-        .ok_or_else(|| anyhow::anyhow!("foreground HID delivery is unavailable"))?;
+    let set_front = set_front_process_fn().ok_or_else(|| anyhow::anyhow!("foreground HID delivery is unavailable"))?;
 
     let mut prev_psn = [0u8; 8];
     let prev_ok = get_front_process_fn()
@@ -1800,13 +1740,11 @@ pub fn with_foreground_hid_activation(
 
     // Finder reports no focused window while its inline rename field has the
     // focus; a key sent then goes to that field, which is part of the target.
-    let focused_window_id =
-        crate::ax::bindings::focused_window_id_of_pid(target_pid).or_else(|| {
-            crate::ax::bindings::inline_editor_open(target_pid, target_wid)
-                .then(|| crate::ax::exact_target::AxWindowId::window(target_wid))
-        });
-    if preserves_exact_existing_focus(prev_ok, prev_psn, target_psn, focused_window_id, target_wid)
-    {
+    let focused_window_id = crate::ax::bindings::focused_window_id_of_pid(target_pid).or_else(|| {
+        crate::ax::bindings::inline_editor_open(target_pid, target_wid)
+            .then(|| crate::ax::exact_target::AxWindowId::window(target_wid))
+    });
+    if preserves_exact_existing_focus(prev_ok, prev_psn, target_psn, focused_window_id, target_wid) {
         // Re-activating an already key exact window can clear Chromium's
         // renderer focus even though WindowServer keeps the app frontmost.
         // The AX window proof lets us deliver directly without weakening the
@@ -1879,10 +1817,9 @@ fn preserves_exact_existing_focus(
 #[cfg(test)]
 mod tests {
     use super::{
-        app_activation_record, focus_failure_hint_from, focus_record, foreground_turn,
-        make_key_window_record, note_post_status, preserves_exact_existing_focus,
-        reset_windowserver_connection_invalid_for_test, sibling_holds_focus,
-        windowserver_connection_invalid, WINDOWSERVER_INVALID_CONNECTION,
+        app_activation_record, focus_failure_hint_from, focus_record, foreground_turn, make_key_window_record,
+        note_post_status, preserves_exact_existing_focus, reset_windowserver_connection_invalid_for_test,
+        sibling_holds_focus, windowserver_connection_invalid, WINDOWSERVER_INVALID_CONNECTION,
     };
     use crate::ax::exact_target::AxWindowId;
 
@@ -1918,10 +1855,7 @@ mod tests {
         assert!(sibling_holds_focus(Some(AxWindowId::window(237)), 235));
         assert!(!sibling_holds_focus(Some(AxWindowId::window(235)), 235));
         // A sheet attached to the target answers to the target's id.
-        let sheet = AxWindowId {
-            own: 240,
-            root: 235,
-        };
+        let sheet = AxWindowId { own: 240, root: 235 };
         assert!(!sibling_holds_focus(Some(sheet), 235));
         assert!(!sibling_holds_focus(None, 235));
     }
@@ -2032,9 +1966,7 @@ mod tests {
             Some(AxWindowId::window(41)),
             42
         ));
-        assert!(!preserves_exact_existing_focus(
-            true, target, target, None, 42
-        ));
+        assert!(!preserves_exact_existing_focus(true, target, target, None, 42));
     }
 
     #[test]
@@ -2062,10 +1994,7 @@ mod key_prime_tests {
     /// Sheet 15304 attached to window 167 is the app's focused window.
     fn sheet_focused() -> KeyFocus {
         KeyFocus {
-            window: Some(AxWindowId {
-                own: 15304,
-                root: 167,
-            }),
+            window: Some(AxWindowId { own: 15304, root: 167 }),
             element_window: Some(15304),
         }
     }
@@ -2075,8 +2004,7 @@ mod key_prime_tests {
     #[test]
     fn a_focused_sheet_is_key_for_the_sheet_and_its_window() {
         for target in [167, 15304] {
-            let r =
-                prime_exact_window_key(target, sheet_focused, || panic!("record"), || panic!("ax"));
+            let r = prime_exact_window_key(target, sheet_focused, || panic!("record"), || panic!("ax"));
             assert_eq!(r, Ok(KeyPrime::AlreadyKey), "target {target}");
         }
         // A sibling window of the app is still refused.
@@ -2095,27 +2023,16 @@ mod key_prime_tests {
     fn a_refused_key_names_the_window_that_holds_focus() {
         let base = "window 5 could not be confirmed".to_string();
         let named = super::with_blocker_hint(base.clone(), Some((9, "Tip of the Day")));
-        assert!(
-            named.contains("\"Tip of the Day\" (window_id 9)"),
-            "{named}"
-        );
+        assert!(named.contains("\"Tip of the Day\" (window_id 9)"), "{named}");
         assert!(named.contains("answer it"), "{named}");
         let untitled = super::with_blocker_hint(base.clone(), Some((9, "")));
-        assert!(
-            untitled.contains("untitled window (window_id 9)"),
-            "{untitled}"
-        );
+        assert!(untitled.contains("untitled window (window_id 9)"), "{untitled}");
         assert_eq!(super::with_blocker_hint(base.clone(), None), base);
     }
 
     #[test]
     fn already_key_sends_nothing() {
-        let r = prime_exact_window_key(
-            7,
-            || at(Some(7), Some(7)),
-            || panic!("record"),
-            || panic!("ax"),
-        );
+        let r = prime_exact_window_key(7, || at(Some(7), Some(7)), || panic!("record"), || panic!("ax"));
         assert_eq!(r, Ok(KeyPrime::AlreadyKey));
     }
 

@@ -47,12 +47,7 @@ pub(crate) fn process_start_time_from_stat(stat: &str) -> Option<u64> {
     // `comm` is parenthesized and may contain spaces and closing parentheses.
     // Fields after its final `)` begin with state (field 3); starttime is
     // field 22.
-    stat.rsplit_once(')')?
-        .1
-        .split_whitespace()
-        .nth(19)?
-        .parse()
-        .ok()
+    stat.rsplit_once(')')?.1.split_whitespace().nth(19)?.parse().ok()
 }
 
 /// Kernel start-time token for one PID. Unlike the numeric PID alone, this
@@ -72,13 +67,7 @@ pub(crate) struct ProcessStat {
 
 /// Parse state (field 3) and start time (field 22) from `/proc/<pid>/stat`.
 pub(crate) fn process_stat_from_stat(stat: &str) -> Option<ProcessStat> {
-    let state = stat
-        .rsplit_once(')')?
-        .1
-        .split_whitespace()
-        .next()?
-        .chars()
-        .next()?;
+    let state = stat.rsplit_once(')')?.1.split_whitespace().next()?.chars().next()?;
     Some(ProcessStat {
         state,
         start_time: process_start_time_from_stat(stat)?,
@@ -88,9 +77,9 @@ pub(crate) fn process_stat_from_stat(stat: &str) -> Option<ProcessStat> {
 /// Read one pid's [`ProcessStat`]; `Ok(None)` when no such process exists.
 pub(crate) fn read_process_stat(pid: u32) -> std::io::Result<Option<ProcessStat>> {
     match fs::read_to_string(format!("/proc/{pid}/stat")) {
-        Ok(stat) => process_stat_from_stat(&stat).map(Some).ok_or_else(|| {
-            std::io::Error::new(std::io::ErrorKind::InvalidData, "malformed /proc stat")
-        }),
+        Ok(stat) => process_stat_from_stat(&stat)
+            .map(Some)
+            .ok_or_else(|| std::io::Error::new(std::io::ErrorKind::InvalidData, "malformed /proc stat")),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
         Err(error) => Err(error),
     }
@@ -99,10 +88,7 @@ pub(crate) fn read_process_stat(pid: u32) -> std::io::Result<Option<ProcessStat>
 /// How the process first read as `before` ended, judged from a later read of
 /// the same pid, or `None` while that same instance is still alive. A zombie
 /// has exited and only waits for its parent to reap it.
-pub(crate) fn process_exit_observation(
-    before: ProcessStat,
-    now: Option<ProcessStat>,
-) -> Option<&'static str> {
+pub(crate) fn process_exit_observation(before: ProcessStat, now: Option<ProcessStat>) -> Option<&'static str> {
     match now {
         None => Some("process_absent"),
         Some(now) if now.start_time != before.start_time => Some("pid_reused"),
@@ -124,9 +110,7 @@ impl RunningExecutable {
     /// `.kwin_wayland-w`.
     pub(crate) fn is_system_program(&self, names: &[&str]) -> bool {
         let file = self.path.file_name().and_then(|file| file.to_str());
-        names
-            .iter()
-            .any(|name| self.comm.as_deref() == Some(comm_name(name)))
+        names.iter().any(|name| self.comm.as_deref() == Some(comm_name(name)))
             && names.iter().any(|name| file == Some(*name))
             && self
                 .metadata
@@ -208,12 +192,9 @@ fn mounted_in_our_namespace(fd: std::os::fd::RawFd) -> bool {
         return false;
     };
     fs::read_to_string("/proc/self/mountinfo").is_ok_and(|table| {
-        table.lines().any(|line| {
-            line.split(' ')
-                .next()
-                .and_then(|first| first.parse::<u64>().ok())
-                == Some(id)
-        })
+        table
+            .lines()
+            .any(|line| line.split(' ').next().and_then(|first| first.parse::<u64>().ok()) == Some(id))
     })
 }
 
@@ -305,9 +286,7 @@ pub(crate) mod tests {
         let raw = std::ffi::OsStr::from_bytes(b"/opt/\xff/gnome-shell (deleted)");
         assert_eq!(
             super::path_before_replacement(std::path::Path::new(raw), true),
-            Some(PathBuf::from(std::ffi::OsStr::from_bytes(
-                b"/opt/\xff/gnome-shell"
-            )))
+            Some(PathBuf::from(std::ffi::OsStr::from_bytes(b"/opt/\xff/gnome-shell")))
         );
     }
 
@@ -357,19 +336,14 @@ pub(crate) mod tests {
     /// The child blocks until its stdin closes, which happens when the test
     /// kills it or exits.
     fn block_on_stdin(command: &mut std::process::Command) {
-        command
-            .args(["-c", "read _"])
-            .stdin(std::process::Stdio::piped());
+        command.args(["-c", "read _"]).stdin(std::process::Stdio::piped());
     }
 
     fn wait_for_exec(pid: u32) {
         let ours = std::fs::read_link("/proc/self/exe").expect("our image");
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
         while std::fs::read_link(format!("/proc/{pid}/exe")).is_ok_and(|exe| exe == ours) {
-            assert!(
-                std::time::Instant::now() < deadline,
-                "child {pid} never exec'd"
-            );
+            assert!(std::time::Instant::now() < deadline, "child {pid} never exec'd");
             std::thread::sleep(std::time::Duration::from_millis(5));
         }
         assert!(
@@ -381,18 +355,13 @@ pub(crate) mod tests {
     pub(crate) fn replaced_program(
         name: &str,
         own_mount_namespace: bool,
-    ) -> Option<(
-        ReplacedProgram,
-        super::RunningExecutable,
-        super::RunningExecutable,
-    )> {
+    ) -> Option<(ReplacedProgram, super::RunningExecutable, super::RunningExecutable)> {
         use std::os::unix::process::CommandExt;
         let shell = blocking_program();
         let dir = tempfile::tempdir().expect("temp dir");
         let path = dir.path().join(name);
         std::fs::copy(&shell, &path).expect("copy the shell");
-        std::fs::set_permissions(&path, std::os::unix::fs::PermissionsExt::from_mode(0o755))
-            .expect("chmod copy");
+        std::fs::set_permissions(&path, std::os::unix::fs::PermissionsExt::from_mode(0o755)).expect("chmod copy");
         let mut attempts = 0;
         let child = loop {
             let mut command = std::process::Command::new(&path);
@@ -420,11 +389,7 @@ pub(crate) mod tests {
                 Err(error) => panic!("spawn copy: {error}"),
             }
         };
-        let program = ReplacedProgram {
-            child,
-            path,
-            _dir: dir,
-        };
+        let program = ReplacedProgram { child, path, _dir: dir };
         let pid = program.child.id();
         wait_for_exec(pid);
         let before = super::running_executable(pid).expect("running executable");
@@ -456,10 +421,7 @@ pub(crate) mod tests {
             metadata: Some(metadata.clone()),
         };
         let names = ["kwin_wayland", ".kwin_wayland-wrapped"];
-        assert!(
-            kwin(".kwin_wayland-w", "/nix/store/x/bin/.kwin_wayland-wrapped")
-                .is_system_program(&names)
-        );
+        assert!(kwin(".kwin_wayland-w", "/nix/store/x/bin/.kwin_wayland-wrapped").is_system_program(&names));
         assert!(kwin("kwin_wayland", "/usr/bin/kwin_wayland").is_system_program(&names));
         assert!(!kwin("kwin_wayland", "/usr/bin/kwin_x11").is_system_program(&names));
         assert!(!kwin("sh", "/usr/bin/kwin_wayland").is_system_program(&names));
@@ -470,14 +432,8 @@ pub(crate) mod tests {
         use std::os::unix::fs::MetadataExt;
         let (program, before, after) = replaced_program("gnome-shell", false).expect("spawn");
         assert_eq!(before.comm.as_deref(), Some("gnome-shell"));
-        assert_eq!(
-            before.is_system_program(&["gnome-shell"]),
-            root_owned_copy()
-        );
-        assert_eq!(
-            after.path, program.path,
-            "the deleted suffix must be dropped"
-        );
+        assert_eq!(before.is_system_program(&["gnome-shell"]), root_owned_copy());
+        assert_eq!(after.path, program.path, "the deleted suffix must be dropped");
         let meta = after.metadata.as_ref().expect("running image metadata");
         assert_eq!(meta.nlink(), 0);
         assert_eq!(after.is_system_program(&["gnome-shell"]), root_owned_copy());
@@ -490,10 +446,7 @@ pub(crate) mod tests {
             eprintln!("skipped: creating a mount namespace needs root or `unshare -r`");
             return;
         };
-        assert_eq!(
-            before.is_system_program(&["gnome-shell"]),
-            root_owned_copy()
-        );
+        assert_eq!(before.is_system_program(&["gnome-shell"]), root_owned_copy());
         assert!(after.metadata.is_none());
         assert!(!after.is_system_program(&["gnome-shell"]));
     }
@@ -507,11 +460,7 @@ pub(crate) mod tests {
         let dir = tempfile::tempdir().expect("temp dir");
         let program = dir.path().join("program");
         std::fs::copy(&shell, &program).expect("copy the shell");
-        std::fs::set_permissions(
-            &program,
-            std::os::unix::fs::PermissionsExt::from_mode(0o755),
-        )
-        .expect("chmod copy");
+        std::fs::set_permissions(&program, std::os::unix::fs::PermissionsExt::from_mode(0o755)).expect("chmod copy");
         let image = std::fs::File::open(&program).expect("open the program in our namespace");
         let fd = image.as_raw_fd();
         let alias = dir.path().join("gnome-shell");
@@ -522,9 +471,7 @@ pub(crate) mod tests {
             block_on_stdin(&mut command);
             unsafe {
                 command.pre_exec(move || {
-                    if libc::fcntl(fd, libc::F_SETFD, 0) != 0
-                        || libc::unshare(libc::CLONE_NEWNS) != 0
-                    {
+                    if libc::fcntl(fd, libc::F_SETFD, 0) != 0 || libc::unshare(libc::CLONE_NEWNS) != 0 {
                         return Err(std::io::Error::last_os_error());
                     }
                     Ok(())
@@ -549,8 +496,7 @@ pub(crate) mod tests {
         std::fs::remove_file(&program).expect("delete the program");
         let judged = super::running_executable(pid).expect("running executable");
         let comm = std::fs::read_to_string(format!("/proc/{pid}/comm")).expect("child comm");
-        let theirs =
-            std::fs::read_link(format!("/proc/{pid}/ns/mnt")).expect("child mount namespace");
+        let theirs = std::fs::read_link(format!("/proc/{pid}/ns/mnt")).expect("child mount namespace");
         let ours = std::fs::read_link("/proc/self/ns/mnt").expect("our mount namespace");
         let exe = std::fs::OpenOptions::new()
             .read(true)
@@ -560,14 +506,8 @@ pub(crate) mod tests {
         let image_mount_is_ours = super::mounted_in_our_namespace(exe.as_raw_fd());
         drop(child);
         assert_eq!(comm.trim(), "gnome-shell");
-        assert_ne!(
-            theirs, ours,
-            "the child must run in its own mount namespace"
-        );
-        assert!(
-            image_mount_is_ours,
-            "the image must come from one of our mounts"
-        );
+        assert_ne!(theirs, ours, "the child must run in its own mount namespace");
+        assert!(image_mount_is_ours, "the image must come from one of our mounts");
         assert!(judged.metadata.is_none());
         assert!(!judged.is_system_program(&["gnome-shell"]));
     }
@@ -583,8 +523,7 @@ pub(crate) mod tests {
         let impostor = dir.path().join("impostor");
         for path in [&trusted, &impostor] {
             std::fs::copy(&shell, path).expect("copy the shell");
-            std::fs::set_permissions(path, std::os::unix::fs::PermissionsExt::from_mode(0o755))
-                .expect("chmod copy");
+            std::fs::set_permissions(path, std::os::unix::fs::PermissionsExt::from_mode(0o755)).expect("chmod copy");
         }
         let target = CString::new(trusted.as_os_str().as_bytes()).unwrap();
         let source = CString::new(impostor.as_os_str().as_bytes()).unwrap();
@@ -633,10 +572,7 @@ pub(crate) mod tests {
         wait_for_exec(child.0.id());
         let judged = super::running_executable(child.0.id()).expect("running executable");
         drop(child);
-        assert_eq!(
-            judged.path, trusted,
-            "the kernel reports the mounted-over path"
-        );
+        assert_eq!(judged.path, trusted, "the kernel reports the mounted-over path");
         assert!(judged.metadata.is_none());
         assert!(!judged.is_system_program(&["gnome-shell"]));
     }
@@ -652,8 +588,7 @@ pub(crate) mod tests {
         let program = dir.path().join("program");
         for path in [&named, &program] {
             std::fs::copy(&shell, path).expect("copy the shell");
-            std::fs::set_permissions(path, std::os::unix::fs::PermissionsExt::from_mode(0o755))
-                .expect("chmod copy");
+            std::fs::set_permissions(path, std::os::unix::fs::PermissionsExt::from_mode(0o755)).expect("chmod copy");
         }
         let spawn = |command: &mut std::process::Command| {
             let mut attempts = 0;
@@ -706,8 +641,7 @@ pub(crate) mod tests {
         wait_for_exec(helper.0.id());
         let alias_dir = tempfile::tempdir().expect("temp dir");
         let alias = alias_dir.path().join("gnome-shell");
-        std::os::unix::fs::symlink(format!("/proc/{}/exe", helper.0.id()), &alias)
-            .expect("symlink");
+        std::os::unix::fs::symlink(format!("/proc/{}/exe", helper.0.id()), &alias).expect("symlink");
         let mut runner = std::process::Command::new(&alias);
         block_on_stdin(&mut runner);
         let runner = Reaped(spawn(&mut runner).expect("run through the helper's mount"));
@@ -717,20 +651,14 @@ pub(crate) mod tests {
         let judged = super::running_executable(pid).expect("running executable");
         let comm = std::fs::read_to_string(format!("/proc/{pid}/comm")).expect("runner comm");
         let raw = std::fs::read_link(format!("/proc/{pid}/exe")).expect("runner image");
-        let theirs =
-            std::fs::read_link(format!("/proc/{pid}/ns/mnt")).expect("runner mount namespace");
+        let theirs = std::fs::read_link(format!("/proc/{pid}/ns/mnt")).expect("runner mount namespace");
         let ours = std::fs::read_link("/proc/self/ns/mnt").expect("our mount namespace");
         let runner_in_our_namespace = theirs == ours;
         drop((runner, helper));
         assert_eq!(comm.trim(), "gnome-shell");
+        assert!(runner_in_our_namespace, "the runner must share the driver's namespace");
         assert!(
-            runner_in_our_namespace,
-            "the runner must share the driver's namespace"
-        );
-        assert!(
-            raw.as_os_str()
-                .as_bytes()
-                .ends_with(b"gnome-shell (deleted)"),
+            raw.as_os_str().as_bytes().ends_with(b"gnome-shell (deleted)"),
             "the kernel reports the private mount's name: {raw:?}"
         );
         assert!(judged.metadata.is_none());
@@ -743,51 +671,28 @@ pub(crate) mod tests {
         fields.extend((4..=21).map(|field| field.to_string()));
         fields.push("987654".to_owned());
         let fields = fields.join(" ");
-        for comm in [
-            "fixture with spaces",
-            "name with ) parentheses",
-            "ends with )",
-        ] {
+        for comm in ["fixture with spaces", "name with ) parentheses", "ends with )"] {
             let stat = format!("42 ({comm}) {fields} 23");
-            assert_eq!(
-                super::process_start_time_from_stat(&stat),
-                Some(987654),
-                "{comm}"
-            );
+            assert_eq!(super::process_start_time_from_stat(&stat), Some(987654), "{comm}");
         }
         assert_eq!(super::process_start_time_from_stat("bad"), None);
-        assert_eq!(
-            super::process_start_time_from_stat("42 (short) S 1 2"),
-            None
-        );
+        assert_eq!(super::process_start_time_from_stat("42 (short) S 1 2"), None);
     }
 
     #[test]
     fn exit_observation_tells_the_same_live_instance_from_its_end() {
-        let stat = |state| super::ProcessStat {
-            state,
-            start_time: 7,
-        };
+        let stat = |state| super::ProcessStat { state, start_time: 7 };
         let parsed = super::process_stat_from_stat(&format!(
             "42 (a) b) S {} 7 23",
-            (4..=21)
-                .map(|f| f.to_string())
-                .collect::<Vec<_>>()
-                .join(" ")
+            (4..=21).map(|f| f.to_string()).collect::<Vec<_>>().join(" ")
         ));
         assert_eq!(parsed, Some(stat('S')));
-        assert_eq!(
-            super::process_exit_observation(stat('S'), Some(stat('R'))),
-            None
-        );
+        assert_eq!(super::process_exit_observation(stat('S'), Some(stat('R'))), None);
         assert_eq!(
             super::process_exit_observation(stat('S'), Some(stat('Z'))),
             Some("zombie")
         );
-        assert_eq!(
-            super::process_exit_observation(stat('S'), None),
-            Some("process_absent")
-        );
+        assert_eq!(super::process_exit_observation(stat('S'), None), Some("process_absent"));
         let reused = super::ProcessStat {
             state: 'S',
             start_time: 8,
@@ -800,9 +705,7 @@ pub(crate) mod tests {
 
     #[test]
     fn process_states_fail_closed() {
-        assert!(super::is_process_live_state(
-            "Name:\ttest\nState:\tR (running)\n"
-        ));
+        assert!(super::is_process_live_state("Name:\ttest\nState:\tR (running)\n"));
         assert!(super::is_process_live_state("State:\tS (sleeping)"));
         assert!(!super::is_process_live_state("State:\tZ (zombie)"));
         assert!(!super::is_process_live_state("State:\tX (dead)"));
@@ -813,11 +716,7 @@ pub(crate) mod tests {
     #[test]
     fn real_zombie_is_not_live_and_disappears_after_reaping() {
         let child = unsafe { libc::fork() };
-        assert!(
-            child >= 0,
-            "fork failed: {}",
-            std::io::Error::last_os_error()
-        );
+        assert!(child >= 0, "fork failed: {}", std::io::Error::last_os_error());
         if child == 0 {
             unsafe { libc::_exit(0) };
         }

@@ -19,8 +19,7 @@ use std::time::{Duration, Instant};
 
 use windows::core::{HRESULT, PCWSTR};
 use windows::Win32::Foundation::{
-    ERROR_BROKEN_PIPE, ERROR_IO_PENDING, ERROR_OPERATION_ABORTED, HANDLE, WAIT_OBJECT_0,
-    WAIT_TIMEOUT, WIN32_ERROR,
+    ERROR_BROKEN_PIPE, ERROR_IO_PENDING, ERROR_OPERATION_ABORTED, HANDLE, WAIT_OBJECT_0, WAIT_TIMEOUT, WIN32_ERROR,
 };
 use windows::Win32::Storage::FileSystem::{ReadFile, WriteFile, FILE_FLAG_OVERLAPPED};
 use windows::Win32::System::Pipes::{WaitNamedPipeW, NMPWAIT_NOWAIT};
@@ -97,8 +96,7 @@ impl PipeStream {
         let waited = loop {
             let left = give_up.saturating_duration_since(Instant::now());
             // SAFETY: `event` stays open for the whole wait.
-            let waited =
-                unsafe { WaitForSingleObject(HANDLE(event.as_raw_handle()), wait_ms(left)) };
+            let waited = unsafe { WaitForSingleObject(HANDLE(event.as_raw_handle()), wait_ms(left)) };
             if waited != WAIT_TIMEOUT || left.is_zero() {
                 break waited;
             }
@@ -208,10 +206,7 @@ mod tests {
     #[tokio::test(flavor = "multi_thread")]
     async fn a_stalled_read_times_out_and_a_later_read_still_gets_the_reply() {
         let name = pipe_name("stalled-read");
-        let server = ServerOptions::new()
-            .first_pipe_instance(true)
-            .create(&name)
-            .unwrap();
+        let server = ServerOptions::new().first_pipe_instance(true).create(&name).unwrap();
         let (release_tx, release_rx) = tokio::sync::oneshot::channel::<()>();
         let served = tokio::spawn(async move {
             let mut server = server;
@@ -226,17 +221,13 @@ mod tests {
             let mut client = PipeStream::connect(&name).unwrap();
             let mut buffer = [0_u8; 16];
             let started = Instant::now();
-            let error = client
-                .read_within(&mut buffer, Duration::from_millis(200))
-                .unwrap_err();
+            let error = client.read_within(&mut buffer, Duration::from_millis(200)).unwrap_err();
             assert_eq!(error.kind(), std::io::ErrorKind::TimedOut);
             assert!(started.elapsed() >= Duration::from_millis(200));
             assert!(started.elapsed() < Duration::from_secs(5));
 
             release_tx.send(()).unwrap();
-            let read = client
-                .read_within(&mut buffer, Duration::from_secs(5))
-                .unwrap();
+            let read = client.read_within(&mut buffer, Duration::from_secs(5)).unwrap();
             assert_eq!(&buffer[..read], b"late\n");
         })
         .await
@@ -247,10 +238,7 @@ mod tests {
     #[tokio::test(flavor = "multi_thread")]
     async fn a_closed_server_reads_as_eof_and_fails_writes() {
         let name = pipe_name("closed");
-        let server = ServerOptions::new()
-            .first_pipe_instance(true)
-            .create(&name)
-            .unwrap();
+        let server = ServerOptions::new().first_pipe_instance(true).create(&name).unwrap();
         let served = tokio::spawn(async move {
             let mut server = server;
             server.connect().await.unwrap();
@@ -262,10 +250,7 @@ mod tests {
             let mut received = Vec::new();
             let mut buffer = [0_u8; 16];
             loop {
-                match client
-                    .read_within(&mut buffer, Duration::from_secs(5))
-                    .unwrap()
-                {
+                match client.read_within(&mut buffer, Duration::from_secs(5)).unwrap() {
                     0 => break,
                     read => received.extend_from_slice(&buffer[..read]),
                 }
@@ -281,10 +266,7 @@ mod tests {
     #[tokio::test(flavor = "multi_thread")]
     async fn a_stalling_server_hits_the_deadline() {
         let name = pipe_name("stalled-reply");
-        let server = ServerOptions::new()
-            .first_pipe_instance(true)
-            .create(&name)
-            .unwrap();
+        let server = ServerOptions::new().first_pipe_instance(true).create(&name).unwrap();
         let (release_tx, release_rx) = tokio::sync::oneshot::channel::<()>();
         let served = tokio::spawn(async move {
             server.connect().await.unwrap();
@@ -306,10 +288,7 @@ mod tests {
         })
         .await
         .unwrap();
-        assert!(
-            matches!(error, ExchangeError::TimedOut { received: 6 }),
-            "{error:?}"
-        );
+        assert!(matches!(error, ExchangeError::TimedOut { received: 6 }), "{error:?}");
         assert!(elapsed >= Duration::from_millis(300));
         assert!(elapsed < Duration::from_millis(500));
         release_tx.send(()).unwrap();
@@ -319,10 +298,7 @@ mod tests {
     #[tokio::test(flavor = "multi_thread")]
     async fn a_server_that_never_reads_hits_the_write_deadline() {
         let name = pipe_name("full");
-        let server = ServerOptions::new()
-            .first_pipe_instance(true)
-            .create(&name)
-            .unwrap();
+        let server = ServerOptions::new().first_pipe_instance(true).create(&name).unwrap();
         let (release_tx, release_rx) = tokio::sync::oneshot::channel::<()>();
         let served = tokio::spawn(async move {
             server.connect().await.unwrap();
@@ -352,21 +328,14 @@ mod tests {
     #[tokio::test(flavor = "multi_thread")]
     async fn a_poll_slice_that_expires_keeps_waiting_and_keeps_what_follows_the_reply() {
         let name = pipe_name("poll-slice");
-        let server = ServerOptions::new()
-            .first_pipe_instance(true)
-            .create(&name)
-            .unwrap();
+        let server = ServerOptions::new().first_pipe_instance(true).create(&name).unwrap();
         let served = tokio::spawn(async move {
             server.connect().await.unwrap();
             let mut server = BufReader::new(server);
             let mut request = String::new();
             server.read_line(&mut request).await.unwrap();
             tokio::time::sleep(Duration::from_millis(120)).await;
-            server
-                .get_mut()
-                .write_all(b"first\nsecond\n")
-                .await
-                .unwrap();
+            server.get_mut().write_all(b"first\nsecond\n").await.unwrap();
             let mut rest = Vec::new();
             server.read_to_end(&mut rest).await.unwrap();
         });
@@ -388,18 +357,13 @@ mod tests {
     #[tokio::test(flavor = "multi_thread")]
     async fn a_connect_retries_only_within_its_budget() {
         let name = pipe_name("late");
-        let error = LocalIpcStream::connect(&name, ConnectPolicy::ONCE)
-            .await
-            .unwrap_err();
+        let error = LocalIpcStream::connect(&name, ConnectPolicy::ONCE).await.unwrap_err();
         assert_eq!(error.kind(), std::io::ErrorKind::NotFound);
 
         let late = name.clone();
         let served = tokio::spawn(async move {
             tokio::time::sleep(Duration::from_millis(150)).await;
-            let server = ServerOptions::new()
-                .first_pipe_instance(true)
-                .create(&late)
-                .unwrap();
+            let server = ServerOptions::new().first_pipe_instance(true).create(&late).unwrap();
             server.connect().await.unwrap();
         });
         let policy = ConnectPolicy {

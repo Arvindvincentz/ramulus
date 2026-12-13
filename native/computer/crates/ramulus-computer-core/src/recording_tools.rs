@@ -195,11 +195,11 @@ impl Tool for StartRecordingTool {
         // (session_end) only stops the recording its own session started.
         let owner = args.opt_str("_session_id");
 
-        let state_budget = args.bool_or("include_accessibility_tree", true).then(|| {
-            crate::recording::StateCaptureBudget {
-                timeout_ms: crate::tool_schema::resolve_timeout_ms(args.get("state_timeout_ms")),
-            }
-        });
+        let state_budget =
+            args.bool_or("include_accessibility_tree", true)
+                .then(|| crate::recording::StateCaptureBudget {
+                    timeout_ms: crate::tool_schema::resolve_timeout_ms(args.get("state_timeout_ms")),
+                });
 
         let redactions = match parse_redact_values(args.get("redact_values")) {
             Ok(redactions) => redactions,
@@ -333,7 +333,8 @@ impl Tool for GetRecordingStateTool {
                 for the next turn folder that will be written. Counter increments on every \
                 recorded action tool call and resets to 1 each time recording is \
                 (re-)enabled.\n\n\
-                Pure read-only.".into(),
+                Pure read-only."
+                .into(),
             input_schema: json!({ "type": "object", "properties": {}, "additionalProperties": false }),
             read_only: true,
             destructive: false,
@@ -441,10 +442,7 @@ impl Tool for ReplayTrajectoryTool {
         };
 
         if !dir.exists() {
-            return ToolResult::error(format!(
-                "Trajectory directory does not exist: {}",
-                dir.display()
-            ));
+            return ToolResult::error(format!("Trajectory directory does not exist: {}", dir.display()));
         }
 
         // Collect and sort turn-NNNNN directories.
@@ -465,10 +463,7 @@ impl Tool for ReplayTrajectoryTool {
         turn_dirs.sort();
 
         if turn_dirs.is_empty() {
-            return ToolResult::error(format!(
-                "No turn-NNNNN folders found under {}",
-                dir.display()
-            ));
+            return ToolResult::error(format!("No turn-NNNNN folders found under {}", dir.display()));
         }
 
         // Actions are read only from inside the trajectory directory, the
@@ -476,18 +471,12 @@ impl Tool for ReplayTrajectoryTool {
         // elsewhere is reported as a failed turn instead of being followed.
         let canonical_dir = match std::fs::canonicalize(&dir) {
             Ok(path) => path,
-            Err(error) => {
-                return ToolResult::error(format!(
-                    "Trajectory directory could not be resolved: {error}"
-                ))
-            }
+            Err(error) => return ToolResult::error(format!("Trajectory directory could not be resolved: {error}")),
         };
 
         let registry = match self.registry.lock().unwrap().upgrade() {
             Some(r) => r,
-            None => {
-                return ToolResult::error("Replay not available: registry not initialised yet.")
-            }
+            None => return ToolResult::error("Replay not available: registry not initialised yet."),
         };
 
         let mut attempted = 0u32;
@@ -497,34 +486,28 @@ impl Tool for ReplayTrajectoryTool {
         let mut first_failure: Option<(String, String, String)> = None;
 
         for turn_dir in &turn_dirs {
-            let turn_name = turn_dir
-                .file_name()
-                .and_then(|n| n.to_str())
-                .unwrap_or("?")
-                .to_owned();
+            let turn_name = turn_dir.file_name().and_then(|n| n.to_str()).unwrap_or("?").to_owned();
 
             let action_path = turn_dir.join("action.json");
-            let (tool_name, tool_args) = match read_contained_action(&action_path, &canonical_dir)
-                .and_then(|text| parse_action_text(&text))
-            {
-                Ok(v) => v,
-                Err(e) => {
-                    failed += 1;
-                    if first_failure.is_none() {
-                        first_failure =
-                            Some((turn_name.clone(), "action.json".into(), e.to_string()));
+            let (tool_name, tool_args) =
+                match read_contained_action(&action_path, &canonical_dir).and_then(|text| parse_action_text(&text)) {
+                    Ok(v) => v,
+                    Err(e) => {
+                        failed += 1;
+                        if first_failure.is_none() {
+                            first_failure = Some((turn_name.clone(), "action.json".into(), e.to_string()));
+                        }
+                        turns_json.push(json!({
+                            "turn": turn_name,
+                            "ok": false,
+                            "parse_error": e.to_string()
+                        }));
+                        if stop_on_error {
+                            break;
+                        }
+                        continue;
                     }
-                    turns_json.push(json!({
-                        "turn": turn_name,
-                        "ok": false,
-                        "parse_error": e.to_string()
-                    }));
-                    if stop_on_error {
-                        break;
-                    }
-                    continue;
-                }
-            };
+                };
 
             attempted += 1;
             let result = registry.invoke(&tool_name, tool_args).await;
@@ -567,9 +550,8 @@ impl Tool for ReplayTrajectoryTool {
         }
 
         let dir_name = dir.file_name().and_then(|n| n.to_str()).unwrap_or("?");
-        let mut summary_text = format!(
-            "replay {dir_name}: attempted={attempted} succeeded={succeeded} failed={failed}"
-        );
+        let mut summary_text =
+            format!("replay {dir_name}: attempted={attempted} succeeded={succeeded} failed={failed}");
         if let Some((ref turn, ref tool, _)) = first_failure {
             summary_text.push_str(&format!(" first_failure={turn}:{tool}"));
         }
@@ -622,19 +604,13 @@ fn parse_redact_values(value: Option<&Value>) -> Result<crate::recording::Redact
         .as_array()
         .ok_or_else(|| "`redact_values` must be an array of strings.".to_owned())?;
     if items.len() > REDACT_VALUES_MAX {
-        return Err(format!(
-            "`redact_values` accepts at most {REDACT_VALUES_MAX} values."
-        ));
+        return Err(format!("`redact_values` accepts at most {REDACT_VALUES_MAX} values."));
     }
     let mut values = Vec::with_capacity(items.len());
     for (index, item) in items.iter().enumerate() {
         match item.as_str() {
             Some(text) if !text.is_empty() => values.push(text.to_owned()),
-            _ => {
-                return Err(format!(
-                    "`redact_values[{index}]` must be a non-empty string."
-                ))
-            }
+            _ => return Err(format!("`redact_values[{index}]` must be a non-empty string.")),
         }
     }
     Ok(crate::recording::Redactions::new(values))
@@ -644,10 +620,7 @@ fn parse_redact_values(value: Option<&Value>) -> Result<crate::recording::Redact
 /// A missing file fails closed. The path is resolved, required to stay in
 /// the directory, and then opened without following a final link, so the
 /// bytes parsed come from a file inside the approved scope.
-fn read_contained_action(
-    path: &std::path::Path,
-    canonical_dir: &std::path::Path,
-) -> anyhow::Result<String> {
+fn read_contained_action(path: &std::path::Path, canonical_dir: &std::path::Path) -> anyhow::Result<String> {
     use std::io::Read;
     match std::fs::symlink_metadata(path) {
         Ok(_) => {}
@@ -772,23 +745,21 @@ impl Tool for InstallFfmpegTool {
         }
 
         let display = plan.display();
-        let result =
-            tokio::task::spawn_blocking(move || crate::ffmpeg_install::run_install(&plan)).await;
+        let result = tokio::task::spawn_blocking(move || crate::ffmpeg_install::run_install(&plan)).await;
         match result {
             Ok(Ok((cmd_ok, output))) => match crate::video_ffmpeg::find_ffmpeg() {
-                Some(path) => ToolResult::text(format!("✅ ffmpeg installed via `{display}`."))
-                    .with_structured(json!({
+                Some(path) => {
+                    ToolResult::text(format!("✅ ffmpeg installed via `{display}`.")).with_structured(json!({
                         "installed": true, "ran": true,
                         "command": display, "path": path.display().to_string()
-                    })),
+                    }))
+                }
                 None => ToolResult::error(format!(
                     "Ran the install command but ffmpeg is still not found.\n\
                      Command: {display}\ncommand_succeeded={cmd_ok}\nOutput tail:\n{output}"
                 )),
             },
-            Ok(Err(e)) => {
-                ToolResult::error(format!("ffmpeg install failed: {e}\nCommand: {display}"))
-            }
+            Ok(Err(e)) => ToolResult::error(format!("ffmpeg install failed: {e}\nCommand: {display}")),
             Err(e) => ToolResult::error(format!("install task error: {e}")),
         }
     }
@@ -810,16 +781,10 @@ mod tests {
         let dir = directory.path().to_str().unwrap();
         for (args, expected) in [
             (json!({"output_dir": dir}), Some(1000)),
-            (
-                json!({"output_dir": dir, "state_timeout_ms": 250}),
-                Some(250),
-            ),
+            (json!({"output_dir": dir, "state_timeout_ms": 250}), Some(250)),
             // Clamped to the shared timeout_ms bounds.
             (json!({"output_dir": dir, "state_timeout_ms": 1}), Some(100)),
-            (
-                json!({"output_dir": dir, "include_accessibility_tree": false}),
-                None,
-            ),
+            (json!({"output_dir": dir, "include_accessibility_tree": false}), None),
         ] {
             let result = tool.invoke(args.clone()).await;
             assert_ne!(result.is_error, Some(true), "{args}");
@@ -854,14 +819,8 @@ mod tests {
         let directory = tempfile::tempdir().unwrap();
         let dir = directory.path().to_str().unwrap();
 
-        for bad in [
-            json!("hunter2-Secret"),
-            json!(["hunter2-Secret", ""]),
-            json!([7]),
-        ] {
-            let result = tool
-                .invoke(json!({"output_dir": dir, "redact_values": bad}))
-                .await;
+        for bad in [json!("hunter2-Secret"), json!(["hunter2-Secret", ""]), json!([7])] {
+            let result = tool.invoke(json!({"output_dir": dir, "redact_values": bad})).await;
             assert_eq!(result.is_error, Some(true), "{bad}");
             let text = serde_json::to_string(&result.content).unwrap();
             assert!(!text.contains("hunter2-Secret"), "{text}");

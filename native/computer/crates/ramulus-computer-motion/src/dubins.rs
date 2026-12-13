@@ -106,11 +106,7 @@ impl PlannedPath {
                 y += th.sin() * len;
             } else {
                 let dth = (len / r) * if seg == SegType::L { 1.0 } else { -1.0 };
-                let perp = if seg == SegType::L {
-                    PI / 2.0
-                } else {
-                    -PI / 2.0
-                };
+                let perp = if seg == SegType::L { PI / 2.0 } else { -PI / 2.0 };
                 let cx = x + (th + perp).cos() * r;
                 let cy = y + (th + perp).sin() * r;
                 let ang = (y - cy).atan2(x - cx);
@@ -321,9 +317,7 @@ fn plan_dubins(
     let b = mod2pi(th1 - theta);
 
     type DubinsSolver = fn(f64, f64, f64) -> Option<DubinsSol>;
-    let solvers: [DubinsSolver; 6] = [
-        dubins_lsl, dubins_rsr, dubins_lsr, dubins_rsl, dubins_rlr, dubins_lrl,
-    ];
+    let solvers: [DubinsSolver; 6] = [dubins_lsl, dubins_rsr, dubins_lsr, dubins_rsl, dubins_rlr, dubins_lrl];
 
     let mut best_len = f64::INFINITY;
     let mut best: Option<DubinsSol> = None;

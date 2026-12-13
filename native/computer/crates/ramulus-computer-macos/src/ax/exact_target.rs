@@ -11,14 +11,12 @@
 //! bounded and fail closed — an unreadable fact never unlocks a route.
 
 use core_foundation::base::{CFRelease, CFTypeRef};
-use ramulus_computer_core::background_input::{
-    BackgroundTargetFacts, ElementAncestry, WindowServerOwnership,
-};
+use ramulus_computer_core::background_input::{BackgroundTargetFacts, ElementAncestry, WindowServerOwnership};
 
 use super::bindings::{
-    attr_is_absent, ax_get_window_id, copy_ax_windows, copy_ax_windows_including, copy_bool_attr,
-    copy_children, copy_children_limited, copy_element_attr, copy_string_attr,
-    focused_element_of_pid, AXUIElementCreateApplication, AXUIElementRef,
+    attr_is_absent, ax_get_window_id, copy_ax_windows, copy_ax_windows_including, copy_bool_attr, copy_children,
+    copy_children_limited, copy_element_attr, copy_string_attr, focused_element_of_pid, AXUIElementCreateApplication,
+    AXUIElementRef,
 };
 use super::snapshot::RetainedElement;
 use crate::windows::{describe_window, resolve_window_owner, WindowOwner};
@@ -298,11 +296,7 @@ fn parent_of(element: &RetainedElement) -> Option<RetainedElement> {
 /// A Mac Catalyst pop-up's menu has this shape: it is its own WindowServer
 /// window and names no window upward. Anything else, including an unreadable
 /// role, is `None`.
-fn parentless_menu<E>(
-    item: E,
-    role: impl Fn(&E) -> Option<String>,
-    parent: impl Fn(&E) -> Option<E>,
-) -> Option<E> {
+fn parentless_menu<E>(item: E, role: impl Fn(&E) -> Option<String>, parent: impl Fn(&E) -> Option<E>) -> Option<E> {
     if role(&item)? != "AXMenuItem" {
         return None;
     }
@@ -317,12 +311,7 @@ fn parentless_menu<E>(
 ///
 /// `element` must be a valid `AXUIElementRef` for the duration of the call.
 pub unsafe fn in_parentless_menu(element: AXUIElementRef) -> bool {
-    parentless_menu(
-        RetainedElement::retain(element as usize),
-        role_of,
-        parent_of,
-    )
-    .is_some()
+    parentless_menu(RetainedElement::retain(element as usize), role_of, parent_of).is_some()
 }
 
 /// [`parentless_menu`], kept only when the menu answers both `AXParent` and
@@ -334,8 +323,7 @@ fn detached_menu<E>(
     parent: impl Fn(&E) -> Option<E>,
     absent: impl Fn(&E, &str) -> bool,
 ) -> Option<E> {
-    parentless_menu(item, role, parent)
-        .filter(|menu| absent(menu, "AXParent") && absent(menu, "AXWindow"))
+    parentless_menu(item, role, parent).filter(|menu| absent(menu, "AXParent") && absent(menu, "AXWindow"))
 }
 
 fn is_absent(element: &RetainedElement, attr: &str) -> bool {
@@ -353,17 +341,8 @@ fn is_absent(element: &RetainedElement, attr: &str) -> bool {
 /// # Safety
 ///
 /// `app` and `element` must be valid `AXUIElementRef`s.
-unsafe fn in_menu_listed_by_window(
-    app: AXUIElementRef,
-    window_id: u32,
-    element: AXUIElementRef,
-) -> bool {
-    let Some(menu) = detached_menu(
-        RetainedElement::retain(element as usize),
-        role_of,
-        parent_of,
-        is_absent,
-    ) else {
+unsafe fn in_menu_listed_by_window(app: AXUIElementRef, window_id: u32, element: AXUIElementRef) -> bool {
+    let Some(menu) = detached_menu(RetainedElement::retain(element as usize), role_of, parent_of, is_absent) else {
         return false;
     };
     let mut listed = false;
@@ -373,10 +352,7 @@ unsafe fn in_menu_listed_by_window(
                 RetainedElement::retain(window as usize),
                 &menu,
                 children_of,
-                |a, b| {
-                    core_foundation::base::CFEqual(a.as_ptr() as CFTypeRef, b.as_ptr() as CFTypeRef)
-                        != 0
-                },
+                |a, b| core_foundation::base::CFEqual(a.as_ptr() as CFTypeRef, b.as_ptr() as CFTypeRef) != 0,
                 MAX_MENU_SEARCH_NODES,
             );
         }
@@ -487,8 +463,7 @@ pub unsafe fn element_blocked_by_sheet(element: AXUIElementRef) -> Option<bool> 
         parent_of,
         is_absent,
         |element| unsafe {
-            let children =
-                super::bindings::copy_children_checked(element.as_ptr() as AXUIElementRef).ok()?;
+            let children = super::bindings::copy_children_checked(element.as_ptr() as AXUIElementRef).ok()?;
             Some(
                 children
                     .into_iter()
@@ -500,9 +475,7 @@ pub unsafe fn element_blocked_by_sheet(element: AXUIElementRef) -> Option<bool> 
                     .collect(),
             )
         },
-        |a, b| unsafe {
-            core_foundation::base::CFEqual(a.as_ptr() as CFTypeRef, b.as_ptr() as CFTypeRef) != 0
-        },
+        |a, b| unsafe { core_foundation::base::CFEqual(a.as_ptr() as CFTypeRef, b.as_ptr() as CFTypeRef) != 0 },
     )
 }
 
@@ -651,9 +624,9 @@ fn count_competing_keyboard_destinations(
             row.pid == pid
                 && row.window_id != target_window_id
                 && row.visible
-                && ax_records.iter().any(|record| {
-                    record.window_id == row.window_id && record.minimized != Some(true)
-                })
+                && ax_records
+                    .iter()
+                    .any(|record| record.window_id == row.window_id && record.minimized != Some(true))
         })
         .count()
 }
@@ -676,9 +649,7 @@ fn ax_mapped_window_rows(
         .map(|window| WindowServerRow {
             pid: window.pid,
             window_id: window.window_id,
-            visible: window.is_on_screen
-                && window.bounds.width >= 2.0
-                && window.bounds.height >= 2.0,
+            visible: window.is_on_screen && window.bounds.width >= 2.0 && window.bounds.height >= 2.0,
         })
 }
 
@@ -689,18 +660,12 @@ fn ax_mapped_window_rows(
 /// duration of this call. Blocking: performs WindowServer lookups of the
 /// target and its AX-mapped sibling windows and bounded AX reads. Call from a blocking context immediately
 /// before deciding.
-pub fn gather_background_facts(
-    pid: i32,
-    window_id: u32,
-    element_ptr: Option<usize>,
-) -> BackgroundTargetFacts {
+pub fn gather_background_facts(pid: i32, window_id: u32, element_ptr: Option<usize>) -> BackgroundTargetFacts {
     super::responsiveness::install_default_messaging_timeout();
     let window_server = match resolve_window_owner(pid, window_id) {
         WindowOwner::SamePid => WindowServerOwnership::SamePid,
         WindowOwner::Unknown => WindowServerOwnership::NotFound,
-        WindowOwner::ForeignPid { owner_pid, .. } => {
-            WindowServerOwnership::ForeignPid { owner_pid }
-        }
+        WindowOwner::ForeignPid { owner_pid, .. } => WindowServerOwnership::ForeignPid { owner_pid },
     };
 
     // SAFETY: the application element is created and released here; window
@@ -746,9 +711,8 @@ pub fn gather_background_facts(
                 let in_menu_bar = window.is_none() && element_in_app_menu_bar(app, element);
                 // A Catalyst pop-up's menu draws in a window of its own and
                 // names none; the target window still lists it.
-                let in_listed_menu = window.is_none()
-                    && !in_menu_bar
-                    && in_menu_listed_by_window(app, window_id, element);
+                let in_listed_menu =
+                    window.is_none() && !in_menu_bar && in_menu_listed_by_window(app, window_id, element);
                 element_ancestry(window, in_menu_bar, in_listed_menu, window_id)
             });
             let focused_window_id = copy_element_attr(app, "AXFocusedWindow").and_then(|window| {
@@ -772,10 +736,7 @@ pub fn gather_background_facts(
 
     let screen_locked = crate::session::screen_locked();
     let locked_on_screen_siblings = if screen_locked {
-        locked_on_screen_siblings(
-            window_id,
-            crate::windows::pid_on_screen_windows_any_layer(pid),
-        )
+        locked_on_screen_siblings(window_id, crate::windows::pid_on_screen_windows_any_layer(pid))
     } else {
         None
     };
@@ -817,8 +778,8 @@ pub(crate) fn locked_on_screen_siblings(
 #[cfg(test)]
 mod tests {
     use super::{
-        count_competing_keyboard_destinations, detached_menu, parentless_menu,
-        resolve_owning_window, subtree_contains, AxWindowId, AxWindowRecord, WindowServerRow,
+        count_competing_keyboard_destinations, detached_menu, parentless_menu, resolve_owning_window, subtree_contains,
+        AxWindowId, AxWindowRecord, WindowServerRow,
     };
 
     /// A fake AX node: (role, AXParent index, CGWindowID).
@@ -880,14 +841,8 @@ mod tests {
         assert_eq!(element_ancestry(None, true, false, 7), ProvenDescendant);
         assert_eq!(element_ancestry(None, false, false, 7), Unproven);
         let window = |id| Some(AxWindowId::window(id));
-        assert_eq!(
-            element_ancestry(window(7), false, false, 7),
-            ProvenDescendant
-        );
-        assert_eq!(
-            element_ancestry(window(8), true, false, 7),
-            OutsideTargetWindow
-        );
+        assert_eq!(element_ancestry(window(7), false, false, 7), ProvenDescendant);
+        assert_eq!(element_ancestry(window(8), true, false, 7), OutsideTargetWindow);
     }
 
     #[test]
@@ -896,14 +851,8 @@ mod tests {
         use ramulus_computer_core::background_input::ElementAncestry::*;
         assert_eq!(element_ancestry(None, false, true, 7), ProvenSemanticOnly);
         let window = |id| Some(AxWindowId::window(id));
-        assert_eq!(
-            element_ancestry(window(7), false, true, 7),
-            ProvenDescendant
-        );
-        assert_eq!(
-            element_ancestry(window(8), false, true, 7),
-            OutsideTargetWindow
-        );
+        assert_eq!(element_ancestry(window(7), false, true, 7), ProvenDescendant);
+        assert_eq!(element_ancestry(window(8), false, true, 7), OutsideTargetWindow);
     }
 
     /// A fake AX tree for the subtree search: each node's children. Panics if
@@ -928,10 +877,7 @@ mod tests {
         let tree: &[&[usize]] = &[&[1], &[2, 3], &[4], &[], &[], &[]];
         assert!(listed(tree, 3, 4096));
         assert!(!listed(tree, 5, 4096), "a menu the window does not list");
-        assert!(
-            listed(tree, 3, 4),
-            "the budget counts every element taken in"
-        );
+        assert!(listed(tree, 3, 4), "the budget counts every element taken in");
         assert!(!listed(tree, 3, 3), "an exhausted budget is not a proof");
         let cycle: &[&[usize]] = &[&[1], &[0]];
         assert!(!listed(cycle, 2, 16), "a cycle ends at the budget");
@@ -942,8 +888,7 @@ mod tests {
             &5,
             |&i: &usize, max| {
                 asked.set(asked.get().max(max));
-                wide.get(i)
-                    .map_or(vec![], |c| c.iter().copied().take(max).collect())
+                wide.get(i).map_or(vec![], |c| c.iter().copied().take(max).collect())
             },
             |a, b| a == b,
             3,
@@ -988,10 +933,7 @@ mod tests {
         // Finder's Go to Folder sheet 15304 on window 167.
         assert_eq!(ax_target_window(15304, &records, sheets), 167);
         // A listed window never reads sheets; an unknown id stays itself.
-        assert_eq!(
-            ax_target_window(200, &records, || panic!("no sheet read")),
-            200
-        );
+        assert_eq!(ax_target_window(200, &records, || panic!("no sheet read")), 200);
         assert_eq!(ax_target_window(999, &records, sheets), 999);
         // Two windows claiming one sheet prove nothing.
         let shared = || vec![(167, vec![15304]), (200, vec![15304])];
@@ -1003,37 +945,16 @@ mod tests {
         use super::element_ancestry;
         use ramulus_computer_core::background_input::ElementAncestry::*;
         // Window 167, its sheet 15304, and a button in each.
-        let tree = [
-            ("AXWindow", None, Some(167)),
-            ("AXSheet", Some(0), Some(15304)),
-        ];
+        let tree = [("AXWindow", None, Some(167)), ("AXSheet", Some(0), Some(15304))];
         let in_sheet = ids(&tree, 1);
         let in_parent = ids(&tree, 0);
-        assert_eq!(
-            in_sheet,
-            Some(AxWindowId {
-                own: 15304,
-                root: 167
-            })
-        );
+        assert_eq!(in_sheet, Some(AxWindowId { own: 15304, root: 167 }));
         // Addressed to the sheet: its own controls only, never the parent's.
-        assert_eq!(
-            element_ancestry(in_sheet, false, false, 15304),
-            ProvenDescendant
-        );
-        assert_eq!(
-            element_ancestry(in_parent, false, false, 15304),
-            OutsideTargetWindow
-        );
+        assert_eq!(element_ancestry(in_sheet, false, false, 15304), ProvenDescendant);
+        assert_eq!(element_ancestry(in_parent, false, false, 15304), OutsideTargetWindow);
         // Addressed to the parent: the sheet is modal to it and counts.
-        assert_eq!(
-            element_ancestry(in_sheet, false, false, 167),
-            ProvenDescendant
-        );
-        assert_eq!(
-            element_ancestry(in_parent, false, false, 167),
-            ProvenDescendant
-        );
+        assert_eq!(element_ancestry(in_sheet, false, false, 167), ProvenDescendant);
+        assert_eq!(element_ancestry(in_parent, false, false, 167), ProvenDescendant);
         // Another window is outside both.
         assert_eq!(
             element_ancestry(Some(AxWindowId::window(200)), false, false, 15304),
@@ -1077,11 +998,7 @@ mod tests {
 
     #[test]
     fn a_window_without_a_sheet_blocks_nothing() {
-        let tree = [
-            ("AXWindow", None),
-            ("AXGroup", Some(0)),
-            ("AXButton", Some(1)),
-        ];
+        let tree = [("AXWindow", None), ("AXGroup", Some(0)), ("AXButton", Some(1))];
         assert_eq!(blocked(&tree, 2), Some(false));
     }
 
@@ -1135,10 +1052,7 @@ mod tests {
     #[test]
     fn sheet_maps_to_the_window_it_is_attached_to() {
         // Open panel sheet 172 attached to window 167 (issue #4392).
-        let tree = [
-            ("AXWindow", None, Some(167)),
-            ("AXSheet", Some(0), Some(172)),
-        ];
+        let tree = [("AXWindow", None, Some(167)), ("AXSheet", Some(0), Some(172))];
         assert_eq!(resolve(&tree, 1), Some(167));
     }
 
@@ -1157,20 +1071,14 @@ mod tests {
     fn sheet_without_a_proven_parent_window_keeps_its_own_id() {
         // A top-level consent sheet whose parent is the application, and a
         // sheet whose parent cannot be read, never resolve to another window.
-        let tree = [
-            ("AXApplication", None, None),
-            ("AXSheet", Some(0), Some(172)),
-        ];
+        let tree = [("AXApplication", None, None), ("AXSheet", Some(0), Some(172))];
         assert_eq!(resolve(&tree, 1), Some(172));
         assert_eq!(resolve(&[("AXSheet", None, Some(172))], 0), Some(172));
     }
 
     #[test]
     fn sheet_chain_is_bounded() {
-        let tree = [
-            ("AXSheet", Some(1), Some(172)),
-            ("AXSheet", Some(0), Some(173)),
-        ];
+        let tree = [("AXSheet", Some(1), Some(172)), ("AXSheet", Some(0), Some(173))];
         assert_eq!(resolve(&tree, 0), Some(172));
     }
 
@@ -1202,18 +1110,11 @@ mod tests {
         assert_eq!(menu_of(tree, 7), None, "a menu under the application");
         assert_eq!(menu_of(tree, 0), None, "the menu itself is not an item");
         assert_eq!(menu_of(tree, 8), None, "not a menu item");
-        assert_eq!(
-            parentless_menu(1, |_| None, |&i| tree[i].1),
-            None,
-            "unreadable role"
-        );
+        assert_eq!(parentless_menu(1, |_| None, |&i| tree[i].1), None, "unreadable role");
     }
 
     fn ax_window(window_id: u32, minimized: Option<bool>) -> AxWindowRecord {
-        AxWindowRecord {
-            window_id,
-            minimized,
-        }
+        AxWindowRecord { window_id, minimized }
     }
 
     fn rows<const N: usize>(rows: [(i32, u32); N]) -> Vec<WindowServerRow> {
@@ -1231,10 +1132,7 @@ mod tests {
         let rows = rows([(42, 10), (42, 11), (42, 12), (42, 13), (42, 14), (42, 15)]);
         let records = [ax_window(10, Some(false))];
 
-        assert_eq!(
-            count_competing_keyboard_destinations(42, 10, rows, &records, false),
-            0
-        );
+        assert_eq!(count_competing_keyboard_destinations(42, 10, rows, &records, false), 0);
     }
 
     #[test]
@@ -1242,10 +1140,7 @@ mod tests {
         let rows = rows([(42, 10), (42, 11)]);
         let records = [ax_window(10, Some(false)), ax_window(11, Some(false))];
 
-        assert_eq!(
-            count_competing_keyboard_destinations(42, 10, rows, &records, false),
-            1
-        );
+        assert_eq!(count_competing_keyboard_destinations(42, 10, rows, &records, false), 1);
     }
 
     #[test]
@@ -1253,10 +1148,7 @@ mod tests {
         let rows = rows([(42, 10), (42, 11)]);
         let records = [ax_window(10, Some(false)), ax_window(11, Some(true))];
 
-        assert_eq!(
-            count_competing_keyboard_destinations(42, 10, rows, &records, false),
-            0
-        );
+        assert_eq!(count_competing_keyboard_destinations(42, 10, rows, &records, false), 0);
     }
 
     #[test]
@@ -1264,10 +1156,7 @@ mod tests {
         let rows = rows([(42, 10), (42, 99), (7, 11)]);
         let records = [ax_window(10, Some(false)), ax_window(11, Some(false))];
 
-        assert_eq!(
-            count_competing_keyboard_destinations(42, 10, rows, &records, false),
-            0
-        );
+        assert_eq!(count_competing_keyboard_destinations(42, 10, rows, &records, false), 0);
     }
 
     #[test]
@@ -1278,10 +1167,7 @@ mod tests {
         rows[1].visible = false;
         let records = [ax_window(10, Some(false)), ax_window(11, Some(false))];
 
-        assert_eq!(
-            count_competing_keyboard_destinations(42, 10, rows, &records, false),
-            0
-        );
+        assert_eq!(count_competing_keyboard_destinations(42, 10, rows, &records, false), 0);
     }
 
     #[test]
@@ -1291,9 +1177,6 @@ mod tests {
         let rows = rows([(42, 10), (42, 11)]);
         let records = [ax_window(10, Some(false)), ax_window(11, Some(false))];
 
-        assert_eq!(
-            count_competing_keyboard_destinations(42, 10, rows, &records, true),
-            0
-        );
+        assert_eq!(count_competing_keyboard_destinations(42, 10, rows, &records, true), 0);
     }
 }

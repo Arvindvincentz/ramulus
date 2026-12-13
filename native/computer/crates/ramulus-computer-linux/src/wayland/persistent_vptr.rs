@@ -82,13 +82,7 @@ enum Cmd {
 /// What the owner thread does with each command. [`Pointers`] drives the
 /// compositor's virtual pointers.
 trait Owner {
-    fn press(
-        &mut self,
-        cursor_id: &str,
-        window_id: u64,
-        at: AimedPoint,
-        button: u8,
-    ) -> anyhow::Result<()>;
+    fn press(&mut self, cursor_id: &str, window_id: u64, at: AimedPoint, button: u8) -> anyhow::Result<()>;
     fn move_to(&mut self, cursor_id: &str, x: i32, y: i32) -> anyhow::Result<()>;
     fn release(&mut self, cursor_id: &str, button: u8) -> anyhow::Result<()>;
     fn release_unrecorded(&mut self, cursor_id: &str) -> anyhow::Result<bool>;
@@ -102,13 +96,7 @@ trait Owner {
 struct Pointers(HashMap<String, ActivePointer>);
 
 impl Owner for Pointers {
-    fn press(
-        &mut self,
-        cursor_id: &str,
-        window_id: u64,
-        at: AimedPoint,
-        button: u8,
-    ) -> anyhow::Result<()> {
+    fn press(&mut self, cursor_id: &str, window_id: u64, at: AimedPoint, button: u8) -> anyhow::Result<()> {
         // A press that went down but was never recorded (its release failed)
         // stays here until released; replacing it would leave it down for good.
         if self.0.contains_key(cursor_id) {
@@ -349,11 +337,7 @@ impl HeldCursors {
 
     /// A press for `cursor_id` is about to be queued.
     fn press_queued(&self, cursor_id: &str) {
-        *self
-            .lock()
-            .pressing
-            .entry(cursor_id.to_owned())
-            .or_default() += 1;
+        *self.lock().pressing.entry(cursor_id.to_owned()).or_default() += 1;
     }
 
     /// The owner handled a command for `cursor_id`, a press when `pressed`.
@@ -393,9 +377,7 @@ fn move_held<D: HeldDevice>(
     mut roundtrip: impl FnMut(&str) -> anyhow::Result<()>,
 ) -> anyhow::Result<()> {
     let entry = active.get_mut(cursor_id).ok_or_else(|| {
-        anyhow::anyhow!(
-            "no held mouse button for cursor '{cursor_id}'; call mouse_button_down first"
-        )
+        anyhow::anyhow!("no held mouse button for cursor '{cursor_id}'; call mouse_button_down first")
     })?;
     let saved = (entry.origin_x, entry.origin_y, entry.out_w, entry.out_h);
     if let Some(refusal) = space_now()
@@ -429,14 +411,7 @@ fn move_held<D: HeldDevice>(
         }
         .into());
     }
-    let (px, py) = super::pointer_abs(
-        entry.origin_x,
-        entry.origin_y,
-        entry.out_w,
-        entry.out_h,
-        x,
-        y,
-    );
+    let (px, py) = super::pointer_abs(entry.origin_x, entry.origin_y, entry.out_w, entry.out_h, x, y);
     crate::input::action::admit(|| entry.vptr.motion(px, py, (entry.out_w, entry.out_h)))?;
     roundtrip(cursor_id)
 }
@@ -590,10 +565,7 @@ fn roundtrip_on_persistent(cursor_id: &str) -> anyhow::Result<()> {
 /// Send one command to the owner thread on `tx` and wait for its reply, until
 /// the deadline of the action bound to this thread, or for
 /// [`SESSION_END_WAIT`] without one, queueing included.
-fn request<T>(
-    tx: &Sender<Cmd>,
-    cmd: impl FnOnce(Sender<anyhow::Result<T>>) -> Cmd,
-) -> anyhow::Result<T> {
+fn request<T>(tx: &Sender<Cmd>, cmd: impl FnOnce(Sender<anyhow::Result<T>>) -> Cmd) -> anyhow::Result<T> {
     let deadline = crate::input::action::current().map_or_else(
         || std::time::Instant::now() + SESSION_END_WAIT,
         |action| action.deadline(),
@@ -607,15 +579,14 @@ fn request_by<T>(
     cmd: impl FnOnce(Sender<anyhow::Result<T>>) -> Cmd,
 ) -> anyhow::Result<anyhow::Result<T>> {
     let (tx_r, rx_r) = bounded(1);
-    tx.send_deadline(cmd(tx_r), deadline)
-        .map_err(|error| match error {
-            crossbeam_channel::SendTimeoutError::Timeout(_) => {
-                anyhow::anyhow!("cua-persistent-vptr owner is busy: its queue stayed full")
-            }
-            crossbeam_channel::SendTimeoutError::Disconnected(_) => {
-                anyhow::anyhow!("cua-persistent-vptr thread is dead")
-            }
-        })?;
+    tx.send_deadline(cmd(tx_r), deadline).map_err(|error| match error {
+        crossbeam_channel::SendTimeoutError::Timeout(_) => {
+            anyhow::anyhow!("cua-persistent-vptr owner is busy: its queue stayed full")
+        }
+        crossbeam_channel::SendTimeoutError::Disconnected(_) => {
+            anyhow::anyhow!("cua-persistent-vptr thread is dead")
+        }
+    })?;
     rx_r.recv_deadline(deadline)
         .map_err(|e| anyhow::Error::new(e).context("cua-persistent-vptr owner did not answer"))
 }
@@ -633,22 +604,8 @@ fn request_by<T>(
 /// nobody recorded. If that release fails, the hold is recorded anyway, so
 /// `mouse_button_up` can release it; when `record` itself panicked, the
 /// cursor stays with the owner for [`release_unrecorded`].
-pub fn press(
-    cursor_id: &str,
-    window_id: u64,
-    at: AimedPoint,
-    button: u8,
-    record: impl FnOnce(),
-) -> anyhow::Result<()> {
-    press_on(
-        tx(),
-        held_cursors(),
-        cursor_id,
-        window_id,
-        at,
-        button,
-        record,
-    )
+pub fn press(cursor_id: &str, window_id: u64, at: AimedPoint, button: u8, record: impl FnOnce()) -> anyhow::Result<()> {
+    press_on(tx(), held_cursors(), cursor_id, window_id, at, button, record)
 }
 
 fn press_on(
@@ -680,11 +637,7 @@ fn press_on(
     })?;
     // The button is down. Until the hold is recorded, release it on every
     // way out, a panicking `record` included.
-    let pressed = UnrecordedPress {
-        tx,
-        cursor_id,
-        button,
-    };
+    let pressed = UnrecordedPress { tx, cursor_id, button };
     let mut record = Some(record);
     // A call that ended while the button went down cannot record the hold:
     // its caller stopped waiting. Release the button instead.
@@ -1010,15 +963,9 @@ mod tests {
         action.abandon();
         let _bound = crate::input::action::bind(action);
         let mut recorded = false;
-        let pressed = press_on(
-            &tx,
-            &HeldCursors::default(),
-            "drag",
-            1,
-            (10, 10).into(),
-            1,
-            || recorded = true,
-        )
+        let pressed = press_on(&tx, &HeldCursors::default(), "drag", 1, (10, 10).into(), 1, || {
+            recorded = true
+        })
         .unwrap_err();
         assert!(timed_out(&pressed), "{pressed:#}");
         let moved = move_on(&tx, "drag", 20, 20).unwrap_err();
@@ -1034,15 +981,9 @@ mod tests {
         let (tx, sent) = owner(true, false);
         let _bound = crate::input::action::bind(Action::new(std::time::Duration::from_secs(60)));
         let mut recorded = false;
-        let pressed = press_on(
-            &tx,
-            &HeldCursors::default(),
-            "drag",
-            1,
-            (10, 10).into(),
-            1,
-            || recorded = true,
-        )
+        let pressed = press_on(&tx, &HeldCursors::default(), "drag", 1, (10, 10).into(), 1, || {
+            recorded = true
+        })
         .unwrap_err();
         assert!(timed_out(&pressed), "{pressed:#}");
         assert_eq!(*sent.lock().unwrap(), ["press", "release"]);
@@ -1052,15 +993,9 @@ mod tests {
         let (tx, sent) = owner(false, false);
         let _bound = crate::input::action::bind(Action::new(std::time::Duration::from_secs(60)));
         let mut recorded = false;
-        press_on(
-            &tx,
-            &HeldCursors::default(),
-            "drag",
-            1,
-            (10, 10).into(),
-            1,
-            || recorded = true,
-        )
+        press_on(&tx, &HeldCursors::default(), "drag", 1, (10, 10).into(), 1, || {
+            recorded = true
+        })
         .unwrap();
         assert_eq!(*sent.lock().unwrap(), ["press"]);
         assert!(recorded);
@@ -1071,15 +1006,9 @@ mod tests {
         let (tx, sent) = owner(false, false);
         let _bound = crate::input::action::bind(Action::new(std::time::Duration::from_secs(60)));
         let pressed = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            press_on(
-                &tx,
-                &HeldCursors::default(),
-                "drag",
-                1,
-                (10, 10).into(),
-                1,
-                || panic!("recording failed"),
-            )
+            press_on(&tx, &HeldCursors::default(), "drag", 1, (10, 10).into(), 1, || {
+                panic!("recording failed")
+            })
         }));
         assert!(pressed.is_err());
         assert_eq!(*sent.lock().unwrap(), ["press", "release"]);
@@ -1091,15 +1020,9 @@ mod tests {
         let (tx, sent) = owner_with(false, release_fails.clone());
         let _bound = crate::input::action::bind(Action::new(std::time::Duration::from_secs(60)));
         let pressed = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            press_on(
-                &tx,
-                &HeldCursors::default(),
-                "drag",
-                1,
-                (10, 10).into(),
-                1,
-                || panic!("recording failed"),
-            )
+            press_on(&tx, &HeldCursors::default(), "drag", 1, (10, 10).into(), 1, || {
+                panic!("recording failed")
+            })
         }));
         assert!(pressed.is_err());
         assert_eq!(*sent.lock().unwrap(), ["press", "release"]);
@@ -1118,21 +1041,12 @@ mod tests {
         let (tx, sent) = owner(true, true);
         let _bound = crate::input::action::bind(Action::new(std::time::Duration::from_secs(60)));
         let mut recorded = false;
-        let pressed = press_on(
-            &tx,
-            &HeldCursors::default(),
-            "drag",
-            1,
-            (10, 10).into(),
-            1,
-            || recorded = true,
-        )
+        let pressed = press_on(&tx, &HeldCursors::default(), "drag", 1, (10, 10).into(), 1, || {
+            recorded = true
+        })
         .unwrap_err();
         assert!(timed_out(&pressed), "{pressed:#}");
-        assert!(
-            pressed.to_string().contains("the hold is kept"),
-            "{pressed:#}"
-        );
+        assert!(pressed.to_string().contains("the hold is kept"), "{pressed:#}");
         assert_eq!(*sent.lock().unwrap(), ["press", "release"]);
         assert!(recorded);
     }
@@ -1283,9 +1197,7 @@ mod tests {
         let (answer, answering) = std::sync::mpsc::channel();
         let publisher = {
             let held = held.clone();
-            thread::spawn(move || {
-                held.publish("c", &Holding(asked, std::sync::Mutex::new(answering)), true)
-            })
+            thread::spawn(move || held.publish("c", &Holding(asked, std::sync::Mutex::new(answering)), true))
         };
         asking.recv().unwrap();
         let (seen, seeing) = std::sync::mpsc::channel();
@@ -1461,10 +1373,7 @@ mod tests {
             stopped.to_string(),
             "the niri pointer space changed from (0, 0, 1280, 720) to (0, 0, 854, 480); take a new screenshot; no motion was sent, and the held button was released where the pointer was, which the app may take as a drop"
         );
-        assert_eq!(
-            device.0.borrow()[1..],
-            [Event::Release(0x110), Event::Destroy]
-        );
+        assert_eq!(device.0.borrow()[1..], [Event::Release(0x110), Event::Destroy]);
         assert!(active.is_empty());
     }
 
@@ -1483,9 +1392,7 @@ mod tests {
             |_| anyhow::bail!("niri did not answer a Wayland round trip in time"),
         )
         .unwrap_err();
-        let ended = stopped
-            .downcast_ref::<HeldPointerEnded>()
-            .expect("the hold ended");
+        let ended = stopped.downcast_ref::<HeldPointerEnded>().expect("the hold ended");
         assert!(!ended.release_confirmed);
         assert_eq!(
             stopped.to_string(),

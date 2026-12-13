@@ -52,12 +52,7 @@ struct AeDesc {
 
 #[link(name = "CoreServices", kind = "framework")]
 extern "C" {
-    fn AECreateDesc(
-        type_code: u32,
-        data_ptr: *const c_void,
-        data_size: isize,
-        result: *mut AeDesc,
-    ) -> i16;
+    fn AECreateDesc(type_code: u32, data_ptr: *const c_void, data_size: isize, result: *mut AeDesc) -> i16;
     fn AEDisposeDesc(desc: *mut AeDesc) -> i16;
     fn AEDeterminePermissionToAutomateTarget(
         target: *const AeDesc,
@@ -98,8 +93,7 @@ pub fn automation_permission(bundle_id: &str) -> AutomationPermission {
     if created != 0 {
         return AutomationPermission::Unknown(created as i32);
     }
-    let status =
-        unsafe { AEDeterminePermissionToAutomateTarget(&desc, TYPE_WILDCARD, TYPE_WILDCARD, 0) };
+    let status = unsafe { AEDeterminePermissionToAutomateTarget(&desc, TYPE_WILDCARD, TYPE_WILDCARD, 0) };
     unsafe { AEDisposeDesc(&mut desc) };
     permission_from_status(status)
 }
@@ -117,18 +111,17 @@ pub struct ScriptRefusal {
 pub fn run_script(script: &str, args: &[&str], timeout: Duration) -> Result<String, ScriptRefusal> {
     // A script that tells an app which is not running makes LaunchServices
     // start it with osascript's environment; never hand it the driver's.
-    let mut child =
-        crate::apps::launch_env::isolate_command(&mut Command::new("/usr/bin/osascript"))
-            .arg("-")
-            .args(args)
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .map_err(|error| ScriptRefusal {
-                code: "automation_failed",
-                reason: format!("osascript could not start: {error}"),
-            })?;
+    let mut child = crate::apps::launch_env::isolate_command(&mut Command::new("/usr/bin/osascript"))
+        .arg("-")
+        .args(args)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|error| ScriptRefusal {
+            code: "automation_failed",
+            reason: format!("osascript could not start: {error}"),
+        })?;
     if let Some(mut stdin) = child.stdin.take() {
         let _ = stdin.write_all(script.as_bytes());
     }
@@ -217,9 +210,7 @@ fn check_permission(
             code: "automation_failed",
             reason: format!("{app_name} is not running"),
         }),
-        AutomationPermission::NeedsConsent | AutomationPermission::Unknown(_)
-            if refuse_ungranted =>
-        {
+        AutomationPermission::NeedsConsent | AutomationPermission::Unknown(_) if refuse_ungranted => {
             let detail = match permission {
                 AutomationPermission::Unknown(status) => {
                     format!(" (permission status {status}; consent has not been established)")
@@ -291,11 +282,7 @@ pub fn finder_rename(path: &Path, new_name: &str) -> Result<std::path::PathBuf, 
     }
     ensure_permitted(FINDER_BUNDLE_ID, "Finder")?;
     let path_text = path.to_string_lossy();
-    run_script(
-        FINDER_RENAME_SCRIPT,
-        &[&path_text, new_name],
-        Duration::from_secs(30),
-    )?;
+    run_script(FINDER_RENAME_SCRIPT, &[&path_text, new_name], Duration::from_secs(30))?;
     // Read the folder back: the new name is listed and the old one is gone.
     let deadline = Instant::now() + Duration::from_secs(2);
     loop {
@@ -316,11 +303,8 @@ pub fn finder_rename(path: &Path, new_name: &str) -> Result<std::path::PathBuf, 
 }
 
 fn folder_lists(folder: &Path, name: &str) -> bool {
-    std::fs::read_dir(folder).is_ok_and(|entries| {
-        entries
-            .flatten()
-            .any(|entry| entry.file_name().to_str() == Some(name))
-    })
+    std::fs::read_dir(folder)
+        .is_ok_and(|entries| entries.flatten().any(|entry| entry.file_name().to_str() == Some(name)))
 }
 
 /// Save the open document whose file is `path` in the app `bundle_id`
@@ -405,19 +389,11 @@ pub struct SavedDocument {
     pub file_written: bool,
 }
 
-pub fn save_document(
-    bundle_id: &str,
-    app_name: &str,
-    path: &Path,
-) -> Result<SavedDocument, ScriptRefusal> {
+pub fn save_document(bundle_id: &str, app_name: &str, path: &Path) -> Result<SavedDocument, ScriptRefusal> {
     ensure_permitted(bundle_id, app_name)?;
     let before = modified_time(path);
     let path_text = path.to_string_lossy();
-    let result = run_script(
-        SAVE_DOCUMENT_SCRIPT,
-        &[&path_text, bundle_id],
-        Duration::from_secs(30),
-    )?;
+    let result = run_script(SAVE_DOCUMENT_SCRIPT, &[&path_text, bundle_id], Duration::from_secs(30))?;
     match result.as_str() {
         "false" => {}
         "true" => {
@@ -452,11 +428,7 @@ pub fn modified_time(path: &Path) -> Option<std::time::SystemTime> {
 
 /// Wait up to `timeout` for `path`'s modification time to move past
 /// `before`.
-pub fn wait_for_new_mtime(
-    path: &Path,
-    before: Option<std::time::SystemTime>,
-    timeout: Duration,
-) -> bool {
+pub fn wait_for_new_mtime(path: &Path, before: Option<std::time::SystemTime>, timeout: Duration) -> bool {
     let deadline = Instant::now() + timeout;
     loop {
         let now = modified_time(path);
@@ -479,11 +451,7 @@ pub fn file_url_to_path(url: &str) -> Option<std::path::PathBuf> {
     }
     let text = CFString::new(url);
     let raw = unsafe {
-        core_foundation::url::CFURLCreateWithString(
-            std::ptr::null(),
-            text.as_concrete_TypeRef(),
-            std::ptr::null(),
-        )
+        core_foundation::url::CFURLCreateWithString(std::ptr::null(), text.as_concrete_TypeRef(), std::ptr::null())
     };
     if raw.is_null() {
         return None;
@@ -500,18 +468,9 @@ mod tests {
     fn permission_codes_map_to_states() {
         assert_eq!(permission_from_status(0), AutomationPermission::Granted);
         assert_eq!(permission_from_status(-1743), AutomationPermission::Denied);
-        assert_eq!(
-            permission_from_status(-1744),
-            AutomationPermission::NeedsConsent
-        );
-        assert_eq!(
-            permission_from_status(-600),
-            AutomationPermission::NotRunning
-        );
-        assert_eq!(
-            permission_from_status(-50),
-            AutomationPermission::Unknown(-50)
-        );
+        assert_eq!(permission_from_status(-1744), AutomationPermission::NeedsConsent);
+        assert_eq!(permission_from_status(-600), AutomationPermission::NotRunning);
+        assert_eq!(permission_from_status(-50), AutomationPermission::Unknown(-50));
     }
 
     #[test]
@@ -551,9 +510,8 @@ mod tests {
 
     #[test]
     fn script_errors_name_a_denied_permission() {
-        let denied = script_error_refusal(
-            "0:120: execution error: Not authorized to send Apple events to Finder. (-1743)",
-        );
+        let denied =
+            script_error_refusal("0:120: execution error: Not authorized to send Apple events to Finder. (-1743)");
         assert_eq!(denied.code, "automation_denied");
         let other = script_error_refusal(
             "0:98: execution error: Finder got an error: The name \"b.txt\" is already taken. (-48)",
@@ -593,10 +551,7 @@ mod tests {
             "invalid_file_name"
         );
         // Renaming to the current name is already done; nothing is sent.
-        assert_eq!(
-            finder_rename(&dir.join("a.txt"), "a.txt").unwrap(),
-            dir.join("a.txt")
-        );
+        assert_eq!(finder_rename(&dir.join("a.txt"), "a.txt").unwrap(), dir.join("a.txt"));
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

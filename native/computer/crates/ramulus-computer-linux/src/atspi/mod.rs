@@ -46,9 +46,7 @@ pub fn action_sent<T>(result: Result<T>) -> Result<()> {
 #[cfg(test)]
 #[test]
 fn an_action_that_may_have_acted_is_read_back_not_refused() {
-    let sent = anyhow::Error::new(InputMayHaveLanded(
-        "doAction failed: raised after acting".into(),
-    ));
+    let sent = anyhow::Error::new(InputMayHaveLanded("doAction failed: raised after acting".into()));
     assert!(action_sent(Err::<(), _>(sent.context("the exact checkbox action"))).is_ok());
     assert!(action_sent(Ok(("click".to_owned(), false, false))).is_ok());
     let unsent = action_sent(Err::<(), _>(anyhow::anyhow!("no Action interface")));
@@ -156,11 +154,7 @@ impl AtspiTreeResult {
     /// `max_elements` caps a `query` read's matching rows, as the walk
     /// counted them; the filter cuts any the walk could not count in time
     /// (an unlabelled control's "of M" total) and says the tree was cut.
-    fn from_walked(
-        walked: native::WalkedTree,
-        query: Option<&str>,
-        max_elements: Option<usize>,
-    ) -> Self {
+    fn from_walked(walked: native::WalkedTree, query: Option<&str>, max_elements: Option<usize>) -> Self {
         let (md, cut) = match query {
             Some(q) => ramulus_computer_core::element_query::filter_rows(
                 &walked.rows,
@@ -169,8 +163,7 @@ impl AtspiTreeResult {
             ),
             None => (walked.markdown, false),
         };
-        let (truncated, truncation_reason, nodes_visited, nodes_pending) = match &walked.truncation
-        {
+        let (truncated, truncation_reason, nodes_visited, nodes_pending) = match &walked.truncation {
             Some(t) => (true, Some(t.reason.to_owned()), t.visited, t.pending),
             None if cut => (true, Some("node_budget".to_owned()), walked.nodes.len(), 0),
             None => (false, None, walked.nodes.len(), 0),
@@ -206,14 +199,8 @@ pub fn walk_tree(pid: u32, xid: u64, query: Option<&str>) -> AtspiTreeResult {
 /// smaller budget than the transport's tool-call deadline. Unlike the
 /// interactive tree walker, evidence capture makes one attempt and accepts an
 /// unavailable tree when the target renderer is blocked.
-pub(crate) fn walk_tree_for_recording(
-    pid: u32,
-    xid: u64,
-    timeout: std::time::Duration,
-) -> AtspiTreeResult {
-    if let Ok(Some(walked)) =
-        native::walk_tree_bounded_with_timeout(pid, xid, None, None, None, timeout)
-    {
+pub(crate) fn walk_tree_for_recording(pid: u32, xid: u64, timeout: std::time::Duration) -> AtspiTreeResult {
+    if let Ok(Some(walked)) = native::walk_tree_bounded_with_timeout(pid, xid, None, None, None, timeout) {
         if !walked.markdown.is_empty() {
             return AtspiTreeResult::from_walked(walked, None, None);
         }
@@ -232,14 +219,7 @@ pub fn walk_tree_bounded(
     max_elements: Option<usize>,
     max_depth: Option<usize>,
 ) -> AtspiTreeResult {
-    walk_tree_bounded_within(
-        pid,
-        xid,
-        query,
-        max_elements,
-        max_depth,
-        DEFAULT_WALK_TIMEOUT,
-    )
+    walk_tree_bounded_within(pid, xid, query, max_elements, max_depth, DEFAULT_WALK_TIMEOUT)
 }
 
 /// [`walk_tree_bounded`] with an explicit wall-clock budget for the WHOLE
@@ -272,14 +252,7 @@ pub fn walk_tree_bounded_within(
         if remaining.is_zero() {
             break;
         }
-        match native::walk_tree_bounded_with_timeout(
-            pid,
-            xid,
-            query,
-            max_elements,
-            max_depth,
-            remaining,
-        ) {
+        match native::walk_tree_bounded_with_timeout(pid, xid, query, max_elements, max_depth, remaining) {
             Ok(Some(walked)) => {
                 // `nodes.len() <= 1` == only the root window resolved: the
                 // cold-registry symptom. Accept any real tree immediately; only
@@ -287,11 +260,8 @@ pub fn walk_tree_bounded_within(
                 // final attempt rather than discarding a (minimal) valid result.
                 // A truncated walk is never the cold-registry symptom — retrying
                 // it would only burn the budget again.
-                let is_last = attempt == MAX_ATTEMPTS - 1
-                    || timeout.saturating_sub(started.elapsed()) <= RETRY_BACKOFF;
-                if !walked.markdown.is_empty()
-                    && (walked.nodes.len() > 1 || walked.truncation.is_some() || is_last)
-                {
+                let is_last = attempt == MAX_ATTEMPTS - 1 || timeout.saturating_sub(started.elapsed()) <= RETRY_BACKOFF;
+                if !walked.markdown.is_empty() && (walked.nodes.len() > 1 || walked.truncation.is_some() || is_last) {
                     return AtspiTreeResult::from_walked(walked, query, max_elements);
                 }
                 if walked.truncation.is_some() {
@@ -385,8 +355,7 @@ pub fn unlisted_window_note(pid: u32) -> Option<String> {
 /// The error for a pid with no window to choose. Blocks, so call it off the
 /// async runtime.
 pub fn no_windows_error(pid: u32) -> String {
-    let note = unlisted_window_note(pid)
-        .filter(|_| crate::wayland::list_windows_dispatch(Some(pid)).is_empty());
+    let note = unlisted_window_note(pid).filter(|_| crate::wayland::list_windows_dispatch(Some(pid)).is_empty());
     no_windows_message(pid, note)
 }
 
@@ -411,9 +380,7 @@ fn no_windows_message(pid: u32, note: Option<String>) -> String {
 pub fn perform_action(pid: u32, idx: usize) -> Result<(String, bool, bool)> {
     if let Some(observed) = cache::cached_element(pid, None, idx) {
         return TokenElement::new(idx, observed, WindowProof::NotRequired)
-            .act(native::perform_action_ref, |idx| {
-                native::perform_action(pid, idx)
-            });
+            .act(native::perform_action_ref, |idx| native::perform_action(pid, idx));
     }
     native::perform_action(pid, idx)
 }
@@ -429,9 +396,7 @@ pub fn perform_action_walked(pid: u32, xid: u64, node: &AtspiNode) -> Result<(St
 fn walked_object(node: &AtspiNode) -> Result<(AtspiIdentity, &native::ObjectRef)> {
     match (&node.identity, &node.object_ref) {
         (Some(identity), Some(object_ref)) => Ok((identity.clone(), object_ref)),
-        _ => Err(anyhow::anyhow!(
-            "the walked element has no proven AT-SPI identity"
-        )),
+        _ => Err(anyhow::anyhow!("the walked element has no proven AT-SPI identity")),
     }
 }
 
@@ -440,9 +405,7 @@ fn walked_object(node: &AtspiNode) -> Result<(AtspiIdentity, &native::ObjectRef)
 /// [`native::CachedElementGone`] so the caller can refuse as stale.
 pub fn perform_action_observed(element: &cache::CachedElement) -> Result<(String, bool, bool)> {
     let Some(object_ref) = element.object_ref.as_ref() else {
-        return Err(
-            native::CachedElementGone("observed element has no D-Bus address".into()).into(),
-        );
+        return Err(native::CachedElementGone("observed element has no D-Bus address".into()).into());
     };
     native::perform_action_ref(object_ref)
 }
@@ -451,9 +414,7 @@ pub fn perform_action_observed(element: &cache::CachedElement) -> Result<(String
 /// (its own state set carries `Showing`). Never re-walks.
 pub fn element_showing_observed(element: &cache::CachedElement) -> Result<bool> {
     let Some(object_ref) = element.object_ref.as_ref() else {
-        return Err(
-            native::CachedElementGone("observed element has no D-Bus address".into()).into(),
-        );
+        return Err(native::CachedElementGone("observed element has no D-Bus address".into()).into());
     };
     native::element_showing_ref(object_ref)
 }
@@ -462,9 +423,7 @@ pub fn element_showing_observed(element: &cache::CachedElement) -> Result<bool> 
 /// when it exposes no state set. Never re-walks.
 pub fn element_enabled_observed(element: &cache::CachedElement) -> Result<Option<bool>> {
     let Some(object_ref) = element.object_ref.as_ref() else {
-        return Err(
-            native::CachedElementGone("observed element has no D-Bus address".into()).into(),
-        );
+        return Err(native::CachedElementGone("observed element has no D-Bus address".into()).into());
     };
     native::element_enabled_ref(object_ref)
 }
@@ -472,10 +431,7 @@ pub fn element_enabled_observed(element: &cache::CachedElement) -> Result<Option
 /// Give an indexed AT-SPI element keyboard focus without activating its window.
 pub fn focus_element(pid: u32, idx: usize) -> Result<bool> {
     if let Some(observed) = cache::cached_element(pid, None, idx) {
-        return focus_token(
-            pid,
-            &TokenElement::new(idx, observed, WindowProof::NotRequired),
-        );
+        return focus_token(pid, &TokenElement::new(idx, observed, WindowProof::NotRequired));
     }
     native::focus_element(pid, idx)
 }
@@ -552,9 +508,7 @@ pub fn perform_action_at_point_in(
                 if skip_focus_roles && is_focus_taking_role(&element.role) {
                     return Ok(None);
                 }
-                if native::is_container_role(&element.role)
-                    || native::is_web_document_role(&element.role)
-                {
+                if native::is_container_role(&element.role) || native::is_web_document_role(&element.role) {
                     // The cached snapshot's smallest covering element is a
                     // container (list / icon view / pane): its activation
                     // opens the current selection, not the item under the
@@ -574,9 +528,7 @@ pub fn perform_action_at_point_in(
                             )))
                         }
                         Err(error) if input_may_have_landed(&error) => return Err(error),
-                        Err(error) => tracing::debug!(
-                            "cached hit-test element {idx} (pid {pid}) failed: {error:#}"
-                        ),
+                        Err(error) => tracing::debug!("cached hit-test element {idx} (pid {pid}) failed: {error:#}"),
                     }
                 }
             }
@@ -610,12 +562,7 @@ fn walk_unless_fired(
 /// vision/pixel click that lands on Wayland (no pointer injection) and on GTK4
 /// generally (no `CoordType::Screen`, which reports (0,0)). See
 /// [`native::perform_action_at_screen_point`].
-pub fn perform_action_at_screen_point(
-    pid: u32,
-    xid: u64,
-    screen_x: i32,
-    screen_y: i32,
-) -> Result<Option<String>> {
+pub fn perform_action_at_screen_point(pid: u32, xid: u64, screen_x: i32, screen_y: i32) -> Result<Option<String>> {
     native::perform_action_at_screen_point(pid, xid, screen_x, screen_y)
 }
 
@@ -648,15 +595,9 @@ fn select_option(object_ref: &native::ObjectRef, value: &str) -> Option<Result<(
 
 pub(crate) fn no_such_option(value: &str, options: &[String]) -> anyhow::Error {
     if options.is_empty() {
-        return anyhow::anyhow!(
-            "{}: no option {value:?}; it lists no options",
-            native::NO_SUCH_OPTION
-        );
+        return anyhow::anyhow!("{}: no option {value:?}; it lists no options", native::NO_SUCH_OPTION);
     }
-    anyhow::anyhow!(
-        "{}: no option {value:?}; options: {options:?}",
-        native::NO_SUCH_OPTION
-    )
+    anyhow::anyhow!("{}: no option {value:?}; options: {options:?}", native::NO_SUCH_OPTION)
 }
 
 /// Insert `text` into a GUI app's editable field via AT-SPI EditableText —
@@ -695,11 +636,7 @@ pub fn get_element_bounds(pid: u32, idx: usize) -> Result<(i32, i32, u32, u32)> 
     native::get_element_bounds(pid, idx)
 }
 
-pub fn get_element_bounds_for_window(
-    pid: u32,
-    xid: u64,
-    idx: usize,
-) -> Result<(i32, i32, u32, u32)> {
+pub fn get_element_bounds_for_window(pid: u32, xid: u64, idx: usize) -> Result<(i32, i32, u32, u32)> {
     if let Some(bounds) = cached_bounds(pid, Some(xid), idx) {
         return Ok(bounds);
     }
@@ -720,9 +657,7 @@ fn cached_bounds(pid: u32, xid: Option<u64>, idx: usize) -> Option<(i32, i32, u3
     match native::element_bounds_ref(object_ref, pid, xid.unwrap_or(0), element.in_web_content) {
         Ok(bounds) => Some(bounds),
         Err(error) => {
-            tracing::debug!(
-                "cached element {idx} (pid {pid}) bounds lookup failed, re-resolving: {error:#}"
-            );
+            tracing::debug!("cached element {idx} (pid {pid}) bounds lookup failed, re-resolving: {error:#}");
             None
         }
     }
@@ -768,9 +703,10 @@ impl TokenElement {
 
     /// The D-Bus object every token action addresses first.
     pub fn object(&self) -> Result<&native::ObjectRef> {
-        self.observed.object_ref.as_ref().ok_or_else(|| {
-            native::CachedElementGone("observed element has no D-Bus address".into()).into()
-        })
+        self.observed
+            .object_ref
+            .as_ref()
+            .ok_or_else(|| native::CachedElementGone("observed element has no D-Bus address".into()).into())
     }
 
     /// Act on the observed object. When that fails, re-resolve the index with
@@ -788,19 +724,14 @@ impl TokenElement {
         if !self.may_reresolve || input_may_have_landed(&error) {
             return Err(error);
         }
-        tracing::debug!(
-            "observed element {} action failed, re-resolving: {error:#}",
-            self.index
-        );
+        tracing::debug!("observed element {} action failed, re-resolving: {error:#}", self.index);
         by_index(self.index)
     }
 }
 
 /// Give the token's element keyboard focus without activating its window.
 pub fn focus_token(pid: u32, token: &TokenElement) -> Result<bool> {
-    token.act(native::focus_element_ref, |idx| {
-        native::focus_element(pid, idx)
-    })
+    token.act(native::focus_element_ref, |idx| native::focus_element(pid, idx))
 }
 
 /// Type into the token's editable.
@@ -850,18 +781,12 @@ pub fn read_value_token(token: &TokenElement) -> Option<String> {
 
 /// Screen bounds of the token's element: the frame its snapshot recorded, or
 /// one `GetExtents` on the observed object.
-pub fn token_bounds(
-    pid: u32,
-    xid: Option<u64>,
-    token: &TokenElement,
-) -> Result<(i32, i32, u32, u32)> {
+pub fn token_bounds(pid: u32, xid: Option<u64>, token: &TokenElement) -> Result<(i32, i32, u32, u32)> {
     if let Some(bounds) = token.observed.bounds {
         return Ok(bounds);
     }
     token.act(
-        |object| {
-            native::element_bounds_ref(object, pid, xid.unwrap_or(0), token.observed.in_web_content)
-        },
+        |object| native::element_bounds_ref(object, pid, xid.unwrap_or(0), token.observed.in_web_content),
         |idx| match xid {
             Some(xid) => native::get_element_bounds_for_window(pid, xid, idx),
             None => native::get_element_bounds(pid, idx),
@@ -931,11 +856,7 @@ fn walk_via_x11_properties(xid: u64, query: Option<&str>) -> AtspiTreeResult {
     let root_node = AtspiNode {
         element_index: Some(0),
         role: "window".into(),
-        name: if title.is_empty() {
-            None
-        } else {
-            Some(title.clone())
-        },
+        name: if title.is_empty() { None } else { Some(title.clone()) },
         value: None,
         checked: None,
         enabled: None,
@@ -955,10 +876,7 @@ fn walk_via_x11_properties(xid: u64, query: Option<&str>) -> AtspiTreeResult {
         in_web_content: false,
         object_ref: None,
     };
-    md.push_str(&format!(
-        "- [0] window \"{}\" [actions=[activate]]\n",
-        title
-    ));
+    md.push_str(&format!("- [0] window \"{}\" [actions=[activate]]\n", title));
     nodes.push(root_node);
 
     let raw_md = md;
@@ -992,18 +910,8 @@ fn walk_via_x11_properties(xid: u64, query: Option<&str>) -> AtspiTreeResult {
 fn get_x11_title(conn: &x11rb::rust_connection::RustConnection, window: u32) -> Option<String> {
     use x11rb::protocol::xproto::*;
     // Try _NET_WM_NAME first.
-    let net_wm_name = conn
-        .intern_atom(false, b"_NET_WM_NAME")
-        .ok()?
-        .reply()
-        .ok()?
-        .atom;
-    let utf8_string = conn
-        .intern_atom(false, b"UTF8_STRING")
-        .ok()?
-        .reply()
-        .ok()?
-        .atom;
+    let net_wm_name = conn.intern_atom(false, b"_NET_WM_NAME").ok()?.reply().ok()?.atom;
+    let utf8_string = conn.intern_atom(false, b"UTF8_STRING").ok()?.reply().ok()?.atom;
     if let Ok(reply) = conn
         .get_property(false, window, net_wm_name, utf8_string, 0, 1024)
         .ok()?
@@ -1038,26 +946,25 @@ mod budget_tests {
     use super::*;
 
     fn walked(truncation: Option<native::Truncation>) -> native::WalkedTree {
-        let node =
-            |idx: usize, role: &str, name: &str, depth: usize, actions: Vec<String>| AtspiNode {
-                element_index: Some(idx),
-                role: role.into(),
-                name: Some(name.into()),
-                value: None,
-                checked: None,
-                enabled: Some(true),
-                selected: None,
-                focused: None,
-                description: None,
-                document_uri: None,
-                actions,
-                element_key: idx as u64,
-                depth,
-                parent_element_index: (depth > 0).then_some(0),
-                in_web_content: false,
-                identity: None,
-                object_ref: None,
-            };
+        let node = |idx: usize, role: &str, name: &str, depth: usize, actions: Vec<String>| AtspiNode {
+            element_index: Some(idx),
+            role: role.into(),
+            name: Some(name.into()),
+            value: None,
+            checked: None,
+            enabled: Some(true),
+            selected: None,
+            focused: None,
+            description: None,
+            document_uri: None,
+            actions,
+            element_key: idx as u64,
+            depth,
+            parent_element_index: (depth > 0).then_some(0),
+            in_web_content: false,
+            identity: None,
+            object_ref: None,
+        };
         native::WalkedTree {
             markdown: "- [0] frame \"Untitled\"\n  - [1] push button \"OK\"\n".into(),
             rows: vec![
@@ -1188,9 +1095,7 @@ mod token_dispatch_tests {
     #[test]
     fn a_proven_token_never_re_resolves_its_index() {
         let error = token(WindowProof::Proven)
-            .act(gone, |_| {
-                panic!("re-resolved the index after a window proof")
-            })
+            .act(gone, |_| panic!("re-resolved the index after a window proof"))
             .unwrap_err();
         assert!(error.is::<native::CachedElementGone>());
     }
@@ -1248,10 +1153,7 @@ mod token_dispatch_tests {
         assert_eq!(object.path, "/window_b/button");
         // The PID-only lookup the earlier dispatch used names window A's node.
         let pid_only = cache::cached_element(pid, None, 3).and_then(|element| element.object_ref);
-        assert_eq!(
-            pid_only.map(|object| object.path).as_deref(),
-            Some("/window_a/button")
-        );
+        assert_eq!(pid_only.map(|object| object.path).as_deref(), Some("/window_a/button"));
         cache::forget_window(pid, 1);
 
         let mut unproven = node("/window_b/button");
@@ -1304,10 +1206,7 @@ mod bridge_disabled_reason_tests {
                 .split(|&byte| byte == 0)
                 .any(|entry| entry == expected.as_slice())
             {
-                assert!(
-                    std::time::Instant::now() < deadline,
-                    "sleep never finished exec"
-                );
+                assert!(std::time::Instant::now() < deadline, "sleep never finished exec");
                 std::thread::sleep(std::time::Duration::from_millis(5));
             }
             sleeper

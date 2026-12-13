@@ -67,10 +67,7 @@ async fn stop_recording_reports_shutdown_timeout() {
 #[tokio::test]
 async fn stop_recording_waits_for_a_slow_clean_encoder_shutdown() {
     if std::env::var_os(CHILD_MODE).is_none() {
-        run_in_child_process(
-            "stop_recording_waits_for_a_slow_clean_encoder_shutdown",
-            "slow",
-        );
+        run_in_child_process("stop_recording_waits_for_a_slow_clean_encoder_shutdown", "slow");
         return;
     }
     let directory = tempfile::tempdir().unwrap();
@@ -125,11 +122,9 @@ async fn shutdown_timeout_stops_the_encoder_behind_a_shim() {
 
 fn run_in_child_process(test_name: &str, mode: &str) {
     let directory = tempfile::tempdir().unwrap();
-    let encoder = directory.path().join(if cfg!(windows) {
-        "ffmpeg.exe"
-    } else {
-        "ffmpeg"
-    });
+    let encoder = directory
+        .path()
+        .join(if cfg!(windows) { "ffmpeg.exe" } else { "ffmpeg" });
     let compilation = Command::new("rustc")
         .arg(concat!(
             env!("CARGO_MANIFEST_DIR"),
@@ -170,9 +165,7 @@ async fn record_with_encoder(output_dir: &Path) -> (Value, Value) {
         true,
         "{started:?}"
     );
-    let stopped = StopRecordingTool::new(session.clone())
-        .invoke(json!({}))
-        .await;
+    let stopped = StopRecordingTool::new(session.clone()).invoke(json!({})).await;
     let state = GetRecordingStateTool::new(session).invoke(json!({})).await;
     (
         serde_json::to_value(stopped).unwrap(),

@@ -1,8 +1,11 @@
 import assert from "node:assert/strict";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import test from "node:test";
+import { auditCargoLock, classifyAdvisory, parseCargoLock, parseIgnoredAdvisories } from "./audit-cargo.mjs";
 import { verifyGate } from "./gate.mjs";
-import { changes, eventScope, plan } from "./plan.mjs";
+import { changes, eventScope, plan, workspaceAffected } from "./plan.mjs";
 import { npmRevision, requireMainCI } from "./release.mjs";
 
 const sha = "a".repeat(40);
@@ -34,6 +37,13 @@ test("counts both sides of renames and preserves embedded newlines", () => {
   assert.equal(changes("0".repeat(40)), null);
 });
 
+test("workspaceAffected computes transitive consumers directly from manifests without pnpm install", () => {
+  assert.deepEqual(workspaceAffected(["packages/client/src/foo.test.ts"]), ["@ramulus/client"]);
+  const uiAffected = workspaceAffected(["packages/workbench-ui/src/x.css"]);
+  assert.deepEqual(uiAffected, ["@ramulus/desktop", "@ramulus/mobile", "@ramulus/web", "@ramulus/workbench-ui"]);
+  assert.equal(workspaceAffected(["packages/deleted/src/a.ts"]), null);
+});
+
 test("unresolved diffs and global/shared files fail over to broad checks", () => {
   for (const change of [
     null,
@@ -47,8 +57,10 @@ test("unresolved diffs and global/shared files fail over to broad checks", () =>
     const p = plan("pull_request", change, () => []);
     assert.equal(p.scope, "full");
     assert.deepEqual(p.shards, ["host", "workbench-ui"]);
+    assert.equal(p.testShards.length, 7);
     assert.deepEqual(p.builds, ["desktop", "web", "mobile"]);
     assert.equal(p.smoke, true);
+    assert.equal(p.security, false);
   }
 });
 
@@ -57,7 +69,8 @@ test("a documentation PR still runs policy checks but schedules no client or nat
   assert.equal(p.verify, false);
   assert.deepEqual(p.builds, []);
   assert.deepEqual(p.shards, []);
-  assert.equal(p.rust || p.smoke || p.ios || p.android, false);
+  assert.deepEqual(p.testShards, []);
+  assert.equal(p.rust || p.rustMacos || p.rustWindows || p.smoke || p.ios || p.android || p.security, false);
 });
 
 test("affected consumers drive the build, sharding and smoke selections", () => {
@@ -66,19 +79,45 @@ test("affected consumers drive the build, sharding and smoke selections", () => 
   assert.equal(web.base, sha);
   assert.equal(web.smoke, true);
   assert.deepEqual(web.shards, []);
+  assert.deepEqual(web.testShards, []);
   const shared = scope("packages/workbench-ui/src/x.css", "workbench-ui", "mobile", "desktop", "web");
   assert.deepEqual(shared.shards, ["workbench-ui"]);
+  assert.equal(shared.testShards.length, 4);
+  assert.deepEqual(shared.testShards[0], { package: "workbench-ui", shard: 1, total: 4 });
   assert.deepEqual(shared.builds, ["desktop", "web", "mobile"]);
   assert.equal(shared.ios || shared.android, false);
-  assert.equal(scope("native/computer/crates/a/Cargo.toml").rust, true);
-  assert.equal(scope("scripts/license-policy.mjs").rust, true);
+  const hostOnly = scope("apps/host/src/index.ts", "host");
+  assert.deepEqual(hostOnly.shards, ["host"]);
+  assert.equal(hostOnly.testShards.length, 3);
+  assert.deepEqual(hostOnly.testShards[2], { package: "host", shard: 3, total: 3 });
+});
+
+test("Rust inputs select platform jobs narrowly when OS-specific and broadly when shared", () => {
+  const linuxOnly = scope("native/computer/crates/ramulus-computer-linux/src/lib.rs");
+  assert.deepEqual([linuxOnly.rust, linuxOnly.rustMacos, linuxOnly.rustWindows], [true, false, false]);
+  const macOnly = scope("native/computer/crates/ramulus-computer-macos/src/lib.rs");
+  assert.deepEqual([macOnly.rust, macOnly.rustMacos, macOnly.rustWindows], [true, true, false]);
+  const winOnly = scope("native/computer/crates/ramulus-computer-windows/src/lib.rs");
+  assert.deepEqual([winOnly.rust, winOnly.rustMacos, winOnly.rustWindows], [true, false, true]);
+  const uiaOnly = scope("native/computer/crates/ramulus-computer-uia/src/lib.rs");
+  assert.deepEqual([uiaOnly.rust, uiaOnly.rustMacos, uiaOnly.rustWindows], [true, false, true]);
+  const sharedCore = scope("native/computer/crates/ramulus-computer-core/src/lib.rs");
+  assert.deepEqual([sharedCore.rust, sharedCore.rustMacos, sharedCore.rustWindows], [true, true, true]);
+  const license = scope("scripts/license-policy.mjs");
+  assert.deepEqual([license.rust, license.rustMacos, license.rustWindows], [true, true, true]);
 });
 
 test("policy and platform checks do not force unrelated workspace or Rust jobs", () => {
-  const policy = diff("scripts/ci/ci.test.mjs", ".github/rulesets/main-ci.json", "scripts/ci/protect-main.mjs");
+  const policy = diff(
+    "scripts/ci/ci.test.mjs",
+    ".github/rulesets/main-ci.json",
+    "scripts/ci/protect-main.mjs",
+    "scripts/ci/audit-cargo.mjs",
+    ".github/workflows/ci-nightly-alert.yml",
+  );
   assert.deepEqual(plan("pull_request", policy), scope("README.md"));
   const driver = scope(".github/workflows/ci-rust.yml");
-  assert.ok(driver.rust && !driver.verify && !driver.ios && !driver.android);
+  assert.ok(driver.rust && driver.rustMacos && driver.rustWindows && !driver.verify && !driver.ios && !driver.android);
   const mixed = plan(
     "pull_request",
     diff(...policy.files, "apps/web/src/main.ts", ".github/workflows/ci-ios.yml"),
@@ -115,7 +154,7 @@ test("platform inputs select independent native jobs and always produce their bu
   }
 });
 
-test("main keeps full workspace coverage, nightly and manual are cold and native", () => {
+test("main keeps full workspace coverage, nightly and manual are cold, native and security-audited", () => {
   for (const event of ["main", "schedule", "workflow_dispatch"]) {
     const p = plan(event, diff("README.md"));
     assert.equal(p.scope, "full");
@@ -123,10 +162,14 @@ test("main keeps full workspace coverage, nightly and manual are cold and native
     assert.equal(p.ios, p.cold);
     assert.equal(p.android, p.cold);
     assert.equal(p.rust, p.cold);
+    assert.equal(p.rustMacos, p.cold);
+    assert.equal(p.rustWindows, p.cold);
+    assert.equal(p.security, p.cold);
   }
 });
 
 const passed = {
+  plan: "success",
   check: "success",
   verify: "success",
   build: "success",
@@ -135,6 +178,7 @@ const passed = {
   rust: "success",
   ios: "success",
   android: "success",
+  security: "success",
 };
 test("gate rejects missing, failed, cancelled or unexpectedly skipped work", () => {
   const all = plan("schedule", null);
@@ -145,7 +189,7 @@ test("gate rejects missing, failed, cancelled or unexpectedly skipped work", () 
     }
   }
   const skipped = Object.fromEntries(
-    Object.keys(passed).map((name) => [name, name === "check" ? "success" : "skipped"]),
+    Object.keys(passed).map((name) => [name, name === "plan" || name === "check" ? "success" : "skipped"]),
   );
   verifyGate(scope("README.md"), skipped);
   assert.throws(() => verifyGate({ ...all, event: "branch" }, passed));
@@ -154,7 +198,108 @@ test("gate rejects missing, failed, cancelled or unexpectedly skipped work", () 
   verifyGate(iosOnly, selected);
   assert.throws(() => verifyGate(iosOnly, { ...selected, ios: "skipped" }));
   assert.throws(() => verifyGate(iosOnly, { ...selected, android: "success" }));
+  assert.throws(() => verifyGate(iosOnly, { ...selected, security: "success" }));
   assert.throws(() => verifyGate(null, passed));
+});
+
+test("audit-cargo classifies vulnerabilities, informational notices, and deny.toml ignores", async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "audit-cargo-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const lockPath = join(dir, "Cargo.lock");
+  const denyPath = join(dir, "deny.toml");
+  writeFileSync(
+    lockPath,
+    [
+      "version = 4",
+      "",
+      "[[package]]",
+      'name = "local-crate"',
+      'version = "0.1.0"',
+      "",
+      "[[package]]",
+      'name = "foo"',
+      'version = "1.0.0"',
+      'source = "registry+https://github.com/rust-lang/crates.io-index"',
+      "",
+      "[[package]]",
+      'name = "bar"',
+      'version = "2.0.0"',
+      'source = "registry+https://github.com/rust-lang/crates.io-index"',
+      "",
+      "[[package]]",
+      'name = "baz"',
+      'version = "3.0.0"',
+      'source = "registry+https://github.com/rust-lang/crates.io-index"',
+      "",
+    ].join("\n"),
+  );
+  writeFileSync(denyPath, '[advisories]\nignore = ["RUSTSEC-2026-9999"]\n');
+  assert.deepEqual(parseCargoLock(readFileSync(lockPath, "utf8")), [
+    { name: "foo", version: "1.0.0" },
+    { name: "bar", version: "2.0.0" },
+    { name: "baz", version: "3.0.0" },
+  ]);
+  assert.deepEqual([...parseIgnoredAdvisories(readFileSync(denyPath, "utf8"))], ["RUSTSEC-2026-9999"]);
+  assert.equal(
+    classifyAdvisory({ id: "RUSTSEC-1", affected: [{ package: { name: "a" }, database_specific: {} }] }, "a")
+      .informational,
+    null,
+  );
+
+  const report = await auditCargoLock({
+    lockPath,
+    denyPath,
+    fetchImpl: async (url) => {
+      if (url.endsWith("/querybatch")) {
+        return {
+          ok: true,
+          json: async () => ({
+            results: [
+              { vulns: [{ id: "RUSTSEC-2026-0001" }] },
+              { vulns: [{ id: "RUSTSEC-2026-0002" }] },
+              { vulns: [{ id: "RUSTSEC-2026-9999" }] },
+            ],
+          }),
+        };
+      }
+      if (url.endsWith("/RUSTSEC-2026-0001")) {
+        return {
+          ok: true,
+          json: async () => ({
+            id: "RUSTSEC-2026-0001",
+            summary: "Real vuln",
+            aliases: ["CVE-2026-0001"],
+            affected: [{ package: { name: "foo" }, database_specific: { informational: null } }],
+          }),
+        };
+      }
+      if (url.endsWith("/RUSTSEC-2026-0002")) {
+        return {
+          ok: true,
+          json: async () => ({
+            id: "RUSTSEC-2026-0002",
+            summary: "bar is unmaintained",
+            affected: [{ package: { name: "bar" }, database_specific: { informational: "unmaintained" } }],
+          }),
+        };
+      }
+      return {
+        ok: true,
+        json: async () => ({
+          id: "RUSTSEC-2026-9999",
+          summary: "Reviewed exception",
+          affected: [{ package: { name: "baz" }, database_specific: { informational: null } }],
+        }),
+      };
+    },
+  });
+  assert.equal(report.auditedCrates, 3);
+  assert.equal(report.vulnerabilities.length, 1);
+  assert.equal(report.vulnerabilities[0].id, "RUSTSEC-2026-0001");
+  assert.equal(report.warnings.length, 1);
+  assert.equal(report.warnings[0].informational, "unmaintained");
+  assert.equal(report.skipped.length, 1);
+  assert.equal(report.skipped[0].id, "RUSTSEC-2026-9999");
 });
 
 const run = {
@@ -239,23 +384,49 @@ test("native jobs consume one shared mobile build and have no release credential
     assert.match(native, /name: ci-mobile-bundle/);
     assert.ok(
       ci.includes(
-        `  ${platform}:\n    needs: [check, build]\n    if: fromJSON(needs.check.outputs.plan).${platform}\n    uses: ./.github/workflows/ci-${platform}.yml`,
+        `  ${platform}:\n    needs: [plan, build]\n    if: fromJSON(needs.plan.outputs.plan).${platform}\n    uses: ./.github/workflows/ci-${platform}.yml`,
       ),
     );
   }
 });
 
-test("the required check has no paths filter, and release jobs depend on verified evidence", () => {
+test("the required check has no paths filter, enforces hardening contracts, and gates release jobs", () => {
   const read = (name) => readFileSync(new URL(`../../.github/workflows/${name}.yml`, import.meta.url), "utf8");
   const ci = read("ci");
   assert.match(ci, /pull_request:\s+branches: \[main\]/);
   assert.match(ci, /push:\s+branches: \[main\]/);
   assert.doesNotMatch(ci, /merge_group:/);
   assert.doesNotMatch(ci, /paths(-ignore)?:/);
+  // Plan job must stay lightweight (no pnpm install) so downstream jobs fan out immediately.
+  const planSection = ci.slice(ci.indexOf("  plan:"), ci.indexOf("  check:"));
+  assert.doesNotMatch(planSection, /\.\/\.github\/actions\/setup/);
+  // PR verify restores Turbo cache read-only; only main writes back.
+  assert.match(ci, /actions\/cache\/restore@v6/);
+  // Gitleaks and ffmpeg caches plus browser smoke are wired into CI.
+  assert.match(ci, /GITLEAKS_CACHE_DIR=/);
+  assert.match(ci, /install-ffmpeg\.sh/);
+  assert.match(ci, /--browser-smoke/);
   assert.match(
     ci,
-    /name: CI gate\s+needs: \[check, verify, build, tests, smoke, rust, ios, android\]\s+if: always\(\)/,
+    /name: CI gate\s+needs: \[plan, check, verify, build, tests, smoke, rust, ios, android, security\]\s+if: always\(\)/,
   );
+  // Rust CI enforces fmt and clippy as blocking checks across Linux, macOS, and Windows.
+  const rust = read("ci-rust");
+  assert.doesNotMatch(rust, /continue-on-error:\s*true/);
+  assert.match(rust, /cargo fmt --manifest-path native\/computer\/Cargo\.toml --all -- --check/);
+  assert.match(
+    rust,
+    /cargo clippy --locked --manifest-path native\/computer\/Cargo\.toml -p ramulus-computer --all-targets -- -D warnings/,
+  );
+  assert.match(rust, /rust-macos:/);
+  assert.match(rust, /rust-windows:/);
+  // Nightly alert stays strictly isolated from forks and never checks out PR code.
+  const alert = read("ci-nightly-alert");
+  assert.match(
+    alert,
+    /github\.repository == 'ramulus-ai\/ramulus' && github\.event\.workflow_run\.event == 'schedule'/,
+  );
+  assert.doesNotMatch(alert, /actions\/checkout/);
   assert.equal(existsSync(new URL("../../.github/workflows/branch.yml", import.meta.url)), false);
   for (const [file, job] of [
     ["release-desktop", "preflight"],

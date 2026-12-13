@@ -80,11 +80,7 @@ impl Tool for GetScreenSizeTool {
                 // on or off, so re-read it after any display change.
                 let describe = |m: &Value| {
                     let name = m["name"].as_str().unwrap_or("?");
-                    match (
-                        m["powered"].as_bool(),
-                        m["frame_x"].as_i64(),
-                        m["frame_y"].as_i64(),
-                    ) {
+                    match (m["powered"].as_bool(), m["frame_x"].as_i64(), m["frame_y"].as_i64()) {
                         (Some(true), Some(x), Some(y)) => format!(
                             "{name} {}x{} on, at ({x},{y}) in the desktop frame",
                             m["width"], m["height"]
@@ -92,12 +88,7 @@ impl Tool for GetScreenSizeTool {
                         _ => format!("{name} off (standby), not in the desktop frame"),
                     }
                 };
-                let lines: Vec<String> = monitors
-                    .as_array()
-                    .into_iter()
-                    .flatten()
-                    .map(describe)
-                    .collect();
+                let lines: Vec<String> = monitors.as_array().into_iter().flatten().map(describe).collect();
                 ToolResult::text(format!(
                     "✅ Desktop frame: {w}x{h} points @ {scale}x, spanning every monitor that is on.\n{}",
                     lines.join("\n")
@@ -107,10 +98,8 @@ impl Tool for GetScreenSizeTool {
                 }))
             }
             // Matches Swift text format 1:1.
-            Ok(Ok((w, h, scale, None))) => {
-                ToolResult::text(format!("✅ Main display: {w}x{h} points @ {scale}x"))
-                    .with_structured(json!({ "width": w, "height": h, "scale_factor": scale }))
-            }
+            Ok(Ok((w, h, scale, None))) => ToolResult::text(format!("✅ Main display: {w}x{h} points @ {scale}x"))
+                .with_structured(json!({ "width": w, "height": h, "scale_factor": scale })),
             Ok(Err(e)) => ToolResult::error(e.to_string()),
             Err(e) => ToolResult::error(format!("Task error: {e}")),
         }

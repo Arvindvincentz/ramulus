@@ -14,10 +14,9 @@
 
 use async_trait::async_trait;
 use ramulus_computer_core::health_report::{
-    CheckData, CheckEntry, HealthCheckProvider, NAME_AX_CAPABILITY, NAME_BINARY_VERSION,
-    NAME_BUNDLE_IDENTITY, NAME_PLATFORM_SUPPORTED, NAME_SCREEN_CAPTURE_CAPABILITY,
-    NAME_SESSION_ACTIVE, NAME_TCC_ACCESSIBILITY, NAME_TCC_SCREEN_RECORDING,
-    NAME_WINDOWSERVER_CONNECTION,
+    CheckData, CheckEntry, HealthCheckProvider, NAME_AX_CAPABILITY, NAME_BINARY_VERSION, NAME_BUNDLE_IDENTITY,
+    NAME_PLATFORM_SUPPORTED, NAME_SCREEN_CAPTURE_CAPABILITY, NAME_SESSION_ACTIVE, NAME_TCC_ACCESSIBILITY,
+    NAME_TCC_SCREEN_RECORDING, NAME_WINDOWSERVER_CONNECTION,
 };
 
 use crate::permissions::status::{accessibility_granted, current_status, screen_recording_granted};
@@ -126,11 +125,7 @@ pub(crate) fn check_platform_supported() -> CheckEntry {
     // the macOS build is gated behind `cfg(target_os = "macos")`.
     let os_version = sw_vers_product_version().unwrap_or_else(|| "unknown".to_owned());
     let arch = arch_label();
-    CheckEntry::pass(
-        NAME_PLATFORM_SUPPORTED,
-        format!("macOS {os_version} ({arch})"),
-    )
-    .with_data(CheckData {
+    CheckEntry::pass(NAME_PLATFORM_SUPPORTED, format!("macOS {os_version} ({arch})")).with_data(CheckData {
         os_version: Some(os_version),
         architecture: Some(arch.to_owned()),
         ..Default::default()
@@ -170,11 +165,7 @@ fn standalone_bundle_identity(bid: Option<String>, exe: String) -> CheckEntry {
         ..Default::default()
     };
     if bid.as_deref() == Some(CANONICAL_BUNDLE_ID) {
-        return CheckEntry::pass(
-            NAME_BUNDLE_IDENTITY,
-            format!("Bundle is {CANONICAL_BUNDLE_ID}."),
-        )
-        .with_data(data);
+        return CheckEntry::pass(NAME_BUNDLE_IDENTITY, format!("Bundle is {CANONICAL_BUNDLE_ID}.")).with_data(data);
     }
     let message = match bid.as_deref() {
         None | Some("") => "Process has no CFBundleIdentifier.".to_owned(),
@@ -248,8 +239,7 @@ fn accessibility_check(granted: bool, bundle_identifier: Option<String>) -> Chec
         ..Default::default()
     };
     if granted {
-        return CheckEntry::pass(NAME_TCC_ACCESSIBILITY, "Accessibility is granted.")
-            .with_data(data);
+        return CheckEntry::pass(NAME_TCC_ACCESSIBILITY, "Accessibility is granted.").with_data(data);
     }
     CheckEntry::fail(
         NAME_TCC_ACCESSIBILITY,
@@ -273,8 +263,7 @@ fn screen_recording_check(granted: bool, bundle_identifier: Option<String>) -> C
         ..Default::default()
     };
     if granted {
-        return CheckEntry::pass(NAME_TCC_SCREEN_RECORDING, "Screen Recording is granted.")
-            .with_data(data);
+        return CheckEntry::pass(NAME_TCC_SCREEN_RECORDING, "Screen Recording is granted.").with_data(data);
     }
     CheckEntry::fail(
         NAME_TCC_SCREEN_RECORDING,
@@ -443,14 +432,8 @@ mod tests {
         assert_eq!(seen.status, CheckStatus::Fail);
         assert!(seen.message.contains("1002"));
         assert!(seen.hint.unwrap().contains("cua-driver permissions grant"));
-        assert_eq!(
-            windowserver_connection_entry(true, false).status,
-            CheckStatus::Fail
-        );
-        assert_eq!(
-            windowserver_connection_entry(false, false).status,
-            CheckStatus::Pass
-        );
+        assert_eq!(windowserver_connection_entry(true, false).status, CheckStatus::Fail);
+        assert_eq!(windowserver_connection_entry(false, false).status, CheckStatus::Pass);
     }
     use ramulus_computer_core::health_report::{CheckStatus, HealthReportTool};
     use ramulus_computer_core::tool::Tool;
@@ -496,17 +479,9 @@ mod tests {
             ] {
                 let denied = check(false, bid.clone());
                 assert_eq!(denied.status, CheckStatus::Fail);
-                assert_eq!(
-                    denied
-                        .data
-                        .as_ref()
-                        .and_then(|d| d.bundle_identifier.clone()),
-                    bid
-                );
+                assert_eq!(denied.data.as_ref().and_then(|d| d.bundle_identifier.clone()), bid);
                 let hint = denied.hint.unwrap();
-                if !hint.contains("app or executable macOS attributes")
-                    || !hint.contains("For standalone CuaDriver")
-                {
+                if !hint.contains("app or executable macOS attributes") || !hint.contains("For standalone CuaDriver") {
                     wrong_hints.push(format!("{} {bid:?}: {hint}", denied.name));
                 }
                 let granted = check(true, bid.clone());
@@ -521,11 +496,7 @@ mod tests {
     #[test]
     fn bundle_remediation_qualifies_standalone_launch_in_both_failure_branches() {
         let mut wrong_hints = Vec::new();
-        for bid in [
-            None,
-            Some(String::new()),
-            Some("com.example.host".to_owned()),
-        ] {
+        for bid in [None, Some(String::new()), Some("com.example.host".to_owned())] {
             let entry = standalone_bundle_identity(bid.clone(), "/tmp/host".to_owned());
             assert_eq!(entry.status, CheckStatus::Fail);
             let hint = entry.hint.unwrap();
@@ -592,10 +563,7 @@ mod tests {
             "expected bundle_identity to fail in the test host environment"
         );
         assert!(!entry.message.is_empty());
-        assert!(
-            entry.hint.is_some(),
-            "fail entries must carry a remediation hint"
-        );
+        assert!(entry.hint.is_some(), "fail entries must carry a remediation hint");
         let data = entry.data.expect("fail entries must carry diagnostic data");
         // executable_path is always available when current_exe()
         // works; surface it so consumers can locate the wrong binary.
@@ -620,10 +588,7 @@ mod tests {
         assert!(entry.hint.is_none());
         let data = entry.data.expect("diagnostic data expected");
         assert_eq!(data.bundle_identifier.as_deref(), Some("com.example.host"));
-        assert_eq!(
-            data.configured_bundle_identifier.as_deref(),
-            Some("com.example.host")
-        );
+        assert_eq!(data.configured_bundle_identifier.as_deref(), Some("com.example.host"));
         assert_eq!(data.identity_source.as_deref(), Some("parent_application"));
         assert_eq!(data.parent_process_id, Some(1234));
     }
@@ -637,9 +602,7 @@ mod tests {
             "/usr/local/bin/cua-driver".to_owned(),
         );
         assert_eq!(entry.status, CheckStatus::Fail);
-        assert!(entry
-            .message
-            .contains("not an identifiable macOS application"));
+        assert!(entry.message.contains("not an identifiable macOS application"));
         assert!(entry.hint.is_some());
     }
 
@@ -665,10 +628,7 @@ mod tests {
         let provider = Arc::new(MacosHealthProvider);
         let tool = HealthReportTool::new(provider);
         let result = tool.invoke(serde_json::json!({})).await;
-        assert!(
-            result.is_error.is_none(),
-            "health_report must never set isError"
-        );
+        assert!(result.is_error.is_none(), "health_report must never set isError");
         let structured = result.structured_content.expect("structured payload");
         assert_eq!(structured["platform"], "darwin");
         assert_eq!(structured["schema_version"], "1");
@@ -688,10 +648,7 @@ mod tests {
     #[test]
     fn product_version_matches_sw_vers() {
         let ours = sw_vers_product_version().expect("kern.osproductversion should be readable");
-        assert!(
-            ours.chars().all(|c| c.is_ascii_digit() || c == '.'),
-            "{ours:?}"
-        );
+        assert!(ours.chars().all(|c| c.is_ascii_digit() || c == '.'), "{ours:?}");
         let output = std::process::Command::new("/usr/bin/sw_vers")
             .arg("-productVersion")
             .output()

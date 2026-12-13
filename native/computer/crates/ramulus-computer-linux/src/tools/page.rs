@@ -31,9 +31,7 @@ impl PageBackend for LinuxPageBackend {
         let result = tokio::task::spawn_blocking(move || crate::atspi::walk_tree(pid_u, xid, None))
             .await
             .map_err(|e| anyhow::anyhow!("AT-SPI walk task failed: {e}"))?;
-        Ok(PageReadResult::text(extract_text_from_markdown(
-            &result.tree_markdown,
-        )))
+        Ok(PageReadResult::text(extract_text_from_markdown(&result.tree_markdown)))
     }
 
     async fn query_dom(
@@ -85,10 +83,7 @@ impl PageBackend for LinuxPageBackend {
             .map(|n| {
                 let name = n.name.as_deref().unwrap_or("");
                 let value = n.value.as_deref().unwrap_or("");
-                let index = n
-                    .element_index
-                    .map(|i| format!("[{i}] "))
-                    .unwrap_or_default();
+                let index = n.element_index.map(|i| format!("[{i}] ")).unwrap_or_default();
                 if value.is_empty() {
                     format!("- {index}{} \"{}\"", n.role, name)
                 } else {

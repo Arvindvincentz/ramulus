@@ -31,18 +31,15 @@ pub fn policy_forces_extensions(policy: &Value) -> bool {
         Some(Value::String(json)) => serde_json::from_str(json).ok(),
         settings => settings.cloned(),
     };
-    let settings = settings
-        .as_ref()
-        .and_then(Value::as_object)
-        .is_some_and(|settings| {
-            settings.iter().any(|(extension, setting)| {
-                extension != "*"
-                    && matches!(
-                        setting.get("installation_mode").and_then(Value::as_str),
-                        Some("force_installed" | "normal_installed")
-                    )
-            })
-        });
+    let settings = settings.as_ref().and_then(Value::as_object).is_some_and(|settings| {
+        settings.iter().any(|(extension, setting)| {
+            extension != "*"
+                && matches!(
+                    setting.get("installation_mode").and_then(Value::as_str),
+                    Some("force_installed" | "normal_installed")
+                )
+        })
+    });
     forcelist || settings
 }
 

@@ -89,9 +89,7 @@ where
 {
     // A poisoned gate only means another capture panicked while holding it;
     // its restore already ran from the guard below, so the gate is still sound.
-    let _gate = EXCLUSION_GATE
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let _gate = EXCLUSION_GATE.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
 
     match excluder.exclude() {
         ExclusionStart::NotPresent => {
@@ -225,9 +223,7 @@ mod tests {
         }
     }
 
-    fn ok_clean(
-        value: &'static str,
-    ) -> impl FnOnce(Option<&u32>) -> Result<(&'static str, ResidualCheck), String> {
+    fn ok_clean(value: &'static str) -> impl FnOnce(Option<&u32>) -> Result<(&'static str, ResidualCheck), String> {
         move |_| Ok((value, ResidualCheck::Clean))
     }
 
@@ -250,10 +246,8 @@ mod tests {
     #[test]
     fn failed_capture_still_restores_the_overlay() {
         let fake = Fake::new(Mode::Present);
-        let error = capture_excluding_overlays(&fake, |_| {
-            Err::<(&str, ResidualCheck), _>("grab failed".to_string())
-        })
-        .unwrap_err();
+        let error = capture_excluding_overlays(&fake, |_| Err::<(&str, ResidualCheck), _>("grab failed".to_string()))
+            .unwrap_err();
         assert_eq!(error, "grab failed");
         assert_eq!(fake.counters.restored.load(Ordering::SeqCst), 1);
     }
@@ -299,10 +293,7 @@ mod tests {
         let fake = Fake::new(Mode::Unsupported);
         let (value, report) = capture_excluding_overlays(&fake, ok_clean("png")).unwrap();
         assert_eq!(value, "png");
-        assert_eq!(
-            report,
-            AgentOverlayCapture::not_excluded("fake platform cannot hide")
-        );
+        assert_eq!(report, AgentOverlayCapture::not_excluded("fake platform cannot hide"));
         assert!(!report.is_clean());
         assert_eq!(fake.counters.restored.load(Ordering::SeqCst), 0);
     }
@@ -319,10 +310,7 @@ mod tests {
             ))
         })
         .unwrap();
-        assert_eq!(
-            report,
-            AgentOverlayCapture::not_excluded("window did not repaint")
-        );
+        assert_eq!(report, AgentOverlayCapture::not_excluded("window did not repaint"));
         assert_eq!(fake.counters.restored.load(Ordering::SeqCst), 1);
     }
 
@@ -330,18 +318,10 @@ mod tests {
     fn repaired_pixels_name_both_mechanisms() {
         let fake = Fake::new(Mode::Present);
         let (_, report) = capture_excluding_overlays(&fake, |_| {
-            Ok::<_, String>((
-                (),
-                ResidualCheck::Repaired {
-                    method: "save_under",
-                },
-            ))
+            Ok::<_, String>(((), ResidualCheck::Repaired { method: "save_under" }))
         })
         .unwrap();
-        assert_eq!(
-            report,
-            AgentOverlayCapture::excluded("fake_hide+save_under")
-        );
+        assert_eq!(report, AgentOverlayCapture::excluded("fake_hide+save_under"));
     }
 
     #[test]
@@ -387,8 +367,7 @@ mod tests {
     #[test]
     fn no_overlay_excluder_reports_not_present() {
         let (_, report) =
-            capture_excluding_overlays(&NoOverlay, |_| Ok::<_, String>(((), ResidualCheck::Clean)))
-                .unwrap();
+            capture_excluding_overlays(&NoOverlay, |_| Ok::<_, String>(((), ResidualCheck::Clean))).unwrap();
         assert_eq!(report.status, AgentOverlayCaptureStatus::NotPresent);
     }
 }

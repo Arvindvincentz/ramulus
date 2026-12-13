@@ -58,8 +58,7 @@ fn activate_window_for_menu(hwnd: windows::Win32::Foundation::HWND) -> Result<bo
 impl Tool for InvokeMenuTool {
     fn def(&self) -> &ToolDef {
         INVOKE_MENU_DEF.get_or_init(|| {
-            let contract =
-                ramulus_computer_contract::tool_contract("invoke_menu").expect("invoke_menu contract");
+            let contract = ramulus_computer_contract::tool_contract("invoke_menu").expect("invoke_menu contract");
             ToolDef {
                 name: contract.name,
                 description: contract.description,
@@ -74,13 +73,11 @@ impl Tool for InvokeMenuTool {
 
     async fn invoke(&self, args: Value) -> ToolResult {
         use ramulus_computer_core::action_record::{
-            ActionEffect, ActionEvidence, ActionExecutionRecord, ActionTransport, ActualDelivery,
-            EvidenceKind, RequestedDelivery,
+            ActionEffect, ActionEvidence, ActionExecutionRecord, ActionTransport, ActualDelivery, EvidenceKind,
+            RequestedDelivery,
         };
         use windows::Win32::Foundation::HWND;
-        use windows::Win32::UI::WindowsAndMessaging::{
-            GetForegroundWindow, GetWindowThreadProcessId, IsWindow,
-        };
+        use windows::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, GetWindowThreadProcessId, IsWindow};
 
         let input: InvokeMenuInput = match parse_typed_input("invoke_menu", args) {
             Ok(input) => input,

@@ -226,14 +226,8 @@ pub fn parse_electron_drag_reply(reply: &str) -> Option<ElectronDragReply> {
                 .and_then(|r| r.as_str())
                 .unwrap_or("unknown")
                 .to_owned(),
-            drag_intercepted: value
-                .get("drag_intercepted")
-                .and_then(|v| v.as_bool())
-                .unwrap_or(false),
-            html5_drop: value
-                .get("html5_drop")
-                .and_then(|v| v.as_bool())
-                .unwrap_or(false),
+            drag_intercepted: value.get("drag_intercepted").and_then(|v| v.as_bool()).unwrap_or(false),
+            html5_drop: value.get("html5_drop").and_then(|v| v.as_bool()).unwrap_or(false),
         })
     } else {
         Some(ElectronDragReply::Refused {
@@ -309,9 +303,7 @@ mod tests {
     #[test]
     fn replies_parse_raw_and_quoted() {
         assert_eq!(
-            parse_electron_drag_reply(
-                r#"{"ok":true,"route":"cdp","drag_intercepted":true,"html5_drop":true}"#
-            ),
+            parse_electron_drag_reply(r#"{"ok":true,"route":"cdp","drag_intercepted":true,"html5_drop":true}"#),
             Some(ElectronDragReply::Delivered {
                 route: "cdp".into(),
                 drag_intercepted: true,
@@ -319,9 +311,7 @@ mod tests {
             })
         );
         assert_eq!(
-            parse_electron_drag_reply(
-                r#""{\"ok\":true,\"route\":\"send_input_event\",\"drag_intercepted\":false}""#
-            ),
+            parse_electron_drag_reply(r#""{\"ok\":true,\"route\":\"send_input_event\",\"drag_intercepted\":false}""#),
             Some(ElectronDragReply::Delivered {
                 route: "send_input_event".into(),
                 drag_intercepted: false,

@@ -100,11 +100,7 @@ impl Tool for LaunchAppTool {
         let mut located = None;
         let mut response_bundle_id = bundle_id.clone();
         let response_requested_name = name.clone();
-        let urls: Vec<String> = args
-            .str_array("urls")
-            .into_iter()
-            .map(normalize_launch_url)
-            .collect();
+        let urls: Vec<String> = args.str_array("urls").into_iter().map(normalize_launch_url).collect();
         if args.get("cdp_debugging_port").is_some() {
             return ToolResult::error(
                 "cdp_debugging_port moved to browser_prepare so DevTools is never enabled on an unproven user profile",
@@ -123,15 +119,11 @@ impl Tool for LaunchAppTool {
             .iter()
             .any(|argument| ramulus_computer_core::launch_guard::contains_remote_debugging_flag(argument))
         {
-            return ToolResult::error(
-                ramulus_computer_core::launch_guard::REMOTE_DEBUGGING_LAUNCH_REFUSAL,
-            );
+            return ToolResult::error(ramulus_computer_core::launch_guard::REMOTE_DEBUGGING_LAUNCH_REFUSAL);
         }
 
         if bundle_id.is_none() && name.is_none() {
-            return ToolResult::error(
-                "Provide either bundle_id or name to identify the app to launch.",
-            );
+            return ToolResult::error("Provide either bundle_id or name to identify the app to launch.");
         }
         if bundle_id.as_deref().is_some_and(is_cua_driver_bundle_id) {
             return protected_host_launch_refusal();
@@ -150,10 +142,7 @@ impl Tool for LaunchAppTool {
                 Err(miss) => return name_miss_refusal(n, &miss),
             };
             response_bundle_id = locator.bundle_id();
-            if response_bundle_id
-                .as_deref()
-                .is_some_and(is_cua_driver_bundle_id)
-            {
+            if response_bundle_id.as_deref().is_some_and(is_cua_driver_bundle_id) {
                 return protected_host_launch_refusal();
             }
             located = Some(locator);
@@ -165,10 +154,7 @@ impl Tool for LaunchAppTool {
         // Build env dict for webkit inspector.
         let mut env: std::collections::HashMap<String, String> = std::collections::HashMap::new();
         if let Some(port) = webkit_inspector_port {
-            env.insert(
-                "WEBKIT_INSPECTOR_SERVER".to_string(),
-                format!("127.0.0.1:{port}"),
-            );
+            env.insert("WEBKIT_INSPECTOR_SERVER".to_string(), format!("127.0.0.1:{port}"));
             env.insert("TAURI_WEBVIEW_AUTOMATION".to_string(), "1".to_string());
         }
 
@@ -207,16 +193,14 @@ impl Tool for LaunchAppTool {
         // Finder's synchronous folder-open selector must be allowed to activate
         // long enough to perform the request. Use the ordinary targeted
         // post-launch guard to restore the prior foreground app immediately.
-        let wildcard_lease = prior_frontmost
-            .filter(|_| !finder_folder_handoff)
-            .map(|prior| {
-                crate::focus_steal::FocusStealPreventer::begin_suppression_for(
-                    None,
-                    prior,
-                    "LaunchAppTool.pre",
-                    watch.clone(),
-                )
-            });
+        let wildcard_lease = prior_frontmost.filter(|_| !finder_folder_handoff).map(|prior| {
+            crate::focus_steal::FocusStealPreventer::begin_suppression_for(
+                None,
+                prior,
+                "LaunchAppTool.pre",
+                watch.clone(),
+            )
+        });
 
         // Predicate captured BEFORE moving inputs into spawn_blocking.
         // Same condition that selects the `openURLs:withApplicationAtURL:`
@@ -224,10 +208,8 @@ impl Tool for LaunchAppTool {
         // the spawn returns to size the suppression window — the slow
         // path triggers a SECOND activation when the file-open delivers,
         // which lands AFTER the bundle-only-launch activation window.
-        let slow_launch_path = !urls.is_empty()
-            || !additional_arguments.is_empty()
-            || !env.is_empty()
-            || creates_new_instance;
+        let slow_launch_path =
+            !urls.is_empty() || !additional_arguments.is_empty() || !env.is_empty() || creates_new_instance;
 
         // Move the launch closure inputs into spawn_blocking. The
         // blocking task returns (pid, app_info, windows). Suppression
@@ -235,11 +217,7 @@ impl Tool for LaunchAppTool {
         // async runtime), then we sleep holding the targeted lease.
         let launch_result = tokio::task::spawn_blocking(move || {
             let pid = if let Some(ref bid) = bundle_id {
-                if urls.is_empty()
-                    && additional_arguments.is_empty()
-                    && env.is_empty()
-                    && !creates_new_instance
-                {
+                if urls.is_empty() && additional_arguments.is_empty() && env.is_empty() && !creates_new_instance {
                     crate::apps::launch_app(bid)?
                 } else {
                     crate::apps::launch_with_urls_by_bundle(
@@ -252,11 +230,7 @@ impl Tool for LaunchAppTool {
                 }
             } else {
                 let located = located.expect("a name resolves before launch");
-                if urls.is_empty()
-                    && additional_arguments.is_empty()
-                    && env.is_empty()
-                    && !creates_new_instance
-                {
+                if urls.is_empty() && additional_arguments.is_empty() && env.is_empty() && !creates_new_instance {
                     crate::apps::launch_located(located)?
                 } else {
                     crate::apps::launch_with_urls_located(
@@ -298,13 +272,12 @@ impl Tool for LaunchAppTool {
         if let Ok(Ok((pid, _, _))) = &launch_result {
             if let Some(prior) = prior_frontmost {
                 if *pid != prior {
-                    let targeted_lease =
-                        crate::focus_steal::FocusStealPreventer::begin_suppression_for(
-                            Some(*pid),
-                            prior,
-                            "LaunchAppTool.post",
-                            watch.clone(),
-                        );
+                    let targeted_lease = crate::focus_steal::FocusStealPreventer::begin_suppression_for(
+                        Some(*pid),
+                        prior,
+                        "LaunchAppTool.post",
+                        watch.clone(),
+                    );
                     // Now safe to drop the wildcard — targeted is armed.
                     drop(wildcard_lease);
                     // Hold the targeted lease long enough to cover the
@@ -350,9 +323,7 @@ impl Tool for LaunchAppTool {
                             continue;
                         }
                         // The driver or the user fronted it: stand down.
-                        if watch.decide_for(Some(*pid), Some(prior))
-                            == crate::focus_arbiter::Decision::Leave
-                        {
+                        if watch.decide_for(Some(*pid), Some(prior)) == crate::focus_arbiter::Decision::Leave {
                             break;
                         }
                         let activated = crate::apps::reactivate_app(prior);
@@ -375,8 +346,7 @@ impl Tool for LaunchAppTool {
                     }
                     // Final in-call state determines the structured response.
                     let final_frontmost = crate::apps::frontmost_pid();
-                    self_activation_suppressed =
-                        Some(final_frontmost != Some(*pid) && demotion_succeeded);
+                    self_activation_suppressed = Some(final_frontmost != Some(*pid) && demotion_succeeded);
 
                     // Detached late-activation watchdog (slow path only).
                     //
@@ -422,13 +392,12 @@ impl Tool for LaunchAppTool {
                         let launched_pid = *pid;
                         let prior_pid = prior;
                         tokio::spawn(async move {
-                            let _lease =
-                                crate::focus_steal::FocusStealPreventer::begin_suppression_for(
-                                    Some(launched_pid),
-                                    prior_pid,
-                                    "LaunchAppTool.watchdog",
-                                    watch.clone(),
-                                );
+                            let _lease = crate::focus_steal::FocusStealPreventer::begin_suppression_for(
+                                Some(launched_pid),
+                                prior_pid,
+                                "LaunchAppTool.watchdog",
+                                watch.clone(),
+                            );
                             let mut late_activations = 0u32;
                             for _ in 0..32 {
                                 // 32 × 250ms = 8s
@@ -477,8 +446,7 @@ impl Tool for LaunchAppTool {
                     response_requested_name.as_deref(),
                 );
 
-                let mut summary =
-                    format!("Launched {app_name} (pid {pid}) in background.{port_summary}");
+                let mut summary = format!("Launched {app_name} (pid {pid}) in background.{port_summary}");
 
                 if !windows.is_empty() {
                     summary.push_str("\n\nWindows:");
@@ -490,15 +458,10 @@ impl Tool for LaunchAppTool {
                         };
                         summary.push_str(&format!("\n- {title} [window_id: {}]", w.window_id));
                     }
-                    summary.push_str(&format!(
-                        "\n→ Call get_window_state(pid: {pid}, window_id) to inspect."
-                    ));
+                    summary.push_str(&format!("\n→ Call get_window_state(pid: {pid}, window_id) to inspect."));
                 }
 
-                let windows_json: Vec<Value> = windows
-                    .iter()
-                    .map(super::list_windows::window_record_json)
-                    .collect();
+                let windows_json: Vec<Value> = windows.iter().map(super::list_windows::window_record_json).collect();
 
                 let mut structured = serde_json::json!({
                     "pid": pid,
@@ -627,10 +590,7 @@ fn requested_app_name(requested_name: Option<&str>, requested_bundle_id: Option<
             .file_name()
             .and_then(|value| value.to_str())
             .unwrap_or(name);
-        return file_name
-            .strip_suffix(".app")
-            .unwrap_or(file_name)
-            .to_owned();
+        return file_name.strip_suffix(".app").unwrap_or(file_name).to_owned();
     }
 
     requested_bundle_id
@@ -674,10 +634,7 @@ fn preflight_file_urls(urls: &[String]) -> Option<ToolResult> {
         if !path.exists() {
             return Some(structured_launch_error(
                 "FILE_NOT_FOUND",
-                format!(
-                    "Local launch_app url target does not exist: {}",
-                    path.display()
-                ),
+                format!("Local launch_app url target does not exist: {}", path.display()),
                 serde_json::json!({
                     "url": raw,
                     "path": path.display().to_string(),
@@ -756,9 +713,8 @@ fn hex_value(byte: u8) -> Option<u8> {
 #[cfg(test)]
 mod tests {
     use super::{
-        is_cua_driver_bundle_id, local_file_target, name_miss_refusal, normalize_launch_url,
-        preflight_file_urls, rank_launch_windows, response_identity, structured_launch_failure,
-        LaunchAppTool,
+        is_cua_driver_bundle_id, local_file_target, name_miss_refusal, normalize_launch_url, preflight_file_urls,
+        rank_launch_windows, response_identity, structured_launch_failure, LaunchAppTool,
     };
     use ramulus_computer_core::app_names::NameMiss;
     use ramulus_computer_core::tool::Tool;
@@ -826,10 +782,7 @@ mod tests {
         rank_launch_windows(&mut windows);
 
         assert_eq!(
-            windows
-                .iter()
-                .map(|window| window.window_id)
-                .collect::<Vec<_>>(),
+            windows.iter().map(|window| window.window_id).collect::<Vec<_>>(),
             vec![10166, 10174, 10169]
         );
     }
@@ -845,10 +798,7 @@ mod tests {
         rank_launch_windows(&mut windows);
 
         assert_eq!(
-            windows
-                .iter()
-                .map(|window| window.window_id)
-                .collect::<Vec<_>>(),
+            windows.iter().map(|window| window.window_id).collect::<Vec<_>>(),
             vec![3, 2, 1]
         );
     }
@@ -935,10 +885,8 @@ mod tests {
 
     #[test]
     fn invalid_url_reports_request_was_not_sent() {
-        let error = anyhow::Error::new(crate::apps::nsworkspace::LaunchError::BadUrl(
-            "bad url".to_owned(),
-        ))
-        .context("Failed to launch com.example.App");
+        let error = anyhow::Error::new(crate::apps::nsworkspace::LaunchError::BadUrl("bad url".to_owned()))
+            .context("Failed to launch com.example.App");
         let result = structured_launch_failure(&error);
         let structured = result.structured_content.expect("structured error");
 
@@ -990,18 +938,10 @@ mod tests {
             }))
             .await;
         assert_eq!(result.is_error, Some(true));
-        assert_eq!(
-            result.structured_content.unwrap()["error"],
-            "PROTECTED_HOST_ENTRYPOINT"
-        );
+        assert_eq!(result.structured_content.unwrap()["error"], "PROTECTED_HOST_ENTRYPOINT");
 
-        let result = LaunchAppTool
-            .invoke(json!({ "bundle_id": "com.trycua.driver" }))
-            .await;
+        let result = LaunchAppTool.invoke(json!({ "bundle_id": "com.trycua.driver" })).await;
         assert_eq!(result.is_error, Some(true));
-        assert_eq!(
-            result.structured_content.unwrap()["error"],
-            "PROTECTED_HOST_ENTRYPOINT"
-        );
+        assert_eq!(result.structured_content.unwrap()["error"], "PROTECTED_HOST_ENTRYPOINT");
     }
 }

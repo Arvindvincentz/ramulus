@@ -11,10 +11,10 @@ use serde_json::{json, Value};
 use std::sync::Arc;
 
 use super::impl_::{
-    clear_mouse_hold_after_release, coordinate_frame_schema, desktop_frame_requested,
-    desktop_to_window_local, foreground_budget, held_target_mismatch, mouse_button_name,
-    mouse_hold_json, overlay_glide_to_for, overlay_snap_to_for, resolve_cursor_key,
-    screenshot_scale, spawn_blocking_bounded, window_local_to_screen, MouseHoldState, ToolState,
+    clear_mouse_hold_after_release, coordinate_frame_schema, desktop_frame_requested, desktop_to_window_local,
+    foreground_budget, held_target_mismatch, mouse_button_name, mouse_hold_json, overlay_glide_to_for,
+    overlay_snap_to_for, resolve_cursor_key, screenshot_scale, spawn_blocking_bounded, window_local_to_screen,
+    MouseHoldState, ToolState,
 };
 
 #[cfg(test)]
@@ -135,23 +135,15 @@ impl Tool for MouseButtonUpTool {
 
     async fn invoke(&self, args: Value) -> ToolResult {
         let cursor_id = resolve_cursor_key(&args);
-        let Some(hold) = self
-            .state
-            .mouse_hold
-            .lock()
-            .unwrap()
-            .get(&cursor_id)
-            .cloned()
-        else {
+        let Some(hold) = self.state.mouse_hold.lock().unwrap().get(&cursor_id).cloned() else {
             // A press whose recording failed and whose release niri did not
             // confirm stays with the persistent pointer: release it there.
             if crate::wayland::is_wayland() {
                 let cid = cursor_id.clone();
-                let released =
-                    spawn_blocking_bounded("mouse_button_up", foreground_budget(0), move || {
-                        crate::wayland::persistent_vptr::release_unrecorded(&cid)
-                    })
-                    .await;
+                let released = spawn_blocking_bounded("mouse_button_up", foreground_budget(0), move || {
+                    crate::wayland::persistent_vptr::release_unrecorded(&cid)
+                })
+                .await;
                 let unheld = mouse_hold_json(&cursor_id, None);
                 match released {
                     Ok(Ok(true)) => {
@@ -166,16 +158,11 @@ impl Tool for MouseButtonUpTool {
                     }
                     Ok(Ok(false)) => {}
                     Ok(Err(e)) => return ToolResult::error(e.to_string()).with_structured(unheld),
-                    Err(e) => {
-                        return ToolResult::error(format!("Task error: {e}"))
-                            .with_structured(unheld)
-                    }
+                    Err(e) => return ToolResult::error(format!("Task error: {e}")).with_structured(unheld),
                 }
             }
-            return ToolResult::error(format!(
-                "No mouse button is currently held for cursor '{cursor_id}'."
-            ))
-            .with_structured(mouse_hold_json(&cursor_id, None));
+            return ToolResult::error(format!("No mouse button is currently held for cursor '{cursor_id}'."))
+                .with_structured(mouse_hold_json(&cursor_id, None));
         };
         if let Some(err) = held_target_mismatch(&args, &cursor_id, &hold) {
             return err;
@@ -183,9 +170,8 @@ impl Tool for MouseButtonUpTool {
 
         let xid = hold.xid;
 
-        let desktop_frame = args.opt_f64("x").is_some()
-            && args.opt_f64("y").is_some()
-            && desktop_frame_requested(&args);
+        let desktop_frame =
+            args.opt_f64("x").is_some() && args.opt_f64("y").is_some() && desktop_frame_requested(&args);
         let (mut x, mut y) = if desktop_frame {
             // Desktop pixels: no zoom/screenshot scaling; translated below.
             (args.f64_or("x", hold.x), args.f64_or("y", hold.y))
@@ -218,9 +204,7 @@ impl Tool for MouseButtonUpTool {
             cursor_id.clone(),
             ramulus_computer_overlay::OverlayCommand::PinAbove(xid),
         );
-        if let Ok(Ok((sx, sy))) =
-            tokio::task::spawn_blocking(move || window_local_to_screen(xid, x, y)).await
-        {
+        if let Ok(Ok((sx, sy))) = tokio::task::spawn_blocking(move || window_local_to_screen(xid, x, y)).await {
             overlay_glide_to_for(&cursor_id, sx, sy).await;
         }
 
@@ -246,12 +230,8 @@ impl Tool for MouseButtonUpTool {
         };
         match result {
             Ok(Ok(())) => {
-                if let Ok(Ok((sx, sy))) =
-                    tokio::task::spawn_blocking(move || window_local_to_screen(xid, x, y)).await
-                {
-                    self.state
-                        .cursor_registry
-                        .update_position(&cursor_id, sx, sy);
+                if let Ok(Ok((sx, sy))) = tokio::task::spawn_blocking(move || window_local_to_screen(xid, x, y)).await {
+                    self.state.cursor_registry.update_position(&cursor_id, sx, sy);
                     overlay_snap_to_for(&cursor_id, sx, sy, None);
                 }
                 crate::overlay::send_command_for(
@@ -266,10 +246,10 @@ impl Tool for MouseButtonUpTool {
                 ))
                 .with_structured(cleared)
             }
-            Ok(Err(e)) => ToolResult::error(e.to_string())
-                .with_structured(mouse_hold_json(&cursor_id, Some(&hold))),
-            Err(e) => ToolResult::error(format!("Task error: {e}"))
-                .with_structured(mouse_hold_json(&cursor_id, Some(&hold))),
+            Ok(Err(e)) => ToolResult::error(e.to_string()).with_structured(mouse_hold_json(&cursor_id, Some(&hold))),
+            Err(e) => {
+                ToolResult::error(format!("Task error: {e}")).with_structured(mouse_hold_json(&cursor_id, Some(&hold)))
+            }
         }
     }
 }

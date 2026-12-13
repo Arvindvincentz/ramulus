@@ -138,12 +138,11 @@ impl Tool for GetDesktopStateTool {
         )
         .await;
 
-        let (png, file_path, screenshot_width, screenshot_height, full_size, overlay_capture) =
-            match res {
-                Ok(Ok(v)) => v,
-                Ok(Err(e)) => return capture_failed(e),
-                Err(e) => return ToolResult::error(format!("Desktop screenshot task error: {e}")),
-            };
+        let (png, file_path, screenshot_width, screenshot_height, full_size, overlay_capture) = match res {
+            Ok(Ok(v)) => v,
+            Ok(Err(e)) => return capture_failed(e),
+            Err(e) => return ToolResult::error(format!("Desktop screenshot task error: {e}")),
+        };
 
         let native_width = match u32::try_from(screen_width) {
             Ok(width) => width,
@@ -232,20 +231,11 @@ mod tests {
 
         let props = d.input_schema["properties"].as_object().unwrap();
         assert!(!props.contains_key("pid"), "must not accept pid");
-        assert!(
-            !props.contains_key("window_id"),
-            "must not accept window_id"
-        );
-        assert!(
-            !props.contains_key("capture_mode"),
-            "must not accept capture_mode"
-        );
+        assert!(!props.contains_key("window_id"), "must not accept window_id");
+        assert!(!props.contains_key("capture_mode"), "must not accept capture_mode");
         assert!(props.contains_key("session"));
         assert!(props.contains_key("screenshot_out_file"));
-        assert_eq!(
-            d.input_schema["additionalProperties"],
-            serde_json::json!(false)
-        );
+        assert_eq!(d.input_schema["additionalProperties"], serde_json::json!(false));
     }
 
     #[test]

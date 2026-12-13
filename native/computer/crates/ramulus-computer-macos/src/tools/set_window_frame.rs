@@ -6,8 +6,8 @@ use core_foundation::base::{CFRelease, CFTypeRef};
 use ramulus_computer_contract::SetWindowFrameInput;
 use ramulus_computer_core::{
     action_record::{
-        effect_from_value_readback, ActionEvidence, ActionExecutionRecord, ActionTransport,
-        ActualDelivery, EvidenceKind, RequestedDelivery,
+        effect_from_value_readback, ActionEvidence, ActionExecutionRecord, ActionTransport, ActualDelivery,
+        EvidenceKind, RequestedDelivery,
     },
     protocol::ToolResult,
     tool::{Tool, ToolDef},
@@ -20,8 +20,7 @@ static DEF: std::sync::OnceLock<ToolDef> = std::sync::OnceLock::new();
 
 fn def() -> &'static ToolDef {
     DEF.get_or_init(|| {
-        let contract = ramulus_computer_contract::tool_contract("set_window_frame")
-            .expect("set_window_frame contract");
+        let contract = ramulus_computer_contract::tool_contract("set_window_frame").expect("set_window_frame contract");
         ToolDef {
             name: contract.name,
             description: contract.description,
@@ -71,8 +70,7 @@ impl Frame {
     }
 
     fn approximately_eq(self, other: Self, tolerance: f64) -> bool {
-        self.position_approximately_eq(other, tolerance)
-            && self.size_approximately_eq(other, tolerance)
+        self.position_approximately_eq(other, tolerance) && self.size_approximately_eq(other, tolerance)
     }
 
     fn position_approximately_eq(self, other: Self, tolerance: f64) -> bool {
@@ -80,8 +78,7 @@ impl Frame {
     }
 
     fn size_approximately_eq(self, other: Self, tolerance: f64) -> bool {
-        (self.width - other.width).abs() <= tolerance
-            && (self.height - other.height).abs() <= tolerance
+        (self.width - other.width).abs() <= tolerance && (self.height - other.height).abs() <= tolerance
     }
 }
 
@@ -157,15 +154,13 @@ fn is_self_process_target(pid: u32) -> bool {
 fn mutate_and_verify(input: &SetWindowFrameInput) -> Result<FrameOutcome, String> {
     use crate::{
         ax::bindings::{
-            ax_get_window_id, copy_ax_windows_including, element_screen_rect,
-            is_attribute_settable, kAXErrorSuccess, set_point_attr, set_size_attr,
-            AXUIElementCreateApplication, AXUIElementSetMessagingTimeout,
+            ax_get_window_id, copy_ax_windows_including, element_screen_rect, is_attribute_settable, kAXErrorSuccess,
+            set_point_attr, set_size_attr, AXUIElementCreateApplication, AXUIElementSetMessagingTimeout,
         },
         windows::WindowOwner,
     };
 
-    let pid = i32::try_from(input.pid)
-        .map_err(|_| format!("pid {} is out of range on macOS", input.pid))?;
+    let pid = i32::try_from(input.pid).map_err(|_| format!("pid {} is out of range on macOS", input.pid))?;
     let window_id = u32::try_from(input.window_id)
         .map_err(|_| format!("window_id {} is out of range on macOS", input.window_id))?;
     let requested = Frame::from_input(input);
@@ -203,9 +198,7 @@ fn mutate_and_verify(input: &SetWindowFrameInput) -> Result<FrameOutcome, String
     unsafe {
         let app = AXUIElementCreateApplication(pid);
         if app.is_null() {
-            return Err(format!(
-                "could not create an accessibility element for pid {pid}"
-            ));
+            return Err(format!("could not create an accessibility element for pid {pid}"));
         }
         AXUIElementSetMessagingTimeout(app, 2.0);
         let windows = copy_ax_windows_including(app, pid, window_id);
@@ -217,25 +210,14 @@ fn mutate_and_verify(input: &SetWindowFrameInput) -> Result<FrameOutcome, String
         let result = if let Some(target) = target {
             AXUIElementSetMessagingTimeout(target, 2.0);
             let before = window_server_frame(window_id);
-            let mutations = before.map_or(&FRAME_MUTATION_ORDER[..], |before| {
-                initial_mutations(requested, before)
-            });
+            let mutations = before.map_or(&FRAME_MUTATION_ORDER[..], |before| initial_mutations(requested, before));
             if !is_attribute_settable(target, "AXPosition") {
-                Err(format!(
-                    "window_id {window_id} does not expose a settable AXPosition"
-                ))
-            } else if mutations.contains(&FrameMutation::Size)
-                && !is_attribute_settable(target, "AXSize")
-            {
-                Err(format!(
-                    "window_id {window_id} does not expose a settable AXSize"
-                ))
+                Err(format!("window_id {window_id} does not expose a settable AXPosition"))
+            } else if mutations.contains(&FrameMutation::Size) && !is_attribute_settable(target, "AXSize") {
+                Err(format!("window_id {window_id} does not expose a settable AXSize"))
             } else {
-                let before = before.ok_or_else(|| {
-                    format!(
-                        "could not read the current WindowServer frame of window_id {window_id}"
-                    )
-                });
+                let before = before
+                    .ok_or_else(|| format!("could not read the current WindowServer frame of window_id {window_id}"));
                 before.map(|before| {
                     let mut mutation_errors = Vec::new();
                     let apply_mutations = |mutations: &[FrameMutation]| {
@@ -248,17 +230,11 @@ fn mutate_and_verify(input: &SetWindowFrameInput) -> Result<FrameOutcome, String
                                 ),
                                 FrameMutation::Size => (
                                     "AXSize",
-                                    set_size_attr(
-                                        target,
-                                        "AXSize",
-                                        requested.width,
-                                        requested.height,
-                                    ),
+                                    set_size_attr(target, "AXSize", requested.width, requested.height),
                                 ),
                             };
                             if error != kAXErrorSuccess {
-                                errors
-                                    .push(format!("{attribute} was rejected with AXError {error}"));
+                                errors.push(format!("{attribute} was rejected with AXError {error}"));
                             }
                         }
                         errors
@@ -274,8 +250,7 @@ fn mutate_and_verify(input: &SetWindowFrameInput) -> Result<FrameOutcome, String
                         // writes converge instead of continually undoing each other.
                         if attempt < 6 {
                             if let Some(rect) = element_screen_rect(target) {
-                                let corrections =
-                                    corrective_mutations(requested, Frame::from_ax(rect));
+                                let corrections = corrective_mutations(requested, Frame::from_ax(rect));
                                 mutation_errors.extend(apply_mutations(corrections));
                             }
                         }
@@ -289,10 +264,8 @@ fn mutate_and_verify(input: &SetWindowFrameInput) -> Result<FrameOutcome, String
                             }
                         }
                     }
-                    let confirmed =
-                        observed.is_some_and(|frame| frame.approximately_eq(requested, 2.0));
-                    let changed =
-                        observed.is_some_and(|frame| !frame.approximately_eq(before, 2.0));
+                    let confirmed = observed.is_some_and(|frame| frame.approximately_eq(requested, 2.0));
+                    let changed = observed.is_some_and(|frame| !frame.approximately_eq(before, 2.0));
                     FrameOutcome {
                         requested,
                         observed,
@@ -317,11 +290,7 @@ fn mutate_and_verify(input: &SetWindowFrameInput) -> Result<FrameOutcome, String
 }
 
 fn action_record(outcome: &FrameOutcome) -> ActionExecutionRecord {
-    let effect = effect_from_value_readback(
-        outcome.confirmed,
-        outcome.changed,
-        outcome.observed.is_some(),
-    );
+    let effect = effect_from_value_readback(outcome.confirmed, outcome.changed, outcome.observed.is_some());
     let mut builder = ActionExecutionRecord::builder(
         effect,
         ActionTransport::MacosAxWindowFrame,
@@ -361,9 +330,7 @@ impl Tool for SetWindowFrameTool {
             Ok(Ok(outcome)) => outcome,
             Ok(Err(error)) => return ToolResult::error(format!("set_window_frame: {error}")),
             Err(error) => {
-                return ToolResult::error(format!(
-                    "set_window_frame: blocking task failed: {error}"
-                ));
+                return ToolResult::error(format!("set_window_frame: blocking task failed: {error}"));
             }
         };
         ToolResult::text(if outcome.confirmed {
@@ -423,21 +390,12 @@ mod tests {
             },
             2.0
         ));
-        assert!(!requested.approximately_eq(
-            Frame {
-                x: 13.0,
-                ..requested
-            },
-            2.0
-        ));
+        assert!(!requested.approximately_eq(Frame { x: 13.0, ..requested }, 2.0));
     }
 
     #[test]
     fn macos_applies_position_before_size_to_avoid_size_rollback() {
-        assert_eq!(
-            FRAME_MUTATION_ORDER,
-            [FrameMutation::Position, FrameMutation::Size]
-        );
+        assert_eq!(FRAME_MUTATION_ORDER, [FrameMutation::Position, FrameMutation::Size]);
     }
 
     #[test]
@@ -524,10 +482,7 @@ mod tests {
             session: None,
         };
         let error = mutate_and_verify(&input).expect_err("own-process target must be refused");
-        assert!(
-            error.contains("own process"),
-            "unexpected refusal message: {error}"
-        );
+        assert!(error.contains("own process"), "unexpected refusal message: {error}");
     }
 
     #[test]

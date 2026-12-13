@@ -113,10 +113,7 @@ pub fn overlay_suppressed(cursor_key: &str) -> bool {
 
 /// Forget a session's origin (its session ended).
 pub fn forget_input_origin(cursor_key: &str) {
-    origins()
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .remove(cursor_key);
+    origins().lock().unwrap_or_else(|e| e.into_inner()).remove(cursor_key);
 }
 
 /// How long an agent cursor may sit without activity before it fades out.
@@ -363,10 +360,7 @@ mod tests {
         assert_eq!(InputOrigin::parse("robot"), None);
         assert!(InputOrigin::Agent.draws_agent_cursor());
         assert!(!InputOrigin::Human.draws_agent_cursor());
-        assert!(
-            INPUT_ORIGIN_ARG.starts_with('_'),
-            "must be a reserved argument"
-        );
+        assert!(INPUT_ORIGIN_ARG.starts_with('_'), "must be a reserved argument");
     }
 
     const IDLE_MS: f64 = 15_000.0;
@@ -420,10 +414,7 @@ mod tests {
         assert_eq!(cursor.alpha(IDLE_MS), 0.0, "no fade after session end");
         assert_eq!(cursor.until_idle_fade(IDLE_MS), None);
         cursor.activity();
-        assert!(
-            cursor.is_hidden(IDLE_MS),
-            "a late action cannot resurrect it"
-        );
+        assert!(cursor.is_hidden(IDLE_MS), "a late action cannot resurrect it");
         cursor.revive();
         assert_eq!(cursor.alpha(IDLE_MS), 1.0);
     }

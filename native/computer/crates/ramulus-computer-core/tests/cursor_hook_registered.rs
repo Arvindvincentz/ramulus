@@ -11,9 +11,7 @@
 //! tests in a binary on parallel threads; splitting these assertions into
 //! several tests would race over the one-shot registration and the shared sink.
 
-use ramulus_computer_core::cursor_hook::{
-    cursor_hook_enabled, push_cursor_event, set_cursor_hook_fn, CursorHookEvent,
-};
+use ramulus_computer_core::cursor_hook::{cursor_hook_enabled, push_cursor_event, set_cursor_hook_fn, CursorHookEvent};
 use std::sync::{Arc, Mutex};
 
 #[test]
@@ -141,10 +139,7 @@ fn registered_hook_receives_events_verbatim_and_keeps_sources_distinct() {
     let got = sink.lock().unwrap();
     assert_eq!(got.len(), 800, "no event may be dropped or duplicated");
     for t in 0..8 {
-        let n = got
-            .iter()
-            .filter(|e| e.cursor_id == format!("thread-{t}"))
-            .count();
+        let n = got.iter().filter(|e| e.cursor_id == format!("thread-{t}")).count();
         assert_eq!(n, 100, "thread {t}: all of its events must survive intact");
     }
 }

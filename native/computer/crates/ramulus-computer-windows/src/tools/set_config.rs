@@ -66,10 +66,9 @@ impl Tool for SetConfigTool {
                 "replacement": "action.target",
             }));
         }
-        if let Err(message) = ramulus_computer_core::walk_defaults::check_config_args(
-            &args,
-            super::get_window_state::WALK_LIMITS,
-        ) {
+        if let Err(message) =
+            ramulus_computer_core::walk_defaults::check_config_args(&args, super::get_window_state::WALK_LIMITS)
+        {
             return ToolResult::error(message);
         }
         let motion_keys = match ramulus_computer_overlay::motion_defaults::apply_config_args(&args) {
@@ -92,26 +91,22 @@ impl Tool for SetConfigTool {
             Ok(keys) => keys,
             Err(message) => return ToolResult::error(message),
         };
-        let mut applied = !motion_keys.is_empty()
-            || badge_key.is_some()
-            || !option_keys.is_empty()
-            || !walk_keys.is_empty();
+        let mut applied =
+            !motion_keys.is_empty() || badge_key.is_some() || !option_keys.is_empty() || !walk_keys.is_empty();
         if let Some(mode) = args.get("capture_mode").and_then(|v| v.as_str()) {
             cfg.capture_mode = mode.to_owned();
-            if let Err(e) = ramulus_computer_core::config_file::write_config_key(
-                "capture_mode",
-                Value::String(mode.to_owned()),
-            ) {
+            if let Err(e) =
+                ramulus_computer_core::config_file::write_config_key("capture_mode", Value::String(mode.to_owned()))
+            {
                 tracing::warn!("set_config: failed to persist capture_mode: {e}");
             }
             applied = true;
         }
         if let Some(dim) = args.get("max_image_dimension").and_then(|v| v.as_u64()) {
             cfg.max_image_dimension = dim as u32;
-            if let Err(e) = ramulus_computer_core::config_file::write_config_key(
-                "max_image_dimension",
-                Value::from(dim),
-            ) {
+            if let Err(e) =
+                ramulus_computer_core::config_file::write_config_key("max_image_dimension", Value::from(dim))
+            {
                 tracing::warn!("set_config: failed to persist max_image_dimension: {e}");
             }
             applied = true;

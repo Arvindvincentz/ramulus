@@ -13,8 +13,5 @@ async fn cursor_registration_installs_recording_support() {
         enabled: false,
         ..Default::default()
     };
-    recording_wiring::assert_recording_wired(ramulus_computer_linux::register_tools_with_cursor(
-        config, false,
-    ))
-    .await;
+    recording_wiring::assert_recording_wired(ramulus_computer_linux::register_tools_with_cursor(config, false)).await;
 }

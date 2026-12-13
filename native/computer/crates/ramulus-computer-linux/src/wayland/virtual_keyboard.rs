@@ -140,11 +140,7 @@ pub(super) fn hotkey(modifiers: &[String], key: &str) -> anyhow::Result<()> {
             &mut queue,
             &mut state,
             transition.keycode,
-            if transition.pressed {
-                KEY_PRESSED
-            } else {
-                KEY_RELEASED
-            },
+            if transition.pressed { KEY_PRESSED } else { KEY_RELEASED },
         )?;
         keyboard.modifiers(transition.modifier_mask, 0, 0, 0);
         queue.roundtrip(&mut state)?;
@@ -200,8 +196,8 @@ fn hotkey_transitions(modifiers: &[String], key: &str) -> anyhow::Result<Vec<Key
         };
         modifier_keys.push((keycode, mask));
     }
-    let keycode = super::key_to_evdev(key)
-        .ok_or_else(|| anyhow::anyhow!("no evdev keycode mapping for key '{key}'"))?;
+    let keycode =
+        super::key_to_evdev(key).ok_or_else(|| anyhow::anyhow!("no evdev keycode mapping for key '{key}'"))?;
     let mut transitions = Vec::with_capacity(modifier_keys.len() * 2 + 2);
     for (modifier_key, mask) in &modifier_keys {
         modifier_mask |= mask;

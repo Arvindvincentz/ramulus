@@ -88,8 +88,12 @@ impl WindowObservationBounds {
     pub fn from_env(default_timeout: Duration, default_poll: Duration) -> Self {
         let cfg_t = CONFIGURED_TIMEOUT_MS.load(Ordering::Relaxed);
         let cfg_p = CONFIGURED_POLL_MS.load(Ordering::Relaxed);
-        let timeout_str = (cfg_t != u64::MAX).then(|| cfg_t.to_string()).or_else(|| std::env::var(WINDOW_CHANGE_TIMEOUT_ENV).ok());
-        let poll_str = (cfg_p != u64::MAX).then(|| cfg_p.to_string()).or_else(|| std::env::var(WINDOW_CHANGE_POLL_ENV).ok());
+        let timeout_str = (cfg_t != u64::MAX)
+            .then(|| cfg_t.to_string())
+            .or_else(|| std::env::var(WINDOW_CHANGE_TIMEOUT_ENV).ok());
+        let poll_str = (cfg_p != u64::MAX)
+            .then(|| cfg_p.to_string())
+            .or_else(|| std::env::var(WINDOW_CHANGE_POLL_ENV).ok());
         Self::from_raw(
             timeout_str.as_deref(),
             poll_str.as_deref(),
@@ -145,15 +149,7 @@ mod tests {
 
     #[test]
     fn invalid_values_fall_back_to_defaults() {
-        for raw in [
-            "",
-            "  ",
-            "abc",
-            "-1",
-            "1.5",
-            "100ms",
-            "18446744073709551616",
-        ] {
+        for raw in ["", "  ", "abc", "-1", "1.5", "100ms", "18446744073709551616"] {
             let b = bounds(Some(raw), Some(raw));
             assert_eq!(b.timeout, DEFAULT_TIMEOUT, "timeout for {raw:?}");
             assert_eq!(b.poll, DEFAULT_POLL, "poll for {raw:?}");
@@ -188,12 +184,8 @@ mod tests {
 
     #[test]
     fn adapter_defaults_pass_through_per_platform() {
-        let linux = WindowObservationBounds::from_raw(
-            None,
-            None,
-            Duration::from_millis(800),
-            Duration::from_millis(50),
-        );
+        let linux =
+            WindowObservationBounds::from_raw(None, None, Duration::from_millis(800), Duration::from_millis(50));
         assert_eq!(linux.timeout, Duration::from_millis(800));
         assert_eq!(linux.poll, Duration::from_millis(50));
     }

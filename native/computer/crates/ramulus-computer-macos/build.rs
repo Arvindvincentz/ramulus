@@ -62,11 +62,7 @@ fn emit_swift_runtime_link_args() {
         if out.status.success() {
             let swiftc = PathBuf::from(String::from_utf8_lossy(&out.stdout).trim().to_string());
             if let Some(usr_dir) = swiftc.parent().and_then(Path::parent) {
-                for sub in [
-                    "lib/swift/macosx",
-                    "lib/swift-5.5/macosx",
-                    "lib/swift-6.2/macosx",
-                ] {
+                for sub in ["lib/swift/macosx", "lib/swift-5.5/macosx", "lib/swift-6.2/macosx"] {
                     dirs.insert(usr_dir.join(sub));
                 }
             }

@@ -29,39 +29,34 @@ use ramulus_computer_core::browser::refusal::{BrowserRefusal, BrowserRefusalCode
 use ramulus_computer_core::browser::IsolatedBrowserProcess;
 use windows::core::{PCWSTR, PWSTR};
 use windows::Win32::Foundation::{
-    CloseHandle, GetLastError, ERROR_NOT_ALL_ASSIGNED, E_ACCESSDENIED, HANDLE, LUID, WAIT_OBJECT_0,
-    WAIT_TIMEOUT,
+    CloseHandle, GetLastError, ERROR_NOT_ALL_ASSIGNED, E_ACCESSDENIED, HANDLE, LUID, WAIT_OBJECT_0, WAIT_TIMEOUT,
 };
 use windows::Win32::Security::AppLocker::{
-    SaferCloseLevel, SaferComputeTokenFromLevel, SaferCreateLevel,
-    SAFER_COMPUTE_TOKEN_FROM_LEVEL_FLAGS, SAFER_LEVELID_NORMALUSER, SAFER_LEVEL_OPEN,
-    SAFER_SCOPEID_USER,
+    SaferCloseLevel, SaferComputeTokenFromLevel, SaferCreateLevel, SAFER_COMPUTE_TOKEN_FROM_LEVEL_FLAGS,
+    SAFER_LEVELID_NORMALUSER, SAFER_LEVEL_OPEN, SAFER_SCOPEID_USER,
 };
 use windows::Win32::Security::{
-    AdjustTokenPrivileges, CreateWellKnownSid, EqualSid, GetLengthSid, GetSidSubAuthority,
-    GetSidSubAuthorityCount, GetTokenInformation, ImpersonateLoggedOnUser, LookupPrivilegeNameW,
-    RevertToSelf, SecurityImpersonation, SetTokenInformation, TokenElevation, TokenGroups,
-    TokenImpersonationLevel, TokenIntegrityLevel, TokenPrivileges, WinBuiltinAdministratorsSid,
-    WinMediumLabelSid, LUID_AND_ATTRIBUTES, PSID, SAFER_LEVEL_HANDLE, SECURITY_IMPERSONATION_LEVEL,
-    SE_PRIVILEGE_REMOVED, SID_AND_ATTRIBUTES, TOKEN_ACCESS_MASK, TOKEN_ASSIGN_PRIMARY,
-    TOKEN_DUPLICATE, TOKEN_ELEVATION, TOKEN_GROUPS, TOKEN_INFORMATION_CLASS, TOKEN_MANDATORY_LABEL,
-    TOKEN_PRIVILEGES, TOKEN_QUERY,
+    AdjustTokenPrivileges, CreateWellKnownSid, EqualSid, GetLengthSid, GetSidSubAuthority, GetSidSubAuthorityCount,
+    GetTokenInformation, ImpersonateLoggedOnUser, LookupPrivilegeNameW, RevertToSelf, SecurityImpersonation,
+    SetTokenInformation, TokenElevation, TokenGroups, TokenImpersonationLevel, TokenIntegrityLevel, TokenPrivileges,
+    WinBuiltinAdministratorsSid, WinMediumLabelSid, LUID_AND_ATTRIBUTES, PSID, SAFER_LEVEL_HANDLE,
+    SECURITY_IMPERSONATION_LEVEL, SE_PRIVILEGE_REMOVED, SID_AND_ATTRIBUTES, TOKEN_ACCESS_MASK, TOKEN_ASSIGN_PRIMARY,
+    TOKEN_DUPLICATE, TOKEN_ELEVATION, TOKEN_GROUPS, TOKEN_INFORMATION_CLASS, TOKEN_MANDATORY_LABEL, TOKEN_PRIVILEGES,
+    TOKEN_QUERY,
 };
 use windows::Win32::Storage::FileSystem::{
-    CreateFileW, FILE_ADD_FILE, FILE_ADD_SUBDIRECTORY, FILE_DELETE_CHILD,
-    FILE_FLAG_BACKUP_SEMANTICS, FILE_LIST_DIRECTORY, FILE_SHARE_DELETE, FILE_SHARE_READ,
-    FILE_SHARE_WRITE, FILE_TRAVERSE, OPEN_EXISTING,
+    CreateFileW, FILE_ADD_FILE, FILE_ADD_SUBDIRECTORY, FILE_DELETE_CHILD, FILE_FLAG_BACKUP_SEMANTICS,
+    FILE_LIST_DIRECTORY, FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE, FILE_TRAVERSE, OPEN_EXISTING,
 };
 use windows::Win32::System::Threading::{
-    CreateProcessAsUserW, GetCurrentProcess, GetCurrentThread, GetExitCodeProcess,
-    OpenProcessToken, OpenThreadToken, TerminateProcess, WaitForSingleObject, INFINITE,
-    PROCESS_CREATION_FLAGS, PROCESS_INFORMATION, STARTUPINFOW,
+    CreateProcessAsUserW, GetCurrentProcess, GetCurrentThread, GetExitCodeProcess, OpenProcessToken, OpenThreadToken,
+    TerminateProcess, WaitForSingleObject, INFINITE, PROCESS_CREATION_FLAGS, PROCESS_INFORMATION, STARTUPINFOW,
 };
 
 use crate::browser_launch_token::{
     browser_launch_token, privileges_beyond_standard_user, standard_user_token_unavailable_message,
-    validate_standard_user_token, windows_command_line, AdministratorsMembership,
-    BrowserLaunchToken, TokenFacts, MEDIUM_INTEGRITY_RID,
+    validate_standard_user_token, windows_command_line, AdministratorsMembership, BrowserLaunchToken, TokenFacts,
+    MEDIUM_INTEGRITY_RID,
 };
 
 // `SE_GROUP_*` attribute bits from winnt.h.
@@ -135,11 +130,8 @@ fn refusal(message: impl Into<String>) -> BrowserRefusal {
 pub(crate) fn browser_launch_context() -> Result<BrowserLaunchContext, BrowserRefusal> {
     let driver_token = current_process_token(TOKEN_QUERY)
         .map_err(|error| refusal(format!("could not open the Driver process token: {error}")))?;
-    let driver = token_facts(driver_token.raw()).map_err(|error| {
-        refusal(format!(
-            "could not inspect the Driver process token: {error}"
-        ))
-    })?;
+    let driver = token_facts(driver_token.raw())
+        .map_err(|error| refusal(format!("could not inspect the Driver process token: {error}")))?;
     if browser_launch_token(&driver) == BrowserLaunchToken::Driver {
         return Ok(BrowserLaunchContext::Driver);
     }
@@ -225,15 +217,8 @@ fn set_medium_integrity(token: HANDLE) -> Result<(), String> {
         },
     };
     let size = std::mem::size_of::<TOKEN_MANDATORY_LABEL>() as u32 + unsafe { GetLengthSid(sid) };
-    unsafe {
-        SetTokenInformation(
-            token,
-            TokenIntegrityLevel,
-            std::ptr::from_ref(&label).cast(),
-            size,
-        )
-    }
-    .map_err(|error| format!("could not lower the token to Medium integrity: {error}"))
+    unsafe { SetTokenInformation(token, TokenIntegrityLevel, std::ptr::from_ref(&label).cast(), size) }
+        .map_err(|error| format!("could not lower the token to Medium integrity: {error}"))
 }
 
 fn remove_privileges(token: HANDLE, facts: &TokenFacts) -> Result<(), String> {
@@ -255,9 +240,7 @@ fn remove_privileges(token: HANDLE, facts: &TokenFacts) -> Result<(), String> {
         unsafe { AdjustTokenPrivileges(token, false, Some(&state), 0, None, None) }
             .map_err(|error| format!("could not remove {name}: {error}"))?;
         if unsafe { GetLastError() } == ERROR_NOT_ALL_ASSIGNED {
-            return Err(format!(
-                "could not remove {name}: not all privileges assigned"
-            ));
+            return Err(format!("could not remove {name}: not all privileges assigned"));
         }
     }
     Ok(())
@@ -271,16 +254,8 @@ fn token_information(token: HANDLE, class: TOKEN_INFORMATION_CLASS) -> Result<Ve
         return Err(format!("GetTokenInformation({}) reported no data", class.0));
     }
     let mut buffer = vec![0u64; (needed as usize).div_ceil(8)];
-    unsafe {
-        GetTokenInformation(
-            token,
-            class,
-            Some(buffer.as_mut_ptr().cast()),
-            needed,
-            &mut needed,
-        )
-    }
-    .map_err(|error| format!("GetTokenInformation({}) failed: {error}", class.0))?;
+    unsafe { GetTokenInformation(token, class, Some(buffer.as_mut_ptr().cast()), needed, &mut needed) }
+        .map_err(|error| format!("GetTokenInformation({}) failed: {error}", class.0))?;
     Ok(buffer)
 }
 
@@ -305,14 +280,8 @@ fn token_privileges(token: HANDLE) -> Result<Vec<(String, LUID)>, String> {
         let luid = unsafe { (*first.add(index)).Luid };
         let mut name = [0u16; 128];
         let mut length = name.len() as u32;
-        let resolved = unsafe {
-            LookupPrivilegeNameW(
-                PCWSTR::null(),
-                &luid,
-                Some(PWSTR(name.as_mut_ptr())),
-                &mut length,
-            )
-        };
+        let resolved =
+            unsafe { LookupPrivilegeNameW(PCWSTR::null(), &luid, Some(PWSTR(name.as_mut_ptr())), &mut length) };
         // An unresolvable privilege keeps a synthetic name, which is never on
         // the standard-user allow list, so validation fails closed.
         let name = match resolved {
@@ -328,15 +297,8 @@ fn administrators_membership(token: HANDLE) -> Result<AdministratorsMembership, 
     let mut sid_buffer = [0u64; 12];
     let mut sid_size = std::mem::size_of_val(&sid_buffer) as u32;
     let administrators = PSID(sid_buffer.as_mut_ptr().cast());
-    unsafe {
-        CreateWellKnownSid(
-            WinBuiltinAdministratorsSid,
-            None,
-            Some(administrators),
-            &mut sid_size,
-        )
-    }
-    .map_err(|error| format!("could not build the Administrators SID: {error}"))?;
+    unsafe { CreateWellKnownSid(WinBuiltinAdministratorsSid, None, Some(administrators), &mut sid_size) }
+        .map_err(|error| format!("could not build the Administrators SID: {error}"))?;
     let buffer = token_information(token, TokenGroups)?;
     let header = buffer.as_ptr().cast::<TOKEN_GROUPS>();
     let count = unsafe { (*header).GroupCount } as usize;
@@ -375,16 +337,13 @@ pub(crate) fn token_facts(token: HANDLE) -> Result<TokenFacts, String> {
     .map_err(|error| format!("GetTokenInformation(TokenElevation) failed: {error}"))?;
     let label = token_information(token, TokenIntegrityLevel)?;
     let label = label.as_ptr().cast::<TOKEN_MANDATORY_LABEL>();
-    let integrity_rid = sid_last_rid(unsafe { (*label).Label.Sid })
-        .ok_or_else(|| "the token integrity label has no RID".to_owned())?;
+    let integrity_rid =
+        sid_last_rid(unsafe { (*label).Label.Sid }).ok_or_else(|| "the token integrity label has no RID".to_owned())?;
     Ok(TokenFacts {
         elevated: elevation.TokenIsElevated != 0,
         integrity_rid,
         administrators: administrators_membership(token)?,
-        privileges: token_privileges(token)?
-            .into_iter()
-            .map(|(name, _)| name)
-            .collect(),
+        privileges: token_privileges(token)?.into_iter().map(|(name, _)| name).collect(),
     })
 }
 
@@ -405,10 +364,7 @@ impl Drop for ImpersonationGuard {
 /// Run `work` on the current thread while impersonating `token`. Windows
 /// silently downgrades a disallowed impersonation to Identification level,
 /// which would make file access fail, so the level is verified first.
-pub(crate) fn with_impersonation<R>(
-    token: &OwnedHandle,
-    work: impl FnOnce() -> R,
-) -> std::io::Result<R> {
+pub(crate) fn with_impersonation<R>(token: &OwnedHandle, work: impl FnOnce() -> R) -> std::io::Result<R> {
     unsafe { ImpersonateLoggedOnUser(token.raw()) }.map_err(std::io::Error::other)?;
     let guard = ImpersonationGuard;
     let mut thread_token = HANDLE::default();
@@ -440,20 +396,14 @@ pub(crate) fn with_impersonation<R>(
 
 /// Require the standard-user token to be able to create, list, and delete
 /// entries in the isolated profile directory the Driver prepared.
-pub(crate) fn require_profile_writable(
-    token: &OwnedHandle,
-    profile: &Path,
-) -> Result<(), BrowserRefusal> {
+pub(crate) fn require_profile_writable(token: &OwnedHandle, profile: &Path) -> Result<(), BrowserRefusal> {
     let wide = profile
         .as_os_str()
         .encode_wide()
         .chain(std::iter::once(0))
         .collect::<Vec<_>>();
-    let access = FILE_LIST_DIRECTORY.0
-        | FILE_TRAVERSE.0
-        | FILE_ADD_FILE.0
-        | FILE_ADD_SUBDIRECTORY.0
-        | FILE_DELETE_CHILD.0;
+    let access =
+        FILE_LIST_DIRECTORY.0 | FILE_TRAVERSE.0 | FILE_ADD_FILE.0 | FILE_ADD_SUBDIRECTORY.0 | FILE_DELETE_CHILD.0;
     let opened = with_impersonation(token, || unsafe {
         CreateFileW(
             PCWSTR(wide.as_ptr()),
@@ -497,8 +447,7 @@ pub(crate) struct StandardUserBrowserProcess {
 impl StandardUserBrowserProcess {
     fn exit_status(&self) -> std::io::Result<ExitStatus> {
         let mut code = 0u32;
-        unsafe { GetExitCodeProcess(self.process.raw(), &mut code) }
-            .map_err(std::io::Error::other)?;
+        unsafe { GetExitCodeProcess(self.process.raw(), &mut code) }.map_err(std::io::Error::other)?;
         Ok(ExitStatus::from_raw(code))
     }
 
@@ -565,10 +514,7 @@ pub(crate) fn spawn_with_token(
         .collect::<Vec<_>>();
     let mut command_line = windows_command_line(&program, &args)?;
     command_line.push(0);
-    let application = program
-        .into_iter()
-        .chain(std::iter::once(0))
-        .collect::<Vec<_>>();
+    let application = program.into_iter().chain(std::iter::once(0)).collect::<Vec<_>>();
     let startup = STARTUPINFOW {
         cb: std::mem::size_of::<STARTUPINFOW>() as u32,
         ..Default::default()
@@ -605,15 +551,13 @@ mod tests {
 
     fn process_token_facts(process: HANDLE) -> TokenFacts {
         let mut token = HANDLE::default();
-        unsafe { OpenProcessToken(process, TOKEN_QUERY, &mut token) }
-            .expect("open child process token");
+        unsafe { OpenProcessToken(process, TOKEN_QUERY, &mut token) }.expect("open child process token");
         let token = OwnedHandle(token);
         token_facts(token.raw()).expect("child token facts")
     }
 
     fn system32() -> std::path::PathBuf {
-        std::path::PathBuf::from(std::env::var_os("SystemRoot").expect("SystemRoot"))
-            .join("System32")
+        std::path::PathBuf::from(std::env::var_os("SystemRoot").expect("SystemRoot")).join("System32")
     }
 
     #[test]
@@ -622,17 +566,11 @@ mod tests {
         let facts = token_facts(token.raw()).expect("token facts");
         assert!(facts.integrity_rid >= MEDIUM_INTEGRITY_RID, "{facts:?}");
         assert!(
-            facts
-                .privileges
-                .iter()
-                .any(|name| name == "SeChangeNotifyPrivilege"),
+            facts.privileges.iter().any(|name| name == "SeChangeNotifyPrivilege"),
             "{facts:?}"
         );
         if facts.integrity_rid >= HIGH_INTEGRITY_RID {
-            assert_eq!(
-                browser_launch_token(&facts),
-                BrowserLaunchToken::StandardUser
-            );
+            assert_eq!(browser_launch_token(&facts), BrowserLaunchToken::StandardUser);
         }
     }
 
@@ -651,11 +589,7 @@ mod tests {
         };
         let derived = token_facts(token.raw()).expect("derived facts");
         assert_eq!(validate_standard_user_token(&driver, &derived), Ok(()));
-        assert_ne!(
-            derived.administrators,
-            AdministratorsMembership::Enabled,
-            "{derived:?}"
-        );
+        assert_ne!(derived.administrators, AdministratorsMembership::Enabled, "{derived:?}");
         assert!(derived.integrity_rid <= MEDIUM_INTEGRITY_RID, "{derived:?}");
 
         // Impersonation reaches file access checks: the derived token cannot
@@ -708,8 +642,7 @@ mod tests {
         // The thread is back on the Driver's token afterwards.
         let mut thread_token = HANDLE::default();
         assert!(
-            unsafe { OpenThreadToken(GetCurrentThread(), TOKEN_QUERY, true, &mut thread_token) }
-                .is_err(),
+            unsafe { OpenThreadToken(GetCurrentThread(), TOKEN_QUERY, true, &mut thread_token) }.is_err(),
             "impersonation must be reverted"
         );
 

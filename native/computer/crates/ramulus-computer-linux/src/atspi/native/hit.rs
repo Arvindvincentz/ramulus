@@ -74,19 +74,13 @@ async fn sample(acc: &AccessibleProxy<'_>, coords: CoordType) -> Option<HitNode>
         _ => None,
     };
     Some(HitNode {
-        sample: RoleSample {
-            role,
-            editable,
-            busy,
-        },
+        sample: RoleSample { role, editable, busy },
         extents,
     })
 }
 
 fn inside(extents: Option<(i32, i32, i32, i32)>, x: i32, y: i32) -> bool {
-    extents.is_some_and(|(ex, ey, w, h)| {
-        w > 0 && h > 0 && x >= ex && y >= ey && x < ex + w && y < ey + h
-    })
+    extents.is_some_and(|(ex, ey, w, h)| w > 0 && h > 0 && x >= ex && y >= ey && x < ex + w && y < ey + h)
 }
 
 /// Bounded scan of `parent`'s children for the one under `(x, y)`: the
@@ -175,11 +169,7 @@ pub fn chain_at_point(
                 let Some(Ok(children)) = call(app.get_children()).await else {
                     return Ok(None);
                 };
-                let frames: Vec<RawObjectRef> = children
-                    .iter()
-                    .filter_map(RawObjectRef::from_atspi)
-                    .take(32)
-                    .collect();
+                let frames: Vec<RawObjectRef> = children.iter().filter_map(RawObjectRef::from_atspi).take(32).collect();
                 app_cache()
                     .lock()
                     .unwrap()
@@ -210,15 +200,9 @@ pub fn chain_at_point(
                     }
                     continue;
                 }
-                let name = call(acc.name())
-                    .await
-                    .and_then(|r| r.ok())
-                    .unwrap_or_default();
+                let name = call(acc.name()).await.and_then(|r| r.ok()).unwrap_or_default();
                 if std::env::var_os("CUA_ATSPI_DEBUG").is_some() {
-                    eprintln!(
-                        "[cua-atspi] hit frame {name:?} {:?} at ({x},{y})",
-                        node.extents
-                    );
+                    eprintln!("[cua-atspi] hit frame {name:?} {:?} at ({x},{y})", node.extents);
                 }
                 let score = if title.is_some_and(|t| !t.is_empty() && t == name) {
                     3

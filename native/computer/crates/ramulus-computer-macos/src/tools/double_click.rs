@@ -9,9 +9,7 @@ use ramulus_computer_core::{
 use serde_json::Value;
 use std::sync::Arc;
 
-use crate::ax::bindings::{
-    copy_action_names, element_screen_center, kAXErrorSuccess, perform_action, AXUIElementRef,
-};
+use crate::ax::bindings::{copy_action_names, element_screen_center, kAXErrorSuccess, perform_action, AXUIElementRef};
 
 use super::ToolState;
 
@@ -19,9 +17,7 @@ pub struct DoubleClickTool {
     state: Arc<ToolState>,
 }
 
-fn background_action_for_element(
-    has_ax_open: bool,
-) -> ramulus_computer_core::background_input::BackgroundAction {
+fn background_action_for_element(has_ax_open: bool) -> ramulus_computer_core::background_input::BackgroundAction {
     if has_ax_open {
         ramulus_computer_core::background_input::BackgroundAction::AxSemantic
     } else {
@@ -97,9 +93,7 @@ impl Tool for DoubleClickTool {
         };
 
         // ── AX element path ──────────────────────────────────────────────────
-        if let (Some(idx), Some(wid), Some(element_guard)) =
-            (element_index, window_id, element_guard)
-        {
+        if let (Some(idx), Some(wid), Some(element_guard)) = (element_index, window_id, element_guard) {
             let element_ptr = element_guard.as_ptr();
 
             // Choose one background actuator before dispatch. An element that
@@ -116,23 +110,15 @@ impl Tool for DoubleClickTool {
             .unwrap_or(false);
             let _mutation_lease = if !delivery_mode.is_foreground() {
                 let action = background_action_for_element(has_ax_open);
-                match super::gate_background_window_action(pid, wid, Some(element_ptr), action)
-                    .await
-                {
+                match super::gate_background_window_action(pid, wid, Some(element_ptr), action).await {
                     Ok(lease) => Some(lease),
                     Err(refusal_result) => return refusal_result,
                 }
             } else {
                 None
             };
-            if let Some(refusal) = super::refuse_if_disabled(
-                pid,
-                wid,
-                &element_guard,
-                "double_click",
-                delivery_mode.is_foreground(),
-            )
-            .await
+            if let Some(refusal) =
+                super::refuse_if_disabled(pid, wid, &element_guard, "double_click", delivery_mode.is_foreground()).await
             {
                 return refusal;
             }
@@ -146,9 +132,7 @@ impl Tool for DoubleClickTool {
             // revert that and keep the user's key window, as `click` does.
             let prior_front = crate::apps::frontmost_pid();
             let snapshot = if foreground {
-                crate::window_change_detector::WindowChangeDetector::snapshot_without_suppression(
-                    prior_front,
-                )
+                crate::window_change_detector::WindowChangeDetector::snapshot_without_suppression(prior_front)
             } else {
                 crate::window_change_detector::WindowChangeDetector::snapshot(prior_front)
             };
@@ -158,34 +142,19 @@ impl Tool for DoubleClickTool {
                 "double_click.ax",
                 || async move {
                     tokio::task::spawn_blocking(move || {
-                        let act = || {
-                            ax_double_click(
-                                pid,
-                                wid,
-                                element_guard.as_ptr(),
-                                idx,
-                                &ck,
-                                has_ax_open,
-                                foreground,
-                            )
-                        };
+                        let act =
+                            || ax_double_click(pid, wid, element_guard.as_ptr(), idx, &ck, has_ax_open, foreground);
                         if !foreground {
                             return act();
                         }
                         // Front, act, restore, as click's foreground AX path
                         // does; activation can enable the control.
                         let mut outcome = None;
-                        crate::input::skylight::with_foreground_assist(
-                            pid as libc::pid_t,
-                            wid,
-                            || {
-                                outcome = Some(act()?);
-                                Ok(())
-                            },
-                        )?;
-                        outcome.ok_or_else(|| {
-                            anyhow::anyhow!("foreground double_click did not execute")
-                        })
+                        crate::input::skylight::with_foreground_assist(pid as libc::pid_t, wid, || {
+                            outcome = Some(act()?);
+                            Ok(())
+                        })?;
+                        outcome.ok_or_else(|| anyhow::anyhow!("foreground double_click did not execute"))
                     })
                     .await
                 },
@@ -251,10 +220,7 @@ fn ax_double_click(
     // so this read, right before input, is the one that always runs.
     if foreground {
         // Activation has just run; the app may not have enabled it yet.
-        crate::input::ax_actions::ensure_ax_action_enabled_after_activation(
-            element_ptr,
-            "double_click",
-        )?;
+        crate::input::ax_actions::ensure_ax_action_enabled_after_activation(element_ptr, "double_click")?;
     } else {
         crate::input::ax_actions::ensure_ax_action_enabled(element_ptr, "double_click")?;
     }
@@ -267,8 +233,7 @@ fn ax_double_click(
             return Ok(format!("AXOpen performed on element [{idx}]."));
         }
         if let Some((now, before)) = window_before.as_ref().and_then(|(window, before)| {
-            unsafe { super::click::replaced_by_open(element, err, window, before) }
-                .map(|now| (now, before))
+            unsafe { super::click::replaced_by_open(element, err, window, before) }.map(|now| (now, before))
         }) {
             return Ok(format!(
                 "AXOpen performed on element [{idx}]; the element no longer exists and the \
@@ -282,9 +247,7 @@ fn ax_double_click(
                  improvise a pointer fallback after choosing the semantic route"
             );
         }
-        tracing::debug!(
-            "AXOpen returned {err} for element [{idx}], falling back to pixel double-click"
-        );
+        tracing::debug!("AXOpen returned {err} for element [{idx}], falling back to pixel double-click");
     }
 
     // Resolve screen center and fall back to pixel double-click.
@@ -323,9 +286,7 @@ fn ax_double_click(
         &[],
         crate::input::mouse::WindowClickDelivery::from_foreground(foreground),
     )?;
-    Ok(format!(
-        "✅ Double-clicked element [{idx}] at ({cx:.1}, {cy:.1})."
-    ))
+    Ok(format!("✅ Double-clicked element [{idx}] at ({cx:.1}, {cy:.1})."))
 }
 
 #[cfg(test)]

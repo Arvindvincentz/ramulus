@@ -15,10 +15,7 @@ pub(crate) trait PlatformMainHooks {
 
     fn serve_preflight(no_permissions_gate: bool, no_automation_prompts: bool) -> ServeGate;
 
-    fn run_long_lived(
-        work: impl FnOnce() -> i32 + Send + 'static,
-        on_main: impl FnOnce() -> bool,
-    ) -> i32;
+    fn run_long_lived(work: impl FnOnce() -> i32 + Send + 'static, on_main: impl FnOnce() -> bool) -> i32;
 }
 
 #[cfg(target_os = "macos")]
@@ -30,23 +27,17 @@ impl PlatformMainHooks for Platform {
         // executable started with only the launch environment, so launched
         // apps never inherit the driver's own variables (#9299). It must run
         // before anything else reads configuration or initializes daemon state.
-        if let Some(code) =
-            ramulus_computer_macos::apps::launch_helper::run_launch_helper_if_requested()
-        {
+        if let Some(code) = ramulus_computer_macos::apps::launch_helper::run_launch_helper_if_requested() {
             return Some(code);
         }
-        if let Some(code) =
-            ramulus_computer_macos::permissions::gate::run_permission_probe_if_requested()
-        {
+        if let Some(code) = ramulus_computer_macos::permissions::gate::run_permission_probe_if_requested() {
             return Some(code);
         }
         if let Some(args) = ramulus_computer_macos::permissions::guide::resume_serve_args() {
             use std::os::unix::process::CommandExt as _;
             if let Ok(exe) = std::env::current_exe() {
                 let error = std::process::Command::new(exe).args(&args).exec();
-                eprintln!(
-                    "ramulus-computer: could not reopen after permission guide: {error}"
-                );
+                eprintln!("ramulus-computer: could not reopen after permission guide: {error}");
             }
         }
         None
@@ -54,16 +45,11 @@ impl PlatformMainHooks for Platform {
 
     fn serve_preflight(no_permissions_gate: bool, no_automation_prompts: bool) -> ServeGate {
         ramulus_computer_macos::apple_events::refuse_ungranted_automation(no_automation_prompts);
-        let opts = ramulus_computer_macos::permissions::GateOpts::from_env_and_flag(
-            no_permissions_gate,
-        );
+        let opts = ramulus_computer_macos::permissions::GateOpts::from_env_and_flag(no_permissions_gate);
         ServeGate { opts }
     }
 
-    fn run_long_lived(
-        work: impl FnOnce() -> i32 + Send + 'static,
-        on_main: impl FnOnce() -> bool,
-    ) -> i32 {
+    fn run_long_lived(work: impl FnOnce() -> i32 + Send + 'static, on_main: impl FnOnce() -> bool) -> i32 {
         let worker = std::thread::Builder::new()
             .name("ramulus-computer-serve".into())
             .spawn(move || {
@@ -94,11 +80,8 @@ impl ServeGate {
         use ramulus_computer_macos::permissions::gate;
 
         let slow_opts = self.opts.after_timeout();
-        let gate_result =
-            ramulus_computer_macos::permissions::run_if_needed_with_observer(self.opts, |_, _| {});
-        crate::serve::settle_permission_gate(driver, gate_result.is_ok(), move || {
-            gate::wait_for_grants(&slow_opts)
-        });
+        let gate_result = ramulus_computer_macos::permissions::run_if_needed_with_observer(self.opts, |_, _| {});
+        crate::serve::settle_permission_gate(driver, gate_result.is_ok(), move || gate::wait_for_grants(&slow_opts));
         if let Err(e) = gate_result {
             eprintln!("[ramulus-computer] permissions gate: {e}");
             eprintln!(
@@ -115,9 +98,7 @@ impl PlatformMainHooks for Platform {
 
     fn early_exit() -> Option<i32> {
         #[cfg(target_os = "windows")]
-        if let Some(code) =
-            ramulus_computer_windows::standard_user_launch::run_shell_launch_helper_if_requested()
-        {
+        if let Some(code) = ramulus_computer_windows::standard_user_launch::run_shell_launch_helper_if_requested() {
             return Some(code);
         }
         None
@@ -128,10 +109,7 @@ impl PlatformMainHooks for Platform {
         ServeGate
     }
 
-    fn run_long_lived(
-        work: impl FnOnce() -> i32 + Send + 'static,
-        _on_main: impl FnOnce() -> bool,
-    ) -> i32 {
+    fn run_long_lived(work: impl FnOnce() -> i32 + Send + 'static, _on_main: impl FnOnce() -> bool) -> i32 {
         std::thread::Builder::new()
             .name("ramulus-computer-serve".into())
             .spawn(work)

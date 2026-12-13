@@ -15,11 +15,7 @@ fn main() {
             std::process::exit(1);
         }
         let backend = ramulus_computer_core::pointer_shape::pointer_shape_backend().unwrap();
-        println!(
-            "names: {:?} limitation: {:?}",
-            backend.names(),
-            backend.limitation()
-        );
+        println!("names: {:?} limitation: {:?}", backend.names(), backend.limitation());
         println!(
             "pointer: {:?} system: {:?}",
             backend.pointer_position(),

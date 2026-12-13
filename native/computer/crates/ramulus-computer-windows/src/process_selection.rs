@@ -22,11 +22,7 @@ pub(crate) fn descendants_from_processes(root_pid: u32, all: &[ProcessInfo]) -> 
     result
 }
 
-pub(crate) fn related_processes_from_processes(
-    root_pid: u32,
-    _exe_basename: &str,
-    all: &[ProcessInfo],
-) -> Vec<u32> {
+pub(crate) fn related_processes_from_processes(root_pid: u32, _exe_basename: &str, all: &[ProcessInfo]) -> Vec<u32> {
     descendants_from_processes(root_pid, all)
 }
 
@@ -52,10 +48,7 @@ mod tests {
             process(99, 1, "process-99.exe"),
             process(100, 99, "process-100.exe"),
         ];
-        assert_eq!(
-            descendants_from_processes(42, &processes),
-            vec![42, 43, 45, 44]
-        );
+        assert_eq!(descendants_from_processes(42, &processes), vec![42, 43, 45, 44]);
     }
 
     #[test]
@@ -65,10 +58,7 @@ mod tests {
             process(99, 1, "maya.exe"),
             process(100, 1, "maya.exe"),
         ];
-        assert_eq!(
-            related_processes_from_processes(42, "maya.exe", &processes),
-            vec![42]
-        );
+        assert_eq!(related_processes_from_processes(42, "maya.exe", &processes), vec![42]);
     }
 
     #[test]
@@ -91,9 +81,6 @@ mod tests {
             related_processes_from_processes(42, "maya.exe", &processes),
             vec![42, 43]
         );
-        assert_eq!(
-            related_processes_from_processes(42, "maya.exe", &[]),
-            vec![42]
-        );
+        assert_eq!(related_processes_from_processes(42, "maya.exe", &[]), vec![42]);
     }
 }

@@ -23,9 +23,9 @@ use core_foundation::base::{CFEqual, CFRelease, CFTypeRef};
 use ramulus_computer_core::damage_settle;
 
 use crate::ax::bindings::{
-    ax_get_window_id, copy_action_names, copy_bool_attr, copy_children, copy_element_attr,
-    copy_string_attr, kAXErrorSuccess, perform_action, AXUIElementCopyElementAtPosition,
-    AXUIElementCreateApplication, AXUIElementRef, AXUIElementSetMessagingTimeout,
+    ax_get_window_id, copy_action_names, copy_bool_attr, copy_children, copy_element_attr, copy_string_attr,
+    kAXErrorSuccess, perform_action, AXUIElementCopyElementAtPosition, AXUIElementCreateApplication, AXUIElementRef,
+    AXUIElementSetMessagingTimeout,
 };
 
 /// How far up from the hit element to look for an element with alternate UI.
@@ -84,8 +84,7 @@ pub fn reveal_alternate_ui(pid: i32, window_id: u32, x: f64, y: f64) -> Option<A
         } else {
             // Only a window nothing covers: damage inside its bounds is then
             // its own repaint, not a caret blinking in a window in front.
-            crate::windows::uncovered_bounds(window_id)
-                .and_then(|bounds| crate::damage_watch::arm_for_window(&bounds))
+            crate::windows::uncovered_bounds(window_id).and_then(|bounds| crate::damage_watch::arm_for_window(&bounds))
         };
         if perform_action(target, SHOW_ALTERNATE) != kAXErrorSuccess {
             CFRelease(target as CFTypeRef);
@@ -283,10 +282,7 @@ mod tests {
             "AXShowDefaultUI".into(),
             "AXShowAlternateUI".into()
         ]));
-        assert!(!advertises_alternate_ui(&[
-            "AXPress".into(),
-            "AXShowMenu".into()
-        ]));
+        assert!(!advertises_alternate_ui(&["AXPress".into(), "AXShowMenu".into()]));
     }
 
     #[test]
@@ -302,12 +298,8 @@ mod tests {
     #[test]
     fn electron_reply_parsing_accepts_raw_and_quoted_json() {
         assert!(electron_hover_delivered(r#"{"ok":true,"x":1,"y":2}"#));
-        assert!(electron_hover_delivered(
-            r#""{\"ok\":true,\"x\":1,\"y\":2}""#
-        ));
-        assert!(!electron_hover_delivered(
-            r#"{"ok":false,"reason":"no_window"}"#
-        ));
+        assert!(electron_hover_delivered(r#""{\"ok\":true,\"x\":1,\"y\":2}""#));
+        assert!(!electron_hover_delivered(r#"{"ok":false,"reason":"no_window"}"#));
         assert!(!electron_hover_delivered("undefined"));
     }
 }

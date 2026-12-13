@@ -26,22 +26,13 @@ fn strict_parser_rejects_ambiguous_responses() {
             r#"{"jsonrpc":"2.0","id":"expected","result":{"a":1,"a":2}}"#,
             "application/json",
         ),
-        (
-            r#"{"jsonrpc":"2.0","id":"expected","result":NaN}"#,
-            "application/json",
-        ),
+        (r#"{"jsonrpc":"2.0","id":"expected","result":NaN}"#, "application/json"),
         (
             r#"{"jsonrpc":"2.0","id":"expected","result":1e999}"#,
             "application/json",
         ),
-        (
-            r#"{"jsonrpc":"2.0","id":true,"result":{}}"#,
-            "application/json",
-        ),
-        (
-            r#"{"jsonrpc":"2.0","id":"wrong","result":{}}"#,
-            "application/json",
-        ),
+        (r#"{"jsonrpc":"2.0","id":true,"result":{}}"#, "application/json"),
+        (r#"{"jsonrpc":"2.0","id":"wrong","result":{}}"#, "application/json"),
         (
             r#"{"jsonrpc":"2.0","id":"expected","result":{},"error":{"code":1}}"#,
             "application/json",
@@ -63,11 +54,7 @@ fn strict_parser_rejects_ambiguous_responses() {
     }
     let valid = r#"{"jsonrpc":"2.0","id":"expected","result":{"value":null}}"#;
     assert_eq!(
-        decode_rpc(
-            &response(valid, "application/json; charset=utf-8"),
-            "expected"
-        )
-        .unwrap(),
+        decode_rpc(&response(valid, "application/json; charset=utf-8"), "expected").unwrap(),
         json!({"value":null})
     );
     assert_eq!(
@@ -105,10 +92,7 @@ struct Transport {
 
 #[async_trait]
 impl DriverServiceTransport for Transport {
-    async fn send(
-        &self,
-        request: DriverServiceRequest,
-    ) -> Result<DriverServiceResponse, DriverServiceTransportError> {
+    async fn send(&self, request: DriverServiceRequest) -> Result<DriverServiceResponse, DriverServiceTransportError> {
         assert_eq!(request.path, "/mcp");
         assert!(request.timeout_ms > 0);
         let body: Value = if request.body.is_empty() {
@@ -116,10 +100,7 @@ impl DriverServiceTransport for Transport {
         } else {
             serde_json::from_slice(&request.body).unwrap()
         };
-        let method = body
-            .get("method")
-            .and_then(Value::as_str)
-            .unwrap_or("DELETE");
+        let method = body.get("method").and_then(Value::as_str).unwrap_or("DELETE");
         self.events.lock().unwrap().push(method.into());
         let session = request
             .headers
@@ -130,10 +111,7 @@ impl DriverServiceTransport for Transport {
             method,
             "cua/driver/v1/exchange" | "cua/driver/v1/cancel" | "cua/driver/v1/close"
         ) {
-            assert_eq!(
-                body["params"]["connection_id"],
-                json!(session.as_ref().unwrap())
-            );
+            assert_eq!(body["params"]["connection_id"], json!(session.as_ref().unwrap()));
             assert_eq!(
                 body["params"]["generation"],
                 json!(format!("gen-{}", session.as_ref().unwrap()))
@@ -225,11 +203,7 @@ fn request() -> DriverRequestEnvelope {
         operation: "call".into(),
         name: Some("test".into()),
         arguments: None,
-        deadline_unix_ms: SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap()
-            .as_millis()
-            + 10000,
+        deadline_unix_ms: SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_millis() + 10000,
     }
 }
 
@@ -240,10 +214,7 @@ async fn canonical_driver_identity_no_reconnect_and_close_isolation() {
     let second = channel(transport.clone());
     first.open().await.unwrap();
     second.open().await.unwrap();
-    assert!(Arc::ptr_eq(
-        &first.driver().unwrap(),
-        &first.driver().unwrap()
-    ));
+    assert!(Arc::ptr_eq(&first.driver().unwrap(), &first.driver().unwrap()));
     assert_eq!(first.public_session().unwrap(), "host-label");
     assert_eq!(first.inner.authenticated_principal(), "host-principal");
     assert_ne!(
@@ -310,10 +281,7 @@ async fn close_during_initialize_reaps_late_session_without_receiver_open() {
         .to_string()
         .contains("closed during"));
     closing.await.unwrap().unwrap();
-    assert_eq!(
-        *transport.events.lock().unwrap(),
-        vec!["initialize", "DELETE"]
-    );
+    assert_eq!(*transport.events.lock().unwrap(), vec!["initialize", "DELETE"]);
 }
 
 #[tokio::test]
@@ -335,10 +303,7 @@ async fn initialization_finishing_after_bounded_close_still_reaps_session() {
     transport.init_release.notify_one();
     assert!(opening.await.unwrap().is_err());
     connection.close().await.unwrap();
-    assert_eq!(
-        *transport.events.lock().unwrap(),
-        vec!["initialize", "DELETE"]
-    );
+    assert_eq!(*transport.events.lock().unwrap(), vec!["initialize", "DELETE"]);
 }
 
 #[tokio::test]
@@ -358,11 +323,7 @@ async fn cancellation_drains_before_receiver_close_and_rejects_late_result() {
     });
     transport.cancel_entered.notified().await;
     assert!(!closing.is_finished());
-    assert!(!transport
-        .events
-        .lock()
-        .unwrap()
-        .contains(&"cua/driver/v1/close".into()));
+    assert!(!transport.events.lock().unwrap().contains(&"cua/driver/v1/close".into()));
     transport.exchange_release.notify_one();
     closing.await.unwrap().unwrap();
     assert!(exchange
@@ -371,10 +332,7 @@ async fn cancellation_drains_before_receiver_close_and_rejects_late_result() {
         .unwrap_err()
         .contains("after close or cancellation"));
     let events = transport.events.lock().unwrap();
-    assert!(
-        events.iter().position(|v| v == "drained")
-            < events.iter().position(|v| v == "cua/driver/v1/close")
-    );
+    assert!(events.iter().position(|v| v == "drained") < events.iter().position(|v| v == "cua/driver/v1/close"));
     assert_eq!(events.last().unwrap(), "DELETE");
 }
 
@@ -409,15 +367,9 @@ async fn lost_exchange_is_sanitized_and_never_replayed() {
     assert!(connection.inner.exchange(request()).await.is_err());
     assert!(connection.close().await.is_err());
     let events = transport.events.lock().unwrap();
+    assert_eq!(events.iter().filter(|v| v.as_str() == "initialize").count(), 1);
     assert_eq!(
-        events.iter().filter(|v| v.as_str() == "initialize").count(),
-        1
-    );
-    assert_eq!(
-        events
-            .iter()
-            .filter(|v| v.as_str() == "cua/driver/v1/exchange")
-            .count(),
+        events.iter().filter(|v| v.as_str() == "cua/driver/v1/exchange").count(),
         1
     );
     assert_eq!(events.last().unwrap(), "DELETE");
@@ -440,10 +392,7 @@ async fn drain_timeout_reports_unconfirmed_without_aborting_or_destroying_sessio
         .unwrap_err();
     assert!(error.to_string().contains("drain timed out"));
     assert!(!exchange.is_finished());
-    assert_eq!(
-        transport.events.lock().unwrap().last().unwrap(),
-        "cua/driver/v1/cancel"
-    );
+    assert_eq!(transport.events.lock().unwrap().last().unwrap(), "cua/driver/v1/cancel");
     transport.exchange_release.notify_one();
     assert!(exchange.await.unwrap().unwrap_err().contains("after close"));
     assert!(!transport.events.lock().unwrap().contains(&"DELETE".into()));
@@ -452,10 +401,7 @@ async fn drain_timeout_reports_unconfirmed_without_aborting_or_destroying_sessio
 struct StaticTransport(DriverServiceResponse);
 #[async_trait]
 impl DriverServiceTransport for StaticTransport {
-    async fn send(
-        &self,
-        _: DriverServiceRequest,
-    ) -> Result<DriverServiceResponse, DriverServiceTransportError> {
+    async fn send(&self, _: DriverServiceRequest) -> Result<DriverServiceResponse, DriverServiceTransportError> {
         Ok(self.0.clone())
     }
 }
@@ -470,8 +416,7 @@ async fn session_headers_are_strict_and_never_rebound() {
                 name: "mCp-SeSsIoN-iD".into(),
                 value: value.into(),
             }));
-        let connection =
-            open_mcp_driver_channel(Arc::new(StaticTransport(reply)), "host".into()).unwrap();
+        let connection = open_mcp_driver_channel(Arc::new(StaticTransport(reply)), "host".into()).unwrap();
         assert!(connection
             .inner
             .http("POST", None, 1, true)
@@ -485,8 +430,7 @@ async fn session_headers_are_strict_and_never_rebound() {
         name: "Mcp-Session-Id".into(),
         value: "new-session".into(),
     });
-    let connection =
-        open_mcp_driver_channel(Arc::new(StaticTransport(reply)), "host".into()).unwrap();
+    let connection = open_mcp_driver_channel(Arc::new(StaticTransport(reply)), "host".into()).unwrap();
     connection.inner.state.lock().unwrap().session = Some("original".into());
     assert!(connection
         .inner
@@ -527,11 +471,7 @@ async fn deadline_expiry_cancels_and_drains_without_replay() {
     let connection = channel(transport.clone());
     connection.open().await.unwrap();
     let mut envelope = request();
-    envelope.deadline_unix_ms = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap()
-        .as_millis()
-        + 50;
+    envelope.deadline_unix_ms = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_millis() + 50;
     let exchange = tokio::spawn({
         let inner = connection.inner.clone();
         async move { inner.exchange(envelope).await }

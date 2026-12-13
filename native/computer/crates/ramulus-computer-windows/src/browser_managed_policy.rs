@@ -15,17 +15,12 @@ use serde_json::Value;
 
 /// The `HKLM` policy key Chromium reads for the browser at `executable`.
 fn policy_key(executable: &Path) -> Option<&'static str> {
-    let path = executable
-        .to_string_lossy()
-        .replace('/', "\\")
-        .to_ascii_lowercase();
+    let path = executable.to_string_lossy().replace('/', "\\").to_ascii_lowercase();
     let file = path.rsplit('\\').next().unwrap_or_default();
     match file {
         "msedge.exe" => Some(r"SOFTWARE\Policies\Microsoft\Edge"),
         "brave.exe" => Some(r"SOFTWARE\Policies\BraveSoftware\Brave"),
-        "chrome.exe" if path.contains(r"\google\chrome") => {
-            Some(r"SOFTWARE\Policies\Google\Chrome")
-        }
+        "chrome.exe" if path.contains(r"\google\chrome") => Some(r"SOFTWARE\Policies\Google\Chrome"),
         "chrome.exe" => Some(r"SOFTWARE\Policies\Chromium"),
         _ => None,
     }
@@ -60,15 +55,12 @@ mod registry {
     use windows::core::{HSTRING, PWSTR};
     use windows::Win32::Foundation::{ERROR_MORE_DATA, ERROR_SUCCESS};
     use windows::Win32::System::Registry::{
-        RegCloseKey, RegEnumValueW, RegGetValueW, RegOpenKeyExW, HKEY, HKEY_LOCAL_MACHINE,
-        KEY_READ, REG_SZ, RRF_RT_REG_SZ,
+        RegCloseKey, RegEnumValueW, RegGetValueW, RegOpenKeyExW, HKEY, HKEY_LOCAL_MACHINE, KEY_READ, REG_SZ,
+        RRF_RT_REG_SZ,
     };
 
     fn utf16_string(units: &[u16]) -> String {
-        let end = units
-            .iter()
-            .position(|unit| *unit == 0)
-            .unwrap_or(units.len());
+        let end = units.iter().position(|unit| *unit == 0).unwrap_or(units.len());
         String::from_utf16_lossy(&units[..end])
     }
 
@@ -111,15 +103,7 @@ mod registry {
     pub(super) fn string_values(key: &str) -> Vec<String> {
         let mut handle = HKEY::default();
         // SAFETY: `handle` receives the opened key, closed below.
-        let status = unsafe {
-            RegOpenKeyExW(
-                HKEY_LOCAL_MACHINE,
-                &HSTRING::from(key),
-                None,
-                KEY_READ,
-                &mut handle,
-            )
-        };
+        let status = unsafe { RegOpenKeyExW(HKEY_LOCAL_MACHINE, &HSTRING::from(key), None, KEY_READ, &mut handle) };
         if status != ERROR_SUCCESS {
             return Vec::new();
         }
@@ -155,8 +139,10 @@ mod registry {
             index += 1;
             if kind == REG_SZ.0 {
                 let units = data[..data_len as usize]
-                    .chunks_exact(2)
-                    .map(|pair| u16::from_le_bytes([pair[0], pair[1]]))
+                    .as_chunks::<2>()
+                    .0
+                    .iter()
+                    .map(|pair| u16::from_le_bytes(*pair))
                     .collect::<Vec<_>>();
                 values.push(utf16_string(&units));
             }
@@ -200,18 +186,12 @@ mod tests {
     #[test]
     fn registry_values_force_extensions_like_policy_files() {
         assert!(policy_forces_extensions(&policy_document(
-            vec![
-                "ddkjiahejlhfcafbddmgiahcphecmpfh;https://clients2.google.com/service/update2/crx"
-                    .to_owned()
-            ],
+            vec!["ddkjiahejlhfcafbddmgiahcphecmpfh;https://clients2.google.com/service/update2/crx".to_owned()],
             None,
         )));
         assert!(policy_forces_extensions(&policy_document(
             Vec::new(),
-            Some(
-                r#"{"ddkjiahejlhfcafbddmgiahcphecmpfh": {"installation_mode": "force_installed"}}"#
-                    .to_owned()
-            ),
+            Some(r#"{"ddkjiahejlhfcafbddmgiahcphecmpfh": {"installation_mode": "force_installed"}}"#.to_owned()),
         )));
         assert!(!policy_forces_extensions(&policy_document(
             Vec::new(),

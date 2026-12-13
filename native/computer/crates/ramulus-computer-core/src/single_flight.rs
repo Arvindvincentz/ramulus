@@ -69,9 +69,7 @@ impl SingleFlight {
     }
 
     fn lock(&self) -> MutexGuard<'_, Gate> {
-        self.gate
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
+        self.gate.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 
     /// The gate once a timed-out worker has returned.

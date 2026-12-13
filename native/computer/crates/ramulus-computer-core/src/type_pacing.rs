@@ -117,10 +117,7 @@ mod tests {
     #[test]
     fn keys_are_their_own_chunks() {
         let kinds = [Text, Text, Key, Text, Key, Key, Text];
-        assert_eq!(
-            plan_chunks(&kinds, 16),
-            vec![0..2, 2..3, 3..4, 4..5, 5..6, 6..7]
-        );
+        assert_eq!(plan_chunks(&kinds, 16), vec![0..2, 2..3, 3..4, 4..5, 5..6, 6..7]);
     }
 
     #[test]

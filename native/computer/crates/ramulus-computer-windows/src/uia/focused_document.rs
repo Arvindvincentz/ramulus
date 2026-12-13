@@ -16,13 +16,10 @@ use std::sync::{
 use windows::core::Interface;
 use windows::Win32::Foundation::HWND;
 use windows::Win32::UI::Accessibility::{
-    IUIAutomationElement, IUIAutomationTextPattern, SupportedTextSelection_Single,
-    TextPatternRangeEndpoint_End, TextPatternRangeEndpoint_Start, UIA_DocumentControlTypeId,
-    UIA_TextPatternId, UIA_ValuePatternId,
+    IUIAutomationElement, IUIAutomationTextPattern, SupportedTextSelection_Single, TextPatternRangeEndpoint_End,
+    TextPatternRangeEndpoint_Start, UIA_DocumentControlTypeId, UIA_TextPatternId, UIA_ValuePatternId,
 };
-use windows::Win32::UI::WindowsAndMessaging::{
-    GetAncestor, GetForegroundWindow, IsWindow, GA_ROOT,
-};
+use windows::Win32::UI::WindowsAndMessaging::{GetAncestor, GetForegroundWindow, IsWindow, GA_ROOT};
 
 use super::windows_enum::{run_focused_document_uia, UiaDeadlineError};
 
@@ -49,13 +46,8 @@ pub(crate) fn try_type_focused_document_append(
     let state = Arc::new(AtomicU8::new(0));
     let worker_state = Arc::clone(&state);
     match run_focused_document_uia(target_hwnd, move |cancelled| {
-        let outcome = try_type_focused_document_append_unbounded(
-            target_hwnd,
-            expected_pid,
-            &text,
-            &cancelled,
-            &worker_state,
-        );
+        let outcome =
+            try_type_focused_document_append_unbounded(target_hwnd, expected_pid, &text, &cancelled, &worker_state);
         PENDING_WRITE.store(false, Ordering::Release);
         outcome
     }) {
@@ -79,13 +71,9 @@ fn try_type_focused_document_append_unbounded(
     state: &AtomicU8,
 ) -> FocusedDocumentTypeOutcome {
     use windows::core::BSTR;
-    use windows::Win32::System::Com::{
-        CoCreateInstance, CoInitializeEx, CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED,
-    };
+    use windows::Win32::System::Com::{CoCreateInstance, CoInitializeEx, CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED};
     use windows::Win32::System::Threading::GetCurrentThreadId;
-    use windows::Win32::UI::Accessibility::{
-        CUIAutomation, IUIAutomation, IUIAutomationValuePattern,
-    };
+    use windows::Win32::UI::Accessibility::{CUIAutomation, IUIAutomation, IUIAutomationValuePattern};
 
     let thread_id = unsafe { GetCurrentThreadId() };
     let coinit = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
@@ -95,11 +83,7 @@ fn try_type_focused_document_append_unbounded(
     // Declared before UIA interfaces so they drop before CoUninitialize.
     let _com = ComApartment;
     if cancelled.load(Ordering::Acquire) {
-        return focused_document_not_applicable(
-            thread_id,
-            Some(coinit.0),
-            "cancelled_before_probe",
-        );
+        return focused_document_not_applicable(thread_id, Some(coinit.0), "cancelled_before_probe");
     }
 
     let not_applicable = |stage| focused_document_not_applicable(thread_id, Some(coinit.0), stage);
@@ -115,9 +99,8 @@ fn try_type_focused_document_append_unbounded(
             return not_applicable("target_pid_mismatch");
         }
 
-        let Ok(uia) = (unsafe {
-            CoCreateInstance::<_, IUIAutomation>(&CUIAutomation, None, CLSCTX_INPROC_SERVER)
-        }) else {
+        let Ok(uia) = (unsafe { CoCreateInstance::<_, IUIAutomation>(&CUIAutomation, None, CLSCTX_INPROC_SERVER) })
+        else {
             return not_applicable("uia_create_failed");
         };
         let Ok(focused) = (unsafe { uia.GetFocusedElement() }) else {
@@ -166,8 +149,7 @@ fn try_type_focused_document_append_unbounded(
             return not_applicable("focused_element_changed_before_write");
         };
         if !exact_foreground_target(target, Some(target_pid))
-            || !unsafe { uia.CompareElements(&focused, &focused_before_write) }
-                .is_ok_and(|same| same.as_bool())
+            || !unsafe { uia.CompareElements(&focused, &focused_before_write) }.is_ok_and(|same| same.as_bool())
             || !focused_document_matches_target(&focused_before_write, target, target_pid)
         {
             return not_applicable("target_or_focus_changed_before_write");
@@ -201,18 +183,17 @@ fn try_type_focused_document_append_unbounded(
         let expected_value = text.to_owned();
         let write_result = (|| -> Result<(), &'static str> {
             let value = BSTR::from(expected_value.as_str());
-            unsafe { value_pattern.SetValue(&value) }
-                .map_err(|_| "ValuePattern.SetValue failed after dispatch")?;
-            let actual_value = unsafe { value_pattern.CurrentValue() }
-                .map_err(|_| "ValuePattern read-back failed after dispatch")?;
+            unsafe { value_pattern.SetValue(&value) }.map_err(|_| "ValuePattern.SetValue failed after dispatch")?;
+            let actual_value =
+                unsafe { value_pattern.CurrentValue() }.map_err(|_| "ValuePattern read-back failed after dispatch")?;
             if !normalized_text_matches(&expected_value, &actual_value.to_string()) {
                 return Err("ValuePattern read-back did not match after dispatch");
             }
 
             let document_range = unsafe { text_pattern.DocumentRange() }
                 .map_err(|_| "TextPattern DocumentRange failed after dispatch")?;
-            let caret_range = unsafe { document_range.Clone() }
-                .map_err(|_| "TextPattern range clone failed after dispatch")?;
+            let caret_range =
+                unsafe { document_range.Clone() }.map_err(|_| "TextPattern range clone failed after dispatch")?;
             unsafe {
                 caret_range.MoveEndpointByRange(
                     TextPatternRangeEndpoint_Start,
@@ -221,21 +202,17 @@ fn try_type_focused_document_append_unbounded(
                 )
             }
             .map_err(|_| "TextPattern caret collapse failed after dispatch")?;
-            unsafe { caret_range.Select() }
-                .map_err(|_| "TextPattern caret placement failed after dispatch")?;
+            unsafe { caret_range.Select() }.map_err(|_| "TextPattern caret placement failed after dispatch")?;
 
             let fresh_document_range = unsafe { text_pattern.DocumentRange() }
                 .map_err(|_| "TextPattern verification range failed after dispatch")?;
             let selections = unsafe { text_pattern.GetSelection() }
                 .map_err(|_| "TextPattern selection read-back failed after dispatch")?;
-            if unsafe { selections.Length() }
-                .map_err(|_| "TextPattern selection count failed after dispatch")?
-                != 1
-            {
+            if unsafe { selections.Length() }.map_err(|_| "TextPattern selection count failed after dispatch")? != 1 {
                 return Err("TextPattern did not report exactly one caret after dispatch");
             }
-            let selection = unsafe { selections.GetElement(0) }
-                .map_err(|_| "TextPattern caret read-back failed after dispatch")?;
+            let selection =
+                unsafe { selections.GetElement(0) }.map_err(|_| "TextPattern caret read-back failed after dispatch")?;
             let start_at_end = unsafe {
                 selection.CompareEndpoints(
                     TextPatternRangeEndpoint_Start,
@@ -263,13 +240,11 @@ fn try_type_focused_document_append_unbounded(
             if !exact_foreground_target(target, Some(target_pid)) {
                 return Err("Foreground identity changed after dispatch");
             }
-            let focused_after = unsafe { uia.GetFocusedElement() }
-                .map_err(|_| "Focused element read-back failed after dispatch")?;
+            let focused_after =
+                unsafe { uia.GetFocusedElement() }.map_err(|_| "Focused element read-back failed after dispatch")?;
             let same_element = unsafe { uia.CompareElements(&focused, &focused_after) }
                 .map_err(|_| "Focused element identity comparison failed after dispatch")?;
-            if !same_element.as_bool()
-                || !focused_document_matches_target(&focused_after, target, target_pid)
-            {
+            if !same_element.as_bool() || !focused_document_matches_target(&focused_after, target, target_pid) {
                 return Err("Focused Document target changed after dispatch");
             }
             Ok(())
@@ -303,11 +278,7 @@ fn focused_document_not_applicable(
     FocusedDocumentTypeOutcome::NotApplicable
 }
 
-fn focused_document_matches_target(
-    element: &IUIAutomationElement,
-    target: HWND,
-    target_pid: u32,
-) -> bool {
+fn focused_document_matches_target(element: &IUIAutomationElement, target: HWND, target_pid: u32) -> bool {
     if unsafe { element.CurrentProcessId() }.ok() != Some(target_pid as i32)
         || !unsafe { element.CurrentControlType() }
             .is_ok_and(|control_type| control_type.0 == UIA_DocumentControlTypeId.0)
@@ -320,8 +291,7 @@ fn focused_document_matches_target(
         return false;
     };
     !element_hwnd.0.is_null()
-        && crate::win32::windows::window_owner_pid(element_hwnd.0 as usize as u64)
-            == Some(target_pid)
+        && crate::win32::windows::window_owner_pid(element_hwnd.0 as usize as u64) == Some(target_pid)
         && unsafe { GetAncestor(element_hwnd, GA_ROOT) } == target
 }
 
@@ -377,16 +347,12 @@ fn focused_document_worker_error(
         return match error {
             UiaDeadlineError::Timeout => FocusedDocumentTypeOutcome::Unanswered,
             UiaDeadlineError::Busy if probe_is_for_target => FocusedDocumentTypeOutcome::Unanswered,
-            UiaDeadlineError::Busy | UiaDeadlineError::Unavailable => {
-                FocusedDocumentTypeOutcome::NotApplicable
-            }
+            UiaDeadlineError::Busy | UiaDeadlineError::Unavailable => FocusedDocumentTypeOutcome::NotApplicable,
         };
     }
     match error {
         UiaDeadlineError::Busy => FocusedDocumentTypeOutcome::NotApplicable,
-        UiaDeadlineError::Timeout => {
-            FocusedDocumentTypeOutcome::Unknown("focused UIA call timed out")
-        }
+        UiaDeadlineError::Timeout => FocusedDocumentTypeOutcome::Unknown("focused UIA call timed out"),
         UiaDeadlineError::Unavailable => {
             FocusedDocumentTypeOutcome::Unknown("focused UIA worker ended without a result")
         }

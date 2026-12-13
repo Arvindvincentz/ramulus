@@ -55,10 +55,9 @@ impl Tool for BringToFrontTool {
         let hwnd = match hwnd_opt {
             Some(h) => h,
             None => {
-                let windows =
-                    tokio::task::spawn_blocking(move || crate::win32::list_windows(Some(pid)))
-                        .await
-                        .unwrap_or_default();
+                let windows = tokio::task::spawn_blocking(move || crate::win32::list_windows(Some(pid)))
+                    .await
+                    .unwrap_or_default();
                 match windows.first() {
                     Some(w) => w.hwnd,
                     None => {
@@ -74,88 +73,86 @@ impl Tool for BringToFrontTool {
         // trick mirrors `send_key_synthesized` (input/keyboard.rs:313-345)
         // and is validated by `flash-repro/16-edge-launch-fg.ps1` for the
         // Edge launch focus-steal recovery case.
-        let outcome =
-            tokio::task::spawn_blocking(move || -> Result<(u64, u64, bool, bool), String> {
-                use windows::Win32::Foundation::HWND;
-                use windows::Win32::Graphics::Dwm::DwmFlush;
-                use windows::Win32::UI::WindowsAndMessaging::{
-                    GetForegroundWindow, IsIconic, IsWindow, SetWindowPos, ShowWindowAsync,
-                    HWND_NOTOPMOST, HWND_TOPMOST, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
-                    SW_RESTORE,
-                };
+        let outcome = tokio::task::spawn_blocking(move || -> Result<(u64, u64, bool, bool), String> {
+            use windows::Win32::Foundation::HWND;
+            use windows::Win32::Graphics::Dwm::DwmFlush;
+            use windows::Win32::UI::WindowsAndMessaging::{
+                GetForegroundWindow, IsIconic, IsWindow, SetWindowPos, ShowWindowAsync, HWND_NOTOPMOST, HWND_TOPMOST,
+                SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SW_RESTORE,
+            };
 
-                let target = HWND(hwnd as *mut _);
-                if !unsafe { IsWindow(Some(target)) }.as_bool() {
-                    return Err(format!("hwnd 0x{hwnd:x} is not a valid window"));
-                }
+            let target = HWND(hwnd as *mut _);
+            if !unsafe { IsWindow(Some(target)) }.as_bool() {
+                return Err(format!("hwnd 0x{hwnd:x} is not a valid window"));
+            }
 
-                let prev_fg = unsafe { GetForegroundWindow() };
-                let prev_fg_addr = prev_fg.0 as u64;
+            let prev_fg = unsafe { GetForegroundWindow() };
+            let prev_fg_addr = prev_fg.0 as u64;
 
-                // Iconic windows have no rendered pixels and live at the sentinel
-                // (-32000, -32000) position. Restore before changing z-order so
-                // bring_to_front is also the advertised recovery path for capture.
-                let was_minimized = unsafe { IsIconic(target) }.as_bool();
-                if was_minimized {
-                    let _ = unsafe { ShowWindowAsync(target, SW_RESTORE) };
-                    for _ in 0..20 {
-                        if !unsafe { IsIconic(target) }.as_bool() {
-                            break;
-                        }
-                        std::thread::sleep(std::time::Duration::from_millis(25));
+            // Iconic windows have no rendered pixels and live at the sentinel
+            // (-32000, -32000) position. Restore before changing z-order so
+            // bring_to_front is also the advertised recovery path for capture.
+            let was_minimized = unsafe { IsIconic(target) }.as_bool();
+            if was_minimized {
+                let _ = unsafe { ShowWindowAsync(target, SW_RESTORE) };
+                for _ in 0..20 {
+                    if !unsafe { IsIconic(target) }.as_bool() {
+                        break;
                     }
-                    if unsafe { IsIconic(target) }.as_bool() {
-                        return Err(format!(
-                            "restore request did not complete for minimized hwnd 0x{hwnd:x}"
-                        ));
-                    }
+                    std::thread::sleep(std::time::Duration::from_millis(25));
                 }
-
-                // Lock-free z-order raise FIRST: bring the window to the top of the
-                // normal band (the HWND_TOPMOST→HWND_NOTOPMOST force-to-front trick)
-                // so it's brought to the VISIBLE front even when the foreground-lock
-                // denies focus. SWP_NOACTIVATE → no focus steal; SetWindowPos z-order
-                // is not gated by the foreground-lock / UIAccess. This is the same
-                // technique the delivery_mode:"foreground" pointer path uses.
-                let raised = unsafe {
-                    let a = SetWindowPos(
-                        target,
-                        Some(HWND_TOPMOST),
-                        0,
-                        0,
-                        0,
-                        0,
-                        SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE,
-                    )
-                    .is_ok();
-                    let b = SetWindowPos(
-                        target,
-                        Some(HWND_NOTOPMOST),
-                        0,
-                        0,
-                        0,
-                        0,
-                        SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE,
-                    )
-                    .is_ok();
-                    a && b
-                };
-
-                // The caller explicitly requested a visible transition, so the
-                // shared foreground helper may claim the most-recent-input token.
-                let _ = unsafe { crate::input::force_foreground_assisted(target) };
-                let now_fg = unsafe { GetForegroundWindow() };
-
-                // A restored HWND can stop reporting iconic before its compositor
-                // surface is painted. Flush DWM before returning, but do not make
-                // the restore operation depend on any particular capture backend.
-                // Capture has its own WGC fallback for freshly restored surfaces.
-                if was_minimized {
-                    let _ = unsafe { DwmFlush() };
+                if unsafe { IsIconic(target) }.as_bool() {
+                    return Err(format!(
+                        "restore request did not complete for minimized hwnd 0x{hwnd:x}"
+                    ));
                 }
-                Ok((prev_fg_addr, now_fg.0 as u64, raised, was_minimized))
-            })
-            .await;
+            }
+
+            // Lock-free z-order raise FIRST: bring the window to the top of the
+            // normal band (the HWND_TOPMOST→HWND_NOTOPMOST force-to-front trick)
+            // so it's brought to the VISIBLE front even when the foreground-lock
+            // denies focus. SWP_NOACTIVATE → no focus steal; SetWindowPos z-order
+            // is not gated by the foreground-lock / UIAccess. This is the same
+            // technique the delivery_mode:"foreground" pointer path uses.
+            let raised = unsafe {
+                let a = SetWindowPos(
+                    target,
+                    Some(HWND_TOPMOST),
+                    0,
+                    0,
+                    0,
+                    0,
+                    SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE,
+                )
+                .is_ok();
+                let b = SetWindowPos(
+                    target,
+                    Some(HWND_NOTOPMOST),
+                    0,
+                    0,
+                    0,
+                    0,
+                    SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE,
+                )
+                .is_ok();
+                a && b
+            };
+
+            // The caller explicitly requested a visible transition, so the
+            // shared foreground helper may claim the most-recent-input token.
+            let _ = unsafe { crate::input::force_foreground_assisted(target) };
+            let now_fg = unsafe { GetForegroundWindow() };
+
+            // A restored HWND can stop reporting iconic before its compositor
+            // surface is painted. Flush DWM before returning, but do not make
+            // the restore operation depend on any particular capture backend.
+            // Capture has its own WGC fallback for freshly restored surfaces.
+            if was_minimized {
+                let _ = unsafe { DwmFlush() };
+            }
+            Ok((prev_fg_addr, now_fg.0 as u64, raised, was_minimized))
+        })
+        .await;
 
         match outcome {
             Ok(Ok((prev, now, raised, restored))) => {
@@ -204,9 +201,7 @@ impl Tool for BringToFrontTool {
                 }
             }
             Ok(Err(e)) => ToolResult::error(format!("bring_to_front: {e}")),
-            Err(join) => {
-                ToolResult::error(format!("bring_to_front: blocking-task join error: {join}"))
-            }
+            Err(join) => ToolResult::error(format!("bring_to_front: blocking-task join error: {join}")),
         }
     }
 }

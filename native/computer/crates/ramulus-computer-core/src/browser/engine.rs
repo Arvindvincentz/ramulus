@@ -38,32 +38,29 @@ use uuid::Uuid;
 use crate::session::register_scoped_fallible_session_end_hook;
 
 use super::binding::{
-    cardinality_exact_candidate, correlate, correlate_with_native_windows,
-    diagnose_ambiguous_window, diagnose_correlation_loss, diagnose_unbound_window,
-    selected_tab_target_id, BindingOutcome, CdpWindowCandidate,
+    cardinality_exact_candidate, correlate, correlate_with_native_windows, diagnose_ambiguous_window,
+    diagnose_correlation_loss, diagnose_unbound_window, selected_tab_target_id, BindingOutcome, CdpWindowCandidate,
 };
 use super::cdp_ws::{CdpConnection, CdpPool};
 use super::grant::{Attachment, ExistingProfileGrant, ExistingProfileGrants, GrantLookup};
 use super::mutation::{MutationGates, MutationKey};
 use super::platform::{
-    BrowserConsentOutcome, BrowserConsentRequest, BrowserPlatform, BrowserVisualAction,
-    BrowserVisualActionKind,
+    BrowserConsentOutcome, BrowserConsentRequest, BrowserPlatform, BrowserVisualAction, BrowserVisualActionKind,
 };
 use super::prepare::{IsolatedLaunchBreaker, ManagedBrowsers};
 use super::reconnect::{ReconnectGates, ReconnectKey};
 use super::refusal::{BrowserRefusal, BrowserRefusalCode};
 use super::semantic::{
-    build_dom_index, build_layout_index, compose_accessibility_tree, parse_viewport,
-    OmissionCounts, SemanticDocument, SemanticNode, DEFAULT_SEMANTIC_NODE_BUDGET,
-    SEMANTIC_COMPUTED_STYLES,
+    build_dom_index, build_layout_index, compose_accessibility_tree, parse_viewport, OmissionCounts, SemanticDocument,
+    SemanticNode, DEFAULT_SEMANTIC_NODE_BUDGET, SEMANTIC_COMPUTED_STYLES,
 };
 use super::store::{
-    format_ref, BrowserStore, BrowserVisibility, FrameIdentity, FrameKind, FrameRef, RefEntry,
-    SemanticContinuation, SemanticScope, SnapshotRecord, TabRecord, TargetRecord,
+    format_ref, BrowserStore, BrowserVisibility, FrameIdentity, FrameKind, FrameRef, RefEntry, SemanticContinuation,
+    SemanticScope, SnapshotRecord, TabRecord, TargetRecord,
 };
 use super::types::{
-    BindingQuality, BrowserClassification, BrowserEngineFamily, BrowserProcessRole,
-    EndpointAccessClass, NativeWindowInfo, OwnedEndpoint, Rect,
+    BindingQuality, BrowserClassification, BrowserEngineFamily, BrowserProcessRole, EndpointAccessClass,
+    NativeWindowInfo, OwnedEndpoint, Rect,
 };
 
 /// Bounds tolerance (device pixels) for native ↔ CDP window correlation.
@@ -79,8 +76,7 @@ const MAX_BROWSER_SCREENSHOT_BYTES: usize = 16 * 1024 * 1024;
 
 /// Reply deadline for the `Page.enable` dialog subscription, sent on a tab's
 /// first attach and retried by `browser_dialog`.
-pub(crate) const DIALOG_SUBSCRIPTION_TIMEOUT: std::time::Duration =
-    std::time::Duration::from_secs(2);
+pub(crate) const DIALOG_SUBSCRIPTION_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(2);
 
 pub struct BrowserEngine {
     pub(crate) platform: Arc<dyn BrowserPlatform>,
@@ -98,8 +94,7 @@ pub struct BrowserEngine {
 }
 
 fn live_engines() -> &'static Mutex<Vec<Weak<BrowserEngine>>> {
-    static ENGINES: std::sync::OnceLock<Mutex<Vec<Weak<BrowserEngine>>>> =
-        std::sync::OnceLock::new();
+    static ENGINES: std::sync::OnceLock<Mutex<Vec<Weak<BrowserEngine>>>> = std::sync::OnceLock::new();
     ENGINES.get_or_init(|| Mutex::new(Vec::new()))
 }
 
@@ -156,18 +151,12 @@ fn protected_live_origin_scope(raw: &str) -> Result<String, BrowserRefusal> {
     // generic "null" grant. Bind them to a one-way document digest without
     // sending the full path/query/fragment to the consent provider.
     let digest = Sha256::digest(raw.as_bytes());
-    let digest = digest
-        .iter()
-        .map(|byte| format!("{byte:02x}"))
-        .collect::<String>();
+    let digest = digest.iter().map(|byte| format!("{byte:02x}")).collect::<String>();
     Ok(format!("{}:sha256:{digest}", parsed.scheme()))
 }
 
 fn route_err(context: &str, err: impl std::fmt::Display) -> BrowserRefusal {
-    refuse(
-        BrowserRefusalCode::BrowserRouteUnavailable,
-        format!("{context}: {err}"),
-    )
+    refuse(BrowserRefusalCode::BrowserRouteUnavailable, format!("{context}: {err}"))
 }
 
 pub(super) fn unsupported_engine_refusal(
@@ -217,12 +206,7 @@ const CONSUMER_PROFILE_NOT_ATTACHED: &str = "Cua is not attached to this browser
      Do not switch to desktop pointer tools for this page: they move the user's pointer.";
 
 /// Add the exact `browser_prepare` call to a not-yet-attached refusal.
-fn with_existing_profile_next_call(
-    refusal: BrowserRefusal,
-    session: &str,
-    pid: i64,
-    window_id: u64,
-) -> BrowserRefusal {
+fn with_existing_profile_next_call(refusal: BrowserRefusal, session: &str, pid: i64, window_id: u64) -> BrowserRefusal {
     if refusal.code != BrowserRefusalCode::BrowserConsentRequired {
         return refusal;
     }
@@ -231,12 +215,7 @@ fn with_existing_profile_next_call(
 
 /// What a grant in `NeedsSetup` reports on every call until `browser_prepare`
 /// attaches it again: the reconnect refusal, the grant state, and the call.
-fn needs_setup_refusal(
-    mut refusal: BrowserRefusal,
-    session: &str,
-    pid: i64,
-    window_id: u64,
-) -> BrowserRefusal {
+fn needs_setup_refusal(mut refusal: BrowserRefusal, session: &str, pid: i64, window_id: u64) -> BrowserRefusal {
     refusal.message = format!(
         "{}; the approval is kept but nothing is attached, so call browser_prepare in \
          detail.next_call to attach this browser again",
@@ -260,12 +239,7 @@ fn endpoint_lost(refusal: &BrowserRefusal) -> bool {
     )
 }
 
-fn existing_profile_next_call(
-    mut refusal: BrowserRefusal,
-    session: &str,
-    pid: i64,
-    window_id: u64,
-) -> BrowserRefusal {
+fn existing_profile_next_call(mut refusal: BrowserRefusal, session: &str, pid: i64, window_id: u64) -> BrowserRefusal {
     let mut detail = match refusal.detail.take() {
         Some(Value::Object(detail)) => detail,
         _ => serde_json::Map::new(),
@@ -290,11 +264,7 @@ fn existing_profile_next_call(
 /// and it has no remote-debugging page to turn one on, so the
 /// `existing_profile` setup that serves Chrome cannot attach it. Name the two
 /// routes that can.
-fn embedded_app_without_endpoint(
-    refusal: BrowserRefusal,
-    session: &str,
-    pid: i64,
-) -> BrowserRefusal {
+fn embedded_app_without_endpoint(refusal: BrowserRefusal, session: &str, pid: i64) -> BrowserRefusal {
     if refusal.code != BrowserRefusalCode::BrowserRequiresSetup {
         return refusal;
     }
@@ -368,12 +338,7 @@ pub(crate) struct ValidatedTab {
     pub cdp_session: String,
 }
 
-fn viewport_point_to_screen(
-    native: Rect,
-    metrics: &Value,
-    viewport_x: f64,
-    viewport_y: f64,
-) -> Option<(f64, f64)> {
+fn viewport_point_to_screen(native: Rect, metrics: &Value, viewport_x: f64, viewport_y: f64) -> Option<(f64, f64)> {
     if !viewport_x.is_finite() || !viewport_y.is_finite() {
         return None;
     }
@@ -400,11 +365,7 @@ fn viewport_point_to_screen(
     // trustworthy enough for visual feedback, so skip rather than mislead.
     let horizontal_inset = (native.width - width) / 2.0;
     let top_inset = native.height - height;
-    if !horizontal_inset.is_finite()
-        || !top_inset.is_finite()
-        || horizontal_inset < -1.0
-        || top_inset < -1.0
-    {
+    if !horizontal_inset.is_finite() || !top_inset.is_finite() || horizontal_inset < -1.0 || top_inset < -1.0 {
         return None;
     }
     Some((
@@ -485,18 +446,10 @@ fn scan_dom_coverage(value: &Value, scan: &mut DomCoverageScan) {
                     scan.budget_exhausted = true;
                     return;
                 }
-                let expected = object
-                    .get("childNodeCount")
-                    .and_then(Value::as_u64)
-                    .unwrap_or(0) as usize;
-                let present = object
-                    .get("children")
-                    .and_then(Value::as_array)
-                    .map_or(0, Vec::len);
+                let expected = object.get("childNodeCount").and_then(Value::as_u64).unwrap_or(0) as usize;
+                let present = object.get("children").and_then(Value::as_array).map_or(0, Vec::len);
                 if expected > present {
-                    if let Some(backend_node_id) =
-                        object.get("backendNodeId").and_then(Value::as_i64)
-                    {
+                    if let Some(backend_node_id) = object.get("backendNodeId").and_then(Value::as_i64) {
                         scan.truncated.push(backend_node_id);
                     }
                 }
@@ -617,17 +570,11 @@ impl From<BrowserRefusal> for CaptureTabScreenshotError {
 
 /// Intersect `clip` with a `width` x `height` viewport. Only the right and
 /// bottom edges can be cut, since the tool refuses negative origins.
-fn apply_viewport_clip(
-    clip: ViewportClip,
-    width: f64,
-    height: f64,
-) -> Result<AppliedViewportClip, String> {
+fn apply_viewport_clip(clip: ViewportClip, width: f64, height: f64) -> Result<AppliedViewportClip, String> {
     let clipped_width = (width - clip.x).min(clip.width);
     let clipped_height = (height - clip.y).min(clip.height);
     if clipped_width < 1.0 || clipped_height < 1.0 {
-        return Err(format!(
-            "screenshot_clip lies outside the {width}x{height} viewport"
-        ));
+        return Err(format!("screenshot_clip lies outside the {width}x{height} viewport"));
     }
     Ok(AppliedViewportClip {
         x: clip.x,
@@ -646,9 +593,7 @@ struct BrowserScreenshotViewport {
     height: f64,
 }
 
-fn browser_screenshot_viewport(
-    metrics: &Value,
-) -> Result<BrowserScreenshotViewport, BrowserRefusal> {
+fn browser_screenshot_viewport(metrics: &Value) -> Result<BrowserScreenshotViewport, BrowserRefusal> {
     let viewport = metrics
         .get("cssVisualViewport")
         .or_else(|| metrics.get("visualViewport"))
@@ -781,10 +726,7 @@ fn parse_frame_tree(v: &Value) -> Option<LocalFrameTree> {
     }
     let mut frames = HashMap::new();
     let main_frame_id = walk(v.get("frameTree")?, &mut frames)?;
-    Some(LocalFrameTree {
-        main_frame_id,
-        frames,
-    })
+    Some(LocalFrameTree { main_frame_id, frames })
 }
 
 pub(crate) enum FrameTreeError {
@@ -856,67 +798,61 @@ impl BrowserEngine {
         });
         live_engines().lock().unwrap().push(Arc::downgrade(&engine));
         let weak: Weak<Self> = Arc::downgrade(&engine);
-        let registration =
-            register_scoped_fallible_session_end_hook("browser_state", move |session_id| {
-                let mut cleanup_errors = Vec::new();
-                if let Some(engine) = weak.upgrade() {
-                    engine.store.remove_session(session_id);
-                    engine.cleanup_prepared_session(session_id);
-                    let ended = engine.existing_profile_grants.end_session(session_id);
-                    // A normal session end parks the already-consented socket
-                    // for the next approved session. A grant that turned remote
-                    // debugging on closes it while turning it back off.
-                    for grant in ended.owed_cleanups.iter().chain(&ended.released) {
-                        let Some(request) = grant.setup_cleanup() else {
-                            continue;
-                        };
-                        if let Err(error) = engine.platform.cleanup_existing_profile_setup(request)
-                        {
-                            cleanup_errors.push(error.message);
-                            engine.existing_profile_grants.owe_cleanup(grant.clone());
-                        }
-                    }
-                    if !ended.parked.is_empty() {
-                        engine.schedule_parked_reaper();
-                    }
-                    let parked_urls: Vec<_> = ended
-                        .parked
-                        .iter()
-                        .map(|grant| grant.endpoint_ws_url.clone())
-                        .collect();
-                    let revoked: Vec<_> = ended.parked.into_iter().chain(ended.released).collect();
-                    for grant in &revoked {
-                        if let Some(protected) = grant.protected_consent.as_ref() {
-                            protected.revoke();
-                        }
-                    }
-                    if let Ok(runtime) = tokio::runtime::Handle::try_current() {
-                        let engine = engine.clone();
-                        runtime.spawn(async move {
-                            // A socket already closed or past its absolute bound
-                            // is not worth keeping for the next session.
-                            for url in parked_urls {
-                                if !engine.pool.existing_socket_is_live(&url).await {
-                                    engine.end_parked_on(&url).await;
-                                }
-                            }
-                            for grant in revoked {
-                                if grant.cleanup_remote_debugging {
-                                    engine.close_existing_profile_socket(&grant).await;
-                                }
-                                if let Some(protected) = grant.protected_consent.as_ref() {
-                                    engine.approval_broker.revoke(protected).await;
-                                }
-                            }
-                        });
+        let registration = register_scoped_fallible_session_end_hook("browser_state", move |session_id| {
+            let mut cleanup_errors = Vec::new();
+            if let Some(engine) = weak.upgrade() {
+                engine.store.remove_session(session_id);
+                engine.cleanup_prepared_session(session_id);
+                let ended = engine.existing_profile_grants.end_session(session_id);
+                // A normal session end parks the already-consented socket
+                // for the next approved session. A grant that turned remote
+                // debugging on closes it while turning it back off.
+                for grant in ended.owed_cleanups.iter().chain(&ended.released) {
+                    let Some(request) = grant.setup_cleanup() else {
+                        continue;
+                    };
+                    if let Err(error) = engine.platform.cleanup_existing_profile_setup(request) {
+                        cleanup_errors.push(error.message);
+                        engine.existing_profile_grants.owe_cleanup(grant.clone());
                     }
                 }
-                if cleanup_errors.is_empty() {
-                    Ok(())
-                } else {
-                    Err(cleanup_errors.join("; "))
+                if !ended.parked.is_empty() {
+                    engine.schedule_parked_reaper();
                 }
-            });
+                let parked_urls: Vec<_> = ended.parked.iter().map(|grant| grant.endpoint_ws_url.clone()).collect();
+                let revoked: Vec<_> = ended.parked.into_iter().chain(ended.released).collect();
+                for grant in &revoked {
+                    if let Some(protected) = grant.protected_consent.as_ref() {
+                        protected.revoke();
+                    }
+                }
+                if let Ok(runtime) = tokio::runtime::Handle::try_current() {
+                    let engine = engine.clone();
+                    runtime.spawn(async move {
+                        // A socket already closed or past its absolute bound
+                        // is not worth keeping for the next session.
+                        for url in parked_urls {
+                            if !engine.pool.existing_socket_is_live(&url).await {
+                                engine.end_parked_on(&url).await;
+                            }
+                        }
+                        for grant in revoked {
+                            if grant.cleanup_remote_debugging {
+                                engine.close_existing_profile_socket(&grant).await;
+                            }
+                            if let Some(protected) = grant.protected_consent.as_ref() {
+                                engine.approval_broker.revoke(protected).await;
+                            }
+                        }
+                    });
+                }
+            }
+            if cleanup_errors.is_empty() {
+                Ok(())
+            } else {
+                Err(cleanup_errors.join("; "))
+            }
+        });
         *engine.session_end_hook.lock().unwrap() = Some(registration);
         engine
     }
@@ -929,10 +865,7 @@ impl BrowserEngine {
         transport_session: Option<&str>,
         pid: i64,
     ) -> Result<Option<ExistingProfileGrant>, BrowserRefusal> {
-        match self
-            .existing_profile_grants
-            .lookup(session, transport_session, pid)
-        {
+        match self.existing_profile_grants.lookup(session, transport_session, pid) {
             GrantLookup::Missing => Ok(None),
             GrantLookup::Live(grant) => Ok(Some(grant)),
             GrantLookup::Expired(grant) => {
@@ -954,10 +887,7 @@ impl BrowserEngine {
         transport_session: Option<&str>,
         pid: i64,
     ) -> Result<Option<ExistingProfileGrant>, BrowserRefusal> {
-        let Some(grant) = self
-            .existing_profile_grant(session, transport_session, pid)
-            .await?
-        else {
+        let Some(grant) = self.existing_profile_grant(session, transport_session, pid).await? else {
             return Ok(None);
         };
         let Attachment::NeedsSetup { refusal } = &grant.attachment else {
@@ -1000,16 +930,8 @@ impl BrowserEngine {
         refusal
     }
 
-    pub(crate) async fn revoke_existing_profile_grant(
-        &self,
-        session: &str,
-        transport_session: Option<&str>,
-        pid: i64,
-    ) {
-        if let Some(grant) = self
-            .existing_profile_grants
-            .revoke(session, transport_session, pid)
-        {
+    pub(crate) async fn revoke_existing_profile_grant(&self, session: &str, transport_session: Option<&str>, pid: i64) {
+        if let Some(grant) = self.existing_profile_grants.revoke(session, transport_session, pid) {
             self.release_ended_grant(grant).await;
         }
     }
@@ -1065,17 +987,13 @@ impl BrowserEngine {
 
     /// End the parked grants past their idle bound.
     async fn end_idle_parked(&self) {
-        self.end_parked(
-            self.existing_profile_grants
-                .idle_parked(std::time::Instant::now()),
-        )
-        .await;
+        self.end_parked(self.existing_profile_grants.idle_parked(std::time::Instant::now()))
+            .await;
     }
 
     /// End every parked grant and release the sockets they kept open.
     pub(crate) async fn close_parked_sockets(&self) {
-        self.end_parked(self.existing_profile_grants.all_parked())
-            .await;
+        self.end_parked(self.existing_profile_grants.all_parked()).await;
     }
 
     /// Release parked grants' socket holds, then forget the grants. Until
@@ -1097,8 +1015,7 @@ impl BrowserEngine {
             return;
         };
         let weak = self.weak_self.clone();
-        let wait =
-            self.existing_profile_grants.parked_idle_ttl() + std::time::Duration::from_millis(10);
+        let wait = self.existing_profile_grants.parked_idle_ttl() + std::time::Duration::from_millis(10);
         runtime.spawn(async move {
             tokio::time::sleep(wait).await;
             if let Some(engine) = weak.upgrade() {
@@ -1137,11 +1054,7 @@ impl BrowserEngine {
                     "no live existing-profile grant remains for this browser session",
                 )
             })?;
-        if let Ok(conn) = self
-            .pool
-            .get_existing(&grant.endpoint_ws_url, grant.generation)
-            .await
-        {
+        if let Ok(conn) = self.pool.get_existing(&grant.endpoint_ws_url, grant.generation).await {
             return Ok((conn, grant));
         }
 
@@ -1150,10 +1063,7 @@ impl BrowserEngine {
         // socket rather than opening another browser-level connection.
         let _leader = self
             .reconnect_gates
-            .lock(ReconnectKey::new(
-                &grant.fingerprint,
-                &grant.endpoint_ws_url,
-            ))
+            .lock(ReconnectKey::new(&grant.fingerprint, &grant.endpoint_ws_url))
             .await;
         let mut grant = self
             .attached_existing_profile_grant(session, transport_session, pid)
@@ -1164,11 +1074,7 @@ impl BrowserEngine {
                     "the existing-profile grant ended while reconnecting",
                 )
             })?;
-        if let Ok(conn) = self
-            .pool
-            .get_existing(&grant.endpoint_ws_url, grant.generation)
-            .await
-        {
+        if let Ok(conn) = self.pool.get_existing(&grant.endpoint_ws_url, grant.generation).await {
             return Ok((conn, grant));
         }
 
@@ -1184,9 +1090,7 @@ impl BrowserEngine {
                 ));
             }
             let classification = self.platform.classify_browser(pid).await?;
-            if !classification.supports_cdp
-                || classification.engine != super::types::BrowserEngineFamily::Chromium
-            {
+            if !classification.supports_cdp || classification.engine != super::types::BrowserEngineFamily::Chromium {
                 self.revoke_existing_profile_grant(session, transport_session, pid)
                     .await;
                 return Err(refuse(
@@ -1238,14 +1142,10 @@ impl BrowserEngine {
             }
 
             let old_generation = grant.generation;
-            let new_generation = self.existing_profile_grants.bump_generation(
-                session,
-                transport_session,
-                pid,
-                old_generation,
-            )?;
-            self.store
-                .invalidate_endpoint_generation(pid, old_generation);
+            let new_generation =
+                self.existing_profile_grants
+                    .bump_generation(session, transport_session, pid, old_generation)?;
+            self.store.invalidate_endpoint_generation(pid, old_generation);
             let attempt = super::grant::MAX_RECONNECT_ATTEMPTS
                 .saturating_sub(grant.reconnect_attempts_remaining)
                 .saturating_add(1);
@@ -1286,13 +1186,10 @@ impl BrowserEngine {
                     }
                 }
             };
-            let current = self
-                .existing_profile_grant(session, transport_session, pid)
-                .await;
+            let current = self.existing_profile_grant(session, transport_session, pid).await;
             let current = match current {
                 Ok(Some(current))
-                    if matches!(current.attachment, Attachment::Attached)
-                        && current.generation == new_generation =>
+                    if matches!(current.attachment, Attachment::Attached) && current.generation == new_generation =>
                 {
                     current
                 }
@@ -1300,9 +1197,7 @@ impl BrowserEngine {
                 // hold is not its to keep.
                 moved_on => {
                     if reconnected.is_ok() {
-                        self.pool
-                            .release_existing(&endpoint.ws_url, new_generation)
-                            .await;
+                        self.pool.release_existing(&endpoint.ws_url, new_generation).await;
                     }
                     return Err(match moved_on {
                         Ok(Some(ExistingProfileGrant {
@@ -1364,19 +1259,15 @@ impl BrowserEngine {
 
     /// Discover + ownership-check the endpoint for `pid`.
     pub(crate) async fn owned_endpoint(&self, pid: i64) -> Result<OwnedEndpoint, BrowserRefusal> {
-        let endpoint = self
-            .platform
-            .discover_owned_endpoint(pid)
-            .await?
-            .ok_or_else(|| {
-                refuse(
-                    BrowserRefusalCode::BrowserRequiresSetup,
-                    format!(
-                        "no owned DevTools endpoint for pid {pid} — run browser_prepare \
+        let endpoint = self.platform.discover_owned_endpoint(pid).await?.ok_or_else(|| {
+            refuse(
+                BrowserRefusalCode::BrowserRequiresSetup,
+                format!(
+                    "no owned DevTools endpoint for pid {pid} — run browser_prepare \
                      explicitly to set one up"
-                    ),
-                )
-            })?;
+                ),
+            )
+        })?;
         if endpoint.ownership.owner_pid != pid {
             return Err(refuse(
                 BrowserRefusalCode::BrowserEndpointOwnerMismatch,
@@ -1427,22 +1318,16 @@ impl BrowserEngine {
         transport_session: Option<&str>,
         grant: &ExistingProfileGrant,
     ) -> Result<OwnedEndpoint, BrowserRefusal> {
-        match self
-            .existing_profile_endpoint(grant.pid, &grant.endpoint_ws_url)
-            .await
-        {
-            Err(refusal) if endpoint_lost(&refusal) => Err(self
-                .enter_needs_setup(session, transport_session, grant, refusal)
-                .await),
+        match self.existing_profile_endpoint(grant.pid, &grant.endpoint_ws_url).await {
+            Err(refusal) if endpoint_lost(&refusal) => {
+                Err(self.enter_needs_setup(session, transport_session, grant, refusal).await)
+            }
             result => result,
         }
     }
 
     /// List page-type CDP targets with their window geometry.
-    async fn window_candidates(
-        &self,
-        conn: &CdpConnection,
-    ) -> Result<Vec<CdpWindowCandidate>, BrowserRefusal> {
+    async fn window_candidates(&self, conn: &CdpConnection) -> Result<Vec<CdpWindowCandidate>, BrowserRefusal> {
         let targets = conn
             .call(None, "Target.getTargets", json!({}))
             .await
@@ -1463,11 +1348,7 @@ impl BrowserEngine {
             if info.get("type").and_then(Value::as_str) != Some("page") {
                 continue;
             }
-            let url = info
-                .get("url")
-                .and_then(Value::as_str)
-                .unwrap_or("")
-                .to_owned();
+            let url = info.get("url").and_then(Value::as_str).unwrap_or("").to_owned();
             if url.starts_with("devtools://") {
                 continue;
             }
@@ -1481,40 +1362,24 @@ impl BrowserEngine {
                         "Target.getTargets returned a page without targetId",
                     )
                 })?;
-            let title = info
-                .get("title")
-                .and_then(Value::as_str)
-                .unwrap_or("")
-                .to_owned();
+            let title = info.get("title").and_then(Value::as_str).unwrap_or("").to_owned();
 
             let window_geometry = match conn
-                .call(
-                    None,
-                    "Browser.getWindowForTarget",
-                    json!({ "targetId": target_id }),
-                )
+                .call(None, "Browser.getWindowForTarget", json!({ "targetId": target_id }))
                 .await
             {
                 Ok(win) => {
-                    let window_id =
-                        win.get("windowId").and_then(Value::as_i64).ok_or_else(|| {
-                            refuse(
-                                BrowserRefusalCode::BrowserRouteUnavailable,
-                                "Browser.getWindowForTarget returned no windowId",
-                            )
-                        })?;
-                    let bounds_v = conn
-                        .call(
-                            None,
-                            "Browser.getWindowBounds",
-                            json!({ "windowId": window_id }),
+                    let window_id = win.get("windowId").and_then(Value::as_i64).ok_or_else(|| {
+                        refuse(
+                            BrowserRefusalCode::BrowserRouteUnavailable,
+                            "Browser.getWindowForTarget returned no windowId",
                         )
+                    })?;
+                    let bounds_v = conn
+                        .call(None, "Browser.getWindowBounds", json!({ "windowId": window_id }))
                         .await
                         .map_err(|error| {
-                            route_err(
-                                "Browser.getWindowBounds failed while proving the native window",
-                                error,
-                            )
+                            route_err("Browser.getWindowBounds failed while proving the native window", error)
                         })?;
                     let b = bounds_v.get("bounds").ok_or_else(|| {
                         refuse(
@@ -1532,12 +1397,7 @@ impl BrowserEngine {
                     };
                     Some((
                         window_id,
-                        Rect::new(
-                            number("left")?,
-                            number("top")?,
-                            number("width")?,
-                            number("height")?,
-                        ),
+                        Rect::new(number("left")?, number("top")?, number("width")?, number("height")?),
                     ))
                 }
                 // Electron's browser endpoint can omit this Browser-domain
@@ -1570,11 +1430,7 @@ impl BrowserEngine {
     }
 
     /// Attach (flattened) to a tab's target and return the CDP session id.
-    async fn attach(
-        &self,
-        conn: &CdpConnection,
-        cdp_target_id: &str,
-    ) -> Result<String, BrowserRefusal> {
+    async fn attach(&self, conn: &CdpConnection, cdp_target_id: &str) -> Result<String, BrowserRefusal> {
         let attached = conn
             .call(
                 None,
@@ -1598,8 +1454,7 @@ impl BrowserEngine {
                     format!("attach to {cdp_target_id} returned no sessionId"),
                 )
             })?;
-        self.subscribe_dialog_events(conn, &cdp_session, cdp_target_id)
-            .await;
+        self.subscribe_dialog_events(conn, &cdp_session, cdp_target_id).await;
         Ok(cdp_session)
     }
 
@@ -1609,28 +1464,16 @@ impl BrowserEngine {
     /// for the life of the connection. A renderer already blocked by a dialog
     /// nobody has seen cannot answer `Page.enable`, hence the short deadline:
     /// the subscription is best effort and `browser_dialog` retries it.
-    async fn subscribe_dialog_events(
-        &self,
-        conn: &CdpConnection,
-        cdp_session: &str,
-        cdp_target_id: &str,
-    ) {
+    async fn subscribe_dialog_events(&self, conn: &CdpConnection, cdp_session: &str, cdp_target_id: &str) {
         // A dialog whose session detached still blocks the page; a new
         // subscriber is the only way its close can clear the record.
         let dialog = conn.dialog_state(cdp_target_id);
-        if dialog.as_ref().is_some_and(|dialog| !dialog.detached)
-            || conn.has_dialog_session(cdp_target_id)
-        {
+        if dialog.as_ref().is_some_and(|dialog| !dialog.detached) || conn.has_dialog_session(cdp_target_id) {
             return;
         }
         conn.register_dialog_session(cdp_session, cdp_target_id);
         let enabled = conn
-            .call_with_timeout(
-                Some(cdp_session),
-                "Page.enable",
-                json!({}),
-                DIALOG_SUBSCRIPTION_TIMEOUT,
-            )
+            .call_with_timeout(Some(cdp_session), "Page.enable", json!({}), DIALOG_SUBSCRIPTION_TIMEOUT)
             .await;
         if enabled.is_err() && conn.dialog_state(cdp_target_id).is_none() {
             conn.unregister_dialog_session(cdp_session, cdp_target_id);
@@ -1701,9 +1544,7 @@ impl BrowserEngine {
             }
         }
         let conn = if grant.is_some() {
-            let (conn, live_grant) = self
-                .connect_existing_profile(session, transport_session, pid)
-                .await?;
+            let (conn, live_grant) = self.connect_existing_profile(session, transport_session, pid).await?;
             grant = Some(live_grant);
             conn
         } else {
@@ -1714,12 +1555,7 @@ impl BrowserEngine {
         let mut correlation = correlate(&native, &candidates, BOUNDS_TOLERANCE_PX);
         if matches!(correlation, BindingOutcome::Ambiguous(_)) {
             if let Some(windows) = self.platform.native_windows(pid).await? {
-                correlation = correlate_with_native_windows(
-                    &native,
-                    &candidates,
-                    &windows,
-                    BOUNDS_TOLERANCE_PX,
-                );
+                correlation = correlate_with_native_windows(&native, &candidates, &windows, BOUNDS_TOLERANCE_PX);
             }
         }
         let (candidate, quality) = match correlation {
@@ -1731,10 +1567,7 @@ impl BrowserEngine {
                 candidate,
                 quality: BindingQuality::Heuristic,
             } => {
-                let only_native_window = self
-                    .platform
-                    .is_only_exact_native_window(pid, window_id)
-                    .await?;
+                let only_native_window = self.platform.is_only_exact_native_window(pid, window_id).await?;
                 match cardinality_exact_candidate(&native.title, &candidates, only_native_window) {
                     Some(exact) => (exact, BindingQuality::Exact),
                     None => (candidate, BindingQuality::Heuristic),
@@ -1757,10 +1590,7 @@ impl BrowserEngine {
                 })));
             }
             BindingOutcome::None => {
-                let only_native_window = self
-                    .platform
-                    .is_only_exact_native_window(pid, window_id)
-                    .await?;
+                let only_native_window = self.platform.is_only_exact_native_window(pid, window_id).await?;
                 match cardinality_exact_candidate(&native.title, &candidates, only_native_window) {
                     Some(exact) => (exact, BindingQuality::Exact),
                     None => {
@@ -1769,8 +1599,7 @@ impl BrowserEngine {
                              pid {pid} — refusing rather than guessing"
                         );
                         return Err(
-                            match diagnose_unbound_window(&native, &candidates, BOUNDS_TOLERANCE_PX)
-                            {
+                            match diagnose_unbound_window(&native, &candidates, BOUNDS_TOLERANCE_PX) {
                                 Some(loss) => refuse(
                                     BrowserRefusalCode::BrowserWrongTargetRefused,
                                     format!("{message}: {}", loss.hint),
@@ -1779,9 +1608,7 @@ impl BrowserEngine {
                                     "cause": loss.cause,
                                     "native_bounds": native.bounds,
                                 })),
-                                None => {
-                                    refuse(BrowserRefusalCode::BrowserWrongTargetRefused, message)
-                                }
+                                None => refuse(BrowserRefusalCode::BrowserWrongTargetRefused, message),
                             },
                         );
                     }
@@ -1792,8 +1619,7 @@ impl BrowserEngine {
         // Tabs = page targets living in the bound CDP window. Selection is a
         // separate proof from native-window correlation: a representative CDP
         // target is only a window handle and must never be reported as active.
-        let selected_cdp_target_id =
-            selected_tab_target_id(&native.title, &candidates, candidate.cdp_window_id);
+        let selected_cdp_target_id = selected_tab_target_id(&native.title, &candidates, candidate.cdp_window_id);
         let mut tabs = IndexMap::new();
         for c in candidates.iter().filter(|c| match candidate.cdp_window_id {
             Some(window_id) => c.cdp_window_id == Some(window_id),
@@ -1901,11 +1727,7 @@ impl BrowserEngine {
         }
         let grant = if record.generation > 0 {
             let grant = self
-                .attached_existing_profile_grant(
-                    session,
-                    record.transport_session.as_deref(),
-                    record.pid,
-                )
+                .attached_existing_profile_grant(session, record.transport_session.as_deref(), record.pid)
                 .await?
                 .ok_or_else(|| {
                     refuse(
@@ -1926,14 +1748,9 @@ impl BrowserEngine {
 
         match record.endpoint_access_class {
             EndpointAccessClass::DriverOwned => {
-                let lifecycle_is_live = self
-                    .is_driver_owned_pid_for_session(session, record.pid)
-                    .await
+                let lifecycle_is_live = self.is_driver_owned_pid_for_session(session, record.pid).await
                     || match record.transport_session.as_deref() {
-                        Some(owner) => {
-                            self.is_driver_owned_pid_for_session(owner, record.pid)
-                                .await
-                        }
+                        Some(owner) => self.is_driver_owned_pid_for_session(owner, record.pid).await,
                         None => false,
                     };
                 if !lifecycle_is_live {
@@ -1982,18 +1799,12 @@ impl BrowserEngine {
         }
 
         // 2. Native window still exists and is still owned by the pid.
-        let native = self
-            .native_window_checked(record.pid, record.window_id)
-            .await?;
+        let native = self.native_window_checked(record.pid, record.window_id).await?;
 
         // 3. Endpoint still owned and unchanged.
         let endpoint = if let Some(grant) = &grant {
-            self.approved_existing_profile_endpoint(
-                session,
-                record.transport_session.as_deref(),
-                grant,
-            )
-            .await?
+            self.approved_existing_profile_endpoint(session, record.transport_session.as_deref(), grant)
+                .await?
         } else {
             self.owned_endpoint(record.pid).await?
         };
@@ -2086,9 +1897,7 @@ impl BrowserEngine {
             .as_deref()
             .is_some_and(|context| context.capability_manifest().is_some())
         {
-            let live_url = self
-                .live_top_level_url(&conn, &cdp_session, &tab.cdp_target_id)
-                .await?;
+            let live_url = self.live_top_level_url(&conn, &cdp_session, &tab.cdp_target_id).await?;
             // A browser mutation admitted for a delegated session must use
             // that exact session's capability manifest. Falling back to the
             // process compatibility manifest would let a missing task-local
@@ -2140,9 +1949,10 @@ impl BrowserEngine {
                 "/frameTree/frame/url",
             )
         };
-        let reply = conn.call(session, method, params).await.map_err(|error| {
-            route_err("could not prove the live top-level browser document", error)
-        })?;
+        let reply = conn
+            .call(session, method, params)
+            .await
+            .map_err(|error| route_err("could not prove the live top-level browser document", error))?;
         reply
             .pointer(pointer)
             .and_then(Value::as_str)
@@ -2162,15 +1972,9 @@ impl BrowserEngine {
         target_id: &str,
         tab_id: &str,
     ) -> Result<(ValidatedTab, String), BrowserRefusal> {
-        let validated = self
-            .revalidate_for_mutation(session, target_id, Some(tab_id))
-            .await?;
+        let validated = self.revalidate_for_mutation(session, target_id, Some(tab_id)).await?;
         let live_url = self
-            .live_top_level_url(
-                &validated.conn,
-                &validated.cdp_session,
-                &validated.tab.cdp_target_id,
-            )
+            .live_top_level_url(&validated.conn, &validated.cdp_session, &validated.tab.cdp_target_id)
             .await?;
         let live_origin = protected_live_origin_scope(&live_url)?;
         Ok((validated, live_origin))
@@ -2201,23 +2005,14 @@ impl BrowserEngine {
                 .call(Some(cdp_session), "Page.getLayoutMetrics", json!({}))
                 .await
                 .ok()
-                .and_then(|metrics| {
-                    viewport_point_to_screen(
-                        validated.native.bounds,
-                        &metrics,
-                        viewport_x,
-                        viewport_y,
-                    )
-                })
+                .and_then(|metrics| viewport_point_to_screen(validated.native.bounds, &metrics, viewport_x, viewport_y))
         } else {
             // Child-frame coordinates are not necessarily in the top-level
             // viewport. Still update active-tab gating, but do not guess a
             // pointer position.
             None
         };
-        let (screen_x, screen_y) = screen_point
-            .map(|(x, y)| (Some(x), Some(y)))
-            .unwrap_or((None, None));
+        let (screen_x, screen_y) = screen_point.map(|(x, y)| (Some(x), Some(y))).unwrap_or((None, None));
         self.platform
             .visualize_browser_action(BrowserVisualAction {
                 session: session.to_owned(),
@@ -2260,14 +2055,9 @@ impl BrowserEngine {
         conn: &CdpConnection,
         cdp_session: &str,
     ) -> Result<LocalFrameTree, FrameTreeError> {
-        match conn
-            .call(Some(cdp_session), "Page.getFrameTree", json!({}))
-            .await
-        {
+        match conn.call(Some(cdp_session), "Page.getFrameTree", json!({})).await {
             Ok(v) => parse_frame_tree(&v).ok_or_else(|| {
-                FrameTreeError::Failed(anyhow::anyhow!(
-                    "Page.getFrameTree returned a malformed frame tree"
-                ))
+                FrameTreeError::Failed(anyhow::anyhow!("Page.getFrameTree returned a malformed frame tree"))
             }),
             Err(e) if is_method_unsupported(&e) => Err(FrameTreeError::Unsupported),
             Err(e) => Err(FrameTreeError::Failed(e)),
@@ -2316,10 +2106,8 @@ impl BrowserEngine {
             if info["type"].as_str() != Some("iframe") {
                 continue; // OOPIF slice covers iframes only, never popups/workers
             }
-            let (Some(session_id), Some(target_id)) = (
-                event.params["sessionId"].as_str(),
-                info["targetId"].as_str(),
-            ) else {
+            let (Some(session_id), Some(target_id)) = (event.params["sessionId"].as_str(), info["targetId"].as_str())
+            else {
                 continue;
             };
             out.push(AttachedChildFrame {
@@ -2345,8 +2133,7 @@ impl BrowserEngine {
     ) -> Result<String, BrowserRefusal> {
         let conn = &validated.conn;
         let stale = |message: &str| {
-            self.store
-                .invalidate_tab_snapshots(session, target_id, tab_id);
+            self.store.invalidate_tab_snapshots(session, target_id, tab_id);
             refuse(BrowserRefusalCode::BrowserRefStale, message)
         };
         let tree_err = |e: FrameTreeError| match e {
@@ -2355,9 +2142,7 @@ impl BrowserEngine {
                 "the browser no longer reports its frame tree — the ref's frame identity \
                  cannot be re-proven",
             ),
-            FrameTreeError::Failed(err) => {
-                route_err("Page.getFrameTree failed during frame revalidation", err)
-            }
+            FrameTreeError::Failed(err) => route_err("Page.getFrameTree failed during frame revalidation", err),
         };
 
         match &frame.oopif_target_id {
@@ -2403,17 +2188,13 @@ impl BrowserEngine {
                             route_err("Target.setAutoAttach failed during frame revalidation", err)
                         }
                     })?;
-                let Some(child) = children.into_iter().find(|c| c.target_id == *oopif_target)
-                else {
+                let Some(child) = children.into_iter().find(|c| c.target_id == *oopif_target) else {
                     return Err(stale(
                         "the ref's cross-process frame is no longer attached beneath the \
                          bound tab — re-run get_browser_state to re-snapshot",
                     ));
                 };
-                let tree = self
-                    .local_frame_tree(conn, &child.session_id)
-                    .await
-                    .map_err(tree_err)?;
+                let tree = self.local_frame_tree(conn, &child.session_id).await.map_err(tree_err)?;
                 if tree.proves(identity) {
                     Ok(child.session_id)
                 } else {
@@ -2581,11 +2362,7 @@ impl BrowserEngine {
             .await
             .map_err(|e| route_err("DOM.getDocument failed", e))?;
         let root = doc.get("root").cloned().unwrap_or(Value::Null);
-        let url = root
-            .get("documentURL")
-            .and_then(Value::as_str)
-            .unwrap_or("")
-            .to_owned();
+        let url = root.get("documentURL").and_then(Value::as_str).unwrap_or("").to_owned();
 
         // Frame/document identity for the tab session's local frames.
         // Unsupported degrades to the v1-compat main-frame-only path.
@@ -2596,10 +2373,7 @@ impl BrowserEngine {
         };
 
         let mut collected = Vec::new();
-        let root_frame_id = root
-            .get("frameId")
-            .and_then(Value::as_str)
-            .map(str::to_owned);
+        let root_frame_id = root.get("frameId").and_then(Value::as_str).map(str::to_owned);
         collect_interactive(&root, root_frame_id.as_deref(), true, &mut collected);
 
         let mut entries: Vec<RefEntry> = Vec::new();
@@ -2612,11 +2386,7 @@ impl BrowserEngine {
                 },
                 (true, None) => FrameRef::main_unproven(),
                 (false, Some(tree)) => {
-                    let Some(identity) = c
-                        .frame_id
-                        .as_deref()
-                        .and_then(|frame_id| tree.identity_of(frame_id))
-                    else {
+                    let Some(identity) = c.frame_id.as_deref().and_then(|frame_id| tree.identity_of(frame_id)) else {
                         continue; // frame identity unprovable → omit
                     };
                     FrameRef {
@@ -2647,8 +2417,7 @@ impl BrowserEngine {
                 Ok(children) => {
                     let mut attached = 0usize;
                     for child in &children {
-                        let Ok(child_tree) = self.local_frame_tree(&conn, &child.session_id).await
-                        else {
+                        let Ok(child_tree) = self.local_frame_tree(&conn, &child.session_id).await else {
                             continue; // identity unprovable → omit this frame
                         };
                         let Ok(child_doc) = conn
@@ -2662,17 +2431,9 @@ impl BrowserEngine {
                             continue;
                         };
                         let child_root = child_doc.get("root").cloned().unwrap_or(Value::Null);
-                        let child_root_frame = child_root
-                            .get("frameId")
-                            .and_then(Value::as_str)
-                            .map(str::to_owned);
+                        let child_root_frame = child_root.get("frameId").and_then(Value::as_str).map(str::to_owned);
                         let mut child_collected = Vec::new();
-                        collect_interactive(
-                            &child_root,
-                            child_root_frame.as_deref(),
-                            true,
-                            &mut child_collected,
-                        );
+                        collect_interactive(&child_root, child_root_frame.as_deref(), true, &mut child_collected);
                         for c in child_collected {
                             let identity = if c.in_root_frame {
                                 Some(child_tree.main_identity())
@@ -2723,9 +2484,7 @@ impl BrowserEngine {
                     OopifStatus::Attached(attached)
                 }
                 Err(AttachError::Unsupported) => OopifStatus::Unsupported,
-                Err(AttachError::Failed(e)) => {
-                    return Err(route_err("Target.setAutoAttach failed", e))
-                }
+                Err(AttachError::Failed(e)) => return Err(route_err("Target.setAutoAttach failed", e)),
             }
         } else {
             OopifStatus::Unsupported
@@ -2734,9 +2493,7 @@ impl BrowserEngine {
         let truncated = entries.len() > MAX_REFS_PER_SNAPSHOT;
         entries.truncate(MAX_REFS_PER_SNAPSHOT);
         if truncated {
-            tracing::warn!(
-                "browser snapshot truncated to {MAX_REFS_PER_SNAPSHOT} refs for tab {tab_id}"
-            );
+            tracing::warn!("browser snapshot truncated to {MAX_REFS_PER_SNAPSHOT} refs for tab {tab_id}");
         }
 
         let snapshot_id = self.store.mint_snapshot_id();
@@ -2813,13 +2570,7 @@ impl BrowserEngine {
                 .call(Some(cdp_session), "Accessibility.getFullAXTree", json!({}))
                 .await
                 .map_err(|error| route_err("Accessibility.getFullAXTree failed", error))?;
-            result = compose_accessibility_tree(
-                &ax,
-                &dom,
-                &layout,
-                &viewport,
-                FrameRef::main_unproven(),
-            );
+            result = compose_accessibility_tree(&ax, &dom, &layout, &viewport, FrameRef::main_unproven());
         } else {
             for (index, identity) in identities.into_iter().enumerate() {
                 let ax = conn
@@ -2888,17 +2639,13 @@ impl BrowserEngine {
                         .await
                     {
                         Ok(document) => {
-                            let document = self
-                                .hydrate_semantic_document(conn, cdp_session, document)
-                                .await?;
+                            let document = self.hydrate_semantic_document(conn, cdp_session, document).await?;
                             return Ok((document, false));
                         }
                         Err(error) if is_semantic_document_fallback_error(&error) => {
                             last_size_error = error.to_string();
                         }
-                        Err(error) => {
-                            return Err(route_err("bounded DOM.getDocument fallback failed", error))
-                        }
+                        Err(error) => return Err(route_err("bounded DOM.getDocument fallback failed", error)),
                     }
                 }
                 Err(route_err(
@@ -2952,9 +2699,7 @@ impl BrowserEngine {
                 Err(_) => break,
                 Ok(Ok(response)) => response,
                 Ok(Err(error)) if is_semantic_document_size_error(&error) => continue,
-                Ok(Err(error)) => {
-                    return Err(route_err("DOM.describeNode hydration failed", error))
-                }
+                Ok(Err(error)) => return Err(route_err("DOM.describeNode hydration failed", error)),
             };
             let Some(node) = response.get("node") else {
                 continue;
@@ -3061,8 +2806,7 @@ impl BrowserEngine {
                     }
                 })?;
                 if !tree.proves(identity) {
-                    self.store
-                        .invalidate_tab_snapshots(session, target_id, tab_id);
+                    self.store.invalidate_tab_snapshots(session, target_id, tab_id);
                     return Err(refuse(
                         BrowserRefusalCode::BrowserRefStale,
                         "the page navigated since this semantic continuation was minted; \n+                         re-run get_browser_state to start a fresh snapshot",
@@ -3132,9 +2876,7 @@ impl BrowserEngine {
 
         let semantic_scope = match scope_ref {
             Some(external) => {
-                let entry = self
-                    .store
-                    .resolve_ref(session, target_id, tab_id, external)?;
+                let entry = self.store.resolve_ref(session, target_id, tab_id, external)?;
                 Some(SemanticScope {
                     oopif_target_id: entry.frame.oopif_target_id,
                     backend_node_id: entry.backend_node_id,
@@ -3161,9 +2903,7 @@ impl BrowserEngine {
         let local_tree = match self.local_frame_tree(&conn, &cdp_session).await {
             Ok(tree) => Some(tree),
             Err(FrameTreeError::Unsupported) => None,
-            Err(FrameTreeError::Failed(error)) => {
-                return Err(route_err("Page.getFrameTree failed", error))
-            }
+            Err(FrameTreeError::Failed(error)) => return Err(route_err("Page.getFrameTree failed", error)),
         };
         let semantic_root_identity = local_tree.as_ref().map(LocalFrameTree::main_identity);
         let mut semantic = self
@@ -3182,8 +2922,7 @@ impl BrowserEngine {
                 Ok(children) => {
                     let mut attached = 0;
                     for child in &children {
-                        let child_tree = match self.local_frame_tree(&conn, &child.session_id).await
-                        {
+                        let child_tree = match self.local_frame_tree(&conn, &child.session_id).await {
                             Ok(tree) => tree,
                             Err(_) => {
                                 semantic.unprovable_frame_count += 1;
@@ -3245,9 +2984,7 @@ impl BrowserEngine {
                     OopifStatus::Attached(attached)
                 }
                 Err(AttachError::Unsupported) => OopifStatus::Unsupported,
-                Err(AttachError::Failed(error)) => {
-                    return Err(route_err("Target.setAutoAttach failed", error))
-                }
+                Err(AttachError::Failed(error)) => return Err(route_err("Target.setAutoAttach failed", error)),
             }
         } else {
             OopifStatus::Unsupported
@@ -3256,9 +2993,7 @@ impl BrowserEngine {
         if !semantic.nodes.iter().any(|node| {
             matches!(
                 node.visibility,
-                BrowserVisibility::InViewport
-                    | BrowserVisibility::NearViewport
-                    | BrowserVisibility::Offscreen
+                BrowserVisibility::InViewport | BrowserVisibility::NearViewport | BrowserVisibility::Offscreen
             )
         }) && !tokio::time::timeout(
             std::time::Duration::from_millis(500),
@@ -3271,12 +3006,7 @@ impl BrowserEngine {
             semantic.complete = false;
         }
 
-        let page = semantic.page(
-            0,
-            DEFAULT_SEMANTIC_NODE_BUDGET,
-            query,
-            semantic_scope.as_ref(),
-        );
+        let page = semantic.page(0, DEFAULT_SEMANTIC_NODE_BUDGET, query, semantic_scope.as_ref());
         let next_offset = page.next_offset;
         let snapshot_id = self.store.mint_snapshot_id();
         let scope = if scope_ref.is_some() {
@@ -3297,39 +3027,38 @@ impl BrowserEngine {
             0,
         );
         let continuation_token = outcome.continuation.clone();
-        self.store
-            .update_target(session, target_id, |stored_target| {
-                if let Some(stored_tab) = stored_target.tabs.get_mut(tab_id) {
-                    stored_tab.url = url.clone();
-                    stored_tab.title = title;
-                    let mut continuations = HashMap::new();
-                    if let (Some(token), Some(offset)) = (continuation_token, next_offset) {
-                        continuations.insert(
-                            token,
-                            SemanticContinuation {
-                                offset,
-                                query: query.map(str::to_owned),
-                                scope: semantic_scope.clone(),
-                                oopif_supported: matches!(oopif, OopifStatus::Attached(_)),
-                                oopif_frames: oopif.frames(),
-                            },
-                        );
-                    }
-                    stored_tab.snapshots.clear();
-                    stored_tab.snapshots.insert(
-                        snapshot_id,
-                        SnapshotRecord {
-                            id: snapshot_id,
-                            generation: record.generation,
-                            url,
-                            refs,
-                            semantic: Some(semantic),
-                            semantic_root_identity,
-                            continuations,
+        self.store.update_target(session, target_id, |stored_target| {
+            if let Some(stored_tab) = stored_target.tabs.get_mut(tab_id) {
+                stored_tab.url = url.clone();
+                stored_tab.title = title;
+                let mut continuations = HashMap::new();
+                if let (Some(token), Some(offset)) = (continuation_token, next_offset) {
+                    continuations.insert(
+                        token,
+                        SemanticContinuation {
+                            offset,
+                            query: query.map(str::to_owned),
+                            scope: semantic_scope.clone(),
+                            oopif_supported: matches!(oopif, OopifStatus::Attached(_)),
+                            oopif_frames: oopif.frames(),
                         },
                     );
                 }
-            });
+                stored_tab.snapshots.clear();
+                stored_tab.snapshots.insert(
+                    snapshot_id,
+                    SnapshotRecord {
+                        id: snapshot_id,
+                        generation: record.generation,
+                        url,
+                        refs,
+                        semantic: Some(semantic),
+                        semantic_root_identity,
+                        continuations,
+                    },
+                );
+            }
+        });
         Ok(outcome)
     }
 }
@@ -3391,12 +3120,7 @@ struct CollectedNode {
 /// - OOPIF placeholders (iframe elements without a `contentDocument`)
 ///   are NOT descended here — they are reached only through
 ///   capability-tested child sessions.
-fn collect_interactive(
-    node: &Value,
-    frame_id: Option<&str>,
-    in_root_frame: bool,
-    out: &mut Vec<CollectedNode>,
-) {
+fn collect_interactive(node: &Value, frame_id: Option<&str>, in_root_frame: bool, out: &mut Vec<CollectedNode>) {
     let node_type = node.get("nodeType").and_then(Value::as_i64).unwrap_or(0);
     if node_type == 1 {
         let name = node
@@ -3407,24 +3131,21 @@ fn collect_interactive(
         let attrs: Vec<String> = node
             .get("attributes")
             .and_then(Value::as_array)
-            .map(|a| {
-                a.iter()
-                    .filter_map(Value::as_str)
-                    .map(str::to_owned)
-                    .collect()
-            })
+            .map(|a| a.iter().filter_map(Value::as_str).map(str::to_owned).collect())
             .unwrap_or_default();
         let attr = |key: &str| -> Option<&str> {
             attrs
-                .chunks_exact(2)
+                .as_chunks::<2>()
+                .0
+                .iter()
                 .find(|kv| kv[0].eq_ignore_ascii_case(key))
                 .map(|kv| kv[1].as_str())
         };
         let closed_select = name == "select"
             && attr("multiple").is_none()
             && attr("size").and_then(|size| size.trim().parse::<u32>().ok()) <= Some(1);
-        let interactive = INTERACTIVE_TAGS.contains(&name.as_str())
-            || INTERACTIVE_ATTRS.iter().any(|a| attr(a).is_some());
+        let interactive =
+            INTERACTIVE_TAGS.contains(&name.as_str()) || INTERACTIVE_ATTRS.iter().any(|a| attr(a).is_some());
         if interactive {
             if let Some(backend) = node.get("backendNodeId").and_then(Value::as_i64) {
                 let label = LABEL_ATTRS
@@ -3474,11 +3195,7 @@ fn collect_interactive(
 /// or `fallback` (the title recorded at bind time) when it cannot say.
 async fn live_title(conn: &Arc<CdpConnection>, cdp_target_id: &str, fallback: &str) -> String {
     match conn
-        .call(
-            None,
-            "Target.getTargetInfo",
-            json!({ "targetId": cdp_target_id }),
-        )
+        .call(None, "Target.getTargetInfo", json!({ "targetId": cdp_target_id }))
         .await
     {
         Ok(info) => info
@@ -3508,8 +3225,7 @@ mod tests {
             &self,
             _request: super::super::platform::ExistingProfileSetupRequest,
         ) -> Result<bool, BrowserRefusal> {
-            self.started
-                .store(true, std::sync::atomic::Ordering::SeqCst);
+            self.started.store(true, std::sync::atomic::Ordering::SeqCst);
             std::thread::sleep(self.delay);
             Err(BrowserRefusal::new(
                 BrowserRefusalCode::BrowserRequiresSetup,
@@ -3523,17 +3239,10 @@ mod tests {
         async fn native_window(&self, _: i64, _: u64) -> Result<NativeWindowInfo, BrowserRefusal> {
             unreachable!()
         }
-        async fn is_only_exact_native_window(
-            &self,
-            _: i64,
-            _: u64,
-        ) -> Result<Option<bool>, BrowserRefusal> {
+        async fn is_only_exact_native_window(&self, _: i64, _: u64) -> Result<Option<bool>, BrowserRefusal> {
             unreachable!()
         }
-        async fn discover_owned_endpoint(
-            &self,
-            _: i64,
-        ) -> Result<Option<OwnedEndpoint>, BrowserRefusal> {
+        async fn discover_owned_endpoint(&self, _: i64) -> Result<Option<OwnedEndpoint>, BrowserRefusal> {
             unreachable!()
         }
         async fn process_fingerprint(
@@ -3550,9 +3259,7 @@ mod tests {
         }
     }
 
-    fn engine_with_owed_cleanup(
-        delay: std::time::Duration,
-    ) -> (Arc<BrowserEngine>, Arc<SlowCleanupPlatform>) {
+    fn engine_with_owed_cleanup(delay: std::time::Duration) -> (Arc<BrowserEngine>, Arc<SlowCleanupPlatform>) {
         let platform = Arc::new(SlowCleanupPlatform {
             delay,
             started: Default::default(),
@@ -3594,14 +3301,7 @@ mod tests {
         let latency = started.elapsed();
         revoke.await.unwrap();
         // A failed cleanup stays owed to the session end.
-        assert_eq!(
-            engine
-                .existing_profile_grants
-                .end_session("s")
-                .owed_cleanups
-                .len(),
-            1
-        );
+        assert_eq!(engine.existing_profile_grants.end_session("s").owed_cleanups.len(), 1);
         latency
     }
 
@@ -3628,14 +3328,7 @@ mod tests {
         revoke.abort();
         let _ = revoke.await;
         tokio::time::sleep(std::time::Duration::from_millis(600)).await;
-        assert_eq!(
-            engine
-                .existing_profile_grants
-                .end_session("s")
-                .owed_cleanups
-                .len(),
-            1
-        );
+        assert_eq!(engine.existing_profile_grants.end_session("s").owed_cleanups.len(), 1);
     }
 
     #[test]
@@ -3668,8 +3361,7 @@ mod tests {
             EndpointAccessClass::EmbeddedApplication
         );
 
-        let consumer = endpoint_access_class(false, false, BrowserProcessRole::StandaloneConsumer)
-            .unwrap_err();
+        let consumer = endpoint_access_class(false, false, BrowserProcessRole::StandaloneConsumer).unwrap_err();
         assert_eq!(consumer.code, BrowserRefusalCode::BrowserConsentRequired);
         assert_eq!(
             consumer.detail.unwrap()["reason"],
@@ -3827,10 +3519,7 @@ mod tests {
         assert_eq!(out[0].label.as_deref(), Some("aria-label=Submit"));
 
         let shadow = out.iter().find(|e| e.backend_node_id == 20).unwrap();
-        assert!(
-            shadow.in_root_frame,
-            "shadow DOM composes into its host frame"
-        );
+        assert!(shadow.in_root_frame, "shadow DOM composes into its host frame");
         assert_eq!(shadow.frame_id.as_deref(), Some("F_MAIN"));
 
         let inner = out.iter().find(|e| e.backend_node_id == 30).unwrap();
@@ -3929,8 +3618,7 @@ allow:
 
         authorize_live_browser_origin(Some(&manifest), "https://app.example.com/work").unwrap();
         let refusal =
-            authorize_live_browser_origin(Some(&manifest), "https://attacker.example/redirected")
-                .unwrap_err();
+            authorize_live_browser_origin(Some(&manifest), "https://attacker.example/redirected").unwrap_err();
         assert_eq!(refusal.code, BrowserRefusalCode::BrowserOriginOutsideScope);
         assert!(authorize_live_browser_origin(None, "https://app.example.com").is_err());
     }

@@ -45,10 +45,7 @@ fn main() {
             .unwrap_or_default()
     }
 
-    let lw = req(
-        &mut pipe,
-        r#"{"method":"call","name":"list_windows","args":{}}"#,
-    );
+    let lw = req(&mut pipe, r#"{"method":"call","name":"list_windows","args":{}}"#);
     let lwv: serde_json::Value = serde_json::from_str(lw.trim()).unwrap();
     let wins = lwv
         .pointer("/result/structuredContent/windows")
@@ -66,10 +63,7 @@ fn main() {
         })
         .expect("no chrome");
     let pid = target.pointer("/pid").and_then(|n| n.as_u64()).unwrap();
-    let wid = target
-        .pointer("/window_id")
-        .and_then(|n| n.as_u64())
-        .unwrap();
+    let wid = target.pointer("/window_id").and_then(|n| n.as_u64()).unwrap();
 
     // 1. Invalid region (x2 ≤ x1).
     let r1 = req(
@@ -107,10 +101,7 @@ fn main() {
         ),
     );
     let v3: serde_json::Value = serde_json::from_str(r3.trim()).unwrap();
-    let content = v3
-        .pointer("/result/content")
-        .and_then(|c| c.as_array())
-        .unwrap();
+    let content = v3.pointer("/result/content").and_then(|c| c.as_array()).unwrap();
     let img_present = content
         .iter()
         .any(|c| c.get("type").and_then(|t| t.as_str()) == Some("image"));
@@ -126,8 +117,7 @@ fn main() {
         .unwrap_or("");
     assert!(img_present, "zoom response should include image content");
     assert!(
-        text.starts_with("✅ Zoomed region captured at native resolution.")
-            && text.contains("from_zoom=true"),
+        text.starts_with("✅ Zoomed region captured at native resolution.") && text.contains("from_zoom=true"),
         "zoom text doesn't match Swift format: {text:?}"
     );
     println!("Real zoom OK");

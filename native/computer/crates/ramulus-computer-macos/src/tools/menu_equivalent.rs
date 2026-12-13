@@ -13,8 +13,8 @@
 use core_foundation::base::{CFRelease, CFTypeRef};
 
 use crate::ax::bindings::{
-    copy_bool_attr, copy_children, copy_element_attr, copy_number_attr, copy_string_attr,
-    AXUIElementCreateApplication, AXUIElementRef, AXUIElementSetMessagingTimeout,
+    copy_bool_attr, copy_children, copy_element_attr, copy_number_attr, copy_string_attr, AXUIElementCreateApplication,
+    AXUIElementRef, AXUIElementSetMessagingTimeout,
 };
 
 /// `kAXMenuItemModifier*` bits of `AXMenuItemCmdModifiers`.

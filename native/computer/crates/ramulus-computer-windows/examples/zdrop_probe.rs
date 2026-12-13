@@ -48,22 +48,18 @@ mod probe {
 
     use windows::core::BOOL;
     use windows::Win32::Foundation::{HANDLE, HWND, LPARAM, POINT, RECT, TRUE};
-    use windows::Win32::UI::HiDpi::{
-        SetProcessDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
-    };
+    use windows::Win32::UI::HiDpi::{SetProcessDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2};
     use windows::Win32::UI::Input::KeyboardAndMouse::{
-        SendInput, INPUT, INPUT_0, INPUT_MOUSE, MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP,
-        MOUSEINPUT,
+        SendInput, INPUT, INPUT_0, INPUT_MOUSE, MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP, MOUSEINPUT,
     };
     use windows::Win32::UI::Input::Pointer::{
-        InitializeTouchInjection, InjectTouchInput, POINTER_FLAG_DOWN, POINTER_FLAG_INCONTACT,
-        POINTER_FLAG_INRANGE, POINTER_FLAG_UP, POINTER_INFO, POINTER_TOUCH_INFO,
-        TOUCH_FEEDBACK_DEFAULT,
+        InitializeTouchInjection, InjectTouchInput, POINTER_FLAG_DOWN, POINTER_FLAG_INCONTACT, POINTER_FLAG_INRANGE,
+        POINTER_FLAG_UP, POINTER_INFO, POINTER_TOUCH_INFO, TOUCH_FEEDBACK_DEFAULT,
     };
     use windows::Win32::UI::WindowsAndMessaging::{
-        EnumWindows, GetClassNameW, GetCursorPos, GetForegroundWindow, GetTopWindow, GetWindow,
-        GetWindowRect, GetWindowTextW, GetWindowThreadProcessId, IsWindowVisible, SetCursorPos,
-        SetForegroundWindow, GW_HWNDNEXT, PT_TOUCH,
+        EnumWindows, GetClassNameW, GetCursorPos, GetForegroundWindow, GetTopWindow, GetWindow, GetWindowRect,
+        GetWindowTextW, GetWindowThreadProcessId, IsWindowVisible, SetCursorPos, SetForegroundWindow, GW_HWNDNEXT,
+        PT_TOUCH,
     };
 
     // ---- z-order helpers ----------------------------------------------------
@@ -251,7 +247,11 @@ mod probe {
         };
         println!(
             "  [{name:8}] samples={:4}  target_above_baseline={:4} ({:5.1}%)  fg!=baseline={:4} ({:5.1}%)",
-            r.samples, r.target_above, pct(r.target_above), r.fg_not_baseline, pct(r.fg_not_baseline)
+            r.samples,
+            r.target_above,
+            pct(r.target_above),
+            r.fg_not_baseline,
+            pct(r.fg_not_baseline)
         );
     }
 
@@ -298,9 +298,7 @@ mod probe {
                 );
             }
             if candidates.is_empty() {
-                eprintln!(
-                    "\nNo background candidate windows. Open one and focus a different window."
-                );
+                eprintln!("\nNo background candidate windows. Open one and focus a different window.");
             }
             if mode == "list" {
                 return;
@@ -329,20 +327,14 @@ mod probe {
             return;
         };
 
-        println!(
-            "baseline (user fg): pid={} title={:?}",
-            pid_of(fg),
-            title_of(fg)
-        );
+        println!("baseline (user fg): pid={} title={:?}", pid_of(fg), title_of(fg));
         println!(
             "target (background): pid={} class={:?} title={:?}  click@({x},{y})",
             pid_of(target),
             class_of(target),
             title_of(target)
         );
-        println!(
-            "Position your windows now — actuating in 2s. (target should stay BEHIND baseline)"
-        );
+        println!("Position your windows now — actuating in 2s. (target should stay BEHIND baseline)");
         thread::sleep(Duration::from_secs(2));
 
         if mode == "both" || mode == "control" {
@@ -360,11 +352,7 @@ mod probe {
                 }
             });
         }
-        println!(
-            "\nInterpretation: control should show a high target_above%/fg!=baseline% (the flash)."
-        );
-        println!(
-            "Track A (inject) showing ~0% target_above == background input with no visible raise."
-        );
+        println!("\nInterpretation: control should show a high target_above%/fg!=baseline% (the flash).");
+        println!("Track A (inject) showing ~0% target_above == background input with no visible raise.");
     }
 }

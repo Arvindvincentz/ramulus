@@ -3,6 +3,13 @@ name: CI (Rust Computer)
 on:
   workflow_dispatch:
   workflow_call:
+    inputs:
+      macos:
+        type: boolean
+        default: true
+      windows:
+        type: boolean
+        default: true
 
 permissions:
   contents: read
@@ -12,12 +19,14 @@ env:
 
 jobs:
   rust-check:
-    name: Licenses, format, and clippy
+    name: Linux licenses, format, clippy, and tests
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
+        with:
+          persist-credentials: false
 
       - name: Install Linux native build dependencies
         run: |
@@ -50,8 +59,14 @@ jobs:
       - name: Audit Cargo SPDX licenses
         run: node native/computer/scripts/check-licenses.mjs
 
+      - name: Check Rust formatting
+        run: cargo fmt --manifest-path native/computer/Cargo.toml --all -- --check
+
       - name: Compile-check ramulus-computer daemon
-        run: cargo check --manifest-path native/computer/Cargo.toml -p ramulus-computer
+        run: cargo check --locked --manifest-path native/computer/Cargo.toml -p ramulus-computer
+
+      - name: Run Clippy
+        run: cargo clippy --locked --manifest-path native/computer/Cargo.toml -p ramulus-computer --all-targets -- -D warnings
 
       - name: Check the extracted driver against the supplied Plasma source
         shell: bash
@@ -74,11 +89,78 @@ jobs:
             -p ramulus-computer-contract -p ramulus-computer-core \
             -p ramulus-computer-motion -p ramulus-computer-overlay
 
-      # Advisory until an initial repo-wide `cargo fmt` / clippy cleanup lands.
-      - name: Check Rust formatting (advisory)
-        continue-on-error: true
-        run: cargo fmt --manifest-path native/computer/Cargo.toml --all -- --check
+  rust-macos:
+    name: macOS compile, clippy, and crate tests
+    if: ${{ github.event_name == 'workflow_dispatch' || inputs.macos }}
+    runs-on: macos-15
+    timeout-minutes: 25
+    env:
+      MACOSX_DEPLOYMENT_TARGET: "13.0"
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
 
-      - name: Run Clippy (advisory)
-        continue-on-error: true
-        run: cargo clippy --manifest-path native/computer/Cargo.toml -p ramulus-computer --all-targets
+      - name: Select the newest installed Xcode on macOS
+        shell: bash
+        run: |
+          set -euo pipefail
+          developer=$(find /Applications -maxdepth 1 -name 'Xcode_[0-9]*.app' | sort -V | tail -1)
+          test -n "$developer"
+          export DEVELOPER_DIR="$developer/Contents/Developer"
+          xcodebuild -version
+          echo "DEVELOPER_DIR=$DEVELOPER_DIR" >> "$GITHUB_ENV"
+
+      - name: Setup Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+
+      - name: Cache Rust build artifacts
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: native/computer
+          key: macos
+
+      - name: Run Clippy (macOS)
+        run: cargo clippy --locked --manifest-path native/computer/Cargo.toml -p ramulus-computer --all-targets -- -D warnings
+
+      - name: Run macOS and runtime unit tests
+        run: |
+          cargo test --locked --manifest-path native/computer/Cargo.toml \
+            -p ramulus-computer-macos -p ramulus-computer-runtime
+
+  rust-windows:
+    name: Windows compile, clippy, and crate tests
+    if: ${{ github.event_name == 'workflow_dispatch' || inputs.windows }}
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Setup Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+
+      - name: Cache Rust build artifacts
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: native/computer
+          key: windows
+
+      - name: Run Clippy (Windows)
+        shell: bash
+        run: cargo clippy --locked --manifest-path native/computer/Cargo.toml -p ramulus-computer -p ramulus-computer-uia --all-targets -- -D warnings
+
+      - name: Run Windows and UIA unit tests
+        shell: bash
+        run: |
+          cargo test --locked --manifest-path native/computer/Cargo.toml -p ramulus-computer-windows
+          # `ramulus-computer-uia` embeds a UIAccess manifest requiring elevation (os error 740) to execute its bin;
+          # run its library unit tests while clippy above already compile-checks `--all-targets`.
+          cargo test --locked --manifest-path native/computer/Cargo.toml -p ramulus-computer-uia --lib

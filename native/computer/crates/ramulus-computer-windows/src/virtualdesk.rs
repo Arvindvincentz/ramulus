@@ -51,14 +51,7 @@
 /// pixel, not "one past the last"); negative-offset layouts inherit the same
 /// fence-post logic on their left/top edges.
 #[inline]
-pub fn to_virtualdesk_absolute(
-    sx: i32,
-    sy: i32,
-    virt_x: i32,
-    virt_y: i32,
-    virt_w: i32,
-    virt_h: i32,
-) -> (i32, i32) {
+pub fn to_virtualdesk_absolute(sx: i32, sy: i32, virt_x: i32, virt_y: i32, virt_w: i32, virt_h: i32) -> (i32, i32) {
     // Divisor floor of 1 — virt_w/virt_h are sourced from GetSystemMetrics with
     // `.max(1)` at the call site, so a zero divisor cannot reach here, but we
     // keep the guard local in case the helper is reused elsewhere.
@@ -79,14 +72,7 @@ pub fn to_virtualdesk_absolute(
 /// click dispatcher never needs to reverse the normalization.
 #[inline]
 #[cfg(test)]
-pub fn from_virtualdesk_absolute(
-    dx: i32,
-    dy: i32,
-    virt_x: i32,
-    virt_y: i32,
-    virt_w: i32,
-    virt_h: i32,
-) -> (i32, i32) {
+pub fn from_virtualdesk_absolute(dx: i32, dy: i32, virt_x: i32, virt_y: i32, virt_w: i32, virt_h: i32) -> (i32, i32) {
     let denom = 65535_i64;
     // Round-to-nearest for the inverse — the forward direction truncates, so a
     // truncating inverse compounds rounding bias and trips the ±1 round-trip
@@ -225,13 +211,7 @@ mod tests {
                 -1080,
                 3840,
                 2160,
-                vec![
-                    (-1920, -1080),
-                    (1919, 1079),
-                    (0, 0),
-                    (-960, -540),
-                    (960, 540),
-                ],
+                vec![(-1920, -1080), (1919, 1079), (0, 0), (-960, -540), (960, 540)],
             ),
         ]
     }
@@ -338,10 +318,7 @@ mod tests {
         );
         // Round-trip recovers the input within ±1 (the strongest guarantee).
         let (rx, ry) = from_virtualdesk_absolute(dx, dy, -1920, 0, 3840, 1080);
-        assert!(
-            (rx - (-1795)).abs() <= 1,
-            "round-trip x drift: {rx} vs -1795"
-        );
+        assert!((rx - (-1795)).abs() <= 1, "round-trip x drift: {rx} vs -1795");
         assert!((ry - 383).abs() <= 1, "round-trip y drift: {ry} vs 383");
     }
 

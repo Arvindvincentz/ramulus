@@ -117,9 +117,7 @@ pub(crate) struct MockCdpServer {
 
 impl MockCdpServer {
     pub async fn start(handler: MockHandler) -> Self {
-        let listener = TcpListener::bind("127.0.0.1:0")
-            .await
-            .expect("bind loopback");
+        let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind loopback");
         let addr = listener.local_addr().expect("local addr");
         let accepted = Arc::new(std::sync::atomic::AtomicUsize::new(0));
         let accepted_count = accepted.clone();
@@ -144,21 +142,13 @@ impl MockCdpServer {
                             continue;
                         };
                         let call = MockCall {
-                            method: v
-                                .get("method")
-                                .and_then(Value::as_str)
-                                .unwrap_or("")
-                                .to_owned(),
+                            method: v.get("method").and_then(Value::as_str).unwrap_or("").to_owned(),
                             params: v.get("params").cloned().unwrap_or_else(|| json!({})),
-                            session_id: v
-                                .get("sessionId")
-                                .and_then(Value::as_str)
-                                .map(str::to_owned),
+                            session_id: v.get("sessionId").and_then(Value::as_str).map(str::to_owned),
                         };
                         let reply = handler(&call);
                         for event in reply.events {
-                            let mut frame =
-                                json!({ "method": event.method, "params": event.params });
+                            let mut frame = json!({ "method": event.method, "params": event.params });
                             if let Some(sid) = event.session_id {
                                 frame["sessionId"] = json!(sid);
                             }

@@ -56,11 +56,7 @@ impl Fixture {
             .unwrap();
         let input = child.stdin.take().unwrap();
         let output = BufReader::new(child.stdout.take().unwrap());
-        let mut f = Self {
-            child,
-            input,
-            output,
-        };
+        let mut f = Self { child, input, output };
         let ready = f.read();
         assert_eq!(ready["pid"], f.child.id());
         f
@@ -79,9 +75,7 @@ impl Fixture {
     }
 
     fn reset(&mut self, toolkit: Option<&str>, text: &str, caret: usize, mode: &str) {
-        self.request(
-            json!({"op": "reset", "toolkit": toolkit, "text": text, "caret": caret, "mode": mode}),
-        );
+        self.request(json!({"op": "reset", "toolkit": toolkit, "text": text, "caret": caret, "mode": mode}));
     }
 
     fn state(&mut self) -> Value {
@@ -165,19 +159,11 @@ fn set_value_falls_back_to_insert_text_in_the_toolkit_unit() {
 fn set_value_fallback_reports_each_editable_answer() {
     let mut f = Fixture::new();
     for toolkit in TOOLKITS {
-        for mode in [
-            "accept",
-            "set-error",
-            "caret-error",
-            "insert-error",
-            "insert-false",
-        ] {
+        for mode in ["accept", "set-error", "caret-error", "insert-error", "insert-false"] {
             f.reset(toolkit, "", 0, mode);
             let result = f.set("café");
             let actual = f.state();
-            eprintln!(
-                "FALLBACK_ANSWER toolkit={toolkit:?} mode={mode} result={result:?} state={actual}"
-            );
+            eprintln!("FALLBACK_ANSWER toolkit={toolkit:?} mode={mode} result={result:?} state={actual}");
             assert_eq!(actual["sets"], 1, "{toolkit:?} {mode}");
             let inserted = match (mode, toolkit) {
                 ("accept", _) => {
@@ -231,10 +217,7 @@ fn insert_text_writes_in_the_toolkit_unit() {
             assert!(written, "{toolkit:?} {text:?}");
             assert_eq!(actual["text"], expected, "{toolkit:?}");
             assert_eq!(actual["caret"], caret + offset_width(toolkit, text));
-            assert_eq!(
-                actual["inserts"],
-                json!([[caret, text, insert_length(toolkit, text)]])
-            );
+            assert_eq!(actual["inserts"], json!([[caret, text, insert_length(toolkit, text)]]));
         }
     }
 }

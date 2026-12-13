@@ -8,9 +8,8 @@
 
 use ramulus_computer_core::{
     capture_runtime::{
-        CaptureActionRequest, CaptureIdParseError, CapturePublication, CaptureService,
-        CaptureTarget, EncodedScreenshotDimensions, NativeActionDimensions,
-        ScreenshotToActionTransform,
+        CaptureActionRequest, CaptureIdParseError, CapturePublication, CaptureService, CaptureTarget,
+        EncodedScreenshotDimensions, NativeActionDimensions, ScreenshotToActionTransform,
     },
     protocol::ToolResult,
 };
@@ -35,17 +34,10 @@ impl MacCaptureBindings {
         native_dimensions: (u32, u32),
     ) -> Result<String, ToolResult> {
         let target = CaptureTarget::Window {
-            pid: u32::try_from(pid)
-                .map_err(|_| capture_error("invalid_target", "pid is negative"))?,
+            pid: u32::try_from(pid).map_err(|_| capture_error("invalid_target", "pid is negative"))?,
             window_id: u64::from(window_id),
         };
-        self.publish(
-            args,
-            target,
-            png_bytes,
-            encoded_dimensions,
-            native_dimensions,
-        )
+        self.publish(args, target, png_bytes, encoded_dimensions, native_dimensions)
     }
 
     pub(super) fn publish_desktop(
@@ -105,8 +97,7 @@ impl MacCaptureBindings {
         y: f64,
     ) -> Result<(f64, f64), ToolResult> {
         let target = CaptureTarget::Window {
-            pid: u32::try_from(pid)
-                .map_err(|_| capture_error("invalid_target", "pid is negative"))?,
+            pid: u32::try_from(pid).map_err(|_| capture_error("invalid_target", "pid is negative"))?,
             window_id: u64::from(window_id),
         };
         self.admit(capture_id, args, target, x, y)
@@ -131,14 +122,7 @@ impl MacCaptureBindings {
         y: f64,
     ) -> Result<(f64, f64), ToolResult> {
         let current_native_action_dimensions = live_action_dimensions(&target)?;
-        self.admit_with_live_dimensions(
-            capture_id,
-            args,
-            target,
-            current_native_action_dimensions,
-            x,
-            y,
-        )
+        self.admit_with_live_dimensions(capture_id, args, target, current_native_action_dimensions, x, y)
     }
 
     fn admit_with_live_dimensions(
@@ -182,14 +166,11 @@ impl MacCaptureBindings {
 fn live_action_dimensions(target: &CaptureTarget) -> Result<NativeActionDimensions, ToolResult> {
     let (width, height) = match target {
         CaptureTarget::Window { pid, window_id } => {
-            let pid = i32::try_from(*pid)
-                .map_err(|_| capture_error("capture_target_mismatch", "pid is out of range"))?;
-            let window_id = u32::try_from(*window_id).map_err(|_| {
-                capture_error("capture_target_mismatch", "window id is out of range")
-            })?;
-            if crate::windows::resolve_window_owner(pid, window_id)
-                != crate::windows::WindowOwner::SamePid
-            {
+            let pid =
+                i32::try_from(*pid).map_err(|_| capture_error("capture_target_mismatch", "pid is out of range"))?;
+            let window_id = u32::try_from(*window_id)
+                .map_err(|_| capture_error("capture_target_mismatch", "window id is out of range"))?;
+            if crate::windows::resolve_window_owner(pid, window_id) != crate::windows::WindowOwner::SamePid {
                 return Err(capture_error(
                     "capture_target_mismatch",
                     "native window identity changed after capture",
@@ -209,28 +190,20 @@ fn live_action_dimensions(target: &CaptureTarget) -> Result<NativeActionDimensio
             })?
         }
         CaptureTarget::PrimaryDesktop => {
-            let (width, height, _) =
-                super::get_screen_size::main_screen_size().ok_or_else(|| {
-                    capture_error("capture_target_mismatch", "primary display is unavailable")
-                })?;
+            let (width, height, _) = super::get_screen_size::main_screen_size()
+                .ok_or_else(|| capture_error("capture_target_mismatch", "primary display is unavailable"))?;
             (
-                u32::try_from(width).map_err(|_| {
-                    capture_error("capture_target_mismatch", "display width is out of range")
-                })?,
-                u32::try_from(height).map_err(|_| {
-                    capture_error("capture_target_mismatch", "display height is out of range")
-                })?,
+                u32::try_from(width)
+                    .map_err(|_| capture_error("capture_target_mismatch", "display width is out of range"))?,
+                u32::try_from(height)
+                    .map_err(|_| capture_error("capture_target_mismatch", "display height is out of range"))?,
             )
         }
     };
-    NativeActionDimensions::new(width, height)
-        .map_err(|error| capture_error("capture_target_mismatch", error))
+    NativeActionDimensions::new(width, height).map_err(|error| capture_error("capture_target_mismatch", error))
 }
 
-fn scale_transform(
-    encoded: (u32, u32),
-    native: (u32, u32),
-) -> Result<ScreenshotToActionTransform, ToolResult> {
+fn scale_transform(encoded: (u32, u32), native: (u32, u32)) -> Result<ScreenshotToActionTransform, ToolResult> {
     if encoded.0 == 0 || encoded.1 == 0 || native.0 == 0 || native.1 == 0 {
         return Err(capture_error(
             "capture_publication_failed",
@@ -249,13 +222,12 @@ fn scale_transform(
 }
 
 fn capture_error(code: &str, error: impl std::fmt::Display) -> ToolResult {
-    ToolResult::error(format!(
-        "capture binding failed: {error}. Not dispatching click."
-    ))
-    .with_structured(serde_json::json!({
-        "code": code,
-        "effect": "refused"
-    }))
+    ToolResult::error(format!("capture binding failed: {error}. Not dispatching click.")).with_structured(
+        serde_json::json!({
+            "code": code,
+            "effect": "refused"
+        }),
+    )
 }
 
 #[cfg(test)]
@@ -329,10 +301,7 @@ mod tests {
     #[test]
     fn zero_sized_capture_is_refused() {
         let error = scale_transform((0, 100), (100, 100)).unwrap_err();
-        assert_eq!(
-            error.structured_content.unwrap()["code"],
-            "capture_publication_failed"
-        );
+        assert_eq!(error.structured_content.unwrap()["code"], "capture_publication_failed");
     }
 
     #[test]
@@ -341,9 +310,7 @@ mod tests {
         let bindings = MacCaptureBindings::new(service.clone());
         let args = args("digest-session");
         let png = png(2, 2);
-        let capture_id = bindings
-            .publish_desktop(&args, png.clone(), (2, 2), (2, 2))
-            .unwrap();
+        let capture_id = bindings.publish_desktop(&args, png.clone(), (2, 2), (2, 2)).unwrap();
         let binding = service.binding_from_args(&args).unwrap();
         let capture = service
             .read_for_perception(capture_id.parse().unwrap(), &binding)
@@ -357,9 +324,7 @@ mod tests {
         let service = Arc::new(CaptureService::default());
         let bindings = MacCaptureBindings::new(service);
         let args = args("click-session");
-        let capture_id = bindings
-            .publish_desktop(&args, png(4, 4), (4, 4), (2, 2))
-            .unwrap();
+        let capture_id = bindings.publish_desktop(&args, png(4, 4), (4, 4), (2, 2)).unwrap();
         let mut dispatched = false;
         let mismatch = admit_window(&bindings, &capture_id, &args, (1, 1), 1.0, 1.0, (2, 2));
         if mismatch.is_ok() {
@@ -395,22 +360,9 @@ mod tests {
         let service = Arc::new(CaptureService::default());
         let bindings = MacCaptureBindings::new(service);
         let owner = args("owner-session");
-        let capture_id = bindings
-            .publish_desktop(&owner, png(2, 2), (2, 2), (2, 2))
-            .unwrap();
-        let error = admit_desktop(
-            &bindings,
-            &capture_id,
-            &args("other-session"),
-            1.0,
-            1.0,
-            (2, 2),
-        )
-        .unwrap_err();
-        assert_eq!(
-            error.structured_content.unwrap()["code"],
-            "capture_generation_mismatch"
-        );
+        let capture_id = bindings.publish_desktop(&owner, png(2, 2), (2, 2), (2, 2)).unwrap();
+        let error = admit_desktop(&bindings, &capture_id, &args("other-session"), 1.0, 1.0, (2, 2)).unwrap_err();
+        assert_eq!(error.structured_content.unwrap()["code"], "capture_generation_mismatch");
     }
 
     #[test]
@@ -418,15 +370,10 @@ mod tests {
         let service = Arc::new(CaptureService::default());
         let bindings = MacCaptureBindings::new(service);
         let args = args("retired-session");
-        let capture_id = bindings
-            .publish_desktop(&args, png(2, 2), (2, 2), (2, 2))
-            .unwrap();
+        let capture_id = bindings.publish_desktop(&args, png(2, 2), (2, 2), (2, 2)).unwrap();
         bindings.retire_session("retired-session");
         let error = admit_desktop(&bindings, &capture_id, &args, 1.0, 1.0, (2, 2)).unwrap_err();
-        assert_eq!(
-            error.structured_content.unwrap()["code"],
-            "capture_not_found"
-        );
+        assert_eq!(error.structured_content.unwrap()["code"], "capture_not_found");
     }
 
     #[test]

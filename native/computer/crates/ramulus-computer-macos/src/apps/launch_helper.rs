@@ -116,9 +116,8 @@ impl LaunchReply {
 /// Run the launch from a clean copy of the driver executable and return the
 /// launched app's pid.
 pub(crate) fn launch(request: &LaunchRequest) -> Result<i32, LaunchError> {
-    let helper = std::env::current_exe().map_err(|error| {
-        LaunchError::Helper(format!("cannot locate the driver executable: {error}"))
-    })?;
+    let helper = std::env::current_exe()
+        .map_err(|error| LaunchError::Helper(format!("cannot locate the driver executable: {error}")))?;
     launch_with_helper(&helper, &[LAUNCH_HELPER_ARG], request)
 }
 
@@ -141,11 +140,7 @@ pub(crate) fn helper_command(helper: &Path, args: &[&str], request: &LaunchReque
 
 /// [`launch`] with an explicit helper executable and arguments, so tests can
 /// stand in for the driver binary.
-pub(crate) fn launch_with_helper(
-    helper: &Path,
-    args: &[&str],
-    request: &LaunchRequest,
-) -> Result<i32, LaunchError> {
+pub(crate) fn launch_with_helper(helper: &Path, args: &[&str], request: &LaunchRequest) -> Result<i32, LaunchError> {
     let payload = serde_json::to_vec(request)
         .map_err(|error| LaunchError::Helper(format!("cannot encode launch request: {error}")))?;
     let mut child = helper_command(helper, args, request)
@@ -158,9 +153,7 @@ pub(crate) fn launch_with_helper(
         if let Err(error) = stdin.write_all(&payload) {
             let _ = child.kill();
             let _ = child.wait();
-            return Err(LaunchError::Helper(format!(
-                "cannot send launch request: {error}"
-            )));
+            return Err(LaunchError::Helper(format!("cannot send launch request: {error}")));
         }
     }
 
@@ -185,9 +178,7 @@ pub(crate) fn launch_with_helper(
             Err(error) => {
                 let _ = child.kill();
                 let _ = child.wait();
-                return Err(LaunchError::Helper(format!(
-                    "cannot wait for launch helper: {error}"
-                )));
+                return Err(LaunchError::Helper(format!("cannot wait for launch helper: {error}")));
             }
         }
     };
@@ -229,10 +220,7 @@ fn parse_reply(stdout: &str) -> Option<LaunchReply> {
 /// Entry point of the helper. Returns `None` unless this process was started
 /// as the launch helper, so the driver's `main` can call it first.
 pub fn run_launch_helper_if_requested() -> Option<i32> {
-    if !std::env::args_os()
-        .skip(1)
-        .any(|arg| arg == LAUNCH_HELPER_ARG)
-    {
+    if !std::env::args_os().skip(1).any(|arg| arg == LAUNCH_HELPER_ARG) {
         return None;
     }
     Some(run_launch_helper(&mut std::io::stdin().lock()))
@@ -355,8 +343,7 @@ mod tests {
     /// the helper's environment and the request it received.
     fn helper_view(request: &LaunchRequest) -> (BTreeMap<String, String>, LaunchRequest) {
         let exe = test_exe();
-        let args =
-            child_test_args("apps::launch_helper::tests::fake_helper_reports_its_environment");
+        let args = child_test_args("apps::launch_helper::tests::fake_helper_reports_its_environment");
         match launch_with_helper(&exe, &args, request) {
             Err(LaunchError::Cocoa(message)) => serde_json::from_str(&message).unwrap(),
             other => panic!("unexpected helper result: {other:?}"),
@@ -372,11 +359,7 @@ mod tests {
             return;
         }
         for (name, value) in SECRETS {
-            assert_eq!(
-                std::env::var(name).as_deref(),
-                Ok(*value),
-                "{name} set in the driver"
-            );
+            assert_eq!(std::env::var(name).as_deref(), Ok(*value), "{name} set in the driver");
         }
         let out = std::env::var(OUT_ENV).unwrap();
         let request = request_with_env(launch_env_with(&[
@@ -384,11 +367,7 @@ mod tests {
             ("CALLER_REQUESTED", "kept"),
         ]));
         let (helper_env, received) = helper_view(&request);
-        std::fs::write(
-            out,
-            serde_json::to_vec(&(helper_env, received, request)).unwrap(),
-        )
-        .unwrap();
+        std::fs::write(out, serde_json::to_vec(&(helper_env, received, request)).unwrap()).unwrap();
     }
 
     #[test]
@@ -412,8 +391,7 @@ mod tests {
         );
 
         type Seen = (BTreeMap<String, String>, LaunchRequest, LaunchRequest);
-        let (helper_env, received, sent): Seen =
-            serde_json::from_slice(&std::fs::read(&out).unwrap()).unwrap();
+        let (helper_env, received, sent): Seen = serde_json::from_slice(&std::fs::read(&out).unwrap()).unwrap();
 
         for (name, value) in SECRETS {
             assert!(!helper_env.contains_key(*name), "{name} reached the helper");
@@ -421,10 +399,7 @@ mod tests {
                 helper_env.values().all(|v| !v.contains(value)),
                 "the value of {name} reached the helper"
             );
-            assert!(
-                !received.environment.contains_key(*name),
-                "{name} in the request"
-            );
+            assert!(!received.environment.contains_key(*name), "{name} in the request");
         }
         // Nothing of the test runner's own environment leaks either.
         assert!(!helper_env.keys().any(|k| k.starts_with("CARGO_")));
@@ -490,8 +465,7 @@ mod tests {
     fn only_marked_lines_are_replies_and_the_last_one_wins() {
         let stdout = format!(
             "running 1 test\n{{\"result\":\"launched\",\"pid\":1}}\n{REPLY_MARKER}{}\nnoise\n{REPLY_MARKER}{}\n",
-            r#"{"result":"launched","pid":7}"#,
-            r#"{"result":"launched","pid":8}"#,
+            r#"{"result":"launched","pid":7}"#, r#"{"result":"launched","pid":8}"#,
         );
         assert_eq!(parse_reply(&stdout), Some(LaunchReply::Launched { pid: 8 }));
         assert_eq!(parse_reply("{\"result\":\"launched\",\"pid\":1}"), None);
@@ -508,8 +482,7 @@ mod tests {
     #[test]
     fn a_missing_helper_is_an_error() {
         let request = request_with_env(BTreeMap::new());
-        let error =
-            launch_with_helper(Path::new("/nonexistent/cua-driver"), &[], &request).unwrap_err();
+        let error = launch_with_helper(Path::new("/nonexistent/cua-driver"), &[], &request).unwrap_err();
         assert!(matches!(error, LaunchError::Helper(_)), "{error:?}");
     }
 
@@ -537,8 +510,11 @@ mod tests {
         let macos = app.join("Contents/MacOS");
         std::fs::create_dir_all(&macos).unwrap();
         let exe = macos.join("envprobe");
-        std::fs::write(&exe, "#!/bin/sh\n/usr/bin/env > \"$PROBE_OUT.tmp\"\n/bin/mv \"$PROBE_OUT.tmp\" \"$PROBE_OUT\"\n")
-            .unwrap();
+        std::fs::write(
+            &exe,
+            "#!/bin/sh\n/usr/bin/env > \"$PROBE_OUT.tmp\"\n/bin/mv \"$PROBE_OUT.tmp\" \"$PROBE_OUT\"\n",
+        )
+        .unwrap();
         use std::os::unix::fs::PermissionsExt as _;
         std::fs::set_permissions(&exe, std::fs::Permissions::from_mode(0o755)).unwrap();
         std::fs::write(
@@ -584,11 +560,7 @@ mod tests {
             app: app.clone(),
             urls: vec![],
             arguments: vec![],
-            environment: launch_env_with(&[
-                (ROLE_ENV, role),
-                ("PROBE_OUT", out),
-                ("CALLER_REQUESTED", "kept"),
-            ]),
+            environment: launch_env_with(&[(ROLE_ENV, role), ("PROBE_OUT", out), ("CALLER_REQUESTED", "kept")]),
             creates_new_instance: true,
             apple_event_bundle_id: None,
         };
@@ -603,18 +575,15 @@ mod tests {
         // The probe exits at once, so LaunchServices may already report -1.
         assert!(pid != 0);
 
-        let pid = super::super::nsworkspace::open_in_this_process(&request(&old_out, "probe"))
-            .expect("in-process launch");
+        let pid =
+            super::super::nsworkspace::open_in_this_process(&request(&old_out, "probe")).expect("in-process launch");
         assert!(pid != 0);
     }
 
     fn read_probe(path: &Path) -> BTreeMap<String, String> {
         let deadline = Instant::now() + Duration::from_secs(20);
         while !path.exists() {
-            assert!(
-                Instant::now() < deadline,
-                "the probe app never wrote {path:?}"
-            );
+            assert!(Instant::now() < deadline, "the probe app never wrote {path:?}");
             std::thread::sleep(Duration::from_millis(50));
         }
         std::fs::read_to_string(path)
@@ -634,9 +603,7 @@ mod tests {
         let old_out = dir.path().join("old.env");
 
         let output = Command::new(test_exe())
-            .args(child_test_args(
-                "apps::launch_helper::tests::e2e_driver_child",
-            ))
+            .args(child_test_args("apps::launch_helper::tests::e2e_driver_child"))
             .env(ROLE_ENV, "e2e-driver")
             .env("PROBE_APP", &app)
             .env("PROBE_FIXED_OUT", &fixed_out)
@@ -655,20 +622,13 @@ mod tests {
         // driver's variables, so this test can see a leak when there is one.
         let old = read_probe(&old_out);
         for (name, value) in SECRETS {
-            assert_eq!(
-                old.get(*name).map(String::as_str),
-                Some(*value),
-                "control: {name}"
-            );
+            assert_eq!(old.get(*name).map(String::as_str), Some(*value), "control: {name}");
         }
 
         // The fix: through the helper the app gets none of them.
         let fixed = read_probe(&fixed_out);
         for (name, value) in SECRETS {
-            assert!(
-                !fixed.contains_key(*name),
-                "{name} reached the launched app"
-            );
+            assert!(!fixed.contains_key(*name), "{name} reached the launched app");
             assert!(
                 fixed.values().all(|v| !v.contains(value)),
                 "the value of {name} reached the launched app"

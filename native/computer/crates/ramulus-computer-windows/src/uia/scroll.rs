@@ -40,14 +40,11 @@ use std::thread::sleep;
 use std::time::Duration;
 
 use windows::core::Interface;
-use windows::Win32::System::Com::{
-    CoCreateInstance, CoInitializeEx, CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED,
-};
+use windows::Win32::System::Com::{CoCreateInstance, CoInitializeEx, CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED};
 use windows::Win32::UI::Accessibility::{
-    CUIAutomation, IUIAutomation, IUIAutomationElement, IUIAutomationScrollItemPattern,
-    IUIAutomationScrollPattern, ScrollAmount_LargeDecrement, ScrollAmount_LargeIncrement,
-    ScrollAmount_NoAmount, ScrollAmount_SmallDecrement, ScrollAmount_SmallIncrement,
-    UIA_ScrollItemPatternId, UIA_ScrollPatternId,
+    CUIAutomation, IUIAutomation, IUIAutomationElement, IUIAutomationScrollItemPattern, IUIAutomationScrollPattern,
+    ScrollAmount_LargeDecrement, ScrollAmount_LargeIncrement, ScrollAmount_NoAmount, ScrollAmount_SmallDecrement,
+    ScrollAmount_SmallIncrement, UIA_ScrollItemPatternId, UIA_ScrollPatternId,
 };
 
 /// Return UIA's live IsOffscreen state for a retained element pointer.
@@ -86,10 +83,7 @@ pub unsafe fn element_is_offscreen(element_ptr: usize) -> Option<bool> {
 /// hold it alive through a `RetainedElement` guard (its COM `AddRef`) for the
 /// duration of this call. We borrow the pointer without consuming the cache's
 /// refcount (the constructed handle is `forget`-ten before return).
-pub unsafe fn scroll_into_view_and_recenter(
-    host_hwnd: u64,
-    element_ptr: usize,
-) -> Option<(i32, i32)> {
+pub unsafe fn scroll_into_view_and_recenter(host_hwnd: u64, element_ptr: usize) -> Option<(i32, i32)> {
     if element_ptr == 0 {
         return None;
     }
@@ -108,10 +102,7 @@ pub unsafe fn scroll_into_view_and_recenter(
     // own bounds check so an ineffective ScrollIntoView falls through to the
     // ancestor ScrollPattern fallback instead of returning a bogus center.
     let actionable = |c: (i32, i32)| -> Option<(i32, i32)> {
-        let visible = elem
-            .CurrentIsOffscreen()
-            .map(|value| !value.as_bool())
-            .unwrap_or(true);
+        let visible = elem.CurrentIsOffscreen().map(|value| !value.as_bool()).unwrap_or(true);
         if visible && crate::input::point_in_window_bounds(host_hwnd, c.0, c.1) {
             Some(c)
         } else {
@@ -195,8 +186,7 @@ unsafe fn scroll_item_into_view(host_hwnd: u64, elem: &IUIAutomationElement) -> 
     let scroll_item = pattern.cast::<IUIAutomationScrollItemPattern>().ok()?;
     // Drive the scroll inside the UWP foreground-steal bypass (no-op for
     // non-XAML hosts) so a XAML host can't self-raise on the layout change.
-    crate::uia::fg_bypass::run_with_uwp_bypass(host_hwnd as isize, || scroll_item.ScrollIntoView())
-        .ok()?;
+    crate::uia::fg_bypass::run_with_uwp_bypass(host_hwnd as isize, || scroll_item.ScrollIntoView()).ok()?;
     let rect = elem.CurrentBoundingRectangle().ok()?;
     Some(((rect.left + rect.right) / 2, (rect.top + rect.bottom) / 2))
 }
@@ -204,14 +194,10 @@ unsafe fn scroll_item_into_view(host_hwnd: u64, elem: &IUIAutomationElement) -> 
 /// Strategy 2: walk every vertically-scrollable ancestor and use
 /// `ScrollPattern::Scroll` until the target's live rect re-enters a visible
 /// viewport.
-unsafe fn scroll_ancestors_into_view(
-    host_hwnd: u64,
-    elem: &IUIAutomationElement,
-) -> Option<(i32, i32)> {
+unsafe fn scroll_ancestors_into_view(host_hwnd: u64, elem: &IUIAutomationElement) -> Option<(i32, i32)> {
     // COM is already initialized by `scroll_into_view_and_recenter` (this fn's
     // only caller), so no redundant `CoInitializeEx` here.
-    let automation: IUIAutomation =
-        CoCreateInstance(&CUIAutomation, None, CLSCTX_INPROC_SERVER).ok()?;
+    let automation: IUIAutomation = CoCreateInstance(&CUIAutomation, None, CLSCTX_INPROC_SERVER).ok()?;
     let walker = automation.ControlViewWalker().ok()?;
 
     // Collect every vertically-scrollable ancestor. Nested controls are common:
@@ -223,10 +209,7 @@ unsafe fn scroll_ancestors_into_view(
     for _ in 0..16 {
         if let Ok(p) = cur.GetCurrentPattern(UIA_ScrollPatternId) {
             if let Ok(sp) = p.cast::<IUIAutomationScrollPattern>() {
-                let scrollable = sp
-                    .CurrentVerticallyScrollable()
-                    .map(|b| b.as_bool())
-                    .unwrap_or(false);
+                let scrollable = sp.CurrentVerticallyScrollable().map(|b| b.as_bool()).unwrap_or(false);
                 if scrollable {
                     containers.push((cur.clone(), sp));
                 }
@@ -269,10 +252,7 @@ unsafe fn scroll_ancestors_into_view(
         }
         let rect = elem.CurrentBoundingRectangle().ok()?;
         let center = ((rect.left + rect.right) / 2, (rect.top + rect.bottom) / 2);
-        let visible = elem
-            .CurrentIsOffscreen()
-            .map(|value| !value.as_bool())
-            .unwrap_or(true);
+        let visible = elem.CurrentIsOffscreen().map(|value| !value.as_bool()).unwrap_or(true);
         if visible && crate::input::point_in_window_bounds(host_hwnd, center.0, center.1) {
             return Some(center);
         }

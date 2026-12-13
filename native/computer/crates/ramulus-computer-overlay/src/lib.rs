@@ -35,37 +35,31 @@ pub mod z_order;
 pub use badge_glyphs::{BadgeChip, BadgeGlyph};
 pub use badge_mode::BadgeMode;
 pub use cursor_options::{CursorOptions, RotateMode};
-pub use motion::{
-    MotionConfig, MotionEffects, MotionStyle, MotionTiming, ResolvedEffects, Spring,
-    DEFAULT_FIXED_MS,
-};
+pub use motion::{MotionConfig, MotionEffects, MotionStyle, MotionTiming, ResolvedEffects, Spring, DEFAULT_FIXED_MS};
 pub use path_planner::{PathPlanner, PathState, PlannedPath};
 pub use render_map::{
-    keyed_config, seed_position, CursorMap, CursorThemeState, MsgOutcome, RenderEntry, RenderMap,
-    ScreenFrame, DEFAULT_CURSOR_KEY, SEED_OFFSET,
+    keyed_config, seed_position, CursorMap, CursorThemeState, MsgOutcome, RenderEntry, RenderMap, ScreenFrame,
+    DEFAULT_CURSOR_KEY, SEED_OFFSET,
 };
 pub use render_state::{
-    paint_cursor, render_frame, FocusRect, RenderStateCore, SESSION_BADGE_FADE_SECS,
-    SESSION_BADGE_HOLD_SECS,
+    paint_cursor, render_frame, FocusRect, RenderStateCore, SESSION_BADGE_FADE_SECS, SESSION_BADGE_HOLD_SECS,
 };
 pub use session_badge::{
-    paint_session_badge, sanitize_session_label, session_badge_extents, session_badge_layout,
-    BadgeExtents, BadgeLabelLayout, SessionBadgeInput, SessionBadgeLayout, BADGE_CHIP_GAP,
-    BADGE_CHIP_GROUP_GAP, BADGE_CHIP_SIZE, BADGE_CURSOR_GAP, BADGE_HEIGHT, BADGE_MAX_WIDTH,
-    MAX_SESSION_LABEL_CHARS,
+    paint_session_badge, sanitize_session_label, session_badge_extents, session_badge_layout, BadgeExtents,
+    BadgeLabelLayout, SessionBadgeInput, SessionBadgeLayout, BADGE_CHIP_GAP, BADGE_CHIP_GROUP_GAP, BADGE_CHIP_SIZE,
+    BADGE_CURSOR_GAP, BADGE_HEIGHT, BADGE_MAX_WIDTH, MAX_SESSION_LABEL_CHARS,
 };
 pub use surface_fit::{SurfaceFit, SurfaceGeometry, SURFACE_REFIT_INTERVAL};
 pub use theme::{
-    configured_accent_rgba, session_fill_hex, session_fill_rgba, set_configured_accent_rgb,
-    CursorAction, CursorVisualState, DeliveryModifier, PlaybackKind, ReducedMotion, TargetModifier,
-    DEFAULT_CURSOR_FILL, DEFAULT_THEME_ID, DEFAULT_THEME_VERSION, THEME_PROFILE,
+    configured_accent_rgba, session_fill_hex, session_fill_rgba, set_configured_accent_rgb, CursorAction,
+    CursorVisualState, DeliveryModifier, PlaybackKind, ReducedMotion, TargetModifier, DEFAULT_CURSOR_FILL,
+    DEFAULT_THEME_ID, DEFAULT_THEME_VERSION, THEME_PROFILE,
 };
 pub use theme_artifact::{
-    decode_theme, embedded_default_theme, inspect_artifact, list_installed_themes,
-    load_installed_theme, paint_compiled_theme, paint_compiled_theme_with_float,
-    paint_compiled_theme_with_tint, resolve_theme_selection, theme_store_root,
-    validate_compiled_theme, CompiledAnimation, CompiledDrawCommand, CompiledFrame,
-    CompiledGeometry, CompiledStroke, CompiledTheme, CompiledTransform,
+    decode_theme, embedded_default_theme, inspect_artifact, list_installed_themes, load_installed_theme,
+    paint_compiled_theme, paint_compiled_theme_with_float, paint_compiled_theme_with_tint, resolve_theme_selection,
+    theme_store_root, validate_compiled_theme, CompiledAnimation, CompiledDrawCommand, CompiledFrame, CompiledGeometry,
+    CompiledStroke, CompiledTheme, CompiledTransform,
 };
 #[cfg(feature = "theme-authoring")]
 pub use theme_artifact::{encode_theme, install_artifact, uninstall_theme};
@@ -162,9 +156,7 @@ impl CursorConfig {
                             "on" => ReducedMotion::On,
                             "off" => ReducedMotion::Off,
                             _ => {
-                                tracing::warn!(
-                                    "--cursor-reduced-motion {value}: expected auto|on|off; using auto"
-                                );
+                                tracing::warn!("--cursor-reduced-motion {value}: expected auto|on|off; using auto");
                                 ReducedMotion::Auto
                             }
                         };
@@ -249,9 +241,7 @@ impl CursorRegistry {
                 y: None,
             },
         );
-        Self {
-            inner: Mutex::new(map),
-        }
+        Self { inner: Mutex::new(map) }
     }
 
     pub fn get_or_create(&self, cursor_id: &str) -> CursorInstanceState {
@@ -552,10 +542,7 @@ mod pointer_tracking_tests {
             named_session_cursor_key(&json!({"_session_id": "implicit"})).as_deref(),
             Some("implicit")
         );
-        assert_eq!(
-            named_session_cursor_key(&json!({"cursor_id": "legacy"})),
-            None
-        );
+        assert_eq!(named_session_cursor_key(&json!({"cursor_id": "legacy"})), None);
         assert_eq!(named_session_cursor_key(&json!({"session": ""})), None);
     }
 
@@ -565,14 +552,8 @@ mod pointer_tracking_tests {
         let remembered = Some((30.0, 40.0));
         let window = Some((50.0, 60.0));
         let pointer = Some((70.0, 80.0));
-        assert_eq!(
-            keyboard_cursor_target(explicit, remembered, window, pointer),
-            explicit
-        );
-        assert_eq!(
-            keyboard_cursor_target(None, remembered, window, pointer),
-            remembered
-        );
+        assert_eq!(keyboard_cursor_target(explicit, remembered, window, pointer), explicit);
+        assert_eq!(keyboard_cursor_target(None, remembered, window, pointer), remembered);
         assert_eq!(keyboard_cursor_target(None, None, window, pointer), window);
         assert_eq!(keyboard_cursor_target(None, None, None, pointer), pointer);
         assert_eq!(keyboard_cursor_target(None, None, None, None), None);
@@ -594,9 +575,7 @@ mod pointer_tracking_tests {
 
         assert!(registry.get("session-a").is_none());
         assert_eq!(
-            registry
-                .get("default")
-                .and_then(|cursor| cursor.x.zip(cursor.y)),
+            registry.get("default").and_then(|cursor| cursor.x.zip(cursor.y)),
             Some((56.0, 78.0))
         );
     }

@@ -24,11 +24,9 @@
 
 use std::time::{Duration, Instant};
 
-use ramulus_computer_motion::{plan_move, MotionParams, MoveRequest, Pt};
-use ramulus_computer_core::step_pacing::{
-    report_window, scope, StepPacing, BATCH_GLIDE_WAIT, BATCH_REPORT_WINDOW,
-};
+use ramulus_computer_core::step_pacing::{report_window, scope, StepPacing, BATCH_GLIDE_WAIT, BATCH_REPORT_WINDOW};
 use ramulus_computer_core::window_observation::WindowObservationBounds;
+use ramulus_computer_motion::{plan_move, MotionParams, MoveRequest, Pt};
 
 use crate::cursor::overlay::await_arrival;
 use crate::window_change_detector::{observe_quiet_window_list, DIRECT_REPORT_WINDOW};
@@ -81,12 +79,7 @@ fn watch_hold_up(pacing: StepPacing) -> Duration {
         .build()
         .unwrap();
     let report = runtime.block_on(scope(pacing, async { report_window(DIRECT_REPORT_WINDOW) }));
-    let bounds = WindowObservationBounds::from_raw(
-        None,
-        None,
-        Duration::from_millis(1000),
-        Duration::from_millis(25),
-    );
+    let bounds = WindowObservationBounds::from_raw(None, None, Duration::from_millis(1000), Duration::from_millis(25));
     let started = Instant::now();
     observe_quiet_window_list(bounds, report);
     started.elapsed()
@@ -122,9 +115,7 @@ fn batched_steps_are_held_up_less_by_the_glide_and_the_window_watch() {
 
     let watch_direct = median_ms(|| watch_hold_up(StepPacing::Single));
     let watch_batched = median_ms(|| watch_hold_up(StepPacing::Batched));
-    println!(
-        "{{\"wait\":\"window_watch\",\"direct_ms\":{watch_direct:.0},\"batched_ms\":{watch_batched:.0}}}"
-    );
+    println!("{{\"wait\":\"window_watch\",\"direct_ms\":{watch_direct:.0},\"batched_ms\":{watch_batched:.0}}}");
     assert!(watch_batched < watch_direct);
 
     let pointer_direct = glide_direct + watch_direct;

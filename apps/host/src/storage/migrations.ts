@@ -1,7 +1,7 @@
 // Versioned, transactional forward SQLite schema migration runner with WAL-consistent pre-migration backup.
 import { prepareUpgrade, readDatabaseIdentity } from "./upgrade-backup.ts";
 
-export { DEFAULT_PRE_MIGRATION_BACKUP_TTL_MS, pruneAgedPreMigrationBackups } from "./upgrade-backup.ts";
+export { pruneAgedPreMigrationBackups } from "./upgrade-backup.ts";
 
 import type Database from "better-sqlite3";
 

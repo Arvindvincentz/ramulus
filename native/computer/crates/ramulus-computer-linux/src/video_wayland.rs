@@ -40,8 +40,9 @@ impl VideoBackendFactory for WaylandVideoBackendFactory {
                 first_frame.expect("GnomeShell route requires a trusted first frame"),
             )
             .map(|backend| Box::new(backend) as Box<dyn VideoBackend>),
-            WaylandVideoRoute::WfRecorder => WfRecorderVideoBackend::start(output_path)
-                .map(|backend| Box::new(backend) as Box<dyn VideoBackend>),
+            WaylandVideoRoute::WfRecorder => {
+                WfRecorderVideoBackend::start(output_path).map(|backend| Box::new(backend) as Box<dyn VideoBackend>)
+            }
             WaylandVideoRoute::PortalScreencast => start_portal_video(output_path),
         }
     }
@@ -78,8 +79,7 @@ fn start_portal_video(_output_path: &Path) -> anyhow::Result<Box<dyn VideoBacken
 
 #[cfg(feature = "portal-capture")]
 fn start_portal_video(output_path: &Path) -> anyhow::Result<Box<dyn VideoBackend>> {
-    portal_video::PortalVideoBackend::start(output_path)
-        .map(|backend| Box::new(backend) as Box<dyn VideoBackend>)
+    portal_video::PortalVideoBackend::start(output_path).map(|backend| Box::new(backend) as Box<dyn VideoBackend>)
 }
 
 fn require_ffmpeg(route: &str) -> anyhow::Result<PathBuf> {
@@ -131,8 +131,7 @@ impl GnomeShellVideoBackend {
         let (stop_tx, stop_rx) = mpsc::channel();
         let (ready_tx, ready_rx) = mpsc::sync_channel(1);
         let worker = std::thread::spawn(move || {
-            let result =
-                run_gnome_shell_encoder(&ffmpeg, &worker_output, first_frame, stop_rx, &ready_tx);
+            let result = run_gnome_shell_encoder(&ffmpeg, &worker_output, first_frame, stop_rx, &ready_tx);
             if result.is_err() {
                 let _ = ready_tx.send(result.as_ref().map(|_| ()).map_err(ToString::to_string));
             }
@@ -266,9 +265,7 @@ impl WfRecorderVideoBackend {
             .map(|status| status.success())
             .unwrap_or(false);
         if !available {
-            anyhow::bail!(
-                "wf-recorder not found on PATH. Install wf-recorder for native Wayland video."
-            );
+            anyhow::bail!("wf-recorder not found on PATH. Install wf-recorder for native Wayland video.");
         }
         prepare_output_dir(output_path)?;
 
@@ -379,9 +376,7 @@ impl FramePacer {
     fn due(&mut self, now: Instant) -> u64 {
         let elapsed = now.saturating_duration_since(self.started_at);
         let target = elapsed.as_micros() * u128::from(self.fps) / 1_000_000;
-        let due = u64::try_from(target)
-            .unwrap_or(u64::MAX)
-            .saturating_sub(self.emitted);
+        let due = u64::try_from(target).unwrap_or(u64::MAX).saturating_sub(self.emitted);
         self.emitted += due;
         due
     }
@@ -393,8 +388,8 @@ mod portal_video {
     use crate::wayland::libpipewire::libpipewire;
     use crate::wayland::portal::RestoreToken;
     use crate::wayland::portal_screencast::{
-        run_frame_stream, Frame, FrameFlow, FrameSink, RawFormat, ScreencastSession, StreamOptions,
-        CONSENT_TIMEOUT, PORTAL_CALL_TIMEOUT,
+        run_frame_stream, Frame, FrameFlow, FrameSink, RawFormat, ScreencastSession, StreamOptions, CONSENT_TIMEOUT,
+        PORTAL_CALL_TIMEOUT,
     };
     use ashpd::desktop::screencast::SourceType;
     use ashpd::enumflags2::BitFlags;
@@ -453,8 +448,7 @@ mod portal_video {
                     let result = (|| {
                         let fd = session.pipewire_fd()?;
                         let node_id = session.node_id()?;
-                        let sink =
-                            RawVideoEncoder::new(ffmpeg, output_path, stop, ready_tx.clone());
+                        let sink = RawVideoEncoder::new(ffmpeg, output_path, stop, ready_tx.clone());
                         let options = StreamOptions {
                             first_frame_timeout: FIRST_FRAME_TIMEOUT,
                             tick_interval: TICK,
@@ -470,8 +464,7 @@ mod portal_video {
             });
             // Session setup and the PipeWire remote are each bounded by
             // PORTAL_CALL_TIMEOUT on either side of the consent wait.
-            let start_deadline =
-                PORTAL_CALL_TIMEOUT * 2 + CONSENT_TIMEOUT + FIRST_FRAME_TIMEOUT + ENCODER_PROBE * 2;
+            let start_deadline = PORTAL_CALL_TIMEOUT * 2 + CONSENT_TIMEOUT + FIRST_FRAME_TIMEOUT + ENCODER_PROBE * 2;
             match ready_rx.recv_timeout(start_deadline) {
                 Ok(Ok(())) => Ok(Self {
                     stop,
@@ -555,9 +548,7 @@ mod portal_video {
             match dst.write(&frame[written..]) {
                 Ok(0) => return Err(ErrorKind::WriteZero.into()),
                 Ok(n) => written += n,
-                Err(error) if error.kind() == ErrorKind::WouldBlock => {
-                    await_writable(dst, deadline)?
-                }
+                Err(error) if error.kind() == ErrorKind::WouldBlock => await_writable(dst, deadline)?,
                 Err(error) if error.kind() == ErrorKind::Interrupted => {}
                 Err(error) => return Err(error),
             }
@@ -576,9 +567,7 @@ mod portal_video {
                 events: libc::POLLOUT,
                 revents: 0,
             };
-            let timeout_ms = i32::try_from(remaining.as_millis())
-                .unwrap_or(i32::MAX)
-                .max(1);
+            let timeout_ms = i32::try_from(remaining.as_millis()).unwrap_or(i32::MAX).max(1);
             match unsafe { libc::poll(&mut pollfd, 1, timeout_ms) } {
                 // The kernel may wake slightly before the millisecond it was
                 // given; the deadline check above decides whether time is up.
@@ -613,10 +602,7 @@ mod portal_video {
                     Command::new(ffmpeg)
                         .args(["-hide_banner", "-loglevel", "error", "-f", "rawvideo"])
                         .args(["-pix_fmt", geometry.pix_fmt])
-                        .args([
-                            "-video_size",
-                            &format!("{}x{}", geometry.width, geometry.height),
-                        ])
+                        .args(["-video_size", &format!("{}x{}", geometry.width, geometry.height)])
                         .args(["-framerate", &FPS.to_string()])
                         .args(["-i", "-", "-an"])
                         .args(["-vf", "pad=ceil(iw/2)*2:ceil(ih/2)*2"])
@@ -689,12 +675,8 @@ mod portal_video {
                     let status = self.reap(Instant::now() + Duration::from_secs(2))?;
                     let tail = self.stderr_tail();
                     match status {
-                        Some(status) => anyhow::bail!(
-                            "FFmpeg encoder exited during recording ({status}): {tail}"
-                        ),
-                        None => anyhow::bail!(
-                            "FFmpeg encoder closed its input during recording: {tail}"
-                        ),
+                        Some(status) => anyhow::bail!("FFmpeg encoder exited during recording ({status}): {tail}"),
+                        None => anyhow::bail!("FFmpeg encoder closed its input during recording: {tail}"),
                     }
                 }
                 Err(error) => anyhow::bail!("failed to feed FFmpeg encoder: {error}"),
@@ -778,13 +760,7 @@ mod portal_video {
                 anyhow::bail!("portal ScreenCast delivered no frame before recording stopped");
             };
             let delivered = encoder.finish()?;
-            if self
-                .output_path
-                .metadata()
-                .map(|meta| meta.len())
-                .unwrap_or(0)
-                == 0
-            {
+            if self.output_path.metadata().map(|meta| meta.len()).unwrap_or(0) == 0 {
                 anyhow::bail!("FFmpeg encoder produced an empty artifact");
             }
             Ok(delivered)
@@ -846,10 +822,7 @@ mod portal_video {
                 }
                 encoder.feed(&self.latest, deadline)?;
             }
-            if self.ready.is_some()
-                && encoder.delivered > 0
-                && encoder.spawned_at.elapsed() >= ENCODER_PROBE
-            {
+            if self.ready.is_some() && encoder.delivered > 0 && encoder.spawned_at.elapsed() >= ENCODER_PROBE {
                 encoder.ensure_alive()?;
                 if let Some(ready) = self.ready.take() {
                     let _ = ready.send(Ok(()));
@@ -873,18 +846,12 @@ mod tests {
 
     #[test]
     fn compositors_without_wlr_screencopy_route_to_the_portal() {
-        assert_eq!(
-            select_route(false, Some(false)),
-            WaylandVideoRoute::PortalScreencast
-        );
+        assert_eq!(select_route(false, Some(false)), WaylandVideoRoute::PortalScreencast);
     }
 
     #[test]
     fn wlr_screencopy_and_unprobeable_registries_keep_wf_recorder() {
-        assert_eq!(
-            select_route(false, Some(true)),
-            WaylandVideoRoute::WfRecorder
-        );
+        assert_eq!(select_route(false, Some(true)), WaylandVideoRoute::WfRecorder);
         assert_eq!(select_route(false, None), WaylandVideoRoute::WfRecorder);
     }
 
@@ -946,12 +913,7 @@ mod tests {
             "pipe2: {}",
             std::io::Error::last_os_error()
         );
-        unsafe {
-            (
-                std::fs::File::from_raw_fd(fds[0]),
-                std::fs::File::from_raw_fd(fds[1]),
-            )
-        }
+        unsafe { (std::fs::File::from_raw_fd(fds[0]), std::fs::File::from_raw_fd(fds[1])) }
     }
 
     /// A slow but healthy reader forces many partial writes and `poll` waits;
@@ -979,12 +941,8 @@ mod tests {
             }
             received
         });
-        write_frame(
-            &mut writer,
-            &frame,
-            Instant::now() + Duration::from_secs(10),
-        )
-        .expect("a draining consumer accepts the whole frame");
+        write_frame(&mut writer, &frame, Instant::now() + Duration::from_secs(10))
+            .expect("a draining consumer accepts the whole frame");
         drop(writer);
         assert_eq!(drain.join().unwrap(), frame);
     }
@@ -1030,18 +988,11 @@ mod tests {
             .arg(path)
             .output()
             .ok()?;
-        assert!(
-            output.status.success(),
-            "{}",
-            String::from_utf8_lossy(&output.stderr)
-        );
+        assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
         let text = String::from_utf8_lossy(&output.stdout);
         let field = |key: &str| {
             text.lines()
-                .find_map(|line| {
-                    line.strip_prefix(key)
-                        .and_then(|rest| rest.strip_prefix('='))
-                })
+                .find_map(|line| line.strip_prefix(key).and_then(|rest| rest.strip_prefix('=')))
                 .unwrap_or_else(|| panic!("ffprobe output lacks {key}: {text}"))
                 .trim()
                 .to_owned()
@@ -1110,9 +1061,7 @@ mod tests {
             eprintln!("skipping artifact probe: ffprobe is not on PATH");
             return;
         };
-        eprintln!(
-            "paced {paced:.3}s, reported {delivered} frames, ffprobe {frames} frames / {duration:.3}s"
-        );
+        eprintln!("paced {paced:.3}s, reported {delivered} frames, ffprobe {frames} frames / {duration:.3}s");
         assert_eq!(
             frames, delivered,
             "the artifact must hold exactly the frames that were reported"
@@ -1142,12 +1091,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let output = dir.path().join("wedged.mp4");
         let (ready_tx, _ready_rx) = mpsc::sync_channel(1);
-        let mut sink = RawVideoEncoder::new(
-            ffmpeg,
-            output.clone(),
-            Arc::new(AtomicBool::new(false)),
-            ready_tx,
-        );
+        let mut sink = RawVideoEncoder::new(ffmpeg, output.clone(), Arc::new(AtomicBool::new(false)), ready_tx);
         let (width, height) = (1920u32, 1200u32);
         let pixels = vec![0x40u8; (width * height * 4) as usize];
         let frame = Frame::new(width, height, width * 4, VideoFormat::BGRx, &pixels).unwrap();
@@ -1157,9 +1101,7 @@ mod tests {
             assert_eq!(sink.tick().unwrap(), FrameFlow::Continue);
         }
 
-        let pid = sink
-            .encoder_pid()
-            .expect("encoder spawned with the first frame") as i32;
+        let pid = sink.encoder_pid().expect("encoder spawned with the first frame") as i32;
         assert_eq!(unsafe { libc::kill(pid, libc::SIGSTOP) }, 0);
         let frozen = Instant::now();
         let error = loop {
@@ -1186,13 +1128,7 @@ mod tests {
         // Error path: dropping the sink closes ffmpeg's input and reaps it,
         // leaving a finalized partial artifact.
         drop(sink);
-        assert!(output
-            .metadata()
-            .map(|meta| meta.len() > 0)
-            .unwrap_or(false));
-        assert!(
-            unsafe { libc::kill(pid, 0) } != 0,
-            "ffmpeg must have been reaped"
-        );
+        assert!(output.metadata().map(|meta| meta.len() > 0).unwrap_or(false));
+        assert!(unsafe { libc::kill(pid, 0) } != 0, "ffmpeg must have been reaped");
     }
 }

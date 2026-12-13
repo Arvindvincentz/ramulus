@@ -27,8 +27,8 @@ use windows::Win32::Foundation::HANDLE;
 use windows::Win32::System::RemoteDesktop::ProcessIdToSessionId;
 #[cfg(target_os = "windows")]
 use windows::Win32::System::StationsAndDesktops::{
-    CloseDesktop, GetProcessWindowStation, GetThreadDesktop, GetUserObjectInformationW,
-    OpenInputDesktop, DESKTOP_CONTROL_FLAGS, DESKTOP_READOBJECTS, HDESK, UOI_NAME,
+    CloseDesktop, GetProcessWindowStation, GetThreadDesktop, GetUserObjectInformationW, OpenInputDesktop,
+    DESKTOP_CONTROL_FLAGS, DESKTOP_READOBJECTS, HDESK, UOI_NAME,
 };
 #[cfg(target_os = "windows")]
 use windows::Win32::System::Threading::{GetCurrentProcessId, GetCurrentThreadId};
@@ -132,24 +132,19 @@ unsafe fn desktop_name(handle: HDESK) -> Result<String, String> {
 pub fn desktop_state() -> DesktopState {
     unsafe {
         let session_id = current_session_id();
-        let (has_process_window_station, process_window_station_error) =
-            match GetProcessWindowStation() {
-                Ok(h) if !h.0.is_null() => (true, None),
-                Ok(_) => (
-                    false,
-                    Some("GetProcessWindowStation returned null".to_owned()),
-                ),
-                Err(e) => (false, Some(format!("GetProcessWindowStation: {e}"))),
-            };
+        let (has_process_window_station, process_window_station_error) = match GetProcessWindowStation() {
+            Ok(h) if !h.0.is_null() => (true, None),
+            Ok(_) => (false, Some("GetProcessWindowStation returned null".to_owned())),
+            Err(e) => (false, Some(format!("GetProcessWindowStation: {e}"))),
+        };
 
-        let (thread_desktop_name, thread_desktop_error) =
-            match GetThreadDesktop(GetCurrentThreadId()) {
-                Ok(h) => match desktop_name(h) {
-                    Ok(name) => (Some(name), None),
-                    Err(e) => (None, Some(format!("GetThreadDesktop name: {e}"))),
-                },
-                Err(e) => (None, Some(format!("GetThreadDesktop: {e}"))),
-            };
+        let (thread_desktop_name, thread_desktop_error) = match GetThreadDesktop(GetCurrentThreadId()) {
+            Ok(h) => match desktop_name(h) {
+                Ok(name) => (Some(name), None),
+                Err(e) => (None, Some(format!("GetThreadDesktop name: {e}"))),
+            },
+            Err(e) => (None, Some(format!("GetThreadDesktop: {e}"))),
+        };
 
         let (input_desktop_name, input_desktop_error) =
             match OpenInputDesktop(DESKTOP_CONTROL_FLAGS(0), false, DESKTOP_READOBJECTS) {
@@ -231,8 +226,8 @@ pub fn classify_desktop_unavailable(
 pub fn session_disconnected() -> bool {
     use windows::core::PWSTR;
     use windows::Win32::System::RemoteDesktop::{
-        WTSConnectState, WTSDisconnected, WTSFreeMemory, WTSQuerySessionInformationW,
-        WTS_CONNECTSTATE_CLASS, WTS_CURRENT_SERVER_HANDLE, WTS_CURRENT_SESSION,
+        WTSConnectState, WTSDisconnected, WTSFreeMemory, WTSQuerySessionInformationW, WTS_CONNECTSTATE_CLASS,
+        WTS_CURRENT_SERVER_HANDLE, WTS_CURRENT_SESSION,
     };
     unsafe {
         let mut buffer = PWSTR::null();
@@ -294,10 +289,7 @@ fn classify_interactive_desktop(state: &DesktopState) -> Result<bool, String> {
         Some(0) => return Err("running in Windows Session 0".to_owned()),
         Some(_) => {}
         None => {
-            return Err(
-                "could not determine the Windows session id; refusing desktop runtime ownership"
-                    .to_owned(),
-            );
+            return Err("could not determine the Windows session id; refusing desktop runtime ownership".to_owned());
         }
     }
     if !state.has_process_window_station {
@@ -398,10 +390,7 @@ mod tests {
     fn session_zero_is_classified_as_runtime_unavailable() {
         let error = classify_interactive_desktop(&state(0, true, true)).unwrap_err();
         assert!(error.contains("Session 0"));
-        assert_eq!(
-            classify_interactive_desktop(&state(2, true, true)),
-            Ok(true)
-        );
+        assert_eq!(classify_interactive_desktop(&state(2, true, true)), Ok(true));
         assert_eq!(
             classify_interactive_desktop(&state(2, true, false)),
             Ok(false),
@@ -451,8 +440,7 @@ mod tests {
         match result {
             Ok(()) => {}
             Err(e) => {
-                let non_interactive =
-                    current_session_id() == Some(0) || is_non_interactive_error(&e);
+                let non_interactive = current_session_id() == Some(0) || is_non_interactive_error(&e);
                 assert!(
                     non_interactive,
                     "ui_automation_available failed in what looks like an interactive session: {e}",

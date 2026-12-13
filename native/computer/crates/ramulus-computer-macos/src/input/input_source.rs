@@ -59,11 +59,7 @@ static OBSERVING: AtomicBool = AtomicBool::new(false);
 #[link(name = "System", kind = "framework")]
 extern "C" {
     static _dispatch_main_q: u8;
-    fn dispatch_async_f(
-        queue: *const c_void,
-        context: *mut c_void,
-        work: unsafe extern "C" fn(*mut c_void),
-    );
+    fn dispatch_async_f(queue: *const c_void, context: *mut c_void, work: unsafe extern "C" fn(*mut c_void));
     fn pthread_main_np() -> i32;
 }
 
@@ -194,13 +190,7 @@ fn observe_changes() {
         use core_foundation::string::CFStringRef;
 
         type CFNotificationCenterRef = *const c_void;
-        type Callback = extern "C" fn(
-            CFNotificationCenterRef,
-            *const c_void,
-            CFStringRef,
-            *const c_void,
-            CFTypeRef,
-        );
+        type Callback = extern "C" fn(CFNotificationCenterRef, *const c_void, CFStringRef, *const c_void, CFTypeRef);
         #[link(name = "CoreFoundation", kind = "framework")]
         extern "C" {
             fn CFNotificationCenterGetDistributedCenter() -> CFNotificationCenterRef;

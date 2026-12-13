@@ -6,12 +6,7 @@
 //! We call the C-level AX API directly rather than using a crate wrapper,
 //! because most available crates are incomplete or unmaintained.
 
-#![allow(
-    non_upper_case_globals,
-    non_camel_case_types,
-    non_snake_case,
-    dead_code
-)]
+#![allow(non_upper_case_globals, non_camel_case_types, non_snake_case, dead_code)]
 
 use core_foundation::{
     array::CFArrayRef,
@@ -75,10 +70,7 @@ extern "C" {
         max_values: CFIndex,
         values: *mut CFArrayRef,
     ) -> AXError;
-    pub fn AXUIElementCopyAttributeNames(
-        element: AXUIElementRef,
-        names: *mut CFArrayRef,
-    ) -> AXError;
+    pub fn AXUIElementCopyAttributeNames(element: AXUIElementRef, names: *mut CFArrayRef) -> AXError;
     pub fn AXUIElementCopyActionNames(element: AXUIElementRef, names: *mut CFArrayRef) -> AXError;
     pub fn AXUIElementCopyElementAtPosition(
         application: AXUIElementRef,
@@ -87,29 +79,20 @@ extern "C" {
         element: *mut AXUIElementRef,
     ) -> AXError;
     pub fn AXUIElementPerformAction(element: AXUIElementRef, action: CFStringRef) -> AXError;
-    pub fn AXUIElementSetAttributeValue(
-        element: AXUIElementRef,
-        attribute: CFStringRef,
-        value: CFTypeRef,
-    ) -> AXError;
+    pub fn AXUIElementSetAttributeValue(element: AXUIElementRef, attribute: CFStringRef, value: CFTypeRef) -> AXError;
     pub fn AXUIElementIsAttributeSettable(
         element: AXUIElementRef,
         attribute: CFStringRef,
         settable: *mut u8,
     ) -> AXError;
-    pub fn AXUIElementSetMessagingTimeout(
-        element: AXUIElementRef,
-        timeout_in_seconds: f32,
-    ) -> AXError;
+    pub fn AXUIElementSetMessagingTimeout(element: AXUIElementRef, timeout_in_seconds: f32) -> AXError;
     pub fn AXUIElementGetTypeID() -> CFTypeID;
     pub fn AXIsProcessTrusted() -> bool;
     /// `AXIsProcessTrustedWithOptions(options)` — when called with
     /// `{kAXTrustedCheckOptionPrompt: true}` raises the system Accessibility
     /// prompt if the process isn't already trusted.  Returns the post-prompt
     /// trust state (may still be false if the user dismissed the prompt).
-    pub fn AXIsProcessTrustedWithOptions(
-        options: core_foundation::dictionary::CFDictionaryRef,
-    ) -> bool;
+    pub fn AXIsProcessTrustedWithOptions(options: core_foundation::dictionary::CFDictionaryRef) -> bool;
 
     /// Private SPI: maps an AX window element to its CGWindowID.
     /// Stable since macOS 10.9.
@@ -118,9 +101,7 @@ extern "C" {
     /// Private SPI: materializes an AX element from its 20-byte remote token
     /// (pid, 0, `'coco'`, element id). Reaches windows on other Spaces, which
     /// `AXWindows` omits. Used by alt-tab-macos for the same purpose.
-    pub fn _AXUIElementCreateWithRemoteToken(
-        token: core_foundation::data::CFDataRef,
-    ) -> AXUIElementRef;
+    pub fn _AXUIElementCreateWithRemoteToken(token: core_foundation::data::CFDataRef) -> AXUIElementRef;
 }
 
 /// Hit-test one process's accessibility tree at a screen point. The returned
@@ -145,11 +126,7 @@ pub unsafe fn element_at_screen_position(pid: i32, x: f64, y: f64) -> Option<AXU
 extern "C" {
     pub fn AXValueCreate(the_type: AXValueType, value_ptr: *const c_void) -> AXValueRef;
     pub fn AXValueGetType(value: AXValueRef) -> AXValueType;
-    pub fn AXValueGetValue(
-        value: AXValueRef,
-        the_type: AXValueType,
-        value_ptr: *mut c_void,
-    ) -> bool;
+    pub fn AXValueGetValue(value: AXValueRef, the_type: AXValueType, value_ptr: *mut c_void) -> bool;
 }
 
 #[repr(C)]
@@ -182,8 +159,7 @@ use core_foundation::{array::CFArray, base::TCFType, string::CFString as CFStr};
 pub unsafe fn is_attribute_settable(element: AXUIElementRef, attr_name: &str) -> bool {
     let attr = CFStr::new(attr_name);
     let mut settable = 0_u8;
-    AXUIElementIsAttributeSettable(element, attr.as_concrete_TypeRef(), &mut settable)
-        == kAXErrorSuccess
+    AXUIElementIsAttributeSettable(element, attr.as_concrete_TypeRef(), &mut settable) == kAXErrorSuccess
         && settable != 0
 }
 
@@ -359,11 +335,7 @@ pub(crate) unsafe fn coerce_stringish_value(value: CFTypeRef) -> Option<Stringis
         let b = CFBoolean::wrap_under_get_rule(value as _);
         return Some(StringishAttrValue {
             string_value: None,
-            state_value: if bool::from(b) {
-                "1".into()
-            } else {
-                "0".into()
-            },
+            state_value: if bool::from(b) { "1".into() } else { "0".into() },
         });
     }
     None
@@ -380,10 +352,7 @@ pub(crate) unsafe fn coerce_stringish_value(value: CFTypeRef) -> Option<Stringis
 ///
 /// `element` must be a valid Accessibility object reference for the duration
 /// of this call.
-pub unsafe fn copy_stringish_attr(
-    element: AXUIElementRef,
-    attr_name: &str,
-) -> Option<StringishAttrValue> {
+pub unsafe fn copy_stringish_attr(element: AXUIElementRef, attr_name: &str) -> Option<StringishAttrValue> {
     let attr = CFStr::new(attr_name);
     let mut value: CFTypeRef = std::ptr::null();
     let err = AXUIElementCopyAttributeValue(element, attr.as_concrete_TypeRef(), &mut value);
@@ -617,10 +586,7 @@ pub fn raise_focused_window_of_pid(pid: i32) -> bool {
 
 /// [`raise_focused_window_of_pid`], raising only if `proceed` still holds
 /// once the window is found, right before `AXRaise`.
-pub fn raise_focused_window_of_pid_if(
-    pid: i32,
-    proceed: impl Fn() -> bool + Send + 'static,
-) -> bool {
+pub fn raise_focused_window_of_pid_if(pid: i32, proceed: impl Fn() -> bool + Send + 'static) -> bool {
     super::main_thread::run_ax_mutation(pid, OWN_WINDOW_RAISE_TIMEOUT, move || {
         raise_focused_window_of_pid_here(pid, &proceed)
     })
@@ -639,8 +605,7 @@ fn raise_focused_window_of_pid_here(pid: i32, proceed: &dyn Fn() -> bool) -> boo
         }
         // A busy app must not stall the caller's order watch.
         AXUIElementSetMessagingTimeout(app, 0.25);
-        let window = copy_element_attr(app, "AXFocusedWindow")
-            .or_else(|| copy_element_attr(app, "AXMainWindow"));
+        let window = copy_element_attr(app, "AXFocusedWindow").or_else(|| copy_element_attr(app, "AXMainWindow"));
         CFRelease(app as CFTypeRef);
         let Some(window) = window else {
             return false;
@@ -759,8 +724,7 @@ fn is_inline_editor(
     target: u32,
     parent_of: impl Fn(u32) -> Option<u32>,
 ) -> bool {
-    role == Some("AXTextField")
-        && window.is_some_and(|window| window != target && parent_of(window) == Some(target))
+    role == Some("AXTextField") && window.is_some_and(|window| window != target && parent_of(window) == Some(target))
 }
 
 /// Get the children of an AX element.
@@ -776,18 +740,12 @@ pub unsafe fn copy_children(element: AXUIElementRef) -> Vec<AXUIElementRef> {
 ///
 /// # Safety
 /// `element` must be valid; release every element in a successful result.
-pub unsafe fn copy_children_checked(
-    element: AXUIElementRef,
-) -> Result<Vec<AXUIElementRef>, AXError> {
+pub unsafe fn copy_children_checked(element: AXUIElementRef) -> Result<Vec<AXUIElementRef>, AXError> {
     let attr = CFStr::new("AXChildren");
     let mut value: CFTypeRef = std::ptr::null();
     let err = AXUIElementCopyAttributeValue(element, attr.as_concrete_TypeRef(), &mut value);
     if err != kAXErrorSuccess || value.is_null() {
-        return Err(if err == kAXErrorSuccess {
-            kAXErrorFailure
-        } else {
-            err
-        });
+        return Err(if err == kAXErrorSuccess { kAXErrorFailure } else { err });
     }
     retained_elements(value)
 }
@@ -844,10 +802,7 @@ unsafe fn retained_elements(value: CFTypeRef) -> Result<Vec<AXUIElementRef>, AXE
 /// # Safety
 ///
 /// `element` must be valid, and the caller must release any returned element.
-pub unsafe fn copy_element_attr(
-    element: AXUIElementRef,
-    attr_name: &str,
-) -> Option<AXUIElementRef> {
+pub unsafe fn copy_element_attr(element: AXUIElementRef, attr_name: &str) -> Option<AXUIElementRef> {
     let attr = CFStr::new(attr_name);
     let mut value: CFTypeRef = std::ptr::null();
     let err = AXUIElementCopyAttributeValue(element, attr.as_concrete_TypeRef(), &mut value);
@@ -937,15 +892,11 @@ pub unsafe fn set_number_attr(element: AXUIElementRef, attr_name: &str, value: f
 pub unsafe fn set_point_attr(element: AXUIElementRef, attr_name: &str, x: f64, y: f64) -> AXError {
     let attr = CFStr::new(attr_name);
     let point = CGPointValue { x, y };
-    let value = AXValueCreate(
-        kAXValueCGPointType,
-        &point as *const CGPointValue as *const c_void,
-    );
+    let value = AXValueCreate(kAXValueCGPointType, &point as *const CGPointValue as *const c_void);
     if value.is_null() {
         return kAXErrorFailure;
     }
-    let result =
-        AXUIElementSetAttributeValue(element, attr.as_concrete_TypeRef(), value as CFTypeRef);
+    let result = AXUIElementSetAttributeValue(element, attr.as_concrete_TypeRef(), value as CFTypeRef);
     CFRelease(value as CFTypeRef);
     result
 }
@@ -955,23 +906,14 @@ pub unsafe fn set_point_attr(element: AXUIElementRef, attr_name: &str, x: f64, y
 /// # Safety
 ///
 /// `element` must be a valid, live `AXUIElementRef` for the duration of the call.
-pub unsafe fn set_size_attr(
-    element: AXUIElementRef,
-    attr_name: &str,
-    width: f64,
-    height: f64,
-) -> AXError {
+pub unsafe fn set_size_attr(element: AXUIElementRef, attr_name: &str, width: f64, height: f64) -> AXError {
     let attr = CFStr::new(attr_name);
     let size = CGSizeValue { width, height };
-    let value = AXValueCreate(
-        kAXValueCGSizeType,
-        &size as *const CGSizeValue as *const c_void,
-    );
+    let value = AXValueCreate(kAXValueCGSizeType, &size as *const CGSizeValue as *const c_void);
     if value.is_null() {
         return kAXErrorFailure;
     }
-    let result =
-        AXUIElementSetAttributeValue(element, attr.as_concrete_TypeRef(), value as CFTypeRef);
+    let result = AXUIElementSetAttributeValue(element, attr.as_concrete_TypeRef(), value as CFTypeRef);
     CFRelease(value as CFTypeRef);
     result
 }
@@ -981,23 +923,14 @@ pub unsafe fn set_size_attr(
 /// # Safety
 ///
 /// `element` must be a valid, live `AXUIElementRef` for the duration of the call.
-pub unsafe fn set_range_attr(
-    element: AXUIElementRef,
-    attr_name: &str,
-    location: isize,
-    length: isize,
-) -> AXError {
+pub unsafe fn set_range_attr(element: AXUIElementRef, attr_name: &str, location: isize, length: isize) -> AXError {
     let attr = CFStr::new(attr_name);
     let range = CFRangeValue { location, length };
-    let value = AXValueCreate(
-        kAXValueCFRangeType,
-        &range as *const CFRangeValue as *const c_void,
-    );
+    let value = AXValueCreate(kAXValueCFRangeType, &range as *const CFRangeValue as *const c_void);
     if value.is_null() {
         return kAXErrorFailure;
     }
-    let result =
-        AXUIElementSetAttributeValue(element, attr.as_concrete_TypeRef(), value as CFTypeRef);
+    let result = AXUIElementSetAttributeValue(element, attr.as_concrete_TypeRef(), value as CFTypeRef);
     CFRelease(value as CFTypeRef);
     result
 }
@@ -1110,9 +1043,7 @@ pub unsafe fn copy_ax_windows(element: AXUIElementRef) -> Vec<AXUIElementRef> {
 /// # Safety
 ///
 /// `element` must be valid, and the caller must release every returned element.
-pub unsafe fn copy_ax_windows_or_error(
-    element: AXUIElementRef,
-) -> Result<Vec<AXUIElementRef>, AXError> {
+pub unsafe fn copy_ax_windows_or_error(element: AXUIElementRef) -> Result<Vec<AXUIElementRef>, AXError> {
     let attr = CFStr::new("AXWindows");
     let mut value: CFTypeRef = std::ptr::null();
     let err = AXUIElementCopyAttributeValue(element, attr.as_concrete_TypeRef(), &mut value);
@@ -1238,11 +1169,7 @@ fn remote_token_bytes(pid: i32, element_id: u64) -> [u8; 20] {
 /// # Safety
 ///
 /// `element` must be a valid AX element.
-unsafe fn cap_messaging_timeout(
-    element: AXUIElementRef,
-    deadline: std::time::Instant,
-    ceiling: Option<f32>,
-) -> bool {
+unsafe fn cap_messaging_timeout(element: AXUIElementRef, deadline: std::time::Instant, ceiling: Option<f32>) -> bool {
     let left = deadline.saturating_duration_since(std::time::Instant::now());
     if left.is_zero() {
         return false;
@@ -1289,8 +1216,7 @@ pub unsafe fn copy_ax_window_by_remote_token(
         if std::time::Instant::now() > deadline {
             return None;
         }
-        let token =
-            core_foundation::data::CFData::from_buffer(&remote_token_bytes(pid, element_id));
+        let token = core_foundation::data::CFData::from_buffer(&remote_token_bytes(pid, element_id));
         let element = _AXUIElementCreateWithRemoteToken(token.as_concrete_TypeRef());
         if element.is_null() {
             continue;
@@ -1347,11 +1273,7 @@ fn should_probe_off_space_window(
 ///
 /// `app` must be the valid application element of `pid`, and the caller must
 /// release every returned element.
-pub unsafe fn copy_ax_windows_including(
-    app: AXUIElementRef,
-    pid: i32,
-    window_id: u32,
-) -> Vec<AXUIElementRef> {
+pub unsafe fn copy_ax_windows_including(app: AXUIElementRef, pid: i32, window_id: u32) -> Vec<AXUIElementRef> {
     copy_ax_windows_including_or_error(app, pid, window_id).0
 }
 
@@ -1371,9 +1293,7 @@ pub unsafe fn copy_ax_windows_including_or_error(
     let listed = windows
         .iter()
         .any(|&window| ax_get_window_id(window) == Some(window_id));
-    if should_probe_off_space_window(listed, || {
-        crate::windows::window_space_view_by_id(window_id)
-    }) {
+    if should_probe_off_space_window(listed, || crate::windows::window_space_view_by_id(window_id)) {
         let deadline = std::time::Instant::now() + REMOTE_TOKEN_PROBE_DEADLINE;
         windows.extend(
             copy_app_window_by_attribute(pid, window_id, deadline)
@@ -1468,13 +1388,10 @@ mod tests {
         use std::cell::{Cell, RefCell};
         let read = Cell::new(0);
         let released = RefCell::new(Vec::new());
-        let candidates = [None, Some(7_u32), Some(42), Some(9)]
-            .into_iter()
-            .inspect(|_| {
-                read.set(read.get() + 1);
-            });
-        let found =
-            first_matching_window(candidates, |&w| w == 42, |w| released.borrow_mut().push(w));
+        let candidates = [None, Some(7_u32), Some(42), Some(9)].into_iter().inspect(|_| {
+            read.set(read.get() + 1);
+        });
+        let found = first_matching_window(candidates, |&w| w == 42, |w| released.borrow_mut().push(w));
         assert_eq!(found, Some(42));
         assert_eq!(*released.borrow(), [7]);
         assert_eq!(read.get(), 3, "the candidate after the match is not read");
@@ -1499,12 +1416,7 @@ mod tests {
 
     #[test]
     fn a_focused_text_field_in_a_child_window_is_an_inline_editor() {
-        assert!(is_inline_editor(
-            Some("AXTextField"),
-            Some(70),
-            7,
-            parent_of
-        ));
+        assert!(is_inline_editor(Some("AXTextField"), Some(70), 7, parent_of));
     }
 
     #[test]
@@ -1523,9 +1435,7 @@ mod tests {
             assert!(!is_inline_editor(role, window, 7, parent_of));
         }
         // The parent lookup failed.
-        assert!(!is_inline_editor(Some("AXTextField"), Some(70), 7, |_| {
-            None
-        }));
+        assert!(!is_inline_editor(Some("AXTextField"), Some(70), 7, |_| { None }));
     }
 
     /// The legacy attribute is written only to Chromium or Electron apps.
@@ -1602,9 +1512,7 @@ mod tests {
             true
         ))));
         assert!(!should_probe_off_space_window(false, || None));
-        assert!(!should_probe_off_space_window(false, || Some(space_view(
-            None, false
-        ))));
+        assert!(!should_probe_off_space_window(false, || Some(space_view(None, false))));
         assert!(!should_probe_off_space_window(true, || {
             panic!("listed windows must not query Space membership")
         }));
@@ -1632,26 +1540,11 @@ mod tests {
         let other = CFNumber::from(2.0);
         let string = CFStr::new("1");
 
-        assert_eq!(
-            unsafe { coerce_binary_value(true_value.as_CFTypeRef()) },
-            Some(true)
-        );
-        assert_eq!(
-            unsafe { coerce_binary_value(false_value.as_CFTypeRef()) },
-            Some(false)
-        );
-        assert_eq!(
-            unsafe { coerce_binary_value(zero.as_CFTypeRef()) },
-            Some(false)
-        );
-        assert_eq!(
-            unsafe { coerce_binary_value(one.as_CFTypeRef()) },
-            Some(true)
-        );
-        assert_eq!(
-            unsafe { coerce_binary_value(fractional.as_CFTypeRef()) },
-            None
-        );
+        assert_eq!(unsafe { coerce_binary_value(true_value.as_CFTypeRef()) }, Some(true));
+        assert_eq!(unsafe { coerce_binary_value(false_value.as_CFTypeRef()) }, Some(false));
+        assert_eq!(unsafe { coerce_binary_value(zero.as_CFTypeRef()) }, Some(false));
+        assert_eq!(unsafe { coerce_binary_value(one.as_CFTypeRef()) }, Some(true));
+        assert_eq!(unsafe { coerce_binary_value(fractional.as_CFTypeRef()) }, None);
         assert_eq!(unsafe { coerce_binary_value(other.as_CFTypeRef()) }, None);
         assert_eq!(unsafe { coerce_binary_value(string.as_CFTypeRef()) }, None);
     }

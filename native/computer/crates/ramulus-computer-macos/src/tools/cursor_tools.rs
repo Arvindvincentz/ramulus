@@ -54,10 +54,8 @@ pub(crate) async fn position_keyboard_cursor(
                 let center = window_id
                     .and_then(crate::windows::window_bounds_by_id)
                     .and_then(|bounds| {
-                        (bounds.width > 0.0 && bounds.height > 0.0).then_some((
-                            bounds.x + bounds.width / 2.0,
-                            bounds.y + bounds.height / 2.0,
-                        ))
+                        (bounds.width > 0.0 && bounds.height > 0.0)
+                            .then_some((bounds.x + bounds.width / 2.0, bounds.y + bounds.height / 2.0))
                     });
                 let pointer = center.is_none().then(pointer_location).flatten();
                 (center, pointer)
@@ -67,8 +65,7 @@ pub(crate) async fn position_keyboard_cursor(
         } else {
             (None, None)
         };
-    let Some((x, y)) =
-        ramulus_computer_overlay::keyboard_cursor_target(explicit, remembered, window_center, pointer)
+    let Some((x, y)) = ramulus_computer_overlay::keyboard_cursor_target(explicit, remembered, window_center, pointer)
     else {
         return;
     };
@@ -110,8 +107,7 @@ pub(crate) fn pointer_location() -> Option<(f64, f64)> {
 
 fn default_cursor_session() -> String {
     static ID: std::sync::OnceLock<String> = std::sync::OnceLock::new();
-    ID.get_or_init(|| format!("auto-{:x}", std::process::id()))
-        .clone()
+    ID.get_or_init(|| format!("auto-{:x}", std::process::id())).clone()
 }
 
 pub struct SetAgentCursorEnabledTool {
@@ -179,11 +175,7 @@ fn motion_def() -> &'static ToolDef {
 }
 
 fn number(value: Option<&Value>) -> Option<f64> {
-    value.and_then(|value| {
-        value
-            .as_f64()
-            .or_else(|| value.as_i64().map(|integer| integer as f64))
-    })
+    value.and_then(|value| value.as_f64().or_else(|| value.as_i64().map(|integer| integer as f64)))
 }
 
 #[async_trait]
@@ -218,13 +210,12 @@ impl Tool for SetAgentCursorMotionTool {
             session.clone(),
             ramulus_computer_overlay::OverlayCommand::SetMotion(motion.clone()),
         );
-        ToolResult::text(format!(
-            "Agent cursor motion updated for session '{session}'."
-        ))
-        .with_structured(serde_json::json!({
-            "session": session,
-            "motion": motion.output_json()
-        }))
+        ToolResult::text(format!("Agent cursor motion updated for session '{session}'.")).with_structured(
+            serde_json::json!({
+                "session": session,
+                "motion": motion.output_json()
+            }),
+        )
     }
 }
 
@@ -271,9 +262,7 @@ impl Tool for SetAgentCursorThemeTool {
         let resolved_theme = match ramulus_computer_overlay::resolve_theme_selection(&theme_id) {
             Ok(theme) => theme,
             Err(error) => {
-                return ToolResult::error(format!(
-                    "Cursor theme '{theme_id}' cannot be selected: {error}"
-                ));
+                return ToolResult::error(format!("Cursor theme '{theme_id}' cannot be selected: {error}"));
             }
         };
         let (version, profile) = resolved_theme
@@ -283,8 +272,7 @@ impl Tool for SetAgentCursorThemeTool {
                 ramulus_computer_overlay::DEFAULT_THEME_VERSION,
                 ramulus_computer_overlay::THEME_PROFILE,
             ));
-        let reduced_motion =
-            parse_reduced_motion(args.get("reduced_motion").and_then(Value::as_str));
+        let reduced_motion = parse_reduced_motion(args.get("reduced_motion").and_then(Value::as_str));
         let mut state = self.state.cursor_registry.get_or_create(&session);
         state.config.theme_id = theme_id.clone();
         state.config.reduced_motion = reduced_motion;
@@ -334,8 +322,7 @@ impl Tool for SetAgentCursorBadgeTool {
         if !self.state.ramulus_computer_overlay_available {
             return super::ramulus_computer_overlay_unavailable();
         }
-        let Some(show_session_label) = args.get("show_session_label").and_then(Value::as_bool)
-        else {
+        let Some(show_session_label) = args.get("show_session_label").and_then(Value::as_bool) else {
             return ToolResult::error("Missing required boolean field `show_session_label`.");
         };
         let session = resolve_cursor_key(&args);
@@ -345,11 +332,7 @@ impl Tool for SetAgentCursorBadgeTool {
         );
         ToolResult::text(format!(
             "Agent cursor session label for session '{session}' {}.",
-            if show_session_label {
-                "shown"
-            } else {
-                "hidden"
-            }
+            if show_session_label { "shown" } else { "hidden" }
         ))
         .with_structured(serde_json::json!({
             "session": session,
@@ -402,8 +385,8 @@ impl Tool for GetAgentCursorStateTool {
             .map(|position| serde_json::json!({ "x": position.x, "y": position.y }));
         let motion = crate::cursor::overlay::current_motion(&session);
         let show_session_label = crate::cursor::overlay::current_show_session_label(&session);
-        let (theme_id, version, profile, fallback, visual) =
-            crate::cursor::overlay::current_theme_state(&session).unwrap_or_else(|| {
+        let (theme_id, version, profile, fallback, visual) = crate::cursor::overlay::current_theme_state(&session)
+            .unwrap_or_else(|| {
                 (
                     ramulus_computer_overlay::DEFAULT_THEME_ID.into(),
                     ramulus_computer_overlay::DEFAULT_THEME_VERSION.into(),
@@ -419,30 +402,28 @@ impl Tool for GetAgentCursorStateTool {
         .into_iter()
         .flatten()
         .collect();
-        ToolResult::text(format!("Agent cursor state for session '{session}'.")).with_structured(
-            serde_json::json!({
-                "session": session,
-                "enabled": enabled,
-                "position": position,
-                "theme": {
-                    "id": theme_id,
-                    "version": version,
-                    "profile": profile,
-                    "reduced_motion": visual.reduced_motion,
-                    "fallback": fallback
-                },
-                "visual_state": {
-                    "requested_action": visual.requested_action,
-                    "resolved_action": visual.resolved_action,
-                    "modifiers": modifiers,
-                    "phase": visual.phase(),
-                    "frame": visual.frame(),
-                    "preempted_count": visual.preempted_count
-                },
-                "motion": motion.output_json(),
-                "badge": { "show_session_label": show_session_label }
-            }),
-        )
+        ToolResult::text(format!("Agent cursor state for session '{session}'.")).with_structured(serde_json::json!({
+            "session": session,
+            "enabled": enabled,
+            "position": position,
+            "theme": {
+                "id": theme_id,
+                "version": version,
+                "profile": profile,
+                "reduced_motion": visual.reduced_motion,
+                "fallback": fallback
+            },
+            "visual_state": {
+                "requested_action": visual.requested_action,
+                "resolved_action": visual.resolved_action,
+                "modifiers": modifiers,
+                "phase": visual.phase(),
+                "frame": visual.frame(),
+                "preempted_count": visual.preempted_count
+            },
+            "motion": motion.output_json(),
+            "badge": { "show_session_label": show_session_label }
+        }))
     }
 }
 
@@ -476,9 +457,6 @@ mod tests {
 
     #[test]
     fn removed_cursor_id_alias_is_not_an_identity_source() {
-        assert_ne!(
-            resolve_cursor_key(&json!({ "cursor_id": "legacy" })),
-            "legacy"
-        );
+        assert_ne!(resolve_cursor_key(&json!({ "cursor_id": "legacy" })), "legacy");
     }
 }

@@ -7,22 +7,12 @@ import { forwardRef, useEffect, useImperativeHandle, useRef, useState } from "re
 import type {
   ComposerEditorHandle,
   ComposerEditorProps,
-  ComposerFormatAction,
   ComposerTrigger,
   InlineTokenSpec,
   LeadingCommandState,
-  TriggerKind,
 } from "./ComposerEditor.tsx";
 
-export type {
-  ComposerEditorHandle,
-  ComposerEditorProps,
-  ComposerFormatAction,
-  ComposerTrigger,
-  InlineTokenSpec,
-  LeadingCommandState,
-  TriggerKind,
-};
+export type { ComposerEditorHandle, ComposerEditorProps, ComposerTrigger, InlineTokenSpec, LeadingCommandState };
 
 type ComposerEditorComponent = typeof import("./ComposerEditor.tsx").ComposerEditor;
 

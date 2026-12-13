@@ -38,11 +38,7 @@ fn spawn_launch_command(cmd: &str, additional_arguments: &[String]) -> std::io::
         // toolkits ignore these when they do not need them.
         .env("ACCESSIBILITY_ENABLED", "1")
         .env("NO_AT_BRIDGE", "0");
-    if chromium_family_program(prog)
-        && !rest
-            .iter()
-            .any(|arg| arg == "--force-renderer-accessibility")
-    {
+    if chromium_family_program(prog) && !rest.iter().any(|arg| arg == "--force-renderer-accessibility") {
         launch.arg("--force-renderer-accessibility");
     }
     let child = launch.spawn()?;
@@ -98,9 +94,7 @@ fn match_installed_app<'a>(
                 || exec_basename(&a.launch_path) == q
         })
         .or_else(|| {
-            let mut matches = apps
-                .iter()
-                .filter(|a| a.name.to_ascii_lowercase().contains(&q));
+            let mut matches = apps.iter().filter(|a| a.name.to_ascii_lowercase().contains(&q));
             match (matches.next(), matches.next()) {
                 (Some(only), None) => Some(only),
                 _ => None,
@@ -153,17 +147,9 @@ mod launch_app_tests {
     fn fixture() -> Vec<InstalledApp> {
         vec![
             app("Galculator", "galculator", "galculator"),
-            app(
-                "Google Chrome",
-                "google-chrome",
-                "/usr/bin/google-chrome-stable",
-            ),
+            app("Google Chrome", "google-chrome", "/usr/bin/google-chrome-stable"),
             app("File Manager", "thunar", "thunar"),
-            app(
-                "File Manager Settings",
-                "thunar-settings",
-                "thunar-settings",
-            ),
+            app("File Manager Settings", "thunar-settings", "thunar-settings"),
         ]
     }
 
@@ -199,10 +185,7 @@ mod launch_app_tests {
                     );
                 }
             }
-            assert!(
-                std::time::Instant::now() < deadline,
-                "pid {pid} was never reaped"
-            );
+            assert!(std::time::Instant::now() < deadline, "pid {pid} was never reaped");
             std::thread::sleep(std::time::Duration::from_millis(25));
         }
     }
@@ -217,14 +200,9 @@ mod launch_app_tests {
     #[test]
     fn matches_desktop_file_id_and_exec_basename() {
         let apps = fixture();
+        assert_eq!(match_installed_app(&apps, "galculator").unwrap().name, "Galculator");
         assert_eq!(
-            match_installed_app(&apps, "galculator").unwrap().name,
-            "Galculator"
-        );
-        assert_eq!(
-            match_installed_app(&apps, "google-chrome-stable")
-                .unwrap()
-                .name,
+            match_installed_app(&apps, "google-chrome-stable").unwrap().name,
             "Google Chrome"
         );
     }
@@ -232,10 +210,7 @@ mod launch_app_tests {
     #[test]
     fn matches_unambiguous_display_name_substring() {
         let apps = fixture();
-        assert_eq!(
-            match_installed_app(&apps, "chrome").unwrap().name,
-            "Google Chrome"
-        );
+        assert_eq!(match_installed_app(&apps, "chrome").unwrap().name, "Google Chrome");
     }
 
     #[test]
@@ -244,12 +219,7 @@ mod launch_app_tests {
         // "file manager" is a substring of two entries — refuse to guess.
         // ("File Manager" itself still resolves via the exact-name rung.)
         assert!(match_installed_app(&apps, "file man").is_none());
-        assert_eq!(
-            match_installed_app(&apps, "file manager")
-                .unwrap()
-                .bundle_id,
-            "thunar"
-        );
+        assert_eq!(match_installed_app(&apps, "file manager").unwrap().bundle_id, "thunar");
         assert!(match_installed_app(&apps, "gnome-calculator").is_none());
         assert!(match_installed_app(&apps, "").is_none());
     }
@@ -295,9 +265,7 @@ impl Tool for LaunchAppTool {
             .chain(additional_arguments.iter().map(String::as_str))
             .any(ramulus_computer_core::launch_guard::contains_remote_debugging_flag)
         {
-            return ToolResult::error(
-                ramulus_computer_core::launch_guard::REMOTE_DEBUGGING_LAUNCH_REFUSAL,
-            );
+            return ToolResult::error(ramulus_computer_core::launch_guard::REMOTE_DEBUGGING_LAUNCH_REFUSAL);
         }
 
         if launch_path_opt.is_none() && name_opt.is_none() && urls.is_empty() {
@@ -313,96 +281,85 @@ impl Tool for LaunchAppTool {
                 .into_iter()
                 .map(|w| w.xid)
                 .collect();
-        let result = tokio::task::spawn_blocking(
-            move || -> anyhow::Result<(String, Option<u32>, String)> {
-                // Open URLs via xdg-open.
-                if !urls.is_empty() {
-                    let mut children = Vec::new();
-                    for url in &urls {
-                        children.push((
-                            url.clone(),
-                            std::process::Command::new("xdg-open").arg(url).spawn()?,
+        let result = tokio::task::spawn_blocking(move || -> anyhow::Result<(String, Option<u32>, String)> {
+            // Open URLs via xdg-open.
+            if !urls.is_empty() {
+                let mut children = Vec::new();
+                for url in &urls {
+                    children.push((url.clone(), std::process::Command::new("xdg-open").arg(url).spawn()?));
+                }
+                for (url, child) in children {
+                    if let Some(reason) = xdg_open_failure(child) {
+                        anyhow::bail!("could not open '{url}': {reason}");
+                    }
+                }
+                return Ok((
+                    format!("Opened {} URL(s) via xdg-open.", urls.len()),
+                    None,
+                    "xdg-open".to_owned(),
+                ));
+            }
+            // launch_path > name. Both go through the same direct-exec path
+            // (so XDG `Exec=` commands round-trip), but launch_path is the
+            // canonical form preferred by list_apps callers.
+            let command = launch_path_opt.as_deref().or(name_opt.as_deref());
+            if let Some(cmd) = command {
+                match spawn_launch_command(cmd, &additional_arguments) {
+                    Ok(pid) => {
+                        return Ok((
+                            format!("✅ Launched {cmd} (pid {pid}) in background."),
+                            Some(pid),
+                            cmd.to_owned(),
                         ));
                     }
-                    for (url, child) in children {
-                        if let Some(reason) = xdg_open_failure(child) {
-                            anyhow::bail!("could not open '{url}': {reason}");
-                        }
-                    }
-                    return Ok((
-                        format!("Opened {} URL(s) via xdg-open.", urls.len()),
-                        None,
-                        "xdg-open".to_owned(),
-                    ));
-                }
-                // launch_path > name. Both go through the same direct-exec path
-                // (so XDG `Exec=` commands round-trip), but launch_path is the
-                // canonical form preferred by list_apps callers.
-                let command = launch_path_opt.as_deref().or(name_opt.as_deref());
-                if let Some(cmd) = command {
-                    match spawn_launch_command(cmd, &additional_arguments) {
-                        Ok(pid) => {
+                    Err(_) => {
+                        // Not an executable on PATH. Resolve the name against
+                        // installed XDG .desktop applications — the same
+                        // source list_apps reads — and run the match's Exec=.
+                        let installed = crate::installed_apps::list_installed_apps();
+                        if let Some(app) = match_installed_app(&installed, cmd) {
+                            let pid = spawn_launch_command(&app.launch_path, &additional_arguments).map_err(|e| {
+                                anyhow::anyhow!(
+                                    "'{cmd}' matched installed app '{}' but its launcher \
+                                         `{}` failed to start: {e}",
+                                    app.name,
+                                    app.launch_path
+                                )
+                            })?;
                             return Ok((
-                                format!("✅ Launched {cmd} (pid {pid}) in background."),
+                                format!(
+                                    "✅ Launched {} (`{}`, pid {pid}) in background — \
+                                         resolved '{cmd}' via its desktop entry.",
+                                    app.name, app.launch_path
+                                ),
                                 Some(pid),
-                                cmd.to_owned(),
+                                format!("{}\u{0}{cmd}\u{0}{}", app.name, app.launch_path),
                             ));
                         }
-                        Err(_) => {
-                            // Not an executable on PATH. Resolve the name against
-                            // installed XDG .desktop applications — the same
-                            // source list_apps reads — and run the match's Exec=.
-                            let installed = crate::installed_apps::list_installed_apps();
-                            if let Some(app) = match_installed_app(&installed, cmd) {
-                                let pid =
-                                    spawn_launch_command(&app.launch_path, &additional_arguments)
-                                        .map_err(|e| {
-                                        anyhow::anyhow!(
-                                            "'{cmd}' matched installed app '{}' but its launcher \
-                                         `{}` failed to start: {e}",
-                                            app.name,
-                                            app.launch_path
-                                        )
-                                    })?;
-                                return Ok((
-                                    format!(
-                                        "✅ Launched {} (`{}`, pid {pid}) in background — \
-                                         resolved '{cmd}' via its desktop entry.",
-                                        app.name, app.launch_path
-                                    ),
-                                    Some(pid),
-                                    format!("{}\u{0}{cmd}\u{0}{}", app.name, app.launch_path),
-                                ));
-                            }
-                            // xdg-open handles URLs and file paths, not app
-                            // names — only fall through for something it can
-                            // plausibly open, and surface its fast non-zero
-                            // exit instead of reporting a launch that never
-                            // happened.
-                            if !cmd.contains("://") && !std::path::Path::new(cmd).exists() {
-                                anyhow::bail!(
-                                    "'{cmd}' is not an executable on PATH and matches no \
+                        // xdg-open handles URLs and file paths, not app
+                        // names — only fall through for something it can
+                        // plausibly open, and surface its fast non-zero
+                        // exit instead of reporting a launch that never
+                        // happened.
+                        if !cmd.contains("://") && !std::path::Path::new(cmd).exists() {
+                            anyhow::bail!(
+                                "'{cmd}' is not an executable on PATH and matches no \
                                      installed .desktop application. Call list_apps and \
                                      round-trip its launch_path."
-                                );
-                            }
-                            let child = std::process::Command::new("xdg-open").arg(cmd).spawn()?;
-                            if let Some(reason) = xdg_open_failure(child) {
-                                anyhow::bail!("could not open '{cmd}': {reason}");
-                            }
-                            // xdg-open may spawn a helper and exit, so do not
-                            // claim its pid is the app pid.
-                            return Ok((
-                                format!("Opened '{cmd}' via xdg-open."),
-                                None,
-                                cmd.to_owned(),
-                            ));
+                            );
                         }
+                        let child = std::process::Command::new("xdg-open").arg(cmd).spawn()?;
+                        if let Some(reason) = xdg_open_failure(child) {
+                            anyhow::bail!("could not open '{cmd}': {reason}");
+                        }
+                        // xdg-open may spawn a helper and exit, so do not
+                        // claim its pid is the app pid.
+                        return Ok((format!("Opened '{cmd}' via xdg-open."), None, cmd.to_owned()));
                     }
                 }
-                unreachable!()
-            },
-        )
+            }
+            unreachable!()
+        })
         .await;
 
         match result {
@@ -417,8 +374,7 @@ impl Tool for LaunchAppTool {
                     })
                     .await
                     .unwrap_or_else(|_| LaunchedWindows::default());
-                    let windows: Vec<Value> =
-                        resolved.windows.iter().map(window_record_json).collect();
+                    let windows: Vec<Value> = resolved.windows.iter().map(window_record_json).collect();
                     let mut text = message;
                     let mut structured = json!({
                         "pid": resolved.pid,
@@ -656,19 +612,10 @@ fn settle_launch(
         });
     }
     let new = |w: &&crate::x11::WindowInfo| !before.contains(&w.xid) && !is_splash(w);
-    if let Some(pid) = all
-        .iter()
-        .filter(new)
-        .find_map(|w| w.pid.filter(|&pid| descends(pid)))
-    {
+    if let Some(pid) = all.iter().filter(new).find_map(|w| w.pid.filter(|&pid| descends(pid))) {
         return Some(LaunchedWindows {
             pid: Some(pid),
-            windows: all
-                .iter()
-                .filter(new)
-                .filter(|w| w.pid == Some(pid))
-                .cloned()
-                .collect(),
+            windows: all.iter().filter(new).filter(|w| w.pid == Some(pid)).cloned().collect(),
             handed_off: true,
         });
     }
@@ -707,18 +654,12 @@ mod launch_resolution_tests {
 
     #[test]
     fn launch_queries_match_window_classes() {
-        assert!(window_matches_launch(
-            &window("org.gnome.Nautilus"),
-            "nautilus"
-        ));
+        assert!(window_matches_launch(&window("org.gnome.Nautilus"), "nautilus"));
         assert!(window_matches_launch(
             &window("org.gnome.Nautilus"),
             "org.gnome.Nautilus"
         ));
-        assert!(window_matches_launch(
-            &window("Gnome-terminal"),
-            "gnome-terminal"
-        ));
+        assert!(window_matches_launch(&window("Gnome-terminal"), "gnome-terminal"));
         assert!(window_matches_launch(
             &window("Gnome-control-center"),
             "gnome-control-center"
@@ -739,14 +680,8 @@ mod launch_resolution_tests {
             &window("libreoffice-calc"),
             "libreoffice --calc /tmp/x.ods"
         ));
-        assert!(window_matches_launch(
-            &window("Evince"),
-            "evince /tmp/a.pdf"
-        ));
-        assert!(window_matches_launch(
-            &window("Gedit"),
-            "/usr/bin/gedit --new-window"
-        ));
+        assert!(window_matches_launch(&window("Evince"), "evince /tmp/a.pdf"));
+        assert!(window_matches_launch(&window("Gedit"), "/usr/bin/gedit --new-window"));
         assert!(window_matches_launch(
             &window("firefox"),
             "env BAMF_DESKTOP_FILE_HINT=/var/lib/snapd/desktop/applications/firefox_firefox.desktop /snap/bin/firefox"
@@ -756,10 +691,7 @@ mod launch_resolution_tests {
             "/usr/bin/flatpak run --branch=stable --arch=x86_64 --command=gimp-2.10 org.gimp.GIMP"
         ));
         assert!(!window_matches_launch(&window("Gedit"), "nautilus"));
-        assert!(!window_matches_launch(
-            &window("Gedit"),
-            "evince /tmp/gedit"
-        ));
+        assert!(!window_matches_launch(&window("Gedit"), "evince /tmp/gedit"));
         assert!(!window_matches_launch(&window(""), "nautilus"));
     }
 
@@ -779,24 +711,11 @@ mod launch_resolution_tests {
         let is_splash = |w: &crate::x11::WindowInfo| w.xid == 10;
 
         let splash_only = std::slice::from_ref(&splash);
-        assert!(
-            settle_launch(splash_only, 377, "libreoffice", &none, is_splash, |_| false).is_none()
-        );
+        assert!(settle_launch(splash_only, 377, "libreoffice", &none, is_splash, |_| false).is_none());
 
-        let launched = settle_launch(
-            &[splash, calc],
-            377,
-            "libreoffice",
-            &none,
-            is_splash,
-            |_| false,
-        )
-        .unwrap();
+        let launched = settle_launch(&[splash, calc], 377, "libreoffice", &none, is_splash, |_| false).unwrap();
         assert_eq!(launched.pid, Some(398));
-        assert_eq!(
-            launched.windows.iter().map(|w| w.xid).collect::<Vec<_>>(),
-            [20]
-        );
+        assert_eq!(launched.windows.iter().map(|w| w.xid).collect::<Vec<_>>(), [20]);
 
         let gimp = owned(30, 377, "gimp");
         let launched = settle_launch(&[gimp], 377, "gimp", &none, is_splash, |_| false).unwrap();
@@ -818,21 +737,14 @@ mod launch_resolution_tests {
                 .pid,
             Some(512)
         );
-        let launched =
-            settle_launch(&all, 377, "localc", &none, is_splash, |pid| pid == 398).unwrap();
+        let launched = settle_launch(&all, 377, "localc", &none, is_splash, |pid| pid == 398).unwrap();
         assert_eq!((launched.pid, launched.handed_off), (Some(398), true));
-        assert_eq!(
-            launched.windows.iter().map(|w| w.xid).collect::<Vec<_>>(),
-            [20]
-        );
+        assert_eq!(launched.windows.iter().map(|w| w.xid).collect::<Vec<_>>(), [20]);
     }
 
     #[test]
     fn a_child_process_descends_from_this_one_and_not_the_reverse() {
-        let mut child = std::process::Command::new("sleep")
-            .arg("30")
-            .spawn()
-            .unwrap();
+        let mut child = std::process::Command::new("sleep").arg("30").spawn().unwrap();
         assert!(descends_from(child.id(), std::process::id()));
         assert!(!descends_from(std::process::id(), child.id()));
         assert!(!descends_from(u32::MAX - 1, std::process::id()));

@@ -51,12 +51,7 @@ fn background_invoke_menu_never_eats_the_users_keystrokes() {
             assert!(is_refusal(&result), "unexpected error {}", summary(&result));
             assert_eq!(after, before, "the menu item ran under a refusal");
         } else {
-            assert_eq!(
-                after,
-                before + 1,
-                "invoke_menu ran the item {} times",
-                after - before
-            );
+            assert_eq!(after, before + 1, "invoke_menu ran the item {} times", after - before);
         }
     }
 }

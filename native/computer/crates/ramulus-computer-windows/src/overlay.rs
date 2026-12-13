@@ -43,8 +43,8 @@ use ramulus_computer_core::cursor_hook::{self, CursorHookEvent};
 #[cfg(target_os = "windows")]
 use ramulus_computer_overlay::SurfaceFit;
 use ramulus_computer_overlay::{
-    CursorConfig, CursorKey, KeyedOverlayCommand, MotionConfig, MsgOutcome, OverlayCommand,
-    OverlayMsg, RenderEntry, RenderStateCore, ScreenFrame, SurfaceGeometry, ZOrderEnforcer,
+    CursorConfig, CursorKey, KeyedOverlayCommand, MotionConfig, MsgOutcome, OverlayCommand, OverlayMsg, RenderEntry,
+    RenderStateCore, ScreenFrame, SurfaceGeometry, ZOrderEnforcer,
 };
 
 // ── Global channel ────────────────────────────────────────────────────────
@@ -60,8 +60,7 @@ static RENDER: Mutex<Option<RenderMap>> = Mutex::new(None);
 // so concurrent sessions never cross-cancel each other's arrivals. Mirrors
 // macOS so click handlers can `.await` until the cursor visually lands before
 // dispatching the actual UIA / PostMessage action.
-static ARRIVAL_TX: Mutex<Option<HashMap<CursorKey, tokio::sync::oneshot::Sender<()>>>> =
-    Mutex::new(None);
+static ARRIVAL_TX: Mutex<Option<HashMap<CursorKey, tokio::sync::oneshot::Sender<()>>>> = Mutex::new(None);
 
 fn arrival_register(key: CursorKey, tx: tokio::sync::oneshot::Sender<()>) {
     let mut guard = ARRIVAL_TX.lock().unwrap();
@@ -150,11 +149,7 @@ struct PendingCursorEvent {
 /// Drain one message into the shared map, releasing a removed session's
 /// arrival waiter. Returns the commanded key (also recorded as the map's
 /// `last_active`).
-fn apply_msg(
-    map: &mut RenderMap,
-    msg: OverlayMsg,
-    events: &mut Vec<PendingCursorEvent>,
-) -> Option<CursorKey> {
+fn apply_msg(map: &mut RenderMap, msg: OverlayMsg, events: &mut Vec<PendingCursorEvent>) -> Option<CursorKey> {
     let before = match &msg {
         OverlayMsg::Cmd(command) if cursor_hook::cursor_hook_enabled() => {
             map.cursors.get(&command.key).and_then(cursor_sample)
@@ -184,13 +179,8 @@ fn cursor_sample(state: &RenderState) -> Option<(f64, f64, bool)> {
     if !state.core.placed {
         return None;
     }
-    let (x, y) =
-        ramulus_computer_overlay::pointer_for_anchor(state.core.pos.0, state.core.pos.1, state.core.heading);
-    (x.is_finite() && y.is_finite()).then_some((
-        x,
-        y,
-        state.core.pressed || state.core.click_t.is_some(),
-    ))
+    let (x, y) = ramulus_computer_overlay::pointer_for_anchor(state.core.pos.0, state.core.pos.1, state.core.heading);
+    (x.is_finite() && y.is_finite()).then_some((x, y, state.core.pressed || state.core.click_t.is_some()))
 }
 
 fn queue_cursor_event(
@@ -223,12 +213,7 @@ fn queue_cursor_event(
     }
 }
 
-fn tick_cursor(
-    key: &str,
-    state: &mut RenderState,
-    dt: f64,
-    events: &mut Vec<PendingCursorEvent>,
-) -> bool {
+fn tick_cursor(key: &str, state: &mut RenderState, dt: f64, events: &mut Vec<PendingCursorEvent>) -> bool {
     let before = cursor_hook::cursor_hook_enabled()
         .then(|| cursor_sample(state))
         .flatten();
@@ -273,9 +258,7 @@ pub fn init(cfg: CursorConfig) {
         |event: ramulus_computer_core::cursor_events::CursorEvent| {
             use ramulus_computer_core::cursor_events::{CursorEvent, CursorEventPhase};
             let (session, cmd) = match event {
-                CursorEvent::SetSessionLabel { session, label } => {
-                    (session, OverlayCommand::SetSessionLabel(label))
-                }
+                CursorEvent::SetSessionLabel { session, label } => (session, OverlayCommand::SetSessionLabel(label)),
                 CursorEvent::Action {
                     session,
                     phase: CursorEventPhase::Begin,
@@ -300,12 +283,8 @@ pub fn init(cfg: CursorConfig) {
                         reduced_motion: selection.reduced_motion,
                     },
                 ),
-                CursorEvent::KeyCombo { session, keys } => {
-                    (session, OverlayCommand::ShowKeyCombo(keys))
-                }
-                CursorEvent::SelectMotion { session, motion } => {
-                    (session, OverlayCommand::ApplyMotion(motion))
-                }
+                CursorEvent::KeyCombo { session, keys } => (session, OverlayCommand::ShowKeyCombo(keys)),
+                CursorEvent::SelectMotion { session, motion } => (session, OverlayCommand::ApplyMotion(motion)),
                 CursorEvent::SetSessionLabelVisible { session, visible } => {
                     (session, OverlayCommand::SetSessionLabelVisible(visible))
                 }
@@ -908,13 +887,7 @@ const CURSOR_PAD: i32 = ramulus_computer_overlay::session_badge::BADGE_MAX_WIDTH
 /// `PREV_DIRTY`, so the next frame clears and re-presents the area an effect
 /// covered after it shrinks or ends. `None` when the cursor paints nothing.
 #[cfg_attr(not(target_os = "windows"), allow(dead_code))]
-fn cursor_dirty_rect(
-    core: &RenderStateCore,
-    virt_x: i32,
-    virt_y: i32,
-    w: i32,
-    h: i32,
-) -> Option<DirtyRect> {
+fn cursor_dirty_rect(core: &RenderStateCore, virt_x: i32, virt_y: i32, w: i32, h: i32) -> Option<DirtyRect> {
     // Mirrors paint_cursor's own visibility early-return.
     if !core.is_revealed() {
         return None;
@@ -951,17 +924,8 @@ fn cursor_dirty_rect(
 /// dirty rect, applying the same virtual-screen origin offset `paint_cursor`
 /// uses, with a pixel of antialiasing slack.
 #[cfg_attr(not(target_os = "windows"), allow(dead_code))]
-fn effect_dirty_rect(
-    [x, y, ew, eh]: [f64; 4],
-    virt_x: i32,
-    virt_y: i32,
-    w: i32,
-    h: i32,
-) -> Option<DirtyRect> {
-    if !(x.is_finite() && y.is_finite() && ew.is_finite() && eh.is_finite())
-        || ew <= 0.0
-        || eh <= 0.0
-    {
+fn effect_dirty_rect([x, y, ew, eh]: [f64; 4], virt_x: i32, virt_y: i32, w: i32, h: i32) -> Option<DirtyRect> {
+    if !(x.is_finite() && y.is_finite() && ew.is_finite() && eh.is_finite()) || ew <= 0.0 || eh <= 0.0 {
         return None;
     }
     // Clamp in f64 before the cast so a far off-screen rect cannot saturate.
@@ -1112,9 +1076,7 @@ fn composite_dirty(map: &RenderMap) -> Option<DirtyRect> {
     let (w, h) = (screen.virt_w.max(1), screen.virt_h.max(1));
     SURFACE.with(|cell| {
         let mut slot = cell.borrow_mut();
-        if slot.as_ref().map(|s| (s.virt_x, s.virt_y, s.w, s.h))
-            != Some((screen.virt_x, screen.virt_y, w, h))
-        {
+        if slot.as_ref().map(|s| (s.virt_x, s.virt_y, s.w, s.h)) != Some((screen.virt_x, screen.virt_y, w, h)) {
             *slot = unsafe { WinSurface::create(screen.virt_x, screen.virt_y, w, h) };
             FIRST_PRESENT.with(|first| first.set(true));
         }
@@ -1124,10 +1086,7 @@ fn composite_dirty(map: &RenderMap) -> Option<DirtyRect> {
         // (mirrors paint_cursor's own visibility early-return).
         let mut current: Option<DirtyRect> = None;
         for rs in map.cursors.values() {
-            current = DirtyRect::union(
-                current,
-                cursor_dirty_rect(&rs.core, screen.virt_x, screen.virt_y, w, h),
-            );
+            current = DirtyRect::union(current, cursor_dirty_rect(&rs.core, screen.virt_x, screen.virt_y, w, h));
         }
 
         let prev = PREV_DIRTY.with(std::cell::Cell::get);
@@ -1159,9 +1118,7 @@ fn composite_dirty(map: &RenderMap) -> Option<DirtyRect> {
 unsafe fn present_surface(hwnd: windows::Win32::Foundation::HWND, dirty: DirtyRect) {
     use windows::Win32::Foundation::{COLORREF, POINT, RECT, SIZE};
     use windows::Win32::Graphics::Gdi::{GetDC, ReleaseDC, BLENDFUNCTION, HDC};
-    use windows::Win32::UI::WindowsAndMessaging::{
-        UpdateLayeredWindowIndirect, ULW_ALPHA, UPDATELAYEREDWINDOWINFO,
-    };
+    use windows::Win32::UI::WindowsAndMessaging::{UpdateLayeredWindowIndirect, ULW_ALPHA, UPDATELAYEREDWINDOWINFO};
 
     SURFACE.with(|cell| {
         let slot = cell.borrow();
@@ -1181,10 +1138,7 @@ unsafe fn present_surface(hwnd: windows::Win32::Foundation::HWND, dirty: DirtyRe
             x: surf.virt_x,
             y: surf.virt_y,
         };
-        let sz = SIZE {
-            cx: surf.w,
-            cy: surf.h,
-        };
+        let sz = SIZE { cx: surf.w, cy: surf.h };
         let pt_src = POINT { x: 0, y: 0 };
         let blend = BLENDFUNCTION {
             BlendOp: 0, // AC_SRC_OVER
@@ -1240,8 +1194,7 @@ const TIMER_MS_HOVER: u32 = 80; // low-cost hardware-pointer hover sampling
 const TIMER_MS_IDLE: u32 = 250; // slow heartbeat: drain channel, stay responsive
 /// Current armed timer cadence in ms. Compared against the desired cadence each
 /// WM_TIMER so we only call `SetTimer` when the desired cadence changes.
-static TIMER_PERIOD_MS: std::sync::atomic::AtomicU32 =
-    std::sync::atomic::AtomicU32::new(TIMER_MS_ACTIVE);
+static TIMER_PERIOD_MS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(TIMER_MS_ACTIVE);
 
 // ── Window procedure ──────────────────────────────────────────────────────
 
@@ -1249,8 +1202,7 @@ static TIMER_PERIOD_MS: std::sync::atomic::AtomicU32 =
 #[cfg(target_os = "windows")]
 fn virtual_screen_geometry() -> Option<SurfaceGeometry> {
     use windows::Win32::UI::WindowsAndMessaging::{
-        GetSystemMetrics, SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN,
-        SM_YVIRTUALSCREEN,
+        GetSystemMetrics, SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN,
     };
     let (x, y, w, h) = unsafe {
         (
@@ -1293,9 +1245,7 @@ unsafe extern "system" fn wnd_proc(
                 static FPS_PATH: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
                 static FPS_FRAMES: AtomicU64 = AtomicU64::new(0);
                 static FPS_LAST: AtomicU64 = AtomicU64::new(0);
-                if let Some(path) =
-                    FPS_PATH.get_or_init(|| std::env::var("RAMULUS_COMPUTER_OVERLAY_FPS_FILE").ok())
-                {
+                if let Some(path) = FPS_PATH.get_or_init(|| std::env::var("RAMULUS_COMPUTER_OVERLAY_FPS_FILE").ok()) {
                     let n = FPS_FRAMES.fetch_add(1, Relaxed) + 1;
                     let last = FPS_LAST.load(Relaxed);
                     if last == 0 {
@@ -1308,11 +1258,7 @@ unsafe extern "system" fn wnd_proc(
                             .ok()
                             .and_then(|g| g.as_ref().map(|m| m.cursors.len()))
                             .unwrap_or(0);
-                        if let Ok(mut f) = std::fs::OpenOptions::new()
-                            .create(true)
-                            .append(true)
-                            .open(path)
-                        {
+                        if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
                             use std::io::Write;
                             let _ = writeln!(
                                 f,
@@ -1338,8 +1284,7 @@ unsafe extern "system" fn wnd_proc(
             // quiescent and the layered window already holds its resting frame,
             // so we skip the expensive work entirely and let the timer drop to
             // the slow IDLE cadence below.
-            let was_active =
-                TIMER_PERIOD_MS.load(std::sync::atomic::Ordering::Relaxed) == TIMER_MS_ACTIVE;
+            let was_active = TIMER_PERIOD_MS.load(std::sync::atomic::Ordering::Relaxed) == TIMER_MS_ACTIVE;
             let mut cursor_events = Vec::new();
             let (upload, arrived, pinned_wid, needs_tick, needs_hover_poll) = {
                 let mut guard = RENDER.lock().unwrap();
@@ -1395,8 +1340,7 @@ unsafe extern "system" fn wnd_proc(
                         // and pop the cursor out).
                         if real_dt > dt && rs.in_idle_countdown() {
                             let fade_start = rs.core.motion.idle_hide_ms / 1000.0;
-                            rs.core.idle_secs =
-                                (rs.core.idle_secs + (real_dt - dt)).min(fade_start);
+                            rs.core.idle_secs = (rs.core.idle_secs + (real_dt - dt)).min(fade_start);
                         }
                     }
                     let mut pointer = POINT::default();
@@ -1410,10 +1354,7 @@ unsafe extern "system" fn wnd_proc(
 
                     // After ticking: does any cursor still need frame ticks?
                     let needs_tick = map.needs_frame_tick();
-                    let needs_hover_poll = map
-                        .cursors
-                        .values()
-                        .any(|rs| rs.core.session_badge_needs_hover_poll());
+                    let needs_hover_poll = map.cursors.values().any(|rs| rs.core.session_badge_needs_hover_poll());
 
                     // Decide where to pin the single overlay window in z. This is
                     // computed on every tick, rendered or not: z-order is a
@@ -1454,8 +1395,7 @@ unsafe extern "system" fn wnd_proc(
                     // final settle frame as the previous animation winds down
                     // (`was_active && !needs_tick`). A fully-quiescent idle tick
                     // returns `None` here and does no compositing at all.
-                    let should_render =
-                        had_msg || refit || hover_changed || needs_tick || was_active;
+                    let should_render = had_msg || refit || hover_changed || needs_tick || was_active;
 
                     if !should_render {
                         (None, arrived, pinned, needs_tick, needs_hover_poll)
@@ -1501,8 +1441,7 @@ unsafe extern "system" fn wnd_proc(
             // the old once-per-80ms refresh while rendering.
             if let Some(enforcer) = Z_ORDER.get() {
                 let pin_key = pinned_wid.unwrap_or(0);
-                let pin_changed =
-                    LAST_PIN_WID.swap(pin_key, std::sync::atomic::Ordering::Relaxed) != pin_key;
+                let pin_changed = LAST_PIN_WID.swap(pin_key, std::sync::atomic::Ordering::Relaxed) != pin_key;
                 let last = LAST_ZTICK.load(std::sync::atomic::Ordering::Relaxed);
                 let due = now_ms.wrapping_sub(last) >= 80;
                 if pin_changed || (due && (upload.is_some() || !enforcer.is_settled(pinned_wid))) {
@@ -1535,8 +1474,7 @@ unsafe extern "system" fn wnd_proc(
             // Hold the 1 ms global timer resolution only while at the ACTIVE
             // cadence (the helper no-ops unless the raised state changes).
             set_timer_resolution_raised(desired_ms == TIMER_MS_ACTIVE);
-            if TIMER_PERIOD_MS.swap(desired_ms, std::sync::atomic::Ordering::Relaxed) != desired_ms
-            {
+            if TIMER_PERIOD_MS.swap(desired_ms, std::sync::atomic::Ordering::Relaxed) != desired_ms {
                 unsafe {
                     SetTimer(Some(hwnd), TIMER_ID, desired_ms, None);
                 }
@@ -1695,11 +1633,7 @@ impl ZOrderEnforcer for WinZOrderEnforcer {
                         0,
                         0,
                         0,
-                        SWP_NOMOVE
-                            | SWP_NOSIZE
-                            | SWP_NOACTIVATE
-                            | SWP_SHOWWINDOW
-                            | SWP_NOOWNERZORDER,
+                        SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW | SWP_NOOWNERZORDER,
                     );
                 }
                 None => {
@@ -1709,11 +1643,7 @@ impl ZOrderEnforcer for WinZOrderEnforcer {
                     // lands at the reliable front of the ordinary band. Both
                     // calls are non-activating, and the final state is never
                     // persistent topmost.
-                    let flags = SWP_NOMOVE
-                        | SWP_NOSIZE
-                        | SWP_NOACTIVATE
-                        | SWP_SHOWWINDOW
-                        | SWP_NOOWNERZORDER;
+                    let flags = SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW | SWP_NOOWNERZORDER;
                     let _ = SetWindowPos(hwnd, Some(HWND_TOPMOST), 0, 0, 0, 0, flags);
                     let _ = SetWindowPos(hwnd, Some(HWND_NOTOPMOST), 0, 0, 0, 0, flags);
                 }
@@ -1769,8 +1699,7 @@ impl ramulus_computer_overlay::capture_exclusion::OverlayCaptureExcluder for Cap
     }
 }
 
-static LAST_CAPTURE_EXCLUDED: std::sync::atomic::AtomicBool =
-    std::sync::atomic::AtomicBool::new(false);
+static LAST_CAPTURE_EXCLUDED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 #[cfg(target_os = "windows")]
 fn sync_capture_exclusion_affinity(hwnd_isize: isize) {
@@ -1792,24 +1721,14 @@ fn sync_capture_exclusion_affinity(hwnd_isize: isize) {
 fn set_capture_excluded(hwnd_isize: isize, excluded: bool) -> Result<(), String> {
     use windows::Win32::Foundation::HWND;
     use windows::Win32::Graphics::Dwm::DwmFlush;
-    use windows::Win32::UI::WindowsAndMessaging::{
-        SetWindowDisplayAffinity, WDA_EXCLUDEFROMCAPTURE, WDA_NONE,
-    };
+    use windows::Win32::UI::WindowsAndMessaging::{SetWindowDisplayAffinity, WDA_EXCLUDEFROMCAPTURE, WDA_NONE};
     let hwnd = HWND(hwnd_isize as *mut _);
-    let affinity = if excluded {
-        WDA_EXCLUDEFROMCAPTURE
-    } else {
-        WDA_NONE
-    };
+    let affinity = if excluded { WDA_EXCLUDEFROMCAPTURE } else { WDA_NONE };
     unsafe { SetWindowDisplayAffinity(hwnd, affinity) }.map_err(|error| {
         format!(
             "SetWindowDisplayAffinity({}) failed on the agent cursor overlay: {error}; \
              excluding it from desktop captures requires Windows 10 version 2004 or later",
-            if excluded {
-                "WDA_EXCLUDEFROMCAPTURE"
-            } else {
-                "WDA_NONE"
-            }
+            if excluded { "WDA_EXCLUDEFROMCAPTURE" } else { "WDA_NONE" }
         )
     })?;
     if excluded {
@@ -1905,11 +1824,11 @@ mod tests {
     fn settle(map: &mut RenderMap) {
         for _ in 0..2000 {
             map.tick_all(0.016);
-            if map.cursors.values().all(|rs| {
-                rs.core.trajectory.is_none()
-                    && rs.core.click_t.is_none()
-                    && rs.core.click_age.is_none()
-            }) {
+            if map
+                .cursors
+                .values()
+                .all(|rs| rs.core.trajectory.is_none() && rs.core.click_t.is_none() && rs.core.click_age.is_none())
+            {
                 break;
             }
         }
@@ -1959,35 +1878,22 @@ mod tests {
             &mut events,
         );
         assert!(events.last().unwrap().event.pressed);
-        let presses = events
-            .iter()
-            .filter(|pending| pending.event.pressed)
-            .count();
+        let presses = events.iter().filter(|pending| pending.event.pressed).count();
         apply_msg(
             &mut map,
             command(key, OverlayCommand::ClickPulse { x: 80.0, y: 70.0 }),
             &mut events,
         );
         assert_eq!(
-            events
-                .iter()
-                .filter(|pending| pending.event.pressed)
-                .count(),
+            events.iter().filter(|pending| pending.event.pressed).count(),
             presses + 1
         );
         for _ in 0..200 {
             tick_cursor(key, map.cursors.get_mut(key).unwrap(), 0.016, &mut events);
         }
-        assert!(
-            !events.last().unwrap().event.pressed,
-            "click pulse releases"
-        );
+        assert!(!events.last().unwrap().event.pressed, "click pulse releases");
 
-        apply_msg(
-            &mut map,
-            command(key, OverlayCommand::SetPressed(true)),
-            &mut events,
-        );
+        apply_msg(&mut map, command(key, OverlayCommand::SetPressed(true)), &mut events);
         assert!(events.last().unwrap().event.pressed);
         apply_msg(
             &mut map,
@@ -2001,23 +1907,13 @@ mod tests {
             ),
             &mut events,
         );
-        assert!(
-            events.last().unwrap().event.pressed,
-            "drag motion keeps the hold"
-        );
+        assert!(events.last().unwrap().event.pressed, "drag motion keeps the hold");
         let hotspot = ramulus_computer_overlay::pointer_for_anchor(-900.0, 200.0, 0.0);
         assert_eq!(
-            (
-                events.last().unwrap().event.x,
-                events.last().unwrap().event.y
-            ),
+            (events.last().unwrap().event.x, events.last().unwrap().event.y),
             hotspot
         );
-        apply_msg(
-            &mut map,
-            command(key, OverlayCommand::SetPressed(false)),
-            &mut events,
-        );
+        apply_msg(&mut map, command(key, OverlayCommand::SetPressed(false)), &mut events);
         assert!(!events.last().unwrap().event.pressed);
         publish_cursor_events(std::mem::take(&mut events));
         assert!(!received.lock().unwrap().is_empty());
@@ -2044,19 +1940,13 @@ mod tests {
         );
         assert!(!events.is_empty());
         apply_msg(&mut map, OverlayMsg::Remove(key.to_owned()), &mut events);
-        assert!(
-            events.is_empty(),
-            "removal discards this frame's queued samples"
-        );
+        assert!(events.is_empty(), "removal discards this frame's queued samples");
         apply_msg(
             &mut map,
             command(key, OverlayCommand::ClickPulse { x: 4.0, y: 5.0 }),
             &mut events,
         );
-        assert!(
-            events.is_empty(),
-            "late commands cannot resurrect a removed cursor"
-        );
+        assert!(events.is_empty(), "late commands cannot resurrect a removed cursor");
 
         let ending = "windows-cursor-hook-ending";
         apply_msg(
@@ -2115,10 +2005,7 @@ mod tests {
             command(&retired, OverlayCommand::ClickPulse { x: 9.0, y: 8.0 }),
             &mut events,
         );
-        assert!(
-            events.is_empty(),
-            "retired entries cannot queue new samples"
-        );
+        assert!(events.is_empty(), "retired entries cannot queue new samples");
         apply_msg(&mut map, OverlayMsg::Remove(retired.clone()), &mut events);
         apply_msg(&mut map, OverlayMsg::Revive(retired.clone()), &mut events);
         apply_msg(
@@ -2140,26 +2027,14 @@ mod tests {
         let stale = std::mem::take(&mut events);
         ramulus_computer_core::session::fire_session_end(revived);
         assert!(ramulus_computer_core::session::revive_session(revived));
-        apply_msg(
-            &mut map,
-            OverlayMsg::Remove(revived.to_owned()),
-            &mut events,
-        );
-        apply_msg(
-            &mut map,
-            OverlayMsg::Revive(revived.to_owned()),
-            &mut events,
-        );
+        apply_msg(&mut map, OverlayMsg::Remove(revived.to_owned()), &mut events);
+        apply_msg(&mut map, OverlayMsg::Revive(revived.to_owned()), &mut events);
         apply_msg(
             &mut map,
             command(revived, OverlayCommand::ClickPulse { x: 9.0, y: 8.0 }),
             &mut events,
         );
-        assert_eq!(
-            events.len(),
-            1,
-            "revival creates a new publication lifetime"
-        );
+        assert_eq!(events.len(), 1, "revival creates a new publication lifetime");
         publish_cursor_events(stale);
         assert_eq!(received.lock().unwrap().len(), count);
         publish_cursor_events(std::mem::take(&mut events));
@@ -2218,10 +2093,7 @@ mod tests {
             })
         );
         assert_eq!(effect_dirty_rect([0.0, 0.0, 0.0, 10.0], vx, vy, w, h), None);
-        assert_eq!(
-            effect_dirty_rect([f64::NAN, 0.0, 1.0, 1.0], vx, vy, w, h),
-            None
-        );
+        assert_eq!(effect_dirty_rect([f64::NAN, 0.0, 1.0, 1.0], vx, vy, w, h), None);
 
         core.visible = false;
         assert_eq!(cursor_dirty_rect(core, vx, vy, w, h), None);
@@ -2250,11 +2122,7 @@ mod tests {
             Some("sessA")
         );
         assert_eq!(
-            apply_msg(
-                &mut map,
-                OverlayMsg::Remove("sessA".to_owned()),
-                &mut events
-            ),
+            apply_msg(&mut map, OverlayMsg::Remove("sessA".to_owned()), &mut events),
             None
         );
         assert_eq!(map.last_active, None);
@@ -2282,12 +2150,7 @@ mod tests {
     fn reduced_motion_countdown_parks_at_idle_cadence_but_fade_ticks() {
         let mut map = empty_map();
         map.seed_start_if_unplaced("sessA", 60.0, 60.0, map.platform.frame());
-        map.cursors
-            .get_mut("sessA")
-            .unwrap()
-            .core
-            .visual
-            .reduced_motion = ramulus_computer_overlay::ReducedMotion::On;
+        map.cursors.get_mut("sessA").unwrap().core.visual.reduced_motion = ramulus_computer_overlay::ReducedMotion::On;
         apply_msg(&mut map, move_msg("sessA", 10.0, 10.0), &mut Vec::new());
         for _ in 0..2000 {
             map.tick_all(0.016);
@@ -2322,9 +2185,6 @@ mod tests {
         for _ in 0..60 {
             map.tick_all(0.016);
         }
-        assert!(
-            !map.needs_frame_tick(),
-            "fully faded cursor must be quiescent"
-        );
+        assert!(!map.needs_frame_tick(), "fully faded cursor must be quiescent");
     }
 }

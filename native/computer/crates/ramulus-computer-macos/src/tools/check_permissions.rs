@@ -34,10 +34,7 @@ impl CheckPermissionsTool {
 /// standalone `permissions grant` / `permissions status` commands launch the
 /// app bundle so the answer (and any macOS prompt) belongs to the app, and
 /// macOS owns the actual approval UI. `prompt: false` only reads.
-pub async fn request_from_launchservices_host(
-    prompt: bool,
-    probe_direct_capture: bool,
-) -> ToolResult {
+pub async fn request_from_launchservices_host(prompt: bool, probe_direct_capture: bool) -> ToolResult {
     let tool = CheckPermissionsTool::new(Arc::new(ToolState::new(false, false, None)));
     tool.invoke(serde_json::json!({
         "prompt": prompt,
@@ -79,8 +76,7 @@ fn direct_capture_evidence_store_for_identity(
         _ => return None,
     };
     Some(DirectCaptureEvidenceStore::new(
-        home.join(state_directory)
-            .join("direct-capture-verification.json"),
+        home.join(state_directory).join("direct-capture-verification.json"),
         bundle_id,
     ))
 }
@@ -213,11 +209,7 @@ async fn bounded_screen_recording_capturable() -> DirectCaptureProbeResult {
     .await
 }
 
-fn should_probe_direct_capture(
-    should_prompt: bool,
-    screen_recording: bool,
-    probe_direct_capture: bool,
-) -> bool {
+fn should_probe_direct_capture(should_prompt: bool, screen_recording: bool, probe_direct_capture: bool) -> bool {
     should_prompt && screen_recording && probe_direct_capture
 }
 
@@ -239,23 +231,18 @@ fn resolve_direct_capture_verification(
                     "message": "the installed product identity or user home directory is unavailable",
                 }));
             };
-            store
-                .record_now(consent_alert_raised)
-                .map(Some)
-                .map_err(|error| {
-                    let message = match store.clear() {
-                        Ok(()) => error,
-                        Err(clear_error) => {
-                            format!(
-                                "{error}; clear prior direct-capture verification: {clear_error}"
-                            )
-                        }
-                    };
-                    serde_json::json!({
-                        "code": "direct_capture_verification_store_failed",
-                        "message": message,
-                    })
+            store.record_now(consent_alert_raised).map(Some).map_err(|error| {
+                let message = match store.clear() {
+                    Ok(()) => error,
+                    Err(clear_error) => {
+                        format!("{error}; clear prior direct-capture verification: {clear_error}")
+                    }
+                };
+                serde_json::json!({
+                    "code": "direct_capture_verification_store_failed",
+                    "message": message,
                 })
+            })
         }
         Some(_) => {
             let Some(store) = store else {
@@ -338,18 +325,15 @@ fn caller_note(identity: TccIdentity, responsible_label: &str, exe: &str) -> Str
 ///     its own responsible process and runs from the app bundle.
 ///   - the **app that started it** when another process is responsible:
 ///     an embedding host, or a caller whose process tree spawned the daemon.
-fn permission_source(
-    host_owns_permission_ux: bool,
-    configured_host_bundle_id: Option<&str>,
-) -> serde_json::Value {
+fn permission_source(host_owns_permission_ux: bool, configured_host_bundle_id: Option<&str>) -> serde_json::Value {
     let pid = unsafe { libc::getpid() };
     let ppid = unsafe { libc::getppid() };
     let exe = current_executable();
     let disclaimed = std::env::var_os(ramulus_computer_core::RESPONSIBILITY_DISCLAIMED_ENV).is_some();
     let responsible = responsible_pid();
     let responsible_executable = responsible.and_then(crate::windows::executable_for_pid);
-    let responsible_bundle_id = responsible
-        .and_then(|pid| super::health_report::application_bundle_identifier_for_pid(pid as u32));
+    let responsible_bundle_id =
+        responsible.and_then(|pid| super::health_report::application_bundle_identifier_for_pid(pid as u32));
     // Embedded mode: the driver is a child in a host app's responsibility
     // chain, so the probes already answer for the host's TCC identity.
     // This branch only ever downgrades attribution (host, never
@@ -474,13 +458,8 @@ impl Tool for CheckPermissionsTool {
         def()
     }
 
-    async fn protected_resource_ownership(
-        &self,
-        adapter_id: &str,
-        _args: &Value,
-    ) -> ProtectedResourceOwnership {
-        if adapter_id == "os_permission_prompt"
-            && !should_prompt_permissions(true, self.state.host_owns_permission_ux)
+    async fn protected_resource_ownership(&self, adapter_id: &str, _args: &Value) -> ProtectedResourceOwnership {
+        if adapter_id == "os_permission_prompt" && !should_prompt_permissions(true, self.state.host_owns_permission_ux)
         {
             ProtectedResourceOwnership::DriverOwned
         } else {
@@ -496,10 +475,8 @@ impl Tool for CheckPermissionsTool {
         // host owns the grant flow). This and the startup gate are the only
         // `request_*` call sites, so both being gated makes prompts
         // unreachable when embedded.
-        let should_prompt = should_prompt_permissions(
-            args.bool_or("prompt", false),
-            self.state.host_owns_permission_ux,
-        );
+        let should_prompt =
+            should_prompt_permissions(args.bool_or("prompt", false), self.state.host_owns_permission_ux);
         let probe_direct_capture = args.bool_or("probe_direct_capture", true);
         if should_prompt {
             // One permission per call, Accessibility first. Asking for both
@@ -509,14 +486,12 @@ impl Tool for CheckPermissionsTool {
             let _ = request_next_missing(current_status());
         }
         let (accessibility, screen_recording) = if !should_prompt && !cfg!(test) {
-            tokio::task::spawn_blocking(|| {
-                crate::permissions::fresh_status_bounded(std::time::Duration::from_secs(2))
-            })
-            .await
-            .ok()
-            .and_then(Result::ok)
-            .map(|s| (s.accessibility, s.screen_recording))
-            .unwrap_or_else(|| (accessibility_granted(), screen_recording_granted()))
+            tokio::task::spawn_blocking(|| crate::permissions::fresh_status_bounded(std::time::Duration::from_secs(2)))
+                .await
+                .ok()
+                .and_then(Result::ok)
+                .map(|s| (s.accessibility, s.screen_recording))
+                .unwrap_or_else(|| (accessibility_granted(), screen_recording_granted()))
         } else {
             (accessibility_granted(), screen_recording_granted())
         };
@@ -525,12 +500,12 @@ impl Tool for CheckPermissionsTool {
         // bypass consent. A status/read-only call must therefore never
         // execute it. The explicit grant path opts in with
         // `prompt:true`, explains the dialog first, and verifies the result.
-        let direct_capture_probe =
-            if should_probe_direct_capture(should_prompt, screen_recording, probe_direct_capture) {
-                Some(bounded_screen_recording_capturable().await)
-            } else {
-                None
-            };
+        let direct_capture_probe = if should_probe_direct_capture(should_prompt, screen_recording, probe_direct_capture)
+        {
+            Some(bounded_screen_recording_capturable().await)
+        } else {
+            None
+        };
         let (screen_recording_capturable, direct_capture_status, direct_capture_error) =
             if !should_prompt || (screen_recording && !probe_direct_capture) {
                 (None, "not_checked", None)
@@ -542,39 +517,25 @@ impl Tool for CheckPermissionsTool {
                     .response_fields()
             };
         // (B) Which identity the booleans above belong to.
-        let source = permission_source(
-            self.state.host_owns_permission_ux,
-            self.state.host_bundle_id.as_deref(),
-        );
+        let source = permission_source(self.state.host_owns_permission_ux, self.state.host_bundle_id.as_deref());
         let evidence_store = current_direct_capture_evidence_store(&source);
-        let (direct_capture_verification, direct_capture_verification_error) =
-            match resolve_direct_capture_verification(
-                evidence_store.as_ref(),
-                direct_capture_probe,
-                probe_raised_own_consent_alert(),
-            ) {
-                Ok(verification) => (verification, None),
-                Err(error) => (None, Some(error)),
-            };
+        let (direct_capture_verification, direct_capture_verification_error) = match resolve_direct_capture_verification(
+            evidence_store.as_ref(),
+            direct_capture_probe,
+            probe_raised_own_consent_alert(),
+        ) {
+            Ok(verification) => (verification, None),
+            Err(error) => (None, Some(error)),
+        };
         let is_caller = source.get("attribution").and_then(|v| v.as_str()) == Some("caller");
 
         // Text format mirrors Swift 1:1:
         //   "✅ Accessibility: granted.\n✅ Screen Recording: granted."
         let ax_prefix = if accessibility { "✅" } else { "❌" };
         let sr_prefix = if screen_recording { "✅" } else { "❌" };
-        let ax_state = if accessibility {
-            "granted"
-        } else {
-            "NOT granted"
-        };
-        let sr_state = if screen_recording {
-            "granted"
-        } else {
-            "NOT granted"
-        };
-        let mut summary = format!(
-            "{ax_prefix} Accessibility: {ax_state}.\n{sr_prefix} Screen Recording: {sr_state}."
-        );
+        let ax_state = if accessibility { "granted" } else { "NOT granted" };
+        let sr_state = if screen_recording { "granted" } else { "NOT granted" };
+        let mut summary = format!("{ax_prefix} Accessibility: {ax_state}.\n{sr_prefix} Screen Recording: {sr_state}.");
         // Flag a preflight/probe disagreement (the false-positive tell).
         if direct_capture_verification_error.is_some() {
             summary.push_str("\n⚠️  Direct-capture verification evidence could not be updated.");
@@ -593,8 +554,7 @@ impl Tool for CheckPermissionsTool {
                 "\n⚠️  The direct ScreenCaptureKit readiness probe failed; see \
                  direct_capture_error for the bounded failure code.",
             );
-        } else if screen_recording_capturable.is_none() && (!should_prompt || !probe_direct_capture)
-        {
+        } else if screen_recording_capturable.is_none() && (!should_prompt || !probe_direct_capture) {
             summary.push_str(
                 "\nℹ️  Direct ScreenCaptureKit readiness was not probed because this is a \
                  staged or read-only check. Run `cua-driver permissions grant` to request \
@@ -673,15 +633,11 @@ mod tests {
     #[test]
     fn recognizes_release_and_local_driver_bundles() {
         assert_eq!(
-            driver_bundle_id_for_executable(
-                "/Applications/CuaDriver.app/Contents/MacOS/cua-driver"
-            ),
+            driver_bundle_id_for_executable("/Applications/CuaDriver.app/Contents/MacOS/cua-driver"),
             Some("com.trycua.driver")
         );
         assert_eq!(
-            driver_bundle_id_for_executable(
-                "/Applications/CuaDriverLocal.app/Contents/MacOS/cua-driver-local"
-            ),
+            driver_bundle_id_for_executable("/Applications/CuaDriverLocal.app/Contents/MacOS/cua-driver-local"),
             Some("com.trycua.driver.local")
         );
         assert_eq!(
@@ -692,8 +648,7 @@ mod tests {
 
     #[test]
     fn evidence_store_is_scoped_to_the_current_driver_identity() {
-        let home =
-            std::env::temp_dir().join(format!("cua-direct-capture-test-{}", uuid::Uuid::new_v4()));
+        let home = std::env::temp_dir().join(format!("cua-direct-capture-test-{}", uuid::Uuid::new_v4()));
         let release = release_evidence_store(&home);
         let local = direct_capture_evidence_store_for_identity(
             "/Applications/CuaDriverLocal.app/Contents/MacOS/cua-driver-local",
@@ -702,17 +657,13 @@ mod tests {
         )
         .expect("local store");
 
-        release
-            .record_now(true)
-            .expect("record release verification");
+        release.record_now(true).expect("record release verification");
         assert!(release.load().is_some());
         assert!(local.load().is_none());
-        assert!(direct_capture_evidence_store_for_identity(
-            "/usr/local/bin/cua-driver",
-            &home,
-            Some("driver-daemon"),
-        )
-        .is_none());
+        assert!(
+            direct_capture_evidence_store_for_identity("/usr/local/bin/cua-driver", &home, Some("driver-daemon"),)
+                .is_none()
+        );
         for attribution in [Some("caller"), Some("host"), None] {
             assert!(direct_capture_evidence_store_for_identity(
                 "/Applications/CuaDriver.app/Contents/MacOS/cua-driver",
@@ -726,39 +677,28 @@ mod tests {
 
     #[test]
     fn explicit_probe_resolves_one_evidence_transition() {
-        let home =
-            std::env::temp_dir().join(format!("cua-direct-capture-test-{}", uuid::Uuid::new_v4()));
+        let home = std::env::temp_dir().join(format!("cua-direct-capture-test-{}", uuid::Uuid::new_v4()));
         let store = release_evidence_store(&home);
 
-        assert!(resolve_direct_capture_verification(
-            Some(&store),
-            Some(DirectCaptureProbeResult::Ready),
-            true,
-        )
-        .expect("record evidence")
-        .is_some());
-        assert!(store.records_consent_alert());
         assert!(
-            resolve_direct_capture_verification(Some(&store), None, false)
-                .expect("load evidence")
+            resolve_direct_capture_verification(Some(&store), Some(DirectCaptureProbeResult::Ready), true,)
+                .expect("record evidence")
                 .is_some()
         );
         assert!(store.records_consent_alert());
-        assert!(resolve_direct_capture_verification(
-            Some(&store),
-            Some(DirectCaptureProbeResult::Ready),
-            false,
-        )
-        .expect("record evidence")
-        .is_some());
+        assert!(resolve_direct_capture_verification(Some(&store), None, false)
+            .expect("load evidence")
+            .is_some());
+        assert!(store.records_consent_alert());
+        assert!(
+            resolve_direct_capture_verification(Some(&store), Some(DirectCaptureProbeResult::Ready), false,)
+                .expect("record evidence")
+                .is_some()
+        );
         assert!(!store.records_consent_alert());
         assert_eq!(
-            resolve_direct_capture_verification(
-                Some(&store),
-                Some(DirectCaptureProbeResult::Unavailable),
-                true,
-            )
-            .expect("clear evidence"),
+            resolve_direct_capture_verification(Some(&store), Some(DirectCaptureProbeResult::Unavailable), true,)
+                .expect("clear evidence"),
             None
         );
         assert!(store.load().is_none());
@@ -774,19 +714,14 @@ mod tests {
     fn failed_record_and_clear_returns_only_error() {
         use std::os::unix::fs::PermissionsExt as _;
 
-        let home =
-            std::env::temp_dir().join(format!("cua-direct-capture-test-{}", uuid::Uuid::new_v4()));
+        let home = std::env::temp_dir().join(format!("cua-direct-capture-test-{}", uuid::Uuid::new_v4()));
         let store = release_evidence_store(&home);
         store.record_now(true).expect("record prior evidence");
         let state_directory = home.join(".cua-driver");
         std::fs::set_permissions(&state_directory, std::fs::Permissions::from_mode(0o500))
             .expect("make evidence directory read-only");
 
-        let result = resolve_direct_capture_verification(
-            Some(&store),
-            Some(DirectCaptureProbeResult::Ready),
-            true,
-        );
+        let result = resolve_direct_capture_verification(Some(&store), Some(DirectCaptureProbeResult::Ready), true);
 
         std::fs::set_permissions(&state_directory, std::fs::Permissions::from_mode(0o700))
             .expect("restore evidence directory permissions");
@@ -826,14 +761,9 @@ mod tests {
         let _guard = env_lock();
         let original = swap_env(ramulus_computer_core::EMBEDDED_ENV, None);
         let source = permission_source(true, None);
+        assert_eq!(source.get("attribution").and_then(|value| value.as_str()), Some("host"));
         assert_eq!(
-            source.get("attribution").and_then(|value| value.as_str()),
-            Some("host")
-        );
-        assert_eq!(
-            source
-                .get("direct_runtime")
-                .and_then(serde_json::Value::as_bool),
+            source.get("direct_runtime").and_then(serde_json::Value::as_bool),
             Some(true)
         );
         restore_env(ramulus_computer_core::EMBEDDED_ENV, original);
@@ -842,10 +772,7 @@ mod tests {
     #[test]
     fn immutable_runtime_host_label_wins_over_process_environment() {
         let _guard = env_lock();
-        let original_host = swap_env(
-            ramulus_computer_core::HOST_BUNDLE_ID_ENV,
-            Some("com.example.stale"),
-        );
+        let original_host = swap_env(ramulus_computer_core::HOST_BUNDLE_ID_ENV, Some("com.example.stale"));
         let source = permission_source(true, Some("com.example.runtime"));
         assert_eq!(source["host_bundle_id"], "com.example.runtime");
         restore_env(ramulus_computer_core::HOST_BUNDLE_ID_ENV, original_host);
@@ -874,16 +801,9 @@ mod tests {
 
     #[tokio::test]
     async fn direct_capture_probe_preserves_successful_results() {
-        let ready = run_direct_capture_probe(
-            std::time::Duration::from_secs(1),
-            std::future::ready(Ok(true)),
-        )
-        .await;
-        let unavailable = run_direct_capture_probe(
-            std::time::Duration::from_secs(1),
-            std::future::ready(Ok(false)),
-        )
-        .await;
+        let ready = run_direct_capture_probe(std::time::Duration::from_secs(1), std::future::ready(Ok(true))).await;
+        let unavailable =
+            run_direct_capture_probe(std::time::Duration::from_secs(1), std::future::ready(Ok(false))).await;
 
         assert_eq!(ready, DirectCaptureProbeResult::Ready);
         assert_eq!(unavailable, DirectCaptureProbeResult::Unavailable);
@@ -898,19 +818,10 @@ mod tests {
             tcc_identity(bundle, 500, Some(500)),
             TccIdentity::DriverDaemon("com.trycua.driver")
         );
-        assert_eq!(
-            tcc_identity(bundle, 500, Some(42)),
-            TccIdentity::ResponsibleApp(42)
-        );
+        assert_eq!(tcc_identity(bundle, 500, Some(42)), TccIdentity::ResponsibleApp(42));
         assert_eq!(tcc_identity(bundle, 500, None), TccIdentity::Unknown);
-        assert_eq!(
-            tcc_identity(None, 500, Some(500)),
-            TccIdentity::OwnExecutable
-        );
-        assert_eq!(
-            tcc_identity(None, 500, Some(42)),
-            TccIdentity::ResponsibleApp(42)
-        );
+        assert_eq!(tcc_identity(None, 500, Some(500)), TccIdentity::OwnExecutable);
+        assert_eq!(tcc_identity(None, 500, Some(42)), TccIdentity::ResponsibleApp(42));
     }
 
     #[test]
@@ -964,16 +875,10 @@ mod tests {
     fn embedded_mode_reports_host_attribution() {
         let _guard = env_lock();
         let embedded = swap_env(ramulus_computer_core::EMBEDDED_ENV, Some("1"));
-        let host = swap_env(
-            ramulus_computer_core::HOST_BUNDLE_ID_ENV,
-            Some("com.example.host"),
-        );
+        let host = swap_env(ramulus_computer_core::HOST_BUNDLE_ID_ENV, Some("com.example.host"));
 
         let source = permission_source(false, None);
-        assert_eq!(
-            source.get("attribution").and_then(|v| v.as_str()),
-            Some("host"),
-        );
+        assert_eq!(source.get("attribution").and_then(|v| v.as_str()), Some("host"),);
         assert_eq!(
             source.get("host_bundle_id").and_then(|v| v.as_str()),
             Some("com.example.host"),
@@ -993,10 +898,7 @@ mod tests {
         let disclaim = swap_env(ramulus_computer_core::RESPONSIBILITY_DISCLAIMED_ENV, Some("1"));
 
         let source = permission_source(false, None);
-        assert_eq!(
-            source.get("attribution").and_then(|v| v.as_str()),
-            Some("host"),
-        );
+        assert_eq!(source.get("attribution").and_then(|v| v.as_str()), Some("host"),);
 
         restore_env(ramulus_computer_core::RESPONSIBILITY_DISCLAIMED_ENV, disclaim);
         restore_env(ramulus_computer_core::EMBEDDED_ENV, embedded);

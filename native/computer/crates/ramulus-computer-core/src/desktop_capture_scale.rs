@@ -107,10 +107,7 @@ mod tests {
         );
         let mut click = json!({"_session_id": "cap-test-a", "scope": "desktop", "x": 100, "y": 50});
         map_desktop_args(&mut click);
-        assert_eq!(
-            (click["x"].as_f64(), click["y"].as_f64()),
-            (Some(200.0), Some(100.0))
-        );
+        assert_eq!((click["x"].as_f64(), click["y"].as_f64()), (Some(200.0), Some(100.0)));
 
         let mut drag = json!({"_session_id": "cap-test-a", "coordinate_frame": "desktop",
             "from_x": 10, "from_y": 20, "to_x": 30, "to_y": 40});
@@ -121,8 +118,7 @@ mod tests {
         let mut window = json!({"_session_id": "cap-test-a", "x": 100, "y": 50});
         map_desktop_args(&mut window);
         assert_eq!(window["x"], 100);
-        let mut bound =
-            json!({"_session_id": "cap-test-a", "scope": "desktop", "capture_id": "c", "x": 100});
+        let mut bound = json!({"_session_id": "cap-test-a", "scope": "desktop", "capture_id": "c", "x": 100});
         map_desktop_args(&mut bound);
         assert_eq!(bound["x"], 100);
         let mut other = json!({"_session_id": "cap-test-b", "scope": "desktop", "x": 100});

@@ -13,12 +13,12 @@ use std::time::{Duration, Instant};
 
 use async_trait::async_trait;
 use core_graphics::display::CGDisplay;
+use objc2::rc::Retained;
+use objc2_app_kit::{NSApplicationActivationOptions, NSRunningApplication};
 use ramulus_computer_core::{
     protocol::ToolResult,
     tool::{DesktopLease, Tool, ToolDef},
 };
-use objc2::rc::Retained;
-use objc2_app_kit::{NSApplicationActivationOptions, NSRunningApplication};
 use serde_json::{json, Value};
 
 use crate::ax::bindings::raise_exact_window_of_pid;
@@ -71,8 +71,7 @@ impl AppMissing {
 /// Whether the kernel has `pid`. `EPERM` still proves the process exists.
 fn process_exists(pid: i32) -> bool {
     pid > 0
-        && (unsafe { libc::kill(pid, 0) } == 0
-            || std::io::Error::last_os_error().raw_os_error() == Some(libc::EPERM))
+        && (unsafe { libc::kill(pid, 0) } == 0 || std::io::Error::last_os_error().raw_os_error() == Some(libc::EPERM))
 }
 
 /// The running application for `pid`.
@@ -264,9 +263,7 @@ fn front_window_of_process_on_target_display(
     let target_display = display_holding(&target.bounds, displays);
     windows
         .iter()
-        .filter(|window| {
-            window.pid == pid && display_holding(&window.bounds, displays) == target_display
-        })
+        .filter(|window| window.pid == pid && display_holding(&window.bounds, displays) == target_display)
         .max_by_key(|window| window.z_index)
         .map(|window| window.window_id)
 }
@@ -280,9 +277,7 @@ fn occluding_window(windows: &[WindowInfo], window_id: u32) -> Option<Occluder> 
     windows
         .iter()
         .filter(|w| {
-            w.window_id != window_id
-                && w.z_index > target.z_index
-                && overlap_area(&w.bounds, &target.bounds) > 0.0
+            w.window_id != window_id && w.z_index > target.z_index && overlap_area(&w.bounds, &target.bounds) > 0.0
         })
         .max_by_key(|w| w.z_index)
         .map(|w| Occluder {
@@ -301,17 +296,12 @@ fn observe_exact_window(pid: i32, window_id: u32) -> ExactWindowObservation {
         .iter()
         .max_by_key(|window| window.z_index)
         .map(|window| window.window_id);
-    let process_front_window_on_display = front_window_of_process_on_target_display(
-        &windows,
-        &active_display_bounds(),
-        pid,
-        window_id,
-    );
+    let process_front_window_on_display =
+        front_window_of_process_on_target_display(&windows, &active_display_bounds(), pid, window_id);
     ExactWindowObservation {
         workspace_frontmost_pid: crate::apps::frontmost_pid(),
         front_process_matches_target: crate::input::skylight::front_process_matches(pid, window_id),
-        focused_window_id: crate::ax::bindings::focused_window_id_of_pid(pid)
-            .map(|window| window.own),
+        focused_window_id: crate::ax::bindings::focused_window_id_of_pid(pid).map(|window| window.own),
         frontmost_ordinary_window_id,
         process_front_window_on_display,
         target_visible_ordinary,
@@ -322,9 +312,7 @@ fn observe_exact_window(pid: i32, window_id: u32) -> ExactWindowObservation {
 fn already_front(observation: ExactWindowObservation, pid: i32, window_id: u32) -> bool {
     observation.exact_postcondition(pid, window_id)
         && observation.exact_window_frontmost_ordinary(window_id)
-        && observation
-            .workspace_frontmost_pid
-            .is_none_or(|front| front == pid)
+        && observation.workspace_frontmost_pid.is_none_or(|front| front == pid)
 }
 
 /// The early return for a window that is already front. Every read in an
@@ -382,9 +370,7 @@ pub(crate) fn activate_exact_window_blocking(pid: i32, window_id: u32) -> bool {
     };
     crate::input::skylight::set_front_process_persistently(pid, window_id);
     crate::input::skylight::make_exact_window_key(pid, window_id);
-    unsafe {
-        app.activateWithOptions(NSApplicationActivationOptions::NSApplicationActivateAllWindows)
-    };
+    unsafe { app.activateWithOptions(NSApplicationActivationOptions::NSApplicationActivateAllWindows) };
     raise_exact_window_of_pid(pid, window_id);
     wait_for_exact_window(pid, window_id).exact_postcondition(pid, window_id)
 }
@@ -409,8 +395,7 @@ fn exact_result(
     let process_activated = observation.process_activated(pid);
     let frontmost_pid = observation.frontmost_pid(pid);
     let exact_window_focused = observation.exact_window_focused(window_id);
-    let exact_window_front_on_display =
-        observation.exact_window_front_in_process_on_display(window_id);
+    let exact_window_front_on_display = observation.exact_window_front_in_process_on_display(window_id);
     let exact_window_frontmost_ordinary = observation.exact_window_frontmost_ordinary(window_id);
     let unobstructed = observation.exact_window_unobstructed();
     let status = match outcome {
@@ -497,14 +482,13 @@ impl Tool for BringToFrontTool {
             Some(value) => match value.as_i64().and_then(|value| u32::try_from(value).ok()) {
                 Some(window_id) if window_id != 0 => Some(window_id),
                 _ => {
-                    return ToolResult::error("bring_to_front: window_id is out of range")
-                        .with_structured(json!({
-                            "code": "bring_to_front_window_id_out_of_range",
-                            "pid": pid,
-                            "window_id": value,
-                            "activated": false,
-                            "request_accepted": false,
-                        }));
+                    return ToolResult::error("bring_to_front: window_id is out of range").with_structured(json!({
+                        "code": "bring_to_front_window_id_out_of_range",
+                        "pid": pid,
+                        "window_id": value,
+                        "activated": false,
+                        "request_accepted": false,
+                    }));
                 }
             },
             None => None,
@@ -519,9 +503,7 @@ impl Tool for BringToFrontTool {
             Self::activate_blocking(pid, window_id)
         })
         .await
-        .unwrap_or_else(|error| {
-            ToolResult::error(format!("bring_to_front: activation worker failed: {error}"))
-        })
+        .unwrap_or_else(|error| ToolResult::error(format!("bring_to_front: activation worker failed: {error}")))
     }
 }
 
@@ -534,16 +516,14 @@ impl BringToFrontTool {
 
         if let Some(window_id) = window_id {
             let Some(window) = crate::windows::window_info_by_id(window_id) else {
-                return ToolResult::error(format!(
-                    "bring_to_front: window_id {window_id} is stale or unknown."
-                ))
-                .with_structured(json!({
-                    "code": "bring_to_front_window_not_found",
-                    "pid": pid,
-                    "window_id": window_id,
-                    "activated": false,
-                    "request_accepted": false,
-                }));
+                return ToolResult::error(format!("bring_to_front: window_id {window_id} is stale or unknown."))
+                    .with_structured(json!({
+                        "code": "bring_to_front_window_not_found",
+                        "pid": pid,
+                        "window_id": window_id,
+                        "activated": false,
+                        "request_accepted": false,
+                    }));
             };
             if window.pid != pid {
                 return ToolResult::error(format!(
@@ -579,10 +559,8 @@ impl BringToFrontTool {
                 window_id,
                 || observe_exact_window(pid, window_id),
                 || {
-                    let native_key_requested =
-                        crate::input::skylight::make_exact_window_key(pid, window_id);
-                    let cocoa_accepted =
-                        unsafe { app.activateWithOptions(NSApplicationActivationOptions::empty()) };
+                    let native_key_requested = crate::input::skylight::make_exact_window_key(pid, window_id);
+                    let cocoa_accepted = unsafe { app.activateWithOptions(NSApplicationActivationOptions::empty()) };
                     native_key_requested || cocoa_accepted
                 },
             ) {
@@ -595,15 +573,10 @@ impl BringToFrontTool {
             // native-key. Pair both with public Cocoa activation and re-assert
             // only the exact AX window below; the three independent
             // postconditions remain authoritative over every request receipt.
-            let skylight_process_accepted =
-                crate::input::skylight::set_front_process_persistently(pid, window_id);
-            let skylight_exact_accepted =
-                crate::input::skylight::make_exact_window_key(pid, window_id);
-            let cocoa_accepted = unsafe {
-                app.activateWithOptions(
-                    NSApplicationActivationOptions::NSApplicationActivateAllWindows,
-                )
-            };
+            let skylight_process_accepted = crate::input::skylight::set_front_process_persistently(pid, window_id);
+            let skylight_exact_accepted = crate::input::skylight::make_exact_window_key(pid, window_id);
+            let cocoa_accepted =
+                unsafe { app.activateWithOptions(NSApplicationActivationOptions::NSApplicationActivateAllWindows) };
             let ax_window_requested = raise_exact_window_of_pid(pid, window_id);
             let path = match (
                 skylight_process_accepted,
@@ -622,10 +595,8 @@ impl BringToFrontTool {
                 (false, false, false, true) => "ax",
                 (false, false, false, false) => "none",
             };
-            let request_accepted = skylight_process_accepted
-                || skylight_exact_accepted
-                || cocoa_accepted
-                || ax_window_requested;
+            let request_accepted =
+                skylight_process_accepted || skylight_exact_accepted || cocoa_accepted || ax_window_requested;
             return exact_result(
                 pid,
                 window_id,
@@ -635,9 +606,8 @@ impl BringToFrontTool {
             );
         }
 
-        let request_accepted = unsafe {
-            app.activateWithOptions(NSApplicationActivationOptions::NSApplicationActivateAllWindows)
-        };
+        let request_accepted =
+            unsafe { app.activateWithOptions(NSApplicationActivationOptions::NSApplicationActivateAllWindows) };
         let deadline = Instant::now() + VERIFY_TIMEOUT;
         let activated = loop {
             if crate::apps::frontmost_pid() == Some(pid) {
@@ -659,8 +629,7 @@ impl BringToFrontTool {
             "process_activated": activated,
         });
         if activated {
-            ToolResult::text(format!("Brought pid {pid} to the foreground."))
-                .with_structured(structured)
+            ToolResult::text(format!("Brought pid {pid} to the foreground.")).with_structured(structured)
         } else {
             ToolResult::error(format!(
                 "bring_to_front: pid {pid} did not become frontmost (request_accepted={request_accepted})."
@@ -695,12 +664,7 @@ mod tests {
     #[test]
     fn an_exited_process_fails_without_waiting() {
         let started = Instant::now();
-        let found = await_application(
-            || None::<()>,
-            || false,
-            Duration::from_secs(5),
-            Duration::from_secs(1),
-        );
+        let found = await_application(|| None::<()>, || false, Duration::from_secs(5), Duration::from_secs(1));
         assert_eq!(found, Err(AppMissing::Exited));
         assert!(started.elapsed() < Duration::from_millis(500));
     }
@@ -891,9 +855,7 @@ mod tests {
         let lane_wait = runtime.block_on(async {
             let call = ramulus_computer_core::tool::DesktopCall::acquire().await.unwrap();
             let invoke = call.scope(BringToFrontTool.invoke(json!({ "pid": pid })));
-            assert!(tokio::time::timeout(Duration::from_millis(100), invoke)
-                .await
-                .is_err());
+            assert!(tokio::time::timeout(Duration::from_millis(100), invoke).await.is_err());
             drop(call);
             let started = Instant::now();
             let next = ramulus_computer_core::tool::DesktopCall::acquire().await;
@@ -908,21 +870,13 @@ mod tests {
 
     #[test]
     fn only_a_focused_frontmost_window_of_the_active_process_skips_activation() {
-        assert!(already_front(
-            contested_observation(Some(7), Some(7), Some(7)),
-            42,
-            7
-        ));
+        assert!(already_front(contested_observation(Some(7), Some(7), Some(7)), 42, 7));
         assert!(!already_front(
             contested_observation(Some(7), Some(900), Some(7)),
             42,
             7
         ));
-        assert!(!already_front(
-            contested_observation(Some(8), Some(7), Some(7)),
-            42,
-            7
-        ));
+        assert!(!already_front(contested_observation(Some(8), Some(7), Some(7)), 42, 7));
         assert!(!already_front(
             observation(Some(42), Some(false), Some(7), Some(7), true),
             42,
@@ -982,31 +936,19 @@ mod tests {
             ),
             None
         );
-        assert!(
-            !requested,
-            "a window that is not front sends no early requests"
-        );
+        assert!(!requested, "a window that is not front sends no early requests");
     }
 
     #[test]
     fn another_applications_window_on_top_does_not_unverify_the_reveal() {
         let contested = contested_observation(Some(7), Some(900), Some(7));
-        assert_eq!(
-            classify_exact_outcome(true, 42, 7, contested),
-            ExactOutcome::Activated
-        );
+        assert_eq!(classify_exact_outcome(true, 42, 7, contested), ExactOutcome::Activated);
         let structured = exact_result(42, 7, "skylight_process_exact_cocoa_ax", true, contested)
             .structured_content
             .expect("structured result");
         assert_eq!(structured["activated"], true);
-        assert_eq!(
-            structured["exact_window_effect"]["front_in_process_on_display"],
-            true
-        );
-        assert_eq!(
-            structured["exact_window_effect"]["frontmost_ordinary"],
-            false
-        );
+        assert_eq!(structured["exact_window_effect"]["front_in_process_on_display"], true);
+        assert_eq!(structured["exact_window_effect"]["frontmost_ordinary"], false);
         assert_eq!(structured["observed"]["process_front_window_on_display"], 7);
         assert_eq!(structured["observed"]["frontmost_ordinary_window_id"], 900);
     }
@@ -1025,10 +967,7 @@ mod tests {
         let result = exact_result(42, 7, "skylight_process_exact_cocoa_ax", true, covered);
         assert_eq!(result.is_error, None);
         let text = format!("{:?}", result.content);
-        assert!(
-            text.contains("Window 400 of pid 200 lies over part of it"),
-            "{text}"
-        );
+        assert!(text.contains("Window 400 of pid 200 lies over part of it"), "{text}");
         let structured = result.structured_content.expect("structured result");
         assert_eq!(structured["activated"], true);
         assert_eq!(structured["exact_window_effect"]["unobstructed"], false);
@@ -1068,10 +1007,7 @@ mod tests {
         );
         // The frontmost of several wins.
         assert_eq!(
-            occluding_window(
-                &[target.clone(), covering(20), window(500, 300, 30, 500.0)],
-                7
-            ),
+            occluding_window(&[target.clone(), covering(20), window(500, 300, 30, 500.0)], 7),
             Some(Occluder {
                 pid: 300,
                 window_id: 500
@@ -1084,12 +1020,7 @@ mod tests {
     #[test]
     fn a_sibling_window_of_the_same_application_in_front_is_only_partial() {
         assert_eq!(
-            classify_exact_outcome(
-                true,
-                42,
-                7,
-                contested_observation(Some(7), Some(8), Some(8))
-            ),
+            classify_exact_outcome(true, 42, 7, contested_observation(Some(7), Some(8), Some(8))),
             ExactOutcome::Partial
         );
     }
@@ -1124,21 +1055,13 @@ mod tests {
     #[test]
     fn without_display_bounds_every_window_of_the_process_competes() {
         let windows = vec![window(7, 42, 10, 100.0), window(8, 42, 30, 2000.0)];
-        assert_eq!(
-            front_window_of_process_on_target_display(&windows, &[], 42, 7),
-            Some(8)
-        );
+        assert_eq!(front_window_of_process_on_target_display(&windows, &[], 42, 7), Some(8));
     }
 
     #[test]
     fn exact_success_requires_process_focus_and_front_position_on_its_display() {
         assert_eq!(
-            classify_exact_outcome(
-                true,
-                42,
-                7,
-                observation(Some(9), Some(true), Some(7), Some(7), true),
-            ),
+            classify_exact_outcome(true, 42, 7, observation(Some(9), Some(true), Some(7), Some(7), true),),
             ExactOutcome::Activated
         );
         for incomplete in [
@@ -1147,31 +1070,18 @@ mod tests {
             observation(Some(42), Some(true), Some(7), Some(8), true),
             observation(Some(42), Some(true), Some(7), Some(7), false),
         ] {
-            assert_eq!(
-                classify_exact_outcome(true, 42, 7, incomplete),
-                ExactOutcome::Partial
-            );
+            assert_eq!(classify_exact_outcome(true, 42, 7, incomplete), ExactOutcome::Partial);
         }
     }
 
     #[test]
     fn process_oracle_falls_back_to_workspace_only_when_skylight_is_unavailable() {
         assert_eq!(
-            classify_exact_outcome(
-                true,
-                42,
-                7,
-                observation(Some(42), None, Some(7), Some(7), true),
-            ),
+            classify_exact_outcome(true, 42, 7, observation(Some(42), None, Some(7), Some(7), true),),
             ExactOutcome::Activated
         );
         assert_eq!(
-            classify_exact_outcome(
-                true,
-                42,
-                7,
-                observation(Some(9), None, Some(7), Some(7), true),
-            ),
+            classify_exact_outcome(true, 42, 7, observation(Some(9), None, Some(7), Some(7), true),),
             ExactOutcome::Partial
         );
     }
@@ -1179,21 +1089,11 @@ mod tests {
     #[test]
     fn request_acceptance_or_z_order_alone_is_only_partial() {
         assert_eq!(
-            classify_exact_outcome(
-                true,
-                42,
-                7,
-                observation(Some(42), Some(true), Some(8), Some(7), true),
-            ),
+            classify_exact_outcome(true, 42, 7, observation(Some(42), Some(true), Some(8), Some(7), true),),
             ExactOutcome::Partial
         );
         assert_eq!(
-            classify_exact_outcome(
-                false,
-                42,
-                7,
-                observation(None, Some(false), None, Some(7), true),
-            ),
+            classify_exact_outcome(false, 42, 7, observation(None, Some(false), None, Some(7), true),),
             ExactOutcome::Partial
         );
     }
@@ -1201,12 +1101,7 @@ mod tests {
     #[test]
     fn no_request_and_no_observed_effect_is_failed() {
         assert_eq!(
-            classify_exact_outcome(
-                false,
-                42,
-                7,
-                observation(Some(9), Some(false), Some(8), Some(8), true),
-            ),
+            classify_exact_outcome(false, 42, 7, observation(Some(9), Some(false), Some(8), Some(8), true),),
             ExactOutcome::Failed
         );
     }
@@ -1230,10 +1125,7 @@ mod tests {
         assert_eq!(structured["observed"]["workspace_frontmost_pid"], 9);
         assert_eq!(structured["observed"]["front_process_matches_target"], true);
         assert_eq!(structured["exact_window_effect"]["focused"], false);
-        assert_eq!(
-            structured["exact_window_effect"]["frontmost_ordinary"],
-            true
-        );
+        assert_eq!(structured["exact_window_effect"]["frontmost_ordinary"], true);
         assert_eq!(structured["exact_window_effect"]["verified"], false);
     }
 

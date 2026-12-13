@@ -96,8 +96,7 @@ pub fn brief_foreground_flag(value: Option<&str>) -> bool {
 }
 
 /// The `suggestion` every background refusal carries.
-pub const FOREGROUND_RETRY_SUGGESTION: &str =
-    "Retry this action with delivery_mode:\"foreground\".";
+pub const FOREGROUND_RETRY_SUGGESTION: &str = "Retry this action with delivery_mode:\"foreground\".";
 
 /// Build a structured background-delivery refusal.
 ///
@@ -113,13 +112,7 @@ pub fn background_unavailable_result(
     escalation_reason: impl Into<String>,
     fields: Value,
 ) -> ToolResult {
-    background_unavailable_result_with_suggestion(
-        message,
-        code,
-        escalation_reason,
-        fields,
-        FOREGROUND_RETRY_SUGGESTION,
-    )
+    background_unavailable_result_with_suggestion(message, code, escalation_reason, fields, FOREGROUND_RETRY_SUGGESTION)
 }
 
 /// Like [`background_unavailable_result`], but `suggestion` replaces the
@@ -137,9 +130,7 @@ pub fn background_unavailable_result_with_suggestion(
         Value::Object(fields) => fields,
         _ => serde_json::Map::new(),
     };
-    structured
-        .entry("effect")
-        .or_insert_with(|| json!("refused"));
+    structured.entry("effect").or_insert_with(|| json!("refused"));
     structured.insert("code".to_owned(), json!(code));
     structured.insert("suggestion".to_owned(), json!(suggestion));
     structured.insert(
@@ -156,14 +147,7 @@ pub fn background_unavailable_result_with_suggestion(
 mod tests {
     #[test]
     fn brief_foreground_is_off_unless_explicitly_enabled() {
-        for off in [
-            None,
-            Some(""),
-            Some("0"),
-            Some("false"),
-            Some("no"),
-            Some("maybe"),
-        ] {
+        for off in [None, Some(""), Some("0"), Some("false"), Some("no"), Some("maybe")] {
             assert!(!super::brief_foreground_flag(off), "{off:?}");
         }
         for on in ["1", "true", "TRUE", " yes ", "on"] {
@@ -203,12 +187,8 @@ mod tests {
         assert_eq!(DeliveryMode::default(), DeliveryMode::BackgroundPreferred);
         // Explicit background opts out of both; explicit foreground has
         // nothing to escalate to.
-        assert!(
-            !DeliveryMode::from_args(&json!({"delivery_mode": "background"})).allows_escalation()
-        );
-        assert!(
-            !DeliveryMode::from_args(&json!({"delivery_mode": "foreground"})).allows_escalation()
-        );
+        assert!(!DeliveryMode::from_args(&json!({"delivery_mode": "background"})).allows_escalation());
+        assert!(!DeliveryMode::from_args(&json!({"delivery_mode": "foreground"})).allows_escalation());
     }
 
     #[test]

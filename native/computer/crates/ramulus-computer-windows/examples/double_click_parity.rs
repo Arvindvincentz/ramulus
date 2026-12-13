@@ -46,10 +46,7 @@ fn main() {
     }
 
     // Find a Chrome window to click on (same approach as click_parity).
-    let lw = req(
-        &mut pipe,
-        r#"{"method":"call","name":"list_windows","args":{}}"#,
-    );
+    let lw = req(&mut pipe, r#"{"method":"call","name":"list_windows","args":{}}"#);
     let lwv: serde_json::Value = serde_json::from_str(lw.trim()).unwrap();
     let wins = lwv
         .pointer("/result/structuredContent/windows")
@@ -67,17 +64,12 @@ fn main() {
         })
         .expect("no chrome/notepad");
     let pid = target.pointer("/pid").and_then(|n| n.as_u64()).unwrap();
-    let wid = target
-        .pointer("/window_id")
-        .and_then(|n| n.as_u64())
-        .unwrap();
+    let wid = target.pointer("/window_id").and_then(|n| n.as_u64()).unwrap();
 
     // 1. Missing target with valid pid+window_id.
     let r1 = req(
         &mut pipe,
-        &format!(
-            r#"{{"method":"call","name":"double_click","args":{{"pid":{pid},"window_id":{wid}}}}}"#
-        ),
+        &format!(r#"{{"method":"call","name":"double_click","args":{{"pid":{pid},"window_id":{wid}}}}}"#),
     );
     let v1: serde_json::Value = serde_json::from_str(r1.trim()).unwrap();
     let e1 = extract_text(&v1);
@@ -90,9 +82,7 @@ fn main() {
     // 2. Partial xy: x without y.
     let r2 = req(
         &mut pipe,
-        &format!(
-            r#"{{"method":"call","name":"double_click","args":{{"pid":{pid},"window_id":{wid},"x":100}}}}"#
-        ),
+        &format!(r#"{{"method":"call","name":"double_click","args":{{"pid":{pid},"window_id":{wid},"x":100}}}}"#),
     );
     let v2: serde_json::Value = serde_json::from_str(r2.trim()).unwrap();
     let e2 = extract_text(&v2);
@@ -120,9 +110,7 @@ fn main() {
     // 4. A stale element_token without window_id.
     let r4 = req(
         &mut pipe,
-        &format!(
-            r#"{{"method":"call","name":"double_click","args":{{"pid":{pid},"element_token":"s00000000:0"}}}}"#
-        ),
+        &format!(r#"{{"method":"call","name":"double_click","args":{{"pid":{pid},"element_token":"s00000000:0"}}}}"#),
     );
     let v4: serde_json::Value = serde_json::from_str(r4.trim()).unwrap();
     let e4 = extract_text(&v4);

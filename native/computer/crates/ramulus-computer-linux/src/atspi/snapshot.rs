@@ -68,10 +68,7 @@ impl AtspiSnapshot {
 
     /// `bounds` are the screen frames the same walk produced, keyed by
     /// element_index.
-    pub fn from_nodes_with_bounds(
-        nodes: &[AtspiNode],
-        bounds: &[(usize, i32, i32, u32, u32)],
-    ) -> Self {
+    pub fn from_nodes_with_bounds(nodes: &[AtspiNode], bounds: &[(usize, i32, i32, u32, u32)]) -> Self {
         let mut elements: HashMap<usize, CachedElement> = nodes
             .iter()
             .filter_map(|node| {
@@ -170,20 +167,18 @@ pub(crate) fn hit_test(pid: u32, xid: u64, sx: i32, sy: i32) -> Option<(usize, C
     let elements = snapshot_for(pid, Some(xid))?;
     let mut indexed: Vec<(&usize, &CachedElement)> = elements.iter().collect();
     indexed.sort_by_key(|(idx, _)| **idx);
-    let frames: Vec<(usize, i32, i32, u32, u32, bool)> = indexed
-        .iter()
-        .enumerate()
-        .filter_map(|(pos, (_, e))| {
-            let (x, y, w, h) = e.bounds?;
-            // The application's own frame is never the control under a
-            // point; leave such a hit to the live descent.
-            (w > 0
-                && h > 0
-                && !e.disabled
-                && !crate::at_point_policy::is_top_level_shell_role(&e.role))
-            .then_some((pos, x, y, w, h, native::is_passive_role(&e.role)))
-        })
-        .collect();
+    let frames: Vec<(usize, i32, i32, u32, u32, bool)> =
+        indexed
+            .iter()
+            .enumerate()
+            .filter_map(|(pos, (_, e))| {
+                let (x, y, w, h) = e.bounds?;
+                // The application's own frame is never the control under a
+                // point; leave such a hit to the live descent.
+                (w > 0 && h > 0 && !e.disabled && !crate::at_point_policy::is_top_level_shell_role(&e.role))
+                    .then_some((pos, x, y, w, h, native::is_passive_role(&e.role)))
+            })
+            .collect();
     let pos = native::select_click_target(&frames, sx, sy)?;
     let (idx, element) = indexed[pos];
     Some((*idx, element.clone()))
@@ -234,10 +229,7 @@ mod tests {
         let id = cache.publish(42, 7, AtspiSnapshot::from_nodes(&[node(11), node(7)]));
         for index in [7, 11] {
             let resolved = cache
-                .resolve(
-                    42,
-                    &serde_json::json!({ "element_token": token_for(id, index) }),
-                )
+                .resolve(42, &serde_json::json!({ "element_token": token_for(id, index) }))
                 .unwrap();
             assert!(
                 matches!(resolved, ResolvedElement::Element { element, .. } if element.identity.path == format!("/node/{index}"))
@@ -245,10 +237,7 @@ mod tests {
         }
         for index in [0, 1, 8, 999] {
             assert!(cache
-                .resolve(
-                    42,
-                    &serde_json::json!({ "element_token": token_for(id, index) })
-                )
+                .resolve(42, &serde_json::json!({ "element_token": token_for(id, index) }))
                 .is_err());
         }
     }
@@ -286,16 +275,10 @@ mod tests {
         // to the replacement. The current token retains the replacement's own
         // object address for the X11 click resolver to match directly.
         assert!(cache
-            .resolve(
-                42,
-                &serde_json::json!({ "element_token": token_for(observed, 5) })
-            )
+            .resolve(42, &serde_json::json!({ "element_token": token_for(observed, 5) }))
             .is_err());
         let current = cache
-            .resolve(
-                42,
-                &serde_json::json!({ "element_token": token_for(current, 5) }),
-            )
+            .resolve(42, &serde_json::json!({ "element_token": token_for(current, 5) }))
             .unwrap();
         assert!(
             matches!(current, ResolvedElement::Element { element, .. } if element.identity.path == "/node/replacement")
@@ -309,27 +292,18 @@ mod tests {
         let fresh = cache.publish(42, 7, AtspiSnapshot::from_nodes(&[node(3)]));
         for index in [7, 11] {
             let refusal = cache
-                .resolve(
-                    42,
-                    &serde_json::json!({ "element_token": token_for(old, index) }),
-                )
+                .resolve(42, &serde_json::json!({ "element_token": token_for(old, index) }))
                 .unwrap_err();
             assert_eq!(
                 refusal.structured_content.unwrap()["refusal"]["code"],
                 "stale_element_token"
             );
             assert!(cache
-                .resolve(
-                    42,
-                    &serde_json::json!({ "element_token": token_for(fresh, index) })
-                )
+                .resolve(42, &serde_json::json!({ "element_token": token_for(fresh, index) }))
                 .is_err());
         }
         let target = cache
-            .resolve(
-                42,
-                &serde_json::json!({ "element_token": token_for(fresh, 3) }),
-            )
+            .resolve(42, &serde_json::json!({ "element_token": token_for(fresh, 3) }))
             .unwrap();
         assert!(matches!(
             target,
@@ -346,10 +320,7 @@ mod tests {
         let cache = Snapshots::new();
         let id = cache.publish(42, 7, AtspiSnapshot::from_nodes(&[]));
         assert!(cache
-            .resolve(
-                42,
-                &serde_json::json!({ "element_token": token_for(id, 0) })
-            )
+            .resolve(42, &serde_json::json!({ "element_token": token_for(id, 0) }))
             .is_err());
     }
 
@@ -359,12 +330,7 @@ mod tests {
         let mut disabled = node_with_role(1, "push button");
         disabled.enabled = Some(false);
         let nodes = vec![node_with_role(0, "panel"), disabled];
-        let snapshot = update_snapshot(
-            pid,
-            77,
-            &nodes,
-            &[(0, 0, 0, 500, 500), (1, 100, 100, 50, 20)],
-        );
+        let snapshot = update_snapshot(pid, 77, &nodes, &[(0, 0, 0, 500, 500), (1, 100, 100, 50, 20)]);
         assert!(snapshot.retain(1).unwrap().disabled);
         let (idx, _) = hit_test(pid, 77, 110, 110).expect("hit");
         assert_eq!(idx, 0, "a point over a disabled button must not pick it");
@@ -383,19 +349,12 @@ mod tests {
             pid,
             77,
             &nodes,
-            &[
-                (0, 0, 0, 500, 500),
-                (1, 100, 100, 50, 20),
-                (2, 105, 102, 40, 16),
-            ],
+            &[(0, 0, 0, 500, 500), (1, 100, 100, 50, 20), (2, 105, 102, 40, 16)],
         );
         assert_eq!(snapshot.retain(1).unwrap().bounds, Some((100, 100, 50, 20)));
         let (idx, element) = hit_test(pid, 77, 110, 110).expect("hit");
         assert_eq!(idx, 1);
-        assert_eq!(
-            element.object_ref.as_ref().map(|r| r.path.as_str()),
-            Some("/node/1")
-        );
+        assert_eq!(element.object_ref.as_ref().map(|r| r.path.as_str()), Some("/node/1"));
         assert!(hit_test(pid, 77, 900, 900).is_none());
         // Index lookup without an xid falls back to any snapshot for the pid.
         assert_eq!(cached_element(pid, None, 2).unwrap().role, "label");

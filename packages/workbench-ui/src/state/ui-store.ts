@@ -1258,8 +1258,6 @@ export const SYNCED_PREF_KEYS = [
   "terminal",
 ] as const;
 
-export type SyncedPrefKey = (typeof SYNCED_PREF_KEYS)[number];
-
 function sanitizePrefs(raw: unknown, fallback: Prefs = defaultPrefs()): Prefs {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return fallback;
   const p = raw as Partial<Prefs>;

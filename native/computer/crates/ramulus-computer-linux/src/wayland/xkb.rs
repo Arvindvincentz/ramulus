@@ -90,16 +90,11 @@ pub(crate) mod ffi {
         pub(crate) fn xkb_keymap_max_keycode(keymap: *mut xkb_keymap) -> u32;
         pub(crate) fn xkb_keymap_num_mods(keymap: *mut xkb_keymap) -> u32;
         pub(crate) fn xkb_keymap_mod_get_name(keymap: *mut xkb_keymap, idx: u32) -> *const c_char;
-        pub(crate) fn xkb_keymap_mod_get_index(keymap: *mut xkb_keymap, name: *const c_char)
-            -> u32;
+        pub(crate) fn xkb_keymap_mod_get_index(keymap: *mut xkb_keymap, name: *const c_char) -> u32;
         pub(crate) fn xkb_keymap_num_layouts(keymap: *mut xkb_keymap) -> u32;
         pub(crate) fn xkb_keymap_key_get_name(keymap: *mut xkb_keymap, key: u32) -> *const c_char;
         pub(crate) fn xkb_keymap_num_layouts_for_key(keymap: *mut xkb_keymap, key: u32) -> u32;
-        pub(crate) fn xkb_keymap_num_levels_for_key(
-            keymap: *mut xkb_keymap,
-            key: u32,
-            layout: u32,
-        ) -> u32;
+        pub(crate) fn xkb_keymap_num_levels_for_key(keymap: *mut xkb_keymap, key: u32, layout: u32) -> u32;
         pub(crate) fn xkb_keymap_key_get_syms_by_level(
             keymap: *mut xkb_keymap,
             key: u32,
@@ -208,13 +203,7 @@ impl Keymap {
         // SAFETY: the context is live, and the buffer and its length come
         // from one `String`.
         let ptr = unsafe {
-            ffi::xkb_keymap_new_from_buffer(
-                context.ptr,
-                string.as_ptr().cast(),
-                string.len(),
-                format,
-                flags,
-            )
+            ffi::xkb_keymap_new_from_buffer(context.ptr, string.as_ptr().cast(), string.len(), format, flags)
         };
         (!ptr.is_null()).then_some(Keymap { ptr })
     }
@@ -269,17 +258,10 @@ impl Keymap {
         unsafe { ffi::xkb_keymap_num_levels_for_key(self.ptr, key.raw(), layout) }
     }
 
-    pub(crate) fn key_get_syms_by_level(
-        &self,
-        key: Keycode,
-        layout: LayoutIndex,
-        level: LevelIndex,
-    ) -> &[Keysym] {
+    pub(crate) fn key_get_syms_by_level(&self, key: Keycode, layout: LayoutIndex, level: LevelIndex) -> &[Keysym] {
         let mut syms: *const u32 = std::ptr::null();
         // SAFETY: `ptr` is a live keymap and `syms` a valid out pointer.
-        let len = unsafe {
-            ffi::xkb_keymap_key_get_syms_by_level(self.ptr, key.raw(), layout, level, &mut syms)
-        };
+        let len = unsafe { ffi::xkb_keymap_key_get_syms_by_level(self.ptr, key.raw(), layout, level, &mut syms) };
         let Ok(len) = usize::try_from(len) else {
             return &[];
         };
@@ -462,26 +444,15 @@ mod tests {
         )
         .is_none());
         // libxkbcommon refuses a format it does not know.
-        assert!(
-            Keymap::new_from_string(&context, KEYMAP.into(), 99, KEYMAP_COMPILE_NO_FLAGS).is_none()
-        );
+        assert!(Keymap::new_from_string(&context, KEYMAP.into(), 99, KEYMAP_COMPILE_NO_FLAGS).is_none());
     }
 
     #[test]
     fn keysyms_and_their_names_round_trip() {
         assert_eq!(keysym_get_name(Keysym::Return), "Return");
         assert_eq!(keysym_from_name("Return", KEYSYM_NO_FLAGS), Keysym::Return);
-        assert_eq!(
-            keysym_from_name("return", KEYSYM_CASE_INSENSITIVE),
-            Keysym::Return
-        );
-        assert_eq!(
-            keysym_from_name("return", KEYSYM_NO_FLAGS),
-            Keysym::NoSymbol
-        );
-        assert_eq!(
-            keysym_from_name("Ret\0urn", KEYSYM_NO_FLAGS),
-            Keysym::NoSymbol
-        );
+        assert_eq!(keysym_from_name("return", KEYSYM_CASE_INSENSITIVE), Keysym::Return);
+        assert_eq!(keysym_from_name("return", KEYSYM_NO_FLAGS), Keysym::NoSymbol);
+        assert_eq!(keysym_from_name("Ret\0urn", KEYSYM_NO_FLAGS), Keysym::NoSymbol);
     }
 }

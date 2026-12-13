@@ -6,8 +6,7 @@ use std::time::{Duration, Instant};
 
 use anyhow::{bail, Result};
 use ramulus_computer_linux::input::{
-    send_button_down, send_button_up, send_click_with_modifiers,
-    send_click_xtest_desktop_with_modifiers,
+    send_button_down, send_button_up, send_click_with_modifiers, send_click_xtest_desktop_with_modifiers,
 };
 use x11rb::connection::Connection;
 use x11rb::protocol::xproto::*;
@@ -40,10 +39,7 @@ fn input_window(conn: &RustConnection, parent: Window, x: i16) -> Result<Window>
     Ok(window)
 }
 
-fn button_events(
-    conn: &RustConnection,
-    expected: usize,
-) -> Result<Vec<(bool, ButtonPressEvent, Instant)>> {
+fn button_events(conn: &RustConnection, expected: usize) -> Result<Vec<(bool, ButtonPressEvent, Instant)>> {
     let deadline = Instant::now() + Duration::from_secs(3);
     let mut events = Vec::new();
     while events.len() < expected {
@@ -103,9 +99,7 @@ fn desktop_clicks_deliver_a_hold_and_release_modifiers() -> Result<()> {
                 assert!(gap_ms >= 40, "multi-click gap was only {gap_ms} ms");
             }
             let pointer = conn.query_pointer(root)?.reply()?;
-            assert!(!pointer
-                .mask
-                .intersects(KeyButMask::BUTTON1 | KeyButMask::CONTROL));
+            assert!(!pointer.mask.intersects(KeyButMask::BUTTON1 | KeyButMask::CONTROL));
         }
     }
     Ok(())
@@ -125,8 +119,7 @@ fn background_clicks_deliver_spaced_pairs_without_changing_focus() -> Result<()>
         // XSendEvent preserves the supplied timestamp (CURRENT_TIME), so observe
         // arrivals concurrently rather than claiming those zero timestamps prove timing.
         let events = std::thread::scope(|scope| -> Result<_> {
-            let sender = scope
-                .spawn(|| send_click_with_modifiers(u64::from(target), 50, 50, 5, 1, &modifiers));
+            let sender = scope.spawn(|| send_click_with_modifiers(u64::from(target), 50, 50, 5, 1, &modifiers));
             let events = button_events(&conn, 10);
             sender.join().expect("click sender panicked")?;
             events
@@ -141,11 +134,7 @@ fn background_clicks_deliver_spaced_pairs_without_changing_focus() -> Result<()>
         // Allow an occasional delayed observer wakeup; a buffered press/release
         // pair remains near zero for every click on the original implementation.
         holds.sort_unstable();
-        assert!(
-            holds[2] >= 20,
-            "background click median hold was only {} ms",
-            holds[2]
-        );
+        assert!(holds[2] >= 20, "background click median hold was only {} ms", holds[2]);
         assert_eq!(conn.get_input_focus()?.reply()?.focus, sentinel);
     }
     Ok(())
@@ -184,8 +173,6 @@ fn rejected_desktop_button_releases_preceding_modifiers() -> Result<()> {
     // This exercises partial acquisition without a production injection seam.
     assert!(send_click_xtest_desktop_with_modifiers(50, 50, 0, 1, &["ctrl"]).is_err());
     let pointer = conn.query_pointer(root)?.reply()?;
-    assert!(!pointer
-        .mask
-        .intersects(KeyButMask::BUTTON1 | KeyButMask::CONTROL));
+    assert!(!pointer.mask.intersects(KeyButMask::BUTTON1 | KeyButMask::CONTROL));
     Ok(())
 }

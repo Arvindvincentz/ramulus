@@ -70,6 +70,7 @@ pub fn is_broken_pipe_print_panic(message: &str) -> bool {
 /// Map a child's exit status to the status a shell would report, so the
 /// telemetry wrapper preserves a signal death such as `SIGPIPE` as `128 + n`
 /// instead of collapsing it to a generic failure.
+#[cfg(all(test, unix))]
 pub fn shell_exit_code(status: std::process::ExitStatus) -> i32 {
     if let Some(code) = status.code() {
         return code;

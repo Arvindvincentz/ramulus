@@ -160,10 +160,7 @@ pub(crate) enum NodeAttributes {
 /// `Ok(value)` (possibly null when no value exists) on success or benign
 /// errors, `Err(error)` on failures that indicate the application stopped
 /// answering (`kAXErrorCannotComplete`, `kAXErrorFailure`, etc.).
-unsafe fn copy_attribute_value_checked(
-    element: AXUIElementRef,
-    attr_name: &str,
-) -> Result<CFTypeRef, AXError> {
+unsafe fn copy_attribute_value_checked(element: AXUIElementRef, attr_name: &str) -> Result<CFTypeRef, AXError> {
     let attr = CFString::new(attr_name);
     let mut value: CFTypeRef = std::ptr::null();
     let error = AXUIElementCopyAttributeValue(element, attr.as_concrete_TypeRef(), &mut value);
@@ -194,9 +191,7 @@ impl NodeAttributes {
     pub(crate) unsafe fn read(element: AXUIElementRef, children: ChildrenRead) -> Self {
         let reply = match children {
             ChildrenRead::Batched => ATTRIBUTE_NAMES.with(|names| copy_multiple(element, names)),
-            ChildrenRead::Deferred => {
-                ATTRIBUTE_NAMES_WITHOUT_CHILDREN.with(|names| copy_multiple(element, names))
-            }
+            ChildrenRead::Deferred => ATTRIBUTE_NAMES_WITHOUT_CHILDREN.with(|names| copy_multiple(element, names)),
         };
         match reply {
             Reply::Values(values) => NodeAttributes::Batch(values),
@@ -269,9 +264,7 @@ impl NodeAttributes {
                     CFRelease(value);
                     return Ok(None);
                 }
-                Ok(Some(
-                    CFString::wrap_under_create_rule(value as _).to_string(),
-                ))
+                Ok(Some(CFString::wrap_under_create_rule(value as _).to_string()))
             }),
             NodeAttributes::Unanswered(_) => None,
             NodeAttributes::Batch(_) => string_value(self.raw(attr)?),
@@ -315,9 +308,7 @@ impl NodeAttributes {
                     return Ok(Some(b));
                 }
                 if type_id == CFNumber::type_id() {
-                    return Ok(CFNumber::wrap_under_create_rule(value as _)
-                        .to_f64()
-                        .map(|f| f != 0.0));
+                    return Ok(CFNumber::wrap_under_create_rule(value as _).to_f64().map(|f| f != 0.0));
                 }
                 CFRelease(value);
                 Ok(None)
@@ -330,9 +321,7 @@ impl NodeAttributes {
                     return Some(CFBoolean::wrap_under_get_rule(value as _).into());
                 }
                 if type_id == CFNumber::type_id() {
-                    return CFNumber::wrap_under_get_rule(value as _)
-                        .to_f64()
-                        .map(|f| f != 0.0);
+                    return CFNumber::wrap_under_get_rule(value as _).to_f64().map(|f| f != 0.0);
                 }
                 None
             }
@@ -403,11 +392,7 @@ impl NodeAttributes {
                     return Ok(None);
                 }
                 let mut point = [0.0_f64; 2];
-                let pos_ok = AXValueGetValue(
-                    pos as AXValueRef,
-                    kAXValueCGPointType,
-                    point.as_mut_ptr().cast(),
-                );
+                let pos_ok = AXValueGetValue(pos as AXValueRef, kAXValueCGPointType, point.as_mut_ptr().cast());
                 CFRelease(pos);
                 if !pos_ok {
                     return Ok(None);
@@ -417,11 +402,7 @@ impl NodeAttributes {
                     return Ok(None);
                 }
                 let mut size = [0.0_f64; 2];
-                let size_ok = AXValueGetValue(
-                    sz as AXValueRef,
-                    kAXValueCGSizeType,
-                    size.as_mut_ptr().cast(),
-                );
+                let size_ok = AXValueGetValue(sz as AXValueRef, kAXValueCGSizeType, size.as_mut_ptr().cast());
                 CFRelease(sz);
                 if !size_ok || size[0] < 1.0 || size[1] < 1.0 {
                     return Ok(None);
@@ -448,8 +429,7 @@ impl NodeAttributes {
         let Some(value) = self.raw(attr) else {
             return false;
         };
-        CFGetTypeID(value) == AXValueGetTypeID()
-            && AXValueGetValue(value as AXValueRef, kind, out.as_mut_ptr().cast())
+        CFGetTypeID(value) == AXValueGetTypeID() && AXValueGetValue(value as AXValueRef, kind, out.as_mut_ptr().cast())
     }
 
     /// Whether the batched read of `attr` came back as an error other than
@@ -459,9 +439,7 @@ impl NodeAttributes {
         let Some(value) = self.raw(attr) else {
             return false;
         };
-        if CFGetTypeID(value) != AXValueGetTypeID()
-            || AXValueGetType(value as AXValueRef) != AX_VALUE_AX_ERROR_TYPE
-        {
+        if CFGetTypeID(value) != AXValueGetTypeID() || AXValueGetType(value as AXValueRef) != AX_VALUE_AX_ERROR_TYPE {
             return false;
         }
         let mut error: AXError = kAXErrorSuccess;
@@ -504,20 +482,14 @@ impl NodeAttributes {
     /// # Safety
     ///
     /// `element` must be the element this reply was read from.
-    pub(crate) unsafe fn children_of(
-        &self,
-        element: AXUIElementRef,
-    ) -> (Vec<AXUIElementRef>, bool) {
+    pub(crate) unsafe fn children_of(&self, element: AXUIElementRef) -> (Vec<AXUIElementRef>, bool) {
         match self {
-            NodeAttributes::Batch(values)
-                if NodeAttr::Children.index() >= CFArrayGetCount(*values) =>
-            {
+            NodeAttributes::Batch(values) if NodeAttr::Children.index() >= CFArrayGetCount(*values) => {
                 let started = Instant::now();
                 match copy_children_checked(element) {
                     Ok(children) => (children, false),
                     Err(error) => {
-                        let timed_out =
-                            super::responsiveness::waited_out_timeout(error, started.elapsed());
+                        let timed_out = super::responsiveness::waited_out_timeout(error, started.elapsed());
                         (Vec::new(), timed_out)
                     }
                 }
@@ -588,12 +560,7 @@ enum Reply {
 
 unsafe fn copy_multiple(element: AXUIElementRef, names: &CFArray<CFString>) -> Reply {
     let mut values: CFArrayRef = std::ptr::null();
-    let error = AXUIElementCopyMultipleAttributeValues(
-        element,
-        names.as_concrete_TypeRef(),
-        0,
-        &mut values,
-    );
+    let error = AXUIElementCopyMultipleAttributeValues(element, names.as_concrete_TypeRef(), 0, &mut values);
     if error == kAXErrorSuccess && !values.is_null() {
         if CFArrayGetCount(values) == names.len() {
             return Reply::Values(values);
@@ -610,8 +577,7 @@ unsafe fn copy_multiple(element: AXUIElementRef, names: &CFArray<CFString>) -> R
 /// [`copy_string_attr`] of one batched slot: a CFString, empty included;
 /// anything else (an AXError value, kCFNull, a number) is `None`.
 unsafe fn string_value(value: CFTypeRef) -> Option<String> {
-    (CFGetTypeID(value) == CFString::type_id())
-        .then(|| CFString::wrap_under_get_rule(value as _).to_string())
+    (CFGetTypeID(value) == CFString::type_id()).then(|| CFString::wrap_under_get_rule(value as _).to_string())
 }
 
 /// [`copy_url_attr`] of one batched slot: a CFURL as its absolute string;
@@ -706,15 +672,11 @@ mod tests {
             unsupported as CFTypeRef,
             number.as_CFTypeRef(),
         ]);
-        let strings: [Option<String>; 4] =
-            unsafe { super::string_values(reply.as_concrete_TypeRef()) };
+        let strings: [Option<String>; 4] = unsafe { super::string_values(reply.as_concrete_TypeRef()) };
         unsafe { CFRelease(unsupported as CFTypeRef) };
         // A present-but-empty label stays distinct from a missing one, and a
         // non-string value is missing, exactly as `copy_string_attr` reads them.
-        assert_eq!(
-            strings,
-            [Some("Submit".into()), Some(String::new()), None, None]
-        );
+        assert_eq!(strings, [Some("Submit".into()), Some(String::new()), None, None]);
     }
 
     #[test]

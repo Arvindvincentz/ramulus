@@ -85,20 +85,16 @@ impl ExistingProfileGrant {
     /// The remote-debugging cleanup this grant owes when it ends, if the
     /// driver turned remote debugging on for it.
     pub fn setup_cleanup(&self) -> Option<ExistingProfileSetupRequest> {
-        self.cleanup_remote_debugging
-            .then_some(ExistingProfileSetupRequest {
-                pid: self.pid,
-                window_id: self.window_id,
-                browser: self.browser_product,
-            })
+        self.cleanup_remote_debugging.then_some(ExistingProfileSetupRequest {
+            pid: self.pid,
+            window_id: self.window_id,
+            browser: self.browser_product,
+        })
     }
 
     /// Whether this grant's generation is a holder of the pooled socket.
     pub fn holds_socket(&self) -> bool {
-        matches!(
-            self.attachment,
-            Attachment::Attached | Attachment::Parked { .. }
-        )
+        matches!(self.attachment, Attachment::Attached | Attachment::Parked { .. })
     }
 
     fn belongs_to(&self, session: &str) -> bool {
@@ -108,10 +104,7 @@ impl ExistingProfileGrant {
     fn expired(&self, now: Instant) -> bool {
         now.duration_since(self.last_used_at) > GRANT_IDLE_TTL
             || now.duration_since(self.created_at) > GRANT_ABSOLUTE_TTL
-            || self
-                .protected_consent
-                .as_ref()
-                .is_some_and(|grant| !grant.is_live())
+            || self.protected_consent.as_ref().is_some_and(|grant| !grant.is_live())
     }
 
     fn authorization_context_matches(&self) -> bool {
@@ -235,12 +228,7 @@ impl ExistingProfileGrants {
         grant
     }
 
-    pub fn lookup(
-        &self,
-        public_session: &str,
-        transport_session: Option<&str>,
-        pid: i64,
-    ) -> GrantLookup {
+    pub fn lookup(&self, public_session: &str, transport_session: Option<&str>, pid: i64) -> GrantLookup {
         let key = Self::key(public_session, transport_session, pid);
         let now = Instant::now();
         let mut registry = self.inner.lock().unwrap();
@@ -263,10 +251,9 @@ impl ExistingProfileGrants {
         pid: i64,
     ) -> Option<ExistingProfileGrant> {
         let mut registry = self.inner.lock().unwrap();
-        let mut removed =
-            registry
-                .live
-                .remove(&Self::key(public_session, transport_session, pid))?;
+        let mut removed = registry
+            .live
+            .remove(&Self::key(public_session, transport_session, pid))?;
         transfer_cleanup_ownership(&mut registry.live, &mut removed);
         Some(removed)
     }
@@ -301,8 +288,7 @@ impl ExistingProfileGrants {
         }
         let mut owed_cleanups = Vec::new();
         registry.ended.retain(|grant| {
-            let keep =
-                !(matches!(grant.attachment, Attachment::Expired) && grant.belongs_to(session));
+            let keep = !(matches!(grant.attachment, Attachment::Expired) && grant.belongs_to(session));
             if !keep {
                 owed_cleanups.push(grant.clone());
             }
@@ -345,15 +331,11 @@ impl ExistingProfileGrants {
     /// Drop the parked grants at `generations` once their holds are released.
     pub fn forget_parked(&self, generations: &[u64]) {
         self.inner.lock().unwrap().ended.retain(|grant| {
-            !(matches!(grant.attachment, Attachment::Parked { .. })
-                && generations.contains(&grant.generation))
+            !(matches!(grant.attachment, Attachment::Parked { .. }) && generations.contains(&grant.generation))
         });
     }
 
-    fn parked_where(
-        &self,
-        select: impl Fn(&ExistingProfileGrant) -> bool,
-    ) -> Vec<ExistingProfileGrant> {
+    fn parked_where(&self, select: impl Fn(&ExistingProfileGrant) -> bool) -> Vec<ExistingProfileGrant> {
         self.inner
             .lock()
             .unwrap()
@@ -550,24 +532,14 @@ mod tests {
             None,
         );
         let key = ExistingProfileGrants::key("public-a", Some("transport-a"), 42);
-        grants
-            .inner
-            .lock()
-            .unwrap()
-            .live
-            .get_mut(&key)
-            .unwrap()
-            .last_used_at = Instant::now() - GRANT_IDLE_TTL - Duration::from_secs(1);
+        grants.inner.lock().unwrap().live.get_mut(&key).unwrap().last_used_at =
+            Instant::now() - GRANT_IDLE_TTL - Duration::from_secs(1);
 
-        let GrantLookup::Expired(expired) = grants.lookup("public-a", Some("transport-a"), 42)
-        else {
+        let GrantLookup::Expired(expired) = grants.lookup("public-a", Some("transport-a"), 42) else {
             panic!("expired grant must be returned for socket cleanup");
         };
         assert_eq!(expired.generation, 1);
-        assert_eq!(
-            expired.endpoint_ws_url,
-            "ws://127.0.0.1:1/devtools/browser/x"
-        );
+        assert_eq!(expired.endpoint_ws_url, "ws://127.0.0.1:1/devtools/browser/x");
         assert!(matches!(
             grants.lookup("public-a", Some("transport-a"), 42),
             GrantLookup::Missing
@@ -606,8 +578,7 @@ mod tests {
         assert_eq!(ended.parked.len(), 1);
         assert!(ended.released.is_empty());
         assert!(!ended.parked[0].cleanup_remote_debugging);
-        let GrantLookup::Live(successor) = grants.lookup("public-b", Some("transport-b"), 42)
-        else {
+        let GrantLookup::Live(successor) = grants.lookup("public-b", Some("transport-b"), 42) else {
             panic!("successor grant must remain live");
         };
         assert!(successor.cleanup_remote_debugging);
@@ -651,8 +622,7 @@ mod tests {
         let ended = grants.end_session("transport-a");
         assert_eq!(ended.released.len(), 1);
         assert!(ended.released[0].cleanup_remote_debugging);
-        let GrantLookup::Live(reused_process) = grants.lookup("public-b", Some("transport-b"), 42)
-        else {
+        let GrantLookup::Live(reused_process) = grants.lookup("public-b", Some("transport-b"), 42) else {
             panic!("reused-pid grant must remain live");
         };
         assert!(!reused_process.cleanup_remote_debugging);
@@ -681,10 +651,7 @@ mod tests {
         let b = mint("session-b");
         assert_ne!(a, b, "sessions sharing one socket need distinct holders");
         let bumped = grants.bump_generation("session-a", None, 42, a).unwrap();
-        assert!(
-            bumped > b,
-            "a reconnect generation never collides with another session"
-        );
+        assert!(bumped > b, "a reconnect generation never collides with another session");
     }
 
     fn mint(grants: &ExistingProfileGrants, session: &str, cleanup: bool) -> ExistingProfileGrant {
@@ -820,10 +787,7 @@ mod tests {
             .is_none());
 
         let ended = grants.end_session("a");
-        assert!(
-            ended.parked.is_empty(),
-            "a grant without a socket never parks"
-        );
+        assert!(ended.parked.is_empty(), "a grant without a socket never parks");
         assert_eq!(ended.released.len(), 1);
     }
 
@@ -851,10 +815,7 @@ mod tests {
         grants.owe_cleanup(expired);
         let ended = grants.end_session("a");
         assert_eq!(ended.owed_cleanups.len(), 1);
-        assert!(matches!(
-            ended.owed_cleanups[0].attachment,
-            Attachment::Expired
-        ));
+        assert!(matches!(ended.owed_cleanups[0].attachment, Attachment::Expired));
     }
 
     #[test]
@@ -865,10 +826,7 @@ mod tests {
 
         let reattached = mint(&grants, "a", false);
         assert!(matches!(reattached.attachment, Attachment::Attached));
-        assert!(matches!(
-            live(&grants, "a").attachment,
-            Attachment::Attached
-        ));
+        assert!(matches!(live(&grants, "a").attachment, Attachment::Attached));
         assert!(
             grants.all_parked().is_empty(),
             "the replaced grant held no socket, so nothing parks"
@@ -890,10 +848,7 @@ mod tests {
         let ended = grants.end_session("a");
         assert_eq!(ended.owed_cleanups.len(), 1);
         assert_eq!(ended.owed_cleanups[0].generation, grant.generation);
-        assert!(matches!(
-            ended.owed_cleanups[0].attachment,
-            Attachment::Expired
-        ));
+        assert!(matches!(ended.owed_cleanups[0].attachment, Attachment::Expired));
         assert!(grants.end_session("a").owed_cleanups.is_empty());
     }
 
@@ -907,9 +862,7 @@ mod tests {
         assert_eq!(stale.code, BrowserRefusalCode::BrowserBindingStale);
 
         grants.needs_setup("a", None, 42, attached.generation, lost_endpoint());
-        let refused = grants
-            .bump_generation("a", None, 42, attached.generation)
-            .unwrap_err();
+        let refused = grants.bump_generation("a", None, 42, attached.generation).unwrap_err();
         assert_eq!(refused.code, BrowserRefusalCode::BrowserRequiresSetup);
         assert_eq!(
             live(&grants, "a").reconnect_attempts_remaining,
@@ -931,9 +884,6 @@ mod tests {
         assert!(grants.keep_in_use(&only_parked, now));
         assert!(!grants.keep_in_use(&only_parked, later));
         let both = std::collections::HashSet::from([parked.generation, attached.generation]);
-        assert!(
-            grants.keep_in_use(&both, later),
-            "an attached holder keeps it"
-        );
+        assert!(grants.keep_in_use(&both, later), "an attached holder keeps it");
     }
 }

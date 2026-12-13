@@ -39,22 +39,14 @@ pub(crate) fn managed_extension_policy(executable: &str) -> Option<String> {
     for name in EXTENSION_POLICIES {
         let key = CFString::new(name);
         // SAFETY: both arguments are live CFStrings for the whole call.
-        let forced = unsafe {
-            CFPreferencesAppValueIsForced(
-                key.as_concrete_TypeRef(),
-                application_id.as_concrete_TypeRef(),
-            )
-        } != 0;
+        let forced =
+            unsafe { CFPreferencesAppValueIsForced(key.as_concrete_TypeRef(), application_id.as_concrete_TypeRef()) }
+                != 0;
         if !forced {
             continue;
         }
         // SAFETY: as above; the result follows the Copy (create) rule.
-        let raw = unsafe {
-            CFPreferencesCopyAppValue(
-                key.as_concrete_TypeRef(),
-                application_id.as_concrete_TypeRef(),
-            )
-        };
+        let raw = unsafe { CFPreferencesCopyAppValue(key.as_concrete_TypeRef(), application_id.as_concrete_TypeRef()) };
         if raw.is_null() {
             continue;
         }
@@ -63,8 +55,7 @@ pub(crate) fn managed_extension_policy(executable: &str) -> Option<String> {
             policy.insert(name.to_owned(), value);
         }
     }
-    policy_forces_extensions(&Value::Object(policy))
-        .then(|| format!("managed preferences domain {domain}"))
+    policy_forces_extensions(&Value::Object(policy)).then(|| format!("managed preferences domain {domain}"))
 }
 
 /// The bundle identifier of the app whose executable is `executable`.
@@ -140,15 +131,9 @@ mod tests {
     #[test]
     fn edge_reads_its_policy_from_the_edge_domain() {
         assert_eq!(policy_domain("com.google.Chrome"), "com.google.Chrome");
-        assert_eq!(
-            policy_domain("org.chromium.Chromium"),
-            "org.chromium.Chromium"
-        );
+        assert_eq!(policy_domain("org.chromium.Chromium"), "org.chromium.Chromium");
         assert_eq!(policy_domain("com.microsoft.edgemac"), "com.microsoft.Edge");
-        assert_eq!(
-            policy_domain("com.microsoft.edgemac.Beta"),
-            "com.microsoft.Edge.Beta"
-        );
+        assert_eq!(policy_domain("com.microsoft.edgemac.Beta"), "com.microsoft.Edge.Beta");
     }
 
     #[test]

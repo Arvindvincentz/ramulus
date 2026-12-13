@@ -22,8 +22,7 @@ use crate::{
     protocol::{Content, ToolResult},
     recording::{now_ms, RecordingSession},
     recording_tools::{
-        GetRecordingStateTool, ReplayRegistrySlot, ReplayTrajectoryTool, StartRecordingTool,
-        StopRecordingTool,
+        GetRecordingStateTool, ReplayRegistrySlot, ReplayTrajectoryTool, StartRecordingTool, StopRecordingTool,
     },
 };
 
@@ -222,9 +221,7 @@ fn desktop_lane() -> &'static DesktopLane {
 }
 
 fn lock_state(state: &Mutex<LaneState>) -> std::sync::MutexGuard<'_, LaneState> {
-    state
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
+    state.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
 impl DesktopLane {
@@ -330,10 +327,7 @@ impl DesktopCall {
     /// Run `action` as the desktop action holding this lane, so that
     /// [`DesktopLease::current`] returns it.
     pub async fn scope<F: std::future::Future>(&self, action: F) -> F::Output {
-        let lease = self
-            .0
-            .clone()
-            .expect("a call holds its lease until it drops");
+        let lease = self.0.clone().expect("a call holds its lease until it drops");
         DESKTOP_LEASE.scope(lease, action).await
     }
 }
@@ -439,8 +433,7 @@ impl ToolDef {
         // clients discard our refusal message in favour of a schema error.
         // The `tools/call` boundary answers from the same lookup, so what a
         // client is promised and what it is held to cannot drift.
-        if let Some(output_schema) = ramulus_computer_contract::advertised_tool_output_schema(&self.name)
-        {
+        if let Some(output_schema) = ramulus_computer_contract::advertised_tool_output_schema(&self.name) {
             entry
                 .as_object_mut()
                 .expect("tool list entry is an object")
@@ -481,11 +474,7 @@ fn unknown_argument(def: &ToolDef, args: &Value) -> Option<String> {
                 .collect()
         })
         .unwrap_or_default();
-    let noun = if unknown.len() == 1 {
-        "argument"
-    } else {
-        "arguments"
-    };
+    let noun = if unknown.len() == 1 { "argument" } else { "arguments" };
     let hint = if name_targeted {
         format!(
             ". To target by role/name/app/window, send the same arguments as one run_steps \
@@ -706,17 +695,12 @@ fn normalize_key_args(tool_name: &str, args: &mut Value) {
     };
     match tool_name {
         "press_key" => {
-            let Some(key) = arguments
-                .get("key")
-                .and_then(Value::as_str)
-                .map(str::to_owned)
-            else {
+            let Some(key) = arguments.get("key").and_then(Value::as_str).map(str::to_owned) else {
                 return;
             };
             let mut key = key.trim().to_owned();
             if key.chars().count() > 1 && key.contains('+') && !key.ends_with('+') {
-                let parts: Vec<String> =
-                    key.split('+').map(|part| part.trim().to_owned()).collect();
+                let parts: Vec<String> = key.split('+').map(|part| part.trim().to_owned()).collect();
                 if parts.iter().all(|part| !part.is_empty()) {
                     let (modifiers, last) = parts.split_at(parts.len() - 1);
                     let existing = arguments
@@ -807,12 +791,10 @@ fn normalize_scroll_args(tool_name: &str, args: &mut Value) -> Result<(), String
             ))
         }
         (false, false) => {
-            return Err(
-                "dx and dy are both 0, so there is nothing to scroll. Pass direction \
+            return Err("dx and dy are both 0, so there is nothing to scroll. Pass direction \
                  (up, down, left or right) and amount (wheel notches). To hover without \
                  scrolling, use move_cursor."
-                    .to_owned(),
-            )
+                .to_owned())
         }
         (false, true) => (if dy > 0.0 { "down" } else { "up" }, dy),
         (true, false) => (if dx > 0.0 { "right" } else { "left" }, dx),
@@ -825,9 +807,7 @@ fn normalize_scroll_args(tool_name: &str, args: &mut Value) -> Result<(), String
     };
     let notches = notches.round().clamp(1.0, SCROLL_MAX_NOTCHES) as u64;
     arguments.insert("direction".to_owned(), Value::String(direction.to_owned()));
-    arguments
-        .entry("amount")
-        .or_insert_with(|| serde_json::json!(notches));
+    arguments.entry("amount").or_insert_with(|| serde_json::json!(notches));
     Ok(())
 }
 
@@ -841,9 +821,7 @@ fn normalize_zoom_args(tool_name: &str, args: &mut Value) {
     let Some(arguments) = args.as_object_mut() else {
         return;
     };
-    for key in [
-        "x1", "y1", "x2", "y2", "x", "y", "width", "height", "w", "h",
-    ] {
+    for key in ["x1", "y1", "x2", "y2", "x", "y", "width", "height", "w", "h"] {
         if let Some(number) = arguments
             .get(key)
             .and_then(Value::as_str)
@@ -859,11 +837,8 @@ fn normalize_zoom_args(tool_name: &str, args: &mut Value) {
             }
         }
     }
-    let num = |arguments: &serde_json::Map<String, Value>, key: &str| {
-        arguments.get(key).and_then(Value::as_f64)
-    };
-    for (origin, extent, first, second) in [("x", "width", "x1", "x2"), ("y", "height", "y1", "y2")]
-    {
+    let num = |arguments: &serde_json::Map<String, Value>, key: &str| arguments.get(key).and_then(Value::as_f64);
+    for (origin, extent, first, second) in [("x", "width", "x1", "x2"), ("y", "height", "y1", "y2")] {
         if arguments.contains_key(first) || arguments.contains_key(second) {
             continue;
         }
@@ -906,11 +881,7 @@ pub(crate) fn advertised_runtime_input_schema(tool_name: &str, schema: &Value) -
         return schema;
     }
     if let Some(portable) = ramulus_computer_contract::tool_contract(tool_name) {
-        if let Some(portable_properties) = portable
-            .input_schema
-            .get("properties")
-            .and_then(Value::as_object)
-        {
+        if let Some(portable_properties) = portable.input_schema.get("properties").and_then(Value::as_object) {
             if let Some(field_schema) = portable_properties.get("target") {
                 properties.insert("target".into(), field_schema.clone());
             }
@@ -933,10 +904,7 @@ pub const LEGACY_CONFIG_KEY: &str = "experimental_script";
 
 /// The current name of a renamed tool, or `None` when `name` is not an old name.
 pub fn renamed_tool(name: &str) -> Option<&'static str> {
-    RENAMED_TOOLS
-        .iter()
-        .find(|(old, _)| *old == name)
-        .map(|(_, new)| *new)
+    RENAMED_TOOLS.iter().find(|(old, _)| *old == name).map(|(_, new)| *new)
 }
 
 fn deprecated_name_note(old: &str, new: &str) -> String {
@@ -1052,11 +1020,7 @@ pub fn default_capabilities_for(tool_name: &str) -> Vec<String> {
         // surface in PR #1692 — get_window_state's vision capture mode
         // is the canonical screenshot path. `zoom` returns a JPEG of
         // a window region, so it claims screen.capture.region.
-        "zoom" => &[
-            "screen.capture",
-            "screen.capture.window",
-            "screen.capture.region",
-        ],
+        "zoom" => &["screen.capture", "screen.capture.window", "screen.capture.region"],
         // ── accessibility / window state ─────────────────────────────
         "get_accessibility_tree" => &["accessibility.tree", "accessibility.tree.structured"],
         "get_window_state" => &[
@@ -1246,10 +1210,7 @@ pub struct ProtectedResourceScopeError {
 
 impl From<String> for ProtectedResourceScopeError {
     fn from(message: String) -> Self {
-        Self {
-            code: None,
-            message,
-        }
+        Self { code: None, message }
     }
 }
 
@@ -1292,11 +1253,7 @@ pub trait Tool: Send + Sync {
     /// resources. The default is deliberately conservative: caller arguments
     /// never establish ownership, and an adapter may skip protected consent
     /// only when the concrete tool can prove it from runtime-owned state.
-    async fn protected_resource_ownership(
-        &self,
-        _adapter_id: &str,
-        _args: &Value,
-    ) -> ProtectedResourceOwnership {
+    async fn protected_resource_ownership(&self, _adapter_id: &str, _args: &Value) -> ProtectedResourceOwnership {
         ProtectedResourceOwnership::UserOwned
     }
 
@@ -1388,11 +1345,7 @@ impl TrustedInvocationEvidence {
                 == Some(true);
             evidence.input_origin = arguments
                 .remove(crate::agent_cursor::INPUT_ORIGIN_ARG)
-                .and_then(|value| {
-                    value
-                        .as_str()
-                        .and_then(crate::agent_cursor::InputOrigin::parse)
-                });
+                .and_then(|value| value.as_str().and_then(crate::agent_cursor::InputOrigin::parse));
             evidence.disallow_foreground = arguments
                 .remove(DISALLOW_FOREGROUND_ARG)
                 .and_then(|value| value.as_bool())
@@ -1420,11 +1373,7 @@ impl TrustedInvocationEvidence {
         };
         if let Some(key) = ["session", "_session_id", "cursor_id"]
             .into_iter()
-            .find_map(|key| {
-                args.get(key)
-                    .and_then(Value::as_str)
-                    .filter(|v| !v.is_empty())
-            })
+            .find_map(|key| args.get(key).and_then(Value::as_str).filter(|v| !v.is_empty()))
         {
             crate::agent_cursor::set_input_origin(key, origin);
         }
@@ -1441,9 +1390,7 @@ impl TrustedInvocationEvidence {
         DispatchIdentity::resolve(
             RuntimeScope::new(context.runtime_scope_key()),
             self.session_id.as_deref(),
-            self.transport_session_id
-                .as_deref()
-                .or(context.transport_session()),
+            self.transport_session_id.as_deref().or(context.transport_session()),
             public_args,
             session_selecting_tool(tool_name),
         )
@@ -1529,49 +1476,44 @@ impl ToolRegistry {
     ) -> Self {
         let capture_service = Arc::new(crate::capture_runtime::CaptureService::default());
         let approval_broker = Arc::new(crate::consent::ApprovalBroker::new(provider));
-        let protected_resource_grants = Arc::new(crate::consent::ProtectedResourceGrants::new(
-            approval_broker.clone(),
-        ));
-        let protected_resource_ownership =
-            Arc::new(crate::consent::ProtectedResourceOwnershipStore::default());
+        let protected_resource_grants = Arc::new(crate::consent::ProtectedResourceGrants::new(approval_broker.clone()));
+        let protected_resource_ownership = Arc::new(crate::consent::ProtectedResourceOwnershipStore::default());
         let weak_grants = Arc::downgrade(&protected_resource_grants);
         let weak_ownership = Arc::downgrade(&protected_resource_ownership);
         let weak_captures = Arc::downgrade(&capture_service);
         let guard_store = Arc::new(crate::fast_path::store::GuardStore::new());
         let weak_guard_store = Arc::downgrade(&guard_store);
-        let session_end_hook =
-            crate::session::register_scoped_session_end_hook(move |session_id| {
-                crate::agent_cursor::forget_input_origin(session_id);
-                // An idle sweep only pauses a session: the same label can be
-                // started again and still owns what it launched. A later
-                // terminal end reruns this hook and drops it.
-                if let Some(ownership) = weak_ownership.upgrade().filter(|_| {
-                    crate::session::session_end_reason(session_id)
-                        != Some(crate::session::SessionEndReason::IdleTimeout)
-                }) {
-                    ownership.remove_session(session_id);
-                }
-                if let Some(captures) = weak_captures.upgrade() {
-                    captures.retire_session_id(session_id);
-                }
-                if let Some(guard_store) = weak_guard_store.upgrade() {
-                    guard_store.retire_session(session_id);
-                }
-                let Some(grants) = weak_grants.upgrade() else {
-                    return;
-                };
-                let revoked = grants.revoke_session(session_id);
-                if revoked.is_empty() {
-                    return;
-                }
-                if let Ok(runtime) = tokio::runtime::Handle::try_current() {
-                    runtime.spawn(async move {
-                        for grant in revoked {
-                            grants.broker().revoke(&grant).await;
-                        }
-                    });
-                }
-            });
+        let session_end_hook = crate::session::register_scoped_session_end_hook(move |session_id| {
+            crate::agent_cursor::forget_input_origin(session_id);
+            // An idle sweep only pauses a session: the same label can be
+            // started again and still owns what it launched. A later
+            // terminal end reruns this hook and drops it.
+            if let Some(ownership) = weak_ownership.upgrade().filter(|_| {
+                crate::session::session_end_reason(session_id) != Some(crate::session::SessionEndReason::IdleTimeout)
+            }) {
+                ownership.remove_session(session_id);
+            }
+            if let Some(captures) = weak_captures.upgrade() {
+                captures.retire_session_id(session_id);
+            }
+            if let Some(guard_store) = weak_guard_store.upgrade() {
+                guard_store.retire_session(session_id);
+            }
+            let Some(grants) = weak_grants.upgrade() else {
+                return;
+            };
+            let revoked = grants.revoke_session(session_id);
+            if revoked.is_empty() {
+                return;
+            }
+            if let Ok(runtime) = tokio::runtime::Handle::try_current() {
+                runtime.spawn(async move {
+                    for grant in revoked {
+                        grants.broker().revoke(&grant).await;
+                    }
+                });
+            }
+        });
         let recording = Arc::new(RecordingSession::new());
         let weak_recording = Arc::downgrade(&recording);
         let recording_state_reader =
@@ -1642,9 +1584,7 @@ impl ToolRegistry {
         self.protected_resource_grants.clone()
     }
 
-    pub fn protected_resource_ownership(
-        &self,
-    ) -> Arc<crate::consent::ProtectedResourceOwnershipStore> {
+    pub fn protected_resource_ownership(&self) -> Arc<crate::consent::ProtectedResourceOwnershipStore> {
         self.protected_resource_ownership.clone()
     }
 
@@ -1663,10 +1603,7 @@ impl ToolRegistry {
         )
     }
 
-    async fn attest_process_fingerprint(
-        &self,
-        pid: i64,
-    ) -> Option<crate::browser::ProcessFingerprint> {
+    async fn attest_process_fingerprint(&self, pid: i64) -> Option<crate::browser::ProcessFingerprint> {
         let tool = self.tools.get("kill_app")?;
         let scope = tool
             .protected_resource_scope("process_control", &serde_json::json!({"pid": pid}))
@@ -1723,30 +1660,20 @@ impl ToolRegistry {
         name == "type_text_chars" || self.tools.contains_key(renamed_tool(name).unwrap_or(name))
     }
 
-    pub fn retain_session_end_hook(
-        &mut self,
-        registration: crate::session::SessionEndHookRegistration,
-    ) {
+    pub fn retain_session_end_hook(&mut self, registration: crate::session::SessionEndHookRegistration) {
         self.session_end_hooks.push(registration);
     }
 
-    pub fn retain_session_revive_hook(
-        &mut self,
-        registration: crate::session::SessionReviveHookRegistration,
-    ) {
+    pub fn retain_session_revive_hook(&mut self, registration: crate::session::SessionReviveHookRegistration) {
         self.session_revive_hooks.push(registration);
     }
 
-    pub fn retain_cursor_outcome_reader(
-        &mut self,
-        registration: crate::session::CursorOutcomeReaderRegistration,
-    ) {
+    pub fn retain_cursor_outcome_reader(&mut self, registration: crate::session::CursorOutcomeReaderRegistration) {
         self.cursor_outcome_readers.push(registration);
     }
 
     pub fn retain_runtime_cleanup(&mut self, cleanup: impl FnOnce() + Send + Sync + 'static) {
-        self.runtime_cleanups
-            .push(RuntimeCleanup(Some(Box::new(cleanup))));
+        self.runtime_cleanups.push(RuntimeCleanup(Some(Box::new(cleanup))));
     }
 
     /// Register the four platform-independent recording/replay tools.
@@ -1756,9 +1683,7 @@ impl ToolRegistry {
         self.register(Box::new(StartRecordingTool::new(session.clone())));
         self.register(Box::new(StopRecordingTool::new(session.clone())));
         self.register(Box::new(GetRecordingStateTool::new(session)));
-        self.register(Box::new(ReplayTrajectoryTool::new(
-            self.replay_registry.clone(),
-        )));
+        self.register(Box::new(ReplayTrajectoryTool::new(self.replay_registry.clone())));
         self.register(Box::new(crate::recording_tools::InstallFfmpegTool));
     }
 
@@ -1766,9 +1691,7 @@ impl ToolRegistry {
     /// read-only agent tools. Lifecycle mutation remains daemon-private.
     pub fn register_history_tools(&mut self, manager: Arc<crate::history::HistoryManager>) {
         self.history = Some(manager.clone());
-        self.register(Box::new(crate::history::HistoryStatusTool::new(
-            manager.clone(),
-        )));
+        self.register(Box::new(crate::history::HistoryStatusTool::new(manager.clone())));
         self.register(Box::new(crate::history::HistoryQueryTool::new(manager)));
     }
 
@@ -1781,9 +1704,7 @@ impl ToolRegistry {
     /// the legacy capture-scope readers). Call alongside
     /// `register_recording_tools` from each platform's `register_all`.
     pub fn register_session_tools(&mut self) {
-        use crate::session_tools::{
-            EndSessionTool, GetSessionTool, ListSessionsTool, StartSessionTool,
-        };
+        use crate::session_tools::{EndSessionTool, GetSessionTool, ListSessionsTool, StartSessionTool};
         self.register(Box::new(StartSessionTool));
         self.register(Box::new(GetSessionTool));
         self.register(Box::new(ListSessionsTool));
@@ -1931,12 +1852,7 @@ impl ToolRegistry {
         self.invoke_in_process(name, args, true).await
     }
 
-    async fn invoke_in_process(
-        &self,
-        name: &str,
-        args: Value,
-        native_window_pixels: bool,
-    ) -> ToolResult {
+    async fn invoke_in_process(&self, name: &str, args: Value, native_window_pixels: bool) -> ToolResult {
         if let Ok(context) = DISPATCH_AUTHORIZATION_CONTEXT.try_with(Arc::clone) {
             let mut args = args;
             let mut evidence = DISPATCH_TRUSTED_INVOCATION_EVIDENCE
@@ -1957,28 +1873,18 @@ impl ToolRegistry {
                     .is_some_and(|session| session != bound_session)
                 {
                     return permission_denied_result(
-                        "nested action session does not match the bound authorization context"
-                            .to_owned(),
+                        "nested action session does not match the bound authorization context".to_owned(),
                     );
                 }
-                arguments.insert(
-                    "session".to_owned(),
-                    Value::String(bound_session.to_owned()),
-                );
+                arguments.insert("session".to_owned(), Value::String(bound_session.to_owned()));
             }
-            return self
-                .invoke_authorized(name, args, context.as_ref(), &evidence)
-                .await;
+            return self.invoke_authorized(name, args, context.as_ref(), &evidence).await;
         }
         let context = match crate::session_authorization::configured_registry()
             .and_then(|registry| registry.legacy_context())
         {
             Ok(context) => context,
-            Err(error) => {
-                return permission_denied_result(format!(
-                    "authorization configuration is invalid: {error}"
-                ))
-            }
+            Err(error) => return permission_denied_result(format!("authorization configuration is invalid: {error}")),
         };
         let evidence = TrustedInvocationEvidence {
             native_window_pixels,
@@ -1992,21 +1898,15 @@ impl ToolRegistry {
     /// reserved fields before adding its own transport evidence.
     #[doc(hidden)]
     pub async fn invoke_from_trusted_adapter(&self, name: &str, args: Value) -> ToolResult {
-        self.invoke_from_trusted_adapter_in_process(name, args, false)
-            .await
+        self.invoke_from_trusted_adapter_in_process(name, args, false).await
     }
 
     /// [`Self::invoke_from_trusted_adapter`] for an in-process host whose
     /// window-relative pixels are native window pixels; see
     /// [`Self::invoke_with_native_window_pixels`].
     #[doc(hidden)]
-    pub async fn invoke_from_trusted_adapter_with_native_window_pixels(
-        &self,
-        name: &str,
-        args: Value,
-    ) -> ToolResult {
-        self.invoke_from_trusted_adapter_in_process(name, args, true)
-            .await
+    pub async fn invoke_from_trusted_adapter_with_native_window_pixels(&self, name: &str, args: Value) -> ToolResult {
+        self.invoke_from_trusted_adapter_in_process(name, args, true).await
     }
 
     async fn invoke_from_trusted_adapter_in_process(
@@ -2021,11 +1921,7 @@ impl ToolRegistry {
             .and_then(|registry| registry.legacy_context())
         {
             Ok(context) => context,
-            Err(error) => {
-                return permission_denied_result(format!(
-                    "authorization configuration is invalid: {error}"
-                ))
-            }
+            Err(error) => return permission_denied_result(format!("authorization configuration is invalid: {error}")),
         };
         self.invoke_with_context_and_evidence(name, args, context, evidence)
             .await
@@ -2042,13 +1938,8 @@ impl ToolRegistry {
         args: Value,
         context: Arc<crate::session_authorization::EffectiveAuthorizationContext>,
     ) -> ToolResult {
-        self.invoke_with_context_and_evidence(
-            name,
-            args,
-            context,
-            TrustedInvocationEvidence::default(),
-        )
-        .await
+        self.invoke_with_context_and_evidence(name, args, context, TrustedInvocationEvidence::default())
+            .await
     }
 
     #[doc(hidden)]
@@ -2095,10 +1986,7 @@ impl ToolRegistry {
             "pid": args.get("pid"),
             "window_id": args.get("window_id"),
         });
-        let session = args
-            .get("session")
-            .and_then(Value::as_str)
-            .map(str::to_owned);
+        let session = args.get("session").and_then(Value::as_str).map(str::to_owned);
         let in_batch = crate::step_pacing::in_batch();
         let tool = match name {
             "type_text_chars" => "type_text",
@@ -2114,11 +2002,8 @@ impl ToolRegistry {
             .flatten();
         let mut result = match wait {
             Ok(wait) => {
-                crate::post_action_wait::scope(
-                    wait,
-                    self.invoke_authorized_unannotated(name, args, context, evidence),
-                )
-                .await
+                crate::post_action_wait::scope(wait, self.invoke_authorized_unannotated(name, args, context, evidence))
+                    .await
             }
             Err((message, structured)) => ToolResult::error(message).with_structured(structured),
         };
@@ -2133,8 +2018,7 @@ impl ToolRegistry {
             if let Some(session) = session.as_deref() {
                 read["session"] = Value::String(session.to_owned());
             }
-            let delta =
-                Box::pin(self.invoke_authorized("get_window_state", read, context, evidence)).await;
+            let delta = Box::pin(self.invoke_authorized("get_window_state", read, context, evidence)).await;
             crate::fast_path::wire::attach_delta(&mut result, delta);
         }
         crate::recovery_hint::annotate(tool, &seed, &mut result);
@@ -2193,14 +2077,12 @@ impl ToolRegistry {
         // protected-resource fingerprints, replay rewrites), so refuse other
         // shapes here instead of panicking the dispatcher on a caller's input.
         if !args.is_object() {
-            return ToolResult::error(format!(
-                "{resolved_name}: invalid arguments: expected a JSON object"
-            ))
-            .with_structured(serde_json::json!({
-                "code": "invalid_arguments",
-                "tool": resolved_name,
-                "detail": "arguments must be a JSON object",
-            }));
+            return ToolResult::error(format!("{resolved_name}: invalid arguments: expected a JSON object"))
+                .with_structured(serde_json::json!({
+                    "code": "invalid_arguments",
+                    "tool": resolved_name,
+                    "detail": "arguments must be a JSON object",
+                }));
         }
 
         // Normalize deprecated public argument spellings before any policy,
@@ -2208,17 +2090,14 @@ impl ToolRegistry {
         coerce_string_scalars(&tool.def().input_schema, &mut args);
         normalize_delivery_mode_args(tool.def(), &mut args);
         if let Err(detail) = normalize_argument_aliases(resolved_name, &mut args) {
-            return ToolResult::error(format!("{resolved_name}: {detail}")).with_structured(
-                serde_json::json!({
-                    "code": "invalid_arguments",
-                    "tool": resolved_name,
-                    "detail": detail,
-                }),
-            );
+            return ToolResult::error(format!("{resolved_name}: {detail}")).with_structured(serde_json::json!({
+                "code": "invalid_arguments",
+                "tool": resolved_name,
+                "detail": detail,
+            }));
         }
         let unknown_argument = unknown_argument(tool.def(), &args);
-        if let Err(result) = crate::action_target::normalize_action_target(resolved_name, &mut args)
-        {
+        if let Err(result) = crate::action_target::normalize_action_target(resolved_name, &mut args) {
             return result;
         }
         if let Err(result) = crate::action_target::enforce_delivery_target(resolved_name, &args) {
@@ -2229,19 +2108,14 @@ impl ToolRegistry {
                 .get("delivery_mode")
                 .and_then(Value::as_str)
                 .is_some_and(|mode| mode.eq_ignore_ascii_case("foreground"));
-            let requested_fallback = args
-                .get("foreground_fallback")
-                .and_then(Value::as_bool)
-                == Some(true);
+            let requested_fallback = args.get("foreground_fallback").and_then(Value::as_bool) == Some(true);
             if requested_fg || requested_fallback {
-                return ToolResult::error(
-                    "foreground delivery is disallowed by Computer isolation policy",
-                )
-                .with_structured(serde_json::json!({
-                    "ok": false,
-                    "code": "isolation_denied",
-                    "tool": resolved_name,
-                }));
+                return ToolResult::error("foreground delivery is disallowed by Computer isolation policy")
+                    .with_structured(serde_json::json!({
+                        "ok": false,
+                        "code": "isolation_denied",
+                        "tool": resolved_name,
+                    }));
             }
         }
 
@@ -2254,9 +2128,7 @@ impl ToolRegistry {
         // Transports may still reject earlier for defense in depth, but those
         // checks must remain side-effect free. Active consent/grant adapters
         // run only downstream of this boundary so a call cannot prompt twice.
-        if let Err(error) =
-            crate::authorization::authorize_tool_call_with_context(resolved_name, &args, context)
-        {
+        if let Err(error) = crate::authorization::authorize_tool_call_with_context(resolved_name, &args, context) {
             return permission_denied_result(error.to_string());
         }
 
@@ -2276,16 +2148,12 @@ impl ToolRegistry {
             // recreated at lifecycle admission below; every other ended
             // episode refuses with the recovery that actually applies to its
             // identity.
-            if !matches!(resolved_name, "start_session" | "end_session")
-                && crate::session::is_session_ended(session)
-            {
+            if !matches!(resolved_name, "start_session" | "end_session") && crate::session::is_session_ended(session) {
                 let refusal = match crate::session::next_call_refusal(session, owner) {
                     None => None,
                     // A closed transport can neither restart the label nor
                     // pick a new one.
-                    Some(crate::session::DispatchRefusal::TransportClosed) => {
-                        Some(transport_closed_refusal())
-                    }
+                    Some(crate::session::DispatchRefusal::TransportClosed) => Some(transport_closed_refusal()),
                     Some(_) => Some(session_ended_refusal(identity.public_label())),
                 };
                 if let Some(mut result) = refusal {
@@ -2299,38 +2167,29 @@ impl ToolRegistry {
         // rejected action has no before/after evidence and must not leave a
         // pending recorder entry behind.
         if let Err(violation) = crate::capture_scope::enforce_tool(resolved_name, &args) {
-            let structured =
-                violation.as_json(args.get("session").and_then(Value::as_str).unwrap_or(""));
+            let structured = violation.as_json(args.get("session").and_then(Value::as_str).unwrap_or(""));
             let mut result = ToolResult::error(violation.message).with_structured(structured);
             restore_public_runtime_result(&mut result, runtime_prefix);
             return result;
         }
 
-        let active_adapters =
-            crate::authorization::enforcement_adapters_for_call(resolved_name, &public_args);
+        let active_adapters = crate::authorization::enforcement_adapters_for_call(resolved_name, &public_args);
         let has_adapter = |id: &str| active_adapters.iter().any(|adapter| adapter.id == id);
         let current_process_fingerprint = if has_adapter("process_control") {
-            match tool
-                .protected_resource_scope("process_control", &public_args)
-                .await
-            {
-                Ok(Some(scope)) => serde_json::from_value::<crate::browser::ProcessFingerprint>(
-                    scope["fingerprint"].clone(),
-                )
-                .ok(),
+            match tool.protected_resource_scope("process_control", &public_args).await {
+                Ok(Some(scope)) => {
+                    serde_json::from_value::<crate::browser::ProcessFingerprint>(scope["fingerprint"].clone()).ok()
+                }
                 Ok(None) | Err(_) => None,
             }
         } else {
             None
         };
         let process_ownership_key = process_ownership_key(&identity);
-        let runtime_proves_driver_owned =
-            current_process_fingerprint
-                .as_ref()
-                .is_some_and(|fingerprint| {
-                    self.protected_resource_ownership
-                        .reprove_driver_owned_process(&process_ownership_key, fingerprint)
-                });
+        let runtime_proves_driver_owned = current_process_fingerprint.as_ref().is_some_and(|fingerprint| {
+            self.protected_resource_ownership
+                .reprove_driver_owned_process(&process_ownership_key, fingerprint)
+        });
 
         if context.mode() == crate::authorization::PermissionMode::Standard
             && has_adapter("process_control")
@@ -2343,8 +2202,7 @@ impl ToolRegistry {
         }
         if runtime_proves_driver_owned {
             if let Some(fingerprint) = current_process_fingerprint.as_ref() {
-                args["_protected_process_fingerprint"] =
-                    serde_json::to_value(fingerprint).unwrap_or(Value::Null);
+                args["_protected_process_fingerprint"] = serde_json::to_value(fingerprint).unwrap_or(Value::Null);
             }
         }
 
@@ -2401,10 +2259,7 @@ impl ToolRegistry {
         }
 
         if let Some(detail) = unknown_argument {
-            return protected_refusal(
-                "invalid_arguments",
-                &format!("{resolved_name}: unknown {detail}"),
-            );
+            return protected_refusal("invalid_arguments", &format!("{resolved_name}: unknown {detail}"));
         }
         let planned_revision = if crate::ui_tree_revision::accepts(resolved_name) {
             let revision = match crate::ui_tree_revision::parse(resolved_name, &args) {
@@ -2422,9 +2277,7 @@ impl ToolRegistry {
         // Admit the call into its session before any resource adapter can ask
         // a person, so a call waiting on consent counts as in flight: neither
         // `end_session` nor the idle sweep ends the episode under it.
-        let lifecycle_dispatch = if session_requiring_tool(resolved_name)
-            && resolved_name != "start_session"
-        {
+        let lifecycle_dispatch = if session_requiring_tool(resolved_name) && resolved_name != "start_session" {
             let (Some(session_id), Some(owner)) = (identity.lifecycle(), identity.owner()) else {
                 return protected_refusal(
                     "session_unavailable",
@@ -2524,9 +2377,7 @@ impl ToolRegistry {
             platform_args(&mut args, &identity, context, evidence);
         }
         let recording_args = recording_args_for(resolved_name, &public_args);
-        if has_adapter("desktop_input")
-            && (!runtime_proves_driver_owned || context.capability_manifest().is_some())
-        {
+        if has_adapter("desktop_input") && (!runtime_proves_driver_owned || context.capability_manifest().is_some()) {
             if let Err(error) = self
                 .authorize_desktop_input(resolved_name, &public_args, context, &identity)
                 .await
@@ -2610,9 +2461,7 @@ impl ToolRegistry {
                 return refusal;
             }
         }
-        if has_adapter("process_control")
-            && (!runtime_proves_driver_owned || context.capability_manifest().is_some())
-        {
+        if has_adapter("process_control") && (!runtime_proves_driver_owned || context.capability_manifest().is_some()) {
             let approved_scope = match self
                 .authorize_attested_resource(
                     tool.as_ref(),
@@ -2658,15 +2507,8 @@ impl ToolRegistry {
 
         // An end that arrived while the person decided, or while another
         // adapter ran, wins: the call was admitted but never acts.
-        if lifecycle_dispatch.is_some()
-            && identity
-                .lifecycle()
-                .is_some_and(crate::session::is_session_ending)
-        {
-            return protected_refusal(
-                "session_ended",
-                crate::session::DispatchRefusal::Ending.message(),
-            );
+        if lifecycle_dispatch.is_some() && identity.lifecycle().is_some_and(crate::session::is_session_ending) {
+            return protected_refusal("session_ended", crate::session::DispatchRefusal::Ending.message());
         }
 
         // A queued text mutation can become stale while another agent is
@@ -2685,9 +2527,8 @@ impl ToolRegistry {
         }
 
         if let Err(phase) = context.commit_authorized_dispatch() {
-            return authorization_phase_refusal(phase).unwrap_or_else(|| {
-                permission_denied_result("authorization context is not active".to_owned())
-            });
+            return authorization_phase_refusal(phase)
+                .unwrap_or_else(|| permission_denied_result("authorization context is not active".to_owned()));
         }
 
         // Capture start time for recording timestamps only after validation.
@@ -2698,9 +2539,10 @@ impl ToolRegistry {
         };
         let start_ms = now_ms();
         let cursor_event = crate::cursor_events::begin_tool(resolved_name, &args);
-        let pending_history = self.history.as_ref().and_then(|history| {
-            history.begin_action(resolved_name, &public_args, identity.lifecycle())
-        });
+        let pending_history = self
+            .history
+            .as_ref()
+            .and_then(|history| history.begin_action(resolved_name, &public_args, identity.lifecycle()));
 
         // Reserve and capture the turn before dispatch so recorded evidence
         // shows the application immediately before the action changed it.
@@ -2718,21 +2560,16 @@ impl ToolRegistry {
                     | "end_session"
             );
         let private_consent_turn = is_existing_profile_prepare(resolved_name, &args);
-        let lane_refusal = if requires_desktop_coordination(
-            resolved_name,
-            &args,
-            tool.has_independent_input_lane(&args),
-        ) {
-            input_admission.admit(Lane::Desktop).await.err()
-        } else {
-            None
-        };
+        let lane_refusal =
+            if requires_desktop_coordination(resolved_name, &args, tool.has_independent_input_lane(&args)) {
+                input_admission.admit(Lane::Desktop).await.err()
+            } else {
+                None
+            };
         // Checked once the action holds its input lanes, so a read that
         // finished while it waited for them is seen.
         let lane_refusal = lane_refusal.or_else(|| {
-            planned_revision.and_then(|expected| {
-                crate::ui_tree_revision::check(resolved_name, expected, &args).err()
-            })
+            planned_revision.and_then(|expected| crate::ui_tree_revision::check(resolved_name, expected, &args).err())
         });
         let pending_turn = should_record
             .then(|| {
@@ -2746,21 +2583,16 @@ impl ToolRegistry {
                         transport: identity.transport(),
                     };
                     if private_consent_turn {
-                        self.recording.begin_private_turn(
-                            resolved_name,
-                            &recording_args,
-                            start_ms,
-                            caller,
-                        )
+                        self.recording
+                            .begin_private_turn(resolved_name, &recording_args, start_ms, caller)
                     } else {
                         // A capture-bound click whose capture is already unknown,
                         // expired, or superseded is refused by every platform
                         // adapter before dispatch. Do not walk the application for
                         // evidence of an action that cannot happen.
-                        let predicted_refusal =
-                            matches!(resolved_name, "click" | "double_click" | "right_click")
-                                .then(|| self.capture_service.predict_action_refusal(&args))
-                                .flatten();
+                        let predicted_refusal = matches!(resolved_name, "click" | "double_click" | "right_click")
+                            .then(|| self.capture_service.predict_action_refusal(&args))
+                            .flatten();
                         self.recording.begin_turn_with_refusal_hint(
                             resolved_name,
                             &recording_args,
@@ -2783,21 +2615,17 @@ impl ToolRegistry {
         }
         crate::tool_activity::note_tool_activity();
         let invoke = tool.invoke(args.clone());
-        let mut result =
-            crate::recording::scope_dispatch_click_capture(pending_turn.as_ref(), async {
-                match (&input_admission.desktop, lane_refusal) {
-                    (_, Some(refusal)) => refusal,
-                    (Some(call), None) => call.scope(invoke).await,
-                    (None, None) => invoke.await,
-                }
-            })
-            .await;
+        let mut result = crate::recording::scope_dispatch_click_capture(pending_turn.as_ref(), async {
+            match (&input_admission.desktop, lane_refusal) {
+                (_, Some(refusal)) => refusal,
+                (Some(call), None) => call.scope(invoke).await,
+                (None, None) => invoke.await,
+            }
+        })
+        .await;
         match resolved_name {
             "get_desktop_state" if result.is_error != Some(true) => {
-                crate::desktop_capture_scale::record_desktop_state(
-                    &args,
-                    result.structured_content.as_ref(),
-                );
+                crate::desktop_capture_scale::record_desktop_state(&args, result.structured_content.as_ref());
             }
             "end_session" => {
                 if let Some(session) = identity.lifecycle() {
@@ -2809,20 +2637,14 @@ impl ToolRegistry {
         drop(lifecycle_dispatch);
         if result.action_record.is_none() {
             if let Some(structured) = result.structured_content.as_ref() {
-                result.action_record = crate::action_record::ActionExecutionRecord::from_legacy(
-                    resolved_name,
-                    &public_args,
-                    structured,
-                );
+                result.action_record =
+                    crate::action_record::ActionExecutionRecord::from_legacy(resolved_name, &public_args, structured);
             } else if result.is_error != Some(true) {
                 // Some legacy successful actions return text only. Normalize
                 // them through an empty payload so internal accounting exists
                 // before the public contract cutover.
-                result.action_record = crate::action_record::ActionExecutionRecord::from_legacy(
-                    resolved_name,
-                    &public_args,
-                    &Value::Null,
-                );
+                result.action_record =
+                    crate::action_record::ActionExecutionRecord::from_legacy(resolved_name, &public_args, &Value::Null);
             }
         }
         if resolved_name == "launch_app" && result.is_error != Some(true) {
@@ -2876,9 +2698,7 @@ impl ToolRegistry {
         }
         if result.is_error != Some(true) {
             if let Some(structured) = result.structured_content.clone() {
-                if let Err(error) =
-                    ramulus_computer_contract::validate_success_output(resolved_name, structured)
-                {
+                if let Err(error) = ramulus_computer_contract::validate_success_output(resolved_name, structured) {
                     result = ToolResult::error(format!(
                         "internal typed output mismatch for {resolved_name}: {error}; the tool may have executed. Verify state before retrying."
                     ))
@@ -2901,11 +2721,7 @@ impl ToolRegistry {
         }
 
         if let (Some(history), Some(pending)) = (self.history.as_ref(), pending_history) {
-            history.finish_action(
-                pending,
-                result.action_record.as_ref(),
-                result.is_error == Some(true),
-            );
+            history.finish_action(pending, result.action_record.as_ref(), result.is_error == Some(true));
         }
         if result.is_error != Some(true) && matches!(name, "start_session" | "end_session") {
             if let Some(history) = self.history.as_ref() {
@@ -2937,10 +2753,9 @@ impl ToolRegistry {
         }
 
         if renamed_tool(original_name).is_some() {
-            result.content.push(Content::text(deprecated_name_note(
-                original_name,
-                resolved_name,
-            )));
+            result
+                .content
+                .push(Content::text(deprecated_name_note(original_name, resolved_name)));
         }
 
         result
@@ -3032,9 +2847,7 @@ impl ToolRegistry {
                 }),
                 format!("Allow Cua to observe process {pid}"),
             )
-        } else if tool_name == "start_recording"
-            && args.get("record_video").and_then(Value::as_bool) != Some(true)
-        {
+        } else if tool_name == "start_recording" && args.get("record_video").and_then(Value::as_bool) != Some(true) {
             // A trajectory-only recording does not capture the display when it
             // starts. Each later action still passes its own observation/input
             // adapters, and the grant key is bound to this runtime-private
@@ -3056,11 +2869,7 @@ impl ToolRegistry {
             let display = self
                 .tools
                 .get("get_screen_size")
-                .ok_or_else(|| {
-                    crate::consent::ConsentError::Provider(
-                        "display identity is unavailable".to_owned(),
-                    )
-                })?
+                .ok_or_else(|| crate::consent::ConsentError::Provider("display identity is unavailable".to_owned()))?
                 .invoke(serde_json::json!({}))
                 .await;
             if display.is_error == Some(true) {
@@ -3069,9 +2878,7 @@ impl ToolRegistry {
                 ));
             }
             let display = display.structured_content.ok_or_else(|| {
-                crate::consent::ConsentError::Provider(
-                    "display identity was not returned".to_owned(),
-                )
+                crate::consent::ConsentError::Provider("display identity was not returned".to_owned())
             })?;
             (
                 serde_json::json!({
@@ -3111,9 +2918,7 @@ impl ToolRegistry {
         context: &crate::session_authorization::EffectiveAuthorizationContext,
         identity: &DispatchIdentity,
     ) -> Result<(), crate::consent::ConsentError> {
-        if context.mode() != crate::authorization::PermissionMode::Bounded
-            && context.capability_manifest().is_none()
-        {
+        if context.mode() != crate::authorization::PermissionMode::Bounded && context.capability_manifest().is_none() {
             // Standard and unrestricted input do not need a protected grant.
             // Bounded mode continues below so the exact resource can be
             // checked against its approved manifest.
@@ -3126,26 +2931,22 @@ impl ToolRegistry {
                 .and_then(Value::as_str)
                 .unwrap_or("background")
         };
-        let (mut resource, summary) = if let Some(window_id) =
-            args.get("window_id").and_then(Value::as_u64)
-        {
+        let (mut resource, summary) = if let Some(window_id) = args.get("window_id").and_then(Value::as_u64) {
             let pid = args.get("pid").and_then(Value::as_i64);
             (
-                    serde_json::json!({
-                        "kind": "window_input",
-                        "pid": pid,
-                        "window_id": window_id,
-                        "delivery_mode_ceiling": delivery_mode,
-                    }),
-                    match pid {
-                        Some(pid) => format!(
-                            "Allow Cua to control window {window_id} of process {pid} in {delivery_mode} mode"
-                        ),
-                        None => format!(
-                            "Allow Cua to control window {window_id} in {delivery_mode} mode"
-                        ),
-                    },
-                )
+                serde_json::json!({
+                    "kind": "window_input",
+                    "pid": pid,
+                    "window_id": window_id,
+                    "delivery_mode_ceiling": delivery_mode,
+                }),
+                match pid {
+                    Some(pid) => {
+                        format!("Allow Cua to control window {window_id} of process {pid} in {delivery_mode} mode")
+                    }
+                    None => format!("Allow Cua to control window {window_id} in {delivery_mode} mode"),
+                },
+            )
         } else if let Some(pid) = args.get("pid").and_then(Value::as_i64) {
             (
                 serde_json::json!({
@@ -3159,11 +2960,7 @@ impl ToolRegistry {
             let display = self
                 .tools
                 .get("get_screen_size")
-                .ok_or_else(|| {
-                    crate::consent::ConsentError::Provider(
-                        "display identity is unavailable".to_owned(),
-                    )
-                })?
+                .ok_or_else(|| crate::consent::ConsentError::Provider("display identity is unavailable".to_owned()))?
                 .invoke(serde_json::json!({}))
                 .await;
             if display.is_error == Some(true) {
@@ -3172,9 +2969,7 @@ impl ToolRegistry {
                 ));
             }
             let display = display.structured_content.ok_or_else(|| {
-                crate::consent::ConsentError::Provider(
-                    "display identity was not returned".to_owned(),
-                )
+                crate::consent::ConsentError::Provider("display identity was not returned".to_owned())
             })?;
             (
                 serde_json::json!({
@@ -3215,9 +3010,7 @@ impl ToolRegistry {
         context: &crate::session_authorization::EffectiveAuthorizationContext,
         identity: &DispatchIdentity,
     ) -> Result<(), crate::consent::ConsentError> {
-        if context.mode() != crate::authorization::PermissionMode::Bounded
-            && context.capability_manifest().is_none()
-        {
+        if context.mode() != crate::authorization::PermissionMode::Bounded && context.capability_manifest().is_none() {
             return Ok(());
         }
         let (operation, content_kind, summary) = if tool_name == "clipboard_read" {
@@ -3238,11 +3031,7 @@ impl ToolRegistry {
             } else {
                 "file_url"
             };
-            (
-                "write",
-                kind,
-                "Allow Cua to replace the current system clipboard",
-            )
+            ("write", kind, "Allow Cua to replace the current system clipboard")
         };
         self.protected_resource_grants
             .authorize(
@@ -3293,8 +3082,7 @@ impl ToolRegistry {
                 )
             }
             "browser_download" => {
-                let destination =
-                    canonical_existing_directory(required_path_arg(args, "destination_root")?)?;
+                let destination = canonical_existing_directory(required_path_arg(args, "destination_root")?)?;
                 args["destination_root"] = Value::String(destination.clone());
                 (
                     serde_json::json!({
@@ -3305,16 +3093,16 @@ impl ToolRegistry {
                         "direction": "browser_to_local",
                         "canonical_destination_root": destination,
                     }),
-                    "Allow Cua to download one file from this browser tab to the exact destination directory".to_owned(),
+                    "Allow Cua to download one file from this browser tab to the exact destination directory"
+                        .to_owned(),
                 )
             }
             "clipboard_write" => {
-                let (argument, content_kind) =
-                    if args.get("image_path").and_then(Value::as_str).is_some() {
-                        ("image_path", "image")
-                    } else {
-                        ("file_path", "file_url")
-                    };
+                let (argument, content_kind) = if args.get("image_path").and_then(Value::as_str).is_some() {
+                    ("image_path", "image")
+                } else {
+                    ("file_path", "file_url")
+                };
                 let source = canonical_existing_file(required_path_arg(args, argument)?)?;
                 args[argument] = Value::String(source.clone());
                 (
@@ -3328,8 +3116,7 @@ impl ToolRegistry {
                 )
             }
             "get_desktop_state" | "get_window_state" => {
-                let output =
-                    canonical_proposed_path(required_path_arg(args, "screenshot_out_file")?)?;
+                let output = canonical_proposed_path(required_path_arg(args, "screenshot_out_file")?)?;
                 args["screenshot_out_file"] = Value::String(output.clone());
                 (
                     serde_json::json!({
@@ -3353,8 +3140,7 @@ impl ToolRegistry {
                         "canonical_output_directory": output,
                         "record_video": args.get("record_video").and_then(Value::as_bool).unwrap_or(false),
                     }),
-                    "Allow Cua to write trajectory evidence to the exact local directory"
-                        .to_owned(),
+                    "Allow Cua to write trajectory evidence to the exact local directory".to_owned(),
                 )
             }
             "stop_recording" => {
@@ -3371,8 +3157,7 @@ impl ToolRegistry {
                         "direction": "driver_to_local",
                         "canonical_output_directory": output,
                     }),
-                    "Allow Cua to finalize the active recording in its exact local directory"
-                        .to_owned(),
+                    "Allow Cua to finalize the active recording in its exact local directory".to_owned(),
                 )
             }
             "replay_trajectory" => {
@@ -3384,8 +3169,7 @@ impl ToolRegistry {
                         "direction": "local_to_driver",
                         "canonical_source_directory": source,
                     }),
-                    "Allow Cua to read and replay actions from the exact trajectory directory"
-                        .to_owned(),
+                    "Allow Cua to read and replay actions from the exact trajectory directory".to_owned(),
                 )
             }
             "install_ffmpeg" if args.get("confirm").and_then(Value::as_bool) == Some(true) => (
@@ -3402,8 +3186,7 @@ impl ToolRegistry {
                     "extension": "perception",
                     "direction": "local_catalog_to_driver",
                 }),
-                "Allow Cua to install the reviewed perception extension into the Driver home"
-                    .to_owned(),
+                "Allow Cua to install the reviewed perception extension into the Driver home".to_owned(),
             ),
             _ => {
                 return Err(protected_scope_refusal(
@@ -3484,18 +3267,13 @@ impl ToolRegistry {
             .await
             .map_err(|error| protected_scope_error_refusal(&error))?
             .ok_or_else(|| {
-                protected_scope_refusal(
-                    "the concrete tool cannot attest an exact protected resource scope",
-                )
+                protected_scope_refusal("the concrete tool cannot attest an exact protected resource scope")
             })?;
         if adapter_id == "process_control" {
             let driver_owned = identity
                 .lifecycle()
                 .zip(resource.pointer("/fingerprint/pid").and_then(Value::as_i64))
-                .is_some_and(|(session, pid)| {
-                    self.protected_resource_ownership
-                        .is_driver_owned_pid(session, pid)
-                });
+                .is_some_and(|(session, pid)| self.protected_resource_ownership.is_driver_owned_pid(session, pid));
             resource["driver_owned"] = Value::Bool(driver_owned);
         }
         self.protected_resource_grants
@@ -3540,9 +3318,9 @@ impl ToolRegistry {
         {
             // Any validation error revokes the grant, whatever code it carries:
             // a CDP timeout here still means the caller must re-bind, not wait.
-            if let Some(grant) =
-                self.protected_resource_grants
-                    .revoke_resource(identity, adapter_id, approved_scope)
+            if let Some(grant) = self
+                .protected_resource_grants
+                .revoke_resource(identity, adapter_id, approved_scope)
             {
                 self.approval_broker.revoke(&grant).await;
             }
@@ -3690,8 +3468,8 @@ fn expanded_path(raw: &str) -> Result<PathBuf, ToolResult> {
 
 fn canonical_existing_directory(raw: &str) -> Result<String, ToolResult> {
     let path = expanded_path(raw)?;
-    let metadata = std::fs::symlink_metadata(&path)
-        .map_err(|_| protected_scope_refusal("the exact directory does not exist"))?;
+    let metadata =
+        std::fs::symlink_metadata(&path).map_err(|_| protected_scope_refusal("the exact directory does not exist"))?;
     if metadata.file_type().is_symlink() || !metadata.is_dir() {
         return Err(protected_scope_refusal(
             "the exact path must name a directory directly, not a link or file",
@@ -3709,10 +3487,7 @@ fn canonical_existing_directory(raw: &str) -> Result<String, ToolResult> {
 /// anywhere.
 /// `denied` names a target the manifest refuses: the walk records it and
 /// stops there, since the call is refused whatever else the tree holds.
-fn canonical_link_targets(
-    directory: &Path,
-    denied: impl Fn(&Path) -> bool,
-) -> Result<Vec<String>, ToolResult> {
+fn canonical_link_targets(directory: &Path, denied: impl Fn(&Path) -> bool) -> Result<Vec<String>, ToolResult> {
     let mut targets = Vec::new();
     if !directory.exists() {
         return Ok(targets);
@@ -3723,20 +3498,17 @@ fn canonical_link_targets(
         if !visited.insert(current.clone()) {
             continue;
         }
-        let entries = std::fs::read_dir(&current).map_err(|_| {
-            protected_scope_refusal("a directory in the exact scope could not be read")
-        })?;
+        let entries = std::fs::read_dir(&current)
+            .map_err(|_| protected_scope_refusal("a directory in the exact scope could not be read"))?;
         for entry in entries {
-            let entry = entry.map_err(|_| {
-                protected_scope_refusal("a directory in the exact scope could not be read")
-            })?;
-            let file_type = entry.file_type().map_err(|_| {
-                protected_scope_refusal("an entry in the exact scope could not be inspected")
-            })?;
+            let entry =
+                entry.map_err(|_| protected_scope_refusal("a directory in the exact scope could not be read"))?;
+            let file_type = entry
+                .file_type()
+                .map_err(|_| protected_scope_refusal("an entry in the exact scope could not be inspected"))?;
             if file_type.is_symlink() {
-                let target = std::fs::canonicalize(entry.path()).map_err(|_| {
-                    protected_scope_refusal("the exact directory contains a broken symbolic link")
-                })?;
+                let target = std::fs::canonicalize(entry.path())
+                    .map_err(|_| protected_scope_refusal("the exact directory contains a broken symbolic link"))?;
                 if denied(&target) {
                     return Ok(vec![target.to_string_lossy().into_owned()]);
                 }
@@ -3768,9 +3540,7 @@ fn canonical_upload_files(args: &Value) -> Result<Vec<String>, ToolResult> {
                 .ok_or_else(|| protected_scope_refusal("every upload path must be a string"))?;
             let path = Path::new(raw);
             if !path.is_absolute() {
-                return Err(protected_scope_refusal(
-                    "every upload path must be absolute",
-                ));
+                return Err(protected_scope_refusal("every upload path must be absolute"));
             }
             let metadata = std::fs::symlink_metadata(path)
                 .map_err(|_| protected_scope_refusal("an exact upload path does not exist"))?;
@@ -3789,9 +3559,7 @@ fn canonical_upload_files(args: &Value) -> Result<Vec<String>, ToolResult> {
 fn canonical_existing_file(raw: &str) -> Result<String, ToolResult> {
     let path = Path::new(raw);
     if !path.is_absolute() {
-        return Err(protected_scope_refusal(
-            "clipboard file paths must be absolute",
-        ));
+        return Err(protected_scope_refusal("clipboard file paths must be absolute"));
     }
     let metadata = std::fs::symlink_metadata(path)
         .map_err(|_| protected_scope_refusal("the exact clipboard path does not exist"))?;
@@ -3844,11 +3612,7 @@ fn canonical_proposed_path(raw: &str) -> Result<String, ToolResult> {
                     "an ancestor of the output path is not a directory",
                 ))
             }
-            Err(_) => {
-                return Err(protected_scope_refusal(
-                    "the output path could not be inspected safely",
-                ))
-            }
+            Err(_) => return Err(protected_scope_refusal("the output path could not be inspected safely")),
         }
         let name = existing
             .file_name()
@@ -3860,8 +3624,8 @@ fn canonical_proposed_path(raw: &str) -> Result<String, ToolResult> {
     }
     // Follow a symlinked ancestor: `exists()` above already resolved it, and
     // `canonicalize` below records its target in the approved identity.
-    let metadata = std::fs::metadata(existing)
-        .map_err(|_| protected_scope_refusal("the output ancestor is unavailable"))?;
+    let metadata =
+        std::fs::metadata(existing).map_err(|_| protected_scope_refusal("the output ancestor is unavailable"))?;
     if !metadata.is_dir() {
         return Err(protected_scope_refusal(
             "the output path's deepest existing ancestor is not a directory",
@@ -3871,14 +3635,10 @@ fn canonical_proposed_path(raw: &str) -> Result<String, ToolResult> {
         .map_err(|_| protected_scope_refusal("the output ancestor could not be canonicalized"))?;
     for component in suffix.into_iter().rev() {
         let component_path = Path::new(&component);
-        if !matches!(
-            component_path.components().next(),
-            Some(Component::Normal(_))
-        ) || component_path.components().count() != 1
+        if !matches!(component_path.components().next(), Some(Component::Normal(_)))
+            || component_path.components().count() != 1
         {
-            return Err(protected_scope_refusal(
-                "the output path contains an unsafe component",
-            ));
+            return Err(protected_scope_refusal("the output path contains an unsafe component"));
         }
         canonical.push(component);
     }
@@ -3893,11 +3653,7 @@ fn is_physical_desktop_action(tool: &str) -> bool {
     ramulus_computer_contract::is_desktop_action_result_tool(tool) || tool == "bring_to_front"
 }
 
-pub(crate) fn requires_desktop_coordination(
-    tool: &str,
-    args: &Value,
-    independent_lane: bool,
-) -> bool {
+pub(crate) fn requires_desktop_coordination(tool: &str, args: &Value, independent_lane: bool) -> bool {
     if !is_physical_desktop_action(tool) {
         return false;
     }
@@ -3944,32 +3700,21 @@ fn platform_args(
 ) {
     evidence.apply_runtime_args(args);
     identity.stamp(args);
-    if let (Some(arguments), Some(idle_ttl)) =
-        (args.as_object_mut(), context.lifecycle_idle_ttl_override())
-    {
+    if let (Some(arguments), Some(idle_ttl)) = (args.as_object_mut(), context.lifecycle_idle_ttl_override()) {
         let idle_ttl_ms = idle_ttl.as_millis().min(u64::MAX as u128) as u64;
-        arguments.insert(
-            "_session_idle_ttl_ms".to_owned(),
-            Value::Number(idle_ttl_ms.into()),
-        );
+        arguments.insert("_session_idle_ttl_ms".to_owned(), Value::Number(idle_ttl_ms.into()));
     }
 }
 
 fn session_requiring_tool(tool_name: &str) -> bool {
     !matches!(
         tool_name,
-        "check_permissions"
-            | "health_report"
-            | "get_guide"
-            | "get_session"
-            | "list_sessions"
-            | "end_session"
+        "check_permissions" | "health_report" | "get_guide" | "get_session" | "list_sessions" | "end_session"
     )
 }
 
 fn session_selecting_tool(tool_name: &str) -> bool {
-    session_requiring_tool(tool_name)
-        || matches!(tool_name, "get_session" | "list_sessions" | "end_session")
+    session_requiring_tool(tool_name) || matches!(tool_name, "get_session" | "list_sessions" | "end_session")
 }
 
 fn publish_action_result(result: &mut ToolResult) -> Result<(), String> {
@@ -3993,8 +3738,7 @@ fn publish_action_result(result: &mut ToolResult) -> Result<(), String> {
     public
         .validate_invariants()
         .map_err(|error| format!("invalid public projection: {error}"))?;
-    let structured =
-        serde_json::to_value(public).map_err(|error| format!("projection failed: {error}"))?;
+    let structured = serde_json::to_value(public).map_err(|error| format!("projection failed: {error}"))?;
     // The breaking contract narrows machine-readable structured content. Keep
     // the outer ToolResult text/images intact for human diagnostics, refusal
     // messages, recording/replay, and clients that intentionally degrade to
@@ -4038,12 +3782,10 @@ fn restore_public_runtime_result(result: &mut ToolResult, runtime_prefix: &str) 
         key_collision = restore_public_runtime_value(structured, runtime_prefix);
     }
     if key_collision {
-        *result = ToolResult::error(
-            "internal runtime namespace restoration produced a duplicate output key",
-        )
-        .with_structured(serde_json::json!({
-            "code": "runtime_output_key_collision",
-        }));
+        *result = ToolResult::error("internal runtime namespace restoration produced a duplicate output key")
+            .with_structured(serde_json::json!({
+                "code": "runtime_output_key_collision",
+            }));
     }
 }
 
@@ -4065,9 +3807,7 @@ fn restore_public_runtime_value(value: &mut Value, runtime_prefix: &str) -> bool
             let mut collision = false;
             for (key, mut value) in original {
                 collision |= restore_public_runtime_value(&mut value, runtime_prefix);
-                collision |= values
-                    .insert(key.replace(runtime_prefix, ""), value)
-                    .is_some();
+                collision |= values.insert(key.replace(runtime_prefix, ""), value).is_some();
             }
             collision
         }
@@ -4078,9 +3818,8 @@ fn restore_public_runtime_value(value: &mut Value, runtime_prefix: &str) -> bool
 #[cfg(test)]
 mod runtime_isolation_tests {
     use super::{
-        canonical_proposed_path, platform_args, publish_action_result,
-        restore_public_runtime_result, DesktopCall, DesktopLane, DesktopLease, InputAdmission,
-        Lane, LaneState, TrustedInvocationEvidence, DISPATCH_RUNTIME_SCOPE,
+        canonical_proposed_path, platform_args, publish_action_result, restore_public_runtime_result, DesktopCall,
+        DesktopLane, DesktopLease, InputAdmission, Lane, LaneState, TrustedInvocationEvidence, DISPATCH_RUNTIME_SCOPE,
     };
     use crate::{
         authorization::PermissionMode,
@@ -4123,9 +3862,7 @@ mod runtime_isolation_tests {
     }
 
     #[cfg(feature = "yaml")]
-    fn bounded_context(
-        manifest_source: &str,
-    ) -> Arc<crate::session_authorization::EffectiveAuthorizationContext> {
+    fn bounded_context(manifest_source: &str) -> Arc<crate::session_authorization::EffectiveAuthorizationContext> {
         manifest_context(PermissionMode::Bounded, manifest_source)
     }
 
@@ -4136,10 +3873,8 @@ mod runtime_isolation_tests {
     ) -> Arc<crate::session_authorization::EffectiveAuthorizationContext> {
         let mut file = tempfile::NamedTempFile::new().unwrap();
         file.write_all(manifest_source.as_bytes()).unwrap();
-        let manifest = Arc::new(
-            crate::session_manifest::load_manifest(file.path())
-                .expect("test bounded manifest loads"),
-        );
+        let manifest =
+            Arc::new(crate::session_manifest::load_manifest(file.path()).expect("test bounded manifest loads"));
         let ceiling = SessionModeCeiling::for_trusted_sessions(
             [mode],
             mode == PermissionMode::Unrestricted,
@@ -4181,10 +3916,7 @@ mod runtime_isolation_tests {
         }
 
         async fn invoke(&self, _args: serde_json::Value) -> crate::protocol::ToolResult {
-            self.seen
-                .lock()
-                .unwrap()
-                .push(crate::post_action_wait::current());
+            self.seen.lock().unwrap().push(crate::post_action_wait::current());
             crate::protocol::ToolResult::text("input delivered")
         }
     }
@@ -4254,12 +3986,10 @@ mod runtime_isolation_tests {
                 .with_structured(serde_json::json!({"received": args}));
             // Like the real producers, a move_cursor attaches its own record.
             if self.def.name == "move_cursor" {
-                return result.with_action_record(
-                    crate::action_record::ActionExecutionRecord::cursor_move(
-                        crate::action_record::ActionTransport::MacosCgEventHid,
-                        &args,
-                    ),
-                );
+                return result.with_action_record(crate::action_record::ActionExecutionRecord::cursor_move(
+                    crate::action_record::ActionTransport::MacosCgEventHid,
+                    &args,
+                ));
             }
             result
         }
@@ -4314,10 +4044,7 @@ mod runtime_isolation_tests {
             "test.observation-provider"
         }
 
-        async fn request_consent(
-            &self,
-            request: &ConsentRequest,
-        ) -> Result<ProviderDecision, String> {
+        async fn request_consent(&self, request: &ConsentRequest) -> Result<ProviderDecision, String> {
             self.requests.fetch_add(1, Ordering::SeqCst);
             Ok(ProviderDecision {
                 action: ConsentAction::Accept,
@@ -4338,10 +4065,7 @@ mod runtime_isolation_tests {
             "test.gated-provider"
         }
 
-        async fn request_consent(
-            &self,
-            request: &ConsentRequest,
-        ) -> Result<ProviderDecision, String> {
+        async fn request_consent(&self, request: &ConsentRequest) -> Result<ProviderDecision, String> {
             self.requests.fetch_add(1, Ordering::SeqCst);
             self.gate.acquire().await.unwrap().forget();
             Ok(ProviderDecision {
@@ -4605,21 +4329,13 @@ mod runtime_isolation_tests {
             ("end_session", "owner-lifecycle"),
         ] {
             let result = registry
-                .invoke_with_context(
-                    tool,
-                    serde_json::json!({ "session": session }),
-                    context.clone(),
-                )
+                .invoke_with_context(tool, serde_json::json!({ "session": session }), context.clone())
                 .await;
             assert_ne!(result.is_error, Some(true), "{tool} {session}: {result:?}");
         }
 
         let owned = registry
-            .invoke_with_context(
-                "probe",
-                serde_json::json!({ "session": "owner" }),
-                context.clone(),
-            )
+            .invoke_with_context("probe", serde_json::json!({ "session": "owner" }), context.clone())
             .await;
         assert_ne!(owned.is_error, Some(true), "{owned:?}");
         registry
@@ -4766,8 +4482,7 @@ resources:
             serde_json::json!({"tool": "probe", "arguments": {}}).to_string(),
         )
         .unwrap();
-        std::os::unix::fs::symlink(denied.path().join("secret.txt"), turn.join("notes.txt"))
-            .unwrap();
+        std::os::unix::fs::symlink(denied.path().join("secret.txt"), turn.join("notes.txt")).unwrap();
         let manifest = format!(
             r#"
 version: 3
@@ -4813,8 +4528,7 @@ resources:
         // A link nested beyond a directory link is found too.
         std::fs::remove_file(turn.join("notes.txt")).unwrap();
         let alias = tempfile::tempdir().unwrap();
-        std::os::unix::fs::symlink(denied.path().join("secret.txt"), alias.path().join("deep"))
-            .unwrap();
+        std::os::unix::fs::symlink(denied.path().join("secret.txt"), alias.path().join("deep")).unwrap();
         std::os::unix::fs::symlink(alias.path(), turn.join("alias")).unwrap();
         let nested = registry
             .invoke_with_context(
@@ -4837,8 +4551,7 @@ resources:
         // A directory outside the grant is refused by the manifest before it
         // is walked: its broken link never turns into a scan error.
         let outside = tempfile::tempdir().unwrap();
-        std::os::unix::fs::symlink(outside.path().join("gone"), outside.path().join("broken"))
-            .unwrap();
+        std::os::unix::fs::symlink(outside.path().join("gone"), outside.path().join("broken")).unwrap();
         let ungranted = registry
             .invoke_with_context(
                 "replay_trajectory",
@@ -4904,11 +4617,7 @@ resources:
         std::fs::create_dir_all(&run).unwrap();
         std::fs::remove_dir_all(&run).unwrap();
         std::os::unix::fs::symlink(denied.as_path(), &run).unwrap();
-        std::os::unix::fs::symlink(
-            denied.as_path().join("gone"),
-            denied.as_path().join("broken"),
-        )
-        .unwrap();
+        std::os::unix::fs::symlink(denied.as_path().join("gone"), denied.as_path().join("broken")).unwrap();
         let stopped = registry
             .invoke_with_context("stop_recording", serde_json::json!({}), context)
             .await;
@@ -4967,11 +4676,7 @@ resources:
             requests: AtomicUsize::new(0),
         });
         let allowed_hits = Arc::new(AtomicUsize::new(0));
-        let allowed_registry = observation_registry_for(
-            "history_query",
-            Some(provider.clone()),
-            allowed_hits.clone(),
-        );
+        let allowed_registry = observation_registry_for("history_query", Some(provider.clone()), allowed_hits.clone());
         let allowed = allowed_registry
             .invoke_with_context(
                 "history_query",
@@ -4991,8 +4696,7 @@ resources:
             requests: AtomicUsize::new(0),
         });
         let hits = Arc::new(AtomicUsize::new(0));
-        let mut registry =
-            super::ToolRegistry::new_with_protected_consent_provider(Some(provider.clone()));
+        let mut registry = super::ToolRegistry::new_with_protected_consent_provider(Some(provider.clone()));
         registry.register(Box::new(ObservationProbe {
             hits: hits.clone(),
             def: super::ToolDef {
@@ -5048,15 +4752,10 @@ resources:
             .expect("the queued call is canceled without a prompt")
             .unwrap();
         // Refused at consent, not at admission: it was waiting for its turn.
-        assert_eq!(
-            refusal_code(&queued).as_deref(),
-            Some("authorization_canceled")
-        );
+        assert_eq!(refusal_code(&queued).as_deref(), Some("authorization_canceled"));
         assert_eq!(provider.requests.load(Ordering::SeqCst), 1);
         assert_eq!(hits.load(Ordering::SeqCst), 0);
-        assert!(crate::session::is_session_ended(
-            &context.runtime_session_key("queued")
-        ));
+        assert!(crate::session::is_session_ended(&context.runtime_session_key("queued")));
     }
 
     #[tokio::test]
@@ -5072,12 +4771,7 @@ resources:
                 "window_id": 7,
             });
             let evidence = TrustedInvocationEvidence::extract_from_adapter_args(&mut args);
-            registry.invoke_with_context_and_evidence(
-                "get_window_state",
-                args,
-                context.clone(),
-                evidence,
-            )
+            registry.invoke_with_context_and_evidence("get_window_state", args, context.clone(), evidence)
         };
         assert_ne!(call().await.is_error, Some(true));
         assert_eq!(
@@ -5091,15 +4785,9 @@ resources:
         let late = call().await;
         let refusal = &late.structured_content.as_ref().unwrap()["refusal"];
         assert_eq!(refusal["code"], "session_unavailable");
-        assert_eq!(
-            refusal["message"],
-            "session is not available to this transport"
-        );
+        assert_eq!(refusal["message"], "session is not available to this transport");
         assert_eq!(hits.load(Ordering::SeqCst), 1);
-        crate::session::forget_ended_sessions_with_prefix(&format!(
-            "__cua_runtime_{}:",
-            context.runtime_scope_key()
-        ));
+        crate::session::forget_ended_sessions_with_prefix(&format!("__cua_runtime_{}:", context.runtime_scope_key()));
     }
 
     #[tokio::test]
@@ -5117,22 +4805,14 @@ resources:
                 args["session"] = serde_json::json!(session);
             }
             let evidence = TrustedInvocationEvidence::extract_from_adapter_args(&mut args);
-            registry.invoke_with_context_and_evidence(
-                "get_window_state",
-                args,
-                context.clone(),
-                evidence,
-            )
+            registry.invoke_with_context_and_evidence("get_window_state", args, context.clone(), evidence)
         };
         // The transport's call without a label runs on its unnamed session,
         // whose private id is the one a `session` label of the same text gets.
         assert_ne!(call("closed-unnamed", None).await.is_error, Some(true));
         let unnamed = context.runtime_session_key("closed-unnamed");
         assert_eq!(
-            crate::session::end_sessions_for_owner(
-                &unnamed,
-                crate::session::SessionEndReason::ProcessExit,
-            ),
+            crate::session::end_sessions_for_owner(&unnamed, crate::session::SessionEndReason::ProcessExit,),
             1
         );
         crate::session::age_closed_transport_past_grace(&unnamed);
@@ -5146,10 +4826,7 @@ resources:
         assert!(crate::session::is_session_ended(&unnamed));
         assert!(crate::capture_scope::get_session(&unnamed).is_none());
         assert_eq!(hits.load(Ordering::SeqCst), 1);
-        crate::session::forget_ended_sessions_with_prefix(&format!(
-            "__cua_runtime_{}:",
-            context.runtime_scope_key()
-        ));
+        crate::session::forget_ended_sessions_with_prefix(&format!("__cua_runtime_{}:", context.runtime_scope_key()));
     }
 
     #[tokio::test]
@@ -5159,8 +4836,7 @@ resources:
             requests: AtomicUsize::new(0),
         });
         let hits = Arc::new(AtomicUsize::new(0));
-        let mut registry =
-            super::ToolRegistry::new_with_protected_consent_provider(Some(provider.clone()));
+        let mut registry = super::ToolRegistry::new_with_protected_consent_provider(Some(provider.clone()));
         registry.register(Box::new(ObservationProbe {
             hits: hits.clone(),
             def: super::ToolDef {
@@ -5210,9 +4886,7 @@ resources:
     #[cfg(feature = "yaml")]
     #[tokio::test]
     async fn bounded_history_requires_the_matching_operation_resource() {
-        for (operations, expected_allowed) in
-            [(["status"].as_slice(), false), (["query"].as_slice(), true)]
-        {
+        for (operations, expected_allowed) in [(["status"].as_slice(), false), (["query"].as_slice(), true)] {
             let hits = Arc::new(AtomicUsize::new(0));
             let registry = observation_registry_for("history_query", None, hits.clone());
             let operations = operations
@@ -5224,11 +4898,7 @@ resources:
                 "version: 3\nexpires_after: 1h\nidle_timeout: 30m\nresources:\n  computer_history:\n    operations:\n{operations}\nallow:\n  tools: [history_query]\n"
             ));
             let result = registry
-                .invoke_with_context(
-                    "history_query",
-                    serde_json::json!({"session": "review"}),
-                    context,
-                )
+                .invoke_with_context("history_query", serde_json::json!({"session": "review"}), context)
                 .await;
             assert_eq!(result.is_error != Some(true), expected_allowed);
             assert_eq!(hits.load(Ordering::SeqCst), usize::from(expected_allowed));
@@ -5359,9 +5029,7 @@ resources:
       launch: false
       windows: all
 "#;
-        for (resolves_host, frame, expected_allowed) in
-            [(false, 7, false), (true, 7, true), (true, 8, false)]
-        {
+        for (resolves_host, frame, expected_allowed) in [(false, 7, false), (true, 7, true), (true, 8, false)] {
             let hits = Arc::new(AtomicUsize::new(0));
             let mut registry = super::ToolRegistry::new();
             registry.register(Box::new(ObservationProbe {
@@ -5447,8 +5115,7 @@ resources:
       windows: all
 "#,
                     executable = serde_json::to_string(
-                        &std::path::Path::new(&fixture_executable())
-                            .with_file_name("another-application.exe")
+                        &std::path::Path::new(&fixture_executable()).with_file_name("another-application.exe")
                     )
                     .unwrap()
                 ),
@@ -5557,10 +5224,9 @@ resources:
             .await;
         assert_eq!(expired.is_error, Some(true));
         assert_eq!(allowed_hits.load(Ordering::SeqCst), 0);
-        assert!(expired
-            .content
-            .iter()
-            .any(|content| matches!(content, crate::protocol::Content::Text { text, .. } if text.contains("idle timeout"))));
+        assert!(expired.content.iter().any(
+            |content| matches!(content, crate::protocol::Content::Text { text, .. } if text.contains("idle timeout"))
+        ));
     }
 
     #[tokio::test]
@@ -5590,9 +5256,7 @@ resources:
                 let mut args = args;
                 args["pid"] = 42.into();
                 args["window_id"] = 7.into();
-                registry
-                    .invoke_with_context("get_window_state", args, context)
-                    .await
+                registry.invoke_with_context("get_window_state", args, context).await
             }
         };
         let refusal = |result: &ToolResult| {
@@ -5604,31 +5268,18 @@ resources:
         };
 
         assert_ne!(call(serde_json::json!({})).await.is_error, Some(true));
-        assert_ne!(
-            call(serde_json::json!({"session": "named"})).await.is_error,
-            Some(true)
-        );
-        assert_eq!(
-            crate::session::evict_idle_with_prefix(Duration::ZERO, &prefix).len(),
-            2
-        );
+        assert_ne!(call(serde_json::json!({"session": "named"})).await.is_error, Some(true));
+        assert_eq!(crate::session::evict_idle_with_prefix(Duration::ZERO, &prefix).len(), 2);
 
         // Both come back on their next ordinary call.
         assert_ne!(call(serde_json::json!({})).await.is_error, Some(true));
-        assert_ne!(
-            call(serde_json::json!({"session": "named"})).await.is_error,
-            Some(true)
-        );
+        assert_ne!(call(serde_json::json!({"session": "named"})).await.is_error, Some(true));
         assert_eq!(hits.load(Ordering::SeqCst), 4);
 
         // A label ended with end_session stays refused, and the named
         // recovery works.
         let ended = registry
-            .invoke_with_context(
-                "end_session",
-                serde_json::json!({"session": "named"}),
-                context.clone(),
-            )
+            .invoke_with_context("end_session", serde_json::json!({"session": "named"}), context.clone())
             .await;
         assert_ne!(ended.is_error, Some(true), "{ended:?}");
         let named = call(serde_json::json!({"session": "named"})).await;
@@ -5647,10 +5298,7 @@ resources:
             )
             .await;
         assert_ne!(started.is_error, Some(true), "{started:?}");
-        assert_ne!(
-            call(serde_json::json!({"session": "named"})).await.is_error,
-            Some(true)
-        );
+        assert_ne!(call(serde_json::json!({"session": "named"})).await.is_error, Some(true));
 
         // An explicitly ended unnamed session names the unlabeled recovery.
         let ended = registry
@@ -5833,11 +5481,7 @@ resources:
             assert_ne!(result.is_error, Some(true));
         }
         let display_wide = registry
-            .invoke_with_context(
-                "get_window_state",
-                serde_json::json!({"session": "review"}),
-                context,
-            )
+            .invoke_with_context("get_window_state", serde_json::json!({"session": "review"}), context)
             .await;
         assert_ne!(
             display_wide.is_error,
@@ -5855,8 +5499,7 @@ resources:
         let provider = Arc::new(AcceptingProvider {
             requests: AtomicUsize::new(0),
         });
-        let mut registry =
-            super::ToolRegistry::new_with_protected_consent_provider(Some(provider.clone()));
+        let mut registry = super::ToolRegistry::new_with_protected_consent_provider(Some(provider.clone()));
         registry.register(Box::new(ObservationProbe {
             hits: hits.clone(),
             def: super::ToolDef {
@@ -5983,16 +5626,18 @@ resources:
 "#,
             );
             for (window, expected_calls) in [(7, 1), (8, 1), (7, 2), (9, 2)] {
-                let result = registry.invoke_with_context("click", serde_json::json!({
-                    "pid": 42, "window_id": window, "x": 10, "y": 20,
-                    "delivery_mode": "background", "session": "persistent-native-connection",
-                    "_session_id": "forged-authority", "_lane": 0,
-                }), context.clone()).await;
-                assert_eq!(
-                    result.is_error == Some(true),
-                    window != 7,
-                    "{mode:?}: window {window}"
-                );
+                let result = registry
+                    .invoke_with_context(
+                        "click",
+                        serde_json::json!({
+                            "pid": 42, "window_id": window, "x": 10, "y": 20,
+                            "delivery_mode": "background", "session": "persistent-native-connection",
+                            "_session_id": "forged-authority", "_lane": 0,
+                        }),
+                        context.clone(),
+                    )
+                    .await;
+                assert_eq!(result.is_error == Some(true), window != 7, "{mode:?}: window {window}");
                 assert_eq!(
                     hits.load(Ordering::SeqCst),
                     expected_calls,
@@ -6047,12 +5692,7 @@ resources:
             },
         }));
         let registry = Arc::new(registry);
-        let session_of = |args: &serde_json::Value| {
-            args["_session_id"]
-                .as_str()
-                .expect("session key")
-                .to_owned()
-        };
+        let session_of = |args: &serde_json::Value| args["_session_id"].as_str().expect("session key").to_owned();
 
         let result = registry
             .invoke_from_trusted_adapter(
@@ -6069,10 +5709,7 @@ resources:
 
         // An agent's trusted session keeps its cursor.
         registry
-            .invoke_from_trusted_adapter(
-                "click",
-                serde_json::json!({"_session_id": "agent-origin-run-1"}),
-            )
+            .invoke_from_trusted_adapter("click", serde_json::json!({"_session_id": "agent-origin-run-1"}))
             .await;
         let agent = session_of(&last_args.lock().unwrap().clone().unwrap());
         assert!(!overlay_suppressed(&agent));
@@ -6149,17 +5786,14 @@ resources:
         let registry = Arc::new(registry);
         handle.set(Arc::downgrade(&registry)).unwrap();
         let marked = |args: &Option<serde_json::Value>| {
-            args.as_ref().expect("arguments")[NATIVE_WINDOW_PIXELS_ARG]
-                == serde_json::Value::Bool(true)
+            args.as_ref().expect("arguments")[NATIVE_WINDOW_PIXELS_ARG] == serde_json::Value::Bool(true)
         };
         let forged = serde_json::json!({ NATIVE_WINDOW_PIXELS_ARG: true });
 
         // A public or adapter caller cannot assert native pixels.
         registry.invoke("click", forged.clone()).await;
         assert!(!marked(&last_args.lock().unwrap()));
-        registry
-            .invoke_from_trusted_adapter("click", forged.clone())
-            .await;
+        registry.invoke_from_trusted_adapter("click", forged.clone()).await;
         assert!(!marked(&last_args.lock().unwrap()));
 
         // The in-process entry points do.
@@ -6281,22 +5915,14 @@ resources:
         assert!(received.get("dispatch").is_none());
 
         let result = registry
-            .invoke_with_context(
-                "click",
-                serde_json::json!({"unknown": null}),
-                standard_context(),
-            )
+            .invoke_with_context("click", serde_json::json!({"unknown": null}), standard_context())
             .await;
         assert_eq!(result.is_error, Some(true));
         assert_eq!(
             result.structured_content.unwrap()["refusal"]["code"],
             "invalid_arguments"
         );
-        assert_eq!(
-            hits.load(Ordering::SeqCst),
-            1,
-            "must refuse before invocation"
-        );
+        assert_eq!(hits.load(Ordering::SeqCst), 1, "must refuse before invocation");
     }
 
     #[tokio::test]
@@ -6328,12 +5954,7 @@ resources:
                 .invoke_with_context(entry.tool, serde_json::json!({}), standard_context())
                 .await;
             assert_ne!(result.is_error, Some(true), "{}: {result:?}", entry.tool);
-            assert_eq!(
-                hits.load(Ordering::SeqCst),
-                1,
-                "{} must still run",
-                entry.tool
-            );
+            assert_eq!(hits.load(Ordering::SeqCst), 1, "{} must still run", entry.tool);
             let notices = result
                 .content
                 .iter()
@@ -6371,19 +5992,13 @@ resources:
         }));
         let registry = Arc::new(registry);
         let result = registry
-            .invoke_with_context(
-                "get_window_state",
-                serde_json::json!({}),
-                standard_context(),
-            )
+            .invoke_with_context("get_window_state", serde_json::json!({}), standard_context())
             .await;
         assert!(result.content.iter().all(|content| match content {
             Content::Text { text, .. } => !text.starts_with("Deprecated: "),
             _ => true,
         }));
-        assert!(registry.tools_list()["tools"][0]
-            .get("deprecated")
-            .is_none());
+        assert!(registry.tools_list()["tools"][0].get("deprecated").is_none());
     }
 
     #[tokio::test]
@@ -6442,10 +6057,7 @@ resources:
         });
         for tool in UI_TREE_REVISION_TOOLS {
             let advertised = super::advertised_runtime_input_schema(tool, &schema);
-            assert!(
-                advertised["properties"].get(UI_TREE_REVISION_ARG).is_some(),
-                "{tool}"
-            );
+            assert!(advertised["properties"].get(UI_TREE_REVISION_ARG).is_some(), "{tool}");
         }
 
         let seen = Arc::new(Mutex::new(Vec::new()));
@@ -6491,11 +6103,7 @@ resources:
         let structured = result.structured_content.expect("structured refusal");
         assert_eq!(structured["refusal"]["code"], "stale_revision");
         assert_eq!(structured["refusal"]["reason"], "changed");
-        assert_eq!(
-            seen.lock().unwrap().len(),
-            1,
-            "a refused action is not delivered"
-        );
+        assert_eq!(seen.lock().unwrap().len(), 1, "a refused action is not delivered");
     }
 
     #[tokio::test]
@@ -6549,11 +6157,7 @@ resources:
         // on macOS; elsewhere the closed schema refuses the argument.
         for value in ["default", "none"] {
             let result = registry
-                .invoke_with_context(
-                    "click",
-                    json!({"post_action_wait": value}),
-                    standard_context(),
-                )
+                .invoke_with_context("click", json!({"post_action_wait": value}), standard_context())
                 .await;
             if SKIP_SUPPORTED {
                 assert_ne!(result.is_error, Some(true), "{result:?}");
@@ -6562,29 +6166,17 @@ resources:
             }
         }
         let expected: &[PostActionWait] = if SKIP_SUPPORTED {
-            &[
-                PostActionWait::Default,
-                PostActionWait::Default,
-                PostActionWait::None,
-            ]
+            &[PostActionWait::Default, PostActionWait::Default, PostActionWait::None]
         } else {
             &[PostActionWait::Default]
         };
         assert_eq!(seen.lock().unwrap().as_slice(), expected);
-        assert_eq!(
-            current(),
-            PostActionWait::Default,
-            "the choice must not leak"
-        );
+        assert_eq!(current(), PostActionWait::Default, "the choice must not leak");
 
         // Values outside the enum, null included, never reach the tool.
         for value in [json!(null), json!("off"), json!(0)] {
             let result = registry
-                .invoke_with_context(
-                    "click",
-                    json!({"post_action_wait": value}),
-                    standard_context(),
-                )
+                .invoke_with_context("click", json!({"post_action_wait": value}), standard_context())
                 .await;
             if SKIP_SUPPORTED {
                 assert!(result.structured_content.as_ref().unwrap()["hint"].is_string());
@@ -6646,9 +6238,7 @@ resources:
                     "y": 20
                 }),
             ] {
-                let result = registry
-                    .invoke_with_context(tool, args, standard_context())
-                    .await;
+                let result = registry.invoke_with_context(tool, args, standard_context()).await;
                 assert_eq!(result.is_error, Some(true));
                 let mut structured = result.structured_content.expect("structured refusal");
                 // The refusal also carries a recovery hint (see `recovery_hint`).
@@ -6730,14 +6320,8 @@ resources:
         }
         assert_eq!(hits.load(Ordering::SeqCst), 3);
         assert_eq!(provider.requests.load(Ordering::SeqCst), 0);
-        let expected = std::fs::canonicalize(second)
-            .unwrap()
-            .to_string_lossy()
-            .into_owned();
-        assert_eq!(
-            last_args.lock().unwrap().as_ref().unwrap()["files"][0],
-            expected
-        );
+        let expected = std::fs::canonicalize(second).unwrap().to_string_lossy().into_owned();
+        assert_eq!(last_args.lock().unwrap().as_ref().unwrap()["files"][0], expected);
     }
 
     #[tokio::test]
@@ -6830,10 +6414,7 @@ resources:
             PromptInput::Refuse,
             "a forged stamp must not survive the boundary"
         );
-        assert_eq!(
-            received("click", unrestricted_context()).await,
-            PromptInput::Allow
-        );
+        assert_eq!(received("click", unrestricted_context()).await, PromptInput::Allow);
         assert_eq!(
             received("move_cursor", unrestricted_context()).await,
             PromptInput::Refuse,
@@ -6921,8 +6502,7 @@ resources:
         let provider = Arc::new(AcceptingProvider {
             requests: AtomicUsize::new(0),
         });
-        let registry =
-            attested_registry("browser_click", Some(provider.clone()), hits.clone(), false);
+        let registry = attested_registry("browser_click", Some(provider.clone()), hits.clone(), false);
         let context = standard_context();
         for _ in 0..2 {
             let result = registry
@@ -7022,16 +6602,14 @@ resources:
     terminate: [424242]
 "#,
         );
-        registry
-            .protected_resource_ownership()
-            .mark_driver_owned_process(
-                &context.runtime_session_key("process"),
-                crate::browser::ProcessFingerprint {
-                    pid: 424242,
-                    start_time: Some(7),
-                    executable: Some(fixture_executable()),
-                },
-            );
+        registry.protected_resource_ownership().mark_driver_owned_process(
+            &context.runtime_session_key("process"),
+            crate::browser::ProcessFingerprint {
+                pid: 424242,
+                start_time: Some(7),
+                executable: Some(fixture_executable()),
+            },
+        );
 
         let result = registry
             .invoke_with_context(
@@ -7050,16 +6628,14 @@ resources:
         let registry = attested_registry("kill_app", None, hits.clone(), false);
         let context = standard_context();
         let runtime_session = context.runtime_session_key("process");
-        registry
-            .protected_resource_ownership()
-            .mark_driver_owned_process(
-                &runtime_session,
-                crate::browser::ProcessFingerprint {
-                    pid: 424242,
-                    start_time: Some(7),
-                    executable: Some(fixture_executable()),
-                },
-            );
+        registry.protected_resource_ownership().mark_driver_owned_process(
+            &runtime_session,
+            crate::browser::ProcessFingerprint {
+                pid: 424242,
+                start_time: Some(7),
+                executable: Some(fixture_executable()),
+            },
+        );
 
         let result = registry
             .invoke_with_context(
@@ -7080,16 +6656,14 @@ resources:
         let hits = Arc::new(AtomicUsize::new(0));
         let registry = attested_registry("kill_app", None, hits.clone(), false);
         let context = standard_context();
-        registry
-            .protected_resource_ownership()
-            .mark_driver_owned_process(
-                &context.runtime_session_key("implicit-direct"),
-                crate::browser::ProcessFingerprint {
-                    pid: 424242,
-                    start_time: Some(7),
-                    executable: Some(fixture_executable()),
-                },
-            );
+        registry.protected_resource_ownership().mark_driver_owned_process(
+            &context.runtime_session_key("implicit-direct"),
+            crate::browser::ProcessFingerprint {
+                pid: 424242,
+                start_time: Some(7),
+                executable: Some(fixture_executable()),
+            },
+        );
 
         let result = registry
             .invoke_with_context("kill_app", serde_json::json!({"pid": 424242}), context)
@@ -7112,11 +6686,7 @@ resources:
             let context = context.clone();
             async move {
                 registry
-                    .invoke_with_context(
-                        name,
-                        serde_json::json!({"pid": 424242, "session": session}),
-                        context,
-                    )
+                    .invoke_with_context(name, serde_json::json!({"pid": 424242, "session": session}), context)
                     .await
             }
         };
@@ -7129,26 +6699,21 @@ resources:
                 .map(str::to_owned)
         };
         let launched = || {
-            registry
-                .protected_resource_ownership()
-                .mark_driver_owned_process(
-                    &context.runtime_session_key("run"),
-                    crate::browser::ProcessFingerprint {
-                        pid: 424242,
-                        start_time: Some(7),
-                        executable: Some(fixture_executable()),
-                    },
-                );
+            registry.protected_resource_ownership().mark_driver_owned_process(
+                &context.runtime_session_key("run"),
+                crate::browser::ProcessFingerprint {
+                    pid: 424242,
+                    start_time: Some(7),
+                    executable: Some(fixture_executable()),
+                },
+            );
         };
 
         // launch_app under "run", then the run idles past the sweep and the
         // client starts "run" again.
         assert_ne!(call("start_session", "run").await.is_error, Some(true));
         launched();
-        assert_eq!(
-            crate::session::evict_idle_with_prefix(Duration::ZERO, &prefix).len(),
-            1
-        );
+        assert_eq!(crate::session::evict_idle_with_prefix(Duration::ZERO, &prefix).len(), 1);
         assert_ne!(call("start_session", "run").await.is_error, Some(true));
 
         // Another session still cannot kill the process.
@@ -7179,10 +6744,7 @@ resources:
                     }
                     "transport" => {
                         assert_eq!(
-                            crate::session::end_sessions_for_owner(
-                                &run,
-                                crate::session::SessionEndReason::ProcessExit
-                            ),
+                            crate::session::end_sessions_for_owner(&run, crate::session::SessionEndReason::ProcessExit),
                             1
                         );
                     }
@@ -7225,11 +6787,7 @@ resources:
             let context = context.clone();
             async move {
                 registry
-                    .invoke_with_context(
-                        name,
-                        serde_json::json!({"pid": 424242, "session": "revived"}),
-                        context,
-                    )
+                    .invoke_with_context(name, serde_json::json!({"pid": 424242, "session": "revived"}), context)
                     .await
             }
         };
@@ -7252,8 +6810,7 @@ resources:
         let raced_in_hook = raced.clone();
         let _race = crate::session::register_scoped_session_end_hook(move |ended| {
             if ended != observed
-                || crate::session::session_end_reason(ended)
-                    == Some(crate::session::SessionEndReason::IdleTimeout)
+                || crate::session::session_end_reason(ended) == Some(crate::session::SessionEndReason::IdleTimeout)
             {
                 return;
             }
@@ -7282,16 +6839,14 @@ resources:
 
         // The next episode starts after cleanup, and its launch stays.
         assert_ne!(call("start_session").await.is_error, Some(true));
-        registry
-            .protected_resource_ownership()
-            .mark_driver_owned_process(
-                &run,
-                crate::browser::ProcessFingerprint {
-                    pid: 424242,
-                    start_time: Some(7),
-                    executable: Some(fixture_executable()),
-                },
-            );
+        registry.protected_resource_ownership().mark_driver_owned_process(
+            &run,
+            crate::browser::ProcessFingerprint {
+                pid: 424242,
+                start_time: Some(7),
+                executable: Some(fixture_executable()),
+            },
+        );
         let killed = call("kill_app").await;
         assert_ne!(killed.is_error, Some(true), "{killed:?}");
         assert_eq!(hits.load(Ordering::SeqCst), 1);
@@ -7308,11 +6863,7 @@ resources:
         });
         let registry = attested_registry("kill_app", Some(provider.clone()), hits.clone(), true);
         let result = registry
-            .invoke_with_context(
-                "kill_app",
-                serde_json::json!({"pid": 424242}),
-                standard_context(),
-            )
+            .invoke_with_context("kill_app", serde_json::json!({"pid": 424242}), standard_context())
             .await;
         assert_eq!(hits.load(Ordering::SeqCst), 0);
         assert_eq!(provider.requests.load(Ordering::SeqCst), 0);
@@ -7385,16 +6936,14 @@ resources:
         let hits = Arc::new(AtomicUsize::new(0));
         let registry = attested_registry("kill_app", None, hits.clone(), false);
         let context = standard_context();
-        registry
-            .protected_resource_ownership()
-            .mark_driver_owned_process(
-                &context.runtime_session_key("process"),
-                crate::browser::ProcessFingerprint {
-                    pid: 424242,
-                    start_time: Some(7),
-                    executable: Some(fixture_executable()),
-                },
-            );
+        registry.protected_resource_ownership().mark_driver_owned_process(
+            &context.runtime_session_key("process"),
+            crate::browser::ProcessFingerprint {
+                pid: 424242,
+                start_time: Some(7),
+                executable: Some(fixture_executable()),
+            },
+        );
 
         let result = registry
             .invoke_with_context("kill_app", serde_json::json!({"pid": 424242}), context)
@@ -7415,13 +6964,7 @@ resources:
         let runtime = crate::dispatch_identity::RuntimeScope::new("scope");
         let prefix = runtime.prefix().to_owned();
         let identity = |args: serde_json::Value, selecting| {
-            crate::dispatch_identity::DispatchIdentity::resolve(
-                runtime.clone(),
-                None,
-                None,
-                &args,
-                selecting,
-            )
+            crate::dispatch_identity::DispatchIdentity::resolve(runtime.clone(), None, None, &args, selecting)
         };
         let anonymous = super::process_ownership_key(&identity(serde_json::json!({}), false));
         assert_eq!(
@@ -7440,8 +6983,7 @@ resources:
         let provider = Arc::new(AcceptingProvider {
             requests: AtomicUsize::new(0),
         });
-        let registry =
-            attested_registry("browser_click", Some(provider.clone()), hits.clone(), true);
+        let registry = attested_registry("browser_click", Some(provider.clone()), hits.clone(), true);
         let result = registry
             .invoke_with_context(
                 "browser_click",
@@ -7471,11 +7013,10 @@ resources:
             ("get_browser_state", true, "authorization_host_failed"),
             ("browser_click", false, "protected_resource_scope_invalid"),
         ] {
-            let mut registry = super::ToolRegistry::new_with_protected_consent_provider(Some(
-                Arc::new(AcceptingProvider {
+            let mut registry =
+                super::ToolRegistry::new_with_protected_consent_provider(Some(Arc::new(AcceptingProvider {
                     requests: AtomicUsize::new(0),
-                }),
-            ));
+                })));
             registry.register(Box::new(StringScopeProbe {
                 def: super::ToolDef {
                     name: name.to_owned(),
@@ -7516,8 +7057,7 @@ resources:
         let provider = Arc::new(AcceptingProvider {
             requests: AtomicUsize::new(0),
         });
-        let registry =
-            observation_registry_for("get_browser_state", Some(provider.clone()), hits.clone());
+        let registry = observation_registry_for("get_browser_state", Some(provider.clone()), hits.clone());
         let result = registry
             .invoke_with_context(
                 "get_browser_state",
@@ -7579,19 +7119,10 @@ resources:
             "files": ["/does/not/matter"]
         });
         let evidence = TrustedInvocationEvidence::extract_from_adapter_args(&mut args);
-        assert!(args
-            .as_object()
-            .unwrap()
-            .keys()
-            .all(|key| !key.starts_with('_')));
+        assert!(args.as_object().unwrap().keys().all(|key| !key.starts_with('_')));
 
         let result = registry
-            .invoke_with_context_and_evidence(
-                "browser_set_input_files",
-                args,
-                unrestricted_context(),
-                evidence,
-            )
+            .invoke_with_context_and_evidence("browser_set_input_files", args, unrestricted_context(), evidence)
             .await;
         assert_ne!(result.is_error, Some(true));
         assert_eq!(hits.load(Ordering::SeqCst), 1);
@@ -7680,18 +7211,12 @@ resources:
 
         assert_eq!(
             canonical,
-            std::fs::canonicalize(&target)
-                .unwrap()
-                .join("x.png")
-                .to_string_lossy()
+            std::fs::canonicalize(&target).unwrap().join("x.png").to_string_lossy()
         );
         assert!(!proposed.exists());
         // The same file already existing was always resolved; both agree.
         std::fs::write(target.join("x.png"), b"").unwrap();
-        assert_eq!(
-            canonical_proposed_path(proposed.to_str().unwrap()).unwrap(),
-            canonical
-        );
+        assert_eq!(canonical_proposed_path(proposed.to_str().unwrap()).unwrap(), canonical);
     }
 
     #[cfg(unix)]
@@ -7754,10 +7279,7 @@ resources:
             .action_record
             .as_ref()
             .expect("canonical dispatch should normalize legacy action truth");
-        assert_eq!(
-            action.effect,
-            crate::action_record::ActionEffect::Unverifiable
-        );
+        assert_eq!(action.effect, crate::action_record::ActionEffect::Unverifiable);
         assert!(action
             .debug_json()
             .get("requested_delivery")
@@ -7834,14 +7356,7 @@ resources:
         let object = structured.as_object().expect("ActionResult is an object");
         assert_eq!(
             object.keys().map(String::as_str).collect::<Vec<_>>(),
-            [
-                "delivery",
-                "effect",
-                "hint",
-                "next_call",
-                "route",
-                "summary"
-            ]
+            ["delivery", "effect", "hint", "next_call", "route", "summary"]
         );
         assert_eq!(structured["effect"], "unverifiable");
         // An unconfirmed click says what to read next, built from the request.
@@ -7883,11 +7398,7 @@ resources:
         published_action("click", text, legacy)
     }
 
-    fn published_action(
-        tool: &str,
-        text: &str,
-        legacy: serde_json::Value,
-    ) -> crate::protocol::ToolResult {
+    fn published_action(tool: &str, text: &str, legacy: serde_json::Value) -> crate::protocol::ToolResult {
         let mut result = crate::protocol::ToolResult::text(text).with_structured(legacy.clone());
         result.action_record = crate::action_record::ActionExecutionRecord::from_legacy(
             tool,
@@ -7928,11 +7439,7 @@ resources:
     #[test]
     fn suspected_noop_and_partial_action_text_drop_the_success_glyph() {
         for (tool, effect, lead) in [
-            (
-                "click",
-                "suspected_noop",
-                "Sent, but probably had no effect: ",
-            ),
+            ("click", "suspected_noop", "Sent, but probably had no effect: "),
             ("type_text", "partial", "Partly done: "),
         ] {
             let result = published_action(
@@ -7940,14 +7447,8 @@ resources:
                 "✅ Posted input to pid 42.",
                 serde_json::json!({"path": "ax", "effect": effect, "delivered_chars": 3}),
             );
-            assert_eq!(
-                result.structured_content.as_ref().unwrap()["effect"],
-                effect
-            );
-            assert_eq!(
-                first_text(&result),
-                format!("{lead}Posted input to pid 42.")
-            );
+            assert_eq!(result.structured_content.as_ref().unwrap()["effect"], effect);
+            assert_eq!(first_text(&result), format!("{lead}Posted input to pid 42."));
         }
     }
 
@@ -7962,10 +7463,7 @@ resources:
                 "evidence": [{"kind": "accessibility_readback"}],
             }),
         );
-        assert_eq!(
-            result.structured_content.as_ref().unwrap()["effect"],
-            "confirmed"
-        );
+        assert_eq!(result.structured_content.as_ref().unwrap()["effect"], "confirmed");
         assert!(first_text(&result).starts_with("✅ Selected nearest AXRow"));
     }
 
@@ -7975,10 +7473,9 @@ resources:
             crate::browser::refusal::BrowserRefusalCode::BrowserRefStale,
             "take a fresh browser snapshot",
         );
-        let mut result = crate::browser::action_outcome::BrowserAction::pointer(
-            &serde_json::json!({"input_route": "trusted"}),
-        )
-        .finish(Err(refusal));
+        let mut result =
+            crate::browser::action_outcome::BrowserAction::pointer(&serde_json::json!({"input_route": "trusted"}))
+                .finish(Err(refusal));
 
         publish_action_result(&mut result).expect("browser refusal should project");
         let structured = result.structured_content.as_ref().unwrap();
@@ -8001,8 +7498,7 @@ resources:
         let (first_cache, token) = DISPATCH_RUNTIME_SCOPE
             .scope("token-dispatch-runtime-a".to_owned(), async {
                 let cache = crate::snapshot_test_support::cache();
-                let snapshot =
-                    cache.publish(pid, 44, crate::snapshot_test_support::Payload(vec![0]));
+                let snapshot = cache.publish(pid, 44, crate::snapshot_test_support::Payload(vec![0]));
                 (cache, crate::element_token::token_for(snapshot, 0))
             })
             .await;
@@ -8231,10 +7727,7 @@ resources:
                 .expect("pid-scoped text input takes a pid lane")
         };
         assert_eq!(text_input(pid), Lane::Pid(pid));
-        assert_eq!(
-            Lane::for_text_input("type_text", &serde_json::json!({"pid": 0})),
-            None
-        );
+        assert_eq!(Lane::for_text_input("type_text", &serde_json::json!({"pid": 0})), None);
         assert_eq!(
             Lane::for_text_input("press_key", &serde_json::json!({"pid": pid})),
             None
@@ -8250,10 +7743,7 @@ resources:
         assert_eq!(refusal.is_error, Some(true));
         let refusal = &refusal.structured_content.as_ref().unwrap()["refusal"];
         assert_eq!(refusal["code"], "input_busy");
-        assert_eq!(
-            refusal["lane"],
-            serde_json::json!({"kind": "pid", "pid": pid})
-        );
+        assert_eq!(refusal["lane"], serde_json::json!({"kind": "pid", "pid": pid}));
 
         let mut other_pid = InputAdmission::default();
         other_pid
@@ -8288,8 +7778,7 @@ resources:
         async fn invoke(&self, _args: serde_json::Value) -> crate::protocol::ToolResult {
             self.entered.notify_one();
             self.release.notified().await;
-            crate::protocol::ToolResult::text("no apps")
-                .with_structured(serde_json::json!({"apps": []}))
+            crate::protocol::ToolResult::text("no apps").with_structured(serde_json::json!({"apps": []}))
         }
     }
 
@@ -8349,11 +7838,7 @@ resources:
         let parked = tokio::spawn({
             let registry = registry.clone();
             let args = args("lane-after-consent-parked");
-            async move {
-                registry
-                    .invoke_with_context("type_text", args, manifest)
-                    .await
-            }
+            async move { registry.invoke_with_context("type_text", args, manifest).await }
         });
         tokio::time::timeout(Duration::from_secs(10), entered.notified())
             .await
@@ -8363,11 +7848,7 @@ resources:
         // runs while the first call is still being authorized.
         let other = tokio::time::timeout(
             Duration::from_secs(10),
-            registry.invoke_with_context(
-                "type_text",
-                args("lane-after-consent-other"),
-                standard_context(),
-            ),
+            registry.invoke_with_context("type_text", args("lane-after-consent-other"), standard_context()),
         )
         .await
         .expect("a call being authorized must not hold the desktop lane");
@@ -8379,12 +7860,7 @@ resources:
             .await
             .expect("the authorized call finishes")
             .unwrap();
-        assert_ne!(
-            parked.is_error,
-            Some(true),
-            "{:?}",
-            parked.structured_content
-        );
+        assert_ne!(parked.is_error, Some(true), "{:?}", parked.structured_content);
         assert_eq!(hits.load(Ordering::SeqCst), 2);
     }
 
@@ -8407,23 +7883,17 @@ resources:
             "session": "shared-session",
             "cursor_id": "shared-cursor",
         });
-        let prefix = stamped(
-            &mut args,
-            context.as_ref(),
-            &TrustedInvocationEvidence::default(),
-        );
+        let prefix = stamped(&mut args, context.as_ref(), &TrustedInvocationEvidence::default());
         assert_eq!(args["session"], format!("{prefix}shared-session"));
         assert_eq!(args["_session_id"], format!("{prefix}shared-session"));
         assert_eq!(args["cursor_id"], format!("{prefix}shared-cursor"));
         assert_eq!(args["_public_session_label"], "shared-session");
 
-        let mut result = ToolResult::text(format!("{prefix}shared-session")).with_structured(
-            serde_json::json!({
-                format!("{prefix}shared-session"): {
-                    "cursor_id": format!("{prefix}shared-cursor"),
-                }
-            }),
-        );
+        let mut result = ToolResult::text(format!("{prefix}shared-session")).with_structured(serde_json::json!({
+            format!("{prefix}shared-session"): {
+                "cursor_id": format!("{prefix}shared-cursor"),
+            }
+        }));
         restore_public_runtime_result(&mut result, &prefix);
         assert!(matches!(
             &result.content[0],
@@ -8443,11 +7913,7 @@ resources:
     fn runtime_namespace_restoration_refuses_duplicate_public_object_keys() {
         let context = standard_context();
         let mut args = serde_json::json!({"session": "shared-session"});
-        let prefix = stamped(
-            &mut args,
-            context.as_ref(),
-            &TrustedInvocationEvidence::default(),
-        );
+        let prefix = stamped(&mut args, context.as_ref(), &TrustedInvocationEvidence::default());
         let mut result = ToolResult::text("ambiguous").with_structured(serde_json::json!({
             "shared-session": "public",
             format!("{prefix}shared-session"): "private",
@@ -8469,11 +7935,7 @@ resources:
     fn runtime_mints_a_private_ownership_key_for_direct_session_calls() {
         let context = standard_context();
         let mut args = serde_json::json!({"session": "direct-session"});
-        let prefix = stamped(
-            &mut args,
-            context.as_ref(),
-            &TrustedInvocationEvidence::default(),
-        );
+        let prefix = stamped(&mut args, context.as_ref(), &TrustedInvocationEvidence::default());
         assert_eq!(args["session"], format!("{prefix}direct-session"));
         assert_eq!(args["_session_id"], format!("{prefix}direct-session"));
     }
@@ -8513,11 +7975,7 @@ resources:
             "session": "default",
             "cursor_id": "default",
         });
-        stamped(
-            &mut args,
-            context.as_ref(),
-            &TrustedInvocationEvidence::default(),
-        );
+        stamped(&mut args, context.as_ref(), &TrustedInvocationEvidence::default());
         assert_eq!(args["session"], "default");
         assert_eq!(args["_session_id"], "default");
         assert_eq!(args["cursor_id"], "default");
@@ -8543,9 +8001,7 @@ fn protected_consent_refusal(error: crate::consent::ConsentError) -> ToolResult 
         crate::consent::ConsentError::DigestMismatch => "authorization_scope_mismatch",
         crate::consent::ConsentError::Expired => "authorization_expired",
         crate::consent::ConsentError::Provider(_) => "authorization_host_failed",
-        crate::consent::ConsentError::ProtectedScope(error) => {
-            error.code.unwrap_or("authorization_host_failed")
-        }
+        crate::consent::ConsentError::ProtectedScope(error) => error.code.unwrap_or("authorization_host_failed"),
         crate::consent::ConsentError::BoundedResource(_) => "bounded_resource_outside_manifest",
     };
     let message = error.to_string();
@@ -8563,10 +8019,7 @@ fn protected_scope_refusal(message: &str) -> ToolResult {
 }
 
 fn protected_scope_error_refusal(error: &ProtectedResourceScopeError) -> ToolResult {
-    protected_refusal(
-        error.code.unwrap_or("protected_resource_scope_invalid"),
-        &error.message,
-    )
+    protected_refusal(error.code.unwrap_or("protected_resource_scope_invalid"), &error.message)
 }
 
 /// The `session_ended` refusal for a call on an ended lifecycle episode, with
@@ -8621,20 +8074,16 @@ pub(crate) fn session_owned_by_other_transport_refusal(
     result
 }
 
-fn authorization_phase_refusal(
-    phase: crate::session_authorization::AuthorizationPhase,
-) -> Option<ToolResult> {
+fn authorization_phase_refusal(phase: crate::session_authorization::AuthorizationPhase) -> Option<ToolResult> {
     let (code, message) = phase.refusal()?;
-    Some(
-        ToolResult::error(message).with_structured(serde_json::json!({
-            "status": "refused",
-            "refusal": {
-                "code": code,
-                "message": message,
-                "authorization_phase": phase.as_str(),
-            }
-        })),
-    )
+    Some(ToolResult::error(message).with_structured(serde_json::json!({
+        "status": "refused",
+        "refusal": {
+            "code": code,
+            "message": message,
+            "authorization_phase": phase.as_str(),
+        }
+    })))
 }
 
 fn protected_refusal(code: &str, message: &str) -> ToolResult {
@@ -8665,10 +8114,7 @@ fn recording_args_for(tool_name: &str, args: &Value) -> Value {
             }
             "browser_dialog" => {
                 if arguments.contains_key("prompt_text") {
-                    arguments.insert(
-                        "prompt_text".to_owned(),
-                        Value::String("[redacted]".to_owned()),
-                    );
+                    arguments.insert("prompt_text".to_owned(), Value::String("[redacted]".to_owned()));
                 }
             }
             "clipboard_write" => {
@@ -8679,21 +8125,14 @@ fn recording_args_for(tool_name: &str, args: &Value) -> Value {
                 }
             }
             "browser_set_input_files" => {
-                if let Some(count) = arguments
-                    .get("files")
-                    .and_then(Value::as_array)
-                    .map(Vec::len)
-                {
+                if let Some(count) = arguments.get("files").and_then(Value::as_array).map(Vec::len) {
                     arguments.insert("files".to_owned(), serde_json::json!({ "count": count }));
                 }
             }
             "browser_download" => {
                 arguments.remove("_cua_browser_download_mcp_host_approved");
                 if arguments.contains_key("destination_root") {
-                    arguments.insert(
-                        "destination_root".to_owned(),
-                        Value::String("[redacted]".to_owned()),
-                    );
+                    arguments.insert("destination_root".to_owned(), Value::String("[redacted]".to_owned()));
                 }
             }
             "browser_pointer" => {}
@@ -8757,21 +8196,11 @@ mod capability_tests {
             }),
         );
         assert_eq!(download["destination_root"], "[redacted]");
-        assert!(download
-            .get("_cua_browser_download_mcp_host_approved")
-            .is_none());
+        assert!(download.get("_cua_browser_download_mcp_host_approved").is_none());
 
         let serialized = serde_json::json!([dialog, upload, download]).to_string();
-        for forbidden in [
-            "private reply",
-            "/private/one",
-            "/private/two",
-            "/private/destination",
-        ] {
-            assert!(
-                !serialized.contains(forbidden),
-                "recording leaked {forbidden}"
-            );
+        for forbidden in ["private reply", "/private/one", "/private/two", "/private/destination"] {
+            assert!(!serialized.contains(forbidden), "recording leaked {forbidden}");
         }
     }
 
@@ -8791,11 +8220,7 @@ mod capability_tests {
         assert_eq!(recorded["file_path"], "[redacted]");
         assert_eq!(recorded["session"], "public-session");
         let serialized = recorded.to_string();
-        for forbidden in [
-            "private text",
-            "/private/image.png",
-            "/private/document.pdf",
-        ] {
+        for forbidden in ["private text", "/private/image.png", "/private/document.pdf"] {
             assert!(!serialized.contains(forbidden));
         }
     }
@@ -9073,14 +8498,8 @@ mod capability_tests {
             (serde_json::json!({"dispatch": "auto"}), "background"),
             (serde_json::json!({"dispatch": "unknown"}), "background"),
             (serde_json::json!({"dispatch": null}), "background"),
-            (
-                serde_json::json!({"delivery_mode": "Foreground"}),
-                "foreground",
-            ),
-            (
-                serde_json::json!({"delivery_mode": "unknown"}),
-                "background",
-            ),
+            (serde_json::json!({"delivery_mode": "Foreground"}), "foreground"),
+            (serde_json::json!({"delivery_mode": "unknown"}), "background"),
             (serde_json::json!({"delivery_mode": null}), "background"),
             (
                 serde_json::json!({
@@ -9303,10 +8722,7 @@ mod capability_tests {
         assert_eq!(entry["name"], "click");
         // `click` also carries the one-line batching pointer.
         let description = entry["description"].as_str().unwrap();
-        assert!(
-            description.starts_with("Click an element."),
-            "{description}"
-        );
+        assert!(description.starts_with("Click an element."), "{description}");
         assert!(description.contains("run_steps"), "{description}");
         assert!(entry["inputSchema"].is_object());
         assert_eq!(entry["annotations"]["readOnlyHint"], false);
@@ -9377,10 +8793,7 @@ mod capability_tests {
         });
 
         for payload in [&stale_element_token, &window_target_not_found, &success] {
-            assert!(
-                compiled.is_valid(payload),
-                "advertised schema rejected {payload}"
-            );
+            assert!(compiled.is_valid(payload), "advertised schema rejected {payload}");
         }
 
         // The success variant stays strict: an unknown key is still a bug, and
@@ -9435,8 +8848,7 @@ mod capability_tests {
         }
         .to_list_entry();
         // anyOf[0] is the success variant; anyOf[1] is the refusal envelope.
-        let z_index = &entry["outputSchema"]["anyOf"][0]["properties"]["windows"]["items"]
-            ["properties"]["z_index"];
+        let z_index = &entry["outputSchema"]["anyOf"][0]["properties"]["windows"]["items"]["properties"]["z_index"];
         assert_eq!(z_index["type"], serde_json::json!(["integer", "null"]));
         assert!(z_index["description"]
             .as_str()
@@ -9497,18 +8909,13 @@ mod capability_tests {
             .as_array()
             .unwrap()
             .iter()
-            .any(|adapter| {
-                adapter["id"] == "browser_prepare.existing_profile" && adapter["state"] == "active"
-            }));
+            .any(|adapter| { adapter["id"] == "browser_prepare.existing_profile" && adapter["state"] == "active" }));
     }
 }
 
 #[cfg(test)]
 mod argument_shape_tests {
-    use super::{
-        coerce_string_scalars, normalize_argument_aliases, normalize_zoom_args, unknown_argument,
-        ToolDef,
-    };
+    use super::{coerce_string_scalars, normalize_argument_aliases, normalize_zoom_args, unknown_argument, ToolDef};
     use serde_json::json;
 
     #[test]
@@ -9584,8 +8991,7 @@ mod argument_shape_tests {
             idempotent: false,
             open_world: false,
         };
-        let detail =
-            unknown_argument(&click, &json!({"pid": 1, "role": "button", "name": "OK"})).unwrap();
+        let detail = unknown_argument(&click, &json!({"pid": 1, "role": "button", "name": "OK"})).unwrap();
         assert!(detail.contains("one run_steps step"), "{detail}");
         let other = unknown_argument(&click, &json!({"pid": 1, "bogus": 1})).unwrap();
         assert!(!other.contains("run_steps"), "{other}");
@@ -9606,20 +9012,14 @@ mod argument_shape_tests {
             press(json!({"key": "cmd+shift+z", "modifiers": ["shift"]})),
             json!({"key": "z", "modifiers": ["shift", "cmd"]})
         );
-        assert_eq!(
-            press(json!({"key": "Page_Down"})),
-            json!({"key": "pagedown"})
-        );
+        assert_eq!(press(json!({"key": "Page_Down"})), json!({"key": "pagedown"}));
         assert_eq!(press(json!({"key": "ArrowLeft"})), json!({"key": "left"}));
         let forward = if cfg!(target_os = "macos") {
             "forward_delete"
         } else {
             "delete"
         };
-        assert_eq!(
-            press(json!({"key": "forwarddelete"})),
-            json!({"key": forward})
-        );
+        assert_eq!(press(json!({"key": "forwarddelete"})), json!({"key": forward}));
         // A bare "+" and plain names stay as sent.
         assert_eq!(press(json!({"key": "+"})), json!({"key": "+"}));
         assert_eq!(press(json!({"key": "Return"})), json!({"key": "Return"}));
@@ -9673,10 +9073,7 @@ mod argument_shape_tests {
 
         let mut corners = json!({"window_id": 1, "x1": "1", "y1": 2, "x2": 3, "y2": 4});
         normalize_zoom_args("zoom", &mut corners);
-        assert_eq!(
-            corners,
-            json!({"window_id": 1, "x1": 1.0, "y1": 2, "x2": 3, "y2": 4})
-        );
+        assert_eq!(corners, json!({"window_id": 1, "x1": 1.0, "y1": 2, "x2": 3, "y2": 4}));
 
         let mut other_tool = json!({"x": 1, "width": 2});
         normalize_zoom_args("click", &mut other_tool);
@@ -9694,9 +9091,7 @@ mod argument_shape_tests {
         let base = json!({"pid": 1, "window_id": 2, "x": 450, "y": 500});
         let with = |extra: serde_json::Value| {
             let mut args = base.clone();
-            args.as_object_mut()
-                .unwrap()
-                .extend(extra.as_object().unwrap().clone());
+            args.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
             args
         };
         for (delta, direction, amount) in [
@@ -9714,10 +9109,7 @@ mod argument_shape_tests {
             let out = scroll(with(delta.clone())).unwrap();
             assert_eq!(out["direction"], direction, "{delta}");
             assert_eq!(out["amount"], amount, "{delta}");
-            assert!(
-                out.get("dx").is_none() && out.get("dy").is_none(),
-                "{delta}"
-            );
+            assert!(out.get("dx").is_none() && out.get("dy").is_none(), "{delta}");
             assert_eq!(out["x"], 450);
         }
     }
@@ -9810,19 +9202,12 @@ mod argument_shape_tests {
 
     #[test]
     fn unknown_arguments_are_all_named_with_the_accepted_ones() {
-        let detail = unknown_argument(
-            &zoom_def(),
-            &json!({"window_id": 1, "height": 2, "width": 3}),
-        )
-        .unwrap();
+        let detail = unknown_argument(&zoom_def(), &json!({"window_id": 1, "height": 2, "width": 3})).unwrap();
         assert_eq!(
             detail,
             "arguments height, width; accepted: pid, window_id, x1, x2, y1, y2"
         );
         let detail = unknown_argument(&zoom_def(), &json!({"window_id": 1, "height": 2})).unwrap();
-        assert!(
-            detail.starts_with("argument height; accepted: "),
-            "{detail}"
-        );
+        assert!(detail.starts_with("argument height; accepted: "), "{detail}");
     }
 }

@@ -139,8 +139,7 @@ impl HiddenChromiumGuard {
                 return;
             }
             let class = String::from_utf16_lossy(&buf[..n as usize]);
-            let chromium_helper =
-                class.starts_with("Chrome_WidgetWin_") || class == "Chrome_RenderWidgetHostHWND";
+            let chromium_helper = class.starts_with("Chrome_WidgetWin_") || class == "Chrome_RenderWidgetHostHWND";
             if chromium_helper
                 && !unsafe { IsWindowVisible(window) }.as_bool()
                 && unsafe { IsWindowEnabled(window) }.as_bool()
@@ -165,10 +164,7 @@ impl HiddenChromiumGuard {
 
         let mut pid = 0u32;
         unsafe { GetWindowThreadProcessId(top, Some(&mut pid)) };
-        let mut scan = Scan {
-            pid,
-            found: Vec::new(),
-        };
+        let mut scan = Scan { pid, found: Vec::new() };
         if pid != 0 {
             unsafe {
                 let _ = EnumWindows(Some(top_cb), LPARAM(&mut scan as *mut Scan as isize));
@@ -223,8 +219,8 @@ fn make_guard(host_hwnd: isize) -> Option<ShieldGuard> {
     // Invoke still lands (it's delivered over the kernel accessibility channel,
     // not the input queue `EnableWindow` gates). Same mechanism, same 0-z-drop
     // result as UWP — so gate the shield on Chromium too.
-    let shielded = crate::input::is_xaml_host_hwnd(host_hwnd as u64)
-        || crate::input::is_chromium_target_window(host_hwnd as u64);
+    let shielded =
+        crate::input::is_xaml_host_hwnd(host_hwnd as u64) || crate::input::is_chromium_target_window(host_hwnd as u64);
     if !shielded {
         return None;
     }
@@ -234,8 +230,8 @@ fn make_guard(host_hwnd: isize) -> Option<ShieldGuard> {
     // cleanly via the AppFrame root.
     let root = unsafe { GetAncestor(h, GA_ROOT) };
     let target = if root.0.is_null() { h } else { root };
-    let hidden = crate::input::is_chromium_target_window(host_hwnd as u64)
-        .then(|| HiddenChromiumGuard::disable_for(target));
+    let hidden =
+        crate::input::is_chromium_target_window(host_hwnd as u64).then(|| HiddenChromiumGuard::disable_for(target));
     Some(ShieldGuard {
         _hidden: hidden,
         _top: DisabledHwndGuard::disable(target),

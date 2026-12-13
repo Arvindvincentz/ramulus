@@ -31,8 +31,8 @@ use std::time::Duration;
 use indexmap::IndexMap;
 
 use crate::{
-    CursorConfig, CursorKey, CursorVisualState, KeyedOverlayCommand, MotionConfig, OverlayCommand,
-    OverlayMsg, RenderStateCore,
+    CursorConfig, CursorKey, CursorVisualState, KeyedOverlayCommand, MotionConfig, OverlayCommand, OverlayMsg,
+    RenderStateCore,
 };
 
 /// Key of the anonymous cursor seeded at startup. It backs one-shot calls
@@ -136,12 +136,7 @@ pub struct ScreenFrame {
 
 impl ScreenFrame {
     pub fn new(x: f64, y: f64, width: f64, height: f64) -> Self {
-        Self {
-            x,
-            y,
-            width,
-            height,
-        }
+        Self { x, y, width, height }
     }
 
     /// Smallest frame containing every given frame, or `None` when empty.
@@ -231,10 +226,7 @@ impl<S: RenderEntry, P> RenderMap<S, P> {
         let mut cursors = CursorMap::new();
         let mut default_config = template.clone();
         crate::motion_defaults::active().apply(&mut default_config.motion);
-        cursors.insert(
-            DEFAULT_CURSOR_KEY.to_owned(),
-            S::from_config(default_config),
-        );
+        cursors.insert(DEFAULT_CURSOR_KEY.to_owned(), S::from_config(default_config));
         Self {
             cursors,
             template,
@@ -265,16 +257,13 @@ impl<S: RenderEntry, P> RenderMap<S, P> {
     /// `key`'s cursor, or the `"default"` cursor when the session has not
     /// created its own yet.
     pub fn cursor_or_default(&self, key: &str) -> Option<&S> {
-        self.cursors
-            .get(key)
-            .or_else(|| self.cursors.get(DEFAULT_CURSOR_KEY))
+        self.cursors.get(key).or_else(|| self.cursors.get(DEFAULT_CURSOR_KEY))
     }
 
     /// Whether `key`'s cursor (or the `"default"` cursor it falls back to)
     /// is user-visible.
     pub fn is_enabled(&self, key: &str) -> bool {
-        self.cursor_or_default(key)
-            .is_some_and(|cursor| cursor.core().visible)
+        self.cursor_or_default(key).is_some_and(|cursor| cursor.core().visible)
     }
 
     /// `key`'s own on-screen position. `None` for an absent or unplaced
@@ -591,10 +580,7 @@ mod tests {
         map.apply_msg(hide("sessA"));
         map.apply_msg(move_msg("sessB", 10.0, 10.0));
         assert!(!map.show_session_label("sessA"));
-        assert!(
-            map.show_session_label("sessB"),
-            "another session keeps its label"
-        );
+        assert!(map.show_session_label("sessB"), "another session keeps its label");
         assert!(map.show_session_label("sessC"), "the default shows it");
 
         map.apply_msg(OverlayMsg::Remove("sessA".to_owned()));
@@ -602,10 +588,7 @@ mod tests {
         assert!(map.show_session_label("sessA"), "an ended session drops it");
         map.apply_msg(OverlayMsg::Revive("sessA".to_owned()));
         map.apply_msg(move_msg("sessA", 30.0, 30.0));
-        assert!(
-            map.show_session_label("sessA"),
-            "a recreated session shows it"
-        );
+        assert!(map.show_session_label("sessA"), "a recreated session shows it");
     }
 
     #[test]
@@ -623,10 +606,7 @@ mod tests {
         assert!(map.cursor_mut("").is_none());
 
         let outcome = map.apply_msg(move_msg(DEFAULT_CURSOR_KEY, 5.0, 5.0));
-        assert_eq!(
-            outcome.applied_key().map(String::as_str),
-            Some(DEFAULT_CURSOR_KEY)
-        );
+        assert_eq!(outcome.applied_key().map(String::as_str), Some(DEFAULT_CURSOR_KEY));
     }
 
     #[test]
@@ -644,10 +624,7 @@ mod tests {
         let frame = Some(ScreenFrame::new(0.0, 0.0, 100.0, 100.0));
         assert!(map.seed_start_if_unplaced("sessA", 60.0, 60.0, frame));
         let pos = map.cursors["sessA"].pos;
-        assert!(
-            pos.0 > -50.0 && pos.1 > -50.0,
-            "seed must be on screen: {pos:?}"
-        );
+        assert!(pos.0 > -50.0 && pos.1 > -50.0, "seed must be on screen: {pos:?}");
         assert!(
             (pos.0 - 60.0).abs() > 4.0 || (pos.1 - 60.0).abs() > 4.0,
             "seed must differ from the target: {pos:?}"
@@ -687,10 +664,7 @@ mod tests {
         assert_eq!(seed_position(3.0, 3.0, Some(frame)), (143.0, 143.0));
         // A secondary monitor left of the primary has negative coordinates.
         let virtual_screen = ScreenFrame::new(-1920.0, 0.0, 3840.0, 1080.0);
-        assert_eq!(
-            seed_position(-1800.0, 500.0, Some(virtual_screen)),
-            (-1918.0, 360.0)
-        );
+        assert_eq!(seed_position(-1800.0, 500.0, Some(virtual_screen)), (-1918.0, 360.0));
         // Unknown geometry never produces a sentinel-like negative seed.
         assert_eq!(seed_position(50.0, 500.0, None), (2.0, 360.0));
         // A degenerate frame is treated as unknown instead of panicking.
@@ -726,11 +700,7 @@ mod tests {
         let core = placed(&mut map, DEFAULT_CURSOR_KEY);
         core.visual.reduced_motion = ReducedMotion::On;
         core.motion.idle_hide_ms = 0.0;
-        core.apply_command_base(
-            OverlayCommand::ClickPulse { x: 20.0, y: 30.0 },
-            false,
-            false,
-        );
+        core.apply_command_base(OverlayCommand::ClickPulse { x: 20.0, y: 30.0 }, false, false);
         assert!(core.needs_frame_tick());
         settle(core);
         for _ in 0..120 {
@@ -932,10 +902,7 @@ mod tests {
         );
 
         map.cursors[DEFAULT_CURSOR_KEY].visible = false;
-        assert!(
-            !map.is_enabled("s"),
-            "hiding the default hides an unowned session"
-        );
+        assert!(!map.is_enabled("s"), "hiding the default hides an unowned session");
 
         let own = map.cursor_mut("s").unwrap();
         own.motion.idle_hide_ms = 900.0;
@@ -983,10 +950,7 @@ mod tests {
     fn placed_position_is_exact_key_and_requires_placement() {
         let mut map = map();
         placed(&mut map, DEFAULT_CURSOR_KEY);
-        assert_eq!(
-            map.placed_position(DEFAULT_CURSOR_KEY),
-            Some((100.0, 100.0))
-        );
+        assert_eq!(map.placed_position(DEFAULT_CURSOR_KEY), Some((100.0, 100.0)));
         assert_eq!(map.placed_position("s"), None, "never inherits the default");
 
         map.cursor_mut("s").unwrap();

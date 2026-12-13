@@ -1,6 +1,10 @@
 {
   "$schema": "https://unpkg.com/knip@6/schema.json",
+  "ignoreExportsUsedInFile": true,
   "ignoreBinaries": ["iconutil", "secret-tool"],
+  "ignoreIssues": {
+    "packages/core/src/model.ts": ["duplicates"]
+  },
   "workspaces": {
     ".": {
       "entry": ["scripts/*.ts"],
@@ -15,13 +19,14 @@
       "ignoreDependencies": ["react", "react-dom"]
     },
     "apps/host": {
-      "entry": ["src/application/library/mcp-code-worker.ts"],
+      "entry": ["src/application/library/mcp-code-worker.ts", "src/storage/wal-checkpoint-worker.ts"],
       "project": ["src/**/*.ts"],
       "ignoreDependencies": ["esbuild"]
     },
     "apps/mobile": {
       "entry": ["src/main.ts", "scripts/*.ts"],
-      "project": ["src/**/*.{ts,tsx}", "scripts/*.ts"]
+      "project": ["src/**/*.{ts,tsx}", "scripts/*.ts"],
+      "ignoreDependencies": ["@capacitor/android"]
     },
     "apps/relay": {
       "project": ["src/**/*.ts"]

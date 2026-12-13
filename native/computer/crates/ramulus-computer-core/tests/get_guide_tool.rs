@@ -83,10 +83,7 @@ async fn an_agent_with_no_skill_installed_can_fetch_a_guide_by_tool_call() {
         let result = registry.invoke("get_guide", json!({"topic": topic})).await;
         assert_ne!(result.is_error, Some(true), "{topic}: {result:?}");
         let text = text_of(&result);
-        assert!(
-            text.starts_with(&format!("Ramulus Computer guide: {topic}")),
-            "{text}"
-        );
+        assert!(text.starts_with(&format!("Ramulus Computer guide: {topic}")), "{text}");
         assert!(text.len() > 250, "{topic} returned almost nothing: {text}");
         assert_eq!(result.structured_content.unwrap()["topic"], topic);
     }
@@ -94,19 +91,14 @@ async fn an_agent_with_no_skill_installed_can_fetch_a_guide_by_tool_call() {
 
 #[tokio::test]
 async fn an_unknown_topic_is_an_error_naming_the_valid_topics() {
-    let result = registry()
-        .invoke("get_guide", json!({"topic": "teleportation"}))
-        .await;
+    let result = registry().invoke("get_guide", json!({"topic": "teleportation"})).await;
     assert_eq!(result.is_error, Some(true));
     let message = text_of(&result);
     assert!(message.contains("teleportation"), "{message}");
     for topic in ["drag", "browser", "permissions", "batching", "menus"] {
         assert!(message.contains(topic), "{message}");
     }
-    assert_eq!(
-        result.structured_content.unwrap()["code"],
-        "unknown_guide_topic"
-    );
+    assert_eq!(result.structured_content.unwrap()["code"], "unknown_guide_topic");
 }
 
 #[tokio::test]
@@ -135,12 +127,7 @@ fn tools_that_most_need_a_guide_point_at_it() {
     }
     registry.register(stub("click", "Clicks."));
     let list = registry.tools_list();
-    let described = |name: &str| {
-        entry(&list, name)["description"]
-            .as_str()
-            .unwrap()
-            .to_owned()
-    };
+    let described = |name: &str| entry(&list, name)["description"].as_str().unwrap().to_owned();
     for (tool, topic) in [
         ("drag", "drag"),
         ("get_browser_state", "browser"),

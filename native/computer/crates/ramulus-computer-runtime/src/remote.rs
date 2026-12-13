@@ -77,15 +77,9 @@ pub trait DriverEnvelopeChannel: Send + Sync {
         })
     }
 
-    async fn exchange(
-        &self,
-        request: DriverRequestEnvelope,
-    ) -> Result<DriverResponseEnvelope, String>;
+    async fn exchange(&self, request: DriverRequestEnvelope) -> Result<DriverResponseEnvelope, String>;
 
-    async fn bind_session(
-        &self,
-        options: TrustedSessionOptions,
-    ) -> Result<Arc<dyn DriverEnvelopeChannel>, String>;
+    async fn bind_session(&self, options: TrustedSessionOptions) -> Result<Arc<dyn DriverEnvelopeChannel>, String>;
 
     async fn close(&self) -> Result<(), String>;
 
@@ -106,16 +100,10 @@ pub(crate) struct RemoteDriverClient {
 }
 
 impl RemoteDriverClient {
-    pub(crate) fn connect(
-        channel: Arc<dyn DriverEnvelopeChannel>,
-    ) -> Result<Arc<Self>, DriverError> {
-        if channel.authenticated_principal().trim().is_empty()
-            || channel.connection_generation().trim().is_empty()
-        {
+    pub(crate) fn connect(channel: Arc<dyn DriverEnvelopeChannel>) -> Result<Arc<Self>, DriverError> {
+        if channel.authenticated_principal().trim().is_empty() || channel.connection_generation().trim().is_empty() {
             return Err(DriverError::Configuration {
-                reason:
-                    "remote Driver channels require an authenticated principal and connection generation"
-                        .into(),
+                reason: "remote Driver channels require an authenticated principal and connection generation".into(),
             });
         }
         Ok(Arc::new(Self {
@@ -144,13 +132,7 @@ impl RemoteDriverClient {
     }
 
     pub(crate) async fn invoke(&self, name: &str, arguments: Value) -> Result<Value, DriverError> {
-        exchange(
-            &self.channel,
-            "call",
-            Some(name.to_owned()),
-            Some(arguments),
-        )
-        .await
+        exchange(&self.channel, "call", Some(name.to_owned()), Some(arguments)).await
     }
 
     pub(crate) async fn bind_session(
@@ -216,10 +198,7 @@ impl Drop for PendingBoundChannel {
     fn drop(&mut self) {
         let Some(channel) = self.0.take() else { return };
         std::thread::spawn(move || {
-            if let Ok(runtime) = tokio::runtime::Builder::new_current_thread()
-                .enable_all()
-                .build()
-            {
+            if let Ok(runtime) = tokio::runtime::Builder::new_current_thread().enable_all().build() {
                 let _ = runtime.block_on(channel.close());
             }
         });
@@ -231,13 +210,7 @@ impl RemoteBoundSession {
         if self.closed.load(Ordering::Acquire) {
             return Err(DriverError::Shutdown);
         }
-        exchange(
-            &self.channel,
-            "call",
-            Some(name.to_owned()),
-            Some(arguments),
-        )
-        .await
+        exchange(&self.channel, "call", Some(name.to_owned()), Some(arguments)).await
     }
 
     pub(crate) fn close(&self) {
@@ -246,10 +219,7 @@ impl RemoteBoundSession {
         }
         let channel = self.channel.clone();
         std::thread::spawn(move || {
-            if let Ok(runtime) = tokio::runtime::Builder::new_current_thread()
-                .enable_all()
-                .build()
-            {
+            if let Ok(runtime) = tokio::runtime::Builder::new_current_thread().enable_all().build() {
                 let _ = runtime.block_on(channel.close());
             }
         });
@@ -300,17 +270,13 @@ async fn exchange(
     if !response.completion_known {
         return Err(DriverError::ActionInterrupted {
             completion: crate::worker::ActionCompletion::Unknown,
-            reason: response
-                .error
-                .unwrap_or_else(|| "remote completion is unknown".into()),
+            reason: response.error.unwrap_or_else(|| "remote completion is unknown".into()),
         });
     }
     if !response.ok {
         return Err(DriverError::Tool {
             tool: name.unwrap_or_else(|| operation.into()),
-            message: response
-                .error
-                .unwrap_or_else(|| "remote Driver request failed".into()),
+            message: response.error.unwrap_or_else(|| "remote Driver request failed".into()),
             error_code: response.error_code.unwrap_or_default(),
         });
     }
@@ -328,9 +294,7 @@ async fn negotiate(channel: &Arc<dyn DriverEnvelopeChannel>) -> Result<(), Drive
         return Err(DriverError::Protocol {
             reason: format!(
                 "remote Driver envelope version {} is outside carrier range {}..={}",
-                DRIVER_ENVELOPE_VERSION,
-                capabilities.minimum_envelope_version,
-                capabilities.maximum_envelope_version
+                DRIVER_ENVELOPE_VERSION, capabilities.minimum_envelope_version, capabilities.maximum_envelope_version
             ),
         });
     }
@@ -372,10 +336,7 @@ impl Drop for RemoteCancellationGuard {
             });
         } else {
             std::thread::spawn(move || {
-                if let Ok(runtime) = tokio::runtime::Builder::new_current_thread()
-                    .enable_all()
-                    .build()
-                {
+                if let Ok(runtime) = tokio::runtime::Builder::new_current_thread().enable_all().build() {
                     let _ = runtime.block_on(channel.cancel(&request_id));
                 }
             });
@@ -414,17 +375,11 @@ mod tests {
             })
         }
 
-        async fn exchange(
-            &self,
-            _: DriverRequestEnvelope,
-        ) -> Result<DriverResponseEnvelope, String> {
+        async fn exchange(&self, _: DriverRequestEnvelope) -> Result<DriverResponseEnvelope, String> {
             panic!("rejected binding must not dispatch")
         }
 
-        async fn bind_session(
-            &self,
-            _: TrustedSessionOptions,
-        ) -> Result<Arc<dyn DriverEnvelopeChannel>, String> {
+        async fn bind_session(&self, _: TrustedSessionOptions) -> Result<Arc<dyn DriverEnvelopeChannel>, String> {
             Ok(self.child.as_ref().unwrap().clone())
         }
 
@@ -443,11 +398,8 @@ mod tests {
 
     #[tokio::test]
     async fn rejected_bound_channels_close_before_returning() {
-        for (principal, version, cancellation) in [
-            ("other", 1, true),
-            ("principal", 2, true),
-            ("principal", 1, false),
-        ] {
+        for (principal, version, cancellation) in [("other", 1, true), ("principal", 2, true), ("principal", 1, false)]
+        {
             let child = Arc::new(BindingCarrier {
                 child: None,
                 principal,

@@ -19,8 +19,7 @@ impl Tool for ListAppsTool {
     fn def(&self) -> &ToolDef {
         LIST_APPS_DEF.get_or_init(|| ToolDef {
             name: "list_apps".into(),
-            description:
-                "List Windows apps — both currently running and installed-but-not-running — \
+            description: "List Windows apps — both currently running and installed-but-not-running — \
                 with per-app state flags:\n\n\
                 - running: is a process for this app live? (pid is 0 when false)\n\
                 - active: is it the system-frontmost app? (implies running)\n\
@@ -45,7 +44,7 @@ impl Tool for ListAppsTool {
                 state — on-screen, minimized, window titles — call list_windows instead. \
                 For just opening an app — running or not — call launch_app({path: ...}) \
                 directly; list_apps is not a prerequisite."
-                    .into(),
+                .into(),
             input_schema: json!({"type":"object","properties":{},"additionalProperties":false}),
             read_only: true,
             destructive: false,
@@ -185,19 +184,13 @@ impl Tool for ListAppsTool {
             out
         }).await.unwrap_or_default();
 
-        let running_count = apps
-            .iter()
-            .filter(|a| a["running"].as_bool().unwrap_or(false))
-            .count();
+        let running_count = apps.iter().filter(|a| a["running"].as_bool().unwrap_or(false)).count();
         let total = apps.len();
         let installed_only = total - running_count;
         let mut lines = vec![format!(
             "✅ Found {total} app(s): {running_count} running, {installed_only} installed-not-running."
         )];
-        for app in apps
-            .iter()
-            .filter(|a| a["running"].as_bool().unwrap_or(false))
-        {
+        for app in apps.iter().filter(|a| a["running"].as_bool().unwrap_or(false)) {
             let name = app["name"].as_str().unwrap_or("?");
             let pid = app["pid"].as_u64().unwrap_or(0);
             lines.push(format!("- {name} (pid {pid})"));
@@ -260,10 +253,7 @@ fn packaged_installed_match(
     package: &crate::win32::PackageIdentity,
     installed: &[crate::win32::InstalledApp],
 ) -> Option<usize> {
-    let mut uwp = installed
-        .iter()
-        .enumerate()
-        .filter(|(_, app)| app.kind == "uwp");
+    let mut uwp = installed.iter().enumerate().filter(|(_, app)| app.kind == "uwp");
     if let Some(aumid) = package.app_user_model_id.as_deref() {
         let launch_path = format!("shell:appsFolder\\{aumid}");
         return uwp

@@ -30,10 +30,7 @@ fn cmd_exists(name: &str) -> bool {
     #[cfg(target_os = "windows")]
     let probe = Command::new("where").arg(name).output();
     #[cfg(not(target_os = "windows"))]
-    let probe = Command::new("sh")
-        .arg("-c")
-        .arg(format!("command -v {name}"))
-        .output();
+    let probe = Command::new("sh").arg("-c").arg(format!("command -v {name}")).output();
     probe.map(|o| o.status.success()).unwrap_or(false)
 }
 
@@ -60,10 +57,7 @@ pub fn install_plan() -> Option<InstallPlan> {
             ("apt-get", &["apt-get", "install", "-y", "ffmpeg"]),
             ("dnf", &["dnf", "install", "-y", "ffmpeg"]),
             ("yum", &["yum", "install", "-y", "ffmpeg"]),
-            (
-                "zypper",
-                &["zypper", "--non-interactive", "install", "ffmpeg"],
-            ),
+            ("zypper", &["zypper", "--non-interactive", "install", "ffmpeg"]),
             ("pacman", &["pacman", "-S", "--noconfirm", "ffmpeg"]),
             ("apk", &["apk", "add", "ffmpeg"]),
             ("snap", &["snap", "install", "ffmpeg"]),

@@ -49,11 +49,7 @@ pub struct SetAgentCursorMotionV2Tool;
 static CURSOR_MOTION_V2_DEF: std::sync::OnceLock<ToolDef> = std::sync::OnceLock::new();
 
 fn cursor_number(value: Option<&Value>) -> Option<f64> {
-    value.and_then(|value| {
-        value
-            .as_f64()
-            .or_else(|| value.as_i64().map(|integer| integer as f64))
-    })
+    value.and_then(|value| value.as_f64().or_else(|| value.as_i64().map(|integer| integer as f64)))
 }
 
 #[async_trait]
@@ -85,10 +81,8 @@ impl Tool for SetAgentCursorMotionV2Tool {
             session.clone(),
             ramulus_computer_overlay::OverlayCommand::SetMotion(motion.clone()),
         );
-        ToolResult::text(format!(
-            "Agent cursor motion updated for session '{session}'."
-        ))
-        .with_structured(json!({"session":session,"motion":motion.output_json()}))
+        ToolResult::text(format!("Agent cursor motion updated for session '{session}'."))
+            .with_structured(json!({"session":session,"motion":motion.output_json()}))
     }
 }
 
@@ -120,9 +114,7 @@ impl Tool for SetAgentCursorThemeTool {
         let resolved_theme = match ramulus_computer_overlay::resolve_theme_selection(theme_id) {
             Ok(theme) => theme,
             Err(error) => {
-                return ToolResult::error(format!(
-                    "Cursor theme '{theme_id}' cannot be selected: {error}"
-                ));
+                return ToolResult::error(format!("Cursor theme '{theme_id}' cannot be selected: {error}"));
             }
         };
         let (version, profile) = resolved_theme
@@ -132,14 +124,11 @@ impl Tool for SetAgentCursorThemeTool {
                 ramulus_computer_overlay::DEFAULT_THEME_VERSION,
                 ramulus_computer_overlay::THEME_PROFILE,
             ));
-        let reduced_motion =
-            cursor_reduced_motion(args.get("reduced_motion").and_then(Value::as_str));
-        self.state
-            .cursor_registry
-            .update_config(&session, |config| {
-                config.theme_id = theme_id.to_owned();
-                config.reduced_motion = reduced_motion;
-            });
+        let reduced_motion = cursor_reduced_motion(args.get("reduced_motion").and_then(Value::as_str));
+        self.state.cursor_registry.update_config(&session, |config| {
+            config.theme_id = theme_id.to_owned();
+            config.reduced_motion = reduced_motion;
+        });
         crate::overlay::send_command_for(
             session.clone(),
             ramulus_computer_overlay::OverlayCommand::SetTheme {
@@ -171,8 +160,7 @@ impl Tool for SetAgentCursorBadgeTool {
     }
 
     async fn invoke(&self, args: Value) -> ToolResult {
-        let Some(show_session_label) = args.get("show_session_label").and_then(Value::as_bool)
-        else {
+        let Some(show_session_label) = args.get("show_session_label").and_then(Value::as_bool) else {
             return ToolResult::error("Missing required boolean field `show_session_label`.");
         };
         let session = resolve_cursor_key(&args);
@@ -182,11 +170,7 @@ impl Tool for SetAgentCursorBadgeTool {
         );
         ToolResult::text(format!(
             "Agent cursor session label for session '{session}' {}.",
-            if show_session_label {
-                "shown"
-            } else {
-                "hidden"
-            }
+            if show_session_label { "shown" } else { "hidden" }
         ))
         .with_structured(json!({
             "session":session,
@@ -212,8 +196,8 @@ impl Tool for GetAgentCursorStateV2Tool {
         let enabled = crate::overlay::is_enabled_for(&session);
         let motion = crate::overlay::current_motion_for(&session);
         let show_session_label = crate::overlay::current_show_session_label_for(&session);
-        let (theme_id, version, profile, fallback, visual) =
-            crate::overlay::current_theme_state_for(&session).unwrap_or_else(|| {
+        let (theme_id, version, profile, fallback, visual) = crate::overlay::current_theme_state_for(&session)
+            .unwrap_or_else(|| {
                 (
                     ramulus_computer_overlay::DEFAULT_THEME_ID.into(),
                     ramulus_computer_overlay::DEFAULT_THEME_VERSION.into(),
@@ -237,30 +221,28 @@ impl Tool for GetAgentCursorStateV2Tool {
             .get(&session)
             .and_then(|cursor| cursor.x.zip(cursor.y))
             .map(|(x, y)| json!({"x": x, "y": y}));
-        ToolResult::text(format!("Agent cursor state for session '{session}'.")).with_structured(
-            json!({
-                "session":session,
-                "enabled":enabled,
-                "position":position,
-                "theme":{
-                    "id":theme_id,
-                    "version":version,
-                    "profile":profile,
-                    "reduced_motion":visual.reduced_motion,
-                    "fallback":fallback
-                },
-                "visual_state":{
-                    "requested_action":visual.requested_action,
-                    "resolved_action":visual.resolved_action,
-                    "modifiers":modifiers,
-                    "phase":visual.phase(),
-                    "frame":visual.frame(),
-                    "preempted_count":visual.preempted_count
-                },
-                "motion":motion.output_json(),
-                "badge":{"show_session_label":show_session_label}
-            }),
-        )
+        ToolResult::text(format!("Agent cursor state for session '{session}'.")).with_structured(json!({
+            "session":session,
+            "enabled":enabled,
+            "position":position,
+            "theme":{
+                "id":theme_id,
+                "version":version,
+                "profile":profile,
+                "reduced_motion":visual.reduced_motion,
+                "fallback":fallback
+            },
+            "visual_state":{
+                "requested_action":visual.requested_action,
+                "resolved_action":visual.resolved_action,
+                "modifiers":modifiers,
+                "phase":visual.phase(),
+                "frame":visual.frame(),
+                "preempted_count":visual.preempted_count
+            },
+            "motion":motion.output_json(),
+            "badge":{"show_session_label":show_session_label}
+        }))
     }
 }
 

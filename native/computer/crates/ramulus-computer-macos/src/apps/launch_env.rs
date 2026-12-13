@@ -115,9 +115,7 @@ fn insert_valid(env: &mut HashMap<String, String>, name: &str, value: &str) {
 }
 
 /// The launch environment for the current user.
-pub(crate) fn current_user_launch_environment(
-    overrides: &HashMap<String, String>,
-) -> HashMap<String, String> {
+pub(crate) fn current_user_launch_environment(overrides: &HashMap<String, String>) -> HashMap<String, String> {
     // SAFETY: geteuid has no preconditions and cannot fail.
     let uid = unsafe { libc::geteuid() };
     let account = user_account(uid);
@@ -147,9 +145,7 @@ pub(crate) fn isolate_command(command: &mut std::process::Command) -> &mut std::
 }
 
 /// [`isolate_command`] for a tokio command.
-pub(crate) fn isolate_async_command(
-    command: &mut tokio::process::Command,
-) -> &mut tokio::process::Command {
+pub(crate) fn isolate_async_command(command: &mut tokio::process::Command) -> &mut tokio::process::Command {
     command
         .env_clear()
         .envs(current_user_launch_environment(&HashMap::new()))
@@ -167,10 +163,7 @@ fn is_valid_name(name: &str) -> bool {
 pub(crate) fn user_account(uid: libc::uid_t) -> Option<UserAccount> {
     // SAFETY: sysconf has no preconditions.
     let hint = unsafe { libc::sysconf(libc::_SC_GETPW_R_SIZE_MAX) };
-    let len = usize::try_from(hint)
-        .ok()
-        .filter(|&n| n > 0)
-        .unwrap_or(1024);
+    let len = usize::try_from(hint).ok().filter(|&n| n > 0).unwrap_or(1024);
     user_account_with_buffer(uid, len)
 }
 
@@ -220,10 +213,7 @@ unsafe fn c_field(ptr: *const libc::c_char) -> Option<String> {
     if ptr.is_null() {
         return None;
     }
-    unsafe { CStr::from_ptr(ptr) }
-        .to_str()
-        .ok()
-        .map(str::to_owned)
+    unsafe { CStr::from_ptr(ptr) }.to_str().ok().map(str::to_owned)
 }
 
 /// The per-user temporary directory macOS assigns to this user, the value
@@ -237,8 +227,7 @@ pub(crate) fn user_temp_dir() -> Option<String> {
     }
     let mut buf = vec![0 as libc::c_char; needed];
     // SAFETY: `buf` is `needed` bytes long.
-    let written =
-        unsafe { libc::confstr(libc::_CS_DARWIN_USER_TEMP_DIR, buf.as_mut_ptr(), needed) };
+    let written = unsafe { libc::confstr(libc::_CS_DARWIN_USER_TEMP_DIR, buf.as_mut_ptr(), needed) };
     if written == 0 || written > needed {
         return None;
     }

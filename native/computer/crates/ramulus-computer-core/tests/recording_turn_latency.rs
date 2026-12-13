@@ -14,9 +14,7 @@ use std::time::{Duration, Instant};
 
 use async_trait::async_trait;
 use ramulus_computer_core::protocol::ToolResult;
-use ramulus_computer_core::recording::{
-    set_budgeted_ax_snapshot_fn, set_screenshot_fn, StateCaptureBudget, StopBy,
-};
+use ramulus_computer_core::recording::{set_budgeted_ax_snapshot_fn, set_screenshot_fn, StateCaptureBudget, StopBy};
 use ramulus_computer_core::tool::{Tool, ToolDef, ToolRegistry};
 use serde_json::{json, Value};
 
@@ -71,10 +69,8 @@ impl Tool for FakeClick {
 
     async fn invoke(&self, args: Value) -> ToolResult {
         if args.get("capture_id").is_some() {
-            return ToolResult::error(
-                "capture binding failed: capture id is unknown. Not dispatching click.",
-            )
-            .with_structured(json!({"code": "capture_not_found", "effect": "refused"}));
+            return ToolResult::error("capture binding failed: capture id is unknown. Not dispatching click.")
+                .with_structured(json!({"code": "capture_not_found", "effect": "refused"}));
         }
         ToolResult::text("✅ Posted click (background CGEvent; not driver-verified).")
     }
@@ -99,9 +95,7 @@ fn registry(output_dir: &std::path::Path) -> ToolRegistry {
             output_dir.to_str().unwrap(),
             false,
             None,
-            Some(StateCaptureBudget {
-                timeout_ms: BUDGET_MS,
-            }),
+            Some(StateCaptureBudget { timeout_ms: BUDGET_MS }),
         )
         .unwrap();
     registry
@@ -116,10 +110,7 @@ async fn recorded_actions_stay_bounded_with_a_slow_accessibility_provider() {
     install_hooks();
     let directory = tempfile::tempdir().unwrap();
     let registry = registry(directory.path());
-    let backstop = StateCaptureBudget {
-        timeout_ms: BUDGET_MS,
-    }
-    .backstop();
+    let backstop = StateCaptureBudget { timeout_ms: BUDGET_MS }.backstop();
 
     // 1. A click refused before dispatch walks nothing and returns promptly.
     let started = Instant::now();
@@ -141,11 +132,7 @@ async fn recorded_actions_stay_bounded_with_a_slow_accessibility_provider() {
         refused_elapsed < Duration::from_millis(800),
         "refused click took {refused_elapsed:?}"
     );
-    assert_eq!(
-        STATE_CALLS.load(Ordering::SeqCst),
-        0,
-        "no state walk for a refusal"
-    );
+    assert_eq!(STATE_CALLS.load(Ordering::SeqCst), 0, "no state walk for a refusal");
     let turn = directory.path().join("turn-00001");
     let manifest = evidence(&turn);
     for phase in ["before", "after"] {
@@ -162,10 +149,7 @@ async fn recorded_actions_stay_bounded_with_a_slow_accessibility_provider() {
     //    held for at most one backstop, not for the provider's latency.
     let started = Instant::now();
     let dispatched = registry
-        .invoke(
-            "click",
-            json!({"pid": SLOW_PID, "window_id": 7, "x": 1, "y": 1}),
-        )
+        .invoke("click", json!({"pid": SLOW_PID, "window_id": 7, "x": 1, "y": 1}))
         .await;
     let dispatched_elapsed = started.elapsed();
     assert!(
@@ -190,10 +174,7 @@ async fn recorded_actions_stay_bounded_with_a_slow_accessibility_provider() {
     //    is recorded as truncated evidence.
     let started = Instant::now();
     registry
-        .invoke(
-            "click",
-            json!({"pid": BUDGETED_PID, "window_id": 8, "x": 1, "y": 1}),
-        )
+        .invoke("click", json!({"pid": BUDGETED_PID, "window_id": 8, "x": 1, "y": 1}))
         .await;
     assert!(started.elapsed() < backstop);
     let turn = directory.path().join("turn-00003");

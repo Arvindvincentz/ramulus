@@ -42,9 +42,7 @@ pub fn configure_launch_grants(grants: &[String]) -> Result<(), String> {
 }
 
 pub fn launch_grant_enabled(grant: &str) -> bool {
-    LAUNCH_GRANTS
-        .get()
-        .is_some_and(|grants| grants.contains(grant))
+    LAUNCH_GRANTS.get().is_some_and(|grants| grants.contains(grant))
 }
 
 /// Reviewed risk attached to a typed tool operation. `Unclassified` is a
@@ -174,21 +172,18 @@ pub enum AdapterProfileBehavior {
 impl AdapterProfileBehavior {
     pub const fn for_mode(self, mode: PermissionMode) -> ModeBehavior {
         match (self, mode) {
-            (Self::Routine, PermissionMode::Standard | PermissionMode::Unrestricted) => {
-                ModeBehavior::Allow
-            }
+            (Self::Routine, PermissionMode::Standard | PermissionMode::Unrestricted) => ModeBehavior::Allow,
             (Self::Routine, PermissionMode::Bounded) => ModeBehavior::AllowWithoutGrant,
             (Self::GrantInStandard, PermissionMode::Standard) => ModeBehavior::RequireGrant,
             (Self::GrantInStandard, PermissionMode::Bounded) => ModeBehavior::AllowWithoutGrant,
             (Self::GrantInStandard, PermissionMode::Unrestricted) => ModeBehavior::Allow,
             (Self::BoundedOrUnrestricted, PermissionMode::Standard) => ModeBehavior::Deny,
-            (Self::BoundedOrUnrestricted, PermissionMode::Bounded) => {
-                ModeBehavior::AllowWithoutGrant
-            }
+            (Self::BoundedOrUnrestricted, PermissionMode::Bounded) => ModeBehavior::AllowWithoutGrant,
             (Self::BoundedOrUnrestricted, PermissionMode::Unrestricted) => ModeBehavior::Allow,
             (Self::UnrestrictedOnly, PermissionMode::Unrestricted) => ModeBehavior::Allow,
-            (Self::UnrestrictedOnly, PermissionMode::Standard | PermissionMode::Bounded)
-            | (Self::Denied, _) => ModeBehavior::Deny,
+            (Self::UnrestrictedOnly, PermissionMode::Standard | PermissionMode::Bounded) | (Self::Denied, _) => {
+                ModeBehavior::Deny
+            }
         }
     }
 }
@@ -338,9 +333,8 @@ const CONSEQUENTIAL_SCOPE_KEYS: &[&str] = &[
     "user_policy_sha256",
 ];
 
-const UNBOUNDED_SCRIPT_OPERATIONS: &[&str] = &[
-    "page[action=execute_javascript|click_element|insert_text|type_keystrokes|enable_javascript_apple_events]",
-];
+const UNBOUNDED_SCRIPT_OPERATIONS: &[&str] =
+    &["page[action=execute_javascript|click_element|insert_text|type_keystrokes|enable_javascript_apple_events]"];
 
 const LEGACY_PAGE_MUTATING_ACTIONS: &[&str] = &[
     "execute_javascript",
@@ -705,8 +699,7 @@ pub fn enforcement_adapter_inventory_json() -> Value {
         ENFORCEMENT_ADAPTERS
             .iter()
             .map(|adapter| {
-                let mut value =
-                    serde_json::to_value(adapter).expect("static adapter inventory serializes");
+                let mut value = serde_json::to_value(adapter).expect("static adapter inventory serializes");
                 value
                     .as_object_mut()
                     .expect("adapter descriptor serializes as an object")
@@ -732,10 +725,7 @@ pub fn adapter_ids_with_state(state: RiskEnforcement) -> Vec<&'static str> {
         .collect()
 }
 
-pub fn adapter_ids_with_state_for_mode(
-    mode: PermissionMode,
-    state: RiskEnforcement,
-) -> Vec<&'static str> {
+pub fn adapter_ids_with_state_for_mode(mode: PermissionMode, state: RiskEnforcement) -> Vec<&'static str> {
     ENFORCEMENT_ADAPTERS
         .iter()
         .filter(|adapter| adapter.enforcement_by_mode.for_mode(mode) == state)
@@ -750,10 +740,7 @@ pub fn adapter_ids_with_state_for_mode(
 /// observation and file output; arbitrary page script is both consequential
 /// and explicitly unbounded. Admission must satisfy the conjunction rather
 /// than picking the highest-risk adapter and dropping the other boundary.
-pub fn enforcement_adapters_for_call(
-    tool: &str,
-    args: &Value,
-) -> Vec<&'static EnforcementAdapterDescriptor> {
+pub fn enforcement_adapters_for_call(tool: &str, args: &Value) -> Vec<&'static EnforcementAdapterDescriptor> {
     let mut ids = Vec::new();
     let mut add = |id| {
         if !ids.contains(&id) {
@@ -761,9 +748,7 @@ pub fn enforcement_adapters_for_call(
         }
     };
 
-    if tool == "browser_prepare"
-        && args.pointer("/strategy/kind").and_then(Value::as_str) == Some("existing_profile")
-    {
+    if tool == "browser_prepare" && args.pointer("/strategy/kind").and_then(Value::as_str) == Some("existing_profile") {
         add("browser_prepare.existing_profile");
     } else if tool == "browser_prepare"
         && matches!(
@@ -791,8 +776,7 @@ pub fn enforcement_adapters_for_call(
             args.get("action").and_then(Value::as_str),
             Some("get_text" | "query_dom")
         ))
-        || (tool == "browser_dialog"
-            && args.get("action").and_then(Value::as_str) == Some("inspect"))
+        || (tool == "browser_dialog" && args.get("action").and_then(Value::as_str) == Some("inspect"))
     {
         add("private_observation");
     }
@@ -820,11 +804,7 @@ pub fn enforcement_adapters_for_call(
             .is_some_and(|path| !path.is_empty());
     if matches!(
         tool,
-        "browser_set_input_files"
-            | "browser_download"
-            | "start_recording"
-            | "stop_recording"
-            | "replay_trajectory"
+        "browser_set_input_files" | "browser_download" | "start_recording" | "stop_recording" | "replay_trajectory"
     ) || writes_screenshot
         || (tool == "clipboard_write"
             && (args.get("image_path").and_then(Value::as_str).is_some()
@@ -835,12 +815,7 @@ pub fn enforcement_adapters_for_call(
         add("file_transfer_and_output");
     }
 
-    if tool == "browser_dialog"
-        && matches!(
-            args.get("action").and_then(Value::as_str),
-            Some("accept" | "dismiss")
-        )
-    {
+    if tool == "browser_dialog" && matches!(args.get("action").and_then(Value::as_str), Some("accept" | "dismiss")) {
         add("browser_consequential_action");
     }
 
@@ -893,9 +868,10 @@ fn advertised_enforcement_for(tool: &str) -> RiskEnforcement {
                 .strip_prefix(tool)
                 .is_some_and(|suffix| suffix.starts_with('['))
     };
-    if ENFORCEMENT_ADAPTERS.iter().any(|adapter| {
-        adapter.state == RiskEnforcement::Active && adapter.operations.iter().any(selector_matches)
-    }) {
+    if ENFORCEMENT_ADAPTERS
+        .iter()
+        .any(|adapter| adapter.state == RiskEnforcement::Active && adapter.operations.iter().any(selector_matches))
+    {
         RiskEnforcement::Active
     } else {
         RiskEnforcement::MetadataOnly
@@ -981,8 +957,8 @@ pub fn advertised_risk_for(tool: &str) -> RiskAssessment {
         // the Space's subtree only, inside its budget and network rules. Reading the list is
         // R2; making, changing, deleting, running commands in or sharing from a child is R3.
         "list_spaces" | "list_tcp_shares" => RiskClass::R2,
-        "create_space" | "fork_space" | "delete_space" | "stop_space" | "start_space"
-        | "space_bash" | "share_tcp_port" | "stop_tcp_share" => RiskClass::R3,
+        "create_space" | "fork_space" | "delete_space" | "stop_space" | "start_space" | "space_bash"
+        | "share_tcp_port" | "stop_tcp_share" => RiskClass::R3,
 
         "get_desktop_state"
         | "get_window_state"
@@ -1019,9 +995,7 @@ pub const PLATFORM_HAS_OS_PERMISSION_PROMPTS: bool = cfg!(target_os = "macos");
 
 /// Platform-parameterised so tests can cover every platform on any host.
 fn os_permission_prompt_requested_on(platform_has_prompts: bool, tool: &str, args: &Value) -> bool {
-    platform_has_prompts
-        && tool == "check_permissions"
-        && args.get("prompt").and_then(Value::as_bool).unwrap_or(false)
+    platform_has_prompts && tool == "check_permissions" && args.get("prompt").and_then(Value::as_bool).unwrap_or(false)
 }
 
 fn os_permission_prompt_requested(tool: &str, args: &Value) -> bool {
@@ -1031,8 +1005,7 @@ fn os_permission_prompt_requested(tool: &str, args: &Value) -> bool {
 pub fn classify_tool_call(tool: &str, args: &Value) -> RiskAssessment {
     match tool {
         "browser_prepare" => {
-            let existing =
-                args.pointer("/strategy/kind").and_then(Value::as_str) == Some("existing_profile");
+            let existing = args.pointer("/strategy/kind").and_then(Value::as_str) == Some("existing_profile");
             if existing {
                 RiskAssessment {
                     class: RiskClass::R2,
@@ -1116,24 +1089,18 @@ pub fn classify_tool_call(tool: &str, args: &Value) -> RiskAssessment {
         "check_permissions" => {
             let prompting = os_permission_prompt_requested(tool, args);
             RiskAssessment {
-                class: if prompting {
-                    RiskClass::R2
-                } else {
-                    RiskClass::R0
-                },
+                class: if prompting { RiskClass::R2 } else { RiskClass::R0 },
                 enforcement: RiskEnforcement::MetadataOnly,
                 operation_sensitive: prompting,
             }
         }
-        "browser_set_input_files"
-        | "browser_download"
-        | "start_recording"
-        | "stop_recording"
-        | "replay_trajectory" => RiskAssessment {
-            class: RiskClass::R3,
-            enforcement: RiskEnforcement::Active,
-            operation_sensitive: true,
-        },
+        "browser_set_input_files" | "browser_download" | "start_recording" | "stop_recording" | "replay_trajectory" => {
+            RiskAssessment {
+                class: RiskClass::R3,
+                enforcement: RiskEnforcement::Active,
+                operation_sensitive: true,
+            }
+        }
         "clipboard_write" => RiskAssessment {
             class: if args.get("image_path").and_then(Value::as_str).is_some()
                 || args.get("file_path").and_then(Value::as_str).is_some()
@@ -1148,11 +1115,7 @@ pub fn classify_tool_call(tool: &str, args: &Value) -> RiskAssessment {
         "install_ffmpeg" | "install_extension" => {
             let confirmed = args.get("confirm").and_then(Value::as_bool) == Some(true);
             RiskAssessment {
-                class: if confirmed {
-                    RiskClass::R3
-                } else {
-                    RiskClass::R0
-                },
+                class: if confirmed { RiskClass::R3 } else { RiskClass::R0 },
                 enforcement: if confirmed {
                     RiskEnforcement::Active
                 } else {
@@ -1184,10 +1147,7 @@ pub fn risk_metadata_json(tool: &str) -> Value {
 /// evaluated first. Unknown/unreviewed tools then fail closed before registry
 /// dispatch; migrated resource adapters perform their typed grant check after
 /// this coordinator admits the call into the adapter.
-pub fn authorize_tool_call(
-    tool: &str,
-    args: &Value,
-) -> Result<RiskAssessment, crate::policy::AuthorizationError> {
+pub fn authorize_tool_call(tool: &str, args: &Value) -> Result<RiskAssessment, crate::policy::AuthorizationError> {
     let context = crate::session_authorization::configured_registry()
         .and_then(|registry| registry.legacy_context())
         .map_err(crate::policy::AuthorizationError::Loading)?;
@@ -1230,8 +1190,7 @@ pub fn authorize_tool_call_with_context(
             crate::session_manifest::ManifestDecision::Allow => manifest
                 .authorize_call(tool, args)
                 .map_err(crate::policy::AuthorizationError::Denied)?,
-            crate::session_manifest::ManifestDecision::Deny
-            | crate::session_manifest::ManifestDecision::Ask => {
+            crate::session_manifest::ManifestDecision::Deny | crate::session_manifest::ManifestDecision::Ask => {
                 return Err(crate::policy::AuthorizationError::Denied(format!(
                     "capability manifest denies tool '{tool}'"
                 )))
@@ -1246,10 +1205,7 @@ pub fn authorize_tool_call_with_context(
     Ok(risk)
 }
 
-fn enforce_hard_invariants(
-    tool: &str,
-    args: &Value,
-) -> Result<(), crate::policy::AuthorizationError> {
+fn enforce_hard_invariants(tool: &str, args: &Value) -> Result<(), crate::policy::AuthorizationError> {
     // Provider and indicator adapters hosted by the runtime must never become
     // an ordinary process-targeted Cua action. This protects the runtime's own
     // controls from its PID-bound tools. It does not turn an ordinary
@@ -1275,9 +1231,7 @@ fn enforce_hard_invariants(
             | "page"
             | "browser_prepare"
     );
-    if process_targeting_tool
-        && args.get("pid").and_then(Value::as_i64) == Some(i64::from(std::process::id()))
-    {
+    if process_targeting_tool && args.get("pid").and_then(Value::as_i64) == Some(i64::from(std::process::id())) {
         return Err(crate::policy::AuthorizationError::Denied(
             "Cua Driver refuses operations that target its own authorization process".to_owned(),
         ));
@@ -1308,15 +1262,11 @@ impl PermissionMode {
 pub enum PermissionModeError {
     #[error("unknown permission mode '{0}'; expected standard, bounded, or unrestricted")]
     Unknown(String),
-    #[error(
-        "permission mode unrestricted requires --dangerously-bypass-approvals at trusted daemon startup"
-    )]
+    #[error("permission mode unrestricted requires --dangerously-bypass-approvals at trusted daemon startup")]
     MissingDangerAcknowledgement,
     #[error("--dangerously-bypass-approvals cannot be combined with a non-unrestricted --permission-mode")]
     UnexpectedDangerAcknowledgement,
-    #[error(
-        "permission mode bounded requires --capability-manifest <path> at trusted daemon startup"
-    )]
+    #[error("permission mode bounded requires --capability-manifest <path> at trusted daemon startup")]
     MissingSessionPolicy,
     #[error("a configured capability manifest requires --approve-capability-manifest at trusted daemon startup")]
     MissingSessionPolicyApproval,
@@ -1337,9 +1287,7 @@ fn parse_permission_mode(
         other => return Err(PermissionModeError::Unknown(other.to_owned())),
     };
     match (mode, dangerous_bypass) {
-        (PermissionMode::Unrestricted, false) => {
-            Err(PermissionModeError::MissingDangerAcknowledgement)
-        }
+        (PermissionMode::Unrestricted, false) => Err(PermissionModeError::MissingDangerAcknowledgement),
         (PermissionMode::Standard | PermissionMode::Bounded, true) => {
             Err(PermissionModeError::UnexpectedDangerAcknowledgement)
         }
@@ -1348,12 +1296,8 @@ fn parse_permission_mode(
 }
 
 fn env_flag(name: &str) -> bool {
-    std::env::var(name).is_ok_and(|value| {
-        matches!(
-            value.trim().to_ascii_lowercase().as_str(),
-            "1" | "true" | "yes" | "on"
-        )
-    })
+    std::env::var(name)
+        .is_ok_and(|value| matches!(value.trim().to_ascii_lowercase().as_str(), "1" | "true" | "yes" | "on"))
 }
 
 static CONFIGURED_PERMISSION_MODE: OnceLock<Result<PermissionMode, String>> = OnceLock::new();
@@ -1389,12 +1333,8 @@ pub fn validate_startup_authorization() -> anyhow::Result<()> {
     if manifest_approved && !manifest_configured {
         return Err(PermissionModeError::UnexpectedSessionPolicy.into());
     }
-    if let Some(manifest) =
-        crate::session_manifest::configured_capability_manifest().map_err(anyhow::Error::msg)?
-    {
-        manifest
-            .validate_for_mode(mode)
-            .map_err(anyhow::Error::msg)?;
+    if let Some(manifest) = crate::session_manifest::configured_capability_manifest().map_err(anyhow::Error::msg)? {
+        manifest.validate_for_mode(mode).map_err(anyhow::Error::msg)?;
     }
     Ok(())
 }
@@ -1489,9 +1429,7 @@ pub fn status_json_with_provider(authorization_host: Option<&'static str>) -> se
         "session_policy": capability_manifest_status,
     });
     let session_status = crate::session_authorization::status_json();
-    if let (Some(target), Some(session_status)) =
-        (status.as_object_mut(), session_status.as_object())
-    {
+    if let (Some(target), Some(session_status)) = (status.as_object_mut(), session_status.as_object()) {
         target.extend(session_status.clone());
     }
     status
@@ -1520,18 +1458,12 @@ mod tests {
         for tool in ["list_spaces", "list_tcp_shares"] {
             assert_eq!(advertised_risk_for(tool).class, RiskClass::R2, "{tool}");
         }
-        assert_eq!(
-            advertised_risk_for("create_a_computer").class,
-            RiskClass::Unclassified
-        );
+        assert_eq!(advertised_risk_for("create_a_computer").class, RiskClass::Unclassified);
     }
 
     #[test]
     fn standard_is_the_default() {
-        assert_eq!(
-            parse_permission_mode(None, false).unwrap(),
-            PermissionMode::Standard
-        );
+        assert_eq!(parse_permission_mode(None, false).unwrap(), PermissionMode::Standard);
     }
 
     #[test]
@@ -1552,10 +1484,7 @@ mod tests {
             serde_json::from_str::<PermissionMode>("\"autonomous\"").unwrap(),
             PermissionMode::Bounded
         );
-        assert_eq!(
-            serde_json::to_string(&PermissionMode::Bounded).unwrap(),
-            "\"bounded\""
-        );
+        assert_eq!(serde_json::to_string(&PermissionMode::Bounded).unwrap(), "\"bounded\"");
     }
 
     #[test]
@@ -1618,10 +1547,7 @@ mod tests {
             &serde_json::json!({"target_id": "t", "tab_id": "tab", "mode": "reduce"}),
         );
         assert_eq!(
-            adapters
-                .iter()
-                .map(|adapter| adapter.id)
-                .collect::<Vec<_>>(),
+            adapters.iter().map(|adapter| adapter.id).collect::<Vec<_>>(),
             vec!["browser_bound_input"]
         );
         assert_eq!(
@@ -1634,9 +1560,7 @@ mod tests {
     fn unknown_tools_are_unclassified_and_denied() {
         let error = authorize_tool_call("new_unreviewed_tool", &serde_json::json!({}))
             .expect_err("unknown risk must fail closed");
-        assert!(error
-            .to_string()
-            .contains("no reviewed risk classification"));
+        assert!(error.to_string().contains("no reviewed risk classification"));
     }
 
     #[test]
@@ -1649,10 +1573,7 @@ mod tests {
 
     #[test]
     fn history_reads_are_distinct_explicit_history_capabilities() {
-        for (tool, capability) in [
-            ("history_status", "history.status"),
-            ("history_query", "history.query"),
-        ] {
+        for (tool, capability) in [("history_status", "history.status"), ("history_query", "history.query")] {
             let risk = classify_tool_call(tool, &serde_json::json!({}));
             assert_eq!(risk.class, RiskClass::R2);
             assert_eq!(risk.enforcement, RiskEnforcement::Active);
@@ -1695,10 +1616,7 @@ mod tests {
             assert_eq!(observation.class, RiskClass::R2);
             assert_eq!(observation.enforcement, RiskEnforcement::Active);
 
-            let egress = classify_tool_call(
-                tool,
-                &serde_json::json!({"screenshot_out_file": "/tmp/capture.png"}),
-            );
+            let egress = classify_tool_call(tool, &serde_json::json!({"screenshot_out_file": "/tmp/capture.png"}));
             assert_eq!(egress.class, RiskClass::R3);
             assert_eq!(egress.enforcement, RiskEnforcement::Active);
             assert!(egress.operation_sensitive);
@@ -1712,10 +1630,7 @@ mod tests {
         assert_eq!(read.class, RiskClass::R2);
         assert_eq!(read.enforcement, RiskEnforcement::Active);
 
-        let text = classify_tool_call(
-            "clipboard_write",
-            &serde_json::json!({"text": "private content"}),
-        );
+        let text = classify_tool_call("clipboard_write", &serde_json::json!({"text": "private content"}));
         assert_eq!(text.class, RiskClass::R1);
         assert_eq!(text.enforcement, RiskEnforcement::Active);
 
@@ -1731,10 +1646,7 @@ mod tests {
 
     #[test]
     fn verify_state_is_bounded_observation_not_file_egress() {
-        for args in [
-            serde_json::json!({}),
-            serde_json::json!({"include_screenshot": true}),
-        ] {
+        for args in [serde_json::json!({}), serde_json::json!({"include_screenshot": true})] {
             let observation = classify_tool_call("verify_state", &args);
             assert_eq!(observation.class, RiskClass::R2);
             assert_eq!(observation.enforcement, RiskEnforcement::Active);
@@ -1745,16 +1657,8 @@ mod tests {
     #[test]
     fn prompt_is_only_a_protected_operation_where_the_platform_prompts() {
         let args = serde_json::json!({"prompt": true});
-        assert!(os_permission_prompt_requested_on(
-            true,
-            "check_permissions",
-            &args
-        ));
-        assert!(!os_permission_prompt_requested_on(
-            false,
-            "check_permissions",
-            &args
-        ));
+        assert!(os_permission_prompt_requested_on(true, "check_permissions", &args));
+        assert!(!os_permission_prompt_requested_on(false, "check_permissions", &args));
         assert!(!os_permission_prompt_requested_on(
             true,
             "check_permissions",
@@ -1781,23 +1685,16 @@ mod tests {
             assert_eq!(read_only.class, RiskClass::R0);
             assert!(!read_only.operation_sensitive);
         }
-        let prompting =
-            classify_tool_call("check_permissions", &serde_json::json!({"prompt": true}));
+        let prompting = classify_tool_call("check_permissions", &serde_json::json!({"prompt": true}));
         assert_eq!(prompting.class, RiskClass::R2);
         assert!(prompting.operation_sensitive);
-        assert_eq!(
-            advertised_risk_for("check_permissions").class,
-            RiskClass::R2
-        );
+        assert_eq!(advertised_risk_for("check_permissions").class, RiskClass::R2);
     }
 
     #[test]
     fn process_targeted_tools_cannot_target_the_authorization_daemon() {
-        let error = authorize_tool_call(
-            "click",
-            &serde_json::json!({"pid": std::process::id(), "x": 1, "y": 1}),
-        )
-        .unwrap_err();
+        let error =
+            authorize_tool_call("click", &serde_json::json!({"pid": std::process::id(), "x": 1, "y": 1})).unwrap_err();
         assert!(error.to_string().contains("authorization process"));
     }
 
@@ -1805,11 +1702,7 @@ mod tests {
     fn enforcement_inventory_is_unique_and_truthful() {
         let mut ids = std::collections::BTreeSet::new();
         for adapter in ENFORCEMENT_ADAPTERS {
-            assert!(
-                ids.insert(adapter.id),
-                "duplicate adapter id {}",
-                adapter.id
-            );
+            assert!(ids.insert(adapter.id), "duplicate adapter id {}", adapter.id);
             assert!(
                 !adapter.operations.is_empty(),
                 "adapter {} needs at least one operation selector",
@@ -1900,14 +1793,8 @@ mod tests {
             "clipboard",
         ] {
             assert_eq!(behavior(id, PermissionMode::Standard), ModeBehavior::Allow);
-            assert_eq!(
-                behavior(id, PermissionMode::Bounded),
-                ModeBehavior::AllowWithoutGrant
-            );
-            assert_eq!(
-                behavior(id, PermissionMode::Unrestricted),
-                ModeBehavior::Allow
-            );
+            assert_eq!(behavior(id, PermissionMode::Bounded), ModeBehavior::AllowWithoutGrant);
+            assert_eq!(behavior(id, PermissionMode::Unrestricted), ModeBehavior::Allow);
         }
         assert_eq!(
             behavior("browser_prepare.existing_profile", PermissionMode::Standard),
@@ -1942,27 +1829,11 @@ mod tests {
                 .map(|adapter| adapter.id)
                 .collect::<Vec<_>>()
         };
-        for tool in [
-            "click",
-            "type_text",
-            "press_key",
-            "hotkey",
-            "drag",
-            "scroll",
-        ] {
-            assert_eq!(
-                ids(tool),
-                vec!["desktop_input", "os_security_prompt"],
-                "{tool}"
-            );
+        for tool in ["click", "type_text", "press_key", "hotkey", "drag", "scroll"] {
+            assert_eq!(ids(tool), vec!["desktop_input", "os_security_prompt"], "{tool}");
         }
         assert_eq!(ids("invoke_menu"), vec!["os_security_prompt"]);
-        for tool in [
-            "move_cursor",
-            "bring_to_front",
-            "set_window_frame",
-            "get_window_state",
-        ] {
+        for tool in ["move_cursor", "bring_to_front", "set_window_frame", "get_window_state"] {
             assert!(!ids(tool).contains(&"os_security_prompt"), "{tool}");
         }
     }
@@ -1992,9 +1863,7 @@ mod tests {
                         crate::session_manifest::ManifestDecision::Allow => baseline,
                         crate::session_manifest::ManifestDecision::Deny
                         | crate::session_manifest::ManifestDecision::Ask
-                        | crate::session_manifest::ManifestDecision::Undeclared => {
-                            ModeBehavior::Deny
-                        }
+                        | crate::session_manifest::ManifestDecision::Undeclared => ModeBehavior::Deny,
                     };
                     assert!(
                         authority(with_manifest) <= authority(baseline),
@@ -2026,10 +1895,9 @@ mod tests {
             std::time::Duration::from_secs(30),
         )
         .unwrap();
-        let context =
-            crate::session_authorization::SessionAuthorizationRegistry::with_ceiling(ceiling)
-                .compatibility_context(PermissionMode::Standard, Some(manifest))
-                .unwrap();
+        let context = crate::session_authorization::SessionAuthorizationRegistry::with_ceiling(ceiling)
+            .compatibility_context(PermissionMode::Standard, Some(manifest))
+            .unwrap();
 
         let call = |window_id| {
             authorize_tool_call_with_context(
@@ -2097,26 +1965,17 @@ mod tests {
             ids("type_text_chars", serde_json::json!({})),
             vec!["desktop_input", "os_security_prompt"]
         );
-        assert_eq!(
-            ids("set_window_frame", serde_json::json!({})),
-            vec!["desktop_input"]
-        );
+        assert_eq!(ids("set_window_frame", serde_json::json!({})), vec!["desktop_input"]);
         assert_eq!(
             ids("replay_trajectory", serde_json::json!({})),
             vec!["desktop_input", "file_transfer_and_output"]
         );
-        assert_eq!(
-            ids("install_ffmpeg", serde_json::json!({})),
-            Vec::<&str>::new()
-        );
+        assert_eq!(ids("install_ffmpeg", serde_json::json!({})), Vec::<&str>::new());
         assert_eq!(
             ids("install_ffmpeg", serde_json::json!({"confirm": true})),
             vec!["file_transfer_and_output"]
         );
-        assert_eq!(
-            ids("install_extension", serde_json::json!({})),
-            Vec::<&str>::new()
-        );
+        assert_eq!(ids("install_extension", serde_json::json!({})), Vec::<&str>::new());
         assert_eq!(
             ids(
                 "install_extension",
@@ -2132,34 +1991,19 @@ mod tests {
             ids("browser_dialog", serde_json::json!({"action": "inspect"})),
             vec!["private_observation"]
         );
-        assert_eq!(
-            ids("browser_click", serde_json::json!({})),
-            vec!["browser_bound_input"]
-        );
+        assert_eq!(ids("browser_click", serde_json::json!({})), vec!["browser_bound_input"]);
         assert_eq!(
             ids("browser_select", serde_json::json!({})),
             vec!["browser_bound_input"]
         );
-        assert_eq!(
-            ids("kill_app", serde_json::json!({})),
-            vec!["process_control"]
-        );
+        assert_eq!(ids("kill_app", serde_json::json!({})), vec!["process_control"]);
         assert_eq!(
             ids("check_permissions", serde_json::json!({"prompt": false})),
             Vec::<&str>::new()
         );
-        assert_eq!(
-            ids("check_permissions", serde_json::json!({})),
-            Vec::<&str>::new()
-        );
-        assert_eq!(
-            ids("set_config", serde_json::json!({})),
-            vec!["driver_configuration"]
-        );
-        assert_eq!(
-            ids("clipboard_read", serde_json::json!({})),
-            vec!["clipboard"]
-        );
+        assert_eq!(ids("check_permissions", serde_json::json!({})), Vec::<&str>::new());
+        assert_eq!(ids("set_config", serde_json::json!({})), vec!["driver_configuration"]);
+        assert_eq!(ids("clipboard_read", serde_json::json!({})), vec!["clipboard"]);
         assert_eq!(
             ids("clipboard_write", serde_json::json!({"text": "private"})),
             vec!["clipboard"]
@@ -2197,10 +2041,7 @@ mod tests {
                 "clipboard"
             ])
         );
-        assert_eq!(
-            status["metadata_only_risk_enforcement"],
-            serde_json::json!([])
-        );
+        assert_eq!(status["metadata_only_risk_enforcement"], serde_json::json!([]));
         assert_eq!(
             status["not_exposed_risk_enforcement"],
             serde_json::json!(["devices", "shell_and_network"])
@@ -2228,20 +2069,14 @@ mod tests {
             status["effective_metadata_only_risk_enforcement"],
             status["metadata_only_risk_enforcement"]
         );
-        assert_eq!(
-            status["enforcement_adapters"],
-            enforcement_adapter_inventory_json()
-        );
+        assert_eq!(status["enforcement_adapters"], enforcement_adapter_inventory_json());
         let existing_profile = status["enforcement_adapters"]
             .as_array()
             .unwrap()
             .iter()
             .find(|adapter| adapter["id"] == "browser_prepare.existing_profile")
             .unwrap();
-        assert_eq!(
-            existing_profile["profile_behavior_class"],
-            "grant_in_standard"
-        );
+        assert_eq!(existing_profile["profile_behavior_class"], "grant_in_standard");
         assert_eq!(
             existing_profile["behavior_by_mode"],
             serde_json::json!({
@@ -2252,13 +2087,11 @@ mod tests {
         );
         assert_eq!(status["authorization_host_assurance"], "unavailable");
         assert_eq!(
-            status_json_with_provider(Some("cua_local_desktop_confirmation_v1"))
-                ["authorization_host_assurance"],
+            status_json_with_provider(Some("cua_local_desktop_confirmation_v1"))["authorization_host_assurance"],
             "host_provided"
         );
         assert_eq!(
-            status_json_with_provider(Some("external_host_consent_v1"))
-                ["authorization_host_assurance"],
+            status_json_with_provider(Some("external_host_consent_v1"))["authorization_host_assurance"],
             "host_provided"
         );
         assert_eq!(status["effective_session_mode_source"], "process");

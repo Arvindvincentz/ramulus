@@ -29,8 +29,7 @@ pub fn is_still_launching(pid: i32) -> bool {
     // SAFETY: both calls are plain Objective-C messages on a retained
     // NSRunningApplication; neither requires the main thread.
     unsafe {
-        NSRunningApplication::runningApplicationWithProcessIdentifier(pid)
-            .is_some_and(|app| !app.isFinishedLaunching())
+        NSRunningApplication::runningApplicationWithProcessIdentifier(pid).is_some_and(|app| !app.isFinishedLaunching())
     }
 }
 
@@ -63,10 +62,7 @@ impl LaunchWait {
     /// `limit` is the caller's wall-clock budget; `None` (an internal,
     /// node-only walk) never waits.
     pub fn new(limit: Option<Duration>) -> Self {
-        Self {
-            limit,
-            deadline: None,
-        }
+        Self { limit, deadline: None }
     }
 
     /// Decide the next step after an unresolved attempt that started at
@@ -106,9 +102,7 @@ mod tests {
     fn a_node_only_walk_never_waits_or_asks_about_launch_state() {
         let mut wait = LaunchWait::new(None);
         let now = Instant::now();
-        let step = wait.step(now, now, || {
-            panic!("a node-only walk must not query launch state")
-        });
+        let step = wait.step(now, now, || panic!("a node-only walk must not query launch state"));
         assert_eq!(step, LaunchStep::Proceed);
     }
 
@@ -116,26 +110,17 @@ mod tests {
     fn a_finished_app_fails_fast() {
         let mut wait = LaunchWait::new(Some(Duration::from_secs(1)));
         let start = Instant::now();
-        assert_eq!(
-            wait.step(start, start + FAST, || false),
-            LaunchStep::Proceed
-        );
+        assert_eq!(wait.step(start, start + FAST, || false), LaunchStep::Proceed);
         // No deadline was armed: a later launching attempt gets the whole budget.
         let later = start + Duration::from_secs(5);
-        assert_eq!(
-            wait.step(later, later + FAST, || true),
-            LaunchStep::Retry(LAUNCH_POLL)
-        );
+        assert_eq!(wait.step(later, later + FAST, || true), LaunchStep::Retry(LAUNCH_POLL));
     }
 
     #[test]
     fn a_launching_app_is_retried_until_the_budget_runs_out() {
         let start = Instant::now();
         let mut wait = LaunchWait::new(Some(Duration::from_millis(120)));
-        assert_eq!(
-            wait.step(start, start + FAST, || true),
-            LaunchStep::Retry(LAUNCH_POLL)
-        );
+        assert_eq!(wait.step(start, start + FAST, || true), LaunchStep::Retry(LAUNCH_POLL));
         let late = start + Duration::from_millis(95);
         assert_eq!(
             wait.step(late, late + FAST, || true),
@@ -170,15 +155,9 @@ mod tests {
     fn an_app_that_finishes_launching_mid_wait_proceeds() {
         let start = Instant::now();
         let mut wait = LaunchWait::new(Some(Duration::from_secs(1)));
-        assert_eq!(
-            wait.step(start, start + FAST, || true),
-            LaunchStep::Retry(LAUNCH_POLL)
-        );
+        assert_eq!(wait.step(start, start + FAST, || true), LaunchStep::Retry(LAUNCH_POLL));
         let later = start + Duration::from_millis(300);
-        assert_eq!(
-            wait.step(later, later + FAST, || false),
-            LaunchStep::Proceed
-        );
+        assert_eq!(wait.step(later, later + FAST, || false), LaunchStep::Proceed);
     }
 
     #[test]

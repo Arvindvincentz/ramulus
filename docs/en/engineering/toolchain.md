@@ -40,8 +40,8 @@ Every external dependency across root and workspace manifests must reference `"c
 | `pnpm typecheck` | `turbo run typecheck` (each package: `tsrs -p tsconfig.json --noEmit`) |
 | `pnpm test` | `turbo run test` (packages with suites: `vitest run`) |
 | `pnpm lint` / `format` / `format:check` | Biome lint and formatting |
-| `pnpm check` / `check:ci` / `check:changed` / `check:staged` | Zero-warning Biome check (`--error-on-warnings`), workspace architecture audit (`lint:arch`), and lint debt ratchet (`lint:ratchet`) |
-| `pnpm lint:arch` / `lint:ratchet` / `lint:deadcode` | Architecture & catalog boundary check, legacy lint debt ratchet, and Knip cross-file dead-code / unused-dependency audit |
+| `pnpm check` / `check:ci` / `check:changed` / `check:staged` | Zero-warning Biome check (`--error-on-warnings`), workspace architecture audit (`lint:arch`), and Knip dead-code/dependency audit (`lint:deadcode`) |
+| `pnpm lint:arch` / `lint:deadcode` | Architecture & catalog boundary check and Knip cross-file dead-code / unused-dependency audit |
 | `pnpm computer:build` / `computer:check-licenses` | Build the `ramulus-computer` Rust binary and audit crate licenses |
 | `pnpm verify` / `verify:changed` | Full or incremental [verification](verification.md) |
 

@@ -292,8 +292,7 @@ pub fn set_at(path: &Path, args: &Value) -> Result<(CursorOptions, Vec<&'static 
         std::fs::create_dir_all(parent).map_err(|error| error.to_string())?;
     }
     let body = serde_json::to_string_pretty(&root).map_err(|error| error.to_string())?;
-    std::fs::write(path, body)
-        .map_err(|error| format!("failed to persist cursor options: {error}"))?;
+    std::fs::write(path, body).map_err(|error| format!("failed to persist cursor options: {error}"))?;
     Ok((load_from(path), keys))
 }
 
@@ -326,14 +325,8 @@ pub fn read_saved() -> CursorOptions {
 /// badge mode and these extras.
 pub fn saved_config_json() -> Value {
     let mut cursor = read_saved().config_json();
-    cursor.insert(
-        "motion".into(),
-        crate::motion_defaults::read_saved().config_json(),
-    );
-    cursor.insert(
-        "badges".into(),
-        crate::badge_mode::read_saved().as_str().into(),
-    );
+    cursor.insert("motion".into(), crate::motion_defaults::read_saved().config_json());
+    cursor.insert("badges".into(), crate::badge_mode::read_saved().as_str().into());
     Value::Object(cursor)
 }
 
@@ -456,11 +449,7 @@ mod tests {
         for float in [false, true] {
             for halo in [false, true] {
                 for rotate in [RotateMode::Off, RotateMode::Lean, RotateMode::Heading] {
-                    let options = CursorOptions {
-                        float,
-                        rotate,
-                        halo,
-                    };
+                    let options = CursorOptions { float, rotate, halo };
                     assert_eq!(CursorOptions::from_u8(options.to_u8()), options);
                 }
             }

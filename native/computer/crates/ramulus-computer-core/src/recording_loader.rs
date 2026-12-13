@@ -92,17 +92,14 @@ pub fn load(dir: &Path) -> Result<LoadedTrajectory, LoadError> {
 
 // ── session.json ─────────────────────────────────────────────────────────────
 
-fn load_session_metadata(
-    session_path: &Path,
-    video_path: &Path,
-) -> Result<SessionMetadata, LoadError> {
+fn load_session_metadata(session_path: &Path, video_path: &Path) -> Result<SessionMetadata, LoadError> {
     if !session_path.exists() {
         return Err(LoadError::SessionMissing(session_path.to_owned()));
     }
     let text = std::fs::read_to_string(session_path)
         .map_err(|e| LoadError::SessionMalformed(session_path.to_owned(), e.to_string()))?;
-    let v: Value = serde_json::from_str(&text)
-        .map_err(|e| LoadError::SessionMalformed(session_path.to_owned(), e.to_string()))?;
+    let v: Value =
+        serde_json::from_str(&text).map_err(|e| LoadError::SessionMalformed(session_path.to_owned(), e.to_string()))?;
 
     // Width/height may not yet exist in session.json (the recorder we
     // just shipped doesn't write them — that's a follow-up). Probe the
@@ -125,10 +122,7 @@ fn load_session_metadata(
         .and_then(|x| x.as_u64())
         .unwrap_or(0) as usize;
 
-    let display_scale_factor = v
-        .get("display_scale_factor")
-        .and_then(|x| x.as_f64())
-        .unwrap_or(1.0);
+    let display_scale_factor = v.get("display_scale_factor").and_then(|x| x.as_f64()).unwrap_or(1.0);
 
     Ok(SessionMetadata {
         video_width,
@@ -202,11 +196,7 @@ fn load_cursor_samples(path: &Path) -> Vec<CursorSample> {
         };
         out.push(CursorSample { t_ms, x, y });
     }
-    out.sort_by(|a, b| {
-        a.t_ms
-            .partial_cmp(&b.t_ms)
-            .unwrap_or(std::cmp::Ordering::Equal)
-    });
+    out.sort_by(|a, b| a.t_ms.partial_cmp(&b.t_ms).unwrap_or(std::cmp::Ordering::Equal));
     out
 }
 
@@ -233,11 +223,7 @@ fn load_clicks(dir: &Path) -> Vec<ClickEvent> {
             out.push(c);
         }
     }
-    out.sort_by(|a, b| {
-        a.t_ms
-            .partial_cmp(&b.t_ms)
-            .unwrap_or(std::cmp::Ordering::Equal)
-    });
+    out.sort_by(|a, b| a.t_ms.partial_cmp(&b.t_ms).unwrap_or(std::cmp::Ordering::Equal));
     out
 }
 
@@ -266,11 +252,7 @@ fn parse_click_turn(action_path: &Path) -> Option<ClickEvent> {
         } else if let Some(cp) = v.get("click_point") {
             (double_value(cp.get("x"))?, double_value(cp.get("y"))?)
         } else {
-            parse_screen_from_summary(
-                v.get("result_summary")
-                    .and_then(|s| s.as_str())
-                    .unwrap_or(""),
-            )?
+            parse_screen_from_summary(v.get("result_summary").and_then(|s| s.as_str()).unwrap_or(""))?
         }
     } else {
         let cp = v.get("click_point")?;
@@ -331,11 +313,7 @@ fn load_action_spans(dir: &Path) -> Vec<ActionSpan> {
             spans.push(s);
         }
     }
-    spans.sort_by(|a, b| {
-        a.start_ms
-            .partial_cmp(&b.start_ms)
-            .unwrap_or(std::cmp::Ordering::Equal)
-    });
+    spans.sort_by(|a, b| a.start_ms.partial_cmp(&b.start_ms).unwrap_or(std::cmp::Ordering::Equal));
     spans
 }
 
@@ -356,12 +334,7 @@ fn parse_action_span(action_path: &Path) -> Option<ActionSpan> {
         let width = double_value(wb.get("width"))?;
         let height = double_value(wb.get("height"))?;
         if width > 0.0 && height > 0.0 {
-            Some(WindowBounds {
-                x,
-                y,
-                width,
-                height,
-            })
+            Some(WindowBounds { x, y, width, height })
         } else {
             None
         }
@@ -394,11 +367,7 @@ fn load_turn_spans(dir: &Path) -> Vec<TurnSpan> {
             Some(TurnSpan { start_ms, end_ms })
         })
         .collect();
-    spans.sort_by(|a, b| {
-        a.start_ms
-            .partial_cmp(&b.start_ms)
-            .unwrap_or(std::cmp::Ordering::Equal)
-    });
+    spans.sort_by(|a, b| a.start_ms.partial_cmp(&b.start_ms).unwrap_or(std::cmp::Ordering::Equal));
     spans
 }
 
@@ -444,10 +413,7 @@ mod tests {
     fn every_timed_turn_becomes_a_turn_span() {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path();
-        write(
-            &root.join("session.json"),
-            r#"{"video":{"width":640,"height":480}}"#,
-        );
+        write(&root.join("session.json"), r#"{"video":{"width":640,"height":480}}"#);
         write(&root.join("recording.mp4"), "");
         write(
             &root.join("turn-00002/action.json"),

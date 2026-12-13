@@ -63,9 +63,7 @@ impl PromptInput {
             .expect("the os_security_prompt adapter is declared");
         match adapter.profile_behavior.for_mode(mode) {
             ModeBehavior::Allow => Self::Allow,
-            ModeBehavior::Deny | ModeBehavior::RequireGrant | ModeBehavior::AllowWithoutGrant => {
-                Self::Refuse
-            }
+            ModeBehavior::Deny | ModeBehavior::RequireGrant | ModeBehavior::AllowWithoutGrant => Self::Refuse,
         }
     }
 
@@ -110,8 +108,7 @@ pub const MACOS_PROMPT_OWNERS: &[(&str, &str)] = &[
 
 /// UserNotificationCenter: it draws privacy consent alerts and also daemon
 /// alerts that grant nothing.
-pub const MACOS_NOTIFICATION_CENTER: (&str, &str) =
-    ("com.apple.UserNotificationCenter", "UserNotificationCenter");
+pub const MACOS_NOTIFICATION_CENTER: (&str, &str) = ("com.apple.UserNotificationCenter", "UserNotificationCenter");
 
 /// How a process's windows are treated.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -127,8 +124,7 @@ pub enum PromptOwner {
 /// How a window owned by a process with this bundle id or executable name
 /// is treated.
 pub fn macos_prompt_owner(bundle_id: Option<&str>, process_name: Option<&str>) -> PromptOwner {
-    let matches =
-        |(bundle, name): (&str, &str)| bundle_id == Some(bundle) || process_name == Some(name);
+    let matches = |(bundle, name): (&str, &str)| bundle_id == Some(bundle) || process_name == Some(name);
     if matches(MACOS_NOTIFICATION_CENTER) {
         PromptOwner::ConsentAlertsOnly
     } else if MACOS_PROMPT_OWNERS.iter().any(|owner| matches(*owner)) {
@@ -158,11 +154,7 @@ pub fn is_consent_alert(content: Option<&AlertContent>, consent_labels: &[String
     let Some(content) = content else {
         return true;
     };
-    let titles: Vec<&str> = content
-        .button_titles
-        .iter()
-        .map(|title| title.trim())
-        .collect();
+    let titles: Vec<&str> = content.button_titles.iter().map(|title| title.trim()).collect();
     content.has_secure_field
         || titles.is_empty()
         || titles.iter().any(|title| title.is_empty())
@@ -195,14 +187,8 @@ mod tests {
 
     #[test]
     fn prompt_owners_match_by_bundle_id_or_process_name() {
-        assert_eq!(
-            macos_prompt_owner(None, Some("SecurityAgent")),
-            PromptOwner::Always
-        );
-        assert_eq!(
-            macos_prompt_owner(Some(""), Some("coreautha")),
-            PromptOwner::Always
-        );
+        assert_eq!(macos_prompt_owner(None, Some("SecurityAgent")), PromptOwner::Always);
+        assert_eq!(macos_prompt_owner(Some(""), Some("coreautha")), PromptOwner::Always);
         assert_eq!(
             macos_prompt_owner(Some("com.apple.coreservices.uiagent"), None),
             PromptOwner::Always
@@ -214,10 +200,7 @@ mod tests {
         for (bundle, name) in [
             (Some("com.apple.finder"), Some("Finder")),
             (Some("com.apple.systempreferences"), Some("System Settings")),
-            (
-                Some("com.apple.usernotificationcenter"),
-                Some("securityagent"),
-            ),
+            (Some("com.apple.usernotificationcenter"), Some("securityagent")),
             (None, None),
         ] {
             assert_eq!(
@@ -250,10 +233,7 @@ mod tests {
             "a button without a label could be the consent button"
         );
         assert!(is_consent_alert(Some(&alert(&["OK"], true)), &labels));
-        assert!(
-            is_consent_alert(None, &labels),
-            "unreadable content fails closed"
-        );
+        assert!(is_consent_alert(None, &labels), "unreadable content fails closed");
         assert!(
             is_consent_alert(Some(&alert(&[], false)), &labels),
             "an alert with no buttons read fails closed"
@@ -266,18 +246,9 @@ mod tests {
 
     #[test]
     fn only_unrestricted_mode_lets_input_reach_a_prompt() {
-        assert_eq!(
-            PromptInput::for_mode(PermissionMode::Standard),
-            PromptInput::Refuse
-        );
-        assert_eq!(
-            PromptInput::for_mode(PermissionMode::Bounded),
-            PromptInput::Refuse
-        );
-        assert_eq!(
-            PromptInput::for_mode(PermissionMode::Unrestricted),
-            PromptInput::Allow
-        );
+        assert_eq!(PromptInput::for_mode(PermissionMode::Standard), PromptInput::Refuse);
+        assert_eq!(PromptInput::for_mode(PermissionMode::Bounded), PromptInput::Refuse);
+        assert_eq!(PromptInput::for_mode(PermissionMode::Unrestricted), PromptInput::Allow);
     }
 
     #[test]
@@ -288,10 +259,7 @@ mod tests {
         PromptInput::Allow.stamp(&mut args);
         assert_eq!(PromptInput::from_args(&args), PromptInput::Allow);
         assert_eq!(PromptInput::from_args(&json!({})), PromptInput::Refuse);
-        assert!(
-            ALLOW_ARG.starts_with('_'),
-            "callers must not be able to set it"
-        );
+        assert!(ALLOW_ARG.starts_with('_'), "callers must not be able to set it");
     }
 
     #[test]

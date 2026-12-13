@@ -63,10 +63,7 @@ fn registry_cursor_hook_honours_the_resurrection_guard() {
     let got = take();
     let ids: Vec<&str> = got.iter().map(|e| e.cursor_id.as_str()).collect();
     assert_eq!(ids, vec!["session-a", "session-b", "session-b"]);
-    assert_eq!(
-        got[0].x, 1.0,
-        "session-a must keep its own position, not session-b's"
-    );
+    assert_eq!(got[0].x, 1.0, "session-a must keep its own position, not session-b's");
 
     // ── The empty-id sentinel means "no cursor", so it must emit nothing ───
     // `cursor_key` is an empty string when there is no cursor to speak of.
@@ -100,11 +97,7 @@ fn registry_cursor_hook_honours_the_resurrection_guard() {
     // A guard that over-fired would silence every other participant's cursor.
     registry.update_position("session-live", 9.0, 9.0);
     registry.note_press("session-live", 9.0, 9.0);
-    assert_eq!(
-        take().len(),
-        2,
-        "ending one session must not silence any other cursor"
-    );
+    assert_eq!(take().len(), 2, "ending one session must not silence any other cursor");
 }
 
 /// Structural lock on the fix above.
@@ -149,12 +142,7 @@ fn cursor_events_are_emitted_from_exactly_one_place_in_this_adapter() {
             }
             if line.contains("push_cursor_event") {
                 let _ = i;
-                offenders.push(
-                    file.strip_prefix(&src)
-                        .unwrap_or(file)
-                        .display()
-                        .to_string(),
-                );
+                offenders.push(file.strip_prefix(&src).unwrap_or(file).display().to_string());
             }
         }
     }

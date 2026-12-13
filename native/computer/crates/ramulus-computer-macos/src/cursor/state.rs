@@ -58,9 +58,7 @@ impl CursorRegistry {
             position: None,
         };
         map.insert("default".into(), default);
-        Self {
-            inner: Mutex::new(map),
-        }
+        Self { inner: Mutex::new(map) }
     }
 
     pub fn get_or_create(&self, cursor_id: &str) -> CursorState {
@@ -76,16 +74,13 @@ impl CursorRegistry {
         // they pass through unchanged. Return the live entry if one survives,
         // else a transient default so callers get a sane value without a write.
         if ramulus_computer_core::session::is_session_ended(cursor_id) {
-            return inner
-                .get(cursor_id)
-                .cloned()
-                .unwrap_or_else(|| CursorState {
-                    config: CursorConfig {
-                        cursor_id: cursor_id.to_owned(),
-                        ..Default::default()
-                    },
-                    position: None,
-                });
+            return inner.get(cursor_id).cloned().unwrap_or_else(|| CursorState {
+                config: CursorConfig {
+                    cursor_id: cursor_id.to_owned(),
+                    ..Default::default()
+                },
+                position: None,
+            });
         }
         inner
             .entry(cursor_id.to_owned())
@@ -110,18 +105,14 @@ impl CursorRegistry {
         // Write-boundary resurrection guard (see get_or_create): no-op for an
         // ended session id so a post-session_end set_config can't resurrect the
         // cursor metadata. "default" / non-session ids are never ended.
-        if config.cursor_id.is_empty()
-            || ramulus_computer_core::session::is_session_ended(&config.cursor_id)
-        {
+        if config.cursor_id.is_empty() || ramulus_computer_core::session::is_session_ended(&config.cursor_id) {
             return;
         }
         let mut inner = self.inner.lock().unwrap();
-        let entry = inner
-            .entry(config.cursor_id.clone())
-            .or_insert_with(|| CursorState {
-                config: config.clone(),
-                position: None,
-            });
+        let entry = inner.entry(config.cursor_id.clone()).or_insert_with(|| CursorState {
+            config: config.clone(),
+            position: None,
+        });
         entry.config = config;
     }
 
@@ -135,15 +126,13 @@ impl CursorRegistry {
         let mut inner = self.inner.lock().unwrap();
         // Get-or-create so a per-session cursor that moves before any explicit
         // enable/style call still shows up in get_agent_cursor_state.
-        let state = inner
-            .entry(cursor_id.to_owned())
-            .or_insert_with(|| CursorState {
-                config: CursorConfig {
-                    cursor_id: cursor_id.to_owned(),
-                    ..Default::default()
-                },
-                position: None,
-            });
+        let state = inner.entry(cursor_id.to_owned()).or_insert_with(|| CursorState {
+            config: CursorConfig {
+                cursor_id: cursor_id.to_owned(),
+                ..Default::default()
+            },
+            position: None,
+        });
         state.position = Some(CursorPosition { x, y });
         drop(inner);
         // Notify any embedder of the cursor move so it can render this cursor as
@@ -181,14 +170,12 @@ impl CursorRegistry {
         if cursor_id.is_empty() || ramulus_computer_core::session::is_session_ended(cursor_id) {
             return;
         }
-        ramulus_computer_core::cursor_hook::push_cursor_event(
-            ramulus_computer_core::cursor_hook::CursorHookEvent {
-                cursor_id: cursor_id.to_owned(),
-                x,
-                y,
-                pressed,
-            },
-        );
+        ramulus_computer_core::cursor_hook::push_cursor_event(ramulus_computer_core::cursor_hook::CursorHookEvent {
+            cursor_id: cursor_id.to_owned(),
+            x,
+            y,
+            pressed,
+        });
     }
 
     pub fn set_enabled(&self, cursor_id: &str, enabled: bool) {
@@ -199,15 +186,13 @@ impl CursorRegistry {
             return;
         }
         let mut inner = self.inner.lock().unwrap();
-        let state = inner
-            .entry(cursor_id.to_owned())
-            .or_insert_with(|| CursorState {
-                config: CursorConfig {
-                    cursor_id: cursor_id.to_owned(),
-                    ..Default::default()
-                },
-                position: None,
-            });
+        let state = inner.entry(cursor_id.to_owned()).or_insert_with(|| CursorState {
+            config: CursorConfig {
+                cursor_id: cursor_id.to_owned(),
+                ..Default::default()
+            },
+            position: None,
+        });
         state.config.enabled = enabled;
     }
 
@@ -262,10 +247,7 @@ mod tests {
 
         // get_or_create returns a transient default value, but must NOT persist.
         assert_eq!(got.config.cursor_id, sid);
-        assert!(
-            reg.get(sid).is_none(),
-            "no entry may be created for an ended session"
-        );
+        assert!(reg.get(sid).is_none(), "no entry may be created for an ended session");
         assert!(
             !reg.all_states().iter().any(|s| s.config.cursor_id == sid),
             "ended session cursor must never appear in the registry"

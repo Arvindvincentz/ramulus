@@ -37,10 +37,7 @@ impl Tool for Fake {
             .lock()
             .unwrap()
             .push((name.clone(), crate::step_pacing::current()));
-        self.calls
-            .lock()
-            .unwrap()
-            .push((name.clone(), args.clone()));
+        self.calls.lock().unwrap().push((name.clone(), args.clone()));
         match name.as_str() {
             "list_windows" => ToolResult::text("windows").with_structured(json!({"windows": [{
                 "pid": 42, "window_id": 7, "app_name": "Notes", "title": "Draft",
@@ -166,22 +163,14 @@ return {value: field.value, platform: cua.computer.target};"#,
     assert_eq!(click["element_token"], "s00000009:2");
     assert_eq!(click["pid"], 42);
     assert_eq!(click["window_id"], 7);
-    assert!(
-        click.get("role").is_none(),
-        "selector keys never reach the tool"
-    );
+    assert!(click.get("role").is_none(), "selector keys never reach the tool");
     assert_eq!(harness.calls("set_value")[0]["value"], "Grace");
     let log = out["calls"].as_array().unwrap();
     assert!(
-        log.iter()
-            .any(|entry| entry["op"] == "click" && entry["line"] == 4),
+        log.iter().any(|entry| entry["op"] == "click" && entry["line"] == 4),
         "{log:?}"
     );
-    assert!(
-        text(&result).contains("3. line 4 click ok"),
-        "{}",
-        text(&result)
-    );
+    assert!(text(&result).contains("3. line 4 click ok"), "{}", text(&result));
 }
 
 #[tokio::test]
@@ -193,13 +182,12 @@ async fn an_uncaught_driver_error_names_the_line_the_call_and_the_reason() {
     assert_eq!(result.is_error, Some(true));
     let message = text(&result);
     assert!(
-        message.starts_with("run_script: ERROR (exception) at line 3, call 2 (click): click failed: no button \"Publish\""),
+        message.starts_with(
+            "run_script: ERROR (exception) at line 3, call 2 (click): click failed: no button \"Publish\""
+        ),
         "{message}"
     );
-    assert!(
-        message.contains("nearest: [2] AXButton \"Save\""),
-        "{message}"
-    );
+    assert!(message.contains("nearest: [2] AXButton \"Save\""), "{message}");
     let error = &structured(&result)["error"];
     assert_eq!(error["line"], 3);
     assert_eq!(error["code"], "not_found");
@@ -215,9 +203,7 @@ async fn a_refusal_in_a_script_carries_the_drivers_recovery_hint() {
     assert_eq!(result.is_error, Some(true));
     let message = text(&result);
     assert!(
-        message.contains(
-            "click refused: stale token Hint: That element_token comes from an older read."
-        ),
+        message.contains("click refused: stale token Hint: That element_token comes from an older read."),
         "{message}"
     );
 }
@@ -272,10 +258,7 @@ return probes;"#,
     }
     assert_eq!(probes["viaConstructor"], "undefined");
     assert!(
-        probes["import"]
-            .as_str()
-            .unwrap()
-            .contains("could not load module"),
+        probes["import"].as_str().unwrap().contains("could not load module"),
         "{probes}"
     );
     assert_eq!(probes["frozen"], "frozen");
@@ -285,18 +268,9 @@ return probes;"#,
 async fn only_driver_tools_on_the_allowlist_are_reachable() {
     let harness = Harness::new();
     for (script, needle) in [
-        (
-            "await cua.call('kill_app', {pid: 42})",
-            "not available to scripts",
-        ),
-        (
-            "await cua.call('run_steps', {steps: []})",
-            "not available to scripts",
-        ),
-        (
-            "await cua.call('run_actions', {steps: []})",
-            "not available to scripts",
-        ),
+        ("await cua.call('kill_app', {pid: 42})", "not available to scripts"),
+        ("await cua.call('run_steps', {steps: []})", "not available to scripts"),
+        ("await cua.call('run_actions', {steps: []})", "not available to scripts"),
         (
             "await cua.call('run_script', {script: '1'})",
             "not available to scripts",
@@ -309,18 +283,11 @@ async fn only_driver_tools_on_the_allowlist_are_reachable() {
             "await cua.call('click', {pid: 42, _observation_only: true})",
             "reserved",
         ),
-        (
-            "await cua.call('click', {pid: 42, session: 'someone-else'})",
-            "session",
-        ),
+        ("await cua.call('click', {pid: 42, session: 'someone-else'})", "session"),
     ] {
         let result = harness.run(script).await;
         assert_eq!(result.is_error, Some(true), "{script}");
-        assert!(
-            text(&result).contains(needle),
-            "{script}: {}",
-            text(&result)
-        );
+        assert!(text(&result).contains(needle), "{script}: {}", text(&result));
     }
     assert!(harness.calls("kill_app").is_empty());
     assert!(harness.calls("click").is_empty());
@@ -335,11 +302,7 @@ async fn an_endless_loop_stops_at_the_wall_time_limit() {
         .await;
     assert_eq!(result.is_error, Some(true));
     assert_eq!(structured(&result)["error"]["kind"], "timeout");
-    assert!(
-        started.elapsed() < Duration::from_secs(3),
-        "{:?}",
-        started.elapsed()
-    );
+    assert!(started.elapsed() < Duration::from_secs(3), "{:?}", started.elapsed());
 
     // A catch block cannot swallow the interrupt.
     let result = harness
@@ -352,12 +315,7 @@ async fn an_endless_loop_stops_at_the_wall_time_limit() {
     let result = harness
         .run_with(json!({"script": "await cua.sleep(60000); return 'late';", "timeout_ms": 300}))
         .await;
-    assert_eq!(
-        structured(&result)["error"]["kind"],
-        "timeout",
-        "{}",
-        text(&result)
-    );
+    assert_eq!(structured(&result)["error"]["kind"], "timeout", "{}", text(&result));
     assert!(started.elapsed() < Duration::from_secs(3));
 }
 
@@ -368,16 +326,9 @@ async fn memory_and_stack_are_bounded() {
         .run("const chunks = []; while (true) chunks.push('x'.repeat(1 << 16));")
         .await;
     assert_eq!(result.is_error, Some(true));
-    assert_eq!(
-        structured(&result)["error"]["kind"],
-        "memory",
-        "{}",
-        text(&result)
-    );
+    assert_eq!(structured(&result)["error"]["kind"], "memory", "{}", text(&result));
 
-    let result = harness
-        .run("function down() { return down(); }\ndown();")
-        .await;
+    let result = harness.run("function down() { return down(); }\ndown();").await;
     assert_eq!(result.is_error, Some(true));
     assert!(
         text(&result).contains("Maximum call stack size exceeded"),
@@ -410,21 +361,11 @@ async fn the_driver_call_limit_holds() {
 async fn syntax_errors_and_stalled_promises_are_named() {
     let harness = Harness::new();
     let result = harness.run("const a = 1;\nconst b = ;").await;
-    assert_eq!(
-        structured(&result)["error"]["kind"],
-        "syntax",
-        "{}",
-        text(&result)
-    );
+    assert_eq!(structured(&result)["error"]["kind"], "syntax", "{}", text(&result));
     assert_eq!(structured(&result)["error"]["line"], 2);
 
     let result = harness.run("await new Promise(() => {});").await;
-    assert_eq!(
-        structured(&result)["error"]["kind"],
-        "stalled",
-        "{}",
-        text(&result)
-    );
+    assert_eq!(structured(&result)["error"]["kind"], "stalled", "{}", text(&result));
 
     let result = harness.run("throw new TypeError('nope');").await;
     assert!(
@@ -486,15 +427,11 @@ fn the_tool_is_on_unless_the_operator_turns_it_off() {
     assert_eq!(off(Some("0"), None, None), None);
     assert_eq!(off(Some("maybe"), None, None), None);
     std::fs::write(&config, r#"{"disable_run_script": true}"#).unwrap();
-    assert!(off(None, None, Some(&config))
-        .unwrap()
-        .contains("disable_run_script"));
+    assert!(off(None, None, Some(&config)).unwrap().contains("disable_run_script"));
     std::fs::write(&config, r#"{"disable_run_script": false}"#).unwrap();
     assert_eq!(off(None, None, Some(&config)), None);
     std::fs::write(&config, r#"{"experimental_script": false}"#).unwrap();
-    assert!(off(None, None, Some(&config))
-        .unwrap()
-        .contains("experimental_script"));
+    assert!(off(None, None, Some(&config)).unwrap().contains("experimental_script"));
 }
 
 #[test]
@@ -508,11 +445,7 @@ fn the_legacy_opt_in_flag_can_only_turn_the_tool_off() {
     assert_eq!(off(None, None, Some(&config)), None);
     // ...and they do not override an opt-out.
     assert!(off(Some("1"), Some("1"), Some(&config)).is_some());
-    std::fs::write(
-        &config,
-        r#"{"experimental_script": true, "disable_run_script": true}"#,
-    )
-    .unwrap();
+    std::fs::write(&config, r#"{"experimental_script": true, "disable_run_script": true}"#).unwrap();
     assert!(off(None, Some("1"), Some(&config)).is_some());
     std::fs::write(&config, r#"{"experimental_script": false}"#).unwrap();
     assert!(off(None, Some("1"), Some(&config)).is_some());
@@ -540,9 +473,7 @@ fn a_default_registry_offers_the_tool() {
     } else {
         assert!(registry.get_def(super::RUN_SCRIPT_TOOL).is_none());
     }
-    assert!(registry
-        .get_def(crate::batch_tools::RUN_STEPS_TOOL)
-        .is_some());
+    assert!(registry.get_def(crate::batch_tools::RUN_STEPS_TOOL).is_some());
 }
 
 #[tokio::test]
@@ -584,9 +515,7 @@ async fn script_actions_are_paced_as_batched_steps_and_reads_are_not() {
     assert_eq!(of("click"), vec![Batched]);
     assert_eq!(of("press_key"), vec![Batched]);
     assert!(
-        of("get_window_state")
-            .iter()
-            .all(|pacing| *pacing == Single),
+        of("get_window_state").iter().all(|pacing| *pacing == Single),
         "reads keep their own timing: {:?}",
         of("get_window_state")
     );

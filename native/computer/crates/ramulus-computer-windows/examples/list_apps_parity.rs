@@ -54,10 +54,7 @@ fn main() {
         String::from_utf8_lossy(&out).into_owned()
     }
 
-    let resp = req(
-        &mut pipe,
-        r#"{"method":"call","name":"list_apps","args":{}}"#,
-    );
+    let resp = req(&mut pipe, r#"{"method":"call","name":"list_apps","args":{}}"#);
     let v: serde_json::Value = serde_json::from_str(resp.trim()).expect("parse JSON");
 
     let text = v
@@ -76,10 +73,7 @@ fn main() {
         .pointer("/result/structuredContent/apps")
         .and_then(|a| a.as_array())
         .expect("structuredContent.apps is not an array");
-    assert!(
-        !apps.is_empty(),
-        "Expected at least one app (running or installed)"
-    );
+    assert!(!apps.is_empty(), "Expected at least one app (running or installed)");
     println!("Apps: {} entries", apps.len());
 
     let mut any_active = false;
@@ -88,29 +82,19 @@ fn main() {
     for (i, app) in apps.iter().enumerate() {
         let pid = app.pointer("/pid").and_then(|n| n.as_u64()).expect("pid");
         let name = app.pointer("/name").and_then(|s| s.as_str()).expect("name");
-        let running = app
-            .pointer("/running")
-            .and_then(|b| b.as_bool())
-            .expect("running");
-        let active = app
-            .pointer("/active")
-            .and_then(|b| b.as_bool())
-            .expect("active");
+        let running = app.pointer("/running").and_then(|b| b.as_bool()).expect("running");
+        let active = app.pointer("/active").and_then(|b| b.as_bool()).expect("active");
         // bundle_id present (null on Windows for non-UWP, optional string on macOS).
         let _ = app.pointer("/bundle_id").expect("bundle_id key missing");
         // #1545 fields: kind, launch_path, last_used, windows.
-        let _ = app
-            .pointer("/kind")
-            .expect("kind key missing (added by #1545)");
+        let _ = app.pointer("/kind").expect("kind key missing (added by #1545)");
         let _ = app
             .pointer("/launch_path")
             .expect("launch_path key missing (added by #1545)");
         let _ = app
             .pointer("/last_used")
             .expect("last_used key missing (added by #1545)");
-        let _ = app
-            .pointer("/windows")
-            .expect("windows key missing (added by #1545)");
+        let _ = app.pointer("/windows").expect("windows key missing (added by #1545)");
         if i < 5 {
             println!("  [{i}] pid={pid} name={name:?} running={running} active={active}");
         }

@@ -15,14 +15,12 @@ use crate::routes::LinuxPointer as _;
 
 use super::impl_::{
     coordinate_frame_schema, desktop_frame_requested, desktop_frame_unmapped, desktop_input_space,
-    desktop_to_window_local, explicit_keyboard_cursor_target, foreground_budget,
-    foreground_hyprland_refusal, hyprland_foreground, hyprland_input_result, input_error_result,
-    invalid_pointer_arguments, is_webkitgtk_embedder, isolated_hyprland_background,
-    isolated_hyprland_refusal, isolated_hyprland_result, isolated_hyprland_task_error,
+    desktop_to_window_local, explicit_keyboard_cursor_target, foreground_budget, foreground_hyprland_refusal,
+    hyprland_foreground, hyprland_input_result, input_error_result, invalid_pointer_arguments, is_webkitgtk_embedder,
+    isolated_hyprland_background, isolated_hyprland_refusal, isolated_hyprland_result, isolated_hyprland_task_error,
     keyboard_window_center, named_session_cursor_key, prove_token_element, resolve_cursor_key,
-    resolve_element_local_coords, reveal_pointer_action_for, screenshot_scale,
-    spawn_blocking_bounded, spawn_isolated_hyprland, stale_observed_element,
-    synthetic_pointer_is_dropped, unavailable_chromium_background,
+    resolve_element_local_coords, reveal_pointer_action_for, screenshot_scale, spawn_blocking_bounded,
+    spawn_isolated_hyprland, stale_observed_element, synthetic_pointer_is_dropped, unavailable_chromium_background,
     unavailable_synthetic_pointer_background, unavailable_wayland_focused_input_background,
     unavailable_webkit_background, window_local_to_screen, window_screen_center, ToolState,
 };
@@ -81,13 +79,7 @@ async fn foreground_hyprland_scroll(
     }
     let owner = named_session_cursor_key(args);
     let (_cancellation, dispatch) = match spawn_isolated_hyprland(args, move |cancellation| {
-        crate::wayland::hyprland_input::execute_foreground_scroll(
-            owner,
-            pid,
-            xid,
-            actions,
-            cancellation,
-        )
+        crate::wayland::hyprland_input::execute_foreground_scroll(owner, pid, xid, actions, cancellation)
     }) {
         Ok(dispatch) => dispatch,
         Err(_) => return foreground_hyprland_refusal("authenticated admitted lifecycle required"),
@@ -95,10 +87,7 @@ async fn foreground_hyprland_scroll(
     hyprland_input_result(
         match dispatch.await {
             Ok(result) => result,
-            Err(error) => Err(crate::wayland::hyprland_input::unknown_dispatch(
-                error.into(),
-                0,
-            )),
+            Err(error) => Err(crate::wayland::hyprland_input::unknown_dispatch(error.into(), 0)),
         },
         true,
     )
@@ -115,9 +104,7 @@ fn coordinate_scroll_keeps_wayland_background_refusal_ahead_of_screenshot_contex
     );
     let result = coordinate_scroll_scale(Some(native_refusal), || {
         resolved.store(true, Ordering::SeqCst);
-        Err(ToolResult::error(
-            "screenshot context must not be consulted",
-        ))
+        Err(ToolResult::error("screenshot context must not be consulted"))
     })
     .expect_err("unsupported Wayland background delivery must refuse pixel scroll");
 
@@ -192,7 +179,11 @@ fn atspi_scroll_result(progress: crate::atspi::ScrollProgress, foreground: bool)
             progress.acknowledged
         )
     } else {
-        format!("AT-SPI scroll stopped after {} acknowledged action(s): {}. Refresh state before another action.", progress.acknowledged, progress.detail.as_deref().unwrap_or("unknown outcome"))
+        format!(
+            "AT-SPI scroll stopped after {} acknowledged action(s): {}. Refresh state before another action.",
+            progress.acknowledged,
+            progress.detail.as_deref().unwrap_or("unknown outcome")
+        )
     };
     let record = record
         .detail(text.clone())
@@ -311,28 +302,14 @@ impl Tool for ScrollTool {
                 )
                 .await;
             }
-            let result = spawn_blocking_bounded(
-                "desktop scroll",
-                foreground_budget(ticks as usize),
-                move || {
-                    crate::routes::routes().scroll_desktop(
-                        &space,
-                        (x, y),
-                        &direction,
-                        ticks,
-                        amount,
-                    )
-                },
-            )
+            let result = spawn_blocking_bounded("desktop scroll", foreground_budget(ticks as usize), move || {
+                crate::routes::routes().scroll_desktop(&space, (x, y), &direction, ticks, amount)
+            })
             .await;
             return match result {
                 Ok(Ok(())) => ToolResult::text(format!("Scrolled desktop {display} × {amount}."))
-                    .with_structured(
-                        json!({"scope":"desktop","path":path,"effect":"unverifiable"}),
-                    ),
-                Ok(Err(error)) if crate::input::foreground::error_code(&error).is_some() => {
-                    input_error_result(error)
-                }
+                    .with_structured(json!({"scope":"desktop","path":path,"effect":"unverifiable"})),
+                Ok(Err(error)) if crate::input::foreground::error_code(&error).is_some() => input_error_result(error),
                 Ok(Err(error)) => ToolResult::error(error.to_string()),
                 Err(error) => ToolResult::error(format!("Task error: {error}")),
             };
@@ -365,9 +342,7 @@ impl Tool for ScrollTool {
             Err(refusal) => return refusal,
         };
         let xid_opt: Option<u64> = match &resolved {
-            ramulus_computer_core::element_token::ResolvedElement::Element { window_id, .. } => {
-                Some(*window_id)
-            }
+            ramulus_computer_core::element_token::ResolvedElement::Element { window_id, .. } => Some(*window_id),
             ramulus_computer_core::element_token::ResolvedElement::None => args.opt_u64("window_id"),
         };
 
@@ -412,11 +387,7 @@ impl Tool for ScrollTool {
                         }
                         w.xid
                     }
-                    None => {
-                        return ToolResult::error(format!(
-                            "No windows found for pid {pid}. Provide window_id."
-                        ))
-                    }
+                    None => return ToolResult::error(format!("No windows found for pid {pid}. Provide window_id.")),
                 }
             }
         };
@@ -430,8 +401,7 @@ impl Tool for ScrollTool {
             (Some(x), Some(y)) if desktop_frame_requested(&args) => {
                 // Desktop-frame pixels (from get_desktop_state) against a named
                 // window: map into the window-local frame the pipeline expects.
-                match tokio::task::spawn_blocking(move || desktop_to_window_local(xid, x, y)).await
-                {
+                match tokio::task::spawn_blocking(move || desktop_to_window_local(xid, x, y)).await {
                     Ok(Ok(local)) => Some(local),
                     Ok(Err(e)) => return desktop_frame_unmapped(xid, e),
                     Err(e) => return ToolResult::error(format!("Task error: {e}")),
@@ -464,9 +434,7 @@ impl Tool for ScrollTool {
             ramulus_computer_core::element_token::ResolvedElement::None => None,
         };
         if pixel_target.is_some() && resolved_element_index.is_some() {
-            return ToolResult::error(
-                "Pass either element_token (ax) or x,y (px) to scroll, not both.",
-            );
+            return ToolResult::error("Pass either element_token (ax) or x,y (px) to scroll, not both.");
         }
 
         if named_session_cursor_key(&args).is_some() {
@@ -512,9 +480,7 @@ impl Tool for ScrollTool {
                     }
                 }
                 match ax_result {
-                    Ok(Ok(progress)) => {
-                        return atspi_scroll_result(progress, delivery.is_foreground())
-                    }
+                    Ok(Ok(progress)) => return atspi_scroll_result(progress, delivery.is_foreground()),
                     Err(error) => {
                         return atspi_scroll_result(
                             crate::atspi::ScrollProgress {
@@ -531,66 +497,44 @@ impl Tool for ScrollTool {
         }
         if hyprland_foreground(delivery) {
             if xid_opt.is_none() {
-                return foreground_hyprland_refusal(
-                    "an exact window_id or window-bound element token is required",
-                );
+                return foreground_hyprland_refusal("an exact window_id or window-bound element token is required");
             }
             let point = if let Some(element) = token.clone() {
-                match tokio::task::spawn_blocking(move || {
-                    resolve_element_local_coords(pid, &element, Some(xid))
-                })
-                .await
+                match tokio::task::spawn_blocking(move || resolve_element_local_coords(pid, &element, Some(xid))).await
                 {
                     Ok(Ok((_, x, y))) => Some((x, y)),
-                    _ => {
-                        return foreground_hyprland_refusal(
-                            "could not resolve exact element coordinates",
-                        )
-                    }
+                    _ => return foreground_hyprland_refusal("could not resolve exact element coordinates"),
                 }
             } else {
                 pixel_target
             };
             // `by: "page"` is the documented 3-detent approximation, not an
             // exact viewport; large requests become several wheel packets.
-            let actions =
-                match crate::wayland::hyprland_input::scroll_actions(point, &direction, amount, by)
-                {
-                    Ok(actions) => actions,
-                    Err(error) => return foreground_hyprland_refusal(error.to_string()),
-                };
+            let actions = match crate::wayland::hyprland_input::scroll_actions(point, &direction, amount, by) {
+                Ok(actions) => actions,
+                Err(error) => return foreground_hyprland_refusal(error.to_string()),
+            };
             return foreground_hyprland_scroll(&args, pid, xid, actions).await;
         }
         if isolated_background {
             if xid_opt.is_none() {
-                return isolated_hyprland_refusal(
-                    "an exact window_id or window-bound element token is required",
-                );
+                return isolated_hyprland_refusal("an exact window_id or window-bound element token is required");
             }
             let owner = named_session_cursor_key(&args);
             let element = token.clone();
-            let (_cancellation, dispatch) =
-                match spawn_isolated_hyprland(&args, move |cancellation| {
-                    let point = if let Some(element) = &element {
-                        let (_, x, y) = resolve_element_local_coords(pid, element, Some(xid))?;
-                        Some((x, y))
-                    } else {
-                        pixel_target
-                    };
-                    let actions = crate::wayland::hyprland_input::scroll_actions(
-                        point, &direction, amount, by,
-                    )?;
-                    crate::wayland::hyprland_input::execute_scroll(
-                        owner,
-                        pid,
-                        xid,
-                        actions,
-                        cancellation,
-                    )
-                }) {
-                    Ok(dispatch) => dispatch,
-                    Err(refusal) => return refusal,
+            let (_cancellation, dispatch) = match spawn_isolated_hyprland(&args, move |cancellation| {
+                let point = if let Some(element) = &element {
+                    let (_, x, y) = resolve_element_local_coords(pid, element, Some(xid))?;
+                    Some((x, y))
+                } else {
+                    pixel_target
                 };
+                let actions = crate::wayland::hyprland_input::scroll_actions(point, &direction, amount, by)?;
+                crate::wayland::hyprland_input::execute_scroll(owner, pid, xid, actions, cancellation)
+            }) {
+                Ok(dispatch) => dispatch,
+                Err(refusal) => return refusal,
+            };
             return match dispatch.await {
                 Ok(result) => isolated_hyprland_result(result),
                 Err(error) => isolated_hyprland_task_error(error, false),
@@ -631,10 +575,8 @@ impl Tool for ScrollTool {
                 (Some(point), _) => Some(point),
                 (None, Some(element)) => {
                     let idx = element.index;
-                    match tokio::task::spawn_blocking(move || {
-                        resolve_element_local_coords(pid, &element, Some(xid))
-                    })
-                    .await
+                    match tokio::task::spawn_blocking(move || resolve_element_local_coords(pid, &element, Some(xid)))
+                        .await
                     {
                         Ok(Ok((_resolved_xid, x, y))) => Some((x, y)),
                         Ok(Err(error)) => {
@@ -643,41 +585,29 @@ impl Tool for ScrollTool {
                             ))
                         }
                         Err(error) => {
-                            return ToolResult::error(format!(
-                                "Scroll element coordinate task failed: {error}"
-                            ))
+                            return ToolResult::error(format!("Scroll element coordinate task failed: {error}"))
                         }
                     }
                 }
                 (None, None) => None,
             };
             let output_point = match local_point
-                .map(|(x, y)| {
-                    crate::wayland::window_local_to_output(xid, x.round() as i32, y.round() as i32)
-                })
+                .map(|(x, y)| crate::wayland::window_local_to_output(xid, x.round() as i32, y.round() as i32))
                 .transpose()
             {
                 Ok(point) => point,
                 Err(error) => return input_error_result(error),
             };
             let ticks = wheel_ticks(amount, by, crate::wayland::niri::is_session());
-            let result =
-                spawn_blocking_bounded("scroll", foreground_budget(ticks as usize), move || {
-                    crate::interaction::with_target_foreground(
-                        pid,
-                        xid,
-                        crate::interaction::session_policy().gesture,
-                        || {
-                            crate::wayland::scroll_at(
-                                xid,
-                                output_point,
-                                &direction_for_wayland,
-                                ticks,
-                            )
-                        },
-                    )
-                })
-                .await;
+            let result = spawn_blocking_bounded("scroll", foreground_budget(ticks as usize), move || {
+                crate::interaction::with_target_foreground(
+                    pid,
+                    xid,
+                    crate::interaction::session_policy().gesture,
+                    || crate::wayland::scroll_at(xid, output_point, &direction_for_wayland, ticks),
+                )
+            })
+            .await;
             return match result {
                 Ok(Ok(())) => ToolResult::text(format!(
                     "Scrolled {direction} {ticks} ticks (delivery_mode=foreground)."
@@ -702,25 +632,16 @@ impl Tool for ScrollTool {
         let element_point = match token {
             Some(element) => {
                 let idx = element.index;
-                match tokio::task::spawn_blocking(move || {
-                    resolve_element_local_coords(pid, &element, Some(xid))
-                })
-                .await
+                match tokio::task::spawn_blocking(move || resolve_element_local_coords(pid, &element, Some(xid))).await
                 {
                     Ok(Ok((_resolved_xid, local_x, local_y))) => {
                         let screen = window_local_to_screen(xid, local_x, local_y).ok();
                         Some(((local_x, local_y), screen))
                     }
                     Ok(Err(e)) => {
-                        return ToolResult::error(format!(
-                            "Could not resolve scroll element [{idx}] coordinates: {e}"
-                        ))
+                        return ToolResult::error(format!("Could not resolve scroll element [{idx}] coordinates: {e}"))
                     }
-                    Err(e) => {
-                        return ToolResult::error(format!(
-                            "Scroll element coordinate task failed: {e}"
-                        ))
-                    }
+                    Err(e) => return ToolResult::error(format!("Scroll element coordinate task failed: {e}")),
                 }
             }
             None => pixel_target.map(|local| {
@@ -784,9 +705,7 @@ impl Tool for ScrollTool {
                                 },
                             ) {
                                 Ok(()) => return Ok(()),
-                                Err(error) if crate::input::is_uinput_unavailable(&error) => {
-                                    return Err(error)
-                                }
+                                Err(error) if crate::input::is_uinput_unavailable(&error) => return Err(error),
                                 // GTK, Qt and VCL drop the synthetic Button4-7
                                 // fallback: report the failed wheel instead of
                                 // a scroll that moved nothing (#7369).
@@ -800,33 +719,19 @@ impl Tool for ScrollTool {
                             }
                         }
                     }
-                    let (local_x, local_y) =
-                        element_point.map(|(local, _)| local).unwrap_or((0.0, 0.0));
+                    let (local_x, local_y) = element_point.map(|(local, _)| local).unwrap_or((0.0, 0.0));
                     crate::input::send_click(xid, local_x as i32, local_y as i32, amount, button)
                 };
                 if delivery.is_foreground() {
                     let point = element_point
                         .and_then(|(_, screen)| screen)
-                        .or_else(|| {
-                            window_screen_center(xid)
-                                .ok()
-                                .map(|(x, y)| (x as f64, y as f64))
-                        })
-                        .ok_or_else(|| {
-                            anyhow::anyhow!("could not resolve foreground scroll point")
-                        })?;
+                        .or_else(|| window_screen_center(xid).ok().map(|(x, y)| (x as f64, y as f64)))
+                        .ok_or_else(|| anyhow::anyhow!("could not resolve foreground scroll point"))?;
                     crate::interaction::with_x11_foreground(
                         xid,
                         crate::input::ForegroundOptions::pointer(),
                         crate::interaction::session_policy().gesture,
-                        || {
-                            crate::input::send_click_xtest_desktop(
-                                point.0 as i32,
-                                point.1 as i32,
-                                button,
-                                amount,
-                            )
-                        },
+                        || crate::input::send_click_xtest_desktop(point.0 as i32, point.1 as i32, button, amount),
                     )
                     .map(|(value, _report)| value)
                 } else {

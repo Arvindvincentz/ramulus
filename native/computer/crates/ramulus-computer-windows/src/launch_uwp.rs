@@ -45,12 +45,11 @@ use windows::core::{Interface, GUID, HSTRING, PCWSTR, PWSTR};
 use windows::Win32::Foundation::HWND;
 use windows::Win32::Foundation::PROPERTYKEY;
 use windows::Win32::System::Com::{
-    CoCreateInstance, CoInitializeEx, CoTaskMemFree, IBindCtx, CLSCTX_LOCAL_SERVER,
-    COINIT_APARTMENTTHREADED,
+    CoCreateInstance, CoInitializeEx, CoTaskMemFree, IBindCtx, CLSCTX_LOCAL_SERVER, COINIT_APARTMENTTHREADED,
 };
 use windows::Win32::UI::Shell::{
-    ApplicationActivationManager, BHID_EnumItems, IApplicationActivationManager, IEnumShellItems,
-    IShellItem, IShellItem2, SHCreateItemFromParsingName, AO_NONE, SIGDN_NORMALDISPLAY,
+    ApplicationActivationManager, BHID_EnumItems, IApplicationActivationManager, IEnumShellItems, IShellItem,
+    IShellItem2, SHCreateItemFromParsingName, AO_NONE, SIGDN_NORMALDISPLAY,
 };
 use windows::Win32::UI::WindowsAndMessaging::GetForegroundWindow;
 
@@ -124,9 +123,7 @@ pub fn launch_uwp(aumid: &str, args: &str) -> windows::core::Result<u32> {
     // target. Captured even if null; the restore step is a no-op then.
     let prior_foreground = unsafe { GetForegroundWindow() };
 
-    let pid = unsafe {
-        manager.ActivateApplication(PCWSTR(aumid_h.as_ptr()), PCWSTR(args_h.as_ptr()), AO_NONE)?
-    };
+    let pid = unsafe { manager.ActivateApplication(PCWSTR(aumid_h.as_ptr()), PCWSTR(args_h.as_ptr()), AO_NONE)? };
 
     // Restore the prior foreground window. AppX activation has already
     // run by this point and may have stolen focus; flip it back so the
@@ -155,9 +152,7 @@ pub fn launch_uwp(aumid: &str, args: &str) -> windows::core::Result<u32> {
 /// (0xFC) is the reserved no-name virtual-key code — it does not map
 /// to any UI action and is safe to inject without side effects.
 fn restore_foreground_best_effort(prior: HWND) {
-    use windows::Win32::UI::Input::KeyboardAndMouse::{
-        keybd_event, KEYBD_EVENT_FLAGS, KEYEVENTF_KEYUP,
-    };
+    use windows::Win32::UI::Input::KeyboardAndMouse::{keybd_event, KEYBD_EVENT_FLAGS, KEYEVENTF_KEYUP};
     use windows::Win32::UI::WindowsAndMessaging::{IsWindow, SetForegroundWindow};
 
     if prior.0.is_null() {
@@ -329,11 +324,9 @@ fn cache() -> &'static RwLock<Option<Vec<AppsFolderEntry>>> {
 pub async fn resolve_apps_folder_target_by_name_bounded(
     display_name: String,
 ) -> Result<Option<AppsFolderLaunchTarget>, AppsFolderLookupError> {
-    let result = run_apps_folder_lookup(
-        apps_folder_lookup_gate(),
-        APPS_FOLDER_LOOKUP_TIMEOUT,
-        move || resolve_apps_folder_target_by_name(&display_name),
-    )
+    let result = run_apps_folder_lookup(apps_folder_lookup_gate(), APPS_FOLDER_LOOKUP_TIMEOUT, move || {
+        resolve_apps_folder_target_by_name(&display_name)
+    })
     .await;
     match result {
         Err(AppsFolderLookupError::Timeout) => tracing::warn!(
@@ -407,9 +400,7 @@ pub fn resolve_apps_folder_target_by_name(display_name: &str) -> Option<AppsFold
         if entry.lowercase_display_name.starts_with(query_stripped) {
             match best {
                 None => best = Some(entry),
-                Some(current) if entry.display_name.len() < current.display_name.len() => {
-                    best = Some(entry)
-                }
+                Some(current) if entry.display_name.len() < current.display_name.len() => best = Some(entry),
                 _ => {}
             }
         }
@@ -452,8 +443,7 @@ fn enumerate_apps_folder() -> windows::core::Result<Vec<AppsFolderEntry>> {
         unsafe { SHCreateItemFromParsingName(PCWSTR(folder_path.as_ptr()), None::<&IBindCtx>)? };
 
     // Bind to the `BHID_EnumItems` handler to iterate children.
-    let enumerator: IEnumShellItems =
-        unsafe { apps_folder.BindToHandler(None::<&IBindCtx>, &BHID_EnumItems)? };
+    let enumerator: IEnumShellItems = unsafe { apps_folder.BindToHandler(None::<&IBindCtx>, &BHID_EnumItems)? };
 
     let mut entries = Vec::with_capacity(256);
     loop {
@@ -593,9 +583,7 @@ mod tests {
     fn apps_folder_routes_packaged_ids_to_activation_manager() {
         assert_eq!(
             classify_apps_folder_app_id("Microsoft.WindowsNotepad_8wekyb3d8bbwe!App"),
-            AppsFolderLaunchTarget::PackagedAumid(
-                "Microsoft.WindowsNotepad_8wekyb3d8bbwe!App".to_owned()
-            )
+            AppsFolderLaunchTarget::PackagedAumid("Microsoft.WindowsNotepad_8wekyb3d8bbwe!App".to_owned())
         );
     }
 

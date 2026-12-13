@@ -9,9 +9,7 @@ use ramulus_computer_core::{
 use serde_json::{json, Value};
 use std::sync::Arc;
 
-use super::impl_::{
-    element_target_rect, overlay_glide_to_target, pin_overlay_above, resolve_cursor_key, ToolState,
-};
+use super::impl_::{element_target_rect, overlay_glide_to_target, pin_overlay_above, resolve_cursor_key, ToolState};
 
 // ── set_value ─────────────────────────────────────────────────────────────────
 
@@ -86,9 +84,7 @@ impl Tool for SetValueTool {
             return ToolResult::error("set_value requires an admitted element target.");
         };
         if !admitted.is_uia() {
-            return ToolResult::error(
-                "set_value requires a UIA element; MSAA value writes are unsupported.",
-            );
+            return ToolResult::error("set_value requires a UIA element; MSAA value writes are unsupported.");
         }
 
         // No-raise guard: a WPF/XAML automation peer calls UIElement.Focus() →
@@ -99,9 +95,9 @@ impl Tool for SetValueTool {
         let _noact = if crate::input::delivery::DeliveryMode::from_args(&args)
             != crate::input::delivery::DeliveryMode::Foreground
         {
-            Some(crate::input::NoActivateGuard::arm(
-                windows::Win32::Foundation::HWND(hwnd as *mut _),
-            ))
+            Some(crate::input::NoActivateGuard::arm(windows::Win32::Foundation::HWND(
+                hwnd as *mut _,
+            )))
         } else {
             None
         };
@@ -137,12 +133,9 @@ impl Tool for SetValueTool {
                 let ptr = admitted.as_ptr();
                 use windows::core::{Interface, BSTR};
                 use windows::Win32::UI::Accessibility::{
-                    IUIAutomationElement, IUIAutomationValuePattern, UIA_ComboBoxControlTypeId,
-                    UIA_ValuePatternId,
+                    IUIAutomationElement, IUIAutomationValuePattern, UIA_ComboBoxControlTypeId, UIA_ValuePatternId,
                 };
-                let elem = std::mem::ManuallyDrop::new(unsafe {
-                    IUIAutomationElement::from_raw(ptr as *mut _)
-                });
+                let elem = std::mem::ManuallyDrop::new(unsafe { IUIAutomationElement::from_raw(ptr as *mut _) });
                 // A native Win32 combo box (or its edit field): select the
                 // option and notify the app the way the control does. A UIA
                 // value write would only change the displayed text.
@@ -161,9 +154,8 @@ impl Tool for SetValueTool {
                     .ok()
                     .and_then(|h| crate::win32::edit::edit_for_window(h.0 as isize));
                 if let Some(edit) = edit {
-                    let write = crate::win32::edit::set_value(edit, &value).map_err(|e| {
-                        anyhow::anyhow!("set_value: element [{idx}] is a native edit control: {e}.")
-                    })?;
+                    let write = crate::win32::edit::set_value(edit, &value)
+                        .map_err(|e| anyhow::anyhow!("set_value: element [{idx}] is a native edit control: {e}."))?;
                     return Ok(SetValueRoute::Win32Edit { edit, write });
                 }
                 let is_combo = unsafe { elem.CurrentControlType() }
@@ -177,10 +169,9 @@ impl Tool for SetValueTool {
                 let mut value_write_error = None;
                 if let Ok(pattern) = unsafe { elem.GetCurrentPattern(UIA_ValuePatternId) } {
                     if let Ok(vp) = pattern.cast::<IUIAutomationValuePattern>() {
-                        let set =
-                            crate::uia::fg_bypass::run_with_uwp_bypass(hwnd as isize, || unsafe {
-                                vp.SetValue(&BSTR::from(value.as_str()))
-                            });
+                        let set = crate::uia::fg_bypass::run_with_uwp_bypass(hwnd as isize, || unsafe {
+                            vp.SetValue(&BSTR::from(value.as_str()))
+                        });
                         match set {
                             Ok(()) => {
                                 return Ok(if is_combo {
@@ -196,9 +187,7 @@ impl Tool for SetValueTool {
                 // Fall through to RangeValuePattern for Sliders / ProgressBars /
                 // numeric ranges. RangeValue.SetValue takes a double, so coerce
                 // the string. Documented gap-closer (PR #1699 harness exposed).
-                use windows::Win32::UI::Accessibility::{
-                    IUIAutomationRangeValuePattern, UIA_RangeValuePatternId,
-                };
+                use windows::Win32::UI::Accessibility::{IUIAutomationRangeValuePattern, UIA_RangeValuePatternId};
                 if let Ok(pattern) = unsafe { elem.GetCurrentPattern(UIA_RangeValuePatternId) } {
                     if let Ok(rv) = pattern.cast::<IUIAutomationRangeValuePattern>() {
                         let parsed: f64 = value.parse().map_err(|_| {
@@ -208,9 +197,7 @@ impl Tool for SetValueTool {
                          got {value:?}."
                             )
                         })?;
-                        crate::uia::fg_bypass::run_with_uwp_bypass(hwnd as isize, || unsafe {
-                            rv.SetValue(parsed)
-                        })?;
+                        crate::uia::fg_bypass::run_with_uwp_bypass(hwnd as isize, || unsafe { rv.SetValue(parsed) })?;
                         return Ok(SetValueRoute::Pattern("RangeValuePattern"));
                     }
                 }
@@ -278,8 +265,8 @@ fn win32_edit_set_value_result(
     args: &Value,
 ) -> ToolResult {
     use ramulus_computer_core::action_record::{
-        ActionEffect, ActionEvidence, ActionExecutionRecordBuilder, ActionTransport,
-        ActualDelivery, EvidenceKind, RequestedDelivery,
+        ActionEffect, ActionEvidence, ActionExecutionRecordBuilder, ActionTransport, ActualDelivery, EvidenceKind,
+        RequestedDelivery,
     };
     let kind = if edit.multiline {
         "multiline edit control"
@@ -343,8 +330,8 @@ fn win32_combo_set_value_result(
 ) -> ToolResult {
     use crate::win32::combo::ComboWrite;
     use ramulus_computer_core::action_record::{
-        ActionEffect, ActionEvidence, ActionExecutionRecordBuilder, ActionTransport,
-        ActualDelivery, EvidenceKind, RequestedDelivery,
+        ActionEffect, ActionEvidence, ActionExecutionRecordBuilder, ActionTransport, ActualDelivery, EvidenceKind,
+        RequestedDelivery,
     };
     let kind = if combo.editable {
         "editable combo box"
@@ -368,12 +355,7 @@ fn win32_combo_set_value_result(
             unchanged,
             readback_text,
             readback_index,
-        } => (
-            *selected,
-            *unchanged,
-            readback_text.clone(),
-            *readback_index,
-        ),
+        } => (*selected, *unchanged, readback_text.clone(), *readback_index),
     };
     let verified = crate::win32::combo::write_verified(&write, value);
     let seen = readback_text.clone().unwrap_or_default();
@@ -404,8 +386,7 @@ fn win32_combo_set_value_result(
     } else {
         ActionEffect::Unverifiable
     };
-    let mut record =
-        ActionExecutionRecordBuilder::new(effect, ActionTransport::WindowsPostMessage, requested)
+    let mut record = ActionExecutionRecordBuilder::new(effect, ActionTransport::WindowsPostMessage, requested)
             // Window messages reach the control without focusing or raising it.
             .actual_delivery(ActualDelivery::Background)
             .detail(text.clone());

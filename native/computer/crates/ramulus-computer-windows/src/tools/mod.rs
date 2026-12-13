@@ -86,9 +86,6 @@ pub fn build_registry_with_provider(
     {
         let _ = compat;
         let _ = provider;
-        ramulus_computer_core::unsupported_platform::registry(
-            ramulus_computer_contract::Platform::Windows,
-            "Windows",
-        )
+        ramulus_computer_core::unsupported_platform::registry(ramulus_computer_contract::Platform::Windows, "Windows")
     }
 }

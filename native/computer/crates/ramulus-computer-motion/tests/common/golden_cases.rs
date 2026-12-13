@@ -10,9 +10,8 @@
 
 use ramulus_computer_motion::effects::{self, EffectFrame};
 use ramulus_computer_motion::{
-    plan_move, plan_spec, ArcShape, Duration, Ease, Heading, MotionEffects, MotionParams,
-    MotionSpec, MotionStyle, MotionTiming, MoveRequest, PathShape, Pt, ResolvedEffects, Rng,
-    Settle, TrailSpec, Trajectory,
+    plan_move, plan_spec, ArcShape, Duration, Ease, Heading, MotionEffects, MotionParams, MotionSpec, MotionStyle,
+    MotionTiming, MoveRequest, PathShape, Pt, ResolvedEffects, Rng, Settle, TrailSpec, Trajectory,
 };
 use serde_json::{json, Value};
 use std::f64::consts::FRAC_PI_4;
@@ -26,16 +25,14 @@ fn r(v: f64) -> Value {
 }
 
 fn moves() -> Vec<MoveRequest> {
-    let mk = |from: (f64, f64), fh: f64, to: (f64, f64), target: Option<[f64; 4]>, seed: &str| {
-        MoveRequest {
-            from: Pt::new(from.0, from.1),
-            from_heading: fh,
-            to: Pt::new(to.0, to.1),
-            end_heading: FRAC_PI_4,
-            target,
-            seed: seed.into(),
-            reduced_motion: false,
-        }
+    let mk = |from: (f64, f64), fh: f64, to: (f64, f64), target: Option<[f64; 4]>, seed: &str| MoveRequest {
+        from: Pt::new(from.0, from.1),
+        from_heading: fh,
+        to: Pt::new(to.0, to.1),
+        end_heading: FRAC_PI_4,
+        target,
+        seed: seed.into(),
+        reduced_motion: false,
     };
     vec![
         mk(

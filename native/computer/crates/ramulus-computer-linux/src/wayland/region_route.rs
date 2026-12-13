@@ -36,9 +36,7 @@ pub(super) fn route_absolute<'a, K>(
     y: f64,
 ) -> anyhow::Result<Option<K>> {
     if x < 0.0 || y < 0.0 {
-        anyhow::bail!(
-            "libei: ({x}, {y}) is left of or above the layout origin, which libei cannot address"
-        );
+        anyhow::bail!("libei: ({x}, {y}) is left of or above the layout origin, which libei cannot address");
     }
     let mut announced = false;
     for (key, regions) in candidates {

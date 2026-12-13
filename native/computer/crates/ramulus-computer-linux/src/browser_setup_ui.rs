@@ -10,8 +10,7 @@ use std::{
 };
 
 use ramulus_computer_core::browser::{
-    BrowserProduct, BrowserRefusal, BrowserRefusalCode, BrowserSetupDescriptor,
-    EXISTING_PROFILE_SETUP_READY_TIMEOUT,
+    BrowserProduct, BrowserRefusal, BrowserRefusalCode, BrowserSetupDescriptor, EXISTING_PROFILE_SETUP_READY_TIMEOUT,
 };
 
 use crate::atspi::AtspiNode;
@@ -19,14 +18,10 @@ use crate::interaction::{session_policy, with_target_foreground};
 use crate::routes::LinuxPointer as _;
 
 fn field_equals(node: &AtspiNode, expected: &str) -> bool {
-    [
-        node.name.as_deref(),
-        node.value.as_deref(),
-        node.description.as_deref(),
-    ]
-    .into_iter()
-    .flatten()
-    .any(|value| value.trim().eq_ignore_ascii_case(expected))
+    [node.name.as_deref(), node.value.as_deref(), node.description.as_deref()]
+        .into_iter()
+        .flatten()
+        .any(|value| value.trim().eq_ignore_ascii_case(expected))
 }
 
 fn role_is(node: &AtspiNode, accepted: &[&str]) -> bool {
@@ -64,10 +59,7 @@ fn document_uris(nodes: &[AtspiNode]) -> Vec<&str> {
 /// `Some(true)` when the one reported document URI is the setup page's,
 /// `Some(false)` when the URIs name anything else, `None` when the browser
 /// reports none and older evidence has to decide.
-fn document_is_setup_page(
-    nodes: &[AtspiNode],
-    descriptor: &BrowserSetupDescriptor,
-) -> Option<bool> {
+fn document_is_setup_page(nodes: &[AtspiNode], descriptor: &BrowserSetupDescriptor) -> Option<bool> {
     match document_uris(nodes).as_slice() {
         [] => None,
         [uri] => Some(uri.eq_ignore_ascii_case(descriptor.document_url)),
@@ -75,27 +67,19 @@ fn document_is_setup_page(
     }
 }
 
-fn setup_page_proven(
-    nodes: &[AtspiNode],
-    descriptor: &BrowserSetupDescriptor,
-    trusted_navigation: bool,
-) -> bool {
+fn setup_page_proven(nodes: &[AtspiNode], descriptor: &BrowserSetupDescriptor, trusted_navigation: bool) -> bool {
     let has_contradictory_address_bar = native_fields(nodes).any(|node| {
-        node.value.as_deref().is_some_and(|value| {
-            !value.trim().is_empty() && !value.trim().eq_ignore_ascii_case(descriptor.setup_url)
-        })
+        node.value
+            .as_deref()
+            .is_some_and(|value| !value.trim().is_empty() && !value.trim().eq_ignore_ascii_case(descriptor.setup_url))
     });
     let exact_url = native_fields(nodes).any(|node| omnibox_holds_setup_url(node, descriptor));
-    let exact_heading = nodes.iter().any(|node| {
-        role_is(node, &["heading", "section", "static"])
-            && field_equals(node, descriptor.page_heading)
-    });
+    let exact_heading = nodes
+        .iter()
+        .any(|node| role_is(node, &["heading", "section", "static"]) && field_equals(node, descriptor.page_heading));
     let exact_page = nodes.iter().any(|node| {
         role_is(node, &["document web", "document frame"])
-            && descriptor
-                .page_titles
-                .iter()
-                .any(|title| field_equals(node, title))
+            && descriptor.page_titles.iter().any(|title| field_equals(node, title))
     });
     let exact_identity = match document_is_setup_page(nodes, descriptor) {
         Some(exact_document) => exact_document && !has_contradictory_address_bar,
@@ -273,8 +257,7 @@ fn trusted_setup_navigation(
     // Wait for the new tab to publish its address field before writing to it.
     let deadline = Instant::now() + EXISTING_PROFILE_SETUP_READY_TIMEOUT;
     loop {
-        let tree =
-            window_scoped_tree(pid, window_id).map_err(|error| anyhow::anyhow!(error.message))?;
+        let tree = window_scoped_tree(pid, window_id).map_err(|error| anyhow::anyhow!(error.message))?;
         if exact_omnibox(&tree.nodes, descriptor)
             .map_err(|error| anyhow::anyhow!(error.message))?
             .is_some()
@@ -304,9 +287,7 @@ fn trusted_setup_navigation(
                         (AddressInput::Ctrl(key), true) => {
                             crate::wayland::hotkey_focused(&["ctrl".to_owned(), (*key).to_owned()])?
                         }
-                        (AddressInput::Ctrl(key), false) => {
-                            crate::input::send_key_xtest(key, &["ctrl"])?
-                        }
+                        (AddressInput::Ctrl(key), false) => crate::input::send_key_xtest(key, &["ctrl"])?,
                         (AddressInput::Text(text), _) => crate::wayland::type_text_focused(text)?,
                     }
                 }
@@ -334,16 +315,12 @@ fn trusted_setup_navigation(
     // redirect alike, and it names what was reached instead of timing out.
     let deadline = Instant::now() + EXISTING_PROFILE_SETUP_READY_TIMEOUT;
     loop {
-        let tree =
-            window_scoped_tree(pid, window_id).map_err(|error| anyhow::anyhow!(error.message))?;
+        let tree = window_scoped_tree(pid, window_id).map_err(|error| anyhow::anyhow!(error.message))?;
         let arrived = match document_is_setup_page(&tree.nodes, descriptor) {
             Some(exact_document) => exact_document,
             None => tree.nodes.iter().any(|node| {
                 role_is(node, &["document web", "document frame"])
-                    && descriptor
-                        .page_titles
-                        .iter()
-                        .any(|title| field_equals(node, title))
+                    && descriptor.page_titles.iter().any(|title| field_equals(node, title))
             }),
         };
         if arrived {
@@ -377,10 +354,7 @@ fn trusted_setup_navigation(
 /// control by label across that tree can therefore find a control the caller did
 /// not name. Requiring proven window scope is what makes the exact-window
 /// contract real rather than assumed.
-fn window_scoped_tree(
-    pid: u32,
-    window_id: u64,
-) -> Result<crate::atspi::AtspiTreeResult, BrowserRefusal> {
+fn window_scoped_tree(pid: u32, window_id: u64) -> Result<crate::atspi::AtspiTreeResult, BrowserRefusal> {
     let tree = crate::atspi::walk_tree(pid, window_id, None);
     if !tree.trusted {
         return Err(BrowserRefusal::new(
@@ -422,14 +396,11 @@ impl SetupUiHandle {
             return true;
         }
         let tree = crate::atspi::walk_tree(self.pid, self.window_id, None);
-        let restored =
-            exact_setup_checkbox(&tree.nodes, self.descriptor, self.trusted_setup_navigation)
-                .ok()
-                .flatten()
-                .filter(|node| node.checked == Some(true) && node.element_index.is_some())
-                .is_some_and(|node| {
-                    crate::atspi::perform_action_walked(self.pid, self.window_id, node).is_ok()
-                });
+        let restored = exact_setup_checkbox(&tree.nodes, self.descriptor, self.trusted_setup_navigation)
+            .ok()
+            .flatten()
+            .filter(|node| node.checked == Some(true) && node.element_index.is_some())
+            .is_some_and(|node| crate::atspi::perform_action_walked(self.pid, self.window_id, node).is_ok());
         if restored {
             self.enabled_remote_debugging = false;
         }
@@ -502,11 +473,7 @@ fn pending_setups() -> &'static Mutex<HashMap<PendingSetupKey, SetupUiHandle>> {
     PENDING.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
-pub fn retain_pending(
-    pid: u32,
-    window_id: u64,
-    handle: SetupUiHandle,
-) -> Result<(), BrowserRefusal> {
+pub fn retain_pending(pid: u32, window_id: u64, handle: SetupUiHandle) -> Result<(), BrowserRefusal> {
     let mut pending = pending_setups().lock().unwrap();
     if pending.contains_key(&(pid, window_id)) {
         drop(pending);
@@ -598,12 +565,7 @@ fn set_remote_debugging(
             injected_global_input: false,
         }
     } else {
-        open_setup_page(
-            pid,
-            window_id,
-            descriptor,
-            &crate::clipboard::LinuxClipboard::new(),
-        )?
+        open_setup_page(pid, window_id, descriptor, &crate::clipboard::LinuxClipboard::new())?
     };
 
     let deadline = Instant::now() + EXISTING_PROFILE_SETUP_READY_TIMEOUT;
@@ -626,9 +588,9 @@ fn set_remote_debugging(
                     // A toggle that failed after it was sent may have
                     // switched remote debugging: read it back like a success,
                     // so a rollback knows what to restore.
-                    if let Err(error) = crate::atspi::action_sent(
-                        crate::atspi::perform_action_walked(pid, window_id, node),
-                    ) {
+                    if let Err(error) =
+                        crate::atspi::action_sent(crate::atspi::perform_action_walked(pid, window_id, node))
+                    {
                         return Err(handle.abort(BrowserRefusal::new(
                             BrowserRefusalCode::BrowserWrongTargetRefused,
                             format!("the exact checkbox action failed: {error}"),
@@ -643,14 +605,10 @@ fn set_remote_debugging(
                     handle.trusted_checkbox_fallback_attempted = true;
                     handle.foregrounded_window = true;
                     let trusted_navigation = handle.trusted_setup_navigation;
-                    let clicked = with_target_foreground(
-                        pid,
-                        window_id,
-                        session_policy().setup,
-                        || {
-                            std::thread::sleep(Duration::from_millis(60));
-                            let tree = crate::atspi::walk_tree(pid, window_id, None);
-                            let checkbox = exact_setup_checkbox(
+                    let clicked = with_target_foreground(pid, window_id, session_policy().setup, || {
+                        std::thread::sleep(Duration::from_millis(60));
+                        let tree = crate::atspi::walk_tree(pid, window_id, None);
+                        let checkbox = exact_setup_checkbox(
                             &tree.nodes,
                             descriptor,
                             trusted_navigation,
@@ -661,67 +619,62 @@ fn set_remote_debugging(
                                 "the exact Microsoft Edge remote-debugging checkbox became stale before the trusted click"
                             )
                         })?;
-                            if checkbox.checked == Some(desired_enabled) {
-                                return Ok(false);
-                            }
-                            if checkbox.checked != Some(!desired_enabled) {
-                                anyhow::bail!(
+                        if checkbox.checked == Some(desired_enabled) {
+                            return Ok(false);
+                        }
+                        if checkbox.checked != Some(!desired_enabled) {
+                            anyhow::bail!(
                                 "the exact Microsoft Edge remote-debugging checkbox had an unknown state before the trusted click"
                             );
+                        }
+                        let index = checkbox.element_index.expect("actionable checkbox index");
+                        // The frame this walk recorded for the checkbox, not a
+                        // lookup of its index in another snapshot.
+                        let (x, y, width, height) = tree
+                            .bounds
+                            .iter()
+                            .find(|(bounded, ..)| *bounded == index)
+                            .map(|&(_, x, y, width, height)| (x, y, width, height))
+                            .ok_or_else(|| {
+                                anyhow::anyhow!(
+                                    "the exact Microsoft Edge remote-debugging checkbox had no screen bounds"
+                                )
+                            })?;
+                        if width <= 1 || height <= 1 {
+                            anyhow::bail!("the exact Microsoft Edge remote-debugging checkbox had empty screen bounds");
+                        }
+                        let center_x = x
+                            .checked_add(i32::try_from(width / 2)?)
+                            .ok_or_else(|| anyhow::anyhow!("checkbox center x overflowed"))?;
+                        let center_y = y
+                            .checked_add(i32::try_from(height / 2)?)
+                            .ok_or_else(|| anyhow::anyhow!("checkbox center y overflowed"))?;
+                        // AT-SPI screen bounds are layout coordinates, as in
+                        // browser_consent_ui's click_focused path, not
+                        // desktop-frame points, so no frame conversion applies.
+                        // As there, any Wayland session, XWayland included,
+                        // takes the native Wayland routes.
+                        let desktop = match crate::desktop::desktop() {
+                            crate::desktop::Desktop::XWayland(compositor) => {
+                                crate::desktop::Desktop::Wayland(compositor)
                             }
-                            let index = checkbox.element_index.expect("actionable checkbox index");
-                            // The frame this walk recorded for the checkbox, not a
-                            // lookup of its index in another snapshot.
-                            let (x, y, width, height) = tree
-                                .bounds
-                                .iter()
-                                .find(|(bounded, ..)| *bounded == index)
-                                .map(|&(_, x, y, width, height)| (x, y, width, height))
-                                .ok_or_else(|| {
-                                    anyhow::anyhow!(
-                                        "the exact Microsoft Edge remote-debugging checkbox had no screen bounds"
-                                    )
-                                })?;
-                            if width <= 1 || height <= 1 {
-                                anyhow::bail!(
-                                "the exact Microsoft Edge remote-debugging checkbox had empty screen bounds"
-                            );
-                            }
-                            let center_x = x
-                                .checked_add(i32::try_from(width / 2)?)
-                                .ok_or_else(|| anyhow::anyhow!("checkbox center x overflowed"))?;
-                            let center_y = y
-                                .checked_add(i32::try_from(height / 2)?)
-                                .ok_or_else(|| anyhow::anyhow!("checkbox center y overflowed"))?;
-                            // AT-SPI screen bounds are layout coordinates, as in
-                            // browser_consent_ui's click_focused path, not
-                            // desktop-frame points, so no frame conversion applies.
-                            // As there, any Wayland session, XWayland included,
-                            // takes the native Wayland routes.
-                            let desktop = match crate::desktop::desktop() {
-                                crate::desktop::Desktop::XWayland(compositor) => {
-                                    crate::desktop::Desktop::Wayland(compositor)
-                                }
-                                desktop => desktop,
-                            };
-                            crate::routes::LinuxRoutes::new(desktop).click_desktop(
-                                &crate::wayland::DesktopInputSpace::default(),
-                                (center_x, center_y),
-                                1,
-                                1,
-                                &[],
-                            )?;
-                            Ok(true)
-                        },
-                    );
+                            desktop => desktop,
+                        };
+                        crate::routes::LinuxRoutes::new(desktop).click_desktop(
+                            &crate::wayland::DesktopInputSpace::default(),
+                            (center_x, center_y),
+                            1,
+                            1,
+                            &[],
+                        )?;
+                        Ok(true)
+                    });
                     match clicked {
                         Ok(injected) => handle.injected_global_input |= injected,
                         Err(error) => {
                             return Err(handle.abort(BrowserRefusal::new(
                                 BrowserRefusalCode::BrowserWrongTargetRefused,
-                                format!(
-                                    "could not toggle the exact Microsoft Edge remote-debugging checkbox: {error}"
-                                ),
+                                format!("could not toggle the exact Microsoft Edge remote-debugging checkbox: {error}"),
                             )))
                         }
                     }
@@ -755,11 +708,7 @@ pub fn enable(
     set_remote_debugging(pid, window_id, descriptor, true)
 }
 
-pub fn disable(
-    pid: u32,
-    window_id: u64,
-    descriptor: &'static BrowserSetupDescriptor,
-) -> Result<bool, BrowserRefusal> {
+pub fn disable(pid: u32, window_id: u64, descriptor: &'static BrowserSetupDescriptor) -> Result<bool, BrowserRefusal> {
     let handle = set_remote_debugging(pid, window_id, descriptor, false)?;
     Ok(handle.close().unwrap_or(false))
 }
@@ -820,9 +769,7 @@ mod tests {
 
         let titleless = vec![nodes[0].clone(), nodes[2].clone(), nodes[3].clone()];
         assert!(
-            exact_setup_checkbox(&titleless, descriptor(), false)
-                .unwrap()
-                .is_some(),
+            exact_setup_checkbox(&titleless, descriptor(), false).unwrap().is_some(),
             "an exact internal URL and heading prove products that omit the document title from AT-SPI"
         );
 
@@ -908,10 +855,7 @@ mod tests {
             sent,
             vec![format!(
                 "{:?}",
-                [
-                    AddressInput::Ctrl("a"),
-                    AddressInput::Text(descriptor().setup_url)
-                ]
+                [AddressInput::Ctrl("a"), AddressInput::Text(descriptor().setup_url)]
             )]
         );
     }
@@ -927,10 +871,7 @@ mod tests {
         .unwrap();
         assert_eq!(
             sent,
-            vec![format!(
-                "{:?}",
-                [AddressInput::Ctrl("a"), AddressInput::Ctrl("v")]
-            )]
+            vec![format!("{:?}", [AddressInput::Ctrl("a"), AddressInput::Ctrl("v")])]
         );
         assert!(clipboard.calls.load(std::sync::atomic::Ordering::SeqCst) >= 2);
     }
@@ -944,12 +885,7 @@ mod tests {
         let mut checkbox = node("check box", descriptor().checkbox_label, None, &["check"]);
         checkbox.checked = Some(false);
         vec![
-            node(
-                "entry",
-                "Adress- und Suchleiste",
-                omnibox_value,
-                &["activate"],
-            ),
+            node("entry", "Adress- und Suchleiste", omnibox_value, &["activate"]),
             document,
             node("heading", descriptor().page_heading, None, &[]),
             checkbox,
@@ -960,9 +896,7 @@ mod tests {
     fn document_uri_proves_the_setup_page_behind_a_localized_omnibox() {
         let nodes = localized_setup_page(descriptor().setup_url, None);
         assert!(
-            exact_setup_checkbox(&nodes, descriptor(), false)
-                .unwrap()
-                .is_some(),
+            exact_setup_checkbox(&nodes, descriptor(), false).unwrap().is_some(),
             "the rendered document URI is exact evidence in any UI language"
         );
     }
@@ -971,9 +905,7 @@ mod tests {
     fn document_uri_of_another_page_overrides_trusted_navigation() {
         let nodes = localized_setup_page("https://example.test/inspect", None);
         assert!(
-            exact_setup_checkbox(&nodes, descriptor(), true)
-                .unwrap()
-                .is_none(),
+            exact_setup_checkbox(&nodes, descriptor(), true).unwrap().is_none(),
             "a committed navigation cannot outweigh the page the browser reports"
         );
         let mut two_documents = localized_setup_page(descriptor().setup_url, None);
@@ -993,18 +925,13 @@ mod tests {
         // Brave 1.99 on Linux reports brave://inspect as a chrome:// document.
         let brave = existing_profile_setup_descriptor(BrowserProduct::Brave).unwrap();
         let nodes = localized_setup_page("chrome://inspect/#remote-debugging", None);
-        assert!(exact_setup_checkbox(&nodes, brave, false)
-            .unwrap()
-            .is_some());
+        assert!(exact_setup_checkbox(&nodes, brave, false).unwrap().is_some());
     }
 
     #[test]
     fn contradictory_localized_omnibox_refuses_an_exact_document_uri() {
-        let nodes =
-            localized_setup_page(descriptor().setup_url, Some("https://example.test/spoof"));
-        assert!(exact_setup_checkbox(&nodes, descriptor(), true)
-            .unwrap()
-            .is_none());
+        let nodes = localized_setup_page(descriptor().setup_url, Some("https://example.test/spoof"));
+        assert!(exact_setup_checkbox(&nodes, descriptor(), true).unwrap().is_none());
     }
 
     #[test]
@@ -1057,10 +984,7 @@ mod tests {
     /// is ever committed.
     #[test]
     fn partially_applied_setup_url_is_not_accepted() {
-        assert!(!omnibox_holds_setup_url(
-            &omnibox(Some("inspect")),
-            descriptor()
-        ));
+        assert!(!omnibox_holds_setup_url(&omnibox(Some("inspect")), descriptor()));
         assert!(!omnibox_holds_setup_url(
             &omnibox(Some("chrome://inspect")),
             descriptor()

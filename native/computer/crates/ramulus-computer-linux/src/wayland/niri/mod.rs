@@ -145,9 +145,7 @@ fn screen_frame_in(scene: &Scene) -> Result<super::hyprland::DesktopFrame> {
     let (x, y, width, height) = bounding_box(&rects).context("niri has no enabled output")?;
     // The desktop capture allocates the whole bounding box, gaps included.
     if !valid_dimensions(width, height) {
-        bail!(
-            "niri's outputs span {width}x{height} logical pixels, too large for one desktop frame"
-        );
+        bail!("niri's outputs span {width}x{height} logical pixels, too large for one desktop frame");
     }
     Ok(super::hyprland::DesktopFrame {
         x,
@@ -225,9 +223,7 @@ pub fn health_note() -> Option<String> {
         ));
     }
     if let Err(reason) = recognised() {
-        return Some(format!(
-            "niri: {reason:#}; niri window ids, focus and geometry refuse."
-        ));
+        return Some(format!("niri: {reason:#}; niri window ids, focus and geometry refuse."));
     }
     let version = version().unwrap_or_else(|error| format!("version unavailable: {error:#}"));
     Some(describe_health(
@@ -276,10 +272,7 @@ mod tests {
         let main = tiled(5, 1, (402.0, 448.0));
         let mut dialog = floating(7, 1, (100.0, 60.0), (300, 200));
         let rank = |windows: Vec<Value>, id| one_output(windows).window(id).unwrap().focus_rank;
-        assert!(
-            rank(vec![main.clone(), dialog.clone()], 5)
-                > rank(vec![main.clone(), dialog.clone()], 7)
-        );
+        assert!(rank(vec![main.clone(), dialog.clone()], 5) > rank(vec![main.clone(), dialog.clone()], 7));
         dialog["is_focused"] = json!(true);
         assert!(rank(vec![main.clone(), dialog.clone()], 7) > rank(vec![main, dialog], 5));
     }
@@ -383,8 +376,9 @@ mod tests {
             describe_health("26.04 (8ed0da4)", Ok(1)),
             "niri 26.04 (8ed0da4): IPC attested to WAYLAND_DISPLAY."
         );
-        assert!(describe_health("26.04", Ok(2))
-            .contains("window-coordinate input refuses because 2 outputs are enabled"));
+        assert!(
+            describe_health("26.04", Ok(2)).contains("window-coordinate input refuses because 2 outputs are enabled")
+        );
         assert_eq!(
             inactive_health(Attestation::Unrelated(
                 "NIRI_SOCKET is served by pid 1 but WAYLAND_DISPLAY by pid 2".into()
@@ -392,8 +386,7 @@ mod tests {
             "niri: NIRI_SOCKET is not this session's compositor (NIRI_SOCKET is served by pid 1 \
              but WAYLAND_DISPLAY by pid 2); niri window ids, focus and geometry are off."
         );
-        assert!(inactive_health(Attestation::Attested(1)).starts_with(
-            "niri: NIRI_SOCKET is this session's niri, but this process does not use"
-        ));
+        assert!(inactive_health(Attestation::Attested(1))
+            .starts_with("niri: NIRI_SOCKET is this session's niri, but this process does not use"));
     }
 }

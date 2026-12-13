@@ -10,9 +10,7 @@ pub(super) struct Seats<T> {
 
 impl<T> Default for Seats<T> {
     fn default() -> Self {
-        Self {
-            entries: Vec::new(),
-        }
+        Self { entries: Vec::new() }
     }
 }
 

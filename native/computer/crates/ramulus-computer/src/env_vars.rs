@@ -28,6 +28,7 @@ pub(crate) fn var(name: &str) -> Option<String> {
 }
 
 #[cfg(test)]
+#[allow(unused_imports)]
 pub(crate) use overrides::Overrides;
 
 #[cfg(test)]
@@ -73,6 +74,7 @@ mod overrides {
         }
 
         /// Give a child process this thread's view of the environment.
+        #[allow(dead_code)]
         pub(crate) fn apply(command: &mut std::process::Command) {
             OVERRIDES.with(|map| {
                 for (name, value) in map.borrow().iter() {

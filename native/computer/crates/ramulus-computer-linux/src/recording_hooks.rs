@@ -81,11 +81,7 @@ fn app_state_json_for_blocking(
     if result.nodes.is_empty() || result.tree_markdown.trim().is_empty() {
         return None;
     }
-    let element_count = result
-        .nodes
-        .iter()
-        .filter(|node| node.element_index.is_some())
-        .count();
+    let element_count = result.nodes.iter().filter(|node| node.element_index.is_some()).count();
     let mut payload = serde_json::json!({
         "pid": pid,
         "window_id": window_id,
@@ -133,11 +129,11 @@ pub fn screenshot_for_recording(
         capture(crate::routes::routes().capture_window(window_id, None).ok())
     } else if target_pid.is_some() {
         let windows = crate::wayland::list_windows_dispatch(target_pid);
-        capture(windows.first().and_then(|window| {
-            crate::routes::routes()
-                .capture_window(window.xid, None)
-                .ok()
-        }))
+        capture(
+            windows
+                .first()
+                .and_then(|window| crate::routes::routes().capture_window(window.xid, None).ok()),
+        )
     } else {
         capture(crate::capture::screenshot_display_bytes().ok())
     }
@@ -149,9 +145,8 @@ pub fn element_window_local_xy(
     args: &serde_json::Value,
     capture_point: bool,
 ) -> Option<(u64, Option<(f64, f64)>)> {
-    let cache = ramulus_computer_core::snapshot_store::current_runtime_store::<
-        crate::atspi::snapshot::AtspiSnapshot,
-    >()?;
+    let cache =
+        ramulus_computer_core::snapshot_store::current_runtime_store::<crate::atspi::snapshot::AtspiSnapshot>()?;
     let resolved = cache.resolve(i32::try_from(pid).ok()?, args).ok()?;
     let (index, window, _) = resolved.into_parts(None);
     let window_id = window?;
@@ -170,11 +165,7 @@ pub fn element_window_local_xy(
 }
 
 #[cfg(target_os = "linux")]
-fn element_window_local_xy_blocking(
-    window_id: u64,
-    pid: i64,
-    element_index: u32,
-) -> Option<(f64, f64)> {
+fn element_window_local_xy_blocking(window_id: u64, pid: i64, element_index: u32) -> Option<(f64, f64)> {
     let pid = u32::try_from(pid).ok()?;
     let (screen_x, screen_y, width, height) =
         crate::atspi::get_element_bounds_for_window(pid, window_id, element_index as usize).ok()?;
@@ -219,18 +210,12 @@ fn hyprland_output_point(
         && cy >= f64::from(window.1)
         && cx < f64::from(window.0) + f64::from(window.2)
         && cy < f64::from(window.1) + f64::from(window.3);
-    let in_display =
-        cx >= 0.0 && cy >= 0.0 && cx < f64::from(display.0) && cy < f64::from(display.1);
+    let in_display = cx >= 0.0 && cy >= 0.0 && cx < f64::from(display.0) && cy < f64::from(display.1);
     (in_window && in_display).then_some((cx, cy))
 }
 
 #[cfg(target_os = "linux")]
-pub fn hyprland_pixel_recording_point(
-    window_id: Option<u64>,
-    pid: Option<i64>,
-    x: f64,
-    y: f64,
-) -> Option<(f64, f64)> {
+pub fn hyprland_pixel_recording_point(window_id: Option<u64>, pid: Option<i64>, x: f64, y: f64) -> Option<(f64, f64)> {
     // The recorded image is the desktop frame. Window geometry is in layout
     // coordinates, so move a window point into the frame before placing it.
     let frame = crate::wayland::hyprland::desktop_frame().ok()?;
@@ -255,15 +240,10 @@ pub fn hyprland_pixel_recording_point(
 }
 
 #[cfg(target_os = "linux")]
-fn resolve_window_for_recording(
-    pid: u32,
-    window_id: Option<u64>,
-) -> Option<crate::x11::WindowInfo> {
+fn resolve_window_for_recording(pid: u32, window_id: Option<u64>) -> Option<crate::x11::WindowInfo> {
     let windows = crate::wayland::list_windows_dispatch(Some(pid));
     // Hyprland addresses and niri window ids are stable compositor ids.
-    if crate::wayland::is_wayland()
-        && (crate::wayland::hyprland::is_session() || crate::wayland::niri::is_session())
-    {
+    if crate::wayland::is_wayland() && (crate::wayland::hyprland::is_session() || crate::wayland::niri::is_session()) {
         return match window_id {
             Some(id) => windows.into_iter().find(|window| window.xid == id),
             None if windows.len() == 1 => windows.into_iter().next(),
@@ -323,10 +303,7 @@ mod tests {
     #[test]
     fn hyprland_marker_does_not_invent_an_offscreen_point() {
         for element in [(10, 800, 20, 20), (-30, 10, 20, 20), (10, 10, 0, 20)] {
-            assert_eq!(
-                hyprland_recording_point(element, (0, 0, 940, 780), (1920, 1080)),
-                None
-            );
+            assert_eq!(hyprland_recording_point(element, (0, 0, 940, 780), (1920, 1080)), None);
         }
         assert_eq!(
             hyprland_recording_point((1900, 10, 80, 20), (1800, 0, 940, 780), (1920, 1080)),
@@ -341,10 +318,7 @@ mod tests {
             Some((130.5, 250.25))
         );
         for point in [(f64::NAN, 200.0), (100.0, f64::INFINITY), (99.0, 200.0)] {
-            assert_eq!(
-                hyprland_output_point(point, (100, 200, 940, 780), (1920, 1080)),
-                None
-            );
+            assert_eq!(hyprland_output_point(point, (100, 200, 940, 780), (1920, 1080)), None);
         }
     }
 }

@@ -5,9 +5,7 @@
 //! the act, and the guards must refuse or relocate, never act on the wrong
 //! target. Platform fixtures repeat these cases against real apps.
 
-use super::fingerprint::{
-    verify_element, Delivery, ElementFingerprint, ElementObservation, HitOutcome,
-};
+use super::fingerprint::{verify_element, Delivery, ElementFingerprint, ElementObservation, HitOutcome};
 use super::pixel::{GrayImage, Tolerance};
 use super::pixel_guard::{check, CropSource, PixelGuardConfig};
 use super::reason::{Reason, Verdict};
@@ -48,12 +46,7 @@ impl Ui {
             .map(|i| Elem {
                 id: i,
                 content: 100 + i,
-                frame: Rect::new(
-                    20.0 + (i % 3) as f64 * 120.0,
-                    40.0 + (i / 3) as f64 * 60.0,
-                    80.0,
-                    24.0,
-                ),
+                frame: Rect::new(20.0 + (i % 3) as f64 * 120.0, 40.0 + (i / 3) as f64 * 60.0, 80.0, 24.0),
                 alive: true,
             })
             .collect();
@@ -82,9 +75,7 @@ impl Ui {
         }
     }
     fn at(&self, x: f64, y: f64) -> Option<usize> {
-        self.elems
-            .iter()
-            .rposition(|e| e.alive && e.frame.contains(x, y))
+        self.elems.iter().rposition(|e| e.alive && e.frame.contains(x, y))
     }
     fn hit(&self, target: usize, x: f64, y: f64) -> HitOutcome {
         match self.at(x, y) {
@@ -151,14 +142,7 @@ struct Tally {
 }
 
 /// Act as the driver would: check, retry once on a pure move, then act.
-fn act(
-    ui: &Ui,
-    target_id: u32,
-    fp: &ElementFingerprint,
-    delivery: Delivery,
-    intended: u32,
-    tally: &mut Tally,
-) {
+fn act(ui: &Ui, target_id: u32, fp: &ElementFingerprint, delivery: Delivery, intended: u32, tally: &mut Tally) {
     let Some(target) = ui.elems.iter().position(|e| e.id == target_id) else {
         tally.refused += 1;
         return;
@@ -174,12 +158,7 @@ fn act(
         // is the new reference frame.
         let mut moved = fp.clone();
         moved.frame = ui.observe(target).frame;
-        verdict = verify_element(
-            &moved,
-            &ui.observe(target),
-            delivery,
-            Some(ui.hit(target, px, py)),
-        );
+        verdict = verify_element(&moved, &ui.observe(target), delivery, Some(ui.hit(target, px, py)));
         if !verdict.is_ok() {
             tally.refused += 1;
             return;
@@ -258,11 +237,7 @@ fn swapped_buttons_pixel_refuses_semantic_presses_a() {
     let mut ui = Ui::new();
     let fp = ui.fingerprint(0);
     apply(&mut ui, 0, Change::Cover, &mut Rng(1));
-    let hit = ui.hit(
-        0,
-        fp.frame.unwrap().center().0,
-        fp.frame.unwrap().center().1,
-    );
+    let hit = ui.hit(0, fp.frame.unwrap().center().0, fp.frame.unwrap().center().1);
     let v = verify_element(&fp, &ui.observe(0), Delivery::Pixel, Some(hit));
     assert_eq!(v.reason(), Some(Reason::HitMismatch));
 }
@@ -313,9 +288,7 @@ fn tile_at(tiles: &[(i64, i64, u32)], x: f64, y: f64) -> Option<u32> {
     tiles
         .iter()
         .rev()
-        .find(|(tx, ty, _)| {
-            x >= *tx as f64 && x < (*tx + 48) as f64 && y >= *ty as f64 && y < (*ty + 28) as f64
-        })
+        .find(|(tx, ty, _)| x >= *tx as f64 && x < (*tx + 48) as f64 && y >= *ty as f64 && y < (*ty + 28) as f64)
         .map(|t| t.2)
 }
 
@@ -325,8 +298,7 @@ fn randomized_canvas_race_never_clicks_the_wrong_tile() {
     let cfg = PixelGuardConfig::for_scale(1.0, false);
     let (mut wrong, mut refused, mut relocated, mut static_refused) = (0, 0, 0, 0);
     for _ in 0..300 {
-        let tiles: Vec<(i64, i64, u32)> =
-            vec![(60, 60, 5), (220, 60, 9), (60, 200, 22), (300, 200, 41)];
+        let tiles: Vec<(i64, i64, u32)> = vec![(60, 60, 5), (220, 60, 9), (60, 200, 22), (300, 200, 41)];
         let target = rng.below(4) as usize;
         let read = render(&tiles, 3);
         let intended = tiles[target].2;
@@ -481,9 +453,7 @@ fn remote_desktop_real_change_still_refuses() {
         ..PixelGuardConfig::for_scale(1.0, true)
     };
     assert_eq!(
-        check(&read, (224.0, 154.0), &cfg, &mut src)
-            .verdict
-            .reason(),
+        check(&read, (224.0, 154.0), &cfg, &mut src).verdict.reason(),
         Some(Reason::RegionChanged)
     );
 }

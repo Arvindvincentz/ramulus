@@ -3,8 +3,6 @@
 // updater status, local browser import, diagnostics export, and test notifications.
 import { isLocale, type Locale, resolveLocalePreference } from "@ramulus/i18n/locales";
 
-export type { Locale as DesktopLocale };
-
 export function normalizeDesktopLocale(value: unknown, fallback: Locale = "en"): Locale {
   if (isLocale(value)) return value;
   if (typeof value === "string") return resolveLocalePreference(value, undefined, fallback);

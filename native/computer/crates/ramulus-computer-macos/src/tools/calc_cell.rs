@@ -35,10 +35,7 @@ pub(super) fn cell_address(text: &str) -> Option<String> {
     let text = text.trim();
     let letters = text.chars().take_while(char::is_ascii_alphabetic).count();
     let row = &text[letters..];
-    let row_ok = !row.is_empty()
-        && row.len() <= 7
-        && row.chars().all(|c| c.is_ascii_digit())
-        && !row.starts_with('0');
+    let row_ok = !row.is_empty() && row.len() <= 7 && row.chars().all(|c| c.is_ascii_digit()) && !row.starts_with('0');
     ((1..=3).contains(&letters) && row_ok).then(|| text.to_ascii_uppercase())
 }
 
@@ -92,9 +89,8 @@ pub(super) unsafe fn target_of(pid: i32, element: AXUIElementRef) -> Option<Calc
         identifier.as_deref(),
         [title.as_deref(), description.as_deref()],
     )?;
-    (crate::input::pointer_toolkit::detect(pid)
-        == Some(crate::input::pointer_toolkit::PointerReadingToolkit::Vcl))
-    .then_some(target)
+    (crate::input::pointer_toolkit::detect(pid) == Some(crate::input::pointer_toolkit::PointerReadingToolkit::Vcl))
+        .then_some(target)
 }
 
 /// Poll `check` until it holds or [`STEP_WAIT`] runs out.
@@ -115,8 +111,7 @@ fn wait_for(mut check: impl FnMut() -> bool) -> bool {
 /// it). Focus sits on the combo box itself or on its text area.
 fn focused_name_box(pid: i32) -> Option<AXUIElementRef> {
     unsafe {
-        let is_name_box =
-            |e: AXUIElementRef| copy_string_attr(e, "AXIdentifier").as_deref() == Some(NAME_BOX_ID);
+        let is_name_box = |e: AXUIElementRef| copy_string_attr(e, "AXIdentifier").as_deref() == Some(NAME_BOX_ID);
         let focused = crate::ax::bindings::focused_element_of_pid(pid)?;
         if is_name_box(focused) {
             return Some(focused);
@@ -206,12 +201,7 @@ pub(super) fn cell_text(value: Option<String>, answers: bool) -> Option<String> 
 
 /// What a cell write reports: confirmed when the cell reads the value, else
 /// unverifiable with what it reads instead.
-pub(super) fn cell_outcome(
-    address: &str,
-    element_index: usize,
-    value: &str,
-    shown: &str,
-) -> (bool, String) {
+pub(super) fn cell_outcome(address: &str, element_index: usize, value: &str, shown: &str) -> (bool, String) {
     if shown == value {
         let action = if value.is_empty() { "Cleared" } else { "Set" };
         let to = if value.is_empty() {
@@ -274,17 +264,7 @@ mod tests {
     fn cell_addresses_are_column_letters_then_a_row() {
         assert_eq!(cell_address("H9").as_deref(), Some("H9"));
         assert_eq!(cell_address(" ab120 ").as_deref(), Some("AB120"));
-        for not_one in [
-            "",
-            "9",
-            "H",
-            "H09",
-            "ABCD1",
-            "A1:B2",
-            "Sheet1.A1",
-            "$A$1",
-            "H 9",
-        ] {
+        for not_one in ["", "9", "H", "H09", "ABCD1", "A1:B2", "Sheet1.A1", "$A$1", "H 9"] {
             assert_eq!(cell_address(not_one), None, "{not_one:?}");
         }
     }
@@ -293,15 +273,11 @@ mod tests {
     fn a_table_text_field_named_by_address_is_a_cell() {
         assert_eq!(
             classify("AXTextField", Some("AXTable"), None, [Some("C14"), None]),
-            Some(CalcTarget::Cell {
-                address: "C14".into()
-            })
+            Some(CalcTarget::Cell { address: "C14".into() })
         );
         assert_eq!(
             classify("AXTextField", Some("AXTable"), None, [None, Some("j3")]),
-            Some(CalcTarget::Cell {
-                address: "J3".into()
-            })
+            Some(CalcTarget::Cell { address: "J3".into() })
         );
         // Outside a table, or not named by an address: an ordinary field.
         assert_eq!(
@@ -317,21 +293,11 @@ mod tests {
     #[test]
     fn only_the_combo_box_with_the_name_box_id_is_the_name_box() {
         assert_eq!(
-            classify(
-                "AXComboBox",
-                Some("AXToolbar"),
-                Some("pos_window"),
-                [Some("A1"), None]
-            ),
+            classify("AXComboBox", Some("AXToolbar"), Some("pos_window"), [Some("A1"), None]),
             Some(CalcTarget::NameBox)
         );
         assert_eq!(
-            classify(
-                "AXComboBox",
-                Some("AXToolbar"),
-                Some("font_name"),
-                [None, None]
-            ),
+            classify("AXComboBox", Some("AXToolbar"), Some("font_name"), [None, None]),
             None
         );
     }

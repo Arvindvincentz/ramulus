@@ -29,8 +29,7 @@ pub mod status;
 pub mod panel;
 
 pub use gate::{
-    fresh_status_bounded, run_if_needed, run_if_needed_with_observer, GateOpts, GateProgress,
-    MissingPermission,
+    fresh_status_bounded, run_if_needed, run_if_needed_with_observer, GateOpts, GateProgress, MissingPermission,
 };
 pub use status::{current_status, PermissionsStatus};
 

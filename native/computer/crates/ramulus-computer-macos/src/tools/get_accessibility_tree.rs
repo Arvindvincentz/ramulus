@@ -69,11 +69,7 @@ impl Tool for GetAccessibilityTreeTool {
         )];
 
         for app in &apps {
-            let bid = app
-                .bundle_id
-                .as_deref()
-                .map(|b| format!(" [{b}]"))
-                .unwrap_or_default();
+            let bid = app.bundle_id.as_deref().map(|b| format!(" [{b}]")).unwrap_or_default();
             lines.push(format!("- {} (pid {}){}", app.name, app.pid, bid));
         }
 
@@ -91,9 +87,7 @@ impl Tool for GetAccessibilityTreeTool {
                     w.app_name, w.pid, title, w.window_id
                 ));
             }
-            lines.push(
-                "→ Call get_window_state(pid, window_id) to inspect a window's UI.".to_owned(),
-            );
+            lines.push("→ Call get_window_state(pid, window_id) to inspect a window's UI.".to_owned());
         }
 
         let structured = serde_json::json!({

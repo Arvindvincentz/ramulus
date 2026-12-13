@@ -28,9 +28,7 @@ use uuid::Uuid;
 
 use super::refusal::{BrowserRefusal, BrowserRefusalCode};
 use super::semantic::SemanticDocument;
-use super::types::{
-    BindingQuality, EndpointAccessClass, EndpointTransport, ProcessFingerprint, Rect,
-};
+use super::types::{BindingQuality, EndpointAccessClass, EndpointTransport, ProcessFingerprint, Rect};
 
 /// Browser action kinds proven for one semantic page ref.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -315,11 +313,7 @@ impl BrowserStore {
     /// Look up a target capability. Unknown ids — including ids minted
     /// by a *different* session — refuse with `browser_binding_stale`:
     /// the capability is simply not valid here.
-    pub fn get_target(
-        &self,
-        session: &str,
-        target_id: &str,
-    ) -> Result<TargetRecord, BrowserRefusal> {
+    pub fn get_target(&self, session: &str, target_id: &str) -> Result<TargetRecord, BrowserRefusal> {
         self.inner
             .lock()
             .unwrap()
@@ -460,11 +454,7 @@ impl BrowserStore {
 
     /// Number of live targets in a session (diagnostics/tests).
     pub fn target_count(&self, session: &str) -> usize {
-        self.inner
-            .lock()
-            .unwrap()
-            .get(session)
-            .map_or(0, |s| s.targets.len())
+        self.inner.lock().unwrap().get(session).map_or(0, |s| s.targets.len())
     }
 }
 
@@ -562,9 +552,7 @@ mod tests {
     fn ref_parsing_accepts_only_the_p_namespace() {
         assert_eq!(parse_ref("p12:5"), Some((12, 5)));
         assert_eq!(parse_ref("p0:0"), Some((0, 0)));
-        for bad in [
-            "e12", "12:5", "p:5", "p12:", "p-1:2", "p 1:2", "p1:+2", "p1", "",
-        ] {
+        for bad in ["e12", "12:5", "p:5", "p12:", "p-1:2", "p 1:2", "p1:+2", "p1", ""] {
             assert_eq!(parse_ref(bad), None, "must reject {bad:?}");
         }
     }
@@ -576,10 +564,7 @@ mod tests {
         assert_eq!(entry.backend_node_id, 555);
         assert_eq!(entry.node_name, "button");
         assert_eq!(entry.frame.kind, FrameKind::Main);
-        assert_eq!(
-            entry.frame.identity.as_ref().map(|i| i.loader_id.as_str()),
-            Some("L1")
-        );
+        assert_eq!(entry.frame.identity.as_ref().map(|i| i.loader_id.as_str()), Some("L1"));
     }
 
     #[test]
@@ -605,9 +590,7 @@ mod tests {
         let (_store_a, _target_a, _tab_a, ref_a) = store_with_ref();
         let (store_b, target_b, tab_b, ref_b) = store_with_ref();
         assert_ne!(ref_a, ref_b);
-        let error = store_b
-            .resolve_ref("sess-a", &target_b, &tab_b, &ref_a)
-            .unwrap_err();
+        let error = store_b.resolve_ref("sess-a", &target_b, &tab_b, &ref_a).unwrap_err();
         assert_eq!(error.code, BrowserRefusalCode::BrowserRefStale);
     }
 
@@ -622,18 +605,14 @@ mod tests {
     #[test]
     fn unknown_snapshot_or_index_is_stale() {
         let (store, tid, tab, _) = store_with_ref();
-        let err = store
-            .resolve_ref("sess-a", &tid, &tab, "p999999:0")
-            .unwrap_err();
+        let err = store.resolve_ref("sess-a", &tid, &tab, "p999999:0").unwrap_err();
         assert_eq!(err.code, BrowserRefusalCode::BrowserRefStale);
     }
 
     #[test]
     fn unknown_tab_is_tab_not_found() {
         let (store, tid, _, ext) = store_with_ref();
-        let err = store
-            .resolve_ref("sess-a", &tid, "tab999", &ext)
-            .unwrap_err();
+        let err = store.resolve_ref("sess-a", &tid, "tab999", &ext).unwrap_err();
         assert_eq!(err.code, BrowserRefusalCode::BrowserTabNotFound);
     }
 

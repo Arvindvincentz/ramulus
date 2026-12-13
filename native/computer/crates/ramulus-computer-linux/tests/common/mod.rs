@@ -109,11 +109,7 @@ impl Fixture {
         };
         // The AT-SPI bridge and the window manager settle after the map.
         std::thread::sleep(Duration::from_millis(1500));
-        Fixture {
-            child,
-            state,
-            window,
-        }
+        Fixture { child, state, window }
     }
 
     pub fn pid(&self) -> u32 {

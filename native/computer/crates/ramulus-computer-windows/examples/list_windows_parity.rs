@@ -38,10 +38,7 @@ fn main() {
         String::from_utf8_lossy(&out).into_owned()
     }
 
-    let resp = req(
-        &mut pipe,
-        r#"{"method":"call","name":"list_windows","args":{}}"#,
-    );
+    let resp = req(&mut pipe, r#"{"method":"call","name":"list_windows","args":{}}"#);
     let v: serde_json::Value = serde_json::from_str(resp.trim()).expect("parse JSON");
     let text = v
         .pointer("/result/content/0/text")
@@ -70,9 +67,7 @@ fn main() {
     // regression. Skip the "non-empty" assertion in that case.
     let in_session_0 = matches!(ramulus_computer_windows::diagnostics::current_session_id(), Some(0),);
     if in_session_0 {
-        println!(
-            "(Session 0: skipping non-empty-windows assertion — no interactive desktop attached)"
-        );
+        println!("(Session 0: skipping non-empty-windows assertion — no interactive desktop attached)");
     } else {
         assert!(!wins.is_empty(), "expected at least one visible window");
     }
@@ -95,10 +90,7 @@ fn main() {
         }
         // bounds shape
         for k in &["x", "y", "width", "height"] {
-            assert!(
-                w.pointer(&format!("/bounds/{k}")).is_some(),
-                "bounds missing {k}"
-            );
+            assert!(w.pointer(&format!("/bounds/{k}")).is_some(), "bounds missing {k}");
         }
         // Swift omits these on Windows (SPI unavailable); explicitly assert
         // they are NOT present.
@@ -106,10 +98,7 @@ fn main() {
             w.get("on_current_space").is_none(),
             "on_current_space should be omitted on Windows"
         );
-        assert!(
-            w.get("space_ids").is_none(),
-            "space_ids should be omitted on Windows"
-        );
+        assert!(w.get("space_ids").is_none(), "space_ids should be omitted on Windows");
     }
 
     let csi = v.pointer("/result/structuredContent/current_space_id");

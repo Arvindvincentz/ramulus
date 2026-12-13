@@ -9,9 +9,9 @@
 //! nothing is recorded.
 
 use crate::ax::bindings::{
-    copy_children, copy_element_attr, copy_string_attr, element_screen_rect,
-    kAXErrorInvalidUIElement, AXUIElementCopyAttributeValue, AXUIElementCopyElementAtPosition,
-    AXUIElementCreateApplication, AXUIElementRef, AXUIElementSetMessagingTimeout,
+    copy_children, copy_element_attr, copy_string_attr, element_screen_rect, kAXErrorInvalidUIElement,
+    AXUIElementCopyAttributeValue, AXUIElementCopyElementAtPosition, AXUIElementCreateApplication, AXUIElementRef,
+    AXUIElementSetMessagingTimeout,
 };
 use crate::ax::tree::{copy_title_element_text, title_or_title_element, AXNode};
 use core_foundation::base::{CFEqual, CFRelease, CFTypeRef, TCFType};
@@ -58,10 +58,8 @@ pub fn record_snapshot(
     if !fp::mode().checks() {
         return;
     }
-    let by_index: std::collections::HashMap<usize, &AXNode> = nodes
-        .iter()
-        .filter_map(|n| n.element_index.map(|i| (i, n)))
-        .collect();
+    let by_index: std::collections::HashMap<usize, &AXNode> =
+        nodes.iter().filter_map(|n| n.element_index.map(|i| (i, n))).collect();
     let elements: Vec<ElementFingerprint> = nodes
         .iter()
         .filter(|n| n.element_index.is_some())
@@ -78,10 +76,7 @@ pub fn record_snapshot(
                 .and_then(|p| label_of(p.title.as_deref(), p.description.as_deref())),
         })
         .collect();
-    let thin = nodes
-        .iter()
-        .filter(|n| n.frame.is_some_and(|f| f[3] <= 1.0))
-        .count();
+    let thin = nodes.iter().filter(|n| n.frame.is_some_and(|f| f[3] <= 1.0)).count();
     store.put_snapshot(
         snapshot_id,
         SnapshotFingerprints {
@@ -264,12 +259,7 @@ unsafe fn hit_info(hit: AXUIElementRef) -> HitInfo {
     }
 }
 
-fn window_observation(
-    pid: i32,
-    window_id: u32,
-    screen: (f64, f64),
-    want: &WindowFingerprint,
-) -> WindowObservation {
+fn window_observation(pid: i32, window_id: u32, screen: (f64, f64), want: &WindowFingerprint) -> WindowObservation {
     let windows = crate::windows::all_windows();
     let Some(info) = windows.iter().find(|w| w.window_id == window_id) else {
         return WindowObservation {
@@ -288,10 +278,7 @@ fn window_observation(
     let front = windows
         .iter()
         .filter(|w| w.layer == 0 && w.is_on_screen)
-        .filter(|w| {
-            Rect::new(w.bounds.x, w.bounds.y, w.bounds.width, w.bounds.height)
-                .contains(screen.0, screen.1)
-        })
+        .filter(|w| Rect::new(w.bounds.x, w.bounds.y, w.bounds.width, w.bounds.height).contains(screen.0, screen.1))
         .max_by_key(|w| w.z_index);
     WindowObservation {
         exists: true,
@@ -358,9 +345,9 @@ fn finish(
         tool, verified, check_ms = ms, verdict = ?verdict, "fast-path check"
     );
     match &verdict {
-        Verdict::Refuse { reason, detail } if enforce => Outcome::Refuse(wire::refusal(
-            tool, *reason, detail, class, pid, window_id, ms,
-        )),
+        Verdict::Refuse { reason, detail } if enforce => {
+            Outcome::Refuse(wire::refusal(tool, *reason, detail, class, pid, window_id, ms))
+        }
         Verdict::Relocated { dx, dy } if enforce => Outcome::Proceed {
             summary: Some(wire::check_summary(&verdict, class, verified, ms)),
             relocate: Some((dx / relocate_scale, dy / relocate_scale)),
@@ -412,11 +399,7 @@ pub async fn guard_element(
     let verdict = tokio::task::spawn_blocking(move || unsafe {
         let element = element_ptr as AXUIElementRef;
         let now = observe(element);
-        let delivery = if pixel {
-            Delivery::Pixel
-        } else {
-            Delivery::Semantic
-        };
+        let delivery = if pixel { Delivery::Pixel } else { Delivery::Semantic };
         let hit = if pixel {
             now.frame.map(|f| {
                 let (cx, cy) = f.center();
@@ -443,10 +426,7 @@ pub async fn guard_element(
             if hit == Some(HitOutcome::Target) {
                 verdict = Verdict::Ok;
             } else {
-                verdict = Verdict::refuse(
-                    Reason::Moved,
-                    "the element moved and is covered at its new spot",
-                );
+                verdict = Verdict::refuse(Reason::Moved, "the element moved and is covered at its new spot");
             }
         }
         verdict
@@ -509,15 +489,10 @@ pub async fn guard_pixel(
         }
         let hit = hit_test(pid, screen.0, screen.1);
         let info = hit.map(|h| hit_info(h));
-        let window_rect = window_fp
-            .map(|w| w.frame)
-            .unwrap_or(Rect::new(0.0, 0.0, 0.0, 0.0));
+        let window_rect = window_fp.map(|w| w.frame).unwrap_or(Rect::new(0.0, 0.0, 0.0, 0.0));
         let stats = store
             .latest_stats(session, pid, wid)
-            .map(|(elements, thin_frames)| TreeStats {
-                elements,
-                thin_frames,
-            });
+            .map(|(elements, thin_frames)| TreeStats { elements, thin_frames });
         let class = classify(info.as_ref(), stats.as_ref(), window_rect);
         let seen = store.element_at(session, pid, wid, screen.0, screen.1);
 
@@ -561,16 +536,7 @@ pub async fn guard_pixel(
     })
     .await
     .unwrap_or((Verdict::Ok, None, "none", 1.0));
-    finish(
-        &tool_name,
-        verdict,
-        class,
-        verified,
-        pid,
-        Some(wid),
-        started,
-        scale,
-    )
+    finish(&tool_name, verdict, class, verified, pid, Some(wid), started, scale)
 }
 
 /// Attach a check summary to a result.

@@ -26,11 +26,7 @@ fn run() -> Result<(), String> {
 
     let mut contents = serde_json::to_string_pretty(&manifest()).map_err(|e| e.to_string())?;
     contents.push('\n');
-    write_or_check(
-        &driver_root()?.join("contract/manifest.json"),
-        &contents,
-        check,
-    )
+    write_or_check(&driver_root()?.join("contract/manifest.json"), &contents, check)
 }
 
 fn driver_root() -> Result<PathBuf, String> {
@@ -45,8 +41,7 @@ fn driver_root() -> Result<PathBuf, String> {
 
 fn write_or_check(path: &Path, expected: &str, check: bool) -> Result<(), String> {
     if check {
-        let actual = fs::read_to_string(path)
-            .map_err(|error| format!("{} is missing: {error}", path.display()))?;
+        let actual = fs::read_to_string(path).map_err(|error| format!("{} is missing: {error}", path.display()))?;
         if actual != expected {
             return Err(format!(
                 "{} is stale; run `cargo run -p ramulus-computer-contract --bin cua-contract-gen -- all`",
@@ -58,10 +53,7 @@ fn write_or_check(path: &Path, expected: &str, check: bool) -> Result<(), String
     }
 
     if path.is_symlink() {
-        return Err(format!(
-            "refusing to overwrite generated symlink {}",
-            path.display()
-        ));
+        return Err(format!("refusing to overwrite generated symlink {}", path.display()));
     }
     let parent = path
         .parent()

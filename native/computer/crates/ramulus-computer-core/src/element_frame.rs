@@ -86,10 +86,7 @@ mod tests {
             json!({"element_index": 1}),
         ];
         let out = with_screenshot_frames(elements, (44.0, 40.0), 0.5);
-        assert_eq!(
-            out[0]["screenshot_frame"],
-            json!({"x": 50, "y": 55, "w": 50, "h": 20})
-        );
+        assert_eq!(out[0]["screenshot_frame"], json!({"x": 50, "y": 55, "w": 50, "h": 20}));
         // Unchanged screen frame; no frame, no screenshot_frame.
         assert_eq!(out[0]["frame"]["x"], 144);
         assert!(out[1].get("screenshot_frame").is_none());
@@ -99,10 +96,7 @@ mod tests {
     fn point_frames_scale_to_retina_pixels() {
         let elements = vec![json!({"frame": {"x": 110.5, "y": 220.0, "w": 30.0, "h": 10.0}})];
         let out = with_screenshot_frames(elements, (100.0, 200.0), 2.0);
-        assert_eq!(
-            out[0]["screenshot_frame"],
-            json!({"x": 21, "y": 40, "w": 60, "h": 20})
-        );
+        assert_eq!(out[0]["screenshot_frame"], json!({"x": 21, "y": 40, "w": 60, "h": 20}));
     }
 
     #[test]

@@ -139,20 +139,17 @@ fn kde_x11_from(var: impl Fn(&str) -> Option<OsString>) -> bool {
     }
     let names_kde = |name| {
         text(name).is_some_and(|value| {
-            value.split([':', ';', ',']).map(str::trim).any(|token| {
-                token.eq_ignore_ascii_case("kde") || token.eq_ignore_ascii_case("plasma")
-            })
+            value
+                .split([':', ';', ','])
+                .map(str::trim)
+                .any(|token| token.eq_ignore_ascii_case("kde") || token.eq_ignore_ascii_case("plasma"))
         })
     };
     let kde = names_kde("XDG_CURRENT_DESKTOP")
         || names_kde("XDG_SESSION_DESKTOP")
         || names_kde("DESKTOP_SESSION")
-        || text("KDE_FULL_SESSION").is_some_and(|value| {
-            matches!(
-                value.trim().to_ascii_lowercase().as_str(),
-                "1" | "true" | "yes"
-            )
-        });
+        || text("KDE_FULL_SESSION")
+            .is_some_and(|value| matches!(value.trim().to_ascii_lowercase().as_str(), "1" | "true" | "yes"));
     (explicit_x11 || set("DISPLAY")) && kde
 }
 
@@ -194,19 +191,14 @@ mod tests {
         for off in [None, Some(""), Some("0"), Some(" false ")] {
             let mut vars = vec![("WAYLAND_DISPLAY", "wayland-0"), ("DISPLAY", ":0")];
             vars.extend(off.map(|off| ("RAMULUS_COMPUTER_ENABLE_WAYLAND", off)));
-            assert_eq!(
-                classify_env(&vars),
-                Desktop::XWayland(Compositor::Other),
-                "{off:?}"
-            );
+            assert_eq!(classify_env(&vars), Desktop::XWayland(Compositor::Other), "{off:?}");
         }
         assert_eq!(classify_env(&WAYLAND), Desktop::Wayland(Compositor::Other));
     }
 
     #[test]
     fn the_compositor_is_named_by_its_socket_variable_unless_input_is_injected() {
-        let with =
-            |extra: &[(&'static str, &'static str)]| classify_env(&[&WAYLAND[..], extra].concat());
+        let with = |extra: &[(&'static str, &'static str)]| classify_env(&[&WAYLAND[..], extra].concat());
         assert_eq!(
             with(&[("HYPRLAND_INSTANCE_SIGNATURE", "abc")]),
             Desktop::Wayland(Compositor::Hyprland)
@@ -234,10 +226,7 @@ mod tests {
             Desktop::Wayland(Compositor::Hyprland)
         );
         assert_eq!(
-            classify_env(&[
-                ("WAYLAND_DISPLAY", "wayland-0"),
-                ("HYPRLAND_INSTANCE_SIGNATURE", "abc")
-            ]),
+            classify_env(&[("WAYLAND_DISPLAY", "wayland-0"), ("HYPRLAND_INSTANCE_SIGNATURE", "abc")]),
             Desktop::XWayland(Compositor::Hyprland)
         );
     }
@@ -271,10 +260,7 @@ mod tests {
                 ],
                 true,
             ),
-            (
-                &[("DESKTOP_SESSION", "ubuntu;KDE"), ("DISPLAY", ":0")],
-                true,
-            ),
+            (&[("DESKTOP_SESSION", "ubuntu;KDE"), ("DISPLAY", ":0")], true),
             (&[("KDE_FULL_SESSION", " Yes "), ("DISPLAY", ":0")], true),
             (
                 &[
@@ -310,10 +296,7 @@ mod tests {
                 false,
             ),
             (&[("XDG_CURRENT_DESKTOP", "KDE")], false),
-            (
-                &[("XDG_SESSION_TYPE", "x11"), ("XDG_CURRENT_DESKTOP", "KDE")],
-                true,
-            ),
+            (&[("XDG_SESSION_TYPE", "x11"), ("XDG_CURRENT_DESKTOP", "KDE")], true),
             (&[("KDE_FULL_SESSION", "0"), ("DISPLAY", ":0")], false),
         ];
         for (vars, expected) in table {

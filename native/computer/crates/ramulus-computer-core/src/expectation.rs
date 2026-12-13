@@ -9,9 +9,8 @@
 
 use async_trait::async_trait;
 use ramulus_computer_contract::{
-    ElementPredicate, PredicateOutcome, StatePredicate, ToolInput, UnknownReason,
-    VerificationStatus, VerifyStateInput, VerifyStateOutput, WindowPredicate,
-    VERIFY_STATE_DEFAULT_TIMEOUT_MS,
+    ElementPredicate, PredicateOutcome, StatePredicate, ToolInput, UnknownReason, VerificationStatus, VerifyStateInput,
+    VerifyStateOutput, WindowPredicate, VERIFY_STATE_DEFAULT_TIMEOUT_MS,
 };
 use serde_json::{json, Value};
 use std::{collections::HashMap, sync::Arc, time::Duration};
@@ -193,18 +192,10 @@ fn observed_elements(structured: &Value) -> Option<Vec<Value>> {
 fn observed_complete(structured: &Value) -> bool {
     structured.get("elements_complete").and_then(Value::as_bool) == Some(true)
         && structured.get("observations").is_some_and(Value::is_array)
-        && structured
-            .get("observations_truncated")
-            .and_then(Value::as_bool)
-            != Some(true)
+        && structured.get("observations_truncated").and_then(Value::as_bool) != Some(true)
 }
 
-fn window_state_observation_args(
-    pid: i64,
-    window_id: u64,
-    include_elements: bool,
-    include_screenshot: bool,
-) -> Value {
+fn window_state_observation_args(pid: i64, window_id: u64, include_elements: bool, include_screenshot: bool) -> Value {
     json!({
         "pid": pid,
         "window_id": window_id,
@@ -298,10 +289,7 @@ impl Tool for VerifyStateTool {
         if let Some(error) = invalid_predicate_message(&input.expect) {
             return ToolResult::error(error);
         }
-        let include_elements = input
-            .expect
-            .iter()
-            .any(|predicate| predicate.element.is_some());
+        let include_elements = input.expect.iter().any(|predicate| predicate.element.is_some());
         let started = tokio::time::Instant::now();
         let deadline = started + Duration::from_millis(timeout_ms);
         let mut samples = 0u64;
@@ -362,11 +350,7 @@ impl Tool for VerifyStateTool {
         .with_structured(serde_json::to_value(&output).expect("VerifyStateOutput must serialize"));
 
         if input.include_screenshot == Some(true) {
-            if let Ok(evidence) = self
-                .provider
-                .observe(input.pid, input.window_id, false, true)
-                .await
-            {
+            if let Ok(evidence) = self.provider.observe(input.pid, input.window_id, false, true).await {
                 result.content.extend(evidence.visual_evidence);
             }
         }
@@ -418,10 +402,7 @@ fn unavailable_outcomes(expect: &[StatePredicate], error: &str) -> Vec<Predicate
         .collect()
 }
 
-pub fn evaluate_predicates(
-    expect: &[StatePredicate],
-    snapshot: &ObservationSnapshot,
-) -> Vec<PredicateOutcome> {
+pub fn evaluate_predicates(expect: &[StatePredicate], snapshot: &ObservationSnapshot) -> Vec<PredicateOutcome> {
     expect
         .iter()
         .enumerate()
@@ -429,11 +410,7 @@ pub fn evaluate_predicates(
             let (status, reason, observed) = match (&predicate.window, &predicate.element) {
                 (Some(window), None) => evaluate_window(window, snapshot.window.as_ref()),
                 (None, Some(element)) => evaluate_element(element, snapshot),
-                _ => (
-                    VerificationStatus::Unknown,
-                    Some(UnknownReason::InvalidPredicate),
-                    None,
-                ),
+                _ => (VerificationStatus::Unknown, Some(UnknownReason::InvalidPredicate), None),
             };
             PredicateOutcome {
                 index: index as u64,
@@ -450,29 +427,17 @@ fn evaluate_window(
     window: Option<&Value>,
 ) -> (VerificationStatus, Option<UnknownReason>, Option<Value>) {
     if predicate.exists.is_none() && predicate.bounds.is_none() {
-        return (
-            VerificationStatus::Unknown,
-            Some(UnknownReason::InvalidPredicate),
-            None,
-        );
+        return (VerificationStatus::Unknown, Some(UnknownReason::InvalidPredicate), None);
     }
     let exists = window.is_some();
     if let Some(expected_exists) = predicate.exists {
         if exists != expected_exists {
-            return (
-                VerificationStatus::Unsatisfied,
-                None,
-                Some(json!({"exists": exists})),
-            );
+            return (VerificationStatus::Unsatisfied, None, Some(json!({"exists": exists})));
         }
     }
     let Some(window) = window else {
         return if predicate.exists == Some(false) && predicate.bounds.is_none() {
-            (
-                VerificationStatus::Satisfied,
-                None,
-                Some(json!({"exists": false})),
-            )
+            (VerificationStatus::Satisfied, None, Some(json!({"exists": false})))
         } else {
             (
                 VerificationStatus::Unknown,
@@ -534,11 +499,7 @@ fn evaluate_element(
     snapshot: &ObservationSnapshot,
 ) -> (VerificationStatus, Option<UnknownReason>, Option<Value>) {
     if predicate.exists == Some(false) {
-        return (
-            VerificationStatus::Unknown,
-            Some(UnknownReason::InvalidPredicate),
-            None,
-        );
+        return (VerificationStatus::Unknown, Some(UnknownReason::InvalidPredicate), None);
     }
     if (predicate.selector.role.is_none() && predicate.selector.label_contains.is_none())
         || predicate
@@ -552,11 +513,7 @@ fn evaluate_element(
             .as_deref()
             .is_some_and(|value| value.trim().is_empty())
     {
-        return (
-            VerificationStatus::Unknown,
-            Some(UnknownReason::InvalidPredicate),
-            None,
-        );
+        return (VerificationStatus::Unknown, Some(UnknownReason::InvalidPredicate), None);
     }
     if snapshot.window.is_none() {
         return (
@@ -566,11 +523,7 @@ fn evaluate_element(
         );
     }
     if !snapshot.element_source_trusted {
-        return (
-            VerificationStatus::Unknown,
-            Some(UnknownReason::UntrustedSource),
-            None,
-        );
+        return (VerificationStatus::Unknown, Some(UnknownReason::UntrustedSource), None);
     }
     let Some(elements) = snapshot.elements.as_ref() else {
         return (
@@ -617,11 +570,7 @@ fn evaluate_element(
             );
         }
         return match predicate.exists {
-            Some(true) => (
-                VerificationStatus::Unsatisfied,
-                None,
-                Some(json!({"matches": 0})),
-            ),
+            Some(true) => (VerificationStatus::Unsatisfied, None, Some(json!({"matches": 0}))),
             _ => (
                 VerificationStatus::Unknown,
                 Some(UnknownReason::TargetMissing),
@@ -642,9 +591,7 @@ fn evaluate_element(
         );
     }
     if trusted_matches.len() > 1
-        && (predicate.value_equals.is_some()
-            || predicate.enabled.is_some()
-            || predicate.selected.is_some())
+        && (predicate.value_equals.is_some() || predicate.enabled.is_some() || predicate.selected.is_some())
     {
         return (
             VerificationStatus::Unknown,
@@ -682,18 +629,10 @@ fn evaluate_element(
             );
         };
         if actual != &expected {
-            return (
-                VerificationStatus::Unsatisfied,
-                None,
-                Some(project_element(element)),
-            );
+            return (VerificationStatus::Unsatisfied, None, Some(project_element(element)));
         }
     }
-    (
-        VerificationStatus::Satisfied,
-        None,
-        Some(project_element(element)),
-    )
+    (VerificationStatus::Satisfied, None, Some(project_element(element)))
 }
 
 fn selector_matches(selector: &ramulus_computer_contract::ElementSelector, element: &Value) -> bool {
@@ -725,10 +664,7 @@ fn normalized_role(role: &str) -> String {
         .filter(|character| character.is_ascii_alphanumeric())
         .flat_map(char::to_lowercase)
         .collect();
-    let normalized = normalized
-        .strip_prefix("ax")
-        .unwrap_or(&normalized)
-        .to_owned();
+    let normalized = normalized.strip_prefix("ax").unwrap_or(&normalized).to_owned();
     match normalized.as_str() {
         "pushbutton" => "button".to_owned(),
         "pagetab" | "tabitem" => "tab".to_owned(),
@@ -754,16 +690,10 @@ fn target_is_in_web_area(target: &Value, elements: &[Value]) -> bool {
         if element.get("in_web_content").and_then(Value::as_bool) == Some(true) {
             return true;
         }
-        if element
-            .get("role")
-            .and_then(Value::as_str)
-            .is_some_and(|role| {
-                let normalized = role.to_ascii_lowercase().replace(['_', ' '], "");
-                normalized.contains("webarea")
-                    || normalized.contains("document")
-                    || normalized == "embedded"
-            })
-        {
+        if element.get("role").and_then(Value::as_str).is_some_and(|role| {
+            let normalized = role.to_ascii_lowercase().replace(['_', ' '], "");
+            normalized.contains("webarea") || normalized.contains("document") || normalized == "embedded"
+        }) {
             return true;
         }
         current = element
@@ -825,9 +755,7 @@ fn aggregate_status(outcomes: &[PredicateOutcome]) -> VerificationStatus {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use ramulus_computer_contract::{
-        BoundsExpectation, ElementSelector, VerificationStatus, WindowPredicate,
-    };
+    use ramulus_computer_contract::{BoundsExpectation, ElementSelector, VerificationStatus, WindowPredicate};
 
     fn window() -> Value {
         json!({
@@ -948,9 +876,7 @@ mod tests {
         assert!(!observed_complete(&state));
         let elements = observed_elements(&state).unwrap();
         assert_eq!(elements.len(), 4);
-        assert!(elements[..2]
-            .iter()
-            .all(|e| e.get("display_only").is_none()));
+        assert!(elements[..2].iter().all(|e| e.get("display_only").is_none()));
         assert!(elements[2..].iter().all(|e| e["display_only"] == true));
         assert!(observed_elements(&json!({"observations": []})).is_none());
     }
@@ -973,10 +899,7 @@ mod tests {
         result.element.as_mut().unwrap().exists = Some(true);
         let outcomes = evaluate_predicates(&[result], &snapshot);
         assert_eq!(outcomes[0].status, VerificationStatus::Unknown);
-        assert_eq!(
-            outcomes[0].unknown_reason,
-            Some(UnknownReason::ObservationUnavailable)
-        );
+        assert_eq!(outcomes[0].unknown_reason, Some(UnknownReason::ObservationUnavailable));
 
         state["observations"] = json!([]);
         assert!(observed_complete(&state));
@@ -1140,10 +1063,7 @@ mod tests {
             })]),
         );
         assert_eq!(outcomes[0].status, VerificationStatus::Unknown);
-        assert_eq!(
-            outcomes[0].unknown_reason,
-            Some(UnknownReason::UntrustedSource)
-        );
+        assert_eq!(outcomes[0].unknown_reason, Some(UnknownReason::UntrustedSource));
     }
 
     #[test]
@@ -1192,10 +1112,7 @@ mod tests {
             },
         );
         assert_eq!(outcomes[0].status, VerificationStatus::Unknown);
-        assert_eq!(
-            outcomes[0].unknown_reason,
-            Some(UnknownReason::UntrustedSource)
-        );
+        assert_eq!(outcomes[0].unknown_reason, Some(UnknownReason::UntrustedSource));
     }
 
     #[test]
@@ -1226,10 +1143,7 @@ mod tests {
             },
         );
         assert_eq!(outcomes[0].status, VerificationStatus::Unknown);
-        assert_eq!(
-            outcomes[0].unknown_reason,
-            Some(UnknownReason::UntrustedSource)
-        );
+        assert_eq!(outcomes[0].unknown_reason, Some(UnknownReason::UntrustedSource));
     }
 
     #[test]
@@ -1278,10 +1192,7 @@ mod tests {
                 },
             );
             assert_eq!(outcomes[0].status, VerificationStatus::Unknown);
-            assert_eq!(
-                outcomes[0].unknown_reason,
-                Some(UnknownReason::UntrustedSource)
-            );
+            assert_eq!(outcomes[0].unknown_reason, Some(UnknownReason::UntrustedSource));
         }
     }
 
@@ -1310,10 +1221,7 @@ mod tests {
             },
         );
         assert_eq!(outcomes[0].status, VerificationStatus::Unknown);
-        assert_eq!(
-            outcomes[0].unknown_reason,
-            Some(UnknownReason::InvalidPredicate)
-        );
+        assert_eq!(outcomes[0].unknown_reason, Some(UnknownReason::InvalidPredicate));
     }
 
     #[test]
@@ -1330,10 +1238,7 @@ mod tests {
             },
         );
         assert_eq!(outcomes[0].status, VerificationStatus::Unknown);
-        assert_eq!(
-            outcomes[0].unknown_reason,
-            Some(UnknownReason::InvalidPredicate)
-        );
+        assert_eq!(outcomes[0].unknown_reason, Some(UnknownReason::InvalidPredicate));
     }
 
     #[test]
@@ -1356,10 +1261,7 @@ mod tests {
             },
         );
         assert_eq!(outcomes[0].status, VerificationStatus::Unknown);
-        assert_eq!(
-            outcomes[0].unknown_reason,
-            Some(UnknownReason::UnsupportedPredicate)
-        );
+        assert_eq!(outcomes[0].unknown_reason, Some(UnknownReason::UnsupportedPredicate));
     }
 
     struct FakeProvider {
@@ -1425,10 +1327,7 @@ mod tests {
             result.structured_content.as_ref().unwrap()["status"],
             json!("satisfied")
         );
-        assert_eq!(
-            result.structured_content.as_ref().unwrap()["samples"],
-            json!(2)
-        );
+        assert_eq!(result.structured_content.as_ref().unwrap()["samples"], json!(2));
         assert_eq!(
             provider.calls.load(std::sync::atomic::Ordering::SeqCst),
             3,
@@ -1532,14 +1431,8 @@ mod tests {
                 "stable_samples": 5
             }))
             .await;
-        assert_eq!(
-            result.structured_content.as_ref().unwrap()["status"],
-            json!("unknown")
-        );
-        assert_eq!(
-            result.structured_content.as_ref().unwrap()["stable"],
-            json!(false)
-        );
+        assert_eq!(result.structured_content.as_ref().unwrap()["status"], json!("unknown"));
+        assert_eq!(result.structured_content.as_ref().unwrap()["stable"], json!(false));
         assert_eq!(
             result.structured_content.as_ref().unwrap()["predicates"][0]["status"],
             json!("unknown")

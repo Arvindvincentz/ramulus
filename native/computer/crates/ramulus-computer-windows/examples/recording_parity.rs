@@ -51,25 +51,16 @@ fn main() {
     }
 
     // 1. Stop to start clean (idempotent).
-    let _ = req(
-        &mut pipe,
-        r#"{"method":"call","name":"stop_recording","args":{}}"#,
-    );
+    let _ = req(&mut pipe, r#"{"method":"call","name":"stop_recording","args":{}}"#);
 
     // 2. get_recording_state — disabled.
-    let r1 = req(
-        &mut pipe,
-        r#"{"method":"call","name":"get_recording_state","args":{}}"#,
-    );
+    let r1 = req(&mut pipe, r#"{"method":"call","name":"get_recording_state","args":{}}"#);
     let t1 = extract_text(&serde_json::from_str(r1.trim()).unwrap());
     assert_eq!(t1, "✅ recording: disabled", "Disabled text wrong: {t1:?}");
     println!("get_recording_state disabled OK");
 
     // 3. start_recording without output_dir → must error.
-    let r2 = req(
-        &mut pipe,
-        r#"{"method":"call","name":"start_recording","args":{}}"#,
-    );
+    let r2 = req(&mut pipe, r#"{"method":"call","name":"start_recording","args":{}}"#);
     let e2 = extract_text(&serde_json::from_str(r2.trim()).unwrap());
     assert!(
         e2.to_lowercase().contains("output_dir") && e2.to_lowercase().contains("required"),
@@ -91,16 +82,10 @@ fn main() {
     );
     let t4 = extract_text(&serde_json::from_str(r4.trim()).unwrap());
     println!("Start resp: {t4:?}");
-    assert!(
-        t4.starts_with("✅ Recording started -> "),
-        "Start text wrong: {t4:?}"
-    );
+    assert!(t4.starts_with("✅ Recording started -> "), "Start text wrong: {t4:?}");
 
     // 5. get_recording_state — enabled.
-    let r5 = req(
-        &mut pipe,
-        r#"{"method":"call","name":"get_recording_state","args":{}}"#,
-    );
+    let r5 = req(&mut pipe, r#"{"method":"call","name":"get_recording_state","args":{}}"#);
     let t5 = extract_text(&serde_json::from_str(r5.trim()).unwrap());
     println!("State enabled: {t5:?}");
     assert!(
@@ -109,15 +94,9 @@ fn main() {
     );
 
     // 6. Stop.
-    let r6 = req(
-        &mut pipe,
-        r#"{"method":"call","name":"stop_recording","args":{}}"#,
-    );
+    let r6 = req(&mut pipe, r#"{"method":"call","name":"stop_recording","args":{}}"#);
     let t6 = extract_text(&serde_json::from_str(r6.trim()).unwrap());
-    assert!(
-        t6.starts_with("✅ Recording stopped."),
-        "Stop text wrong: {t6:?}"
-    );
+    assert!(t6.starts_with("✅ Recording stopped."), "Stop text wrong: {t6:?}");
 
     println!("\n✅ PASS: start_recording + stop_recording + get_recording_state");
 }

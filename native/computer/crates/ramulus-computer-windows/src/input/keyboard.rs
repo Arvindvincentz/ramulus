@@ -24,14 +24,12 @@ use std::time::{Duration, Instant};
 use windows::core::BOOL;
 use windows::Win32::Foundation::{FALSE, HWND, LPARAM, TRUE, WPARAM};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    MapVirtualKeyW, SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYBD_EVENT_FLAGS,
-    KEYEVENTF_EXTENDEDKEY, KEYEVENTF_KEYUP, KEYEVENTF_SCANCODE, KEYEVENTF_UNICODE, MAPVK_VK_TO_VSC,
-    VIRTUAL_KEY,
+    MapVirtualKeyW, SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYBD_EVENT_FLAGS, KEYEVENTF_EXTENDEDKEY,
+    KEYEVENTF_KEYUP, KEYEVENTF_SCANCODE, KEYEVENTF_UNICODE, MAPVK_VK_TO_VSC, VIRTUAL_KEY,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    EnumChildWindows, GetClassNameW, GetGUIThreadInfo, GetParent, GetWindowTextW,
-    GetWindowThreadProcessId, IsChild, PostMessageW, GUITHREADINFO, WM_CHAR, WM_KEYDOWN, WM_KEYUP,
-    WM_SYSKEYDOWN, WM_SYSKEYUP,
+    EnumChildWindows, GetClassNameW, GetGUIThreadInfo, GetParent, GetWindowTextW, GetWindowThreadProcessId, IsChild,
+    PostMessageW, GUITHREADINFO, WM_CHAR, WM_KEYDOWN, WM_KEYUP, WM_SYSKEYDOWN, WM_SYSKEYUP,
 };
 use windows::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, SetForegroundWindow};
 
@@ -95,8 +93,7 @@ fn class_name(hwnd: HWND) -> Option<String> {
 fn owning_exe_path(hwnd: HWND) -> Option<String> {
     use windows::Win32::Foundation::CloseHandle;
     use windows::Win32::System::Threading::{
-        OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_FORMAT,
-        PROCESS_QUERY_LIMITED_INFORMATION,
+        OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_FORMAT, PROCESS_QUERY_LIMITED_INFORMATION,
     };
 
     let mut pid: u32 = 0;
@@ -125,10 +122,7 @@ fn owning_exe_path(hwnd: HWND) -> Option<String> {
 /// Lowercased basename of an image path (`C:\Windows\System32\Notepad.EXE` ->
 /// `notepad.exe`).
 fn exe_basename_of(path: &str) -> String {
-    path.rsplit(['\\', '/'])
-        .next()
-        .unwrap_or(path)
-        .to_ascii_lowercase()
+    path.rsplit(['\\', '/']).next().unwrap_or(path).to_ascii_lowercase()
 }
 
 fn owning_exe_basename(hwnd: HWND) -> Option<String> {
@@ -199,8 +193,7 @@ pub fn has_xaml_descendant_window(hwnd: u64) -> bool {
 pub fn exe_path_routes_as_xaml(path: &str, has_xaml_descendant: impl FnOnce() -> bool) -> bool {
     let exe = exe_basename_of(path);
     exe_basename_is_xaml_host(&exe)
-        || (exe_basename_is_ambiguous_xaml_host(&exe)
-            && (is_packaged_exe_path(path) || has_xaml_descendant()))
+        || (exe_basename_is_ambiguous_xaml_host(&exe) && (is_packaged_exe_path(path) || has_xaml_descendant()))
 }
 
 /// Names a window as `<title> (<process>)` so a refusal says which foreign
@@ -229,11 +222,7 @@ fn foreign_foreground_error(actual: HWND, detail: &str) -> anyhow::Error {
 /// mechanism). See module docs + CUA-543 for the routing rationale.
 pub fn is_xaml_host_hwnd(hwnd: u64) -> bool {
     let h = HWND(hwnd as *mut _);
-    if class_name(h)
-        .as_deref()
-        .map(is_xaml_host_class)
-        .unwrap_or(false)
-    {
+    if class_name(h).as_deref().map(is_xaml_host_class).unwrap_or(false) {
         return true;
     }
     owning_exe_path(h)
@@ -293,10 +282,7 @@ fn focused_descendant(parent: HWND) -> Option<HWND> {
             continue;
         }
         let focused = info.hwndFocus;
-        if focused.0.is_null()
-            || focused == parent
-            || !unsafe { IsChild(parent, focused) }.as_bool()
-        {
+        if focused.0.is_null() || focused == parent || !unsafe { IsChild(parent, focused) }.as_bool() {
             continue;
         }
 
@@ -377,12 +363,7 @@ unsafe fn post_vk_keystroke(h: HWND, vk: VIRTUAL_KEY) -> Result<()> {
     let scan = MapVirtualKeyW(vk.0 as u32, MAPVK_VK_TO_VSC);
     let lp_down = 1u32 | (scan << 16);
     let lp_up = lp_down | (1u32 << 30) | (1u32 << 31);
-    PostMessageW(
-        Some(h),
-        WM_KEYDOWN,
-        WPARAM(vk.0 as usize),
-        LPARAM(lp_down as isize),
-    )?;
+    PostMessageW(Some(h), WM_KEYDOWN, WPARAM(vk.0 as usize), LPARAM(lp_down as isize))?;
     // Hold time between KEYDOWN and KEYUP — matches `post_key`'s pattern and
     // gives the target's message loop time to TranslateMessage the KEYDOWN
     // (which synthesizes WM_CHAR(0x0D)) and DispatchMessage the paragraph
@@ -391,12 +372,7 @@ unsafe fn post_vk_keystroke(h: HWND, vk: VIRTUAL_KEY) -> Result<()> {
     // next character — visible in the "ABC\nDEF\nGHI" repro as "ABC / DEF /
     // (gap) / HI".
     sleep(Duration::from_millis(KEY_DELAY_MS));
-    PostMessageW(
-        Some(h),
-        WM_KEYUP,
-        WPARAM(vk.0 as usize),
-        LPARAM(lp_up as isize),
-    )?;
+    PostMessageW(Some(h), WM_KEYUP, WPARAM(vk.0 as usize), LPARAM(lp_up as isize))?;
     Ok(())
 }
 
@@ -451,10 +427,7 @@ fn post_text_messages(h: HWND, text: &str, inter_char_ms: u64) -> Result<()> {
                 TextUnit::Return | TextUnit::Tab => {
                     unsafe {
                         match unit {
-                            TextUnit::Tab => post_vk_keystroke(
-                                h,
-                                windows::Win32::UI::Input::KeyboardAndMouse::VK_TAB,
-                            )?,
+                            TextUnit::Tab => post_vk_keystroke(h, windows::Win32::UI::Input::KeyboardAndMouse::VK_TAB)?,
                             _ => post_enter_keystroke(h)?,
                         }
                     }
@@ -496,9 +469,7 @@ fn post_text_messages(h: HWND, text: &str, inter_char_ms: u64) -> Result<()> {
             // posted characters: sent messages are serviced ahead of posted
             // ones. Give it time to drain the batch, so the backlog stays
             // bounded to one batch; the caller's read-back repairs the rest.
-            sleep(Duration::from_millis(
-                BATCH_DRAIN_MS_PER_UNIT * batch_len as u64,
-            ));
+            sleep(Duration::from_millis(BATCH_DRAIN_MS_PER_UNIT * batch_len as u64));
             since_barrier = 0;
         }
     }
@@ -517,9 +488,7 @@ const POST_CHUNK_UNITS: usize = 32;
 /// returns once the target has gone around its loop after everything posted
 /// so far. Bounded and best effort: a hung target just times out.
 fn wait_for_target_pump(h: HWND) {
-    use windows::Win32::UI::WindowsAndMessaging::{
-        SendMessageTimeoutW, SMTO_ABORTIFHUNG, SMTO_BLOCK, WM_NULL,
-    };
+    use windows::Win32::UI::WindowsAndMessaging::{SendMessageTimeoutW, SMTO_ABORTIFHUNG, SMTO_BLOCK, WM_NULL};
     for _ in 0..2 {
         let mut out = 0usize;
         let _ = unsafe {
@@ -616,12 +585,7 @@ fn post_key_messages(target: HWND, key: &str, modifiers: &[&str]) -> Result<()> 
         // Release modifiers (reverse order).
         for mvk in mod_vks.iter().rev() {
             let ms = MapVirtualKeyW(mvk.0 as u32, MAPVK_VK_TO_VSC);
-            PostMessageW(
-                Some(target),
-                up_msg,
-                WPARAM(mvk.0 as usize),
-                repeat_lp(ms, false, true),
-            )?;
+            PostMessageW(Some(target), up_msg, WPARAM(mvk.0 as usize), repeat_lp(ms, false, true))?;
         }
     }
     Ok(())
@@ -732,11 +696,7 @@ pub fn send_text_synthesized(hwnd: u64, text: &str) -> Result<()> {
 
 /// Foreground Unicode delivery with child focus established after exact
 /// top-level activation and before `SendInput`.
-pub fn send_text_synthesized_after_focus(
-    hwnd: u64,
-    text: &str,
-    focus: impl FnOnce() -> Result<()>,
-) -> Result<()> {
+pub fn send_text_synthesized_after_focus(hwnd: u64, text: &str, focus: impl FnOnce() -> Result<()>) -> Result<()> {
     send_text_synthesized_paced_after_focus(hwnd, text, type_pacing::DEFAULT_DELAY_MS, focus)
 }
 
@@ -815,8 +775,7 @@ pub fn send_text_synthesized_paced_after_focus(
                         // A stall with a foreign window in front is that window
                         // swallowing the input, not a slow target: name it.
                         let actual = GetForegroundWindow();
-                        if !foreground_matches_target_or_owned_window(ft, actual.0 as usize as u64)
-                        {
+                        if !foreground_matches_target_or_owned_window(ft, actual.0 as usize as u64) {
                             return Err(foreign_foreground_error(
                                 actual,
                                 &format!(
@@ -920,11 +879,7 @@ fn wait_for_thread_activation(foreground: HWND, timeout: Duration) -> bool {
     }
 }
 
-fn activation_not_processed_error(
-    target: HWND,
-    foreground: HWND,
-    operation: &str,
-) -> anyhow::Error {
+fn activation_not_processed_error(target: HWND, foreground: HWND, operation: &str) -> anyhow::Error {
     let (active, focus) = gui_thread_active_and_focus(foreground).unwrap_or_default();
     anyhow::anyhow!(
         "foreground_unavailable: HWND {:?} is foreground for {operation} but its thread did \
@@ -976,8 +931,7 @@ fn with_confirmed_foreground<T>(
         return Err(error);
     }
 
-    let Some(foreground_target) = crate::win32::capture_foreground_target(target.0 as usize as u64)
-    else {
+    let Some(foreground_target) = crate::win32::capture_foreground_target(target.0 as usize as u64) else {
         if !previous.0.is_null() && previous != target {
             let _ = unsafe { SetForegroundWindow(previous) };
         }
@@ -995,10 +949,7 @@ fn with_confirmed_foreground<T>(
         let deadline = Instant::now() + Duration::from_millis(250);
         let actual = loop {
             let actual = unsafe { GetForegroundWindow() };
-            if foreground_matches_target_or_owned_window(
-                foreground_target,
-                actual.0 as usize as u64,
-            ) {
+            if foreground_matches_target_or_owned_window(foreground_target, actual.0 as usize as u64) {
                 break actual;
             }
             if Instant::now() >= deadline {
@@ -1032,9 +983,7 @@ fn with_confirmed_foreground<T>(
     // Paced text already saw each unit read, so it skips the final drain.
     if result.is_ok() && turn != TypingTurn::Drained {
         turn = match attachment.as_ref() {
-            Some(attachment) if attachment.wait_for_drain(Duration::from_secs(2)) => {
-                TypingTurn::Drained
-            }
+            Some(attachment) if attachment.wait_for_drain(Duration::from_secs(2)) => TypingTurn::Drained,
             Some(attachment) => {
                 // Same evidence as a stalled text unit: whether the target
                 // thread still answers messages (busy in its own handler vs.
@@ -1133,8 +1082,7 @@ fn own_queue_status() -> u32 {
 /// window that wants it), and is counted in `misrouted_input`.
 fn pump_own_queue(pumped: &std::cell::Cell<u32>, misrouted_input: &std::cell::Cell<u32>) {
     use windows::Win32::UI::WindowsAndMessaging::{
-        DispatchMessageW, PeekMessageW, MSG, PM_REMOVE, WM_INPUT, WM_KEYFIRST, WM_KEYLAST,
-        WM_MOUSEFIRST, WM_MOUSELAST,
+        DispatchMessageW, PeekMessageW, MSG, PM_REMOVE, WM_INPUT, WM_KEYFIRST, WM_KEYLAST, WM_MOUSEFIRST, WM_MOUSELAST,
     };
     for _ in 0..64 {
         let mut msg = MSG::default();
@@ -1188,16 +1136,9 @@ impl SentMessageLog {
         use windows::Win32::System::Threading::GetCurrentThreadId;
         use windows::Win32::UI::WindowsAndMessaging::{SetWindowsHookExW, WH_CALLWNDPROC};
         SENT_MESSAGES.with(|log| log.borrow_mut().clear());
-        unsafe {
-            SetWindowsHookExW(
-                WH_CALLWNDPROC,
-                Some(record_sent_message),
-                None,
-                GetCurrentThreadId(),
-            )
-        }
-        .ok()
-        .map(Self)
+        unsafe { SetWindowsHookExW(WH_CALLWNDPROC, Some(record_sent_message), None, GetCurrentThreadId()) }
+            .ok()
+            .map(Self)
     }
 
     /// The most frequent sent messages, as `0xMSG to Class xN`.
@@ -1225,8 +1166,7 @@ impl Drop for SentMessageLog {
 /// The calling thread's COM apartment, for stall evidence.
 fn own_apartment() -> &'static str {
     use windows::Win32::System::Com::{
-        CoGetApartmentType, APTTYPE, APTTYPEQUALIFIER, APTTYPE_MAINSTA, APTTYPE_MTA, APTTYPE_NA,
-        APTTYPE_STA,
+        CoGetApartmentType, APTTYPE, APTTYPEQUALIFIER, APTTYPE_MAINSTA, APTTYPE_MTA, APTTYPE_NA, APTTYPE_STA,
     };
     let mut kind = APTTYPE(0);
     let mut qualifier = APTTYPEQUALIFIER(0);
@@ -1300,21 +1240,9 @@ impl InputQueueAttachment {
     /// message sent to it while attached, and whether the target thread
     /// answers a WM_NULL within 200 ms.
     fn stall_detail(&self, target: HWND) -> String {
-        use windows::Win32::UI::WindowsAndMessaging::{
-            SendMessageTimeoutW, SMTO_ABORTIFHUNG, WM_NULL,
-        };
-        let responsive = unsafe {
-            SendMessageTimeoutW(
-                target,
-                WM_NULL,
-                WPARAM(0),
-                LPARAM(0),
-                SMTO_ABORTIFHUNG,
-                200,
-                None,
-            )
-        }
-        .0 != 0;
+        use windows::Win32::UI::WindowsAndMessaging::{SendMessageTimeoutW, SMTO_ABORTIFHUNG, WM_NULL};
+        let responsive =
+            unsafe { SendMessageTimeoutW(target, WM_NULL, WPARAM(0), LPARAM(0), SMTO_ABORTIFHUNG, 200, None) }.0 != 0;
         let (active, focus) = gui_thread_active_and_focus(target).unwrap_or_default();
         let sent = if self.sent_log.is_some() {
             SentMessageLog::summary()
@@ -1330,18 +1258,10 @@ impl InputQueueAttachment {
             self.serviced.get(),
             self.pumped.get(),
             self.misrouted_input.get(),
-            if responsive {
-                "answered"
-            } else {
-                "did not answer"
-            },
+            if responsive { "answered" } else { "did not answer" },
             active.0,
             focus.0,
-            if caption_active(target) {
-                "active"
-            } else {
-                "inactive"
-            },
+            if caption_active(target) { "active" } else { "inactive" },
             self.queue_before,
             self.queue_attached,
             own_queue_status(),
@@ -1428,11 +1348,7 @@ fn sentinel_key_input(up: bool) -> INPUT {
             ki: KEYBDINPUT {
                 wVk: DRAIN_SENTINEL_VK,
                 wScan: 0,
-                dwFlags: if up {
-                    KEYEVENTF_KEYUP
-                } else {
-                    KEYBD_EVENT_FLAGS(0)
-                },
+                dwFlags: if up { KEYEVENTF_KEYUP } else { KEYBD_EVENT_FLAGS(0) },
                 time: 0,
                 dwExtraInfo: 0,
             },
@@ -1636,9 +1552,7 @@ enum Press {
 /// Kedmanee VK_3 types '-', and on AZERTY '3' needs Shift. Named keys and
 /// chords such as ctrl+s stay on their virtual keys.
 fn resolve_press(target: HWND, key: &str, modifiers: &[&str]) -> Result<Press> {
-    use windows::Win32::UI::Input::KeyboardAndMouse::{
-        GetKeyboardLayout, MapVirtualKeyExW, VkKeyScanExW,
-    };
+    use windows::Win32::UI::Input::KeyboardAndMouse::{GetKeyboardLayout, MapVirtualKeyExW, VkKeyScanExW};
     let mut chars = key.chars();
     if let (Some(ch), None, true) = (chars.next(), chars.next(), modifiers.is_empty()) {
         if !ch.is_control() {
@@ -1646,9 +1560,9 @@ fn resolve_press(target: HWND, key: &str, modifiers: &[&str]) -> Result<Press> {
             // "A" types what "a" types and does not add Shift.
             let ch = ch.to_ascii_lowercase();
             let hkl = unsafe { GetKeyboardLayout(GetWindowThreadProcessId(target, None)) };
-            let vk = u16::try_from(ch as u32).ok().and_then(|unit| {
-                crate::keycodes::unshifted_layout_key(unsafe { VkKeyScanExW(unit, hkl) })
-            });
+            let vk = u16::try_from(ch as u32)
+                .ok()
+                .and_then(|unit| crate::keycodes::unshifted_layout_key(unsafe { VkKeyScanExW(unit, hkl) }));
             return Ok(match vk {
                 Some(vk) => Press::Key {
                     vk: VIRTUAL_KEY(vk),
@@ -1709,13 +1623,9 @@ fn key_name_to_vk(key: &str) -> Result<VIRTUAL_KEY> {
         "numlock" => VK_NUMLOCK,
         _ => {
             // Single printable character.
-            let ch = key
-                .chars()
-                .next()
-                .ok_or_else(|| anyhow::anyhow!("Empty key name"))?;
+            let ch = key.chars().next().ok_or_else(|| anyhow::anyhow!("Empty key name"))?;
             // VkKeyScanW returns VK in low byte.
-            let vk_scan =
-                unsafe { windows::Win32::UI::Input::KeyboardAndMouse::VkKeyScanW(ch as u16) };
+            let vk_scan = unsafe { windows::Win32::UI::Input::KeyboardAndMouse::VkKeyScanW(ch as u16) };
             if vk_scan == -1i16 as u16 as i16 {
                 bail!("Unknown key: {key}");
             }
@@ -1764,21 +1674,13 @@ mod xaml_host_detection_tests {
             r"c:\program files\windowsapps\microsoft.windowscalculator_11.0_x64__8wekyb3d8bbwe\calculatorapp.exe"
         ));
         assert!(!is_packaged_exe_path(r"C:\Windows\System32\notepad.exe"));
-        assert!(!is_packaged_exe_path(
-            r"C:\Program Files\Notepad++\notepad++.exe"
-        ));
+        assert!(!is_packaged_exe_path(r"C:\Program Files\Notepad++\notepad++.exe"));
     }
 
     #[test]
     fn basename_extraction_handles_both_separators_and_case() {
-        assert_eq!(
-            exe_basename_of(r"C:\Windows\System32\Notepad.EXE"),
-            "notepad.exe"
-        );
-        assert_eq!(
-            exe_basename_of("C:/Windows/System32/notepad.exe"),
-            "notepad.exe"
-        );
+        assert_eq!(exe_basename_of(r"C:\Windows\System32\Notepad.EXE"), "notepad.exe");
+        assert_eq!(exe_basename_of("C:/Windows/System32/notepad.exe"), "notepad.exe");
         assert_eq!(exe_basename_of("notepad.exe"), "notepad.exe");
     }
 
@@ -1793,13 +1695,7 @@ mod xaml_host_detection_tests {
             assert!(is_xaml_host_class(cls), "{cls}");
         }
         // Classic Win32 top-level classes / child controls must NOT match.
-        for cls in [
-            "Notepad",
-            "Edit",
-            "msctls_statusbar32",
-            "MSPaintApp",
-            "Shell_TrayWnd",
-        ] {
+        for cls in ["Notepad", "Edit", "msctls_statusbar32", "MSPaintApp", "Shell_TrayWnd"] {
             assert!(!is_xaml_host_class(cls), "{cls}");
         }
     }
@@ -1807,7 +1703,8 @@ mod xaml_host_detection_tests {
     #[test]
     fn notepad_routes_as_xaml_only_with_corroboration() {
         let classic = r"C:\Windows\System32\notepad.exe";
-        let packaged = r"C:\Program Files\WindowsApps\Microsoft.WindowsNotepad_11.0_x64__8wekyb3d8bbwe\Notepad\Notepad.exe";
+        let packaged =
+            r"C:\Program Files\WindowsApps\Microsoft.WindowsNotepad_11.0_x64__8wekyb3d8bbwe\Notepad\Notepad.exe";
         assert!(!exe_path_routes_as_xaml(classic, || false));
         assert!(exe_path_routes_as_xaml(classic, || true));
         assert!(exe_path_routes_as_xaml(packaged, || false));
@@ -1815,10 +1712,7 @@ mod xaml_host_detection_tests {
             r"C:\Windows\SystemApps\SystemSettings.exe",
             || false
         ));
-        assert!(!exe_path_routes_as_xaml(
-            r"C:\Windows\System32\mspaint.exe",
-            || true
-        ));
+        assert!(!exe_path_routes_as_xaml(r"C:\Windows\System32\mspaint.exe", || true));
     }
 
     #[test]
@@ -1897,11 +1791,7 @@ mod text_unit_tests {
     fn tab_is_a_key_of_its_own() {
         assert!(matches!(
             text_units("a\tb").as_slice(),
-            [
-                TextUnit::Packet(0x61),
-                TextUnit::Tab,
-                TextUnit::Packet(0x62)
-            ]
+            [TextUnit::Packet(0x61), TextUnit::Tab, TextUnit::Packet(0x62)]
         ));
         for input in &unit_events(&TextUnit::Tab)[..2] {
             let flags = unsafe { input.Anonymous.ki.dwFlags };
@@ -1927,10 +1817,7 @@ mod text_unit_tests {
             assert!(batch.len() <= type_pacing::BATCH_UNITS);
             // A batch holds either one key or only packets, and ends on a
             // pair boundary.
-            let keys = batch
-                .iter()
-                .filter(|u| !matches!(u, TextUnit::Packet(_)))
-                .count();
+            let keys = batch.iter().filter(|u| !matches!(u, TextUnit::Packet(_))).count();
             assert!(keys == 0 || batch.len() == 1);
             if let Some(TextUnit::Packet(last)) = batch.last() {
                 assert!(!(0xD800..=0xDBFF).contains(last));
@@ -1949,10 +1836,7 @@ mod text_unit_tests {
     #[test]
     fn packet_events_are_unicode_then_sentinel() {
         let events = unit_events(&TextUnit::Packet(0x4E8C));
-        let keys: Vec<_> = events
-            .iter()
-            .map(|input| unsafe { input.Anonymous.ki })
-            .collect();
+        let keys: Vec<_> = events.iter().map(|input| unsafe { input.Anonymous.ki }).collect();
         assert_eq!(keys[0].wVk.0, 0);
         assert_eq!(keys[1].wVk.0, 0);
         assert_ne!(keys[0].dwFlags.0 & KEYEVENTF_UNICODE.0, 0);
@@ -2015,9 +1899,8 @@ mod type_text_bench {
     use windows::core::w;
     use windows::Win32::System::LibraryLoader::GetModuleHandleW;
     use windows::Win32::UI::WindowsAndMessaging::{
-        CreateWindowExW, DestroyWindow, DispatchMessageW, GetWindowTextLengthW, GetWindowTextW,
-        PeekMessageW, SetWindowTextW, TranslateMessage, MSG, PM_REMOVE, WINDOW_EX_STYLE,
-        WINDOW_STYLE, WS_POPUP,
+        CreateWindowExW, DestroyWindow, DispatchMessageW, GetWindowTextLengthW, GetWindowTextW, PeekMessageW,
+        SetWindowTextW, TranslateMessage, MSG, PM_REMOVE, WINDOW_EX_STYLE, WINDOW_STYLE, WS_POPUP,
     };
 
     /// An EDIT control with its own message pump on a worker thread.
@@ -2064,9 +1947,7 @@ mod type_text_bench {
                 }
                 let _ = DestroyWindow(hwnd);
             });
-            let hwnd = rx
-                .recv_timeout(Duration::from_secs(10))
-                .expect("EDIT control created");
+            let hwnd = rx.recv_timeout(Duration::from_secs(10)).expect("EDIT control created");
             Self {
                 hwnd: HWND(hwnd as *mut _),
                 stop,
@@ -2116,11 +1997,7 @@ mod type_text_bench {
                 let started = Instant::now();
                 post_type_text_with_delay(edit.hwnd.0 as u64, text, delay_ms).expect("post");
                 runs.push(started.elapsed().as_secs_f64() * 1000.0);
-                assert_eq!(
-                    edit.text(),
-                    text,
-                    "{label}: every character landed in order"
-                );
+                assert_eq!(edit.text(), text, "{label}: every character landed in order");
             }
             runs.sort_by(|a, b| a.total_cmp(b));
             eprintln!(
@@ -2153,8 +2030,8 @@ mod attached_wait_services_sent_messages {
     use windows::core::w;
     use windows::Win32::System::LibraryLoader::GetModuleHandleW;
     use windows::Win32::UI::WindowsAndMessaging::{
-        CreateWindowExW, DestroyWindow, DispatchMessageW, PeekMessageW, SendMessageTimeoutW, MSG,
-        PM_REMOVE, SMTO_NORMAL, WINDOW_EX_STYLE, WM_NULL, WS_POPUP,
+        CreateWindowExW, DestroyWindow, DispatchMessageW, PeekMessageW, SendMessageTimeoutW, MSG, PM_REMOVE,
+        SMTO_NORMAL, WINDOW_EX_STYLE, WM_NULL, WS_POPUP,
     };
 
     fn popup() -> HWND {
@@ -2201,9 +2078,7 @@ mod attached_wait_services_sent_messages {
                 None,
             )
             .0 != 0;
-            done_tx
-                .send((answered, started.elapsed()))
-                .expect("send result");
+            done_tx.send((answered, started.elapsed())).expect("send result");
             let mut msg = MSG::default();
             while PeekMessageW(&mut msg, None, 0, 0, PM_REMOVE).as_bool() {
                 DispatchMessageW(&msg);
@@ -2225,11 +2100,8 @@ mod attached_wait_services_sent_messages {
             attachment.idle(Duration::from_millis(5));
         };
         drop(attachment);
-        let (answered, elapsed) = result.unwrap_or_else(|| {
-            done_rx
-                .recv_timeout(Duration::from_secs(5))
-                .expect("target finished")
-        });
+        let (answered, elapsed) =
+            result.unwrap_or_else(|| done_rx.recv_timeout(Duration::from_secs(5)).expect("target finished"));
         target.join().expect("target thread");
         unsafe {
             let _ = DestroyWindow(own);
@@ -2255,8 +2127,8 @@ mod attached_wait_pumps_own_queue {
     use windows::Win32::System::LibraryLoader::GetModuleHandleW;
     use windows::Win32::System::Threading::GetCurrentThreadId;
     use windows::Win32::UI::WindowsAndMessaging::{
-        CreateWindowExW, DestroyWindow, DispatchMessageW, PeekMessageW, PostThreadMessageW, MSG,
-        PM_NOREMOVE, PM_REMOVE, WINDOW_EX_STYLE, WM_APP, WS_POPUP,
+        CreateWindowExW, DestroyWindow, DispatchMessageW, PeekMessageW, PostThreadMessageW, MSG, PM_NOREMOVE,
+        PM_REMOVE, WINDOW_EX_STYLE, WM_APP, WS_POPUP,
     };
 
     fn popup() -> HWND {
@@ -2309,16 +2181,12 @@ mod attached_wait_pumps_own_queue {
             .expect("post to the driver thread");
         attachment.idle(Duration::ZERO);
         let mut msg = MSG::default();
-        let left =
-            unsafe { PeekMessageW(&mut msg, None, WM_APP + 7, WM_APP + 7, PM_NOREMOVE) }.as_bool();
+        let left = unsafe { PeekMessageW(&mut msg, None, WM_APP + 7, WM_APP + 7, PM_NOREMOVE) }.as_bool();
         let pumped = attachment.pumped.get() - before;
         drop(attachment);
         let _ = stop.send(());
         join.join().expect("target thread");
-        assert!(
-            !left,
-            "the attached wait left a message queued for the driver thread"
-        );
+        assert!(!left, "the attached wait left a message queued for the driver thread");
         assert!(pumped >= 1, "the attached wait retrieved nothing");
     }
 
@@ -2340,10 +2208,7 @@ mod attached_wait_pumps_own_queue {
         let _ = stop.send(());
         join.join().expect("target thread");
         assert_eq!(misrouted, 1);
-        assert!(
-            !read,
-            "a sentinel toggle cannot prove the target read input"
-        );
+        assert!(!read, "a sentinel toggle cannot prove the target read input");
     }
 }
 
@@ -2352,9 +2217,7 @@ mod thread_activation_tests {
     use super::*;
     use windows::core::w;
     use windows::Win32::System::LibraryLoader::GetModuleHandleW;
-    use windows::Win32::UI::WindowsAndMessaging::{
-        CreateWindowExW, DestroyWindow, WINDOW_EX_STYLE, WS_POPUP,
-    };
+    use windows::Win32::UI::WindowsAndMessaging::{CreateWindowExW, DestroyWindow, WINDOW_EX_STYLE, WS_POPUP};
 
     #[test]
     fn a_window_its_thread_has_not_activated_is_not_ready_for_attachment() {
@@ -2403,22 +2266,16 @@ mod busy_target_activation_tests {
     use windows::Win32::System::Threading::GetCurrentThreadId;
     use windows::Win32::UI::Input::KeyboardAndMouse::{SetActiveWindow, SetFocus};
     use windows::Win32::UI::WindowsAndMessaging::{
-        CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetMessageW,
-        PostQuitMessage, PostThreadMessageW, RegisterClassW, TranslateMessage, MSG,
-        WINDOW_EX_STYLE, WM_APP, WM_CLOSE, WM_DESTROY, WM_QUIT, WNDCLASSW, WS_OVERLAPPEDWINDOW,
-        WS_VISIBLE,
+        CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetMessageW, PostQuitMessage,
+        PostThreadMessageW, RegisterClassW, TranslateMessage, MSG, WINDOW_EX_STYLE, WM_APP, WM_CLOSE, WM_DESTROY,
+        WM_QUIT, WNDCLASSW, WS_OVERLAPPEDWINDOW, WS_VISIBLE,
     };
 
     const WM_BUSY: u32 = WM_APP + 1;
     const WM_SELF_ACTIVATE: u32 = WM_APP + 2;
     static TYPED: Mutex<Vec<u16>> = Mutex::new(Vec::new());
 
-    unsafe extern "system" fn window_proc(
-        hwnd: HWND,
-        msg: u32,
-        wparam: WPARAM,
-        lparam: LPARAM,
-    ) -> LRESULT {
+    unsafe extern "system" fn window_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
         match msg {
             WM_CHAR => {
                 TYPED.lock().unwrap().push(wparam.0 as u16);
@@ -2510,8 +2367,7 @@ mod busy_target_activation_tests {
         }
 
         fn block(&self) {
-            unsafe { PostThreadMessageW(self.thread_id, WM_BUSY, WPARAM(0), LPARAM(0)) }
-                .expect("post busy");
+            unsafe { PostThreadMessageW(self.thread_id, WM_BUSY, WPARAM(0), LPARAM(0)) }.expect("post busy");
             self.busy
                 .recv_timeout(Duration::from_secs(5))
                 .expect("ui thread blocked");

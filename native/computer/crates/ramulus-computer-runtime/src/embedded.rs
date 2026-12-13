@@ -10,9 +10,7 @@ use ramulus_computer_contract::{
     CAPABILITY_VERSION, CONTRACT_VERSION, MCP_PROTOCOL_VERSION, TOOLS_LIST_SCHEMA_VERSION,
 };
 use ramulus_computer_core::daemon::{request_daemon_metadata, DaemonMetadata};
-use ramulus_computer_core::input_pacing::{
-    CLICK_GAP_ENV, MOUSE_PRIMER_ENV, MULTI_CLICK_GAP_ENV, WEBKIT_SETTLE_ENV,
-};
+use ramulus_computer_core::input_pacing::{CLICK_GAP_ENV, MOUSE_PRIMER_ENV, MULTI_CLICK_GAP_ENV, WEBKIT_SETTLE_ENV};
 use ramulus_computer_core::key_pacing::KEY_GAP_ENV;
 use ramulus_computer_core::step_pacing::BATCH_PACING_ENV;
 use ramulus_computer_core::window_observation::{WINDOW_CHANGE_POLL_ENV, WINDOW_CHANGE_TIMEOUT_ENV};
@@ -289,8 +287,7 @@ impl DaemonProcess {
                 self.child.wait().await.ok()
             }
         };
-        self.finish_stderr(status.as_ref().and_then(ExitStatus::code))
-            .await;
+        self.finish_stderr(status.as_ref().and_then(ExitStatus::code)).await;
         status
     }
 
@@ -303,13 +300,9 @@ impl DaemonProcess {
                 reason: format!("wait for embedded daemon: {error}"),
             }),
             Err(_) => match self.child.start_kill() {
-                Ok(()) => self
-                    .child
-                    .wait()
-                    .await
-                    .map_err(|error| EmbeddedDriverError::Lifecycle {
-                        reason: format!("reap force-killed embedded daemon: {error}"),
-                    }),
+                Ok(()) => self.child.wait().await.map_err(|error| EmbeddedDriverError::Lifecycle {
+                    reason: format!("reap force-killed embedded daemon: {error}"),
+                }),
                 Err(error) => Err(EmbeddedDriverError::Lifecycle {
                     reason: format!("force-kill embedded daemon: {error}"),
                 }),
@@ -341,16 +334,12 @@ struct StopTransitionGuard {
 
 impl StopTransitionGuard {
     fn running_mut(&mut self) -> &mut RunningProcess {
-        self.running
-            .as_mut()
-            .expect("stop transition must own its process")
+        self.running.as_mut().expect("stop transition must own its process")
     }
 
     fn disarm(&mut self) -> RunningProcess {
         self.armed = false;
-        self.running
-            .take()
-            .expect("stop transition must own its process")
+        self.running.take().expect("stop transition must own its process")
     }
 }
 
@@ -403,10 +392,7 @@ impl Drop for StartupTransitionGuard {
     }
 }
 impl EmbeddedCuaDriverHost {
-    pub fn new(
-        binary_path: String,
-        host_bundle_id: String,
-    ) -> Result<Arc<Self>, EmbeddedDriverError> {
+    pub fn new(binary_path: String, host_bundle_id: String) -> Result<Arc<Self>, EmbeddedDriverError> {
         Self::with_options(EmbeddedDriverHostOptions {
             binary_path,
             host_bundle_id,
@@ -425,9 +411,7 @@ impl EmbeddedCuaDriverHost {
             capture_stderr: false,
         })
     }
-    pub fn with_options(
-        options: EmbeddedDriverHostOptions,
-    ) -> Result<Arc<Self>, EmbeddedDriverError> {
+    pub fn with_options(options: EmbeddedDriverHostOptions) -> Result<Arc<Self>, EmbeddedDriverError> {
         Ok(Arc::new(Self {
             options: validate_options(options)?,
             inner: Mutex::new(HostInner {
@@ -491,10 +475,7 @@ impl EmbeddedCuaDriverHost {
                 }
             };
             if let Some((generation, cancel, diagnostics)) = transition {
-                return self
-                    .clone()
-                    .perform_start(generation, cancel, diagnostics)
-                    .await;
+                return self.clone().perform_start(generation, cancel, diagnostics).await;
             }
             notified.await;
         }
@@ -543,10 +524,7 @@ impl EmbeddedCuaDriverHost {
         self.start().await
     }
 
-    pub async fn wait_for_exit(
-        self: Arc<Self>,
-        generation: String,
-    ) -> Result<EmbeddedDriverExit, EmbeddedDriverError> {
+    pub async fn wait_for_exit(self: Arc<Self>, generation: String) -> Result<EmbeddedDriverExit, EmbeddedDriverError> {
         if let Some(outcome) = self.exit_outcome(&generation) {
             return outcome;
         }
@@ -563,11 +541,7 @@ impl EmbeddedCuaDriverHost {
                 }
             }
         });
-        match watcher
-            .join_next()
-            .await
-            .expect("exit wait must own its watcher")
-        {
+        match watcher.join_next().await.expect("exit wait must own its watcher") {
             Ok(outcome) => outcome,
             Err(error) => Err(EmbeddedDriverError::Lifecycle {
                 reason: format!("embedded daemon exit watcher failed: {error}"),
@@ -578,10 +552,7 @@ impl EmbeddedCuaDriverHost {
 
 impl EmbeddedCuaDriverHost {
     /// The settled result of waiting on `generation`, or `None` while it is live.
-    fn exit_outcome(
-        &self,
-        generation: &str,
-    ) -> Option<Result<EmbeddedDriverExit, EmbeddedDriverError>> {
+    fn exit_outcome(&self, generation: &str) -> Option<Result<EmbeddedDriverExit, EmbeddedDriverError>> {
         let mut inner = self.inner.lock().unwrap();
         self.refresh_exit_locked(&mut inner);
         if let Some(exit) = &inner.last_exit {
@@ -591,12 +562,9 @@ impl EmbeddedCuaDriverHost {
         }
         let still_live = match &inner.phase {
             HostPhase::Starting {
-                generation: current,
-                ..
+                generation: current, ..
             }
-            | HostPhase::Stopping {
-                generation: current,
-            } => current == generation,
+            | HostPhase::Stopping { generation: current } => current == generation,
             HostPhase::Ready(running) => running.connection.generation == generation,
             HostPhase::Stopped => false,
         };
@@ -646,41 +614,26 @@ impl EmbeddedCuaDriverHost {
         for variable in safe_environment(&self.options.environment) {
             command.env(variable.name, variable.value);
         }
-        command.env(
-            "RAMULUS_COMPUTER_EMBEDDED_HOST_PID",
-            std::process::id().to_string(),
-        );
+        command.env("RAMULUS_COMPUTER_EMBEDDED_HOST_PID", std::process::id().to_string());
 
-        let mut child = command
-            .spawn()
-            .map_err(|error| EmbeddedDriverError::Spawn {
-                binary_path: self.options.binary_path.clone(),
-                reason: error.to_string(),
-            })?;
+        let mut child = command.spawn().map_err(|error| EmbeddedDriverError::Spawn {
+            binary_path: self.options.binary_path.clone(),
+            reason: error.to_string(),
+        })?;
         let pid = child.id().ok_or_else(|| EmbeddedDriverError::Spawn {
             binary_path: self.options.binary_path.clone(),
             reason: "spawned process has no pid".into(),
         })?;
-        let liveness = child
-            .stdin
-            .take()
-            .ok_or_else(|| EmbeddedDriverError::Spawn {
-                binary_path: self.options.binary_path.clone(),
-                reason: "failed to create parent-liveness stdin pipe".into(),
-            })?;
+        let liveness = child.stdin.take().ok_or_else(|| EmbeddedDriverError::Spawn {
+            binary_path: self.options.binary_path.clone(),
+            reason: "failed to create parent-liveness stdin pipe".into(),
+        })?;
         let stderr_pump = if let Some(diagnostics) = diagnostics.clone() {
-            let stderr = child
-                .stderr
-                .take()
-                .ok_or_else(|| EmbeddedDriverError::Spawn {
-                    binary_path: self.options.binary_path.clone(),
-                    reason: "failed to capture embedded daemon stderr".into(),
-                })?;
-            Some(spawn_stderr_pump(
-                stderr,
-                diagnostics,
-                self.options.inherit_stderr,
-            ))
+            let stderr = child.stderr.take().ok_or_else(|| EmbeddedDriverError::Spawn {
+                binary_path: self.options.binary_path.clone(),
+                reason: "failed to capture embedded daemon stderr".into(),
+            })?;
+            Some(spawn_stderr_pump(stderr, diagnostics, self.options.inherit_stderr))
         } else {
             None
         };
@@ -697,18 +650,15 @@ impl EmbeddedCuaDriverHost {
                 process.terminate().await;
                 return Err(EmbeddedDriverError::StartupCancelled);
             }
-            if let Some(status) =
-                process
-                    .child
-                    .try_wait()
-                    .map_err(|error| EmbeddedDriverError::Lifecycle {
-                        reason: format!("inspect startup child: {error}"),
-                    })?
+            if let Some(status) = process
+                .child
+                .try_wait()
+                .map_err(|error| EmbeddedDriverError::Lifecycle {
+                    reason: format!("inspect startup child: {error}"),
+                })?
             {
                 process.finish_stderr(status.code()).await;
-                return Err(EmbeddedDriverError::ExitedBeforeReady {
-                    code: status.code(),
-                });
+                return Err(EmbeddedDriverError::ExitedBeforeReady { code: status.code() });
             }
             if tokio::time::Instant::now() >= deadline {
                 process.terminate().await;
@@ -720,12 +670,7 @@ impl EmbeddedCuaDriverHost {
             if endpoint_may_be_ready(&socket_path) {
                 let path = socket_path.clone();
                 let attempt = tokio::task::spawn_blocking(move || request_daemon_metadata(&path));
-                match tokio::time::timeout(
-                    Duration::from_millis(HANDSHAKE_ATTEMPT_TIMEOUT_MS),
-                    attempt,
-                )
-                .await
-                {
+                match tokio::time::timeout(Duration::from_millis(HANDSHAKE_ATTEMPT_TIMEOUT_MS), attempt).await {
                     Ok(Ok(Ok(metadata))) => break metadata,
                     Ok(Ok(Err(_))) => {}
                     Ok(Err(join_error)) => {
@@ -809,10 +754,7 @@ impl EmbeddedCuaDriverHost {
         Ok(connection)
     }
 
-    async fn finish_stop(
-        self: Arc<Self>,
-        running: RunningProcess,
-    ) -> Result<(), EmbeddedDriverError> {
+    async fn finish_stop(self: Arc<Self>, running: RunningProcess) -> Result<(), EmbeddedDriverError> {
         let mut transition_guard = StopTransitionGuard {
             host: self.clone(),
             running: Some(running),
@@ -892,10 +834,7 @@ impl EmbeddedCuaDriverHost {
         match phase {
             HostPhase::Ready(mut running) => match running.process.child.try_wait() {
                 Ok(Some(status)) => {
-                    cleanup_owned_endpoint(
-                        &running.connection.socket_path,
-                        &running.endpoint_identity,
-                    );
+                    cleanup_owned_endpoint(&running.connection.socket_path, &running.endpoint_identity);
                     inner.last_exit = Some(EmbeddedDriverExit {
                         generation: running.connection.generation,
                         code: status.code(),
@@ -924,9 +863,7 @@ impl Drop for EmbeddedCuaDriverHost {
     }
 }
 
-fn validate_options(
-    options: EmbeddedDriverHostOptions,
-) -> Result<ValidatedOptions, EmbeddedDriverError> {
+fn validate_options(options: EmbeddedDriverHostOptions) -> Result<ValidatedOptions, EmbeddedDriverError> {
     if options.binary_path.trim().is_empty() {
         return configuration_error("binary_path must not be empty");
     }
@@ -940,36 +877,25 @@ fn validate_options(
             .chars()
             .any(|character| character.is_control() || character.is_whitespace())
     {
-        return configuration_error(
-            "host_bundle_id must be 1-255 non-whitespace, non-control characters",
-        );
+        return configuration_error("host_bundle_id must be 1-255 non-whitespace, non-control characters");
     }
-    let startup_timeout_ms = options
-        .startup_timeout_ms
-        .unwrap_or(DEFAULT_STARTUP_TIMEOUT_MS);
-    let shutdown_timeout_ms = options
-        .shutdown_timeout_ms
-        .unwrap_or(DEFAULT_SHUTDOWN_TIMEOUT_MS);
+    let startup_timeout_ms = options.startup_timeout_ms.unwrap_or(DEFAULT_STARTUP_TIMEOUT_MS);
+    let shutdown_timeout_ms = options.shutdown_timeout_ms.unwrap_or(DEFAULT_SHUTDOWN_TIMEOUT_MS);
     if startup_timeout_ms == 0 || shutdown_timeout_ms == 0 {
         return configuration_error("startup and shutdown timeouts must be positive");
     }
-    let permission_mode = options
-        .permission_mode
-        .unwrap_or(EmbeddedPermissionMode::Standard);
+    let permission_mode = options.permission_mode.unwrap_or(EmbeddedPermissionMode::Standard);
     if options.capability_manifest_path.is_some()
         && options.session_policy_path.is_some()
         && options.capability_manifest_path != options.session_policy_path
     {
-        return configuration_error(
-            "capability_manifest_path conflicts with deprecated session_policy_path",
-        );
+        return configuration_error("capability_manifest_path conflicts with deprecated session_policy_path");
     }
     let capability_manifest_path = options
         .capability_manifest_path
         .clone()
         .or_else(|| options.session_policy_path.clone());
-    let capability_manifest_approved =
-        options.approve_capability_manifest || options.approve_session_policy;
+    let capability_manifest_approved = options.approve_capability_manifest || options.approve_session_policy;
     let manifest_configured = capability_manifest_path
         .as_deref()
         .is_some_and(|path| !path.trim().is_empty());
@@ -977,16 +903,12 @@ fn validate_options(
         return configuration_error("capability manifest path must not be empty");
     }
     if manifest_configured != capability_manifest_approved {
-        return configuration_error(
-            "capability manifest path and approval acknowledgement must be supplied together",
-        );
+        return configuration_error("capability manifest path and approval acknowledgement must be supplied together");
     }
     match permission_mode {
         EmbeddedPermissionMode::Standard => {
             if options.dangerously_bypass_approvals {
-                return configuration_error(
-                    "dangerously_bypass_approvals is valid only in unrestricted mode",
-                );
+                return configuration_error("dangerously_bypass_approvals is valid only in unrestricted mode");
             }
         }
         EmbeddedPermissionMode::Bounded => {
@@ -999,9 +921,7 @@ fn validate_options(
         }
         EmbeddedPermissionMode::Unrestricted => {
             if !options.dangerously_bypass_approvals {
-                return configuration_error(
-                    "unrestricted mode requires dangerously_bypass_approvals=true",
-                );
+                return configuration_error("unrestricted mode requires dangerously_bypass_approvals=true");
             }
         }
     }
@@ -1038,9 +958,7 @@ fn validate_options(
 }
 
 fn configuration_error<T>(reason: impl Into<String>) -> Result<T, EmbeddedDriverError> {
-    Err(EmbeddedDriverError::Configuration {
-        reason: reason.into(),
-    })
+    Err(EmbeddedDriverError::Configuration { reason: reason.into() })
 }
 
 pub(crate) fn allowed_environment_name(name: &str) -> bool {
@@ -1109,9 +1027,7 @@ pub(crate) fn inherited_managed_environment_name(name: &str) -> bool {
     )
 }
 
-pub(crate) fn safe_environment(
-    overrides: &[EmbeddedEnvironmentVariable],
-) -> Vec<EmbeddedEnvironmentVariable> {
+pub(crate) fn safe_environment(overrides: &[EmbeddedEnvironmentVariable]) -> Vec<EmbeddedEnvironmentVariable> {
     merge_safe_environment(std::env::vars(), overrides)
 }
 
@@ -1184,9 +1100,7 @@ fn validate_metadata(
     } else {
         None
     };
-    mismatch.map_or(Ok(()), |reason| {
-        Err(EmbeddedDriverError::IncompatibleDaemon { reason })
-    })
+    mismatch.map_or(Ok(()), |reason| Err(EmbeddedDriverError::IncompatibleDaemon { reason }))
 }
 
 fn default_socket_path(generation: &str) -> String {
@@ -1216,9 +1130,7 @@ fn validate_socket_path(socket_path: &str) -> Result<(), EmbeddedDriverError> {
             return configuration_error("Unix socket_path must be absolute");
         }
         if socket_path.len() >= 104 {
-            return configuration_error(
-                "socket_path exceeds the portable Unix socket length limit",
-            );
+            return configuration_error("socket_path exceeds the portable Unix socket length limit");
         }
     }
     #[cfg(target_os = "windows")]
@@ -1241,12 +1153,11 @@ fn prepare_endpoint(socket_path: &str) -> Result<(), EmbeddedDriverError> {
                         reason: "a process is already accepting connections".into(),
                     });
                 }
-                let current = std::fs::symlink_metadata(socket_path).map_err(|error| {
-                    EmbeddedDriverError::EndpointConflict {
+                let current =
+                    std::fs::symlink_metadata(socket_path).map_err(|error| EmbeddedDriverError::EndpointConflict {
                         path: socket_path.into(),
                         reason: format!("stale socket changed during preflight: {error}"),
-                    }
-                })?;
+                    })?;
                 if !current.file_type().is_socket()
                     || current.dev() != metadata.dev()
                     || current.ino() != metadata.ino()
@@ -1256,11 +1167,9 @@ fn prepare_endpoint(socket_path: &str) -> Result<(), EmbeddedDriverError> {
                         reason: "stale socket identity changed during preflight".into(),
                     });
                 }
-                std::fs::remove_file(socket_path).map_err(|error| {
-                    EmbeddedDriverError::EndpointConflict {
-                        path: socket_path.into(),
-                        reason: format!("cannot remove stale socket: {error}"),
-                    }
+                std::fs::remove_file(socket_path).map_err(|error| EmbeddedDriverError::EndpointConflict {
+                    path: socket_path.into(),
+                    reason: format!("cannot remove stale socket: {error}"),
                 })?;
             }
             Ok(_) => {
@@ -1291,12 +1200,10 @@ fn prepare_endpoint(socket_path: &str) -> Result<(), EmbeddedDriverError> {
 fn endpoint_may_be_ready(socket_path: &str) -> bool {
     #[cfg(unix)]
     {
-        std::fs::symlink_metadata(socket_path)
-            .ok()
-            .is_some_and(|metadata| {
-                use std::os::unix::fs::FileTypeExt as _;
-                metadata.file_type().is_socket()
-            })
+        std::fs::symlink_metadata(socket_path).ok().is_some_and(|metadata| {
+            use std::os::unix::fs::FileTypeExt as _;
+            metadata.file_type().is_socket()
+        })
     }
     #[cfg(target_os = "windows")]
     {
@@ -1313,10 +1220,8 @@ fn capture_endpoint_identity(socket_path: &str) -> Result<EndpointIdentity, Embe
     #[cfg(unix)]
     {
         use std::os::unix::fs::{FileTypeExt as _, MetadataExt as _, PermissionsExt as _};
-        let metadata = std::fs::symlink_metadata(socket_path).map_err(|error| {
-            EmbeddedDriverError::Lifecycle {
-                reason: format!("inspect embedded socket after readiness: {error}"),
-            }
+        let metadata = std::fs::symlink_metadata(socket_path).map_err(|error| EmbeddedDriverError::Lifecycle {
+            reason: format!("inspect embedded socket after readiness: {error}"),
         })?;
         if !metadata.file_type().is_socket() || metadata.permissions().mode() & 0o777 != 0o600 {
             return Err(EmbeddedDriverError::Lifecycle {
@@ -1389,11 +1294,7 @@ fn spawn_stderr_pump(
     }
 }
 
-fn capture_and_queue_stderr(
-    diagnostics: &SharedDiagnostics,
-    bytes: &[u8],
-    tee_sender: Option<&mpsc::Sender<Vec<u8>>>,
-) {
+fn capture_and_queue_stderr(diagnostics: &SharedDiagnostics, bytes: &[u8], tee_sender: Option<&mpsc::Sender<Vec<u8>>>) {
     diagnostics.lock().unwrap().append(bytes);
     if let Some(sender) = tee_sender {
         // Diagnostics must keep draining even if inherited stderr is blocked.
@@ -1491,8 +1392,7 @@ mod tests {
 
     #[test]
     fn no_overlay_is_opt_in_on_the_owned_daemon() {
-        let default_host =
-            EmbeddedCuaDriverHost::with_options(options(EmbeddedPermissionMode::Standard)).unwrap();
+        let default_host = EmbeddedCuaDriverHost::with_options(options(EmbeddedPermissionMode::Standard)).unwrap();
         assert!(!default_host
             .serve_args("/tmp/cua-default.sock")
             .contains(&"--no-overlay".into()));
@@ -1521,9 +1421,7 @@ mod tests {
         assert!(!allowed_environment_name("RAMULUS_COMPUTER_PERMISSION_MODE"));
         assert!(!allowed_environment_name("LD_PRELOAD"));
         assert!(!allowed_environment_name("NODE_OPTIONS"));
-        assert!(allowed_environment_name(
-            "RAMULUS_COMPUTER_WINDOW_CHANGE_TIMEOUT_MS"
-        ));
+        assert!(allowed_environment_name("RAMULUS_COMPUTER_WINDOW_CHANGE_TIMEOUT_MS"));
         assert!(allowed_environment_name("RAMULUS_COMPUTER_WINDOW_CHANGE_POLL_MS"));
     }
 
@@ -1593,12 +1491,12 @@ mod tests {
             ("CUA_TELEMETRY_ENABLED".into(), "true".into()),
         ];
         let values = merge_safe_environment(inherited.clone(), &[]);
-        assert!(values.iter().any(|variable| {
-            variable.name == "RAMULUS_COMPUTER_TELEMETRY_ENABLED" && variable.value == "1"
-        }));
-        assert!(values.iter().any(|variable| {
-            variable.name == "CUA_TELEMETRY_ENABLED" && variable.value == "true"
-        }));
+        assert!(values
+            .iter()
+            .any(|variable| { variable.name == "RAMULUS_COMPUTER_TELEMETRY_ENABLED" && variable.value == "1" }));
+        assert!(values
+            .iter()
+            .any(|variable| { variable.name == "CUA_TELEMETRY_ENABLED" && variable.value == "true" }));
 
         let values = merge_safe_environment(
             inherited,
@@ -1614,12 +1512,12 @@ mod tests {
             ],
         );
 
-        assert!(values.iter().any(|variable| {
-            variable.name == "RAMULUS_COMPUTER_TELEMETRY_ENABLED" && variable.value == "0"
-        }));
-        assert!(values.iter().any(|variable| {
-            variable.name == "CUA_TELEMETRY_ENABLED" && variable.value == "false"
-        }));
+        assert!(values
+            .iter()
+            .any(|variable| { variable.name == "RAMULUS_COMPUTER_TELEMETRY_ENABLED" && variable.value == "0" }));
+        assert!(values
+            .iter()
+            .any(|variable| { variable.name == "CUA_TELEMETRY_ENABLED" && variable.value == "false" }));
     }
 
     #[test]
@@ -1629,9 +1527,9 @@ mod tests {
 
         let inherited = [("RAMULUS_COMPUTER_UPDATE_CHECK".into(), "1".into())];
         let values = merge_safe_environment(inherited.clone(), &[]);
-        assert!(values.iter().any(|variable| {
-            variable.name == "RAMULUS_COMPUTER_UPDATE_CHECK" && variable.value == "1"
-        }));
+        assert!(values
+            .iter()
+            .any(|variable| { variable.name == "RAMULUS_COMPUTER_UPDATE_CHECK" && variable.value == "1" }));
 
         let values = merge_safe_environment(
             inherited,
@@ -1640,9 +1538,9 @@ mod tests {
                 value: "false".into(),
             }],
         );
-        assert!(values.iter().any(|variable| {
-            variable.name == "RAMULUS_COMPUTER_UPDATE_CHECK" && variable.value == "false"
-        }));
+        assert!(values
+            .iter()
+            .any(|variable| { variable.name == "RAMULUS_COMPUTER_UPDATE_CHECK" && variable.value == "false" }));
     }
 
     #[test]
@@ -1653,10 +1551,7 @@ mod tests {
         let values = merge_safe_environment(
             [
                 ("Path".into(), "inherited-path".into()),
-                (
-                    "ramulus_computer_disable_unrestricted".into(),
-                    "inherited-lock".into(),
-                ),
+                ("ramulus_computer_disable_unrestricted".into(), "inherited-lock".into()),
             ],
             &[
                 EmbeddedEnvironmentVariable {
@@ -1675,9 +1570,7 @@ mod tests {
         assert!(values.iter().any(|variable| {
             variable.name == "RAMULUS_COMPUTER_DISABLE_UNRESTRICTED" && variable.value == "inherited-lock"
         }));
-        assert!(!values
-            .iter()
-            .any(|variable| variable.value == "forged-lock"));
+        assert!(!values.iter().any(|variable| variable.value == "forged-lock"));
     }
 
     #[test]
@@ -1722,10 +1615,7 @@ mod tests {
                 ("WAYLAND_DISPLAY".into(), "wayland-7".into()),
                 ("XDG_RUNTIME_DIR".into(), "/run/user/1000".into()),
                 ("XDG_SESSION_TYPE".into(), "wayland".into()),
-                (
-                    "DBUS_SESSION_BUS_ADDRESS".into(),
-                    "unix:path=/run/user/1000/bus".into(),
-                ),
+                ("DBUS_SESSION_BUS_ADDRESS".into(), "unix:path=/run/user/1000/bus".into()),
                 ("AT_SPI_BUS_ADDRESS".into(), "must-not-leak".into()),
             ],
             &[],
@@ -1741,9 +1631,7 @@ mod tests {
                 .iter()
                 .any(|variable| variable.name == name && variable.value == value));
         }
-        assert!(!values
-            .iter()
-            .any(|variable| variable.name == "AT_SPI_BUS_ADDRESS"));
+        assert!(!values.iter().any(|variable| variable.name == "AT_SPI_BUS_ADDRESS"));
     }
 
     #[test]
@@ -1804,10 +1692,7 @@ mod tests {
         let file = directory.path().join("important.txt");
         std::fs::write(&file, "keep").unwrap();
         let error = prepare_endpoint(file.to_str().unwrap()).unwrap_err();
-        assert!(matches!(
-            error,
-            EmbeddedDriverError::EndpointConflict { .. }
-        ));
+        assert!(matches!(error, EmbeddedDriverError::EndpointConflict { .. }));
         assert_eq!(std::fs::read_to_string(file).unwrap(), "keep");
     }
 
@@ -1823,19 +1708,11 @@ mod tests {
     #[cfg(unix)]
     #[tokio::test]
     async fn cancelled_stop_resets_state_and_cleans_its_endpoint() {
-        let host = EmbeddedCuaDriverHost::new(
-            "/example/cua-driver".into(),
-            "com.example.cancel-stop".into(),
-        )
-        .unwrap();
+        let host = EmbeddedCuaDriverHost::new("/example/cua-driver".into(), "com.example.cancel-stop".into()).unwrap();
         let directory = crate::socket_tempdir();
         let socket_path = directory.path().join("driver.sock");
         let listener = std::os::unix::net::UnixListener::bind(&socket_path).unwrap();
-        std::fs::set_permissions(
-            &socket_path,
-            std::os::unix::fs::PermissionsExt::from_mode(0o600),
-        )
-        .unwrap();
+        std::fs::set_permissions(&socket_path, std::os::unix::fs::PermissionsExt::from_mode(0o600)).unwrap();
         let endpoint_identity = capture_endpoint_identity(socket_path.to_str().unwrap()).unwrap();
 
         let mut child = Command::new("/bin/sh");
@@ -1907,11 +1784,7 @@ mod tests {
         let socket_path = directory.join("driver.sock");
         // The endpoint identity outlives the listener; nothing connects here.
         drop(std::os::unix::net::UnixListener::bind(&socket_path).unwrap());
-        std::fs::set_permissions(
-            &socket_path,
-            std::os::unix::fs::PermissionsExt::from_mode(0o600),
-        )
-        .unwrap();
+        std::fs::set_permissions(&socket_path, std::os::unix::fs::PermissionsExt::from_mode(0o600)).unwrap();
         let endpoint_identity = capture_endpoint_identity(socket_path.to_str().unwrap()).unwrap();
 
         let mut child = Command::new("/bin/sh")
@@ -1951,11 +1824,8 @@ mod tests {
     #[cfg(unix)]
     #[tokio::test]
     async fn cancelled_exit_wait_releases_the_host() {
-        let host = EmbeddedCuaDriverHost::new(
-            "/example/cua-driver".into(),
-            "com.example.exit-wait-cancel".into(),
-        )
-        .unwrap();
+        let host =
+            EmbeddedCuaDriverHost::new("/example/cua-driver".into(), "com.example.exit-wait-cancel".into()).unwrap();
         let directory = tempfile::tempdir().unwrap();
         let generation = "exit-wait-cancel-generation";
         let _stdin = enter_ready_with_stand_in(&host, directory.path(), generation);
@@ -1991,8 +1861,7 @@ mod tests {
             assert!(allowed_environment_name(name), "{name}");
         }
         assert!(allowed_environment_name("RAMULUS_COMPUTER_KEY_GAP_MS"));
-        let merged =
-            merge_safe_environment([("RAMULUS_COMPUTER_KEY_GAP_MS".to_owned(), "7".to_owned())], &[]);
+        let merged = merge_safe_environment([("RAMULUS_COMPUTER_KEY_GAP_MS".to_owned(), "7".to_owned())], &[]);
         assert!(merged
             .iter()
             .any(|v| v.name.eq_ignore_ascii_case("RAMULUS_COMPUTER_KEY_GAP_MS") && v.value == "7"));
@@ -2026,10 +1895,7 @@ mod tests {
     #[test]
     fn batch_pacing_env_propagates() {
         assert!(allowed_environment_name("RAMULUS_COMPUTER_BATCH_PACING"));
-        let merged = merge_safe_environment(
-            [("RAMULUS_COMPUTER_BATCH_PACING".to_owned(), "full".to_owned())],
-            &[],
-        );
+        let merged = merge_safe_environment([("RAMULUS_COMPUTER_BATCH_PACING".to_owned(), "full".to_owned())], &[]);
         assert!(merged
             .iter()
             .any(|v| v.name.eq_ignore_ascii_case("RAMULUS_COMPUTER_BATCH_PACING") && v.value == "full"));
@@ -2066,10 +1932,7 @@ mod tests {
         match std::env::var(ROLE).as_deref() {
             Ok("probe-without-console") => {
                 let window = unsafe { GetConsoleWindow() };
-                assert!(
-                    window.is_null(),
-                    "a console window was opened for the daemon"
-                );
+                assert!(window.is_null(), "a console window was opened for the daemon");
             }
             Ok("probe-with-console") => {
                 let host: u32 = std::env::var(HOST_PID).unwrap().parse().unwrap();

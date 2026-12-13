@@ -106,11 +106,7 @@ pub fn travel_amplitude(traj: &Trajectory, t: f64, start: f64) -> f64 {
     }
     let (p_in, p_out) = ramps(t, arrival, FLOAT_RAMP_IN_SECS, FLOAT_RAMP_OUT_SECS);
     let carry = start.clamp(0.0, 1.0) * (1.0 - p_in) * p_out;
-    let full = if hop_length(traj) < FLOAT_MIN_HOP_PT {
-        0.0
-    } else {
-        1.0
-    };
+    let full = if hop_length(traj) < FLOAT_MIN_HOP_PT { 0.0 } else { 1.0 };
     (carry + full * p_in * p_out).min(1.0)
 }
 
@@ -150,10 +146,7 @@ fn smoothstep(x: f64) -> f64 {
 fn ramps(t: f64, arrival: f64, ramp_in: f64, ramp_out: f64) -> (f64, f64) {
     let ramp_in = ramp_in.min(arrival * 0.5).max(1e-6);
     let ramp_out = ramp_out.min(arrival * 0.5).max(1e-6);
-    (
-        smoothstep(t / ramp_in),
-        smoothstep((arrival - t) / ramp_out),
-    )
+    (smoothstep(t / ramp_in), smoothstep((arrival - t) / ramp_out))
 }
 
 /// Straight-line length of the move, hotspot start to end.
@@ -190,11 +183,7 @@ pub fn travel_rotation(traj: &Trajectory, t: f64, mode: RotateMode, pressed: boo
         ROTATE_RAMP_OUT_SECS * stretch,
     );
     let (vx, vy) = traj.velocity_at(t);
-    let travel = if vx.hypot(vy) > 1.0 {
-        vy.atan2(vx)
-    } else {
-        chord
-    };
+    let travel = if vx.hypot(vy) > 1.0 { vy.atan2(vx) } else { chord };
     // Unwrap around the chord so a path that wobbles near straight down
     // never flips between +180° and -180°.
     let target = wrap_angle(chord - tip_axis()) + wrap_angle(travel - chord);
@@ -231,23 +220,9 @@ pub fn halo_rgb(theme: Option<&crate::CompiledTheme>, cursor_id: &str) -> [u8; 3
 
 /// Paint the halo: a radial glow of `radius` px around `(cx, cy)`, `peak`
 /// opacity at the centre fading to 0 at the edge.
-pub fn paint_halo(
-    pm: &mut tiny_skia::Pixmap,
-    cx: f32,
-    cy: f32,
-    radius: f32,
-    rgb: [u8; 3],
-    peak: f32,
-) {
+pub fn paint_halo(pm: &mut tiny_skia::Pixmap, cx: f32, cy: f32, radius: f32, rgb: [u8; 3], peak: f32) {
     use tiny_skia::{Color, GradientStop, PathBuilder, Point, RadialGradient, SpreadMode};
-    let color = |a: f32| {
-        Color::from_rgba8(
-            rgb[0],
-            rgb[1],
-            rgb[2],
-            (a.clamp(0.0, 1.0) * 255.0).round() as u8,
-        )
-    };
+    let color = |a: f32| Color::from_rgba8(rgb[0], rgb[1], rgb[2], (a.clamp(0.0, 1.0) * 255.0).round() as u8);
     if peak <= 0.0 || radius <= 0.0 {
         return;
     }
@@ -332,18 +307,13 @@ mod tests {
         // About 3.3 pt of sway, 3.9 pt of bob and 5° of tilt, peak to peak.
         assert!((dx.1 - dx.0 - 3.28).abs() < 0.01, "{dx:?}");
         assert!((dy.1 - dy.0 - 3.94).abs() < 0.01, "{dy:?}");
-        assert!(
-            (tilt.1 - tilt.0 - 5f64.to_radians()).abs() < 1e-6,
-            "{tilt:?}"
-        );
+        assert!((tilt.1 - tilt.0 - 5f64.to_radians()).abs() < 1e-6, "{tilt:?}");
         // Never more than 3.61 pt from the hotspot (the old miss at a click).
         assert!(dy.0 >= -11.0 * k - 1e-9 && dy.1 <= k + 1e-9);
         // Any amplitude stays within the full float, and 0 is exactly 0.
         for amp in [0.0, 0.3, 0.7, 1.0, 1.4] {
             let f = float_at(2.1).scaled(amp);
-            assert!(
-                f.dx.abs() <= FLOAT_SWAY_PT + 1e-9 && f.tilt.abs() <= FLOAT_TILT_RADIANS + 1e-9
-            );
+            assert!(f.dx.abs() <= FLOAT_SWAY_PT + 1e-9 && f.tilt.abs() <= FLOAT_TILT_RADIANS + 1e-9);
             assert!(f.dy.abs() <= FLOAT_LIFT_PT + FLOAT_BOB_PT + 1e-9);
         }
         assert_eq!(float_at(2.1).scaled(0.0), FloatOffset::ZERO);
@@ -355,10 +325,7 @@ mod tests {
         assert_eq!(rest_amplitude(0.0, 0.8), 0.8, "no jump when a cue arrives");
         assert_eq!(rest_amplitude(FLOAT_EASE_OUT_SECS, 1.0), 0.0);
         assert_eq!(rest_amplitude(FLOAT_HOLD_SECS, 1.0), 0.0, "held at 0");
-        assert_eq!(
-            rest_amplitude(FLOAT_HOLD_SECS + FLOAT_EASE_IN_SECS, 0.0),
-            1.0
-        );
+        assert_eq!(rest_amplitude(FLOAT_HOLD_SECS + FLOAT_EASE_IN_SECS, 0.0), 1.0);
         let mut last = rest_amplitude(0.0, 1.0);
         for i in 1..=600 {
             let a = rest_amplitude(f64::from(i) / 300.0, 1.0);
@@ -372,11 +339,7 @@ mod tests {
     fn the_travel_amplitude_carries_in_and_is_exactly_zero_at_arrival() {
         let traj = plan((100.0, 100.0), (700.0, 400.0));
         for start in [0.0, 0.4, 1.0] {
-            assert_eq!(
-                travel_amplitude(&traj, 0.0, start),
-                start,
-                "no jump at the start"
-            );
+            assert_eq!(travel_amplitude(&traj, 0.0, start), start, "no jump at the start");
             assert_eq!(travel_amplitude(&traj, traj.arrival_t, start), 0.0);
             assert!(travel_amplitude(&traj, traj.arrival_t - 1e-4, start) < 1e-3);
             assert_eq!(
@@ -406,34 +369,20 @@ mod tests {
 
     #[test]
     fn lean_is_capped_and_upright_at_both_ends() {
-        for to in [
-            (700.0, 400.0),
-            (100.0, 600.0),
-            (100.0, 20.0),
-            (-400.0, 100.0),
-        ] {
+        for to in [(700.0, 400.0), (100.0, 600.0), (100.0, 20.0), (-400.0, 100.0)] {
             let traj = plan((100.0, 100.0), to);
             let mut peak: f64 = 0.0;
             for t in times(&traj) {
                 let r = travel_rotation(&traj, t, RotateMode::Lean, false);
                 assert!(r.abs() <= LEAN_MAX_RADIANS + 1e-9, "{to:?} {r}");
                 let dragging = travel_rotation(&traj, t, RotateMode::Lean, true);
-                assert!(
-                    dragging.abs() <= LEAN_MAX_DRAG_RADIANS + 1e-9,
-                    "{to:?} {dragging}"
-                );
+                assert!(dragging.abs() <= LEAN_MAX_DRAG_RADIANS + 1e-9, "{to:?} {dragging}");
                 peak = peak.max(r.abs());
             }
             assert!(peak > 10f64.to_radians(), "{to:?} leans: {peak}");
             assert_eq!(travel_rotation(&traj, 0.0, RotateMode::Lean, false), 0.0);
-            assert_eq!(
-                travel_rotation(&traj, traj.arrival_t, RotateMode::Lean, false),
-                0.0
-            );
-            assert_eq!(
-                travel_rotation(&traj, traj.duration(), RotateMode::Heading, false),
-                0.0
-            );
+            assert_eq!(travel_rotation(&traj, traj.arrival_t, RotateMode::Lean, false), 0.0);
+            assert_eq!(travel_rotation(&traj, traj.duration(), RotateMode::Heading, false), 0.0);
         }
     }
 
@@ -445,10 +394,7 @@ mod tests {
         let travel = vy.atan2(vx);
         let r = travel_rotation(&traj, t, RotateMode::Heading, false);
         let tip = tip_axis() + r;
-        assert!(
-            wrap_angle(tip - travel).abs() < 0.05,
-            "tip {tip} travel {travel}"
-        );
+        assert!(wrap_angle(tip - travel).abs() < 0.05, "tip {tip} travel {travel}");
         // A straight downward move turns the tip well past the 30° lean.
         let down = plan((300.0, 100.0), (300.0, 700.0));
         let r = travel_rotation(&down, down.arrival_t * 0.5, RotateMode::Heading, false);
@@ -459,12 +405,7 @@ mod tests {
     fn heading_turns_upside_down_on_downward_moves_without_a_snap() {
         // Straight down and a few degrees either side, where the angle
         // crosses +-180°: the turn stays continuous at 120 Hz.
-        for to in [
-            (300.0, 700.0),
-            (290.0, 700.0),
-            (310.0, 700.0),
-            (240.0, 700.0),
-        ] {
+        for to in [(300.0, 700.0), (290.0, 700.0), (310.0, 700.0), (240.0, 700.0)] {
             let traj = plan((300.0, 100.0), to);
             let mut last = travel_rotation(&traj, 0.0, RotateMode::Heading, false);
             let mut peak: f64 = 0.0;

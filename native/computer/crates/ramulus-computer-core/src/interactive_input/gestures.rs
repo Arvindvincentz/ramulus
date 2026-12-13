@@ -23,9 +23,7 @@
 //!
 //! Coordinates stay normalized to the target; the adapter maps them.
 
-use super::{
-    extract_integral, InteractiveInputEvent, KeyState, Modifier, PointerButton, PointerPhase,
-};
+use super::{extract_integral, InteractiveInputEvent, KeyState, Modifier, PointerButton, PointerPhase};
 
 /// Pixels per wheel click for precise (trackpad) scroll deltas.
 pub const PRECISE_PIXELS_PER_CLICK: f64 = 40.0;
@@ -199,11 +197,7 @@ impl GestureFolder {
                     precise,
                     ..
                 } => {
-                    let scale = if *precise {
-                        1.0 / PRECISE_PIXELS_PER_CLICK
-                    } else {
-                        1.0
-                    };
+                    let scale = if *precise { 1.0 / PRECISE_PIXELS_PER_CLICK } else { 1.0 };
                     self.scroll_residual_x += delta_x * scale;
                     self.scroll_residual_y += delta_y * scale;
                     let dx = extract_integral(&mut self.scroll_residual_x);
@@ -301,12 +295,8 @@ mod tests {
     #[test]
     fn a_press_held_across_batches_and_moved_is_a_drag() {
         let mut folder = GestureFolder::new();
-        assert!(folder
-            .fold(&[pointer(PointerPhase::Down, 0.1, 0.1)], EXTENT)
-            .is_empty());
-        assert!(folder
-            .fold(&[pointer(PointerPhase::Move, 0.3, 0.2)], EXTENT)
-            .is_empty());
+        assert!(folder.fold(&[pointer(PointerPhase::Down, 0.1, 0.1)], EXTENT).is_empty());
+        assert!(folder.fold(&[pointer(PointerPhase::Move, 0.3, 0.2)], EXTENT).is_empty());
         assert_eq!(
             folder.fold(&[pointer(PointerPhase::Up, 0.5, 0.4)], EXTENT),
             vec![Gesture::Drag {
@@ -376,9 +366,7 @@ mod tests {
         assert_eq!(
             gestures,
             vec![
-                Gesture::Text {
-                    text: "hello".into()
-                },
+                Gesture::Text { text: "hello".into() },
                 Gesture::Key {
                     key: "enter".into(),
                     modifiers: Vec::new(),

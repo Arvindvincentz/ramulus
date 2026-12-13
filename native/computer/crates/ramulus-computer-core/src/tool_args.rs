@@ -38,22 +38,17 @@ use crate::protocol::ToolResult;
 ///
 /// Published SDK tools use this before invoking platform behavior, so the
 /// generated schema and the live parser share the same Rust definition.
-pub fn parse_typed_input<T: DeserializeOwned>(
-    tool_name: &str,
-    mut args: Value,
-) -> Result<T, ToolResult> {
+pub fn parse_typed_input<T: DeserializeOwned>(tool_name: &str, mut args: Value) -> Result<T, ToolResult> {
     // Public callers cannot supply reserved arguments: ingress strips them
     // before trusted session/approval context is injected. Keep that internal
     // transport metadata out of the transport-free contract types as well.
     sanitize_reserved_args(&mut args);
     serde_json::from_value(args).map_err(|error| {
-        ToolResult::error(format!("{tool_name}: invalid arguments: {error}")).with_structured(
-            json!({
-                "code": "invalid_arguments",
-                "tool": tool_name,
-                "detail": error.to_string(),
-            }),
-        )
+        ToolResult::error(format!("{tool_name}: invalid arguments: {error}")).with_structured(json!({
+            "code": "invalid_arguments",
+            "tool": tool_name,
+            "detail": error.to_string(),
+        }))
     })
 }
 
@@ -83,9 +78,7 @@ pub fn parse_typed_projection<T: ramulus_computer_contract::ToolInput>(
 
 /// Keep the released desktop-coordinate wire parser independent of the SDK's
 /// explicit addressing API. Native handlers still accept legacy scope/defaults.
-pub fn parse_legacy_click_input(
-    args: &Value,
-) -> Result<ramulus_computer_contract::LegacyClickInput, ToolResult> {
+pub fn parse_legacy_click_input(args: &Value) -> Result<ramulus_computer_contract::LegacyClickInput, ToolResult> {
     const FIELDS: &[&str] = &["x", "y", "target", "scope", "session", "button", "count"];
     let Some(source) = args.as_object() else {
         return parse_typed_input("click", args.clone());
@@ -131,10 +124,7 @@ pub fn apply_session_identity(args: &mut Value, transport_session: Option<&str>)
         object.insert("_session_id".to_owned(), Value::String(id.clone()));
     }
     if let Some(id) = transport_session {
-        object.insert(
-            "_transport_session_id".to_owned(),
-            Value::String(id.to_owned()),
-        );
+        object.insert("_transport_session_id".to_owned(), Value::String(id.to_owned()));
     }
     effective
 }
@@ -162,18 +152,8 @@ mod session_identity_tests {
             ),
             // The transport session drives the implicit lifecycle without
             // manufacturing a caller-visible public `session` label.
-            (
-                json!({ "x": 1 }),
-                Some("mcp-123"),
-                Some("mcp-123"),
-                Some("mcp-123"),
-            ),
-            (
-                json!({ "session": "" }),
-                Some("mcp-1"),
-                Some("mcp-1"),
-                Some("mcp-1"),
-            ),
+            (json!({ "x": 1 }), Some("mcp-123"), Some("mcp-123"), Some("mcp-123")),
+            (json!({ "session": "" }), Some("mcp-1"), Some("mcp-1"), Some("mcp-1")),
             (json!({ "x": 1 }), None, None, None),
             // Caller-supplied reserved keys are replaced or removed.
             (
@@ -193,19 +173,12 @@ mod session_identity_tests {
             let effective = apply_session_identity(&mut args, transport);
             assert_eq!(effective.as_deref(), session_id, "{before}");
             assert_eq!(args["_session_id"].as_str(), session_id, "{before}");
-            assert_eq!(
-                args["_transport_session_id"].as_str(),
-                transport_id,
-                "{before}"
-            );
+            assert_eq!(args["_transport_session_id"].as_str(), transport_id, "{before}");
             assert_eq!(args.get("session"), before.get("session"), "{before}");
         }
 
         let mut not_an_object = json!(["session"]);
-        assert_eq!(
-            apply_session_identity(&mut not_an_object, Some("mcp")),
-            None
-        );
+        assert_eq!(apply_session_identity(&mut not_an_object, Some("mcp")), None);
     }
 }
 
@@ -257,11 +230,7 @@ mod session_key_tests {
             (json!({ "session": "", "cursor_id": "" }), None),
         ] {
             assert_eq!(session_key(&args).as_deref(), expected, "{args}");
-            assert_eq!(
-                resolve_session_key(&args),
-                expected.unwrap_or("default"),
-                "{args}"
-            );
+            assert_eq!(resolve_session_key(&args), expected.unwrap_or("default"), "{args}");
         }
     }
 }
@@ -300,11 +269,9 @@ mod reserved_args_tests {
         .expect("trusted transport metadata is not part of the public contract");
         assert_eq!(input.session.as_deref(), Some("public"));
 
-        let error = parse_typed_input::<GetScreenSizeInput>(
-            "get_screen_size",
-            json!({"pid": 42, "_session_id": "trusted"}),
-        )
-        .expect_err("ordinary unknown fields remain invalid");
+        let error =
+            parse_typed_input::<GetScreenSizeInput>("get_screen_size", json!({"pid": 42, "_session_id": "trusted"}))
+                .expect_err("ordinary unknown fields remain invalid");
         assert_eq!(error.is_error, Some(true));
         assert!(matches!(
             &error.content[0],
@@ -352,15 +319,11 @@ mod reserved_args_tests {
         assert_eq!(input.button, Some(ClickButton::Right));
 
         assert!(input.target.is_none());
-        let error =
-            parse_legacy_click_input(&json!({"x": "10", "y": 20, "scope": "desktop", "pid": 42}))
-                .expect_err("portable field types are still enforced");
+        let error = parse_legacy_click_input(&json!({"x": "10", "y": 20, "scope": "desktop", "pid": 42}))
+            .expect_err("portable field types are still enforced");
         assert_eq!(error.is_error, Some(true));
         assert_eq!(
-            error
-                .structured_content
-                .as_ref()
-                .and_then(|value| value.get("code")),
+            error.structured_content.as_ref().and_then(|value| value.get("code")),
             Some(&json!("invalid_arguments"))
         );
     }
@@ -539,11 +502,7 @@ impl ArgsExt for Value {
     fn str_array(&self, name: &str) -> Vec<String> {
         self.get(name)
             .and_then(|v| v.as_array())
-            .map(|arr| {
-                arr.iter()
-                    .filter_map(|v| v.as_str().map(str::to_owned))
-                    .collect()
-            })
+            .map(|arr| arr.iter().filter_map(|v| v.as_str().map(str::to_owned)).collect())
             .unwrap_or_default()
     }
 }
@@ -682,9 +641,7 @@ pub fn app_filter_matches(filter: &str, names: &[&str], bundle_id: Option<&str>)
         return true;
     }
     let filter = filter.to_lowercase();
-    names
-        .iter()
-        .any(|name| name.to_lowercase().contains(&filter))
+    names.iter().any(|name| name.to_lowercase().contains(&filter))
 }
 
 #[cfg(test)]

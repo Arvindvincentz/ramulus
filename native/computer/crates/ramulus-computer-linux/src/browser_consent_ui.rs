@@ -56,14 +56,10 @@ fn trusted_prompt_nodes(nodes: &[AtspiNode]) -> impl DoubleEndedIterator<Item = 
 }
 
 fn has_nonempty_accessible_text(node: &AtspiNode) -> bool {
-    [
-        node.name.as_deref(),
-        node.value.as_deref(),
-        node.description.as_deref(),
-    ]
-    .into_iter()
-    .flatten()
-    .any(|value| !value.trim().is_empty())
+    [node.name.as_deref(), node.value.as_deref(), node.description.as_deref()]
+        .into_iter()
+        .flatten()
+        .any(|value| !value.trim().is_empty())
 }
 
 fn is_descendant_of(nodes: &[AtspiNode], node: &AtspiNode, ancestor_index: usize) -> bool {
@@ -130,10 +126,7 @@ fn native_prompt_surface_present(nodes: &[AtspiNode]) -> bool {
     exact_native_prompt_root(nodes).ok().flatten().is_some()
 }
 
-fn redacted_native_prompt_snapshot(
-    nodes: &[AtspiNode],
-    bounds: &[(usize, i32, i32, u32, u32)],
-) -> serde_json::Value {
+fn redacted_native_prompt_snapshot(nodes: &[AtspiNode], bounds: &[(usize, i32, i32, u32, u32)]) -> serde_json::Value {
     serde_json::Value::Array(
         trusted_prompt_nodes(nodes)
             .filter(|node| {
@@ -234,9 +227,7 @@ fn select_language_independent_actions(
             "the native Chromium consent buttons did not share one exact action container",
         ));
     }
-    let center = |candidate: &ConsentButtonCandidate| {
-        i64::from(candidate.rect.0) + i64::from(candidate.rect.2)
-    };
+    let center = |candidate: &ConsentButtonCandidate| i64::from(candidate.rect.0) + i64::from(candidate.rect.2);
     let one_row = edge_gap(extra.rect, cancel.rect).is_some()
         && edge_gap(cancel.rect, allow.rect).is_some()
         && edge_gap(extra.rect, allow.rect).is_some();
@@ -248,17 +239,16 @@ fn select_language_independent_actions(
             "the native Chromium consent buttons did not form one row with cancel between its neighbours",
         ));
     }
-    let focused = ordered
-        .iter()
-        .filter(|candidate| candidate.focused)
-        .collect::<Vec<_>>();
+    let focused = ordered.iter().filter(|candidate| candidate.focused).collect::<Vec<_>>();
     match focused.as_slice() {
         [] => {}
         [focused] if focused.element_index == cancel.element_index => {}
-        _ => return Err(BrowserRefusal::new(
-            BrowserRefusalCode::BrowserWrongTargetRefused,
-            "the native Chromium consent prompt focus contradicted its structural cancel button",
-        )),
+        _ => {
+            return Err(BrowserRefusal::new(
+                BrowserRefusalCode::BrowserWrongTargetRefused,
+                "the native Chromium consent prompt focus contradicted its structural cancel button",
+            ))
+        }
     }
     Ok(ConsentActions {
         allow: allow.element_index,
@@ -283,12 +273,8 @@ fn exact_consent_actions(
             && node.parent_element_index.is_some()
     }) {
         let element_index = node.element_index.expect("filtered actionable index");
-        let parent_element_index = node
-            .parent_element_index
-            .expect("filtered action-container index");
-        let Some((_, x, y, width, height)) =
-            bounds.iter().find(|(index, ..)| *index == element_index)
-        else {
+        let parent_element_index = node.parent_element_index.expect("filtered action-container index");
+        let Some((_, x, y, width, height)) = bounds.iter().find(|(index, ..)| *index == element_index) else {
             continue;
         };
         let (Ok(width), Ok(height)) = (i32::try_from(*width), i32::try_from(*height)) else {
@@ -351,10 +337,7 @@ fn prove_window_owner(pid: u32, window_id: u64) -> Result<(), BrowserRefusal> {
     Ok(())
 }
 
-fn exact_button_center(
-    bounds: &[(usize, i32, i32, u32, u32)],
-    element_index: usize,
-) -> anyhow::Result<(i32, i32)> {
+fn exact_button_center(bounds: &[(usize, i32, i32, u32, u32)], element_index: usize) -> anyhow::Result<(i32, i32)> {
     let (_, x, y, width, height) = bounds
         .iter()
         .find(|(index, _, _, width, height)| *index == element_index && *width > 1 && *height > 1)
@@ -373,9 +356,7 @@ fn trusted_allow_click(pid: u32, window_id: u64) -> anyhow::Result<()> {
         let tree = crate::atspi::walk_tree(pid, window_id, None);
         let index = exact_allow_button(&tree.nodes, &tree.bounds)
             .map_err(|error| anyhow::anyhow!(error.message))?
-            .ok_or_else(|| {
-                anyhow::anyhow!("the exact Chromium remote-debugging consent action became stale")
-            })?;
+            .ok_or_else(|| anyhow::anyhow!("the exact Chromium remote-debugging consent action became stale"))?;
         let (center_x, center_y) = exact_button_center(&tree.bounds, index)?;
         if crate::desktop::desktop() != crate::desktop::Desktop::X11 {
             crate::wayland::click_focused((center_x, center_y).into(), 1, 1)
@@ -420,13 +401,12 @@ pub fn dismiss(pid: u32, window_id: u64) -> Result<bool, BrowserRefusal> {
         let node = walked_node(&tree.nodes, index)?;
         // A cancel that failed after it was sent may have dismissed the
         // prompt: the next pass reads that back instead of refusing.
-        crate::atspi::action_sent(crate::atspi::perform_action_walked(pid, window_id, &node))
-            .map_err(|error| {
-                BrowserRefusal::new(
-                    BrowserRefusalCode::BrowserWrongTargetRefused,
-                    format!("the exact browser consent cancel action failed: {error}"),
-                )
-            })?;
+        crate::atspi::action_sent(crate::atspi::perform_action_walked(pid, window_id, &node)).map_err(|error| {
+            BrowserRefusal::new(
+                BrowserRefusalCode::BrowserWrongTargetRefused,
+                format!("the exact browser consent cancel action failed: {error}"),
+            )
+        })?;
         dismissed = true;
         if Instant::now() >= deadline {
             return Err(BrowserRefusal::new(
@@ -460,8 +440,7 @@ async fn consent_action<T: Send + 'static>(
         // no action of its own, so it binds this one: every wait it makes,
         // that one included, ends at the consent deadline instead of
         // outliving the attempt it serves.
-        let bound =
-            crate::input::action::Action::new(deadline.saturating_duration_since(Instant::now()));
+        let bound = crate::input::action::Action::new(deadline.saturating_duration_since(Instant::now()));
         tokio::task::spawn_blocking(move || {
             let _bound = crate::input::action::bind(bound);
             check_deadline(deadline)?;
@@ -484,9 +463,7 @@ async fn consent_action<T: Send + 'static>(
     Ok(result)
 }
 
-pub async fn handle(
-    request: BrowserConsentRequest,
-) -> Result<BrowserConsentOutcome, BrowserRefusal> {
+pub async fn handle(request: BrowserConsentRequest) -> Result<BrowserConsentOutcome, BrowserRefusal> {
     let pid = u32::try_from(request.pid).map_err(|_| {
         BrowserRefusal::new(
             BrowserRefusalCode::BrowserWrongTargetRefused,
@@ -509,15 +486,14 @@ pub async fn handle(
         }
         prove_window_owner(pid, request.window_id)?;
         let window_id = request.window_id;
-        let tree =
-            tokio::task::spawn_blocking(move || crate::atspi::walk_tree(pid, window_id, None))
-                .await
-                .map_err(|error| {
-                    BrowserRefusal::new(
-                        BrowserRefusalCode::BrowserRouteUnavailable,
-                        format!("could not inspect the browser consent UI: {error}"),
-                    )
-                })?;
+        let tree = tokio::task::spawn_blocking(move || crate::atspi::walk_tree(pid, window_id, None))
+            .await
+            .map_err(|error| {
+                BrowserRefusal::new(
+                    BrowserRefusalCode::BrowserRouteUnavailable,
+                    format!("could not inspect the browser consent UI: {error}"),
+                )
+            })?;
         last_snapshot = redacted_native_prompt_snapshot(&tree.nodes, &tree.bounds);
         if let Err(refusal) = check_deadline(deadline) {
             return Err(refusal.with_detail(serde_json::json!({
@@ -532,24 +508,18 @@ pub async fn handle(
                 // Like an accepted action, one that failed after it was sent
                 // is read back from the prompt below.
                 consent_action(&request.action, deadline, move || {
-                    crate::atspi::action_sent(crate::atspi::perform_action_walked(
-                        pid, window_id, &node,
-                    ))
+                    crate::atspi::action_sent(crate::atspi::perform_action_walked(pid, window_id, &node))
                 })
                 .await?;
                 accessibility_action_at = Some(Instant::now());
             }
             Some(_)
                 if !trusted_click_attempted
-                    && accessibility_action_at.is_some_and(|attempted| {
-                        attempted.elapsed() >= Duration::from_millis(150)
-                    }) =>
+                    && accessibility_action_at
+                        .is_some_and(|attempted| attempted.elapsed() >= Duration::from_millis(150)) =>
             {
                 let window_id = request.window_id;
-                consent_action(&request.action, deadline, move || {
-                    trusted_allow_click(pid, window_id)
-                })
-                .await?;
+                consent_action(&request.action, deadline, move || trusted_allow_click(pid, window_id)).await?;
                 trusted_click_attempted = true;
             }
             None if saw_prompt && !prompt_present => {
@@ -579,10 +549,7 @@ mod tests {
             Ok(())
         })
         .await;
-        assert_eq!(
-            result.unwrap_err().code,
-            BrowserRefusalCode::BrowserWrongTargetRefused
-        );
+        assert_eq!(result.unwrap_err().code, BrowserRefusalCode::BrowserWrongTargetRefused);
     }
 
     #[test]
@@ -639,14 +606,8 @@ mod tests {
             Ok(())
         })
         .await;
-        assert!(
-            completed.load(Ordering::SeqCst),
-            "native worker was detached"
-        );
-        assert_eq!(
-            result.unwrap_err().code,
-            BrowserRefusalCode::BrowserWrongTargetRefused
-        );
+        assert!(completed.load(Ordering::SeqCst), "native worker was detached");
+        assert_eq!(result.unwrap_err().code, BrowserRefusalCode::BrowserWrongTargetRefused);
     }
 
     fn node(role: &str, name: &str, actions: &[&str]) -> AtspiNode {
@@ -725,23 +686,9 @@ mod tests {
             indexed_node(177, "panel", "", &["doDefault"], Some(174), 4),
             indexed_node(180, "static", body, &["doDefault"], Some(177), 5),
             indexed_node(182, "panel", "", &["doDefault"], Some(177), 5),
-            indexed_node(
-                EXTRA,
-                "push button",
-                extra,
-                &["press", "showContextMenu"],
-                Some(182),
-                6,
-            ),
+            indexed_node(EXTRA, "push button", extra, &["press", "showContextMenu"], Some(182), 6),
             cancel,
-            indexed_node(
-                ALLOW,
-                "push button",
-                allow,
-                &["press", "showContextMenu"],
-                Some(182),
-                6,
-            ),
+            indexed_node(ALLOW, "push button", allow, &["press", "showContextMenu"], Some(182), 6),
         ]
     }
 
@@ -789,22 +736,46 @@ mod tests {
         for (locale, names, row) in [
             (
                 "en-US",
-                ["Allow remote debugging?", "An external app wants full control over this Chrome session to debug it.", "Turn off in settings", "Cancel", "Allow"],
+                [
+                    "Allow remote debugging?",
+                    "An external app wants full control over this Chrome session to debug it.",
+                    "Turn off in settings",
+                    "Cancel",
+                    "Allow",
+                ],
                 EN_US_ROW,
             ),
             (
                 "de",
-                ["Remote-Fehlerbehebung zulassen?", "Eine externe App möchte die vollständige Kontrolle über diese Chrome-Sitzung erhalten.", "In den Einstellungen deaktivieren", "Abbrechen", "Zulassen"],
+                [
+                    "Remote-Fehlerbehebung zulassen?",
+                    "Eine externe App möchte die vollständige Kontrolle über diese Chrome-Sitzung erhalten.",
+                    "In den Einstellungen deaktivieren",
+                    "Abbrechen",
+                    "Zulassen",
+                ],
                 DE_ROW,
             ),
             (
                 "ar",
-                ["\u{200f}السماح بتصحيح الأخطاء عن بُعد؟", "\u{200f}يريد تطبيق خارجي التحكّم بالكامل في جلسة Chrome هذه", "\u{200f}الإيقاف من خلال \"الإعدادات\"", "\u{200f}إلغاء", "\u{200f}سماح"],
+                [
+                    "\u{200f}السماح بتصحيح الأخطاء عن بُعد؟",
+                    "\u{200f}يريد تطبيق خارجي التحكّم بالكامل في جلسة Chrome هذه",
+                    "\u{200f}الإيقاف من خلال \"الإعدادات\"",
+                    "\u{200f}إلغاء",
+                    "\u{200f}سماح",
+                ],
                 AR_ROW,
             ),
             (
                 "ja",
-                ["リモート デバッグを許可しますか？", "外部アプリが、この Chrome セッションをデバッグするため完全に制御することを求めています。", "[設定] でオフにする", "キャンセル", "許可する"],
+                [
+                    "リモート デバッグを許可しますか？",
+                    "外部アプリが、この Chrome セッションをデバッグするため完全に制御することを求めています。",
+                    "[設定] でオフにする",
+                    "キャンセル",
+                    "許可する",
+                ],
                 JA_ROW,
             ),
         ] {
@@ -877,14 +848,7 @@ mod tests {
     #[test]
     fn matcher_ignores_browser_toolbar_buttons_outside_the_exact_alert() {
         let mut nodes = prompt();
-        nodes.push(indexed_node(
-            50,
-            "push button",
-            "toolbar",
-            &["click"],
-            Some(0),
-            1,
-        ));
+        nodes.push(indexed_node(50, "push button", "toolbar", &["click"], Some(0), 1));
         let mut bounds = row_bounds(EN_US_ROW);
         bounds.push((50, 20, 20, 32, 32));
         assert_eq!(actions(&nodes, &bounds), Ok(Some((ALLOW, CANCEL))));
@@ -921,14 +885,7 @@ mod tests {
     #[test]
     fn matcher_refuses_a_fourth_button_in_the_row() {
         let mut nodes = prompt();
-        nodes.push(indexed_node(
-            186,
-            "push button",
-            "more",
-            &["press"],
-            Some(182),
-            6,
-        ));
+        nodes.push(indexed_node(186, "push button", "more", &["press"], Some(182), 6));
         let mut bounds = row_bounds(EN_US_ROW);
         bounds.push((186, 747, ROW_Y, 81, ROW_HEIGHT));
         assert_eq!(
@@ -944,10 +901,7 @@ mod tests {
             node.name = None;
         }
         assert_eq!(actions(&nodes, &row_bounds(EN_US_ROW)), Ok(None));
-        assert_eq!(
-            actions(&[node("push button", "Allow", &["click"])], &[]),
-            Ok(None)
-        );
+        assert_eq!(actions(&[node("push button", "Allow", &["click"])], &[]), Ok(None));
     }
 
     #[test]
@@ -981,10 +935,7 @@ mod tests {
 
     #[test]
     fn exact_button_center_requires_nonempty_bounds() {
-        assert_eq!(
-            exact_button_center(&[(7, 10, 20, 80, 30)], 7).unwrap(),
-            (50, 35)
-        );
+        assert_eq!(exact_button_center(&[(7, 10, 20, 80, 30)], 7).unwrap(), (50, 35));
         assert!(exact_button_center(&[(7, 10, 20, 1, 30)], 7).is_err());
         assert!(exact_button_center(&[(8, 10, 20, 80, 30)], 7).is_err());
     }

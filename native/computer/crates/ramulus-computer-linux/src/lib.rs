@@ -151,9 +151,7 @@ pub(crate) mod test_env {
 
     /// Point `DISPLAY` at `display` and hide `WAYLAND_DISPLAY`.
     pub(crate) fn x11_display(display: &str) -> DisplayOverride {
-        let lock = ENV_LOCK
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let lock = ENV_LOCK.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
         let guard = DisplayOverride {
             display: std::env::var_os("DISPLAY"),
             wayland_display: std::env::var_os("WAYLAND_DISPLAY"),
@@ -205,8 +203,7 @@ pub fn is_wsl() -> bool {
     use std::sync::OnceLock;
     static IS_WSL: OnceLock<bool> = OnceLock::new();
     *IS_WSL.get_or_init(|| {
-        let env_set = std::env::var_os("WSL_DISTRO_NAME").is_some()
-            || std::env::var_os("WSL_INTEROP").is_some();
+        let env_set = std::env::var_os("WSL_DISTRO_NAME").is_some() || std::env::var_os("WSL_INTEROP").is_some();
         let osrelease = std::fs::read_to_string("/proc/sys/kernel/osrelease").ok();
         detect_wsl(env_set, osrelease.as_deref())
     })
@@ -217,8 +214,7 @@ pub fn is_wsl() -> bool {
 /// isn't resolvable". Kept as a trailing fragment so callers can splice it
 /// onto a more specific message. See issue #2005.
 pub fn no_display_hint() -> String {
-    let neither_display_set =
-        std::env::var_os("DISPLAY").is_none() && std::env::var_os("WAYLAND_DISPLAY").is_none();
+    let neither_display_set = std::env::var_os("DISPLAY").is_none() && std::env::var_os("WAYLAND_DISPLAY").is_none();
     if is_wsl() {
         " — no usable display detected (WSL). WSLg provides $DISPLAY/$WAYLAND_DISPLAY \
          under a recent Windows 11 + 'wsl --update'; on older setups install an X server \
@@ -235,8 +231,7 @@ pub fn no_display_hint() -> String {
 }
 
 /// Construct the Linux PipeWire / X11 MIT-SHM + XDamage video factory.
-pub fn video_source_factory(
-) -> std::sync::Arc<dyn ramulus_computer_core::stream_engine::VideoSourceFactory> {
+pub fn video_source_factory() -> std::sync::Arc<dyn ramulus_computer_core::stream_engine::VideoSourceFactory> {
     stream_source::video_source_factory()
 }
 

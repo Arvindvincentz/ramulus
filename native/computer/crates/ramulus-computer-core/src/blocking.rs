@@ -83,9 +83,7 @@ mod tests {
     #[test]
     fn runs_inline_without_a_multi_thread_runtime() {
         assert_eq!(run_blocking_section(|| 7), 7);
-        let runtime = tokio::runtime::Builder::new_current_thread()
-            .build()
-            .unwrap();
+        let runtime = tokio::runtime::Builder::new_current_thread().build().unwrap();
         assert_eq!(runtime.block_on(async { run_blocking_section(|| 8) }), 8);
     }
 }

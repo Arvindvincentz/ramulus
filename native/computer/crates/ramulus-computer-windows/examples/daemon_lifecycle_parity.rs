@@ -19,10 +19,7 @@ fn main() {
 
     // 1. status — should match Swift's 3-line output format.
     let out = Command::new(&exe).arg("status").output().expect("status");
-    assert!(
-        out.status.success(),
-        "status should succeed when daemon is running"
-    );
+    assert!(out.status.success(), "status should succeed when daemon is running");
     let stdout = String::from_utf8_lossy(&out.stdout);
     let lines: Vec<&str> = stdout.lines().collect();
     assert!(
@@ -50,10 +47,7 @@ fn main() {
 
     // 2. stop — should produce silent stdout on success (Swift parity).
     let out2 = Command::new(&exe).arg("stop").output().expect("stop");
-    assert!(
-        out2.status.success(),
-        "stop should succeed when daemon is running"
-    );
+    assert!(out2.status.success(), "stop should succeed when daemon is running");
     let stdout2 = String::from_utf8_lossy(&out2.stdout);
     assert!(
         stdout2.trim().is_empty(),
@@ -63,11 +57,7 @@ fn main() {
 
     // 3. status after stop — exit code 1, stderr "not running".
     let out3 = Command::new(&exe).arg("status").output().expect("status2");
-    assert_eq!(
-        out3.status.code(),
-        Some(1),
-        "status after stop should exit 1"
-    );
+    assert_eq!(out3.status.code(), Some(1), "status after stop should exit 1");
     let stderr3 = String::from_utf8_lossy(&out3.stderr);
     assert!(
         stderr3.contains("Cua Driver daemon is not running"),
@@ -77,11 +67,7 @@ fn main() {
 
     // 4. stop on dead daemon — exit 1, stderr "not running".
     let out4 = Command::new(&exe).arg("stop").output().expect("stop2");
-    assert_eq!(
-        out4.status.code(),
-        Some(1),
-        "stop on dead daemon should exit 1"
-    );
+    assert_eq!(out4.status.code(), Some(1), "stop on dead daemon should exit 1");
     let stderr4 = String::from_utf8_lossy(&out4.stderr);
     assert!(
         stderr4.contains("Cua Driver daemon is not running"),

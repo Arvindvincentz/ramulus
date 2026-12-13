@@ -7,9 +7,7 @@ import { Icon } from "../icons.tsx";
 import { useShell } from "../shell/context.ts";
 import { isMacPlatform } from "../state/shortcuts.ts";
 import { useUi } from "../state/ui-store.ts";
-import { formatQuestionAnswerValue, parseOptionPresentation } from "./model/question-format.ts";
-
-export { formatQuestionAnswerValue };
+import { parseOptionPresentation } from "./model/question-format.ts";
 
 export interface QuestionDockProps {
   /** Persistence key for collapse state; omit when non-collapsible. */

@@ -110,8 +110,7 @@ pub fn set_value(edit: Edit, value: &str) -> anyhow::Result<EditWrite> {
         });
     }
     let wide_text = wide(&text);
-    send(edit.hwnd, EM_SETSEL, 0, -1)
-        .ok_or_else(|| anyhow::anyhow!("the edit control did not answer EM_SETSEL"))?;
+    send(edit.hwnd, EM_SETSEL, 0, -1).ok_or_else(|| anyhow::anyhow!("the edit control did not answer EM_SETSEL"))?;
     send(edit.hwnd, EM_REPLACESEL, 1, wide_text.as_ptr() as isize)
         .ok_or_else(|| anyhow::anyhow!("the edit control did not answer EM_REPLACESEL"))?;
     Ok(EditWrite {

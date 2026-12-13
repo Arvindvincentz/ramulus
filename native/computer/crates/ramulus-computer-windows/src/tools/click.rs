@@ -13,10 +13,9 @@ use serde_json::{json, Value};
 use std::sync::Arc;
 
 use super::impl_::{
-    bitmap_to_screen, element_target_rect, is_windowless_desktop_action, minimized_element_refusal,
-    overlay_glide_to, overlay_glide_to_target, pin_overlay_above, resolve_cursor_key,
-    resolve_onscreen_point_with_scroll, restore_foreground_polling_best_effort, screenshot_scale,
-    winui3_background_gesture, ToolState,
+    bitmap_to_screen, element_target_rect, is_windowless_desktop_action, minimized_element_refusal, overlay_glide_to,
+    overlay_glide_to_target, pin_overlay_above, resolve_cursor_key, resolve_onscreen_point_with_scroll,
+    restore_foreground_polling_best_effort, screenshot_scale, winui3_background_gesture, ToolState,
 };
 
 fn tool_result_text(result: ToolResult) -> String {
@@ -62,12 +61,11 @@ fn finish_pixel_uia_attempt(
         PointInvokeOutcome::Miss => return None,
         PointInvokeOutcome::Invoked => {
             return Some(
-                ToolResult::text(format!(
-                    "✅ Performed UIA Invoke at ({sx},{sy}) for pid {pid}."
-                ))
-                .with_structured(json!({
-                    "path": "ax", "verified": false, "effect": "unverifiable"
-                })),
+                ToolResult::text(format!("✅ Performed UIA Invoke at ({sx},{sy}) for pid {pid}.")).with_structured(
+                    json!({
+                        "path": "ax", "verified": false, "effect": "unverifiable"
+                    }),
+                ),
             );
         }
         PointInvokeOutcome::Busy => "busy",
@@ -81,9 +79,7 @@ fn finish_pixel_uia_attempt(
          If the provider does not recover, retry this action with delivery_mode:\"foreground\"."
         ),
         "background_unavailable",
-        format!(
-            "the UIA provider is {status}; retry this action with delivery_mode:\"foreground\"."
-        ),
+        format!("the UIA provider is {status}; retry this action with delivery_mode:\"foreground\"."),
         json!({
             "uia_status": status,
             "path": "ax",
@@ -117,19 +113,14 @@ fn background_element_click_result(
     failed_calls: Vec<ActionTransport>,
 ) -> ToolResult {
     use ramulus_computer_core::action_record::{
-        ActionAttempt, ActionEffect, ActionExecutionRecord, ActionFallback, ActualDelivery,
-        RequestedDelivery,
+        ActionAttempt, ActionEffect, ActionExecutionRecord, ActionFallback, ActualDelivery, RequestedDelivery,
     };
     let path = match transport {
         ActionTransport::WindowsTargetedInjection => "pixel",
         ActionTransport::WindowsPostMessage => "post_message",
         _ => "ax",
     };
-    let mut record = ActionExecutionRecord::new(
-        ActionEffect::Unverifiable,
-        transport,
-        RequestedDelivery::Background,
-    );
+    let mut record = ActionExecutionRecord::new(ActionEffect::Unverifiable, transport, RequestedDelivery::Background);
     record.actual_delivery = Some(ActualDelivery::Background);
     for (index, attempted) in failed_calls.iter().copied().enumerate() {
         record.attempts.push(ActionAttempt {
@@ -258,11 +249,7 @@ impl Tool for ClickTool {
                 Ok(input) => input,
                 Err(result) => return result,
             };
-            let button = input
-                .button
-                .unwrap_or(ClickButton::Left)
-                .as_str()
-                .to_owned();
+            let button = input.button.unwrap_or(ClickButton::Left).as_str().to_owned();
             let count = input.count.unwrap_or(1) as usize;
             if count == 0 {
                 return ToolResult::error("click.count must be at least 1.")
@@ -280,19 +267,15 @@ impl Tool for ClickTool {
                     Err(error) => return capture_admission_refusal(error),
                 },
                 None if args.get("capture_id").is_some() => {
-                    return capture_admission_refusal(anyhow::anyhow!(
-                        "capture service is unavailable"
-                    ))
+                    return capture_admission_refusal(anyhow::anyhow!("capture service is unavailable"))
                 }
                 None => None,
             };
             let (sx, sy) = match capture_point {
-                Some((action_x, action_y)) => {
-                    match crate::capture_admission::round_action_point(action_x, action_y) {
-                        Ok(point) => point,
-                        Err(error) => return capture_admission_refusal(error),
-                    }
-                }
+                Some((action_x, action_y)) => match crate::capture_admission::round_action_point(action_x, action_y) {
+                    Ok(point) => point,
+                    Err(error) => return capture_admission_refusal(error),
+                },
                 None => (input.x as i32, input.y as i32),
             };
 
@@ -301,9 +284,7 @@ impl Tool for ClickTool {
             // cursor overlay is about to occupy this exact screen point.
             let root = unsafe {
                 use windows::Win32::Foundation::POINT;
-                use windows::Win32::UI::WindowsAndMessaging::{
-                    GetAncestor, WindowFromPoint, GA_ROOT,
-                };
+                use windows::Win32::UI::WindowsAndMessaging::{GetAncestor, WindowFromPoint, GA_ROOT};
                 let target = WindowFromPoint(POINT { x: sx, y: sy });
                 if target.0.is_null() {
                     return ToolResult::error(format!("No window under screen point ({sx},{sy})."));
@@ -332,9 +313,7 @@ impl Tool for ClickTool {
             // swap and UIPI checks needed for Chromium and retained-mode apps.
             let send_result = tokio::task::spawn_blocking(move || -> anyhow::Result<u64> {
                 let mod_refs: Vec<&str> = modifiers.iter().map(String::as_str).collect();
-                crate::input::send_click_synthesized_desktop_mods(
-                    hwnd_u, sx, sy, count, &button, &mod_refs,
-                )?;
+                crate::input::send_click_synthesized_desktop_mods(hwnd_u, sx, sy, count, &button, &mod_refs)?;
                 Ok(hwnd_u)
             })
             .await;
@@ -417,10 +396,7 @@ impl Tool for ClickTool {
         // half) instead of the center (press half). Defaults to first
         // action in the element's `actions=[...]` list, which preserves
         // existing semantics for UIA elements.
-        let action_req = args
-            .get("action")
-            .and_then(|v| v.as_str())
-            .map(|s| s.to_string());
+        let action_req = args.get("action").and_then(|v| v.as_str()).map(|s| s.to_string());
 
         // Resolve HWND: explicit, or auto from pid.
         let hwnd = match hwnd_opt {
@@ -437,11 +413,7 @@ impl Tool for ClickTool {
                 .unwrap_or_default();
                 match windows.first() {
                     Some(w) => w.hwnd,
-                    None => {
-                        return ToolResult::error(format!(
-                            "No windows found for pid {pid}. Provide window_id."
-                        ))
-                    }
+                    None => return ToolResult::error(format!("No windows found for pid {pid}. Provide window_id.")),
                 }
             }
         };
@@ -457,16 +429,11 @@ impl Tool for ClickTool {
                 ));
             }
             let Some(bridge) = &self.state.capture_bridge else {
-                return capture_admission_refusal(anyhow::anyhow!(
-                    "capture service is unavailable"
-                ));
+                return capture_admission_refusal(anyhow::anyhow!("capture service is unavailable"));
             };
             match bridge.admit_click(
                 &args,
-                crate::capture_admission::WindowsCaptureTarget::Window {
-                    pid,
-                    window_id: hwnd,
-                },
+                crate::capture_admission::WindowsCaptureTarget::Window { pid, window_id: hwnd },
                 x.unwrap(),
                 y.unwrap(),
             ) {
@@ -481,9 +448,9 @@ impl Tool for ClickTool {
         // Arm this only after capture admission so stale or mismatched IDs have
         // no native side effect before the click is refused.
         let _noact = match (delivery != DeliveryMode::Foreground, hwnd_opt) {
-            (true, Some(h)) => Some(crate::input::NoActivateGuard::arm(
-                windows::Win32::Foundation::HWND(h as *mut _),
-            )),
+            (true, Some(h)) => Some(crate::input::NoActivateGuard::arm(windows::Win32::Foundation::HWND(
+                h as *mut _,
+            ))),
             _ => None,
         };
 
@@ -499,9 +466,7 @@ impl Tool for ClickTool {
             //     `accDoDefaultAction` here because LO's MSAA impl applies
             //     the change asynchronously and returns S_OK either way,
             //     so the visible behavior is the same as a center click.
-            if let Some((SnapshotKind::Msaa, role)) = admitted
-                .as_ref()
-                .map(|element| (element.kind, element.msaa_role))
+            if let Some((SnapshotKind::Msaa, role)) = admitted.as_ref().map(|element| (element.kind, element.msaa_role))
             {
                 const ROLE_BUTTONDROPDOWN: i32 = 0x38;
                 const ROLE_BUTTONMENU: i32 = 0x39;
@@ -510,12 +475,7 @@ impl Tool for ClickTool {
                 let want_expand = action_req.as_deref() == Some("expand");
                 let is_dropdown_role = matches!(
                     role,
-                    Some(
-                        ROLE_BUTTONDROPDOWN
-                            | ROLE_BUTTONMENU
-                            | ROLE_BUTTONDROPDOWNGRID
-                            | ROLE_SPLITBUTTON
-                    )
+                    Some(ROLE_BUTTONDROPDOWN | ROLE_BUTTONMENU | ROLE_BUTTONDROPDOWNGRID | ROLE_SPLITBUTTON)
                 );
                 let (tx, ty) = if want_expand && is_dropdown_role {
                     match admitted.as_ref().and_then(|element| element.rect) {
@@ -551,13 +511,8 @@ impl Tool for ClickTool {
                         }
                     }
                 };
-                if admitted
-                    .as_ref()
-                    .is_some_and(|element| element.read_while_minimized)
-                {
-                    if let Err(refusal) =
-                        resolve_onscreen_point_with_scroll(&admitted, hwnd, idx, tx, ty, "clicking")
-                    {
+                if admitted.as_ref().is_some_and(|element| element.read_while_minimized) {
+                    if let Err(refusal) = resolve_onscreen_point_with_scroll(&admitted, hwnd, idx, tx, ty, "clicking") {
                         return refusal;
                     }
                 }
@@ -577,9 +532,7 @@ impl Tool for ClickTool {
                     },
                 );
                 let btn_fg = button.clone();
-                let prev_fg_addr = unsafe {
-                    windows::Win32::UI::WindowsAndMessaging::GetForegroundWindow().0 as usize
-                };
+                let prev_fg_addr = unsafe { windows::Win32::UI::WindowsAndMessaging::GetForegroundWindow().0 as usize };
                 let mods_owned = modifiers.clone();
                 let activate = delivery == DeliveryMode::Foreground;
                 let send_result = tokio::task::spawn_blocking({
@@ -588,13 +541,9 @@ impl Tool for ClickTool {
                         let _admission = &admitted;
                         let mod_refs: Vec<&str> = mods_owned.iter().map(String::as_str).collect();
                         if activate {
-                            crate::input::send_click_synthesized_active_mods(
-                                hwnd, tx, ty, count, &btn_fg, &mod_refs,
-                            )
+                            crate::input::send_click_synthesized_active_mods(hwnd, tx, ty, count, &btn_fg, &mod_refs)
                         } else {
-                            crate::input::send_click_synthesized_mods(
-                                hwnd, tx, ty, count, &btn_fg, &mod_refs,
-                            )
+                            crate::input::send_click_synthesized_mods(hwnd, tx, ty, count, &btn_fg, &mod_refs)
                         }
                     }
                 })
@@ -605,9 +554,7 @@ impl Tool for ClickTool {
                     Ok(Ok(())) => ToolResult::text(format!(
                         "✅ Performed SendInput click on MSAA [{idx}] {half} half at ({tx},{ty})."
                     ))
-                    .with_structured(
-                        json!({ "path": "msaa", "verified": false, "effect": "unverifiable" }),
-                    ),
+                    .with_structured(json!({ "path": "msaa", "verified": false, "effect": "unverifiable" })),
                     Ok(Err(e)) => ToolResult::error(e.to_string()),
                     Err(e) => ToolResult::error(format!("Task error: {e}")),
                 };
@@ -659,13 +606,12 @@ impl Tool for ClickTool {
                         let _admission = &admitted;
                         use windows::core::Interface;
                         use windows::Win32::UI::Accessibility::{
-                            IUIAutomationElement, IUIAutomationExpandCollapsePattern,
-                            UIA_ExpandCollapsePatternId,
+                            IUIAutomationElement, IUIAutomationExpandCollapsePattern, UIA_ExpandCollapsePatternId,
                         };
 
-                        let retained = admitted.as_ref().ok_or_else(|| {
-                            anyhow::anyhow!("element [{idx}] is not in the UIA cache")
-                        })?;
+                        let retained = admitted
+                            .as_ref()
+                            .ok_or_else(|| anyhow::anyhow!("element [{idx}] is not in the UIA cache"))?;
                         if !retained.is_uia() {
                             anyhow::bail!("element [{idx}] is not a UIA element");
                         }
@@ -675,28 +621,22 @@ impl Tool for ClickTool {
                         let pattern = unsafe {
                             element
                                 .GetCurrentPattern(UIA_ExpandCollapsePatternId)
-                                .and_then(|value| {
-                                    value.cast::<IUIAutomationExpandCollapsePattern>()
-                                })
+                                .and_then(|value| value.cast::<IUIAutomationExpandCollapsePattern>())
                         }
-                        .map_err(|error| {
-                            anyhow::anyhow!("ExpandCollapsePattern unavailable: {error}")
-                        })?;
+                        .map_err(|error| anyhow::anyhow!("ExpandCollapsePattern unavailable: {error}"))?;
                         let result =
-                            crate::uia::fg_bypass::run_with_uwp_bypass(hwnd as isize, || unsafe {
-                                pattern.Expand()
-                            });
-                        result.map_err(|error| {
-                            anyhow::anyhow!("ExpandCollapse.Expand failed: {error}")
-                        })
+                            crate::uia::fg_bypass::run_with_uwp_bypass(hwnd as isize, || unsafe { pattern.Expand() });
+                        result.map_err(|error| anyhow::anyhow!("ExpandCollapse.Expand failed: {error}"))
                     }
                 })
                 .await;
                 return match expand {
-                    Ok(Ok(())) => ToolResult::text(format!(
-                        "✅ Expanded UIA element [{idx}] via ExpandCollapsePattern."
-                    ))
-                    .with_structured(json!({ "path": "uia_expand_collapse", "verified": false, "effect": "unverifiable" })),
+                    Ok(Ok(())) => {
+                        ToolResult::text(format!("✅ Expanded UIA element [{idx}] via ExpandCollapsePattern."))
+                            .with_structured(
+                                json!({ "path": "uia_expand_collapse", "verified": false, "effect": "unverifiable" }),
+                            )
+                    }
                     Ok(Err(error)) => ToolResult::error(error.to_string()),
                     Err(error) => ToolResult::error(format!("Task error: {error}")),
                 };
@@ -721,10 +661,7 @@ impl Tool for ClickTool {
                         .clone()
                         .and_then(|retained| {
                             retained.is_uia().then(|| unsafe {
-                                crate::uia::scroll::scroll_into_view_and_recenter(
-                                    hwnd,
-                                    retained.as_ptr(),
-                                )
+                                crate::uia::scroll::scroll_into_view_and_recenter(hwnd, retained.as_ptr())
                             })
                         })
                         .flatten()
@@ -732,33 +669,23 @@ impl Tool for ClickTool {
                 } else {
                     (cx, cy)
                 };
-                let (cx, cy) = match resolve_onscreen_point_with_scroll(
-                    &admitted,
-                    hwnd,
-                    idx,
-                    cx,
-                    cy,
-                    "a foreground click",
-                ) {
-                    Ok(p) => p,
-                    Err(result) => return result,
-                };
+                let (cx, cy) =
+                    match resolve_onscreen_point_with_scroll(&admitted, hwnd, idx, cx, cy, "a foreground click") {
+                        Ok(p) => p,
+                        Err(result) => return result,
+                    };
                 if (cx, cy) != recorded_center {
                     crate::recording_hooks::capture_dispatch_click_target(hwnd, pid, cx, cy);
                 }
                 let btn_fg = btn.clone();
                 let mods_owned = modifiers.clone();
-                let prev_fg_addr = unsafe {
-                    windows::Win32::UI::WindowsAndMessaging::GetForegroundWindow().0 as usize
-                };
+                let prev_fg_addr = unsafe { windows::Win32::UI::WindowsAndMessaging::GetForegroundWindow().0 as usize };
                 let send_result = tokio::task::spawn_blocking({
                     let admitted = admitted.clone();
                     move || {
                         let _admission = &admitted;
                         let mod_refs: Vec<&str> = mods_owned.iter().map(String::as_str).collect();
-                        crate::input::send_click_synthesized_active_mods(
-                            hwnd, cx, cy, count, &btn_fg, &mod_refs,
-                        )
+                        crate::input::send_click_synthesized_active_mods(hwnd, cx, cy, count, &btn_fg, &mod_refs)
                     }
                 })
                 .await;
@@ -783,9 +710,7 @@ impl Tool for ClickTool {
             // WinUI3). Double-left lands via a double UIA Invoke; right/middle
             // can't both land and hold the contract → structured error.
             if delivery.is_background() && (count > 1 || btn == "right" || btn == "middle") {
-                if let Some(r) =
-                    winui3_background_gesture(&admitted, pid, hwnd, Some(idx), count, &btn).await
-                {
+                if let Some(r) = winui3_background_gesture(&admitted, pid, hwnd, Some(idx), count, &btn).await {
                     return r;
                 }
             }
@@ -794,17 +719,11 @@ impl Tool for ClickTool {
             // changing foreground, z-order, or the real cursor. Keep AX for
             // target resolution and use the posted-message transport only for
             // the empirically verified single-left-click shape.
-            if delivery.is_background()
-                && btn == "left"
-                && count == 1
-                && crate::input::is_chromium_target_window(hwnd)
+            if delivery.is_background() && btn == "left" && count == 1 && crate::input::is_chromium_target_window(hwnd)
             {
                 // This route posts at the cached center without
                 // `resolve_onscreen_point_with_scroll`, so check it here.
-                if admitted
-                    .as_ref()
-                    .is_some_and(|element| element.read_while_minimized)
-                {
+                if admitted.as_ref().is_some_and(|element| element.read_while_minimized) {
                     let message = format!(
                         "Element [{idx}] resolves to ({cx},{cy}), which was read while \
                          window 0x{hwnd:x} was minimized. Re-snapshot with get_window_state \
@@ -852,142 +771,165 @@ impl Tool for ClickTool {
             //   - count > 1 (double-click semantics aren't an Invoke
             //     concept — PostMessage produces the actual WM_LBUTTONDBLCLK)
             let use_uia_invoke = (btn == "left" || btn == "middle") && count == 1;
-            let result = tokio::task::spawn_blocking({ let admitted = admitted.clone(); move || -> anyhow::Result<BackgroundElementClick> {
-                let _admission = &admitted;
-                let mut failed_calls = Vec::new();
-                // Direct Chromium UIA Invoke can return S_OK without firing a
-                // DOM event while occluded. Try the honest coordinate actuator
-                // first: it lands while visible and reports occlusion without
-                // raising the window when hidden.
-                if delivery.is_background()
-                    && crate::input::is_chromium_target_window(hwnd)
-                {
-                    let (cx, cy) = resolve_onscreen_point_with_scroll(
-                        &admitted, hwnd, idx, cx, cy, "clicking",
-                    )
-                    .map_err(|result| anyhow::anyhow!(tool_result_text(result)))?;
-                    return Ok(BackgroundElementClick::Inject { x: cx, y: cy, failed_calls });
-                }
-                if use_uia_invoke {
-                    // Retain the element out of the cache (AddRef under the
-                    // cache lock) so it can't be freed by a concurrent
-                    // get_window_state on the same (pid, hwnd) while this click
-                    // is mid-flight (use-after-free → daemon crash). The guard
-                    // lives to the end of this `if let` block, past every UIA
-                    // pattern dispatch below; its Release fires when it drops.
-                    if let Some(element_guard) = admitted.as_ref() {
-                        let ptr = element_guard.as_ptr();
-                        use windows::Win32::UI::Accessibility::{
-                            IUIAutomationElement, IUIAutomationInvokePattern,
-                            IUIAutomationTogglePattern, IUIAutomationSelectionItemPattern,
-                            IUIAutomationExpandCollapsePattern,
-                            UIA_InvokePatternId, UIA_TogglePatternId,
-                            UIA_SelectionItemPatternId, UIA_ExpandCollapsePatternId,
-                        };
-                        use windows::core::Interface;
-                        let elem: IUIAutomationElement =
-                            unsafe { IUIAutomationElement::from_raw(ptr as *mut _) };
-
-                        // Try patterns in order of click-semantics specificity:
-                        //   1. Invoke      - buttons / hyperlinks (canonical)
-                        //   2. Toggle      - checkboxes (no Invoke)
-                        //   3. SelectionItem - radio buttons, listbox items
-                        //   4. ExpandCollapse - combo boxes, tree nodes
-                        // Each call is wrapped in the UWP foreground-steal bypass.
-                        //
-                        // Why this order: PR #1699's WinUI3 control parity tests
-                        // surfaced these pattern-dispatch gaps. Without these
-                        // fallthroughs, cua-driver couldn't drive WinUI3
-                        // CheckBox / RadioButton / ComboBox because PostMessage
-                        // doesn't reach their handlers (CoreInput dispatcher).
-                        let invoke_result = unsafe { elem.GetCurrentPattern(UIA_InvokePatternId) };
-                        if let Ok(pattern) = invoke_result {
-                            if let Ok(inv) = pattern.cast::<IUIAutomationInvokePattern>() {
-                                let outcome = crate::uia::fg_bypass::run_with_uwp_bypass(
-                                    hwnd as isize, || unsafe { inv.Invoke() });
-                                match outcome {
-                                    Ok(()) => {
-                                        std::mem::forget(elem);
-                                        return Ok(BackgroundElementClick::Semantic { message: format!(
-                                            "✅ Performed UIA Invoke on [{idx}] (screen ({cx},{cy}))."
-                                        ), transport: ActionTransport::WindowsUiaInvoke, failed_calls });
-                                    }
-                                    Err(e) => tracing::debug!(target: "click",
-                                        "UIA Invoke on [{idx}]: {e}, trying Toggle"),
-                                }
-                                failed_calls.push(ActionTransport::WindowsUiaInvoke);
-                            }
-                        }
-                        let toggle_result = unsafe { elem.GetCurrentPattern(UIA_TogglePatternId) };
-                        if let Ok(pattern) = toggle_result {
-                            if let Ok(tg) = pattern.cast::<IUIAutomationTogglePattern>() {
-                                let outcome = crate::uia::fg_bypass::run_with_uwp_bypass(
-                                    hwnd as isize, || unsafe { tg.Toggle() });
-                                if outcome.is_ok() {
-                                    std::mem::forget(elem);
-                                    return Ok(BackgroundElementClick::Semantic { message: format!(
-                                        "✅ Performed UIA Toggle on [{idx}] (screen ({cx},{cy}))."
-                                    ), transport: ActionTransport::WindowsUiaToggle, failed_calls });
-                                }
-                                failed_calls.push(ActionTransport::WindowsUiaToggle);
-                            }
-                        }
-                        let sel_result = unsafe { elem.GetCurrentPattern(UIA_SelectionItemPatternId) };
-                        if let Ok(pattern) = sel_result {
-                            if let Ok(si) = pattern.cast::<IUIAutomationSelectionItemPattern>() {
-                                let outcome = crate::uia::fg_bypass::run_with_uwp_bypass(
-                                    hwnd as isize, || unsafe { si.Select() });
-                                if outcome.is_ok() {
-                                    std::mem::forget(elem);
-                                    return Ok(BackgroundElementClick::Semantic { message: format!(
-                                        "✅ Performed UIA SelectionItem.Select on [{idx}] (screen ({cx},{cy}))."
-                                    ), transport: ActionTransport::WindowsUiaSelection, failed_calls });
-                                }
-                                failed_calls.push(ActionTransport::WindowsUiaSelection);
-                            }
-                        }
-                        let exp_result = unsafe { elem.GetCurrentPattern(UIA_ExpandCollapsePatternId) };
-                        if let Ok(pattern) = exp_result {
-                            if let Ok(ec) = pattern.cast::<IUIAutomationExpandCollapsePattern>() {
-                                let outcome = crate::uia::fg_bypass::run_with_uwp_bypass(
-                                    hwnd as isize, || unsafe { ec.Expand() });
-                                if outcome.is_ok() {
-                                    std::mem::forget(elem);
-                                    return Ok(BackgroundElementClick::Semantic { message: format!(
-                                        "✅ Performed UIA ExpandCollapse.Expand on [{idx}] (screen ({cx},{cy}))."
-                                    ), transport: ActionTransport::WindowsUiaExpandCollapse, failed_calls });
-                                }
-                                failed_calls.push(ActionTransport::WindowsUiaExpandCollapse);
-                            }
-                        }
-                        std::mem::forget(elem);
-                    }
-                }
-                if delivery.is_background()
-                    && crate::input::delivery::would_be_silently_dropped(
-                        hwnd,
-                        EventKind::MouseClick,
-                    )
-                {
-                    let (cx, cy) = resolve_onscreen_point_with_scroll(
-                        &admitted,
-                        hwnd,
-                        idx,
-                        cx,
-                        cy,
-                        "clicking",
-                    )
-                    .map_err(|result| anyhow::anyhow!(tool_result_text(result)))?;
-                    return Ok(BackgroundElementClick::Inject { x: cx, y: cy, failed_calls });
-                }
-                if admitted.as_ref().is_some_and(|element| element.read_while_minimized) {
-                    let (x, y) =
-                        resolve_onscreen_point_with_scroll(&admitted, hwnd, idx, cx, cy, "clicking")
+            let result = tokio::task::spawn_blocking({
+                let admitted = admitted.clone();
+                move || -> anyhow::Result<BackgroundElementClick> {
+                    let _admission = &admitted;
+                    let mut failed_calls = Vec::new();
+                    // Direct Chromium UIA Invoke can return S_OK without firing a
+                    // DOM event while occluded. Try the honest coordinate actuator
+                    // first: it lands while visible and reports occlusion without
+                    // raising the window when hidden.
+                    if delivery.is_background() && crate::input::is_chromium_target_window(hwnd) {
+                        let (cx, cy) = resolve_onscreen_point_with_scroll(&admitted, hwnd, idx, cx, cy, "clicking")
                             .map_err(|result| anyhow::anyhow!(tool_result_text(result)))?;
-                    return Ok(BackgroundElementClick::Post { x, y, failed_calls });
+                        return Ok(BackgroundElementClick::Inject {
+                            x: cx,
+                            y: cy,
+                            failed_calls,
+                        });
+                    }
+                    if use_uia_invoke {
+                        // Retain the element out of the cache (AddRef under the
+                        // cache lock) so it can't be freed by a concurrent
+                        // get_window_state on the same (pid, hwnd) while this click
+                        // is mid-flight (use-after-free → daemon crash). The guard
+                        // lives to the end of this `if let` block, past every UIA
+                        // pattern dispatch below; its Release fires when it drops.
+                        if let Some(element_guard) = admitted.as_ref() {
+                            let ptr = element_guard.as_ptr();
+                            use windows::core::Interface;
+                            use windows::Win32::UI::Accessibility::{
+                                IUIAutomationElement, IUIAutomationExpandCollapsePattern, IUIAutomationInvokePattern,
+                                IUIAutomationSelectionItemPattern, IUIAutomationTogglePattern,
+                                UIA_ExpandCollapsePatternId, UIA_InvokePatternId, UIA_SelectionItemPatternId,
+                                UIA_TogglePatternId,
+                            };
+                            let elem: IUIAutomationElement = unsafe { IUIAutomationElement::from_raw(ptr as *mut _) };
+
+                            // Try patterns in order of click-semantics specificity:
+                            //   1. Invoke      - buttons / hyperlinks (canonical)
+                            //   2. Toggle      - checkboxes (no Invoke)
+                            //   3. SelectionItem - radio buttons, listbox items
+                            //   4. ExpandCollapse - combo boxes, tree nodes
+                            // Each call is wrapped in the UWP foreground-steal bypass.
+                            //
+                            // Why this order: PR #1699's WinUI3 control parity tests
+                            // surfaced these pattern-dispatch gaps. Without these
+                            // fallthroughs, cua-driver couldn't drive WinUI3
+                            // CheckBox / RadioButton / ComboBox because PostMessage
+                            // doesn't reach their handlers (CoreInput dispatcher).
+                            let invoke_result = unsafe { elem.GetCurrentPattern(UIA_InvokePatternId) };
+                            if let Ok(pattern) = invoke_result {
+                                if let Ok(inv) = pattern.cast::<IUIAutomationInvokePattern>() {
+                                    let outcome =
+                                        crate::uia::fg_bypass::run_with_uwp_bypass(hwnd as isize, || unsafe {
+                                            inv.Invoke()
+                                        });
+                                    match outcome {
+                                        Ok(()) => {
+                                            std::mem::forget(elem);
+                                            return Ok(BackgroundElementClick::Semantic {
+                                                message: format!(
+                                                    "✅ Performed UIA Invoke on [{idx}] (screen ({cx},{cy}))."
+                                                ),
+                                                transport: ActionTransport::WindowsUiaInvoke,
+                                                failed_calls,
+                                            });
+                                        }
+                                        Err(e) => tracing::debug!(target: "click",
+                                        "UIA Invoke on [{idx}]: {e}, trying Toggle"),
+                                    }
+                                    failed_calls.push(ActionTransport::WindowsUiaInvoke);
+                                }
+                            }
+                            let toggle_result = unsafe { elem.GetCurrentPattern(UIA_TogglePatternId) };
+                            if let Ok(pattern) = toggle_result {
+                                if let Ok(tg) = pattern.cast::<IUIAutomationTogglePattern>() {
+                                    let outcome =
+                                        crate::uia::fg_bypass::run_with_uwp_bypass(hwnd as isize, || unsafe {
+                                            tg.Toggle()
+                                        });
+                                    if outcome.is_ok() {
+                                        std::mem::forget(elem);
+                                        return Ok(BackgroundElementClick::Semantic {
+                                            message: format!(
+                                                "✅ Performed UIA Toggle on [{idx}] (screen ({cx},{cy}))."
+                                            ),
+                                            transport: ActionTransport::WindowsUiaToggle,
+                                            failed_calls,
+                                        });
+                                    }
+                                    failed_calls.push(ActionTransport::WindowsUiaToggle);
+                                }
+                            }
+                            let sel_result = unsafe { elem.GetCurrentPattern(UIA_SelectionItemPatternId) };
+                            if let Ok(pattern) = sel_result {
+                                if let Ok(si) = pattern.cast::<IUIAutomationSelectionItemPattern>() {
+                                    let outcome =
+                                        crate::uia::fg_bypass::run_with_uwp_bypass(hwnd as isize, || unsafe {
+                                            si.Select()
+                                        });
+                                    if outcome.is_ok() {
+                                        std::mem::forget(elem);
+                                        return Ok(BackgroundElementClick::Semantic {
+                                            message: format!(
+                                        "✅ Performed UIA SelectionItem.Select on [{idx}] (screen ({cx},{cy}))."
+                                    ),
+                                            transport: ActionTransport::WindowsUiaSelection,
+                                            failed_calls,
+                                        });
+                                    }
+                                    failed_calls.push(ActionTransport::WindowsUiaSelection);
+                                }
+                            }
+                            let exp_result = unsafe { elem.GetCurrentPattern(UIA_ExpandCollapsePatternId) };
+                            if let Ok(pattern) = exp_result {
+                                if let Ok(ec) = pattern.cast::<IUIAutomationExpandCollapsePattern>() {
+                                    let outcome =
+                                        crate::uia::fg_bypass::run_with_uwp_bypass(hwnd as isize, || unsafe {
+                                            ec.Expand()
+                                        });
+                                    if outcome.is_ok() {
+                                        std::mem::forget(elem);
+                                        return Ok(BackgroundElementClick::Semantic {
+                                            message: format!(
+                                        "✅ Performed UIA ExpandCollapse.Expand on [{idx}] (screen ({cx},{cy}))."
+                                    ),
+                                            transport: ActionTransport::WindowsUiaExpandCollapse,
+                                            failed_calls,
+                                        });
+                                    }
+                                    failed_calls.push(ActionTransport::WindowsUiaExpandCollapse);
+                                }
+                            }
+                            std::mem::forget(elem);
+                        }
+                    }
+                    if delivery.is_background()
+                        && crate::input::delivery::would_be_silently_dropped(hwnd, EventKind::MouseClick)
+                    {
+                        let (cx, cy) = resolve_onscreen_point_with_scroll(&admitted, hwnd, idx, cx, cy, "clicking")
+                            .map_err(|result| anyhow::anyhow!(tool_result_text(result)))?;
+                        return Ok(BackgroundElementClick::Inject {
+                            x: cx,
+                            y: cy,
+                            failed_calls,
+                        });
+                    }
+                    if admitted.as_ref().is_some_and(|element| element.read_while_minimized) {
+                        let (x, y) = resolve_onscreen_point_with_scroll(&admitted, hwnd, idx, cx, cy, "clicking")
+                            .map_err(|result| anyhow::anyhow!(tool_result_text(result)))?;
+                        return Ok(BackgroundElementClick::Post { x, y, failed_calls });
+                    }
+                    Ok(BackgroundElementClick::Post {
+                        x: cx,
+                        y: cy,
+                        failed_calls,
+                    })
                 }
-                Ok(BackgroundElementClick::Post { x: cx, y: cy, failed_calls })
-            } }).await;
+            })
+            .await;
             let plan = match result {
                 Ok(Ok(plan)) => plan,
                 Ok(Err(e)) => return ToolResult::error(e.to_string()),
@@ -1030,8 +972,10 @@ impl Tool for ClickTool {
             match sent {
                 Ok(Ok(())) => {
                     let (message, transport) = if inject {
-                        (format!("✅ Injected click on [{idx}] (screen ({x},{y}), background, no foreground swap)."),
-                            ActionTransport::WindowsTargetedInjection)
+                        (
+                            format!("✅ Injected click on [{idx}] (screen ({x},{y}), background, no foreground swap)."),
+                            ActionTransport::WindowsTargetedInjection,
+                        )
                     } else {
                         (
                             format!("✅ Performed {action_name} on [{idx}] (screen ({x},{y}))."),
@@ -1040,25 +984,19 @@ impl Tool for ClickTool {
                     };
                     background_element_click_result(message, transport, failed_calls)
                 }
-                Ok(Err(error)) if inject => crate::input::delivery::background_injection_error(
-                    hwnd,
-                    EventKind::MouseClick,
-                    &error,
-                ),
+                Ok(Err(error)) if inject => {
+                    crate::input::delivery::background_injection_error(hwnd, EventKind::MouseClick, &error)
+                }
                 Ok(Err(error)) => ToolResult::error(error.to_string()),
                 Err(error) => ToolResult::error(format!("Task error: {error}")),
             }
         } else if let (Some(mut px), Some(mut py)) = (x, y) {
-            let from_zoom = args
-                .get("from_zoom")
-                .and_then(|v| v.as_bool())
-                .unwrap_or(false);
+            let from_zoom = args.get("from_zoom").and_then(|v| v.as_bool()).unwrap_or(false);
             if let Some((mapped_x, mapped_y)) = capture_point {
-                let (mapped_x, mapped_y) =
-                    match crate::capture_admission::round_action_point(mapped_x, mapped_y) {
-                        Ok(point) => point,
-                        Err(error) => return capture_admission_refusal(error),
-                    };
+                let (mapped_x, mapped_y) = match crate::capture_admission::round_action_point(mapped_x, mapped_y) {
+                    Ok(point) => point,
+                    Err(error) => return capture_admission_refusal(error),
+                };
                 px = f64::from(mapped_x);
                 py = f64::from(mapped_y);
             } else if from_zoom {
@@ -1122,9 +1060,7 @@ impl Tool for ClickTool {
             // background-safe and would deliver the click without the
             // foreground swap the caller asked for).
             if delivery == DeliveryMode::Foreground {
-                let prev_fg_addr = unsafe {
-                    windows::Win32::UI::WindowsAndMessaging::GetForegroundWindow().0 as usize
-                };
+                let prev_fg_addr = unsafe { windows::Win32::UI::WindowsAndMessaging::GetForegroundWindow().0 as usize };
                 let mods_owned = modifiers.clone();
                 let send_result = tokio::task::spawn_blocking({
                     let admitted = admitted.clone();
@@ -1160,19 +1096,14 @@ impl Tool for ClickTool {
             // can't both land and hold the contract on WinUI3 (posted input is
             // ignored, the pen injector steals foreground) → structured error.
             if delivery.is_background() && (count > 1 || btn == "right" || btn == "middle") {
-                if let Some(r) =
-                    winui3_background_gesture(&admitted, pid, hwnd, None, count, &btn).await
-                {
+                if let Some(r) = winui3_background_gesture(&admitted, pid, hwnd, None, count, &btn).await {
                     return r;
                 }
             }
             // Match the AX-addressed Chromium route above: the point remains
             // PX-resolved, but transport uses the background-safe posted
             // message path proven against the fully occluded fixture.
-            if delivery.is_background()
-                && btn == "left"
-                && count == 1
-                && crate::input::is_chromium_target_window(hwnd)
+            if delivery.is_background() && btn == "left" && count == 1 && crate::input::is_chromium_target_window(hwnd)
             {
                 let posted = tokio::task::spawn_blocking({
                     let admitted = admitted.clone();
@@ -1215,11 +1146,9 @@ impl Tool for ClickTool {
                         "✅ Injected click to pid {pid} at ({sx},{sy}) (background, no foreground swap)."
                     ))
                     .with_structured(json!({ "path": "pixel", "verified": false, "effect": "unverifiable" })),
-                    Ok(Err(error)) => crate::input::delivery::background_injection_error(
-                        hwnd,
-                        EventKind::MouseClick,
-                        &error,
-                    ),
+                    Ok(Err(error)) => {
+                        crate::input::delivery::background_injection_error(hwnd, EventKind::MouseClick, &error)
+                    }
                     Err(error) => ToolResult::error(format!("Task error: {error}")),
                 };
             }
@@ -1229,11 +1158,7 @@ impl Tool for ClickTool {
                     let admitted = admitted.clone();
                     move || {
                         let _admission = &admitted;
-                        crate::uia::windows_enum::try_invoke_in_window_at_point(
-                            hwnd as isize,
-                            sx as i32,
-                            sy as i32,
-                        )
+                        crate::uia::windows_enum::try_invoke_in_window_at_point(hwnd as isize, sx as i32, sy as i32)
                     }
                 })
                 .await
@@ -1262,11 +1187,9 @@ impl Tool for ClickTool {
                         "✅ Injected click to pid {pid} at ({sx},{sy}) (background, no foreground swap)."
                     ))
                     .with_structured(json!({ "path": "pixel", "verified": false, "effect": "unverifiable" })),
-                    Ok(Err(error)) => crate::input::delivery::background_injection_error(
-                        hwnd,
-                        EventKind::MouseClick,
-                        &error,
-                    ),
+                    Ok(Err(error)) => {
+                        crate::input::delivery::background_injection_error(hwnd, EventKind::MouseClick, &error)
+                    }
                     Err(error) => ToolResult::error(format!("Task error: {error}")),
                 };
             }
@@ -1328,10 +1251,7 @@ mod pixel_click_transport_tests {
             let result = finish_pixel_uia_attempt(outcome, 7, 3, 4)
                 .expect("unavailable UIA must stop the route without fallback");
             assert!(result.is_error.unwrap_or(false), "{outcome:?}");
-            let data = result
-                .structured_content
-                .as_ref()
-                .expect("structured error");
+            let data = result.structured_content.as_ref().expect("structured error");
             assert_eq!(data["code"], "background_unavailable");
             assert_eq!(data["uia_status"], status);
             assert_eq!(data["path"], "ax");
@@ -1346,13 +1266,8 @@ mod pixel_click_transport_tests {
                 Some("foreground"),
                 "{outcome:?}"
             );
-            let reason = data["escalation"]["reason"]
-                .as_str()
-                .expect("escalation reason");
-            assert!(
-                reason.contains(status),
-                "reason must name the UIA status: {reason}"
-            );
+            let reason = data["escalation"]["reason"].as_str().expect("escalation reason");
+            assert!(reason.contains(status), "reason must name the UIA status: {reason}");
             assert!(
                 reason.contains("delivery_mode:\"foreground\""),
                 "reason must name the next rung: {reason}"
@@ -1382,22 +1297,17 @@ mod pixel_click_transport_tests {
         // The completed-miss boundary is unchanged: only Miss falls through,
         // and a delivered Invoke carries no escalation hint.
         assert!(finish_pixel_uia_attempt(PointInvokeOutcome::Miss, 7, 3, 4).is_none());
-        let ok = finish_pixel_uia_attempt(PointInvokeOutcome::Invoked, 7, 3, 4)
-            .expect("invoked click reports success");
+        let ok = finish_pixel_uia_attempt(PointInvokeOutcome::Invoked, 7, 3, 4).expect("invoked click reports success");
         assert!(!ok.is_error.unwrap_or(false));
         let ok_data = ok.structured_content.as_ref().expect("structured success");
         assert_eq!(ok_data["path"], "ax");
         assert!(ok_data.get("escalation").is_none());
         assert!(ok_data.get("suggestion").is_none());
-        let ok_record = ActionExecutionRecord::from_legacy(
-            "click",
-            &serde_json::json!({ "delivery_mode": "background" }),
-            ok_data,
-        )
-        .expect("UIA invoke should normalize into the public action contract");
-        let ok_public =
-            serde_json::to_value(ok_record.public_result().expect("valid ActionResult"))
-                .expect("serialize ActionResult");
+        let ok_record =
+            ActionExecutionRecord::from_legacy("click", &serde_json::json!({ "delivery_mode": "background" }), ok_data)
+                .expect("UIA invoke should normalize into the public action contract");
+        let ok_public = serde_json::to_value(ok_record.public_result().expect("valid ActionResult"))
+            .expect("serialize ActionResult");
         assert_eq!(ok_public["effect"], "unverifiable");
         // The hint must flow into the existing escalation pipeline, not sit
         // as inert metadata: Timeout (the #3621 case) normalizes to a
@@ -1437,8 +1347,8 @@ mod pixel_click_transport_tests {
         assert_eq!(record.requested_delivery, RequestedDelivery::Background);
         assert_eq!(record.actual_delivery, Some(ActualDelivery::Background));
 
-        let public = serde_json::to_value(record.public_result().expect("valid ActionResult"))
-            .expect("serialize ActionResult");
+        let public =
+            serde_json::to_value(record.public_result().expect("valid ActionResult")).expect("serialize ActionResult");
         assert_eq!(public["route"], "synthetic_events");
         assert_eq!(public["delivery"]["mode"], "background");
     }
@@ -1464,10 +1374,7 @@ mod background_element_click_record_tests {
             assert_eq!(record.transport, transport);
             let truth = record.debug_json();
             assert_ne!(truth["route"], "accessibility");
-            assert_eq!(
-                record.attempts[0].transport,
-                ActionTransport::WindowsUiaInvoke
-            );
+            assert_eq!(record.attempts[0].transport, ActionTransport::WindowsUiaInvoke);
             assert_eq!(record.fallbacks[0].to, transport);
         }
     }
@@ -1486,10 +1393,7 @@ mod background_element_click_record_tests {
         assert_eq!(record.fallbacks[0].from, ActionTransport::WindowsUiaInvoke);
         assert_eq!(record.fallbacks[0].to, ActionTransport::WindowsUiaToggle);
         // Point-free recording requires an empty fallback journal.
-        assert!(!record.debug_json()["fallbacks"]
-            .as_array()
-            .unwrap()
-            .is_empty());
+        assert!(!record.debug_json()["fallbacks"].as_array().unwrap().is_empty());
     }
 
     #[test]
@@ -1500,8 +1404,7 @@ mod background_element_click_record_tests {
             ActionTransport::WindowsUiaSelection,
             ActionTransport::WindowsUiaExpandCollapse,
         ] {
-            let result =
-                background_element_click_result("semantic success".into(), transport, vec![]);
+            let result = background_element_click_result("semantic success".into(), transport, vec![]);
             assert_eq!(result.structured_content.as_ref().unwrap()["path"], "ax");
             let record = result.action_record.unwrap();
             assert_eq!(record.transport, transport);

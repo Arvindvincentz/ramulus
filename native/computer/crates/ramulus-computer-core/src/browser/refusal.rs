@@ -102,9 +102,9 @@ impl BrowserRefusalCode {
     /// What a caller does next after an action refused with this code.
     pub fn escalation(self) -> Option<EscalationKind> {
         match self {
-            Self::BrowserConsentRequired
-            | Self::BrowserConsentRevoked
-            | Self::BrowserOriginOutsideScope => Some(EscalationKind::RequestPermission),
+            Self::BrowserConsentRequired | Self::BrowserConsentRevoked | Self::BrowserOriginOutsideScope => {
+                Some(EscalationKind::RequestPermission)
+            }
             Self::BrowserRequiresSetup
             | Self::BrowserRouteUnavailable
             | Self::BrowserEndpointOwnerMismatch
@@ -167,7 +167,8 @@ pub const EMFILE_NUMBER: i32 = libc::EMFILE;
 pub const ENFILE_NUMBER: i32 = libc::ENFILE;
 
 /// Recovery hint attached to descriptor-exhaustion inspection refusals.
-pub const DESCRIPTOR_EXHAUSTION_HINT: &str = "restart the driver service and raise the file-descriptor limit (e.g. `ulimit -n`) before retrying";
+pub const DESCRIPTOR_EXHAUSTION_HINT: &str =
+    "restart the driver service and raise the file-descriptor limit (e.g. `ulimit -n`) before retrying";
 
 /// True when an I/O error reports file-descriptor exhaustion, either via
 /// its Unix raw OS error number (EMFILE/ENFILE) or via its message text.
@@ -178,10 +179,7 @@ pub fn is_descriptor_exhaustion(error: &std::io::Error) -> bool {
     if let Some(code) = error.raw_os_error() {
         return code == EMFILE_NUMBER || code == ENFILE_NUMBER;
     }
-    error
-        .to_string()
-        .to_ascii_lowercase()
-        .contains("too many open files")
+    error.to_string().to_ascii_lowercase().contains("too many open files")
 }
 
 /// Best-effort snapshot of the current process's file-descriptor limit as
@@ -220,10 +218,7 @@ pub fn inspection_spawn_refusal(
 ) -> BrowserRefusal {
     let base = base_message.into();
     if !is_descriptor_exhaustion(error) {
-        return BrowserRefusal::new(
-            BrowserRefusalCode::BrowserRouteUnavailable,
-            format!("{base}: {error}"),
-        );
+        return BrowserRefusal::new(BrowserRefusalCode::BrowserRouteUnavailable, format!("{base}: {error}"));
     }
     let message = format!(
         "{base}: {error}; file-descriptor table exhausted while starting `{command}`; {DESCRIPTOR_EXHAUSTION_HINT}"
@@ -233,21 +228,12 @@ pub fn inspection_spawn_refusal(
         "resource".to_owned(),
         serde_json::Value::String("file_descriptors".to_owned()),
     );
-    detail.insert(
-        "command".to_owned(),
-        serde_json::Value::String(command.to_owned()),
-    );
+    detail.insert("command".to_owned(), serde_json::Value::String(command.to_owned()));
     if let Some(pid) = target_pid {
-        detail.insert(
-            "target_pid".to_owned(),
-            serde_json::Value::Number(pid.into()),
-        );
+        detail.insert("target_pid".to_owned(), serde_json::Value::Number(pid.into()));
     }
     if let Some(code) = error.raw_os_error() {
-        detail.insert(
-            "os_error".to_owned(),
-            serde_json::Value::Number(code.into()),
-        );
+        detail.insert("os_error".to_owned(), serde_json::Value::Number(code.into()));
     }
     if let Some((soft, hard)) = descriptor_limit_snapshot() {
         detail.insert(
@@ -263,8 +249,7 @@ pub fn inspection_spawn_refusal(
         "hint".to_owned(),
         serde_json::Value::String(DESCRIPTOR_EXHAUSTION_HINT.to_owned()),
     );
-    BrowserRefusal::new(BrowserRefusalCode::BrowserRouteUnavailable, message)
-        .with_detail(Value::Object(detail))
+    BrowserRefusal::new(BrowserRefusalCode::BrowserRouteUnavailable, message).with_detail(Value::Object(detail))
 }
 
 impl BrowserRefusal {
@@ -287,34 +272,16 @@ mod tests {
     #[test]
     fn every_code_serializes_to_the_documented_snake_case_string() {
         let all = [
-            (
-                BrowserRefusalCode::BrowserRouteUnavailable,
-                "browser_route_unavailable",
-            ),
-            (
-                BrowserRefusalCode::BrowserRequiresSetup,
-                "browser_requires_setup",
-            ),
-            (
-                BrowserRefusalCode::BrowserBindingAmbiguous,
-                "browser_binding_ambiguous",
-            ),
-            (
-                BrowserRefusalCode::BrowserBindingStale,
-                "browser_binding_stale",
-            ),
+            (BrowserRefusalCode::BrowserRouteUnavailable, "browser_route_unavailable"),
+            (BrowserRefusalCode::BrowserRequiresSetup, "browser_requires_setup"),
+            (BrowserRefusalCode::BrowserBindingAmbiguous, "browser_binding_ambiguous"),
+            (BrowserRefusalCode::BrowserBindingStale, "browser_binding_stale"),
             (
                 BrowserRefusalCode::BrowserWrongTargetRefused,
                 "browser_wrong_target_refused",
             ),
-            (
-                BrowserRefusalCode::BrowserTabRequired,
-                "browser_tab_required",
-            ),
-            (
-                BrowserRefusalCode::BrowserTabNotFound,
-                "browser_tab_not_found",
-            ),
+            (BrowserRefusalCode::BrowserTabRequired, "browser_tab_required"),
+            (BrowserRefusalCode::BrowserTabNotFound, "browser_tab_not_found"),
             (BrowserRefusalCode::BrowserRefStale, "browser_ref_stale"),
             (
                 BrowserRefusalCode::BrowserInputTrustUnavailable,
@@ -324,22 +291,13 @@ mod tests {
                 BrowserRefusalCode::BrowserEndpointOwnerMismatch,
                 "browser_endpoint_owner_mismatch",
             ),
-            (
-                BrowserRefusalCode::BrowserConsentRequired,
-                "browser_consent_required",
-            ),
-            (
-                BrowserRefusalCode::BrowserConsentRevoked,
-                "browser_consent_revoked",
-            ),
+            (BrowserRefusalCode::BrowserConsentRequired, "browser_consent_required"),
+            (BrowserRefusalCode::BrowserConsentRevoked, "browser_consent_revoked"),
             (
                 BrowserRefusalCode::BrowserReconnectExhausted,
                 "browser_reconnect_exhausted",
             ),
-            (
-                BrowserRefusalCode::BrowserInputIncomplete,
-                "browser_input_incomplete",
-            ),
+            (BrowserRefusalCode::BrowserInputIncomplete, "browser_input_incomplete"),
             (
                 BrowserRefusalCode::BrowserActionUnavailable,
                 "browser_action_unavailable",
@@ -348,10 +306,7 @@ mod tests {
                 BrowserRefusalCode::BrowserOriginOutsideScope,
                 "browser_origin_outside_scope",
             ),
-            (
-                BrowserRefusalCode::BackgroundUnavailable,
-                "background_unavailable",
-            ),
+            (BrowserRefusalCode::BackgroundUnavailable, "background_unavailable"),
         ];
         for (code, wire) in all {
             assert_eq!(code.as_str(), wire);
@@ -362,11 +317,8 @@ mod tests {
 
     #[test]
     fn refusal_tool_result_shape_is_stable() {
-        let refusal = BrowserRefusal::new(
-            BrowserRefusalCode::BrowserRequiresSetup,
-            "no owned DevTools endpoint",
-        )
-        .with_detail(serde_json::json!({"hint": "run browser_prepare"}));
+        let refusal = BrowserRefusal::new(BrowserRefusalCode::BrowserRequiresSetup, "no owned DevTools endpoint")
+            .with_detail(serde_json::json!({"hint": "run browser_prepare"}));
         let result = refusal.to_tool_result();
 
         // Refusals are outcomes, not protocol errors.
@@ -375,14 +327,8 @@ mod tests {
         let structured = result.structured_content.expect("structured refusal");
         assert_eq!(structured["status"], "refused");
         assert_eq!(structured["refusal"]["code"], "browser_requires_setup");
-        assert_eq!(
-            structured["refusal"]["message"],
-            "no owned DevTools endpoint"
-        );
-        assert_eq!(
-            structured["refusal"]["detail"]["hint"],
-            "run browser_prepare"
-        );
+        assert_eq!(structured["refusal"]["message"], "no owned DevTools endpoint");
+        assert_eq!(structured["refusal"]["detail"]["hint"], "run browser_prepare");
 
         // The human-readable line carries the code for text-only clients.
         let text = match &result.content[0] {
@@ -396,10 +342,7 @@ mod tests {
     fn detail_is_omitted_when_absent() {
         let refusal = BrowserRefusal::new(BrowserRefusalCode::BrowserRefStale, "ref p1:2 not live");
         let v = serde_json::to_value(&refusal).unwrap();
-        assert!(
-            v.get("detail").is_none(),
-            "absent detail must not serialize: {v}"
-        );
+        assert!(v.get("detail").is_none(), "absent detail must not serialize: {v}");
     }
 
     #[cfg(unix)]
@@ -412,21 +355,15 @@ mod tests {
         assert!(!is_descriptor_exhaustion(&std::io::Error::from(
             std::io::ErrorKind::NotFound
         )));
-        assert!(!is_descriptor_exhaustion(
-            &std::io::Error::from_raw_os_error(2)
-        ));
+        assert!(!is_descriptor_exhaustion(&std::io::Error::from_raw_os_error(2)));
     }
 
     #[test]
     fn inspection_spawn_refusal_keeps_plain_mapping_for_ordinary_errors() {
         let error = std::io::Error::from_raw_os_error(2);
-        let refusal =
-            inspection_spawn_refusal("could not inspect browser listeners", "lsof", None, &error);
+        let refusal = inspection_spawn_refusal("could not inspect browser listeners", "lsof", None, &error);
         assert_eq!(refusal.code, BrowserRefusalCode::BrowserRouteUnavailable);
-        assert_eq!(
-            refusal.message,
-            format!("could not inspect browser listeners: {error}")
-        );
+        assert_eq!(refusal.message, format!("could not inspect browser listeners: {error}"));
         assert!(
             refusal.detail.is_none(),
             "ordinary spawn errors carry no resource detail"
@@ -437,18 +374,11 @@ mod tests {
     #[test]
     fn inspection_spawn_refusal_names_resource_and_recovery_for_emfile() {
         let error = std::io::Error::from_raw_os_error(EMFILE_NUMBER);
-        let refusal = inspection_spawn_refusal(
-            "could not inspect browser process 4242",
-            "ps",
-            Some(4242),
-            &error,
-        );
+        let refusal = inspection_spawn_refusal("could not inspect browser process 4242", "ps", Some(4242), &error);
         // Fail-closed: the code is unchanged, so agents keep branching on it.
         assert_eq!(refusal.code, BrowserRefusalCode::BrowserRouteUnavailable);
         assert!(
-            refusal
-                .message
-                .contains("could not inspect browser process 4242"),
+            refusal.message.contains("could not inspect browser process 4242"),
             "historical prefix must survive: {}",
             refusal.message
         );

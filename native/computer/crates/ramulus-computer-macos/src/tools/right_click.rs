@@ -9,9 +9,7 @@ use ramulus_computer_core::{
 use serde_json::Value;
 use std::sync::Arc;
 
-use crate::ax::bindings::{
-    copy_action_names, copy_string_attr, kAXErrorSuccess, perform_action, AXUIElementRef,
-};
+use crate::ax::bindings::{copy_action_names, copy_string_attr, kAXErrorSuccess, perform_action, AXUIElementRef};
 
 use super::ToolState;
 
@@ -124,15 +122,11 @@ impl Tool for RightClickTool {
             return ToolResult::error("Provide either element_token or (x, y), not both.");
         }
         if element_index.is_none() && !has_xy {
-            return ToolResult::error(
-                "Provide element_token or (x, y) to address the right-click target.",
-            );
+            return ToolResult::error("Provide element_token or (x, y) to address the right-click target.");
         }
 
         // ── AX element path ──────────────────────────────────────────────────
-        if let (Some(idx), Some(wid), Some(element_guard)) =
-            (element_index, window_id, element_guard)
-        {
+        if let (Some(idx), Some(wid), Some(element_guard)) = (element_index, window_id, element_guard) {
             let element_ptr = element_guard.as_ptr();
 
             let _mutation_lease = match super::gate_background_window_action(
@@ -146,9 +140,7 @@ impl Tool for RightClickTool {
                 Ok(lease) => lease,
                 Err(refusal_result) => return refusal_result,
             };
-            if let Some(refusal) =
-                super::refuse_if_disabled(pid, wid, &element_guard, "AXShowMenu", false).await
-            {
+            if let Some(refusal) = super::refuse_if_disabled(pid, wid, &element_guard, "AXShowMenu", false).await {
                 return refusal;
             }
 
@@ -243,9 +235,7 @@ impl Tool for RightClickTool {
             None
         };
         if let Some(wid) = window_id.filter(|_| !delivery_mode.is_foreground()) {
-            if let Err(refusal) =
-                super::refuse_point_under_own_popup(pid, wid, screen_x, screen_y).await
-            {
+            if let Err(refusal) = super::refuse_point_under_own_popup(pid, wid, screen_x, screen_y).await {
                 return refusal;
             }
         }
@@ -255,15 +245,10 @@ impl Tool for RightClickTool {
         // it: refuse before the cursor moves.
         if let Some(menu_wid) = window_id.filter(|_| !delivery_mode.is_foreground()) {
             let refusal = tokio::task::spawn_blocking(move || unsafe {
-                let element =
-                    crate::ax::bindings::element_at_screen_position(pid, screen_x, screen_y)?;
+                let element = crate::ax::bindings::element_at_screen_position(pid, screen_x, screen_y)?;
                 let refusal = crate::ax::exact_target::element_window_id(element)
                     .is_some_and(|window| window.is(menu_wid))
-                    .then(|| {
-                        super::menu_raise::background_menu_refusal(
-                            pid, menu_wid, None, element, true,
-                        )
-                    })
+                    .then(|| super::menu_raise::background_menu_refusal(pid, menu_wid, None, element, true))
                     .flatten();
                 core_foundation::base::CFRelease(element as _);
                 refusal
@@ -314,9 +299,7 @@ impl Tool for RightClickTool {
         };
         let prompt = ramulus_computer_core::security_prompt::PromptInput::from_args(&args);
         let result = tokio::task::spawn_blocking(move || -> anyhow::Result<()> {
-            let _key_focus = (!fg)
-                .then(|| crate::key_focus_guard::protect(pid))
-                .flatten();
+            let _key_focus = (!fg).then(|| crate::key_focus_guard::protect(pid)).flatten();
             let do_it = move || -> anyhow::Result<()> {
                 let m: Vec<&str> = modifiers.iter().map(String::as_str).collect();
                 if route == super::pixel_route::PixelClickRoute::ForegroundHid {
@@ -345,11 +328,7 @@ impl Tool for RightClickTool {
             // window is proven focused.
             match (route, window_id) {
                 (super::pixel_route::PixelClickRoute::ForegroundHid, Some(wid)) => {
-                    crate::input::skylight::with_foreground_hid_activation(
-                        pid as libc::pid_t,
-                        wid,
-                        do_it,
-                    )
+                    crate::input::skylight::with_foreground_hid_activation(pid as libc::pid_t, wid, do_it)
                 }
                 _ => do_it(),
             }
@@ -374,7 +353,7 @@ impl Tool for RightClickTool {
                 }
                 None => ToolResult::error(format!("Right-click failed: {e}")),
             },
-            Err(e)     => ToolResult::error(format!("Task error: {e}")),
+            Err(e) => ToolResult::error(format!("Task error: {e}")),
         }
     }
 }
@@ -401,9 +380,7 @@ fn ax_show_menu(element_ptr: usize, idx: usize, pid: i32, wid: u32) -> anyhow::R
     if advertised.iter().any(|a| a == "AXShowMenu") {
         let err = unsafe { perform_action(element, "AXShowMenu") };
         if err == kAXErrorSuccess {
-            return Ok(format!(
-                "Shown menu for [{idx}] {role} \"{title}\" (AXShowMenu)."
-            ));
+            return Ok(format!("Shown menu for [{idx}] {role} \"{title}\" (AXShowMenu)."));
         }
         // Advertised but the action failed — fall through to the pixel path
         // rather than erroring out.
@@ -411,13 +388,12 @@ fn ax_show_menu(element_ptr: usize, idx: usize, pid: i32, wid: u32) -> anyhow::R
     }
 
     // Pixel right-click at the element's screen-space center.
-    let (cx, cy) =
-        unsafe { crate::ax::bindings::element_screen_center(element) }.ok_or_else(|| {
-            anyhow::anyhow!(
-                "[{idx}] {role} \"{title}\" advertises no AXShowMenu and has no resolvable \
+    let (cx, cy) = unsafe { crate::ax::bindings::element_screen_center(element) }.ok_or_else(|| {
+        anyhow::anyhow!(
+            "[{idx}] {role} \"{title}\" advertises no AXShowMenu and has no resolvable \
              on-screen center for a pixel right-click. Pass x, y directly."
-            )
-        })?;
+        )
+    })?;
     let (wx, wy) = crate::windows::window_bounds_by_id(wid)
         .map(|b| (cx - b.x, cy - b.y))
         .unwrap_or((cx, cy));

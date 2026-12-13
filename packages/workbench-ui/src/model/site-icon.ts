@@ -256,18 +256,6 @@ export function purgeSiteIcons(store: HostStore, scopeKey: string): void {
   }
 }
 
-/** Refreshes the shared site icon once, returning a data URL if resolved. */
-export async function refreshSiteIcon(
-  store: HostStore,
-  input: SiteIconInput,
-  resourceId?: string,
-): Promise<string | null> {
-  const normalized = normalizeSiteIconInput(input);
-  if (!normalized) return null;
-  const scope = resolveScope(store, resourceId);
-  return scope ? readSiteIcon(store, scope, normalized, resourceId, true) : null;
-}
-
 export function useSiteIcon(input: SiteIconInput | null, resourceId?: string): SiteIconView {
   const store = useContext(ShellContext)?.host ?? null;
   const normalized = normalizeSiteIconInput(input);

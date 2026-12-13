@@ -2,13 +2,13 @@
 // Copyright (c) 2026 Cua AI, Inc.
 
 use async_trait::async_trait;
+use libc;
 use ramulus_computer_contract::HotkeyInput;
 use ramulus_computer_core::{
     protocol::ToolResult,
     tool::{Tool, ToolDef},
     tool_args::parse_typed_projection,
 };
-use libc;
 use serde_json::Value;
 use std::sync::Arc;
 
@@ -107,29 +107,16 @@ fn def() -> &'static ToolDef {
 /// Cmd+V and its paste variants (Cmd+Shift+V, Cmd+Opt+Shift+V).
 fn is_paste_combo(modifiers: &[String], key: &str) -> bool {
     key.eq_ignore_ascii_case("v")
-        && modifiers.iter().any(|m| {
-            matches!(
-                m.to_ascii_lowercase().as_str(),
-                "cmd" | "command" | "meta" | "super"
-            )
-        })
+        && modifiers
+            .iter()
+            .any(|m| matches!(m.to_ascii_lowercase().as_str(), "cmd" | "command" | "meta" | "super"))
 }
 
 /// Modifier key names — split the keys array into modifiers + base key.
 fn is_modifier(k: &str) -> bool {
     matches!(
         k.to_lowercase().as_str(),
-        "cmd"
-            | "command"
-            | "super"
-            | "meta"
-            | "win"
-            | "shift"
-            | "option"
-            | "alt"
-            | "ctrl"
-            | "control"
-            | "fn"
+        "cmd" | "command" | "super" | "meta" | "win" | "shift" | "option" | "alt" | "ctrl" | "control" | "fn"
     )
 }
 
@@ -164,11 +151,7 @@ async fn web_ax_focus_point(
     };
     let web_element = element.clone();
     let is_web = tokio::task::spawn_blocking(move || {
-        super::type_text::target_in_web_area(
-            pid,
-            Some((web_element.as_ptr(), Some(index))),
-            Some(window_id),
-        )
+        super::type_text::target_in_web_area(pid, Some((web_element.as_ptr(), Some(index))), Some(window_id))
     })
     .await
     .unwrap_or(true);
@@ -176,9 +159,8 @@ async fn web_ax_focus_point(
         return None;
     }
     tokio::task::spawn_blocking(move || unsafe {
-        let (screen_x, screen_y) = crate::ax::bindings::element_screen_center(
-            element.as_ptr() as crate::ax::bindings::AXUIElementRef
-        )?;
+        let (screen_x, screen_y) =
+            crate::ax::bindings::element_screen_center(element.as_ptr() as crate::ax::bindings::AXUIElementRef)?;
         let frame = super::px_frame::resolve_window_px_frame(window_id).ok()?;
         Some((
             (screen_x - frame.bounds.x) * frame.scale,
@@ -237,15 +219,9 @@ impl Tool for HotkeyTool {
                 return ToolResult::error("hotkey.keys must contain at least two keys.")
                     .with_structured(serde_json::json!({ "code": "invalid_arguments" }));
             }
-            let modifiers: Vec<String> = raw_keys
-                .iter()
-                .filter(|key| is_modifier(key))
-                .cloned()
-                .collect();
+            let modifiers: Vec<String> = raw_keys.iter().filter(|key| is_modifier(key)).cloned().collect();
             let Some(key) = raw_keys.iter().rev().find(|key| !is_modifier(key)).cloned() else {
-                return ToolResult::error(
-                    "keys must include at least one non-modifier key for desktop hotkey",
-                );
+                return ToolResult::error("keys must include at least one non-modifier key for desktop hotkey");
             };
             let display = raw_keys.join("+");
             super::cursor_tools::position_desktop_keyboard_cursor(&self.state, &args).await;
@@ -256,17 +232,15 @@ impl Tool for HotkeyTool {
             })
             .await;
             return match result {
-                Ok(Ok(())) => ToolResult::text(format!("Pressed desktop hotkey {display}."))
-                    .with_structured(serde_json::json!({
+                Ok(Ok(())) => {
+                    ToolResult::text(format!("Pressed desktop hotkey {display}.")).with_structured(serde_json::json!({
                         "scope": "desktop",
                         "path": "hid",
                         "effect": "unverifiable"
-                    })),
-                Ok(Err(error)) => {
-                    crate::security_prompt::tool_result(&error).unwrap_or_else(|| {
-                        ToolResult::error(format!("desktop hotkey failed: {error}"))
-                    })
+                    }))
                 }
+                Ok(Err(error)) => crate::security_prompt::tool_result(&error)
+                    .unwrap_or_else(|| ToolResult::error(format!("desktop hotkey failed: {error}"))),
                 Err(error) => ToolResult::error(format!("desktop hotkey task failed: {error}")),
             };
         }
@@ -287,16 +261,8 @@ impl Tool for HotkeyTool {
 
         // Split: modifiers are all entries that are modifier names; base key is everything else.
         // Typically: last non-modifier is the key; all others are modifiers.
-        let modifiers: Vec<String> = raw_keys
-            .iter()
-            .filter(|k| is_modifier(k))
-            .cloned()
-            .collect();
-        let non_modifiers: Vec<String> = raw_keys
-            .iter()
-            .filter(|k| !is_modifier(k))
-            .cloned()
-            .collect();
+        let modifiers: Vec<String> = raw_keys.iter().filter(|k| is_modifier(k)).cloned().collect();
+        let non_modifiers: Vec<String> = raw_keys.iter().filter(|k| !is_modifier(k)).cloned().collect();
 
         if non_modifiers.is_empty() {
             return ToolResult::error(
@@ -326,20 +292,15 @@ impl Tool for HotkeyTool {
         let px = args.get("x").and_then(|value| value.as_f64());
         let py = args.get("y").and_then(|value| value.as_f64());
         if px.is_some() && py.is_some() && element_index.is_some() {
-            return ToolResult::error(
-                "Pass either element_token (ax) or x,y (px) to hotkey, not both.",
-            );
+            return ToolResult::error("Pass either element_token (ax) or x,y (px) to hotkey, not both.");
         }
 
         let element_ptr = element_guard.as_ref().map(|guard| guard.as_ptr());
 
         let screen_sharing_target = crate::input::keyboard::is_screen_sharing_pid(pid);
-        if let Some(error) = screen_sharing_modifier_delivery_error(
-            screen_sharing_target,
-            !modifiers.is_empty(),
-            fg,
-            window_id,
-        ) {
+        if let Some(error) =
+            screen_sharing_modifier_delivery_error(screen_sharing_target, !modifiers.is_empty(), fg, window_id)
+        {
             return error;
         }
 
@@ -352,10 +313,7 @@ impl Tool for HotkeyTool {
         // macOS keeps it disabled. No key events are sent on this route.
         let mut key_scope: Option<crate::input::skylight::WindowKeyScope> = None;
         if !fg {
-            if let (Some(wid), Some(combo)) = (
-                window_id,
-                super::menu_equivalent::Combo::parse(&modifiers, &key),
-            ) {
+            if let (Some(wid), Some(combo)) = (window_id, super::menu_equivalent::Combo::parse(&modifiers, &key)) {
                 let menu_item = tokio::task::spawn_blocking(move || {
                     let native = !super::type_text::is_browser_pid(pid)
                         && !crate::browser::electron_js::ElectronJs::is_electron(pid);
@@ -383,9 +341,7 @@ impl Tool for HotkeyTool {
                     // is focused with the pixel focus click (#5355).
                     let focus_xy = match (px, py) {
                         (Some(x), Some(y)) => Some((x, y)),
-                        (None, None) => {
-                            web_ax_focus_point(pid, wid, element_guard.clone(), element_index).await
-                        }
+                        (None, None) => web_ax_focus_point(pid, wid, element_guard.clone(), element_index).await,
                         _ => None,
                     };
                     if let Some((x, y)) = focus_xy {
@@ -411,9 +367,7 @@ impl Tool for HotkeyTool {
                             false,
                             args.opt_str("session"),
                             args.opt_str("_session_id"),
-                            args.get("from_zoom")
-                                .and_then(|v| v.as_bool())
-                                .unwrap_or(false),
+                            args.get("from_zoom").and_then(|v| v.as_bool()).unwrap_or(false),
                             Some(&lease),
                         )
                         .await
@@ -421,9 +375,7 @@ impl Tool for HotkeyTool {
                             return error;
                         }
                     } else if let Some(ptr) = element_ptr {
-                        let focused =
-                            tokio::task::spawn_blocking(move || focus_hotkey_element(pid, ptr))
-                                .await;
+                        let focused = tokio::task::spawn_blocking(move || focus_hotkey_element(pid, ptr)).await;
                         if !matches!(focused, Ok(Ok(()))) {
                             return ToolResult::error(
                                 "hotkey: the requested element did not take focus, so its menu \
@@ -538,10 +490,7 @@ impl Tool for HotkeyTool {
                 _ => None,
             };
             if let Some((cx, cy)) = focus_xy {
-                let from_zoom = args
-                    .get("from_zoom")
-                    .and_then(|v| v.as_bool())
-                    .unwrap_or(false);
+                let from_zoom = args.get("from_zoom").and_then(|v| v.as_bool()).unwrap_or(false);
                 if let Err(e) = super::focus_by_pixel(
                     &self.state,
                     pid,
@@ -572,22 +521,14 @@ impl Tool for HotkeyTool {
         if !coordinate_focus {
             let element_center = match element_guard.clone() {
                 Some(guard) => tokio::task::spawn_blocking(move || unsafe {
-                    crate::ax::bindings::element_screen_center(
-                        guard.as_ptr() as crate::ax::bindings::AXUIElementRef
-                    )
+                    crate::ax::bindings::element_screen_center(guard.as_ptr() as crate::ax::bindings::AXUIElementRef)
                 })
                 .await
                 .ok()
                 .flatten(),
                 None => None,
             };
-            super::cursor_tools::position_keyboard_cursor(
-                &self.state,
-                &args,
-                window_id,
-                element_center,
-            )
-            .await;
+            super::cursor_tools::position_keyboard_cursor(&self.state, &args, window_id, element_center).await;
         }
 
         // ── Focus-suppression wrap (Swift WindowChangeDetector + FocusGuard) ──
@@ -600,93 +541,64 @@ impl Tool for HotkeyTool {
         let snapshot = WindowChangeDetector::snapshot(prior_front);
         let prompt = PromptInput::from_args(&args);
 
-        let result = focus_guard::with_focus_suppressed(
-            Some(pid),
-            prior_front,
-            "hotkey.CGEvent",
-            || async move {
-                tokio::task::spawn_blocking(move || {
-                    let element_ptr = element_guard.as_ref().map(|guard| guard.as_ptr());
-                    let m: Vec<&str> = modifiers.iter().map(String::as_str).collect();
-                    match (fg, coordinate_focus, window_id, element_ptr) {
-                        // Chrome's native omnibox and Chromium/Electron inputs
-                        // require a genuine foreground HID chord. Keep the exact
-                        // target frontmost until both key events are consumed;
-                        // otherwise Cmd+A/Cmd+V can be silently ignored.
-                        (true, true, Some(wid), _) => {
-                            crate::input::skylight::with_foreground_hid_activation(
-                                pid as libc::pid_t,
-                                wid,
-                                || {
-                                    if screen_sharing_target {
-                                        crate::input::keyboard::press_key_bare_global(
-                                            prompt, pid, &key, &m,
-                                        )
-                                    } else {
-                                        crate::input::keyboard::press_key_global(prompt, &key, &m)
-                                    }
-                                },
-                            )?;
-                            Ok(())
-                        }
-                        // An AX-addressed chord has the same renderer-focus
-                        // requirement as the px form. Activate the exact window,
-                        // establish and confirm the requested child focus after
-                        // activation, then use the guarded global HID queue.
-                        (true, false, Some(wid), Some(ptr)) => {
-                            crate::input::skylight::with_foreground_hid_activation(
-                                pid as libc::pid_t,
-                                wid,
-                                || {
-                                    focus_hotkey_element(pid, ptr)?;
-                                    crate::input::keyboard::press_key_bare_global(
-                                        prompt, pid, &key, &m,
-                                    )
-                                },
-                            )?;
-                            Ok(())
-                        }
-                        (true, false, Some(wid), None) => {
-                            crate::input::skylight::with_foreground_hid_activation(
-                                pid as libc::pid_t,
-                                wid,
-                                || {
-                                    crate::input::keyboard::press_key_bare_global(
-                                        prompt, pid, &key, &m,
-                                    )
-                                },
-                            )?;
-                            Ok(())
-                        }
-                        // background (default): auth-envelope post to the pid, no
-                        // raise — even when window_id was supplied for targeting.
-                        (false, false, _, Some(ptr)) => {
-                            focus_hotkey_element(pid, ptr)?;
-                            crate::input::keyboard::hotkey(pid, &key, &m)
-                        }
-                        _ => crate::input::keyboard::hotkey(pid, &key, &m),
+        let result = focus_guard::with_focus_suppressed(Some(pid), prior_front, "hotkey.CGEvent", || async move {
+            tokio::task::spawn_blocking(move || {
+                let element_ptr = element_guard.as_ref().map(|guard| guard.as_ptr());
+                let m: Vec<&str> = modifiers.iter().map(String::as_str).collect();
+                match (fg, coordinate_focus, window_id, element_ptr) {
+                    // Chrome's native omnibox and Chromium/Electron inputs
+                    // require a genuine foreground HID chord. Keep the exact
+                    // target frontmost until both key events are consumed;
+                    // otherwise Cmd+A/Cmd+V can be silently ignored.
+                    (true, true, Some(wid), _) => {
+                        crate::input::skylight::with_foreground_hid_activation(pid as libc::pid_t, wid, || {
+                            if screen_sharing_target {
+                                crate::input::keyboard::press_key_bare_global(prompt, pid, &key, &m)
+                            } else {
+                                crate::input::keyboard::press_key_global(prompt, &key, &m)
+                            }
+                        })?;
+                        Ok(())
                     }
-                })
-                .await
-            },
-        )
+                    // An AX-addressed chord has the same renderer-focus
+                    // requirement as the px form. Activate the exact window,
+                    // establish and confirm the requested child focus after
+                    // activation, then use the guarded global HID queue.
+                    (true, false, Some(wid), Some(ptr)) => {
+                        crate::input::skylight::with_foreground_hid_activation(pid as libc::pid_t, wid, || {
+                            focus_hotkey_element(pid, ptr)?;
+                            crate::input::keyboard::press_key_bare_global(prompt, pid, &key, &m)
+                        })?;
+                        Ok(())
+                    }
+                    (true, false, Some(wid), None) => {
+                        crate::input::skylight::with_foreground_hid_activation(pid as libc::pid_t, wid, || {
+                            crate::input::keyboard::press_key_bare_global(prompt, pid, &key, &m)
+                        })?;
+                        Ok(())
+                    }
+                    // background (default): auth-envelope post to the pid, no
+                    // raise — even when window_id was supplied for targeting.
+                    (false, false, _, Some(ptr)) => {
+                        focus_hotkey_element(pid, ptr)?;
+                        crate::input::keyboard::hotkey(pid, &key, &m)
+                    }
+                    _ => crate::input::keyboard::hotkey(pid, &key, &m),
+                }
+            })
+            .await
+        })
         .await;
 
         let changes = super::finish_window_observation(snapshot).await;
 
         match result {
             Ok(Ok(())) => {
-                let label = if fg {
-                    " (delivery_mode:foreground)"
-                } else {
-                    ""
-                };
+                let label = if fg { " (delivery_mode:foreground)" } else { "" };
                 let chromium_embedder = !fg
-                    && tokio::task::spawn_blocking(move || {
-                        super::type_text::is_chromium_embedder(pid)
-                    })
-                    .await
-                    .unwrap_or(false);
+                    && tokio::task::spawn_blocking(move || super::type_text::is_chromium_embedder(pid))
+                        .await
+                        .unwrap_or(false);
                 let structured = delivered_structured(fg, chromium_embedder);
                 let note = if structured.get("escalation").is_some() {
                     format!(" {}", super::CHROMIUM_BACKGROUND_KEY_NOTE)
@@ -722,9 +634,7 @@ fn delivered_structured(foreground: bool, chromium_embedder: bool) -> Value {
         "verified": false,
         "effect": "unverifiable",
     });
-    if let Some(escalation) =
-        super::chromium_background_key_escalation(foreground, chromium_embedder)
-    {
+    if let Some(escalation) = super::chromium_background_key_escalation(foreground, chromium_embedder) {
         structured["escalation"] = escalation;
     }
     structured
@@ -756,12 +666,8 @@ mod tests {
             "background_unavailable",
             "automation_consent_required",
         ] {
-            let result =
-                ToolResult::error("refused").with_structured(serde_json::json!({ "code": code }));
-            assert_eq!(
-                menu_allows_key_fallback(&result),
-                code == "background_unavailable"
-            );
+            let result = ToolResult::error("refused").with_structured(serde_json::json!({ "code": code }));
+            assert_eq!(menu_allows_key_fallback(&result), code == "background_unavailable");
         }
         assert!(!menu_allows_key_fallback(&ToolResult::error("unknown")));
         assert!(!menu_allows_key_fallback(&ToolResult::text("done")));
@@ -841,9 +747,7 @@ mod tests {
 
     #[test]
     fn hotkey_contract_accepts_snapshot_bound_ax_targets() {
-        let properties = def().input_schema["properties"]
-            .as_object()
-            .expect("hotkey properties");
+        let properties = def().input_schema["properties"].as_object().expect("hotkey properties");
         assert!(properties.contains_key("element_token"));
     }
 

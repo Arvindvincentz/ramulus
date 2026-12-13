@@ -34,10 +34,7 @@ impl Rect {
     }
 
     pub(super) fn inside(&self, outer: &Rect) -> bool {
-        self.x >= outer.x
-            && self.y >= outer.y
-            && self.right() <= outer.right()
-            && self.bottom() <= outer.bottom()
+        self.x >= outer.x && self.y >= outer.y && self.right() <= outer.right() && self.bottom() <= outer.bottom()
     }
 
     pub(super) fn from_f64(x: f64, y: f64, width: f64, height: f64) -> Option<Self> {
@@ -233,8 +230,8 @@ impl Scene {
             f64::from(logical.x) + tile_x + offset_x,
             f64::from(logical.y) + tile_y + offset_y,
         );
-        let rect = Rect::from_f64(origin.0, origin.1, f64::from(width), f64::from(height))
-            .ok_or(Unplaced::NotShowing)?;
+        let rect =
+            Rect::from_f64(origin.0, origin.1, f64::from(width), f64::from(height)).ok_or(Unplaced::NotShowing)?;
         let others = self
             .windows
             .iter()
@@ -262,8 +259,7 @@ impl Scene {
     fn reports_tiled_positions(&self) -> bool {
         self.windows.iter().any(|window| {
             window.layout.as_ref().is_some_and(|layout| {
-                layout.pos_in_scrolling_layout.is_some()
-                    && layout.tile_pos_in_workspace_view.is_some()
+                layout.pos_in_scrolling_layout.is_some() && layout.tile_pos_in_workspace_view.is_some()
             })
         })
     }
@@ -289,9 +285,9 @@ impl Scene {
             Ok(_) => true,
             Err(Unplaced::Tiled) => {
                 !self.overview_open
-                    && self.workspace(window).is_some_and(|workspace| {
-                        workspace.is_active && workspace.active_window_id == Some(window.id)
-                    })
+                    && self
+                        .workspace(window)
+                        .is_some_and(|workspace| workspace.is_active && workspace.active_window_id == Some(window.id))
             }
             Err(_) => false,
         }
@@ -319,8 +315,7 @@ impl Scene {
                     .windows
                     .iter()
                     .filter(|other| {
-                        (other.is_focused, other.focus_timestamp)
-                            < (window.is_focused, window.focus_timestamp)
+                        (other.is_focused, other.focus_timestamp) < (window.is_focused, window.focus_timestamp)
                     })
                     .count(),
                 on_screen: self.on_screen(window, &placement),
@@ -356,9 +351,7 @@ impl Scene {
     }
 }
 
-pub(super) fn pointer_space_of(
-    outputs: &BTreeMap<String, IpcOutput>,
-) -> Result<(i32, i32, u32, u32)> {
+pub(super) fn pointer_space_of(outputs: &BTreeMap<String, IpcOutput>) -> Result<(i32, i32, u32, u32)> {
     let mut rects = Vec::new();
     for output in outputs.values() {
         rects.extend(output.pointer_rect()?);
@@ -424,10 +417,7 @@ mod tests {
             floating(7, 1, (0.0, 0.0), (10, 10)),
             floating(7, 1, (50.0, 0.0), (10, 10)),
         ]);
-        assert_eq!(
-            scene.windows().unwrap_err().to_string(),
-            "duplicate niri window id 7"
-        );
+        assert_eq!(scene.windows().unwrap_err().to_string(), "duplicate niri window id 7");
     }
 
     #[test]
@@ -545,22 +535,14 @@ mod tests {
     #[test]
     fn output_sized_active_tile_covers_floating_windows() {
         // Logical output 853x480; a fullscreen tile reports about that size.
-        for (tile, covered) in [
-            ((853.0, 480.0), true),
-            ((852.4, 479.2), true),
-            ((402.0, 448.0), false),
-        ] {
+        for (tile, covered) in [((853.0, 480.0), true), ((852.4, 479.2), true), ((402.0, 448.0), false)] {
             let scene = scene(
                 vec![floating(7, 1, (100.0, 60.0), (300, 200)), tiled(5, 1, tile)],
                 vec![workspace(1, "winit", true, Some(5))],
                 vec![output("winit", 0, 0, (1280, 720), 1.5, "Normal")],
                 false,
             );
-            assert_eq!(
-                placement(&scene, 7) == Err(Unplaced::Covered),
-                covered,
-                "{tile:?}"
-            );
+            assert_eq!(placement(&scene, 7) == Err(Unplaced::Covered), covered, "{tile:?}");
         }
     }
 
@@ -568,27 +550,15 @@ mod tests {
     fn layoutless_niri_refuses_geometry() {
         let mut window = floating(7, 1, (100.0, 60.0), (300, 200));
         window.as_object_mut().unwrap().remove("layout");
-        assert_eq!(
-            placement(&one_output(vec![window]), 7),
-            Err(Unplaced::NoLayout)
-        );
+        assert_eq!(placement(&one_output(vec![window]), 7), Err(Unplaced::NoLayout));
     }
 
     #[test]
     fn any_floating_overlap_is_ambiguous_whatever_the_focus_order() {
         let stamps = [
-            (
-                json!({"secs": 1, "nanos": 0}),
-                json!({"secs": 2, "nanos": 0}),
-            ),
-            (
-                json!({"secs": 2, "nanos": 0}),
-                json!({"secs": 1, "nanos": 0}),
-            ),
-            (
-                json!({"secs": 1, "nanos": 0}),
-                json!({"secs": 1, "nanos": 0}),
-            ),
+            (json!({"secs": 1, "nanos": 0}), json!({"secs": 2, "nanos": 0})),
+            (json!({"secs": 2, "nanos": 0}), json!({"secs": 1, "nanos": 0})),
+            (json!({"secs": 1, "nanos": 0}), json!({"secs": 1, "nanos": 0})),
             (Value::Null, Value::Null),
         ];
         for (target_stamp, other_stamp) in stamps {
@@ -601,10 +571,7 @@ mod tests {
                 other["focus_timestamp"] = other_stamp.clone();
                 let placed = placement(&one_output(vec![target, other]), 7).unwrap();
                 assert!(placed.overlapped());
-                assert!(
-                    !placed.hits(360, 210),
-                    "a point under the other tile is ambiguous"
-                );
+                assert!(!placed.hits(360, 210), "a point under the other tile is ambiguous");
                 assert!(placed.hits(110, 70));
             }
         }

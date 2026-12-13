@@ -18,10 +18,7 @@ pub(crate) fn plausible_raw_extents((x, y, w, h): (i32, i32, i32, i32)) -> bool 
 /// Keep original element indices while overlapping independent read-only calls.
 /// The deadline covers the whole collection, including queued work. Dropping
 /// this future drops every in-flight query; nothing is spawned or cached.
-pub(crate) async fn collect_indexed<T, F>(
-    queries: impl IntoIterator<Item = F>,
-    deadline: Instant,
-) -> Vec<(usize, T)>
+pub(crate) async fn collect_indexed<T, F>(queries: impl IntoIterator<Item = F>, deadline: Instant) -> Vec<(usize, T)>
 where
     F: Future<Output = Option<(usize, T)>>,
 {
@@ -124,10 +121,7 @@ mod tests {
             }
         });
         let result = collect_indexed(queries, Instant::now() + Duration::from_secs(1)).await;
-        assert_eq!(
-            result,
-            (1..14).step_by(2).map(|i| (i, i)).collect::<Vec<_>>()
-        );
+        assert_eq!(result, (1..14).step_by(2).map(|i| (i, i)).collect::<Vec<_>>());
         assert_eq!(active.get(), 0);
     }
 

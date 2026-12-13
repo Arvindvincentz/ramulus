@@ -37,31 +37,24 @@ pub(super) fn peer_pid(fd: RawFd) -> Result<libc::pid_t> {
 /// Bound the socket connection as well as protocol dispatch. Inherited
 /// WAYLAND_SOCKET descriptors are deliberately unsupported here: adapters
 /// open independent, attested connections for each observation.
-pub(super) fn wayland_connection_with_timeout(
-    timeout: Duration,
-) -> Result<wayland_client::Connection> {
-    wayland_client::Connection::from_socket(wayland_socket_with_timeout(timeout)?)
-        .context("Wayland connection failed")
+pub(super) fn wayland_connection_with_timeout(timeout: Duration) -> Result<wayland_client::Connection> {
+    wayland_client::Connection::from_socket(wayland_socket_with_timeout(timeout)?).context("Wayland connection failed")
 }
 
 /// A raw client socket to the `WAYLAND_DISPLAY` compositor, for a peer check
 /// before a Wayland client (in or out of process) uses it.
-pub(super) fn wayland_socket_with_timeout(
-    timeout: Duration,
-) -> Result<std::os::unix::net::UnixStream> {
+pub(super) fn wayland_socket_with_timeout(timeout: Duration) -> Result<std::os::unix::net::UnixStream> {
     if std::env::var_os("WAYLAND_SOCKET").is_some() {
         bail!("compositor observation requires a named WAYLAND_DISPLAY socket");
     }
-    let display =
-        PathBuf::from(std::env::var_os("WAYLAND_DISPLAY").context("missing WAYLAND_DISPLAY")?);
+    let display = PathBuf::from(std::env::var_os("WAYLAND_DISPLAY").context("missing WAYLAND_DISPLAY")?);
     let path = if display.is_absolute() {
         display
     } else {
         if display.components().count() != 1 {
             bail!("invalid WAYLAND_DISPLAY socket name");
         }
-        let runtime =
-            PathBuf::from(std::env::var_os("XDG_RUNTIME_DIR").context("missing XDG_RUNTIME_DIR")?);
+        let runtime = PathBuf::from(std::env::var_os("XDG_RUNTIME_DIR").context("missing XDG_RUNTIME_DIR")?);
         if !runtime.is_absolute() {
             bail!("XDG_RUNTIME_DIR must be absolute");
         }

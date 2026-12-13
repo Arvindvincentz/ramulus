@@ -231,11 +231,7 @@ mod tests {
             "/usr/local/lib/python3.12/lib-dynload/_tkinter.cpython-312-darwin.so",
             "/Users/me/.local/share/uv/python/cpython-3.13/lib/python3.13/lib-dynload/_tkinter.cpython-313-darwin.so",
         ] {
-            assert_eq!(
-                classify_image_path(path),
-                Some(PointerReadingToolkit::Tk),
-                "{path}"
-            );
+            assert_eq!(classify_image_path(path), Some(PointerReadingToolkit::Tk), "{path}");
         }
         for path in [
             "",
@@ -254,9 +250,7 @@ mod tests {
     #[test]
     fn classifies_the_libreoffice_vcl_plugin() {
         assert_eq!(
-            classify_image_path(
-                "/Applications/LibreOffice.app/Contents/Frameworks/libvclplug_osxlo.dylib"
-            ),
+            classify_image_path("/Applications/LibreOffice.app/Contents/Frameworks/libvclplug_osxlo.dylib"),
             Some(PointerReadingToolkit::Vcl)
         );
         for path in [

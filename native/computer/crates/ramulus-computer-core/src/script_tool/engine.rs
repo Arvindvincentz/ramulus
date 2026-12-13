@@ -224,10 +224,7 @@ fn run_inner(
         let log = {
             let console = console.clone();
             Function::new(ctx.clone(), move |level: String, text: String| {
-                console
-                    .lock()
-                    .unwrap_or_else(|e| e.into_inner())
-                    .push(&level, &text);
+                console.lock().unwrap_or_else(|e| e.into_inner()).push(&level, &text);
             })
             .map_err(internal)?
         };
@@ -307,10 +304,7 @@ fn run_inner(
     let mut failure = if out_of_memory {
         Failure::new(
             FailureKind::Memory,
-            format!(
-                "the script ran out of memory (limit {} MiB)",
-                limits.memory_bytes >> 20
-            ),
+            format!("the script ran out of memory (limit {} MiB)", limits.memory_bytes >> 20),
         )
     } else {
         Failure::new(
@@ -356,10 +350,7 @@ fn host_call(
         return reply(Ok(json!(platform)), None);
     }
     if cancel.load(Ordering::SeqCst) {
-        return reply(
-            Err(HostError::new("the script was cancelled", "cancelled")),
-            None,
-        );
+        return reply(Err(HostError::new("the script was cancelled", "cancelled")), None);
     }
     let free = FREE_OPS.contains(&op);
     let number = if free {
@@ -382,19 +373,13 @@ fn host_call(
         Ok(value @ Value::Object(_)) => value,
         Ok(_) => {
             return reply(
-                Err(HostError::new(
-                    "arguments must be an object",
-                    "invalid_args",
-                )),
+                Err(HostError::new("arguments must be an object", "invalid_args")),
                 Some(number),
             )
         }
         Err(error) => {
             return reply(
-                Err(HostError::new(
-                    format!("bad arguments: {error}"),
-                    "invalid_args",
-                )),
+                Err(HostError::new(format!("bad arguments: {error}"), "invalid_args")),
                 Some(number),
             )
         }
@@ -418,10 +403,7 @@ fn host_call(
     match reply_rx.recv_timeout(remaining) {
         Ok(result) => reply(result, (!free).then_some(number)),
         Err(std::sync::mpsc::RecvTimeoutError::Timeout) => reply(
-            Err(HostError::new(
-                "the script's wall-time limit was reached",
-                "timeout",
-            )),
+            Err(HostError::new("the script's wall-time limit was reached", "timeout")),
             Some(number),
         ),
         Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
@@ -436,10 +418,7 @@ fn host_call(
 
 fn stop_reason(cancel: &AtomicBool, deadline: Instant) -> Option<Failure> {
     if cancel.load(Ordering::SeqCst) {
-        Some(Failure::new(
-            FailureKind::Cancelled,
-            "the script was cancelled",
-        ))
+        Some(Failure::new(FailureKind::Cancelled, "the script was cancelled"))
     } else if Instant::now() >= deadline {
         Some(Failure::new(
             FailureKind::Timeout,
@@ -450,12 +429,7 @@ fn stop_reason(cancel: &AtomicBool, deadline: Instant) -> Option<Failure> {
     }
 }
 
-fn exception_failure(
-    ctx: &rquickjs::Ctx<'_>,
-    cancel: &AtomicBool,
-    deadline: Instant,
-    at_parse: bool,
-) -> Failure {
+fn exception_failure(ctx: &rquickjs::Ctx<'_>, cancel: &AtomicBool, deadline: Instant, at_parse: bool) -> Failure {
     let caught = ctx.catch();
     if let Some(failure) = stop_reason(cancel, deadline) {
         return failure;

@@ -148,9 +148,7 @@ impl WalkBudget {
             // Visits cost nothing under a query, so there is nothing to hold.
             return 0;
         }
-        let free = self
-            .max_elements
-            .saturating_sub(self.visited + self.reserved);
+        let free = self.max_elements.saturating_sub(self.visited + self.reserved);
         let held = count.min(free);
         self.reserved += held;
         held
@@ -186,11 +184,7 @@ impl WalkBudget {
     /// ([`Query::matches_row`]) spends one of `max_elements`, the rows
     /// [`WalkBudget::filter_query_rows`] caps; otherwise this does nothing.
     pub fn observe_row(&mut self, row: &str) {
-        if self
-            .query
-            .as_ref()
-            .is_some_and(|query| query.matches_row(row))
-        {
+        if self.query.as_ref().is_some_and(|query| query.matches_row(row)) {
             self.matched += 1;
         }
     }
@@ -235,8 +229,7 @@ impl WalkBudget {
     /// Whether the wall-clock budget has run out (for phases that cannot be
     /// interrupted per node). Never true before the walk has started.
     pub fn expired(&self) -> bool {
-        self.started
-            .is_some_and(|started| started.elapsed() >= self.timeout)
+        self.started.is_some_and(|started| started.elapsed() >= self.timeout)
     }
 
     /// Record that the walk ran out of time outside [`WalkBudget::admit`]
@@ -273,9 +266,7 @@ impl WalkBudget {
             stop: self.stop,
             nodes_visited: self.visited,
             nodes_pending: self.pending,
-            elapsed_ms: self
-                .started
-                .map_or(0, |started| started.elapsed().as_millis() as u64),
+            elapsed_ms: self.started.map_or(0, |started| started.elapsed().as_millis() as u64),
         }
     }
 }
@@ -325,26 +316,15 @@ impl WalkOutcome {
 
     /// The PARTIAL TREE note for the tree text, when the walk was cut short.
     pub fn note(&self) -> Option<String> {
-        self.truncated().then(|| {
-            truncation_note(
-                self.reason(),
-                self.timeout_ms,
-                self.nodes_visited,
-                self.nodes_pending,
-            )
-        })
+        self.truncated()
+            .then(|| truncation_note(self.reason(), self.timeout_ms, self.nodes_visited, self.nodes_pending))
     }
 }
 
 /// The note that heads a partial tree, naming why the walk stopped and the
 /// retry that can get past that stop. Callers follow the remedy literally, so
 /// it must name the knob that lifts this cut and no other.
-pub fn truncation_note(
-    reason: Option<&str>,
-    timeout_ms: u64,
-    visited: usize,
-    pending: usize,
-) -> String {
+pub fn truncation_note(reason: Option<&str>, timeout_ms: u64, visited: usize, pending: usize) -> String {
     const NARROW: &str = "or narrow with query / max_depth";
     let (why, remedy) = match reason {
         Some("timeout") => (
@@ -506,10 +486,7 @@ mod tests {
         assert_eq!(budget.outcome().reason(), Some("node_budget"));
 
         let mut uncapped = WalkBudget::nodes_only(1);
-        assert_eq!(
-            uncapped.filter_query_rows(&rows, "apply").lines().count(),
-            3
-        );
+        assert_eq!(uncapped.filter_query_rows(&rows, "apply").lines().count(), 3);
         assert!(!uncapped.outcome().truncated());
     }
 
@@ -522,10 +499,7 @@ mod tests {
         budget.observe_row("- Group \"Apply\"");
         assert!(!budget.admit());
         budget.restart_matches();
-        assert!(
-            budget.admit(),
-            "the fallback tree starts with the full budget"
-        );
+        assert!(budget.admit(), "the fallback tree starts with the full budget");
         assert!(!budget.outcome().truncated());
     }
 
@@ -563,10 +537,7 @@ mod tests {
         assert!(!budget.admit(), "the node budget refuses first");
         budget.stop_for_app_unresponsive();
         assert!(budget.app_unresponsive());
-        assert!(
-            !budget.admit(),
-            "no node is admitted after the app stops answering"
-        );
+        assert!(!budget.admit(), "no node is admitted after the app stops answering");
         let outcome = budget.outcome();
         assert_eq!(outcome.reason(), Some("app_unresponsive"));
         assert!(outcome
@@ -728,10 +699,7 @@ mod tests {
             let advice = remedy(&note);
             assert_eq!(advice, expected, "{reason:?}");
             for knob in wrong_knobs {
-                assert!(
-                    !advice.contains(knob),
-                    "{reason:?} advises {knob}: {advice}"
-                );
+                assert!(!advice.contains(knob), "{reason:?} advises {knob}: {advice}");
             }
         }
     }

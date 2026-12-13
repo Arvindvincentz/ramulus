@@ -15,10 +15,7 @@ use serde_json::Value;
 /// Explicit hints fail closed when zero or multiple pages match: CDP target
 /// ids carry no relationship to the caller's window, so a browser with more
 /// than one tab open would otherwise be picked non-deterministically.
-pub fn pick_page<'a>(
-    pages: impl IntoIterator<Item = &'a Value>,
-    hint: Option<&str>,
-) -> Option<&'a Value> {
+pub fn pick_page<'a>(pages: impl IntoIterator<Item = &'a Value>, hint: Option<&str>) -> Option<&'a Value> {
     let mut pages = pages.into_iter();
     match hint {
         None => pages.next(),
@@ -54,8 +51,7 @@ mod tests {
     fn targeted_page_selection_is_unique_and_case_insensitive() {
         let pages = pages();
         assert_eq!(
-            pick_page(&pages, Some("#WINDOW-B"))
-                .and_then(|page| page["webSocketDebuggerUrl"].as_str()),
+            pick_page(&pages, Some("#WINDOW-B")).and_then(|page| page["webSocketDebuggerUrl"].as_str()),
             Some("ws://b")
         );
         assert!(pick_page(&pages, Some("#missing")).is_none());

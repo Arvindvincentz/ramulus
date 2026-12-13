@@ -190,8 +190,7 @@ fn replace(path: &Path, text: &str) -> anyhow::Result<()> {
 }
 
 fn setting_path() -> Option<PathBuf> {
-    ramulus_computer_core::config_file::default_config_path()
-        .map(|config| config.with_file_name(SETTING_FILE))
+    ramulus_computer_core::config_file::default_config_path().map(|config| config.with_file_name(SETTING_FILE))
 }
 
 /// The switch, whether a saved portal Deny keeps it off, and what the desktop
@@ -281,14 +280,8 @@ fn describe(status: &Status, helper: Option<String>) -> String {
 /// The grants capture needs, by the key KWin 6.7 and older read them from.
 /// `org_kde_kwin_keystate` is left out: only typing uses it.
 const CAPTURE_GRANTS: [(&str, &str); 2] = [
-    (
-        "X-KDE-Wayland-Interfaces",
-        "org_kde_plasma_window_management",
-    ),
-    (
-        "X-KDE-DBUS-Restricted-Interfaces",
-        "org.kde.KWin.ScreenShot2",
-    ),
+    ("X-KDE-Wayland-Interfaces", "org_kde_plasma_window_management"),
+    ("X-KDE-DBUS-Restricted-Interfaces", "org.kde.KWin.ScreenShot2"),
 ];
 
 /// Judge an existing entry by what KWin reads from it, the `Exec` program and
@@ -410,10 +403,7 @@ mod tests {
         assert!(on.on());
         assert_eq!(
             describe(&on, None),
-            format!(
-                "kwin window capture: on\ndesktop entry: {}\n",
-                entry.display()
-            )
+            format!("kwin window capture: on\ndesktop entry: {}\n", entry.display())
         );
         let kept_off = Status {
             kept_off: true,
@@ -431,19 +421,14 @@ mod tests {
             entry: Entry::Ungranted(entry.clone()),
             ..on.clone()
         };
-        assert!(
-            describe(&ungranted, None).contains("doesn't grant window management and ScreenShot2")
-        );
+        assert!(describe(&ungranted, None).contains("doesn't grant window management and ScreenShot2"));
         let off = Status {
             setting: Setting::Off,
             kept_off: false,
             entry: Entry::None,
         };
         assert!(!off.on());
-        assert_eq!(
-            describe(&off, None),
-            "kwin window capture: off\ndesktop entry: none\n"
-        );
+        assert_eq!(describe(&off, None), "kwin window capture: off\ndesktop entry: none\n");
         assert_eq!(
             describe(&off, Some("kwin helper: loaded".into())),
             "kwin window capture: off\ndesktop entry: none\nkwin helper: loaded\n"
@@ -522,11 +507,7 @@ mod tests {
         let root = std::env::temp_dir().join(format!("kwin-entry-{}", std::process::id()));
         std::fs::create_dir_all(&root).unwrap();
         let root = root.canonicalize().unwrap();
-        let (exe, link, other) = (
-            root.join("cua-driver"),
-            root.join("link"),
-            root.join("other"),
-        );
+        let (exe, link, other) = (root.join("cua-driver"), root.join("link"), root.join("other"));
         std::fs::write(&exe, "").unwrap();
         std::fs::write(&other, "").unwrap();
         std::os::unix::fs::symlink(&exe, &link).unwrap();
@@ -540,10 +521,7 @@ mod tests {
             classify(path.clone(), &entry(&exe), &link),
             Entry::Current(path.clone())
         );
-        assert_eq!(
-            classify(path.clone(), &entry(&other), &exe),
-            Entry::Other(path.clone())
-        );
+        assert_eq!(classify(path.clone(), &entry(&other), &exe), Entry::Other(path.clone()));
         std::fs::remove_dir_all(root).unwrap();
     }
 

@@ -68,10 +68,7 @@ impl FfmpegVideoBackend {
 
         if let Some(parent) = output_path.parent() {
             std::fs::create_dir_all(parent).map_err(|e| {
-                anyhow::anyhow!(
-                    "failed to create recording output directory {}: {e}",
-                    parent.display()
-                )
+                anyhow::anyhow!("failed to create recording output directory {}: {e}", parent.display())
             })?;
         }
 
@@ -96,9 +93,7 @@ impl FfmpegVideoBackend {
             .arg("30")
             .arg(&output_path);
 
-        cmd.stdin(Stdio::piped())
-            .stdout(Stdio::null())
-            .stderr(Stdio::piped());
+        cmd.stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::piped());
 
         let mut child = ManagedChild::builder()
             .kill_with_owner()
@@ -126,9 +121,7 @@ impl FfmpegVideoBackend {
         loop {
             match child.try_wait() {
                 Ok(Some(status)) => {
-                    let tail = stderr_thread
-                        .map(|h| h.join().unwrap_or_default())
-                        .unwrap_or_default();
+                    let tail = stderr_thread.map(|h| h.join().unwrap_or_default()).unwrap_or_default();
                     let tail_str = String::from_utf8_lossy(&tail);
                     let _ = child.kill();
                     anyhow::bail!("ffmpeg exited immediately ({status}). stderr tail:\n{tail_str}");
@@ -204,11 +197,7 @@ impl VideoBackend for FfmpegVideoBackend {
 /// distro I've seen.
 pub fn find_ffprobe() -> Option<PathBuf> {
     let ffmpeg = find_ffmpeg()?;
-    if ffmpeg
-        .parent()
-        .map(|p| p.as_os_str().is_empty())
-        .unwrap_or(true)
-    {
+    if ffmpeg.parent().map(|p| p.as_os_str().is_empty()).unwrap_or(true) {
         return Some(PathBuf::from("ffprobe"));
     }
     let mut p = ffmpeg.clone();
@@ -271,11 +260,7 @@ pub fn find_ffmpeg() -> Option<PathBuf> {
 
     #[cfg(target_os = "linux")]
     {
-        for p in &[
-            "/usr/bin/ffmpeg",
-            "/usr/local/bin/ffmpeg",
-            "/snap/bin/ffmpeg",
-        ] {
+        for p in &["/usr/bin/ffmpeg", "/usr/local/bin/ffmpeg", "/snap/bin/ffmpeg"] {
             let pb = PathBuf::from(p);
             if pb.exists() {
                 return Some(pb);
@@ -288,11 +273,7 @@ pub fn find_ffmpeg() -> Option<PathBuf> {
         // ffmpeg backend isn't wired on macOS, but recording_render still
         // calls find_ffprobe to inspect existing mp4s. Keep the macOS
         // probe so that path keeps working when ffmpeg is installed.
-        for p in &[
-            "/opt/homebrew/bin/ffmpeg",
-            "/usr/local/bin/ffmpeg",
-            "/usr/bin/ffmpeg",
-        ] {
+        for p in &["/opt/homebrew/bin/ffmpeg", "/usr/local/bin/ffmpeg", "/usr/bin/ffmpeg"] {
             let pb = PathBuf::from(p);
             if pb.exists() {
                 return Some(pb);

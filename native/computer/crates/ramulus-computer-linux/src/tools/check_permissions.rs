@@ -28,11 +28,9 @@ impl Tool for CheckPermissionsTool {
     }
     async fn invoke(&self, _args: Value) -> ToolResult {
         // Check X11 connectivity (required for window enumeration and input injection).
-        let x11_ok = tokio::task::spawn_blocking(|| {
-            x11rb::rust_connection::RustConnection::connect(None).is_ok()
-        })
-        .await
-        .unwrap_or(false);
+        let x11_ok = tokio::task::spawn_blocking(|| x11rb::rust_connection::RustConnection::connect(None).is_ok())
+            .await
+            .unwrap_or(false);
 
         // Check AT-SPI: not merely "is there a session bus?" but "does
         // org.a11y.Bus actually answer on it?" — the previous env-var-or-
@@ -61,7 +59,11 @@ impl Tool for CheckPermissionsTool {
         };
         let status_text = format!(
             "X11 display: {}\nWayland: {}\nAT-SPI (D-Bus): {}\nXSendEvent injection: {}",
-            if x11_ok { "✅ connected" } else { "❌ DISPLAY not set or X11 unavailable" },
+            if x11_ok {
+                "✅ connected"
+            } else {
+                "❌ DISPLAY not set or X11 unavailable"
+            },
             match &wayland_display {
                 Some(s) if crate::desktop::wayland_opted_in() =>
                     format!("✅ native Wayland session (WAYLAND_DISPLAY={s}) — experimental backend ENABLED"),

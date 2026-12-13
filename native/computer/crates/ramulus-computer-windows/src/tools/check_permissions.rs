@@ -88,11 +88,7 @@ impl Tool for CheckPermissionsTool {
                 "Process integrity level: {il_name} (RID 0x{rid:04X}, {})\n\
                  UIA accessibility: available (no special permission needed)\n\
                  PostMessage injection: available",
-                if is_elevated {
-                    "elevated"
-                } else {
-                    "non-elevated"
-                }
+                if is_elevated { "elevated" } else { "non-elevated" }
             ),
             None => format!(
                 "Process integrity level: {il_name} (token query failed)\n\

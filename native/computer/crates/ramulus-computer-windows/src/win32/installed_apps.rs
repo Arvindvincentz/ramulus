@@ -26,8 +26,8 @@ use ramulus_computer_core::single_flight::SingleFlight;
 use windows::core::{Interface, PCWSTR};
 use windows::Win32::Foundation::MAX_PATH;
 use windows::Win32::System::Com::{
-    CoCreateInstance, CoInitializeEx, CoUninitialize, IPersistFile, CLSCTX_INPROC_SERVER,
-    COINIT_APARTMENTTHREADED, STGM,
+    CoCreateInstance, CoInitializeEx, CoUninitialize, IPersistFile, CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED,
+    STGM,
 };
 use windows::Win32::UI::Shell::{IShellLinkW, ShellLink};
 
@@ -115,15 +115,11 @@ fn start_menu_roots() -> Vec<PathBuf> {
     let mut out = Vec::new();
     if let Ok(p) = std::env::var("ProgramData") {
         // CSIDL_COMMON_PROGRAMS — machine-wide Start Menu.
-        out.push(PathBuf::from(format!(
-            "{p}\\Microsoft\\Windows\\Start Menu\\Programs"
-        )));
+        out.push(PathBuf::from(format!("{p}\\Microsoft\\Windows\\Start Menu\\Programs")));
     }
     if let Ok(p) = std::env::var("APPDATA") {
         // CSIDL_PROGRAMS — per-user Start Menu.
-        out.push(PathBuf::from(format!(
-            "{p}\\Microsoft\\Windows\\Start Menu\\Programs"
-        )));
+        out.push(PathBuf::from(format!("{p}\\Microsoft\\Windows\\Start Menu\\Programs")));
     }
     out
 }
@@ -165,11 +161,7 @@ fn resolve_lnk(lnk_path: &Path) -> Option<InstalledApp> {
     if !target.to_ascii_lowercase().ends_with(".exe") {
         return None;
     }
-    let name = lnk_path
-        .file_stem()
-        .and_then(|s| s.to_str())
-        .unwrap_or("")
-        .to_owned();
+    let name = lnk_path.file_stem().and_then(|s| s.to_str()).unwrap_or("").to_owned();
     if name.is_empty() {
         return None;
     }
@@ -267,11 +259,7 @@ fn uwp_scan_single_flight() -> &'static Arc<SingleFlight> {
     GATE.get_or_init(|| Arc::new(SingleFlight::new(UWP_SCAN_RECOVERY_COOLDOWN)))
 }
 
-fn run_uwp_scan<T, F>(
-    gate: &Arc<SingleFlight>,
-    timeout: Duration,
-    f: F,
-) -> Result<T, UwpScanDeadlineError>
+fn run_uwp_scan<T, F>(gate: &Arc<SingleFlight>, timeout: Duration, f: F) -> Result<T, UwpScanDeadlineError>
 where
     T: Send + 'static,
     F: FnOnce() -> T + Send + 'static,
@@ -332,11 +320,7 @@ where
 }
 
 fn scan_uwp_packages() -> Vec<InstalledApp> {
-    match run_uwp_scan(
-        uwp_scan_single_flight(),
-        UWP_SCAN_TIMEOUT,
-        scan_uwp_packages_unbounded,
-    ) {
+    match run_uwp_scan(uwp_scan_single_flight(), UWP_SCAN_TIMEOUT, scan_uwp_packages_unbounded) {
         Ok(packages) => packages,
         Err(UwpScanDeadlineError::Busy) => {
             tracing::debug!(
@@ -361,10 +345,8 @@ fn scan_uwp_packages_unbounded() -> Vec<InstalledApp> {
         // require privileges a normal per-user daemon does not have. Microsoft
         // documents an empty SID here as the current user, which matches both
         // list_apps semantics and Get-AppxPackage's default scope.
-        let packages = pm.FindPackagesByUserSecurityIdWithPackageTypes(
-            &windows::core::HSTRING::new(),
-            PackageTypes::Main,
-        )?;
+        let packages =
+            pm.FindPackagesByUserSecurityIdWithPackageTypes(&windows::core::HSTRING::new(), PackageTypes::Main)?;
 
         let mut out = Vec::new();
         for pkg in packages {
@@ -480,14 +462,9 @@ fn first_application_id(xml: &str) -> Option<String> {
     let mut rest = xml;
     loop {
         rest = &rest[rest.find('<')?..];
-        let skip_to = [
-            ("<!--", "-->"),
-            ("<![CDATA[", "]]>"),
-            ("<?", "?>"),
-            ("<!", ">"),
-        ]
-        .into_iter()
-        .find(|(open, _)| rest.starts_with(open));
+        let skip_to = [("<!--", "-->"), ("<![CDATA[", "]]>"), ("<?", "?>"), ("<!", ">")]
+            .into_iter()
+            .find(|(open, _)| rest.starts_with(open));
         if let Some((open, close)) = skip_to {
             let body = &rest[open.len()..];
             rest = &body[body.find(close)? + close.len()..];
@@ -508,10 +485,7 @@ fn first_application_id(xml: &str) -> Option<String> {
         }
         let name_end = rest.find(|c: char| c.is_whitespace() || c == '=')?;
         let name = &rest[..name_end];
-        rest = rest[name_end..]
-            .trim_start()
-            .strip_prefix('=')?
-            .trim_start();
+        rest = rest[name_end..].trim_start().strip_prefix('=')?.trim_start();
         let quote = rest.chars().next().filter(|c| *c == '"' || *c == '\'')?;
         rest = &rest[1..];
         let value_end = rest.find(quote)?;
@@ -653,10 +627,7 @@ mod tests {
 
     #[test]
     fn first_application_id_is_none_without_an_application_element() {
-        assert_eq!(
-            first_application_id("<Package><Applications/></Package>"),
-            None
-        );
+        assert_eq!(first_application_id("<Package><Applications/></Package>"), None);
     }
 
     #[test]
@@ -682,14 +653,12 @@ mod tests {
             .expect("Windows command processor exists");
 
         for arguments in ["", r#"/d /c echo "argument with spaces""#] {
-            let link: IShellLinkW = unsafe {
-                CoCreateInstance(&ShellLink, None, CLSCTX_INPROC_SERVER).expect("create shell link")
-            };
+            let link: IShellLinkW =
+                unsafe { CoCreateInstance(&ShellLink, None, CLSCTX_INPROC_SERVER).expect("create shell link") };
             let arguments_wide = to_wide_nul(arguments);
             let persist: IPersistFile = link.cast().expect("shell link persistence");
             unsafe {
-                link.SetPath(PCWSTR(target.as_ptr()))
-                    .expect("set environment target");
+                link.SetPath(PCWSTR(target.as_ptr())).expect("set environment target");
                 link.SetArguments(PCWSTR(arguments_wide.as_ptr()))
                     .expect("set arguments");
                 persist
@@ -738,9 +707,7 @@ mod tests {
             starts_for_worker.fetch_add(1, Ordering::SeqCst);
             let now_active = active_for_worker.fetch_add(1, Ordering::SeqCst) + 1;
             max_active_for_worker.fetch_max(now_active, Ordering::SeqCst);
-            started_tx
-                .send(())
-                .expect("test should observe worker start");
+            started_tx.send(()).expect("test should observe worker start");
             release_rx.recv().expect("test should release worker");
             active_for_worker.fetch_sub(1, Ordering::SeqCst);
             7
@@ -760,9 +727,7 @@ mod tests {
         assert_eq!(starts.load(Ordering::SeqCst), 1);
         assert_eq!(max_active.load(Ordering::SeqCst), 1);
 
-        release_tx
-            .send(())
-            .expect("worker should still be listening");
+        release_tx.send(()).expect("worker should still be listening");
         let wait_deadline = Instant::now() + Duration::from_secs(1);
         while gate.is_in_flight() && Instant::now() < wait_deadline {
             thread::yield_now();
@@ -816,18 +781,14 @@ mod tests {
         assert!(!looks_like_opaque_system_family(
             "Microsoft.MicrosoftEdge.Stable_8wekyb3d8bbwe"
         ));
-        assert!(!looks_like_opaque_system_family(
-            "SpotifyAB.SpotifyMusic_zpdnekdrzrea0"
-        ));
+        assert!(!looks_like_opaque_system_family("SpotifyAB.SpotifyMusic_zpdnekdrzrea0"));
     }
 
     #[test]
     fn opaque_system_family_handles_missing_publisher_suffix() {
         // No underscore = no publisher half. Still examine the whole
         // string for the GUID / internal-namespace shape.
-        assert!(looks_like_opaque_system_family(
-            "1527c705-839a-4832-9118-54d4Bd6a0c89"
-        ));
+        assert!(looks_like_opaque_system_family("1527c705-839a-4832-9118-54d4Bd6a0c89"));
         assert!(!looks_like_opaque_system_family("Microsoft.WindowsNotepad"));
         assert!(!looks_like_opaque_system_family(""));
     }

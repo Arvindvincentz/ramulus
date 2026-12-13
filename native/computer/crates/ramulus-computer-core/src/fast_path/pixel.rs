@@ -13,11 +13,7 @@ pub struct GrayImage {
 
 impl GrayImage {
     pub fn new(width: usize, height: usize, pixels: Vec<u8>) -> Option<Self> {
-        (width > 0 && height > 0 && pixels.len() == width * height).then_some(Self {
-            width,
-            height,
-            pixels,
-        })
+        (width > 0 && height > 0 && pixels.len() == width * height).then_some(Self { width, height, pixels })
     }
 
     pub fn filled(width: usize, height: usize, value: u8) -> Self {
@@ -36,26 +32,18 @@ impl GrayImage {
 
     /// From 4-byte pixels with a row stride (CGImage, BGRA DIBs, XImage).
     pub fn from_strided(width: usize, height: usize, data: &[u8], stride: usize) -> Option<Self> {
-        if width == 0
-            || height == 0
-            || stride < width * 4
-            || data.len() < stride * (height - 1) + width * 4
-        {
+        if width == 0 || height == 0 || stride < width * 4 || data.len() < stride * (height - 1) + width * 4 {
             return None;
         }
         let mut pixels = Vec::with_capacity(width * height);
         for y in 0..height {
             let row = &data[y * stride..y * stride + width * 4];
-            for px in row.chunks_exact(4) {
+            for px in row.as_chunks::<4>().0 {
                 let l = (px[0] as u32 * 77 + px[1] as u32 * 150 + px[2] as u32 * 29) >> 8;
                 pixels.push(l as u8);
             }
         }
-        Some(Self {
-            width,
-            height,
-            pixels,
-        })
+        Some(Self { width, height, pixels })
     }
 
     #[inline]
@@ -210,8 +198,7 @@ impl CropDiff {
     pub fn same(&self, tol: &Tolerance) -> bool {
         self.changed_fraction <= tol.max_changed_fraction
             && self.mean_diff <= tol.max_mean_diff
-            && !(self.hash_distance > tol.max_hash_distance
-                && self.changed_fraction > tol.max_changed_fraction / 3.0)
+            && !(self.hash_distance > tol.max_hash_distance && self.changed_fraction > tol.max_changed_fraction / 3.0)
     }
 }
 
@@ -230,11 +217,7 @@ pub enum Match {
 }
 
 /// NCC scores of `template` at every top-left offset in `[x0, x1] x [y0, y1]`.
-fn ncc_scores(
-    template: &GrayImage,
-    search: &GrayImage,
-    range: (usize, usize, usize, usize),
-) -> Vec<(f64, i64, i64)> {
+fn ncc_scores(template: &GrayImage, search: &GrayImage, range: (usize, usize, usize, usize)) -> Vec<(f64, i64, i64)> {
     let (tw, th) = (template.width, template.height);
     let n = (tw * th) as f64;
     let t_mean = template.pixels.iter().map(|p| *p as f64).sum::<f64>() / n;
@@ -246,8 +229,7 @@ fn ncc_scores(
         for ox in x0..=x1 {
             let (mut s_sum, mut s_sq, mut cross) = (0.0, 0.0, 0.0);
             for y in 0..th {
-                let row =
-                    &search.pixels[(oy + y) * search.width + ox..(oy + y) * search.width + ox + tw];
+                let row = &search.pixels[(oy + y) * search.width + ox..(oy + y) * search.width + ox + tw];
                 let trow = &t_dev[y * tw..(y + 1) * tw];
                 for (p, t) in row.iter().zip(trow) {
                     let v = *p as f64;
@@ -259,11 +241,7 @@ fn ncc_scores(
             // sum((s - mean_s) * t_dev) == sum(s * t_dev) because sum(t_dev) == 0.
             let var = (s_sq - s_sum * s_sum / n).max(0.0);
             let denom = t_norm * var.sqrt();
-            scores.push((
-                if denom > 0.0 { cross / denom } else { 0.0 },
-                ox as i64,
-                oy as i64,
-            ));
+            scores.push((if denom > 0.0 { cross / denom } else { 0.0 }, ox as i64, oy as i64));
         }
     }
     scores
@@ -272,12 +250,7 @@ fn ncc_scores(
 fn flat(template: &GrayImage) -> bool {
     let n = template.pixels.len() as f64;
     let mean = template.pixels.iter().map(|p| *p as f64).sum::<f64>() / n;
-    let var = template
-        .pixels
-        .iter()
-        .map(|p| (*p as f64 - mean).powi(2))
-        .sum::<f64>()
-        / n;
+    let var = template.pixels.iter().map(|p| (*p as f64 - mean).powi(2)).sum::<f64>() / n;
     var.sqrt() < 4.0
 }
 

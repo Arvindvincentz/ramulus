@@ -2,9 +2,9 @@
 // Copyright (c) 2026 Cua AI, Inc.
 
 use crate::{
-    CursorAction, CursorSemantics, EndSessionInput, EndSessionOutput, GetSessionInput,
-    ListSessionsInput, ListSessionsOutput, Platform, SchemaMode, SessionOutput, StartSessionInput,
-    StartSessionOutput, ToolAnnotations, ToolContract, ToolInput, ToolOutput,
+    CursorAction, CursorSemantics, EndSessionInput, EndSessionOutput, GetSessionInput, ListSessionsInput,
+    ListSessionsOutput, Platform, SchemaMode, SessionOutput, StartSessionInput, StartSessionOutput, ToolAnnotations,
+    ToolContract, ToolInput, ToolOutput,
 };
 
 const ALL_PLATFORMS: [Platform; 3] = [Platform::Macos, Platform::Windows, Platform::Linux];

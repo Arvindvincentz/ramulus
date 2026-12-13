@@ -2,11 +2,10 @@
 // Copyright (c) 2026 Cua AI, Inc.
 
 use crate::{
-    GetAgentCursorStateInput, GetAgentCursorStateOutput, Platform, SchemaMode,
-    SetAgentCursorBadgeInput, SetAgentCursorBadgeOutput, SetAgentCursorEnabledInput,
-    SetAgentCursorEnabledOutput, SetAgentCursorMotionInput, SetAgentCursorMotionOutput,
-    SetAgentCursorThemeInput, SetAgentCursorThemeOutput, ToolAnnotations, ToolContract, ToolInput,
-    ToolOutput,
+    GetAgentCursorStateInput, GetAgentCursorStateOutput, Platform, SchemaMode, SetAgentCursorBadgeInput,
+    SetAgentCursorBadgeOutput, SetAgentCursorEnabledInput, SetAgentCursorEnabledOutput, SetAgentCursorMotionInput,
+    SetAgentCursorMotionOutput, SetAgentCursorThemeInput, SetAgentCursorThemeOutput, ToolAnnotations, ToolContract,
+    ToolInput, ToolOutput,
 };
 
 const ALL_PLATFORMS: [Platform; 3] = [Platform::Macos, Platform::Windows, Platform::Linux];
@@ -77,9 +76,8 @@ fn contract<I: ToolInput, O: ToolOutput>(
 #[cfg(test)]
 mod tests {
     use crate::{
-        CursorBadgeOutput, CursorBadgeSelection, CursorEffectSetting, CursorMotionStyle,
-        GetAgentCursorStateOutput, SetAgentCursorBadgeInput, SetAgentCursorMotionInput,
-        StartSessionInput, ToolInput,
+        CursorBadgeOutput, CursorBadgeSelection, CursorEffectSetting, CursorMotionStyle, GetAgentCursorStateOutput,
+        SetAgentCursorBadgeInput, SetAgentCursorMotionInput, StartSessionInput, ToolInput,
     };
     use serde_json::json;
 
@@ -156,20 +154,12 @@ mod tests {
             json!({"show_session_label": false})
         );
         let omitted: StartSessionInput = serde_json::from_value(json!({"session": "s"})).unwrap();
-        assert!(serde_json::to_value(&omitted)
-            .unwrap()
-            .get("cursor_badge")
-            .is_none());
+        assert!(serde_json::to_value(&omitted).unwrap().get("cursor_badge").is_none());
 
         let schema = SetAgentCursorBadgeInput::input_schema();
         assert_eq!(schema["required"], json!(["session", "show_session_label"]));
-        assert_eq!(
-            schema["properties"]["show_session_label"]["type"],
-            "boolean"
-        );
-        assert!(
-            serde_json::from_value::<SetAgentCursorBadgeInput>(json!({"session": "s"})).is_err()
-        );
+        assert_eq!(schema["properties"]["show_session_label"]["type"], "boolean");
+        assert!(serde_json::from_value::<SetAgentCursorBadgeInput>(json!({"session": "s"})).is_err());
 
         let mut state = json!({
             "session": "s",

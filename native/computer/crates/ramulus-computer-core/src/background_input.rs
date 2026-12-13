@@ -130,9 +130,7 @@ impl BackgroundAction {
     fn is_pid_keyboard(self) -> bool {
         matches!(
             self,
-            BackgroundAction::InsertText
-                | BackgroundAction::GenericKey
-                | BackgroundAction::ExactWindowKeys
+            BackgroundAction::InsertText | BackgroundAction::GenericKey | BackgroundAction::ExactWindowKeys
         )
     }
 }
@@ -205,16 +203,8 @@ impl BackgroundInputDecision {
     }
 }
 
-fn refuse(
-    code: &'static str,
-    reason: String,
-    advice: Option<&'static str>,
-) -> BackgroundInputDecision {
-    BackgroundInputDecision::Refuse(BackgroundRefusal {
-        code,
-        reason,
-        advice,
-    })
+fn refuse(code: &'static str, reason: String, advice: Option<&'static str>) -> BackgroundInputDecision {
+    BackgroundInputDecision::Refuse(BackgroundRefusal { code, reason, advice })
 }
 
 /// Decide whether one background action may run against one exact target.
@@ -268,10 +258,7 @@ pub fn decide_background_input(
     if facts.screen_locked {
         return refuse(
             refusal_codes::SCREEN_LOCKED,
-            format!(
-                "window {} cannot receive input: {SCREEN_LOCKED_HINT}",
-                target.window_id
-            ),
+            format!("window {} cannot receive input: {SCREEN_LOCKED_HINT}", target.window_id),
             None,
         );
     }
@@ -339,8 +326,7 @@ pub fn decide_background_input(
     // Pointer/keyboard require PROVEN not-minimized and not-hidden: an
     // unreadable attribute (`None`) is an unknown fact and unknown facts
     // never unlock a route. Semantic AX stays available either way.
-    let visibility_disproven =
-        !(facts.target_minimized == Some(false) && facts.app_hidden == Some(false));
+    let visibility_disproven = !(facts.target_minimized == Some(false) && facts.app_hidden == Some(false));
     match action {
         BackgroundAction::AxSemantic => BackgroundInputDecision::Execute {
             verification: TargetBoundVerification {
@@ -367,9 +353,7 @@ pub fn decide_background_input(
                 },
             }
         }
-        BackgroundAction::InsertText
-        | BackgroundAction::GenericKey
-        | BackgroundAction::ExactWindowKeys => {
+        BackgroundAction::InsertText | BackgroundAction::GenericKey | BackgroundAction::ExactWindowKeys => {
             if visibility_disproven {
                 return refuse(
                     refusal_codes::MINIMIZED_OR_HIDDEN,
@@ -384,9 +368,7 @@ pub fn decide_background_input(
                 );
             }
             debug_assert!(action.is_pid_keyboard());
-            if facts.competing_keyboard_destinations > 0
-                && action != BackgroundAction::ExactWindowKeys
-            {
+            if facts.competing_keyboard_destinations > 0 && action != BackgroundAction::ExactWindowKeys {
                 return refuse(
                     refusal_codes::SAME_PID_KEYBOARD_AMBIGUITY,
                     format!(
@@ -421,10 +403,7 @@ pub fn decide_background_input_under_lock(
     facts: &BackgroundTargetFacts,
     action: BackgroundAction,
 ) -> BackgroundInputDecision {
-    if !(facts.screen_locked
-        && action.is_pid_keyboard()
-        && facts.window_server == WindowServerOwnership::SamePid)
-    {
+    if !(facts.screen_locked && action.is_pid_keyboard() && facts.window_server == WindowServerOwnership::SamePid) {
         return decide_background_input(target, facts, action);
     }
     if facts.element != ElementAncestry::NotAddressed {
@@ -588,10 +567,7 @@ mod tests {
         }
         // Semantic AX and the stamped window-local pointer remain available:
         // they are window-addressed, not process-addressed.
-        for action in [
-            BackgroundAction::AxSemantic,
-            BackgroundAction::WindowPointer,
-        ] {
+        for action in [BackgroundAction::AxSemantic, BackgroundAction::WindowPointer] {
             assert!(
                 decide_background_input(TARGET, &facts, action).is_execute(),
                 "{action:?} is window-addressed and stays available"
@@ -671,9 +647,7 @@ mod tests {
                 ..matched_facts()
             },
         ] {
-            assert!(
-                decide_background_input(TARGET, &facts, BackgroundAction::AxSemantic).is_execute()
-            );
+            assert!(decide_background_input(TARGET, &facts, BackgroundAction::AxSemantic).is_execute());
             for action in [
                 BackgroundAction::WindowPointer,
                 BackgroundAction::InsertText,
@@ -703,9 +677,7 @@ mod tests {
                 ..matched_facts()
             },
         ] {
-            assert!(
-                decide_background_input(TARGET, &facts, BackgroundAction::AxSemantic).is_execute()
-            );
+            assert!(decide_background_input(TARGET, &facts, BackgroundAction::AxSemantic).is_execute());
             for action in [
                 BackgroundAction::WindowPointer,
                 BackgroundAction::InsertText,
@@ -729,9 +701,7 @@ mod tests {
             competing_keyboard_destinations: 2,
             ..matched_facts()
         };
-        assert!(
-            decide_background_input(TARGET, &facts, BackgroundAction::ExactWindowKeys).is_execute()
-        );
+        assert!(decide_background_input(TARGET, &facts, BackgroundAction::ExactWindowKeys).is_execute());
         for broken in [
             BackgroundTargetFacts {
                 target_minimized: Some(true),
@@ -750,10 +720,7 @@ mod tests {
                 ..facts.clone()
             },
         ] {
-            assert!(
-                !decide_background_input(TARGET, &broken, BackgroundAction::ExactWindowKeys)
-                    .is_execute()
-            );
+            assert!(!decide_background_input(TARGET, &broken, BackgroundAction::ExactWindowKeys).is_execute());
         }
     }
 
@@ -777,10 +744,7 @@ mod tests {
     /// cache key is not sufficient after a lifecycle or Space transition.
     #[test]
     fn unproven_element_ancestry_refuses_all_routes() {
-        for element in [
-            ElementAncestry::OutsideTargetWindow,
-            ElementAncestry::Unproven,
-        ] {
+        for element in [ElementAncestry::OutsideTargetWindow, ElementAncestry::Unproven] {
             let facts = BackgroundTargetFacts {
                 element,
                 ..matched_facts()
@@ -858,11 +822,7 @@ mod tests {
             app_unresponsive: false,
         };
         assert_eq!(
-            code_of(decide_background_input(
-                TARGET,
-                &worst,
-                BackgroundAction::InsertText
-            )),
+            code_of(decide_background_input(TARGET, &worst, BackgroundAction::InsertText)),
             refusal_codes::OWNER_PID_MISMATCH
         );
         let bad_element = BackgroundTargetFacts {
@@ -905,12 +865,8 @@ mod tests {
 
     #[test]
     fn capability_report_shape_is_stable() {
-        let report = background_input_capability_report(
-            TARGET,
-            &matched_facts(),
-            BackgroundAction::GenericKey,
-            Some(true),
-        );
+        let report =
+            background_input_capability_report(TARGET, &matched_facts(), BackgroundAction::GenericKey, Some(true));
         assert_eq!(report["exact_window"]["status"], "matched");
         assert_eq!(report["exact_window"]["pid"], 42);
         assert_eq!(report["exact_window"]["window_id"], 700);
@@ -928,12 +884,7 @@ mod tests {
             ax_window_present: false,
             ..matched_facts()
         };
-        let report = background_input_capability_report(
-            TARGET,
-            &facts,
-            BackgroundAction::GenericKey,
-            Some(false),
-        );
+        let report = background_input_capability_report(TARGET, &facts, BackgroundAction::GenericKey, Some(false));
         assert_eq!(report["exact_window"]["status"], "ax_unresolved");
         for route in report["routes"].as_array().unwrap() {
             assert_eq!(route["status"], "refused");
@@ -945,12 +896,7 @@ mod tests {
             competing_keyboard_destinations: 1,
             ..matched_facts()
         };
-        let report = background_input_capability_report(
-            TARGET,
-            &two_windows,
-            BackgroundAction::GenericKey,
-            None,
-        );
+        let report = background_input_capability_report(TARGET, &two_windows, BackgroundAction::GenericKey, None);
         assert_eq!(report["routes"][0]["status"], "available");
         assert_eq!(report["routes"][2]["status"], "refused");
         assert_eq!(
@@ -971,21 +917,12 @@ mod tests {
             competing_keyboard_destinations: 1,
             ..matched_facts()
         };
-        let exact = background_input_capability_report(
-            TARGET,
-            &popup_open,
-            BackgroundAction::ExactWindowKeys,
-            Some(true),
-        );
+        let exact =
+            background_input_capability_report(TARGET, &popup_open, BackgroundAction::ExactWindowKeys, Some(true));
         assert_eq!(exact["routes"][2]["route"], "pid_keyboard");
         assert_eq!(exact["routes"][2]["status"], "available");
 
-        let generic = background_input_capability_report(
-            TARGET,
-            &popup_open,
-            BackgroundAction::GenericKey,
-            Some(true),
-        );
+        let generic = background_input_capability_report(TARGET, &popup_open, BackgroundAction::GenericKey, Some(true));
         assert_eq!(generic["routes"][2]["status"], "refused");
         assert_eq!(
             generic["routes"][2]["reason"],
@@ -997,17 +934,10 @@ mod tests {
             target_minimized: Some(true),
             ..popup_open
         };
-        let report = background_input_capability_report(
-            TARGET,
-            &minimized,
-            BackgroundAction::ExactWindowKeys,
-            Some(true),
-        );
+        let report =
+            background_input_capability_report(TARGET, &minimized, BackgroundAction::ExactWindowKeys, Some(true));
         assert_eq!(report["routes"][2]["status"], "refused");
-        assert_eq!(
-            report["routes"][2]["reason"],
-            refusal_codes::MINIMIZED_OR_HIDDEN
-        );
+        assert_eq!(report["routes"][2]["reason"], refusal_codes::MINIMIZED_OR_HIDDEN);
     }
 
     /// A locked session (screen saver or display sleep) empties every app's
@@ -1032,12 +962,7 @@ mod tests {
                 BackgroundInputDecision::Execute { .. } => panic!("{action:?} must refuse"),
             }
         }
-        let report = background_input_capability_report(
-            TARGET,
-            &facts,
-            BackgroundAction::GenericKey,
-            Some(true),
-        );
+        let report = background_input_capability_report(TARGET, &facts, BackgroundAction::GenericKey, Some(true));
         assert_eq!(report["exact_window"]["status"], "screen_locked");
         for route in report["routes"].as_array().unwrap() {
             assert_eq!(route["reason"], refusal_codes::SCREEN_LOCKED);
@@ -1054,11 +979,7 @@ mod tests {
             ..matched_facts()
         };
         assert_eq!(
-            code_of(decide_background_input(
-                TARGET,
-                &facts,
-                BackgroundAction::AxSemantic
-            )),
+            code_of(decide_background_input(TARGET, &facts, BackgroundAction::AxSemantic)),
             refusal_codes::WINDOW_NOT_FOUND
         );
     }
@@ -1090,9 +1011,7 @@ mod tests {
             };
             assert_eq!(refusal.code, refusal_codes::APP_UNRESPONSIVE, "{action:?}");
             assert_eq!(refusal.advice, None, "no route reaches a frozen app");
-            assert!(refusal
-                .reason
-                .contains("not answering accessibility requests"));
+            assert!(refusal.reason.contains("not answering accessibility requests"));
         }
         // With no element addressed it still outranks the off-Space refusal.
         let unaddressed = BackgroundTargetFacts {
@@ -1113,11 +1032,7 @@ mod tests {
             ..frozen.clone()
         };
         assert_eq!(
-            code_of(decide_background_input(
-                TARGET,
-                &gone,
-                BackgroundAction::AxSemantic
-            )),
+            code_of(decide_background_input(TARGET, &gone, BackgroundAction::AxSemantic)),
             refusal_codes::WINDOW_NOT_FOUND
         );
         let locked = BackgroundTargetFacts {
@@ -1125,19 +1040,10 @@ mod tests {
             ..frozen.clone()
         };
         assert_eq!(
-            code_of(decide_background_input(
-                TARGET,
-                &locked,
-                BackgroundAction::AxSemantic
-            )),
+            code_of(decide_background_input(TARGET, &locked, BackgroundAction::AxSemantic)),
             refusal_codes::SCREEN_LOCKED
         );
-        let report = background_input_capability_report(
-            TARGET,
-            &frozen,
-            BackgroundAction::GenericKey,
-            Some(true),
-        );
+        let report = background_input_capability_report(TARGET, &frozen, BackgroundAction::GenericKey, Some(true));
         assert_eq!(report["exact_window"]["status"], "app_unresponsive");
         for route in report["routes"].as_array().unwrap() {
             assert_eq!(route["reason"], "app_unresponsive", "{route}");
@@ -1177,11 +1083,7 @@ mod tests {
                 ..locked.clone()
             };
             assert_eq!(
-                code_of(decide_background_input_under_lock(
-                    TARGET,
-                    &off_screen,
-                    action
-                )),
+                code_of(decide_background_input_under_lock(TARGET, &off_screen, action)),
                 refusal_codes::SCREEN_LOCKED,
                 "{action:?}"
             );
@@ -1195,10 +1097,7 @@ mod tests {
                 "{action:?}"
             );
         }
-        for action in [
-            BackgroundAction::AxSemantic,
-            BackgroundAction::WindowPointer,
-        ] {
+        for action in [BackgroundAction::AxSemantic, BackgroundAction::WindowPointer] {
             assert_eq!(
                 code_of(decide_background_input_under_lock(TARGET, &locked, action)),
                 refusal_codes::SCREEN_LOCKED,

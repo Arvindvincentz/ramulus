@@ -27,15 +27,12 @@ static SERVER: std::sync::Mutex<()> = std::sync::Mutex::new(());
 /// The thread of the X server that reads evdev. While it is stopped the
 /// server still answers requests, as it does when it is short of CPU.
 fn input_thread() -> libc::pid_t {
-    let server = std::env::var("CUA_TEST_XORG_PID")
-        .expect("CUA_TEST_XORG_PID names the X server whose input thread is stalled");
+    let server =
+        std::env::var("CUA_TEST_XORG_PID").expect("CUA_TEST_XORG_PID names the X server whose input thread is stalled");
     std::fs::read_dir(format!("/proc/{server}/task"))
         .unwrap()
         .map(|task| task.unwrap().path())
-        .find(|task| {
-            std::fs::read_to_string(task.join("comm"))
-                .is_ok_and(|comm| comm.trim() == "InputThread")
-        })
+        .find(|task| std::fs::read_to_string(task.join("comm")).is_ok_and(|comm| comm.trim() == "InputThread"))
         .expect("Xorg runs with an input thread")
         .file_name()
         .unwrap()
@@ -60,9 +57,7 @@ fn key_window(events: EventMask) -> (x11rb::rust_connection::RustConnection, Win
         0,
         WindowClass::INPUT_OUTPUT,
         0,
-        &CreateWindowAux::new()
-            .override_redirect(1)
-            .event_mask(events),
+        &CreateWindowAux::new().override_redirect(1).event_mask(events),
     )
     .unwrap();
     conn.map_window(window).unwrap();
@@ -73,24 +68,18 @@ fn key_window(events: EventMask) -> (x11rb::rust_connection::RustConnection, Win
 #[test]
 #[ignore = "requires a real Xorg (CUA_TEST_XORG_PID) with libinput hotplug and /dev/uinput"]
 fn a_key_the_server_reads_down_but_not_up_is_not_repeated() {
-    let _server = SERVER
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let _server = SERVER.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
     let input_thread = input_thread();
     let (conn, window) = key_window(EventMask::KEY_PRESS | EventMask::KEY_RELEASE);
     let cursor = "virtual-keyboard-xorg-repeat";
-    send_virtual_keyboard_text_paced(cursor, u64::from(window), "a", TypePacing::default())
-        .unwrap();
+    send_virtual_keyboard_text_paced(cursor, u64::from(window), "a", TypePacing::default()).unwrap();
     while conn.poll_for_event().unwrap().is_some() {}
 
     // Stop the input thread as soon as the fifth key is down. Its release
     // follows 10 ms later, so the server holds that key for the whole stall.
     let watch = std::thread::spawn(move || unsafe {
         let null = std::ptr::null_mut::<libc::c_void>();
-        assert_eq!(
-            libc::ptrace(libc::PTRACE_SEIZE, input_thread, null, null),
-            0
-        );
+        assert_eq!(libc::ptrace(libc::PTRACE_SEIZE, input_thread, null, null), 0);
         let mut keys = Vec::new();
         while keys.iter().filter(|(down, _, _)| *down).count() < 5 {
             match conn.wait_for_event().unwrap() {
@@ -99,10 +88,7 @@ fn a_key_the_server_reads_down_but_not_up_is_not_repeated() {
                 _ => {}
             }
         }
-        assert_eq!(
-            libc::ptrace(libc::PTRACE_INTERRUPT, input_thread, null, null),
-            0
-        );
+        assert_eq!(libc::ptrace(libc::PTRACE_INTERRUPT, input_thread, null, null), 0);
         let mut status = 0;
         libc::waitpid(input_thread, &mut status, libc::__WALL);
         let stalled = Instant::now();
@@ -131,11 +117,7 @@ fn a_key_the_server_reads_down_but_not_up_is_not_repeated() {
     forget_master_pointer(cursor);
     typed.expect_err("the stalled server cannot confirm the text");
 
-    let down: Vec<u8> = keys
-        .iter()
-        .filter(|(down, _, _)| *down)
-        .map(|key| key.1)
-        .collect();
+    let down: Vec<u8> = keys.iter().filter(|(down, _, _)| *down).map(|key| key.1).collect();
     let held = down[4];
     let times = |want: bool| {
         keys.iter()
@@ -159,31 +141,21 @@ fn a_key_the_server_reads_down_but_not_up_is_not_repeated() {
 #[test]
 #[ignore = "requires a real Xorg (CUA_TEST_XORG_PID) with libinput hotplug and /dev/uinput"]
 fn a_keyboard_whose_warm_up_key_the_server_never_reads_is_not_kept() {
-    let _server = SERVER
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let _server = SERVER.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
     let input_thread = input_thread();
     let (conn, window) = key_window(EventMask::KEY_PRESS);
     let cursor = "virtual-keyboard-xorg-warm-up";
     let null = std::ptr::null_mut::<libc::c_void>();
     // The server lists the new keyboard, but reads nothing from it.
     unsafe {
-        assert_eq!(
-            libc::ptrace(libc::PTRACE_SEIZE, input_thread, null, null),
-            0
-        );
-        assert_eq!(
-            libc::ptrace(libc::PTRACE_INTERRUPT, input_thread, null, null),
-            0
-        );
+        assert_eq!(libc::ptrace(libc::PTRACE_SEIZE, input_thread, null, null), 0);
+        assert_eq!(libc::ptrace(libc::PTRACE_INTERRUPT, input_thread, null, null), 0);
         let mut status = 0;
         libc::waitpid(input_thread, &mut status, libc::__WALL);
     }
-    let typed =
-        send_virtual_keyboard_text_paced(cursor, u64::from(window), "a", TypePacing::default());
+    let typed = send_virtual_keyboard_text_paced(cursor, u64::from(window), "a", TypePacing::default());
     unsafe { libc::ptrace(libc::PTRACE_DETACH, input_thread, null, null) };
-    let retried =
-        send_virtual_keyboard_text_paced(cursor, u64::from(window), "a", TypePacing::default());
+    let retried = send_virtual_keyboard_text_paced(cursor, u64::from(window), "a", TypePacing::default());
     forget_master_pointer(cursor);
 
     let error = typed.expect_err("the server never read the warm-up key");
@@ -201,15 +173,12 @@ fn a_keyboard_whose_warm_up_key_the_server_never_reads_is_not_kept() {
 #[test]
 #[ignore = "requires a real Xorg (CUA_TEST_XORG_PID) with libinput hotplug and /dev/uinput"]
 fn a_stalled_server_never_reads_borrowed_keys_after_their_keycodes_are_restored() {
-    let _server = SERVER
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let _server = SERVER.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
     let input_thread = input_thread();
     let (conn, window) = key_window(EventMask::KEY_PRESS);
     let cursor = "virtual-keyboard-xorg-stall";
     // Create the master pair and its keyboard before the timed call.
-    send_virtual_keyboard_text_paced(cursor, u64::from(window), "a", TypePacing::default())
-        .unwrap();
+    send_virtual_keyboard_text_paced(cursor, u64::from(window), "a", TypePacing::default()).unwrap();
     while conn.poll_for_event().unwrap().is_some() {}
 
     // Paced: 40 ms a character, a confirm every 4 characters. Only the
@@ -218,25 +187,14 @@ fn a_stalled_server_never_reads_borrowed_keys_after_their_keycodes_are_restored(
     let stall = std::thread::spawn(move || unsafe {
         std::thread::sleep(Duration::from_millis(250));
         let null = std::ptr::null_mut::<libc::c_void>();
-        assert_eq!(
-            libc::ptrace(libc::PTRACE_SEIZE, input_thread, null, null),
-            0
-        );
-        assert_eq!(
-            libc::ptrace(libc::PTRACE_INTERRUPT, input_thread, null, null),
-            0
-        );
+        assert_eq!(libc::ptrace(libc::PTRACE_SEIZE, input_thread, null, null), 0);
+        assert_eq!(libc::ptrace(libc::PTRACE_INTERRUPT, input_thread, null, null), 0);
         let mut status = 0;
         libc::waitpid(input_thread, &mut status, libc::__WALL);
         std::thread::sleep(Duration::from_millis(2500));
         libc::ptrace(libc::PTRACE_DETACH, input_thread, null, null);
     });
-    let typed = send_virtual_keyboard_text_paced(
-        cursor,
-        u64::from(window),
-        TEXT,
-        TypePacing { delay_ms: 30 },
-    );
+    let typed = send_virtual_keyboard_text_paced(cursor, u64::from(window), TEXT, TypePacing { delay_ms: 30 });
     let error = typed.expect_err("the stalled server cannot confirm the text");
     // Retry at once, while the server may still list the unplugged keyboard.
     let retry = std::thread::spawn(move || {
@@ -244,10 +202,7 @@ fn a_stalled_server_never_reads_borrowed_keys_after_their_keycodes_are_restored(
     });
     stall.join().unwrap();
     let retried = retry.join().unwrap();
-    assert!(
-        format!("{error:#}").contains("the X server read"),
-        "{error:#}"
-    );
+    assert!(format!("{error:#}").contains("the X server read"), "{error:#}");
 
     // Mapping changes and key events reach this client in server order.
     // A key on a keycode the server has already restored is a wrong key.
@@ -258,14 +213,9 @@ fn a_stalled_server_never_reads_borrowed_keys_after_their_keycodes_are_restored(
     while Instant::now() < deadline {
         match conn.poll_for_event().unwrap() {
             Some(Event::MappingNotify(notify)) if notify.request == Mapping::KEYBOARD => {
-                for keycode in
-                    notify.first_keycode..notify.first_keycode.saturating_add(notify.count)
-                {
+                for keycode in notify.first_keycode..notify.first_keycode.saturating_add(notify.count) {
                     // The first change binds the spare keycode, the second restores it.
-                    restored
-                        .entry(keycode)
-                        .and_modify(|done| *done = true)
-                        .or_insert(false);
+                    restored.entry(keycode).and_modify(|done| *done = true).or_insert(false);
                 }
             }
             Some(Event::KeyPress(press)) => {
@@ -287,8 +237,5 @@ fn a_stalled_server_never_reads_borrowed_keys_after_their_keycodes_are_restored(
         restored.values().all(|done| *done),
         "a keycode was never restored: {restored:?}"
     );
-    assert!(
-        late.is_empty(),
-        "keys read after their keycode was restored: {late:?}"
-    );
+    assert!(late.is_empty(), "keys read after their keycode was restored: {late:?}");
 }

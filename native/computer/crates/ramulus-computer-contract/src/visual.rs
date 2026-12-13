@@ -17,8 +17,7 @@
 //! use optional typed fields or a new versioned schema rather than dynamic JSON.
 
 use crate::{
-    CursorAction, CursorSemantics, Platform, SchemaMode, ToolAnnotations, ToolContract, ToolInput,
-    ToolOutput,
+    CursorAction, CursorSemantics, Platform, SchemaMode, ToolAnnotations, ToolContract, ToolInput, ToolOutput,
 };
 use schemars::{json_schema, JsonSchema, Schema, SchemaGenerator};
 use serde::{Deserialize, Serialize};
@@ -142,9 +141,7 @@ impl VisualActionCoordinateSpace {
                 m22,
                 tx,
                 ty,
-            } if [m11, m12, m21, m22, tx, ty]
-                .into_iter()
-                .all(|value| value.is_finite())
+            } if [m11, m12, m21, m22, tx, ty].into_iter().all(|value| value.is_finite())
                 && m11.mul_add(*m22, -(*m12 * *m21)).abs() > f64::EPSILON =>
             {
                 Ok(())
@@ -204,18 +201,7 @@ impl ToolInput for ParseVisualRegionsInput {
     }
 }
 
-#[derive(
-    Debug,
-    Clone,
-    Copy,
-    Serialize,
-    Deserialize,
-    JsonSchema,
-    PartialEq,
-    Eq,
-    PartialOrd,
-    Ord,
-)]
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, JsonSchema, PartialEq, Eq, PartialOrd, Ord)]
 #[serde(rename_all = "snake_case")]
 pub enum VisualRegionKind {
     Text,
@@ -344,18 +330,7 @@ impl ToolOutput for ParseVisualRegionsOutput {
 }
 
 /// Stable machine-readable failures for capture lookup and visual parsing.
-#[derive(
-    Debug,
-    Clone,
-    Copy,
-    Serialize,
-    Deserialize,
-    JsonSchema,
-    PartialEq,
-    Eq,
-    PartialOrd,
-    Ord,
-)]
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, JsonSchema, PartialEq, Eq, PartialOrd, Ord)]
 #[serde(rename_all = "snake_case")]
 pub enum VisualParseErrorCode {
     NotInstalled,
@@ -394,15 +369,10 @@ const ALL_PLATFORMS: [Platform; 3] = [Platform::Macos, Platform::Windows, Platfo
 pub(crate) fn contracts() -> Vec<ToolContract> {
     vec![ToolContract {
         name: ParseVisualRegionsInput::TOOL_NAME.into(),
-        description:
-            "Parse one immutable registered capture into model-neutral text and icon regions."
-                .into(),
+        description: "Parse one immutable registered capture into model-neutral text and icon regions.".into(),
         platforms: ALL_PLATFORMS.to_vec(),
         aliases: Vec::new(),
-        capabilities: vec![
-            "visual.regions.parse".into(),
-            "screen.capture.registry.read".into(),
-        ],
+        capabilities: vec!["visual.regions.parse".into(), "screen.capture.registry.read".into()],
         annotations: ToolAnnotations {
             read_only: true,
             destructive: false,
@@ -452,17 +422,13 @@ impl std::fmt::Display for VisualContractValidationError {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         formatter.write_str(match self {
             Self::EmptyCaptureId => "capture_id must not be empty",
-            Self::InvalidCaptureSource => {
-                "capture source must identify a positive window or the primary display"
-            }
+            Self::InvalidCaptureSource => "capture source must identify a positive window or the primary display",
             Self::EmptyScreenshotReference => "screenshot reference must not be empty",
             Self::InvalidScreenshotDimensions => "screenshot dimensions must be positive",
             Self::UnsupportedScreenshotMimeType => "screenshot mime_type must be image/png",
             Self::InvalidScreenshotDigest => "screenshot sha256 must be a 64-character hex digest",
             Self::InvalidCaptureMetadata => "optional capture metadata must not be empty",
-            Self::InvalidCoordinateSpace => {
-                "action coordinate transform must be finite and invertible"
-            }
+            Self::InvalidCoordinateSpace => "action coordinate transform must be finite and invertible",
             Self::InvalidMinimumConfidence => "min_confidence must be finite and between 0 and 1",
             Self::InvalidMaximumRegions => "max_regions must be positive",
             Self::InvalidRegionKinds => "kinds must contain unique text or icon entries",
@@ -476,15 +442,11 @@ impl std::fmt::Display for VisualContractValidationError {
             Self::MissingRegionReference => "parent_id and group_id must reference a result region",
             Self::SelfRegionReference => "a region cannot parent or group itself",
             Self::CyclicParentReference => "parent_id references must not form a cycle",
-            Self::InvalidParserMetadata => {
-                "parser and model identifiers and versions must not be empty"
-            }
+            Self::InvalidParserMetadata => "parser and model identifiers and versions must not be empty",
             Self::InvalidWarning => "warning code and message must not be empty",
             Self::InvalidTiming => "timing components must not exceed total duration",
             Self::InvalidRequestId => "request_id must not be empty when present",
-            Self::InvalidError => {
-                "visual parse error message and optional detail must not be empty"
-            }
+            Self::InvalidError => "visual parse error message and optional detail must not be empty",
         })
     }
 }
@@ -510,9 +472,11 @@ impl VisualScreenshotReference {
         if self.mime_type != "image/png" {
             return Err(VisualContractValidationError::UnsupportedScreenshotMimeType);
         }
-        if self.sha256.as_ref().is_some_and(|digest| {
-            digest.len() != 64 || !digest.bytes().all(|byte| byte.is_ascii_hexdigit())
-        }) {
+        if self
+            .sha256
+            .as_ref()
+            .is_some_and(|digest| digest.len() != 64 || !digest.bytes().all(|byte| byte.is_ascii_hexdigit()))
+        {
             return Err(VisualContractValidationError::InvalidScreenshotDigest);
         }
         Ok(())
@@ -535,9 +499,7 @@ impl ParseVisualRegionsInput {
             return Err(VisualContractValidationError::InvalidMaximumRegions);
         }
         if self.options.kinds.as_ref().is_some_and(|kinds| {
-            kinds.is_empty()
-                || kinds.len() > 2
-                || kinds.iter().collect::<BTreeSet<_>>().len() != kinds.len()
+            kinds.is_empty() || kinds.len() > 2 || kinds.iter().collect::<BTreeSet<_>>().len() != kinds.len()
         }) {
             return Err(VisualContractValidationError::InvalidRegionKinds);
         }
@@ -564,28 +526,15 @@ impl ParseVisualRegionsOutput {
         }
         self.capture.screenshot.validate()?;
         self.capture.action_coordinate_space.validate()?;
-        if self
-            .capture
-            .captured_at
-            .as_ref()
-            .is_some_and(|value| !nonempty(value))
-        {
+        if self.capture.captured_at.as_ref().is_some_and(|value| !nonempty(value)) {
             return Err(VisualContractValidationError::InvalidCaptureMetadata);
         }
         if !nonempty(&self.parser.extension_id)
             || !nonempty(&self.parser.extension_version)
             || !nonempty(&self.parser.model_id)
             || !nonempty(&self.parser.model_version)
-            || self
-                .parser
-                .runtime
-                .as_ref()
-                .is_some_and(|value| !nonempty(value))
-            || self
-                .parser
-                .backend
-                .as_ref()
-                .is_some_and(|value| !nonempty(value))
+            || self.parser.runtime.as_ref().is_some_and(|value| !nonempty(value))
+            || self.parser.backend.as_ref().is_some_and(|value| !nonempty(value))
             || self
                 .parser
                 .model_source_revision
@@ -614,20 +563,13 @@ impl ParseVisualRegionsOutput {
         {
             return Err(VisualContractValidationError::InvalidParserMetadata);
         }
-        if self
-            .request_id
-            .as_ref()
-            .is_some_and(|value| !nonempty(value))
-        {
+        if self.request_id.as_ref().is_some_and(|value| !nonempty(value)) {
             return Err(VisualContractValidationError::InvalidRequestId);
         }
         if self.warnings.iter().any(|warning| {
             !nonempty(&warning.code)
                 || !nonempty(&warning.message)
-                || warning
-                    .detail
-                    .as_ref()
-                    .is_some_and(|value| !nonempty(value))
+                || warning.detail.as_ref().is_some_and(|value| !nonempty(value))
         }) {
             return Err(VisualContractValidationError::InvalidWarning);
         }
@@ -644,11 +586,7 @@ impl ParseVisualRegionsOutput {
         if self.regions.iter().any(|region| !nonempty(&region.id)) {
             return Err(VisualContractValidationError::EmptyRegionId);
         }
-        let region_ids: BTreeSet<&str> = self
-            .regions
-            .iter()
-            .map(|region| region.id.as_str())
-            .collect();
+        let region_ids: BTreeSet<&str> = self.regions.iter().map(|region| region.id.as_str()).collect();
         if region_ids.len() != self.regions.len() {
             return Err(VisualContractValidationError::DuplicateRegionId);
         }
@@ -730,10 +668,7 @@ mod tests {
     fn capture() -> VisualCaptureProvenance {
         VisualCaptureProvenance {
             capture_id: "capture-1".into(),
-            source: VisualCaptureSource::Window {
-                pid: 7,
-                window_id: 9,
-            },
+            source: VisualCaptureSource::Window { pid: 7, window_id: 9 },
             screenshot: VisualScreenshotReference {
                 reference: "snapshot-1".into(),
                 width: 1280,
@@ -827,11 +762,7 @@ mod tests {
     #[test]
     fn capture_sources_are_exact_window_or_primary_desktop() {
         assert_eq!(
-            serde_json::to_value(VisualCaptureSource::Window {
-                pid: 7,
-                window_id: 9
-            })
-            .unwrap(),
+            serde_json::to_value(VisualCaptureSource::Window { pid: 7, window_id: 9 }).unwrap(),
             json!({"kind":"window","pid":7,"window_id":9})
         );
         assert_eq!(
@@ -853,10 +784,7 @@ mod tests {
             region.action_center(&capture().action_coordinate_space),
             (138.375, 230.25)
         );
-        assert!(serde_json::to_value(region)
-            .unwrap()
-            .get("center")
-            .is_none());
+        assert!(serde_json::to_value(region).unwrap().get("center").is_none());
     }
 
     #[test]
@@ -871,13 +799,9 @@ mod tests {
         };
         input.validate().unwrap();
         input.options.kinds = Some(vec![VisualRegionKind::Text, VisualRegionKind::Text]);
-        assert_eq!(
-            input.validate(),
-            Err(VisualContractValidationError::InvalidRegionKinds)
-        );
+        assert_eq!(input.validate(), Err(VisualContractValidationError::InvalidRegionKinds));
 
-        let schema =
-            serde_json::to_string(&schemars::schema_for!(ParseVisualRegionsInput)).unwrap();
+        let schema = serde_json::to_string(&schemars::schema_for!(ParseVisualRegionsInput)).unwrap();
         assert!(schema.contains("\"enum\":[\"text\",\"icon\"]"));
         assert!(!schema.contains("uniqueItems"));
     }
@@ -928,10 +852,7 @@ mod tests {
     #[test]
     fn output_schema_is_versioned_integer_pixel_data_without_dynamic_extensions() {
         let schema = serde_json::to_value(schemars::schema_for!(ParseVisualRegionsOutput)).unwrap();
-        assert_eq!(
-            schema["properties"]["schema"]["const"],
-            VISUAL_REGIONS_SCHEMA
-        );
+        assert_eq!(schema["properties"]["schema"]["const"], VISUAL_REGIONS_SCHEMA);
         let schema_text = serde_json::to_string(&schema).unwrap();
         assert!(schema_text.contains("\"type\":\"integer\""));
         assert!(!schema_text.contains("data_base64"));
@@ -951,30 +872,15 @@ mod tests {
                 VisualParseErrorCode::CaptureGenerationMismatch,
                 "capture_generation_mismatch",
             ),
-            (
-                VisualParseErrorCode::UnsupportedTarget,
-                "unsupported_target",
-            ),
-            (
-                VisualParseErrorCode::UnsupportedPlatform,
-                "unsupported_platform",
-            ),
-            (
-                VisualParseErrorCode::IncompatibleProtocol,
-                "incompatible_protocol",
-            ),
+            (VisualParseErrorCode::UnsupportedTarget, "unsupported_target"),
+            (VisualParseErrorCode::UnsupportedPlatform, "unsupported_platform"),
+            (VisualParseErrorCode::IncompatibleProtocol, "incompatible_protocol"),
             (VisualParseErrorCode::InvalidFrame, "invalid_frame"),
-            (
-                VisualParseErrorCode::WorkerLaunchFailed,
-                "worker_launch_failed",
-            ),
+            (VisualParseErrorCode::WorkerLaunchFailed, "worker_launch_failed"),
             (VisualParseErrorCode::WorkerCrashed, "worker_crashed"),
             (VisualParseErrorCode::WorkerCancelled, "worker_cancelled"),
             (VisualParseErrorCode::Timeout, "timeout"),
-            (
-                VisualParseErrorCode::ResourceLimitExceeded,
-                "resource_limit_exceeded",
-            ),
+            (VisualParseErrorCode::ResourceLimitExceeded, "resource_limit_exceeded"),
             (VisualParseErrorCode::ArtifactInvalid, "artifact_invalid"),
             (VisualParseErrorCode::InferenceFailed, "inference_failed"),
         ];

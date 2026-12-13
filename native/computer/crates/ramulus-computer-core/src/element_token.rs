@@ -5,8 +5,7 @@ use crate::protocol::ToolResult;
 use std::sync::atomic::{AtomicU32, Ordering};
 
 pub const LRU_CAP_PER_PID: usize = 8;
-pub const STALE_TOKEN_ERROR: &str =
-    "element_token is stale; call get_window_state again to refresh";
+pub const STALE_TOKEN_ERROR: &str = "element_token is stale; call get_window_state again to refresh";
 
 static SNAPSHOT_COUNTER: AtomicU32 = AtomicU32::new(1);
 
@@ -46,10 +45,7 @@ pub enum ResolvedElement<T> {
 }
 
 impl<T> ResolvedElement<T> {
-    pub fn into_parts(
-        self,
-        fallback_window: Option<u64>,
-    ) -> (Option<usize>, Option<u64>, Option<T>) {
+    pub fn into_parts(self, fallback_window: Option<u64>) -> (Option<usize>, Option<u64>, Option<T>) {
         match self {
             Self::None => (None, fallback_window, None),
             Self::Element {
@@ -63,8 +59,7 @@ impl<T> ResolvedElement<T> {
 
 /// Message for a call that names its target only by an `element_token` the
 /// runtime no longer knows (or never minted), so no pid can be derived.
-pub const STALE_TOKEN_WITHOUT_PID: &str =
-    "element_token is stale or unknown; call get_window_state again to refresh";
+pub const STALE_TOKEN_WITHOUT_PID: &str = "element_token is stale or unknown; call get_window_state again to refresh";
 
 /// Why a process can have no current snapshot for the caller: snapshots are
 /// kept per session, and an unnamed one-shot CLI call's session ends with it.

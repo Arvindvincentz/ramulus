@@ -16,10 +16,7 @@ enum WindowAppNameProvenance {
     Ambiguous,
 }
 
-fn stable_window_app_name(
-    app_name: Option<String>,
-    provenance: WindowAppNameProvenance,
-) -> Option<String> {
+fn stable_window_app_name(app_name: Option<String>, provenance: WindowAppNameProvenance) -> Option<String> {
     match provenance {
         WindowAppNameProvenance::StableAppId => app_name.filter(|name| !name.trim().is_empty()),
         WindowAppNameProvenance::Ambiguous => None,
@@ -53,9 +50,7 @@ impl ApplicationIdentityProvider for LinuxApplicationIdentityProvider {
             stable_window_app_name(
                 crate::x11::list_windows(Some(pid))
                     .into_iter()
-                    .find_map(|window| {
-                        (!window.app_name.trim().is_empty()).then_some(window.app_name)
-                    }),
+                    .find_map(|window| (!window.app_name.trim().is_empty()).then_some(window.app_name)),
                 WindowAppNameProvenance::StableAppId,
             )
         };
@@ -82,8 +77,7 @@ mod tests {
     #[test]
     fn wayland_title_fallback_is_not_stored_as_application_identity() {
         let title = "Confidential roadmap - Web Browser".to_owned();
-        let platform_id =
-            stable_window_app_name(Some(title.clone()), WindowAppNameProvenance::Ambiguous);
+        let platform_id = stable_window_app_name(Some(title.clone()), WindowAppNameProvenance::Ambiguous);
         let identity = application_identity_from_stable_sources("browser".to_owned(), platform_id)
             .expect("process-derived identity");
 

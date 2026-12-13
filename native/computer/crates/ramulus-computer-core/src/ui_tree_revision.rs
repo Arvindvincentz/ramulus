@@ -95,28 +95,19 @@ fn rows_hash(markdown: &str) -> u64 {
 /// read of the same view, take a new revision. A view read for the first
 /// time keeps the window's revision: there is no earlier read of it to
 /// compare with.
-pub fn record(
-    pid: i64,
-    window_id: u64,
-    view: &ViewKey,
-    snapshot_id: Option<&str>,
-    markdown: &str,
-) -> u64 {
+pub fn record(pid: i64, window_id: u64, view: &ViewKey, snapshot_id: Option<&str>, markdown: &str) -> u64 {
     let hash = rows_hash(markdown);
     let mut guard = ledger().lock().unwrap_or_else(|e| e.into_inner());
     let ledger = &mut *guard;
     ledger.reads += 1;
     let read = ledger.reads;
     let last_revision = &mut ledger.last_revision;
-    let entry = ledger
-        .windows
-        .entry((pid, window_id))
-        .or_insert_with(|| WindowEntry {
-            revision: next_revision(last_revision),
-            views: VecDeque::new(),
-            snapshots: VecDeque::new(),
-            last_read: read,
-        });
+    let entry = ledger.windows.entry((pid, window_id)).or_insert_with(|| WindowEntry {
+        revision: next_revision(last_revision),
+        views: VecDeque::new(),
+        snapshots: VecDeque::new(),
+        last_read: read,
+    });
     entry.last_read = read;
     match entry.views.iter().position(|(key, _)| key == view) {
         Some(pos) => {
@@ -218,9 +209,7 @@ pub fn check(tool: &str, expected: u64, args: &Value) -> Result<(), ToolResult> 
             .get("element_token")
             .and_then(Value::as_str)
             .and_then(crate::element_token::parse_token)
-            .and_then(|(snapshot_id, _)| {
-                window_for_snapshot(&crate::element_token::format_snapshot_id(snapshot_id))
-            }),
+            .and_then(|(snapshot_id, _)| window_for_snapshot(&crate::element_token::format_snapshot_id(snapshot_id))),
     };
     let now = window.and_then(|(pid, window_id)| current(pid, window_id));
     if now == Some(expected) {
@@ -293,14 +282,8 @@ mod tests {
         let other = record(9102, 1, &view(10), None, "- [1] Button \"OK\" (short)");
         assert_eq!(first, other);
         // Alternating views with unchanged rows never moves it.
-        assert_eq!(
-            record(9102, 1, &view(250), None, "- [1] Button \"OK\""),
-            first
-        );
-        assert_eq!(
-            record(9102, 1, &view(10), None, "- [1] Button \"OK\" (short)"),
-            first
-        );
+        assert_eq!(record(9102, 1, &view(250), None, "- [1] Button \"OK\""), first);
+        assert_eq!(record(9102, 1, &view(10), None, "- [1] Button \"OK\" (short)"), first);
         assert!(record(9102, 1, &view(10), None, "- [1] Button \"Done\"") > first);
     }
 
@@ -320,23 +303,11 @@ mod tests {
 
     #[test]
     fn a_current_revision_passes_and_a_moved_one_is_refused() {
-        let rev = record(
-            9104,
-            7,
-            &view(250),
-            Some("s0009104a"),
-            "- [1] Button \"OK\"",
-        );
+        let rev = record(9104, 7, &view(250), Some("s0009104a"), "- [1] Button \"OK\"");
         assert!(check("click", rev, &json!({"pid": 9104, "window_id": 7})).is_ok());
         assert!(check("click", rev, &json!({"element_token": "s0009104a:1"})).is_ok());
 
-        let now = record(
-            9104,
-            7,
-            &view(250),
-            Some("s0009104b"),
-            "- [1] Button \"Done\"",
-        );
+        let now = record(9104, 7, &view(250), Some("s0009104b"), "- [1] Button \"Done\"");
         for args in [
             json!({"pid": 9104, "window_id": 7}),
             json!({"element_token": "s0009104a:1"}),
@@ -356,8 +327,7 @@ mod tests {
         assert_eq!(r["reason"], "no_revision");
         assert_eq!(r["current"], Value::Null);
 
-        let r =
-            refusal(check("press_key", 5, &json!({"element_token": "s000910f:1"})).unwrap_err());
+        let r = refusal(check("press_key", 5, &json!({"element_token": "s000910f:1"})).unwrap_err());
         assert_eq!(r["code"], "stale_revision");
         assert_eq!(r["reason"], "unknown_window");
     }
@@ -370,10 +340,7 @@ mod tests {
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap()
             .as_micros() as u64;
-        assert!(
-            first <= now_us && first + 60_000_000 > now_us,
-            "{first} vs {now_us}"
-        );
+        assert!(first <= now_us && first + 60_000_000 > now_us, "{first} vs {now_us}");
         let mut ahead = u64::MAX / 2;
         assert_eq!(next_revision(&mut ahead), u64::MAX / 2 + 1);
         assert!(next_revision(&mut last) > first);
@@ -382,10 +349,7 @@ mod tests {
     #[test]
     fn parse_reads_the_argument_and_refuses_malformed_values() {
         assert_eq!(parse("click", &json!({})).unwrap(), None);
-        assert_eq!(
-            parse("click", &json!({"ui_tree_revision": 7})).unwrap(),
-            Some(7)
-        );
+        assert_eq!(parse("click", &json!({"ui_tree_revision": 7})).unwrap(), Some(7));
         for value in [json!(-1), json!("3"), json!(1.5), json!(null)] {
             let result = parse("click", &json!({"ui_tree_revision": value})).unwrap_err();
             assert_eq!(

@@ -87,31 +87,17 @@ fn compare_schema(path: &str, portable: &Value, live: &Value, violations: &mut V
 
     if let Some(live_items) = live.get("items") {
         match portable.get("items") {
-            Some(portable_items) => compare_schema(
-                &format!("{path}.items"),
-                portable_items,
-                live_items,
-                violations,
-            ),
-            None => violations.push(format!(
-                "{path}: live constrains array items but portable does not"
-            )),
+            Some(portable_items) => compare_schema(&format!("{path}.items"), portable_items, live_items, violations),
+            None => violations.push(format!("{path}: live constrains array items but portable does not")),
         }
     }
 
     compare_object(path, portable, live, violations);
 }
 
-fn check_keywords<'a>(
-    path: &str,
-    side: &str,
-    keys: impl Iterator<Item = &'a String>,
-    violations: &mut Vec<String>,
-) {
+fn check_keywords<'a>(path: &str, side: &str, keys: impl Iterator<Item = &'a String>, violations: &mut Vec<String>) {
     for key in keys {
-        if !SUPPORTED_KEYWORDS.contains(&key.as_str())
-            && !ANNOTATION_KEYWORDS.contains(&key.as_str())
-        {
+        if !SUPPORTED_KEYWORDS.contains(&key.as_str()) && !ANNOTATION_KEYWORDS.contains(&key.as_str()) {
             violations.push(format!("{path}: unsupported {side} schema keyword `{key}`"));
         }
     }
@@ -138,8 +124,7 @@ fn compare_type(path: &str, portable: &Value, live: &Value, violations: &mut Vec
         return;
     };
 
-    let compatible =
-        portable_type == live_type || (portable_type == "integer" && live_type == "number");
+    let compatible = portable_type == live_type || (portable_type == "integer" && live_type == "number");
     if !compatible {
         violations.push(format!(
             "{path}: portable type `{portable_type}` is not a subset of live type `{live_type}`"
@@ -170,19 +155,12 @@ fn allowed_values(schema: &Value) -> Option<Vec<&Value>> {
         .map(|values| values.iter().collect())
 }
 
-fn compare_allowed_values(
-    path: &str,
-    portable: &Value,
-    live: &Value,
-    violations: &mut Vec<String>,
-) {
+fn compare_allowed_values(path: &str, portable: &Value, live: &Value, violations: &mut Vec<String>) {
     let Some(live_values) = allowed_values(live) else {
         return;
     };
     let Some(portable_values) = allowed_values(portable) else {
-        violations.push(format!(
-            "{path}: live restricts allowed values but portable does not"
-        ));
+        violations.push(format!("{path}: live restricts allowed values but portable does not"));
         return;
     };
     for value in portable_values {
@@ -231,13 +209,7 @@ fn number(value: &Value) -> Option<f64> {
     value.as_f64()
 }
 
-fn compare_lower_bound(
-    path: &str,
-    keyword: &str,
-    portable: &Value,
-    live: &Value,
-    violations: &mut Vec<String>,
-) {
+fn compare_lower_bound(path: &str, keyword: &str, portable: &Value, live: &Value, violations: &mut Vec<String>) {
     let Some(live_value) = numeric_keyword(live, keyword) else {
         return;
     };
@@ -262,13 +234,7 @@ fn compare_lower_bound(
     }
 }
 
-fn compare_upper_bound(
-    path: &str,
-    keyword: &str,
-    portable: &Value,
-    live: &Value,
-    violations: &mut Vec<String>,
-) {
+fn compare_upper_bound(path: &str, keyword: &str, portable: &Value, live: &Value, violations: &mut Vec<String>) {
     let Some(live_value) = numeric_keyword(live, keyword) else {
         return;
     };
@@ -310,9 +276,7 @@ fn compare_object(path: &str, portable: &Value, live: &Value, violations: &mut V
 
     if let Some(portable_properties) = portable_properties {
         let Some(live_properties) = live_properties else {
-            violations.push(format!(
-                "{path}: portable declares properties but live schema does not"
-            ));
+            violations.push(format!("{path}: portable declares properties but live schema does not"));
             return;
         };
         for (name, portable_property) in portable_properties {
@@ -364,11 +328,7 @@ mod tests {
         requiring["required"] = json!(["x"]);
         assert!(!schema_subset_violations(&portable, &requiring).is_empty());
         assert!(!schema_subset_violations(&live, &portable).is_empty());
-        assert!(!schema_subset_violations(
-            &json!({"anyOf":[{"type":"number"}]}),
-            &json!({"type":"number"})
-        )
-        .is_empty());
+        assert!(!schema_subset_violations(&json!({"anyOf":[{"type":"number"}]}), &json!({"type":"number"})).is_empty());
     }
 
     #[test]
@@ -409,12 +369,8 @@ mod tests {
             "additionalProperties": false
         });
         let violations = schema_subset_violations(&portable, &live);
-        assert!(violations
-            .iter()
-            .any(|value| value.contains("properties.x")));
-        assert!(violations
-            .iter()
-            .any(|value| value.contains("requires `pid`")));
+        assert!(violations.iter().any(|value| value.contains("properties.x")));
+        assert!(violations.iter().any(|value| value.contains("requires `pid`")));
     }
 
     #[test]
@@ -422,17 +378,14 @@ mod tests {
         let portable = json!({ "type": "integer", "enum": [1, 2], "minimum": 0 });
         let live = json!({ "type": "integer", "enum": [1], "minimum": 1 });
         let violations = schema_subset_violations(&portable, &live);
-        assert!(violations
-            .iter()
-            .any(|value| value.contains("portable value 2")));
+        assert!(violations.iter().any(|value| value.contains("portable value 2")));
         assert!(violations.iter().any(|value| value.contains("minimum")));
     }
 
     #[test]
     fn pattern_constraints_are_compared_conservatively() {
         let portable = json!({ "type": "string", "pattern": "^s[0-9a-f]{8}:[0-9]+$" });
-        let same =
-            json!({ "type": "string", "pattern": "^s[0-9a-f]{8}:[0-9]+$", "description": "live" });
+        let same = json!({ "type": "string", "pattern": "^s[0-9a-f]{8}:[0-9]+$", "description": "live" });
         assert!(schema_subset_violations(&portable, &same).is_empty());
 
         let live_only = json!({ "type": "string", "pattern": "^s[0-9a-f]{8}:[0-9]+$" });

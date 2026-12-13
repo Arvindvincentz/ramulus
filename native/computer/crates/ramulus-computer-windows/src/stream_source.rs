@@ -55,12 +55,8 @@ pub fn bgra_to_png_roi_with_origin(
         let nh = f64::from(nh).clamp(0.01, 1.0 - ny);
         let x0 = ((nx * f64::from(width)).floor() as u32).min(width.saturating_sub(1));
         let y0 = ((ny * f64::from(height)).floor() as u32).min(height.saturating_sub(1));
-        let cw = ((nw * f64::from(width)).round() as u32)
-            .max(1)
-            .min(width - x0);
-        let ch = ((nh * f64::from(height)).round() as u32)
-            .max(1)
-            .min(height - y0);
+        let cw = ((nw * f64::from(width)).round() as u32).max(1).min(width - x0);
+        let ch = ((nh * f64::from(height)).round() as u32).max(1).min(height - y0);
         (x0, y0, cw, ch)
     } else {
         (0, 0, width, height)
@@ -119,36 +115,28 @@ mod imp {
             Graphics::{
                 Direct3D11::{
                     ID3D11Texture2D, ID3D11VideoContext, ID3D11VideoDevice, ID3D11VideoProcessor,
-                    ID3D11VideoProcessorEnumerator, ID3D11VideoProcessorInputView,
-                    ID3D11VideoProcessorOutputView, D3D11_BIND_RENDER_TARGET, D3D11_TEXTURE2D_DESC,
-                    D3D11_USAGE_DEFAULT, D3D11_VIDEO_FRAME_FORMAT_PROGRESSIVE,
-                    D3D11_VIDEO_PROCESSOR_CONTENT_DESC, D3D11_VIDEO_PROCESSOR_INPUT_VIEW_DESC,
-                    D3D11_VIDEO_PROCESSOR_INPUT_VIEW_DESC_0,
-                    D3D11_VIDEO_PROCESSOR_OUTPUT_VIEW_DESC,
-                    D3D11_VIDEO_PROCESSOR_OUTPUT_VIEW_DESC_0, D3D11_VIDEO_PROCESSOR_STREAM,
-                    D3D11_VIDEO_USAGE_OPTIMAL_QUALITY, D3D11_VPIV_DIMENSION_TEXTURE2D,
+                    ID3D11VideoProcessorEnumerator, ID3D11VideoProcessorInputView, ID3D11VideoProcessorOutputView,
+                    D3D11_BIND_RENDER_TARGET, D3D11_TEXTURE2D_DESC, D3D11_USAGE_DEFAULT,
+                    D3D11_VIDEO_FRAME_FORMAT_PROGRESSIVE, D3D11_VIDEO_PROCESSOR_CONTENT_DESC,
+                    D3D11_VIDEO_PROCESSOR_INPUT_VIEW_DESC, D3D11_VIDEO_PROCESSOR_INPUT_VIEW_DESC_0,
+                    D3D11_VIDEO_PROCESSOR_OUTPUT_VIEW_DESC, D3D11_VIDEO_PROCESSOR_OUTPUT_VIEW_DESC_0,
+                    D3D11_VIDEO_PROCESSOR_STREAM, D3D11_VIDEO_USAGE_OPTIMAL_QUALITY, D3D11_VPIV_DIMENSION_TEXTURE2D,
                     D3D11_VPOV_DIMENSION_TEXTURE2D,
                 },
                 Dxgi::Common::{DXGI_FORMAT_NV12, DXGI_SAMPLE_DESC},
-                Gdi::{
-                    EnumDisplayMonitors, MonitorFromPoint, HDC, HMONITOR,
-                    MONITOR_DEFAULTTOPRIMARY,
-                },
+                Gdi::{EnumDisplayMonitors, MonitorFromPoint, HDC, HMONITOR, MONITOR_DEFAULTTOPRIMARY},
             },
             Media::MediaFoundation::{
-                CODECAPI_AVEncMPVDefaultBPictureCount, CODECAPI_AVEncVideoForceKeyFrame,
-                CODECAPI_AVLowLatencyMode, ICodecAPI, IMFActivate, IMFDXGIDeviceManager,
-                IMFTransform, MFCreateDXGIDeviceManager, MFCreateDXGISurfaceBuffer,
-                MFCreateMediaType, MFCreateMemoryBuffer, MFCreateSample,
-                MFSampleExtension_CleanPoint, MFStartup, MFTEnumEx, MFVideoFormat_H264,
-                MFVideoFormat_HEVC, MFVideoFormat_NV12, MFVideoInterlace_Progressive,
-                MF_E_TRANSFORM_NEED_MORE_INPUT, MF_MT_AVG_BITRATE, MF_MT_FRAME_RATE,
-                MF_MT_FRAME_SIZE, MF_MT_INTERLACE_MODE, MF_MT_MAJOR_TYPE, MF_MT_SUBTYPE,
-                MF_TRANSFORM_ASYNC_UNLOCK, MF_VERSION, MFT_CATEGORY_VIDEO_ENCODER,
-                MFT_ENUM_FLAG_ASYNCMFT, MFT_ENUM_FLAG_HARDWARE, MFT_ENUM_FLAG_SORTANDFILTER,
-                MFT_ENUM_FLAG_SYNCMFT, MFT_MESSAGE_COMMAND_FLUSH, MFT_MESSAGE_NOTIFY_BEGIN_STREAMING,
-                MFT_MESSAGE_SET_D3D_MANAGER, MFT_OUTPUT_DATA_BUFFER, MFT_REGISTER_TYPE_INFO,
-                MFMediaType_Video,
+                CODECAPI_AVEncMPVDefaultBPictureCount, CODECAPI_AVEncVideoForceKeyFrame, CODECAPI_AVLowLatencyMode,
+                ICodecAPI, IMFActivate, IMFDXGIDeviceManager, IMFTransform, MFCreateDXGIDeviceManager,
+                MFCreateDXGISurfaceBuffer, MFCreateMediaType, MFCreateMemoryBuffer, MFCreateSample, MFMediaType_Video,
+                MFSampleExtension_CleanPoint, MFStartup, MFTEnumEx, MFVideoFormat_H264, MFVideoFormat_HEVC,
+                MFVideoFormat_NV12, MFVideoInterlace_Progressive, MFT_CATEGORY_VIDEO_ENCODER, MFT_ENUM_FLAG_ASYNCMFT,
+                MFT_ENUM_FLAG_HARDWARE, MFT_ENUM_FLAG_SORTANDFILTER, MFT_ENUM_FLAG_SYNCMFT, MFT_MESSAGE_COMMAND_FLUSH,
+                MFT_MESSAGE_NOTIFY_BEGIN_STREAMING, MFT_MESSAGE_SET_D3D_MANAGER, MFT_OUTPUT_DATA_BUFFER,
+                MFT_REGISTER_TYPE_INFO, MF_E_TRANSFORM_NEED_MORE_INPUT, MF_MT_AVG_BITRATE, MF_MT_FRAME_RATE,
+                MF_MT_FRAME_SIZE, MF_MT_INTERLACE_MODE, MF_MT_MAJOR_TYPE, MF_MT_SUBTYPE, MF_TRANSFORM_ASYNC_UNLOCK,
+                MF_VERSION,
             },
             System::Com::{CoInitializeEx, CoTaskMemFree, COINIT_MULTITHREADED},
             System::Variant::VARIANT,
@@ -157,8 +145,8 @@ mod imp {
     };
 
     use crate::wgc::{
-        create_capture_item_for_hwnd, create_capture_item_for_monitor, read_bgra_texture_to_vec,
-        shared_d3d11_hardware, shared_d3d11_warp, SharedD3D11,
+        create_capture_item_for_hwnd, create_capture_item_for_monitor, read_bgra_texture_to_vec, shared_d3d11_hardware,
+        shared_d3d11_warp, SharedD3D11,
     };
 
     #[derive(Clone, Copy)]
@@ -197,24 +185,14 @@ mod imp {
     }
 
     fn list_monitors() -> Vec<isize> {
-        unsafe extern "system" fn cb(
-            hmon: HMONITOR,
-            _hdc: HDC,
-            _rect: *mut RECT,
-            data: LPARAM,
-        ) -> windows::core::BOOL {
+        unsafe extern "system" fn cb(hmon: HMONITOR, _hdc: HDC, _rect: *mut RECT, data: LPARAM) -> windows::core::BOOL {
             let out = &mut *(data.0 as *mut Vec<isize>);
             out.push(hmon.0 as isize);
             true.into()
         }
         let mut out: Vec<isize> = Vec::new();
         unsafe {
-            let _ = EnumDisplayMonitors(
-                None,
-                None,
-                Some(cb),
-                LPARAM(&mut out as *mut Vec<isize> as isize),
-            );
+            let _ = EnumDisplayMonitors(None, None, Some(cb), LPARAM(&mut out as *mut Vec<isize> as isize));
         }
         out
     }
@@ -256,10 +234,7 @@ mod imp {
                     MipLevels: 1,
                     ArraySize: 1,
                     Format: DXGI_FORMAT_NV12,
-                    SampleDesc: DXGI_SAMPLE_DESC {
-                        Count: 1,
-                        Quality: 0,
-                    },
+                    SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
                     Usage: D3D11_USAGE_DEFAULT,
                     BindFlags: D3D11_BIND_RENDER_TARGET.0 as u32,
                     ..Default::default()
@@ -270,7 +245,7 @@ mod imp {
                         Texture2D: Default::default(),
                     },
                 };
-                let mut make_slot = || -> Result<(ID3D11Texture2D, ID3D11VideoProcessorOutputView)> {
+                let make_slot = || -> Result<(ID3D11Texture2D, ID3D11VideoProcessorOutputView)> {
                     let mut tex = None;
                     d3d.device.CreateTexture2D(&tex_desc, None, Some(&mut tex))?;
                     let tex = tex.ok_or_else(|| anyhow!("CreateTexture2D(NV12) None"))?;
@@ -310,14 +285,9 @@ mod imp {
                     },
                 };
                 let mut in_view: Option<ID3D11VideoProcessorInputView> = None;
-                self.vdev.CreateVideoProcessorInputView(
-                    src_tex,
-                    &self.enumerator,
-                    &in_desc,
-                    Some(&mut in_view),
-                )?;
-                let in_view =
-                    in_view.ok_or_else(|| anyhow!("CreateVideoProcessorInputView None"))?;
+                self.vdev
+                    .CreateVideoProcessorInputView(src_tex, &self.enumerator, &in_desc, Some(&mut in_view))?;
+                let in_view = in_view.ok_or_else(|| anyhow!("CreateVideoProcessorInputView None"))?;
 
                 let mut stream = [D3D11_VIDEO_PROCESSOR_STREAM {
                     Enable: true.into(),
@@ -467,11 +437,7 @@ mod imp {
             }
         }
 
-        fn encode_nv12(
-            &self,
-            nv12_tex: &ID3D11Texture2D,
-            ts_us: u64,
-        ) -> Result<Option<(Vec<u8>, bool)>> {
+        fn encode_nv12(&self, nv12_tex: &ID3D11Texture2D, ts_us: u64) -> Result<Option<(Vec<u8>, bool)>> {
             unsafe {
                 let sample = MFCreateSample()?;
                 let buf = MFCreateDXGISurfaceBuffer(&ID3D11Texture2D::IID, nv12_tex, 0, false)?;
@@ -557,9 +523,7 @@ mod imp {
 
             let d3d = shared_d3d11_hardware().or_else(|_| shared_d3d11_warp())?;
             let item = match self.target {
-                WinTarget::Monitor(hmon) => {
-                    create_capture_item_for_monitor(HMONITOR(hmon as *mut _))?
-                }
+                WinTarget::Monitor(hmon) => create_capture_item_for_monitor(HMONITOR(hmon as *mut _))?,
                 WinTarget::Window(hwnd) => create_capture_item_for_hwnd(HWND(hwnd as *mut _))?,
             };
             let item_size = item.Size()?;
@@ -576,16 +540,16 @@ mod imp {
 
             let arrived_gate = Arc::new((Mutex::new(false), Condvar::new()));
             let gate_cb = Arc::clone(&arrived_gate);
-            let token = pool.FrameArrived(
-                &TypedEventHandler::<Direct3D11CaptureFramePool, IInspectable>::new(move |_, _| {
+            let token = pool.FrameArrived(&TypedEventHandler::<Direct3D11CaptureFramePool, IInspectable>::new(
+                move |_, _| {
                     let (lock, cv) = &*gate_cb;
                     if let Ok(mut ready) = lock.lock() {
                         *ready = true;
                         cv.notify_all();
                     }
                     Ok(())
-                }),
-            )?;
+                },
+            ))?;
             session.StartCapture()?;
 
             let (unit_tx, unit_rx) = mpsc::channel(32);
@@ -646,9 +610,7 @@ mod imp {
 
                             let mut cfg_changed = false;
                             if let Ok(sz) = frame.ContentSize() {
-                                if last_size
-                                    .is_some_and(|p| p.Width != sz.Width || p.Height != sz.Height)
-                                {
+                                if last_size.is_some_and(|p| p.Width != sz.Width || p.Height != sz.Height) {
                                     let _ = pool_w.Recreate(
                                         &d3d_w.winrt_device,
                                         DirectXPixelFormat::B8G8R8A8UIntNormalized,
@@ -664,10 +626,8 @@ mod imp {
                             if let Ok(surface) = frame.Surface() {
                                 if let Ok(access) = surface.cast::<IDirect3DDxgiInterfaceAccess>() {
                                     if let Ok(tex) = unsafe { access.GetInterface::<ID3D11Texture2D>() } {
-                                        *latest_w.lock().unwrap_or_else(|p| p.into_inner()) =
-                                            Some(tex.clone());
-                                        let cfg_snap =
-                                            cfg_w.lock().unwrap_or_else(|p| p.into_inner()).clone();
+                                        *latest_w.lock().unwrap_or_else(|p| p.into_inner()) = Some(tex.clone());
+                                        let cfg_snap = cfg_w.lock().unwrap_or_else(|p| p.into_inner()).clone();
                                         let min_interval = Duration::from_nanos(
                                             1_000_000_000 / u64::from(cfg_snap.max_fps.clamp(1, 120)),
                                         );
@@ -678,16 +638,10 @@ mod imp {
                                         let pts_us = start.elapsed().as_micros() as u64;
                                         let ts_us = monotonic_now_us();
                                         let cur_epoch = epoch_w.load(Ordering::Acquire);
-                                        let in_w = last_size
-                                            .map(|s| s.Width.max(2) as u32)
-                                            .unwrap_or(cfg_snap.width);
-                                        let in_h = last_size
-                                            .map(|s| s.Height.max(2) as u32)
-                                            .unwrap_or(cfg_snap.height);
+                                        let in_w = last_size.map(|s| s.Width.max(2) as u32).unwrap_or(cfg_snap.width);
+                                        let in_h = last_size.map(|s| s.Height.max(2) as u32).unwrap_or(cfg_snap.height);
 
-                                        if let (Some(ref mut sc), Some(ref mut enc)) =
-                                            (&mut scaler, &mut mf_enc)
-                                        {
+                                        if let (Some(ref mut sc), Some(ref mut enc)) = (&mut scaler, &mut mf_enc) {
                                             if sc.in_w != in_w
                                                 || sc.in_h != in_h
                                                 || sc.out_w != cfg_snap.width
@@ -706,7 +660,8 @@ mod imp {
                                             if enc.width != cfg_snap.width
                                                 || enc.height != cfg_snap.height
                                                 || enc.codec != cfg_snap.preferred_codec
-                                                || enc.bitrate_bps != cfg_snap.max_bitrate_bps.clamp(100_000, 100_000_000)
+                                                || enc.bitrate_bps
+                                                    != cfg_snap.max_bitrate_bps.clamp(100_000, 100_000_000)
                                                 || enc.max_fps != cfg_snap.max_fps.clamp(1, 120)
                                             {
                                                 if let Ok(new_enc) = MfHardwareEncoder::new(
@@ -760,12 +715,8 @@ mod imp {
                                         }
 
                                         let png_started = Instant::now();
-                                        if let Ok((bgra, w, h)) =
-                                            read_bgra_texture_to_vec(&d3d_w, &tex)
-                                        {
-                                            if let Ok((png, pw, ph)) =
-                                                bgra_to_png_roi(&bgra, w, h, None)
-                                            {
+                                        if let Ok((bgra, w, h)) = read_bgra_texture_to_vec(&d3d_w, &tex) {
+                                            if let Ok((png, pw, ph)) = bgra_to_png_roi(&bgra, w, h, None) {
                                                 last_emit = Instant::now();
                                                 let _ = unit_tx.try_send(EncodedUnit {
                                                     codec: EncodedCodec::PngLossless,
@@ -859,12 +810,7 @@ mod imp {
             let started = Instant::now();
             let epoch = self.current_geometry_epoch();
             if let Some(active) = &self.active {
-                if let Some(tex) = active
-                    .latest_tex
-                    .lock()
-                    .unwrap_or_else(|p| p.into_inner())
-                    .clone()
-                {
+                if let Some(tex) = active.latest_tex.lock().unwrap_or_else(|p| p.into_inner()).clone() {
                     let (bgra, w, h) = read_bgra_texture_to_vec(&active.d3d, &tex)?;
                     let (png, cx, cy, pw, ph) =
                         bgra_to_png_roi_with_origin(&bgra, w, h, roi).map_err(|e| anyhow!(e))?;
@@ -894,8 +840,7 @@ mod imp {
             }
             if let WinTarget::Window(hwnd) = self.target {
                 let (bgra, w, h) = crate::wgc::screenshot_window_via_wgc(hwnd as u64)?;
-                let (png, cx, cy, pw, ph) =
-                    bgra_to_png_roi_with_origin(&bgra, w, h, roi).map_err(|e| anyhow!(e))?;
+                let (png, cx, cy, pw, ph) = bgra_to_png_roi_with_origin(&bgra, w, h, roi).map_err(|e| anyhow!(e))?;
                 let data = if roi.is_some() {
                     encode_roi_payload(
                         cx.min(u16::MAX as u32) as u16,

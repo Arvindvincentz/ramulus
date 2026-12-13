@@ -51,14 +51,7 @@ fn main() {
 
     // Verify the canonical structuredContent shape.
     let sc = v.pointer("/result/structuredContent").unwrap();
-    for k in &[
-        "session",
-        "enabled",
-        "position",
-        "theme",
-        "visual_state",
-        "motion",
-    ] {
+    for k in &["session", "enabled", "position", "theme", "visual_state", "motion"] {
         assert!(sc.get(k).is_some(), "structuredContent missing {k}");
     }
     let motion = &sc["motion"];
@@ -79,10 +72,7 @@ fn main() {
         assert!(motion.get(k).is_some(), "motion missing {k}");
     }
     for k in &["trail", "glow", "magnet", "ripple", "squish"] {
-        assert!(
-            motion["effects"][k].is_boolean(),
-            "motion.effects.{k} is not a boolean"
-        );
+        assert!(motion["effects"][k].is_boolean(), "motion.effects.{k} is not a boolean");
     }
 
     println!("\n✅ PASS: get_agent_cursor_state structuredContent matches the contract");

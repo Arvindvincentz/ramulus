@@ -440,14 +440,6 @@ export function formatCostUsd(costUsd: number | null | undefined): string | null
   return `$${costUsd.toFixed(2)}`;
 }
 
-export function formatBytesCompact(bytes: number | null | undefined): string {
-  if (bytes == null || !Number.isFinite(bytes) || bytes <= 0) return "0 B";
-  if (bytes >= 1024 * 1024 * 1024) return `${(bytes / (1024 * 1024 * 1024)).toFixed(1)} GB`;
-  if (bytes >= 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
-  if (bytes >= 1024) return `${Math.round(bytes / 1024)} KB`;
-  return `${bytes} B`;
-}
-
 export function fileBasename(filePath: string): string {
   const clean = filePath.replace(/\\/g, "/").replace(/\/+$/, "");
   const parts = clean.split("/");

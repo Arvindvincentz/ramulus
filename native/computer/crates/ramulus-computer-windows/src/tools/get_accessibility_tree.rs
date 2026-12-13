@@ -32,14 +32,10 @@ impl Tool for GetAccessibilityTreeTool {
         })
     }
     async fn invoke(&self, _args: Value) -> ToolResult {
-        let (procs, windows) = tokio::task::spawn_blocking(|| {
-            (
-                crate::win32::list_processes(),
-                crate::win32::list_windows(None),
-            )
-        })
-        .await
-        .unwrap_or_default();
+        let (procs, windows) =
+            tokio::task::spawn_blocking(|| (crate::win32::list_processes(), crate::win32::list_windows(None)))
+                .await
+                .unwrap_or_default();
 
         let mut lines = vec![format!(
             "{} running process(es), {} visible window(s)",
@@ -63,9 +59,7 @@ impl Tool for GetAccessibilityTreeTool {
                     w.pid, title, w.hwnd, w.width, w.height, w.x, w.y
                 ));
             }
-            lines.push(
-                "→ Call get_window_state(pid, window_id) to inspect a window's UI.".to_owned(),
-            );
+            lines.push("→ Call get_window_state(pid, window_id) to inspect a window's UI.".to_owned());
         }
 
         let structured = json!({

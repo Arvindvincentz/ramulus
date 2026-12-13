@@ -56,12 +56,11 @@ use std::sync::Arc;
 
 use crate::{ax::snapshot::Snapshots, cursor::state::CursorRegistry};
 
-fn native_window_id(
-    window_id: Option<u64>,
-) -> Result<Option<u32>, ramulus_computer_core::protocol::ToolResult> {
-    window_id.map(u32::try_from).transpose().map_err(|_| {
-        ramulus_computer_core::protocol::ToolResult::error("window_id is out of range for macOS.")
-    })
+fn native_window_id(window_id: Option<u64>) -> Result<Option<u32>, ramulus_computer_core::protocol::ToolResult> {
+    window_id
+        .map(u32::try_from)
+        .transpose()
+        .map_err(|_| ramulus_computer_core::protocol::ToolResult::error("window_id is out of range for macOS."))
 }
 
 #[cfg(test)]
@@ -69,10 +68,7 @@ mod snapshot_window_id_tests {
     #[test]
     fn native_window_conversion_never_discards_high_bits() {
         assert_eq!(super::native_window_id(None).unwrap(), None);
-        assert_eq!(
-            super::native_window_id(Some(u32::MAX as u64)).unwrap(),
-            Some(u32::MAX)
-        );
+        assert_eq!(super::native_window_id(Some(u32::MAX as u64)).unwrap(), Some(u32::MAX));
         assert!(super::native_window_id(Some((1_u64 << 32) | 7)).is_err());
     }
 }
@@ -97,19 +93,14 @@ const MIN_TARGET_EDGE_PT: f64 = 2.0;
 /// untitled off-screen helpers, and Chrome's closed omnibox popup are layer-0
 /// windows WindowServer lists but no user can see, type into, or click.
 fn is_visible_target(window: &crate::windows::WindowInfo) -> bool {
-    window.is_on_screen
-        && window.bounds.width >= MIN_TARGET_EDGE_PT
-        && window.bounds.height >= MIN_TARGET_EDGE_PT
+    window.is_on_screen && window.bounds.width >= MIN_TARGET_EDGE_PT && window.bounds.height >= MIN_TARGET_EDGE_PT
 }
 
 fn window_target_candidates_for_pid(
     windows: impl IntoIterator<Item = crate::windows::WindowInfo>,
     pid: i32,
 ) -> Vec<WindowTargetCandidate> {
-    let mut windows: Vec<_> = windows
-        .into_iter()
-        .filter(|window| window.pid == pid)
-        .collect();
+    let mut windows: Vec<_> = windows.into_iter().filter(|window| window.pid == pid).collect();
     // Only visible windows compete. When none is visible (the app is hidden,
     // its only window is minimized or on another Space) keep them all, so a
     // single real window still resolves and several still refuse.
@@ -156,8 +147,7 @@ mod pid_window_target_tests {
 
     #[test]
     fn same_pid_sibling_windows_are_ambiguous() {
-        let candidates =
-            window_target_candidates_for_pid([window(7, 42), window(8, 42), window(9, 99)], 42);
+        let candidates = window_target_candidates_for_pid([window(7, 42), window(8, 42), window(9, 99)], 42);
         assert!(matches!(
             resolve_pid_window_target(candidates),
             PidWindowTargetResolution::Ambiguous(windows)
@@ -165,10 +155,7 @@ mod pid_window_target_tests {
         ));
     }
 
-    fn off_screen(
-        mut window: crate::windows::WindowInfo,
-        title: &str,
-    ) -> crate::windows::WindowInfo {
+    fn off_screen(mut window: crate::windows::WindowInfo, title: &str) -> crate::windows::WindowInfo {
         window.is_on_screen = false;
         window.title = title.into();
         window
@@ -240,23 +227,14 @@ fn pid_focused_window(pid: i64) -> Option<u64> {
     crate::ax::bindings::focused_window_id_of_pid(pid).map(|window| u64::from(window.root))
 }
 
-fn pid_window_guarded<T: Tool + 'static>(
-    tool: T,
-    candidates: &WindowTargetCandidates,
-) -> Box<dyn Tool> {
-    Box::new(PidOnlyWindowTargetGuard::new(
-        Box::new(tool),
-        candidates.clone(),
-    ))
+fn pid_window_guarded<T: Tool + 'static>(tool: T, candidates: &WindowTargetCandidates) -> Box<dyn Tool> {
+    Box::new(PidOnlyWindowTargetGuard::new(Box::new(tool), candidates.clone()))
 }
 
 /// [`pid_window_guarded`] for keyboard tools: when several visible windows
 /// remain, a pid-only key goes to the app's key window, as AppKit would route
 /// it, and the result names that window. Without a key window it still refuses.
-fn pid_keyboard_guarded<T: Tool + 'static>(
-    tool: T,
-    candidates: &WindowTargetCandidates,
-) -> Box<dyn Tool> {
+fn pid_keyboard_guarded<T: Tool + 'static>(tool: T, candidates: &WindowTargetCandidates) -> Box<dyn Tool> {
     Box::new(
         PidOnlyWindowTargetGuard::new(Box::new(tool), candidates.clone())
             .with_fallback_resolver(Arc::new(pid_focused_window)),
@@ -264,16 +242,15 @@ fn pid_keyboard_guarded<T: Tool + 'static>(
 }
 
 pub use check_permissions::{
-    request_from_launchservices_host as request_permissions_from_launchservices_host,
-    PERMISSIONS_HOST_REQUEST_ARG,
+    request_from_launchservices_host as request_permissions_from_launchservices_host, PERMISSIONS_HOST_REQUEST_ARG,
 };
 
 #[cfg(test)]
 pub(crate) use check_permissions::consent_evidence_store_for_identity;
 pub(crate) use check_permissions::driver_daemon_direct_capture_evidence_store;
-pub use ramulus_computer_core::snapshot_store::ZoomContext;
 pub(crate) use health_report::current_bundle_identifier as main_bundle_identifier;
 pub(crate) use health_report::sw_vers_product_version as macos_product_version;
+pub use ramulus_computer_core::snapshot_store::ZoomContext;
 
 /// The shared per-call delivery mode; see [`ramulus_computer_core::delivery`].
 ///
@@ -337,9 +314,7 @@ pub(crate) fn element_disabled_error(
     foreground: bool,
 ) -> Option<ramulus_computer_core::protocol::ToolResult> {
     let disabled = error.downcast_ref::<crate::input::ax_actions::ElementDisabled>()?;
-    Some(element_disabled_result(
-        pid, window_id, disabled, foreground,
-    ))
+    Some(element_disabled_result(pid, window_id, disabled, foreground))
 }
 
 /// The `target_focus_unconfirmed` refusal for a dispatch error that is a
@@ -350,12 +325,10 @@ pub(crate) fn key_focus_unconfirmed_error(
 ) -> Option<ramulus_computer_core::protocol::ToolResult> {
     error.downcast_ref::<crate::input::ax_actions::KeyFocusUnconfirmed>()?;
     Some(
-        ramulus_computer_core::protocol::ToolResult::error(error.to_string()).with_structured(
-            serde_json::json!({
-                "code": "target_focus_unconfirmed", "effect": "refused", "dispatched": false,
-                "message": error.to_string(),
-            }),
-        ),
+        ramulus_computer_core::protocol::ToolResult::error(error.to_string()).with_structured(serde_json::json!({
+            "code": "target_focus_unconfirmed", "effect": "refused", "dispatched": false,
+            "message": error.to_string(),
+        })),
     )
 }
 
@@ -375,11 +348,8 @@ fn disabled_refusal(
     });
     if suggest_foreground {
         let reason = "the app is in the background, which disables some controls";
-        text.push_str(&format!(
-            ". If {reason}, retry with delivery_mode:\"foreground\""
-        ));
-        structured["escalation"] =
-            serde_json::json!({ "recommended": "foreground", "reason": reason });
+        text.push_str(&format!(". If {reason}, retry with delivery_mode:\"foreground\""));
+        structured["escalation"] = serde_json::json!({ "recommended": "foreground", "reason": reason });
     }
     ramulus_computer_core::protocol::ToolResult::error(text).with_structured(structured)
 }
@@ -432,9 +402,7 @@ pub(crate) async fn refuse_if_disabled(
     .ok()?;
     let error = checked.err()?;
     let disabled = error.downcast_ref::<crate::input::ax_actions::ElementDisabled>()?;
-    Some(element_disabled_result(
-        pid, window_id, disabled, foreground,
-    ))
+    Some(element_disabled_result(pid, window_id, disabled, foreground))
 }
 
 /// Hint shown with every `windowserver_connection_invalid` refusal.
@@ -476,10 +444,7 @@ pub(crate) fn default_window_for_pid(args: &mut serde_json::Value) {
     let Some(object) = args.as_object_mut() else {
         return;
     };
-    if object
-        .get("window_id")
-        .is_some_and(|value| !value.is_null())
-    {
+    if object.get("window_id").is_some_and(|value| !value.is_null()) {
         return;
     }
     let Some(pid) = object
@@ -534,11 +499,9 @@ async fn decide_background_window_action(
     locked_input: bool,
 ) -> Result<bool, ramulus_computer_core::protocol::ToolResult> {
     use ramulus_computer_core::background_input::{
-        decide_background_input_under_lock, BackgroundInputDecision, ElementAncestry,
-        ExactWindowTarget,
+        decide_background_input_under_lock, BackgroundInputDecision, ElementAncestry, ExactWindowTarget,
     };
-    let element_guard =
-        element_ptr.map(|ptr| unsafe { crate::ax::snapshot::RetainedElement::retain(ptr) });
+    let element_guard = element_ptr.map(|ptr| unsafe { crate::ax::snapshot::RetainedElement::retain(ptr) });
     let target = ExactWindowTarget { pid, window_id };
     let (facts, decision) = match tokio::task::spawn_blocking(move || {
         let element_ptr = element_guard.as_ref().map(|guard| guard.as_ptr());
@@ -558,9 +521,7 @@ async fn decide_background_window_action(
                 let menu_open = facts.element == ElementAncestry::Unproven
                     && !facts.app_unresponsive
                     && element_ptr.is_some_and(|ptr| unsafe {
-                        crate::ax::exact_target::in_parentless_menu(
-                            ptr as crate::ax::bindings::AXUIElementRef,
-                        )
+                        crate::ax::exact_target::in_parentless_menu(ptr as crate::ax::bindings::AXUIElementRef)
                     })
                     && crate::windows::menu_window_ids(pid).is_some_and(|ids| !ids.is_empty());
                 decide_with_open_menu(target, facts, action, menu_open)
@@ -580,9 +541,7 @@ async fn decide_background_window_action(
     let under_lock = locked_input && facts.screen_locked;
     match decision {
         BackgroundInputDecision::Execute { .. } => Ok(under_lock),
-        BackgroundInputDecision::Refuse(refusal) => {
-            Err(background_refusal_result(pid, window_id, &refusal))
-        }
+        BackgroundInputDecision::Refuse(refusal) => Err(background_refusal_result(pid, window_id, &refusal)),
     }
 }
 
@@ -633,9 +592,7 @@ fn decide_with_open_menu(
     action: ramulus_computer_core::background_input::BackgroundAction,
     menu_open: bool,
 ) -> ramulus_computer_core::background_input::BackgroundInputDecision {
-    use ramulus_computer_core::background_input::{
-        decide_background_input, refusal_codes, BackgroundInputDecision,
-    };
+    use ramulus_computer_core::background_input::{decide_background_input, refusal_codes, BackgroundInputDecision};
     match decide_background_input(target, facts, action) {
         BackgroundInputDecision::Refuse(mut refusal)
             if menu_open && refusal.code == refusal_codes::ELEMENT_OUTSIDE_TARGET_WINDOW =>
@@ -683,8 +640,7 @@ pub(crate) fn key_scope(
                 == Some(crate::input::pointer_toolkit::PointerReadingToolkit::GdkQuartz))
             .then(|| crate::input::appkit_activation::ActivationLease::acquire(pid, wid))
             .transpose()?;
-            let mut scope =
-                crate::input::skylight::enter_exact_window_key(pid as libc::pid_t, wid)?;
+            let mut scope = crate::input::skylight::enter_exact_window_key(pid as libc::pid_t, wid)?;
             if let Some(lease) = activation {
                 scope.hold_activation(lease);
             }
@@ -747,12 +703,10 @@ pub(crate) async fn refuse_point_under_own_popup(
     x: f64,
     y: f64,
 ) -> Result<(), ramulus_computer_core::protocol::ToolResult> {
-    let cover = tokio::task::spawn_blocking(move || {
-        crate::windows::same_app_surface_over(pid, window_id, x, y)
-    })
-    .await
-    .ok()
-    .flatten();
+    let cover = tokio::task::spawn_blocking(move || crate::windows::same_app_surface_over(pid, window_id, x, y))
+        .await
+        .ok()
+        .flatten();
     let Some(cover) = cover else {
         return Ok(());
     };
@@ -829,10 +783,7 @@ mod own_popup_refusal_tests {
     }
 
     fn structured(result: &ramulus_computer_core::protocol::ToolResult) -> serde_json::Value {
-        result
-            .structured_content
-            .clone()
-            .expect("structured refusal")
+        result.structured_content.clone().expect("structured refusal")
     }
 
     /// #7672: the hint names the window whose tree holds the popup's items,
@@ -845,10 +796,7 @@ mod own_popup_refusal_tests {
         assert_eq!(structured["covering_window"], 501);
         assert_eq!(structured["covering_ax_host_window"], 77);
         let hint = structured["hint"].as_str().expect("hint");
-        assert!(
-            hint.contains("get_window_state with window_id 77,"),
-            "{hint}"
-        );
+        assert!(hint.contains("get_window_state with window_id 77,"), "{hint}");
     }
 
     #[test]
@@ -857,10 +805,7 @@ mod own_popup_refusal_tests {
         let structured = structured(&result);
         assert!(structured.get("covering_ax_host_window").is_none());
         let hint = structured["hint"].as_str().expect("hint");
-        assert!(
-            hint.contains("get_window_state with window_id 501,"),
-            "{hint}"
-        );
+        assert!(hint.contains("get_window_state with window_id 501,"), "{hint}");
     }
 }
 
@@ -893,8 +838,7 @@ pub(crate) async fn gate_background_keys(
     locked_input: bool,
 ) -> Result<(BackgroundMutationLease, bool), ramulus_computer_core::protocol::ToolResult> {
     let lease = acquire_background_mutation(pid).await;
-    let under_lock =
-        decide_background_window_action(pid, window_id, element_ptr, action, locked_input).await?;
+    let under_lock = decide_background_window_action(pid, window_id, element_ptr, action, locked_input).await?;
     Ok((lease, under_lock))
 }
 
@@ -924,10 +868,7 @@ pub(crate) const LOCKED_KEYS_STOPPED: &str = "the screen unlocked, or another wi
 
 /// Refuses an `x`,`y` target under `locked_input`: the focus click is pointer
 /// input, which the lock leaves blind.
-pub(crate) fn locked_pixel_refusal(
-    pid: i32,
-    window_id: u32,
-) -> ramulus_computer_core::protocol::ToolResult {
+pub(crate) fn locked_pixel_refusal(pid: i32, window_id: u32) -> ramulus_computer_core::protocol::ToolResult {
     background_refusal_result(
         pid,
         window_id,
@@ -1062,9 +1003,7 @@ pub(crate) async fn focus_by_pixel(
     if from_zoom {
         click_args["from_zoom"] = serde_json::json!(true);
     }
-    let focus = click::ClickTool::new(state.clone())
-        .invoke(click_args)
-        .await;
+    let focus = click::ClickTool::new(state.clone()).invoke(click_args).await;
     if focus.is_error == Some(true) {
         return Err(ramulus_computer_core::protocol::ToolResult::error(format!(
             "focus pixel-click at ({x:.0},{y:.0}) failed."
@@ -1118,13 +1057,7 @@ async fn pixel_focus_landed(pid: i32, window_id: Option<u32>, x: f64, y: f64) ->
 /// to that exact window, so focus held by a same-process sibling window that
 /// overlaps the point never counts as the requested target. Unprovable answers
 /// are `false`.
-async fn focused_element_holds_point(
-    pid: i32,
-    window_id: Option<u32>,
-    x: f64,
-    y: f64,
-    require_window: bool,
-) -> bool {
+async fn focused_element_holds_point(pid: i32, window_id: Option<u32>, x: f64, y: f64, require_window: bool) -> bool {
     use core_foundation::base::{CFRelease, CFTypeRef};
     let Some(wid) = window_id else {
         return false;
@@ -1137,8 +1070,7 @@ async fn focused_element_holds_point(
         unsafe {
             let in_window = |element| {
                 !require_window
-                    || crate::ax::exact_target::element_window_id(element)
-                        .is_some_and(|window| window.is(wid))
+                    || crate::ax::exact_target::element_window_id(element).is_some_and(|window| window.is(wid))
             };
             let Some(focused) = crate::ax::bindings::focused_element_of_pid(pid) else {
                 return false;
@@ -1153,15 +1085,11 @@ async fn focused_element_holds_point(
                 focused_covers_point: crate::ax::bindings::element_screen_rect(focused)
                     .is_some_and(|rect| point_within_rect(rect, screen_x, screen_y)),
                 focused_within_hit: hit_in_window
-                    && hit.is_some_and(|hit| {
-                        crate::fast_path_guard::is_self_or_ancestor(focused, hit)
-                    }),
+                    && hit.is_some_and(|hit| crate::fast_path_guard::is_self_or_ancestor(focused, hit)),
                 focused_is_text_input: crate::ax::bindings::copy_string_attr(focused, "AXRole")
                     .is_some_and(|role| type_text::is_text_input_role(&role)),
                 hit_reports_focus: hit_in_window
-                    && hit.is_some_and(|hit| {
-                        crate::ax::bindings::copy_bool_attr(hit, "AXFocused") == Some(true)
-                    }),
+                    && hit.is_some_and(|hit| crate::ax::bindings::copy_bool_attr(hit, "AXFocused") == Some(true)),
             };
             if let Some(hit) = hit {
                 CFRelease(hit as CFTypeRef);
@@ -1197,8 +1125,7 @@ struct PixelFocusEvidence {
 /// element reporting `AXFocused` is enough on its own.
 fn focus_holds_pixel(evidence: PixelFocusEvidence) -> bool {
     evidence.hit_reports_focus
-        || (evidence.focused_covers_point
-            && (evidence.focused_within_hit || evidence.focused_is_text_input))
+        || (evidence.focused_covers_point && (evidence.focused_within_hit || evidence.focused_is_text_input))
 }
 
 /// Whether `[x, y, width, height]` (screen coordinates, top-left origin)
@@ -1236,8 +1163,8 @@ impl Default for DriverConfig {
 /// `set_config`), falling back to defaults.
 pub fn load_driver_config() -> DriverConfig {
     let mut cfg = DriverConfig::default();
-    if let Some(v) = ramulus_computer_core::config_file::read_config_value("max_image_dimension")
-        .and_then(|v| v.as_u64())
+    if let Some(v) =
+        ramulus_computer_core::config_file::read_config_value("max_image_dimension").and_then(|v| v.as_u64())
     {
         if let Ok(v32) = u32::try_from(v) {
             cfg.max_image_dimension = v32;
@@ -1308,11 +1235,7 @@ impl SessionConfigRegistry {
     /// Resolve the effective `max_image_dimension` for `session`, layering its
     /// override over the global `DriverConfig`. `session = None` (anonymous)
     /// returns the global value verbatim.
-    pub fn effective_max_image_dimension(
-        &self,
-        session: Option<&str>,
-        global: &DriverConfig,
-    ) -> u32 {
+    pub fn effective_max_image_dimension(&self, session: Option<&str>, global: &DriverConfig) -> u32 {
         let ov = session.and_then(|s| self.inner.lock().unwrap().get(s).cloned());
         match ov {
             Some(ov) => ov.max_image_dimension.unwrap_or(global.max_image_dimension),
@@ -1429,10 +1352,7 @@ pub(super) fn target_pid(
         )?;
         return Ok(pid);
     }
-    if args
-        .get("element_token")
-        .is_some_and(|token| !token.is_null())
-    {
+    if args.get("element_token").is_some_and(|token| !token.is_null()) {
         // The token is gone, but a recently retired snapshot still says whose
         // it was, so the refusal can name what is current for that process.
         return Err(ramulus_computer_core::element_token::stale_token_without_pid(
@@ -1451,9 +1371,7 @@ pub(super) fn screenshot_scale(
     pid: i32,
     window_id: Option<u32>,
 ) -> Result<f64, ramulus_computer_core::protocol::ToolResult> {
-    state
-        .snapshots
-        .screenshot_scale(pid, window_id.map(u64::from), args)
+    state.snapshots.screenshot_scale(pid, window_id.map(u64::from), args)
 }
 
 pub(super) fn zoom_context(
@@ -1505,44 +1423,40 @@ pub fn register_all(
     ));
     {
         let state = state.clone();
-        registry.set_token_window_resolver(Arc::new(move |args| {
-            state.snapshots.window_for_token(args)
-        }));
+        registry.set_token_window_resolver(Arc::new(move |args| state.snapshots.window_for_token(args)));
     }
     let cursor_outcome_reader = {
         let cursor_registry = state.cursor_registry.clone();
-        ramulus_computer_core::session::register_scoped_cursor_outcome_reader(std::sync::Arc::new(
-            move |session_id| {
-                let state = cursor_registry.get(session_id);
-                let motion_customized = state.is_some()
-                    && crate::cursor::overlay::current_motion(session_id)
-                        != ramulus_computer_overlay::MotionConfig::default();
-                let active_cursor_count = cursor_registry
-                    .all_states()
-                    .iter()
-                    .filter(|state| state.config.cursor_id != "default")
-                    .count()
-                    .max(1);
-                match state {
-                    Some(state) => ramulus_computer_core::session::bounded_cursor_outcome(
-                        true,
-                        state.config.enabled,
-                        crate::cursor::overlay::is_visible_for_session(session_id),
-                        Some(state.config.theme_id.as_str()),
-                        motion_customized,
-                        active_cursor_count,
-                    ),
-                    None => ramulus_computer_core::session::bounded_cursor_outcome(
-                        false,
-                        false,
-                        false,
-                        None,
-                        false,
-                        active_cursor_count,
-                    ),
-                }
-            },
-        ))
+        ramulus_computer_core::session::register_scoped_cursor_outcome_reader(std::sync::Arc::new(move |session_id| {
+            let state = cursor_registry.get(session_id);
+            let motion_customized = state.is_some()
+                && crate::cursor::overlay::current_motion(session_id)
+                    != ramulus_computer_overlay::MotionConfig::default();
+            let active_cursor_count = cursor_registry
+                .all_states()
+                .iter()
+                .filter(|state| state.config.cursor_id != "default")
+                .count()
+                .max(1);
+            match state {
+                Some(state) => ramulus_computer_core::session::bounded_cursor_outcome(
+                    true,
+                    state.config.enabled,
+                    crate::cursor::overlay::is_visible_for_session(session_id),
+                    Some(state.config.theme_id.as_str()),
+                    motion_customized,
+                    active_cursor_count,
+                ),
+                None => ramulus_computer_core::session::bounded_cursor_outcome(
+                    false,
+                    false,
+                    false,
+                    None,
+                    false,
+                    active_cursor_count,
+                ),
+            }
+        }))
     };
     registry.retain_cursor_outcome_reader(cursor_outcome_reader);
     if let Some(runtime_scope) = ramulus_computer_core::tool::current_dispatch_runtime_scope() {
@@ -1574,20 +1488,19 @@ pub fn register_all(
         let snapshots = state.snapshots.clone();
         let cursor_registry = state.cursor_registry.clone();
         let capture_bindings = state.capture_bindings.clone();
-        let registration =
-            ramulus_computer_core::session::register_scoped_session_end_hook(move |session_id| {
-                session_config.clear(session_id);
-                snapshots.retire_session_screenshots(session_id);
-                capture_bindings.retire_session(session_id);
-                // Per-session agent cursor: the session_id is the cursor key when
-                // the caller gave no explicit cursor_id, so dropping it here both
-                // prunes the metadata registry and stops the overlay painting that
-                // session's cursor. Both paths guard "default" so the anonymous /
-                // one-shot cursor survives. Anonymous sessions that never created a
-                // cursor are a harmless no-op.
-                cursor_registry.remove(session_id);
-                crate::cursor::overlay::remove_cursor(session_id.to_owned());
-            });
+        let registration = ramulus_computer_core::session::register_scoped_session_end_hook(move |session_id| {
+            session_config.clear(session_id);
+            snapshots.retire_session_screenshots(session_id);
+            capture_bindings.retire_session(session_id);
+            // Per-session agent cursor: the session_id is the cursor key when
+            // the caller gave no explicit cursor_id, so dropping it here both
+            // prunes the metadata registry and stops the overlay painting that
+            // session's cursor. Both paths guard "default" so the anonymous /
+            // one-shot cursor survives. Anonymous sessions that never created a
+            // cursor are a harmless no-op.
+            cursor_registry.remove(session_id);
+            crate::cursor::overlay::remove_cursor(session_id.to_owned());
+        });
         registry.retain_session_end_hook(registration);
         let revive_registration =
             ramulus_computer_core::session::register_scoped_session_revive_hook(move |session_id| {
@@ -1598,17 +1511,13 @@ pub fn register_all(
 
     registry.register(Box::new(list_apps::ListAppsTool));
     registry.register(Box::new(list_windows::ListWindowsTool));
-    registry.register(Box::new(get_window_state::GetWindowStateTool::new(
-        state.clone(),
-    )));
-    registry.register(Box::new(
-        ramulus_computer_core::expectation::VerifyStateTool::new(Arc::new(
-            ramulus_computer_core::expectation::ToolObservationProvider::new(
-                Arc::new(list_windows::ListWindowsTool),
-                Arc::new(get_window_state::GetWindowStateTool::new(state.clone())),
-            ),
+    registry.register(Box::new(get_window_state::GetWindowStateTool::new(state.clone())));
+    registry.register(Box::new(ramulus_computer_core::expectation::VerifyStateTool::new(
+        Arc::new(ramulus_computer_core::expectation::ToolObservationProvider::new(
+            Arc::new(list_windows::ListWindowsTool),
+            Arc::new(get_window_state::GetWindowStateTool::new(state.clone())),
         )),
-    ));
+    )));
     registry.register(Box::new(launch_app::LaunchAppTool));
     registry.register(Box::new(kill_app::KillAppTool));
     registry.register(Box::new(agent_display::AgentDisplayTool));
@@ -1655,65 +1564,42 @@ pub fn register_all(
         scroll::ScrollTool::new(state.clone()),
         &pid_window_candidates,
     ));
-    ramulus_computer_core::clipboard::register_clipboard_tools(
-        registry,
-        Arc::new(clipboard::MacosClipboard::new()),
-    );
+    ramulus_computer_core::clipboard::register_clipboard_tools(registry, Arc::new(clipboard::MacosClipboard::new()));
     // The standalone `screenshot` tool was removed in #1692. Window capture
     // now comes from `get_window_state` (tree plus screenshot by default), while
     // `get_desktop_state` handles explicit full-display capture. `capture_mode`
     // is deprecated and ignored. `compat` no longer gates a tool swap here.
     let _ = compat;
     registry.register(Box::new(get_screen_size::GetScreenSizeTool));
-    registry.register(Box::new(get_desktop_state::GetDesktopStateTool::new(
-        state.clone(),
-    )));
+    registry.register(Box::new(get_desktop_state::GetDesktopStateTool::new(state.clone())));
     registry.register(Box::new(get_cursor_position::GetCursorPositionTool));
     registry.register(Box::new(move_cursor::MoveCursorTool::new(state.clone())));
-    registry.register(Box::new(cursor_tools::SetAgentCursorEnabledTool::new(
-        state.clone(),
-    )));
-    registry.register(Box::new(cursor_tools::SetAgentCursorMotionTool::new(
-        state.clone(),
-    )));
-    registry.register(Box::new(cursor_tools::SetAgentCursorThemeTool::new(
-        state.clone(),
-    )));
-    registry.register(Box::new(cursor_tools::SetAgentCursorBadgeTool::new(
-        state.clone(),
-    )));
-    registry.register(Box::new(cursor_tools::GetAgentCursorStateTool::new(
-        state.clone(),
-    )));
-    registry.register(Box::new(check_permissions::CheckPermissionsTool::new(
-        state.clone(),
-    )));
+    registry.register(Box::new(cursor_tools::SetAgentCursorEnabledTool::new(state.clone())));
+    registry.register(Box::new(cursor_tools::SetAgentCursorMotionTool::new(state.clone())));
+    registry.register(Box::new(cursor_tools::SetAgentCursorThemeTool::new(state.clone())));
+    registry.register(Box::new(cursor_tools::SetAgentCursorBadgeTool::new(state.clone())));
+    registry.register(Box::new(cursor_tools::GetAgentCursorStateTool::new(state.clone())));
+    registry.register(Box::new(check_permissions::CheckPermissionsTool::new(state.clone())));
     // `health_report` — single-call end-to-end diagnostics. Stable
     // schema_version="1" contract aimed at downstream consumers who must
     // not have to know cua-driver internals. Provider is platform-specific; tool plumbing is in
     // `ramulus_computer_core::health_report`.
-    registry.register(Box::new(
-        ramulus_computer_core::health_report::HealthReportTool::new(Arc::new(
-            health_report::MacosHealthProvider,
-        )),
-    ));
+    registry.register(Box::new(ramulus_computer_core::health_report::HealthReportTool::new(
+        Arc::new(health_report::MacosHealthProvider),
+    )));
     registry.register(Box::new(get_config::GetConfigTool::new(state.clone())));
     registry.register(Box::new(set_config::SetConfigTool::new(state.clone())));
-    registry.register(Box::new(
-        get_accessibility_tree::GetAccessibilityTreeTool::new(state.clone()),
-    ));
-    registry.register(Box::new(zoom::ZoomTool {
-        state: state.clone(),
-    }));
+    registry.register(Box::new(get_accessibility_tree::GetAccessibilityTreeTool::new(
+        state.clone(),
+    )));
+    registry.register(Box::new(zoom::ZoomTool { state: state.clone() }));
     // Cross-platform `page` tool definition lives in mcp-server; macOS plugs in
     // its Apple-Events / CDP / AX-tree backend here.
     registry.register(Box::new(ramulus_computer_core::page::PageTool::new(Arc::new(
         page::MacOsPageBackend::new(state.clone()),
     ))));
     let browser_engine = ramulus_computer_core::browser::BrowserEngine::new_with_runtime_services(
-        Arc::new(crate::browser::MacOsBrowserPlatform::new(
-            state.cursor_registry.clone(),
-        )),
+        Arc::new(crate::browser::MacOsBrowserPlatform::new(state.cursor_registry.clone())),
         registry.approval_broker(),
         registry.protected_resource_ownership(),
     );
@@ -1727,14 +1613,11 @@ pub fn register_all(
 mod open_menu_refusal_tests {
     use super::{background_refusal_result, decide_with_open_menu};
     use ramulus_computer_core::background_input::{
-        decide_background_input, BackgroundAction, BackgroundInputDecision, BackgroundTargetFacts,
-        ElementAncestry, ExactWindowTarget, WindowServerOwnership,
+        decide_background_input, BackgroundAction, BackgroundInputDecision, BackgroundTargetFacts, ElementAncestry,
+        ExactWindowTarget, WindowServerOwnership,
     };
 
-    const TARGET: ExactWindowTarget = ExactWindowTarget {
-        pid: 42,
-        window_id: 7,
-    };
+    const TARGET: ExactWindowTarget = ExactWindowTarget { pid: 42, window_id: 7 };
     const ACTIONS: [BackgroundAction; 4] = [
         BackgroundAction::AxSemantic,
         BackgroundAction::WindowPointer,
@@ -1794,11 +1677,7 @@ mod open_menu_refusal_tests {
                     let closed = decide_with_open_menu(TARGET, &facts, action, false);
                     assert_eq!(closed, plain, "{element:?} {action:?}");
                     let open = decide_with_open_menu(TARGET, &facts, action, true);
-                    assert_eq!(
-                        open.is_execute(),
-                        plain.is_execute(),
-                        "{element:?} {action:?}"
-                    );
+                    assert_eq!(open.is_execute(), plain.is_execute(), "{element:?} {action:?}");
                     if screen_locked {
                         assert_eq!(open, plain, "screen_locked keeps its refusal");
                     }
@@ -1824,10 +1703,7 @@ mod registry_surface_tests {
         let compat = names(true);
         assert!(!default.iter().any(|name| name == "screenshot"));
         assert!(!compat.iter().any(|name| name == "screenshot"));
-        assert_eq!(
-            default, compat,
-            "legacy compat flag must remain surface-neutral"
-        );
+        assert_eq!(default, compat, "legacy compat flag must remain surface-neutral");
     }
 }
 
@@ -2079,10 +1955,7 @@ mod pixel_focus_readback_tests {
     fn confirms_a_point_inside_the_focused_element() {
         let composer = [100.0, 800.0, 250.0, 24.0];
         assert!(point_within_rect(composer, 220.0, 812.0));
-        assert!(
-            point_within_rect(composer, 100.0, 800.0),
-            "top-left is inside"
-        );
+        assert!(point_within_rect(composer, 100.0, 800.0), "top-left is inside");
     }
 
     #[test]

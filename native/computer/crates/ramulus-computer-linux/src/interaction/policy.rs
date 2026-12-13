@@ -30,16 +30,11 @@ pub fn lock(scope: Scope, facts: &Facts) -> Result<()> {
             bail!("screen_locked: the session screensaver reports itself active, so nothing was sent or captured")
         }
         (Fact::Known(false), _)
-        | (
-            Fact::Unknown(_),
-            Scope::TargetBoundInput | Scope::DesktopInput | Scope::Capture,
-        ) => Ok(()),
-        (Fact::Unknown(_), Scope::WindowInput) if matches!(facts.focused, Fact::Known(true)) => {
-            Ok(())
+        | (Fact::Unknown(_), Scope::TargetBoundInput | Scope::DesktopInput | Scope::Capture) => Ok(()),
+        (Fact::Unknown(_), Scope::WindowInput) if matches!(facts.focused, Fact::Known(true)) => Ok(()),
+        (Fact::Unknown(why), Scope::WindowInput) => {
+            bail!("foreground_unavailable: the lock state is unknown ({why}) and the target's focus was not read back")
         }
-        (Fact::Unknown(why), Scope::WindowInput) => bail!(
-            "foreground_unavailable: the lock state is unknown ({why}) and the target's focus was not read back"
-        ),
     }
 }
 
@@ -115,13 +110,9 @@ pub enum Miss {
 pub fn reach(point: &Point) -> Result<(), Miss> {
     match point {
         Point { fresh: false, .. } => Err(Miss::Stale),
-        Point {
-            on_window: false, ..
-        } => Err(Miss::OffWindow),
+        Point { on_window: false, .. } => Err(Miss::OffWindow),
         Point { shown: false, .. } => Err(Miss::Hidden),
-        Point {
-            unobscured: false, ..
-        } => Err(Miss::Obscured),
+        Point { unobscured: false, .. } => Err(Miss::Obscured),
         _ => Ok(()),
     }
 }
@@ -139,9 +130,9 @@ pub fn settled<K: PartialEq>(last: &K, next: &Fact<K>) -> bool {
 pub fn restore<R>(saved: Fact<Option<R>>) -> Result<R> {
     match saved {
         Fact::Known(Some(recipe)) => Ok(recipe),
-        Fact::Known(None) => bail!(
-            "foreground_unavailable: the compositor exposes no restorable prior focus, so nothing was focused"
-        ),
+        Fact::Known(None) => {
+            bail!("foreground_unavailable: the compositor exposes no restorable prior focus, so nothing was focused")
+        }
         Fact::Unknown(why) => {
             bail!("foreground_unavailable: {why}")
         }
@@ -151,11 +142,7 @@ pub fn restore<R>(saved: Fact<Option<R>>) -> Result<R> {
 /// The focus a restore leaves alone: focus that moved during the operation
 /// to something that is neither the target nor the saved prior is the
 /// user's newer choice. Returns that choice; `None` means restore.
-pub fn newer_choice<T: PartialEq>(
-    current: Option<T>,
-    target: Option<T>,
-    prior: Option<T>,
-) -> Option<T> {
+pub fn newer_choice<T: PartialEq>(current: Option<T>, target: Option<T>, prior: Option<T>) -> Option<T> {
     current.filter(|current| Some(current) != target.as_ref() && Some(current) != prior.as_ref())
 }
 
@@ -193,9 +180,7 @@ pub fn guard_restore(
     match (target_pid, previous_owner, new_owner) {
         _ if prior_closed => GuardRestore::PriorClosed,
         _ if modal_of_prior => GuardRestore::ModalOfPrior,
-        (Some(target), Some(previous), Some(new)) if previous == target && new == target => {
-            GuardRestore::SameAppDialog
-        }
+        (Some(target), Some(previous), Some(new)) if previous == target && new == target => GuardRestore::SameAppDialog,
         _ if grab_held => GuardRestore::GrabHeld,
         _ => GuardRestore::Restore,
     }
@@ -228,15 +213,9 @@ mod tests {
     fn focus_after_prefers_the_target_then_its_process_and_never_guesses_an_owner() {
         assert_eq!(focus_after(true, false, None, None), FocusAfter::Target);
         assert_eq!(focus_after(false, true, None, None), FocusAfter::SamePid);
-        assert_eq!(
-            focus_after(false, false, Some(7), Some(7)),
-            FocusAfter::SamePid
-        );
+        assert_eq!(focus_after(false, false, Some(7), Some(7)), FocusAfter::SamePid);
         for (target, focused) in [(Some(7), Some(8)), (Some(7), None), (None, Some(7))] {
-            assert_eq!(
-                focus_after(false, false, target, focused),
-                FocusAfter::Elsewhere
-            );
+            assert_eq!(focus_after(false, false, target, focused), FocusAfter::Elsewhere);
         }
     }
 
@@ -323,7 +302,9 @@ mod tests {
         lock(Scope::WindowInput, &facts(unknown(), Fact::Known(true))).unwrap();
         assert!(lock(Scope::WindowInput, &facts(unknown(), unknown())).is_err());
         assert_eq!(
-            lock(Scope::WindowInput, &facts(unknown(), Fact::Known(false))).unwrap_err().to_string(),
+            lock(Scope::WindowInput, &facts(unknown(), Fact::Known(false)))
+                .unwrap_err()
+                .to_string(),
             "foreground_unavailable: the lock state is unknown (no source) and the target's focus was not read back"
         );
     }
@@ -363,10 +344,7 @@ mod tests {
         };
         assert_eq!(reach(&point(true, true, true, true)), Ok(()));
         assert_eq!(reach(&point(false, false, false, false)), Err(Miss::Stale));
-        assert_eq!(
-            reach(&point(true, false, false, false)),
-            Err(Miss::OffWindow)
-        );
+        assert_eq!(reach(&point(true, false, false, false)), Err(Miss::OffWindow));
         assert_eq!(reach(&point(true, true, false, false)), Err(Miss::Hidden));
         assert_eq!(reach(&point(true, true, true, false)), Err(Miss::Obscured));
     }

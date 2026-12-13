@@ -56,9 +56,7 @@ static SCREENSHOT_FN: OnceLock<ScreenshotFnBox> = OnceLock::new();
 
 /// Register the platform-specific screenshot callback. Call once at startup
 /// before any tool invocations. Subsequent calls are silently ignored.
-pub fn set_screenshot_fn(
-    f: impl Fn(Option<u64>, Option<i64>) -> Option<Vec<u8>> + Send + Sync + 'static,
-) {
+pub fn set_screenshot_fn(f: impl Fn(Option<u64>, Option<i64>) -> Option<Vec<u8>> + Send + Sync + 'static) {
     set_classified_screenshot_fn(move |window_id, pid| {
         f(window_id, pid)
             .map(ScreenshotCapture::captured)
@@ -68,9 +66,7 @@ pub fn set_screenshot_fn(
 
 /// Register a screenshot callback that preserves a stable unavailable-capture
 /// classification for the turn evidence manifest.
-pub fn set_classified_screenshot_fn(
-    f: impl Fn(Option<u64>, Option<i64>) -> ScreenshotCapture + Send + Sync + 'static,
-) {
+pub fn set_classified_screenshot_fn(f: impl Fn(Option<u64>, Option<i64>) -> ScreenshotCapture + Send + Sync + 'static) {
     let _ = SCREENSHOT_FN.set(Box::new(f));
 }
 
@@ -131,16 +127,13 @@ impl Default for StateCaptureBudget {
     }
 }
 
-type AxSnapshotFn =
-    Arc<dyn Fn(Option<u64>, Option<i64>, StateCaptureBudget) -> Option<Vec<u8>> + Send + Sync>;
+type AxSnapshotFn = Arc<dyn Fn(Option<u64>, Option<i64>, StateCaptureBudget) -> Option<Vec<u8>> + Send + Sync>;
 static AX_SNAPSHOT_FN: OnceLock<AxSnapshotFn> = OnceLock::new();
 
 /// Register an AX/UIA snapshot callback that ignores the per-turn budget.
 /// The recorder's backstop still bounds how long a turn waits for it. Call
 /// once at startup; platform runtimes use [`set_budgeted_ax_snapshot_fn`].
-pub fn set_ax_snapshot_fn(
-    f: impl Fn(Option<u64>, Option<i64>) -> Option<Vec<u8>> + Send + Sync + 'static,
-) {
+pub fn set_ax_snapshot_fn(f: impl Fn(Option<u64>, Option<i64>) -> Option<Vec<u8>> + Send + Sync + 'static) {
     set_budgeted_ax_snapshot_fn(move |window_id, pid, _budget| f(window_id, pid));
 }
 
@@ -232,11 +225,7 @@ fn walk_fields(bytes: &[u8]) -> Option<serde_json::Map<String, Value>> {
     let payload: Value = serde_json::from_slice(bytes).ok()?;
     let fields: serde_json::Map<String, Value> = KEYS
         .iter()
-        .filter_map(|key| {
-            payload
-                .get(*key)
-                .map(|value| ((*key).to_owned(), value.clone()))
-        })
+        .filter_map(|key| payload.get(*key).map(|value| ((*key).to_owned(), value.clone())))
         .collect();
     (!fields.is_empty()).then_some(fields)
 }
@@ -275,10 +264,8 @@ fn run_state_hook(
     let spawned = std::thread::Builder::new()
         .name("cua-recording-state".into())
         .spawn(move || {
-            let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                hook(window_id, pid, budget)
-            }))
-            .unwrap_or(None);
+            let result =
+                std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| hook(window_id, pid, budget))).unwrap_or(None);
             let mut workers = state_capture_workers();
             if let Some(Worker::Abandoned { .. }) = workers.get(&key) {
                 workers.remove(&key);
@@ -300,12 +287,7 @@ fn run_state_hook(
             match receiver.try_recv() {
                 Ok(result) => Some(result),
                 Err(_) => {
-                    workers.insert(
-                        key,
-                        Worker::Abandoned {
-                            since: Instant::now(),
-                        },
-                    );
+                    workers.insert(key, Worker::Abandoned { since: Instant::now() });
                     drop(workers);
                     tracing::warn!(
                         target: "recording",
@@ -359,8 +341,7 @@ fn capture_state_with_retry(
 ) -> StateCapture {
     let mut retried_after = Vec::new();
     for attempt in 0..STATE_CAPTURE_MAX_ATTEMPTS {
-        let mut capture =
-            run_state_hook(hook.clone(), window_id, pid, retry_budget(budget, attempt));
+        let mut capture = run_state_hook(hook.clone(), window_id, pid, retry_budget(budget, attempt));
         let retryable = capture.bytes.is_none() && capture.classification == Some("capture_failed");
         if !retryable || attempt + 1 == STATE_CAPTURE_MAX_ATTEMPTS {
             capture.attempts = attempt + 1;
@@ -380,15 +361,9 @@ fn capture_state_with_retry(
     unreachable!("the loop returns on its last attempt")
 }
 
-fn capture_state(
-    window_id: Option<u64>,
-    pid: Option<i64>,
-    budget: StateCaptureBudget,
-) -> StateCapture {
+fn capture_state(window_id: Option<u64>, pid: Option<i64>, budget: StateCaptureBudget) -> StateCapture {
     match AX_SNAPSHOT_FN.get() {
-        Some(hook) => {
-            capture_state_with_retry(hook, window_id, pid, budget, STATE_CAPTURE_RETRY_BACKOFF)
-        }
+        Some(hook) => capture_state_with_retry(hook, window_id, pid, budget, STATE_CAPTURE_RETRY_BACKOFF),
         None => StateCapture::default(),
     }
 }
@@ -420,12 +395,10 @@ pub const STATE_SKIPPED_PREDICTION_MISSED: &str = "skipped_predicted_refusal";
 // `CLICK_MARKER_FN`). Used so click.png is also written on element-indexed
 // clicks, not just pixel-addressed ones.
 
-type ElementBoundsFnBox =
-    Box<dyn Fn(i64, &Value, bool) -> Option<(u64, Option<(f64, f64)>)> + Send + Sync>;
+type ElementBoundsFnBox = Box<dyn Fn(i64, &Value, bool) -> Option<(u64, Option<(f64, f64)>)> + Send + Sync>;
 static ELEMENT_BOUNDS_FN: OnceLock<ElementBoundsFnBox> = OnceLock::new();
 
-type PixelPointFnBox =
-    Box<dyn Fn(&Value, Option<u64>, Option<i64>, f64, f64) -> Option<(f64, f64)> + Send + Sync>;
+type PixelPointFnBox = Box<dyn Fn(&Value, Option<u64>, Option<i64>, f64, f64) -> Option<(f64, f64)> + Send + Sync>;
 
 /// Register the platform-specific element-bounds resolver. Args: (window_id, pid, element_index).
 pub fn set_element_bounds_fn(
@@ -460,11 +433,7 @@ tokio::task_local! {
 /// Capture the exact target after scrolling/focus preparation and before input.
 /// The closure is lazy: unrelated, private, and unrecorded calls never capture.
 /// Only the first matching capture is attempted, including capture failures.
-pub fn capture_dispatch_click_target(
-    window_id: u64,
-    pid: i64,
-    capture: impl FnOnce() -> Option<(Vec<u8>, f64, f64)>,
-) {
+pub fn capture_dispatch_click_target(window_id: u64, pid: i64, capture: impl FnOnce() -> Option<(Vec<u8>, f64, f64)>) {
     let _ = DISPATCH_CLICK_SCOPE.try_with(|scope| {
         let Some(scope) = scope else { return };
         if (scope.window_id, scope.pid) != (window_id, pid) {
@@ -489,12 +458,7 @@ pub fn capture_dispatch_click_target(
 fn point_in_image(png: &[u8], x: f64, y: f64) -> bool {
     image::load_from_memory_with_format(png, image::ImageFormat::Png).is_ok_and(|image| {
         let (width, height) = (image.width(), image.height());
-        x.is_finite()
-            && y.is_finite()
-            && x >= 0.0
-            && y >= 0.0
-            && x < f64::from(width)
-            && y < f64::from(height)
+        x.is_finite() && y.is_finite() && x >= 0.0 && y >= 0.0 && x < f64::from(width) && y < f64::from(height)
     })
 }
 
@@ -505,10 +469,7 @@ pub(crate) async fn scope_dispatch_click_capture<F: std::future::Future>(
     dispatch: F,
 ) -> F::Output {
     DISPATCH_CLICK_SCOPE
-        .scope(
-            pending.and_then(|turn| turn.dispatch_click.clone()),
-            dispatch,
-        )
+        .scope(pending.and_then(|turn| turn.dispatch_click.clone()), dispatch)
         .await
 }
 
@@ -587,9 +548,7 @@ impl Redactions {
                 }
                 None => false,
             },
-            Value::Array(items) => items
-                .iter_mut()
-                .fold(false, |hit, item| self.scrub_json(item) | hit),
+            Value::Array(items) => items.iter_mut().fold(false, |hit, item| self.scrub_json(item) | hit),
             Value::Object(map) => {
                 let mut hit = false;
                 let keys: Vec<String> = map.keys().cloned().collect();
@@ -739,16 +698,9 @@ impl RecordingInner {
             Some(meta) => video_session_payload(true, None, Some(meta)),
             None => video_session_payload(false, self.last_error.as_deref(), None),
         };
-        let session_payload = session_manifest(
-            live.started_at_ms,
-            video_block,
-            cursor_samples > 0,
-            cursor_samples,
-        );
+        let session_payload = session_manifest(live.started_at_ms, video_block, cursor_samples > 0, cursor_samples);
         let _ = write_json_atomic(&live.dir.join("session.json"), &session_payload);
-        self.recorder = Recorder::Idle {
-            last_video: video_meta,
-        };
+        self.recorder = Recorder::Idle { last_video: video_meta };
         match stop_error {
             Some(error) => anyhow::bail!("video finalization failed: {error}"),
             None => Ok(()),
@@ -793,10 +745,7 @@ impl RecordingSession {
     /// Register once during runtime assembly; absent mappers preserve coordinates.
     pub fn set_pixel_point_fn(
         &self,
-        f: impl Fn(&Value, Option<u64>, Option<i64>, f64, f64) -> Option<(f64, f64)>
-            + Send
-            + Sync
-            + 'static,
+        f: impl Fn(&Value, Option<u64>, Option<i64>, f64, f64) -> Option<(f64, f64)> + Send + Sync + 'static,
     ) {
         let _ = self.pixel_point_fn.set(Box::new(f));
     }
@@ -817,18 +766,8 @@ impl RecordingSession {
     /// `_session_id`). `None` marks an anonymous start (CLI one-shot) owned by nobody. See [`StopBy`] for how this
     /// gates teardown. A start over a live recording finalizes that recording
     /// first, as [`Self::stop`] does.
-    pub fn start(
-        &self,
-        output_dir: &str,
-        record_video: bool,
-        owner: Option<&str>,
-    ) -> anyhow::Result<()> {
-        self.start_with_state_budget(
-            output_dir,
-            record_video,
-            owner,
-            Some(StateCaptureBudget::default()),
-        )
+    pub fn start(&self, output_dir: &str, record_video: bool, owner: Option<&str>) -> anyhow::Result<()> {
+        self.start_with_state_budget(output_dir, record_video, owner, Some(StateCaptureBudget::default()))
     }
 
     /// [`Self::start`] with an explicit per-turn application-state budget.
@@ -841,13 +780,7 @@ impl RecordingSession {
         owner: Option<&str>,
         state_budget: Option<StateCaptureBudget>,
     ) -> anyhow::Result<()> {
-        self.start_with_redactions(
-            output_dir,
-            record_video,
-            owner,
-            state_budget,
-            Redactions::default(),
-        )
+        self.start_with_redactions(output_dir, record_video, owner, state_budget, Redactions::default())
     }
 
     /// [`Self::start_with_state_budget`] plus secret values that are scrubbed
@@ -873,9 +806,7 @@ impl RecordingSession {
         // reaps what we started. Anonymous starts (owner = None: CLI one-shot) are never gated.
         if let Some(o) = owner {
             if crate::session::is_session_ended(o) {
-                anyhow::bail!(
-                    "session {o} has ended; refusing to start a recording owned by a dead session"
-                );
+                anyhow::bail!("session {o} has ended; refusing to start a recording owned by a dead session");
             }
         }
         let dir = expand_tilde(output_dir);
@@ -914,9 +845,7 @@ impl RecordingSession {
         // background thread + a small jsonl file.
         let cursor_path = dir.join("cursor.jsonl");
         let cursor = CursorSampler::start(cursor_path, monotonic_start)
-            .inspect_err(
-                |e| tracing::warn!(target: "recording", "Cursor sampler failed to start: {e}"),
-            )
+            .inspect_err(|e| tracing::warn!(target: "recording", "Cursor sampler failed to start: {e}"))
             .ok();
 
         // Write initial session.json — final video metadata is rewritten on
@@ -1082,9 +1011,7 @@ impl RecordingSession {
                 matches!(tool_name, "click" | "double_click" | "right_click"),
             )
         });
-        let window_id = element
-            .map(|(window, _)| window)
-            .or_else(|| args.opt_u64("window_id"));
+        let window_id = element.map(|(window, _)| window).or_else(|| args.opt_u64("window_id"));
         let click_point = resolve_click_point(
             tool_name,
             &args,
@@ -1133,9 +1060,7 @@ impl RecordingSession {
             state_budget,
             predicted_refusal,
             before,
-            dispatch_click: if capture_visual_state
-                && matches!(tool_name, "click" | "double_click" | "right_click")
-            {
+            dispatch_click: if capture_visual_state && matches!(tool_name, "click" | "double_click" | "right_click") {
                 window_id.zip(pid).map(|(window_id, pid)| {
                     Arc::new(DispatchClickScope {
                         window_id,
@@ -1199,9 +1124,7 @@ impl RecordingSession {
         if !is_live(&inner) {
             return;
         }
-        if let Err(error) =
-            write_turn_with_after(pending, after, result_text, action_record, result_is_error)
-        {
+        if let Err(error) = write_turn_with_after(pending, after, result_text, action_record, result_is_error) {
             inner.last_error = Some(error.to_string());
         }
     }
@@ -1232,9 +1155,8 @@ fn capture_turn(window_id: Option<u64>, pid: Option<i64>, state: StatePlan) -> T
         .unwrap_or_else(|| ScreenshotCapture::unavailable("capture_hook_unavailable"));
     // The platform found no window for the pid, so there is no tree to walk
     // either. Say so instead of letting the walk fail as `capture_failed`.
-    let no_target_window = window_id.is_none()
-        && pid.is_some()
-        && screenshot.classification == Some(TARGET_UNAVAILABLE);
+    let no_target_window =
+        window_id.is_none() && pid.is_some() && screenshot.classification == Some(TARGET_UNAVAILABLE);
     TurnCapture {
         state: match state {
             // No target application: there is no state to walk.
@@ -1305,11 +1227,7 @@ fn resolve_click_point(
     }
 }
 
-fn write_phase_artifacts(
-    turn_dir: &Path,
-    phase: &str,
-    capture: &TurnCapture,
-) -> anyhow::Result<()> {
+fn write_phase_artifacts(turn_dir: &Path, phase: &str, capture: &TurnCapture) -> anyhow::Result<()> {
     std::fs::create_dir_all(turn_dir)?;
     if let Some(state) = &capture.state.bytes {
         std::fs::write(turn_dir.join(format!("{phase}_state.json")), state)?;
@@ -1352,10 +1270,7 @@ fn state_status(state: &StateCapture, expected: bool) -> Value {
         if let Some(object) = status.as_object_mut() {
             // Honest evidence: this state needed more than one walk.
             object.insert("attempts".into(), serde_json::json!(state.attempts));
-            object.insert(
-                "retried_after".into(),
-                serde_json::json!(state.retried_after),
-            );
+            object.insert("retried_after".into(), serde_json::json!(state.retried_after));
         }
     }
     status
@@ -1404,16 +1319,14 @@ fn write_evidence_manifest(
             })
         },
     });
-    manifest["click"]["source_image"] = serde_json::json!(if supplemental.image.is_some()
-        || supplemental.failure.is_some()
-    {
-        "click_source.png"
-    } else {
-        "before.png"
-    });
+    manifest["click"]["source_image"] =
+        serde_json::json!(if supplemental.image.is_some() || supplemental.failure.is_some() {
+            "click_source.png"
+        } else {
+            "before.png"
+        });
     if supplemental.image.is_some() || supplemental.failure.is_some() {
-        manifest["click_source"] =
-            capture_status(supplemental.image.is_some(), true, supplemental.failure);
+        manifest["click_source"] = capture_status(supplemental.image.is_some(), true, supplemental.failure);
         if supplemental.image.is_some() {
             manifest["click_source"]["source_image"] = serde_json::json!("click_source.png");
         }
@@ -1448,19 +1361,13 @@ fn semantic_action_without_point(action: &Value) -> bool {
         && action["result_error"] == false
         && action.get("click_point").is_none()
         && action.get("click_point_image").is_none()
-        && args["element_token"]
-            .as_str()
-            .is_some_and(|token| !token.is_empty())
+        && args["element_token"].as_str().is_some_and(|token| !token.is_empty())
         && args.get("x").is_none()
         && args.get("y").is_none()
         && args.get("raw").is_none_or(|value| value == false)
         && args.get("button").is_none_or(|value| value == "left")
-        && args
-            .get("count")
-            .is_none_or(|value| value.as_u64() == Some(1))
-        && args
-            .get("click_count")
-            .is_none_or(|value| value.as_u64() == Some(1))
+        && args.get("count").is_none_or(|value| value.as_u64() == Some(1))
+        && args.get("click_count").is_none_or(|value| value.as_u64() == Some(1))
         && ["modifier", "modifiers"].iter().all(|key| {
             args.get(*key)
                 .is_none_or(|value| value.as_array().is_some_and(Vec::is_empty))
@@ -1478,10 +1385,7 @@ fn semantic_action_without_point(action: &Value) -> bool {
         )
         && truth["route"] == "accessibility"
         && matches!(truth["effect"].as_str(), Some("confirmed" | "unverifiable"))
-        && matches!(
-            truth["actual_delivery"].as_str(),
-            Some("background" | "foreground")
-        )
+        && matches!(truth["actual_delivery"].as_str(), Some("background" | "foreground"))
         && truth["requested_delivery"] == truth["actual_delivery"]
         && truth.get("escalation").is_some_and(Value::is_null)
         && truth["fallbacks"].as_array().is_some_and(Vec::is_empty)
@@ -1493,8 +1397,7 @@ fn semantic_action_without_point(action: &Value) -> bool {
             // without a per-attempt journal. Any supplied attempt must match.
             attempts.len() <= 1
                 && attempts.iter().all(|attempt| {
-                    attempt["transport"] == truth["transport"]
-                        && attempt["delivery"] == truth["actual_delivery"]
+                    attempt["transport"] == truth["transport"] && attempt["delivery"] == truth["actual_delivery"]
                 })
         })
 }
@@ -1540,45 +1443,28 @@ fn write_turn_with_after(
     let supplemental = dispatch_click
         .map(|scope| std::mem::take(&mut *scope.capture.lock().unwrap()))
         .unwrap_or_default();
-    let click_source = supplemental
-        .image
-        .as_ref()
-        .map(|(png, _, _)| png.as_slice());
+    let click_source = supplemental.image.as_ref().map(|(png, _, _)| png.as_slice());
     let click_point = supplemental
         .image
         .as_ref()
         .map(|(_, x, y)| (*x, *y))
-        .or_else(|| {
-            supplemental
-                .failure
-                .is_none()
-                .then_some(click_point)
-                .flatten()
-        });
+        .or_else(|| supplemental.failure.is_none().then_some(click_point).flatten());
     let marker_source = click_source.or(before.screenshot.as_deref());
     // Offscreen accessibility bounds can be sentinel coordinates. Only a
     // point inside a readable pre-action image can ground a spatial marker.
-    let click_point =
-        match marker_source.and_then(|png| crate::image_utils::png_dimensions(png).ok()) {
-            Some((width, height)) => click_point.filter(|(x, y)| {
-                x.is_finite()
-                    && y.is_finite()
-                    && *x >= 0.0
-                    && *y >= 0.0
-                    && *x < f64::from(width)
-                    && *y < f64::from(height)
-            }),
-            None => click_point,
-        };
+    let click_point = match marker_source.and_then(|png| crate::image_utils::png_dimensions(png).ok()) {
+        Some((width, height)) => click_point.filter(|(x, y)| {
+            x.is_finite() && y.is_finite() && *x >= 0.0 && *y >= 0.0 && *x < f64::from(width) && *y < f64::from(height)
+        }),
+        None => click_point,
+    };
     std::fs::create_dir_all(&turn_dir)?;
     let now = now_ms();
     let click_family = matches!(tool_name.as_str(), "click" | "double_click" | "right_click");
-    let action_refused = action_record
-        .is_some_and(|record| record.effect == crate::action_record::ActionEffect::Refused);
-    let refused_before_target_resolution = click_family
-        && result_is_error
-        && click_point.is_none()
-        && (action_record.is_none() || action_refused);
+    let action_refused =
+        action_record.is_some_and(|record| record.effect == crate::action_record::ActionEffect::Refused);
+    let refused_before_target_resolution =
+        click_family && result_is_error && click_point.is_none() && (action_record.is_none() || action_refused);
     // A target may resolve successfully and still be refused before input
     // dispatch (for example, a minimized Windows element). Retaining the
     // resolved point in action.json is useful diagnostic context, but a
@@ -1618,12 +1504,9 @@ fn write_turn_with_after(
     if arguments_redacted {
         payload["redacted"] = Value::Bool(true);
     }
-    let semantic_without_point =
-        supplemental.failure.is_none() && semantic_action_without_point(&payload);
-    let click_expected = click_family
-        && !refused_before_target_resolution
-        && !refused_before_dispatch
-        && !semantic_without_point;
+    let semantic_without_point = supplemental.failure.is_none() && semantic_action_without_point(&payload);
+    let click_expected =
+        click_family && !refused_before_target_resolution && !refused_before_dispatch && !semantic_without_point;
     write_json_atomic(&turn_dir.join("action.json"), &payload)?;
     write_phase_artifacts(&turn_dir, "after", &after)?;
     if let Some(source) = click_source {
@@ -1643,9 +1526,7 @@ fn write_turn_with_after(
     // after the modal HWND has closed.
     let mut click_captured = false;
     if click_expected {
-        if let (Some((cx, cy)), Some(screenshot), Some(marker)) =
-            (click_point, marker_source, CLICK_MARKER_FN.get())
-        {
+        if let (Some((cx, cy)), Some(screenshot), Some(marker)) = (click_point, marker_source, CLICK_MARKER_FN.get()) {
             if let Some(click_png) = marker(screenshot, cx, cy) {
                 std::fs::write(turn_dir.join("click.png"), click_png)?;
                 click_captured = true;
@@ -1712,12 +1593,7 @@ fn iso8601_utc_from_unix_ms(ms: u64) -> String {
 /// epoch milliseconds, captured once in `start` and written unchanged on
 /// stop. `started_at_unix_ms` names it correctly; `started_at_monotonic_ms`
 /// carries the same value for readers of the original schema.
-fn session_manifest(
-    started_at_ms: u64,
-    video: Value,
-    cursor_present: bool,
-    cursor_samples: usize,
-) -> Value {
+fn session_manifest(started_at_ms: u64, video: Value, cursor_present: bool, cursor_samples: usize) -> Value {
     serde_json::json!({
         "schema_version": 1,
         "started_at_unix_ms": started_at_ms,
@@ -1731,11 +1607,7 @@ fn session_manifest(
 ///   - not requested or ffmpeg missing: `{ present: false, error?: "..." }`
 ///   - in-flight session before stop: `{ present: true, path: "recording.mp4" }`
 ///   - finalized session after stop: full metadata
-fn video_session_payload(
-    present: bool,
-    error: Option<&str>,
-    meta: Option<&VideoMetadata>,
-) -> Value {
+fn video_session_payload(present: bool, error: Option<&str>, meta: Option<&VideoMetadata>) -> Value {
     if !present {
         let mut o = serde_json::json!({ "present": false });
         if let Some(err) = error {
@@ -1771,12 +1643,8 @@ fn validate_video_metadata(meta: VideoMetadata) -> anyhow::Result<VideoMetadata>
     if !meta.finalized {
         anyhow::bail!("video backend did not finalize {}", meta.path.display());
     }
-    let output = std::fs::metadata(&meta.path).map_err(|error| {
-        anyhow::anyhow!(
-            "finalized video is missing at {}: {error}",
-            meta.path.display()
-        )
-    })?;
+    let output = std::fs::metadata(&meta.path)
+        .map_err(|error| anyhow::anyhow!("finalized video is missing at {}: {error}", meta.path.display()))?;
     if output.len() == 0 {
         anyhow::bail!("finalized video is empty at {}", meta.path.display());
     }
@@ -1945,23 +1813,14 @@ mod tests {
             std::future::pending::<()>().await;
         }));
         assert!(matches!(
-            std::future::poll_fn(|cx| {
-                std::task::Poll::Ready(std::future::Future::poll(cancelled.as_mut(), cx))
-            })
-            .await,
+            std::future::poll_fn(|cx| { std::task::Poll::Ready(std::future::Future::poll(cancelled.as_mut(), cx)) })
+                .await,
             std::task::Poll::Pending
         ));
         drop(cancelled);
         capture_dispatch_click_target(902, 901, forbidden);
         assert_eq!(
-            pending
-                .dispatch_click
-                .as_ref()
-                .unwrap()
-                .capture
-                .lock()
-                .unwrap()
-                .failure,
+            pending.dispatch_click.as_ref().unwrap().capture.lock().unwrap().failure,
             Some("capture_failed")
         );
     }
@@ -1987,16 +1846,10 @@ mod tests {
             let scope = pending.dispatch_click.unwrap();
             let retained = scope.capture.lock().unwrap();
             let (png, x, y) = retained.image.as_ref().unwrap();
-            assert_eq!(
-                *png,
-                crate::image_utils::encode_rgba_to_png(&[byte; 16], 2, 2).unwrap()
-            );
+            assert_eq!(*png, crate::image_utils::encode_rgba_to_png(&[byte; 16], 2, 2).unwrap());
             assert_eq!((*x, *y), (f64::from(byte % 2), 1.0));
         };
-        let (first, second) = tokio::join!(
-            tokio::spawn(capture(first, 1)),
-            tokio::spawn(capture(second, 2))
-        );
+        let (first, second) = tokio::join!(tokio::spawn(capture(first, 1)), tokio::spawn(capture(second, 2)));
         first.unwrap();
         second.unwrap();
     }
@@ -2053,25 +1906,16 @@ mod tests {
             let source = crate::image_utils::encode_rgba_to_png(&[255; 16], 2, 2).unwrap();
             write_phase_artifacts(root.path(), "before", &pending.before).unwrap();
             scope_dispatch_click_capture(Some(&pending), async {
-                capture_dispatch_click_target(902, 901, || {
-                    point.map(|(x, y)| (source.clone(), x, y))
-                });
-                capture_dispatch_click_target(902, 901, || {
-                    panic!("second attempt must be ignored")
-                });
+                capture_dispatch_click_target(902, 901, || point.map(|(x, y)| (source.clone(), x, y)));
+                capture_dispatch_click_target(902, 901, || panic!("second attempt must be ignored"));
             })
             .await;
             write_turn(pending, "clicked", None, false).unwrap();
             let action: Value =
-                serde_json::from_slice(&std::fs::read(root.path().join("action.json")).unwrap())
-                    .unwrap();
+                serde_json::from_slice(&std::fs::read(root.path().join("action.json")).unwrap()).unwrap();
             let evidence: Value =
-                serde_json::from_slice(&std::fs::read(root.path().join("evidence.json")).unwrap())
-                    .unwrap();
-            assert_eq!(
-                std::fs::read(root.path().join("before.png")).unwrap(),
-                original
-            );
+                serde_json::from_slice(&std::fs::read(root.path().join("evidence.json")).unwrap()).unwrap();
+            assert_eq!(std::fs::read(root.path().join("before.png")).unwrap(), original);
             assert_eq!(
                 std::fs::read(root.path().join("before_state.json")).unwrap(),
                 b"original state"
@@ -2081,10 +1925,7 @@ mod tests {
             if point == Some((1.0, 0.5)) {
                 assert_eq!(action["click_point"], serde_json::json!({"x":1.0,"y":0.5}));
                 assert_eq!(evidence["click_source"]["status"], "captured");
-                assert_eq!(
-                    std::fs::read(root.path().join("click_source.png")).unwrap(),
-                    source
-                );
+                assert_eq!(std::fs::read(root.path().join("click_source.png")).unwrap(), source);
                 assert_eq!(
                     std::fs::read(root.path().join("click.png")).unwrap(),
                     crate::image_utils::crosshair_png_bytes(&source, 1.0, 0.5).unwrap(),
@@ -2116,8 +1957,7 @@ mod tests {
         assert!(!semantic_action_without_point(&action));
         action.as_object_mut().unwrap().remove("click_point_image");
         action["action_truth"]["transport"] = serde_json::json!("windows_send_input");
-        action["action_truth"]["attempts"][0]["transport"] =
-            serde_json::json!("windows_send_input");
+        action["action_truth"]["attempts"][0]["transport"] = serde_json::json!("windows_send_input");
         assert!(!semantic_action_without_point(&action));
     }
 
@@ -2155,33 +1995,21 @@ mod tests {
                     "/action_truth/route",
                     serde_json::json!(["unknown", "synthetic_events"]),
                 ),
-                (
-                    "/action_truth/actual_delivery",
-                    serde_json::json!(["unknown", null]),
-                ),
-                (
-                    "/action_truth/requested_delivery",
-                    serde_json::json!(["foreground"]),
-                ),
+                ("/action_truth/actual_delivery", serde_json::json!(["unknown", null])),
+                ("/action_truth/requested_delivery", serde_json::json!(["foreground"])),
                 ("/action_truth/delivered_count", serde_json::json!([0, 2])),
                 (
                     "/action_truth/escalation",
                     serde_json::json!([{"kind":"retry_with_pixel_target"}]),
                 ),
                 ("/action_truth/fallbacks", serde_json::json!([[{}]])),
-                (
-                    "/action_truth/attempts",
-                    serde_json::json!([[{}], [{}, {}]]),
-                ),
+                ("/action_truth/attempts", serde_json::json!([[{}], [{}, {}]])),
                 ("/arguments/element_token", serde_json::json!([null, ""])),
             ] {
                 for replacement in replacements.as_array().unwrap() {
                     let mut action = original.clone();
                     *action.pointer_mut(pointer).unwrap() = replacement.clone();
-                    assert!(
-                        !semantic_action_without_point(&action),
-                        "{pointer}: {action}"
-                    );
+                    assert!(!semantic_action_without_point(&action), "{pointer}: {action}");
                 }
             }
             for (key, value) in [
@@ -2227,25 +2055,10 @@ mod tests {
             ActionEffect, ActionExecutionRecord, ActionTransport, ActualDelivery, RequestedDelivery,
         };
         for (actual, is_error, point, expected) in [
-            (
-                ActualDelivery::Background,
-                false,
-                None,
-                "semantic_action_without_point",
-            ),
-            (
-                ActualDelivery::Foreground,
-                false,
-                None,
-                "semantic_action_without_point",
-            ),
+            (ActualDelivery::Background, false, None, "semantic_action_without_point"),
+            (ActualDelivery::Foreground, false, None, "semantic_action_without_point"),
             (ActualDelivery::Unknown, true, None, "capture_failed"),
-            (
-                ActualDelivery::Background,
-                false,
-                Some((10.0, 20.0)),
-                "capture_failed",
-            ),
+            (ActualDelivery::Background, false, Some((10.0, 20.0)), "capture_failed"),
         ] {
             let root = tempfile::tempdir().unwrap();
             let requested = if actual == ActualDelivery::Foreground {
@@ -2280,11 +2093,9 @@ mod tests {
             };
             write_turn(pending, "AT-SPI outcome", Some(&record), is_error).unwrap();
             let action: Value =
-                serde_json::from_slice(&std::fs::read(root.path().join("action.json")).unwrap())
-                    .unwrap();
+                serde_json::from_slice(&std::fs::read(root.path().join("action.json")).unwrap()).unwrap();
             let manifest: Value =
-                serde_json::from_slice(&std::fs::read(root.path().join("evidence.json")).unwrap())
-                    .unwrap();
+                serde_json::from_slice(&std::fs::read(root.path().join("evidence.json")).unwrap()).unwrap();
             assert_eq!(action["action_truth"], record.debug_json());
             assert_eq!(manifest["click"]["classification"], expected);
             assert_eq!(
@@ -2354,14 +2165,10 @@ mod tests {
                     false,
                 )
                 .unwrap();
-                let action: Value = serde_json::from_slice(
-                    &std::fs::read(root.path().join("action.json")).unwrap(),
-                )
-                .unwrap();
-                let manifest: Value = serde_json::from_slice(
-                    &std::fs::read(root.path().join("evidence.json")).unwrap(),
-                )
-                .unwrap();
+                let action: Value =
+                    serde_json::from_slice(&std::fs::read(root.path().join("action.json")).unwrap()).unwrap();
+                let manifest: Value =
+                    serde_json::from_slice(&std::fs::read(root.path().join("evidence.json")).unwrap()).unwrap();
                 assert!(action.get("click_point").is_none());
                 assert_eq!(
                     manifest["click"]["classification"],
@@ -2380,10 +2187,7 @@ mod tests {
 
     fn setup_test_marker() {
         set_click_marker_fn(|png, x, y| {
-            Some(
-                crate::image_utils::crosshair_png_bytes(png, x, y)
-                    .unwrap_or_else(|_| b"click".to_vec()),
-            )
+            Some(crate::image_utils::crosshair_png_bytes(png, x, y).unwrap_or_else(|_| b"click".to_vec()))
         });
     }
 
@@ -2417,9 +2221,7 @@ mod tests {
         });
         setup_test_marker();
         set_element_bounds_fn(|pid, args, capture_point| {
-            let cache = crate::snapshot_store::current_runtime_store::<
-                crate::snapshot_test_support::Payload,
-            >()?;
+            let cache = crate::snapshot_store::current_runtime_store::<crate::snapshot_test_support::Payload>()?;
             let target = cache.resolve(pid as i32, args).ok()?;
             let (index, window, _) = target.into_parts(None);
             let window = window?;
@@ -2471,10 +2273,9 @@ mod tests {
             std::fs::read(turn.join("after_state.json")).unwrap()
         );
         assert_eq!(std::fs::read(turn.join("click.png")).unwrap(), b"click");
-        let action: Value = serde_json::from_slice(
-            &std::fs::read(turn.join("action.json")).expect("read action truth"),
-        )
-        .expect("parse action truth");
+        let action: Value =
+            serde_json::from_slice(&std::fs::read(turn.join("action.json")).expect("read action truth"))
+                .expect("parse action truth");
         assert_eq!(action["action_truth"]["effect"], "unverifiable");
         assert_eq!(action["action_truth"]["route"], "synthetic_events");
         assert_eq!(action["action_truth"]["requested_delivery"], "background");
@@ -2491,10 +2292,9 @@ mod tests {
             .expect("token-only click should reserve a targeted turn");
         session.finish_turn(pending, "token click");
         let token_turn = output_dir.join("turn-00002");
-        let token_action: Value = serde_json::from_slice(
-            &std::fs::read(token_turn.join("action.json")).expect("read token action"),
-        )
-        .expect("parse token action");
+        let token_action: Value =
+            serde_json::from_slice(&std::fs::read(token_turn.join("action.json")).expect("read token action"))
+                .expect("parse token action");
         assert_eq!(token_action["click_point"]["x"], 77.0);
         assert_eq!(token_action["click_point"]["y"], 1.0);
         assert!(token_turn.join("click.png").exists());
@@ -2512,17 +2312,15 @@ mod tests {
             .expect("stale-token refusal should reserve an evidence turn");
         session.finish_turn_with_outcome(pending, "stale token", None, true);
         let refused_turn = output_dir.join("turn-00003");
-        let refused_action: Value = serde_json::from_slice(
-            &std::fs::read(refused_turn.join("action.json")).expect("read refused action"),
-        )
-        .expect("parse refused action");
+        let refused_action: Value =
+            serde_json::from_slice(&std::fs::read(refused_turn.join("action.json")).expect("read refused action"))
+                .expect("parse refused action");
         assert_eq!(refused_action["result_error"], true);
         assert!(refused_action.get("click_point").is_none());
         assert!(!refused_turn.join("click.png").exists());
-        let refused_manifest: Value = serde_json::from_slice(
-            &std::fs::read(refused_turn.join("evidence.json")).expect("read refused evidence"),
-        )
-        .expect("parse refused evidence");
+        let refused_manifest: Value =
+            serde_json::from_slice(&std::fs::read(refused_turn.join("evidence.json")).expect("read refused evidence"))
+                .expect("parse refused evidence");
         assert_eq!(refused_manifest["click"]["status"], "not_applicable");
         assert_eq!(
             refused_manifest["click"]["classification"],
@@ -2551,34 +2349,21 @@ mod tests {
             &zoom_refusal,
         )
         .expect("click refusal normalizes to an action record");
-        assert_eq!(
-            refusal_record.effect,
-            crate::action_record::ActionEffect::Refused
-        );
-        session.finish_turn_with_outcome(
-            pending,
-            "refused before dispatch",
-            Some(&refusal_record),
-            true,
-        );
+        assert_eq!(refusal_record.effect, crate::action_record::ActionEffect::Refused);
+        session.finish_turn_with_outcome(pending, "refused before dispatch", Some(&refusal_record), true);
         let resolved_refusal_turn = output_dir.join("turn-00004");
         let resolved_refusal_action: Value = serde_json::from_slice(
-            &std::fs::read(resolved_refusal_turn.join("action.json"))
-                .expect("read resolved refusal action"),
+            &std::fs::read(resolved_refusal_turn.join("action.json")).expect("read resolved refusal action"),
         )
         .expect("parse resolved refusal action");
         assert_eq!(resolved_refusal_action["click_point"]["x"], 3.0);
         assert_eq!(resolved_refusal_action["action_truth"]["effect"], "refused");
         assert!(!resolved_refusal_turn.join("click.png").exists());
         let resolved_refusal_manifest: Value = serde_json::from_slice(
-            &std::fs::read(resolved_refusal_turn.join("evidence.json"))
-                .expect("read resolved refusal evidence"),
+            &std::fs::read(resolved_refusal_turn.join("evidence.json")).expect("read resolved refusal evidence"),
         )
         .expect("parse resolved refusal evidence");
-        assert_eq!(
-            resolved_refusal_manifest["click"]["status"],
-            "not_applicable"
-        );
+        assert_eq!(resolved_refusal_manifest["click"]["status"], "not_applicable");
         assert_eq!(
             resolved_refusal_manifest["click"]["classification"],
             "action_refused_before_dispatch"
@@ -2593,10 +2378,7 @@ mod tests {
                 "classification": STATE_SKIPPED_REFUSED,
             })
         );
-        assert_eq!(
-            resolved_refusal_manifest["before"]["state"]["status"],
-            "captured"
-        );
+        assert_eq!(resolved_refusal_manifest["before"]["state"]["status"], "captured");
         assert!(!resolved_refusal_turn.join("after_state.json").exists());
         assert!(!resolved_refusal_turn.join("app_state.json").exists());
         assert!(resolved_refusal_turn.join("after.png").exists());
@@ -2623,14 +2405,12 @@ mod tests {
             .copied()
             .filter(|file| !matches!(*file, "click.png" | "after_state.json" | "app_state.json"))
         {
-            std::fs::remove_file(resolved_refusal_turn.join(file))
-                .expect("remove resolved refusal fixture file");
+            std::fs::remove_file(resolved_refusal_turn.join(file)).expect("remove resolved refusal fixture file");
         }
         std::fs::remove_dir(&resolved_refusal_turn).expect("remove resolved refusal directory");
         for directory in [&refused_turn] {
             for file in files.iter().copied().filter(|file| *file != "click.png") {
-                std::fs::remove_file(directory.join(file))
-                    .expect("remove refused turn fixture file");
+                std::fs::remove_file(directory.join(file)).expect("remove refused turn fixture file");
             }
             std::fs::remove_dir(directory).expect("remove refused turn fixture directory");
         }
@@ -2639,11 +2419,8 @@ mod tests {
 
     #[test]
     fn stale_recording_generation_cannot_finalize_a_reserved_turn() {
-        let output_dir = std::env::temp_dir().join(format!(
-            "cua-recording-generation-{}-{}",
-            std::process::id(),
-            now_ms()
-        ));
+        let output_dir =
+            std::env::temp_dir().join(format!("cua-recording-generation-{}-{}", std::process::id(), now_ms()));
         let session = RecordingSession::new();
         {
             let mut inner = session.inner.lock().expect("recording lock");
@@ -2748,11 +2525,7 @@ mod tests {
         });
         let busy = run_state_hook(fast.clone(), None, Some(PID), budget);
         assert_eq!(busy.classification, Some("state_capture_busy"));
-        assert_eq!(
-            calls.load(Ordering::SeqCst),
-            0,
-            "no second walk of a hung app"
-        );
+        assert_eq!(calls.load(Ordering::SeqCst), 0, "no second walk of a hung app");
         // Another application is not blocked by the hung one.
         let other = run_state_hook(fast.clone(), None, Some(PID + 1), budget);
         assert!(other.bytes.is_some());
@@ -2798,10 +2571,7 @@ mod tests {
         let status = state_status(&capture, true);
         assert_eq!(status["status"], "captured");
         assert_eq!(status["attempts"], 2);
-        assert_eq!(
-            status["retried_after"],
-            serde_json::json!(["capture_failed"])
-        );
+        assert_eq!(status["retried_after"], serde_json::json!(["capture_failed"]));
     }
 
     #[test]
@@ -2821,10 +2591,7 @@ mod tests {
             Duration::from_millis(1),
         );
         assert!(capture.bytes.is_none());
-        assert_eq!(
-            calls.load(Ordering::SeqCst),
-            STATE_CAPTURE_MAX_ATTEMPTS as usize
-        );
+        assert_eq!(calls.load(Ordering::SeqCst), STATE_CAPTURE_MAX_ATTEMPTS as usize);
         let status = state_status(&capture, true);
         assert_eq!(status["status"], "unavailable");
         assert_eq!(status["classification"], "capture_failed");
@@ -2869,11 +2636,7 @@ mod tests {
         });
         let second = run_state_hook(fast.clone(), None, Some(PID), budget);
         assert_eq!(second.classification, Some("state_capture_busy"));
-        assert_eq!(
-            calls.load(Ordering::SeqCst),
-            0,
-            "one walk per app at a time"
-        );
+        assert_eq!(calls.load(Ordering::SeqCst), 0, "one walk per app at a time");
 
         release.send(()).unwrap();
         assert!(first.join().unwrap().bytes.is_some());
@@ -3003,10 +2766,9 @@ mod tests {
             )
             .expect("reserve turn");
         session.finish_turn(pending, "typed 'login hunter2-Secret now'");
-        let action: Value = serde_json::from_slice(
-            &std::fs::read(root.path().join("session/turn-00001/action.json")).unwrap(),
-        )
-        .unwrap();
+        let action: Value =
+            serde_json::from_slice(&std::fs::read(root.path().join("session/turn-00001/action.json")).unwrap())
+                .unwrap();
         assert_eq!(action["arguments"]["text"], "login [redacted] now");
         assert_eq!(action["result_summary"], "typed 'login [redacted] now'");
         assert_eq!(action["redacted"], true);
@@ -3021,10 +2783,9 @@ mod tests {
             )
             .unwrap();
         session.finish_turn(pending, "pressed");
-        let action: Value = serde_json::from_slice(
-            &std::fs::read(root.path().join("session/turn-00002/action.json")).unwrap(),
-        )
-        .unwrap();
+        let action: Value =
+            serde_json::from_slice(&std::fs::read(root.path().join("session/turn-00002/action.json")).unwrap())
+                .unwrap();
         assert!(action.get("redacted").is_none());
 
         // Stopping forgets the values.
@@ -3062,8 +2823,7 @@ mod tests {
         };
         write_turn_with_after(pending, after, "set", None, false).unwrap();
         let app_state: Value =
-            serde_json::from_slice(&std::fs::read(turn_dir.join("app_state.json")).unwrap())
-                .unwrap();
+            serde_json::from_slice(&std::fs::read(turn_dir.join("app_state.json")).unwrap()).unwrap();
         assert_eq!(app_state["value"], "[redacted]");
         assert_eq!(app_state["children"][0]["title"], "[redacted]");
 
@@ -3114,18 +2874,11 @@ mod tests {
         ] {
             assert!(!turn.join(private_artifact).exists(), "{private_artifact}");
         }
-        let evidence: Value = serde_json::from_slice(
-            &std::fs::read(turn.join("evidence.json")).expect("read private evidence"),
-        )
-        .expect("parse private evidence");
-        assert_eq!(
-            evidence["before"]["screenshot"]["classification"],
-            "privacy_suppressed"
-        );
-        assert_eq!(
-            evidence["after"]["screenshot"]["classification"],
-            "privacy_suppressed"
-        );
+        let evidence: Value =
+            serde_json::from_slice(&std::fs::read(turn.join("evidence.json")).expect("read private evidence"))
+                .expect("parse private evidence");
+        assert_eq!(evidence["before"]["screenshot"]["classification"], "privacy_suppressed");
+        assert_eq!(evidence["after"]["screenshot"]["classification"], "privacy_suppressed");
 
         for file in ["action.json", "evidence.json"] {
             std::fs::remove_file(turn.join(file)).expect("remove private turn artifact");
@@ -3158,15 +2911,11 @@ mod tests {
         let state = session.current_state();
         assert!(!state.enabled);
         assert!(state.last_video_path.is_none());
-        assert_eq!(
-            state.last_error.as_deref(),
-            Some("recorder did not finalize")
-        );
+        assert_eq!(state.last_error.as_deref(), Some("recorder did not finalize"));
 
-        let manifest: Value = serde_json::from_slice(
-            &std::fs::read(output_dir.join("session.json")).expect("read session manifest"),
-        )
-        .expect("parse session manifest");
+        let manifest: Value =
+            serde_json::from_slice(&std::fs::read(output_dir.join("session.json")).expect("read session manifest"))
+                .expect("parse session manifest");
         assert_eq!(manifest["video"]["present"], false);
         assert_eq!(manifest["video"]["error"], "recorder did not finalize");
         let _ = std::fs::remove_dir_all(output_dir);
@@ -3174,11 +2923,8 @@ mod tests {
 
     #[test]
     fn video_metadata_requires_finalized_nonempty_output() {
-        let output_dir = std::env::temp_dir().join(format!(
-            "cua-recording-metadata-{}-{}",
-            std::process::id(),
-            now_ms()
-        ));
+        let output_dir =
+            std::env::temp_dir().join(format!("cua-recording-metadata-{}-{}", std::process::id(), now_ms()));
         std::fs::create_dir_all(&output_dir).expect("create video metadata test directory");
         let path = output_dir.join("recording.mp4");
         std::fs::write(&path, b"video").expect("write video fixture");
@@ -3216,11 +2962,7 @@ mod tests {
         let output_dir = root.path().join("owned");
         let session = RecordingSession::new();
         session
-            .start(
-                output_dir.to_str().expect("utf-8 output dir"),
-                false,
-                Some("owner"),
-            )
+            .start(output_dir.to_str().expect("utf-8 output dir"), false, Some("owner"))
             .expect("start an owned recording");
 
         // Avoid the (pid 1, window 2) target whose screenshot phase another test counts.
@@ -3261,8 +3003,7 @@ mod tests {
         session.stop(StopBy::Anyone).expect("stop owned recording");
 
         let action: Value = serde_json::from_slice(
-            &std::fs::read(output_dir.join("turn-00001").join("action.json"))
-                .expect("read the owner's turn"),
+            &std::fs::read(output_dir.join("turn-00001").join("action.json")).expect("read the owner's turn"),
         )
         .expect("parse action.json");
         assert_eq!(action["tool"], "click");
@@ -3284,10 +3025,8 @@ mod tests {
         let latest = now_ms();
 
         let read_manifest = || -> Value {
-            serde_json::from_slice(
-                &std::fs::read(output_dir.join("session.json")).expect("read session manifest"),
-            )
-            .expect("parse session manifest")
+            serde_json::from_slice(&std::fs::read(output_dir.join("session.json")).expect("read session manifest"))
+                .expect("parse session manifest")
         };
         let started = read_manifest();
         let started_at_ms = started["started_at_unix_ms"]
@@ -3357,9 +3096,7 @@ mod tests {
             )
             .expect("a named session on the owning transport reserves a turn");
         session.finish_turn(pending, "clicked");
-        session
-            .stop(StopBy::Anyone)
-            .expect("stop transport-owned recording");
+        session.stop(StopBy::Anyone).expect("stop transport-owned recording");
 
         assert!(output_dir.join("turn-00001").join("action.json").exists());
         assert!(!output_dir.join("turn-00002").exists());
@@ -3388,9 +3125,7 @@ mod tests {
                 .expect("an anonymous recording records every caller");
             session.finish_turn(pending, "clicked");
         }
-        session
-            .stop(StopBy::Anyone)
-            .expect("stop anonymous recording");
+        session.stop(StopBy::Anyone).expect("stop anonymous recording");
 
         assert!(output_dir.join("turn-00001").join("action.json").exists());
         assert!(output_dir.join("turn-00002").join("action.json").exists());

@@ -82,9 +82,7 @@ pub fn hover_key(cursor_id: &str) -> String {
 }
 
 pub fn clamp_dwell(dwell_ms: Option<u64>) -> u64 {
-    dwell_ms
-        .unwrap_or(DEFAULT_HOVER_DWELL_MS)
-        .clamp(50, MAX_HOVER_DWELL_MS)
+    dwell_ms.unwrap_or(DEFAULT_HOVER_DWELL_MS).clamp(50, MAX_HOVER_DWELL_MS)
 }
 
 fn core_pointer_position(display: *mut x11::xlib::Display) -> Option<(i32, i32)> {
@@ -190,15 +188,7 @@ fn dwell_and_observe(
         sleep(HOVER_POLL.min(dwell - waited));
     }
     let dwelled_ms = started.elapsed().as_millis() as u64;
-    let effect = pointer_effect(
-        display,
-        saved_focus,
-        before_pixels,
-        popups_before,
-        foreign_before,
-        x,
-        y,
-    );
+    let effect = pointer_effect(display, saved_focus, before_pixels, popups_before, foreign_before, x, y);
     let popups = effect
         .popups
         .iter()
@@ -216,10 +206,7 @@ fn dwell_and_observe(
 /// master pointer. The user's pointer, focus and stacking are not touched.
 /// Refuses (typed [`TargetOccluded`] / [`PointOutsideWindow`]) when another
 /// toplevel covers the point or the point is outside the window.
-pub fn send_virtual_pointer_hover(
-    cursor_id: &str,
-    hover: &VirtualPointerHover,
-) -> Result<HoverObservation> {
+pub fn send_virtual_pointer_hover(cursor_id: &str, hover: &VirtualPointerHover) -> Result<HoverObservation> {
     let key = hover_key(cursor_id);
     let _op = mpx_op_guard(&key);
     let display = open_display()?;
@@ -236,11 +223,7 @@ pub fn send_virtual_pointer_hover(
         // Baselines come before ANY motion: the approach below can already
         // reveal a hover-only control.
         let popups_before = mapped_popups(display);
-        let foreign_before = foreign_toplevel_under(
-            crate::x11::window_pid(hover.target_window),
-            hover.x,
-            hover.y,
-        );
+        let foreign_before = foreign_toplevel_under(crate::x11::window_pid(hover.target_window), hover.x, hover.y);
         let before = root_region_pixels(hover.x, hover.y);
         // A crossing and a motion inside the widget are both needed: GTK arms
         // its tooltip timer on motion after the enter.
@@ -286,11 +269,7 @@ pub fn send_real_pointer_hover(hover: &VirtualPointerHover) -> Result<HoverObser
     let core_before = core_pointer_position(display);
     let result = (|| -> Result<HoverObservation> {
         let popups_before = mapped_popups(display);
-        let foreign_before = foreign_toplevel_under(
-            crate::x11::window_pid(hover.target_window),
-            hover.x,
-            hover.y,
-        );
+        let foreign_before = foreign_toplevel_under(crate::x11::window_pid(hover.target_window), hover.x, hover.y);
         let before = root_region_pixels(hover.x, hover.y);
         let (nx, ny) = (
             hover.x + if hover.x > 3 { -3 } else { 3 },

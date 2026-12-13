@@ -44,8 +44,8 @@ impl BrowserJs {
         expected_pid: i32,
         window_id: u32,
     ) -> anyhow::Result<String> {
-        let app_name = app_name_for_bundle(bundle_id)
-            .ok_or_else(|| anyhow::anyhow!("Unsupported browser bundle: {bundle_id}"))?;
+        let app_name =
+            app_name_for_bundle(bundle_id).ok_or_else(|| anyhow::anyhow!("Unsupported browser bundle: {bundle_id}"))?;
 
         crate::apple_events::ensure_permitted(bundle_id, app_name)
             .map_err(|r| anyhow::anyhow!("{}: {}", r.code, r.reason))?;
@@ -163,12 +163,7 @@ fn ensure_applescript_process_identity_in(
     Ok(())
 }
 
-fn chromium_window_script(
-    app_name: &str,
-    target: &NativeWindowTarget,
-    escaped_js: &str,
-    window_id: u32,
-) -> String {
+fn chromium_window_script(app_name: &str, target: &NativeWindowTarget, escaped_js: &str, window_id: u32) -> String {
     let left = rounded_i64(target.bounds.x);
     let top = rounded_i64(target.bounds.y);
     let right = rounded_i64(target.bounds.x + target.bounds.width);
@@ -263,11 +258,9 @@ pub async fn run_osascript(script: &str) -> anyhow::Result<String> {
         Duration::from_secs(15),
         // A `tell application` of a browser that is not running starts it
         // with osascript's environment; never hand it the driver's.
-        crate::apps::launch_env::isolate_async_command(&mut tokio::process::Command::new(
-            "/usr/bin/osascript",
-        ))
-        .arg(&path)
-        .output(),
+        crate::apps::launch_env::isolate_async_command(&mut tokio::process::Command::new("/usr/bin/osascript"))
+            .arg(&path)
+            .output(),
     )
     .await
     .context("osascript timed out after 15s")?
@@ -290,21 +283,15 @@ pub async fn run_osascript(script: &str) -> anyhow::Result<String> {
         anyhow::bail!("osascript error: {msg}");
     }
 
-    Ok(String::from_utf8_lossy(&out.stdout)
-        .trim_end_matches('\n')
-        .to_owned())
+    Ok(String::from_utf8_lossy(&out.stdout).trim_end_matches('\n').to_owned())
 }
 
 fn rand_u64() -> u64 {
     use std::time::{SystemTime, UNIX_EPOCH};
-    let t = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or_default();
+    let t = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default();
     // Mix in thread id for uniqueness.
     let tid = std::thread::current().id();
-    t.subsec_nanos() as u64
-        ^ t.as_secs().wrapping_mul(6364136223846793005)
-        ^ format!("{tid:?}").len() as u64
+    t.subsec_nanos() as u64 ^ t.as_secs().wrapping_mul(6364136223846793005) ^ format!("{tid:?}").len() as u64
 }
 
 #[cfg(test)]
@@ -338,50 +325,35 @@ mod tests {
 
     #[test]
     fn applescript_process_identity_refuses_same_bundle_ambiguity() {
-        let error =
-            ensure_applescript_process_identity_in("com.google.Chrome", 4242, &[4242, 9001])
-                .unwrap_err();
-        assert!(error
-            .to_string()
-            .contains("browser_applescript_process_ambiguous"));
+        let error = ensure_applescript_process_identity_in("com.google.Chrome", 4242, &[4242, 9001]).unwrap_err();
+        assert!(error.to_string().contains("browser_applescript_process_ambiguous"));
     }
 
     #[test]
     fn applescript_process_identity_refuses_missing_requested_instance() {
-        let error =
-            ensure_applescript_process_identity_in("com.google.Chrome", 4242, &[9001]).unwrap_err();
+        let error = ensure_applescript_process_identity_in("com.google.Chrome", 4242, &[9001]).unwrap_err();
         assert!(error.to_string().contains("browser_process_not_running"));
     }
 
     #[test]
     fn chromium_script_matches_window_bounds_and_same_bounds_ordinal() {
-        let script = chromium_window_script(
-            "Google Chrome",
-            &target("", 2),
-            "\"window.location.href\"",
-            27655,
-        );
+        let script = chromium_window_script("Google Chrome", &target("", 2), "\"window.location.href\"", 27655);
 
         assert!(script.contains("item 1 of candidateBounds is 22"));
         assert!(script.contains("item 2 of candidateBounds is 55"));
         assert!(script.contains("item 3 of candidateBounds is 1222"));
         assert!(script.contains("item 4 of candidateBounds is 884"));
         assert!(script.contains("if matchingBoundsSeen is 2"));
-        assert!(
-            script.contains("No Google Chrome AppleScript window matched native window_id 27655")
-        );
+        assert!(script.contains("No Google Chrome AppleScript window matched native window_id 27655"));
     }
 
     #[test]
     fn chromium_script_does_not_fall_back_to_front_window_or_empty_title_match() {
-        let script =
-            chromium_window_script("Google Chrome", &target("", 0), "\"document.title\"", 27655);
+        let script = chromium_window_script("Google Chrome", &target("", 0), "\"document.title\"", 27655);
 
         assert!(!script.contains("front window"));
         assert!(!script.contains("contains \"\""));
-        assert!(script.contains(
-            "error \"No Google Chrome AppleScript window matched native window_id 27655\""
-        ));
+        assert!(script.contains("error \"No Google Chrome AppleScript window matched native window_id 27655\""));
     }
 
     #[test]

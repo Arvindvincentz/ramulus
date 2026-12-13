@@ -12,11 +12,7 @@ fn video_uses_the_nested_session_created_after_registration() {
     let _registry = ramulus_computer_linux::register_tools();
     let directory = tempfile::tempdir().unwrap();
     let compositor = directory.path().join("compositor");
-    std::fs::write(
-        &compositor,
-        "#!/bin/sh\n: > \"$XDG_RUNTIME_DIR/wayland-1\"\n",
-    )
-    .unwrap();
+    std::fs::write(&compositor, "#!/bin/sh\n: > \"$XDG_RUNTIME_DIR/wayland-1\"\n").unwrap();
     std::fs::set_permissions(&compositor, std::fs::Permissions::from_mode(0o700)).unwrap();
     std::env::set_var("XDG_RUNTIME_DIR", directory.path());
     std::env::set_var(

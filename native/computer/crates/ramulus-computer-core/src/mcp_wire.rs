@@ -32,10 +32,7 @@ impl ProtocolSession {
                 // Preserve the historical permissive initialize params contract.
                 self.legacy_initialized = true;
             } else if !self.legacy_initialized {
-                return Err(invalid_params(
-                    req,
-                    "Missing required per-request MCP metadata",
-                ));
+                return Err(invalid_params(req, "Missing required per-request MCP metadata"));
             }
         }
         Ok(era)
@@ -56,9 +53,8 @@ fn valid_request_id(req: &Request) -> bool {
 /// Stdio adapters additionally use `ProtocolSession` to reject absent metadata.
 pub fn classify_request(req: &Request) -> Result<ProtocolEra, Response> {
     let meta = req.params.as_ref().and_then(|params| params.get("_meta"));
-    let modern_keys_present = meta.is_some_and(|meta| {
-        meta.get(PROTOCOL_VERSION_KEY).is_some() || meta.get(CLIENT_CAPABILITIES_KEY).is_some()
-    });
+    let modern_keys_present = meta
+        .is_some_and(|meta| meta.get(PROTOCOL_VERSION_KEY).is_some() || meta.get(CLIENT_CAPABILITIES_KEY).is_some());
     if !modern_keys_present && req.method != "server/discover" {
         if meta.is_some_and(|meta| !meta.is_object()) {
             return Err(invalid_params(req, "MCP _meta must be an object"));
@@ -66,11 +62,7 @@ pub fn classify_request(req: &Request) -> Result<ProtocolEra, Response> {
         return Ok(ProtocolEra::Legacy);
     }
     if req.jsonrpc != "2.0" || !valid_request_id(req) {
-        return Err(Response::error(
-            Value::Null,
-            -32600,
-            "Invalid JSON-RPC request",
-        ));
+        return Err(Response::error(Value::Null, -32600, "Invalid JSON-RPC request"));
     }
     if !req.params.as_ref().is_some_and(Value::is_object) {
         return Err(invalid_params(req, "MCP params must be an object"));
@@ -133,10 +125,7 @@ pub fn finish_response(era: ProtocolEra, method: &str, mut response: Response) -
                 }
                 meta["io.modelcontextprotocol/serverInfo"] =
                     json!({"name": "ramulus-computer", "version": env!("CARGO_PKG_VERSION")});
-                if method == "server/discover"
-                    || method.ends_with("/list")
-                    || method.ends_with("/read")
-                {
+                if method == "server/discover" || method.ends_with("/list") || method.ends_with("/read") {
                     result.insert("ttlMs".into(), json!(0));
                     result.insert("cacheScope".into(), json!("private"));
                 }
@@ -147,12 +136,7 @@ pub fn finish_response(era: ProtocolEra, method: &str, mut response: Response) -
 }
 
 /// Reject malformed calls and modern unknown tools before any tool invocation.
-pub fn validate_tool_call(
-    req: &Request,
-    id: Value,
-    era: ProtocolEra,
-    inventory: &Value,
-) -> Result<(), Response> {
+pub fn validate_tool_call(req: &Request, id: Value, era: ProtocolEra, inventory: &Value) -> Result<(), Response> {
     if req.method != "tools/call" {
         return Ok(());
     }
@@ -160,11 +144,7 @@ pub fn validate_tool_call(
         .tool_call()
         .map_err(|error| Response::error(id.clone(), -32602, format!("Invalid params: {error}")))?;
     if !call.args.is_object() {
-        return Err(Response::error(
-            id,
-            -32602,
-            "Tool arguments must be an object",
-        ));
+        return Err(Response::error(id, -32602, "Tool arguments must be an object"));
     }
     if era == ProtocolEra::Modern
         && !inventory["tools"].as_array().is_some_and(|tools| {
@@ -173,11 +153,7 @@ pub fn validate_tool_call(
                 .any(|tool| tool["name"].as_str() == Some(call.name.as_str()))
         })
     {
-        return Err(Response::error(
-            id,
-            -32602,
-            format!("Unknown tool: {}", call.name),
-        ));
+        return Err(Response::error(id, -32602, format!("Unknown tool: {}", call.name)));
     }
     Ok(())
 }
@@ -209,8 +185,7 @@ mod tests {
             json!({PROTOCOL_VERSION_KEY: MODERN_PROTOCOL_VERSION}),
             json!({PROTOCOL_VERSION_KEY: MODERN_PROTOCOL_VERSION, CLIENT_CAPABILITIES_KEY: []}),
         ] {
-            let error = serde_json::to_value(session.validate(&request("ping", meta)).unwrap_err())
-                .unwrap();
+            let error = serde_json::to_value(session.validate(&request("ping", meta)).unwrap_err()).unwrap();
             assert_eq!(error["error"]["code"], -32602);
         }
         let error = serde_json::to_value(
@@ -242,10 +217,7 @@ mod tests {
         );
         assert_eq!(session.validate(&legacy).unwrap(), ProtocolEra::Legacy);
         assert!(session
-            .validate(&request(
-                "ping",
-                json!({PROTOCOL_VERSION_KEY: MODERN_PROTOCOL_VERSION})
-            ))
+            .validate(&request("ping", json!({PROTOCOL_VERSION_KEY: MODERN_PROTOCOL_VERSION})))
             .is_err());
 
         // Namespaced per-request negotiation belongs only to the modern
@@ -283,10 +255,7 @@ mod tests {
         );
         let result = serde_json::to_value(response).unwrap()["result"].clone();
         assert_eq!(result["resultType"], "complete");
-        assert_eq!(
-            result["supportedVersions"],
-            json!([MODERN_PROTOCOL_VERSION])
-        );
+        assert_eq!(result["supportedVersions"], json!([MODERN_PROTOCOL_VERSION]));
         assert_eq!(result["ttlMs"], 0);
         assert_eq!(result["cacheScope"], "private");
         assert_eq!(
@@ -298,10 +267,7 @@ mod tests {
         let response = finish_response(
             ProtocolEra::Modern,
             "tools/call",
-            Response::ok(
-                json!(1),
-                json!({"content": [], "structuredContent": structured}),
-            ),
+            Response::ok(json!(1), json!({"content": [], "structuredContent": structured})),
         );
         let result = serde_json::to_value(response).unwrap()["result"].clone();
         assert_eq!(result["structuredContent"], structured);

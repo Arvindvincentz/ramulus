@@ -18,8 +18,8 @@ static SET_WINDOW_FRAME_DEF: std::sync::OnceLock<ToolDef> = std::sync::OnceLock:
 impl Tool for SetWindowFrameTool {
     fn def(&self) -> &ToolDef {
         SET_WINDOW_FRAME_DEF.get_or_init(|| {
-            let contract = ramulus_computer_contract::tool_contract("set_window_frame")
-                .expect("set_window_frame contract");
+            let contract =
+                ramulus_computer_contract::tool_contract("set_window_frame").expect("set_window_frame contract");
             ToolDef {
                 name: contract.name,
                 description: contract.description,
@@ -35,8 +35,8 @@ impl Tool for SetWindowFrameTool {
     async fn invoke(&self, args: Value) -> ToolResult {
         use ramulus_computer_contract::SetWindowFrameInput;
         use ramulus_computer_core::action_record::{
-            effect_from_value_readback, ActionEvidence, ActionExecutionRecord, ActionTransport,
-            ActualDelivery, EvidenceKind, RequestedDelivery,
+            effect_from_value_readback, ActionEvidence, ActionExecutionRecord, ActionTransport, ActualDelivery,
+            EvidenceKind, RequestedDelivery,
         };
 
         let input: SetWindowFrameInput =
@@ -50,10 +50,7 @@ impl Tool for SetWindowFrameTool {
             );
         }
         let values = [input.x, input.y, input.width, input.height];
-        if values.iter().any(|value| !value.is_finite())
-            || input.width <= 0.0
-            || input.height <= 0.0
-        {
+        if values.iter().any(|value| !value.is_finite()) || input.width <= 0.0 || input.height <= 0.0 {
             return ToolResult::error(
                 "set_window_frame: x/y must be finite and width/height must be finite positive numbers",
             );
@@ -98,10 +95,8 @@ impl Tool for SetWindowFrameTool {
                 .find(|window| window.xid == window_id)
                 .map(|window| (window.x, window.y, window.width, window.height));
             let (observed, confirmed, mutation_error) =
-                crate::x11::set_window_frame(window_id, pid, x, y, width, height)
-                    .map_err(|error| error.to_string())?;
-            let observed_frame =
-                observed.map(|window| (window.x, window.y, window.width, window.height));
+                crate::x11::set_window_frame(window_id, pid, x, y, width, height).map_err(|error| error.to_string())?;
+            let observed_frame = observed.map(|window| (window.x, window.y, window.width, window.height));
             let changed = observed_frame.is_some_and(|observed| before != Some(observed));
             Ok::<_, String>((observed_frame, confirmed, changed, mutation_error))
         })
@@ -110,9 +105,7 @@ impl Tool for SetWindowFrameTool {
             Ok(Ok(outcome)) => outcome,
             Ok(Err(error)) => return ToolResult::error(format!("set_window_frame: {error}")),
             Err(error) => {
-                return ToolResult::error(format!(
-                    "set_window_frame: blocking task failed: {error}"
-                ));
+                return ToolResult::error(format!("set_window_frame: blocking task failed: {error}"));
             }
         };
         let effect = effect_from_value_readback(confirmed, changed, observed.is_some());

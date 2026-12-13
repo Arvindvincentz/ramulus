@@ -135,10 +135,7 @@ mod tests {
 
     #[test]
     fn labelled_button_is_rich() {
-        assert_eq!(
-            classify(Some(&hit("AXButton")), Some(&RICH), WIN),
-            TargetClass::Rich
-        );
+        assert_eq!(classify(Some(&hit("AXButton")), Some(&RICH), WIN), TargetClass::Rich);
     }
 
     #[test]
@@ -165,18 +162,12 @@ mod tests {
             elements: 6,
             thin_frames: 0,
         };
-        assert_eq!(
-            classify(Some(&hit("AXButton")), Some(&small), WIN),
-            TargetClass::Sparse
-        );
+        assert_eq!(classify(Some(&hit("AXButton")), Some(&small), WIN), TargetClass::Sparse);
         let thin = TreeStats {
             elements: 50,
             thin_frames: 40,
         };
-        assert_eq!(
-            classify(Some(&hit("AXButton")), Some(&thin), WIN),
-            TargetClass::Sparse
-        );
+        assert_eq!(classify(Some(&hit("AXButton")), Some(&thin), WIN), TargetClass::Sparse);
     }
 
     #[test]

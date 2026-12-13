@@ -6,8 +6,8 @@ use core_foundation::base::{CFRelease, CFTypeRef};
 use ramulus_computer_contract::InvokeMenuInput;
 use ramulus_computer_core::{
     action_record::{
-        ActionEffect, ActionEvidence, ActionExecutionRecord, ActionTransport, ActualDelivery,
-        EvidenceKind, RequestedDelivery,
+        ActionEffect, ActionEvidence, ActionExecutionRecord, ActionTransport, ActualDelivery, EvidenceKind,
+        RequestedDelivery,
     },
     protocol::ToolResult,
     tool::{Tool, ToolDef},
@@ -22,10 +22,9 @@ use std::{
 };
 
 use crate::ax::bindings::{
-    ax_get_window_id, copy_action_names, copy_ax_windows, copy_ax_windows_including,
-    copy_bool_attr, copy_children, copy_element_attr, copy_string_attr, kAXErrorSuccess,
-    perform_action, set_bool_attr_true, AXUIElementCreateApplication, AXUIElementRef,
-    AXUIElementSetMessagingTimeout,
+    ax_get_window_id, copy_action_names, copy_ax_windows, copy_ax_windows_including, copy_bool_attr, copy_children,
+    copy_element_attr, copy_string_attr, kAXErrorSuccess, perform_action, set_bool_attr_true,
+    AXUIElementCreateApplication, AXUIElementRef, AXUIElementSetMessagingTimeout,
 };
 
 /// `invoke_menu` opens closed menus on purpose (that is its job), so the
@@ -57,8 +56,7 @@ static DEF: std::sync::OnceLock<ToolDef> = std::sync::OnceLock::new();
 
 fn def() -> &'static ToolDef {
     DEF.get_or_init(|| {
-        let contract =
-            ramulus_computer_contract::tool_contract("invoke_menu").expect("invoke_menu contract");
+        let contract = ramulus_computer_contract::tool_contract("invoke_menu").expect("invoke_menu contract");
         ToolDef {
             name: contract.name,
             description: contract.description,
@@ -181,15 +179,10 @@ fn missing_segment_error(depth: usize, prefix: &[String], titles: &[String]) -> 
     } else {
         String::new()
     };
-    format!(
-        "invoke_menu: path segment {depth} \"{wanted}\" was not found {location}. Items there: {listed}{more}"
-    )
+    format!("invoke_menu: path segment {depth} \"{wanted}\" was not found {location}. Items there: {listed}{more}")
 }
 
-unsafe fn resolve_exact_prefix(
-    menu_bar: AXUIElementRef,
-    prefix: &[String],
-) -> Result<AXUIElementRef, String> {
+unsafe fn resolve_exact_prefix(menu_bar: AXUIElementRef, prefix: &[String]) -> Result<AXUIElementRef, String> {
     let mut current = menu_bar;
     let mut owns_current = false;
 
@@ -234,12 +227,7 @@ unsafe fn resolve_exact_prefix(
 /// AXCancel on that item's menu (which also ends its submenus), and read the
 /// result back from WindowServer's window list. Menu windows in
 /// `menus_before` were on screen before this call and do not count.
-unsafe fn close_opened_menu(
-    app: AXUIElementRef,
-    pid: i32,
-    top: &str,
-    menus_before: &[u32],
-) -> Option<bool> {
+unsafe fn close_opened_menu(app: AXUIElementRef, pid: i32, top: &str, menus_before: &[u32]) -> Option<bool> {
     // An action that reported an error can still open its menu a moment
     // later; give it the same settle time as a hop before looking.
     std::thread::sleep(Duration::from_millis(80));
@@ -318,9 +306,8 @@ unsafe fn invoke_path(pid: i32, path: &[String]) -> Result<(), String> {
                 return Err(format!("invoke_menu: path segment {depth} is disabled"));
             }
             let actions = copy_action_names(target);
-            let action = choose_action(&actions, depth + 1 == path.len()).ok_or_else(|| {
-                format!("invoke_menu: path segment {depth} has no usable native menu action")
-            });
+            let action = choose_action(&actions, depth + 1 == path.len())
+                .ok_or_else(|| format!("invoke_menu: path segment {depth} has no usable native menu action"));
             let action = match action {
                 Ok(action) => action,
                 Err(error) => {
@@ -381,10 +368,7 @@ fn live_frontmost_pid(pid: i32, window_id: u32) -> Option<i32> {
 fn live_frontmost_app() -> Option<i32> {
     crate::windows::visible_windows()
         .into_iter()
-        .find(|window| {
-            crate::input::skylight::front_process_matches(window.pid, window.window_id)
-                == Some(true)
-        })
+        .find(|window| crate::input::skylight::front_process_matches(window.pid, window.window_id) == Some(true))
         .map(|window| window.pid)
 }
 
@@ -437,22 +421,17 @@ fn focus_ax_window_with_thread_affinity(pid: i32, window_id: u32) -> Result<(), 
     // An embedded driver targeting its own window must raise it on AppKit's
     // main queue; see `ax::main_thread`. Only the AX mutation moves there; the
     // blocking worker keeps readiness polling and menu traversal.
-    crate::ax::main_thread::run_ax_mutation(pid, MAIN_QUEUE_TIMEOUT, move || {
-        focus_ax_window(pid, window_id)
-    })
-    .unwrap_or_else(|error| {
-        Err(format!(
-            "invoke_menu: failed waiting for the embedded host window on the AppKit main queue: {error}"
-        ))
-    })
+    crate::ax::main_thread::run_ax_mutation(pid, MAIN_QUEUE_TIMEOUT, move || focus_ax_window(pid, window_id))
+        .unwrap_or_else(|error| {
+            Err(format!(
+                "invoke_menu: failed waiting for the embedded host window on the AppKit main queue: {error}"
+            ))
+        })
 }
 
 fn focus_exact_window(pid: i32, window_id: u32) -> Result<(), String> {
     let native_key_requested = crate::input::skylight::make_exact_window_key(pid, window_id);
-    if !native_key_requested
-        && live_frontmost_pid(pid, window_id) != Some(pid)
-        && !crate::apps::activate_pid(pid)
-    {
+    if !native_key_requested && live_frontmost_pid(pid, window_id) != Some(pid) && !crate::apps::activate_pid(pid) {
         return Err("invoke_menu: target application could not be activated".into());
     }
     if !native_key_requested {
@@ -669,8 +648,7 @@ struct PressedItem {
 /// shortcut in every language.
 unsafe fn item_is_save(item: AXUIElementRef) -> bool {
     copy_string_attr(item, "AXMenuItemCmdChar").is_some_and(|ch| ch.eq_ignore_ascii_case("s"))
-        && crate::ax::bindings::copy_number_attr(item, "AXMenuItemCmdModifiers").unwrap_or(0.0)
-            == 0.0
+        && crate::ax::bindings::copy_number_attr(item, "AXMenuItemCmdModifiers").unwrap_or(0.0) == 0.0
 }
 
 /// How long a disabled item gets to enable after its window becomes key, and
@@ -680,11 +658,7 @@ const ENABLE_POLL: Duration = Duration::from_millis(40);
 
 /// AppKit resolves document menus against its key/main window, not the ID
 /// supplied by a caller. Unknown or sibling context must fail before lookup.
-fn require_menu_window(
-    requested: u32,
-    focused: Option<u32>,
-    main: Option<u32>,
-) -> Result<(), BackgroundPressError> {
+fn require_menu_window(requested: u32, focused: Option<u32>, main: Option<u32>) -> Result<(), BackgroundPressError> {
     if focused == Some(requested) && main == Some(requested) {
         Ok(())
     } else {
@@ -712,10 +686,7 @@ unsafe fn menu_window_is_key(pid: i32, window_id: u32) -> bool {
     bound
 }
 
-unsafe fn require_live_menu_window(
-    app: AXUIElementRef,
-    requested: u32,
-) -> Result<(), BackgroundPressError> {
+unsafe fn require_live_menu_window(app: AXUIElementRef, requested: u32) -> Result<(), BackgroundPressError> {
     let read = |name| {
         let window = copy_element_attr(app, name)?;
         let id = ax_get_window_id(window);
@@ -815,9 +786,8 @@ unsafe fn invoke_path_in_background(
     }
     let menu_bar = copy_element_attr(app, "AXMenuBar");
     CFRelease(app as CFTypeRef);
-    let menu_bar = menu_bar.ok_or_else(|| {
-        BackgroundPressError::Other("invoke_menu: target exposes no AXMenuBar".to_owned())
-    })?;
+    let menu_bar =
+        menu_bar.ok_or_else(|| BackgroundPressError::Other("invoke_menu: target exposes no AXMenuBar".to_owned()))?;
     set_messaging_timeout(menu_bar);
     let target = resolve_exact_prefix(menu_bar, path);
     CFRelease(menu_bar as CFTypeRef);
@@ -997,9 +967,8 @@ unsafe fn press_in_opened_menus(
     // Resolve from the live app root for every hop: opening a menu can
     // replace its AX objects.
     let resolve = |prefix: &[String]| -> Result<AXUIElementRef, BackgroundPressError> {
-        let menu_bar = copy_element_attr(app, "AXMenuBar").ok_or_else(|| {
-            BackgroundPressError::Other("invoke_menu: target exposes no AXMenuBar".to_owned())
-        })?;
+        let menu_bar = copy_element_attr(app, "AXMenuBar")
+            .ok_or_else(|| BackgroundPressError::Other("invoke_menu: target exposes no AXMenuBar".to_owned()))?;
         set_messaging_timeout(menu_bar);
         let item = resolve_exact_prefix(menu_bar, prefix);
         CFRelease(menu_bar as CFTypeRef);
@@ -1079,8 +1048,7 @@ fn document_path_of_window(pid: i32, window_id: u32) -> Option<std::path::PathBu
             CFRelease(window as CFTypeRef);
         }
         CFRelease(app as CFTypeRef);
-        url.as_deref()
-            .and_then(crate::apple_events::file_url_to_path)
+        url.as_deref().and_then(crate::apple_events::file_url_to_path)
     }
 }
 
@@ -1130,9 +1098,7 @@ pub(super) async fn run_in_background(
         .await
         .ok()
         .flatten();
-    let before = document
-        .as_deref()
-        .and_then(crate::apple_events::modified_time);
+    let before = document.as_deref().and_then(crate::apple_events::modified_time);
     let press_path = path.clone();
     let outcome = run_admitted(mutation.clone(), move |admission| {
         let _key_focus = crate::key_focus_guard::protect(pid);
@@ -1145,9 +1111,7 @@ pub(super) async fn run_in_background(
         } else {
             None
         };
-        let result = unsafe {
-            invoke_path_in_background(pid, window_id, &press_path, admission, &mut menu_left_open)
-        };
+        let result = unsafe { invoke_path_in_background(pid, window_id, &press_path, admission, &mut menu_left_open) };
         if let Some(scope) = scope {
             let posted = scope.posted_records();
             if result.is_ok() {
@@ -1223,14 +1187,10 @@ pub(super) async fn run_in_background(
                  action"
             },
         ),
-        Ok(Err(BackgroundPressError::Disabled {
-            is_save: true,
-            message,
-        })) if document.is_some() => {
+        Ok(Err(BackgroundPressError::Disabled { is_save: true, message })) if document.is_some() => {
             let file = document.expect("checked");
             let bundle_id = crate::apps::bundle_id_for_pid(pid).unwrap_or_default();
-            let app_name =
-                crate::apps::get_app_name_for_pid(pid).unwrap_or_else(|| "the app".into());
+            let app_name = crate::apps::get_app_name_for_pid(pid).unwrap_or_else(|| "the app".into());
             let save_file = file.clone();
             let save_app = app_name.clone();
             let saved = tokio::task::spawn_blocking(move || {
@@ -1330,21 +1290,14 @@ fn warn_menu_may_be_open(result: &mut ToolResult, top: &str) {
             .insert(0, ramulus_computer_core::protocol::Content::text(warning)),
     }
     if result.action_record.is_none() {
-        let data = result
-            .structured_content
-            .get_or_insert_with(|| serde_json::json!({}));
+        let data = result.structured_content.get_or_insert_with(|| serde_json::json!({}));
         if data.is_object() {
             data["menu_may_be_open"] = serde_json::json!(true);
         }
     }
 }
 
-fn background_success(
-    text: String,
-    effect: ActionEffect,
-    transport: ActionTransport,
-    detail: &str,
-) -> ToolResult {
+fn background_success(text: String, effect: ActionEffect, transport: ActionTransport, detail: &str) -> ToolResult {
     // A confirmed result rests on a readback of the effect (the file on disk
     // or the app's own saved state), not on the AX return code.
     let kind = if matches!(effect, ActionEffect::Confirmed) {
@@ -1383,11 +1336,10 @@ impl Tool for InvokeMenuTool {
         let mut args = args;
         super::default_window_for_pid(&mut args);
         let prompt = ramulus_computer_core::security_prompt::PromptInput::from_args(&args);
-        let input: InvokeMenuInput =
-            match ramulus_computer_core::tool_args::parse_typed_input("invoke_menu", args) {
-                Ok(input) => input,
-                Err(result) => return result,
-            };
+        let input: InvokeMenuInput = match ramulus_computer_core::tool_args::parse_typed_input("invoke_menu", args) {
+            Ok(input) => input,
+            Err(result) => return result,
+        };
         let path = match normalized_path(input.path) {
             Ok(path) => path,
             Err(error) => return refusal(error),
@@ -1414,12 +1366,8 @@ impl Tool for InvokeMenuTool {
         // raising its window. When macOS keeps the item unavailable to a
         // background app, refuse and say so instead of activating it.
         let (app_in_front, route) = tokio::task::spawn_blocking(move || {
-            let app_in_front =
-                live_frontmost_app().or_else(crate::apps::frontmost_pid) == Some(pid);
-            let route = menu_route(
-                app_in_front,
-                crate::windows::window_on_current_space_by_id(window_id),
-            );
+            let app_in_front = live_frontmost_app().or_else(crate::apps::frontmost_pid) == Some(pid);
+            let route = menu_route(app_in_front, crate::windows::window_on_current_space_by_id(window_id));
             (app_in_front, route)
         })
         .await
@@ -1430,28 +1378,19 @@ impl Tool for InvokeMenuTool {
 
         let outcome = tokio::task::spawn_blocking(move || {
             let prior_frontmost = live_frontmost_app().or_else(crate::apps::frontmost_pid);
-            let prior_frontmost_window = prior_frontmost.and_then(|prior| {
-                crate::ax::bindings::focused_window_id_of_pid(prior).map(|window| window.own)
-            });
+            let prior_frontmost_window = prior_frontmost
+                .and_then(|prior| crate::ax::bindings::focused_window_id_of_pid(prior).map(|window| window.own));
             let needs_activation = prior_frontmost != Some(pid);
 
-            let result = focus_exact_window(pid, window_id)
-                .and_then(|()| unsafe { invoke_path(pid, &path) });
+            let result = focus_exact_window(pid, window_id).and_then(|()| unsafe { invoke_path(pid, &path) });
 
             // Restore the exact prior key window when one was observable,
             // including across applications. Falling back to app activation
             // preserves the previous behavior for apps without an AX window.
             if let Some(prior_pid) = prior_frontmost {
-                if restores_prior_window(
-                    prior_pid,
-                    prior_frontmost_window,
-                    pid,
-                    window_id,
-                    result.is_ok(),
-                ) {
-                    let restored_exact = prior_frontmost_window.is_some_and(|prior_window_id| {
-                        focus_exact_window(prior_pid, prior_window_id).is_ok()
-                    });
+                if restores_prior_window(prior_pid, prior_frontmost_window, pid, window_id, result.is_ok()) {
+                    let restored_exact = prior_frontmost_window
+                        .is_some_and(|prior_window_id| focus_exact_window(prior_pid, prior_window_id).is_ok());
                     if needs_activation && !restored_exact {
                         let _ = crate::apps::activate_pid(prior_pid);
                     }
@@ -1568,10 +1507,7 @@ mod tests {
             refusal("invoke_menu: failed".into()),
         ] {
             warn_menu_may_be_open(&mut result, "Window");
-            assert_eq!(
-                result.structured_content.as_ref().unwrap()["menu_may_be_open"],
-                true
-            );
+            assert_eq!(result.structured_content.as_ref().unwrap()["menu_may_be_open"], true);
             leads_with_warning(&result, "invoke_menu:");
         }
         // A success: the public result is rebuilt from the action record and
@@ -1593,19 +1529,11 @@ mod tests {
         // The requested window is the focused one but was not confirmed key:
         // retrying with the same id would not help.
         let result = unbound_menu_window(42, 8, Some(8), Some(8), false);
-        assert!(result
-            .structured_content
-            .unwrap()
-            .get("key_window_id")
-            .is_none());
+        assert!(result.structured_content.unwrap().get("key_window_id").is_none());
         // Another refusal code gets no retry advice.
         let mut other = refusal("invoke_menu: unrelated".into());
         add_key_window(&mut other, Some(8));
-        assert!(other
-            .structured_content
-            .unwrap()
-            .get("key_window_id")
-            .is_none());
+        assert!(other.structured_content.unwrap().get("key_window_id").is_none());
         assert_eq!(other.content.len(), 1);
     }
 
@@ -1704,9 +1632,7 @@ mod tests {
     #[tokio::test]
     async fn a_live_background_call_presses_once() {
         let mutation = Arc::new(super::super::acquire_background_mutation(-92_003).await);
-        let pressed = run_admitted(mutation, |admission| admission.admit(|| 7))
-            .await
-            .unwrap();
+        let pressed = run_admitted(mutation, |admission| admission.admit(|| 7)).await.unwrap();
         assert!(matches!(pressed, Ok(7)));
         let cancelled = PressAdmission::default();
         drop(CancelOnDrop(cancelled.clone()));
@@ -1741,8 +1667,9 @@ mod tests {
             "invoke_menu: path segment 1 was not found. No menu window this call opened is still on screen."
         );
         for unconfirmed in [Some(false), None] {
-            assert!(failure_after_press(error(), "File", unconfirmed)
-                .ends_with("The File menu this call opened may still be open: press escape on the window before other input."));
+            assert!(failure_after_press(error(), "File", unconfirmed).ends_with(
+                "The File menu this call opened may still be open: press escape on the window before other input."
+            ));
         }
     }
 
@@ -1762,12 +1689,8 @@ mod tests {
 
     #[test]
     fn a_missed_segment_lists_the_items_at_its_level() {
-        let path: Vec<String> = ["Sheet", "Navigate", "Next Sheet"]
-            .map(String::from)
-            .to_vec();
-        let titles: Vec<String> = ["To Next Sheet", "", "To Previous Sheet"]
-            .map(String::from)
-            .to_vec();
+        let path: Vec<String> = ["Sheet", "Navigate", "Next Sheet"].map(String::from).to_vec();
+        let titles: Vec<String> = ["To Next Sheet", "", "To Previous Sheet"].map(String::from).to_vec();
         assert_eq!(
             missing_segment_error(2, &path, &titles),
             "invoke_menu: path segment 2 \"Next Sheet\" was not found under \"Sheet > Navigate\". Items there: \"To Next Sheet\", \"To Previous Sheet\""
@@ -1780,16 +1703,10 @@ mod tests {
 
     #[test]
     fn three_periods_match_the_ellipsis_in_menu_titles() {
-        assert_eq!(
-            menu_title_key(" Save As... "),
-            menu_title_key("Save As\u{2026}")
-        );
+        assert_eq!(menu_title_key(" Save As... "), menu_title_key("Save As\u{2026}"));
         assert_eq!(menu_title_key("Save As..."), menu_title_key("Save As..."));
         assert_ne!(menu_title_key("Save As"), menu_title_key("Save As\u{2026}"));
-        assert_ne!(
-            menu_title_key("save as..."),
-            menu_title_key("Save As\u{2026}")
-        );
+        assert_ne!(menu_title_key("save as..."), menu_title_key("Save As\u{2026}"));
     }
 
     #[test]

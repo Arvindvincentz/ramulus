@@ -49,10 +49,7 @@ fn configure_startup_permission_mode(
         );
     }
     if dangerously_bypass_approvals {
-        std::env::set_var(
-            ramulus_computer_core::authorization::DANGEROUS_BYPASS_ENV,
-            "1",
-        );
+        std::env::set_var(ramulus_computer_core::authorization::DANGEROUS_BYPASS_ENV, "1");
     }
     if let Some(path) = capability_manifest {
         std::env::set_var(
@@ -67,8 +64,7 @@ fn configure_startup_permission_mode(
         );
     }
     if !grants.is_empty() {
-        ramulus_computer_core::authorization::configure_launch_grants(grants)
-            .map_err(|e| anyhow::anyhow!(e))?;
+        ramulus_computer_core::authorization::configure_launch_grants(grants).map_err(|e| anyhow::anyhow!(e))?;
     }
     ramulus_computer_core::authorization::validate_startup_authorization()?;
     Ok(())
@@ -78,36 +74,32 @@ fn build_driver(
     cursor: ramulus_computer_overlay::CursorConfig,
     host_owns_permission_ux: bool,
 ) -> Result<Arc<ramulus_computer_runtime::CuaDriver>, ramulus_computer_runtime::DriverError> {
-    ramulus_computer_runtime::CuaDriver::try_create_service_for_host(
-        ramulus_computer_runtime::DriverHostOptions {
-            cursor,
-            host_owns_permission_ux,
-            host_bundle_id: std::env::var(ramulus_computer_core::HOST_BUNDLE_ID_ENV).ok(),
-            claude_code_compatibility: false,
-            prepare_desktop_environment: true,
-            register_host_tools: None,
-            authorization_host: None,
-            activity_observer: None,
-        },
-    )
+    ramulus_computer_runtime::CuaDriver::try_create_service_for_host(ramulus_computer_runtime::DriverHostOptions {
+        cursor,
+        host_owns_permission_ux,
+        host_bundle_id: std::env::var(ramulus_computer_core::HOST_BUNDLE_ID_ENV).ok(),
+        claude_code_compatibility: false,
+        prepare_desktop_environment: true,
+        register_host_tools: None,
+        authorization_host: None,
+        activity_observer: None,
+    })
 }
 
 fn inspect_tools_without_runtime() -> serde_json::Value {
-    ramulus_computer_runtime::CuaDriver::inspect_host_tools(
-        ramulus_computer_runtime::DriverHostOptions {
-            cursor: ramulus_computer_overlay::CursorConfig {
-                enabled: false,
-                ..ramulus_computer_overlay::CursorConfig::default()
-            },
-            host_owns_permission_ux: false,
-            host_bundle_id: None,
-            claude_code_compatibility: false,
-            prepare_desktop_environment: false,
-            register_host_tools: None,
-            authorization_host: None,
-            activity_observer: None,
+    ramulus_computer_runtime::CuaDriver::inspect_host_tools(ramulus_computer_runtime::DriverHostOptions {
+        cursor: ramulus_computer_overlay::CursorConfig {
+            enabled: false,
+            ..ramulus_computer_overlay::CursorConfig::default()
         },
-    )
+        host_owns_permission_ux: false,
+        host_bundle_id: None,
+        claude_code_compatibility: false,
+        prepare_desktop_environment: false,
+        register_host_tools: None,
+        authorization_host: None,
+        activity_observer: None,
+    })
 }
 
 fn main() -> std::process::ExitCode {
@@ -145,11 +137,7 @@ fn dispatch() -> i32 {
             cli::run_manifest(pretty);
             0
         }
-        cli::Command::Status {
-            socket,
-            pid_file,
-            json,
-        } => {
+        cli::Command::Status { socket, pid_file, json } => {
             let sp = socket.unwrap_or_else(serve::default_socket_path);
             if json {
                 cli::run_status_json(&sp);
@@ -158,10 +146,7 @@ fn dispatch() -> i32 {
             }
             0
         }
-        cli::Command::Stop {
-            socket,
-            expected_pid,
-        } => {
+        cli::Command::Stop { socket, expected_pid } => {
             let sp = socket.unwrap_or_else(serve::default_socket_path);
             match expected_pid {
                 Some(pid) => stop::run_pid_bound_stop_cmd(&sp, pid),
@@ -169,11 +154,7 @@ fn dispatch() -> i32 {
             }
             0
         }
-        cli::Command::Revoke {
-            socket,
-            session,
-            all,
-        } => {
+        cli::Command::Revoke { socket, session, all } => {
             let sp = socket.unwrap_or_else(serve::default_socket_path);
             serve::run_revoke_cmd(&sp, session.as_deref(), all);
             0
@@ -230,10 +211,7 @@ fn dispatch() -> i32 {
             }
             let gate = Platform::serve_preflight(no_permissions_gate, no_automation_prompts);
             let cursor_cfg = ramulus_computer_overlay::CursorConfig::from_args();
-            let driver = match build_driver(
-                cursor_cfg.clone(),
-                ramulus_computer_core::embedded_mode(),
-            ) {
+            let driver = match build_driver(cursor_cfg.clone(), ramulus_computer_core::embedded_mode()) {
                 Ok(driver) => driver,
                 Err(error) => {
                     eprintln!("ramulus-computer: cannot create desktop runtime: {error}");
@@ -245,13 +223,7 @@ fn dispatch() -> i32 {
             let pid_file = serve::PidFile::from_arg(pid_file);
             Platform::run_long_lived(
                 move || {
-                    serve::run_serve_cmd(
-                        serve_driver,
-                        &sp,
-                        media_socket.as_deref(),
-                        pid_file,
-                        socket_lock,
-                    );
+                    serve::run_serve_cmd(serve_driver, &sp, media_socket.as_deref(), pid_file, socket_lock);
                     0
                 },
                 move || {
@@ -270,8 +242,7 @@ pub(crate) fn test_runtime_lock() -> &'static tokio::sync::Mutex<()> {
 }
 
 #[cfg(test)]
-static PROBE_CALL_COUNTER: std::sync::Mutex<Option<Arc<std::sync::atomic::AtomicUsize>>> =
-    std::sync::Mutex::new(None);
+static PROBE_CALL_COUNTER: std::sync::Mutex<Option<Arc<std::sync::atomic::AtomicUsize>>> = std::sync::Mutex::new(None);
 
 #[cfg(test)]
 fn register_probe_tools(reg: &mut ramulus_computer_core::tool::ToolRegistry) {
@@ -279,8 +250,7 @@ fn register_probe_tools(reg: &mut ramulus_computer_core::tool::ToolRegistry) {
     #[async_trait::async_trait]
     impl ramulus_computer_core::tool::Tool for ProbeScreenSizeTool {
         fn def(&self) -> &ramulus_computer_core::tool::ToolDef {
-            static DEF: std::sync::OnceLock<ramulus_computer_core::tool::ToolDef> =
-                std::sync::OnceLock::new();
+            static DEF: std::sync::OnceLock<ramulus_computer_core::tool::ToolDef> = std::sync::OnceLock::new();
             DEF.get_or_init(|| ramulus_computer_core::tool::ToolDef {
                 name: "get_screen_size".into(),
                 description: "Probe screen size".into(),
@@ -292,20 +262,12 @@ fn register_probe_tools(reg: &mut ramulus_computer_core::tool::ToolRegistry) {
             })
         }
 
-        async fn invoke(
-            &self,
-            _args: serde_json::Value,
-        ) -> ramulus_computer_core::protocol::ToolResult {
-            if let Some(counter) = PROBE_CALL_COUNTER
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .as_ref()
-            {
+        async fn invoke(&self, _args: serde_json::Value) -> ramulus_computer_core::protocol::ToolResult {
+            if let Some(counter) = PROBE_CALL_COUNTER.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
                 counter.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
             }
-            ramulus_computer_core::protocol::ToolResult::text("probe ran").with_structured(
-                serde_json::json!({"width": 1440.0, "height": 900.0, "scale_factor": 1.0}),
-            )
+            ramulus_computer_core::protocol::ToolResult::text("probe ran")
+                .with_structured(serde_json::json!({"width": 1440.0, "height": 900.0, "scale_factor": 1.0}))
         }
     }
     reg.register(Box::new(ProbeScreenSizeTool));
@@ -319,8 +281,8 @@ pub(crate) async fn probe_sdk() -> (
 ) {
     let calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
     *PROBE_CALL_COUNTER.lock().unwrap_or_else(|e| e.into_inner()) = Some(calls.clone());
-    let driver = ramulus_computer_runtime::CuaDriver::try_create_service_for_host(
-        ramulus_computer_runtime::DriverHostOptions {
+    let driver =
+        ramulus_computer_runtime::CuaDriver::try_create_service_for_host(ramulus_computer_runtime::DriverHostOptions {
             cursor: ramulus_computer_overlay::CursorConfig {
                 enabled: false,
                 ..ramulus_computer_overlay::CursorConfig::default()
@@ -332,9 +294,8 @@ pub(crate) async fn probe_sdk() -> (
             register_host_tools: Some(register_probe_tools),
             authorization_host: None,
             activity_observer: None,
-        },
-    )
-    .expect("probe service driver");
+        })
+        .expect("probe service driver");
     let sdk = sdk_adapter::SdkAdapter::load(driver.clone())
         .await
         .expect("probe SdkAdapter::load");

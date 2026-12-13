@@ -100,9 +100,7 @@ impl CaptureHold {
     }
 
     fn lock(&self) -> std::sync::MutexGuard<'_, HoldState> {
-        self.state
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
+        self.state.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 
     /// Capture side: ask the owner to hide. Returns the request generation.
@@ -183,12 +181,7 @@ pub static CAPTURE_HOLD: CaptureHold = CaptureHold::new();
 /// the truth. Pixels a patch did not paint fall through to older patches.
 ///
 /// Returns how many pixels were replaced.
-pub fn scrub_residual_overlay(
-    rgba: &mut [u8],
-    width: usize,
-    height: usize,
-    patches: &[ResidualPatch],
-) -> usize {
+pub fn scrub_residual_overlay(rgba: &mut [u8], width: usize, height: usize, patches: &[ResidualPatch]) -> usize {
     if rgba.len() != width.saturating_mul(height).saturating_mul(4) {
         return 0;
     }
@@ -221,10 +214,7 @@ pub fn scrub_residual_overlay(
                 let target = index * 4;
                 let captured = &rgba[target..target + 3];
                 // BGRX patch vs RGBA capture.
-                if captured[0] == uploaded[2]
-                    && captured[1] == uploaded[1]
-                    && captured[2] == uploaded[0]
-                {
+                if captured[0] == uploaded[2] && captured[1] == uploaded[1] && captured[2] == uploaded[0] {
                     rgba[target] = under[2];
                     rgba[target + 1] = under[1];
                     rgba[target + 2] = under[0];
@@ -326,8 +316,7 @@ pub fn verify_hidden_capture(
     };
     let (width, height) = decoded.dimensions();
     let mut rgba = decoded.into_raw();
-    let replaced =
-        scrub_residual_overlay(&mut rgba, width as usize, height as usize, &hidden.residual);
+    let replaced = scrub_residual_overlay(&mut rgba, width as usize, height as usize, &hidden.residual);
     if replaced == 0 {
         return (png, ResidualCheck::Clean);
     }
@@ -355,17 +344,11 @@ mod tests {
     use super::*;
 
     fn bgrx(pixels: &[[u8; 3]]) -> Vec<u8> {
-        pixels
-            .iter()
-            .flat_map(|[r, g, b]| [*b, *g, *r, 0])
-            .collect()
+        pixels.iter().flat_map(|[r, g, b]| [*b, *g, *r, 0]).collect()
     }
 
     fn rgba(pixels: &[[u8; 3]]) -> Vec<u8> {
-        pixels
-            .iter()
-            .flat_map(|[r, g, b]| [*r, *g, *b, 255])
-            .collect()
+        pixels.iter().flat_map(|[r, g, b]| [*r, *g, *b, 255]).collect()
     }
 
     const DESK: [u8; 3] = [200, 200, 200];
@@ -426,10 +409,7 @@ mod tests {
         // Pixel 0 shows the older frame's paint, which the newest frame
         // painted over: after the hide the window must have repainted it.
         let mut capture = rgba(&[REPAINTED, CURSOR]);
-        assert_eq!(
-            scrub_residual_overlay(&mut capture, 2, 1, &[newest, older]),
-            1
-        );
+        assert_eq!(scrub_residual_overlay(&mut capture, 2, 1, &[newest, older]), 1);
         assert_eq!(capture, rgba(&[REPAINTED, DESK]));
     }
 

@@ -168,11 +168,7 @@ fn validate_geometry(name: &str, frame: usize, geometry: &CompiledGeometry) -> R
             {
                 bail!("animation `{name}` frame {frame} has an invalid vector path");
             }
-            for point in vertices
-                .iter()
-                .chain(in_tangents.iter())
-                .chain(out_tangents.iter())
-            {
+            for point in vertices.iter().chain(in_tangents.iter()).chain(out_tangents.iter()) {
                 validate_pair("path coordinate", *point)?;
             }
         }
@@ -190,12 +186,7 @@ fn validate_geometry(name: &str, frame: usize, geometry: &CompiledGeometry) -> R
         } => {
             validate_pair("rectangle center", *center)?;
             validate_pair("rectangle size", *size)?;
-            if size[0] < 0.0
-                || size[1] < 0.0
-                || !roundness.is_finite()
-                || *roundness < 0.0
-                || *roundness > 2048.0
-            {
+            if size[0] < 0.0 || size[1] < 0.0 || !roundness.is_finite() || *roundness < 0.0 || *roundness > 2048.0 {
                 bail!("animation `{name}` frame {frame} has invalid rectangle geometry");
             }
         }
@@ -301,8 +292,7 @@ pub fn encode_theme(theme: &CompiledTheme) -> Result<Vec<u8>> {
     if payload.len() > MAX_DECOMPRESSED_BYTES {
         bail!("compiled theme exceeds the decoded size limit");
     }
-    let compressed =
-        zstd::stream::encode_all(Cursor::new(&payload), 12).context("compress compiled theme")?;
+    let compressed = zstd::stream::encode_all(Cursor::new(&payload), 12).context("compress compiled theme")?;
     if compressed.len() > MAX_COMPRESSED_BYTES {
         bail!("compiled theme exceeds the compressed size limit");
     }
@@ -317,9 +307,7 @@ pub fn encode_theme(theme: &CompiledTheme) -> Result<Vec<u8>> {
 
 pub fn decode_theme(bytes: &[u8]) -> Result<CompiledTheme> {
     if bytes.len() >= LEGACY_MAGIC.len() && &bytes[..LEGACY_MAGIC.len()] == LEGACY_MAGIC {
-        bail!(
-            "cursor-theme artifact targets the retired v1 contract; rebuild the source as cua.cursor-theme/2"
-        );
+        bail!("cursor-theme artifact targets the retired v1 contract; rebuild the source as cua.cursor-theme/2");
     }
     if bytes.len() < HEADER_LEN || &bytes[..8] != MAGIC {
         bail!("not a Cua cursor-theme artifact");
@@ -335,8 +323,8 @@ pub fn decode_theme(bytes: &[u8]) -> Result<CompiledTheme> {
     if decoded_len > MAX_DECOMPRESSED_BYTES {
         bail!("cursor-theme artifact exceeds the decoded size limit");
     }
-    let decoder = zstd::stream::read::Decoder::new(Cursor::new(&bytes[HEADER_LEN..]))
-        .context("open cursor-theme payload")?;
+    let decoder =
+        zstd::stream::read::Decoder::new(Cursor::new(&bytes[HEADER_LEN..])).context("open cursor-theme payload")?;
     let mut decoded = Vec::with_capacity(decoded_len.min(1024 * 1024));
     decoder
         .take((MAX_DECOMPRESSED_BYTES + 1) as u64)
@@ -345,8 +333,7 @@ pub fn decode_theme(bytes: &[u8]) -> Result<CompiledTheme> {
     if decoded.len() != decoded_len {
         bail!("cursor-theme decoded length does not match its header");
     }
-    let theme: CompiledTheme =
-        postcard::from_bytes(&decoded).context("parse cursor-theme payload")?;
+    let theme: CompiledTheme = postcard::from_bytes(&decoded).context("parse cursor-theme payload")?;
     if theme.source_hash != bytes[14..46] {
         bail!("cursor-theme source hash does not match its header");
     }
@@ -384,9 +371,7 @@ pub fn theme_store_root() -> Result<PathBuf> {
     #[cfg(all(unix, not(target_os = "macos")))]
     {
         if let Some(root) = std::env::var_os("XDG_DATA_HOME") {
-            return Ok(PathBuf::from(root)
-                .join("ramulus-computer")
-                .join("cursor-themes"));
+            return Ok(PathBuf::from(root).join("ramulus-computer").join("cursor-themes"));
         }
         let home = std::env::var_os("HOME")
             .map(PathBuf::from)
@@ -508,8 +493,7 @@ pub fn resolve_theme_selection(id: &str) -> Result<Option<Arc<CompiledTheme>>> {
 pub fn embedded_default_theme() -> Arc<CompiledTheme> {
     static DEFAULT: OnceLock<Arc<CompiledTheme>> = OnceLock::new();
     Arc::clone(DEFAULT.get_or_init(|| {
-        let theme =
-            decode_theme(DEFAULT_THEME_BYTES).expect("embedded ramulus.adaptive theme must be valid");
+        let theme = decode_theme(DEFAULT_THEME_BYTES).expect("embedded ramulus.adaptive theme must be valid");
         assert_eq!(
             theme.id,
             crate::DEFAULT_THEME_ID,
@@ -519,11 +503,7 @@ pub fn embedded_default_theme() -> Arc<CompiledTheme> {
     }))
 }
 
-fn animation_frame(
-    animation: &CompiledAnimation,
-    elapsed_secs: f64,
-    reduced_motion: bool,
-) -> Option<&CompiledFrame> {
+fn animation_frame(animation: &CompiledAnimation, elapsed_secs: f64, reduced_motion: bool) -> Option<&CompiledFrame> {
     let index = if reduced_motion {
         usize::from(animation.still_frame)
     } else {
@@ -588,14 +568,7 @@ fn append_rectangle(builder: &mut PathBuilder, center: [f32; 2], size: [f32; 2],
         y + height - radius,
     );
     builder.line_to(x, y + radius);
-    builder.cubic_to(
-        x,
-        y + radius - radius * K,
-        x + radius - radius * K,
-        y,
-        x + radius,
-        y,
-    );
+    builder.cubic_to(x, y + radius - radius * K, x + radius - radius * K, y, x + radius, y);
     builder.close();
 }
 
@@ -669,12 +642,7 @@ pub(crate) fn theme_accent_rgba(theme: &CompiledTheme, tint: Option<[u8; 4]>) ->
     frame
         .commands
         .iter()
-        .flat_map(|command| {
-            command
-                .fill
-                .into_iter()
-                .chain(command.stroke.map(|s| s.color))
-        })
+        .flat_map(|command| command.fill.into_iter().chain(command.stroke.map(|s| s.color)))
         .filter(|color| color[3] > 0)
         .map(|color| resolved_color(color, tint))
         .map(|color| {
@@ -849,25 +817,13 @@ pub fn paint_compiled_theme_with_float(
     float_dy: f32,
 ) {
     let scale = crate::theme::DISPLAY_SIZE * backing_scale / crate::theme::CANVAS_SIZE;
-    let transform =
-        Transform::from_translate(-f32::from(theme.hotspot[0]), -f32::from(theme.hotspot[1]))
-            .post_scale(scale, scale)
-            .post_rotate((heading - std::f32::consts::FRAC_PI_4).to_degrees())
-            .post_translate(
-                anchor_x + float_dx * backing_scale,
-                anchor_y + float_dy * backing_scale,
-            );
+    let transform = Transform::from_translate(-f32::from(theme.hotspot[0]), -f32::from(theme.hotspot[1]))
+        .post_scale(scale, scale)
+        .post_rotate((heading - std::f32::consts::FRAC_PI_4).to_degrees())
+        .post_translate(anchor_x + float_dx * backing_scale, anchor_y + float_dy * backing_scale);
     let reduced = visual.reduced_motion == crate::ReducedMotion::On;
     if let Some(animation) = theme.animation_for_action(visual.resolved_action) {
-        draw_layer(
-            target,
-            animation,
-            visual.elapsed_secs,
-            reduced,
-            transform,
-            alpha,
-            tint,
-        );
+        draw_layer(target, animation, visual.elapsed_secs, reduced, transform, alpha, tint);
     }
 }
 
@@ -919,10 +875,7 @@ mod tests {
             profile: "cua-driver-development-v2".into(),
             source_hash: [7; 32],
             hotspot: [55, 30],
-            actions: BTreeMap::from([
-                ("idle".into(), animation.clone()),
-                ("click".into(), animation),
-            ]),
+            actions: BTreeMap::from([("idle".into(), animation.clone()), ("click".into(), animation)]),
         }
     }
 
@@ -968,9 +921,7 @@ mod tests {
             .flat_map(|animation| &animation.frames)
             .any(|frame| !frame.commands.is_empty()));
         validate_compiled_theme(&theme, true).unwrap();
-        assert!(load_installed_theme(crate::DEFAULT_THEME_ID)
-            .unwrap()
-            .is_some());
+        assert!(load_installed_theme(crate::DEFAULT_THEME_ID).unwrap().is_some());
     }
 
     #[test]
@@ -1011,13 +962,9 @@ mod tests {
             })
             .collect();
         let mut theme = minimal_theme();
-        theme.actions.insert(
-            "idle".into(),
-            CompiledAnimation {
-                still_frame: 0,
-                frames,
-            },
-        );
+        theme
+            .actions
+            .insert("idle".into(), CompiledAnimation { still_frame: 0, frames });
         theme
     }
 
@@ -1037,12 +984,7 @@ mod tests {
         (x_sum / weight, y_sum / weight)
     }
 
-    fn render_marker(
-        theme: &CompiledTheme,
-        heading: f32,
-        backing_scale: f32,
-        elapsed_secs: f64,
-    ) -> (f32, f32) {
+    fn render_marker(theme: &CompiledTheme, heading: f32, backing_scale: f32, elapsed_secs: f64) -> (f32, f32) {
         let mut pixmap = tiny_skia::Pixmap::new(256, 256).unwrap();
         let visual = CursorVisualState {
             elapsed_secs,
@@ -1065,11 +1007,7 @@ mod tests {
     #[test]
     fn hotspot_stays_at_cursor_through_heading_scale_and_semantic_frames() {
         let theme = hotspot_theme(vec![CompiledTransform::default(); 4]);
-        let headings = [
-            std::f32::consts::FRAC_PI_4,
-            0.0,
-            std::f32::consts::FRAC_PI_2,
-        ];
+        let headings = [std::f32::consts::FRAC_PI_4, 0.0, std::f32::consts::FRAC_PI_2];
 
         for heading in headings {
             for backing_scale in [1.0, 2.0] {

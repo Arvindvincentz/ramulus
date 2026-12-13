@@ -75,10 +75,7 @@ impl Tool for KillAppTool {
 
     async fn invoke(&self, args: Value) -> ToolResult {
         if let Some(expected) = args.get("_protected_process_fingerprint") {
-            let current = match self
-                .protected_resource_scope("process_control", &args)
-                .await
-            {
+            let current = match self.protected_resource_scope("process_control", &args).await {
                 Ok(Some(scope)) => scope["fingerprint"].clone(),
                 Ok(None) => Value::Null,
                 Err(error) => return kill_app_stale_process_refusal(error.message),
@@ -91,14 +88,8 @@ impl Tool for KillAppTool {
         }
         let pid_v: u32 = match args.get("pid").and_then(|v| v.as_u64()) {
             Some(p) if p > 0 && p <= u32::MAX as u64 => p as u32,
-            Some(_) => {
-                return ToolResult::error("kill_app: `pid` must be a positive integer".to_string())
-            }
-            None => {
-                return ToolResult::error(
-                    "kill_app: missing required integer field `pid`".to_string(),
-                )
-            }
+            Some(_) => return ToolResult::error("kill_app: `pid` must be a positive integer".to_string()),
+            None => return ToolResult::error("kill_app: missing required integer field `pid`".to_string()),
         };
 
         // Run the syscalls on a blocking thread — TerminateProcess + the
@@ -107,16 +98,14 @@ impl Tool for KillAppTool {
         let outcome = tokio::task::spawn_blocking(move || -> Result<(), String> {
             use windows::Win32::Foundation::{CloseHandle, WAIT_OBJECT_0};
             use windows::Win32::System::Threading::{
-                OpenProcess, TerminateProcess, WaitForSingleObject, PROCESS_SYNCHRONIZE,
-                PROCESS_TERMINATE,
+                OpenProcess, TerminateProcess, WaitForSingleObject, PROCESS_SYNCHRONIZE, PROCESS_TERMINATE,
             };
 
             // SAFETY: OpenProcess returns a Result<HANDLE> in windows-rs;
             // PROCESS_TERMINATE | PROCESS_SYNCHRONIZE lets us both kill the
             // target AND wait for the OS to fully reap it (so the caller's
             // follow-up list_apps reflects the change immediately).
-            let h = unsafe { OpenProcess(PROCESS_TERMINATE | PROCESS_SYNCHRONIZE, false, pid_v) }
-                .map_err(|e| {
+            let h = unsafe { OpenProcess(PROCESS_TERMINATE | PROCESS_SYNCHRONIZE, false, pid_v) }.map_err(|e| {
                 format!(
                     "OpenProcess(pid={pid_v}, PROCESS_TERMINATE|PROCESS_SYNCHRONIZE) failed: {e}. \
                      The process may not exist, or the daemon lacks the right to terminate it. \
@@ -151,9 +140,7 @@ impl Tool for KillAppTool {
         match outcome {
             Ok(Ok(())) => ToolResult::text(format!("✅ Terminated pid {pid_v}.")),
             Ok(Err(e)) => ToolResult::error(format!("kill_app: {e}")),
-            Err(join_err) => {
-                ToolResult::error(format!("kill_app: blocking-task join error: {join_err}"))
-            }
+            Err(join_err) => ToolResult::error(format!("kill_app: blocking-task join error: {join_err}")),
         }
     }
 }

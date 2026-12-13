@@ -98,10 +98,7 @@ async fn window_state_rejects_invalid_legacy_screenshot_caps_before_dispatch() {
             let refusal = result.structured_content.expect("structured refusal");
             assert_eq!(refusal["code"], "invalid_arguments", "{args}");
             assert_eq!(refusal["tool"], "get_window_state");
-            assert!(refusal["detail"]
-                .as_str()
-                .unwrap()
-                .contains("max_dimension"));
+            assert!(refusal["detail"].as_str().unwrap().contains("max_dimension"));
         }
     }
 }
@@ -139,26 +136,13 @@ async fn window_state_accepts_valid_caps_and_native_resolution_override() {
 #[tokio::test]
 async fn non_object_arguments_for_a_session_selecting_tool_are_rejected_not_panicked() {
     let registry = registry_with("get_session");
-    for arguments in [
-        json!(true),
-        json!(null),
-        json!(7),
-        json!("s"),
-        json!([1, 2]),
-    ] {
+    for arguments in [json!(true), json!(null), json!(7), json!("s"), json!([1, 2])] {
         let result = registry
             .invoke_with_context("get_session", arguments.clone(), unrestricted_context())
             .await;
-        assert_eq!(
-            result.is_error,
-            Some(true),
-            "arguments {arguments} were accepted"
-        );
+        assert_eq!(result.is_error, Some(true), "arguments {arguments} were accepted");
         let structured = result.structured_content.expect("structured refusal");
-        assert_eq!(
-            structured["code"], "invalid_arguments",
-            "arguments {arguments}"
-        );
+        assert_eq!(structured["code"], "invalid_arguments", "arguments {arguments}");
         assert_eq!(structured["tool"], "get_session");
     }
 }
@@ -170,10 +154,7 @@ async fn non_object_arguments_for_an_ordinary_tool_are_rejected_before_dispatch(
         .invoke_with_context("get_screen_size", json!("nope"), unrestricted_context())
         .await;
     assert_eq!(result.is_error, Some(true));
-    assert_eq!(
-        result.structured_content.unwrap()["code"],
-        "invalid_arguments"
-    );
+    assert_eq!(result.structured_content.unwrap()["code"], "invalid_arguments");
 }
 
 #[tokio::test]

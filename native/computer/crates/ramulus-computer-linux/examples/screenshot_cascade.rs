@@ -40,8 +40,7 @@ fn main() {
                 &bytes[..bytes.len().min(8)]
             );
             // Write the PNG so we can also visually check it.
-            let path = std::env::var("CUA_SMOKE_OUT")
-                .unwrap_or_else(|_| "/tmp/cua-screenshot.png".to_string());
+            let path = std::env::var("CUA_SMOKE_OUT").unwrap_or_else(|_| "/tmp/cua-screenshot.png".to_string());
             if let Ok(mut f) = std::fs::File::create(&path) {
                 let _ = f.write_all(&bytes);
                 eprintln!("  wrote {}", path);

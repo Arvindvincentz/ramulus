@@ -8,8 +8,7 @@
 //! Generation and connection identities are lifecycle markers, not credentials.
 
 use crate::remote::{
-    DriverChannelCapabilities, DriverRequestEnvelope, DriverResponseEnvelope,
-    DRIVER_ENVELOPE_VERSION,
+    DriverChannelCapabilities, DriverRequestEnvelope, DriverResponseEnvelope, DRIVER_ENVELOPE_VERSION,
 };
 use crate::{CuaDriver, CuaDriverSession, DriverError, TrustedSessionOptions};
 use async_trait::async_trait;
@@ -46,14 +45,9 @@ impl DriverEnvelopeExecutor for NativeExecutor {
     }
 
     async fn list_tools(&self) -> Result<Value, DriverError> {
-        let mut inventory: Value =
-            serde_json::from_str(&self.driver.list_tools_json().await?).map_err(json_error)?;
+        let mut inventory: Value = serde_json::from_str(&self.driver.list_tools_json().await?).map_err(json_error)?;
         if let Some(tools) = inventory.get_mut("tools").and_then(Value::as_array_mut) {
-            tools.retain(|tool| {
-                tool.get("name")
-                    .and_then(Value::as_str)
-                    .is_some_and(remote_tool)
-            });
+            tools.retain(|tool| tool.get("name").and_then(Value::as_str).is_some_and(remote_tool));
         }
         Ok(inventory)
     }
@@ -92,10 +86,7 @@ pub struct DriverEnvelopeReceiver {
 impl DriverEnvelopeReceiver {
     /// Bind a native session using options supplied by trusted guest host code,
     /// never deserialized directly from an untrusted tool request.
-    pub fn for_driver(
-        driver: Arc<CuaDriver>,
-        options: TrustedSessionOptions,
-    ) -> Result<Arc<Self>, DriverError> {
+    pub fn for_driver(driver: Arc<CuaDriver>, options: TrustedSessionOptions) -> Result<Arc<Self>, DriverError> {
         let session = driver.create_trusted_session(options)?;
         Ok(Self::new(Arc::new(NativeExecutor { driver, session })))
     }
@@ -126,18 +117,9 @@ impl DriverEnvelopeReceiver {
 
     /// Reject stale generations before dispatch. The outer carrier must still
     /// authorize the request; matching a generation grants no access.
-    pub async fn exchange(
-        &self,
-        generation: &str,
-        request: DriverRequestEnvelope,
-    ) -> DriverResponseEnvelope {
+    pub async fn exchange(&self, generation: &str, request: DriverRequestEnvelope) -> DriverResponseEnvelope {
         if generation != self.generation {
-            return refusal(
-                &request,
-                "stale_connection",
-                "Driver connection was replaced",
-                true,
-            );
+            return refusal(&request, "stale_connection", "Driver connection was replaced", true);
         }
         if let Err(reason) = validate_request(&request) {
             return refusal(&request, "invalid_request", reason, true);
@@ -145,30 +127,15 @@ impl DriverEnvelopeReceiver {
         let mut cancelled = {
             let mut state = self.state.lock().unwrap();
             if state.closed {
-                return refusal(
-                    &request,
-                    "connection_closed",
-                    "Driver connection is closed",
-                    true,
-                );
+                return refusal(&request, "connection_closed", "Driver connection is closed", true);
             }
             if state.requests.contains_key(&request.request_id) {
                 // The first request might still be executing or have lost its
                 // response. Refusing a duplicate does not prove its completion.
-                return refusal(
-                    &request,
-                    "duplicate_request",
-                    "Request identity already used",
-                    false,
-                );
+                return refusal(&request, "duplicate_request", "Request identity already used", false);
             }
             if state.requests.len() >= MAX_REQUESTS {
-                return refusal(
-                    &request,
-                    "connection_full",
-                    "Open a new Driver connection",
-                    true,
-                );
+                return refusal(&request, "connection_full", "Open a new Driver connection", true);
             }
             let (sender, receiver) = watch::channel(false);
             state.requests.insert(request.request_id.clone(), sender);
@@ -188,20 +155,10 @@ impl DriverEnvelopeReceiver {
             guard = self.serial.lock() => guard,
         };
         if *cancelled.borrow() || self.state.lock().unwrap().closed {
-            return refusal(
-                &request,
-                "request_cancelled",
-                "Cancelled before dispatch",
-                true,
-            );
+            return refusal(&request, "request_cancelled", "Cancelled before dispatch", true);
         }
         if now_ms() >= request.deadline_unix_ms {
-            return refusal(
-                &request,
-                "deadline_exceeded",
-                "Deadline elapsed before dispatch",
-                true,
-            );
+            return refusal(&request, "deadline_exceeded", "Deadline elapsed before dispatch", true);
         }
         let mut in_flight = InFlight {
             receiver: self,
@@ -215,10 +172,7 @@ impl DriverEnvelopeReceiver {
                     self.executor
                         .call(
                             request.name.clone().unwrap(),
-                            request
-                                .arguments
-                                .clone()
-                                .unwrap_or_else(|| serde_json::json!({})),
+                            request.arguments.clone().unwrap_or_else(|| serde_json::json!({})),
                         )
                         .await
                 }
@@ -285,9 +239,7 @@ impl DriverEnvelopeReceiver {
         if let Some(sender) = state.requests.get(request_id) {
             sender.send_replace(true);
         } else if state.requests.len() < MAX_REQUESTS {
-            state
-                .requests
-                .insert(request_id.into(), watch::channel(true).0);
+            state.requests.insert(request_id.into(), watch::channel(true).0);
         } else {
             return Err("Driver connection request ledger is full".into());
         }
@@ -328,11 +280,7 @@ impl Drop for InFlight<'_> {
 }
 
 fn valid_id(id: &str) -> bool {
-    !id.is_empty()
-        && id.len() <= 128
-        && id
-            .bytes()
-            .all(|c| c.is_ascii_alphanumeric() || c == b'-' || c == b'_')
+    !id.is_empty() && id.len() <= 128 && id.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'-' || c == b'_')
 }
 
 fn validate_request(request: &DriverRequestEnvelope) -> Result<(), &'static str> {
@@ -359,17 +307,13 @@ fn validate_request(request: &DriverRequestEnvelope) -> Result<(), &'static str>
                 return Err("Operation is not supported by this remote connection");
             }
             if let Some(arguments) = &request.arguments {
-                let object = arguments
-                    .as_object()
-                    .ok_or("Arguments must be a JSON object")?;
+                let object = arguments.as_object().ok_or("Arguments must be a JSON object")?;
                 if object.keys().any(|key| key.starts_with('_')) {
                     return Err("Private session fields are not accepted");
                 }
                 for field in ["screenshot_out_file", "image_path", "file_path"] {
                     if object.get(field).is_some_and(|value| !value.is_null()) {
-                        return Err(
-                            "Local filesystem paths are not supported by this remote connection",
-                        );
+                        return Err("Local filesystem paths are not supported by this remote connection");
                     }
                 }
             }
@@ -409,12 +353,7 @@ fn remote_tool(name: &str) -> bool {
     )
 }
 
-fn refusal(
-    request: &DriverRequestEnvelope,
-    code: &str,
-    reason: &str,
-    known: bool,
-) -> DriverResponseEnvelope {
+fn refusal(request: &DriverRequestEnvelope, code: &str, reason: &str, known: bool) -> DriverResponseEnvelope {
     DriverResponseEnvelope {
         envelope_version: DRIVER_ENVELOPE_VERSION,
         request_id: request.request_id.clone(),

@@ -65,12 +65,7 @@ pub(crate) fn gate_owner() -> Option<String> {
 /// The index of the keyboard layout KWin has active, or `None` when this isn't
 /// KWin or it doesn't answer. KWin before 6.8 doesn't tell libei clients.
 pub fn active_layout() -> Option<u32> {
-    let reply = gdbus_call_to(
-        "org.kde.keyboard",
-        "/Layouts",
-        "org.kde.KeyboardLayouts.getLayout",
-        &[],
-    )?;
+    let reply = gdbus_call_to("org.kde.keyboard", "/Layouts", "org.kde.KeyboardLayouts.getLayout", &[])?;
     parse_first_u32(&reply)
 }
 
@@ -112,9 +107,7 @@ fn helper_owner() -> Option<String> {
 /// from `oldest` up to [`PROTOCOL_VERSION`].
 fn helper_owner_from(oldest: u32) -> Option<String> {
     let (owner, version) = loaded()?;
-    (oldest..=PROTOCOL_VERSION)
-        .contains(&version)
-        .then_some(owner)
+    (oldest..=PROTOCOL_VERSION).contains(&version).then_some(owner)
 }
 
 /// The bus name and protocol of the helper KWin itself has loaded.
@@ -210,17 +203,13 @@ fn unload_closed(owner: String) -> anyhow::Result<()> {
                     clear_autostart();
                     // The helper shares KWin's bus connection, so its owner is
                     // the KWin that granted the close, not a replacement.
-                    let effects =
-                        zbus::Proxy::new(&connection, owner.as_str(), EFFECTS_PATH, EFFECTS_IFACE)
-                            .await?;
+                    let effects = zbus::Proxy::new(&connection, owner.as_str(), EFFECTS_PATH, EFFECTS_IFACE).await?;
                     effects.call::<_, _, ()>("unloadEffect", &(EFFECT,)).await?;
                     anyhow::Ok(())
                 };
                 tokio::time::timeout(CALL_TIMEOUT * 2, unload)
                     .await
-                    .map_err(|_| {
-                        anyhow::anyhow!("KWin did not answer while unloading the helper")
-                    })?
+                    .map_err(|_| anyhow::anyhow!("KWin did not answer while unloading the helper"))?
             })
     })
     .join()
@@ -231,11 +220,7 @@ fn unload_closed(owner: String) -> anyhow::Result<()> {
 /// doesn't answer.
 pub(crate) fn status_line() -> Option<String> {
     let installed = installed()?;
-    Some(describe(
-        installed,
-        loaded().map(|(_, version)| version),
-        autostarts(),
-    ))
+    Some(describe(installed, loaded().map(|(_, version)| version), autostarts()))
 }
 
 fn describe(installed: bool, protocol: Option<u32>, autostarts: bool) -> String {
@@ -306,9 +291,7 @@ fn autostarts() -> bool {
     let config = std::env::var_os("XDG_CONFIG_HOME")
         .filter(|dir| !dir.is_empty())
         .map(std::path::PathBuf::from)
-        .or_else(|| {
-            std::env::var_os("HOME").map(|home| std::path::PathBuf::from(home).join(".config"))
-        });
+        .or_else(|| std::env::var_os("HOME").map(|home| std::path::PathBuf::from(home).join(".config")));
     config
         .and_then(|dir| std::fs::read_to_string(dir.join("kwinrc")).ok())
         .is_some_and(|text| autostart_set(&text))
@@ -346,22 +329,16 @@ fn snapshot_for_owner(owner: &str) -> Option<Vec<KwinWindow>> {
                 .await
                 .ok()?
                 .ok()?;
-            let proxy = tokio::time::timeout(
-                CALL_TIMEOUT,
-                zbus::Proxy::new(&connection, owner.as_str(), PATH, IFACE),
-            )
-            .await
-            .ok()?
-            .ok()?;
+            let proxy = tokio::time::timeout(CALL_TIMEOUT, zbus::Proxy::new(&connection, owner.as_str(), PATH, IFACE))
+                .await
+                .ok()?
+                .ok()?;
 
             for attempt in 0..3 {
-                let raw = tokio::time::timeout(
-                    CALL_TIMEOUT,
-                    proxy.call::<_, _, String>("GetWindows", &()),
-                )
-                .await
-                .ok()
-                .and_then(Result::ok);
+                let raw = tokio::time::timeout(CALL_TIMEOUT, proxy.call::<_, _, String>("GetWindows", &()))
+                    .await
+                    .ok()
+                    .and_then(Result::ok);
                 if let Some(snapshot) = raw.as_deref().and_then(parse_snapshot) {
                     return Some(snapshot);
                 }
@@ -457,10 +434,7 @@ impl InputGate {
         std::thread::Builder::new()
             .name("cua-kwin-gate".into())
             .spawn(move || {
-                let runtime = match tokio::runtime::Builder::new_current_thread()
-                    .enable_all()
-                    .build()
-                {
+                let runtime = match tokio::runtime::Builder::new_current_thread().enable_all().build() {
                     Ok(runtime) => runtime,
                     Err(error) => {
                         let _ = armed_tx.send(Err(error.into()));
@@ -470,26 +444,22 @@ impl InputGate {
                 runtime.block_on(async move {
                     let armed = async {
                         let connection = zbus::Connection::session().await?;
-                        let proxy =
-                            zbus::Proxy::new(&connection, owner.as_str(), PATH, IFACE).await?;
+                        let proxy = zbus::Proxy::new(&connection, owner.as_str(), PATH, IFACE).await?;
                         let raw: String = proxy.call("ArmInput", &(uuid, client)).await?;
                         let id = parse_arm(&raw)?;
                         anyhow::Ok((connection, proxy, id))
                     };
-                    let (connection, proxy, id) =
-                        match tokio::time::timeout(CALL_TIMEOUT, armed).await {
-                            Ok(Ok(armed)) => armed,
-                            Ok(Err(error)) => {
-                                let _ = armed_tx.send(Err(error));
-                                return;
-                            }
-                            Err(_) => {
-                                let _ = armed_tx.send(Err(anyhow::anyhow!(
-                                    "the KWin helper did not answer ArmInput"
-                                )));
-                                return;
-                            }
-                        };
+                    let (connection, proxy, id) = match tokio::time::timeout(CALL_TIMEOUT, armed).await {
+                        Ok(Ok(armed)) => armed,
+                        Ok(Err(error)) => {
+                            let _ = armed_tx.send(Err(error));
+                            return;
+                        }
+                        Err(_) => {
+                            let _ = armed_tx.send(Err(anyhow::anyhow!("the KWin helper did not answer ArmInput")));
+                            return;
+                        }
+                    };
                     if armed_tx.send(Ok(())).is_err() {
                         // The caller gave up waiting: closing the connection
                         // disarms the gate.
@@ -502,11 +472,7 @@ impl InputGate {
                     };
                     let counts = tokio::time::timeout(CALL_TIMEOUT, disarmed)
                         .await
-                        .unwrap_or_else(|_| {
-                            Err(anyhow::anyhow!(
-                                "the KWin helper did not answer DisarmInput"
-                            ))
-                        });
+                        .unwrap_or_else(|_| Err(anyhow::anyhow!("the KWin helper did not answer DisarmInput")));
                     let _ = report_tx.send(counts);
                     drop(connection);
                 });
@@ -625,14 +591,12 @@ pub fn parse_snapshot(raw: &str) -> Option<Vec<KwinWindow>> {
 
 fn json_i32(value: &serde_json::Value, key: &str) -> Option<i32> {
     let number = value.get(key)?.as_f64()?;
-    (number.is_finite() && number >= i32::MIN as f64 && number <= i32::MAX as f64)
-        .then(|| number.round() as i32)
+    (number.is_finite() && number >= i32::MIN as f64 && number <= i32::MAX as f64).then(|| number.round() as i32)
 }
 
 fn json_u32(value: &serde_json::Value, key: &str) -> Option<u32> {
     let number = value.get(key)?.as_f64()?;
-    (number.is_finite() && number >= 0.0 && number <= u32::MAX as f64)
-        .then(|| number.round() as u32)
+    (number.is_finite() && number >= 0.0 && number <= u32::MAX as f64).then(|| number.round() as u32)
 }
 
 /// KWin's own support report, which names its version. No permission needed.
@@ -641,24 +605,14 @@ pub(crate) fn support_information() -> Option<String> {
 }
 
 fn dbus_call(method: &str, args: &[String]) -> Option<String> {
-    gdbus_call_to(
-        DBUS_DEST,
-        DBUS_PATH,
-        &format!("{DBUS_IFACE}.{method}"),
-        args,
-    )
+    gdbus_call_to(DBUS_DEST, DBUS_PATH, &format!("{DBUS_IFACE}.{method}"), args)
 }
 
 fn call_to(owner: &str, method: &str, args: &[String]) -> Option<String> {
     gdbus_call_to(owner, PATH, &format!("{IFACE}.{method}"), args)
 }
 
-fn gdbus_call_to(
-    destination: &str,
-    object_path: &str,
-    method: &str,
-    args: &[String],
-) -> Option<String> {
+fn gdbus_call_to(destination: &str, object_path: &str, method: &str, args: &[String]) -> Option<String> {
     let mut command = Command::new("gdbus");
     command
         .arg("call")
@@ -732,10 +686,7 @@ fn is_trusted_kwin(pid: u32, helper_owner: &str) -> bool {
 
 pub(super) fn is_trusted_kwin_process(pid: u32) -> bool {
     let comm = std::fs::read_to_string(format!("/proc/{pid}/comm")).ok();
-    if !matches!(
-        comm.as_deref().map(str::trim),
-        Some("kwin_wayland" | ".kwin_wayland-w")
-    ) {
+    if !matches!(comm.as_deref().map(str::trim), Some("kwin_wayland" | ".kwin_wayland-w")) {
         return false;
     }
 
@@ -751,13 +702,11 @@ mod tests {
 
     #[test]
     fn kwinrc_starts_the_helper_only_with_its_own_key_set_true_under_plugins() {
+        assert!(autostart_set("[Plugins]\ncua_kwin_target_helperEnabled=true\n"));
         assert!(autostart_set(
-            "[Plugins]\ncua_kwin_target_helperEnabled=true\n"
+            "[Desktops]\nRows=1\n\n[Plugins]\nblurEnabled=false\ncua_kwin_target_helperEnabled = true\n"
         ));
-        assert!(autostart_set("[Desktops]\nRows=1\n\n[Plugins]\nblurEnabled=false\ncua_kwin_target_helperEnabled = true\n"));
-        assert!(!autostart_set(
-            "[Plugins]\ncua_kwin_target_helperEnabled=false\n"
-        ));
+        assert!(!autostart_set("[Plugins]\ncua_kwin_target_helperEnabled=false\n"));
         assert!(!autostart_set("[Plugins]\nblurEnabled=true\n"));
         // The same key under another group is not KWin's plugin switch.
         assert!(!autostart_set(
@@ -818,10 +767,7 @@ mod tests {
     fn gate_counts_are_read_or_the_missing_gate_is_reported() {
         assert_eq!(
             parse_counts(r#"{"passed":4,"dropped":1}"#).unwrap(),
-            GateCounts {
-                passed: 4,
-                dropped: 1
-            }
+            GateCounts { passed: 4, dropped: 1 }
         );
         let missing = parse_counts(r#"{"error":"this input gate is not armed"}"#).unwrap_err();
         assert_eq!(

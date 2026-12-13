@@ -62,9 +62,7 @@ pub fn shape_for_ax(node: &AxNode) -> Option<SystemCursorShape> {
     let shape = match node.role.as_str() {
         "AXTextField" | "AXTextArea" | "AXSecureTextField" => SystemCursorShape::Text,
         "AXComboBox" if node.editable => SystemCursorShape::Text,
-        _ if node.subrole == "AXSearchField" || node.subrole == "AXSecureTextField" => {
-            SystemCursorShape::Text
-        }
+        _ if node.subrole == "AXSearchField" || node.subrole == "AXSecureTextField" => SystemCursorShape::Text,
         "AXLink"
         | "AXButton"
         | "AXPopUpButton"
@@ -178,16 +176,9 @@ mod tests {
             None,
             "idle progress"
         );
-        let v = with("AXSplitter", |n| {
-            n.orientation = "AXVerticalOrientation".into()
-        });
-        assert_eq!(
-            shape_for_ax(&v),
-            Some(SystemCursorShape::Resize(ResizeAxis::EastWest))
-        );
-        let h = with("AXSplitter", |n| {
-            n.orientation = "AXHorizontalOrientation".into()
-        });
+        let v = with("AXSplitter", |n| n.orientation = "AXVerticalOrientation".into());
+        assert_eq!(shape_for_ax(&v), Some(SystemCursorShape::Resize(ResizeAxis::EastWest)));
+        let h = with("AXSplitter", |n| n.orientation = "AXHorizontalOrientation".into());
         assert_eq!(
             shape_for_ax(&h),
             Some(SystemCursorShape::Resize(ResizeAxis::NorthSouth))
@@ -201,15 +192,9 @@ mod tests {
             AxNode::role("AXGroup"),
             AxNode::role("AXLink"),
         ];
-        assert_eq!(
-            resolve_ax_chain(&chain, true),
-            (SystemCursorShape::Pointer, Some(2))
-        );
+        assert_eq!(resolve_ax_chain(&chain, true), (SystemCursorShape::Pointer, Some(2)));
         let chain = [AxNode::role("AXImage"), AxNode::role("AXButton")];
-        assert_eq!(
-            resolve_ax_chain(&chain, false),
-            (SystemCursorShape::Pointer, Some(1))
-        );
+        assert_eq!(resolve_ax_chain(&chain, false), (SystemCursorShape::Pointer, Some(1)));
     }
 
     #[test]
@@ -219,10 +204,7 @@ mod tests {
             AxNode::role("AXCell"),
             AxNode::role("AXButton"),
         ];
-        assert_eq!(
-            resolve_ax_chain(&chain, false),
-            (SystemCursorShape::Default, None)
-        );
+        assert_eq!(resolve_ax_chain(&chain, false), (SystemCursorShape::Default, None));
         let chain = [
             AxNode::role("AXGroup"),
             AxNode::role("AXGroup"),
@@ -230,26 +212,14 @@ mod tests {
             AxNode::role("AXGroup"),
             AxNode::role("AXButton"),
         ];
-        assert_eq!(
-            resolve_ax_chain(&chain, false).0,
-            SystemCursorShape::Default
-        );
+        assert_eq!(resolve_ax_chain(&chain, false).0, SystemCursorShape::Default);
     }
 
     #[test]
     fn web_text_is_an_ibeam_but_native_labels_are_not() {
         let chain = [AxNode::role("AXStaticText"), AxNode::role("AXGroup")];
-        assert_eq!(
-            resolve_ax_chain(&chain, true),
-            (SystemCursorShape::Text, Some(0))
-        );
-        assert_eq!(
-            resolve_ax_chain(&chain, false),
-            (SystemCursorShape::Default, None)
-        );
-        assert_eq!(
-            resolve_ax_chain(&[], false),
-            (SystemCursorShape::Default, None)
-        );
+        assert_eq!(resolve_ax_chain(&chain, true), (SystemCursorShape::Text, Some(0)));
+        assert_eq!(resolve_ax_chain(&chain, false), (SystemCursorShape::Default, None));
+        assert_eq!(resolve_ax_chain(&[], false), (SystemCursorShape::Default, None));
     }
 }

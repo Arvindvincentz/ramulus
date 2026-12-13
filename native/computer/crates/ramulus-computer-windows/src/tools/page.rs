@@ -21,17 +21,14 @@ use ramulus_computer_core::page::{PageBackend, PageReadResult};
 
 use windows::core::Interface;
 use windows::Win32::Foundation::HWND;
-use windows::Win32::System::Com::{
-    CoCreateInstance, CoInitializeEx, CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED,
-};
+use windows::Win32::System::Com::{CoCreateInstance, CoInitializeEx, CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED};
 use windows::Win32::System::Variant::VT_BSTR;
 use windows::Win32::UI::Accessibility::{
-    CUIAutomation, IUIAutomation, IUIAutomationElement, IUIAutomationTextPattern,
-    TreeScope_Subtree, UIA_ButtonControlTypeId, UIA_ComboBoxControlTypeId,
-    UIA_ControlTypePropertyId, UIA_DocumentControlTypeId, UIA_EditControlTypeId,
-    UIA_HeaderControlTypeId, UIA_HyperlinkControlTypeId, UIA_ImageControlTypeId,
-    UIA_ListItemControlTypeId, UIA_NamePropertyId, UIA_PaneControlTypeId, UIA_TextControlTypeId,
-    UIA_TextPatternId, UIA_ValueValuePropertyId, UIA_CONTROLTYPE_ID,
+    CUIAutomation, IUIAutomation, IUIAutomationElement, IUIAutomationTextPattern, TreeScope_Subtree,
+    UIA_ButtonControlTypeId, UIA_ComboBoxControlTypeId, UIA_ControlTypePropertyId, UIA_DocumentControlTypeId,
+    UIA_EditControlTypeId, UIA_HeaderControlTypeId, UIA_HyperlinkControlTypeId, UIA_ImageControlTypeId,
+    UIA_ListItemControlTypeId, UIA_NamePropertyId, UIA_PaneControlTypeId, UIA_TextControlTypeId, UIA_TextPatternId,
+    UIA_ValueValuePropertyId, UIA_CONTROLTYPE_ID,
 };
 
 pub struct WindowsPageBackend;
@@ -68,11 +65,9 @@ impl PageBackend for WindowsPageBackend {
         let hwnd = window_id;
         let selector = css_selector.to_owned();
         let attrs: Vec<String> = attributes.to_vec();
-        let content = tokio::task::spawn_blocking(move || unsafe {
-            query_dom_blocking(hwnd, &selector, &attrs)
-        })
-        .await
-        .map_err(|e| anyhow::anyhow!("join error: {e}"))??;
+        let content = tokio::task::spawn_blocking(move || unsafe { query_dom_blocking(hwnd, &selector, &attrs) })
+            .await
+            .map_err(|e| anyhow::anyhow!("join error: {e}"))??;
         Ok(PageReadResult::text(content))
     }
 }
@@ -93,11 +88,7 @@ unsafe fn get_text_blocking(hwnd: u64) -> anyhow::Result<String> {
     }
 }
 
-unsafe fn query_dom_blocking(
-    hwnd: u64,
-    selector: &str,
-    attributes: &[String],
-) -> anyhow::Result<String> {
+unsafe fn query_dom_blocking(hwnd: u64, selector: &str, attributes: &[String]) -> anyhow::Result<String> {
     let (automation, root) = uia_root_for(hwnd)?;
     let root_for_search = find_document_descendant(&automation, &root)?.unwrap_or(root);
 
@@ -129,19 +120,15 @@ unsafe fn query_dom_blocking(
         // Post-filter by id/class. Skip elements that don't satisfy.
         if !parsed.id_filter.is_empty() {
             let aid = read_string(&elem, |e| {
-                e.CurrentAutomationId()
-                    .map(|b| b.to_string())
-                    .map_err(|e| e.into())
+                e.CurrentAutomationId().map(|b| b.to_string()).map_err(|e| e.into())
             });
             if aid.as_deref().unwrap_or_default() != parsed.id_filter {
                 continue;
             }
         }
 
-        let name = read_string(&elem, |e| {
-            e.CurrentName().map(|b| b.to_string()).map_err(|e| e.into())
-        })
-        .unwrap_or_default();
+        let name =
+            read_string(&elem, |e| e.CurrentName().map(|b| b.to_string()).map_err(|e| e.into())).unwrap_or_default();
 
         // attributes the caller asked for. We map a small set of well-known
         // CSS attribute names onto UIA properties.
@@ -150,9 +137,7 @@ unsafe fn query_dom_blocking(
             let v = match a.as_str() {
                 "name" => Some(name.clone()),
                 "id" => read_string(&elem, |e| {
-                    e.CurrentAutomationId()
-                        .map(|b| b.to_string())
-                        .map_err(|e| e.into())
+                    e.CurrentAutomationId().map(|b| b.to_string()).map_err(|e| e.into())
                 }),
                 "value" => read_value_value(&elem),
                 "href" => {
@@ -172,11 +157,7 @@ unsafe fn query_dom_blocking(
         let line = if attr_parts.is_empty() {
             format!("- {ct} \"{}\"", escape_attr(&name))
         } else {
-            format!(
-                "- {ct} \"{}\" [{}]",
-                escape_attr(&name),
-                attr_parts.join(" ")
-            )
+            format!("- {ct} \"{}\" [{}]", escape_attr(&name), attr_parts.join(" "))
         };
         formatted.push(line);
     }
@@ -270,10 +251,8 @@ unsafe fn walk_text_blocking(root: &IUIAutomationElement) -> String {
     acc
 }
 
-unsafe fn create_true_condition_or_fallback(
-) -> Option<windows::Win32::UI::Accessibility::IUIAutomationCondition> {
-    let automation: IUIAutomation =
-        CoCreateInstance(&CUIAutomation, None, CLSCTX_INPROC_SERVER).ok()?;
+unsafe fn create_true_condition_or_fallback() -> Option<windows::Win32::UI::Accessibility::IUIAutomationCondition> {
+    let automation: IUIAutomation = CoCreateInstance(&CUIAutomation, None, CLSCTX_INPROC_SERVER).ok()?;
     automation.CreateTrueCondition().ok()
 }
 
@@ -318,9 +297,7 @@ unsafe fn read_control_type(elem: &IUIAutomationElement) -> Option<String> {
 }
 
 unsafe fn read_value_value(elem: &IUIAutomationElement) -> Option<String> {
-    let v = elem
-        .GetCurrentPropertyValue(UIA_ValueValuePropertyId)
-        .ok()?;
+    let v = elem.GetCurrentPropertyValue(UIA_ValueValuePropertyId).ok()?;
     if v.vt() != VT_BSTR {
         // Anything else (empty, VT_EMPTY) means no value.
         return None;

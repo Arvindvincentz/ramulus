@@ -36,10 +36,7 @@ impl BrowserChromeCaptureCoverage {
 /// not reliably complete from a single native-window surface on every
 /// supported platform. It also carries no prompt text or choices, so routine
 /// traces can retain the recovery signal without retaining permission content.
-pub fn mark_browser_chrome_capture_coverage(
-    structured: &mut Value,
-    coverage: Option<BrowserChromeCaptureCoverage>,
-) {
+pub fn mark_browser_chrome_capture_coverage(structured: &mut Value, coverage: Option<BrowserChromeCaptureCoverage>) {
     let Some(coverage) = coverage else { return };
 
     structured["capture_coverage"] = json!({
@@ -73,10 +70,7 @@ mod tests {
         });
         let mut after_visible_browser_blocker = before.clone();
 
-        mark_browser_chrome_capture_coverage(
-            &mut before,
-            Some(BrowserChromeCaptureCoverage::NotObservable),
-        );
+        mark_browser_chrome_capture_coverage(&mut before, Some(BrowserChromeCaptureCoverage::NotObservable));
         mark_browser_chrome_capture_coverage(
             &mut after_visible_browser_blocker,
             Some(BrowserChromeCaptureCoverage::NotObservable),
@@ -94,13 +88,8 @@ mod tests {
             before["capture_coverage"]["recovery"]["when"],
             "verified_window_action_ineffective"
         );
-        assert!(before["capture_coverage"]["recovery"]
-            .get("escalate")
-            .is_none());
-        assert_eq!(
-            before["capture_coverage"]["recovery"]["inspect"],
-            "get_desktop_state"
-        );
+        assert!(before["capture_coverage"]["recovery"].get("escalate").is_none());
+        assert_eq!(before["capture_coverage"]["recovery"]["inspect"], "get_desktop_state");
         assert_eq!(
             before["capture_coverage"]["recovery"]["act_target"],
             json!({"kind": "desktop", "display_id": "primary"})
@@ -116,10 +105,7 @@ mod tests {
         assert_eq!(ordinary, unchanged);
 
         let mut browser = unchanged;
-        mark_browser_chrome_capture_coverage(
-            &mut browser,
-            Some(BrowserChromeCaptureCoverage::MayBeIncomplete),
-        );
+        mark_browser_chrome_capture_coverage(&mut browser, Some(BrowserChromeCaptureCoverage::MayBeIncomplete));
         assert_eq!(
             browser["capture_coverage"]["browser_chrome"]["status"],
             BROWSER_CHROME_MAY_BE_INCOMPLETE_STATUS

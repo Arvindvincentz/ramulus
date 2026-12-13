@@ -98,20 +98,14 @@ mod tests {
         // Literal names, not the helper's own table: Ghostty was the report's
         // primary regression.
         for n in ["ghostty", "alacritty", "kitty", "konsole", "xterm"] {
-            assert!(
-                is_terminal_process_name(n),
-                "terminal process {n:?} must match"
-            );
+            assert!(is_terminal_process_name(n), "terminal process {n:?} must match");
         }
     }
 
     #[test]
     fn rejects_non_terminal_process_names() {
         for n in ["firefox", "code", "chrome", "nautilus", "gedit", ""] {
-            assert!(
-                !is_terminal_process_name(n),
-                "non-terminal {n:?} must not match"
-            );
+            assert!(!is_terminal_process_name(n), "non-terminal {n:?} must not match");
         }
     }
 

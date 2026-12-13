@@ -246,9 +246,7 @@ pub fn section<'a>(markdown: &'a str, heading: &str) -> Option<&'a str> {
 pub fn description_hint(tool: &str) -> Option<&'static str> {
     Some(match tool {
         "drag" => "Limits and fallbacks: `get_guide({topic:\"drag\"})`.",
-        "get_browser_state" | "browser_prepare" => {
-            "Setup and recovery: `get_guide({topic:\"browser\"})`."
-        }
+        "get_browser_state" | "browser_prepare" => "Setup and recovery: `get_guide({topic:\"browser\"})`.",
         "check_permissions" => "How to get them granted: `get_guide({topic:\"permissions\"})`.",
         "run_steps" | "run_script" => "Batching rules: `get_guide({topic:\"batching\"})`.",
         "invoke_menu" => "Menu paths and refusals: `get_guide({topic:\"menus\"})`.",
@@ -308,12 +306,7 @@ impl Tool for GetGuideTool {
             Err(result) => return result,
         };
         let names = topic_names();
-        let Some(topic) = input
-            .topic
-            .as_deref()
-            .map(str::trim)
-            .filter(|topic| !topic.is_empty())
-        else {
+        let Some(topic) = input.topic.as_deref().map(str::trim).filter(|topic| !topic.is_empty()) else {
             let topics: Vec<Value> = TOPICS
                 .iter()
                 .map(|topic| json!({"name": topic.name, "summary": topic.summary}))
@@ -384,12 +377,9 @@ mod tests {
     fn every_topic_resolves_on_every_platform() {
         for platform in Platform::ALL {
             for name in topic_names() {
-                let guide = guide_for(name, platform)
-                    .unwrap_or_else(|error| panic!("{name} on {platform:?}: {error:?}"));
-                assert!(
-                    !guide.sources.is_empty(),
-                    "{name} has no section on {platform:?}"
-                );
+                let guide =
+                    guide_for(name, platform).unwrap_or_else(|error| panic!("{name} on {platform:?}: {error:?}"));
+                assert!(!guide.sources.is_empty(), "{name} has no section on {platform:?}");
                 assert!(
                     guide.text.len() < 20_000,
                     "{name} on {platform:?} is {} bytes; split the topic instead of flooding the agent's context",
@@ -422,10 +412,7 @@ mod tests {
             .unwrap()
             .text
             .contains("invoke_menu"));
-        assert!(guide_for("menus", Platform::Linux)
-            .unwrap()
-            .text
-            .contains("AT-SPI"));
+        assert!(guide_for("menus", Platform::Linux).unwrap().text.contains("AT-SPI"));
         let overview = guide_for("overview", Platform::Linux).unwrap().text;
         assert!(overview.contains("## Efficient loop"));
         assert!(

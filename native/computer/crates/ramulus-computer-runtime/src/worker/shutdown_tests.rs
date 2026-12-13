@@ -32,11 +32,7 @@ fn fixture() {
     if let Ok(path) = std::env::var("CUA_SHUTDOWN_TEST_REQUESTS") {
         use std::fs::OpenOptions;
         writeln!(
-            OpenOptions::new()
-                .create(true)
-                .append(true)
-                .open(path)
-                .unwrap(),
+            OpenOptions::new().create(true).append(true).open(path).unwrap(),
             "{}",
             request.operation
         )
@@ -160,10 +156,7 @@ fn assert_reaped_by(client: &PrivateWorkerClient, deadline: Instant) -> std::pro
                 .args(["-p", &pid.to_string(), "-o", "stat="])
                 .output()
                 .unwrap();
-            if output.stdout.is_empty()
-                && output.stderr.is_empty()
-                && output.status.code() == Some(1)
-            {
+            if output.stdout.is_empty() && output.stderr.is_empty() && output.status.code() == Some(1) {
                 break;
             }
             assert!(
@@ -217,10 +210,7 @@ fn shutdown_deadline_does_not_report_ack_as_exit() {
     let start = Instant::now();
     let result = runtime().block_on(client.shutdown());
     let elapsed = start.elapsed();
-    assert!(
-        !assert_reaped(&client).success(),
-        "fixture exited without force"
-    );
+    assert!(!assert_reaped(&client).success(), "fixture exited without force");
     assert!(elapsed < LIMIT, "ack without exit took {elapsed:?}");
     assert_interrupted(result, ActionCompletion::Unknown);
 }
@@ -273,14 +263,10 @@ fn shutdown_deadline_includes_blocking_pool_queue_and_never_sends_late() {
 
 #[test]
 fn timerless_shutdown_deadline_includes_blocking_pool_queue_and_never_sends_late() {
-    shutdown_deadline_includes_blocking_pool_queue_and_never_sends_late_on(runtime_with_time(
-        false,
-    ));
+    shutdown_deadline_includes_blocking_pool_queue_and_never_sends_late_on(runtime_with_time(false));
 }
 
-fn shutdown_deadline_includes_blocking_pool_queue_and_never_sends_late_on(
-    rt: tokio::runtime::Runtime,
-) {
+fn shutdown_deadline_includes_blocking_pool_queue_and_never_sends_late_on(rt: tokio::runtime::Runtime) {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("requests");
     let client = fixture_client("graceful", &path);
@@ -327,10 +313,7 @@ fn shutdown_deadline_includes_process_lock_contention() {
     assert_reaped(&client);
     assert!(elapsed < LIMIT, "lock time was excluded: {elapsed:?}");
     assert_interrupted(result, ActionCompletion::NotStarted);
-    assert!(
-        !path.exists(),
-        "expired shutdown was transmitted after lock release"
-    );
+    assert!(!path.exists(), "expired shutdown was transmitted after lock release");
 }
 
 #[test]
@@ -340,41 +323,24 @@ fn shutdown_deadline_interrupts_unread_stdin_without_killing_sibling() {
     let sibling = fixture_client("graceful", &dir.path().join("sibling"));
     let other = client.clone();
     let request = std::thread::spawn(move || {
-        other.request_sync(
-            "call",
-            None,
-            Some(Value::String("x".repeat(4 * 1024 * 1024))),
-            None,
-        )
+        other.request_sync("call", None, Some(Value::String("x".repeat(4 * 1024 * 1024))), None)
     });
     // Wait until the in-flight request holds the transport lock while its large
     // write fills the anonymous pipe. This fixture never reads stdin.
     let deadline = Instant::now() + Duration::from_secs(2);
     while client.process.try_lock().is_ok() {
-        assert!(
-            Instant::now() < deadline,
-            "request never acquired transport lock"
-        );
+        assert!(Instant::now() < deadline, "request never acquired transport lock");
         std::thread::sleep(Duration::from_millis(5));
     }
     let rt = runtime();
     let start = Instant::now();
     let result = rt.block_on(client.shutdown());
     let elapsed = start.elapsed();
-    assert_interrupted(
-        request.join().unwrap().map(|_| ()),
-        ActionCompletion::Unknown,
-    );
+    assert_interrupted(request.join().unwrap().map(|_| ()), ActionCompletion::Unknown);
     assert_reaped(&client);
-    assert!(
-        sibling.is_available(),
-        "shutdown killed an unrelated owned sibling"
-    );
+    assert!(sibling.is_available(), "shutdown killed an unrelated owned sibling");
     rt.block_on(sibling.shutdown()).unwrap();
-    assert!(
-        elapsed < LIMIT,
-        "unread stdin excluded from budget: {elapsed:?}"
-    );
+    assert!(elapsed < LIMIT, "unread stdin excluded from budget: {elapsed:?}");
     assert_interrupted(result, ActionCompletion::NotStarted);
 }
 
@@ -398,10 +364,7 @@ fn shutdown_deadline_bounds_its_own_blocked_write_on(rt: tokio::runtime::Runtime
     let result = rt.block_on(client.shutdown());
     let elapsed = start.elapsed();
     assert_reaped(&client);
-    assert!(
-        elapsed < LIMIT,
-        "shutdown write exceeded budget: {elapsed:?}"
-    );
+    assert!(elapsed < LIMIT, "shutdown write exceeded budget: {elapsed:?}");
     assert_interrupted(result, ActionCompletion::Unknown);
 }
 
@@ -422,10 +385,7 @@ fn assert_watchdog_released(
     }
     // The watchdog releases its client reference when it exits.
     while Arc::strong_count(client) != 1 {
-        assert!(
-            Instant::now() < deadline,
-            "released watchdog kept its client"
-        );
+        assert!(Instant::now() < deadline, "released watchdog kept its client");
         std::thread::sleep(Duration::from_millis(5));
     }
     assert_eq!(transmission.load(Ordering::Acquire), 0);
@@ -441,14 +401,8 @@ fn shutdown_deadline_stand_down_releases_watchdog() {
     let dir = tempfile::tempdir().unwrap();
     let client = fixture_client("graceful", &dir.path().join("requests"));
     let transmission = Arc::new(AtomicU8::new(0));
-    let ShutdownDeadline {
-        signal, expired, ..
-    } = ShutdownDeadline::new(
-        &client,
-        Instant::now() + Duration::from_secs(60),
-        &transmission,
-    )
-    .unwrap();
+    let ShutdownDeadline { signal, expired, .. } =
+        ShutdownDeadline::new(&client, Instant::now() + Duration::from_secs(60), &transmission).unwrap();
     signal.send(WatchdogSignal::Arm).unwrap();
     signal.send(WatchdogSignal::StandDown).unwrap();
     assert_watchdog_released(&client, &transmission, expired);
@@ -459,14 +413,8 @@ fn shutdown_deadline_of_caller_that_lost_admission_never_kills() {
     let dir = tempfile::tempdir().unwrap();
     let client = fixture_client("graceful", &dir.path().join("requests"));
     let transmission = Arc::new(AtomicU8::new(0));
-    let ShutdownDeadline {
-        signal, expired, ..
-    } = ShutdownDeadline::new(
-        &client,
-        Instant::now() + Duration::from_millis(20),
-        &transmission,
-    )
-    .unwrap();
+    let ShutdownDeadline { signal, expired, .. } =
+        ShutdownDeadline::new(&client, Instant::now() + Duration::from_millis(20), &transmission).unwrap();
     // A caller preempted past its own deadline before the admission swap, which
     // another caller then wins, must not kill the worker during the winner's
     // graceful budget.
@@ -584,8 +532,5 @@ fn failed_cleanup_thread_still_kills_worker_before_client_drop() {
         );
         std::thread::sleep(Duration::from_millis(5));
     };
-    assert!(
-        !status.success(),
-        "worker exited by itself; it was not killed"
-    );
+    assert!(!status.success(), "worker exited by itself; it was not killed");
 }

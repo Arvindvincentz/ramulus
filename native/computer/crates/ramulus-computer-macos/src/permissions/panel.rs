@@ -54,9 +54,7 @@ use objc2::{class, msg_send};
 use objc2_foundation::{MainThreadMarker, NSPoint, NSRect, NSSize};
 
 use crate::permissions::gate::MissingPermission;
-use crate::permissions::guide::{
-    self, GuideEffect, GuideMachine, GuideStep, PollCadence, PollSchedule,
-};
+use crate::permissions::guide::{self, GuideEffect, GuideMachine, GuideStep, PollCadence, PollSchedule};
 use crate::permissions::status::PermissionsStatus;
 
 // ── Public API ──────────────────────────────────────────────────────────
@@ -176,10 +174,7 @@ fn app_bundle_path() -> Option<std::path::PathBuf> {
 
 fn enclosing_app(path: &std::path::Path) -> Option<std::path::PathBuf> {
     path.ancestors()
-        .find(|p| {
-            p.extension().and_then(|e| e.to_str()) == Some("app")
-                && p.join("Contents/Info.plist").is_file()
-        })
+        .find(|p| p.extension().and_then(|e| e.to_str()) == Some("app") && p.join("Contents/Info.plist").is_file())
         .map(std::path::Path::to_path_buf)
 }
 
@@ -203,18 +198,14 @@ pub(crate) fn host_app_name() -> String {
 }
 
 unsafe fn bundle_shown_name(bundle: &std::path::Path) -> Option<String> {
-    let ns_bundle: *mut AnyObject =
-        msg_send![class!(NSBundle), bundleWithPath: ns_string(bundle.to_str()?)];
+    let ns_bundle: *mut AnyObject = msg_send![class!(NSBundle), bundleWithPath: ns_string(bundle.to_str()?)];
     if ns_bundle.is_null() {
         return None;
     }
-    ["CFBundleDisplayName", "CFBundleName"]
-        .into_iter()
-        .find_map(|key| {
-            let value: *mut AnyObject =
-                msg_send![ns_bundle, objectForInfoDictionaryKey: ns_string(key)];
-            string_value(value)
-        })
+    ["CFBundleDisplayName", "CFBundleName"].into_iter().find_map(|key| {
+        let value: *mut AnyObject = msg_send![ns_bundle, objectForInfoDictionaryKey: ns_string(key)];
+        string_value(value)
+    })
 }
 
 unsafe fn string_value(value: *mut AnyObject) -> Option<String> {
@@ -229,10 +220,7 @@ unsafe fn string_value(value: *mut AnyObject) -> Option<String> {
     if utf8.is_null() {
         return None;
     }
-    let text = std::ffi::CStr::from_ptr(utf8)
-        .to_string_lossy()
-        .trim()
-        .to_owned();
+    let text = std::ffi::CStr::from_ptr(utf8).to_string_lossy().trim().to_owned();
     (!text.is_empty()).then_some(text)
 }
 
@@ -283,11 +271,7 @@ const TILE_ROW: usize = 7;
 fn stack(needed: [f64; 9], tile: bool) -> ([(f64, f64); 9], f64) {
     let mut y = 0.0;
     let mut rows = [(0.0, 0.0); 9];
-    for (i, (row, ((gap, least), need))) in rows
-        .iter_mut()
-        .zip(ROWS.into_iter().zip(needed))
-        .enumerate()
-    {
+    for (i, (row, ((gap, least), need))) in rows.iter_mut().zip(ROWS.into_iter().zip(needed)).enumerate() {
         if i == TILE_ROW && !tile {
             *row = (y, 0.0);
             continue;
@@ -309,10 +293,7 @@ fn rect(x: f64, y_from_top: f64, w: f64, h: f64) -> NSRect {
             x,
             y: top(y_from_top, h),
         },
-        size: NSSize {
-            width: w,
-            height: h,
-        },
+        size: NSSize { width: w, height: h },
     }
 }
 
@@ -396,8 +377,7 @@ unsafe fn run_window(machine: GuideMachine, hooks: PanelHooks) -> Option<PanelOu
     // Floating, so it stays above System Settings while the person works
     // there.
     let _: () = msg_send![window, setLevel: 3i64];
-    let _: () =
-        msg_send![window, setTitle: ns_string(&guide::for_app(guide::WINDOW_TITLE, &app_name))];
+    let _: () = msg_send![window, setTitle: ns_string(&guide::for_app(guide::WINDOW_TITLE, &app_name))];
     let target = target_instance();
     let _: () = msg_send![window, setDelegate: target];
 
@@ -483,8 +463,7 @@ unsafe fn run_window(machine: GuideMachine, hooks: PanelHooks) -> Option<PanelOu
     // ---- Finished view ----
     let done_view = new_view(rect(0.0, 0.0, WIN_W, WIN_H));
     let check: *mut AnyObject = msg_send![class!(NSImageView), alloc];
-    let check: *mut AnyObject =
-        msg_send![check, initWithFrame: rect((WIN_W - 56.0) / 2.0, 110.0, 56.0, 56.0)];
+    let check: *mut AnyObject = msg_send![check, initWithFrame: rect((WIN_W - 56.0) / 2.0, 110.0, 56.0, 56.0)];
     let check_img = symbol("checkmark.circle.fill");
     if !check_img.is_null() {
         let config: *mut AnyObject = msg_send![
@@ -533,10 +512,7 @@ unsafe fn run_window(machine: GuideMachine, hooks: PanelHooks) -> Option<PanelOu
         how: how as usize,
         note: note as usize,
         spinner: spinner as usize,
-        rows: [
-            counter, title, why, how, waiting, open_btn, hint, tile, note,
-        ]
-        .map(|v| v as usize),
+        rows: [counter, title, why, how, waiting, open_btn, hint, tile, note].map(|v| v as usize),
         tile: drops,
         win_h: WIN_H,
     };
@@ -583,9 +559,7 @@ unsafe fn run_window(machine: GuideMachine, hooks: PanelHooks) -> Option<PanelOu
     let _: () = msg_send![timer, invalidate];
     let _: () = msg_send![window, setDelegate: std::ptr::null::<AnyObject>()];
 
-    let outcome = OUTCOME
-        .with(|cell| *cell.borrow())
-        .unwrap_or(PanelOutcome::Dismissed);
+    let outcome = OUTCOME.with(|cell| *cell.borrow()).unwrap_or(PanelOutcome::Dismissed);
     SESSION.with(|cell| *cell.borrow_mut() = None);
     TILE_BUNDLE.with(|cell| *cell.borrow_mut() = None);
     let _: () = msg_send![window, orderOut: std::ptr::null::<AnyObject>()];
@@ -628,14 +602,10 @@ unsafe fn render(views: &Views, step: GuideStep, app: &str) {
 unsafe fn set_words(views: &Views, step: GuideStep, app: &str) {
     let copy = step.copy();
     let _: () = msg_send![ptr(views.counter), setStringValue: ns_string(copy.counter)];
-    let _: () =
-        msg_send![ptr(views.title), setStringValue: ns_string(&guide::for_app(copy.title, app))];
-    let _: () =
-        msg_send![ptr(views.why), setStringValue: ns_string(&guide::for_app(copy.why, app))];
-    let _: () =
-        msg_send![ptr(views.how), setStringValue: ns_string(&guide::for_app(copy.how, app))];
-    let _: () =
-        msg_send![ptr(views.note), setStringValue: ns_string(&guide::for_app(copy.note, app))];
+    let _: () = msg_send![ptr(views.title), setStringValue: ns_string(&guide::for_app(copy.title, app))];
+    let _: () = msg_send![ptr(views.why), setStringValue: ns_string(&guide::for_app(copy.why, app))];
+    let _: () = msg_send![ptr(views.how), setStringValue: ns_string(&guide::for_app(copy.how, app))];
+    let _: () = msg_send![ptr(views.note), setStringValue: ns_string(&guide::for_app(copy.note, app))];
     let _: () = msg_send![ptr(views.window), setTitle: ns_string(&guide::for_app(guide::WINDOW_TITLE, app))];
 }
 
@@ -733,11 +703,7 @@ extern "C" fn on_not_now(_this: *mut AnyObject, _cmd: Sel, _sender: *mut AnyObje
     stop_modal();
 }
 
-extern "C" fn on_window_will_close(
-    _this: *mut AnyObject,
-    _cmd: Sel,
-    _notification: *mut AnyObject,
-) {
+extern "C" fn on_window_will_close(_this: *mut AnyObject, _cmd: Sel, _notification: *mut AnyObject) {
     OUTCOME.with(|cell| {
         let mut outcome = cell.borrow_mut();
         if outcome.is_none() {
@@ -788,15 +754,9 @@ fn target_class() -> &'static objc2::runtime::AnyClass {
         let mut builder = ClassBuilder::new("CuaDriverPermissionGuideTarget", class!(NSObject))
             .expect("CuaDriverPermissionGuideTarget already registered");
         unsafe {
-            builder.add_method(
-                objc2::sel!(openSettings:),
-                on_open_settings as extern "C" fn(_, _, _),
-            );
+            builder.add_method(objc2::sel!(openSettings:), on_open_settings as extern "C" fn(_, _, _));
             builder.add_method(objc2::sel!(notNow:), on_not_now as extern "C" fn(_, _, _));
-            builder.add_method(
-                objc2::sel!(pollTick:),
-                on_poll_tick as extern "C" fn(_, _, _),
-            );
+            builder.add_method(objc2::sel!(pollTick:), on_poll_tick as extern "C" fn(_, _, _));
             builder.add_method(
                 objc2::sel!(windowWillClose:),
                 on_window_will_close as extern "C" fn(_, _, _),
@@ -926,20 +886,14 @@ fn tile_class() -> &'static objc2::runtime::AnyClass {
 
     static CLASS: OnceLock<&'static objc2::runtime::AnyClass> = OnceLock::new();
     CLASS.get_or_init(|| {
-        let mut builder = ClassBuilder::new("CuaDriverDragTile", class!(NSView))
-            .expect("CuaDriverDragTile already registered");
+        let mut builder =
+            ClassBuilder::new("CuaDriverDragTile", class!(NSView)).expect("CuaDriverDragTile already registered");
         if let Some(protocol) = objc2::runtime::AnyProtocol::get("NSDraggingSource") {
             builder.add_protocol(protocol);
         }
         unsafe {
-            builder.add_method(
-                objc2::sel!(mouseDown:),
-                tile_mouse_down as extern "C" fn(_, _, _),
-            );
-            builder.add_method(
-                objc2::sel!(hitTest:),
-                tile_hit_test as extern "C" fn(_, _, _) -> _,
-            );
+            builder.add_method(objc2::sel!(mouseDown:), tile_mouse_down as extern "C" fn(_, _, _));
+            builder.add_method(objc2::sel!(hitTest:), tile_hit_test as extern "C" fn(_, _, _) -> _);
             builder.add_method(
                 objc2::sel!(acceptsFirstMouse:),
                 tile_accepts_first_mouse as extern "C" fn(_, _, _) -> _,
@@ -971,11 +925,7 @@ extern "C" fn tile_hit_test(this: *mut AnyObject, _cmd: Sel, point: NSPoint) -> 
     }
 }
 
-extern "C" fn tile_accepts_first_mouse(
-    _this: *mut AnyObject,
-    _cmd: Sel,
-    _event: *mut AnyObject,
-) -> Bool {
+extern "C" fn tile_accepts_first_mouse(_this: *mut AnyObject, _cmd: Sel, _event: *mut AnyObject) -> Bool {
     Bool::YES
 }
 
@@ -1041,8 +991,7 @@ extern "C" fn tile_mouse_down(this: *mut AnyObject, _cmd: Sel, event: *mut AnyOb
 struct CGColorRef(*mut c_void);
 
 unsafe impl objc2::Encode for CGColorRef {
-    const ENCODING: objc2::Encoding =
-        objc2::Encoding::Pointer(&objc2::Encoding::Struct("CGColor", &[]));
+    const ENCODING: objc2::Encoding = objc2::Encoding::Pointer(&objc2::Encoding::Struct("CGColor", &[]));
 }
 
 /// `&str` → autoreleased `NSString`.
@@ -1120,12 +1069,7 @@ unsafe fn center_text(label: *mut AnyObject) {
     let _: () = msg_send![label, setAlignment: 1i64];
 }
 
-unsafe fn button(
-    title: &str,
-    frame: NSRect,
-    action: Sel,
-    target: *mut AnyObject,
-) -> *mut AnyObject {
+unsafe fn button(title: &str, frame: NSRect, action: Sel, target: *mut AnyObject) -> *mut AnyObject {
     let button: *mut AnyObject = msg_send![class!(NSButton), alloc];
     let button: *mut AnyObject = msg_send![button, initWithFrame: frame];
     let _: () = msg_send![button, setTitle: ns_string(title)];
@@ -1188,11 +1132,7 @@ mod tests {
             };
             let at = guide_origin(visible, WIN_H);
             let list_left = (width - settings_width) / 2.0 + settings_sidebar;
-            assert!(
-                at.x + WIN_W <= list_left,
-                "{width}: guide ends at {}",
-                at.x + WIN_W
-            );
+            assert!(at.x + WIN_W <= list_left, "{width}: guide ends at {}", at.x + WIN_W);
             assert!(at.x >= 0.0 && at.y >= 0.0 && at.y + WIN_H <= height);
         }
     }
@@ -1211,10 +1151,7 @@ mod tests {
         ] {
             assert_eq!(enclosing_app(&host.join(exe)), Some(host.clone()), "{exe}");
         }
-        assert_eq!(
-            enclosing_app(std::path::Path::new("/usr/local/bin/cua-driver")),
-            None
-        );
+        assert_eq!(enclosing_app(std::path::Path::new("/usr/local/bin/cua-driver")), None);
         assert_eq!(host_app_name(), guide::APP_NAME);
     }
 
@@ -1234,40 +1171,24 @@ mod tests {
 </dict></plist>"#,
         )
         .unwrap();
-        assert_eq!(
-            unsafe { bundle_shown_name(&bundle) }.as_deref(),
-            Some("HostRaw")
-        );
+        assert_eq!(unsafe { bundle_shown_name(&bundle) }.as_deref(), Some("HostRaw"));
         let localized = root.path().join("Localized.app");
         std::fs::create_dir_all(localized.join("Contents/Resources/en.lproj")).unwrap();
-        std::fs::copy(
-            contents.join("Info.plist"),
-            localized.join("Contents/Info.plist"),
-        )
-        .unwrap();
+        std::fs::copy(contents.join("Info.plist"), localized.join("Contents/Info.plist")).unwrap();
         std::fs::write(
             localized.join("Contents/Resources/en.lproj/InfoPlist.strings"),
             "\u{FEFF}\"CFBundleDisplayName\" = \"Host App\";\n",
         )
         .unwrap();
-        assert_eq!(
-            unsafe { bundle_shown_name(&localized) }.as_deref(),
-            Some("Host App")
-        );
-        assert_eq!(
-            unsafe { finder_name(&localized) }.as_deref(),
-            Some("Localized")
-        );
+        assert_eq!(unsafe { bundle_shown_name(&localized) }.as_deref(), Some("Host App"));
+        assert_eq!(unsafe { finder_name(&localized) }.as_deref(), Some("Localized"));
     }
 
     #[test]
     fn layout_fits_the_window() {
         let (rows, win_h) = stack([0.0; 9], true);
         let tops: Vec<f64> = rows.iter().map(|&(y, _)| y).collect();
-        assert_eq!(
-            tops,
-            [20.0, 40.0, 72.0, 114.0, 142.0, 172.0, 228.0, 250.0, 320.0]
-        );
+        assert_eq!(tops, [20.0, 40.0, 72.0, 114.0, 142.0, 172.0, 228.0, 250.0, 320.0]);
         assert_eq!(win_h, WIN_H);
         for (y, h) in rows {
             let r = rect(PAD, y, CONTENT_W, h);

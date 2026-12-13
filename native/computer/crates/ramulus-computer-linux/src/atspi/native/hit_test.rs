@@ -73,10 +73,7 @@ async fn describe_node(node: &HitNode<'_>) -> PointOwner {
         .await
         .and_then(Result::ok)
         .unwrap_or_default();
-    let name = call(node.acc.name())
-        .await
-        .and_then(Result::ok)
-        .unwrap_or_default();
+    let name = call(node.acc.name()).await.and_then(Result::ok).unwrap_or_default();
     PointOwner {
         object_ref: ObjectRef {
             bus: node.oref.name.clone(),
@@ -209,13 +206,7 @@ async fn gtk_screen_extents_collapsed(
 /// relative to the snapshot object `observed` a click is about to press.
 /// Blocking; bounded by [`INPUT_QUERY_BUDGET`]. Never errors: an unanswered
 /// question is [`PointOwnership::Unknown`].
-pub fn point_ownership(
-    pid: u32,
-    xid: u64,
-    observed: &ObjectRef,
-    sx: i32,
-    sy: i32,
-) -> PointOwnership {
+pub fn point_ownership(pid: u32, xid: u64, observed: &ObjectRef, sx: i32, sy: i32) -> PointOwnership {
     if crate::wayland::is_wayland() {
         return PointOwnership::Unknown;
     }
@@ -244,10 +235,8 @@ pub fn point_ownership(
             // GTK is not a frame-coordinate toolkit, so the VCL rebase below is
             // a no-op there and the CSD inverse above it does not disturb VCL
             // (LibreOffice has no `_GTK_FRAME_EXTENTS`).
-            let collapsed = gtk_inset.is_some()
-                && gtk_screen_extents_collapsed(conn, &observed_raw, display).await;
-            let (win_x, win_y) =
-                window_coords_for_hit((sx, sy), client_origin, gtk_inset, collapsed);
+            let collapsed = gtk_inset.is_some() && gtk_screen_extents_collapsed(conn, &observed_raw, display).await;
+            let (win_x, win_y) = window_coords_for_hit((sx, sy), client_origin, gtk_inset, collapsed);
             let (hit_x, hit_y) = match scoped {
                 Some(ordinal) => {
                     let frame_origin = decoration_frame_origin(conn, &app, &seeds[ordinal]).await;
@@ -286,10 +275,7 @@ pub fn point_ownership(
                 }
                 let owner = describe_node(deepest).await;
                 let observed_name = match call(accessible_for(conn, &observed_raw)).await {
-                    Some(Ok(acc)) => call(acc.name())
-                        .await
-                        .and_then(Result::ok)
-                        .unwrap_or_default(),
+                    Some(Ok(acc)) => call(acc.name()).await.and_then(Result::ok).unwrap_or_default(),
                     _ => String::new(),
                 };
                 if !observed_name.is_empty() {
@@ -315,11 +301,7 @@ pub fn point_ownership(
 }
 
 /// Whether `ancestor` is on `node`'s parent chain (bounded).
-async fn is_ancestor_of(
-    conn: &AccessibilityConnection,
-    ancestor: &RawObjectRef,
-    node: &RawObjectRef,
-) -> bool {
+async fn is_ancestor_of(conn: &AccessibilityConnection, ancestor: &RawObjectRef, node: &RawObjectRef) -> bool {
     let same = |a: &RawObjectRef, b: &RawObjectRef| a.name == b.name && a.path == b.path;
     let mut current = node.clone();
     for _ in 0..32 {
@@ -394,10 +376,7 @@ mod tests {
             window_coords_for_hit((504, 506), (400, 40), Some((61, 55)), false),
             (104, 466)
         );
-        assert_eq!(
-            window_coords_for_hit((504, 506), (400, 40), None, true),
-            (104, 466)
-        );
+        assert_eq!(window_coords_for_hit((504, 506), (400, 40), None, true), (104, 466));
     }
 
     #[test]

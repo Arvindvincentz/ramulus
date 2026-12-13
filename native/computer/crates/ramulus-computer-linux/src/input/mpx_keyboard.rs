@@ -86,8 +86,7 @@ impl KeyStep {
 /// X keycode → evdev code. X keycodes below 8 have no evdev counterpart.
 pub(super) fn evdev_code_for_x_keycode(keycode: u8) -> Option<u16> {
     let keycode = u16::from(keycode);
-    (keycode >= X_KEYCODE_OFFSET && keycode - X_KEYCODE_OFFSET <= MAX_EVDEV_KEY)
-        .then(|| keycode - X_KEYCODE_OFFSET)
+    (keycode >= X_KEYCODE_OFFSET && keycode - X_KEYCODE_OFFSET <= MAX_EVDEV_KEY).then(|| keycode - X_KEYCODE_OFFSET)
 }
 
 /// Keysym for a typed character: Latin-1 keysyms are the codepoint, everything
@@ -173,12 +172,7 @@ pub(super) fn plan_chord(
             press: true,
         });
     }
-    tap_steps(
-        key_x_keycode,
-        key_needs_shift && !shift_requested,
-        shift,
-        &mut steps,
-    );
+    tap_steps(key_x_keycode, key_needs_shift && !shift_requested, shift, &mut steps);
     for &code in modifiers.iter().rev() {
         steps.push(KeyStep {
             evdev_code: code,
@@ -370,9 +364,7 @@ fn disable_key_repeat(display: *mut x11::xlib::Display, slave_keyboard_id: i32) 
         let mut repeats = true;
         if !desc.is_null() {
             (*desc).device_spec = device as u16;
-            if x11::xlib::XkbGetControls(display, ALL_CONTROLS, desc) == 0
-                && !(*desc).ctrls.is_null()
-            {
+            if x11::xlib::XkbGetControls(display, ALL_CONTROLS, desc) == 0 && !(*desc).ctrls.is_null() {
                 repeats = (*(*desc).ctrls).enabled_ctrls & REPEAT_KEYS != 0;
             }
             x11::xlib::XkbFreeKeyboard(desc, 0, 1);
@@ -399,11 +391,7 @@ const WARM_UP_EVDEV_CODE: u16 = WARM_UP_X_KEYCODE as u16 - X_KEYCODE_OFFSET;
 /// ahead of the keys). Tap a symbol-less key through the whole pipeline and
 /// wait until the server reports it back, so the real text starts on a warm
 /// device with nothing unread.
-fn warm_up_keyboard(
-    display: *mut x11::xlib::Display,
-    cursor_id: &str,
-    keyboard: Arc<Keyboard>,
-) -> Result<()> {
+fn warm_up_keyboard(display: *mut x11::xlib::Display, cursor_id: &str, keyboard: Arc<Keyboard>) -> Result<()> {
     let mut probe = Delivery::begin(display, cursor_id, keyboard)?;
     for press in [true, false] {
         probe.write(KeyStep {
@@ -497,9 +485,7 @@ fn next_raw_key(
         if cookie.extension != xi_opcode {
             continue;
         }
-        if cookie.evtype != x11::xinput2::XI_RawKeyPress
-            && cookie.evtype != x11::xinput2::XI_RawKeyRelease
-        {
+        if cookie.evtype != x11::xinput2::XI_RawKeyPress && cookie.evtype != x11::xinput2::XI_RawKeyRelease {
             continue;
         }
         if unsafe { x11::xlib::XGetEventData(display, &mut cookie) } == 0 {
@@ -532,13 +518,8 @@ struct Delivery<'a> {
 }
 
 impl<'a> Delivery<'a> {
-    fn begin(
-        display: *mut x11::xlib::Display,
-        cursor_id: &'a str,
-        keyboard: Arc<Keyboard>,
-    ) -> Result<Self> {
-        let xi_opcode = xinput_opcode(display)
-            .ok_or_else(|| anyhow!("virtual keyboard delivery requires XInput2"))?;
+    fn begin(display: *mut x11::xlib::Display, cursor_id: &'a str, keyboard: Arc<Keyboard>) -> Result<Self> {
+        let xi_opcode = xinput_opcode(display).ok_or_else(|| anyhow!("virtual keyboard delivery requires XInput2"))?;
         select_raw_key_events(display, keyboard.slave_id)?;
         Ok(Self {
             display,
@@ -552,11 +533,7 @@ impl<'a> Delivery<'a> {
     }
 
     fn write(&mut self, step: KeyStep) -> Result<()> {
-        let event = [InputEvent::new(
-            EventType::KEY,
-            step.evdev_code,
-            i32::from(step.press),
-        )];
+        let event = [InputEvent::new(EventType::KEY, step.evdev_code, i32::from(step.press))];
         let mut device = self.keyboard.device.lock().unwrap();
         // A call that ran out of time presses nothing more, but always releases.
         let emitted = if step.press {
@@ -579,12 +556,7 @@ impl<'a> Delivery<'a> {
     fn read_all(&mut self) -> bool {
         while self.read < self.written {
             let deadline = std::time::Instant::now() + DELIVERY_CONFIRM_TIMEOUT;
-            if !next_raw_key(
-                self.display,
-                self.xi_opcode,
-                self.keyboard.slave_id,
-                deadline,
-            ) {
+            if !next_raw_key(self.display, self.xi_opcode, self.keyboard.slave_id, deadline) {
                 return false;
             }
             self.read += 1;
@@ -623,20 +595,13 @@ impl Keymap {
         let (conn, _) = connect_x11_for_input()?;
         let mapping = conn.get_keyboard_mapping(8, 248)?.reply()?;
         let shift = shift_keycode(&conn);
-        Ok(Self {
-            conn,
-            mapping,
-            shift,
-        })
+        Ok(Self { conn, mapping, shift })
     }
 }
 
 /// Take the MPX operation lock for a call on `session`, or, with no session,
 /// for the live session whose click opened the `target_window` popup.
-fn session_guard(
-    session: Option<&str>,
-    target_window: u64,
-) -> Result<(std::sync::MutexGuard<'static, ()>, String)> {
+fn session_guard(session: Option<&str>, target_window: u64) -> Result<(std::sync::MutexGuard<'static, ()>, String)> {
     match session {
         Some(cursor_id) => Ok((mpx_op_guard(cursor_id), cursor_id.to_owned())),
         None => popup_owner_guard(target_window),
@@ -711,9 +676,7 @@ fn deliver(
         // Retry once — a freshly mapped/raised toplevel can miss the first set.
         let mut focus_taken = false;
         for attempt in 0..2 {
-            let rc = unsafe {
-                x11::xinput2::XISetFocus(display, ids.keyboard_id, window, x11::xlib::CurrentTime)
-            };
+            let rc = unsafe { x11::xinput2::XISetFocus(display, ids.keyboard_id, window, x11::xlib::CurrentTime) };
             unsafe { x11::xlib::XSync(display, 0) };
             if rc == 0 && xi_get_focus(display, ids.keyboard_id) == Some(window) {
                 focus_taken = true;
@@ -819,11 +782,7 @@ fn characters(steps: &[KeyStep]) -> usize {
     let mut held = 0usize;
     let mut done = 0;
     for step in steps {
-        held = if step.press {
-            held + 1
-        } else {
-            held.saturating_sub(1)
-        };
+        held = if step.press { held + 1 } else { held.saturating_sub(1) };
         done += usize::from(!step.press && held == 0);
     }
     done
@@ -834,11 +793,7 @@ fn confirm_points(steps: &[KeyStep]) -> Vec<usize> {
     let mut held = 0usize;
     let mut unconfirmed = 0;
     for (index, step) in steps.iter().enumerate() {
-        held = if step.press {
-            held + 1
-        } else {
-            held.saturating_sub(1)
-        };
+        held = if step.press { held + 1 } else { held.saturating_sub(1) };
         unconfirmed += 1;
         if unconfirmed >= UNCONFIRMED_STEPS && held == 0 && index + 1 < steps.len() {
             points.push(index);
@@ -850,11 +805,7 @@ fn confirm_points(steps: &[KeyStep]) -> Vec<usize> {
 
 /// Type `text` into `target_window` without touching the core focus or the
 /// user's pointer. See the module docs for the mechanism.
-pub fn send_virtual_keyboard_text(
-    cursor_id: &str,
-    target_window: u64,
-    text: &str,
-) -> Result<KeyboardDeliveryReport> {
+pub fn send_virtual_keyboard_text(cursor_id: &str, target_window: u64, text: &str) -> Result<KeyboardDeliveryReport> {
     send_virtual_keyboard_text_paced(cursor_id, target_window, text, super::TypePacing::default())
 }
 
@@ -896,10 +847,9 @@ fn keyboard_text(
     // (e.g. an ASCII prefix, a character needing remap, then more ASCII)
     // would come out with all the in-map characters first, reordering the
     // typed text relative to what was asked for.
-    let (steps, guards) =
-        plan_text_with_fallback(&keymap.mapping, keymap.shift, text, |ch, mapping| {
-            keycode_for_keysym(&keymap.conn, mapping, keysym_for_char(ch), &ch.to_string())
-        })?;
+    let (steps, guards) = plan_text_with_fallback(&keymap.mapping, keymap.shift, text, |ch, mapping| {
+        keycode_for_keysym(&keymap.conn, mapping, keysym_for_char(ch), &ch.to_string())
+    })?;
     deliver(
         &cursor_id,
         target_window,
@@ -921,11 +871,7 @@ pub fn send_virtual_keyboard_key(
     keyboard_key(Some(cursor_id), target_window, key, modifiers)
 }
 
-pub fn send_popup_keyboard_key(
-    popup: u64,
-    key: &str,
-    modifiers: &[&str],
-) -> Result<KeyboardDeliveryReport> {
+pub fn send_popup_keyboard_key(popup: u64, key: &str, modifiers: &[&str]) -> Result<KeyboardDeliveryReport> {
     keyboard_key(None, popup, key, modifiers)
 }
 
@@ -941,8 +887,7 @@ fn keyboard_key(
     let mut modifier_keycodes = Vec::with_capacity(modifiers.len());
     for modifier in modifiers {
         let keysym = key_name_to_keysym(modifier)?;
-        let (keycode, guard) =
-            keycode_for_keysym(&keymap.conn, &mut keymap.mapping, keysym, modifier)?;
+        let (keycode, guard) = keycode_for_keysym(&keymap.conn, &mut keymap.mapping, keysym, modifier)?;
         guards.extend(guard);
         modifier_keycodes.push(keycode);
     }
@@ -950,8 +895,7 @@ fn keyboard_key(
     let (keycode, needs_shift) = match char_to_keycode_shift(&keymap.mapping, keysym) {
         Some(found) => found,
         None => {
-            let (keycode, guard) =
-                keycode_for_keysym(&keymap.conn, &mut keymap.mapping, keysym, key)?;
+            let (keycode, guard) = keycode_for_keysym(&keymap.conn, &mut keymap.mapping, keysym, key)?;
             guards.extend(guard);
             (keycode, false)
         }
@@ -1027,9 +971,7 @@ mod tests {
 
     #[test]
     fn text_plan_taps_keys_and_wraps_shifted_glyphs_in_shift() {
-        let (steps, _) =
-            plan_text_with_fallback::<()>(&mapping(), Some(50), "aA1!\n", |_, _| unreachable!())
-                .unwrap();
+        let (steps, _) = plan_text_with_fallback::<()>(&mapping(), Some(50), "aA1!\n", |_, _| unreachable!()).unwrap();
         assert_eq!(
             steps,
             vec![
@@ -1053,13 +995,8 @@ mod tests {
 
     #[test]
     fn a_long_text_is_confirmed_in_windows_that_fit_the_evdev_buffer() {
-        let (steps, _) = plan_text_with_fallback::<()>(
-            &mapping(),
-            Some(50),
-            &"aA1!".repeat(20),
-            |_, _| unreachable!(),
-        )
-        .unwrap();
+        let (steps, _) =
+            plan_text_with_fallback::<()>(&mapping(), Some(50), &"aA1!".repeat(20), |_, _| unreachable!()).unwrap();
         assert_eq!(characters(&steps), 80);
         let points = confirm_points(&steps);
         assert!(!points.is_empty());
@@ -1079,8 +1016,7 @@ mod tests {
     fn text_plan_without_a_shift_keycode_types_the_unshifted_level() {
         // No Shift in the modifier map: the keycode is still tapped (the
         // server types the base glyph) rather than the character being lost.
-        let (steps, _) =
-            plan_text_with_fallback::<()>(&mapping(), None, "A", |_, _| unreachable!()).unwrap();
+        let (steps, _) = plan_text_with_fallback::<()>(&mapping(), None, "A", |_, _| unreachable!()).unwrap();
         assert_eq!(steps, vec![step(30, true), step(30, false)]);
     }
 
@@ -1093,10 +1029,7 @@ mod tests {
         // key-event sequence, not be deferred to the end.
         const REMAPPED_KEYCODE: u8 = 250; // spare, per the mapping() doc comment
         let (steps, _) = plan_text_with_fallback::<()>(&mapping(), Some(50), "aé1", |ch, _| {
-            assert_eq!(
-                ch, 'é',
-                "only the out-of-keymap character should hit the fallback"
-            );
+            assert_eq!(ch, 'é', "only the out-of-keymap character should hit the fallback");
             Ok((REMAPPED_KEYCODE, None))
         })
         .unwrap();
@@ -1129,10 +1062,8 @@ mod tests {
             .for_each(|sym| *sym = 1);
         let restored = std::cell::Cell::new(0);
         let error = plan_text_with_fallback(&keymap, Some(50), "aé€a", |ch, mapping| {
-            reserve_spare_keycode(mapping, keysym_for_char(ch), |_, _, _, _| {
-                Ok(Restore(&restored))
-            })
-            .map(|(keycode, guard)| (keycode, Some(guard)))
+            reserve_spare_keycode(mapping, keysym_for_char(ch), |_, _, _, _| Ok(Restore(&restored)))
+                .map(|(keycode, guard)| (keycode, Some(guard)))
         })
         .err()
         .unwrap();
@@ -1157,8 +1088,7 @@ mod tests {
     fn text_plan_gives_distinct_missing_characters_distinct_keycodes() {
         let mut remaps = Vec::new();
         let (steps, _) = plan_text_with_fallback(&mapping(), Some(50), "é€é", |ch, mapping| {
-            let (keycode, ()) =
-                reserve_spare_keycode(mapping, keysym_for_char(ch), |_, _, _, _| Ok(()))?;
+            let (keycode, ()) = reserve_spare_keycode(mapping, keysym_for_char(ch), |_, _, _, _| Ok(()))?;
             remaps.push(ch);
             Ok((keycode, None::<()>))
         })
@@ -1195,21 +1125,15 @@ mod tests {
         // ctrl+ctrl+a and ctrl+ctrl: one press and one release of Ctrl each.
         assert_eq!(
             state_changes(&plan_chord(&[37, 37], 38, false, Some(50))),
-            vec![
-                step(29, true),
-                step(30, true),
-                step(30, false),
-                step(29, false)
-            ]
+            vec![step(29, true), step(30, true), step(30, false), step(29, false)]
         );
         assert_eq!(
             state_changes(&plan_chord(&[37], 37, false, Some(50))),
             vec![step(29, true), step(29, false)]
         );
-        let text =
-            plan_text_with_fallback::<()>(&mapping(), Some(50), "aA1!", |_, _| unreachable!())
-                .unwrap()
-                .0;
+        let text = plan_text_with_fallback::<()>(&mapping(), Some(50), "aA1!", |_, _| unreachable!())
+            .unwrap()
+            .0;
         assert_eq!(state_changes(&text), text);
     }
 

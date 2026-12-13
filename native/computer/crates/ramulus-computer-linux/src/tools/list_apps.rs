@@ -20,8 +20,7 @@ impl Tool for ListAppsTool {
     fn def(&self) -> &ToolDef {
         LIST_APPS_DEF.get_or_init(|| ToolDef {
             name: "list_apps".into(),
-            description:
-                "List Linux apps — both currently running and installed-but-not-running — \
+            description: "List Linux apps — both currently running and installed-but-not-running — \
                 with per-app state flags:\n\n\
                 - running: is a process for this app live? (pid is 0 when false)\n\
                 - active: reserved (Linux X11/Wayland focus model differs from frontmost-app); \
@@ -44,7 +43,7 @@ impl Tool for ListAppsTool {
                 into a single entry with `running: true`.\n\n\
                 Use this for \"is X installed?\" as well as \"is X running?\". For per-window \
                 state — visibility, geometry, titles — call list_windows instead."
-                    .into(),
+                .into(),
             input_schema: json!({"type":"object","properties":{},"additionalProperties":false}),
             read_only: true,
             destructive: false,
@@ -83,8 +82,7 @@ impl Tool for ListAppsTool {
             // `code` and a `code-insiders` both shelling `code`), so the
             // bucket is `Vec<usize>` — we pick a winner per running process
             // via `disambiguate_installed_match` instead of overwriting.
-            let mut by_exe: std::collections::HashMap<String, Vec<usize>> =
-                std::collections::HashMap::new();
+            let mut by_exe: std::collections::HashMap<String, Vec<usize>> = std::collections::HashMap::new();
             for (i, app) in installed.iter().enumerate() {
                 let basename = exec_basename(&app.launch_path);
                 if !basename.is_empty() {
@@ -95,24 +93,19 @@ impl Tool for ListAppsTool {
             let mut consumed: std::collections::HashSet<usize> = std::collections::HashSet::new();
             let mut out = Vec::new();
             for p in &procs {
-                let key_source = if !p.cmdline.is_empty() {
-                    &p.cmdline
-                } else {
-                    &p.name
-                };
+                let key_source = if !p.cmdline.is_empty() { &p.cmdline } else { &p.name };
                 let basename = exec_basename(key_source);
                 if basename.is_empty() {
                     continue;
                 }
                 let candidates = by_exe.get(&basename).map(|v| v.as_slice()).unwrap_or(&[]);
-                let merged = disambiguate_installed_match(candidates, &installed, key_source)
-                    .or_else(|| {
-                        by_window
-                            .iter()
-                            .filter(|(_, pid)| **pid == p.pid)
-                            .map(|(idx, _)| *idx)
-                            .min()
-                    });
+                let merged = disambiguate_installed_match(candidates, &installed, key_source).or_else(|| {
+                    by_window
+                        .iter()
+                        .filter(|(_, pid)| **pid == p.pid)
+                        .map(|(idx, _)| *idx)
+                        .min()
+                });
                 if let Some(idx) = merged {
                     consumed.insert(idx);
                 }
@@ -142,9 +135,7 @@ impl Tool for ListAppsTool {
                 let owned: Vec<Value> = windows
                     .iter()
                     .filter(|w| w.pid == Some(p.pid))
-                    .filter(|w| {
-                        merged.is_none_or(|idx| installed[idx].owns_window_class(&w.app_name))
-                    })
+                    .filter(|w| merged.is_none_or(|idx| installed[idx].owns_window_class(&w.app_name)))
                     .map(window_record_json)
                     .collect();
                 out.push(json!({
@@ -190,19 +181,13 @@ impl Tool for ListAppsTool {
         .await
         .unwrap_or_default();
 
-        let running_count = apps
-            .iter()
-            .filter(|a| a["running"].as_bool().unwrap_or(false))
-            .count();
+        let running_count = apps.iter().filter(|a| a["running"].as_bool().unwrap_or(false)).count();
         let total = apps.len();
         let installed_only = total - running_count;
         let mut lines = vec![format!(
             "✅ Found {total} app(s): {running_count} running, {installed_only} installed-not-running."
         )];
-        for app in apps
-            .iter()
-            .filter(|a| a["running"].as_bool().unwrap_or(false))
-        {
+        for app in apps.iter().filter(|a| a["running"].as_bool().unwrap_or(false)) {
             let name = app["name"].as_str().unwrap_or("?");
             let pid = app["pid"].as_u64().unwrap_or(0);
             lines.push(format!("- {name} (pid {pid})"));
@@ -241,10 +226,7 @@ fn disambiguate_installed_match(
     // Look for an exact path match against the cmdline's first token.
     let proc_path = proc_key_source.split_whitespace().next().unwrap_or("");
     if !proc_path.is_empty() {
-        if let Some(&idx) = candidates
-            .iter()
-            .find(|&&i| installed[i].launch_path == proc_path)
-        {
+        if let Some(&idx) = candidates.iter().find(|&&i| installed[i].launch_path == proc_path) {
             return Some(idx);
         }
     }

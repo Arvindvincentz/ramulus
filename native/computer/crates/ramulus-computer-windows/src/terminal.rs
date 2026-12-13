@@ -55,9 +55,7 @@ pub fn class_matches_terminal(class_name: &str) -> bool {
     if class_name.is_empty() {
         return false;
     }
-    TERMINAL_CLASS_PREFIXES
-        .iter()
-        .any(|p| class_name.starts_with(p))
+    TERMINAL_CLASS_PREFIXES.iter().any(|p| class_name.starts_with(p))
 }
 
 /// Decide the terminal route before invoking either PostMessage or SendInput.
@@ -67,11 +65,7 @@ pub fn class_matches_terminal(class_name: &str) -> bool {
 /// prompt remains unchanged. Since the driver has no independent delivery
 /// oracle for that surface, foreground delivery must refuse instead of
 /// returning a false success.
-pub(crate) fn type_text_policy_for_class(
-    class_name: &str,
-    foreground: bool,
-    windows_arm64: bool,
-) -> TypeTextPolicy {
+pub(crate) fn type_text_policy_for_class(class_name: &str, foreground: bool, windows_arm64: bool) -> TypeTextPolicy {
     if windows_arm64 && class_name.starts_with("ConsoleWindowClass") {
         TypeTextPolicy::Unsupported
     } else if class_matches_terminal(class_name) && !foreground {
@@ -99,17 +93,13 @@ pub(crate) fn type_text_policy(_hwnd: u64, _foreground: bool) -> TypeTextPolicy 
 /// Hard refusal for native ConsoleHost, whose Unicode SendInput acceptance is
 /// not evidence that the prompt received the requested text.
 #[cfg(target_os = "windows")]
-pub(crate) fn native_consolehost_type_text_error(
-    hwnd: u64,
-) -> ramulus_computer_core::protocol::ToolResult {
+pub(crate) fn native_consolehost_type_text_error(hwnd: u64) -> ramulus_computer_core::protocol::ToolResult {
     let class = crate::input::delivery::read_class_name(hwnd);
     native_consolehost_type_text_error_for_class(class)
 }
 
 #[cfg(any(test, target_os = "windows"))]
-fn native_consolehost_type_text_error_for_class(
-    class: String,
-) -> ramulus_computer_core::protocol::ToolResult {
+fn native_consolehost_type_text_error_for_class(class: String) -> ramulus_computer_core::protocol::ToolResult {
     let suggestion = "Use a process or PTY execution channel for console setup, \
                       or launch a terminal host with a verifiable text-input route.";
     ramulus_computer_core::protocol::ToolResult::error(format!(
@@ -207,8 +197,7 @@ mod tests {
             TypeTextPolicy::Supported
         );
 
-        let refusal =
-            native_consolehost_type_text_error_for_class("ConsoleWindowClass".to_string());
+        let refusal = native_consolehost_type_text_error_for_class("ConsoleWindowClass".to_string());
         assert_eq!(refusal.is_error, Some(true));
         let structured = refusal.structured_content.expect("structured refusal");
         assert_eq!(structured["code"], "input_delivery_unavailable");

@@ -129,8 +129,7 @@ fn a_menu_that_must_open_is_a_background_refusal_not_a_path_error() {
 impl Tool for InvokeMenuTool {
     fn def(&self) -> &ToolDef {
         INVOKE_MENU_DEF.get_or_init(|| {
-            let contract =
-                ramulus_computer_contract::tool_contract("invoke_menu").expect("invoke_menu contract");
+            let contract = ramulus_computer_contract::tool_contract("invoke_menu").expect("invoke_menu contract");
             ToolDef {
                 name: contract.name,
                 description: contract.description,
@@ -216,36 +215,22 @@ impl Tool for InvokeMenuTool {
         }
 
         let activation = if crate::wayland::is_wayland() {
-            let result = tokio::task::spawn_blocking(move || {
-                crate::wayland::activate_window(window_id, Some(pid))
-            })
-            .await;
+            let result =
+                tokio::task::spawn_blocking(move || crate::wayland::activate_window(window_id, Some(pid))).await;
             match result {
                 Ok(Ok(())) => None,
                 Ok(Err(error)) => {
-                    return menu_refusal(format!(
-                        "invoke_menu: target window could not be activated: {error}"
-                    ))
+                    return menu_refusal(format!("invoke_menu: target window could not be activated: {error}"))
                 }
-                Err(error) => {
-                    return menu_refusal(format!("invoke_menu: activation task failed: {error}"))
-                }
+                Err(error) => return menu_refusal(format!("invoke_menu: activation task failed: {error}")),
             }
         } else {
-            match tokio::task::spawn_blocking(move || {
-                crate::input::x11_activate_window_persistent(window_id)
-            })
-            .await
-            {
+            match tokio::task::spawn_blocking(move || crate::input::x11_activate_window_persistent(window_id)).await {
                 Ok(Ok(prior)) => Some(prior),
                 Ok(Err(error)) => {
-                    return menu_refusal(format!(
-                        "invoke_menu: target window could not be activated: {error}"
-                    ))
+                    return menu_refusal(format!("invoke_menu: target window could not be activated: {error}"))
                 }
-                Err(error) => {
-                    return menu_refusal(format!("invoke_menu: activation task failed: {error}"))
-                }
+                Err(error) => return menu_refusal(format!("invoke_menu: activation task failed: {error}")),
             }
         };
 

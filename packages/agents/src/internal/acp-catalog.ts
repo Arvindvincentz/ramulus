@@ -2,13 +2,7 @@ import { mkdir, readFile, stat, symlink, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import type { SessionConfigOption } from "@agentclientprotocol/sdk";
-import {
-  CANONICAL_EFFORT_LEVELS,
-  canonicalizeEffort,
-  type ModelOption,
-  normalizeCanonicalEfforts,
-  splitFastEffortToken,
-} from "@ramulus/core";
+import { type ModelOption, normalizeCanonicalEfforts, splitFastEffortToken } from "@ramulus/core";
 import stripJsonComments from "strip-json-comments";
 import { arr, type JsonObject, obj, str } from "./json.ts";
 
@@ -492,9 +486,6 @@ export function acpCatalogWithDetails(options: SessionConfigOption[], legacy: Js
     sessionEfforts,
   };
 }
-
-// Re-export canonical list so tests and internal helpers have one source of truth.
-export { CANONICAL_EFFORT_LEVELS, canonicalizeEffort };
 
 async function readOptional(path: string): Promise<string | null> {
   return readFile(path, "utf8").catch((error: NodeJS.ErrnoException) => {

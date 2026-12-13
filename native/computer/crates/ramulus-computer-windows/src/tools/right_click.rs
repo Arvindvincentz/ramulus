@@ -10,10 +10,9 @@ use serde_json::{json, Value};
 use std::sync::Arc;
 
 use super::impl_::{
-    bitmap_to_screen, chromium_click_short_circuit, element_target_rect, overlay_glide_to,
-    overlay_glide_to_target, pin_overlay_above, resolve_cursor_key,
-    resolve_onscreen_point_with_scroll, restore_foreground_polling_best_effort, screenshot_scale,
-    winui3_background_gesture, ToolState,
+    bitmap_to_screen, chromium_click_short_circuit, element_target_rect, overlay_glide_to, overlay_glide_to_target,
+    pin_overlay_above, resolve_cursor_key, resolve_onscreen_point_with_scroll, restore_foreground_polling_best_effort,
+    screenshot_scale, winui3_background_gesture, ToolState,
 };
 
 // ── right_click ───────────────────────────────────────────────────────────────
@@ -75,8 +74,7 @@ impl Tool for RightClickTool {
             Err(e) => return e,
         };
         let (elem_idx, hwnd_opt, admitted) = resolved.into_parts(args.opt_u64("window_id"));
-        if let Some(refusal) = super::impl_::refuse_if_disabled(pid, &admitted, "right_click").await
-        {
+        if let Some(refusal) = super::impl_::refuse_if_disabled(pid, &admitted, "right_click").await {
             return refusal;
         }
         let x = args.opt_f64("x");
@@ -108,9 +106,7 @@ impl Tool for RightClickTool {
             return ToolResult::error("Provide either element_token or (x, y), not both.");
         }
         if elem_idx.is_none() && !has_xy {
-            return ToolResult::error(
-                "Provide element_token or (x, y) to address the right-click target.",
-            );
+            return ToolResult::error("Provide element_token or (x, y) to address the right-click target.");
         }
 
         // Resolve HWND: explicit, or auto from pid.
@@ -128,11 +124,7 @@ impl Tool for RightClickTool {
                 .unwrap_or_default();
                 match windows.first() {
                     Some(w) => w.hwnd,
-                    None => {
-                        return ToolResult::error(format!(
-                            "No windows found for pid {pid}. Provide window_id."
-                        ))
-                    }
+                    None => return ToolResult::error(format!("No windows found for pid {pid}. Provide window_id.")),
                 }
             }
         };
@@ -147,14 +139,7 @@ impl Tool for RightClickTool {
                 }
             };
             let recorded_center = (cx, cy);
-            let (cx, cy) = match resolve_onscreen_point_with_scroll(
-                &admitted,
-                hwnd,
-                idx,
-                cx,
-                cy,
-                "right-clicking",
-            ) {
+            let (cx, cy) = match resolve_onscreen_point_with_scroll(&admitted, hwnd, idx, cx, cy, "right-clicking") {
                 Ok(p) => p,
                 Err(result) => return result,
             };
@@ -163,10 +148,7 @@ impl Tool for RightClickTool {
                 &cursor_key,
                 cx as f64,
                 cy as f64,
-                element_target_rect(
-                    admitted.as_ref(),
-                    (cx - recorded_center.0, cy - recorded_center.1),
-                ),
+                element_target_rect(admitted.as_ref(), (cx - recorded_center.0, cy - recorded_center.1)),
             )
             .await;
             crate::overlay::send_command(
@@ -182,9 +164,7 @@ impl Tool for RightClickTool {
             // fired), and the pen-barrel injector click-activates the frame.
             // Return the structured error (retry with delivery_mode:foreground).
             if delivery.is_background() {
-                if let Some(r) =
-                    winui3_background_gesture(&admitted, pid, hwnd, Some(idx), 1, "right").await
-                {
+                if let Some(r) = winui3_background_gesture(&admitted, pid, hwnd, Some(idx), 1, "right").await {
                     return r;
                 }
             }
@@ -209,26 +189,18 @@ impl Tool for RightClickTool {
                     Ok(Ok(())) => ToolResult::text(format!(
                         "✅ Injected right-click to [{idx}] at screen ({cx},{cy}) (background, no foreground swap)."
                     )),
-                    Ok(Err(e)) => crate::input::delivery::background_injection_error(
-                        hwnd,
-                        EventKind::MouseClick,
-                        &e,
-                    ),
+                    Ok(Err(e)) => crate::input::delivery::background_injection_error(hwnd, EventKind::MouseClick, &e),
                     Err(e) => ToolResult::error(format!("Task error: {e}")),
                 };
             }
             if delivery == DeliveryMode::Foreground {
-                let prev_fg_addr = unsafe {
-                    windows::Win32::UI::WindowsAndMessaging::GetForegroundWindow().0 as usize
-                };
+                let prev_fg_addr = unsafe { windows::Win32::UI::WindowsAndMessaging::GetForegroundWindow().0 as usize };
                 let send_result = tokio::task::spawn_blocking({
                     let admitted = admitted.clone();
                     move || {
                         let _admission = &admitted;
                         let mod_refs: Vec<&str> = modifiers.iter().map(String::as_str).collect();
-                        crate::input::send_click_synthesized_active_mods(
-                            hwnd, cx, cy, 1, "right", &mod_refs,
-                        )
+                        crate::input::send_click_synthesized_active_mods(hwnd, cx, cy, 1, "right", &mod_refs)
                     }
                 })
                 .await;
@@ -242,9 +214,7 @@ impl Tool for RightClickTool {
                 };
             }
             // Chromium/Electron silently drops PostMessage clicks (#1984) — route via SendInput.
-            if let Some(r) =
-                chromium_click_short_circuit(hwnd, cx, cy, 1, "right", pid, "right-click").await
-            {
+            if let Some(r) = chromium_click_short_circuit(hwnd, cx, cy, 1, "right", pid, "right-click").await {
                 return r;
             }
             let result = tokio::task::spawn_blocking({
@@ -265,10 +235,7 @@ impl Tool for RightClickTool {
                 Err(e) => ToolResult::error(format!("Task error: {e}")),
             }
         } else if let (Some(mut px), Some(mut py)) = (x, y) {
-            let from_zoom = args
-                .get("from_zoom")
-                .and_then(|v| v.as_bool())
-                .unwrap_or(false);
+            let from_zoom = args.get("from_zoom").and_then(|v| v.as_bool()).unwrap_or(false);
             if from_zoom {
                 match self.state.zoom_context(&args, pid, Some(hwnd)) {
                     Ok(ctx) => {
@@ -300,9 +267,7 @@ impl Tool for RightClickTool {
             // holding the contract (no UIA right-click, posted WM_RBUTTON
             // ignored, pen-barrel injector steals foreground) → structured error.
             if delivery.is_background() {
-                if let Some(r) =
-                    winui3_background_gesture(&admitted, pid, hwnd, None, 1, "right").await
-                {
+                if let Some(r) = winui3_background_gesture(&admitted, pid, hwnd, None, 1, "right").await {
                     return r;
                 }
             }
@@ -332,17 +297,13 @@ impl Tool for RightClickTool {
                 };
             }
             if delivery == DeliveryMode::Foreground {
-                let prev_fg_addr = unsafe {
-                    windows::Win32::UI::WindowsAndMessaging::GetForegroundWindow().0 as usize
-                };
+                let prev_fg_addr = unsafe { windows::Win32::UI::WindowsAndMessaging::GetForegroundWindow().0 as usize };
                 let send_result = tokio::task::spawn_blocking({
                     let admitted = admitted.clone();
                     move || {
                         let _admission = &admitted;
                         let mod_refs: Vec<&str> = modifiers.iter().map(String::as_str).collect();
-                        crate::input::send_click_synthesized_active_mods(
-                            hwnd, sx_i, sy_i, 1, "right", &mod_refs,
-                        )
+                        crate::input::send_click_synthesized_active_mods(hwnd, sx_i, sy_i, 1, "right", &mod_refs)
                     }
                 })
                 .await;
@@ -357,9 +318,7 @@ impl Tool for RightClickTool {
             }
             let (xi, yi) = (px as i32, py as i32);
             // Chromium/Electron silently drops PostMessage clicks (#1984) — route via SendInput.
-            if let Some(r) =
-                chromium_click_short_circuit(hwnd, sx_i, sy_i, 1, "right", pid, "right-click").await
-            {
+            if let Some(r) = chromium_click_short_circuit(hwnd, sx_i, sy_i, 1, "right", pid, "right-click").await {
                 return r;
             }
             let result = tokio::task::spawn_blocking({

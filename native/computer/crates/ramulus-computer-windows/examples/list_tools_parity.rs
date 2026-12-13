@@ -32,10 +32,7 @@ fn main() {
     let names: Vec<&str> = lines.iter().map(|l| l.split(':').next().unwrap()).collect();
     let mut sorted = names.clone();
     sorted.sort();
-    assert_eq!(
-        names, sorted,
-        "tools are not sorted alphabetically (Swift parity)"
-    );
+    assert_eq!(names, sorted, "tools are not sorted alphabetically (Swift parity)");
 
     // All core tools are present.
     let expected = [
@@ -64,10 +61,7 @@ fn main() {
         "stop_recording",
     ];
     for tool in expected {
-        assert!(
-            names.contains(&tool),
-            "missing tool `{tool}` in list-tools output"
-        );
+        assert!(names.contains(&tool), "missing tool `{tool}` in list-tools output");
     }
 
     // Each non-empty line should have `name: <summary>` shape OR just `name`.

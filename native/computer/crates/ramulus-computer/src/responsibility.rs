@@ -9,10 +9,7 @@ use std::os::unix::ffi::{OsStrExt, OsStringExt};
 
 #[cfg(target_os = "macos")]
 unsafe extern "C" {
-    fn responsibility_spawnattrs_setdisclaim(
-        attr: *mut libc::posix_spawnattr_t,
-        disclaim: libc::c_int,
-    ) -> libc::c_int;
+    fn responsibility_spawnattrs_setdisclaim(attr: *mut libc::posix_spawnattr_t, disclaim: libc::c_int) -> libc::c_int;
     fn responsibility_get_pid_responsible_for_pid(pid: libc::pid_t) -> libc::pid_t;
 }
 
@@ -91,10 +88,7 @@ pub fn reexec_disclaimed_if_needed(socket_lock: Option<&std::fs::File>) {
             return;
         }
     };
-    let mut argv_ptrs: Vec<*mut libc::c_char> = argv
-        .iter()
-        .map(|arg| arg.as_ptr() as *mut libc::c_char)
-        .collect();
+    let mut argv_ptrs: Vec<*mut libc::c_char> = argv.iter().map(|arg| arg.as_ptr() as *mut libc::c_char).collect();
     argv_ptrs.push(std::ptr::null_mut());
 
     let inherited_lock = socket_lock
@@ -126,18 +120,13 @@ pub fn reexec_disclaimed_if_needed(socket_lock: Option<&std::fs::File>) {
             return;
         }
     };
-    let mut env_ptrs: Vec<*mut libc::c_char> = env
-        .iter()
-        .map(|entry| entry.as_ptr() as *mut libc::c_char)
-        .collect();
+    let mut env_ptrs: Vec<*mut libc::c_char> = env.iter().map(|entry| entry.as_ptr() as *mut libc::c_char).collect();
     env_ptrs.push(std::ptr::null_mut());
 
     let mut attr = std::mem::MaybeUninit::<libc::posix_spawnattr_t>::uninit();
     let init_result = unsafe { libc::posix_spawnattr_init(attr.as_mut_ptr()) };
     if init_result != 0 {
-        tracing::debug!(
-            "responsibility disclaim skipped: posix_spawnattr_init failed: {init_result}"
-        );
+        tracing::debug!("responsibility disclaim skipped: posix_spawnattr_init failed: {init_result}");
         return;
     }
     let mut attr = unsafe { attr.assume_init() };

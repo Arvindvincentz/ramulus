@@ -40,11 +40,7 @@ impl PixelGuardConfig {
             search_radius: (48.0 * s).round() as usize,
             stability_gap_ms: 50,
             settle_budget_ms: 300,
-            tolerance: if remote {
-                Tolerance::REMOTE
-            } else {
-                Tolerance::NATIVE
-            },
+            tolerance: if remote { Tolerance::REMOTE } else { Tolerance::NATIVE },
             min_match: 0.9,
             cursor_mask: None,
         }
@@ -60,11 +56,7 @@ pub struct PixelCheck {
     pub diff: Option<CropDiff>,
 }
 
-fn masked(
-    mut img: GrayImage,
-    origin: (i64, i64),
-    mask: Option<(i64, i64, usize, usize)>,
-) -> GrayImage {
+fn masked(mut img: GrayImage, origin: (i64, i64), mask: Option<(i64, i64, usize, usize)>) -> GrayImage {
     if let Some((mx, my, mw, mh)) = mask {
         img.fill_rect(mx - origin.0, my - origin.1, mw, mh, 128);
     }
@@ -114,10 +106,7 @@ pub fn check(
         if out.waited_ms >= cfg.settle_budget_ms {
             out.verdict = Verdict::refuse(
                 Reason::Animating,
-                format!(
-                    "the target area did not settle within {} ms",
-                    cfg.settle_budget_ms
-                ),
+                format!("the target area did not settle within {} ms", cfg.settle_budget_ms),
             );
             return out;
         }
@@ -270,13 +259,7 @@ mod tests {
         let frames: Vec<GrayImage> = (0..20)
             .map(|i| {
                 let mut f = canvas_with_button(100);
-                f.fill_rect(
-                    104 + (i % 4) * 8,
-                    120,
-                    8,
-                    8,
-                    if i % 2 == 0 { 0 } else { 255 },
-                );
+                f.fill_rect(104 + (i % 4) * 8, 120, 8, 8, if i % 2 == 0 { 0 } else { 255 });
                 f.fill_rect(80, 100 + (i % 3) * 20, 60, 20, (i * 50 % 255) as u8);
                 f
             })

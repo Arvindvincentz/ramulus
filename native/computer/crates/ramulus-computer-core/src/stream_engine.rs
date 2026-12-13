@@ -147,10 +147,8 @@ pub fn decode_frame_header(buf: &[u8]) -> Option<ComputerBinaryFrameMeta> {
     let width = u16::from_le_bytes(buf[16..18].try_into().ok()?);
     let height = u16::from_le_bytes(buf[18..20].try_into().ok()?);
     let payload_len = u32::from_le_bytes(buf[20..24].try_into().ok()?);
-    if width < 1
-        || width > COMPUTER_FRAME_MAX_DIMENSION
-        || height < 1
-        || height > COMPUTER_FRAME_MAX_DIMENSION
+    if !(1..=COMPUTER_FRAME_MAX_DIMENSION).contains(&width)
+        || !(1..=COMPUTER_FRAME_MAX_DIMENSION).contains(&height)
         || payload_len as usize > COMPUTER_FRAME_MAX_BYTES
     {
         return None;
@@ -188,13 +186,7 @@ pub fn encode_frame_packet(meta: &ComputerBinaryFrameMeta, payload: &[u8]) -> Re
 /// Prefix a cropped ROI image payload with its 8-byte little-endian placement header
 /// `[roi_x: u16, roi_y: u16, full_width: u16, full_height: u16]` so receivers can composite
 /// the lossless patch onto the exact region of the full video frame.
-pub fn encode_roi_payload(
-    roi_x: u16,
-    roi_y: u16,
-    full_width: u16,
-    full_height: u16,
-    image_bytes: &[u8],
-) -> Vec<u8> {
+pub fn encode_roi_payload(roi_x: u16, roi_y: u16, full_width: u16, full_height: u16, image_bytes: &[u8]) -> Vec<u8> {
     let mut out = Vec::with_capacity(COMPUTER_ROI_HEADER_BYTES + image_bytes.len());
     out.extend_from_slice(&roi_x.to_le_bytes());
     out.extend_from_slice(&roi_y.to_le_bytes());
@@ -744,9 +736,9 @@ impl StreamEngine {
             }
             *cfg != previous
         };
-        let delay_changed = update.lossless_delay_ms.is_some_and(|delay| {
-            shared.lossless_delay_ms.swap(delay, Ordering::AcqRel) != delay
-        });
+        let delay_changed = update
+            .lossless_delay_ms
+            .is_some_and(|delay| shared.lossless_delay_ms.swap(delay, Ordering::AcqRel) != delay);
         if config_changed || delay_changed {
             shared.pending_reconfigure.store(true, Ordering::Release);
         }
@@ -1314,7 +1306,10 @@ mod tests {
             self.lossless_calls.fetch_add(1, Ordering::SeqCst);
             Ok(fake_lossless(self.epoch.load(Ordering::SeqCst)))
         }
-        fn start_lossless_refresh(&self, _roi: Option<[f32; 4]>) -> Option<tokio::task::JoinHandle<Result<EncodedUnit>>> {
+        fn start_lossless_refresh(
+            &self,
+            _roi: Option<[f32; 4]>,
+        ) -> Option<tokio::task::JoinHandle<Result<EncodedUnit>>> {
             let gate = Arc::clone(self.refresh_gate.as_ref()?);
             let epoch = self.epoch.load(Ordering::SeqCst);
             self.lossless_calls.fetch_add(1, Ordering::SeqCst);
@@ -1666,10 +1661,28 @@ mod tests {
             packet_bytes: Arc::new(Vec::new()),
         };
         // Overflow audio queue repeatedly.
-        StreamShared::deliver(&mut slots, &dropped, &count, &idr, make_pkt(EncodedCodec::AudioPcm16, 1, 0));
-        StreamShared::deliver(&mut slots, &dropped, &count, &idr, make_pkt(EncodedCodec::AudioPcm16, 2, 0));
+        StreamShared::deliver(
+            &mut slots,
+            &dropped,
+            &count,
+            &idr,
+            make_pkt(EncodedCodec::AudioPcm16, 1, 0),
+        );
+        StreamShared::deliver(
+            &mut slots,
+            &dropped,
+            &count,
+            &idr,
+            make_pkt(EncodedCodec::AudioPcm16, 2, 0),
+        );
         // Video delta must still pass through without triggering keyframe recovery.
-        StreamShared::deliver(&mut slots, &dropped, &count, &idr, make_pkt(EncodedCodec::H264AnnexB, 3, 0));
+        StreamShared::deliver(
+            &mut slots,
+            &dropped,
+            &count,
+            &idr,
+            make_pkt(EncodedCodec::H264AnnexB, 3, 0),
+        );
         assert!(!idr.load(Ordering::Relaxed));
         assert_eq!(v_rx.try_recv().unwrap().meta.frame_seq, 3);
         assert_eq!(a_rx.try_recv().unwrap().meta.frame_seq, 1);

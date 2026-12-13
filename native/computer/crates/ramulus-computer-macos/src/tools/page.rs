@@ -58,14 +58,9 @@ impl MacOsPageBackend {
 impl PageBackend for MacOsPageBackend {
     async fn get_text(&self, pid: i32, window_id: u64) -> anyhow::Result<PageReadResult> {
         let bundle_id = Self::bundle_id_for(pid).await;
-        read_page(
-            self,
-            &bundle_id,
-            pid,
-            window_id,
-            "document.body.innerText",
-            || ax_text_fallback(pid, window_id, BrowserJs::supports(&bundle_id)),
-        )
+        read_page(self, &bundle_id, pid, window_id, "document.body.innerText", || {
+            ax_text_fallback(pid, window_id, BrowserJs::supports(&bundle_id))
+        })
         .await
     }
 
@@ -79,12 +74,7 @@ impl PageBackend for MacOsPageBackend {
         let bundle_id = Self::bundle_id_for(pid).await;
         let js = build_query_selector_js(css_selector, attributes);
         read_page(self, &bundle_id, pid, window_id, &js, || {
-            ax_query_fallback(
-                pid,
-                window_id,
-                css_selector,
-                BrowserJs::supports(&bundle_id),
-            )
+            ax_query_fallback(pid, window_id, css_selector, BrowserJs::supports(&bundle_id))
         })
         .await
     }
@@ -93,8 +83,8 @@ impl PageBackend for MacOsPageBackend {
 /// Route JavaScript execution to the appropriate backend.
 async fn execute_js(js: &str, bundle_id: &str, pid: i32, window_id: u64) -> anyhow::Result<String> {
     if BrowserJs::supports(bundle_id) {
-        let window_id = u32::try_from(window_id)
-            .map_err(|_| anyhow::anyhow!("macOS window_id {window_id} is out of u32 range"))?;
+        let window_id =
+            u32::try_from(window_id).map_err(|_| anyhow::anyhow!("macOS window_id {window_id} is out of u32 range"))?;
         return BrowserJs::execute(js, bundle_id, pid, window_id).await;
     }
     let is_electron = tokio::task::spawn_blocking(move || ElectronJs::is_electron(pid)).await?;
@@ -200,17 +190,12 @@ fn finish_page_read(
 }
 
 /// Extract page text via the bounded AX tree.
-async fn ax_text_fallback(
-    pid: i32,
-    window_id: u64,
-    require_web_area: bool,
-) -> anyhow::Result<(String, bool)> {
-    let window_id = u32::try_from(window_id)
-        .map_err(|_| anyhow::anyhow!("macOS window_id {window_id} is out of u32 range"))?;
-    let result =
-        tokio::task::spawn_blocking(move || crate::ax::tree::walk_tree(pid, Some(window_id), None))
-            .await
-            .map_err(|e| anyhow::anyhow!("AX walk task failed: {e}"))?;
+async fn ax_text_fallback(pid: i32, window_id: u64, require_web_area: bool) -> anyhow::Result<(String, bool)> {
+    let window_id =
+        u32::try_from(window_id).map_err(|_| anyhow::anyhow!("macOS window_id {window_id} is out of u32 range"))?;
+    let result = tokio::task::spawn_blocking(move || crate::ax::tree::walk_tree(pid, Some(window_id), None))
+        .await
+        .map_err(|e| anyhow::anyhow!("AX walk task failed: {e}"))?;
     Ok((
         AXPageReader::extract_text(&page_rows(result.tree_markdown, require_web_area)?),
         result.truncated || result.depth_truncated,
@@ -225,12 +210,11 @@ async fn ax_query_fallback(
     require_web_area: bool,
 ) -> anyhow::Result<(String, bool)> {
     let filter = ax_role_filter(selector)?;
-    let window_id = u32::try_from(window_id)
-        .map_err(|_| anyhow::anyhow!("macOS window_id {window_id} is out of u32 range"))?;
-    let result =
-        tokio::task::spawn_blocking(move || crate::ax::tree::walk_tree(pid, Some(window_id), None))
-            .await
-            .map_err(|e| anyhow::anyhow!("AX walk task failed: {e}"))?;
+    let window_id =
+        u32::try_from(window_id).map_err(|_| anyhow::anyhow!("macOS window_id {window_id} is out of u32 range"))?;
+    let result = tokio::task::spawn_blocking(move || crate::ax::tree::walk_tree(pid, Some(window_id), None))
+        .await
+        .map_err(|e| anyhow::anyhow!("AX walk task failed: {e}"))?;
     Ok((
         format_ax_elements(&AXPageReader::query(
             filter,
@@ -285,8 +269,7 @@ fn format_ax_elements(elements: &[crate::browser::ax_page_reader::AXElement]) ->
 fn build_query_selector_js(selector: &str, attributes: &[String]) -> String {
     let escaped_sel = json_string(selector);
     let attrs_js = if attributes.is_empty() {
-        "['tagName','textContent','href','id','class','type','value','placeholder','name']"
-            .to_owned()
+        "['tagName','textContent','href','id','class','type','value','placeholder','name']".to_owned()
     } else {
         let parts: Vec<String> = attributes.iter().map(|a| json_string(a)).collect();
         format!("[{}]", parts.join(","))
@@ -324,15 +307,14 @@ mod tests {
 
     #[test]
     fn browser_read_without_a_web_area_fails_instead_of_returning_the_menu_bar() {
-        let error = page_rows(MENU_ONLY.to_owned(), true)
-            .unwrap_err()
-            .to_string();
+        let error = page_rows(MENU_ONLY.to_owned(), true).unwrap_err().to_string();
         assert!(error.contains("AXWebArea"), "{error}");
     }
 
     #[test]
     fn browser_read_is_scoped_to_the_web_area() {
-        let tree = format!("{MENU_ONLY}- [2] AXWindow \"w\"\n  - [3] AXWebArea \"p\"\n    - [4] AXStaticText \"hello\"\n");
+        let tree =
+            format!("{MENU_ONLY}- [2] AXWindow \"w\"\n  - [3] AXWebArea \"p\"\n    - [4] AXStaticText \"hello\"\n");
         let page = page_rows(tree, true).unwrap();
         assert!(page.contains("hello"));
         assert!(!page.contains("Apple"));
@@ -350,10 +332,7 @@ mod tests {
             .unwrap_err()
             .to_string();
         assert!(error.contains("'select#model' was not applied"), "{error}");
-        assert!(
-            error.contains("JavaScript read failed first: no CDP port"),
-            "{error}"
-        );
+        assert!(error.contains("JavaScript read failed first: no CDP port"), "{error}");
     }
 
     #[test]
@@ -366,27 +345,18 @@ mod tests {
                 Ok(("ax".into(), true)),
             )
             .unwrap();
-            assert_eq!(
-                page.structured_content.unwrap(),
-                serde_json::json!({"source": source})
-            );
+            assert_eq!(page.structured_content.unwrap(), serde_json::json!({"source": source}));
         }
         for error in [None, Some("JS failed".to_owned())] {
-            let page =
-                finish_page_read("cdp", None, error.clone(), Ok(("ax".into(), true))).unwrap();
+            let page = finish_page_read("cdp", None, error.clone(), Ok(("ax".into(), true))).unwrap();
             let mut expected = serde_json::json!({"source": "ax_fallback", "truncated": true});
             if let Some(error) = error.as_ref() {
                 expected["fallback_error"] = serde_json::json!(error);
             }
             assert_eq!(page.structured_content.unwrap(), expected);
-            let failure = finish_page_read(
-                "cdp",
-                None,
-                error.clone(),
-                Err(anyhow::anyhow!("AX failed")),
-            )
-            .unwrap_err()
-            .to_string();
+            let failure = finish_page_read("cdp", None, error.clone(), Err(anyhow::anyhow!("AX failed")))
+                .unwrap_err()
+                .to_string();
             assert_eq!(
                 failure,
                 match error {

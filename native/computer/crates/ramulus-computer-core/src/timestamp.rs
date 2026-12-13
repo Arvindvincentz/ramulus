@@ -11,10 +11,7 @@ use time::{format_description::well_known::Rfc3339, OffsetDateTime};
 /// Returns `None` when the instant is outside the range RFC 3339 can
 /// represent (years 0000 through 9999).
 pub fn unix_secs_to_rfc3339(secs: i64) -> Option<String> {
-    OffsetDateTime::from_unix_timestamp(secs)
-        .ok()?
-        .format(&Rfc3339)
-        .ok()
+    OffsetDateTime::from_unix_timestamp(secs).ok()?.format(&Rfc3339).ok()
 }
 
 #[cfg(test)]

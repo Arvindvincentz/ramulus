@@ -27,8 +27,8 @@ use std::{
 use tracing::warn;
 
 use ramulus_computer_contract::{
-    advertised_tool_output_schema, advertises_output_schema, conforming_error_envelope,
-    is_refusal_envelope, validate_success_output,
+    advertised_tool_output_schema, advertises_output_schema, conforming_error_envelope, is_refusal_envelope,
+    validate_success_output,
 };
 
 /// Marker code for a result the driver replaced because the tool's own payload
@@ -46,8 +46,8 @@ fn validate_wire_output(tool: &str, structured: &Value) -> Result<(), String> {
         .map_err(|_| "output schema cache unavailable".to_owned())?
         .entry(tool.to_owned())
         .or_insert_with(|| {
-            let schema = advertised_tool_output_schema(tool)
-                .ok_or_else(|| "advertised output schema unavailable".to_owned())?;
+            let schema =
+                advertised_tool_output_schema(tool).ok_or_else(|| "advertised output schema unavailable".to_owned())?;
             jsonschema::validator_for(&schema)
                 .map(Arc::new)
                 .map_err(|error| format!("invalid advertised output schema: {error}"))
@@ -89,11 +89,7 @@ pub fn validate_proxy_output_schema(tool: &str, schema: Option<&Value>) -> Resul
 
 /// Apply the result boundary using the executing daemon's advertised contract.
 /// Only matching canonical schemas enter the bounded validator cache.
-pub fn conforming_proxy_tool_result(
-    tool: &str,
-    result: Value,
-    schema: Option<&Value>,
-) -> Result<Value, String> {
+pub fn conforming_proxy_tool_result(tool: &str, result: Value, schema: Option<&Value>) -> Result<Value, String> {
     validate_proxy_output_schema(tool, schema)?;
     Ok(conforming_tool_result_inner(tool, result, schema.is_some()))
 }
@@ -117,10 +113,7 @@ fn held_to_advertised_schema(tool: &str, result: Value, has_schema: bool) -> Val
 
     if result.get("isError").and_then(Value::as_bool) == Some(true) {
         let structured = result.remove("structuredContent").unwrap_or(Value::Null);
-        result.insert(
-            "structuredContent".to_owned(),
-            conforming_error_envelope(structured),
-        );
+        result.insert("structuredContent".to_owned(), conforming_error_envelope(structured));
         return Value::Object(result);
     }
 
@@ -151,10 +144,7 @@ fn held_to_advertised_schema(tool: &str, result: Value, has_schema: bool) -> Val
                     tool,
                     "successful tool result carried structured content its output schema rejects"
                 );
-                invalid_output_result(
-                    result,
-                    format!("internal output mismatch for {tool}: {error}"),
-                )
+                invalid_output_result(result, format!("internal output mismatch for {tool}: {error}"))
             }
         },
     }
@@ -163,10 +153,7 @@ fn held_to_advertised_schema(tool: &str, result: Value, has_schema: bool) -> Val
 fn invalid_output_result(original: serde_json::Map<String, Value>, message: String) -> Value {
     let mut result = internal_error_result(message);
     if let Some(Value::Array(content)) = original.get("content") {
-        result["content"]
-            .as_array_mut()
-            .unwrap()
-            .extend(content.clone());
+        result["content"].as_array_mut().unwrap().extend(content.clone());
     }
     if let Some(structured) = original.get("structuredContent") {
         // Preserve evidence as an explicitly invalid diagnostic, never as success.
@@ -224,10 +211,7 @@ mod tests {
         let compiled = jsonschema::validator_for(&schema).expect("schema compiles");
         let structured = &result["structuredContent"];
 
-        assert!(
-            compiled.is_valid(structured),
-            "advertised schema rejected {structured}"
-        );
+        assert!(compiled.is_valid(structured), "advertised schema rejected {structured}");
     }
 
     /// The shape this boundary exists for: the bare diagnostic the transport
@@ -251,10 +235,7 @@ mod tests {
         assert_conforms(ACTION_TOOL, &result);
         // The diagnostic survives; only the marker is added.
         assert_eq!(result["structuredContent"]["exit_code"], 1);
-        assert_eq!(
-            result["structuredContent"]["code"],
-            TOOL_INVOCATION_FAILED_CODE
-        );
+        assert_eq!(result["structuredContent"]["code"], TOOL_INVOCATION_FAILED_CODE);
         assert_eq!(result["content"][0]["text"], "daemon transport closed");
     }
 
@@ -268,10 +249,7 @@ mod tests {
         );
 
         assert_conforms(ACTION_TOOL, &result);
-        assert_eq!(
-            result["structuredContent"]["code"],
-            TOOL_INVOCATION_FAILED_CODE
-        );
+        assert_eq!(result["structuredContent"]["code"], TOOL_INVOCATION_FAILED_CODE);
     }
 
     /// The guard adds a marker; it does not relabel a payload that already
@@ -295,10 +273,7 @@ mod tests {
 
         assert_conforms(ACTION_TOOL, &result);
         assert_eq!(result["isError"], true);
-        assert_eq!(
-            result["structuredContent"]["code"],
-            TOOL_OUTPUT_INVALID_CODE
-        );
+        assert_eq!(result["structuredContent"]["code"], TOOL_OUTPUT_INVALID_CODE);
     }
 
     #[test]
@@ -314,10 +289,7 @@ mod tests {
 
         assert_conforms(ACTION_TOOL, &result);
         assert_eq!(result["isError"], true);
-        assert_eq!(
-            result["structuredContent"]["code"],
-            TOOL_OUTPUT_INVALID_CODE
-        );
+        assert_eq!(result["structuredContent"]["code"], TOOL_OUTPUT_INVALID_CODE);
     }
 
     #[test]
@@ -365,15 +337,9 @@ mod tests {
 
         assert_conforms(tool, &result);
         assert_eq!(result["isError"], true);
-        assert_eq!(
-            result["structuredContent"]["code"],
-            TOOL_OUTPUT_INVALID_CODE
-        );
+        assert_eq!(result["structuredContent"]["code"], TOOL_OUTPUT_INVALID_CODE);
         assert_eq!(result["structuredContent"]["execution_state"], "unknown");
-        assert_eq!(
-            result["structuredContent"]["invalid_output"]["state"],
-            "active"
-        );
+        assert_eq!(result["structuredContent"]["invalid_output"]["state"], "active");
         assert!(result["content"][0]["text"]
             .as_str()
             .unwrap()
@@ -458,10 +424,7 @@ mod tests {
         );
 
         assert_eq!(result["isError"], true);
-        assert_eq!(
-            result["structuredContent"]["code"],
-            TOOL_OUTPUT_INVALID_CODE
-        );
+        assert_eq!(result["structuredContent"]["code"], TOOL_OUTPUT_INVALID_CODE);
     }
 
     /// #5617: a window id above 2^53 - 1 leaves the boundary as its exact
@@ -502,10 +465,7 @@ mod tests {
             "structuredContent": {"anything": "goes"},
         });
 
-        assert_eq!(
-            conforming_tool_result(UNSCHEMED_TOOL, success.clone()),
-            success
-        );
+        assert_eq!(conforming_tool_result(UNSCHEMED_TOOL, success.clone()), success);
     }
 
     #[test]

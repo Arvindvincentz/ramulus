@@ -12,9 +12,7 @@ use serde_json::Value;
 use std::collections::HashMap;
 use std::sync::{Mutex, OnceLock};
 
-pub use ramulus_computer_contract::{
-    CaptureScope as CaptureScopePolicy, EffectiveScope as EffectiveCaptureScope,
-};
+pub use ramulus_computer_contract::{CaptureScope as CaptureScopePolicy, EffectiveScope as EffectiveCaptureScope};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SessionCaptureScope {
@@ -145,15 +143,9 @@ fn tool_scope(tool_name: &str, args: &Value) -> ToolScope {
     }
     if matches!(
         tool_name,
-        "get_window_state"
-            | "verify_state"
-            | "get_accessibility_tree"
-            | "get_app_state"
-            | "zoom"
-            | "page"
+        "get_window_state" | "verify_state" | "get_accessibility_tree" | "get_app_state" | "zoom" | "page"
     ) || tool_name == "get_browser_state"
-        || (tool_name.starts_with("browser_")
-            && !matches!(tool_name, "browser_prepare" | "browser_download"))
+        || (tool_name.starts_with("browser_") && !matches!(tool_name, "browser_prepare" | "browser_download"))
     {
         return ToolScope::Window;
     }
@@ -164,9 +156,8 @@ fn tool_scope(tool_name: &str, args: &Value) -> ToolScope {
     }
     if is_scoped_action(tool_name) {
         let explicit_desktop = args.get("scope").and_then(Value::as_str) == Some("desktop");
-        let has_window_target = args.get("pid").is_some()
-            || args.get("window_id").is_some()
-            || args.get("element_token").is_some();
+        let has_window_target =
+            args.get("pid").is_some() || args.get("window_id").is_some() || args.get("element_token").is_some();
         if explicit_desktop && !has_window_target {
             ToolScope::Desktop
         } else {
@@ -260,9 +251,7 @@ mod tests {
                     .code,
                 "desktop_scope_disabled"
             );
-            assert!(
-                enforce_tool("get_window_state", &json!({"session": session, "pid": 1})).is_ok()
-            );
+            assert!(enforce_tool("get_window_state", &json!({"session": session, "pid": 1})).is_ok());
         }
         assert!(enforce_tool("get_desktop_state", &json!({"session": desktop})).is_ok());
         assert_eq!(
@@ -309,12 +298,9 @@ mod tests {
         bind_session(&desktop, Some(CaptureScopePolicy::Desktop)).unwrap();
 
         assert_eq!(
-            enforce_tool(
-                "click",
-                &json!({"session": window, "scope": "desktop", "x": 4, "y": 5})
-            )
-            .unwrap_err()
-            .code,
+            enforce_tool("click", &json!({"session": window, "scope": "desktop", "x": 4, "y": 5}))
+                .unwrap_err()
+                .code,
             "desktop_scope_disabled"
         );
         assert_eq!(
@@ -325,12 +311,9 @@ mod tests {
         );
         assert!(enforce_tool("get_screen_size", &json!({"session": desktop})).is_ok());
         assert_eq!(
-            enforce_tool(
-                "click",
-                &json!({"session": desktop, "pid": 42, "x": 4, "y": 5})
-            )
-            .unwrap_err()
-            .code,
+            enforce_tool("click", &json!({"session": desktop, "pid": 42, "x": 4, "y": 5}))
+                .unwrap_err()
+                .code,
             "window_scope_disabled"
         );
     }
@@ -359,12 +342,9 @@ mod tests {
             );
         }
         assert_eq!(
-            enforce_tool(
-                "mouse_button_up",
-                &json!({"session": desktop, "scope": "desktop"})
-            )
-            .unwrap_err()
-            .code,
+            enforce_tool("mouse_button_up", &json!({"session": desktop, "scope": "desktop"}))
+                .unwrap_err()
+                .code,
             "window_scope_disabled"
         );
     }
@@ -383,8 +363,7 @@ mod tests {
         );
 
         assert!(crate::session::revive_session(&session));
-        let (fresh_state, created) =
-            bind_session(&session, Some(CaptureScopePolicy::Window)).unwrap();
+        let (fresh_state, created) = bind_session(&session, Some(CaptureScopePolicy::Window)).unwrap();
         assert!(created);
         assert_eq!(fresh_state.policy, CaptureScopePolicy::Window);
         assert!(!fresh_state.desktop_unlocked);

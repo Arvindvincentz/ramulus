@@ -43,12 +43,7 @@ pub struct ScreenRect {
 
 impl ScreenRect {
     pub fn new(x: f64, y: f64, width: f64, height: f64) -> Self {
-        Self {
-            x,
-            y,
-            width,
-            height,
-        }
+        Self { x, y, width, height }
     }
 
     /// Whether `(x, y)` is inside (right and bottom edges exclusive).
@@ -58,12 +53,7 @@ impl ScreenRect {
 
     /// Grown by `by` on every side.
     pub fn inflate(&self, by: f64) -> Self {
-        Self::new(
-            self.x - by,
-            self.y - by,
-            self.width + 2.0 * by,
-            self.height + 2.0 * by,
-        )
+        Self::new(self.x - by, self.y - by, self.width + 2.0 * by, self.height + 2.0 * by)
     }
 
     pub fn area(&self) -> f64 {
@@ -195,14 +185,8 @@ pub fn edge_resize_shape(
     let near_bottom = y >= frame.y + frame.height - corner;
     let near_left = x < frame.x + corner;
     let near_right = x >= frame.x + frame.width - corner;
-    let falling = (left && near_top)
-        || (top && near_left)
-        || (right && near_bottom)
-        || (bottom && near_right);
-    let rising = (right && near_top)
-        || (top && near_right)
-        || (left && near_bottom)
-        || (bottom && near_left);
+    let falling = (left && near_top) || (top && near_left) || (right && near_bottom) || (bottom && near_right);
+    let rising = (right && near_top) || (top && near_right) || (left && near_bottom) || (bottom && near_left);
     let axis = if falling {
         ResizeAxis::NorthWestSouthEast
     } else if rising {
@@ -279,9 +263,7 @@ pub fn probe_by_warp(
         backend.warp_pointer(home.0, home.1);
         // One retry when a platform rounds or drops the first move.
         if let Some((x, y)) = backend.pointer_position() {
-            if (x - home.0).abs() > config.restore_tolerance
-                || (y - home.1).abs() > config.restore_tolerance
-            {
+            if (x - home.0).abs() > config.restore_tolerance || (y - home.1).abs() > config.restore_tolerance {
                 backend.warp_pointer(home.0, home.1);
             }
         }
@@ -297,11 +279,7 @@ pub fn probe_by_warp(
             restore(backend);
             return ProbeOutcome::Aborted;
         }
-        std::thread::sleep(
-            config
-                .poll
-                .min(config.dwell.saturating_sub(started.elapsed())),
-        );
+        std::thread::sleep(config.poll.min(config.dwell.saturating_sub(started.elapsed())));
     }
     let shape = backend.system_shape();
     restore(backend);
@@ -392,10 +370,7 @@ mod tests {
         let out = probe_by_warp(&fake, (50.0, 10.0), fast(), &|| true);
         assert_eq!(out, ProbeOutcome::Shape(SystemCursorShape::Text));
         assert_eq!(fake.pointer_position(), Some((500.0, 500.0)));
-        assert_eq!(
-            *fake.moves.lock().unwrap(),
-            vec![(50.0, 10.0), (500.0, 500.0)]
-        );
+        assert_eq!(*fake.moves.lock().unwrap(), vec![(50.0, 10.0), (500.0, 500.0)]);
     }
 
     #[test]
@@ -447,26 +422,10 @@ mod tests {
         assert_eq!(at(503.0, 250.0), axis(ResizeAxis::EastWest), "right");
         assert_eq!(at(300.0, 96.0), axis(ResizeAxis::NorthSouth), "top");
         assert_eq!(at(300.0, 402.0), axis(ResizeAxis::NorthSouth), "bottom");
-        assert_eq!(
-            at(97.0, 97.0),
-            axis(ResizeAxis::NorthWestSouthEast),
-            "top-left"
-        );
-        assert_eq!(
-            at(503.0, 403.0),
-            axis(ResizeAxis::NorthWestSouthEast),
-            "bottom-right"
-        );
-        assert_eq!(
-            at(503.0, 97.0),
-            axis(ResizeAxis::NorthEastSouthWest),
-            "top-right"
-        );
-        assert_eq!(
-            at(97.0, 403.0),
-            axis(ResizeAxis::NorthEastSouthWest),
-            "bottom-left"
-        );
+        assert_eq!(at(97.0, 97.0), axis(ResizeAxis::NorthWestSouthEast), "top-left");
+        assert_eq!(at(503.0, 403.0), axis(ResizeAxis::NorthWestSouthEast), "bottom-right");
+        assert_eq!(at(503.0, 97.0), axis(ResizeAxis::NorthEastSouthWest), "top-right");
+        assert_eq!(at(97.0, 403.0), axis(ResizeAxis::NorthEastSouthWest), "bottom-left");
         assert_eq!(
             at(98.0, 108.0),
             axis(ResizeAxis::NorthWestSouthEast),

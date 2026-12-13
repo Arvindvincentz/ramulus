@@ -101,8 +101,7 @@ fn recv_with_fd(socket: RawFd, buffer: &mut [u8]) -> Result<(usize, Option<Owned
         let cmsg = unsafe { &*header };
         if cmsg.cmsg_level == libc::SOL_SOCKET && cmsg.cmsg_type == libc::SCM_RIGHTS {
             let data = unsafe { libc::CMSG_DATA(header) }.cast::<RawFd>();
-            let count = (cmsg.cmsg_len as usize - unsafe { libc::CMSG_LEN(0) } as usize)
-                / std::mem::size_of::<RawFd>();
+            let count = (cmsg.cmsg_len as usize - unsafe { libc::CMSG_LEN(0) } as usize) / std::mem::size_of::<RawFd>();
             for index in 0..count {
                 let fd = unsafe { data.add(index).read_unaligned() };
                 fds.push(unsafe { OwnedFd::from_raw_fd(fd) });
@@ -143,11 +142,7 @@ fn encode(image: Image, fd: &OwnedFd) -> Result<Vec<u8>> {
     if (file.metadata()?.len() as usize) < image.byte_len() {
         bail!("cua-compositor window pixels are shorter than the reported size");
     }
-    let pixels = unsafe {
-        memmap2::MmapOptions::new()
-            .len(image.byte_len())
-            .map(&file)?
-    };
+    let pixels = unsafe { memmap2::MmapOptions::new().len(image.byte_len()).map(&file)? };
     ramulus_computer_core::image_utils::encode_bgra_to_png(&pixels, image.width, image.height)
 }
 
@@ -236,11 +231,7 @@ mod tests {
 
     /// Plays the compositor's side of one `s` request: echo the handshake,
     /// then send `reply` with `pixels` (if any) as SCM_RIGHTS.
-    fn compositor(
-        server: UnixStream,
-        reply: &'static str,
-        pixels: Option<Vec<u8>>,
-    ) -> std::thread::JoinHandle<()> {
+    fn compositor(server: UnixStream, reply: &'static str, pixels: Option<Vec<u8>>) -> std::thread::JoinHandle<()> {
         std::thread::spawn(move || {
             let mut reader = BufReader::new(server.try_clone().unwrap());
             let mut line = String::new();
@@ -266,8 +257,7 @@ mod tests {
             message.msg_iov = &iov as *const _ as *mut _;
             message.msg_iovlen = 1;
             message.msg_control = control.as_mut_ptr().cast();
-            message.msg_controllen =
-                unsafe { libc::CMSG_SPACE(std::mem::size_of::<RawFd>() as u32) } as _;
+            message.msg_controllen = unsafe { libc::CMSG_SPACE(std::mem::size_of::<RawFd>() as u32) } as _;
             unsafe {
                 let header = libc::CMSG_FIRSTHDR(&message);
                 (*header).cmsg_level = libc::SOL_SOCKET;
@@ -288,21 +278,14 @@ mod tests {
         let (client, _server) = UnixStream::pair().unwrap();
         let other = ours(&client) + 1;
         let error = request(client, other, 42).unwrap_err();
-        assert!(
-            error.to_string().contains("different compositor"),
-            "{error}"
-        );
+        assert!(error.to_string().contains("different compositor"), "{error}");
     }
 
     #[test]
     fn decodes_the_window_pixels_the_compositor_sends() {
         // Two pixels, B,G,R,A in memory: opaque red, then opaque blue.
         let (client, server) = UnixStream::pair().unwrap();
-        let peer = compositor(
-            server,
-            "image 2 1",
-            Some(vec![0, 0, 255, 255, 255, 0, 0, 255]),
-        );
+        let peer = compositor(server, "image 2 1", Some(vec![0, 0, 255, 255, 255, 0, 0, 255]));
         let (image, fd) = {
             let compositor = ours(&client);
             request(client, compositor, 42)

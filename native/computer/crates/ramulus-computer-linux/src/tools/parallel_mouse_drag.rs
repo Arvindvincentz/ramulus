@@ -10,8 +10,7 @@ use serde_json::{json, Value};
 use std::sync::Arc;
 
 use super::impl_::{
-    foreground_budget, linux_input_error, parse_mouse_button, spawn_blocking_bounded,
-    window_local_to_screen, ToolState,
+    foreground_budget, linux_input_error, parse_mouse_button, spawn_blocking_bounded, window_local_to_screen, ToolState,
 };
 
 pub struct ParallelMouseDragTool {
@@ -35,8 +34,7 @@ async fn parallel_drag_inject(args: &Value) -> ToolResult {
         let Some(xid) = item.get("window_id").and_then(|v| v.as_u64()) else {
             return ToolResult::error("each drag item requires window_id.");
         };
-        let local: Vec<(f64, f64)> = if let Some(pts) = item.get("path").and_then(|v| v.as_array())
-        {
+        let local: Vec<(f64, f64)> = if let Some(pts) = item.get("path").and_then(|v| v.as_array()) {
             pts.iter()
                 .filter_map(|p| {
                     let a = p.as_array()?;
@@ -47,31 +45,15 @@ async fn parallel_drag_inject(args: &Value) -> ToolResult {
             let g = |k: &str| item.get(k).and_then(|v| v.as_f64());
             match (g("from_x"), g("from_y"), g("to_x"), g("to_y")) {
                 (Some(fx), Some(fy), Some(tx), Some(ty)) => vec![(fx, fy), (tx, ty)],
-                _ => {
-                    return ToolResult::error(
-                        "each drag item requires path[] or from_x/from_y/to_x/to_y.",
-                    )
-                }
+                _ => return ToolResult::error("each drag item requires path[] or from_x/from_y/to_x/to_y."),
             }
         };
         if local.len() < 2 {
             return ToolResult::error("drag path needs at least 2 points.");
         }
-        let steps = item
-            .get("steps")
-            .and_then(|v| v.as_u64())
-            .unwrap_or(60)
-            .clamp(1, 300) as usize;
-        let x_button = parse_mouse_button(
-            item.get("button")
-                .and_then(|v| v.as_str())
-                .unwrap_or("left"),
-        ) as u32;
-        let app = match tokio::task::spawn_blocking(move || {
-            crate::wayland::inject_target_for_window(xid)
-        })
-        .await
-        {
+        let steps = item.get("steps").and_then(|v| v.as_u64()).unwrap_or(60).clamp(1, 300) as usize;
+        let x_button = parse_mouse_button(item.get("button").and_then(|v| v.as_str()).unwrap_or("left")) as u32;
+        let app = match tokio::task::spawn_blocking(move || crate::wayland::inject_target_for_window(xid)).await {
             Ok(Ok(target)) => target,
             Ok(Err(error)) => return ToolResult::error(error.to_string()),
             Err(error) => return ToolResult::error(format!("Task error: {error}")),
@@ -86,9 +68,7 @@ async fn parallel_drag_inject(args: &Value) -> ToolResult {
     }
     let n = drags.len();
     match tokio::task::spawn_blocking(move || crate::wayland::inject_parallel_drags(&drags)).await {
-        Ok(Ok(())) => ToolResult::text(format!(
-            "Ran {n} concurrent drags (multi-cursor via cua-compositor)."
-        )),
+        Ok(Ok(())) => ToolResult::text(format!("Ran {n} concurrent drags (multi-cursor via cua-compositor).")),
         Ok(Err(e)) => ToolResult::error(e.to_string()),
         Err(e) => ToolResult::error(format!("Task error: {e}")),
     }
@@ -169,9 +149,7 @@ impl Tool for ParallelMouseDragTool {
             // `path` of [x,y] points, a function `fn` (y = f(x) sampled over
             // [x_from, x_to]), or a straight from→to segment.
             let is_fn = item.get("fn").and_then(|v| v.as_str()).is_some();
-            let local: Vec<(f64, f64)> = if let Some(pts) =
-                item.get("path").and_then(|v| v.as_array())
-            {
+            let local: Vec<(f64, f64)> = if let Some(pts) = item.get("path").and_then(|v| v.as_array()) {
                 let mut out = Vec::with_capacity(pts.len());
                 for p in pts {
                     let a = p.as_array();
@@ -194,11 +172,7 @@ impl Tool for ParallelMouseDragTool {
                 let Some(x_to) = item.get("x_to").and_then(|v| v.as_f64()) else {
                     return ToolResult::error("`fn` requires x_to.");
                 };
-                let samples = item
-                    .get("samples")
-                    .and_then(|v| v.as_u64())
-                    .unwrap_or(80)
-                    .clamp(2, 400);
+                let samples = item.get("samples").and_then(|v| v.as_u64()).unwrap_or(80).clamp(2, 400);
                 match crate::input::sample_function(expr_str, x_from, x_to, samples) {
                     Ok(pts) => pts,
                     Err(e) => return ToolResult::error(e.to_string()),
@@ -207,46 +181,36 @@ impl Tool for ParallelMouseDragTool {
                 let coerce = |k: &str| item.get(k).and_then(|v| v.as_f64());
                 match (coerce("from_x"), coerce("from_y"), coerce("to_x"), coerce("to_y")) {
                     (Some(fx), Some(fy), Some(tx), Some(ty)) => vec![(fx, fy), (tx, ty)],
-                    _ => return ToolResult::error("each drag item requires either `fn`+x_from+x_to, or from_x/from_y/to_x/to_y."),
+                    _ => {
+                        return ToolResult::error(
+                            "each drag item requires either `fn`+x_from+x_to, or from_x/from_y/to_x/to_y.",
+                        )
+                    }
                 }
             };
 
-            let button = parse_mouse_button(
-                item.get("button")
-                    .and_then(|v| v.as_str())
-                    .unwrap_or("left"),
-            );
-            let duration_ms = item
-                .get("duration_ms")
-                .and_then(|v| v.as_u64())
-                .unwrap_or(if is_fn { 1500 } else { 500 });
+            let button = parse_mouse_button(item.get("button").and_then(|v| v.as_str()).unwrap_or("left"));
+            let duration_ms =
+                item.get("duration_ms")
+                    .and_then(|v| v.as_u64())
+                    .unwrap_or(if is_fn { 1500 } else { 500 });
 
             // One translate gives the window origin; the path is a pure offset.
-            let origin =
-                match tokio::task::spawn_blocking(move || window_local_to_screen(xid, 0.0, 0.0))
-                    .await
-                {
-                    Ok(Ok(o)) => o,
-                    Ok(Err(e)) => return ToolResult::error(e.to_string()),
-                    Err(e) => return ToolResult::error(format!("Task error: {e}")),
-                };
+            let origin = match tokio::task::spawn_blocking(move || window_local_to_screen(xid, 0.0, 0.0)).await {
+                Ok(Ok(o)) => o,
+                Ok(Err(e)) => return ToolResult::error(e.to_string()),
+                Err(e) => return ToolResult::error(format!("Task error: {e}")),
+            };
             let path: Vec<(i32, i32)> = local
                 .iter()
-                .map(|(lx, ly)| {
-                    (
-                        (origin.0 + lx).round() as i32,
-                        (origin.1 + ly).round() as i32,
-                    )
-                })
+                .map(|(lx, ly)| ((origin.0 + lx).round() as i32, (origin.1 + ly).round() as i32))
                 .collect();
 
             // Default sub-step count scaled to path length (smooth glide),
             // overridable via `steps`.
             let total_len: f64 = path
                 .windows(2)
-                .map(|w| {
-                    (((w[1].0 - w[0].0) as f64).powi(2) + ((w[1].1 - w[0].1) as f64).powi(2)).sqrt()
-                })
+                .map(|w| (((w[1].0 - w[0].0) as f64).powi(2) + ((w[1].1 - w[0].1) as f64).powi(2)).sqrt())
                 .sum();
             let steps = item
                 .get("steps")
@@ -291,9 +255,7 @@ impl Tool for ParallelMouseDragTool {
         // The drags run side by side, so the longest one bounds the call.
         let budget = drags
             .iter()
-            .map(|(_, drag)| {
-                foreground_budget(drag.steps) + std::time::Duration::from_millis(drag.duration_ms)
-            })
+            .map(|(_, drag)| foreground_budget(drag.steps) + std::time::Duration::from_millis(drag.duration_ms))
             .max()
             .unwrap_or_default();
         let result = spawn_blocking_bounded("parallel_mouse_drag", budget, move || {
@@ -314,9 +276,7 @@ impl Tool for ParallelMouseDragTool {
                         ramulus_computer_overlay::OverlayCommand::SnapTo {
                             x: end.0 as f64,
                             y: end.1 as f64,
-                            heading_radians: Some(
-                                ((end.1 - prev.1) as f64).atan2((end.0 - prev.0) as f64),
-                            ),
+                            heading_radians: Some(((end.1 - prev.1) as f64).atan2((end.0 - prev.0) as f64)),
                         },
                     );
                     crate::overlay::send_command_for(
@@ -331,11 +291,8 @@ impl Tool for ParallelMouseDragTool {
                         },
                     );
                 }
-                ToolResult::text(format!(
-                    "✅ Ran {} MPX drag gesture(s) concurrently.",
-                    drags.len()
-                ))
-                .with_structured(json!({"count": drags.len()}))
+                ToolResult::text(format!("✅ Ran {} MPX drag gesture(s) concurrently.", drags.len()))
+                    .with_structured(json!({"count": drags.len()}))
             }
             Ok(Err(e)) => {
                 for (session, _) in &drags {

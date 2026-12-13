@@ -133,10 +133,7 @@ fn is_popup(node: &PathNode) -> bool {
     match node.role.as_str() {
         "AXMenu" | "AXComboBox" => true,
         "AXList" => !matches!(subrole, Some("AXContentList" | "AXDescriptionList")),
-        _ => matches!(
-            subrole,
-            Some("AXApplicationDialog" | "AXApplicationAlertDialog")
-        ),
+        _ => matches!(subrole, Some("AXApplicationDialog" | "AXApplicationAlertDialog")),
     }
 }
 
@@ -212,11 +209,7 @@ mod tests {
             let link = [node("AXLink", true), with_subrole("AXList", plain)];
             assert_eq!(popup_item_index(&link), None, "{plain}");
         }
-        let cell = [
-            node("AXCell", true),
-            node("AXRow", false),
-            node("AXTable", false),
-        ];
+        let cell = [node("AXCell", true), node("AXRow", false), node("AXTable", false)];
         assert_eq!(popup_item_index(&cell), None);
         assert_eq!(popup_item_index(&[]), None);
     }
@@ -224,24 +217,15 @@ mod tests {
     #[test]
     fn a_popup_with_nothing_pressable_under_the_point_keeps_the_pixel_click() {
         // A month heading in the picker, the menu's own padding.
-        assert_eq!(
-            popup_item_index(&[node("AXHeading", false), dialog()]),
-            None
-        );
+        assert_eq!(popup_item_index(&[node("AXHeading", false), dialog()]), None);
         assert_eq!(popup_item_index(&[node("AXMenu", true)]), None);
     }
 
     #[test]
     fn a_text_entry_in_a_popup_keeps_the_pixel_click() {
         // A filter field inside a dialog, and a combobox's own input.
-        assert_eq!(
-            popup_item_index(&[node("AXTextField", true), dialog()]),
-            None
-        );
-        assert_eq!(
-            popup_item_index(&[node("AXComboBox", true), dialog()]),
-            None
-        );
+        assert_eq!(popup_item_index(&[node("AXTextField", true), dialog()]), None);
+        assert_eq!(popup_item_index(&[node("AXComboBox", true), dialog()]), None);
         // An ARIA 1.0 combobox holds its list: its rows are items.
         let in_combobox = [
             node("AXStaticText", true),

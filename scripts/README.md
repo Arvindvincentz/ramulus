@@ -8,13 +8,11 @@ Repository build, check, package, test and verification scripts. Add a script he
 
 [Release guide](../docs/en/engineering/releases.md) · `pnpm release plan beta` or `pnpm release plan stable` previews changes. `pnpm release prepare <channel-or-tag>` requests a candidate. `release-signing.mjs` requires Mac signing and notarization and enables Windows signing when configured. `promote.mjs` publishes the same files after human approval and verifies downloads. `pnpm release stage <tag> <directory>` prepares local site and Web inputs.
 
-The [CI scripts](ci/) select checks, validate job outcomes, summarize timing and verify the release commit. The [verification guide](../docs/en/engineering/verification.md#what-ci-covers) covers the event matrix and the one-time main rule setup. Run `node --test scripts/ci/*.test.mjs` to exercise the policy without changing GitHub.
+The [CI scripts](ci/) select checks without `pnpm install`, validate job outcomes, summarize timing, cache Linux `ffmpeg` packages (`install-ffmpeg.sh`), audit `native/computer/Cargo.lock` against RustSec/OSV (`audit-cargo.mjs`) and verify the release commit. The [verification guide](../docs/en/engineering/verification.md#what-ci-covers) covers the event matrix and the one-time main rule setup. Run `node --test scripts/ci/*.test.mjs` to exercise the policy without changing GitHub.
 
-`verify.ts` runs the root check (`biome check --error-on-warnings`, architecture boundaries, and lint ratchet) and workspace verification tasks through Turbo. In changed mode it resolves the Git merge base and passes the changed packages and their dependents to Turbo.
+`verify.ts` runs the root check (`biome check --error-on-warnings`, architecture boundaries, and Knip dead-code/dependency audit) and workspace verification tasks through Turbo. In changed mode it resolves the Git merge base and passes the changed packages and their dependents to Turbo.
 
 `check-architecture.ts` (`pnpm lint:arch`) verifies pnpm catalog and `workspace:*` dependency hygiene, ensures the workspace dependency graph is acyclic, enforces cross-package layering rules ([Layering](../docs/en/architecture/layering.md)), and ratchets Host `application/` runtime imports from infrastructure modules.
-
-`check-lint-ratchet.ts` (`pnpm lint:ratchet`) locks baseline counts for legacy lint debt (`useExhaustiveDependencies`, `noArrayIndexKey`, and production `noNonNullAssertion`) so no new violations enter while `pnpm check` stays strictly zero-warning.
 
 `check-licenses.ts` (`pnpm check:licenses`) verifies that all workspace manifests declare `Apache-2.0` and audits every resolved package in `node_modules/.pnpm` against the repository's SPDX license policy (wired into `pnpm check:ci`).
 

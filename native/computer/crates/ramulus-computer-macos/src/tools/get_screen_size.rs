@@ -45,10 +45,11 @@ impl Tool for GetScreenSizeTool {
         match main_screen_size() {
             Some((w, h, scale)) => {
                 // Matches Swift text format 1:1.
-                ToolResult::text(format!("✅ Main display: {w}x{h} points @ {scale}x"))
-                    .with_structured(serde_json::json!({
+                ToolResult::text(format!("✅ Main display: {w}x{h} points @ {scale}x")).with_structured(
+                    serde_json::json!({
                         "width": w, "height": h, "scale_factor": scale,
-                    }))
+                    }),
+                )
             }
             None => ToolResult::error("No main display detected."),
         }

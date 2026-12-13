@@ -82,11 +82,10 @@ impl Tool for AgentDisplayTool {
         let action = args.get("action").and_then(Value::as_str).unwrap_or("");
         match action {
             "create" => {
-                let (width, height) =
-                    match (edge(&args, "width", 1920), edge(&args, "height", 1080)) {
-                        (Ok(w), Ok(h)) => (w, h),
-                        (Err(e), _) | (_, Err(e)) => return ToolResult::error(e),
-                    };
+                let (width, height) = match (edge(&args, "width", 1920), edge(&args, "height", 1080)) {
+                    (Ok(w), Ok(h)) => (w, h),
+                    (Err(e), _) | (_, Err(e)) => return ToolResult::error(e),
+                };
                 let name = args
                     .get("name")
                     .and_then(Value::as_str)
@@ -94,10 +93,8 @@ impl Tool for AgentDisplayTool {
                     .unwrap_or("Agent Desktop")
                     .to_owned();
                 let session = args.opt_str("_session_id").unwrap_or_default();
-                match session_resources::create_owned(session, move || {
-                    virtual_display::create(width, height, &name)
-                })
-                .await
+                match session_resources::create_owned(session, move || virtual_display::create(width, height, &name))
+                    .await
                 {
                     Ok(Ok(info)) => ToolResult::text(format!(
                         "✅ Created display {} at ({}, {}) {}x{}.",

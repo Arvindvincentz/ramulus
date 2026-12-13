@@ -35,13 +35,7 @@ fn collect_mdx(dir: &Path, files: &mut Vec<PathBuf>) {
 
 /// Top-level keys only a capability manifest has. Policy files use just
 /// `allow` and `deny`.
-const MANIFEST_KEYS: &[&str] = &[
-    "version",
-    "mode",
-    "expires_after",
-    "idle_timeout",
-    "resources",
-];
+const MANIFEST_KEYS: &[&str] = &["version", "mode", "expires_after", "idle_timeout", "resources"];
 
 /// Read from the key lines at the body's root indent rather than a parse, so
 /// an example that does not parse still reaches the loader and fails there.
@@ -108,8 +102,7 @@ fn documented_capability_manifests_load_in_bounded_mode() {
             let file = scratch.join(format!("manifest-{checked}.yaml"));
             std::fs::write(&file, body).unwrap();
             checked += 1;
-            let result = load_manifest(&file)
-                .and_then(|manifest| manifest.validate_for_mode(PermissionMode::Bounded));
+            let result = load_manifest(&file).and_then(|manifest| manifest.validate_for_mode(PermissionMode::Bounded));
             if let Err(error) = result {
                 failures.push(format!("{}:{line}: {error}", path.display()));
             }
@@ -117,11 +110,7 @@ fn documented_capability_manifests_load_in_bounded_mode() {
     }
     std::fs::remove_dir_all(&scratch).ok();
 
-    assert!(
-        checked > 0,
-        "no capability manifest examples under {}",
-        docs.display()
-    );
+    assert!(checked > 0, "no capability manifest examples under {}", docs.display());
     assert!(
         failures.is_empty(),
         "documented capability manifests the driver rejects:\n{}",

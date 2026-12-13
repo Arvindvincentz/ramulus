@@ -8,8 +8,8 @@
 //! This deliberately has no always-on latency threshold.
 
 use ramulus_computer_core::history::{
-    ApplicationIdentity, ApplicationIdentityProvider, HistoryConfig, HistoryError, HistoryKey,
-    HistoryManager, KeyProvider, DEFAULT_QUOTA_BYTES, DEFAULT_RETENTION_DAYS,
+    ApplicationIdentity, ApplicationIdentityProvider, HistoryConfig, HistoryError, HistoryKey, HistoryManager,
+    KeyProvider, DEFAULT_QUOTA_BYTES, DEFAULT_RETENTION_DAYS,
 };
 use std::{
     collections::HashMap,

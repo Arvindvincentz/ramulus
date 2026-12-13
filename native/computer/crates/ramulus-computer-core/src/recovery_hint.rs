@@ -92,17 +92,14 @@ impl Seed {
         };
         let number = |value: &Value, key: &str| value.get(key).and_then(Value::as_i64);
         let target = args.get("target");
-        let window_target =
-            target.filter(|t| t.get("kind").and_then(Value::as_str) == Some("window"));
+        let window_target = target.filter(|t| t.get("kind").and_then(Value::as_str) == Some("window"));
         Self {
             pid: number(args, "pid").or_else(|| window_target.and_then(|t| number(t, "pid"))),
-            window_id: number(args, "window_id")
-                .or_else(|| window_target.and_then(|t| number(t, "window_id"))),
+            window_id: number(args, "window_id").or_else(|| window_target.and_then(|t| number(t, "window_id"))),
             session: text(args, "session"),
             target_id: text(args, "target_id"),
             tab_id: text(args, "tab_id"),
-            desktop_target: target
-                .is_some_and(|t| t.get("kind").and_then(Value::as_str) == Some("desktop"))
+            desktop_target: target.is_some_and(|t| t.get("kind").and_then(Value::as_str) == Some("desktop"))
                 || args.get("scope").and_then(Value::as_str) == Some("desktop"),
         }
     }
@@ -143,9 +140,7 @@ impl<'a> Ctx<'a> {
 
     /// `detail` of a browser refusal, when there is one.
     fn refusal_detail(&self) -> Option<&Value> {
-        self.structured
-            .get("refusal")
-            .and_then(|refusal| refusal.get("detail"))
+        self.structured.get("refusal").and_then(|refusal| refusal.get("detail"))
     }
 
     /// The route the refusing producer itself recommends.
@@ -377,11 +372,7 @@ static RULES: &[Rule] = &[
     },
     // Which window.
     Rule {
-        codes: &[
-            "window_target_not_found",
-            "window_id_not_found",
-            "px_window_not_found",
-        ],
+        codes: &["window_target_not_found", "window_id_not_found", "px_window_not_found"],
         build: |c| {
             RecoveryHint::new(
                 "No window matches that target now. List the app's windows and use a current window_id; \
@@ -595,10 +586,8 @@ static RULES: &[Rule] = &[
     Rule {
         codes: &["delivery_failed", "foreground_partial_unknown"],
         build: |c| {
-            RecoveryHint::new(
-                "The input may have partly landed. Read the window before repeating anything.",
-            )
-            .call(c.read_changes())
+            RecoveryHint::new("The input may have partly landed. Read the window before repeating anything.")
+                .call(c.read_changes())
         },
     },
     Rule {
@@ -736,8 +725,7 @@ static RULES: &[Rule] = &[
     },
     Rule {
         codes: &["browser_requires_setup"],
-        build: |c| {
-            match c.named_prepare_call() {
+        build: |c| match c.named_prepare_call() {
             Some(named) => RecoveryHint::new(
                 "No browser endpoint is attached to this window yet. Make the browser_prepare call in \
                  next_call; it attaches, or refuses with nothing changed and says why. Do not switch \
@@ -750,7 +738,6 @@ static RULES: &[Rule] = &[
                  to desktop pointer tools.",
             )
             .call(c.attach_browser()),
-        }
         },
     },
     Rule {
@@ -1094,9 +1081,7 @@ fn effect_hint(c: &Ctx, effect: &str) -> Option<RecoveryHint> {
         ("press_key" | "hotkey", _) => {
             "The key was sent but its effect is not confirmed. Read what changed before sending it again."
         }
-        ("scroll", _) => {
-            "The scroll was sent but not confirmed. Check that the content moved before scrolling more."
-        }
+        ("scroll", _) => "The scroll was sent but not confirmed. Check that the content moved before scrolling more.",
         ("set_value", _) => {
             "The value was written but not read back. Read the element again to confirm it before relying \
              on it."
@@ -1135,17 +1120,11 @@ fn code_of(structured: &Map<String, Value>) -> Option<&str> {
 
 /// The hint for a structured payload, or `None` when the payload is not a
 /// refusal or an unconfirmed action, or no rule covers its code.
-pub fn recovery_for(
-    tool: &str,
-    seed: &Seed,
-    is_error: bool,
-    structured: &Map<String, Value>,
-) -> Option<RecoveryHint> {
+pub fn recovery_for(tool: &str, seed: &Seed, is_error: bool, structured: &Map<String, Value>) -> Option<RecoveryHint> {
     let ctx = Ctx::new(tool, seed, structured);
     let effect = structured.get("effect").and_then(Value::as_str);
-    let refused = is_error
-        || effect == Some("refused")
-        || structured.get("status").and_then(Value::as_str) == Some("refused");
+    let refused =
+        is_error || effect == Some("refused") || structured.get("status").and_then(Value::as_str) == Some("refused");
     if refused {
         let code = code_of(structured)?;
         let rule = RULES.iter().find(|rule| rule.codes.contains(&code))?;
@@ -1201,21 +1180,14 @@ pub fn annotate(tool: &str, seed: &Seed, result: &mut ToolResult) {
     let Some(Value::Object(structured)) = result.structured_content.as_mut() else {
         return;
     };
-    structured
-        .entry("hint")
-        .or_insert_with(|| Value::String(recovery.hint));
+    structured.entry("hint").or_insert_with(|| Value::String(recovery.hint));
     if let Some(call) = recovery.next_call {
-        structured
-            .entry("next_call")
-            .or_insert_with(|| call.to_value());
+        structured.entry("next_call").or_insert_with(|| call.to_value());
     }
     let refused = is_error
         || structured.get("effect").and_then(Value::as_str) == Some("refused")
         || structured.get("status").and_then(Value::as_str) == Some("refused");
-    let hint = structured
-        .get("hint")
-        .and_then(Value::as_str)
-        .map(str::to_owned);
+    let hint = structured.get("hint").and_then(Value::as_str).map(str::to_owned);
     if let (true, Some(hint)) = (refused, hint) {
         append_next_line(result, &hint);
     }

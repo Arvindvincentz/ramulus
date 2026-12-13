@@ -21,10 +21,7 @@ pub const RELEASE_BUNDLE_ID: &str = "dev.ramulus.desktop";
 pub const LOCAL_BUNDLE_ID: &str = "dev.ramulus.desktop.local";
 
 pub(crate) fn path_is_local(path: &Path) -> bool {
-    let file_name = path
-        .file_name()
-        .and_then(|name| name.to_str())
-        .unwrap_or_default();
+    let file_name = path.file_name().and_then(|name| name.to_str()).unwrap_or_default();
     file_name == LOCAL_CLI_NAME
         || file_name == format!("{LOCAL_CLI_NAME}.exe")
         || path
@@ -94,9 +91,8 @@ pub fn is_executable_inside_cuadriver_app() -> bool {
         .ok()
         .and_then(|path| std::fs::canonicalize(path).ok())
         .is_some_and(|path| {
-            path.to_str().is_some_and(|path| {
-                path.contains(".app/Contents/MacOS/") || path.contains(".app/Contents/Resources/")
-            })
+            path.to_str()
+                .is_some_and(|path| path.contains(".app/Contents/MacOS/") || path.contains(".app/Contents/Resources/"))
         })
 }
 

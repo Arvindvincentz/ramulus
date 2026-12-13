@@ -28,10 +28,7 @@ use std::{
 };
 
 use core_graphics::{
-    event::{
-        CGEvent, CGEventFlags, CGEventTapLocation, CGEventType, CGMouseButton, EventField,
-        ScrollEventUnit,
-    },
+    event::{CGEvent, CGEventFlags, CGEventTapLocation, CGEventType, CGMouseButton, EventField, ScrollEventUnit},
     event_source::{CGEventSource, CGEventSourceStateID},
     geometry::CGPoint,
 };
@@ -46,9 +43,8 @@ const SCROLL_MOMENTUM_PHASE_FIELD: u32 = 123;
 // session behind it.
 use ramulus_computer_core::interactive_input::extract_integral;
 pub use ramulus_computer_core::interactive_input::{
-    GesturePhase, InteractiveDeliveryMode, InteractiveInputBatch, InteractiveInputError,
-    InteractiveInputEvent, InteractiveInputReceipt, KeyState, Modifier, PointerButton,
-    PointerPhase,
+    GesturePhase, InteractiveDeliveryMode, InteractiveInputBatch, InteractiveInputError, InteractiveInputEvent,
+    InteractiveInputReceipt, KeyState, Modifier, PointerButton, PointerPhase,
 };
 
 #[derive(Debug, Clone)]
@@ -178,9 +174,7 @@ fn validate_config(config: &InteractiveInputConfig) -> Result<()> {
         return Ok(());
     }
     if config.pid <= 0 {
-        return Err(InteractiveInputError::InvalidTarget(
-            "pid must be positive".to_owned(),
-        ));
+        return Err(InteractiveInputError::InvalidTarget("pid must be positive".to_owned()));
     }
     if config.window_id == 0 {
         return Err(InteractiveInputError::InvalidTarget(
@@ -193,12 +187,7 @@ fn validate_config(config: &InteractiveInputConfig) -> Result<()> {
 
 fn target_window_bounds(config: &InteractiveInputConfig) -> Result<crate::windows::WindowBounds> {
     if let Some((x, y, width, height)) = config.region {
-        return Ok(crate::windows::WindowBounds {
-            x,
-            y,
-            width,
-            height,
-        });
+        return Ok(crate::windows::WindowBounds { x, y, width, height });
     }
     crate::windows::all_windows()
         .into_iter()
@@ -216,11 +205,7 @@ fn validate_batch(batch: &InteractiveInputBatch) -> Result<()> {
     ramulus_computer_core::interactive_input::validate_batch(batch).map(|_| ())
 }
 
-fn run_worker(
-    config: InteractiveInputConfig,
-    receiver: Receiver<WorkItem>,
-    ready: mpsc::Sender<Result<()>>,
-) {
+fn run_worker(config: InteractiveInputConfig, receiver: Receiver<WorkItem>, ready: mpsc::Sender<Result<()>>) {
     let source = match CGEventSource::new(CGEventSourceStateID::HIDSystemState) {
         Ok(source) => source,
         Err(_) => {
@@ -248,13 +233,11 @@ fn run_worker(
 
     for item in receiver {
         let started = Instant::now();
-        let result = state
-            .dispatch_batch(&item.batch)
-            .map(|()| InteractiveInputReceipt {
-                through_sequence: item.batch.first_sequence + item.batch.events.len() as u64 - 1,
-                event_count: item.batch.events.len(),
-                dispatch_micros: started.elapsed().as_micros().min(u64::MAX as u128) as u64,
-            });
+        let result = state.dispatch_batch(&item.batch).map(|()| InteractiveInputReceipt {
+            through_sequence: item.batch.first_sequence + item.batch.events.len() as u64 - 1,
+            event_count: item.batch.events.len(),
+            dispatch_micros: started.elapsed().as_micros().min(u64::MAX as u128) as u64,
+        });
         let _ = item.reply.send(result);
     }
 }
@@ -271,11 +254,7 @@ struct NativeInputState {
 }
 
 impl NativeInputState {
-    fn new(
-        config: InteractiveInputConfig,
-        source: CGEventSource,
-        bounds: crate::windows::WindowBounds,
-    ) -> Self {
+    fn new(config: InteractiveInputConfig, source: CGEventSource, bounds: crate::windows::WindowBounds) -> Self {
         Self {
             config,
             source,
@@ -377,11 +356,10 @@ impl NativeInputState {
     }
 
     fn key(&self, key: &str, state: KeyState, modifiers: &[Modifier], repeat: bool) -> Result<()> {
-        let key_code = interactive_key_code(key)
-            .map_err(|error| InteractiveInputError::InvalidBatch(error.to_string()))?;
-        let event =
-            CGEvent::new_keyboard_event(self.source.clone(), key_code, state == KeyState::Down)
-                .map_err(|_| native("keyboard event creation failed"))?;
+        let key_code =
+            interactive_key_code(key).map_err(|error| InteractiveInputError::InvalidBatch(error.to_string()))?;
+        let event = CGEvent::new_keyboard_event(self.source.clone(), key_code, state == KeyState::Down)
+            .map_err(|_| native("keyboard event creation failed"))?;
         event.set_flags(modifier_flags(modifiers));
         event.set_integer_value_field(EventField::KEYBOARD_EVENT_AUTOREPEAT, i64::from(repeat));
         self.post_keyboard(&event);
@@ -397,9 +375,7 @@ impl NativeInputState {
         modifiers: &[Modifier],
     ) -> Result<()> {
         let (point, window_local) = self.resolve_point(x_normalized, y_normalized)?;
-        let effective_button = button
-            .or(self.pressed_button)
-            .unwrap_or(PointerButton::Left);
+        let effective_button = button.or(self.pressed_button).unwrap_or(PointerButton::Left);
         let (event_type, cg_button) =
             if phase == PointerPhase::Move && button.is_none() && self.pressed_button.is_none() {
                 (CGEventType::MouseMoved, CGMouseButton::Left)
@@ -445,11 +421,7 @@ impl NativeInputState {
 
         // Preserve zero-delta phase transitions. AppKit uses the ended/cancelled
         // event to stop momentum and rubber-banding even when its delta is zero.
-        if integral_x == 0
-            && integral_y == 0
-            && phase == GesturePhase::None
-            && momentum_phase == GesturePhase::None
-        {
+        if integral_x == 0 && integral_y == 0 && phase == GesturePhase::None && momentum_phase == GesturePhase::None {
             return Ok(());
         }
 
@@ -458,18 +430,11 @@ impl NativeInputState {
         } else {
             ScrollEventUnit::LINE
         };
-        let event =
-            CGEvent::new_scroll_event(self.source.clone(), units, 2, integral_y, integral_x, 0)
-                .map_err(|_| native("scroll event creation failed"))?;
-        event.set_integer_value_field(
-            EventField::SCROLL_WHEEL_EVENT_IS_CONTINUOUS,
-            i64::from(precise),
-        );
+        let event = CGEvent::new_scroll_event(self.source.clone(), units, 2, integral_y, integral_x, 0)
+            .map_err(|_| native("scroll event creation failed"))?;
+        event.set_integer_value_field(EventField::SCROLL_WHEEL_EVENT_IS_CONTINUOUS, i64::from(precise));
         event.set_integer_value_field(SCROLL_PHASE_FIELD, scroll_phase_value(phase));
-        event.set_integer_value_field(
-            SCROLL_MOMENTUM_PHASE_FIELD,
-            momentum_phase_value(momentum_phase),
-        );
+        event.set_integer_value_field(SCROLL_MOMENTUM_PHASE_FIELD, momentum_phase_value(momentum_phase));
         unsafe { CGEventSetLocation(event.as_ptr().cast(), point.x, point.y) };
 
         if self.is_foreground() {
@@ -492,19 +457,14 @@ impl NativeInputState {
 
     fn resolve_point(&self, x: f64, y: f64) -> Result<(CGPoint, (f64, f64))> {
         let local = (x * self.bounds.width, y * self.bounds.height);
-        Ok((
-            CGPoint::new(self.bounds.x + local.0, self.bounds.y + local.1),
-            local,
-        ))
+        Ok((CGPoint::new(self.bounds.x + local.0, self.bounds.y + local.1), local))
     }
 
     fn refresh_bounds_if_due(&mut self) -> Result<()> {
         // Window enumeration is substantially more expensive than event
         // creation. A short cache preserves resize responsiveness without
         // putting a WindowServer round trip on every pointer sample.
-        if self.config.region.is_none()
-            && self.last_bounds_refresh.elapsed() >= Duration::from_millis(100)
-        {
+        if self.config.region.is_none() && self.last_bounds_refresh.elapsed() >= Duration::from_millis(100) {
             self.bounds = target_window_bounds(&self.config)?;
             self.last_bounds_refresh = Instant::now();
         }
@@ -520,13 +480,7 @@ impl NativeInputState {
         }
     }
 
-    fn post_pointer(
-        &self,
-        event: &CGEvent,
-        window_local: (f64, f64),
-        button: PointerButton,
-        click: bool,
-    ) {
+    fn post_pointer(&self, event: &CGEvent, window_local: (f64, f64), button: PointerButton, click: bool) {
         if self.is_foreground() {
             crate::focus_arbiter::note_synthetic_hid_mouse();
             event.post(CGEventTapLocation::HID);
@@ -550,49 +504,35 @@ impl NativeInputState {
 }
 
 fn modifier_flags(modifiers: &[Modifier]) -> CGEventFlags {
-    modifiers
-        .iter()
-        .fold(CGEventFlags::CGEventFlagNull, |flags, modifier| {
-            flags
-                | match modifier {
-                    Modifier::Command => CGEventFlags::CGEventFlagCommand,
-                    Modifier::Shift => CGEventFlags::CGEventFlagShift,
-                    Modifier::Option => CGEventFlags::CGEventFlagAlternate,
-                    Modifier::Control => CGEventFlags::CGEventFlagControl,
-                    Modifier::Function => CGEventFlags::CGEventFlagSecondaryFn,
-                }
-        })
+    modifiers.iter().fold(CGEventFlags::CGEventFlagNull, |flags, modifier| {
+        flags
+            | match modifier {
+                Modifier::Command => CGEventFlags::CGEventFlagCommand,
+                Modifier::Shift => CGEventFlags::CGEventFlagShift,
+                Modifier::Option => CGEventFlags::CGEventFlagAlternate,
+                Modifier::Control => CGEventFlags::CGEventFlagControl,
+                Modifier::Function => CGEventFlags::CGEventFlagSecondaryFn,
+            }
+    })
 }
 
 fn pointer_event_type(phase: PointerPhase, button: PointerButton) -> (CGEventType, CGMouseButton) {
     match (phase, button) {
-        (PointerPhase::Down, PointerButton::Left) => {
-            (CGEventType::LeftMouseDown, CGMouseButton::Left)
-        }
+        (PointerPhase::Down, PointerButton::Left) => (CGEventType::LeftMouseDown, CGMouseButton::Left),
         (PointerPhase::Up | PointerPhase::Cancel, PointerButton::Left) => {
             (CGEventType::LeftMouseUp, CGMouseButton::Left)
         }
-        (PointerPhase::Move, PointerButton::Left) => {
-            (CGEventType::LeftMouseDragged, CGMouseButton::Left)
-        }
-        (PointerPhase::Down, PointerButton::Right) => {
-            (CGEventType::RightMouseDown, CGMouseButton::Right)
-        }
+        (PointerPhase::Move, PointerButton::Left) => (CGEventType::LeftMouseDragged, CGMouseButton::Left),
+        (PointerPhase::Down, PointerButton::Right) => (CGEventType::RightMouseDown, CGMouseButton::Right),
         (PointerPhase::Up | PointerPhase::Cancel, PointerButton::Right) => {
             (CGEventType::RightMouseUp, CGMouseButton::Right)
         }
-        (PointerPhase::Move, PointerButton::Right) => {
-            (CGEventType::RightMouseDragged, CGMouseButton::Right)
-        }
-        (PointerPhase::Down, PointerButton::Middle) => {
-            (CGEventType::OtherMouseDown, CGMouseButton::Center)
-        }
+        (PointerPhase::Move, PointerButton::Right) => (CGEventType::RightMouseDragged, CGMouseButton::Right),
+        (PointerPhase::Down, PointerButton::Middle) => (CGEventType::OtherMouseDown, CGMouseButton::Center),
         (PointerPhase::Up | PointerPhase::Cancel, PointerButton::Middle) => {
             (CGEventType::OtherMouseUp, CGMouseButton::Center)
         }
-        (PointerPhase::Move, PointerButton::Middle) => {
-            (CGEventType::OtherMouseDragged, CGMouseButton::Center)
-        }
+        (PointerPhase::Move, PointerButton::Middle) => (CGEventType::OtherMouseDragged, CGMouseButton::Center),
     }
 }
 
@@ -694,10 +634,7 @@ mod tests {
         assert_eq!((point.x, point.y), (-720.0, 225.0));
         assert_eq!(local, (720.0, 225.0));
         assert!(state.is_foreground());
-        assert!(
-            state.prepare_target().is_ok(),
-            "a display activates nothing"
-        );
+        assert!(state.prepare_target().is_ok(), "a display activates nothing");
     }
 
     #[test]

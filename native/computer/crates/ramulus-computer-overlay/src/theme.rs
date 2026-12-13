@@ -85,10 +85,7 @@ pub fn session_fill_hex(session_id: &str) -> String {
 }
 
 fn stable_session_index(id: &str, count: usize) -> usize {
-    let suffix = id
-        .rfind(['-', '_', '.'])
-        .map(|index| &id[index + 1..])
-        .unwrap_or(id);
+    let suffix = id.rfind(['-', '_', '.']).map(|index| &id[index + 1..]).unwrap_or(id);
     if let Ok(number) = suffix.parse::<usize>() {
         if number > 0 {
             return (number - 1) % count;
@@ -141,12 +138,7 @@ impl Default for CursorVisualState {
 }
 
 impl CursorVisualState {
-    pub fn begin(
-        &mut self,
-        action: CursorAction,
-        delivery: Option<DeliveryModifier>,
-        target: Option<TargetModifier>,
-    ) {
+    pub fn begin(&mut self, action: CursorAction, delivery: Option<DeliveryModifier>, target: Option<TargetModifier>) {
         if self.resolved_action != CursorAction::Idle && self.resolved_action != action {
             self.preempted_count = self.preempted_count.saturating_add(1);
         }
@@ -159,9 +151,7 @@ impl CursorVisualState {
     }
 
     pub fn end(&mut self, action: CursorAction) {
-        if self.resolved_action == action
-            && matches!(action.playback(), PlaybackKind::Held | PlaybackKind::Loop)
-        {
+        if self.resolved_action == action && matches!(action.playback(), PlaybackKind::Held | PlaybackKind::Loop) {
             self.ending_secs = Some(0.4);
         }
     }
@@ -186,8 +176,7 @@ impl CursorVisualState {
             self.ending_secs = Some(remaining - dt);
         }
         let action = self.resolved_action;
-        if action.playback() == PlaybackKind::OneShot && self.elapsed_secs >= action.duration_secs()
-        {
+        if action.playback() == PlaybackKind::OneShot && self.elapsed_secs >= action.duration_secs() {
             self.to_idle();
         }
     }
@@ -203,9 +192,7 @@ impl CursorVisualState {
     pub fn frame(&self) -> u32 {
         let duration = self.resolved_action.duration_secs().max(1.0 / 30.0);
         let elapsed = match self.resolved_action.playback() {
-            PlaybackKind::Resting | PlaybackKind::Loop | PlaybackKind::Held => {
-                self.elapsed_secs.rem_euclid(duration)
-            }
+            PlaybackKind::Resting | PlaybackKind::Loop | PlaybackKind::Held => self.elapsed_secs.rem_euclid(duration),
             PlaybackKind::OneShot => self.elapsed_secs.min(duration),
         };
         (elapsed * 30.0).floor() as u32
@@ -342,11 +329,7 @@ mod tests {
         };
         let body = bounds(&|pixel| pixel == [12, 34, 56, 255]);
         let glow = bounds(&|pixel| {
-            pixel[2] > pixel[1]
-                && pixel[1] > pixel[0]
-                && pixel[0] > 0
-                && pixel[3] > 8
-                && pixel[3] < 220
+            pixel[2] > pixel[1] && pixel[1] > pixel[0] && pixel[0] > 0 && pixel[3] > 8 && pixel[3] < 220
         });
 
         assert!(
@@ -434,11 +417,7 @@ mod tests {
             for scale in [1.0, 2.0] {
                 let mut pm = tiny_skia::Pixmap::new(256, 256).unwrap();
                 let mut visual = CursorVisualState::default();
-                visual.begin(
-                    action,
-                    Some(DeliveryModifier::Background),
-                    Some(TargetModifier::Ax),
-                );
+                visual.begin(action, Some(DeliveryModifier::Background), Some(TargetModifier::Ax));
                 visual.elapsed_secs = action.duration_secs() * 0.4;
                 paint_default_theme(&mut pm, &visual, 128.0, 128.0, 0.0, scale, 1.0);
                 assert!(

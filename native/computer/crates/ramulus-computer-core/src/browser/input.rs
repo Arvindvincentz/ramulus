@@ -172,9 +172,8 @@ async fn ref_hit(
         .call(Some(cdp_session), "Page.getLayoutMetrics", json!({}))
         .await
         .map_err(|error| check_failed(format!("Page.getLayoutMetrics failed: {error}")))?;
-    let viewport = FrameViewport::parse(&metrics).ok_or_else(|| {
-        check_failed("Page.getLayoutMetrics returned no usable viewport".to_owned())
-    })?;
+    let viewport = FrameViewport::parse(&metrics)
+        .ok_or_else(|| check_failed("Page.getLayoutMetrics returned no usable viewport".to_owned()))?;
     if !viewport.contains(point) {
         return Ok(Some(RefHitMiss::OutsideViewport));
     }
@@ -308,11 +307,7 @@ fn check_failed(message: String) -> BrowserRefusal {
     .with_detail(json!({ "trusted_delivery_attempted": false }))
 }
 
-async fn resolve_object(
-    conn: &CdpConnection,
-    cdp_session: &str,
-    backend_node_id: i64,
-) -> Option<String> {
+async fn resolve_object(conn: &CdpConnection, cdp_session: &str, backend_node_id: i64) -> Option<String> {
     conn.call(
         Some(cdp_session),
         "DOM.resolveNode",
@@ -328,11 +323,7 @@ async fn resolve_object(
 /// Center of the content quad from a `DOM.getBoxModel` result.
 pub(crate) fn quad_center(box_model: &Value) -> Option<(f64, f64)> {
     let quad = box_model.get("model")?.get("content")?.as_array()?;
-    let values = quad
-        .iter()
-        .take(8)
-        .map(Value::as_f64)
-        .collect::<Option<Vec<_>>>()?;
+    let values = quad.iter().take(8).map(Value::as_f64).collect::<Option<Vec<_>>>()?;
     if values.len() < 8 {
         return None;
     }
@@ -352,10 +343,7 @@ mod tests {
             quad_center(&json!({ "model": { "content": [0, 0, 10, 0, 10, 20, 0, 20] } })),
             Some((5.0, 10.0))
         );
-        assert_eq!(
-            quad_center(&json!({ "model": { "content": [0, 0] } })),
-            None
-        );
+        assert_eq!(quad_center(&json!({ "model": { "content": [0, 0] } })), None);
         assert_eq!(
             quad_center(&json!({ "model": { "content": [0, 0, "x", 0, 10, 20, 0, 20] } })),
             None

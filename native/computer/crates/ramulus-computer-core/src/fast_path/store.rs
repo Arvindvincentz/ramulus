@@ -58,12 +58,7 @@ struct State {
 
 impl State {
     /// The session's latest snapshot of the window.
-    fn latest(
-        &self,
-        session: Option<&str>,
-        pid: i32,
-        window_id: u64,
-    ) -> Option<&SnapshotFingerprints> {
+    fn latest(&self, session: Option<&str>, pid: i32, window_id: u64) -> Option<&SnapshotFingerprints> {
         self.snapshot_order
             .iter()
             .rev()
@@ -94,11 +89,7 @@ impl GuardStore {
         }
     }
 
-    pub fn element(
-        &self,
-        snapshot_id: u32,
-        index: usize,
-    ) -> Option<(i32, u64, ElementFingerprint)> {
+    pub fn element(&self, snapshot_id: u32, index: usize) -> Option<(i32, u64, ElementFingerprint)> {
         let s = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         let snap = s.snapshots.get(&snapshot_id)?;
         snap.elements
@@ -108,17 +99,10 @@ impl GuardStore {
 
     pub fn stats(&self, snapshot_id: u32) -> Option<(usize, usize)> {
         let s = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-        s.snapshots
-            .get(&snapshot_id)
-            .map(|f| (f.element_count, f.thin_frames))
+        s.snapshots.get(&snapshot_id).map(|f| (f.element_count, f.thin_frames))
     }
 
-    pub fn latest_stats(
-        &self,
-        session: Option<&str>,
-        pid: i32,
-        window_id: u64,
-    ) -> Option<(usize, usize)> {
+    pub fn latest_stats(&self, session: Option<&str>, pid: i32, window_id: u64) -> Option<(usize, usize)> {
         let s = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         s.latest(session, pid, window_id)
             .map(|f| (f.element_count, f.thin_frames))
@@ -158,12 +142,7 @@ impl GuardStore {
         }
     }
 
-    pub fn window(
-        &self,
-        session: Option<&str>,
-        pid: i32,
-        window_id: u64,
-    ) -> Option<WindowFingerprint> {
+    pub fn window(&self, session: Option<&str>, pid: i32, window_id: u64) -> Option<WindowFingerprint> {
         let s = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         s.windows.get(&key(session, pid, window_id)).copied()
     }
@@ -197,8 +176,7 @@ impl GuardStore {
         s.images.retain(|k, _| !owned(k));
         s.image_order.retain(|k| !owned(k));
         s.windows.retain(|k, _| !owned(k));
-        s.snapshots
-            .retain(|_, f| f.session.as_deref() != Some(session));
+        s.snapshots.retain(|_, f| f.session.as_deref() != Some(session));
         let State {
             snapshots,
             snapshot_order,
@@ -269,14 +247,8 @@ mod tests {
                 thin_frames: 0,
             },
         );
-        assert_eq!(
-            store.element_at(None, 1, 2, 20.0, 20.0).unwrap().role,
-            "AXButton"
-        );
-        assert_eq!(
-            store.element_at(None, 1, 2, 300.0, 300.0).unwrap().role,
-            "AXGroup"
-        );
+        assert_eq!(store.element_at(None, 1, 2, 20.0, 20.0).unwrap().role, "AXButton");
+        assert_eq!(store.element_at(None, 1, 2, 300.0, 300.0).unwrap().role, "AXGroup");
         assert!(store.element_at(None, 1, 2, 900.0, 900.0).is_none());
         assert!(store.element_at(None, 1, 3, 20.0, 20.0).is_none());
     }
@@ -343,14 +315,8 @@ mod tests {
         assert_eq!(store.image(Some("a"), 1, 2).unwrap().snapshot_id, 1);
         assert_eq!(store.image(Some("b"), 1, 2).unwrap().snapshot_id, 2);
         assert!(store.image(None, 1, 2).is_none());
-        assert_eq!(
-            store.element_at(Some("a"), 1, 2, 5.0, 5.0).unwrap().role,
-            "a"
-        );
-        assert_eq!(
-            store.element_at(Some("b"), 1, 2, 5.0, 5.0).unwrap().role,
-            "b"
-        );
+        assert_eq!(store.element_at(Some("a"), 1, 2, 5.0, 5.0).unwrap().role, "a");
+        assert_eq!(store.element_at(Some("b"), 1, 2, 5.0, 5.0).unwrap().role, "b");
         assert!(store.latest_stats(Some("c"), 1, 2).is_none());
     }
 

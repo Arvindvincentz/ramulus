@@ -70,16 +70,9 @@ pub fn screenshot_via_portal() -> anyhow::Result<Option<Vec<u8>>> {
 }
 
 fn screenshot_via_portal_blocking() -> anyhow::Result<Option<Vec<u8>>> {
-    let rt = match tokio::runtime::Builder::new_current_thread()
-        .enable_all()
-        .build()
-    {
+    let rt = match tokio::runtime::Builder::new_current_thread().enable_all().build() {
         Ok(rt) => rt,
-        Err(e) => {
-            return Ok(unavailable(format!(
-                "failed to build tokio runtime for ashpd: {e}"
-            )))
-        }
+        Err(e) => return Ok(unavailable(format!("failed to build tokio runtime for ashpd: {e}"))),
     };
     let request = async {
         let connection = super::portal::fresh_session_connection()
@@ -116,9 +109,7 @@ pub(super) async fn request_outcome(
     // The portal returns a file:// URI pointing at a PNG (typically in
     // /tmp or $XDG_RUNTIME_DIR/doc/...). Decode it via the `url` crate.
     let Some(path) = uri_to_path(&uri) else {
-        return Ok(unavailable(format!(
-            "portal returned a non-file URI: {uri}"
-        )));
+        return Ok(unavailable(format!("portal returned a non-file URI: {uri}")));
     };
     let bytes = match std::fs::read(&path) {
         Ok(bytes) => bytes,
@@ -148,12 +139,10 @@ fn unavailable(reason: impl std::fmt::Display) -> Option<Vec<u8>> {
 fn refusal(e: &ashpd::Error) -> Option<anyhow::Error> {
     match e {
         ashpd::Error::Response(ResponseError::Cancelled)
-        | ashpd::Error::Portal(PortalError::Cancelled(_) | PortalError::NotAllowed(_)) => {
-            Some(anyhow::anyhow!(
-                "xdg-desktop-portal Screenshot denied: {e}. Grant screenshot permission for \
+        | ashpd::Error::Portal(PortalError::Cancelled(_) | PortalError::NotAllowed(_)) => Some(anyhow::anyhow!(
+            "xdg-desktop-portal Screenshot denied: {e}. Grant screenshot permission for \
                  this process in the desktop's privacy settings and retry."
-            ))
-        }
+        )),
         // ashpd: the interaction ended for an unspecified reason. Not
         // reported as a denial, but still no screenshot from a reachable
         // portal, so an X11 root image would not be the requested desktop.
@@ -168,10 +157,7 @@ fn refusal(e: &ashpd::Error) -> Option<anyhow::Error> {
 
 fn describe_unavailable(e: &ashpd::Error) -> String {
     let msg = e.to_string();
-    if matches!(e, ashpd::Error::PortalNotFound(_))
-        || msg.contains("ServiceUnknown")
-        || msg.contains("NotFound")
-    {
+    if matches!(e, ashpd::Error::PortalNotFound(_)) || msg.contains("ServiceUnknown") || msg.contains("NotFound") {
         format!("xdg-desktop-portal is not running on this session ({msg}). Install xdg-desktop-portal-gnome / xdg-desktop-portal-kde / xdg-desktop-portal-wlr for your compositor.")
     } else {
         msg
@@ -259,9 +245,6 @@ mod tests {
         let uri = url::Url::from_file_path(&path).unwrap().to_string();
         let outcome = request_outcome(async { Ok(uri) }, SCREENSHOT_TIMEOUT).await;
         assert_eq!(outcome.unwrap().as_deref(), Some(&b"png-bytes"[..]));
-        assert!(
-            !path.exists(),
-            "portal file should be removed after reading"
-        );
+        assert!(!path.exists(), "portal file should be removed after reading");
     }
 }

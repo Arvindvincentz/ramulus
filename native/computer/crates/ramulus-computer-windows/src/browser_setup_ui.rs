@@ -10,14 +10,12 @@ use std::{
 };
 
 use ramulus_computer_core::browser::{
-    BrowserRefusal, BrowserRefusalCode, BrowserSetupDescriptor,
-    EXISTING_PROFILE_SETUP_READY_TIMEOUT,
+    BrowserRefusal, BrowserRefusalCode, BrowserSetupDescriptor, EXISTING_PROFILE_SETUP_READY_TIMEOUT,
 };
 use windows::core::{Interface, BSTR};
 use windows::Win32::UI::Accessibility::{
-    IUIAutomationElement, IUIAutomationInvokePattern, IUIAutomationTogglePattern,
-    IUIAutomationValuePattern, ToggleState_Off, ToggleState_On, UIA_InvokePatternId,
-    UIA_TogglePatternId, UIA_ValuePatternId,
+    IUIAutomationElement, IUIAutomationInvokePattern, IUIAutomationTogglePattern, IUIAutomationValuePattern,
+    ToggleState_Off, ToggleState_On, UIA_InvokePatternId, UIA_TogglePatternId, UIA_ValuePatternId,
 };
 
 use crate::uia::UiaNode;
@@ -59,18 +57,12 @@ fn native_nodes(hwnd: u64) -> Result<Vec<UiaNode>, BrowserRefusal> {
     walked.map_err(|error| {
         BrowserRefusal::new(
             BrowserRefusalCode::BrowserWrongTargetRefused,
-            format!(
-                "the approved browser window's native accessibility tree was unavailable: {error}"
-            ),
+            format!("the approved browser window's native accessibility tree was unavailable: {error}"),
         )
     })
 }
 
-fn unique_web_actionable(
-    nodes: &[UiaNode],
-    control_type: &str,
-    action: &str,
-) -> Result<Option<usize>, BrowserRefusal> {
+fn unique_web_actionable(nodes: &[UiaNode], control_type: &str, action: &str) -> Result<Option<usize>, BrowserRefusal> {
     let matches = nodes
         .iter()
         .filter(|node| {
@@ -87,9 +79,7 @@ fn unique_web_actionable(
         1 => Ok(matches.into_iter().next()),
         _ => Err(BrowserRefusal::new(
             BrowserRefusalCode::BrowserWrongTargetRefused,
-            format!(
-                "multiple web {control_type} controls expose the exact {action} action on the setup page"
-            ),
+            format!("multiple web {control_type} controls expose the exact {action} action on the setup page"),
         )),
     }
 }
@@ -174,8 +164,7 @@ fn exact_native_new_tab_button(nodes: &[UiaNode]) -> Result<Option<usize>, Brows
         return Ok(None);
     };
     let last_tab = &nodes[last_tab_index];
-    let successor_index =
-        (last_tab_index + 1..nodes.len()).find(|index| nodes[*index].depth <= last_tab.depth);
+    let successor_index = (last_tab_index + 1..nodes.len()).find(|index| nodes[*index].depth <= last_tab.depth);
     let Some(successor) = successor_index.map(|index| &nodes[index]) else {
         return Ok(None);
     };
@@ -328,11 +317,7 @@ fn confirm_setup_navigation(
         *foregrounded_window = true;
 
         let element = unsafe { IUIAutomationElement::from_raw(element_ptr as *mut _) };
-        let focused = unsafe {
-            element
-                .SetFocus()
-                .and_then(|_| element.CurrentHasKeyboardFocus())
-        };
+        let focused = unsafe { element.SetFocus().and_then(|_| element.CurrentHasKeyboardFocus()) };
         std::mem::forget(element);
         match focused {
             Ok(value) if value.as_bool() => *focused_setup_address_field = true,
@@ -495,8 +480,7 @@ impl SetupUiHandle {
             );
             return Err(self.abort(error));
         }
-        if let Err(error) = crate::input::keyboard::send_key_synthesized(self.hwnd, "w", &["ctrl"])
-        {
+        if let Err(error) = crate::input::keyboard::send_key_synthesized(self.hwnd, "w", &["ctrl"]) {
             self.input_may_be_unread |= input_may_be_unread(&error);
             let error = BrowserRefusal::new(
                 BrowserRefusalCode::BrowserWrongTargetRefused,
@@ -554,16 +538,12 @@ pub fn retain_pending(hwnd: u64, handle: SetupUiHandle) -> Result<(), BrowserRef
 }
 
 pub fn commit_pending(hwnd: u64) -> Result<bool, BrowserRefusal> {
-    let handle = pending_setups()
-        .lock()
-        .unwrap()
-        .remove(&hwnd)
-        .ok_or_else(|| {
-            BrowserRefusal::new(
-                BrowserRefusalCode::BrowserBindingStale,
-                "the exact pending browser setup cleanup handle is missing",
-            )
-        })?;
+    let handle = pending_setups().lock().unwrap().remove(&hwnd).ok_or_else(|| {
+        BrowserRefusal::new(
+            BrowserRefusalCode::BrowserBindingStale,
+            "the exact pending browser setup cleanup handle is missing",
+        )
+    })?;
     Ok(handle.close_for_success()?.unwrap_or(false))
 }
 
@@ -698,9 +678,10 @@ fn set_remote_debugging(
                 Ok(Some(element))
                     if created.iter().any(|node| {
                         node.element_ptr == element
-                            && node.value.as_deref().is_some_and(|value| {
-                                value.trim().eq_ignore_ascii_case(descriptor.setup_url)
-                            })
+                            && node
+                                .value
+                                .as_deref()
+                                .is_some_and(|value| value.trim().eq_ignore_ascii_case(descriptor.setup_url))
                     }) =>
                 {
                     element
@@ -786,17 +767,11 @@ fn set_remote_debugging(
     }
 }
 
-pub fn enable(
-    hwnd: u64,
-    descriptor: &'static BrowserSetupDescriptor,
-) -> Result<SetupUiHandle, BrowserRefusal> {
+pub fn enable(hwnd: u64, descriptor: &'static BrowserSetupDescriptor) -> Result<SetupUiHandle, BrowserRefusal> {
     set_remote_debugging(hwnd, descriptor, true)
 }
 
-pub fn disable(
-    hwnd: u64,
-    descriptor: &'static BrowserSetupDescriptor,
-) -> Result<bool, BrowserRefusal> {
+pub fn disable(hwnd: u64, descriptor: &'static BrowserSetupDescriptor) -> Result<bool, BrowserRefusal> {
     let handle = set_remote_debugging(hwnd, descriptor, false)?;
     Ok(handle.close().unwrap_or(false))
 }
@@ -856,17 +831,11 @@ mod tests {
         localized[2].name = Some("Удалённая отладка".to_owned());
         localized[3].name = Some("السماح بتصحيح الأخطاء لهذا المتصفح".to_owned());
         localized[3].in_web_content = true;
-        assert_eq!(
-            exact_setup_checkbox(&localized, descriptor()).unwrap(),
-            Some(7)
-        );
+        assert_eq!(exact_setup_checkbox(&localized, descriptor()).unwrap(), Some(7));
 
         let mut wrong_url = nodes.clone();
         wrong_url[0].value = Some("https://example.test/".to_owned());
-        assert_eq!(
-            exact_setup_checkbox(&wrong_url, descriptor()).unwrap(),
-            None
-        );
+        assert_eq!(exact_setup_checkbox(&wrong_url, descriptor()).unwrap(), None);
     }
 
     #[test]
@@ -903,12 +872,7 @@ mod tests {
         let mut checkbox = node("CheckBox", "placeholder", None, &["toggle"]);
         checkbox.name = None;
         checkbox.in_web_content = true;
-        let mut address = node(
-            "Edit",
-            "placeholder",
-            Some(descriptor().setup_url),
-            &["set_value"],
-        );
+        let mut address = node("Edit", "placeholder", Some(descriptor().setup_url), &["set_value"]);
         address.name = None;
         let mut document = node("Document", "placeholder", None, &[]);
         document.name = None;
@@ -926,12 +890,7 @@ mod tests {
         second.element_ptr = 42;
         second.in_web_content = true;
         let nodes = vec![
-            node(
-                "Edit",
-                "address",
-                Some(descriptor().setup_url),
-                &["set_value"],
-            ),
+            node("Edit", "address", Some(descriptor().setup_url), &["set_value"]),
             node("Document", "opaque", None, &[]),
             first,
             second,
@@ -962,8 +921,7 @@ mod tests {
         renderer_spoof.in_web_content = true;
 
         assert_eq!(
-            unique_native_actionable(&[native_address, renderer_spoof], "Edit", "set_value")
-                .unwrap(),
+            unique_native_actionable(&[native_address, renderer_spoof], "Edit", "set_value").unwrap(),
             Some(11)
         );
     }
@@ -972,17 +930,10 @@ mod tests {
     fn native_browser_controls_still_refuse_ambiguous_structural_matches() {
         let mut first = node("Edit", "Adress- und Suchleiste", None, &["set_value"]);
         first.element_ptr = 31;
-        let mut second = node(
-            "Edit",
-            "Barre d'adresse et de recherche",
-            None,
-            &["set_value"],
-        );
+        let mut second = node("Edit", "Barre d'adresse et de recherche", None, &["set_value"]);
         second.element_ptr = 32;
 
-        let error =
-            unique_native_actionable_with_focus(&[first, second], "Edit", "set_value", |_| false)
-                .unwrap_err();
+        let error = unique_native_actionable_with_focus(&[first, second], "Edit", "set_value", |_| false).unwrap_err();
         assert_eq!(error.code, BrowserRefusalCode::BrowserWrongTargetRefused);
     }
 
@@ -994,10 +945,8 @@ mod tests {
         second.element_ptr = 32;
 
         assert_eq!(
-            unique_native_actionable_with_focus(&[first, second], "Edit", "set_value", |element| {
-                element == 32
-            },)
-            .unwrap(),
+            unique_native_actionable_with_focus(&[first, second], "Edit", "set_value", |element| { element == 32 },)
+                .unwrap(),
             Some(32)
         );
     }
@@ -1083,8 +1032,7 @@ mod tests {
         new_tab.rect = Some((220, 10, 260, 40));
 
         assert_eq!(
-            exact_native_new_tab_button(&[first, first_close, second, second_close, new_tab,])
-                .unwrap(),
+            exact_native_new_tab_button(&[first, first_close, second, second_close, new_tab,]).unwrap(),
             Some(30)
         );
     }
@@ -1116,61 +1064,13 @@ mod tests {
             1,
             None,
         );
-        push(
-            "Pane",
-            "cua-driver Web Harness - Microsoft Edge",
-            None,
-            &[],
-            1,
-            2,
-            None,
-        );
-        push(
-            "Button",
-            "Minimize",
-            None,
-            &["invoke"],
-            5,
-            3,
-            Some((794, 41, 840, 80)),
-        );
-        push(
-            "Button",
-            "Maximize",
-            None,
-            &["invoke"],
-            5,
-            4,
-            Some((840, 41, 886, 80)),
-        );
-        push(
-            "Button",
-            "Close",
-            None,
-            &["invoke"],
-            5,
-            5,
-            Some((886, 41, 932, 80)),
-        );
+        push("Pane", "cua-driver Web Harness - Microsoft Edge", None, &[], 1, 2, None);
+        push("Button", "Minimize", None, &["invoke"], 5, 3, Some((794, 41, 840, 80)));
+        push("Button", "Maximize", None, &["invoke"], 5, 4, Some((840, 41, 886, 80)));
+        push("Button", "Close", None, &["invoke"], 5, 5, Some((886, 41, 932, 80)));
         push("ToolBar", "App bar", None, &[], 6, 6, None);
-        push(
-            "Button",
-            "Back",
-            None,
-            &["invoke"],
-            7,
-            7,
-            Some((52, 84, 84, 116)),
-        );
-        push(
-            "Button",
-            "Refresh",
-            None,
-            &["invoke"],
-            7,
-            8,
-            Some((88, 84, 120, 116)),
-        );
+        push("Button", "Back", None, &["invoke"], 7, 7, Some((52, 84, 84, 116)));
+        push("Button", "Refresh", None, &["invoke"], 7, 8, Some((88, 84, 120, 116)));
         push(
             "Edit",
             "Address and search bar",
@@ -1217,15 +1117,7 @@ mod tests {
             14,
             Some((304, 52, 320, 68)),
         );
-        push(
-            "Button",
-            "New Tab",
-            None,
-            &["invoke"],
-            6,
-            15,
-            Some((332, 40, 364, 81)),
-        );
+        push("Button", "New Tab", None, &["invoke"], 6, 15, Some((332, 40, 364, 81)));
         rows
     }
 

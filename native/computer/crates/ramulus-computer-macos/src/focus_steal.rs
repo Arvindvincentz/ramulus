@@ -62,9 +62,7 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
-use objc2_app_kit::{
-    NSWorkspace, NSWorkspaceApplicationKey, NSWorkspaceDidActivateApplicationNotification,
-};
+use objc2_app_kit::{NSWorkspace, NSWorkspaceApplicationKey, NSWorkspaceDidActivateApplicationNotification};
 use objc2_foundation::NSOperationQueue;
 use uuid::Uuid;
 
@@ -145,11 +143,7 @@ impl FocusStealPreventer {
     ///
     /// `restore_to` is the pid the preventer re-activates if it matches
     /// a notification. `origin` is a static label for tracing.
-    pub fn begin_suppression(
-        target_pid: Option<i32>,
-        restore_to: i32,
-        origin: &'static str,
-    ) -> SuppressionLease {
+    pub fn begin_suppression(target_pid: Option<i32>, restore_to: i32, origin: &'static str) -> SuppressionLease {
         Self::begin_suppression_for(target_pid, restore_to, origin, UndoWatch::arm())
     }
 
@@ -174,14 +168,9 @@ impl FocusStealPreventer {
         watch: UndoWatch,
     ) -> SuppressionLease {
         let shared = Self::shared();
-        let handle = shared.dispatcher.add_entry(
-            target_pid,
-            None,
-            restore_to,
-            restore_key_wid,
-            origin,
-            watch,
-        );
+        let handle = shared
+            .dispatcher
+            .add_entry(target_pid, None, restore_to, restore_key_wid, origin, watch);
         SuppressionLease {
             handle,
             dispatcher: Arc::clone(&shared.dispatcher),
@@ -194,11 +183,7 @@ impl FocusStealPreventer {
     /// This is narrower than disabling suppression altogether: activation of
     /// `allowed_pid` is ignored, but any other pid still restores
     /// `restore_to`.
-    pub fn begin_suppression_allowing(
-        allowed_pid: i32,
-        restore_to: i32,
-        origin: &'static str,
-    ) -> SuppressionLease {
+    pub fn begin_suppression_allowing(allowed_pid: i32, restore_to: i32, origin: &'static str) -> SuppressionLease {
         Self::begin_suppression_allowing_for(allowed_pid, restore_to, None, origin, UndoWatch::arm())
     }
 
@@ -212,14 +197,9 @@ impl FocusStealPreventer {
         watch: UndoWatch,
     ) -> SuppressionLease {
         let shared = Self::shared();
-        let handle = shared.dispatcher.add_entry(
-            None,
-            Some(allowed_pid),
-            restore_to,
-            restore_key_wid,
-            origin,
-            watch,
-        );
+        let handle = shared
+            .dispatcher
+            .add_entry(None, Some(allowed_pid), restore_to, restore_key_wid, origin, watch);
         SuppressionLease {
             handle,
             dispatcher: Arc::clone(&shared.dispatcher),
@@ -230,12 +210,7 @@ impl FocusStealPreventer {
     /// Run `f` with a suppression entry active. Equivalent to
     /// `begin_suppression(...)` + run `f` + drop the lease — but expressed
     /// as a single async call site.
-    pub async fn with_suppression<R, F, Fut>(
-        target_pid: Option<i32>,
-        restore_to: i32,
-        origin: &'static str,
-        f: F,
-    ) -> R
+    pub async fn with_suppression<R, F, Fut>(target_pid: Option<i32>, restore_to: i32, origin: &'static str, f: F) -> R
     where
         F: FnOnce() -> Fut,
         Fut: std::future::Future<Output = R>,
@@ -246,20 +221,12 @@ impl FocusStealPreventer {
 }
 
 /// Begin-suppression convenience that bounces through the singleton.
-pub fn begin_suppression(
-    target_pid: Option<i32>,
-    restore_to: i32,
-    origin: &'static str,
-) -> SuppressionLease {
+pub fn begin_suppression(target_pid: Option<i32>, restore_to: i32, origin: &'static str) -> SuppressionLease {
     FocusStealPreventer::begin_suppression(target_pid, restore_to, origin)
 }
 
 /// Begin wildcard suppression while permitting `allowed_pid` to activate.
-pub fn begin_suppression_allowing(
-    allowed_pid: i32,
-    restore_to: i32,
-    origin: &'static str,
-) -> SuppressionLease {
+pub fn begin_suppression_allowing(allowed_pid: i32, restore_to: i32, origin: &'static str) -> SuppressionLease {
     FocusStealPreventer::begin_suppression_allowing(allowed_pid, restore_to, origin)
 }
 
@@ -272,13 +239,7 @@ pub fn begin_suppression_allowing_for(
     origin: &'static str,
     watch: UndoWatch,
 ) -> SuppressionLease {
-    FocusStealPreventer::begin_suppression_allowing_for(
-        allowed_pid,
-        restore_to,
-        restore_key_wid,
-        origin,
-        watch,
-    )
+    FocusStealPreventer::begin_suppression_allowing_for(allowed_pid, restore_to, restore_key_wid, origin, watch)
 }
 
 /// RAII lease. `Drop` ends the entry synchronously, so the entry is
@@ -350,31 +311,14 @@ impl Dispatcher {
     /// started, leaving deadline-reaping entirely up to the
     /// `snapshot_matches` reap fallback (only fires on an activation).
     #[cfg(test)]
-    fn add(
-        self: &Arc<Self>,
-        target_pid: Option<i32>,
-        restore_to: i32,
-        origin: &'static str,
-    ) -> SuppressionHandle {
+    fn add(self: &Arc<Self>, target_pid: Option<i32>, restore_to: i32, origin: &'static str) -> SuppressionHandle {
         self.add_entry(target_pid, None, restore_to, None, origin, UndoWatch::arm())
     }
 
     /// Add a wildcard entry that ignores one intentional target activation.
     #[cfg(test)]
-    fn add_allowing(
-        self: &Arc<Self>,
-        allowed_pid: i32,
-        restore_to: i32,
-        origin: &'static str,
-    ) -> SuppressionHandle {
-        self.add_entry(
-            None,
-            Some(allowed_pid),
-            restore_to,
-            None,
-            origin,
-            UndoWatch::arm(),
-        )
+    fn add_allowing(self: &Arc<Self>, allowed_pid: i32, restore_to: i32, origin: &'static str) -> SuppressionHandle {
+        self.add_entry(None, Some(allowed_pid), restore_to, None, origin, UndoWatch::arm())
     }
 
     fn add_entry(
@@ -652,11 +596,9 @@ fn restore_focus(pid: i32, key_wid: Option<u32>) {
 // ── Activation records ──────────────────────────────────────────────────────
 
 /// Live [`ActivationRecord`]s: the pid each watches and its seen flag.
-static ACTIVATION_RECORDS: Mutex<Vec<(Uuid, i32, Arc<std::sync::atomic::AtomicBool>)>> =
-    Mutex::new(Vec::new());
+static ACTIVATION_RECORDS: Mutex<Vec<(Uuid, i32, Arc<std::sync::atomic::AtomicBool>)>> = Mutex::new(Vec::new());
 
-fn activation_records(
-) -> std::sync::MutexGuard<'static, Vec<(Uuid, i32, Arc<std::sync::atomic::AtomicBool>)>> {
+fn activation_records() -> std::sync::MutexGuard<'static, Vec<(Uuid, i32, Arc<std::sync::atomic::AtomicBool>)>> {
     ACTIVATION_RECORDS
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -720,9 +662,7 @@ mod tests {
         let _h = d.add(Some(42), 7, "test.epoch");
         let armed = crate::focus_arbiter::Epoch::now();
         assert_eq!(d.snapshot_matches(42, |w, _| w.epoch() == armed), vec![(7, None)]);
-        assert!(d
-            .snapshot_matches(42, |w, _| w.epoch() == armed.next())
-            .is_empty());
+        assert!(d.snapshot_matches(42, |w, _| w.epoch() == armed.next()).is_empty());
     }
 
     /// An activation record sees only its own pid's activation, keeps it

@@ -45,10 +45,7 @@ fn main() {
             .unwrap_or_default()
     }
 
-    let lw = req(
-        &mut pipe,
-        r#"{"method":"call","name":"list_windows","args":{}}"#,
-    );
+    let lw = req(&mut pipe, r#"{"method":"call","name":"list_windows","args":{}}"#);
     let lwv: serde_json::Value = serde_json::from_str(lw.trim()).unwrap();
     let wins = lwv
         .pointer("/result/structuredContent/windows")
@@ -66,17 +63,12 @@ fn main() {
         })
         .expect("no chrome");
     let pid = target.pointer("/pid").and_then(|n| n.as_u64()).unwrap();
-    let wid = target
-        .pointer("/window_id")
-        .and_then(|n| n.as_u64())
-        .unwrap();
+    let wid = target.pointer("/window_id").and_then(|n| n.as_u64()).unwrap();
 
     // 1. Missing coordinates.
     let r1 = req(
         &mut pipe,
-        &format!(
-            r#"{{"method":"call","name":"drag","args":{{"pid":{pid},"window_id":{wid},"from_x":10}}}}"#
-        ),
+        &format!(r#"{{"method":"call","name":"drag","args":{{"pid":{pid},"window_id":{wid},"from_x":10}}}}"#),
     );
     let e1 = extract_text(&serde_json::from_str(r1.trim()).unwrap());
     assert!(

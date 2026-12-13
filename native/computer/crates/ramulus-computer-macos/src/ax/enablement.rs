@@ -26,8 +26,8 @@ use std::time::{Duration, Instant};
 use core_foundation::base::{CFRelease, CFTypeRef};
 
 use super::bindings::{
-    copy_children, copy_element_attr, copy_string_attr, element_at_screen_position,
-    element_screen_rect, enable_chromium_accessibility, AXUIElementRef, AccessibilityOptIn,
+    copy_children, copy_element_attr, copy_string_attr, element_at_screen_position, element_screen_rect,
+    enable_chromium_accessibility, AXUIElementRef, AccessibilityOptIn,
 };
 
 const CHROMIUM_SETTLE_MAX_SECONDS: f64 = 0.5;
@@ -126,11 +126,7 @@ fn process_start_stamp(pid: i32) -> Option<ProcessStartStamp> {
 static ENABLEMENT_STATE: LazyLock<Mutex<HashMap<i32, ProcessEnablement>>> =
     LazyLock::new(|| Mutex::new(HashMap::new()));
 
-fn next_attempt(
-    cached: Option<&ProcessEnablement>,
-    observed: Option<ProcessStartStamp>,
-    now: Instant,
-) -> Attempt {
+fn next_attempt(cached: Option<&ProcessEnablement>, observed: Option<ProcessStartStamp>, now: Instant) -> Attempt {
     let fresh = Attempt::Run { prior_timeouts: 0 };
     let (Some(cached), Some(observed)) = (cached, observed) else {
         return fresh;
@@ -140,17 +136,13 @@ fn next_attempt(
     }
     let (timeouts, attempted_at, backoff_seconds) = match cached.wait {
         Wait::Complete | Wait::NotNeeded => return Attempt::Skip,
-        Wait::TimedOut {
-            attempts,
-            attempted_at,
-        } => (attempts, attempted_at, MATERIALIZE_RETRY_BACKOFF_SECONDS),
+        Wait::TimedOut { attempts, attempted_at } => (attempts, attempted_at, MATERIALIZE_RETRY_BACKOFF_SECONDS),
         Wait::Refused {
             prior_timeouts,
             attempted_at,
         } => (prior_timeouts, attempted_at, REFUSED_RETRY_BACKOFF_SECONDS),
     };
-    let backoff_elapsed =
-        now.saturating_duration_since(attempted_at) >= Duration::from_secs_f64(backoff_seconds);
+    let backoff_elapsed = now.saturating_duration_since(attempted_at) >= Duration::from_secs_f64(backoff_seconds);
     match cached.wait {
         _ if timeouts < MATERIALIZE_MAX_ATTEMPTS && backoff_elapsed => Attempt::Run {
             prior_timeouts: timeouts,
@@ -165,12 +157,7 @@ fn next_attempt(
 /// What a non-blocking [`Attempt::Check`] leaves cached: `Complete` once web
 /// content is present, otherwise the same timeout, restamped when the opt-in
 /// was asked for again so the next request waits a full backoff.
-fn check_outcome(
-    content: WebContent,
-    attempts: u32,
-    reasserted_at: Option<Instant>,
-    cached_at: Instant,
-) -> Wait {
+fn check_outcome(content: WebContent, attempts: u32, reasserted_at: Option<Instant>, cached_at: Instant) -> Wait {
     match content {
         WebContent::Present { .. } => Wait::Complete,
         WebContent::Absent => Wait::TimedOut {
@@ -334,10 +321,7 @@ fn await_web_content(
 /// `app_element` must be a valid application `AXUIElementRef` for `pid`.
 pub unsafe fn ensure_chromium_ax_enabled(pid: i32, app_element: AXUIElementRef) {
     let stamp = process_start_stamp(pid);
-    let cached = ENABLEMENT_STATE
-        .lock()
-        .ok()
-        .and_then(|state| state.get(&pid).copied());
+    let cached = ENABLEMENT_STATE.lock().ok().and_then(|state| state.get(&pid).copied());
     let attempted_at = Instant::now();
     let chromium_family = || is_chromium_family(pid);
     let prior_timeouts = match next_attempt(cached.as_ref(), stamp, attempted_at) {
@@ -418,20 +402,14 @@ fn pending(cached: Option<&ProcessEnablement>, observed: Option<ProcessStartStam
 /// content tree: its windows show browser chrome only. The driver keeps
 /// checking on every read, so this clears once the page tree appears.
 pub fn web_content_pending(pid: i32) -> bool {
-    let cached = ENABLEMENT_STATE
-        .lock()
-        .ok()
-        .and_then(|state| state.get(&pid).copied());
+    let cached = ENABLEMENT_STATE.lock().ok().and_then(|state| state.get(&pid).copied());
     pending(cached.as_ref(), process_start_stamp(pid))
 }
 
 /// Whether this process lifetime accepted the Chromium accessibility opt-in,
 /// i.e. its windows hold Chromium web content.
 fn chromium_web_process(pid: i32) -> bool {
-    let cached = ENABLEMENT_STATE
-        .lock()
-        .ok()
-        .and_then(|state| state.get(&pid).copied());
+    let cached = ENABLEMENT_STATE.lock().ok().and_then(|state| state.get(&pid).copied());
     opted_in(cached.as_ref(), process_start_stamp(pid))
 }
 
@@ -453,11 +431,7 @@ fn hit_test_point(web_area: [f64; 4], window: Option<[f64; 4]>) -> (f64, f64) {
 }
 
 /// First `AXWebArea` under `element`, retained, within a bounded walk.
-unsafe fn find_web_area(
-    element: AXUIElementRef,
-    depth: u32,
-    visits: &mut u32,
-) -> Option<AXUIElementRef> {
+unsafe fn find_web_area(element: AXUIElementRef, depth: u32, visits: &mut u32) -> Option<AXUIElementRef> {
     if depth == 0 {
         return None;
     }
@@ -589,11 +563,7 @@ mod tests {
         let own = process_start_stamp(own_pid);
         let launchd = process_start_stamp(1);
         if let (Some(own), Some(launchd)) = (own, launchd) {
-            assert_ne!(
-                (own_pid, own),
-                (1, launchd),
-                "cache keys must differ across processes"
-            );
+            assert_ne!((own_pid, own), (1, launchd), "cache keys must differ across processes");
         }
     }
 
@@ -608,19 +578,13 @@ mod tests {
                 attempted_at: now,
             },
         ] {
-            let cached = ProcessEnablement {
-                stamp: launch,
-                wait,
-            };
+            let cached = ProcessEnablement { stamp: launch, wait };
             assert!(opted_in(Some(&cached), Some(launch)));
             assert!(
                 !opted_in(Some(&cached), Some((101, 20))),
                 "a relaunched process at a recycled pid is unknown"
             );
-            assert!(
-                !opted_in(Some(&cached), None),
-                "unreadable lifetime fails closed"
-            );
+            assert!(!opted_in(Some(&cached), None), "unreadable lifetime fails closed");
         }
         assert!(
             !opted_in(None, Some(launch)),
@@ -656,18 +620,12 @@ mod tests {
     fn the_flush_hit_test_lands_inside_the_visible_part_of_the_web_area() {
         // Web area fully inside the window: its middle.
         assert_eq!(
-            hit_test_point(
-                [100.0, 100.0, 200.0, 100.0],
-                Some([0.0, 0.0, 1000.0, 800.0])
-            ),
+            hit_test_point([100.0, 100.0, 200.0, 100.0], Some([0.0, 0.0, 1000.0, 800.0])),
             (200.0, 150.0)
         );
         // Web area running past the window's right edge: middle of the overlap.
         assert_eq!(
-            hit_test_point(
-                [40.0, 60.0, 1120.0, 600.0],
-                Some([40.0, 30.0, 960.0, 640.0])
-            ),
+            hit_test_point([40.0, 60.0, 1120.0, 600.0], Some([40.0, 30.0, 960.0, 640.0])),
             (520.0, 360.0)
         );
         // No window frame, or no overlap: the web area's own middle.
@@ -688,10 +646,7 @@ mod tests {
             wait: Wait::Complete,
         };
 
-        assert_eq!(
-            next_attempt(Some(&cached), Some(first_launch), now),
-            Attempt::Skip
-        );
+        assert_eq!(next_attempt(Some(&cached), Some(first_launch), now), Attempt::Skip);
         assert_eq!(
             next_attempt(Some(&cached), Some(relaunched), now),
             Attempt::Run { prior_timeouts: 0 },
@@ -877,12 +832,7 @@ mod tests {
             "asking again restarts the backoff instead of asking on every read"
         );
 
-        cached.wait = check_outcome(
-            WebContent::Present { nodes: 12 },
-            MATERIALIZE_MAX_ATTEMPTS,
-            None,
-            now,
-        );
+        cached.wait = check_outcome(WebContent::Present { nodes: 12 }, MATERIALIZE_MAX_ATTEMPTS, None, now);
         assert_eq!(cached.wait, Wait::Complete);
         assert!(!pending(Some(&cached), Some(stamp)));
         assert_eq!(

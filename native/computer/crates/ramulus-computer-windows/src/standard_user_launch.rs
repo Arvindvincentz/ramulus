@@ -33,17 +33,13 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use windows::core::{PCWSTR, PWSTR};
-use windows::Win32::Foundation::{
-    SetHandleInformation, HANDLE, HANDLE_FLAG_INHERIT, WAIT_OBJECT_0, WAIT_TIMEOUT,
-};
+use windows::Win32::Foundation::{SetHandleInformation, HANDLE, HANDLE_FLAG_INHERIT, WAIT_OBJECT_0, WAIT_TIMEOUT};
 use windows::Win32::System::Pipes::CreatePipe;
 use windows::Win32::System::Threading::{
-    CreateProcessAsUserW, DeleteProcThreadAttributeList, GetExitCodeProcess,
-    InitializeProcThreadAttributeList, TerminateProcess, UpdateProcThreadAttribute,
-    WaitForSingleObject, CREATE_NO_WINDOW, EXTENDED_STARTUPINFO_PRESENT,
-    LPPROC_THREAD_ATTRIBUTE_LIST, PROCESS_CREATION_FLAGS, PROCESS_INFORMATION,
-    PROC_THREAD_ATTRIBUTE_HANDLE_LIST, STARTF_USESHOWWINDOW, STARTF_USESTDHANDLES, STARTUPINFOEXW,
-    STARTUPINFOW,
+    CreateProcessAsUserW, DeleteProcThreadAttributeList, GetExitCodeProcess, InitializeProcThreadAttributeList,
+    TerminateProcess, UpdateProcThreadAttribute, WaitForSingleObject, CREATE_NO_WINDOW, EXTENDED_STARTUPINFO_PRESENT,
+    LPPROC_THREAD_ATTRIBUTE_LIST, PROCESS_CREATION_FLAGS, PROCESS_INFORMATION, PROC_THREAD_ATTRIBUTE_HANDLE_LIST,
+    STARTF_USESHOWWINDOW, STARTF_USESTDHANDLES, STARTUPINFOEXW, STARTUPINFOW,
 };
 
 use crate::browser_launch_token::windows_command_line;
@@ -146,8 +142,7 @@ pub(crate) fn shell_execute(
                 .to_owned(),
         );
     }
-    let helper = std::env::current_exe()
-        .map_err(|error| format!("could not locate the Driver executable: {error}"))?;
+    let helper = std::env::current_exe().map_err(|error| format!("could not locate the Driver executable: {error}"))?;
     let program = wide(helper.as_os_str());
     let args = [
         wide(OsStr::new(SHELL_LAUNCH_HELPER_FLAG)),
@@ -292,21 +287,12 @@ pub fn run_shell_launch_helper_if_requested() -> Option<i32> {
 
 fn helper_shell_execute(file: &OsStr, parameters: &OsStr, n_show: i32) -> Result<u32, String> {
     use windows::Win32::Foundation::CloseHandle;
-    use windows::Win32::System::Com::{
-        CoInitializeEx, COINIT, COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE,
-    };
+    use windows::Win32::System::Com::{CoInitializeEx, COINIT, COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE};
     use windows::Win32::System::Threading::GetProcessId;
-    use windows::Win32::UI::Shell::{
-        ShellExecuteExW, SEE_MASK_FLAG_NO_UI, SEE_MASK_NOCLOSEPROCESS, SHELLEXECUTEINFOW,
-    };
+    use windows::Win32::UI::Shell::{ShellExecuteExW, SEE_MASK_FLAG_NO_UI, SEE_MASK_NOCLOSEPROCESS, SHELLEXECUTEINFOW};
 
     // Shell verbs may be implemented by COM handlers.
-    let _ = unsafe {
-        CoInitializeEx(
-            None,
-            COINIT(COINIT_APARTMENTTHREADED.0 | COINIT_DISABLE_OLE1DDE.0),
-        )
-    };
+    let _ = unsafe { CoInitializeEx(None, COINIT(COINIT_APARTMENTTHREADED.0 | COINIT_DISABLE_OLE1DDE.0)) };
     let verb = nul_terminated(wide(OsStr::new("open")));
     let file = nul_terminated(wide(file));
     let parameters_wide = nul_terminated(wide(parameters));
@@ -346,10 +332,7 @@ mod tests {
         );
         assert_eq!(
             parse_helper_output("", 0xc000_0005),
-            Err(
-                "the standard-user launch helper exited with code 0xc0000005 without a result"
-                    .to_owned()
-            )
+            Err("the standard-user launch helper exited with code 0xc0000005 without a result".to_owned())
         );
     }
 }

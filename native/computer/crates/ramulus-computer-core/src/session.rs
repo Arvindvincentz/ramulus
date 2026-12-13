@@ -205,12 +205,7 @@ pub trait SessionObserver: Send + Sync + 'static {
         capture_modality: Option<CaptureModality>,
         outcome: &crate::server::ToolCompletionObservation,
     );
-    fn on_session_ended(
-        &self,
-        session_id: &str,
-        reason: SessionEndReason,
-        cursor: Option<CursorOutcomeObservation>,
-    );
+    fn on_session_ended(&self, session_id: &str, reason: SessionEndReason, cursor: Option<CursorOutcomeObservation>);
 }
 
 static SESSION_OBSERVER: OnceLock<Arc<dyn SessionObserver>> = OnceLock::new();
@@ -218,8 +213,7 @@ type CursorOutcomeReader = Arc<dyn Fn(&str) -> CursorOutcomeObservation + Send +
 static CURSOR_OUTCOME_READERS: OnceLock<Mutex<HashMap<u64, CursorOutcomeReader>>> = OnceLock::new();
 static NEXT_CURSOR_OUTCOME_READER_ID: AtomicU64 = AtomicU64::new(1);
 type RecordingStateReader = Arc<dyn Fn(&str) -> bool + Send + Sync>;
-static RECORDING_STATE_READERS: OnceLock<Mutex<HashMap<u64, RecordingStateReader>>> =
-    OnceLock::new();
+static RECORDING_STATE_READERS: OnceLock<Mutex<HashMap<u64, RecordingStateReader>>> = OnceLock::new();
 static NEXT_RECORDING_STATE_READER_ID: AtomicU64 = AtomicU64::new(1);
 
 pub fn set_session_observer(observer: Arc<dyn SessionObserver>) -> bool {
@@ -238,9 +232,7 @@ pub fn set_cursor_outcome_reader(reader: CursorOutcomeReader) -> bool {
     true
 }
 
-pub fn register_scoped_cursor_outcome_reader(
-    reader: CursorOutcomeReader,
-) -> CursorOutcomeReaderRegistration {
+pub fn register_scoped_cursor_outcome_reader(reader: CursorOutcomeReader) -> CursorOutcomeReaderRegistration {
     let id = NEXT_CURSOR_OUTCOME_READER_ID.fetch_add(1, Ordering::Relaxed);
     CURSOR_OUTCOME_READERS
         .get_or_init(|| Mutex::new(HashMap::new()))
@@ -262,9 +254,7 @@ impl Drop for CursorOutcomeReaderRegistration {
     }
 }
 
-pub fn register_scoped_recording_state_reader(
-    reader: RecordingStateReader,
-) -> RecordingStateReaderRegistration {
+pub fn register_scoped_recording_state_reader(reader: RecordingStateReader) -> RecordingStateReaderRegistration {
     let id = NEXT_RECORDING_STATE_READER_ID.fetch_add(1, Ordering::Relaxed);
     RECORDING_STATE_READERS
         .get_or_init(|| Mutex::new(HashMap::new()))
@@ -301,13 +291,7 @@ pub fn cursor_visible(session_id: &str) -> bool {
 pub fn recording_active(session_id: &str) -> bool {
     RECORDING_STATE_READERS
         .get()
-        .map(|readers| {
-            readers
-                .lock()
-                .unwrap()
-                .values()
-                .any(|reader| reader(session_id))
-        })
+        .map(|readers| readers.lock().unwrap().values().any(|reader| reader(session_id)))
         .unwrap_or(false)
 }
 
@@ -526,9 +510,7 @@ impl Episode {
     /// The transport that holds or last held the episode.
     fn owner(&self) -> Option<&str> {
         match &self.phase {
-            EpisodePhase::Live(live) | EpisodePhase::Ending { live, .. } => {
-                Some(&live.owner_transport)
-            }
+            EpisodePhase::Live(live) | EpisodePhase::Ending { live, .. } => Some(&live.owner_transport),
             EpisodePhase::Ended { owner, .. } => owner.as_deref(),
         }
     }
@@ -550,11 +532,7 @@ impl Episode {
         match &mut self.phase {
             EpisodePhase::Live(live) => {
                 let live = live.clone();
-                self.phase = EpisodePhase::Ending {
-                    live,
-                    reason,
-                    explicit,
-                };
+                self.phase = EpisodePhase::Ending { live, reason, explicit };
             }
             EpisodePhase::Ending {
                 reason: pending,
@@ -593,12 +571,7 @@ impl Lifecycle {
     /// - by its owner's `start_session`, or another transport's once the
     ///   owner has closed. A legacy end that recorded no owner is claimed
     ///   only where the owner key and id coincide.
-    fn claim(
-        &self,
-        session_id: &str,
-        owner_transport: &str,
-        claim: Claim,
-    ) -> Result<Claimed, DispatchRefusal> {
+    fn claim(&self, session_id: &str, owner_transport: &str, claim: Claim) -> Result<Claimed, DispatchRefusal> {
         if !is_trackable(session_id) {
             return Err(DispatchRefusal::Ended);
         }
@@ -609,22 +582,18 @@ impl Lifecycle {
             return Ok(Claimed::Fresh);
         };
         let (by, owner) = match &episode.phase {
-            EpisodePhase::Live(live) | EpisodePhase::Ending { live, .. }
-                if live.owner_transport != owner_transport =>
-            {
+            EpisodePhase::Live(live) | EpisodePhase::Ending { live, .. } if live.owner_transport != owner_transport => {
                 return Err(DispatchRefusal::OwnedByOtherTransport(live.transport));
             }
             EpisodePhase::Ending { .. } => return Err(DispatchRefusal::Ending),
             EpisodePhase::Live(_) => return Ok(Claimed::Held),
             EpisodePhase::Ended { by, owner, .. } => (*by, owner.as_deref()),
         };
-        let released = owner.is_some_and(|owner| {
-            owner != session_id && owner != owner_transport && self.is_closed(owner)
-        });
+        let released =
+            owner.is_some_and(|owner| owner != session_id && owner != owner_transport && self.is_closed(owner));
         let claimable = match claim {
             Claim::Call => {
-                (by == EndedBy::Idle && owner == Some(owner_transport))
-                    || (released && by != EndedBy::Explicit)
+                (by == EndedBy::Idle && owner == Some(owner_transport)) || (released && by != EndedBy::Explicit)
             }
             // A closed owner reaching here is on its own unnamed id.
             Claim::Start => match owner {
@@ -737,9 +706,10 @@ impl Lifecycle {
             } => {
                 owner != id
                     && *by != EndedBy::Explicit
-                    && self.closed_transports.get(owner).is_some_and(|closed_at| {
-                        now.saturating_duration_since(*closed_at) >= CLOSED_OWNER_GRACE
-                    })
+                    && self
+                        .closed_transports
+                        .get(owner)
+                        .is_some_and(|closed_at| now.saturating_duration_since(*closed_at) >= CLOSED_OWNER_GRACE)
             }
             _ => false,
         }
@@ -761,8 +731,7 @@ impl Lifecycle {
             .filter_map(|(id, episode)| episode.owner().filter(|owner| *owner != id.as_str()))
             .collect::<HashSet<_>>();
         self.closed_transports.retain(|owner, closed_at| {
-            now.saturating_duration_since(*closed_at) < CLOSED_OWNER_GRACE
-                || named.contains(owner.as_str())
+            now.saturating_duration_since(*closed_at) < CLOSED_OWNER_GRACE || named.contains(owner.as_str())
         });
     }
 
@@ -779,9 +748,7 @@ impl Lifecycle {
     fn dormant_ids(&self, keep: impl Fn(&str, Option<&str>) -> bool) -> Vec<String> {
         self.episodes
             .iter()
-            .filter(|(id, episode)| {
-                episode.ended_by() == Some(EndedBy::Idle) && keep(id, episode.owner())
-            })
+            .filter(|(id, episode)| episode.ended_by() == Some(EndedBy::Idle) && keep(id, episode.owner()))
             .map(|(id, _)| id.clone())
             .collect()
     }
@@ -822,9 +789,7 @@ impl DispatchRefusal {
         match self {
             Self::Ended => "session has ended",
             Self::CleanupIncomplete => "session cleanup is incomplete; retry the call",
-            Self::OwnedByOtherTransport(_) | Self::TransportClosed => {
-                "session is not available to this transport"
-            }
+            Self::OwnedByOtherTransport(_) | Self::TransportClosed => "session is not available to this transport",
             Self::Ending => "session is ending",
         }
     }
@@ -851,11 +816,7 @@ impl Drop for SessionDispatchGuard {
             live.in_flight = live.in_flight.saturating_sub(1);
             live.last_activity = Instant::now();
             match &episode.phase {
-                EpisodePhase::Ending {
-                    live,
-                    reason,
-                    explicit,
-                } if live.in_flight == 0 => {
+                EpisodePhase::Ending { live, reason, explicit } if live.in_flight == 0 => {
                     Some((*reason, *explicit, live.owner_transport.clone()))
                 }
                 _ => None,
@@ -1077,11 +1038,7 @@ pub fn activate_or_revive_session_for_owner(
     Ok(claimed == Claimed::Replaces)
 }
 
-pub fn session_snapshot(
-    session_id: &str,
-    owner_transport: &str,
-    ttl: Duration,
-) -> Option<LifecycleSessionSnapshot> {
+pub fn session_snapshot(session_id: &str, owner_transport: &str, ttl: Duration) -> Option<LifecycleSessionSnapshot> {
     let lifecycle = lifecycle();
     let episode = lifecycle.episodes.get(session_id)?;
     episode
@@ -1090,12 +1047,7 @@ pub fn session_snapshot(
         .map(|live| snapshot_of(session_id, episode, live, ttl))
 }
 
-fn snapshot_of(
-    session_id: &str,
-    episode: &Episode,
-    live: &LiveEpisode,
-    ttl: Duration,
-) -> LifecycleSessionSnapshot {
+fn snapshot_of(session_id: &str, episode: &Episode, live: &LiveEpisode, ttl: Duration) -> LifecycleSessionSnapshot {
     let idle = live.last_activity.elapsed();
     let idle_ttl = live.idle_ttl.unwrap_or(ttl);
     LifecycleSessionSnapshot {
@@ -1149,12 +1101,7 @@ pub fn end_session_for_owner(session_id: &str, owner_transport: &str) -> bool {
     }
     // Bound to the checked owner, so a release and another transport's claim
     // landing between the check and the end leave the new episode alone.
-    end_session_with_reason(
-        session_id,
-        SessionEndReason::Explicit,
-        true,
-        Some(owner_transport),
-    );
+    end_session_with_reason(session_id, SessionEndReason::Explicit, true, Some(owner_transport));
     true
 }
 
@@ -1182,26 +1129,17 @@ pub fn end_trusted_adapter_transport(transport_session: &str) -> usize {
     )
 }
 
-pub fn list_session_snapshots(
-    owner_transport: &str,
-    ttl: Duration,
-) -> Vec<LifecycleSessionSnapshot> {
+pub fn list_session_snapshots(owner_transport: &str, ttl: Duration) -> Vec<LifecycleSessionSnapshot> {
     snapshots_matching(ttl, |_, live| live.owner_transport == owner_transport)
 }
 
 /// Trusted local-host view scoped to one runtime generation. This is not used
 /// by agent tools; the operator adapter applies redaction before serialization.
-pub fn list_session_snapshots_with_prefix(
-    runtime_prefix: &str,
-    ttl: Duration,
-) -> Vec<LifecycleSessionSnapshot> {
+pub fn list_session_snapshots_with_prefix(runtime_prefix: &str, ttl: Duration) -> Vec<LifecycleSessionSnapshot> {
     snapshots_matching(ttl, |id, _| id.starts_with(runtime_prefix))
 }
 
-fn snapshots_matching(
-    ttl: Duration,
-    keep: impl Fn(&str, &LiveEpisode) -> bool,
-) -> Vec<LifecycleSessionSnapshot> {
+fn snapshots_matching(ttl: Duration, keep: impl Fn(&str, &LiveEpisode) -> bool) -> Vec<LifecycleSessionSnapshot> {
     let lifecycle = lifecycle();
     let mut snapshots = lifecycle
         .episodes
@@ -1211,13 +1149,8 @@ fn snapshots_matching(
             Some((live.started_at, snapshot_of(id, episode, live, ttl)))
         })
         .collect::<Vec<_>>();
-    snapshots.sort_by(|(a_started, a), (b_started, b)| {
-        (a_started, &a.runtime_id).cmp(&(b_started, &b.runtime_id))
-    });
-    snapshots
-        .into_iter()
-        .map(|(_, snapshot)| snapshot)
-        .collect()
+    snapshots.sort_by(|(a_started, a), (b_started, b)| (a_started, &a.runtime_id).cmp(&(b_started, &b.runtime_id)));
+    snapshots.into_iter().map(|(_, snapshot)| snapshot).collect()
 }
 
 /// End every session an owner transport holds because that transport has
@@ -1264,12 +1197,7 @@ pub fn end_sessions_for_owner(owner_transport: &str, reason: SessionEndReason) -
 /// change an ended episode in between; a claim that replaces one in the
 /// meantime leaves it live, and it is not forgotten.
 pub(crate) fn forget_released_tombstones() -> usize {
-    let registered = revive_hooks()
-        .lock()
-        .unwrap()
-        .values()
-        .cloned()
-        .collect::<Vec<_>>();
+    let registered = revive_hooks().lock().unwrap().values().cloned().collect::<Vec<_>>();
     let _ends = end_order();
     let candidates = lifecycle().released_tombstones(Instant::now());
     for id in &candidates {
@@ -1417,17 +1345,13 @@ fn capture_modality_for(tool_name: &str, args: &serde_json::Value) -> Option<Cap
         };
     }
     if args.get("pid").is_some_and(serde_json::Value::is_number)
-        || args
-            .get("window_id")
-            .is_some_and(serde_json::Value::is_number)
+        || args.get("window_id").is_some_and(serde_json::Value::is_number)
     {
         return Some(CaptureModality::Window);
     }
     match tool_name {
         "get_window_state" => Some(CaptureModality::Window),
-        "get_desktop_state" | "get_screen_size" | "get_cursor_position" => {
-            Some(CaptureModality::Desktop)
-        }
+        "get_desktop_state" | "get_screen_size" | "get_cursor_position" => Some(CaptureModality::Desktop),
         _ => None,
     }
 }
@@ -1454,9 +1378,7 @@ fn revive_hooks() -> &'static Mutex<HashMap<u64, SessionReviveHook>> {
 /// The opaque scope is generated inside Cua and is never accepted from a
 /// public tool argument.
 pub fn suspend_runtime_scope(runtime_scope: &str) -> bool {
-    lifecycle()
-        .suspended_runtime_scopes
-        .insert(runtime_scope.to_owned())
+    lifecycle().suspended_runtime_scopes.insert(runtime_scope.to_owned())
 }
 
 pub fn is_runtime_scope_suspended(runtime_scope: &str) -> bool {
@@ -1495,9 +1417,7 @@ pub fn register_session_end_hook(hook: impl Fn(&str) + Send + Sync + 'static) {
 /// Register a runtime-owned cleanup hook. Dropping the returned guard removes
 /// the callback, preventing create/shutdown cycles from accumulating stale
 /// platform and browser hooks.
-pub fn register_scoped_session_end_hook(
-    hook: impl Fn(&str) + Send + Sync + 'static,
-) -> SessionEndHookRegistration {
+pub fn register_scoped_session_end_hook(hook: impl Fn(&str) + Send + Sync + 'static) -> SessionEndHookRegistration {
     register_scoped_fallible_session_end_hook("session_state", move |session_id| {
         hook(session_id);
         Ok(())
@@ -1558,16 +1478,11 @@ impl Drop for SessionReviveHookRegistration {
 /// late overlay resurrection. The lifecycle lock itself is released first,
 /// so a callback may still read session state.
 pub fn fire_session_revive_for_owner(session_id: &str, owner_transport: &str) -> bool {
-    let registered = revive_hooks()
-        .lock()
-        .unwrap()
-        .values()
-        .cloned()
-        .collect::<Vec<_>>();
+    let registered = revive_hooks().lock().unwrap().values().cloned().collect::<Vec<_>>();
     let _ends = end_order();
-    if !lifecycle().episodes.get(session_id).is_some_and(|episode| {
-        matches!(&episode.phase, EpisodePhase::Live(live) if live.owner_transport == owner_transport)
-    }) {
+    if !lifecycle().episodes.get(session_id).is_some_and(
+        |episode| matches!(&episode.phase, EpisodePhase::Live(live) if live.owner_transport == owner_transport),
+    ) {
         return false;
     }
     for hook in registered {
@@ -1680,10 +1595,7 @@ fn mark_session_ended(
     // An end bound to an owner ends only an episode that owner still holds,
     // live or dormant.
     if let Some(bound) = bound_to {
-        if !episode
-            .as_ref()
-            .is_some_and(|episode| episode.owner() == Some(bound))
-        {
+        if !episode.as_ref().is_some_and(|episode| episode.owner() == Some(bound)) {
             return EndTransition::StillLive;
         }
     }
@@ -1772,11 +1684,7 @@ fn mark_session_ended(
 
 /// A terminal end after an idle end reruns every hook with its own reason.
 /// An idle run still in flight keeps `running` and picks up the rerun.
-fn restart_cleanup(
-    cleanup: &mut Cleanup,
-    reason: SessionEndReason,
-    hooks: Vec<(u64, RegisteredSessionEndHook)>,
-) {
+fn restart_cleanup(cleanup: &mut Cleanup, reason: SessionEndReason, hooks: Vec<(u64, RegisteredSessionEndHook)>) {
     match cleanup {
         Cleanup::Pending(progress) => {
             progress.reason = reason;
@@ -1807,11 +1715,7 @@ pub fn retry_session_cleanup(session_id: &str) -> SessionCleanupReport {
     };
     let (mut reason, mut work) = {
         let mut lifecycle = lifecycle();
-        let Some(progress) = lifecycle
-            .episodes
-            .get_mut(session_id)
-            .and_then(Episode::cleanup_mut)
-        else {
+        let Some(progress) = lifecycle.episodes.get_mut(session_id).and_then(Episode::cleanup_mut) else {
             return complete();
         };
         if progress.running {
@@ -1845,16 +1749,11 @@ pub fn retry_session_cleanup(session_id: &str) -> SessionCleanupReport {
             // on async workers, so keep the runtime's sockets and timers going
             // meanwhile.
             let result = crate::blocking::run_blocking_section(|| {
-                std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                    (hook.callback)(session_id)
-                }))
+                std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| (hook.callback)(session_id)))
             });
             match result {
                 Ok(Ok(())) => successes.push(id),
-                Ok(Err(error)) => failures.push(SessionCleanupFailure {
-                    hook: hook.name,
-                    error,
-                }),
+                Ok(Err(error)) => failures.push(SessionCleanupFailure { hook: hook.name, error }),
                 Err(_) => failures.push(SessionCleanupFailure {
                     hook: hook.name,
                     error: "cleanup hook panicked".into(),
@@ -1862,11 +1761,7 @@ pub fn retry_session_cleanup(session_id: &str) -> SessionCleanupReport {
             }
         }
         let mut lifecycle = lifecycle();
-        match lifecycle
-            .episodes
-            .get_mut(session_id)
-            .and_then(Episode::cleanup_mut)
-        {
+        match lifecycle.episodes.get_mut(session_id).and_then(Episode::cleanup_mut) {
             // A terminal end arrived while these idle hooks ran: run its
             // hooks before anyone may revive the session.
             Some(progress) if progress.reason != reason => {
@@ -1919,11 +1814,7 @@ pub fn session_end_reason(session_id: &str) -> Option<SessionEndReason> {
 /// the bounded retry boundary for hooks that failed.
 pub fn session_cleanup_status(session_id: &str) -> SessionCleanupReport {
     let mut lifecycle = lifecycle();
-    let Some(progress) = lifecycle
-        .episodes
-        .get_mut(session_id)
-        .and_then(Episode::cleanup_mut)
-    else {
+    let Some(progress) = lifecycle.episodes.get_mut(session_id).and_then(Episode::cleanup_mut) else {
         return SessionCleanupReport {
             complete: true,
             in_progress: false,
@@ -2012,9 +1903,7 @@ pub fn recreates_on_next_call(session_id: &str, owner_transport: &str) -> bool {
 /// be refused, or `None` when it would be admitted. The same check admission
 /// applies, for callers that refuse before reaching it.
 pub fn next_call_refusal(session_id: &str, owner_transport: &str) -> Option<DispatchRefusal> {
-    lifecycle()
-        .claim(session_id, owner_transport, Claim::Call)
-        .err()
+    lifecycle().claim(session_id, owner_transport, Claim::Call).err()
 }
 
 /// Whether termination has been requested for a runtime-private lifecycle.
@@ -2069,10 +1958,7 @@ fn is_ended(lifecycle: &Lifecycle, session_id: &str) -> bool {
 /// transport that ended the episode may revive it without a separate trusted
 /// host resume proof, unless that transport has closed and released the
 /// label.
-pub fn revive_session_for_owner(
-    session_id: &str,
-    owner_transport: &str,
-) -> Result<bool, &'static str> {
+pub fn revive_session_for_owner(session_id: &str, owner_transport: &str) -> Result<bool, &'static str> {
     if !is_trackable(session_id) {
         return Ok(false);
     }
@@ -2136,12 +2022,7 @@ pub fn end_session(session_id: &str) {
     end_session_with_reason(session_id, SessionEndReason::Explicit, true, None);
 }
 
-fn end_session_with_reason(
-    session_id: &str,
-    reason: SessionEndReason,
-    explicit: bool,
-    bound_to: Option<&str>,
-) {
+fn end_session_with_reason(session_id: &str, reason: SessionEndReason, explicit: bool, bound_to: Option<&str>) {
     if !is_trackable(session_id) {
         return;
     }
@@ -2249,13 +2130,11 @@ fn evict_idle_matching(ttl: Duration, keep: impl Fn(&str) -> bool) -> Vec<String
         now: Instant::now(),
         default_ttl: ttl,
     };
-    let candidates =
-        lifecycle().live_ids(|id, live| is_trackable(id) && keep(id) && idle.expired(live));
+    let candidates = lifecycle().live_ids(|id, live| is_trackable(id) && keep(id) && idle.expired(live));
     candidates
         .into_iter()
         .filter(|id| {
-            finish_session_end(id, SessionEndReason::IdleTimeout, false, None, Some(idle))
-                != EndTransition::StillLive
+            finish_session_end(id, SessionEndReason::IdleTimeout, false, None, Some(idle)) != EndTransition::StillLive
         })
         .collect()
 }
@@ -2323,10 +2202,7 @@ mod tests {
 
     impl SessionObserver for ProbeObserver {
         fn on_session_started(&self, id: &str, observation: SessionStartObservation) {
-            self.starts
-                .lock()
-                .unwrap()
-                .push((id.to_owned(), observation));
+            self.starts.lock().unwrap().push((id.to_owned(), observation));
         }
         fn on_tool_completed(
             &self,
@@ -2337,16 +2213,8 @@ mod tests {
             _: &crate::server::ToolCompletionObservation,
         ) {
         }
-        fn on_session_ended(
-            &self,
-            id: &str,
-            reason: SessionEndReason,
-            cursor: Option<CursorOutcomeObservation>,
-        ) {
-            self.ends
-                .lock()
-                .unwrap()
-                .push((id.to_owned(), reason, cursor));
+        fn on_session_ended(&self, id: &str, reason: SessionEndReason, cursor: Option<CursorOutcomeObservation>) {
+            self.ends.lock().unwrap().push((id.to_owned(), reason, cursor));
         }
     }
 
@@ -2402,17 +2270,11 @@ mod tests {
         for action in ["accept", "dismiss"] {
             let args = serde_json::json!({"action": action});
             let operation = crate::server::tool_operation("browser_dialog", Some(&args));
-            assert!(crate::server::is_computer_action(
-                "browser_dialog",
-                operation
-            ));
+            assert!(crate::server::is_computer_action("browser_dialog", operation));
         }
         let inspect = serde_json::json!({"action": "inspect"});
         let operation = crate::server::tool_operation("browser_dialog", Some(&inspect));
-        assert!(!crate::server::is_computer_action(
-            "browser_dialog",
-            operation
-        ));
+        assert!(!crate::server::is_computer_action("browser_dialog", operation));
     }
 
     #[test]
@@ -2530,17 +2392,13 @@ mod tests {
 
     #[test]
     fn cursor_outcomes_are_fixed_categories_without_raw_values() {
-        let custom =
-            bounded_cursor_outcome(true, true, true, Some("private.customer.theme"), true, 7);
+        let custom = bounded_cursor_outcome(true, true, true, Some("private.customer.theme"), true, 7);
         assert_eq!(custom.theme, CursorThemeCategory::Custom);
         assert!(custom.motion_customized);
         assert_eq!(custom.active_cursor_count, 7);
         let debug = format!("{custom:?}");
         let forbidden = "private.customer.theme";
-        assert!(
-            !debug.contains(forbidden),
-            "cursor outcome leaked {forbidden}: {debug}"
-        );
+        assert!(!debug.contains(forbidden), "cursor outcome leaked {forbidden}: {debug}");
 
         let unknown = bounded_cursor_outcome(false, true, true, Some("ramulus.adaptive"), true, 0);
         assert_eq!(unknown.theme, CursorThemeCategory::Unknown);
@@ -2556,9 +2414,7 @@ mod tests {
         end_session(sid);
         assert!(is_session_ended(sid));
         // Its TTL entry is gone, so a later sweep doesn't re-fire for it.
-        assert!(!evict_idle_with_prefix(Duration::ZERO, sid)
-            .iter()
-            .any(|s| s == sid));
+        assert!(!evict_idle_with_prefix(Duration::ZERO, sid).iter().any(|s| s == sid));
     }
 
     #[test]
@@ -2696,18 +2552,17 @@ mod tests {
         let owner_b = "test-owner-cleanup-transport-b";
         let cleanup_calls = Arc::new(AtomicUsize::new(0));
         let calls_for_hook = cleanup_calls.clone();
-        let _registration =
-            register_scoped_fallible_session_end_hook("owner-cleanup-test", move |ended| {
-                if ended != sid {
-                    return Ok(());
-                }
-                let call = calls_for_hook.fetch_add(1, Ordering::SeqCst);
-                if call == 0 {
-                    Err("retry me".into())
-                } else {
-                    Ok(())
-                }
-            });
+        let _registration = register_scoped_fallible_session_end_hook("owner-cleanup-test", move |ended| {
+            if ended != sid {
+                return Ok(());
+            }
+            let call = calls_for_hook.fetch_add(1, Ordering::SeqCst);
+            if call == 0 {
+                Err("retry me".into())
+            } else {
+                Ok(())
+            }
+        });
 
         activate_session(
             sid,
@@ -2773,33 +2628,19 @@ mod tests {
         // While A is live its labels stay its own, including the one it ended.
         assert_eq!(
             begin(label, owner_b).err(),
-            Some(DispatchRefusal::OwnedByOtherTransport(
-                SessionTransport::McpStdio
-            ))
+            Some(DispatchRefusal::OwnedByOtherTransport(SessionTransport::McpStdio))
         );
-        assert_eq!(
-            begin(ended_label, owner_b).err(),
-            Some(DispatchRefusal::Ended)
-        );
-        assert_eq!(
-            begin(ended_label, owner_a).err(),
-            Some(DispatchRefusal::Ended)
-        );
+        assert_eq!(begin(ended_label, owner_b).err(), Some(DispatchRefusal::Ended));
+        assert_eq!(begin(ended_label, owner_a).err(), Some(DispatchRefusal::Ended));
         assert_eq!(start(ended_label, owner_b), Err(DispatchRefusal::Ended));
 
-        assert_eq!(
-            end_sessions_for_owner(owner_a, SessionEndReason::ProcessExit),
-            3
-        );
+        assert_eq!(end_sessions_for_owner(owner_a, SessionEndReason::ProcessExit), 3);
         drop(in_flight);
         assert!(is_session_ended(pending_label));
         // A late call from the closed transport resurrects nothing, and its
         // own unnamed id is never released.
         assert!(!recreates_on_next_call(label, owner_a));
-        assert_eq!(
-            begin(label, owner_a).err(),
-            Some(DispatchRefusal::TransportClosed)
-        );
+        assert_eq!(begin(label, owner_a).err(), Some(DispatchRefusal::TransportClosed));
         assert_eq!(begin(owner_a, owner_b).err(), Some(DispatchRefusal::Ended));
         assert_eq!(
             start(ended_label, owner_a),
@@ -2831,16 +2672,11 @@ mod tests {
         // The new owner holds them like any live transport.
         assert_eq!(
             begin(label, owner_c).err(),
-            Some(DispatchRefusal::OwnedByOtherTransport(
-                SessionTransport::McpStdio
-            ))
+            Some(DispatchRefusal::OwnedByOtherTransport(SessionTransport::McpStdio))
         );
         assert!(end_session_for_owner(label, owner_b));
         assert_eq!(begin(label, owner_c).err(), Some(DispatchRefusal::Ended));
-        assert_eq!(
-            end_sessions_for_owner(owner_b, SessionEndReason::ProcessExit),
-            2
-        );
+        assert_eq!(end_sessions_for_owner(owner_b, SessionEndReason::ProcessExit), 2);
     }
 
     #[test]
@@ -2867,9 +2703,7 @@ mod tests {
         let seen = revived.clone();
         let _revive = register_scoped_session_revive_hook(move |id| {
             if id.starts_with("test-tombstone-bound-") {
-                seen.lock()
-                    .unwrap()
-                    .push((id.to_owned(), is_session_ended(id)));
+                seen.lock().unwrap().push((id.to_owned(), is_session_ended(id)));
             }
         });
 
@@ -2883,10 +2717,7 @@ mod tests {
         drop(begin(owner_b, owner_b).unwrap());
         drop(begin(held_by_b, owner_b).unwrap());
         assert!(end_session_for_owner(held_by_b, owner_b));
-        assert_eq!(
-            end_sessions_for_owner(owner_a, SessionEndReason::ProcessExit),
-            2
-        );
+        assert_eq!(end_sessions_for_owner(owner_a, SessionEndReason::ProcessExit), 2);
 
         // Within the grace nothing A held is forgotten.
         forget_released_tombstones();
@@ -2924,16 +2755,10 @@ mod tests {
             assert!(crate::capture_scope::get_session(label).is_none());
         }
         // A's late call is still refused, since its ended labels name it.
-        assert_eq!(
-            begin(released, owner_a).err(),
-            Some(DispatchRefusal::TransportClosed)
-        );
+        assert_eq!(begin(released, owner_a).err(), Some(DispatchRefusal::TransportClosed));
         // A live transport's tombstone is never forgotten.
         assert!(is_session_ended(held_by_b));
-        assert_eq!(
-            begin(held_by_b, owner_b).err(),
-            Some(DispatchRefusal::Ended)
-        );
+        assert_eq!(begin(held_by_b, owner_b).err(), Some(DispatchRefusal::Ended));
 
         // The released label starts fresh for another transport, as it did
         // before its tombstone was forgotten.
@@ -2941,10 +2766,7 @@ mod tests {
         drop(begin(released, owner_b).expect("a released label starts fresh"));
         assert!(!is_session_ended(released));
 
-        assert_eq!(
-            end_sessions_for_owner(owner_b, SessionEndReason::ProcessExit),
-            2
-        );
+        assert_eq!(end_sessions_for_owner(owner_b, SessionEndReason::ProcessExit), 2);
         forget_ended_sessions_with_prefix("test-tombstone-bound-");
     }
 
@@ -2976,14 +2798,13 @@ mod tests {
         // leave B's new episode alive.
         let claimed = Arc::new(std::sync::Mutex::new(None));
         let claimed_in_hook = claimed.clone();
-        let _registration =
-            register_scoped_fallible_session_end_hook("close-race-test", move |ended| {
-                if ended == live {
-                    let guard = begin(dormant, owner_b);
-                    claimed_in_hook.lock().unwrap().replace(guard.is_ok());
-                }
-                Ok(())
-            });
+        let _registration = register_scoped_fallible_session_end_hook("close-race-test", move |ended| {
+            if ended == live {
+                let guard = begin(dormant, owner_b);
+                claimed_in_hook.lock().unwrap().replace(guard.is_ok());
+            }
+            Ok(())
+        });
         end_sessions_for_owner(owner_a, SessionEndReason::ProcessExit);
 
         if *claimed.lock().unwrap() == Some(true) {
@@ -2994,10 +2815,7 @@ mod tests {
         }
         drop(begin(dormant, owner_b).expect("B claims the label after A's close"));
         assert!(session_snapshot(dormant, owner_b, DEFAULT_SESSION_IDLE_TTL).is_some());
-        assert_eq!(
-            end_sessions_for_owner(owner_b, SessionEndReason::ProcessExit),
-            1
-        );
+        assert_eq!(end_sessions_for_owner(owner_b, SessionEndReason::ProcessExit), 1);
     }
 
     #[test]
@@ -3028,15 +2846,14 @@ mod tests {
         // claims the released dormant label before the first close reaches it.
         let claimed = Arc::new(std::sync::Mutex::new(None));
         let claimed_in_hook = claimed.clone();
-        let _registration =
-            register_scoped_fallible_session_end_hook("double-close-test", move |ended| {
-                if ended == live && claimed_in_hook.lock().unwrap().is_none() {
-                    end_sessions_for_owner(owner_a, SessionEndReason::ProcessExit);
-                    let guard = begin(dormant, owner_b);
-                    claimed_in_hook.lock().unwrap().replace(guard.is_ok());
-                }
-                Ok(())
-            });
+        let _registration = register_scoped_fallible_session_end_hook("double-close-test", move |ended| {
+            if ended == live && claimed_in_hook.lock().unwrap().is_none() {
+                end_sessions_for_owner(owner_a, SessionEndReason::ProcessExit);
+                let guard = begin(dormant, owner_b);
+                claimed_in_hook.lock().unwrap().replace(guard.is_ok());
+            }
+            Ok(())
+        });
         end_sessions_for_owner(owner_a, SessionEndReason::ProcessExit);
 
         assert_eq!(*claimed.lock().unwrap(), Some(true));
@@ -3044,10 +2861,7 @@ mod tests {
             session_snapshot(dormant, owner_b, DEFAULT_SESSION_IDLE_TTL).is_some(),
             "the first close ended the episode B claimed after the second close"
         );
-        assert_eq!(
-            end_sessions_for_owner(owner_b, SessionEndReason::ProcessExit),
-            1
-        );
+        assert_eq!(end_sessions_for_owner(owner_b, SessionEndReason::ProcessExit), 1);
     }
 
     #[test]
@@ -3074,10 +2888,7 @@ mod tests {
         assert!(session_snapshot(label, owner_b, DEFAULT_SESSION_IDLE_TTL).is_some());
         end_session_with_reason(label, SessionEndReason::Explicit, true, Some(owner_a));
         assert!(session_snapshot(label, owner_b, DEFAULT_SESSION_IDLE_TTL).is_some());
-        assert_eq!(
-            end_sessions_for_owner(owner_b, SessionEndReason::ProcessExit),
-            1
-        );
+        assert_eq!(end_sessions_for_owner(owner_b, SessionEndReason::ProcessExit), 1);
     }
 
     #[test]
@@ -3106,10 +2917,7 @@ mod tests {
         assert!(!end_session_for_owner(label, owner_a));
         assert!(end_session_for_owner(label, owner_b));
         assert!(is_session_ended(label));
-        assert_eq!(
-            end_sessions_for_owner(owner_b, SessionEndReason::ProcessExit),
-            0
-        );
+        assert_eq!(end_sessions_for_owner(owner_b, SessionEndReason::ProcessExit), 0);
     }
 
     #[test]
@@ -3140,10 +2948,7 @@ mod tests {
         };
 
         // A closes while it holds no label; a call it sent earlier lands after.
-        assert_eq!(
-            end_sessions_for_owner(owner_a, SessionEndReason::ProcessExit),
-            0
-        );
+        assert_eq!(end_sessions_for_owner(owner_a, SessionEndReason::ProcessExit), 0);
         assert_eq!(begin(owner_a).err(), Some(DispatchRefusal::TransportClosed));
         assert_eq!(start(owner_a), Err(DispatchRefusal::TransportClosed));
         assert!(!recreates_on_next_call(label, owner_a));
@@ -3151,10 +2956,7 @@ mod tests {
         // The label stays free for every other transport.
         drop(begin(owner_b).unwrap());
         assert_eq!(start(owner_b), Ok(false));
-        assert_eq!(
-            end_sessions_for_owner(owner_b, SessionEndReason::ProcessExit),
-            1
-        );
+        assert_eq!(end_sessions_for_owner(owner_b, SessionEndReason::ProcessExit), 1);
         forget_ended_sessions_with_prefix("test-late-closed-owner-");
     }
 
@@ -3180,10 +2982,7 @@ mod tests {
         drop(begin(label, owner_a).unwrap());
         drop(begin(ended_label, owner_a).unwrap());
         assert!(end_session_for_owner(ended_label, owner_a));
-        assert_eq!(
-            end_sessions_for_owner(owner_a, SessionEndReason::ProcessExit),
-            2
-        );
+        assert_eq!(end_sessions_for_owner(owner_a, SessionEndReason::ProcessExit), 2);
 
         // Another transport claims both of A's labels.
         drop(begin(label, owner_b).unwrap());
@@ -3204,18 +3003,12 @@ mod tests {
         assert!(is_session_ended(owner_a));
         assert_eq!(begin(owner_a, owner_b).err(), Some(DispatchRefusal::Ended));
         assert_eq!(begin(owner_a, owner_a).err(), Some(DispatchRefusal::Ended));
-        assert_eq!(
-            begin(label, owner_a).err(),
-            Some(DispatchRefusal::TransportClosed)
-        );
+        assert_eq!(begin(label, owner_a).err(), Some(DispatchRefusal::TransportClosed));
         assert_eq!(
             begin("test-forgotten-owner-fresh-F7A8B9", owner_a).err(),
             Some(DispatchRefusal::TransportClosed)
         );
-        assert_eq!(
-            end_sessions_for_owner(owner_b, SessionEndReason::ProcessExit),
-            2
-        );
+        assert_eq!(end_sessions_for_owner(owner_b, SessionEndReason::ProcessExit), 2);
 
         // Destroying the runtime drops the record with its ended episodes.
         assert!(closed(owner_a));
@@ -3239,14 +3032,8 @@ mod tests {
             )
             .unwrap(),
         );
-        assert_eq!(
-            end_sessions_for_owner(idle, SessionEndReason::ProcessExit),
-            0
-        );
-        assert_eq!(
-            end_sessions_for_owner(labelled, SessionEndReason::ProcessExit),
-            1
-        );
+        assert_eq!(end_sessions_for_owner(idle, SessionEndReason::ProcessExit), 0);
+        assert_eq!(end_sessions_for_owner(labelled, SessionEndReason::ProcessExit), 1);
 
         {
             let mut lifecycle = lifecycle();
@@ -3255,10 +3042,7 @@ mod tests {
             assert!(lifecycle.is_closed(idle) && lifecycle.is_closed(labelled));
             lifecycle.forget_closed_owners(now + CLOSED_OWNER_GRACE);
             assert!(!lifecycle.is_closed(idle), "nothing names it");
-            assert!(
-                lifecycle.is_closed(labelled),
-                "its ended episode still names it"
-            );
+            assert!(lifecycle.is_closed(labelled), "its ended episode still names it");
         }
         forget_ended_sessions_with_prefix("test-grace-closed-owner-");
     }
@@ -3403,9 +3187,7 @@ mod tests {
         let snapshot = session_snapshot(sid, owner, DEFAULT_SESSION_IDLE_TTL).unwrap();
         assert!(snapshot.ending);
         assert!(!is_session_ended(sid));
-        assert!(!evict_idle_with_prefix(Duration::ZERO, sid)
-            .iter()
-            .any(|id| id == sid));
+        assert!(!evict_idle_with_prefix(Duration::ZERO, sid).iter().any(|id| id == sid));
 
         drop(guard);
         assert!(is_session_ended(sid));
@@ -3431,13 +3213,11 @@ mod tests {
         .unwrap();
         let snapshot = session_snapshot(sid, owner, Duration::from_secs(3600)).unwrap();
         assert!(snapshot.expires_in <= Duration::from_millis(1));
-        let operator_snapshot = list_session_snapshots_with_prefix(
-            "test-trusted-lifecycle-ttl-",
-            Duration::from_secs(3600),
-        )
-        .into_iter()
-        .find(|snapshot| snapshot.runtime_id == sid)
-        .unwrap();
+        let operator_snapshot =
+            list_session_snapshots_with_prefix("test-trusted-lifecycle-ttl-", Duration::from_secs(3600))
+                .into_iter()
+                .find(|snapshot| snapshot.runtime_id == sid)
+                .unwrap();
         assert!(operator_snapshot.expires_in <= Duration::from_millis(1));
 
         std::thread::sleep(Duration::from_millis(5));
@@ -3453,18 +3233,17 @@ mod tests {
         let sid = "test-partial-cleanup-retry-C8D9E0";
         let retryable_calls = Arc::new(AtomicUsize::new(0));
         let retryable_for_hook = retryable_calls.clone();
-        let _retryable =
-            register_scoped_fallible_session_end_hook("retryable-test-hook", move |ended| {
-                if ended != sid {
-                    return Ok(());
-                }
-                let attempt = retryable_for_hook.fetch_add(1, Ordering::SeqCst);
-                if attempt == 0 {
-                    Err("synthetic first-attempt failure".into())
-                } else {
-                    Ok(())
-                }
-            });
+        let _retryable = register_scoped_fallible_session_end_hook("retryable-test-hook", move |ended| {
+            if ended != sid {
+                return Ok(());
+            }
+            let attempt = retryable_for_hook.fetch_add(1, Ordering::SeqCst);
+            if attempt == 0 {
+                Err("synthetic first-attempt failure".into())
+            } else {
+                Ok(())
+            }
+        });
         let successful_calls = Arc::new(AtomicUsize::new(0));
         let successful_for_hook = successful_calls.clone();
         let _successful = register_scoped_session_end_hook(move |ended| {
@@ -3514,9 +3293,7 @@ mod tests {
         let _hook = register_scoped_fallible_session_end_hook("idle-recreate-test", move |id| {
             if id == observed
                 && failures_for_hook
-                    .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |left| {
-                        left.checked_sub(1)
-                    })
+                    .try_update(Ordering::SeqCst, Ordering::SeqCst, |left| left.checked_sub(1))
                     .is_ok()
             {
                 return Err("synthetic cleanup failure".into());
@@ -3545,10 +3322,8 @@ mod tests {
         assert!(recreates_on_next_call(&named, &named_owner));
         let guard = begin(&named, Some("named"), &named_owner).expect("named recreated");
         assert!(!is_session_ended(&named));
-        assert!(
-            session_snapshot(&named, &named_owner, DEFAULT_SESSION_IDLE_TTL)
-                .is_some_and(|snapshot| snapshot.public_label.as_deref() == Some("named"))
-        );
+        assert!(session_snapshot(&named, &named_owner, DEFAULT_SESSION_IDLE_TTL)
+            .is_some_and(|snapshot| snapshot.public_label.as_deref() == Some("named")));
         drop(guard);
         // An explicit end of the label stays terminal until start_session.
         end_session(&named);
@@ -3571,18 +3346,14 @@ mod tests {
         let guard = begin(&implicit, None, &implicit).expect("recreated after cleanup");
         assert!(!is_session_ended(&implicit));
         assert!(
-            session_snapshot(&implicit, &implicit, DEFAULT_SESSION_IDLE_TTL)
-                .is_some_and(|snapshot| snapshot.implicit)
+            session_snapshot(&implicit, &implicit, DEFAULT_SESSION_IDLE_TTL).is_some_and(|snapshot| snapshot.implicit)
         );
         drop(guard);
 
         // An explicit end stays terminal until start_session.
         end_session(&implicit);
         assert!(!recreates_on_next_call(&implicit, &implicit));
-        assert_eq!(
-            begin(&implicit, None, &implicit).err(),
-            Some(DispatchRefusal::Ended)
-        );
+        assert_eq!(begin(&implicit, None, &implicit).err(), Some(DispatchRefusal::Ended));
         assert!(revive_session(&implicit));
         assert!(revive_session(&named));
     }
@@ -3676,10 +3447,7 @@ mod tests {
         assert_eq!(idle.join().unwrap(), vec![sid.to_owned()]);
         assert_eq!(
             *reasons.lock().unwrap(),
-            [
-                Some(SessionEndReason::IdleTimeout),
-                Some(SessionEndReason::Explicit)
-            ]
+            [Some(SessionEndReason::IdleTimeout), Some(SessionEndReason::Explicit)]
         );
         assert_eq!(
             activate_or_revive_session_for_owner(
@@ -3762,19 +3530,10 @@ mod tests {
         .unwrap();
         // The end's second critical section, reached after its in-flight check.
         finish_session_end(sid, SessionEndReason::Explicit, true, None, None);
-        assert!(
-            !is_session_ended(sid),
-            "the admitted call keeps its session"
-        );
-        assert!(
-            reasons.lock().unwrap().is_empty(),
-            "no cleanup under a live call"
-        );
+        assert!(!is_session_ended(sid), "the admitted call keeps its session");
+        assert!(reasons.lock().unwrap().is_empty(), "no cleanup under a live call");
         drop(call);
-        assert!(
-            is_session_ended(sid),
-            "the end completes when the call ends"
-        );
+        assert!(is_session_ended(sid), "the end completes when the call ends");
         assert_eq!(*reasons.lock().unwrap(), [Some(SessionEndReason::Explicit)]);
     }
 
@@ -4021,9 +3780,8 @@ mod tests {
         assert!(ends.iter().any(|(id, reason, cursor)| {
             id == explicit
                 && *reason == SessionEndReason::Explicit
-                && cursor.is_some_and(|value| {
-                    value.theme == CursorThemeCategory::Default && value.active_cursor_count == 2
-                })
+                && cursor
+                    .is_some_and(|value| value.theme == CursorThemeCategory::Default && value.active_cursor_count == 2)
         }));
         assert!(ends
             .iter()
@@ -4076,10 +3834,7 @@ mod tests {
         assert!(!is_session_ended(transport), "the bare id is not a session");
 
         // A transport that never owned a session ends nothing.
-        assert_eq!(
-            end_trusted_adapter_transport("agent-test-never-seen-7f3a"),
-            0
-        );
+        assert_eq!(end_trusted_adapter_transport("agent-test-never-seen-7f3a"), 0);
         assert_eq!(end_trusted_adapter_transport("default"), 0);
         end_session(&other_scoped);
     }

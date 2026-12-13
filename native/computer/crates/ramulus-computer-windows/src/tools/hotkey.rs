@@ -11,9 +11,7 @@ use ramulus_computer_core::{
 use serde_json::{json, Value};
 use std::sync::Arc;
 
-use super::impl_::{
-    focus_by_pixel, focus_cached_element_for_foreground, position_keyboard_cursor, ToolState,
-};
+use super::impl_::{focus_by_pixel, focus_cached_element_for_foreground, position_keyboard_cursor, ToolState};
 
 // ── hotkey ────────────────────────────────────────────────────────────────────
 
@@ -138,19 +136,8 @@ impl Tool for HotkeyTool {
                 return ToolResult::error("hotkey.keys must contain at least two keys.")
                     .with_structured(json!({ "code": "invalid_arguments" }));
             }
-            let mods: Vec<String> = input
-                .keys
-                .iter()
-                .filter(|key| is_modifier(key))
-                .cloned()
-                .collect();
-            let Some(key) = input
-                .keys
-                .iter()
-                .rev()
-                .find(|key| !is_modifier(key))
-                .cloned()
-            else {
+            let mods: Vec<String> = input.keys.iter().filter(|key| is_modifier(key)).cloned().collect();
+            let Some(key) = input.keys.iter().rev().find(|key| !is_modifier(key)).cloned() else {
                 return ToolResult::error("keys must include at least one non-modifier key.");
             };
             let full_keys = input.keys;
@@ -184,10 +171,7 @@ impl Tool for HotkeyTool {
                 Some(r) => r,
                 None => return ToolResult::error("Missing required array field keys."),
             };
-            let keys: Vec<String> = raw
-                .iter()
-                .filter_map(|v| v.as_str().map(str::to_owned))
-                .collect();
+            let keys: Vec<String> = raw.iter().filter_map(|v| v.as_str().map(str::to_owned)).collect();
             if keys.len() != raw.len() || keys.is_empty() {
                 return ToolResult::error("keys must be a non-empty array of strings.");
             }
@@ -201,11 +185,7 @@ impl Tool for HotkeyTool {
             let m: Vec<String> = args
                 .get("modifiers")
                 .and_then(|v| v.as_array())
-                .map(|a| {
-                    a.iter()
-                        .filter_map(|v| v.as_str().map(str::to_owned))
-                        .collect()
-                })
+                .map(|a| a.iter().filter_map(|v| v.as_str().map(str::to_owned)).collect())
                 .unwrap_or_default();
             let mut full = m.clone();
             full.push(k.to_owned());
@@ -241,11 +221,7 @@ impl Tool for HotkeyTool {
                 .unwrap_or_default();
                 match windows.first() {
                     Some(w) => w.hwnd,
-                    None => {
-                        return ToolResult::error(format!(
-                            "No windows found for pid {pid}. Provide window_id."
-                        ))
-                    }
+                    None => return ToolResult::error(format!("No windows found for pid {pid}. Provide window_id.")),
                 }
             }
         };
@@ -264,14 +240,9 @@ impl Tool for HotkeyTool {
             let py = args.get("y").and_then(|v| v.as_f64());
             if let (Some(cx), Some(cy)) = (px, py) {
                 if elem_idx.is_some() {
-                    return ToolResult::error(
-                        "Pass either element_token (ax) or x,y (px) to hotkey, not both.",
-                    );
+                    return ToolResult::error("Pass either element_token (ax) or x,y (px) to hotkey, not both.");
                 }
-                let from_zoom = args
-                    .get("from_zoom")
-                    .and_then(|v| v.as_bool())
-                    .unwrap_or(false);
+                let from_zoom = args.get("from_zoom").and_then(|v| v.as_bool()).unwrap_or(false);
                 if let Err(e) = focus_by_pixel(
                     &self.state,
                     pid,
@@ -321,10 +292,7 @@ impl Tool for HotkeyTool {
                 let admitted = admitted.clone();
                 move || {
                     let _admission = &admitted;
-                    crate::uia::windows_enum::try_invoke_accelerator_in_window(
-                        hwnd as isize,
-                        &accelerator_combo,
-                    )
+                    crate::uia::windows_enum::try_invoke_accelerator_in_window(hwnd as isize, &accelerator_combo)
                 }
             })
             .await;
@@ -385,8 +353,7 @@ impl Tool for HotkeyTool {
         } else {
             EventKind::Keystroke
         };
-        if delivery.is_background()
-            && (px_focus || crate::input::delivery::would_be_silently_dropped(hwnd, event_kind))
+        if delivery.is_background() && (px_focus || crate::input::delivery::would_be_silently_dropped(hwnd, event_kind))
         {
             // macOS-aligned: a `background` hotkey never fronts. This combo would
             // be silently dropped (VCL/classic-Win32 TranslateAccelerator, or
@@ -427,11 +394,7 @@ impl Tool for HotkeyTool {
             }
         })
         .await;
-        let path = if use_send_input {
-            "SendInput"
-        } else {
-            "PostMessage"
-        };
+        let path = if use_send_input { "SendInput" } else { "PostMessage" };
         match result {
             Ok(Ok(())) => ToolResult::text(format!(
                 "✅ Pressed {key_display} on pid {raw_pid} via {path} \
@@ -452,19 +415,12 @@ mod tests {
     fn xaml_foreground_hotkey_skips_the_uia_accelerator_route() {
         // #3908: an explicit foreground hotkey on a XAML target must reach
         // SendInput, not stop at a UIA scan that finds no advertised element.
-        assert!(!xaml_uses_uia_accelerator(
-            false,
-            DeliveryMode::Foreground,
-            true
-        ));
+        assert!(!xaml_uses_uia_accelerator(false, DeliveryMode::Foreground, true));
     }
 
     #[test]
     fn xaml_background_hotkey_uses_the_uia_accelerator_route() {
-        for mode in [
-            DeliveryMode::BackgroundPreferred,
-            DeliveryMode::BackgroundStrict,
-        ] {
+        for mode in [DeliveryMode::BackgroundPreferred, DeliveryMode::BackgroundStrict] {
             assert!(xaml_uses_uia_accelerator(false, mode, true));
             assert!(!xaml_uses_uia_accelerator(true, mode, true));
             assert!(!xaml_uses_uia_accelerator(false, mode, false));

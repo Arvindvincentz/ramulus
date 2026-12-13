@@ -43,25 +43,15 @@ pub enum PointerDelivery {
 
 pub const FRAME_TOLERANCE: f64 = 2.0;
 
-pub fn verify_window(
-    fp: &WindowFingerprint,
-    now: &WindowObservation,
-    delivery: PointerDelivery,
-) -> Verdict {
+pub fn verify_window(fp: &WindowFingerprint, now: &WindowObservation, delivery: PointerDelivery) -> Verdict {
     if !now.exists {
         return Verdict::refuse(Reason::WindowChanged, "the window is gone");
     }
     if now.pid != fp.pid {
-        return Verdict::refuse(
-            Reason::WindowChanged,
-            "the window belongs to another process now",
-        );
+        return Verdict::refuse(Reason::WindowChanged, "the window belongs to another process now");
     }
     if !now.visible {
-        return Verdict::refuse(
-            Reason::NotVisible,
-            "the window is minimized or not on screen",
-        );
+        return Verdict::refuse(Reason::NotVisible, "the window is minimized or not on screen");
     }
     if (now.scale - fp.scale).abs() > 0.01 {
         return Verdict::refuse(
@@ -69,9 +59,7 @@ pub fn verify_window(
             "the window moved to a display with another scale",
         );
     }
-    if (now.frame.w - fp.frame.w).abs() > FRAME_TOLERANCE
-        || (now.frame.h - fp.frame.h).abs() > FRAME_TOLERANCE
-    {
+    if (now.frame.w - fp.frame.w).abs() > FRAME_TOLERANCE || (now.frame.h - fp.frame.h).abs() > FRAME_TOLERANCE {
         return Verdict::refuse(
             Reason::WindowChanged,
             format!(
@@ -80,8 +68,8 @@ pub fn verify_window(
             ),
         );
     }
-    let moved = (now.frame.x - fp.frame.x).abs() > FRAME_TOLERANCE
-        || (now.frame.y - fp.frame.y).abs() > FRAME_TOLERANCE;
+    let moved =
+        (now.frame.x - fp.frame.x).abs() > FRAME_TOLERANCE || (now.frame.y - fp.frame.y).abs() > FRAME_TOLERANCE;
     if delivery == PointerDelivery::Screen {
         if moved {
             return Verdict::refuse(Reason::WindowChanged, "the window moved");

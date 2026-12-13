@@ -79,10 +79,7 @@ impl Tool for KillAppTool {
 
     async fn invoke(&self, args: Value) -> ToolResult {
         if let Some(expected) = args.get("_protected_process_fingerprint") {
-            let current = match self
-                .protected_resource_scope("process_control", &args)
-                .await
-            {
+            let current = match self.protected_resource_scope("process_control", &args).await {
                 Ok(Some(scope)) => scope["fingerprint"].clone(),
                 Ok(None) => Value::Null,
                 Err(error) => {
@@ -90,21 +87,13 @@ impl Tool for KillAppTool {
                 }
             };
             if current != *expected {
-                return stale_process_refusal(
-                    "the process identity changed at the termination boundary".to_owned(),
-                );
+                return stale_process_refusal("the process identity changed at the termination boundary".to_owned());
             }
         }
         let pid_i = match args.get("pid").and_then(|v| v.as_i64()) {
             Some(p) if p > 0 && p <= i32::MAX as i64 => p as i32,
-            Some(_) => {
-                return ToolResult::error("kill_app: `pid` must be a positive integer".to_string())
-            }
-            None => {
-                return ToolResult::error(
-                    "kill_app: missing required integer field `pid`".to_string(),
-                )
-            }
+            Some(_) => return ToolResult::error("kill_app: `pid` must be a positive integer".to_string()),
+            None => return ToolResult::error("kill_app: missing required integer field `pid`".to_string()),
         };
 
         // libc::kill is fast and synchronous; no need to spawn_blocking.

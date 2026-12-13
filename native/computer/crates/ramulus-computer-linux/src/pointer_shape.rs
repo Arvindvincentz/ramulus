@@ -18,9 +18,7 @@ use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 use ramulus_computer_core::cursor_shape::SystemCursorShape;
-use ramulus_computer_core::pointer_shape::{
-    edge_resize_shape, BackendNames, HitTest, PointerShapeBackend, ScreenRect,
-};
+use ramulus_computer_core::pointer_shape::{edge_resize_shape, BackendNames, HitTest, PointerShapeBackend, ScreenRect};
 use x11rb::connection::Connection;
 use x11rb::protocol::xfixes::ConnectionExt as _;
 use x11rb::protocol::xproto::{AtomEnum, ConnectionExt as _, MapState, Window};
@@ -114,12 +112,7 @@ impl LinuxPointerShape {
                 return Some(v);
             }
             // A dead connection fails every request; retry on a fresh one.
-            if conn
-                .get_input_focus()
-                .ok()
-                .and_then(|c| c.reply().ok())
-                .is_none()
-            {
+            if conn.get_input_focus().ok().and_then(|c| c.reply().ok()).is_none() {
                 *guard = None;
                 continue;
             }
@@ -171,17 +164,10 @@ impl LinuxPointerShape {
                 };
                 let ext = cardinals(frame_extents, AtomEnum::CARDINAL);
                 let (l, r, t, b) = match ext.as_slice() {
-                    [l, r, t, b, ..] => {
-                        (f64::from(*l), f64::from(*r), f64::from(*t), f64::from(*b))
-                    }
+                    [l, r, t, b, ..] => (f64::from(*l), f64::from(*r), f64::from(*t), f64::from(*b)),
                     _ => (0.0, 0.0, 0.0, 0.0),
                 };
-                let frame = ScreenRect::new(
-                    client.x - l,
-                    client.y - t,
-                    client.width + l + r,
-                    client.height + t + b,
-                );
+                let frame = ScreenRect::new(client.x - l, client.y - t, client.width + l + r, client.height + t + b);
                 // The resize band reaches a few pixels outside the frame.
                 if !frame
                     .inflate(if l + r + b == 0.0 { MIN_BAND } else { 0.0 })
@@ -194,10 +180,7 @@ impl LinuxPointerShape {
                     continue;
                 }
                 let types = cardinals(wtype, AtomEnum::ATOM);
-                let is_normal = types.is_empty()
-                    || types
-                        .iter()
-                        .any(|t| Some(*t) == normal || Some(*t) == dialog);
+                let is_normal = types.is_empty() || types.iter().any(|t| Some(*t) == normal || Some(*t) == dialog);
                 let maximized = (max_v.is_some_and(|m| states.contains(&m))
                     && max_h.is_some_and(|m| states.contains(&m)))
                     || fullscreen.is_some_and(|f| states.contains(&f));
@@ -227,12 +210,7 @@ impl LinuxPointerShape {
         windows.retain(|w| w.visible);
         windows.sort_by_key(|w| w.focus_order);
         windows.into_iter().find_map(|w| {
-            let client = ScreenRect::new(
-                f64::from(w.x),
-                f64::from(w.y),
-                f64::from(w.width),
-                f64::from(w.height),
-            );
+            let client = ScreenRect::new(f64::from(w.x), f64::from(w.y), f64::from(w.width), f64::from(w.height));
             client.inflate(MIN_BAND).contains(x, y).then_some(TopLevel {
                 id: w.address,
                 pid: Some(w.pid),
@@ -269,11 +247,7 @@ impl LinuxPointerShape {
 
     fn hit_in(&self, top: &TopLevel, x: f64, y: f64) -> Option<HitTest> {
         if top.resizable {
-            let outside = if top.frame == top.client {
-                MIN_BAND
-            } else {
-                0.0
-            };
+            let outside = if top.frame == top.client { MIN_BAND } else { 0.0 };
             if let Some(shape) = edge_resize_shape(top.frame, x, y, top.band, outside, CORNER) {
                 return Some(HitTest {
                     shape,
@@ -319,12 +293,7 @@ impl LinuxPointerShape {
         let (shape, decided) = shape_for_atspi_chain(&samples);
         let rect = |i: usize| {
             chain[i].extents.map(|(ex, ey, w, h)| {
-                ScreenRect::new(
-                    f64::from(ex) + dx,
-                    f64::from(ey) + dy,
-                    f64::from(w),
-                    f64::from(h),
-                )
+                ScreenRect::new(f64::from(ex) + dx, f64::from(ey) + dy, f64::from(w), f64::from(h))
             })
         };
         let deciding = decided.unwrap_or(chain.len() - 1);
@@ -346,9 +315,7 @@ impl LinuxPointerShape {
     fn xfixes_shape(&self) -> SystemCursorShape {
         self.with_x11(|conn, _| {
             let reply = conn.xfixes_get_cursor_image_and_name().ok()?.reply().ok()?;
-            Some(shape_for_xcursor_name(&String::from_utf8_lossy(
-                &reply.name,
-            )))
+            Some(shape_for_xcursor_name(&String::from_utf8_lossy(&reply.name)))
         })
         .unwrap_or(SystemCursorShape::Unknown)
     }
@@ -406,16 +373,8 @@ impl PointerShapeBackend for LinuxPointerShape {
             Session::X11 => self
                 .with_x11(|conn, root| {
                     const MOTION_NOTIFY: u8 = 6;
-                    conn.xtest_fake_input(
-                        MOTION_NOTIFY,
-                        0,
-                        0,
-                        root,
-                        x.round() as i16,
-                        y.round() as i16,
-                        0,
-                    )
-                    .ok()?;
+                    conn.xtest_fake_input(MOTION_NOTIFY, 0, 0, root, x.round() as i16, y.round() as i16, 0)
+                        .ok()?;
                     conn.flush().ok()?;
                     // Round trip so the move is applied before the caller reads.
                     conn.get_input_focus().ok()?.reply().ok()?;
@@ -497,18 +456,12 @@ mod tests {
         assert_eq!(entry.shape, SystemCursorShape::Text);
         let started = Instant::now();
         let again = backend.hit_test(ex, ey).unwrap();
-        eprintln!(
-            "entry again: {:?} ({} us)",
-            again.shape,
-            started.elapsed().as_micros()
-        );
+        eprintln!("entry again: {:?} ({} us)", again.shape, started.elapsed().as_micros());
         eprintln!("points entry=({ex},{ey}) button=({bx},{by}) terminal=({tx},{ty})");
         let button = backend.hit_test(bx, by).expect("hit-test over the button");
         eprintln!("button: {button:?}");
         assert_eq!(button.shape, SystemCursorShape::Pointer);
-        let term = backend
-            .hit_test(tx, ty)
-            .expect("hit-test over the terminal");
+        let term = backend.hit_test(tx, ty).expect("hit-test over the terminal");
         eprintln!("terminal: {term:?}");
         assert_eq!(term.shape, SystemCursorShape::Text);
         if let Some(frame) = entry.window {
@@ -567,10 +520,7 @@ mod tests {
                 ramulus_computer_core::pointer_shape::ProbeOutcome::Shape(SystemCursorShape::Text)
             );
             assert_eq!(backend.pointer_position(), Some(home), "restored exactly");
-            eprintln!(
-                "xterm hit-test (no AT-SPI app): {:?}",
-                backend.hit_test(xx, xy)
-            );
+            eprintln!("xterm hit-test (no AT-SPI app): {:?}", backend.hit_test(xx, xy));
         }
     }
 }

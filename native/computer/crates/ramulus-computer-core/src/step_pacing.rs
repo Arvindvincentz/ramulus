@@ -108,10 +108,7 @@ mod tests {
         assert_eq!(current(), StepPacing::Single);
         let direct = Duration::from_secs(8);
         assert_eq!(glide_wait_limit(direct), direct);
-        assert_eq!(
-            report_window(Duration::from_millis(300)),
-            Duration::from_millis(300)
-        );
+        assert_eq!(report_window(Duration::from_millis(300)), Duration::from_millis(300));
     }
 
     #[tokio::test]
@@ -119,10 +116,7 @@ mod tests {
         scope(StepPacing::Batched, async {
             assert_eq!(current(), StepPacing::Batched);
             assert_eq!(glide_wait_limit(Duration::from_secs(8)), BATCH_GLIDE_WAIT);
-            assert_eq!(
-                report_window(Duration::from_millis(300)),
-                BATCH_REPORT_WINDOW
-            );
+            assert_eq!(report_window(Duration::from_millis(300)), BATCH_REPORT_WINDOW);
         })
         .await;
     }
@@ -167,17 +161,8 @@ mod tests {
     fn the_operator_switch_turns_the_shortening_off() {
         assert_eq!(resolve(StepPacing::Batched, None), StepPacing::Batched);
         assert_eq!(resolve(StepPacing::Batched, Some("")), StepPacing::Batched);
-        assert_eq!(
-            resolve(StepPacing::Batched, Some("fast")),
-            StepPacing::Batched
-        );
-        assert_eq!(
-            resolve(StepPacing::Batched, Some(" Full ")),
-            StepPacing::Single
-        );
-        assert_eq!(
-            resolve(StepPacing::Single, Some("full")),
-            StepPacing::Single
-        );
+        assert_eq!(resolve(StepPacing::Batched, Some("fast")), StepPacing::Batched);
+        assert_eq!(resolve(StepPacing::Batched, Some(" Full ")), StepPacing::Single);
+        assert_eq!(resolve(StepPacing::Single, Some("full")), StepPacing::Single);
     }
 }

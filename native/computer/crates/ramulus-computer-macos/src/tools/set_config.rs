@@ -107,10 +107,9 @@ impl Tool for SetConfigTool {
 
         // Cursor motion defaults are a driver-wide saved setting, so they are
         // validated and persisted like the other config.json keys.
-        if let Err(message) = ramulus_computer_core::walk_defaults::check_config_args(
-            &args,
-            super::get_window_state::WALK_LIMITS,
-        ) {
+        if let Err(message) =
+            ramulus_computer_core::walk_defaults::check_config_args(&args, super::get_window_state::WALK_LIMITS)
+        {
             return ToolResult::error(message);
         }
         let motion_keys = match ramulus_computer_overlay::motion_defaults::apply_config_args(&args) {
@@ -143,9 +142,7 @@ impl Tool for SetConfigTool {
         let max_dim: Option<u32> = match args.opt_u64("max_image_dimension") {
             Some(dim) => match u32::try_from(dim) {
                 Ok(d) => Some(d),
-                Err(_) => {
-                    return ToolResult::error(format!("max_image_dimension {dim} exceeds u32::MAX"))
-                }
+                Err(_) => return ToolResult::error(format!("max_image_dimension {dim} exceeds u32::MAX")),
             },
             None => None,
         };
@@ -166,10 +163,8 @@ impl Tool for SetConfigTool {
             let mut cfg = self.state.config.write().unwrap();
             if let Some(dim32) = max_dim {
                 cfg.max_image_dimension = dim32;
-                if let Err(e) = write_driver_config_key(
-                    "max_image_dimension",
-                    &Value::Number(u64::from(dim32).into()),
-                ) {
+                if let Err(e) = write_driver_config_key("max_image_dimension", &Value::Number(u64::from(dim32).into()))
+                {
                     tracing::warn!("set_config: failed to persist max_image_dimension: {e}");
                 }
             }
@@ -183,10 +178,7 @@ impl Tool for SetConfigTool {
             ));
         }
         if let Some(mode) = fast_path {
-            note.push_str(&format!(
-                " — fast_path={} (applies now, not saved)",
-                mode.as_str()
-            ));
+            note.push_str(&format!(" — fast_path={} (applies now, not saved)", mode.as_str()));
         }
         for key in badge_key.into_iter().chain(option_keys).chain(walk_keys) {
             note.push_str(&format!(" — saved {key} (applies now)"));

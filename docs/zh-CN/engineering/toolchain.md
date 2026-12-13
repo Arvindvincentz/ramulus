@@ -40,8 +40,8 @@
 | `pnpm typecheck` | `turbo run typecheck`（每个包：`tsrs -p tsconfig.json --noEmit`） |
 | `pnpm test` | `turbo run test`（有测试套件的包运行 `vitest run`） |
 | `pnpm lint` / `format` / `format:check` | Biome 代码检查与格式化 |
-| `pnpm check` / `check:ci` / `check:changed` / `check:staged` | 零警告 Biome 检查（`--error-on-warnings`）、工作区架构与依赖边界检查（`lint:arch`）与遗留规则棘轮（`lint:ratchet`） |
-| `pnpm lint:arch` / `lint:ratchet` / `lint:deadcode` | 架构与 catalog 边界检查、遗留规则棘轮检查、以及基于 Knip 的跨文件死代码/未使用依赖审计 |
+| `pnpm check` / `check:ci` / `check:changed` / `check:staged` | 零警告 Biome 检查（`--error-on-warnings`）、工作区架构与依赖边界检查（`lint:arch`）及 Knip 死代码/依赖审计（`lint:deadcode`） |
+| `pnpm lint:arch` / `lint:deadcode` | 架构与 catalog 边界检查，以及基于 Knip 的跨文件死代码/未使用依赖审计 |
 | `pnpm computer:build` / `computer:check-licenses` | 构建 `ramulus-computer` Rust 二进制并审计 crate 许可证 |
 | `pnpm verify` / `verify:changed` | 全量或增量[验证](verification.md) |
 

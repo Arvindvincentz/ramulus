@@ -41,18 +41,13 @@ impl PolicyEngine {
     /// error rather than an implicit request to disable enforcement.
     pub fn load(path: &Path) -> Result<Option<Self>> {
         if !path.exists() {
-            bail!(
-                "configured permission policy path does not exist: {}",
-                path.display()
-            );
+            bail!("configured permission policy path does not exist: {}", path.display());
         }
 
         if path.is_dir() {
             #[cfg(feature = "rego")]
             {
-                return Ok(Some(Self::Rego(Box::new(RegoPolicy::load_directory(
-                    path,
-                )?))));
+                return Ok(Some(Self::Rego(Box::new(RegoPolicy::load_directory(path)?))));
             }
             #[cfg(not(feature = "rego"))]
             bail!("Rego policy support is not enabled");
@@ -62,9 +57,7 @@ impl PolicyEngine {
             .extension()
             .and_then(|extension| extension.to_str())
             .map(str::to_ascii_lowercase)
-            .ok_or_else(|| {
-                anyhow::anyhow!("policy file has no supported extension: {}", path.display())
-            })?;
+            .ok_or_else(|| anyhow::anyhow!("policy file has no supported extension: {}", path.display()))?;
 
         match extension.as_str() {
             "yaml" | "yml" => {
@@ -149,23 +142,17 @@ struct ConfiguredPolicyLayer {
 }
 
 static CONFIGURED_POLICY: OnceLock<Result<Option<ConfiguredPolicyLayer>, String>> = OnceLock::new();
-static CONFIGURED_MANAGED_POLICY: OnceLock<Result<Option<ConfiguredPolicyLayer>, String>> =
-    OnceLock::new();
+static CONFIGURED_MANAGED_POLICY: OnceLock<Result<Option<ConfiguredPolicyLayer>, String>> = OnceLock::new();
 
 fn policy_files(path: &Path) -> Result<Vec<PathBuf>> {
     if path.is_file() {
         return Ok(vec![path.to_path_buf()]);
     }
     let mut files = Vec::new();
-    for entry in std::fs::read_dir(path)
-        .with_context(|| format!("failed to read policy directory {}", path.display()))?
+    for entry in
+        std::fs::read_dir(path).with_context(|| format!("failed to read policy directory {}", path.display()))?
     {
-        let entry = entry.with_context(|| {
-            format!(
-                "failed to read an entry in policy directory {}",
-                path.display()
-            )
-        })?;
+        let entry = entry.with_context(|| format!("failed to read an entry in policy directory {}", path.display()))?;
         let entry_path = entry.path();
         if entry_path.is_file()
             && entry_path
@@ -185,12 +172,8 @@ fn policy_sha256(path: &Path) -> Result<String> {
     let mut digest = Sha256::new();
     digest.update(b"cua-driver-policy-v1\0");
     for file in files {
-        let name = file
-            .file_name()
-            .and_then(|value| value.to_str())
-            .unwrap_or("policy");
-        let bytes = std::fs::read(&file)
-            .with_context(|| format!("failed to hash policy {}", file.display()))?;
+        let name = file.file_name().and_then(|value| value.to_str()).unwrap_or("policy");
+        let bytes = std::fs::read(&file).with_context(|| format!("failed to hash policy {}", file.display()))?;
         digest.update((name.len() as u64).to_be_bytes());
         digest.update(name.as_bytes());
         digest.update((bytes.len() as u64).to_be_bytes());
@@ -280,15 +263,9 @@ fn authorize_policy_layers<'a>(
     for (name, policy) in layers {
         match policy.evaluate(tool, args) {
             PolicyDecision::Allow => {}
-            PolicyDecision::Deny(reason) => {
-                return Err(AuthorizationError::Denied(format!(
-                    "{name} policy: {reason}"
-                )))
-            }
+            PolicyDecision::Deny(reason) => return Err(AuthorizationError::Denied(format!("{name} policy: {reason}"))),
             PolicyDecision::Error(message) => {
-                return Err(AuthorizationError::Evaluation(format!(
-                    "{name} policy: {message}"
-                )))
+                return Err(AuthorizationError::Evaluation(format!("{name} policy: {message}")))
             }
         }
     }
@@ -303,8 +280,7 @@ fn authorize_policy_layers<'a>(
 pub fn authorize_tool_call(tool: &str, args: &Value) -> Result<(), AuthorizationError> {
     let managed = configured_managed_policy()
         .map_err(|message| AuthorizationError::Loading(format!("managed policy: {message}")))?;
-    let user = configured_policy()
-        .map_err(|message| AuthorizationError::Loading(format!("user policy: {message}")))?;
+    let user = configured_policy().map_err(|message| AuthorizationError::Loading(format!("user policy: {message}")))?;
     let mut layers = Vec::with_capacity(2);
     if let Some(policy) = managed {
         layers.push(("managed", policy));
@@ -348,10 +324,8 @@ fn tool_listable_in(tool: &str, layers: [Result<Option<&PolicyEngine>, String>; 
 /// exposed. This prevents a configured typo from producing a listening daemon
 /// that only discovers the error after clients begin issuing calls.
 pub fn validate_configured_policy() -> Result<(), AuthorizationError> {
-    configured_managed_policy()
-        .map_err(|message| AuthorizationError::Loading(format!("managed policy: {message}")))?;
-    configured_policy()
-        .map_err(|message| AuthorizationError::Loading(format!("user policy: {message}")))?;
+    configured_managed_policy().map_err(|message| AuthorizationError::Loading(format!("managed policy: {message}")))?;
+    configured_policy().map_err(|message| AuthorizationError::Loading(format!("user policy: {message}")))?;
     Ok(())
 }
 
@@ -366,10 +340,9 @@ pub struct YamlPolicy {
 #[cfg(feature = "yaml")]
 impl YamlPolicy {
     fn load(path: &Path) -> Result<Self> {
-        let source = std::fs::read_to_string(path)
-            .with_context(|| format!("failed to read YAML policy {}", path.display()))?;
-        Self::from_str(&source)
-            .with_context(|| format!("failed to parse YAML policy {}", path.display()))
+        let source =
+            std::fs::read_to_string(path).with_context(|| format!("failed to read YAML policy {}", path.display()))?;
+        Self::from_str(&source).with_context(|| format!("failed to parse YAML policy {}", path.display()))
     }
 
     fn from_str(source: &str) -> Result<Self> {
@@ -400,12 +373,9 @@ impl YamlPolicy {
             return PolicyDecision::Allow;
         }
 
-        let matching_rules: Vec<&YamlRule> =
-            self.rules.iter().filter(|rule| rule.tool == tool).collect();
+        let matching_rules: Vec<&YamlRule> = self.rules.iter().filter(|rule| rule.tool == tool).collect();
         if matching_rules.is_empty() {
-            return PolicyDecision::Deny(format!(
-                "tool '{tool}' is not allowed by the YAML policy"
-            ));
+            return PolicyDecision::Deny(format!("tool '{tool}' is not allowed by the YAML policy"));
         }
 
         let mut failures = Vec::new();
@@ -431,8 +401,7 @@ impl YamlPolicy {
         if self.denied_tools.iter().any(|denied| denied == tool) {
             return false;
         }
-        self.allowed_tools.iter().any(|allowed| allowed == tool)
-            || self.rules.iter().any(|rule| rule.tool == tool)
+        self.allowed_tools.iter().any(|allowed| allowed == tool) || self.rules.iter().any(|rule| rule.tool == tool)
     }
 }
 
@@ -679,24 +648,18 @@ impl Constraint {
                 .ok_or_else(|| format!("argument '{argument}' must be a string"))?;
             if let Some(max_length) = self.max_length {
                 if text.chars().count() > max_length {
-                    return Err(format!(
-                        "argument '{argument}' must be at most {max_length} characters"
-                    ));
+                    return Err(format!("argument '{argument}' must be at most {max_length} characters"));
                 }
             }
             if let Some(pattern) = &self.pattern {
                 if !pattern.is_match(text) {
-                    return Err(format!(
-                        "argument '{argument}' does not match the required pattern"
-                    ));
+                    return Err(format!("argument '{argument}' does not match the required pattern"));
                 }
             }
         }
         if let Some(allowed) = &self.allowed {
             if !allowed.contains(value) {
-                return Err(format!(
-                    "argument '{argument}' is not in the allowed values"
-                ));
+                return Err(format!("argument '{argument}' is not in the allowed values"));
             }
         }
         if let Some(items) = &self.items {
@@ -724,12 +687,8 @@ impl RegoPolicy {
         for entry in std::fs::read_dir(path)
             .with_context(|| format!("failed to read Rego policy directory {}", path.display()))?
         {
-            let entry = entry.with_context(|| {
-                format!(
-                    "failed to read an entry in Rego policy directory {}",
-                    path.display()
-                )
-            })?;
+            let entry = entry
+                .with_context(|| format!("failed to read an entry in Rego policy directory {}", path.display()))?;
             let entry_path = entry.path();
             if entry_path.is_file()
                 && entry_path
@@ -742,10 +701,7 @@ impl RegoPolicy {
         }
         files.sort();
         if files.is_empty() {
-            bail!(
-                "Rego policy directory {} contains no .rego files",
-                path.display()
-            );
+            bail!("Rego policy directory {} contains no .rego files", path.display());
         }
         Self::load_files(&files)
     }
@@ -787,9 +743,7 @@ impl RegoPolicy {
             Ok(regorus::Value::Bool(false) | regorus::Value::Undefined) => {
                 PolicyDecision::Deny(format!("tool '{tool}' is not allowed by the Rego policy"))
             }
-            Ok(value) => PolicyDecision::Error(format!(
-                "{REGO_ALLOW_RULE} must evaluate to a boolean, got {value:?}"
-            )),
+            Ok(value) => PolicyDecision::Error(format!("{REGO_ALLOW_RULE} must evaluate to a boolean, got {value:?}")),
             Err(error) => PolicyDecision::Error(error.to_string()),
         }
     }
@@ -844,12 +798,7 @@ deny:
         let managed = yaml_policy("allow:\n  tools: [click, wait]\n");
         let user = yaml_policy("allow:\n  tools: [wait]\n");
 
-        authorize_policy_layers(
-            "wait",
-            &serde_json::json!({}),
-            [("managed", &managed), ("user", &user)],
-        )
-        .unwrap();
+        authorize_policy_layers("wait", &serde_json::json!({}), [("managed", &managed), ("user", &user)]).unwrap();
 
         let denied = authorize_policy_layers(
             "click",
@@ -868,20 +817,14 @@ deny:
         let second = dir.path().join("second.yaml");
         fs::write(&first, "allow:\n  tools: [wait]\n").unwrap();
         fs::write(&second, "allow:\n  tools: [wait]\n").unwrap();
-        assert_eq!(
-            policy_sha256(&first).unwrap(),
-            policy_sha256(&first).unwrap()
-        );
+        assert_eq!(policy_sha256(&first).unwrap(), policy_sha256(&first).unwrap());
         assert_ne!(
             policy_sha256(&first).unwrap(),
             policy_sha256(&second).unwrap(),
             "file identity is included so separately managed sources have distinct provenance"
         );
         fs::write(&first, "allow:\n  tools: [click]\n").unwrap();
-        assert_ne!(
-            policy_sha256(&first).unwrap(),
-            policy_sha256(&second).unwrap()
-        );
+        assert_ne!(policy_sha256(&first).unwrap(), policy_sha256(&second).unwrap());
     }
 
     #[cfg(feature = "yaml")]
@@ -944,10 +887,7 @@ allow:
         );
         // run_script's app.click sends no delivery_mode.
         assert_eq!(
-            policy.evaluate(
-                "click",
-                &serde_json::json!({"pid": 1, "element_token": "s:1"})
-            ),
+            policy.evaluate("click", &serde_json::json!({"pid": 1, "element_token": "s:1"})),
             PolicyDecision::Allow
         );
         assert_eq!(
@@ -1034,9 +974,7 @@ allow:
     #[cfg(feature = "yaml")]
     #[test]
     fn explicit_deny_overrides_allow() {
-        let policy = yaml_policy(
-            "allow:\n  tools: [get_window_state]\ndeny:\n  tools: [get_window_state]\n",
-        );
+        let policy = yaml_policy("allow:\n  tools: [get_window_state]\ndeny:\n  tools: [get_window_state]\n");
         assert!(matches!(
             policy.evaluate("get_window_state", &serde_json::json!({})),
             PolicyDecision::Deny(_)

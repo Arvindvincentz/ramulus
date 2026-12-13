@@ -243,6 +243,7 @@ function usage(): string {
     "",
     "`smoke` options:",
     "  --skip-screenshots         Skip outer Ramulus Browser multi-viewport screenshot capture",
+    "  --browser-smoke            Verify Dev H5 mounts in system headless Chrome/Chromium with zero page/console errors",
     "  --keep-artifacts           Keep logs/ and artifacts/ after teardown (auto-kept when screenshots captured)",
     "",
     "`multi-host` options (escalate ONLY for T5 multi-Host / Relay / cross-Host workflows):",
@@ -1707,11 +1708,262 @@ function runSelfJson<T>(args: readonly string[]): T {
   return JSON.parse(stdout) as T;
 }
 
+interface BrowserSmokeResult {
+  status: "passed" | "skipped";
+  ok: boolean;
+  browserBin: string | null;
+  mounted: boolean;
+  elapsedMs: number;
+  exceptionCount: number;
+  consoleErrorCount: number;
+  exceptions: string[];
+  consoleErrors: string[];
+}
+
+function findSystemChromeExecutable(env: NodeJS.ProcessEnv = process.env): string | null {
+  const override = env.RAMULUS_BROWSER_BIN?.trim();
+  if (override && existsSync(override)) return override;
+  const candidates =
+    process.platform === "darwin"
+      ? [
+          "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+          "/Applications/Google Chrome Canary.app/Contents/MacOS/Google Chrome Canary",
+          "/Applications/Chromium.app/Contents/MacOS/Chromium",
+          "/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge",
+        ]
+      : process.platform === "win32"
+        ? [
+            "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe",
+            "C:\\Program Files (x86)\\Google\\Chrome\\Application\\chrome.exe",
+            "C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe",
+          ]
+        : [
+            "/usr/bin/google-chrome",
+            "/usr/bin/google-chrome-stable",
+            "/usr/bin/chromium",
+            "/usr/bin/chromium-browser",
+            "/snap/bin/chromium",
+            "/usr/bin/microsoft-edge",
+          ];
+  for (const candidate of candidates) {
+    if (existsSync(candidate)) return candidate;
+  }
+  return null;
+}
+
+function formatCdpException(params: Record<string, unknown>): string {
+  const details = params.exceptionDetails as Record<string, unknown> | undefined;
+  const text = typeof details?.text === "string" ? details.text : "Uncaught exception";
+  const exObj = details?.exception as Record<string, unknown> | undefined;
+  const desc = typeof exObj?.description === "string" ? exObj.description : "";
+  return desc ? `${text}: ${desc.split("\n")[0]}` : text;
+}
+
+function formatCdpConsoleArgs(params: Record<string, unknown>): string {
+  const args = Array.isArray(params.args) ? (params.args as Array<Record<string, unknown>>) : [];
+  const parts = args
+    .map((arg) => {
+      if (typeof arg.value === "string") return arg.value;
+      if (typeof arg.description === "string") return arg.description;
+      if (arg.value !== undefined) return JSON.stringify(arg.value);
+      return "";
+    })
+    .filter(Boolean);
+  return parts.join(" ") || "console.error";
+}
+
+async function runHeadlessBrowserSmoke(
+  targetUrl: string,
+  expectedText: string,
+  profileDir: string,
+): Promise<BrowserSmokeResult> {
+  const startedAt = Date.now();
+  const browserBin = findSystemChromeExecutable();
+  if (!browserBin) {
+    throw new Error(
+      "Headless browser smoke requested (--browser-smoke), but no system Chrome/Chromium binary was found. Set RAMULUS_BROWSER_BIN to override.",
+    );
+  }
+  mkdirSync(profileDir, { recursive: true });
+  const chrome = spawn(
+    browserBin,
+    [
+      "--headless=new",
+      "--disable-gpu",
+      "--no-sandbox",
+      "--disable-dev-shm-usage",
+      "--disable-background-networking",
+      "--no-first-run",
+      "--no-default-browser-check",
+      "--remote-debugging-port=0",
+      "--window-size=1280,800",
+      `--user-data-dir=${profileDir}`,
+      "about:blank",
+    ],
+    { stdio: ["ignore", "ignore", "pipe"] },
+  );
+
+  let ws: WebSocket | null = null;
+  try {
+    const devToolsPort = await new Promise<number>((resolvePort, rejectPort) => {
+      let stderrBuf = "";
+      const timer = setTimeout(() => {
+        rejectPort(new Error(`Timed out waiting for headless Chrome DevTools port (${stderrBuf.slice(-400)})`));
+      }, 15_000);
+      const onData = (chunk: Buffer) => {
+        stderrBuf += chunk.toString("utf8");
+        const match = /DevTools listening on ws:\/\/127\.0\.0\.1:(\d+)\//.exec(stderrBuf);
+        if (match?.[1]) {
+          clearTimeout(timer);
+          chrome.stderr?.off("data", onData);
+          resolvePort(Number(match[1]));
+        }
+      };
+      chrome.stderr?.on("data", onData);
+      chrome.once("exit", (code, signal) => {
+        clearTimeout(timer);
+        rejectPort(
+          new Error(`Headless Chrome exited before exposing DevTools (code=${code} signal=${signal}): ${stderrBuf}`),
+        );
+      });
+    });
+
+    const listRes = await fetch(`http://127.0.0.1:${devToolsPort}/json/list`);
+    if (!listRes.ok) throw new Error(`Chrome /json/list returned HTTP ${listRes.status}`);
+    const targets = (await listRes.json()) as Array<{ type?: string; webSocketDebuggerUrl?: string }>;
+    const pageWsUrl = targets.find((t) => t.type === "page" && t.webSocketDebuggerUrl)?.webSocketDebuggerUrl;
+    if (!pageWsUrl) throw new Error("Headless Chrome exposed no inspectable page target");
+
+    const socket = new WebSocket(pageWsUrl);
+    ws = socket;
+    const exceptions: string[] = [];
+    const consoleErrors: string[] = [];
+    let nextCmdId = 1;
+    const pending = new Map<
+      number,
+      { resolve: (result: Record<string, unknown>) => void; reject: (err: Error) => void }
+    >();
+
+    await new Promise<void>((resolveOpen, rejectOpen) => {
+      const timer = setTimeout(() => rejectOpen(new Error("Timed out connecting to Chrome CDP WebSocket")), 10_000);
+      socket.addEventListener("open", () => {
+        clearTimeout(timer);
+        resolveOpen();
+      });
+      socket.addEventListener("error", () => {
+        clearTimeout(timer);
+        rejectOpen(new Error("Chrome CDP WebSocket connection failed"));
+      });
+    });
+
+    socket.addEventListener("message", (event) => {
+      const msg = JSON.parse(String(event.data)) as {
+        id?: number;
+        result?: Record<string, unknown>;
+        error?: { message?: string };
+        method?: string;
+        params?: Record<string, unknown>;
+      };
+      if (typeof msg.id === "number") {
+        const entry = pending.get(msg.id);
+        if (entry) {
+          pending.delete(msg.id);
+          if (msg.error) entry.reject(new Error(msg.error.message ?? "CDP error"));
+          else entry.resolve(msg.result ?? {});
+        }
+        return;
+      }
+      if (msg.method === "Runtime.exceptionThrown" && msg.params) {
+        exceptions.push(formatCdpException(msg.params));
+      } else if (msg.method === "Runtime.consoleAPICalled" && msg.params?.type === "error") {
+        consoleErrors.push(formatCdpConsoleArgs(msg.params));
+      } else if (msg.method === "Log.entryAdded" && msg.params) {
+        const entry = msg.params.entry as Record<string, unknown> | undefined;
+        if (entry?.level === "error") {
+          const text = typeof entry.text === "string" ? entry.text : "browser log error";
+          consoleErrors.push(text);
+        }
+      }
+    });
+
+    const cdp = (method: string, params: Record<string, unknown> = {}) =>
+      new Promise<Record<string, unknown>>((resolveCmd, rejectCmd) => {
+        const id = nextCmdId;
+        nextCmdId += 1;
+        const timer = setTimeout(() => {
+          pending.delete(id);
+          rejectCmd(new Error(`CDP ${method} timed out`));
+        }, 15_000);
+        pending.set(id, {
+          resolve: (value) => {
+            clearTimeout(timer);
+            resolveCmd(value);
+          },
+          reject: (err) => {
+            clearTimeout(timer);
+            rejectCmd(err);
+          },
+        });
+        socket.send(JSON.stringify({ id, method, params }));
+      });
+
+    await cdp("Page.enable");
+    await cdp("Runtime.enable");
+    await cdp("Log.enable");
+    await cdp("Page.navigate", { url: targetUrl });
+
+    let mounted = false;
+    const deadline = Date.now() + 75_000;
+    while (Date.now() < deadline) {
+      const evalRes = await cdp("Runtime.evaluate", {
+        expression:
+          "(() => ({ rootLen: document.getElementById('root')?.innerHTML.length ?? 0, text: document.body?.innerText ?? '' }))()",
+        returnByValue: true,
+      });
+      const val = (evalRes.result as { value?: { rootLen?: number; text?: string } } | undefined)?.value;
+      if ((val?.rootLen ?? 0) > 0 && typeof val?.text === "string" && val.text.includes(expectedText)) {
+        mounted = true;
+        break;
+      }
+      await delay(250);
+    }
+    if (mounted) await delay(500);
+
+    return {
+      status: "passed",
+      ok: mounted && exceptions.length === 0 && consoleErrors.length === 0,
+      browserBin,
+      mounted,
+      elapsedMs: Date.now() - startedAt,
+      exceptionCount: exceptions.length,
+      consoleErrorCount: consoleErrors.length,
+      exceptions: exceptions.slice(0, 5),
+      consoleErrors: consoleErrors.slice(0, 5),
+    };
+  } finally {
+    try {
+      ws?.close();
+    } catch {
+      // Ignore close races during teardown.
+    }
+    if (chrome.exitCode === null && chrome.signalCode === null) {
+      chrome.kill("SIGTERM");
+      await Promise.race([
+        new Promise<void>((resolveExit) => chrome.once("exit", () => resolveExit())),
+        delay(2_000).then(() => {
+          if (chrome.exitCode === null && chrome.signalCode === null) chrome.kill("SIGKILL");
+        }),
+      ]);
+    }
+  }
+}
+
 async function cmdSmoke(parsed: ParsedFlags): Promise<void> {
   const json = boolFlag(parsed.flags, "json");
   const baseRoot = resolveBaseRoot(strFlag(parsed.flags, "root"));
   const name = sanitizeName(strFlag(parsed.flags, "name") ?? `smoke-${Date.now().toString(36)}`);
   const skipScreenshots = boolFlag(parsed.flags, "skip-screenshots");
+  const browserSmokeEnabled = boolFlag(parsed.flags, "browser-smoke");
   const explicitKeep = boolFlag(parsed.flags, "keep-artifacts");
   const outerCliBin = process.env.RAMULUS_CLI_BIN?.trim() || null;
 
@@ -1770,7 +2022,28 @@ async function cmdSmoke(parsed: ParsedFlags): Promise<void> {
     );
     const hasSeededAfter = wsAfter.ok && wsAfter.data.some((w) => w.id === started.workspaceId);
 
-    // 5. Optional outer Ramulus Browser multi-viewport visual sweep
+    // 5. Optional lightweight headless browser mount & error-free check (CI-safe, zero Playwright)
+    let browserSmoke: BrowserSmokeResult = {
+      status: "skipped",
+      ok: true,
+      browserBin: null,
+      mounted: false,
+      elapsedMs: 0,
+      exceptionCount: 0,
+      consoleErrorCount: 0,
+      exceptions: [],
+      consoleErrors: [],
+    };
+    if (browserSmokeEnabled) {
+      const smokeUrl = `${started.webUrl}?skipOnboarding=1&appearance=dark&locale=en`;
+      browserSmoke = await runHeadlessBrowserSmoke(
+        smokeUrl,
+        `accept-${name}`,
+        join(started.tmpDir, "chrome-smoke-profile"),
+      );
+    }
+
+    // 6. Optional outer Ramulus Browser multi-viewport visual sweep
     let visualStatus: "passed" | "skipped" = "skipped";
     let consoleErrorCount = 0;
     if (!skipScreenshots && outerCliBin && existsSync(outerCliBin)) {
@@ -1883,6 +2156,7 @@ async function cmdSmoke(parsed: ParsedFlags): Promise<void> {
         previousPid: restarted.previousPid,
         pid: restarted.pid,
       },
+      browserSmoke,
       visualMatrix: {
         status: visualStatus,
         ok: visualStatus === "skipped" || consoleErrorCount === 0,
@@ -1895,6 +2169,7 @@ async function cmdSmoke(parsed: ParsedFlags): Promise<void> {
       checks.wsProxy.ok &&
       checks.faultInjection.ok &&
       checks.restartPersistence.ok &&
+      checks.browserSmoke.ok &&
       checks.visualMatrix.ok;
 
     const keepArtifacts = explicitKeep || screenshots.length > 0;
@@ -1924,6 +2199,9 @@ async function cmdSmoke(parsed: ParsedFlags): Promise<void> {
         `  faultInjection:     ${checks.faultInjection.ok ? "ok" : "FAIL"} (off=${offlineHttp}/${offlineWs}, rec=${recoveredHttp}/${recoveredWs})`,
       );
       console.log(`  restartPersistence: ${checks.restartPersistence.ok ? "ok" : "FAIL"}`);
+      console.log(
+        `  browserSmoke:       ${browserSmoke.status} (mounted=${browserSmoke.mounted}, exceptions=${browserSmoke.exceptionCount}, consoleErrors=${browserSmoke.consoleErrorCount}, ${browserSmoke.elapsedMs}ms)`,
+      );
       console.log(
         `  visualMatrix:       ${visualStatus} (${screenshots.length} shots, consoleErrors=${consoleErrorCount})`,
       );

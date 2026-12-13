@@ -71,10 +71,7 @@ impl Combo {
         "combo box".into()
     }
     fn get_interfaces(&self) -> Vec<String> {
-        vec![
-            "org.a11y.atspi.Accessible".into(),
-            "org.a11y.atspi.Selection".into(),
-        ]
+        vec!["org.a11y.atspi.Accessible".into(), "org.a11y.atspi.Selection".into()]
     }
     fn get_children(&self) -> Vec<(String, OwnedObjectPath)> {
         (0..OPTIONS.len())
@@ -105,12 +102,7 @@ impl BareCombo {
     fn get_children(&self) -> Vec<(String, OwnedObjectPath)> {
         self.0
             .iter()
-            .map(|path| {
-                (
-                    SERVICE.to_owned(),
-                    OwnedObjectPath::try_from(*path).unwrap(),
-                )
-            })
+            .map(|path| (SERVICE.to_owned(), OwnedObjectPath::try_from(*path).unwrap()))
             .collect()
     }
     #[zbus(property)]
@@ -134,10 +126,7 @@ impl Item {
         "menu item".into()
     }
     fn get_interfaces(&self) -> Vec<String> {
-        vec![
-            "org.a11y.atspi.Accessible".into(),
-            "org.a11y.atspi.Action".into(),
-        ]
+        vec!["org.a11y.atspi.Accessible".into(), "org.a11y.atspi.Action".into()]
     }
     fn get_children(&self) -> Vec<(String, OwnedObjectPath)> {
         Vec::new()

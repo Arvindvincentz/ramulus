@@ -311,10 +311,7 @@ pub fn read_class_name(hwnd: u64) -> String {
 
 /// Build the structured `background_unavailable` error returned when
 /// `delivery_mode:"background"` would silently drop.
-pub fn background_unavailable_error(
-    hwnd: u64,
-    kind: EventKind,
-) -> ramulus_computer_core::protocol::ToolResult {
+pub fn background_unavailable_error(hwnd: u64, kind: EventKind) -> ramulus_computer_core::protocol::ToolResult {
     let class = read_class_name(hwnd);
     let text = format!(
         "Background delivery is not available for target window class \
@@ -439,9 +436,7 @@ mod tests {
     #[test]
     fn delivery_mode_schema_keeps_persistent_activation_out_of_the_input_ladder() {
         let schema = delivery_mode_schema();
-        let description = schema["description"]
-            .as_str()
-            .expect("delivery_mode description");
+        let description = schema["description"].as_str().expect("delivery_mode description");
         assert!(description.contains("Only THEN re-issue the same action with 'foreground'"));
         assert!(!description.contains("bring_to_front"));
     }
@@ -457,10 +452,7 @@ mod tests {
         assert_eq!(result.is_error, Some(true));
         assert_eq!(structured["code"].as_str(), Some("background_occluded"));
         assert_eq!(structured["event_kind"].as_str(), Some("mouse_click"));
-        assert!(structured["cause"]
-            .as_str()
-            .unwrap_or_default()
-            .contains("occluded"));
+        assert!(structured["cause"].as_str().unwrap_or_default().contains("occluded"));
 
         let text = match &result.content[0] {
             ramulus_computer_core::protocol::Content::Text { text, .. } => text,
@@ -480,9 +472,7 @@ mod tests {
             "blocked by UIPI higher-integrity target",
         );
         assert_eq!(
-            uipi.structured_content
-                .as_ref()
-                .and_then(|v| v["code"].as_str()),
+            uipi.structured_content.as_ref().and_then(|v| v["code"].as_str()),
             Some("background_uipi_blocked")
         );
     }
@@ -494,9 +484,8 @@ mod tests {
                 .structured_content
                 .and_then(|v| v["effect"].as_str().map(str::to_owned))
         };
-        let interrupted = crate::input::inject::StrokeInterrupted(
-            "InjectSyntheticPointerInput(touch drag): failed".into(),
-        );
+        let interrupted =
+            crate::input::inject::StrokeInterrupted("InjectSyntheticPointerInput(touch drag): failed".into());
         assert_eq!(effect(interrupted.into()).as_deref(), Some("unverifiable"));
         assert_eq!(
             effect(anyhow::anyhow!("target is occluded by another window")).as_deref(),

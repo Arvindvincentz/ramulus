@@ -6,12 +6,7 @@ import { createFixtureClient } from "../../fixtures/index.ts";
 import { purgeSiteIcons } from "../../model/site-icon.ts";
 import type { ShellApi } from "../../shell/api.ts";
 import { ShellContext } from "../../shell/context.ts";
-import {
-  inferBrandFromSignals,
-  inferServiceBrand,
-  normalizeServiceBrand,
-  ServiceBrandIcon,
-} from "../../ui/ServiceBrandIcon.tsx";
+import { inferServiceBrand, normalizeServiceBrand, ServiceBrandIcon } from "../../ui/ServiceBrandIcon.tsx";
 import {
   extractGitHubOwner,
   extractSiteDomain,
@@ -89,7 +84,6 @@ describe("ServiceBrandIcon brand inference & false-positive guards", () => {
       }),
     ).toBe("github");
     expect(inferServiceBrand({ name: "issue-tracker", url: "https://mcp.linear.app/sse" })).toBe("linear");
-    expect(inferBrandFromSignals).toBe(inferServiceBrand);
     expect(normalizeServiceBrand("google-calendar")).toBe("google-calendar");
   });
 

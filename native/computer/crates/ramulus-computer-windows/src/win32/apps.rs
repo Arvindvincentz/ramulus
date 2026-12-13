@@ -62,9 +62,7 @@ pub struct PackageIdentity {
 pub fn process_package_identity(pid: u32) -> PackageIdentity {
     use windows::core::PWSTR;
     use windows::Win32::Foundation::ERROR_SUCCESS;
-    use windows::Win32::Storage::Packaging::Appx::{
-        GetApplicationUserModelId, GetPackageFamilyName,
-    };
+    use windows::Win32::Storage::Packaging::Appx::{GetApplicationUserModelId, GetPackageFamilyName};
     use windows::Win32::System::Threading::{OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION};
 
     unsafe {
@@ -75,18 +73,16 @@ pub fn process_package_identity(pid: u32) -> PackageIdentity {
         // APPLICATION_USER_MODEL_ID_MAX_LENGTH is 130 (plus the terminator).
         let mut family = [0_u16; 128];
         let mut family_len = family.len() as u32;
-        let family_name =
-            (GetPackageFamilyName(process, &mut family_len, Some(PWSTR(family.as_mut_ptr())))
-                == ERROR_SUCCESS)
-                .then(|| decode_wstr(&family))
-                .filter(|value| !value.is_empty());
+        let family_name = (GetPackageFamilyName(process, &mut family_len, Some(PWSTR(family.as_mut_ptr())))
+            == ERROR_SUCCESS)
+            .then(|| decode_wstr(&family))
+            .filter(|value| !value.is_empty());
         let mut aumid = [0_u16; 256];
         let mut aumid_len = aumid.len() as u32;
-        let app_user_model_id =
-            (GetApplicationUserModelId(process, &mut aumid_len, Some(PWSTR(aumid.as_mut_ptr())))
-                == ERROR_SUCCESS)
-                .then(|| decode_wstr(&aumid))
-                .filter(|value| !value.is_empty());
+        let app_user_model_id = (GetApplicationUserModelId(process, &mut aumid_len, Some(PWSTR(aumid.as_mut_ptr())))
+            == ERROR_SUCCESS)
+            .then(|| decode_wstr(&aumid))
+            .filter(|value| !value.is_empty());
         let _ = CloseHandle(process);
         PackageIdentity {
             family_name,
@@ -127,9 +123,6 @@ mod tests {
 
     #[test]
     fn unpackaged_test_process_has_no_package_identity() {
-        assert_eq!(
-            process_package_identity(std::process::id()),
-            PackageIdentity::default()
-        );
+        assert_eq!(process_package_identity(std::process::id()), PackageIdentity::default());
     }
 }

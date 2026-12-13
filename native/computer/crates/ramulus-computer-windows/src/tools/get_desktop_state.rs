@@ -42,7 +42,8 @@ impl Tool for GetDesktopStateTool {
             description: "Capture the full display in true screen pixels, full size unless \
                 `max_image_dimension` caps it. Use its PNG as the coordinate source for actions \
                 whose target is {kind:\"desktop\",display_id:\"primary\"}. Returns the true \
-                screen size. Vision-only: no UIA tree walk.".into(),
+                screen size. Vision-only: no UIA tree walk."
+                .into(),
             input_schema: json!({
                 "type": "object",
                 "properties": {
@@ -52,7 +53,10 @@ impl Tool for GetDesktopStateTool {
                 },
                 "additionalProperties": false
             }),
-            read_only: true, destructive: false, idempotent: false, open_world: false,
+            read_only: true,
+            destructive: false,
+            idempotent: false,
+            open_world: false,
         })
     }
 
@@ -99,15 +103,7 @@ impl Tool for GetDesktopStateTool {
         )
         .await;
 
-        let (
-            b64_opt,
-            file_path,
-            screenshot_width,
-            screenshot_height,
-            png,
-            full_size,
-            overlay_capture,
-        ) = match res {
+        let (b64_opt, file_path, screenshot_width, screenshot_height, png, full_size, overlay_capture) = match res {
             Ok(Ok(v)) => v,
             Ok(Err(e)) => return ToolResult::error(format!("Desktop screenshot failed: {e}")),
             Err(e) => return ToolResult::error(format!("Desktop screenshot task error: {e}")),
@@ -150,11 +146,7 @@ impl Tool for GetDesktopStateTool {
                 full_size.1,
             ) {
                 Ok(geometry) => geometry,
-                Err(error) => {
-                    return ToolResult::error(format!(
-                        "Desktop capture geometry is invalid: {error}"
-                    ))
-                }
+                Err(error) => return ToolResult::error(format!("Desktop capture geometry is invalid: {error}")),
             };
             match bridge.publish(
                 &binding_args,
@@ -164,11 +156,7 @@ impl Tool for GetDesktopStateTool {
             ) {
                 Ok(Some(capture_id)) => structured["capture_id"] = json!(capture_id),
                 Ok(None) => {}
-                Err(error) => {
-                    return ToolResult::error(format!(
-                        "Desktop capture publication failed: {error}"
-                    ))
-                }
+                Err(error) => return ToolResult::error(format!("Desktop capture publication failed: {error}")),
             }
         }
         if let Some(ref fp) = file_path {
@@ -231,12 +219,8 @@ mod desktop_scope_tests {
 
     #[test]
     fn windowless_false_when_xy_missing() {
-        assert!(!is_windowless_desktop_action(
-            &json!({"x": 10, "scope": "desktop"})
-        ));
-        assert!(!is_windowless_desktop_action(
-            &json!({"y": 20, "scope": "desktop"})
-        ));
+        assert!(!is_windowless_desktop_action(&json!({"x": 10, "scope": "desktop"})));
+        assert!(!is_windowless_desktop_action(&json!({"y": 20, "scope": "desktop"})));
         assert!(!is_windowless_desktop_action(&json!({"scope": "desktop"})));
         // Non-numeric x/y must not qualify.
         assert!(!is_windowless_desktop_action(&json!({
@@ -256,10 +240,7 @@ mod desktop_scope_tests {
         let d = tool.def();
         let props = d.input_schema["properties"].as_object().unwrap();
         assert!(!props.contains_key("pid"), "must not accept pid");
-        assert!(
-            !props.contains_key("window_id"),
-            "must not accept window_id"
-        );
+        assert!(!props.contains_key("window_id"), "must not accept window_id");
         assert_eq!(d.input_schema["additionalProperties"], json!(false));
     }
 }

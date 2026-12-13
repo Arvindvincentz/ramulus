@@ -138,8 +138,7 @@ pub struct MotionSpec {
 
 impl Default for MotionSpec {
     fn default() -> Self {
-        Self::for_style(MotionStyle::SignatureArc, &MotionParams::default())
-            .expect("signature_arc is a spec")
+        Self::for_style(MotionStyle::SignatureArc, &MotionParams::default()).expect("signature_arc is a spec")
     }
 }
 

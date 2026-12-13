@@ -29,15 +29,12 @@ use windows::{
     Win32::{
         Foundation::HWND,
         Graphics::{
-            Direct3D::{
-                D3D_DRIVER_TYPE, D3D_DRIVER_TYPE_HARDWARE, D3D_DRIVER_TYPE_WARP,
-                D3D_FEATURE_LEVEL_11_0,
-            },
+            Direct3D::{D3D_DRIVER_TYPE, D3D_DRIVER_TYPE_HARDWARE, D3D_DRIVER_TYPE_WARP, D3D_FEATURE_LEVEL_11_0},
             Direct3D10::ID3D10Multithread,
             Direct3D11::{
-                D3D11CreateDevice, ID3D11Device, ID3D11DeviceContext, ID3D11Texture2D,
-                D3D11_CPU_ACCESS_READ, D3D11_CREATE_DEVICE_BGRA_SUPPORT, D3D11_MAPPED_SUBRESOURCE,
-                D3D11_MAP_READ, D3D11_SDK_VERSION, D3D11_TEXTURE2D_DESC, D3D11_USAGE_STAGING,
+                D3D11CreateDevice, ID3D11Device, ID3D11DeviceContext, ID3D11Texture2D, D3D11_CPU_ACCESS_READ,
+                D3D11_CREATE_DEVICE_BGRA_SUPPORT, D3D11_MAPPED_SUBRESOURCE, D3D11_MAP_READ, D3D11_SDK_VERSION,
+                D3D11_TEXTURE2D_DESC, D3D11_USAGE_STAGING,
             },
             Dxgi::IDXGIDevice,
             Gdi::HMONITOR,
@@ -75,9 +72,7 @@ fn create_shared_d3d11(driver_type: D3D_DRIVER_TYPE) -> Result<SharedD3D11> {
             None,
             Some(&mut d3d_context),
         )
-        .with_context(|| {
-            format!("D3D11CreateDevice failed ({driver_type:?}, feature-level 11.0 + BGRA)")
-        })?;
+        .with_context(|| format!("D3D11CreateDevice failed ({driver_type:?}, feature-level 11.0 + BGRA)"))?;
         let device = d3d_device.context("D3D11CreateDevice returned a None device")?;
         let context = d3d_context.context("D3D11CreateDevice returned a None context")?;
 
@@ -85,9 +80,7 @@ fn create_shared_d3d11(driver_type: D3D_DRIVER_TYPE) -> Result<SharedD3D11> {
             let _ = mt.SetMultithreadProtected(true);
         }
 
-        let dxgi_device: IDXGIDevice = device
-            .cast()
-            .context("ID3D11Device -> IDXGIDevice cast")?;
+        let dxgi_device: IDXGIDevice = device.cast().context("ID3D11Device -> IDXGIDevice cast")?;
         let inspectable = CreateDirect3D11DeviceFromDXGIDevice(&dxgi_device)
             .context("CreateDirect3D11DeviceFromDXGIDevice failed")?;
         let winrt_device: IDirect3DDevice = inspectable
@@ -206,9 +199,7 @@ unsafe fn wgc_capture_impl(hwnd: HWND, warp: bool) -> Result<(Vec<u8>, u32, u32)
         ))
         .context("Direct3D11CaptureFramePool::FrameArrived")?;
 
-    session
-        .StartCapture()
-        .context("GraphicsCaptureSession::StartCapture")?;
+    session.StartCapture().context("GraphicsCaptureSession::StartCapture")?;
 
     let deadline = std::time::Instant::now() + Duration::from_millis(1500);
     let mut frame_opt = pool.TryGetNextFrame().ok();
@@ -254,10 +245,7 @@ unsafe fn wgc_capture_impl(hwnd: HWND, warp: bool) -> Result<(Vec<u8>, u32, u32)
     Ok(bgra)
 }
 
-pub fn read_bgra_texture_to_vec(
-    d3d: &SharedD3D11,
-    frame_texture: &ID3D11Texture2D,
-) -> Result<(Vec<u8>, u32, u32)> {
+pub fn read_bgra_texture_to_vec(d3d: &SharedD3D11, frame_texture: &ID3D11Texture2D) -> Result<(Vec<u8>, u32, u32)> {
     unsafe {
         let mut desc = D3D11_TEXTURE2D_DESC::default();
         frame_texture.GetDesc(&mut desc);

@@ -9,8 +9,7 @@
 
 use crate::{
     embedded::{allowed_environment_name, safe_environment},
-    ConfiguredDriverOptions, DriverError, DriverMetadata, EmbeddedEnvironmentVariable,
-    TrustedSessionOptions,
+    ConfiguredDriverOptions, DriverError, DriverMetadata, EmbeddedEnvironmentVariable, TrustedSessionOptions,
 };
 use ramulus_computer_core::process::ManagedChild;
 use serde::{Deserialize, Serialize};
@@ -196,9 +195,7 @@ impl ShutdownDeadline {
                 // Abort removes queued work; an already-running closure retains
                 // its Arc until it returns. Cleanup does not use Tokio's pool.
                 if let AbortSlot::Registered(task) = std::mem::replace(
-                    &mut *task
-                        .lock()
-                        .unwrap_or_else(std::sync::PoisonError::into_inner),
+                    &mut *task.lock().unwrap_or_else(std::sync::PoisonError::into_inner),
                     AbortSlot::Expired,
                 ) {
                     task.abort();
@@ -209,11 +206,7 @@ impl ShutdownDeadline {
                 };
                 let _ = notify.send(error);
             })?;
-        Ok(Self {
-            signal,
-            abort,
-            expired,
-        })
+        Ok(Self { signal, abort, expired })
     }
 }
 
@@ -303,8 +296,7 @@ impl PrivateWorkerClient {
             || ready.get("host_bundle_id").and_then(Value::as_str) != Some(host_bundle_id.as_str())
         {
             return Err(DriverError::Protocol {
-                reason: "private worker readiness proof did not match the spawned host generation"
-                    .into(),
+                reason: "private worker readiness proof did not match the spawned host generation".into(),
             });
         }
         Ok(client)
@@ -349,19 +341,11 @@ impl PrivateWorkerClient {
         arguments: Value,
         session_handle: Option<String>,
     ) -> Result<Value, DriverError> {
-        self.request_async(
-            "call",
-            Some(name.to_owned()),
-            Some(arguments),
-            session_handle,
-        )
-        .await
+        self.request_async("call", Some(name.to_owned()), Some(arguments), session_handle)
+            .await
     }
 
-    pub(crate) fn bind_session(
-        self: &Arc<Self>,
-        options: TrustedSessionOptions,
-    ) -> Result<String, DriverError> {
+    pub(crate) fn bind_session(self: &Arc<Self>, options: TrustedSessionOptions) -> Result<String, DriverError> {
         let arguments = serde_json::to_value(options).map_err(|error| DriverError::Protocol {
             reason: format!("serialize private worker session options: {error}"),
         })?;
@@ -397,10 +381,8 @@ impl PrivateWorkerClient {
             signal,
             abort,
             mut expired,
-        } = ShutdownDeadline::new(self, deadline, &transmission).map_err(|error| {
-            DriverError::Worker {
-                reason: format!("schedule private worker shutdown deadline: {error}"),
-            }
+        } = ShutdownDeadline::new(self, deadline, &transmission).map_err(|error| DriverError::Worker {
+            reason: format!("schedule private worker shutdown deadline: {error}"),
         })?;
         if self.shutdown_started.swap(true, Ordering::AcqRel) {
             // Dropping the unarmed sender releases this watchdog without cleanup.
@@ -417,9 +399,7 @@ impl PrivateWorkerClient {
             result
         });
         {
-            let mut slot = abort
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let mut slot = abort.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             if matches!(*slot, AbortSlot::Expired) {
                 task.abort();
             } else {
@@ -477,10 +457,9 @@ impl PrivateWorkerClient {
             match self.process.try_lock() {
                 Ok(process) => return Some(process),
                 Err(TryLockError::Poisoned(error)) => return Some(error.into_inner()),
-                Err(TryLockError::WouldBlock) => std::thread::sleep(
-                    Duration::from_millis(5)
-                        .min(deadline.saturating_duration_since(Instant::now())),
-                ),
+                Err(TryLockError::WouldBlock) => {
+                    std::thread::sleep(Duration::from_millis(5).min(deadline.saturating_duration_since(Instant::now())))
+                }
             }
         }
     }
@@ -494,9 +473,7 @@ impl PrivateWorkerClient {
         // the caller's deadline expires or its last client reference is dropped.
         // Never hold the request/pipe lock while waiting to acquire this owner.
         if let Err(error) = self.spawn_cleanup_thread(move || {
-            let mut child = child
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let mut child = child.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             if !matches!(child.try_wait(), Ok(Some(_))) {
                 let _ = child.kill();
                 let _ = child.wait();
@@ -508,10 +485,7 @@ impl PrivateWorkerClient {
             // Request I/O never holds this lock across a pipe read or write,
             // so this cannot wait behind a blocked pipe.
             {
-                let mut child = self
-                    .child
-                    .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                let mut child = self.child.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
                 if !matches!(child.try_wait(), Ok(Some(_))) {
                     let _ = child.kill();
                     let _ = child.try_wait();
@@ -530,9 +504,7 @@ impl PrivateWorkerClient {
     fn spawn_cleanup_thread(&self, body: impl FnOnce() + Send + 'static) -> std::io::Result<()> {
         #[cfg(test)]
         if self.fail_cleanup_spawn.load(Ordering::Acquire) {
-            return Err(std::io::Error::other(
-                "injected cleanup-thread spawn failure",
-            ));
+            return Err(std::io::Error::other("injected cleanup-thread spawn failure"));
         }
         std::thread::Builder::new()
             .name("cua-private-worker-cleanup".into())
@@ -540,11 +512,7 @@ impl PrivateWorkerClient {
             .map(drop)
     }
 
-    fn shutdown_sync_until(
-        &self,
-        deadline: Instant,
-        transmission: &AtomicU8,
-    ) -> Result<(), DriverError> {
+    fn shutdown_sync_until(&self, deadline: Instant, transmission: &AtomicU8) -> Result<(), DriverError> {
         let response = self.request_with_deadline(
             ChannelRequest {
                 protocol_version: PRIVATE_WORKER_PROTOCOL_VERSION,
@@ -578,10 +546,9 @@ impl PrivateWorkerClient {
                     process.stopped = true;
                     return Ok(());
                 }
-                Ok(None) if Instant::now() < deadline => std::thread::sleep(
-                    Duration::from_millis(5)
-                        .min(deadline.saturating_duration_since(Instant::now())),
-                ),
+                Ok(None) if Instant::now() < deadline => {
+                    std::thread::sleep(Duration::from_millis(5).min(deadline.saturating_duration_since(Instant::now())))
+                }
                 Ok(None) => {
                     self.schedule_cleanup()?;
                     return Err(Self::shutdown_deadline_error(true));
@@ -605,13 +572,11 @@ impl PrivateWorkerClient {
     ) -> Result<Value, DriverError> {
         let client = self.clone();
         let operation = operation.to_owned();
-        tokio::task::spawn_blocking(move || {
-            client.request_sync(&operation, name, arguments, session_handle)
-        })
-        .await
-        .map_err(|error| DriverError::Worker {
-            reason: format!("join private worker request: {error}"),
-        })?
+        tokio::task::spawn_blocking(move || client.request_sync(&operation, name, arguments, session_handle))
+            .await
+            .map_err(|error| DriverError::Worker {
+                reason: format!("join private worker request: {error}"),
+            })?
     }
 
     fn request_sync(
@@ -644,11 +609,7 @@ impl PrivateWorkerClient {
         )
     }
 
-    fn request_with_timeout(
-        &self,
-        request: ChannelRequest,
-        timeout: Duration,
-    ) -> Result<Value, DriverError> {
+    fn request_with_timeout(&self, request: ChannelRequest, timeout: Duration) -> Result<Value, DriverError> {
         self.request_with_deadline(request, timeout, None)
     }
 
@@ -674,15 +635,7 @@ impl PrivateWorkerClient {
         if process.stopped {
             return Err(DriverError::Shutdown);
         }
-        if process
-            .child
-            .lock()
-            .unwrap()
-            .try_wait()
-            .ok()
-            .flatten()
-            .is_some()
-        {
+        if process.child.lock().unwrap().try_wait().ok().flatten().is_some() {
             process.stopped = true;
             return Err(DriverError::ActionInterrupted {
                 completion: ActionCompletion::NotStarted,
@@ -843,9 +796,7 @@ pub(crate) fn validate_worker_options(
             .any(|character| character.is_control() || character.is_whitespace())
     {
         return Err(DriverError::Configuration {
-            reason:
-                "private worker host_bundle_id must be 1-255 non-whitespace, non-control characters"
-                    .into(),
+            reason: "private worker host_bundle_id must be 1-255 non-whitespace, non-control characters".into(),
         });
     }
     let startup_timeout_ms = startup_timeout_ms.unwrap_or(DEFAULT_STARTUP_TIMEOUT_MS);

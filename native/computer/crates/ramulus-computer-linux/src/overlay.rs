@@ -63,8 +63,8 @@ use crate::routes::{LinuxOverlay as _, Outcome, OverlayRoute};
 #[cfg(target_os = "linux")]
 use ramulus_computer_overlay::ZOrderEnforcer;
 use ramulus_computer_overlay::{
-    CursorConfig, CursorKey, KeyedOverlayCommand, MsgOutcome, OverlayCommand, OverlayMsg,
-    RenderEntry, RenderStateCore, ScreenFrame,
+    CursorConfig, CursorKey, KeyedOverlayCommand, MsgOutcome, OverlayCommand, OverlayMsg, RenderEntry, RenderStateCore,
+    ScreenFrame,
 };
 
 // ── Global channel ────────────────────────────────────────────────────────
@@ -78,11 +78,9 @@ static RENDER: Mutex<Option<RenderMap>> = Mutex::new(None);
 /// owner keeps its bounded maintenance waits.
 #[cfg(target_os = "linux")]
 static X11_WAKE_FD: OnceLock<std::os::fd::OwnedFd> = OnceLock::new();
-static ARRIVAL_TX: Mutex<Option<HashMap<CursorKey, tokio::sync::oneshot::Sender<()>>>> =
-    Mutex::new(None);
+static ARRIVAL_TX: Mutex<Option<HashMap<CursorKey, tokio::sync::oneshot::Sender<()>>>> = Mutex::new(None);
 #[cfg(all(test, target_os = "linux"))]
-static X11_RANDR_REPAIR_COUNT: std::sync::atomic::AtomicUsize =
-    std::sync::atomic::AtomicUsize::new(0);
+static X11_RANDR_REPAIR_COUNT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 
 fn arrival_register(key: CursorKey, tx: tokio::sync::oneshot::Sender<()>) {
     let mut guard = ARRIVAL_TX.lock().unwrap();
@@ -127,10 +125,7 @@ fn clear_arrivals(arrivals: &mut Option<HashMap<CursorKey, tokio::sync::oneshot:
     }
 }
 
-fn try_send_x11_message(
-    sender: Option<&std::sync::mpsc::SyncSender<OverlayMsg>>,
-    msg: OverlayMsg,
-) -> bool {
+fn try_send_x11_message(sender: Option<&std::sync::mpsc::SyncSender<OverlayMsg>>, msg: OverlayMsg) -> bool {
     let sent = sender.is_some_and(|tx| tx.try_send(msg).is_ok());
     if sent {
         notify_x11_owner();
@@ -221,8 +216,9 @@ pub(crate) fn wayland_capture_limitation() -> Option<String> {
         }
         let backend = match WAYLAND_OVERLAY_BACKEND.get() {
             Some(WaylandOverlayBackend::LayerShell) => "layer-shell surface",
-            Some(WaylandOverlayBackend::SemanticShellHelper)
-            | Some(WaylandOverlayBackend::LegacyShellHelper) => "GNOME Shell helper",
+            Some(WaylandOverlayBackend::SemanticShellHelper) | Some(WaylandOverlayBackend::LegacyShellHelper) => {
+                "GNOME Shell helper"
+            }
             Some(WaylandOverlayBackend::None) | None => return None,
         };
         Some(format!(
@@ -373,9 +369,7 @@ pub fn init(cfg: CursorConfig) {
         |event: ramulus_computer_core::cursor_events::CursorEvent| {
             use ramulus_computer_core::cursor_events::{CursorEvent, CursorEventPhase};
             let (session, cmd) = match event {
-                CursorEvent::SetSessionLabel { session, label } => {
-                    (session, OverlayCommand::SetSessionLabel(label))
-                }
+                CursorEvent::SetSessionLabel { session, label } => (session, OverlayCommand::SetSessionLabel(label)),
                 CursorEvent::Action {
                     session,
                     phase: CursorEventPhase::Begin,
@@ -400,12 +394,8 @@ pub fn init(cfg: CursorConfig) {
                         reduced_motion: selection.reduced_motion,
                     },
                 ),
-                CursorEvent::KeyCombo { session, keys } => {
-                    (session, OverlayCommand::ShowKeyCombo(keys))
-                }
-                CursorEvent::SelectMotion { session, motion } => {
-                    (session, OverlayCommand::ApplyMotion(motion))
-                }
+                CursorEvent::KeyCombo { session, keys } => (session, OverlayCommand::ShowKeyCombo(keys)),
+                CursorEvent::SelectMotion { session, motion } => (session, OverlayCommand::ApplyMotion(motion)),
                 CursorEvent::SetSessionLabelVisible { session, visible } => {
                     (session, OverlayCommand::SetSessionLabelVisible(visible))
                 }
@@ -491,8 +481,7 @@ fn wayland_arrival_budget(glide_duration_ms: f64) -> Duration {
 /// owns it, only that session's end hides it, and it hides after the shared
 /// agent idle timeout (the helper has no idle fade of its own).
 #[cfg(target_os = "linux")]
-static SHELL_HELPER_SURFACE: Mutex<Option<ramulus_computer_core::agent_cursor::SharedCursorSurface>> =
-    Mutex::new(None);
+static SHELL_HELPER_SURFACE: Mutex<Option<ramulus_computer_core::agent_cursor::SharedCursorSurface>> = Mutex::new(None);
 #[cfg(target_os = "linux")]
 static SHELL_HELPER_IDLE: std::sync::Condvar = std::sync::Condvar::new();
 
@@ -504,10 +493,7 @@ fn shell_helper_surface_event(msg: &OverlayMsg, now: Instant) -> bool {
     let mut guard = SHELL_HELPER_SURFACE.lock().unwrap();
     let surface = guard.get_or_insert_with(SharedCursorSurface::new);
     let reach = match msg {
-        OverlayMsg::Cmd(command) => matches!(
-            surface.on_command(&command.key, now),
-            SharedSurfaceAction::Draw { .. }
-        ),
+        OverlayMsg::Cmd(command) => matches!(surface.on_command(&command.key, now), SharedSurfaceAction::Draw { .. }),
         OverlayMsg::Remove(key) => surface.on_session_end(key) == SharedSurfaceAction::Hide,
         OverlayMsg::Revive(key) => {
             surface.on_session_revive(key);
@@ -532,9 +518,7 @@ fn start_shell_helper_idle_watch() {
         let spawned = std::thread::Builder::new()
             .name("cua-shell-cursor-idle".into())
             .spawn(|| {
-                use ramulus_computer_core::agent_cursor::{
-                    SharedSurfaceAction, AGENT_CURSOR_IDLE_TIMEOUT,
-                };
+                use ramulus_computer_core::agent_cursor::{SharedSurfaceAction, AGENT_CURSOR_IDLE_TIMEOUT};
                 let mut guard = SHELL_HELPER_SURFACE.lock().unwrap();
                 loop {
                     let deadline = guard
@@ -548,8 +532,7 @@ fn start_shell_helper_idle_watch() {
                         }
                     };
                     let hide = guard.as_mut().is_some_and(|surface| {
-                        surface.poll_idle(Instant::now(), AGENT_CURSOR_IDLE_TIMEOUT)
-                            == SharedSurfaceAction::Hide
+                        surface.poll_idle(Instant::now(), AGENT_CURSOR_IDLE_TIMEOUT) == SharedSurfaceAction::Hide
                     });
                     if hide {
                         drop(guard);
@@ -729,14 +712,10 @@ fn dispatch_wayland_overlay_message(backend: WaylandOverlayBackend, msg: &Overla
             let poses = (semantic && shell_helper_plays_poses()).then(|| {
                 // Read the launch template before taking the pose lock.
                 let uninitialised = SHELL_HELPER_POSES.lock().unwrap().is_none();
-                let template = uninitialised
-                    .then(|| read_render(|map| map.template.clone()))
-                    .flatten();
+                let template = uninitialised.then(|| read_render(|map| map.template.clone())).flatten();
                 let mut guard = SHELL_HELPER_POSES.lock().unwrap();
                 let poses = guard.get_or_insert_with(|| ShellHelperPoses {
-                    model: ramulus_computer_overlay::pose_stream::PoseModel::new(
-                        template.unwrap_or_default(),
-                    ),
+                    model: ramulus_computer_overlay::pose_stream::PoseModel::new(template.unwrap_or_default()),
                     look_sent: None,
                 });
                 shell_helper_pose_update(poses, msg, reach, now)
@@ -765,9 +744,7 @@ fn dispatch_wayland_overlay_message(backend: WaylandOverlayBackend, msg: &Overla
             }
             poses
                 .and_then(|update| update.arrival)
-                .is_some_and(|(wait, seq)| {
-                    schedule_shell_helper_arrival(command.key.clone(), wait, seq)
-                })
+                .is_some_and(|(wait, seq)| schedule_shell_helper_arrival(command.key.clone(), wait, seq))
         }
         WaylandOverlayBackend::LayerShell => crate::wayland::overlay::forward(msg),
         WaylandOverlayBackend::None => false,
@@ -877,12 +854,7 @@ fn seed_start_if_unplaced(key: &CursorKey, target_x: f64, target_y: f64) -> bool
     let Some(map) = guard.as_mut() else {
         return false;
     };
-    let frame = ScreenFrame::new(
-        0.0,
-        0.0,
-        f64::from(map.platform.scr_w),
-        f64::from(map.platform.scr_h),
-    );
+    let frame = ScreenFrame::new(0.0, 0.0, f64::from(map.platform.scr_w), f64::from(map.platform.scr_h));
     map.seed_start_if_unplaced(key, target_x, target_y, Some(frame))
 }
 
@@ -893,12 +865,7 @@ pub async fn animate_cursor_to_for(key: CursorKey, x: f64, y: f64) {
 /// [`animate_cursor_to_for`] with the targeted element's screen rect
 /// `[x, y, width, height]` in the same space as `x`/`y`, so motion styles can
 /// use Fitts timing and highlight the target. `None` for pixel actions.
-pub async fn animate_cursor_to_target_for(
-    key: CursorKey,
-    x: f64,
-    y: f64,
-    target: Option<[f64; 4]>,
-) {
+pub async fn animate_cursor_to_target_for(key: CursorKey, x: f64, y: f64, target: Option<[f64; 4]>) {
     if !draws_cursor(&key) {
         return;
     }
@@ -1118,9 +1085,7 @@ fn apply_messages_after_wake(
     // For a parked wake, advance pre-existing quiescent state before commands
     // mutate it. This preserves each cursor's independent idle clock while
     // ensuring newly commanded animations render their initial frame at dt=0.
-    let arrived = parked_elapsed
-        .map(|dt| map.tick_all(dt))
-        .unwrap_or_default();
+    let arrived = parked_elapsed.map(|dt| map.tick_all(dt)).unwrap_or_default();
     let mut had_msg = false;
     if let Some(msg) = first_msg {
         had_msg = true;
@@ -1148,8 +1113,7 @@ fn process_render_wake(
     // wakes retain their existing apply-then-tick ordering; pre-ticking those
     // could fire an old path's arrival waiter after a replacement is registered.
     let parked_wake = first_msg.is_some() || maintenance_timeout;
-    let (mut arrived, had_msg) =
-        apply_messages_after_wake(map, first_msg, rx, parked_wake.then_some(elapsed_dt));
+    let (mut arrived, had_msg) = apply_messages_after_wake(map, first_msg, rx, parked_wake.then_some(elapsed_dt));
     if !parked_wake && (frame_tick_needed || had_msg) {
         arrived.extend(map.tick_all(elapsed_dt.min(0.05)));
     }
@@ -1174,8 +1138,7 @@ fn next_maintenance_deadline(
     x11_event_poll_interval: Duration,
     x11_events_wake: bool,
 ) -> Option<Instant> {
-    let mut deadline =
-        (z_order_tick_needed || !x11_events_wake).then(|| last_tick + x11_event_poll_interval);
+    let mut deadline = (z_order_tick_needed || !x11_events_wake).then(|| last_tick + x11_event_poll_interval);
     let mut earliest = |at: Instant| {
         deadline = Some(deadline.map_or(at, |d| d.min(at)));
     };
@@ -1231,8 +1194,7 @@ fn wait_for_overlay_work(
     }
 
     let Some(fds) = fds else {
-        let deadline =
-            maintenance_deadline.unwrap_or_else(|| Instant::now() + X11_EVENT_POLL_INTERVAL);
+        let deadline = maintenance_deadline.unwrap_or_else(|| Instant::now() + X11_EVENT_POLL_INTERVAL);
         let timeout = deadline.saturating_duration_since(Instant::now());
         return match rx.recv_timeout(timeout) {
             Ok(msg) => OverlayWake::Message(msg),
@@ -1319,10 +1281,7 @@ fn recoverable_x11_z_order_error(error: &x11rb::x11_utils::X11Error, overlay_win
 #[cfg(target_os = "linux")]
 /// Return `Ok(true)` for display changes, `Ok(false)` for unrelated or safely
 /// recoverable events, and `Err` for protocol failures that disable the overlay.
-fn classify_x11_overlay_event(
-    event: &x11rb::protocol::Event,
-    overlay_win: u32,
-) -> anyhow::Result<bool> {
+fn classify_x11_overlay_event(event: &x11rb::protocol::Event, overlay_win: u32) -> anyhow::Result<bool> {
     match event {
         // The pinned target can disappear (BadWindow) or be reparented under a
         // WM frame (BadMatch) after the synchronous probe in
@@ -1332,9 +1291,7 @@ fn classify_x11_overlay_event(
         // ConfigureWindow path is checked synchronously, so a non-overlay bad
         // value is the stale sibling and is safe to retry with fresh state on
         // the next eligible z-order reassertion.
-        x11rb::protocol::Event::Error(error)
-            if recoverable_x11_z_order_error(error, overlay_win) =>
-        {
+        x11rb::protocol::Event::Error(error) if recoverable_x11_z_order_error(error, overlay_win) => {
             tracing::debug!(
                 stale_target = error.bad_value,
                 "X11 overlay z-order sibling went stale during reassertion"
@@ -1344,8 +1301,7 @@ fn classify_x11_overlay_event(
         x11rb::protocol::Event::Error(error) => {
             anyhow::bail!("X11 server rejected an overlay request: {error:?}")
         }
-        x11rb::protocol::Event::RandrScreenChangeNotify(_)
-        | x11rb::protocol::Event::RandrNotify(_) => Ok(true),
+        x11rb::protocol::Event::RandrScreenChangeNotify(_) | x11rb::protocol::Event::RandrNotify(_) => Ok(true),
         _ => Ok(false),
     }
 }
@@ -1357,10 +1313,7 @@ fn update_render_map_geometry(map: &mut RenderMap, width: u16, height: u16) {
 }
 
 #[cfg(target_os = "linux")]
-fn drain_x11_overlay_events(
-    conn: &impl x11rb::connection::Connection,
-    overlay_win: u32,
-) -> anyhow::Result<bool> {
+fn drain_x11_overlay_events(conn: &impl x11rb::connection::Connection, overlay_win: u32) -> anyhow::Result<bool> {
     let mut display_changed = false;
     while let Some(event) = conn.poll_for_event()? {
         display_changed |= classify_x11_overlay_event(&event, overlay_win)?;
@@ -1369,24 +1322,17 @@ fn drain_x11_overlay_events(
 }
 
 #[cfg(target_os = "linux")]
-fn subscribe_x11_display_changes(
-    conn: &impl x11rb::connection::Connection,
-    root: u32,
-) -> anyhow::Result<()> {
+fn subscribe_x11_display_changes(conn: &impl x11rb::connection::Connection, root: u32) -> anyhow::Result<()> {
     use x11rb::protocol::randr::{ConnectionExt as RandrConnectionExt, NotifyMask};
 
-    let notify_mask =
-        NotifyMask::SCREEN_CHANGE | NotifyMask::CRTC_CHANGE | NotifyMask::OUTPUT_CHANGE;
+    let notify_mask = NotifyMask::SCREEN_CHANGE | NotifyMask::CRTC_CHANGE | NotifyMask::OUTPUT_CHANGE;
     conn.randr_select_input(root, notify_mask)?.check()?;
     conn.flush()?;
     Ok(())
 }
 
 #[cfg(target_os = "linux")]
-fn current_x11_root_geometry(
-    conn: &impl x11rb::connection::Connection,
-    root: u32,
-) -> anyhow::Result<(u16, u16)> {
+fn current_x11_root_geometry(conn: &impl x11rb::connection::Connection, root: u32) -> anyhow::Result<(u16, u16)> {
     use x11rb::protocol::xproto::ConnectionExt as XprotoConnectionExt;
 
     let geometry = conn.get_geometry(root)?.reply()?;
@@ -1407,24 +1353,14 @@ fn prepare_x11_overlay_geometry(
     height: u16,
 ) -> anyhow::Result<()> {
     use x11rb::protocol::shape::{ConnectionExt as ShapeConnectionExt, SK, SO};
-    use x11rb::protocol::xproto::{
-        ClipOrdering, ConfigureWindowAux, ConnectionExt as XprotoConnectionExt,
-    };
+    use x11rb::protocol::xproto::{ClipOrdering, ConfigureWindowAux, ConnectionExt as XprotoConnectionExt};
 
     // Hide the backing window before resizing it. If the server reset or
     // invalidated an old bounding shape during RandR reconfiguration, this
     // prevents a zero-filled full-root frame from becoming visible between the
     // ConfigureWindow request and the next cursor-local paint.
-    conn.shape_rectangles(
-        SO::SET,
-        SK::BOUNDING,
-        ClipOrdering::UNSORTED,
-        win,
-        0,
-        0,
-        &[],
-    )?
-    .check()?;
+    conn.shape_rectangles(SO::SET, SK::BOUNDING, ClipOrdering::UNSORTED, win, 0, 0, &[])?
+        .check()?;
     clear_x11_overlay_input_shape(conn, win)?;
     conn.configure_window(
         win,
@@ -1440,10 +1376,7 @@ fn prepare_x11_overlay_geometry(
 }
 
 #[cfg(target_os = "linux")]
-fn clear_x11_overlay_input_shape(
-    conn: &impl x11rb::connection::Connection,
-    win: u32,
-) -> anyhow::Result<()> {
+fn clear_x11_overlay_input_shape(conn: &impl x11rb::connection::Connection, win: u32) -> anyhow::Result<()> {
     use x11rb::protocol::shape::{ConnectionExt as ShapeConnectionExt, SK, SO};
     use x11rb::protocol::xproto::ClipOrdering;
 
@@ -1453,10 +1386,7 @@ fn clear_x11_overlay_input_shape(
 }
 
 #[cfg(target_os = "linux")]
-fn prepare_x11_overlay_with_empty_input(
-    conn: &impl x11rb::connection::Connection,
-    win: u32,
-) -> anyhow::Result<()> {
+fn prepare_x11_overlay_with_empty_input(conn: &impl x11rb::connection::Connection, win: u32) -> anyhow::Result<()> {
     use x11rb::protocol::shape::{ConnectionExt as ShapeConnectionExt, SK, SO};
     use x11rb::protocol::xproto::ClipOrdering;
 
@@ -1464,16 +1394,8 @@ fn prepare_x11_overlay_with_empty_input(
     // rejected, the full-root overlay must remain unmapped rather than falling
     // back to the server's default full-window input region.
     clear_x11_overlay_input_shape(conn, win)?;
-    conn.shape_rectangles(
-        SO::SET,
-        SK::BOUNDING,
-        ClipOrdering::UNSORTED,
-        win,
-        0,
-        0,
-        &[],
-    )?
-    .check()?;
+    conn.shape_rectangles(SO::SET, SK::BOUNDING, ClipOrdering::UNSORTED, win, 0, 0, &[])?
+        .check()?;
     conn.flush()?;
     Ok(())
 }
@@ -1538,13 +1460,7 @@ fn run_overlay_thread(cfg: CursorConfig, rx: std::sync::mpsc::Receiver<OverlayMs
     // convention.
     let title = format!("Cua.AgentCursorOverlay.{}", cfg.cursor_id);
     let mut screen_size = (scr_w as u16, scr_h as u16);
-    let mut overlay = match X11OverlayWindow::create(
-        &conn,
-        screen_num,
-        &title,
-        screen_size,
-        compositor_present,
-    ) {
+    let mut overlay = match X11OverlayWindow::create(&conn, screen_num, &title, screen_size, compositor_present) {
         Ok(overlay) => overlay,
         Err(e) => {
             tracing::warn!("X11 overlay: cannot create the overlay window; overlay disabled: {e}");
@@ -1618,15 +1534,11 @@ fn run_overlay_thread(cfg: CursorConfig, rx: std::sync::mpsc::Receiver<OverlayMs
             let geometry = match current_x11_root_geometry(&conn, root) {
                 Ok(geometry) => geometry,
                 Err(e) => {
-                    tracing::warn!(
-                        "X11 overlay root geometry refresh failed; disabling overlay: {e}"
-                    );
+                    tracing::warn!("X11 overlay root geometry refresh failed; disabling overlay: {e}");
                     break;
                 }
             };
-            if let Err(e) =
-                prepare_x11_overlay_geometry(&conn, overlay.target.win, geometry.0, geometry.1)
-            {
+            if let Err(e) = prepare_x11_overlay_geometry(&conn, overlay.target.win, geometry.0, geometry.1) {
                 tracing::warn!("X11 overlay geometry repair failed; disabling overlay: {e}");
                 break;
             }
@@ -1685,13 +1597,7 @@ fn run_overlay_thread(cfg: CursorConfig, rx: std::sync::mpsc::Receiver<OverlayMs
         // resting cursor keeps the old page under it (#6415). Replace the
         // window instead of painting the wrong policy into it.
         if overlay.built_for_compositor != compositor_present {
-            match X11OverlayWindow::create(
-                &conn,
-                screen_num,
-                &title,
-                screen_size,
-                compositor_present,
-            ) {
+            match X11OverlayWindow::create(&conn, screen_num, &title, screen_size, compositor_present) {
                 Ok(next) => {
                     std::mem::replace(&mut overlay, next).destroy(&conn);
                     backdrop = overlay.backdrop_cache();
@@ -1704,9 +1610,7 @@ fn run_overlay_thread(cfg: CursorConfig, rx: std::sync::mpsc::Receiver<OverlayMs
                     );
                 }
                 Err(e) => {
-                    tracing::warn!(
-                        "X11 overlay: cannot recreate the overlay window; overlay disabled: {e}"
-                    );
+                    tracing::warn!("X11 overlay: cannot recreate the overlay window; overlay disabled: {e}");
                     break;
                 }
             }
@@ -1736,14 +1640,8 @@ fn run_overlay_thread(cfg: CursorConfig, rx: std::sync::mpsc::Receiver<OverlayMs
                 if let Some((width, height)) = screen_geometry {
                     update_render_map_geometry(map, width, height);
                 }
-                let (arrived, had_msg) = process_render_wake(
-                    map,
-                    first_msg,
-                    rx,
-                    elapsed_dt,
-                    maintenance_timeout,
-                    frame_tick_needed,
-                );
+                let (arrived, had_msg) =
+                    process_render_wake(map, first_msg, rx, elapsed_dt, maintenance_timeout, frame_tick_needed);
                 set_x11_effects_capable(map, overlay.built_for_compositor);
                 let mut hover_changed = false;
                 for rs in map.cursors.values_mut() {
@@ -1986,11 +1884,7 @@ struct X11ZOrderEnforcer<'a, C: x11rb::connection::Connection> {
 /// sibling. Returns `None` for a dead window or a chain that never reaches
 /// the root (also proving liveness, replacing a separate attribute probe).
 #[cfg(target_os = "linux")]
-fn resolve_x11_root_child(
-    conn: &impl x11rb::connection::Connection,
-    root: u32,
-    xid: u32,
-) -> Option<u32> {
+fn resolve_x11_root_child(conn: &impl x11rb::connection::Connection, root: u32, xid: u32) -> Option<u32> {
     use x11rb::protocol::xproto::ConnectionExt as XprotoConnectionExt;
     let mut current = xid;
     // A parent chain deeper than this is not a plausible WM frame tree.
@@ -2010,9 +1904,7 @@ fn resolve_x11_root_child(
 #[cfg(target_os = "linux")]
 impl<'a, C: x11rb::connection::Connection> ZOrderEnforcer for X11ZOrderEnforcer<'a, C> {
     fn reassert(&self, target: Option<u64>) {
-        use x11rb::protocol::xproto::{
-            ConfigureWindowAux, ConnectionExt as XprotoConnectionExt, StackMode,
-        };
+        use x11rb::protocol::xproto::{ConfigureWindowAux, ConnectionExt as XprotoConnectionExt, StackMode};
 
         // A stale `target` (window gone) still falls back to the `None`
         // behavior — top of the normal stack, no sibling — which the
@@ -2022,8 +1914,7 @@ impl<'a, C: x11rb::connection::Connection> ZOrderEnforcer for X11ZOrderEnforcer<
         // skipping the intended z-reassertion. Resolving the root-child ancestor both
         // probes liveness and yields the only sibling the server will
         // accept under a reparenting WM (see resolve_x11_root_child).
-        let target_live =
-            target.and_then(|xid| resolve_x11_root_child(self.conn, self.root, xid as u32));
+        let target_live = target.and_then(|xid| resolve_x11_root_child(self.conn, self.root, xid as u32));
         let aux = if let Some(target_xid) = target_live {
             // Place overlay just above the pinned window's top-level frame.
             ConfigureWindowAux::new()
@@ -2170,8 +2061,8 @@ impl X11OverlayWindow {
         compositor_present: bool,
     ) -> anyhow::Result<Self> {
         use x11rb::protocol::xproto::{
-            AtomEnum, ColormapAlloc, ConnectionExt as XprotoConnectionExt, CreateGCAux,
-            CreateWindowAux, EventMask, PropMode, WindowClass,
+            AtomEnum, ColormapAlloc, ConnectionExt as XprotoConnectionExt, CreateGCAux, CreateWindowAux, EventMask,
+            PropMode, WindowClass,
         };
         use x11rb::wrapper::ConnectionExt as WrapperConnectionExt;
 
@@ -2192,8 +2083,7 @@ impl X11OverlayWindow {
         // the visual chosen above: `resolve_backdrop` stops treating a
         // readback mismatch as proof of a repaint.
         let readback_untrusted =
-            !x11_visual_readback_reliable(conn, root, visual_id, depth, colormap_id, scr_w, scr_h)
-                .unwrap_or(false);
+            !x11_visual_readback_reliable(conn, root, visual_id, depth, colormap_id, scr_w, scr_h).unwrap_or(false);
         if readback_untrusted {
             tracing::warn!(
                 "X11 overlay: root reads cannot see this window's own pixels; \
@@ -2455,9 +2345,7 @@ fn clip_to_tile(
 
 /// Tile-local half-open bounding box of a shape, or `None` when it is empty.
 #[cfg(target_os = "linux")]
-fn shape_bounding_box(
-    shape: &[x11rb::protocol::xproto::Rectangle],
-) -> Option<(usize, usize, usize, usize)> {
+fn shape_bounding_box(shape: &[x11rb::protocol::xproto::Rectangle]) -> Option<(usize, usize, usize, usize)> {
     let mut bbox: Option<(usize, usize, usize, usize)> = None;
     for rect in shape {
         if rect.width == 0 || rect.height == 0 {
@@ -2479,11 +2367,7 @@ fn shape_bounding_box(
 /// the painted bounding box is ever consulted later, so save-unders store that
 /// instead of the whole tile.
 #[cfg(target_os = "linux")]
-fn crop_tile_pixels(
-    pixels: &[u8],
-    tile_width: usize,
-    (x0, y0, x1, y1): (usize, usize, usize, usize),
-) -> Vec<u8> {
+fn crop_tile_pixels(pixels: &[u8], tile_width: usize, (x0, y0, x1, y1): (usize, usize, usize, usize)) -> Vec<u8> {
     let mut out = Vec::with_capacity((x1 - x0) * (y1 - y0) * 4);
     for row in y0..y1 {
         let start = (row * tile_width + x0) * 4;
@@ -2630,9 +2514,7 @@ impl X11BackdropCache {
 
     /// The frame on screen now, if the last paint recorded one.
     fn on_screen_frame(&self) -> Option<&X11BackdropFrame> {
-        self.frames
-            .front()
-            .filter(|frame| frame.vacated_at.is_none())
+        self.frames.front().filter(|frame| frame.vacated_at.is_none())
     }
 
     fn record_frame(
@@ -2667,12 +2549,7 @@ impl X11BackdropCache {
     ///
     /// Returns `None` when a painted pixel has no save-under at all, so callers
     /// fail closed instead of compositing against pixels that may be our own.
-    fn resolve_backdrop(
-        &self,
-        now: Instant,
-        bounds: X11TileBounds,
-        fresh: &[u8],
-    ) -> Option<Vec<u8>> {
+    fn resolve_backdrop(&self, now: Instant, bounds: X11TileBounds, fresh: &[u8]) -> Option<Vec<u8>> {
         if self.disabled {
             return None;
         }
@@ -2711,9 +2588,7 @@ impl X11BackdropCache {
                 }
                 painted = Some(match painted {
                     None => clip,
-                    Some((px0, py0, px1, py1)) => {
-                        (px0.min(x0), py0.min(y0), px1.max(x1), py1.max(y1))
-                    }
+                    Some((px0, py0, px1, py1)) => (px0.min(x0), py0.min(y0), px1.max(x1), py1.max(y1)),
                 });
             }
             let Some((bx0, by0, bx1, by1)) = painted else {
@@ -2755,9 +2630,7 @@ impl X11BackdropCache {
                         // repainted — so the save-under is served regardless.
                         // The cost is that a genuine repaint under the cursor
                         // goes unnoticed until the save-under expires.
-                        if self.readback_untrusted
-                            || fresh[dst..dst + 3] == saved.uploaded[src..src + 3]
-                        {
+                        if self.readback_untrusted || fresh[dst..dst + 3] == saved.uploaded[src..src + 3] {
                             out[dst..dst + 4].copy_from_slice(&saved.under[src..src + 4]);
                         }
                         decided[index] = true;
@@ -2789,11 +2662,7 @@ impl X11BackdropCache {
 }
 
 #[cfg(target_os = "linux")]
-fn cursor_tile_bounds(
-    core: &RenderStateCore,
-    screen_width: u32,
-    screen_height: u32,
-) -> Option<X11TileBounds> {
+fn cursor_tile_bounds(core: &RenderStateCore, screen_width: u32, screen_height: u32) -> Option<X11TileBounds> {
     cursor_tile_bounds_with_effects(core, screen_width, screen_height, core.effect_bounds())
 }
 
@@ -2827,12 +2696,7 @@ fn cursor_tile_bounds_with_effects(
     let bottom = (core.pos.1 + X11_CURSOR_TILE_MARGIN).ceil() as i32;
     let (left, top, right, bottom) = match effect {
         Some([x, y, w, h])
-            if x.is_finite()
-                && y.is_finite()
-                && w.is_finite()
-                && h.is_finite()
-                && w > 0.0
-                && h > 0.0 =>
+            if x.is_finite() && y.is_finite() && w.is_finite() && h.is_finite() && w > 0.0 && h > 0.0 =>
         {
             // Clamp before the cast so an off-screen effect cannot saturate
             // into a bogus union.
@@ -3002,8 +2866,8 @@ fn x11_visual_readback_reliable(
 ) -> anyhow::Result<bool> {
     use x11rb::protocol::shape::{ConnectionExt as ShapeConnectionExt, SK, SO};
     use x11rb::protocol::xproto::{
-        ClipOrdering, ConnectionExt as XprotoConnectionExt, CreateGCAux, CreateWindowAux,
-        EventMask, ImageFormat, Rectangle, WindowClass,
+        ClipOrdering, ConnectionExt as XprotoConnectionExt, CreateGCAux, CreateWindowAux, EventMask, ImageFormat,
+        Rectangle, WindowClass,
     };
 
     const PROBE_WIDTH: u16 = 4;
@@ -3084,8 +2948,10 @@ fn x11_visual_readback_reliable(
             matches!(reply.depth, 24 | 32)
                 && reply.data.len() == uploaded.len()
                 && uploaded
-                    .chunks_exact(4)
-                    .zip(reply.data.chunks_exact(4))
+                    .as_chunks::<4>()
+                    .0
+                    .iter()
+                    .zip(reply.data.as_chunks::<4>().0.iter())
                     .all(|(ours, live)| ours[..3] == live[..3])
         };
         for pause in [None, Some(Duration::from_millis(80))] {
@@ -3113,12 +2979,7 @@ fn x11_visual_readback_reliable(
 /// A composited tile: its bounds, the opaque pixels to upload, the tile-local
 /// visible shape, and the backdrop they were blended over.
 #[cfg(target_os = "linux")]
-type X11CompositedTile = (
-    X11TileBounds,
-    Vec<u8>,
-    Vec<x11rb::protocol::xproto::Rectangle>,
-    Vec<u8>,
-);
+type X11CompositedTile = (X11TileBounds, Vec<u8>, Vec<x11rb::protocol::xproto::Rectangle>, Vec<u8>);
 
 /// Compose every tile of a frame, or none of it.
 #[cfg(target_os = "linux")]
@@ -3155,15 +3016,7 @@ fn blank_x11_overlay_shape(
     target.full_shape.set(false);
     target.drawn.borrow_mut().clear();
 
-    let cookie = conn.shape_rectangles(
-        SO::SET,
-        SK::BOUNDING,
-        ClipOrdering::UNSORTED,
-        target.win,
-        0,
-        0,
-        &[],
-    )?;
+    let cookie = conn.shape_rectangles(SO::SET, SK::BOUNDING, ClipOrdering::UNSORTED, target.win, 0, 0, &[])?;
     if checked_requests {
         cookie.check()?;
     }
@@ -3299,8 +3152,7 @@ fn paint_x11_tiles<C: x11rb::connection::Connection>(
     } else {
         None
     };
-    let (erase_shape, erase_payloads): (&[x11rb::protocol::xproto::Rectangle], Vec<_>) = match erase
-    {
+    let (erase_shape, erase_payloads): (&[x11rb::protocol::xproto::Rectangle], Vec<_>) = match erase {
         Some(frame) => (
             &frame.painted,
             frame
@@ -3318,22 +3170,13 @@ fn paint_x11_tiles<C: x11rb::connection::Connection>(
     let mut erase_buffers = Vec::with_capacity(erase_payloads.len());
     let mut back_buffers = Vec::with_capacity(payloads.len());
     let presented = (|| -> anyhow::Result<()> {
-        for (buffers, uploads) in [
-            (&mut erase_buffers, &erase_payloads),
-            (&mut back_buffers, &payloads),
-        ] {
+        for (buffers, uploads) in [(&mut erase_buffers, &erase_payloads), (&mut back_buffers, &payloads)] {
             for (bounds, bgra) in uploads {
                 if bounds.width == 0 || bounds.height == 0 {
                     continue;
                 }
                 let pixmap = conn.generate_id()?;
-                conn.create_pixmap(
-                    target.depth,
-                    pixmap,
-                    target.win,
-                    bounds.width,
-                    bounds.height,
-                )?;
+                conn.create_pixmap(target.depth, pixmap, target.win, bounds.width, bounds.height)?;
                 buffers.push((pixmap, *bounds));
                 conn.put_image(
                     ImageFormat::Z_PIXMAP,
@@ -3398,9 +3241,7 @@ fn present_composited_x11_frame<C: x11rb::connection::Connection>(
     checked_requests: bool,
 ) -> anyhow::Result<()> {
     use x11rb::protocol::shape::{ConnectionExt as ShapeConnectionExt, SK, SO};
-    use x11rb::protocol::xproto::{
-        ClipOrdering, ConnectionExt as XprotoConnectionExt, ImageFormat, Rectangle,
-    };
+    use x11rb::protocol::xproto::{ClipOrdering, ConnectionExt as XprotoConnectionExt, ImageFormat, Rectangle};
 
     let mut tiles = Vec::with_capacity(payloads.len());
     let result = (|| -> anyhow::Result<()> {
@@ -3409,13 +3250,7 @@ fn present_composited_x11_frame<C: x11rb::connection::Connection>(
                 continue;
             }
             let pixmap = conn.generate_id()?;
-            conn.create_pixmap(
-                target.depth,
-                pixmap,
-                target.win,
-                bounds.width,
-                bounds.height,
-            )?;
+            conn.create_pixmap(target.depth, pixmap, target.win, bounds.width, bounds.height)?;
             tiles.push((pixmap, *bounds));
             conn.put_image(
                 ImageFormat::Z_PIXMAP,
@@ -3468,14 +3303,7 @@ fn present_composited_x11_frame<C: x11rb::connection::Connection>(
             }
             // The window background is pixel 0, fully transparent.
             for rect in &previous {
-                cookies.push(conn.clear_area(
-                    false,
-                    target.win,
-                    rect.x,
-                    rect.y,
-                    rect.width,
-                    rect.height,
-                )?);
+                cookies.push(conn.clear_area(false, target.win, rect.x, rect.y, rect.width, rect.height)?);
             }
             for (pixmap, bounds) in &tiles {
                 cookies.push(conn.copy_area(
@@ -3543,15 +3371,7 @@ fn present_x11_frame<C: x11rb::connection::Connection>(
     use x11rb::protocol::xproto::{ClipOrdering, ConnectionExt as XprotoConnectionExt};
 
     let set_shape = |rects: &[x11rb::protocol::xproto::Rectangle]| {
-        conn.shape_rectangles(
-            SO::SET,
-            SK::BOUNDING,
-            ClipOrdering::UNSORTED,
-            target.win,
-            0,
-            0,
-            rects,
-        )
+        conn.shape_rectangles(SO::SET, SK::BOUNDING, ClipOrdering::UNSORTED, target.win, 0, 0, rects)
     };
     let copy = |(pixmap, bounds): &(u32, X11TileBounds)| {
         conn.copy_area(
@@ -3582,12 +3402,7 @@ fn present_x11_frame<C: x11rb::connection::Connection>(
             // Old and new together: the save-unders cover the old frame, the
             // tiles cover the new one (and, outside its shape, carry the
             // resolved desktop too).
-            let both: Vec<_> = frame
-                .erase_shape
-                .iter()
-                .chain(frame.shape)
-                .copied()
-                .collect();
+            let both: Vec<_> = frame.erase_shape.iter().chain(frame.shape).copied().collect();
             cookies.push(set_shape(&both)?);
         } else {
             cookies.push(set_shape(frame.shape)?);
@@ -3632,7 +3447,7 @@ fn present_x11_frame<C: x11rb::connection::Connection>(
 fn opaque_bgrx(pixels: &[u8], depth: u8) -> Vec<u8> {
     let mut out = pixels.to_vec();
     if depth == 32 {
-        for pixel in out.chunks_exact_mut(4) {
+        for pixel in out.as_chunks_mut::<4>().0 {
             pixel[3] = 255;
         }
     }
@@ -3677,9 +3492,7 @@ fn composited_bgra_and_visible_shape(
             let inverse = 255 - u32::from(alpha);
             // Premultiplied source over an opaque backdrop; the result is
             // opaque, so alpha carries no information the server has to blend.
-            let over = |source: u8, back: u8| {
-                source.saturating_add(((u32::from(back) * inverse + 127) / 255) as u8)
-            };
+            let over = |source: u8, back: u8| source.saturating_add(((u32::from(back) * inverse + 127) / 255) as u8);
             bgra.extend_from_slice(&[
                 over(pixel[2], under[0]),
                 over(pixel[1], under[1]),
@@ -3743,9 +3556,8 @@ fn bgra_and_visible_shape(
             if compositor_present || !visible {
                 bgra.extend_from_slice(&[pixel[2], pixel[1], pixel[0], alpha]);
             } else {
-                let unpremultiply = |channel: u8| {
-                    (((channel as u32 * 255) + (alpha as u32 / 2)) / alpha as u32).min(255) as u8
-                };
+                let unpremultiply =
+                    |channel: u8| (((channel as u32 * 255) + (alpha as u32 / 2)) / alpha as u32).min(255) as u8;
                 bgra.extend_from_slice(&[
                     unpremultiply(pixel[2]),
                     unpremultiply(pixel[1]),
@@ -3810,10 +3622,7 @@ mod tests {
         assert_eq!(wayland_arrival_budget(0.0), Duration::from_secs(3));
         assert_eq!(wayland_arrival_budget(400.0), Duration::from_millis(3_400));
         // Hostile motion settings cannot turn the wait into a stall.
-        assert_eq!(
-            wayland_arrival_budget(f64::INFINITY),
-            Duration::from_secs(3)
-        );
+        assert_eq!(wayland_arrival_budget(f64::INFINITY), Duration::from_secs(3));
         assert_eq!(wayland_arrival_budget(1.0e12), Duration::from_secs(8));
         assert_eq!(wayland_arrival_budget(-5.0), Duration::from_secs(3));
     }
@@ -3854,9 +3663,7 @@ mod tests {
         root: u32,
         expected_window: u32,
     ) -> anyhow::Result<()> {
-        use x11rb::protocol::xproto::{
-            BUTTON_PRESS_EVENT, BUTTON_RELEASE_EVENT, MOTION_NOTIFY_EVENT,
-        };
+        use x11rb::protocol::xproto::{BUTTON_PRESS_EVENT, BUTTON_RELEASE_EVENT, MOTION_NOTIFY_EVENT};
         use x11rb::protocol::xtest::ConnectionExt as XtestConnectionExt;
 
         drain_x11_test_events(conn)?;
@@ -3889,21 +3696,16 @@ mod tests {
 
     #[test]
     #[ignore = "requires a live X11 server with XTEST, Shape, and RandR (run under xvfb-run or XWayland)"]
-    fn x11_overlay_owner_stays_click_through_across_cursor_lifecycle_and_randr(
-    ) -> anyhow::Result<()> {
+    fn x11_overlay_owner_stays_click_through_across_cursor_lifecycle_and_randr() -> anyhow::Result<()> {
         use x11rb::connection::Connection;
         use x11rb::protocol::randr::ConnectionExt as RandrConnectionExt;
         use x11rb::protocol::shape::{ConnectionExt as ShapeConnectionExt, SK};
         use x11rb::protocol::xproto::{
-            AtomEnum, ConnectionExt as XprotoConnectionExt, CreateWindowAux, EventMask,
-            ImageFormat, MapState, Window, WindowClass,
+            AtomEnum, ConnectionExt as XprotoConnectionExt, CreateWindowAux, EventMask, ImageFormat, MapState, Window,
+            WindowClass,
         };
 
-        fn find_named_window(
-            conn: &impl Connection,
-            root: Window,
-            expected_name: &[u8],
-        ) -> anyhow::Result<Window> {
+        fn find_named_window(conn: &impl Connection, root: Window, expected_name: &[u8]) -> anyhow::Result<Window> {
             let deadline = Instant::now() + Duration::from_secs(3);
             while Instant::now() < deadline {
                 for window in conn.query_tree(root)?.reply()?.children {
@@ -3911,14 +3713,7 @@ mod tests {
                     // read (the overlay's startup readback probe is one), so a
                     // failed read is skipped, not fatal.
                     let Ok(name) = conn
-                        .get_property(
-                            false,
-                            window,
-                            AtomEnum::WM_NAME,
-                            AtomEnum::STRING,
-                            0,
-                            u32::MAX,
-                        )?
+                        .get_property(false, window, AtomEnum::WM_NAME, AtomEnum::STRING, 0, u32::MAX)?
                         .reply()
                     else {
                         continue;
@@ -3950,9 +3745,7 @@ mod tests {
                 } else {
                     MapState::VIEWABLE
                 };
-                if shape.rectangles.is_empty() == should_be_empty
-                    && attributes.map_state == expected_map_state
-                {
+                if shape.rectangles.is_empty() == should_be_empty && attributes.map_state == expected_map_state {
                     return Ok(());
                 }
                 std::thread::sleep(Duration::from_millis(10));
@@ -3980,9 +3773,8 @@ mod tests {
                 "overlay exposed {} ShapeInput rectangles during {phase}",
                 input.rectangles.len()
             );
-            assert_x11_button_press_target(conn, root, target).map_err(|error| {
-                anyhow::anyhow!("click delivery failed during {phase}: {error}")
-            })?;
+            assert_x11_button_press_target(conn, root, target)
+                .map_err(|error| anyhow::anyhow!("click delivery failed during {phase}: {error}"))?;
             eprintln!(
                 "{phase}: ShapeInput rectangles={}, click_target={target}",
                 input.rectangles.len()
@@ -4069,14 +3861,7 @@ mod tests {
             desktop_after, desktop_before,
             "idle overlay changed root capture pixels"
         );
-        assert_click_through(
-            &conn,
-            root,
-            overlay,
-            target,
-            "daemon startup",
-            MapState::UNMAPPED,
-        )?;
+        assert_click_through(&conn, root, overlay, target, "daemon startup", MapState::UNMAPPED)?;
 
         send_command(OverlayCommand::SetEnabled(true));
         send_command(OverlayCommand::SnapTo {
@@ -4085,14 +3870,7 @@ mod tests {
             heading_radians: None,
         });
         wait_for_bounding_shape(&conn, overlay, false, "cursor show")?;
-        assert_click_through(
-            &conn,
-            root,
-            overlay,
-            target,
-            "cursor show",
-            MapState::VIEWABLE,
-        )?;
+        assert_click_through(&conn, root, overlay, target, "cursor show", MapState::VIEWABLE)?;
 
         send_command(OverlayCommand::MoveTo {
             x: 240.0,
@@ -4102,25 +3880,11 @@ mod tests {
         });
         wait_for_cursor_move_from(160.0, 160.0, "cursor move")?;
         wait_for_bounding_shape(&conn, overlay, false, "cursor move")?;
-        assert_click_through(
-            &conn,
-            root,
-            overlay,
-            target,
-            "cursor move",
-            MapState::VIEWABLE,
-        )?;
+        assert_click_through(&conn, root, overlay, target, "cursor move", MapState::VIEWABLE)?;
 
         send_command(OverlayCommand::SetEnabled(false));
         wait_for_bounding_shape(&conn, overlay, true, "cursor hide")?;
-        assert_click_through(
-            &conn,
-            root,
-            overlay,
-            target,
-            "cursor hide",
-            MapState::UNMAPPED,
-        )?;
+        assert_click_through(&conn, root, overlay, target, "cursor hide", MapState::UNMAPPED)?;
 
         send_command(OverlayCommand::SetEnabled(true));
         send_command(OverlayCommand::SnapTo {
@@ -4164,14 +3928,7 @@ mod tests {
             geometry.width, geometry.height
         );
         wait_for_bounding_shape(&conn, overlay, false, "RandR repair")?;
-        assert_click_through(
-            &conn,
-            root,
-            overlay,
-            target,
-            "RandR repair",
-            MapState::VIEWABLE,
-        )?;
+        assert_click_through(&conn, root, overlay, target, "RandR repair", MapState::VIEWABLE)?;
 
         // Hidden, the owner parks with no maintenance deadline; the RandR
         // event on its X socket alone must wake it for the repair.
@@ -4196,14 +3953,7 @@ mod tests {
             );
             std::thread::sleep(Duration::from_millis(10));
         }
-        assert_click_through(
-            &conn,
-            root,
-            overlay,
-            target,
-            "parked RandR repair",
-            MapState::UNMAPPED,
-        )?;
+        assert_click_through(&conn, root, overlay, target, "parked RandR repair", MapState::UNMAPPED)?;
         Ok(())
     }
 
@@ -4213,24 +3963,17 @@ mod tests {
     #[test]
     #[ignore = "requires a live X11 server (run under xvfb-run)"]
     fn x11_desktop_capture_hides_the_resting_overlay_and_restores_it() -> anyhow::Result<()> {
-        use ramulus_computer_overlay::capture_exclusion::{
-            capture_excluding_overlays, AgentOverlayCaptureStatus,
-        };
+        use ramulus_computer_overlay::capture_exclusion::{capture_excluding_overlays, AgentOverlayCaptureStatus};
         use x11rb::connection::Connection;
         use x11rb::protocol::shape::{ConnectionExt as ShapeConnectionExt, SK};
         use x11rb::protocol::xproto::{
-            AtomEnum, ConnectionExt as XprotoConnectionExt, CreateWindowAux, ImageFormat, Window,
-            WindowClass,
+            AtomEnum, ConnectionExt as XprotoConnectionExt, CreateWindowAux, ImageFormat, Window, WindowClass,
         };
 
         const BACKGROUND: u32 = 0x00c8_c8c8;
         const PROBE: (i16, i16, u16, u16) = (120, 120, 240, 120);
 
-        fn find_named_window(
-            conn: &impl Connection,
-            root: Window,
-            expected_name: &[u8],
-        ) -> anyhow::Result<Window> {
+        fn find_named_window(conn: &impl Connection, root: Window, expected_name: &[u8]) -> anyhow::Result<Window> {
             let deadline = Instant::now() + Duration::from_secs(3);
             while Instant::now() < deadline {
                 for window in conn.query_tree(root)?.reply()?.children {
@@ -4238,14 +3981,7 @@ mod tests {
                     // read (the overlay's startup readback probe is one), so a
                     // failed read is skipped, not fatal.
                     let Ok(name) = conn
-                        .get_property(
-                            false,
-                            window,
-                            AtomEnum::WM_NAME,
-                            AtomEnum::STRING,
-                            0,
-                            u32::MAX,
-                        )?
+                        .get_property(false, window, AtomEnum::WM_NAME, AtomEnum::STRING, 0, u32::MAX)?
                         .reply()
                     else {
                         continue;
@@ -4259,11 +3995,7 @@ mod tests {
             anyhow::bail!("timed out waiting for the overlay window")
         }
 
-        fn wait_for_shape(
-            conn: &impl Connection,
-            overlay: Window,
-            phase: &str,
-        ) -> anyhow::Result<()> {
+        fn wait_for_shape(conn: &impl Connection, overlay: Window, phase: &str) -> anyhow::Result<()> {
             let deadline = Instant::now() + Duration::from_secs(3);
             while Instant::now() < deadline {
                 if !conn
@@ -4340,11 +4072,7 @@ mod tests {
             ..CursorConfig::default()
         });
         run_on_thread();
-        let overlay = find_named_window(
-            &conn,
-            root,
-            format!("Cua.AgentCursorOverlay.{cursor_id}").as_bytes(),
-        )?;
+        let overlay = find_named_window(&conn, root, format!("Cua.AgentCursorOverlay.{cursor_id}").as_bytes())?;
         let deadline = Instant::now() + Duration::from_secs(3);
         while !crate::overlay::x11_overlay_live() {
             anyhow::ensure!(Instant::now() < deadline, "overlay loop never went live");
@@ -4352,9 +4080,7 @@ mod tests {
         }
 
         send_command(OverlayCommand::SetEnabled(true));
-        send_command(OverlayCommand::SetSessionLabel(
-            "ga-r5-window-772012bf".into(),
-        ));
+        send_command(OverlayCommand::SetSessionLabel("ga-r5-window-772012bf".into()));
         send_command(OverlayCommand::SnapTo {
             x: 200.0,
             y: 160.0,
@@ -4365,8 +4091,7 @@ mod tests {
         std::thread::sleep(Duration::from_millis(400));
         conn.configure_window(
             overlay,
-            &x11rb::protocol::xproto::ConfigureWindowAux::new()
-                .stack_mode(x11rb::protocol::xproto::StackMode::ABOVE),
+            &x11rb::protocol::xproto::ConfigureWindowAux::new().stack_mode(x11rb::protocol::xproto::StackMode::ABOVE),
         )?;
         conn.flush()?;
         let visible_before = live_foreign_pixels(&conn, root)?;
@@ -4375,11 +4100,10 @@ mod tests {
             "the resting cursor and pill are not visible on screen ({visible_before} pixels)"
         );
 
-        let (png, report) =
-            capture_excluding_overlays(&crate::overlay_capture::OverlayExcluder, |hidden| {
-                let png = crate::capture::screenshot_display_bytes()?;
-                Ok::<_, anyhow::Error>(crate::overlay_capture::verify_hidden_capture(png, hidden))
-            })?;
+        let (png, report) = capture_excluding_overlays(&crate::overlay_capture::OverlayExcluder, |hidden| {
+            let png = crate::capture::screenshot_display_bytes()?;
+            Ok::<_, anyhow::Error>(crate::overlay_capture::verify_hidden_capture(png, hidden))
+        })?;
         anyhow::ensure!(
             report.status == AgentOverlayCaptureStatus::Excluded,
             "desktop capture did not exclude the overlay: {report:?}"
@@ -4454,8 +4178,8 @@ mod tests {
         use x11rb::connection::Connection;
         use x11rb::protocol::shape::{ConnectionExt as ShapeConnectionExt, SK};
         use x11rb::protocol::xproto::{
-            AtomEnum, ConnectionExt as XprotoConnectionExt, CreateGCAux, CreateWindowAux,
-            ImageFormat, Rectangle, WindowClass,
+            AtomEnum, ConnectionExt as XprotoConnectionExt, CreateGCAux, CreateWindowAux, ImageFormat, Rectangle,
+            WindowClass,
         };
 
         const AREA: u16 = 480;
@@ -4558,21 +4282,12 @@ mod tests {
         let title = format!("Cua.AgentCursorOverlay.{cursor_id}");
         let find_overlay = || -> anyhow::Result<Option<u32>> {
             for window in conn.query_tree(root)?.reply()?.children {
-                let Ok(cookie) = conn.get_property(
-                    false,
-                    window,
-                    AtomEnum::WM_NAME,
-                    AtomEnum::STRING,
-                    0,
-                    u32::MAX,
-                ) else {
+                let Ok(cookie) = conn.get_property(false, window, AtomEnum::WM_NAME, AtomEnum::STRING, 0, u32::MAX)
+                else {
                     continue;
                 };
                 // Windows can vanish between the tree query and this read.
-                if cookie
-                    .reply()
-                    .is_ok_and(|name| name.value == title.as_bytes())
-                {
+                if cookie.reply().is_ok_and(|name| name.value == title.as_bytes()) {
                     return Ok(Some(window));
                 }
             }
@@ -4591,10 +4306,7 @@ mod tests {
                         return Ok(());
                     }
                 }
-                anyhow::ensure!(
-                    Instant::now() < deadline,
-                    "the overlay never painted during {phase}"
-                );
+                anyhow::ensure!(Instant::now() < deadline, "the overlay never painted during {phase}");
                 std::thread::sleep(Duration::from_millis(10));
             }
         };
@@ -4647,15 +4359,12 @@ mod tests {
         Ok(())
     }
 
-    fn assert_x11_frames_are_never_seen_half_presented(
-        with_compositor: bool,
-    ) -> anyhow::Result<()> {
+    fn assert_x11_frames_are_never_seen_half_presented(with_compositor: bool) -> anyhow::Result<()> {
         use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
         use std::sync::Arc;
         use x11rb::connection::Connection;
         use x11rb::protocol::xproto::{
-            ConnectionExt as XprotoConnectionExt, CreateGCAux, CreateWindowAux, ImageFormat,
-            WindowClass,
+            ConnectionExt as XprotoConnectionExt, CreateGCAux, CreateWindowAux, ImageFormat, WindowClass,
         };
         use x11rb::wrapper::ConnectionExt as _;
 
@@ -4690,12 +4399,8 @@ mod tests {
         .check()?;
         conn.map_window(desktop)?.check()?;
         let white = conn.generate_id()?;
-        conn.create_gc(
-            white,
-            desktop,
-            &CreateGCAux::new().foreground(screen.white_pixel),
-        )?
-        .check()?;
+        conn.create_gc(white, desktop, &CreateGCAux::new().foreground(screen.white_pixel))?
+            .check()?;
         conn.poly_fill_rectangle(
             desktop,
             white,
@@ -4710,23 +4415,13 @@ mod tests {
         // The overlay exactly as `run_overlay_thread` makes it: ARGB under a
         // compositing manager, the root visual without one.
         let (visual, depth, colormap) = if with_compositor {
-            let (visual, depth, _) =
-                find_argb_visual(&conn, &screen).expect("a 32-bit TrueColor visual");
+            let (visual, depth, _) = find_argb_visual(&conn, &screen).expect("a 32-bit TrueColor visual");
             let colormap = conn.generate_id()?;
-            conn.create_colormap(
-                x11rb::protocol::xproto::ColormapAlloc::NONE,
-                colormap,
-                root,
-                visual,
-            )?
-            .check()?;
+            conn.create_colormap(x11rb::protocol::xproto::ColormapAlloc::NONE, colormap, root, visual)?
+                .check()?;
             (visual, depth, colormap)
         } else {
-            (
-                screen.root_visual,
-                screen.root_depth,
-                screen.default_colormap,
-            )
+            (screen.root_visual, screen.root_depth, screen.default_colormap)
         };
         let win = conn.generate_id()?;
         conn.create_window(
@@ -4773,10 +4468,7 @@ mod tests {
             .chunks_exact(4)
             .any(|px| px[..3] != [255, 255, 255])
         {
-            anyhow::ensure!(
-                Instant::now() < deadline,
-                "the white desktop never came on screen"
-            );
+            anyhow::ensure!(Instant::now() < deadline, "the white desktop never came on screen");
             std::thread::sleep(Duration::from_millis(5));
         }
 
@@ -4823,14 +4515,12 @@ mod tests {
                     // Frame n is at (8 + 3s, 8 + s), s = n % 100, red when n
                     // is even.
                     let newest_frame = || {
-                        top.checked_sub(8).is_some_and(|step| {
-                            step < 100 && left == 8 + step * 3 && (step % 2 == 0) == (red > 0)
-                        })
+                        top.checked_sub(8)
+                            .is_some_and(|step| step < 100 && left == 8 + step * 3 && (step % 2 == 0) == (red > 0))
                     };
                     let whole = red + blue == usize::from(SIDE) * usize::from(SIDE);
-                    let frame_ok = other == 0
-                        && (red + blue == 0
-                            || solid() && newest_frame() && (with_compositor || whole));
+                    let frame_ok =
+                        other == 0 && (red + blue == 0 || solid() && newest_frame() && (with_compositor || whole));
                     if !frame_ok {
                         torn.push(format!("red {red}, blue {blue}, other {other}"));
                     }
@@ -4861,14 +4551,7 @@ mod tests {
             // Without a compositing manager this is the software-composited
             // path, which blends over the desktop it reads back. The squares
             // are opaque, so their colours stay exact either way.
-            let outcome = paint_x11_tiles(
-                &conn,
-                &target,
-                &tiles,
-                with_compositor,
-                false,
-                &mut backdrop,
-            )?;
+            let outcome = paint_x11_tiles(&conn, &target, &tiles, with_compositor, false, &mut backdrop)?;
             assert_eq!(outcome, X11PaintOutcome::Painted, "frame {frame}");
         }
         conn.sync()?;
@@ -4900,13 +4583,11 @@ mod tests {
 
     #[test]
     #[ignore = "requires a live X11 server (run under xvfb-run)"]
-    fn x11_overlay_input_shape_stays_empty_and_clicks_pass_through_after_resize(
-    ) -> anyhow::Result<()> {
+    fn x11_overlay_input_shape_stays_empty_and_clicks_pass_through_after_resize() -> anyhow::Result<()> {
         use x11rb::connection::Connection;
         use x11rb::protocol::shape::{ConnectionExt as ShapeConnectionExt, SK, SO};
         use x11rb::protocol::xproto::{
-            ClipOrdering, ConnectionExt as XprotoConnectionExt, CreateWindowAux, EventMask,
-            Rectangle, WindowClass,
+            ClipOrdering, ConnectionExt as XprotoConnectionExt, CreateWindowAux, EventMask, Rectangle, WindowClass,
         };
 
         let (conn, screen_num) = x11rb::connect(None)?;
@@ -4983,28 +4664,15 @@ mod tests {
         conn.flush()?;
         assert_x11_button_press_target(&conn, root, target)?;
 
-        prepare_x11_overlay_geometry(
-            &conn,
-            overlay,
-            screen.width_in_pixels,
-            screen.height_in_pixels,
-        )?;
+        prepare_x11_overlay_geometry(&conn, overlay, screen.width_in_pixels, screen.height_in_pixels)?;
         let full_root = [Rectangle {
             x: 0,
             y: 0,
             width: screen.width_in_pixels,
             height: screen.height_in_pixels,
         }];
-        conn.shape_rectangles(
-            SO::SET,
-            SK::BOUNDING,
-            ClipOrdering::UNSORTED,
-            overlay,
-            0,
-            0,
-            &full_root,
-        )?
-        .check()?;
+        conn.shape_rectangles(SO::SET, SK::BOUNDING, ClipOrdering::UNSORTED, overlay, 0, 0, &full_root)?
+            .check()?;
         conn.flush()?;
 
         let repaired_input = conn.shape_get_rectangles(overlay, SK::INPUT)?.reply()?;
@@ -5031,13 +4699,7 @@ mod tests {
     // covered once in `ramulus_computer_overlay::render_map`. The tests below cover the
     // X11 adapter: its scheduler, z-order heartbeat, errors, and tiles.
     fn default_render_map() -> RenderMap {
-        RenderMap::new(
-            CursorConfig::default(),
-            X11Screen {
-                scr_w: 100,
-                scr_h: 100,
-            },
-        )
+        RenderMap::new(CursorConfig::default(), X11Screen { scr_w: 100, scr_h: 100 })
     }
 
     fn test_message() -> OverlayMsg {
@@ -5059,11 +4721,7 @@ mod tests {
                 cmd: OverlayCommand::ClickPulse { x: 12.0, y: 34.0 },
             }),
         );
-        assert!(apply_msg(
-            &mut map,
-            OverlayMsg::Remove("session-removal-waiter".to_owned())
-        )
-        .is_none());
+        assert!(apply_msg(&mut map, OverlayMsg::Remove("session-removal-waiter".to_owned())).is_none());
         assert!(matches!(
             arrival_rx.try_recv(),
             Err(tokio::sync::oneshot::error::TryRecvError::Closed)
@@ -5182,12 +4840,7 @@ mod tests {
     fn resting_cursor_wait_times_out_for_maintenance() {
         let (_tx, rx) = std::sync::mpsc::channel();
         assert!(matches!(
-            wait_for_overlay_work(
-                &rx,
-                false,
-                Some(Instant::now() + Duration::from_millis(1)),
-                None
-            ),
+            wait_for_overlay_work(&rx, false, Some(Instant::now() + Duration::from_millis(1)), None),
             OverlayWake::MaintenanceTimeout
         ));
     }
@@ -5455,13 +5108,9 @@ mod tests {
 
     #[test]
     fn hidden_heartbeat_does_not_request_z_order_reassertion() {
-        assert!(!z_order_reassertion_needed(
-            false, false, false, false, true,
-        ));
+        assert!(!z_order_reassertion_needed(false, false, false, false, true,));
         assert!(z_order_reassertion_needed(false, false, false, true, true,));
-        assert!(!z_order_reassertion_needed(
-            false, false, false, true, false,
-        ));
+        assert!(!z_order_reassertion_needed(false, false, false, true, false,));
         assert!(z_order_reassertion_needed(true, false, false, false, false,));
         assert!(z_order_reassertion_needed(false, true, false, false, false,));
         assert!(z_order_reassertion_needed(false, false, true, false, false,));
@@ -5486,13 +5135,12 @@ mod tests {
     #[test]
     fn randr_display_changes_request_geometry_refresh() {
         let screen_change = x11rb::protocol::Event::RandrScreenChangeNotify(Default::default());
-        let crtc_change =
-            x11rb::protocol::Event::RandrNotify(x11rb::protocol::randr::NotifyEvent {
-                response_type: 0,
-                sub_code: x11rb::protocol::randr::Notify::CRTC_CHANGE,
-                sequence: 0,
-                u: x11rb::protocol::randr::CrtcChange::default().into(),
-            });
+        let crtc_change = x11rb::protocol::Event::RandrNotify(x11rb::protocol::randr::NotifyEvent {
+            response_type: 0,
+            sub_code: x11rb::protocol::randr::Notify::CRTC_CHANGE,
+            sequence: 0,
+            u: x11rb::protocol::randr::CrtcChange::default().into(),
+        });
         assert!(classify_x11_overlay_event(&screen_change, 7).unwrap());
         assert!(classify_x11_overlay_event(&crtc_change, 7).unwrap());
         assert!(!classify_x11_overlay_event(&x11rb::protocol::Event::Unknown(vec![]), 7).unwrap());
@@ -5919,9 +5567,7 @@ mod tests {
         assert_eq!(tiles.len(), 1);
         assert_eq!(tiles[0].bounds.width, 208);
         assert_eq!(tiles[0].bounds.height, 128);
-        assert!(
-            tiles[0].pixmap.data().len() < (map.platform.scr_w * map.platform.scr_h * 4) as usize
-        );
+        assert!(tiles[0].pixmap.data().len() < (map.platform.scr_w * map.platform.scr_h * 4) as usize);
     }
 
     #[test]
@@ -6003,13 +5649,8 @@ mod tests {
         cursor.core.placed = true;
 
         // A comet trail stretching back up-left of the cursor.
-        let trail = cursor_tile_bounds_with_effects(
-            &cursor.core,
-            1920,
-            1080,
-            Some([700.5, 300.25, 320.0, 210.0]),
-        )
-        .unwrap();
+        let trail =
+            cursor_tile_bounds_with_effects(&cursor.core, 1920, 1080, Some([700.5, 300.25, 320.0, 210.0])).unwrap();
         assert_eq!(
             trail,
             X11TileBounds {
@@ -6021,13 +5662,8 @@ mod tests {
         );
 
         // An effect running off the screen edge is clipped to the root.
-        let clipped = cursor_tile_bounds_with_effects(
-            &cursor.core,
-            1920,
-            1080,
-            Some([-50.0, 400.0, 2100.0, 900.0]),
-        )
-        .unwrap();
+        let clipped =
+            cursor_tile_bounds_with_effects(&cursor.core, 1920, 1080, Some([-50.0, 400.0, 2100.0, 900.0])).unwrap();
         assert_eq!(
             clipped,
             X11TileBounds {
@@ -6048,13 +5684,7 @@ mod tests {
 
         // Effects never reveal a hidden cursor.
         cursor.core.visible = false;
-        assert!(cursor_tile_bounds_with_effects(
-            &cursor.core,
-            1920,
-            1080,
-            Some([0.0, 0.0, 100.0, 100.0])
-        )
-        .is_none());
+        assert!(cursor_tile_bounds_with_effects(&cursor.core, 1920, 1080, Some([0.0, 0.0, 100.0, 100.0])).is_none());
     }
 
     #[test]
@@ -6088,10 +5718,7 @@ mod tests {
             .iter()
             .all(|tile| tile.bounds.width <= 128 && tile.bounds.height <= 128));
         assert_eq!(
-            tiles
-                .iter()
-                .map(|tile| tile.pixmap.data().len())
-                .sum::<usize>(),
+            tiles.iter().map(|tile| tile.pixmap.data().len()).sum::<usize>(),
             2 * 128 * 128 * 4
         );
     }
@@ -6100,26 +5727,17 @@ mod tests {
     fn visible_shape_contains_only_nontransparent_runs() {
         let mut pixmap = tiny_skia::Pixmap::new(4, 2).unwrap();
         pixmap.data_mut().copy_from_slice(&[
-            1, 2, 3, 0, 10, 20, 30, 255, 11, 21, 31, 128, 4, 5, 6, 0, 7, 8, 9, 64, 1, 1, 1, 0, 2,
-            2, 2, 0, 12, 22, 32, 255,
+            1, 2, 3, 0, 10, 20, 30, 255, 11, 21, 31, 128, 4, 5, 6, 0, 7, 8, 9, 64, 1, 1, 1, 0, 2, 2, 2, 0, 12, 22, 32,
+            255,
         ]);
 
         let (bgra, rectangles) = bgra_and_visible_shape(&pixmap, true);
 
         assert_eq!(&bgra[4..8], &[30, 20, 10, 255]);
         assert_eq!(rectangles.len(), 3);
-        assert_eq!(
-            (rectangles[0].x, rectangles[0].y, rectangles[0].width),
-            (1, 0, 2)
-        );
-        assert_eq!(
-            (rectangles[1].x, rectangles[1].y, rectangles[1].width),
-            (0, 1, 1)
-        );
-        assert_eq!(
-            (rectangles[2].x, rectangles[2].y, rectangles[2].width),
-            (3, 1, 1)
-        );
+        assert_eq!((rectangles[0].x, rectangles[0].y, rectangles[0].width), (1, 0, 2));
+        assert_eq!((rectangles[1].x, rectangles[1].y, rectangles[1].width), (0, 1, 1));
+        assert_eq!((rectangles[2].x, rectangles[2].y, rectangles[2].width), (3, 1, 1));
     }
 
     /// Golden for the documented fallback: whenever the real backdrop cannot be
@@ -6127,9 +5745,9 @@ mod tests {
     #[test]
     fn compositorless_shape_drops_bloom_and_unpremultiplies_visible_pixels() {
         let mut pixmap = tiny_skia::Pixmap::new(4, 1).unwrap();
-        pixmap.data_mut().copy_from_slice(&[
-            25, 12, 6, 127, 64, 32, 16, 128, 30, 20, 10, 180, 120, 80, 40, 255,
-        ]);
+        pixmap
+            .data_mut()
+            .copy_from_slice(&[25, 12, 6, 127, 64, 32, 16, 128, 30, 20, 10, 180, 120, 80, 40, 255]);
 
         let (bgra, rectangles) = bgra_and_visible_shape(&pixmap, false);
 
@@ -6138,10 +5756,7 @@ mod tests {
         assert_eq!(&bgra[8..12], &[14, 28, 43, 255]);
         assert_eq!(&bgra[12..16], &[40, 80, 120, 255]);
         assert_eq!(rectangles.len(), 1);
-        assert_eq!(
-            (rectangles[0].x, rectangles[0].y, rectangles[0].width),
-            (1, 0, 3)
-        );
+        assert_eq!((rectangles[0].x, rectangles[0].y, rectangles[0].width), (1, 0, 3));
     }
 
     // ── Save-unders / software compositing ───────────────────────────────
@@ -6169,21 +5784,11 @@ mod tests {
     }
 
     fn tile_bounds(x: i16, y: i16, width: u16, height: u16) -> X11TileBounds {
-        X11TileBounds {
-            x,
-            y,
-            width,
-            height,
-        }
+        X11TileBounds { x, y, width, height }
     }
 
     fn painted_rect(x: i16, y: i16, width: u16, height: u16) -> x11rb::protocol::xproto::Rectangle {
-        x11rb::protocol::xproto::Rectangle {
-            x,
-            y,
-            width,
-            height,
-        }
+        x11rb::protocol::xproto::Rectangle { x, y, width, height }
     }
 
     #[test]
@@ -6254,11 +5859,7 @@ mod tests {
 
     /// A save-under as the paint path records one: the desktop that was under
     /// the rect, and the pixels the overlay put on top of it.
-    fn saved_backdrop(
-        bounds: X11TileBounds,
-        under: Vec<u8>,
-        uploaded: Vec<u8>,
-    ) -> X11SavedBackdrop {
+    fn saved_backdrop(bounds: X11TileBounds, under: Vec<u8>, uploaded: Vec<u8>) -> X11SavedBackdrop {
         X11SavedBackdrop {
             bounds,
             under,
@@ -6351,10 +5952,7 @@ mod tests {
             vec![saved_backdrop(tile, vec![0x11; 16], uploaded)],
         );
 
-        assert_eq!(
-            cache.resolve_backdrop(now, tile, &live).unwrap(),
-            vec![0x11; 16]
-        );
+        assert_eq!(cache.resolve_backdrop(now, tile, &live).unwrap(), vec![0x11; 16]);
     }
 
     #[test]
@@ -6366,10 +5964,7 @@ mod tests {
 
         // Frame 1: empty cache, the whole tile is read live.
         let desktop: Vec<u8> = (1u8..17).collect();
-        assert_eq!(
-            cache.resolve_backdrop(now, first, &desktop).unwrap(),
-            desktop
-        );
+        assert_eq!(cache.resolve_backdrop(now, first, &desktop).unwrap(), desktop);
         cache.record_frame(
             now,
             vec![painted_rect(1, 0, 2, 1)],
@@ -6398,16 +5993,10 @@ mod tests {
         cache.record_frame(
             now,
             vec![painted_rect(136, 0, 128, 1)],
-            vec![saved_backdrop(
-                narrow,
-                vec![0x33; 128 * 4],
-                vec![0xAA; 128 * 4],
-            )],
+            vec![saved_backdrop(narrow, vec![0x33; 128 * 4], vec![0xAA; 128 * 4])],
         );
 
-        let out = cache
-            .resolve_backdrop(now, widened, &vec![0xAA; 208 * 4])
-            .unwrap();
+        let out = cache.resolve_backdrop(now, widened, &vec![0xAA; 208 * 4]).unwrap();
 
         assert_eq!(&out[0..40 * 4], &vec![0xAA; 40 * 4][..]);
         assert_eq!(&out[40 * 4..168 * 4], &vec![0x33; 128 * 4][..]);
@@ -6487,11 +6076,7 @@ mod tests {
         visible.record_frame(
             start,
             vec![painted_rect(0, 0, 2, 1)],
-            vec![saved_backdrop(
-                tile_bounds(0, 0, 4, 1),
-                vec![0x11; 16],
-                vec![0xAA; 16],
-            )],
+            vec![saved_backdrop(tile_bounds(0, 0, 4, 1), vec![0x11; 16], vec![0xAA; 16])],
         );
         visible.prune(start + Duration::from_secs(10));
         assert_eq!(visible.frames.len(), 1);
@@ -6530,11 +6115,7 @@ mod tests {
             cache.record_frame(
                 start + Duration::from_millis(16 * step as u64),
                 vec![painted_rect(0, 0, 2, 1)],
-                vec![saved_backdrop(
-                    tile_bounds(0, 0, 4, 1),
-                    vec![0x11; 16],
-                    vec![0xAA; 16],
-                )],
+                vec![saved_backdrop(tile_bounds(0, 0, 4, 1), vec![0x11; 16], vec![0xAA; 16])],
             );
         }
 
@@ -6554,10 +6135,7 @@ mod tests {
 
         cache.invalidate();
 
-        assert_eq!(
-            cache.resolve_backdrop(now, tile, &[0xAA; 16]).unwrap(),
-            vec![0xAA; 16]
-        );
+        assert_eq!(cache.resolve_backdrop(now, tile, &[0xAA; 16]).unwrap(), vec![0xAA; 16]);
     }
 
     #[test]
@@ -6655,16 +6233,11 @@ mod tests {
     #[test]
     fn cropping_a_tile_buffer_keeps_row_order() {
         // 3×3 tile, one distinct byte quad per pixel.
-        let tile: Vec<u8> = (0u8..9)
-            .flat_map(|index| [index, index, index, 255])
-            .collect();
+        let tile: Vec<u8> = (0u8..9).flat_map(|index| [index, index, index, 255]).collect();
 
         let cropped = crop_tile_pixels(&tile, 3, (1, 1, 3, 3));
 
-        assert_eq!(
-            cropped,
-            vec![4, 4, 4, 255, 5, 5, 5, 255, 7, 7, 7, 255, 8, 8, 8, 255]
-        );
+        assert_eq!(cropped, vec![4, 4, 4, 255, 5, 5, 5, 255, 7, 7, 7, 255, 8, 8, 8, 255]);
     }
 
     // ── Framebuffer model ────────────────────────────────────────────────
@@ -6685,12 +6258,7 @@ mod tests {
         let data = pixmap.data_mut();
         for (index, alpha) in alphas.into_iter().enumerate() {
             let scale = |value: u32| ((value * u32::from(alpha)) / 255) as u8;
-            data[index * 4..index * 4 + 4].copy_from_slice(&[
-                scale(200),
-                scale(120),
-                scale(60),
-                alpha,
-            ]);
+            data[index * 4..index * 4 + 4].copy_from_slice(&[scale(200), scale(120), scale(60), alpha]);
         }
         pixmap
     }
@@ -6740,13 +6308,7 @@ mod tests {
             }
         }
 
-        fn paint(
-            &mut self,
-            frame: usize,
-            x: usize,
-            bgra: &[u8],
-            shape: &[x11rb::protocol::xproto::Rectangle],
-        ) {
+        fn paint(&mut self, frame: usize, x: usize, bgra: &[u8], shape: &[x11rb::protocol::xproto::Rectangle]) {
             for rect in shape {
                 for col in usize::from(rect.x as u16)..usize::from(rect.x as u16 + rect.width) {
                     let at = (x + col) * 4;
@@ -6883,21 +6445,12 @@ mod shell_helper_surface_tests {
         let a = "shell-surface-test-a";
         let b = "shell-surface-test-b";
         assert!(shell_helper_surface_event(&cmd(a), now));
-        assert!(!shell_helper_surface_event(
-            &OverlayMsg::Remove(b.to_owned()),
-            now
-        ));
+        assert!(!shell_helper_surface_event(&OverlayMsg::Remove(b.to_owned()), now));
         assert!(!shell_helper_surface_event(&cmd(b), now));
         assert!(shell_helper_surface_event(&cmd(a), now));
-        assert!(shell_helper_surface_event(
-            &OverlayMsg::Remove(a.to_owned()),
-            now
-        ));
+        assert!(shell_helper_surface_event(&OverlayMsg::Remove(a.to_owned()), now));
         assert!(!shell_helper_surface_event(&cmd(a), now));
-        assert!(!shell_helper_surface_event(
-            &OverlayMsg::Revive(b.to_owned()),
-            now
-        ));
+        assert!(!shell_helper_surface_event(&OverlayMsg::Revive(b.to_owned()), now));
         assert!(shell_helper_surface_event(&cmd(b), now));
     }
 
@@ -6907,8 +6460,7 @@ mod shell_helper_surface_tests {
     #[test]
     fn shell_helper_label_follows_the_session_that_takes_the_cursor() {
         let mut labels = ShellHelperLabels::default();
-        let label =
-            |key: &str, text: &str| keyed(key, OverlayCommand::SetSessionLabel(text.into()));
+        let label = |key: &str, text: &str| keyed(key, OverlayCommand::SetSessionLabel(text.into()));
         let visible = |key: &str, show| keyed(key, OverlayCommand::SetSessionLabelVisible(show));
         let mut step = |msg: OverlayMsg| {
             let changed = labels.record(&msg);
@@ -6961,17 +6513,14 @@ mod shell_helper_surface_tests {
         let now = Instant::now();
         let mut poses = poses();
         let snap = shell_helper_pose_update(&mut poses, &cmd("a"), true, now);
-        let track: serde_json::Value =
-            serde_json::from_str(snap.track.as_deref().unwrap()).unwrap();
+        let track: serde_json::Value = serde_json::from_str(snap.track.as_deref().unwrap()).unwrap();
         assert_eq!(track["samples"].as_array().unwrap().len(), 1);
         assert!(track["arrival"].is_null());
         assert_eq!(track["rest"].as_array().unwrap().len(), 3);
         assert_eq!(snap.arrival, None, "a snap has no glide to wait for");
 
-        let glide =
-            shell_helper_pose_update(&mut poses, &keyed("a", move_to(600.0, 400.0)), true, now);
-        let track: serde_json::Value =
-            serde_json::from_str(glide.track.as_deref().unwrap()).unwrap();
+        let glide = shell_helper_pose_update(&mut poses, &keyed("a", move_to(600.0, 400.0)), true, now);
+        let track: serde_json::Value = serde_json::from_str(glide.track.as_deref().unwrap()).unwrap();
         let samples = track["samples"].as_array().unwrap();
         assert!(samples.len() > 10, "the planned path, not one jump");
         let last = samples.last().unwrap().as_array().unwrap();
@@ -6981,8 +6530,7 @@ mod shell_helper_surface_tests {
         assert!(wait > Duration::ZERO);
         assert_eq!(poses.model.move_seq(&"a".to_owned()), Some(seq));
 
-        let elsewhere =
-            shell_helper_pose_update(&mut poses, &keyed("b", move_to(9.0, 9.0)), false, now);
+        let elsewhere = shell_helper_pose_update(&mut poses, &keyed("b", move_to(9.0, 9.0)), false, now);
         assert_eq!(elsewhere, ShellHelperPoseUpdate::default());
     }
 
@@ -6994,10 +6542,7 @@ mod shell_helper_surface_tests {
         let mut poses = poses();
         let first = shell_helper_pose_update(&mut poses, &cmd("a"), true, now);
         assert!(first.look.is_some());
-        assert_eq!(
-            shell_helper_pose_update(&mut poses, &cmd("a"), true, now).look,
-            None
-        );
+        assert_eq!(shell_helper_pose_update(&mut poses, &cmd("a"), true, now).look, None);
         let other = shell_helper_pose_update(&mut poses, &cmd("b"), true, now);
         assert!(other.look.is_some() && other.look != first.look);
         shell_helper_pose_update(&mut poses, &OverlayMsg::Remove("b".to_owned()), true, now);

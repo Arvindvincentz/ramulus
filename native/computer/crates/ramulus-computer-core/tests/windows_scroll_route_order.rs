@@ -40,9 +40,7 @@ fn background_scroll_tries_uia_before_any_refusal() {
 #[test]
 fn uia_scroll_runs_under_the_foreground_shield() {
     let source = include_str!("../../ramulus-computer-windows/src/uia/scroll.rs").replace("\r\n", "\n");
-    let start = source
-        .find("pub unsafe fn scroll_element(")
-        .expect("scroll_element");
+    let start = source.find("pub unsafe fn scroll_element(").expect("scroll_element");
     let body = &source[start..];
     let end = body.find("\n}\n").expect("end of scroll_element");
     let body = &body[..end];

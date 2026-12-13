@@ -25,10 +25,7 @@ pub enum WindowScope {
     /// The CGWindowID exists but another process owns it. macOS hosts every
     /// sandboxed app's Open/Save panel out-of-process, so this is a routine
     /// shape, not an exotic race.
-    OwnerPidMismatch {
-        owner_pid: i32,
-        owner_app_name: String,
-    },
+    OwnerPidMismatch { owner_pid: i32, owner_app_name: String },
     /// The CGWindowID exists under the requested pid, but no top-level
     /// AXWindow claims it. The screenshot is still the requested window; the
     /// AX surface is not, so callers report a degraded (empty-tree) snapshot
@@ -140,9 +137,7 @@ where
     let matched: Vec<usize> = candidates
         .iter()
         .enumerate()
-        .filter(|(_, c)| {
-            matches!(c.role.as_str(), "AXWindow" | "AXSheet") && c.ax_window_id == Some(requested)
-        })
+        .filter(|(_, c)| matches!(c.role.as_str(), "AXWindow" | "AXSheet") && c.ax_window_id == Some(requested))
         .map(|(i, _)| i)
         .collect();
 
@@ -182,10 +177,7 @@ where
     let walk = candidates
         .iter()
         .enumerate()
-        .filter(|(i, c)| {
-            (c.role != "AXWindow" || matched.contains(i))
-                && !(dialog_scope && c.role == "AXMenuBar")
-        })
+        .filter(|(i, c)| (c.role != "AXWindow" || matched.contains(i)) && !(dialog_scope && c.role == "AXMenuBar"))
         .map(|(i, _)| i)
         .collect();
     ScopeDecision {
@@ -247,11 +239,7 @@ mod tests {
         ];
         let d = decide_window_scope(&candidates, 22, None, never_called);
         assert_eq!(d.scope, WindowScope::Matched);
-        assert_eq!(
-            d.walk,
-            vec![2],
-            "AppKit file-panel snapshot must not carry AXMenuBar"
-        );
+        assert_eq!(d.walk, vec![2], "AppKit file-panel snapshot must not carry AXMenuBar");
     }
 
     /// Issue #2237's headline defect: an id nothing claims used to fall through
@@ -364,11 +352,7 @@ mod tests {
         ];
         let d = decide_window_scope(&candidates, 15304, None, never_called);
         assert_eq!(d.scope, WindowScope::Matched);
-        assert_eq!(
-            d.walk,
-            vec![4],
-            "not the menu bar or another top-level sheet"
-        );
+        assert_eq!(d.walk, vec![4], "not the menu bar or another top-level sheet");
         // The parent's own request still walks the parent (its sheet is in
         // its subtree) and the menu bar.
         let d = decide_window_scope(&candidates[..4], 167, None, never_called);
@@ -391,11 +375,7 @@ mod tests {
 
     #[test]
     fn empty_candidate_list_walks_nothing() {
-        for owner in [
-            WindowOwner::SamePid,
-            WindowOwner::Unknown,
-            panel_service_owner(),
-        ] {
+        for owner in [WindowOwner::SamePid, WindowOwner::Unknown, panel_service_owner()] {
             let d = decide_window_scope(&[], 11, None, || owner.clone());
             assert!(d.walk.is_empty());
             assert!(!d.scope.is_matched());
@@ -414,11 +394,7 @@ mod tests {
             // panel shape.
             TopLevelCandidate::new("AXWindow", None),
         ];
-        for owner in [
-            WindowOwner::SamePid,
-            WindowOwner::Unknown,
-            panel_service_owner(),
-        ] {
+        for owner in [WindowOwner::SamePid, WindowOwner::Unknown, panel_service_owner()] {
             let d = decide_window_scope(&candidates, 67340, None, || owner.clone());
             assert!(
                 !d.scope.is_matched(),
@@ -437,10 +413,7 @@ mod tests {
     #[test]
     fn scope_from_owner_defers_only_for_same_pid() {
         assert_eq!(scope_from_owner(&WindowOwner::SamePid), None);
-        assert_eq!(
-            scope_from_owner(&WindowOwner::Unknown),
-            Some(WindowScope::NotFound)
-        );
+        assert_eq!(scope_from_owner(&WindowOwner::Unknown), Some(WindowScope::NotFound));
         assert!(matches!(
             scope_from_owner(&panel_service_owner()),
             Some(WindowScope::OwnerPidMismatch { owner_pid: 900, .. })

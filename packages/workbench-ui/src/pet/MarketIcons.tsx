@@ -93,30 +93,3 @@ export function MarketPackIcon({ pack, size = 48 }: { pack: PetMarketPack; size?
     </span>
   );
 }
-
-/** Concentric inner tile icon for branded MCP entries in Market views. */
-export function MarketBrandIcon({
-  slug,
-  fallbackIcon = "puzzle",
-  tone = "accent",
-  size = 48,
-}: {
-  slug: string;
-  fallbackIcon?: IconName;
-  tone?: "accent" | "amber" | "jade";
-  size?: number;
-}) {
-  const brand = normalizeBrandSlug(slug);
-  if (brand) {
-    return (
-      <span className="mkt-tile is-brand" style={{ width: size, height: size }} aria-hidden="true">
-        <BrandSvg slug={brand} />
-      </span>
-    );
-  }
-  return (
-    <span className={`mkt-tile tone-${tone}`} style={{ width: size, height: size }} aria-hidden="true">
-      <Icon name={fallbackIcon} cls="md" />
-    </span>
-  );
-}

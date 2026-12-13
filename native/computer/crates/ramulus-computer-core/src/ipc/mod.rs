@@ -141,8 +141,7 @@ pub fn try_connect_unix(socket_path: &str) -> std::io::Result<std::os::unix::net
     let socket = unsafe { OwnedFd::from_raw_fd(raw) };
     // SAFETY: fcntl on a descriptor this function owns.
     let ready = unsafe {
-        libc::fcntl(raw, libc::F_SETFD, libc::FD_CLOEXEC) == 0
-            && libc::fcntl(raw, libc::F_SETFL, libc::O_NONBLOCK) == 0
+        libc::fcntl(raw, libc::F_SETFD, libc::FD_CLOEXEC) == 0 && libc::fcntl(raw, libc::F_SETFL, libc::O_NONBLOCK) == 0
     };
     if !ready {
         return Err(std::io::Error::last_os_error());
@@ -197,11 +196,7 @@ impl LocalIpcClient {
     /// Send `request` and its newline, then read one reply line, without its
     /// newline. A reply the peer ends by closing the connection is returned
     /// as it is. No read or write runs past `deadline`.
-    pub fn exchange_line(
-        &mut self,
-        request: &[u8],
-        deadline: Instant,
-    ) -> Result<String, ExchangeError> {
+    pub fn exchange_line(&mut self, request: &[u8], deadline: Instant) -> Result<String, ExchangeError> {
         self.exchange_polling(request, deadline, READ_POLL)
     }
 
@@ -265,10 +260,7 @@ fn when_ready<T>(
                 events,
                 revents: 0,
             };
-            let milliseconds = timeout
-                .as_nanos()
-                .div_ceil(1_000_000)
-                .min(libc::c_int::MAX as u128) as libc::c_int;
+            let milliseconds = timeout.as_nanos().div_ceil(1_000_000).min(libc::c_int::MAX as u128) as libc::c_int;
             // SAFETY: one valid `pollfd` that outlives the call.
             match unsafe { libc::poll(&mut descriptor, 1, milliseconds) } {
                 -1 => Err(std::io::Error::last_os_error()),
@@ -286,9 +278,7 @@ fn when_ready<T>(
 fn is_poll_timeout(error: &std::io::Error) -> bool {
     matches!(
         error.kind(),
-        std::io::ErrorKind::Interrupted
-            | std::io::ErrorKind::WouldBlock
-            | std::io::ErrorKind::TimedOut
+        std::io::ErrorKind::Interrupted | std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
     )
 }
 
@@ -354,9 +344,8 @@ fn read_line<S: Transport>(
             Err(error) => return Err(ExchangeError::Read(error)),
         }
     };
-    String::from_utf8(line).map_err(|error| {
-        ExchangeError::Read(std::io::Error::new(std::io::ErrorKind::InvalidData, error))
-    })
+    String::from_utf8(line)
+        .map_err(|error| ExchangeError::Read(std::io::Error::new(std::io::ErrorKind::InvalidData, error)))
 }
 
 #[cfg(unix)]
@@ -398,11 +387,7 @@ impl tokio::io::AsyncRead for LocalIpcStream {
 }
 
 impl tokio::io::AsyncWrite for LocalIpcStream {
-    fn poll_write(
-        mut self: Pin<&mut Self>,
-        cx: &mut Context<'_>,
-        buf: &[u8],
-    ) -> Poll<std::io::Result<usize>> {
+    fn poll_write(mut self: Pin<&mut Self>, cx: &mut Context<'_>, buf: &[u8]) -> Poll<std::io::Result<usize>> {
         Pin::new(&mut self.0).poll_write(cx, buf)
     }
 
@@ -517,12 +502,7 @@ mod tests {
             chunk: 0,
             written: Vec::new(),
         };
-        let error = write_all(
-            &mut peer,
-            b"hello\n",
-            Instant::now() + Duration::from_millis(30),
-        )
-        .unwrap_err();
+        let error = write_all(&mut peer, b"hello\n", Instant::now() + Duration::from_millis(30)).unwrap_err();
         assert_eq!(error.kind(), ErrorKind::TimedOut);
         assert_eq!(
             error.to_string(),
@@ -545,10 +525,7 @@ mod tests {
             Duration::from_millis(5),
         )
         .unwrap_err();
-        assert!(
-            matches!(error, ExchangeError::TimedOut { received: 6 }),
-            "{error:?}"
-        );
+        assert!(matches!(error, ExchangeError::TimedOut { received: 6 }), "{error:?}");
     }
 
     #[cfg(unix)]
@@ -559,10 +536,7 @@ mod tests {
         use std::time::{Duration, Instant};
 
         fn socket_dir() -> tempfile::TempDir {
-            tempfile::Builder::new()
-                .prefix("cua-ipc-")
-                .tempdir_in("/tmp")
-                .unwrap()
+            tempfile::Builder::new().prefix("cua-ipc-").tempdir_in("/tmp").unwrap()
         }
 
         /// Accept one client, read its request line and hand both to `serve`.
@@ -581,16 +555,11 @@ mod tests {
 
         fn connected(
             serve: impl FnOnce(String, UnixStream) + Send + 'static,
-        ) -> (
-            LocalIpcClient,
-            std::thread::JoinHandle<()>,
-            tempfile::TempDir,
-        ) {
+        ) -> (LocalIpcClient, std::thread::JoinHandle<()>, tempfile::TempDir) {
             let directory = socket_dir();
             let path = directory.path().join("ipc.sock");
             let server = serve_one(UnixListener::bind(&path).unwrap(), serve);
-            let client =
-                LocalIpcClient::connect(path.to_str().unwrap(), ConnectPolicy::ONCE).unwrap();
+            let client = LocalIpcClient::connect(path.to_str().unwrap(), ConnectPolicy::ONCE).unwrap();
             (client, server, directory)
         }
 
@@ -636,10 +605,7 @@ mod tests {
             let error = client
                 .exchange_line(b"ping", Instant::now() + Duration::from_millis(300))
                 .unwrap_err();
-            assert!(
-                matches!(error, ExchangeError::TimedOut { received: 6 }),
-                "{error:?}"
-            );
+            assert!(matches!(error, ExchangeError::TimedOut { received: 6 }), "{error:?}");
             assert!(started.elapsed() >= Duration::from_millis(300));
             assert!(started.elapsed() < Duration::from_millis(500));
             release.send(()).unwrap();
@@ -656,8 +622,7 @@ mod tests {
                 let (_stream, _) = listener.accept().unwrap();
                 let _ = released.recv();
             });
-            let mut client =
-                LocalIpcClient::connect(path.to_str().unwrap(), ConnectPolicy::ONCE).unwrap();
+            let mut client = LocalIpcClient::connect(path.to_str().unwrap(), ConnectPolicy::ONCE).unwrap();
             let request = vec![b'x'; 16 * 1024 * 1024];
             let started = Instant::now();
             let error = client
@@ -711,10 +676,7 @@ mod tests {
             let (mut client, server, _directory) = connected(|_, mut stream| {
                 stream.write_all(b"{\"ok\":true}").unwrap();
             });
-            assert_eq!(
-                client.exchange_line(b"ping", deadline).unwrap(),
-                "{\"ok\":true}"
-            );
+            assert_eq!(client.exchange_line(b"ping", deadline).unwrap(), "{\"ok\":true}");
             server.join().unwrap();
         }
 
@@ -723,8 +685,7 @@ mod tests {
             let directory = socket_dir();
             let path = directory.path().join("late.sock");
             let started = Instant::now();
-            let error =
-                LocalIpcClient::connect(path.to_str().unwrap(), ConnectPolicy::ONCE).unwrap_err();
+            let error = LocalIpcClient::connect(path.to_str().unwrap(), ConnectPolicy::ONCE).unwrap_err();
             assert_eq!(error.kind(), std::io::ErrorKind::NotFound);
             assert!(started.elapsed() < Duration::from_millis(100));
 
@@ -763,9 +724,7 @@ mod tests {
                 budget: Duration::from_secs(3),
                 only_while_busy: false,
             };
-            LocalIpcStream::connect(path.to_str().unwrap(), policy)
-                .await
-                .unwrap();
+            LocalIpcStream::connect(path.to_str().unwrap(), policy).await.unwrap();
             binder.join().unwrap();
         }
     }

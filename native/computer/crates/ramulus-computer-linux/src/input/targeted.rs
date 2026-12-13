@@ -31,8 +31,8 @@
 use std::time::{Duration, Instant};
 
 use ramulus_computer_core::interactive_input::{
-    resolve_delivery, DeliveryReport, DeliveryUsed, KeyOp, PointerOp, TargetedButton,
-    TargetedDelivery, TargetedInputError,
+    resolve_delivery, DeliveryReport, DeliveryUsed, KeyOp, PointerOp, TargetedButton, TargetedDelivery,
+    TargetedInputError,
 };
 use x11rb::connection::Connection;
 use x11rb::protocol::xproto::*;
@@ -262,10 +262,7 @@ fn stacking(conn: &RustConnection, root: Window) -> Vec<Window> {
             .and_then(|cookie| cookie.reply().ok())
         {
             if reply.type_ != x11rb::NONE {
-                return reply
-                    .value32()
-                    .map(|values| values.collect())
-                    .unwrap_or_default();
+                return reply.value32().map(|values| values.collect()).unwrap_or_default();
             }
         }
     }
@@ -290,23 +287,16 @@ pub(crate) fn window_at(conn: &RustConnection, root: Window, x: i32, y: i32) -> 
         else {
             continue;
         };
-        if attributes.map_state != MapState::VIEWABLE || attributes.class == WindowClass::INPUT_ONLY
-        {
+        if attributes.map_state != MapState::VIEWABLE || attributes.class == WindowClass::INPUT_ONLY {
             continue;
         }
-        let Some(geometry) = conn
-            .get_geometry(xid)
-            .ok()
-            .and_then(|cookie| cookie.reply().ok())
-        else {
+        let Some(geometry) = conn.get_geometry(xid).ok().and_then(|cookie| cookie.reply().ok()) else {
             continue;
         };
         if geometry.width <= 2 || geometry.height <= 2 || window_pid(conn, xid) == Some(own_pid) {
             continue;
         }
-        if dnd.is_some_and(|dnd| {
-            atoms32(conn, xid, "_NET_WM_WINDOW_TYPE", AtomEnum::ATOM).contains(&dnd)
-        }) {
+        if dnd.is_some_and(|dnd| atoms32(conn, xid, "_NET_WM_WINDOW_TYPE", AtomEnum::ATOM).contains(&dnd)) {
             continue;
         }
         let (wx, wy) = conn
@@ -315,11 +305,7 @@ pub(crate) fn window_at(conn: &RustConnection, root: Window, x: i32, y: i32) -> 
             .and_then(|cookie| cookie.reply().ok())
             .map(|reply| (i32::from(reply.dst_x), i32::from(reply.dst_y)))
             .unwrap_or((i32::from(geometry.x), i32::from(geometry.y)));
-        if x >= wx
-            && y >= wy
-            && x < wx + i32::from(geometry.width)
-            && y < wy + i32::from(geometry.height)
-        {
+        if x >= wx && y >= wy && x < wx + i32::from(geometry.width) && y < wy + i32::from(geometry.height) {
             return Some(xid);
         }
     }
@@ -346,15 +332,10 @@ fn is_ancestor(conn: &RustConnection, ancestor: Window, window: Window) -> bool 
 
 /// Activate a window through the window manager (EWMH `_NET_ACTIVE_WINDOW`),
 /// raise it and give it input focus, then round-trip.
-pub(crate) fn activate(
-    conn: &RustConnection,
-    root: Window,
-    window: Window,
-) -> Result<(), TargetedInputError> {
+pub(crate) fn activate(conn: &RustConnection, root: Window, window: Window) -> Result<(), TargetedInputError> {
     let _ = conn.map_window(window);
     if let Some(message_type) = atom(conn, "_NET_ACTIVE_WINDOW") {
-        let event =
-            ClientMessageEvent::new(32, window, message_type, [1, x11rb::CURRENT_TIME, 0, 0, 0]);
+        let event = ClientMessageEvent::new(32, window, message_type, [1, x11rb::CURRENT_TIME, 0, 0, 0]);
         crate::input::action::admit(|| {
             conn.send_event(
                 false,
@@ -366,10 +347,7 @@ pub(crate) fn activate(
         .map_err(failed)?
         .map_err(failed)?;
     }
-    let _ = conn.configure_window(
-        window,
-        &ConfigureWindowAux::new().stack_mode(StackMode::ABOVE),
-    );
+    let _ = conn.configure_window(window, &ConfigureWindowAux::new().stack_mode(StackMode::ABOVE));
     let _ = conn.set_input_focus(InputFocus::PARENT, window, x11rb::CURRENT_TIME);
     sync(conn)
 }
@@ -378,10 +356,7 @@ pub(crate) fn activate(
 /// server before delivery is reported (a bare flush is not enough: requests
 /// can be lost with a short-lived connection).
 pub(crate) fn sync(conn: &RustConnection) -> Result<(), TargetedInputError> {
-    conn.get_input_focus()
-        .map_err(failed)?
-        .reply()
-        .map_err(failed)?;
+    conn.get_input_focus().map_err(failed)?.reply().map_err(failed)?;
     Ok(())
 }
 
@@ -415,13 +390,7 @@ pub(crate) fn ensure_point_hits(
         let hit = window_at(conn, root, x, y);
         let covering = match hit {
             None => None,
-            Some(hit)
-                if hit == target
-                    || is_ancestor(conn, hit, target)
-                    || is_ancestor(conn, target, hit) =>
-            {
-                None
-            }
+            Some(hit) if hit == target || is_ancestor(conn, hit, target) || is_ancestor(conn, target, hit) => None,
             Some(hit) => Some(hit),
         };
         let Some(covering) = covering else {
@@ -537,12 +506,7 @@ impl KeyboardMap {
     }
 }
 
-pub(crate) fn fake_motion(
-    conn: &RustConnection,
-    root: Window,
-    x: i32,
-    y: i32,
-) -> Result<(), TargetedInputError> {
+pub(crate) fn fake_motion(conn: &RustConnection, root: Window, x: i32, y: i32) -> Result<(), TargetedInputError> {
     let x = x.clamp(i16::MIN.into(), i16::MAX.into()) as i16;
     let y = y.clamp(i16::MIN.into(), i16::MAX.into()) as i16;
     crate::input::action::admit(|| conn.xtest_fake_input(MOTION_NOTIFY_EVENT, 0, 0, root, x, y, 0))
@@ -578,11 +542,7 @@ pub(crate) fn fake_key(
     keycode: u8,
     root: Window,
 ) -> Result<(), TargetedInputError> {
-    let kind = if press {
-        KEY_PRESS_EVENT
-    } else {
-        KEY_RELEASE_EVENT
-    };
+    let kind = if press { KEY_PRESS_EVENT } else { KEY_RELEASE_EVENT };
     let send = || conn.xtest_fake_input(kind, keycode, 0, root, 0, 0, 0);
     if press {
         crate::input::action::admit(send).map_err(failed)?
@@ -609,11 +569,7 @@ pub(crate) fn press_modifiers(
     Ok(held)
 }
 
-pub(crate) fn release_keys(
-    conn: &RustConnection,
-    root: Window,
-    held: &[u8],
-) -> Result<(), TargetedInputError> {
+pub(crate) fn release_keys(conn: &RustConnection, root: Window, held: &[u8]) -> Result<(), TargetedInputError> {
     for code in held.iter().rev() {
         fake_key(conn, false, *code, root)?;
     }
@@ -674,11 +630,7 @@ pub(crate) fn type_xtest(
         },
         |code, shift| Ok(tap(conn, root, keymap, code, shift)?),
     )
-    .map_err(|error| {
-        error
-            .downcast::<TargetedInputError>()
-            .unwrap_or_else(failed)
-    })?;
+    .map_err(|error| error.downcast::<TargetedInputError>().unwrap_or_else(failed))?;
     if !guards.is_empty() {
         sync(conn)?;
         std::thread::sleep(Duration::from_millis(10));
@@ -694,11 +646,7 @@ pub(crate) fn background_key_event(
     press: bool,
 ) -> Result<(), TargetedInputError> {
     let event = KeyPressEvent {
-        response_type: if press {
-            KEY_PRESS_EVENT
-        } else {
-            KEY_RELEASE_EVENT
-        },
+        response_type: if press { KEY_PRESS_EVENT } else { KEY_RELEASE_EVENT },
         detail: keycode,
         sequence: 0,
         time: x11rb::CURRENT_TIME,
@@ -734,9 +682,7 @@ pub fn pointer(request: &PointerRequest) -> Result<DeliveryReport, TargetedInput
     // request and uses the real pointer, like the macOS and Windows adapters.
     let target = match request.window {
         Some(window) => Some(window),
-        None if request.delivery == TargetedDelivery::Background => {
-            window_at(&conn, root, request.x, request.y)
-        }
+        None if request.delivery == TargetedDelivery::Background => window_at(&conn, root, request.x, request.y),
         None => None,
     };
     let (used, note) = resolve_delivery(
@@ -757,14 +703,7 @@ pub fn pointer(request: &PointerRequest) -> Result<DeliveryReport, TargetedInput
             })?;
             pointer_background(&conn, root, target, request.x, request.y, &request.op)?
         }
-        DeliveryUsed::Foreground => pointer_foreground(
-            &conn,
-            root,
-            request.window,
-            request.x,
-            request.y,
-            &request.op,
-        )?,
+        DeliveryUsed::Foreground => pointer_foreground(&conn, root, request.window, request.x, request.y, &request.op)?,
     };
     report.note = note;
     Ok(report)
@@ -788,14 +727,7 @@ fn pointer_background(
             modifiers,
         } => {
             let modifiers: Vec<&str> = modifiers.iter().map(String::as_str).collect();
-            input::send_click_with_modifiers(
-                xid,
-                lx,
-                ly,
-                (*count).max(1) as usize,
-                x_button(*button),
-                &modifiers,
-            )
+            input::send_click_with_modifiers(xid, lx, ly, (*count).max(1) as usize, x_button(*button), &modifiers)
         }
         PointerOp::Move => input::send_motion(xid, lx, ly, None),
         PointerOp::Down { button } => input::send_button_down(xid, lx, ly, x_button(*button)),
@@ -939,9 +871,7 @@ pub fn keyboard(request: &KeyRequest) -> Result<DeliveryReport, TargetedInputErr
     let mut report = match used {
         DeliveryUsed::Background => {
             let target = target.ok_or_else(|| {
-                TargetedInputError::WouldRequireActivation(
-                    "no window to address background keyboard input to".into(),
-                )
+                TargetedInputError::WouldRequireActivation("no window to address background keyboard input to".into())
             })?;
             keyboard_background(&conn, root, target, &request.op)?
         }
@@ -961,11 +891,7 @@ fn keyboard_background(
     let xid = u64::from(target);
     match op {
         KeyOp::Type(text) => input::send_type_text(xid, text).map_err(failed)?,
-        KeyOp::Press {
-            key,
-            modifiers,
-            repeat,
-        } => {
+        KeyOp::Press { key, modifiers, repeat } => {
             let modifiers: Vec<&str> = modifiers.iter().map(String::as_str).collect();
             for _ in 0..(*repeat).max(1) {
                 input::send_key(xid, &x_key_name(key), &modifiers).map_err(failed)?;
@@ -1016,11 +942,7 @@ fn keyboard_foreground(
     let keymap = KeyboardMap::load(conn)?;
     match op {
         KeyOp::Type(text) => type_xtest(conn, root, &keymap, text)?,
-        KeyOp::Press {
-            key,
-            modifiers,
-            repeat,
-        } => {
+        KeyOp::Press { key, modifiers, repeat } => {
             let held = press_modifiers(conn, root, &keymap, modifiers)?;
             let (code, shift) = key_code(&keymap, &x_key_name(key))?;
             for _ in 0..(*repeat).max(1) {
@@ -1064,14 +986,8 @@ mod tests {
     fn toolkits_that_drop_synthetic_events_are_recognised() {
         let gtk3 = "7f00-7f10 r-xp 0 08:01 1 /usr/lib/aarch64-linux-gnu/libgtk-3.so.0.2409.32\n";
         assert_eq!(toolkit_from_maps(gtk3), Some("GTK3"));
-        assert_eq!(
-            toolkit_from_maps("x /usr/lib/libgtk-4.so.1\n"),
-            Some("GTK4")
-        );
-        assert_eq!(
-            toolkit_from_maps("x /opt/app/libcef.so\n"),
-            Some("Chromium")
-        );
+        assert_eq!(toolkit_from_maps("x /usr/lib/libgtk-4.so.1\n"), Some("GTK4"));
+        assert_eq!(toolkit_from_maps("x /opt/app/libcef.so\n"), Some("Chromium"));
         assert_eq!(
             toolkit_from_maps("x /usr/lib/libXaw.so.7\nx /usr/lib/libX11.so.6\n"),
             None

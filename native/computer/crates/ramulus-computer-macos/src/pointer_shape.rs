@@ -37,14 +37,12 @@ use core_foundation::base::{CFRelease, CFTypeRef};
 use core_graphics::event::{CGEvent, CGEventTapLocation, CGEventType, CGMouseButton};
 use core_graphics::event_source::{CGEventSource, CGEventSourceStateID};
 use core_graphics::geometry::CGPoint;
-use ramulus_computer_core::pointer_shape::{
-    edge_resize_shape, BackendNames, HitTest, PointerShapeBackend, ScreenRect,
-};
+use ramulus_computer_core::pointer_shape::{edge_resize_shape, BackendNames, HitTest, PointerShapeBackend, ScreenRect};
 
 use crate::ax::bindings::{
-    copy_bool_attr, copy_element_attr, copy_number_attr, copy_string_attr, element_screen_rect,
-    is_attribute_settable, kAXErrorSuccess, AXIsProcessTrusted, AXUIElementCopyElementAtPosition,
-    AXUIElementCreateApplication, AXUIElementRef, AXUIElementSetMessagingTimeout,
+    copy_bool_attr, copy_element_attr, copy_number_attr, copy_string_attr, element_screen_rect, is_attribute_settable,
+    kAXErrorSuccess, AXIsProcessTrusted, AXUIElementCopyElementAtPosition, AXUIElementCreateApplication,
+    AXUIElementRef, AXUIElementSetMessagingTimeout,
 };
 use crate::pointer_shape_map::{is_generic_role, resolve_ax_chain, AxNode};
 
@@ -175,9 +173,7 @@ impl MacPointerShapes {
             .map(|w| unsafe { is_attribute_settable(w.0, "AXSize") })
             .unwrap_or(true);
         if resizable {
-            if let Some(shape) =
-                edge_resize_shape(frame, x, y, EDGE_INSIDE, EDGE_OUTSIDE, EDGE_CORNER)
-            {
+            if let Some(shape) = edge_resize_shape(frame, x, y, EDGE_INSIDE, EDGE_OUTSIDE, EDGE_CORNER) {
                 return Some(HitTest {
                     shape,
                     role: "edge".into(),
@@ -263,12 +259,9 @@ impl PointerShapeBackend for MacPointerShapes {
         let Ok(source) = CGEventSource::new(CGEventSourceStateID::HIDSystemState) else {
             return false;
         };
-        let Ok(event) = CGEvent::new_mouse_event(
-            source,
-            CGEventType::MouseMoved,
-            CGPoint::new(x, y),
-            CGMouseButton::Left,
-        ) else {
+        let Ok(event) =
+            CGEvent::new_mouse_event(source, CGEventType::MouseMoved, CGPoint::new(x, y), CGMouseButton::Left)
+        else {
             return false;
         };
         crate::focus_arbiter::note_synthetic_hid_mouse();

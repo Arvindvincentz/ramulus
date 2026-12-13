@@ -33,9 +33,8 @@ use std::sync::Arc;
 
 use crate::apps;
 use crate::ax::bindings::{
-    copy_action_names, copy_bool_attr, copy_children, copy_number_attr, copy_string_attr,
-    copy_url_attr, kAXErrorSuccess, perform_action, set_number_attr, set_range_attr,
-    set_string_attr, AXUIElementRef,
+    copy_action_names, copy_bool_attr, copy_children, copy_number_attr, copy_string_attr, copy_url_attr,
+    kAXErrorSuccess, perform_action, set_number_attr, set_range_attr, set_string_attr, AXUIElementRef,
 };
 use crate::focus_guard;
 use crate::window_change_detector::WindowChangeDetector;
@@ -105,23 +104,20 @@ impl Tool for SetValueTool {
             Err(e) => return e,
         };
 
-        let (element_index, window_id, element_guard) =
-            match self.state.snapshots.resolve(pid, &args) {
-                Ok(ramulus_computer_core::element_token::ResolvedElement::None) => {
-                    return ToolResult::error(
-                        "set_value requires element_token to address the target element.",
-                    )
-                }
-                Ok(ramulus_computer_core::element_token::ResolvedElement::Element {
-                    window_id,
-                    element_index,
-                    element,
-                }) => match u32::try_from(window_id) {
-                    Ok(window_id) => (element_index, window_id, element),
-                    Err(_) => return ToolResult::error("window_id is out of range for macOS."),
-                },
-                Err(refusal) => return refusal,
-            };
+        let (element_index, window_id, element_guard) = match self.state.snapshots.resolve(pid, &args) {
+            Ok(ramulus_computer_core::element_token::ResolvedElement::None) => {
+                return ToolResult::error("set_value requires element_token to address the target element.")
+            }
+            Ok(ramulus_computer_core::element_token::ResolvedElement::Element {
+                window_id,
+                element_index,
+                element,
+            }) => match u32::try_from(window_id) {
+                Ok(window_id) => (element_index, window_id, element),
+                Err(_) => return ToolResult::error("window_id is out of range for macOS."),
+            },
+            Err(refusal) => return refusal,
+        };
 
         let element_ptr = element_guard.as_ptr();
 
@@ -140,9 +136,7 @@ impl Tool for SetValueTool {
             Ok(lease) => lease,
             Err(refusal_result) => return refusal_result,
         };
-        if let Some(refusal) =
-            super::refuse_if_disabled(pid, window_id, &element_guard, "set_value", false).await
-        {
+        if let Some(refusal) = super::refuse_if_disabled(pid, window_id, &element_guard, "set_value", false).await {
             return refusal;
         }
 
@@ -156,8 +150,7 @@ impl Tool for SetValueTool {
         let name_target = tokio::task::spawn_blocking(move || unsafe {
             let element = name_guard.as_ptr() as AXUIElementRef;
             if file_name_cell(element) {
-                let finder =
-                    crate::apps::bundle_id_for_pid(pid).as_deref() == Some("com.apple.finder");
+                let finder = crate::apps::bundle_id_for_pid(pid).as_deref() == Some("com.apple.finder");
                 match copy_url_attr(element)
                     .as_deref()
                     .and_then(crate::apple_events::file_url_to_path)
@@ -175,16 +168,13 @@ impl Tool for SetValueTool {
         .ok()
         .flatten();
         match name_target {
-            Some(NameTarget::Refuse(reason)) => {
-                return file_name_needs_rename(pid, window_id, reason)
-            }
+            Some(NameTarget::Refuse(reason)) => return file_name_needs_rename(pid, window_id, reason),
             Some(NameTarget::FinderItem(path)) => {
                 let new_name = value.clone();
                 let rename_path = path.clone();
-                let renamed = tokio::task::spawn_blocking(move || {
-                    crate::apple_events::finder_rename(&rename_path, &new_name)
-                })
-                .await;
+                let renamed =
+                    tokio::task::spawn_blocking(move || crate::apple_events::finder_rename(&rename_path, &new_name))
+                        .await;
                 return finder_rename_result(pid, window_id, &path, &value, renamed);
             }
             None => {}
@@ -214,27 +204,20 @@ impl Tool for SetValueTool {
 
         let cursor_key = super::cursor_tools::resolve_cursor_key(&args);
         let center_guard = element_guard.clone();
-        if let Ok((Some((screen_x, screen_y)), target_rect)) =
-            tokio::task::spawn_blocking(move || unsafe {
-                let el = center_guard.as_ptr() as AXUIElementRef;
-                (
-                    crate::ax::bindings::element_screen_center(el),
-                    crate::ax::bindings::element_screen_rect(el),
-                )
-            })
-            .await
+        if let Ok((Some((screen_x, screen_y)), target_rect)) = tokio::task::spawn_blocking(move || unsafe {
+            let el = center_guard.as_ptr() as AXUIElementRef;
+            (
+                crate::ax::bindings::element_screen_center(el),
+                crate::ax::bindings::element_screen_rect(el),
+            )
+        })
+        .await
         {
             crate::cursor::overlay::send_command(
                 cursor_key.clone(),
                 ramulus_computer_overlay::OverlayCommand::PinAbove(window_id as u64),
             );
-            crate::cursor::overlay::animate_cursor_to_target(
-                cursor_key.clone(),
-                screen_x,
-                screen_y,
-                target_rect,
-            )
-            .await;
+            crate::cursor::overlay::animate_cursor_to_target(cursor_key.clone(), screen_x, screen_y, target_rect).await;
             self.state
                 .cursor_registry
                 .update_position(&cursor_key, screen_x, screen_y);
@@ -244,11 +227,8 @@ impl Tool for SetValueTool {
         // the renderer never observes it. Reuse type_text's bounded ancestor
         // check so native browser chrome stays trusted but rendered content is
         // always reported as unverified.
-        let web_area = super::type_text::classify_target_web_area(
-            pid,
-            Some((element_ptr, Some(element_index))),
-            Some(window_id),
-        );
+        let web_area =
+            super::type_text::classify_target_web_area(pid, Some((element_ptr, Some(element_index))), Some(window_id));
         let ax_echo_surface = super::type_text::web_readback_is_untrusted(web_area);
         let host = text_field_host(super::type_text::is_browser_pid(pid), web_area);
         // WebKit (not Chromium or Electron) web content: a field that ignores
@@ -285,30 +265,25 @@ impl Tool for SetValueTool {
         let undone_before = crate::key_focus_guard::undone();
         let value_for_refusal = value.clone();
 
-        let result = focus_guard::with_focus_suppressed(
-            Some(pid),
-            prior_front,
-            "set_value.AXValue",
-            || async move {
-                tokio::task::spawn_blocking(move || {
-                    let lease = worker_lease;
-                    let key_scope = take_key_window(pid, window_id, &plan)?;
-                    let outcome = set_value_blocking(
-                        element_guard.as_ptr(),
-                        element_index,
-                        pid,
-                        window_id,
-                        &value,
-                        plan,
-                        webkit_field,
-                    );
-                    drop(key_scope);
-                    drop(lease);
-                    Ok(outcome)
-                })
-                .await
-            },
-        )
+        let result = focus_guard::with_focus_suppressed(Some(pid), prior_front, "set_value.AXValue", || async move {
+            tokio::task::spawn_blocking(move || {
+                let lease = worker_lease;
+                let key_scope = take_key_window(pid, window_id, &plan)?;
+                let outcome = set_value_blocking(
+                    element_guard.as_ptr(),
+                    element_index,
+                    pid,
+                    window_id,
+                    &value,
+                    plan,
+                    webkit_field,
+                );
+                drop(key_scope);
+                drop(lease);
+                Ok(outcome)
+            })
+            .await
+        })
         .await;
         let result = match result {
             Ok(Err(refusal)) => return refusal,
@@ -381,18 +356,12 @@ impl Tool for SetValueTool {
                     let mut result = super::menu_raise::refusal(
                         pid,
                         window_id,
-                        &super::menu_raise::describe(
-                            Some(refused.element_index),
-                            "AXPopUpButton",
-                            &refused.title,
-                        ),
+                        &super::menu_raise::describe(Some(refused.element_index), "AXPopUpButton", &refused.title),
                         super::menu_raise::Menu::Popup,
                         &format!("choosing \"{value_for_refusal}\""),
                         Some(&refused.current),
                     );
-                    if let (Some(code), Some(data)) =
-                        (refused.type_select, result.structured_content.as_mut())
-                    {
+                    if let (Some(code), Some(data)) = (refused.type_select, result.structured_content.as_mut()) {
                         data["type_select"] = serde_json::json!(code);
                     }
                     result
@@ -442,9 +411,7 @@ async fn calc_set_value(
         .gate_again(
             window_id,
             None,
-            super::window_keyboard_action(
-                ramulus_computer_core::background_input::BackgroundAction::GenericKey,
-            ),
+            super::window_keyboard_action(ramulus_computer_core::background_input::BackgroundAction::GenericKey),
         )
         .await
     {
@@ -457,11 +424,8 @@ async fn calc_set_value(
     let prior_front = apps::frontmost_pid();
     let snapshot = WindowChangeDetector::snapshot(prior_front);
     let typed_address = address.clone();
-    let result = focus_guard::with_focus_suppressed(
-        Some(pid),
-        prior_front,
-        "set_value.calc_cell",
-        || async move {
+    let result =
+        focus_guard::with_focus_suppressed(Some(pid), prior_front, "set_value.calc_cell", || async move {
             tokio::task::spawn_blocking(move || {
                 super::calc_cell::go_to_and_type(pid, &typed_address, text.as_deref())?;
                 Ok::<_, anyhow::Error>(text.map(|text| unsafe {
@@ -469,9 +433,8 @@ async fn calc_set_value(
                 }))
             })
             .await
-        },
-    )
-    .await;
+        })
+        .await;
     let changes = super::finish_window_observation(snapshot).await;
     let shown = match result {
         Ok(Ok(shown)) => shown,
@@ -520,20 +483,17 @@ async fn calc_set_value(
 
 fn calc_cell_record(verified: bool) -> ramulus_computer_core::action_record::ActionExecutionRecord {
     use ramulus_computer_core::action_record::{
-        ActionEffect, ActionEvidence, ActionExecutionRecord, ActionTransport, ActualDelivery,
-        EvidenceKind, RequestedDelivery,
+        ActionEffect, ActionEvidence, ActionExecutionRecord, ActionTransport, ActualDelivery, EvidenceKind,
+        RequestedDelivery,
     };
     let effect = if verified {
         ActionEffect::Confirmed
     } else {
         ActionEffect::Unverifiable
     };
-    let mut record = ActionExecutionRecord::builder(
-        effect,
-        ActionTransport::MacosCgEventPid,
-        RequestedDelivery::Background,
-    )
-    .actual_delivery(ActualDelivery::Background);
+    let mut record =
+        ActionExecutionRecord::builder(effect, ActionTransport::MacosCgEventPid, RequestedDelivery::Background)
+            .actual_delivery(ActualDelivery::Background);
     if verified {
         record = record.evidence(ActionEvidence {
             kind: EvidenceKind::AccessibilityReadback,
@@ -637,8 +597,8 @@ enum NameTarget {
 /// A rename read back from disk: the new name is listed, the old one gone.
 fn rename_record() -> ramulus_computer_core::action_record::ActionExecutionRecord {
     use ramulus_computer_core::action_record::{
-        ActionEffect, ActionEvidence, ActionExecutionRecord, ActionTransport, ActualDelivery,
-        EvidenceKind, RequestedDelivery,
+        ActionEffect, ActionEvidence, ActionExecutionRecord, ActionTransport, ActualDelivery, EvidenceKind,
+        RequestedDelivery,
     };
     ActionExecutionRecord::builder(
         ActionEffect::Confirmed,
@@ -659,10 +619,7 @@ fn finder_rename_result(
     window_id: u32,
     path: &std::path::Path,
     new_name: &str,
-    renamed: Result<
-        Result<std::path::PathBuf, crate::apple_events::ScriptRefusal>,
-        tokio::task::JoinError,
-    >,
+    renamed: Result<Result<std::path::PathBuf, crate::apple_events::ScriptRefusal>, tokio::task::JoinError>,
 ) -> ToolResult {
     let old_name = path
         .file_name()
@@ -727,17 +684,16 @@ const GET_INFO_RENAME_ROUTE: &str = "This is the Name & Extension field of Finde
     this window's title changes with it.";
 
 fn file_name_needs_rename(pid: i32, window_id: u32, reason: &str) -> ToolResult {
-    ToolResult::error(format!(
-        "set_value refused ({FILE_NAME_NEEDS_RENAME}): {reason}"
-    ))
-    .with_structured(serde_json::json!({
-        "code": FILE_NAME_NEEDS_RENAME,
-        "effect": "refused",
-        "path": "ax",
-        "pid": pid,
-        "window_id": window_id,
-        "reason": reason,
-    }))
+    ToolResult::error(format!("set_value refused ({FILE_NAME_NEEDS_RENAME}): {reason}")).with_structured(
+        serde_json::json!({
+            "code": FILE_NAME_NEEDS_RENAME,
+            "effect": "refused",
+            "path": "ax",
+            "pid": pid,
+            "window_id": window_id,
+            "reason": reason,
+        }),
+    )
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -766,10 +722,7 @@ enum TextFieldHost {
     NotProvenNative,
 }
 
-fn text_field_host(
-    browser: bool,
-    web_area: super::type_text::WebAreaClassification,
-) -> TextFieldHost {
+fn text_field_host(browser: bool, web_area: super::type_text::WebAreaClassification) -> TextFieldHost {
     if browser {
         TextFieldHost::Browser
     } else if web_area == super::type_text::WebAreaClassification::NonWebContent {
@@ -823,11 +776,8 @@ fn write_plan(role: &str, subrole: &str, advertised: &[String], value: &str) -> 
              register the write"
                 .to_owned(),
         ),
-        _ if is_binding_target_role(role, subrole) && is_typeable(value) => {
-            WritePlan::Retype("tab")
-        }
-        "AXTextField" | "AXSecureTextField" | "AXSearchField" | "AXComboBox" | "AXDateField"
-        | "AXTimeField" => {
+        _ if is_binding_target_role(role, subrole) && is_typeable(value) => WritePlan::Retype("tab"),
+        "AXTextField" | "AXSecureTextField" | "AXSearchField" | "AXComboBox" | "AXDateField" | "AXTimeField" => {
             if advertised.iter().any(|action| action == "AXConfirm") {
                 WritePlan::ValueThenConfirm
             } else if role == "AXSearchField" || subrole == "AXSearchField" {
@@ -878,9 +828,7 @@ async fn resolve_write_plan(
         .gate_again(
             window_id,
             Some(element_ptr),
-            super::window_keyboard_action(
-                ramulus_computer_core::background_input::BackgroundAction::GenericKey,
-            ),
+            super::window_keyboard_action(ramulus_computer_core::background_input::BackgroundAction::GenericKey),
         )
         .await
     else {
@@ -987,9 +935,7 @@ struct NoKeyLanded;
 
 impl std::fmt::Display for NoKeyLanded {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(
-            "typed keys did not reach the field, so its value was written through AXValue alone",
-        )
+        f.write_str("typed keys did not reach the field, so its value was written through AXValue alone")
     }
 }
 
@@ -1053,12 +999,7 @@ fn keys_reach(pid: i32, element_ptr: usize, window_id: u32) -> bool {
 
 /// After a dispatched gesture and a settle, whether the field still holds
 /// `requested`; `None` when its value could not be read.
-fn settled_value_survived(
-    element: AXUIElementRef,
-    requested: &str,
-    numeric: bool,
-    dispatched: bool,
-) -> Option<bool> {
+fn settled_value_survived(element: AXUIElementRef, requested: &str, numeric: bool, dispatched: bool) -> Option<bool> {
     if !dispatched {
         return Some(false);
     }
@@ -1077,14 +1018,8 @@ fn commit_written_value(
 ) -> (Option<ActionCommit>, String) {
     match plan {
         WritePlan::ValueOnly => (None, String::new()),
-        WritePlan::Blocked(reason) => (
-            Some(ActionCommit::NotCommitted),
-            format!(" Not committed: {reason}."),
-        ),
-        WritePlan::Unprovable(reason) => (
-            Some(ActionCommit::Unproven),
-            format!(" Commit unproven: {reason}."),
-        ),
+        WritePlan::Blocked(reason) => (Some(ActionCommit::NotCommitted), format!(" Not committed: {reason}.")),
+        WritePlan::Unprovable(reason) => (Some(ActionCommit::Unproven), format!(" Commit unproven: {reason}.")),
         WritePlan::Retype(_) => unreachable!("the retype route does not write AXValue"),
         WritePlan::ValueThenConfirm => {
             let dispatched = unsafe { perform_action(element, "AXConfirm") } == kAXErrorSuccess;
@@ -1092,8 +1027,7 @@ fn commit_written_value(
             judge_commit(dispatched, survived, false, "AXConfirm")
         }
         WritePlan::ValueThenKey(key) => {
-            let focused = take_keyboard_focus(pid, element as usize)
-                && keys_reach(pid, element as usize, window_id);
+            let focused = take_keyboard_focus(pid, element as usize) && keys_reach(pid, element as usize, window_id);
             let dispatched = focused && crate::input::keyboard::press_key(pid, key, &[]).is_ok();
             let survived = settled_value_survived(element, requested, numeric, dispatched);
             judge_commit(dispatched, survived, false, key)
@@ -1241,37 +1175,22 @@ fn set_value_blocking(
     if role == "AXPopUpButton" {
         let element_title = unsafe { copy_string_attr(element, "AXTitle") }.unwrap_or_default();
         // Menu-item selection, not an AXValue write — no read-back to report.
-        select_popup_option(
-            element,
-            element_index,
-            pid,
-            window_id,
-            value,
-            &element_title,
-        )
-        .map(|choice| SetValueOutcome {
-            detail: choice.detail,
-            value: None,
-            verified: choice.verified,
-            changed: choice.changed,
-            not_applied: false,
-            document_edited: None,
-            committed: None,
-            path: "ax",
-            delivered: None,
-            popup_route: choice.route,
+        select_popup_option(element, element_index, pid, window_id, value, &element_title).map(|choice| {
+            SetValueOutcome {
+                detail: choice.detail,
+                value: None,
+                verified: choice.verified,
+                changed: choice.changed,
+                not_applied: false,
+                document_edited: None,
+                committed: None,
+                path: "ax",
+                delivered: None,
+                popup_route: choice.route,
+            }
         })
     } else if let WritePlan::Retype(end) = plan {
-        match retype_blocking(
-            element,
-            element_ptr,
-            element_index,
-            pid,
-            window_id,
-            value,
-            end,
-            &role,
-        ) {
+        match retype_blocking(element, element_ptr, element_index, pid, window_id, value, end, &role) {
             // Nothing was typed: write AXValue as for any other field.
             Err(error) if error.is::<NoKeyLanded>() => set_value_blocking(
                 element_ptr,
@@ -1312,57 +1231,37 @@ fn set_value_blocking(
         if err == kAXErrorSuccess {
             unsafe { crate::ax::enablement::flush_pending_web_updates_for_element(pid, element) };
             let mut after = unsafe { copy_string_attr(element, "AXValue") };
-            let (mut verified, mut changed) = classify_write(
-                before.as_deref(),
-                after.as_deref(),
-                value,
-                numeric_target.is_some(),
-            );
+            let (mut verified, mut changed) =
+                classify_write(before.as_deref(), after.as_deref(), value, numeric_target.is_some());
             // Some apps apply the write a moment later; give it a short
             // settle before calling it not applied.
-            let secure = unsafe { copy_string_attr(element, "AXSubrole") }.as_deref()
-                == Some("AXSecureTextField");
+            let secure = unsafe { copy_string_attr(element, "AXSubrole") }.as_deref() == Some("AXSecureTextField");
             for _ in 0..NOT_APPLIED_REREADS {
                 if secure || !write_not_applied(verified, changed) {
                     break;
                 }
                 std::thread::sleep(std::time::Duration::from_millis(100));
-                unsafe {
-                    crate::ax::enablement::flush_pending_web_updates_for_element(pid, element)
-                };
+                unsafe { crate::ax::enablement::flush_pending_web_updates_for_element(pid, element) };
                 after = unsafe { copy_string_attr(element, "AXValue") };
-                (verified, changed) = classify_write(
-                    before.as_deref(),
-                    after.as_deref(),
-                    value,
-                    numeric_target.is_some(),
-                );
+                (verified, changed) =
+                    classify_write(before.as_deref(), after.as_deref(), value, numeric_target.is_some());
             }
             // WebKit form fields ignore an AXValue write while they are not
             // the page's focused element and accept it once they are. Focus
             // moves inside the app only; the app is not activated or raised.
             let mut focused_retry = false;
             if webkit_field && !secure && write_not_applied(verified, changed) {
-                let focused =
-                    unsafe { crate::ax::bindings::set_bool_attr_true(element, "AXFocused") };
+                let focused = unsafe { crate::ax::bindings::set_bool_attr_true(element, "AXFocused") };
                 if focused == kAXErrorSuccess
                     && unsafe { set_string_attr(element, "AXValue", value) } == kAXErrorSuccess
                 {
                     focused_retry = true;
                     for _ in 0..NOT_APPLIED_REREADS {
                         std::thread::sleep(std::time::Duration::from_millis(100));
-                        unsafe {
-                            crate::ax::enablement::flush_pending_web_updates_for_element(
-                                pid, element,
-                            )
-                        };
+                        unsafe { crate::ax::enablement::flush_pending_web_updates_for_element(pid, element) };
                         after = unsafe { copy_string_attr(element, "AXValue") };
-                        (verified, changed) = classify_write(
-                            before.as_deref(),
-                            after.as_deref(),
-                            value,
-                            numeric_target.is_some(),
-                        );
+                        (verified, changed) =
+                            classify_write(before.as_deref(), after.as_deref(), value, numeric_target.is_some());
                         if !write_not_applied(verified, changed) {
                             break;
                         }
@@ -1377,21 +1276,13 @@ fn set_value_blocking(
                 after.as_deref(),
             );
             (verified, changed) = honest_verdict(verified, changed, blank_terminal);
-            let (committed, commit_detail) = commit_written_value(
-                element,
-                pid,
-                window_id,
-                value,
-                numeric_target.is_some(),
-                plan,
-            );
+            let (committed, commit_detail) =
+                commit_written_value(element, pid, window_id, value, numeric_target.is_some(), plan);
             let suffix = match (verified, changed) {
                 (Some(true), Some(false)) => " Value already matched; write was idempotent.",
                 (Some(true), _) => "",
                 (Some(false), _) => " Read-back did not confirm the value; verify via screenshot.",
-                (None, _) if blank_terminal => {
-                    " The terminal shows no text through AX here; could not confirm."
-                }
+                (None, _) if blank_terminal => " The terminal shows no text through AX here; could not confirm.",
                 (None, _) => " Value is not readable through AX; could not confirm.",
             };
             // An AX write bypasses NSTextView's edit model, so a document is
@@ -1428,12 +1319,9 @@ fn set_value_blocking(
             // stepping the control via AXIncrement / AXDecrement actions.
             if step_to_value(element, target) {
                 let after = unsafe { copy_string_attr(element, "AXValue") };
-                let (verified, changed) =
-                    classify_write(before.as_deref(), after.as_deref(), value, true);
+                let (verified, changed) = classify_write(before.as_deref(), after.as_deref(), value, true);
                 Ok(SetValueOutcome {
-                    detail: format!(
-                        "✅ Set AXValue on [{element_index}] {role} via AXIncrement/AXDecrement stepping."
-                    ),
+                    detail: format!("✅ Set AXValue on [{element_index}] {role} via AXIncrement/AXDecrement stepping."),
                     value: after,
                     verified,
                     changed,
@@ -1468,10 +1356,7 @@ struct FieldSettle {
 
 impl FieldSettle {
     fn new(expected: Option<String>, written_at: std::time::Instant) -> Self {
-        Self {
-            expected,
-            written_at,
-        }
+        Self { expected, written_at }
     }
 
     /// False once a read has ruled settling out.
@@ -1509,8 +1394,7 @@ fn watch_field_settle(
             if flag.strong_count() == 0 {
                 return;
             }
-            let current =
-                unsafe { copy_string_attr(element.as_ptr() as AXUIElementRef, "AXValue") };
+            let current = unsafe { copy_string_attr(element.as_ptr() as AXUIElementRef, "AXValue") };
             let done = settle.observe(std::time::Instant::now(), current.as_deref());
             match flag.upgrade() {
                 Some(flag) if done => return flag.store(true, Ordering::Release),
@@ -1528,16 +1412,11 @@ const FIELD_POLL: std::time::Duration = std::time::Duration::from_millis(25);
 /// while unfocused, so a blank read-back there proves nothing. Terminal.app
 /// and iTerm2 drop such writes: their blank read-back stays not applied.
 fn blank_ax_value_terminal(bundle_id: &str, before: Option<&str>, after: Option<&str>) -> bool {
-    crate::terminal::commits_ax_value(bundle_id)
-        && crate::terminal::read_back_is_blank(before, after)
+    crate::terminal::commits_ax_value(bundle_id) && crate::terminal::read_back_is_blank(before, after)
 }
 
 /// A blank terminal read-back neither confirms nor denies the write.
-fn honest_verdict(
-    verified: Option<bool>,
-    changed: Option<bool>,
-    blank_terminal: bool,
-) -> (Option<bool>, Option<bool>) {
+fn honest_verdict(verified: Option<bool>, changed: Option<bool>, blank_terminal: bool) -> (Option<bool>, Option<bool>) {
     if blank_terminal {
         (None, None)
     } else {
@@ -1650,8 +1529,8 @@ fn retype_blocking(
 
     // A field that auto-advanced or lost focus while typing would pass the
     // end key to another control, so the key goes only to this field.
-    let dispatched = keys_reach(pid, element_ptr, window_id)
-        && crate::input::keyboard::press_key(pid, end, &[]).is_ok();
+    let dispatched =
+        keys_reach(pid, element_ptr, window_id) && crate::input::keyboard::press_key(pid, end, &[]).is_ok();
     let survived = settled_value_survived(element, value, false, dispatched);
     let edit_ended = dispatched && focus_moved_off(pid, element_ptr);
     let (committed, commit_detail) = judge_commit(dispatched, survived, edit_ended, end);
@@ -1675,9 +1554,7 @@ fn retype_blocking(
         )
     };
     Ok(SetValueOutcome {
-        detail: format!(
-            "{gesture} through the app's own editing pipeline.{delivery}{commit_detail}"
-        ),
+        detail: format!("{gesture} through the app's own editing pipeline.{delivery}{commit_detail}"),
         value: after,
         verified,
         changed,
@@ -1691,9 +1568,7 @@ fn retype_blocking(
 }
 
 fn select_all_text(element: AXUIElementRef, utf16_length: usize) -> bool {
-    if unsafe { set_range_attr(element, "AXSelectedTextRange", 0, utf16_length as isize) }
-        == kAXErrorSuccess
-    {
+    if unsafe { set_range_attr(element, "AXSelectedTextRange", 0, utf16_length as isize) } == kAXErrorSuccess {
         return true;
     }
     (unsafe { set_string_attr(element, "AXValue", "") }) == kAXErrorSuccess
@@ -1707,10 +1582,7 @@ fn value_equal(observed: &str, expected: &str, numeric: bool) -> bool {
     if !numeric {
         return false;
     }
-    match (
-        observed.trim().parse::<f64>(),
-        expected.trim().parse::<f64>(),
-    ) {
+    match (observed.trim().parse::<f64>(), expected.trim().parse::<f64>()) {
         (Ok(a), Ok(b)) => {
             let scale = a.abs().max(b.abs()).max(1.0);
             (a - b).abs() <= 1e-9 * scale
@@ -1774,11 +1646,7 @@ fn step_to_value(element: AXUIElementRef, target: f64) -> bool {
             return true;
         }
 
-        let action = if current < target {
-            "AXIncrement"
-        } else {
-            "AXDecrement"
-        };
+        let action = if current < target { "AXIncrement" } else { "AXDecrement" };
         let _ = unsafe { perform_action(element, action) };
 
         let next = match unsafe { copy_number_attr(element, "AXValue") } {
@@ -1939,11 +1807,7 @@ fn dismiss_popup_menu(popup: AXUIElementRef, pid: i32) {
 pub(super) fn is_chromium_web_select(pid: i32, window_id: u32, element: AXUIElementRef) -> bool {
     unsafe { copy_string_attr(element, "AXRole") }.as_deref() == Some("AXPopUpButton")
         && super::type_text::is_chromium_embedder(pid)
-        && super::type_text::target_in_web_area(
-            pid,
-            Some((element as usize, None)),
-            Some(window_id),
-        )
+        && super::type_text::target_in_web_area(pid, Some((element as usize, None)), Some(window_id))
 }
 
 /// Refusal for a background press that would open a Chromium `<select>` menu
@@ -2016,26 +1880,16 @@ pub(super) fn background_popup_open_refusal(
         return None;
     }
     if is_chromium_web_select(pid, window_id, element) {
-        return Some(chromium_select_open_refusal(
-            pid,
-            window_id,
-            element_index,
-            element,
-        ));
+        return Some(chromium_select_open_refusal(pid, window_id, element_index, element));
     }
-    if popup_menu_is_open(element) || !crate::key_focus_guard::menu_open_would_raise(pid, window_id)
-    {
+    if popup_menu_is_open(element) || !crate::key_focus_guard::menu_open_would_raise(pid, window_id) {
         return None;
     }
     let current = unsafe { copy_string_attr(element, "AXValue") }.unwrap_or_default();
     Some(super::menu_raise::refusal(
         pid,
         window_id,
-        &super::menu_raise::describe(
-            element_index,
-            "AXPopUpButton",
-            &super::menu_raise::label(element),
-        ),
+        &super::menu_raise::describe(element_index, "AXPopUpButton", &super::menu_raise::label(element)),
         super::menu_raise::Menu::PopupOpen,
         "clicking",
         Some(&current),
@@ -2208,10 +2062,7 @@ fn ensure_counts_itself_active<G>(
             }
             std::thread::sleep(timing.poll);
         }
-        let shown: Vec<u32> = on_screen()
-            .into_iter()
-            .filter(|id| !before.contains(id))
-            .collect();
+        let shown: Vec<u32> = on_screen().into_iter().filter(|id| !before.contains(id)).collect();
         if shown.is_empty() {
             return Ok(Some(guard));
         }
@@ -2244,11 +2095,7 @@ fn shown_while_inactive(
         }
         if is_active() {
             inactive_since = None;
-        } else if inactive_since
-            .get_or_insert_with(std::time::Instant::now)
-            .elapsed()
-            >= timing.hide_grace
-        {
+        } else if inactive_since.get_or_insert_with(std::time::Instant::now).elapsed() >= timing.hide_grace {
             return true;
         }
         if std::time::Instant::now() >= deadline {
@@ -2344,8 +2191,7 @@ fn select_appkit_popup_by_type_select(
         ACTIVATION_TIMING,
     )?;
     let popup_address = popup as usize;
-    let previous_focus =
-        unsafe { crate::ax::exact_target::focused_element_in_window(pid, window_id) };
+    let previous_focus = unsafe { crate::ax::exact_target::focused_element_in_window(pid, window_id) };
     let restore_focus = |previous: Option<AXUIElementRef>| {
         if let Some(previous) = previous {
             if previous as usize != popup_address {
@@ -2488,14 +2334,9 @@ fn select_popup_option(
     value: &str,
     element_title: &str,
 ) -> anyhow::Result<PopupChoice> {
-    if let Some(detail) = select_chromium_popup_by_typeahead(
-        element,
-        element_index,
-        pid,
-        window_id,
-        value,
-        element_title,
-    ) {
+    if let Some(detail) =
+        select_chromium_popup_by_typeahead(element, element_index, pid, window_id, value, element_title)
+    {
         return Ok(PopupChoice::sent(detail));
     }
     let mut options = popup_options(element);
@@ -2508,8 +2349,7 @@ fn select_popup_option(
         if options.is_empty() {
             let app_name = crate::apps::get_app_name_for_pid(pid).unwrap_or_default();
             if app_name == "Safari" {
-                return set_select_via_js(element_index, element_title, value)
-                    .map(PopupChoice::sent);
+                return set_select_via_js(element_index, element_title, value).map(PopupChoice::sent);
             }
         }
         // AppKit NSPopUpButton and Chromium <select> publish their items only
@@ -2532,13 +2372,7 @@ fn select_popup_option(
         if !already_open && crate::key_focus_guard::menu_open_would_raise(pid, window_id) {
             release_options(&options);
             if !super::type_text::is_chromium_embedder(pid) {
-                match select_appkit_popup_by_type_select(
-                    element,
-                    element_index,
-                    pid,
-                    window_id,
-                    value,
-                ) {
+                match select_appkit_popup_by_type_select(element, element_index, pid, window_id, value) {
                     Ok(choice) => return Ok(choice),
                     Err(miss) => {
                         tracing::debug!(pid, value, ?miss, "type-select did not choose the item");
@@ -2571,10 +2405,7 @@ fn select_popup_option(
             let popup_address = element as usize;
             press_thread = Some(std::thread::spawn(move || unsafe {
                 let popup = popup_address as AXUIElementRef;
-                crate::ax::bindings::AXUIElementSetMessagingTimeout(
-                    popup,
-                    POPUP_PRESS_TIMEOUT_SECONDS,
-                );
+                crate::ax::bindings::AXUIElementSetMessagingTimeout(popup, POPUP_PRESS_TIMEOUT_SECONDS);
                 let _ = perform_action(popup, "AXPress");
                 crate::ax::bindings::AXUIElementSetMessagingTimeout(popup, 0.0);
             }));
@@ -2591,11 +2422,7 @@ fn select_popup_option(
             // The menu is open once the list differs from the closed one; it
             // is complete once the list stops changing.
             if !seen.is_empty() && seen != closed_titles {
-                stable_polls = if seen == last_seen {
-                    stable_polls + 1
-                } else {
-                    0
-                };
+                stable_polls = if seen == last_seen { stable_polls + 1 } else { 0 };
                 if stable_polls >= POPUP_STABLE_POLLS {
                     break;
                 }
@@ -2643,9 +2470,7 @@ fn select_popup_option(
                 if opened_menu {
                     dismiss_popup_menu(element, pid);
                 }
-                Err(anyhow::anyhow!(
-                    "AXPress on menu item failed with error {err}"
-                ))
+                Err(anyhow::anyhow!("AXPress on menu item failed with error {err}"))
             }
         }
         None => {
@@ -2703,11 +2528,7 @@ mod type_select_tests {
         fn read(&self) -> String {
             let typed = self.typed.borrow().to_lowercase();
             if self.active && !typed.is_empty() {
-                if let Some(item) = self
-                    .items
-                    .iter()
-                    .find(|item| item.to_lowercase().starts_with(&typed))
-                {
+                if let Some(item) = self.items.iter().find(|item| item.to_lowercase().starts_with(&typed)) {
                     *self.shown.borrow_mut() = item.to_string();
                 }
             }
@@ -2729,13 +2550,7 @@ mod type_select_tests {
     #[test]
     fn typing_the_title_chooses_the_item() {
         let popup = FakePopup::new(
-            &[
-                "Choose a team",
-                "Design",
-                "Finance",
-                "Operations",
-                "Research",
-            ],
+            &["Choose a team", "Design", "Finance", "Operations", "Research"],
             "Choose a team",
             true,
         );
@@ -2761,10 +2576,7 @@ mod type_select_tests {
         );
         assert!(type_select_keys(" ").is_empty());
         let popup = FakePopup::new(&["Hardware", "Office Supplies"], "Hardware", true);
-        assert_eq!(
-            choose(&popup, "Office Supplies"),
-            Ok("Office Supplies".into())
-        );
+        assert_eq!(choose(&popup, "Office Supplies"), Ok("Office Supplies".into()));
         assert!(!popup.typed.borrow().contains(' '));
     }
 
@@ -2775,9 +2587,7 @@ mod type_select_tests {
         let popup = FakePopup::new(&["Low", "High", "High priority"], "Low", true);
         assert_eq!(
             choose(&popup, "High priority"),
-            Err(TypeSelectMiss::NotChosen {
-                shown: "High".into()
-            })
+            Err(TypeSelectMiss::NotChosen { shown: "High".into() })
         );
     }
 
@@ -2786,9 +2596,7 @@ mod type_select_tests {
         let popup = FakePopup::new(&["Low", "Medium", "High"], "Low", false);
         assert_eq!(
             choose(&popup, "High"),
-            Err(TypeSelectMiss::NotChosen {
-                shown: "Low".into()
-            })
+            Err(TypeSelectMiss::NotChosen { shown: "Low".into() })
         );
     }
 
@@ -2810,12 +2618,7 @@ mod type_select_tests {
             Duration::from_millis(30),
             Duration::from_millis(5),
         );
-        assert_eq!(
-            result,
-            Err(TypeSelectMiss::NotChosen {
-                shown: "Low".into()
-            })
-        );
+        assert_eq!(result, Err(TypeSelectMiss::NotChosen { shown: "Low".into() }));
     }
 
     /// A fake app for [`super::ensure_counts_itself_active`]. Once an
@@ -2955,10 +2758,7 @@ mod type_select_tests {
         let mut app = FakeApp::new(false, Some(0));
         app.panel = true;
         let result = app.ensure();
-        assert!(matches!(
-            result,
-            Err(TypeSelectMiss::ActivationShowedWindows)
-        ));
+        assert!(matches!(result, Err(TypeSelectMiss::ActivationShowedWindows)));
         // Undone once; not tried again, since the window went away with it.
         assert_eq!(app.state.posted.get(), 1);
         assert_eq!(app.state.undone.get(), 1);
@@ -2994,10 +2794,7 @@ mod type_select_tests {
         let mut app = FakeApp::new(false, Some(0));
         app.own_after = Some(1);
         app.panel = true;
-        assert!(matches!(
-            app.ensure(),
-            Err(TypeSelectMiss::ActivationShowedWindows)
-        ));
+        assert!(matches!(app.ensure(), Err(TypeSelectMiss::ActivationShowedWindows)));
         assert_eq!(app.state.posted.get(), 1);
         assert!(!app.state.active.get());
     }
@@ -3034,11 +2831,7 @@ mod popup_option_tests {
 /// Set an HTML `<select>` value in Safari via `osascript do JavaScript`.
 /// Searches all `<select>` elements for an `<option>` whose text or value matches
 /// `value` (case-insensitive), then sets it and dispatches a `change` event.
-fn set_select_via_js(
-    element_index: usize,
-    element_title: &str,
-    value: &str,
-) -> anyhow::Result<String> {
+fn set_select_via_js(element_index: usize, element_title: &str, value: &str) -> anyhow::Result<String> {
     crate::apple_events::ensure_permitted("com.apple.Safari", "Safari")
         .map_err(|r| anyhow::anyhow!("{}: {}", r.code, r.reason))?;
     // Percent-encode the lowercased value using only unreserved URL characters
@@ -3066,23 +2859,20 @@ fn set_select_via_js(
          }})()"
     );
 
-    let apple_script =
-        format!("tell application \"Safari\" to do JavaScript \"{js}\" in front document");
+    let apple_script = format!("tell application \"Safari\" to do JavaScript \"{js}\" in front document");
 
     // Spawn osascript with a 10-second deadline. A stuck Safari permission
     // prompt or unresponsive renderer can cause wait() to block indefinitely,
     // which would stall the MCP tool handler permanently.
     // `tell application "Safari"` starts Safari if it is not running, with
     // osascript's environment; never hand it the driver's.
-    let mut child = crate::apps::launch_env::isolate_command(&mut std::process::Command::new(
-        "/usr/bin/osascript",
-    ))
-    .arg("-e")
-    .arg(&apple_script)
-    .stdout(std::process::Stdio::piped())
-    .stderr(std::process::Stdio::piped())
-    .spawn()
-    .map_err(|e| anyhow::anyhow!("osascript launch failed: {e}"))?;
+    let mut child = crate::apps::launch_env::isolate_command(&mut std::process::Command::new("/usr/bin/osascript"))
+        .arg("-e")
+        .arg(&apple_script)
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .map_err(|e| anyhow::anyhow!("osascript launch failed: {e}"))?;
 
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
     loop {
@@ -3118,10 +2908,7 @@ fn set_select_via_js(
         let err_text = String::from_utf8_lossy(&out.stderr);
         anyhow::bail!("osascript failed: {}", err_text.trim())
     } else {
-        anyhow::bail!(
-            "JavaScript returned unexpected output: {}",
-            &raw[..raw.len().min(200)]
-        )
+        anyhow::bail!("JavaScript returned unexpected output: {}", &raw[..raw.len().min(200)])
     }
 }
 
@@ -3154,11 +2941,10 @@ fn hex_digit(n: u8) -> char {
 #[cfg(test)]
 mod tests {
     use super::{
-        apply_surface_trust, apply_verification_label, blank_ax_value_terminal, calc_cell_record,
-        classify_write, commit_written_value, file_name_needs_rename, honest_verdict,
-        is_file_name_cell, is_get_info_name_field, judge_commit, keystrokes_for_host,
-        needs_clear_first, not_applied_result, refused_keystroke_plan, text_field_host,
-        write_not_applied, write_plan, FieldSettle, SetValueOutcome, TextFieldHost, WritePlan,
+        apply_surface_trust, apply_verification_label, blank_ax_value_terminal, calc_cell_record, classify_write,
+        commit_written_value, file_name_needs_rename, honest_verdict, is_file_name_cell, is_get_info_name_field,
+        judge_commit, keystrokes_for_host, needs_clear_first, not_applied_result, refused_keystroke_plan,
+        text_field_host, write_not_applied, write_plan, FieldSettle, SetValueOutcome, TextFieldHost, WritePlan,
         FIELD_QUIET, GET_INFO_RENAME_ROUTE, LIST_RENAME_ROUTE,
     };
     use ramulus_computer_contract::ActionCommit;
@@ -3200,8 +2986,7 @@ mod tests {
             "b.txt",
             Ok(Err(crate::apple_events::ScriptRefusal {
                 code: "automation_consent_required",
-                reason: "Grant Finder access in System Settings > Privacy & Security > Automation"
-                    .into(),
+                reason: "Grant Finder access in System Settings > Privacy & Security > Automation".into(),
             })),
         );
         assert_eq!(refused.is_error, Some(true));
@@ -3224,11 +3009,7 @@ mod tests {
         assert!(!is_file_name_cell(None, None, Some(false)));
         assert!(!is_file_name_cell(Some(""), url, Some(false)));
         assert!(!is_file_name_cell(Some("charlie.bin"), None, Some(false)));
-        assert!(!is_file_name_cell(
-            Some("page"),
-            Some("https://example.com/page"),
-            None
-        ));
+        assert!(!is_file_name_cell(Some("page"), Some("https://example.com/page"), None));
     }
 
     #[test]
@@ -3246,23 +3027,11 @@ mod tests {
             (FINDER, "AXDisclosureTriangle", Some("Name"), None, false),
             // Tags field, list inline rename editor, list name cell.
             (FINDER, "AXTextField", Some("_NS:34"), None, false),
-            (
-                FINDER,
-                "AXTextField",
-                Some("ShrinkToFit Text Field"),
-                Some(true),
-                false,
-            ),
+            (FINDER, "AXTextField", Some("ShrinkToFit Text Field"), Some(true), false),
             (FINDER, "AXTextField", None, Some(false), false),
             (FINDER, "AXTextArea", Some("Comments"), None, false),
             // The same field shape in another app.
-            (
-                Some("com.example.notes"),
-                "AXTextField",
-                Some("Name"),
-                None,
-                false,
-            ),
+            (Some("com.example.notes"), "AXTextField", Some("Name"), None, false),
             (None, "AXTextField", Some("Name"), None, false),
         ];
         for (bundle, role, identifier, focused, refused) in cases {
@@ -3304,26 +3073,15 @@ mod tests {
         assert_eq!((verified, changed), (None, None));
         assert!(!write_not_applied(verified, changed));
         let (verified, changed) = classify_write(Some(""), Some(""), "x", false);
-        assert_eq!(
-            honest_verdict(verified, changed, false),
-            (verified, changed)
-        );
+        assert_eq!(honest_verdict(verified, changed, false), (verified, changed));
     }
 
     /// Only a terminal that commits AXValue writes gets the blank pass:
     /// Terminal.app and iTerm2 drop the write, so theirs stays not applied.
     #[test]
     fn a_blank_read_back_stays_not_applied_outside_kitty() {
-        assert!(blank_ax_value_terminal(
-            "net.kovidgoyal.kitty",
-            Some(""),
-            Some("")
-        ));
-        for bundle in [
-            "com.apple.Terminal",
-            "com.googlecode.iterm2",
-            "com.apple.TextEdit",
-        ] {
+        assert!(blank_ax_value_terminal("net.kovidgoyal.kitty", Some(""), Some("")));
+        for bundle in ["com.apple.Terminal", "com.googlecode.iterm2", "com.apple.TextEdit"] {
             let blank = blank_ax_value_terminal(bundle, Some(""), Some(""));
             assert!(!blank, "{bundle}");
             let (verified, changed) = classify_write(Some(""), Some(""), "ls", false);
@@ -3335,12 +3093,10 @@ mod tests {
     #[test]
     fn an_unchanged_read_back_is_not_applied_but_an_idempotent_one_is_fine() {
         // Read-back still shows the old value: not applied.
-        let (verified, changed) =
-            classify_write(Some("pending"), Some("pending"), "matched", false);
+        let (verified, changed) = classify_write(Some("pending"), Some("pending"), "matched", false);
         assert!(write_not_applied(verified, changed));
         // Already held the requested value: idempotent, applied.
-        let (verified, changed) =
-            classify_write(Some("matched"), Some("matched"), "matched", false);
+        let (verified, changed) = classify_write(Some("matched"), Some("matched"), "matched", false);
         assert!(!write_not_applied(verified, changed));
         // The app reformatted the value: it moved, so it is not "not applied".
         let (verified, changed) = classify_write(Some(""), Some("1,248.60"), "1248.6", false);
@@ -3362,10 +3118,7 @@ mod tests {
         let data = result.structured_content.unwrap();
         assert_eq!(data["code"], "file_name_needs_rename");
         assert_eq!(data["effect"], "refused");
-        assert_eq!(
-            (data["pid"].as_i64(), data["window_id"].as_u64()),
-            (Some(7), Some(42))
-        );
+        assert_eq!((data["pid"].as_i64(), data["window_id"].as_u64()), (Some(7), Some(42)));
         let reason = data["reason"].as_str().unwrap();
         for needed in [
             "never the file",
@@ -3379,11 +3132,7 @@ mod tests {
         }
     }
 
-    fn outcome(
-        detail: &str,
-        verified: Option<bool>,
-        committed: Option<ActionCommit>,
-    ) -> SetValueOutcome {
+    fn outcome(detail: &str, verified: Option<bool>, committed: Option<ActionCommit>) -> SetValueOutcome {
         SetValueOutcome {
             detail: detail.to_owned(),
             value: None,
@@ -3404,10 +3153,7 @@ mod tests {
             write_plan("AXTextField", "", &["AXConfirm".to_owned()], "name.txt"),
             WritePlan::Retype("tab")
         );
-        assert_eq!(
-            write_plan("AXTextField", "", &[], "name.txt"),
-            WritePlan::Retype("tab")
-        );
+        assert_eq!(write_plan("AXTextField", "", &[], "name.txt"), WritePlan::Retype("tab"));
         assert_eq!(
             write_plan("AXSecureTextField", "", &[], "name.txt"),
             WritePlan::ValueOnly
@@ -3437,12 +3183,7 @@ mod tests {
     #[test]
     fn a_search_field_keeps_the_ax_value_route() {
         assert_eq!(
-            write_plan(
-                "AXTextField",
-                "AXSearchField",
-                &["AXConfirm".to_owned()],
-                "name.txt"
-            ),
+            write_plan("AXTextField", "AXSearchField", &["AXConfirm".to_owned()], "name.txt"),
             WritePlan::ValueThenConfirm
         );
         assert_eq!(
@@ -3457,22 +3198,10 @@ mod tests {
 
     #[test]
     fn controls_without_an_editing_pipeline_report_no_commit() {
-        assert_eq!(
-            write_plan("AXSlider", "", &[], "name.txt"),
-            WritePlan::ValueOnly
-        );
-        assert_eq!(
-            write_plan("AXCheckBox", "", &[], "name.txt"),
-            WritePlan::ValueOnly
-        );
-        let (committed, detail) = commit_written_value(
-            std::ptr::null_mut(),
-            0,
-            0,
-            "value",
-            false,
-            WritePlan::ValueOnly,
-        );
+        assert_eq!(write_plan("AXSlider", "", &[], "name.txt"), WritePlan::ValueOnly);
+        assert_eq!(write_plan("AXCheckBox", "", &[], "name.txt"), WritePlan::ValueOnly);
+        let (committed, detail) =
+            commit_written_value(std::ptr::null_mut(), 0, 0, "value", false, WritePlan::ValueOnly);
         assert_eq!(committed, None, "a slider write has nothing to commit");
         assert!(detail.is_empty());
     }
@@ -3481,8 +3210,7 @@ mod tests {
     fn a_text_area_write_is_reported_as_uncommitted() {
         let plan = write_plan("AXTextArea", "", &[], "name.txt");
         assert!(matches!(plan, WritePlan::Blocked(_)), "{plan:?}");
-        let (committed, detail) =
-            commit_written_value(std::ptr::null_mut(), 0, 0, "value", false, plan);
+        let (committed, detail) = commit_written_value(std::ptr::null_mut(), 0, 0, "value", false, plan);
         assert_eq!(committed, Some(ActionCommit::NotCommitted));
         assert!(detail.contains("Not committed"), "{detail}");
     }
@@ -3490,32 +3218,18 @@ mod tests {
     #[test]
     fn only_a_native_app_field_gets_keystroke_plans() {
         use super::super::type_text::WebAreaClassification as Area;
-        assert_eq!(
-            text_field_host(false, Area::NonWebContent),
-            TextFieldHost::NativeApp
-        );
+        assert_eq!(text_field_host(false, Area::NonWebContent), TextFieldHost::NativeApp);
         assert_eq!(
             text_field_host(true, Area::NonWebContent),
             TextFieldHost::Browser,
             "a browser's address bar sits outside its web area"
         );
-        for area in [
-            Area::WebContent,
-            Area::Incomplete,
-            Area::WindowFocusUnavailable,
-        ] {
-            assert_eq!(
-                text_field_host(false, area),
-                TextFieldHost::NotProvenNative,
-                "{area:?}"
-            );
+        for area in [Area::WebContent, Area::Incomplete, Area::WindowFocusUnavailable] {
+            assert_eq!(text_field_host(false, area), TextFieldHost::NotProvenNative, "{area:?}");
         }
 
         for plan in [WritePlan::Retype("tab"), WritePlan::ValueThenKey("return")] {
-            assert_eq!(
-                keystrokes_for_host(plan.clone(), TextFieldHost::NativeApp),
-                plan
-            );
+            assert_eq!(keystrokes_for_host(plan.clone(), TextFieldHost::NativeApp), plan);
             for host in [TextFieldHost::Browser, TextFieldHost::NotProvenNative] {
                 let kept = keystrokes_for_host(plan.clone(), host);
                 assert!(
@@ -3529,10 +3243,7 @@ mod tests {
                 keystrokes_for_host(WritePlan::ValueThenConfirm, host),
                 WritePlan::ValueThenConfirm
             );
-            assert_eq!(
-                keystrokes_for_host(WritePlan::ValueOnly, host),
-                WritePlan::ValueOnly
-            );
+            assert_eq!(keystrokes_for_host(WritePlan::ValueOnly, host), WritePlan::ValueOnly);
         }
     }
 
@@ -3552,10 +3263,7 @@ mod tests {
 
     #[test]
     fn the_old_text_is_deleted_first_only_when_a_key_could_not_be_seen() {
-        assert!(
-            needs_clear_first("a", "ab"),
-            "old text reads as the first key"
-        );
+        assert!(needs_clear_first("a", "ab"), "old text reads as the first key");
         assert!(needs_clear_first("old", ""), "an empty value is a deletion");
         assert!(!needs_clear_first("a", "b"), "a formatter may reject empty");
         assert!(!needs_clear_first("ab", "a"));
@@ -3619,10 +3327,7 @@ mod tests {
     fn unreadable_value_reports_neither_verified_nor_changed() {
         // AXValue is not exposed: the write can be neither confirmed nor denied,
         // so the tool must not claim success on the return code alone.
-        assert_eq!(
-            classify_write(Some("old"), None, "new", false),
-            (None, None)
-        );
+        assert_eq!(classify_write(Some("old"), None, "new", false), (None, None));
     }
 
     #[test]
@@ -3671,10 +3376,7 @@ mod tests {
 
     #[test]
     fn missing_before_still_verifies_numeric_after() {
-        assert_eq!(
-            classify_write(None, Some("25.0"), "25", true),
-            (Some(true), None)
-        );
+        assert_eq!(classify_write(None, Some("25.0"), "25", true), (Some(true), None));
     }
 
     #[test]
@@ -3733,10 +3435,7 @@ mod tests {
             Some(ActionCommit::NotCommitted),
         );
         apply_verification_label(&mut result);
-        assert_eq!(
-            result.detail,
-            "📨 Sent (unverified) AXValue on [4] AXTextField."
-        );
+        assert_eq!(result.detail, "📨 Sent (unverified) AXValue on [4] AXTextField.");
 
         let mut typed = outcome(
             "✅ Typed 4 character(s) into [4] AXTextField.",

@@ -57,9 +57,7 @@ impl MissingPermission {
     pub fn rationale(self) -> &'static str {
         match self {
             Self::Accessibility => "lets Cua Driver click and type in your apps for your agents.",
-            Self::ScreenRecording => {
-                "lets Cua Driver take screenshots, so an agent can see what it is doing."
-            }
+            Self::ScreenRecording => "lets Cua Driver take screenshots, so an agent can see what it is doing.",
         }
     }
 
@@ -67,12 +65,8 @@ impl MissingPermission {
     /// Privacy pane.  Same strings the Swift gate uses.
     pub fn settings_url(self) -> &'static str {
         match self {
-            Self::Accessibility => {
-                "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility"
-            }
-            Self::ScreenRecording => {
-                "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture"
-            }
+            Self::Accessibility => "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility",
+            Self::ScreenRecording => "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture",
         }
     }
 }
@@ -132,10 +126,7 @@ pub fn fresh_status_bounded(timeout: Duration) -> Result<PermissionsStatus> {
     fresh_status_with_request_timeout(false, Some(timeout))
 }
 
-fn fresh_status_with_request_timeout(
-    request: bool,
-    timeout: Option<Duration>,
-) -> Result<PermissionsStatus> {
+fn fresh_status_with_request_timeout(request: bool, timeout: Option<Duration>) -> Result<PermissionsStatus> {
     use std::io::Read as _;
     use std::process::Stdio;
 
@@ -217,10 +208,9 @@ pub fn check_required_permissions() -> Vec<MissingPermission> {
 pub fn open_system_settings_for(permission: MissingPermission) -> Result<()> {
     // `open` asks LaunchServices, which gives a System Settings it starts
     // `open`'s environment; never hand it the driver's.
-    let status =
-        crate::apps::launch_env::isolate_command(&mut std::process::Command::new("/usr/bin/open"))
-            .arg(permission.settings_url())
-            .status()?;
+    let status = crate::apps::launch_env::isolate_command(&mut std::process::Command::new("/usr/bin/open"))
+        .arg(permission.settings_url())
+        .status()?;
     if !status.success() {
         anyhow::bail!(
             "`open {}` exited with status {:?}",
@@ -369,9 +359,7 @@ pub fn telemetry_context() -> GateTelemetryContext {
         })
         .unwrap_or_default();
     GateTelemetryContext {
-        engaged: started.is_some()
-            && engaged
-            && (missing_accessibility || missing_screen_recording),
+        engaged: started.is_some() && engaged && (missing_accessibility || missing_screen_recording),
         missing_accessibility,
         missing_screen_recording,
         panel_shown: GATE_PANEL_SHOWN.load(Ordering::Relaxed),
@@ -495,10 +483,7 @@ where
             if opts.open_settings {
                 if let Some(first) = missing.first() {
                     if let Err(e) = open_system_settings_for(*first) {
-                        eprintln!(
-                            "  (could not open System Settings for {}: {e})",
-                            first.label()
-                        );
+                        eprintln!("  (could not open System Settings for {}: {e})", first.label());
                     }
                 }
             }
@@ -640,8 +625,7 @@ impl SequentialRequester {
     fn poll(&mut self) -> PermissionsStatus {
         let status = fresh_status();
         let Some(machine) = self.machine.as_mut() else {
-            let asked: Vec<MissingPermission> =
-                super::status::next_request(status).into_iter().collect();
+            let asked: Vec<MissingPermission> = super::status::next_request(status).into_iter().collect();
             self.machine = Some(super::guide::GuideMachine::new(status, &asked));
             return status;
         };
@@ -660,10 +644,7 @@ impl SequentialRequester {
     }
 }
 
-fn wait_for_grants_with(
-    opts: &GateOpts,
-    mut probe: impl FnMut() -> Vec<MissingPermission>,
-) -> Result<()> {
+fn wait_for_grants_with(opts: &GateOpts, mut probe: impl FnMut() -> Vec<MissingPermission>) -> Result<()> {
     let host = super::panel::host_app_name();
     let start = Instant::now();
     let mut last_status_print = start;
@@ -722,10 +703,7 @@ fn wait_for_grants_with(
 }
 
 fn all_set_line(app: &str) -> String {
-    format!(
-        "[cua-driver] {}",
-        super::guide::for_app(super::guide::DONE_TITLE, app)
-    )
+    format!("[cua-driver] {}", super::guide::for_app(super::guide::DONE_TITLE, app))
 }
 
 fn still_waiting_line(missing: &[MissingPermission], app: &str) -> String {
@@ -742,10 +720,7 @@ fn still_waiting_line(missing: &[MissingPermission], app: &str) -> String {
 fn print_banner(missing: &[MissingPermission], open_settings: bool) {
     let app = super::panel::host_app_name();
     let text = super::guide::for_app(&banner_text(missing, open_settings), &app);
-    print!(
-        "{}",
-        in_file_picker(text, &app, super::panel::host_app_in_finder())
-    );
+    print!("{}", in_file_picker(text, &app, super::panel::host_app_in_finder()));
     let _ = std::io::stdout().flush();
 }
 
@@ -809,11 +784,7 @@ fn banner_text(missing: &[MissingPermission], open_settings: bool) -> String {
 }
 
 fn fmt_missing(missing: &[MissingPermission]) -> String {
-    missing
-        .iter()
-        .map(|m| m.label())
-        .collect::<Vec<_>>()
-        .join(", ")
+    missing.iter().map(|m| m.label()).collect::<Vec<_>>().join(", ")
 }
 
 #[cfg(test)]
@@ -965,10 +936,7 @@ mod tests {
             progress_for_presentation(PanelPresentation::ShownDismissed),
             Some(GateProgress::Dismissed)
         );
-        for presentation in [
-            PanelPresentation::NotShown,
-            PanelPresentation::ShownAllGranted,
-        ] {
+        for presentation in [PanelPresentation::NotShown, PanelPresentation::ShownAllGranted] {
             assert_eq!(progress_for_presentation(presentation), None);
         }
     }
@@ -992,10 +960,7 @@ mod tests {
 
     #[test]
     fn the_banner_points_to_the_host_app_as_the_file_picker_shows_it() {
-        let text = super::super::guide::for_app(
-            &banner_text(&[MissingPermission::Accessibility], true),
-            "Host",
-        );
+        let text = super::super::guide::for_app(&banner_text(&[MissingPermission::Accessibility], true), "Host");
         let elsewhere = in_file_picker(
             text.clone(),
             "Host",
@@ -1003,11 +968,7 @@ mod tests {
         );
         assert!(elsewhere.contains("choose Host Beta in /Users/u/Applications/Vendor."));
         assert!(!elsewhere.contains("in Applications."));
-        let installed = in_file_picker(
-            text.clone(),
-            "Host",
-            Some(("Host Beta".into(), "/Applications".into())),
-        );
+        let installed = in_file_picker(text.clone(), "Host", Some(("Host Beta".into(), "/Applications".into())));
         assert!(installed.contains("choose Host Beta in Applications."));
         assert!(installed.contains("next to Host."));
         assert_eq!(in_file_picker(text.clone(), "Host", None), text);
@@ -1015,10 +976,7 @@ mod tests {
 
     #[test]
     fn banner_is_plain_words() {
-        let both = [
-            MissingPermission::Accessibility,
-            MissingPermission::ScreenRecording,
-        ];
+        let both = [MissingPermission::Accessibility, MissingPermission::ScreenRecording];
         for open in [true, false] {
             let text = banner_text(&both, open);
             assert!(text.contains("Cua Driver needs two switches"));
@@ -1074,10 +1032,7 @@ mod tests {
         for v in &["1", "true", "yes", "on", "garbage", ""] {
             std::env::set_var("RAMULUS_COMPUTER_PERMISSIONS_GATE", v);
             let opts = GateOpts::from_env_and_flag(false);
-            assert!(
-                !opts.opt_out,
-                "env={v:?} must not opt out (only 0/false/no/off do)"
-            );
+            assert!(!opts.opt_out, "env={v:?} must not opt out (only 0/false/no/off do)");
         }
         std::env::remove_var("RAMULUS_COMPUTER_PERMISSIONS_GATE");
     }
@@ -1094,10 +1049,7 @@ mod tests {
             let opts = GateOpts::from_env_and_flag(false);
             // "TrUe" is in the list intentionally — it must NOT opt out
             // (it's not in the off-sentinel set), so split the assertion.
-            let expected_opt_out = matches!(
-                v.to_ascii_lowercase().as_str(),
-                "0" | "false" | "no" | "off"
-            );
+            let expected_opt_out = matches!(v.to_ascii_lowercase().as_str(), "0" | "false" | "no" | "off");
             assert_eq!(
                 opts.opt_out, expected_opt_out,
                 "env={v:?} opt_out mismatch (expected {expected_opt_out})"
@@ -1114,29 +1066,20 @@ mod tests {
         };
         assert_eq!(
             missing_from_status(neither),
-            vec![
-                MissingPermission::Accessibility,
-                MissingPermission::ScreenRecording
-            ]
+            vec![MissingPermission::Accessibility, MissingPermission::ScreenRecording]
         );
 
         let only_sr = PermissionsStatus {
             accessibility: false,
             screen_recording: true,
         };
-        assert_eq!(
-            missing_from_status(only_sr),
-            vec![MissingPermission::Accessibility]
-        );
+        assert_eq!(missing_from_status(only_sr), vec![MissingPermission::Accessibility]);
 
         let only_ax = PermissionsStatus {
             accessibility: true,
             screen_recording: false,
         };
-        assert_eq!(
-            missing_from_status(only_ax),
-            vec![MissingPermission::ScreenRecording]
-        );
+        assert_eq!(missing_from_status(only_ax), vec![MissingPermission::ScreenRecording]);
 
         let all = PermissionsStatus {
             accessibility: true,

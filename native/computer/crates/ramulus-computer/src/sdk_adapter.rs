@@ -62,48 +62,19 @@ pub struct SdkAdapter {
 }
 
 impl SdkAdapter {
-    pub fn create_envelope_receiver(
-        &self,
-        mode: ramulus_computer_runtime::SessionPermissionMode,
-    ) -> Result<
-        (
-            Arc<ramulus_computer_runtime::remote_receiver::DriverEnvelopeReceiver>,
-            String,
-        ),
-        String,
-    > {
-        // Only the trusted launcher selects this mode. The runtime's immutable
-        // ceiling still rejects incompatible sessions.
-        let public_session = format!("http-{}", uuid::Uuid::new_v4());
-        let options = TrustedSessionOptions {
-            public_session: public_session.clone(),
-            mode,
-            ttl_seconds: 3600,
-            idle_ttl_seconds: 300,
-            capability_manifest_path: None,
-            bounded_manifest_path: None,
-        };
-        ramulus_computer_runtime::remote_receiver::DriverEnvelopeReceiver::for_driver(
-            self.driver.clone(),
-            options,
-        )
-        .map(|receiver| (receiver, public_session))
-        .map_err(|error| error.to_string())
-    }
-
     pub async fn load(driver: Arc<CuaDriver>) -> anyhow::Result<Arc<Self>> {
         let tools_json = driver
             .list_tools_json()
             .await
             .map_err(|error| anyhow::anyhow!("load SDK tool inventory: {error}"))?;
-        let tools_list: Value = serde_json::from_str(&tools_json)
-            .map_err(|error| anyhow::anyhow!("parse SDK tool inventory: {error}"))?;
+        let tools_list: Value =
+            serde_json::from_str(&tools_json).map_err(|error| anyhow::anyhow!("parse SDK tool inventory: {error}"))?;
         if !tools_list.get("tools").is_some_and(Value::is_array) {
             anyhow::bail!("SDK tool inventory omitted tools array");
         }
-        let runtime_prefix = driver.runtime_scope_prefix().ok_or_else(|| {
-            anyhow::anyhow!("SDK adapter requires a directly owned embedded runtime")
-        })?;
+        let runtime_prefix = driver
+            .runtime_scope_prefix()
+            .ok_or_else(|| anyhow::anyhow!("SDK adapter requires a directly owned embedded runtime"))?;
         let runtime_scope = runtime_prefix
             .strip_prefix("__cua_runtime_")
             .and_then(|value| value.strip_suffix(':'))
@@ -113,28 +84,26 @@ impl SdkAdapter {
         let public_sessions = Arc::new(Mutex::new(PublicSessionState::default()));
         let hook_sessions = public_sessions.clone();
         let hook_prefix = runtime_prefix.clone();
-        let session_end_hook =
-            ramulus_computer_core::session::register_scoped_session_end_hook(move |session| {
-                let Some(public) = session.strip_prefix(&hook_prefix) else {
-                    return;
-                };
-                if public.is_empty() || public == "default" {
-                    return;
-                }
-                let mut sessions = hook_sessions.lock().unwrap();
-                sessions.scopes.entry(public.to_owned()).or_default();
-                sessions.mark_ended(public);
-            });
+        let session_end_hook = ramulus_computer_core::session::register_scoped_session_end_hook(move |session| {
+            let Some(public) = session.strip_prefix(&hook_prefix) else {
+                return;
+            };
+            if public.is_empty() || public == "default" {
+                return;
+            }
+            let mut sessions = hook_sessions.lock().unwrap();
+            sessions.scopes.entry(public.to_owned()).or_default();
+            sessions.mark_ended(public);
+        });
         // Core also revives an idle-reclaimed session on its owner's next
         // call, not only through start_session, so follow every revival.
         let revive_sessions = public_sessions.clone();
         let revive_prefix = runtime_prefix.clone();
-        let session_revive_hook =
-            ramulus_computer_core::session::register_scoped_session_revive_hook(move |session| {
-                if let Some(public) = session.strip_prefix(&revive_prefix) {
-                    revive_sessions.lock().unwrap().ended.remove(public);
-                }
-            });
+        let session_revive_hook = ramulus_computer_core::session::register_scoped_session_revive_hook(move |session| {
+            if let Some(public) = session.strip_prefix(&revive_prefix) {
+                revive_sessions.lock().unwrap().ended.remove(public);
+            }
+        });
         Ok(Arc::new(Self {
             driver,
             tools_list,
@@ -190,11 +159,7 @@ impl SdkAdapter {
 
     /// In-process live-stream input path where window-relative coordinates are
     /// already expressed in native window capture pixels.
-    pub async fn invoke_native_window_raw(
-        &self,
-        name: &str,
-        arguments: Value,
-    ) -> Result<Value, String> {
+    pub async fn invoke_native_window_raw(&self, name: &str, arguments: Value) -> Result<Value, String> {
         self.invoke_raw_inner(name, arguments, true).await
     }
 
@@ -225,9 +190,7 @@ impl SdkAdapter {
                 .filter(|session| !session.is_empty() && *session != "default")
                 .map(str::to_owned)
         });
-        let ending_session = (name == "end_session")
-            .then_some(mirror_session.as_deref())
-            .flatten();
+        let ending_session = (name == "end_session").then_some(mirror_session.as_deref()).flatten();
         if let Some(session) = &mirror_session {
             self.public_sessions
                 .lock()
@@ -250,20 +213,17 @@ impl SdkAdapter {
                 .call_tool_from_trusted_adapter_with_native_window_pixels(name, arguments)
                 .await
         } else {
-            self.driver
-                .call_tool_from_trusted_adapter(name, arguments)
-                .await
+            self.driver.call_tool_from_trusted_adapter(name, arguments).await
         };
-        let result = call_result
-            .map_err(|error| {
-                if let Some((session, marker, previous)) = ending_tombstone {
-                    self.public_sessions
-                        .lock()
-                        .unwrap()
-                        .rollback_ended(session, marker, previous);
-                }
-                error.to_string()
-            })?;
+        let result = call_result.map_err(|error| {
+            if let Some((session, marker, previous)) = ending_tombstone {
+                self.public_sessions
+                    .lock()
+                    .unwrap()
+                    .rollback_ended(session, marker, previous);
+            }
+            error.to_string()
+        })?;
         let value: Value = serde_json::from_str(&result.raw_json).map_err(|error| {
             if let Some((session, marker, previous)) = ending_tombstone {
                 self.public_sessions
@@ -303,21 +263,11 @@ impl SdkAdapter {
     /// by the idle sweep, or a label whose owner transport has
     /// closed since and that was not ended with `end_session`.
     pub fn is_session_ended(&self, session: &str, transport_session: Option<&str>) -> bool {
-        if !self
-            .public_sessions
-            .lock()
-            .unwrap()
-            .ended
-            .contains_key(session)
-        {
+        if !self.public_sessions.lock().unwrap().ended.contains_key(session) {
             return false;
         }
         let internal = format!("{}{session}", self.runtime_prefix);
-        let owner = format!(
-            "{}{}",
-            self.runtime_prefix,
-            transport_session.unwrap_or(session)
-        );
+        let owner = format!("{}{}", self.runtime_prefix, transport_session.unwrap_or(session));
         !ramulus_computer_core::session::recreates_on_next_call(&internal, &owner)
     }
 
@@ -374,9 +324,7 @@ impl SdkAdapter {
     }
 
     pub async fn end_session(&self, session: &str) -> Result<(), String> {
-        let value = self
-            .invoke_raw("end_session", json!({"session": session}))
-            .await?;
+        let value = self.invoke_raw("end_session", json!({"session": session})).await?;
         // `invoke_raw` returns `Ok` even when the tool result carries
         // `isError: true`, because a tool-level failure is not a transport
         // failure. `revoke_authorization` must not report a successful revoke
@@ -386,16 +334,12 @@ impl SdkAdapter {
                 .get("content")
                 .and_then(Value::as_array)
                 .and_then(|items| {
-                    items.iter().find_map(|item| {
-                        item.get("text")
-                            .and_then(Value::as_str)
-                            .filter(|text| !text.is_empty())
-                    })
+                    items
+                        .iter()
+                        .find_map(|item| item.get("text").and_then(Value::as_str).filter(|text| !text.is_empty()))
                 })
                 .unwrap_or("the end_session tool reported an error");
-            return Err(format!(
-                "end_session did not end session '{session}': {detail}"
-            ));
+            return Err(format!("end_session did not end session '{session}': {detail}"));
         }
         Ok(())
     }
@@ -471,47 +415,44 @@ impl SdkAdapter {
     }
 
     pub async fn shutdown(&self) -> Result<(), String> {
-        self.driver
-            .shutdown()
-            .await
-            .map_err(|error| error.to_string())
+        self.driver.shutdown().await.map_err(|error| error.to_string())
     }
 }
 
 fn daemon_tools_list_from(tools_list: &Value) -> Value {
     let tools = tools_list
-            .get("tools")
-            .and_then(Value::as_array)
-            .into_iter()
-            .flatten()
-            .map(|tool| {
-                let annotations = tool.get("annotations").unwrap_or(&Value::Null);
-                let mut daemon_tool = json!({
-                    "name": tool.get("name").cloned().unwrap_or(Value::Null),
-                    "description": tool.get("description").cloned().unwrap_or(Value::String(String::new())),
-                    "input_schema": tool.get("inputSchema").cloned().unwrap_or_else(|| json!({"type": "object"})),
-                    "read_only": annotations.get("readOnlyHint").cloned().unwrap_or(Value::Bool(false)),
-                    "destructive": annotations.get("destructiveHint").cloned().unwrap_or(Value::Bool(false)),
-                    "idempotent": annotations.get("idempotentHint").cloned().unwrap_or(Value::Bool(false)),
-                    "open_world": annotations.get("openWorldHint").cloned().unwrap_or(Value::Bool(false)),
-                    "capabilities": tool.get("capabilities").cloned().unwrap_or_else(|| json!([])),
-                    "risk": tool.get("risk").cloned().unwrap_or(Value::Null),
-                });
-                if let Some(deprecated) = tool.get("deprecated") {
-                    daemon_tool
-                        .as_object_mut()
-                        .expect("daemon tool entry is an object")
-                        .insert("deprecated".into(), deprecated.clone());
-                }
-                if let Some(output_schema) = tool.get("outputSchema") {
-                    daemon_tool
-                        .as_object_mut()
-                        .expect("daemon tool entry is an object")
-                        .insert("output_schema".into(), output_schema.clone());
-                }
+        .get("tools")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .map(|tool| {
+            let annotations = tool.get("annotations").unwrap_or(&Value::Null);
+            let mut daemon_tool = json!({
+                "name": tool.get("name").cloned().unwrap_or(Value::Null),
+                "description": tool.get("description").cloned().unwrap_or(Value::String(String::new())),
+                "input_schema": tool.get("inputSchema").cloned().unwrap_or_else(|| json!({"type": "object"})),
+                "read_only": annotations.get("readOnlyHint").cloned().unwrap_or(Value::Bool(false)),
+                "destructive": annotations.get("destructiveHint").cloned().unwrap_or(Value::Bool(false)),
+                "idempotent": annotations.get("idempotentHint").cloned().unwrap_or(Value::Bool(false)),
+                "open_world": annotations.get("openWorldHint").cloned().unwrap_or(Value::Bool(false)),
+                "capabilities": tool.get("capabilities").cloned().unwrap_or_else(|| json!([])),
+                "risk": tool.get("risk").cloned().unwrap_or(Value::Null),
+            });
+            if let Some(deprecated) = tool.get("deprecated") {
                 daemon_tool
-            })
-            .collect::<Vec<_>>();
+                    .as_object_mut()
+                    .expect("daemon tool entry is an object")
+                    .insert("deprecated".into(), deprecated.clone());
+            }
+            if let Some(output_schema) = tool.get("outputSchema") {
+                daemon_tool
+                    .as_object_mut()
+                    .expect("daemon tool entry is an object")
+                    .insert("output_schema".into(), output_schema.clone());
+            }
+            daemon_tool
+        })
+        .collect::<Vec<_>>();
     json!({
         "tools": tools,
         "capability_version": tools_list.get("capability_version").cloned().unwrap_or(Value::Null),
@@ -586,10 +527,7 @@ mod tests {
         });
         let daemon = daemon_tools_list_from(&tools_list);
         assert_eq!(daemon["tools"][0]["input_schema"]["type"], "object");
-        assert_eq!(
-            daemon["tools"][0]["output_schema"]["required"],
-            json!(["value"])
-        );
+        assert_eq!(daemon["tools"][0]["output_schema"]["required"], json!(["value"]));
         assert_eq!(daemon["tools"][0]["read_only"], true);
         assert_eq!(
             daemon["enforcement_adapters"][0]["id"],
@@ -605,10 +543,7 @@ mod tests {
         let session = "adapter-observation-scope";
 
         let started = sdk
-            .invoke_raw(
-                "start_session",
-                json!({"session": session, "capture_scope": "window"}),
-            )
+            .invoke_raw("start_session", json!({"session": session, "capture_scope": "window"}))
             .await
             .expect("start session");
         assert_ne!(started["isError"], true);
@@ -623,12 +558,9 @@ mod tests {
         sdk.end_session(session).await.expect("end session");
         assert!(sdk.public_session_observation_state(session).ended);
 
-        sdk.invoke_raw(
-            "start_session",
-            json!({"session": session, "capture_scope": "window"}),
-        )
-        .await
-        .expect("revive session");
+        sdk.invoke_raw("start_session", json!({"session": session, "capture_scope": "window"}))
+            .await
+            .expect("revive session");
         assert!(!sdk.public_session_observation_state(session).ended);
 
         sdk.shutdown().await.expect("shutdown");
@@ -676,27 +608,18 @@ mod tests {
     #[tokio::test]
     async fn runtime_owned_end_hook_updates_only_its_adapter() {
         let _runtime_guard = crate::test_runtime_lock().lock().await;
-        let first = SdkAdapter::load(host_driver())
-            .await
-            .expect("first SDK adapter");
-        let second = SdkAdapter::load(host_driver())
-            .await
-            .expect("second SDK adapter");
+        let first = SdkAdapter::load(host_driver()).await.expect("first SDK adapter");
+        let second = SdkAdapter::load(host_driver()).await.expect("second SDK adapter");
         let session = "same-public-label";
 
         for sdk in [&first, &second] {
-            sdk.invoke_raw(
-                "start_session",
-                json!({"session": session, "capture_scope": "auto"}),
-            )
-            .await
-            .expect("start same-label session");
+            sdk.invoke_raw("start_session", json!({"session": session, "capture_scope": "auto"}))
+                .await
+                .expect("start same-label session");
         }
 
-        let evicted = ramulus_computer_core::session::evict_idle_with_prefix(
-            std::time::Duration::ZERO,
-            &first.runtime_prefix,
-        );
+        let evicted =
+            ramulus_computer_core::session::evict_idle_with_prefix(std::time::Duration::ZERO, &first.runtime_prefix);
         assert_eq!(evicted, vec![format!("{}{session}", first.runtime_prefix)]);
         assert!(first.public_session_observation_state(session).ended);
         assert!(
@@ -705,10 +628,7 @@ mod tests {
         );
 
         first
-            .invoke_raw(
-                "start_session",
-                json!({"session": session, "capture_scope": "auto"}),
-            )
+            .invoke_raw("start_session", json!({"session": session, "capture_scope": "auto"}))
             .await
             .expect("revive first session");
         assert_eq!(first.revoke_all_sessions().await, 1);
@@ -727,16 +647,14 @@ mod tests {
         let _runtime_guard = crate::test_runtime_lock().lock().await;
         let sdk = SdkAdapter::load(host_driver()).await.expect("SDK adapter");
         let session = "end-reports-cleanup-failure";
-        let _hook = ramulus_computer_core::session::register_scoped_fallible_session_end_hook(
-            "recording",
-            move |ended| {
+        let _hook =
+            ramulus_computer_core::session::register_scoped_fallible_session_end_hook("recording", move |ended| {
                 if ended.ends_with(session) {
                     Err("cleanup failed".into())
                 } else {
                     Ok(())
                 }
-            },
-        );
+            });
         sdk.invoke_raw("start_session", json!({"session": session}))
             .await
             .expect("start session");
@@ -755,12 +673,9 @@ mod tests {
         let _runtime_guard = crate::test_runtime_lock().lock().await;
         let sdk = SdkAdapter::load(host_driver()).await.expect("SDK adapter");
         let session = "failed-end-preserves-tombstone";
-        sdk.invoke_raw(
-            "start_session",
-            json!({"session": session, "capture_scope": "auto"}),
-        )
-        .await
-        .expect("start session");
+        sdk.invoke_raw("start_session", json!({"session": session, "capture_scope": "auto"}))
+            .await
+            .expect("start session");
 
         sdk.shutdown().await.expect("shutdown");
         assert!(sdk.public_session_observation_state(session).ended);

@@ -81,18 +81,9 @@ extern "C" {
     fn CGDisplayModeGetPixelWidth(mode: CFTypeRef) -> usize;
     fn CGDisplayModeGetRefreshRate(mode: CFTypeRef) -> f64;
     fn CGBeginDisplayConfiguration(config: *mut *mut c_void) -> i32;
-    fn CGConfigureDisplayOrigin(
-        config: *mut c_void,
-        display: u32,
-        x: i32,
-        y: i32,
-    ) -> i32;
-    fn CGConfigureDisplayWithDisplayMode(
-        config: *mut c_void,
-        display: u32,
-        mode: CFTypeRef,
-        options: CFTypeRef,
-    ) -> i32;
+    fn CGConfigureDisplayOrigin(config: *mut c_void, display: u32, x: i32, y: i32) -> i32;
+    fn CGConfigureDisplayWithDisplayMode(config: *mut c_void, display: u32, mode: CFTypeRef, options: CFTypeRef)
+        -> i32;
     fn CGCompleteDisplayConfiguration(config: *mut c_void, option: u32) -> i32;
     fn CGCancelDisplayConfiguration(config: *mut c_void) -> i32;
     fn CFArrayGetCount(the_array: *const c_void) -> isize;
@@ -154,8 +145,7 @@ fn next_serial() -> u32 {
             .map(|d| d.as_nanos())
             .unwrap_or(0);
         let pid = std::process::id();
-        let seed = ((nanos as u32) ^ ((nanos >> 32) as u32) ^ pid.wrapping_mul(0x9E37_79B9))
-            | 0x0001_0000;
+        let seed = ((nanos as u32) ^ ((nanos >> 32) as u32) ^ pid.wrapping_mul(0x9E37_79B9)) | 0x0001_0000;
         AtomicU32::new(seed)
     });
     let mut serial = counter.fetch_add(1, Ordering::Relaxed);
@@ -419,9 +409,7 @@ pub fn launch_on_display(
     if let Some(u) = url.map(str::trim).filter(|s| !s.is_empty()) {
         cmd.arg(u);
     }
-    let status = cmd
-        .status()
-        .map_err(|e| format!("failed to launch via open: {e}"))?;
+    let status = cmd.status().map_err(|e| format!("failed to launch via open: {e}"))?;
     if !status.success() {
         drop(wildcard_lease);
         return Err(format!("open exited with status {status}"));
@@ -461,18 +449,16 @@ pub fn launch_on_display(
         if let Some(win) = candidate {
             let moved = move_window_to_display(win.pid, win.window_id, display_id).is_ok();
             if let Some(prior) = prior_front.filter(|&p| p != win.pid) {
-                let targeted_lease =
-                    crate::focus_steal::FocusStealPreventer::begin_suppression_for_key_window(
-                        Some(win.pid),
-                        prior,
-                        prior_key_wid,
-                        "virtual_display.launch_on_display.post",
-                        watch.clone(),
-                    );
+                let targeted_lease = crate::focus_steal::FocusStealPreventer::begin_suppression_for_key_window(
+                    Some(win.pid),
+                    prior,
+                    prior_key_wid,
+                    "virtual_display.launch_on_display.post",
+                    watch.clone(),
+                );
                 drop(wildcard_lease);
                 if crate::apps::frontmost_pid() == Some(win.pid)
-                    && watch.decide_for(Some(win.pid), Some(prior))
-                        == crate::focus_arbiter::Decision::Undo
+                    && watch.decide_for(Some(win.pid), Some(prior)) == crate::focus_arbiter::Decision::Undo
                 {
                     let _ = crate::input::skylight::restore_user_front_and_key(prior, prior_key_wid);
                 }
@@ -481,8 +467,7 @@ pub fn launch_on_display(
                     .name("ramulus-vd-launch-guard".into())
                     .spawn(move || {
                         let _lease = targeted_lease;
-                        let until =
-                            std::time::Instant::now() + std::time::Duration::from_millis(2500);
+                        let until = std::time::Instant::now() + std::time::Duration::from_millis(2500);
                         while std::time::Instant::now() < until {
                             if !watch.epoch().is_current() || watch.has_left() {
                                 break;
@@ -493,10 +478,7 @@ pub fn launch_on_display(
                                 {
                                     break;
                                 }
-                                let _ = crate::input::skylight::restore_user_front_and_key(
-                                    prior,
-                                    prior_key_wid,
-                                );
+                                let _ = crate::input::skylight::restore_user_front_and_key(prior, prior_key_wid);
                             }
                             std::thread::sleep(std::time::Duration::from_millis(150));
                         }
@@ -511,8 +493,7 @@ pub fn launch_on_display(
     // restore the user's prior app if launch stole focus.
     if let Some(prior) = prior_front {
         if let Some(current) = crate::apps::frontmost_pid().filter(|&p| p != prior) {
-            if watch.decide_for(Some(current), Some(prior)) == crate::focus_arbiter::Decision::Undo
-            {
+            if watch.decide_for(Some(current), Some(prior)) == crate::focus_arbiter::Decision::Undo {
                 let _ = crate::input::skylight::restore_user_front_and_key(prior, prior_key_wid);
             }
         }
@@ -540,9 +521,7 @@ pub fn set_placement(placement: VirtualDisplayPlacement) {
 
 pub fn is_virtual_display(display_id: u32) -> bool {
     let guard = DISPLAYS.lock().unwrap_or_else(|e| e.into_inner());
-    guard
-        .as_ref()
-        .is_some_and(|map| map.contains_key(&display_id))
+    guard.as_ref().is_some_and(|map| map.contains_key(&display_id))
 }
 
 fn owned_display_ids() -> Vec<u32> {
@@ -642,10 +621,7 @@ pub fn compute_isolated_virtual_origins(
                         .then_with(|| (b.y + b.height).total_cmp(&(a.y + a.height)))
                 })
                 .unwrap();
-            (
-                (anchor.x - first_w).round(),
-                (anchor.y + anchor.height - 1.0).round(),
-            )
+            ((anchor.x - first_w).round(), (anchor.y + anchor.height - 1.0).round())
         }
         VirtualDisplayPlacement::TopRight => {
             let anchor = physicals
@@ -656,10 +632,7 @@ pub fn compute_isolated_virtual_origins(
                         .then_with(|| b.y.total_cmp(&a.y))
                 })
                 .unwrap();
-            (
-                (anchor.x + anchor.width).round(),
-                (anchor.y - first_h + 1.0).round(),
-            )
+            ((anchor.x + anchor.width).round(), (anchor.y - first_h + 1.0).round())
         }
         VirtualDisplayPlacement::TopLeft => {
             let anchor = physicals
@@ -690,9 +663,7 @@ pub fn compute_isolated_virtual_origins(
 }
 
 fn snapshot_physical_layout_if_needed() {
-    let mut snap = PHYSICAL_LAYOUT_SNAPSHOT
-        .lock()
-        .unwrap_or_else(|e| e.into_inner());
+    let mut snap = PHYSICAL_LAYOUT_SNAPSHOT.lock().unwrap_or_else(|e| e.into_inner());
     if snap.is_none() {
         let physicals = list_physical_displays();
         if !physicals.is_empty() {
@@ -703,9 +674,7 @@ fn snapshot_physical_layout_if_needed() {
 
 fn effective_physical_baseline() -> Vec<DisplayInfo> {
     let current = list_physical_displays();
-    let snap = PHYSICAL_LAYOUT_SNAPSHOT
-        .lock()
-        .unwrap_or_else(|e| e.into_inner());
+    let snap = PHYSICAL_LAYOUT_SNAPSHOT.lock().unwrap_or_else(|e| e.into_inner());
     if let Some(ref saved) = *snap {
         // Merge saved origins onto currently online physical displays so
         // hot-plugged/disconnected monitors are handled gracefully while
@@ -743,10 +712,7 @@ pub fn apply_isolated_layout() {
         .collect();
 
     if active_virtuals.is_empty() {
-        cursor_fence::sync_geometry(
-            physicals.iter().map(to_rect).collect(),
-            Vec::new(),
-        );
+        cursor_fence::sync_geometry(physicals.iter().map(to_rect).collect(), Vec::new());
         return;
     }
 
@@ -758,12 +724,7 @@ pub fn apply_isolated_layout() {
         if CGBeginDisplayConfiguration(&mut config) == 0 && !config.is_null() {
             let mut ok = true;
             for phys in &physicals {
-                if CGConfigureDisplayOrigin(
-                    config,
-                    phys.display_id,
-                    phys.x.round() as i32,
-                    phys.y.round() as i32,
-                ) != 0
+                if CGConfigureDisplayOrigin(config, phys.display_id, phys.x.round() as i32, phys.y.round() as i32) != 0
                 {
                     ok = false;
                 }
@@ -796,9 +757,7 @@ pub fn apply_isolated_layout() {
 
 fn restore_physical_layout_if_drifted() {
     let saved = {
-        let mut snap = PHYSICAL_LAYOUT_SNAPSHOT
-            .lock()
-            .unwrap_or_else(|e| e.into_inner());
+        let mut snap = PHYSICAL_LAYOUT_SNAPSHOT.lock().unwrap_or_else(|e| e.into_inner());
         snap.take()
     };
     let Some(saved) = saved else {
@@ -820,12 +779,7 @@ fn restore_physical_layout_if_drifted() {
             let mut ok = true;
             for d in &current {
                 if let Some(orig) = saved.iter().find(|s| s.display_id == d.display_id) {
-                    if CGConfigureDisplayOrigin(
-                        config,
-                        d.display_id,
-                        orig.x.round() as i32,
-                        orig.y.round() as i32,
-                    ) != 0
+                    if CGConfigureDisplayOrigin(config, d.display_id, orig.x.round() as i32, orig.y.round() as i32) != 0
                     {
                         ok = false;
                     }
@@ -947,10 +901,8 @@ pub fn restore_windows_from_display(display_id: u32) -> usize {
         }
         let cx = win.bounds.x + win.bounds.width * 0.5;
         let cy = win.bounds.y + win.bounds.height * 0.5;
-        let center_on_v = cx >= vbounds.x
-            && cx < vbounds.x + vbounds.width
-            && cy >= vbounds.y
-            && cy < vbounds.y + vbounds.height;
+        let center_on_v =
+            cx >= vbounds.x && cx < vbounds.x + vbounds.width && cy >= vbounds.y && cy < vbounds.y + vbounds.height;
         let overlap_v = crate::windows::overlap_area(&win.bounds, &vbounds);
         let overlap_p = crate::windows::overlap_area(&win.bounds, &pbounds);
         if center_on_v || overlap_v > overlap_p {
@@ -993,13 +945,7 @@ pub fn restore_windows_from_display(display_id: u32) -> usize {
     moved
 }
 
-unsafe fn switch_cg_display_mode(
-    display_id: u32,
-    width: u32,
-    height: u32,
-    scale: f64,
-    refresh_hz: f64,
-) -> bool {
+unsafe fn switch_cg_display_mode(display_id: u32, width: u32, height: u32, scale: f64, refresh_hz: f64) -> bool {
     let keys = [kCGDisplayShowDuplicateLowResolutionModes];
     let values = [kCFBooleanTrue];
     let opts = CFDictionaryCreate(
@@ -1115,9 +1061,7 @@ pub fn resize_with_scale(
     let (applied_refresh, effective_scale) = {
         let mut guard = DISPLAYS.lock().unwrap_or_else(|e| e.into_inner());
         let Some(handle) = guard.as_mut().and_then(|map| map.get_mut(&display_id)) else {
-            return Err(format!(
-                "display {display_id} was not created by this driver"
-            ));
+            return Err(format!("display {display_id} was not created by this driver"));
         };
         let target_scale = normalize_scale(width, height, scale_override.unwrap_or(handle.scale));
         handle.scale = target_scale;
@@ -1179,9 +1123,7 @@ fn wait_for_display_mode(
                 .map(|prev| now.duration_since(prev) >= std::time::Duration::from_millis(60))
                 .unwrap_or(true)
         {
-            let _ = unsafe {
-                switch_cg_display_mode(display_id, width, height, expected_scale, expected_refresh)
-            };
+            let _ = unsafe { switch_cg_display_mode(display_id, width, height, expected_scale, expected_refresh) };
             last_switch_attempt = Some(now);
         }
         std::thread::sleep(std::time::Duration::from_millis(15));
@@ -1210,7 +1152,11 @@ unsafe fn apply_modes(
             refreshRate: hz
         ]
     };
-    let alternate = if preferred == REFRESH_HZ { HIGH_REFRESH_HZ } else { REFRESH_HZ };
+    let alternate = if preferred == REFRESH_HZ {
+        HIGH_REFRESH_HZ
+    } else {
+        REFRESH_HZ
+    };
     let modes = NSArray::from_vec(vec![make_mode(preferred), make_mode(alternate)]);
     let _: () = msg_send![&*settings, setModes: &*modes];
     let applied: bool = msg_send![display, applySettings: &*settings];
@@ -1226,13 +1172,8 @@ unsafe fn apply_modes(
 pub fn remove(display_id: u32) -> Result<(), String> {
     {
         let guard = DISPLAYS.lock().unwrap_or_else(|e| e.into_inner());
-        if !guard
-            .as_ref()
-            .is_some_and(|map| map.contains_key(&display_id))
-        {
-            return Err(format!(
-                "display {display_id} was not created by this driver"
-            ));
+        if !guard.as_ref().is_some_and(|map| map.contains_key(&display_id)) {
+            return Err(format!("display {display_id} was not created by this driver"));
         }
     }
     let _ = restore_windows_from_display(display_id);
@@ -1243,9 +1184,7 @@ pub fn remove(display_id: u32) -> Result<(), String> {
         let mut guard = DISPLAYS.lock().unwrap_or_else(|e| e.into_inner());
         let removed = guard.as_mut().and_then(|map| map.remove(&display_id));
         if removed.is_none() {
-            return Err(format!(
-                "display {display_id} was not created by this driver"
-            ));
+            return Err(format!("display {display_id} was not created by this driver"));
         }
         guard.as_ref().map(|m| m.len()).unwrap_or(0)
     };
@@ -1286,8 +1225,7 @@ pub fn restore_windows_on_exit() -> usize {
 // selector before messaging them, so a macOS release that renames or drops one
 // returns an error instead of raising an Objective-C exception.
 fn class(name: &str, selectors: &[Sel]) -> Result<&'static AnyClass, String> {
-    let class = AnyClass::get(name)
-        .ok_or_else(|| format!("{name} is not available on this macOS build"))?;
+    let class = AnyClass::get(name).ok_or_else(|| format!("{name} is not available on this macOS build"))?;
     match selectors.iter().find(|sel| !class.responds_to(**sel)) {
         Some(missing) => Err(format!(
             "{name} does not respond to {} on this macOS build",
@@ -1323,21 +1261,11 @@ fn classes() -> Result<Classes, String> {
                 sel!(setQueue:),
             ],
         )?,
-        settings: class(
-            "CGVirtualDisplaySettings",
-            &[sel!(setHiDPI:), sel!(setModes:)],
-        )?,
-        mode: class(
-            "CGVirtualDisplayMode",
-            &[sel!(initWithWidth:height:refreshRate:)],
-        )?,
+        settings: class("CGVirtualDisplaySettings", &[sel!(setHiDPI:), sel!(setModes:)])?,
+        mode: class("CGVirtualDisplayMode", &[sel!(initWithWidth:height:refreshRate:)])?,
         display: class(
             "CGVirtualDisplay",
-            &[
-                sel!(initWithDescriptor:),
-                sel!(applySettings:),
-                sel!(displayID),
-            ],
+            &[sel!(initWithDescriptor:), sel!(applySettings:), sel!(displayID)],
         )?,
     })
 }
@@ -1490,19 +1418,12 @@ mod tests {
         }
 
         // Verify Auto / BottomRight parks at exact 1px bottom-right corner contact of external display.
-        let br = compute_isolated_virtual_origins(
-            &physicals,
-            &[(101, 1440.0, 900.0)],
-            VirtualDisplayPlacement::Auto,
-        );
+        let br = compute_isolated_virtual_origins(&physicals, &[(101, 1440.0, 900.0)], VirtualDisplayPlacement::Auto);
         assert_eq!(br, vec![(101, 3488, 899)]);
 
         // Verify BottomLeft parks at exact 1px bottom-left corner contact of built-in display.
-        let bl = compute_isolated_virtual_origins(
-            &physicals,
-            &[(101, 1440.0, 900.0)],
-            VirtualDisplayPlacement::BottomLeft,
-        );
+        let bl =
+            compute_isolated_virtual_origins(&physicals, &[(101, 1440.0, 900.0)], VirtualDisplayPlacement::BottomLeft);
         assert_eq!(bl, vec![(101, -1440, 899)]);
     }
 

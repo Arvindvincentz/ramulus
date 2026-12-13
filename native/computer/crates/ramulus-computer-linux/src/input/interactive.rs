@@ -28,8 +28,8 @@ use std::time::Instant;
 
 use ramulus_computer_core::interactive_input::{
     denormalize, extract_integral, validate_batch, InteractiveDeliveryMode, InteractiveInputBatch,
-    InteractiveInputError, InteractiveInputEvent, InteractiveInputReceipt, KeyState, Modifier,
-    PointerButton, PointerPhase, TargetedInputError,
+    InteractiveInputError, InteractiveInputEvent, InteractiveInputReceipt, KeyState, Modifier, PointerButton,
+    PointerPhase, TargetedInputError,
 };
 use x11rb::protocol::xproto::*;
 use x11rb::rust_connection::RustConnection;
@@ -67,11 +67,10 @@ pub struct InteractiveInputSession {
 
 fn native(error: TargetedInputError) -> InteractiveInputError {
     match error {
-        TargetedInputError::WouldRequireActivation(message) => {
-            InteractiveInputError::WouldRequireActivation(message)
+        TargetedInputError::WouldRequireActivation(message) => InteractiveInputError::WouldRequireActivation(message),
+        TargetedInputError::TargetUnavailable(message) | TargetedInputError::Unsupported(message) => {
+            InteractiveInputError::InvalidTarget(message)
         }
-        TargetedInputError::TargetUnavailable(message)
-        | TargetedInputError::Unsupported(message) => InteractiveInputError::InvalidTarget(message),
         TargetedInputError::DeliveryFailed(message) => InteractiveInputError::Native(message),
     }
 }
@@ -90,9 +89,7 @@ impl InteractiveInputSession {
                 .reply()
                 .map_err(|_| InteractiveInputError::InvalidTarget("window is gone".into()))?;
             if config.delivery_mode == InteractiveDeliveryMode::Background {
-                if let Some(toolkit) =
-                    x::window_pid(&conn, window).and_then(x::synthetic_input_ignored_by)
-                {
+                if let Some(toolkit) = x::window_pid(&conn, window).and_then(x::synthetic_input_ignored_by) {
                     return Err(InteractiveInputError::WouldRequireActivation(format!(
                         "{toolkit} ignores synthetic (XSendEvent) input; open the session with \
                          persistent foreground delivery"
@@ -142,10 +139,7 @@ impl InteractiveInputSession {
     }
 
     /// Deliver one ordered batch and wait until the X server processed it.
-    pub fn dispatch(
-        &self,
-        batch: &InteractiveInputBatch,
-    ) -> Result<InteractiveInputReceipt, InteractiveInputError> {
+    pub fn dispatch(&self, batch: &InteractiveInputBatch) -> Result<InteractiveInputReceipt, InteractiveInputError> {
         let started = Instant::now();
         let through = validate_batch(batch)?;
         let mut guard = self.state.lock().unwrap();
@@ -179,12 +173,7 @@ impl InteractiveInputSession {
         let _ = x::sync(&state.conn);
     }
 
-    fn root_point(
-        &self,
-        state: &State,
-        x_norm: f64,
-        y_norm: f64,
-    ) -> Result<(i32, i32), TargetedInputError> {
+    fn root_point(&self, state: &State, x_norm: f64, y_norm: f64) -> Result<(i32, i32), TargetedInputError> {
         let (ox, oy, width, height) = match (self.config.window, self.config.region) {
             (Some(window), _) => {
                 let geometry = state
@@ -209,17 +198,10 @@ impl InteractiveInputSession {
             (None, Some(region)) => region,
             (None, None) => unreachable!("validated at open"),
         };
-        Ok((
-            ox + denormalize(x_norm, width),
-            oy + denormalize(y_norm, height),
-        ))
+        Ok((ox + denormalize(x_norm, width), oy + denormalize(y_norm, height)))
     }
 
-    fn dispatch_event(
-        &self,
-        state: &mut State,
-        event: &InteractiveInputEvent,
-    ) -> Result<(), TargetedInputError> {
+    fn dispatch_event(&self, state: &mut State, event: &InteractiveInputEvent) -> Result<(), TargetedInputError> {
         match event {
             InteractiveInputEvent::TextCommit { text } => {
                 if self.is_foreground() {
@@ -285,11 +267,7 @@ impl InteractiveInputSession {
                 ..
             } => {
                 let (px, py) = self.root_point(state, *x_normalized, *y_normalized)?;
-                let scale = if *precise {
-                    1.0 / PRECISE_PIXELS_PER_CLICK
-                } else {
-                    1.0
-                };
+                let scale = if *precise { 1.0 / PRECISE_PIXELS_PER_CLICK } else { 1.0 };
                 state.scroll_residual_x += delta_x * scale;
                 state.scroll_residual_y += delta_y * scale;
                 let dx = extract_integral(&mut state.scroll_residual_x);
@@ -310,17 +288,12 @@ impl InteractiveInputSession {
     }
 
     fn window(&self) -> Result<u32, TargetedInputError> {
-        self.config.window.ok_or_else(|| {
-            TargetedInputError::WouldRequireActivation("no window for background input".into())
-        })
+        self.config
+            .window
+            .ok_or_else(|| TargetedInputError::WouldRequireActivation("no window for background input".into()))
     }
 
-    fn local(
-        &self,
-        state: &State,
-        px: i32,
-        py: i32,
-    ) -> Result<(u32, i32, i32), TargetedInputError> {
+    fn local(&self, state: &State, px: i32, py: i32) -> Result<(u32, i32, i32), TargetedInputError> {
         let window = self.window()?;
         let reply = state
             .conn
@@ -451,8 +424,7 @@ mod tests {
             region: Some((0, 0, 10, 10)),
             delivery_mode: InteractiveDeliveryMode::Background,
         }) {
-            Err(InteractiveInputError::WouldRequireActivation(_))
-            | Err(InteractiveInputError::InvalidTarget(_)) => {}
+            Err(InteractiveInputError::WouldRequireActivation(_)) | Err(InteractiveInputError::InvalidTarget(_)) => {}
             Err(other) => panic!("unexpected error {other}"),
             Ok(_) => panic!("background display input must be refused"),
         }

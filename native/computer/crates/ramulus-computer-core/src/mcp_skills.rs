@@ -23,10 +23,7 @@ const SKILL_MD: &str = include_str!("../../../../../builtins/native/ramulus-comp
 const README_MD: &str = include_str!("../../../../../builtins/native/ramulus-computer-mcp/README.md");
 
 // This is the entire resource namespace. Never resolve a client URI on disk.
-const FILES: &[(&str, &str)] = &[
-    ("README.md", README_MD),
-    ("SKILL.md", SKILL_MD),
-];
+const FILES: &[(&str, &str)] = &[("README.md", README_MD), ("SKILL.md", SKILL_MD)];
 
 /// The compiled-in skill files as `(file name, text)`. The same bytes back
 /// the MCP resources, the `get_guide` tool and the offline skill installer, so
@@ -37,9 +34,7 @@ pub fn embedded_files() -> &'static [(&'static str, &'static str)] {
 
 /// One compiled-in skill file by its name (for example `MACOS.md`).
 pub fn embedded_file(name: &str) -> Option<&'static str> {
-    FILES
-        .iter()
-        .find_map(|(file, text)| (*file == name).then_some(*text))
+    FILES.iter().find_map(|(file, text)| (*file == name).then_some(*text))
 }
 
 struct Pack {
@@ -73,8 +68,8 @@ fn parse_frontmatter(source: &str) -> Result<Value, String> {
 fn pack() -> &'static Pack {
     static PACK: OnceLock<Pack> = OnceLock::new();
     PACK.get_or_init(|| {
-        let frontmatter = parse_frontmatter(SKILL_MD)
-            .expect("embedded canonical skill must have valid JSON-compatible frontmatter");
+        let frontmatter =
+            parse_frontmatter(SKILL_MD).expect("embedded canonical skill must have valid JSON-compatible frontmatter");
         let mut manifest = Vec::with_capacity(FILES.len());
         let mut resources = Vec::with_capacity(FILES.len());
         for (name, text) in FILES {
@@ -220,17 +215,11 @@ mod tests {
         assert!(listed.get("cacheScope").is_none());
         let entry = &listed["skills"][0];
         assert_eq!(entry["uri"], SKILL_URI);
-        assert_eq!(
-            call("skills/get", Some(json!({"uri": SKILL_URI})))["skill"],
-            *entry
-        );
+        assert_eq!(call("skills/get", Some(json!({"uri": SKILL_URI})))["skill"], *entry);
         let manifest = entry["resources"].as_array().unwrap();
         let resources = call("resources/list", Some(json!({})));
         assert_eq!(manifest.len(), FILES.len());
-        assert_eq!(
-            resources["resources"].as_array().unwrap().len(),
-            manifest.len()
-        );
+        assert_eq!(resources["resources"].as_array().unwrap().len(), manifest.len());
         for (index, (name, text)) in FILES.iter().enumerate() {
             let uri = format!("{URI_PREFIX}{name}");
             assert_eq!(manifest[index]["uri"], uri);
@@ -305,20 +294,12 @@ mod tests {
             invalid("resources/read", Some(json!({"uri": uri})));
             invalid("skills/get", Some(json!({"uri": uri})));
         }
-        invalid(
-            "skills/get",
-            Some(json!({"uri": "skill://ramulus-computer/README.md"})),
-        );
+        invalid("skills/get", Some(json!({"uri": "skill://ramulus-computer/README.md"})));
     }
 
     #[test]
     fn malformed_params_and_cursors_are_invalid() {
-        for method in [
-            "skills/list",
-            "skills/get",
-            "resources/list",
-            "resources/read",
-        ] {
+        for method in ["skills/list", "skills/get", "resources/list", "resources/read"] {
             for params in [json!(null), json!(1), json!([]), json!("invalid")] {
                 invalid(method, Some(params));
             }

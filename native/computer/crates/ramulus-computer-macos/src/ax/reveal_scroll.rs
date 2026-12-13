@@ -14,8 +14,8 @@
 use core_foundation::base::{CFRelease, CFRetain, CFTypeRef};
 
 use super::bindings::{
-    copy_children, copy_element_attr, copy_string_attr, element_at_screen_position,
-    element_screen_rect, perform_action, AXUIElementRef,
+    copy_children, copy_element_attr, copy_string_attr, element_at_screen_position, element_screen_rect,
+    perform_action, AXUIElementRef,
 };
 
 /// Roles that scroll their content.
@@ -52,12 +52,7 @@ pub(crate) fn intersect(a: Rect, b: Rect) -> Option<Rect> {
 /// and "right" mirror this. Elements larger than the viewport along the
 /// scroll axis are containers and are skipped. `None` when nothing lies
 /// beyond that edge.
-pub fn pick_reveal_target(
-    viewport: Rect,
-    direction: &str,
-    distance: f64,
-    candidates: &[Rect],
-) -> Option<usize> {
+pub fn pick_reveal_target(viewport: Rect, direction: &str, distance: f64, candidates: &[Rect]) -> Option<usize> {
     let [vx, vy, vw, vh] = viewport;
     let mut best: Option<(usize, f64)> = None;
     for (index, rect) in candidates.iter().enumerate() {
@@ -99,12 +94,7 @@ pub struct ClampedPick {
 /// by about half the viewport plus (k - 0.5) rows. Pick k for `distance`,
 /// counting rows at the pitch of the visible leaves. `nodes` are
 /// (frame, is_leaf) in document order. `None` when nothing is clamped there.
-pub fn pick_clamped(
-    viewport: Rect,
-    direction: &str,
-    distance: f64,
-    nodes: &[(Rect, bool)],
-) -> Option<ClampedPick> {
+pub fn pick_clamped(viewport: Rect, direction: &str, distance: f64, nodes: &[(Rect, bool)]) -> Option<ClampedPick> {
     let [vx, vy, vw, vh] = viewport;
     let vertical = matches!(direction, "up" | "down");
     let sliver = |r: &Rect| if vertical { r[3] <= 1.5 } else { r[2] <= 1.5 };
@@ -198,10 +188,7 @@ pub unsafe fn reveal_scroll(
 /// The elements at or above `element` to try, innermost first and retained:
 /// each one that clips content past its edge in `direction`, then the
 /// nearest scroll-role container. Empty without a scroll-role container.
-unsafe fn scroll_candidates(
-    element: AXUIElementRef,
-    direction: &str,
-) -> Vec<(AXUIElementRef, String)> {
+unsafe fn scroll_candidates(element: AXUIElementRef, direction: &str) -> Vec<(AXUIElementRef, String)> {
     let mut candidates = Vec::new();
     CFRetain(element as CFTypeRef);
     let mut current = element;
@@ -246,8 +233,7 @@ unsafe fn clips_past_edge(element: AXUIElementRef, direction: &str) -> bool {
     let mut clips = false;
     for child in copy_children(element) {
         if !clips {
-            clips =
-                element_screen_rect(child).is_some_and(|rect| past_edge(frame, direction, rect));
+            clips = element_screen_rect(child).is_some_and(|rect| past_edge(frame, direction, rect));
         }
         CFRelease(child as CFTypeRef);
     }
@@ -366,8 +352,7 @@ unsafe fn reveal_in(
         std::thread::sleep(std::time::Duration::from_millis(150));
         let after = element_screen_rect(elements[pick.index]);
         let reference_after = reference.and_then(|at| element_screen_rect(elements[at]));
-        let shown =
-            after.is_some_and(|rect| real_size(rect) && intersect(rect, viewport).is_some());
+        let shown = after.is_some_and(|rect| real_size(rect) && intersect(rect, viewport).is_some());
         if content_moved(reference_before, reference_after) != Some(true) && !shown {
             return finish(elements, None);
         }
@@ -392,10 +377,7 @@ unsafe fn reveal_in(
 }
 
 /// Release the visited elements and return `outcome`.
-unsafe fn finish(
-    elements: Vec<AXUIElementRef>,
-    outcome: Option<RevealOutcome>,
-) -> Option<RevealOutcome> {
+unsafe fn finish(elements: Vec<AXUIElementRef>, outcome: Option<RevealOutcome>) -> Option<RevealOutcome> {
     for element in elements {
         CFRelease(element as CFTypeRef);
     }
@@ -448,15 +430,9 @@ mod tests {
     fn up_left_and_right_mirror_down() {
         let rows: Vec<Rect> = (-10..10).map(|i| row(100.0 + 50.0 * i as f64)).collect();
         let picked = pick_reveal_target(VIEWPORT, "up", 120.0, &rows).unwrap();
-        assert_eq!(
-            rows[picked],
-            row(0.0),
-            "top edge closest to 100 - 120 = -20"
-        );
+        assert_eq!(rows[picked], row(0.0), "top edge closest to 100 - 120 = -20");
 
-        let columns: Vec<Rect> = (0..20)
-            .map(|i| [100.0 * i as f64, 200.0, 90.0, 40.0])
-            .collect();
+        let columns: Vec<Rect> = (0..20).map(|i| [100.0 * i as f64, 200.0, 90.0, 40.0]).collect();
         let right = pick_reveal_target(VIEWPORT, "right", 120.0, &columns).unwrap();
         assert_eq!(columns[right][0], 800.0);
         assert_eq!(pick_reveal_target(VIEWPORT, "left", 120.0, &columns), None);
@@ -469,10 +445,7 @@ mod tests {
         // A page-sized wrapper reaching past the edge is not a target.
         let wrapper = vec![[0.0, 100.0, 800.0, 3000.0]];
         assert_eq!(pick_reveal_target(VIEWPORT, "down", 120.0, &wrapper), None);
-        assert_eq!(
-            pick_reveal_target(VIEWPORT, "sideways", 120.0, &[row(900.0)]),
-            None
-        );
+        assert_eq!(pick_reveal_target(VIEWPORT, "sideways", 120.0, &[row(900.0)]), None);
     }
 
     #[test]
@@ -491,15 +464,9 @@ mod tests {
         // Revealing centers the row: 360 pt is half the 600 pt viewport plus
         // about 1.5 rows of 45 pt, so the 2nd row past the edge.
         let pick = pick_clamped(viewport, "down", 360.0, &nodes).unwrap();
-        assert_eq!(
-            (pick.index, pick.rows, pick.pitch),
-            (first_clamped + 1, 2, 45.0)
-        );
+        assert_eq!((pick.index, pick.rows, pick.pitch), (first_clamped + 1, 2, 45.0));
         // A page down (600 pt) is about 7 rows on.
-        assert_eq!(
-            pick_clamped(viewport, "down", 600.0, &nodes).unwrap().rows,
-            7
-        );
+        assert_eq!(pick_clamped(viewport, "down", 600.0, &nodes).unwrap().rows, 7);
         // A distance past the content picks the last row.
         let far = pick_clamped(viewport, "down", 100_000.0, &nodes).unwrap();
         assert_eq!(far.index, first_clamped + 99);
@@ -507,14 +474,10 @@ mod tests {
         assert_eq!(pick_clamped(viewport, "up", 360.0, &nodes), None);
         // Up counts from the nearest sliver above, the last in document order;
         // a short distance still reveals at least the nearest row.
-        let mut above: Vec<(Rect, bool)> =
-            (0..5).map(|_| ([518.0, 290.0, 600.0, 1.0], true)).collect();
+        let mut above: Vec<(Rect, bool)> = (0..5).map(|_| ([518.0, 290.0, 600.0, 1.0], true)).collect();
         above.extend((0..13).map(|i| ([518.0, 301.0 + 45.0 * i as f64, 600.0, 41.0], true)));
         assert_eq!(pick_clamped(viewport, "up", 90.0, &above).unwrap().index, 4);
-        assert_eq!(
-            pick_clamped(viewport, "up", 480.0, &above).unwrap().index,
-            0
-        );
+        assert_eq!(pick_clamped(viewport, "up", 480.0, &above).unwrap().index, 0);
     }
 
     #[test]
@@ -522,15 +485,9 @@ mod tests {
         let row = [518.0, 301.0, 600.0, 41.0];
         // Seen live at the top of the page: the reveal changed nothing.
         assert_eq!(content_moved(Some(row), Some(row)), Some(false));
-        assert_eq!(
-            content_moved(Some(row), Some([518.0, 260.0, 600.0, 41.0])),
-            Some(true)
-        );
+        assert_eq!(content_moved(Some(row), Some([518.0, 260.0, 600.0, 41.0])), Some(true));
         // Scrolled out of view: clamped to a sliver, or gone.
-        assert_eq!(
-            content_moved(Some(row), Some([518.0, 222.0, 600.0, 1.0])),
-            Some(true)
-        );
+        assert_eq!(content_moved(Some(row), Some([518.0, 222.0, 600.0, 1.0])), Some(true));
         assert_eq!(content_moved(Some(row), None), Some(true));
         assert_eq!(content_moved(None, Some(row)), None);
     }
@@ -541,10 +498,7 @@ mod tests {
             intersect([0.0, 0.0, 1000.0, 3000.0], [10.0, 50.0, 800.0, 600.0]),
             Some([10.0, 50.0, 800.0, 600.0])
         );
-        assert_eq!(
-            intersect([0.0, 0.0, 10.0, 10.0], [20.0, 20.0, 5.0, 5.0]),
-            None
-        );
+        assert_eq!(intersect([0.0, 0.0, 10.0, 10.0], [20.0, 20.0, 5.0, 5.0]), None);
     }
     #[test]
     fn a_child_past_or_clamped_to_the_edge_marks_an_inner_scroller() {

@@ -73,30 +73,23 @@ pub fn available() -> bool {
 /// keeps a daemon started without `XDG_CURRENT_DESKTOP` from treating GNOME
 /// as a compositor with no Shell at all.
 pub fn gnome_shell_session() -> bool {
-    std::env::var("XDG_CURRENT_DESKTOP").is_ok_and(|desktops| {
-        desktops
-            .split(':')
-            .any(|desktop| desktop.eq_ignore_ascii_case("gnome"))
-    }) || SessionShellProbe {
-        deadline: operation_deadline(CALL_CAP),
-        recheck_after_version_timeout: false,
-    }
-    .name_owner(COMPOSITOR_DEST)
-    .is_some()
+    std::env::var("XDG_CURRENT_DESKTOP")
+        .is_ok_and(|desktops| desktops.split(':').any(|desktop| desktop.eq_ignore_ascii_case("gnome")))
+        || SessionShellProbe {
+            deadline: operation_deadline(CALL_CAP),
+            recheck_after_version_timeout: false,
+        }
+        .name_owner(COMPOSITOR_DEST)
+        .is_some()
 }
 
 /// Whether the helper plays pose tracks ([`POSE_CURSOR_API_VERSION`]).
 pub fn pose_cursor_available() -> bool {
-    shell_owner_with_min_version(Some(POSE_CURSOR_API_VERSION), operation_deadline(CALL_CAP))
-        .is_some()
+    shell_owner_with_min_version(Some(POSE_CURSOR_API_VERSION), operation_deadline(CALL_CAP)).is_some()
 }
 
 pub fn semantic_cursor_available() -> bool {
-    shell_owner_with_min_version(
-        Some(SEMANTIC_CURSOR_API_VERSION),
-        operation_deadline(CALL_CAP),
-    )
-    .is_some()
+    shell_owner_with_min_version(Some(SEMANTIC_CURSOR_API_VERSION), operation_deadline(CALL_CAP)).is_some()
 }
 
 /// Call `method` on the verified helper; the owner checks and the call
@@ -117,10 +110,7 @@ fn trusted_gdbus_call(method: &str, args: &[String], deadline: Instant) -> Optio
 /// name closes the race where another process replaces the well-known name
 /// after ownership is checked.
 fn shell_owner(require_browser_api: bool, deadline: Instant) -> Option<String> {
-    shell_owner_with_min_version(
-        require_browser_api.then_some(BROWSER_HELPER_API_VERSION),
-        deadline,
-    )
+    shell_owner_with_min_version(require_browser_api.then_some(BROWSER_HELPER_API_VERSION), deadline)
 }
 
 fn shell_owner_with_min_version(min_version: Option<u32>, deadline: Instant) -> Option<String> {
@@ -159,15 +149,8 @@ fn select_shell_owner<P: ShellOwnerProbe>(probe: &P, min_version: Option<u32>) -
 /// compositor. Every name and credential check is repeated after the optional
 /// version call, so a re-owned name or recycled PID refuses and a returned
 /// version belongs to the attested owner.
-fn attest_shell_owner<P: ShellOwnerProbe>(
-    probe: &P,
-    read_version: bool,
-) -> Option<(String, Option<u32>)> {
-    let unique_owner = |name: &str| {
-        probe
-            .name_owner(name)
-            .filter(|owner| owner.starts_with(':'))
-    };
+fn attest_shell_owner<P: ShellOwnerProbe>(probe: &P, read_version: bool) -> Option<(String, Option<u32>)> {
+    let unique_owner = |name: &str| probe.name_owner(name).filter(|owner| owner.starts_with(':'));
     let owner = unique_owner(DEST)?;
     if unique_owner(COMPOSITOR_DEST)? != owner {
         return None;
@@ -234,10 +217,7 @@ impl ShellOwnerProbe for SessionShellProbe {
             )?;
             parse_first_u32(&raw)
         };
-        Some((
-            scalar("GetConnectionUnixProcessID")?,
-            scalar("GetConnectionUnixUser")?,
-        ))
+        Some((scalar("GetConnectionUnixProcessID")?, scalar("GetConnectionUnixUser")?))
     }
 
     fn current_uid(&self) -> u32 {
@@ -248,16 +228,11 @@ impl ShellOwnerProbe for SessionShellProbe {
     /// reused, the directory reached by that path is a different inode.
     fn pin_process(&self, pid: u32) -> Option<std::fs::File> {
         let process_directory = std::fs::File::open(format!("/proc/{pid}")).ok()?;
-        process_directory
-            .metadata()
-            .ok()?
-            .is_dir()
-            .then_some(process_directory)
+        process_directory.metadata().ok()?.is_dir().then_some(process_directory)
     }
 
     fn process_still_pinned(&self, pid: u32, pin: &std::fs::File) -> bool {
-        let (Ok(pinned), Ok(current)) = (pin.metadata(), std::fs::metadata(format!("/proc/{pid}")))
-        else {
+        let (Ok(pinned), Ok(current)) = (pin.metadata(), std::fs::metadata(format!("/proc/{pid}"))) else {
             return false;
         };
         current.dev() == pinned.dev() && current.ino() == pinned.ino()
@@ -318,8 +293,7 @@ fn is_trusted_gnome_shell(pid: u32) -> bool {
     if comm.as_deref().map(str::trim) != Some("gnome-shell") {
         return false;
     }
-    crate::proc_fs::running_executable(pid)
-        .is_some_and(|exe| exe.is_system_program(&["gnome-shell"]))
+    crate::proc_fs::running_executable(pid).is_some_and(|exe| exe.is_system_program(&["gnome-shell"]))
 }
 
 /// The outcome of a per-window capture through the GNOME helper.
@@ -427,11 +401,7 @@ fn to_logical_frame(png: Vec<u8>, frame: (u32, u32)) -> Option<Vec<u8>> {
 /// Preview-sized pixels of one window, downscaled in the compositor, plus the
 /// window's logical frame size. `None` when the helper is older than API 10
 /// or refuses; callers then take the full-size capture path.
-pub fn screenshot_window_preview(
-    id: u64,
-    pid: u32,
-    max_dimension: u32,
-) -> Option<(Vec<u8>, u32, u32)> {
+pub fn screenshot_window_preview(id: u64, pid: u32, max_dimension: u32) -> Option<(Vec<u8>, u32, u32)> {
     let id = u32::try_from(id).ok()?;
     let deadline = operation_deadline(CAPTURE_CAP);
     let owner = shell_owner_with_min_version(Some(WINDOW_PREVIEW_API_VERSION), deadline)?;
@@ -462,10 +432,10 @@ pub fn screenshot_window_preview(
 /// The `uint32 W, uint32 H` after the PNG in a `CaptureWindowPreview` reply.
 fn parse_preview_dimensions(raw: &str) -> Option<(u32, u32)> {
     let tail = &raw[raw.rfind('\'')? + 1..];
-    let mut values = tail.split("uint32").skip(1).map(|part| {
-        part.trim_matches(|c: char| !c.is_ascii_digit())
-            .parse::<u32>()
-    });
+    let mut values = tail
+        .split("uint32")
+        .skip(1)
+        .map(|part| part.trim_matches(|c: char| !c.is_ascii_digit()).parse::<u32>());
     let width = values.next()?.ok()?;
     let height = values.next()?.ok()?;
     (values.next().is_none() && width > 0 && height > 0).then_some((width, height))
@@ -540,10 +510,7 @@ pub fn window_origin(pid: u32, window_id: u64) -> Option<(i32, i32)> {
 }
 
 fn parse_window_origin(raw: &str, pid: u32, window_id: u64) -> Option<(i32, i32)> {
-    let window = select_window(
-        parse_windows(raw, Some(pid))?,
-        (window_id != 0).then_some(window_id),
-    )?;
+    let window = select_window(parse_windows(raw, Some(pid))?, (window_id != 0).then_some(window_id))?;
     Some((window.x, window.y))
 }
 
@@ -599,9 +566,7 @@ fn shell_sequence_id(window_id: u64) -> Option<u32> {
 
 /// Fresh focus readback for one exact window ID.
 fn exact_window_focused(windows: &[ShellWindow], window_id: u32) -> bool {
-    let mut matches = windows
-        .iter()
-        .filter(|window| window.info.xid == u64::from(window_id));
+    let mut matches = windows.iter().filter(|window| window.info.xid == u64::from(window_id));
     matches.next().is_some_and(|window| window.focused) && matches.next().is_none()
 }
 
@@ -631,12 +596,7 @@ fn focused_window(windows: &[ShellWindow]) -> anyhow::Result<Option<(Option<u32>
         return Ok(None);
     };
     let id = focused.info.xid;
-    if windows
-        .iter()
-        .filter(|window| window.info.xid == id)
-        .count()
-        > 1
-    {
+    if windows.iter().filter(|window| window.info.xid == id).count() > 1 {
         anyhow::bail!("GNOME Shell listed focused window {id} more than once");
     }
     Ok(Some((focused.info.pid, id)))
@@ -664,8 +624,7 @@ pub fn activate_window(window_id: u64) -> bool {
 }
 
 fn focus_confirmed(deadline: Instant, mut focused: impl FnMut(Instant) -> bool) -> bool {
-    crate::interaction::confirm(deadline, |deadline| Ok::<_, ()>(focused(deadline)))
-        .unwrap_or(false)
+    crate::interaction::confirm(deadline, |deadline| Ok::<_, ()>(focused(deadline))).unwrap_or(false)
 }
 
 /// Activate exact window `window_id` of `pid` through the verified Shell
@@ -782,11 +741,7 @@ pub fn click_pulse(x: i32, y: i32) {
 
 /// Set the stable session-specific fill color for the compositor cursor.
 pub fn set_cursor_color(fill_color: &str) {
-    let _ = gdbus_call(
-        "SetCursorColor",
-        &[fill_color.to_owned()],
-        operation_deadline(CALL_CAP),
-    );
+    let _ = gdbus_call("SetCursorColor", &[fill_color.to_owned()], operation_deadline(CALL_CAP));
 }
 
 /// Update the compositor-owned cursor's semantic action state.
@@ -809,30 +764,18 @@ pub fn set_cursor_state(action: &str, delivery: &str, target: &str, active: bool
 /// Set the resting float and halo the compositor cursor paints
 /// ([`ramulus_computer_overlay::pose_stream::PoseLook::to_json`]). Helper API 11.
 pub fn set_cursor_look(look_json: &str) {
-    let _ = gdbus_call(
-        "SetCursorLook",
-        &[look_json.to_owned()],
-        operation_deadline(CALL_CAP),
-    );
+    let _ = gdbus_call("SetCursorLook", &[look_json.to_owned()], operation_deadline(CALL_CAP));
 }
 
 /// Play a planned move on the compositor cursor
 /// ([`ramulus_computer_overlay::pose_stream::PoseTrack::to_json`]). Helper API 11.
 pub fn play_cursor_path(track_json: &str) {
-    let _ = gdbus_call(
-        "PlayCursorPath",
-        &[track_json.to_owned()],
-        operation_deadline(CALL_CAP),
-    );
+    let _ = gdbus_call("PlayCursorPath", &[track_json.to_owned()], operation_deadline(CALL_CAP));
 }
 
 /// Set the renderer-visible public session label for the compositor cursor.
 pub fn set_session_label(label: &str) {
-    let _ = gdbus_call(
-        "SetSessionLabel",
-        &[label.to_owned()],
-        operation_deadline(CALL_CAP),
-    );
+    let _ = gdbus_call("SetSessionLabel", &[label.to_owned()], operation_deadline(CALL_CAP));
 }
 
 /// Hide the agent cursor.
@@ -847,8 +790,7 @@ mod tests {
     #[test]
     fn a_shell_whose_binary_was_replaced_is_judged_by_its_running_image() {
         use std::os::unix::fs::MetadataExt;
-        let (program, _before, after) =
-            crate::proc_fs::tests::replaced_program("gnome-shell", false).expect("spawn");
+        let (program, _before, after) = crate::proc_fs::tests::replaced_program("gnome-shell", false).expect("spawn");
         let pid = program.child.id();
         let comm = std::fs::read_to_string(format!("/proc/{pid}/comm")).expect("comm");
         assert_eq!(comm.trim(), "gnome-shell");
@@ -898,15 +840,9 @@ mod tests {
     #[test]
     fn a_scaled_window_capture_is_returned_in_its_logical_frame() {
         let png = to_logical_frame(solid_png(800, 674), (400, 337)).unwrap();
-        assert_eq!(
-            crate::capture::png_dimensions_pub(&png).unwrap(),
-            (400, 337)
-        );
+        assert_eq!(crate::capture::png_dimensions_pub(&png).unwrap(), (400, 337));
         let unscaled = solid_png(400, 337);
-        assert_eq!(
-            to_logical_frame(unscaled.clone(), (400, 337)),
-            Some(unscaled)
-        );
+        assert_eq!(to_logical_frame(unscaled.clone(), (400, 337)), Some(unscaled));
         assert_eq!(to_logical_frame(solid_png(800, 674), (500, 337)), None);
     }
 
@@ -915,21 +851,13 @@ mod tests {
         let raw = "('cG5n', uint32 1600, uint32 900)";
         assert_eq!(decode_capture(raw), Some(b"png".to_vec()));
         assert_eq!(parse_preview_dimensions(raw), Some((1600, 900)));
-        assert_eq!(
-            parse_preview_dimensions("('cG5n', uint32 0, uint32 900)"),
-            None
-        );
+        assert_eq!(parse_preview_dimensions("('cG5n', uint32 0, uint32 900)"), None);
         assert_eq!(parse_preview_dimensions("('cG5n',)"), None);
-        assert_eq!(
-            parse_preview_dimensions("('cG5n', uint32 1, uint32 2, uint32 3)"),
-            None
-        );
+        assert_eq!(parse_preview_dimensions("('cG5n', uint32 1, uint32 2, uint32 3)"), None);
     }
 
-    const EXTENSION_SOURCE: &str =
-        include_str!("../../../../helpers/wayland-helper/winrects@ramulus/extension.js");
-    const EXTENSION_METADATA: &str =
-        include_str!("../../../../helpers/wayland-helper/winrects@ramulus/metadata.json");
+    const EXTENSION_SOURCE: &str = include_str!("../../../../helpers/wayland-helper/winrects@ramulus/extension.js");
+    const EXTENSION_METADATA: &str = include_str!("../../../../helpers/wayland-helper/winrects@ramulus/metadata.json");
 
     #[test]
     fn rejects_malformed_or_display_formatted_snapshots() {
@@ -955,7 +883,8 @@ mod tests {
 
     #[test]
     fn accessibility_origin_matches_the_frame_cropped_screenshot() {
-        let raw = r#"[{"id":46,"pid":6079,"title":"Floating GTK","x":14,"y":12,"w":560,"h":736,"buffer_x":0,"buffer_y":0}]"#;
+        let raw =
+            r#"[{"id":46,"pid":6079,"title":"Floating GTK","x":14,"y":12,"w":560,"h":736,"buffer_x":0,"buffer_y":0}]"#;
 
         assert_eq!(parse_window_origin(raw, 6079, 46), Some((14, 12)));
         assert_eq!(parse_window_origin(raw, 6079, 0), Some((14, 12)));
@@ -971,10 +900,7 @@ mod tests {
 
     #[test]
     fn parses_dbus_owner_and_numeric_identity() {
-        assert_eq!(
-            parse_quoted_string("(':1.204',)"),
-            Some(":1.204".to_owned())
-        );
+        assert_eq!(parse_quoted_string("(':1.204',)"), Some(":1.204".to_owned()));
         assert_eq!(parse_first_u32("(uint32 6079,)"), Some(6079));
         assert_eq!(parse_first_u32("(uint32 4,)"), Some(4));
         assert_eq!(parse_first_u32("(6079,)"), Some(6079));
@@ -1012,9 +938,7 @@ mod tests {
         /// genuine `gnome-shell` of the same user (PID 4242).
         fn genuine() -> Self {
             Self {
-                names: std::cell::RefCell::new(
-                    [(DEST, vec![":1.97"]), (COMPOSITOR_DEST, vec![":1.97"])].into(),
-                ),
+                names: std::cell::RefCell::new([(DEST, vec![":1.97"]), (COMPOSITOR_DEST, vec![":1.97"])].into()),
                 identities: std::cell::RefCell::new(
                     [(":1.97", vec![(5112, 1000)]), (":1.42", vec![(4242, 1000)])].into(),
                 ),
@@ -1035,16 +959,12 @@ mod tests {
         type ProcessPin = u32;
 
         fn name_owner(&self, name: &str) -> Option<String> {
-            let key = [DEST, COMPOSITOR_DEST]
-                .into_iter()
-                .find(|known| *known == name)?;
+            let key = [DEST, COMPOSITOR_DEST].into_iter().find(|known| *known == name)?;
             next_answer(&self.names, &key).map(str::to_owned)
         }
 
         fn connection_identity(&self, owner: &str) -> Option<(u32, u32)> {
-            let key = [":1.97", ":1.42"]
-                .into_iter()
-                .find(|known| *known == owner)?;
+            let key = [":1.97", ":1.42"].into_iter().find(|known| *known == owner)?;
             next_answer(&self.identities, &key)
         }
 
@@ -1077,10 +997,7 @@ mod tests {
             select_shell_owner(&bus, Some(SEMANTIC_CURSOR_API_VERSION)).as_deref(),
             Some(":1.97")
         );
-        assert_eq!(
-            attest_shell_owner(&bus, true),
-            Some((":1.97".to_owned(), Some(8)))
-        );
+        assert_eq!(attest_shell_owner(&bus, true), Some((":1.97".to_owned(), Some(8))));
     }
 
     #[test]
@@ -1099,8 +1016,7 @@ mod tests {
 
     #[test]
     fn owner_recheck_refuses_reowned_names_and_changed_credentials() {
-        let helper_moved =
-            FakeShellBus::genuine().with_names(vec![":1.97", ":1.42"], vec![":1.97"]);
+        let helper_moved = FakeShellBus::genuine().with_names(vec![":1.97", ":1.42"], vec![":1.97"]);
         assert_eq!(select_shell_owner(&helper_moved, None), None);
         let shell_moved = FakeShellBus::genuine().with_names(vec![":1.97"], vec![":1.97", ":1.42"]);
         assert_eq!(select_shell_owner(&shell_moved, None), None);
@@ -1117,8 +1033,7 @@ mod tests {
         assert_eq!(select_shell_owner(&lost_pin, None), None);
         // The version is read between the checks: a helper that moves after
         // answering cannot lend its version to the attested owner.
-        let moved_after_version =
-            FakeShellBus::genuine().with_names(vec![":1.97", ":1.42"], vec![":1.97"]);
+        let moved_after_version = FakeShellBus::genuine().with_names(vec![":1.97", ":1.42"], vec![":1.97"]);
         assert_eq!(attest_shell_owner(&moved_after_version, true), None);
     }
 
@@ -1139,22 +1054,13 @@ mod tests {
             ..FakeShellBus::genuine()
         };
         assert_eq!(select_shell_owner(&old_api, None).as_deref(), Some(":1.97"));
-        assert_eq!(
-            select_shell_owner(&old_api, Some(SEMANTIC_CURSOR_API_VERSION)),
-            None
-        );
+        assert_eq!(select_shell_owner(&old_api, Some(SEMANTIC_CURSOR_API_VERSION)), None);
         let silent_api = FakeShellBus {
             version: None,
             ..FakeShellBus::genuine()
         };
-        assert_eq!(
-            select_shell_owner(&silent_api, Some(BROWSER_HELPER_API_VERSION)),
-            None
-        );
-        assert_eq!(
-            attest_shell_owner(&silent_api, true),
-            Some((":1.97".to_owned(), None))
-        );
+        assert_eq!(select_shell_owner(&silent_api, Some(BROWSER_HELPER_API_VERSION)), None);
+        assert_eq!(attest_shell_owner(&silent_api, true), Some((":1.97".to_owned(), None)));
     }
 
     #[test]
@@ -1176,16 +1082,9 @@ mod tests {
             Err(WindowCapture::HelperTooOld { api: None })
         );
         let no_helper = FakeShellBus::genuine().with_names(vec![], vec![":1.97"]);
-        assert_eq!(
-            window_capture_owner(&no_helper),
-            Err(WindowCapture::NoHelper)
-        );
-        let moved_after_version =
-            FakeShellBus::genuine().with_names(vec![":1.97", ":1.42"], vec![":1.97"]);
-        assert_eq!(
-            window_capture_owner(&moved_after_version),
-            Err(WindowCapture::NoHelper)
-        );
+        assert_eq!(window_capture_owner(&no_helper), Err(WindowCapture::NoHelper));
+        let moved_after_version = FakeShellBus::genuine().with_names(vec![":1.97", ":1.42"], vec![":1.97"]);
+        assert_eq!(window_capture_owner(&moved_after_version), Err(WindowCapture::NoHelper));
     }
 
     #[test]
@@ -1222,7 +1121,8 @@ mod tests {
 
     #[test]
     fn duplicate_window_identity_is_not_authoritative() {
-        let raw = r#"[{"id":438,"pid":6079,"x":0,"y":0,"w":10,"h":10},{"id":438,"pid":6079,"x":600,"y":0,"w":10,"h":10}]"#;
+        let raw =
+            r#"[{"id":438,"pid":6079,"x":0,"y":0,"w":10,"h":10},{"id":438,"pid":6079,"x":600,"y":0,"w":10,"h":10}]"#;
         assert_eq!(parse_window_origin(raw, 6079, 438), None);
         let windows = parse_shell_windows(raw, None).unwrap();
         assert!(exact_shell_window(&windows, 6079, 438).is_none());
@@ -1272,31 +1172,19 @@ mod tests {
         let nothing_focused = [shell_window(438, 6079, 600, false)];
         assert_eq!(focused_window(&nothing_focused).unwrap(), None);
         // A focused ID listed twice cannot name the prior focus to restore.
-        let duplicate_focus = [
-            shell_window(47, 6080, 0, true),
-            shell_window(47, 6080, 1200, false),
-        ];
+        let duplicate_focus = [shell_window(47, 6080, 0, true), shell_window(47, 6080, 1200, false)];
         assert!(focused_window(&duplicate_focus).is_err());
     }
 
     #[test]
     fn focus_readback_requires_the_exact_window() {
-        let sibling_focused = [
-            shell_window(363, 6079, 0, true),
-            shell_window(438, 6079, 600, false),
-        ];
+        let sibling_focused = [shell_window(363, 6079, 0, true), shell_window(438, 6079, 600, false)];
         assert!(!exact_window_focused(&sibling_focused, 438));
         assert!(exact_window_focused(&sibling_focused, 363));
-        let target_focused = [
-            shell_window(363, 6079, 0, false),
-            shell_window(438, 6079, 600, true),
-        ];
+        let target_focused = [shell_window(363, 6079, 0, false), shell_window(438, 6079, 600, true)];
         assert!(exact_window_focused(&target_focused, 438));
         assert!(!exact_window_focused(&target_focused, 999));
-        let duplicate = [
-            shell_window(438, 6079, 0, true),
-            shell_window(438, 6079, 600, true),
-        ];
+        let duplicate = [shell_window(438, 6079, 0, true), shell_window(438, 6079, 600, true)];
         assert!(!exact_window_focused(&duplicate, 438));
     }
 
@@ -1360,8 +1248,8 @@ mod tests {
         assert_eq!(metadata["version"], 13);
 
         for action in [
-            "idle", "observe", "click", "drag", "scroll", "text", "key", "navigate", "app",
-            "transfer", "record", "system",
+            "idle", "observe", "click", "drag", "scroll", "text", "key", "navigate", "app", "transfer", "record",
+            "system",
         ] {
             assert!(
                 EXTENSION_SOURCE.contains(&format!("'{action}'")),

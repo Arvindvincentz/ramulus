@@ -25,18 +25,18 @@ impl Tool for Scripted {
 
     async fn invoke(&self, args: Value) -> ToolResult {
         match args.get("script").and_then(Value::as_str) {
-            Some("stale") => ToolResult::error("element_token is stale")
-                .with_structured(json!({"code": "stale_element_token"})),
+            Some("stale") => {
+                ToolResult::error("element_token is stale").with_structured(json!({"code": "stale_element_token"}))
+            }
             Some("producer_hint") => ToolResult::error("refused").with_structured(json!({
                 "code": "stale_element_token",
                 "hint": "the producer's own words",
                 "next_call": {"tool": "list_windows", "arguments": {"pid": 1}},
             })),
-            Some("browser_refusal") => ToolResult::text("refused (browser_ref_stale): gone")
-                .with_structured(json!({
-                    "status": "refused",
-                    "refusal": {"code": "browser_ref_stale", "message": "gone"},
-                })),
+            Some("browser_refusal") => ToolResult::text("refused (browser_ref_stale): gone").with_structured(json!({
+                "status": "refused",
+                "refusal": {"code": "browser_ref_stale", "message": "gone"},
+            })),
             Some("missing") => ToolResult::error("Missing required parameter: from_x"),
             Some("unverifiable") => ToolResult::text("Posted click").with_structured(json!({
                 "path": "cgevent",
@@ -64,13 +64,7 @@ fn unrestricted_context() -> Arc<EffectiveAuthorizationContext> {
 fn registry() -> Arc<ToolRegistry> {
     let mut registry = ToolRegistry::new();
     registry.register_session_tools();
-    for name in [
-        "click",
-        "drag",
-        "type_text",
-        "get_window_state",
-        "get_browser_state",
-    ] {
+    for name in ["click", "drag", "type_text", "get_window_state", "get_browser_state"] {
         registry.register(Box::new(Scripted(ToolDef {
             name: name.to_owned(),
             description: "stub".to_owned(),
@@ -97,9 +91,7 @@ fn registry() -> Arc<ToolRegistry> {
 }
 
 async fn call(tool: &str, args: Value) -> ToolResult {
-    registry()
-        .invoke_with_context(tool, args, unrestricted_context())
-        .await
+    registry().invoke_with_context(tool, args, unrestricted_context()).await
 }
 
 #[tokio::test]
@@ -112,10 +104,7 @@ async fn a_refusal_gains_a_hint_and_a_next_call_built_from_the_request() {
     assert_eq!(result.is_error, Some(true));
     let structured = result.structured_content.expect("structured");
     assert_eq!(structured["code"], "stale_element_token");
-    assert!(structured["hint"]
-        .as_str()
-        .unwrap()
-        .contains("fresh tokens"));
+    assert!(structured["hint"].as_str().unwrap().contains("fresh tokens"));
     assert_eq!(
         structured["next_call"],
         json!({
@@ -127,11 +116,7 @@ async fn a_refusal_gains_a_hint_and_a_next_call_built_from_the_request() {
 
 #[tokio::test]
 async fn a_producers_own_hint_and_next_call_survive_dispatch() {
-    let result = call(
-        "click",
-        json!({"script": "producer_hint", "pid": 42, "window_id": 7}),
-    )
-    .await;
+    let result = call("click", json!({"script": "producer_hint", "pid": 42, "window_id": 7})).await;
     let structured = result.structured_content.expect("structured");
     assert_eq!(structured["hint"], "the producer's own words");
     assert_eq!(
@@ -147,10 +132,7 @@ async fn a_browser_style_refusal_that_is_not_an_error_is_annotated_too() {
     assert_ne!(result.is_error, Some(true));
     let structured = result.structured_content.expect("structured");
     assert_eq!(structured["refusal"]["code"], "browser_ref_stale");
-    assert!(structured["hint"]
-        .as_str()
-        .unwrap()
-        .contains("get_browser_state"));
+    assert!(structured["hint"].as_str().unwrap().contains("get_browser_state"));
 }
 
 #[tokio::test]
@@ -164,33 +146,20 @@ async fn a_refused_action_result_keeps_its_closed_shape_and_gains_a_hint() {
     let structured = result.structured_content.expect("structured");
     assert_eq!(structured["effect"], "refused");
     assert_eq!(structured["error"]["code"], "browser_ref_stale");
-    assert!(structured["hint"]
-        .as_str()
-        .unwrap()
-        .contains("get_browser_state"));
+    assert!(structured["hint"].as_str().unwrap().contains("get_browser_state"));
     assert_eq!(structured["next_call"]["tool"], "get_browser_state");
     let schema = ramulus_computer_contract::advertised_tool_output_schema("type_text").expect("schema");
     let validator = jsonschema::validator_for(&schema).expect("schema compiles");
-    assert!(
-        validator.is_valid(&structured),
-        "schema rejected {structured}"
-    );
+    assert!(validator.is_valid(&structured), "schema rejected {structured}");
 }
 
 #[tokio::test]
 async fn an_unverifiable_action_publishes_a_hint_inside_the_closed_contract() {
-    let result = call(
-        "click",
-        json!({"script": "unverifiable", "pid": 42, "window_id": 7}),
-    )
-    .await;
+    let result = call("click", json!({"script": "unverifiable", "pid": 42, "window_id": 7})).await;
     assert_ne!(result.is_error, Some(true));
     let structured = result.structured_content.expect("structured");
     assert_eq!(structured["effect"], "unverifiable");
-    assert!(structured["hint"]
-        .as_str()
-        .unwrap()
-        .starts_with("The click was sent"));
+    assert!(structured["hint"].as_str().unwrap().starts_with("The click was sent"));
     assert_eq!(
         structured["next_call"],
         json!({
@@ -201,10 +170,7 @@ async fn an_unverifiable_action_publishes_a_hint_inside_the_closed_contract() {
     // The advertised output schema is closed; the hint must satisfy it.
     let schema = ramulus_computer_contract::advertised_tool_output_schema("click").expect("schema");
     let validator = jsonschema::validator_for(&schema).expect("schema compiles");
-    assert!(
-        validator.is_valid(&structured),
-        "schema rejected {structured}"
-    );
+    assert!(validator.is_valid(&structured), "schema rejected {structured}");
     ramulus_computer_contract::validate_success_output("click", structured).expect("typed output");
 }
 
@@ -214,10 +180,7 @@ async fn a_plain_missing_argument_error_gains_a_code_and_a_hint() {
     assert_eq!(result.is_error, Some(true));
     let structured = result.structured_content.expect("structured");
     assert_eq!(structured["code"], "invalid_arguments");
-    assert!(structured["hint"]
-        .as_str()
-        .unwrap()
-        .contains("required argument"));
+    assert!(structured["hint"].as_str().unwrap().contains("required argument"));
 }
 
 #[tokio::test]

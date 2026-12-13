@@ -11,10 +11,9 @@ use serde_json::{json, Value};
 use std::sync::Arc;
 
 use super::impl_::{
-    drag_steps, foreground_budget, held_target_mismatch, mouse_button_name, mouse_hold_json,
-    overlay_glide_to_for, overlay_move_to_target_for, overlay_snap_to_for,
-    persistent_pointer_coordinates, require_point_args, resolve_cursor_key, screenshot_scale,
-    spawn_blocking_bounded, window_local_to_screen, AimedPoint, ToolState,
+    drag_steps, foreground_budget, held_target_mismatch, mouse_button_name, mouse_hold_json, overlay_glide_to_for,
+    overlay_move_to_target_for, overlay_snap_to_for, persistent_pointer_coordinates, require_point_args,
+    resolve_cursor_key, screenshot_scale, spawn_blocking_bounded, window_local_to_screen, AimedPoint, ToolState,
 };
 
 fn overlay_move_to_for(cursor_id: &str, sx: f64, sy: f64, heading: Option<f64>) {
@@ -53,14 +52,7 @@ impl Tool for MouseDragTool {
 
     async fn invoke(&self, args: Value) -> ToolResult {
         let cursor_id = resolve_cursor_key(&args);
-        let Some(mut hold) = self
-            .state
-            .mouse_hold
-            .lock()
-            .unwrap()
-            .get(&cursor_id)
-            .cloned()
-        else {
+        let Some(mut hold) = self.state.mouse_hold.lock().unwrap().get(&cursor_id).cloned() else {
             return ToolResult::error(format!(
                 "No mouse button is currently held for cursor '{cursor_id}'. Call mouse_button_down first."
             ))
@@ -103,13 +95,10 @@ impl Tool for MouseDragTool {
             cursor_id.clone(),
             ramulus_computer_overlay::OverlayCommand::PinAbove(xid),
         );
-        if let Ok(Ok((sx, sy))) =
-            tokio::task::spawn_blocking(move || window_local_to_screen(xid, from_x, from_y)).await
+        if let Ok(Ok((sx, sy))) = tokio::task::spawn_blocking(move || window_local_to_screen(xid, from_x, from_y)).await
         {
             overlay_glide_to_for(&cursor_id, sx, sy).await;
-            self.state
-                .cursor_registry
-                .update_position(&cursor_id, sx, sy);
+            self.state.cursor_registry.update_position(&cursor_id, sx, sy);
             overlay_snap_to_for(&cursor_id, sx, sy, None);
             crate::overlay::send_command_for(
                 cursor_id.clone(),
@@ -157,31 +146,21 @@ impl Tool for MouseDragTool {
                 }
             } else {
                 spawn_blocking_bounded("mouse_drag", foreground_budget(0), move || {
-                    crate::input::send_motion(
-                        xid,
-                        ix.round() as i32,
-                        iy.round() as i32,
-                        Some(button),
-                    )
+                    crate::input::send_motion(xid, ix.round() as i32, iy.round() as i32, Some(button))
                 })
                 .await
             };
             match move_result {
                 Ok(Ok(())) => {
                     if let Ok(Ok((sx, sy))) =
-                        tokio::task::spawn_blocking(move || window_local_to_screen(xid, ix, iy))
-                            .await
+                        tokio::task::spawn_blocking(move || window_local_to_screen(xid, ix, iy)).await
                     {
-                        let heading = if (ix - prev_x).abs() > f64::EPSILON
-                            || (iy - prev_y).abs() > f64::EPSILON
-                        {
+                        let heading = if (ix - prev_x).abs() > f64::EPSILON || (iy - prev_y).abs() > f64::EPSILON {
                             Some((iy - prev_y).atan2(ix - prev_x))
                         } else {
                             None
                         };
-                        self.state
-                            .cursor_registry
-                            .update_position(&cursor_id, sx, sy);
+                        self.state.cursor_registry.update_position(&cursor_id, sx, sy);
                         overlay_move_to_for(&cursor_id, sx, sy, heading);
                     }
                     prev_x = ix;
@@ -212,18 +191,10 @@ impl Tool for MouseDragTool {
                     .unwrap()
                     .insert(cursor_id.clone(), hold.clone());
                 if let Ok(Ok((sx, sy))) =
-                    tokio::task::spawn_blocking(move || window_local_to_screen(xid, to_x, to_y))
-                        .await
+                    tokio::task::spawn_blocking(move || window_local_to_screen(xid, to_x, to_y)).await
                 {
-                    self.state
-                        .cursor_registry
-                        .update_position(&cursor_id, sx, sy);
-                    overlay_snap_to_for(
-                        &cursor_id,
-                        sx,
-                        sy,
-                        Some((to_y - from_y).atan2(to_x - from_x)),
-                    );
+                    self.state.cursor_registry.update_position(&cursor_id, sx, sy);
+                    overlay_snap_to_for(&cursor_id, sx, sy, Some((to_y - from_y).atan2(to_x - from_x)));
                     crate::overlay::send_command_for(
                         cursor_id.clone(),
                         ramulus_computer_overlay::OverlayCommand::ClickPulse { x: sx, y: sy },
@@ -245,13 +216,10 @@ impl Tool for MouseDragTool {
                 );
                 let mut structured = mouse_hold_json(&cursor_id, None);
                 structured["effect"] = json!("partial");
-                ToolResult::error(format!(
-                    "mouse_drag stopped after {moved} of {steps} steps: {e}"
-                ))
-                .with_structured(structured)
+                ToolResult::error(format!("mouse_drag stopped after {moved} of {steps} steps: {e}"))
+                    .with_structured(structured)
             }
-            Err(e) => ToolResult::error(e.to_string())
-                .with_structured(mouse_hold_json(&cursor_id, Some(&hold))),
+            Err(e) => ToolResult::error(e.to_string()).with_structured(mouse_hold_json(&cursor_id, Some(&hold))),
         }
     }
 }

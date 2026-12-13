@@ -46,10 +46,7 @@ fn main() {
     }
 
     // 1. Missing pid.
-    let r1 = req(
-        &mut pipe,
-        r#"{"method":"call","name":"get_window_state","args":{}}"#,
-    );
+    let r1 = req(&mut pipe, r#"{"method":"call","name":"get_window_state","args":{}}"#);
     let e1 = extract_text(&serde_json::from_str(r1.trim()).unwrap());
     assert!(
         e1.to_lowercase().contains("pid") && e1.to_lowercase().contains("required"),
@@ -58,10 +55,7 @@ fn main() {
     println!("Missing-pid err OK");
 
     // 2. Missing window_id (with valid pid).
-    let lw = req(
-        &mut pipe,
-        r#"{"method":"call","name":"list_windows","args":{}}"#,
-    );
+    let lw = req(&mut pipe, r#"{"method":"call","name":"list_windows","args":{}}"#);
     let lwv: serde_json::Value = serde_json::from_str(lw.trim()).unwrap();
     let wins = lwv
         .pointer("/result/structuredContent/windows")
@@ -79,10 +73,7 @@ fn main() {
         })
         .expect("no chrome");
     let pid = target.pointer("/pid").and_then(|n| n.as_u64()).unwrap();
-    let wid = target
-        .pointer("/window_id")
-        .and_then(|n| n.as_u64())
-        .unwrap();
+    let wid = target.pointer("/window_id").and_then(|n| n.as_u64()).unwrap();
 
     let r2 = req(
         &mut pipe,
@@ -104,9 +95,7 @@ fn main() {
         let other_pid = other.pointer("/pid").and_then(|n| n.as_u64()).unwrap();
         let r3 = req(
             &mut pipe,
-            &format!(
-                r#"{{"method":"call","name":"get_window_state","args":{{"pid":{other_pid},"window_id":{wid}}}}}"#
-            ),
+            &format!(r#"{{"method":"call","name":"get_window_state","args":{{"pid":{other_pid},"window_id":{wid}}}}}"#),
         );
         let e3 = extract_text(&serde_json::from_str(r3.trim()).unwrap());
         assert!(
@@ -119,9 +108,7 @@ fn main() {
     // 4. Bogus window_id.
     let r4 = req(
         &mut pipe,
-        &format!(
-            r#"{{"method":"call","name":"get_window_state","args":{{"pid":{pid},"window_id":99999999}}}}"#
-        ),
+        &format!(r#"{{"method":"call","name":"get_window_state","args":{{"pid":{pid},"window_id":99999999}}}}"#),
     );
     let e4 = extract_text(&serde_json::from_str(r4.trim()).unwrap());
     assert!(

@@ -135,13 +135,8 @@ fn display_off() -> bool {
 fn declare_user_activity() {
     let name = CFString::from_static_string("Cua Driver: capture the display");
     let mut id: IOPMAssertionID = 0;
-    let status = unsafe {
-        IOPMAssertionDeclareUserActivity(
-            name.as_concrete_TypeRef(),
-            K_IOPM_USER_ACTIVE_LOCAL,
-            &mut id,
-        )
-    };
+    let status =
+        unsafe { IOPMAssertionDeclareUserActivity(name.as_concrete_TypeRef(), K_IOPM_USER_ACTIVE_LOCAL, &mut id) };
     if status == K_IO_RETURN_SUCCESS {
         tracing::debug!("declared user activity to wake the display");
         unsafe { IOPMAssertionRelease(id) };
@@ -181,8 +176,7 @@ static GUARD: Mutex<Option<Guard>> = Mutex::new(None);
 /// Register the guard as the registry's tool-activity hook, unless the env
 /// turns it off. Safe to call more than once.
 pub fn install() {
-    let Some(idle) = idle_window_from_env(std::env::var(KEEP_DISPLAY_AWAKE_ENV).ok().as_deref())
-    else {
+    let Some(idle) = idle_window_from_env(std::env::var(KEEP_DISPLAY_AWAKE_ENV).ok().as_deref()) else {
         tracing::info!("display-awake guard off ({KEEP_DISPLAY_AWAKE_ENV})");
         return;
     };
@@ -191,9 +185,7 @@ pub fn install() {
 
 /// Hold the assertion now and keep it until `idle` passes with no activity.
 pub fn note_activity(idle: Duration) {
-    let mut guard = GUARD
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let mut guard = GUARD.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
     if let Some(held) = guard.as_mut() {
         held.last_activity = Instant::now();
         return;
@@ -217,9 +209,7 @@ pub fn note_activity(idle: Duration) {
 fn release_when_idle(idle: Duration) {
     loop {
         let wait = {
-            let guard = GUARD
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            let guard = GUARD.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
             let Some(held) = guard.as_ref() else {
                 return;
             };
@@ -241,10 +231,7 @@ fn remaining(elapsed: Duration, idle: Duration) -> Option<Duration> {
 }
 
 fn release_now() {
-    let held = GUARD
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
-        .take();
+    let held = GUARD.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).take();
     if let Some(held) = held {
         unsafe { IOPMAssertionRelease(held.assertion) };
         tracing::debug!("display-awake guard released");
@@ -284,18 +271,9 @@ mod tests {
         for off in ["0", "off", "FALSE", "no"] {
             assert_eq!(idle_window_from_env(Some(off)), None, "{off}");
         }
-        assert_eq!(
-            idle_window_from_env(Some("120")),
-            Some(Duration::from_secs(120))
-        );
-        assert_eq!(
-            idle_window_from_env(Some("999999")),
-            Some(Duration::from_secs(86_400))
-        );
-        assert_eq!(
-            idle_window_from_env(Some("soon")),
-            Some(DEFAULT_IDLE_WINDOW)
-        );
+        assert_eq!(idle_window_from_env(Some("120")), Some(Duration::from_secs(120)));
+        assert_eq!(idle_window_from_env(Some("999999")), Some(Duration::from_secs(86_400)));
+        assert_eq!(idle_window_from_env(Some("soon")), Some(DEFAULT_IDLE_WINDOW));
     }
 
     #[test]
@@ -328,11 +306,7 @@ mod tests {
     #[test]
     fn a_wait_whose_condition_never_holds_gives_up_within_the_bound() {
         let started = Instant::now();
-        let held = wait_until(
-            || false,
-            Duration::from_millis(30),
-            Duration::from_millis(5),
-        );
+        let held = wait_until(|| false, Duration::from_millis(30), Duration::from_millis(5));
         assert!(!held);
         assert!(started.elapsed() < Duration::from_secs(1));
     }

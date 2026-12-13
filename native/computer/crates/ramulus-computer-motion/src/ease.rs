@@ -104,13 +104,7 @@ pub fn bump_profile(base: impl Fn(f64) -> f64, over: f64, over_at: f64) -> impl 
 }
 
 /// `wobbleProfile`: damped wobble around the end from `start` on.
-pub fn wobble_profile(
-    base: impl Fn(f64) -> f64,
-    amp: f64,
-    cycles: f64,
-    decay: f64,
-    start: f64,
-) -> impl Fn(f64) -> f64 {
+pub fn wobble_profile(base: impl Fn(f64) -> f64, amp: f64, cycles: f64, decay: f64, start: f64) -> impl Fn(f64) -> f64 {
     move |tau| {
         if tau <= start {
             return base(tau);

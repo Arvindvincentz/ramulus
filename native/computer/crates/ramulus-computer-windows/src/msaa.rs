@@ -102,12 +102,7 @@ fn within_depth(depth: usize, logical_depth: usize, max_depth: usize) -> bool {
     logical_depth <= max_depth && depth <= MAX_DEPTH.saturating_sub(1).max(max_depth)
 }
 
-unsafe fn walk_unsafe(
-    hwnd: u64,
-    query: Option<&str>,
-    max_depth: usize,
-    budget: &mut WalkBudget,
-) -> UiaTreeResult {
+unsafe fn walk_unsafe(hwnd: u64, query: Option<&str>, max_depth: usize, budget: &mut WalkBudget) -> UiaTreeResult {
     let hwnd_win = HWND(hwnd as *mut _);
     let mut raw_root: *mut std::ffi::c_void = null_mut();
     // AccessibleObjectFromWindow returns IAccessible (as `*mut c_void` typed
@@ -176,10 +171,7 @@ unsafe fn walk(
     let self_var: VARIANT = VARIANT::from(0i32); // CHILDID_SELF
 
     // Properties — each call wrapped to swallow per-element COM errors.
-    let role_int: Option<i32> = acc
-        .get_accRole(&self_var)
-        .ok()
-        .and_then(|v| variant_to_i32(&v));
+    let role_int: Option<i32> = acc.get_accRole(&self_var).ok().and_then(|v| variant_to_i32(&v));
     let name: Option<String> = acc
         .get_accName(&self_var)
         .ok()
@@ -197,12 +189,7 @@ unsafe fn walk(
         let mut t = 0i32;
         let mut w = 0i32;
         let mut h = 0i32;
-        if acc
-            .accLocation(&mut l, &mut t, &mut w, &mut h, &self_var)
-            .is_ok()
-            && w > 0
-            && h > 0
-        {
+        if acc.accLocation(&mut l, &mut t, &mut w, &mut h, &self_var).is_ok() && w > 0 && h > 0 {
             Some((l, t, l + w, t + h))
         } else {
             None
@@ -216,14 +203,7 @@ unsafe fn walk(
     let (child_depth, child_logical_depth) = crate::uia::child_depths(
         depth,
         logical_depth,
-        crate::uia::is_anonymous_wrapper(
-            &control_type,
-            name.as_deref(),
-            None,
-            None,
-            None,
-            is_actionable,
-        ),
+        crate::uia::is_anonymous_wrapper(&control_type, name.as_deref(), None, None, None, is_actionable),
     );
 
     if is_actionable || has_content {
@@ -234,9 +214,7 @@ unsafe fn walk(
         let ptr = retained.as_raw() as usize;
         std::mem::forget(retained);
 
-        let (center_x, center_y) = rect
-            .map(|(l, t, r, b)| ((l + r) / 2, (t + b) / 2))
-            .unwrap_or((0, 0));
+        let (center_x, center_y) = rect.map(|(l, t, r, b)| ((l + r) / 2, (t + b) / 2)).unwrap_or((0, 0));
 
         let node = if is_actionable {
             let idx = *counter;
@@ -395,17 +373,12 @@ fn role_to_control_type(role: i32) -> String {
 /// routes `action:"expand"` to a right-edge SendInput click rather than
 /// just calling `accDoDefaultAction` (which fires the press half).
 fn actions_for(role: i32, default_action: Option<&str>) -> Vec<String> {
-    let has_action = default_action
-        .map(|s| !s.trim().is_empty())
-        .unwrap_or(false);
+    let has_action = default_action.map(|s| !s.trim().is_empty()).unwrap_or(false);
     let mut actions = Vec::new();
 
     let is_dropdown = matches!(
         role,
-        ROLE_SYSTEM_BUTTONDROPDOWN
-            | ROLE_SYSTEM_BUTTONMENU
-            | ROLE_SYSTEM_BUTTONDROPDOWNGRID
-            | ROLE_SYSTEM_SPLITBUTTON
+        ROLE_SYSTEM_BUTTONDROPDOWN | ROLE_SYSTEM_BUTTONMENU | ROLE_SYSTEM_BUTTONDROPDOWNGRID | ROLE_SYSTEM_SPLITBUTTON
     );
     let is_clickable = matches!(
         role,

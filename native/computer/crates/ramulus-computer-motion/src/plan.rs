@@ -76,13 +76,7 @@ fn pin_ends(mut samples: Vec<Raw>, from: Pt, aim: Pt) -> Vec<Raw> {
     samples
 }
 
-fn glide(
-    from: Pt,
-    aim: Pt,
-    path: &Path,
-    profile: impl Fn(f64) -> f64,
-    duration_ms: f64,
-) -> Vec<Raw> {
+fn glide(from: Pt, aim: Pt, path: &Path, profile: impl Fn(f64) -> f64, duration_ms: f64) -> Vec<Raw> {
     pin_ends(
         sample_timed(|tau| path.at_fraction(profile(tau)), duration_ms),
         from,
@@ -91,13 +85,7 @@ fn glide(
 }
 
 /// `speedShaped`: integrate a speed shape v(s) into a timed glide.
-fn speed_shaped(
-    from: Pt,
-    aim: Pt,
-    path: &Path,
-    shape: impl Fn(f64) -> f64,
-    duration_ms: f64,
-) -> Vec<Raw> {
+fn speed_shaped(from: Pt, aim: Pt, path: &Path, shape: impl Fn(f64) -> f64, duration_ms: f64) -> Vec<Raw> {
     const N: usize = 600;
     let mut ts = vec![0.0; N + 1];
     for i in 1..=N {
@@ -191,13 +179,7 @@ pub fn generate_spec(spec: &MotionSpec, ctx: &MoveCtx) -> Vec<Raw> {
             glide_end,
         } => {
             let amp = amount.min(max_pt / ctx.d().max(1.0));
-            let profile = wobble_profile(
-                move |t| ease.apply((t / glide_end).min(1.0)),
-                amp,
-                cycles,
-                decay,
-                start,
-            );
+            let profile = wobble_profile(move |t| ease.apply((t / glide_end).min(1.0)), amp, cycles, decay, start);
             glide(ctx.from, ctx.aim, &path, profile, ms)
         }
     }
@@ -223,9 +205,7 @@ pub fn magnetic(ctx: &MoveCtx) -> (Vec<Raw>, Option<f64>) {
     while s < len && t < 4.0 {
         let rem = len - s;
         if rem > radius {
-            v = (1500f64)
-                .min(v + 7000.0 * dt)
-                .min(enter_speed + 5.5 * (rem - radius));
+            v = (1500f64).min(v + 7000.0 * dt).min(enter_speed + 5.5 * (rem - radius));
         } else {
             if snap_t.is_none() {
                 snap_t = Some(t * 1000.0);
@@ -241,10 +221,7 @@ pub fn magnetic(ctx: &MoveCtx) -> (Vec<Raw>, Option<f64>) {
             y: q.y,
         });
     }
-    (
-        pin_ends(out, ctx.from, ctx.aim),
-        Some(snap_t.unwrap_or(t * 1000.0)),
-    )
+    (pin_ends(out, ctx.from, ctx.aim), Some(snap_t.unwrap_or(t * 1000.0)))
 }
 
 fn plain(path: PathShape, ease: ease::Ease, duration: Duration) -> MotionSpec {
@@ -271,11 +248,7 @@ const FITTS_MS: Duration = Duration::Fitts {
 /// Fitts min-jerk with a 2% bow (`fitts-minjerk`).
 pub fn fitts_minjerk(ctx: &MoveCtx) -> Vec<Raw> {
     generate_spec(
-        &plain(
-            PathShape::Bow { amount: 0.02 },
-            ease::Ease::MinJerk,
-            FITTS_MS,
-        ),
+        &plain(PathShape::Bow { amount: 0.02 }, ease::Ease::MinJerk, FITTS_MS),
         ctx,
     )
 }
@@ -369,12 +342,7 @@ fn retime(samples: &mut [Raw], target_ms: f64) {
 /// before heading. For `classic` this is the lab's Fitts min-jerk stand-in;
 /// [`plan_move`] plays the real Dubins glide. Returns the samples and an
 /// optional lock-on time in ms.
-pub fn generate(
-    style: MotionStyle,
-    ctx: &MoveCtx,
-    params: &MotionParams,
-    rng: &mut Rng,
-) -> (Vec<Raw>, Option<f64>) {
+pub fn generate(style: MotionStyle, ctx: &MoveCtx, params: &MotionParams, rng: &mut Rng) -> (Vec<Raw>, Option<f64>) {
     if let Some(mut spec) = MotionSpec::for_style(style, params) {
         // Floor modes stretch short moves and ease them in and out gently,
         // so a slow short hop does not linger at its ends.
@@ -393,13 +361,7 @@ pub fn generate(
 }
 
 /// Apply a global timing mode to a generated move (`plan.js plan`).
-pub fn apply_timing(
-    samples: &mut [Raw],
-    events: &mut [f64],
-    ctx: &MoveCtx,
-    timing: MotionTiming,
-    fixed_ms: f64,
-) {
+pub fn apply_timing(samples: &mut [Raw], events: &mut [f64], ctx: &MoveCtx, timing: MotionTiming, fixed_ms: f64) {
     let total = samples.last().map_or(0.0, |s| s.t);
     let last = samples.last().map_or(ctx.aim, |s| Pt::new(s.x, s.y));
     let w = ctx.target[2].min(ctx.target[3]);
@@ -586,8 +548,7 @@ pub fn plan_move(params: &MotionParams, req: &MoveRequest) -> Trajectory {
     };
     // A fixed glide_duration_ms predates `timing`; keep honoring it with
     // `native` and with the default timing.
-    let legacy =
-        matches!(params.timing, MotionTiming::Native) || params.timing == MotionTiming::default();
+    let legacy = matches!(params.timing, MotionTiming::Native) || params.timing == MotionTiming::default();
     let timing = if legacy && params.glide_duration_ms > 0.0 {
         MotionTiming::Fixed
     } else {
@@ -696,11 +657,7 @@ fn finish(
             }
             Heading::Fixed => 0.0,
         };
-        let step = if i > 0 {
-            (raw[i].t - raw[i - 1].t) / 1000.0
-        } else {
-            0.0
-        };
+        let step = if i > 0 { (raw[i].t - raw[i - 1].t) / 1000.0 } else { 0.0 };
         let k = 1.0 - (-step * 22.0).exp();
         rot += wrap_angle(want - rot) * k;
         samples.push(Sample {
@@ -770,16 +727,7 @@ fn plan_classic(
     let (tx, ty) = anchor_for_pointer(req.to.x, req.to.y, req.end_heading);
     let th0 = req.from_heading + PI;
     let th1 = req.end_heading + PI;
-    let path = PathPlanner::plan(
-        ax,
-        ay,
-        th0,
-        tx,
-        ty,
-        th1,
-        req.end_heading,
-        params.turn_radius,
-    );
+    let path = PathPlanner::plan(ax, ay, th0, tx, ty, th1, req.end_heading, params.turn_radius);
     let path_len = path.length.max(1.0);
     let fixed = timing == MotionTiming::Fixed;
     let mut out: Vec<Sample> = Vec::with_capacity(256);
@@ -890,53 +838,22 @@ mod tests {
     }
 
     const MOVES: [(Pt, Pt, [f64; 4]); 6] = [
-        (
-            Pt::new(100.0, 100.0),
-            Pt::new(600.0, 420.0),
-            [560.0, 400.0, 80.0, 40.0],
-        ),
-        (
-            Pt::new(600.0, 420.0),
-            Pt::new(120.0, 80.0),
-            [100.0, 70.0, 40.0, 20.0],
-        ),
-        (
-            Pt::new(50.0, 700.0),
-            Pt::new(1240.0, 60.0),
-            [1220.0, 50.0, 40.0, 20.0],
-        ),
-        (
-            Pt::new(300.0, 300.0),
-            Pt::new(310.0, 304.0),
-            [305.0, 300.0, 10.0, 8.0],
-        ),
-        (
-            Pt::new(800.0, 200.0),
-            Pt::new(800.0, 640.0),
-            [760.0, 620.0, 80.0, 40.0],
-        ),
-        (
-            Pt::new(10.0, 10.0),
-            Pt::new(10.0, 10.0),
-            [0.0, 0.0, 20.0, 20.0],
-        ),
+        (Pt::new(100.0, 100.0), Pt::new(600.0, 420.0), [560.0, 400.0, 80.0, 40.0]),
+        (Pt::new(600.0, 420.0), Pt::new(120.0, 80.0), [100.0, 70.0, 40.0, 20.0]),
+        (Pt::new(50.0, 700.0), Pt::new(1240.0, 60.0), [1220.0, 50.0, 40.0, 20.0]),
+        (Pt::new(300.0, 300.0), Pt::new(310.0, 304.0), [305.0, 300.0, 10.0, 8.0]),
+        (Pt::new(800.0, 200.0), Pt::new(800.0, 640.0), [760.0, 620.0, 80.0, 40.0]),
+        (Pt::new(10.0, 10.0), Pt::new(10.0, 10.0), [0.0, 0.0, 20.0, 20.0]),
     ];
 
     fn inside(p: Sample, r: [f64; 4]) -> bool {
-        p.x >= r[0] - 0.01
-            && p.x <= r[0] + r[2] + 0.01
-            && p.y >= r[1] - 0.01
-            && p.y <= r[1] + r[3] + 0.01
+        p.x >= r[0] - 0.01 && p.x <= r[0] + r[2] + 0.01 && p.y >= r[1] - 0.01 && p.y <= r[1] + r[3] + 0.01
     }
 
     #[test]
     fn every_style_starts_at_from_ends_at_to_with_finite_increasing_samples() {
         for style in MotionStyle::ALL {
-            for timing in [
-                MotionTiming::Native,
-                MotionTiming::Fitts,
-                MotionTiming::Fixed,
-            ] {
+            for timing in [MotionTiming::Native, MotionTiming::Fitts, MotionTiming::Fixed] {
                 for (from, to, target) in MOVES {
                     let traj = plan_move(&motion(style, timing), &req(from, to, Some(target)));
                     let first = traj.samples[0];
@@ -955,18 +872,10 @@ mod tests {
                         "{style:?} rests at the end heading"
                     );
                     for pair in traj.samples.windows(2) {
-                        assert!(
-                            pair[1].t > pair[0].t,
-                            "{style:?}/{timing:?} time must increase"
-                        );
+                        assert!(pair[1].t > pair[0].t, "{style:?}/{timing:?} time must increase");
                     }
                     for s in &traj.samples {
-                        assert!(
-                            s.x.is_finite()
-                                && s.y.is_finite()
-                                && s.t.is_finite()
-                                && s.heading.is_finite()
-                        );
+                        assert!(s.x.is_finite() && s.y.is_finite() && s.t.is_finite() && s.heading.is_finite());
                     }
                     assert!(traj.arrival_t <= traj.duration() + 1e-9);
                 }
@@ -988,10 +897,7 @@ mod tests {
     fn peak_speed_and_overshoot_stay_bounded() {
         for style in MotionStyle::ALL {
             for (from, to, target) in MOVES {
-                let traj = plan_move(
-                    &motion(style, MotionTiming::Native),
-                    &req(from, to, Some(target)),
-                );
+                let traj = plan_move(&motion(style, MotionTiming::Native), &req(from, to, Some(target)));
                 let d = dist(from, to);
                 let mut peak = 0.0f64;
                 let mut over = 0.0f64;
@@ -1016,10 +922,7 @@ mod tests {
     #[test]
     fn floor_timings_slow_short_moves_and_keep_long_ones() {
         let move_ms = |style, timing, d: f64| {
-            let traj = plan_move(
-                &motion(style, timing),
-                &req(Pt::new(0.0, 0.0), Pt::new(d, 0.0), None),
-            );
+            let traj = plan_move(&motion(style, timing), &req(Pt::new(0.0, 0.0), Pt::new(d, 0.0), None));
             // Last moment the hotspot is off its final point.
             let end = traj.end();
             traj.samples
@@ -1038,11 +941,7 @@ mod tests {
             let native_short = move_ms(style, MotionTiming::Native, 20.0);
             let native_long = move_ms(style, MotionTiming::Native, 900.0);
             let mut last = native_short;
-            for timing in [
-                MotionTiming::Relaxed,
-                MotionTiming::Steady,
-                MotionTiming::Calm,
-            ] {
+            for timing in [MotionTiming::Relaxed, MotionTiming::Steady, MotionTiming::Calm] {
                 let floor = timing.floor_ms().unwrap();
                 let short = move_ms(style, timing, 20.0);
                 let total = plan_move(
@@ -1068,10 +967,7 @@ mod tests {
             }
             let deliberate = move_ms(style, MotionTiming::Deliberate, 20.0);
             let fitts = move_ms(style, MotionTiming::Fitts, 20.0);
-            assert!(
-                deliberate > fitts + 100.0,
-                "{style:?}: {deliberate} vs {fitts}"
-            );
+            assert!(deliberate > fitts + 100.0, "{style:?}: {deliberate} vs {fitts}");
         }
         assert_eq!(MotionTiming::parse("steady"), Some(MotionTiming::Steady));
         assert_eq!(MotionTiming::default(), MotionTiming::Steady);
@@ -1100,11 +996,7 @@ mod tests {
         assert!(far.arrival_t > near.arrival_t + 0.1);
         let small = plan_move(
             &m,
-            &req(
-                Pt::new(0.0, 0.0),
-                Pt::new(600.0, 0.0),
-                Some([595.0, -5.0, 10.0, 10.0]),
-            ),
+            &req(Pt::new(0.0, 0.0), Pt::new(600.0, 0.0), Some([595.0, -5.0, 10.0, 10.0])),
         );
         let big = plan_move(
             &m,
@@ -1114,10 +1006,7 @@ mod tests {
                 Some([500.0, -100.0, 200.0, 200.0]),
             ),
         );
-        assert!(
-            small.arrival_t > big.arrival_t,
-            "smaller targets take longer"
-        );
+        assert!(small.arrival_t > big.arrival_t, "smaller targets take longer");
     }
 
     #[test]
@@ -1247,11 +1136,7 @@ mod tests {
             assert_eq!(a.samples, b.samples, "{style:?}");
             assert_eq!(a.effects, b.effects);
         }
-        for style in [
-            MotionStyle::Magnetic,
-            MotionStyle::Adaptive,
-            MotionStyle::Classic,
-        ] {
+        for style in [MotionStyle::Magnetic, MotionStyle::Adaptive, MotionStyle::Classic] {
             assert!(MotionSpec::for_style(style, &MotionParams::default()).is_none());
         }
     }

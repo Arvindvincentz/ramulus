@@ -25,11 +25,7 @@ pub trait ToolProvider: Send + Sync {
         true
     }
 
-    async fn invoke_tool(
-        &self,
-        name: &str,
-        arguments: serde_json::Value,
-    ) -> Result<serde_json::Value, String>;
+    async fn invoke_tool(&self, name: &str, arguments: serde_json::Value) -> Result<serde_json::Value, String>;
 }
 
 #[async_trait::async_trait]
@@ -42,11 +38,7 @@ impl ToolProvider for ToolRegistry {
         ToolRegistry::is_known_tool(self, name)
     }
 
-    async fn invoke_tool(
-        &self,
-        name: &str,
-        arguments: serde_json::Value,
-    ) -> Result<serde_json::Value, String> {
+    async fn invoke_tool(&self, name: &str, arguments: serde_json::Value) -> Result<serde_json::Value, String> {
         serde_json::to_value(self.invoke_from_trusted_adapter(name, arguments).await)
             .map_err(|error| format!("Serialize error: {error}"))
     }
@@ -206,9 +198,7 @@ impl ToolErrorClass {
             | "screen_recording_permission_denied"
             | "tcc_permission_denied" => Self::PermissionDenied,
             "permissions_pending" | "permission_required" => Self::PermissionsPending,
-            "os_permission_prompt_requires_trusted_host" | "security_prompt_protected" => {
-                Self::PromptRefused
-            }
+            "os_permission_prompt_requires_trusted_host" | "security_prompt_protected" => Self::PromptRefused,
             "authorization_required"
             | "browser_consent_required"
             | "browser_consent_revoked"
@@ -493,9 +483,7 @@ pub fn tool_operation(tool_name: &str, args: Option<&serde_json::Value>) -> Tool
                 .and_then(serde_json::Value::as_str);
             match (strategy, profile_mode) {
                 (Some("existing_profile"), _) => ToolOperation::BrowserPrepareExistingProfile,
-                (None, Some("isolated_new" | "isolated_named")) => {
-                    ToolOperation::BrowserPrepareIsolated
-                }
+                (None, Some("isolated_new" | "isolated_named")) => ToolOperation::BrowserPrepareIsolated,
                 _ => ToolOperation::Other,
             }
         }
@@ -510,18 +498,10 @@ pub fn tool_operation(tool_name: &str, args: Option<&serde_json::Value>) -> Tool
         "browser_pointer" => match (string_arg("action"), string_arg("input_route")) {
             (Some("hover"), None | Some("trusted")) => ToolOperation::BrowserPointerHoverTrusted,
             (Some("hover"), Some("dom_event")) => ToolOperation::BrowserPointerHoverDomEvent,
-            (Some("right_click"), None | Some("trusted")) => {
-                ToolOperation::BrowserPointerRightClickTrusted
-            }
-            (Some("right_click"), Some("dom_event")) => {
-                ToolOperation::BrowserPointerRightClickDomEvent
-            }
-            (Some("double_click"), None | Some("trusted")) => {
-                ToolOperation::BrowserPointerDoubleClickTrusted
-            }
-            (Some("double_click"), Some("dom_event")) => {
-                ToolOperation::BrowserPointerDoubleClickDomEvent
-            }
+            (Some("right_click"), None | Some("trusted")) => ToolOperation::BrowserPointerRightClickTrusted,
+            (Some("right_click"), Some("dom_event")) => ToolOperation::BrowserPointerRightClickDomEvent,
+            (Some("double_click"), None | Some("trusted")) => ToolOperation::BrowserPointerDoubleClickTrusted,
+            (Some("double_click"), Some("dom_event")) => ToolOperation::BrowserPointerDoubleClickDomEvent,
             (Some("scroll"), None | Some("trusted")) => ToolOperation::BrowserPointerScrollTrusted,
             (Some("scroll"), Some("dom_event")) => ToolOperation::BrowserPointerScrollDomEvent,
             (Some("drag"), None | Some("trusted")) => ToolOperation::BrowserPointerDragTrusted,
@@ -593,19 +573,8 @@ pub struct ToolObservationTimer {
 }
 
 impl ToolObservationTimer {
-    pub fn start(
-        tool_name: String,
-        known_tool: bool,
-        valid_params: bool,
-        path: StdioExecutionPath,
-    ) -> Self {
-        Self::start_with_operation(
-            tool_name,
-            ToolOperation::NotApplicable,
-            known_tool,
-            valid_params,
-            path,
-        )
+    pub fn start(tool_name: String, known_tool: bool, valid_params: bool, path: StdioExecutionPath) -> Self {
+        Self::start_with_operation(tool_name, ToolOperation::NotApplicable, known_tool, valid_params, path)
     }
 
     pub fn start_with_operation(
@@ -707,10 +676,7 @@ fn bounded_tool_name(name: &str) -> String {
     }
 }
 
-fn classify_tool_completion(
-    timer: ToolObservationTimer,
-    response: &Response,
-) -> ToolCompletionObservation {
+fn classify_tool_completion(timer: ToolObservationTimer, response: &Response) -> ToolCompletionObservation {
     let elapsed_ms = timer.started.elapsed().as_millis();
     let duration_bucket = match elapsed_ms {
         0..=9 => DurationBucket::Under10Ms,
@@ -729,8 +695,7 @@ fn classify_tool_completion(
         .and_then(|value| value.get("isError"))
         .and_then(serde_json::Value::as_bool)
         .unwrap_or(false);
-    let success =
-        timer.valid_params && timer.known_tool && rpc_error_code.is_none() && !tool_reported_error;
+    let success = timer.valid_params && timer.known_tool && rpc_error_code.is_none() && !tool_reported_error;
 
     let error_class = if success {
         ToolErrorClass::None
@@ -932,11 +897,7 @@ fn size_bucket(size: usize) -> OutputSizeBucket {
 /// tools/list / tools/call). Shared by the stdio loop above and the
 /// daemon's HTTP transport (`cua-driver`'s `mcp_http`) so both speak the
 /// exact same MCP semantics.
-pub async fn handle_request(
-    req: Request,
-    id: serde_json::Value,
-    provider: &dyn ToolProvider,
-) -> Response {
+pub async fn handle_request(req: Request, id: serde_json::Value, provider: &dyn ToolProvider) -> Response {
     handle_request_inner(req, id, provider, None).await
 }
 
@@ -969,19 +930,16 @@ async fn handle_request_inner(
         Err(response) => return response,
     };
     if req.method == "tools/call" {
-        if let Err(response) =
-            crate::mcp_wire::validate_tool_call(&req, id.clone(), era, &provider.tools_list())
-        {
+        if let Err(response) = crate::mcp_wire::validate_tool_call(&req, id.clone(), era, &provider.tools_list()) {
             return response;
         }
     }
     let method = req.method.clone();
-    let response =
-        if let Some(response) = crate::mcp_wire::handle_metadata_request(&req, id.clone()) {
-            response
-        } else {
-            dispatch_request(req, id, provider, transport_session, era).await
-        };
+    let response = if let Some(response) = crate::mcp_wire::handle_metadata_request(&req, id.clone()) {
+        response
+    } else {
+        dispatch_request(req, id, provider, transport_session, era).await
+    };
     crate::mcp_wire::finish_response(era, &method, response)
 }
 
@@ -993,9 +951,7 @@ async fn dispatch_request(
     era: crate::mcp_wire::ProtocolEra,
 ) -> Response {
     match req.method.as_str() {
-        "initialize" if era == crate::mcp_wire::ProtocolEra::Legacy => {
-            Response::ok(id, initialize_result())
-        }
+        "initialize" if era == crate::mcp_wire::ProtocolEra::Legacy => Response::ok(id, initialize_result()),
 
         "tools/list" => Response::ok(id, provider.tools_list()),
 
@@ -1011,10 +967,7 @@ async fn dispatch_request(
                         id,
                         conforming_tool_result(
                             &call.name,
-                            tool_error_result(
-                                error.to_string(),
-                                serde_json::json!({"code": "permission_denied"}),
-                            ),
+                            tool_error_result(error.to_string(), serde_json::json!({"code": "permission_denied"})),
                         ),
                     );
                 }
@@ -1037,10 +990,7 @@ async fn dispatch_request(
                     .map(str::to_owned);
                 if let Some(arguments) = call.args.as_object_mut() {
                     if let Some(session) = public_session.as_deref().or(transport_session) {
-                        arguments.insert(
-                            "_session_id".to_owned(),
-                            serde_json::Value::String(session.to_owned()),
-                        );
+                        arguments.insert("_session_id".to_owned(), serde_json::Value::String(session.to_owned()));
                     }
                     if let Some(owner) = transport_session.or(public_session.as_deref()) {
                         arguments.insert(
@@ -1097,11 +1047,7 @@ mod dispatch_contract_tests {
             serde_json::json!({"tools": [{"name": "get_config"}]})
         }
 
-        async fn invoke_tool(
-            &self,
-            _name: &str,
-            _arguments: serde_json::Value,
-        ) -> Result<serde_json::Value, String> {
+        async fn invoke_tool(&self, _name: &str, _arguments: serde_json::Value) -> Result<serde_json::Value, String> {
             panic!("invalid requests must not execute tools")
         }
     }
@@ -1164,11 +1110,7 @@ mod dispatch_contract_tests {
             serde_json::json!({"tools": []})
         }
 
-        async fn invoke_tool(
-            &self,
-            _name: &str,
-            _arguments: serde_json::Value,
-        ) -> Result<serde_json::Value, String> {
+        async fn invoke_tool(&self, _name: &str, _arguments: serde_json::Value) -> Result<serde_json::Value, String> {
             self.0.clone()
         }
     }
@@ -1207,16 +1149,12 @@ mod dispatch_contract_tests {
     async fn an_invocation_failure_is_dispatched_as_a_conforming_refusal() {
         let provider = StubProvider(Err("daemon transport closed".to_owned()));
 
-        let result =
-            result_of(handle_request(call_request("click"), serde_json::json!(1), &provider).await);
+        let result = result_of(handle_request(call_request("click"), serde_json::json!(1), &provider).await);
 
         assert_conforms("click", &result["structuredContent"]);
         // The diagnostic survives the normalization; only the marker is added.
         assert_eq!(result["structuredContent"]["exit_code"], 1);
-        assert_eq!(
-            result["structuredContent"]["code"],
-            TOOL_INVOCATION_FAILED_CODE
-        );
+        assert_eq!(result["structuredContent"]["code"], TOOL_INVOCATION_FAILED_CODE);
     }
 
     /// The class of failure the two `exit_code` paths were only one instance
@@ -1226,8 +1164,7 @@ mod dispatch_contract_tests {
     async fn a_provider_success_that_violates_the_schema_is_replaced() {
         let provider = StubProvider(Ok(serde_json::json!({"content": [], "isError": false})));
 
-        let result =
-            result_of(handle_request(call_request("click"), serde_json::json!(1), &provider).await);
+        let result = result_of(handle_request(call_request("click"), serde_json::json!(1), &provider).await);
 
         assert_conforms("click", &result["structuredContent"]);
         assert_eq!(result["isError"], true);
@@ -1257,11 +1194,7 @@ mod observation_tests {
             true
         }
 
-        async fn invoke_tool(
-            &self,
-            _name: &str,
-            arguments: serde_json::Value,
-        ) -> Result<serde_json::Value, String> {
+        async fn invoke_tool(&self, _name: &str, arguments: serde_json::Value) -> Result<serde_json::Value, String> {
             self.arguments.lock().unwrap().replace(arguments);
             Ok(serde_json::json!({"content": [], "isError": false}))
         }
@@ -1323,13 +1256,8 @@ mod observation_tests {
             }
         }))
         .unwrap();
-        let response = handle_request_with_transport_session(
-            request,
-            serde_json::json!(1),
-            &provider,
-            "mcp-trusted-lease",
-        )
-        .await;
+        let response =
+            handle_request_with_transport_session(request, serde_json::json!(1), &provider, "mcp-trusted-lease").await;
         assert!(matches!(response.body, ResponseBody::Result { .. }));
 
         let arguments = provider.arguments.lock().unwrap().clone().unwrap();
@@ -1357,13 +1285,8 @@ mod observation_tests {
             }
         }))
         .unwrap();
-        let response = handle_request_with_transport_session(
-            request,
-            serde_json::json!(1),
-            &provider,
-            "mcp-trusted-lease",
-        )
-        .await;
+        let response =
+            handle_request_with_transport_session(request, serde_json::json!(1), &provider, "mcp-trusted-lease").await;
         assert!(matches!(response.body, ResponseBody::Result { .. }));
 
         let arguments = provider.arguments.lock().unwrap().clone().unwrap();
@@ -1392,10 +1315,7 @@ mod observation_tests {
 
         let debug = format!("{observation:?}");
         for forbidden in ["private task text", "private-base64", "result body"] {
-            assert!(
-                !debug.contains(forbidden),
-                "observer leaked content: {debug}"
-            );
+            assert!(!debug.contains(forbidden), "observer leaked content: {debug}");
         }
     }
 
@@ -1409,11 +1329,7 @@ mod observation_tests {
             ("click_element", ToolOperation::Other, false),
             ("insert_text", ToolOperation::Other, false),
             ("type_keystrokes", ToolOperation::Other, false),
-            (
-                "enable_javascript_apple_events",
-                ToolOperation::Other,
-                false,
-            ),
+            ("enable_javascript_apple_events", ToolOperation::Other, false),
             ("private-custom-action", ToolOperation::Other, false),
         ] {
             let args = serde_json::json!({
@@ -1435,10 +1351,7 @@ mod observation_tests {
             ToolOperation::NotApplicable
         );
         assert!(is_computer_action("click", ToolOperation::NotApplicable));
-        assert!(!is_computer_action(
-            "get_window_state",
-            ToolOperation::NotApplicable
-        ));
+        assert!(!is_computer_action("get_window_state", ToolOperation::NotApplicable));
     }
 
     #[test]
@@ -1601,16 +1514,9 @@ mod observation_tests {
         .finish(&response);
         assert!(observation.success);
         assert_eq!(observation.error_class, ToolErrorClass::None);
-        assert_eq!(
-            observation.refusal_code,
-            ToolRefusalCode::BrowserInputTrustUnavailable
-        );
+        assert_eq!(observation.refusal_code, ToolRefusalCode::BrowserInputTrustUnavailable);
         let debug = format!("{observation:?}");
-        for forbidden in [
-            "private refusal prose",
-            "private refusal message",
-            "private tab id",
-        ] {
+        for forbidden in ["private refusal prose", "private refusal message", "private tab id"] {
             assert!(!debug.contains(forbidden), "observer leaked {forbidden}");
         }
     }
@@ -1661,14 +1567,9 @@ mod observation_tests {
             }),
         );
         assert_eq!(
-            ToolObservationTimer::start(
-                "browser_click".to_owned(),
-                true,
-                true,
-                StdioExecutionPath::DirectDaemon,
-            )
-            .finish(&response)
-            .refusal_code,
+            ToolObservationTimer::start("browser_click".to_owned(), true, true, StdioExecutionPath::DirectDaemon,)
+                .finish(&response)
+                .refusal_code,
             ToolRefusalCode::Other
         );
     }
@@ -1705,14 +1606,9 @@ mod observation_tests {
             }),
         );
         assert_eq!(
-            ToolObservationTimer::start(
-                "browser_click".to_owned(),
-                true,
-                true,
-                StdioExecutionPath::DirectDaemon,
-            )
-            .finish(&unknown)
-            .refusal_code,
+            ToolObservationTimer::start("browser_click".to_owned(), true, true, StdioExecutionPath::DirectDaemon,)
+                .finish(&unknown)
+                .refusal_code,
             ToolRefusalCode::Other
         );
     }
@@ -1720,13 +1616,9 @@ mod observation_tests {
     #[test]
     fn invalid_params_and_unknown_tool_are_distinct() {
         let invalid = Response::error(serde_json::json!(1), -32602, "private invalid params");
-        let invalid_observation =
-            timer(false, false, StdioExecutionPath::DirectDaemon).finish(&invalid);
+        let invalid_observation = timer(false, false, StdioExecutionPath::DirectDaemon).finish(&invalid);
         assert!(!invalid_observation.success);
-        assert_eq!(
-            invalid_observation.error_class,
-            ToolErrorClass::InvalidParams
-        );
+        assert_eq!(invalid_observation.error_class, ToolErrorClass::InvalidParams);
         assert_eq!(invalid_observation.output_type, OutputType::Empty);
 
         let unknown = Response::ok(
@@ -1736,8 +1628,7 @@ mod observation_tests {
                 "isError": true
             }),
         );
-        let unknown_observation =
-            timer(false, true, StdioExecutionPath::DirectDaemon).finish(&unknown);
+        let unknown_observation = timer(false, true, StdioExecutionPath::DirectDaemon).finish(&unknown);
         assert_eq!(unknown_observation.error_class, ToolErrorClass::UnknownTool);
         assert!(!format!("{unknown_observation:?}").contains("private unknown-tool error"));
     }
@@ -1755,10 +1646,7 @@ mod observation_tests {
     #[test]
     fn structured_codes_map_without_error_text() {
         for (code, expected) in [
-            (
-                "background_unavailable",
-                ToolErrorClass::BackgroundUnavailable,
-            ),
+            ("background_unavailable", ToolErrorClass::BackgroundUnavailable),
             ("permission_denied", ToolErrorClass::PermissionDenied),
             ("private_custom_error", ToolErrorClass::InternalError),
         ] {
@@ -1791,12 +1679,7 @@ mod observation_tests {
             }
         }))
         .unwrap();
-        let timer = tool_observation_timer(
-            &req,
-            |name| name == "type_text",
-            StdioExecutionPath::DirectDaemon,
-        )
-        .unwrap();
+        let timer = tool_observation_timer(&req, |name| name == "type_text", StdioExecutionPath::DirectDaemon).unwrap();
         assert_eq!(timer.tool_name, "type_text");
         let debug = format!("{}:{}", timer.tool_name, timer.valid_params);
         assert!(!debug.contains("secret typed text"));
@@ -1819,10 +1702,7 @@ mod observation_tests {
                 "os_permission_prompt_requires_trusted_host",
                 ToolErrorClass::PromptRefused,
             ),
-            (
-                "authorization_required",
-                ToolErrorClass::AuthorizationRequired,
-            ),
+            ("authorization_required", ToolErrorClass::AuthorizationRequired),
             ("stale_element_token", ToolErrorClass::TargetStale),
             ("window_target_not_found", ToolErrorClass::WindowNotFound),
             ("session_ended", ToolErrorClass::SessionError),
@@ -1872,10 +1752,7 @@ mod observation_tests {
             ToolOperation::BrowserSnapshotSemanticV2.as_str(),
             "browser_snapshot_semantic_v2"
         );
-        assert_eq!(
-            ToolOperation::BrowserScreenshot.as_str(),
-            "browser_screenshot"
-        );
+        assert_eq!(ToolOperation::BrowserScreenshot.as_str(), "browser_screenshot");
     }
 
     #[test]

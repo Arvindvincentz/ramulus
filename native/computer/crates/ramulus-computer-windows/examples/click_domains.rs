@@ -57,9 +57,7 @@ fn main() {
     //   "- [N] Hyperlink \"Domains\" ..."
     // Find any clickable element whose name contains "Domains" — search the
     // \"Domains\" or "Domain" name.
-    let query = std::env::args()
-        .nth(1)
-        .unwrap_or_else(|| "Domains".to_owned());
+    let query = std::env::args().nth(1).unwrap_or_else(|| "Domains".to_owned());
     let needle = format!("\"{}\"", query);
     let candidates: Vec<(u64, String)> = state_resp
         .split("\\n")
@@ -76,11 +74,7 @@ fn main() {
         eprintln!("Tree dump (first 2000 chars):");
         eprintln!(
             "{}",
-            state_resp
-                .replace("\\n", "\n")
-                .chars()
-                .take(2000)
-                .collect::<String>()
+            state_resp.replace("\\n", "\n").chars().take(2000).collect::<String>()
         );
         std::process::exit(1);
     }
@@ -92,11 +86,7 @@ fn main() {
     let token = state
         .pointer("/result/structuredContent/elements")
         .and_then(|elements| elements.as_array())
-        .and_then(|elements| {
-            elements
-                .iter()
-                .find(|element| element["element_index"] == idx)
-        })
+        .and_then(|elements| elements.iter().find(|element| element["element_index"] == idx))
         .and_then(|element| element["element_token"].as_str())
         .expect("get_window_state reported no element_token");
     println!("Using element_token={token}");

@@ -97,10 +97,9 @@ impl Tool for ScrollTool {
             };
             let ticks = sign * amount as i32;
             let dir_disp = direction.as_str();
-            let result = tokio::task::spawn_blocking(move || {
-                crate::input::send_wheel_synthesized(sx, sy, ticks, horizontal)
-            })
-            .await;
+            let result =
+                tokio::task::spawn_blocking(move || crate::input::send_wheel_synthesized(sx, sy, ticks, horizontal))
+                    .await;
             return match result {
                 Ok(Ok(())) => ToolResult::text(format!(
                     "✅ Scrolled {dir_disp} via SendInput wheel ({amount} tick(s)) at screen ({sx},{sy}) (desktop scope)."
@@ -148,11 +147,7 @@ impl Tool for ScrollTool {
                 .unwrap_or_default();
                 match windows.first() {
                     Some(w) => w.hwnd,
-                    None => {
-                        return ToolResult::error(format!(
-                            "No windows found for pid {pid}. Provide window_id."
-                        ))
-                    }
+                    None => return ToolResult::error(format!("No windows found for pid {pid}. Provide window_id.")),
                 }
             }
         };
@@ -165,16 +160,14 @@ impl Tool for ScrollTool {
         // `would_be_silently_dropped` check below), never before it.
         if let Some(idx) = elem_idx {
             let prev_fg_addr = if delivery.is_background() {
-                Some(unsafe {
-                    windows::Win32::UI::WindowsAndMessaging::GetForegroundWindow().0 as isize
-                })
+                Some(unsafe { windows::Win32::UI::WindowsAndMessaging::GetForegroundWindow().0 as isize })
             } else {
                 None
             };
             let _noact = if delivery.is_background() {
-                Some(crate::input::NoActivateGuard::arm(
-                    windows::Win32::Foundation::HWND(hwnd as *mut _),
-                ))
+                Some(crate::input::NoActivateGuard::arm(windows::Win32::Foundation::HWND(
+                    hwnd as *mut _,
+                )))
             } else {
                 None
             };
@@ -206,9 +199,9 @@ impl Tool for ScrollTool {
                 let admitted = admitted.clone();
                 move || {
                     let _admission = &admitted;
-                    let retained = admitted.as_ref().ok_or_else(|| {
-                        anyhow::anyhow!("element [{idx}] is not in the UIA cache")
-                    })?;
+                    let retained = admitted
+                        .as_ref()
+                        .ok_or_else(|| anyhow::anyhow!("element [{idx}] is not in the UIA cache"))?;
                     if !retained.is_uia() {
                         anyhow::bail!("element [{idx}] is not a UIA scroll element");
                     }
@@ -231,9 +224,7 @@ impl Tool for ScrollTool {
                     // still got activated (never expected, kept as a fail-safe).
                     if let Some(previous_addr) = prev_fg_addr {
                         use windows::Win32::Foundation::HWND;
-                        use windows::Win32::UI::WindowsAndMessaging::{
-                            GetAncestor, GetForegroundWindow, GA_ROOT,
-                        };
+                        use windows::Win32::UI::WindowsAndMessaging::{GetAncestor, GetForegroundWindow, GA_ROOT};
                         let previous = HWND(previous_addr as *mut _);
                         let current = unsafe { GetForegroundWindow() };
                         let current_root = unsafe { GetAncestor(current, GA_ROOT) };
@@ -266,10 +257,7 @@ impl Tool for ScrollTool {
             && args.get("x").is_some_and(serde_json::Value::is_number)
             && args.get("y").is_some_and(serde_json::Value::is_number)
         {
-            return crate::input::delivery::background_unavailable_error(
-                hwnd,
-                EventKind::MouseScroll,
-            );
+            return crate::input::delivery::background_unavailable_error(hwnd, EventKind::MouseScroll);
         }
 
         // delivery_mode:"background" — WM_VSCROLL/HSCROLL is silently dropped by
@@ -278,13 +266,8 @@ impl Tool for ScrollTool {
         // delivery_mode:"foreground") is now a real recovery because scroll's
         // foreground path is implemented below (SendInput wheel reaches the
         // Chromium/GTK targets PostMessage can't).
-        if delivery.is_background()
-            && crate::input::delivery::would_be_silently_dropped(hwnd, EventKind::MouseScroll)
-        {
-            return crate::input::delivery::background_unavailable_error(
-                hwnd,
-                EventKind::MouseScroll,
-            );
+        if delivery.is_background() && crate::input::delivery::would_be_silently_dropped(hwnd, EventKind::MouseScroll) {
+            return crate::input::delivery::background_unavailable_error(hwnd, EventKind::MouseScroll);
         }
         // delivery_mode:"foreground" — SendInput MOUSEEVENTF_WHEEL at the target
         // window's screen center (send_wheel_synthesized). The wheel routes to
@@ -315,17 +298,12 @@ impl Tool for ScrollTool {
                 return ToolResult::error("scroll requires x and y together.");
             }
             let center = if let (Some(x), Some(y)) = (px, py) {
-                let (x, y) = match super::scroll_coordinates::window_bitmap_point(
-                    &self.state.snapshots,
-                    &args,
-                    pid,
-                    hwnd,
-                    x,
-                    y,
-                ) {
-                    Ok(point) => point,
-                    Err(refusal) => return refusal,
-                };
+                let (x, y) =
+                    match super::scroll_coordinates::window_bitmap_point(&self.state.snapshots, &args, pid, hwnd, x, y)
+                    {
+                        Ok(point) => point,
+                        Err(refusal) => return refusal,
+                    };
                 Some(bitmap_to_screen(hwnd, x, y))
             } else {
                 tokio::task::spawn_blocking({
@@ -378,8 +356,8 @@ impl Tool for ScrollTool {
                 let _admission = &admitted;
                 use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
                 use windows::Win32::UI::WindowsAndMessaging::{
-                    PostMessageW, SB_LINEDOWN, SB_LINELEFT, SB_LINERIGHT, SB_LINEUP, SB_PAGEDOWN,
-                    SB_PAGELEFT, SB_PAGERIGHT, SB_PAGEUP, WM_HSCROLL, WM_VSCROLL,
+                    PostMessageW, SB_LINEDOWN, SB_LINELEFT, SB_LINERIGHT, SB_LINEUP, SB_PAGEDOWN, SB_PAGELEFT,
+                    SB_PAGERIGHT, SB_PAGEUP, WM_HSCROLL, WM_VSCROLL,
                 };
 
                 let hwnd_win = HWND(hwnd as *mut _);

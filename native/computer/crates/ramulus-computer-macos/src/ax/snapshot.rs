@@ -31,13 +31,9 @@ impl ObservedIdentity {
             ptr as AXUIElementRef,
             ["AXRole", "AXTitle", "AXDescription", "AXIdentifier"],
         );
-        let title =
-            super::tree::title_or_title_element(title.as_deref(), description.as_deref(), || {
-                super::tree::copy_title_element_text(
-                    ptr as AXUIElementRef,
-                    AX_MESSAGING_TIMEOUT_SECONDS,
-                )
-            });
+        let title = super::tree::title_or_title_element(title.as_deref(), description.as_deref(), || {
+            super::tree::copy_title_element_text(ptr as AXUIElementRef, AX_MESSAGING_TIMEOUT_SECONDS)
+        });
         Self {
             role: role.unwrap_or_else(|| "AXUnknown".into()),
             title: normalized_label(title),
@@ -62,9 +58,9 @@ impl RetainedElement {
     /// control values or layout as identity. The retained AX object alone does
     /// not prove that a button still represents the observed action.
     pub fn observed_identity_is_current(&self) -> bool {
-        self.1.as_ref().is_some_and(|expected| {
-            self.0 != 0 && unsafe { ObservedIdentity::read(self.0) } == *expected
-        })
+        self.1
+            .as_ref()
+            .is_some_and(|expected| self.0 != 0 && unsafe { ObservedIdentity::read(self.0) } == *expected)
     }
 
     /// Take a +1 reference on an AX element pointer (0 is kept as null).
@@ -155,10 +151,7 @@ mod tests {
 
     fn resolve(cache: &Snapshots, snapshot: u32, index: usize) -> Option<RetainedElement> {
         match cache
-            .resolve(
-                1,
-                &serde_json::json!({ "element_token": token_for(snapshot, index) }),
-            )
+            .resolve(1, &serde_json::json!({ "element_token": token_for(snapshot, index) }))
             .ok()?
         {
             ResolvedElement::Element { element, .. } => Some(element),
@@ -179,10 +172,7 @@ mod tests {
         assert_eq!(normalized_label(None), None);
         assert_eq!(normalized_label(Some(String::new())), None);
         assert_eq!(normalized_label(Some("  ".into())), None);
-        assert_eq!(
-            normalized_label(Some("  Submit  ".into())),
-            Some("Submit".into())
-        );
+        assert_eq!(normalized_label(Some("  Submit  ".into())), Some("Submit".into()));
     }
 
     #[test]
@@ -257,10 +247,7 @@ mod tests {
         let prepared = payload(replacement_ptr);
         assert_eq!(resolve(&cache, snapshot, 0).unwrap().as_ptr(), original_ptr);
         drop(prepared);
-        assert_eq!(
-            unsafe { CFGetRetainCount(replacement_ptr as CFTypeRef) },
-            base
-        );
+        assert_eq!(unsafe { CFGetRetainCount(replacement_ptr as CFTypeRef) }, base);
         assert_eq!(resolve(&cache, snapshot, 0).unwrap().as_ptr(), original_ptr);
     }
 }

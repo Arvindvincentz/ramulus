@@ -12,12 +12,7 @@ pub enum ChangeRegion {
     /// Nothing changed: the click may have done nothing.
     Unchanged,
     /// `[x, y, w, h]` in full-resolution window pixels.
-    Region {
-        x: usize,
-        y: usize,
-        w: usize,
-        h: usize,
-    },
+    Region { x: usize, y: usize, w: usize, h: usize },
     /// More than `whole_fraction` of the window changed.
     Whole,
 }
@@ -49,10 +44,7 @@ impl Default for ChangeConfig {
 
 /// Make the one-eighth thumbnail of a full window image.
 pub fn thumbnail(full: &GrayImage, cfg: &ChangeConfig) -> GrayImage {
-    full.resize(
-        (full.width / cfg.divisor).max(1),
-        (full.height / cfg.divisor).max(1),
-    )
+    full.resize((full.width / cfg.divisor).max(1), (full.height / cfg.divisor).max(1))
 }
 
 pub fn changed_region(

@@ -41,14 +41,8 @@ impl DirectCaptureEvidenceStore {
         }
     }
 
-    pub(crate) fn record_now(
-        &self,
-        consent_alert_raised: bool,
-    ) -> Result<DirectCaptureVerification, String> {
-        self.record_at(
-            time::OffsetDateTime::now_utc().unix_timestamp(),
-            consent_alert_raised,
-        )?;
+    pub(crate) fn record_now(&self, consent_alert_raised: bool) -> Result<DirectCaptureVerification, String> {
+        self.record_at(time::OffsetDateTime::now_utc().unix_timestamp(), consent_alert_raised)?;
         self.load()
             .ok_or_else(|| "recorded direct-capture verification did not validate".to_owned())
     }
@@ -74,11 +68,10 @@ impl DirectCaptureEvidenceStore {
         {
             return None;
         }
-        let verified_at =
-            time::OffsetDateTime::from_unix_timestamp(record.verified_at_unix_seconds)
-                .ok()?
-                .format(&time::format_description::well_known::Rfc3339)
-                .ok()?;
+        let verified_at = time::OffsetDateTime::from_unix_timestamp(record.verified_at_unix_seconds)
+            .ok()?
+            .format(&time::format_description::well_known::Rfc3339)
+            .ok()?;
         Some((
             DirectCaptureVerification {
                 source: record.source,
@@ -97,11 +90,7 @@ impl DirectCaptureEvidenceStore {
         }
     }
 
-    fn record_at(
-        &self,
-        verified_at_unix_seconds: i64,
-        consent_alert_raised: bool,
-    ) -> Result<(), String> {
+    fn record_at(&self, verified_at_unix_seconds: i64, consent_alert_raised: bool) -> Result<(), String> {
         if verified_at_unix_seconds <= 0 {
             return Err("verification timestamp is unavailable".to_owned());
         }
@@ -109,8 +98,7 @@ impl DirectCaptureEvidenceStore {
             .path
             .parent()
             .ok_or_else(|| "direct-capture verification path has no parent".to_owned())?;
-        std::fs::create_dir_all(parent)
-            .map_err(|error| format!("create {}: {error}", parent.display()))?;
+        std::fs::create_dir_all(parent).map_err(|error| format!("create {}: {error}", parent.display()))?;
         let record = PersistedVerification {
             schema_version: SCHEMA_VERSION,
             source: SOURCE.to_owned(),
@@ -136,8 +124,7 @@ fn write_json_atomic(path: &Path, value: &PersistedVerification) -> Result<(), S
         file.write_all(&bytes)
             .and_then(|_| file.sync_all())
             .map_err(|error| format!("write {}: {error}", temporary.display()))?;
-        std::fs::rename(&temporary, path)
-            .map_err(|error| format!("replace {}: {error}", path.display()))
+        std::fs::rename(&temporary, path).map_err(|error| format!("replace {}: {error}", path.display()))
     })();
     if result.is_err() {
         let _ = std::fs::remove_file(&temporary);
@@ -160,9 +147,7 @@ mod tests {
     fn verification_round_trips_with_honest_consent_provenance() {
         let temp = tempfile::tempdir().expect("tempdir");
         let store = store(temp.path().join("verification.json"));
-        store
-            .record_at(VERIFIED_AT, false)
-            .expect("record verification");
+        store.record_at(VERIFIED_AT, false).expect("record verification");
 
         assert_eq!(
             store.load(),
@@ -210,11 +195,8 @@ mod tests {
         ];
 
         for record in invalid_records {
-            std::fs::write(
-                &path,
-                serde_json::to_vec(&record).expect("serialize record"),
-            )
-            .expect("write invalid record");
+            std::fs::write(&path, serde_json::to_vec(&record).expect("serialize record"))
+                .expect("write invalid record");
             assert_eq!(store.load(), None);
             assert!(!store.records_consent_alert());
         }
@@ -226,13 +208,9 @@ mod tests {
         let path = temp.path().join("verification.json");
         let store = store(path.clone());
 
-        store
-            .record_at(VERIFIED_AT, true)
-            .expect("record verification");
+        store.record_at(VERIFIED_AT, true).expect("record verification");
         assert!(store.records_consent_alert());
-        store
-            .record_at(VERIFIED_AT, false)
-            .expect("record verification");
+        store.record_at(VERIFIED_AT, false).expect("record verification");
         assert!(store.load().is_some());
         assert!(!store.records_consent_alert());
 
@@ -252,9 +230,7 @@ mod tests {
     fn clear_removes_existing_evidence_and_tolerates_absence() {
         let temp = tempfile::tempdir().expect("tempdir");
         let store = store(temp.path().join("verification.json"));
-        store
-            .record_at(VERIFIED_AT, true)
-            .expect("record verification");
+        store.record_at(VERIFIED_AT, true).expect("record verification");
 
         store.clear().expect("clear verification");
         store.clear().expect("clear absent verification");

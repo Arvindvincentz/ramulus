@@ -20,9 +20,7 @@ use tokio::sync::{broadcast, mpsc, oneshot, Mutex, Notify, Semaphore};
 
 use crate::cursor_shape::{ResizeAxis, SystemCursorShape};
 use crate::pointer_shape::{pointer_shape_backend, ScreenRect};
-use crate::stream_engine::{
-    StreamConfigUpdate, StreamEngine, StreamEngineEvent, StreamOpenInfo, StreamOpenParams,
-};
+use crate::stream_engine::{StreamConfigUpdate, StreamEngine, StreamEngineEvent, StreamOpenInfo, StreamOpenParams};
 
 pub const CONTROL_MAX_FRAME_BYTES: usize = 16 * 1024 * 1024;
 pub const MEDIA_HANDSHAKE_MAX_ID_BYTES: usize = 512;
@@ -364,12 +362,8 @@ pub trait IpcV2Backend: Send + Sync {
         self.display_create(width, height, name).await
     }
     async fn display_list(&self) -> Result<Vec<VirtualDisplaySummary>, RpcError>;
-    async fn display_resize(
-        &self,
-        display_id: u32,
-        width: u32,
-        height: u32,
-    ) -> Result<VirtualDisplaySummary, RpcError>;
+    async fn display_resize(&self, display_id: u32, width: u32, height: u32)
+        -> Result<VirtualDisplaySummary, RpcError>;
     async fn display_resize_with_scale(
         &self,
         display_id: u32,
@@ -384,12 +378,7 @@ pub trait IpcV2Backend: Send + Sync {
     async fn display_windows(&self, _display_id: u32) -> Result<Value, RpcError> {
         Ok(serde_json::json!({ "windows": [] }))
     }
-    async fn display_move_window(
-        &self,
-        _display_id: u32,
-        _pid: i32,
-        _window_id: u32,
-    ) -> Result<Value, RpcError> {
+    async fn display_move_window(&self, _display_id: u32, _pid: i32, _window_id: u32) -> Result<Value, RpcError> {
         Err(RpcError::method_not_found("display.move_window"))
     }
     async fn display_launch(
@@ -585,6 +574,7 @@ impl IpcV2Server {
         );
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub fn emit_cursor_pose(
         &self,
         session_id: &str,
@@ -632,11 +622,7 @@ impl IpcV2Server {
                 ny: ny.clamp(0.0, 1.0),
                 screen_x: screen_x.filter(|v| v.is_finite()),
                 screen_y: screen_y.filter(|v| v.is_finite()),
-                rotation_rad: if rotation_rad.is_finite() {
-                    rotation_rad
-                } else {
-                    0.0
-                },
+                rotation_rad: if rotation_rad.is_finite() { rotation_rad } else { 0.0 },
                 action: action.to_owned(),
                 seq,
             })
@@ -644,6 +630,7 @@ impl IpcV2Server {
         );
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub fn emit_cursor_pose_throttled(
         &self,
         session_id: &str,
@@ -684,10 +671,7 @@ impl IpcV2Server {
         let now = std::time::Instant::now();
         let key = (session_id.to_owned(), actor_id.to_owned());
         let remaining = {
-            let last_map = self
-                .pose_last_emit
-                .lock()
-                .unwrap_or_else(|p| p.into_inner());
+            let last_map = self.pose_last_emit.lock().unwrap_or_else(|p| p.into_inner());
             if !immediate {
                 if let Some(prev) = last_map.get(&key) {
                     let elapsed = now.saturating_duration_since(*prev);
@@ -749,7 +733,11 @@ impl IpcV2Server {
                                     ny: p.ny.clamp(0.0, 1.0),
                                     screen_x: p.screen_x.filter(|v| v.is_finite()),
                                     screen_y: p.screen_y.filter(|v| v.is_finite()),
-                                    rotation_rad: if p.rotation_rad.is_finite() { p.rotation_rad } else { 0.0 },
+                                    rotation_rad: if p.rotation_rad.is_finite() {
+                                        p.rotation_rad
+                                    } else {
+                                        0.0
+                                    },
                                     action: p.action,
                                     seq: p.generation,
                                 })
@@ -763,19 +751,11 @@ impl IpcV2Server {
         }
 
         // Cancel any older pending trailing move before emitting an immediate/new pose.
-        self.pose_pending
-            .lock()
-            .unwrap_or_else(|p| p.into_inner())
-            .remove(&key);
+        self.pose_pending.lock().unwrap_or_else(|p| p.into_inner()).remove(&key);
         {
-            let mut last_map = self
-                .pose_last_emit
-                .lock()
-                .unwrap_or_else(|p| p.into_inner());
+            let mut last_map = self.pose_last_emit.lock().unwrap_or_else(|p| p.into_inner());
             if last_map.len() > 256 {
-                last_map.retain(|_, ts| {
-                    now.saturating_duration_since(*ts) < std::time::Duration::from_secs(60)
-                });
+                last_map.retain(|_, ts| now.saturating_duration_since(*ts) < std::time::Duration::from_secs(60));
             }
             last_map.insert(key, now);
         }
@@ -1025,7 +1005,10 @@ impl IpcV2Server {
                     .unwrap_or(900);
                 let scale = params.get("scale").and_then(Value::as_f64);
                 let name = params.get("name").and_then(Value::as_str);
-                let info = self.backend.display_create_with_scale(width, height, scale, name).await?;
+                let info = self
+                    .backend
+                    .display_create_with_scale(width, height, scale, name)
+                    .await?;
                 serde_json::to_value(info).map_err(|e| RpcError::internal(e.to_string()))
             }
             "display.list" => {
@@ -1050,7 +1033,10 @@ impl IpcV2Server {
                     .and_then(|v| u32::try_from(v).ok())
                     .ok_or_else(|| RpcError::invalid_params("height is required"))?;
                 let scale = params.get("scale").and_then(Value::as_f64);
-                let info = self.backend.display_resize_with_scale(display_id, width, height, scale).await?;
+                let info = self
+                    .backend
+                    .display_resize_with_scale(display_id, width, height, scale)
+                    .await?;
                 serde_json::to_value(info).map_err(|e| RpcError::internal(e.to_string()))
             }
             "display.remove" => {
@@ -1237,11 +1223,9 @@ impl IpcV2Server {
                 let ny = hit_params.ny;
                 // Run synchronous OS Accessibility hit-testing on the blocking pool so
                 // slow target apps never stall Tokio video streaming or RPC dispatch.
-                let res = tokio::task::spawn_blocking(move || {
-                    perform_zero_warp_hit_test(&bounds, nx, ny)
-                })
-                .await
-                .map_err(|e| RpcError::internal(format!("cursor.hit_test task failed: {e}")))?;
+                let res = tokio::task::spawn_blocking(move || perform_zero_warp_hit_test(&bounds, nx, ny))
+                    .await
+                    .map_err(|e| RpcError::internal(format!("cursor.hit_test task failed: {e}")))?;
                 serde_json::to_value(res).map_err(|e| RpcError::internal(e.to_string()))
             }
             "cursor.rescue" => self.backend.cursor_rescue().await,
@@ -1259,31 +1243,63 @@ impl IpcV2Server {
 /// (eliminating `~/.cua-driver/config.json` dependency).
 pub fn apply_core_daemon_configure(params: &Value) -> Result<(), RpcError> {
     let mut tuning = runtime_tuning();
-    if let Some(v) = params.get("keyGapMs").or_else(|| params.get("key_gap_ms")).and_then(Value::as_u64) {
+    if let Some(v) = params
+        .get("keyGapMs")
+        .or_else(|| params.get("key_gap_ms"))
+        .and_then(Value::as_u64)
+    {
         tuning.key_gap_ms = v.clamp(2, 100);
         crate::key_pacing::set_configured_key_gap_ms(Some(tuning.key_gap_ms));
     }
-    if let Some(v) = params.get("mousePrimerMs").or_else(|| params.get("mouse_primer_ms")).and_then(Value::as_u64) {
+    if let Some(v) = params
+        .get("mousePrimerMs")
+        .or_else(|| params.get("mouse_primer_ms"))
+        .and_then(Value::as_u64)
+    {
         tuning.mouse_primer_ms = v.min(200);
         crate::input_pacing::set_configured_mouse_primer_ms(Some(tuning.mouse_primer_ms));
     }
-    if let Some(v) = params.get("clickGapMs").or_else(|| params.get("click_gap_ms")).and_then(Value::as_u64) {
+    if let Some(v) = params
+        .get("clickGapMs")
+        .or_else(|| params.get("click_gap_ms"))
+        .and_then(Value::as_u64)
+    {
         tuning.click_gap_ms = v.min(200);
         crate::input_pacing::set_configured_click_gap_ms(Some(tuning.click_gap_ms));
     }
-    if let Some(v) = params.get("multiClickGapMs").or_else(|| params.get("multi_click_gap_ms")).and_then(Value::as_u64) {
+    if let Some(v) = params
+        .get("multiClickGapMs")
+        .or_else(|| params.get("multi_click_gap_ms"))
+        .and_then(Value::as_u64)
+    {
         crate::input_pacing::set_configured_multi_click_gap_ms(Some(v.min(200)));
     }
-    if let Some(v) = params.get("webkitSettleMs").or_else(|| params.get("webkit_settle_ms")).and_then(Value::as_u64) {
+    if let Some(v) = params
+        .get("webkitSettleMs")
+        .or_else(|| params.get("webkit_settle_ms"))
+        .and_then(Value::as_u64)
+    {
         crate::input_pacing::set_configured_webkit_settle_ms(Some(v.min(5000)));
     }
-    if let Some(v) = params.get("windowChangeTimeoutMs").or_else(|| params.get("window_change_timeout_ms")).and_then(Value::as_u64) {
+    if let Some(v) = params
+        .get("windowChangeTimeoutMs")
+        .or_else(|| params.get("window_change_timeout_ms"))
+        .and_then(Value::as_u64)
+    {
         crate::window_observation::set_configured_timeout_ms(Some(v));
     }
-    if let Some(v) = params.get("windowChangePollMs").or_else(|| params.get("window_change_poll_ms")).and_then(Value::as_u64) {
+    if let Some(v) = params
+        .get("windowChangePollMs")
+        .or_else(|| params.get("window_change_poll_ms"))
+        .and_then(Value::as_u64)
+    {
         crate::window_observation::set_configured_poll_ms(Some(v));
     }
-    if let Some(v) = params.get("typeBatchUnits").or_else(|| params.get("type_batch_units")).and_then(Value::as_u64) {
+    if let Some(v) = params
+        .get("typeBatchUnits")
+        .or_else(|| params.get("type_batch_units"))
+        .and_then(Value::as_u64)
+    {
         tuning.type_batch_units = (v as usize).clamp(1, 128);
     }
     if let Some(v) = params
@@ -1300,7 +1316,11 @@ pub fn apply_core_daemon_configure(params: &Value) -> Result<(), RpcError> {
     {
         tuning.capture_exclusion = v;
     }
-    if let Some(arr) = params.get("accentRgb").or_else(|| params.get("accent_rgb")).and_then(Value::as_array) {
+    if let Some(arr) = params
+        .get("accentRgb")
+        .or_else(|| params.get("accent_rgb"))
+        .and_then(Value::as_array)
+    {
         if arr.len() == 3 {
             let r = arr[0].as_u64().unwrap_or(47).min(255) as u8;
             let g = arr[1].as_u64().unwrap_or(107).min(255) as u8;
@@ -1310,49 +1330,35 @@ pub fn apply_core_daemon_configure(params: &Value) -> Result<(), RpcError> {
     }
     set_runtime_tuning(tuning);
 
-    if let Some(fast) = params.get("fastPath").or_else(|| params.get("fast_path")).and_then(Value::as_str) {
+    if let Some(fast) = params
+        .get("fastPath")
+        .or_else(|| params.get("fast_path"))
+        .and_then(Value::as_str)
+    {
         if let Some(mode) = crate::fast_path::FastPathMode::parse(fast) {
             crate::fast_path::set_mode(mode);
         }
     }
     let mut max_el_override: Option<Option<usize>> = None;
     let mut max_depth_override: Option<Option<usize>> = None;
-    if let Some(v) = params
-        .get("axMaxElements")
-        .or_else(|| params.get("ax_max_elements"))
-    {
+    if let Some(v) = params.get("axMaxElements").or_else(|| params.get("ax_max_elements")) {
         if v.is_null() || v.as_str().is_some_and(|s| s.eq_ignore_ascii_case("default")) {
             max_el_override = Some(None);
-            let _ = crate::config_file::write_config_key(
-                crate::walk_defaults::MAX_ELEMENTS_KEY,
-                Value::Null,
-            );
+            let _ = crate::config_file::write_config_key(crate::walk_defaults::MAX_ELEMENTS_KEY, Value::Null);
         } else if let Some(max_el) = v.as_u64() {
             let clamped = (max_el as usize).clamp(0, 50_000);
             max_el_override = Some(Some(clamped));
-            let _ = crate::config_file::write_config_key(
-                crate::walk_defaults::MAX_ELEMENTS_KEY,
-                json!(max_el),
-            );
+            let _ = crate::config_file::write_config_key(crate::walk_defaults::MAX_ELEMENTS_KEY, json!(max_el));
         }
     }
-    if let Some(v) = params
-        .get("axMaxDepth")
-        .or_else(|| params.get("ax_max_depth"))
-    {
+    if let Some(v) = params.get("axMaxDepth").or_else(|| params.get("ax_max_depth")) {
         if v.is_null() || v.as_str().is_some_and(|s| s.eq_ignore_ascii_case("default")) {
             max_depth_override = Some(None);
-            let _ = crate::config_file::write_config_key(
-                crate::walk_defaults::MAX_DEPTH_KEY,
-                Value::Null,
-            );
+            let _ = crate::config_file::write_config_key(crate::walk_defaults::MAX_DEPTH_KEY, Value::Null);
         } else if let Some(max_depth) = v.as_u64() {
             let clamped = (max_depth as usize).clamp(0, 256);
             max_depth_override = Some(Some(clamped));
-            let _ = crate::config_file::write_config_key(
-                crate::walk_defaults::MAX_DEPTH_KEY,
-                json!(max_depth),
-            );
+            let _ = crate::config_file::write_config_key(crate::walk_defaults::MAX_DEPTH_KEY, json!(max_depth));
         }
     }
     if max_el_override.is_some() || max_depth_override.is_some() {
@@ -1394,8 +1400,7 @@ pub fn perform_zero_warp_hit_test(bounds: &TargetBounds, nx: f64, ny: f64) -> Cu
     let shape = system_cursor_shape_name(&hit.shape).to_owned();
     let element_rect = hit.element.and_then(|rect| normalize_rect(&rect, bounds));
     let interactive =
-        !matches!(hit.shape, SystemCursorShape::Default | SystemCursorShape::Unknown)
-            || !hit.role.is_empty();
+        !matches!(hit.shape, SystemCursorShape::Default | SystemCursorShape::Unknown) || !hit.role.is_empty();
 
     CursorHitTestResult {
         shape,
@@ -1512,11 +1517,7 @@ fn jsonrpc_notify_bytes(notification: &RpcNotification) -> Vec<u8> {
 
 /// Serve one full-duplex Control JSON-RPC 2.0 connection.
 /// `initial_prefix` may hold already-peeked/read bytes from protocol auto-detection.
-pub async fn serve_control_connection<S>(
-    server: Arc<IpcV2Server>,
-    stream: S,
-    initial_prefix: Vec<u8>,
-) -> Result<()>
+pub async fn serve_control_connection<S>(server: Arc<IpcV2Server>, stream: S, initial_prefix: Vec<u8>) -> Result<()>
 where
     S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
 {
@@ -1545,9 +1546,7 @@ where
         loop {
             match notify_rx.recv().await {
                 Ok(notif) => {
-                    if notif.method == "targets.changed"
-                        && !notify_targets_flag.load(Ordering::Acquire)
-                    {
+                    if notif.method == "targets.changed" && !notify_targets_flag.load(Ordering::Acquire) {
                         continue;
                     }
                     let bytes = jsonrpc_notify_bytes(&notif);
@@ -1687,8 +1686,7 @@ where
     }
     let mut id_buf = vec![0u8; id_len];
     stream.read_exact(&mut id_buf).await?;
-    let stream_id = String::from_utf8(id_buf)
-        .map_err(|_| anyhow!("media handshake streamId is not valid UTF-8"))?;
+    let stream_id = String::from_utf8(id_buf).map_err(|_| anyhow!("media handshake streamId is not valid UTF-8"))?;
 
     let mut sub = stream_engine.subscribe(&stream_id).await?;
     while let Some(pkt) = sub.recv().await {
@@ -1704,8 +1702,8 @@ where
 mod tests {
     use super::*;
     use crate::stream_engine::{
-        decode_frame_header, EncodedCodec, EncodedUnit, NativeVideoSource, VideoSourceConfig,
-        VideoSourceFactory, COMPUTER_FRAME_FLAG_KEYFRAME,
+        decode_frame_header, EncodedCodec, EncodedUnit, NativeVideoSource, VideoSourceConfig, VideoSourceFactory,
+        COMPUTER_FRAME_FLAG_KEYFRAME,
     };
     use std::time::Duration;
 
@@ -1913,9 +1911,8 @@ mod tests {
 
         let (client_stream, server_stream) = tokio::io::duplex(64 * 1024);
         let srv_clone = Arc::clone(&server);
-        let conn_task = tokio::spawn(async move {
-            serve_control_connection(srv_clone, server_stream, Vec::new()).await
-        });
+        let conn_task =
+            tokio::spawn(async move { serve_control_connection(srv_clone, server_stream, Vec::new()).await });
 
         let (mut cr, mut cw) = tokio::io::split(client_stream);
 
@@ -1937,13 +1934,11 @@ mod tests {
         write_control_frame(&mut cw, &slow).await.unwrap();
         write_control_frame(&mut cw, &fast).await.unwrap();
 
-        let first_reply: Value =
-            serde_json::from_slice(&read_control_frame(&mut cr).await.unwrap().unwrap()).unwrap();
+        let first_reply: Value = serde_json::from_slice(&read_control_frame(&mut cr).await.unwrap().unwrap()).unwrap();
         assert_eq!(first_reply["id"], 2);
         assert_eq!(first_reply["result"]["protocolVersion"], 2);
 
-        let second_reply: Value =
-            serde_json::from_slice(&read_control_frame(&mut cr).await.unwrap().unwrap()).unwrap();
+        let second_reply: Value = serde_json::from_slice(&read_control_frame(&mut cr).await.unwrap().unwrap()).unwrap();
         assert_eq!(second_reply["id"], 1);
         assert_eq!(second_reply["result"]["tool"], "slow_op");
 
@@ -1963,8 +1958,7 @@ mod tests {
         .unwrap();
         write_control_frame(&mut cw, &cancel_target).await.unwrap();
         write_control_frame(&mut cw, &cancel_msg).await.unwrap();
-        let cancel_reply: Value =
-            serde_json::from_slice(&read_control_frame(&mut cr).await.unwrap().unwrap()).unwrap();
+        let cancel_reply: Value = serde_json::from_slice(&read_control_frame(&mut cr).await.unwrap().unwrap()).unwrap();
         assert_eq!(cancel_reply["id"], 3);
         assert_eq!(cancel_reply["error"]["code"], -32800);
 
@@ -1983,8 +1977,7 @@ mod tests {
         }))
         .unwrap();
         write_control_frame(&mut cw, &stale_ptr).await.unwrap();
-        let stale_reply: Value =
-            serde_json::from_slice(&read_control_frame(&mut cr).await.unwrap().unwrap()).unwrap();
+        let stale_reply: Value = serde_json::from_slice(&read_control_frame(&mut cr).await.unwrap().unwrap()).unwrap();
         assert_eq!(stale_reply["id"], 4);
         assert_eq!(stale_reply["error"]["code"], -32001);
 
@@ -1997,15 +1990,12 @@ mod tests {
         }))
         .unwrap();
         write_control_frame(&mut cw, &open_req).await.unwrap();
-        let open_reply: Value =
-            serde_json::from_slice(&read_control_frame(&mut cr).await.unwrap().unwrap()).unwrap();
+        let open_reply: Value = serde_json::from_slice(&read_control_frame(&mut cr).await.unwrap().unwrap()).unwrap();
         let stream_id = open_reply["result"]["streamId"].as_str().unwrap().to_owned();
 
         let (mut media_client, media_server) = tokio::io::duplex(64 * 1024);
         let eng_clone = Arc::clone(&engine);
-        let media_task = tokio::spawn(async move {
-            serve_media_connection(eng_clone, media_server).await
-        });
+        let media_task = tokio::spawn(async move { serve_media_connection(eng_clone, media_server).await });
 
         let id_bytes = stream_id.as_bytes();
         media_client
@@ -2083,8 +2073,7 @@ mod tests {
         write_control_frame(&mut cw, &rpc(1, "permissions.status", json!({})))
             .await
             .unwrap();
-        let perms: Value =
-            serde_json::from_slice(&read_control_frame(&mut cr).await.unwrap().unwrap()).unwrap();
+        let perms: Value = serde_json::from_slice(&read_control_frame(&mut cr).await.unwrap().unwrap()).unwrap();
         assert_eq!(perms["result"]["accessibility"], true);
         assert_eq!(perms["result"]["screen_recording"], true);
         assert!(perms["result"].get("restartRequired").is_none());
@@ -2101,8 +2090,7 @@ mod tests {
         write_control_frame(&mut cw, &rpc(2, "targets.list", json!({})))
             .await
             .unwrap();
-        let targets: Value =
-            serde_json::from_slice(&read_control_frame(&mut cr).await.unwrap().unwrap()).unwrap();
+        let targets: Value = serde_json::from_slice(&read_control_frame(&mut cr).await.unwrap().unwrap()).unwrap();
         assert!(targets["result"]["targets"].is_array());
         assert_eq!(targets["result"]["geometryEpoch"], 5);
 
@@ -2110,8 +2098,7 @@ mod tests {
         write_control_frame(&mut cw, &rpc(3, "display.list", json!({})))
             .await
             .unwrap();
-        let displays: Value =
-            serde_json::from_slice(&read_control_frame(&mut cr).await.unwrap().unwrap()).unwrap();
+        let displays: Value = serde_json::from_slice(&read_control_frame(&mut cr).await.unwrap().unwrap()).unwrap();
         assert!(displays["result"]["displays"].is_array());
 
         // daemon.configure updates walk_defaults::active()
@@ -2121,8 +2108,7 @@ mod tests {
         )
         .await
         .unwrap();
-        let _cfg: Value =
-            serde_json::from_slice(&read_control_frame(&mut cr).await.unwrap().unwrap()).unwrap();
+        let _cfg: Value = serde_json::from_slice(&read_control_frame(&mut cr).await.unwrap().unwrap()).unwrap();
         let wd = crate::walk_defaults::active();
         assert_eq!(wd.max_elements, Some(333));
         assert_eq!(wd.max_depth, Some(9));
@@ -2151,10 +2137,8 @@ mod tests {
             .await
             .unwrap();
             loop {
-                let frame: Value = serde_json::from_slice(
-                    &read_control_frame(&mut cr).await.unwrap().unwrap(),
-                )
-                .unwrap();
+                let frame: Value =
+                    serde_json::from_slice(&read_control_frame(&mut cr).await.unwrap().unwrap()).unwrap();
                 if frame.get("id").and_then(Value::as_u64) == Some(expected_id) {
                     break;
                 }
@@ -2180,10 +2164,7 @@ mod tests {
         .await
         .unwrap();
         loop {
-            let frame: Value = serde_json::from_slice(
-                &read_control_frame(&mut cr).await.unwrap().unwrap(),
-            )
-            .unwrap();
+            let frame: Value = serde_json::from_slice(&read_control_frame(&mut cr).await.unwrap().unwrap()).unwrap();
             if frame.get("id").and_then(Value::as_u64) == Some(20) {
                 break;
             }
@@ -2255,7 +2236,12 @@ mod tests {
                     1,
                 ))
             }
-            async fn display_create(&self, w: u32, h: u32, _name: Option<&str>) -> Result<VirtualDisplaySummary, RpcError> {
+            async fn display_create(
+                &self,
+                w: u32,
+                h: u32,
+                _name: Option<&str>,
+            ) -> Result<VirtualDisplaySummary, RpcError> {
                 Ok(VirtualDisplaySummary {
                     display_id: 1,
                     name: "d".into(),

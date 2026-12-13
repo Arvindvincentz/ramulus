@@ -62,9 +62,7 @@ pub(crate) fn pixel_click_route(
         return PixelClickRoute::ForegroundHid;
     }
     match toolkit {
-        Some(PointerReadingToolkit::GdkQuartz)
-            if has_window && gesture == PointerGesture::LeftClick =>
-        {
+        Some(PointerReadingToolkit::GdkQuartz) if has_window && gesture == PointerGesture::LeftClick => {
             PixelClickRoute::BackgroundAppKitActivated
         }
         Some(toolkit) if has_window => PixelClickRoute::RefuseBackground(toolkit),
@@ -92,9 +90,7 @@ pub(crate) async fn resolve(
         None
     };
     match pixel_click_route(effective_foreground, has_window, toolkit, gesture) {
-        PixelClickRoute::RefuseBackground(toolkit) => {
-            Err(pointer_reading_background_refusal(pid, toolkit, event_kind))
-        }
+        PixelClickRoute::RefuseBackground(toolkit) => Err(pointer_reading_background_refusal(pid, toolkit, event_kind)),
         route => Ok(route),
     }
 }
@@ -229,8 +225,7 @@ mod tests {
 
     #[test]
     fn pointer_reading_refusal_uses_the_shared_background_unavailable_contract() {
-        let result =
-            pointer_reading_background_refusal(42, PointerReadingToolkit::Tk, "mouse_click");
+        let result = pointer_reading_background_refusal(42, PointerReadingToolkit::Tk, "mouse_click");
         assert_eq!(result.is_error, Some(true));
         let structured = result.structured_content.expect("structured refusal");
         assert_eq!(structured["code"], "background_unavailable");
@@ -243,16 +238,10 @@ mod tests {
     #[test]
     fn libreoffice_background_clicks_are_refused_with_the_foreground_route() {
         assert_eq!(
-            pixel_click_route(
-                false,
-                true,
-                Some(PointerReadingToolkit::Vcl),
-                PointerGesture::LeftClick
-            ),
+            pixel_click_route(false, true, Some(PointerReadingToolkit::Vcl), PointerGesture::LeftClick),
             PixelClickRoute::RefuseBackground(PointerReadingToolkit::Vcl)
         );
-        let result =
-            pointer_reading_background_refusal(42, PointerReadingToolkit::Vcl, "mouse_click");
+        let result = pointer_reading_background_refusal(42, PointerReadingToolkit::Vcl, "mouse_click");
         let structured = result.structured_content.expect("structured refusal");
         assert_eq!(structured["code"], "background_unavailable");
         assert_eq!(structured["toolkit"], "libreoffice-vcl");
@@ -275,12 +264,7 @@ mod tests {
             PixelClickRoute::ForegroundHid
         );
         assert_eq!(
-            pixel_click_route(
-                false,
-                true,
-                Some(PointerReadingToolkit::Vcl),
-                PointerGesture::LeftClick
-            ),
+            pixel_click_route(false, true, Some(PointerReadingToolkit::Vcl), PointerGesture::LeftClick),
             PixelClickRoute::RefuseBackground(PointerReadingToolkit::Vcl),
             "only GDK has an activation route"
         );

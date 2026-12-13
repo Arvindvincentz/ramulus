@@ -32,25 +32,23 @@ impl MacosClipboard {
         }
     }
 
-    fn with_context<T>(
-        &self,
-        operation: impl FnOnce(&ClipboardContext) -> Result<T, String>,
-    ) -> Result<T, String> {
+    fn with_context<T>(&self, operation: impl FnOnce(&ClipboardContext) -> Result<T, String>) -> Result<T, String> {
         let mut context = self
             .context
             .lock()
             .map_err(|_| "clipboard lock was poisoned".to_owned())?;
         if context.is_none() {
-            let initialized =
-                catch_unwind(AssertUnwindSafe(|| (self.initialize)())).map_err(|panic| {
-                    format!(
-                        "clipboard initialization panicked: {}",
-                        panic_message(panic)
-                    )
-                })??;
+            let initialized = catch_unwind(AssertUnwindSafe(|| (self.initialize)()))
+                .map_err(|panic| format!("clipboard initialization panicked: {}", panic_message(panic)))??;
             *context = Some(initialized);
         }
         operation(context.as_ref().expect("clipboard context was initialized"))
+    }
+}
+
+impl Default for MacosClipboard {
+    fn default() -> Self {
+        Self::new()
     }
 }
 
@@ -153,10 +151,7 @@ mod tests {
     fn construction_does_not_initialize_the_native_clipboard() {
         CONSTRUCTION_INITIALIZATION_ATTEMPTS.store(0, Ordering::SeqCst);
         let _backend = MacosClipboard::with_initializer(construction_probe_context);
-        assert_eq!(
-            CONSTRUCTION_INITIALIZATION_ATTEMPTS.load(Ordering::SeqCst),
-            0
-        );
+        assert_eq!(CONSTRUCTION_INITIALIZATION_ATTEMPTS.load(Ordering::SeqCst), 0);
     }
 
     #[test]
@@ -169,10 +164,7 @@ mod tests {
                 .unwrap_err()
                 .contains("general pasteboard is unavailable"));
         }
-        assert_eq!(
-            UNAVAILABLE_INITIALIZATION_ATTEMPTS.load(Ordering::SeqCst),
-            2
-        );
+        assert_eq!(UNAVAILABLE_INITIALIZATION_ATTEMPTS.load(Ordering::SeqCst), 2);
     }
 
     #[test]
@@ -186,45 +178,33 @@ mod tests {
     #[test]
     fn rejects_relative_local_paths_before_clipboard_access() {
         let backend = MacosClipboard::new();
-        assert!(backend
-            .write_file_url("relative.txt")
-            .unwrap_err()
-            .contains("absolute"));
-        assert!(backend
-            .write_image("relative.png")
-            .unwrap_err()
-            .contains("absolute"));
+        assert!(backend.write_file_url("relative.txt").unwrap_err().contains("absolute"));
+        assert!(backend.write_image("relative.png").unwrap_err().contains("absolute"));
     }
 
     #[test]
     fn native_clipboard_round_trips_text_png_and_file_url_when_opted_in() {
         // Overwrites the general pasteboard, so it runs only where a job opts
         // in explicitly. `CI` alone is not enough: developers export it too.
-        if std::env::var_os("CUA_TEST_ALLOW_CLIPBOARD").as_deref()
-            != Some(std::ffi::OsStr::new("1"))
-        {
+        if std::env::var_os("CUA_TEST_ALLOW_CLIPBOARD").as_deref() != Some(std::ffi::OsStr::new("1")) {
             return;
         }
         let backend = MacosClipboard::new();
         let original_text = backend.read_text().ok().flatten();
-        backend
-            .write_text("cua-driver clipboard test".into())
-            .unwrap();
+        backend.write_text("cua-driver clipboard test".into()).unwrap();
         assert_eq!(
             backend.read_text().unwrap().as_deref(),
             Some("cua-driver clipboard test")
         );
 
-        let png =
-            std::env::temp_dir().join(format!("cua-driver-clipboard-{}.png", std::process::id()));
+        let png = std::env::temp_dir().join(format!("cua-driver-clipboard-{}.png", std::process::id()));
         image::RgbaImage::from_pixel(1, 1, image::Rgba([1, 2, 3, 255]))
             .save(&png)
             .unwrap();
         backend.write_image(png.to_str().unwrap()).unwrap();
         let image_types = backend.available_formats().unwrap();
         assert!(image_types.iter().any(|kind| {
-            matches!(kind.as_str(), "public.png" | "public.tiff")
-                || kind.to_ascii_lowercase().contains("image")
+            matches!(kind.as_str(), "public.png" | "public.tiff") || kind.to_ascii_lowercase().contains("image")
         }));
 
         backend.write_file_url(png.to_str().unwrap()).unwrap();

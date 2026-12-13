@@ -12,10 +12,7 @@ fn main() {
         println!("embedded_menu_restore: skipped; pass --run-gui in a TCC-authorized Aqua session");
         return;
     }
-    let report = args
-        .windows(2)
-        .find(|pair| pair[0] == "--report")
-        .map(|pair| &pair[1]);
+    let report = args.windows(2).find(|pair| pair[0] == "--report").map(|pair| &pair[1]);
     if let Some(path) = report {
         std::fs::write(path, "running\n").unwrap();
     }
@@ -80,8 +77,7 @@ mod native {
     }
 
     unsafe fn pump(app: *mut AnyObject) {
-        let until: *mut AnyObject =
-            msg_send![class!(NSDate), dateWithTimeIntervalSinceNow: 0.01f64];
+        let until: *mut AnyObject = msg_send![class!(NSDate), dateWithTimeIntervalSinceNow: 0.01f64];
         let event: *mut AnyObject = msg_send![app,
             nextEventMatchingMask: u64::MAX
             untilDate: until
@@ -134,11 +130,8 @@ mod native {
     }
 
     pub fn request_accessibility() {
-        use core_foundation::{
-            base::TCFType, boolean::CFBoolean, dictionary::CFDictionary, string::CFString,
-        };
-        let _main =
-            MainThreadMarker::new().expect("permission request must run on the main thread");
+        use core_foundation::{base::TCFType, boolean::CFBoolean, dictionary::CFDictionary, string::CFString};
+        let _main = MainThreadMarker::new().expect("permission request must run on the main thread");
         unsafe {
             let app: *mut AnyObject = msg_send![class!(NSApplication), sharedApplication];
             let _: bool = msg_send![app, setActivationPolicy: 0i64];
@@ -147,15 +140,10 @@ mod native {
                 CFString::new("AXTrustedCheckOptionPrompt"),
                 CFBoolean::true_value(),
             )]);
-            ramulus_computer_macos::ax::bindings::AXIsProcessTrustedWithOptions(
-                options.as_concrete_TypeRef(),
-            );
+            ramulus_computer_macos::ax::bindings::AXIsProcessTrustedWithOptions(options.as_concrete_TypeRef());
             let deadline = Instant::now() + Duration::from_secs(180);
             while !ramulus_computer_macos::ax::bindings::AXIsProcessTrusted() {
-                assert!(
-                    Instant::now() < deadline,
-                    "Accessibility authorization was not granted"
-                );
+                assert!(Instant::now() < deadline, "Accessibility authorization was not granted");
                 pump(app);
             }
         }
@@ -185,14 +173,8 @@ mod native {
             );
             let deadline = Instant::now() + Duration::from_secs(10);
             while !directory.path().join("window").exists() {
-                assert!(
-                    fixture.0.try_wait().unwrap().is_none(),
-                    "target fixture exited"
-                );
-                assert!(
-                    Instant::now() < deadline,
-                    "target fixture did not publish a window"
-                );
+                assert!(fixture.0.try_wait().unwrap().is_none(), "target fixture exited");
+                assert!(Instant::now() < deadline, "target fixture did not publish a window");
                 pump(app);
             }
             let target_wid: u32 = std::fs::read_to_string(directory.path().join("window"))
@@ -211,15 +193,11 @@ mod native {
                 let key: bool = msg_send![original, isKeyWindow];
                 let ready = key
                     && ramulus_computer_macos::apps::frontmost_pid() == Some(std::process::id() as i32)
-                    && ramulus_computer_macos::ax::bindings::focused_window_id_of_pid(
-                        std::process::id() as i32
-                    )
-                    .map(|window| window.own)
+                    && ramulus_computer_macos::ax::bindings::focused_window_id_of_pid(std::process::id() as i32)
+                        .map(|window| window.own)
                         == Some(original_wid as u32);
                 if ready {
-                    if stable_since.get_or_insert_with(Instant::now).elapsed()
-                        >= Duration::from_millis(300)
-                    {
+                    if stable_since.get_or_insert_with(Instant::now).elapsed() >= Duration::from_millis(300) {
                         break;
                     }
                 } else {
@@ -256,10 +234,7 @@ mod native {
                 assert!(Instant::now() < deadline, "embedded invoke_menu timed out");
             };
             worker.join().unwrap();
-            assert!(
-                !result.is_error.unwrap_or(false),
-                "invoke_menu failed: {result:?}"
-            );
+            assert!(!result.is_error.unwrap_or(false), "invoke_menu failed: {result:?}");
             let deadline = Instant::now() + Duration::from_secs(3);
             loop {
                 pump(app);
@@ -277,9 +252,7 @@ mod native {
                     "menu did not minimize the target and restore the exact native host key window"
                 );
             }
-            println!(
-                "embedded_menu_restore: passed (target minimized; exact host window restored)"
-            );
+            println!("embedded_menu_restore: passed (target minimized; exact host window restored)");
         }
     }
 }

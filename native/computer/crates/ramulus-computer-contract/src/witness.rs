@@ -146,14 +146,10 @@ impl RuntimeWitnessV0 {
             return Err("runtime witness driver_version must be non-empty".into());
         }
         if !self.tools_list_observed && !self.probes.is_empty() {
-            return Err(
-                "runtime witness cannot contain probes without observing tools/list".into(),
-            );
+            return Err("runtime witness cannot contain probes without observing tools/list".into());
         }
         if !self.health_report_observed && self.health_overall != WitnessHealthOverall::Unknown {
-            return Err(
-                "health_overall must be unknown when health_report was not observed".into(),
-            );
+            return Err("health_overall must be unknown when health_report was not observed".into());
         }
         let mut seen_tools = BTreeSet::new();
         let mut previous_tool: Option<&str> = None;
@@ -162,10 +158,7 @@ impl RuntimeWitnessV0 {
                 return Err("runtime witness probe tool must be non-empty".into());
             }
             if !seen_tools.insert(probe.tool.as_str()) {
-                return Err(format!(
-                    "runtime witness contains duplicate probe {}",
-                    probe.tool
-                ));
+                return Err(format!("runtime witness contains duplicate probe {}", probe.tool));
             }
             if let Some(previous) = previous_tool {
                 if previous > probe.tool.as_str() {
@@ -189,10 +182,7 @@ impl RuntimeWitnessV0 {
                 ));
             };
             if !probe.read_only || !contract.annotations.read_only {
-                return Err(format!(
-                    "runtime witness v0 refuses acting probe {}",
-                    probe.tool
-                ));
+                return Err(format!("runtime witness v0 refuses acting probe {}", probe.tool));
             }
             if let Some(unpublished) = probe
                 .capabilities
@@ -226,9 +216,9 @@ impl RuntimeWitnessV0 {
             if let Some(code) = &probe.diagnostic_code {
                 if code.is_empty()
                     || code.len() > 128
-                    || !code.bytes().all(|b| {
-                        b.is_ascii_lowercase() || b.is_ascii_digit() || b"._-".contains(&b)
-                    })
+                    || !code
+                        .bytes()
+                        .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b"._-".contains(&b))
                 {
                     return Err(format!("probe {} has invalid diagnostic_code", probe.tool));
                 }
@@ -361,10 +351,7 @@ mod tests {
         );
         assert_eq!(
             witness.validate(),
-            Err(
-                "runtime witness probe get_screen_size claims capability clipboard.read it does not publish"
-                    .into()
-            )
+            Err("runtime witness probe get_screen_size claims capability clipboard.read it does not publish".into())
         );
     }
 
@@ -384,10 +371,7 @@ mod tests {
         );
         assert_eq!(
             witness.validate(),
-            Err(
-                "runtime witness v0 refuses probe browser_set_input_files outside the portable contract"
-                    .into()
-            )
+            Err("runtime witness v0 refuses probe browser_set_input_files outside the portable contract".into())
         );
     }
 
@@ -516,10 +500,7 @@ mod ordering_tests {
         );
         assert_eq!(
             unsorted_capabilities.validate(),
-            Err(
-                "runtime witness probe get_screen_size capabilities must be sorted and unique"
-                    .into()
-            )
+            Err("runtime witness probe get_screen_size capabilities must be sorted and unique".into())
         );
     }
 }

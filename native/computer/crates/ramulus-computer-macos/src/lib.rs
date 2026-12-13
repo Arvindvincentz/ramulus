@@ -149,13 +149,7 @@ pub fn register_tools_with_cursor(
     host_owns_permission_ux: bool,
     host_bundle_id: Option<String>,
 ) -> ToolRegistry {
-    register_tools_with_cursor_and_provider(
-        None,
-        cfg,
-        compat,
-        host_owns_permission_ux,
-        host_bundle_id,
-    )
+    register_tools_with_cursor_and_provider(None, cfg, compat, host_owns_permission_ux, host_bundle_id)
 }
 
 /// Register all macOS tools with a constructor-installed protected host.

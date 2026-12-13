@@ -24,11 +24,15 @@ impl Tool for GetScreenSizeTool {
             name: "get_screen_size".into(),
             description: "Return the size of the main display in physical pixels plus its display \
                 scale factor. On Windows, screenshots and pixel clicks use this same physical-pixel \
-                coordinate space. Requires no special permissions.".into(),
+                coordinate space. Requires no special permissions."
+                .into(),
             input_schema: json!({"type":"object","properties":{
                 "session": ramulus_computer_core::tool_schema::session_schema()
             },"additionalProperties":false}),
-            read_only: true, destructive: false, idempotent: true, open_world: false,
+            read_only: true,
+            destructive: false,
+            idempotent: true,
+            open_world: false,
         })
     }
     async fn invoke(&self, args: Value) -> ToolResult {

@@ -66,14 +66,8 @@ mod tests {
 
     #[test]
     fn valid_values_are_honored() {
-        assert_eq!(
-            key_gap_from_raw(Some("4"), DEFAULT),
-            Duration::from_millis(4)
-        );
-        assert_eq!(
-            key_gap_from_raw(Some(" 20\n"), DEFAULT),
-            Duration::from_millis(20)
-        );
+        assert_eq!(key_gap_from_raw(Some("4"), DEFAULT), Duration::from_millis(4));
+        assert_eq!(key_gap_from_raw(Some(" 20\n"), DEFAULT), Duration::from_millis(20));
     }
 
     #[test]
@@ -88,9 +82,6 @@ mod tests {
         assert_eq!(key_gap_from_raw(Some("0"), DEFAULT), MIN_KEY_GAP);
         assert_eq!(key_gap_from_raw(Some("1"), DEFAULT), MIN_KEY_GAP);
         assert_eq!(key_gap_from_raw(Some("60000"), DEFAULT), MAX_KEY_GAP);
-        assert_eq!(
-            key_gap_from_raw(Some(&u64::MAX.to_string()), DEFAULT),
-            MAX_KEY_GAP
-        );
+        assert_eq!(key_gap_from_raw(Some(&u64::MAX.to_string()), DEFAULT), MAX_KEY_GAP);
     }
 }

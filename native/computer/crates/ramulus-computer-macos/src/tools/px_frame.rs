@@ -118,17 +118,14 @@ pub fn resolve_window_px_frame(window_id: u32) -> Result<WindowPxFrame, PxFrameE
         .ok_or(PxFrameError::WindowNotFound { window_id })?;
     // A window-local point is meaningful only when the current capture proves
     // the same frame and scale. Never guess 1× on capture failure.
-    let png = crate::capture::screenshot_window_bytes(window_id).map_err(|e| {
-        PxFrameError::CaptureUnavailable {
-            window_id,
-            reason: e.to_string(),
-        }
+    let png = crate::capture::screenshot_window_bytes(window_id).map_err(|e| PxFrameError::CaptureUnavailable {
+        window_id,
+        reason: e.to_string(),
     })?;
-    let (pw, ph) =
-        crate::capture::png_dimensions(&png).map_err(|e| PxFrameError::CaptureUnavailable {
-            window_id,
-            reason: e.to_string(),
-        })?;
+    let (pw, ph) = crate::capture::png_dimensions(&png).map_err(|e| PxFrameError::CaptureUnavailable {
+        window_id,
+        reason: e.to_string(),
+    })?;
     let scale = validate_capture_frame(window_id, &bounds, pw, ph)?;
     Ok(WindowPxFrame { bounds, scale })
 }
@@ -230,10 +227,7 @@ fn resolve_live_input_frame(pid: i32, window_id: u32) -> Result<WindowPxFrame, T
     let (_, bounds) = crate::windows::window_input_geometry(window_id)
         .filter(|(owner, bounds)| *owner == pid && bounds.width > 0.0 && bounds.height > 0.0)
         .ok_or_else(|| refusal(&PxFrameError::WindowNotFound { window_id }))?;
-    let scale = crate::display_backing_scale_at(
-        bounds.x + bounds.width * 0.5,
-        bounds.y + bounds.height * 0.5,
-    );
+    let scale = crate::display_backing_scale_at(bounds.x + bounds.width * 0.5, bounds.y + bounds.height * 0.5);
     Ok(WindowPxFrame { bounds, scale })
 }
 
@@ -341,10 +335,7 @@ mod tests {
         assert_eq!(structured["code"], "px_window_not_found");
         assert_eq!(structured["window_id"], 67340);
         assert!(
-            structured["suggestion"]
-                .as_str()
-                .unwrap()
-                .contains("list_windows"),
+            structured["suggestion"].as_str().unwrap().contains("list_windows"),
             "the refusal must name the retry path"
         );
     }

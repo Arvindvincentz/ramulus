@@ -21,13 +21,7 @@ fn runtime() -> &'static tokio::runtime::Runtime {
     })
 }
 
-pub(super) fn call(
-    destination: &str,
-    path: &str,
-    method: &str,
-    args: &[String],
-    deadline: Instant,
-) -> Option<String> {
+pub(super) fn call(destination: &str, path: &str, method: &str, args: &[String], deadline: Instant) -> Option<String> {
     let timeout = deadline.saturating_duration_since(Instant::now());
     if timeout.is_zero() {
         return None;
@@ -42,11 +36,7 @@ pub(super) fn call(
             let connection = {
                 let mut shared = CONNECTION.lock().await;
                 if shared.is_none() {
-                    *shared = Some(
-                        Connection::session()
-                            .await
-                            .map_err(|_| Failure::Transport)?,
-                    );
+                    *shared = Some(Connection::session().await.map_err(|_| Failure::Transport)?);
                 }
                 shared.as_ref().ok_or(Failure::Transport)?.clone()
             };
@@ -135,22 +125,17 @@ async fn invoke(
     let body = reply.body();
     let decoded = match member {
         "GetRects" => body.deserialize::<String>().ok(),
-        "GetNameOwner" | "Capture" | "CaptureWindow" => body
-            .deserialize::<String>()
-            .ok()
-            .map(|value| format!("('{value}',)")),
-        "GetVersion" | "GetConnectionUnixProcessID" | "GetConnectionUnixUser" => body
-            .deserialize::<u32>()
-            .ok()
-            .map(|value| format!("(uint32 {value},)")),
+        "GetNameOwner" | "Capture" | "CaptureWindow" => {
+            body.deserialize::<String>().ok().map(|value| format!("('{value}',)"))
+        }
+        "GetVersion" | "GetConnectionUnixProcessID" | "GetConnectionUnixUser" => {
+            body.deserialize::<u32>().ok().map(|value| format!("(uint32 {value},)"))
+        }
         "CaptureWindowPreview" => body
             .deserialize::<(String, u32, u32)>()
             .ok()
             .map(|(png, width, height)| format!("('{png}', uint32 {width}, uint32 {height})")),
-        "Activate" => body
-            .deserialize::<bool>()
-            .ok()
-            .map(|value| format!("({value},)")),
+        "Activate" => body.deserialize::<bool>().ok().map(|value| format!("({value},)")),
         _ => body.deserialize::<()>().ok().map(|()| "()".into()),
     };
     decoded.ok_or(Failure::Reply)
@@ -188,18 +173,11 @@ mod tests {
         }
         fn capture_window(&self, id: u32, pid: u32) -> zbus::fdo::Result<String> {
             if id != 7 || pid != 42 {
-                return Err(zbus::fdo::Error::Failed(
-                    "Target window is unavailable".into(),
-                ));
+                return Err(zbus::fdo::Error::Failed("Target window is unavailable".into()));
             }
             Ok("cG5n".into())
         }
-        fn capture_window_preview(
-            &self,
-            id: u32,
-            pid: u32,
-            max: u32,
-        ) -> zbus::fdo::Result<(String, u32, u32)> {
+        fn capture_window_preview(&self, id: u32, pid: u32, max: u32) -> zbus::fdo::Result<(String, u32, u32)> {
             if id != 7 || pid != 42 || max != 800 {
                 return Err(zbus::fdo::Error::InvalidArgs("wrong target".into()));
             }
@@ -208,13 +186,7 @@ mod tests {
         fn activate(&self, id: u32) -> bool {
             id == 7
         }
-        fn set_cursor_state(
-            &self,
-            action: &str,
-            delivery: &str,
-            target: &str,
-            active: bool,
-        ) -> zbus::fdo::Result<()> {
+        fn set_cursor_state(&self, action: &str, delivery: &str, target: &str, active: bool) -> zbus::fdo::Result<()> {
             if (action, delivery, target, active) != ("observe", "", "window", false) {
                 return Err(zbus::fdo::Error::InvalidArgs("wrong state".into()));
             }
@@ -286,10 +258,7 @@ mod tests {
         };
         // One connection serves repeated calls.
         for _ in 0..3 {
-            assert_eq!(
-                call("GetVersion", vec![]).await.as_deref(),
-                Ok("(uint32 10,)")
-            );
+            assert_eq!(call("GetVersion", vec![]).await.as_deref(), Ok("(uint32 10,)"));
             // GetRects is the raw JSON, so punctuation in one title no longer
             // hides every window from the parsers.
             let rects = call("GetRects", vec![]).await.unwrap();
@@ -297,27 +266,19 @@ mod tests {
             let windows = super::super::parse_windows(&rects, None).unwrap();
             assert_eq!(windows.len(), 2);
             assert_eq!(windows[0].title, "Tomorrow's \"plan\" C:\\ 1\n2 飞书");
-            assert_eq!(
-                super::super::parse_window_origin(&rects, 42, 7),
-                Some((14, 12))
-            );
+            assert_eq!(super::super::parse_window_origin(&rects, 42, 7), Some((14, 12)));
             let raw = call("Capture", vec![]).await.unwrap();
             assert_eq!(raw, "('cG5n',)");
             assert_eq!(super::super::decode_capture(&raw), Some(b"png".to_vec()));
         }
         assert_eq!(
-            call("CaptureWindow", vec!["7".into(), "42".into()])
-                .await
-                .as_deref(),
+            call("CaptureWindow", vec!["7".into(), "42".into()]).await.as_deref(),
             Ok("('cG5n',)")
         );
         assert_eq!(
-            call(
-                "CaptureWindowPreview",
-                vec!["7".into(), "42".into(), "800".into()]
-            )
-            .await
-            .as_deref(),
+            call("CaptureWindowPreview", vec!["7".into(), "42".into(), "800".into()])
+                .await
+                .as_deref(),
             Ok("('cG5n', uint32 1600, uint32 900)")
         );
         // The helper refusing another process's window is an error reply.
@@ -325,14 +286,8 @@ mod tests {
             call("CaptureWindow", vec!["7".into(), "43".into()]).await,
             Err(Failure::Reply)
         );
-        assert_eq!(
-            call("Activate", vec!["7".into()]).await.as_deref(),
-            Ok("(true,)")
-        );
-        assert_eq!(
-            call("Activate", vec!["8".into()]).await.as_deref(),
-            Ok("(false,)")
-        );
+        assert_eq!(call("Activate", vec!["7".into()]).await.as_deref(), Ok("(true,)"));
+        assert_eq!(call("Activate", vec!["8".into()]).await.as_deref(), Ok("(false,)"));
         assert_eq!(
             call(
                 "SetCursorState",
@@ -352,15 +307,9 @@ mod tests {
             .await,
             Err(Failure::Reply)
         );
-        assert_eq!(
-            call("Activate", vec!["-1".into()]).await,
-            Err(Failure::Reply)
-        );
+        assert_eq!(call("Activate", vec!["-1".into()]).await, Err(Failure::Reply));
         assert_eq!(call("NoSuchMethod", vec![]).await, Err(Failure::Reply));
-        assert_eq!(
-            call("GetVersion", vec![]).await.as_deref(),
-            Ok("(uint32 10,)")
-        );
+        assert_eq!(call("GetVersion", vec![]).await.as_deref(), Ok("(uint32 10,)"));
         drop(service);
     }
 }

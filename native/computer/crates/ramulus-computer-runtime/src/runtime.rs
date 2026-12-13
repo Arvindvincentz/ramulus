@@ -14,8 +14,7 @@ use ramulus_computer_core::{
     recording::StopBy,
     session_authorization::{
         AuthenticatedActionConnection, DelegatedSessionRequest, EffectiveAuthorizationContext,
-        SessionAuthorizationError, SessionAuthorizationRegistry, SessionModeCeiling,
-        TrustedHostLease,
+        SessionAuthorizationError, SessionAuthorizationRegistry, SessionModeCeiling, TrustedHostLease,
     },
     session_manifest::SessionManifest,
     tool::ToolRegistry,
@@ -37,9 +36,7 @@ pub(crate) static TEST_RUNTIME_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub(crate) enum RuntimeCreateError {
     #[allow(dead_code)]
-    #[error(
-        "runtime_already_exists: one direct Cua Driver runtime is already active in this process"
-    )]
+    #[error("runtime_already_exists: one direct Cua Driver runtime is already active in this process")]
     AlreadyExists,
     #[error("invalid runtime authorization configuration: {0}")]
     Authorization(String),
@@ -56,10 +53,7 @@ pub(crate) struct RuntimeOptions {
     pub host_owns_permission_ux: bool,
     pub host_bundle_id: Option<String>,
     pub compatibility_mode: bool,
-    #[cfg_attr(
-        not(all(target_os = "linux", not(target_env = "musl"))),
-        allow(dead_code)
-    )]
+    #[cfg_attr(not(all(target_os = "linux", not(target_env = "musl"))), allow(dead_code))]
     pub prepare_desktop_environment: bool,
     pub register_host_tools: Option<fn(&mut ToolRegistry)>,
     pub authorization_ceiling: Option<SessionModeCeiling>,
@@ -97,10 +91,7 @@ impl RuntimeOptions {
     ) -> Self {
         Self {
             authorization_ceiling: Some(authorization_ceiling),
-            compatibility_authorization: Some((
-                compatibility_permission_mode,
-                compatibility_manifest,
-            )),
+            compatibility_authorization: Some((compatibility_permission_mode, compatibility_manifest)),
             ..Self::embedded(compatibility_mode)
         }
     }
@@ -132,25 +123,13 @@ impl RuntimeSession {
             .is_some_and(|session| session != self.public_session)
         {
             return Some(permission_denied_result(
-                "public session substitution does not match the bound authorization context"
-                    .to_owned(),
+                "public session substitution does not match the bound authorization context".to_owned(),
             ));
         }
-        arguments.insert(
-            "session".to_owned(),
-            Value::String(self.public_session.clone()),
-        );
-        let result = self
-            .runtime
-            .invoke_with_context(name, args, self.context.clone())
-            .await;
-        if name == "end_session"
-            && result
-                .as_ref()
-                .is_some_and(|result| result.is_error != Some(true))
-        {
-            self.authorization_registry
-                .revoke_connection(&self.connection);
+        arguments.insert("session".to_owned(), Value::String(self.public_session.clone()));
+        let result = self.runtime.invoke_with_context(name, args, self.context.clone()).await;
+        if name == "end_session" && result.as_ref().is_some_and(|result| result.is_error != Some(true)) {
+            self.authorization_registry.revoke_connection(&self.connection);
         }
         result
     }
@@ -158,8 +137,7 @@ impl RuntimeSession {
 
 impl Drop for RuntimeSession {
     fn drop(&mut self) {
-        self.authorization_registry
-            .revoke_connection(&self.connection);
+        self.authorization_registry.revoke_connection(&self.connection);
         self.authorization_registry.revoke_host(&self.host);
     }
 }
@@ -216,8 +194,7 @@ impl DriverRuntime {
         }
         let authorization_registry = Arc::new(match options.authorization_ceiling.clone() {
             Some(ceiling) => SessionAuthorizationRegistry::with_ceiling(ceiling),
-            None => SessionAuthorizationRegistry::process()
-                .map_err(RuntimeCreateError::Authorization)?,
+            None => SessionAuthorizationRegistry::process().map_err(RuntimeCreateError::Authorization)?,
         });
         let compatibility_context = match options.compatibility_authorization.clone() {
             Some((mode, manifest)) => authorization_registry
@@ -242,8 +219,7 @@ impl DriverRuntime {
             lifecycle_maintenance: Mutex::new(None),
             activity_observer: options.activity_observer.clone(),
         });
-        *runtime.lifecycle_maintenance.lock().unwrap() =
-            Some(spawn_lifecycle_maintenance(&runtime));
+        *runtime.lifecycle_maintenance.lock().unwrap() = Some(spawn_lifecycle_maintenance(&runtime));
         Ok(runtime)
     }
 
@@ -263,12 +239,9 @@ impl DriverRuntime {
         } else {
             (Admission::AwaitingPermissions, Admission::Open)
         };
-        let _ = self.admission.compare_exchange(
-            from as u8,
-            to as u8,
-            Ordering::AcqRel,
-            Ordering::Acquire,
-        );
+        let _ = self
+            .admission
+            .compare_exchange(from as u8, to as u8, Ordering::AcqRel, Ordering::Acquire);
     }
 
     /// The refusal every tool call gets while the permission gate is pending.
@@ -283,23 +256,15 @@ impl DriverRuntime {
     }
 
     pub(crate) async fn shutdown(&self) {
-        self.admission
-            .store(Admission::Closed as u8, Ordering::Release);
+        self.admission.store(Admission::Closed as u8, Ordering::Release);
         let _drained = self.lifecycle.write().await;
         self.stop_lifecycle_maintenance();
         self.authorization_registry.revoke_all();
-        let runtime_prefix = format!(
-            "__cua_runtime_{}:",
-            self.compatibility_context.runtime_scope_key()
-        );
+        let runtime_prefix = format!("__cua_runtime_{}:", self.compatibility_context.runtime_scope_key());
         ramulus_computer_core::session::revoke_sessions_with_prefix(&runtime_prefix);
         ramulus_computer_core::session::forget_ended_sessions_with_prefix(&runtime_prefix);
-        ramulus_computer_core::session::forget_suspended_runtime_scope(
-            &self.compatibility_context.runtime_scope_key(),
-        );
-        ramulus_computer_core::snapshot_store::retire_runtime_scope(
-            &self.compatibility_context.runtime_scope_key(),
-        );
+        ramulus_computer_core::session::forget_suspended_runtime_scope(&self.compatibility_context.runtime_scope_key());
+        ramulus_computer_core::snapshot_store::retire_runtime_scope(&self.compatibility_context.runtime_scope_key());
         let recording = self.registry.recording.clone();
         let _ = tokio::task::spawn_blocking(move || recording.stop(StopBy::Anyone)).await;
     }
@@ -330,20 +295,10 @@ impl DriverRuntime {
             .await
     }
 
-    pub(crate) async fn invoke_from_trusted_adapter(
-        &self,
-        name: &str,
-        mut args: Value,
-    ) -> Option<CoreToolResult> {
-        let evidence =
-            ramulus_computer_core::tool::TrustedInvocationEvidence::extract_from_adapter_args(&mut args);
-        self.invoke_with_context_and_evidence(
-            name,
-            args,
-            self.compatibility_context.clone(),
-            evidence,
-        )
-        .await
+    pub(crate) async fn invoke_from_trusted_adapter(&self, name: &str, mut args: Value) -> Option<CoreToolResult> {
+        let evidence = ramulus_computer_core::tool::TrustedInvocationEvidence::extract_from_adapter_args(&mut args);
+        self.invoke_with_context_and_evidence(name, args, self.compatibility_context.clone(), evidence)
+            .await
     }
 
     pub(crate) async fn invoke_from_trusted_adapter_with_native_window_pixels(
@@ -351,18 +306,10 @@ impl DriverRuntime {
         name: &str,
         mut args: Value,
     ) -> Option<CoreToolResult> {
-        let evidence =
-            ramulus_computer_core::tool::TrustedInvocationEvidence::extract_from_adapter_args(
-                &mut args,
-            )
+        let evidence = ramulus_computer_core::tool::TrustedInvocationEvidence::extract_from_adapter_args(&mut args)
             .with_native_window_pixels();
-        self.invoke_with_context_and_evidence(
-            name,
-            args,
-            self.compatibility_context.clone(),
-            evidence,
-        )
-        .await
+        self.invoke_with_context_and_evidence(name, args, self.compatibility_context.clone(), evidence)
+            .await
     }
 
     async fn invoke_with_context(
@@ -477,8 +424,7 @@ impl DriverRuntime {
             // `end_session` is a lifecycle boundary: do not report completion
             // until any recording owned by the session has finalized.
             let recording = self.registry.recording.clone();
-            let _ =
-                tokio::task::spawn_blocking(move || recording.stop(StopBy::Owner(&session))).await;
+            let _ = tokio::task::spawn_blocking(move || recording.stop(StopBy::Owner(&session))).await;
         }
         Some(result)
     }
@@ -495,11 +441,9 @@ impl DriverRuntime {
         let (host, connection) = self.authorization_registry.trusted_in_process_binding();
         self.authorization_registry
             .bind_delegated_session(&host, &connection, request)?;
-        let context = self.authorization_registry.resolve_delegated(
-            &connection,
-            &public_session,
-            &transport_session,
-        )?;
+        let context =
+            self.authorization_registry
+                .resolve_delegated(&connection, &public_session, &transport_session)?;
         Ok(Arc::new(RuntimeSession {
             runtime: self.clone(),
             authorization_registry: self.authorization_registry.clone(),
@@ -538,10 +482,7 @@ fn activity_lifecycle_event(
 
 impl Drop for DriverRuntime {
     fn drop(&mut self) {
-        let was_running = self
-            .admission
-            .swap(Admission::Closed as u8, Ordering::AcqRel)
-            != Admission::Closed as u8;
+        let was_running = self.admission.swap(Admission::Closed as u8, Ordering::AcqRel) != Admission::Closed as u8;
         self.stop_lifecycle_maintenance();
         self.authorization_registry.revoke_all();
         let runtime_scope = self.compatibility_context.runtime_scope_key();
@@ -601,10 +542,7 @@ fn spawn_lifecycle_maintenance(runtime: &Arc<DriverRuntime>) -> LifecycleMainten
         SESSION_IDLE_TTL_SECS_DEFAULT,
     ));
     let thread = std::thread::spawn(move || loop {
-        if shutdown_rx
-            .recv_timeout(std::time::Duration::from_secs(30))
-            .is_ok()
-        {
+        if shutdown_rx.recv_timeout(std::time::Duration::from_secs(30)).is_ok() {
             break;
         }
         let Some(runtime) = runtime.upgrade() else {
@@ -615,16 +553,10 @@ fn spawn_lifecycle_maintenance(runtime: &Arc<DriverRuntime>) -> LifecycleMainten
         }
         let ended = ramulus_computer_core::session::evict_idle_with_prefix(
             session_ttl,
-            &format!(
-                "__cua_runtime_{}:",
-                runtime.compatibility_context.runtime_scope_key()
-            ),
+            &format!("__cua_runtime_{}:", runtime.compatibility_context.runtime_scope_key()),
         );
         if !ended.is_empty() {
-            tracing::info!(
-                count = ended.len(),
-                "idle-TTL reclaimed runtime-owned sessions"
-            );
+            tracing::info!(count = ended.len(), "idle-TTL reclaimed runtime-owned sessions");
         }
         let idle = now_unix_secs().saturating_sub(runtime.last_activity.load(Ordering::Relaxed));
         if idle < recording_ttl {
@@ -632,10 +564,7 @@ fn spawn_lifecycle_maintenance(runtime: &Arc<DriverRuntime>) -> LifecycleMainten
         }
         if let Some(generation) = runtime.registry.recording.current_state().generation {
             tracing::warn!("recording idle {idle}s ≥ {recording_ttl}s TTL; auto-stopping");
-            let _ = runtime
-                .registry
-                .recording
-                .stop(StopBy::Generation(generation));
+            let _ = runtime.registry.recording.stop(StopBy::Generation(generation));
         }
     });
     LifecycleMaintenance { shutdown, thread }
@@ -696,17 +625,15 @@ fn build_registry(options: &RuntimeOptions) -> ToolRegistry {
         register_host_tools(&mut registry);
     }
     let recording = Arc::downgrade(&registry.recording);
-    let recording_session_end = ramulus_computer_core::session::register_scoped_fallible_session_end_hook(
-        "recording",
-        move |session| {
+    let recording_session_end =
+        ramulus_computer_core::session::register_scoped_fallible_session_end_hook("recording", move |session| {
             let Some(recording) = recording.upgrade() else {
                 return Ok(());
             };
             recording
                 .stop(StopBy::Owner(session))
                 .map_err(|error| error.to_string())
-        },
-    );
+        });
     registry.retain_session_end_hook(recording_session_end);
     registry
 }
@@ -729,9 +656,7 @@ fn configure_linux_runtime(prepare_desktop_environment: bool) {
 mod tests {
     use super::*;
     use async_trait::async_trait;
-    use ramulus_computer_core::consent::{
-        ConsentAction, ConsentRequest, ProtectedConsentProvider, ProviderDecision,
-    };
+    use ramulus_computer_core::consent::{ConsentAction, ConsentRequest, ProtectedConsentProvider, ProviderDecision};
     use std::time::Duration;
 
     struct TestProtectedHost;
@@ -742,10 +667,7 @@ mod tests {
             "test.runtime-protected-host"
         }
 
-        async fn request_consent(
-            &self,
-            request: &ConsentRequest,
-        ) -> Result<ProviderDecision, String> {
+        async fn request_consent(&self, request: &ConsentRequest) -> Result<ProviderDecision, String> {
             Ok(ProviderDecision {
                 action: ConsentAction::Accept,
                 request_digest: request.request_digest.clone(),
@@ -761,8 +683,7 @@ mod tests {
             Duration::from_secs(30),
         )
         .unwrap();
-        let mut options =
-            RuntimeOptions::embedded_with_ceiling(false, ceiling, PermissionMode::Standard, None);
+        let mut options = RuntimeOptions::embedded_with_ceiling(false, ceiling, PermissionMode::Standard, None);
         options.authorization_host = Some(Arc::new(TestProtectedHost));
         options
     }
@@ -796,10 +717,7 @@ mod tests {
         let runtime = DriverRuntime::create(standard_options()).unwrap();
         let public = "runtime-activity-refresh";
         let internal = runtime.compatibility_context.runtime_session_key(public);
-        let prefix = format!(
-            "__cua_runtime_{}:",
-            runtime.compatibility_context.runtime_scope_key()
-        );
+        let prefix = format!("__cua_runtime_{}:", runtime.compatibility_context.runtime_scope_key());
 
         runtime
             .invoke(
@@ -812,21 +730,18 @@ mod tests {
         assert!(!ramulus_computer_core::session::has_session_activity(public));
 
         std::thread::sleep(Duration::from_millis(20));
-        let idle_before_refresh =
-            ramulus_computer_core::session::session_idle_duration(&internal).unwrap();
+        let idle_before_refresh = ramulus_computer_core::session::session_idle_duration(&internal).unwrap();
         runtime
             .invoke("start_session", serde_json::json!({"session": public}))
             .await
             .unwrap();
-        let idle_after_refresh =
-            ramulus_computer_core::session::session_idle_duration(&internal).unwrap();
+        let idle_after_refresh = ramulus_computer_core::session::session_idle_duration(&internal).unwrap();
         assert!(
             idle_after_refresh < idle_before_refresh,
             "authorized traffic must reset the private idle clock: before={idle_before_refresh:?} after={idle_after_refresh:?} ended={}",
             ramulus_computer_core::session::is_session_ended(&internal)
         );
-        let evicted =
-            ramulus_computer_core::session::evict_idle_with_prefix(idle_before_refresh, &prefix);
+        let evicted = ramulus_computer_core::session::evict_idle_with_prefix(idle_before_refresh, &prefix);
         assert!(
             !evicted.contains(&internal),
             "continuous authorized traffic must refresh the private idle clock"
@@ -841,10 +756,7 @@ mod tests {
         let runtime = DriverRuntime::create(standard_options()).unwrap();
         let public = "runtime-recording-idle";
         let internal = runtime.compatibility_context.runtime_session_key(public);
-        let prefix = format!(
-            "__cua_runtime_{}:",
-            runtime.compatibility_context.runtime_scope_key()
-        );
+        let prefix = format!("__cua_runtime_{}:", runtime.compatibility_context.runtime_scope_key());
         runtime
             .invoke(
                 "start_session",
@@ -911,25 +823,16 @@ mod tests {
             })
             .unwrap();
 
-        let started = session
-            .invoke("start_session", serde_json::json!({}))
-            .await
-            .unwrap();
+        let started = session.invoke("start_session", serde_json::json!({})).await.unwrap();
         assert_ne!(started.is_error, Some(true));
-        let runtime_prefix = format!(
-            "__cua_runtime_{}:",
-            runtime.compatibility_context.runtime_scope_key()
-        );
+        let runtime_prefix = format!("__cua_runtime_{}:", runtime.compatibility_context.runtime_scope_key());
         let started_sessions = ramulus_computer_core::session::list_session_snapshots_with_prefix(
             &runtime_prefix,
             Duration::from_secs(300),
         );
         assert_eq!(started_sessions.len(), 1, "{started_sessions:?}");
 
-        let first_end = session
-            .invoke("end_session", serde_json::json!({}))
-            .await
-            .unwrap();
+        let first_end = session.invoke("end_session", serde_json::json!({})).await.unwrap();
         assert_eq!(
             first_end.is_error,
             Some(true),
@@ -938,17 +841,11 @@ mod tests {
         );
         assert_eq!(attempts.load(Ordering::SeqCst), 1);
 
-        let retried_end = session
-            .invoke("end_session", serde_json::json!({}))
-            .await
-            .unwrap();
+        let retried_end = session.invoke("end_session", serde_json::json!({})).await.unwrap();
         assert_ne!(retried_end.is_error, Some(true));
         assert_eq!(attempts.load(Ordering::SeqCst), 2);
 
-        let after_end = session
-            .invoke("health_report", serde_json::json!({}))
-            .await
-            .unwrap();
+        let after_end = session.invoke("health_report", serde_json::json!({})).await.unwrap();
         assert_eq!(
             after_end
                 .structured_content
@@ -983,10 +880,7 @@ mod tests {
         runtime.shutdown().await;
         runtime.set_awaiting_permissions(false);
         assert!(!runtime.is_running());
-        assert!(runtime
-            .invoke("get_config", serde_json::json!({}))
-            .await
-            .is_none());
+        assert!(runtime.invoke("get_config", serde_json::json!({})).await.is_none());
     }
 
     #[tokio::test]

@@ -22,11 +22,7 @@ pub fn default_config_path() -> Option<std::path::PathBuf> {
 
 /// Read a single key from the in-memory daemon config store.
 pub fn read_config_value(key: &str) -> Option<Value> {
-    store()
-        .read()
-        .unwrap_or_else(|p| p.into_inner())
-        .get(key)
-        .cloned()
+    store().read().unwrap_or_else(|p| p.into_inner()).get(key).cloned()
 }
 
 /// Store a single `key`/`value` in the in-memory daemon config store.
@@ -40,10 +36,7 @@ pub fn write_config_key(key: &str, value: Value) -> Result<(), String> {
 
 /// Remove a key from the in-memory daemon config store.
 pub fn remove_config_key(key: &str) {
-    store()
-        .write()
-        .unwrap_or_else(|p| p.into_inner())
-        .remove(key);
+    store().write().unwrap_or_else(|p| p.into_inner()).remove(key);
 }
 
 /// Snapshot all current in-memory configuration keys.

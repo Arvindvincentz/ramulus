@@ -13,19 +13,19 @@ use std::time::Duration;
 use async_trait::async_trait;
 use ramulus_computer_core::browser::managed_policy::policy_forces_extensions;
 use ramulus_computer_core::browser::platform::{
-    select_isolated_browser_executable, BrowserConsentOutcome, BrowserConsentRequest,
-    BrowserPlatform, BrowserVisualAction, BrowserVisualActionKind, ExistingProfileSetupOutcome,
-    ExistingProfileSetupRequest, PrepareAction, PrepareOutcome, PrepareRequest,
+    select_isolated_browser_executable, BrowserConsentOutcome, BrowserConsentRequest, BrowserPlatform,
+    BrowserVisualAction, BrowserVisualActionKind, ExistingProfileSetupOutcome, ExistingProfileSetupRequest,
+    PrepareAction, PrepareOutcome, PrepareRequest,
 };
 use ramulus_computer_core::browser::refusal::{BrowserRefusal, BrowserRefusalCode};
 use ramulus_computer_core::browser::types::{
-    BrowserClassification, BrowserEngineFamily, BrowserProcessRole, BrowserProduct,
-    EndpointOwnershipMethod, EndpointOwnershipProof, EndpointTransport, NativeOwnershipMethod,
-    NativeOwnershipProof, NativeWindowInfo, OwnedEndpoint, ProcessFingerprint, Rect,
+    BrowserClassification, BrowserEngineFamily, BrowserProcessRole, BrowserProduct, EndpointOwnershipMethod,
+    EndpointOwnershipProof, EndpointTransport, NativeOwnershipMethod, NativeOwnershipProof, NativeWindowInfo,
+    OwnedEndpoint, ProcessFingerprint, Rect,
 };
 use ramulus_computer_core::browser::{
-    existing_profile_setup_descriptor, fetch_json_version_ws_url, is_electron_app_layout,
-    is_firefox, loopback_websocket_port, parse_devtools_active_port, BrowserCursorTracker,
+    existing_profile_setup_descriptor, fetch_json_version_ws_url, is_electron_app_layout, is_firefox,
+    loopback_websocket_port, parse_devtools_active_port, BrowserCursorTracker,
 };
 
 pub struct LinuxBrowserPlatform {
@@ -50,12 +50,10 @@ impl Default for LinuxBrowserPlatform {
 
 async fn x11_native_window(pid: i64, window_id: u64) -> Option<(NativeWindowInfo, bool)> {
     let pid_u32 = u32::try_from(pid).ok()?;
-    tokio::task::spawn_blocking(move || {
-        select_x11_window(pid, window_id, crate::x11::list_windows(Some(pid_u32)))
-    })
-    .await
-    .ok()
-    .flatten()
+    tokio::task::spawn_blocking(move || select_x11_window(pid, window_id, crate::x11::list_windows(Some(pid_u32))))
+        .await
+        .ok()
+        .flatten()
 }
 
 fn select_x11_window(
@@ -82,10 +80,7 @@ fn select_x11_window(
             ownership: NativeOwnershipProof {
                 method: NativeOwnershipMethod::PlatformAttested,
                 owner_pid: pid,
-                detail: Some(
-                    "X11 _NET_WM_PID corroborated independently by the owned endpoint pid"
-                        .to_owned(),
-                ),
+                detail: Some("X11 _NET_WM_PID corroborated independently by the owned endpoint pid".to_owned()),
             },
         },
         only,
@@ -96,11 +91,7 @@ fn hyprland_identity_matches(pid: u32, window_id: u64, owner_pid: u32, address: 
     pid != 0 && window_id != 0 && owner_pid == pid && address == window_id
 }
 
-fn hyprland_is_only_owned_window(
-    pid: u32,
-    window_id: u64,
-    identities: impl IntoIterator<Item = (u32, u64)>,
-) -> bool {
+fn hyprland_is_only_owned_window(pid: u32, window_id: u64, identities: impl IntoIterator<Item = (u32, u64)>) -> bool {
     let mut owned = identities.into_iter().filter(|(owner, _)| *owner == pid);
     let Some((owner, address)) = owned.next() else {
         return false;
@@ -132,8 +123,8 @@ fn run_existing_profile_cleanup<T: Send + 'static>(
 pub(crate) fn is_chromium_identity(name: &str) -> bool {
     let name = name.to_ascii_lowercase();
     let products = [
-        "chrome", "chromium", "electron", "brave", "edge", "msedge", "vivaldi", "opera", "arc",
-        "thorium", "iridium", "yandex",
+        "chrome", "chromium", "electron", "brave", "edge", "msedge", "vivaldi", "opera", "arc", "thorium", "iridium",
+        "yandex",
     ];
     name.split(|ch: char| !ch.is_ascii_alphanumeric())
         .any(|token| products.contains(&token))
@@ -201,8 +192,7 @@ fn root_owned_path(path: &std::path::Path) -> bool {
         let Ok(metadata) = std::fs::symlink_metadata(path) else {
             return false;
         };
-        if metadata.file_type().is_symlink() || metadata.uid() != 0 || metadata.mode() & 0o022 != 0
-        {
+        if metadata.file_type().is_symlink() || metadata.uid() != 0 || metadata.mode() & 0o022 != 0 {
             return false;
         }
         current = path.parent();
@@ -212,8 +202,7 @@ fn root_owned_path(path: &std::path::Path) -> bool {
 
 fn trusted_root_owned_installation(executable: &std::path::Path) -> bool {
     root_owned_path(executable)
-        && std::fs::metadata(executable)
-            .is_ok_and(|metadata| metadata.is_file() && metadata.mode() & 0o111 != 0)
+        && std::fs::metadata(executable).is_ok_and(|metadata| metadata.is_file() && metadata.mode() & 0o111 != 0)
 }
 
 /// The mandatory policy directories Chromium reads for `executable`'s
@@ -222,11 +211,7 @@ fn trusted_root_owned_installation(executable: &std::path::Path) -> bool {
 fn managed_policy_dirs(executable: &std::path::Path) -> &'static [&'static str] {
     match browser_product(&executable.to_string_lossy()) {
         BrowserProduct::GoogleChrome => &["/etc/opt/chrome/policies/managed"],
-        BrowserProduct::Chromium
-            if executable
-                .file_name()
-                .is_some_and(|name| name == "chromium-browser") =>
-        {
+        BrowserProduct::Chromium if executable.file_name().is_some_and(|name| name == "chromium-browser") => {
             &["/etc/chromium-browser/policies/managed"]
         }
         BrowserProduct::Chromium => &["/etc/chromium/policies/managed"],
@@ -247,10 +232,7 @@ fn managed_extension_policy_file<'a>(
         let mut files = std::fs::read_dir(dir)
             .ok()?
             .filter_map(|entry| Some(entry.ok()?.path()))
-            .filter(|path| {
-                path.extension()
-                    .is_some_and(|extension| extension == "json")
-            })
+            .filter(|path| path.extension().is_some_and(|extension| extension == "json"))
             .collect::<Vec<_>>();
         files.sort();
         files.into_iter().find(|file| {
@@ -265,13 +247,11 @@ fn managed_extension_policy_file<'a>(
 }
 
 fn process_role_for_pid(pid: i64, product: BrowserProduct) -> BrowserProcessRole {
-    let helper = std::fs::read(format!("/proc/{pid}/cmdline"))
-        .ok()
-        .is_some_and(|bytes| {
-            bytes.split(|byte| *byte == 0).any(|arg| {
-                arg.starts_with(b"--type=") && arg.get(7..).is_some_and(|kind| !kind.is_empty())
-            })
-        });
+    let helper = std::fs::read(format!("/proc/{pid}/cmdline")).ok().is_some_and(|bytes| {
+        bytes
+            .split(|byte| *byte == 0)
+            .any(|arg| arg.starts_with(b"--type=") && arg.get(7..).is_some_and(|kind| !kind.is_empty()))
+    });
     if helper {
         BrowserProcessRole::Helper
     } else if product == BrowserProduct::Electron {
@@ -305,10 +285,7 @@ fn parse_proc_net_loopback_listeners(text: &str) -> Vec<(u16, u64)> {
             if !loopback {
                 return None;
             }
-            Some((
-                u16::from_str_radix(port, 16).ok()?,
-                fields[9].parse::<u64>().ok()?,
-            ))
+            Some((u16::from_str_radix(port, 16).ok()?, fields[9].parse::<u64>().ok()?))
         })
         .collect()
 }
@@ -520,9 +497,7 @@ fn active_port_endpoint(pid: i64) -> Result<Option<OwnedEndpoint>, BrowserRefusa
             method: EndpointOwnershipMethod::DevtoolsActivePortsFile,
             owner_pid: pid,
             listener_pid: None,
-            detail: Some(
-                "exact /proc argv profile port file plus loopback socket inode owner".to_owned(),
-            ),
+            detail: Some("exact /proc argv profile port file plus loopback socket inode owner".to_owned()),
         },
     }))
 }
@@ -592,25 +567,14 @@ impl BrowserPlatform for LinuxBrowserPlatform {
             &action.cdp_target_id,
             action.tab_is_active,
         );
-        let cursor_enabled = self
-            .cursor_registry
-            .get_or_create(&action.session)
-            .config
-            .enabled;
+        let cursor_enabled = self.cursor_registry.get_or_create(&action.session).config.enabled;
         for (key, visible) in visibility_updates {
             let enabled = if key == action.session {
                 visible && cursor_enabled
             } else {
-                visible
-                    && self
-                        .cursor_registry
-                        .get(&key)
-                        .is_some_and(|state| state.config.enabled)
+                visible && self.cursor_registry.get(&key).is_some_and(|state| state.config.enabled)
             };
-            crate::overlay::send_command_for(
-                key,
-                ramulus_computer_overlay::OverlayCommand::SetEnabled(enabled),
-            );
+            crate::overlay::send_command_for(key, ramulus_computer_overlay::OverlayCommand::SetEnabled(enabled));
         }
         if !action.tab_is_active || !cursor_enabled {
             return;
@@ -666,9 +630,7 @@ impl BrowserPlatform for LinuxBrowserPlatform {
         })
         .await
         .ok()
-        .and_then(|(process, executable, electron_app)| {
-            process.map(|process| (process, executable, electron_app))
-        })
+        .and_then(|(process, executable, electron_app)| process.map(|process| (process, executable, electron_app)))
         .ok_or_else(|| {
             BrowserRefusal::new(
                 BrowserRefusalCode::BrowserBindingStale,
@@ -702,11 +664,7 @@ impl BrowserPlatform for LinuxBrowserPlatform {
         })
     }
 
-    async fn native_window(
-        &self,
-        pid: i64,
-        window_id: u64,
-    ) -> Result<NativeWindowInfo, BrowserRefusal> {
+    async fn native_window(&self, pid: i64, window_id: u64) -> Result<NativeWindowInfo, BrowserRefusal> {
         if let Some((window, _)) = x11_native_window(pid, window_id).await {
             return Ok(window);
         }
@@ -718,18 +676,17 @@ impl BrowserPlatform for LinuxBrowserPlatform {
         })?;
         if crate::desktop::desktop() != crate::desktop::Desktop::X11 {
             if crate::wayland::hyprland::is_session() {
-                let (window, bounds) = tokio::task::spawn_blocking(move || {
-                    crate::wayland::hyprland::browser_window(window_id)
-                })
-                .await
-                .ok()
-                .flatten()
-                .ok_or_else(|| {
-                    BrowserRefusal::new(
-                        BrowserRefusalCode::BrowserRouteUnavailable,
-                        "Hyprland could not attest the exact mapped browser window",
-                    )
-                })?;
+                let (window, bounds) =
+                    tokio::task::spawn_blocking(move || crate::wayland::hyprland::browser_window(window_id))
+                        .await
+                        .ok()
+                        .flatten()
+                        .ok_or_else(|| {
+                            BrowserRefusal::new(
+                                BrowserRefusalCode::BrowserRouteUnavailable,
+                                "Hyprland could not attest the exact mapped browser window",
+                            )
+                        })?;
                 if !hyprland_identity_matches(pid_u32, window_id, window.pid, window.address) {
                     return Err(BrowserRefusal::new(
                         BrowserRefusalCode::BrowserWrongTargetRefused,
@@ -762,18 +719,16 @@ impl BrowserPlatform for LinuxBrowserPlatform {
                 });
             }
             if crate::wayland::niri::is_session() {
-                let window = tokio::task::spawn_blocking(move || {
-                    crate::wayland::niri::window_for_id(window_id)
-                })
-                .await
-                .ok()
-                .and_then(Result::ok)
-                .ok_or_else(|| {
-                    BrowserRefusal::new(
-                        BrowserRefusalCode::BrowserRouteUnavailable,
-                        "niri could not attest the exact browser window",
-                    )
-                })?;
+                let window = tokio::task::spawn_blocking(move || crate::wayland::niri::window_for_id(window_id))
+                    .await
+                    .ok()
+                    .and_then(Result::ok)
+                    .ok_or_else(|| {
+                        BrowserRefusal::new(
+                            BrowserRefusalCode::BrowserRouteUnavailable,
+                            "niri could not attest the exact browser window",
+                        )
+                    })?;
                 if window.pid != Some(pid_u32) {
                     return Err(BrowserRefusal::new(
                         BrowserRefusalCode::BrowserWrongTargetRefused,
@@ -798,9 +753,7 @@ impl BrowserPlatform for LinuxBrowserPlatform {
                         ownership: NativeOwnershipProof {
                             method: NativeOwnershipMethod::WindowServerOwner,
                             owner_pid: pid,
-                            detail: Some(
-                                "authenticated niri IPC pid, window id, and placed rect".to_owned(),
-                            ),
+                            detail: Some("authenticated niri IPC pid, window id, and placed rect".to_owned()),
                         },
                     });
                 }
@@ -830,9 +783,7 @@ impl BrowserPlatform for LinuxBrowserPlatform {
                     },
                 });
             }
-            if let Some(window) =
-                crate::wayland::shell_helper::trusted_window_for_id(pid_u32, window_id)
-            {
+            if let Some(window) = crate::wayland::shell_helper::trusted_window_for_id(pid_u32, window_id) {
                 return Ok(NativeWindowInfo {
                     pid,
                     window_id,
@@ -848,8 +799,7 @@ impl BrowserPlatform for LinuxBrowserPlatform {
                         method: NativeOwnershipMethod::PlatformAttested,
                         owner_pid: pid,
                         detail: Some(
-                            "verified GNOME Shell helper owner, stable window id, pid, and frame rect"
-                                .to_owned(),
+                            "verified GNOME Shell helper owner, stable window id, pid, and frame rect".to_owned(),
                         ),
                     },
                 });
@@ -898,11 +848,7 @@ impl BrowserPlatform for LinuxBrowserPlatform {
         })
     }
 
-    async fn is_only_exact_native_window(
-        &self,
-        pid: i64,
-        window_id: u64,
-    ) -> Result<Option<bool>, BrowserRefusal> {
+    async fn is_only_exact_native_window(&self, pid: i64, window_id: u64) -> Result<Option<bool>, BrowserRefusal> {
         if let Some((_, only)) = x11_native_window(pid, window_id).await {
             return Ok(Some(only));
         }
@@ -929,9 +875,7 @@ impl BrowserPlatform for LinuxBrowserPlatform {
                 return Ok(Some(hyprland_is_only_owned_window(
                     pid_u32,
                     window_id,
-                    windows
-                        .into_iter()
-                        .map(|window| (window.pid, window.address)),
+                    windows.into_iter().map(|window| (window.pid, window.address)),
                 )));
             }
             if crate::wayland::niri::is_session() {
@@ -945,16 +889,11 @@ impl BrowserPlatform for LinuxBrowserPlatform {
                             "niri could not attest browser window cardinality",
                         )
                     })?;
-                let owned: Vec<_> = windows
-                    .iter()
-                    .filter(|window| window.pid == Some(pid_u32))
-                    .collect();
+                let owned: Vec<_> = windows.iter().filter(|window| window.pid == Some(pid_u32)).collect();
                 return Ok(Some(owned.len() == 1 && owned[0].id == window_id));
             }
             let Some(windows) = crate::wayland::sway_ipc::list_windows() else {
-                if let Some(owned) =
-                    crate::wayland::shell_helper::trusted_window_ids_for_pid(pid_u32)
-                {
+                if let Some(owned) = crate::wayland::shell_helper::trusted_window_ids_for_pid(pid_u32) {
                     return Ok(Some(owned.len() == 1 && owned[0] == window_id));
                 }
                 if crate::wayland::is_inject_mode() {
@@ -991,10 +930,7 @@ impl BrowserPlatform for LinuxBrowserPlatform {
         Ok(Some(false))
     }
 
-    async fn discover_owned_endpoint(
-        &self,
-        pid: i64,
-    ) -> Result<Option<OwnedEndpoint>, BrowserRefusal> {
+    async fn discover_owned_endpoint(&self, pid: i64) -> Result<Option<OwnedEndpoint>, BrowserRefusal> {
         let ports = tokio::task::spawn_blocking(move || loopback_ports_for_pid(pid))
             .await
             .map_err(|error| {
@@ -1021,10 +957,7 @@ impl BrowserPlatform for LinuxBrowserPlatform {
         Ok(None)
     }
 
-    async fn discover_existing_profile_endpoint(
-        &self,
-        pid: i64,
-    ) -> Result<Option<OwnedEndpoint>, BrowserRefusal> {
+    async fn discover_existing_profile_endpoint(&self, pid: i64) -> Result<Option<OwnedEndpoint>, BrowserRefusal> {
         if let Some(endpoint) = active_port_endpoint(pid)? {
             return Ok(Some(endpoint));
         }
@@ -1136,28 +1069,26 @@ impl BrowserPlatform for LinuxBrowserPlatform {
         // Wayland session with no compositor window list — that same proof fails
         // and setup refuses with a reason that names the cause.
         let window_id = request.window_id;
-        let listeners_before =
-            tokio::task::spawn_blocking(move || loopback_ports_for_pid(request.pid))
+        let listeners_before = tokio::task::spawn_blocking(move || loopback_ports_for_pid(request.pid))
+            .await
+            .map_err(|error| {
+                BrowserRefusal::new(
+                    BrowserRefusalCode::BrowserRouteUnavailable,
+                    format!("listener inspection task failed: {error}"),
+                )
+            })??;
+        let handle =
+            tokio::task::spawn_blocking(move || crate::browser_setup_ui::enable(pid_u32, window_id, descriptor))
                 .await
                 .map_err(|error| {
                     BrowserRefusal::new(
                         BrowserRefusalCode::BrowserRouteUnavailable,
-                        format!("listener inspection task failed: {error}"),
+                        format!(
+                            "could not inspect {}'s remote-debugging setup UI: {error}",
+                            descriptor.product_name
+                        ),
                     )
                 })??;
-        let handle = tokio::task::spawn_blocking(move || {
-            crate::browser_setup_ui::enable(pid_u32, window_id, descriptor)
-        })
-        .await
-        .map_err(|error| {
-            BrowserRefusal::new(
-                BrowserRefusalCode::BrowserRouteUnavailable,
-                format!(
-                    "could not inspect {}'s remote-debugging setup UI: {error}",
-                    descriptor.product_name
-                ),
-            )
-        })??;
         let opened_setup_page = handle.opened_setup_page;
         let enabled_remote_debugging = handle.enabled_remote_debugging;
         let focused_setup_address_field = handle.focused_setup_address_field;
@@ -1171,11 +1102,7 @@ impl BrowserPlatform for LinuxBrowserPlatform {
                 Ok(None) => {}
                 Err(error) => break Err(error),
             }
-            let ports = match tokio::task::spawn_blocking(move || {
-                loopback_ports_for_pid(request.pid)
-            })
-            .await
-            {
+            let ports = match tokio::task::spawn_blocking(move || loopback_ports_for_pid(request.pid)).await {
                 Ok(Ok(ports)) => ports,
                 Ok(Err(error)) => break Err(error),
                 Err(error) => {
@@ -1268,10 +1195,7 @@ impl BrowserPlatform for LinuxBrowserPlatform {
             // that would activate it, so this path could never succeed. Keep the
             // preference, close the temporary tab, and tell the caller the one
             // thing it needs to do. The profile is armed, not broken.
-            Err(error)
-                if enabled_remote_debugging
-                    && error.code == BrowserRefusalCode::BrowserRequiresSetup =>
-            {
+            Err(error) if enabled_remote_debugging && error.code == BrowserRefusalCode::BrowserRequiresSetup => {
                 let closed = tokio::task::spawn_blocking(move || handle.close_for_success())
                     .await
                     .map_err(|join_error| {
@@ -1340,29 +1264,21 @@ impl BrowserPlatform for LinuxBrowserPlatform {
                 "the approved browser pid is outside the Linux process-id range",
             )
         })?;
-        tokio::task::spawn_blocking(move || {
-            crate::browser_setup_ui::commit_pending(pid, request.window_id)
-        })
-        .await
-        .map_err(|error| {
-            BrowserRefusal::new(
-                BrowserRefusalCode::BrowserRouteUnavailable,
-                format!("could not commit exact browser setup cleanup: {error}"),
-            )
-        })?
+        tokio::task::spawn_blocking(move || crate::browser_setup_ui::commit_pending(pid, request.window_id))
+            .await
+            .map_err(|error| {
+                BrowserRefusal::new(
+                    BrowserRefusalCode::BrowserRouteUnavailable,
+                    format!("could not commit exact browser setup cleanup: {error}"),
+                )
+            })?
     }
 
-    fn cleanup_existing_profile_setup(
-        &self,
-        request: ExistingProfileSetupRequest,
-    ) -> Result<bool, BrowserRefusal> {
+    fn cleanup_existing_profile_setup(&self, request: ExistingProfileSetupRequest) -> Result<bool, BrowserRefusal> {
         let descriptor = existing_profile_setup_descriptor(request.browser).ok_or_else(|| {
             BrowserRefusal::new(
                 BrowserRefusalCode::BrowserRouteUnavailable,
-                format!(
-                    "existing-profile cleanup is not implemented for {:?}",
-                    request.browser
-                ),
+                format!("existing-profile cleanup is not implemented for {:?}", request.browser),
             )
         })?;
         let pid = u32::try_from(request.pid).map_err(|_| {
@@ -1388,16 +1304,14 @@ impl BrowserPlatform for LinuxBrowserPlatform {
         let Ok(pid) = u32::try_from(request.pid) else {
             return error;
         };
-        tokio::task::spawn_blocking(move || {
-            crate::browser_setup_ui::abort_pending(pid, request.window_id, error)
-        })
-        .await
-        .unwrap_or_else(|join_error| {
-            BrowserRefusal::new(
-                BrowserRefusalCode::BrowserRouteUnavailable,
-                format!("could not roll back exact browser setup: {join_error}"),
-            )
-        })
+        tokio::task::spawn_blocking(move || crate::browser_setup_ui::abort_pending(pid, request.window_id, error))
+            .await
+            .unwrap_or_else(|join_error| {
+                BrowserRefusal::new(
+                    BrowserRefusalCode::BrowserRouteUnavailable,
+                    format!("could not roll back exact browser setup: {join_error}"),
+                )
+            })
     }
 
     async fn dismiss_abandoned_existing_profile_consent(
@@ -1441,10 +1355,7 @@ impl BrowserPlatform for LinuxBrowserPlatform {
         })
     }
 
-    async fn prepare_endpoint(
-        &self,
-        request: PrepareRequest,
-    ) -> Result<PrepareOutcome, BrowserRefusal> {
+    async fn prepare_endpoint(&self, request: PrepareRequest) -> Result<PrepareOutcome, BrowserRefusal> {
         let Some(pid) = request.pid else {
             return Err(BrowserRefusal::new(
                 BrowserRefusalCode::BrowserRequiresSetup,
@@ -1477,19 +1388,14 @@ mod tests {
         let brave = browser_product("/opt/brave.com/brave/brave");
         assert_eq!(
             default_user_data_dir(brave, b"HOME=/home/ana\0LANG=C\0"),
-            Some(PathBuf::from(
-                "/home/ana/.config/BraveSoftware/Brave-Browser"
-            ))
+            Some(PathBuf::from("/home/ana/.config/BraveSoftware/Brave-Browser"))
         );
         assert_eq!(
             default_user_data_dir(brave, b"HOME=/home/ana\0XDG_CONFIG_HOME=/srv/cfg\0"),
             Some(PathBuf::from("/srv/cfg/BraveSoftware/Brave-Browser"))
         );
         assert_eq!(
-            default_user_data_dir(
-                BrowserProduct::GoogleChrome,
-                b"XDG_CONFIG_HOME=\0HOME=/home/ana\0"
-            ),
+            default_user_data_dir(BrowserProduct::GoogleChrome, b"XDG_CONFIG_HOME=\0HOME=/home/ana\0"),
             Some(PathBuf::from("/home/ana/.config/google-chrome"))
         );
         assert_eq!(
@@ -1519,11 +1425,7 @@ mod tests {
         let (native, only) = select_x11_window(42, 7, vec![window(7)]).unwrap();
         assert!(native.geometry_exact && only);
         assert_eq!(native.window_id, 7);
-        assert!(
-            !select_x11_window(42, 7, vec![window(7), window(8)])
-                .unwrap()
-                .1
-        );
+        assert!(!select_x11_window(42, 7, vec![window(7), window(8)]).unwrap().1);
         for id in [8, u64::from(u32::MAX) + 1] {
             let mut compositor_id = None;
             let result = select_x11_window(42, id, vec![window(7)]).or_else(|| {
@@ -1655,22 +1557,13 @@ mod tests {
                 "/opt/google/chrome/google-chrome",
                 &["/etc/opt/chrome/policies/managed"][..],
             ),
-            (
-                "/usr/lib/chromium/chromium",
-                &["/etc/chromium/policies/managed"][..],
-            ),
+            ("/usr/lib/chromium/chromium", &["/etc/chromium/policies/managed"][..]),
             (
                 "/usr/lib/chromium-browser/chromium-browser",
                 &["/etc/chromium-browser/policies/managed"][..],
             ),
-            (
-                "/opt/microsoft/msedge/msedge",
-                &["/etc/opt/edge/policies/managed"][..],
-            ),
-            (
-                "/opt/brave.com/brave/brave",
-                &["/etc/brave/policies/managed"][..],
-            ),
+            ("/opt/microsoft/msedge/msedge", &["/etc/opt/edge/policies/managed"][..]),
+            ("/opt/brave.com/brave/brave", &["/etc/brave/policies/managed"][..]),
             ("/usr/lib/firefox/firefox", &[][..]),
         ] {
             assert_eq!(
@@ -1685,11 +1578,7 @@ mod tests {
     fn only_a_trusted_policy_file_that_forces_extensions_counts() {
         let root = tempfile::tempdir().expect("temporary policy directory");
         let dir = root.path();
-        std::fs::write(
-            dir.join("languages.json"),
-            r#"{"ForcedLanguages": ["en-US"]}"#,
-        )
-        .unwrap();
+        std::fs::write(dir.join("languages.json"), r#"{"ForcedLanguages": ["en-US"]}"#).unwrap();
         std::fs::write(dir.join("broken.json"), "{").unwrap();
         std::fs::write(
             dir.join("extensions.txt"),
@@ -1704,10 +1593,7 @@ mod tests {
             r#"{"ExtensionInstallForcelist": ["ddkjiahejlhfcafbddmgiahcphecmpfh;https://clients2.google.com/service/update2/crx"]}"#,
         )
         .unwrap();
-        assert_eq!(
-            managed_extension_policy_file([dir], |_| true),
-            Some(forced.clone())
-        );
+        assert_eq!(managed_extension_policy_file([dir], |_| true), Some(forced.clone()));
         // A file the user could have written is not admin policy.
         assert_eq!(managed_extension_policy_file([dir], root_owned_path), None);
         assert_eq!(
@@ -1730,13 +1616,11 @@ mod tests {
 
     #[test]
     fn proc_net_parser_returns_only_loopback_listeners() {
-        let input = "  sl  local_address rem_address   st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode\n\
+        let input =
+            "  sl  local_address rem_address   st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode\n\
    0: 0100007F:2406 00000000:0000 0A 00000000:00000000 00:00000000 00000000  1000 0 12345\n\
    1: 00000000:2475 00000000:0000 0A 00000000:00000000 00:00000000 00000000  1000 0 67890\n";
-        assert_eq!(
-            parse_proc_net_loopback_listeners(input),
-            vec![(9222, 12345)]
-        );
+        assert_eq!(parse_proc_net_loopback_listeners(input), vec![(9222, 12345)]);
     }
 
     #[test]
@@ -1760,10 +1644,7 @@ mod tests {
 
     #[test]
     fn product_classification_uses_executable_identity_not_page_arguments() {
-        assert_eq!(
-            browser_product("/usr/lib/firefox/firefox"),
-            BrowserProduct::Firefox
-        );
+        assert_eq!(browser_product("/usr/lib/firefox/firefox"), BrowserProduct::Firefox);
         assert_eq!(
             browser_product("/snap/chromium/current/usr/lib/chromium-browser/chrome"),
             BrowserProduct::Chromium

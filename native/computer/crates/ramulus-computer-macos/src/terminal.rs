@@ -95,10 +95,7 @@ mod tests {
             "com.tinyspeck.slackmacgap",
             "",
         ] {
-            assert!(
-                !is_terminal_bundle_id(bid),
-                "non-terminal {bid:?} must not match"
-            );
+            assert!(!is_terminal_bundle_id(bid), "non-terminal {bid:?} must not match");
         }
     }
 

@@ -96,10 +96,7 @@ pub fn strip_trailing_agent_protocol_tags(text: &str) -> Cow<'_, str> {
         if inner.is_empty() || inner.chars().any(char::is_whitespace) {
             break;
         }
-        if !PROTOCOL_TAG_NAMES
-            .iter()
-            .any(|name| inner.eq_ignore_ascii_case(name))
-        {
+        if !PROTOCOL_TAG_NAMES.iter().any(|name| inner.eq_ignore_ascii_case(name)) {
             break;
         }
         // Balance check: is there an opening `<NAME` (case-insensitive,
@@ -206,10 +203,7 @@ mod tests {
         let literal = serde_json::json!({"literal": true});
         assert_eq!(strip_unless_literal(&line, &literal), line);
         assert_eq!(strip_unless_literal(&line, &serde_json::json!({})), "");
-        assert_eq!(
-            strip_unless_literal(&line, &serde_json::json!({"literal": false})),
-            ""
-        );
+        assert_eq!(strip_unless_literal(&line, &serde_json::json!({"literal": false})), "");
     }
 
     #[test]

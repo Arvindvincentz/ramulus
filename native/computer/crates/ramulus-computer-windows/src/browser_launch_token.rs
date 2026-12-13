@@ -96,10 +96,7 @@ pub(crate) fn privileges_beyond_standard_user(privileges: &[String]) -> Vec<&str
 /// integrity process from writing to a higher integrity process, so the
 /// browser cannot tamper with the elevated Driver process. `derived.elevated`
 /// is deliberately ignored (see the module documentation).
-pub(crate) fn validate_standard_user_token(
-    driver: &TokenFacts,
-    derived: &TokenFacts,
-) -> Result<(), String> {
+pub(crate) fn validate_standard_user_token(driver: &TokenFacts, derived: &TokenFacts) -> Result<(), String> {
     if derived.administrators == AdministratorsMembership::Enabled {
         return Err("the derived token still has BUILTIN\\Administrators enabled".to_owned());
     }
@@ -254,52 +251,17 @@ mod tests {
         );
         // Built-in Administrator or UAC off: Administrators enabled even if
         // TokenElevation were to report false.
-        let uac_off = facts(
-            false,
-            HIGH_INTEGRITY_RID,
-            AdministratorsMembership::Enabled,
-            &[],
-        );
-        assert_eq!(
-            browser_launch_token(&uac_off),
-            BrowserLaunchToken::StandardUser
-        );
+        let uac_off = facts(false, HIGH_INTEGRITY_RID, AdministratorsMembership::Enabled, &[]);
+        assert_eq!(browser_launch_token(&uac_off), BrowserLaunchToken::StandardUser);
         // Each signal alone is enough.
-        let admins_only = facts(
-            false,
-            MEDIUM_INTEGRITY_RID,
-            AdministratorsMembership::Enabled,
-            &[],
-        );
-        assert_eq!(
-            browser_launch_token(&admins_only),
-            BrowserLaunchToken::StandardUser
-        );
-        let high_only = facts(
-            false,
-            HIGH_INTEGRITY_RID,
-            AdministratorsMembership::DenyOnly,
-            &[],
-        );
-        assert_eq!(
-            browser_launch_token(&high_only),
-            BrowserLaunchToken::StandardUser
-        );
+        let admins_only = facts(false, MEDIUM_INTEGRITY_RID, AdministratorsMembership::Enabled, &[]);
+        assert_eq!(browser_launch_token(&admins_only), BrowserLaunchToken::StandardUser);
+        let high_only = facts(false, HIGH_INTEGRITY_RID, AdministratorsMembership::DenyOnly, &[]);
+        assert_eq!(browser_launch_token(&high_only), BrowserLaunchToken::StandardUser);
         let system = facts(false, 0x4000, AdministratorsMembership::DenyOnly, &[]);
-        assert_eq!(
-            browser_launch_token(&system),
-            BrowserLaunchToken::StandardUser
-        );
-        let elevated_only = facts(
-            true,
-            MEDIUM_INTEGRITY_RID,
-            AdministratorsMembership::DenyOnly,
-            &[],
-        );
-        assert_eq!(
-            browser_launch_token(&elevated_only),
-            BrowserLaunchToken::StandardUser
-        );
+        assert_eq!(browser_launch_token(&system), BrowserLaunchToken::StandardUser);
+        let elevated_only = facts(true, MEDIUM_INTEGRITY_RID, AdministratorsMembership::DenyOnly, &[]);
+        assert_eq!(browser_launch_token(&elevated_only), BrowserLaunchToken::StandardUser);
     }
 
     #[test]
@@ -310,20 +272,14 @@ mod tests {
         );
         let mut absent = standard_user();
         absent.administrators = AdministratorsMembership::Absent;
-        assert_eq!(
-            validate_standard_user_token(&elevated_admin(), &absent),
-            Ok(())
-        );
+        assert_eq!(validate_standard_user_token(&elevated_admin(), &absent), Ok(()));
         let all_standard = facts(
             false,
             MEDIUM_INTEGRITY_RID,
             AdministratorsMembership::DenyOnly,
             STANDARD_USER_PRIVILEGES,
         );
-        assert_eq!(
-            validate_standard_user_token(&elevated_admin(), &all_standard),
-            Ok(())
-        );
+        assert_eq!(validate_standard_user_token(&elevated_admin(), &all_standard), Ok(()));
     }
 
     #[test]
@@ -333,10 +289,7 @@ mod tests {
         // integrity it is still a standard-user token.
         let mut inherited_flag = standard_user();
         inherited_flag.elevated = true;
-        assert_eq!(
-            validate_standard_user_token(&elevated_admin(), &inherited_flag),
-            Ok(())
-        );
+        assert_eq!(validate_standard_user_token(&elevated_admin(), &inherited_flag), Ok(()));
         let mut admin = standard_user();
         admin.administrators = AdministratorsMembership::Enabled;
         assert!(validate_standard_user_token(&elevated_admin(), &admin)
@@ -356,17 +309,10 @@ mod tests {
         assert!(validate_standard_user_token(&elevated_admin(), &medium_plus).is_err());
         // An elevated-by-group Driver at Medium integrity cannot be protected
         // from a Medium browser by integrity ordering.
-        let medium_admin_driver = facts(
-            false,
-            MEDIUM_INTEGRITY_RID,
-            AdministratorsMembership::Enabled,
-            &[],
-        );
-        assert!(
-            validate_standard_user_token(&medium_admin_driver, &standard_user())
-                .unwrap_err()
-                .contains("not below the Driver")
-        );
+        let medium_admin_driver = facts(false, MEDIUM_INTEGRITY_RID, AdministratorsMembership::Enabled, &[]);
+        assert!(validate_standard_user_token(&medium_admin_driver, &standard_user())
+            .unwrap_err()
+            .contains("not below the Driver"));
     }
 
     #[test]
@@ -387,11 +333,7 @@ mod tests {
         }
         assert_eq!(
             privileges_beyond_standard_user(&elevated_admin().privileges),
-            vec![
-                "SeDebugPrivilege",
-                "SeBackupPrivilege",
-                "SeImpersonatePrivilege"
-            ]
+            vec!["SeDebugPrivilege", "SeBackupPrivilege", "SeImpersonatePrivilege"]
         );
     }
 

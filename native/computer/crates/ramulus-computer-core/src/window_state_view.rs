@@ -118,8 +118,7 @@ pub fn schema_properties() -> Value {
 const DISPLAY_ONLY_DESCRIPTION: &str = "Default false. With include_accessibility_tree:false, returns pixels for display without registering an action capture or replacing the agent snapshot. The image cannot ground input actions.";
 
 /// Refusal when `display_only` is asked for together with a tree walk.
-pub const DISPLAY_ONLY_NEEDS_NO_TREE: &str =
-    "display_only requires include_accessibility_tree:false";
+pub const DISPLAY_ONLY_NEEDS_NO_TREE: &str = "display_only requires include_accessibility_tree:false";
 
 /// `frame_note` on a display-only response.
 pub const DISPLAY_ONLY_FRAME_NOTE: &str = "Display-only preview; not registered for input actions. Obtain a normal get_window_state screenshot before acting.";
@@ -130,11 +129,7 @@ pub fn display_only(args: &Value) -> Result<bool, ToolResult> {
     if args.get("display_only").and_then(Value::as_bool) != Some(true) {
         return Ok(false);
     }
-    if args
-        .get("include_accessibility_tree")
-        .and_then(Value::as_bool)
-        != Some(false)
-    {
+    if args.get("include_accessibility_tree").and_then(Value::as_bool) != Some(false) {
         return Err(ToolResult::error(DISPLAY_ONLY_NEEDS_NO_TREE));
     }
     Ok(true)
@@ -188,11 +183,7 @@ impl ViewOptions {
         let since = match args.get("since") {
             None | Some(Value::Null) => None,
             // Models sometimes spell "no baseline" as the string "null".
-            Some(Value::String(s))
-                if matches!(s.trim().to_ascii_lowercase().as_str(), "" | "null" | "none") =>
-            {
-                None
-            }
+            Some(Value::String(s)) if matches!(s.trim().to_ascii_lowercase().as_str(), "" | "null" | "none") => None,
             Some(Value::String(s)) => Some(s.trim().to_owned()),
             Some(_) => {
                 return Err(ToolResult::error(
@@ -205,10 +196,7 @@ impl ViewOptions {
             verbose: args.get("verbose").and_then(Value::as_bool) == Some(true),
             full_output,
             since: if full_output { None } else { since },
-            tree_read: args
-                .get("include_accessibility_tree")
-                .and_then(Value::as_bool)
-                != Some(false),
+            tree_read: args.get("include_accessibility_tree").and_then(Value::as_bool) != Some(false),
         })
     }
 
@@ -223,13 +211,7 @@ impl ViewOptions {
     /// past `max_elements` non-matching nodes is still found. An explicit
     /// value caps the matches; without one a query takes the platform cap,
     /// never the small model-facing default.
-    pub fn max_elements(
-        &self,
-        args: &Value,
-        limits: WalkLimits,
-        saved: WalkDefaults,
-        observation_only: bool,
-    ) -> usize {
+    pub fn max_elements(&self, args: &Value, limits: WalkLimits, saved: WalkDefaults, observation_only: bool) -> usize {
         let has_query = has_query(args);
         if let Some(n) = args.get("max_elements").and_then(Value::as_u64) {
             return n.max(1) as usize;
@@ -295,12 +277,7 @@ pub struct ViewContext<'a> {
 }
 
 /// Shape a finished `get_window_state` payload in place.
-pub fn apply(
-    opts: &ViewOptions,
-    ctx: &ViewContext<'_>,
-    content: &mut [Content],
-    structured: &mut Value,
-) {
+pub fn apply(opts: &ViewOptions, ctx: &ViewContext<'_>, content: &mut [Content], structured: &mut Value) {
     // A tree read records its rows, none included, for the window's
     // ui_tree_revision. A screenshot-only read leaves the revision alone.
     let revision = structured
@@ -359,10 +336,7 @@ pub fn apply(
         drop_walk_diagnostics(opts, structured);
         return;
     };
-    let snapshot_id = structured
-        .get("snapshot_id")
-        .and_then(Value::as_str)
-        .map(str::to_owned);
+    let snapshot_id = structured.get("snapshot_id").and_then(Value::as_str).map(str::to_owned);
 
     // `since:"latest"` names this window's most recent read of the same view.
     let since_resolved = opts.since.as_deref().map(|since| {
@@ -401,11 +375,7 @@ pub fn apply(
             };
             let text = report.render(since, snapshot_id.as_deref(), focus.as_deref());
             structured["since"] = json!(since);
-            structured["since_status"] = json!(if report.is_empty() {
-                "no_change"
-            } else {
-                "diff"
-            });
+            structured["since_status"] = json!(if report.is_empty() { "no_change" } else { "diff" });
             structured["tree_diff"] = json!(text);
             structured["diff_counts"] = json!({
                 "added": report.added.len(),
@@ -426,10 +396,9 @@ pub fn apply(
                 obj.remove("tree_markdown");
             }
             if structured.get("truncated").and_then(Value::as_bool) == Some(true) {
-                if let (Some(sid), Some(last)) = (
-                    &snapshot_id,
-                    parse_rows(&md).iter().filter_map(|row| row.index).max(),
-                ) {
+                if let (Some(sid), Some(last)) =
+                    (&snapshot_id, parse_rows(&md).iter().filter_map(|row| row.index).max())
+                {
                     header_extra.push_str(&format!(
                         "\nthis read stops at row [{last}]: rows past it from a larger read are not in {sid}"
                     ));
@@ -497,10 +466,7 @@ fn no_match_line(key: &ViewKey, md: &str, structured: &Value) -> Option<String> 
     if crate::element_query::matching_rows(md, query) > 0 {
         return None;
     }
-    let total = structured
-        .get("element_count")
-        .and_then(Value::as_u64)
-        .unwrap_or(0);
+    let total = structured.get("element_count").and_then(Value::as_u64).unwrap_or(0);
     Some(format!(
         "0 of {total} elements match query {query:?}. A query is a case-insensitive \
          substring of a row's role, label, value or id; \"a|b\" matches either. Try a \
@@ -514,11 +480,7 @@ fn no_match_line(key: &ViewKey, md: &str, structured: &Value) -> Option<String> 
 fn append_to_tree_block(content: &mut [Content], line: &str) {
     let block = content.iter_mut().find_map(|part| match part {
         Content::Text { text, .. }
-            if text.starts_with("window_id=")
-                && text
-                    .lines()
-                    .next()
-                    .is_some_and(|h| h.contains(" elements=")) =>
+            if text.starts_with("window_id=") && text.lines().next().is_some_and(|h| h.contains(" elements=")) =>
         {
             Some(text)
         }
@@ -563,9 +525,8 @@ fn token_hint(snapshot_id: &str, md: &str, truncated: bool) -> String {
         .filter_map(|row| row.index)
         .find(|index| *index > 0)
         .unwrap_or(0);
-    let mut hint = format!(
-        "\nelement_token for row [N] = {snapshot_id}:N (row [{example}] is \"{snapshot_id}:{example}\")"
-    );
+    let mut hint =
+        format!("\nelement_token for row [N] = {snapshot_id}:N (row [{example}] is \"{snapshot_id}:{example}\")");
     if truncated {
         if let Some(last) = rows.iter().filter_map(|row| row.index).max() {
             hint.push_str(&format!(
@@ -601,9 +562,7 @@ fn fallback_text(reason: &str) -> &'static str {
         "too_much_changed" => "most of the tree changed",
         "diff_too_large" => "the trees are too large to compare",
         "no_snapshot" => "this read produced no snapshot to compare against",
-        "no_baseline" => {
-            "no earlier read of this window with the same query, max_elements and max_depth"
-        }
+        "no_baseline" => "no earlier read of this window with the same query, max_elements and max_depth",
         _ => "cannot diff",
     }
 }
@@ -663,11 +622,7 @@ fn trim_metadata(opts: &ViewOptions, structured: &mut Value) {
 ///
 /// `observations` (display-only rows) travel with `elements`. The Markdown
 /// tree and a diff already render those rows, so either drops them.
-fn retain_elements(
-    structured: &mut Value,
-    format: TreeFormat,
-    keep: Option<&std::collections::HashSet<u64>>,
-) {
+fn retain_elements(structured: &mut Value, format: TreeFormat, keep: Option<&std::collections::HashSet<u64>>) {
     let Some(obj) = structured.as_object_mut() else {
         return;
     };
@@ -704,10 +659,7 @@ fn truncation_line(structured: &Value, key: &ViewKey) -> Option<String> {
     if reason != "node_budget" {
         return None;
     }
-    let pending = structured
-        .get("nodes_pending")
-        .and_then(Value::as_u64)
-        .unwrap_or(0);
+    let pending = structured.get("nodes_pending").and_then(Value::as_u64).unwrap_or(0);
     Some(format!(
         "Tree truncated at max_elements={} ({pending} more node(s) not shown). Pass a larger max_elements, or query/max_depth to reach the rest.",
         key.max_elements
@@ -780,10 +732,7 @@ pub(crate) fn snapshot_row(snapshot_id: &str, index: u64) -> Option<StoredRow> {
         .markdown
         .lines()
         .map(str::trim)
-        .find(|line| {
-            line.strip_prefix("- ")
-                .is_some_and(|rest| rest.starts_with(&marker))
-        })?
+        .find(|line| line.strip_prefix("- ").is_some_and(|rest| rest.starts_with(&marker)))?
         .to_owned();
     Some(StoredRow {
         pid: snapshot.pid,
@@ -900,12 +849,7 @@ pub(crate) fn remember_for_test(snapshot_id: &str, pid: i64, window_id: u64, mar
     remember(snapshot_id, &ctx, markdown);
 }
 
-fn resolve_since(
-    since: &str,
-    current_id: Option<&str>,
-    md: &str,
-    ctx: &ViewContext<'_>,
-) -> SinceOutcome {
+fn resolve_since(since: &str, current_id: Option<&str>, md: &str, ctx: &ViewContext<'_>) -> SinceOutcome {
     if current_id.is_none() {
         return SinceOutcome::Fallback("no_snapshot");
     }
@@ -926,8 +870,7 @@ fn resolve_since(
     match diff_markdown(&old.markdown, md) {
         Err(DiffError::TooLarge) => SinceOutcome::Fallback("diff_too_large"),
         Ok(report) => {
-            if !report.is_empty() && report.render_len() * 100 > md.len() * DIFF_MAX_PERCENT_OF_FULL
-            {
+            if !report.is_empty() && report.render_len() * 100 > md.len() * DIFF_MAX_PERCENT_OF_FULL {
                 SinceOutcome::Fallback("too_much_changed")
             } else {
                 SinceOutcome::Diff(report)
@@ -972,9 +915,7 @@ fn parse_rows(md: &str) -> Vec<Row> {
             let indent = line.len() - trimmed.len();
             let (index, after) = match rest.strip_prefix('[') {
                 Some(r) => match r.split_once(']') {
-                    Some((n, tail)) if n.parse::<u64>().is_ok() => {
-                        (n.parse::<u64>().ok(), tail.trim_start())
-                    }
+                    Some((n, tail)) if n.parse::<u64>().is_ok() => (n.parse::<u64>().ok(), tail.trim_start()),
                     _ => (None, rest),
                 },
                 None => (None, rest),
@@ -1028,9 +969,7 @@ fn identity_of(indent: usize, after_index: &str) -> String {
     let role = after_index.split_whitespace().next().unwrap_or("");
     let id = after_index.find("id=").map(|p| {
         let tail = &after_index[p + 3..];
-        let end = tail
-            .find(|c: char| c.is_whitespace() || c == ']')
-            .unwrap_or(tail.len());
+        let end = tail.find(|c: char| c.is_whitespace() || c == ']').unwrap_or(tail.len());
         &tail[..end]
     });
     // A quoted string right after the role is the title; after `=` it is the
@@ -1232,7 +1171,9 @@ impl DiffReport {
             ));
         }
         if self.reindexed.len() > MAX_RUNS {
-            out.push_str("reindexed: more shifted ranges not listed; pass full_output or omit since for a fresh index.\n");
+            out.push_str(
+                "reindexed: more shifted ranges not listed; pass full_output or omit since for a fresh index.\n",
+            );
         }
         out.truncate(out.trim_end().len());
         out
@@ -1256,10 +1197,7 @@ mod tests {
     #[test]
     fn display_only_requires_a_screenshot_only_read() {
         assert_eq!(display_only(&json!({})).ok(), Some(false));
-        assert_eq!(
-            display_only(&json!({"display_only": false})).ok(),
-            Some(false)
-        );
+        assert_eq!(display_only(&json!({"display_only": false})).ok(), Some(false));
         assert_eq!(
             display_only(&json!({"display_only": true, "include_accessibility_tree": false})).ok(),
             Some(true)
@@ -1290,11 +1228,7 @@ mod tests {
     fn identical_trees_report_no_change() {
         let report = diff_markdown(OLD, OLD).unwrap();
         assert!(report.is_empty());
-        let text = report.render(
-            "s00000001",
-            Some("s00000002"),
-            Some("[1] AXTextField \"Name\""),
-        );
+        let text = report.render("s00000001", Some("s00000002"), Some("[1] AXTextField \"Name\""));
         assert!(text.starts_with("no change since s00000001; focused element is [1]"));
         assert!(text.contains("s00000002:N"));
     }
@@ -1346,10 +1280,7 @@ mod tests {
                     40 + i * 21 + dy
                 ));
             }
-            md.push_str(&format!(
-                "  - label = \"Count: {count}\" @(210,{}) 404x17\n",
-                20 + dy
-            ));
+            md.push_str(&format!("  - label = \"Count: {count}\" @(210,{}) 404x17\n", 20 + dy));
             md
         };
         let old = at(0, "1");
@@ -1357,11 +1288,7 @@ mod tests {
         assert!(diff_markdown(&old, &moved).unwrap().is_empty());
         let report = diff_markdown(&old, &at(-63, "2")).unwrap();
         assert_eq!(
-            (
-                report.added.len(),
-                report.changed.len(),
-                report.removed.len()
-            ),
+            (report.added.len(), report.changed.len(), report.removed.len()),
             (0, 1, 0)
         );
         assert!(report
@@ -1387,10 +1314,7 @@ mod tests {
         let o = opts(json!({}));
         assert_eq!(o.tree_format, TreeFormat::Markdown);
         assert!(!o.verbose && !o.full_output && o.since.is_none());
-        assert_eq!(
-            opts(json!({"full_output": true})).tree_format,
-            TreeFormat::Both
-        );
+        assert_eq!(opts(json!({"full_output": true})).tree_format, TreeFormat::Both);
         assert_eq!(
             opts(json!({"tree_format": "elements"})).tree_format,
             TreeFormat::Elements
@@ -1398,9 +1322,7 @@ mod tests {
         assert!(ViewOptions::from_args(&json!({"tree_format": "xml"})).is_err());
         assert!(ViewOptions::from_args(&json!({"since": 3})).is_err());
         // full_output is a full read, never a diff.
-        assert!(opts(json!({"full_output": true, "since": "s00000001"}))
-            .since
-            .is_none());
+        assert!(opts(json!({"full_output": true, "since": "s00000001"})).since.is_none());
     }
 
     const MAC: WalkLimits = WalkLimits {
@@ -1423,20 +1345,14 @@ mod tests {
     #[test]
     fn max_elements_precedence() {
         let o = opts(json!({}));
-        assert_eq!(
-            o.max_elements(&json!({}), MAC, NONE_SAVED, false),
-            DEFAULT_MAX_ELEMENTS
-        );
+        assert_eq!(o.max_elements(&json!({}), MAC, NONE_SAVED, false), DEFAULT_MAX_ELEMENTS);
         assert_eq!(
             o.max_elements(&json!({"max_elements": 900}), MAC, NONE_SAVED, false),
             900
         );
         assert_eq!(o.max_elements(&json!({}), MAC, NONE_SAVED, true), 2000);
         let full = opts(json!({"full_output": true}));
-        assert_eq!(
-            full.max_elements(&json!({}), LINUX, NONE_SAVED, false),
-            5000
-        );
+        assert_eq!(full.max_elements(&json!({}), LINUX, NONE_SAVED, false), 5000);
     }
 
     /// A saved default replaces the built-in one on a plain read and nowhere
@@ -1474,10 +1390,7 @@ mod tests {
         let o = opts(json!({}));
         assert_eq!(o.max_depth(&json!({}), MAC, NONE_SAVED, false), Some(25));
         assert_eq!(o.max_depth(&json!({}), LINUX, NONE_SAVED, false), None);
-        assert_eq!(
-            o.max_depth(&json!({"max_depth": 0}), LINUX, NONE_SAVED, false),
-            Some(1)
-        );
+        assert_eq!(o.max_depth(&json!({"max_depth": 0}), LINUX, NONE_SAVED, false), Some(1));
     }
 
     /// An explicit `max_elements` on a query read caps matching rows, which
@@ -1486,40 +1399,19 @@ mod tests {
     #[test]
     fn query_reads_cap_matches_not_nodes() {
         let o = opts(json!({}));
+        assert_eq!(o.max_elements(&json!({"query": "Log"}), MAC, NONE_SAVED, false), 2000);
+        assert_eq!(o.max_elements(&json!({"query": "Log"}), MAC, SAVED, false), 2000);
         assert_eq!(
-            o.max_elements(&json!({"query": "Log"}), MAC, NONE_SAVED, false),
-            2000
-        );
-        assert_eq!(
-            o.max_elements(&json!({"query": "Log"}), MAC, SAVED, false),
-            2000
-        );
-        assert_eq!(
-            o.max_elements(
-                &json!({"query": "Log", "max_elements": 80}),
-                MAC,
-                NONE_SAVED,
-                false
-            ),
+            o.max_elements(&json!({"query": "Log", "max_elements": 80}), MAC, NONE_SAVED, false),
             80
         );
         assert_eq!(
-            o.max_elements(
-                &json!({"query": "Log", "max_elements": 3000}),
-                MAC,
-                NONE_SAVED,
-                false
-            ),
+            o.max_elements(&json!({"query": "Log", "max_elements": 3000}), MAC, NONE_SAVED, false),
             3000
         );
         // A blank query is no query.
         assert_eq!(
-            o.max_elements(
-                &json!({"query": "  ", "max_elements": 80}),
-                MAC,
-                NONE_SAVED,
-                false
-            ),
+            o.max_elements(&json!({"query": "  ", "max_elements": 80}), MAC, NONE_SAVED, false),
             80
         );
     }
@@ -1590,11 +1482,7 @@ mod tests {
         s["truncated"] = json!(true);
         s["truncation_reason"] = json!("timeout");
         apply(&opts(json!({})), &ctx(7101), &mut content, &mut s);
-        let last = parse_rows(OLD)
-            .iter()
-            .filter_map(|row| row.index)
-            .max()
-            .unwrap();
+        let last = parse_rows(OLD).iter().filter_map(|row| row.index).max().unwrap();
         assert!(text_of(&content).contains(&format!(
             "this read stops at row [{last}], so rows past it from a larger read are not in s000000f4"
         )));
@@ -1610,16 +1498,11 @@ mod tests {
         apply(&opts(json!({})), &ctx(window), &mut c1, &mut s1);
         let (mut c2, mut s2) = payload("s000000f6", OLD);
         s2["truncated"] = json!(true);
-        apply(
-            &opts(json!({"since": "latest"})),
-            &ctx(window),
-            &mut c2,
-            &mut s2,
-        );
+        apply(&opts(json!({"since": "latest"})), &ctx(window), &mut c2, &mut s2);
         assert_eq!(s2["since_status"], "no_change");
-        assert!(text_of(&c2).contains(
-            "this read stops at row [3]: rows past it from a larger read are not in s000000f6"
-        ));
+        assert!(
+            text_of(&c2).contains("this read stops at row [3]: rows past it from a larger read are not in s000000f6")
+        );
     }
 
     #[test]
@@ -1627,12 +1510,7 @@ mod tests {
         let window = 7102;
         // No earlier read: full read, stated.
         let (mut c0, mut s0) = payload("s000000f0", OLD);
-        apply(
-            &opts(json!({"since": "latest"})),
-            &ctx(window),
-            &mut c0,
-            &mut s0,
-        );
+        apply(&opts(json!({"since": "latest"})), &ctx(window), &mut c0, &mut s0);
         assert_eq!(s0["since_status"], "no_baseline");
         assert_eq!(s0["tree_markdown"], OLD);
         assert!(text_of(&c0).contains("since=latest: no earlier read of this window"));
@@ -1645,23 +1523,13 @@ mod tests {
 
         let edited = OLD.replace("\"a\"", "\"ab\"");
         let (mut c2, mut s2) = payload("s000000f2", &edited);
-        apply(
-            &opts(json!({"since": "latest"})),
-            &ctx(window),
-            &mut c2,
-            &mut s2,
-        );
+        apply(&opts(json!({"since": "latest"})), &ctx(window), &mut c2, &mut s2);
         assert_eq!(s2["since_status"], "diff");
         assert_eq!(s2["since"], "s000000f0");
         assert!(text_of(&c2).contains("since s000000f0:"));
 
         let (mut c3, mut s3) = payload("s000000f3", &edited);
-        apply(
-            &opts(json!({"since": "LATEST"})),
-            &ctx(window),
-            &mut c3,
-            &mut s3,
-        );
+        apply(&opts(json!({"since": "LATEST"})), &ctx(window), &mut c3, &mut s3);
         assert_eq!(s3["since_status"], "no_change");
         assert_eq!(s3["since"], "s000000f2");
     }
@@ -1673,23 +1541,13 @@ mod tests {
         let first = s0["ui_tree_revision"].as_u64().unwrap();
 
         let (mut c1, mut s1) = payload("s0000c3b1", OLD);
-        apply(
-            &opts(json!({"since": "s0000c3b0"})),
-            &ctx(7201),
-            &mut c1,
-            &mut s1,
-        );
+        apply(&opts(json!({"since": "s0000c3b0"})), &ctx(7201), &mut c1, &mut s1);
         assert_eq!(s1["since_status"], "no_change");
         assert_eq!(s1["ui_tree_revision"], first);
 
         let edited = OLD.replace("\"a\"", "\"ab\"");
         let (mut c2, mut s2) = payload("s0000c3b2", &edited);
-        apply(
-            &opts(json!({"since": "s0000c3b1"})),
-            &ctx(7201),
-            &mut c2,
-            &mut s2,
-        );
+        apply(&opts(json!({"since": "s0000c3b1"})), &ctx(7201), &mut c2, &mut s2);
         assert_eq!(s2["since_status"], "diff");
         let moved = s2["ui_tree_revision"].as_u64().unwrap();
         assert!(moved > first, "{moved} > {first}");
@@ -1726,12 +1584,7 @@ mod tests {
         // What a backend renders when its filtered tree is empty.
         let (mut content, mut s) = payload("s000000i1", "");
         s["element_count"] = json!(150);
-        apply(
-            &opts(json!({})),
-            &query_ctx(7030, "Build|Reload"),
-            &mut content,
-            &mut s,
-        );
+        apply(&opts(json!({})), &query_ctx(7030, "Build|Reload"), &mut content, &mut s);
         let text = text_of(&content);
         let revision = s["ui_tree_revision"].as_u64().unwrap();
         assert!(text.starts_with(&format!(
@@ -1749,16 +1602,9 @@ mod tests {
         // macOS appends its walk note to the (empty) filtered tree.
         let md = "\n⚠️ PARTIAL TREE: walk stopped";
         let (mut content, mut s) = payload("s000000i2", md);
-        apply(
-            &opts(json!({})),
-            &query_ctx(7031, "Settings"),
-            &mut content,
-            &mut s,
-        );
+        apply(&opts(json!({})), &query_ctx(7031, "Settings"), &mut content, &mut s);
         let text = text_of(&content);
-        assert!(
-            text.contains("PARTIAL TREE: walk stopped\n0 of 4 elements match query \"Settings\".")
-        );
+        assert!(text.contains("PARTIAL TREE: walk stopped\n0 of 4 elements match query \"Settings\"."));
     }
 
     #[test]
@@ -1792,12 +1638,7 @@ mod tests {
     #[test]
     fn a_query_with_matches_and_a_read_without_query_add_no_line() {
         let (mut content, mut s) = payload("s000000i3", OLD);
-        apply(
-            &opts(json!({})),
-            &query_ctx(7032, "Save"),
-            &mut content,
-            &mut s,
-        );
+        apply(&opts(json!({})), &query_ctx(7032, "Save"), &mut content, &mut s);
         assert!(!text_of(&content).contains("elements match query"));
         let (mut content, mut s) = payload("s000000i4", "");
         apply(&opts(json!({})), &ctx(7033), &mut content, &mut s);
@@ -1849,20 +1690,12 @@ mod tests {
             ));
             let wrong_window = json!({"element_token": format!("{handle}:1"), "window_id": 8});
             assert_eq!(
-                store
-                    .resolve(9, &wrong_window)
-                    .unwrap_err()
-                    .structured_content
-                    .unwrap()["refusal"]["code"],
+                store.resolve(9, &wrong_window).unwrap_err().structured_content.unwrap()["refusal"]["code"],
                 "conflicting_element_target"
             );
             store.publish(9, 7, Rows);
             assert_eq!(
-                store
-                    .resolve(9, &target)
-                    .unwrap_err()
-                    .structured_content
-                    .unwrap()["refusal"]["code"],
+                store.resolve(9, &target).unwrap_err().structured_content.unwrap()["refusal"]["code"],
                 "stale_element_token"
             );
         }
@@ -1877,10 +1710,7 @@ mod tests {
                     structured.as_object_mut().unwrap().remove("snapshot_id");
                 }
                 apply(&opts(args.clone()), &ctx(7), &mut content, &mut structured);
-                assert_eq!(
-                    text_of(&content).contains("snapshot_id=s000000a2"),
-                    published
-                );
+                assert_eq!(text_of(&content).contains("snapshot_id=s000000a2"), published);
             }
         }
     }
@@ -1890,17 +1720,8 @@ mod tests {
         let (mut content, mut s) = payload("s000000a2", OLD);
         let before = s.clone();
         let text_before = text_of(&content);
-        apply(
-            &opts(json!({"full_output": true})),
-            &ctx(7002),
-            &mut content,
-            &mut s,
-        );
-        let revision = s
-            .as_object_mut()
-            .unwrap()
-            .remove("ui_tree_revision")
-            .unwrap();
+        apply(&opts(json!({"full_output": true})), &ctx(7002), &mut content, &mut s);
+        let revision = s.as_object_mut().unwrap().remove("ui_tree_revision").unwrap();
         assert_eq!(s, before);
         assert_eq!(
             text_of(&content),
@@ -1942,12 +1763,7 @@ mod tests {
 
         // Unchanged tree.
         let (mut c2, mut s2) = payload("s000000b2", OLD);
-        apply(
-            &opts(json!({"since": "s000000b1"})),
-            &ctx(window),
-            &mut c2,
-            &mut s2,
-        );
+        apply(&opts(json!({"since": "s000000b1"})), &ctx(window), &mut c2, &mut s2);
         assert_eq!(s2["since_status"], "no_change");
         assert!(s2.get("tree_markdown").is_none());
         assert!(text_of(&c2).contains("no change since s000000b1"));
@@ -1955,12 +1771,7 @@ mod tests {
         // One edit, chained against the previous snapshot.
         let edited = OLD.replace("\"a\"", "\"ab\"");
         let (mut c3, mut s3) = payload("s000000b3", &edited);
-        apply(
-            &opts(json!({"since": "s000000b2"})),
-            &ctx(window),
-            &mut c3,
-            &mut s3,
-        );
+        apply(&opts(json!({"since": "s000000b2"})), &ctx(window), &mut c3, &mut s3);
         assert_eq!(s3["since_status"], "diff");
         assert_eq!(s3["diff_counts"]["changed"], 1);
         assert!(text_of(&c3).contains("~ [1] AXTextField"));
@@ -1969,24 +1780,14 @@ mod tests {
 
         // Unknown snapshot falls back to the full read.
         let (mut c4, mut s4) = payload("s000000b4", &edited);
-        apply(
-            &opts(json!({"since": "s0000dead"})),
-            &ctx(window),
-            &mut c4,
-            &mut s4,
-        );
+        apply(&opts(json!({"since": "s0000dead"})), &ctx(window), &mut c4, &mut s4);
         assert_eq!(s4["since_status"], "unknown_snapshot");
         assert_eq!(s4["tree_markdown"], edited);
         assert!(text_of(&c4).contains("unknown or expired snapshot_id; full read follows"));
 
         // Another window's snapshot is not a baseline.
         let (mut c5, mut s5) = payload("s000000b5", &edited);
-        apply(
-            &opts(json!({"since": "s000000b4"})),
-            &ctx(window + 1),
-            &mut c5,
-            &mut s5,
-        );
+        apply(&opts(json!({"since": "s000000b4"})), &ctx(window + 1), &mut c5, &mut s5);
         assert_eq!(s5["since_status"], "other_window");
     }
 
@@ -2011,12 +1812,7 @@ mod tests {
             (7021, "both", ["s000000h1", "s000000h2", "s000000h3"]),
         ] {
             let (mut c1, mut s1) = read(id1, OLD);
-            apply(
-                &opts(json!({ "tree_format": format })),
-                &ctx(window),
-                &mut c1,
-                &mut s1,
-            );
+            apply(&opts(json!({ "tree_format": format })), &ctx(window), &mut c1, &mut s1);
             let (mut c2, mut s2) = read(id2, &edited);
             apply(
                 &opts(json!({ "tree_format": format, "since": "latest" })),
@@ -2059,12 +1855,7 @@ mod tests {
         apply(&opts(json!({})), &ctx(window), &mut c1, &mut s1);
         let other = "- [0] AXWindow \"Other\"\n  - [1] AXList \"x\"\n  - [2] AXButton \"Q\"\n  - [3] AXButton \"R\"\n  - [4] AXButton \"S\"";
         let (mut c2, mut s2) = payload("s000000c2", other);
-        apply(
-            &opts(json!({"since": "s000000c1"})),
-            &ctx(window),
-            &mut c2,
-            &mut s2,
-        );
+        apply(&opts(json!({"since": "s000000c1"})), &ctx(window), &mut c2, &mut s2);
         assert_eq!(s2["since_status"], "too_much_changed");
         assert_eq!(s2["tree_markdown"], other);
     }
@@ -2078,10 +1869,7 @@ mod tests {
         apply(&opts(json!({})), &ctx(7006), &mut content, &mut s);
         let text = text_of(&content);
         assert!(text.contains("Tree truncated at max_elements=250 (40 more node(s) not shown)"));
-        assert!(s["truncation_hint"]
-            .as_str()
-            .unwrap()
-            .contains("larger max_elements"));
+        assert!(s["truncation_hint"].as_str().unwrap().contains("larger max_elements"));
     }
 
     #[test]
@@ -2094,12 +1882,7 @@ mod tests {
         assert!(s.get("walk_elapsed_ms").is_none());
         let (mut content, mut s) = payload("s000000d3", OLD);
         s["nodes_visited"] = json!(261);
-        apply(
-            &opts(json!({"verbose": true})),
-            &ctx(7017),
-            &mut content,
-            &mut s,
-        );
+        apply(&opts(json!({"verbose": true})), &ctx(7017), &mut content, &mut s);
         assert_eq!(s["nodes_visited"], 261);
     }
 
@@ -2110,12 +1893,7 @@ mod tests {
         apply(&opts(json!({})), &ctx(7007), &mut content, &mut s);
         assert!(s.get("background_input").is_some());
         let (mut content, mut s) = payload("s000000e2", OLD);
-        apply(
-            &opts(json!({"verbose": true})),
-            &ctx(7008),
-            &mut content,
-            &mut s,
-        );
+        apply(&opts(json!({"verbose": true})), &ctx(7008), &mut content, &mut s);
         assert!(s.get("background_input").is_some());
         assert!(s.get("_note").is_some());
     }

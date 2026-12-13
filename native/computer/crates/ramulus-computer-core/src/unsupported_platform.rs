@@ -88,9 +88,9 @@ mod tests {
         let result = registry.invoke("list_apps", serde_json::json!({})).await;
         assert_eq!(result.is_error, Some(true));
         assert!(
-            serde_json::to_string(&result).unwrap().contains(
-                "list_apps: Linux implementation is only available when compiled for Linux."
-            ),
+            serde_json::to_string(&result)
+                .unwrap()
+                .contains("list_apps: Linux implementation is only available when compiled for Linux."),
             "{result:?}"
         );
     }

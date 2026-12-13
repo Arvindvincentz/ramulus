@@ -8,13 +8,11 @@
 
 [发版指南](../docs/zh-CN/engineering/releases.md) · `pnpm release plan beta` 或 `pnpm release plan stable` 只读预览。`pnpm release prepare <频道或标签>` 请求构建候选包。`release-signing.mjs` 要求 Mac 签名与公证，并在配置齐全时启用 Windows 签名。`promote.mjs` 在人工批准后发布同一批文件并验证下载。`pnpm release stage <标签> <目录>` 在本地准备官网和 Web 文件。
 
-[CI 脚本](ci/)负责选择验证范围、核对任务结果、汇总耗时和校验发布提交。[验证指南](../docs/zh-CN/engineering/verification.md#ci-覆盖范围)说明各事件对应的检查与主干规则的首次配置。用 `node --test scripts/ci/*.test.mjs` 测试规则，过程不更改 GitHub 配置。
+[CI 脚本](ci/)无需 `pnpm install` 即可计算验证范围、核对任务结果、汇总耗时、缓存 Linux `ffmpeg` 安装包（`install-ffmpeg.sh`）、基于 RustSec/OSV 审计 `native/computer/Cargo.lock`（`audit-cargo.mjs`）并校验发布提交。[验证指南](../docs/zh-CN/engineering/verification.md#ci-覆盖范围)说明各事件对应的检查与主干规则的首次配置。用 `node --test scripts/ci/*.test.mjs` 测试规则，过程不更改 GitHub 配置。
 
-`verify.ts` 通过 Turbo 执行根目录检查（`biome check --error-on-warnings`、架构边界校验与 lint 棘轮）及工作区验证任务；在变更模式（`--changed`）下自动解析 Git merge-base，仅将受影响包及其依赖方传给 Turbo。
+`verify.ts` 通过 Turbo 执行根目录检查（`biome check --error-on-warnings`、架构边界校验与 Knip 死代码/依赖审计）及工作区验证任务；在变更模式（`--changed`）下自动解析 Git merge-base，仅将受影响包及其依赖方传给 Turbo。
 
 `check-architecture.ts`（`pnpm lint:arch`）校验 pnpm catalog 与 `workspace:*` 依赖规范、保证工作区依赖图无环、强制执行跨包分层规则（[分层架构](../docs/zh-CN/architecture/layering.md)），并对 Host `application/` 层向基础设施模块的运行时导入执行棘轮管控。
-
-`check-lint-ratchet.ts`（`pnpm lint:ratchet`）锁定历史遗留 lint 债务计数（`useExhaustiveDependencies`、`noArrayIndexKey` 与生产代码中的 `noNonNullAssertion`），在保证 `pnpm check` 零告警的同时杜绝新增违规。
 
 `check-licenses.ts`（`pnpm check:licenses`）校验所有工作区清单均声明 `Apache-2.0`，并按仓库的 SPDX 许可证策略审计 `node_modules/.pnpm` 中的全部已解析依赖（已接入 `pnpm check:ci`）。
 

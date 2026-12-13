@@ -21,9 +21,8 @@ use std::time::{Duration, Instant};
 use core_foundation::base::{CFRelease, CFTypeRef};
 
 use super::bindings::{
-    ax_get_window_id, copy_element_attr, copy_string_attr, element_screen_rect,
-    AXUIElementCopyElementAtPosition, AXUIElementCreateApplication, AXUIElementRef,
-    AXUIElementSetMessagingTimeout,
+    ax_get_window_id, copy_element_attr, copy_string_attr, element_screen_rect, AXUIElementCopyElementAtPosition,
+    AXUIElementCreateApplication, AXUIElementRef, AXUIElementSetMessagingTimeout,
 };
 use crate::windows::WindowBounds;
 
@@ -99,11 +98,7 @@ pub(crate) fn host_from_ancestry(
         .count();
     let is_popup = chain[..inside].iter().any(|element| {
         let [_, _, w, h] = element.frame.unwrap_or_default();
-        element
-            .role
-            .as_deref()
-            .is_some_and(|role| POPUP_ROLES.contains(&role))
-            && w * h >= MIN_COVER * popup_area
+        element.role.as_deref().is_some_and(|role| POPUP_ROLES.contains(&role)) && w * h >= MIN_COVER * popup_area
     });
     if !is_popup {
         return None;
@@ -246,10 +241,7 @@ mod tests {
 
     #[test]
     fn a_menu_under_the_main_window_names_the_main_window() {
-        assert_eq!(
-            host_from_ancestry(&menu_chain(), POPUP, &bounds()),
-            Some(MAIN)
-        );
+        assert_eq!(host_from_ancestry(&menu_chain(), POPUP, &bounds()), Some(MAIN));
     }
 
     #[test]
@@ -345,10 +337,7 @@ mod tests {
     #[test]
     fn an_empty_chain_or_popup_names_nothing() {
         assert_eq!(host_from_ancestry(&[], POPUP, &bounds()), None);
-        let empty = WindowBounds {
-            width: 0.0,
-            ..bounds()
-        };
+        let empty = WindowBounds { width: 0.0, ..bounds() };
         assert_eq!(host_from_ancestry(&menu_chain(), POPUP, &empty), None);
     }
 }

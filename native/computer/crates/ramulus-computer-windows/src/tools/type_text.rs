@@ -12,9 +12,8 @@ use serde_json::{json, Value};
 use std::sync::Arc;
 
 use super::impl_::{
-    element_target_rect, focus_by_pixel, focus_cached_element_for_foreground,
-    overlay_glide_to_target, pin_overlay_above, position_keyboard_cursor, resolve_cursor_key,
-    resolve_onscreen_point_with_scroll, ToolState,
+    element_target_rect, focus_by_pixel, focus_cached_element_for_foreground, overlay_glide_to_target,
+    pin_overlay_above, position_keyboard_cursor, resolve_cursor_key, resolve_onscreen_point_with_scroll, ToolState,
 };
 
 // ── type_text ─────────────────────────────────────────────────────────────────
@@ -97,28 +96,19 @@ impl Tool for TypeTextTool {
                 Ok(input) => input,
                 Err(result) => return result,
             };
-            let text = ramulus_computer_core::text_sanitize::strip_unless_literal(&input.text, &args)
-                .into_owned();
+            let text = ramulus_computer_core::text_sanitize::strip_unless_literal(&input.text, &args).into_owned();
             let hwnd = match crate::input::mouse::foreground_window() {
                 Ok(hwnd) => hwnd,
                 Err(error) => return ToolResult::error(error.to_string()),
             };
             position_keyboard_cursor(&self.state, &args, hwnd, None).await;
             let text_len = text.chars().count();
-            if args.get("element_token").is_none()
-                && args.get("x").is_none()
-                && args.get("y").is_none()
-            {
-                if let Some(result) = try_focused_document_route(hwnd, None, &text, text_len).await
-                {
+            if args.get("element_token").is_none() && args.get("x").is_none() && args.get("y").is_none() {
+                if let Some(result) = try_focused_document_route(hwnd, None, &text, text_len).await {
                     return result;
                 }
             }
-            return match tokio::task::spawn_blocking(move || {
-                crate::input::send_text_synthesized(hwnd, &text)
-            })
-            .await
-            {
+            return match tokio::task::spawn_blocking(move || crate::input::send_text_synthesized(hwnd, &text)).await {
                 Ok(Ok(())) => ToolResult::text(format!(
                     "Typed {text_len} character(s) into the foreground application (scope:desktop)."
                 ))
@@ -139,8 +129,7 @@ impl Tool for TypeTextTool {
         // invocation tags into the text param (see text_sanitize docs).
         // Returns Cow::Borrowed on the no-match fast path so the common
         // case is allocation-free.
-        let text =
-            ramulus_computer_core::text_sanitize::strip_unless_literal(&text_raw, &args).into_owned();
+        let text = ramulus_computer_core::text_sanitize::strip_unless_literal(&text_raw, &args).into_owned();
         let raw_pid = match args.require_i64("pid") {
             Ok(v) => v,
             Err(e) => return e,
@@ -167,14 +156,9 @@ impl Tool for TypeTextTool {
             let py = args.get("y").and_then(|v| v.as_f64());
             if let (Some(cx), Some(cy)) = (px, py) {
                 if elem_idx.is_some() {
-                    return ToolResult::error(
-                        "Pass either element_token (ax) or x,y (px) to type_text, not both.",
-                    );
+                    return ToolResult::error("Pass either element_token (ax) or x,y (px) to type_text, not both.");
                 }
-                let from_zoom = args
-                    .get("from_zoom")
-                    .and_then(|v| v.as_bool())
-                    .unwrap_or(false);
+                let from_zoom = args.get("from_zoom").and_then(|v| v.as_bool()).unwrap_or(false);
                 if let Err(e) = focus_by_pixel(
                     &self.state,
                     pid,
@@ -202,9 +186,9 @@ impl Tool for TypeTextTool {
         // type_text never uses the SendInput foreground-swap path. No-op for
         // delivery_mode:"foreground" and when no window_id was given.
         let _noact = match (delivery != DeliveryMode::Foreground, hwnd_opt) {
-            (true, Some(h)) => Some(crate::input::NoActivateGuard::arm(
-                windows::Win32::Foundation::HWND(h as *mut _),
-            )),
+            (true, Some(h)) => Some(crate::input::NoActivateGuard::arm(windows::Win32::Foundation::HWND(
+                h as *mut _,
+            ))),
             _ => None,
         };
         let _delay_ms = ramulus_computer_core::type_pacing::delay_from_args(&args);
@@ -222,11 +206,7 @@ impl Tool for TypeTextTool {
                 .unwrap_or_default();
                 match windows.first() {
                     Some(w) => w.hwnd,
-                    None => {
-                        return ToolResult::error(format!(
-                            "No windows found for pid {pid}. Provide window_id."
-                        ))
-                    }
+                    None => return ToolResult::error(format!("No windows found for pid {pid}. Provide window_id.")),
                 }
             }
         };
@@ -243,9 +223,7 @@ impl Tool for TypeTextTool {
             self.state
                 .cursor_registry
                 .update_position(&cursor_key, cx as f64, cy as f64);
-        } else if args.get("x").and_then(Value::as_f64).is_none()
-            || args.get("y").and_then(Value::as_f64).is_none()
-        {
+        } else if args.get("x").and_then(Value::as_f64).is_none() || args.get("y").and_then(Value::as_f64).is_none() {
             // Untargeted text still gives a named session visible feedback:
             // its remembered position, or the window centre on the first action.
             position_keyboard_cursor(&self.state, &args, hwnd, None).await;
@@ -261,10 +239,7 @@ impl Tool for TypeTextTool {
                 return crate::terminal::native_consolehost_type_text_error(hwnd);
             }
             crate::terminal::TypeTextPolicy::ForegroundRequired => {
-                return crate::input::delivery::background_unavailable_error(
-                    hwnd,
-                    EventKind::TextInput,
-                );
+                return crate::input::delivery::background_unavailable_error(hwnd, EventKind::TextInput);
             }
             crate::terminal::TypeTextPolicy::Supported => {}
         }
@@ -277,17 +252,12 @@ impl Tool for TypeTextTool {
         // conditional: indexed text still has a working UIA ValuePattern route,
         // while unindexed text would be posted to the top-level and disappear.
         if delivery.is_background()
-            && ((admitted
-                .as_ref()
-                .is_some_and(|element| element.in_web_content)
+            && ((admitted.as_ref().is_some_and(|element| element.in_web_content)
                 && crate::input::has_chromium_descendant(hwnd))
                 || crate::input::delivery::would_be_silently_dropped(hwnd, EventKind::TextInput)
                 || (elem_idx.is_none() && crate::input::delivery::is_wpf_target_window(hwnd)))
         {
-            return crate::input::delivery::background_unavailable_error(
-                hwnd,
-                EventKind::TextInput,
-            );
+            return crate::input::delivery::background_unavailable_error(hwnd, EventKind::TextInput);
         }
         // delivery_mode:"foreground" — explicit SendInput Unicode with a brief
         // foreground swap (send_text_synthesized), symmetric with press_key's
@@ -302,9 +272,7 @@ impl Tool for TypeTextTool {
                 && args.get("x").is_none()
                 && args.get("y").is_none()
             {
-                if let Some(result) =
-                    try_focused_document_route(hwnd, Some(pid), &text, text_len).await
-                {
+                if let Some(result) = try_focused_document_route(hwnd, Some(pid), &text, text_len).await {
                     return result;
                 }
             }
@@ -316,21 +284,15 @@ impl Tool for TypeTextTool {
                     Some(center) => center,
                     None => {
                         return ToolResult::error(format!(
-                        "Element {idx} not in cache for hwnd={hwnd}. Call get_window_state first."
-                    ))
+                            "Element {idx} not in cache for hwnd={hwnd}. Call get_window_state first."
+                        ))
                     }
                 };
-                let (cx, cy) = match resolve_onscreen_point_with_scroll(
-                    &admitted,
-                    hwnd,
-                    idx,
-                    cx,
-                    cy,
-                    "foreground typing",
-                ) {
-                    Ok(point) => point,
-                    Err(result) => return result,
-                };
+                let (cx, cy) =
+                    match resolve_onscreen_point_with_scroll(&admitted, hwnd, idx, cx, cy, "foreground typing") {
+                        Ok(point) => point,
+                        Err(result) => return result,
+                    };
                 Some((idx, (cx, cy)))
             } else {
                 None
@@ -341,22 +303,12 @@ impl Tool for TypeTextTool {
                 let admitted = admitted.clone();
                 move || {
                     let _admission = &admitted;
-                    crate::input::send_text_synthesized_paced_after_focus(
-                        hwnd,
-                        &text_fg,
-                        fg_delay_ms,
-                        || {
-                            if let Some((idx, point)) = focus_target {
-                                focus_cached_element_for_foreground(
-                                    &admitted,
-                                    hwnd,
-                                    idx,
-                                    Some(point),
-                                )?;
-                            }
-                            Ok(())
-                        },
-                    )
+                    crate::input::send_text_synthesized_paced_after_focus(hwnd, &text_fg, fg_delay_ms, || {
+                        if let Some((idx, point)) = focus_target {
+                            focus_cached_element_for_foreground(&admitted, hwnd, idx, Some(point))?;
+                        }
+                        Ok(())
+                    })
                 }
             })
             .await;
@@ -373,7 +325,7 @@ impl Tool for TypeTextTool {
                     "effect": "unverifiable",
                 })),
                 Ok(Err(e)) => crate::typing_turn::foreground_input_error(e),
-                Err(e)     => ToolResult::error(format!("Task error: {e}")),
+                Err(e) => ToolResult::error(format!("Task error: {e}")),
             };
         }
 
@@ -434,8 +386,7 @@ impl Tool for TypeTextTool {
                     use windows::Win32::UI::Accessibility::{
                         IUIAutomationElement, IUIAutomationValuePattern, UIA_ValuePatternId,
                     };
-                    let elem: IUIAutomationElement =
-                        unsafe { IUIAutomationElement::from_raw(ptr as *mut _) };
+                    let elem: IUIAutomationElement = unsafe { IUIAutomationElement::from_raw(ptr as *mut _) };
                     let result = (|| -> anyhow::Result<(String, ValueInsertion)> {
                         let pattern = unsafe { elem.GetCurrentPattern(UIA_ValuePatternId) }?;
                         let vp: IUIAutomationValuePattern = pattern.cast()?;
@@ -451,10 +402,7 @@ impl Tool for TypeTextTool {
                             // text in there, replacing a selection the way a keystroke
                             // would (a Save dialog preselects the file name). When the
                             // selection is unreadable, append, and say so in the result.
-                            let current = vp
-                                .CurrentValue()
-                                .map(|value| value.to_string())
-                                .unwrap_or_default();
+                            let current = vp.CurrentValue().map(|value| value.to_string()).unwrap_or_default();
                             let split = read_text_selection_split(&elem);
                             let insertion = plan_value_insertion(
                                 &current,
@@ -488,12 +436,7 @@ impl Tool for TypeTextTool {
                     move || {
                         let _admission = &admitted;
                         let value = read_cached_element_value(&admitted);
-                        classify_value_write_readback(
-                            value.as_deref(),
-                            &before,
-                            &expected,
-                            insertion_known,
-                        )
+                        classify_value_write_readback(value.as_deref(), &before, &expected, insertion_known)
                     }
                 })
                 .await
@@ -510,8 +453,7 @@ impl Tool for TypeTextTool {
                 // types (WPF / WinForms / UWP / XAML) pay nothing. The signal is
                 // the window class — Chromium and every Electron host expose
                 // `Chrome_WidgetWin_*` (see `is_chromium_target_window`).
-                let ax_echo_surface =
-                    verify == "confirmed" && crate::input::is_chromium_target_window(hwnd);
+                let ax_echo_surface = verify == "confirmed" && crate::input::is_chromium_target_window(hwnd);
                 let verified = verify == "confirmed" && !ax_echo_surface;
                 let (mark, note) = if verified {
                     ("✅ Wrote", String::new())
@@ -577,10 +519,7 @@ impl Tool for TypeTextTool {
         //    never raises); otherwise surface background_unavailable so the agent
         //    escalates to delivery_mode:"foreground".
         if elem_idx.is_none() && crate::input::delivery::is_wpf_target_window(hwnd) {
-            return crate::input::delivery::background_unavailable_error(
-                hwnd,
-                EventKind::TextInput,
-            );
+            return crate::input::delivery::background_unavailable_error(hwnd, EventKind::TextInput);
         }
 
         // 3. Legacy Win32 / GDI / Chromium-IME — PostMessage WM_CHAR, no focus steal.
@@ -610,8 +549,7 @@ impl Tool for TypeTextTool {
                     None => read_focused_value_uia(verify_pid),
                 };
                 let before = read(verify_idx);
-                let mut post_res =
-                    crate::input::post_type_text_with_delay(hwnd, &text_for_post, delay_ms);
+                let mut post_res = crate::input::post_type_text_with_delay(hwnd, &text_for_post, delay_ms);
                 std::thread::sleep(std::time::Duration::from_millis(40));
                 let mut after = read(verify_idx);
                 // Read the field back, wait for it to settle, and retype only
@@ -641,11 +579,7 @@ impl Tool for TypeTextTool {
                         TailPlan::Done => break,
                     }
                 }
-                let observed = post_message_readback_observed(
-                    before.as_deref(),
-                    after.as_deref(),
-                    &text_for_post,
-                );
+                let observed = post_message_readback_observed(before.as_deref(), after.as_deref(), &text_for_post);
                 (post_res, before, after, observed)
             }
         })
@@ -736,11 +670,9 @@ async fn try_focused_document_route(
         crate::uia::focused_document::try_type_focused_document_append(hwnd, expected_pid, &text)
     })
     .await
-    .unwrap_or(
-        crate::uia::focused_document::FocusedDocumentTypeOutcome::Unknown(
-            "focused UIA task failed",
-        ),
-    );
+    .unwrap_or(crate::uia::focused_document::FocusedDocumentTypeOutcome::Unknown(
+        "focused UIA task failed",
+    ));
     focused_document_tool_result(outcome, text_len)
 }
 
@@ -796,12 +728,8 @@ mod focused_document_result_tests {
         let structured = result
             .structured_content
             .expect("focused-document result includes structured evidence");
-        let record = ActionExecutionRecord::from_legacy(
-            "type_text",
-            &json!({"scope": "desktop"}),
-            &structured,
-        )
-        .expect("the action dispatcher recognizes the UIA value transport");
+        let record = ActionExecutionRecord::from_legacy("type_text", &json!({"scope": "desktop"}), &structured)
+            .expect("the action dispatcher recognizes the UIA value transport");
         assert_eq!(record.transport, ActionTransport::WindowsUiaValue);
         record
             .public_result()
@@ -820,15 +748,9 @@ mod focused_document_result_tests {
             .expect("unanswered focused-document output");
         assert_eq!(unanswered.is_error, Some(true));
 
-        let unknown = focused_document_tool_result(
-            FocusedDocumentTypeOutcome::Unknown("value read-back failed"),
-            12,
-        )
-        .expect("unknown focused-document output");
-        assert_eq!(
-            unknown.structured_content.as_ref().unwrap()["retryable"],
-            false
-        );
+        let unknown = focused_document_tool_result(FocusedDocumentTypeOutcome::Unknown("value read-back failed"), 12)
+            .expect("unknown focused-document output");
+        assert_eq!(unknown.structured_content.as_ref().unwrap()["retryable"], false);
         let unknown = normalize(unknown);
         assert_eq!(unknown.route, ActionRoute::Accessibility);
         assert_eq!(unknown.effect, ActionEffect::Unverifiable);
@@ -882,11 +804,7 @@ fn plan_tail_retry(before: &str, after: &str, requested: &str) -> TailPlan {
 /// happens to equal the text after the caret reads the same way; it is left
 /// alone, because retyping a real selection replacement duplicates text.
 fn typed_over(before: &[char], after: &[char], typed: &[char]) -> bool {
-    let p = before
-        .iter()
-        .zip(after.iter())
-        .take_while(|(x, y)| x == y)
-        .count();
+    let p = before.iter().zip(after.iter()).take_while(|(x, y)| x == y).count();
     let tail = before
         .iter()
         .rev()
@@ -897,9 +815,7 @@ fn typed_over(before: &[char], after: &[char], typed: &[char]) -> bool {
         .len()
         .checked_sub(typed.len())
         .filter(|room| *room <= before.len())
-        .is_some_and(|room| {
-            (room.saturating_sub(tail)..=p.min(room)).any(|q| after[q..q + typed.len()] == *typed)
-        })
+        .is_some_and(|room| (room.saturating_sub(tail)..=p.min(room)).any(|q| after[q..q + typed.len()] == *typed))
 }
 
 /// Poll `read` until two consecutive reads agree (or ~600 ms pass), so the
@@ -945,10 +861,7 @@ mod tail_retry_tests {
 
     #[test]
     fn insert_in_the_middle_is_diffed() {
-        assert_eq!(
-            plan_tail_retry("ad", "abcd", "bcXY"),
-            TailPlan::Retype("XY".into())
-        );
+        assert_eq!(plan_tail_retry("ad", "abcd", "bcXY"), TailPlan::Retype("XY".into()));
     }
 
     #[test]
@@ -958,11 +871,7 @@ mod tail_retry_tests {
     }
 }
 
-fn post_message_readback_observed(
-    before: Option<&str>,
-    after: Option<&str>,
-    requested_text: &str,
-) -> bool {
+fn post_message_readback_observed(before: Option<&str>, after: Option<&str>, requested_text: &str) -> bool {
     let chars = |s: &str| normalize_newlines(s).chars().collect::<Vec<char>>();
     matches!(
         (before, after),
@@ -973,11 +882,7 @@ fn post_message_readback_observed(
     )
 }
 
-fn value_write_structured_result(
-    text_len: usize,
-    verify: &str,
-    verified: bool,
-) -> serde_json::Value {
+fn value_write_structured_result(text_len: usize, verify: &str, verified: bool) -> serde_json::Value {
     serde_json::json!({
         "path": "ax",
         "characters": text_len,
@@ -1014,10 +919,7 @@ fn changed_contains_post_message_result(text_len: usize) -> serde_json::Value {
 
 #[cfg(test)]
 mod post_message_readback_tests {
-    use super::{
-        changed_contains_post_message_result, post_message_readback_observed,
-        unchanged_post_message_result,
-    };
+    use super::{changed_contains_post_message_result, post_message_readback_observed, unchanged_post_message_result};
 
     #[test]
     fn observes_only_a_changed_value_containing_the_requested_text() {
@@ -1027,16 +929,8 @@ mod post_message_readback_tests {
             "hello"
         ));
         assert!(!post_message_readback_observed(None, None, "hello"));
-        assert!(!post_message_readback_observed(
-            Some("hello"),
-            Some("hello"),
-            "hello"
-        ));
-        assert!(!post_message_readback_observed(
-            Some(""),
-            Some("h"),
-            "hello"
-        ));
+        assert!(!post_message_readback_observed(Some("hello"), Some("hello"), "hello"));
+        assert!(!post_message_readback_observed(Some(""), Some("h"), "hello"));
         assert!(!post_message_readback_observed(
             Some("before"),
             Some("different"),
@@ -1046,36 +940,12 @@ mod post_message_readback_tests {
 
     #[test]
     fn text_typed_over_a_selection_is_observed_and_an_unchanged_value_is_not() {
-        assert!(!post_message_readback_observed(
-            Some(""),
-            Some("ab"),
-            "a\rb"
-        ));
-        assert!(post_message_readback_observed(
-            Some(""),
-            Some("a\r\nb"),
-            "a\rb"
-        ));
-        assert!(post_message_readback_observed(
-            Some(""),
-            Some("a\r\nb"),
-            "a\nb"
-        ));
-        assert!(post_message_readback_observed(
-            Some("10"),
-            Some("110"),
-            "110"
-        ));
-        assert!(post_message_readback_observed(
-            Some("xyz"),
-            Some("abz"),
-            "abz"
-        ));
-        assert!(!post_message_readback_observed(
-            Some("abc"),
-            Some("abc"),
-            "abc"
-        ));
+        assert!(!post_message_readback_observed(Some(""), Some("ab"), "a\rb"));
+        assert!(post_message_readback_observed(Some(""), Some("a\r\nb"), "a\rb"));
+        assert!(post_message_readback_observed(Some(""), Some("a\r\nb"), "a\nb"));
+        assert!(post_message_readback_observed(Some("10"), Some("110"), "110"));
+        assert!(post_message_readback_observed(Some("xyz"), Some("abz"), "abz"));
+        assert!(!post_message_readback_observed(Some("abc"), Some("abc"), "abc"));
         assert!(!post_message_readback_observed(
             Some("hello world"),
             Some("hello world"),
@@ -1100,8 +970,8 @@ mod post_message_readback_tests {
             &result,
         )
         .expect("changed-and-contains PostMessage result should normalize");
-        let public = serde_json::to_value(record.public_result().expect("valid ActionResult"))
-            .expect("serialize ActionResult");
+        let public =
+            serde_json::to_value(record.public_result().expect("valid ActionResult")).expect("serialize ActionResult");
         assert_eq!(public["effect"], "unverifiable");
         assert!(public.get("escalation").is_none());
         assert!(public.get("evidence").is_none());
@@ -1123,18 +993,12 @@ struct ValueInsertion {
 /// replaces the selection (or goes in at a collapsed caret). A split that does
 /// not add up to `current` is stale and ignored; without one, the text is
 /// appended, which is only certain when the field is empty.
-fn plan_value_insertion(
-    current: &str,
-    selection: Option<(&str, &str, &str)>,
-    text: &str,
-) -> ValueInsertion {
+fn plan_value_insertion(current: &str, selection: Option<(&str, &str, &str)>, text: &str) -> ValueInsertion {
     match selection {
-        Some((before, selected, after)) if format!("{before}{selected}{after}") == current => {
-            ValueInsertion {
-                value: format!("{before}{text}{after}"),
-                insertion_known: true,
-            }
-        }
+        Some((before, selected, after)) if format!("{before}{selected}{after}") == current => ValueInsertion {
+            value: format!("{before}{text}{after}"),
+            insertion_known: true,
+        },
         _ => ValueInsertion {
             value: format!("{current}{text}"),
             insertion_known: current.is_empty(),
@@ -1150,15 +1014,10 @@ fn read_text_selection_split(
 ) -> Option<(String, String, String)> {
     use windows::core::Interface;
     use windows::Win32::UI::Accessibility::{
-        IUIAutomationTextPattern, TextPatternRangeEndpoint_End, TextPatternRangeEndpoint_Start,
-        UIA_TextPatternId,
+        IUIAutomationTextPattern, TextPatternRangeEndpoint_End, TextPatternRangeEndpoint_Start, UIA_TextPatternId,
     };
     unsafe {
-        let pattern: IUIAutomationTextPattern = elem
-            .GetCurrentPattern(UIA_TextPatternId)
-            .ok()?
-            .cast()
-            .ok()?;
+        let pattern: IUIAutomationTextPattern = elem.GetCurrentPattern(UIA_TextPatternId).ok()?.cast().ok()?;
         let document = pattern.DocumentRange().ok()?;
         let selections = pattern.GetSelection().ok()?;
         if selections.Length().ok()? != 1 {
@@ -1167,19 +1026,11 @@ fn read_text_selection_split(
         let selection = selections.GetElement(0).ok()?;
         let before = document.Clone().ok()?;
         before
-            .MoveEndpointByRange(
-                TextPatternRangeEndpoint_End,
-                &selection,
-                TextPatternRangeEndpoint_Start,
-            )
+            .MoveEndpointByRange(TextPatternRangeEndpoint_End, &selection, TextPatternRangeEndpoint_Start)
             .ok()?;
         let after = document.Clone().ok()?;
         after
-            .MoveEndpointByRange(
-                TextPatternRangeEndpoint_Start,
-                &selection,
-                TextPatternRangeEndpoint_End,
-            )
+            .MoveEndpointByRange(TextPatternRangeEndpoint_Start, &selection, TextPatternRangeEndpoint_End)
             .ok()?;
         Some((
             before.GetText(-1).ok()?.to_string(),
@@ -1199,9 +1050,7 @@ fn classify_value_write_readback(
         // The field holds what the driver wrote, but the driver guessed where
         // the caret was. Reading the planned value back proves nothing about
         // whether it is the value typing would have produced.
-        Some(value) if value == expected && value != before && !insertion_known => {
-            "insertion_point_unknown"
-        }
+        Some(value) if value == expected && value != before && !insertion_known => "insertion_point_unknown",
         Some(value) if value == expected && value != before => "confirmed",
         // SetValue returned success. Some providers publish their new Value only
         // after this tool call unwinds, so an old or unreadable synchronous value
@@ -1219,13 +1068,11 @@ fn classify_value_write_readback(
 /// `None` if the index isn't cached or the element exposes no readable text
 /// pattern. Mirrors the cache-retain + `mem::forget` discipline of the
 /// ValuePattern.SetValue path so the cached COM ref isn't released.
-fn read_cached_element_value(
-    admitted: &Option<crate::uia::snapshot::RetainedElement>,
-) -> Option<String> {
+fn read_cached_element_value(admitted: &Option<crate::uia::snapshot::RetainedElement>) -> Option<String> {
     use windows::core::Interface;
     use windows::Win32::UI::Accessibility::{
-        IUIAutomationElement, IUIAutomationTextPattern, IUIAutomationValuePattern,
-        UIA_TextPatternId, UIA_ValuePatternId,
+        IUIAutomationElement, IUIAutomationTextPattern, IUIAutomationValuePattern, UIA_TextPatternId,
+        UIA_ValuePatternId,
     };
     let guard = admitted.as_ref().filter(|element| element.is_uia())?;
     let ptr = guard.as_ptr();
@@ -1263,8 +1110,7 @@ fn read_cached_element_value(
 fn read_focused_value_uia(expect_pid: u32) -> Option<String> {
     use windows::core::Interface;
     use windows::Win32::System::Com::{
-        CoCreateInstance, CoInitializeEx, CoUninitialize, CLSCTX_INPROC_SERVER,
-        COINIT_APARTMENTTHREADED,
+        CoCreateInstance, CoInitializeEx, CoUninitialize, CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED,
     };
     use windows::Win32::UI::Accessibility::{
         CUIAutomation, IUIAutomation, IUIAutomationValuePattern, UIA_ValuePatternId,
@@ -1272,8 +1118,7 @@ fn read_focused_value_uia(expect_pid: u32) -> Option<String> {
 
     let coinit_ok = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED).is_ok() };
     let value = (|| -> Option<String> {
-        let uia: IUIAutomation =
-            unsafe { CoCreateInstance(&CUIAutomation, None, CLSCTX_INPROC_SERVER) }.ok()?;
+        let uia: IUIAutomation = unsafe { CoCreateInstance(&CUIAutomation, None, CLSCTX_INPROC_SERVER) }.ok()?;
         let focused = unsafe { uia.GetFocusedElement() }.ok()?;
         // Scope to the target: system focus may be on a different app when the
         // target is backgrounded; reading that element would give a bogus verdict.
@@ -1294,10 +1139,7 @@ fn read_focused_value_uia(expect_pid: u32) -> Option<String> {
 
 #[cfg(test)]
 mod value_write_readback_tests {
-    use super::{
-        classify_value_write_readback, plan_value_insertion, value_write_structured_result,
-        ValueInsertion,
-    };
+    use super::{classify_value_write_readback, plan_value_insertion, value_write_structured_result, ValueInsertion};
 
     // #7695: a Save dialog opens with the file name selected. Typing replaces
     // the selection; it must not be appended after the preselected name.
@@ -1328,10 +1170,7 @@ mod value_write_readback_tests {
                 insertion_known: true,
             }
         );
-        assert_eq!(
-            plan_value_insertion("abc", Some(("abc", "", "")), "d").value,
-            "abcd"
-        );
+        assert_eq!(plan_value_insertion("abc", Some(("abc", "", "")), "d").value, "abcd");
     }
 
     #[test]
@@ -1372,8 +1211,8 @@ mod value_write_readback_tests {
             &result,
         )
         .expect("guessed-insertion ValuePattern result should normalize");
-        let public = serde_json::to_value(record.public_result().expect("valid ActionResult"))
-            .expect("serialize ActionResult");
+        let public =
+            serde_json::to_value(record.public_result().expect("valid ActionResult")).expect("serialize ActionResult");
         assert_eq!(public["effect"], "unverifiable");
         assert!(public.get("escalation").is_none());
     }
@@ -1389,12 +1228,7 @@ mod value_write_readback_tests {
     #[test]
     fn treats_stale_or_unreadable_value_as_pending() {
         assert_eq!(
-            classify_value_write_readback(
-                Some("old value"),
-                "old value",
-                "old valueinserted",
-                true
-            ),
+            classify_value_write_readback(Some("old value"), "old value", "old valueinserted", true),
             "pending"
         );
         assert_eq!(
@@ -1417,8 +1251,8 @@ mod value_write_readback_tests {
             &result,
         )
         .expect("deferred ValuePattern result should normalize");
-        let public = serde_json::to_value(record.public_result().expect("valid ActionResult"))
-            .expect("serialize ActionResult");
+        let public =
+            serde_json::to_value(record.public_result().expect("valid ActionResult")).expect("serialize ActionResult");
         assert_eq!(public["effect"], "unverifiable");
         assert!(public.get("escalation").is_none());
         assert!(public.get("evidence").is_none());

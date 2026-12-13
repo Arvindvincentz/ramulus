@@ -41,8 +41,7 @@ extern "C" {
 pub fn has_graphic_access() -> bool {
     let mut session_id: SecuritySessionId = 0;
     let mut attributes: SessionAttributeBits = 0;
-    let status =
-        unsafe { SessionGetInfo(CALLER_SECURITY_SESSION, &mut session_id, &mut attributes) };
+    let status = unsafe { SessionGetInfo(CALLER_SECURITY_SESSION, &mut session_id, &mut attributes) };
     status == 0 && (attributes & SESSION_HAS_GRAPHIC_ACCESS) != 0
 }
 

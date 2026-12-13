@@ -21,8 +21,8 @@
 use std::time::Duration;
 
 use crate::ax::bindings::{
-    copy_element_attr, copy_string_attr, kAXValueCFRangeType, AXUIElementRef,
-    AXUIElementSetAttributeValue, AXValueCreate,
+    copy_element_attr, copy_string_attr, kAXValueCFRangeType, AXUIElementRef, AXUIElementSetAttributeValue,
+    AXValueCreate,
 };
 
 /// What the document's edited mark showed after an AX text write.
@@ -106,11 +106,7 @@ unsafe fn keys_reach_element_window(pid: i32, element: AXUIElementRef) -> bool {
 /// `caret_to_end` puts the caret at the end first (after replacing the whole
 /// value); otherwise the edit happens at the caret, which an insert leaves
 /// collapsed just after the inserted text.
-pub unsafe fn ensure_marked_after_ax_write(
-    pid: i32,
-    element: AXUIElementRef,
-    caret_to_end: bool,
-) -> DocumentEdited {
+pub unsafe fn ensure_marked_after_ax_write(pid: i32, element: AXUIElementRef, caret_to_end: bool) -> DocumentEdited {
     if !in_document_window(element) {
         return DocumentEdited::NotADocument;
     }
@@ -150,9 +146,7 @@ pub unsafe fn ensure_marked_after_ax_write(
     if let Some(previous) = previous {
         crate::input::skylight::activate_without_raise_with(pid, previous, false);
     }
-    if sent == DocumentEdited::Marked
-        && crate::apple_events::document_modified(&bundle_id, &path) == Some(true)
-    {
+    if sent == DocumentEdited::Marked && crate::apple_events::document_modified(&bundle_id, &path) == Some(true) {
         DocumentEdited::Marked
     } else {
         DocumentEdited::NotMarked
@@ -172,11 +166,7 @@ unsafe fn document_path(element: AXUIElementRef) -> Option<std::path::PathBuf> {
 
 /// Type a space and a backspace into `element` and check the text did not
 /// move.
-unsafe fn send_net_zero_edit(
-    pid: i32,
-    element: AXUIElementRef,
-    caret_to_end: bool,
-) -> DocumentEdited {
+unsafe fn send_net_zero_edit(pid: i32, element: AXUIElementRef, caret_to_end: bool) -> DocumentEdited {
     if caret_to_end {
         caret_to_end_of(element);
     }
@@ -236,9 +226,7 @@ mod tests {
     fn only_a_document_left_unedited_gets_a_warning() {
         assert_eq!(DocumentEdited::NotADocument.note(), "");
         assert!(DocumentEdited::Marked.note().contains("net-zero key edit"));
-        assert!(DocumentEdited::NotMarked
-            .note()
-            .contains("may keep the old content"));
+        assert!(DocumentEdited::NotMarked.note().contains("may keep the old content"));
         assert_eq!(DocumentEdited::NotADocument.structured(), None);
         assert_eq!(DocumentEdited::Marked.structured(), Some(true));
         assert_eq!(DocumentEdited::NotMarked.structured(), Some(false));

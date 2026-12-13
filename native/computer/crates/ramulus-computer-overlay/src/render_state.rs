@@ -39,8 +39,8 @@
 use crate::cursor_pose::FloatOffset;
 use crate::trajectory::{plan_move, MoveRequest, Pt, Trajectory};
 use crate::{
-    BadgeMode, CompiledTheme, CursorAction, CursorConfig, CursorOptions, CursorVisualState,
-    DeliveryModifier, MotionConfig, OverlayCommand, SessionBadgeInput, TargetModifier,
+    BadgeMode, CompiledTheme, CursorAction, CursorConfig, CursorOptions, CursorVisualState, DeliveryModifier,
+    MotionConfig, OverlayCommand, SessionBadgeInput, TargetModifier,
 };
 use ramulus_computer_core::agent_cursor::AgentCursorVisibility;
 use std::sync::Arc;
@@ -245,8 +245,7 @@ impl RenderStateCore {
             release_t: 0.0,
             float_secs: 0.0,
             // A fresh cursor floats fully at rest.
-            float_hold_secs: crate::cursor_pose::FLOAT_HOLD_SECS
-                + crate::cursor_pose::FLOAT_EASE_IN_SECS,
+            float_hold_secs: crate::cursor_pose::FLOAT_HOLD_SECS + crate::cursor_pose::FLOAT_EASE_IN_SECS,
             float_from: 0.0,
             float_start_amp: 1.0,
             move_seq: 0,
@@ -292,12 +291,7 @@ impl RenderStateCore {
             });
         };
         if let Some(glow) = frame.glow {
-            add(
-                glow.x - glow.r,
-                glow.y - glow.r,
-                glow.x + glow.r,
-                glow.y + glow.r,
-            );
+            add(glow.x - glow.r, glow.y - glow.r, glow.x + glow.r, glow.y + glow.r);
         }
         for seg in &frame.trail {
             let pad = seg.width / 2.0 + 1.0;
@@ -345,18 +339,11 @@ impl RenderStateCore {
             return EffectFrame::default();
         }
         let mut frame = match self.trajectory.as_ref() {
-            Some(traj) => {
-                effects::motion_frame(traj, self.motion_t, self.pos, self.effects_capable)
-            }
+            Some(traj) => effects::motion_frame(traj, self.motion_t, self.pos, self.effects_capable),
             None => EffectFrame::default(),
         };
         if let Some(age) = self.click_age {
-            effects::add_click(
-                &mut frame,
-                self.motion.resolved_effects(),
-                age,
-                self.click_point,
-            );
+            effects::add_click(&mut frame, self.motion.resolved_effects(), age, self.click_point);
         }
         frame
     }
@@ -422,12 +409,7 @@ impl RenderStateCore {
     /// typing cue holds it; [`FloatOffset::ZERO`] with `cursor.float` off,
     /// reduced motion or a custom theme.
     pub fn float_offset(&self) -> FloatOffset {
-        self.float_offset_at(
-            self.motion_t,
-            self.float_secs,
-            self.float_hold_secs,
-            self.float_from,
-        )
+        self.float_offset_at(self.motion_t, self.float_secs, self.float_hold_secs, self.float_from)
     }
 
     /// Float amplitude (0..1) painted this frame.
@@ -449,15 +431,8 @@ impl RenderStateCore {
 
     /// [`Self::float_offset`] with the move `motion_t` seconds in, the float
     /// clock at `float_secs`, `hold` seconds since it settled from `from`.
-    pub(crate) fn float_offset_at(
-        &self,
-        motion_t: f64,
-        float_secs: f64,
-        hold: f64,
-        from: f64,
-    ) -> FloatOffset {
-        crate::cursor_pose::float_at(float_secs)
-            .scaled(self.float_amplitude_at(motion_t, hold, from))
+    pub(crate) fn float_offset_at(&self, motion_t: f64, float_secs: f64, hold: f64, from: f64) -> FloatOffset {
+        crate::cursor_pose::float_at(float_secs).scaled(self.float_amplitude_at(motion_t, hold, from))
     }
 
     /// Settle the float for a precise action at rest: the amplitude eases
@@ -506,8 +481,7 @@ impl RenderStateCore {
 
     /// The opt-in extras this cursor paints with now.
     pub fn options(&self) -> CursorOptions {
-        self.options_override
-            .unwrap_or_else(crate::cursor_options::active)
+        self.options_override.unwrap_or_else(crate::cursor_options::active)
     }
 
     /// The action whose theme animation is painted. Always the idle frame: the
@@ -520,9 +494,7 @@ impl RenderStateCore {
     /// Whether the idle-hide fade (the 180 ms alpha ramp after
     /// `motion.idle_hide_ms` of inactivity) is currently animating.
     pub fn idle_fade_in_progress(&self) -> bool {
-        self.motion.idle_hide_ms > 0.0
-            && self.is_revealed()
-            && self.idle_secs >= self.motion.idle_hide_ms / 1000.0
+        self.motion.idle_hide_ms > 0.0 && self.is_revealed() && self.idle_secs >= self.motion.idle_hide_ms / 1000.0
     }
 
     /// The shared frame-tick predicate: true while the next tick can change
@@ -557,8 +529,7 @@ impl RenderStateCore {
             return None;
         }
         let remaining = self.motion.idle_hide_ms / 1000.0 - self.idle_secs;
-        (remaining.is_finite() && remaining > 0.0)
-            .then(|| std::time::Duration::from_secs_f64(remaining))
+        (remaining.is_finite() && remaining > 0.0).then(|| std::time::Duration::from_secs_f64(remaining))
     }
 
     fn reveal_session_badge(&mut self) {
@@ -569,15 +540,12 @@ impl RenderStateCore {
 
     /// The session label the badge may paint: `None` while it is hidden.
     fn shown_session_label(&self) -> Option<&str> {
-        self.session_label
-            .as_deref()
-            .filter(|_| self.show_session_label)
+        self.session_label.as_deref().filter(|_| self.show_session_label)
     }
 
     /// The badge mode this cursor paints with now.
     pub fn badge_mode(&self) -> BadgeMode {
-        self.badge_mode_override
-            .unwrap_or_else(crate::badge_mode::active)
+        self.badge_mode_override.unwrap_or_else(crate::badge_mode::active)
     }
 
     /// Opacity of the session name.
@@ -605,8 +573,7 @@ impl RenderStateCore {
         if self.session_badge_secs <= SESSION_BADGE_HOLD_SECS {
             return 1.0;
         }
-        let fade = ((self.session_badge_secs - SESSION_BADGE_HOLD_SECS) / SESSION_BADGE_FADE_SECS)
-            .clamp(0.0, 1.0);
+        let fade = ((self.session_badge_secs - SESSION_BADGE_HOLD_SECS) / SESSION_BADGE_FADE_SECS).clamp(0.0, 1.0);
         let smooth = fade * fade * (3.0 - 2.0 * fade);
         (1.0 - smooth) as f32
     }
@@ -658,9 +625,7 @@ impl RenderStateCore {
                     || self.key_chip.is_some()
                     || acting
             }
-            BadgeMode::Minimal => {
-                self.minimal_name_presence != self.minimal_name_target() || acting
-            }
+            BadgeMode::Minimal => self.minimal_name_presence != self.minimal_name_target() || acting,
             BadgeMode::Off => acting,
         }
     }
@@ -727,9 +692,7 @@ impl RenderStateCore {
     /// from [`Self::session_badge_needs_frame_tick`]: a faded badge needs hover
     /// hit-testing, not continuous 60 fps repainting.
     pub fn session_badge_needs_hover_poll(&self) -> bool {
-        self.badge_mode() != BadgeMode::Off
-            && self.shown_session_label().is_some()
-            && self.is_revealed()
+        self.badge_mode() != BadgeMode::Off && self.shown_session_label().is_some() && self.is_revealed()
     }
 
     /// Update hover state from a platform-native hardware pointer sample.
@@ -746,18 +709,14 @@ impl RenderStateCore {
                 if dx * dx + dy * dy <= HOVER_RADIUS * HOVER_RADIUS {
                     return true;
                 }
-                crate::session_badge_layout(self.session_badge_input(
-                    (self.pos.0 as f32, self.pos.1 as f32),
-                    1.0,
-                    None,
-                ))
-                .is_some_and(|layout| {
-                    let rect = layout.rect;
-                    x >= rect.x() as f64
-                        && x <= (rect.x() + rect.width()) as f64
-                        && y >= rect.y() as f64
-                        && y <= (rect.y() + rect.height()) as f64
-                })
+                crate::session_badge_layout(self.session_badge_input((self.pos.0 as f32, self.pos.1 as f32), 1.0, None))
+                    .is_some_and(|layout| {
+                        let rect = layout.rect;
+                        x >= rect.x() as f64
+                            && x <= (rect.x() + rect.width()) as f64
+                            && y >= rect.y() as f64
+                            && y <= (rect.y() + rect.height()) as f64
+                    })
             });
         let changed = hovered != self.session_badge_hovered;
         self.session_badge_hovered = hovered;
@@ -862,8 +821,8 @@ impl RenderStateCore {
             }
         }
         if self.session_label.is_some() {
-            self.session_badge_secs = (self.session_badge_secs + dt)
-                .min(SESSION_BADGE_HOLD_SECS + SESSION_BADGE_FADE_SECS);
+            self.session_badge_secs =
+                (self.session_badge_secs + dt).min(SESSION_BADGE_HOLD_SECS + SESSION_BADGE_FADE_SECS);
         }
         self.tick_minimal_badge(dt);
         // The idle clock and fade curve are the shared agent cursor contract
@@ -981,11 +940,7 @@ impl RenderStateCore {
                 }
                 true
             }
-            OverlayCommand::SnapTo {
-                x,
-                y,
-                heading_radians,
-            } => {
+            OverlayCommand::SnapTo { x, y, heading_radians } => {
                 let reveal_badge = !self.is_revealed();
                 self.pos = (x, y);
                 if let Some(heading) = heading_radians {
@@ -1234,24 +1189,17 @@ fn paint_effects_under(
     to_px: &dyn Fn(f64, f64) -> (f32, f32),
     s: f32,
 ) {
-    use tiny_skia::{
-        GradientStop, PathBuilder, Point, RadialGradient, SpreadMode, Stroke, Transform,
-    };
+    use tiny_skia::{GradientStop, PathBuilder, Point, RadialGradient, SpreadMode, Stroke, Transform};
     if let Some(glow) = frame.glow {
         let (gx, gy) = to_px(glow.x, glow.y);
         let r = glow.r as f32 * s;
         let a = glow.alpha * alpha_scale;
-        let color = |a: f64| {
-            tiny_skia::Color::from_rgba8(rgb.0, rgb.1, rgb.2, (a.clamp(0.0, 1.0) * 255.0) as u8)
-        };
+        let color = |a: f64| tiny_skia::Color::from_rgba8(rgb.0, rgb.1, rgb.2, (a.clamp(0.0, 1.0) * 255.0) as u8);
         if let Some(shader) = RadialGradient::new(
             Point::from_xy(gx, gy),
             Point::from_xy(gx, gy),
             r,
-            vec![
-                GradientStop::new(0.0, color(a)),
-                GradientStop::new(1.0, color(0.0)),
-            ],
+            vec![GradientStop::new(0.0, color(a)), GradientStop::new(1.0, color(0.0))],
             SpreadMode::Pad,
             Transform::identity(),
         ) {
@@ -1400,8 +1348,7 @@ pub fn render_frame(
 ) -> tiny_skia::Pixmap {
     let w = width.max(1);
     let h = height.max(1);
-    let mut pm =
-        tiny_skia::Pixmap::new(w, h).unwrap_or_else(|| tiny_skia::Pixmap::new(1, 1).unwrap());
+    let mut pm = tiny_skia::Pixmap::new(w, h).unwrap_or_else(|| tiny_skia::Pixmap::new(1, 1).unwrap());
     paint_cursor(&mut pm, core, origin_x, origin_y, focus_rect, backing_scale);
     pm
 }
@@ -1437,15 +1384,7 @@ pub fn paint_cursor(
     focus_rect: Option<FocusRect>,
     backing_scale: f32,
 ) {
-    paint_cursor_with_badge(
-        pm,
-        core,
-        origin_x,
-        origin_y,
-        focus_rect,
-        backing_scale,
-        true,
-    );
+    paint_cursor_with_badge(pm, core, origin_x, origin_y, focus_rect, backing_scale, true);
 }
 
 /// Paint cursor art across a display seam, keeping its badge on the anchor display.
@@ -1517,8 +1456,7 @@ pub fn paint_cursor_with_badge(
         &idle_visual
     };
     if let Some(theme) = core.theme.as_deref() {
-        let tint = (theme.id == crate::DEFAULT_THEME_ID)
-            .then(|| crate::session_fill_rgba(&core.cfg.cursor_id));
+        let tint = (theme.id == crate::DEFAULT_THEME_ID).then(|| crate::session_fill_rgba(&core.cfg.cursor_id));
         crate::paint_compiled_theme_with_float(
             pm,
             theme,
@@ -1557,12 +1495,7 @@ pub fn paint_cursor_with_badge(
         backing_scale.max(1.0),
         Some((pm.width() as f32, pm.height() as f32)),
     )) {
-        crate::paint_session_badge(
-            pm,
-            &layout,
-            crate::session_fill_rgba(&core.cfg.cursor_id),
-            alpha_scale,
-        );
+        crate::paint_session_badge(pm, &layout, crate::session_fill_rgba(&core.cfg.cursor_id), alpha_scale);
     }
 }
 
@@ -1727,26 +1660,16 @@ mod glide_duration_tests {
     #[test]
     fn a_floor_timing_releases_the_action_at_the_native_arrival() {
         let dt = 1.0 / 240.0;
-        for timing in [
-            MotionTiming::Relaxed,
-            MotionTiming::Steady,
-            MotionTiming::Calm,
-        ] {
+        for timing in [MotionTiming::Relaxed, MotionTiming::Steady, MotionTiming::Calm] {
             let floor = timing.floor_ms().unwrap() / 1000.0;
             let (native_release, _) = release_and_duration(MotionTiming::Native, 20.0);
             let (release, arrival) = release_and_duration(timing, 20.0);
-            assert!(
-                arrival >= 0.8 * floor,
-                "{timing:?}: the hop is still slowed"
-            );
+            assert!(arrival >= 0.8 * floor, "{timing:?}: the hop is still slowed");
             assert!(
                 (release - native_release).abs() <= 2.0 * dt,
                 "{timing:?}: released at {release}, native arrives at {native_release}"
             );
-            assert!(
-                release + 0.1 < arrival,
-                "{timing:?}: {release} vs {arrival}"
-            );
+            assert!(release + 0.1 < arrival, "{timing:?}: {release} vs {arrival}");
         }
         let (native_release, native_arrival) = release_and_duration(MotionTiming::Native, 20.0);
         assert!((native_release - native_arrival).abs() <= 2.0 * dt);
@@ -1793,11 +1716,7 @@ mod glide_duration_tests {
         while !core.tick_motion(dt) {}
         assert!(core.is_moving(), "the bounce is still playing at arrival");
         // Windows/Linux snap on ClickPulse; a settling move must not be cut.
-        core.apply_command_base(
-            OverlayCommand::ClickPulse { x: 700.0, y: 400.0 },
-            false,
-            false,
-        );
+        core.apply_command_base(OverlayCommand::ClickPulse { x: 700.0, y: 400.0 }, false, false);
         assert!(core.is_moving());
         for _ in 0..600 {
             core.tick_motion(dt);
@@ -1913,10 +1832,7 @@ mod glide_duration_tests {
         let bounds = core.effect_bounds().expect("trail bounds while moving");
         assert!(bounds[2] > 10.0 && bounds[3] > 5.0);
         core.effects_capable = false;
-        assert!(
-            core.effect_bounds().is_none(),
-            "no trail without alpha blending"
-        );
+        assert!(core.effect_bounds().is_none(), "no trail without alpha blending");
         core.effects_capable = true;
         for _ in 0..600 {
             core.tick_motion(1.0 / 120.0);
@@ -1942,11 +1858,7 @@ mod session_badge_and_action_tests {
         let mut core = RenderStateCore::new(CursorConfig::default());
         core.badge_mode_override = Some(BadgeMode::Minimal);
         core.motion.idle_hide_ms = 0.0;
-        core.apply_command_base(
-            OverlayCommand::SetSessionLabel("Research run".into()),
-            false,
-            false,
-        );
+        core.apply_command_base(OverlayCommand::SetSessionLabel("Research run".into()), false, false);
         core
     }
 
@@ -1979,11 +1891,7 @@ mod session_badge_and_action_tests {
     }
 
     fn shown(core: &RenderStateCore) -> Option<crate::SessionBadgeLayout> {
-        crate::session_badge_layout(core.session_badge_input(
-            (core.pos.0 as f32, core.pos.1 as f32),
-            1.0,
-            None,
-        ))
+        crate::session_badge_layout(core.session_badge_input((core.pos.0 as f32, core.pos.1 as f32), 1.0, None))
     }
 
     #[test]
@@ -2021,11 +1929,7 @@ mod session_badge_and_action_tests {
             core.apply_command_base(OverlayCommand::EndAction(CursorAction::Click), false, false);
         }
         // A bare key press has no combo to show.
-        core.apply_command_base(
-            OverlayCommand::ShowKeyCombo(vec!["return".into()]),
-            false,
-            false,
-        );
+        core.apply_command_base(OverlayCommand::ShowKeyCombo(vec!["return".into()]), false, false);
         core.tick_motion(0.3);
         assert!(shown(&core).is_none());
     }
@@ -2105,16 +2009,10 @@ mod session_badge_and_action_tests {
             if alpha > 0.001 {
                 visible_secs += FRAME;
                 let layout = shown(&core).expect("the chip paints");
-                assert_eq!(
-                    layout.label.as_ref().map(|label| label.text.clone()),
-                    expected
-                );
+                assert_eq!(layout.label.as_ref().map(|label| label.text.clone()), expected);
             }
             if core.key_chip.is_some() {
-                assert!(
-                    core.session_badge_needs_frame_tick(),
-                    "the chip keeps frames coming"
-                );
+                assert!(core.session_badge_needs_frame_tick(), "the chip keeps frames coming");
             }
             assert!(rest_secs < 2.0, "the chip must end");
         }
@@ -2145,10 +2043,7 @@ mod session_badge_and_action_tests {
         core.tick_motion(MINIMAL_NAME_FADE_SECS + FRAME);
         assert_eq!(core.session_badge_alpha(), 1.0);
         let layout = shown(&core).expect("the name paints");
-        assert_eq!(
-            layout.label.map(|label| label.text),
-            Some("Research run".to_owned())
-        );
+        assert_eq!(layout.label.map(|label| label.text), Some("Research run".to_owned()));
 
         // It drops the moment the cursor moves, and comes back at rest.
         move_to(&mut core, 600.0, 400.0);
@@ -2234,19 +2129,12 @@ mod session_badge_and_action_tests {
     fn idle_hide_zero_keeps_a_positioned_session_cursor_visible() {
         let mut core = RenderStateCore::new(CursorConfig::default());
         core.motion.idle_hide_ms = 0.0;
-        assert!(core.apply_command_base(
-            OverlayCommand::ClickPulse { x: 40.0, y: 60.0 },
-            false,
-            false,
-        ));
+        assert!(core.apply_command_base(OverlayCommand::ClickPulse { x: 40.0, y: 60.0 }, false, false,));
 
         core.tick_motion(2.0);
 
         assert!(core.is_revealed());
-        assert_eq!(
-            core.pos,
-            crate::anchor_for_pointer(40.0, 60.0, core.heading)
-        );
+        assert_eq!(core.pos, crate::anchor_for_pointer(40.0, 60.0, core.heading));
         assert_eq!(core.idle_alpha, 1.0);
     }
 
@@ -2255,11 +2143,7 @@ mod session_badge_and_action_tests {
         let frame = 1.0 / 60.0;
         let mut core = RenderStateCore::new(CursorConfig::default());
         core.motion.idle_hide_ms = 200.0;
-        core.apply_command_base(
-            OverlayCommand::ClickPulse { x: 40.0, y: 60.0 },
-            false,
-            false,
-        );
+        core.apply_command_base(OverlayCommand::ClickPulse { x: 40.0, y: 60.0 }, false, false);
         for _ in 0..120 {
             core.tick_motion(frame);
         }
@@ -2291,11 +2175,7 @@ mod session_badge_and_action_tests {
     fn session_badge_holds_then_fades_once() {
         let mut core = verbose_core();
         assert_eq!(core.session_badge_alpha(), 0.0);
-        assert!(core.apply_command_base(
-            OverlayCommand::SetSessionLabel("Research".into()),
-            false,
-            false,
-        ));
+        assert!(core.apply_command_base(OverlayCommand::SetSessionLabel("Research".into()), false, false,));
         assert_eq!(core.session_badge_alpha(), 1.0);
 
         core.tick_motion(SESSION_BADGE_HOLD_SECS - 0.05);
@@ -2310,37 +2190,21 @@ mod session_badge_and_action_tests {
     #[test]
     fn repeated_session_label_metadata_does_not_restart_badge_timer() {
         let mut core = verbose_core();
-        core.apply_command_base(
-            OverlayCommand::SetSessionLabel("Research".into()),
-            false,
-            false,
-        );
+        core.apply_command_base(OverlayCommand::SetSessionLabel("Research".into()), false, false);
         core.tick_motion(SESSION_BADGE_HOLD_SECS + SESSION_BADGE_FADE_SECS);
         assert_eq!(core.session_badge_alpha(), 0.0);
 
-        core.apply_command_base(
-            OverlayCommand::SetSessionLabel("Research".into()),
-            false,
-            false,
-        );
+        core.apply_command_base(OverlayCommand::SetSessionLabel("Research".into()), false, false);
         assert_eq!(core.session_badge_alpha(), 0.0);
 
-        core.apply_command_base(
-            OverlayCommand::SetSessionLabel("Writing".into()),
-            false,
-            false,
-        );
+        core.apply_command_base(OverlayCommand::SetSessionLabel("Writing".into()), false, false);
         assert_eq!(core.session_badge_alpha(), 1.0);
     }
 
     #[test]
     fn revealing_hidden_cursor_restarts_badge_without_restarting_on_every_move() {
         let mut core = verbose_core();
-        core.apply_command_base(
-            OverlayCommand::SetSessionLabel("Research".into()),
-            false,
-            false,
-        );
+        core.apply_command_base(OverlayCommand::SetSessionLabel("Research".into()), false, false);
         core.tick_motion(SESSION_BADGE_HOLD_SECS + SESSION_BADGE_FADE_SECS);
         assert_eq!(core.session_badge_alpha(), 0.0);
 
@@ -2377,11 +2241,7 @@ mod session_badge_and_action_tests {
         core.motion.idle_hide_ms = 0.0;
         // Applied before the label or the first reveal, as start_session does.
         core.apply_command_base(OverlayCommand::SetSessionLabelVisible(false), false, false);
-        core.apply_command_base(
-            OverlayCommand::SetSessionLabel("Research".into()),
-            false,
-            false,
-        );
+        core.apply_command_base(OverlayCommand::SetSessionLabel("Research".into()), false, false);
         move_to(&mut core, 300.0, 240.0);
         // A verbose badge would name the cursor from the moment it is revealed.
         settle_without_text(&mut core);
@@ -2416,11 +2276,7 @@ mod session_badge_and_action_tests {
         core.tick_motion(MINIMAL_NAME_FADE_SECS + FRAME);
         assert_eq!(core.session_badge_alpha(), 0.0);
         core.badge_mode_override = Some(BadgeMode::Verbose);
-        core.apply_command_base(
-            OverlayCommand::SetSessionLabel("Writing".into()),
-            false,
-            false,
-        );
+        core.apply_command_base(OverlayCommand::SetSessionLabel("Writing".into()), false, false);
         core.apply_command_base(
             OverlayCommand::SetTheme {
                 theme_id: crate::DEFAULT_THEME_ID.into(),
@@ -2444,11 +2300,7 @@ mod session_badge_and_action_tests {
         let mut core = RenderStateCore::new(CursorConfig::default());
         core.pos = (300.0, 240.0);
         core.placed = true;
-        core.apply_command_base(
-            OverlayCommand::SetSessionLabel("Research".into()),
-            false,
-            false,
-        );
+        core.apply_command_base(OverlayCommand::SetSessionLabel("Research".into()), false, false);
         core.tick_motion(SESSION_BADGE_HOLD_SECS + SESSION_BADGE_FADE_SECS);
         assert_eq!(core.session_badge_alpha(), 0.0);
         assert!(core.session_badge_needs_hover_poll());
@@ -2495,11 +2347,7 @@ mod session_badge_and_action_tests {
                 (Some(DeliveryModifier::Background), Some(TargetModifier::Ax)),
                 "{action:?} after move"
             );
-            core.apply_command_base(
-                OverlayCommand::ClickPulse { x: 200.0, y: 100.0 },
-                false,
-                false,
-            );
+            core.apply_command_base(OverlayCommand::ClickPulse { x: 200.0, y: 100.0 }, false, false);
             assert_eq!(core.visual.resolved_action, action);
             assert_eq!(
                 (core.visual.delivery, core.visual.target),
@@ -2530,10 +2378,7 @@ mod session_badge_and_action_tests {
         );
         assert_eq!(
             core.badge_modifiers,
-            Some((
-                Some(DeliveryModifier::Foreground),
-                Some(TargetModifier::Pixel)
-            ))
+            Some((Some(DeliveryModifier::Foreground), Some(TargetModifier::Pixel)))
         );
         assert_eq!(core.session_badge_chip_alpha(), 1.0);
         assert!(core.session_badge_is_visible());
@@ -2574,10 +2419,7 @@ mod session_badge_and_action_tests {
         );
         assert_eq!(
             core.badge_modifiers,
-            Some((
-                Some(DeliveryModifier::Foreground),
-                Some(TargetModifier::Browser)
-            ))
+            Some((Some(DeliveryModifier::Foreground), Some(TargetModifier::Browser)))
         );
         assert_eq!(core.badge_modifier_fade_secs, None);
         assert_eq!(core.session_badge_chip_alpha(), 1.0);
@@ -2727,10 +2569,7 @@ mod agent_idle_tests {
     #[test]
     fn default_cursor_fades_at_the_shared_agent_idle_timeout() {
         let mut core = placed();
-        assert_eq!(
-            core.motion.idle_hide_ms,
-            AGENT_CURSOR_IDLE_TIMEOUT.as_millis() as f64
-        );
+        assert_eq!(core.motion.idle_hide_ms, AGENT_CURSOR_IDLE_TIMEOUT.as_millis() as f64);
         let idle = AGENT_CURSOR_IDLE_TIMEOUT.as_secs_f64();
         let step = 0.05;
         let mut t = 0.0;
@@ -2805,8 +2644,8 @@ mod agent_idle_tests {
 mod pointer_anchor_tests {
     use super::*;
     use crate::{
-        track_pointer_command, CompiledAnimation, CompiledDrawCommand, CompiledFrame,
-        CompiledGeometry, CompiledTheme, CompiledTransform, CursorAction, CursorConfig,
+        track_pointer_command, CompiledAnimation, CompiledDrawCommand, CompiledFrame, CompiledGeometry, CompiledTheme,
+        CompiledTransform, CursorAction, CursorConfig,
     };
     use std::f64::consts::{FRAC_PI_2, FRAC_PI_4};
 
@@ -2858,20 +2697,18 @@ mod pointer_anchor_tests {
 
     /// Painted hotspot in logical points.
     fn painted_hotspot(core: &RenderStateCore, backing_scale: f32) -> (f64, f64) {
-        let (width, height) = (
-            (400.0 * backing_scale) as u32,
-            (300.0 * backing_scale) as u32,
-        );
+        let (width, height) = ((400.0 * backing_scale) as u32, (300.0 * backing_scale) as u32);
         let pm = render_frame(core, width, height, 0.0, 0.0, None, backing_scale);
-        let (weight, x_sum, y_sum) = pm.data().chunks_exact(4).enumerate().fold(
-            (0.0, 0.0, 0.0),
-            |(weight, x_sum, y_sum), (index, pixel)| {
-                let alpha = f64::from(pixel[3]);
-                let x = (index % pm.width() as usize) as f64 + 0.5;
-                let y = (index / pm.width() as usize) as f64 + 0.5;
-                (weight + alpha, x_sum + x * alpha, y_sum + y * alpha)
-            },
-        );
+        let (weight, x_sum, y_sum) =
+            pm.data()
+                .chunks_exact(4)
+                .enumerate()
+                .fold((0.0, 0.0, 0.0), |(weight, x_sum, y_sum), (index, pixel)| {
+                    let alpha = f64::from(pixel[3]);
+                    let x = (index % pm.width() as usize) as f64 + 0.5;
+                    let y = (index / pm.width() as usize) as f64 + 0.5;
+                    (weight + alpha, x_sum + x * alpha, y_sum + y * alpha)
+                });
         assert!(weight > 0.0, "hotspot marker was not painted");
         let scale = f64::from(backing_scale);
         (x_sum / weight / scale, y_sum / weight / scale)
@@ -2906,11 +2743,7 @@ mod pointer_anchor_tests {
             for backing_scale in [1.0_f32, 2.0] {
                 // First placement from the off-screen sentinel.
                 let mut core = cursor();
-                core.apply_command_base(
-                    OverlayCommand::ClickPulse { x: 90.0, y: 70.0 },
-                    macos,
-                    macos,
-                );
+                core.apply_command_base(OverlayCommand::ClickPulse { x: 90.0, y: 70.0 }, macos, macos);
                 assert_hotspot_at(&core, backing_scale, 90.0, 70.0, "sentinel click");
 
                 for heading in [FRAC_PI_4, 0.0, FRAC_PI_2, 3.0 * FRAC_PI_4] {
@@ -2927,11 +2760,7 @@ mod pointer_anchor_tests {
                     settle(&mut core, macos);
                     assert_hotspot_at(&core, backing_scale, 220.0, 160.0, "settled move");
 
-                    core.apply_command_base(
-                        OverlayCommand::ClickPulse { x: 220.0, y: 160.0 },
-                        macos,
-                        macos,
-                    );
+                    core.apply_command_base(OverlayCommand::ClickPulse { x: 220.0, y: 160.0 }, macos, macos);
                     assert_hotspot_at(&core, backing_scale, 220.0, 160.0, "click pulse");
 
                     core.apply_command_base(
@@ -3032,12 +2861,7 @@ mod motion_equivalence_tests {
             self.add(f64::from(u8::from(v)));
         }
         fn done(self) -> (String, Value) {
-            let sha = self
-                .sha
-                .finalize()
-                .iter()
-                .map(|b| format!("{b:02x}"))
-                .collect();
+            let sha = self.sha.finalize().iter().map(|b| format!("{b:02x}")).collect();
             (sha, json!([self.n, self.s0, self.s1]))
         }
     }
@@ -3173,11 +2997,7 @@ mod motion_equivalence_tests {
     fn trajectories() -> Value {
         let mut cases = Vec::new();
         for style in MotionStyle::ALL {
-            for timing in [
-                MotionTiming::Native,
-                MotionTiming::Fitts,
-                MotionTiming::Fixed,
-            ] {
+            for timing in [MotionTiming::Native, MotionTiming::Fitts, MotionTiming::Fixed] {
                 for (knob, base) in knobs() {
                     for (i, (from, fh, to, eh, target)) in moves().into_iter().enumerate() {
                         for reduced in [false, true] {
@@ -3397,17 +3217,13 @@ mod motion_equivalence_tests {
     #[test]
     fn motion_is_unchanged_from_the_pre_ramulus_computer_motion_driver() {
         let fixture: Value =
-            serde_json::from_str(include_str!("../tests/fixtures/motion_equivalence.json"))
-                .expect("fixture json");
+            serde_json::from_str(include_str!("../tests/fixtures/motion_equivalence.json")).expect("fixture json");
         // Parse both through the same JSON reader: serde_json's default float
         // parsing is not round-trip exact.
         let now: Value = serde_json::from_str(&capture().to_string()).unwrap();
         let bit_exact = cfg!(all(target_os = "macos", target_arch = "aarch64"));
         for kind in ["trajectories", "effect_runs"] {
-            let (was, is) = (
-                fixture[kind].as_array().unwrap(),
-                now[kind].as_array().unwrap(),
-            );
+            let (was, is) = (fixture[kind].as_array().unwrap(), now[kind].as_array().unwrap());
             assert_eq!(was.len(), is.len(), "{kind} count");
             for (i, (was, is)) in was.iter().zip(is).enumerate() {
                 close(&format!("{kind}[{i}]"), was, is);
@@ -3471,11 +3287,7 @@ mod plain_cursor_tests {
                 true,
             );
             assert_eq!(plain.visual.resolved_action, CursorAction::Idle);
-            plain.apply_command_base(
-                OverlayCommand::ClickPulse { x: 160.0, y: 140.0 },
-                true,
-                true,
-            );
+            plain.apply_command_base(OverlayCommand::ClickPulse { x: 160.0, y: 140.0 }, true, true);
             assert_eq!(plain.visual.resolved_action, CursorAction::Idle);
         }
     }
@@ -3530,11 +3342,7 @@ mod plain_cursor_tests {
         // Paint the same pose with and without the turn.
         heading.pos = upright.pos;
         heading.heading = upright.heading;
-        assert_ne!(
-            paint(&heading, None),
-            paint(&upright, None),
-            "heading turns it"
-        );
+        assert_ne!(paint(&heading, None), paint(&upright, None), "heading turns it");
         // A turned planner heading at rest never turns the art.
         let mut resting = core(options(RotateMode::Heading));
         let still = paint(&resting, None);
@@ -3562,9 +3370,7 @@ mod plain_cursor_tests {
 
     #[test]
     fn a_new_action_keeps_the_phase_and_settles_the_float_upright() {
-        use crate::cursor_pose::{
-            float_at, FLOAT_EASE_IN_SECS, FLOAT_EASE_OUT_SECS, FLOAT_HOLD_SECS,
-        };
+        use crate::cursor_pose::{float_at, FLOAT_EASE_IN_SECS, FLOAT_EASE_OUT_SECS, FLOAT_HOLD_SECS};
         for action in [CursorAction::Scroll, CursorAction::Text, CursorAction::Key] {
             let mut cursor = core(CursorOptions::default());
             cursor.tick_motion(1.3);
@@ -3617,10 +3423,7 @@ mod plain_cursor_tests {
         let mut at_arrival = None;
         let (mut peak_lift, mut peak_turn) = (0.0f64, 0.0f64);
         let mut last = (cursor.float_offset(), cursor.float_secs);
-        let arrival_t = cursor
-            .trajectory
-            .as_ref()
-            .map_or(0.0, |traj| traj.arrival_t);
+        let arrival_t = cursor.trajectory.as_ref().map_or(0.0, |traj| traj.arrival_t);
         while cursor.trajectory.is_some() {
             cursor.tick_motion(1.0 / 120.0);
             let arrived = cursor.motion_t >= arrival_t;
@@ -3632,10 +3435,7 @@ mod plain_cursor_tests {
                 "the float jumped: {:?} -> {float:?}",
                 last.0
             );
-            assert!(
-                (cursor.float_secs - last.1 - 1.0 / 120.0).abs() < 1e-9,
-                "phase reset"
-            );
+            assert!((cursor.float_secs - last.1 - 1.0 / 120.0).abs() < 1e-9, "phase reset");
             last = (float, cursor.float_secs);
             if arrived {
                 at_arrival = Some((float, cursor.painted_rotation()));
@@ -3676,11 +3476,7 @@ mod plain_cursor_tests {
                 // The click that follows, and a double click's second, land
                 // on the hotspot: float exactly 0 and upright.
                 for _ in 0..2 {
-                    cursor.apply_command_base(
-                        OverlayCommand::ClickPulse { x: 700.0, y: 420.0 },
-                        true,
-                        true,
-                    );
+                    cursor.apply_command_base(OverlayCommand::ClickPulse { x: 700.0, y: 420.0 }, true, true);
                     assert_eq!(cursor.float_offset(), FloatOffset::ZERO, "{label}: click");
                     assert_eq!(cursor.painted_rotation(), 0.0, "{label}: click upright");
                     cursor.tick_motion(0.12);
@@ -3714,10 +3510,7 @@ mod plain_cursor_tests {
         assert!(lift < -1.5, "floats during the drag: {lift}");
         assert!(
             turn > 0.05
-                && turn
-                    <= crate::cursor_pose::LEAN_MAX_DRAG_RADIANS
-                        + crate::cursor_pose::FLOAT_TILT_RADIANS
-                        + 1e-9,
+                && turn <= crate::cursor_pose::LEAN_MAX_DRAG_RADIANS + crate::cursor_pose::FLOAT_TILT_RADIANS + 1e-9,
             "{turn}"
         );
         cursor.apply_command_base(OverlayCommand::SetPressed(false), false, false);
@@ -3762,18 +3555,12 @@ mod plain_cursor_tests {
             let (tx, ty) = crate::pointer_for_anchor(cursor.pos.0, cursor.pos.1, cursor.heading);
             let (bx, by) = crate::cursor_pose::BODY_OFFSET_PT;
             let (x, y) = (tx + bx - 9.0, ty + by + 2.0);
-            pixmap
-                .pixel(x.round() as u32, y.round() as u32)
-                .unwrap()
-                .alpha()
+            pixmap.pixel(x.round() as u32, y.round() as u32).unwrap().alpha()
         };
         let with = alpha_at(cursor);
         let saved = cursor.options_override;
         let options = cursor.options();
-        cursor.options_override = Some(CursorOptions {
-            halo: false,
-            ..options
-        });
+        cursor.options_override = Some(CursorOptions { halo: false, ..options });
         let without = alpha_at(cursor);
         cursor.options_override = saved;
         with.saturating_sub(without)
@@ -3795,31 +3582,15 @@ mod plain_cursor_tests {
             halo: true,
             ..CursorOptions::NONE
         });
-        assert_eq!(
-            halo_probe(&mut plain),
-            resting,
-            "the halo needs no other extra"
-        );
+        assert_eq!(halo_probe(&mut plain), resting, "the halo needs no other extra");
 
         // Click: no ring, no grow, no pulse; the halo is unchanged.
-        cursor.apply_command_base(
-            OverlayCommand::ClickPulse { x: 100.0, y: 100.0 },
-            true,
-            true,
-        );
-        assert_eq!(
-            halo_probe(&mut cursor),
-            resting,
-            "no click effect on the halo"
-        );
+        cursor.apply_command_base(OverlayCommand::ClickPulse { x: 100.0, y: 100.0 }, true, true);
+        assert_eq!(halo_probe(&mut cursor), resting, "no click effect on the halo");
 
         // Drag: pressed and moving, the halo travels with the arrow.
         cursor.apply_command_base(OverlayCommand::SetPressed(true), false, false);
-        assert_eq!(
-            halo_probe(&mut cursor),
-            resting,
-            "no press effect on the halo"
-        );
+        assert_eq!(halo_probe(&mut cursor), resting, "no press effect on the halo");
         move_to(&mut cursor, 180.0, 160.0);
         cursor.tick_motion(cursor.trajectory.as_ref().unwrap().arrival_t * 0.5);
         assert!(halo_probe(&mut cursor) > 0, "halo mid-drag");

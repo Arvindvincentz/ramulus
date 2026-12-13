@@ -19,10 +19,10 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  check:
-    name: Scope, policy and release contracts
+  plan:
+    name: Select CI scope
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 5
     outputs:
       plan: ${{ steps.scope.outputs.plan }}
     steps:
@@ -30,18 +30,39 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
-      - uses: ./.github/actions/setup
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .node-version
+          package-manager-cache: false
       - id: scope
         run: node scripts/ci/plan.mjs
-      - run: bash scripts/scan-release-history.sh
+
+  check:
+    needs: plan
+    name: Policy, lint and release contracts
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+      - name: Cache gitleaks scanner archive
+        uses: actions/cache@v6
+        with:
+          path: ~/.cache/ramulus-ci/gitleaks
+          key: gitleaks-linux-x64-v8.30.1-551f6fc8
+      - name: Scan release history for secrets
+        run: GITLEAKS_CACHE_DIR="$HOME/.cache/ramulus-ci/gitleaks" bash scripts/scan-release-history.sh
       - run: pnpm check:ci
       - run: node --test scripts/ci/*.test.mjs scripts/release.test.mjs scripts/distribution-notices.test.mjs scripts/npm/*/*.test.mjs
       - name: Check documentation outside the package cache
         run: pnpm --filter @ramulus/i18n test src/docs-i18n.test.ts
 
   verify:
-    needs: check
-    if: fromJSON(needs.check.outputs.plan).verify
+    needs: plan
+    if: fromJSON(needs.plan.outputs.plan).verify
     name: Typecheck and test
     runs-on: ubuntu-24.04
     timeout-minutes: 20
@@ -51,17 +72,27 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
       - uses: ./.github/actions/setup
-      - name: Cache Turborepo tasks
-        if: ${{ !fromJSON(needs.check.outputs.plan).cold }}
+      - name: Restore and save Turborepo cache (main)
+        if: ${{ !fromJSON(needs.plan.outputs.plan).cold && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
         uses: actions/cache@v6
         with:
           path: .turbo/cache
-          key: turbo-${{ runner.os }}-${{ github.sha }}
+          key: turbo-${{ runner.os }}-main-${{ github.sha }}
           restore-keys: |
+            turbo-${{ runner.os }}-main-
+            turbo-${{ runner.os }}-
+      - name: Restore Turborepo cache (pull request)
+        if: ${{ !fromJSON(needs.plan.outputs.plan).cold && github.event_name == 'pull_request' }}
+        uses: actions/cache/restore@v6
+        with:
+          path: .turbo/cache
+          key: turbo-${{ runner.os }}-main-${{ github.event.pull_request.base.sha }}
+          restore-keys: |
+            turbo-${{ runner.os }}-main-
             turbo-${{ runner.os }}-
       - name: Check selected packages and their consumers
         env:
-          BASE: ${{ fromJSON(needs.check.outputs.plan).base }}
+          BASE: ${{ fromJSON(needs.plan.outputs.plan).base }}
         run: |
           filters=()
           if [[ -n "$BASE" ]]; then filters+=("--filter=...[$BASE]"); fi
@@ -69,15 +100,15 @@ jobs:
           pnpm exec turbo run test --filter='!@ramulus/host' --filter='!@ramulus/workbench-ui' --continue=dependencies-successful "${filters[@]}"
 
   build:
-    needs: check
-    if: fromJSON(needs.check.outputs.plan).builds[0] != null
+    needs: plan
+    if: fromJSON(needs.plan.outputs.plan).builds[0] != null
     name: Build ${{ matrix.client }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
-        client: ${{ fromJSON(needs.check.outputs.plan).builds }}
+        client: ${{ fromJSON(needs.plan.outputs.plan).builds }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -95,7 +126,7 @@ jobs:
           pnpm --filter "@ramulus/$CLIENT" build
 
       - name: Share the mobile bundle with the selected native jobs
-        if: matrix.client == 'mobile' && (fromJSON(needs.check.outputs.plan).ios || fromJSON(needs.check.outputs.plan).android)
+        if: matrix.client == 'mobile' && (fromJSON(needs.plan.outputs.plan).ios || fromJSON(needs.plan.outputs.plan).android)
         uses: actions/upload-artifact@v7
         with:
           name: ci-mobile-bundle
@@ -123,31 +154,34 @@ jobs:
         run: node -e 'import("./apps/desktop/scripts/verify-packaged-host.mjs").then((m) => m.verifySelfContainedElectronEntries("./apps/desktop/out"))'
 
   tests:
-    needs: check
-    if: fromJSON(needs.check.outputs.plan).shards[0] != null
-    name: Test ${{ matrix.package }} (${{ matrix.shard }}/2)
+    needs: plan
+    if: fromJSON(needs.plan.outputs.plan).testShards[0] != null
+    name: Test ${{ matrix.target.package }} (${{ matrix.target.shard }}/${{ matrix.target.total }})
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
-        package: ${{ fromJSON(needs.check.outputs.plan).shards }}
-        shard: [1, 2]
+        target: ${{ fromJSON(needs.plan.outputs.plan).testShards }}
     steps:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
       - uses: ./.github/actions/setup
+      - name: Cache Linux thumbnail backend packages
+        if: matrix.target.package == 'host'
+        uses: actions/cache@v6
+        with:
+          path: ~/.cache/ramulus-ci/ffmpeg-apt
+          key: ffmpeg-apt-${{ runner.os }}-ubuntu2404-v1
       - name: Install Linux thumbnail backend
-        if: matrix.package == 'host'
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends ffmpeg
-      - run: pnpm --filter @ramulus/${{ matrix.package }} test --shard=${{ matrix.shard }}/2
+        if: matrix.target.package == 'host'
+        run: FFMPEG_CACHE_DIR="$HOME/.cache/ramulus-ci/ffmpeg-apt" bash scripts/ci/install-ffmpeg.sh
+      - run: pnpm --filter @ramulus/${{ matrix.target.package }} test --shard=${{ matrix.target.shard }}/${{ matrix.target.total }}
 
   smoke:
-    needs: check
-    if: fromJSON(needs.check.outputs.plan).smoke
+    needs: plan
+    if: fromJSON(needs.plan.outputs.plan).smoke
     name: Host and H5 recovery
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -156,26 +190,45 @@ jobs:
         with:
           persist-credentials: false
       - uses: ./.github/actions/setup
-      - run: pnpm accept:env smoke --root "$RUNNER_TEMP/accept" --skip-screenshots --json
+      - run: pnpm accept:env smoke --root "$RUNNER_TEMP/accept" --skip-screenshots --browser-smoke --json
 
   rust:
-    needs: check
-    if: fromJSON(needs.check.outputs.plan).rust
+    needs: plan
+    if: fromJSON(needs.plan.outputs.plan).rust
     uses: ./.github/workflows/ci-rust.yml
+    with:
+      macos: ${{ fromJSON(needs.plan.outputs.plan).rustMacos }}
+      windows: ${{ fromJSON(needs.plan.outputs.plan).rustWindows }}
 
   ios:
-    needs: [check, build]
-    if: fromJSON(needs.check.outputs.plan).ios
+    needs: [plan, build]
+    if: fromJSON(needs.plan.outputs.plan).ios
     uses: ./.github/workflows/ci-ios.yml
 
   android:
-    needs: [check, build]
-    if: fromJSON(needs.check.outputs.plan).android
+    needs: [plan, build]
+    if: fromJSON(needs.plan.outputs.plan).android
     uses: ./.github/workflows/ci-android.yml
+
+  security:
+    needs: plan
+    if: fromJSON(needs.plan.outputs.plan).security
+    name: Nightly dependency audit
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+      - name: Audit npm dependencies for high/critical advisories
+        run: pnpm audit --audit-level=high
+      - name: Audit Cargo lockfile via RustSec/OSV
+        run: node scripts/ci/audit-cargo.mjs
 
   gate:
     name: CI gate
-    needs: [check, verify, build, tests, smoke, rust, ios, android]
+    needs: [plan, check, verify, build, tests, smoke, rust, ios, android, security]
     if: always()
     runs-on: ubuntu-24.04
     timeout-minutes: 5

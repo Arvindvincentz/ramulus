@@ -45,10 +45,7 @@ fn main() {
         String::from_utf8_lossy(&out).into_owned()
     }
 
-    let resp = req(
-        &mut pipe,
-        r#"{"method":"call","name":"get_cursor_position","args":{}}"#,
-    );
+    let resp = req(&mut pipe, r#"{"method":"call","name":"get_cursor_position","args":{}}"#);
     let v: serde_json::Value = serde_json::from_str(resp.trim()).expect("parse JSON");
 
     let text = v
@@ -61,9 +58,7 @@ fn main() {
     let stripped = text
         .strip_prefix("✅ Cursor at (")
         .and_then(|s| s.strip_suffix(')'))
-        .unwrap_or_else(|| {
-            panic!("Text {text:?} does not match Swift format `✅ Cursor at (X, Y)`")
-        });
+        .unwrap_or_else(|| panic!("Text {text:?} does not match Swift format `✅ Cursor at (X, Y)`"));
     let (xs, ys) = stripped
         .split_once(", ")
         .unwrap_or_else(|| panic!("missing `, ` between coords in {text:?}"));
@@ -94,10 +89,7 @@ fn main() {
     }
     let dx = (pt.x as i64 - sx).abs();
     let dy = (pt.y as i64 - sy).abs();
-    println!(
-        "Native GetCursorPos: ({}, {}) — delta ({dx}, {dy})",
-        pt.x, pt.y
-    );
+    println!("Native GetCursorPos: ({}, {}) — delta ({dx}, {dy})", pt.x, pt.y);
     assert!(
         dx <= 5 && dy <= 5,
         "get_cursor_position reports ({sx},{sy}) but native GetCursorPos says ({}, {})",
@@ -105,9 +97,7 @@ fn main() {
         pt.y
     );
 
-    println!(
-        "\n✅ PASS: text format matches Swift exactly, structuredContent agrees, native ≈ same"
-    );
+    println!("\n✅ PASS: text format matches Swift exactly, structuredContent agrees, native ≈ same");
 }
 
 #[cfg(not(target_os = "windows"))]
