@@ -158,7 +158,8 @@ jobs:
     environment: ${{ (inputs.operation == 'candidate' || inputs.sign_macos || inputs.require_signing) && 'release-signing' || 'unsigned-build' }}
     name: Package (${{ matrix.platform }}-${{ matrix.arch }})
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 90
+    # Signed Mac jobs wait for Apple twice, first for the ZIP's app and then for the DMG.
+    timeout-minutes: ${{ matrix.platform == 'mac' && (inputs.operation == 'candidate' || inputs.require_signing || inputs.sign_macos) && 150 || 90 }}
     strategy:
       fail-fast: false
       matrix:
@@ -270,7 +271,14 @@ jobs:
 
       - name: Build ramulus-computer (POSIX)
         if: matrix.platform != 'win'
-        run: cargo build --locked --release --manifest-path native/computer/Cargo.toml --bin ramulus-computer
+        shell: bash
+        run: |
+          # Match Electron's macOS minimum. Targeting 10.12 on Intel can bind
+          # CoreMedia symbols to an unavailable Swift overlay with newer SDKs.
+          if [[ "$RUNNER_OS" == macOS ]]; then
+            export MACOSX_DEPLOYMENT_TARGET=13.0
+          fi
+          cargo build --locked --release --manifest-path native/computer/Cargo.toml --bin ramulus-computer
 
       - name: Build ramulus-computer and ramulus-computer-uia (Windows)
         if: matrix.platform == 'win'
@@ -293,22 +301,20 @@ jobs:
           RAMULUS_STAGE_RUNTIMES_DIR: ${{ runner.temp }}/ramulus-runtimes
         run: node apps/desktop/scripts/prepare-bundle.ts --skip-cargo
 
-      - name: Load the staged node-pty and better-sqlite3 native modules
+      - name: Check the staged Mac driver's Swift runtime search path
+        if: matrix.platform == 'mac'
         shell: bash
         run: |
-          set -euo pipefail
-          node --input-type=module -e '
-            import { createRequire } from "node:module";
-            import { resolve } from "node:path";
+          driver=apps/desktop/resources/bin/ramulus-computer
+          paths=$(otool -l "$driver" | awk '/cmd LC_RPATH/ { getline; getline; print $2 }')
+          if [[ "$paths" != /usr/lib/swift ]]; then
+            echo "::error::Expected only the system Swift runtime path, found $paths"
+            exit 1
+          fi
 
-            const req = createRequire(resolve("apps/desktop/resources/host/package.json"));
-            req("./node_modules/node-pty");
-            const Database = req("./node_modules/better-sqlite3");
-            const db = new Database(":memory:");
-            db.exec("SELECT 1");
-            db.close();
-            console.log("[release-desktop] verified node-pty and better-sqlite3 native addons.");
-          '
+      - name: Run the staged driver and exercise SQLite and the terminal
+        timeout-minutes: 3
+        run: node apps/desktop/scripts/smoke-native.mjs apps/desktop/resources
 
       - name: Install electron-builder under a short path for NSIS
         if: matrix.platform == 'win'
@@ -340,6 +346,8 @@ jobs:
             if [[ "$PLATFORM" == mac ]]; then
               : "${CSC_LINK:?Missing CSC_LINK}" "${CSC_KEY_PASSWORD:?Missing CSC_KEY_PASSWORD}"
               : "${APPLE_ID:?Missing APPLE_ID}" "${APPLE_APP_SPECIFIC_PASSWORD:?Missing APPLE_APP_SPECIFIC_PASSWORD}" "${APPLE_TEAM_ID:?Missing APPLE_TEAM_ID}"
+              # Stapling changes the DMG after builder would write its blockmap. Mac updates use the ZIP.
+              EXTRA_ARGS+=("--config.dmg.sign=true" "--config.dmg.writeUpdateInfo=false")
             else
               : "${WIN_CSC_LINK:?Missing WIN_CSC_LINK}" "${WIN_CSC_KEY_PASSWORD:?Missing WIN_CSC_KEY_PASSWORD}"
             fi
@@ -376,6 +384,29 @@ jobs:
           APPLE_TEAM_ID: ${{ matrix.platform == 'mac' && secrets.APPLE_TEAM_ID || '' }}
           WIN_SIGNER_SHA256: ${{ matrix.platform == 'win' && vars.WIN_SIGNER_SHA256 || '' }}
         run: node apps/desktop/scripts/verify-release-signatures.mjs ${{ matrix.platform }} ${{ matrix.arch }}
+
+      - name: Exercise the apps in the unsigned Mac ZIP and DMG
+        if: matrix.platform == 'mac' && inputs.operation == 'rehearsal' && !inputs.require_signing && !inputs.sign_macos
+        shell: bash
+        run: node apps/desktop/scripts/mac-archives.mjs apps/desktop/dist/*.zip apps/desktop/dist/*.dmg
+
+      - name: Install and remove the unsigned Windows build on the disposable runner
+        if: matrix.platform == 'win' && inputs.operation == 'rehearsal' && !inputs.require_signing
+        timeout-minutes: 5
+        shell: pwsh
+        run: |
+          $installer = (Resolve-Path "apps/desktop/dist/Ramulus-${env:RAMULUS_RELEASE_VERSION}-win-x64.exe").Path
+          $dir = Join-Path $env:RUNNER_TEMP "Ramulus-$([guid]::NewGuid())"
+          $app = Join-Path $dir 'Ramulus.exe'
+          if ((Get-AuthenticodeSignature -LiteralPath $installer).Status -ne 'NotSigned') { throw 'Expected unsigned installer' }
+          $install = Start-Process $installer -ArgumentList '/S', '/currentuser', "/D=$dir" -Wait -PassThru
+          if ($install.ExitCode -ne 0) { throw "Install failed with exit code $($install.ExitCode)" }
+          if ((Get-AuthenticodeSignature -LiteralPath $app).Status -ne 'NotSigned') { throw 'Expected unsigned application' }
+          $env:ELECTRON_RUN_AS_NODE = '1'
+          & $app apps/desktop/scripts/smoke-native.mjs "$dir/resources" | Out-Host
+          if ($LASTEXITCODE -ne 0) { throw 'Installed native smoke test failed' }
+          $uninstall = Start-Process (Join-Path $dir 'Uninstall Ramulus.exe') -ArgumentList '/S', '/currentuser' -Wait -PassThru
+          if ($uninstall.ExitCode -ne 0 -or (Test-Path -LiteralPath $app)) { throw 'Uninstall failed' }
 
       - name: Include Linux driver source and the locked Plasma protocol archive
         if: matrix.platform == 'linux'

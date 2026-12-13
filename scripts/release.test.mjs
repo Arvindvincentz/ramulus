@@ -1,11 +1,21 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  copyFileSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
+import { artifactBuildCompleted, artifactBuildStarted } from "../apps/desktop/scripts/dmg.mjs";
 import { verifyReleaseSignatures } from "../apps/desktop/scripts/verify-release-signatures.mjs";
 import { distributionNotices } from "./distribution-notices.mjs";
 import { verifyBundle, webDigest } from "./release.mjs";
@@ -113,41 +123,109 @@ function desktopArtifacts(t, platform, arch, extensions) {
   return { dir, version, platform, arch };
 }
 
-test("both macOS archives must contain a valid Developer ID app from the configured team and a stapled ticket", (t) => {
+test("only signed DMGs go through the extra notarization step", async () => {
+  const submitted = [];
+  const packager = {
+    config: { dmg: {} },
+    helper: { notarizeIfProvided: async (file) => submitted.push(file) },
+  };
+  const checked = [];
+  const verify = (file) => checked.push(file);
+  const file = "Ramulus.dmg";
+  await artifactBuildCompleted({ file, packager }, verify);
+  packager.config.dmg.sign = true;
+  for (const other of ["Ramulus.zip", "Ramulus.dmg.blockmap", "Ramulus.exe", "Ramulus.AppImage"]) {
+    artifactBuildStarted({ file: other });
+    await artifactBuildCompleted({ file: other, packager }, verify);
+  }
+  assert.deepEqual(checked, []);
+  assert.deepEqual(submitted, []);
+  await assert.rejects(
+    artifactBuildCompleted({ file, packager }, () => {
+      throw new Error("Wrong team");
+    }),
+    /Wrong team/,
+  );
+  assert.deepEqual(submitted, []);
+  await artifactBuildCompleted({ file, packager }, verify);
+  assert.deepEqual(checked, [file]);
+  assert.deepEqual(submitted, [file]);
+  packager.helper.notarizeIfProvided = async () => {
+    throw new Error("Apple rejected DMG");
+  };
+  await assert.rejects(artifactBuildCompleted({ file, packager }, verify), /Apple rejected DMG/);
+});
+
+test("macOS checks the DMG signature, ticket and Gatekeeper before mounting, then both enclosed apps", (t) => {
   const target = { ...desktopArtifacts(t, "mac", "arm64", ["zip", "dmg"]), teamId: "ABCDE12345" };
+  const dmg = join(target.dir, "Ramulus-1.2.3-beta.4-mac-arm64.dmg");
   const checks = [];
+  let applications = "/Applications";
+  let background = "TIFF";
   let failAt;
   let mount;
+  let zip;
   const verify = () =>
-    verifyReleaseSignatures(target, (command, args) => {
+    verifyReleaseSignatures({ ...target, mountRoot: target.dir }, (command, args) => {
       if (command === "/usr/bin/ditto") {
-        mkdirSync(join(args.at(-1), "Ramulus.app"), { recursive: true });
+        zip = args.at(-1);
+        mkdirSync(join(zip, "Ramulus.app"), { recursive: true });
       } else if (command === "/usr/bin/hdiutil" && args[0] === "attach") {
         assert.ok(args.includes("-readonly"));
+        assert.ok(args.includes("-noautoopen"));
+        assert.equal(args.at(-1), dmg);
         mount = args.at(-2);
-        mkdirSync(join(mount, "Ramulus.app"));
+        mkdirSync(join(mount, "Ramulus.app"), { recursive: true });
+        symlinkSync(applications, join(mount, "Applications"));
+        writeFileSync(join(mount, ".background.tiff"), background);
       } else {
         checks.push([command, ...args]);
+        if (command === "/usr/bin/hdiutil" && args[0] === "detach") rmSync(mount, { recursive: true });
         if (checks.length === failAt) throw new Error("Invalid ticket or signature");
       }
     });
   verify();
+  assert.deepEqual(checks[0].slice(0, 3), ["/usr/bin/codesign", "--verify", "--strict"]);
+  assert.match(checks[0][3], /-R=anchor apple generic.*100\.6\.2\.6.*100\.6\.1\.13.*"ABCDE12345"/);
+  assert.equal(checks[0][4], dmg);
+  assert.deepEqual(checks[1], ["/usr/bin/xcrun", "stapler", "validate", dmg]);
+  assert.deepEqual(checks[2], [
+    "/usr/bin/spctl",
+    "--assess",
+    "--type",
+    "open",
+    "--context",
+    "context:primary-signature",
+    dmg,
+  ]);
   for (const [index, dir] of [
-    [0, "zip"],
-    [3, "image"],
+    [3, zip],
+    [7, mount],
   ]) {
-    const app = join(mount, "..", dir, "Ramulus.app");
+    const app = join(dir, "Ramulus.app");
     assert.deepEqual(checks[index], ["/usr/bin/codesign", "--verify", "--deep", "--strict", app]);
     assert.match(checks[index + 1][2], /-R=identifier "dev\.ramulus\.desktop".*100\.6\.1\.13.*"ABCDE12345"/);
     assert.deepEqual(checks[index + 2], ["/usr/bin/xcrun", "stapler", "validate", app]);
+    assert.deepEqual(checks[index + 3], ["/usr/bin/syspolicy_check", "distribution", app]);
   }
   assert.deepEqual(checks.at(-1), ["/usr/bin/hdiutil", "detach", mount]);
   assert.equal(existsSync(mount), false);
-  for (failAt of [1, 2, 3, 4, 5, 6]) {
+  for (failAt of [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]) {
     checks.length = 0;
+    mount = undefined;
     assert.throws(verify, /Invalid ticket or signature/);
-    if (failAt > 3) assert.deepEqual(checks.at(-1), ["/usr/bin/hdiutil", "detach", mount]);
+    if (failAt > 7) assert.deepEqual(checks.at(-1), ["/usr/bin/hdiutil", "detach", mount]);
+    else assert.equal(mount, undefined);
+    assert.equal(existsSync(zip), false);
   }
+  failAt = undefined;
+  applications = "/tmp";
+  assert.throws(verify, /Invalid Applications link/);
+  assert.deepEqual(checks.at(-1), ["/usr/bin/hdiutil", "detach", mount]);
+  applications = "/Applications";
+  background = "";
+  assert.throws(verify, /Invalid Finder background/);
+  assert.deepEqual(checks.at(-1), ["/usr/bin/hdiutil", "detach", mount]);
   target.teamId = "";
   assert.throws(verify, /APPLE_TEAM_ID/);
 });

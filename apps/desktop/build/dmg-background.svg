@@ -1,0 +1,39 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1136" height="640" viewBox="0 0 568 320">
+  <title>Ramulus</title>
+  <defs>
+    <linearGradient id="sky" x2="1" y2="0.36">
+      <stop stop-color="#fff3e9"/>
+      <stop offset=".48" stop-color="#f7edf6"/>
+      <stop offset="1" stop-color="#e7e9ff"/>
+    </linearGradient>
+    <radialGradient id="light" cx=".5" cy=".48" r=".6">
+      <stop stop-color="#fffcf9"/>
+      <stop offset="1" stop-color="#fff" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="slope" x2=".92" y2=".24">
+      <stop stop-color="#f1bfa8"/>
+      <stop offset=".5" stop-color="#debbdf"/>
+      <stop offset="1" stop-color="#b5bbe9"/>
+    </linearGradient>
+    <linearGradient id="stem" x2="1" y2="0">
+      <stop stop-color="#a37288"/>
+      <stop offset="1" stop-color="#635788"/>
+    </linearGradient>
+    <linearGradient id="leaf" x2="1" y2="1">
+      <stop stop-color="#d399a7"/>
+      <stop offset="1" stop-color="#8f648b"/>
+    </linearGradient>
+  </defs>
+  <path fill="url(#sky)" d="M0 0h568v320H0z"/>
+  <path fill="url(#light)" d="M0 0h568v320H0z"/>
+  <g stroke="#fff" stroke-opacity=".55" fill="url(#slope)">
+    <path fill-opacity=".18" d="M-2 190C128 324 321 187 570 263V322H-2Z"/>
+    <path fill-opacity=".27" d="M-2 239C173 319 375 289 570 193V322H-2Z"/>
+  </g>
+  <g fill="none" stroke-linecap="round" stroke-linejoin="round">
+    <path stroke="url(#stem)" stroke-width="5" d="M238 127C263 127 271 122 292 122H329"/>
+    <path stroke="#635788" stroke-width="5" d="M314 107L330 122L314 137"/>
+  </g>
+  <path fill="url(#leaf)" d="M272 119C264 120 254 112 253 103Q253 101 255 101C266 102 273 110 272 119Z"/>
+  <path fill="url(#stem)" d="M276 118C276 108 284 98 295 97Q297 97 297 99C295 110 287 117 276 118Z"/>
+</svg>

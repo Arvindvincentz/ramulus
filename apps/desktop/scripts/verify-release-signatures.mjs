@@ -1,46 +1,41 @@
 import { execFileSync } from "node:child_process";
-import { lstatSync, mkdirSync, mkdtempSync, readdirSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { lstatSync, readdirSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { releaseVersion } from "../../../scripts/release-version.mjs";
+import { inspectMacArchives } from "./mac-archives.mjs";
 
 function run(command, args, env = {}) {
   return execFileSync(command, args, { encoding: "utf8", env: { ...process.env, ...env } });
 }
 
-function verifyMac(zip, dmg, teamId, execute) {
+function developerIdRequirement(teamId) {
   if (!/^[A-Z0-9]{10}$/.test(teamId ?? "")) throw new Error("Invalid APPLE_TEAM_ID");
-  // Apple TN3127, Developer ID Application. Apply the identifier only to the outer app.
-  const requirement = [
-    'identifier "dev.ramulus.desktop"',
+  // Apple TN3127, Developer ID Application.
+  return [
     "anchor apple generic",
     "certificate 1[field.1.2.840.113635.100.6.2.6]",
     "certificate leaf[field.1.2.840.113635.100.6.1.13]",
     `certificate leaf[subject.OU] = "${teamId}"`,
   ].join(" and ");
-  function verifyApp(directory) {
-    const app = join(directory, "Ramulus.app");
-    if (!lstatSync(app).isDirectory()) throw new Error(`Expected application bundle at ${app}`);
+}
+
+export function verifyDmgSignature(dmg, teamId, execute = run) {
+  execute("/usr/bin/codesign", ["--verify", "--strict", `-R=${developerIdRequirement(teamId)}`, dmg]);
+}
+
+function verifyMac(zip, dmg, teamId, execute, mountRoot) {
+  verifyDmgSignature(dmg, teamId, execute);
+  execute("/usr/bin/xcrun", ["stapler", "validate", dmg]);
+  execute("/usr/bin/spctl", ["--assess", "--type", "open", "--context", "context:primary-signature", dmg]);
+  const requirement = `identifier "dev.ramulus.desktop" and ${developerIdRequirement(teamId)}`;
+  function verifyApp(app) {
     execute("/usr/bin/codesign", ["--verify", "--deep", "--strict", app]);
     execute("/usr/bin/codesign", ["--verify", `-R=${requirement}`, app]);
     execute("/usr/bin/xcrun", ["stapler", "validate", app]);
+    execute("/usr/bin/syspolicy_check", ["distribution", app]);
   }
 
-  const root = mkdtempSync(join(tmpdir(), "ramulus-signatures-"));
-  const extracted = join(root, "zip");
-  const image = join(root, "image");
-  let mounted = false;
-  try {
-    mkdirSync(image);
-    execute("/usr/bin/ditto", ["-x", "-k", zip, extracted]);
-    verifyApp(extracted);
-    execute("/usr/bin/hdiutil", ["attach", "-readonly", "-nobrowse", "-mountpoint", image, dmg]);
-    mounted = true;
-    verifyApp(image);
-  } finally {
-    if (mounted) execute("/usr/bin/hdiutil", ["detach", image]);
-    rmSync(root, { recursive: true, force: true });
-  }
+  inspectMacArchives(zip, dmg, verifyApp, execute, mountRoot);
 }
 
 function windowsSigner(path, execute) {
@@ -64,7 +59,10 @@ function windowsSigner(path, execute) {
   return sha256.toUpperCase();
 }
 
-export function verifyReleaseSignatures({ dir, version, platform, arch, teamId, winSignerSha256 }, execute = run) {
+export function verifyReleaseSignatures(
+  { dir, version, platform, arch, teamId, winSignerSha256, mountRoot },
+  execute = run,
+) {
   releaseVersion(`v${version}`);
   function artifact(extension) {
     const matches = readdirSync(dir).filter((name) => name.endsWith(extension));
@@ -78,7 +76,7 @@ export function verifyReleaseSignatures({ dir, version, platform, arch, teamId, 
     return path;
   }
   if (platform === "mac" && (arch === "arm64" || arch === "x64")) {
-    verifyMac(artifact(".zip"), artifact(".dmg"), teamId, execute);
+    verifyMac(artifact(".zip"), artifact(".dmg"), teamId, execute, mountRoot);
   } else if (platform === "win" && arch === "x64") {
     if (!/^[0-9A-F]{64}$/i.test(winSignerSha256 ?? "")) throw new Error("Invalid WIN_SIGNER_SHA256");
     const installer = windowsSigner(artifact(".exe"), execute);

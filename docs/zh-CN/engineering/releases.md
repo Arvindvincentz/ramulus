@@ -67,13 +67,17 @@ gh workflow run release-desktop.yml --ref main -f operation=rehearsal -f channel
 
 两个签名选项都关闭时无需提供签名凭据。先检查四组原生打包和 Web 构建结果，再下载 `ramulus-manifests`。只读汇总任务会比对 Web 回执和 Linux 驱动源码的提交，确认 Mac 两种架构、Windows 安装程序和 Linux 三种格式齐全，再生成三份更新清单。如需复核，将每个产物解压到与其同名的目录，在这些目录的上一级执行 `sha256sum -c ramulus-manifests/SHA256SUMS`。演练文件仅供检查。只有签名候选包才会进入独立审批任务。
 
+每个打包任务都会启动待打包的原生驱动，查询内存中的 SQLite 数据库，并在终端里运行命令。两个 Mac 任务都按桌面应用支持的最低版本 macOS 13 构建驱动，并检查 Swift 搜索路径是否只有 `/usr/lib/swift`。Mac 无签名演练还会分别用 ZIP 中的应用和挂载后 DMG 中的应用重复原生检查，核对 Finder 背景和「应用程序」链接。
+
+Windows 无签名演练会在临时构建机上确认安装器和应用都未签名，为当前用户安装应用，用安装后的 Electron 可执行文件重复原生检查，再卸载应用。静默测试不覆盖交互式安装界面和 SmartScreen 提示。
+
 需要签名时，工作流在构建前检查所需配置是否齐全，以及 Windows 证书指纹格式是否正确。实际签名和公证由打包任务验证。测试版和稳定版候选包都要求 Mac 和 Windows 签名。
 
 ### Apple 签名演练
 
 先在[证书、标识符和描述文件](https://developer.apple.com/account/resources/)中确认团队已生效。购买仍在处理时，签名权限尚未开放。Developer ID Application 和 Apple Distribution 分别使用独立密钥。比对证书与原申请的公钥，再用钥匙串访问核对团队、有效期和私钥配对。加密备份和密码须保存在源码与构建日志之外。
 
-- **Mac** 在已核对的提交上手动运行 Release Desktop + Web，仅启用 `sign_macos`，即可验证 Apple 芯片和 Intel 两种架构的签名、公证及凭证，无需 Windows 证书。Windows 和 Linux 仍会构建。手动演练不会公开发布。若要同时验证两个平台的签名，启用 `require_signing`。候选包始终要求两个平台的签名。
+- **Mac** 在已核对的提交通过 `main` 推送触发的 CI 后，针对该提交手动运行 Release Desktop + Web，仅启用 `sign_macos`，即可验证 Apple 芯片和 Intel 两种架构的应用及 DMG 的签名、公证和随附票据，无需 Windows 证书。Windows 和 Linux 仍会构建。手动演练不会公开发布。若要同时验证两个平台的签名，启用 `require_signing`。候选包始终要求两个平台的签名。
 - **iPhone 和 iPad** 在同一团队注册 `dev.ramulus.mobile` 和 `dev.ramulus.mobile.ShareExtension`，两者都加入 `group.dev.ramulus.mobile`，主应用另启用推送通知和关联域名。使用同一张 Apple Distribution 证书，为两个目标各生成一份 App Store Connect 描述文件。发布前核对主应用授权文件中的域名。先用 `platform=ios`、`require_signing=true` 和 `upload_testflight=false` 运行 Release Mobile。分别核对[移动端签名配置](../../../apps/mobile/README.zh-CN.md)和 APNs 推送凭据。
 
 ## npm 包
@@ -122,7 +126,7 @@ Web 和移动端构建会在 `dist/legal/` 写入根许可、品牌条款、第�
 
    将 Actions 仓库变量 `WIN_SIGNER_SHA256` 设为已核准的 Windows 签名终端证书的 [SHA-256 指纹](https://learn.microsoft.com/dotnet/api/system.security.cryptography.x509certificates.x509certificate.getcerthashstring)，使用不带分隔符的 64 位十六进制字符串。从签发机构或独立核验过的公开证书副本获取指纹。更换证书时重新核对发布者身份并更新指纹。
 
-   候选包始终要求签名。上传产物前，各 Mac 构建机分别打开 ZIP 和 DMG，检查其中应用的嵌套代码签名、[Developer ID 和团队标识](https://developer.apple.com/documentation/technotes/tn3127-inside-code-signing-requirements/)、应用标识及[随附的公证票据](https://developer.apple.com/documentation/security/resolving-common-notarization-issues)。Windows 安装程序和 `win-unpacked` 中的主程序都必须具有来自核准证书的有效 [Authenticode 签名](https://learn.microsoft.com/powershell/module/microsoft.powershell.security/get-authenticodesignature)。草稿中如有额外附件，发布会暂停，等待排查。
+   候选包始终要求签名。各 Mac 构建机先为 ZIP 更新包中的应用签名、公证并附加票据，再单独[为 DMG 签名和公证](https://developer.apple.com/documentation/xcode/packaging-mac-software-for-distribution)，并附加磁盘映像自己的票据。只有 ZIP 需要差分更新文件。上传前，工作流核验 DMG 的 [Developer ID 和团队标识](https://developer.apple.com/documentation/technotes/tn3127-inside-code-signing-requirements/)、[随附的公证票据](https://developer.apple.com/documentation/security/resolving-common-notarization-issues)、Gatekeeper 评估结果及“应用程序”链接。ZIP 和 DMG 内的应用都必须通过嵌套签名、团队标识、应用标识、公证票据和 `syspolicy_check distribution` 检查。Windows 安装程序和 `win-unpacked` 中的主程序都必须具有来自核准证书的有效 [Authenticode 签名](https://learn.microsoft.com/powershell/module/microsoft.powershell.security/get-authenticodesignature)。草稿中如有额外附件，发布会暂停，等待排查。
 3. 从预览结果中选择已审核的标签。应用内摘要只能写一行，最多 160 个 UTF-16 代码单元。仅在影响重大的更新中使用精确前缀 `[important] `。**以下命令会请求签名与公证。** 请替换示例标签和摘要。
 
 ```sh

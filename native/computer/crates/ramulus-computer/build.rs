@@ -1,14 +1,14 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Cua AI, Inc.
 
-// Bake Swift runtime rpaths into the cua-driver binary on macOS.
+// Link the ScreenCaptureKit bridge against the system Swift runtime on macOS.
 //
 // The `screencapturekit` dep ships a small Swift-bridge shim that links
 // against the Swift Concurrency runtime (`@rpath/libswift_Concurrency.dylib`
 // and friends). Its own build.rs emits `cargo:rustc-link-arg=-Wl,-rpath,…`
 // directives, but those only flow through to the binary linker when the
 // emitting crate is the final binary crate — for transitive deps Cargo
-// silently drops them. So we re-emit the same rpaths from here.
+// silently drops them. Emit the system runtime path from the binary crate.
 //
 // On Windows, embed the Per-Monitor V2 DPI-awareness manifest so the
 // process sees physical pixels (no DWM coordinate virtualization) at
@@ -60,8 +60,7 @@ fn embed_git_sha() {
             let common = if common.is_absolute() {
                 common
             } else {
-                std::path::PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").unwrap_or_default())
-                    .join(common)
+                std::path::PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").unwrap_or_default()).join(common)
             };
             rerun_if_exists(&common.join("packed-refs"));
             if let Some(reference) = git(&["symbolic-ref", "-q", "HEAD"]) {
@@ -120,9 +119,8 @@ fn validate_review_trust_root_build() {
     if std::env::var("PROFILE").as_deref() == Ok("release") {
         panic!("review-trust-root is review-only and cannot be enabled in release artifacts");
     }
-    let key = std::env::var("RAMULUS_COMPUTER_REVIEW_EXTENSION_PUBLIC_KEY_BASE64").expect(
-        "review-trust-root requires RAMULUS_COMPUTER_REVIEW_EXTENSION_PUBLIC_KEY_BASE64 at build time",
-    );
+    let key = std::env::var("RAMULUS_COMPUTER_REVIEW_EXTENSION_PUBLIC_KEY_BASE64")
+        .expect("review-trust-root requires RAMULUS_COMPUTER_REVIEW_EXTENSION_PUBLIC_KEY_BASE64 at build time");
     let key = key.trim().as_bytes();
     if key.len() != 44
         || key[43] != b'='
@@ -162,10 +160,7 @@ fn emit_swift_runtime_link_args() {
         }
     }
 
-    if let Ok(out) = std::process::Command::new("xcode-select")
-        .arg("-p")
-        .output()
-    {
+    if let Ok(out) = std::process::Command::new("xcode-select").arg("-p").output() {
         if out.status.success() {
             let xcode_path = String::from_utf8_lossy(&out.stdout).trim().to_string();
             let developer_dir = PathBuf::from(xcode_path);
@@ -186,11 +181,7 @@ fn emit_swift_runtime_link_args() {
         if out.status.success() {
             let swiftc = PathBuf::from(String::from_utf8_lossy(&out.stdout).trim().to_string());
             if let Some(usr_dir) = swiftc.parent().and_then(Path::parent) {
-                for sub in [
-                    "lib/swift/macosx",
-                    "lib/swift-5.5/macosx",
-                    "lib/swift-6.2/macosx",
-                ] {
+                for sub in ["lib/swift/macosx", "lib/swift-5.5/macosx", "lib/swift-6.2/macosx"] {
                     dirs.insert(usr_dir.join(sub));
                 }
             }
@@ -199,8 +190,9 @@ fn emit_swift_runtime_link_args() {
 
     for dir in dirs {
         if dir.is_dir() {
+            // Xcode's compatibility libraries are link-time inputs. Embedding
+            // the build machine's toolchain as LC_RPATH fails distribution checks.
             println!("cargo:rustc-link-search=native={}", dir.display());
-            println!("cargo:rustc-link-arg=-Wl,-rpath,{}", dir.display());
         }
     }
 }

@@ -9,6 +9,8 @@ asar: true
 artifactName: Ramulus-${version}-${os}-${arch}.${ext}
 npmRebuild: false
 afterPack: ./scripts/verify-packaged-host.mjs
+artifactBuildStarted: ./scripts/dmg.mjs
+artifactBuildCompleted: ./scripts/dmg.mjs
 
 files:
   - out/**
@@ -85,6 +87,15 @@ mac:
       - _ramulus._tcp
   # The staged Host and native tools belong to exactly one runner architecture.
   target: [dmg, zip]
+
+dmg:
+  title: ${productName}
+  background: dist/.dmg/background.png
+  iconSize: 116
+  iconTextSize: 14
+  contents:
+    - { x: 138, y: 124, type: file }
+    - { x: 430, y: 124, type: link, path: /Applications }
 
 win:
   icon: ../../design/assets/brand/ramulus.ico
