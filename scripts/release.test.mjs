@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import {
+  accessSync,
+  constants,
   copyFileSync,
   existsSync,
   mkdirSync,
@@ -195,6 +197,7 @@ test("macOS checks the DMG signature, ticket and Gatekeeper before mounting, the
   let zip;
   const verify = () =>
     verifyReleaseSignatures({ ...target, mountRoot: target.dir }, (command, args) => {
+      if (process.platform === "darwin") accessSync(command, constants.X_OK);
       if (command === "/usr/bin/ditto") {
         zip = args.at(-1);
         mkdirSync(join(zip, "Ramulus.app"), { recursive: true });
@@ -218,7 +221,7 @@ test("macOS checks the DMG signature, ticket and Gatekeeper before mounting, the
   assert.equal(checks[0][4], dmg);
   assert.deepEqual(checks[1], ["/usr/bin/xcrun", "stapler", "validate", dmg]);
   assert.deepEqual(checks[2], [
-    "/usr/bin/spctl",
+    "/usr/sbin/spctl",
     "--assess",
     "--type",
     "open",

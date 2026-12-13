@@ -26,7 +26,7 @@ export function verifyDmgSignature(dmg, teamId, execute = run) {
 function verifyMac(zip, dmg, teamId, execute, mountRoot) {
   verifyDmgSignature(dmg, teamId, execute);
   execute("/usr/bin/xcrun", ["stapler", "validate", dmg]);
-  execute("/usr/bin/spctl", ["--assess", "--type", "open", "--context", "context:primary-signature", dmg]);
+  execute("/usr/sbin/spctl", ["--assess", "--type", "open", "--context", "context:primary-signature", dmg]);
   const requirement = `identifier "dev.ramulus.desktop" and ${developerIdRequirement(teamId)}`;
   function verifyApp(app) {
     execute("/usr/bin/codesign", ["--verify", "--deep", "--strict", app]);
