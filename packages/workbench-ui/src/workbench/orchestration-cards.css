@@ -4,7 +4,10 @@
 /* Outer radius (--radius-card: 22px) = inner (--radius-nav: 12px) + inset (10px). */
 .orch-card {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 10px;
+  min-width: 0;
+  max-width: 100%;
   margin: 12px 0;
   padding: 10px;
   border-radius: var(--radius-card);
@@ -116,6 +119,7 @@
 
 .orch-head-copy {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 5px;
   flex: 1;
   min-width: 0;
@@ -129,6 +133,8 @@
 }
 .orch-title-row strong,
 .orch-title-link {
+  min-width: 0;
+  overflow-wrap: anywhere;
   font-size: var(--text-nav);
   font-weight: 600;
   color: var(--text);
@@ -226,6 +232,8 @@
   display: flex;
   align-items: flex-start;
   gap: 7px;
+  min-width: 0;
+  max-width: 100%;
   padding: 8px 10px;
   border-radius: var(--radius-nav);
   font-size: var(--text-caption);
@@ -278,7 +286,9 @@
 
 .orch-deleg-list {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 6px;
+  min-width: 0;
 }
 .orch-deleg-row {
   display: flex;
@@ -329,6 +339,7 @@
   flex: 1;
   min-width: 0;
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 3px;
 }
 .orch-deleg-top {
@@ -339,6 +350,8 @@
   min-width: 0;
 }
 .orch-deleg-title {
+  min-width: 0;
+  overflow-wrap: anywhere;
   font-size: var(--text-meta);
   font-weight: 600;
   color: var(--text);
@@ -429,7 +442,9 @@
 
 .orch-findings-wrap {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 6px;
+  min-width: 0;
 }
 .orch-fold-btn {
   display: inline-flex;

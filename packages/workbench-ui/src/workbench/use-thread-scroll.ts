@@ -6,7 +6,7 @@ import type { Turn } from "@ramulus/core";
 import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { ShellContext, useTabHidden } from "../shell/context.ts";
 import { getKeyboardState } from "../shell/keyboard.ts";
-import { isKeyboardAnimating } from "../shell/keyboard-anim-state.ts";
+import { isKeyboardAnimating, subscribeKeyboardAnimating } from "../shell/keyboard-anim-state.ts";
 import { prefersReducedMotion } from "./use-smooth-stream.ts";
 
 const REATTACH_PX = 24;
@@ -224,6 +224,7 @@ export function useThreadScroll({
   const chaseLastTsRef = useRef<number | null>(null);
   const chasePosRef = useRef<number | null>(null);
   const chaseForceGlideRef = useRef(false);
+  const pendingKeyboardChaseRef = useRef<{ instant: boolean; forceGlide: boolean } | null>(null);
   const initialSettleUntilRef = useRef(0);
   const pinRafRef = useRef<number | null>(null);
   const prependRafRef = useRef<number | null>(null);
@@ -392,13 +393,18 @@ export function useThreadScroll({
       const maxTop = Math.max(0, sh - ch);
       const clamped = Math.max(0, Math.min(maxTop, nextTop));
       if (Math.abs(el.scrollTop - clamped) > 0.5) {
-        programmaticWriteAtRef.current = Date.now();
+        const now = Date.now();
+        programmaticWriteAtRef.current = now;
+        el.dataset.threadScrollWriteAt = String(now);
         el.scrollTop = clamped;
       }
-      lastScrollTopRef.current = clamped;
+      // Record the browser's actual clamped offset so fractional-DPR bottom clamping never makes
+      // `onScroll` misclassify an unreachable sub-pixel target as upward user scroll (`movedUp`).
+      const actual = Math.max(0, Math.min(maxTop, el.scrollTop));
+      lastScrollTopRef.current = actual;
       lastScrollHeightRef.current = sh;
       lastClientHeightRef.current = ch;
-      return clamped;
+      return actual;
     },
     [],
   );
@@ -411,6 +417,7 @@ export function useThreadScroll({
     chaseLastTsRef.current = null;
     chasePosRef.current = null;
     chaseForceGlideRef.current = false;
+    pendingKeyboardChaseRef.current = null;
   }, []);
 
   const cancelPinRaf = useCallback(() => {
@@ -577,6 +584,22 @@ export function useThreadScroll({
     (instant = false, forceGlide = false, knownSh?: number, knownCh?: number) => {
       const el = scrollRef.current;
       if (!el || prependAnchorRef.current) return;
+      if (isKeyboardAnimating()) {
+        // Defer scroll writes until GPU keyboard lift/dismiss commits so `.col`'s transform is never disturbed.
+        if (chaseRafRef.current !== null) {
+          cancelAnimationFrame(chaseRafRef.current);
+          chaseRafRef.current = null;
+        }
+        chaseLastTsRef.current = null;
+        chasePosRef.current = null;
+        chaseForceGlideRef.current = false;
+        const prevPending = pendingKeyboardChaseRef.current;
+        pendingKeyboardChaseRef.current = {
+          instant: instant || (prevPending?.instant ?? false),
+          forceGlide: forceGlide || (prevPending?.forceGlide ?? false),
+        };
+        return;
+      }
       let ch = knownCh;
       if (ch === undefined) {
         if (isCollapsed(el)) return;
@@ -611,6 +634,17 @@ export function useThreadScroll({
           chaseForceGlideRef.current = false;
           return;
         }
+        if (isKeyboardAnimating()) {
+          const prevPending = pendingKeyboardChaseRef.current;
+          pendingKeyboardChaseRef.current = {
+            instant: prevPending?.instant ?? false,
+            forceGlide: chaseForceGlideRef.current || (prevPending?.forceGlide ?? false),
+          };
+          chaseLastTsRef.current = null;
+          chasePosRef.current = null;
+          chaseForceGlideRef.current = false;
+          return;
+        }
         const curEl = scrollRef.current;
         if (!curEl || tabHiddenRef.current) {
           chaseLastTsRef.current = null;
@@ -638,7 +672,7 @@ export function useThreadScroll({
         }
         const remaining = target - curPos;
 
-        if (remaining <= 0.5 || remaining < -0.5) {
+        if (remaining <= 1 || remaining < -0.5) {
           const top = writeScrollTop(curEl, target, curSh, curCh);
           recordBookmark(true, top);
           chaseLastTsRef.current = null;
@@ -663,7 +697,7 @@ export function useThreadScroll({
         recordBookmark(true, top);
         syncEdges(curSh, curCh, top);
 
-        if (target - nextPos > 0.5) {
+        if (target - nextPos > 1) {
           chaseRafRef.current = requestAnimationFrame(step);
         } else {
           const finalTop = writeScrollTop(curEl, target, curSh, curCh);
@@ -732,6 +766,13 @@ export function useThreadScroll({
       }
     }
     if (isVirtualized) {
+      syncEdges();
+      syncJumpVisibility(el);
+      return;
+    }
+    // Tail-only turn updates (streaming/completing/new turns appended at the end) do not shift the
+    // top of the document; only restore the saved reading anchor when the leading turn changed.
+    if (previous[0]?.id === windowTurns?.[0]?.id) {
       syncEdges();
       syncJumpVisibility(el);
       return;
@@ -899,6 +940,20 @@ export function useThreadScroll({
         }
       }
     };
+    const stopKeyboardAnim = subscribeKeyboardAnimating((animating) => {
+      if (animating || tabHiddenRef.current || !readyRef.current || !stickyRef.current) return;
+      const pending = pendingKeyboardChaseRef.current;
+      pendingKeyboardChaseRef.current = null;
+      const ch = scrollEl.clientHeight;
+      if (ch <= 0) return;
+      const sh = scrollEl.scrollHeight;
+      const delta = Math.max(0, sh - ch) - scrollEl.scrollTop;
+      if (pending || delta > 1) {
+        const instant = Boolean(pending?.instant) || (delta > 0 && delta <= computeStreamAnchorPx(ch));
+        chaseToBottom(instant, Boolean(pending?.forceGlide), sh, ch);
+        syncJumpVisibility(scrollEl);
+      }
+    });
     const ro = typeof ResizeObserver !== "undefined" ? new ResizeObserver(onResize) : null;
     if (ro) {
       ro.observe(scrollEl);
@@ -907,6 +962,7 @@ export function useThreadScroll({
       onResize();
     }
     return () => {
+      stopKeyboardAnim();
       clearSettlingPaintGate();
       ro?.disconnect();
       cancelPinRaf();
@@ -1214,7 +1270,7 @@ export function useThreadScroll({
         if (userMovedUp && (gap > DETACH_PX || (upwardIntent && gap > REATTACH_PX))) {
           stickyRef.current = false;
           updatePinned(false);
-        } else if (!userMovedUp && (gap > DETACH_PX || contentGrew)) {
+        } else if (!userMovedUp && !isKeyboardAnimating() && (gap > DETACH_PX || contentGrew)) {
           const incrementalAnchor = gap > 0 && gap <= computeStreamAnchorPx(ch);
           chaseToBottom(incrementalAnchor, false, sh, ch);
         }
@@ -1278,9 +1334,25 @@ export function useThreadScroll({
     cancelPinRaf();
     pinRafRef.current = requestAnimationFrame(() => {
       pinRafRef.current = null;
-      chaseToBottom(false);
+      const el = scrollRef.current;
+      if (!el || isCollapsed(el)) return;
+      const ch = el.clientHeight;
+      const sh = el.scrollHeight;
+      const delta = Math.max(0, sh - ch) - el.scrollTop;
+      // Anchor short tail sends (e.g. a new user bubble while already at/near bottom) in 1 frame
+      // so the scroll never collides with an active compact-composer or keyboard transition.
+      chaseToBottom(delta <= computeStreamAnchorPx(ch), false, sh, ch);
     });
-  }, [cancelJumpShowTimer, cancelPinRaf, chaseToBottom, clearPrependAnchor, updatePinned, updateShowJump]);
+  }, [
+    cancelJumpShowTimer,
+    cancelPinRaf,
+    chaseToBottom,
+    clearPrependAnchor,
+    isCollapsed,
+    scrollRef,
+    updatePinned,
+    updateShowJump,
+  ]);
 
   const jumpToLatest = useCallback(() => {
     disclosureRef.current = null;

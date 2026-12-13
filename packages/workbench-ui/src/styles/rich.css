@@ -228,6 +228,7 @@
   border-bottom: 1px solid var(--hairline);
   color: var(--text);
   vertical-align: top;
+  overflow-wrap: break-word;
 }
 .rich-table tbody tr:last-child td {
   border-bottom: 0;
@@ -279,7 +280,7 @@
   max-width: min(100%, 64rem);
 }
 @container pane (min-width: 48rem) {
-  .conv .m.prose > .prose-a > .md-block > .rich-html[data-visualization="wide"] {
+  .conv:not(.pet-turn-thread) .m.prose > .prose-a > .md-block > .rich-html[data-visualization="wide"] {
     --visualization-width: min(64rem, calc(100cqi - 4rem));
     width: var(--visualization-width);
     max-width: none;
@@ -936,8 +937,12 @@
 }
 .math-inline {
   display: inline-block;
+  max-width: 100%;
   vertical-align: baseline;
   padding: 0 2px;
+}
+.math-inline .katex {
+  white-space: normal;
 }
 .math-fallback {
   font-family: var(--font-mono);
@@ -989,6 +994,8 @@
 /* ── Markdown / Prose <details> (outline chevron, never browser black triangle) ── */
 .md details {
   margin: 10px 0;
+  min-width: 0;
+  max-width: 100%;
   border-radius: var(--radius-control);
   border: 1px solid var(--hairline);
   background: color-mix(in oklab, var(--text) 2.2%, var(--surface));
@@ -998,6 +1005,8 @@
   display: flex;
   align-items: center;
   gap: 9px;
+  min-width: 0;
+  overflow-wrap: anywhere;
   padding: 9px 13px;
   font-size: var(--text-meta);
   font-weight: 500;
@@ -2612,6 +2621,18 @@ body[data-img-lightbox="gallery"] .toast-host:not([data-placement="top"]) {
 .prose-u .rich-table-scroll {
   max-height: 280px;
 }
+.prose-u :not(.rich-table-scroll) > table {
+  display: block;
+  width: max-content;
+  max-width: 100%;
+  overflow-x: auto;
+}
+.prose-u :not(.rich-table-scroll) > table th {
+  white-space: nowrap;
+}
+.prose-u :not(.rich-table-scroll) > table :is(th, td) {
+  overflow-wrap: break-word;
+}
 .prose-u .md-alert {
   margin: 4px 0;
   border-radius: var(--radius-nav);
@@ -2993,6 +3014,7 @@ body[data-img-lightbox="gallery"] .toast-host:not([data-placement="top"]) {
 .composer-preview-pane {
   min-height: 168px;
   max-height: min(55dvh, calc(var(--vp-h, 100dvh) - var(--sat-eff, 0px) - var(--kb-inset, 0px) - 196px));
+  overflow-x: hidden;
   overflow-y: auto;
   -webkit-overflow-scrolling: touch;
   overscroll-behavior: contain;
@@ -3177,7 +3199,8 @@ body[data-img-lightbox="gallery"] .toast-host:not([data-placement="top"]) {
 .q-edit-composer .composer-editor {
   min-height: 92px;
   max-height: 36dvh;
-  overflow: auto;
+  overflow-x: hidden;
+  overflow-y: auto;
   outline: none;
   font-family: var(--font-prose);
   font-size: var(--text-body);
@@ -3199,7 +3222,8 @@ body[data-img-lightbox="gallery"] .toast-host:not([data-placement="top"]) {
 .user-edit-box .composer-editor {
   min-height: 54px;
   max-height: min(36dvh, calc(var(--vp-h, 100dvh) - var(--sat-eff, 0px) - var(--kb-inset, 0px) - 190px));
-  overflow: auto;
+  overflow-x: hidden;
+  overflow-y: auto;
   -webkit-overflow-scrolling: touch;
   overscroll-behavior: contain;
   outline: none;

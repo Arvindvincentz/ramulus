@@ -353,6 +353,7 @@
 
 .pet-stream-inner {
   width: 100%;
+  min-width: 0;
   max-width: var(--pet-col-width);
   margin: 0 auto;
   position: relative;
@@ -684,6 +685,7 @@
 
 /* Desktop & Tablet Empty Sanctuary: unite Companion Hero + generous Composer in one centered focal composition */
 .app:not([data-tier="mobile"]) .pet-talk-stage[data-empty="true"] {
+  overflow-x: hidden;
   overflow-y: auto;
 }
 

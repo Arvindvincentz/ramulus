@@ -892,8 +892,18 @@ export function createKeyboardMotionController({
   const attachScrollCancel = (surface: CapturedSurface) => {
     if (!surface.scroller || !surface.scrollInner || !surface.wasPinned || surface.onUserScroll) return;
     const onScroll = () => {
-      const writtenAt = Number(surface.scroller?.dataset.kbScrollWriteAt || 0);
-      if (writtenAt && Date.now() - writtenAt < 100) return;
+      const now = Date.now();
+      const ds = surface.scroller?.dataset;
+      const kbWrittenAt = Number(ds?.kbScrollWriteAt || 0);
+      const threadWrittenAt = Number(ds?.threadScrollWriteAt || 0);
+      const virtWrittenAt = Number(ds?.virtScrollWriteAt || 0);
+      if (
+        (kbWrittenAt && now - kbWrittenAt < 120) ||
+        (threadWrittenAt && now - threadWrittenAt < 120) ||
+        (virtWrittenAt && now - virtWrittenAt < 120)
+      ) {
+        return;
+      }
       surface.userScrolled = true;
       if (surface.scrollInner) {
         surface.scrollInner.style.transform = "";

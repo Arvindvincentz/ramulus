@@ -852,18 +852,6 @@ export const Conversation = memo(function Conversation({ agentId, paneId }: { ag
     return () => aroundReqRef.current?.controller.abort();
   }, [agentId]);
 
-  // Only softly crossfade `.col` when transitioning out of a loading state; warm/cached switches appear steadily with zero flash.
-  const loadRevealRef = useRef<{ agentId: string; sawLoading: boolean }>({
-    agentId,
-    sawLoading: !firstPrompt && (!conv || conv.status === "loading"),
-  });
-  if (loadRevealRef.current.agentId !== agentId) {
-    loadRevealRef.current = { agentId, sawLoading: !firstPrompt && (!conv || conv.status === "loading") };
-  } else if (!firstPrompt && (!conv || conv.status === "loading")) {
-    loadRevealRef.current.sawLoading = true;
-  }
-  const revealFromLoad = conv?.status === "ready" && loadRevealRef.current.sawLoading;
-
   // Remember whether this conversation had older pages so reaching Turn 1 morphs `.thread-older-bar`
   // into a matching-height `.thread-origin-cap` with 0px scrollMargin collapse.
   const sawHasMoreRef = useRef<{ agentId: string; seen: boolean }>({
@@ -1408,6 +1396,49 @@ export const Conversation = memo(function Conversation({ agentId, paneId }: { ag
   useEffect(() => {
     if (activeOptId) pinToLatest();
   }, [activeOptId, pinToLatest]);
+
+  // Only softly crossfade `.col` once when transitioning out of a loading state; retire the reveal
+  // flag after the entrance settles (or immediately on tab hide / send) so sends, folds, virtualizer
+  // remounts, and tab returns never replay opacity or tail-stagger jumps.
+  const loadRevealRef = useRef<{ agentId: string; sawLoading: boolean; retired: boolean }>({
+    agentId,
+    sawLoading: !firstPrompt && (!conv || conv.status === "loading"),
+    retired: false,
+  });
+  if (loadRevealRef.current.agentId !== agentId) {
+    loadRevealRef.current = {
+      agentId,
+      sawLoading: !firstPrompt && (!conv || conv.status === "loading"),
+      retired: false,
+    };
+  } else if (!firstPrompt && (!conv || conv.status === "loading")) {
+    loadRevealRef.current.sawLoading = true;
+    loadRevealRef.current.retired = false;
+  }
+  const [, setLoadRevealTick] = useState(0);
+  const revealFromLoad = Boolean(
+    !hidden &&
+      !activeOptId &&
+      conv?.status === "ready" &&
+      loadRevealRef.current.sawLoading &&
+      !loadRevealRef.current.retired,
+  );
+  useEffect(() => {
+    const st = loadRevealRef.current;
+    if (!st.sawLoading || st.retired || conv?.status !== "ready") return;
+    if (hidden || activeOptId) {
+      st.retired = true;
+      setLoadRevealTick((v) => v + 1);
+      return;
+    }
+    const timer = setTimeout(() => {
+      if (loadRevealRef.current.agentId === agentId && !loadRevealRef.current.retired) {
+        loadRevealRef.current.retired = true;
+        setLoadRevealTick((v) => v + 1);
+      }
+    }, 320);
+    return () => clearTimeout(timer);
+  }, [activeOptId, agentId, conv?.status, hidden]);
 
   const { freshIds, prependedIds } = useThreadArrivals(agentId, convReady, entryIds, Boolean(conv?.cached));
 
@@ -4808,6 +4839,7 @@ export const Conversation = memo(function Conversation({ agentId, paneId }: { ag
                   freshIds={freshIds}
                   prependedIds={prependedIds}
                   initialPinned={pinned}
+                  pinned={pinned}
                   hasMore={Boolean(conv?.hasMore)}
                   hasNewer={Boolean(conv?.hasNewer)}
                   revealTail={revealFromLoad}

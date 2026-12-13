@@ -423,4 +423,102 @@ describe("Mobile/H5 parity & anti-drift static audit", () => {
     expect(script).toContain(PALETTE_CHROME_COLORS.neutral.light.surface);
     expect(script).toContain("r.style.zoom = String(zoom)");
   });
+
+  it("prevents horizontal scrollbars and content blowout across conversation, hub, history, and pet scroll views", () => {
+    const threadCss = readFileSync(resolve(STYLES_DIR, "thread.css"), "utf8");
+    const richCss = readFileSync(resolve(STYLES_DIR, "rich.css"), "utf8");
+    const mobileCss = readFileSync(resolve(STYLES_DIR, "mobile.css"), "utf8");
+    const shellCss = readFileSync(resolve(STYLES_DIR, "shell.css"), "utf8");
+    const orchCardsCss = readFileSync(resolve(SRC_ROOT, "workbench/orchestration-cards.css"), "utf8");
+    const historyCss = readFileSync(resolve(SRC_ROOT, "destinations/history/history.css"), "utf8");
+    const petStreamCss = readFileSync(resolve(SRC_ROOT, "pet/pet-stream.css"), "utf8");
+
+    const blockOf = (css: string, selectorRe: RegExp, label: string) => {
+      const m = selectorRe.exec(css);
+      expect(m, `Missing CSS block ${label}`).toBeTruthy();
+      return m?.[0] ?? "";
+    };
+
+    // Vertical-only scroll containers must explicitly disable horizontal scrolling (CSS computes
+    // `overflow-x: visible` to `auto` whenever `overflow-y: auto` is set alone).
+    for (const [css, re, label] of [
+      [threadCss, /^\.scroll\s*\{[^}]*\}/m, ".scroll"],
+      [threadCss, /\.compact-note:not\(\[data-find-hit="active"\]\)\s+\.compact-body\s*\{[^}]*\}/, ".compact-body"],
+      [threadCss, /^\.ctx-doc\s*\{[^}]*\}/m, ".ctx-doc"],
+      [threadCss, /^\.ctx-bundle-panel-doc\s*\{[^}]*\}/m, ".ctx-bundle-panel-doc"],
+      [threadCss, /^\.composer textarea,\s*\n\.composer \.composer-editor\s*\{[^}]*\}/m, ".composer-editor"],
+      [richCss, /^\.composer-preview-pane\s*\{[^}]*\}/m, ".composer-preview-pane"],
+      [richCss, /^\.q-edit-composer \.composer-editor\s*\{[^}]*\}/m, ".q-edit-composer .composer-editor"],
+      [richCss, /^\.user-edit-box \.composer-editor\s*\{[^}]*\}/m, ".user-edit-box .composer-editor"],
+      [mobileCss, /^\.mob-hub-scroll\s*\{[^}]*\}/m, ".mob-hub-scroll"],
+      [mobileCss, /^\.mob-create-scroll\s*\{[^}]*\}/m, ".mob-create-scroll"],
+      [shellCss, /^\.pane-body\s*\{[^}]*\}/m, ".pane-body"],
+      [historyCss, /^\.hist-scroll\s*\{[^}]*\}/m, ".hist-scroll"],
+      [historyCss, /^\.hist-prev-body\s*\{[^}]*\}/m, ".hist-prev-body"],
+      [petStreamCss, /^\.pet-stream-scroll\s*\{[^}]*\}/m, ".pet-stream-scroll"],
+      [petStreamCss, /\.pet-talk-stage\[data-empty="true"\]\s*\{[^}]*\}/, ".pet-talk-stage[data-empty]"],
+    ] as const) {
+      const blk = blockOf(css, re, label);
+      expect(blk, `${label} must set overflow-x: hidden`).toContain("overflow-x: hidden;");
+      expect(blk, `${label} must set overflow-y: auto`).toContain("overflow-y: auto;");
+    }
+
+    const scrollBar = blockOf(threadCss, /^\.scroll::-webkit-scrollbar\s*\{[^}]*\}/m, ".scroll::-webkit-scrollbar");
+    expect(scrollBar).toContain("height: 0;");
+
+    // Conversation reading column, assistant prose, inline code, and bare tables must never blow out horizontally
+    const colBlock = blockOf(threadCss, /^\.col\s*\{[^}]*\}/m, ".col");
+    expect(colBlock).toContain("width: 100%;");
+    expect(colBlock).toContain("min-width: 0;");
+
+    const proseA = blockOf(threadCss, /^\.prose-a\s*\{[^}]*\}/m, ".prose-a");
+    expect(proseA).toContain("min-width: 0;");
+    expect(proseA).toContain("max-width: 100%;");
+    expect(proseA).toContain("overflow-wrap: anywhere;");
+    expect(threadCss).toMatch(/\.prose-a :not\(pre\) > code\s*\{[^}]*overflow-wrap:\s*anywhere;/);
+    expect(threadCss).toMatch(/\.prose-a pre code\s*\{[^}]*overflow-wrap:\s*normal;/);
+    expect(threadCss).toMatch(/\.prose-a :not\(\.rich-table-scroll\) > table\s*\{[^}]*overflow-x:\s*auto;/);
+    expect(threadCss).toMatch(/\.prose-a :not\(\.rich-table-scroll\) > table th\s*\{[^}]*white-space:\s*nowrap;/);
+    expect(threadCss).toMatch(/\.prose-a th,\s*\n\.prose-a td\s*\{[^}]*overflow-wrap:\s*break-word;/);
+    expect(richCss).toMatch(/\.rich-table tbody td\s*\{[^}]*overflow-wrap:\s*break-word;/);
+    expect(richCss).toMatch(/\.prose-u :not\(\.rich-table-scroll\) > table\s*\{[^}]*overflow-x:\s*auto;/);
+    expect(richCss).toMatch(/\.prose-u :not\(\.rich-table-scroll\) > table th\s*\{[^}]*white-space:\s*nowrap;/);
+    expect(richCss).toMatch(
+      /\.prose-u :not\(\.rich-table-scroll\) > table :is\(th, td\)\s*\{[^}]*overflow-wrap:\s*break-word;/,
+    );
+
+    // Multi-clause activity headings (`Tools` / `StepCluster` / `Fold`) and file path chips must shrink & ellipsize
+    const actTitle = blockOf(threadCss, /^\.act-title\s*\{[^}]*\}/m, ".act-title");
+    expect(actTitle).toContain("min-width: 0;");
+    expect(actTitle).toContain("overflow: hidden;");
+    expect(actTitle).toContain("text-overflow: ellipsis;");
+    expect(actTitle).not.toContain("flex: none;");
+
+    const actPreview = blockOf(threadCss, /^\.act-preview\s*\{[^}]*\}/m, ".act-preview");
+    expect(actPreview).toContain("flex: 1 1 0%;");
+
+    const workDur = blockOf(threadCss, /^\.work-dur\s*\{[^}]*\}/m, ".work-dur");
+    expect(workDur).toContain("min-width: 0;");
+    expect(workDur).toContain("overflow: hidden;");
+    expect(workDur).toContain("text-overflow: ellipsis;");
+
+    expect(threadCss).toMatch(
+      /\.inline-material > \.mono\s*\{[^}]*overflow:\s*hidden;[^}]*text-overflow:\s*ellipsis;/s,
+    );
+    expect(threadCss).toMatch(/\.diff-base\s*\{[^}]*min-width:\s*0;[^}]*overflow:\s*hidden;/s);
+    expect(threadCss).toMatch(/\.think-text\s*\{[^}]*overflow-wrap:\s*anywhere;/s);
+
+    // Single-column CSS Grid cards must bound tracks to minmax(0, 1fr) so wide children never inflate past 100%
+    expect(blockOf(threadCss, /^\.ctx-card\s*\{[^}]*\}/m, ".ctx-card")).toContain(
+      "grid-template-columns: minmax(0, 1fr);",
+    );
+    expect(blockOf(orchCardsCss, /^\.orch-card\s*\{[^}]*\}/m, ".orch-card")).toContain(
+      "grid-template-columns: minmax(0, 1fr);",
+    );
+
+    // Mobile landscape conversation column respects horizontal safe-area insets
+    expect(mobileCss).toMatch(
+      /\.app\[data-tier="mobile"\] :is\(\.conv, \.mob-create-stage\) \.col\s*\{[^}]*padding-inline:[^}]*var\(--sal\)[^}]*var\(--sar\)/,
+    );
+  });
 });

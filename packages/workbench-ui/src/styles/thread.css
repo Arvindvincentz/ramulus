@@ -8,11 +8,13 @@
   display: flex;
   flex-direction: column;
   height: 100%;
+  min-width: 0;
   min-height: 0;
 }
 .scroll-stage {
   position: relative;
   flex: 1;
+  min-width: 0;
   min-height: 0;
   display: flex;
   flex-direction: column;
@@ -104,7 +106,9 @@
 }
 .scroll {
   flex: 1;
-  overflow: auto;
+  min-width: 0;
+  overflow-x: hidden;
+  overflow-y: auto;
   overflow-anchor: none;
   min-height: 0;
   position: relative;
@@ -115,7 +119,7 @@
 }
 .scroll::-webkit-scrollbar {
   width: 8px;
-  height: 8px;
+  height: 0;
 }
 .scroll::-webkit-scrollbar-track {
   background: transparent;
@@ -136,6 +140,8 @@
   }
 }
 .col {
+  width: 100%;
+  min-width: 0;
   max-width: var(--reading-width, 800px);
   margin: 0 auto;
   padding: 26px 32px 38px;
@@ -286,6 +292,11 @@
 }
 .conv-lineage-meta {
   min-height: 22px;
+  max-width: 100%;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   padding: 1px 8px;
   font-size: var(--text-caption);
   color: var(--secondary);
@@ -293,6 +304,12 @@
   display: inline-flex;
   align-items: center;
   gap: 4px;
+}
+.conv-lineage-meta > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .conv-lineage-stepper {
   display: inline-flex;
@@ -460,6 +477,8 @@
   display: flex;
   align-items: center;
   gap: 8px;
+  min-width: 0;
+  max-width: 100%;
   font-size: var(--text-caption);
   color: var(--secondary);
   margin: 2px 0 18px;
@@ -496,6 +515,8 @@
 .m {
   margin-bottom: 18px;
   position: relative;
+  min-width: 0;
+  max-width: 100%;
 }
 .m.tight {
   margin-bottom: 6px;
@@ -513,6 +534,10 @@
 /* Virtualized rows isolate margins inside absolute wrappers; keep spacing pixel-identical to flow layout. */
 .thread-vrow {
   display: flow-root;
+}
+.col .thread-vrow {
+  min-width: 0;
+  max-width: 100%;
 }
 .thread-vrow:not([data-vrow-first="true"]) > .m.user:first-child {
   margin-top: 10px;
@@ -590,6 +615,7 @@
   line-height: 1.2;
   vertical-align: 0.03em;
   white-space: nowrap;
+  min-width: 0;
   max-width: 100%;
   transition:
     background var(--motion-feedback) var(--ease-standard),
@@ -664,6 +690,19 @@
   min-width: 0;
   overflow: clip;
   text-overflow: ellipsis;
+}
+.inline-material > .mono {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.inline-material > .wt-loc-chip {
+  flex: none;
+  max-width: 45%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .inline-material .im-ico:has(:is(.im-git-dot, .im-status-dot)) {
   margin-inline-end: 0.12em;
@@ -1589,6 +1628,7 @@ button.inline-material:active {
   gap: 5px;
   order: 1;
   min-width: 0;
+  max-width: 100%;
   font-size: var(--text-caption);
   font-weight: var(--weight-medium);
   line-height: 1.4;
@@ -1613,6 +1653,7 @@ button.inline-material:active {
 }
 .turn-status > span {
   min-width: 0;
+  overflow-wrap: anywhere;
 }
 .decided.turn-end-row {
   padding: 2px 0;
@@ -1621,6 +1662,8 @@ button.inline-material:active {
   display: inline-flex;
   align-items: center;
   gap: 6px;
+  min-width: 0;
+  max-width: 100%;
   padding: 4px 11px 4px 9px;
   border-radius: var(--radius-pill);
   border: 1px solid var(--hairline);
@@ -1629,6 +1672,10 @@ button.inline-material:active {
   font-size: var(--text-caption);
   font-weight: var(--weight-medium);
   line-height: 1.35;
+}
+.turn-end-pill > span {
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 .turn-end-pill > .i {
   flex: none;
@@ -1675,7 +1722,8 @@ button.inline-material:active {
 /* An answer uses the full column like the activity, plan and cards around it; the document-page
    `.prose` measure would otherwise leave its right edge short of theirs. */
 .m.prose {
-  max-width: none;
+  min-width: 0;
+  max-width: 100%;
   contain: layout style;
 }
 .m.prose[data-fresh="true"]:not([data-streaming="true"]) {
@@ -1685,13 +1733,31 @@ button.inline-material:active {
   font-family: var(--font-prose);
   font-size: var(--text-body);
   line-height: var(--leading-prose);
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
   text-wrap: wrap;
 }
 .prose-a :is(h1, h2, h3, h4) {
   text-wrap: wrap;
 }
+.prose-a > .md-block {
+  min-width: 0;
+  max-width: 100%;
+}
 .prose-a > .md-block:not(.md-tail) {
   contain: layout style;
+}
+.prose-a :not(pre) > code {
+  overflow-wrap: anywhere;
+  -webkit-box-decoration-break: clone;
+  box-decoration-break: clone;
+}
+.prose-a a {
+  overflow-wrap: anywhere;
+}
+.prose-a :is(img, video, canvas, iframe) {
+  max-width: 100%;
 }
 .prose-a > .md-block + .md-block {
   margin-top: 10px;
@@ -1728,6 +1794,7 @@ button.inline-material:active {
   font-family: var(--font-mono);
   font-size: var(--text-code);
   line-height: 1.6;
+  max-width: 100%;
   overflow: auto;
 }
 .prose-a pre code {
@@ -1735,6 +1802,7 @@ button.inline-material:active {
   padding: 0;
   border-radius: 0;
   font-size: inherit;
+  overflow-wrap: normal;
 }
 .prose-a h1,
 .prose-a h2,
@@ -1762,6 +1830,9 @@ button.inline-material:active {
   border-radius: 0 var(--radius-nav) var(--radius-nav) 0;
   background: color-mix(in oklab, var(--text) 2.2%, transparent);
   color: var(--secondary);
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
 }
 .prose-a hr {
   border: 0;
@@ -1775,12 +1846,22 @@ button.inline-material:active {
   font-size: var(--text-nav);
   line-height: 1.5;
 }
+.prose-a :not(.rich-table-scroll) > table {
+  display: block;
+  width: max-content;
+  max-width: 100%;
+  overflow-x: auto;
+}
+.prose-a :not(.rich-table-scroll) > table th {
+  white-space: nowrap;
+}
 .prose-a th,
 .prose-a td {
   padding: 6px 10px;
   border-bottom: 1px solid var(--hairline);
   text-align: left;
   vertical-align: top;
+  overflow-wrap: break-word;
 }
 .prose-a th {
   font-weight: 600;
@@ -1829,6 +1910,7 @@ button.inline-material:active {
   display: flex;
   align-items: center;
   gap: 8px;
+  min-width: 0;
   min-height: 28px;
   font-size: var(--text-meta);
   color: var(--secondary);
@@ -1863,6 +1945,7 @@ button.act-line:active {
   height: 15px;
 }
 .act-line .chv {
+  flex: none;
   opacity: 0;
   transition:
     opacity var(--motion-feedback) var(--ease-standard),
@@ -1886,6 +1969,7 @@ button.act-line:active {
   transform: rotate(90deg);
 }
 .act-line .meta {
+  flex: none;
   margin-left: auto;
   font: var(--text-caption) var(--font-mono);
   color: var(--secondary);
@@ -1897,6 +1981,8 @@ button.act-line:active {
 .act-line:is([data-act="open-file"], [data-act="open-diff"]) > span.mono {
   flex: 1;
   min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
   white-space: nowrap;
 }
 .act-line.is-live .act-ico {
@@ -1906,11 +1992,15 @@ button.act-line:active {
    share one vertical line with the answer's left edge. Inside a group, a connector joins each
    header icon to the next one without crossing it; an expanded body rides on that connector. */
 .act-body {
+  min-width: 0;
+  max-width: 100%;
   margin: 2px 0 8px 7px;
   padding-left: 15px;
   border-left: 1px solid color-mix(in oklab, var(--hairline) 82%, transparent);
 }
 .activity-stack {
+  min-width: 0;
+  max-width: 100%;
   margin: 2px 0 14px;
   padding: 2px 0 3px;
 }
@@ -1962,6 +2052,7 @@ button.act-line:active {
   justify-content: center;
   gap: 8px;
   min-width: 0;
+  max-width: 100%;
   min-height: 32px;
   padding: 5px 12px;
   border-radius: var(--radius-pill);
@@ -2027,6 +2118,8 @@ button.compact-pill:active {
 }
 .compact-body {
   position: relative;
+  min-width: 0;
+  max-width: 100%;
   margin: 10px 0 2px;
   padding: 16px 18px;
   border-radius: var(--radius-card);
@@ -2051,6 +2144,7 @@ button.compact-pill:active {
 }
 .compact-note:not([data-find-hit="active"]) .compact-body {
   max-height: min(44dvh, 28rem);
+  overflow-x: hidden;
   overflow-y: auto;
 }
 @media (prefers-reduced-motion: reduce) {
@@ -2094,13 +2188,17 @@ button.compact-pill:active {
   color: var(--secondary);
   padding: 4px 0 6px;
   white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 .act-title {
-  flex: none;
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
   white-space: nowrap;
 }
 .act-preview {
-  flex: 1 1 auto;
+  flex: 1 1 0%;
   min-width: 0;
   font-size: var(--text-caption);
   color: color-mix(in oklab, var(--secondary) 72%, transparent);
@@ -2133,7 +2231,10 @@ button.compact-pill:active {
   display: none;
 }
 .work-dur {
-  flex: none;
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
   font-weight: 500;
   color: var(--secondary);
   font-variant-numeric: tabular-nums;
@@ -2148,7 +2249,7 @@ button.compact-pill:active {
   }
 }
 .work-digest {
-  flex: 0 1 auto;
+  flex: 0 999 auto;
   min-width: 0;
   font-size: var(--text-caption);
   color: color-mix(in oklab, var(--secondary) 78%, transparent);
@@ -2194,9 +2295,13 @@ button.compact-pill:active {
   display: flex;
   flex-direction: column;
   gap: 6px;
+  min-width: 0;
+  max-width: 100%;
   padding: 4px 0 8px 2px;
 }
 .work-commentary {
+  min-width: 0;
+  max-width: 100%;
   padding: 4px 0 6px;
 }
 .work-commentary .prose-a {
@@ -2206,11 +2311,15 @@ button.compact-pill:active {
 }
 .work-cluster {
   position: relative;
+  min-width: 0;
+  max-width: 100%;
 }
 .cluster-line {
   min-height: 28px;
 }
 .cluster-body {
+  min-width: 0;
+  max-width: 100%;
   margin: 2px 0 6px 7px;
   padding-left: 15px;
   border-left: 1px solid var(--hairline);
@@ -2229,6 +2338,8 @@ button.compact-pill:active {
 
 .tool-wrap {
   position: relative;
+  min-width: 0;
+  max-width: 100%;
   contain: layout style;
 }
 .tool-wrap[data-fresh="true"],
@@ -2343,7 +2454,10 @@ button.compact-pill:active {
 .diff-base {
   color: var(--text);
   font-weight: 500;
-  flex: none;
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .diff-dir {
   font: var(--text-caption) var(--font-mono);
@@ -2351,6 +2465,7 @@ button.compact-pill:active {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  flex: 1 2 auto;
   min-width: 0;
 }
 .tool-arg {
@@ -2449,6 +2564,8 @@ button.compact-pill:active {
   display: flex;
   flex-direction: column;
   gap: 6px;
+  min-width: 0;
+  max-width: 100%;
   margin: 4px 0 8px;
 }
 .tool-in {
@@ -2460,6 +2577,8 @@ button.compact-pill:active {
   color: var(--secondary);
   white-space: pre-wrap;
   word-break: break-word;
+  overflow-wrap: anywhere;
+  max-width: 100%;
   max-height: 150px;
   overflow: auto;
   margin: 0;
@@ -2470,6 +2589,8 @@ button.compact-pill:active {
   padding: 10px 12px;
   font: var(--text-caption) / 1.6 var(--font-mono);
   white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  max-width: 100%;
   margin: 0;
   max-height: 220px;
   overflow: auto;
@@ -2870,6 +2991,8 @@ button.compact-pill:active {
 /* ── Level-3 Inline Diff Preview ── */
 .inline-diff {
   margin: 4px 0 10px;
+  min-width: 0;
+  max-width: 100%;
   border: 1px solid color-mix(in oklab, var(--hairline) 88%, transparent);
   border-radius: var(--radius-control);
   background: var(--raised);
@@ -2955,6 +3078,8 @@ button.compact-pill:active {
   border-radius: var(--radius-card);
   padding: 14px 16px;
   margin: 6px 0 18px;
+  min-width: 0;
+  max-width: 100%;
   box-shadow: var(--elevation-raised);
   transform-origin: center bottom;
 }
@@ -2984,7 +3109,9 @@ button.compact-pill:active {
   font-weight: 600;
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 8px;
+  min-width: 0;
 }
 .card h5 > .grow {
   min-width: 0;
@@ -3001,6 +3128,7 @@ button.compact-pill:active {
   color: var(--secondary);
   margin-top: 4px;
   line-height: 1.5;
+  overflow-wrap: anywhere;
 }
 .card .acts {
   display: flex;
@@ -3075,6 +3203,9 @@ button.compact-pill:active {
 }
 .cmd {
   margin-top: 10px;
+  max-width: 100%;
+  overflow-x: auto;
+  overflow-wrap: anywhere;
   background: color-mix(in oklab, var(--text) 4.8%, transparent);
   border: 1px solid color-mix(in oklab, var(--hairline) 68%, transparent);
   border-radius: var(--radius-nav);
@@ -3180,9 +3311,15 @@ button.compact-pill:active {
   display: flex;
   gap: 9px;
   align-items: center;
+  min-width: 0;
   font-size: var(--text-nav);
   min-height: 28px;
   transition: color 200ms var(--ease-standard);
+}
+.todo .todo-txt {
+  min-width: 0;
+  flex: 1;
+  overflow-wrap: anywhere;
 }
 .todo .bx {
   position: relative;
@@ -3254,6 +3391,8 @@ button.compact-pill:active {
 /* A plan is a lightweight task group. Bordered cards are reserved for decisions that need input. */
 .plan {
   margin: 4px 0 18px;
+  min-width: 0;
+  max-width: 100%;
 }
 .plan[data-fresh="true"] {
   animation: act-row-in 260ms var(--ease-expo) both;
@@ -3309,6 +3448,8 @@ button.compact-pill:active {
   display: flex;
   gap: 10px;
   align-items: center;
+  min-width: 0;
+  max-width: 100%;
   border: 1px solid transparent;
   background: color-mix(in oklab, var(--text) 3%, transparent);
   border-radius: var(--radius-control);
@@ -3347,6 +3488,7 @@ button.compact-pill:active {
   font-size: var(--text-caption);
   color: var(--secondary);
   margin-top: 2px;
+  overflow-wrap: anywhere;
 }
 .opts {
   display: flex;
@@ -3368,6 +3510,8 @@ button.compact-pill:active {
   display: flex;
   align-items: center;
   gap: 8px;
+  min-width: 0;
+  max-width: 100%;
   font-size: var(--text-meta);
   color: var(--secondary);
   margin: 10px 0 4px;
@@ -3478,7 +3622,9 @@ button.compact-pill:active {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  flex: none;
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
   font-size: var(--text-caption);
   color: var(--secondary);
   white-space: nowrap;
@@ -3973,7 +4119,9 @@ button.compact-pill:active {
 }
 .ghost:not(.btn) {
   width: 100%;
-  max-width: none;
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
   align-self: stretch;
   border: 1px solid var(--border);
   border-radius: var(--radius-control);
@@ -4233,6 +4381,8 @@ button.compact-pill:active {
 /* dock + composer */
 .dock {
   position: relative;
+  min-width: 0;
+  max-width: 100%;
   padding: 0 20px 16px;
   flex: none;
 }
@@ -4288,6 +4438,8 @@ button.compact-pill:active {
   background: transparent;
 }
 .dock-in {
+  width: 100%;
+  min-width: 0;
   max-width: var(--reading-width, 780px);
   margin: 0 auto;
 }
@@ -5266,6 +5418,8 @@ button.compact-pill:active {
   --composer-halo: 0 0 0 0.5px #00000008, 0 0 3px #0000000d, 0 0 22px #00000014;
   position: relative;
   z-index: 1;
+  min-width: 0;
+  max-width: 100%;
   container-type: inline-size;
   container-name: composer;
   border: 1px solid var(--composer-border, var(--border));
@@ -5335,7 +5489,8 @@ button.compact-pill:active {
   max-height: 220px;
   padding: 2px 3px;
   display: block;
-  overflow: auto;
+  overflow-x: hidden;
+  overflow-y: auto;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
@@ -7793,6 +7948,9 @@ button.fv-wt-pill:active {
 @container pane (max-width: 480px) {
   .col {
     padding: 12px 12px 14px;
+  }
+  .conv-lineage {
+    padding-inline: 0;
   }
   .dock {
     padding: 0 12px 8px;
@@ -11132,8 +11290,11 @@ button.fork-marker-pill:active {
 .ctx-card {
   position: relative;
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 10px;
   width: 100%;
+  min-width: 0;
+  max-width: 100%;
   margin: 10px 0 20px;
   padding: 12px 12px 12px 18px;
   border-radius: var(--radius-card);
@@ -11303,7 +11464,9 @@ button.fork-marker-pill:active {
   display: inline-flex;
   align-items: center;
   gap: 7px;
+  min-width: 0;
   max-width: min(100%, 560px);
+  overflow: hidden;
   min-height: 28px;
   padding: 3px 12px;
   border-radius: var(--radius-pill);
@@ -11323,8 +11486,16 @@ button.fork-marker-pill:active {
   align-items: center;
   gap: 5px;
   min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
   color: var(--text);
   font-weight: 500;
+}
+.switch-divider-route > span:not(.switch-divider-arrow) {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .switch-divider-arrow,
 .switch-divider-sep {
@@ -11336,9 +11507,13 @@ button.fork-marker-pill:active {
   align-items: center;
   gap: 5px;
   min-width: 0;
+  max-width: 100%;
 }
 .switch-divider-meta {
   min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   color: var(--secondary);
 }
 .switch-divider-chv {
@@ -11379,6 +11554,7 @@ button.switch-divider-pill:active {
   font-size: var(--text-caption);
   line-height: 1.45;
   color: var(--secondary);
+  overflow-wrap: anywhere;
 }
 .ctx-source-row {
   display: flex;
@@ -11458,6 +11634,7 @@ button.switch-divider-pill:active {
   font-size: var(--text-caption);
   line-height: 1.45;
   color: var(--secondary);
+  overflow-wrap: anywhere;
 }
 
 .ctx-summary {
@@ -11505,7 +11682,9 @@ button.switch-divider-pill:active {
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  max-width: 210px;
+  min-width: 0;
+  max-width: min(210px, 100%);
+  overflow: hidden;
   min-height: 24px;
   padding: 2px 9px;
   border-radius: var(--radius-pill);
@@ -11575,7 +11754,8 @@ button.switch-divider-pill:active {
 }
 .ctx-doc {
   max-height: min(44dvh, 420px);
-  overflow: auto;
+  overflow-x: hidden;
+  overflow-y: auto;
   padding: 12px 14px;
   border-radius: var(--radius-control);
   border: 1px solid var(--hairline);
@@ -11724,7 +11904,8 @@ button.switch-divider-pill:active {
 }
 .ctx-bundle-panel-doc {
   max-height: min(36dvh, 300px);
-  overflow: auto;
+  overflow-x: hidden;
+  overflow-y: auto;
   padding: 10px 12px;
   border-radius: var(--radius-control);
   border: 1px solid var(--hairline);
@@ -12017,6 +12198,7 @@ button.switch-divider-pill:active {
   display: inline-flex;
   align-items: center;
   gap: 6px;
+  max-width: 100%;
   min-height: 28px;
   padding: 4px 10px;
   font-size: var(--text-caption);
@@ -12054,6 +12236,7 @@ button.switch-divider-pill:active {
   align-items: center;
   justify-content: center;
   gap: 6px;
+  max-width: 100%;
   min-height: 28px;
   padding: 4px 12px;
   border-radius: var(--radius-pill);
@@ -12181,6 +12364,7 @@ button.switch-divider-pill:active {
   color: var(--secondary);
   text-align: left;
   text-wrap: pretty;
+  overflow-wrap: anywhere;
 }
 
 .thread-older-retry {
@@ -12272,10 +12456,14 @@ button.switch-divider-pill:active {
   color: var(--brand-accent);
 }
 .conv-history-label {
+  min-width: 0;
+  max-width: 100%;
   font-size: var(--text-caption);
   font-weight: 500;
   color: var(--text);
   white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .conv-history-acts {
   display: inline-flex;
@@ -12726,6 +12914,8 @@ button.switch-divider-pill:active {
   display: inline-flex;
   align-items: center;
   gap: 5px;
+  min-width: 0;
+  max-width: 100%;
   height: 24px;
   padding: 0 9px;
   border-radius: var(--radius-pill);
@@ -12734,6 +12924,15 @@ button.switch-divider-pill:active {
   background: color-mix(in oklab, var(--brand-accent) 12%, var(--inset));
   color: var(--brand-accent);
   border: 1px solid color-mix(in oklab, var(--brand-accent) 26%, transparent);
+}
+.profile-warn-pill > .i {
+  flex: none;
+}
+.profile-warn-pill > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .zero-agent-card {
   width: min(100%, 540px);

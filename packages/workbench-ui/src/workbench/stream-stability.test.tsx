@@ -20,6 +20,7 @@ import { webPlatform } from "../platform.ts";
 import { openAuthWizard } from "../settings/agents/AuthWizard.tsx";
 import { createShellApi, type ShellApi } from "../shell/api.ts";
 import { ShellContext, TabVisibilityContext } from "../shell/context.ts";
+import { bumpKeyboardMotionCount } from "../shell/keyboard-anim-state.ts";
 import { createUiStore, UiContext } from "../state/ui-store.ts";
 import { OverlayLayer, OverlayProvider, useOverlays } from "../ui/overlays.tsx";
 import { createWorkbenchActions } from "./actions.tsx";
@@ -1606,6 +1607,423 @@ describe("useThreadScroll & useLiveArrivals stability", () => {
 
     store.stop();
     client.dispose();
+  });
+
+  it("defers pinToLatest across active keyboard motion, stamps threadScrollWriteAt, and tolerates fractional-DPR bottom clamping", () => {
+    vi.useFakeTimers();
+    globalThis.ResizeObserver = MockResizeObserver as unknown as typeof ResizeObserver;
+    let ctrl!: ReturnType<typeof useThreadScroll>;
+
+    function Harness() {
+      ctrl = useThreadScroll({ agentId: "a-kb-dpr", ready: true });
+      return (
+        <div className="scroll-stage" ref={ctrl.stageRef}>
+          <div className="scroll" ref={ctrl.scrollRef} data-pin={ctrl.pinned ? "latest" : "reading"}>
+            <div className="col" ref={ctrl.colRef} />
+          </div>
+        </div>
+      );
+    }
+
+    render(<Harness />);
+    const scrollEl = ctrl.scrollRef.current!;
+    let currentTop = 600;
+    let currentSh = 1000;
+    let maxClampDelta = 0;
+    Object.defineProperty(scrollEl, "clientHeight", { configurable: true, get: () => 400 });
+    Object.defineProperty(scrollEl, "clientWidth", { configurable: true, get: () => 390 });
+    Object.defineProperty(scrollEl, "scrollHeight", { configurable: true, get: () => currentSh });
+    Object.defineProperty(scrollEl, "scrollTop", {
+      configurable: true,
+      get: () => currentTop,
+      set: (value: number) => {
+        const cap = Math.max(0, currentSh - 400 - maxClampDelta);
+        currentTop = Math.max(0, Math.min(cap, Number(value)));
+      },
+    });
+    const scrollTopSetter = vi.spyOn(scrollEl, "scrollTop", "set");
+
+    act(() => {
+      for (const ro of MockResizeObserver.instances) ro.trigger();
+    });
+    scrollTopSetter.mockClear();
+
+    // During GPU keyboard animation, pinToLatest must defer instead of writing scrollTop and cancelling the transform.
+    act(() => {
+      bumpKeyboardMotionCount(1);
+      currentSh = 1090;
+      ctrl.pinToLatest();
+      vi.advanceTimersToNextFrame();
+    });
+    expect(scrollTopSetter).not.toHaveBeenCalled();
+
+    // Once keyboard animation finishes, pinned scroll settles cleanly and stamps threadScrollWriteAt.
+    act(() => {
+      bumpKeyboardMotionCount(-1);
+    });
+    expect(currentTop).toBe(690);
+    expect(Number(scrollEl.dataset.threadScrollWriteAt)).toBeGreaterThan(0);
+
+    // Fractional-DPR bottom clamping (browser caps scrollTop 0.64px shy of integer scrollHeight - clientHeight)
+    // must NOT be misclassified as upward user scroll (`movedUp`).
+    maxClampDelta = 0.64;
+    act(() => {
+      currentSh = 1140;
+      for (const ro of MockResizeObserver.instances) ro.trigger();
+      vi.advanceTimersByTime(200);
+      fireEvent.scroll(scrollEl);
+    });
+    expect(currentTop).toBeCloseTo(739.36, 2);
+    expect(ctrl.pinned).toBe(true);
+    expect(ctrl.showJump).toBe(false);
+  });
+
+  it("never yanks a detached non-virtualized reader on tail-only turn updates", () => {
+    vi.useFakeTimers();
+    globalThis.ResizeObserver = MockResizeObserver as unknown as typeof ResizeObserver;
+    let ctrl!: ReturnType<typeof useThreadScroll>;
+
+    function Harness({ turns }: { turns: Turn[] }) {
+      ctrl = useThreadScroll({
+        agentId: "a-tail-turn-stable",
+        ready: true,
+        windowTurns: turns,
+        offsetForAnchor: () => 120,
+      });
+      return (
+        <div className="scroll-stage" ref={ctrl.stageRef}>
+          <div className="scroll" ref={ctrl.scrollRef} data-pin={ctrl.pinned ? "latest" : "reading"}>
+            <div className="col" ref={ctrl.colRef}>
+              <div data-find-entry="row-1" />
+            </div>
+          </div>
+        </div>
+      );
+    }
+
+    const turn1: Turn = {
+      id: "t1",
+      agentId: "a-tail-turn-stable",
+      index: 1,
+      status: "completed",
+      startedAt: 1000,
+      endedAt: 2000,
+      message: null,
+    };
+    const turn2Running: Turn = {
+      id: "t2",
+      agentId: "a-tail-turn-stable",
+      index: 2,
+      status: "running",
+      startedAt: 3000,
+      endedAt: null,
+      message: null,
+    };
+
+    const { rerender } = render(<Harness turns={[turn1, turn2Running]} />);
+    const scrollEl = ctrl.scrollRef.current!;
+    const metrics = mockScrollMetrics(scrollEl, { clientHeight: 500, scrollHeight: 1600, scrollTop: 1100 });
+    act(() => {
+      for (const ro of MockResizeObserver.instances) ro.trigger();
+      fireEvent.wheel(scrollEl, { deltaY: -200 });
+      metrics.set({ scrollTop: 420 });
+      fireEvent.scroll(scrollEl);
+    });
+    expect(ctrl.pinned).toBe(false);
+    const scrollTopSetter = vi.spyOn(scrollEl, "scrollTop", "set");
+    scrollTopSetter.mockClear();
+
+    // Updating the tail turn while the leading turn (`t1`) is unchanged must not yank scrollTop back to 120.
+    const turn2Done: Turn = { ...turn2Running, status: "completed", endedAt: 4000 };
+    act(() => {
+      rerender(<Harness turns={[turn1, turn2Done]} />);
+      vi.advanceTimersByTime(100);
+    });
+    expect(scrollTopSetter).not.toHaveBeenCalled();
+    expect(metrics.getTop()).toBe(420);
+  });
+
+  it("estimates live expanded stacks and live strips accurately and retires Tools data-fresh after entrance", () => {
+    vi.useFakeTimers();
+    const runningTools: Item[] = Array.from({ length: 6 }, (_, i) => ({
+      id: `tc-${i}`,
+      agentId: "a-tools-fresh",
+      turnId: "t1",
+      order: i + 1,
+      createdAt: 1000 + i * 100,
+      kind: "tool_call",
+      callId: `c-${i}`,
+      toolKind: "execute",
+      title: `cmd-${i}`,
+      input: {},
+      output: "",
+      status: i === 5 ? "running" : "completed",
+      exitCode: i === 5 ? null : 0,
+      locations: [],
+      diffs: [],
+    }));
+    const turn: Turn = {
+      id: "t1",
+      agentId: "a-tools-fresh",
+      index: 1,
+      status: "running",
+      startedAt: 1000,
+      endedAt: null,
+      message: null,
+    };
+    const entries = buildEntries([turn], runningTools);
+    const toolsEntry = entries.find((e) => e.k === "tools");
+    const liveEntry = entries.find((e) => e.k === "live");
+    expect(toolsEntry).toBeTruthy();
+    expect(liveEntry).toBeTruthy();
+
+    const liveStackEst = estimateUnitHeight({ kind: "stack", key: "stack-1", entries: [toolsEntry!], live: true }, 390);
+    expect(liveStackEst).toBeGreaterThan(220);
+    expect(estimateUnitHeight({ kind: "single", key: "live:t1", entry: liveEntry! }, 390)).toBe(42);
+
+    const actions: ThreadActions = {
+      agent: { id: "a-tools-fresh", workspaceId: "w1", executor: "codex", title: "Tools" },
+      openFile: vi.fn(),
+      openDiff: vi.fn(),
+      answerPermission: vi.fn(),
+      focusQuestion: vi.fn(),
+      stop: vi.fn(),
+      canStop: true,
+      inspectTurn: vi.fn(),
+      checkTurn: vi.fn(),
+      restoreInput: vi.fn(),
+      copy: vi.fn(),
+      onLink: vi.fn(),
+    };
+    const meta: ThreadMeta = {
+      unresolvedTurnId: null,
+      checkingTurn: null,
+      restorableTurnId: null,
+      requestErrors: {},
+      pendingRequests: new Set(),
+    };
+    const i18n = createI18n("zh-CN");
+    const client = createFixtureClient({ script: false, latencyMs: 0 });
+    const store = createHostStore(client, { reconnectDelayMs: 50 });
+    const ui = createUiStore(null);
+
+    function Harness({ items }: { items: Item[] }) {
+      const overlays = useOverlays();
+      const api = useMemo(
+        () =>
+          createShellApi({
+            ui,
+            host: store,
+            overlays,
+            platform: webPlatform(),
+            dests: { workbench: workbenchDest() } as ShellApi["dests"],
+            t: (k, values) => translate(i18n, k, values),
+            actions: createWorkbenchActions,
+          }),
+        [overlays],
+      );
+      const nextEntries = useMemo(() => buildEntries([turn], items), [items]);
+      return (
+        <ShellContext.Provider value={api}>
+          <ThreadView entries={nextEntries} actions={actions} meta={meta} freshIds={new Set()} />
+        </ShellContext.Provider>
+      );
+    }
+
+    const { container, rerender } = render(
+      <I18nProvider i18n={i18n}>
+        <UiContext.Provider value={ui}>
+          <OverlayProvider>
+            <Harness items={runningTools} />
+          </OverlayProvider>
+        </UiContext.Provider>
+      </I18nProvider>,
+    );
+
+    const appended: Item = {
+      id: "tc-new",
+      agentId: "a-tools-fresh",
+      turnId: "t1",
+      order: 10,
+      createdAt: 2000,
+      kind: "tool_call",
+      callId: "c-new",
+      toolKind: "execute",
+      title: "cmd-new",
+      input: {},
+      output: "",
+      status: "running",
+      exitCode: null,
+      locations: [],
+      diffs: [],
+    };
+    act(() => {
+      rerender(
+        <I18nProvider i18n={i18n}>
+          <UiContext.Provider value={ui}>
+            <OverlayProvider>
+              <Harness items={[...runningTools, appended]} />
+            </OverlayProvider>
+          </UiContext.Provider>
+        </I18nProvider>,
+      );
+    });
+    expect(container.querySelector('[data-find-entry="tc-new"]')?.getAttribute("data-fresh")).toBe("true");
+
+    act(() => {
+      vi.advanceTimersByTime(400);
+    });
+    expect(container.querySelector('[data-find-entry="tc-new"]')?.getAttribute("data-fresh")).toBeNull();
+
+    store.stop();
+    client.dispose();
+  });
+
+  it("retires cold-load data-reveal fade after the initial transition so later updates never replay", async () => {
+    const workspace: Workspace = {
+      id: "w-rev",
+      projectId: "p-rev",
+      hostId: "h-rev",
+      name: "demo",
+      path: "/tmp/demo",
+      branch: "main",
+      primary: true,
+      worktree: false,
+      unavailable: null,
+      role: null,
+      originWorkspaceId: null,
+      baseRef: null,
+      archived: false,
+      createdAt: 1000,
+    };
+    const agent: Agent = {
+      id: "a-rev",
+      workspaceId: "w-rev",
+      title: "Reveal Test",
+      executor: "codex",
+      model: "gpt-5",
+      effort: null,
+      permissionMode: "auto",
+      parentId: null,
+      forkOf: null,
+      state: "idle",
+      attention: null,
+      unread: false,
+      archived: false,
+      pinned: false,
+      nativeRef: null,
+      createdAt: 1000,
+      updatedAt: 1000,
+    };
+    let resolveConv!: () => void;
+    const baseClient = createFixtureClient({ script: false, latencyMs: 0 });
+    const client: HostClient = {
+      ...baseClient,
+      snapshot: vi.fn(async () => ({
+        ...(await baseClient.snapshot()),
+        workspaces: [workspace],
+        agents: [agent],
+      })),
+      conversation: vi.fn<HostClient["conversation"]>(
+        () =>
+          new Promise((resolve) => {
+            resolveConv = () =>
+              resolve({
+                agentId: agent.id,
+                turns: [
+                  {
+                    id: "t-rev-1",
+                    agentId: agent.id,
+                    index: 1,
+                    status: "completed",
+                    startedAt: 1000,
+                    endedAt: 1500,
+                    message: null,
+                  },
+                ],
+                items: [
+                  {
+                    id: "u-rev-1",
+                    agentId: agent.id,
+                    turnId: "t-rev-1",
+                    order: 0,
+                    createdAt: 1000,
+                    kind: "user_message",
+                    text: "Hello",
+                    mentions: [],
+                  },
+                ],
+                hasMore: false,
+                hasNewer: false,
+                oldestTurnIndex: 1,
+                newestTurnIndex: 1,
+                seq: 1,
+              });
+          }),
+      ),
+      observe: (_since, signal, onOpen) =>
+        (async function* () {
+          onOpen?.({ instanceId: "inst-rev" });
+          await new Promise<void>((resolve) => {
+            signal?.addEventListener("abort", () => resolve(), { once: true });
+          });
+        })(),
+    };
+    const store = createHostStore(client, { reconnectDelayMs: 50 });
+    store.start();
+    const ui = createUiStore(null);
+    const i18n = createI18n("zh-CN");
+
+    function Harness() {
+      const overlays = useOverlays();
+      const api = useMemo(
+        () =>
+          createShellApi({
+            ui,
+            host: store,
+            overlays,
+            platform: webPlatform(),
+            dests: { workbench: workbenchDest() } as ShellApi["dests"],
+            t: (k, values) => translate(i18n, k, values),
+            actions: createWorkbenchActions,
+          }),
+        [overlays],
+      );
+      return (
+        <ShellContext.Provider value={api}>
+          <Conversation agentId={agent.id} paneId="main" />
+          <OverlayLayer />
+        </ShellContext.Provider>
+      );
+    }
+
+    const { container } = render(
+      <I18nProvider i18n={i18n}>
+        <UiContext.Provider value={ui}>
+          <HostProvider store={store}>
+            <OverlayProvider>
+              <Harness />
+            </OverlayProvider>
+          </HostProvider>
+        </UiContext.Provider>
+      </I18nProvider>,
+    );
+
+    await waitFor(() => expect(container.querySelector(".thread-loading .thread-skel")).toBeTruthy());
+    await waitFor(() => expect(typeof resolveConv).toBe("function"));
+
+    await act(async () => {
+      resolveConv();
+    });
+    await waitFor(() => expect(container.querySelector(".m.user")).toBeTruthy());
+
+    const col = container.querySelector<HTMLElement>(".col");
+    expect(col?.dataset.reveal).toBe("fade");
+
+    await waitFor(() => expect(col?.dataset.reveal).toBeUndefined(), { timeout: 1000 });
+
+    store.stop();
+    baseClient.dispose();
   });
 });
 

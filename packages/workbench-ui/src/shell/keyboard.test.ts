@@ -1592,4 +1592,91 @@ describe("keyboard-motion GPU glide math and lifecycle", () => {
       controller.dispose();
     }
   });
+
+  it("preserves pinned .col keyboard transform on programmatic threadScrollWriteAt and virtScrollWriteAt scrolls", () => {
+    const app = document.createElement("div");
+    app.className = "app";
+    app.dataset.tier = "mobile";
+    app.innerHTML = `
+      <main class="stage">
+        <div data-stage-scope="wb" data-stage-active="true">
+          <div class="conv">
+            <div class="scroll-stage">
+              <div class="scroll" data-pin="latest"><div class="col"></div></div>
+            </div>
+            <div class="dock" style="padding-bottom: 44px;"><div class="dock-in"></div></div>
+          </div>
+        </div>
+      </main>
+    `;
+    document.body.appendChild(app);
+    const dock = app.querySelector<HTMLElement>(".dock")!;
+    const scroller = app.querySelector<HTMLElement>(".scroll")!;
+    const col = app.querySelector<HTMLElement>(".col")!;
+
+    let dockTop = 760;
+    let scrollerCh = 700;
+    Object.defineProperty(dock, "getBoundingClientRect", {
+      configurable: true,
+      value: () => new DOMRect(0, dockTop, 390, 84),
+    });
+    Object.defineProperty(scroller, "clientHeight", { configurable: true, get: () => scrollerCh });
+    Object.defineProperty(scroller, "scrollHeight", { configurable: true, get: () => 2000 });
+    scroller.scrollTop = 1300;
+
+    const controller = createKeyboardMotionController({
+      getAppEl: () => app,
+      commitLayout: (kb, opts) => {
+        if (opts?.stateOnly) return;
+        const lift = Math.max(0, 10 + kb.inset - 44);
+        dockTop = 760 - lift;
+        scrollerCh = 700 - lift;
+        dock.style.paddingBottom = `${Math.max(44, 10 + kb.inset)}px`;
+      },
+    });
+    const mkKb = (patch: Partial<KeyboardState>): KeyboardState => ({
+      inset: 0,
+      rawHeight: 0,
+      targetHeight: null,
+      open: false,
+      phase: "closed",
+      durationMs: 0,
+      easing: "cubic-bezier(0.2, 0, 0, 1)",
+      viewportOffsetTop: 0,
+      stableWidth: window.innerWidth,
+      viewportHeight: 844,
+      viewportDurationMs: 0,
+      stableHeight: 844,
+      ...patch,
+    });
+
+    try {
+      controller.apply(mkKb({}), 1, false, false);
+      controller.apply(
+        mkKb({ inset: 160, rawHeight: 160, targetHeight: 320, open: true, phase: "opening" }),
+        1,
+        false,
+        true,
+      );
+      expect(col.style.transform).not.toBe("");
+
+      // Programmatic thread-scroll and virtualizer writes must NOT cancel the active GPU transform.
+      scroller.dataset.threadScrollWriteAt = String(Date.now());
+      scroller.dispatchEvent(new Event("scroll"));
+      expect(col.style.transform).not.toBe("");
+
+      scroller.dataset.virtScrollWriteAt = String(Date.now());
+      scroller.dispatchEvent(new Event("scroll"));
+      expect(col.style.transform).not.toBe("");
+
+      // An unstamped genuine user scroll cancels the transform immediately.
+      delete scroller.dataset.threadScrollWriteAt;
+      delete scroller.dataset.virtScrollWriteAt;
+      delete scroller.dataset.kbScrollWriteAt;
+      scroller.dispatchEvent(new Event("scroll"));
+      expect(col.style.transform).toBe("");
+    } finally {
+      controller.dispose();
+    }
+  });
 });

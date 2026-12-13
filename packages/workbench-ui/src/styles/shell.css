@@ -3225,8 +3225,10 @@ img.wm {
 }
 .pane-body {
   flex: 1;
+  min-width: 0;
   min-height: 0;
-  overflow: auto;
+  overflow-x: hidden;
+  overflow-y: auto;
   position: relative;
   container-type: inline-size;
   container-name: pane;

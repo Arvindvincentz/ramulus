@@ -39,6 +39,7 @@ import { type FileOpenTargetOptions, Markdown } from "../markdown.tsx";
 import { stripMarkdownLine } from "../markdown-extensions.ts";
 import { useCssZoom, useShell, useTabHidden } from "../shell/context.ts";
 import { triggerHaptic } from "../shell/environment.ts";
+import { isKeyboardAnimating, subscribeKeyboardAnimating } from "../shell/keyboard-anim-state.ts";
 import { useUi } from "../state/ui-store.ts";
 import { ActivityLabel } from "../ui/ActivityLabel.tsx";
 import { type ApprovalActionOption, ApprovalRequestCard } from "../ui/ApprovalRequestCard.tsx";
@@ -1794,12 +1795,32 @@ function Tools({
   const summaryText = formatWorkCounts(t, e.stats);
   const label = e.live ? t("tool.running", { what: summaryText }) : summaryText;
 
-  // Track which tool call IDs existed on first sight of this group so newly spawned calls glide in.
+  // Track which tool call IDs existed on first sight of this group so newly spawned calls glide in once,
+  // then retire into `seenTools` so virtualizer remounts never replay `tool-row-in`.
   const seenToolsRef = useRef<Set<string> | null>(null);
   if (seenToolsRef.current === null) {
     seenToolsRef.current = new Set(e.items.map((x) => x.id));
   }
   const seenTools = seenToolsRef.current;
+  const unseenToolIds = useMemo(
+    () => e.items.filter((x) => !seenTools.has(x.id)).map((x) => x.id),
+    [e.items, seenTools],
+  );
+  const [, setSeenToolsEpoch] = useState(0);
+  useEffect(() => {
+    if (unseenToolIds.length === 0) return;
+    const timer = setTimeout(() => {
+      let added = false;
+      for (const id of unseenToolIds) {
+        if (!seenTools.has(id)) {
+          seenTools.add(id);
+          added = true;
+        }
+      }
+      if (added) setSeenToolsEpoch((v) => v + 1);
+    }, 320);
+    return () => clearTimeout(timer);
+  }, [seenTools, unseenToolIds]);
 
   // Single standalone completed tool renders directly on 1 crisp line (avoid redundant wrapper).
   if (!initiallyLive && e.items.length === 1 && e.items[0]) {
@@ -3964,14 +3985,25 @@ function threadRenderWeight(unit: ThreadUnit): number {
 export function estimateUnitHeight(unit: ThreadUnit, containerWidth = DEFAULT_VIRTUAL_RECT.width): number {
   const contentWidth = resolveThreadContentWidth(containerWidth);
   const narrow = containerWidth <= 480;
-  if (unit.kind === "stack") return Math.max(48, unit.entries.length * (narrow ? 46 : 42));
+  if (unit.kind === "stack") {
+    let height = 16;
+    for (const entry of unit.entries) {
+      if (entry.k === "tools" && entry.live) {
+        // Live tool batches default expanded (`initiallyLive = true`); account for their rows to avoid large cold-mount drift.
+        height += (narrow ? 40 : 34) + entry.items.length * (narrow ? 36 : 30);
+      } else {
+        height += narrow ? 46 : 42;
+      }
+    }
+    return Math.max(48, Math.min(1800, height));
+  }
   switch (unit.entry.k) {
     case "user": {
       const bubbleRatio = narrow ? 0.94 : 0.86;
       const bubbleWidth = Math.max(180, Math.round(contentWidth * bubbleRatio) - (narrow ? 24 : 34));
       const wrapLines = estimateWrappedLines(unit.entry.item.text, bubbleWidth, 24);
       const hasImgs = (unit.entry.item.attachments?.length ?? 0) > 0;
-      return Math.min(640, (narrow ? 36 : 44) + wrapLines * 24 + (hasImgs ? 148 : 0));
+      return Math.min(640, (narrow ? 52 : 56) + wrapLines * 25 + (hasImgs ? 148 : 0));
     }
     case "prose": {
       const text = unit.entry.item.text;
@@ -3988,6 +4020,8 @@ export function estimateUnitHeight(unit: ThreadUnit, containerWidth = DEFAULT_VI
     }
     case "fold":
       return 44;
+    case "live":
+      return 42;
     case "plan":
       return Math.min(360, 44 + unit.entry.item.entries.length * (narrow ? 32 : 28));
     case "approval":
@@ -4079,6 +4113,7 @@ const VirtualizedThreadUnits = forwardRef<
     freshIds: Set<string>;
     prependedIds?: ReadonlySet<string> | undefined;
     initialPinned?: boolean | undefined;
+    pinned?: boolean | undefined;
     revealTail?: boolean | undefined;
     turnsWithProseFoot: ReadonlySet<string>;
   }
@@ -4091,6 +4126,7 @@ const VirtualizedThreadUnits = forwardRef<
     freshIds,
     prependedIds,
     initialPinned = false,
+    pinned = initialPinned,
     revealTail = false,
     turnsWithProseFoot,
   },
@@ -4108,13 +4144,6 @@ const VirtualizedThreadUnits = forwardRef<
   const refineRafRef = useRef<number | null>(null);
   const agentIdRef = useRef(actions.agent.id);
   agentIdRef.current = actions.agent.id;
-  const measuredKeysRef = useRef<{ agentId: string; keys: Set<string | number | bigint> }>({
-    agentId: actions.agent.id,
-    keys: new Set(),
-  });
-  if (measuredKeysRef.current.agentId !== actions.agent.id) {
-    measuredKeysRef.current = { agentId: actions.agent.id, keys: new Set() };
-  }
 
   useEffect(() => {
     if (scrollRef.current !== mountedScrollEl) {
@@ -4150,14 +4179,45 @@ const VirtualizedThreadUnits = forwardRef<
     if (!list || !scroller || tabHidden) return;
     const measureMargin = () => {
       if (scroller.clientHeight <= 0) return;
-      const visualOffset = list.getBoundingClientRect().top - scroller.getBoundingClientRect().top;
-      const next = Math.max(0, Math.round(visualOffset / cssZoom + scroller.scrollTop));
+      // Compute layout-space margin via `offsetTop` chain up to `.scroll` (`position: relative`) so
+      // GPU `transform`/`translate` animations on `.col` (keyboard / compact composer) never corrupt `scrollMargin`.
+      let layoutOffset = 0;
+      let node: HTMLElement | null = list;
+      let reachedScroller = false;
+      while (node && node !== scroller) {
+        layoutOffset += node.offsetTop;
+        const parent = node.offsetParent as HTMLElement | null;
+        if (!parent) break;
+        if (parent === scroller) {
+          reachedScroller = true;
+          break;
+        }
+        node = parent;
+      }
+      let next: number;
+      if (reachedScroller) {
+        next = Math.max(0, Math.round(layoutOffset));
+      } else {
+        // Synthetic DOM fallback: skip while keyboard or compact-composer transforms are active on `.col`.
+        if (isKeyboardAnimating() || scroller.closest(".conv")?.querySelector('.composer[data-morphing="true"]')) {
+          return;
+        }
+        const visualOffset = list.getBoundingClientRect().top - scroller.getBoundingClientRect().top;
+        next = Math.max(0, Math.round(visualOffset / cssZoom + scroller.scrollTop));
+      }
       setScrollMargin((prev) => (Math.abs(prev - next) > 1 ? next : prev));
     };
     measureMargin();
-    if (typeof ResizeObserver === "undefined") return;
+    const stopKeyboardAnim = subscribeKeyboardAnimating((animating) => {
+      if (!animating) measureMargin();
+    });
+    if (typeof ResizeObserver === "undefined") {
+      return () => {
+        stopKeyboardAnim();
+      };
+    }
     // Observe only the scroller and siblings above `list` (never `list.parentElement` `.col`, which grows
-    // on every streaming token and would trigger synchronous getBoundingClientRect layout thrash at 60fps).
+    // on every streaming token and would trigger synchronous layout thrash at 60fps).
     const ro = new ResizeObserver(measureMargin);
     const observeSiblings = () => {
       ro.disconnect();
@@ -4181,6 +4241,7 @@ const VirtualizedThreadUnits = forwardRef<
         : null;
     if (parent && mo) mo.observe(parent, { childList: true });
     return () => {
+      stopKeyboardAnim();
       mo?.disconnect();
       ro.disconnect();
     };
@@ -4225,7 +4286,10 @@ const VirtualizedThreadUnits = forwardRef<
       entry: ResizeObserverEntry | undefined,
       instance: {
         indexFromElement: (node: Element) => number;
-        options: { getItemKey: (idx: number) => string | number | bigint };
+        options: {
+          getItemKey: (idx: number) => string | number | bigint;
+          estimateSize: (idx: number) => number;
+        };
         itemSizeCache: Map<string | number | bigint, number>;
       },
     ) => {
@@ -4244,11 +4308,17 @@ const VirtualizedThreadUnits = forwardRef<
         rawHeight = rectH > 0 ? rectH : (el as HTMLElement).offsetHeight;
       }
       const rounded = Math.round(rawHeight);
+      if (rounded <= 0) {
+        // Never collapse cached/estimated row sizes to 0px during keep-alive `display:none` hides or unlaid-out synthetic DOMs.
+        const idx = instance.indexFromElement(el);
+        const key = instance.options.getItemKey(idx);
+        return instance.itemSizeCache.get(key) ?? instance.options.estimateSize(idx);
+      }
       const unitKey = (el as HTMLElement).dataset?.unitKey;
-      if (rounded > 0 && unitKey) {
+      if (unitKey) {
         setCachedUnitHeight(threadHeightCacheKey(agentIdRef.current, widthBucketRef.current, unitKey), rounded);
       }
-      return rounded > 0 ? rounded : rawHeight;
+      return rounded;
     },
     [],
   );
@@ -4307,9 +4377,10 @@ const VirtualizedThreadUnits = forwardRef<
     scrollMargin,
     initialRect,
     initialOffset: computeInitialOffset,
-    // Keep visible rows anchored across older-turn prepends synchronously during render so rows
-    // never unmount/remount for one frame; scrollEndThreshold: -1 leaves live-tail following to useThreadScroll.
-    anchorTo: "end",
+    // Anchor visible rows synchronously across older-turn prepends while reading (`!pinned`);
+    // while pinned to latest, switch to `"start"` so appends, sends, and turn folds never trigger
+    // a competing top-row anchor yank against `useThreadScroll`.
+    anchorTo: pinned ? "start" : "end",
     scrollEndThreshold: -1,
     scrollToFn,
   });
@@ -4317,13 +4388,15 @@ const VirtualizedThreadUnits = forwardRef<
   virtualizer.shouldAdjustScrollPositionOnItemSizeChange = (item, _delta, instance) => {
     const scroller = scrollRef.current;
     if (!scroller || tabHidden || scroller.clientHeight <= 0) return false;
-    // When pinned to latest, useThreadScroll owns bottom-anchoring; avoid two-way scroll fighting.
-    if (scroller.dataset.pin === "latest" || scroller.dataset.restoringAnchor === "true") return false;
+    if (scroller.dataset.restoringAnchor === "true" || isKeyboardAnimating()) return false;
     const scrollOffset = instance.scrollOffset ?? 0;
-    const isFirstMeasure = !measuredKeysRef.current.keys.has(item.key);
-    measuredKeysRef.current.keys.add(item.key);
-    // First measurement of a newly scrolled-into older row above the top edge corrects estimate->actual drift;
-    // subsequent re-measurements (fold toggles, media) only adjust rows strictly above the viewport.
+    // Query TanStack's own `itemSizeCache` (populated immediately after this predicate runs) so
+    // keep-alive tab hides (`enabled: false` clears `itemSizeCache`) never desync first-measure state.
+    const isFirstMeasure = !instance.itemSizeCache.has(item.key);
+    // Compensate rows strictly above the viewport (and unmeasured rows starting above the top edge)
+    // synchronously BEFORE paint even while `data-pin="latest"`, so off-screen overscan measurement
+    // drift never shoves middle-of-screen content down into a multi-frame chase. Already-measured rows
+    // inside or spanning the viewport still return false so `useThreadScroll` owns live tail growth.
     const shouldAdjust = isFirstMeasure ? item.start < scrollOffset : item.end <= scrollOffset + 1;
     if (shouldAdjust) {
       scroller.dataset.virtScrollWriteAt = String(Date.now());
@@ -4442,6 +4515,7 @@ export interface ThreadViewProps {
   freshIds: Set<string>;
   prependedIds?: ReadonlySet<string> | undefined;
   initialPinned?: boolean | undefined;
+  pinned?: boolean | undefined;
   hasMore?: boolean | undefined;
   hasNewer?: boolean | undefined;
   revealTail?: boolean | undefined;
@@ -4467,6 +4541,7 @@ export const ThreadView = memo(
       freshIds,
       prependedIds,
       initialPinned = false,
+      pinned = initialPinned,
       hasMore = false,
       hasNewer = false,
       revealTail = false,
@@ -4582,6 +4657,7 @@ export const ThreadView = memo(
             freshIds={freshIds}
             prependedIds={prependedIds}
             initialPinned={initialPinned}
+            pinned={pinned}
             revealTail={revealTail}
             turnsWithProseFoot={turnsWithProseFoot}
           />
