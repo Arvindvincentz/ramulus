@@ -2,7 +2,7 @@
 
 [English](../../en/engineering/verification.md) · [文档](../index.md)
 
-面向编码 Agent 的验收执行手册见项目 Skill：[ramulus-acceptance](../../../.agents/skills/ramulus-acceptance/SKILL.md)。
+编码 Agent 在本地开发时使用 [ramulus-dev](../../../.agents/skills/ramulus-dev/SKILL.md)，验收产品时使用 [ramulus-acceptance](../../../.agents/skills/ramulus-acceptance/SKILL.md)，提交、推送和核对 Actions 结果时使用 [ramulus-ci](../../../.agents/skills/ramulus-ci/SKILL.md)。
 
 ## 日常流程
 

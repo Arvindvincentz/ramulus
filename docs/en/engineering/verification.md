@@ -2,7 +2,7 @@
 
 [简体中文](../../zh-CN/engineering/verification.md) · [Documentation](../index.md)
 
-Operational acceptance runbook for coding agents: [ramulus-acceptance](../../../.agents/skills/ramulus-acceptance/SKILL.md).
+Coding agents use [ramulus-dev](../../../.agents/skills/ramulus-dev/SKILL.md) for local work, [ramulus-acceptance](../../../.agents/skills/ramulus-acceptance/SKILL.md) for product checks and [ramulus-ci](../../../.agents/skills/ramulus-ci/SKILL.md) for commits, pushes and Actions runs.
 
 ## Daily workflow
 

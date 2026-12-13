@@ -2,6 +2,8 @@
 
 [English](../../en/engineering/releases.md) · [文档首页](../index.md) · [验收](verification.md)
 
+编码 Agent 使用 [ramulus-release](../../../.agents/skills/ramulus-release/SKILL.md) 区分发版准备、打包演练和经授权的正式发布。
+
 ## 一次发布，一个来源
 
 日常开发按[开发与 CI 流程](verification.md#日常流程)操作，推送分支只做检查和构建，不会发版。准备发布桌面端和 Web 时，使用干净的 `ramulus-ai/ramulus` 工作区，确认当前提交与 `origin/main` 最新提交一致。把版本号换成本次计划值，执行以下只读检查。
