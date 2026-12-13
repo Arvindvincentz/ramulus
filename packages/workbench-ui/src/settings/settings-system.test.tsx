@@ -1354,4 +1354,63 @@ describe("Settings, Customization & Shortcuts UI Integration", () => {
       window.dispatchEvent(new Event("resize"));
     }
   });
+
+  it("keeps mobile Settings top-bar buttons right-aligned and icon-only across all mobile widths, avoids sticky search overlap, and exposes a scrolled quick-search button", async () => {
+    const settingsCss = readFileSync(resolve(import.meta.dirname, "../styles/settings.css"), "utf8");
+
+    expect(settingsCss).toMatch(/\.set-hd \[data-act="set-close"\]\s*\{[\s\S]*?margin-inline-start:\s*auto;/);
+    expect(settingsCss).toMatch(
+      /:root\[data-tier="mobile"\][\s\S]*?\.set-hd[\s\S]*?:is\(\[data-act="set-close"\],\s*\.set-back\)\s+\.set-hd-btn-label\s*\{\s*display:\s*none;\s*\}/,
+    );
+    expect(settingsCss).toMatch(
+      /:root\[data-tier="mobile"\]\s+\.set-veil\[data-seat="push"\]\s+\.set-root-search\s*\{[\s\S]*?position:\s*static;/,
+    );
+    expect(settingsCss).not.toMatch(/@media \(max-height:\s*500px\)[\s\S]*?\.set-page\s*\{\s*padding-top:\s*8px;\s*\}/);
+
+    const prevW = window.innerWidth;
+    const prevH = window.innerHeight;
+    Object.defineProperty(window, "innerWidth", { configurable: true, writable: true, value: 430 });
+    Object.defineProperty(window, "innerHeight", { configurable: true, writable: true, value: 932 });
+    window.dispatchEvent(new Event("resize"));
+
+    const app = mountWorkbench();
+    try {
+      await waitFor(() => expect(app.store.getState().connection).toBe("live"));
+      const moreBtn = screen.getByRole("button", { name: "更多" });
+      fireEvent.click(moreBtn);
+      const settingsBtn = await screen.findByRole("button", { name: /设置/ });
+      fireEvent.click(settingsBtn);
+      const dlg = await screen.findByRole("dialog", { name: "设置" });
+
+      const closeBtn = dlg.querySelector<HTMLButtonElement>('.set-hd [data-act="set-close"]');
+      const backBtn = dlg.querySelector<HTMLButtonElement>(".set-hd .set-back");
+      const quickSearchBtn = dlg.querySelector<HTMLButtonElement>('.set-hd [data-act="set-search"]');
+      const rootEl = dlg.querySelector<HTMLElement>(".set-root");
+      const searchInput = dlg.querySelector<HTMLInputElement>(".set-root-search .set-search input");
+
+      expect(closeBtn?.querySelector(".set-hd-btn-label")).toBeTruthy();
+      expect(backBtn?.querySelector(".set-hd-btn-label")).toBeTruthy();
+      expect(quickSearchBtn).toBeTruthy();
+      expect(quickSearchBtn?.tabIndex).toBe(-1);
+
+      rootEl!.scrollTop = 180;
+      fireEvent.scroll(rootEl!);
+      await waitFor(() => {
+        expect(dlg.dataset.titled).toBe("true");
+        expect(quickSearchBtn?.tabIndex).toBe(0);
+      });
+
+      fireEvent.click(quickSearchBtn!);
+      await waitFor(() => {
+        expect(rootEl!.scrollTop).toBe(0);
+        expect(dlg.dataset.titled).toBe("false");
+        expect(document.activeElement).toBe(searchInput);
+      });
+    } finally {
+      app.dispose();
+      Object.defineProperty(window, "innerWidth", { configurable: true, writable: true, value: prevW });
+      Object.defineProperty(window, "innerHeight", { configurable: true, writable: true, value: prevH });
+      window.dispatchEvent(new Event("resize"));
+    }
+  });
 });

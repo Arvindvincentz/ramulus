@@ -500,8 +500,24 @@ export function Settings() {
           }}
         >
           <Icon name="left" cls="sm" />
-          {t("set.title")}
+          <span className="set-hd-btn-label">{t("set.title")}</span>
         </button>
+        {seat === "push" && tier === "mobile" && root ? (
+          <button
+            type="button"
+            className="btn ghost sm set-hd-search"
+            data-act="set-search"
+            aria-label={t("set.search")}
+            tabIndex={titled ? 0 : -1}
+            aria-hidden={!titled || undefined}
+            onClick={() => {
+              resetRootScroll();
+              focusSearchInput();
+            }}
+          >
+            <Icon name="search" cls="sm" />
+          </button>
+        ) : null}
         {seat === "push" && tier !== "mobile" && !root && activeNavGroup ? (
           <>
             <button
@@ -563,7 +579,7 @@ export function Settings() {
           )}
         </span>
         <span className="set-hd-title" aria-hidden="true">
-          {root ? t("set.title") : pageLabel(cur)}
+          {root ? (needle ? t("set.searchResults") : t("set.title")) : pageLabel(cur)}
         </span>
         <span className="set-hd-spacer" aria-hidden="true" />
         <button
@@ -575,7 +591,7 @@ export function Settings() {
           onClick={close}
         >
           <Icon name="x" cls="sm" />
-          {t("common.close")}
+          <span className="set-hd-btn-label">{t("common.close")}</span>
         </button>
       </div>
       {seat === "dock" ? (
@@ -714,7 +730,9 @@ export function Settings() {
             ref={rootScrollRef}
             className="set-root"
             onScroll={(e) => {
-              if (seat === "push" && root) setTitled(e.currentTarget.scrollTop > 36);
+              if (seat === "push" && root) {
+                setTitled(e.currentTarget.scrollTop > (tier === "mobile" ? 18 : 36));
+              }
             }}
           >
             <div className="set-root-in">
