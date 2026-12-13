@@ -3,7 +3,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createFixtureClient } from "../fixtures/index.ts";
 import { webPlatform } from "../platform.ts";
-import { Workbench } from "../Workbench.tsx";
+import { preloadSettings, Workbench } from "../Workbench.tsx";
 
 afterEach(() => {
   cleanup();
@@ -246,6 +246,8 @@ describe("New Agent memory, draft persistence, and continuity", () => {
   });
 
   it("exposes New Agent & model memory controls in Settings › Permissions & defaults", async () => {
+    // Load the lazy dialog and page before timing the memory controls' response to navigation.
+    await Promise.all([preloadSettings(), import("../settings/PermissionsPage.tsx")]);
     const client = createFixtureClient({ script: false, latencyMs: 0 });
     const store = createHostStore(client, { reconnectDelayMs: 25 });
     render(<Workbench store={store} platform={webPlatform()} storageKey="ramulus.test.settings-mem.v1" synthetic />);
@@ -260,7 +262,7 @@ describe("New Agent memory, draft persistence, and continuity", () => {
     const dlg = await screen.findByRole("dialog", { name: "设置" });
     const nav = dlg.querySelector<HTMLElement>(".set-nav") ?? dlg;
     fireEvent.click(within(nav).getByRole("button", { name: "权限与默认" }));
-    await waitFor(() => expect(screen.getByText("新建对话与模型记忆")).toBeTruthy());
+    await within(dlg).findByText("新建对话与模型记忆");
     const memRow = dlg.querySelector<HTMLElement>('[data-setting="set.composer.memoryMode"]')!;
     expect(within(memRow).getByRole("button", { name: "按工作区" }).getAttribute("aria-pressed")).toBe("true");
 

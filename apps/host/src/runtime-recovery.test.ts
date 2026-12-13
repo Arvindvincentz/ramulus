@@ -140,6 +140,7 @@ it("rolls back agent, first turn and event log when the receipt insert fails", a
   expect(session.sent).toEqual([{ text: command.text, mentions: [] }]);
 });
 
+// Both crash tests cold-start a Host subprocess and reopen its database after a forced exit.
 it("retains the original receipt and leaves an unacknowledged native answer unresolved after process loss", async () => {
   const cfg = config();
   const seed = await open(cfg);
@@ -211,7 +212,7 @@ it("retains the original receipt and leaves an unacknowledged native answer unre
   expect(resumed.resumedFrom).toEqual({ executor: "fake", nativeId: "native-1" });
   expect(resumed.sent).toEqual([{ text: "Continue", mentions: [] }]);
   expect(resumed.answers).toEqual([]);
-});
+}, 30_000);
 
 it("retains the accepted follow-up and its full input after process loss, then admits it once on explicit continuation", async () => {
   const cfg = config();
@@ -270,7 +271,7 @@ it("retains the accepted follow-up and its full input after process loss, then a
     admittedTurnId: first.result?.turnId,
   });
   expect(host.repo.turns(agentId)).toHaveLength(2);
-});
+}, 30_000);
 
 it("delivers a pending permission answer once and preserves a request that replaces it", async () => {
   const { host, adapter, create } = await open(config());
