@@ -107,11 +107,11 @@ iOS 系统启动屏、Capacitor Storyboard 与 Android 启动 Drawable 均与 HT
 
 ## 签名、APNs / FCM 与发布 CI
 
-发布构建由 [`.github/workflows/release-mobile.yml`](../../.github/workflows/release-mobile.yml) 在 `mobile-v*` / `v*` 标签及 `workflow_dispatch` 时自动执行。
+发布构建由 [`.github/workflows/release-mobile.yml`](../../.github/workflows/release-mobile.yml) 在 `mobile-v*` 标签及 `workflow_dispatch` 时自动执行。
 
-推送标签只构建产物。缺少签名凭据时，CI 会回退到未签名的 Android 发布版 APK 和 iOS 模拟器构建。要求签名时，手动运行并启用 `require_signing`。分发前检查签名后的 APK 和 AAB 或 iOS 归档。iOS 归档的两个目标均使用工作流运行序号作为构建号，需核对商店发行版本和构建号。
+推送标签只构建产物。默认构建未签名的 Android 发布版 APK 和 iOS 模拟器应用。签名时在 `main` 上手动启用 `require_signing`。分发前检查签名后的 APK 和 AAB 或 iOS 归档。iOS 归档的两个目标均使用工作流运行序号作为构建号，需核对商店发行版本和构建号。
 
-仅在手动运行、启用 `upload_testflight` 且选择 `ios` 或 `all` 时，工作流才会导出并上传 IPA。该操作要求 iOS 签名、通过校验的导出产物及 App Store Connect 凭据。上传后的处理结果需另行核实。按所需操作配置以下仓库密钥。
+仅在手动运行、启用 `upload_testflight` 且选择 `ios` 或 `all` 时，工作流才会导出并上传 IPA。该操作要求 iOS 签名、通过校验的导出产物及 App Store Connect 凭据。签名密钥放在 `release-signing` 环境，上传凭据仅放在 `testflight` 环境。维护者批准后，独立任务核对 IPA 的 SHA-256 再上传。另行核实处理结果。
 
 - **Android 签名与 FCM**：
   - `ANDROID_KEYSTORE_BASE64`、`ANDROID_KEYSTORE_PASSWORD`、`ANDROID_KEY_ALIAS`、`ANDROID_KEY_PASSWORD`

@@ -5,26 +5,26 @@ import { mkdir, open, readdir, readFile, stat, writeFile } from "node:fs/promise
 import { join } from "node:path";
 import { inflateRawSync } from "node:zlib";
 
-import { releaseVersion } from "../../../scripts/release-version.mjs";
+import { releaseSummary, releaseVersion, updateSummary } from "../../../scripts/release-version.mjs";
 
-const tag = process.env.GITHUB_REF_NAME ?? "";
+const proposed = process.env.RAMULUS_CANDIDATE_TAG;
+const tag = proposed || process.env.GITHUB_REF_NAME || "";
 const tagged = process.env.GITHUB_REF_TYPE === "tag";
-const version = tagged ? releaseVersion(tag) : process.env.INPUT_CHANNEL === "beta" ? "0.0.0-beta.0" : "0.0.0";
+const version =
+  proposed || tagged ? releaseVersion(tag) : process.env.INPUT_CHANNEL === "beta" ? "0.0.0-beta.0" : "0.0.0";
 const channel = version.includes("-beta.") ? "beta" : "stable";
-// Only an annotated tag can supply publication copy. A lightweight tag points to a commit subject.
-const subject = tagged
-  ? execFileSync("git", ["for-each-ref", "--format=%(if)%(tag)%(then)%(subject)%(end)", `refs/tags/${tag}`], {
-      encoding: "utf8",
-    })
-      .split(/[\r\n]/, 1)[0]
-      .trim()
-  : "";
+// Bind the in-app summary before signing, while the release tag is still pending approval.
+const subject = proposed
+  ? releaseSummary(process.env.CANDIDATE_SUMMARY)
+  : tagged
+    ? execFileSync("git", ["for-each-ref", "--format=%(if)%(tag)%(then)%(subject)%(end)", `refs/tags/${tag}`], {
+        encoding: "utf8",
+      })
+        .split(/[\r\n]/, 1)[0]
+        .trim()
+    : "";
 const important = subject.startsWith("[important] ");
-const summary = subject
-  .replace(/^\[important\] /, "")
-  .replace(/^v?\d+\.\d+\.\d+(?:-beta\.\d+)?(?:\s+[-·—:]?\s*|$)/, "")
-  .trim()
-  .slice(0, 160);
+const summary = updateSummary(subject);
 
 if (process.argv[2] === "stamp") {
   const githubEnv = process.env.GITHUB_ENV;

@@ -228,6 +228,14 @@ test("Web delivery binds the archive, directory, shell and annotated source tag"
       stdio: "pipe",
       env: { ...process.env, GITHUB_REF_TYPE: "branch", RAMULUS_RELEASE_VERSION: "0.0.0-beta.0" },
     });
+  const planned = join(cwd, "planned");
+  git("tag", "-d", tag);
+  execFileSync(process.execPath, [fileURLToPath(new URL("./release.mjs", import.meta.url)), "bundle", planned], {
+    cwd,
+    env: { ...process.env, GITHUB_REF_TYPE: "branch", RAMULUS_CANDIDATE_TAG: tag, RAMULUS_RELEASE_VERSION: version },
+  });
+  assert.equal(verifyBundle(planned, tag, revision), webDigest(source));
+
   build.release.version = "0.0.0-beta.0";
   writeFileSync(join(source, "sw.js"), `const build = ${JSON.stringify(build)};`);
   command("bundle", preview);

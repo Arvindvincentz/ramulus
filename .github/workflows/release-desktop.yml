@@ -1,11 +1,22 @@
 name: Release Desktop + Web
 
 on:
-  push:
-    tags:
-      - "v*"
   workflow_dispatch:
     inputs:
+      operation:
+        description: "Rehearse packaging, preview a version or build a signed candidate for approval"
+        type: choice
+        default: rehearsal
+        options: [rehearsal, plan, candidate]
+      version_tag:
+        description: "Optional exact version tag, e.g. v1.4.0-beta.1"
+        type: string
+      revision:
+        description: "Optional expected main commit (full SHA)"
+        type: string
+      summary:
+        description: "One-line in-app summary for the release"
+        type: string
       channel:
         description: "Release update channel"
         type: choice
@@ -27,7 +38,7 @@ permissions:
   actions: read
 
 concurrency:
-  group: release-desktop-${{ github.ref }}
+  group: release-desktop-${{ inputs.operation }}-${{ github.ref }}
   cancel-in-progress: false
 
 env:
@@ -39,18 +50,51 @@ jobs:
   revision:
     uses: ./.github/workflows/require-ci.yml
     with:
-      distributing: ${{ github.event_name == 'push' }}
+      distributing: ${{ inputs.operation != 'rehearsal' || inputs.require_signing || inputs.sign_macos }}
 
   preflight:
     needs: revision
-    name: Check signing configuration
+    name: Check release scope, version and signing
+    outputs:
+      tag: ${{ steps.candidate.outputs.tag }}
+      previous: ${{ steps.candidate.outputs.previous }}
+      summary: ${{ steps.candidate.outputs.summary }}
+    environment: ${{ (inputs.operation == 'candidate' || inputs.sign_macos || inputs.require_signing) && 'release-signing' || 'unsigned-build' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
-      - name: Check required credentials before building installers
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .node-version
+          package-manager-cache: false
+      - name: Check dispatch scope
         env:
-          SIGN_MAC: ${{ github.event_name == 'push' || inputs.require_signing || inputs.sign_macos }}
-          SIGN_WIN: ${{ github.event_name == 'push' || inputs.require_signing }}
+          OPERATION: ${{ inputs.operation }}
+          SIGNING: ${{ inputs.sign_macos || inputs.require_signing }}
+        run: |
+          [[ "$GITHUB_REF_TYPE" == branch && "$OPERATION" =~ ^(rehearsal|plan|candidate)$ ]]
+          if [[ "$OPERATION" != rehearsal || "$SIGNING" == true ]]; then
+            [[ "$GITHUB_REF" == refs/heads/main && "$GITHUB_REPOSITORY" == ramulus-ai/ramulus ]]
+          fi
+      - name: Select version and preview changes
+        if: inputs.operation != 'rehearsal'
+        id: candidate
+        env:
+          GH_TOKEN: ${{ github.token }}
+          INPUT_CHANNEL: ${{ inputs.channel }}
+          VERSION_TAG: ${{ inputs.version_tag }}
+          EXPECTED_REVISION: ${{ inputs.revision }}
+          INPUT_SUMMARY: ${{ inputs.summary }}
+        run: node scripts/release-candidate.mjs
+      - name: Check required credentials before building installers
+        if: inputs.operation != 'plan'
+        env:
+          SIGN_MAC: ${{ inputs.operation == 'candidate' || inputs.require_signing || inputs.sign_macos }}
+          SIGN_WIN: ${{ inputs.operation == 'candidate' || inputs.require_signing }}
           MAC_CONFIGURED: ${{ secrets.CSC_LINK != '' && secrets.CSC_KEY_PASSWORD != '' && secrets.APPLE_ID != '' && secrets.APPLE_APP_SPECIFIC_PASSWORD != '' && secrets.APPLE_TEAM_ID != '' }}
           WIN_CONFIGURED: ${{ secrets.WIN_CSC_LINK != '' && secrets.WIN_CSC_KEY_PASSWORD != '' }}
           WIN_SIGNER_SHA256: ${{ vars.WIN_SIGNER_SHA256 }}
@@ -68,6 +112,7 @@ jobs:
 
   web:
     needs: preflight
+    if: inputs.operation != 'plan'
     name: Prepare Web and site handoff
     runs-on: ubuntu-24.04
     timeout-minutes: 15
@@ -87,11 +132,15 @@ jobs:
       - run: node --test scripts/release.test.mjs scripts/distribution-notices.test.mjs
       - name: Stamp the same release as Desktop
         env:
-          INPUT_CHANNEL: ${{ inputs.channel || 'stable' }}
+          RAMULUS_CANDIDATE_TAG: ${{ needs.preflight.outputs.tag }}
+          CANDIDATE_SUMMARY: ${{ needs.preflight.outputs.summary }}
+          INPUT_CHANNEL: ${{ inputs.channel }}
         run: node apps/desktop/scripts/release-metadata.mjs stamp
       - name: Build remote Web and record its source and checksums
         env:
           NODE_OPTIONS: --max-old-space-size=5120
+          RAMULUS_CANDIDATE_TAG: ${{ needs.preflight.outputs.tag }}
+          CANDIDATE_SUMMARY: ${{ needs.preflight.outputs.summary }}
           VITE_RAMULUS_WEB_MODE: remote
         run: |
           pnpm --filter @ramulus/web build
@@ -105,6 +154,8 @@ jobs:
 
   package:
     needs: preflight
+    if: inputs.operation != 'plan'
+    environment: ${{ (inputs.operation == 'candidate' || inputs.sign_macos || inputs.require_signing) && 'release-signing' || 'unsigned-build' }}
     name: Package (${{ matrix.platform }}-${{ matrix.arch }})
     runs-on: ${{ matrix.os }}
     timeout-minutes: 90
@@ -202,7 +253,9 @@ jobs:
 
       - name: Stamp release version before building
         env:
-          INPUT_CHANNEL: ${{ inputs.channel || 'stable' }}
+          RAMULUS_CANDIDATE_TAG: ${{ needs.preflight.outputs.tag }}
+          CANDIDATE_SUMMARY: ${{ needs.preflight.outputs.summary }}
+          INPUT_CHANNEL: ${{ inputs.channel }}
         run: node apps/desktop/scripts/release-metadata.mjs stamp
 
       - name: Setup Rust toolchain
@@ -268,14 +321,14 @@ jobs:
         working-directory: apps/desktop
         shell: bash
         env:
-          REQUIRE_SIGNING: ${{ github.event_name == 'push' || inputs.require_signing || (matrix.platform == 'mac' && inputs.sign_macos) || 'false' }}
-          CSC_LINK: ${{ matrix.platform == 'mac' && (github.event_name == 'push' || inputs.require_signing || inputs.sign_macos) && secrets.CSC_LINK || '' }}
-          CSC_KEY_PASSWORD: ${{ matrix.platform == 'mac' && (github.event_name == 'push' || inputs.require_signing || inputs.sign_macos) && secrets.CSC_KEY_PASSWORD || '' }}
-          APPLE_ID: ${{ matrix.platform == 'mac' && (github.event_name == 'push' || inputs.require_signing || inputs.sign_macos) && secrets.APPLE_ID || '' }}
-          APPLE_APP_SPECIFIC_PASSWORD: ${{ matrix.platform == 'mac' && (github.event_name == 'push' || inputs.require_signing || inputs.sign_macos) && secrets.APPLE_APP_SPECIFIC_PASSWORD || '' }}
-          APPLE_TEAM_ID: ${{ matrix.platform == 'mac' && (github.event_name == 'push' || inputs.require_signing || inputs.sign_macos) && secrets.APPLE_TEAM_ID || '' }}
-          WIN_CSC_LINK: ${{ matrix.platform == 'win' && (github.event_name == 'push' || inputs.require_signing) && secrets.WIN_CSC_LINK || '' }}
-          WIN_CSC_KEY_PASSWORD: ${{ matrix.platform == 'win' && (github.event_name == 'push' || inputs.require_signing) && secrets.WIN_CSC_KEY_PASSWORD || '' }}
+          REQUIRE_SIGNING: ${{ inputs.operation == 'candidate' || inputs.require_signing || (matrix.platform == 'mac' && inputs.sign_macos) || 'false' }}
+          CSC_LINK: ${{ matrix.platform == 'mac' && (inputs.operation == 'candidate' || inputs.require_signing || inputs.sign_macos) && secrets.CSC_LINK || '' }}
+          CSC_KEY_PASSWORD: ${{ matrix.platform == 'mac' && (inputs.operation == 'candidate' || inputs.require_signing || inputs.sign_macos) && secrets.CSC_KEY_PASSWORD || '' }}
+          APPLE_ID: ${{ matrix.platform == 'mac' && (inputs.operation == 'candidate' || inputs.require_signing || inputs.sign_macos) && secrets.APPLE_ID || '' }}
+          APPLE_APP_SPECIFIC_PASSWORD: ${{ matrix.platform == 'mac' && (inputs.operation == 'candidate' || inputs.require_signing || inputs.sign_macos) && secrets.APPLE_APP_SPECIFIC_PASSWORD || '' }}
+          APPLE_TEAM_ID: ${{ matrix.platform == 'mac' && (inputs.operation == 'candidate' || inputs.require_signing || inputs.sign_macos) && secrets.APPLE_TEAM_ID || '' }}
+          WIN_CSC_LINK: ${{ matrix.platform == 'win' && (inputs.operation == 'candidate' || inputs.require_signing) && secrets.WIN_CSC_LINK || '' }}
+          WIN_CSC_KEY_PASSWORD: ${{ matrix.platform == 'win' && (inputs.operation == 'candidate' || inputs.require_signing) && secrets.WIN_CSC_KEY_PASSWORD || '' }}
           RAMULUS_REQUIRE_BUNDLED_RUNTIMES: "1"
           EB_FLAGS: ${{ matrix.eb_flags }}
           PLATFORM: ${{ matrix.platform }}
@@ -318,7 +371,7 @@ jobs:
             "${EXTRA_ARGS[@]}"
 
       - name: Verify release signatures in packaged artifacts
-        if: matrix.platform != 'linux' && (github.event_name == 'push' || inputs.require_signing || (matrix.platform == 'mac' && inputs.sign_macos))
+        if: matrix.platform != 'linux' && (inputs.operation == 'candidate' || inputs.require_signing || (matrix.platform == 'mac' && inputs.sign_macos))
         env:
           APPLE_TEAM_ID: ${{ matrix.platform == 'mac' && secrets.APPLE_TEAM_ID || '' }}
           WIN_SIGNER_SHA256: ${{ matrix.platform == 'win' && vars.WIN_SIGNER_SHA256 || '' }}
@@ -350,7 +403,13 @@ jobs:
 
   assemble:
     name: Verify release set and generate update manifests
-    needs: [package, web]
+    needs: [preflight, package, web]
+    outputs:
+      digest: ${{ steps.seal.outputs.digest }}
+    env:
+      RAMULUS_CANDIDATE_TAG: ${{ needs.preflight.outputs.tag }}
+      CANDIDATE_SUMMARY: ${{ needs.preflight.outputs.summary }}
+      INPUT_CHANNEL: ${{ inputs.channel }}
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
@@ -375,8 +434,8 @@ jobs:
           shopt -s nullglob
           artifacts="$RUNNER_TEMP/release"
           manifests="$RUNNER_TEMP/desktop-manifests"
-          if [[ "$GITHUB_REF_TYPE" == tag ]]; then
-            node scripts/release.mjs verify "$GITHUB_REF_NAME" "$artifacts/ramulus-web"
+          if [[ -n "$RAMULUS_CANDIDATE_TAG" ]]; then
+            node scripts/release.mjs verify "$RAMULUS_CANDIDATE_TAG" "$artifacts/ramulus-web"
           else
             node scripts/release.mjs verify-preview "$INPUT_CHANNEL" "$artifacts/ramulus-web"
           fi
@@ -384,9 +443,13 @@ jobs:
           sources=("$artifacts"/ramulus-desktop-linux-*/Ramulus-computer-source.tar.gz)
           [[ ${#sources[@]} == 1 && -s "${sources[0]}" ]]
           [[ "$(tar -xOzf "${sources[0]}" Ramulus-computer-source/revision.txt)" == "$(git rev-parse HEAD)" ]]
-          # Bind the second download in the write-enabled job to exactly the inputs checked here.
-          cd "$artifacts"
-          sha256sum ramulus-desktop-*/* ramulus-web/Ramulus-web.tar.gz ramulus-web/ramulus-release.json > "$manifests/SHA256SUMS"
+      - name: Record verified artifacts and changelog for review
+        id: seal
+        env:
+          OPERATION: ${{ inputs.operation }}
+          PREVIOUS_TAG: ${{ needs.preflight.outputs.previous }}
+          SIGNED: ${{ inputs.operation == 'candidate' || inputs.require_signing }}
+        run: node scripts/promote.mjs seal "$RUNNER_TEMP/release" "$RUNNER_TEMP/desktop-manifests"
       - uses: actions/upload-artifact@v7
         with:
           name: ramulus-manifests
@@ -395,63 +458,58 @@ jobs:
           retention-days: 14
 
   publish:
-    name: Publish complete GitHub release
-    needs: assemble
-    if: github.event_name == 'push' && github.ref_type == 'tag'
+    name: Publish approved Desktop and Web artifacts
+    needs: [preflight, assemble]
+    if: inputs.operation == 'candidate' && github.ref == 'refs/heads/main' && github.repository == 'ramulus-ai/ramulus'
+    environment: desktop-release
     runs-on: ubuntu-24.04
+    timeout-minutes: 40
     permissions:
+      actions: read
       contents: write
-    timeout-minutes: 20
     steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .node-version
+          package-manager-cache: false
       - uses: actions/download-artifact@v8
         with:
           pattern: ramulus-*
           path: ${{ runner.temp }}/release
-      - name: Publish verified tag assets
-        shell: bash
+      - name: Verify approval, main CI and artifact bytes before publishing
         env:
           GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
-        run: |
-          set -euo pipefail
-          shopt -s nullglob
-          tag="$GITHUB_REF_NAME"
-          artifacts="$RUNNER_TEMP/release"
-          manifests="$artifacts/ramulus-manifests"
-          cd "$artifacts"
-          sha256sum ramulus-desktop-*/* ramulus-web/Ramulus-web.tar.gz ramulus-web/ramulus-release.json | diff -u "$manifests/SHA256SUMS" -
-          title=$(jq -er '.releaseName' "$manifests"/*-mac.yml)
-          channel=stable
-          flags=(--title "$title")
-          if [[ "$tag" == *-beta.* ]]; then
-            channel=beta
-            flags+=(--prerelease --latest=false)
-          fi
-          assets=(
-            "$artifacts"/ramulus-desktop-mac-{arm64,x64}-"$channel"/Ramulus-"${tag#v}"-*.{dmg,zip}
-            "$artifacts/ramulus-desktop-win-x64-$channel"/Ramulus-"${tag#v}"-*.exe
-            "$artifacts/ramulus-desktop-linux-x64-$channel"/*.{AppImage,deb,rpm}
-            "$artifacts"/*/*.blockmap "$manifests"/*.yml
-          )
-          assets+=("$artifacts/ramulus-desktop-linux-x64-$channel/Ramulus-computer-source.tar.gz")
-          assets+=("$artifacts/ramulus-web/Ramulus-web.tar.gz" "$artifacts/ramulus-web/ramulus-release.json")
-          if draft="$(gh release view "$tag" --json isDraft --jq .isDraft 2>/dev/null)"; then
-            if [[ "$draft" != true ]]; then
-              echo "::error::A published release already exists for $tag"
-              exit 1
-            fi
-            gh release upload "$tag" --clobber "${assets[@]}"
-          else
-            gh release create "$tag" --draft --verify-tag --generate-notes "${flags[@]}" "${assets[@]}"
-          fi
-          # A resumed draft may still contain files outside this run's verified set.
-          printf '%s\n' "${assets[@]##*/}" | sort > "$RUNNER_TEMP/expected-assets"
-          gh release view "$tag" --json assets --jq '.assets[].name' | sort > "$RUNNER_TEMP/draft-assets"
-          diff -u "$RUNNER_TEMP/expected-assets" "$RUNNER_TEMP/draft-assets"
-          gh release edit "$tag" --draft=false "${flags[@]}"
-          {
-            echo "### [$tag]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/tag/$tag)"
-            echo "Desktop and Web artifacts published from $GITHUB_SHA."
-            echo "Stage Web and site sources with \`pnpm release stage $tag ../release-$tag\`."
-            echo "Mobile builds run separately. No live services were deployed."
-          } >> "$GITHUB_STEP_SUMMARY"
+          RAMULUS_CANDIDATE_TAG: ${{ needs.preflight.outputs.tag }}
+          INPUT_CHANNEL: ${{ inputs.channel }}
+          CANDIDATE_DIGEST: ${{ needs.assemble.outputs.digest }}
+        run: node scripts/promote.mjs publish "$RUNNER_TEMP/release"
+
+  verify:
+    name: Verify public downloads and updater manifests
+    needs: [preflight, assemble, publish]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .node-version
+          package-manager-cache: false
+      - name: Compare public downloads with the approved candidate
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RAMULUS_CANDIDATE_TAG: ${{ needs.preflight.outputs.tag }}
+          CANDIDATE_DIGEST: ${{ needs.assemble.outputs.digest }}
+        run: node scripts/promote.mjs verify "$RUNNER_TEMP/downloads"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: public-download-verification
+          path: ${{ runner.temp }}/downloads/verification.json
+          if-no-files-found: error

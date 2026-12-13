@@ -6,7 +6,7 @@
 
 仓库级构建、检查、打包、测试与验证脚本。当根目录 `package.json` 中的脚本逻辑超出单行命令时，应沉淀到此目录。
 
-[发版指南](../docs/zh-CN/engineering/releases.md) · `pnpm release plan <tag>` 检查发版条件，`pnpm release stage <tag> <目录>` 为官网与 Web 准备同一版本。
+[发版指南](../docs/zh-CN/engineering/releases.md) · `pnpm release plan beta` 或 `pnpm release plan stable` 只读预览。`pnpm release prepare <频道或标签>` 请求构建签名候选包。`promote.mjs` 在人工批准后发布同一批文件并验证下载。`pnpm release stage <标签> <目录>` 在本地准备官网和 Web 文件。
 
 [CI 脚本](ci/)负责选择验证范围、核对任务结果、汇总耗时和校验发布提交。[验证指南](../docs/zh-CN/engineering/verification.md#ci-覆盖范围)说明各事件对应的检查与主干规则的首次配置。用 `node --test scripts/ci/*.test.mjs` 测试规则，过程不更改 GitHub 配置。
 

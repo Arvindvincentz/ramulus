@@ -14,6 +14,8 @@ Start at the step requested. A status question is read-only. For release tags, p
 3. Commit or push only as requested. Compare the commit with the tested changes. For a push, set `sha` to the reviewed full SHA and `branch` to the verified branch name. For an `origin` push use `git -c push.followTags=false push origin "${sha}:refs/heads/${branch}"` to keep tags out of routine pushes. On divergence, fetch and inspect both histories. Never force a routine push.
 4. Confirm the remote SHA with `git ls-remote --heads origin "refs/heads/$branch"`. If the branch advances again, verify ancestry and keep tracking the original SHA. Check remote state before retrying an interrupted push.
 
+For outside contributions, push to the contributor's fork and open a PR targeting `ramulus-ai/ramulus:main`. Inspect changes to workflows and build scripts before approving fork CI. Never run untrusted code with secrets or write privileges. Do not treat permission to push as permission to approve or distribute a release.
+
 ## Match the run to the request
 
 Use a task branch and PR for main. Read [branch feedback](../../../.github/workflows/branch.yml), [integration CI](../../../.github/workflows/ci.yml) and [verification coverage](../../../docs/en/engineering/verification.md#what-ci-covers). The [plan](../../../scripts/ci/plan.mjs) selects Rust and native jobs. Check the summary for required jobs and expected skips. Use the GitHub integration or the authenticated GitHub CLI. For a branch push in this repository, set `branch` to the verified target and `sha` to the full pushed commit.

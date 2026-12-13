@@ -54,7 +54,7 @@ Phase 1 is in active development. The authoritative Host, Client SDK, CLI, share
 
 Desktop, Mobile, Web/H5/PWA and CLI can pair with multiple Hosts and connect through LAN, Tailscale and a self-hosted Relay. Desktop manages the local Host independently of its Workbench window. Plans and run history reside on the Host that executes the work. [Host connections](docs/en/architecture/clients.md#desktop-and-cli-host-connections) · [Scheduling](apps/host/README.md#scheduling)
 
-Ramulus is in active open-source development. Internal protocols, in-repository APIs and configuration may evolve; starting from Host SQLite schema baseline `v17` (currently `v27`), local `host.db` upgrades apply automatic sequential forward migrations with WAL-consistent rolling backups.
+Ramulus is a public open-source project maintained for the long term by a community of contributors and maintainers. [Contributions are welcome](CONTRIBUTING.md). We favor compatible changes to published interfaces, configuration and data. Breaking changes need an impact assessment, migration instructions and recovery steps. Since schema `v17`, Host upgrades migrate `host.db` sequentially with WAL-consistent rolling backups.
 
 ## Develop locally
 
@@ -84,7 +84,7 @@ See the [Host README](apps/host/README.md) for the default directories and liste
 
 1. Run `pnpm verify:changed` locally and exercise the affected workflow. Use the [verification guide](docs/en/engineering/verification.md#daily-workflow) to choose additional tests or run the full workspace locally.
 2. Push a task branch for [quick feedback](https://github.com/ramulus-ai/ramulus/actions/workflows/branch.yml). Open a PR to `main` for [integration checks](https://github.com/ramulus-ai/ramulus/actions/workflows/ci.yml). The queue tests combined changes. Only the actual main commit supplies release evidence. [CI scope and merge policy](docs/en/engineering/verification.md#what-ci-covers)
-3. For a release, follow the [publication review](docs/en/engineering/publication.md) and [release guide](docs/en/engineering/releases.md). Rehearse packaging in Actions before pushing a version tag.
+3. For a release, follow the [publication review](docs/en/engineering/publication.md) and [release guide](docs/en/engineering/releases.md). Maintainers preview versions with `pnpm release plan beta` or `pnpm release plan stable`. Actions builds signed candidates, publishes the same files after human approval and verifies the public downloads.
 
 ## Repository map
 

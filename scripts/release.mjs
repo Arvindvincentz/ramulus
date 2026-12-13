@@ -3,9 +3,9 @@ import { createHash } from "node:crypto";
 import { mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, relative, resolve, sep } from "node:path";
 import { distributionNotices } from "./distribution-notices.mjs";
+import { plan, repository } from "./release-candidate.mjs";
 import { releaseVersion } from "./release-version.mjs";
 
-const repository = "ramulus-ai/ramulus";
 const archive = "Ramulus-web.tar.gz";
 const receipt = "ramulus-release.json";
 const run = (cmd, ...args) => execFileSync(cmd, args, { encoding: "utf8", timeout: 120_000 }).trim();
@@ -53,8 +53,12 @@ function bundle(dir) {
   const build = checkWeb(root, version);
   distributionNotices("web", root, true);
   const revision = git("rev-parse", "HEAD");
-  const tag = process.env.GITHUB_REF_TYPE === "tag" ? process.env.GITHUB_REF_NAME : null;
-  if (tag && (releaseVersion(tag) !== version || git("rev-parse", `refs/tags/${tag}^{commit}`) !== revision)) {
+  const proposed = process.env.RAMULUS_CANDIDATE_TAG;
+  const tag = proposed || (process.env.GITHUB_REF_TYPE === "tag" ? process.env.GITHUB_REF_NAME : null);
+  if (
+    tag &&
+    (releaseVersion(tag) !== version || (!proposed && git("rev-parse", `refs/tags/${tag}^{commit}`) !== revision))
+  ) {
     throw new Error("Checkout does not match the release tag");
   }
   mkdirSync(dir);
@@ -85,7 +89,7 @@ function verifyContents(dir, tag, revision, version) {
   return record.digest;
 }
 
-function stage(tag, dir) {
+export function stage(tag, dir) {
   releaseVersion(tag);
   mkdirSync(dir, { mode: 0o700 });
   const source = join(dir, "source");
@@ -110,35 +114,7 @@ function stage(tag, dir) {
     { flag: "wx" },
   );
   console.log(`Verified ${tag} at ${revision}. No deployment performed.\n. ${quote(env)}`);
-}
-
-function plan(tag) {
-  const version = releaseVersion(tag);
-  const revision = git("rev-parse", "HEAD");
-  console.log(`${tag} · ${version.includes("-beta.") ? "beta" : "stable"} · ${repository} @ ${revision}
-  GitHub Release    Desktop + Web archive and receipt
-  Mobile            Independent build, no TestFlight upload
-  ramulus.app       Stage the verified Web archive
-  ramulus.dev       Build docs from the same source
-  API / Relay       Separate rollout`);
-  const urls = git("remote", "get-url", "--push", "--all", "origin").split("\n");
-  if (
-    urls.length !== 1 ||
-    !/^(?:https:\/\/github\.com\/|git@github\.com:)ramulus-ai\/ramulus(?:\.git)?$/.test(urls[0])
-  ) {
-    throw new Error(`Expected one origin push URL for ${repository}`);
-  }
-  if (git("status", "--porcelain")) throw new Error("Commit or isolate pending changes first");
-  const ref = `refs/tags/${tag}`;
-  if (git("tag", "--list", tag)) throw new Error("Tag already exists locally");
-  const refs = git("ls-remote", urls[0], "refs/heads/main", ref);
-  if (refs.includes(ref)) throw new Error("Tag already exists remotely");
-  if (refs !== `${revision}\trefs/heads/main`) throw new Error("HEAD must match origin/main for this release plan");
-  console.log(`Preflight passed. Review CI, acceptance and signing before running:
-  git tag -a ${tag} ${revision} -m 'Replace with a one-line release summary'
-  git push origin ${ref}
-After publication:
-  pnpm release stage ${tag} ../release-${tag}`);
+  return revision;
 }
 
 if (import.meta.main) {
@@ -150,9 +126,11 @@ if (import.meta.main) {
     else if (command === "verify-preview" && ["beta", "stable"].includes(arg) && dest && !extra.length)
       verifyContents(resolve(dest), null, git("rev-parse", "HEAD"), arg === "beta" ? "0.0.0-beta.0" : "0.0.0");
     else if (command === "stage" && arg && dest && !extra.length) stage(arg, resolve(dest));
-    else if (command === "plan" && arg && !dest) plan(arg);
+    else if (["plan", "prepare"].includes(command) && arg && !extra.length) plan(arg, dest, command === "prepare");
     else {
-      console.log("pnpm release plan <tag>\npnpm release stage <tag> <new-directory>");
+      console.log(
+        "pnpm release plan <beta|stable|tag> [summary]\npnpm release prepare <beta|stable|tag> [summary]\npnpm release stage <tag> <new-directory>",
+      );
       if (command && command !== "--help") process.exitCode = 1;
     }
   } catch (error) {

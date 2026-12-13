@@ -107,11 +107,11 @@ Check the privacy link in **Settings → About** while signed out and compare it
 
 ## Signing, APNs / FCM & Release CI
 
-Release builds are automated in [`.github/workflows/release-mobile.yml`](../../.github/workflows/release-mobile.yml) on `mobile-v*` / `v*` tags and `workflow_dispatch`.
+Release builds are automated in [`.github/workflows/release-mobile.yml`](../../.github/workflows/release-mobile.yml) on `mobile-v*` tags and `workflow_dispatch`.
 
-Tag pushes build artifacts only. Without signing credentials CI falls back to an unsigned Android release APK and iOS Simulator build. To require signatures, manually dispatch with `require_signing`. Review the signed APK and AAB or the iOS archive before distribution. The iOS archive uses the workflow run number for both targets. Check the marketing version and build number against the intended store release.
+Tag pushes build artifacts only. Default builds use an unsigned Android release APK and the iOS Simulator. Request signing on `main` with `require_signing`. Review the signed APK and AAB or the iOS archive before distribution. The iOS archive uses the workflow run number for both targets. Check the marketing version and build number against the intended store release.
 
-Only a manual dispatch with `upload_testflight` and platform `ios` or `all` exports and uploads an IPA. That request requires iOS signing, a verified export and App Store Connect credentials. Verify processing separately. Configure these repository secrets for the selected operations.
+Only a manual dispatch with `upload_testflight` and platform `ios` or `all` exports and uploads an IPA. That request requires iOS signing, a verified export and App Store Connect credentials. Store signing inputs in `release-signing` and upload credentials only in `testflight`. After human approval, a separate job verifies the IPA SHA-256 before upload. Verify processing separately.
 
 - **Android signing & FCM**:
   - `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`, `ANDROID_KEY_PASSWORD`

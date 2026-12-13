@@ -1,11 +1,18 @@
 import { type AgentSoftwareClient, createHostStore } from "@ramulus/client";
 import type { AgentSoftwareStatus, Host } from "@ramulus/core";
 import { act, cleanup, fireEvent, render, renderHook, screen, waitFor, within } from "@testing-library/react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { createFixtureClient } from "../../fixtures/index.ts";
 import type { PlatformKind } from "../../platform.ts";
-import { Workbench } from "../../Workbench.tsx";
+import { preloadSettings, Workbench } from "../../Workbench.tsx";
+import { preloadSettingsCss } from "../SettingsPages.tsx";
 import { useAgentSoftware } from "./use-agent-software.ts";
+import "./AgentsPage.tsx";
+
+// Keep cold module transforms outside the interaction assertions, as in the other Settings suites.
+beforeAll(async () => {
+  await Promise.all([preloadSettings(), preloadSettingsCss()]);
+}, 30_000);
 
 const JOB = "aaa3c367-7f36-4f39-9dad-eeea4d59f16b";
 
@@ -111,11 +118,11 @@ async function openAgents({
   try {
     await waitFor(() => expect(store.getState().connection).toBe("live"));
     fireEvent.keyDown(window, { key: ",", ctrlKey: true });
-    await screen.findByRole("dialog", { name: /Settings|设置/ });
-    const navigation = view.container.querySelector<HTMLElement>(".set-nav");
+    const dialog = await screen.findByRole("dialog", { name: /Settings|设置/ });
+    const navigation = dialog.querySelector<HTMLElement>(".set-nav");
     if (!navigation) throw Error("Missing Settings navigation");
     fireEvent.click(within(navigation).getByRole("button", { name: "Agents" }));
-    await screen.findByRole("heading", { name: "Agents" });
+    await within(dialog).findByRole("heading", { name: "Agents" }, { timeout: 5_000 });
     return {
       container: view.container,
       close() {

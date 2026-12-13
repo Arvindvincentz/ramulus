@@ -54,7 +54,7 @@ Phase 1 delivers three pillars across all client surfaces:
 
 ## Beyond phase 1
 
-Public package publishing (`@ramulus/*` npm releases), hosted multi-tenant cloud accounts/sync beyond self-hosted Relay, and public app-store distribution channels remain outside the current personal-development scope.
+Ramulus is a public open-source project maintained by the community. Phase 1 describes product capabilities. Public npm packages, app stores and hosted services have separate [distribution procedures](../engineering/releases.md). Self-hosted Relay remains in scope.
 
 ## Milestones
 

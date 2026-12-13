@@ -54,7 +54,7 @@ npx --yes --ignore-scripts ramulus-ai@beta
 
 Desktop、Mobile、Web/H5/PWA 与 CLI 可以配对多台 Host，通过局域网、Tailscale 和自托管 Relay 连接。Desktop 可独立管理本机 Host，关闭工作台窗口后服务仍可继续运行。计划和运行记录保存在执行任务的 Host。[Host 连接](docs/zh-CN/architecture/clients.md#desktop-与-cli-的-host-连接) · [任务调度](apps/host/README.zh-CN.md#任务调度)
 
-Ramulus 处于持续活跃的开源演进阶段。内部协议、仓库内 API 与配置会随版本演进；对于持久化的本机 `host.db`（从 `v17` 基线起，当前为 `v27`），Host 升级会自动执行带 WAL 一致性滚动备份的顺序前向迁移。
+Ramulus 是由多位维护者和社区共同长期维护的开源项目。欢迎[参与贡献](CONTRIBUTING.md)。我们优先保持已发布接口、配置和数据的兼容性，破坏性变更需要说明影响、迁移方法和恢复步骤。自 `v17` 起，Host 对本机 `host.db` 逐版本向前迁移，并保留与 WAL 一致的滚动备份。
 
 ## 本地开发
 
@@ -84,7 +84,7 @@ pnpm dev
 
 1. 本地运行 `pnpm verify:changed`，实际走一遍受影响的流程。需要补测或在本地跑全量时，按[验证指南](docs/zh-CN/engineering/verification.md#日常流程)选择命令。
 2. 推送任务分支获取[快速反馈](https://github.com/ramulus-ai/ramulus/actions/workflows/branch.yml)，向 `main` 提交 PR 进行[集成检查](https://github.com/ramulus-ai/ramulus/actions/workflows/ci.yml)。队列验证合并后的组合，发布只认实际合入主干的提交。详见 [CI 覆盖范围与合并规则](docs/zh-CN/engineering/verification.md#ci-覆盖范围)。
-3. 准备发版时，按[公开发布检查](docs/zh-CN/engineering/publication.md)和[发版指南](docs/zh-CN/engineering/releases.md)操作。先在 Actions 演练打包，再推送版本标签。
+3. 准备发版时，按[公开发布检查](docs/zh-CN/engineering/publication.md)和[发版指南](docs/zh-CN/engineering/releases.md)操作。维护者用 `pnpm release plan beta` 或 `pnpm release plan stable` 预览版本。Actions 构建签名候选包，经人工批准后原样发布并回验下载。
 
 ## 仓库结构
 

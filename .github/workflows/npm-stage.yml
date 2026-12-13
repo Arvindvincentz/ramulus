@@ -8,7 +8,7 @@ on:
         type: string
         required: true
       package:
-        description: "Public package to stage for owner approval"
+        description: "Public package to stage for release review"
         type: choice
         required: true
         options:
@@ -35,20 +35,32 @@ jobs:
 
   stage:
     needs: revision
+    environment: npm-staging
     if: github.repository == 'ramulus-ai/ramulus' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
       contents: read
+      actions: read
       id-token: write
     env:
       VERSION: ${{ inputs.version }}
       PACKAGE: ${{ inputs.package }}
     steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
       - uses: actions/setup-node@v7
         with:
-          node-version: "24.22.2"
+          node-version-file: .node-version
           package-manager-cache: false
+      - name: Confirm npm approval and recheck the annotated tag's CI
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NPM_VERSION: ${{ inputs.version }}
+        run: |
+          node scripts/promote.mjs approval npm-staging
+          node scripts/ci/release.mjs
       - name: Fetch the exact immutable release file and verify its attestation
         env:
           GH_TOKEN: ${{ github.token }}

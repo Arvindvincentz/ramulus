@@ -6,23 +6,32 @@ Coding agents use [ramulus-release](../../../.agents/skills/ramulus-release/SKIL
 
 ## One source for each release
 
-For daily work, follow the [development and CI workflow](verification.md#daily-workflow). Pushing a branch runs checks without publishing. For a Desktop + Web release, start from a clean checkout of `ramulus-ai/ramulus` at the tip of `origin/main`. Substitute the proposed version in this read-only check.
+Follow the [contribution and CI process](verification.md#daily-workflow). Ordinary branch pushes, PRs, merges and Desktop tag pushes have no publication step. Only maintainers with the appropriate access should request signing or distribution. Fork CI needs no credentials.
+
+From a clean checkout at the tip of `ramulus-ai/ramulus` on `origin/main`, use the pinned toolchain, Git and authenticated GitHub CLI. These checks are read-only.
 
 ```sh
-pnpm release plan v1.4.0-beta.1
+pnpm release plan beta
+pnpm release plan stable
 ```
 
-The command checks the single origin push destination, working tree, remote main revision and local and remote tag availability. **Verify the main commit before tagging.** [Release verification](../../../.github/workflows/require-ci.yml) runs before Desktop and Mobile tag builds, manual TestFlight uploads and npm staging. It requires a completed, successful `ci.yml` push on `main` for the exact commit and one successful `CI gate` from that run. Staging resolves the annotated `npm-v*` tag separately from the dispatch revision. PR, queue, nightly and manual runs cannot substitute for main. Manual packaging rehearsals remain available on branches.
+The planner checks the single origin push destination, local and remote tags, exact remote SHA and successful [main CI](../../../.github/workflows/require-ci.yml). The latest `ci.yml` push on main must contain one successful `CI gate` for that SHA. PR, merge queue, nightly and manual runs have their own purposes. Resolve pending or failed main checks first.
 
-If CI is pending or failed, the job stops before distribution. Inspect the main run. After a transient failure, rerun CI for that commit, then retry the release run. For a source fix, review the new main SHA and use an unused version. Do not move a published tag. Existing revisions without the gate lack the required evidence. Before pushing a tag, check the following on the same commit.
+Beta increments the open `-beta.N` series numerically. Stable closes that series. After a stable release both start at the next patch. An explicit higher tag such as `v1.4.0-beta.1` selects a different version. Mobile, Host and npm tags have independent version histories. Review the proposed version, changes since the previous release and full history link. Follow the [Desktop checklist](#desktop-checklist) to proceed.
 
-1. Match the SHA printed by `plan` to a successful [CI run on main](https://github.com/ramulus-ai/ramulus/actions/workflows/ci.yml?query=branch%3Amain) and any applicable Rust checks. Review the [acceptance results](verification.md#acceptance-tiers) and [publication checklist](publication.md).
-2. Rehearse the intended package and signing options in Actions using the [scope table](#choose-the-scope). Verify the run's commit and inspect its artifacts. If the release commit changes, repeat these checks for the new SHA.
-3. When ready to publish, follow the [Desktop checklist](#desktop-checklist) to push just the reviewed annotated tag. Check the resulting GitHub Release for installers, update manifests, `Ramulus-web.tar.gz` and `ramulus-release.json`. Check the Mobile run separately.
+## Maintainer setup
+
+Keep immutable releases enabled. An administrator can audit environment policies with `node scripts/release-environments.mjs`. For initial setup, `node scripts/release-environments.mjs --create team:release-maintainers` accepts an existing organization team slug or a list of GitHub logins. Replace the example with actual authorized reviewers. The script creates missing environments only and never grants repository access or writes secrets. Manage reviewer rotation in GitHub Settings. Prefer a team with multiple active reviewers, enable prevention of self-review once another reviewer is available, and record who requested and approved each run. An agent must never approve a deployment.
+
+- `unsigned-build` holds no credentials. Store signing secrets only in `release-signing`, restricted to the main branch. Approval for public distribution happens after the build. Keep service and store credentials out of signing jobs.
+- `desktop-release`, `testflight`, `npm-staging`, `site-handoff` and `cloud-handoff` each require main and a human reviewer. Check the run, artifact identity, platform evidence, compatibility, notices and [publication review](publication.md) before approving the requested destination. One approval cannot authorize another channel.
+- Recheck environment protection and remove stale access when maintainers change. Put only App Store Connect upload credentials in `testflight`. Configure the npm trusted publisher for the staging workflow and its environment.
 
 ### Stage the same version for the site and Cloud
 
-After publication, verify the Actions run and tag commit. Use an authenticated GitHub CLI, Git and tar with a new destination directory. These steps only prepare files.
+After public download verification succeeds, dispatch [Prepare site or Cloud handoff](../../../.github/workflows/release-handoff.yml) from main with `version_tag` and one `target`, either `site` or `cloud`. Each protected job verifies the immutable release, original approval, tag, candidate digest, source CI and Web receipt. Site receives a source archive. Cloud receives the original Web archive. Each artifact includes the candidate record, Web receipt and `SHA256SUMS`. A handoff leaves production unchanged. Keep betas in preview.
+
+For a local checkout and Web files, use a new directory.
 
 ```sh
 pnpm release stage v1.4.0-beta.1 ../release-v1.4.0-beta.1
@@ -39,34 +48,32 @@ The script checks out the tag and compares its commit, version, archive and dire
 
 | Goal | Trigger | Result |
 | --- | --- | --- |
-| Rehearse packaging | Run [Release Desktop + Web](../../../.github/workflows/release-desktop.yml) manually on the chosen branch and `channel`. Leave both signing options off for an unsigned rehearsal | Workflow artifacts retained for 14 days without publishing a release. Branch previews use `0.0.0` or `0.0.0-beta.0` |
-| Desktop beta | Push a tag like `v1.4.0-beta.1` | A prerelease excluded from Latest |
-| Desktop stable | Push a tag like `v1.4.0` | A full GitHub Release. Verify the Latest target afterwards |
+| Preview | [Release Desktop + Web](../../../.github/workflows/release-desktop.yml) on main with `operation=plan` and `channel=beta` or `stable` | Version, SHA and changelog only |
+| Rehearse | `operation=rehearsal` (default) on a branch | Artifacts retained for 14 days using `0.0.0` or `0.0.0-beta.0` |
+| Desktop beta or stable | `operation=candidate` on main with the reviewed channel | Signed candidate, then `desktop-release` approval. Beta stays out of Latest. Stable becomes Latest |
 | Standalone Web | Build and deploy the complete site as described below | Browsers update through a waiting service worker |
-| Mobile only | Run Release Mobile or push `mobile-v*` | Separate mobile artifacts. Tag pushes never upload to TestFlight |
-| [npm packages](#npm-packages) | Run Verify npm Host platforms manually, then follow the separate `npm-v*` release and staging steps | Pushing the tag alone does not publish to npm. Review and approve the staged packages separately |
+| [Mobile](../../../.github/workflows/release-mobile.yml) | Manual dispatch or `mobile-v*` | Tag builds are unsigned. TestFlight requires a separate manual request and approval |
+| [npm packages](#npm-packages) | Verify platforms, publish immutable `npm-v*` assets, then stage each package | Separate registry approval with 2FA |
 
-**Every `v*` tag push also triggers [Release Mobile](../../../.github/workflows/release-mobile.yml).** Desktop publication runs independently of mobile builds and website deployment.
-
-For signed artifacts, dispatch Release Mobile with `require_signing` enabled. Check the [mobile review checklist](../../../apps/mobile/README.md#ai-sharing-and-store-review) before distribution. Only a manual dispatch targeting `ios` or `all` with `upload_testflight` enabled requests an upload. This also requires iOS signing. Missing signing inputs, failed IPA export, missing upload credentials or a failed transfer fail the requested upload. Confirm processing in App Store Connect separately.
+Desktop tags do not trigger Mobile. For signed Mobile artifacts dispatch on main with `require_signing=true`. Review the [mobile checklist](../../../apps/mobile/README.md#ai-sharing-and-store-review). Only `ios` or `all` with `upload_testflight=true` requests a signed IPA export. Check its SHA-256 before approving `testflight`. The upload job downloads the same IPA, verifies it again and uploads it to App Store Connect. Confirm processing separately.
 
 ### Rehearse the full release without publishing
 
 Run this command with GitHub CLI, replacing `main` with the target branch. Use the same reviewed commit for the signing rehearsal.
 
 ```sh
-gh workflow run release-desktop.yml --ref main -f channel=beta
+gh workflow run release-desktop.yml --ref main -f operation=rehearsal -f channel=beta
 ```
 
-With both signing options off, this run requires no signing credentials. Check the four native packaging jobs and Web, then download `ramulus-manifests`. The read-only assembly job checks the Web receipt and Linux driver source revision, requires both Mac architectures, the Windows installer and all three Linux formats, and generates three update manifests. To check the original artifacts, extract each into its own directory named after the artifact, then run `sha256sum -c ramulus-manifests/SHA256SUMS` from their parent directory. These are rehearsal files. Only a tag push can start the separate publishing job.
+With both signing options off, this run requires no signing credentials. Check the four native packaging jobs and Web, then download `ramulus-manifests`. The read-only assembly job checks the Web receipt and Linux driver source revision, requires both Mac architectures, the Windows installer and all three Linux formats, and generates three update manifests. To check the original artifacts, extract each into its own directory named after the artifact, then run `sha256sum -c ramulus-manifests/SHA256SUMS` from their parent directory. These are rehearsal files. Only a signed candidate can reach the separate approval job.
 
-For signed runs, the workflow checks the required settings before building. This checks their presence and the Windows fingerprint format. The packaging jobs verify the actual signatures and notarization. Both beta and stable tags require Mac and Windows signing.
+For signed runs, the workflow checks the required settings before building. This checks their presence and the Windows fingerprint format. The packaging jobs verify the actual signatures and notarization. Both beta and stable candidates require Mac and Windows signing.
 
 ### Apple signing rehearsal
 
 Wait for an active team in [Certificates, Identifiers & Profiles](https://developer.apple.com/account/resources/). A pending purchase does not grant signing access. Use separate keys for Developer ID Application and Apple Distribution. Verify the public keys against their original certificate requests, then check the team, expiry and private-key pairing in Keychain Access. Keep encrypted backups and passwords outside source control and build logs.
 
-- **Mac.** Run Release Desktop + Web manually on a reviewed revision with only `sign_macos` enabled. This exercises Apple silicon and Intel signing, notarization and ticket checks without Windows credentials. Windows and Linux still build. No release is published. Use `require_signing` to rehearse both signing platforms. Tag builds always require both.
+- **Mac.** Run Release Desktop + Web manually on a reviewed revision with only `sign_macos` enabled. This exercises Apple silicon and Intel signing, notarization and ticket checks without Windows credentials. Windows and Linux still build. No release is published. Use `require_signing` to rehearse both signing platforms. Candidates always require both.
 - **iPhone and iPad.** Register `dev.ramulus.mobile` and `dev.ramulus.mobile.ShareExtension` in the same team. Assign `group.dev.ramulus.mobile` to both, and enable Push Notifications and Associated Domains for the main app. Use a separate App Store Connect provisioning profile for each target with the same Apple Distribution certificate. Check the domain in the main app entitlements before release. Run Release Mobile with `platform=ios`, `require_signing=true` and `upload_testflight=false` first. Check the [mobile signing inputs](../../../apps/mobile/README.md) separately from APNs delivery credentials.
 
 ## npm packages
@@ -90,8 +97,10 @@ node scripts/npm/pack.mjs launcher --version "$version" --out "$out"
    Test `ramulus-ai pwa` on a desktop using a disposable profile and a separate port. Cancel once, then confirm startup. Check the installation control after pairing, terminal exit, reopening with the same origin, `pwa --pair` and an explicit service stop. Verify the normal foreground and headless paths separately.
 
 4. Verify the immutable release with `gh release verify "npm-v$version"` and each file with `gh release verify-asset "npm-v$version" "$file"`. Test an anonymous download and a fresh Host start. The launcher requires the GitHub files before registry distribution.
-5. Publish only `ramulus-ai`, `@ramulus-ai/sdk`, `@ramulus-ai/relay`, `@ramulus-ai/plugin-sdk` and `@ramulus-ai/create-plugin` to npm. For a first beta, run `npm stage publish "$file" --ignore-scripts --access public --tag beta --registry=https://registry.npmjs.org/` on those five verified files. For future versions configure each package to trust only staging from `ramulus-ai/ramulus` and `npm-stage.yml` on GitHub. Run [Stage verified npm packages](../../../.github/workflows/npm-stage.yml) on main for each package. Use `latest` only for stable versions.
+5. Publish only `ramulus-ai`, `@ramulus-ai/sdk`, `@ramulus-ai/relay`, `@ramulus-ai/plugin-sdk` and `@ramulus-ai/create-plugin` to npm. Configure a staging-only trusted publisher for each package using `ramulus-ai/ramulus`, `npm-stage.yml` and `npm-staging`. Run [Stage verified npm packages](../../../.github/workflows/npm-stage.yml) on main for each package. After review, the job rechecks main CI on the annotated tag’s commit and file attestations before staging the original archive. Use `latest` only for stable versions.
 6. Inspect `npm stage list --json` and match package names, versions, tags, publishers and checksums. Wait for validation and [approve the batch with 2FA](https://docs.npmjs.com/staged-publishing/). Check each registry tag and SHA-512 integrity against the archive and test a clean install. Check partial results before retrying.
+
+For `ENEEDAUTH`, check the [trusted publisher](https://docs.npmjs.com/trusted-publishers/) for each npm package, including organization, repository, workflow filename, environment and staging permission. Inspect existing staged versions before retrying. Keep personal login tokens out of CI.
 
 ## Distribution notices
 
@@ -109,34 +118,21 @@ Keep `Ramulus-computer-source.tar.gz` beside the Linux installers on every downl
 ## Desktop checklist
 
 1. Confirm the repository, commit and version. Use the project's pinned Node and pnpm, run `pnpm install --frozen-lockfile` and complete the [relevant acceptance checks](verification.md). Replace the example with an unused version higher than the installed version you intend to update. Numeric components reject leading zeros.
-2. Check [Release Desktop + Web](../../../.github/workflows/release-desktop.yml) permissions and secrets. The publishing job needs `contents: write`. macOS requires `CSC_LINK`, `CSC_KEY_PASSWORD`, `APPLE_ID`, `APPLE_APP_SPECIFIC_PASSWORD` and `APPLE_TEAM_ID`. Windows requires `WIN_CSC_LINK` and `WIN_CSC_KEY_PASSWORD`. Rehearse the release commit with `require_signing` enabled for both platforms. Use `sign_macos` alone for a Mac signing rehearsal. Manual runs never publish a release.
+2. Check [Release Desktop + Web](../../../.github/workflows/release-desktop.yml) permissions and secrets. The publishing job needs `contents: write`. macOS requires `CSC_LINK`, `CSC_KEY_PASSWORD`, `APPLE_ID`, `APPLE_APP_SPECIFIC_PASSWORD` and `APPLE_TEAM_ID`. Windows requires `WIN_CSC_LINK` and `WIN_CSC_KEY_PASSWORD`. Rehearse the release commit with `require_signing` enabled for both platforms. Use `sign_macos` alone for a Mac signing rehearsal. Store signing secrets in `release-signing`.
 
    Set the Actions repository variable `WIN_SIGNER_SHA256` to the [SHA-256 fingerprint](https://learn.microsoft.com/dotnet/api/system.security.cryptography.x509certificates.x509certificate.getcerthashstring) of the approved Windows leaf certificate, as 64 hex digits without separators. Obtain it from the issuer or a separately verified copy of the public certificate. Confirm the publisher and update the fingerprint when the certificate changes.
 
-   Pushing a release tag always requires signing. Before uploading artifacts, the workflow opens both the ZIP and DMG on each Mac runner and checks the enclosed app’s nested signatures, [Developer ID and team](https://developer.apple.com/documentation/technotes/tn3127-inside-code-signing-requirements/), bundle ID and [stapled notarization ticket](https://developer.apple.com/documentation/security/resolving-common-notarization-issues). On Windows it requires valid [Authenticode signatures](https://learn.microsoft.com/powershell/module/microsoft.powershell.security/get-authenticodesignature) from the approved certificate on both the installer and the main executable in `win-unpacked`. If a draft contains unexpected assets, publication stops for review.
-3. Use an annotated tag with a one-line description of the user-visible change. Leave routine subjects unprefixed. For important fixes use the exact lowercase prefix `[important] ` with its trailing space. Reserve this for high-impact changes. Lightweight tags carry no summary and commit titles are ignored.
+   Every candidate requires signing. Before uploading artifacts, the workflow opens both the ZIP and DMG on each Mac runner and checks the enclosed app’s nested signatures, [Developer ID and team](https://developer.apple.com/documentation/technotes/tn3127-inside-code-signing-requirements/), bundle ID and [stapled notarization ticket](https://developer.apple.com/documentation/security/resolving-common-notarization-issues). On Windows it requires valid [Authenticode signatures](https://learn.microsoft.com/powershell/module/microsoft.powershell.security/get-authenticodesignature) from the approved certificate on both the installer and the main executable in `win-unpacked`. If a draft contains unexpected assets, publication stops for review.
+3. Choose one reviewed tag from the plan. Use a single line of up to 160 UTF-16 code units for the in-app summary. Reserve the exact prefix `[important] ` for high-impact updates. **This command requests signing and notarization.** Replace the example with the reviewed tag and text.
 
 ```sh
-tag=v1.4.0-beta.1
-pnpm release plan "$tag"
+pnpm release prepare v1.4.0-beta.1 "Improve reconnect after sleep"
 ```
 
-Proceed when the remote has no matching tag and HEAD is the release commit. A routine subject could read “Review updates from Settings”.
+   The command checks the plan again and dispatches `operation=candidate` on main with `channel`, `version_tag`, `revision` and `summary`. The Actions form can also select a version automatically when `version_tag` is empty. Use the full expected main SHA in `revision` to reject a race. No Desktop tag is pushed by hand.
 
-```sh
-git tag -a "$tag" -m "[important] Fix reconnecting to the workbench after sleep"
-git for-each-ref --format='%(objecttype) %(refname:short) %(subject)' "refs/tags/$tag"
-git rev-parse "$tag^{commit}"
-```
-
-Verify the object type is `tag`, read the subject and confirm the commit hash. **The next command starts publication.** Push only this tag.
-
-```sh
-git push origin "refs/tags/$tag"
-```
-
-4. Wait for macOS arm64 and x64, Windows x64 and Linux x64. The workflow collects their artifacts, generates manifests and publishes the draft. After validating a beta, repeat with a new stable tag such as `v1.4.0`. Keep the beta tag intact.
-5. Check prerelease status, installers, manifests and generated notes in GitHub Releases. Add user-facing changes, platforms, compatibility, known issues and recovery advice. The app’s Release notes button opens that tag's page. Editing the page leaves the embedded summary unchanged.
+4. Match the run to the reviewed SHA. Check the four packaging jobs, Web receipt, Linux driver source, changelog and `candidate.json` SHA-256 in the assembly summary. Verify installation, migration and recovery on the relevant platforms. A human reviewer can reject the run or approve `desktop-release` in Actions.
+5. The publishing job rechecks the files, approval, main tip and CI. It creates an annotated tag binding the summary, commit, run and candidate digest, uploads the same files to a draft and compares every asset digest before publication. Only this job has `contents: write`. The read-only verification job downloads the public files anonymously and verifies hashes, all three updater manifests and the stable Latest target. Keep `verification.json` with the run link and results.
 6. On an installed, signed previous version, check for updates, download, choose Later, reopen Settings and verify the version after restart. Confirm a Stable client skips beta releases. Record the workflow URL, commit hash, signing results and outcomes per platform.
 
 ## Manifests and reminders
@@ -172,6 +168,6 @@ The [Web updater](../../../apps/web/src/updates.ts) reads the waiting worker's b
 
 ## Recovery
 
-- **Interrupted build or publication.** Check the tag's commit, workflow and draft state. After fixing credentials or infrastructure, rerun the workflow on the same commit. Existing drafts allow replacement uploads of the same name. Publication refuses to overwrite a public release.
+- **Interrupted build or publication.** Inspect the annotated tag, run ID, candidate digest, visibility and draft. Retry failed jobs only within the same run with the reviewed files. Existing matching uploads are preserved and conflicts stop publication. If only public verification failed, rerun that job alone. If main moved, artifacts expired or a fix is needed, plan and review a new candidate. Preserve used tags and public releases.
 - **No update offered.** Check the platform, channel, version ordering, pause status, packaged build and manifest asset names. For Web, check HTTPS, worker registration and waiting state, and that the entry and worker belong to one build.
 - **Update did not apply.** Save edits first. Web enables retry after ten seconds waiting for activation. For a faulty release, publish a higher version from a verified fix and document the impact and recovery steps. Desktop disables automatic downgrades. Removing a release cannot undo installations. For Web, restore a complete site build and check existing tabs.

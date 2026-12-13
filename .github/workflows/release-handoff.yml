@@ -1,0 +1,46 @@
+name: Prepare site or Cloud handoff
+run-name: Prepare ${{ inputs.target }} handoff for ${{ inputs.version_tag }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      target:
+        description: "Prepare a verified archive without deployment"
+        type: choice
+        required: true
+        options: [site, cloud]
+      version_tag:
+        description: "Published Desktop + Web tag"
+        type: string
+        required: true
+
+permissions:
+  actions: read
+  contents: read
+
+jobs:
+  handoff:
+    if: github.repository == 'ramulus-ai/ramulus' && github.ref == 'refs/heads/main' && (inputs.target == 'site' || inputs.target == 'cloud')
+    environment: ${{ inputs.target }}-handoff
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .node-version
+          package-manager-cache: false
+      - name: Verify the release and prepare one destination
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TARGET: ${{ inputs.target }}
+          VERSION_TAG: ${{ inputs.version_tag }}
+        run: node scripts/release-handoff.mjs
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ${{ inputs.target }}-${{ inputs.version_tag }}
+          path: ${{ runner.temp }}/handoff/
+          if-no-files-found: error
+          retention-days: 14

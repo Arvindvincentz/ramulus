@@ -2,6 +2,10 @@
 
 <!-- Briefly explain what this PR changes and why. -->
 
+## Compatibility and rollout
+
+<!-- Link the issue or decision. Identify changes to released interfaces, data, configuration or mixed-version behavior. Include migration, recovery and user-facing release notes when applicable. -->
+
 ## Verification
 
 - [ ] `pnpm verify:changed` passes (includes `pnpm check`)

@@ -5,6 +5,10 @@ description: "Set up, run or change Ramulus from this repository. Use for local 
 
 # Develop Ramulus
 
+## Work with contributors
+
+Follow [CONTRIBUTING.md](../../../CONTRIBUTING.md). Ramulus is a public, collaboratively maintained open-source project. Check the issue and related PRs before changing shared contracts. Keep private implementation changes focused. For released APIs, configuration, data and mixed Host and Client versions, cover compatibility, migration and recovery in tests and docs. Keep sensitive reports private.
+
 ## Select the working tree
 
 Read [AGENTS.md](../../../AGENTS.md), [ARCHITECTURE.md](../../../ARCHITECTURE.md), [DESIGN.md](../../../DESIGN.md) and the relevant package README. Check `git status --short --branch` and the staged diff before editing. Keep concurrent work intact. When the checkout contains unrelated changes, verify the intended patch on its actual base in an isolated worktree if those changes can affect the result.

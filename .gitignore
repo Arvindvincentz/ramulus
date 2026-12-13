@@ -37,6 +37,6 @@ apps/mobile/android/app/src/main/res/xml/config.xml
 apps/mobile/android/capacitor-cordova-android-plugins/
 
 # Local agent session state
-/.pi/
+.pi/
 .claude/scheduled_tasks.lock
 .claude/settings.local.json

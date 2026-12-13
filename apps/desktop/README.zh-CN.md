@@ -73,7 +73,7 @@ macOS 主窗口的浅色和深色透明度默认均为 `30%`，主区自动跟�
 
 安装包的 Host 资源包含监督进程和 WAL 检查点线程。Host 构建清单为这两个入口计算指纹。检查点线程加载随 Host 一起打包的 SQLite 原生模块。
 
-发布工作流将 `vMAJOR.MINOR.PATCH` 或 `vMAJOR.MINOR.PATCH-beta.N` 写入桌面端、随附 Host 和 CLI，以及 Web 的关于页面。所有安装包构建完成后，工作流一起发布至 GitHub Releases，并提供校验和与包含两种 Mac 架构的更新清单。桌面端和 Web 使用附注标签标题作为更新摘要。在标题开头添加 `[important] ` 可标记重要更新。标签发布要求 macOS 产物签名并公证，Windows 产物签名。手动运行工作流会生成预览产物。Linux 的应用内更新适用于 AppImage，DEB 和 RPM 通过系统包管理器更新。
+[发版工作流](../../docs/zh-CN/engineering/releases.md)将候选版本 `vMAJOR.MINOR.PATCH` 或 `vMAJOR.MINOR.PATCH-beta.N` 写入桌面端、随附 Host 和 CLI 以及 Web。单行摘要以 `[important] ` 开头时标记为重要更新。候选包必须通过 macOS 签名与公证、Windows 签名验证。维护者批准后，工作流创建附注标签并发布已核验的文件。Mac 更新清单含两种架构。Linux 应用内更新使用 AppImage，DEB 与 RPM 通过包管理器更新。
 
 ## Linux 容器与 Android UserLAnd
 
