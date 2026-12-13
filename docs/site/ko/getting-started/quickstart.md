@@ -13,15 +13,15 @@ order: 2
 
 ## npm
 
-Node.js 24.x(24.22.2 이상)와 `tar`를 준비하고 [베타 2 실행기](https://github.com/ramulus-ai/ramulus/releases/tag/npm-v0.1.0-beta.2)를 실행하면 브라우저에서 워크벤치가 열립니다.
+Node.js 24.x(24.22.2 이상)와 `tar`를 준비하고 [npm 실행기](https://www.npmjs.com/package/ramulus-ai)를 실행하면 브라우저에서 워크벤치가 열립니다.
 
 ```sh
 npx --yes --ignore-scripts ramulus-ai@beta
 ```
 
-실행기는 연결된 로컬 Host를 재사용하거나 운영 체제에 맞는 Host를 다운로드하고 검증합니다. macOS(arm64 또는 x64), Windows x64, glibc 기반 Linux x64를 지원합니다. Host가 포그라운드에서 실행되는 동안 터미널을 열어 두세요.
+실행기는 연결된 로컬 Host를 재사용하거나 운영 체제에 맞는 Host를 다운로드하고 검증합니다. macOS(arm64 또는 x64), Windows x64, glibc 기반 Linux(arm64 또는 x64)를 지원합니다. Host가 포그라운드에서 실행되는 동안 터미널을 열어 두세요.
 
-**로컬 PWA 설치**. 설정 → 일반 → Ramulus 설치를 선택하고 브라우저에서 확인하세요. 다음에도 같은 브라우저 프로필과 포트를 사용하세요. `--help`에 `pwa`가 표시되면 `ramulus-ai pwa`를 실행하고 확인하여 백그라운드 Host를 시작할 수 있습니다. Beta 2는 기본적으로 포그라운드에서 실행됩니다.
+**로컬 PWA 설치**. 설정 → 일반 → Ramulus 설치를 선택하고 브라우저에서 확인하세요. 다음에도 같은 브라우저 프로필과 포트를 사용하세요. 백그라운드에서 실행하려면 Ctrl+C로 포그라운드 Host를 중지하고 `npx --yes --ignore-scripts ramulus-ai@beta pwa`를 실행한 다음 주소를 검토하고 승인하세요.
 
 명령 끝에 `serve`를 추가하면 브라우저를 열지 않고 실행합니다. `app .`을 추가하면 데스크톱 앱에서 현재 폴더를 열거나, 앱이 없으면 설치 프로그램을 실행합니다.
 
@@ -35,28 +35,28 @@ npx --yes --ignore-scripts ramulus-ai@beta web --pair
 
 열린 로컬 워크벤치에서 프로젝트 폴더를 추가하세요.
 
-- **Beta 2** — 기기 페어링 → 기기 초대 생성에서 권한을 확인하세요. 같은 컴퓨터에서는 **사용자 지정 주소 추가**를 선택하고 로컬 워크벤치 주소(기본값 `http://127.0.0.1:14317`)를 입력하세요. 초대를 만들어 복사한 후 원래 창에서 **컴퓨터 연결 → 초대 / 파일 붙여넣기** 순서로 선택하세요.
 - 설정 → 일반에 ramulus.app 연결이 있으면 선택한 후 모든 워크스페이스에 대한 권한을 검토하고 페어링을 승인하세요. 브라우저에서 요청하면 로컬 네트워크 접근을 허용하세요.
+- 초대로 페어링하려면 기기 페어링 → 기기 초대 생성에서 권한을 확인하세요. 같은 컴퓨터에서는 **사용자 지정 주소 추가**를 선택하고 로컬 워크벤치 주소(기본값 `http://127.0.0.1:14317`)를 입력하세요. 초대를 만들어 복사한 후 원래 창에서 **컴퓨터 연결 → 초대 / 파일 붙여넣기** 순서로 선택하세요.
 
 주소별로 세션이 저장되므로 앱은 하나만 설치하면 됩니다. 같은 브라우저 프로필에서 필요하면 원래 창을 새로고침하세요. 휴대폰이나 태블릿에서는 [접속 가능한 Host와 페어링](../guides/multi-host-and-relay.md)하세요.
 
 ## 데스크톱 또는 Android 앱 다운로드
 
-운영 체제와 프로세서에 맞는 [베타 1 설치 파일](https://github.com/ramulus-ai/ramulus/releases/tag/v0.1.0-beta.1)을 선택하세요. 데스크톱 앱에는 로컬 Host와 CLI가 포함되어 있습니다.
+운영 체제와 프로세서에 맞는 [설치 파일][desktop]을 선택하세요. 데스크톱 앱에는 로컬 Host와 CLI가 포함되어 있습니다.
 
 - macOS · Apple Silicon (arm64) / Intel (x64) · `.dmg`
 - Windows · x64 · `.exe`
 - Linux · x64 · `.AppImage`, `.deb`, `.rpm`
-- Android · 서명된 `.apk` · 컴퓨터의 Host와 페어링
+- [Android][android] · 서명된 `.apk` · 컴퓨터의 Host와 페어링
 
-macOS 버전은 Apple 공증을 받지 않았고 Windows 설치 파일은 서명되지 않아 운영 체제가 첫 실행을 차단할 수 있습니다. 체크섬과 릴리스 노트는 [GitHub Releases](https://github.com/ramulus-ai/ramulus/releases)에서 확인하세요.
+Apple 공증을 받지 않은 macOS 빌드나 서명되지 않은 Windows 설치 파일은 첫 실행 시 차단될 수 있습니다. 체크섬과 릴리스 노트는 [GitHub Releases](https://github.com/ramulus-ai/ramulus/releases)에서 확인하세요.
 
-## Linux 포터블 Host · Beta 3
+## Linux 포터블 Host
 
-glibc를 사용하는 서버에서 CPU에 맞는 압축 파일과 체크섬을 다운로드하세요. Node가 포함되어 있습니다. 두 파일만 담긴 새 디렉터리에서 다음 명령을 실행하세요.
+glibc 기반 Linux 서버에서는 Node가 포함된 [포터블 Host][linux]를 사용하세요. 같은 릴리스에서 CPU에 맞는 `.tar.gz`와 해당 `.sha256` 파일을 빈 디렉터리에 다운로드한 뒤 다음 명령을 실행하세요.
 
-- [ARM64 (aarch64)](https://github.com/ramulus-ai/ramulus/releases/download/host-v0.1.0-beta.3/ramulus-ai-host-linux-arm64-gnu-0.1.0-beta.3.tar.gz) · [SHA-256](https://github.com/ramulus-ai/ramulus/releases/download/host-v0.1.0-beta.3/ramulus-ai-host-linux-arm64-gnu-0.1.0-beta.3.tar.gz.sha256)
-- [x64 (x86_64)](https://github.com/ramulus-ai/ramulus/releases/download/host-v0.1.0-beta.3/ramulus-ai-host-linux-x64-gnu-0.1.0-beta.3.tar.gz) · [SHA-256](https://github.com/ramulus-ai/ramulus/releases/download/host-v0.1.0-beta.3/ramulus-ai-host-linux-x64-gnu-0.1.0-beta.3.tar.gz.sha256)
+- [ARM64 (aarch64)][linux-arm64] · `ramulus-ai-host-linux-arm64-gnu-*.tar.gz` · [SHA-256][linux-arm64.sha256]
+- [x64 (x86_64)][linux-x64] · `ramulus-ai-host-linux-x64-gnu-*.tar.gz` · [SHA-256][linux-x64.sha256]
 
 ```sh
 sha256sum -c *.tar.gz.sha256 && tar -xzf ./*.tar.gz && cd ramulus-host && ./ramulus-host
@@ -64,11 +64,19 @@ sha256sum -c *.tar.gz.sha256 && tar -xzf ./*.tar.gz && cd ramulus-host && ./ramu
 
 아래 SSH 명령으로 14317 포트를 전달하세요. 처음 연결할 때 다른 SSH 세션에서 압축을 푼 디렉터리로 이동해 `./ramulus-host pair`를 실행하세요. 개인 컴퓨터에서 비공개 링크를 여세요. npm 단계는 건너뛰세요.
 
-[서버 가이드](https://github.com/ramulus-ai/ramulus/blob/host-v0.1.0-beta.3/scripts/npm/host/README.md) · [GitHub Releases](https://github.com/ramulus-ai/ramulus/releases/tag/host-v0.1.0-beta.3)
+[서버 가이드](https://github.com/ramulus-ai/ramulus/blob/main/scripts/npm/host/README.md)
+
+[desktop]: https://github.com/ramulus-ai/ramulus/releases
+[android]: https://github.com/ramulus-ai/ramulus/releases
+[linux]: https://github.com/ramulus-ai/ramulus/releases
+[linux-arm64]: https://github.com/ramulus-ai/ramulus/releases
+[linux-arm64.sha256]: https://github.com/ramulus-ai/ramulus/releases
+[linux-x64]: https://github.com/ramulus-ai/ramulus/releases
+[linux-x64.sha256]: https://github.com/ramulus-ai/ramulus/releases
 
 ## SSH로 Linux 연결
 
-컴퓨터에서 `user@server`를 SSH 접속 대상으로 바꾸세요. 연결한 뒤 위의 Node와 tar가 설치된 Linux x64 서버에서 두 번째 명령을 실행하세요.
+컴퓨터에서 `user@server`를 SSH 접속 대상으로 바꾸세요. 연결한 뒤 위의 Node와 tar가 설치된 Linux(arm64 또는 x64) 서버에서 두 번째 명령을 실행하세요.
 
 ```sh
 ssh -o ExitOnForwardFailure=yes -L 127.0.0.1:14317:127.0.0.1:14317 user@server

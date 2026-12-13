@@ -2,7 +2,7 @@
 
 # Ramulus for npm
 
-With Node.js 24.x (24.22.2 or later) and `tar`, run [Ramulus on npm](https://www.npmjs.com/package/ramulus-ai/v/0.1.0-beta.2) to open the local Workbench in your browser. Keep the `@beta` tag. The package named `ramulus` belongs to a different project. Add `--help` to inspect the commands first.
+With Node.js 24.x (24.22.2 or later) and `tar`, run [Ramulus on npm](https://www.npmjs.com/package/ramulus-ai) to open the local Workbench in your browser. Keep the `@beta` tag. The package named `ramulus` belongs to a different project. Add `--help` to inspect the commands first.
 
 ```sh
 npx --yes --ignore-scripts ramulus-ai@beta
@@ -12,14 +12,14 @@ One npm package covers the Workbench and server. For a persistent command, run `
 
 ## Install the Workbench as a PWA
 
-The installed web app opens the Workbench in its own window. Projects, terminals and Agents run on the local Host. You can also use the CLI. For the native tray, embedded browser or computer control, install [Desktop](https://github.com/ramulus-ai/ramulus/releases/tag/v0.1.0-beta.1) separately.
+The installed web app opens the Workbench in its own window. Projects, terminals and Agents run on the local Host. You can also use the CLI. For the native tray, embedded browser or computer control, install [Desktop](https://github.com/ramulus-ai/ramulus/releases) separately.
 
-**Published Beta 2.** Run `npx --yes --ignore-scripts ramulus-ai@beta`. In the Workbench choose **Settings → General → Install Ramulus** and confirm in the browser. Keep the terminal open if it started a foreground Host. For background operation, first stop that foreground process with Ctrl+C, run `ramulus-ai service install` using the global command above, review the target, run `ramulus-ai service apply ID` with the returned ID and open `ramulus-ai --port 14317 web` once the service is ready.
+Choose **Settings → General → Install Ramulus** in the Workbench and confirm in the browser. Keep the terminal open while the Host runs in the foreground.
 
-**Launchers that list `pwa` in `--help`.** Run the following command from a local terminal. With npx, append `pwa` to the matching package invocation. Beta 2 does not include this subcommand.
+For background operation, stop the foreground Host with Ctrl+C and run the command below. With a global install you can also run `ramulus-ai pwa`.
 
 ```sh
-ramulus-ai pwa
+npx --yes --ignore-scripts ramulus-ai@beta pwa
 ```
 
 1. Check the displayed Host directory and address. Type `y` to start the background Host. Pressing Enter cancels. The launcher reuses an existing verified standalone Host and leaves Desktop alone. If it reports a foreground Host, keep that Host's terminal open or stop it and repeat the command.
@@ -40,8 +40,8 @@ npx --yes --ignore-scripts ramulus-ai@beta web --pair
 
 The browser opens the local Workbench. Leave the foreground Host's terminal open. On first use, add your project folder locally.
 
-- **Published Beta 2** lets you work in that window or install the local PWA. Open **Device pairing → Create device invitation** and review permissions. On the same computer, use **Add custom address** with the local Workbench address (default `http://127.0.0.1:14317`). Create and copy the invitation, then choose **Pair a computer → Paste invite / file** in the original window.
-- **Newer builds with Connect to ramulus.app** offer it under **Settings → General**. Confirm to open a one-time invitation. Review the computer and permissions, then confirm pairing. This authorizes reading and operating all current and future workspaces, including running Agents and terminals. Revoke access in **Device pairing** on the computer.
+- If available, choose **Settings → General → Connect to ramulus.app**. Confirm to open a one-time invitation. Review the computer and permissions, then confirm pairing. This authorizes reading and operating all current and future workspaces, including running Agents and terminals. Revoke access in **Device pairing** on the computer.
+- To pair by invitation, open **Device pairing → Create device invitation** and review permissions. On the same computer, use **Add custom address** with the local Workbench address (default `http://127.0.0.1:14317`). Create and copy the invitation, then choose **Pair a computer → Paste invite / file** in the original window.
 
 The shortcut works on the same computer. Use the same browser profile and allow local network access if prompted. If the original window does not update, refresh it or continue in the window that completed pairing. The local address and ramulus.app have separate sessions. Install just the one you want. For other devices, use a reachable LAN, Tailscale or Relay invitation.
 
@@ -49,7 +49,7 @@ The shortcut works on the same computer. Use the same browser profile and allow 
 
 Run `ramulus-ai web` locally or `ramulus-ai --port 14317 serve` for an independent server. To migrate an existing server, stop the old process and keep its port and profile. On Linux without Node, use the [portable Host](#linux-over-ssh).
 
-The standalone Host supports macOS on Apple silicon and Intel, Windows x64 and Linux x64 with glibc. If npm is unavailable, download the [Beta 2 archives](https://github.com/ramulus-ai/ramulus/releases/tag/npm-v0.1.0-beta.2), verify SHA-256 against `SHA256SUMS` and run `npm install -g --ignore-scripts ./ramulus-ai-0.1.0-beta.2.tgz`.
+The standalone Host supports macOS on Apple silicon and Intel, Windows x64 and glibc Linux on ARM64 or x64. If the npm registry is unavailable, get `ramulus-ai-<version>.tgz` from an `npm-v` release on [GitHub Releases](https://github.com/ramulus-ai/ramulus/releases). Verify SHA-256 against `SHA256SUMS` from that release, then run `npm install -g --ignore-scripts ./FILE` with the downloaded filename in place of `FILE`.
 
 | Command | Effect |
 | --- | --- |
@@ -69,13 +69,13 @@ Use `ramulus-ai --port 15317 serve` to explicitly select a separate profile. Rep
 
 The launcher downloads a matching release archive only on demand, checks size and SHA-256, and caches it under `~/.ramulus-ai`. For offline use, put matching release files in an absolute directory and set `RAMULUS_NPM_OFFLINE_DIR` to that directory. Set `RAMULUS_NPM_CACHE` to change the private cache. Use an installed system tar. Removing the npm command leaves profiles and cached runtimes intact. Stop the service before removing its runtime. Back up your profile before upgrades.
 
-In Beta 2, `doctor` can report `runtime_missing` before the standalone Host is running. Use `ramulus-ai serve` to fetch and start it on demand. If you explicitly stopped a background service, review `ramulus-ai service start` instead.
+If `doctor` reports `runtime_missing`, check whether the standalone Host is running. Use `ramulus-ai serve` to fetch and start it on demand. If you explicitly stopped a background service, review `ramulus-ai service start` instead.
 
-Desktop downloads are pinned to the reviewed installer version in the package. Check the [release notes](https://github.com/ramulus-ai/ramulus/releases/tag/v0.1.0-beta.1) for platform limits, including missing Apple notarization and Windows signing.
+Desktop downloads are pinned to the reviewed installer version in the package. Check the [release notes](https://github.com/ramulus-ai/ramulus/releases) for platform limits, including Apple notarization and Windows signing status.
 
 ## Linux over SSH
 
-Replace `user@server` with your SSH destination on your computer. After connecting, run the second command on a Linux x64 server with Node and tar as described above.
+Replace `user@server` with your SSH destination on your computer. After connecting, run the second command on a glibc Linux server (ARM64 or x64) with Node and tar as described above.
 
 ```sh
 ssh -o ExitOnForwardFailure=yes -L 127.0.0.1:14317:127.0.0.1:14317 user@server
@@ -93,7 +93,7 @@ npx --yes --ignore-scripts ramulus-ai@beta --port 14317 host pair
 
 Keep the tunnel open. Leave the public port closed. Return to <http://127.0.0.1:14317> in the same browser. Keep the foreground service running until you stop it with Ctrl+C.
 
-[Portable Linux Beta 3](https://github.com/ramulus-ai/ramulus/releases/tag/host-v0.1.0-beta.3) includes Node for glibc x64 and ARM64. After extraction, run `./ramulus-host` and use `./ramulus-host pair` in a second terminal for the first connection. The npm Beta 2 Linux package above still supports x64 only. See the [server guide](https://github.com/ramulus-ai/ramulus/blob/main/scripts/npm/host/README.md).
+[Portable Linux Host](https://github.com/ramulus-ai/ramulus/releases) includes Node for glibc x64 and ARM64. After extraction, run `./ramulus-host` and use `./ramulus-host pair` in a second terminal for the first connection. See the [server guide](https://github.com/ramulus-ai/ramulus/blob/main/scripts/npm/host/README.md).
 
 ## Developer packages
 

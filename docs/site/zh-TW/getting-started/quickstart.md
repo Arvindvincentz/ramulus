@@ -13,15 +13,15 @@ order: 2
 
 ## npm
 
-備妥 Node.js 24.x（最低 24.22.2）和 `tar` 後，執行 [Beta 2 啟動器](https://github.com/ramulus-ai/ramulus/releases/tag/npm-v0.1.0-beta.2) 即可在瀏覽器開啟工作台。
+備妥 Node.js 24.x（最低 24.22.2）和 `tar` 後，執行 [npm 啟動器](https://www.npmjs.com/package/ramulus-ai) 即可在瀏覽器開啟工作台。
 
 ```sh
 npx --yes --ignore-scripts ramulus-ai@beta
 ```
 
-啟動器會沿用已連線的本機 Host，或視需要下載並驗證對應平台的 Host。支援 macOS（arm64 或 x64）、Windows x64 和使用 glibc 的 Linux x64。Host 在前景執行時，請保持終端機開啟。
+啟動器會沿用已連線的本機 Host，或視需要下載並驗證對應平台的 Host。支援 macOS（arm64 或 x64）、Windows x64 和使用 glibc 的 Linux（arm64 或 x64）。Host 在前景執行時，請保持終端機開啟。
 
-**安裝本機 PWA**。在「設定 → 一般」選擇「安裝 Ramulus」，依瀏覽器提示確認。之後請使用相同的瀏覽器設定檔和連接埠。如果 `--help` 列出 `pwa`，也可執行 `ramulus-ai pwa`，確認後啟動背景 Host。Beta 2 預設在前景執行。
+**安裝本機 PWA**。在「設定 → 一般」選擇「安裝 Ramulus」，依瀏覽器提示確認。之後請使用相同的瀏覽器設定檔和連接埠。若要在背景執行，請先按 Ctrl+C 停止前景 Host，再執行 `npx --yes --ignore-scripts ramulus-ai@beta pwa`，核對位址後確認。
 
 在指令末尾加上 `serve` 可只啟動服務。加上 `app .` 可用桌面版開啟目前的資料夾，若尚未安裝則開啟安裝程式。
 
@@ -35,28 +35,28 @@ npx --yes --ignore-scripts ramulus-ai@beta web --pair
 
 在新開啟的本機工作台加入專案資料夾。
 
-- **Beta 2** — 在「裝置配對 → 建立裝置邀請」中確認權限。僅連接本機時，選擇「新增自訂位址」，輸入本機工作台位址（預設 `http://127.0.0.1:14317`）。建立並複製邀請，回到原視窗選擇「配對電腦 → 貼上邀請碼 / 檔案」。
 - 如果「設定 → 一般」有「連接 ramulus.app」，可直接點選，核對所有工作區的存取權限後確認配對。瀏覽器詢問時，請允許存取區域網路。
+- 也可以使用裝置邀請。在「裝置配對 → 建立裝置邀請」中確認權限。僅連接本機時，選擇「新增自訂位址」，輸入本機工作台位址（預設 `http://127.0.0.1:14317`）。建立並複製邀請，回到原視窗選擇「配對電腦 → 貼上邀請碼 / 檔案」。
 
 兩個網址分別儲存登入狀態，選一個安裝即可。使用相同的瀏覽器設定檔時，若原視窗未更新，請重新整理。手機與平板請[配對可連線的 Host](../guides/multi-host-and-relay.md)。
 
 ## 下載桌面版或 Android 版
 
-依作業系統和處理器選擇 [Beta 1 安裝檔](https://github.com/ramulus-ai/ramulus/releases/tag/v0.1.0-beta.1)。桌面版已內含本機 Host 和命令列工具。
+依作業系統和處理器選擇 [安裝檔][desktop]。桌面版已內含本機 Host 和命令列工具。
 
 - macOS · Apple Silicon (arm64) / Intel (x64) · `.dmg`
 - Windows · x64 · `.exe`
 - Linux · x64 · `.AppImage`, `.deb`, `.rpm`
-- Android · 已簽署的 `.apk` · 需與電腦上的 Host 配對
+- [Android][android] · 已簽署的 `.apk` · 需與電腦上的 Host 配對
 
-macOS 版本尚未通過 Apple 公證，Windows 安裝檔尚未簽署，系統可能會阻擋首次啟動。請到 [GitHub Releases](https://github.com/ramulus-ai/ramulus/releases) 查看校驗碼和版本說明。
+未經 Apple 公證的 macOS 版本或未簽署的 Windows 安裝檔可能在首次啟動時遭系統攔截。請在 [GitHub Releases](https://github.com/ramulus-ai/ramulus/releases) 查看對應版本的說明和校驗碼。
 
-## Linux 可攜版 Host · Beta 3
+## Linux 可攜版 Host
 
-在使用 glibc 的伺服器上，依處理器下載壓縮檔與對應的校驗檔。已內含 Node。將兩個檔案放入空目錄，在該目錄執行以下指令。
+使用 glibc 的 Linux 伺服器可下載內含 Node 的[可攜版 Host][linux]。依處理器選擇 `.tar.gz` 壓縮檔和同一版本的 `.sha256` 校驗檔，將兩個檔案放入空目錄後執行下方指令。
 
-- [ARM64 (aarch64)](https://github.com/ramulus-ai/ramulus/releases/download/host-v0.1.0-beta.3/ramulus-ai-host-linux-arm64-gnu-0.1.0-beta.3.tar.gz) · [SHA-256](https://github.com/ramulus-ai/ramulus/releases/download/host-v0.1.0-beta.3/ramulus-ai-host-linux-arm64-gnu-0.1.0-beta.3.tar.gz.sha256)
-- [x64 (x86_64)](https://github.com/ramulus-ai/ramulus/releases/download/host-v0.1.0-beta.3/ramulus-ai-host-linux-x64-gnu-0.1.0-beta.3.tar.gz) · [SHA-256](https://github.com/ramulus-ai/ramulus/releases/download/host-v0.1.0-beta.3/ramulus-ai-host-linux-x64-gnu-0.1.0-beta.3.tar.gz.sha256)
+- [ARM64 (aarch64)][linux-arm64] · `ramulus-ai-host-linux-arm64-gnu-*.tar.gz` · [SHA-256][linux-arm64.sha256]
+- [x64 (x86_64)][linux-x64] · `ramulus-ai-host-linux-x64-gnu-*.tar.gz` · [SHA-256][linux-x64.sha256]
 
 ```sh
 sha256sum -c *.tar.gz.sha256 && tar -xzf ./*.tar.gz && cd ramulus-host && ./ramulus-host
@@ -64,11 +64,19 @@ sha256sum -c *.tar.gz.sha256 && tar -xzf ./*.tar.gz && cd ramulus-host && ./ramu
 
 用下方 SSH 指令轉送 14317 連接埠。首次連線時，在另一個 SSH 終端機進入解壓縮目錄執行 `./ramulus-host pair`，在自己的電腦開啟私密連結。可以略過 npm 步驟。
 
-[伺服器指南](https://github.com/ramulus-ai/ramulus/blob/host-v0.1.0-beta.3/scripts/npm/host/README.md) · [GitHub Releases](https://github.com/ramulus-ai/ramulus/releases/tag/host-v0.1.0-beta.3)
+[伺服器指南](https://github.com/ramulus-ai/ramulus/blob/main/scripts/npm/host/README.md)
+
+[desktop]: https://github.com/ramulus-ai/ramulus/releases
+[android]: https://github.com/ramulus-ai/ramulus/releases
+[linux]: https://github.com/ramulus-ai/ramulus/releases
+[linux-arm64]: https://github.com/ramulus-ai/ramulus/releases
+[linux-arm64.sha256]: https://github.com/ramulus-ai/ramulus/releases
+[linux-x64]: https://github.com/ramulus-ai/ramulus/releases
+[linux-x64.sha256]: https://github.com/ramulus-ai/ramulus/releases
 
 ## 透過 SSH 連線至 Linux
 
-在電腦上將 `user@server` 換成 SSH 目標。登入後，在已安裝上述 Node 和 tar 的 Linux x64 伺服器執行第二個指令。
+在電腦上將 `user@server` 換成 SSH 目標。登入後，在已安裝上述 Node 和 tar 的 Linux（arm64 或 x64） 伺服器執行第二個指令。
 
 ```sh
 ssh -o ExitOnForwardFailure=yes -L 127.0.0.1:14317:127.0.0.1:14317 user@server

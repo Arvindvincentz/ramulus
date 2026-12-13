@@ -13,15 +13,15 @@ Você pode [iniciar um PWA local com npm](#npm), parear um computador em [ramulu
 
 ## npm
 
-Com Node.js 24.x (a partir de 24.22.2) e `tar`, execute o [iniciador da versão beta 2](https://github.com/ramulus-ai/ramulus/releases/tag/npm-v0.1.0-beta.2) para abrir o ambiente de trabalho no navegador.
+Com Node.js 24.x (a partir de 24.22.2) e `tar`, execute o [iniciador do npm](https://www.npmjs.com/package/ramulus-ai) para abrir o ambiente de trabalho no navegador.
 
 ```sh
 npx --yes --ignore-scripts ramulus-ai@beta
 ```
 
-O iniciador reutiliza um Host local conectado ou baixa e verifica a versão para macOS (arm64 ou x64), Windows x64 ou Linux x64 com glibc. Mantenha o terminal aberto enquanto o Host estiver em primeiro plano.
+O iniciador reutiliza um Host local conectado ou baixa e verifica a versão para macOS (arm64 ou x64), Windows x64 ou Linux (arm64 ou x64) com glibc. Mantenha o terminal aberto enquanto o Host estiver em primeiro plano.
 
-**Instale o PWA local.** Selecione **Configurações → Geral → Instalar o Ramulus** e confirme no navegador. Use o mesmo perfil e a mesma porta nas próximas vezes. Se `--help` listar `pwa`, execute `ramulus-ai pwa` para iniciar o Host em segundo plano após a confirmação. A versão Beta 2 é executada em primeiro plano por padrão.
+**Instale o PWA local.** Selecione **Configurações → Geral → Instalar o Ramulus** e confirme no navegador. Use o mesmo perfil e a mesma porta nas próximas vezes. Para executar em segundo plano, pare o Host em primeiro plano com Ctrl+C, execute `npx --yes --ignore-scripts ramulus-ai@beta pwa` e confira o endereço antes de confirmar.
 
 Acrescente `serve` ao fim do comando para iniciar o Host sem abrir o navegador. Use `app .` para abrir a pasta atual no aplicativo para desktop ou iniciar o instalador.
 
@@ -35,28 +35,28 @@ npx --yes --ignore-scripts ramulus-ai@beta web --pair
 
 Adicione a pasta do projeto na janela local.
 
-- **Beta 2** — Confira as permissões em **Pareamento de dispositivos → Criar convite de dispositivo**. No mesmo computador, escolha **Adicionar endereço personalizado** e insira o endereço local da área de trabalho (por padrão, `http://127.0.0.1:14317`). Crie e copie o convite e escolha **Parear um computador → Colar convite / arquivo** na janela original.
 - Se a opção **Conectar ao ramulus.app** aparecer em **Configurações → Geral**, selecione-a, confira o acesso a todos os espaços de trabalho e confirme. Permita o acesso à rede local se solicitado.
+- Confira as permissões em **Pareamento de dispositivos → Criar convite de dispositivo**. No mesmo computador, escolha **Adicionar endereço personalizado** e insira o endereço local da área de trabalho (por padrão, `http://127.0.0.1:14317`). Crie e copie o convite e escolha **Parear um computador → Colar convite / arquivo** na janela original.
 
 Cada endereço mantém sua própria sessão. Basta instalar um deles. No mesmo perfil, atualize a janela original se necessário. Em celulares ou tablets, [pareie um Host acessível](../guides/multi-host-and-relay.md).
 
 ## Baixar para desktop ou Android
 
-Escolha o [instalador da versão beta 1](https://github.com/ramulus-ai/ramulus/releases/tag/v0.1.0-beta.1) para seu sistema e processador. O aplicativo para desktop inclui o Host local e a CLI.
+Escolha o [instalador][desktop] para seu sistema e processador. O aplicativo para desktop inclui o Host local e a CLI.
 
 - macOS · Apple Silicon (arm64) / Intel (x64) · `.dmg`
 - Windows · x64 · `.exe`
 - Linux · x64 · `.AppImage`, `.deb`, `.rpm`
-- Android · arquivo `.apk` assinado · emparelhe o aplicativo com o Host do computador
+- [Android][android] · arquivo `.apk` assinado · emparelhe o aplicativo com o Host do computador
 
-As versões para macOS ainda não passaram pela notarização da Apple, e o instalador para Windows não é assinado. O sistema pode bloquear a primeira execução. Veja as somas de verificação e as notas da versão em [GitHub Releases](https://github.com/ramulus-ai/ramulus/releases).
+O sistema pode bloquear a primeira execução se a versão para macOS não tiver notarização da Apple ou o instalador para Windows não estiver assinado. Veja as somas de verificação e as notas da versão em [GitHub Releases](https://github.com/ramulus-ai/ramulus/releases).
 
-## Host portátil para Linux · Beta 3
+## Host portátil para Linux
 
-Em um servidor com glibc, baixe o arquivo para a sua CPU e a soma de verificação correspondente. O Node está incluído. Execute os comandos em uma pasta nova com apenas esses dois arquivos.
+O [Host portátil][linux] para Linux com glibc inclui o Node. Baixe o `.tar.gz` para sua CPU e o arquivo `.sha256` correspondente da mesma versão em uma pasta vazia.
 
-- [ARM64 (aarch64)](https://github.com/ramulus-ai/ramulus/releases/download/host-v0.1.0-beta.3/ramulus-ai-host-linux-arm64-gnu-0.1.0-beta.3.tar.gz) · [SHA-256](https://github.com/ramulus-ai/ramulus/releases/download/host-v0.1.0-beta.3/ramulus-ai-host-linux-arm64-gnu-0.1.0-beta.3.tar.gz.sha256)
-- [x64 (x86_64)](https://github.com/ramulus-ai/ramulus/releases/download/host-v0.1.0-beta.3/ramulus-ai-host-linux-x64-gnu-0.1.0-beta.3.tar.gz) · [SHA-256](https://github.com/ramulus-ai/ramulus/releases/download/host-v0.1.0-beta.3/ramulus-ai-host-linux-x64-gnu-0.1.0-beta.3.tar.gz.sha256)
+- [ARM64 (aarch64)][linux-arm64] · `ramulus-ai-host-linux-arm64-gnu-*.tar.gz` · [SHA-256][linux-arm64.sha256]
+- [x64 (x86_64)][linux-x64] · `ramulus-ai-host-linux-x64-gnu-*.tar.gz` · [SHA-256][linux-x64.sha256]
 
 ```sh
 sha256sum -c *.tar.gz.sha256 && tar -xzf ./*.tar.gz && cd ramulus-host && ./ramulus-host
@@ -64,11 +64,19 @@ sha256sum -c *.tar.gz.sha256 && tar -xzf ./*.tar.gz && cd ramulus-host && ./ramu
 
 Encaminhe a porta 14317 com o comando SSH abaixo. Na primeira conexão, execute `./ramulus-host pair` na pasta extraída em outra sessão SSH. Abra o link privado no seu computador. Pule as etapas do npm.
 
-[Guia do servidor](https://github.com/ramulus-ai/ramulus/blob/host-v0.1.0-beta.3/scripts/npm/host/README.md) · [GitHub Releases](https://github.com/ramulus-ai/ramulus/releases/tag/host-v0.1.0-beta.3)
+[Guia do servidor](https://github.com/ramulus-ai/ramulus/blob/main/scripts/npm/host/README.md)
+
+[desktop]: https://github.com/ramulus-ai/ramulus/releases
+[android]: https://github.com/ramulus-ai/ramulus/releases
+[linux]: https://github.com/ramulus-ai/ramulus/releases
+[linux-arm64]: https://github.com/ramulus-ai/ramulus/releases
+[linux-arm64.sha256]: https://github.com/ramulus-ai/ramulus/releases
+[linux-x64]: https://github.com/ramulus-ai/ramulus/releases
+[linux-x64.sha256]: https://github.com/ramulus-ai/ramulus/releases
 
 ## Linux via SSH
 
-No computador, substitua `user@server` pelo destino SSH. Depois de se conectar, execute o segundo comando no servidor Linux x64 com Node e tar conforme indicado acima.
+No computador, substitua `user@server` pelo destino SSH. Depois de se conectar, execute o segundo comando no servidor Linux (arm64 ou x64) com Node e tar conforme indicado acima.
 
 ```sh
 ssh -o ExitOnForwardFailure=yes -L 127.0.0.1:14317:127.0.0.1:14317 user@server

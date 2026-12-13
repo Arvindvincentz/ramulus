@@ -13,15 +13,15 @@ Start with [npm and a local PWA](#npm), open [ramulus.app](https://ramulus.app) 
 
 ## npm
 
-With Node.js 24.x (24.22.2 or later) and `tar`, run the [Beta 2 launcher](https://github.com/ramulus-ai/ramulus/releases/tag/npm-v0.1.0-beta.2) to open the Workbench in your browser.
+With Node.js 24.x (24.22.2 or later) and `tar`, run the [npm launcher](https://www.npmjs.com/package/ramulus-ai) to open the Workbench in your browser.
 
 ```sh
 npx --yes --ignore-scripts ramulus-ai@beta
 ```
 
-The launcher reuses a connected local Host or downloads and verifies one for macOS (arm64 or x64), Windows x64 or Linux x64 with glibc. Keep the terminal open while the Host runs in the foreground.
+The launcher reuses a connected local Host or downloads and verifies one for macOS (arm64 or x64), Windows x64 or Linux (arm64 or x64) with glibc. Keep the terminal open while the Host runs in the foreground.
 
-**Install the local PWA.** Choose **Settings → General → Install Ramulus** and confirm in your browser. Use the same browser profile and port next time. If `--help` lists `pwa`, `ramulus-ai pwa` can also start a background Host after confirmation. Beta 2 runs in the foreground by default.
+**Install the local PWA.** Choose **Settings → General → Install Ramulus** and confirm in your browser. Use the same browser profile and port next time. To run in the background, stop the foreground Host with Ctrl+C, run `npx --yes --ignore-scripts ramulus-ai@beta pwa`, check the address and confirm.
 
 Append `serve` to run without a browser. Append `app .` to open the current folder in Desktop or launch its installer.
 
@@ -35,28 +35,28 @@ npx --yes --ignore-scripts ramulus-ai@beta web --pair
 
 The local window is ready to use. Add your project folder there.
 
-- **Beta 2** — Open **Device pairing → Create device invitation** and review permissions. On the same computer, use **Add custom address** with the local Workbench address (default `http://127.0.0.1:14317`). Create and copy the invitation, then choose **Pair a computer → Paste invite / file** in the original window.
 - In builds with **Connect to ramulus.app**, select it under **Settings → General**, review access to all workspaces and confirm pairing. Allow local network access if prompted.
+- To pair by invitation, open **Device pairing → Create device invitation** and review permissions. On the same computer, use **Add custom address** with the local Workbench address (default `http://127.0.0.1:14317`). Create and copy the invitation, then choose **Pair a computer → Paste invite / file** in the original window.
 
 Use one app icon. The two addresses store separate sessions. In the same browser profile, refresh the original window if needed. To use a phone or tablet, [pair it with a reachable Host](../guides/multi-host-and-relay.md).
 
 ## Download Desktop or Android
 
-Choose the [Beta 1 installer](https://github.com/ramulus-ai/ramulus/releases/tag/v0.1.0-beta.1) for your system and processor. Desktop includes the local Host and CLI.
+Choose the [installer][desktop] for your system and processor. Desktop includes the local Host and CLI.
 
 - macOS · Apple Silicon (arm64) / Intel (x64) · `.dmg`
 - Windows · x64 · `.exe`
 - Linux · x64 · `.AppImage`, `.deb`, `.rpm`
-- Android · signed `.apk` · pair with a Host on your computer
+- [Android][android] · signed `.apk` · pair with a Host on your computer
 
-The macOS builds lack Apple notarization and the Windows installer is unsigned. Your system may block first launch. See [GitHub Releases](https://github.com/ramulus-ai/ramulus/releases) for checksums and release notes.
+If a macOS build lacks Apple notarization or a Windows installer is unsigned, the system may block first launch. Check the release notes and checksums on [GitHub Releases](https://github.com/ramulus-ai/ramulus/releases).
 
-## Portable Linux Host · Beta 3
+## Portable Linux Host
 
-On a server with glibc, download the archive for your CPU and its checksum. Node is included. Run the following in a fresh directory containing just those two files.
+For glibc Linux, get the [portable Host][linux] with Node included. Download the `.tar.gz` and its matching `.sha256` file from the same release into an empty directory.
 
-- [ARM64 (aarch64)](https://github.com/ramulus-ai/ramulus/releases/download/host-v0.1.0-beta.3/ramulus-ai-host-linux-arm64-gnu-0.1.0-beta.3.tar.gz) · [SHA-256](https://github.com/ramulus-ai/ramulus/releases/download/host-v0.1.0-beta.3/ramulus-ai-host-linux-arm64-gnu-0.1.0-beta.3.tar.gz.sha256)
-- [x64 (x86_64)](https://github.com/ramulus-ai/ramulus/releases/download/host-v0.1.0-beta.3/ramulus-ai-host-linux-x64-gnu-0.1.0-beta.3.tar.gz) · [SHA-256](https://github.com/ramulus-ai/ramulus/releases/download/host-v0.1.0-beta.3/ramulus-ai-host-linux-x64-gnu-0.1.0-beta.3.tar.gz.sha256)
+- [ARM64 (aarch64)][linux-arm64] · `ramulus-ai-host-linux-arm64-gnu-*.tar.gz` · [SHA-256][linux-arm64.sha256]
+- [x64 (x86_64)][linux-x64] · `ramulus-ai-host-linux-x64-gnu-*.tar.gz` · [SHA-256][linux-x64.sha256]
 
 ```sh
 sha256sum -c *.tar.gz.sha256 && tar -xzf ./*.tar.gz && cd ramulus-host && ./ramulus-host
@@ -64,11 +64,19 @@ sha256sum -c *.tar.gz.sha256 && tar -xzf ./*.tar.gz && cd ramulus-host && ./ramu
 
 Forward port 14317 over SSH as shown below. For the first connection, run `./ramulus-host pair` in the extracted directory in a second SSH session. Open the private link on your computer. Skip the npm steps.
 
-[Server guide](https://github.com/ramulus-ai/ramulus/blob/host-v0.1.0-beta.3/scripts/npm/host/README.md) · [GitHub Releases](https://github.com/ramulus-ai/ramulus/releases/tag/host-v0.1.0-beta.3)
+[Server guide](https://github.com/ramulus-ai/ramulus/blob/main/scripts/npm/host/README.md)
+
+[desktop]: https://github.com/ramulus-ai/ramulus/releases
+[android]: https://github.com/ramulus-ai/ramulus/releases
+[linux]: https://github.com/ramulus-ai/ramulus/releases
+[linux-arm64]: https://github.com/ramulus-ai/ramulus/releases
+[linux-arm64.sha256]: https://github.com/ramulus-ai/ramulus/releases
+[linux-x64]: https://github.com/ramulus-ai/ramulus/releases
+[linux-x64.sha256]: https://github.com/ramulus-ai/ramulus/releases
 
 ## Linux over SSH
 
-Replace `user@server` with your SSH destination on your computer. After connecting, run the second command on a Linux x64 server with Node and tar as described above.
+Replace `user@server` with your SSH destination on your computer. After connecting, run the second command on a Linux (arm64 or x64) server with Node and tar as described above.
 
 ```sh
 ssh -o ExitOnForwardFailure=yes -L 127.0.0.1:14317:127.0.0.1:14317 user@server

@@ -13,15 +13,15 @@ order: 2
 
 ## npm
 
-Установите Node.js 24.x (начиная с 24.22.2) и `tar`, затем выполните команду для [бета-версии 2](https://github.com/ramulus-ai/ramulus/releases/tag/npm-v0.1.0-beta.2), чтобы открыть рабочую среду в браузере.
+Установите Node.js 24.x (начиная с 24.22.2) и `tar`, затем выполните команду для [пакета npm](https://www.npmjs.com/package/ramulus-ai), чтобы открыть рабочую среду в браузере.
 
 ```sh
 npx --yes --ignore-scripts ramulus-ai@beta
 ```
 
-Программа использует уже подключённый локальный Host или загружает и проверяет сборку для macOS (arm64 или x64), Windows x64 или Linux x64 с glibc. Пока Host работает на переднем плане, оставьте терминал открытым.
+Программа использует уже подключённый локальный Host или загружает и проверяет сборку для macOS (arm64 или x64), Windows x64 или Linux (arm64 или x64) с glibc. Пока Host работает на переднем плане, оставьте терминал открытым.
 
-**Установите локальное PWA.** Выберите «Настройки → Общие → Установить Ramulus» и подтвердите установку в браузере. Используйте тот же профиль браузера и порт. Если в `--help` есть `pwa`, команда `ramulus-ai pwa` после подтверждения запустит Host в фоновом режиме. В Beta 2 по умолчанию терминал нужно оставить открытым.
+**Установите локальное PWA.** Выберите «Настройки → Общие → Установить Ramulus» и подтвердите установку в браузере. Используйте тот же профиль браузера и порт. Чтобы перейти в фоновый режим, остановите Host на переднем плане сочетанием Ctrl+C, выполните `npx --yes --ignore-scripts ramulus-ai@beta pwa`, проверьте адрес и подтвердите запуск.
 
 Добавьте `serve` в конце команды, чтобы запустить Host без браузера. С параметром `app .` откроется текущая папка в настольном приложении или запустится установщик.
 
@@ -35,28 +35,28 @@ npx --yes --ignore-scripts ramulus-ai@beta web --pair
 
 В локальном окне добавьте папку проекта.
 
-- **Beta 2** — В разделе «Сопряжение устройств → Создать приглашение для устройства» проверьте права. На том же компьютере выберите «Добавить свой адрес» и введите локальный адрес рабочего окна (по умолчанию `http://127.0.0.1:14317`). Создайте и скопируйте приглашение, затем в исходном окне выберите «Подключить компьютер → Вставить приглашение / файл».
 - Если в разделе «Настройки → Общие» есть пункт «Подключить к ramulus.app», выберите его, проверьте права доступа ко всем рабочим областям и подтвердите сопряжение. При запросе разрешите доступ к локальной сети.
+- В разделе «Сопряжение устройств → Создать приглашение для устройства» проверьте права. На том же компьютере выберите «Добавить свой адрес» и введите локальный адрес рабочего окна (по умолчанию `http://127.0.0.1:14317`). Создайте и скопируйте приглашение, затем в исходном окне выберите «Подключить компьютер → Вставить приглашение / файл».
 
 Для каждого адреса сохраняется отдельный сеанс. Достаточно установить одно приложение. При необходимости обновите исходное окно в том же профиле браузера. На телефоне или планшете [подключитесь к доступному Host](../guides/multi-host-and-relay.md).
 
 ## Скачать приложение для компьютера или Android
 
-Выберите [установщик бета-версии 1](https://github.com/ramulus-ai/ramulus/releases/tag/v0.1.0-beta.1) для своей системы и процессора. В приложение для компьютера уже входят локальный Host и CLI.
+Выберите [установщик][desktop] для своей системы и процессора. В приложение для компьютера уже входят локальный Host и CLI.
 
 - macOS · Apple Silicon (arm64) / Intel (x64) · `.dmg`
 - Windows · x64 · `.exe`
 - Linux · x64 · `.AppImage`, `.deb`, `.rpm`
-- Android · подписанный файл `.apk` · подключите приложение к Host на компьютере
+- [Android][android] · подписанный файл `.apk` · подключите приложение к Host на компьютере
 
-Сборки для macOS ещё не прошли нотариализацию Apple, а установщик для Windows не подписан. Система может заблокировать первый запуск. Контрольные суммы и описание версий доступны на [GitHub Releases](https://github.com/ramulus-ai/ramulus/releases).
+Система может заблокировать первый запуск, если сборка для macOS не прошла нотариализацию Apple или установщик Windows не подписан. Контрольные суммы и примечания к выпуску доступны на [GitHub Releases](https://github.com/ramulus-ai/ramulus/releases).
 
-## Переносной Host для Linux · Beta 3
+## Переносной Host для Linux
 
-На сервере с glibc загрузите архив для вашего процессора и файл контрольной суммы. Node уже включён. Выполните команды в новом каталоге только с этими двумя файлами.
+Для Linux с glibc доступен [переносной Host][linux] со встроенным Node. Загрузите в пустой каталог `.tar.gz` для вашей архитектуры и соответствующий файл `.sha256` из того же выпуска.
 
-- [ARM64 (aarch64)](https://github.com/ramulus-ai/ramulus/releases/download/host-v0.1.0-beta.3/ramulus-ai-host-linux-arm64-gnu-0.1.0-beta.3.tar.gz) · [SHA-256](https://github.com/ramulus-ai/ramulus/releases/download/host-v0.1.0-beta.3/ramulus-ai-host-linux-arm64-gnu-0.1.0-beta.3.tar.gz.sha256)
-- [x64 (x86_64)](https://github.com/ramulus-ai/ramulus/releases/download/host-v0.1.0-beta.3/ramulus-ai-host-linux-x64-gnu-0.1.0-beta.3.tar.gz) · [SHA-256](https://github.com/ramulus-ai/ramulus/releases/download/host-v0.1.0-beta.3/ramulus-ai-host-linux-x64-gnu-0.1.0-beta.3.tar.gz.sha256)
+- [ARM64 (aarch64)][linux-arm64] · `ramulus-ai-host-linux-arm64-gnu-*.tar.gz` · [SHA-256][linux-arm64.sha256]
+- [x64 (x86_64)][linux-x64] · `ramulus-ai-host-linux-x64-gnu-*.tar.gz` · [SHA-256][linux-x64.sha256]
 
 ```sh
 sha256sum -c *.tar.gz.sha256 && tar -xzf ./*.tar.gz && cd ramulus-host && ./ramulus-host
@@ -64,11 +64,19 @@ sha256sum -c *.tar.gz.sha256 && tar -xzf ./*.tar.gz && cd ramulus-host && ./ramu
 
 Пробросьте порт 14317 командой SSH ниже. При первом подключении откройте второй сеанс SSH и выполните `./ramulus-host pair` в распакованной папке. Откройте личную ссылку на своём компьютере. Шаги npm можно пропустить.
 
-[Руководство по серверу](https://github.com/ramulus-ai/ramulus/blob/host-v0.1.0-beta.3/scripts/npm/host/README.md) · [GitHub Releases](https://github.com/ramulus-ai/ramulus/releases/tag/host-v0.1.0-beta.3)
+[Руководство по серверу](https://github.com/ramulus-ai/ramulus/blob/main/scripts/npm/host/README.md)
+
+[desktop]: https://github.com/ramulus-ai/ramulus/releases
+[android]: https://github.com/ramulus-ai/ramulus/releases
+[linux]: https://github.com/ramulus-ai/ramulus/releases
+[linux-arm64]: https://github.com/ramulus-ai/ramulus/releases
+[linux-arm64.sha256]: https://github.com/ramulus-ai/ramulus/releases
+[linux-x64]: https://github.com/ramulus-ai/ramulus/releases
+[linux-x64.sha256]: https://github.com/ramulus-ai/ramulus/releases
 
 ## Linux через SSH
 
-На своём компьютере замените `user@server` адресом SSH. После подключения выполните вторую команду на сервере Linux x64 с указанными выше Node и tar.
+На своём компьютере замените `user@server` адресом SSH. После подключения выполните вторую команду на сервере Linux (arm64 или x64) с указанными выше Node и tar.
 
 ```sh
 ssh -o ExitOnForwardFailure=yes -L 127.0.0.1:14317:127.0.0.1:14317 user@server

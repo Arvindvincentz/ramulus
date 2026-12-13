@@ -10,7 +10,7 @@ Start a task on your laptop, review the changes on your tablet, and approve the 
 
 - **npm + local PWA** — Run the command below to open the local Workbench. Choose **Settings → General → Install Ramulus** and confirm in the browser to launch it from its own icon.
 - **[ramulus.app](https://ramulus.app) + npm** — Open the web app or install its PWA first. Then [start and connect this computer with npm](scripts/npm/README.md#connect-this-computer-from-ramulusapp). If Ramulus is already running, choose **Pair a computer** and use its invitation.
-- **[Download Desktop or Android](https://github.com/ramulus-ai/ramulus/releases/tag/v0.1.0-beta.1)** — Desktop includes the Host and CLI. Android pairs with your computer.
+- **[Download Desktop or Android](https://github.com/ramulus-ai/ramulus/releases)** — Desktop includes the Host and CLI. Android pairs with your computer.
 
 Run this on a computer with Node.js 24.x (24.22.2 or later) and `tar`.
 
@@ -20,7 +20,7 @@ npx --yes --ignore-scripts ramulus-ai@beta
 
 Keep the terminal open while the Host runs in the foreground. Projects, terminals and Agents run on your computer.
 
-[PWA and background setup](scripts/npm/README.md#install-the-workbench-as-a-pwa) · [Headless Linux](https://github.com/ramulus-ai/ramulus/releases/tag/host-v0.1.0-beta.3) · [Run from source](#develop-locally) · [Browser demo](https://ramulus.app/?demo=1)
+[PWA and background setup](scripts/npm/README.md#install-the-workbench-as-a-pwa) · [Headless Linux](https://github.com/ramulus-ai/ramulus/releases) · [Run from source](#develop-locally) · [Browser demo](https://ramulus.app/?demo=1)
 
 <p>
   <picture>

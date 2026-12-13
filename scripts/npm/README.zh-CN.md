@@ -2,7 +2,7 @@
 
 # 通过 npm 使用 Ramulus
 
-准备好 Node.js 24.x（最低 24.22.2）和 `tar`，运行 [npm 上的 Ramulus](https://www.npmjs.com/package/ramulus-ai/v/0.1.0-beta.2) 即可在浏览器中打开本地工作台。请保留 `@beta` 标签。名为 `ramulus` 的包属于其他项目。想先查看可用命令，可以在末尾加上 `--help`。
+准备好 Node.js 24.x（最低 24.22.2）和 `tar`，运行 [npm 上的 Ramulus](https://www.npmjs.com/package/ramulus-ai) 即可在浏览器中打开本地工作台。请保留 `@beta` 标签。名为 `ramulus` 的包属于其他项目。想先查看可用命令，可以在末尾加上 `--help`。
 
 ```sh
 npx --yes --ignore-scripts ramulus-ai@beta
@@ -12,14 +12,14 @@ npx --yes --ignore-scripts ramulus-ai@beta
 
 ## 把工作台安装为 PWA
 
-安装后，工作台在独立窗口中打开，项目、终端和 Agent 在本地 Host 上运行，也能使用 CLI。需要原生托盘、内嵌浏览器或电脑控制时，可另装[桌面版](https://github.com/ramulus-ai/ramulus/releases/tag/v0.1.0-beta.1)。
+安装后，工作台在独立窗口中打开，项目、终端和 Agent 在本地 Host 上运行，也能使用 CLI。需要原生托盘、内嵌浏览器或电脑控制时，可另装[桌面版](https://github.com/ramulus-ai/ramulus/releases)。
 
-**已发布的 Beta 2** 可运行 `npx --yes --ignore-scripts ramulus-ai@beta`，在工作台选择「设置 → 通用 → 安装 Ramulus」，按浏览器提示确认。前台 Host 需要保留终端。要改为后台运行，先按 Ctrl+C 结束前台进程，使用上文的全局命令运行 `ramulus-ai service install`，核对目标，把返回的编号代入 `ramulus-ai service apply ID`。服务就绪后运行 `ramulus-ai --port 14317 web`。
+在工作台选择「设置 → 通用 → 安装 Ramulus」，按浏览器提示确认。Host 在前台运行时，请保持终端开启。
 
-**当启动器的 `--help` 列出 `pwa` 时**，可在本机终端运行以下命令。使用 npx 时，在对应版本的启动命令末尾加上 `pwa` 即可。Beta 2 尚未包含此子命令。
+要在后台运行，先按 Ctrl+C 停止前台 Host，再执行下方命令。已全局安装启动器时，也可运行 `ramulus-ai pwa`。
 
 ```sh
-ramulus-ai pwa
+npx --yes --ignore-scripts ramulus-ai@beta pwa
 ```
 
 1. 核对 Host 目录和地址，输入 `y` 启动后台 Host，直接回车可取消。启动器会复用已验证的独立 Host，保留桌面版的运行状态。如果提示正在复用前台 Host，请保留其终端，或停止前台进程后重新执行命令。
@@ -40,16 +40,16 @@ npx --yes --ignore-scripts ramulus-ai@beta web --pair
 
 浏览器会打开本机工作台。请保留前台服务的终端，首次使用可先在本机添加项目文件夹。
 
-- **已发布的 Beta 2** 可直接使用本机工作台或安装本地 PWA。要连接原来的网页，在「设备配对 → 生成设备邀请」中核对权限。只连接本机时，选择「添加自定义地址」，填入本机工作台地址（默认 `http://127.0.0.1:14317`）。生成并复制邀请，回到原窗口选择「配对电脑 → 粘贴邀请码 / 文件」。
-- **支持「连接 ramulus.app」的新版工作台** 会在「设置 → 通用」提供这项操作。确认后，浏览器打开一次性邀请。核对电脑和权限，再确认配对。授权允许读取和操作所有当前及未来工作区，包括运行 Agent 和终端。可以在本机「设备配对」中撤销。
+- 如果「设置 → 通用」中有「连接 ramulus.app」，点击该选项。确认后，浏览器打开一次性邀请。核对电脑和权限，再确认配对。授权允许读取和操作所有当前及未来工作区，包括运行 Agent 和终端。可以在本机「设备配对」中撤销。
+- 也可以使用设备邀请。在「设备配对 → 生成设备邀请」中核对权限。只连接本机时，选择「添加自定义地址」，填入本机工作台地址（默认 `http://127.0.0.1:14317`）。生成并复制邀请，回到原窗口选择「配对电脑 → 粘贴邀请码 / 文件」。
 
-新版快捷连接仅适用于同一台电脑。请在同一浏览器资料中操作，允许浏览器访问本机网络。若原窗口未更新，可刷新或留在完成配对的窗口。本机地址与 ramulus.app 各自保存登录状态，选一个安装即可。其他设备请使用可达的局域网、Tailscale 或 Relay 邀请。
+快捷连接仅适用于同一台电脑。请在同一浏览器资料中操作，允许浏览器访问本机网络。若原窗口未更新，可刷新或留在完成配对的窗口。本机地址与 ramulus.app 各自保存登录状态，选一个安装即可。其他设备请使用可达的局域网、Tailscale 或 Relay 邀请。
 
 ## 命令与运行环境
 
 在本机运行 `ramulus-ai web` 打开工作台。在服务器上运行 `ramulus-ai --port 14317 serve` 启动独立 Host。迁移旧服务时先停止旧进程，保留原端口和数据目录。没有 Node 的 Linux 机器可选用[便携包](#通过-ssh-连接-linux)。
 
-独立 Host 支持搭载 Apple 芯片或 Intel 处理器的 Mac、Windows x64 和使用 glibc 的 Linux x64。若无法访问 npm 注册表，可从 [GitHub 下载 Beta 2 压缩包](https://github.com/ramulus-ai/ramulus/releases/tag/npm-v0.1.0-beta.2)，对照 `SHA256SUMS` 核对 SHA-256 后运行 `npm install -g --ignore-scripts ./ramulus-ai-0.1.0-beta.2.tgz`。
+独立 Host 支持搭载 Apple 芯片或 Intel 处理器的 Mac、Windows x64 和使用 glibc 的 Linux（ARM64 或 x64）。若无法访问 npm 注册表，可从 [GitHub Releases](https://github.com/ramulus-ai/ramulus/releases) 的 `npm-v` 发行版下载 `ramulus-ai-<版本号>.tgz`。对照同一版本的 `SHA256SUMS` 核对 SHA-256，再把 `FILE` 替换为实际文件名，运行 `npm install -g --ignore-scripts ./FILE`。
 
 | 命令 | 功能 |
 | --- | --- |
@@ -69,13 +69,13 @@ npx --yes --ignore-scripts ramulus-ai@beta web --pair
 
 启动器按需获取对应的发行文件，校验大小与 SHA-256 后缓存到 `~/.ramulus-ai`。离线使用时，可将匹配的发行文件放到同一个绝对目录，用 `RAMULUS_NPM_OFFLINE_DIR` 指向该目录。可通过 `RAMULUS_NPM_CACHE` 更改私有缓存路径。解压需要系统 tar。卸载 npm 命令会保留用户数据和运行缓存。请先停止服务再清理其运行文件，升级前备份数据。
 
-在 Beta 2 中，独立 Host 尚未启动时，`doctor` 可能提示 `runtime_missing`。运行 `ramulus-ai serve` 即可按需获取并启动。若你曾主动停止后台服务，请运行 `ramulus-ai service start` 核对启动操作。
+如果 `doctor` 提示 `runtime_missing`，请检查独立 Host 是否已经启动。运行 `ramulus-ai serve` 即可按需获取并启动。若你曾主动停止后台服务，请运行 `ramulus-ai service start` 核对启动操作。
 
-桌面下载使用入口包内已核对的指定版本。请查看[发行说明](https://github.com/ramulus-ai/ramulus/releases/tag/v0.1.0-beta.1)了解平台限制，包括 Apple 公证与 Windows 签名缺失。
+桌面下载使用入口包内已核对的指定版本。请查看[发行说明](https://github.com/ramulus-ai/ramulus/releases)了解平台限制，包括 Apple 公证与 Windows 签名状态。
 
 ## 通过 SSH 连接 Linux
 
-在自己的电脑上将 `user@server` 换成 SSH 目标。登录后在服务器运行第二条命令。以下命令适用于已安装上述 Node 和 tar 的 Linux x64 云服务器。
+在自己的电脑上将 `user@server` 换成 SSH 目标。登录后在服务器运行第二条命令。以下命令适用于使用 glibc 且已安装上述 Node 和 tar 的 Linux 云服务器（ARM64 或 x64）。
 
 ```sh
 ssh -o ExitOnForwardFailure=yes -L 127.0.0.1:14317:127.0.0.1:14317 user@server
@@ -93,7 +93,7 @@ npx --yes --ignore-scripts ramulus-ai@beta --port 14317 host pair
 
 保持隧道开启，无需放行公网端口。之后用同一浏览器访问 <http://127.0.0.1:14317>。保持前台服务运行，按 Ctrl+C 停止。
 
-[Linux 便携版 Beta 3](https://github.com/ramulus-ai/ramulus/releases/tag/host-v0.1.0-beta.3) 支持 glibc x64 和 ARM64，内置 Node。解压后运行 `./ramulus-host`，首次连接时在另一终端运行 `./ramulus-host pair`。上方 npm Beta 2 的 Linux 包仍只支持 x64。详见[服务器指南](https://github.com/ramulus-ai/ramulus/blob/main/scripts/npm/host/README.zh-CN.md)。
+[Linux 便携版 Host](https://github.com/ramulus-ai/ramulus/releases) 支持 glibc x64 和 ARM64，内置 Node。解压后运行 `./ramulus-host`，首次连接时在另一终端运行 `./ramulus-host pair`。详见[服务器指南](https://github.com/ramulus-ai/ramulus/blob/main/scripts/npm/host/README.zh-CN.md)。
 
 ## 开发者工具
 

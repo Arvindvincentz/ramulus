@@ -10,7 +10,7 @@
 
 - **npm + 本地 PWA**。在电脑上运行下方命令，浏览器会打开本机工作台。在「设置 → 通用」选择「安装 Ramulus」，确认后就能从应用图标打开。
 - **[ramulus.app](https://ramulus.app) + npm**。打开网页版或先安装 PWA，再[用 npm 启动并连接这台电脑](scripts/npm/README.zh-CN.md#从-ramulusapp-连接本机)。如果电脑上已运行 Ramulus，选择「配对电脑」并使用邀请即可。
-- **下载 [桌面版或 Android 版](https://github.com/ramulus-ai/ramulus/releases/tag/v0.1.0-beta.1)**。桌面版自带 Host 和 CLI，Android 版与电脑配对。
+- **下载 [桌面版或 Android 版](https://github.com/ramulus-ai/ramulus/releases)**。桌面版自带 Host 和 CLI，Android 版与电脑配对。
 
 在装有 Node.js 24.x（最低 24.22.2）和 `tar` 的电脑上运行
 
@@ -20,7 +20,7 @@ npx --yes --ignore-scripts ramulus-ai@beta
 
 前台运行时请保留终端。项目、终端和 Agent 都在你的电脑上运行。
 
-[安装 PWA 与后台运行](scripts/npm/README.zh-CN.md#把工作台安装为-pwa) · [无头 Linux](https://github.com/ramulus-ai/ramulus/releases/tag/host-v0.1.0-beta.3) · [从源码启动](#本地开发) · [在线演示](https://ramulus.app/?demo=1)
+[安装 PWA 与后台运行](scripts/npm/README.zh-CN.md#把工作台安装为-pwa) · [无头 Linux](https://github.com/ramulus-ai/ramulus/releases) · [从源码启动](#本地开发) · [在线演示](https://ramulus.app/?demo=1)
 
 <p>
   <picture>

@@ -13,15 +13,15 @@ order: 2
 
 ## npm
 
-Node.js 24.x（24.22.2 以降）と `tar` を用意し、[Beta 2 ランチャー](https://github.com/ramulus-ai/ramulus/releases/tag/npm-v0.1.0-beta.2) を実行すると、ブラウザーでワークベンチが開きます。
+Node.js 24.x（24.22.2 以降）と `tar` を用意し、[npm ランチャー](https://www.npmjs.com/package/ramulus-ai) を実行すると、ブラウザーでワークベンチが開きます。
 
 ```sh
 npx --yes --ignore-scripts ramulus-ai@beta
 ```
 
-接続済みのローカル Host があれば再利用し、なければ対応する Host をダウンロードして検証します。対応環境は macOS（arm64 または x64）、Windows x64、glibc 版 Linux x64 です。Host がフォアグラウンドで動作している間は、ターミナルを開いたままにしてください。
+接続済みのローカル Host があれば再利用し、なければ対応する Host をダウンロードして検証します。対応環境は macOS（arm64 または x64）、Windows x64、glibc 版 Linux（arm64 または x64） です。Host がフォアグラウンドで動作している間は、ターミナルを開いたままにしてください。
 
-**ローカル PWA のインストール**。「設定 → 一般 → Ramulus をインストール」を選び、ブラウザーで確認します。次回も同じブラウザープロファイルとポートを使用してください。`--help` に `pwa` が表示される場合は `ramulus-ai pwa` で確認後にバックグラウンド Host を起動できます。Beta 2 の既定はフォアグラウンドです。
+**ローカル PWA のインストール**。「設定 → 一般 → Ramulus をインストール」を選び、ブラウザーで確認します。次回も同じブラウザープロファイルとポートを使用してください。バックグラウンドで実行するには、Ctrl+C でフォアグラウンドの Host を停止し、`npx --yes --ignore-scripts ramulus-ai@beta pwa` を実行して、表示されたアドレスを確認してから承認します。
 
 コマンドの末尾に `serve` を付けると、ブラウザーを開かずに起動します。`app .` を付けるとデスクトップ版で現在のフォルダーを開き、未インストールの場合はインストーラーを起動します。
 
@@ -35,28 +35,28 @@ npx --yes --ignore-scripts ramulus-ai@beta web --pair
 
 開いたローカルのワークベンチでプロジェクトフォルダーを追加します。
 
-- **Beta 2** — 「デバイスのペアリング → デバイス招待を作成」で権限を確認します。同じパソコンの場合は「カスタムアドレスを追加」でローカルのワークベンチのアドレス（既定は `http://127.0.0.1:14317`）を入力します。招待を作成してコピーし、元の画面で「パソコンをペアリング → 招待 / ファイルを貼り付け」を選択します。
 - 「設定 → 一般」に「ramulus.app に接続」があれば、それを選んで全ワークスペースの権限を確認し、ペアリングを承認します。必要に応じてローカルネットワークへのアクセスを許可します。
+- 招待でペアリングするには、「デバイスのペアリング → デバイス招待を作成」で権限を確認します。同じパソコンの場合は「カスタムアドレスを追加」でローカルのワークベンチのアドレス（既定は `http://127.0.0.1:14317`）を入力します。招待を作成してコピーし、元の画面で「パソコンをペアリング → 招待 / ファイルを貼り付け」を選択します。
 
 アドレスごとにセッションが異なるため、インストールは一方で十分です。同じブラウザープロファイルで元の画面を必要に応じて再読み込みします。スマートフォンやタブレットでは[接続可能な Host とペアリング](../guides/multi-host-and-relay.md)します。
 
 ## デスクトップ版または Android 版をダウンロード
 
-OS とプロセッサに合う [Beta 1 のインストーラー](https://github.com/ramulus-ai/ramulus/releases/tag/v0.1.0-beta.1) を選んでください。デスクトップ版にはローカル Host と CLI が含まれています。
+OS とプロセッサに合う [インストーラー][desktop] を選んでください。デスクトップ版にはローカル Host と CLI が含まれています。
 
 - macOS · Apple Silicon (arm64) / Intel (x64) · `.dmg`
 - Windows · x64 · `.exe`
 - Linux · x64 · `.AppImage`, `.deb`, `.rpm`
-- Android · 署名済みの `.apk` · パソコン上の Host とペアリング
+- [Android][android] · 署名済みの `.apk` · パソコン上の Host とペアリング
 
-macOS 版は Apple の公証を受けておらず、Windows 版のインストーラーは未署名です。初回起動時に OS が実行をブロックする場合があります。チェックサムとリリースノートは [GitHub Releases](https://github.com/ramulus-ai/ramulus/releases) にあります。
+Apple の公証がない macOS 版や未署名の Windows インストーラーは、初回起動時にブロックされる場合があります。チェックサムとリリースノートは [GitHub Releases](https://github.com/ramulus-ai/ramulus/releases) にあります。
 
-## Linux ポータブル版 Host · Beta 3
+## Linux ポータブル版 Host
 
-glibc を使うサーバーで、CPU に合ったアーカイブとチェックサムをダウンロードします。Node は同梱されています。この 2 ファイルだけを置いた新しいディレクトリで実行してください。
+glibc を使う Linux サーバーでは Node 同梱の[ポータブル版 Host][linux] を利用できます。CPU に合う `.tar.gz` と対応する `.sha256` を同じリリースから空のディレクトリにダウンロードし、以下を実行します。
 
-- [ARM64 (aarch64)](https://github.com/ramulus-ai/ramulus/releases/download/host-v0.1.0-beta.3/ramulus-ai-host-linux-arm64-gnu-0.1.0-beta.3.tar.gz) · [SHA-256](https://github.com/ramulus-ai/ramulus/releases/download/host-v0.1.0-beta.3/ramulus-ai-host-linux-arm64-gnu-0.1.0-beta.3.tar.gz.sha256)
-- [x64 (x86_64)](https://github.com/ramulus-ai/ramulus/releases/download/host-v0.1.0-beta.3/ramulus-ai-host-linux-x64-gnu-0.1.0-beta.3.tar.gz) · [SHA-256](https://github.com/ramulus-ai/ramulus/releases/download/host-v0.1.0-beta.3/ramulus-ai-host-linux-x64-gnu-0.1.0-beta.3.tar.gz.sha256)
+- [ARM64 (aarch64)][linux-arm64] · `ramulus-ai-host-linux-arm64-gnu-*.tar.gz` · [SHA-256][linux-arm64.sha256]
+- [x64 (x86_64)][linux-x64] · `ramulus-ai-host-linux-x64-gnu-*.tar.gz` · [SHA-256][linux-x64.sha256]
 
 ```sh
 sha256sum -c *.tar.gz.sha256 && tar -xzf ./*.tar.gz && cd ramulus-host && ./ramulus-host
@@ -64,11 +64,19 @@ sha256sum -c *.tar.gz.sha256 && tar -xzf ./*.tar.gz && cd ramulus-host && ./ramu
 
 下の SSH コマンドでポート 14317 を転送します。初回のみ別の SSH セッションで展開先に移動し、`./ramulus-host pair` を実行します。手元のパソコンで非公開リンクを開きます。npm の手順は不要です。
 
-[サーバーガイド](https://github.com/ramulus-ai/ramulus/blob/host-v0.1.0-beta.3/scripts/npm/host/README.md) · [GitHub Releases](https://github.com/ramulus-ai/ramulus/releases/tag/host-v0.1.0-beta.3)
+[サーバーガイド](https://github.com/ramulus-ai/ramulus/blob/main/scripts/npm/host/README.md)
+
+[desktop]: https://github.com/ramulus-ai/ramulus/releases
+[android]: https://github.com/ramulus-ai/ramulus/releases
+[linux]: https://github.com/ramulus-ai/ramulus/releases
+[linux-arm64]: https://github.com/ramulus-ai/ramulus/releases
+[linux-arm64.sha256]: https://github.com/ramulus-ai/ramulus/releases
+[linux-x64]: https://github.com/ramulus-ai/ramulus/releases
+[linux-x64.sha256]: https://github.com/ramulus-ai/ramulus/releases
 
 ## SSH 経由で Linux に接続
 
-手元の端末で `user@server` を SSH の接続先に置き換えます。接続後、上記の Node と tar が入った Linux x64 サーバーで 2 行目を実行します。
+手元の端末で `user@server` を SSH の接続先に置き換えます。接続後、上記の Node と tar が入った Linux（arm64 または x64） サーバーで 2 行目を実行します。
 
 ```sh
 ssh -o ExitOnForwardFailure=yes -L 127.0.0.1:14317:127.0.0.1:14317 user@server
