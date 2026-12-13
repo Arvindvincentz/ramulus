@@ -140,6 +140,7 @@ it("recovers reviewed operations against a real managed Host and verifies instan
     const [exitCode] = await once(replacement, "close");
     expect(exitCode).toBe(1);
     expect(startupError).toContain("Host identity does not match the reviewed local service");
+    expect(existsSync(join(wrongHome, "host", "host.db"))).toBe(false);
     expect(existsSync(join(wrongHome, "host", "token"))).toBe(false);
     expect(existsSync(wrongWorkspace)).toBe(false);
   } finally {

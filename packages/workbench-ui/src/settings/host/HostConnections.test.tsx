@@ -245,12 +245,12 @@ describe("HostConnections Fleet Cards, Detail Sheet & per-Host concurrency", () 
       </Harness>,
     );
 
-    // Displays alias + canonical subtitle, measured RTTs, and zero raw <select> elements
+    // Keep the list focused on machine identity. Route measurements belong in details.
     expect(container.querySelector("select")).toBeNull();
     expect(screen.getByText("Studio Pro")).toBeTruthy();
     expect(screen.getByText("Mac Studio")).toBeTruthy();
-    expect(screen.getByText("42ms")).toBeTruthy();
-    expect(screen.getByText("185ms")).toBeTruthy();
+    expect(screen.queryByText("42ms")).toBeNull();
+    expect(screen.queryByText("185ms")).toBeNull();
 
     // Per-Host concurrency lock: clicking Disconnect on Host A disables ONLY Host A's button; Host B stays clickable!
     const disconnectButtons = screen.getAllByRole("button", { name: /^Disconnect$/i });
@@ -275,6 +275,7 @@ describe("HostConnections Fleet Cards, Detail Sheet & per-Host concurrency", () 
     fireEvent.click(screen.getAllByRole("button", { name: "Inspect Studio Pro" })[0]!);
     const sheet = await screen.findByRole("dialog", { name: "Studio Pro" });
     expect(sheet.classList.contains("set-sheet")).toBe(true);
+    expect(sheet.textContent).toContain("42ms");
 
     // Uses segmented control (.seg) for route mode and switches to Relay
     const seg = sheet.querySelector("fieldset.seg");

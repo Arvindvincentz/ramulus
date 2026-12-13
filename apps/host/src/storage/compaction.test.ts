@@ -102,7 +102,7 @@ describe("Host SQLite storage compaction, dynamic mmap, and backup retention", (
     expect(resolveSqliteMmapBytes(64 * GiB)).toBe(512 * MiB);
   });
 
-  it("prunes aged pre-migration backups while keeping fresh ones", () => {
+  it("retains unowned backup files even during explicit cleanup", async () => {
     const dir = makeTempDir("ramulus-bak-prune-");
     const oldBak = join(dir, "host.db.pre-v26.bak");
     const freshBak = join(dir, "host.db.pre-v27.bak");
@@ -115,14 +115,10 @@ describe("Host SQLite storage compaction, dynamic mmap, and backup retention", (
     const tenDaysAgo = new Date(now - 10 * 24 * 60 * 60_000);
     utimesSync(oldBak, tenDaysAgo, tenDaysAgo);
 
-    const res = pruneAgedPreMigrationBackups(dir, "host.db", { maxAgeMs: 7 * 24 * 60 * 60_000, now });
-    expect(res.removed).toEqual([oldBak]);
-    expect(res.bytesFreed).toBe(1024);
-
-    // Explicit maxAgeMs: 0 removes remaining pre-migration backups without touching unrelated files.
-    const all = pruneAgedPreMigrationBackups(dir, "host.db", { maxAgeMs: 0, now });
-    expect(all.removed).toEqual([freshBak]);
-    expect(all.bytesFreed).toBe(2048);
+    const res = await pruneAgedPreMigrationBackups(dir, join(dir, "host.db"), { maxAgeMs: 7 * 24 * 60 * 60_000, now });
+    expect(res.removed).toEqual([]);
+    const all = await pruneAgedPreMigrationBackups(dir, join(dir, "host.db"), { maxAgeMs: 0, now });
+    expect(all.removed).toEqual([]);
   });
 
   it("compacts legacy diffs, redundant edit input, and oversized inline output in bounded batches", () => {
@@ -172,7 +168,7 @@ describe("Host SQLite storage compaction, dynamic mmap, and backup retention", (
     }
   });
 
-  it("refuses offline compaction when instance.lease is held, supports read-only dry-run, and vacuums + enables incremental auto_vacuum offline", () => {
+  it("refuses offline compaction when instance.lease is held, supports read-only dry-run, and vacuums + enables incremental auto_vacuum offline", async () => {
     const dir = makeTempDir("ramulus-offline-compact-");
     const dbPath = join(dir, "host.db");
 
@@ -193,19 +189,19 @@ describe("Host SQLite storage compaction, dynamic mmap, and backup retention", (
     // Hold live Host lease -> offline compaction must refuse cleanly, while dry-run succeeds read-only.
     const release = acquireServiceLease(join(dir, "instance.lease"), "Test Host");
     try {
-      expect(() => compactHostDatabase(dbPath, { dataDir: dir })).toThrow(/while Ramulus Host is running/i);
-      const dry = compactHostDatabase(dbPath, { dataDir: dir, dryRun: true, pruneBackups: true });
+      await expect(compactHostDatabase(dbPath, { dataDir: dir })).rejects.toThrow(/while Ramulus Host is running/i);
+      const dry = await compactHostDatabase(dbPath, { dataDir: dir, dryRun: true, pruneBackups: true });
       expect(dry.dryRun).toBe(true);
       expect(dry.rowsCompacted).toBe(4);
       expect(dry.itemBytesSaved).toBeGreaterThan(200_000);
       expect(dry.freelistBytesBefore).toBeGreaterThan(0);
-      expect(dry.backupsPruned).toBe(1);
+      expect(dry.backupsPruned).toBe(0);
     } finally {
       release();
     }
 
-    // With Host stopped (lease free), real compaction shrinks file, enables auto_vacuum=2, zeroes freelist, and prunes backup.
-    const result = compactHostDatabase(dbPath, { dataDir: dir, pruneBackups: true });
+    // With Host stopped (lease free), real compaction shrinks file, enables auto_vacuum=2, zeroes freelist, and preserves unowned files.
+    const result = await compactHostDatabase(dbPath, { dataDir: dir, pruneBackups: true });
     expect(result.dryRun).toBe(false);
     expect(result.integrityOk).toBe(true);
     expect(result.rowsCompacted).toBe(4);
@@ -214,7 +210,7 @@ describe("Host SQLite storage compaction, dynamic mmap, and backup retention", (
     expect(result.freelistAfter).toBe(0);
     expect(result.bytesAfter).toBeLessThan(result.bytesBefore * 0.5);
     expect(result.bytesSaved).toBeGreaterThan(200_000);
-    expect(result.backupsPruned).toBe(1);
-    expect(result.backupsBytesFreed).toBe(8192);
+    expect(result.backupsPruned).toBe(0);
+    expect(result.backupsBytesFreed).toBe(0);
   });
 });

@@ -281,7 +281,8 @@ const createFixtureLocalHost = (
       : null;
   let dismissedRevision: string | null = null;
   const failedRevision = mode === "auto_failed" ? "sha256:9f2a4c71" : null;
-  let downMode: "crashed" | "blocked" | null = mode === "crashed" ? "crashed" : mode === "blocked" ? "blocked" : null;
+  let downMode =
+    mode === "crashed" || mode === "blocked" || mode === "storage_full" || mode === "pending" ? mode : null;
   const downListeners = new Set<() => void>();
   const setRecovered = () => {
     if (!downMode) return;
@@ -338,7 +339,7 @@ const createFixtureLocalHost = (
         },
       };
     }
-    if (mode === "pending") {
+    if (downMode === "pending") {
       return {
         state: "starting",
         startup: "allowed",
@@ -363,6 +364,7 @@ const createFixtureLocalHost = (
               state: "starting",
               instanceId: "186a8d33-247d-4ebd-bd50-dbc5b783ff59",
               message: "Backing up database before migrating v17 -> v18",
+              migration: { phase: "committed", completed: 4, total: 12 },
             },
           ],
         },
@@ -384,7 +386,7 @@ const createFixtureLocalHost = (
         },
       };
     }
-    if (downMode === "crashed") {
+    if (downMode === "crashed" || downMode === "storage_full") {
       return {
         state: "closed",
         startup: "allowed",
@@ -408,7 +410,11 @@ const createFixtureLocalHost = (
               action: "start",
               state: "failed",
               instanceId: "11111111-2216-4690-8c59-9edb0e139f05",
-              message: "The replacement Host exited before it was confirmed ready",
+              ...(downMode === "storage_full" ? { failure: "storage_full" as const } : {}),
+              message:
+                downMode === "storage_full"
+                  ? "Insufficient disk space for SQLite migration"
+                  : "The replacement Host exited before it was confirmed ready",
             },
           ],
         },
@@ -844,6 +850,7 @@ const mountedStore = (() => {
   return {
     ...store,
     getState: project,
+    connectionForWorkspace: () => project().connection,
     subscribe: (listener: () => void) => {
       const u1 = store.subscribe(listener);
       const u2 = fixtureLocalHostCtl.subscribeDown(listener);

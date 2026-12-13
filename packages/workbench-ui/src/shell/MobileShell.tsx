@@ -945,7 +945,10 @@ function MobileConversationHeader({
 }) {
   const conn = useConnectionOverview();
   const pending = conn.phase === "connecting" || conn.phase === "reconnecting";
-  const degraded = conn.isDegraded && (!pending || conn.graceElapsed || conn.manualRetrying);
+  const inlineIssue =
+    conn.phase === "local_failed" && conn.localCtrl.status?.operation?.steps.some((step) => step.failure);
+  const degraded =
+    conn.isDegraded && !inlineIssue && conn.phase !== "local_starting" && (!pending || conn.manualRetrying);
   const tone = conn.phase === "unauthorized" ? "err" : degraded ? "att" : conn.isDegraded ? "off" : "ok";
   const active = !conn.displaySource || conn.displaySource.key === conn.activeSource?.key;
   return (
@@ -2270,7 +2273,7 @@ function MobileConnectionBanner({ hasLocalView }: { hasLocalView: boolean }) {
   const [busy, setBusy] = useState(false);
 
   const { phase, isBusy, isDegraded, graceElapsed, manualRetrying, displayName, statusText, localCtrl } = conn;
-  if (!isDegraded) return null;
+  if (!isDegraded || phase === "local_starting") return null;
   if (
     hasLocalView &&
     (phase === "connecting" || phase === "reconnecting" || phase === "unreachable" || phase === "device_offline")
@@ -2279,21 +2282,21 @@ function MobileConnectionBanner({ hasLocalView }: { hasLocalView: boolean }) {
   }
   if ((phase === "connecting" || phase === "reconnecting") && !graceElapsed && !manualRetrying) return null;
 
+  const storageIssue =
+    phase === "local_failed" ? localCtrl.status?.operation?.steps.find((step) => step.failure)?.failure : undefined;
   const canPairRemote = Boolean(api.platform.remoteHosts);
   const canScanQr = typeof api.platform.device?.scanQrCode === "function";
   const guidance = buildConnectionGuidance(conn, api.platform.kind, canPairRemote, t);
 
   const title =
-    phase === "connecting" || phase === "reconnecting" || phase === "local_starting"
+    phase === "connecting" || phase === "reconnecting"
       ? `${displayName} · ${statusText}`
       : phase === "local_stopped" || phase === "local_blocked" || phase === "local_failed"
         ? `${displayName} · ${statusText}`
         : (guidance?.title ?? `${displayName} · ${statusText}`);
 
   const subtitle =
-    phase === "connecting" || phase === "reconnecting" || phase === "local_starting"
-      ? t("conn.viewDetails")
-      : (guidance?.body ?? statusText);
+    phase === "connecting" || phase === "reconnecting" ? t("conn.viewDetails") : (guidance?.body ?? statusText);
 
   const runRetry = async () => {
     if (busy) return;
@@ -2334,12 +2337,18 @@ function MobileConnectionBanner({ hasLocalView }: { hasLocalView: boolean }) {
           )}
         </span>
         <span className="mob-conn-banner-copy">
-          <b className="ell">{title}</b>
-          <small>{subtitle}</small>
+          <b className="ell">{storageIssue ? displayName : title}</b>
+          <small>
+            {storageIssue ? t(storageIssue === "storage_full" ? "host.noSpace" : "host.checkData") : subtitle}
+          </small>
         </span>
       </button>
       <div className="mob-conn-banner-act">
-        {guidance?.primaryAction === "pair" && canPairRemote ? (
+        {storageIssue ? (
+          <button type="button" className="btn xs primary" onClick={() => api.openSettings("host")}>
+            {t("host.spaceHelp")}
+          </button>
+        ) : guidance?.primaryAction === "pair" && canPairRemote ? (
           <button
             type="button"
             className="btn xs primary"

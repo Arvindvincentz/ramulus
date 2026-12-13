@@ -59,6 +59,7 @@ import { agentKey, wsAndRest } from "./keys.ts";
 import { useAgentLabel } from "./labels.ts";
 import { type OptimisticSend, recordFirstPrompt } from "./model/entries.ts";
 import { OpeningPrompt } from "./Thread.tsx";
+import { useAuthorizedSubmission } from "./use-draft-submission.ts";
 
 function AgentPeerPermissions({
   peers,
@@ -162,7 +163,7 @@ export function NewAgentDraft({
   const fallbackWs = defaultWorkspaceId ?? (keyWs || null);
   const prefs = useUi((s) => composerOf(s, tabKey));
   const composerMemory = useUi((s) => s.prefs.composer);
-  const pending = useUi((s) => s.submissions[tabKey]);
+  const pending = useAuthorizedSubmission(tabKey);
   const wsId = prefs.workspaceId ?? fallbackWs;
   const stashedDraft = useUi((s) => (wsId ? s.newDraftStash[wsId] : undefined));
   const ws = useHostTree((s) => {

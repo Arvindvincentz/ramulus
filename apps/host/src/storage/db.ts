@@ -10,8 +10,16 @@ import {
   type OpenDbOptions,
   SCHEMA_MIGRATIONS_TABLE_SQL,
   type SchemaMigration,
+  validateMigrationChain,
+  verifyLedger,
 } from "./migrations.ts";
 import { SCHEDULING_SCHEMA } from "./scheduling.ts";
+import {
+  assertCanInitialize,
+  assertDatabasePresent,
+  preflightUpgradeBackup,
+  readDatabaseIdentity,
+} from "./upgrade-backup.ts";
 
 export type { MigrationProgressEvent, OpenDbOptions, SchemaMigration };
 export { listAppliedMigrations };
@@ -2288,7 +2296,27 @@ export const MIGRATIONS: readonly SchemaMigration[] = [
   },
 ];
 
+/** Advisory check in the replacement runtime while the current Host still owns its lease. */
+export function preflightHostUpgrade(file: string, env: NodeJS.ProcessEnv) {
+  const chain = validateMigrationChain(MIGRATIONS, MIN_MIGRATABLE_VERSION, SCHEMA_VERSION);
+  const db = new Database(file, { readonly: true, fileMustExist: true, timeout: 1500 });
+  try {
+    const version = db.pragma("user_version", { simple: true }) as number;
+    if (version > SCHEMA_VERSION || version < MIN_MIGRATABLE_VERSION)
+      throw new Error(`Incompatible SQLite schema version v${version}`);
+    const identity = readDatabaseIdentity(db);
+    if (env.RAMULUS_MANAGED_HOST_ID && (!identity || JSON.parse(identity)[0] !== env.RAMULUS_MANAGED_HOST_ID))
+      throw new Error("SQLite Host identity mismatch");
+    verifyLedger(db, version, chain);
+    preflightUpgradeBackup(db, file, identity, version, SCHEMA_VERSION, env);
+    return { version, target: SCHEMA_VERSION };
+  } finally {
+    db.close();
+  }
+}
+
 export function openDb(file: string, options?: OpenDbOptions): Db {
+  if (file !== ":memory:") assertDatabasePresent(file, options?.expectedHostId);
   const db = new Database(file);
   try {
     // Enable incremental auto_vacuum on fresh databases so pruned events/FTS pages can shrink on disk.
@@ -2302,13 +2330,16 @@ export function openDb(file: string, options?: OpenDbOptions): Db {
         }
       ).n;
       if (tableCount === 0) {
+        if (file !== ":memory:") assertCanInitialize(file, options?.expectedHostId);
         db.pragma("auto_vacuum = INCREMENTAL");
       }
     }
     db.pragma("journal_mode = WAL");
     db.pragma("foreign_keys = ON");
     db.pragma("busy_timeout = 5000");
-    db.pragma("synchronous = NORMAL");
+    // A journal fsync must never get ahead of the SQLite commits it describes.
+    const upgrading = initVer > 0 && initVer < (options?.targetVersion ?? SCHEMA_VERSION);
+    db.pragma(upgrading ? "synchronous = FULL" : "synchronous = NORMAL");
     db.pragma("temp_store = MEMORY");
     db.pragma("cache_size = -64000");
     db.pragma(`mmap_size = ${resolveSqliteMmapBytes()}`);
@@ -2322,6 +2353,7 @@ export function openDb(file: string, options?: OpenDbOptions): Db {
       migrations: options?.migrations ?? MIGRATIONS,
       ...(options ? { options } : {}),
     });
+    if (upgrading) db.pragma("synchronous = NORMAL");
     if (initVer === 0) {
       for (const fts of ["conv_fts", "conv_fts_aux"] as const) {
         try {

@@ -887,6 +887,13 @@ export type DraftCommand = CommandOf<"agent.create" | "agent.send">;
 
 export interface DraftSubmission {
   command: DraftCommand;
+  source?: { key: string; reference: string };
+  /** Single-Host H5 also needs the exact timeline and pairing that owned the send. */
+  scopeKey?: string;
+  tokens?: Mention[];
+  materials?: DraftMaterial[];
+  checkingReceipt?: boolean;
+  outcomeUnknown?: boolean;
   sending: boolean;
   /** Client wall-clock timestamp recorded on first send for seamless optimistic timing. */
   sentAt?: number;
@@ -1957,7 +1964,7 @@ function mergePersistedUiState(persisted: Partial<UiState> | null, current: UiSt
           const type = (submission?.command as { type?: string } | undefined)?.type;
           return type === "agent.create" || type === "agent.send";
         })
-        .map(([key, submission]) => [key, { ...submission, sending: false }]),
+        .map(([key, submission]) => [key, { ...submission, sending: false, checkingReceipt: false }]),
     ),
     planSubmissions: Object.fromEntries(
       Object.entries(p.planSubmissions ?? {}).map(([key, submission]) => [key, { ...submission, sending: false }]),

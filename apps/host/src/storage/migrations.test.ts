@@ -10,10 +10,11 @@ import {
   MIN_MIGRATABLE_VERSION,
   type MigrationProgressEvent,
   openDb,
+  preflightHostUpgrade,
   SCHEMA_VERSION,
   type SchemaMigration,
 } from "./db.ts";
-import { validateMigrationChain } from "./migrations.ts";
+import { pruneAgedPreMigrationBackups, validateMigrationChain } from "./migrations.ts";
 
 const tempDirs: string[] = [];
 
@@ -140,12 +141,10 @@ describe("SQLite automatic forward migrations", () => {
   it("retires v29 draft data once, protects recently orphaned files and backs up the original", () => {
     const dir = makeTempDir("ramulus-retire-drafts-");
     const path = join(dir, "host.db");
-    const legacy = openDb(path);
+    const legacy = openDb(path, { targetVersion: 29 });
     try {
       expect(legacy.prepare("SELECT name FROM sqlite_master WHERE name LIKE 'synced_drafts%'").all()).toEqual([]);
       legacy.exec(`
-        DELETE FROM schema_migrations WHERE version > 29;
-        PRAGMA user_version = 29;
         CREATE TABLE synced_drafts(scope TEXT, target_id TEXT, text TEXT, attachments_json TEXT, captures_json TEXT);
         CREATE INDEX synced_drafts_updated ON synced_drafts(target_id);
         CREATE TRIGGER synced_drafts_del_agent AFTER DELETE ON agents BEGIN DELETE FROM synced_drafts WHERE target_id = OLD.id; END;
@@ -160,11 +159,18 @@ describe("SQLite automatic forward migrations", () => {
     } finally {
       legacy.close();
     }
+    expect(preflightHostUpgrade(path, {})).toEqual({ version: 29, target: SCHEMA_VERSION });
     const before = Date.now();
+    let backupPath: string | null = null;
     for (let i = 0; i < 2; i++) {
       const db = openDb(path);
       try {
         expect(db.pragma("user_version", { simple: true })).toBe(SCHEMA_VERSION);
+        const step = listAppliedMigrations(db).find((row) => row.version === 30);
+        expect(step?.name).toBe("retire_cross_device_drafts");
+        expect(step?.backupPath).toContain("host.db.pre-v29.");
+        backupPath ??= step!.backupPath;
+        expect(step?.backupPath).toBe(backupPath);
         expect(db.prepare("SELECT name FROM sqlite_master WHERE name LIKE 'synced_drafts%'").all()).toEqual([]);
         expect(db.prepare("SELECT key FROM host_kv WHERE key IN ('continuity_draft_seq','other')").all()).toEqual([
           { key: "other" },
@@ -178,13 +184,305 @@ describe("SQLite automatic forward migrations", () => {
         db.close();
       }
     }
-    const backup = new Database(join(dir, "host.db.pre-v29.bak"), { readonly: true });
+    const backup = new Database(backupPath!, { readonly: true });
     try {
       expect(backup.prepare("SELECT text FROM synced_drafts WHERE target_id='a'").get()).toEqual({ text: "private" });
       expect(backup.pragma("user_version", { simple: true })).toBe(29);
     } finally {
       backup.close();
     }
+  });
+
+  it("preflights a live database read-only and refuses changed identity or a missing ledger", () => {
+    const file = join(makeTempDir("preflight-"), "host.db");
+    const live = openDb(file);
+    try {
+      live.exec("INSERT INTO host_identity VALUES (1,'original','epoch','key')");
+      const env = { RAMULUS_MANAGED_HOST_ID: "original" };
+      expect(preflightHostUpgrade(file, env)).toEqual({ version: SCHEMA_VERSION, target: SCHEMA_VERSION });
+      expect(() => preflightHostUpgrade(file, { RAMULUS_MANAGED_HOST_ID: "different" })).toThrow(/identity/);
+      live.exec("DELETE FROM schema_migrations");
+      expect(() => preflightHostUpgrade(file, env)).toThrow(/ledger/);
+      expect(listAppliedMigrations(live)).toHaveLength(0);
+    } finally {
+      live.close();
+    }
+  });
+
+  it.each([MIN_MIGRATABLE_VERSION, SCHEMA_VERSION])(
+    "refuses a version stamp without Host tables at v%i before writing anything",
+    (version) => {
+      const dir = makeTempDir("version-stamp-");
+      const file = join(dir, "host.db");
+      const raw = new Database(file);
+      raw.pragma(`user_version = ${version}`);
+      raw.close();
+      expect(() => preflightHostUpgrade(file, {})).toThrow();
+      expect(() => openDb(file)).toThrow();
+      const inspect = new Database(file, { readonly: true });
+      try {
+        expect(inspect.prepare("SELECT name FROM sqlite_master WHERE type='table'").all()).toEqual([]);
+        expect(inspect.pragma("user_version", { simple: true })).toBe(version);
+      } finally {
+        inspect.close();
+      }
+      expect(readdirSync(dir).some((name) => name.endsWith(".bak"))).toBe(false);
+    },
+  );
+
+  it("rejects a truncated ledger prefix after a settled upgrade", () => {
+    const file = join(makeTempDir("missing-prefix-"), "host.db");
+    createLegacyV17Fixture(file);
+    const db = openDb(file);
+    db.exec("DELETE FROM schema_migrations WHERE version=18");
+    db.close();
+    expect(() => preflightHostUpgrade(file, {})).toThrow(/ledger/);
+    expect(() => openDb(file)).toThrow(/ledger/);
+  });
+
+  it("rejects a missing modern ledger before a Host identity has been issued", () => {
+    const file = join(makeTempDir("unbound-ledger-"), "host.db");
+    const db = openDb(file);
+    db.exec("DELETE FROM schema_migrations");
+    db.close();
+    expect(() => preflightHostUpgrade(file, {})).toThrow(/ledger/);
+    expect(() => openDb(file)).toThrow(/ledger/);
+  });
+
+  it("refuses a missing or truncated database while an upgrade record still exists", () => {
+    const file = join(makeTempDir("lost-upgrade-db-"), "host.db");
+    createLegacyV17Fixture(file);
+    const db = openDb(file, { onUpgradeValidated() {} });
+    const path = listAppliedMigrations(db)[0]!.backupPath!;
+    db.close();
+    rmSync(file);
+    expect(() => openDb(file)).toThrow(/upgrade record/);
+    expect(() => statSync(file)).toThrow();
+    writeFileSync(file, "");
+    expect(() => openDb(file)).toThrow(/upgrade record/);
+    expect(statSync(file).size).toBe(0);
+    expect(statSync(path).size).toBeGreaterThan(0);
+  });
+
+  it("does not initialize a valid but empty replacement while a protected upgrade exists", () => {
+    const file = join(makeTempDir("replaced-upgrade-db-"), "host.db");
+    createLegacyV17Fixture(file);
+    const upgraded = openDb(file, { onUpgradeValidated() {} });
+    const snapshot = listAppliedMigrations(upgraded)[0]!.backupPath!;
+    upgraded.close();
+    rmSync(file);
+    const empty = new Database(file);
+    empty.exec("VACUUM");
+    empty.close();
+    expect(statSync(file).size).toBeGreaterThan(0);
+    expect(() => openDb(file)).toThrow(/upgrade record/);
+    const inspect = new Database(file, { readonly: true });
+    expect(inspect.pragma("user_version", { simple: true })).toBe(0);
+    inspect.close();
+    expect(statSync(snapshot).size).toBeGreaterThan(0);
+  });
+
+  it("retains a settled backup if any of its committed ledger links disagree", async () => {
+    const dir = makeTempDir("partial-upgrade-ledger-");
+    const file = join(dir, "host.db");
+    createLegacyV17Fixture(file);
+    const db = openDb(file);
+    const path = listAppliedMigrations(db)[0]!.backupPath!;
+    db.exec("UPDATE schema_migrations SET backup_path = 'other.bak' WHERE version = 24");
+    db.close();
+    expect((await pruneAgedPreMigrationBackups(dir, file, { maxAgeMs: 0 })).removed).toEqual([]);
+    expect(statSync(path).size).toBeGreaterThan(0);
+  });
+
+  it("reopens at each committed intermediate version without replaying earlier steps", () => {
+    const file = join(makeTempDir("every-upgrade-step-"), "host.db");
+    createLegacyV17Fixture(file);
+    const steps: number[] = [];
+    for (const { version } of MIGRATIONS) {
+      expect(() =>
+        openDb(file, {
+          onMigrationProgress(event) {
+            if (event.phase === "step") steps.push(event.currentVersion);
+            if (event.phase === "committed") throw new Error("simulated exit");
+          },
+        }),
+      ).toThrow("simulated exit");
+      expect(preflightHostUpgrade(file, {}).version).toBe(version);
+    }
+    const final = openDb(file);
+    expect(steps).toEqual(MIGRATIONS.map((step) => step.version));
+    expect(new Set(listAppliedMigrations(final).map((row) => row.backupPath)).size).toBe(1);
+    expect(final.pragma("integrity_check", { simple: true })).toBe("ok");
+    final.close();
+  });
+
+  it("resumes after a legacy database acquired its first Host identity before readiness", () => {
+    const file = join(makeTempDir("initial-identity-"), "host.db");
+    createLegacyV17Fixture(file);
+    const db = openDb(file, { onUpgradeValidated() {} });
+    db.exec("INSERT INTO host_identity VALUES (1,'first','epoch','test')");
+    db.close();
+    expect(preflightHostUpgrade(file, { RAMULUS_MANAGED_HOST_ID: "first" }).version).toBe(SCHEMA_VERSION);
+    const next = openDb(file, { expectedHostId: "first" });
+    expect(listAppliedMigrations(next)).toHaveLength(MIGRATIONS.length);
+    next.close();
+  });
+
+  it("rejects a substituted backup path during online preflight and before resuming", () => {
+    const file = join(makeTempDir("backup-link-"), "host.db");
+    createLegacyV17Fixture(file);
+    const db = openDb(file, { onUpgradeValidated() {} });
+    db.exec("UPDATE schema_migrations SET backup_path = 'substitute.bak' WHERE version = 24");
+    db.close();
+    expect(() => preflightHostUpgrade(file, {})).toThrow(/ledger/);
+    expect(() => openDb(file)).toThrow(/ledger/);
+  });
+
+  it("rechecks a committed step, a pending readiness fence and a damaged recovery point", async () => {
+    const dir = makeTempDir("migration-readiness-");
+    const file = join(dir, "host.db");
+    createLegacyV17Fixture(file);
+    expect(() =>
+      openDb(file, {
+        onMigrationProgress(event) {
+          if (event.phase === "committed" && event.currentVersion === 23) throw new Error("shutdown");
+        },
+      }),
+    ).toThrow("shutdown");
+    const raw = new Database(file);
+    const path = listAppliedMigrations(raw)[0]!.backupPath!;
+    raw.prepare("UPDATE schema_migrations SET name='mismatch' WHERE version=23").run();
+    expect(() => openDb(file)).toThrow(/ledger/);
+    raw
+      .prepare("UPDATE schema_migrations SET name=? WHERE version=23")
+      .run(MIGRATIONS.find((m) => m.version === 23)!.name);
+    raw.close();
+    const committed: number[] = [];
+    openDb(file, {
+      onMigrationProgress(e) {
+        if (e.phase === "committed") committed.push(e.currentVersion);
+      },
+      onUpgradeValidated() {
+        /* exit before ready */
+      },
+    }).close();
+    expect(committed[0]).toBe(24);
+    expect((await pruneAgedPreMigrationBackups(dir, file, { now: Date.now() + 30 * 86400000 })).removed).toEqual([]);
+    writeFileSync(path, "invalid");
+    expect(() => preflightHostUpgrade(file, {})).toThrow();
+    expect(() => openDb(file)).toThrow();
+    expect((await pruneAgedPreMigrationBackups(dir, file, { maxAgeMs: 0 })).removed).toEqual([]);
+  });
+
+  it("does not prune recovery points after a different data epoch takes over the same path", async () => {
+    const dir = makeTempDir("migration-epoch-");
+    const file = join(dir, "host.db");
+    createLegacyV17Fixture(file);
+    const legacy = new Database(file);
+    legacy.exec(
+      "CREATE TABLE host_identity(slot INTEGER PRIMARY KEY,id TEXT,data_epoch TEXT,private_key TEXT); INSERT INTO host_identity VALUES (1,'h','first','test')",
+    );
+    legacy.close();
+    const db = openDb(file);
+    const path = listAppliedMigrations(db)[0]!.backupPath!;
+    db.exec("UPDATE host_identity SET data_epoch='restored'");
+    db.close();
+    expect((await pruneAgedPreMigrationBackups(dir, file, { maxAgeMs: 0 })).removed).toEqual([]);
+    expect(statSync(path).size).toBeGreaterThan(0);
+  });
+
+  it("checks both the main database and the backup destination before migrating", () => {
+    const dir = makeTempDir("migration-space-");
+    const file = join(dir, "host.db");
+    const backupDir = join(dir, "backups");
+    createLegacyV17Fixture(file);
+    for (const full of [dir, backupDir]) {
+      expect(() => openDb(file, { backupDir, availableBytes: (where) => (where === full ? 1 : 1e12) })).toThrow(
+        /Insufficient disk space/,
+      );
+      const db = new Database(file, { readonly: true });
+      expect(db.pragma("user_version", { simple: true })).toBe(17);
+      db.close();
+    }
+  });
+
+  it("pins the original snapshot across repeated v24 failures and every cleanup path", async () => {
+    const dir = makeTempDir("migration-retry-");
+    const file = join(dir, "host.db");
+    createLegacyV17Fixture(file);
+    const migrations = MIGRATIONS.map((step) =>
+      step.version === 24
+        ? {
+            ...step,
+            up(db: Database.Database) {
+              step.up(db);
+              throw new Error("interrupt before commit");
+            },
+          }
+        : step,
+    );
+    const fail = () => openDb(file, { migrations, backupDir: dir });
+    expect(fail).toThrow("interrupt before commit");
+    const inspect = new Database(file, { readonly: true });
+    const original = listAppliedMigrations(inspect)[0]?.backupPath as string;
+    expect(inspect.pragma("user_version", { simple: true })).toBe(23);
+    inspect.close();
+    expect(fail).toThrow("interrupt before commit");
+    expect((await pruneAgedPreMigrationBackups(dir, file, { maxAgeMs: 0 })).removed).toEqual([]);
+    const backup = new Database(original, { readonly: true });
+    expect(backup.pragma("user_version", { simple: true })).toBe(17);
+    expect(backup.pragma("integrity_check", { simple: true })).toBe("ok");
+    backup.close();
+    const db = openDb(file);
+    expect(listAppliedMigrations(db).map((r) => r.version)).toEqual(MIGRATIONS.map((m) => m.version));
+    expect(new Set(listAppliedMigrations(db).map((r) => r.backupPath))).toEqual(new Set([original]));
+    db.close();
+  });
+
+  it("keeps two unrelated host.db snapshots in one shared directory", async () => {
+    const dir = makeTempDir("migration-shared-");
+    const files = ["A", "B"].map((key) => {
+      mkdirSync(join(dir, key));
+      const file = join(dir, key, "host.db");
+      createLegacyV17Fixture(file);
+      const raw = new Database(file);
+      raw.prepare("UPDATE agents SET title = ?").run(key);
+      raw.close();
+      const db = openDb(file, { backupDir: dir });
+      const snapshot = listAppliedMigrations(db)[0]?.backupPath as string;
+      db.close();
+      return { file, snapshot };
+    });
+    expect(files[0]?.snapshot).not.toBe(files[1]?.snapshot);
+    expect(
+      files.map(({ snapshot }) => {
+        const backup = new Database(snapshot, { readonly: true });
+        try {
+          return backup.prepare("SELECT title FROM agents WHERE id = 'a1'").pluck().get();
+        } finally {
+          backup.close();
+        }
+      }),
+    ).toEqual(["A", "B"]);
+    expect((await pruneAgedPreMigrationBackups(dir, files[0]!.file, { maxAgeMs: 0 })).removed).toEqual([
+      files[0]!.snapshot,
+    ]);
+    expect(statSync(files[1]!.snapshot).size).toBeGreaterThan(0);
+  });
+
+  it("yields during live backup verification and cancels pruning before lease release", async () => {
+    const dir = makeTempDir("prune-shutdown-");
+    const file = join(dir, "host.db");
+    createLegacyV17Fixture(file);
+    const db = openDb(file);
+    const path = listAppliedMigrations(db)[0]!.backupPath!;
+    const controller = new AbortController();
+    const cleanup = pruneAgedPreMigrationBackups(dir, file, { maxAgeMs: 0, signal: controller.signal });
+    controller.abort();
+    expect((await cleanup).removed).toEqual([]);
+    expect(statSync(path).size).toBeGreaterThan(0);
+    db.close();
+    expect((await pruneAgedPreMigrationBackups(dir, file, { maxAgeMs: 0 })).removed).toEqual([path]);
   });
 
   it("initializes fresh databases atomically at SCHEMA_VERSION without creating a backup", () => {
@@ -214,7 +512,7 @@ describe("SQLite automatic forward migrations", () => {
     const dir = makeTempDir("ramulus-mig-v17-");
     const dbPath = join(dir, "host.db");
     createLegacyV17Fixture(dbPath);
-    // Seed an older rolling backup that should be pruned once the new pre-v17 backup succeeds.
+    // An unowned legacy file must never be deleted by a basename match.
     const staleBackup = join(dir, "host.db.pre-v16.bak");
     writeFileSync(staleBackup, "stale-old-backup");
 
@@ -224,7 +522,12 @@ describe("SQLite automatic forward migrations", () => {
     });
     try {
       expect(db.pragma("user_version", { simple: true })).toBe(SCHEMA_VERSION);
-      expect(events.map((e) => e.phase)).toEqual(["backup", ...MIGRATIONS.map(() => "step"), "done"]);
+      expect(events.map((e) => e.phase)).toEqual([
+        "backup",
+        ...MIGRATIONS.flatMap(() => ["step", "committed"]),
+        "verifying",
+        "done",
+      ]);
       expect(events[1]?.currentVersion).toBe(18);
       expect(events[1]?.stepName).toBe("consolidate_v17_repairs_and_migration_ledger");
 
@@ -258,10 +561,11 @@ describe("SQLite automatic forward migrations", () => {
         .get("a1") as { agent_id: string; executor: string; native_id: string } | undefined;
       expect(nativeRow).toEqual({ agent_id: "a1", executor: "codex", native_id: "native-thread-42" });
 
-      // Rolling backup exists, older backup pruned, permissions 0600, and backup is a valid SQLite v17 snapshot.
+      // The verified snapshot is private and the ambiguous file remains available.
       const backups = readdirSync(dir).filter((f) => f.includes(".pre-v") && f.endsWith(".bak"));
-      expect(backups).toEqual(["host.db.pre-v17.bak"]);
-      const backupPath = join(dir, "host.db.pre-v17.bak");
+      expect(backups).toContain("host.db.pre-v16.bak");
+      const backupPath = listAppliedMigrations(db)[0]?.backupPath as string;
+      expect(backupPath).toContain("host.db.pre-v17.");
       if (process.platform !== "win32") {
         expect(statSync(backupPath).mode & 0o777).toBe(0o600);
       }
@@ -312,7 +616,7 @@ describe("SQLite automatic forward migrations", () => {
       env: { ...process.env, RAMULUS_DB_BACKUP_DIR: customBackupDir },
     });
     try {
-      expect(readdirSync(customBackupDir)).toEqual(["host.db.pre-v17.bak"]);
+      expect(readdirSync(customBackupDir)).toEqual([expect.stringContaining("host.db.pre-v17.")]);
       expect(readdirSync(dir).filter((f) => f.includes(".pre-v"))).toEqual([]);
     } finally {
       db.close();
@@ -368,6 +672,7 @@ describe("SQLite automatic forward migrations", () => {
     expect(events.map((e) => `${e.phase}:${e.currentVersion}`)).toEqual([
       `backup:${SCHEMA_VERSION}`,
       `step:${nextV1}`,
+      `committed:${nextV1}`,
       `step:${nextV2}`,
     ]);
 
@@ -387,7 +692,7 @@ describe("SQLite automatic forward migrations", () => {
     } finally {
       inspect.close();
     }
-    expect(readdirSync(dir)).toContain(`host.db.pre-v${SCHEMA_VERSION}.bak`);
+    expect(readdirSync(dir)).toContainEqual(expect.stringContaining(`host.db.pre-v${SCHEMA_VERSION}.`));
 
     // Re-running with fixed nextV2 resumes cleanly from nextV1 -> nextV2!
     const fixedMigrations: SchemaMigration[] = [
@@ -412,12 +717,16 @@ describe("SQLite automatic forward migrations", () => {
       expect(resumedEvents.map((e) => `${e.phase}:${e.currentVersion}`)).toEqual([
         `backup:${nextV1}`,
         `step:${nextV2}`,
+        `committed:${nextV2}`,
+        `verifying:${nextV2}`,
         `done:${nextV2}`,
       ]);
       const row = recovered.prepare("SELECT id FROM test_notes_next2").get() as { id: string } | undefined;
       expect(row).toEqual({ id: "recovered-ok" });
-      // Rolling retention pruned pre-SCHEMA_VERSION and kept only latest pre-nextV1.
-      expect(readdirSync(dir).filter((f) => f.includes(".pre-v"))).toEqual([`host.db.pre-v${nextV1}.bak`]);
+      // All retries share the first verified snapshot.
+      expect(readdirSync(dir).filter((f) => f.endsWith(".bak"))).toEqual([
+        expect.stringContaining(`host.db.pre-v${SCHEMA_VERSION}.`),
+      ]);
     } finally {
       recovered.close();
     }
@@ -426,11 +735,13 @@ describe("SQLite automatic forward migrations", () => {
   it("migrates v18 to v19: creates runtime_browser_sessions and upgrades agent_grants capabilities", () => {
     const dir = makeTempDir("ramulus-mig-v18-v19-");
     const dbPath = join(dir, "host.db");
-    // Create a v18 DB with a legacy agent_grant containing computer.browser & terminal.use.
+    // Keep a real initialization record and remove the table introduced in v19.
+    openDb(dbPath, { targetVersion: 18 }).close();
     const raw = new Database(dbPath);
     try {
       raw.pragma("journal_mode = WAL");
       raw.exec(`
+        DROP TABLE runtime_browser_sessions;
         CREATE TABLE agent_grants (
           agent_id TEXT PRIMARY KEY,
           data TEXT NOT NULL
@@ -444,7 +755,6 @@ describe("SQLite automatic forward migrations", () => {
           capabilities: ["workspace.read", "terminal.use", "computer.observe", "computer.browser"],
         }),
       );
-      raw.pragma("user_version = 18");
     } finally {
       raw.close();
     }
@@ -600,8 +910,13 @@ describe("SQLite automatic forward migrations", () => {
       },
     );
     try {
-      expect(events.map((e) => e.phase)).toEqual(["backup", ...MIGRATIONS.map(() => "step"), "done"]);
-      expect(readdirSync(dataDir)).toContain("host.db.pre-v17.bak");
+      expect(events.map((e) => e.phase)).toEqual([
+        "backup",
+        ...MIGRATIONS.flatMap(() => ["step", "committed"]),
+        "verifying",
+        "done",
+      ]);
+      expect(readdirSync(dataDir)).toContainEqual(expect.stringContaining("host.db.pre-v17."));
       const snap = host.snapshot();
       expect(snap.projects.some((p) => p.id === "p1")).toBe(true);
       expect(snap.workspaces.some((w) => w.id === "w1")).toBe(true);
@@ -621,12 +936,12 @@ describe("SQLite automatic forward migrations", () => {
   it("migrates v19 databases to v20 by dropping goals and scrubbing legacy goal events while preserving seq", () => {
     const dir = makeTempDir("ramulus-mig-v19-v20-");
     const dbPath = join(dir, "host.db");
+    openDb(dbPath, { targetVersion: 19 }).close();
     const raw = new Database(dbPath);
     try {
       raw.pragma("journal_mode = WAL");
       raw.exec(`
         CREATE TABLE goals (agent_id TEXT PRIMARY KEY, data TEXT NOT NULL);
-        CREATE TABLE events (seq INTEGER PRIMARY KEY AUTOINCREMENT, data TEXT NOT NULL);
       `);
       raw
         .prepare("INSERT INTO goals (agent_id, data) VALUES (?, ?)")
@@ -638,7 +953,6 @@ describe("SQLite automatic forward migrations", () => {
         .prepare("INSERT INTO events (data) VALUES (?)")
         .run(JSON.stringify({ type: "project.deleted", projectId: "p-old" }));
       raw.prepare("INSERT INTO events (data) VALUES (?)").run(JSON.stringify({ type: "goal.cleared", agentId: "a1" }));
-      raw.pragma("user_version = 19");
     } finally {
       raw.close();
     }
@@ -659,7 +973,7 @@ describe("SQLite automatic forward migrations", () => {
         { seq: 2, data: JSON.stringify({ type: "project.deleted", projectId: "p-old" }) },
         { seq: 3, data: '{"type":"host.cursor"}' },
       ]);
-      expect(readdirSync(dir)).toContain("host.db.pre-v19.bak");
+      expect(readdirSync(dir)).toContainEqual(expect.stringContaining("host.db.pre-v19."));
     } finally {
       db.close();
     }
@@ -668,10 +982,14 @@ describe("SQLite automatic forward migrations", () => {
   it("migrates v20 databases to v21 by migrating agent_grants onto agents, cleaning library/preferences, and dropping agent_grants", () => {
     const dir = makeTempDir("ramulus-mig-v20-v21-");
     const dbPath = join(dir, "host.db");
+    openDb(dbPath, { targetVersion: 20 }).close();
     const raw = new Database(dbPath);
     try {
       raw.pragma("journal_mode = WAL");
       raw.exec(`
+        DROP TABLE agents;
+        DROP TABLE library_entries;
+        DROP TABLE user_preferences;
         CREATE TABLE agents (
           id TEXT PRIMARY KEY,
           workspace_id TEXT NOT NULL,
@@ -855,7 +1173,6 @@ describe("SQLite automatic forward migrations", () => {
           },
         }),
       );
-      raw.pragma("user_version = 20");
     } finally {
       raw.close();
     }
@@ -915,7 +1232,7 @@ describe("SQLite automatic forward migrations", () => {
         profile: "reviewer",
         updatedAt: 100,
       });
-      expect(readdirSync(dir)).toContain("host.db.pre-v20.bak");
+      expect(readdirSync(dir)).toContainEqual(expect.stringContaining("host.db.pre-v20."));
     } finally {
       db.close();
     }
@@ -925,9 +1242,7 @@ describe("SQLite automatic forward migrations", () => {
     const dir = makeTempDir("ramulus-mig-v21-v22-");
     const dbPath = join(dir, "host.db");
 
-    // Seed a real v22 schema first, downgrade user_version to 21, and inject v21-shaped rows.
-    const bootstrap = openDb(dbPath);
-    bootstrap.close();
+    openDb(dbPath, { targetVersion: 21 }).close();
 
     const raw = new Database(dbPath);
     try {
@@ -1031,7 +1346,6 @@ describe("SQLite automatic forward migrations", () => {
             libraryBindings: [{ entryId: "lib-mcp-dup", mode: "enable" }],
           }),
         );
-      raw.pragma("user_version = 21");
     } finally {
       raw.close();
     }
@@ -1039,7 +1353,7 @@ describe("SQLite automatic forward migrations", () => {
     const db = openDb(dbPath);
     try {
       expect(db.pragma("user_version", { simple: true })).toBe(SCHEMA_VERSION);
-      expect(readdirSync(dir)).toContain("host.db.pre-v21.bak");
+      expect(readdirSync(dir)).toContainEqual(expect.stringContaining("host.db.pre-v21."));
 
       const dgDispatch = JSON.parse(
         (db.prepare("SELECT data FROM device_grants WHERE id = ?").get("dg-legacy-dispatch") as { data: string }).data,
@@ -1084,8 +1398,7 @@ describe("SQLite automatic forward migrations", () => {
     const dir = makeTempDir("ramulus-mig-v22-v23-");
     const dbPath = join(dir, "host.db");
 
-    const bootstrap = openDb(dbPath);
-    bootstrap.close();
+    openDb(dbPath, { targetVersion: 22 }).close();
 
     const raw = new Database(dbPath);
     try {
@@ -1376,8 +1689,6 @@ describe("SQLite automatic forward migrations", () => {
           },
         }),
       );
-
-      raw.pragma("user_version = 22");
     } finally {
       raw.close();
     }
@@ -1385,7 +1696,7 @@ describe("SQLite automatic forward migrations", () => {
     const db = openDb(dbPath);
     try {
       expect(db.pragma("user_version", { simple: true })).toBe(SCHEMA_VERSION);
-      expect(readdirSync(dir)).toContain("host.db.pre-v22.bak");
+      expect(readdirSync(dir)).toContainEqual(expect.stringContaining("host.db.pre-v22."));
 
       // Wiki tables dropped
       expect(
@@ -1484,8 +1795,7 @@ describe("SQLite automatic forward migrations", () => {
     const dir = makeTempDir("v23-to-v24-");
     const dbPath = join(dir, "host.db");
 
-    const bootstrap = openDb(dbPath);
-    bootstrap.close();
+    openDb(dbPath, { targetVersion: 23 }).close();
 
     const raw = new Database(dbPath);
     try {
@@ -1584,9 +1894,6 @@ describe("SQLite automatic forward migrations", () => {
           },
         }),
       );
-
-      raw.prepare("DELETE FROM schema_migrations WHERE version >= 24").run();
-      raw.pragma("user_version = 23");
     } finally {
       raw.close();
     }
@@ -1643,8 +1950,7 @@ describe("SQLite automatic forward migrations", () => {
     tempDirs.push(dir);
     const dbPath = join(dir, "host.db");
 
-    const seed = openDb(dbPath);
-    seed.close();
+    openDb(dbPath, { targetVersion: 24 }).close();
 
     const raw = new Database(dbPath);
     try {
@@ -1748,9 +2054,6 @@ describe("SQLite automatic forward migrations", () => {
           },
         }),
       );
-
-      raw.prepare("DELETE FROM schema_migrations WHERE version >= 25").run();
-      raw.pragma("user_version = 24");
     } finally {
       raw.close();
     }
@@ -1878,8 +2181,6 @@ describe("SQLite automatic forward migrations", () => {
           insEv.run(i, bigPayload);
         }
       })();
-      v25.prepare("DELETE FROM schema_migrations WHERE version >= 26").run();
-      v25.pragma("user_version = 25");
     } finally {
       v25.close();
     }
@@ -1943,8 +2244,7 @@ describe("SQLite automatic forward migrations", () => {
     const dir = makeTempDir("ramulus-mig-v26-v27-");
     const dbPath = join(dir, "host.db");
 
-    const seed = openDb(dbPath);
-    seed.close();
+    openDb(dbPath, { targetVersion: 26 }).close();
 
     const v26 = new Database(dbPath);
     try {
@@ -1972,8 +2272,6 @@ describe("SQLite automatic forward migrations", () => {
         ALTER TABLE workspaces_v26 RENAME TO workspaces;
         CREATE INDEX IF NOT EXISTS workspaces_project ON workspaces(project_id);
       `);
-      v26.prepare("DELETE FROM schema_migrations WHERE version >= 27").run();
-      v26.pragma("user_version = 26");
       v26.pragma("foreign_keys = ON");
     } finally {
       v26.close();
@@ -1997,12 +2295,16 @@ describe("SQLite automatic forward migrations", () => {
     const dir = makeTempDir("ramulus-v29-");
     const dbPath = join(dir, "host.db");
 
-    const seed = openDb(dbPath);
-    seed.close();
+    openDb(dbPath, { targetVersion: 28 }).close();
 
     const v28 = new Database(dbPath);
     try {
-      v28.pragma("foreign_keys = OFF");
+      v28.exec(`
+        INSERT INTO projects (id, name, personal, created_at) VALUES ('p','Project',0,1);
+        INSERT INTO workspaces (id, project_id, host_id, name, path, archived, created_at) VALUES ('w','p','h','Workspace','/w',0,1);
+        INSERT INTO agents (id, workspace_id, data) VALUES ('a-1','w','{}');
+        INSERT INTO turns (id, agent_id, idx, data) VALUES ('t-1','a-1',1,'{}');
+      `);
       v28.prepare("INSERT OR REPLACE INTO library_settings (id, data) VALUES (1, ?)").run(
         JSON.stringify({
           activeInstructionSetId: "default",
@@ -2086,8 +2388,6 @@ describe("SQLite automatic forward migrations", () => {
       v28
         .prepare("INSERT INTO events (seq, data) VALUES (?, ?)")
         .run(1, JSON.stringify({ type: "item.added", item: { id: "itm-v28", archetype: "visual" } }));
-      v28.prepare("DELETE FROM schema_migrations WHERE version >= 29").run();
-      v28.pragma("user_version = 28");
       v28.pragma("foreign_keys = ON");
     } finally {
       v28.close();

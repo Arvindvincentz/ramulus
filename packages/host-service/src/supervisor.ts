@@ -1,4 +1,4 @@
-import { type ChildProcess, spawn } from "node:child_process";
+import { type ChildProcess, execFile, spawn } from "node:child_process";
 import { randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import { once } from "node:events";
 import {
@@ -12,11 +12,12 @@ import {
   rmSync,
   statSync,
 } from "node:fs";
+import { readFile } from "node:fs/promises";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { delimiter, isAbsolute, join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
-import { stripVTControlCharacters } from "node:util";
+import { promisify, stripVTControlCharacters } from "node:util";
 import type {
   LocalHostAction,
   LocalHostAutoUpgradeState,
@@ -223,6 +224,9 @@ interface ManagedProcess {
   supportsLiveness: boolean;
   watchdogRestartRequested: boolean;
   migrationStatus: string | null;
+  migration?: LocalHostStep["migration"];
+  lastProgressAt?: number;
+  idleReservation?: boolean;
   logPath: string;
   logOffset: number;
   killedAfterCleanClosure?: boolean;
@@ -760,6 +764,56 @@ class Supervisor {
     this.deferPollTimer.unref?.();
   }
 
+  // Run the candidate's own read-only check before stopping a working service. Older
+  // binaries without the command still perform their authoritative checks under lease.
+  private async checkReplacement(build: LocalHostBuild) {
+    const reviewed = this.journal.managed;
+    const current = () => candidateBuild({ ...this.config, entry: build.entry })?.revision === build.revision;
+    if (!current()) throw new Error("The reviewed replacement entry changed");
+    if (!(await readFile(build.entry)).includes("--preflight-host-db")) return;
+    const env = stripEphemeralDesktopEnv(sanitizeTempDirEnv(process.env));
+    const runtime = this.resolveRuntimeNode(env);
+    const { stdout } = await promisify(execFile)(runtime.node, [build.entry, "--preflight-host-db"], {
+      cwd: this.config.home,
+      timeout: 15_000,
+      maxBuffer: 32 * 1024,
+      windowsHide: true,
+      env: {
+        ...env,
+        RAMULUS_HOME: this.config.home,
+        RAMULUS_MANAGED_HOST_ID: reviewed?.hostId,
+        ELECTRON_RUN_AS_NODE: runtime.electronAsNode ? "1" : undefined,
+      },
+    });
+    const check = JSON.parse(stdout.trim());
+    if (
+      !Number.isSafeInteger(check.version) ||
+      check.version > check.target ||
+      !current() ||
+      this.journal.managed?.id !== reviewed?.id
+    )
+      throw new Error("The reviewed replacement or database changed during preflight");
+  }
+
+  private async confirmIdle(
+    owned: ManagedProcess,
+    build: LocalHostBuild,
+    trigger: RestartContext["trigger"],
+    revision: string,
+  ) {
+    try {
+      await this.checkReplacement(build);
+    } catch (error) {
+      if (trigger === "auto")
+        this.recordAutoUpgradeFailure(revision, error instanceof Error ? error.message : String(error));
+      throw error;
+    }
+    if (this.busy || this.closing || owned !== this.owned || owned.ended) return false;
+    if (owned.idleReservation) return reserveIdle(owned);
+    const fresh = await observe(this.config);
+    return fresh.kind === "connected" && fresh.instance.id === owned.id && isObservationIdle(fresh);
+  }
+
   private async tickDeferredRestart() {
     if (this.deferPollInFlight || !this.deferredRestart || this.closing || this.busy) return;
     const scheduledId = this.deferredRestart.id;
@@ -774,17 +828,16 @@ class Supervisor {
       if (this.deferredRestart?.id !== scheduledId || this.closing || this.busy || this.owned !== owned) return;
       if (observation.kind !== "connected" || observation.instance.id !== owned.id) {
         this.deferIdleStreak = 0;
-        if (owned.ended || observation.kind === "absent") this.clearDeferredRestart();
+        if (owned.ended) this.clearDeferredRestart();
         return;
       }
       const meta = this.deferredMeta;
       const targetEntry = meta?.handoff?.nextEntry ?? this.config.entry;
-      const nextBuild = candidateBuild({ ...this.config, entry: targetEntry }) ?? this.deferredRestart.targetBuild;
+      const nextBuild = candidateBuild({ ...this.config, entry: targetEntry });
       if (isObservationIdle(observation)) {
         this.deferIdleStreak += 1;
         if (this.deferIdleStreak >= deferIdleTicks) {
           const scheduled = this.deferredRestart;
-          this.clearDeferredRestart();
           if (!nextBuild) return;
           const nextSupervisorEntry = meta?.handoff?.nextSupervisorEntry ?? this.startupSupervisorEntry;
           const nextSupervisorRev = fileRevision(nextSupervisorEntry);
@@ -798,6 +851,31 @@ class Supervisor {
           );
           const targetRevisionKey = computeUpgradeRevisionKey(nextBuild.revision, nextSupervisorRev);
           const trigger = meta?.trigger ?? "operator";
+          if (meta && meta.targetRevisionKey !== targetRevisionKey) {
+            this.clearDeferredRestart();
+            return;
+          }
+          try {
+            const idle = await this.confirmIdle(owned, nextBuild, trigger, targetRevisionKey);
+            if (
+              !idle ||
+              this.busy ||
+              this.closing ||
+              this.owned !== owned ||
+              this.deferredRestart?.id !== scheduledId ||
+              this.deferredMeta !== meta
+            ) {
+              this.deferIdleStreak = 0;
+              return;
+            }
+          } catch (error) {
+            if (this.deferredRestart?.id === scheduledId) {
+              this.clearDeferredRestart();
+              this.recordPreflightFailure(scheduledId, error);
+            }
+            return;
+          }
+          this.clearDeferredRestart();
           if (trigger === "auto") {
             const guard = this.journal.autoUpgrade;
             if (
@@ -877,7 +955,11 @@ class Supervisor {
           ...(observation.activeAgentSummaries ? { activeAgentSummaries: observation.activeAgentSummaries } : {}),
         };
         status.deferredRestart = this.deferredRestart;
-      } else if (managed && observation.kind === "unconfirmed" && observation.reason === "unreachable_timeout") {
+      } else if (
+        managed &&
+        (observation.kind === "absent" ||
+          (observation.kind === "unconfirmed" && observation.reason === "unreachable_timeout"))
+      ) {
         this.deferIdleStreak = 0;
         status.deferredRestart = this.deferredRestart;
       } else {
@@ -943,8 +1025,17 @@ class Supervisor {
     if (!review || review.expiresAt <= Date.now()) throw new Error("Review expired. Review the current instance again");
     this.busy = true;
     try {
+      if (review.action === "restart" && review.target.candidate) {
+        try {
+          await this.checkReplacement(review.target.candidate);
+        } catch (error) {
+          this.busy = false;
+          return this.recordPreflightFailure(id, error);
+        }
+      }
       const { status, observation } = await this.readStatus(true);
       if (
+        review.expiresAt <= Date.now() ||
         !this.targetsMatch(review, status) ||
         (observation.kind === "connected" &&
           (observation.activeAgents > (review.impact.activeAgents ?? 0) ||
@@ -967,6 +1058,25 @@ class Supervisor {
       this.busy = false;
       throw error;
     }
+  }
+
+  private recordPreflightFailure(id: string, error: unknown) {
+    const message = error instanceof Error ? error.message : String(error);
+    const op: LocalHostOperation = {
+      id,
+      action: "restart",
+      createdAt: Date.now(),
+      updatedAt: Date.now(),
+      settled: true,
+      outcome: "failed",
+      steps: [
+        { action: "stop", state: "failed", instanceId: this.owned?.id ?? null, message, ...storageFailure(message) },
+      ],
+    };
+    this.journal.operations[id] = op;
+    this.journal.latest = id;
+    this.persist();
+    return op;
   }
 
   private async deferRestart(req: LocalHostDeferRestartRequest): Promise<LocalHostDeferRestartResult> {
@@ -1037,7 +1147,22 @@ class Supervisor {
         }
       : undefined;
 
+    const owned = this.owned;
+    const previous = this.deferredMeta;
+    if (!owned || owned.id !== observation.instance.id || this.busy || this.closing)
+      throw new Error("Host changed during review");
+    let confirmed = false;
     if (isObservationIdle(observation)) {
+      try {
+        confirmed = await this.confirmIdle(owned, targetBuild, trigger, targetRevisionKey);
+      } catch (error) {
+        const operation = this.recordPreflightFailure(randomUUID(), error);
+        return { mode: "immediate", status: { ...status, operation }, operation, deferred: null };
+      }
+      if (this.busy || this.closing || this.owned !== owned || this.deferredMeta !== previous)
+        throw new Error("Host changed during review");
+    }
+    if (confirmed) {
       this.clearDeferredRestart();
       this.clearCrashAutoRestart();
       if (trigger === "auto") this.recordAutoUpgradeAttempt(targetRevisionKey);
@@ -1204,7 +1329,7 @@ class Supervisor {
       const message = error instanceof Error ? error.message : String(error);
       const stillOwned = !!this.owned && !this.owned.ended;
       try {
-        this.step(op, index, { state: stillOwned ? "unresolved" : "failed", message });
+        this.step(op, index, { state: stillOwned ? "unresolved" : "failed", message, ...storageFailure(message) });
         this.settle(op, stillOwned ? "unknown" : "failed");
         if (restartCtx?.trigger === "auto") {
           this.recordAutoUpgradeFailure(restartCtx.targetRevisionKey, message);
@@ -1558,12 +1683,14 @@ class Supervisor {
             phase?: unknown;
             fromVersion?: unknown;
             toVersion?: unknown;
+            idleReservation?: unknown;
             currentVersion?: unknown;
             stepName?: unknown;
           } | null,
         ) => {
           if (message?.type === "ready" && message.instanceId === owned.id) {
             owned.ready = true;
+            owned.idleReservation = message.idleReservation === true;
             owned.supportsLiveness = message.livenessVersion === MANAGED_HOST_LIVENESS_VERSION;
             return;
           }
@@ -1573,7 +1700,30 @@ class Supervisor {
             const currentVersion = typeof message.currentVersion === "number" ? message.currentVersion : null;
             const stepName =
               typeof message.stepName === "string" && message.stepName.trim() ? message.stepName.trim() : null;
-            if (message.phase === "backup") {
+            const phase = message.phase;
+            if (
+              !owned.ready &&
+              !owned.ended &&
+              this.owned === owned &&
+              fromVersion !== null &&
+              toVersion !== null &&
+              currentVersion !== null &&
+              (phase === "backup" ||
+                phase === "step" ||
+                phase === "committed" ||
+                phase === "verifying" ||
+                phase === "done")
+            ) {
+              const completed = Math.max(0, currentVersion - fromVersion - (phase === "step" ? 1 : 0));
+              if (owned.migration?.completed !== completed || owned.migration.phase !== phase)
+                owned.lastProgressAt = Date.now();
+              owned.migration = { phase, completed, total: toVersion - fromVersion };
+            }
+            if (message.phase === "committed") {
+              owned.migrationStatus = `Database committed through v${currentVersion}`;
+            } else if (message.phase === "verifying") {
+              owned.migrationStatus = "Verifying database";
+            } else if (message.phase === "backup") {
               owned.migrationStatus =
                 fromVersion !== null && toVersion !== null
                   ? `Backing up database before migrating v${fromVersion} -> v${toVersion}`
@@ -1650,10 +1800,13 @@ class Supervisor {
     let lastMigrationStatus: string | null = null;
     while (!owned.ended) {
       const timeout = owned.migrationStatus ? Math.max(startTimeout, migrationStartTimeout) : startTimeout;
-      if (Date.now() >= owned.startedAt + timeout) break;
+      if (Date.now() >= (owned.lastProgressAt ?? owned.startedAt) + timeout) break;
       if (owned.migrationStatus && owned.migrationStatus !== lastMigrationStatus) {
         lastMigrationStatus = owned.migrationStatus;
-        this.step(op, index, { message: owned.migrationStatus });
+        this.step(op, index, {
+          message: owned.migrationStatus,
+          ...(owned.migration ? { migration: owned.migration } : {}),
+        });
       }
       if (owned.ready) {
         const observation = await observe(this.config);
@@ -1926,6 +2079,38 @@ class Supervisor {
       send(response, 404, { error: "Unknown local Host control request" });
     }
   }
+}
+
+function storageFailure(message: string): Pick<LocalHostStep, "failure"> {
+  if (/insufficient disk space|database or disk is full|ENOSPC|SQLITE_FULL/i.test(message))
+    return { failure: "storage_full" };
+  return /SQLite|backup|database|Host identity/i.test(message) ? { failure: "database_check" } : {};
+}
+
+function reserveIdle(owned: ManagedProcess) {
+  const child = owned.child;
+  const requestId = randomUUID();
+  const expiresAt = Date.now() + 3000;
+  return new Promise<boolean>((resolve) => {
+    const finish = (ok: boolean) => {
+      clearTimeout(timer);
+      child.off("message", reply);
+      resolve(ok);
+    };
+    const reply = (message: { type?: string; requestId?: string; instanceId?: string; idle?: boolean } | null) => {
+      if (message?.type === "idleReserved" && message.requestId === requestId && message.instanceId === owned.id)
+        finish(message.idle === true && Date.now() < expiresAt - 500 && !owned.ended);
+    };
+    const timer = setTimeout(() => finish(false), 2000);
+    child.on("message", reply);
+    try {
+      child.send({ type: "reserveIdle", requestId, instanceId: owned.id, expiresAt }, (error) => {
+        if (error) finish(false);
+      });
+    } catch {
+      finish(false);
+    }
+  });
 }
 
 function requestShutdown(owned: ManagedProcess) {

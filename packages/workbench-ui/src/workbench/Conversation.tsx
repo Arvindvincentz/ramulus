@@ -1,6 +1,7 @@
 // Agent conversation tab: streamlined thread without redundant pinned header bar,
 // optimistic send + immediate 0s timing, critically-damped auto-follow scroll with floating
 // jump-to-latest pill, and composer dock. Reads through the store; writes only through commands.
+import { cacheScopeKey } from "@ramulus/client";
 import type {
   Agent,
   AttachmentRef,
@@ -44,7 +45,7 @@ import { isTouchContextMenu, triggerHaptic } from "../shell/environment.ts";
 import { animateMobileCreateComposer } from "../shell/stage-motion.ts";
 import { draftBlobStore } from "../state/draft-store.ts";
 import { panes } from "../state/layout.ts";
-import { outboxStore, useOutboxForAgent } from "../state/outbox-store.ts";
+import { outboxStore } from "../state/outbox-store.ts";
 import { primaryChord, resolveShortcutEvent } from "../state/shortcuts.ts";
 import { composerOf, newId, useUi } from "../state/ui-store.ts";
 import { EmptyState } from "../ui/EmptyState.tsx";
@@ -115,6 +116,7 @@ import {
 import { ThreadLoading } from "./ThreadLoading.tsx";
 import { originalInput, TurnRecord } from "./TurnRecord.tsx";
 import { hasRichUserMarkdown } from "./UserMessageContent.tsx";
+import { useAuthorizedSubmission } from "./use-draft-submission.ts";
 import { useObserveAgent } from "./use-observed-agents.ts";
 import {
   canNestedScrollConsumeY,
@@ -689,10 +691,6 @@ export const Conversation = memo(function Conversation({ agentId, paneId }: { ag
   const live = connection === "live";
   const liveRef = useRef(live);
   liveRef.current = live;
-  const outboxItems = useOutboxForAgent(agentId);
-  const hasQueuedOutbox = outboxItems.some((item) => item.status === "queued");
-  const flushingOutboxRef = useRef(false);
-  const [outboxFlushNonce, setOutboxFlushNonce] = useState(0);
   const lastSavedReadAnchorRef = useRef<{ agentId: string; turnId: string } | null>(null);
   const readAnchorWriteRef = useRef(Promise.resolve());
   const capabilities = useVisibleHostTree(() =>
@@ -805,7 +803,7 @@ export const Conversation = memo(function Conversation({ agentId, paneId }: { ag
   useObserveAgent(api.host, agentExists ? agentId : null);
 
   // Optimistic send state: appears immediately on Send and hands off synchronously in-place once Host emits the turn.
-  const submission = useUi((s) => s.submissions[target]);
+  const submission = useAuthorizedSubmission(target);
   const firstPrompt = pendingFirstPrompt(agentId);
   const [handoff, setHandoff] = useState<AcceptedHandoff | null>(null);
   const [queueLaunches, setQueueLaunches] = useState<
@@ -904,140 +902,92 @@ export const Conversation = memo(function Conversation({ agentId, paneId }: { ag
   const onComposerFocus = useCallback(() => {
     if (canPrewarmRef.current) api.host.warmAgent?.(agentId);
   }, [agentId, api.host]);
-  // Sequentially flush offline-queued messages using their original idempotent commandId once reconnected.
-  const flushOutbox = useCallback(async () => {
-    if (flushingOutboxRef.current || !liveRef.current) return;
-    flushingOutboxRef.current = true;
-    try {
-      while (liveRef.current) {
-        const next = outboxStore
-          .getState()
-          .listForAgent(agentId)
-          .find((item) => item.status === "queued");
-        if (!next) break;
-        outboxStore.getState().markSending(agentId, next.id);
-        const complete = () => {
-          for (const pb of next.pendingBlobs ?? []) void draftBlobStore.remove(pb.blobKey);
-          outboxStore.getState().remove(agentId, next.id);
-        };
-        // Recover before touching local blobs. Retrying a pre-upgrade payload with
-        // the same command ID but fewer fields would conflict with an existing receipt.
-        if (next.checkReceipt && api.host.recoverReceipt) {
-          try {
-            const receipt = await api.host.recoverReceipt({
-              type: "agent.send",
-              commandId: next.id,
-              agentId,
-              text: next.text,
-              mentions: next.mentions,
-              mode: next.mode ?? "queue",
-              ...(next.attachments?.length ? { attachments: next.attachments } : {}),
-            });
-            if (receipt?.status === "accepted") {
-              complete();
-              continue;
-            }
-            if (receipt?.status === "rejected") {
-              outboxStore
-                .getState()
-                .markFailed(agentId, next.id, receipt.error ? formatUserError(receipt.error, t) : t("err.generic"));
-              continue;
-            }
-          } catch (err) {
-            if (!liveRef.current) outboxStore.getState().markQueued(agentId, next.id);
-            else outboxStore.getState().markFailed(agentId, next.id, formatUserError(err, t));
-            break;
-          }
-        }
-        let mergedAttachments: AttachmentRef[] = next.attachments ? [...next.attachments] : [];
-        let uploadInterrupted = false;
-        let uploadFailedReason: string | null = null;
-        if (next.pendingBlobs && next.pendingBlobs.length > 0) {
-          for (const pb of next.pendingBlobs) {
-            try {
-              let ref: AttachmentRef | null = null;
-              if (pb.sha256 && api.host.client.checkAttachmentByHash) {
-                ref = await api.host.client.checkAttachmentByHash(pb.workspaceId, pb.sha256).catch(() => null);
-              }
-              if (!ref && api.host.client.uploadAttachment) {
-                const blob = await draftBlobStore.get(pb.blobKey);
-                if (!blob) {
-                  uploadFailedReason = t("composer.attach.missing");
-                  break;
-                }
-                ref = await api.host.client.uploadAttachment(pb.workspaceId, {
-                  data: blob,
-                  name: pb.name,
-                  mime: pb.mime,
-                  kind: pb.kind,
-                  ...(pb.sha256 ? { sha256: pb.sha256 } : {}),
-                  ...(pb.width != null ? { width: pb.width } : {}),
-                  ...(pb.height != null ? { height: pb.height } : {}),
-                  ...(pb.lqip != null ? { lqip: pb.lqip } : {}),
-                });
-              }
-              if (!ref) {
-                uploadFailedReason = t("err.generic");
-                break;
-              }
-              mergedAttachments = [...mergedAttachments, ref];
-            } catch (err) {
-              if (!liveRef.current) {
-                uploadInterrupted = true;
-              } else {
-                uploadFailedReason = formatUserError(err, t);
-              }
-              break;
-            }
-          }
-        }
-        if (uploadInterrupted) {
-          outboxStore.getState().markQueued(agentId, next.id);
-          break;
-        }
-        if (uploadFailedReason) {
-          outboxStore.getState().markFailed(agentId, next.id, uploadFailedReason);
-          continue;
-        }
-        const res = await runCommand(
-          api.host,
-          "agent.send",
-          {
-            agentId,
-            text: next.text,
-            mentions: next.mentions,
-            ...(mergedAttachments.length > 0 ? { attachments: mergedAttachments } : {}),
-            mode: next.mode ?? "queue",
-          },
-          next.id,
-        );
-        if (res.receipt?.status === "accepted") {
-          complete();
-        } else if (res.transportUnknown && !liveRef.current) {
-          outboxStore.getState().markQueued(agentId, next.id);
-          break;
-        } else {
-          outboxStore
-            .getState()
-            .markFailed(
-              agentId,
-              next.id,
-              res.receipt?.error?.code === "attachment_not_found"
-                ? t("composer.attach.missing")
-                : (res.error ?? t("err.generic")),
-            );
-        }
-      }
-    } finally {
-      flushingOutboxRef.current = false;
-    }
-  }, [agentId, api.host, t]);
 
-  // biome-ignore lint/correctness/useExhaustiveDependencies: outboxFlushNonce triggers a manual or queued outbox flush while already live
-  useEffect(() => {
-    if (!live || !hasQueuedOutbox) return;
-    void flushOutbox();
-  }, [flushOutbox, hasQueuedOutbox, live, outboxFlushNonce]);
+  // Select exactly one stored item. An interrupted send only permits a receipt query.
+  const onRetryOutbox = useCallback(
+    async (itemId: string) => {
+      const box = outboxStore.getState();
+      const item = box.listForAgent(agentId).find((entry) => entry.id === itemId);
+      if (!item || !liveRef.current || item.status === "sending" || item.status === "checking") return;
+      const scope = () => {
+        const current = api.host.scopeForResource?.(agentId);
+        return current ? cacheScopeKey(current) : undefined;
+      };
+      const owner = item.scopeKey ?? scope();
+      const available = () =>
+        scope() === owner && (api.host.connectionForWorkspace?.(agentId) ?? api.host.getState().connection) === "live";
+      if (!available()) return;
+      const checking = item.status === "unconfirmed";
+      box.setMessageStatus(agentId, item.id, checking ? "checking" : "sending", undefined, owner);
+      const input = {
+        agentId,
+        text: item.text,
+        mentions: item.mentions,
+        mode: item.mode ?? "queue",
+      };
+      const unresolved = (error?: string) => box.setMessageStatus(agentId, item.id, "unconfirmed", error);
+      try {
+        let receipt: Receipt | null;
+        if (checking) {
+          receipt = (await api.host.recoverReceipt?.({ type: "agent.send", commandId: item.id, ...input })) ?? null;
+          if (!receipt) return unresolved(t("host.receiptNotFound"));
+        } else {
+          const attachments: AttachmentRef[] = [...(item.attachments ?? [])];
+          for (const pb of item.pendingBlobs ?? []) {
+            const blob = await draftBlobStore.get(pb.blobKey);
+            if (!available()) throw new Error(t("err.hostResourceMissing"));
+            if (!blob) throw new Error(t("composer.attach.missing"));
+            let ref = pb.sha256
+              ? await api.host.client.checkAttachmentByHash?.(pb.workspaceId, pb.sha256).catch(() => null)
+              : null;
+            if (!available()) throw new Error(t("err.hostResourceMissing"));
+            ref ??= await api.host.client.uploadAttachment?.(pb.workspaceId, {
+              data: blob,
+              name: pb.name,
+              mime: pb.mime,
+              kind: pb.kind,
+              ...(pb.sha256 ? { sha256: pb.sha256 } : {}),
+              ...(pb.width != null ? { width: pb.width } : {}),
+              ...(pb.height != null ? { height: pb.height } : {}),
+              ...(pb.lqip != null ? { lqip: pb.lqip } : {}),
+            });
+            if (!ref) throw new Error(t("media.loadFailed"));
+            attachments.push(ref);
+          }
+          if (!available()) throw new Error(t("err.hostResourceMissing"));
+          const result = await runCommand(
+            api.host,
+            "agent.send",
+            {
+              ...input,
+              ...(attachments.length ? { attachments } : {}),
+            },
+            item.id,
+          );
+          if (result.transportUnknown) return unresolved();
+          if (!result.receipt) throw new Error(result.error ?? t("err.generic"));
+          receipt = result.receipt;
+        }
+        if (!available() || receipt.error?.code === "outcome_unknown") return unresolved();
+        if (receipt.status !== "accepted") {
+          box.setMessageStatus(
+            agentId,
+            item.id,
+            "failed",
+            receipt.error?.code === "attachment_not_found"
+              ? t("composer.attach.missing")
+              : formatUserError(receipt.error ?? receipt.status, t),
+          );
+          return;
+        }
+        for (const pb of item.pendingBlobs ?? []) void draftBlobStore.remove(pb.blobKey);
+        box.remove(agentId, item.id);
+      } catch (error) {
+        box.setMessageStatus(agentId, item.id, checking ? "unconfirmed" : "failed", formatUserError(error, t));
+      }
+    },
+    [agentId, api.host, t],
+  );
 
   const latestTurn = conv?.hasNewer ? undefined : conv?.turns.at(-1);
   // A start event can reach the client before its matching Agent row. A newer,
@@ -1105,17 +1055,17 @@ export const Conversation = memo(function Conversation({ agentId, paneId }: { ag
         awaitingInputTurnId = input ? null : (candidate?.id ?? null);
       }
     } else if (cmd && submitted) {
-      if (!hostRunning && origin?.commandId !== cmd.commandId) {
-        activeOptimistic = submitted;
-      } else if (hostRunning && cmd.mode === "steer") {
-        const confirmedSteer = conv?.items.some(
+      if ((!hostRunning && origin?.commandId !== cmd.commandId) || (hostRunning && cmd.mode === "steer")) {
+        // After reload the local turn index is gone. Suppress a duplicate visual echo
+        // without treating a matching message as proof of command acceptance.
+        const alreadyVisible = conv?.items.some(
           (item) =>
             item.kind === "user_message" &&
             item.createdAt >= submitted.startedAt - 1000 &&
             item.text === cmd.text &&
             (item.attachments?.length ?? 0) === (cmd.attachments?.length ?? 0),
         );
-        if (!confirmedSteer) activeOptimistic = { ...submitted, steer: true };
+        if (!alreadyVisible) activeOptimistic = hostRunning ? { ...submitted, steer: true } : submitted;
       }
     }
 
@@ -3446,7 +3396,6 @@ export const Conversation = memo(function Conversation({ agentId, paneId }: { ag
     [userMessages],
   );
 
-  const onRetryOutbox = useCallback(() => setOutboxFlushNonce((n) => n + 1), []);
   // Stabilize all Composer props so high-rate assistant streaming tokens never re-render memo(Composer).
   const agentExecutor = agent?.executor ?? "";
   const agentModel = agent?.model ?? null;

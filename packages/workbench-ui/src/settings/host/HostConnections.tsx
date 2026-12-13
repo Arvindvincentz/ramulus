@@ -2804,7 +2804,6 @@ export function HostConnections({
 }) {
   const api = useShell();
   const t = useT();
-  const workspaces = useHostTree((s) => s.workspaces);
   const peerHosts = useHostTree((s) => s.peerHosts) ?? [];
   const { effectiveLive: localLive } = useLocalHostLive();
   const dir = api.host.directory;
@@ -2850,17 +2849,6 @@ export function HostConnections({
       onDetailKeyConsumed?.();
     }
   }, [initialDetailKey, onDetailKeyConsumed, remoteSources, select]);
-
-  const workspaceCountByHost = useMemo(() => {
-    const counts = new Map<string, number>();
-    if (!dir) return counts;
-    for (const w of workspaces) {
-      if (w.archived) continue;
-      const src = dir.sourceForWorkspace(w.id);
-      if (src) counts.set(src.key, (counts.get(src.key) ?? 0) + 1);
-    }
-    return counts;
-  }, [dir, workspaces]);
 
   const detailSource = detailKey ? (remoteSources.find((s) => s.key === detailKey) ?? null) : null;
   const lastDetailSourceRef = useRef<HostSourceSummary | null>(null);
@@ -3018,8 +3006,6 @@ export function HostConnections({
               const rowWorking = isWorking(source.key);
               const displayName = hostDisplayName(source);
               const hasAlias = Boolean(source.alias?.trim() && source.name && source.alias.trim() !== source.name);
-              const rttText = source.connection === "live" ? formatRttMs(source.rttMs) : null;
-              const wsCount = workspaceCountByHost.get(source.key) ?? source.authorization?.workspaces ?? 0;
               const matchedPeer = peerByHostId.get(source.host?.id ?? source.key) ?? peerByHostId.get(source.key);
               const canDispatch = Boolean(source.capabilities?.includes("dispatch") || matchedPeer);
 
@@ -3056,22 +3042,6 @@ export function HostConnections({
                         ) : null}
                       </span>
                       {hasAlias ? <span className="host-fleet-orig ell">{source.name}</span> : null}
-                      <span className="host-fleet-meta">
-                        {source.path ? (
-                          <span className="host-chip-route" data-route={source.path}>
-                            {t(`host.path.${source.path}`)}
-                          </span>
-                        ) : null}
-                        {rttText && typeof source.rttMs === "number" ? (
-                          <span className="host-chip-rtt num" data-quality={rttQuality(source.rttMs)}>
-                            {rttText}
-                          </span>
-                        ) : null}
-                        <span className="host-fleet-ws">{t("host.workspaceCount", { n: wsCount })}</span>
-                      </span>
-                      {source.enabled && source.connection !== "live" && source.error ? (
-                        <span className="host-fleet-err ell">{formatUserError(source.error, t)}</span>
-                      ) : null}
                     </span>
                   </button>
 

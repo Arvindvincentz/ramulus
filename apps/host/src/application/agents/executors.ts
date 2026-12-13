@@ -606,15 +606,29 @@ export class Executors {
     const locate = this.locateBinary;
     if (!locate) return paths;
     findAgentBinary.invalidateCache();
-    for (const adapter of this.adapters.values()) {
-      if (this.closed) break;
-      try {
-        const path = await locate(adapter.id);
-        if (path !== undefined) paths.set(adapter, path);
-      } catch {
-        // A failed lookup is not a confirmed removal.
+    const queue = [...this.adapters.values()];
+    const scan = async () => {
+      while (!this.closed && queue.length) {
+        const adapter = queue.shift();
+        if (!adapter) return;
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        try {
+          const path = await Promise.race([
+            locate(adapter.id),
+            new Promise<undefined>((resolve) => {
+              timer = setTimeout(() => resolve(undefined), 1500);
+              timer.unref?.();
+            }),
+          ]);
+          if (path !== undefined && !this.closed && this.adapters.get(adapter.id) === adapter) paths.set(adapter, path);
+        } catch {
+          /* Unknown installation state preserves the last verified inventory. */
+        } finally {
+          clearTimeout(timer);
+        }
       }
-    }
+    };
+    await Promise.all(Array.from({ length: Math.min(probeCapacity(), queue.length) }, scan));
     return paths;
   }
 

@@ -45,7 +45,12 @@ describe("outboxStore (offline send queue)", () => {
     expect(parsed["agent-1"][1].id).toBe("c-fixed-id");
   });
 
-  it("recovers interrupted 'sending' entries back to 'queued' on reload while preserving failed errors and original commandId", () => {
+  it.each([
+    { status: "sending" },
+    { status: "checking" },
+    { status: "queued", syncedDraftRevision: 41 },
+    { status: "queued", checkReceipt: true },
+  ])("restores $status attempts for receipt lookup with the same command ID and authority", (previous) => {
     const m1 = outboxStore.getState().enqueue({
       id: "c-inflight-1",
       agentId: "agent-1",
@@ -59,8 +64,8 @@ describe("outboxStore (offline send queue)", () => {
       mentions: [],
     });
 
-    outboxStore.getState().markSending("agent-1", m1.id);
-    outboxStore.getState().markFailed("agent-1", m2.id, "Workspace is read-only");
+    outboxStore.getState().setMessageStatus("agent-1", m1.id, "sending", undefined, "host|epoch|grant");
+    outboxStore.getState().setMessageStatus("agent-1", m2.id, "failed", "Workspace is read-only");
     expect(
       outboxStore
         .getState()
@@ -68,16 +73,18 @@ describe("outboxStore (offline send queue)", () => {
         .map((m) => m.status),
     ).toEqual(["sending", "failed"]);
 
-    // A pre-upgrade payload must be reconciled before replay.
     const stored = JSON.parse(localStorage.getItem(OUTBOX_STORAGE_KEY)!);
-    delete stored["agent-1"][0].checkReceipt;
-    stored["agent-1"][0].syncedDraftRevision = 41;
-    stored["agent-1"][0].status = "queued";
+    Object.assign(stored["agent-1"][0], previous);
     localStorage.setItem(OUTBOX_STORAGE_KEY, JSON.stringify(stored));
     outboxStore.getState().reloadFromStorage();
     const reloaded = outboxStore.getState().listForAgent("agent-1");
     expect(reloaded).toHaveLength(2);
-    expect(reloaded[0]).toMatchObject({ id: "c-inflight-1", status: "queued", error: null, checkReceipt: true });
+    expect(reloaded[0]).toMatchObject({
+      id: "c-inflight-1",
+      status: "unconfirmed",
+      error: null,
+      scopeKey: "host|epoch|grant",
+    });
     expect(reloaded[0]).not.toHaveProperty("syncedDraftRevision");
     expect(reloaded[1]).toMatchObject({
       id: "c-failed-2",
@@ -86,17 +93,17 @@ describe("outboxStore (offline send queue)", () => {
     });
   });
 
-  it("supports markQueued (retry), remove (cancel), and removes empty storage cleanly", () => {
+  it("supports explicit retry and cancellation and removes empty storage cleanly", () => {
     const item = outboxStore.getState().enqueue({
       id: "c-retry-1",
       agentId: "agent-1",
       text: "Retry me",
       mentions: [],
     });
-    outboxStore.getState().markFailed("agent-1", item.id, "Temporary error");
+    outboxStore.getState().setMessageStatus("agent-1", item.id, "failed", "Temporary error");
     expect(outboxStore.getState().listForAgent("agent-1")[0]?.status).toBe("failed");
 
-    outboxStore.getState().markQueued("agent-1", item.id);
+    outboxStore.getState().setMessageStatus("agent-1", item.id, "queued");
     expect(outboxStore.getState().listForAgent("agent-1")[0]).toMatchObject({
       id: "c-retry-1",
       status: "queued",

@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createHostClient } from "@ramulus/client";
 import { Snapshot } from "@ramulus/core";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { configuredDirectRoutes } from "./connections/relay-runtime.ts";
 import { createHost, type HostInstance } from "./host.ts";
 import { HostHealthRegistry, installProcessGuards } from "./runtime/resilience.ts";
@@ -55,6 +55,69 @@ function makeIsolatedHost(options?: { root?: string; dataDir?: string; home?: st
 }
 
 describe("Host fault tolerance and self-healing", () => {
+  it("releases a stalled SSE writer without interrupting a healthy reader", async () => {
+    const { host, root, app, client } = makeIsolatedHost();
+    cleanups.push(async () => {
+      await host.close();
+      rmSync(root, { recursive: true, force: true });
+    });
+    const headers = { authorization: `Ramulus-Host ${host.token}` };
+    const loopback = { incoming: { socket: { remoteAddress: "127.0.0.1" } } };
+    const stream = (id: string) =>
+      app.request(`/api/events?since=${host.repo.lastSeq()}&streamId=${id}`, { headers }, loopback);
+    const focus = async (streamId: string) =>
+      (
+        await app.request(
+          "/api/events/focus",
+          {
+            method: "POST",
+            headers: { ...headers, "content-type": "application/json" },
+            body: JSON.stringify({ streamId, agentIds: null }),
+          },
+          loopback,
+        )
+      ).status;
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      const stalled = await stream("stalled");
+      const reader = (await stream("healthy")).body!.getReader();
+      cleanups.push(
+        () => reader.cancel(),
+        () => stalled.body!.cancel(),
+      );
+      const read = async () => new TextDecoder().decode((await reader.read()).value);
+      expect(await read()).toContain(": connected");
+      expect(await focus("stalled")).toBe(200);
+      const event = read();
+      await client.command("project.create", { name: "Foreground" });
+      expect(await event).toContain("Foreground");
+      await vi.advanceTimersByTimeAsync(30_001);
+      expect(await focus("stalled")).toBe(404);
+      expect(await focus("healthy")).toBe(200);
+      expect((await client.snapshot()).host.id).toBe(host.hostId);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("never treats an unreadable activity count as an idle Host", async () => {
+    const { host, root, client } = makeIsolatedHost();
+    cleanups.push(async () => {
+      await host.close();
+      rmSync(root, { recursive: true, force: true });
+    });
+    const count = host.terminals.activeCount;
+    try {
+      host.terminals.activeCount = () => {
+        throw new Error("terminal inventory unavailable");
+      };
+      expect(() => host.observeLocalActivity()).toThrow("terminal inventory unavailable");
+      expect((await client.snapshot()).host.id).toBe(host.hostId);
+    } finally {
+      host.terminals.activeCount = count;
+    }
+  });
+
   it("keeps pending activity accurate across malformed rows, rollback, archive and index recreation", () => {
     const { root, dataDir, host } = makeIsolatedHost();
     cleanups.push(async () => {

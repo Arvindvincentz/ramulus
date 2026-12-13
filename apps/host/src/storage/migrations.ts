@@ -1,6 +1,8 @@
 // Versioned, transactional forward SQLite schema migration runner with WAL-consistent pre-migration backup.
-import { chmodSync, existsSync, mkdirSync, readdirSync, renameSync, rmSync, statfsSync, statSync } from "node:fs";
-import { basename, dirname, join, resolve } from "node:path";
+import { prepareUpgrade, readDatabaseIdentity } from "./upgrade-backup.ts";
+
+export { DEFAULT_PRE_MIGRATION_BACKUP_TTL_MS, pruneAgedPreMigrationBackups } from "./upgrade-backup.ts";
+
 import type Database from "better-sqlite3";
 
 export interface SchemaMigration {
@@ -18,7 +20,7 @@ export interface SchemaMigration {
 }
 
 export interface MigrationProgressEvent {
-  phase: "backup" | "step" | "done";
+  phase: "backup" | "step" | "committed" | "verifying" | "done";
   fromVersion: number;
   toVersion: number;
   currentVersion: number;
@@ -29,6 +31,9 @@ export interface MigrationProgressEvent {
 export interface OpenDbOptions {
   /** Directory for pre-migration rolling backups (defaults to `RAMULUS_DB_BACKUP_DIR` or `dirname(file)`). */
   backupDir?: string;
+  expectedHostId?: string;
+  /** Managed startup keeps the snapshot pinned through listener and service readiness. */
+  onUpgradeValidated?: (settle: () => void) => void;
   /** Skip pre-migration backup (defaults to false for file-backed DBs; always skipped for `:memory:`). */
   skipBackup?: boolean;
   /** Optional progress hook forwarded to Supervisor IPC during managed Host startup. */
@@ -61,135 +66,38 @@ CREATE TABLE IF NOT EXISTS schema_migrations (
 );
 `;
 
-const BACKUP_HEADROOM_RATIO = 1.15;
-const BACKUP_MIN_MARGIN_BYTES = 32 * 1024 * 1024;
-export const DEFAULT_PRE_MIGRATION_BACKUP_TTL_MS = 7 * 24 * 60 * 60_000;
-
-function isFileBackedDb(file: string): boolean {
-  const trimmed = file.trim();
-  return Boolean(trimmed) && trimmed !== ":memory:" && !trimmed.startsWith("file:");
-}
-
-function fileSizeOrZero(path: string): number {
-  try {
-    return statSync(path).size;
-  } catch {
-    return 0;
+export function verifyLedger(db: Database.Database, version: number, chain: Map<number, SchemaMigration>) {
+  const rows = listAppliedMigrations(db);
+  // v18 introduced the ledger. A direct initialization anchors later versions,
+  // otherwise the complete chain must start at the first migration from v17.
+  const first = rows[0];
+  if (!first) {
+    if (version !== 17) throw new Error("Missing SQLite migration ledger for an initialized Host");
+    db.prepare("SELECT id, name FROM projects LIMIT 0");
+    db.prepare("SELECT id, project_id, host_id FROM workspaces LIMIT 0");
+    db.prepare("SELECT id, workspace_id, data FROM agents LIMIT 0");
+    return;
   }
-}
-
-function defaultAvailableBytes(dir: string): number | null {
-  try {
-    const info = statfsSync(dir);
-    return Number(info.bavail) * Number(info.bsize);
-  } catch {
-    return null;
-  }
-}
-
-function formatMiB(bytes: number): string {
-  return `${Math.max(1, Math.round(bytes / (1024 * 1024)))} MiB`;
-}
-
-function pruneOlderPreMigrationBackups(backupDir: string, dbBasename: string, keepFilename: string): void {
-  const prefix = `${dbBasename}.pre-v`;
-  try {
-    for (const entry of readdirSync(backupDir)) {
-      if (entry === keepFilename) continue;
-      if (entry.startsWith(prefix) && entry.endsWith(".bak")) {
-        rmSync(join(backupDir, entry), { force: true });
-      }
+  if (first.name === "initial_schema" ? first.version < 17 || first.backupPath !== null : first.version !== 18)
+    throw new Error("SQLite migration ledger is missing its starting record");
+  for (const [i, row] of rows.entries()) {
+    if (
+      row.version !== version - rows.length + i + 1 ||
+      (row.name === "initial_schema" ? i !== 0 : row.name !== chain.get(row.version)?.name)
+    ) {
+      throw new Error(
+        "SQLite migration ledger disagrees with the committed schema. Check the database before continuing.",
+      );
     }
-  } catch {
-    // Best-effort rolling backup cleanup; never fail a migration because pruning failed.
   }
-}
-
-/**
- * Removes obsolete `<dbBasename>.pre-v*.bak` pre-migration backups older than `maxAgeMs`
- * (defaults to 7 days; pass `maxAgeMs: 0` to prune all pre-migration backups explicitly).
- */
-export function pruneAgedPreMigrationBackups(
-  backupDir: string,
-  dbBasename: string,
-  options?: { maxAgeMs?: number; now?: number; dryRun?: boolean },
-): { removed: string[]; bytesFreed: number } {
-  const maxAgeMs = Math.max(0, options?.maxAgeMs ?? DEFAULT_PRE_MIGRATION_BACKUP_TTL_MS);
-  const now = options?.now ?? Date.now();
-  const dryRun = options?.dryRun === true;
-  const prefix = `${dbBasename}.pre-v`;
-  const removed: string[] = [];
-  let bytesFreed = 0;
-  try {
-    for (const entry of readdirSync(backupDir)) {
-      if (!entry.startsWith(prefix) || !entry.endsWith(".bak")) continue;
-      const fullPath = join(backupDir, entry);
-      let st: ReturnType<typeof statSync>;
-      try {
-        st = statSync(fullPath);
-      } catch {
-        continue;
-      }
-      if (!st.isFile()) continue;
-      if (maxAgeMs > 0 && now - st.mtimeMs < maxAgeMs) continue;
-      if (!dryRun) {
-        rmSync(fullPath, { force: true });
-      }
-      removed.push(fullPath);
-      bytesFreed += st.size;
-    }
-  } catch {
-    // Best-effort backup retention cleanup.
-  }
-  return { removed, bytesFreed };
-}
-
-function createPreMigrationBackup(
-  db: Database.Database,
-  file: string,
-  fromVersion: number,
-  options: OpenDbOptions,
-): string | null {
-  if (options.skipBackup || !isFileBackedDb(file)) return null;
-  const env = options.env ?? process.env;
-  const resolvedFile = resolve(file);
-  const backupDir = resolve(options.backupDir?.trim() || env.RAMULUS_DB_BACKUP_DIR?.trim() || dirname(resolvedFile));
-  mkdirSync(backupDir, { recursive: true, mode: 0o700 });
-
-  const dbBytes = fileSizeOrZero(resolvedFile) + fileSizeOrZero(`${resolvedFile}-wal`);
-  const requiredBytes = Math.ceil(dbBytes * BACKUP_HEADROOM_RATIO) + BACKUP_MIN_MARGIN_BYTES;
-  const freeBytes = (options.availableBytes ?? defaultAvailableBytes)(backupDir);
-  if (freeBytes !== null && freeBytes < requiredBytes) {
-    throw new Error(
-      `Insufficient disk space in ${backupDir} for pre-migration SQLite backup (need ~${formatMiB(requiredBytes)}, available ${formatMiB(freeBytes)}). Free space or set RAMULUS_DB_BACKUP_DIR to another volume and restart.`,
-    );
-  }
-
-  const dbName = basename(resolvedFile);
-  const finalName = `${dbName}.pre-v${fromVersion}.bak`;
-  const finalPath = join(backupDir, finalName);
-  const tmpPath = join(backupDir, `.${dbName}.pre-v${fromVersion}.${process.pid}.${Date.now()}.tmp`);
-  const escapedTmp = tmpPath.replace(/'/g, "''");
-
-  try {
-    if (existsSync(tmpPath)) rmSync(tmpPath, { force: true });
-    // VACUUM INTO writes a single-file, transactionally consistent SQLite snapshot including all WAL frames.
-    db.exec(`VACUUM INTO '${escapedTmp}'`);
-    if (process.platform !== "win32") {
-      try {
-        chmodSync(tmpPath, 0o600);
-      } catch {
-        // Ignore chmod failures on filesystems that do not support POSIX mode bits.
-      }
-    }
-    renameSync(tmpPath, finalPath);
-    pruneOlderPreMigrationBackups(backupDir, dbName, finalName);
-    return finalPath;
-  } catch (error) {
-    rmSync(tmpPath, { force: true });
-    const detail = error instanceof Error ? error.message : String(error);
-    throw new Error(`Pre-migration SQLite backup failed at ${backupDir}: ${detail}`);
-  }
+  // Verify the critical structures before idempotent schema declarations can mask a missing table.
+  db.prepare("SELECT command_id, data FROM receipts LIMIT 0");
+  db.prepare("SELECT seq, data FROM events LIMIT 0");
+  db.prepare("SELECT id, native_executor, native_id FROM agents LIMIT 0");
+  db.prepare("SELECT id, data_epoch, private_key FROM host_identity LIMIT 0");
+  if (version >= 26) db.prepare("SELECT modified_files FROM agents LIMIT 0");
+  if (version >= 27) db.prepare("SELECT created_by_agent_id FROM workspaces LIMIT 0");
+  if (version >= 28) db.prepare("SELECT account_id FROM cloud_binding LIMIT 0");
 }
 
 export function validateMigrationChain(
@@ -258,6 +166,11 @@ export function applySchemaAndMigrations(params: {
       }
     ).n > 0;
 
+  const byVersion = validateMigrationChain(migrations, minMigratableVersion, targetVersion);
+  const identity = readDatabaseIdentity(db);
+  if (options.expectedHostId && (!identity || JSON.parse(identity)[0] !== options.expectedHostId)) {
+    throw new Error("Host identity does not match the reviewed local service");
+  }
   if (!hasTables && currentVersion === 0) {
     db.exec("BEGIN IMMEDIATE");
     try {
@@ -287,33 +200,26 @@ export function applySchemaAndMigrations(params: {
     );
   }
 
-  if (currentVersion === targetVersion) {
-    // Idempotently ensure schema declarations exist without re-running completed one-time migrations.
+  if (currentVersion < minMigratableVersion) {
+    throw new Error(
+      `Host database schema version is v${currentVersion}, which predates automatic migrations (minimum supported baseline: v${minMigratableVersion}). Preserve ${file} and use a compatible migration tool.`,
+    );
+  }
+
+  verifyLedger(db, currentVersion, byVersion);
+  const progress = options.onMigrationProgress;
+  const fileBacked = Boolean(file) && file !== ":memory:";
+  if (currentVersion < targetVersion && fileBacked && !options.skipBackup) {
+    progress?.({ phase: "backup", fromVersion: currentVersion, toVersion: targetVersion, currentVersion });
+  }
+  const upgrade = fileBacked ? prepareUpgrade(db, file, currentVersion, targetVersion, options) : null;
+  if (currentVersion === targetVersion && !upgrade) {
     db.exec(schemaSql);
     db.exec(SCHEMA_MIGRATIONS_TABLE_SQL);
     return { migratedFrom: null, backupPath: null };
   }
-
-  if (currentVersion < minMigratableVersion) {
-    throw new Error(
-      `Host database schema version is v${currentVersion}, which predates automatic migrations (minimum supported baseline: v${minMigratableVersion}). Move or remove ${file} and restart.`,
-    );
-  }
-
-  const byVersion = validateMigrationChain(migrations, minMigratableVersion, targetVersion);
-  const progress = options.onMigrationProgress;
-
-  const shouldBackup = !options.skipBackup && isFileBackedDb(file);
-  if (shouldBackup) {
-    progress?.({
-      phase: "backup",
-      fromVersion: currentVersion,
-      toVersion: targetVersion,
-      currentVersion,
-    });
-  }
-  const backupPath = shouldBackup ? createPreMigrationBackup(db, file, currentVersion, options) : null;
-
+  const fromVersion = upgrade?.from ?? currentVersion;
+  const backupPath = upgrade?.path ?? null;
   db.exec(SCHEMA_MIGRATIONS_TABLE_SQL);
 
   for (let next = currentVersion + 1; next <= targetVersion; next += 1) {
@@ -323,7 +229,7 @@ export function applySchemaAndMigrations(params: {
     }
     progress?.({
       phase: "step",
-      fromVersion: currentVersion,
+      fromVersion,
       toVersion: targetVersion,
       currentVersion: next,
       stepName: migration.name,
@@ -347,7 +253,7 @@ export function applySchemaAndMigrations(params: {
         }
         const durationMs = Math.max(0, Date.now() - startedAt);
         db.prepare(
-          "INSERT OR REPLACE INTO schema_migrations (version, name, applied_at, duration_ms, backup_path) VALUES (?, ?, ?, ?, ?)",
+          "INSERT INTO schema_migrations (version, name, applied_at, duration_ms, backup_path) VALUES (?, ?, ?, ?, ?)",
         ).run(next, migration.name, Date.now(), durationMs, backupPath);
         db.pragma(`user_version = ${next}`);
         db.exec("COMMIT");
@@ -369,16 +275,32 @@ export function applySchemaAndMigrations(params: {
         db.pragma("foreign_keys = ON");
       }
     }
+    upgrade?.commit(next);
+    progress?.({ phase: "committed", fromVersion, toVersion: targetVersion, currentVersion: next, backupPath });
   }
 
+  progress?.({ phase: "verifying", fromVersion, toVersion: targetVersion, currentVersion: targetVersion, backupPath });
   db.exec(schemaSql);
+  verifyLedger(db, targetVersion, byVersion);
+  if (
+    db.pragma("user_version", { simple: true }) !== targetVersion ||
+    readDatabaseIdentity(db) !== identity ||
+    db.pragma("quick_check", { simple: true }) !== "ok" ||
+    db.pragma("foreign_key_check", { simple: true }) !== undefined
+  ) {
+    throw new Error("SQLite migration integrity or identity check failed. Preserve the database and protected backup.");
+  }
   progress?.({
     phase: "done",
-    fromVersion: currentVersion,
+    fromVersion,
     toVersion: targetVersion,
     currentVersion: targetVersion,
     backupPath,
   });
 
-  return { migratedFrom: currentVersion, backupPath };
+  if (upgrade) {
+    if (options.onUpgradeValidated) options.onUpgradeValidated(upgrade.settle);
+    else upgrade.settle();
+  }
+  return { migratedFrom: fromVersion, backupPath };
 }

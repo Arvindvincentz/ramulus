@@ -2,7 +2,7 @@
 
 [简体中文](../../zh-CN/architecture/host-continuity.md) · [Documentation](../index.md) · [Clients](clients.md) · [Agent integration](agent-integration.md)
 
-**Status · Design proposal, pending implementation as a whole.** First use the existing architecture to prevent avoidable outages, contain failures and protect data during upgrades. Explain the few situations that require intervention. A persistent forwarding endpoint and independent Agent processes remain future options.
+**Status · Implementation and recovery targets.** The current work uses the existing SDK, supervisor and Host process. A persistent forwarding endpoint and independent Agent processes remain future options.
 
 **Users should always have answers to three questions.** What can I keep doing? Did my last message go through? Do I need to do anything? When the system can recover on its own, let people keep working.
 
@@ -18,7 +18,7 @@
 
 ## Baseline and ownership
 
-The baseline describes the main worktree. Installed builds may differ. The following interaction copy, state rules and acceptance targets are proposals.
+Installed builds may differ. The behavior below distinguishes the original incident baseline from recovery targets. Only the implementation sections describe guarantees of the current changes.
 
 | Owner | Existing capabilities | Near-term responsibility |
 | --- | --- | --- |
@@ -153,20 +153,20 @@ Separate local service operation receipts from business command receipts. The la
 
 ### Current guarantees and gaps
 
-The [database definition](../../../apps/host/src/storage/db.ts) and [migration runner](../../../apps/host/src/storage/migrations.ts) define the supported range, v17 through v29 at writing. A fresh empty database initializes directly. Upgrading an existing file checks the chain and estimated backup space, then uses `VACUUM INTO` for a consistent snapshot including committed WAL data. Each version has its own `BEGIN IMMEDIATE` transaction for changes, the `schema_migrations` row and `PRAGMA user_version`. Steps that disable foreign keys check them before commit.
+The [database definition](../../../apps/host/src/storage/db.ts) and [migration runner](../../../apps/host/src/storage/migrations.ts) define the supported range, v17 through v30 at writing. A fresh empty database initializes directly. Upgrading an existing file checks the chain and estimated backup space, then uses `VACUUM INTO` for a consistent snapshot including committed WAL data. Each version has its own `BEGIN IMMEDIATE` transaction for changes, the `schema_migrations` row and `PRAGMA user_version`. Steps that disable foreign keys check them before commit.
 
-**A failed upgrade can leave earlier versions committed.** On a v17 to v29 upgrade, rolling back the v24 step may leave the database at v23. A rolling backup on retry from v23 can prune the original v17 backup. Existing step progress reports the start of a step and cannot establish commit. On migration notification, the [Supervisor](../../../packages/host-service/src/supervisor.ts) extends the default startup deadline from 20 to 300 seconds, still measured from process launch. Long steps need a separate progress and timeout policy.
+**The first verified backup stays protected during retries.** A failure at v24 can leave v23 committed. The [upgrade journal](../../../apps/host/src/storage/upgrade-backup.ts) records the database owner, identity and timeline when available, operation ID, path, digest and committed version outside the business database. Recovery verifies the snapshot and reconciles the committed version with the ledger and critical structures before continuing at v24. Only a v17 database with the expected legacy tables may lack a ledger. From v18 onward the ledger must start at direct initialization or at the first migration from v17. Automatic and explicit pruning require a settled, owned, unchanged snapshot. Unattributed older files may need manual review. The [supervisor](../../../packages/host-service/src/supervisor.ts) extends the startup deadline on distinct progress. Step counts advance after commit.
 
-### Isolated reproduction
+### Isolated reproduction before the fix
 
-Using the [existing v17 fixture](../../../apps/host/src/storage/migrations.test.ts) and the real `openDb` migration chain, inject failures before the v24 step commits in isolated file databases. Check the version, ledger, sample Agent and database integrity on reopen and inspect rolling backups separately. These observations describe the existing behavior with synthetic data.
+Using the [existing v17 fixture](../../../apps/host/src/storage/migrations.test.ts) and the real `openDb` migration chain, inject failures before the v24 step commits in isolated file databases. Check the version, ledger, sample Agent and database integrity on reopen and inspect rolling backups separately. The table records the behavior before the fix, using synthetic data.
 
 | Action | Observed result | Risk to address |
 | --- | --- | --- |
 | Throw after v24 writes or exit the child process at that point | Both cases reopen at v23 with committed rows for v18 through v23 and `host.db.pre-v17.bak` | A reported step may still be uncommitted |
 | Retry from v23 and fail again at v24 | Still at v23, only `host.db.pre-v23.bak` remains in rotation | The original recovery point is gone before the upgrade succeeds |
 | Remove the fault and retry | Steps resume at v24 and reach v29. Sample data and integrity checks pass | Forward recovery and retention of the original recovery point are independent guarantees |
-| Upgrade separate `host.db` files from v17 in sequence with the same explicitly configured backup directory | Both business databases remain intact. The single matching backup belongs to the last database upgraded | Different product homes can overwrite backups. For now, use a separate custom backup directory per database |
+| Upgrade separate `host.db` files from v17 in sequence with the same explicitly configured backup directory | Both business databases remain intact. The single matching backup belongs to the last database upgraded | The old filename allowed different product homes to overwrite each other’s backups |
 
 ### Upgrade sequence
 

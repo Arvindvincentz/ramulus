@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { createHostStore } from "@ramulus/client";
+import { CommandOutcomeUnknownError, createHostStore } from "@ramulus/client";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { createRef } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -160,6 +160,17 @@ describe("Step 7 Tiptap ComposerEditor, triggers, ContextRing & QueueDock conver
       fireEvent.keyDown(mention, { key: "Escape" });
       expect(document.activeElement).toBe(more);
       expect(more.getAttribute("aria-expanded")).toBe("false");
+      expect(input.textContent).toContain("保留草稿");
+
+      act(() => store.stop());
+      await waitFor(() => expect(composer.querySelector(".is-preparing")).toBeTruthy());
+      expect(composer.querySelectorAll(".voice-btn")).toHaveLength(1);
+      expect(tools.querySelector(".voice-btn")).toBeNull();
+      expect(composer.querySelector(".send-alt, .stopb")).toBeNull();
+      act(() => store.start());
+      await waitFor(() => expect(tools.querySelector(".voice-btn")).toBeTruthy());
+      expect(composer.querySelectorAll(".voice-btn")).toHaveLength(1);
+      expect(composer.querySelector(".composer-editor")).toBe(input);
       expect(input.textContent).toContain("保留草稿");
       fireEvent.click(composer.querySelector(".send-alt[data-how='queue']")!);
       await waitFor(() => expect(document.querySelector(".queue-dock")?.textContent).toContain("保留草稿"));
@@ -864,7 +875,98 @@ describe("Step 7 Tiptap ComposerEditor, triggers, ContextRing & QueueDock conver
     client.dispose();
   });
 
-  it("queues messages offline in Composer outbox and auto-flushes sequentially with original commandId on reconnect", async () => {
+  it("checks the original queued command after an uncertain send without dispatching other items", async () => {
+    const client = createFixtureClient({ script: false, latencyMs: 0 });
+    const send = vi.spyOn(client, "command");
+    const lookup = vi.fn<NonNullable<typeof client.getReceipt>>().mockResolvedValue(null);
+    client.getReceipt = lookup;
+    const store = createHostStore(client, { reconnectDelayMs: 25 });
+    const view = render(<Workbench store={store} platform={webPlatform()} storageKey={null} synthetic />);
+    try {
+      await waitFor(() => expect(store.getState().connection).toBe("live"));
+      fireEvent.click(await screen.findByText("完善仓库 Wiki 工作台"));
+      await waitFor(() => expect(document.querySelector('.composer[data-target="agent:a-wiki"]')).not.toBeNull());
+      act(() => {
+        for (const id of ["c-old-first", "c-old-second"]) {
+          outboxStore.getState().enqueue({ id, text: id, agentId: "a-wiki", mentions: [] });
+        }
+      });
+      const row = (await screen.findByText("c-old-first")).closest<HTMLElement>(".outbox-row")!;
+      send.mockRejectedValueOnce(new CommandOutcomeUnknownError("c-old-first", new Error("interrupted")));
+      fireEvent.click(within(row).getByText("发送"));
+      fireEvent.click(await within(row).findByText("检查回执"));
+      expect(await within(row).findByText("尚未找到原请求回执。")).toBeTruthy();
+      expect(lookup).toHaveBeenCalledTimes(1);
+      expect(lookup.mock.calls[0]?.[0]).toBe("c-old-first");
+      expect(send.mock.calls.filter(([type]) => type === "agent.send")).toHaveLength(1);
+      expect(
+        outboxStore
+          .getState()
+          .listForAgent("a-wiki")
+          .map((item) => item.status),
+      ).toEqual(["unconfirmed", "queued"]);
+      lookup.mockResolvedValueOnce({
+        commandId: "c-old-first",
+        status: "accepted",
+        at: Date.now(),
+        error: null,
+        result: null,
+      });
+      fireEvent.click(within(row).getByText("检查回执"));
+      await waitFor(() => expect(screen.queryByText("c-old-first")).toBeNull());
+      expect(lookup.mock.calls.map(([id]) => id)).toEqual(["c-old-first", "c-old-first"]);
+      expect(send.mock.calls.filter(([type]) => type === "agent.send")).toHaveLength(1);
+      expect(
+        outboxStore
+          .getState()
+          .listForAgent("a-wiki")
+          .map((item) => item.id),
+      ).toEqual(["c-old-second"]);
+    } finally {
+      view.unmount();
+      outboxStore.getState().clearAll();
+      store.stop();
+      client.dispose();
+    }
+  });
+
+  it("requires an explicit retry when an attachment upload failed before a reconnect", async () => {
+    const client = createFixtureClient({ script: false, latencyMs: 0 });
+    const upload = vi.spyOn(client, "uploadAttachment").mockRejectedValueOnce(new Error("Upload failed"));
+    const store = createHostStore(client, { reconnectDelayMs: 25 });
+    const view = render(<Workbench store={store} platform={webPlatform()} storageKey={null} synthetic />);
+    try {
+      await waitFor(() => expect(store.getState().connection).toBe("live"));
+      fireEvent.click(await screen.findByText("完善仓库 Wiki 工作台"));
+      const selector = '.composer[data-target="agent:a-wiki"]';
+      await waitFor(() => expect(document.querySelector(selector)).not.toBeNull());
+      const composer = document.querySelector<HTMLElement>(selector)!;
+      const picker = composer.querySelector<HTMLInputElement>('input[type="file"]:not([accept])')!;
+      Object.defineProperty(picker, "files", {
+        value: [new File(["test"], "failed.txt", { type: "text/plain" })],
+        configurable: true,
+      });
+      fireEvent.change(picker);
+      const row = (await within(composer).findByText("failed.txt")).closest(".draft-material")!;
+      await waitFor(() => expect(row.getAttribute("data-status")).toBe("error"));
+      act(() => store.stop());
+      await waitFor(() => expect(store.getState().connection).not.toBe("live"));
+      act(() => store.start());
+      await waitFor(() => expect(store.getState().connection).toBe("live"));
+      expect(upload).toHaveBeenCalledTimes(1);
+      expect(row.getAttribute("data-status")).toBe("error");
+      fireEvent.click(row.querySelector(".draft-material-open")!);
+      fireEvent.click(await screen.findByText("重试", { selector: "button.mi b" }));
+      await waitFor(() => expect(row.getAttribute("data-status")).toBe("ready"));
+      expect(upload).toHaveBeenCalledTimes(2);
+    } finally {
+      view.unmount();
+      store.stop();
+      client.dispose();
+    }
+  });
+
+  it("keeps the same draft and editor across a pause without queueing or replaying Enter", async () => {
     outboxStore.getState().clearAll();
     const client = createFixtureClient({ script: false, latencyMs: 0 });
     const commandSpy = vi.spyOn(client, "command");
@@ -875,85 +977,37 @@ describe("Step 7 Tiptap ComposerEditor, triggers, ContextRing & QueueDock conver
     fireEvent.click(await screen.findByText("完善仓库 Wiki 工作台"));
     await waitFor(() => expect(document.querySelector('.composer[data-target="agent:a-wiki"]')).not.toBeNull());
 
-    // Queue a file after its initial upload. It may be reclaimed before reconnect.
-    const upload = vi.spyOn(client, "uploadAttachment");
-    const picker = document.querySelector<HTMLInputElement>(
-      '.composer[data-target="agent:a-wiki"] input[type="file"]:not([accept])',
-    )!;
-    Object.defineProperty(picker, "files", {
-      value: [new File(["offline original"], "offline.txt", { type: "text/plain" })],
-      configurable: true,
-    });
-    fireEvent.change(picker);
-    await waitFor(() => expect(document.querySelector('.draft-material[data-status="ready"]')).not.toBeNull());
-    expect(upload).toHaveBeenCalledTimes(1);
-    client.checkAttachmentByHash = vi.fn(async () => null);
     act(() => {
       store.stop();
     });
     await waitFor(() => expect(store.getState().connection).not.toBe("live"));
 
-    // Type message while offline -> button becomes Queue offline
-    const wikiComposer = document.querySelector<HTMLElement>('.composer[data-target="agent:a-wiki"]')!;
-    const input = wikiComposer.querySelector<HTMLElement>(".composer-editor")!;
-    fireEvent(input, new CustomEvent("ramulus:set-value", { detail: "断网时先排队这条消息" }));
-    const queueBtn = await waitFor(() => {
-      const btn = wikiComposer.querySelector<HTMLButtonElement>(".offline-queue");
-      expect(btn).not.toBeNull();
-      expect(btn?.disabled).toBe(false);
-      return btn!;
+    const composer = document.querySelector<HTMLElement>('.composer[data-target="agent:a-wiki"]')!;
+    const input = composer.querySelector<HTMLElement>(".composer-editor")!;
+    input.focus();
+    fireEvent(input, new CustomEvent("ramulus:set-value", { detail: "等恢复后再发" }));
+    fireEvent.keyDown(input, { key: "Enter", code: "Enter" });
+    const waiting = await within(composer).findByText("准备中");
+    fireEvent.click(waiting);
+    expect(await within(composer).findByText("尚未发送，内容已保留")).toBeTruthy();
+    const upload = vi.spyOn(client, "uploadAttachment");
+    const picker = composer.querySelector<HTMLInputElement>('input[type="file"]:not([accept])')!;
+    Object.defineProperty(picker, "files", {
+      value: [new File(["offline"], "offline.txt", { type: "text/plain" })],
+      configurable: true,
     });
-
-    fireEvent.click(queueBtn);
-    await waitFor(() => {
-      const bar = document.querySelector(".outbox-bar");
-      expect(bar).not.toBeNull();
-      expect(bar?.textContent).toContain("断网时先排队这条消息");
-    });
-
-    const queuedItem = outboxStore.getState().listForAgent("a-wiki")[0];
-    expect(queuedItem).toBeTruthy();
-    expect(queuedItem?.pendingBlobs?.[0]?.name).toBe("offline.txt");
-    const originalCommandId = queuedItem!.id;
-    expect(commandSpy).not.toHaveBeenCalledWith("agent.send", expect.anything(), originalCommandId);
-
-    const recoverReceipt = vi.fn(async () => ({
-      commandId: "c-already-accepted",
-      status: "accepted" as const,
-      at: Date.now(),
-      error: null,
-      result: null,
-    }));
-    store.recoverReceipt = recoverReceipt;
-    act(() => {
-      const queue = outboxStore.getState();
-      queue.enqueue({ id: "c-already-accepted", agentId: "a-wiki", text: "已送达", mentions: [] });
-      queue.markSending("a-wiki", "c-already-accepted");
-      queue.markQueued("a-wiki", "c-already-accepted");
-    });
-    // Reconnect -> flush fresh items and recover earlier attempts without a duplicate send.
-    act(() => {
-      store.start();
-    });
-    await waitFor(() => {
-      expect(commandSpy).toHaveBeenCalledWith(
-        "agent.send",
-        expect.objectContaining({
-          agentId: "a-wiki",
-          text: "断网时先排队这条消息",
-          attachments: [expect.objectContaining({ name: "offline.txt" })],
-        }),
-        originalCommandId,
-      );
-    });
-    await waitFor(() => {
-      expect(outboxStore.getState().listForAgent("a-wiki")).toHaveLength(0);
-      expect(document.querySelector(".outbox-bar")).toBeNull();
-    });
-    expect(upload).toHaveBeenCalledTimes(2);
-    expect(recoverReceipt).toHaveBeenCalledTimes(1);
-    expect(commandSpy).not.toHaveBeenCalledWith("agent.send", expect.anything(), "c-already-accepted");
-
+    fireEvent.change(picker);
+    expect(await within(composer).findByText("offline.txt")).toBeTruthy();
+    expect(upload).not.toHaveBeenCalled();
+    expect(outboxStore.getState().listForAgent("a-wiki")).toHaveLength(0);
+    act(() => store.start());
+    await waitFor(() => expect(store.getState().connection).toBe("live"));
+    expect(composer.querySelector(".composer-editor")).toBe(input);
+    expect(input.textContent).toContain("等恢复后再发");
+    await waitFor(() => expect(composer.querySelector('.draft-material[data-status="ready"]')).not.toBeNull());
+    expect(upload).toHaveBeenCalledTimes(1);
+    expect(document.activeElement).toBe(input);
+    expect(commandSpy.mock.calls.filter(([type]) => type === "agent.send")).toHaveLength(0);
     store.stop();
     client.dispose();
     outboxStore.getState().clearAll();

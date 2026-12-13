@@ -171,8 +171,11 @@ describe("Workbench topbar breadcrumb", () => {
       expect(connTag).not.toBeNull();
       expect(connTag?.dataset.remote).toBe("true");
       expect(connTag?.textContent).toContain("This Mac");
-      expect(connTag?.querySelector(".host-chip-route")).not.toBeNull();
-      expect(connTag?.querySelector(".host-chip-rtt")?.textContent).toBe("7ms");
+      expect(connTag?.querySelector(".host-chip-route")).toBeNull();
+      expect(connTag?.querySelector(".host-chip-rtt")).toBeNull();
+      fireEvent.click(connTag as HTMLButtonElement);
+      await waitFor(() => expect(document.querySelector(".conn-pop .host-chip-rtt")?.textContent).toBe("7ms"));
+      fireEvent.keyDown(document, { key: "Escape" });
 
       // Single-pane remote conversation, single-Host sidebar, and single-Host right inspector must NOT duplicate the Host chip.
       expect(container.querySelector(".conv-lineage .host-chip")).toBeNull();
@@ -185,7 +188,7 @@ describe("Workbench topbar breadcrumb", () => {
     }
   }, 15_000);
 
-  it("updates the single topbar ConnectionTag in-place across multi-Host remote/local switches and surfaces partial fleet degradation", async () => {
+  it("updates the single topbar ConnectionTag across workspace switches and isolates sibling failures to the popover", async () => {
     const prevW = window.innerWidth;
     const prevH = window.innerHeight;
     const client = createFixtureClient({ script: false, latencyMs: 0 });
@@ -251,12 +254,12 @@ describe("Workbench topbar breadcrumb", () => {
         expect(tag?.textContent).toContain("Studio Mac");
       });
 
-      // Remote workspace active: single pill on the right with Tailscale + 18ms, zero pill in .crumb.
+      // Keep the active machine name in the topbar and measurements in its popover.
       expect(container.querySelectorAll(".crumb .host-chip")).toHaveLength(0);
       const remoteTag = container.querySelector<HTMLButtonElement>(".topbar > .conn-tag");
       expect(remoteTag?.dataset.remote).toBe("true");
-      expect(remoteTag?.querySelector(".host-chip-route")?.textContent).toBe("Tailscale");
-      expect(remoteTag?.querySelector(".host-chip-rtt")?.textContent).toBe("18ms");
+      expect(remoteTag?.querySelector(".host-chip-route")).toBeNull();
+      expect(remoteTag?.querySelector(".host-chip-rtt")).toBeNull();
 
       // Opening ConnectionPopover marks the active Host row with data-active="true".
       fireEvent.click(remoteTag as HTMLButtonElement);
@@ -264,6 +267,8 @@ describe("Workbench topbar breadcrumb", () => {
       const activeRows = document.querySelectorAll('.pop.conn-pop .conn-pop-row[data-active="true"]');
       expect(activeRows).toHaveLength(1);
       expect(activeRows[0]?.textContent).toContain("Studio Mac");
+      expect(activeRows[0]?.querySelector(".host-chip-route")?.textContent).toBe("Tailscale");
+      expect(activeRows[0]?.querySelector(".host-chip-rtt")?.textContent).toBe("18ms");
       fireEvent.keyDown(document, { key: "Escape" });
 
       // Switch to local workspace ("渲染器实验"): same right slot updates to local Host without route/RTT noise.
@@ -280,16 +285,21 @@ describe("Workbench topbar breadcrumb", () => {
       expect(localTag?.querySelector(".host-chip-rtt")).toBeNull();
       expect(container.querySelectorAll(".crumb .host-chip")).toHaveLength(0);
 
-      // Viewing healthy remote Host while another enabled Host is degraded surfaces compact fleet count badge.
+      // An unrelated outage belongs only to the affected machine row.
       const mainAgentRow = container.querySelector<HTMLElement>('.row[data-node="a:a-wiki"]');
       if (mainAgentRow) fireEvent.click(mainAgentRow);
       const partialStore = withDirectory(baseStore, [localSource, remoteSource, degradedSource], mapSource);
       rerender(<Workbench store={partialStore} platform={webPlatform()} storageKey={null} synthetic />);
       await waitFor(() => {
         const tag = container.querySelector<HTMLButtonElement>(".topbar > .conn-tag");
-        expect(tag?.dataset.fleetWarn).toBe("true");
-        expect(tag?.querySelector(".conn-tag-fleet")?.textContent).toBe("2/3");
+        expect(tag?.textContent).toContain("Studio Mac");
+        expect(tag?.dataset.conn).toBe("live");
+        expect(tag?.querySelector(".conn-tag-fleet")).toBeNull();
       });
+      fireEvent.click(container.querySelector<HTMLButtonElement>(".topbar > .conn-tag")!);
+      await waitFor(() =>
+        expect(document.querySelector('.conn-pop-row[data-conn="reconnecting"]')?.textContent).toContain("Linux Box"),
+      );
     } finally {
       setViewport(prevW, prevH);
       baseStore.stop();

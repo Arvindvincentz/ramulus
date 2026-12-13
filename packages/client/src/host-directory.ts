@@ -867,6 +867,19 @@ export function createHostDirectoryStore(
 
   // Prefer the primary and visible Hosts. Re-evaluate focus between requests so a
   // newly selected tab does not wait behind the rest of a large directory.
+  const recovery = new WeakMap<Entry, Promise<void>>();
+  function recoverSource(entry: Entry, work: () => Promise<void>) {
+    const existing = recovery.get(entry);
+    if (existing) return existing;
+    const flight = Promise.resolve()
+      .then(() => {
+        if (!disposed && !suspended && entries.get(entry.key) === entry && entry.enabled) return work();
+      })
+      .finally(() => recovery.delete(entry));
+    recovery.set(entry, flight);
+    return flight;
+  }
+
   async function forEachEnabledHost(
     task: (entry: Entry) => Promise<void>,
     options: { key?: string; tolerateErrors?: boolean; signal?: AbortSignal } = {},
@@ -3400,39 +3413,41 @@ export function createHostDirectoryStore(
       const resetBackoff = reason !== "periodic";
       const skipCurrentIfActiveWithinMs = reason === "periodic" ? 25_000 : reason === "network" ? 8_000 : undefined;
       await forEachEnabledHost(
-        async (entry) => {
-          const current = entry.store.getState();
-          if (current.connection === "unauthorized") return;
-          if (reason === "periodic" && current.connection === "reconnecting") {
-            // Preserve the store's own capped exponential backoff instead of resetting it to 150ms every 30s.
-            return;
-          }
-          if (!entry.binding || !entry.transport) {
-            await entry.store.recheck?.({ resetBackoff, force, waitForAttempt: force });
-            if (force || resetCooldowns) void refreshLocalLatency();
-            return;
-          }
-          if (running && force && !entry.transport.path() && current.connection === "reconnecting") {
-            // Clear route cooldowns and wake the reconnect loop in place so warm caches stay intact
-            // and manual retry awaits the real connection probe instead of resolving in 0ms.
-            entry.transport.resetCooldowns();
-            await entry.store.recheck?.({ resetBackoff: true, force: true, waitForAttempt: true });
-          } else {
-            await entry.transport.recheck(force, {
-              ...(skipCurrentIfActiveWithinMs !== undefined
-                ? {
-                    skipCurrentIfActiveWithinMs:
-                      reason === "periodic" && entry.transport.path() === "relay"
-                        ? RELAY_STALE_IDLE_MS
-                        : skipCurrentIfActiveWithinMs,
-                  }
-                : {}),
-              ...(resetCooldowns ? { resetCooldowns: true } : {}),
-            });
-            await entry.store.recheck?.({ resetBackoff, force, waitForAttempt: force });
-          }
-        },
-        key ? { key } : {},
+        (entry) =>
+          recoverSource(entry, async () => {
+            const current = entry.store.getState();
+            if (current.connection === "unauthorized") return;
+            if (reason === "periodic" && current.connection === "reconnecting") {
+              // Preserve the store's own capped exponential backoff instead of resetting it to 150ms every 30s.
+              return;
+            }
+            if (!entry.binding || !entry.transport) {
+              await entry.store.recheck?.({ resetBackoff, force, waitForAttempt: force });
+              if (force || resetCooldowns) void refreshLocalLatency();
+              return;
+            }
+            if (running && force && !entry.transport.path() && current.connection === "reconnecting") {
+              // Clear route cooldowns and wake the reconnect loop in place so warm caches stay intact
+              // and manual retry awaits the real connection probe instead of resolving in 0ms.
+              entry.transport.resetCooldowns();
+              await entry.store.recheck?.({ resetBackoff: true, force: true, waitForAttempt: true });
+            } else {
+              await entry.transport.recheck(force, {
+                ...(skipCurrentIfActiveWithinMs !== undefined
+                  ? {
+                      skipCurrentIfActiveWithinMs:
+                        reason === "periodic" && entry.transport.path() === "relay"
+                          ? RELAY_STALE_IDLE_MS
+                          : skipCurrentIfActiveWithinMs,
+                    }
+                  : {}),
+                ...(resetCooldowns ? { resetCooldowns: true } : {}),
+              });
+              if (entries.get(entry.key) === entry && entry.enabled && !disposed && !suspended)
+                await entry.store.recheck?.({ resetBackoff, force, waitForAttempt: force });
+            }
+          }),
+        key ? { key } : { tolerateErrors: true },
       );
     },
     suspend() {
@@ -3484,6 +3499,13 @@ export function createHostDirectoryStore(
       }
       assertConnected(entry);
       const receipt = await entry.store.client.getReceipt?.(commandId);
+      if (
+        entries.get(key) !== entry ||
+        !entry.enabled ||
+        sourceId(entry.store.getState(), entry.binding) !== reference ||
+        entry.store.getState().connection === "unauthorized"
+      )
+        return null;
       return receipt ? scopeReceipt(receipt, reference) : null;
     },
     executors: (key) => {
@@ -8237,8 +8259,18 @@ export function createHostDirectoryStore(
     async recoverReceipt(command, signal) {
       const entry = owner(command);
       assertConnected(entry);
+      const reference = sourceId(entry.store.getState(), entry.binding);
+      if (!reference) return null;
       const receipt = await entry.store.client.getReceipt?.(command.commandId, signal);
-      return receipt ? scopeReceipt(receipt, sourceId(entry.store.getState(), entry.binding)) : null;
+      if (
+        signal?.aborted ||
+        entries.get(entry.key) !== entry ||
+        !entry.enabled ||
+        sourceId(entry.store.getState(), entry.binding) !== reference ||
+        entry.store.getState().connection === "unauthorized"
+      )
+        return null;
+      return receipt ? scopeReceipt(receipt, reference) : null;
     },
     connectionForWorkspace: (id) => {
       if (!id) {

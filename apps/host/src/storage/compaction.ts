@@ -291,7 +291,10 @@ export function compactLegacyToolItemsBatch(
  * - Compacts all legacy oversized `tool_call` items, enables `PRAGMA auto_vacuum = INCREMENTAL`,
  *   runs `VACUUM` + `PRAGMA wal_checkpoint(TRUNCATE)` + `PRAGMA optimize`, and verifies `quick_check`.
  */
-export function compactHostDatabase(dbPath: string, options: HostDbCompactionOptions = {}): HostDbCompactionResult {
+export async function compactHostDatabase(
+  dbPath: string,
+  options: HostDbCompactionOptions = {},
+): Promise<HostDbCompactionResult> {
   const startedAt = performance.now();
   const resolvedDbPath = resolve(dbPath);
   if (!existsSync(resolvedDbPath)) {
@@ -420,7 +423,7 @@ export function compactHostDatabase(dbPath: string, options: HostDbCompactionOpt
 
     const freelistBytesBefore = freelistBefore * pageSize;
     const backupCleanup = pruneBackups
-      ? pruneAgedPreMigrationBackups(backupDir, basename(resolvedDbPath), { maxAgeMs: 0, dryRun })
+      ? await pruneAgedPreMigrationBackups(backupDir, resolvedDbPath, { maxAgeMs: 0, dryRun })
       : { removed: [], bytesFreed: 0 };
 
     const bytesAfter = dryRun

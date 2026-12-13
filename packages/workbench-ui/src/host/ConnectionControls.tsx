@@ -90,7 +90,6 @@ export function openConnectionPopover(api: ShellApi, anchor: HTMLElement, opts?:
 
 export function ConnectionTag({ compact = false, inert = false }: { compact?: boolean; inert?: boolean }) {
   const api = useShell();
-  const t = useT();
   const overview = useConnectionOverview();
   const {
     phase,
@@ -100,19 +99,24 @@ export function ConnectionTag({ compact = false, inert = false }: { compact?: bo
     isRemoteActive,
     isBusy,
     isDegraded,
-    otherDegradedCount,
-    otherDegradedHasAuthError,
     graceElapsed,
     displayName,
     statusText,
     tipText,
-    rttMs,
-    fleetSummary,
   } = overview;
 
   // On compact mobile views, never float an overlay pill over the stage while connected & healthy.
   const hasSyncWarnings = overview.syncWarnings.length > 0;
+  const knownHost = useHostTree((state) => Boolean(state.host));
   if (compact && !isDegraded) return null;
+  const inlineStorageIssue =
+    phase === "local_failed" && overview.localCtrl.status?.operation?.steps.some((step) => step.failure);
+  const preparing =
+    phase === "local_starting" ||
+    inlineStorageIssue ||
+    ((phase === "connecting" || phase === "reconnecting") && (overview.hasCachedContent || !knownHost));
+  // Keep an existing machine selector stable and usable throughout remote recovery.
+  if (preparing && (compact || (!isMultiHost && !isRemoteActive))) return null;
 
   const needsGrace =
     (compact || !isRemoteActive) && (phase === "connecting" || phase === "reconnecting") && !overview.manualRetrying;
@@ -122,15 +126,7 @@ export function ConnectionTag({ compact = false, inert = false }: { compact?: bo
 
   const isLocalDisplay = Boolean(displaySource?.local);
   const isRemoteDisplay = Boolean(displaySource && !displaySource.local);
-  const showSeparateState = phase !== "no_host" && (isRemoteActive || !!displaySource) && isDegraded;
-  const liveRtt = phase === "live" && !isLocalDisplay ? rttMs : null;
-  const latency = liveRtt === null ? undefined : t("conn.probeLatency", { ms: liveRtt });
-  const showFleetWarn = phase === "live" && otherDegradedCount > 0;
-  const fleetRatio = `${fleetSummary.online}/${fleetSummary.total}`;
-  const fullTip = [tipText, latency, showFleetWarn ? `${t("host.connections")} ${fleetRatio}` : null]
-    .filter(Boolean)
-    .join(" · ");
-
+  const showSeparateState = !preparing && phase !== "no_host" && (isRemoteActive || !!displaySource) && isDegraded;
   return (
     <button
       type="button"
@@ -140,22 +136,15 @@ export function ConnectionTag({ compact = false, inert = false }: { compact?: bo
       data-local={isLocalDisplay ? "true" : undefined}
       data-remote={isRemoteDisplay ? "true" : undefined}
       data-route={displaySource?.path ?? undefined}
-      data-fleet-warn={showFleetWarn ? "true" : undefined}
       inert={inert}
       aria-haspopup="dialog"
-      aria-live="polite"
       aria-label={
-        phase === "no_host"
-          ? statusText
-          : showFleetWarn
-            ? `${displayName} · ${statusText} · ${fleetRatio}`
-            : `${displayName} · ${statusText}`
+        phase === "no_host" ? statusText : showSeparateState ? [displayName, statusText].join(" · ") : displayName
       }
-      aria-description={latency}
-      data-tip={fullTip}
+      data-tip={tipText}
       onClick={(e) => openConnectionPopover(api, e.currentTarget, { align: compact ? "start" : "end" })}
     >
-      {isBusy ? (
+      {isBusy && !preparing ? (
         <span className="spin" aria-hidden="true" />
       ) : (
         <span className="host-chip-dot" data-conn={dotState} data-phase={phase} aria-hidden="true" />
@@ -163,21 +152,6 @@ export function ConnectionTag({ compact = false, inert = false }: { compact?: bo
       <span className="host-chip-name ell">
         {phase === "no_host" ? statusText : isRemoteActive || displaySource ? displayName : statusText}
       </span>
-      {displaySource?.path ? (
-        <span className="host-chip-route" data-route={displaySource.path}>
-          {t(routeLabelKey(displaySource.path))}
-        </span>
-      ) : null}
-      {liveRtt !== null ? (
-        <span className="host-chip-rtt num" data-quality={rttQuality(liveRtt)}>
-          {liveRtt}ms
-        </span>
-      ) : null}
-      {showFleetWarn ? (
-        <span className={`conn-tag-fleet num${otherDegradedHasAuthError ? " is-err" : " is-warn"}`} aria-hidden="true">
-          {fleetRatio}
-        </span>
-      ) : null}
       {showSeparateState ? (
         <>
           <span className="host-chip-sep" aria-hidden="true">
@@ -1069,7 +1043,7 @@ function ConnectionPopover({ close }: { close: () => void }) {
 /**
  * Floating Tier-4 frosted glass recovery banner anchored inside the desktop/tablet Stage whenever
  * the local Host crashes, fails to start, is blocked by a port/lock conflict, becomes unreachable,
- * is migrating slowly, or is stopped while tabs/content remain open.
+ * or is explicitly stopped while tabs/content remain open.
  */
 export function LocalHostRecoveryBanner() {
   const api = useShell();
@@ -1084,13 +1058,11 @@ export function LocalHostRecoveryBanner() {
   );
   const [dismissedSig, setDismissedSig] = useState<string | null>(null);
   const [retrying, setRetrying] = useState(false);
-  const wasVisibleRef = useRef(false);
 
   const incidentSig = `${phase}:${localCtrl.status?.operation?.id ?? ""}:${localCtrl.diagnostics?.issue ?? ""}:${localCtrl.status?.autoUpgrade?.failedRevision ?? ""}:${localCtrl.status?.state ?? ""}`;
 
   useEffect(() => {
     if (localCtrl.localLive) {
-      wasVisibleRef.current = false;
       setDismissedSig(null);
     }
   }, [localCtrl.localLive]);
@@ -1105,17 +1077,9 @@ export function LocalHostRecoveryBanner() {
     phase === "local_failed" ||
     phase === "local_blocked" ||
     phase === "unreachable" ||
-    (phase === "local_stopped" && localCtrl.status?.startup === "suppressed") ||
-    (phase === "local_starting" && (Boolean(localCtrl.startingDetail) || wasVisibleRef.current));
-
-  const visible = applicable && phaseShouldShow && (phase === "local_starting" || dismissedSig !== incidentSig);
-
-  useEffect(() => {
-    if (visible && phase !== "local_starting") {
-      wasVisibleRef.current = true;
-    }
-  }, [phase, visible]);
-
+    (phase === "local_stopped" && localCtrl.status?.startup === "suppressed");
+  const storageIssue = localCtrl.status?.operation?.steps.some((step) => step.failure);
+  const visible = applicable && phaseShouldShow && dismissedSig !== incidentSig && !(storageIssue && hasCachedContent);
   if (!visible) return null;
 
   const diag = localCtrl.diagnostics;
@@ -1129,21 +1093,17 @@ export function LocalHostRecoveryBanner() {
   const recentLogs = diag?.recentLogs ?? [];
 
   const title =
-    phase === "local_starting"
-      ? localCtrl.recovering
-        ? t("host.diag.recovering")
-        : t("host.diag.bannerStartingTitle")
-      : phase === "local_blocked"
-        ? t("host.diag.stageBlockedTitle")
-        : phase === "local_failed"
-          ? localCtrl.isRuntimeMissing
-            ? t("host.diag.stageRuntimeMissingTitle")
-            : localCtrl.status?.operation?.outcome === "failed"
-              ? t("host.diag.stageFailedTitle")
-              : t("host.diag.stageCrashedTitle")
-          : phase === "unreachable"
-            ? t("host.diag.bannerUnreachableTitle")
-            : t("host.diag.stageStoppedTitle");
+    phase === "local_blocked"
+      ? t("host.diag.stageBlockedTitle")
+      : phase === "local_failed"
+        ? localCtrl.isRuntimeMissing
+          ? t("host.diag.stageRuntimeMissingTitle")
+          : localCtrl.status?.operation?.outcome === "failed"
+            ? t("host.diag.stageFailedTitle")
+            : t("host.diag.stageCrashedTitle")
+        : phase === "unreachable"
+          ? t("host.diag.bannerUnreachableTitle")
+          : t("host.diag.stageStoppedTitle");
 
   const labelForRecovery = (opt: LocalHostRecoveryOption): string => {
     if (opt.strategy === "switch_port") {
@@ -1178,7 +1138,7 @@ export function LocalHostRecoveryBanner() {
       aria-label={title}
     >
       <span className="local-host-banner-ic" aria-hidden="true">
-        {phase === "local_starting" || localCtrl.recovering ? (
+        {localCtrl.recovering ? (
           <span className="spin" />
         ) : (
           <Icon name={phase === "local_blocked" ? "wrench" : "server"} cls="sm" />
@@ -1187,111 +1147,105 @@ export function LocalHostRecoveryBanner() {
       <div className="local-host-banner-body">
         <div className="local-host-banner-head">
           <b>{title}</b>
-          {phase !== "local_starting" ? (
-            <button
-              type="button"
-              className="ibtn sm local-host-banner-close"
-              aria-label={t("common.close")}
-              onClick={() => setDismissedSig(incidentSig)}
-            >
-              <Icon name="x" cls="xs" />
-            </button>
-          ) : null}
+          <button
+            type="button"
+            className="ibtn sm local-host-banner-close"
+            aria-label={t("common.close")}
+            onClick={() => setDismissedSig(incidentSig)}
+          >
+            <Icon name="x" cls="xs" />
+          </button>
         </div>
         <p className="local-host-banner-desc">{occupantLine ? `${statusLine} · ${occupantLine}` : statusLine}</p>
-        {hasCachedContent && phase !== "local_starting" ? (
-          <p className="local-host-banner-note">{t("conn.guide.cachedNote")}</p>
-        ) : null}
-        {phase !== "local_starting" ? (
-          <div className="local-host-banner-acts">
-            {recoveryOptions.length > 0 ? (
-              recoveryOptions.map((opt) => (
-                <button
-                  key={`${opt.strategy}:${opt.port ?? opt.targetPid ?? "default"}`}
-                  type="button"
-                  className={`btn sm${opt.recommended ? " primary" : ""}`}
-                  disabled={busy}
-                  aria-busy={localCtrl.recovering || undefined}
-                  onClick={() =>
-                    void localCtrl.recoverNow({
-                      strategy: opt.strategy,
-                      ...(opt.port !== undefined ? { port: opt.port } : {}),
-                      ...(opt.targetPid !== undefined ? { expectedPid: opt.targetPid } : {}),
-                    })
-                  }
-                >
-                  {localCtrl.recovering ? (
-                    <span className="spin" />
-                  ) : (
-                    <Icon
-                      name={
-                        opt.strategy === "switch_port" ? "play" : opt.strategy === "takeover_port" ? "shield" : "reset"
-                      }
-                      cls="xs"
-                    />
-                  )}
-                  <span>{localCtrl.recovering ? t("host.diag.recovering") : labelForRecovery(opt)}</span>
-                </button>
-              ))
-            ) : localCtrl.canStart ? (
+        {hasCachedContent ? <p className="local-host-banner-note">{t("conn.guide.cachedNote")}</p> : null}
+        <div className="local-host-banner-acts">
+          {recoveryOptions.length > 0 ? (
+            recoveryOptions.map((opt) => (
               <button
+                key={`${opt.strategy}:${opt.port ?? opt.targetPid ?? "default"}`}
                 type="button"
-                className="btn sm primary"
+                className={`btn sm${opt.recommended ? " primary" : ""}`}
                 disabled={busy}
-                aria-busy={localCtrl.starting || undefined}
-                onClick={() => void localCtrl.startNow()}
-              >
-                {localCtrl.starting ? <span className="spin" /> : <Icon name="play" cls="xs" />}
-                <span>
-                  {t(
-                    localCtrl.starting
-                      ? "host.quickStarting"
-                      : phase === "local_failed"
-                        ? "host.diag.restartHost"
-                        : "host.quickStart",
-                  )}
-                </span>
-              </button>
-            ) : phase === "unreachable" ? (
-              <button type="button" className="btn sm primary" disabled={busy} onClick={() => void runRetry()}>
-                {retrying ? <span className="spin" /> : <Icon name="reload" cls="xs" />}
-                <span>{t(retrying ? "conn.retrying" : "common.retry")}</span>
-              </button>
-            ) : null}
-            {showUtils && localCtrl.canDiagnose ? (
-              <button
-                type="button"
-                className={
-                  recoveryOptions.length === 0 && !localCtrl.canStart && phase !== "unreachable"
-                    ? "btn sm primary"
-                    : "btn sm"
+                aria-busy={localCtrl.recovering || undefined}
+                onClick={() =>
+                  void localCtrl.recoverNow({
+                    strategy: opt.strategy,
+                    ...(opt.port !== undefined ? { port: opt.port } : {}),
+                    ...(opt.targetPid !== undefined ? { expectedPid: opt.targetPid } : {}),
+                  })
                 }
-                disabled={busy}
-                onClick={() => void localCtrl.diagnoseNow()}
               >
-                {localCtrl.diagnosing ? <span className="spin" /> : <Icon name="wrench" cls="xs" />}
-                <span>{t(localCtrl.diagnosing ? "host.diag.checking" : "host.diag.troubleshoot")}</span>
+                {localCtrl.recovering ? (
+                  <span className="spin" />
+                ) : (
+                  <Icon
+                    name={
+                      opt.strategy === "switch_port" ? "play" : opt.strategy === "takeover_port" ? "shield" : "reset"
+                    }
+                    cls="xs"
+                  />
+                )}
+                <span>{localCtrl.recovering ? t("host.diag.recovering") : labelForRecovery(opt)}</span>
               </button>
-            ) : null}
-            {showUtils && localCtrl.canRevealLog ? (
-              <button type="button" className="btn sm ghost" onClick={() => void localCtrl.revealLog()}>
-                <Icon name="folder" cls="xs" />
-                <span>{t("host.diag.openLogFolder")}</span>
-              </button>
-            ) : null}
-            {showUtils ? (
-              <button type="button" className="btn sm ghost" onClick={() => void localCtrl.copyDiagnosticSummary()}>
-                <Icon name="copy" cls="xs" />
-                <span>{t("host.diag.copyReport")}</span>
-              </button>
-            ) : null}
-            <button type="button" className="btn sm ghost" onClick={() => api.openSettings("host")}>
-              <Icon name="server" cls="xs" />
-              <span>{t("set.host")}</span>
+            ))
+          ) : localCtrl.canStart ? (
+            <button
+              type="button"
+              className="btn sm primary"
+              disabled={busy}
+              aria-busy={localCtrl.starting || undefined}
+              onClick={() => void localCtrl.startNow()}
+            >
+              {localCtrl.starting ? <span className="spin" /> : <Icon name="play" cls="xs" />}
+              <span>
+                {t(
+                  localCtrl.starting
+                    ? "host.quickStarting"
+                    : phase === "local_failed"
+                      ? "host.diag.restartHost"
+                      : "host.quickStart",
+                )}
+              </span>
             </button>
-          </div>
-        ) : null}
-        {recentLogs.length > 0 && phase !== "local_starting" ? (
+          ) : phase === "unreachable" ? (
+            <button type="button" className="btn sm primary" disabled={busy} onClick={() => void runRetry()}>
+              {retrying ? <span className="spin" /> : <Icon name="reload" cls="xs" />}
+              <span>{t(retrying ? "conn.retrying" : "common.retry")}</span>
+            </button>
+          ) : null}
+          {showUtils && localCtrl.canDiagnose ? (
+            <button
+              type="button"
+              className={
+                recoveryOptions.length === 0 && !localCtrl.canStart && phase !== "unreachable"
+                  ? "btn sm primary"
+                  : "btn sm"
+              }
+              disabled={busy}
+              onClick={() => void localCtrl.diagnoseNow()}
+            >
+              {localCtrl.diagnosing ? <span className="spin" /> : <Icon name="wrench" cls="xs" />}
+              <span>{t(localCtrl.diagnosing ? "host.diag.checking" : "host.diag.troubleshoot")}</span>
+            </button>
+          ) : null}
+          {showUtils && localCtrl.canRevealLog ? (
+            <button type="button" className="btn sm ghost" onClick={() => void localCtrl.revealLog()}>
+              <Icon name="folder" cls="xs" />
+              <span>{t("host.diag.openLogFolder")}</span>
+            </button>
+          ) : null}
+          {showUtils ? (
+            <button type="button" className="btn sm ghost" onClick={() => void localCtrl.copyDiagnosticSummary()}>
+              <Icon name="copy" cls="xs" />
+              <span>{t("host.diag.copyReport")}</span>
+            </button>
+          ) : null}
+          <button type="button" className="btn sm ghost" onClick={() => api.openSettings("host")}>
+            <Icon name="server" cls="xs" />
+            <span>{t("set.host")}</span>
+          </button>
+        </div>
+        {recentLogs.length > 0 ? (
           <Disclosure
             variant="pill"
             className="local-host-banner-logs"

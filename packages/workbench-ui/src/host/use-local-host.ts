@@ -46,6 +46,8 @@ interface ManagerBus {
   statusInFlight: Promise<LocalHostStatus | null> | null;
   startInFlight: Promise<LocalHostOperation | null> | null;
   recoverInFlight: Promise<LocalHostRecoveryResult | null> | null;
+  pollers: number;
+  poll?: ReturnType<typeof setInterval>;
 }
 
 const DEFAULT_BUS_STATE: SharedBusState = {
@@ -67,6 +69,7 @@ function getBus(manager: LocalManager): ManagerBus {
     bus = {
       state: DEFAULT_BUS_STATE,
       listeners: new Set(),
+      pollers: 0,
       statusInFlight: null,
       startInFlight: null,
       recoverInFlight: null,
@@ -252,7 +255,10 @@ export function useLocalHostControl(options?: { enabled?: boolean }): LocalHostC
         Boolean(status.autoUpgrade?.failedRevision) ||
         (status.state === "closed" && status.startup !== "suppressed")),
   );
-  const activeOperation = shared.operation ?? status?.operation ?? null;
+  const activeOperation =
+    status?.operation && (!shared.operation || status.operation.updatedAt >= shared.operation.updatedAt)
+      ? status.operation
+      : shared.operation;
   const activeStartingStep = activeOperation?.steps.find((step) => step.state === "starting" && step.message);
   const startingDetail = starting && activeStartingStep?.message ? activeStartingStep.message : null;
   const operationInFlight = Boolean(status?.operation && !status.operation.settled);
@@ -260,13 +266,17 @@ export function useLocalHostControl(options?: { enabled?: boolean }): LocalHostC
   // Poll live status while startup/migration or an unsettled supervisor operation is in progress
   // so progress updates smoothly and failure/recovery reflects immediately without manual refresh.
   useEffect(() => {
-    if (!enabled || !manager || localLive) return;
+    if (!enabled || !manager || shared.starting) return;
     if (!starting && !operationInFlight) return;
-    const timer = setInterval(() => {
-      fetchBusStatus(manager, { force: true });
-    }, 1_200);
-    return () => clearInterval(timer);
-  }, [enabled, localLive, manager, operationInFlight, starting]);
+    const bus = getBus(manager);
+    if (++bus.pollers === 1) bus.poll = setInterval(() => fetchBusStatus(manager, { force: true }), 1200);
+    return () => {
+      if (--bus.pollers === 0) {
+        clearInterval(bus.poll);
+        delete bus.poll;
+      }
+    };
+  }, [enabled, shared.starting, manager, operationInFlight, starting]);
 
   const refreshStatus = useCallback(
     (force = true) => {
@@ -336,11 +346,13 @@ export function useLocalHostControl(options?: { enabled?: boolean }): LocalHostC
           let deadline = pollStart + 35_000;
           const isMigratingOp = (candidate: LocalHostOperation) =>
             candidate.steps.some(
-              (step) => step.state === "starting" && Boolean(step.message && /migrat|backup/i.test(step.message)),
+              (step) =>
+                step.state === "starting" &&
+                Boolean(step.migration || (step.message && /migrat|backup/i.test(step.message))),
             );
           if (isMigratingOp(op)) deadline = Math.max(deadline, pollStart + 310_000);
           while (!op.settled && Date.now() < deadline) {
-            await new Promise((r) => setTimeout(r, 200));
+            await new Promise((r) => setTimeout(r, 600));
             const next = await manager.operation(op.id).catch(() => null);
             if (next) {
               op = next;
@@ -351,7 +363,10 @@ export function useLocalHostControl(options?: { enabled?: boolean }): LocalHostC
 
           if (op.outcome === "failed") {
             const stepMsg = op.steps.find((s) => s.state === "failed" && s.message)?.message;
-            const friendly = formatUserError(stepMsg ?? t("host.err.exitedBeforeReady"), t);
+            const issue = op.steps.find((step) => step.failure)?.failure;
+            const friendly = issue
+              ? t(issue === "storage_full" ? "host.freeSpace" : "host.checkData")
+              : formatUserError(stepMsg ?? t("host.err.exitedBeforeReady"), t);
             setBusState(manager, { error: friendly });
             if (!opts?.silentToast) api.overlays.toast(friendly, { kind: "err" });
           } else {
@@ -523,10 +538,15 @@ export function useLocalHostControl(options?: { enabled?: boolean }): LocalHostC
     return ok;
   }, [api.overlays, api.platform, diagnostics, status, t]);
 
+  const storageIssue =
+    !localLive && !starting
+      ? status?.operation?.steps.find((step) => step.state === "failed" || step.state === "unresolved")?.failure
+      : undefined;
   const describeStatus = useCallback(
     (rawError?: string | null): string => {
       if (recovering) return t("host.diag.recovering");
-      if (starting) return startingDetail ?? t("host.quickStarting");
+      if (starting) return t("host.preparingWorkspace");
+      if (storageIssue) return t(storageIssue === "storage_full" ? "host.noSpace" : "host.checkData");
       if (loadingStatus) return t("host.checking");
       if (shared.error) return shared.error;
       if (diagnostics) {
@@ -580,7 +600,7 @@ export function useLocalHostControl(options?: { enabled?: boolean }): LocalHostC
       recovering,
       shared.error,
       starting,
-      startingDetail,
+      storageIssue,
       status,
       t,
     ],

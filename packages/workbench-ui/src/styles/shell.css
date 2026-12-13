@@ -4490,17 +4490,8 @@ html.touch-dragging * {
   }
 }
 
-/* The same header can be beside a dock or contain its own navigation. In the
-   latter case move connection details into the Host popover earlier. Keep
-   back/forward throughout; Pet and Archive are also in the respective menus. */
-@container shelltop (max-width: 960px) {
-  .topbar > .navgrp ~ .conn-tag .host-chip-rtt,
-  .topbar > .navgrp ~ .conn-tag.is-degraded .host-chip-route {
-    display: none;
-  }
-}
+/* Keep back/forward throughout. Pet and Archive are also in the respective menus. */
 @container shelltop (max-width: 880px) {
-  .topbar > .navgrp ~ .conn-tag .host-chip-route,
   .topbar > .navgrp ~ .conn-tag:has(.host-chip-state) :is(.host-chip-name, .host-chip-sep),
   .topbar .tb-mode-btn {
     display: none;
@@ -4521,8 +4512,6 @@ html.touch-dragging * {
   .topbar > .app-name:not(.dest-switcher),
   .topbar > .dest-switcher > .ell,
   .topbar .btn .wb-open-label,
-  .topbar > .conn-tag .host-chip-rtt,
-  .topbar > .conn-tag .host-chip-route,
   .topbar > .conn-tag:has(.host-chip-state) :is(.host-chip-name, .host-chip-sep) {
     display: none;
   }

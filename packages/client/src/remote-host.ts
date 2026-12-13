@@ -1863,6 +1863,18 @@ export function createRemoteHostConnection(binding: RemoteHostBinding, fetchRout
     }
   }
 
+  function protectStream(route: ActiveRoute, streaming: boolean) {
+    if (
+      streaming ||
+      active !== route ||
+      route.activeSseCount === 0 ||
+      Date.now() - lastActivityAt >= LIVE_SSE_ERROR_PROTECT_WINDOW_MS
+    )
+      return false;
+    route.consecutiveNonStreamFailures++;
+    return true;
+  }
+
   const routed: typeof fetch = async (input, init) => {
     if (stopped) throw new Error("Host disconnected");
     const url = new URL(input instanceof Request ? input.url : input);
@@ -1934,13 +1946,7 @@ export function createRemoteHostConnection(binding: RemoteHostBinding, fetchRout
           current.relayMetered = relayMetered === "1";
         }
         if (response.status >= 502 && response.status <= 504 && !hostAnswered) {
-          const protectLiveSse =
-            !isStreaming &&
-            active === current &&
-            current.activeSseCount > 0 &&
-            Date.now() - lastActivityAt < LIVE_SSE_ERROR_PROTECT_WINDOW_MS &&
-            ++current.consecutiveNonStreamFailures < 2;
-          if (!protectLiveSse) {
+          if (!protectStream(current, isStreaming)) {
             routeFailed(current);
             if (attempt === 0 && canFailoverRetry && hasOtherRoute && !init?.signal?.aborted && !stopped && !invalid) {
               void response.body?.cancel().catch(() => {});
@@ -1986,13 +1992,7 @@ export function createRemoteHostConnection(binding: RemoteHostBinding, fetchRout
         )
           continue;
         if (routeUnavailable(error) && !init?.signal?.aborted) {
-          const protectLiveSse =
-            !isStreaming &&
-            active === current &&
-            current.activeSseCount > 0 &&
-            Date.now() - lastActivityAt < LIVE_SSE_ERROR_PROTECT_WINDOW_MS &&
-            ++current.consecutiveNonStreamFailures < 2;
-          if (!protectLiveSse) {
+          if (!protectStream(current, isStreaming)) {
             routeFailed(current);
             if (attempt === 0 && canFailoverRetry && hasOtherRoute && !stopped && !invalid) {
               continue;
@@ -2048,7 +2048,11 @@ export function createRemoteHostConnection(binding: RemoteHostBinding, fetchRout
         const [since, signal, onOpen, observeOpts] = options;
         const wrappedObserveOpts = {
           ...observeOpts,
+          onEventId: (id: string) => {
+            if (!signal.aborted && openedRef.current && openedRef.current === active) observeOpts?.onEventId?.(id);
+          },
           onHeartbeat: () => {
+            if (signal.aborted || !openedRef.current || openedRef.current !== active) return;
             noteActivity();
             observeOpts?.onHeartbeat?.();
           },
@@ -2190,10 +2194,10 @@ export function createRemoteHostConnection(binding: RemoteHostBinding, fetchRout
       publish();
     },
     async recheck(force = false, recheckOpts?: RemoteRecheckOptions) {
+      if (checking) return checking;
       if (force || recheckOpts?.resetCooldowns) resetCooldowns();
       if (!force && recheckOpts?.resetCooldowns) clearNetworkConfirmation();
       const current = active;
-      if (checking) return checking;
       if (!current || stopped || selecting || invalid || switching) return;
       const generation = networkGeneration;
       const activityAtStart = lastActivityAt;
@@ -2275,7 +2279,8 @@ export function createRemoteHostConnection(binding: RemoteHostBinding, fetchRout
             change(bestCandidate.route, bestCandidate.instanceId);
           }
         } catch (error) {
-          if (probeScope.aborted || networkGeneration !== generation || (signal.aborted && !force)) return;
+          if (probeScope.aborted || networkGeneration !== generation || (signal.aborted && (!force || active !== null)))
+            return;
           invalidateForProofError(error);
         }
       })().finally(() => {

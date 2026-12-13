@@ -82,6 +82,8 @@ export interface LocalHostBuild {
 }
 
 export interface LocalHostStep {
+  failure?: "storage_full" | "database_check";
+  migration?: { phase: "backup" | "step" | "committed" | "verifying" | "done"; completed: number; total: number };
   action: "start" | "stop";
   state: "not_requested" | "acknowledged" | "starting" | "stopping" | "closed" | "ready" | "failed" | "unresolved";
   instanceId: string | null;

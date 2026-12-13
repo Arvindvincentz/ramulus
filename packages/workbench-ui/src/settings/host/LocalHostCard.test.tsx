@@ -331,6 +331,10 @@ describe("LocalHostCard deferred idle restart", () => {
     render(<Harness manager={manager} desktop={desktop} />);
 
     expect(await screen.findByText("Auto-upgrade queued until idle")).toBeTruthy();
+    const progress = screen.getByText("View progress").closest("summary")!;
+    expect(progress.closest("details")?.open).toBe(false);
+    fireEvent.click(progress);
+    expect(progress.closest("details")?.open).toBe(true);
     expect(screen.getByText(/2 background tasks/i)).toBeTruthy();
     expect(screen.getByText(/Automatic upgrade did not complete/i)).toBeTruthy();
 
@@ -341,7 +345,7 @@ describe("LocalHostCard deferred idle restart", () => {
     await waitFor(() => expect(setPreferences).toHaveBeenCalledWith({ autoUpgradeLocalHost: false }));
   });
 
-  it("displays live migration progress message while a Host start step is starting", async () => {
+  it("keeps live migration details behind View progress and hides technical step text", async () => {
     const current = makeStatus({
       operation: {
         id: "op-mig-1",
@@ -357,6 +361,7 @@ describe("LocalHostCard deferred idle restart", () => {
             state: "starting",
             instanceId: "inst-new",
             message: "Backing up database before migrating v17 -> v18",
+            migration: { phase: "backup", completed: 0, total: 1 },
           },
         ],
       },
@@ -372,7 +377,13 @@ describe("LocalHostCard deferred idle restart", () => {
     };
 
     render(<Harness manager={manager} />);
-    expect(await screen.findByText("Backing up database before migrating v17 -> v18")).toBeTruthy();
+    const button = await screen.findByRole("button", { name: "View progress" });
+    expect(screen.queryByText("Backing up data")).toBeNull();
+    fireEvent.click(button);
+    expect(await screen.findByText("Backing up data")).toBeTruthy();
+    expect(screen.queryByText(/migrating v17/)).toBeNull();
+    fireEvent.click(button);
+    expect(screen.queryByText("Backing up data")).toBeNull();
   });
 
   it("renders completed operations as a compact summary row that expands on demand and dismisses cleanly", async () => {

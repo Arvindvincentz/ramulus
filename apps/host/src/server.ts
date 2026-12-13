@@ -700,7 +700,33 @@ function createEventStream(pingMs = PING_MS) {
       let wake: (() => void) | undefined;
       let off: (() => void) | undefined;
       const abort = () => stream.abort();
-      stream.onAbort(() => wake?.());
+      let cancelWrite: (() => void) | undefined;
+      stream.onAbort(() => {
+        wake?.();
+        cancelWrite?.();
+      });
+      // Hono's writer can stay blocked after the request is gone. Release just
+      // this subscription, including its queue and stream slot, on abort or stall.
+      async function writeFrame(frame: string) {
+        if (stream.aborted) return;
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        try {
+          await Promise.race([
+            stream.write(frame),
+            new Promise<void>((resolve) => {
+              cancelWrite = resolve;
+              timer = setTimeout(() => {
+                abort();
+                resolve();
+              }, 30_000);
+              timer.unref?.();
+            }),
+          ]);
+        } finally {
+          clearTimeout(timer);
+          cancelWrite = undefined;
+        }
+      }
       signal.addEventListener("abort", abort, { once: true });
       if (signal.aborted) {
         signal.removeEventListener("abort", abort);
@@ -803,7 +829,7 @@ function createEventStream(pingMs = PING_MS) {
             chunk = "";
             chunkBytes = 0;
             scannedSinceYield = 0;
-            await stream.write(out);
+            await writeFrame(out);
           };
           for (const item of replay()) {
             if (stream.aborted) break;
@@ -850,7 +876,7 @@ function createEventStream(pingMs = PING_MS) {
             liveChunkBytes += next.bytes;
           }
           if (liveChunkBytes > 0) {
-            await stream.write(liveChunk);
+            await writeFrame(liveChunk);
             droppedSinceDrain = 0;
             continue;
           }
@@ -863,7 +889,7 @@ function createEventStream(pingMs = PING_MS) {
             };
           });
           wake = undefined;
-          if (ping && !stream.aborted && !finished && count === 0) await stream.write(": ping\n\n");
+          if (ping && !stream.aborted && !finished && count === 0) await writeFrame(": ping\n\n");
         }
       } finally {
         signal.removeEventListener("abort", abort);

@@ -170,6 +170,26 @@ describe("Executors discovery and warm cache", () => {
     }
   });
 
+  it("bounds a hung binary lookup without losing another executor or blocking startup", async () => {
+    vi.useFakeTimers();
+    const healthy = vi.fn(async () => ready());
+    const host = new Executors(
+      [makeAdapter("slow", async () => ready()), makeAdapter("healthy", healthy)],
+      makeStore().repo,
+      { locateBinary: async (id) => (id === "slow" ? new Promise<never>(() => {}) : undefined) },
+    );
+    try {
+      const scan = host.refresh({ startup: true });
+      await vi.advanceTimersByTimeAsync(5000);
+      await scan;
+      expect(healthy).toHaveBeenCalledTimes(1);
+      expect(host.info("healthy")?.readiness.status).toBe("ready");
+    } finally {
+      await host.close();
+      vi.useRealTimers();
+    }
+  });
+
   it("checks external installation and login changes without touching healthy or unsupported catalogs", async () => {
     const binary = join(makeTempDir(), "external");
     writeFileSync(binary, "v1");

@@ -8,7 +8,7 @@ Unsent Agent, New Agent and Pet text stays in local client storage. Typing, swit
 
 - When closing a New Agent tab, the Workbench saves a local draft for that workspace. If closing the last tab opens a blank replacement, use **+ → Restore saved draft** in the empty composer. Discard is also available there. Ordinary reopening can restore the draft automatically.
 - Adding an attachment can upload it to the workspace Host before sending. The Host can reclaim unbound uploads after 24 hours. If the Host rejects an expired reference, the composer can upload the local original again. Check the files before resending. A preview cannot replace a missing original.
-- Choosing to send offline queues a message locally. Reconnection uses the original command ID. Interrupted sends check for an existing receipt before replay. A delayed acknowledgement leaves newer input intact.
+- While offline, the Agent composer keeps edits on this device. Send after the connection returns. For earlier outbox entries, select each unsent message to send it. Interrupted sends only check the original command receipt. A delayed acknowledgement leaves newer input intact.
 
 ## Upgrading
 

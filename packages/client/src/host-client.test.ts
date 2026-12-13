@@ -23,6 +23,22 @@ it.each([401, 403])("honors an early same-origin %i without repeating the anonym
 });
 
 describe("command receipts", () => {
+  it("does not replay POST on operator token rotation or accelerate a server cooldown", async () => {
+    const fetch = vi.fn<typeof globalThis.fetch>(async () =>
+      Response.json({ error: { code: "unauthorized", message: "Expired" } }, { status: 401 }),
+    );
+    const client = createHostClient({
+      baseUrl: "http://host",
+      fetch,
+      getToken: vi.fn().mockResolvedValueOnce("old").mockResolvedValue("new"),
+    });
+    await expect(client.command("project.create", input, receipt.commandId)).rejects.toMatchObject({ status: 401 });
+    expect(fetch).toHaveBeenCalledTimes(1);
+    fetch.mockResolvedValue(new Response(null, { status: 503, headers: { "Retry-After": "20" } }));
+    await expect(client.getReceipt?.(receipt.commandId)).rejects.toMatchObject({ status: 503 });
+    expect(fetch).toHaveBeenCalledTimes(2);
+    expect(new Headers(fetch.mock.calls[1]?.[1]?.headers).get("authorization")).toBe("Bearer new");
+  });
   it("retains the generated ID after a lost response and supports an explicit same-ID request", async () => {
     const sent: unknown[] = [];
     const fetch = vi.fn<typeof globalThis.fetch>(async (_, init) => {
@@ -252,6 +268,26 @@ describe("getToken caching, 401 refresh retry, and workspaceTree ETag", () => {
     await client.listFiles("w1", "post-invalidation");
     expect(getToken).toHaveBeenCalledTimes(3);
     expect(seenAuth.at(-1)).toBe("Bearer tok-3");
+  });
+
+  it("refreshes the operator token once on an SSE handshake without losing the cursor", async () => {
+    const getToken = vi.fn().mockResolvedValueOnce("old").mockResolvedValue("new");
+    const fetch = vi.fn<typeof globalThis.fetch>(async (_url, init) => {
+      const headers = new Headers(init?.headers);
+      if (headers.get("authorization") !== "Bearer new") return new Response(null, { status: 401 });
+      return new Response(": connected\n\n", { headers: { "content-type": "text/event-stream" } });
+    });
+    const client = createHostClient({ baseUrl: "http://127.0.0.1:4317", getToken, fetch });
+    const onOpen = vi.fn();
+    const stream = client.observe(42, new AbortController().signal, onOpen, { lastEventId: "42" });
+    await expect(stream.next()).resolves.toMatchObject({ done: true });
+    expect(onOpen).toHaveBeenCalledTimes(1);
+    expect(getToken).toHaveBeenCalledTimes(2);
+    expect(fetch).toHaveBeenCalledTimes(2);
+    for (const [url, init] of fetch.mock.calls) {
+      expect(new URL(String(url)).searchParams.get("since")).toBe("42");
+      expect(new Headers(init?.headers).get("last-event-id")).toBe("42");
+    }
   });
 
   it("does not permanently cache null/empty getToken() results", async () => {

@@ -1,4 +1,4 @@
-import { createHostStore, type HostSourceSummary } from "@ramulus/client";
+import { CommandOutcomeUnknownError, createHostStore, type HostSourceSummary } from "@ramulus/client";
 import type { Agent, AttachmentRef, FileContent, GraphDag, Item, Turn } from "@ramulus/core";
 import { createI18n, translate } from "@ramulus/i18n";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
@@ -24,7 +24,7 @@ import { FilesPanel } from "./Right.tsx";
 import { ImageLightboxProvider, type LightboxImageItem, useImageLightbox } from "./rich/ImageLightbox.tsx";
 import { InlineImage } from "./rich/InlineImage.tsx";
 import { type ThreadActions, type ThreadMeta, ThreadView } from "./Thread.tsx";
-import { useDraftSubmission } from "./use-draft-submission.ts";
+import { useAuthorizedSubmission, useDraftSubmission } from "./use-draft-submission.ts";
 import {
   computeSmoothStreamCps,
   STREAM_MAX_CPS,
@@ -553,6 +553,188 @@ describe("Pillar 3 — Thread touch actions, error retry & double-submit guards"
     expect(forkBtn?.hasAttribute("disabled")).toBe(false);
   });
 
+  it("keeps a native outcome_unknown bound to its original command until a definitive receipt", async () => {
+    const client = createFixtureClient({ latencyMs: 0, script: false });
+    const unknown = (commandId: string) => ({
+      commandId,
+      status: "rejected" as const,
+      result: null,
+      error: { code: "outcome_unknown" as const, message: "unresolved" },
+      at: Date.now(),
+    });
+    const send = vi.fn(async (_type: unknown, _input: unknown, id?: string) => unknown(id!));
+    client.command = send;
+    const lookup = vi.fn(async (id: string) => unknown(id));
+    client.getReceipt = lookup;
+    let view!: ReturnType<typeof useDraftSubmission>;
+    let store!: ReturnType<typeof createHostStore>;
+    const accepted = vi.fn(() => undefined);
+    function Probe() {
+      view = useDraftSubmission("agent:a-1", accepted, "w-renderer");
+      return null;
+    }
+    render(
+      <Harness
+        client={client}
+        onReady={(ctx) => {
+          store = ctx.store;
+        }}
+      >
+        <Probe />
+      </Harness>,
+    );
+    await waitFor(() => expect(store.getState().connection).toBe("live"));
+    await act(async () => {
+      await view.submit((commandId) => ({
+        type: "agent.send",
+        agentId: "a-1",
+        commandId,
+        text: "Original",
+        mentions: [],
+        mode: "queue",
+      }));
+    });
+    await waitFor(() => expect(lookup).toHaveBeenCalledTimes(1));
+    expect(view.pending).toMatchObject({ sending: false, outcomeUnknown: true });
+    expect(view.unrecorded).toBe(false);
+    act(() => view.discard());
+    expect(view.pending?.command.commandId).toBe(send.mock.calls[0]?.[2]);
+    client.getReceipt = async (commandId) => ({
+      commandId,
+      status: "accepted",
+      result: {},
+      error: null,
+      at: Date.now(),
+    });
+    await act(async () => view.submit());
+    expect(view.pending).toBeUndefined();
+    expect(accepted).toHaveBeenCalledTimes(1);
+    expect(send).toHaveBeenCalledTimes(1);
+    client.dispose();
+  });
+
+  it("checks a lost acknowledgment once, keeps new edits and never posts the original send twice", async () => {
+    const client = createFixtureClient({ latencyMs: 0, script: false });
+    const send = vi.fn(async (_type: unknown, _input: unknown, id?: string) => {
+      throw new CommandOutcomeUnknownError(id!, new Error("connection closed"));
+    });
+    client.command = send;
+    const receipt = vi.fn(async (_id: string) => null);
+    client.getReceipt = receipt;
+    const target = "agent:a-1";
+    let ui!: ReturnType<typeof createUiStore>;
+    let store!: ReturnType<typeof createHostStore>;
+    let view!: ReturnType<typeof useDraftSubmission>;
+    function Probe() {
+      view = useDraftSubmission(target, undefined, "w-renderer");
+      return null;
+    }
+    render(
+      <Harness
+        client={client}
+        onReady={(ctx) => {
+          ui = ctx.ui;
+          store = ctx.store;
+        }}
+      >
+        <Probe />
+      </Harness>,
+    );
+    await waitFor(() => expect(store.getState().connection).toBe("live"));
+    await act(async () => {
+      ui.getState().set(() => ({ drafts: { [target]: "Original" } }));
+      await view.submit((commandId) => ({
+        type: "agent.send",
+        agentId: "a-1",
+        commandId,
+        text: "Original",
+        mentions: [],
+        mode: "queue",
+      }));
+    });
+    await waitFor(() => expect(view.unrecorded).toBe(true));
+    expect(receipt).toHaveBeenCalledTimes(1);
+    expect(receipt.mock.calls[0]?.[0]).toBe(send.mock.calls[0]?.[2]);
+    act(() => {
+      ui.getState().set(() => ({ drafts: { [target]: "Next" } }));
+    });
+    act(() => view.discard());
+    expect(ui.getState().drafts[target]).toBe("Next");
+    expect(send).toHaveBeenCalledTimes(1);
+    client.dispose();
+  });
+
+  it.each(["grantId", "dataEpoch"] as const)(
+    "ignores a delayed receipt after the original %s changed",
+    async (field) => {
+      const client = createFixtureClient({ latencyMs: 0, script: false });
+      let release!: () => void;
+      const query = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      client.command = vi.fn(async (_type, _input, id) => {
+        throw new CommandOutcomeUnknownError(id!, new Error("lost acknowledgement"));
+      });
+      client.getReceipt = vi.fn(async (commandId) => {
+        await query;
+        return { commandId, status: "accepted" as const, error: null, result: {}, at: Date.now() };
+      });
+      const target = "agent:a-1";
+      let ui!: ReturnType<typeof createUiStore>;
+      let store!: ReturnType<typeof createHostStore>;
+      let view!: ReturnType<typeof useDraftSubmission>;
+      const accepted = vi.fn(() => undefined);
+      function Probe() {
+        view = useDraftSubmission(target, accepted, "w-renderer");
+        return <span data-testid="optimistic-prompt">{useAuthorizedSubmission(target)?.command.text}</span>;
+      }
+      render(
+        <Harness
+          client={client}
+          onReady={(ctx) => {
+            ui = ctx.ui;
+            store = ctx.store;
+          }}
+        >
+          <Probe />
+        </Harness>,
+      );
+      await waitFor(() => expect(store.getState().connection).toBe("live"));
+      const scope = { hostId: "h", dataEpoch: "first", grantId: "granted" };
+      store.scopeForResource = () => scope;
+      await act(async () => {
+        await view.submit((commandId) => ({
+          type: "agent.send",
+          commandId,
+          agentId: "a-1",
+          text: "Sent",
+          mentions: [],
+          mode: "queue",
+        }));
+      });
+      await waitFor(() => expect(client.getReceipt).toHaveBeenCalledTimes(1));
+      expect(view.pending).toMatchObject({ checkingReceipt: true, sending: false });
+      expect(screen.getByTestId("optimistic-prompt").textContent).toBe("Sent");
+      await act(async () => view.submit());
+      expect(client.getReceipt).toHaveBeenCalledTimes(1);
+      await act(async () => {
+        scope[field] = "changed";
+        ui.getState().set(() => ({ drafts: { [target]: "New text" } }));
+        release();
+        await query;
+      });
+      expect(view.authorityChanged).toBe(true);
+      expect(screen.getByTestId("optimistic-prompt").textContent).toBe("");
+      expect(accepted).not.toHaveBeenCalled();
+      expect(ui.getState().drafts[target]).toBe("New text");
+      expect(ui.getState().submissions[target]?.sending).toBe(false);
+      await act(async () => view.submit());
+      expect(client.command).toHaveBeenCalledTimes(1);
+      expect(client.getReceipt).toHaveBeenCalledTimes(1);
+      client.dispose();
+    },
+  );
+
   it("keeps identical next draft text and a fresh attachment across a delayed acknowledgment", async () => {
     const client = createFixtureClient({ latencyMs: 0, script: false });
     let acknowledge!: () => void;
@@ -671,7 +853,6 @@ describe("Pillar 3 — Thread touch actions, error retry & double-submit guards"
           mentions: [],
           mode: "queue",
         }),
-        false,
         { rawDraft: "Ship remote polish" },
       );
     });

@@ -1,7 +1,7 @@
 // Host composition: storage, vault, profiles, auth sessions, executors, built-in engine, runtime, terminals and access.
 import { existsSync, mkdirSync, statSync } from "node:fs";
 import { homedir } from "node:os";
-import { basename, dirname, join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import {
   findAgentBinary,
   getAgentManifest,
@@ -332,6 +332,7 @@ export interface HostOptions {
   acpRegistryFetch?: typeof fetch;
   /** Optional progress callback invoked when `openDb` runs automatic SQLite schema migrations. */
   onDbMigrationProgress?: (event: MigrationProgressEvent) => void;
+  onUpgradeValidated?: (settle: () => void) => void;
   /** Optional shared Host health & resilience telemetry registry (e.g. shared with main.ts process guards). */
   health?: HostHealthRegistry;
   /** Optional override directory for pre-migration SQLite rolling backups. */
@@ -406,6 +407,8 @@ export function createHost(rawConfig: HostConfig, options: HostOptions): HostIns
   const dbPath = join(config.dataDir, "host.db");
   const db = openDb(dbPath, {
     env,
+    ...(options.expectedHostId ? { expectedHostId: options.expectedHostId } : {}),
+    ...(options.onUpgradeValidated ? { onUpgradeValidated: options.onUpgradeValidated } : {}),
     ...(options.onDbMigrationProgress ? { onMigrationProgress: options.onDbMigrationProgress } : {}),
     ...(options.dbBackupDir ? { backupDir: options.dbBackupDir } : {}),
   });
@@ -2126,6 +2129,7 @@ export function createHost(rawConfig: HostConfig, options: HostOptions): HostIns
   // incremental vacuum, and WAL checkpoints never stack into a single blocking burst that trips liveness probes.
   let maintenanceStepTimer: ReturnType<typeof setTimeout> | null = null;
   let maintenanceRunning = false;
+  const maintenanceAbort = new AbortController();
   const runStaggeredMaintenance = () => {
     if (maintenanceRunning) return;
     maintenanceRunning = true;
@@ -2190,11 +2194,9 @@ export function createHost(rawConfig: HostConfig, options: HostOptions): HostIns
           compactLegacyToolItemsBatch(db);
         });
       },
-      () => {
-        health.runIsolated("maintenance", "prune_aged_db_backups", () => {
-          const backupDir = env.RAMULUS_DB_BACKUP_DIR?.trim() || dirname(dbPath);
-          pruneAgedPreMigrationBackups(backupDir, basename(dbPath));
-        });
+      async () => {
+        const backupDir = options.dbBackupDir?.trim() || env.RAMULUS_DB_BACKUP_DIR?.trim() || dirname(dbPath);
+        await pruneAgedPreMigrationBackups(backupDir, dbPath, { signal: maintenanceAbort.signal });
       },
       () => {
         health.runIsolated("maintenance", "fts_and_vacuum", () => {
@@ -2660,7 +2662,8 @@ export function createHost(rawConfig: HostConfig, options: HostOptions): HostIns
             severity: "warn",
             detail: formatHostError(error),
           });
-          return 0;
+          // Missing activity is not evidence of idleness. Fail only this observation.
+          throw error;
         }
       };
       let activeList: Array<{ id: string; title: string; executor: string; state: "running" | "waiting" | "pending" }> =
@@ -2678,6 +2681,7 @@ export function createHost(rawConfig: HostConfig, options: HostOptions): HostIns
           severity: "warn",
           detail: formatHostError(error),
         });
+        throw error;
       }
       const pendingAgents = safeNum("pending_agents", () => countPendingAgents(db));
       const activeAgentIds = new Set(activeList.map((a) => a.id));
@@ -2739,6 +2743,7 @@ export function createHost(rawConfig: HostConfig, options: HostOptions): HostIns
         startupGcTimer = null;
       }
       maintenanceRunning = false;
+      maintenanceAbort.abort();
       if (maintenanceStepTimer) {
         clearTimeout(maintenanceStepTimer);
         maintenanceStepTimer = null;

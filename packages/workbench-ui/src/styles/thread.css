@@ -5959,6 +5959,13 @@ button.compact-pill:active {
   white-space: nowrap;
   animation: dock-rise-in 180ms var(--ease-expo) both;
 }
+.send.queue-send.is-preparing {
+  animation: none;
+  padding-inline: 12px;
+  background: var(--surface);
+  color: var(--text);
+  border: 1px solid var(--border);
+}
 .send-split .send.queue-send {
   height: 26px;
   padding: 0 11px 0 9px;

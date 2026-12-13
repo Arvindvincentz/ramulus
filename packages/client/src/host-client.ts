@@ -1966,11 +1966,8 @@ export function createHostClient(options: HostClientOptions): HostClient {
     etagCache.set(key, entry);
   }
 
-  async function resolveToken(invalidatePrevious?: string): Promise<string | null> {
+  async function resolveToken(): Promise<string | null> {
     if (!options.getToken) return options.token ?? null;
-    if (invalidatePrevious !== undefined && cachedToken === invalidatePrevious) {
-      cachedToken = null;
-    }
     if (cachedToken) return cachedToken;
     if (!tokenFlight) {
       const flight = options
@@ -2025,8 +2022,10 @@ export function createHostClient(options: HostClientOptions): HostClient {
     const method = (requestInit.method ?? "GET").toUpperCase();
     const isSse = headers.get("accept")?.toLowerCase().includes("text/event-stream") === true;
     const isStreamingRead = isSse || headers.get("accept") === QWEN_PCM_TYPE || path.includes("/stream-http");
-    const canRetry = (method === "GET" || method === "HEAD") && retry !== false && !isStreamingRead;
+    const isRead = method === "GET" || method === "HEAD";
+    const canRetry = isRead && retry !== false && !isStreamingRead;
 
+    const instanceAtStart = observedInstanceId;
     let res!: Response;
     for (let attempt = 0; ; attempt++) {
       requestInit.signal?.throwIfAborted();
@@ -2074,8 +2073,10 @@ export function createHostClient(options: HostClientOptions): HostClient {
       }
 
       const retryBaseDelay = retryDelays[attempt];
+      const retryAfter = res.headers.get("retry-after");
       if (
         canRetry &&
+        !retryAfter &&
         res.status >= 502 &&
         res.status <= 504 &&
         !requestInit.signal?.aborted &&
@@ -2099,6 +2100,15 @@ export function createHostClient(options: HostClientOptions): HostClient {
     const respHostId = res.headers.get("x-ramulus-host-id");
     const respDataEpoch = res.headers.get("x-ramulus-data-epoch");
     const respInstanceId = res.headers.get("x-ramulus-instance-id");
+    // A slow reply from a retired instance must not roll credentials or validators back.
+    if (
+      requestInit.signal?.aborted ||
+      (observedInstanceId !== instanceAtStart && respInstanceId && respInstanceId !== observedInstanceId)
+    ) {
+      if (!requestInit.signal?.aborted && !isRead) return requireSuccessfulResponse(res);
+      void res.body?.cancel().catch(() => {});
+      throw new DOMException("Superseded Host response", "AbortError");
+    }
     if (respHostId && respHostId !== observedHostId) {
       if (observedHostId !== null) {
         clearConditionalCaches();
@@ -2128,8 +2138,12 @@ export function createHostClient(options: HostClientOptions): HostClient {
 
     if (res.status === 401) {
       clearConditionalCaches();
-      if (!retried && options.getToken && !options.agentToken && !options.device && !hasExplicitAuth) {
-        const refreshed = await resolveToken(usedToken ?? "");
+      const operatorToken = options.getToken && !options.agentToken && !options.device && !hasExplicitAuth;
+      // A rejected write invalidates its token without replay. A read (including an
+      // unopened SSE stream) can safely reauthenticate once with the original cursor.
+      if (operatorToken && cachedToken === usedToken) cachedToken = null;
+      if (operatorToken && isRead && !retried) {
+        const refreshed = await resolveToken();
         if (refreshed && (refreshed !== usedToken || instanceChanged)) {
           void res.body?.cancel().catch(() => {});
           return request(path, init, true);

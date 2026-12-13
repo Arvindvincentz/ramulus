@@ -32,6 +32,7 @@ import { RuntimeManager } from "./runtime/manager.ts";
 import { formatHostError, HostHealthRegistry, installProcessGuards } from "./runtime/resilience.ts";
 import { attachServerUpgrade, createApp } from "./server.ts";
 import { compactHostDatabase } from "./storage/compaction.ts";
+import { preflightHostUpgrade } from "./storage/db.ts";
 import { ensureHostCliShim } from "./util/cli-shim.ts";
 
 const rawArgs = process.argv.slice(2);
@@ -64,7 +65,7 @@ if (rawArgs.includes("--compact-db")) {
     const cfg = loadConfig(process.env, []);
     const targetDataDir = dataDirOverride ?? (dbPathOverride ? dirname(dbPathOverride) : cfg.dataDir);
     const targetDbPath = dbPathOverride ?? join(targetDataDir, "host.db");
-    const result = compactHostDatabase(targetDbPath, {
+    const result = await compactHostDatabase(targetDbPath, {
       dataDir: targetDataDir,
       dryRun,
       pruneBackups,
@@ -94,6 +95,15 @@ if (rawArgs.includes("--compact-db")) {
 const bootStart = performance.now();
 const health = new HostHealthRegistry();
 const config = loadConfig(process.env, rawArgs);
+if (rawArgs.includes("--preflight-host-db")) {
+  try {
+    console.log(JSON.stringify(preflightHostUpgrade(join(config.dataDir, "host.db"), process.env)));
+  } catch (error) {
+    console.error(formatHostError(error));
+    process.exitCode = 1;
+  }
+  process.exit(process.exitCode ?? 0);
+}
 const managed = managedInstanceId();
 const loginSession = readMacSession();
 const devIpc = !managed && process.env.RAMULUS_HOST_DEV === "1" && typeof process.send === "function";
@@ -111,6 +121,20 @@ function configureHttpServerTimeouts(srv: unknown): void {
   }
 }
 
+// Count in-flight mutations across every HTTP ingress, including Relay and Agent sockets.
+let pendingWrites = 0;
+let holdUntil = 0;
+async function dispatch(request: Request, handler: () => Response | Promise<Response>) {
+  if (request.method === "GET" || request.method === "HEAD" || request.method === "OPTIONS") return handler();
+  if (Date.now() < holdUntil)
+    return new Response("Host is restarting", { status: 503, headers: { "Retry-After": "1" } });
+  pendingWrites++;
+  try {
+    return await handler();
+  } finally {
+    pendingWrites--;
+  }
+}
 const server = serve({
   fetch(request, context) {
     if (!app) return new Response("Host is starting", { status: 503 });
@@ -120,18 +144,24 @@ const server = serve({
       if (remote !== "127.0.0.1" && remote !== "::1" && remote !== "::ffff:127.0.0.1") {
         return new Response(null, { status: 404 });
       }
-      const activity = host.observeLocalActivity();
+      let activity: ReturnType<typeof host.observeLocalActivity>;
+      try {
+        activity = host.observeLocalActivity();
+      } catch {
+        return new Response(null, { status: 503 });
+      }
       return localObservationResponse(url.searchParams.get("nonce"), host.token, {
         hostId: host.hostId,
         instanceId,
         version: HOST_VERSION,
         activeAgents: activity.activeAgents,
         pendingAgents: activity.pendingAgents,
-        busyJobs: activity.busyJobs,
+        busyJobs: activity.busyJobs + pendingWrites,
         activeAgentSummaries: activity.activeAgentSummaries,
       });
     }
-    return app.fetch(request, context);
+    const current = app;
+    return dispatch(request, () => current.fetch(request, context));
   },
   hostname: config.host,
   port: config.port,
@@ -178,7 +208,11 @@ try {
     detail: formatHostError(error),
   });
 }
+let settleUpgrade: (() => void) | undefined;
 const host = createHost(config, {
+  onUpgradeValidated(settle) {
+    settleUpgrade = settle;
+  },
   loginSessionId: (await loginSession)?.id,
   instanceId,
   health,
@@ -240,9 +274,12 @@ const resolvedAgentSocketPath = resolveAgentSocketPath(config.dataDir);
 if (resolvedAgentSocketPath) {
   agentApp = createApp(host, { agentSocket: true });
   try {
-    agentSocket = await startAgentSocketServer(resolvedAgentSocketPath, (request, context) =>
-      agentApp ? agentApp.fetch(request, context) : new Response("Host is starting", { status: 503 }),
-    );
+    agentSocket = await startAgentSocketServer(resolvedAgentSocketPath, (request, context) => {
+      const current = agentApp;
+      return current
+        ? dispatch(request, () => current.fetch(request, context))
+        : new Response("Host is starting", { status: 503 });
+    });
     host.setAgentSocketPath(agentSocket.socketPath);
   } catch (error) {
     agentApp = undefined;
@@ -313,7 +350,8 @@ function syncLanListeners(enabled: boolean): Promise<void> {
         const lanServer = serve({
           fetch(request, context) {
             if (!app) return new Response("Host is starting", { status: 503 });
-            return app.fetch(request, context);
+            const current = app;
+            return dispatch(request, () => current.fetch(request, context));
           },
           hostname: ip,
           port: boundPort,
@@ -419,9 +457,12 @@ function syncRelayRuntime(): Promise<void> {
 
       try {
         relayApp = createApp(host, { relay: true });
-        const connector = await startConfiguredRelay(host, env, (request) =>
-          relayApp ? relayApp.fetch(request) : new Response("Host is starting", { status: 503 }),
-        );
+        const connector = await startConfiguredRelay(host, env, (request) => {
+          const current = relayApp;
+          return current
+            ? dispatch(request, () => current.fetch(request))
+            : new Response("Host is starting", { status: 503 });
+        });
         if (!connector) {
           relayApp = undefined;
           host.setRelayRoute(null);
@@ -533,6 +574,7 @@ async function shutdown(signal: string, fatal = false) {
     process.exit(1);
   }
 }
+settleUpgrade?.();
 // Install runtime process guards only after startup, socket bind, lease acquisition, and Host boot succeed,
 // so fatal startup failures (EADDRINUSE, active lease conflict, corrupt schema) still fail fast with exit code 1.
 installProcessGuards({
@@ -547,9 +589,42 @@ if (managed) {
   process.on("disconnect", () => void shutdown("supervisor disconnect"));
   process.on(
     "message",
-    (message: { type?: unknown; instanceId?: unknown; endpoint?: unknown; sessionId?: unknown } | null) => {
+    (
+      message: {
+        type?: unknown;
+        instanceId?: unknown;
+        endpoint?: unknown;
+        sessionId?: unknown;
+        requestId?: unknown;
+        expiresAt?: unknown;
+      } | null,
+    ) => {
       if (message?.type === "shutdown" && message.instanceId === managed) void shutdown("supervisor request");
       if (closing || !process.connected) return;
+      if (
+        message?.type === "reserveIdle" &&
+        message.instanceId === managed &&
+        typeof message.requestId === "string" &&
+        typeof message.expiresAt === "number"
+      ) {
+        let idle = false;
+        try {
+          const activity = host.observeLocalActivity();
+          const remaining = message.expiresAt - Date.now();
+          idle =
+            remaining > 0 &&
+            remaining <= 3000 &&
+            pendingWrites === 0 &&
+            activity.activeAgents === 0 &&
+            activity.pendingAgents === 0 &&
+            activity.busyJobs === 0;
+          if (idle) holdUntil = message.expiresAt;
+        } catch {
+          /* An unavailable observation must never permit replacement. */
+        }
+        process.send?.({ type: "idleReserved", requestId: message.requestId, instanceId: managed, idle }, () => {});
+        return;
+      }
       if (process.platform === "darwin" && message?.type === "agent.session" && message.instanceId === managed) {
         const { endpoint, sessionId } = message;
         if (isSessionEndpoint(endpoint) && typeof sessionId === "string" && /^[0-9a-f]{1,8}$/.test(sessionId)) {
@@ -565,9 +640,12 @@ if (managed) {
     },
   );
   if (process.connected)
-    process.send?.({ type: "ready", instanceId: managed, livenessVersion: MANAGED_HOST_LIVENESS_VERSION }, (error) => {
-      if (error) void shutdown("supervisor disconnect");
-    });
+    process.send?.(
+      { type: "ready", instanceId: managed, idleReservation: true, livenessVersion: MANAGED_HOST_LIVENESS_VERSION },
+      (error) => {
+        if (error) void shutdown("supervisor disconnect");
+      },
+    );
   else void shutdown("supervisor disconnect");
 }
 

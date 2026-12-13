@@ -237,6 +237,7 @@ it("defers restart while Agents are active and restarts automatically once idle 
   }, 30);
 
   try {
+    writeFileSync(join(home, "supports-reservation"), "1");
     const start = await control.review("start");
     await control.apply(start);
     await expect.poll(async () => (await control.operation(start.id))?.outcome, { timeout: 5000 }).toBe("complete");
@@ -290,8 +291,13 @@ it("defers restart while Agents are active and restarts automatically once idle 
     expect((await control.status()).deferredRestart?.reason).toBe("build_outdated");
     expect((await control.status()).instance?.id).toBe(originalId);
 
-    // Finish active agent -> supervisor automatically runs restart operation!
+    // A write arrived between the last idle poll and the IPC reservation.
+    writeFileSync(join(home, "write-arrived"), "1");
     writeFileSync(activityPath, JSON.stringify({ activeAgents: 0, pendingAgents: 0, activeAgentSummaries: [] }));
+    await expect.poll(() => existsSync(join(home, "reservation-denied")), { timeout: 8000 }).toBe(true);
+    expect((await control.status()).instance?.id).toBe(originalId);
+    expect((await control.status()).deferredRestart?.id).toBe(deferredId);
+    rmSync(join(home, "write-arrived"));
     await expect
       .poll(async () => (deferredId ? (await control.operation(deferredId))?.outcome : null), { timeout: 10_000 })
       .toBe("complete");
@@ -675,18 +681,22 @@ it("extends readiness timeout and reports progress when Host emits migrating IPC
     const start = await control.review("start");
     await control.apply(start);
     const observedMessages = new Set<string>();
+    const observedSteps = new Set<string>();
     await expect
       .poll(
         async () => {
           const op = await control.operation(start.id);
           const msg = op?.steps[0]?.message;
           if (msg) observedMessages.add(msg);
+          const migration = op?.steps[0]?.migration;
+          if (migration) observedSteps.add(`${migration.phase} ${migration.completed}/${migration.total}`);
           return op?.outcome;
         },
         { timeout: 8_000, interval: 40 },
       )
       .toBe("complete");
 
+    expect(observedSteps.has("step 0/1")).toBe(true);
     expect([...observedMessages].some((m) => /Backing up database|Migrating database|Database migrated/i.test(m))).toBe(
       true,
     );

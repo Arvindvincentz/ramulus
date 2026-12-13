@@ -70,36 +70,17 @@ html {
 .topbar > .conn-tag:focus-visible {
   box-shadow: var(--focus-glow);
 }
-:is(.topbar > .conn-tag, .conn-pop-title) .host-chip-route {
+.conn-pop-title .host-chip-route {
   padding: 0;
   background: transparent;
   font-weight: var(--weight-medium);
 }
-:is(.topbar > .conn-tag, .conn-pop-title) .host-chip-route:not([data-route="relay"]) {
+.conn-pop-title .host-chip-route:not([data-route="relay"]) {
   color: var(--secondary);
 }
 .topbar > .conn-tag .host-chip-sep {
   opacity: 0.45;
   flex: none;
-}
-.conn-tag-fleet {
-  display: inline-flex;
-  align-items: center;
-  min-height: 16px;
-  padding: 1px 6px;
-  border-radius: var(--radius-pill);
-  font-size: var(--text-micro);
-  font-weight: 600;
-  line-height: 1.1;
-  flex: none;
-}
-.conn-tag-fleet.is-warn {
-  background: color-mix(in oklab, var(--status-attention) 15%, transparent);
-  color: var(--status-attention);
-}
-.conn-tag-fleet.is-err {
-  background: color-mix(in oklab, var(--status-error) 14%, transparent);
-  color: var(--status-error);
 }
 .host-chip-dot[data-phase="local_failed"] {
   background: var(--status-error);

@@ -2386,6 +2386,33 @@ function StageEmptyPane({ dest, paneId }: { dest: DestDef; paneId: string }) {
       overview.phase === "local_starting" ||
       overview.phase === "unreachable");
 
+  const storageIssue = localCtrl.status?.operation?.steps.find((step) => step.failure)?.failure;
+  const preparing =
+    overview.phase === "local_starting" || overview.phase === "connecting" || overview.phase === "reconnecting";
+  if (
+    overview.fleetSummary.online === 0 &&
+    !overview.hasCachedContent &&
+    (preparing || (showLocalRecovery && storageIssue))
+  ) {
+    return (
+      <div className="stage-empty" data-local-host-phase={overview.phase}>
+        <EmptyState
+          surface="stage"
+          scene={preparing ? "stage" : "error"}
+          title={t(
+            preparing ? "host.preparingWorkspace" : storageIssue === "storage_full" ? "host.noSpace" : "host.checkData",
+          )}
+          actions={
+            localCtrl.supported && !overview.isRemoteDisplay ? (
+              <button type="button" className="btn" onClick={() => api.openSettings("host")}>
+                {t(preparing ? "host.viewProgress" : "host.spaceHelp")}
+              </button>
+            ) : undefined
+          }
+        />
+      </div>
+    );
+  }
   if (showLocalRecovery) {
     const diag = localCtrl.diagnostics;
     const occupantLine = localCtrl.describeOccupant();

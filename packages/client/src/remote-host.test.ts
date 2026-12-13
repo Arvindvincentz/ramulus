@@ -1354,10 +1354,10 @@ describe("parseHostInviteInput, parseHostInvitation & encodeHostInvitationDeepLi
     expect(conn.activeDirectOrigin()).toBe("http://192.168.1.10:4317");
   });
 
-  it("does not abort an active healthy SSE stream on a single transient non-streaming error", async () => {
+  it("does not abort a healthy SSE stream during a burst of concurrent resource failures", async () => {
     const { binding, signProof } = await makeKeyAndBinding(ROUTES.slice(0, 2));
     const streamBody = new TransformStream<Uint8Array>();
-    let listFailuresLeft = 1;
+    let listFailuresLeft = 10;
     let sseAborted = false;
 
     const fetchRoute: RouteFetch = (route) => async (input, init) => {
@@ -1389,8 +1389,9 @@ describe("parseHostInviteInput, parseHostInvitation & encodeHostInvitationDeepLi
     await opened.promise;
     expect(conn.path()).toBe("lan");
 
-    // Single transient 503 on a non-streaming GET must NOT tear down the live SSE stream on `lan`.
-    await expect(conn.client.listFiles("w1", "")).rejects.toThrow();
+    await Promise.all(
+      Array.from({ length: 10 }, (_, i) => expect(conn.client.listFiles("w1", String(i))).rejects.toThrow()),
+    );
     expect(sseAborted).toBe(false);
     expect(conn.path()).toBe("lan");
 

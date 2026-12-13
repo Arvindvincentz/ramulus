@@ -1,6 +1,6 @@
 // Durable local offline outbox queue persisted under `ramulus.outbox.v1` in localStorage.
-// Holds idempotent `agent.send` messages queued while a Host connection is offline, preserving
-// each item's original `commandId` so reconnect flush is safe against duplicate sends.
+// Previously queued Agent messages require an explicit action. In-flight sends
+// retain their command ID and authority for receipt lookup across reloads.
 import { newCommandId } from "@ramulus/client";
 import type { AttachmentRef, CommandInput, Mention } from "@ramulus/core";
 import { createStore, useStore } from "zustand";
@@ -53,19 +53,18 @@ export interface OutboxPendingBlob {
 }
 
 export interface OutboxMessage {
-  /** A previous attempt may already have a durable receipt under the original payload. */
-  checkReceipt?: boolean;
   /** Idempotent commandId passed to `agent.send`. */
   id: string;
   agentId: string;
   text: string;
   mentions: Mention[];
   attachments?: AttachmentRef[] | undefined;
-  /** Offline-captured attachment blobs persisted in `draftBlobStore` (IDB) for deferred upload on reconnect. */
+  /** Attachment blobs retained locally until the user sends the item. */
   pendingBlobs?: OutboxPendingBlob[] | undefined;
   mode?: "queue" | "steer" | undefined;
   queuedAt: number;
-  status: OutboxMessageStatus;
+  status: OutboxMessageStatus | "checking" | "unconfirmed";
+  scopeKey?: string;
   error?: string | null | undefined;
 }
 
@@ -84,9 +83,13 @@ interface OutboxStoreState {
   byAgent: Record<string, OutboxMessage[]>;
   answersByAgent: Record<string, OutboxAnswer[]>;
   enqueue(input: EnqueueOutboxInput): OutboxMessage;
-  markSending(agentId: string, id: string): void;
-  markQueued(agentId: string, id: string): void;
-  markFailed(agentId: string, id: string, error: string): void;
+  setMessageStatus(
+    agentId: string,
+    id: string,
+    status: OutboxMessage["status"],
+    error?: string,
+    scopeKey?: string,
+  ): void;
   remove(agentId: string, id: string): void;
   listForAgent(agentId: string): OutboxMessage[];
   enqueueAnswer(input: EnqueueOutboxAnswerInput): OutboxAnswer;
@@ -163,18 +166,19 @@ function sanitizeStoredItems(raw: unknown): Record<string, OutboxMessage[]> {
       const mentions = Array.isArray(obj.mentions) ? obj.mentions.filter(isValidMention) : [];
       const queuedAt = typeof obj.queuedAt === "number" && Number.isFinite(obj.queuedAt) ? obj.queuedAt : Date.now();
       const rawStatus = obj.status;
-      // Recover any message interrupted mid-send across a page reload back to `queued` with its original idempotent commandId.
-      const status: OutboxMessageStatus = rawStatus === "failed" ? "failed" : "queued";
-      const error = status === "failed" && typeof obj.error === "string" ? obj.error : null;
+      // Older clients also marked interrupted sends as queued. Never replay a
+      // command that might already have a receipt under its pre-upgrade payload.
+      const attempted = obj.checkReceipt === true || "syncedDraftRevision" in obj;
+      const status: OutboxMessage["status"] =
+        !attempted && (rawStatus === "failed" || rawStatus === "queued") ? rawStatus : "unconfirmed";
+      const error = typeof obj.error === "string" ? obj.error : null;
       const mode = obj.mode === "steer" || obj.mode === "queue" ? obj.mode : undefined;
       clean.push({
-        ...(rawStatus === "sending" || obj.checkReceipt === true || "syncedDraftRevision" in obj
-          ? { checkReceipt: true }
-          : {}),
         id,
         agentId,
         text,
         mentions,
+        ...(typeof obj.scopeKey === "string" ? { scopeKey: obj.scopeKey } : {}),
         ...(attachments?.length ? { attachments } : {}),
         ...(pendingBlobs?.length ? { pendingBlobs } : {}),
         ...(mode ? { mode } : {}),
@@ -333,48 +337,13 @@ export const outboxStore = createStore<OutboxStoreState>((set, get) => ({
     return item;
   },
 
-  markSending(agentId, id) {
+  setMessageStatus(agentId, id, status, error, scopeKey) {
     set((s) => ({
-      byAgent: updateAgentList(s.byAgent, agentId, (list) => {
-        let changed = false;
-        const next = list.map((item) => {
-          if (item.id !== id) return item;
-          if (item.status === "sending" && !item.error) return item;
-          changed = true;
-          return { ...item, checkReceipt: true, status: "sending" as const, error: null };
-        });
-        return changed ? next : list;
-      }),
-    }));
-  },
-
-  markQueued(agentId, id) {
-    set((s) => ({
-      byAgent: updateAgentList(s.byAgent, agentId, (list) => {
-        let changed = false;
-        const next = list.map((item) => {
-          if (item.id !== id) return item;
-          if (item.status === "queued" && !item.error) return item;
-          changed = true;
-          return { ...item, status: "queued" as const, error: null };
-        });
-        return changed ? next : list;
-      }),
-    }));
-  },
-
-  markFailed(agentId, id, error) {
-    set((s) => ({
-      byAgent: updateAgentList(s.byAgent, agentId, (list) => {
-        let changed = false;
-        const next = list.map((item) => {
-          if (item.id !== id) return item;
-          if (item.status === "failed" && item.error === error) return item;
-          changed = true;
-          return { ...item, status: "failed" as const, error };
-        });
-        return changed ? next : list;
-      }),
+      byAgent: updateAgentList(s.byAgent, agentId, (list) =>
+        list.map((item) =>
+          item.id === id ? { ...item, status, error: error ?? null, ...(scopeKey ? { scopeKey } : {}) } : item,
+        ),
+      ),
     }));
   },
 

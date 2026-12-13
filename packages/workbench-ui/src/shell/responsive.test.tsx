@@ -138,7 +138,8 @@ describe("responsive shell transitions and mobile-native UX", () => {
       const pane = browser.closest<HTMLElement>(".pane");
       if (!pane) throw new Error("Expected an empty split pane");
       fireEvent.click(search);
-      expect(await screen.findByRole("dialog", { name: "打开内容…" })).toBeTruthy();
+      // The first palette open imports the dialog lazily, even when the shell is already live.
+      expect(await screen.findByRole("dialog", { name: "打开内容…" }, { timeout: 4_000 })).toBeTruthy();
       fireEvent.keyDown(window, { key: "Escape" });
       fireEvent.click(browser);
 
@@ -558,7 +559,7 @@ describe("responsive shell transitions and mobile-native UX", () => {
     }
   });
 
-  it("shows the reconnecting Host route and Retry while hiding stale RTT", async () => {
+  it("keeps the reconnecting Host selector stable and puts route and Retry in its popover", async () => {
     const prevW = window.innerWidth;
     const prevH = window.innerHeight;
     const client = createFixtureClient({ script: false, latencyMs: 0 });
@@ -619,12 +620,12 @@ describe("responsive shell transitions and mobile-native UX", () => {
       // Host connection health lives on the topbar ConnectionTag rather than an avatar status dot.
       expect(document.querySelector(".sb-dock .avatar .dot")).toBeNull();
 
-      // Keep Host and route visible during reconnect without an old latency sample.
+      // Keep the machine identifiable without showing route details during recovery.
       const chip = document.querySelector<HTMLButtonElement>(".topbar .host-chip.conn-tag");
       expect(chip).toBeTruthy();
       expect(chip?.dataset.conn).toBe("reconnecting");
       expect(chip?.textContent).toContain("Studio Mac");
-      expect(chip?.querySelector(".host-chip-route")).toBeTruthy();
+      expect(chip?.querySelector(".host-chip-route")).toBeNull();
       expect(chip?.querySelector(".host-chip-rtt")).toBeNull();
 
       // Clicking opens ConnectionPopover with friendly per-Host status and one-tap Retry calling directory.recheck
@@ -632,6 +633,8 @@ describe("responsive shell transitions and mobile-native UX", () => {
       const pop = document.querySelector<HTMLElement>(".pop.conn-pop");
       expect(pop).toBeTruthy();
       expect(pop?.textContent).toContain("请求超时");
+      expect(pop?.querySelector(".host-chip-route")?.getAttribute("data-route")).toBe("relay");
+      expect(pop?.querySelector(".host-chip-rtt")).toBeNull();
       const retryBtn = pop?.querySelector<HTMLButtonElement>(".conn-pop-head button");
       expect(retryBtn).toBeTruthy();
       fireEvent.click(retryBtn as HTMLButtonElement);

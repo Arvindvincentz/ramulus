@@ -284,10 +284,15 @@ export default defineConfig(({ command, mode }) => ({
             if (token) req.setHeader("authorization", `Bearer ${token}`);
           });
           // SSE: keep the stream unbuffered and uncompressed end to end
-          proxy.on("proxyRes", (res) => {
+          proxy.on("proxyRes", (res, _request, downstream) => {
             if (String(res.headers["content-type"] ?? "").includes("text/event-stream")) {
               res.headers["cache-control"] = "no-cache, no-transform";
               res.headers["x-accel-buffering"] = "no";
+              // A replaced Host can close the socket without a final chunk. Otherwise the
+              // browser sees an open, silent stream until its heartbeat watchdog expires.
+              res.once("close", () => {
+                if (!res.complete && !downstream.writableEnded) downstream.destroy();
+              });
             }
           });
         },

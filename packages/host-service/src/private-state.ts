@@ -545,7 +545,10 @@ export async function observe(config: ServiceConfig, connection = localConnectio
       !serviceId(info.instanceId) ||
       typeof info.version !== "string" ||
       !Number.isSafeInteger(info.activeAgents) ||
-      !Number.isSafeInteger(info.pendingAgents)
+      !Number.isSafeInteger(info.pendingAgents) ||
+      info.activeAgents < 0 ||
+      info.pendingAgents < 0 ||
+      (info.busyJobs !== undefined && (!Number.isSafeInteger(info.busyJobs) || info.busyJobs < 0))
     ) {
       return {
         kind: "unconfirmed",

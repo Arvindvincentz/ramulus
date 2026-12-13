@@ -468,6 +468,8 @@ export function createLocalHostControl(
     return true;
   }
 
+  // Accommodate the candidate's bounded 15s database check, idle handshake and final observation.
+  const replacementReviewTimeout = 23_000;
   async function request<T>(found: Discovery, path: string, body?: unknown, timeout = 2500): Promise<T> {
     const response = await fetch(found.baseUrl + path, {
       redirect: "error",
@@ -1294,7 +1296,12 @@ export function createLocalHostControl(
         }
       }
       invalidateConnection();
-      return request<LocalHostOperation>(await ensureSupervisor(), "/apply", { id: review.id }, 5000);
+      return request<LocalHostOperation>(
+        await ensureSupervisor(),
+        "/apply",
+        { id: review.id },
+        replacementReviewTimeout,
+      );
     },
     async deferRestart(req) {
       syncConfigBaseUrl();
@@ -1342,7 +1349,7 @@ export function createLocalHostControl(
         await ensureSupervisor(),
         "/defer-restart",
         payload,
-        5000,
+        replacementReviewTimeout,
       );
       if (result.mode === "immediate") invalidateConnection();
       return result;

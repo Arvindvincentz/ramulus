@@ -813,11 +813,6 @@
   color: var(--secondary);
 }
 
-.host-fleet-err {
-  font-size: var(--text-caption);
-  color: var(--status-error);
-}
-
 .host-fleet-actions {
   flex: none;
   display: flex;

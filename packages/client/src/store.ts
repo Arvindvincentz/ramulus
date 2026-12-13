@@ -3496,8 +3496,8 @@ export function createHostStore(client: HostClient, options: HostStoreOptions = 
     });
   }
 
-  function wakeReconnectLoop(resetBackoff = true) {
-    if (resetBackoff) reconnectAttemptRef = 0;
+  function wakeReconnectLoop() {
+    // Expedite the next attempt without erasing the outage's backoff history.
     resumeFromRelayBgSuspend();
     const wake = reconnectWake;
     if (wake) {
@@ -3510,12 +3510,11 @@ export function createHostStore(client: HostClient, options: HostStoreOptions = 
     if (!abort || state.connection === "unauthorized") return;
     if (resumeFromRelayBgSuspend()) return;
     if (reconnectWake) {
-      wakeReconnectLoop(true);
+      wakeReconnectLoop();
       return;
     }
     if (activeStreamAttempt) {
       wakeStreamImmediately = true;
-      reconnectAttemptRef = 0;
       activeStreamAttempt.abort();
     }
   }
@@ -3525,9 +3524,8 @@ export function createHostStore(client: HostClient, options: HostStoreOptions = 
     const cleanups: (() => void)[] = [];
     if (typeof globalThis.window !== "undefined" && typeof globalThis.window.addEventListener === "function") {
       const onOnline = () => {
-        reconnectAttemptRef = 0;
         if (reconnectWake) {
-          wakeReconnectLoop(true);
+          wakeReconnectLoop();
         } else if (
           !snapshotInFlight &&
           !isOpeningFreshStream() &&
@@ -3602,7 +3600,7 @@ export function createHostStore(client: HostClient, options: HostStoreOptions = 
           return;
         }
         if (reconnectWake) {
-          if (!isBrowserOffline()) wakeReconnectLoop(true);
+          if (localLoopback || !isBrowserOffline()) wakeReconnectLoop();
           return;
         }
         const nonLocal = isRemoteOrNonLoopback();
@@ -3689,7 +3687,7 @@ export function createHostStore(client: HostClient, options: HostStoreOptions = 
       reconnectWake = finish;
       signal.addEventListener("abort", finish, { once: true });
       // Pause reconnect timer while browser reports offline; `online` or `recheck()` wakes immediately.
-      if (!isBrowserOffline()) {
+      if (localLoopback || !isBrowserOffline()) {
         timer = setTimeout(finish, delay);
       }
     });
@@ -4408,7 +4406,9 @@ export function createHostStore(client: HostClient, options: HostStoreOptions = 
   };
 
   function resyncAfterInstanceChange() {
+    if (resyncRequested) return;
     resyncRequested = true;
+    set({ ...state, connection: "reconnecting", silentReconnectGrace: true, disconnectNoticeVisible: false });
     ++snapshotRequest;
     cancelDeferredReads();
     cancelConversationReads();
@@ -4477,6 +4477,7 @@ export function createHostStore(client: HostClient, options: HostStoreOptions = 
           snapshotIssues.push(...issues);
         },
       });
+      // Scope validity governs persisted cache access. A fresh, authorized response can still seed this session.
       if (signal.aborted || request !== snapshotRequest) return;
       resolveProfile();
       const sameTree = !state.host || (state.host.id === snap.host.id && state.host.dataEpoch === snap.host.dataEpoch);
@@ -5246,6 +5247,7 @@ export function createHostStore(client: HostClient, options: HostStoreOptions = 
           }
           cancelConversationReads();
           if (isCursorExpiredError(err) && !loadedSnapshotInTurn) {
+            set({ ...state, connection: "reconnecting", silentReconnectGrace: true, disconnectNoticeVisible: false });
             resyncImmediately = true;
             continue;
           }
@@ -6974,7 +6976,7 @@ export function createHostStore(client: HostClient, options: HostStoreOptions = 
       if (reconnectWake) {
         if (resetBackoff || force) {
           const settled = waitForAttempt ? waitForNextAttemptSettlement(abort.signal) : null;
-          wakeReconnectLoop(true);
+          wakeReconnectLoop();
           if (settled) await settled;
         }
         return;

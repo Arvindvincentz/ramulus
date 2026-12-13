@@ -2,6 +2,7 @@
 // image & file attachment upload (hash dedupe + paste + drag-drop + paste-collapse chips),
 // executor / model + reasoning / permission / context ring, send · queue / steer · stop,
 // and question dock. Every control follows the executor's native capabilities.
+import { cacheScopeKey } from "@ramulus/client";
 import type {
   Agent,
   AttachmentRef,
@@ -33,6 +34,7 @@ import {
 } from "@ramulus/core";
 import { type DragEvent, memo, type ReactNode, useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { formatUserError } from "../errors.ts";
+import { useLocalHostControl } from "../host/use-local-host.ts";
 import { useEnsureDeferredSnapshot, useHostTree } from "../host.tsx";
 import { useT } from "../i18n.tsx";
 import { FileIcon, Icon, type IconName } from "../icons.tsx";
@@ -60,7 +62,7 @@ import {
 } from "../state/composer-memory.ts";
 import { type DraftMaterial, draftBlobStore, revokeDraftMaterialUrls } from "../state/draft-store.ts";
 import { panes } from "../state/layout.ts";
-import { type OutboxPendingBlob, outboxStore, useOutboxForAgent } from "../state/outbox-store.ts";
+import { outboxStore, useOutboxForAgent } from "../state/outbox-store.ts";
 import { type PermissionSurface, resolvePermission } from "../state/permissions.ts";
 import { resolveShortcutEvent } from "../state/shortcuts.ts";
 import {
@@ -572,8 +574,32 @@ export const Composer = memo(function Composer(p: ComposerProps) {
   );
   const perm = p.current?.perm ?? resolvedPerm.effective;
   const submission = useDraftSubmission(p.target, p.onSent, p.workspaceId);
-  const sending = submission.pending?.sending ?? false;
-  const outboxItems = useOutboxForAgent(p.agentId);
+  const source = useHostTree(() => api.host.directory?.sourceForWorkspace(p.workspaceId));
+  const local = source?.local ?? !api.host.directory;
+  const localControl = useLocalHostControl({ enabled: local && !submission.live && !hidden });
+  const storageIssue =
+    local && !submission.live && !localControl.starting
+      ? localControl.status?.operation?.steps.find((step) => step.failure)?.failure
+      : undefined;
+  const [attemptedTarget, setAttemptedTarget] = useState<string | null>(null);
+  useEffect(() => {
+    if (submission.live || attemptedTarget !== p.target) setAttemptedTarget(null);
+  }, [submission.live, p.target, attemptedTarget]);
+  const sending = submission.pending?.sending;
+  const queued = useOutboxForAgent(p.agentId);
+  const outboxScope = useHostTree(() => {
+    const scope = queued.length ? api.host.scopeForResource?.(p.agentId) : null;
+    return scope ? cacheScopeKey(scope) : undefined;
+  });
+  const outboxItems = queued.filter((item) => !item.scopeKey || item.scopeKey === outboxScope);
+  const queuedCount = outboxItems.filter((item) => item.status === "queued").length;
+  const outboxLabel = outboxItems.some((item) => item.status === "sending")
+    ? "outbox.statusSending"
+    : outboxItems.some((item) => item.status === "checking" || item.status === "unconfirmed")
+      ? "turn.unknownBadge"
+      : queuedCount
+        ? "outbox.statusQueued"
+        : "outbox.statusFailed";
 
   const [stopping, setStopping] = useState(false);
   useEffect(() => {
@@ -883,21 +909,13 @@ export const Composer = memo(function Composer(p: ComposerProps) {
       : (m.kind === "image" || m.kind === "file") && m.status === "error" && !m.blobKey,
   );
   const hasSendablePayload = draft.trim().length > 0 || materials.some((m) => m.kind !== "context_bundle");
-  const isOfflineQueueMode = !submission.live && Boolean(p.agentId) && !p.newDraft && !armedCommand && !hardBlocked;
-  const canQueueOffline =
-    isOfflineQueueMode &&
-    hasSendablePayload &&
-    !hasUploading &&
-    !hasUnrecoverableUploadErr &&
-    !submission.pending &&
-    (!exec || gates.send.enabled);
+  const preparing = !submission.live && !hardBlocked && armedCommand?.execution !== "ui_control";
   const goalToolsUnavailable = perm === "read-only" && goalDraft?.command.goalRequiresTools;
   const canSend =
     !(goalMode && !editorText.trim()) &&
     !(goalToolsUnavailable && (goalMode || goalDraft.args === "resume")) &&
     !(armedCommand?.hostAction === "goal" && (goals.busy || submission.pending)) &&
     (canRunArmed ||
-      canQueueOffline ||
       (hasSendablePayload &&
         !hasUploading &&
         !hasUploadErr &&
@@ -942,7 +960,9 @@ export const Composer = memo(function Composer(p: ComposerProps) {
           .draftMaterials[p.target]?.some(
             (m) => m.id === matId && (m.kind === "capture" || m.kind === "image" || m.kind === "file") && !m.ref,
           );
-      if (!current() || uploadControllersRef.current.has(matId)) return;
+      const connected = () =>
+        (api.host.connectionForWorkspace?.(p.workspaceId) ?? api.host.getState().connection) === "live";
+      if (!submission.live || !connected() || !current() || uploadControllersRef.current.has(matId)) return;
       const controller = new AbortController();
       uploadControllersRef.current.set(matId, controller);
       const { signal } = controller;
@@ -983,6 +1003,7 @@ export const Composer = memo(function Composer(p: ComposerProps) {
 
         if (mat.kind === "file") {
           if (file.size > MAX_FILE_UPLOAD_BYTES) throw new Error(t("composer.attach.tooLarge"));
+          if (!connected()) return;
           const ref = await api.host.client.uploadAttachment?.(
             p.workspaceId,
             {
@@ -1051,6 +1072,7 @@ export const Composer = memo(function Composer(p: ComposerProps) {
             ),
           );
         }
+        if (!connected()) return;
         let ref: AttachmentRef | null = null;
         // The Host deduplicates on POST. Avoid the extra serial probe on small local media.
         if (
@@ -1060,7 +1082,7 @@ export const Composer = memo(function Composer(p: ComposerProps) {
         ) {
           ref = await api.host.client.checkAttachmentByHash(p.workspaceId, processed.sha256, signal).catch(() => null);
         }
-        if (!active()) return;
+        if (!active() || !connected()) return;
         if (!ref && api.host.client.uploadAttachment) {
           ref = await api.host.client.uploadAttachment(
             p.workspaceId,
@@ -1108,7 +1130,7 @@ export const Composer = memo(function Composer(p: ComposerProps) {
         if (uploadControllersRef.current.get(matId) === controller) uploadControllersRef.current.delete(matId);
       }
     },
-    [api.host, api.platform.kind, p.target, p.workspaceId, t, tier, ui, updateMaterials],
+    [api.host, api.platform.kind, p.target, p.workspaceId, submission.live, t, tier, ui, updateMaterials],
   );
 
   const ingestFiles = useCallback(
@@ -1368,7 +1390,7 @@ export const Composer = memo(function Composer(p: ComposerProps) {
     uploadMaterial,
   ]);
 
-  // Auto-resume failed/interrupted uploads once connection becomes live again.
+  // Files picked offline are local drafts. An upload that already failed needs an explicit retry.
   const prevLiveRef = useRef(submission.live);
   useEffect(() => {
     const recovered = !prevLiveRef.current && submission.live;
@@ -1379,8 +1401,7 @@ export const Composer = memo(function Composer(p: ComposerProps) {
       if ((mat.kind !== "image" && mat.kind !== "file") || mat.ref || !mat.blobKey) continue;
       // Stashed and moved drafts can arrive while a file was queued on a different composer.
       if (uploadControllersRef.current.has(mat.id)) continue;
-      const shouldResume =
-        mat.status === "uploading" || (mat.status === "error" && (recovered || mat.error === "Interrupted"));
+      const shouldResume = mat.status === "uploading" || (mat.status === "error" && mat.error === "Interrupted");
       if (!shouldResume || autoRetriedRef.current.has(mat.id)) continue;
       autoRetriedRef.current.add(mat.id);
       void uploadMaterial(mat);
@@ -1460,7 +1481,11 @@ export const Composer = memo(function Composer(p: ComposerProps) {
 
   // ── Send flow (routes Host actions & linked UI controls, or submits text + mentions + attachments) ──
   const send = async (override?: "queue" | "steer") => {
-    if (!canSend || (!canQueueOffline && !execId)) return;
+    if (preparing) {
+      if (hasSendablePayload) setAttemptedTarget(p.target);
+      return;
+    }
+    if (!canSend || !execId) return;
     if (voiceDictation.phase === "listening" || voiceDictation.phase === "starting") {
       voiceDictation.cancel();
     }
@@ -1725,8 +1750,7 @@ export const Composer = memo(function Composer(p: ComposerProps) {
           };
         }
       } else if ((mat.kind === "image" || mat.kind === "file") && mat.ref) {
-        // Offline uploads can expire while queued. Keep the local blob for a hash probe and re-upload.
-        if (submission.live || !mat.blobKey) attachments.push(mat.ref);
+        attachments.push(mat.ref);
       } else if (mat.kind === "capture") {
         if (mat.ref) attachments.push(mat.ref);
         if (mat.url || mat.selector || mat.note) {
@@ -1765,45 +1789,7 @@ export const Composer = memo(function Composer(p: ComposerProps) {
 
     recallIdxRef.current = -1;
     const materialIds = materials.map((m) => m.id);
-    if (!submission.live && canQueueOffline && p.agentId) {
-      const pendingBlobs: OutboxPendingBlob[] = [];
-      for (const mat of materials) {
-        if ((mat.kind === "image" || mat.kind === "file") && mat.blobKey) {
-          pendingBlobs.push({
-            blobKey: mat.blobKey,
-            workspaceId: p.workspaceId,
-            kind: mat.kind,
-            name: mat.name,
-            mime: mat.mime,
-            ...(mat.ref ? { sha256: mat.ref.sha256 } : {}),
-            ...(mat.kind === "image"
-              ? {
-                  ...(mat.sha256 ? { sha256: mat.sha256 } : {}),
-                  ...(mat.width !== undefined ? { width: mat.width } : {}),
-                  ...(mat.height !== undefined ? { height: mat.height } : {}),
-                  ...(mat.lqip !== undefined ? { lqip: mat.lqip } : {}),
-                }
-              : {}),
-          });
-        }
-      }
-      outboxStore.getState().enqueue({
-        agentId: p.agentId,
-        text: composedText,
-        mentions: [...mergedMentions.values()],
-        ...(attachments.length > 0 ? { attachments } : {}),
-        ...(pendingBlobs.length > 0 ? { pendingBlobs } : {}),
-        mode: override ?? how,
-      });
-      clearComposerDraft();
-      if (materialIds.length > 0) {
-        const consumed = new Set(materialIds);
-        updateMaterials((list) => list.filter((m) => !consumed.has(m.id)));
-      }
-      triggerHaptic(api.platform, api.ui, "light");
-      api.overlays.toast(t("outbox.queuedToast"), { kind: "info" });
-      return;
-    }
+
     triggerHaptic(api.platform, api.ui, "light");
     let overrideWorkspaceId: string | undefined;
     if (p.beforeSend) {
@@ -1842,7 +1828,6 @@ export const Composer = memo(function Composer(p: ComposerProps) {
           },
           commandId,
         ),
-      false,
       { rawDraft: rawText, materialIds },
     );
   };
@@ -2164,28 +2149,28 @@ export const Composer = memo(function Composer(p: ComposerProps) {
         ) : null}
         {p.followUps}
         {outboxItems.length > 0 && p.agentId ? (
-          <section className="outbox-bar" aria-label={t("outbox.banner")}>
+          <section className="outbox-bar" aria-label={t(outboxLabel)}>
             <div className="outbox-head">
               {outboxItems.some((item) => item.status === "sending") ? (
                 <span className="spin" aria-hidden="true" />
               ) : (
                 <Icon name="clock" cls="xs" />
               )}
-              <span className="outbox-title">
-                {t(outboxItems.some((item) => item.status === "sending") ? "outbox.bannerSending" : "outbox.banner")}
-              </span>
-              <span className="outbox-count num">{t("outbox.count", { n: outboxItems.length })}</span>
+              <span className="outbox-title">{t(outboxLabel)}</span>
+              {queuedCount > 0 && <span className="outbox-count num">{t("outbox.count", { n: queuedCount })}</span>}
             </div>
             <div className="outbox-list">
               {outboxItems.map((item) => {
                 const isSending = item.status === "sending";
                 const isFailed = item.status === "failed";
-                const showRetry = isFailed || (submission.live && item.status === "queued");
+                const checking = item.status === "checking";
+                const unconfirmed = item.status === "unconfirmed";
+                const showRetry = submission.live && !isSending && !checking;
                 return (
                   <div key={item.id} className="outbox-row" data-status={item.status}>
                     <div className="outbox-copy">
                       <span className="outbox-text ell">{item.text || "—"}</span>
-                      {isFailed && item.error ? (
+                      {(isFailed || unconfirmed) && item.error ? (
                         <span className="outbox-err ell" role="alert">
                           {item.error}
                         </span>
@@ -2195,28 +2180,28 @@ export const Composer = memo(function Composer(p: ComposerProps) {
                       {isSending ? <span className="spin" aria-hidden="true" /> : null}
                       <span>
                         {t(
-                          isSending ? "outbox.statusSending" : isFailed ? "outbox.statusFailed" : "outbox.statusQueued",
+                          unconfirmed
+                            ? "turn.unknownBadge"
+                            : checking
+                              ? "composer.checkingSend"
+                              : isSending
+                                ? "outbox.statusSending"
+                                : isFailed
+                                  ? "outbox.statusFailed"
+                                  : "outbox.statusQueued",
                         )}
                       </span>
                     </span>
                     <div className="outbox-acts">
                       {showRetry ? (
-                        <button
-                          type="button"
-                          className="btn xs ghost"
-                          onClick={() => {
-                            if (!p.agentId) return;
-                            outboxStore.getState().markQueued(p.agentId, item.id);
-                            p.onRetryOutbox?.(item.id);
-                          }}
-                        >
-                          {t("outbox.retry")}
+                        <button type="button" className="btn xs ghost" onClick={() => p.onRetryOutbox?.(item.id)}>
+                          {t(unconfirmed ? "queue.checkReceipt" : isFailed ? "outbox.retry" : "composer.send")}
                         </button>
                       ) : null}
                       <button
                         type="button"
                         className="btn xs ghost"
-                        disabled={isSending}
+                        disabled={isSending || checking}
                         onClick={() => {
                           if (p.agentId) outboxStore.getState().remove(p.agentId, item.id);
                         }}
@@ -3224,7 +3209,7 @@ export const Composer = memo(function Composer(p: ComposerProps) {
             // Make room for both queue actions and Stop on phones, but keep
             // the live microphone in reach while recording or transcribing.
             const tuckVoice =
-              foldTools && p.running && !isOfflineQueueMode && hasSendablePayload && voiceDictation.phase === "idle";
+              foldTools && p.running && !preparing && hasSendablePayload && voiceDictation.phase === "idle";
             const runningPrimarySend = (
               <button
                 type="button"
@@ -3295,7 +3280,17 @@ export const Composer = memo(function Composer(p: ComposerProps) {
                       </>
                     ) : null}
                     {!tuckVoice ? voiceNode : null}
-                    {p.running && !isOfflineQueueMode ? (
+                    {preparing ? (
+                      <button
+                        type="button"
+                        className="send queue-send is-preparing"
+                        aria-disabled={!storageIssue}
+                        onMouseDown={(event) => event.preventDefault()}
+                        onClick={() => (storageIssue ? api.openSettings("host") : void send())}
+                      >
+                        <span>{t(storageIssue ? "host.spaceHelp" : "composer.preparing")}</span>
+                      </button>
+                    ) : p.running ? (
                       <>
                         {armedCommand && canRunArmed ? (
                           <button
@@ -3362,19 +3357,6 @@ export const Composer = memo(function Composer(p: ComposerProps) {
                           {stopping ? <span className="spin" /> : <Icon name="stop" cls="sm" />}
                         </button>
                       </>
-                    ) : isOfflineQueueMode ? (
-                      <button
-                        type="button"
-                        className="send queue-send offline-queue"
-                        disabled={!canSend}
-                        aria-label={t("outbox.queueAria")}
-                        data-tip={t("outbox.queueTip")}
-                        data-kbd={isVirtualKb ? undefined : primaryKbd}
-                        onClick={() => void send()}
-                      >
-                        <Icon name="clock" cls="xs" />
-                        <span>{t("outbox.queueBtn")}</span>
-                      </button>
                     ) : (
                       <button
                         type="button"
@@ -3413,7 +3395,24 @@ export const Composer = memo(function Composer(p: ComposerProps) {
               </>
             );
           })()}
-          {p.blocked ? (
+          {preparing ? (
+            !submission.pending && (storageIssue || attemptedTarget === p.target) ? (
+              <div className={storageIssue ? "blocked-note err" : "blocked-note"} role="status">
+                <Icon name="info" cls="xs" />
+                <span>
+                  {t(
+                    storageIssue === "storage_full"
+                      ? "host.noSpace"
+                      : storageIssue
+                        ? "host.checkData"
+                        : hasUnrecoverableUploadErr || hasUploading
+                          ? "composer.notSentAttachments"
+                          : "composer.notSent",
+                  )}
+                </span>
+              </div>
+            ) : null
+          ) : p.blocked ? (
             <div className={`blocked-note${p.blocked.err ? " err" : ""}`}>
               <Icon name="info" cls="xs" />
               <span>{p.blocked.text}</span>
@@ -3435,45 +3434,37 @@ export const Composer = memo(function Composer(p: ComposerProps) {
             </div>
           ) : null}
           {submission.pending && !sending ? (
-            <div className="blocked-note err" role="status">
+            <div className="blocked-note" role="status">
               <Icon name="info" cls="xs" />
-              <span>{submission.unrecorded ? submission.notFound : t("composer.receiptMissing")}</span>
-              <button
-                type="button"
-                className="link-btn"
-                disabled={!submission.live}
-                onClick={() => void submission.submit()}
-              >
-                {t("composer.recoverSend")}
-              </button>
-              {submission.unrecorded && (
-                <>
-                  <button
-                    type="button"
-                    className="link-btn"
-                    disabled={!submission.live}
-                    onClick={() => {
-                      void api.overlays
-                        .confirm({
-                          title: t("host.sendOriginal"),
-                          body: t("host.sendOriginalBody"),
-                          ok: t("host.sendOriginal"),
-                        })
-                        .then((ok) => {
-                          if (ok) void submission.submit(undefined, true);
-                        });
-                    }}
-                  >
-                    {t("host.sendOriginal")}
-                  </button>
-                  <button type="button" className="link-btn" onClick={() => submission.discard()}>
-                    {t("common.cancel")}
-                  </button>
-                </>
+              <span>
+                {t(
+                  submission.authorityChanged
+                    ? "err.hostResourceMissing"
+                    : submission.pending.outcomeUnknown
+                      ? "turn.unknownBadge"
+                      : submission.unrecorded
+                        ? "host.receiptNotFound"
+                        : "composer.checkingSend",
+                )}
+              </span>
+              {!submission.authorityChanged && !submission.pending.checkingReceipt && (
+                <button
+                  type="button"
+                  className="link-btn"
+                  disabled={!submission.live}
+                  onClick={() => void submission.submit()}
+                >
+                  {t("queue.checkReceipt")}
+                </button>
+              )}
+              {!submission.authorityChanged && submission.unrecorded && (
+                <button type="button" className="link-btn" onClick={() => submission.discard()}>
+                  {t("common.cancel")}
+                </button>
               )}
             </div>
           ) : null}
-          {submission.error || configureError ? (
+          {(!submission.pending && submission.error) || configureError ? (
             <div className="blocked-note err" role="alert">
               <Icon name="info" cls="xs" />
               <span>

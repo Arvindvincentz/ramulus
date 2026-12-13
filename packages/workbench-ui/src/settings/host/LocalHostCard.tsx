@@ -136,35 +136,37 @@ function Review({ review }: { review: LocalHostReview }) {
   const build = action === "stop" ? null : target.candidate;
   return (
     <div className="local-host-review">
-      <div className="local-host-card">
-        <dl className="set-facts">
-          <div>
-            <dt>{t("host.localService")}</dt>
-            <dd>
-              <code>{target.home}</code>
-            </dd>
-          </div>
-          <div>
-            <dt>{t("host.instance")}</dt>
-            <dd>{target.instance ? <code>{target.instance.id}</code> : t("host.noInstance")}</dd>
-          </div>
-          {target.instance && (
+      <Disclosure variant="pill" summary={t("host.serviceDetails")}>
+        <div className="local-host-card">
+          <dl className="set-facts">
             <div>
-              <dt>{t("host.version")}</dt>
-              <dd>{target.instance.version}</dd>
-            </div>
-          )}
-          {build && (
-            <div>
-              <dt>{t("host.reviewBuild")}</dt>
-              <dd className="local-host-build">
-                <code>{build.entry}</code>
-                <code>{build.revision}</code>
+              <dt>{t("host.localService")}</dt>
+              <dd>
+                <code>{target.home}</code>
               </dd>
             </div>
-          )}
-        </dl>
-      </div>
+            <div>
+              <dt>{t("host.instance")}</dt>
+              <dd>{target.instance ? <code>{target.instance.id}</code> : t("host.noInstance")}</dd>
+            </div>
+            {target.instance && (
+              <div>
+                <dt>{t("host.version")}</dt>
+                <dd>{target.instance.version}</dd>
+              </div>
+            )}
+            {build && (
+              <div>
+                <dt>{t("host.reviewBuild")}</dt>
+                <dd className="local-host-build">
+                  <code>{build.entry}</code>
+                  <code>{build.revision}</code>
+                </dd>
+              </div>
+            )}
+          </dl>
+        </div>
+      </Disclosure>
       {action !== "start" && (
         <>
           <p>{t("host.impact", { active: impact.activeAgents ?? "—", pending: impact.pendingAgents ?? "—" })}</p>
@@ -265,8 +267,14 @@ function OperationTimeline({ operation }: { operation: LocalHostOperation }) {
               {(step.state === "failed" || step.state === "unresolved") && step.message && (
                 <span className="set-sub local-host-tl-msg is-err">{formatUserError(step.message, t)}</span>
               )}
-              {step.state === "starting" && step.message && (
-                <span className="set-sub local-host-tl-msg">{step.message}</span>
+              {step.migration && (
+                <span className="set-sub local-host-tl-msg">
+                  {step.migration.phase === "backup"
+                    ? t("host.backingUp")
+                    : step.migration.phase === "verifying"
+                      ? t("host.verifyingData")
+                      : t("host.stepsDone", { done: step.migration.completed, total: step.migration.total })}
+                </span>
               )}
             </div>
           </li>
@@ -326,7 +334,6 @@ export function LocalHostCard({ manager }: { manager: Manager }) {
   const [operation, setOperation] = useState<LocalHostOperation | null>(() => ctrl.activeOperation);
   const [dismissedId, setDismissedId] = useState<string | null>(null);
   const [opExpandedId, setOpExpandedId] = useState<string | null>(null);
-  const [opCollapsedId, setOpCollapsedId] = useState<string | null>(null);
   const [pending, setPending] = useState(false);
   const [rechecking, setRechecking] = useState(false);
   const [diagPanelOpen, setDiagPanelOpen] = useState(false);
@@ -405,7 +412,7 @@ export function LocalHostCard({ manager }: { manager: Manager }) {
   const { refreshStatus } = ctrl;
   const activeOperationId = operation && !operation.settled ? operation.id : null;
   useEffect(() => {
-    if (!activeOperationId) return;
+    if (!activeOperationId || activeOperationId === ctrl.status?.operation?.id) return;
     let mounted = true;
     const timer = setInterval(() => {
       void manager
@@ -421,7 +428,7 @@ export function LocalHostCard({ manager }: { manager: Manager }) {
       mounted = false;
       clearInterval(timer);
     };
-  }, [activeOperationId, manager, refreshStatus]);
+  }, [activeOperationId, manager, refreshStatus, ctrl.status?.operation?.id]);
 
   const deferredRestart = status?.deferredRestart ?? null;
   const deferredRestartId = deferredRestart?.id ?? null;
@@ -515,7 +522,7 @@ export function LocalHostCard({ manager }: { manager: Manager }) {
     if (action === "start") {
       setPending(true);
       try {
-        const op = await ctrl.startNow();
+        const op = await ctrl.startNow({ silentToast: operation?.steps.some((step) => step.failure) ?? false });
         if (mountedRef.current && op) setOperation(op);
       } finally {
         if (mountedRef.current) setPending(false);
@@ -614,23 +621,12 @@ export function LocalHostCard({ manager }: { manager: Manager }) {
 
   const isDismissibleOp = Boolean(operation?.settled && operation.outcome === "complete");
   const showOpStrip = Boolean(operation && (!isDismissibleOp || operation.id !== dismissedId));
-  const opDefaultExpanded = Boolean(
-    operation && (!operation.settled || operation.outcome === "failed" || operation.outcome === "unknown"),
-  );
-  const opExpanded = Boolean(
-    operation &&
-      (!operation.settled || (opDefaultExpanded ? opCollapsedId !== operation.id : opExpandedId === operation.id)),
-  );
+  const opExpanded = Boolean(operation && opExpandedId === operation.id);
   const locale = useLocale();
   const opTime = operation ? formatClockTime(operation.updatedAt, locale) : null;
 
   const toggleOperationDetails = () => {
-    if (!operation || !operation.settled) return;
-    if (opDefaultExpanded) {
-      setOpCollapsedId((cur) => (cur === operation.id ? null : operation.id));
-    } else {
-      setOpExpandedId((cur) => (cur === operation.id ? null : operation.id));
-    }
+    if (operation) setOpExpandedId(opExpanded ? null : operation.id);
   };
 
   const runDiagnose = async () => {
@@ -678,8 +674,10 @@ export function LocalHostCard({ manager }: { manager: Manager }) {
           ? "run"
           : "";
 
+  const issue = operation?.steps.find((step) => step.failure)?.failure;
+  const canRecheckStorage = issue === "storage_full" && (actions.includes("start") || actions.includes("restart"));
   const hasPrimaryActions = Boolean(
-    actions.length > 0 || (status && actions.length === 0 && operation?.settled !== false),
+    !canRecheckStorage && (actions.length > 0 || (status && actions.length === 0 && operation?.settled !== false)),
   );
   const showImpactNote = Boolean(status?.state === "running" && operation?.settled !== false);
   const showHiddenReceiptLink = Boolean(operation?.settled && !showOpStrip);
@@ -688,7 +686,8 @@ export function LocalHostCard({ manager }: { manager: Manager }) {
   );
   const showErrorOrMessage = Boolean(error || (status?.message && !ctrl.isRuntimeMissing));
   const hasNotices = Boolean(
-    ctrl.isRuntimeMissing ||
+    issue ||
+      ctrl.isRuntimeMissing ||
       ctrl.isUnmanagedRunning ||
       showStartupSuppressed ||
       deferredRestart ||
@@ -696,21 +695,21 @@ export function LocalHostCard({ manager }: { manager: Manager }) {
       showErrorOrMessage,
   );
 
-  const detailsTrailing = status ? (
-    status.connection === "unreachable" ? (
-      <span className="local-host-details-trail is-err">{t("host.localConnection.unreachable")}</span>
-    ) : (
-      <span className="local-host-details-trail local-host-tabular">
-        {[
-          t(`host.localConnection.${status.connection}`),
-          status.startup === "suppressed" ? t("host.startup.suppressed") : null,
-          status.instance?.pid ? t("host.pidLabel", { pid: status.instance.pid }) : null,
-        ]
-          .filter(Boolean)
-          .join(" · ")}
-      </span>
-    )
-  ) : undefined;
+  const detailsTrailing =
+    status && !issue && operation?.settled !== false && status.state !== "starting" && status.state !== "stopping" ? (
+      status.connection === "unreachable" ? (
+        <span className="local-host-details-trail is-err">{t("host.localConnection.unreachable")}</span>
+      ) : (
+        <span className="local-host-details-trail local-host-tabular">
+          {[
+            t(`host.localConnection.${status.connection}`),
+            status.startup === "suppressed" ? t("host.startup.suppressed") : null,
+          ]
+            .filter(Boolean)
+            .join(" · ")}
+        </span>
+      )
+    ) : undefined;
 
   return (
     <div className="svc local-host" data-setting="set.host.service" tabIndex={-1}>
@@ -728,24 +727,11 @@ export function LocalHostCard({ manager }: { manager: Manager }) {
               </span>
             )}
           </div>
-          <div className="local-host-meta">
-            {status?.instance?.version ? <span className="local-host-tabular">v{status.instance.version}</span> : null}
-            {status?.instance?.version && status?.baseUrl ? (
-              <span className="local-host-meta-sep" aria-hidden="true">
-                ·
-              </span>
-            ) : null}
-            {status?.baseUrl ? (
-              <CopyChip
-                value={status.baseUrl}
-                display={status.baseUrl}
-                label={t("host.copyAddress")}
-                variant="inline"
-              />
-            ) : !status?.instance?.version ? (
+          {status?.state === "running" && (
+            <div className="local-host-meta">
               <span>{t("host.serviceRuns")}</span>
-            ) : null}
-          </div>
+            </div>
+          )}
         </div>
         <div className="host-action-row local-host-actions">
           <div className="local-host-utils">
@@ -775,25 +761,27 @@ export function LocalHostCard({ manager }: { manager: Manager }) {
           {hasPrimaryActions && <span className="local-host-act-sep" aria-hidden="true" />}
           {hasPrimaryActions && (
             <div className="local-host-primary-acts">
-              {actions.map((action) => (
-                <button
-                  type="button"
-                  key={action}
-                  className={`btn sm${action === "start" ? " primary" : action === "stop" ? " local-host-stop-btn" : ""}`}
-                  disabled={busy}
-                  aria-busy={(action === "start" && ctrl.starting) || undefined}
-                  onClick={() => void act(action)}
-                >
-                  {action === "start" && ctrl.starting ? (
-                    <span className="spin" />
-                  ) : action === "start" ? (
-                    <Icon name="play" cls="xs" />
-                  ) : null}
-                  <span>
-                    {action === "start" && ctrl.starting ? t("host.quickStarting") : t(`host.action.${action}`)}
-                  </span>
-                </button>
-              ))}
+              {actions
+                .filter((action) => !(action === "restart" && deferredRestart))
+                .map((action) => (
+                  <button
+                    type="button"
+                    key={action}
+                    className={`btn sm${action === "start" ? " primary" : action === "stop" ? " local-host-stop-btn" : ""}`}
+                    disabled={busy}
+                    aria-busy={(action === "start" && ctrl.starting) || undefined}
+                    onClick={() => void act(action)}
+                  >
+                    {action === "start" && ctrl.starting ? (
+                      <span className="spin" />
+                    ) : action === "start" ? (
+                      <Icon name="play" cls="xs" />
+                    ) : null}
+                    <span>
+                      {action === "start" && ctrl.starting ? t("host.quickStarting") : t(`host.action.${action}`)}
+                    </span>
+                  </button>
+                ))}
               {status && actions.length === 0 && operation?.settled !== false && (
                 <button type="button" className="btn sm" disabled={rechecking || busy} onClick={() => void refresh()}>
                   <Icon name="reload" cls="xs" />
@@ -807,6 +795,22 @@ export function LocalHostCard({ manager }: { manager: Manager }) {
 
       {hasNotices && (
         <div className="local-host-notices">
+          {issue && (
+            <div className="set-note err" role="status">
+              <Icon name="info" cls="sm" />
+              <span>{t(issue === "storage_full" ? "host.freeSpace" : "host.checkData")}</span>
+              {canRecheckStorage && (
+                <button
+                  type="button"
+                  className="btn sm primary"
+                  disabled={busy}
+                  onClick={() => void act(actions.includes("start") ? "start" : "restart")}
+                >
+                  {t("host.recheckStorage")}
+                </button>
+              )}
+            </div>
+          )}
           {ctrl.isRuntimeMissing && (
             <div className="set-note err" role="status">
               <Icon name="info" cls="sm" />
@@ -850,19 +854,21 @@ export function LocalHostCard({ manager }: { manager: Manager }) {
                   </b>
                 </span>
               </div>
-              <p className="local-host-diag-lead">
-                {(deferredRestart.busyJobs ?? 0) > 0
-                  ? t("host.deferredBodyBusyJobs", {
-                      active: deferredRestart.activeAgents,
-                      pending: deferredRestart.pendingAgents,
-                      jobs: deferredRestart.busyJobs ?? 0,
-                    })
-                  : t("host.deferredBody", {
-                      active: deferredRestart.activeAgents,
-                      pending: deferredRestart.pendingAgents,
-                    })}
-              </p>
-              <ActiveAgentList agents={deferredRestart.activeAgentSummaries} />
+              <Disclosure variant="pill" summary={t("host.viewProgress")}>
+                <p className="local-host-diag-lead">
+                  {(deferredRestart.busyJobs ?? 0) > 0
+                    ? t("host.deferredBodyBusyJobs", {
+                        active: deferredRestart.activeAgents,
+                        pending: deferredRestart.pendingAgents,
+                        jobs: deferredRestart.busyJobs ?? 0,
+                      })
+                    : t("host.deferredBody", {
+                        active: deferredRestart.activeAgents,
+                        pending: deferredRestart.pendingAgents,
+                      })}
+                </p>
+                <ActiveAgentList agents={deferredRestart.activeAgentSummaries} />
+              </Disclosure>
               <div className="local-host-diag-acts">
                 {manager.cancelDeferredRestart && (
                   <button type="button" className="btn sm" disabled={busy} onClick={() => void cancelIdleRestart()}>
@@ -1092,7 +1098,6 @@ export function LocalHostCard({ manager }: { manager: Manager }) {
           className="set-disc-in-group local-host-details"
           summary={t("host.serviceDetails")}
           trailing={detailsTrailing}
-          open={status.state !== "running" || status.connection !== "connected" ? true : undefined}
         >
           <dl className="svc-grid local-host-grid">
             <div>
@@ -1221,17 +1226,25 @@ export function LocalHostCard({ manager }: { manager: Manager }) {
                   <span>{t("host.operationQuery")}</span>
                 </button>
               )}
-              {operation.settled && (
+              {
                 <button
                   type="button"
                   className="btn xs ghost local-host-op-toggle"
                   aria-expanded={opExpanded}
                   onClick={toggleOperationDetails}
                 >
-                  <span>{t(opExpanded ? "host.operationDismiss" : "host.operationDetails")}</span>
+                  <span>
+                    {t(
+                      opExpanded
+                        ? "host.operationDismiss"
+                        : operation.settled
+                          ? "host.operationDetails"
+                          : "host.viewProgress",
+                    )}
+                  </span>
                   <Icon name="chev" cls="xs local-host-op-chev" />
                 </button>
-              )}
+              }
               {isDismissibleOp && (
                 <button
                   type="button"

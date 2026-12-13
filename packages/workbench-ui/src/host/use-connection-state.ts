@@ -20,7 +20,6 @@ const CONNECT_TAG_GRACE_MS = 450;
 export const RECONNECT_TAG_GRACE_MS = 650;
 export const ACTIVE_RETRY_WINDOW_MS = 12_000;
 const MANUAL_RETRY_WINDOW_MS = 10_000;
-const EMPTY_SYNC_WARNINGS: readonly HostSyncWarning[] = [];
 
 export type HostDotState = ConnectionStatus | "offline";
 
@@ -605,8 +604,6 @@ export interface ConnectionOverview {
   isRemoteDisplay: boolean;
   isBusy: boolean;
   isDegraded: boolean;
-  otherDegradedCount: number;
-  otherDegradedHasAuthError: boolean;
   graceElapsed: boolean;
   stalled: boolean;
   manualRetrying: boolean;
@@ -635,22 +632,10 @@ export function useConnectionOverview(): ConnectionOverview {
 
   const enabledHostCount = useMemo(() => hostSources?.filter((s) => s.enabled).length ?? 0, [hostSources]);
   const isMultiHost = enabledHostCount > 1;
-  const activeConn = sourceDotState(activeSource, connection);
   const isRemoteActive = !!activeSource && !activeSource.local;
-  const degradedRemote = useMemo(() => hostSources?.find((s) => s.enabled && s.connection !== "live"), [hostSources]);
-  const displaySource =
-    activeConn !== "live"
-      ? activeSource
-      : isRemoteActive
-        ? activeSource
-        : (degradedRemote ?? (isMultiHost ? activeSource : undefined));
-  const otherDegradedHosts = useMemo(
-    () => hostSources?.filter((s) => s.enabled && s.key !== displaySource?.key && s.connection !== "live") ?? [],
-    [displaySource?.key, hostSources],
-  );
-  const otherDegradedCount = otherDegradedHosts.length;
-  const otherDegradedHasAuthError = otherDegradedHosts.some((s) => s.connection === "unauthorized");
-  const displayConn = displaySource ? sourceDotState(displaySource, connection) : activeConn;
+  // A sibling outage belongs to that machine's row, never to the active workspace.
+  const displaySource = activeSource;
+  const displayConn = sourceDotState(activeSource, connection);
   const isRemoteDisplay = isRemoteOnly || (!!displaySource && !displaySource.local);
 
   const localStoppedOrDown = !isRemoteDisplay && displayConn !== "live" && (!displaySource || displaySource.local);
@@ -798,16 +783,9 @@ export function useConnectionOverview(): ConnectionOverview {
         : null
       : null;
 
-  const syncWarnings: readonly HostSyncWarning[] = useMemo(() => {
-    if (displaySource?.syncWarnings && displaySource.syncWarnings.length > 0) {
-      return displaySource.syncWarnings;
-    }
-    if (hostSources && hostSources.length > 0) {
-      const merged = hostSources.flatMap((s) => (s.enabled && s.syncWarnings ? s.syncWarnings : []));
-      if (merged.length > 0) return merged;
-    }
-    return storeSyncWarnings ?? EMPTY_SYNC_WARNINGS;
-  }, [displaySource?.syncWarnings, hostSources, storeSyncWarnings]);
+  const syncWarnings: readonly HostSyncWarning[] = displaySource
+    ? (displaySource.syncWarnings ?? [])
+    : (storeSyncWarnings ?? []);
 
   const rawError = phase === "no_host" || phase === "all_paused" ? null : (displaySource?.error ?? connectionError);
   const tipText =
@@ -865,8 +843,6 @@ export function useConnectionOverview(): ConnectionOverview {
     isRemoteDisplay,
     isBusy,
     isDegraded,
-    otherDegradedCount,
-    otherDegradedHasAuthError,
     graceElapsed: tracker.graceElapsed,
     stalled: tracker.stalled,
     manualRetrying: tracker.manualRetrying,

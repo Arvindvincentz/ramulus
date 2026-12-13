@@ -333,6 +333,43 @@ describe("classifyConnectionPhase & buildConnectionGuidance", () => {
 });
 
 describe("Mobile & Tablet connection guidance UI", () => {
+  it("keeps healthy local A selected when remote B fails and remote C is live", async () => {
+    const base = createHostStore(createFixtureClient({ script: false, latencyMs: 0 }));
+    const sources = ["A", "B", "C"].map(
+      (key): HostSourceSummary => ({
+        key,
+        name: `Machine ${key}`,
+        reference: key,
+        host: null,
+        local: key === "A",
+        enabled: true,
+        path: "lan",
+        observations: [],
+        observedAt: null,
+        capabilities: ["read"],
+        authorization: null,
+        paths: ["lan"],
+        mode: "auto",
+        connection: key === "B" ? "reconnecting" : "live",
+        error: null,
+        rttMs: null,
+      }),
+    );
+    const store = wrapStoreState(base, () => ({ hostSources: sources, connection: "live" }));
+    render(<Workbench store={store} platform={webPlatform()} storageKey={null} autoOnboard={false} />);
+    const tag = await waitFor(() => {
+      const element = document.querySelector(".conn-tag");
+      expect(element).toBeTruthy();
+      return element;
+    });
+    expect(tag?.getAttribute("data-phase")).toBe("live");
+    expect(tag?.textContent).toContain("Machine A");
+    expect(tag?.textContent).not.toContain("2/3");
+    fireEvent.click(tag!);
+    expect((await screen.findAllByText("Machine B")).length).toBeGreaterThan(0);
+    expect(screen.getAllByText("Machine C").length).toBeGreaterThan(0);
+  });
+
   it("guides fresh mobile users with 0 remote hosts instead of spinning '本机 Host · 正在重新连接…'", async () => {
     const prevW = window.innerWidth;
     const prevH = window.innerHeight;
@@ -1313,7 +1350,12 @@ describe("Mobile & Tablet connection guidance UI", () => {
       await waitFor(() => expect(applySpy).toHaveBeenCalledTimes(1));
 
       // Dismissing hides the banner cleanly without breaking topbar pill access.
-      fireEvent.click(within(banner).getByRole("button", { name: /关闭|Close/ }));
+      const currentBanner = await waitFor(() => {
+        const el = document.querySelector<HTMLElement>(".local-host-banner");
+        expect(el).toBeTruthy();
+        return el!;
+      });
+      fireEvent.click(within(currentBanner).getByRole("button", { name: /关闭|Close/ }));
       await waitFor(() => expect(document.querySelector(".local-host-banner")).toBeNull());
     } finally {
       setViewport(prevW, prevH);

@@ -252,13 +252,22 @@ describe("<Workbench> with the fixture client", () => {
   it("recovers the original draft command after remount and keeps edits made while waiting", async () => {
     const fixture = createFixtureClient({ script: false, latencyMs: 0 });
     const submissions: { id: string; input: object }[] = [];
+    let accepted: Receipt | null = null;
+    const release = deferred();
+    const lookup = vi.fn(async (id: string) => {
+      if (!accepted || accepted.commandId !== id) return null;
+      await release.promise;
+      return accepted;
+    });
     const client: HostClient = {
       ...fixture,
+      getReceipt: lookup,
       async command(type, input, id) {
         const receipt = await fixture.command(type, input, id);
         if (type === "agent.create" && id) {
           submissions.push({ id, input });
-          if (submissions.length === 1) throw new CommandOutcomeUnknownError(id, new Error("response dropped"));
+          accepted = receipt;
+          throw new CommandOutcomeUnknownError(id, new Error("response dropped"));
         }
         return receipt;
       },
@@ -275,23 +284,23 @@ describe("<Workbench> with the fixture client", () => {
       const input = await screen.findByRole("textbox", { name: "消息输入" });
       fireEvent(input, new CustomEvent("ramulus:set-value", { detail: "Original first send" }));
       fireEvent.click(screen.getByRole("button", { name: "发送" }));
-      await screen.findByRole("button", { name: "恢复原发送" });
+      await waitFor(() => expect(lookup).toHaveBeenCalledTimes(1));
       window.dispatchEvent(new Event("pagehide"));
       first.unmount();
       first.store.stop();
 
       const second = mount();
       await waitFor(() => expect(second.store.getState().connection).toBe("live"));
-      const recover = await screen.findByRole("button", { name: "恢复原发送" });
+      await waitFor(() => expect(lookup).toHaveBeenCalledTimes(2));
+      expect(screen.getByText("正在确认是否已发送")).toBeTruthy();
       fireEvent(
         screen.getByRole("textbox", { name: "消息输入" }),
         new CustomEvent("ramulus:set-value", { detail: "Next local draft" }),
       );
-      await waitFor(() => expect((recover as HTMLButtonElement).disabled).toBe(false));
-      fireEvent.click(recover);
-      await waitFor(() => expect(screen.queryByRole("button", { name: "恢复原发送" })).toBeNull());
-      expect(submissions).toHaveLength(2);
-      expect(submissions[1]).toEqual(submissions[0]);
+      await act(async () => release.resolve());
+      await waitFor(() => expect(screen.queryByText("正在确认是否已发送")).toBeNull());
+      expect(submissions).toHaveLength(1);
+      expect(lookup.mock.calls.map(([id]) => id)).toEqual([submissions[0]?.id, submissions[0]?.id]);
       expect(screen.getByRole("textbox", { name: "消息输入" }).textContent).toBe("Next local draft");
     } finally {
       cleanup();
@@ -390,7 +399,9 @@ describe("<Workbench> with the fixture client", () => {
     };
     const store = createHostStore(denied, { reconnectDelayMs: 50 });
     render(<Workbench store={store} platform={webPlatform()} storageKey={null} />);
-    await waitFor(() => expect(screen.getByText("连接这台 Host")).toBeTruthy());
+    await waitFor(() => expect(store.getState().connection).toBe("unauthorized"));
+    // The pairing screen loads lazily after the connection changes.
+    await screen.findByRole("heading", { name: "连接这台 Host" }, { timeout: 10_000 });
     expect(screen.getByText("ramulus host pair")).toBeTruthy();
     store.stop();
     client.dispose();
