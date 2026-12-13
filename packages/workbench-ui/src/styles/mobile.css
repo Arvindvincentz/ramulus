@@ -4130,6 +4130,15 @@
 .app[data-tier="mobile"][data-kb-open="true"] .composer {
   --composer-reserved: 158px;
 }
+/* Keep a wrapped draft at the same height across the keyboard handoff.
+   Only crop it further when the header and action row need that space. */
+.app[data-tier="mobile"] .conv .composer[data-compact="auto"]:not(.is-tall) :is(textarea, .composer-editor) {
+  max-height: min(
+    var(--composer-window-limit, 220px),
+    calc(var(--vp-h) * 0.22),
+    max(30px, calc(var(--composer-room, var(--vp-h)) - var(--composer-reserved, 158px)))
+  );
+}
 .app[data-tier="mobile"][data-kb-open="true"] .mob-create-stage .composer {
   --composer-reserved: 152px;
 }
@@ -4314,6 +4323,12 @@
   :is(textarea, .composer-editor) {
   line-height: 1.45;
   min-height: 30px;
+}
+
+.app[data-tier="mobile"] .composer .cbar > .l {
+  padding-right: 16px;
+  -webkit-mask-image: linear-gradient(90deg, #000 0, #000 calc(100% - 22px), transparent 100%);
+  mask-image: linear-gradient(90deg, #000 0, #000 calc(100% - 22px), transparent 100%);
 }
 
 /* Coarse-pointer touch ergonomics: visual circles stay sleek (36–40px) while ::after pads guarantee ≥44×44px hit areas */

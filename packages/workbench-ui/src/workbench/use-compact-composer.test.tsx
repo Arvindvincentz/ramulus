@@ -3,6 +3,7 @@ import { resolve } from "node:path";
 import { act, cleanup, render } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { dispatchNativeKeyboardEvent, type KeyboardState } from "../shell/keyboard.ts";
+import { setKeyboardMotionCount } from "../shell/keyboard-anim-state.ts";
 import { createKeyboardMotionController } from "../shell/keyboard-motion.ts";
 import { ComposerEditor } from "./ComposerEditor.tsx";
 import { useCompactComposer } from "./use-compact-composer.ts";
@@ -59,7 +60,7 @@ function Harness({
   alwaysCompact?: boolean;
   resetKey?: string;
 }) {
-  const { box, compact, expanded, narrow } = useCompactComposer(enabled, { alwaysCompact, resetKey });
+  const { box, compact, expanded } = useCompactComposer(enabled, { alwaysCompact, resetKey });
   return (
     <div className="app" data-tier={tier}>
       <div className="pane-body">
@@ -67,7 +68,6 @@ function Harness({
           ref={box}
           className="composer"
           data-testid="composer"
-          data-narrow={narrow}
           data-compact={compact ? "auto" : "off"}
           data-expanded={expanded ? "true" : "false"}
         >
@@ -127,17 +127,6 @@ describe("useCompactComposer responsive sizing", () => {
     editor.scrollTop = 0;
     triggerResize();
     expect(editor.scrollTop).toBe(0);
-  });
-
-  it("tracks the toolbar breakpoint inside a wide window even with the capsule disabled", () => {
-    const { getByTestId } = render(<Harness tier="wide" enabled={false} />);
-    const composer = getByTestId("composer");
-    for (const width of [521, 520, 390, 521]) {
-      setBoxSize(composer, { width, height: 100 });
-      triggerResize();
-      expect(composer.dataset.narrow).toBe(String(width <= 520));
-      expect(composer.dataset.compact).toBe("off");
-    }
   });
 
   it("collapses narrow fine-pointer windows even when shell tier is mobile", () => {
@@ -224,7 +213,7 @@ describe("useCompactComposer responsive sizing", () => {
     expect(composer.dataset.compact).toBe("auto");
   });
 
-  it("reverses from the visible rim and releases both layers when the capsule is interrupted", () => {
+  it("reverses from the visible rim and releases the static slices when the capsule is interrupted", () => {
     vi.useFakeTimers();
     const animations: { cancel: ReturnType<typeof vi.fn>; onfinish?: () => void }[] = [];
     const animate = vi.fn(() => {
@@ -237,7 +226,8 @@ describe("useCompactComposer responsive sizing", () => {
     try {
       const { getByTestId, rerender } = render(<Harness tier="mobile" alwaysCompact resetKey="one" />);
       const composer = getByTestId("composer");
-      composer.style.cssText = "--motion-sheet: 300ms; --motion-sheet-exit: 220ms; --ease-theme: ease;";
+      // The production stylesheet minifies time tokens to fractional seconds.
+      composer.style.cssText = "--motion-sheet: .3s; --motion-sheet-exit: .22s; --ease-standard: ease;";
       const surface = document.createElement("span");
       surface.className = "composer-surface";
       composer.prepend(surface);
@@ -247,6 +237,10 @@ describe("useCompactComposer responsive sizing", () => {
       };
       const editor = getByTestId("editor");
       act(() => editor.focus());
+      expect(animate).toHaveBeenCalledWith(
+        expect.any(Array),
+        expect.objectContaining({ duration: 300, easing: "ease" }),
+      );
       const upper = composer.querySelector<HTMLElement>(".composer-surface-top");
       expect(upper).toBeTruthy();
       if (!upper) return;
@@ -256,8 +250,7 @@ describe("useCompactComposer responsive sizing", () => {
         vi.advanceTimersByTime(32);
       });
       expect(animations[0]?.cancel).toHaveBeenCalled();
-      expect(animate).toHaveBeenNthCalledWith(
-        3,
+      expect(animate).toHaveBeenCalledWith(
         [
           expect.objectContaining({ transform: "translate3d(0px, 20px, 0)" }),
           expect.objectContaining({ transform: "translate3d(0px, 40px, 0)" }),
@@ -265,9 +258,10 @@ describe("useCompactComposer responsive sizing", () => {
         expect.objectContaining({ duration: 220 * Math.sqrt(0.5) }),
       );
       animations[0]?.onfinish?.();
-      expect(composer.querySelectorAll(".composer-surface")).toHaveLength(2);
+      expect(composer.querySelectorAll(".composer-surface")).toHaveLength(3);
       rerender(<Harness tier="mobile" alwaysCompact resetKey="two" />);
       expect(composer.querySelectorAll(".composer-surface")).toHaveLength(1);
+      expect(surface.style.clipPath).toBe("");
       expect(composer.style.marginTop).toBe("");
       expect(composer.dataset.morphing).toBeUndefined();
     } finally {
@@ -281,10 +275,12 @@ describe("useCompactComposer responsive sizing", () => {
     vi.useFakeTimers();
     const original = Object.getOwnPropertyDescriptor(Element.prototype, "animate");
     const frames = new Map<Element, Keyframe[]>();
+    const crops = new Map<Element, Keyframe[]>();
     Object.defineProperty(Element.prototype, "animate", {
       configurable: true,
       value(this: Element, keys: Keyframe[]) {
-        frames.set(this, keys);
+        if (keys[0]?.clipPath) crops.set(this, keys);
+        else frames.set(this, keys);
         return { cancel: vi.fn() };
       },
     });
@@ -292,7 +288,7 @@ describe("useCompactComposer responsive sizing", () => {
       const { getByTestId, unmount } = render(<Harness tier="mobile" alwaysCompact />);
       const composer = getByTestId("composer");
       composer.style.cssText =
-        "--motion-sheet: 300ms; --motion-sheet-exit: 220ms; --radius-composer: 28px; --ease-theme: ease;";
+        "--motion-sheet: 300ms; --motion-sheet-exit: 220ms; --radius-composer: 28px; --ease-standard: ease;";
       const surface = document.createElement("span");
       surface.className = "composer-surface";
       composer.prepend(surface);
@@ -317,8 +313,11 @@ describe("useCompactComposer responsive sizing", () => {
       }
       act(() => editor.focus());
       const upper = composer.querySelector<HTMLElement>(".composer-surface-top")!;
-      const opening = frames.get(editor)!;
-      expect(opening[0]).toMatchObject({ clipPath: "inset(0 90px 48px 0)", transform: "translate3d(34px, 78px, 0)" });
+      const opening = crops.get(editor)!;
+      expect(opening[0]?.clipPath).toBe("inset(0 90px 48px 0)");
+      expect(opening[0]?.transform).toBeUndefined();
+      expect(frames.get(editor)?.[0]?.transform).toBe("translate3d(34px, 78px, 0)");
+      expect(crops.has(upper)).toBe(false);
       expect(opening[1]?.clipPath).toBe(opening[0]?.clipPath);
       expect(opening.at(-1)?.clipPath).toBe("inset(0 0px 0px 0)");
       expect(frames.get(model)?.at(-1)?.opacity).toBe(1);
@@ -333,13 +332,111 @@ describe("useCompactComposer responsive sizing", () => {
       });
       expect(composer.style.marginTop).toBe("-80px");
       expect(frames.get(model)?.map((k) => k.opacity)).toEqual([0, 0]);
-      expect(frames.get(editor)?.at(-1)?.clipPath).toBe(opening[0]?.clipPath);
+      expect(crops.get(editor)?.at(-1)?.clipPath).toBe(opening[0]?.clipPath);
       expect(frames.get(surface)?.at(-1)?.transform).toContain("scaleY(");
       unmount();
     } finally {
       if (original) Object.defineProperty(Element.prototype, "animate", original);
       else Reflect.deleteProperty(Element.prototype, "animate");
       vi.useRealTimers();
+    }
+  });
+
+  it.each([
+    ["latest", 980, 40],
+    ["latest", 680, 20],
+    ["latest", 500, 0],
+    ["reading", 980, 0],
+  ] as const)("composes %s scroll motion with a keyboard lift for %ipx of messages", (pin, height, shift) => {
+    const original = Object.getOwnPropertyDescriptor(Element.prototype, "animate");
+    const animations = new Map<Element, { keys: Keyframe[]; onfinish?: () => void }>();
+    Object.defineProperty(Element.prototype, "animate", {
+      configurable: true,
+      value(this: Element, keys: Keyframe[]) {
+        const animation = { keys, cancel: vi.fn() };
+        animations.set(this, animation);
+        return animation;
+      },
+    });
+    try {
+      const { getByTestId } = render(<Harness tier="mobile" alwaysCompact />);
+      const composer = getByTestId("composer");
+      const stage = composer.parentElement!;
+      stage.classList.add("conv");
+      stage.insertAdjacentHTML(
+        "afterbegin",
+        '<div class="scroll-stage"><div class="scroll"><div class="col"></div></div></div>',
+      );
+      const col = stage.querySelector<HTMLElement>(".col")!;
+      const scroll = col.parentElement!;
+      scroll.dataset.pin = pin;
+      setBoxSize(scroll, { width: 360, height: 660 });
+      Object.defineProperty(col, "offsetHeight", { value: height });
+      Object.defineProperty(scroll, "scrollHeight", { value: Math.max(660, height) });
+      col.style.transform = "translate3d(0, -180px, 0)";
+      composer.style.cssText = "--motion-sheet: 300ms";
+      const surface = document.createElement("span");
+      surface.className = "composer-surface";
+      composer.prepend(surface);
+      surface.getBoundingClientRect = () => {
+        const h = composer.dataset.expanded === "true" ? 100 : 60;
+        return new DOMRect(0, 800 - h, 360, h);
+      };
+      act(() => getByTestId("editor").focus());
+      const last = animations.get(col)?.keys.at(-1);
+      expect(last?.translate).toBe(shift ? `0 -${shift}px` : undefined);
+      expect(last?.transform).toBeUndefined();
+      setKeyboardMotionCount(1);
+      animations.get(composer.querySelector(".composer-surface-top")!)?.onfinish?.();
+      if (shift) {
+        expect(composer.style.marginTop).toBe(`-${shift}px`);
+        expect(scroll.dataset.kbScrollWriteAt).toBeUndefined();
+      }
+      setKeyboardMotionCount(0);
+      expect(composer.style.marginTop).toBe("");
+      expect(col.style.transform).toContain("-180px");
+      expect(Boolean(scroll.dataset.kbScrollWriteAt)).toBe(shift > 0);
+    } finally {
+      setKeyboardMotionCount(0);
+      if (original) Object.defineProperty(Element.prototype, "animate", original);
+      else Reflect.deleteProperty(Element.prototype, "animate");
+    }
+  });
+
+  it("folds on Android Back with focus retained, without consuming the next tap or a toolbar handoff", () => {
+    const { getByTestId } = render(<Harness tier="mobile" alwaysCompact />);
+    const editor = getByTestId("editor");
+    editor.className = "composer-editor";
+    const composer = getByTestId("composer");
+    const tool = document.createElement("button");
+    composer.append(tool);
+    const open = () => dispatchNativeKeyboardEvent({ height: 320, durationMs: 0, phase: "open" });
+    const close = () => dispatchNativeKeyboardEvent({ height: 0, targetHeight: 0, durationMs: 277, phase: "closing" });
+    try {
+      act(() => {
+        editor.focus();
+        open();
+        dispatchNativeKeyboardEvent({ height: 280, targetHeight: 280, durationMs: 0, phase: "closing" });
+      });
+      expect(document.activeElement).toBe(editor);
+      act(close);
+      expect(composer.dataset.expanded).toBe("false");
+      expect(document.activeElement).not.toBe(editor);
+      act(() => {
+        editor.focus();
+        dispatchNativeKeyboardEvent({ height: 0, durationMs: 0, phase: "closed" });
+      });
+      expect(document.activeElement).toBe(editor);
+      expect(composer.dataset.expanded).toBe("true");
+      act(() => {
+        open();
+        tool.focus();
+        close();
+      });
+      expect(document.activeElement).toBe(tool);
+      expect(composer.dataset.expanded).toBe("true");
+    } finally {
+      act(() => dispatchNativeKeyboardEvent({ height: 0, durationMs: 0, phase: "closed" }));
     }
   });
 
