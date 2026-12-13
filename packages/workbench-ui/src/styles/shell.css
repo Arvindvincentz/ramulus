@@ -5155,7 +5155,7 @@ html.touch-dragging * {
 .pop .who.is-interactive {
   width: 100%;
   border: 0;
-  border-radius: var(--radius-control);
+  border-radius: var(--radius-nav);
   background: transparent;
   color: inherit;
   text-align: left;
@@ -5201,44 +5201,61 @@ html.touch-dragging * {
 }
 
 .avatar-signin-quick {
-  display: flex;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   align-items: center;
-  gap: 6px;
+  gap: 5px;
   border: 0;
   margin: 0;
-  padding: 2px 6px 8px;
+  padding: 0;
 }
 .avatar-signin-btn {
-  flex: 1 1 0;
+  min-width: 0;
   min-height: 32px;
-  padding: 0 8px;
+  padding: 0 7px;
   border-radius: var(--radius-pill);
-  border: 1px solid var(--border);
-  background: var(--surface);
+  border: 1px solid color-mix(in oklab, var(--border) 82%, transparent);
+  background: var(--raised);
+  box-shadow: var(--elevation-raised);
   color: var(--text);
   font: inherit;
   font-size: var(--text-caption);
-  font-weight: 600;
+  font-weight: var(--weight-semibold);
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 5px;
+  gap: 4px;
   white-space: nowrap;
   cursor: pointer;
   touch-action: manipulation;
   transition:
     background var(--motion-feedback) var(--ease-standard),
-    border-color var(--motion-feedback) var(--ease-standard);
+    border-color var(--motion-feedback) var(--ease-standard),
+    transform var(--motion-feedback) var(--ease-standard);
+}
+.avatar-signin-btn.is-primary {
+  border-color: color-mix(in oklab, var(--brand-accent) 34%, var(--border));
+  background: color-mix(in oklab, var(--brand-accent) 11%, var(--raised));
+  color: var(--brand-accent);
+}
+.avatar-signin-btn.is-primary .i {
+  color: var(--brand-accent);
 }
 @media (hover: hover) and (pointer: fine) {
   .avatar-signin-btn:hover {
     background: var(--hover);
     border-color: color-mix(in oklab, var(--brand-accent) 42%, var(--border));
   }
+  .avatar-signin-btn.is-primary:hover {
+    background: color-mix(in oklab, var(--brand-accent) 17%, var(--raised));
+  }
+}
+.avatar-signin-btn:active {
+  transform: scale(0.98);
 }
 @media (pointer: coarse) {
   .avatar-signin-btn {
-    min-height: 44px;
+    min-height: 36px;
   }
 }
 

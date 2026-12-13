@@ -22,7 +22,6 @@ import { useComputerDestStore } from "../destinations/computer/store.ts";
 import { ConnectionTag, LocalHostRecoveryBanner } from "../host/ConnectionControls.tsx";
 import { useHostTree } from "../host.tsx";
 import { useLocale, useSystemLocale, useT } from "../i18n.tsx";
-import type { IconName } from "../icon-paths.ts";
 import { BrandMark, Icon, Kbd } from "../icons.tsx";
 import { activeCloudUser, cloudUserInitials, useCloudAccountState } from "../model/use-cloud-account.ts";
 import { usePrefersReducedMotion, useResolvedTheme } from "../model/use-resolved-theme.ts";
@@ -2983,6 +2982,7 @@ function AvatarButton({ placement = "rail", inert }: { placement?: AvatarPlaceme
           align,
           cls: "avatar-menu",
           toggle: true,
+          focus: false,
           resolveAnchor: resolveLiveAvatarAnchor,
         })
       }
@@ -3001,6 +3001,20 @@ function AvatarButton({ placement = "rail", inert }: { placement?: AvatarPlaceme
 }
 
 type AvatarMenuView = "root" | "language" | "display";
+
+const AVATAR_TEXT_SCALES = [
+  ["compact", "set.textScale.compact"],
+  ["standard", "set.textScale.standard"],
+  ["comfortable", "set.textScale.comfortable"],
+  ["large", "set.textScale.large"],
+  ["xlarge", "set.textScale.xlarge"],
+] as const;
+
+const AVATAR_APPEARANCES = [
+  ["light", "sun", "appearance.light"],
+  ["dark", "moon", "appearance.dark"],
+  ["system", "monitor", "appearance.system"],
+] as const;
 
 function AvatarMenu({ close }: { close: () => void }) {
   const api = useShell();
@@ -3027,6 +3041,15 @@ function AvatarMenu({ close }: { close: () => void }) {
   const prevLayoutSigRef = useRef(layoutSig);
   const prevViewRef = useRef(view);
 
+  const appearanceThumb = useSlidingThumb<HTMLDivElement>(prefs.appearance, {
+    active: view === "root",
+    measureDeps: `${view}:${resolvedLocale}:${prefs.textScale}:${prefs.zoom}`,
+  });
+  const textScaleThumb = useSlidingThumb<HTMLDivElement>(prefs.textScale, {
+    active: view === "display",
+    measureDeps: `${view}:${resolvedLocale}:${prefs.zoom}`,
+  });
+
   // Keep the menu anchored seamlessly if toggling Navigation rail or stepping Display zoom
   // moves AvatarButton between .sb-dock, .rail-foot, and .topbar.
   useLayoutEffect(() => {
@@ -3044,6 +3067,15 @@ function AvatarMenu({ close }: { close: () => void }) {
     const pop = rootRef.current?.closest<HTMLElement>(".pop");
     if (pop) pop.scrollTop = 0;
   }, [view]);
+
+  // Focus the popover container silently so Escape, Arrow keys, and Tab work without painting an initial ring on .who.
+  useEffect(() => {
+    const pop = rootRef.current?.closest<HTMLElement>(".pop");
+    if (pop && !pop.contains(document.activeElement)) {
+      pop.tabIndex = -1;
+      pop.focus({ preventScroll: true });
+    }
+  }, []);
 
   // Keyboard navigation inside drill-in subviews: Escape, ArrowLeft, or Backspace pops back to root.
   useEffect(() => {
@@ -3064,7 +3096,10 @@ function AvatarMenu({ close }: { close: () => void }) {
     return () => window.removeEventListener("keydown", onKey, true);
   }, [view]);
 
-  const setPrefs = (p: Partial<typeof prefs>) => api.ui.getState().set((s) => ({ prefs: { ...s.prefs, ...p } }));
+  const setPrefs = useCallback(
+    (p: Partial<typeof prefs>) => api.ui.getState().set((s) => ({ prefs: { ...s.prefs, ...p } })),
+    [api],
+  );
   const showKeys = env.input.keyboardMode !== "virtual";
   const showKbdHints = env.input.keyboardMode !== "virtual";
   const showInstall = Boolean(
@@ -3090,24 +3125,6 @@ function AvatarMenu({ close }: { close: () => void }) {
     [api],
   );
 
-  const item = (label: string, icon: IconName, run: () => void, hint?: string, kbd?: string, preload?: () => void) => (
-    <button
-      type="button"
-      className="mi"
-      role="menuitem"
-      onPointerEnter={preload}
-      onFocus={preload}
-      onClick={() => {
-        close();
-        run();
-      }}
-    >
-      <Icon name={icon} cls="sm" />
-      <span className="grow ell">{label}</span>
-      {hint ? <span className="r">{hint}</span> : null}
-      {kbd && showKbdHints ? <Kbd k={kbd} /> : null}
-    </button>
-  );
   const settingsKbd = primaryChord("open-settings", prefs.shortcuts);
   const syncHint =
     cloudAcct.syncState === "unlocked"
@@ -3117,6 +3134,16 @@ function AvatarMenu({ close }: { close: () => void }) {
         : cloudAcct.syncState === "error"
           ? t("cloudSync.errorBadge")
           : t("cloudSync.notConfiguredBadge");
+
+  const activeCustomId =
+    resolvedTheme.appearance === "dark" && prefs.darkCustomThemeId !== null
+      ? prefs.darkCustomThemeId
+      : prefs.customThemeId;
+  const activeCustomTheme = activeCustomId ? prefs.customThemes.find((ct) => ct.id === activeCustomId) : undefined;
+  const activePalette = resolvedTheme.appearance === "dark" && prefs.darkTheme !== null ? prefs.darkTheme : prefs.theme;
+  const activePaletteLabel = activeCustomTheme ? activeCustomTheme.name : t(`appearance.palette.${activePalette}`);
+  const activeTextScaleKey =
+    AVATAR_TEXT_SCALES.find(([scale]) => scale === prefs.textScale)?.[1] ?? "set.textScale.standard";
 
   const startDirectOAuth = (provider: "github" | "google") => {
     close();
@@ -3128,472 +3155,556 @@ function AvatarMenu({ close }: { close: () => void }) {
   if (view === "language") {
     const sysMeta = getLocaleMeta(systemLocale);
     return (
-      <div ref={rootRef} className="m-body is-sub avatar-sub avatar-lang-sub">
+      <div ref={rootRef} className="m-body is-sub avm avatar-sub avatar-lang-sub">
         <div className="m-subhead avatar-subhead">
           <button type="button" className="ibtn sm m-subhead-back" aria-label={t("browser.backMenu")} onClick={goBack}>
             <Icon name="left" cls="sm" />
           </button>
           <span className="ell">{t("avatar.language")}</span>
         </div>
-        <button
-          type="button"
-          className="mi opt"
-          role="menuitemradio"
-          aria-checked={prefs.locale === "system"}
-          onClick={() => {
-            triggerHaptic(api.platform, api.ui, "selection");
-            setPrefs({ locale: "system" });
-            close();
-          }}
-        >
-          <Icon name="monitor" cls="sm" />
-          <span className="ot">
-            <b>{t("locale.system")}</b>
-            <small lang={systemLocale}>{sysMeta.autonym}</small>
-          </span>
-          <Icon name="check" cls="sm ck" />
-        </button>
-        <hr className="msep" />
-        {LOCALE_META_LIST.map((meta) => {
-          const localized = t(meta.nameKey);
-          const showSub = localized !== meta.autonym;
-          return (
-            <button
-              key={meta.code}
-              type="button"
-              className={`mi${showSub ? " opt" : ""}`}
-              role="menuitemradio"
-              aria-checked={prefs.locale === meta.code}
-              onPointerEnter={() => {
-                void loadCatalog(meta.code).catch(() => {});
-              }}
-              onFocus={() => {
-                void loadCatalog(meta.code).catch(() => {});
-              }}
-              onClick={() => {
-                triggerHaptic(api.platform, api.ui, "selection");
-                setPrefs({ locale: meta.code });
-                close();
-              }}
-            >
-              {showSub ? (
-                <span className="ot">
-                  <b lang={meta.code}>{meta.autonym}</b>
-                  <small>{localized}</small>
-                </span>
-              ) : (
-                <span className="grow ell" lang={meta.code}>
-                  {meta.autonym}
-                </span>
-              )}
-              <Icon name="check" cls="sm ck" />
-              <span className="r">{meta.code}</span>
-            </button>
-          );
-        })}
+        <section className="avm-card avm-lang-card">
+          <button
+            type="button"
+            className="mi opt"
+            role="menuitemradio"
+            aria-checked={prefs.locale === "system"}
+            onClick={() => {
+              triggerHaptic(api.platform, api.ui, "selection");
+              setPrefs({ locale: "system" });
+              close();
+            }}
+          >
+            <span className="avm-ic" aria-hidden="true">
+              <Icon name="monitor" cls="sm" />
+            </span>
+            <span className="ot">
+              <b>{t("locale.system")}</b>
+              <small lang={systemLocale}>{sysMeta.autonym}</small>
+            </span>
+            <Icon name="check" cls="sm ck" />
+          </button>
+          <hr className="avm-sep" />
+          {LOCALE_META_LIST.map((meta) => {
+            const localized = t(meta.nameKey);
+            const showSub = localized !== meta.autonym;
+            return (
+              <button
+                key={meta.code}
+                type="button"
+                className={`mi${showSub ? " opt" : ""}`}
+                role="menuitemradio"
+                aria-checked={prefs.locale === meta.code}
+                onPointerEnter={() => {
+                  void loadCatalog(meta.code).catch(() => {});
+                }}
+                onFocus={() => {
+                  void loadCatalog(meta.code).catch(() => {});
+                }}
+                onClick={() => {
+                  triggerHaptic(api.platform, api.ui, "selection");
+                  setPrefs({ locale: meta.code });
+                  close();
+                }}
+              >
+                {showSub ? (
+                  <span className="ot">
+                    <b lang={meta.code}>{meta.autonym}</b>
+                    <small>{localized}</small>
+                  </span>
+                ) : (
+                  <span className="grow ell" lang={meta.code}>
+                    {meta.autonym}
+                  </span>
+                )}
+                <Icon name="check" cls="sm ck" />
+                <span className="r">{meta.code}</span>
+              </button>
+            );
+          })}
+        </section>
       </div>
     );
   }
 
   if (view === "display") {
     return (
-      <div ref={rootRef} className="m-body is-sub avatar-sub avatar-display-sub">
+      <div ref={rootRef} className="m-body is-sub avm avatar-sub avatar-display-sub">
         <div className="m-subhead avatar-subhead">
           <button type="button" className="ibtn sm m-subhead-back" aria-label={t("browser.backMenu")} onClick={goBack}>
             <Icon name="left" cls="sm" />
           </button>
           <span className="ell">{t("avatar.display")}</span>
         </div>
-        <div className="avatar-ctl-group">
-          <div className="avatar-ctl-head">
-            <span>{t("appearance.zoom")}</span>
-          </div>
-          <div className="zctl">
-            <DisplayZoomControl />
-          </div>
-        </div>
-        <div className="avatar-ctl-group">
-          <div className="avatar-ctl-head">
-            <span>{t("appearance.stageScale")}</span>
-          </div>
-          <div className="zctl">
-            <StageScaleControl />
-          </div>
-        </div>
-        {env.touchClient ? (
-          <div className="avatar-ctl-group avatar-text-scale">
-            <div className="avatar-ctl-head">
-              <span>{t("set.textScale")}</span>
+        <section className="avm-card avm-display-card">
+          <div className="avm-scale-row">
+            <span className="avm-scale-lbl ell">{t("appearance.zoom")}</span>
+            <div className="zctl">
+              <DisplayZoomControl />
             </div>
-            <fieldset className="seg" aria-label={t("set.textScale")}>
-              {(
-                [
-                  ["compact", "set.textScale.compact"],
-                  ["standard", "set.textScale.standard"],
-                  ["comfortable", "set.textScale.comfortable"],
-                  ["large", "set.textScale.large"],
-                  ["xlarge", "set.textScale.xlarge"],
-                ] as const
-              ).map(([scale, key]) => (
+          </div>
+          <div className="avm-scale-row">
+            <span className="avm-scale-lbl ell">{t("appearance.stageScale")}</span>
+            <div className="zctl">
+              <StageScaleControl />
+            </div>
+          </div>
+          <div className="avm-text-scale avatar-text-scale">
+            <div className="avm-sub-head">
+              <span className="avm-sub-lbl">{t("set.textScale")}</span>
+              <span className="avm-sub-val ell">{t(activeTextScaleKey)}</span>
+            </div>
+            <div
+              ref={textScaleThumb.trackRef}
+              className="avm-seg avm-text-seg"
+              role="toolbar"
+              aria-label={t("set.textScale")}
+            >
+              <span ref={textScaleThumb.thumbRef} className="avm-seg-thumb" aria-hidden="true" />
+              {AVATAR_TEXT_SCALES.map(([scale, key]) => (
                 <button
                   key={scale}
+                  ref={textScaleThumb.setItemRef(scale)}
                   type="button"
+                  className="avm-seg-btn avm-text-btn"
                   aria-pressed={prefs.textScale === scale}
+                  aria-label={t(key)}
+                  data-tip={t(key)}
                   onClick={() => {
                     triggerHaptic(api.platform, api.ui, "selection");
                     setPrefs({ textScale: scale });
                   }}
                 >
-                  {t(key)}
+                  <span className={`avm-text-glyph is-${scale}`} aria-hidden="true">
+                    A
+                  </span>
                 </button>
               ))}
-            </fieldset>
+            </div>
           </div>
-        ) : null}
-        <div className="mrow glrow avatar-glass-row">
-          <span>{t("appearance.glass")}</span>
-          <TranslucencySlider />
-        </div>
-        <hr className="msep" />
-        {item(
-          t("avatar.moreAppearance"),
-          "palette",
-          () => api.openSettings("appearance"),
-          undefined,
-          undefined,
-          () => preloadSettingsPage("appearance"),
-        )}
+          <div className="mrow glrow avm-glass-row">
+            <span className="avm-scale-lbl">{t("appearance.glass")}</span>
+            <TranslucencySlider />
+          </div>
+          <hr className="avm-sep avm-display-sep" />
+          <button
+            type="button"
+            className="mi avm-more-btn"
+            role="menuitem"
+            onPointerEnter={() => preloadSettingsPage("appearance")}
+            onFocus={() => preloadSettingsPage("appearance")}
+            onClick={() => {
+              close();
+              api.openSettings("appearance");
+            }}
+          >
+            <Icon name="palette" cls="xs" />
+            <span className="grow ell">{t("avatar.moreAppearance")}</span>
+            <Icon name="chev" cls="xs mi-more" />
+          </button>
+        </section>
       </div>
     );
   }
 
   return (
-    <div ref={rootRef} className="m-body avatar-root">
-      <button
-        type="button"
-        className={`who is-interactive${cloudUser ? " is-signed-in" : ""}`}
-        onPointerEnter={() => preloadSettingsPage("account")}
-        onClick={() => {
-          close();
-          if (cloudUser || cloudDisabled) {
-            api.openSettings("account");
-          } else {
-            openCloudSignInDialog(api);
-          }
-        }}
-      >
-        <span className={`avatar${cloudUser ? " is-signed-in" : ""}`} aria-hidden="true">
-          {cloudUser?.avatarUrl ? (
-            <img className="avatar-img" src={cloudUser.avatarUrl} alt="" referrerPolicy="no-referrer" />
-          ) : cloudUser ? (
-            <span className="avatar-initials">{cloudUserInitials(cloudUser.displayName)}</span>
-          ) : (
-            <Icon name="user" cls="sm" />
-          )}
-        </span>
-        <div className="who-copy">
-          <div className="who-title-row">
-            <b className="ell">{cloudUser ? cloudUser.displayName : t("avatar.you")}</b>
-            {cloudUser ? (
-              <span className={`who-plan${cloudUser.plan !== "free" ? " is-pro" : ""}`}>
-                {cloudUser.plan.toUpperCase()}
-              </span>
-            ) : !cloudDisabled ? (
-              <span className="who-plan">{t("cloudAccount.optionalBadge")}</span>
-            ) : null}
-          </div>
-          <span className="ell">
-            {cloudUser ? (cloudUser.email ?? hostName) : hostName || t("cloudAccount.localOnlyTag")}
+    <div ref={rootRef} className="m-body avm avatar-root">
+      <section className="avm-card avm-id-card">
+        <button
+          type="button"
+          className={`who is-interactive${cloudUser ? " is-signed-in" : ""}`}
+          onPointerEnter={() => preloadSettingsPage("account")}
+          onClick={() => {
+            close();
+            if (cloudUser || cloudDisabled) {
+              api.openSettings("account");
+            } else {
+              openCloudSignInDialog(api);
+            }
+          }}
+        >
+          <span className={`avatar${cloudUser ? " is-signed-in" : ""}`} aria-hidden="true">
+            {cloudUser?.avatarUrl ? (
+              <img className="avatar-img" src={cloudUser.avatarUrl} alt="" referrerPolicy="no-referrer" />
+            ) : cloudUser ? (
+              <span className="avatar-initials">{cloudUserInitials(cloudUser.displayName)}</span>
+            ) : (
+              <Icon name="user" cls="sm" />
+            )}
           </span>
-        </div>
-        <Icon name="chev" cls="xs" />
-      </button>
+          <div className="who-copy">
+            <div className="who-title-row">
+              <b className="ell">{cloudUser ? cloudUser.displayName : t("avatar.you")}</b>
+              {cloudUser ? (
+                <span className={`who-plan${cloudUser.plan !== "free" ? " is-pro" : ""}`}>
+                  {cloudUser.plan.toUpperCase()}
+                </span>
+              ) : !cloudDisabled ? (
+                <span className="who-plan">{t("cloudAccount.optionalBadge")}</span>
+              ) : null}
+            </div>
+            <span className="ell">
+              {cloudUser ? (cloudUser.email ?? hostName) : hostName || t("cloudAccount.localOnlyTag")}
+            </span>
+          </div>
+          <Icon name="chev" cls="xs avm-id-chev" />
+        </button>
 
-      {!cloudUser && !cloudDisabled ? (
-        <fieldset className="avatar-signin-quick" aria-label={t("cloudAccount.signInCta")}>
-          <button type="button" className="avatar-signin-btn" onClick={() => startDirectOAuth("github")}>
-            <GitHubMark size={13} />
-            <span>GitHub</span>
-          </button>
-          <button type="button" className="avatar-signin-btn" onClick={() => startDirectOAuth("google")}>
-            <GoogleMark size={13} />
-            <span>Google</span>
-          </button>
+        {!cloudUser && !cloudDisabled ? (
+          <fieldset className="avatar-signin-quick" aria-label={t("cloudAccount.signInCta")}>
+            <button type="button" className="avatar-signin-btn" onClick={() => startDirectOAuth("github")}>
+              <GitHubMark size={13} />
+              <span>GitHub</span>
+            </button>
+            <button type="button" className="avatar-signin-btn" onClick={() => startDirectOAuth("google")}>
+              <GoogleMark size={13} />
+              <span>Google</span>
+            </button>
+            <button
+              type="button"
+              className="avatar-signin-btn is-primary"
+              onClick={() => {
+                close();
+                openCloudSignInDialog(api, { initialEmailOpen: true });
+              }}
+            >
+              <Icon name="at" cls="xs" />
+              <span>{t("cloudAccount.emailShort")}</span>
+            </button>
+          </fieldset>
+        ) : cloudUser ? (
           <button
             type="button"
-            className="avatar-signin-btn is-primary"
+            className="mi avm-sync-row"
+            role="menuitem"
+            onPointerEnter={() => preloadSettingsPage("data")}
+            onFocus={() => preloadSettingsPage("data")}
             onClick={() => {
               close();
-              openCloudSignInDialog(api, { initialEmailOpen: true });
+              api.openSettings("data", "cloudSync.title");
             }}
           >
-            <Icon name="at" cls="xs" />
-            <span>{t("cloudAccount.emailShort")}</span>
+            <Icon name={cloudAcct.syncState === "unlocked" ? "shield" : "lock"} cls="xs" />
+            <span className="grow ell">{t("cloudSync.title")}</span>
+            <span className={`avm-sync-pill is-${cloudAcct.syncState}`}>{syncHint}</span>
           </button>
-        </fieldset>
-      ) : cloudUser ? (
-        item(
-          t("cloudSync.title"),
-          cloudAcct.syncState === "unlocked" ? "shield" : "lock",
-          () => api.openSettings("data", "cloudSync.title"),
-          syncHint,
-          undefined,
-          () => preloadSettingsPage("data"),
-        )
-      ) : null}
-      <hr className="msep" />
-      {item(
-        t("shell.accountsShortcut"),
-        "key",
-        () => api.openSettings("providers"),
-        needsLoginCount > 0 ? t("shell.accountsNeedsLogin", { n: needsLoginCount }) : undefined,
-        undefined,
-        () => preloadSettingsPage("providers"),
-      )}
-      {item(
-        t("avatar.settings"),
-        "gear",
-        () => api.openSettings("general"),
-        undefined,
-        settingsKbd,
-        () => preloadSettingsPage("general"),
-      )}
-      {hasWebQuickActions ? (
-        <div className="avatar-web-acts">
-          {fullscreen ? (
-            <button
-              type="button"
-              className={`avatar-quick-pill${fullscreen.active ? " is-active" : ""}`}
-              role="menuitem"
-              onClick={() => {
-                close();
-                fullscreen.run();
-              }}
+        ) : null}
+      </section>
+
+      <section className="avm-card avm-nav-card">
+        <button
+          type="button"
+          className="mi avm-nav-row"
+          role="menuitem"
+          onPointerEnter={() => preloadSettingsPage("providers")}
+          onFocus={() => preloadSettingsPage("providers")}
+          onClick={() => {
+            close();
+            api.openSettings("providers");
+          }}
+        >
+          <span className="avm-ic" aria-hidden="true">
+            <Icon name="key" cls="sm" />
+          </span>
+          <span className="grow ell">{t("shell.accountsShortcut")}</span>
+          {needsLoginCount > 0 ? (
+            <span
+              className="avm-att-pill"
+              role="img"
+              aria-label={t("shell.accountsNeedsLogin", { n: needsLoginCount })}
+              data-tip={t("shell.accountsNeedsLogin", { n: needsLoginCount })}
+              title={t("shell.accountsNeedsLogin", { n: needsLoginCount })}
             >
-              <Icon name={fullscreen.icon} cls="xs" />
-              <span className="ell">{fullscreen.label}</span>
-            </button>
+              <i className="avm-att-dot" aria-hidden="true" />
+              <span className="num" aria-hidden="true">
+                {needsLoginCount}
+              </span>
+            </span>
           ) : null}
-          {showInstall ? (
-            <button
-              type="button"
-              className="avatar-quick-pill"
-              role="menuitem"
-              title={installation.state === "insecure" ? t("webApp.httpsRequired") : undefined}
-              onClick={() => {
-                close();
-                if (installation.state === "ready") {
-                  installation.prompt();
-                } else {
-                  api.openSettings("general", "webApp.install");
-                }
-              }}
-            >
-              <Icon name="download" cls="xs" />
-              <span className="ell">{t("webApp.install")}</span>
-              {installation.state === "insecure" ? <span className="avatar-quick-tag">HTTPS</span> : null}
-            </button>
-          ) : null}
+        </button>
+        <button
+          type="button"
+          className="mi avm-nav-row"
+          role="menuitem"
+          onPointerEnter={() => preloadSettingsPage("general")}
+          onFocus={() => preloadSettingsPage("general")}
+          onClick={() => {
+            close();
+            api.openSettings("general");
+          }}
+        >
+          <span className="avm-ic" aria-hidden="true">
+            <Icon name="gear" cls="sm" />
+          </span>
+          <span className="grow ell">{t("avatar.settings")}</span>
+          {settingsKbd && showKbdHints ? <Kbd k={settingsKbd} /> : null}
+        </button>
+        {hasWebQuickActions ? (
+          <>
+            <hr className="avm-sep" />
+            <div className="avatar-web-acts">
+              {fullscreen ? (
+                <button
+                  type="button"
+                  className={`avatar-quick-pill${fullscreen.active ? " is-active" : ""}`}
+                  role="menuitem"
+                  onClick={() => {
+                    close();
+                    fullscreen.run();
+                  }}
+                >
+                  <Icon name={fullscreen.icon} cls="xs" />
+                  <span className="ell">{fullscreen.label}</span>
+                </button>
+              ) : null}
+              {showInstall ? (
+                <button
+                  type="button"
+                  className="avatar-quick-pill"
+                  role="menuitem"
+                  title={installation.state === "insecure" ? t("webApp.httpsRequired") : undefined}
+                  onClick={() => {
+                    close();
+                    if (installation.state === "ready") {
+                      installation.prompt();
+                    } else {
+                      api.openSettings("general", "webApp.install");
+                    }
+                  }}
+                >
+                  <Icon name="download" cls="xs" />
+                  <span className="ell">{t("webApp.install")}</span>
+                  {installation.state === "insecure" ? <span className="avatar-quick-tag">HTTPS</span> : null}
+                </button>
+              ) : null}
+            </div>
+          </>
+        ) : null}
+      </section>
+
+      <section className="avm-card avm-prefs-card">
+        <div className="avm-appearance-head">
+          <div ref={appearanceThumb.trackRef} className="avm-seg" role="toolbar" aria-label={t("appearance.mode")}>
+            <span ref={appearanceThumb.thumbRef} className="avm-seg-thumb" aria-hidden="true" />
+            {AVATAR_APPEARANCES.map(([v, ic, l]) => (
+              <button
+                key={v}
+                ref={appearanceThumb.setItemRef(v)}
+                type="button"
+                className="avm-seg-btn"
+                aria-pressed={prefs.appearance === v}
+                aria-label={t(l)}
+                onClick={(e) => {
+                  triggerHaptic(api.platform, api.ui, "selection");
+                  transitionThemePrefs(api.ui, { appearance: v }, e, {
+                    setWindowAppearance: api.platform.window?.setAppearance,
+                  });
+                }}
+              >
+                <Icon name={ic} cls="xs" />
+                <span className="ell">{t(l)}</span>
+              </button>
+            ))}
+          </div>
+
+          <div className="avm-theme-block">
+            <div className="avm-sub-head">
+              <span className="avm-sub-lbl">{t("appearance.theme")}</span>
+              <span className="avm-sub-val ell">{activePaletteLabel}</span>
+            </div>
+            <span className="dots avm-dots">
+              {PALETTES.map((v) => (
+                <button
+                  key={v}
+                  type="button"
+                  data-tv={v}
+                  aria-pressed={!activeCustomId && activePalette === v}
+                  data-tip={t(`appearance.palette.${v}`)}
+                  aria-label={t(`appearance.palette.${v}`)}
+                  onClick={(e) => {
+                    triggerHaptic(api.platform, api.ui, "selection");
+                    transitionThemePrefs(
+                      api.ui,
+                      {
+                        theme: v,
+                        ...(prefs.darkTheme !== null ? { darkTheme: v } : {}),
+                        customThemeId: null,
+                        darkCustomThemeId: null,
+                      },
+                      e,
+                    );
+                  }}
+                />
+              ))}
+              {prefs.customThemes.slice(0, 4).map((ct) => (
+                <button
+                  key={ct.id}
+                  type="button"
+                  className="dot-custom"
+                  aria-pressed={activeCustomId === ct.id}
+                  data-tip={ct.name}
+                  aria-label={ct.name}
+                  style={{
+                    background: `linear-gradient(135deg, ${ct.light.base} 0 46%, ${ct.dark.accent} 46% 100%)`,
+                  }}
+                  onClick={(e) => {
+                    triggerHaptic(api.platform, api.ui, "selection");
+                    transitionThemePrefs(
+                      api.ui,
+                      { customThemeId: ct.id, ...(prefs.darkTheme !== null ? { darkCustomThemeId: ct.id } : {}) },
+                      e,
+                    );
+                  }}
+                />
+              ))}
+            </span>
+          </div>
         </div>
-      ) : null}
-      <hr className="msep" />
-      <div className="mrow">
-        <span>{t("appearance.mode")}</span>
-        <span className="seg">
-          {(
-            [
-              ["light", "sun", "appearance.light"],
-              ["dark", "moon", "appearance.dark"],
-              ["system", "monitor", "appearance.system"],
-            ] as const
-          ).map(([v, ic, l]) => (
+
+        <hr className="avm-sep" />
+
+        {env.formFactor !== "phone" ? (
+          <div className="avm-ctrl-row">
+            <span className="avm-ic" aria-hidden="true">
+              <Icon name="panelL" cls="sm" />
+            </span>
+            <span className="avm-ctrl-lbl grow ell">{t("avatar.rail")}</span>
             <button
-              key={v}
               type="button"
-              aria-pressed={prefs.appearance === v}
-              data-tip={t(l)}
-              aria-label={t(l)}
-              onClick={(e) => {
+              className="switch"
+              role="switch"
+              aria-checked={prefs.rail.visible}
+              aria-label={t("avatar.rail")}
+              onClick={() => {
                 triggerHaptic(api.platform, api.ui, "selection");
-                transitionThemePrefs(api.ui, { appearance: v }, e, {
-                  setWindowAppearance: api.platform.window?.setAppearance,
-                });
-              }}
-            >
-              <Icon name={ic} cls="sm" />
-            </button>
-          ))}
-        </span>
-      </div>
-      <div className="mrow">
-        <span>{t("appearance.theme")}</span>
-        <span className="dots">
-          {PALETTES.map((v) => (
-            <button
-              key={v}
-              type="button"
-              data-tv={v}
-              aria-pressed={!prefs.customThemeId && prefs.theme === v}
-              data-tip={t(`appearance.palette.${v}`)}
-              aria-label={t(`appearance.palette.${v}`)}
-              onClick={(e) => {
-                triggerHaptic(api.platform, api.ui, "selection");
-                transitionThemePrefs(api.ui, { theme: v, customThemeId: null, darkCustomThemeId: null }, e);
+                setPrefs({ rail: { ...prefs.rail, visible: !prefs.rail.visible } });
               }}
             />
-          ))}
-          {prefs.customThemes.slice(0, 4).map((ct) => (
+          </div>
+        ) : null}
+
+        <button
+          type="button"
+          className="mi avm-nav-row avatar-drill avatar-lang-btn"
+          role="menuitem"
+          aria-label={t("avatar.language")}
+          aria-haspopup="menu"
+          onKeyDown={(e) => {
+            if (e.key === "ArrowRight") {
+              e.preventDefault();
+              e.stopPropagation();
+              openSubview("language");
+            }
+          }}
+          onClick={() => openSubview("language")}
+        >
+          <span className="avm-ic" aria-hidden="true">
+            <Icon name="globe" cls="sm" />
+          </span>
+          <span className="grow ell">{t("avatar.language")}</span>
+          <span className="avm-drill-pill">
+            <span className="ell" lang={resolvedLocale}>
+              {getLocaleMeta(resolvedLocale).autonym}
+            </span>
+            <Icon name="chev" cls="xs mi-more" />
+          </span>
+        </button>
+
+        <button
+          type="button"
+          className="mi avm-nav-row avatar-drill"
+          role="menuitem"
+          aria-label={t("avatar.display")}
+          aria-haspopup="menu"
+          onKeyDown={(e) => {
+            if (e.key === "ArrowRight") {
+              e.preventDefault();
+              e.stopPropagation();
+              openSubview("display");
+            }
+          }}
+          onClick={() => openSubview("display")}
+        >
+          <span className="avm-ic" aria-hidden="true">
+            <Icon name="sliders" cls="sm" />
+          </span>
+          <span className="grow ell">{t("avatar.display")}</span>
+          <span className="avm-drill-pill">
+            <span className="num">{displaySummary}</span>
+            <Icon name="chev" cls="xs mi-more" />
+          </span>
+        </button>
+      </section>
+
+      <div className="avm-footer">
+        <div className="avatar-foot">
+          {showKeys ? (
             <button
-              key={ct.id}
               type="button"
-              className="dot-custom"
-              aria-pressed={prefs.customThemeId === ct.id}
-              data-tip={ct.name}
-              aria-label={ct.name}
-              style={{
-                background: `linear-gradient(135deg, ${ct.light.base} 0 46%, ${ct.dark.accent} 46% 100%)`,
+              className="avatar-foot-btn"
+              role="menuitem"
+              onPointerEnter={() => preloadSettingsPage("keys")}
+              onFocus={() => preloadSettingsPage("keys")}
+              onClick={() => {
+                close();
+                api.openSettings("keys");
               }}
-              onClick={(e) => {
-                triggerHaptic(api.platform, api.ui, "selection");
-                transitionThemePrefs(
-                  api.ui,
-                  { customThemeId: ct.id, ...(prefs.darkTheme !== null ? { darkCustomThemeId: ct.id } : {}) },
-                  e,
-                );
-              }}
-            />
-          ))}
-        </span>
-      </div>
-      {env.formFactor !== "phone" ? (
-        <div className="mrow">
-          <span>{t("avatar.rail")}</span>
-          <button
-            type="button"
-            className="switch"
-            role="switch"
-            aria-checked={prefs.rail.visible}
-            aria-label={t("avatar.rail")}
-            onClick={() => {
-              triggerHaptic(api.platform, api.ui, "selection");
-              setPrefs({ rail: { ...prefs.rail, visible: !prefs.rail.visible } });
-            }}
-          />
-        </div>
-      ) : null}
-      <button
-        type="button"
-        className="mi avatar-drill avatar-lang-btn"
-        role="menuitem"
-        aria-label={t("avatar.language")}
-        aria-haspopup="menu"
-        onKeyDown={(e) => {
-          if (e.key === "ArrowRight") {
-            e.preventDefault();
-            e.stopPropagation();
-            openSubview("language");
-          }
-        }}
-        onClick={() => openSubview("language")}
-      >
-        <Icon name="globe" cls="sm" />
-        <span className="grow ell">{t("avatar.language")}</span>
-        <span className="avatar-lang-val">
-          <span lang={resolvedLocale}>{getLocaleMeta(resolvedLocale).autonym}</span>
-          <Icon name="chev" cls="xs mi-more" />
-        </span>
-      </button>
-      <button
-        type="button"
-        className="mi avatar-drill"
-        role="menuitem"
-        aria-label={t("avatar.display")}
-        aria-haspopup="menu"
-        onKeyDown={(e) => {
-          if (e.key === "ArrowRight") {
-            e.preventDefault();
-            e.stopPropagation();
-            openSubview("display");
-          }
-        }}
-        onClick={() => openSubview("display")}
-      >
-        <Icon name="sliders" cls="sm" />
-        <span className="grow ell">{t("avatar.display")}</span>
-        <span className="avatar-lang-val">
-          <span className="num">{displaySummary}</span>
-          <Icon name="chev" cls="xs mi-more" />
-        </span>
-      </button>
-      <hr className="msep" />
-      <div className="avatar-foot">
-        {showKeys ? (
+            >
+              <Icon name="keyboard" cls="xs" />
+              <span className="ell">{t("avatar.shortcuts")}</span>
+            </button>
+          ) : null}
           <button
             type="button"
             className="avatar-foot-btn"
             role="menuitem"
-            onPointerEnter={() => preloadSettingsPage("keys")}
-            onFocus={() => preloadSettingsPage("keys")}
             onClick={() => {
               close();
-              api.openSettings("keys");
+              api.openOnboarding();
             }}
           >
-            <Icon name="keyboard" cls="xs" />
-            <span className="ell">{t("avatar.shortcuts")}</span>
+            <Icon name="sparkles" cls="xs" />
+            <span className="ell">{t("ob.triggerLabel")}</span>
+          </button>
+          <button
+            type="button"
+            className="avatar-foot-btn"
+            role="menuitem"
+            title={t("about.websiteBadge")}
+            onClick={() => {
+              close();
+              openExternalUrl(ramulusSiteUrl("/", resolvedLocale), api.platform);
+            }}
+          >
+            <Icon name="globe" cls="xs" />
+            <span className="ell">{t("about.websiteCta")}</span>
+          </button>
+        </div>
+        {api.platform.kind === "web" && api.host.client.logoutBrowser ? (
+          <button
+            type="button"
+            className="avatar-foot-btn is-danger avatar-signout"
+            role="menuitem"
+            onClick={() => {
+              close();
+              void api.overlays
+                .confirm({
+                  title: t("browserSessions.signOutSelf"),
+                  body: t("browserSessions.signOutSelfConfirm"),
+                  ok: t("browserSessions.signOutSelf"),
+                  danger: true,
+                })
+                .then(async (ok) => {
+                  if (!ok) return;
+                  await api.host.client.logoutBrowser?.();
+                  if (typeof window !== "undefined") window.location.reload();
+                });
+            }}
+          >
+            <Icon name="lock" cls="xs" />
+            <span className="ell">{t("browserSessions.signOutSelf")}</span>
           </button>
         ) : null}
-        <button
-          type="button"
-          className="avatar-foot-btn"
-          role="menuitem"
-          onClick={() => {
-            close();
-            api.openOnboarding();
-          }}
-        >
-          <Icon name="sparkles" cls="xs" />
-          <span className="ell">{t("ob.triggerLabel")}</span>
-        </button>
-        <button
-          type="button"
-          className="avatar-foot-btn"
-          role="menuitem"
-          title={t("about.websiteBadge")}
-          onClick={() => {
-            close();
-            openExternalUrl(ramulusSiteUrl("/", resolvedLocale), api.platform);
-          }}
-        >
-          <Icon name="globe" cls="xs" />
-          <span className="ell">{t("about.websiteCta")}</span>
-        </button>
       </div>
-      {api.platform.kind === "web" && api.host.client.logoutBrowser ? (
-        <button
-          type="button"
-          className="mi danger avatar-signout"
-          role="menuitem"
-          onClick={() => {
-            close();
-            void api.overlays
-              .confirm({
-                title: t("browserSessions.signOutSelf"),
-                body: t("browserSessions.signOutSelfConfirm"),
-                ok: t("browserSessions.signOutSelf"),
-                danger: true,
-              })
-              .then(async (ok) => {
-                if (!ok) return;
-                await api.host.client.logoutBrowser?.();
-                if (typeof window !== "undefined") window.location.reload();
-              });
-          }}
-        >
-          <Icon name="lock" cls="sm" />
-          <span className="grow ell">{t("browserSessions.signOutSelf")}</span>
-        </button>
-      ) : null}
     </div>
   );
 }

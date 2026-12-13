@@ -1786,11 +1786,20 @@ export function OverlayProvider({ children }: { children: ReactNode }) {
       }
       const pop = [...s].reverse().find((x) => x.kind === "pop");
       if (pop && !e.defaultPrevented && (e.key === "ArrowDown" || e.key === "ArrowUp")) {
+        const active = document.activeElement;
+        if (
+          active instanceof HTMLInputElement ||
+          active instanceof HTMLTextAreaElement ||
+          active instanceof HTMLSelectElement ||
+          (active instanceof HTMLElement && active.isContentEditable)
+        ) {
+          return;
+        }
         const el = document.querySelector(`[data-pop-id="${pop.id}"]`);
         const menuEl = el?.getAttribute("role") === "menu" ? el : el?.querySelector('[role="menu"]');
         if (!menuEl) return;
         const items = [...menuEl.querySelectorAll<HTMLElement>(".mi:not([aria-disabled=true])")];
-        const i = items.indexOf(document.activeElement as HTMLElement);
+        const i = items.indexOf(active as HTMLElement);
         items[(i + (e.key === "ArrowDown" ? 1 : -1) + items.length) % items.length]?.focus();
         e.preventDefault();
       }
