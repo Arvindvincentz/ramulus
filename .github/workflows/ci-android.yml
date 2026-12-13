@@ -1,0 +1,33 @@
+name: Android package
+
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  android:
+    name: Android debug APK
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: "21"
+      - uses: gradle/actions/setup-gradle@v6
+        with:
+          gradle-version: "8.14.3"
+      - uses: android-actions/setup-android@v4
+      - uses: actions/download-artifact@v8
+        with:
+          name: ci-mobile-bundle
+          path: apps/mobile/dist
+      - run: pnpm accept:mobile build --platform android --skip-web-build
+      - run: node scripts/verify-package.mjs android/app/build/outputs/apk/debug/*.apk
+        working-directory: apps/mobile

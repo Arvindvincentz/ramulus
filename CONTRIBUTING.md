@@ -12,7 +12,7 @@ Use a branch in your fork, or a task branch if you have write access. Target `ra
 
 Protect released SDKs, CLI behavior, plugin interfaces, documented configuration, Host and Client interoperability and durable data. Prefer additive changes. Explain any break, affected versions, migration or deprecation plan and recovery path. Test upgrades and mixed versions where relevant. Keep internal refactors and their callers together.
 
-Maintainers review scope, compatibility, security, licenses, tests and documentation. Ask another maintainer familiar with the affected area to review sensitive changes. Record decisions and unresolved risks in the PR. Before approving fork CI, inspect workflow and build-script changes. Never give untrusted code credentials or a privileged runner. Integration follows the merge queue after required checks and thread resolution. Release reviewers separately inspect the main revision, signed candidate and changelog before approving distribution.
+Maintainers review scope, compatibility, security, licenses, tests and documentation. Ask another maintainer familiar with the affected area to review sensitive changes. Record decisions and unresolved risks in the PR. Before approving fork CI, inspect workflow and build-script changes. Never give untrusted code credentials or a privileged runner. Keep the PR up to date with main and resolve review threads before merging. Release reviewers separately inspect the main revision, signed candidate and changelog before approving distribution.
 
 Before writing code, please read:
 - [ARCHITECTURE.md](ARCHITECTURE.md) — runtime path, layering, and package ownership
@@ -41,7 +41,7 @@ pnpm check:licenses   # Verify workspace dependency licenses
 
 For `native/computer/`, use the [Rust checks for the affected crates](docs/en/engineering/verification.md#rust-computer-driver-nativecomputer). Include the [relevant acceptance results](docs/en/engineering/verification.md#acceptance-tiers) and any untested paths in the PR.
 
-Use a short-lived branch per task. Link the affected acceptance evidence in your PR and resolve review threads. Check `CI gate` on the merge candidate before integration, then check the actual main revision. See [scope, queue and recovery](docs/en/engineering/verification.md#what-ci-covers). Release rehearsals and publication follow the separate [release guide](docs/en/engineering/releases.md).
+Use a short-lived branch per task. Open a PR to start CI and link the acceptance evidence. Wait for `CI gate` on the PR merge result. If main advances, update the branch and verify the new revision. After merging, check the main push run. See [CI scope and recovery](docs/en/engineering/verification.md#what-ci-covers). Release rehearsals and publication follow the separate [release guide](docs/en/engineering/releases.md).
 
 ## Key Engineering Standards
 

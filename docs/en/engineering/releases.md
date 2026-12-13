@@ -15,7 +15,7 @@ pnpm release plan beta
 pnpm release plan stable
 ```
 
-The planner checks the single origin push destination, local and remote tags, exact remote SHA and successful [main CI](../../../.github/workflows/require-ci.yml). The latest `ci.yml` push on main must contain one successful `CI gate` for that SHA. PR, merge queue, nightly and manual runs have their own purposes. Resolve pending or failed main checks first.
+The planner checks the single origin push destination, local and remote tags, exact remote SHA and successful [main CI](../../../.github/workflows/require-ci.yml). The latest `ci.yml` push on main must contain one successful `CI gate` for that SHA. PR, nightly and manual runs cannot authorize distribution. Resolve pending or failed main checks first.
 
 Beta increments the open `-beta.N` series numerically. Stable closes that series. After a stable release both start at the next patch. An explicit higher tag such as `v1.4.0-beta.1` selects a different version. Mobile, Host and npm tags have independent version histories. Review the proposed version, changes since the previous release and full history link. Follow the [Desktop checklist](#desktop-checklist) to proceed.
 

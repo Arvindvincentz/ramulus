@@ -15,7 +15,7 @@ pnpm release plan beta
 pnpm release plan stable
 ```
 
-预览命令检查唯一的 origin 推送目标、本地及远端标签、远端提交以及[主干 CI](../../../.github/workflows/require-ci.yml)。该 SHA 在 main 上最近一次推送触发的 `ci.yml` 必须成功，且有且仅有一个成功的 `CI gate`。PR、合并队列、夜间和手动运行各有用途。请先解决等待中或失败的主干检查。
+预览命令检查唯一的 origin 推送目标、本地及远端标签、远端提交以及[主干 CI](../../../.github/workflows/require-ci.yml)。该 SHA 在 main 上最近一次推送触发的 `ci.yml` 必须成功，且有且仅有一个成功的 `CI gate`。PR、夜间和手动运行均不能作为发布凭据。请先解决等待中或失败的主干检查。
 
 测试版按数字递增当前的 `-beta.N` 序号。稳定版结束该测试系列。稳定版发布后，两种频道都从下一个补丁版本开始。可用 `v1.4.0-beta.1` 这样的更高版本显式指定目标。移动端、Host 和 npm 标签各自独立。核对建议版本、上次发布以来的改动及完整历史链接，再按[桌面发版清单](#桌面发版清单)继续。
 

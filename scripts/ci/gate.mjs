@@ -5,7 +5,7 @@ export function verifyGate(plan, results) {
   if (
     !plan ||
     results.check !== "success" ||
-    !["main", "pull_request", "merge_group", "workflow_dispatch", "schedule"].includes(plan.event)
+    !["main", "pull_request", "workflow_dispatch", "schedule"].includes(plan.event)
   ) {
     throw new Error("No successful integration plan");
   }
@@ -15,7 +15,8 @@ export function verifyGate(plan, results) {
     tests: plan.shards.length > 0,
     smoke: plan.smoke,
     rust: plan.rust,
-    native: plan.native,
+    ios: plan.ios,
+    android: plan.android,
   };
   for (const [name, selected] of Object.entries(expected)) {
     if (typeof selected !== "boolean" || results[name] !== (selected ? "success" : "skipped")) {

@@ -9,44 +9,38 @@
 1. **本地开发**时按[本地开发指南](../../../README.zh-CN.md#本地开发)启动项目。修改过程中先跑相关测试文件，想快速检查 lint 规则时用 `pnpm lint`。
 2. **提交前**运行 `pnpm verify:changed`，并按影响范围完成[对应验收](#验收分级)。这条命令包含 `pnpm check`，还会对相关包做类型检查和测试。共享契约或工具链改动范围较大、或 CI 不可用时，在本地运行 `pnpm verify` 检查全工作区。
 3. **检查提交内容**时先看 `git status --short`，只暂存本次改动，再运行 `git diff --cached` 和 `git diff --cached --check`。不要提交本地会话、日志和凭据。
-4. **推送短期任务分支，向 main 提交 PR。** 先核对[分支反馈](https://github.com/ramulus-ai/ramulus/actions/workflows/branch.yml)对应的提交，再查看 PR 预合并结果和队列候选提交的 [CI](https://github.com/ramulus-ai/ramulus/actions/workflows/ci.yml)。记录运行链接和待验收项。合并后，按[发版指南](releases.md)核对新的主干 SHA。
+4. **推送短期任务分支，向 main 提交 PR。** 创建或更新 PR 时会启动 [CI](https://github.com/ramulus-ai/ramulus/actions/workflows/ci.yml)。记录运行链接和待验收项。合并后，按[发版指南](releases.md)核对新的主干 SHA。
 
 ### CI 覆盖范围
 
-开发时尽快反馈，集成时验证一起运行的代码，发布时只认实际交付的提交。分支检查通过、候选合并通过和主干可发布各自需要独立证据。每个任务使用独立分支，多人或多个 Agent 同时写代码时各用独立工作区。作者在自己的分支补充验收证据、修复失败项，解决审查意见后再加入队列。
+每个任务使用独立分支，多人或多个 Agent 同时写代码时各用独立工作区。分支尚未提交 PR 时依靠本地检查。作者在自己的分支补充验收证据、修复失败项。
 
 | 触发时机 | 执行内容与证据 |
 | --- | --- |
-| [推送任务分支](../../../.github/workflows/branch.yml) | 一个 Linux 任务扫描历史，检查工程规范、文档和 CI 契约，运行受影响包的类型检查和较小的测试集。Host 和 Workbench 大型测试留到 PR。新推送取消旧反馈。若面向 main 的开放 PR 已包含这个确切提交，交由 PR 验证。查询失败时继续分支检查。 |
 | [向 main 提交 PR](../../../.github/workflows/ci.yml) | 每次检查历史、格式、架构、许可证、CI 与发布契约、npm 和双语链接。针对预合并结果选择受影响包和下游模块，按需将 Host 和 Workbench 各拆为两片测试，构建受影响的 Linux 资源包，执行相关恢复、Rust 和原生专项检查。新版本取代上次 PR 检查。 |
-| 合并队列 | 在 GitHub 组合出的 `merge_group` 提交上，重新验证整个工作区、三个客户端资源包和相关原生任务。若冲突或失败，由作者修复、推送后重新排队。 |
-| 推送主干 | 在实际合入的提交上执行工作区回归、三端构建、恢复冒烟和适用的原生检查。每个主干提交保留独立记录。主干出错时暂停发布，通过 PR 修复或回退。 |
+| 推送主干 | 在实际合入的提交上执行工作区回归、三端构建、恢复冒烟和适用的 Rust 与原生检查。每个主干提交保留独立记录。主干出错时暂停发布，通过 PR 修复或回退。 |
 | 每日 UTC 19:23（北京时间次日 03:23）或手动触发 CI | 不恢复 Turbo 任务缓存，执行全部工作区测试、三端构建、恢复检查、Rust 与两个移动原生任务。保留依赖缓存。运行摘要列出最慢任务与近期耗时中位数。对夜间发现的问题记录复现步骤、负责人和修复结果。 |
 
-[验证范围计算脚本](../../../scripts/ci/plan.mjs)对分支使用与 `origin/main` 的共同祖先，对 PR 和队列分别使用事件中的基准 SHA。文件重命名同时检查新旧路径。Turbo 选择变更包与下游依赖方。无法确定范围、根目录输入、包清单、共享 Core、测试夹具或内置资源变化时，扩大到整个工作区。只改文档的 PR 仍会绕开任务缓存直接检查链接。例如只改 Web 时执行 Web 测试、Web 构建和 Host/H5 冒烟，修改 Workbench 则还会构建使用它的其他客户端。可运行 `pnpm verify:changed --dry=json` 查看本地任务选择。
+[验证范围计算脚本](../../../scripts/ci/plan.mjs)对 PR 使用基准 SHA，对主干推送使用推送前的提交。文件重命名同时检查新旧路径。Turbo 选择变更包与下游依赖方。共享 Core、包清单、测试夹具、内置资源或未分类的根目录输入变化时，扩大到整个工作区。无法确定差异时运行全部检查。只改文档或 CI 规则测试时，仅运行基础检查和最终门禁。只改 Web 时执行 Web 测试、Web 构建和 Host/H5 冒烟，修改 Workbench 则还会构建使用它的其他客户端。可运行 `pnpm verify:changed --dry=json` 查看本地任务选择。
 
-[Host/H5 冒烟](../../../scripts/accept-env.ts)使用临时数据目录，验证 WebSocket 来源、离线与恢复、重启后工作区数据保留。[Rust CI](../../../.github/workflows/ci-rust.yml)在 Linux 上检查守护进程、源码归档、许可证并执行可移植的回归测试，格式和 Clippy 结果仅供参考。[移动端 CI](../../../.github/workflows/ci-native.yml)先在 iOS 模拟器上启动未签名应用，再构建和检查 Android 调试 APK。iOS 模拟器冷启动最多等待六分钟，安装、启动和关闭都使用启动时返回的同一设备标识。相关原生输入发生变化时提前执行专项任务。PR 检查不接入签名密钥、个人运行器或真实模型凭据。界面渲染、平台行为、外部 Agent、升级与持久化恢复仍按[验收分级](#验收分级)另行验证。
+[Host/H5 冒烟](../../../scripts/accept-env.ts)使用临时数据目录，验证 WebSocket 来源、离线与恢复、重启后工作区数据保留。[Rust CI](../../../.github/workflows/ci-rust.yml)在 Linux 上检查守护进程、源码归档、许可证并执行可移植的回归测试，格式和 Clippy 结果仅供参考。
+
+平台专属改动分别触发 [iOS 模拟器启动](../../../.github/workflows/ci-ios.yml)或 [Android 调试 APK 检查](../../../.github/workflows/ci-android.yml)。共享移动端工具或 Capacitor 配置变化时，两端使用同一份移动端资源包并行验证。iOS 模拟器冷启动最多等待六分钟，安装、启动和关闭都使用启动时返回的同一设备标识。PR 检查不接入签名密钥、个人运行器或真实模型凭据。界面渲染、平台行为、外部 Agent、升级与持久化恢复仍按[验收分级](#验收分级)另行验证。
 
 ### 合并规则与故障恢复
 
-GitHub Actions 的唯一必需检查为 `CI gate`。它在依赖任务结束后，逐项对照计划与结果。缺少证据、取消、失败或意外跳过都会阻止合并。分支反馈无法替代这项检查。[规则集](../../../.github/rulesets/main-ci.json)要求通过 PR、解决审查对话并加入合并队列。默认无需人工批准。授权、存储迁移、工作流和发布相关变更请熟悉该领域的维护者复核。首次贡献者的 fork PR 可能需要维护者先核对工作流和构建脚本，才能运行只读 CI。签名和发布另走[发布审批](releases.md)。队列最多并行验证两组候选结果，每组都要通过，一次最多压缩合并两个 PR。
+[主干规则集](../../../.github/rulesets/main-ci.json)要求通过 PR 合并，分支须同步最新主干、解决审查对话并通过唯一必需的 GitHub Actions 检查 `CI gate`。该检查逐项对照计划与结果，缺少证据、取消、失败或意外跳过都会阻止合并。默认无需人工批准。授权、存储迁移、工作流和发布相关变更请熟悉该领域的维护者复核。首次贡献者的 fork PR 可能需要维护者先核对工作流和构建脚本，才能运行只读 CI。签名和发布另走[发布审批](releases.md)。
 
-[主干规则](https://github.com/ramulus-ai/ramulus/rules/29388277)已启用。日常合并时，先核对 PR 的提交和必需检查，再从 GitHub 选择加入[合并队列](https://github.com/ramulus-ai/ramulus/queue/main)。使用 GitHub CLI 时，在确认有合并权限且审核过该提交后执行以下命令。将 `PR` 设为编号，`SHA` 设为审核过的完整分支提交。
+按[生效的主干规则](https://github.com/ramulus-ai/ramulus/rules/29388277)核对 PR 提交和必需检查。如果主干前进，在 GitHub 更新分支或在本地合并最新主干并重新推送。重新审核新提交并等待检查通过。获准压缩合并后，将 `PR` 设为编号，`SHA` 设为审核过的完整分支提交。
 
 ```sh
 gh pr checks "$PR" --required --watch &&
-  id=$(gh pr view "$PR" --json id --jq .id) &&
-  gh api graphql -f id="$id" -f sha="$SHA" -f query='
-    mutation($id: ID!, $sha: GitObjectID!) {
-      enqueuePullRequest(input: {pullRequestId: $id, expectedHeadOid: $sha}) {
-        mergeQueueEntry { position state }
-      }
-    }'
+  gh pr merge "$PR" --squash --match-head-commit "$SHA"
 ```
 
-若必需检查暂未出现，等 `CI gate` 启动后重试。这条命令直接请求入队，无需开启仓库自动合并。返回的队列位置仅表示入队成功。等队列验证通过并确认 PR 状态为 `MERGED` 后，按最终主干 SHA 查找推送触发的 CI。若 PR 新增提交，先重新审核。日常合并不使用管理员绕过。
+确认 PR 状态为 `MERGED` 后，按最终主干 SHA 查找推送触发的 CI。如果检查一直待定，核对 PR 最新提交、工作流审批、合并冲突和 PR 触发器。基础设施故障可在同一提交重跑。日常合并不使用管理员绕过。
 
-先让工作流在主干上运行成功，再启用规则。管理员在干净的主干提交上用 `node scripts/ci/protect-main.mjs` 预览，首次启用时运行 `node scripts/ci/protect-main.mjs --apply`，用 `gh api repos/{owner}/{repo}/rules/branches/main` 核对生效规则。已有规则保持不变。旧 PR 合并最新主干后重新推送。如果检查一直待定，先核对候选 SHA、工作流审批、合并冲突和 `merge_group` 触发器。基础设施故障可在同一提交重跑。触发器损坏且阻塞所有修复时，管理员可暂时仅停用 **Require tested integration on main**，修复工作流、确认主干通过后重新启用。保留原有历史与发布标签保护。
+首次启用规则前，先让工作流在主干上运行成功。管理员在干净的主干提交上用 `node scripts/ci/protect-main.mjs` 预览，首次启用时运行 `node scripts/ci/protect-main.mjs --apply`。脚本对已有规则集只做展示。修改已有规则时，在 GitHub 审查变更，用 `gh api repos/{owner}/{repo}/rules/branches/main` 核对生效规则。触发器损坏且阻塞所有修复时，管理员可暂时仅停用 **Require tested integration on main**，修复工作流、确认主干通过后重新启用。保留原有历史与发布标签保护。
 
 | 本地专项检查 | 命令 |
 | --- | --- |

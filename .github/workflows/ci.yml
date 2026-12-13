@@ -6,8 +6,6 @@ on:
     - cron: "23 19 * * *"
   pull_request:
     branches: [main]
-  merge_group:
-    types: [checks_requested]
   push:
     branches: [main]
 
@@ -95,8 +93,8 @@ jobs:
           VITE_RAMULUS_WEB_MODE: ${{ matrix.client == 'web' && 'remote' || '' }}
         run: pnpm --filter @ramulus/${{ matrix.client }} build
 
-      - name: Hand off the exact mobile bundle to both native jobs
-        if: matrix.client == 'mobile' && fromJSON(needs.check.outputs.plan).native
+      - name: Share the mobile bundle with the selected native jobs
+        if: matrix.client == 'mobile' && (fromJSON(needs.check.outputs.plan).ios || fromJSON(needs.check.outputs.plan).android)
         uses: actions/upload-artifact@v7
         with:
           name: ci-mobile-bundle
@@ -154,14 +152,19 @@ jobs:
     if: fromJSON(needs.check.outputs.plan).rust
     uses: ./.github/workflows/ci-rust.yml
 
-  native:
+  ios:
     needs: [check, build]
-    if: fromJSON(needs.check.outputs.plan).native
-    uses: ./.github/workflows/ci-native.yml
+    if: fromJSON(needs.check.outputs.plan).ios
+    uses: ./.github/workflows/ci-ios.yml
+
+  android:
+    needs: [check, build]
+    if: fromJSON(needs.check.outputs.plan).android
+    uses: ./.github/workflows/ci-android.yml
 
   gate:
     name: CI gate
-    needs: [check, verify, build, tests, smoke, rust, native]
+    needs: [check, verify, build, tests, smoke, rust, ios, android]
     if: always()
     runs-on: ubuntu-24.04
     timeout-minutes: 5

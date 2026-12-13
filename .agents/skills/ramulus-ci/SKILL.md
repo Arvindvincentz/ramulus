@@ -18,15 +18,15 @@ For outside contributions, push to the contributor's fork and open a PR targetin
 
 ## Match the run to the request
 
-Use a task branch and PR for main. Read [branch feedback](../../../.github/workflows/branch.yml), [integration CI](../../../.github/workflows/ci.yml) and [verification coverage](../../../docs/en/engineering/verification.md#what-ci-covers). The [plan](../../../scripts/ci/plan.mjs) selects Rust and native jobs. Check the summary for required jobs and expected skips. Use the GitHub integration or the authenticated GitHub CLI. For a branch push in this repository, set `branch` to the verified target and `sha` to the full pushed commit.
+Use a task branch and PR for main. Read [integration CI](../../../.github/workflows/ci.yml) and [verification coverage](../../../docs/en/engineering/verification.md#what-ci-covers). A branch push alone has no CI run. Opening or updating a PR to main starts checks on its merge result, including for documentation-only changes. The [planner](../../../scripts/ci/plan.mjs) selects work by impact. Check expected skips and the latest `CI gate` for the reviewed PR head.
 
 ```sh
 repo=ramulus-ai/ramulus
-gh run list --repo "$repo" --branch "$branch" --commit "$sha" --event push \
-  --json databaseId,workflowName,headSha,status,conclusion,url
+gh run list --repo "$repo" --workflow ci.yml --commit "$sha" --event pull_request \
+  --json databaseId,headSha,status,conclusion,url
 ```
 
-Branch feedback can defer to an open PR on the same head. Inspect the PR’s `CI gate` on the merge result, then the queue’s `merge_group` run and finally the actual main push SHA. Only the last supplies distribution evidence. Keep the required check available on PR and queue events, even for docs-only changes. For a run URL, inspect that run directly. Check the event, workflow, SHA and latest attempt before reporting success. An empty result can mean indexing delay, a path filter or lack of access.
+For an authorized merge, follow the [integration policy](../../../docs/en/engineering/verification.md#merge-policy-and-recovery). If main advances, update the PR branch, review the new head and recheck CI. Confirm the merge and inspect the final SHA with `gh run list --repo "$repo" --workflow ci.yml --branch main --commit "$merged_sha" --event push`. Only this run supplies distribution evidence. For a run URL, inspect that run directly. Check the event, workflow, SHA and latest attempt before reporting success. An empty result can indicate indexing delay, a missing PR or lack of access.
 
 ## Diagnose or retry
 

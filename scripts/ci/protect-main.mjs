@@ -36,8 +36,8 @@ if (previous) {
   const local = execFileSync("git", ["rev-parse", "HEAD"], { encoding: "utf8" }).trim();
   if (sha !== local) throw new Error(`Use the deployed main revision ${sha} before enforcing CI.`);
   const workflow = Buffer.from(gh(`contents/.github/workflows/ci.yml?ref=${sha}`).content, "base64").toString();
-  if (!workflow.includes("merge_group:") || !workflow.includes("name: CI gate"))
-    throw new Error("main has no queue gate");
+  if (!/pull_request:\s+branches: \[main\]/.test(workflow) || !workflow.includes("name: CI gate"))
+    throw new Error("main has no pull request gate");
   console.log(requireMainCI(sha, gh));
   console.log(rule);
   if (args[0] === "--apply") {

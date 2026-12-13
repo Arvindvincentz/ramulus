@@ -4,7 +4,12 @@ import { appendFileSync, readFileSync } from "node:fs";
 const clients = ["desktop", "web", "mobile"];
 const large = ["host", "workbench-ui"];
 const rustInputs =
-  /^(native\/computer\/|scripts\/(license-policy\.mjs|linux-driver-source\.sh|licenses\/linux-driver-rebuild\.txt)|\.github\/workflows\/ci(-rust)?\.yml|scripts\/ci\/)/;
+  /^(native\/computer\/|scripts\/(license-policy\.mjs|linux-driver-source\.sh|licenses\/linux-driver-rebuild\.txt)$|\.github\/workflows\/ci(-rust)?\.yml$)/;
+// These inputs have dedicated checks. Shared workflow and planner changes still exercise the workspace.
+const supporting =
+  /^(\.github\/rulesets\/|\.github\/workflows\/ci-(ios|android|rust)\.yml$|scripts\/accept-mobile\.ts$|scripts\/ci\/(.+\.test|protect-main|release|timings)\.mjs$)/;
+const sharedMobile =
+  /^(apps\/mobile\/(scripts\/(?!build-android\.ts$)|capacitor\.config\.|package\.json$)|scripts\/accept-mobile\.ts$)/;
 const docs =
   /^(docs\/|[^/]+\.md$|(?:apps|packages)\/[^/]+\/README(?:\.zh-CN)?\.md$|\.github\/(?:ISSUE_TEMPLATE\/|PULL_REQUEST_TEMPLATE\.md$))/;
 const workspace = /^(apps|packages)\/[^/]+\//;
@@ -26,23 +31,25 @@ export function changes(
 }
 
 export function plan(event, diff, affected) {
-  const quick = event === "branch";
   const nightly = event === "schedule" || event === "workflow_dispatch";
   const files = diff?.files ?? [];
   const unknown = !files.length;
-  const code = files.filter((file) => !docs.test(file));
+  const code = files.filter((file) => !docs.test(file) && !supporting.test(file));
   const rust = nightly || unknown || files.some((file) => rustInputs.test(file));
-  const mobile =
-    nightly ||
-    files.some((file) =>
-      /^apps\/mobile\/(ios\/|android\/|scripts\/|capacitor\.config\.|package\.json)|^\.github\/workflows\/ci-native\.yml|^scripts\/accept-mobile\.ts/.test(
-        file,
-      ),
+  const both = nightly || unknown || files.some((file) => sharedMobile.test(file));
+  const ios =
+    both || files.some((file) => file.startsWith("apps/mobile/ios/") || file === ".github/workflows/ci-ios.yml");
+  const android =
+    both ||
+    files.some(
+      (file) =>
+        file.startsWith("apps/mobile/android/") ||
+        file === "apps/mobile/scripts/build-android.ts" ||
+        file === ".github/workflows/ci-android.yml",
     );
   let full =
     nightly ||
     event === "main" ||
-    event === "merge_group" ||
     unknown ||
     code.some(
       (file) =>
@@ -65,21 +72,19 @@ export function plan(event, diff, affected) {
     base: full ? "" : diff.commit,
     scope: full ? "full" : verify ? "affected" : "supporting files",
     verify,
-    builds: quick ? [] : clients.filter(includes),
-    shards: quick ? [] : large.filter(includes),
-    smoke: !quick && ["host", "cli", "web"].some(includes),
-    rust: !quick && rust,
-    native: !quick && mobile,
+    builds: clients.filter((name) => includes(name) || (name === "mobile" && (ios || android))),
+    shards: large.filter(includes),
+    smoke: ["host", "cli", "web"].some(includes),
+    rust,
+    ios,
+    android,
     cold: nightly,
   };
 }
 
 export function eventScope(event, ref, payload) {
-  if (event === "push") {
-    return ref === "refs/heads/main" ? ["main", payload.before] : ["branch", "origin/main"];
-  }
+  if (event === "push" && ref === "refs/heads/main") return ["main", payload.before];
   if (event === "pull_request") return [event, payload.pull_request.base.sha];
-  if (event === "merge_group") return [event, payload.merge_group.base_sha];
   if (event === "workflow_dispatch" || event === "schedule") return [event, null];
   throw new Error(`Unexpected CI event: ${event}`);
 }
@@ -95,11 +100,5 @@ if (import.meta.main) {
     return JSON.parse(raw).packages;
   });
   console.log(scope);
-  if (event === "branch" && scope.verify) {
-    const filters = scope.base ? [`--filter=...[${scope.base}]`] : [];
-    const run = (args) => execFileSync("pnpm", ["exec", "turbo", "run", ...args, ...filters], { stdio: "inherit" });
-    run(["typecheck"]);
-    run(["test", ...large.map((name) => `--filter=!@ramulus/${name}`)]);
-  }
   appendFileSync(GITHUB_OUTPUT, `plan=${JSON.stringify(scope)}\n`);
 }

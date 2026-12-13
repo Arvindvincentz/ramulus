@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import test from "node:test";
 import { verifyGate } from "./gate.mjs";
 import { changes, eventScope, plan } from "./plan.mjs";
@@ -11,9 +11,10 @@ const scope = (file, ...affected) => plan("pull_request", diff(file), () => affe
 
 test("selects the event's real comparison, never the last commit of a multi-commit PR", () => {
   assert.deepEqual(eventScope("push", "refs/heads/main", { before: sha }), ["main", sha]);
-  assert.deepEqual(eventScope("push", "refs/heads/feat/foo", {}), ["branch", "origin/main"]);
+  assert.throws(() => eventScope("push", "refs/heads/feat/foo", {}));
   assert.deepEqual(eventScope("pull_request", "", { pull_request: { base: { sha } } }), ["pull_request", sha]);
-  assert.deepEqual(eventScope("merge_group", "", { merge_group: { base_sha: sha } }), ["merge_group", sha]);
+  assert.deepEqual(eventScope("schedule", "", {}), ["schedule", null]);
+  assert.deepEqual(eventScope("workflow_dispatch", "", {}), ["workflow_dispatch", null]);
   assert.throws(() => eventScope("pull_request_target", "", {}));
 });
 
@@ -56,7 +57,7 @@ test("a documentation PR still runs policy checks but schedules no client or nat
   assert.equal(p.verify, false);
   assert.deepEqual(p.builds, []);
   assert.deepEqual(p.shards, []);
-  assert.equal(p.rust || p.smoke || p.native, false);
+  assert.equal(p.rust || p.smoke || p.ios || p.android, false);
 });
 
 test("affected consumers drive the build, sharding and smoke selections", () => {
@@ -68,23 +69,59 @@ test("affected consumers drive the build, sharding and smoke selections", () => 
   const shared = scope("packages/workbench-ui/src/x.css", "workbench-ui", "mobile", "desktop", "web");
   assert.deepEqual(shared.shards, ["workbench-ui"]);
   assert.deepEqual(shared.builds, ["desktop", "web", "mobile"]);
-  assert.equal(shared.native, false);
-  assert.equal(scope("apps/mobile/ios/App/Info.plist", "mobile").native, true);
+  assert.equal(shared.ios || shared.android, false);
   assert.equal(scope("native/computer/crates/a/Cargo.toml").rust, true);
   assert.equal(scope("scripts/license-policy.mjs").rust, true);
-  const quick = plan("branch", diff("packages/core/x.ts"));
-  assert.equal(quick.verify, true);
-  assert.deepEqual(quick.shards, []);
-  assert.deepEqual(quick.builds, []);
-  assert.equal(quick.smoke, false);
 });
 
-test("merge group and main always run workspace regression, nightly and manual are cold and native", () => {
-  for (const event of ["merge_group", "main", "schedule", "workflow_dispatch"]) {
+test("policy and platform checks do not force unrelated workspace or Rust jobs", () => {
+  const policy = diff("scripts/ci/ci.test.mjs", ".github/rulesets/main-ci.json", "scripts/ci/protect-main.mjs");
+  assert.deepEqual(plan("pull_request", policy), scope("README.md"));
+  const driver = scope(".github/workflows/ci-rust.yml");
+  assert.ok(driver.rust && !driver.verify && !driver.ios && !driver.android);
+  const mixed = plan(
+    "pull_request",
+    diff(...policy.files, "apps/web/src/main.ts", ".github/workflows/ci-ios.yml"),
+    () => ["@ramulus/web"],
+  );
+  assert.deepEqual(mixed.builds, ["web", "mobile"]);
+  assert.ok(mixed.verify && mixed.smoke && mixed.ios && !mixed.android && !mixed.rust);
+  assert.equal(scope("scripts/ci/plan.mjs").scope, "full");
+});
+
+test("platform inputs select independent native jobs and always produce their bundle", () => {
+  for (const [input, ios, android] of [
+    ["apps/mobile/ios/App/Info.plist", true, false],
+    [".github/workflows/ci-ios.yml", true, false],
+    ["apps/mobile/android/gradle.properties", false, true],
+    ["apps/mobile/scripts/build-android.ts", false, true],
+    [".github/workflows/ci-android.yml", false, true],
+    ["apps/mobile/scripts/verify-package.mjs", true, true],
+    ["apps/mobile/capacitor.config.ts", true, true],
+    ["scripts/accept-mobile.ts", true, true],
+  ]) {
+    const p = scope(input, "mobile");
+    assert.deepEqual([p.ios, p.android, p.rust], [ios, android, false], input);
+    assert.deepEqual(p.builds, ["mobile"], input);
+  }
+  for (const change of [
+    null,
+    diff(),
+    diff("apps/mobile/package.json"),
+    diff("apps/mobile/ios/a", "apps/mobile/android/b"),
+  ]) {
+    const p = plan("pull_request", change, () => ["@ramulus/mobile"]);
+    assert.ok(p.ios && p.android && p.builds.includes("mobile"));
+  }
+});
+
+test("main keeps full workspace coverage, nightly and manual are cold and native", () => {
+  for (const event of ["main", "schedule", "workflow_dispatch"]) {
     const p = plan(event, diff("README.md"));
     assert.equal(p.scope, "full");
     assert.equal(p.cold, ["schedule", "workflow_dispatch"].includes(event));
-    assert.equal(p.native, p.cold);
+    assert.equal(p.ios, p.cold);
+    assert.equal(p.android, p.cold);
     assert.equal(p.rust, p.cold);
   }
 });
@@ -96,7 +133,8 @@ const passed = {
   tests: "success",
   smoke: "success",
   rust: "success",
-  native: "success",
+  ios: "success",
+  android: "success",
 };
 test("gate rejects missing, failed, cancelled or unexpectedly skipped work", () => {
   const all = plan("schedule", null);
@@ -110,7 +148,12 @@ test("gate rejects missing, failed, cancelled or unexpectedly skipped work", () 
     Object.keys(passed).map((name) => [name, name === "check" ? "success" : "skipped"]),
   );
   verifyGate(scope("README.md"), skipped);
-  assert.throws(() => verifyGate(plan("branch", diff("README.md")), skipped));
+  assert.throws(() => verifyGate({ ...all, event: "branch" }, passed));
+  const iosOnly = scope(".github/workflows/ci-ios.yml");
+  const selected = { ...skipped, build: "success", ios: "success" };
+  verifyGate(iosOnly, selected);
+  assert.throws(() => verifyGate(iosOnly, { ...selected, ios: "skipped" }));
+  assert.throws(() => verifyGate(iosOnly, { ...selected, android: "success" }));
   assert.throws(() => verifyGate(null, passed));
 });
 
@@ -170,7 +213,7 @@ test("npm staging verifies the annotated tag's commit independently of dispatch 
   assert.throws(() => npmRevision("../main", () => null));
 });
 
-test("the main ruleset pins the single gate to GitHub Actions and requires the queue", () => {
+test("main requires an up-to-date PR, resolved reviews and the GitHub Actions gate", () => {
   const ruleset = JSON.parse(readFileSync(new URL("../../.github/rulesets/main-ci.json", import.meta.url), "utf8"));
   assert.deepEqual(ruleset.conditions.ref_name, { include: ["refs/heads/main"], exclude: [] });
   assert.deepEqual(ruleset.bypass_actors, []);
@@ -179,35 +222,41 @@ test("the main ruleset pins the single gate to GitHub Actions and requires the q
     { context: "CI gate", integration_id: 15368 },
   ]);
   assert.equal(rules.pull_request.required_review_thread_resolution, true);
-  assert.equal(rules.merge_queue.grouping_strategy, "ALLGREEN");
+  assert.equal(rules.required_status_checks.strict_required_status_checks_policy, true);
+  assert.deepEqual(Object.keys(rules).sort(), ["pull_request", "required_status_checks"]);
 });
 
 test("native jobs consume one shared mobile build and have no release credentials", () => {
-  const native = readFileSync(new URL("../../.github/workflows/ci-native.yml", import.meta.url), "utf8");
-  assert.match(native, /boot --platform ios --headless --timeout 6m --json/);
+  const ios = readFileSync(new URL("../../.github/workflows/ci-ios.yml", import.meta.url), "utf8");
+  assert.match(ios, /boot --platform ios --headless --timeout 6m --json/);
   for (const command of ["install", "launch", "shutdown"]) {
-    assert.ok(native.includes(`accept:mobile ${command} --platform ios --device "$SIMULATOR_UDID"`));
+    assert.ok(ios.includes(`accept:mobile ${command} --platform ios --device "$SIMULATOR_UDID"`));
   }
-  assert.equal(native.match(/--skip-web-build/g).length, 2);
-  assert.equal(native.match(/name: ci-mobile-bundle/g).length, 2);
-  assert.doesNotMatch(native, /secrets\.|id-token:\s*write/);
-  for (const input of [
-    "apps/mobile/ios/App/Info.plist",
-    "apps/mobile/android/gradle.properties",
-    "scripts/accept-mobile.ts",
-  ]) {
-    const p = scope(input, "mobile");
-    assert.ok(p.native && p.builds.includes("mobile"));
+  const ci = readFileSync(new URL("../../.github/workflows/ci.yml", import.meta.url), "utf8");
+  for (const platform of ["ios", "android"]) {
+    const native = readFileSync(new URL(`../../.github/workflows/ci-${platform}.yml`, import.meta.url), "utf8");
+    assert.match(native, /--skip-web-build/);
+    assert.match(native, /name: ci-mobile-bundle/);
+    assert.ok(
+      ci.includes(
+        `  ${platform}:\n    needs: [check, build]\n    if: fromJSON(needs.check.outputs.plan).${platform}\n    uses: ./.github/workflows/ci-${platform}.yml`,
+      ),
+    );
   }
 });
 
 test("the required check has no paths filter, and release jobs depend on verified evidence", () => {
   const read = (name) => readFileSync(new URL(`../../.github/workflows/${name}.yml`, import.meta.url), "utf8");
   const ci = read("ci");
-  assert.match(ci, /merge_group:\s+types: \[checks_requested\]/);
+  assert.match(ci, /pull_request:\s+branches: \[main\]/);
+  assert.match(ci, /push:\s+branches: \[main\]/);
+  assert.doesNotMatch(ci, /merge_group:/);
   assert.doesNotMatch(ci, /paths(-ignore)?:/);
-  assert.match(ci, /name: CI gate\s+needs: \[check, verify, build, tests, smoke, rust, native\]\s+if: always\(\)/);
-  assert.doesNotMatch(read("branch"), /name: CI gate/);
+  assert.match(
+    ci,
+    /name: CI gate\s+needs: \[check, verify, build, tests, smoke, rust, ios, android\]\s+if: always\(\)/,
+  );
+  assert.equal(existsSync(new URL("../../.github/workflows/branch.yml", import.meta.url)), false);
   for (const [file, job] of [
     ["release-desktop", "preflight"],
     ["release-mobile", "web-bundle"],

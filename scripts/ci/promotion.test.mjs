@@ -230,6 +230,6 @@ test("release workflows keep fork CI, signing and individual publication destina
   assert.match(mobile, /environment: testflight/);
   assert.match(read("npm-stage"), /environment: npm-staging/);
   assert.match(read("release-handoff"), /inputs.target }}-handoff/);
-  for (const file of ["ci", "branch", "ci-native", "ci-rust"])
+  for (const file of ["ci", "ci-ios", "ci-android", "ci-rust"])
     assert.doesNotMatch(read(file), /pull_request_target|secrets\.|id-token: write|contents: write/);
 });
