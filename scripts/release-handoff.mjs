@@ -6,12 +6,13 @@ import { approved, checkRelease, ensureTag, requireApproval } from "./promote.mj
 import { stage } from "./release.mjs";
 import { hash } from "./release-assets.mjs";
 import { api, repository } from "./release-candidate.mjs";
+import { isPublishable } from "./release-signing.mjs";
 import { releaseVersion } from "./release-version.mjs";
 
 export function checkOrigin(tag, info, digest, request = api) {
   releaseVersion(tag);
-  if (info.tag !== tag || !info.signed || !info.publishable || !/^\d+$/.test(info.runId))
-    throw new Error("Expected a signed release candidate");
+  if (info.tag !== tag || !isPublishable(info) || !/^\d+$/.test(info.runId))
+    throw new Error("Expected a publishable release candidate");
   const run = request(`actions/runs/${info.runId}`);
   if (
     run.path !== ".github/workflows/release-desktop.yml" ||

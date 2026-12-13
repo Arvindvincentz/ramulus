@@ -10,6 +10,7 @@ import { checkDownloads, checkManifests, openCandidate, seal } from "../release-
 import { candidate, repository, verifySource } from "../release-candidate.mjs";
 import { checkEnvironment } from "../release-environments.mjs";
 import { checkOrigin } from "../release-handoff.mjs";
+import { isPublishable, signingPlan } from "../release-signing.mjs";
 import { selectVersion } from "../release-version.mjs";
 
 const revision = "e".repeat(40);
@@ -27,6 +28,47 @@ const env = {
   GITHUB_RUN_ID: "37",
 };
 const reviews = [{ state: "approved", user: { type: "User" }, environments: [{ name: "desktop-release" }] }];
+
+test("candidates require Mac signing and use Windows signing when configured or explicitly required", () => {
+  const mac = { OPERATION: "candidate", MAC_CONFIGURED: "true" };
+  const both = {
+    ...mac,
+    WIN_CERT_CONFIGURED: "true",
+    WIN_PASSWORD_CONFIGURED: "true",
+    WIN_SIGNER_SHA256: "ab".repeat(32),
+  };
+  assert.deepEqual(signingPlan(mac), { mac: true, win: false });
+  assert.deepEqual(signingPlan(both), { mac: true, win: true });
+  assert.throws(() => signingPlan({ ...both, MAC_CONFIGURED: "false" }), /APPLE_TEAM_ID/);
+  assert.throws(() => signingPlan({ ...mac, REQUIRE_SIGNING: "true" }), /WIN_CSC_LINK/);
+  for (const missing of ["WIN_CERT_CONFIGURED", "WIN_PASSWORD_CONFIGURED", "WIN_SIGNER_SHA256"])
+    assert.throws(() => signingPlan({ ...both, [missing]: "" }), /WIN_SIGNER_SHA256/);
+  assert.throws(() => signingPlan({ ...both, WIN_SIGNER_SHA256: "x".repeat(64) }), /WIN_SIGNER_SHA256/);
+
+  const rehearsal = { ...both, OPERATION: "rehearsal" };
+  assert.deepEqual(signingPlan(rehearsal), { mac: false, win: false });
+  assert.deepEqual(signingPlan({ ...rehearsal, SIGN_MACOS: "true" }), { mac: true, win: false });
+  assert.deepEqual(signingPlan({ ...rehearsal, REQUIRE_SIGNING: "true" }), { mac: true, win: true });
+  assert.throws(() => signingPlan({ ...mac, OPERATION: "rehearsal", REQUIRE_SIGNING: "true" }), /WIN_CSC_LINK/);
+});
+
+test("only publishable candidates with verified Mac apps and consistent signing records can advance", () => {
+  assert.ok(isPublishable(info), "legacy dual-signed release");
+  assert.ok(!isPublishable({ ...info, signed: false }));
+  for (const win of [false, true]) {
+    const record = { ...info, signed: win, signing: { mac: true, win } };
+    assert.ok(isPublishable(record));
+    for (const patch of [
+      { publishable: false },
+      { signed: !win },
+      { signing: { mac: false, win } },
+      { signing: { mac: true } },
+      { signing: { mac: true, win: String(win) } },
+      { signing: null },
+    ])
+      assert.ok(!isPublishable({ ...record, ...patch }));
+  }
+});
 
 test("version selection follows numeric beta order, closes an open beta and starts the next patch", () => {
   const tags = ["npm-v2.0.0", "host-v3.0.0", "mobile-v2.0.0", "v1.2.0-beta.10", "v1.2.0-beta.9", "v1.1.9"];
@@ -108,9 +150,36 @@ test("candidate assembly binds the planned version, summary, updater hashes and 
   writeFileSync(extra, "unexpected");
   await assert.rejects(seal(root, dir, info, info.notes), /Unexpected installer/);
   rmSync(extra);
-  const digest = await seal(root, dir, info, info.notes);
-  const expected = { ...info, digest };
+  const promote = fileURLToPath(new URL("../promote.mjs", import.meta.url));
+  const githubOutput = join(root, "output");
+  const githubSummary = join(root, "summary");
+  const sha = execFileSync("git", ["rev-parse", "HEAD"], { encoding: "utf8" }).trim();
+  const sealCandidate = (signing) =>
+    execFileSync(process.execPath, [promote, "seal", root, dir], {
+      stdio: "pipe",
+      env: {
+        ...env,
+        PATH: process.env.PATH,
+        GITHUB_SHA: sha,
+        GITHUB_OUTPUT: githubOutput,
+        GITHUB_STEP_SUMMARY: githubSummary,
+        OPERATION: "candidate",
+        INPUT_CHANNEL: info.channel,
+        RAMULUS_CANDIDATE_TAG: info.tag,
+        CANDIDATE_SUMMARY: info.summary,
+        SIGNING: JSON.stringify(signing),
+      },
+    });
+  assert.throws(() => sealCandidate({ mac: false, win: true }), /Missing Mac signing/);
+  assert.throws(() => sealCandidate({ mac: true }), /Invalid signing plan/);
+  sealCandidate({ mac: true, win: false });
+  const digest = readFileSync(githubOutput, "utf8").trim().split("=")[1];
+  const expected = { ...info, revision: sha, digest };
   const record = await openCandidate(root, expected);
+  assert.deepEqual(record.signing, { mac: true, win: false });
+  assert.equal(record.signed, false);
+  assert.match(record.notes, /Windows installer unsigned/);
+  assert.match(readFileSync(githubSummary, "utf8"), /macOS apps signed and notarized/);
   const read = (name) => JSON.parse(readFileSync(join(dir, name), "utf8"));
   assert.equal(read("beta.yml").ramulusSummary, "Correct reconnect");
   assert.throws(() => checkManifests(record.files, (name) => ({ ...read(name), ramulusSummary: "different" }), info));
@@ -127,19 +196,24 @@ test("candidate assembly binds the planned version, summary, updater hashes and 
   mkdirSync(downloads);
   copyFileSync(join(dir, "candidate.json"), join(downloads, "candidate.json"));
   for (const file of record.files) copyFileSync(join(root, file.path), join(downloads, file.name));
-  assert.equal((await checkDownloads(downloads, digest)).revision, revision);
+  assert.equal((await checkDownloads(downloads, digest)).revision, sha);
   writeFileSync(join(downloads, "beta.yml"), "changed");
   await assert.rejects(checkDownloads(downloads, digest), /Bad download/);
   writeFileSync(join(root, record.files[0].path), "changed");
   await assert.rejects(openCandidate(root, expected), /Changed candidate/);
   writeFileSync(join(dir, "candidate.json"), JSON.stringify({ ...record, publishable: false }));
   const { hash } = await import("../release-assets.mjs");
-  await assert.rejects(openCandidate(root, { ...info, digest: hash(join(dir, "candidate.json")) }), /Rehearsal/);
+  await assert.rejects(openCandidate(root, { ...expected, digest: hash(join(dir, "candidate.json")) }), /Rehearsal/);
 });
 
 test("a partial draft resumes only for the same approved tag and matching assets", () => {
   const digest = "d".repeat(64);
-  const record = { ...info, files: [{ name: "app.zip", sha256: "abc", path: "ramulus-platform/app.zip" }] };
+  const record = {
+    ...info,
+    signing: { mac: true, win: false },
+    signed: false,
+    files: [{ name: "app.zip", sha256: "abc", path: "ramulus-platform/app.zip" }],
+  };
   let tag, ref, draft;
   const run = {
     path: ".github/workflows/ci.yml",
@@ -213,7 +287,8 @@ test("a partial draft resumes only for the same approved tag and matching assets
   });
   assert.deepEqual(draft, before);
   checkOrigin(info.tag, record, digest, request);
-  assert.throws(() => checkOrigin(info.tag, { ...record, signed: false }, digest, request));
+  assert.throws(() => checkOrigin(info.tag, { ...record, signing: { mac: false, win: false } }, digest, request));
+  assert.throws(() => checkOrigin(info.tag, { ...record, publishable: false }, digest, request));
 });
 
 test("only unsigned Desktop rehearsals trade optimization for packaging speed", () => {
@@ -230,8 +305,12 @@ test("only unsigned Desktop rehearsals trade optimization for packaging speed", 
   assert.equal(fastPaths.length, 2);
   assert.match(fastPaths[0].split("fi\n")[0], /CARGO_PROFILE_RELEASE_LTO=off/);
   assert.match(fastPaths[1].split("fi\n")[0], /ELECTRON_BUILDER_COMPRESSION_LEVEL=1/);
-  assert.match(workflow, /REQUIRE_SIGNING: \$\{\{ inputs.operation == 'candidate' \|\|/);
-  assert.match(workflow, /Verify release signatures in packaged artifacts\s+if: .*inputs.operation == 'candidate'/);
+  const preflight = workflow.split("  preflight:\n")[1].split("  web:\n")[0];
+  assert.match(
+    preflight,
+    /actions\/checkout@v\d+\n +with:[\s\S]*actions\/setup-node@v\d+\n +with:[\s\S]*node scripts\/release-signing.mjs/,
+  );
+  assert.match(workflow, /if: matrix.platform == 'win' && env.REQUIRE_SIGNING != 'true'/);
   assert.match(workflow, /desktop-clients\.mjs stage[\s\S]*VITE_RAMULUS_WEB_MODE: remote/);
   assert.match(workflow, /pattern: desktop-clients-\$\{\{ github\.run_attempt \}\}/);
 });
@@ -241,6 +320,13 @@ test("release workflows keep fork CI, signing and individual publication destina
   const desktop = read("release-desktop");
   assert.doesNotMatch(desktop, /^ {2}push:/m);
   assert.match(desktop, /default: rehearsal/);
+  assert.match(desktop, /REQUIRE_SIGNING: .*fromJSON\(needs.preflight.outputs.signing\)\[matrix.platform\]/);
+  assert.match(desktop, /WIN_CSC_LINK: .*matrix.platform == 'win' && env.REQUIRE_SIGNING == 'true'/);
+  assert.match(
+    desktop,
+    /Verify release signatures in packaged artifacts\n +if: fromJSON\(needs.preflight.outputs.signing\)\[matrix.platform\]/,
+  );
+  assert.match(desktop, /^ +SIGNING: .*needs.preflight.outputs.signing/m);
   assert.match(desktop, /if: inputs.operation == 'candidate'.*\n {4}environment: desktop-release/);
   assert.equal(desktop.match(/contents: write/g).length, 1);
   assert.doesNotMatch(desktop.split("  publish:\n")[1], /install|electron-builder|--clobber/);

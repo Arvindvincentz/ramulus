@@ -230,7 +230,7 @@ test("macOS checks the DMG signature, ticket and Gatekeeper before mounting, the
   assert.throws(verify, /APPLE_TEAM_ID/);
 });
 
-test("Windows requires valid Authenticode signatures from the approved certificate on the installer and app", (t) => {
+test("signed Windows builds require the approved Authenticode certificate on both installer and app", (t) => {
   const target = { ...desktopArtifacts(t, "win", "x64", ["exe"]), winSignerSha256: "ab".repeat(32) };
   const valid = { status: "Valid", type: "Authenticode", sha256: "AB".repeat(32) };
   const other = { ...valid, sha256: "CD".repeat(32) };

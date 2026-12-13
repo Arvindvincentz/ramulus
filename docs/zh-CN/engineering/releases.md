@@ -50,7 +50,7 @@ pnpm release stage v1.4.0-beta.1 ../release-v1.4.0-beta.1
 | --- | --- | --- |
 | 预览 | 在 main 运行 [Release Desktop + Web](../../../.github/workflows/release-desktop.yml)，设置 `operation=plan` 和 `channel=beta` 或 `stable` | 只生成版本、提交和变更说明 |
 | 演练 | 在分支运行默认的 `operation=rehearsal` | 使用 `0.0.0` 或 `0.0.0-beta.0`，保留产物 14 天 |
-| 桌面测试版或稳定版 | 在 main 使用 `operation=candidate` 和已审核的频道 | 先构建签名候选包，再经 `desktop-release` 审批。测试版不设为 Latest，稳定版设为 Latest |
+| 桌面测试版或稳定版 | 在 main 使用 `operation=candidate` 和已审核的频道 | Mac 必须签名和公证，Windows 可选签名，之后由 `desktop-release` 审批。测试版不设为 Latest，稳定版设为 Latest |
 | 托管 Web | 使用上游主分支成功构建的 Web 产物，检查隔离预览 | 只有人工批准的发布才会更新 `ramulus.app` |
 | 独立 Web | 按下文构建并部署完整站点 | 浏览器通过等待激活的服务工作线程更新 |
 | [移动端](../../../.github/workflows/release-mobile.yml) | 手动触发或推送 `mobile-v*` | 标签构建不签名。TestFlight 需单独手动申请并审批 |
@@ -66,7 +66,7 @@ pnpm release stage v1.4.0-beta.1 ../release-v1.4.0-beta.1
 gh workflow run release-desktop.yml --ref main -f operation=rehearsal -f channel=beta
 ```
 
-两个签名选项都关闭时无需提供签名凭据。先检查四组原生打包和 Web 构建结果，再下载 `ramulus-manifests`。只读汇总任务会比对 Web 回执和 Linux 驱动源码的提交，确认 Mac 两种架构、Windows 安装程序和 Linux 三种格式齐全，再生成三份更新清单。如需复核，将每个产物解压到与其同名的目录，在这些目录的上一级执行 `sha256sum -c ramulus-manifests/SHA256SUMS`。演练文件仅供检查。只有签名候选包才会进入独立审批任务。
+两个签名选项都关闭时无需提供签名凭据。先检查四组原生打包和 Web 构建结果，再下载 `ramulus-manifests`。只读汇总任务会比对 Web 回执和 Linux 驱动源码的提交，确认 Mac 两种架构、Windows 安装程序和 Linux 三种格式齐全，再生成三份更新清单。如需复核，将每个产物解压到与其同名的目录，在这些目录的上一级执行 `sha256sum -c ramulus-manifests/SHA256SUMS`。演练文件仅供检查。只有 Mac 应用通过签名与公证的候选包才会进入独立审批任务。
 
 无签名演练保留所有安装包格式。Computer 驱动使用独立的 Rust 缓存，优化级别为 1，使用 16 个代码生成单元，关闭链接时优化。Mac ZIP、Windows 安装程序及 Linux DEB 和 RPM 使用更快的压缩设置。请用签名候选包衡量运行性能和下载大小。候选包和专门的签名演练都使用正常发布配置。
 
@@ -76,7 +76,7 @@ gh workflow run release-desktop.yml --ref main -f operation=rehearsal -f channel
 
 Windows 无签名演练会在临时构建机上确认安装器和应用都未签名，为当前用户安装应用，用安装后的 Electron 可执行文件重复原生检查，再卸载应用。静默测试不覆盖交互式安装界面和 SmartScreen 提示。
 
-需要签名时，工作流在构建前检查所需配置是否齐全，以及 Windows 证书指纹格式是否正确。实际签名和公证由打包任务验证。测试版和稳定版候选包都要求 Mac 和 Windows 签名。
+测试版和稳定版候选包都要求 Mac 应用签名和公证。Windows 三项配置全部留空时，工作流生成无签名的安装程序。配置齐全时，候选包会自动启用 Windows 签名。配置不全、指纹格式错误或验签失败都会中止流程。勾选 `require_signing` 后，两个平台都必须签名，缺少 Windows 凭据时也会中止。
 
 ### Apple 签名演练
 
@@ -127,11 +127,11 @@ Web 和移动端构建会在 `dist/legal/` 写入根许可、品牌条款、第�
 ## 桌面发版清单
 
 1. 核对仓库、提交及版本。使用项目指定的 Node 和 pnpm，运行 `pnpm install --frozen-lockfile`，完成[对应范围的验收](verification.md)。下方示例版本须换为高于目标用户当前版本、未使用过的版本。数字段禁止前导零。
-2. 核对 [Release Desktop + Web](../../../.github/workflows/release-desktop.yml) 的发布权限与密钥。发布任务需要 `contents: write`。macOS 需要 `CSC_LINK`、`CSC_KEY_PASSWORD`、`APPLE_ID`、`APPLE_APP_SPECIFIC_PASSWORD` 和 `APPLE_TEAM_ID`，Windows 需要 `WIN_CSC_LINK` 和 `WIN_CSC_KEY_PASSWORD`。签名密钥放在 `release-signing` 环境。正常发布只在构建候选包时签名一次。测试签名配置变更或排查故障时，可单独做[签名演练](#apple-签名演练)。
+2. 核对 [Release Desktop + Web](../../../.github/workflows/release-desktop.yml) 的发布权限与密钥。发布任务需要 `contents: write`。macOS 需要 `CSC_LINK`、`CSC_KEY_PASSWORD`、`APPLE_ID`、`APPLE_APP_SPECIFIC_PASSWORD` 和 `APPLE_TEAM_ID`。签名密钥放在 `release-signing` 环境。正常发布只在构建候选包时签名一次。测试签名配置变更或排查故障时，可单独做[签名演练](#apple-签名演练)。
 
-   将 Actions 仓库变量 `WIN_SIGNER_SHA256` 设为已核准的 Windows 签名终端证书的 [SHA-256 指纹](https://learn.microsoft.com/dotnet/api/system.security.cryptography.x509certificates.x509certificate.getcerthashstring)，使用不带分隔符的 64 位十六进制字符串。从签发机构或独立核验过的公开证书副本获取指纹。更换证书时重新核对发布者身份并更新指纹。
+   如需为 Windows 签名，在 `release-signing` 中添加 `WIN_CSC_LINK` 和 `WIN_CSC_KEY_PASSWORD`，将 Actions 仓库变量 `WIN_SIGNER_SHA256` 设为已核准的 Windows 签名终端证书的 [SHA-256 指纹](https://learn.microsoft.com/dotnet/api/system.security.cryptography.x509certificates.x509certificate.getcerthashstring)，使用不带分隔符的 64 位十六进制字符串。从签发机构或独立核验过的公开证书副本获取指纹。更换证书时重新核对发布者身份并更新指纹。
 
-   候选包始终要求签名。各 Mac 构建机先为 ZIP 更新包中的应用签名、公证并附加票据，再单独[为 DMG 签名和公证](https://developer.apple.com/documentation/xcode/packaging-mac-software-for-distribution)，并附加磁盘映像自己的票据。只有 ZIP 需要差分更新文件。上传前，工作流核验 DMG 的 [Developer ID 和团队标识](https://developer.apple.com/documentation/technotes/tn3127-inside-code-signing-requirements/)、[随附的公证票据](https://developer.apple.com/documentation/security/resolving-common-notarization-issues)、Gatekeeper 评估结果及“应用程序”链接。ZIP 和 DMG 内的应用都必须通过嵌套签名、团队标识、应用标识、公证票据和 `syspolicy_check distribution` 检查。Windows 安装程序和 `win-unpacked` 中的主程序都必须具有来自核准证书的有效 [Authenticode 签名](https://learn.microsoft.com/powershell/module/microsoft.powershell.security/get-authenticodesignature)。草稿中如有额外附件，发布会暂停，等待排查。
+   候选包始终要求 Mac 签名。各 Mac 构建机先为 ZIP 更新包中的应用签名、公证并附加票据，再单独[为 DMG 签名和公证](https://developer.apple.com/documentation/xcode/packaging-mac-software-for-distribution)，并附加磁盘映像自己的票据。只有 ZIP 需要差分更新文件。上传前，工作流核验 DMG 的 [Developer ID 和团队标识](https://developer.apple.com/documentation/technotes/tn3127-inside-code-signing-requirements/)、[随附的公证票据](https://developer.apple.com/documentation/security/resolving-common-notarization-issues)、Gatekeeper 评估结果及“应用程序”链接。ZIP 和 DMG 内的应用都必须通过嵌套签名、团队标识、应用标识、公证票据和 `syspolicy_check distribution` 检查。启用 Windows 签名时，Windows 安装程序和 `win-unpacked` 中的主程序都必须具有来自核准证书的有效 [Authenticode 签名](https://learn.microsoft.com/powershell/module/microsoft.powershell.security/get-authenticodesignature)。草稿中如有额外附件，发布会暂停，等待排查。
 3. 从预览结果中选择已审核的标签。应用内摘要只能写一行，最多 160 个 UTF-16 代码单元。仅在影响重大的更新中使用精确前缀 `[important] `。**以下命令会请求签名与公证。** 请替换示例标签和摘要。
 
 ```sh
@@ -140,9 +140,9 @@ pnpm release prepare v1.4.0-beta.1 "改善设备唤醒后的重连体验"
 
    命令重新核对预览，并在 main 上用 `channel`、`version_tag`、`revision`、`summary` 发起 `operation=candidate`。也可使用 Actions 表单，留空 `version_tag` 由工作流计算版本。将预期的主干完整 SHA 填入 `revision` 可防止提交变化。无需手动推送桌面端标签。
 
-4. 核对运行记录和审核过的 SHA，检查四个打包任务、Web 回执、Linux 驱动源码、变更说明和汇总中的 `candidate.json` SHA-256。在相关平台验证安装、迁移及恢复。人工复核人可在 Actions 拒绝本次运行或批准 `desktop-release`。
+4. 核对运行记录和审核过的 SHA，检查四个打包任务、Web 回执、Linux 驱动源码、变更说明和汇总中的 `candidate.json` SHA-256。发行说明会列出各平台的签名状态。`candidate.json` 中的 `signing.mac` 和 `signing.win` 分别记录验签结果。仅在两者都通过时，原有的 `signed` 字段才为 `true`。在相关平台验证安装、迁移及恢复。人工复核人可在 Actions 拒绝本次运行或批准 `desktop-release`。
 5. 发布任务复核文件、审批、主干最新提交与 CI，创建绑定摘要、提交、运行编号和候选校验值的附注标签，把同一批文件上传至草稿，逐项校验摘要后公开。仅这个任务具有 `contents: write` 权限。只读回验任务匿名下载公开文件，核验哈希、三份更新清单以及稳定版 Latest 指向。请保留 `verification.json`、运行链接与结果。
-6. 用上一版已安装且签名的客户端检查更新，验证下载、稍后、重新进入设置和重启后的版本。用稳定版客户端确认不会收到测试版。保留工作流地址、提交哈希、签名验证结果和各平台实测结论。
+6. 用已安装的上一版客户端检查更新，验证下载、稍后、重新进入设置和重启后的版本。在干净的 Windows 系统中测试无签名安装程序，留意 [SmartScreen 警告](https://learn.microsoft.com/windows/apps/package-and-deploy/smartscreen-reputation)。校验特定发布者的旧版客户端可能拒绝无签名更新，此时需测试手动安装。用稳定版客户端确认不会收到测试版。保留工作流地址、提交哈希、签名验证结果和各平台实测结论。
 
 ## 清单与通知
 
@@ -154,7 +154,7 @@ pnpm release prepare v1.4.0-beta.1 "改善设备唤醒后的重连体验"
 | Windows | `latest.yml` | `beta.yml` | x64 EXE |
 | Linux | `latest-linux.yml` | `beta-linux.yml` | x64 AppImage。DEB 和 RPM 使用系统包管理器 |
 
-核对清单的 `version`、`files[].url`、字节数和 Base64 编码的 SHA-512。对下载的对应文件可运行 `openssl dgst -sha512 -binary "$file" | openssl base64 -A`。校验和不能替代系统签名验证。
+核对清单的 `version`、`files[].url`、字节数和 Base64 编码的 SHA-512。对下载的对应文件可运行 `openssl dgst -sha512 -binary "$file" | openssl base64 -A`。另行验证各平台声明的签名。
 
 - [桌面更新器](../../../apps/desktop/src/main/updater.ts) 启动至少一分钟后按需检查。稳定版间隔 12 小时，测试版 6 小时。自动模式在退出时安装，下载后提醒模式等用户确认，手动模式关闭定时检查。暂停七天会暂停后台检查和退出安装。手动检查仍可下载。
 - 普通桌面版本下载就绪 24 小时后才提醒，重要版本就绪即提醒。重要标记不会触发远程强制刷新，也不会唤醒已停止的检查。选择「稍后」只隐藏该频道、版本和级别的提醒，保留原来的安装策略。

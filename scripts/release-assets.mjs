@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { createReadStream, lstatSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
+import { isPublishable } from "./release-signing.mjs";
 import { releaseVersion, updateSummary } from "./release-version.mjs";
 
 const json = (path) => JSON.parse(readFileSync(path, "utf8"));
@@ -107,7 +108,7 @@ export async function openCandidate(root, expected) {
   for (const key of ["revision", "tag", "channel", "runId"]) {
     if (info[key] !== expected[key]) throw new Error(`Wrong candidate ${key}`);
   }
-  if (!info.signed || !info.publishable) throw new Error("Rehearsal artifacts cannot be promoted");
+  if (!isPublishable(info)) throw new Error("Rehearsal artifacts or candidates without Mac signing cannot be promoted");
   for (const file of info.files) {
     if (
       !/^ramulus-[a-z0-9-]+\/[a-zA-Z0-9][a-zA-Z0-9._-]*$/.test(file.path) ||

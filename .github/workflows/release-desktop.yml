@@ -8,7 +8,7 @@ on:
   workflow_dispatch:
     inputs:
       operation:
-        description: "Rehearsal is fast and unsigned by default. Candidate signs for release approval."
+        description: "Rehearsal is fast and unsigned by default. Candidates always sign macOS builds."
         type: choice
         default: rehearsal
         options: [rehearsal, plan, candidate]
@@ -33,7 +33,7 @@ on:
         type: boolean
         default: false
       require_signing:
-        description: "Optional rehearsal only — test both signing platforms. Candidates always sign."
+        description: "Require both Mac and Windows signing. Candidates always sign Mac and sign Windows when configured"
         type: boolean
         default: false
 
@@ -63,17 +63,16 @@ jobs:
       tag: ${{ steps.candidate.outputs.tag }}
       previous: ${{ steps.candidate.outputs.previous }}
       summary: ${{ steps.candidate.outputs.summary }}
+      signing: ${{ steps.signing.outputs.signing }}
     environment: ${{ (inputs.operation == 'candidate' || inputs.sign_macos || inputs.require_signing) && 'release-signing' || 'unsigned-build' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@v7
-        if: inputs.operation != 'rehearsal'
         with:
-          fetch-depth: 0
+          fetch-depth: ${{ inputs.operation == 'rehearsal' && 1 || 0 }}
           persist-credentials: false
       - uses: actions/setup-node@v7
-        if: inputs.operation != 'rehearsal'
         with:
           node-version-file: .node-version
           package-manager-cache: false
@@ -98,23 +97,16 @@ jobs:
         run: node scripts/release-candidate.mjs
       - name: Check required credentials before building installers
         if: inputs.operation != 'plan'
+        id: signing
         env:
-          SIGN_MAC: ${{ inputs.operation == 'candidate' || inputs.require_signing || inputs.sign_macos }}
-          SIGN_WIN: ${{ inputs.operation == 'candidate' || inputs.require_signing }}
+          OPERATION: ${{ inputs.operation }}
+          SIGN_MACOS: ${{ inputs.sign_macos }}
+          REQUIRE_SIGNING: ${{ inputs.require_signing }}
           MAC_CONFIGURED: ${{ secrets.CSC_LINK != '' && secrets.CSC_KEY_PASSWORD != '' && secrets.APPLE_ID != '' && secrets.APPLE_APP_SPECIFIC_PASSWORD != '' && secrets.APPLE_TEAM_ID != '' }}
-          WIN_CONFIGURED: ${{ secrets.WIN_CSC_LINK != '' && secrets.WIN_CSC_KEY_PASSWORD != '' }}
+          WIN_CERT_CONFIGURED: ${{ secrets.WIN_CSC_LINK != '' }}
+          WIN_PASSWORD_CONFIGURED: ${{ secrets.WIN_CSC_KEY_PASSWORD != '' }}
           WIN_SIGNER_SHA256: ${{ vars.WIN_SIGNER_SHA256 }}
-        run: |
-          failed=0
-          if [[ "$SIGN_MAC" == true && "$MAC_CONFIGURED" != true ]]; then
-            echo '::error::Configure CSC_LINK, CSC_KEY_PASSWORD, APPLE_ID, APPLE_APP_SPECIFIC_PASSWORD and APPLE_TEAM_ID for Mac signing and notarization.'
-            failed=1
-          fi
-          if [[ "$SIGN_WIN" == true && ( "$WIN_CONFIGURED" != true || ! "$WIN_SIGNER_SHA256" =~ ^[[:xdigit:]]{64}$ ) ]]; then
-            echo '::error::Configure WIN_CSC_LINK, WIN_CSC_KEY_PASSWORD and the 64-digit WIN_SIGNER_SHA256 variable for Windows signing.'
-            failed=1
-          fi
-          exit "$failed"
+        run: node scripts/release-signing.mjs
 
   web:
     needs: preflight
@@ -177,12 +169,13 @@ jobs:
   package:
     needs: preflight
     if: inputs.operation != 'plan'
-    environment: ${{ (inputs.operation == 'candidate' || inputs.sign_macos || inputs.require_signing) && 'release-signing' || 'unsigned-build' }}
+    environment: ${{ github.ref == 'refs/heads/main' && fromJSON(needs.preflight.outputs.signing)[matrix.platform] && 'release-signing' || 'unsigned-build' }}
     name: Package (${{ matrix.platform }}-${{ matrix.arch }})
     runs-on: ${{ matrix.os }}
     # Signed Mac jobs wait for Apple twice, first for the ZIP's app and then for the DMG.
     timeout-minutes: ${{ matrix.platform == 'mac' && (inputs.operation == 'candidate' || inputs.require_signing || inputs.sign_macos) && 150 || 90 }}
     env:
+      REQUIRE_SIGNING: ${{ fromJSON(needs.preflight.outputs.signing)[matrix.platform] && 'true' || 'false' }}
       FAST_REHEARSAL: ${{ inputs.operation == 'rehearsal' && !inputs.sign_macos && !inputs.require_signing }}
     strategy:
       fail-fast: false
@@ -366,14 +359,13 @@ jobs:
         working-directory: apps/desktop
         shell: bash
         env:
-          REQUIRE_SIGNING: ${{ inputs.operation == 'candidate' || inputs.require_signing || (matrix.platform == 'mac' && inputs.sign_macos) || 'false' }}
-          CSC_LINK: ${{ matrix.platform == 'mac' && (inputs.operation == 'candidate' || inputs.require_signing || inputs.sign_macos) && secrets.CSC_LINK || '' }}
-          CSC_KEY_PASSWORD: ${{ matrix.platform == 'mac' && (inputs.operation == 'candidate' || inputs.require_signing || inputs.sign_macos) && secrets.CSC_KEY_PASSWORD || '' }}
-          APPLE_ID: ${{ matrix.platform == 'mac' && (inputs.operation == 'candidate' || inputs.require_signing || inputs.sign_macos) && secrets.APPLE_ID || '' }}
-          APPLE_APP_SPECIFIC_PASSWORD: ${{ matrix.platform == 'mac' && (inputs.operation == 'candidate' || inputs.require_signing || inputs.sign_macos) && secrets.APPLE_APP_SPECIFIC_PASSWORD || '' }}
-          APPLE_TEAM_ID: ${{ matrix.platform == 'mac' && (inputs.operation == 'candidate' || inputs.require_signing || inputs.sign_macos) && secrets.APPLE_TEAM_ID || '' }}
-          WIN_CSC_LINK: ${{ matrix.platform == 'win' && (inputs.operation == 'candidate' || inputs.require_signing) && secrets.WIN_CSC_LINK || '' }}
-          WIN_CSC_KEY_PASSWORD: ${{ matrix.platform == 'win' && (inputs.operation == 'candidate' || inputs.require_signing) && secrets.WIN_CSC_KEY_PASSWORD || '' }}
+          CSC_LINK: ${{ matrix.platform == 'mac' && env.REQUIRE_SIGNING == 'true' && secrets.CSC_LINK || '' }}
+          CSC_KEY_PASSWORD: ${{ matrix.platform == 'mac' && env.REQUIRE_SIGNING == 'true' && secrets.CSC_KEY_PASSWORD || '' }}
+          APPLE_ID: ${{ matrix.platform == 'mac' && env.REQUIRE_SIGNING == 'true' && secrets.APPLE_ID || '' }}
+          APPLE_APP_SPECIFIC_PASSWORD: ${{ matrix.platform == 'mac' && env.REQUIRE_SIGNING == 'true' && secrets.APPLE_APP_SPECIFIC_PASSWORD || '' }}
+          APPLE_TEAM_ID: ${{ matrix.platform == 'mac' && env.REQUIRE_SIGNING == 'true' && secrets.APPLE_TEAM_ID || '' }}
+          WIN_CSC_LINK: ${{ matrix.platform == 'win' && env.REQUIRE_SIGNING == 'true' && secrets.WIN_CSC_LINK || '' }}
+          WIN_CSC_KEY_PASSWORD: ${{ matrix.platform == 'win' && env.REQUIRE_SIGNING == 'true' && secrets.WIN_CSC_KEY_PASSWORD || '' }}
           RAMULUS_REQUIRE_BUNDLED_RUNTIMES: "1"
           EB_FLAGS: ${{ matrix.eb_flags }}
           PLATFORM: ${{ matrix.platform }}
@@ -430,7 +422,7 @@ jobs:
             "${EXTRA_ARGS[@]}"
 
       - name: Verify release signatures in packaged artifacts
-        if: matrix.platform != 'linux' && (inputs.operation == 'candidate' || inputs.require_signing || (matrix.platform == 'mac' && inputs.sign_macos))
+        if: fromJSON(needs.preflight.outputs.signing)[matrix.platform]
         env:
           APPLE_TEAM_ID: ${{ matrix.platform == 'mac' && secrets.APPLE_TEAM_ID || '' }}
           WIN_SIGNER_SHA256: ${{ matrix.platform == 'win' && vars.WIN_SIGNER_SHA256 || '' }}
@@ -442,7 +434,7 @@ jobs:
         run: node apps/desktop/scripts/mac-archives.mjs apps/desktop/dist/*.zip apps/desktop/dist/*.dmg
 
       - name: Install and remove the unsigned Windows build on the disposable runner
-        if: matrix.platform == 'win' && inputs.operation == 'rehearsal' && !inputs.require_signing
+        if: matrix.platform == 'win' && env.REQUIRE_SIGNING != 'true'
         timeout-minutes: 5
         shell: pwsh
         run: |
@@ -530,7 +522,7 @@ jobs:
         env:
           OPERATION: ${{ inputs.operation }}
           PREVIOUS_TAG: ${{ needs.preflight.outputs.previous }}
-          SIGNED: ${{ inputs.operation == 'candidate' || inputs.require_signing }}
+          SIGNING: ${{ needs.preflight.outputs.signing }}
         run: node scripts/promote.mjs seal "$RUNNER_TEMP/release" "$RUNNER_TEMP/desktop-manifests"
       - uses: actions/upload-artifact@v7
         with:

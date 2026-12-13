@@ -3,6 +3,7 @@ import { appendFileSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { checkDownloads, openCandidate, seal } from "./release-assets.mjs";
 import { api, changeNotes, git, repository, verifySource } from "./release-candidate.mjs";
+import { isPublishable } from "./release-signing.mjs";
 import { releaseVersion, selectVersion } from "./release-version.mjs";
 
 export function approved(reviews, name) {
@@ -76,6 +77,7 @@ export function publish(
   } = {},
 ) {
   const { revision, tag, channel, notes, summary } = info;
+  if (!isPublishable(info)) throw new Error("Expected a publishable release candidate");
   requireApproval("desktop-release", env, request);
   const releases = request("releases?per_page=100");
   let draft = releases.find((r) => r.tag_name === tag);
@@ -139,7 +141,7 @@ async function verify(tag, digest, dir) {
     ]);
   }
   const info = await checkDownloads(dir, digest);
-  if (info.tag !== tag || !info.publishable || !info.signed) throw new Error("Wrong published candidate");
+  if (info.tag !== tag || !isPublishable(info)) throw new Error("Wrong published candidate");
   ensureTag(info, digest);
   checkRelease(release, info, digest, false);
   if (info.channel === "stable" && api("releases/latest").tag_name !== tag)
@@ -177,6 +179,8 @@ if (import.meta.main) {
     requireApproval(root);
   } else if (command === "seal") {
     const publishable = process.env.OPERATION === "candidate";
+    const signing = JSON.parse(process.env.SIGNING);
+    if (typeof signing?.mac !== "boolean" || typeof signing.win !== "boolean") throw new Error("Invalid signing plan");
     const info = {
       revision,
       tag: tag || (channel === "beta" ? "v0.0.0-beta.0" : "v0.0.0"),
@@ -184,17 +188,24 @@ if (import.meta.main) {
       runId,
       previous,
       summary: summary || "",
-      signed: process.env.SIGNED === "true",
+      signing,
+      signed: signing.mac && signing.win,
       publishable,
     };
-    if (publishable && (!tag || !info.signed)) throw new Error("Unsigned or unversioned candidate");
-    const notes = publishable ? changeNotes(info) : "Packaging rehearsal";
+    if (publishable && (!tag || !isPublishable(info))) throw new Error("Missing Mac signing or candidate version");
+    const signatures = [
+      `- macOS apps ${signing.mac ? "signed and notarized" : "unsigned"}`,
+      signing.win
+        ? "- Windows installer signed"
+        : "- Windows installer unsigned. Windows may show a SmartScreen warning.",
+    ].join("\n");
+    const notes = publishable ? `${changeNotes(info)}\n\n## Code signing\n\n${signatures}` : "Packaging rehearsal";
     const hash = await seal(root, directory, info, notes);
     appendFileSync(GITHUB_OUTPUT, `digest=${hash}\n`);
     appendFileSync(
       GITHUB_STEP_SUMMARY,
       `## ${info.tag} · ${info.channel}\n\nCommit \`${revision}\`\n\n` +
-        `Both signing platforms verified: ${info.signed}\n\nCandidate SHA-256 \`${hash}\`\n\n${notes}\n`,
+        `Candidate SHA-256 \`${hash}\`\n\n${publishable ? notes : `${notes}\n\n${signatures}`}\n`,
     );
   } else if (command === "publish") {
     if (git("rev-parse", "HEAD") !== revision) throw new Error("Unexpected source checkout");
