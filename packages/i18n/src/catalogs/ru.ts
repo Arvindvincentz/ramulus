@@ -770,6 +770,11 @@ export const ru: Record<keyof typeof zhCN, string> = {
   "think.done":
     "{n, plural, one {Думал # секунду} few {Думал # секунды} many {Думал # секунд} other {Думал # секунды}}",
   "think.doneDur": "Думал {dur}",
+  "thread.compactBefore": "До сжатия — {n} ток.",
+  "thread.compactAfter": "После сжатия — {n} ток.",
+  "thread.compactRange": "{before} → {after} ток.",
+  "thread.toolCalls":
+    "{n, plural, one {# вызов инструмента} few {# вызова инструментов} many {# вызовов инструментов} other {# вызова инструментов}}",
   "think.doneShort": "Ход мыслей",
   "duration.s": "{s} с",
   "duration.m": "{m} мин",

@@ -3,7 +3,7 @@ import { createHostStore } from "@ramulus/client";
 import type { Agent, Item, Turn } from "@ramulus/core";
 import { petPreviewText } from "@ramulus/core";
 import { createI18n, translate } from "@ramulus/i18n";
-import { cleanup, render, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createFixtureClient } from "./fixtures/index.ts";
 import { HostProvider } from "./host.tsx";
@@ -414,15 +414,16 @@ describe("Stream previews, reasoning peeks, QueueDock, and Pet excerpts strip Ma
     );
     try {
       const { container } = view;
+      expect(container.querySelector(".think-peek-lines, .live-detail, .act-preview")).toBeNull();
+      fireEvent.click(container.querySelector(".step-group > .cluster-line")!);
       const thinkPreview = container.querySelector(".act-preview")?.textContent ?? "";
       const peekLines = container.querySelector(".think-peek-lines")?.textContent ?? "";
-      const liveDetail = container.querySelector(".live-detail")?.textContent ?? "";
+
       expect(thinkPreview).toBe("Checking markdown renderer");
       expect(peekLines).not.toContain("**");
       expect(peekLines).not.toContain("`");
       expect(peekLines).toContain("Inspecting markdown.tsx and flanking rules");
-      expect(liveDetail).not.toContain("**");
-      expect(liveDetail).toContain("Inspecting markdown.tsx and flanking rules");
+      expect(container.querySelector(".live-detail")).toBeNull();
       // User bubble also rendered bold code without leaking **
       expect(container.querySelector(".bubble")?.textContent).not.toContain("**");
       expect(container.querySelector(".bubble strong code")?.textContent).toBe("markdown.tsx");

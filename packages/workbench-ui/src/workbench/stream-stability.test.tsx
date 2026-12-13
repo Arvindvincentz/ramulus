@@ -655,6 +655,57 @@ describe("useThreadScroll & useLiveArrivals stability", () => {
     });
   });
 
+  it("keeps a manually opened summary below floating chrome without detaching for short disclosures", () => {
+    globalThis.ResizeObserver = MockResizeObserver as unknown as typeof ResizeObserver;
+    let ctrl!: ReturnType<typeof useThreadScroll>;
+    function Harness() {
+      ctrl = useThreadScroll({ agentId: "a-disclosure", ready: true });
+      return (
+        <div className="scroll-stage" ref={ctrl.stageRef}>
+          <div className="scroll" ref={ctrl.scrollRef} style={{ scrollPaddingTop: "60px" }}>
+            <div className="col" ref={ctrl.colRef}>
+              <button type="button" className="compact-pill" aria-expanded="false">
+                Summary
+              </button>
+            </div>
+          </div>
+        </div>
+      );
+    }
+    const view = render(<Harness />);
+    const el = ctrl.scrollRef.current!;
+    const metrics = mockScrollMetrics(el, { clientHeight: 400, scrollHeight: 1000, scrollTop: 600 });
+    const resize = (scrollHeight: number) =>
+      act(() => {
+        metrics.set({ scrollHeight });
+        for (const ro of MockResizeObserver.instances) ro.trigger();
+      });
+    resize(1000);
+    const button = view.getByRole("button");
+    vi.spyOn(button, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 210, 200, 44));
+    fireEvent.click(button);
+    resize(1070);
+    expect(metrics.getTop()).toBe(670);
+    expect(ctrl.pinned).toBe(true);
+    resize(1210);
+    expect(metrics.getTop()).toBe(750);
+    expect(ctrl.pinned).toBe(false);
+    resize(1300);
+    expect(metrics.getTop()).toBe(750);
+    resize(1000);
+    expect(ctrl.pinned).toBe(true);
+    expect(metrics.getTop()).toBe(600);
+    resize(1040);
+    expect(metrics.getTop()).toBe(640);
+
+    fireEvent.click(button);
+    resize(1300);
+    fireEvent.wheel(el, { deltaY: -70 });
+    metrics.set({ scrollTop: 640 });
+    resize(1040);
+    expect(ctrl.pinned).toBe(false);
+  });
+
   it("hides jump pill immediately when a folded turn or resize collapses content to fit the viewport", () => {
     globalThis.ResizeObserver = MockResizeObserver as unknown as typeof ResizeObserver;
     let ctrl!: ReturnType<typeof useThreadScroll>;

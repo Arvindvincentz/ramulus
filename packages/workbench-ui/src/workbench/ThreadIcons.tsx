@@ -8,6 +8,7 @@ export type ThreadIconKind =
   | "code"
   | "think"
   | "cluster"
+  | "compact"
   | "reply"
   | "work"
   | "plan"
@@ -77,6 +78,15 @@ const icons = {
         d="M9 2.9c.55 3.1 2.15 4.7 5.25 5.25-3.1.55-4.7 2.15-5.25 5.25-.55-3.1-2.15-4.7-5.25-5.25 3.1-.55 4.7-2.15 5.25-5.25Z"
       />
     ),
+  }),
+  compact: glyph({
+    "ti-folds": (
+      <>
+        <path className="ti-fold-top" d="m5 2.4 4 2.9 4-2.9" />
+        <path className="ti-fold-bottom" d="m5 15.6 4-2.9 4 2.9" />
+      </>
+    ),
+    "ti-layer-stack": <rect x="2" y="7.6" width="14" height="2.8" rx="1.4" fill="currentColor" fillOpacity=".18" />,
   }),
   code: glyph({
     "ti-frame": terminalFrame,

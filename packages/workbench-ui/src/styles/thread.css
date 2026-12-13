@@ -1902,39 +1902,139 @@ button.act-line:active {
 .act-line.is-live .act-ico {
   color: var(--status-running);
 }
-/* Every process rule sits on the centre of its header icon (7px), so reasoning, tools and plans
-   share one vertical line with the answer's left edge. Inside a group, a connector joins each
-   header icon to the next one without crossing it; an expanded body rides on that connector. */
+/* Each disclosure's vertical rule starts on the centre line of its header icon. */
 .act-body {
   margin: 2px 0 8px 7px;
   padding-left: 15px;
   border-left: 1px solid color-mix(in oklab, var(--hairline) 82%, transparent);
 }
-.activity-stack {
-  margin: 2px 0 14px;
-  padding: 2px 0 3px;
+/* A compacted context marks a boundary between two stretches of conversation. */
+.compact-note {
+  margin: 16px 0;
+  min-width: 0;
 }
-.activity-stack > .m.tight {
-  display: flow-root;
-  margin-bottom: 1px;
+.compact-divider {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
 }
-.activity-stack > .m.tight:last-child {
-  margin-bottom: 0;
-}
-.activity-stack > .m.tight:not(:last-child)::after {
+.compact-divider::before,
+.compact-divider::after {
   content: "";
-  position: absolute;
-  left: 7px;
-  top: 25px;
-  bottom: -5px;
-  width: 1px;
-  border-radius: 999px;
-  background: color-mix(in oklab, var(--hairline) 82%, transparent);
-  pointer-events: none;
+  height: 1px;
+  flex: 1 1 0;
+  background: linear-gradient(to right, transparent, var(--hairline));
 }
-.activity-stack > .m.tight:not(:last-child) :is(.act-body, .think-peek) {
-  border-left-color: transparent;
+.compact-divider::after {
+  transform: scaleX(-1);
 }
+.compact-pill {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-width: 0;
+  min-height: 32px;
+  padding: 5px 12px;
+  border-radius: var(--radius-pill);
+  color: var(--secondary);
+  font-size: var(--text-meta);
+  line-height: 1.4;
+  text-align: center;
+}
+button.compact-pill {
+  min-height: var(--thread-hit-size, 32px);
+  background: color-mix(in oklab, var(--brand-accent) 5%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--brand-accent) 14%, transparent);
+  transition:
+    background var(--motion-feedback) var(--ease-standard),
+    transform var(--motion-feedback) var(--ease-standard);
+}
+.compact-caption {
+  display: flex;
+  align-items: baseline;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 0 9px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.compact-title {
+  color: var(--text);
+  font-weight: var(--weight-medium);
+}
+.compact-tokens {
+  font-size: var(--text-caption);
+  font-variant-numeric: tabular-nums;
+}
+.compact-pill .ti-compact {
+  color: var(--status-running);
+}
+.compact-pill .ti-compact,
+.compact-pill .ti-compact svg {
+  height: 18px;
+  width: 18px;
+}
+.compact-pill .chv,
+.compact-pill .ti-fold-top,
+.compact-pill .ti-fold-bottom {
+  transition: transform var(--motion-surface) var(--ease-spring);
+}
+.compact-pill[aria-expanded="true"] .chv {
+  transform: rotate(90deg);
+}
+.compact-pill[aria-expanded="true"] .ti-fold-top {
+  transform: translateY(-1.5px);
+}
+.compact-pill[aria-expanded="true"] .ti-fold-bottom {
+  transform: translateY(1.5px);
+}
+@media (hover: hover) and (pointer: fine) {
+  button.compact-pill:hover {
+    background: color-mix(in oklab, var(--brand-accent) 10%, transparent);
+  }
+}
+button.compact-pill:active {
+  transform: scale(var(--press-scale-pill));
+}
+.compact-body {
+  position: relative;
+  margin: 10px 0 2px;
+  padding: 16px 18px;
+  border-radius: var(--radius-card);
+  background: color-mix(in oklab, var(--text) 3.5%, transparent);
+  overflow-wrap: anywhere;
+}
+.compact-body > .copy-btn {
+  min-height: var(--thread-hit-size, 0px);
+  min-width: var(--thread-hit-size, 0px);
+  float: right;
+  margin: -4px -4px 2px 8px;
+}
+.compact-body .prose-a :is(h1, h2, h3) {
+  font-size: var(--text-body);
+  font-weight: var(--weight-semibold);
+  color: var(--text);
+}
+.compact-body .prose-a {
+  font-size: var(--text-control);
+  line-height: 1.65;
+  color: color-mix(in oklab, var(--text) 80%, var(--secondary));
+}
+.compact-note:not([data-find-hit="active"]) .compact-body {
+  max-height: min(44dvh, 28rem);
+  overflow-y: auto;
+}
+@media (prefers-reduced-motion: reduce) {
+  button.compact-pill,
+  .compact-pill .chv,
+  .compact-pill .ti-fold-top,
+  .compact-pill .ti-fold-bottom {
+    transition: none;
+  }
+}
+
 .m.tight[data-fresh="true"] {
   animation: act-row-in 240ms var(--ease-soft) both;
 }
@@ -1989,13 +2089,6 @@ button.act-line:active {
   margin-bottom: 12px;
   contain: layout style;
 }
-.work-head {
-  min-height: 32px;
-  padding: 2px 6px;
-  margin: 0 -6px;
-  border-radius: var(--radius-nav);
-  gap: 8px;
-}
 .turn-group[data-open="true"] > .work-head {
   color: var(--text);
   background: color-mix(in oklab, var(--text) 3.5%, transparent);
@@ -2024,7 +2117,7 @@ button.act-line:active {
   flex: 0 1 auto;
   min-width: 0;
   font-size: var(--text-caption);
-  color: color-mix(in oklab, var(--secondary) 78%, transparent);
+  color: var(--secondary);
 }
 .work-digest::before {
   content: "·";
@@ -2081,15 +2174,57 @@ button.act-line:active {
   position: relative;
 }
 .cluster-line {
-  min-height: 28px;
+  min-height: var(--thread-hit-size, 28px);
+}
+.step-group > .cluster-line,
+.work-head {
+  width: fit-content;
+  max-width: 100%;
+  min-height: var(--thread-hit-size, 34px);
+  border-radius: var(--radius-pill);
+  margin: 0 -8px;
+  padding: 3px 8px;
+}
+.cluster-line > .live {
+  margin: 0;
+  min-width: 0;
+}
+.cluster-line .live-digest + .el::before {
+  content: "·";
+  margin-right: 8px;
+}
+.cluster-line > .chv {
+  flex: none;
+}
+.step-group > .cluster-line[aria-expanded="true"] {
+  background: color-mix(in oklab, var(--text) 3.5%, transparent);
+  color: var(--text);
 }
 .cluster-body {
+  position: relative;
   margin: 2px 0 6px 7px;
   padding-left: 15px;
   border-left: 1px solid var(--hairline);
   display: flex;
   flex-direction: column;
   gap: 1px;
+}
+.cluster-body > .m.tight {
+  margin-bottom: 0;
+}
+.cluster-body > .m.tight :is(.act-body, .think-peek) {
+  border-left-color: transparent;
+}
+:root[data-pointer="coarse"] {
+  --thread-hit-size: 44px;
+}
+@media (pointer: coarse) {
+  :root {
+    --thread-hit-size: 44px;
+  }
+}
+.cluster-body :is(button.act-line, button.tool) {
+  min-height: var(--thread-hit-size, 28px);
 }
 
 .tool-wrap {
@@ -3245,7 +3380,7 @@ button.act-line:active {
 /* Living execution stage: persistent orbital presence mark, gentle icon crossfade,
    quiet activity ticker, silk-soft luminance sweep and smooth log-tail disclosure.
    Offset -4.5px so the 24px halo/beacon centers on the same 7.5px spine as `.act-ico`,
-   `.act-body`, `.cluster-body`, `.think-peek` and `.activity-stack` connectors.
+   `.act-body`, `.cluster-body` and `.think-peek` connectors.
    Under reduced motion, loops pause while keeping crisp static/color state feedback. */
 .live-mark {
   position: relative;
@@ -3313,7 +3448,7 @@ button.act-line:active {
 }
 /* A cached tool or reasoning row may still carry its last live status. */
 .conv[data-executing="false"] .shine > [data-label],
-.conv[data-executing="false"] .activity-stack[data-live="true"] > .m.tight:not(:last-child)::before {
+.conv[data-executing="false"] .step-group[data-live="true"] .cluster-body::before {
   display: none;
 }
 .conv[data-executing="false"] .ti.is-live,
@@ -3360,6 +3495,7 @@ button.act-line:active {
 }
 .live .el {
   flex: none;
+  white-space: nowrap;
   color: var(--secondary);
   font-size: var(--text-caption);
   font-variant-numeric: tabular-nums;
@@ -3386,10 +3522,21 @@ button.act-line:active {
 }
 @container pane (max-width: 540px) {
   .live-digest,
-  .work-digest,
+  .cluster-line .live-digest .work-badges,
   .act-preview,
   .tool-arg {
     display: none;
+  }
+  .cluster-line .live-digest {
+    display: inline-flex;
+    max-width: 40%;
+  }
+  .cluster-line .live-digest > span:not(.live-digest-sep) {
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .cluster-body .act-line > .chv {
+    margin-left: auto;
   }
 }
 
@@ -3739,14 +3886,14 @@ button.act-line:active {
     animation: live-activity-fade var(--motion-overlay) var(--ease-soft) both;
   }
   /* GPU-composited traveling light pulse gliding down the 1px activity spine (zero background-position repaint). */
-  .activity-stack[data-live="true"] > .m.tight:not(:last-child)::before {
+  .step-group[data-live="true"] .cluster-body::before {
     content: "";
     position: absolute;
-    left: 6.5px;
-    top: 25px;
-    height: calc((100% - 20px) * 0.42);
+    left: -1.5px;
+    top: 0;
+    height: 42%;
     width: 2px;
-    border-radius: 999px;
+    border-radius: var(--radius-pill);
     pointer-events: none;
     z-index: 1;
     background: linear-gradient(
@@ -7218,7 +7365,7 @@ button.act-line:active {
   .conv-swr-bar {
     opacity: 1;
   }
-  .activity-stack[data-live="true"] > .m.tight:not(:last-child)::before {
+  .step-group[data-live="true"] .cluster-body::before {
     display: none;
   }
 }
@@ -11774,6 +11921,7 @@ button.switch-divider-pill:active {
 .plan[data-find-hit="match"],
 .card[data-find-hit="match"],
 .decided[data-find-hit="match"],
+.compact-note[data-find-hit="match"],
 .ctx-card[data-find-hit="match"],
 .find-entry-wrap[data-find-hit="match"] {
   box-shadow: 0 0 0 1.5px color-mix(in oklab, var(--brand-accent) 42%, transparent);
@@ -11803,6 +11951,7 @@ button.switch-divider-pill:active {
 .plan[data-find-hit="active"],
 .card[data-find-hit="active"],
 .decided[data-find-hit="active"],
+.compact-note[data-find-hit="active"],
 .ctx-card[data-find-hit="active"],
 .find-entry-wrap[data-find-hit="active"] {
   box-shadow:

@@ -243,6 +243,7 @@ export function useThreadScroll({
   const lastClientWidthRef = useRef(0);
   const previousWindowRef = useRef(windowTurns);
   const scrollbarDraggingRef = useRef(false);
+  const disclosureRef = useRef<{ limit: number; until: number } | "paused" | null>(null);
 
   const isCollapsed = useCallback((el: HTMLDivElement | null): boolean => {
     if (!el) return true;
@@ -844,6 +845,22 @@ export function useThreadScroll({
           return;
         }
         const maxTop = Math.max(0, sh - ch);
+        // Follow an expanding disclosure only until its trigger reaches the readable top edge.
+        // Explicitly opening a long trace then takes the same precedence as scrolling up.
+        const opening = disclosureRef.current;
+        if (opening === "paused" || (opening && (resized || Date.now() > opening.until))) disclosureRef.current = null;
+        else if (opening && maxTop > opening.limit) {
+          disclosureRef.current = "paused";
+          cancelChase();
+          cancelPinRaf();
+          stickyRef.current = false;
+          updatePinned(false);
+          const top = writeScrollTop(scrollEl, opening.limit, sh, ch);
+          recordBookmark(false, top);
+          syncEdges(sh, ch, top);
+          syncJumpVisibility(scrollEl);
+          return;
+        }
         const delta = maxTop - scrollEl.scrollTop;
         const settlingInitial = Date.now() < initialSettleUntilRef.current;
         const incrementalAnchor = chaseRafRef.current === null && delta > 0 && delta <= computeStreamAnchorPx(ch);
@@ -862,14 +879,17 @@ export function useThreadScroll({
         }
         const fitsNow = ch > 0 && sh <= ch + FIT_EPSILON_PX;
         const overflowedBefore = prevCh > 0 && prevSh > prevCh + FIT_EPSILON_PX;
-        if (fitsNow && overflowedBefore) {
-          // Content shrank to fit completely inside the viewport (e.g. live turn collapsed or window grew):
-          // re-pin cleanly since there is no scrollable overflow remaining.
+        // Only auto-resume a disclosure pause when folding brings the tail back into view.
+        // A reader who scrolled away has already cleared the pause and keeps their bookmark.
+        const resume = disclosureRef.current === "paused" && sh - ch <= scrollEl.scrollTop + 1;
+        if ((fitsNow && overflowedBefore) || resume) {
+          disclosureRef.current = null;
           stickyRef.current = true;
           updatePinned(true);
-          recordBookmark(true, 0);
-          syncJumpVisibility(scrollEl, { knownSh: sh, knownCh: ch, knownTop: 0 });
-          syncEdges(sh, ch, 0);
+          const top = writeScrollTop(scrollEl, sh - ch, sh, ch);
+          recordBookmark(true, top);
+          syncJumpVisibility(scrollEl, { knownSh: sh, knownCh: ch, knownTop: top });
+          syncEdges(sh, ch, top);
         } else {
           // Pass already-measured dimensions/scrollTop so resize-only growth avoids a read-after-write
           // layout flush immediately after `writeScrollTop`.
@@ -920,10 +940,12 @@ export function useThreadScroll({
     if (!el || tabHidden) return;
 
     const markUpwardIntent = () => {
+      disclosureRef.current = null;
       lastUpwardIntentRef.current = Date.now();
     };
 
     const markDownwardIntent = () => {
+      disclosureRef.current = null;
       restorePendingRef.current = false;
       lastDownwardIntentRef.current = Date.now();
       lastUpwardIntentRef.current = 0;
@@ -945,6 +967,21 @@ export function useThreadScroll({
       cancelChase();
       cancelPinRaf();
       syncJumpVisibility(el);
+    };
+
+    // Measure once, before React mounts the body. Keyboard activations also dispatch a click.
+    const onDisclosure = (event: MouseEvent) => {
+      if (!stickyRef.current || !(event.target instanceof Element)) return;
+      disclosureRef.current = null;
+      const trigger = event.target.closest('button:is(.compact-pill, .act-line, .tool)[aria-expanded="false"]');
+      if (!trigger) return;
+      const viewport = el.getBoundingClientRect();
+      const offset = (trigger.getBoundingClientRect().top - viewport.top) / threadScrollScale(el, viewport.height);
+      const inset = Math.max(28, Number.parseFloat(getComputedStyle(el).scrollPaddingTop) || 0);
+      disclosureRef.current = {
+        limit: el.scrollTop + Math.max(0, offset - inset),
+        until: Date.now() + USER_SCROLL_INTENT_MS,
+      };
     };
 
     const onWheel = (e: WheelEvent) => {
@@ -1023,6 +1060,7 @@ export function useThreadScroll({
       if (e.clientX >= rect.right - scrollbarZone) {
         initialSettleUntilRef.current = 0;
         restorePendingRef.current = false;
+        disclosureRef.current = null;
         scrollbarDraggingRef.current = true;
         cancelChase();
         cancelPinRaf();
@@ -1186,6 +1224,7 @@ export function useThreadScroll({
       scheduleScrollBookmark(stickyRef.current, top);
     };
 
+    el.addEventListener("click", onDisclosure, true);
     el.addEventListener("wheel", onWheel, { passive: true });
     el.addEventListener("touchstart", onTouchStart, { passive: true });
     el.addEventListener("touchmove", onTouchMove, { passive: true });
@@ -1199,6 +1238,8 @@ export function useThreadScroll({
 
     return () => {
       cancelBookmarkTimer();
+      disclosureRef.current = null;
+      el.removeEventListener("click", onDisclosure, true);
       el.removeEventListener("wheel", onWheel);
       el.removeEventListener("touchstart", onTouchStart);
       el.removeEventListener("touchmove", onTouchMove);
@@ -1226,6 +1267,7 @@ export function useThreadScroll({
   ]);
 
   const pinToLatest = useCallback(() => {
+    disclosureRef.current = null;
     clearPrependAnchor();
     lastUpwardIntentRef.current = 0;
     initialSettleUntilRef.current = 0;
@@ -1241,6 +1283,7 @@ export function useThreadScroll({
   }, [cancelJumpShowTimer, cancelPinRaf, chaseToBottom, clearPrependAnchor, updatePinned, updateShowJump]);
 
   const jumpToLatest = useCallback(() => {
+    disclosureRef.current = null;
     clearPrependAnchor();
     const el = scrollRef.current;
     lastUpwardIntentRef.current = 0;

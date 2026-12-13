@@ -28,6 +28,22 @@ export function isHiddenSystemNote(item: Pick<ItemOf<"note">, "text">): boolean 
   return HIDDEN_SYSTEM_NOTES.has(item.text.trim());
 }
 
+/** Compaction is stored as a system note. Match the Host's envelopes only, never prose about compaction. */
+export function parseCompactionNote(text: string) {
+  const match =
+    /^(?:Context compacted|\u4e0a\u4e0b\u6587\u5df2\u538b\u7f29)(?:\s*[(（]([^()（）\n]+)[)）])?(?:\s*[:\uff1a]([\s\S]*))?$/i.exec(
+      text.trim(),
+    );
+  if (!match) return null;
+  const metadata = match[1]?.trim();
+  const summary = match[2]?.trim() ?? "";
+  if (!metadata) return { before: null, after: null, summary };
+  const range = /^(?:(from|to)\s+)?(\d+(?:\.\d+)?k?)(?:\s*→\s*(\d+(?:\.\d+)?k?))?\s+tokens$/i.exec(metadata);
+  if (!range?.[2] || (range[1] && range[3])) return null;
+  const afterOnly = range[1]?.toLowerCase() === "to";
+  return { before: afterOnly ? null : range[2], after: afterOnly ? range[2] : (range[3] ?? null), summary };
+}
+
 /**
  * Whether a settled turn should display a closing status badge (`turnEnd` pill or prose footer `TurnStatus`).
  * Manual/archive stops settle quietly without a thread badge; failures and unexpected interruptions remain visible.
@@ -94,7 +110,7 @@ export interface OptimisticSend {
   steer?: boolean;
 }
 
-type FoldableStepEntry = Extract<Entry, { k: "think" | "tools" }>;
+export type FoldableStepEntry = Extract<Entry, { k: "think" | "tools" }>;
 
 /** Level-1 blocks inside an expanded Level-0 turn work summary (`Worked for ...`). */
 export type FoldBlock =
@@ -120,7 +136,7 @@ export type Entry =
   | { k: "approval"; id: string; item: ItemOf<"permission_request"> }
   | { k: "question"; id: string; item: ItemOf<"question"> }
   | { k: "fail"; id: string; item: ItemOf<"error">; hasToolOutput?: boolean }
-  | { k: "note"; id: string; item: ItemOf<"note"> }
+  | { k: "note"; id: string; item: ItemOf<"note">; compaction?: ReturnType<typeof parseCompactionNote> }
   | { k: "delegation"; id: string; items: ItemOf<"delegation">[] }
   | { k: "agentReport"; id: string; item: ItemOf<"agent_report"> }
   | { k: "crossQuestion"; id: string; item: ItemOf<"cross_question"> }
@@ -447,13 +463,26 @@ function isFoldableEntry(e: Entry): boolean {
     case "tools":
     case "plan":
     case "prose":
-    case "note":
       return true;
+    case "note":
+      return !e.compaction;
     case "question":
       return e.item.status !== "pending";
     default:
       return false;
   }
+}
+
+export function stepCluster(
+  first: FoldableStepEntry,
+  entries: FoldableStepEntry[],
+): Extract<FoldBlock, { kind: "cluster" }> {
+  return {
+    kind: "cluster",
+    id: `cluster:${first.id}`,
+    entries,
+    stats: statsOfEntries(entries),
+  };
 }
 
 /** Organizes a folded turn's pre-answer trace into Level-1 commentary, standalone steps & Level-2 clusters. */
@@ -467,12 +496,7 @@ function buildFoldBlocks(run: readonly Entry[]): FoldBlock[] {
     if (atomicSteps === 1 && pending[0]) {
       blocks.push({ kind: "single", entry: pending[0] });
     } else if (pending[0]) {
-      blocks.push({
-        kind: "cluster",
-        id: `cluster:${pending[0].id}`,
-        entries: pending,
-        stats: statsOfEntries(pending),
-      });
+      blocks.push(stepCluster(pending[0], pending));
     }
     pending = [];
   };
@@ -648,7 +672,7 @@ function turnEntries(
         break;
       case "note":
         if (isHiddenSystemNote(it)) break;
-        out.push({ k: "note", id: it.id, item: it });
+        out.push({ k: "note", id: it.id, item: it, compaction: parseCompactionNote(it.text) });
         break;
       case "delegation": {
         firstStepSeen = true;

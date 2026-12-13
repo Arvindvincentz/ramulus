@@ -5,6 +5,7 @@ import {
   buildEntries,
   diffCounts,
   isHiddenSystemNote,
+  parseCompactionNote,
   pendingQuestions,
   shouldShowTurnStatus,
 } from "./entries.ts";
@@ -113,7 +114,45 @@ describe("item → entry mapping", () => {
     expect(p?.k === "prose" && p.foot).toEqual({ latest: true, status: "completed", message: null });
   });
 
-  it("groups consecutive tool calls and keeps a running turn unfolded with a live row", () => {
+  it("identifies only compaction notices and retains multiline summaries and exact token boundaries", () => {
+    const summary = "## Goal\nKeep the reader’s position.\n\n- Check scrolling: done";
+    expect(parseCompactionNote(`Context compacted (from 256037 tokens): ${summary}`)).toEqual({
+      before: "256037",
+      after: null,
+      summary,
+    });
+    expect(parseCompactionNote("Context compacted (to 3200 tokens)")).toEqual({
+      before: null,
+      after: "3200",
+      summary: "",
+    });
+    expect(parseCompactionNote("Context compacted (70000 → 0 tokens)")).toEqual({
+      before: "70000",
+      after: "0",
+      summary: "",
+    });
+    expect(parseCompactionNote("上下文已压缩（48.2k → 1.2k tokens）：摘要")).toEqual({
+      before: "48.2k",
+      after: "1.2k",
+      summary: "摘要",
+    });
+    expect(parseCompactionNote("上下文已压缩：重点")).toEqual({ before: null, after: null, summary: "重点" });
+    expect(parseCompactionNote("Context compacted")).toEqual({ before: null, after: null, summary: "" });
+    expect(parseCompactionNote("Context compacted unexpectedly")).toBeNull();
+    expect(parseCompactionNote("Note: Context compacted")).toBeNull();
+  });
+
+  it("keeps compaction visible between work segments on a completed turn", () => {
+    const note: Item = { ...base("t1"), kind: "note", text: "Context compacted: summary" };
+    const entries = buildEntries(
+      [turn("t1", 1, "completed")],
+      [user("t1"), think("t1"), tool("t1"), note, tool("t1"), prose("t1")],
+    );
+    expect(entries.map((e) => e.k)).toEqual(["user", "think", "tools", "note", "fold", "prose"]);
+    expect(entries[3]?.k === "note" && entries[3].compaction?.summary).toBe("summary");
+  });
+
+  it("groups consecutive tool calls and keeps a running turn available to the live row", () => {
     const items = [user("t1"), tool("t1"), tool("t1", "running", "execute"), prose("t1", true)];
     const e = buildEntries([turn("t1", 1, "running")], items);
     expect(e.map((x) => x.k)).toEqual(["user", "tools", "prose", "live"]);

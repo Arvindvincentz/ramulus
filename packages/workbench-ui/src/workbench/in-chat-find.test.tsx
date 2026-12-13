@@ -407,7 +407,7 @@ describe("ThreadViewHandle virtualized scrollToEntry, find attributes & auto-exp
     }
   });
 
-  it("auto-expands collapsed fold, cluster, think, tool output and edit diff cards and marks all searchable entry kinds", () => {
+  it("opens folded reasoning, tools, diffs and compaction summaries for search results", async () => {
     const agent = makeAgent("a-expand");
     const actions = makeActions(agent);
     const turns: Turn[] = [
@@ -574,6 +574,24 @@ describe("ThreadViewHandle virtualized scrollToEntry, find attributes & auto-exp
         conflictedFiles: [],
         message: "Created worktree",
       },
+      {
+        id: "compact-1",
+        agentId: agent.id,
+        turnId: "t2",
+        order: 7,
+        createdAt: 6800,
+        kind: "note",
+        text: "Context compacted (from 256037 tokens): ## Goal\nKeep **the summary** readable.",
+      },
+      {
+        id: "compact-2",
+        agentId: agent.id,
+        turnId: "t2",
+        order: 8,
+        createdAt: 6900,
+        kind: "note",
+        text: "Context compacted (6000 → 1200 tokens)",
+      },
     ];
 
     const entries = buildEntries(turns, items);
@@ -622,7 +640,34 @@ describe("ThreadViewHandle virtualized scrollToEntry, find attributes & auto-exp
       expect(container.querySelector(`[data-find-entry="${id}"]`), `missing data-find-entry=${id}`).toBeTruthy();
     }
 
-    // Setting `activeFindEntryId` to `tool-folded` auto-expands fold + cluster + tool output
+    // A summary mounts on demand. A count-only marker has no dead control.
+    const compact = container.querySelector<HTMLButtonElement>('[data-find-entry="compact-1"] button.compact-pill')!;
+    expect(compact.querySelector(".ti-compact")).toBeTruthy();
+    expect(compact.textContent).toContain("From 256,037 tokens");
+    expect(compact.getAttribute("aria-expanded")).toBe("false");
+    expect(container.querySelector(".compact-body")).toBeNull();
+    expect(container.querySelector('[data-find-entry="compact-2"] button')).toBeNull();
+    expect(container.querySelector('[data-find-entry="compact-2"]')?.textContent).toContain("6,000 → 1,200 tokens");
+    expect(container.querySelector('[data-find-entry="note-1"]')?.textContent).toBe("System note text");
+    fireEvent.click(compact);
+    expect(container.querySelector(".compact-body strong")?.textContent).toBe("the summary");
+    fireEvent.click(container.querySelector(".compact-body .copy-btn")!);
+    expect(actions.copy).toHaveBeenCalledWith("## Goal\nKeep **the summary** readable.");
+    fireEvent.click(compact);
+    await waitFor(() => expect(container.querySelector(".compact-body")).toBeNull());
+    rerender(
+      <I18nProvider i18n={i18n}>
+        <UiContext.Provider value={ui}>
+          <OverlayProvider>
+            <Harness meta={emptyMeta({ activeFindEntryId: "compact-1" })} />
+          </OverlayProvider>
+        </UiContext.Provider>
+      </I18nProvider>,
+    );
+    expect(compact.getAttribute("aria-expanded")).toBe("true");
+    expect(container.querySelector(".compact-body")?.textContent).toContain("the summary");
+
+    // Activating a different result restores the compact row and opens the matching tool.
     rerender(
       <I18nProvider i18n={i18n}>
         <UiContext.Provider value={ui}>
@@ -633,6 +678,7 @@ describe("ThreadViewHandle virtualized scrollToEntry, find attributes & auto-exp
       </I18nProvider>,
     );
     expect(container.textContent).toContain("HIDDEN_TOOL_OUTPUT_TOKEN");
+    expect(compact.getAttribute("aria-expanded")).toBe("false");
     expect(container.querySelector('[data-find-entry="tool-folded"]')?.getAttribute("data-find-hit")).toBe("active");
 
     // Setting `findAutoExpandEntryIds` to `edit-folded` auto-expands fold + cluster + InlineDiff

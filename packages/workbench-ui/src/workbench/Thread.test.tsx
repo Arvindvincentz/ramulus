@@ -786,19 +786,19 @@ describe("Conversation stream surface", () => {
     expect(foldHead?.querySelector(".work-diff .p")?.textContent).toBe("+1");
     expect(foldHead?.querySelector(".ti.is-failed")).toBeNull();
 
-    // Live strip keeps its step counter without failure count pills.
+    // The live phase is the only header. The tool list stays unmounted until opened.
     const liveRow = container.querySelector(".live");
-    expect(liveRow?.textContent).toContain("2 步");
+    expect(liveToolsHead?.getAttribute("aria-expanded")).toBe("false");
+    expect(liveToolsHead?.contains(liveRow)).toBe(true);
+    expect(liveRow?.textContent).toContain("2 次工具调用");
+    expect(container.querySelector(".tool-wrap")).toBeNull();
     expect(liveRow?.querySelector(".work-bad-pill")).toBeNull();
 
-    // Expanding Level-0 fold -> Level-2 cluster still surfaces the individual failed ToolRow status.
+    // A single cluster has no second summary row. One click reveals both thought and tools.
+    expect(foldHead?.textContent).toContain("思考过程 · 2 次工具调用");
     if (foldHead) fireEvent.click(foldHead);
-    const clusterHead = container.querySelector<HTMLButtonElement>(".cluster-line");
-    expect(clusterHead).toBeTruthy();
-    expect(clusterHead?.querySelector(".work-bad-pill")).toBeNull();
-    expect(clusterHead?.querySelector(".ti.is-failed")).toBeNull();
-    if (clusterHead) fireEvent.click(clusterHead);
-
+    expect(container.querySelector(".work-body .cluster-line")).toBeNull();
+    expect(container.querySelector('.work-body [data-find-entry="t1-think"]')).toBeTruthy();
     const failedToolBtn = container.querySelector<HTMLButtonElement>('.work-body .tool[data-status="failed"]');
     expect(failedToolBtn).toBeTruthy();
     expect(failedToolBtn?.querySelector(".tm.bad")?.textContent).toBe("exit 1");
@@ -947,6 +947,11 @@ describe("Conversation stream surface", () => {
         </I18nProvider>,
       );
     try {
+      const group = container.querySelector<HTMLButtonElement>(".step-group > .cluster-line")!;
+      expect(group.getAttribute("aria-expanded")).toBe("false");
+      expect(container.textContent).not.toContain(reasoningItem.text);
+      expect(container.querySelectorAll(".live")).toHaveLength(1);
+      fireEvent.click(group);
       const reasoningRow = container.querySelector('[data-find-entry="r1"]');
       expect(reasoningRow).toBeTruthy();
       renderItems(toolItems);
@@ -996,12 +1001,13 @@ describe("Conversation stream surface", () => {
       const secondCall = { ...runningTool, id: "tc2", callId: "call-2", order: 3 };
       renderItems([...idleItems, secondCall]);
       expect(container.querySelector('.tool-wrap[data-find-entry="tc1"]')).toBe(toolRow);
-      const header = toolRow?.closest(".m.tight")?.querySelector("button.act-line");
-      if (!header) throw new Error("Expected tool group header");
-      fireEvent.click(header);
+      expect(container.querySelector(".step-group > .cluster-line")).toBe(group);
+      expect(group.getAttribute("aria-expanded")).toBe("true");
+      expect(container.querySelectorAll(".step-group .tool-wrap")).toHaveLength(2);
+      fireEvent.click(group);
       renderItems([...idleItems, { ...secondCall, status: "completed" }]);
       renderItems([...idleItems, secondCall]);
-      expect(header.getAttribute("aria-expanded")).toBe("false");
+      expect(group.getAttribute("aria-expanded")).toBe("false");
 
       const reply: Extract<Item, { kind: "agent_message" }> = {
         id: "reply",
@@ -1021,7 +1027,7 @@ describe("Conversation stream surface", () => {
       renderItems(finalItems);
       const workingStatus = screen.getByRole("status", { name: "正在处理" });
       expect(workingStatus).toBe(replyStatus);
-      expect(workingStatus.querySelector(".live-mark")).toBe(mark1);
+      expect(workingStatus.querySelector(".live-mark")).toBeTruthy();
       expect(workingStatus.querySelector(".live-ti-swap .ti-work")).toBeTruthy();
       expect(workingStatus.querySelector(".live-digest")?.textContent).toContain("1 步");
       expect(workingStatus.querySelector(".el")?.textContent).toBeTruthy();
@@ -1081,7 +1087,7 @@ describe("Conversation stream surface", () => {
     expect(collapsibleBlock).toMatch(/grid-template-columns:\s*minmax\(0,\s*1fr\);/);
 
     expect(threadCss).toMatch(
-      /\.activity-stack\s*>\s*\.m\.tight:not\(:last-child\)\s*:is\(\.act-body,\s*\.think-peek\)\s*\{\s*border-left-color:\s*transparent;\s*\}/,
+      /\.cluster-body\s*>\s*\.m\.tight\s*:is\(\.act-body,\s*\.think-peek\)\s*\{\s*border-left-color:\s*transparent;\s*\}/,
     );
 
     // 24px live status circle (.live-mark / .live-beacon) centers on the same 7.5px spine axis (-4.5 + 24/2 = 7.5)
@@ -1183,6 +1189,8 @@ describe("Conversation stream surface", () => {
       </I18nProvider>,
     );
 
+    expect(container.querySelector(".think-peek")).toBeNull();
+    fireEvent.click(container.querySelector(".step-group > .cluster-line")!);
     const peekLines = container.querySelectorAll(".think-peek > .think-peek-lines > .ell");
     expect(peekLines).toHaveLength(2);
     expect(peekLines[0]?.textContent).toBe("First reasoning line");
@@ -1298,6 +1306,8 @@ describe("Conversation stream surface", () => {
       </I18nProvider>,
     );
 
+    expect(container.querySelector(".tool-tail")).toBeNull();
+    fireEvent.click(container.querySelector(".step-group > .cluster-line")!);
     const row = container.querySelector<HTMLElement>('.tool-wrap[data-find-entry="tc-tail"]')!;
     expect(row).toBeTruthy();
     expect(row.querySelector(".tail-collapse")?.getAttribute("data-open")).toBe("true");

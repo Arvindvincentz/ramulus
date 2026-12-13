@@ -737,8 +737,7 @@ export function buildPetTurnThreadEntries(input: {
         stepCount: 1,
         diffStats: { add: 0, del: 0 },
       };
-      // Emit each tool as a 1-item entry so ThreadView renders them cleanly inside one connected
-      // `.activity-stack` timeline where every step is directly scannable and 1-click expandable.
+      // Keep the trace order. ThreadView groups consecutive thoughts and tools in one disclosure.
       entries.push({
         k: "tools",
         id: toolItem.id,
