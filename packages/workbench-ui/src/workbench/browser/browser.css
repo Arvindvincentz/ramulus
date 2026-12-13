@@ -2165,41 +2165,44 @@
     pointer-events: auto;
   }
 }
+:root:is([data-hover="none"], [data-pointer="coarse"]) .wbb-tile-dismiss {
+  opacity: 0.72;
+  pointer-events: auto;
+}
 
 @media (pointer: coarse) {
-  .wbb-nav-btn,
-  .wbb-inspect-btn {
-    min-width: 40px;
-    min-height: 40px;
-  }
-  .wbb-omnibox {
-    min-height: 40px;
-  }
   .wbb-dock-icon-btn,
   .wbb-dock-close {
-    width: 36px;
-    height: 36px;
+    width: 34px;
+    height: 34px;
+    min-width: 34px;
+    min-height: 34px;
   }
   .wbb-dock-send {
-    height: 36px;
+    height: 34px;
+    min-height: 34px;
   }
   .wbb-dock-seg {
-    --seg-h: 32px;
+    --seg-h: 30px;
   }
   .wbb-dock-seg .wbb-dock-mode {
-    height: 32px;
+    height: 30px;
+    min-height: 30px;
   }
   .wbb-dock-locked {
-    height: 38px;
+    height: 36px;
   }
   .wbb-dock-step-btn,
   .wbb-draw-tool,
   .wbb-draw-act {
     width: 30px;
     height: 30px;
+    min-width: 30px;
+    min-height: 30px;
   }
   .wbb-dock-unlock {
     height: 30px;
+    min-height: 30px;
   }
 }
 
@@ -3348,28 +3351,43 @@
   .wbb-nav-btn,
   .wbb-inspect-btn,
   .wbb-remote-bar-acts .ibtn {
-    min-width: 44px;
+    width: 34px;
+    height: 34px;
+    min-width: 34px;
+    min-height: 34px;
+  }
+  .wbb-nav-btn::after,
+  .wbb-inspect-btn::after,
+  .wbb-remote-bar-acts .ibtn::after {
+    content: "";
+    position: absolute;
+    inset: -5px -2px;
+  }
+  .wbb-omnibox {
+    height: 36px;
+    min-height: 36px;
+  }
+  .pop.wbb-menu-pop .mi {
     min-height: 44px;
   }
-  .pop.wbb-menu-pop .mi,
   .wbb-dlg-actions .btn {
-    min-height: 44px;
+    min-height: 38px;
   }
   .wbb-vp-input,
   .wbb-remote-ime-input {
-    min-height: 40px;
+    min-height: 36px;
     height: auto;
   }
   .wbb-dt-tab {
     position: relative;
-    min-height: 36px;
+    min-height: 32px;
     height: auto;
     padding-inline: 10px;
   }
   .wbb-dt-tab::after {
     content: "";
     position: absolute;
-    inset: -4px 0;
+    inset: -6px 0;
   }
   .wbb-color-dot {
     position: relative;
@@ -3382,14 +3400,14 @@
     inset: -10px;
   }
   .wbb-ann-pin {
-    position: relative;
-    width: 30px;
-    height: 30px;
+    position: absolute;
+    width: 26px;
+    height: 26px;
   }
   .wbb-ann-pin::after {
     content: "";
     position: absolute;
-    inset: -7px;
+    inset: -9px;
   }
 }
 
@@ -3397,28 +3415,76 @@
   .wbb-nav-btn,
   .wbb-inspect-btn,
   .wbb-remote-bar-acts .ibtn {
-    min-width: 44px;
+    width: 34px;
+    height: 34px;
+    min-width: 34px;
+    min-height: 34px;
+  }
+  .wbb-nav-btn::after,
+  .wbb-inspect-btn::after,
+  .wbb-remote-bar-acts .ibtn::after {
+    content: "";
+    position: absolute;
+    inset: -5px -2px;
+  }
+  .wbb-omnibox {
+    height: 36px;
+    min-height: 36px;
+  }
+  .wbb-dock-icon-btn,
+  .wbb-dock-close {
+    width: 34px;
+    height: 34px;
+    min-width: 34px;
+    min-height: 34px;
+  }
+  .wbb-dock-send {
+    height: 34px;
+    min-height: 34px;
+  }
+  .wbb-dock-seg {
+    --seg-h: 30px;
+  }
+  .wbb-dock-seg .wbb-dock-mode {
+    height: 30px;
+    min-height: 30px;
+  }
+  .wbb-dock-locked {
+    height: 36px;
+  }
+  .wbb-dock-step-btn,
+  .wbb-draw-tool,
+  .wbb-draw-act {
+    width: 30px;
+    height: 30px;
+    min-width: 30px;
+    min-height: 30px;
+  }
+  .wbb-dock-unlock {
+    height: 30px;
+    min-height: 30px;
+  }
+  .pop.wbb-menu-pop .mi {
     min-height: 44px;
   }
-  .pop.wbb-menu-pop .mi,
   .wbb-dlg-actions .btn {
-    min-height: 44px;
+    min-height: 38px;
   }
   .wbb-vp-input,
   .wbb-remote-ime-input {
-    min-height: 40px;
+    min-height: 36px;
     height: auto;
   }
   .wbb-dt-tab {
     position: relative;
-    min-height: 36px;
+    min-height: 32px;
     height: auto;
     padding-inline: 10px;
   }
   .wbb-dt-tab::after {
     content: "";
     position: absolute;
-    inset: -4px 0;
+    inset: -6px 0;
   }
   .wbb-color-dot {
     position: relative;
@@ -3431,14 +3497,14 @@
     inset: -10px;
   }
   .wbb-ann-pin {
-    position: relative;
-    width: 30px;
-    height: 30px;
+    position: absolute;
+    width: 26px;
+    height: 26px;
   }
   .wbb-ann-pin::after {
     content: "";
     position: absolute;
-    inset: -7px;
+    inset: -9px;
   }
 }
 

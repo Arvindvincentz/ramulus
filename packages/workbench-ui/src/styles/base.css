@@ -100,6 +100,7 @@
   --text-title: calc(16px * var(--text-scale, 1));
   --text-heading: calc(20px * var(--text-scale, 1));
   --text-display: calc(clamp(24px, 2.6vw, 32px) * var(--text-scale, 1));
+  --ios-input-min: 0px;
   --leading-prose: var(--prose-leading, 1.65);
   --leading-control: 1.44;
   --weight-regular: 400;
@@ -5753,100 +5754,176 @@ fieldset {
   flex: none;
 }
 
-/* Ergonomic touch targets (Apple/Android >= 44px on coarse pointers) and iOS Safari auto-zoom guard.
-   Input, not width, decides: a narrow mouse window keeps desktop density.
+/* Ergonomic touch targets (Apple/Android >= 44px hit areas on coarse pointers).
+   Visual chrome stays refined and proportional while invisible ::after pads expand
+   each control's tap area to >= 44px. Input, not width, decides: a narrow mouse
+   window keeps desktop density. WebKit iOS/iPadOS input focus-zoom protection is
+   scoped strictly to iOS/iPadOS in mobile.css.
    Mirrored under :root[data-pointer="coarse"] for hybrid touch + trackpad tablets. */
 @media (pointer: coarse) {
   .btn {
-    min-height: 44px;
+    min-height: 36px;
+  }
+  .btn::after {
+    content: "";
+    position: absolute;
+    inset: -4px 0;
   }
   .btn.sm {
-    min-height: 40px;
+    min-height: 32px;
+  }
+  .btn.sm::after {
+    inset: -6px 0;
   }
   .input.sm {
-    min-height: 40px;
-    font-size: max(calc(16px / min(1, var(--css-zoom, 1))), 1em);
+    min-height: 34px;
   }
   .btn.xs {
-    min-height: 36px;
+    min-height: 28px;
+  }
+  .btn.xs::after {
+    inset: -8px -2px;
   }
   .ibtn {
-    min-width: 44px;
-    min-height: 44px;
+    min-width: 34px;
+    min-height: 34px;
+  }
+  .ibtn::after {
+    content: "";
+    position: absolute;
+    inset: -5px;
   }
   .ibtn.sm {
-    min-width: 38px;
-    min-height: 38px;
+    min-width: 30px;
+    min-height: 30px;
+  }
+  .ibtn.sm::after {
+    inset: -7px;
+  }
+  .ibtn.xs {
+    min-width: 26px;
+    min-height: 26px;
+  }
+  .ibtn.xs::after {
+    inset: -9px;
   }
   .chip {
-    min-height: 38px;
+    position: relative;
+    min-height: 32px;
+  }
+  .chip:not([data-composer-add])::after {
+    content: "";
+    position: absolute;
+    inset: -6px 0;
   }
   .seg button {
-    min-height: 38px;
+    min-height: 30px;
+  }
+  .seg button::after {
+    content: "";
+    position: absolute;
+    inset: -7px 0;
   }
   .pill {
-    min-height: 36px;
+    position: relative;
+    min-height: 30px;
+  }
+  .pill::after {
+    content: "";
+    position: absolute;
+    inset: -7px 0;
   }
   .mi {
     min-height: 44px;
   }
   .dlg.confirm .dlg-f .btn {
-    min-height: 44px;
+    min-height: 40px;
   }
-  input:not(
-    [type="checkbox"],
-    [type="radio"],
-    [type="range"],
-    [type="color"],
-    [type="file"],
-    [type="button"],
-    [type="submit"],
-    [type="reset"]
-  ),
-  textarea,
-  select,
-  .composer-editor,
-  .cm-content,
-  [contenteditable="true"] {
-    font-size: max(calc(16px / min(1, var(--css-zoom, 1))), 1em);
+  .dlg.confirm .dlg-f .btn::after {
+    inset: -2px 0;
   }
 }
 :root[data-pointer="coarse"] {
   .btn {
-    min-height: 44px;
+    min-height: 36px;
+  }
+  .btn::after {
+    content: "";
+    position: absolute;
+    inset: -4px 0;
   }
   .btn.sm {
-    min-height: 40px;
+    min-height: 32px;
+  }
+  .btn.sm::after {
+    inset: -6px 0;
   }
   .input.sm {
-    min-height: 40px;
-    font-size: max(calc(16px / min(1, var(--css-zoom, 1))), 1em);
+    min-height: 34px;
   }
   .btn.xs {
-    min-height: 36px;
+    min-height: 28px;
+  }
+  .btn.xs::after {
+    inset: -8px -2px;
   }
   .ibtn {
-    min-width: 44px;
-    min-height: 44px;
+    min-width: 34px;
+    min-height: 34px;
+  }
+  .ibtn::after {
+    content: "";
+    position: absolute;
+    inset: -5px;
   }
   .ibtn.sm {
-    min-width: 38px;
-    min-height: 38px;
+    min-width: 30px;
+    min-height: 30px;
+  }
+  .ibtn.sm::after {
+    inset: -7px;
+  }
+  .ibtn.xs {
+    min-width: 26px;
+    min-height: 26px;
+  }
+  .ibtn.xs::after {
+    inset: -9px;
   }
   .chip {
-    min-height: 38px;
+    position: relative;
+    min-height: 32px;
+  }
+  .chip:not([data-composer-add])::after {
+    content: "";
+    position: absolute;
+    inset: -6px 0;
   }
   .seg button {
-    min-height: 38px;
+    min-height: 30px;
+  }
+  .seg button::after {
+    content: "";
+    position: absolute;
+    inset: -7px 0;
   }
   .pill {
-    min-height: 36px;
+    position: relative;
+    min-height: 30px;
+  }
+  .pill::after {
+    content: "";
+    position: absolute;
+    inset: -7px 0;
   }
   .mi {
     min-height: 44px;
   }
   .dlg.confirm .dlg-f .btn {
-    min-height: 44px;
+    min-height: 40px;
+  }
+  .dlg.confirm .dlg-f .btn::after {
+    inset: -2px 0;
   }
 }
 :root[data-theme-transition="radial"] {

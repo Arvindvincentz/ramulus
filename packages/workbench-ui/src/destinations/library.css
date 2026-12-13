@@ -4089,7 +4089,7 @@
   height: 44px;
 }
 :root[data-tier="mobile"] .lib-search-input {
-  font-size: max(16px, var(--text-control));
+  font-size: max(var(--text-control), var(--ios-input-min, 0px));
 }
 @container pane (max-width: 440px) {
   .library-page .lib-found-section > .lib-subhead {
@@ -4377,32 +4377,80 @@
   .library-chip,
   .lib-mkt-chip,
   :root[data-tier="mobile"] .lib-mkt-chip {
-    width: 44px;
-    height: 44px;
+    position: relative;
+    width: 32px;
+    height: 32px;
+    min-width: 32px;
+    min-height: 32px;
+  }
+  .library-chip::after,
+  .lib-mkt-chip::after {
+    content: "";
+    position: absolute;
+    inset: -6px -2px;
   }
   .lib-search-pill,
   :root[data-tier="mobile"] .lib-search-pill {
-    min-height: 44px;
+    min-height: 36px;
   }
   .lib-search-clear {
-    min-width: 44px;
-    min-height: 44px;
+    width: 28px;
+    height: 28px;
+    min-width: 28px;
+    min-height: 28px;
+  }
+  .lib-search-clear::after {
+    content: "";
+    position: absolute;
+    inset: -8px;
   }
   .lib-search-scope {
-    min-height: 44px;
-    padding-inline: 12px;
+    position: relative;
+    min-height: 32px;
+    padding-inline: 10px;
+  }
+  .lib-search-scope::after {
+    content: "";
+    position: absolute;
+    inset: -6px 0;
   }
   .lib-seg-btn,
-  .seg.lib-seg > .lib-seg-btn,
+  .seg.lib-seg > .lib-seg-btn {
+    position: relative;
+    min-height: 30px;
+    height: 30px;
+    display: inline-flex;
+    align-items: center;
+  }
+  .lib-seg-btn::after,
+  .seg.lib-seg > .lib-seg-btn::after {
+    content: "";
+    position: absolute;
+    inset: -7px 0;
+  }
+  .lib-scope-trigger,
+  .lib-bring-in-pill,
+  .lib-sync-pill,
+  .lib-set-pill {
+    position: relative;
+    min-height: 36px;
+    height: 36px;
+    display: inline-flex;
+    align-items: center;
+  }
+  .lib-scope-trigger::after,
+  .lib-bring-in-pill::after,
+  .lib-sync-pill::after,
+  .lib-set-pill::after {
+    content: "";
+    position: absolute;
+    inset: -4px 0;
+  }
   .lib-tab-btn,
   .lib-agent-pill,
-  .lib-sync-pill,
-  .lib-set-pill,
   .lib-group-toggle,
   .lib-mini-pill,
   .lib-router-chip,
-  .lib-bring-in-pill,
-  .lib-scope-trigger,
   .lib-mkt-cat-btn,
   .lib-mkt-installed-pill,
   .lib-mcp-badge-btn,
@@ -4413,18 +4461,36 @@
   .lib-conflict-more-btn,
   .lib-plugin-content-item {
     position: relative;
-    min-height: 44px;
+    min-height: 32px;
     height: auto;
     display: inline-flex;
     align-items: center;
   }
+  .lib-tab-btn::after,
+  .lib-agent-pill::after,
+  .lib-group-toggle::after,
+  .lib-mini-pill::after,
+  .lib-router-chip::after,
+  .lib-mkt-cat-btn::after,
+  .lib-mkt-installed-pill::after,
+  .lib-mcp-badge-btn::after,
+  .lib-mcp-gateway-btn::after,
+  .lib-toggle-pill::after,
+  .lib-agent-more-pill::after,
+  .lib-inv-unmanaged-toggle::after,
+  .lib-conflict-more-btn::after,
+  .lib-plugin-content-item::after {
+    content: "";
+    position: absolute;
+    inset: -6px 0;
+  }
   .lib-scope-select {
-    min-height: 40px;
+    min-height: 36px;
     height: auto;
   }
   .lib-mkt-gateway-banner > .btn,
   .lib-mkt-multi-paste .btn {
-    min-height: 44px;
+    min-height: 36px;
     padding-inline: 14px;
   }
   .lib-mini-pill,
@@ -4436,16 +4502,28 @@
   .lib-file-tab,
   .lib-rev-item {
     position: relative;
-    min-height: 44px;
+    min-height: 40px;
     display: flex;
   }
-  .ibtn.sm.lib-more-btn,
+  .ibtn.sm.lib-more-btn {
+    width: 36px;
+    height: 36px;
+    min-width: 36px;
+    min-height: 36px;
+  }
+  .ibtn.sm.lib-more-btn::after {
+    inset: -4px;
+  }
   .ibtn.sm.lib-found-remove-btn,
   .ibtn.sm.lib-row-more {
-    width: 44px;
-    height: 44px;
-    min-width: 44px;
-    min-height: 44px;
+    width: 30px;
+    height: 30px;
+    min-width: 30px;
+    min-height: 30px;
+  }
+  .ibtn.sm.lib-found-remove-btn::after,
+  .ibtn.sm.lib-row-more::after {
+    inset: -7px -3px;
   }
   .lib-select-cb {
     min-width: 44px;
@@ -4461,31 +4539,79 @@
 :root[data-pointer="coarse"] {
   .library-chip,
   .lib-mkt-chip {
-    width: 44px;
-    height: 44px;
+    position: relative;
+    width: 32px;
+    height: 32px;
+    min-width: 32px;
+    min-height: 32px;
+  }
+  .library-chip::after,
+  .lib-mkt-chip::after {
+    content: "";
+    position: absolute;
+    inset: -6px -2px;
   }
   .lib-search-pill {
-    min-height: 44px;
+    min-height: 36px;
   }
   .lib-search-clear {
-    min-width: 44px;
-    min-height: 44px;
+    width: 28px;
+    height: 28px;
+    min-width: 28px;
+    min-height: 28px;
+  }
+  .lib-search-clear::after {
+    content: "";
+    position: absolute;
+    inset: -8px;
   }
   .lib-search-scope {
-    min-height: 44px;
-    padding-inline: 12px;
+    position: relative;
+    min-height: 32px;
+    padding-inline: 10px;
+  }
+  .lib-search-scope::after {
+    content: "";
+    position: absolute;
+    inset: -6px 0;
   }
   .lib-seg-btn,
-  .seg.lib-seg > .lib-seg-btn,
+  .seg.lib-seg > .lib-seg-btn {
+    position: relative;
+    min-height: 30px;
+    height: 30px;
+    display: inline-flex;
+    align-items: center;
+  }
+  .lib-seg-btn::after,
+  .seg.lib-seg > .lib-seg-btn::after {
+    content: "";
+    position: absolute;
+    inset: -7px 0;
+  }
+  .lib-scope-trigger,
+  .lib-bring-in-pill,
+  .lib-sync-pill,
+  .lib-set-pill {
+    position: relative;
+    min-height: 36px;
+    height: 36px;
+    display: inline-flex;
+    align-items: center;
+  }
+  .lib-scope-trigger::after,
+  .lib-bring-in-pill::after,
+  .lib-sync-pill::after,
+  .lib-set-pill::after {
+    content: "";
+    position: absolute;
+    inset: -4px 0;
+  }
   .lib-tab-btn,
   .lib-agent-pill,
-  .lib-sync-pill,
-  .lib-set-pill,
   .lib-group-toggle,
   .lib-mini-pill,
   .lib-router-chip,
-  .lib-bring-in-pill,
-  .lib-scope-trigger,
   .lib-mkt-cat-btn,
   .lib-mkt-installed-pill,
   .lib-mcp-badge-btn,
@@ -4496,18 +4622,36 @@
   .lib-conflict-more-btn,
   .lib-plugin-content-item {
     position: relative;
-    min-height: 44px;
+    min-height: 32px;
     height: auto;
     display: inline-flex;
     align-items: center;
   }
+  .lib-tab-btn::after,
+  .lib-agent-pill::after,
+  .lib-group-toggle::after,
+  .lib-mini-pill::after,
+  .lib-router-chip::after,
+  .lib-mkt-cat-btn::after,
+  .lib-mkt-installed-pill::after,
+  .lib-mcp-badge-btn::after,
+  .lib-mcp-gateway-btn::after,
+  .lib-toggle-pill::after,
+  .lib-agent-more-pill::after,
+  .lib-inv-unmanaged-toggle::after,
+  .lib-conflict-more-btn::after,
+  .lib-plugin-content-item::after {
+    content: "";
+    position: absolute;
+    inset: -6px 0;
+  }
   .lib-scope-select {
-    min-height: 40px;
+    min-height: 36px;
     height: auto;
   }
   .lib-mkt-gateway-banner > .btn,
   .lib-mkt-multi-paste .btn {
-    min-height: 44px;
+    min-height: 36px;
     padding-inline: 14px;
   }
   .lib-mini-pill,
@@ -4519,16 +4663,28 @@
   .lib-file-tab,
   .lib-rev-item {
     position: relative;
-    min-height: 44px;
+    min-height: 40px;
     display: flex;
   }
-  .ibtn.sm.lib-more-btn,
+  .ibtn.sm.lib-more-btn {
+    width: 36px;
+    height: 36px;
+    min-width: 36px;
+    min-height: 36px;
+  }
+  .ibtn.sm.lib-more-btn::after {
+    inset: -4px;
+  }
   .ibtn.sm.lib-found-remove-btn,
   .ibtn.sm.lib-row-more {
-    width: 44px;
-    height: 44px;
-    min-width: 44px;
-    min-height: 44px;
+    width: 30px;
+    height: 30px;
+    min-width: 30px;
+    min-height: 30px;
+  }
+  .ibtn.sm.lib-found-remove-btn::after,
+  .ibtn.sm.lib-row-more::after {
+    inset: -7px -3px;
   }
   .lib-select-cb {
     min-width: 44px;

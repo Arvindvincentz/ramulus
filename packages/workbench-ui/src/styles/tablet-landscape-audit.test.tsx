@@ -58,14 +58,92 @@ describe("Landscape & Portrait Tablet H5/PWA contract audit", () => {
     expect(resolveFormTier(1180, 440, "wide", { keyboardOpen: true, stableHeight: 820 })).toBe("wide");
   });
 
-  it("keeps tablet search and draft type independent of the generic touch input zoom floor", () => {
+  it("scopes the WebKit 16px focus-zoom floor strictly to iOS/iPadOS and keeps composer/tray proportions balanced", () => {
     const mobileCss = readFileSync(resolve(SRC_ROOT, "styles/mobile.css"), "utf8");
+    const knowledgeCss = readFileSync(resolve(SRC_ROOT, "destinations/knowledge/knowledge.css"), "utf8");
+    const libraryCss = readFileSync(resolve(SRC_ROOT, "destinations/library.css"), "utf8");
+    const previewCss = readFileSync(resolve(SRC_ROOT, "workbench/preview/preview.css"), "utf8");
+
+    // Base stylesheet defines --ios-input-min: 0px and must never inflate coarse-pointer inputs to 16px/zoom.
+    expect(baseCss).toContain("--ios-input-min: 0px;");
+    expect(baseCss).not.toContain("16px / min(1, var(--css-zoom, 1))");
+
+    // WebKit focus-zoom guard is scoped exclusively to iOS/iPadOS, never generic [data-pointer="coarse"].
+    const iosBlock = /^:root:is\(\[data-os="ios"\], \[data-os="ipados"\]\) \{[\s\S]*?^\}/m.exec(mobileCss)?.[0] ?? "";
+    expect(iosBlock).toContain("--ios-input-min: calc(16px / min(1, var(--css-zoom, 1)));");
+    expect(iosBlock).toContain("font-size: max(var(--text-body), var(--ios-input-min));");
+    expect(iosBlock).toContain("font-size: var(--text-body);");
+    expect(iosBlock).toContain("font-size: var(--text-control);");
+    expect(iosBlock).toContain("font-size: var(--text-caption);");
+    expect(mobileCss).not.toMatch(/\[data-pointer="coarse"\][^{]*\{[^}]*16px \/ min/);
+
+    // Tablet search & draft inputs consume the WebKit-only token without overriding Android/coarse display zoom.
     const tablet = /^:root\[data-form-factor="tablet"\] \{[\s\S]*?^\}/m.exec(mobileCss)?.[0] ?? "";
-    expect(tablet).toMatch(/data-os="ipados"[^{}]*\{\s*--tablet-input-min: calc\(16px \/ min/);
     const search = /\.sb-filter, \.mv-search\) input\s*\{[^}]*\}/.exec(tablet)?.[0];
     const draft = /\.composer :is\(textarea, \.composer-editor\)\s*\{[^}]*\}/.exec(tablet)?.[0];
-    expect(search).toContain("font-size: max(var(--text-nav), var(--tablet-input-min, 0px))");
-    expect(draft).toContain("font-size: max(var(--text-body), var(--tablet-input-min, 0px))");
+    expect(search).toContain("font-size: max(var(--text-nav), var(--ios-input-min, 0px))");
+    expect(draft).toContain("font-size: max(var(--text-body), var(--ios-input-min, 0px))");
+
+    // Secondary surfaces also defer to --ios-input-min rather than forcing hardcoded 16px floors.
+    expect(mobileCss).not.toMatch(/font-size:\s*max\(16px,/);
+    expect(knowledgeCss).not.toMatch(/font-size:\s*max\(16px,/);
+    expect(libraryCss).not.toMatch(/font-size:\s*max\(16px,/);
+    expect(previewCss).not.toMatch(/font-size:\s*max\(16px,/);
+
+    // Portrait tablet New Agent preserves the calm 600px measure, poised 2-line editor, and slim attached tray.
+    expect(mobileCss).not.toContain("clamp(600px, 100cqi - 96px, 704px)");
+    expect(mobileCss).not.toContain("min(3lh, var(--composer-editor-limit, 3lh))");
+    expect(mobileCss).not.toMatch(/\.new-composer-tray[^{]*\{[^}]*height:\s*44px/);
+    expect(touchCss).toContain(
+      ".new-composer-tray :is(.new-orch-chip, .new-orch-aux, .new-target-wt, .new-target-history)",
+    );
+  });
+
+  it("keeps coarse-pointer visual controls proportional via ::after hit pads and preserves absolute overlay pins", () => {
+    const threadCss = readFileSync(resolve(SRC_ROOT, "styles/thread.css"), "utf8");
+    const sidebarCss = readFileSync(resolve(SRC_ROOT, "styles/sidebar.css"), "utf8");
+    const browserCss = readFileSync(resolve(SRC_ROOT, "workbench/browser/browser.css"), "utf8");
+    const libraryCss = readFileSync(resolve(SRC_ROOT, "destinations/library.css"), "utf8");
+
+    // Base coarse primitives keep refined visual sizes with explicit .ibtn.xs override and ::after >=44px hit pads.
+    expect(baseCss).toMatch(/\.ibtn\.xs\s*\{\s*min-width:\s*26px;\s*min-height:\s*26px;/);
+    expect(baseCss).toMatch(/\.seg button\s*\{\s*min-height:\s*30px;/);
+    expect(baseCss).toContain(".seg button::after");
+    expect(baseCss).toContain(".btn::after");
+
+    // Queue Dock action buttons override base .ibtn min-size and hide mouse drag grip under both coarse selectors.
+    expect(threadCss).toMatch(/\.q-acts \.ibtn\s*\{[^}]*min-width:\s*28px;\s*min-height:\s*28px;/);
+    expect(threadCss.match(/\.q-grip\s*\{\s*display:\s*none;\s*\}/g)?.length ?? 0).toBeGreaterThanOrEqual(2);
+
+    // Sidebar section & row icons stay compact under both @media (pointer: coarse) and :root[data-pointer="coarse"].
+    expect(sidebarCss).toContain(':root[data-pointer="coarse"]');
+    expect(sidebarCss.match(/\.sb \.sbb\[data-tree\] \.sh \.ibtn\s*\{[^}]*min-width:\s*26px;/g)?.length).toBe(2);
+    expect(
+      sidebarCss.match(/\.sbb\[data-tree\] \.row \.hov :is\(\.ibtn, \.ic\)\s*\{[^}]*min-width:\s*26px;/g)?.length,
+    ).toBe(2);
+
+    // Overlay dismiss / annotation pins must NEVER override position: absolute with position: relative.
+    expect(touchCss).not.toMatch(/\.wbb-tile-dismiss\s*\{[^}]*position:\s*relative/);
+    expect(touchCss).not.toMatch(/\.comp-annot-pin\s*\{[^}]*position:\s*relative/);
+    expect(browserCss).not.toMatch(/\.wbb-ann-pin\s*\{[^}]*position:\s*relative/);
+    expect(touchCss.match(/\.wbb-tile-dismiss\s*\{[^}]*position:\s*absolute/g)?.length).toBe(2);
+
+    // Inactive keep-alive browser tabs must suppress descendant visibility/pointer-events so coarse hover-reveal controls never bleed through.
+    expect(shellCss).toMatch(
+      /\.pane-body > \[data-tab-panel\^="browser:"\]\[data-inactive="true"\]\s*\{[^}]*opacity:\s*0;/,
+    );
+    expect(touchCss).toContain('.pane-body > [data-tab-panel^="browser:"][data-inactive="true"] *');
+
+    // Browser toolbar, Settings push header, and Library toolbar share balanced 34–36px visual heights.
+    expect(browserCss.match(/\.wbb-omnibox\s*\{\s*height:\s*36px;\s*min-height:\s*36px;/g)?.length).toBe(2);
+    expect(
+      settingsCss.match(
+        /\.set-veil\[data-seat="push"\] \.set-tabs button,\s*\.set-veil\[data-seat="push"\] \.set-grp-pick\s*\{[^}]*height:\s*34px;/g,
+      )?.length,
+    ).toBe(2);
+    expect(libraryCss.match(/\.lib-seg-btn,\s*\.seg\.lib-seg > \.lib-seg-btn\s*\{[^}]*height:\s*30px;/g)?.length).toBe(
+      2,
+    );
   });
 
   it("scales the picker with the labels and keeps a single row of targets aligned with the slider", () => {

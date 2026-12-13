@@ -11,8 +11,8 @@
   width: calc(100% - 32px);
   max-width: calc(var(--new-measure, 600px) - 32px);
   margin-top: -16px;
-  padding: 19px 8px 4px;
-  border-radius: 0 0 14px 14px;
+  padding: 20px 8px 4px;
+  border-radius: 0 0 16px 16px;
   border: 1px solid color-mix(in oklab, var(--hairline) 56%, transparent);
   border-top: 0;
   background: color-mix(in oklab, var(--text) 2.2%, var(--surface));
@@ -108,6 +108,9 @@
 .new-composer-tray .new-orch-aux.is-active {
   flex: 0 1 auto;
 }
+.new-composer-tray .new-orch-aux.is-peer {
+  flex: 0 0 auto;
+}
 .new-composer-tray .new-orch-aux > span:not(.orch-dock-count) {
   overflow: hidden;
   text-overflow: ellipsis;
@@ -154,7 +157,7 @@
 @container pane (max-width: 440px) {
   .new-composer-tray {
     width: calc(100% - 16px);
-    padding: 19px 6px 4px;
+    padding: 20px 6px 4px;
   }
 }
 

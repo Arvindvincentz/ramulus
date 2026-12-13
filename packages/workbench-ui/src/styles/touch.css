@@ -550,6 +550,12 @@
   transform: translateY(0);
 }
 
+/* Keep coarse hover-reveal controls inside inactive keep-alive browser tabs hidden & non-interactive */
+:root .pane-body > [data-tab-panel^="browser:"][data-inactive="true"] * {
+  visibility: hidden;
+  pointer-events: none;
+}
+
 :root:is([data-hover="none"], [data-pointer="coarse"]) .sbb[data-tree] .row > .row-pill > .hov {
   position: static;
   grid-template-columns: 1fr;
@@ -655,30 +661,48 @@
     min-height: 38px;
     padding: 0 14px;
   }
-  .cbar :is(.ring, .send, .stopb) {
+  .cbar .chip {
     position: relative;
-    min-width: 36px;
-    min-height: 36px;
+    min-height: 32px;
   }
-  .cbar .chip.icon {
+  .cbar .chip:not(.icon)::after {
+    content: "";
+    position: absolute;
+    inset: -6px 0;
+  }
+  .cbar :is(.ring, .send, .stopb) {
     position: relative;
     min-width: 34px;
     min-height: 34px;
   }
-  .cbar :is(.ring, .send, .stopb)::after {
+  .cbar .ring {
+    min-width: 32px;
+    min-height: 32px;
+  }
+  .cbar .chip.icon {
+    position: relative;
+    min-width: 32px;
+    min-height: 32px;
+  }
+  .cbar :is(.send, .stopb)::after {
     content: "";
     position: absolute;
-    inset: -4px;
+    inset: -5px;
+  }
+  .cbar .ring::after {
+    content: "";
+    position: absolute;
+    inset: -6px -2px;
   }
   .cbar .chip.icon:not([data-composer-add])::after,
   .cbar .chip.icon[data-composer-add]::before {
     content: "";
     position: absolute;
-    inset: -5px -2px;
+    inset: -6px -2px;
   }
   @container composer (max-width: 520px) {
     .cbar .chip {
-      min-height: 34px;
+      min-height: 32px;
     }
     .cbar :is(.chip.icon, .ring) {
       min-width: 32px;
@@ -740,13 +764,15 @@
   /* Tablet topbar / right-bar / tab-strip icon buttons */
   :is(.topbar, .rb-tabs, .tabs .tacts) .ibtn {
     position: relative;
-    min-width: 38px;
-    min-height: 38px;
+    width: 34px;
+    height: 34px;
+    min-width: 34px;
+    min-height: 34px;
   }
   :is(.topbar, .rb-tabs, .tabs .tacts) .ibtn::after {
     content: "";
     position: absolute;
-    inset: -3px;
+    inset: -5px -2px;
   }
 
   /* Tablet docked left header (rail=off): keep compact visual width for 232px SB_FLOOR while ensuring >=44px vertical touch target */
@@ -796,17 +822,19 @@
 
   /* Tab strip & tab close button */
   .tab {
-    min-height: 38px;
+    min-height: 34px;
   }
   .tab .x {
     position: relative;
-    min-width: 34px;
-    min-height: 34px;
+    width: 24px;
+    height: 24px;
+    min-width: 24px;
+    min-height: 24px;
   }
   .tab .x::after {
     content: "";
     position: absolute;
-    inset: -6px;
+    inset: -10px -6px;
   }
 
   /* Switch: preserve crisp 34×20 visual knob (::after) while expanding hit area via ::before */
@@ -822,11 +850,13 @@
   /* Extra-small icon buttons (code copy, inline tool actions, rich card headers) */
   .ibtn.xs {
     position: relative;
+    min-width: 26px;
+    min-height: 26px;
   }
   .ibtn.xs::after {
     content: "";
     position: absolute;
-    inset: -10px;
+    inset: -9px;
   }
 
   /* Mobile capsule strips (sleek visual height + invisible vertical pad = ≥44px hit) */
@@ -877,61 +907,62 @@
     inset: -8px -4px;
   }
 
-  /* NewAgent target location capsule, orchestration chips & reset button (44px hit targets) */
+  /* NewAgent target location capsule & orchestration chips: sleek visual chrome + invisible >=44px hit pads */
   .new-target-location {
     height: auto;
-    min-height: 40px;
-    padding: 3px;
+    min-height: 34px;
+    padding: 2px;
   }
   .new-target-seg {
-    min-height: 34px;
+    min-height: 30px;
     height: auto;
-    padding: 0 10px 0 6px;
+    padding: 0 9px 0 5px;
   }
   .new-target-seg::after {
     content: "";
     position: absolute;
+    inset: -7px 0;
+  }
+  .mob-create-orch-strip .new-orch-chip,
+  .mob-create-orch-strip .new-orch-aux {
+    min-height: 34px;
+    height: auto;
+    padding: 0 10px 0 8px;
+  }
+  .mob-create-orch-strip .new-orch-chip::after,
+  .mob-create-orch-strip .new-orch-aux::after {
+    content: "";
+    position: absolute;
     inset: -5px 0;
   }
-  .new-target-wt,
-  .new-target-history {
-    min-height: 36px;
-    height: auto;
-    padding: 0 12px 0 11px;
+  .mob-create-orch-strip .new-orch-reset {
+    width: 34px;
+    height: 34px;
   }
-  .new-target-wt::after,
-  .new-target-history::after {
+  .mob-create-orch-strip .new-orch-reset::after {
     content: "";
     position: absolute;
-    inset: -4px 0;
+    inset: -5px;
   }
-  .new-orch-chip {
-    min-height: 36px;
-    padding: 0 10px 0 4.5px;
+  .new-composer-tray :is(.new-orch-chip, .new-orch-aux, .new-target-wt, .new-target-history) {
+    position: relative;
+    min-height: 24px;
+    height: 24px;
   }
-  .new-orch-chip::after {
+  .new-composer-tray :is(.new-orch-chip, .new-orch-aux, .new-target-wt, .new-target-history)::after {
     content: "";
     position: absolute;
-    inset: -4px 0;
+    inset: -10px -2px;
   }
-  .new-orch-aux {
-    min-height: 36px;
-    height: auto;
-    padding: 0 12px 0 10px;
+  .new-composer-tray .new-orch-reset {
+    position: relative;
+    width: 22px;
+    height: 22px;
   }
-  .new-orch-aux::after {
+  .new-composer-tray .new-orch-reset::after {
     content: "";
     position: absolute;
-    inset: -4px 0;
-  }
-  .new-orch-reset {
-    width: 36px;
-    height: 36px;
-  }
-  .new-orch-reset::after {
-    content: "";
-    position: absolute;
-    inset: -4px;
+    inset: -11px;
   }
 
   /* Computer HUD & FloatingGestureDock */
@@ -955,34 +986,36 @@
     inset: -4px -2px;
   }
   .comp-annot-pin {
-    position: relative;
+    position: absolute;
   }
   .comp-annot-pin::after {
     content: "";
     position: absolute;
-    inset: -10px;
+    inset: -11px;
   }
 
   /* Settings keybinding delete & search clear */
   .kb-x {
     position: relative;
-    min-width: 28px;
-    min-height: 28px;
+    min-width: 26px;
+    min-height: 26px;
   }
   .kb-x::after {
     content: "";
     position: absolute;
-    inset: -8px;
+    inset: -9px;
   }
   .set-search-clear {
     position: absolute;
-    min-width: 36px;
-    min-height: 36px;
+    width: 28px;
+    height: 28px;
+    min-width: 28px;
+    min-height: 28px;
   }
   .set-search-clear::after {
     content: "";
     position: absolute;
-    inset: -4px;
+    inset: -8px;
   }
 
   /* Onboarding dots & swatches */
@@ -1005,16 +1038,18 @@
     inset: -4px;
   }
 
-  /* Browser start-page tile dismiss */
+  /* Browser start-page tile dismiss (keep absolute corner pin; invisible ::after gives >=44px tap area) */
   .wbb-tile-dismiss {
-    position: relative;
-    min-width: 30px;
-    min-height: 30px;
+    position: absolute;
+    width: 22px;
+    height: 22px;
+    min-width: 22px;
+    min-height: 22px;
   }
   .wbb-tile-dismiss::after {
     content: "";
     position: absolute;
-    inset: -7px;
+    inset: -11px;
   }
 
   /* Sidebar resizer wider unclipped touch grab zone (indicator stays centered automatically) */
@@ -1022,11 +1057,13 @@
     --resizer-hit-w: 24px;
   }
   .sbb[data-tree] .row-chev {
-    width: 30px;
-    height: 30px;
+    width: 26px;
+    height: 26px;
+    min-width: 26px;
+    min-height: 26px;
   }
   .sbb[data-tree] .row-chev::after {
-    inset: -7px -6px -7px -2px;
+    inset: -9px -5px -9px -2px;
   }
 }
 
@@ -1086,30 +1123,48 @@
     min-height: 38px;
     padding: 0 14px;
   }
-  .cbar :is(.ring, .send, .stopb) {
+  .cbar .chip {
     position: relative;
-    min-width: 36px;
-    min-height: 36px;
+    min-height: 32px;
   }
-  .cbar .chip.icon {
+  .cbar .chip:not(.icon)::after {
+    content: "";
+    position: absolute;
+    inset: -6px 0;
+  }
+  .cbar :is(.ring, .send, .stopb) {
     position: relative;
     min-width: 34px;
     min-height: 34px;
   }
-  .cbar :is(.ring, .send, .stopb)::after {
+  .cbar .ring {
+    min-width: 32px;
+    min-height: 32px;
+  }
+  .cbar .chip.icon {
+    position: relative;
+    min-width: 32px;
+    min-height: 32px;
+  }
+  .cbar :is(.send, .stopb)::after {
     content: "";
     position: absolute;
-    inset: -4px;
+    inset: -5px;
+  }
+  .cbar .ring::after {
+    content: "";
+    position: absolute;
+    inset: -6px -2px;
   }
   .cbar .chip.icon:not([data-composer-add])::after,
   .cbar .chip.icon[data-composer-add]::before {
     content: "";
     position: absolute;
-    inset: -5px -2px;
+    inset: -6px -2px;
   }
   @container composer (max-width: 520px) {
     .cbar .chip {
-      min-height: 34px;
+      min-height: 32px;
     }
     .cbar :is(.chip.icon, .ring) {
       min-width: 32px;
@@ -1167,13 +1222,15 @@
   }
   :is(.topbar, .rb-tabs, .tabs .tacts) .ibtn {
     position: relative;
-    min-width: 38px;
-    min-height: 38px;
+    width: 34px;
+    height: 34px;
+    min-width: 34px;
+    min-height: 34px;
   }
   :is(.topbar, .rb-tabs, .tabs .tacts) .ibtn::after {
     content: "";
     position: absolute;
-    inset: -3px;
+    inset: -5px -2px;
   }
   .app[data-rail="off"] .hd-row .ibtn,
   .app[data-rail="off"] .hd-row > .ibtn[data-act="toggle-left"] {
@@ -1218,17 +1275,19 @@
     inset: -4px;
   }
   .tab {
-    min-height: 38px;
+    min-height: 34px;
   }
   .tab .x {
     position: relative;
-    min-width: 34px;
-    min-height: 34px;
+    width: 24px;
+    height: 24px;
+    min-width: 24px;
+    min-height: 24px;
   }
   .tab .x::after {
     content: "";
     position: absolute;
-    inset: -6px;
+    inset: -10px -6px;
   }
   .switch {
     position: relative;
@@ -1240,11 +1299,13 @@
   }
   .ibtn.xs {
     position: relative;
+    min-width: 26px;
+    min-height: 26px;
   }
   .ibtn.xs::after {
     content: "";
     position: absolute;
-    inset: -10px;
+    inset: -9px;
   }
   :is(.mob-subpill, .mob-rtab, .mob-dest-pill) {
     position: relative;
@@ -1293,58 +1354,59 @@
   }
   .new-target-location {
     height: auto;
-    min-height: 40px;
-    padding: 3px;
+    min-height: 34px;
+    padding: 2px;
   }
   .new-target-seg {
-    min-height: 34px;
+    min-height: 30px;
     height: auto;
-    padding: 0 10px 0 6px;
+    padding: 0 9px 0 5px;
   }
   .new-target-seg::after {
     content: "";
     position: absolute;
+    inset: -7px 0;
+  }
+  .mob-create-orch-strip .new-orch-chip,
+  .mob-create-orch-strip .new-orch-aux {
+    min-height: 34px;
+    height: auto;
+    padding: 0 10px 0 8px;
+  }
+  .mob-create-orch-strip .new-orch-chip::after,
+  .mob-create-orch-strip .new-orch-aux::after {
+    content: "";
+    position: absolute;
     inset: -5px 0;
   }
-  .new-target-wt,
-  .new-target-history {
-    min-height: 36px;
-    height: auto;
-    padding: 0 12px 0 11px;
+  .mob-create-orch-strip .new-orch-reset {
+    width: 34px;
+    height: 34px;
   }
-  .new-target-wt::after,
-  .new-target-history::after {
+  .mob-create-orch-strip .new-orch-reset::after {
     content: "";
     position: absolute;
-    inset: -4px 0;
+    inset: -5px;
   }
-  .new-orch-chip {
-    min-height: 36px;
-    padding: 0 10px 0 4.5px;
+  .new-composer-tray :is(.new-orch-chip, .new-orch-aux, .new-target-wt, .new-target-history) {
+    position: relative;
+    min-height: 24px;
+    height: 24px;
   }
-  .new-orch-chip::after {
+  .new-composer-tray :is(.new-orch-chip, .new-orch-aux, .new-target-wt, .new-target-history)::after {
     content: "";
     position: absolute;
-    inset: -4px 0;
+    inset: -10px -2px;
   }
-  .new-orch-aux {
-    min-height: 36px;
-    height: auto;
-    padding: 0 12px 0 10px;
+  .new-composer-tray .new-orch-reset {
+    position: relative;
+    width: 22px;
+    height: 22px;
   }
-  .new-orch-aux::after {
+  .new-composer-tray .new-orch-reset::after {
     content: "";
     position: absolute;
-    inset: -4px 0;
-  }
-  .new-orch-reset {
-    width: 36px;
-    height: 36px;
-  }
-  .new-orch-reset::after {
-    content: "";
-    position: absolute;
-    inset: -4px;
+    inset: -11px;
   }
   :is(.comp-fdock-btn, .comp-fdock-icon, .comp-key-chip) {
     position: relative;
@@ -1366,32 +1428,34 @@
     inset: -4px -2px;
   }
   .comp-annot-pin {
-    position: relative;
+    position: absolute;
   }
   .comp-annot-pin::after {
     content: "";
     position: absolute;
-    inset: -10px;
+    inset: -11px;
   }
   .set-search-clear {
     position: absolute;
-    min-width: 36px;
-    min-height: 36px;
+    width: 28px;
+    height: 28px;
+    min-width: 28px;
+    min-height: 28px;
   }
   .set-search-clear::after {
     content: "";
     position: absolute;
-    inset: -4px;
+    inset: -8px;
   }
   .kb-x {
     position: relative;
-    min-width: 28px;
-    min-height: 28px;
+    min-width: 26px;
+    min-height: 26px;
   }
   .kb-x::after {
     content: "";
     position: absolute;
-    inset: -8px;
+    inset: -9px;
   }
   .ob-dot-btn {
     position: relative;
@@ -1412,24 +1476,28 @@
     inset: -4px;
   }
   .wbb-tile-dismiss {
-    position: relative;
-    min-width: 30px;
-    min-height: 30px;
+    position: absolute;
+    width: 22px;
+    height: 22px;
+    min-width: 22px;
+    min-height: 22px;
   }
   .wbb-tile-dismiss::after {
     content: "";
     position: absolute;
-    inset: -7px;
+    inset: -11px;
   }
   .resizer {
     --resizer-hit-w: 24px;
   }
   .sbb[data-tree] .row-chev {
-    width: 30px;
-    height: 30px;
+    width: 26px;
+    height: 26px;
+    min-width: 26px;
+    min-height: 26px;
   }
   .sbb[data-tree] .row-chev::after {
-    inset: -7px -6px -7px -2px;
+    inset: -9px -5px -9px -2px;
   }
 }
 

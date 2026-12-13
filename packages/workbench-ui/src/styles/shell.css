@@ -3262,10 +3262,12 @@ img.wm {
 /* Embedded Browser `<webview>` panels keep their exact pane box while hidden instead of collapsing
    through `content-visibility: hidden` + `contain-intrinsic-size: auto 600px`, eliminating OOPIF
    surface resize/scroll jumps on tab switch while `visibility: hidden` + `backgroundThrottling`
-   still suspends compositing and throttles inactive guests. */
+   still suspends compositing and throttles inactive guests. `opacity: 0` paired with descendant
+   suppression in touch.css guarantees coarse hover-reveal controls never bleed through. */
 .pane-body > [data-tab-panel^="browser:"][data-inactive="true"] {
   content-visibility: visible;
   contain-intrinsic-size: none;
+  opacity: 0;
 }
 /* Pause descendant infinite keyframes (including ::before / ::after shimmer, pulse, and glow pseudo-elements)
    inside hidden keep-alive scopes, inactive tabs, collapsed sidebars, collapsed folders/disclosures,

@@ -46,7 +46,7 @@ On tablet Web/H5, the shell fits the visible browser viewport as the soft keyboa
 
 The keyboard first takes up empty space beneath a short thread. When the latest message reaches the composer, both move together. In New Agent, the scroll area keeps the input and send controls in view as the draft grows. On a phone the compact composer folds back during keyboard dismissal. In short landscape windows, New Agent places the editor and toolbar side by side. At heights up to 360 CSS pixels, the floating header slides away while the keyboard is open.
 
-On a tablet turn, the shell replaces the old keyboard geometry and cancels motion measured against the previous layout. The reading pane settles inside its new bounds, and a closed navigation sheet stays out of view. In portrait, New Agent uses the available pane width for a three-line editor and larger touch targets. Narrow splits keep the compact layout. The unoccluded viewport determines orientation so bringing up the keyboard does not switch layouts.
+On a tablet turn, the shell replaces the old keyboard geometry and cancels motion measured against the previous layout. The reading pane settles inside its new bounds, and a closed navigation sheet stays out of view. In portrait, New Agent keeps the balanced hero measure, two-line editor and compact attached tray while preserving full touch targets via hit pads. Narrow splits keep the compact layout. The unoccluded viewport determines orientation so bringing up the keyboard does not switch layouts.
 
 Opening a named Settings destination through the shell starts its page and styles alongside the dialog import. The default Settings menu on a phone skips the General page preload. Navigation, focus and hover share the same module promise.
 

@@ -1404,34 +1404,64 @@
 
 @media (pointer: coarse) {
   .hist-syntax-btn,
-  .hist-mobile-back,
   .hist-more-btn,
   .hist-prev-more,
   .hist-match-nav-btns .ibtn,
   .hist-recent-del {
-    min-width: 44px;
-    min-height: 44px;
+    width: 32px;
+    height: 32px;
+    min-width: 32px;
+    min-height: 32px;
+  }
+  .hist-syntax-btn::after,
+  .hist-more-btn::after,
+  .hist-prev-more::after,
+  .hist-match-nav-btns .ibtn::after,
+  .hist-recent-del::after {
+    content: "";
+    position: absolute;
+    inset: -6px -3px;
+  }
+  .hist-mobile-back {
+    min-width: 36px;
+    min-height: 36px;
+  }
+  .hist-mobile-back::after {
+    content: "";
+    position: absolute;
+    inset: -4px;
   }
 
   .hist-import-pill,
   .hist-sort-pill,
   .hist-select-pill,
-  .hist-qpill,
   .qimp-ws-pill {
     position: relative;
-    min-height: 40px;
-    height: auto;
+    min-height: 34px;
+    height: 34px;
     padding-inline: 12px;
   }
 
   .hist-import-pill::after,
   .hist-sort-pill::after,
   .hist-select-pill::after,
-  .hist-qpill::after,
   .qimp-ws-pill::after {
     content: "";
     position: absolute;
-    inset: -2px 0;
+    inset: -5px 0;
+  }
+
+  .hist-qpill {
+    position: relative;
+    min-height: 30px;
+    height: 30px;
+    padding-inline: 11px;
+  }
+
+  .hist-qpill::after {
+    content: "";
+    position: absolute;
+    inset: -7px 0;
   }
 
   .hist-check {
@@ -1465,34 +1495,64 @@
 
 :root[data-pointer="coarse"] {
   .hist-syntax-btn,
-  .hist-mobile-back,
   .hist-more-btn,
   .hist-prev-more,
   .hist-match-nav-btns .ibtn,
   .hist-recent-del {
-    min-width: 44px;
-    min-height: 44px;
+    width: 32px;
+    height: 32px;
+    min-width: 32px;
+    min-height: 32px;
+  }
+  .hist-syntax-btn::after,
+  .hist-more-btn::after,
+  .hist-prev-more::after,
+  .hist-match-nav-btns .ibtn::after,
+  .hist-recent-del::after {
+    content: "";
+    position: absolute;
+    inset: -6px -3px;
+  }
+  .hist-mobile-back {
+    min-width: 36px;
+    min-height: 36px;
+  }
+  .hist-mobile-back::after {
+    content: "";
+    position: absolute;
+    inset: -4px;
   }
 
   .hist-import-pill,
   .hist-sort-pill,
   .hist-select-pill,
-  .hist-qpill,
   .qimp-ws-pill {
     position: relative;
-    min-height: 40px;
-    height: auto;
+    min-height: 34px;
+    height: 34px;
     padding-inline: 12px;
   }
 
   .hist-import-pill::after,
   .hist-sort-pill::after,
   .hist-select-pill::after,
-  .hist-qpill::after,
   .qimp-ws-pill::after {
     content: "";
     position: absolute;
-    inset: -2px 0;
+    inset: -5px 0;
+  }
+
+  .hist-qpill {
+    position: relative;
+    min-height: 30px;
+    height: 30px;
+    padding-inline: 11px;
+  }
+
+  .hist-qpill::after {
+    content: "";
+    position: absolute;
+    inset: -7px 0;
   }
 
   .hist-check {

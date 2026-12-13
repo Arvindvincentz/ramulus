@@ -3542,7 +3542,9 @@
   .sel-ask-input,
   .sel-ask-submit {
     min-height: 44px;
-    font-size: max(16px, var(--text-meta));
+  }
+  .sel-ask-input {
+    font-size: max(var(--text-control), var(--ios-input-min, 0px));
   }
 }
 @media (prefers-reduced-transparency: reduce) {

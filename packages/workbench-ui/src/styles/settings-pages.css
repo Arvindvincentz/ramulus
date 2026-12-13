@@ -2893,13 +2893,15 @@
   .remote-qr-ready .btn,
   .remote-qr-acts .btn,
   .remote-stepup-acts .btn {
-    min-height: 44px;
+    min-height: 36px;
   }
 }
 :root[data-pointer="coarse"] .remote-origin-pill,
+:root[data-pointer="coarse"] .remote-inline-row .btn,
 :root[data-pointer="coarse"] .remote-qr-ready .btn,
-:root[data-pointer="coarse"] .remote-qr-acts .btn {
-  min-height: 44px;
+:root[data-pointer="coarse"] .remote-qr-acts .btn,
+:root[data-pointer="coarse"] .remote-stepup-acts .btn {
+  min-height: 36px;
 }
 
 /* ── Wave 5: Voice Settings (Multi-Host Offline STT + Local/Neural TTS) ── */

@@ -1592,7 +1592,7 @@ button.kn-pill {
 }
 :root[data-tier="mobile"] .kn-editor-ta {
   padding: 12px 14px;
-  font-size: max(16px, var(--text-nav));
+  font-size: max(var(--text-nav), var(--ios-input-min, 0px));
   border-radius: var(--radius-control);
 }
 :root[data-tier="mobile"] .kn-prose h1 {
@@ -1643,12 +1643,12 @@ button.kn-pill {
   .kn-task-link-pill,
   .kn-sel-pill {
     position: relative;
-    min-height: 36px;
+    min-height: 32px;
     height: auto;
   }
   .kn-sb-scope > button {
     position: relative;
-    min-height: 32px;
+    min-height: 30px;
     height: auto;
   }
   button.kn-pill::after,
@@ -1658,26 +1658,26 @@ button.kn-pill {
   .kn-sel-pill::after {
     content: "";
     position: absolute;
-    inset: -4px 0;
+    inset: -6px 0;
   }
   .kn-sb-scope > button::after {
     content: "";
     position: absolute;
-    inset: -6px 0;
+    inset: -7px 0;
   }
   .kn-sb-actions .btn {
-    min-height: 44px;
+    min-height: 36px;
     height: auto;
   }
   .kn-sb-actions .ibtn {
-    width: 44px;
-    height: 44px;
-    min-width: 44px;
-    min-height: 44px;
+    width: 34px;
+    height: 34px;
+    min-width: 34px;
+    min-height: 34px;
   }
   .kn-reply-row input,
   .kn-ask-input {
-    min-height: 40px;
+    min-height: 36px;
     height: auto;
   }
   .kn-task-row input[type="checkbox"] {
@@ -1696,12 +1696,12 @@ button.kn-pill {
   .kn-task-link-pill,
   .kn-sel-pill {
     position: relative;
-    min-height: 36px;
+    min-height: 32px;
     height: auto;
   }
   .kn-sb-scope > button {
     position: relative;
-    min-height: 32px;
+    min-height: 30px;
     height: auto;
   }
   button.kn-pill::after,
@@ -1711,26 +1711,26 @@ button.kn-pill {
   .kn-sel-pill::after {
     content: "";
     position: absolute;
-    inset: -4px 0;
+    inset: -6px 0;
   }
   .kn-sb-scope > button::after {
     content: "";
     position: absolute;
-    inset: -6px 0;
+    inset: -7px 0;
   }
   .kn-sb-actions .btn {
-    min-height: 44px;
+    min-height: 36px;
     height: auto;
   }
   .kn-sb-actions .ibtn {
-    width: 44px;
-    height: 44px;
-    min-width: 44px;
-    min-height: 44px;
+    width: 34px;
+    height: 34px;
+    min-width: 34px;
+    min-height: 34px;
   }
   .kn-reply-row input,
   .kn-ask-input {
-    min-height: 40px;
+    min-height: 36px;
     height: auto;
   }
   .kn-task-row input[type="checkbox"] {

@@ -566,9 +566,9 @@ describe("ComposerEditor — live Markdown decorations, trigger guards, smart pa
     expect(richCss).toContain(".user-mode-in");
     expect(richCss).toContain(".composer-pane-in");
 
-    // Mobile adaptive bottom sheet for SnippetPopover + iOS anti-zoom 16px floor on edit textarea
+    // Mobile adaptive bottom sheet for SnippetPopover + WebKit-only iOS/iPadOS anti-zoom floor on edit textarea
     expect(mobileCss).toContain(".pop.is-sheet.snippet-pop");
-    expect(mobileCss).toContain("font-size: max(16px, var(--text-code));");
+    expect(mobileCss).toContain("font-size: max(var(--text-code), var(--ios-input-min, 0px));");
 
     // Coarse-pointer 44px touch hit pads & tactile press feedback
     expect(touchCss).toContain(".composer-fmt-btn");

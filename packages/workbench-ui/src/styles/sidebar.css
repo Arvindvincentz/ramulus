@@ -2139,19 +2139,97 @@
     height: 28px;
     min-height: 28px;
   }
+  .sb :is(.sb-top, .sb-group-mode) > .seg.lite.sb-seg button::after {
+    inset: -8px 0;
+  }
+  .sb .sbb[data-tree] .sh .ibtn {
+    width: 26px;
+    height: 26px;
+    min-width: 26px;
+    min-height: 26px;
+  }
+  .sb .sbb[data-tree] .sh .ibtn::after {
+    content: "";
+    position: absolute;
+    inset: -9px -3px;
+  }
   .sbb[data-tree] .row > .row-pill {
     min-height: 38px;
   }
   .sbb[data-tree] .row.agent > .row-pill {
     min-height: 40px;
   }
-  .sbb[data-tree] .row .hov :is(.ibtn, .ic),
+  .sbb[data-tree] .row .hov :is(.ibtn, .ic) {
+    width: 26px;
+    height: 26px;
+    min-width: 26px;
+    min-height: 26px;
+  }
+  .sbb[data-tree] .row .hov :is(.ibtn, .ic)::after {
+    content: "";
+    position: absolute;
+    inset: -9px -3px;
+  }
   .sbb[data-tree] .row-chev {
-    width: 30px;
-    height: 30px;
+    width: 26px;
+    height: 26px;
+    min-width: 26px;
+    min-height: 26px;
   }
   .sbb[data-tree] .row-chev::after {
-    inset: -7px -6px -7px -2px;
+    inset: -9px -5px -9px -2px;
+  }
+}
+:root[data-pointer="coarse"] {
+  .sb .act {
+    height: 38px;
+  }
+  .sb .sb-filter {
+    height: 36px;
+  }
+  .sb :is(.sb-top, .sb-group-mode) > .seg.lite.sb-seg button {
+    height: 28px;
+    min-height: 28px;
+  }
+  .sb :is(.sb-top, .sb-group-mode) > .seg.lite.sb-seg button::after {
+    inset: -8px 0;
+  }
+  .sb .sbb[data-tree] .sh .ibtn {
+    width: 26px;
+    height: 26px;
+    min-width: 26px;
+    min-height: 26px;
+  }
+  .sb .sbb[data-tree] .sh .ibtn::after {
+    content: "";
+    position: absolute;
+    inset: -9px -3px;
+  }
+  .sbb[data-tree] .row > .row-pill {
+    min-height: 38px;
+  }
+  .sbb[data-tree] .row.agent > .row-pill {
+    min-height: 40px;
+  }
+  .sbb[data-tree] .row .hov :is(.ibtn, .ic) {
+    width: 26px;
+    height: 26px;
+    min-width: 26px;
+    min-height: 26px;
+  }
+  .sbb[data-tree] .row .hov :is(.ibtn, .ic)::after {
+    content: "";
+    position: absolute;
+    inset: -9px -3px;
+  }
+  .sbb[data-tree] .row-chev {
+    width: 26px;
+    height: 26px;
+    min-width: 26px;
+    min-height: 26px;
+  }
+  .sbb[data-tree] .row-chev::after {
+    inset: -9px -5px -9px -2px;
   }
 }
 

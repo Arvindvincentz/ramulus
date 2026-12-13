@@ -5086,7 +5086,8 @@ button.compact-pill:active {
   }
   .auto-resume-bar .btn.continue-pill,
   .auto-resume-bar .btn.continue-secondary-pill {
-    min-height: 36px;
+    min-height: 32px;
+    height: 32px;
   }
 }
 .queue-edit-text {
@@ -5132,43 +5133,51 @@ button.compact-pill:active {
   .continue-bar .btn.continue-secondary-pill::after {
     content: "";
     position: absolute;
-    inset: -5px -4px;
+    inset: -6px -2px;
   }
   .continue-bar .continue-body {
-    min-height: 48px;
-    padding: 7px 9px 7px 10px;
+    min-height: 44px;
+    padding: 6px 9px 6px 10px;
   }
   .continue-bar .btn.continue-pill,
   .continue-bar .btn.continue-secondary-pill {
-    height: 34px;
-    padding: 0 14px 0 11px;
+    min-height: 32px;
+    height: 32px;
+    padding: 0 13px 0 10px;
     font-size: var(--text-caption);
   }
   .continue-bar .btn.continue-secondary-pill {
     padding: 0 12px;
   }
   .continue-bar .ibtn.continue-dismiss {
-    width: 34px;
-    height: 34px;
+    width: 30px;
+    height: 30px;
+    min-width: 30px;
+    min-height: 30px;
   }
   .continue-bar .ibtn.continue-dismiss::after {
     content: "";
     position: absolute;
-    inset: -5px;
+    inset: -7px;
   }
   .qrow {
-    min-height: 38px;
-    padding: 5px 8px 5px 12px;
+    min-height: 36px;
+    padding: 4px 8px 4px 12px;
   }
   .q-acts {
-    gap: 4px;
+    gap: 2px;
   }
   .q-acts .ibtn {
-    width: 30px;
-    height: 30px;
+    width: 28px;
+    height: 28px;
+    min-width: 28px;
+    min-height: 28px;
   }
+  .q-acts .ibtn::after,
   .q-acts .ibtn.xs::after {
-    inset: -7px;
+    content: "";
+    position: absolute;
+    inset: -8px -2px;
   }
   .q-grip {
     display: none;
@@ -5594,6 +5603,7 @@ button.compact-pill:active {
   max-width: 148px;
   gap: 5px;
   padding: 0 7px 0 6px;
+  font-weight: var(--weight-medium);
   color: var(--text);
   transition:
     background var(--motion-feedback) var(--ease-standard),
@@ -8330,43 +8340,47 @@ button.fv-wt-pill:active {
     --composer-rest-control: 36px;
   }
   .cbar .chip {
-    min-height: 34px;
+    min-height: 32px;
   }
   .cbar .chip.icon {
+    min-width: 32px;
+    min-height: 32px;
+  }
+  .cbar .ring {
+    min-width: 32px;
+    min-height: 32px;
+  }
+  .cbar :is(.send, .stopb) {
     min-width: 34px;
     min-height: 34px;
   }
-  .cbar :is(.ring, .send, .stopb) {
-    min-width: 36px;
-    min-height: 36px;
-  }
   .cbar .send.queue-send {
-    height: 34px;
+    height: 32px;
     padding: 0 12px 0 9px;
   }
   .cbar .send-split {
-    min-height: 34px;
+    min-height: 32px;
     padding: 2px;
   }
   .cbar .send-split .send.queue-send,
   .cbar .send-split .send-alt {
     position: relative;
     min-width: auto;
-    min-height: 34px;
-    height: 34px;
+    min-height: 32px;
+    height: 32px;
   }
   .cbar .send-split .send.queue-send::after,
   .cbar .send-split .send-alt::after {
     content: "";
     position: absolute;
-    inset: -5px -2px;
+    inset: -6px -2px;
   }
   .cbar .send-split .send.queue-send {
     padding: 0 9px 0 7px;
   }
   .cbar .stopb .i {
-    width: 16px;
-    height: 16px;
+    width: 15px;
+    height: 15px;
   }
   .track-pill {
     min-height: 36px;
@@ -8383,14 +8397,14 @@ button.fv-wt-pill:active {
   }
   .new-target-location {
     height: auto;
-    min-height: 40px;
-    padding: 3px;
+    min-height: 34px;
+    padding: 2px;
   }
   .new-target-seg {
-    height: 34px;
+    height: 30px;
   }
-  .new-target-history {
-    min-height: 40px;
+  .new-target-history:not(.new-composer-tray .new-target-history) {
+    min-height: 36px;
   }
 }
 :root[data-pointer="coarse"] {
@@ -8398,63 +8412,100 @@ button.fv-wt-pill:active {
     --composer-rest-control: 36px;
   }
   .cbar .chip {
-    min-height: 34px;
+    min-height: 32px;
   }
   .cbar .chip.icon {
+    min-width: 32px;
+    min-height: 32px;
+  }
+  .cbar .ring {
+    min-width: 32px;
+    min-height: 32px;
+  }
+  .cbar :is(.send, .stopb) {
     min-width: 34px;
     min-height: 34px;
   }
-  .cbar :is(.ring, .send, .stopb) {
-    min-width: 36px;
-    min-height: 36px;
-  }
   .cbar .send.queue-send {
-    height: 34px;
+    height: 32px;
     padding: 0 12px 0 9px;
   }
   .cbar .send-split {
-    min-height: 34px;
+    min-height: 32px;
     padding: 2px;
   }
   .cbar .send-split .send.queue-send,
   .cbar .send-split .send-alt {
     position: relative;
     min-width: auto;
-    min-height: 34px;
-    height: 34px;
+    min-height: 32px;
+    height: 32px;
   }
   .cbar .send-split .send.queue-send::after,
   .cbar .send-split .send-alt::after {
     content: "";
     position: absolute;
-    inset: -5px -2px;
+    inset: -6px -2px;
   }
   .cbar .send-split .send.queue-send {
     padding: 0 9px 0 7px;
   }
   .cbar .stopb .i {
-    width: 16px;
-    height: 16px;
+    width: 15px;
+    height: 15px;
+  }
+  .qrow {
+    min-height: 36px;
+    padding: 4px 8px 4px 12px;
+  }
+  .q-acts {
+    gap: 2px;
   }
   .q-acts .ibtn {
-    width: 30px;
-    height: 30px;
+    width: 28px;
+    height: 28px;
+    min-width: 28px;
+    min-height: 28px;
+  }
+  .q-acts .ibtn::after,
+  .q-acts .ibtn.xs::after {
+    content: "";
+    position: absolute;
+    inset: -8px -2px;
+  }
+  .q-grip {
+    display: none;
   }
   .continue-bar .continue-body {
-    min-height: 48px;
+    min-height: 44px;
+    padding: 6px 9px 6px 10px;
   }
   .continue-bar .btn.continue-pill,
   .continue-bar .btn.continue-secondary-pill {
-    height: 34px;
-    padding: 0 14px 0 11px;
+    min-height: 32px;
+    height: 32px;
+    padding: 0 13px 0 10px;
     font-size: var(--text-caption);
   }
   .continue-bar .btn.continue-secondary-pill {
     padding: 0 12px;
   }
+  .continue-bar .btn.continue-pill::after,
+  .continue-bar .btn.continue-secondary-pill::after {
+    content: "";
+    position: absolute;
+    inset: -6px -2px;
+  }
   .continue-bar .ibtn.continue-dismiss {
-    width: 34px;
-    height: 34px;
+    width: 30px;
+    height: 30px;
+    min-width: 30px;
+    min-height: 30px;
+  }
+  .continue-bar .ibtn.continue-dismiss::after {
+    content: "";
+    position: absolute;
+    inset: -7px;
   }
 }
 
@@ -12490,7 +12541,7 @@ button.switch-divider-pill:active {
 }
 @media (pointer: coarse) {
   .outbox-acts .btn {
-    min-height: 44px;
+    min-height: 36px;
   }
 }
 

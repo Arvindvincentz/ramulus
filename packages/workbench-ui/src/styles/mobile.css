@@ -3711,7 +3711,7 @@
 .pop.is-sheet.snippet-pop .snippet-panel-edit {
   min-height: 128px;
   resize: none;
-  font-size: max(16px, var(--text-code));
+  font-size: max(var(--text-code), var(--ios-input-min, 0px));
   max-height: min(36dvh, calc(var(--vp-h, 100dvh) - var(--sat-eff, 0px) - var(--kb-inset, 0px) - 260px));
 }
 
@@ -3766,7 +3766,7 @@
 }
 
 .pop.is-sheet.agent-picker .ap-search input {
-  font-size: var(--text-title);
+  font-size: max(var(--text-control), var(--ios-input-min, 0px));
 }
 
 .pop.is-sheet.agent-picker .ap-list {
@@ -3828,7 +3828,7 @@
 }
 
 .pop.is-sheet.orch-pop .op-search input {
-  font-size: var(--text-title);
+  font-size: max(var(--text-control), var(--ios-input-min, 0px));
 }
 
 .pop.is-sheet.orch-pop .op-list {
@@ -3857,7 +3857,7 @@
 }
 
 .pop.is-sheet.target-picker .tpk-search input {
-  font-size: var(--text-title);
+  font-size: max(var(--text-control), var(--ios-input-min, 0px));
 }
 
 .pop.is-sheet.target-picker .tpk-filters {
@@ -3974,8 +3974,8 @@
   height: 44px;
 }
 
-:root:is([data-os="ios"], [data-os="ipados"], [data-pointer="coarse"]) .dlg.pal-mobile .pal-search-wrap input {
-  font-size: max(calc(16px / min(1, var(--css-zoom, 1))), 1em);
+.dlg.pal-mobile .pal-search-wrap input {
+  font-size: max(var(--text-control), var(--ios-input-min, 0px));
 }
 
 :root:is([data-os="ios"], [data-os="ipados"], [data-pointer="coarse"]) .dlg.pal-mobile .mi {
@@ -4018,55 +4018,93 @@
   display: none;
 }
 
-/* Prevent iOS/iPadOS Safari and coarse-pointer touch browsers from auto-zooming text inputs without enlarging desktop narrow windows. */
-:root:is([data-os="ios"], [data-os="ipados"], [data-pointer="coarse"])
+/* Prevent iOS/iPadOS WebKit from auto-zooming focused inputs (<16px visual size) without
+   distorting typography or display zoom on Android, Desktop, or other touch devices. */
+:root:is([data-os="ios"], [data-os="ipados"]) {
+  --ios-input-min: calc(16px / min(1, var(--css-zoom, 1)));
+
   :is(
-    input:not(
-      [type="checkbox"],
-      [type="radio"],
-      [type="range"],
-      [type="color"],
-      [type="file"],
-      [type="button"],
-      [type="submit"],
-      [type="reset"]
-    ),
-    textarea,
-    select,
-    .composer-editor,
-    .cm-content,
-    .comp-ime-bridge,
-    [contenteditable="true"]
-  ) {
-  font-size: max(calc(16px / min(1, var(--css-zoom, 1))), 1em);
+      input:not(
+        [type="checkbox"],
+        [type="radio"],
+        [type="range"],
+        [type="color"],
+        [type="file"],
+        [type="button"],
+        [type="submit"],
+        [type="reset"]
+      ),
+      textarea,
+      select,
+      .composer-editor,
+      .cm-content,
+      .comp-ime-bridge,
+      [contenteditable="true"]
+    ) {
+    font-size: max(var(--ios-input-min), 1em);
+  }
+
+  /* Preserve semantic typography scales whenever an input's natural size exceeds the WebKit floor,
+     and keep placeholders visually aligned with surrounding chrome even below 100% display zoom. */
+  :is(.composer, .user-edit-box, .q-edit-composer) :is(textarea, .composer-editor) {
+    font-size: max(var(--text-body), var(--ios-input-min));
+  }
+  :is(.composer, .user-edit-box, .q-edit-composer) textarea::placeholder,
+  :is(.composer, .user-edit-box, .q-edit-composer) .composer-editor[data-empty="true"]::before {
+    font-size: var(--text-body);
+  }
+  .cm-content {
+    font-size: max(var(--text-editor), var(--ios-input-min));
+  }
+  :is(.sb-filter, .mv-search, .set-search, .fsearch, .pet-search-pill, .mkt-search-pill) input,
+  :is(.qdock-other-input, .qdock-field-input) {
+    font-size: max(var(--text-nav), var(--ios-input-min));
+  }
+  :is(.sb-filter, .mv-search, .set-search, .fsearch, .pet-search-pill, .mkt-search-pill) input::placeholder,
+  :is(.qdock-other-input, .qdock-field-input)::placeholder {
+    font-size: var(--text-nav);
+  }
+  :is(
+      .input,
+      .input-wrap input,
+      .lib-search-input,
+      .pal-search-wrap input,
+      .ap-search input,
+      .op-search input,
+      .tpk-search input
+    ) {
+    font-size: max(var(--text-control), var(--ios-input-min));
+  }
+  :is(
+      .input,
+      .input-wrap input,
+      .lib-search-input,
+      .pal-search-wrap input,
+      .ap-search input,
+      .op-search input,
+      .tpk-search input
+    )::placeholder {
+    font-size: var(--text-control);
+  }
+  :is(.input.sm, .ccommit-input, .conv-findbar-input, .term-find > input, .wbb-omnibox-input)::placeholder {
+    font-size: var(--text-caption);
+  }
 }
 
-/* Tablet navigation and prose scale independently. Keep the focus-zoom floor on
-   WebKit touch devices without undoing the user's display size on other tablets. */
+/* Tablet navigation and prose scale independently. Keep the focus-zoom floor strictly on
+   WebKit touch devices (--ios-input-min) without undoing the user's display size elsewhere. */
 :root[data-form-factor="tablet"] {
-  &:is([data-os="ios"], [data-os="ipados"]) {
-    --tablet-input-min: calc(16px / min(1, var(--css-zoom, 1)));
-    /* Only the editable surface needs the floor. Keep hints aligned with
-       their surrounding text even at smaller display zoom levels. */
-    :is(.sb-filter, .mv-search) input::placeholder {
-      font-size: var(--text-nav);
-    }
-    .composer textarea::placeholder,
-    .composer .composer-editor[data-empty="true"]::before {
-      font-size: var(--text-body);
-    }
-  }
   .mv-search {
     min-height: 44px;
   }
   :is(.sb-filter, .mv-search) input {
     height: 100%;
-    font-size: max(var(--text-nav), var(--tablet-input-min, 0px));
+    font-size: max(var(--text-nav), var(--ios-input-min, 0px));
     line-height: var(--leading-control);
     text-overflow: ellipsis;
   }
   .composer :is(textarea, .composer-editor) {
-    font-size: max(var(--text-body), var(--tablet-input-min, 0px));
+    font-size: max(var(--text-body), var(--ios-input-min, 0px));
   }
   @media (max-height: 720px) {
     & .composer[data-compact="off"]:not(.is-tall) :is(textarea, .composer-editor) {
@@ -4240,15 +4278,25 @@
   color: var(--secondary);
 }
 
-.app[data-tier="mobile"] .composer .cbar [data-composer-add] .i {
-  width: 19px;
-  height: 19px;
-  stroke-width: 1.9;
+/* Keep the slightly larger standalone icons strictly for the 1-line resting capsule;
+   expanded toolbars share the calibrated 16px / optically balanced icon family. */
+.app[data-tier="mobile"]
+  .composer[data-compact="auto"]:not([data-expanded], [data-morphing], [data-has-blocked], [data-has-materials])
+  .cbar
+  [data-composer-add]
+  .i {
+  width: 20px;
+  height: 20px;
+  stroke-width: 1.65;
 }
 
-.app[data-tier="mobile"] .composer .cbar .voice-btn .i {
-  width: 18px;
-  height: 18px;
+.app[data-tier="mobile"]
+  .composer[data-compact="auto"]:not([data-expanded], [data-morphing], [data-has-blocked], [data-has-materials])
+  .cbar
+  .voice-btn
+  .i {
+  width: 17px;
+  height: 17px;
 }
 
 .app[data-tier="mobile"] .composer .cbar [data-composer-add]:is(:active, [aria-expanded="true"]),
@@ -4308,14 +4356,14 @@
 
 .app[data-tier="mobile"]
   .composer:not([data-compact="auto"]:not([data-expanded], [data-morphing], [data-has-blocked], [data-has-materials])) {
-  padding: 11px 10px 8px 14px;
+  padding: 10px 10px 8px 14px;
   border-radius: var(--radius-composer);
 }
 
 .app[data-tier="mobile"]
   .composer:not([data-compact="auto"]:not([data-expanded], [data-morphing], [data-has-blocked], [data-has-materials]))
   .cbar {
-  margin-top: 8px;
+  margin-top: 6px;
 }
 
 .app[data-tier="mobile"]
@@ -4719,15 +4767,21 @@
 }
 
 :root[data-tier="mobile"] .new-composer-tray {
-  width: calc(100% - 16px);
+  width: calc(100% - 28px);
   max-width: none;
   margin-top: -16px;
-  padding: 19px 6px 4px;
+  padding: 20px 6px 4px;
+}
+@media (max-width: 440px) {
+  :root[data-tier="mobile"] .new-composer-tray {
+    width: calc(100% - 20px);
+  }
 }
 
 :root[data-tier="mobile"] .new-composer-tray :is(.new-orch-chip, .new-orch-aux, .new-target-wt, .new-target-history) {
-  min-height: 22px;
-  height: 22px;
+  position: relative;
+  min-height: 24px;
+  height: 24px;
 }
 
 :root[data-tier="mobile"]
@@ -4736,6 +4790,18 @@
   content: "";
   position: absolute;
   inset: -10px -2px;
+}
+
+:root[data-tier="mobile"] .new-composer-tray .new-orch-reset {
+  position: relative;
+  width: 22px;
+  height: 22px;
+}
+
+:root[data-tier="mobile"] .new-composer-tray .new-orch-reset::after {
+  content: "";
+  position: absolute;
+  inset: -11px;
 }
 
 :root[data-tier="mobile"] .new-orch-dock {
@@ -4796,9 +4862,32 @@
     min-width: 44px;
     min-height: 44px;
   }
+  .newwrap {
+    --tray-extra: 2px;
+  }
+  .new-composer-tray {
+    padding-top: 20px;
+    padding-bottom: 4px;
+  }
   .new-composer-tray :is(.new-orch-chip, .new-orch-aux, .new-target-wt, .new-target-history) {
-    min-height: 22px;
+    position: relative;
+    min-height: 24px;
+    height: 24px;
+  }
+  .new-composer-tray :is(.new-orch-chip, .new-orch-aux, .new-target-wt, .new-target-history)::after {
+    content: "";
+    position: absolute;
+    inset: -10px -2px;
+  }
+  .new-composer-tray .new-orch-reset {
+    position: relative;
+    width: 22px;
     height: 22px;
+  }
+  .new-composer-tray .new-orch-reset::after {
+    content: "";
+    position: absolute;
+    inset: -11px;
   }
   .suite-row-expand {
     min-width: 44px;
@@ -4829,9 +4918,32 @@
     min-width: 44px;
     min-height: 44px;
   }
+  .newwrap {
+    --tray-extra: 2px;
+  }
+  .new-composer-tray {
+    padding-top: 20px;
+    padding-bottom: 4px;
+  }
   .new-composer-tray :is(.new-orch-chip, .new-orch-aux, .new-target-wt, .new-target-history) {
-    min-height: 22px;
+    position: relative;
+    min-height: 24px;
+    height: 24px;
+  }
+  .new-composer-tray :is(.new-orch-chip, .new-orch-aux, .new-target-wt, .new-target-history)::after {
+    content: "";
+    position: absolute;
+    inset: -10px -2px;
+  }
+  .new-composer-tray .new-orch-reset {
+    position: relative;
+    width: 22px;
     height: 22px;
+  }
+  .new-composer-tray .new-orch-reset::after {
+    content: "";
+    position: absolute;
+    inset: -11px;
   }
   .suite-row-expand {
     min-width: 44px;
@@ -4839,26 +4951,12 @@
   }
 }
 
-/* Use the extra height of a portrait tablet for writing and direct touch.
-   A split or a dock can leave a much narrower pane on the same screen. */
+/* Portrait tablet New Agent keeps the calm 600px hero measure, poised two-line editor,
+   and whisper-soft attached tray while preserving full >=44px touch targets via hit pads. */
 @container pane (min-width: 520px) {
   .app[data-form-factor="tablet"][data-portrait] .newwrap {
-    --new-measure: clamp(600px, 100cqi - 96px, 704px);
-    --tray-extra: 22px;
-
-    .new-target-wrap {
-      margin-bottom: 20px;
-    }
-    .new-target-seg {
-      min-height: 44px;
-    }
     .composer:not(.is-tall) :is(.composer-editor, textarea) {
-      min-height: min(3lh, var(--composer-editor-limit, 3lh));
-    }
-    .new-composer-tray :is(.new-orch-chip, .new-orch-aux, .new-target-wt, .new-target-history) {
-      min-height: 44px;
-      height: 44px;
-      font-size: var(--text-caption);
+      min-height: min(48px, var(--composer-editor-limit, 48px));
     }
   }
 }
