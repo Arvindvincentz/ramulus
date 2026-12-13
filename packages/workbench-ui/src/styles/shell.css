@@ -37,7 +37,7 @@
   grid-template-columns: calc(var(--rail-w) + var(--sal)) var(--sbw) minmax(0, 1fr) var(--rbw);
   grid-template-rows: calc(var(--chrome-header-h, 44px) + var(--sat-eff)) minmax(0, 1fr);
   height: var(--vp-h, 100dvh);
-  overflow: hidden;
+  overflow: clip;
   overscroll-behavior: none;
   background:
     radial-gradient(62% 52% at 14% 0%, var(--chrome-ambient-a) 0%, transparent 74%),
@@ -2694,7 +2694,7 @@ img.wm {
   box-shadow:
     var(--stage-shadow),
     inset 0 1px 0 var(--stage-rim);
-  overflow: hidden;
+  overflow: clip;
   position: relative;
   transition:
     border-color var(--motion-surface) var(--ease-standard),
@@ -3243,7 +3243,7 @@ img.wm {
 .pane-body.flex {
   display: flex;
   flex-direction: column;
-  overflow: hidden;
+  overflow: clip;
 }
 /* Keep-alive tab panels preserve Blink layout & computed-style caches via
    content-visibility: hidden instead of display: none teardown on tab switch. */

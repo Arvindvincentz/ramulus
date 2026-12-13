@@ -779,6 +779,18 @@ function syncDomAttrs(
   dom.classList.toggle("is-expanded", exp);
 }
 
+function focusNoViewportScroll(ed: Editor, pos?: "end" | null): void {
+  const dom = ed.view.dom as HTMLElement;
+  if (document.activeElement !== dom) {
+    dom.focus({ preventScroll: true });
+  }
+  if (pos !== undefined && pos !== null) {
+    ed.commands.focus(pos, { scrollIntoView: false });
+  } else if (!ed.view.hasFocus()) {
+    ed.commands.focus(null, { scrollIntoView: false });
+  }
+}
+
 export const ComposerEditor = forwardRef<ComposerEditorHandle, ComposerEditorProps>(function ComposerEditor(
   {
     value,
@@ -1137,7 +1149,7 @@ export const ComposerEditor = forwardRef<ComposerEditorHandle, ComposerEditorPro
 
   useEffect(() => {
     if (focusOnMount.current && editorRef.current) {
-      editorRef.current.commands.focus("end");
+      focusNoViewportScroll(editorRef.current, "end");
     }
   }, []);
 
@@ -1145,7 +1157,7 @@ export const ComposerEditor = forwardRef<ComposerEditorHandle, ComposerEditorPro
     ref,
     () => ({
       focus() {
-        editorRef.current?.commands.focus("end");
+        if (editorRef.current) focusNoViewportScroll(editorRef.current, "end");
       },
       blur() {
         editorRef.current?.commands.blur();
@@ -1153,7 +1165,8 @@ export const ComposerEditor = forwardRef<ComposerEditorHandle, ComposerEditorPro
       insertToken(spec, replaceRange) {
         const ed = editorRef.current;
         if (!ed) return;
-        const chain = ed.chain().focus();
+        focusNoViewportScroll(ed);
+        const chain = ed.chain();
         if (replaceRange) {
           chain.deleteRange(replaceRange);
         }
@@ -1179,7 +1192,8 @@ export const ComposerEditor = forwardRef<ComposerEditorHandle, ComposerEditorPro
       armCommand(spec, replaceRange) {
         const ed = editorRef.current;
         if (!ed) return;
-        const chain = ed.chain().focus();
+        focusNoViewportScroll(ed);
+        const chain = ed.chain();
         if (replaceRange) {
           chain.deleteRange(replaceRange);
         } else {
@@ -1213,15 +1227,15 @@ export const ComposerEditor = forwardRef<ComposerEditorHandle, ComposerEditorPro
       switchTrigger(nextKind, range) {
         const ed = editorRef.current;
         if (!ed) return;
-        ed.commands.focus();
+        focusNoViewportScroll(ed);
         const { state, dispatch } = ed.view;
         const tr = state.tr.insertText(nextKind, range.from, range.to);
-        dispatch(tr.scrollIntoView());
+        dispatch(tr);
       },
       triggerSymbol(kind) {
         const ed = editorRef.current;
         if (!ed) return;
-        ed.commands.focus();
+        focusNoViewportScroll(ed);
         const { state, dispatch } = ed.view;
         const { $from } = state.selection;
         const textBefore = $from.parent.textBetween(0, $from.parentOffset, "\0", "\0");
@@ -1231,12 +1245,12 @@ export const ComposerEditor = forwardRef<ComposerEditorHandle, ComposerEditorPro
         }
         const needsSpace = textBefore.length > 0 && !/\s$/.test(textBefore);
         const tr = state.tr.insertText(`${needsSpace ? " " : ""}${kind}`, state.selection.from, state.selection.to);
-        dispatch(tr.scrollIntoView());
+        dispatch(tr);
       },
       triggerMention() {
         const ed = editorRef.current;
         if (!ed) return;
-        ed.commands.focus();
+        focusNoViewportScroll(ed);
         const { state, dispatch } = ed.view;
         const { $from } = state.selection;
         const textBefore = $from.parent.textBetween(0, $from.parentOffset, "\0", "\0");
@@ -1246,13 +1260,13 @@ export const ComposerEditor = forwardRef<ComposerEditorHandle, ComposerEditorPro
         }
         const needsSpace = textBefore.length > 0 && !/\s$/.test(textBefore);
         const tr = state.tr.insertText(`${needsSpace ? " " : ""}@`, state.selection.from, state.selection.to);
-        dispatch(tr.scrollIntoView());
+        dispatch(tr);
       },
       insertText(text, replaceRange) {
         const ed = editorRef.current;
         if (!ed) return;
         // Insert plain text via ProseMirror transaction (never HTML-parsed) so <T> generics, JSX, and newlines stay intact.
-        ed.commands.focus();
+        focusNoViewportScroll(ed);
         insertPlainTextLines(ed, text, replaceRange);
       },
       setText(text, nextTokens) {
@@ -1260,12 +1274,12 @@ export const ComposerEditor = forwardRef<ComposerEditorHandle, ComposerEditorPro
         if (!ed) return;
         lastSerializedRef.current = text;
         ed.commands.setContent(buildDocContentFromTextAndTokens(text, nextTokens), { emitUpdate: true });
-        ed.commands.focus("end");
+        focusNoViewportScroll(ed, "end");
       },
       format(action) {
         const ed = editorRef.current;
         if (!ed || !ed.isEditable) return;
-        ed.commands.focus();
+        focusNoViewportScroll(ed);
         if (action === "bold") toggleInlineWrap(ed, "**");
         else if (action === "italic") toggleInlineWrap(ed, "*");
         else if (action === "code") toggleInlineWrap(ed, "`");

@@ -41,7 +41,7 @@ import { openRamulusUri } from "../model/ramulus-navigation.ts";
 import { openExternalUrl, saveClientFile } from "../platform-io.ts";
 import { useCssZoom, useShell, useTabHidden } from "../shell/context.ts";
 import { isTouchContextMenu, triggerHaptic } from "../shell/environment.ts";
-import { isKeyboardAnimating, subscribeKeyboardAnimating } from "../shell/keyboard-anim-state.ts";
+import { isComposerMorphing, isKeyboardAnimating, subscribeKeyboardAnimating } from "../shell/keyboard-anim-state.ts";
 import { ActivityLabel } from "../ui/ActivityLabel.tsx";
 import { ComposioConnectCards } from "../ui/ComposioConnectCard.tsx";
 import { Disclosure } from "../ui/Disclosure.tsx";
@@ -1000,7 +1000,7 @@ export const PetStream = memo(function PetStream({
     if (!list || !scroller || tabHidden) return;
     let deferredMeasure = false;
     const measureMargin = () => {
-      if (isKeyboardAnimating()) {
+      if (isKeyboardAnimating() || isComposerMorphing()) {
         deferredMeasure = true;
         return;
       }
@@ -1305,6 +1305,7 @@ export const PetStream = memo(function PetStream({
     const ro = new ResizeObserver(() => {
       if (
         !isKeyboardAnimating() &&
+        !isComposerMorphing() &&
         atBottomRef.current &&
         !hasNewer &&
         scrollAnchorSeq === null &&

@@ -2209,7 +2209,7 @@ button.set-row.hit:focus-visible {
   :is(.set-root-list, .set-root-acct-card, .set-group) {
   background: var(--mob-card-bg, var(--raised));
 }
-:root[data-tier="mobile"][data-kb-open="true"] .set-veil[data-seat="push"] .set-hd {
+.app[data-tier="mobile"]:not([data-keyboard-viewport]) .set-veil[data-seat="push"] .set-hd {
   transform: translate3d(0, calc(var(--vv-offset-top, 0px) / var(--css-zoom, 1)), 0);
 }
 :root[data-tier="mobile"] .set-veil[data-seat="push"] .set-root {

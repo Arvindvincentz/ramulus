@@ -1987,7 +1987,8 @@
 }
 
 .composer.pet-composer[data-pet-capsule="true"]:not([data-pet-expanded="true"]) {
-  max-width: min(100%, var(--pet-capsule-max-w));
+  width: calc(100% - 20px);
+  max-width: min(calc(100% - 20px), var(--pet-capsule-max-w));
   display: grid;
   grid-template-columns: auto minmax(0, 1fr) auto;
   align-items: center;
@@ -2016,6 +2017,7 @@
 .composer.pet-composer[data-pet-capsule="true"]:not([data-pet-expanded="true"]) > .draft-materials,
 .composer.pet-composer[data-compact="auto"]:not(
     [data-expanded="true"],
+    [data-morphing="true"],
     [data-has-blocked="true"],
     [data-has-materials="true"]
   )

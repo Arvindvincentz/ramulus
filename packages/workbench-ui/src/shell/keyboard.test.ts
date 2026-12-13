@@ -33,11 +33,17 @@ function tabletViewport() {
   return { resize, input };
 }
 
-it("accounts for browser pan separately from keyboard height and ignores pinch zoom", () => {
+it("accounts for browser pan separately from keyboard height, tolerates fractional DPR scale drift, and ignores pinch zoom", () => {
   const { resize } = tabletViewport();
   const opening = resize(800, 480, 60);
   expect(opening).toMatchObject({ open: true, viewportHeight: 480, viewportOffsetTop: 60, inset: 260 });
   expect(opening.viewportDurationMs).toBeGreaterThan(0);
+  expect(resize(800, 480, 60, 1.000001)).toMatchObject({
+    open: true,
+    viewportHeight: 480,
+    viewportOffsetTop: 60,
+    inset: 260,
+  });
   expect(resize(800, 480, 320)).toMatchObject({ open: true, viewportHeight: 480, inset: 0 });
   expect(resize(800, 800).viewportDurationMs).toBeGreaterThan(0);
   expect(resize(800, 400, 100, 2)).toMatchObject({ open: false, viewportHeight: 800, viewportOffsetTop: 0, inset: 0 });
@@ -390,6 +396,10 @@ describe("keyboard-motion GPU glide math and lifecycle", () => {
 
     // Tablet Web fitViewport
     expect(computeDockLiftPx(tabletNative, 0, true, 320)).toBe(320);
+
+    // Phone Web fitViewport releases home indicator (44 -> 10) and hub bottom-nav clearance (118 -> 10) cleanly
+    expect(computeDockLiftPx(mobileDetail, 0, true, 336)).toBe(302);
+    expect(computeDockLiftPx(mobileHub, 0, true, 336)).toBe(228);
   });
 
   it("computes exact physical-contact scroll shift for short, medium, long pinned, and detached threads", () => {
@@ -1589,6 +1599,118 @@ describe("keyboard-motion GPU glide math and lifecycle", () => {
         { transform: "translate3d(0, -160.00px, 0)" },
       ]);
     } finally {
+      controller.dispose();
+    }
+  });
+
+  it("glides conv-fork-dock and conv-history-bar alongside jump-dock and folds active composer morph clip into scroll-stage", async () => {
+    const { setActiveDockMorph, registerPendingMorphFinish } = await import("./keyboard-anim-state.ts");
+    const app = document.createElement("div");
+    app.className = "app";
+    app.dataset.tier = "mobile";
+    app.innerHTML = `
+      <main class="stage">
+        <div data-stage-scope="wb" data-stage-active="true">
+          <div class="conv">
+            <div class="scroll-stage">
+              <div class="scroll" data-pin="latest"><div class="col"></div></div>
+              <div class="conv-history-bar"></div>
+              <div class="conv-fork-dock"></div>
+              <div class="jump-dock"></div>
+            </div>
+            <div class="dock" style="padding-bottom: 10px;"><div class="dock-in"></div></div>
+          </div>
+        </div>
+      </main>
+    `;
+    document.body.appendChild(app);
+    const scrollStage = app.querySelector<HTMLElement>(".scroll-stage")!;
+    const scroll = app.querySelector<HTMLElement>(".scroll")!;
+    const col = app.querySelector<HTMLElement>(".col")!;
+    const dock = app.querySelector<HTMLElement>(".dock")!;
+    const historyBar = app.querySelector<HTMLElement>(".conv-history-bar")!;
+    const forkDock = app.querySelector<HTMLElement>(".conv-fork-dock")!;
+    const jumpDock = app.querySelector<HTMLElement>(".jump-dock")!;
+    dock.getBoundingClientRect = () => new DOMRect(0, 744, 390, 100);
+    Object.defineProperty(scroll, "clientHeight", { configurable: true, value: 744 });
+    Object.defineProperty(scroll, "scrollHeight", { configurable: true, value: 2000 });
+    Object.defineProperty(col, "offsetHeight", { configurable: true, value: 2000 });
+    scroll.scrollTop = 1256;
+
+    const anims = new Map<HTMLElement, Keyframe[]>();
+    const waapiHandles = new Map<HTMLElement, { onfinish: (() => void) | null }>();
+    Object.defineProperty(Element.prototype, "animate", {
+      configurable: true,
+      writable: true,
+      value: vi.fn(function (this: HTMLElement, keyframes: Keyframe[]) {
+        anims.set(this, keyframes);
+        const h = {
+          cancel: vi.fn(),
+          finished: Promise.resolve(),
+          onfinish: null as (() => void) | null,
+          oncancel: null,
+          effect: { getComputedTiming: () => ({ progress: 0 }) },
+        };
+        waapiHandles.set(this, h);
+        return h;
+      }),
+    });
+
+    const controller = createKeyboardMotionController({
+      getAppEl: () => app,
+      commitLayout: () => {},
+    });
+    const mkKb = (patch: Partial<KeyboardState>): KeyboardState => ({
+      inset: 0,
+      rawHeight: 0,
+      targetHeight: null,
+      open: false,
+      phase: "closed",
+      durationMs: 240,
+      easing: "cubic-bezier(0.2, 0, 0, 1)",
+      viewportOffsetTop: 0,
+      stableWidth: window.innerWidth,
+      viewportHeight: 844,
+      viewportDurationMs: 240,
+      stableHeight: 844,
+      ...patch,
+    });
+
+    const handOffSpy = vi.fn();
+    const morphFinishSpy = vi.fn();
+    let unregisterPending: (() => void) | undefined;
+    try {
+      controller.apply(mkKb({}), 1, true, false);
+      setActiveDockMorph(dock, {
+        dock,
+        getLiveShift: () => 14,
+        endShift: 56,
+        handOffClip: handOffSpy,
+      });
+      controller.apply(
+        mkKb({ open: true, phase: "opening", rawHeight: 300, inset: 300, viewportHeight: 544 }),
+        1,
+        true,
+        false,
+      );
+      expect(handOffSpy).toHaveBeenCalledTimes(1);
+      expect(anims.get(scrollStage)).toEqual([
+        { clipPath: "inset(0px 0px 14.00px 0px)" },
+        { clipPath: "inset(0px 0px 356.00px 0px)" },
+      ]);
+      for (const pill of [jumpDock, forkDock, historyBar]) {
+        expect(anims.get(pill)).toEqual([
+          { transform: "translate3d(0, 0px, 0)" },
+          { transform: "translate3d(0, -300px, 0)" },
+        ]);
+      }
+      unregisterPending = registerPendingMorphFinish(morphFinishSpy);
+      waapiHandles.get(dock)?.onfinish?.();
+      expect(morphFinishSpy).toHaveBeenCalledTimes(1);
+      expect(morphFinishSpy.mock.calls[0]?.[0]?.skipScrollScrollers?.has(scroll)).toBe(true);
+    } finally {
+      unregisterPending?.();
+      setActiveDockMorph(dock, null);
       controller.dispose();
     }
   });

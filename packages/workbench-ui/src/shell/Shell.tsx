@@ -281,7 +281,7 @@ export const Shell = memo(function Shell({ synthetic, settings }: ShellProps) {
     () => buildDeviceEnvironment(seats.tier, api.platform.kind, inputModality, os),
     [seats.tier, api.platform.kind, inputModality, os],
   );
-  const fitKeyboardViewport = api.platform.kind === "web" && !seats.compact && env.keyboardAware;
+  const fitKeyboardViewport = api.platform.kind === "web" && env.keyboardAware;
   const keyboardAware = env.keyboardAware || initialKeyboardAware;
   useSyncShellFormTier(api, seats.tier);
   const key = useActiveKey();

@@ -6,7 +6,13 @@
 import { type RefObject, useLayoutEffect, useRef, useState } from "react";
 import { getActiveCssZoom } from "../shell/context.ts";
 import { getKeyboardState } from "../shell/keyboard.ts";
-import { isKeyboardAnimating, subscribeKeyboardAnimating } from "../shell/keyboard-anim-state.ts";
+import {
+  bumpComposerMorphCount,
+  isKeyboardAnimating,
+  type MorphFinishOptions,
+  registerPendingMorphFinish,
+  subscribeKeyboardAnimating,
+} from "../shell/keyboard-anim-state.ts";
 import { isShellResizing, subscribeShellResizing } from "../shell/resize-phase.ts";
 import { prefersReducedMotion } from "../workbench/use-smooth-stream.ts";
 
@@ -84,6 +90,7 @@ export function usePetCapsuleMotion(
   const settledSnapshotRef = useRef<CapsuleSnapshot | null>(null);
   const animationsRef = useRef<Animation[]>([]);
   const promotedElsRef = useRef<HTMLElement[]>([]);
+  const finishActiveRef = useRef<((opts?: MorphFinishOptions) => void) | null>(null);
 
   // Reset to resting capsule immediately when switching Pets so every Pet opens in capsule form.
   useLayoutEffect(() => {
@@ -250,6 +257,7 @@ export function usePetCapsuleMotion(
       composer.removeEventListener("focusin", onFocusIn);
       composer.removeEventListener("focusout", scheduleReconcile);
       pendingSnapshotRef.current = null;
+      finishActiveRef.current?.({ aborted: true });
       for (const anim of animationsRef.current) anim.cancel();
       animationsRef.current = [];
       cleanupMorphLayers();
@@ -286,6 +294,7 @@ export function usePetCapsuleMotion(
     const from = pendingSnapshotRef.current ?? settledSnapshotRef.current;
     pendingSnapshotRef.current = null;
 
+    finishActiveRef.current?.({ aborted: true });
     for (const anim of animationsRef.current) anim.cancel();
     animationsRef.current = [];
     cleanupMorphLayers();
@@ -313,7 +322,36 @@ export function usePetCapsuleMotion(
 
     const zoom = getActiveCssZoom() || 1;
     const duration = expanded ? EXPAND_DURATION_MS : COLLAPSE_DURATION_MS;
-    const timing: KeyframeAnimationOptions = { duration, easing: CAPSULE_EASE };
+    const timing: KeyframeAnimationOptions = { duration, easing: CAPSULE_EASE, fill: "both" };
+
+    // Keep siblings above `.composer` inside `.dock-in` (`.pet-composer-notices`), the floating jump pill,
+    // and pinned `.pet-stream-inner` messages gliding in 1:1 physical lockstep with the blooming capsule.
+    const dock = composer.closest<HTMLElement>(".dock");
+    const stage = composer.closest<HTMLElement>(".pet-talk-stage");
+    const scroller = stage?.querySelector<HTMLElement>(".pet-stream-scroll") ?? null;
+    const scrollInner = scroller?.querySelector<HTMLElement>(":scope > .pet-stream-inner") ?? null;
+    const jumpPill = stage?.querySelector<HTMLElement>(".pet-stream-jump-pill") ?? null;
+    const dockAbove: HTMLElement[] = [];
+    if (dock && composer.parentElement?.classList.contains("dock-in")) {
+      let node = composer.previousElementSibling;
+      while (node) {
+        if (node instanceof HTMLElement) dockAbove.push(node);
+        node = node.previousElementSibling;
+      }
+    }
+    const growthPx = Math.abs(to.surface.height - from.surface.height) / zoom;
+    const pinned = Boolean(scroller && scroller.scrollHeight - scroller.clientHeight - scroller.scrollTop <= 24);
+    const scrollTopBefore = scroller?.scrollTop ?? 0;
+    const gap =
+      expanded && pinned && scrollInner && scroller
+        ? Math.max(0, scroller.clientHeight + growthPx - scrollInner.offsetHeight)
+        : 0;
+    const shift = expanded ? Math.max(0, growthPx - gap) : 0;
+    const origDockMarginTop = dock?.style.marginTop ?? "";
+    const baseDockMarginTop = dock ? Number.parseFloat(getComputedStyle(dock).marginTop) || 0 : 0;
+    if (dock && shift > 0.5) {
+      dock.style.marginTop = `${baseDockMarginTop - shift}px`;
+    }
 
     const sx = to.surface.width > 0 ? from.surface.width / to.surface.width : 1;
     const sy = to.surface.height > 0 ? from.surface.height / to.surface.height : 1;
@@ -334,6 +372,40 @@ export function usePetCapsuleMotion(
       timing,
     );
     nextAnims.push(surfaceAnim);
+
+    if (growthPx >= 1) {
+      const aboveStartY = expanded ? growthPx : -growthPx;
+      for (const sibling of dockAbove) {
+        if (typeof sibling.animate !== "function") continue;
+        nextAnims.push(
+          sibling.animate([{ translate: `0 ${aboveStartY.toFixed(2)}px` }, { translate: "0 0px" }], timing),
+        );
+      }
+      if (jumpPill && typeof jumpPill.animate === "function") {
+        const pillStartY = expanded ? growthPx - shift : -growthPx;
+        const pillEndY = expanded ? -shift : 0;
+        nextAnims.push(
+          jumpPill.animate(
+            [{ translate: `0 ${pillStartY.toFixed(2)}px` }, { translate: `0 ${pillEndY.toFixed(2)}px` }],
+            timing,
+          ),
+        );
+      }
+      if (scrollInner && scroller && typeof scrollInner.animate === "function") {
+        if (expanded && pinned && shift > 0.5) {
+          nextAnims.push(
+            scrollInner.animate([{ translate: "0 0px" }, { translate: `0 ${(-shift).toFixed(2)}px` }], timing),
+          );
+        } else if (!expanded) {
+          const drop = Math.max(0, scrollTopBefore - scroller.scrollTop);
+          if (drop > 0.5) {
+            nextAnims.push(
+              scrollInner.animate([{ translate: `0 ${(-drop).toFixed(2)}px` }, { translate: "0 0px" }], timing),
+            );
+          }
+        }
+      }
+    }
 
     for (const [el, oldPos] of from.controls) {
       const nextPos = to.controls.get(el);
@@ -371,21 +443,57 @@ export function usePetCapsuleMotion(
       }
     }
 
+    bumpComposerMorphCount(1);
+    let morphCountReleased = false;
+    const releaseMorphCount = () => {
+      if (morphCountReleased) return;
+      morphCountReleased = true;
+      bumpComposerMorphCount(-1);
+    };
+    let stopWaiting: (() => void) | undefined;
+
     promotedElsRef.current = promoted;
     animationsRef.current = nextAnims;
-    const clearFinished = () => {
+    const clearFinished = (opts?: MorphFinishOptions) => {
       if (animationsRef.current !== nextAnims) return;
+      finishActiveRef.current = null;
+      stopWaiting?.();
       animationsRef.current = [];
+      for (const anim of nextAnims) anim.cancel();
+      if (dock && shift > 0.5) dock.style.marginTop = origDockMarginTop;
       cleanupMorphLayers();
-      settledSnapshotRef.current = measureCapsule(composer);
+      if (
+        !opts?.aborted &&
+        expanded &&
+        shift > 0.5 &&
+        pinned &&
+        scroller &&
+        composer.isConnected &&
+        !opts?.skipScrollScrollers?.has(scroller)
+      ) {
+        scroller.dataset.kbScrollWriteAt = String(Date.now());
+        scroller.scrollTop = scroller.scrollHeight;
+      }
+      releaseMorphCount();
+      if (!opts?.aborted) settledSnapshotRef.current = measureCapsule(composer);
     };
-    surfaceAnim.onfinish = clearFinished;
-    surfaceAnim.oncancel = () => {
-      if (animationsRef.current === nextAnims) {
-        animationsRef.current = [];
-        cleanupMorphLayers();
+    finishActiveRef.current = clearFinished;
+    surfaceAnim.onfinish = () => {
+      if (animationsRef.current !== nextAnims) return;
+      if (shift > 0.5 && isKeyboardAnimating()) {
+        const unregister = registerPendingMorphFinish(clearFinished);
+        const stopSub = subscribeKeyboardAnimating((moving) => {
+          if (!moving) clearFinished();
+        });
+        stopWaiting = () => {
+          unregister();
+          stopSub();
+        };
+      } else {
+        clearFinished();
       }
     };
+    surfaceAnim.oncancel = () => clearFinished({ aborted: true });
   }, [boxRef, enabled, expanded]);
 
   return { expanded };

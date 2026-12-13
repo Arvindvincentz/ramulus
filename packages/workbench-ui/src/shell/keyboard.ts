@@ -175,7 +175,7 @@ function readViewport() {
   const vv = window.visualViewport;
   const scale = vv?.scale || 1;
   const visualHeight = vv ? Math.min(innerH, Math.round(vv.height * scale)) : innerH;
-  const vvOffsetTop = vv && scale === 1 ? Math.max(0, Math.round(vv.offsetTop)) : 0;
+  const vvOffsetTop = vv && Math.abs(scale - 1) < 0.01 ? Math.max(0, Math.round(vv.offsetTop)) : 0;
   return { innerW, innerH, visualHeight, vvOffsetTop };
 }
 
@@ -380,14 +380,18 @@ function computeNext(): void {
     }, settleDelay);
   }
 
-  // iOS Safari / WKWebView top-bar lock: prevent WebKit from scrolling the fixed document off the top of the screen.
+  // Touch WebView / fallback top-bar lock: prevent browsers from scrolling the fixed document off-screen.
   // Flush in a microtask before the next vsync paint so topbars and fixed overlays never paint a 1-frame offset flash,
-  // then re-sample visualViewport on the next animation frame if Safari doesn't emit a follow-up scroll event.
-  if (isAppleTouchUA() && open && window.scrollY > 0 && !scrollLockQueued) {
+  // then re-sample visualViewport on the next animation frame if the browser doesn't emit a follow-up scroll event.
+  if ((isAppleTouchUA() || isAndroidUA()) && (open || editableFocused) && window.scrollY > 0 && !scrollLockQueued) {
     scrollLockQueued = true;
     queueMicrotask(() => {
       scrollLockQueued = false;
-      if (state.open && window.scrollY !== 0 && !document.querySelector(".app[data-keyboard-viewport]")) {
+      if (
+        (state.open || hasFocusedEditable()) &&
+        window.scrollY !== 0 &&
+        !document.querySelector(".app[data-keyboard-viewport]")
+      ) {
         try {
           window.scrollTo(0, 0);
         } catch {
@@ -563,9 +567,13 @@ export function useKeyboardStyles(
       if (appEl && (previous?.stableWidth !== kb.stableWidth || previous.stableHeight !== kb.stableHeight)) {
         appEl.toggleAttribute("data-portrait", kb.stableWidth < kb.stableHeight);
       }
-      // resizes-content browsers have already moved the layout. Release the bottom
-      // navigation's clearance there as well as on overlay-keyboard platforms.
-      const viewportLoss = Math.max(0, Math.round(kb.rawHeight / zoom) - kb.inset);
+      // resizes-content browsers and fitted visual-viewport Web shells move the layout itself.
+      // Release bottom navigation and home-indicator clearance there as well as on overlay-keyboard platforms.
+      const viewportLoss = fitViewport
+        ? kb.open || kb.rawHeight > 0 || kb.phase === "opening" || kb.phase === "closing"
+          ? Math.max(0, Math.round((kb.stableHeight - kb.viewportHeight) / zoom))
+          : 0
+        : Math.max(0, Math.round(kb.rawHeight / zoom) - kb.inset);
       if (viewportLoss !== previousViewportLoss) {
         style.setProperty("--kb-viewport-loss", `${viewportLoss}px`);
         previousViewportLoss = viewportLoss;

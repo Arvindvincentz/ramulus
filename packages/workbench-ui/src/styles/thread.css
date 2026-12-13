@@ -18,7 +18,7 @@
   min-height: 0;
   display: flex;
   flex-direction: column;
-  overflow: hidden;
+  overflow: clip;
 }
 .conv-swr-bar {
   position: absolute;
@@ -4643,7 +4643,7 @@ button.compact-pill:active {
   border-bottom: 0;
   border-radius: var(--radius-menu) var(--radius-menu) 0 0;
 }
-.queue-strip:has(+ .composer[data-compact="auto"]:not([data-expanded="true"])) {
+.queue-strip:has(+ .composer[data-compact="auto"]) {
   margin: 0 22px -18px;
   padding-bottom: 18px;
 }
@@ -8313,6 +8313,7 @@ button.fv-wt-pill:active {
   grid-template-columns: auto minmax(0, 1fr) auto;
   align-items: center;
   column-gap: 2px;
+  margin-inline: 6px;
   padding: 3px;
   border-radius: var(--radius-pill);
   align-content: start;

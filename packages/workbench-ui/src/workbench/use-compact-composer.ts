@@ -1,6 +1,14 @@
 import { useLayoutEffect, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 import { getKeyboardState, type KeyboardState, subscribeKeyboard } from "../shell/keyboard.ts";
-import { isKeyboardAnimating, subscribeKeyboardAnimating } from "../shell/keyboard-anim-state.ts";
+import {
+  bumpComposerMorphCount,
+  isKeyboardAnimating,
+  type MorphFinishOptions,
+  registerPendingMorphFinish,
+  setActiveDockMorph,
+  subscribeKeyboardAnimating,
+} from "../shell/keyboard-anim-state.ts";
 import { isShellResizing, subscribeShellResizing } from "../shell/resize-phase.ts";
 import { prefersReducedMotion } from "./use-smooth-stream.ts";
 
@@ -24,18 +32,33 @@ function milliseconds(value: string) {
 
 function findScrollCompanion(box: HTMLElement) {
   const stage = box.closest<HTMLElement>(".conv, .pet-talk-stage, .mob-create-stage");
-  if (!stage) return { scrollInner: null, jumpDock: null };
+  if (!stage) return { scrollInner: null, floatingPills: [] as HTMLElement[] };
   const scrollInner = stage.querySelector<HTMLElement>(
     ":scope > .scroll-stage > .scroll > .col, :scope > .pet-stream-wrap > .pet-stream-scroll > .pet-stream-inner, :scope > .mob-create-scroll > .mob-create-body",
   );
-  const jumpDock = stage.querySelector<HTMLElement>(
-    ":scope > .scroll-stage > .jump-dock, :scope > .pet-stream-wrap > .pet-stream-jump-pill",
-  );
-  return { scrollInner, jumpDock };
+  const floatingPills = [
+    ...stage.querySelectorAll<HTMLElement>(
+      ":scope > .scroll-stage > :is(.jump-dock, .conv-fork-dock, .conv-history-bar), :scope > .pet-stream-wrap > .pet-stream-jump-pill",
+    ),
+  ];
+  return { scrollInner, floatingPills };
+}
+
+/** Collect all visible siblings sitting above `.composer` inside `.dock-in` (e.g. `.queue-strip`, `.qdock`, `.goal-dock`, `.outbox-bar`, `.pet-composer-notices`). */
+function findDockAboveSiblings(composer: HTMLElement): HTMLElement[] {
+  const parent = composer.parentElement;
+  if (!parent || !parent.classList.contains("dock-in")) return [];
+  const siblings: HTMLElement[] = [];
+  let node = composer.previousElementSibling;
+  while (node) {
+    if (node instanceof HTMLElement) siblings.push(node);
+    node = node.previousElementSibling;
+  }
+  return siblings;
 }
 
 interface Motion {
-  stop: () => void;
+  stop: (opts?: MorphFinishOptions) => void;
   rest: ReturnType<typeof measureShape>;
 }
 
@@ -55,7 +78,9 @@ function firstLineOrigin(el: HTMLElement) {
 function measureShape(box: HTMLElement) {
   const surface = box.querySelector<HTMLElement>(".composer-surface") ?? box;
   const rect = surface.getBoundingClientRect();
-  const top = box.querySelector(".composer-surface-top")?.getBoundingClientRect().top ?? rect.top;
+  const upperRect = box.querySelector(".composer-surface-top")?.getBoundingClientRect();
+  const top = upperRect?.top ?? rect.top;
+  const liveRect = upperRect ?? rect;
   const dock = box.closest<HTMLElement>(".dock");
   const dockRect = dock?.getBoundingClientRect();
   // Anchor measurements to `.dock`'s bottom edge so bottom-pinned composers bloom upward
@@ -85,6 +110,8 @@ function measureShape(box: HTMLElement) {
     // Only the skin compresses at the tip of a reversal. Reserve the actual
     // layout box so that the pinned thread never moves by the scale delta.
     layoutHeight: box.getBoundingClientRect().height || rect.height,
+    width: liveRect.width,
+    centerX: liveRect.left + liveRect.width / 2 - originLeft,
     bottom: rect.bottom - originBottom,
     height: rect.bottom - top,
     controls,
@@ -112,7 +139,7 @@ export function useCompactComposer(enabled: boolean, options?: UseCompactCompose
   useLayoutEffect(() => {
     if (prevResetKey.current === resetKey) return;
     prevResetKey.current = resetKey;
-    motion.current?.stop();
+    motion.current?.stop({ aborted: true });
     wantsExpansion.current = false;
     before.current = null;
     setExpanded(false);
@@ -183,6 +210,7 @@ export function useCompactComposer(enabled: boolean, options?: UseCompactCompose
   useLayoutEffect(() => {
     const composer = box.current;
     if (!compact || !composer) return;
+    let inEffect = true;
     let deferredCollapse = false;
     let kbBlurTimer: ReturnType<typeof setTimeout> | null = null;
     const clearBlurTimer = () => {
@@ -191,7 +219,7 @@ export function useCompactComposer(enabled: boolean, options?: UseCompactCompose
         kbBlurTimer = null;
       }
     };
-    const animate = (value: boolean) => {
+    const animate = (value: boolean, sync = false) => {
       if (value === wantsExpansion.current) return;
       wantsExpansion.current = value;
       // The resting Add button occupies the leading slot of the scrollable strip.
@@ -206,9 +234,13 @@ export function useCompactComposer(enabled: boolean, options?: UseCompactCompose
       } else {
         before.current = null;
       }
-      setExpanded(value);
+      if (sync && !inEffect) {
+        flushSync(() => setExpanded(value));
+      } else {
+        setExpanded(value);
+      }
     };
-    const reconcile = () => {
+    const reconcile = (sync = false) => {
       clearBlurTimer();
       const next = composer.contains(document.activeElement) || !!composer.querySelector(openOverlay);
       // Blur often precedes the first keyboard callback. Join the dismissal
@@ -217,7 +249,7 @@ export function useCompactComposer(enabled: boolean, options?: UseCompactCompose
         const kb = getKeyboardState();
         if (isDismissing(kb)) {
           deferredCollapse = false;
-          animate(false);
+          animate(false, sync);
           return;
         }
         if (isKeyboardAnimating()) {
@@ -236,7 +268,7 @@ export function useCompactComposer(enabled: boolean, options?: UseCompactCompose
         }
       }
       deferredCollapse = false;
-      animate(next);
+      animate(next, sync);
     };
     const stopKeyboardAnim = subscribeKeyboardAnimating((animating) => {
       if (animating) {
@@ -267,22 +299,25 @@ export function useCompactComposer(enabled: boolean, options?: UseCompactCompose
         keyboardEditor = null;
         if (field === document.activeElement && !composer.querySelector(openOverlay)) {
           field.blur();
-          reconcile();
+          reconcile(true);
           return;
         }
       }
       if (!deferredCollapse) return;
-      if (isDismissing(kb) || (kb.phase === "closed" && !isKeyboardAnimating())) reconcile();
+      if (isDismissing(kb)) reconcile(true);
+      else if (kb.phase === "closed" && !isKeyboardAnimating()) reconcile();
     });
     let frame = 0;
     const onLeave = () => {
       cancelAnimationFrame(frame);
-      frame = requestAnimationFrame(reconcile);
+      frame = requestAnimationFrame(() => reconcile(false));
     };
-    reconcile();
+    const onFocusIn = () => reconcile(false);
+    reconcile(false);
+    inEffect = false;
     const observer = new MutationObserver(onLeave);
     observer.observe(composer, { subtree: true, attributes: true, attributeFilter: ["aria-expanded"] });
-    composer.addEventListener("focusin", reconcile);
+    composer.addEventListener("focusin", onFocusIn);
     composer.addEventListener("focusout", onLeave);
     return () => {
       cancelAnimationFrame(frame);
@@ -290,10 +325,10 @@ export function useCompactComposer(enabled: boolean, options?: UseCompactCompose
       stopKeyboardAnim();
       stopKeyboardState();
       observer.disconnect();
-      composer.removeEventListener("focusin", reconcile);
+      composer.removeEventListener("focusin", onFocusIn);
       composer.removeEventListener("focusout", onLeave);
       before.current = null;
-      motion.current?.stop();
+      motion.current?.stop({ aborted: true });
     };
   }, [compact]);
 
@@ -302,7 +337,7 @@ export function useCompactComposer(enabled: boolean, options?: UseCompactCompose
     const composer = box.current;
     before.current = null;
     const previousRest = motion.current?.rest;
-    motion.current?.stop();
+    motion.current?.stop({ aborted: true });
     if (!from || !composer || !compact || prefersReducedMotion()) return;
     const surface = composer.querySelector<HTMLElement>(".composer-surface");
     if (!surface || typeof surface.animate !== "function") return;
@@ -323,15 +358,24 @@ export function useCompactComposer(enabled: boolean, options?: UseCompactCompose
 
     // Reserve empty space immediately so the keyboard sees only the gap
     // left beneath a short thread. Keep the rest of the change out of flow
-    // until the rim arrives, or scrollTop clamps a whole toolbar too early.
+    // on `.dock` (when present) so siblings above `.composer` inside `.dock-in`
+    // (`.queue-strip`, `.qdock`, `.goal-dock`, `.outbox-bar`, `.pet-composer-notices`)
+    // never get overlapped or teleported, while `.scroll`'s scrollTop stays unclamped
+    // until the rim arrives.
     const rest = expanded ? (previousRest ?? from) : to;
-    const { scrollInner, jumpDock } = findScrollCompanion(composer);
-    const scroller = scrollInner?.parentElement;
-    const pinned =
+    const dock = composer.closest<HTMLElement>(".dock");
+    const shiftTarget = dock ?? composer;
+    const dockAbove = dock ? findDockAboveSiblings(composer) : [];
+    const { scrollInner, floatingPills } = findScrollCompanion(composer);
+    const scroller = scrollInner?.parentElement ?? null;
+    const pinned = Boolean(
       scroller &&
-      (scroller.dataset.pin === "latest" ||
-        (!scroller.dataset.pin && scroller.scrollHeight - scroller.clientHeight - scroller.scrollTop <= 2));
-    const margin = composer.style.marginTop;
+        (scroller.dataset.pin === "latest" ||
+          (!scroller.dataset.pin && scroller.scrollHeight - scroller.clientHeight - scroller.scrollTop <= 2)),
+    );
+    const scrollTopBefore = scroller?.scrollTop ?? 0;
+    const margin = shiftTarget.style.marginTop;
+    const baseMarginTop = Number.parseFloat(getComputedStyle(shiftTarget).marginTop) || 0;
     const fullHeight = expanded ? to.layoutHeight : from.layoutHeight;
     const growth = (fullHeight - rest.height) / zoom;
     const gap =
@@ -339,13 +383,16 @@ export function useCompactComposer(enabled: boolean, options?: UseCompactCompose
         ? Math.max(0, scroller.clientHeight + (expanded ? growth : 0) - scrollInner.offsetHeight)
         : 0;
     const shift = Math.max(0, growth - gap);
+    const layoutPreShift = Math.max(0, growth - shift);
     composer.dataset.morphing = "true";
-    composer.style.marginTop = `${-shift}px`;
+    shiftTarget.style.marginTop = `${baseMarginTop - shift}px`;
+    const scrollTopAfter = scroller?.scrollTop ?? 0;
     const layout = expanded ? to : measureShape(composer);
 
     // Sample the same path in both directions. On reversal only its remaining
     // segment plays, even if the toolbar hasn't appeared yet.
     const travel = Math.max(distance, layout.height - rest.height);
+    const travelCss = travel / zoom;
     const remaining = distance / travel;
     const timing = { duration: duration * Math.sqrt(remaining), easing, fill: "both" } as const;
     const start = expanded ? 1 - remaining : remaining;
@@ -367,6 +414,8 @@ export function useCompactComposer(enabled: boolean, options?: UseCompactCompose
     const upper = surface.cloneNode(false) as HTMLElement;
     upper.classList.add("composer-surface-top");
     const middle = surface.cloneNode(false) as HTMLElement;
+    // Prevent middle slice from triple-stacking outer drop shadow across upper/bottom during motion.
+    middle.style.boxShadow = "none";
     surface.after(upper, middle);
     const translate = (x: number, y: number) => `translate3d(${x}px, ${y}px, 0)`;
     const height = layout.height / zoom;
@@ -380,22 +429,35 @@ export function useCompactComposer(enabled: boolean, options?: UseCompactCompose
     upper.style.clipPath = `inset(-100% -100% calc(100% - ${radius}px))`;
     middle.style.clipPath = `inset(${radius}px -100%)`;
     middle.style.transformOrigin = `center calc(100% - ${radius}px)`;
+    const restWidth = rest.width;
+    const layoutWidth = layout.width;
+    const hasWidthMorph = layoutWidth > 0 && restWidth > 0 && Math.abs(layoutWidth - restWidth) >= 1;
     const rims = (part: "top" | "middle" | "bottom") =>
       along([tangent], (open) => {
         const visible = (rest.height + travel * open) / zoom;
         const dy = ((rest.bottom - layout.bottom) * (1 - open)) / zoom;
+        const dx = hasWidthMorph ? ((rest.centerX - layout.centerX) * (1 - open)) / zoom : 0;
+        const sx = hasWidthMorph ? (restWidth + (layoutWidth - restWidth) * open) / layoutWidth : 1;
         // Only compress the corners when the capsule is shorter than their diameter.
         const scale =
           part === "middle"
             ? Math.max(0, visible - 2 * radius) / (height - 2 * radius)
             : Math.min(1, visible / (2 * radius));
-        const shift = part === "top" ? height * scale - visible : 0;
-        return { transform: translate(0, dy + shift) + (scale < 1 ? ` scaleY(${scale})` : "") };
+        const rimShift = part === "top" ? height * scale - visible : 0;
+        const scalePart =
+          hasWidthMorph && scale < 1
+            ? ` scale(${sx.toFixed(4)}, ${scale.toFixed(4)})`
+            : hasWidthMorph
+              ? ` scaleX(${sx.toFixed(4)})`
+              : scale < 1
+                ? ` scaleY(${scale})`
+                : "";
+        return { transform: translate(dx, dy + rimShift) + scalePart };
       });
     const surfaceAnim = upper.animate(rims("top"), timing);
-    const nextAnims = [surfaceAnim, surface.animate(rims("bottom"), timing)];
+    const nextAnims: Animation[] = [surfaceAnim, surface.animate(rims("bottom"), timing)];
     if (height > 2 * radius) nextAnims.push(middle.animate(rims("middle"), timing));
-    const active: Motion = { stop: () => finish(), rest };
+    const active: Motion = { stop: (opts) => finish(opts), rest };
     for (const [el, base] of layout.controls) {
       const old = from.controls.get(el);
       const next = to.controls.get(el);
@@ -450,54 +512,154 @@ export function useCompactComposer(enabled: boolean, options?: UseCompactCompose
         );
       }
     }
-    const revealStart = 0.4;
+    const revealStart = 0.36;
     for (const [el, opacity] of toolbar) {
       const frames = along([revealStart], (open) => {
         const reveal = Math.max(0, (open - revealStart) / (1 - revealStart));
-        return { opacity: opacity * reveal, transform: translate(0, 4 * (1 - reveal)) };
+        return {
+          opacity: opacity * reveal,
+          transform: `${translate(0, 4 * (1 - reveal))} scale(${(0.96 + 0.04 * reveal).toFixed(3)})`,
+        };
       });
       nextAnims.push(el.animate(frames, timing));
     }
-    // The keyboard owns transform on these elements. Individual translate
-    // composes with both its native frame stream and its timed animations.
+
+    // 1. Glide every sibling above `.composer` inside `.dock-in` (`.queue-strip`, `.qdock`, `.goal-dock`,
+    //    `.outbox-bar`, `.auto-resume-bar`, `.pet-composer-notices`) in 1:1 physical lockstep with the rim.
+    if (dockAbove.length > 0 && travelCss >= 1) {
+      const aboveFrames = along([tangent], (open) => ({
+        translate: `0 ${(travelCss * (1 - open)).toFixed(2)}px`,
+      }));
+      for (const sibling of dockAbove) {
+        nextAnims.push(sibling.animate(aboveFrames, timing));
+      }
+    }
+
+    // 2. Glide `.scrollInner` in exact physical contact lockstep with the rim.
+    //    On collapse, measure the exact scrollTop drop caused by browser clamping so partial/short threads
+    //    and detached readers near bottom NEVER jump upward on frame 0.
+    //    Uses individual `translate` so it composes cleanly with `keyboard-motion.ts`'s `transform`.
     const followRim = (el: HTMLElement, clearance: number) => {
-      if (clearance >= travel / zoom) return;
+      if (clearance >= travelCss) return;
       const frames = along([(clearance * zoom) / travel], (open) => ({
-        translate: `0 ${Math.min(0, clearance - (travel * open) / zoom)}px`,
+        translate: `0 ${Math.min(0, clearance - travelCss * open)}px`,
       }));
       nextAnims.push(el.animate(frames, timing));
     };
-    if (pinned && scrollInner) followRim(scrollInner, gap);
-    if (jumpDock) followRim(jumpDock, 0);
+    if (scrollInner && scroller) {
+      if (expanded) {
+        if (pinned) followRim(scrollInner, gap);
+      } else {
+        const clampedDrop = Math.max(0, scrollTopBefore - scrollTopAfter);
+        if (clampedDrop > 0.5) {
+          followRim(scrollInner, Math.max(0, travelCss - clampedDrop));
+        } else if (pinned) {
+          const syntheticDrop = Math.min(scrollTopBefore, Math.max(0, growth - gap));
+          if (syntheticDrop > 0.5) {
+            followRim(scrollInner, Math.max(0, travelCss - syntheticDrop));
+          } else if (scrollTopBefore === 0 && scroller.scrollHeight > scroller.clientHeight + 1) {
+            followRim(scrollInner, gap);
+          }
+        }
+      }
+    }
+
+    // 3. Glide ALL bottom-anchored floating stage pills (`.jump-dock`, `.conv-fork-dock`, `.conv-history-bar`,
+    //    `.pet-stream-jump-pill`) in 1:1 lockstep with the composer rim across long, partial, and short threads.
+    if (floatingPills.length > 0 && travelCss >= 1) {
+      const pillFrames = along([tangent], (open) => ({
+        translate: `0 ${(layoutPreShift - travelCss * open).toFixed(2)}px`,
+      }));
+      for (const pill of floatingPills) {
+        nextAnims.push(pill.animate(pillFrames, timing));
+      }
+    }
+
+    // 4. Clip `.scroll` during standalone morphs (no active keyboard session) so unpinned messages never
+    //    bleed behind the rising composer rim, handing off cleanly to `keyboard-motion.ts` if the IME joins.
+    let scrollerClipAnim: Animation | null = null;
+    const cancelScrollerClip = () => {
+      if (!scrollerClipAnim) return;
+      scrollerClipAnim.cancel();
+      scrollerClipAnim = null;
+    };
+    if (scroller && shift > 0.5 && !isKeyboardAnimating()) {
+      const clipFrames = along([tangent], (open) => {
+        const clip = Math.max(0, travelCss * open - layoutPreShift);
+        return { clipPath: `inset(0px 0px ${clip.toFixed(2)}px 0px)` };
+      });
+      scrollerClipAnim = scroller.animate(clipFrames, timing);
+    }
+
+    bumpComposerMorphCount(1);
+    let morphCountReleased = false;
+    const releaseMorphCount = () => {
+      if (morphCountReleased) return;
+      morphCountReleased = true;
+      bumpComposerMorphCount(-1);
+    };
+
+    if (dock && shift > 0.5) {
+      setActiveDockMorph(dock, {
+        dock,
+        getLiveShift: () => {
+          const p = Number(surfaceAnim.effect?.getComputedTiming?.().progress);
+          const frac = Number.isFinite(p) ? Math.min(1, Math.max(0, p)) : expanded ? 1 : 0;
+          const open = start + (end - start) * frac;
+          return Math.max(0, travelCss * open - layoutPreShift);
+        },
+        endShift: expanded ? shift : 0,
+        handOffClip: cancelScrollerClip,
+      });
+    }
+
     let stopWaiting: (() => void) | undefined;
-    const finish = () => {
+    const finish = (opts?: MorphFinishOptions) => {
       if (motion.current !== active) return;
       motion.current = null;
       stopWaiting?.();
+      cancelScrollerClip();
+      if (dock) setActiveDockMorph(dock, null);
       for (const animation of nextAnims) animation.cancel();
       upper.remove();
       middle.remove();
       surface.style.clipPath = originalClip;
-      composer.style.marginTop = margin;
+      shiftTarget.style.marginTop = margin;
       delete composer.dataset.morphing;
-      if (expanded && shift > 0 && pinned && scroller && scroller.dataset.pin !== "reading" && composer.isConnected) {
+      if (
+        !opts?.aborted &&
+        expanded &&
+        shift > 0 &&
+        pinned &&
+        scroller &&
+        scroller.dataset.pin !== "reading" &&
+        composer.isConnected &&
+        !opts?.skipScrollScrollers?.has(scroller)
+      ) {
         // Commit the remaining height without treating it as a manual scroll.
         scroller.dataset.kbScrollWriteAt = String(Date.now());
         scroller.scrollTop = scroller.scrollHeight;
       }
+      releaseMorphCount();
     };
     motion.current = active;
     surfaceAnim.onfinish = () => {
-      // A late IME can still be lifting the thread when the capsule reaches
-      // full size. Changing scrollTop now can cancel its pinned scroll.
+      // A late IME can still be lifting or lowering the thread when the capsule finishes.
+      // Register with `keyboard-motion.ts` so `finishDockSession` commits layout + clears
+      // `marginTop` + writes `scrollTop` atomically in ONE frame with zero double-jump.
       if (motion.current !== active) return;
-      if (expanded && shift > 0 && pinned && isKeyboardAnimating()) {
-        stopWaiting = subscribeKeyboardAnimating((moving) => {
+      if (shift > 0 && isKeyboardAnimating()) {
+        const unregisterPending = registerPendingMorphFinish(finish);
+        const stopSub = subscribeKeyboardAnimating((moving) => {
           if (!moving) finish();
         });
+        stopWaiting = () => {
+          unregisterPending();
+          stopSub();
+        };
       } else finish();
     };
-    surfaceAnim.oncancel = finish;
+    surfaceAnim.oncancel = () => finish();
   }, [compact, expanded]);
 
   return { box, compact, expanded };

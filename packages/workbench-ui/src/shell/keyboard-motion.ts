@@ -12,7 +12,14 @@
 // 5. Supports discrete WAAPI curves (iOS native UIKit spring / Web H5 jump / pre-API-30 Android) and
 //    frame-synced streaming (Android API 30+ WindowInsetsAnimationCompat / streaming H5 visualViewport).
 import { isEditableElement, type KeyboardState } from "./keyboard.ts";
-import { bumpKeyboardMotionCount, isKeyboardAnimating, subscribeKeyboardAnimating } from "./keyboard-anim-state.ts";
+import {
+  bumpKeyboardMotionCount,
+  flushPendingMorphFinishes,
+  getActiveDockMorph,
+  isKeyboardAnimating,
+  subscribeDockMorphChange,
+  subscribeKeyboardAnimating,
+} from "./keyboard-anim-state.ts";
 
 export { isKeyboardAnimating, subscribeKeyboardAnimating };
 
@@ -315,7 +322,7 @@ interface CapturedSurface {
   anchor: HTMLElement;
   draft: ReturnType<typeof measureDraft>;
   centeredContent: boolean;
-  jumpDock: HTMLElement | null;
+  floatingPills: HTMLElement[];
   scroller: HTMLElement | null;
   scrollInner: HTMLElement | null;
   /** Scroll viewport clipped in lockstep with `.dock` lift so translucent/backdrop stages never flash an opaque mask slab. */
@@ -343,7 +350,7 @@ interface CapturedSurface {
 function createDockSurfaceEntry({
   dock,
   parent,
-  jumpDock,
+  floatingPills,
   scroller,
   scrollInner,
   scrollClipEl = null,
@@ -357,7 +364,7 @@ function createDockSurfaceEntry({
 }: {
   dock: HTMLElement;
   parent: HTMLElement | null;
-  jumpDock: HTMLElement | null;
+  floatingPills: HTMLElement[];
   scroller: HTMLElement | null;
   scrollInner: HTMLElement | null;
   scrollClipEl?: HTMLElement | null;
@@ -384,7 +391,7 @@ function createDockSurfaceEntry({
     anchor,
     draft,
     centeredContent: scrollInner?.classList.contains("mob-create-body") ?? false,
-    jumpDock,
+    floatingPills,
     scroller,
     scrollInner,
     scrollClipEl,
@@ -407,6 +414,8 @@ function createDockSurfaceEntry({
 function findDockSurfaces(
   appEl: HTMLElement | null,
   committedInset: number,
+  committedVpH: number,
+  stableHeight: number,
   zoom: number,
   fitViewport: boolean,
 ): CapturedSurface[] {
@@ -433,7 +442,7 @@ function findDockSurfaces(
           createDockSurfaceEntry({
             dock: footer,
             parent: openDrawer,
-            jumpDock: null,
+            floatingPills: [],
             scroller,
             scrollInner: null,
             isMobile: false,
@@ -488,24 +497,27 @@ function findDockSurfaces(
   const stageEl = appEl?.querySelector<HTMLElement>(":scope > .stage") ?? null;
   const stagePadNow = stageEl ? Number.parseFloat(getComputedStyle(stageEl).paddingBottom) || 0 : 0;
   const stagePad0 = fitViewport ? 0 : stagePadNow;
+  const atRestViewport = fitViewport ? committedVpH >= stableHeight - 1 : committedInset === 0;
 
   const out: CapturedSurface[] = [];
   for (const dock of docks) {
     const parent = dock.parentElement;
     let scroller: HTMLElement | null = null;
     let scrollInner: HTMLElement | null = null;
-    let jumpDock: HTMLElement | null = null;
+    let floatingPills: HTMLElement[] = [];
     let scrollClipEl: HTMLElement | null = null;
     if (parent?.classList.contains("conv")) {
       const scrollStage = parent.querySelector<HTMLElement>(":scope > .scroll-stage");
       scroller = scrollStage?.querySelector<HTMLElement>(":scope > .scroll") ?? null;
       scrollInner = scroller?.querySelector<HTMLElement>(":scope > .col") ?? null;
-      jumpDock = scrollStage?.querySelector<HTMLElement>(":scope > .jump-dock") ?? null;
+      floatingPills = scrollStage
+        ? [...scrollStage.querySelectorAll<HTMLElement>(":scope > :is(.jump-dock, .conv-fork-dock, .conv-history-bar)")]
+        : [];
       scrollClipEl = scrollStage ?? scroller;
     } else if (parent?.classList.contains("pet-talk-stage")) {
       scroller = parent.querySelector<HTMLElement>(".pet-stream-scroll");
       scrollInner = scroller?.querySelector<HTMLElement>(":scope > .pet-stream-inner") ?? null;
-      jumpDock = parent.querySelector<HTMLElement>(".pet-stream-jump-pill");
+      floatingPills = [...parent.querySelectorAll<HTMLElement>(".pet-stream-jump-pill")];
       scrollClipEl = parent.querySelector<HTMLElement>(".pet-stream-wrap") ?? scroller;
     } else if (parent?.classList.contains("mob-create-stage")) {
       scroller = parent.querySelector<HTMLElement>(":scope > .mob-create-scroll");
@@ -532,14 +544,17 @@ function findDockSurfaces(
     }
     const dockPadNow = Number.parseFloat(getComputedStyle(dock).paddingBottom) || 0;
     const panePadNow = paneBody ? Number.parseFloat(getComputedStyle(paneBody).paddingBottom) || 0 : 0;
-    const restBottomOffset =
-      committedInset === 0 ? dockPadNow + panePadNow : Math.max(baseGap, dockPadNow - committedInset);
+    const restBottomOffset = atRestViewport
+      ? dockPadNow + panePadNow
+      : fitViewport
+        ? Math.max(baseGap, dockPadNow + panePadNow)
+        : Math.max(baseGap, dockPadNow - committedInset);
 
     out.push(
       createDockSurfaceEntry({
         dock,
         parent,
-        jumpDock,
+        floatingPills,
         scroller,
         scrollInner,
         scrollClipEl,
@@ -583,7 +598,7 @@ function findDockSurfaces(
         createDockSurfaceEntry({
           dock: footer,
           parent: container,
-          jumpDock: null,
+          floatingPills: [],
           scroller: null,
           scrollInner: null,
           scrollClipEl,
@@ -610,7 +625,13 @@ export function computeDockLiftPx(
   fitViewport: boolean,
   viewportDeltaPx: number,
 ): number {
-  if (fitViewport) return Math.max(0, viewportDeltaPx);
+  if (fitViewport) {
+    if (surface.isMobile && surface.restBottomOffset > surface.baseGap) {
+      const released = Math.min(Math.max(0, viewportDeltaPx), surface.restBottomOffset - surface.baseGap);
+      return Math.max(0, viewportDeltaPx - released);
+    }
+    return Math.max(0, viewportDeltaPx);
+  }
   if (insetPx <= 0) return 0;
   if (surface.liftKind === "sidebar-dock") {
     return Math.max(0, insetPx);
@@ -797,6 +818,8 @@ interface DockSession {
   mode: "waapi" | "stream";
   surfaces: CapturedSurface[];
   animations: Animation[];
+  scrollClipAnims: Map<HTMLElement, Animation>;
+  scrollClipTargets: Map<HTMLElement, { startBase: number; endBase: number; timing: KeyframeAnimationOptions }>;
   settleTimer: ReturnType<typeof setTimeout> | null;
   baseInset: number;
   baseVpH: number;
@@ -807,10 +830,17 @@ interface DockSession {
   closeScrollDeltas: number[];
 }
 
-// In a fitted tablet shell the viewport delta is *already* relative to the
+// In a fitted shell the viewport delta is *already* relative to the
 // committed height. Subtracting the old keyboard inset again loses the entire
 // second movement when changing keyboards or toggling the suggestion row.
-function dockTravel(s: CapturedSurface, cur: DockSession, kb: KeyboardState, loss: number, fitViewport: boolean) {
+function dockTravel(
+  s: CapturedSurface,
+  cur: DockSession,
+  kb: KeyboardState,
+  loss: number,
+  fitViewport: boolean,
+  zoom: number,
+) {
   if (s.draft) {
     // Native tablets give the stage its bottom padding back as the IME rises.
     // Use the resulting reduction in the pane for both travel and text clipping.
@@ -822,7 +852,10 @@ function dockTravel(s: CapturedSurface, cur: DockSession, kb: KeyboardState, los
     };
   }
   const delta = fitViewport
-    ? loss
+    ? s.isMobile && s.restBottomOffset > s.baseGap
+      ? computeDockLiftPx(s, 0, true, Math.max(0, (kb.stableHeight - kb.viewportHeight) / zoom)) -
+        computeDockLiftPx(s, 0, true, Math.max(0, (kb.stableHeight - cur.baseVpH) / zoom))
+      : loss
     : computeDockLiftPx(s, kb.inset, false, 0) - computeDockLiftPx(s, cur.baseInset, false, 0);
   return { lift: Math.min(s.maxLiftPx, Math.max(0, delta)), trim: 0 };
 }
@@ -925,10 +958,10 @@ export function createKeyboardMotionController({
       s.dock.style.removeProperty("--kb-lift-mask");
       if (s.draft) setDraftTrim(s.draft, 0);
       delete s.dock.dataset.kbLift;
-      if (s.jumpDock) {
-        s.jumpDock.style.transform = "";
-        s.jumpDock.style.transition = "";
-        s.jumpDock.style.willChange = "";
+      for (const pill of s.floatingPills) {
+        pill.style.transform = "";
+        pill.style.transition = "";
+        pill.style.willChange = "";
       }
       if (s.scrollInner) {
         s.scrollInner.style.transform = "";
@@ -1028,6 +1061,11 @@ export function createKeyboardMotionController({
 
     cancelAnimations(cur);
     cleanupDockStyles(cur.surfaces);
+    // Atomically settle any completed composer morph BEFORE writing the single final scrollTop so
+    // `dock.style.marginTop` clears and `.scroll` clamps in ONE frame with zero double-jump.
+    flushPendingMorphFinishes(
+      pinnedScrollers.length > 0 ? { skipScrollScrollers: new Set(pinnedScrollers) } : undefined,
+    );
     if (commitKb && (commitKb.open || commitKb.inset > 0)) {
       for (const s of cur.surfaces) {
         if (s.draft && s.dock.isConnected) revealDraft(s.dock, s.draft.zoom);
@@ -1115,6 +1153,8 @@ export function createKeyboardMotionController({
       mode: "waapi",
       surfaces,
       animations: [],
+      scrollClipAnims: new Map(),
+      scrollClipTargets: new Map(),
       settleTimer: null,
       baseInset,
       baseVpH,
@@ -1135,7 +1175,7 @@ export function createKeyboardMotionController({
 
     const loss = fitViewport ? (baseVpH - kb.viewportHeight) / zoom : kb.inset - baseInset;
     for (const [i, s] of surfaces.entries()) {
-      const { lift: deltaLift, trim } = dockTravel(s, cur, kb, loss, fitViewport);
+      const { lift: deltaLift, trim } = dockTravel(s, cur, kb, loss, fitViewport, zoom);
       const startY = fromDockYs[i] ?? 0;
       const endY = -deltaLift;
       if (Math.abs(endY - startY) < 1 && !trim && !s.draft?.trim) continue;
@@ -1160,11 +1200,11 @@ export function createKeyboardMotionController({
       );
       if (!primaryAnim && dockAnim) primaryAnim = dockAnim;
 
-      if (s.jumpDock) {
-        s.jumpDock.style.willChange = "transform";
-        s.jumpDock.style.transform = "";
+      for (const pill of s.floatingPills) {
+        pill.style.willChange = "transform";
+        pill.style.transform = "";
         runWaapi(
-          s.jumpDock,
+          pill,
           [{ transform: `translate3d(0, ${startY}px, 0)` }, { transform: `translate3d(0, ${endY}px, 0)` }],
           timing,
           cur.animations,
@@ -1172,12 +1212,17 @@ export function createKeyboardMotionController({
       }
 
       if (s.scrollClipEl) {
-        const startClip = Math.max(0, -startY);
-        const endClip = Math.max(0, -endY);
+        const morph = getActiveDockMorph(s.dock);
+        if (morph) morph.handOffClip();
+        const startBase = Math.max(0, -startY);
+        const endBase = Math.max(0, -endY);
+        const startClip = startBase + (morph ? morph.getLiveShift() : 0);
+        const endClip = endBase + (morph ? morph.endShift : 0);
+        cur.scrollClipTargets.set(s.dock, { startBase, endBase, timing });
         if (Math.abs(endClip - startClip) >= 1) {
           s.scrollClipEl.style.willChange = "clip-path";
           s.scrollClipEl.style.clipPath = "";
-          runWaapi(
+          const clipAnim = runWaapi(
             s.scrollClipEl,
             [
               { clipPath: `inset(0px 0px ${startClip.toFixed(2)}px 0px)` },
@@ -1186,6 +1231,7 @@ export function createKeyboardMotionController({
             timing,
             cur.animations,
           );
+          if (clipAnim) cur.scrollClipAnims.set(s.dock, clipAnim);
         }
       }
 
@@ -1264,17 +1310,20 @@ export function createKeyboardMotionController({
     }
     const loss = fitViewport ? (cur.baseVpH - kb.viewportHeight) / zoom : kb.inset - cur.baseInset;
     for (const [i, s] of cur.surfaces.entries()) {
-      const { lift: travel, trim } = dockTravel(s, cur, kb, loss, fitViewport);
+      const { lift: travel, trim } = dockTravel(s, cur, kb, loss, fitViewport, zoom);
       const deltaLift = closing ? Math.min(Math.abs(cur.closeDockDeltas[i] ?? 0), travel) : travel;
       const transform = deltaLift > 0 ? `translate3d(0, ${-deltaLift}px, 0)` : "";
       s.dock.style.transform = transform;
       if (s.draft) setDraftTrim(s.draft, trim);
-      if (s.jumpDock) {
-        s.jumpDock.style.transition = transform ? "none" : "";
-        s.jumpDock.style.transform = transform;
+      for (const pill of s.floatingPills) {
+        pill.style.transition = transform ? "none" : "";
+        pill.style.transform = transform;
       }
       if (s.scrollClipEl) {
-        s.scrollClipEl.style.clipPath = deltaLift > 0 ? `inset(0px 0px ${deltaLift.toFixed(2)}px 0px)` : "";
+        const morph = getActiveDockMorph(s.dock);
+        if (morph) morph.handOffClip();
+        const clip = deltaLift + (morph ? morph.getLiveShift() : 0);
+        s.scrollClipEl.style.clipPath = clip > 0 ? `inset(0px 0px ${clip.toFixed(2)}px 0px)` : "";
       }
       if (s.paneClipEl) {
         const clip = (cur.baseVpH - kb.viewportHeight) / zoom;
@@ -1367,6 +1416,8 @@ export function createKeyboardMotionController({
       mode,
       surfaces,
       animations: [],
+      scrollClipAnims: new Map(),
+      scrollClipTargets: new Map(),
       settleTimer: null,
       baseInset: kb.inset,
       baseVpH: kb.viewportHeight,
@@ -1384,7 +1435,7 @@ export function createKeyboardMotionController({
         s.dock.dataset.kbLift = "true";
         s.dock.style.setProperty("--kb-lift-mask", `${Math.ceil(Math.max(Math.abs(dockDeltas[i] ?? 0), 120) + 48)}px`);
         s.dock.style.willChange = "transform";
-        if (s.jumpDock) s.jumpDock.style.willChange = "transform";
+        for (const pill of s.floatingPills) pill.style.willChange = "transform";
         if (s.scrollInner && Math.abs(scrollDeltas[i] ?? 0) >= 1) {
           s.scrollInner.style.willChange = "transform";
           attachScrollCancel(s);
@@ -1410,10 +1461,10 @@ export function createKeyboardMotionController({
       );
       if (!primaryAnim && dockAnim) primaryAnim = dockAnim;
 
-      if (s.jumpDock) {
-        s.jumpDock.style.willChange = "transform";
+      for (const pill of s.floatingPills) {
+        pill.style.willChange = "transform";
         runWaapi(
-          s.jumpDock,
+          pill,
           [{ transform: `translate3d(0, ${dy}px, 0)` }, { transform: "translate3d(0, 0, 0)" }],
           timing,
           cur.animations,
@@ -1421,13 +1472,23 @@ export function createKeyboardMotionController({
       }
 
       if (s.scrollClipEl && dy < -1) {
+        const morph = getActiveDockMorph(s.dock);
+        if (morph) morph.handOffClip();
+        const startBase = Math.abs(dy);
+        const startClip = startBase + (morph ? morph.getLiveShift() : 0);
+        const endClip = morph ? morph.endShift : 0;
+        cur.scrollClipTargets.set(s.dock, { startBase, endBase: 0, timing });
         s.scrollClipEl.style.willChange = "clip-path";
-        runWaapi(
+        const clipAnim = runWaapi(
           s.scrollClipEl,
-          [{ clipPath: `inset(0px 0px ${Math.abs(dy).toFixed(2)}px 0px)` }, { clipPath: "inset(0px 0px 0px 0px)" }],
+          [
+            { clipPath: `inset(0px 0px ${startClip.toFixed(2)}px 0px)` },
+            { clipPath: `inset(0px 0px ${endClip.toFixed(2)}px 0px)` },
+          ],
           timing,
           cur.animations,
         );
+        if (clipAnim) cur.scrollClipAnims.set(s.dock, clipAnim);
       }
 
       if (s.paneClipEl && paneDelta < -1) {
@@ -1801,6 +1862,45 @@ export function createKeyboardMotionController({
     applyOverlayStreamFrame(cur, liveKb, zoom, fitViewport);
   };
 
+  // When a compact composer morph starts on the same tick AFTER a DockSession began (notably keyboard dismissal
+  // triggering simultaneous composer collapse), smoothly fold its extra marginTop clip into `.scroll-stage`'s clip-path.
+  const stopDockMorphSync = subscribeDockMorphChange((dock, morph) => {
+    if (!morph || !session || session.category !== "dock" || session.mode !== "waapi") return;
+    const cur = session;
+    const surface = cur.surfaces.find((s) => s.dock === dock);
+    const clipEl = surface?.scrollClipEl;
+    const target = cur.scrollClipTargets.get(dock);
+    if (!clipEl || !target) return;
+    morph.handOffClip();
+    const prevAnim = cur.scrollClipAnims.get(dock);
+    let progress = 0;
+    if (prevAnim) {
+      const p = Number(prevAnim.effect?.getComputedTiming?.().progress);
+      if (Number.isFinite(p)) progress = Math.min(1, Math.max(0, p));
+      try {
+        prevAnim.cancel();
+      } catch {
+        // Ignore cancel errors in synthetic DOMs
+      }
+      cur.scrollClipAnims.delete(dock);
+    }
+    const baseNow = target.startBase + (target.endBase - target.startBase) * progress;
+    const startClip = Math.max(0, baseNow + morph.getLiveShift());
+    const endClip = Math.max(0, target.endBase + morph.endShift);
+    const fullDur = Number(target.timing.duration) || 0;
+    const remDur = Math.max(16, Math.round(fullDur * (1 - progress)));
+    const nextAnim = runWaapi(
+      clipEl,
+      [
+        { clipPath: `inset(0px 0px ${startClip.toFixed(2)}px 0px)` },
+        { clipPath: `inset(0px 0px ${endClip.toFixed(2)}px 0px)` },
+      ],
+      { ...target.timing, duration: remDur },
+      cur.animations,
+    );
+    if (nextAnim) cur.scrollClipAnims.set(dock, nextAnim);
+  });
+
   return {
     apply(kb: KeyboardState, zoom: number, fitViewport: boolean, isStreaming: boolean) {
       const z = zoom > 0 ? zoom : 1;
@@ -1817,7 +1917,7 @@ export function createKeyboardMotionController({
       const effectiveDuration = isStreaming
         ? 0
         : fitViewport
-          ? kb.viewportDurationMs
+          ? kb.viewportDurationMs || (kb.targetHeight !== null ? kb.durationMs : 0)
           : kb.viewportDurationMs > 0
             ? kb.viewportDurationMs
             : kb.durationMs;
@@ -2149,6 +2249,8 @@ export function createKeyboardMotionController({
               mode: "waapi",
               surfaces: reusedSurfaces,
               animations: [],
+              scrollClipAnims: new Map(),
+              scrollClipTargets: new Map(),
               settleTimer: null,
               baseInset: committedInset,
               baseVpH: committedVpH,
@@ -2173,26 +2275,33 @@ export function createKeyboardMotionController({
                   rev.animations,
                 );
                 if (!primaryAnim && a) primaryAnim = a;
-                if (s.jumpDock) {
-                  s.jumpDock.style.transform = "";
+                for (const pill of s.floatingPills) {
+                  pill.style.transform = "";
                   runWaapi(
-                    s.jumpDock,
+                    pill,
                     [{ transform: `translate3d(0, ${dy}px, 0)` }, { transform: "translate3d(0, 0, 0)" }],
                     timing,
                     rev.animations,
                   );
                 }
                 if (s.scrollClipEl && dy < -1) {
+                  const morph = getActiveDockMorph(s.dock);
+                  if (morph) morph.handOffClip();
+                  const startBase = Math.abs(dy);
+                  const startClip = startBase + (morph ? morph.getLiveShift() : 0);
+                  const endClip = morph ? morph.endShift : 0;
+                  rev.scrollClipTargets.set(s.dock, { startBase, endBase: 0, timing });
                   s.scrollClipEl.style.clipPath = "";
-                  runWaapi(
+                  const clipAnim = runWaapi(
                     s.scrollClipEl,
                     [
-                      { clipPath: `inset(0px 0px ${Math.abs(dy).toFixed(2)}px 0px)` },
-                      { clipPath: "inset(0px 0px 0px 0px)" },
+                      { clipPath: `inset(0px 0px ${startClip.toFixed(2)}px 0px)` },
+                      { clipPath: `inset(0px 0px ${endClip.toFixed(2)}px 0px)` },
                     ],
                     timing,
                     rev.animations,
                   );
+                  if (clipAnim) rev.scrollClipAnims.set(s.dock, clipAnim);
                 }
                 if (s.paneClipEl && dy < -1) {
                   s.paneClipEl.style.clipPath = "";
@@ -2340,7 +2449,7 @@ export function createKeyboardMotionController({
 
       // 3. Start a new GPU Dock session for active Stage Composers or Sidebar Footers.
       if (isStreaming && (kb.phase === "opening" || kb.phase === "closing")) {
-        const surfaces = findDockSurfaces(appEl, committedInset, z, fitViewport);
+        const surfaces = findDockSurfaces(appEl, committedInset, committedVpH, kb.stableHeight, z, fitViewport);
         if (surfaces.length > 0) {
           if (kb.phase === "opening") {
             const cur: DockSession = {
@@ -2349,6 +2458,8 @@ export function createKeyboardMotionController({
               mode: "stream",
               surfaces,
               animations: [],
+              scrollClipAnims: new Map(),
+              scrollClipTargets: new Map(),
               settleTimer: null,
               baseInset: committedInset,
               baseVpH: committedVpH,
@@ -2368,7 +2479,7 @@ export function createKeyboardMotionController({
               s.dock.dataset.kbLift = "true";
               s.dock.style.setProperty("--kb-lift-mask", `${Math.ceil(Math.max(targetLift, 120) + 48)}px`);
               s.dock.style.willChange = "transform";
-              if (s.jumpDock) s.jumpDock.style.willChange = "transform";
+              for (const pill of s.floatingPills) pill.style.willChange = "transform";
               const willShiftScroll =
                 s.scrollInner && s.wasPinned && (kb.targetHeight === null || scrollShiftFor(s, targetLift) >= 1);
               if (willShiftScroll && s.scrollInner) {
@@ -2401,7 +2512,7 @@ export function createKeyboardMotionController({
       }
 
       if (!isStreaming && effectiveDuration > 0 && (isGrowing || isShrinking)) {
-        const surfaces = findDockSurfaces(appEl, committedInset, z, fitViewport);
+        const surfaces = findDockSurfaces(appEl, committedInset, committedVpH, kb.stableHeight, z, fitViewport);
         if (surfaces.length > 0) {
           if (isGrowing) {
             startWaapiDockOpening(
@@ -2483,6 +2594,7 @@ export function createKeyboardMotionController({
     },
 
     dispose() {
+      stopDockMorphSync();
       if (session) {
         const cur = session;
         session = null;

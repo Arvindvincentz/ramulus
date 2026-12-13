@@ -6,7 +6,7 @@ import type { Turn } from "@ramulus/core";
 import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { ShellContext, useTabHidden } from "../shell/context.ts";
 import { getKeyboardState } from "../shell/keyboard.ts";
-import { isKeyboardAnimating, subscribeKeyboardAnimating } from "../shell/keyboard-anim-state.ts";
+import { isComposerMorphing, isKeyboardAnimating, subscribeKeyboardAnimating } from "../shell/keyboard-anim-state.ts";
 import { prefersReducedMotion } from "./use-smooth-stream.ts";
 
 const REATTACH_PX = 24;
@@ -880,7 +880,7 @@ export function useThreadScroll({
       lastClientHeightRef.current = ch;
 
       if (stickyRef.current) {
-        if (scrollbarDraggingRef.current || isKeyboardAnimating()) {
+        if (scrollbarDraggingRef.current || isKeyboardAnimating() || isComposerMorphing()) {
           syncEdges(sh, ch, scrollEl.scrollTop);
           syncJumpVisibility(scrollEl);
           return;

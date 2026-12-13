@@ -909,6 +909,7 @@
 html,
 body {
   height: 100%;
+  overflow: clip;
   overscroll-behavior: none;
 }
 html {
@@ -1172,7 +1173,7 @@ body {
   font: var(--text-control) / var(--leading-control) var(--font-sans);
   color: var(--text);
   background: transparent;
-  overflow: hidden;
+  overflow: clip;
   -webkit-font-smoothing: antialiased;
   text-rendering: auto;
 }

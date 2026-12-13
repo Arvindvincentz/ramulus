@@ -3,7 +3,7 @@ import { resolve } from "node:path";
 import { act, cleanup, render } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { dispatchNativeKeyboardEvent, type KeyboardState } from "../shell/keyboard.ts";
-import { setKeyboardMotionCount } from "../shell/keyboard-anim-state.ts";
+import { isComposerMorphing, setKeyboardMotionCount } from "../shell/keyboard-anim-state.ts";
 import { createKeyboardMotionController } from "../shell/keyboard-motion.ts";
 import { ComposerEditor } from "./ComposerEditor.tsx";
 import { useCompactComposer } from "./use-compact-composer.ts";
@@ -548,6 +548,180 @@ describe("useCompactComposer responsive sizing", () => {
       vi.useRealTimers();
     }
   });
+
+  it("glides dock-above siblings, all floating stage pills, and horizontal scaleX bloom without overlapping or triple-stacking shadows", () => {
+    vi.useFakeTimers();
+    const original = Object.getOwnPropertyDescriptor(Element.prototype, "animate");
+    const animations = new Map<
+      Element,
+      { keys: Keyframe[]; cancel: ReturnType<typeof vi.fn>; onfinish?: () => void }
+    >();
+    Object.defineProperty(Element.prototype, "animate", {
+      configurable: true,
+      value(this: Element, keys: Keyframe[]) {
+        const anim = {
+          keys,
+          cancel: vi.fn(),
+          effect: { getComputedTiming: () => ({ progress: 0.5 }) },
+        };
+        animations.set(this, anim);
+        return anim;
+      },
+    });
+    try {
+      function DockHarness() {
+        const { box, compact, expanded } = useCompactComposer(true, { alwaysCompact: true });
+        return (
+          <div className="app" data-tier="mobile">
+            <div className="conv">
+              <div className="scroll-stage">
+                <div className="scroll" data-pin="latest">
+                  <div className="col" />
+                </div>
+                <div className="conv-history-bar" data-testid="history-bar" />
+                <div className="conv-fork-dock" data-testid="fork-dock" />
+                <div className="jump-dock" data-testid="jump-dock" />
+              </div>
+              <div className="dock" data-testid="dock">
+                <div className="dock-in">
+                  <div className="goal-dock" data-testid="goal-dock" />
+                  <div className="queue-strip" data-testid="queue-strip" />
+                  <div
+                    ref={box}
+                    className="composer"
+                    data-testid="composer"
+                    data-compact={compact ? "auto" : "off"}
+                    data-expanded={expanded ? "true" : undefined}
+                  >
+                    <span className="composer-surface" data-testid="surface" />
+                    <input data-testid="editor" />
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        );
+      }
+
+      const { getByTestId } = render(<DockHarness />);
+      const dock = getByTestId("dock");
+      const composer = getByTestId("composer");
+      const surface = getByTestId("surface");
+      const queueStrip = getByTestId("queue-strip");
+      const goalDock = getByTestId("goal-dock");
+      const jumpDock = getByTestId("jump-dock");
+      const forkDock = getByTestId("fork-dock");
+      const historyBar = getByTestId("history-bar");
+      const scroll = dock.parentElement!.querySelector<HTMLElement>(".scroll")!;
+      const col = scroll.querySelector<HTMLElement>(".col")!;
+
+      composer.style.cssText = "--motion-sheet: 260ms; --motion-sheet-exit: 200ms; --radius-composer: 28px;";
+      setBoxSize(scroll, { width: 390, height: 660 });
+      Object.defineProperty(col, "offsetHeight", { configurable: true, value: 1400 });
+      Object.defineProperty(scroll, "scrollHeight", { configurable: true, value: 1400 });
+      scroll.scrollTop = 740;
+      dock.getBoundingClientRect = () => new DOMRect(0, 730, 390, 114);
+      const isExpandedBox = () => composer.dataset.expanded === "true" || composer.dataset.morphing === "true";
+      // Resting pill is 16px narrower (350px centered) and 44px tall; expanded card is 366px × 100px.
+      composer.getBoundingClientRect = () =>
+        isExpandedBox() ? new DOMRect(12, 734, 366, 100) : new DOMRect(20, 790, 350, 44);
+      surface.getBoundingClientRect = composer.getBoundingClientRect;
+
+      act(() => getByTestId("editor").focus());
+      expect(isComposerMorphing()).toBe(true);
+      // Margin hold belongs to `.dock` (NOT `.composer`) so `.queue-strip` & `.goal-dock` are never overlapped.
+      expect(dock.style.marginTop).toBe("-56px");
+      expect(composer.style.marginTop).toBe("");
+      // Middle surface slice suppresses boxShadow so drop shadows never triple-stack during morph.
+      const surfaces = composer.querySelectorAll<HTMLElement>(".composer-surface");
+      expect(surfaces).toHaveLength(3);
+      expect(surfaces[2]?.style.boxShadow).toBe("none");
+      // Horizontal + vertical bloom ("小一号转大") scales X smoothly from 350/366 -> 1.
+      const upper = composer.querySelector<HTMLElement>(".composer-surface-top")!;
+      expect(animations.get(upper)?.keys[0]?.transform).toContain("scale(0.9563,");
+      expect(animations.get(upper)?.keys.at(-1)?.transform).toContain("scaleX(1.0000)");
+      // Siblings above `.composer` inside `.dock-in` ride upward from +56px -> 0px in 1:1 lockstep with rim.
+      expect(animations.get(queueStrip)?.keys[0]?.translate).toBe("0 56.00px");
+      expect(animations.get(queueStrip)?.keys.at(-1)?.translate).toBe("0 0.00px");
+      expect(animations.get(goalDock)?.keys[0]?.translate).toBe("0 56.00px");
+      expect(animations.get(goalDock)?.keys.at(-1)?.translate).toBe("0 0.00px");
+      // All floating stage pills glide up together in lockstep.
+      for (const pill of [jumpDock, forkDock, historyBar]) {
+        expect(animations.get(pill)?.keys[0]?.translate).toBe("0 0.00px");
+        expect(animations.get(pill)?.keys.at(-1)?.translate).toBe("0 -56.00px");
+      }
+      // Standalone morph clips `.scroll` cleanly.
+      expect(animations.get(scroll)?.keys.at(-1)?.clipPath).toBe("inset(0px 0px 56.00px 0px)");
+
+      act(() => animations.get(upper)?.onfinish?.());
+      expect(isComposerMorphing()).toBe(false);
+      expect(dock.style.marginTop).toBe("");
+    } finally {
+      if (original) Object.defineProperty(Element.prototype, "animate", original);
+      else Reflect.deleteProperty(Element.prototype, "animate");
+      vi.useRealTimers();
+    }
+  });
+
+  it("prevents frame-0 upward jump when collapsing a partially-filled thread where scrollTop clamps by less than growth", () => {
+    vi.useFakeTimers();
+    const original = Object.getOwnPropertyDescriptor(Element.prototype, "animate");
+    const animations = new Map<
+      Element,
+      { keys: Keyframe[]; cancel: ReturnType<typeof vi.fn>; onfinish?: () => void }
+    >();
+    Object.defineProperty(Element.prototype, "animate", {
+      configurable: true,
+      value(this: Element, keys: Keyframe[]) {
+        const anim = { keys, cancel: vi.fn() };
+        animations.set(this, anim);
+        return anim;
+      },
+    });
+    try {
+      const { getByTestId } = render(<Harness tier="mobile" alwaysCompact />);
+      const composer = getByTestId("composer");
+      const stage = composer.parentElement!;
+      stage.classList.add("conv");
+      stage.insertAdjacentHTML(
+        "afterbegin",
+        '<div class="scroll-stage"><div class="scroll" data-pin="latest"><div class="col"></div></div></div>',
+      );
+      const col = stage.querySelector<HTMLElement>(".col")!;
+      const scroll = col.parentElement!;
+      setBoxSize(scroll, { width: 360, height: 620 });
+      Object.defineProperty(col, "offsetHeight", { configurable: true, value: 640 });
+      Object.defineProperty(scroll, "scrollHeight", { configurable: true, value: 640 });
+      // Partially filled: only 20px of overflow while expanded (growth is 56px).
+      scroll.scrollTop = 20;
+      composer.style.cssText = "--motion-sheet: 260ms; --motion-sheet-exit: 200ms;";
+      const surface = document.createElement("span");
+      surface.className = "composer-surface";
+      composer.prepend(surface);
+      const openBox = () => composer.dataset.expanded === "true" || composer.dataset.morphing === "true";
+      composer.getBoundingClientRect = () => (openBox() ? new DOMRect(0, 700, 360, 100) : new DOMRect(0, 756, 360, 44));
+      surface.getBoundingClientRect = composer.getBoundingClientRect;
+
+      // Expand first, finish cleanly
+      act(() => getByTestId("editor").focus());
+      act(() => animations.get(composer.querySelector(".composer-surface-top")!)?.onfinish?.());
+      scroll.scrollTop = 20;
+      animations.clear();
+
+      // Now blur to collapse: browser only has 20px of scrollTop to clamp (NOT 56px!)
+      act(() => {
+        getByTestId("editor").blur();
+        vi.advanceTimersByTime(32);
+      });
+      const colKeys = animations.get(col)?.keys;
+      expect(colKeys?.[0]?.translate).toBe("0 -20px");
+      expect(colKeys?.at(-1)?.translate).toBe("0 0px");
+    } finally {
+      if (original) Object.defineProperty(Element.prototype, "animate", original);
+      else Reflect.deleteProperty(Element.prototype, "animate");
+      vi.useRealTimers();
+    }
+  });
 });
 
 describe("Responsive dialog and composer CSS guardrails", () => {
@@ -645,5 +819,36 @@ describe("Responsive dialog and composer CSS guardrails", () => {
     expect(touchCss).toContain('.rsheet[data-sheet-animating="true"]');
     expect(touchCss).toContain('[data-overlay-exit="true"] :is(.dlg, .rsheet, .pop)');
     expect(mobileCss).toContain(':root[data-tier="mobile"][data-kb-animating="true"]');
+
+    // Top-bar lock & viewport stability guardrails: html+body lock scroll, mobile topbar never transitions transform
+    // by default or gates --vv-offset-top behind data-kb-open, and mobile Web shells fit visual viewport cleanly.
+    const shellCss = readFileSync(resolve(stylesDir, "shell.css"), "utf8");
+    const shellTsx = readFileSync(resolve(import.meta.dirname, "../shell/Shell.tsx"), "utf8");
+    expect(baseCss).toMatch(/html,\s*body\s*\{[^}]*overflow:\s*clip;/);
+    expect(shellCss).toMatch(/\.app\s*\{[^}]*overflow:\s*clip;/);
+    expect(shellCss).toMatch(/\.pane\s*\{[^}]*overflow:\s*clip;/);
+    expect(shellCss).toMatch(/\.pane-body\.flex\s*\{[^}]*overflow:\s*clip;/);
+    expect(mobileCss).toMatch(/\.app\[data-tier="mobile"\]\s*\{[^}]*overflow:\s*clip;/);
+    expect(threadCss).toMatch(/\.scroll-stage\s*\{[^}]*overflow:\s*clip;/);
+    expect(shellTsx).toContain('const fitKeyboardViewport = api.platform.kind === "web" && env.keyboardAware;');
+    expect(mobileCss).toContain('.app[data-tier="mobile"][data-keyboard-viewport]');
+    expect(mobileCss).toContain(
+      '.app[data-tier="mobile"]:where([data-keyboard-viewport]) .dock:not(.mob-create-stage > .dock)',
+    );
+    const mobTopRule = /^\.mob-top\s*\{[\s\S]*?\}/m.exec(mobileCss)?.[0] ?? "";
+    expect(mobTopRule).not.toContain("transform var(--motion-overlay)");
+    expect(mobileCss).not.toContain(
+      ':root[data-kb-open="true"] .app[data-tier="mobile"]:not([data-computer-immersive="true"]) > .mob-top',
+    );
+    expect(mobileCss).toContain(
+      '.app[data-tier="mobile"]:not([data-keyboard-viewport], [data-computer-immersive="true"]) > .mob-top',
+    );
+    expect(settingsCss).not.toContain(
+      ':root[data-tier="mobile"][data-kb-open="true"] .set-veil[data-seat="push"] .set-hd',
+    );
+    expect(threadCss).toContain('.queue-strip:has(+ .composer[data-compact="auto"])');
+    expect(mobileCss).toMatch(
+      /\.composer\[data-compact="auto"\]:not\(\[data-expanded\], \[data-morphing\], \[data-has-blocked\], \[data-has-materials\]\)\s*\{[^}]*margin-inline:\s*8px;/,
+    );
   });
 });

@@ -63,10 +63,16 @@
   display: flex;
   flex-direction: column;
   height: var(--vp-h, 100dvh);
-  overflow: hidden;
+  overflow: clip;
   overscroll-behavior: none;
   position: relative;
   background: var(--mob-canvas-bg, var(--surface));
+}
+.app[data-tier="mobile"][data-keyboard-viewport] {
+  position: fixed;
+}
+.app[data-tier="mobile"][data-keyboard-viewport] .mob-bnav-wrap {
+  position: absolute;
 }
 .mob-top,
 .mob-substrip,
@@ -337,7 +343,6 @@
   z-index: 30;
   transition:
     margin-top var(--motion-overlay) var(--ease-expo),
-    transform var(--motion-overlay) var(--ease-expo),
     opacity var(--motion-surface) var(--ease-standard);
 }
 
@@ -382,10 +387,10 @@
   pointer-events: auto;
 }
 
-/* Lock mobile header to the top of the visual viewport when iOS Safari pans on input focus. */
-:root[data-kb-open="true"] .app[data-tier="mobile"]:not([data-computer-immersive="true"]) > .mob-top {
+/* Lock mobile header to visual viewport top on non-fitted shells (Capacitor WebView / fallback)
+   without any transform transition or kb-open gating so the top row never drifts, slides, or bounces. */
+.app[data-tier="mobile"]:not([data-keyboard-viewport], [data-computer-immersive="true"]) > .mob-top {
   transform: translate3d(0, calc(var(--vv-offset-top, 0px) / var(--css-zoom, 1)), 0);
-  transition: none;
 }
 
 /* When .mob-top sits in normal flow above .stage (e.g. Terminal/File/Computer), skip backdrop-filter
@@ -485,6 +490,15 @@
 .app[data-tier="mobile"][data-mob-top-floating="true"] .stage > .conn-tag {
   top: calc(var(--mob-top-h) + var(--sat-eff) + 6px);
 }
+.app[data-tier="mobile"][data-mob-top-floating="true"]:not([data-keyboard-viewport]) .conv-swr-bar {
+  top: calc(var(--mob-top-h) + var(--sat-eff) + calc(var(--vv-offset-top, 0px) / var(--css-zoom, 1)));
+}
+.app[data-tier="mobile"][data-mob-top-floating="true"]:not([data-keyboard-viewport]) .conv-findbar {
+  top: calc(var(--mob-top-h) + var(--sat-eff) + calc(var(--vv-offset-top, 0px) / var(--css-zoom, 1)) + 6px);
+}
+.app[data-tier="mobile"][data-mob-top-floating="true"]:not([data-keyboard-viewport]) .stage > .conn-tag {
+  top: calc(var(--mob-top-h) + var(--sat-eff) + calc(var(--vv-offset-top, 0px) / var(--css-zoom, 1)) + 6px);
+}
 .app[data-tier="mobile"][data-mob-top-floating="true"] .newwrap {
   padding-top: calc(var(--mob-top-h) + var(--sat-eff) + 12px);
 }
@@ -527,6 +541,10 @@
   transform: translateY(-6px);
   opacity: 0;
   pointer-events: none;
+  transition:
+    margin-top var(--motion-overlay) var(--ease-expo),
+    transform var(--motion-overlay) var(--ease-expo),
+    opacity var(--motion-surface) var(--ease-standard);
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -2310,7 +2328,8 @@
       max(0px, var(--kb-inset, 0px) + var(--kb-viewport-loss, 0px))
     ),
     calc(var(--create-keyboard-gap, 10px) + var(--kb-inset, 0px)),
-    calc(10px + var(--sab))
+    calc(10px + var(--sab) - var(--kb-viewport-loss, 0px)),
+    var(--create-keyboard-gap, 10px)
   );
 }
 
@@ -4494,6 +4513,13 @@
     max(calc(10px + var(--sab)), calc(4px + var(--sab-corner)), calc(10px + var(--kb-inset, 0px)))
     calc(var(--sal) + max(12px, var(--corner-bl-x)));
 }
+.app[data-tier="mobile"]:where([data-keyboard-viewport]) .dock:not(.mob-create-stage > .dock) {
+  padding-bottom: max(
+    calc(10px + var(--sab) - var(--kb-viewport-loss, 0px)),
+    calc(4px + var(--sab-corner) - var(--kb-viewport-loss, 0px)),
+    10px
+  );
+}
 .app:not([data-tier="mobile"], [data-keyboard-viewport]) .dock:not(.newwrap > .dock),
 .app:not([data-keyboard-viewport]) .new-agent-scroll {
   margin-bottom: var(--kb-inset);
@@ -4610,11 +4636,13 @@
   backdrop-filter: none;
 }
 
-/* Trim the resting capsule around the controls while keeping a full tap target. */
+/* Sculpted "smaller-to-larger" resting capsule: subtly inset horizontally and slim at rest
+   so focusing blooms smoothly outward and upward into the full-width 2-row composer card. */
 .app[data-tier="mobile"]
   .composer[data-compact="auto"]:not([data-expanded], [data-morphing], [data-has-blocked], [data-has-materials]) {
   min-height: 44px;
   align-content: center;
+  margin-inline: 8px;
   padding: 4px 6px 4px 7px;
   column-gap: 4px;
 }
@@ -4709,21 +4737,21 @@
 
 .app[data-tier="mobile"]
   .composer:not([data-compact="auto"]:not([data-expanded], [data-morphing], [data-has-blocked], [data-has-materials])) {
-  padding: 10px 10px 8px 14px;
+  padding: 11px 11px 9px 15px;
   border-radius: var(--radius-composer);
 }
 
 .app[data-tier="mobile"]
   .composer:not([data-compact="auto"]:not([data-expanded], [data-morphing], [data-has-blocked], [data-has-materials]))
   .cbar {
-  margin-top: 6px;
+  margin-top: 8px;
 }
 
 .app[data-tier="mobile"]
   .composer:not([data-compact="auto"]:not([data-expanded], [data-morphing], [data-has-blocked], [data-has-materials]))
   :is(textarea, .composer-editor) {
   line-height: 1.45;
-  min-height: 30px;
+  min-height: 36px;
 }
 
 .app[data-tier="mobile"] .composer .cbar > .l {
@@ -4911,6 +4939,13 @@
       max(calc(6px + var(--sab)), calc(2px + var(--sab-corner)), calc(6px + var(--kb-inset, 0px)))
       calc(var(--sal) + max(10px, var(--corner-bl-x)));
   }
+  .app[data-tier="mobile"]:where([data-keyboard-viewport]) .dock:not(.mob-create-stage > .dock) {
+    padding-bottom: max(
+      calc(6px + var(--sab) - var(--kb-viewport-loss, 0px)),
+      calc(2px + var(--sab-corner) - var(--kb-viewport-loss, 0px)),
+      6px
+    );
+  }
   .app[data-tier="mobile"]
     .composer[data-compact="auto"]:not([data-expanded], [data-morphing], [data-has-blocked], [data-has-materials]) {
     padding-right: 5px;
@@ -4962,6 +4997,9 @@
     & > .mob-top[data-floating="true"] {
       transform: translateY(-100%);
       opacity: 0;
+      transition:
+        transform var(--motion-overlay) var(--ease-expo),
+        opacity var(--motion-surface) var(--ease-standard);
     }
     & .mob-create-stage:not(.is-sending) > .mob-create-scroll {
       margin-top: var(--sat-eff);
