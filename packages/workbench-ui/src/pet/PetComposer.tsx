@@ -1835,9 +1835,9 @@ export const PetComposer = memo(function PetComposer({
               {attachNode}
               {isMobile ? (
                 <>
-                  {permNode}
-                  {modelNode}
                   {execNode}
+                  {modelNode}
+                  {permNode}
                   {mentionNode}
                   {expandNode}
                 </>

@@ -3,9 +3,9 @@
 import type { MessageKey } from "@ramulus/i18n";
 import type { DestId, MobileTabId } from "../state/ui-store.ts";
 
-export const PLAN_DESTS: { id: DestId; label: MessageKey }[] = [
-  { id: "plans", label: "rail.plans" },
-  { id: "history", label: "rail.history" },
+export const PLAN_DESTS: { id: DestId; label: MessageKey; desc: MessageKey }[] = [
+  { id: "plans", label: "rail.plans", desc: "mobile.destDesc.plans" },
+  { id: "history", label: "rail.history", desc: "mobile.destDesc.history" },
 ];
 
 export const MOBILE_CREATE_TARGET = "mobile-create";

@@ -146,9 +146,16 @@ describe("Step 7 Tiptap ComposerEditor, triggers, ContextRing & QueueDock conver
       const left = composer.querySelector('.cbar[data-mobile="true"] > .l')!;
       expect(left.firstElementChild?.hasAttribute("data-composer-add")).toBe(true);
       const strip = left.querySelector(".cbar-strip")!;
-      for (const selector of [".model", ".perm-chip", "[data-composer-mention]"]) {
+      for (const selector of [".chip.prof", ".model", ".perm-chip", "[data-composer-mention]"]) {
         expect(strip.querySelector(selector)?.parentElement).toBe(strip);
       }
+      const stripChildren = [...strip.children];
+      const execIdx = stripChildren.findIndex((el) => el.matches(".chip.prof"));
+      const modelIdx = stripChildren.findIndex((el) => el.matches(".chip.model"));
+      const permIdx = stripChildren.findIndex((el) => el.matches(".perm-chip"));
+      expect(execIdx).toBe(0);
+      expect(modelIdx).toBe(1);
+      expect(permIdx).toBeGreaterThan(modelIdx);
       fireEvent(input, new CustomEvent("ramulus:set-value", { detail: "保留草稿" }));
       await waitFor(() => expect(composer.querySelector(".send-alt")).toBeTruthy());
       for (const selector of [".voice-btn", ".send-alt", ".queue-send", ".stopb"]) {

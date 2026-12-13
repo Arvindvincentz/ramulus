@@ -3214,12 +3214,12 @@ export const Composer = memo(function Composer(p: ComposerProps) {
                     {attachNode}
                     {isMobile ? (
                       <div className="cbar-strip">
-                        {goalModeNode}
+                        {execNode}
                         {modelNode}
+                        {goalModeNode}
                         {permNode}
                         {orchNode}
                         {isolatedNode}
-                        {execNode}
                         {mentionNode}
                         {contextRingNode}
                         {expandNode}

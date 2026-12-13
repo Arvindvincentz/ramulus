@@ -367,7 +367,13 @@ describe("responsive shell transitions and mobile-native UX", () => {
       expect(app?.dataset.mobileTab).toBe("more");
       expect(app?.dataset.mobileView).toBe("hub");
       expect(app?.dataset.right).toBe("off");
-      expect(document.querySelectorAll(".mob-plan-grid .mob-plan-tile").length).toBe(2);
+      expect(document.querySelector(".mob-more-status-card .mob-host-card")).toBeTruthy();
+      expect(document.querySelector(".mob-settings-card .mob-settings-copy small")?.textContent).toBeTruthy();
+      expect(document.querySelectorAll(".mob-dest-deck .mob-plan-grid .mob-plan-tile").length).toBe(2);
+      expect(document.querySelectorAll(".mob-dest-deck .mob-dest-grid .mob-dest-tile").length).toBe(2);
+      expect(document.querySelectorAll(".mob-more .mob-pref-card").length).toBe(2);
+      expect(document.querySelector(".mob-mode-seg")?.textContent).toContain("浅色");
+      expect(document.querySelector(".mob-mode-seg")?.textContent).toContain("深色");
       fireEvent.click(screen.getByRole("button", { name: "设置" }));
       expect(await screen.findByRole("dialog", { name: "设置" }, { timeout: 4_000 })).toBeTruthy();
 

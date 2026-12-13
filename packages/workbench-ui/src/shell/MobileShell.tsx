@@ -3120,157 +3120,177 @@ function MobileMoreHub({ peeking = false }: { peeking?: boolean }) {
   const moreCloudUser = activeCloudUser(moreCloudAcct);
   const moreCloudDisabled = Boolean(moreCloudAcct.hostStatus && !moreCloudAcct.hostStatus.enabled);
 
+  const activeCustomTheme = prefs.customThemeId ? prefs.customThemes.find((ct) => ct.id === prefs.customThemeId) : null;
+  const activeThemeLabel = activeCustomTheme?.name ?? t(`appearance.palette.${prefs.theme}`);
+  const activeBackdropMeta = AMBIENT_BACKDROP_META.find((m) => m.id === prefs.backdrop) ?? AMBIENT_BACKDROP_META[0];
+  const settingsSummary = [t("set.agents"), t("set.providers"), t("set.voice"), t("set.notifications")].join(" · ");
+  const activeMobileTextScale = MOBILE_TEXT_SCALES.some((s) => s.id === prefs.textScale) ? prefs.textScale : null;
+  const segMeasureDeps = `${resolvedLocale}:${prefs.textScale}`;
+  const modeSeg = useSlidingThumb<HTMLFieldSetElement>(prefs.appearance, {
+    active: !peeking,
+    measureDeps: segMeasureDeps,
+  });
+  const textScaleSeg = useSlidingThumb<HTMLFieldSetElement>(activeMobileTextScale, {
+    active: !peeking,
+    measureDeps: segMeasureDeps,
+  });
+  const cornerFitSeg = useSlidingThumb<HTMLFieldSetElement>(prefs.cornerFit, {
+    active: !peeking,
+    measureDeps: segMeasureDeps,
+  });
+
   return (
     <section
-      className="mob-hub"
+      className="mob-hub mob-more"
       aria-label={t("mobile.moreTitle")}
       aria-hidden={peeking ? true : undefined}
       inert={peeking ? true : undefined}
     >
       <div className="mob-hub-scroll">
         <div className="mob-more-hero">
-          {!moreCloudDisabled ? (
-            <div className={`mob-acct-card${moreCloudUser ? " is-signed-in" : ""}`}>
+          <div className="mob-more-status-card">
+            {!moreCloudDisabled ? (
+              <div className={`mob-acct-card${moreCloudUser ? " is-signed-in" : ""}`}>
+                <button
+                  type="button"
+                  className="mob-host-main"
+                  onClick={() => {
+                    triggerHaptic(api.platform, api.ui, "selection");
+                    if (moreCloudUser) {
+                      api.openSettings("account");
+                    } else {
+                      openCloudSignInDialog(api);
+                    }
+                  }}
+                >
+                  <span className={`mob-acct-card-av${moreCloudUser ? " is-signed-in" : ""}`} aria-hidden="true">
+                    {moreCloudUser?.avatarUrl ? (
+                      <img src={moreCloudUser.avatarUrl} alt="" referrerPolicy="no-referrer" />
+                    ) : moreCloudUser ? (
+                      cloudUserInitials(moreCloudUser.displayName)
+                    ) : (
+                      <Icon name="user" cls="sm" />
+                    )}
+                  </span>
+                  <span className="mob-host-copy">
+                    <span className="mob-acct-name-row">
+                      <b className="ell">{moreCloudUser ? moreCloudUser.displayName : t("set.account")}</b>
+                      {moreCloudUser ? (
+                        <span className={`mob-acct-pill${moreCloudUser.plan !== "free" ? " is-pro" : ""}`}>
+                          {moreCloudUser.plan.toUpperCase()}
+                        </span>
+                      ) : (
+                        <span className="mob-acct-pill">{t("cloudAccount.optionalBadge")}</span>
+                      )}
+                    </span>
+                    <small className="ell">
+                      {moreCloudUser
+                        ? moreCloudAcct.syncState === "unlocked"
+                          ? `${moreCloudUser.email ?? ""} · ${t("cloudSync.unlockedBadge")}`.replace(/^\s*·\s*/, "")
+                          : moreCloudAcct.syncState === "locked"
+                            ? t("cloudSync.lockedBadge")
+                            : (moreCloudUser.email ?? t("set.rootSub.account"))
+                        : t("set.account.sidebarOptionalSub")}
+                    </small>
+                  </span>
+                  <Icon name="chev" cls="sm" />
+                </button>
+                {!moreCloudUser ? (
+                  <div className="mob-acct-quick-acts">
+                    <button
+                      type="button"
+                      className="btn xs"
+                      onClick={() => {
+                        triggerHaptic(api.platform, api.ui, "selection");
+                        void startCloudOAuthProvider(api, "github").catch(() => openCloudSignInDialog(api));
+                      }}
+                    >
+                      <GitHubMark size={13} />
+                      <span>GitHub</span>
+                    </button>
+                    <button
+                      type="button"
+                      className="btn xs"
+                      onClick={() => {
+                        triggerHaptic(api.platform, api.ui, "selection");
+                        void startCloudOAuthProvider(api, "google").catch(() => openCloudSignInDialog(api));
+                      }}
+                    >
+                      <GoogleMark size={13} />
+                      <span>Google</span>
+                    </button>
+                    <button
+                      type="button"
+                      className="btn xs primary"
+                      onClick={() => {
+                        triggerHaptic(api.platform, api.ui, "selection");
+                        openCloudSignInDialog(api, { initialEmailOpen: true });
+                      }}
+                    >
+                      <Icon name="at" cls="xs" />
+                      <span>{t("cloudAccount.emailShort")}</span>
+                    </button>
+                  </div>
+                ) : null}
+              </div>
+            ) : null}
+
+            <div className="mob-host-card" data-phase={conn.phase} data-multi-host={isMultiHost ? "true" : undefined}>
               <button
                 type="button"
                 className="mob-host-main"
-                onClick={() => {
+                aria-haspopup="dialog"
+                onClick={(e) => {
                   triggerHaptic(api.platform, api.ui, "selection");
-                  if (moreCloudUser) {
-                    api.openSettings("account");
-                  } else {
-                    openCloudSignInDialog(api);
-                  }
+                  openConnectionPopover(api, e.currentTarget);
                 }}
               >
-                <span className={`mob-acct-card-av${moreCloudUser ? " is-signed-in" : ""}`} aria-hidden="true">
-                  {moreCloudUser?.avatarUrl ? (
-                    <img src={moreCloudUser.avatarUrl} alt="" referrerPolicy="no-referrer" />
-                  ) : moreCloudUser ? (
-                    cloudUserInitials(moreCloudUser.displayName)
-                  ) : (
-                    <Icon name="user" cls="sm" />
-                  )}
+                <span className="mob-host-av" data-tone={hostDotCls} aria-hidden="true">
+                  <Icon name="server" cls="sm" />
+                  <span className={`mob-host-dot ${hostDotCls}`} data-phase={conn.phase} />
                 </span>
                 <span className="mob-host-copy">
-                  <b className="ell">
-                    {moreCloudUser ? moreCloudUser.displayName : t("set.account")}
-                    {moreCloudUser ? (
-                      <span className={`mob-acct-pill${moreCloudUser.plan !== "free" ? " is-pro" : ""}`}>
-                        {moreCloudUser.plan.toUpperCase()}
-                      </span>
-                    ) : (
-                      <span className="mob-acct-pill">{t("cloudAccount.optionalBadge")}</span>
-                    )}
-                  </b>
-                  <small className="ell">
-                    {moreCloudUser
-                      ? moreCloudAcct.syncState === "unlocked"
-                        ? `${moreCloudUser.email ?? ""} · ${t("cloudSync.unlockedBadge")}`.replace(/^\s*·\s*/, "")
-                        : moreCloudAcct.syncState === "locked"
-                          ? t("cloudSync.lockedBadge")
-                          : (moreCloudUser.email ?? t("set.rootSub.account"))
-                      : t("set.account.sidebarOptionalSub")}
-                  </small>
+                  <b className="ell">{hostTitle}</b>
+                  <small className="ell">{hostSubtitle}</small>
                 </span>
-                <Icon name="chev" cls="sm" />
               </button>
-              {!moreCloudUser ? (
-                <div className="mob-acct-quick-acts">
-                  <button
-                    type="button"
-                    className="btn xs"
-                    onClick={() => {
-                      triggerHaptic(api.platform, api.ui, "selection");
-                      void startCloudOAuthProvider(api, "github").catch(() => openCloudSignInDialog(api));
-                    }}
-                  >
-                    <GitHubMark size={13} />
-                    <span>GitHub</span>
-                  </button>
-                  <button
-                    type="button"
-                    className="btn xs"
-                    onClick={() => {
-                      triggerHaptic(api.platform, api.ui, "selection");
-                      void startCloudOAuthProvider(api, "google").catch(() => openCloudSignInDialog(api));
-                    }}
-                  >
-                    <GoogleMark size={13} />
-                    <span>Google</span>
-                  </button>
-                  <button
-                    type="button"
-                    className="btn xs primary"
-                    onClick={() => {
-                      triggerHaptic(api.platform, api.ui, "selection");
-                      openCloudSignInDialog(api, { initialEmailOpen: true });
-                    }}
-                  >
-                    <Icon name="at" cls="xs" />
-                    <span>{t("cloudAccount.emailShort")}</span>
-                  </button>
-                </div>
-              ) : null}
+              {conn.phase === "no_host" && canPairRemote ? (
+                <button
+                  type="button"
+                  className="btn sm primary mob-host-act"
+                  onClick={() => {
+                    triggerHaptic(api.platform, api.ui, "selection");
+                    void import("../settings/host/HostConnections.tsx").then((m) => m.openPairRemoteHostDialog(api));
+                  }}
+                >
+                  <Icon name="plus" cls="xs" />
+                  <span>{t("conn.connectHost")}</span>
+                </button>
+              ) : conn.phase === "unauthorized" && canPairRemote ? (
+                <button
+                  type="button"
+                  className="btn sm primary mob-host-act"
+                  onClick={() => {
+                    triggerHaptic(api.platform, api.ui, "selection");
+                    void import("../settings/host/HostConnections.tsx").then((m) => m.openPairRemoteHostDialog(api));
+                  }}
+                >
+                  <Icon name="key" cls="xs" />
+                  <span>{t("conn.repairHost")}</span>
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  className="btn sm mob-host-act"
+                  onClick={() => {
+                    triggerHaptic(api.platform, api.ui, "selection");
+                    api.openSettings("host");
+                  }}
+                >
+                  <span>{t("mob.manageHosts")}</span>
+                </button>
+              )}
             </div>
-          ) : null}
-
-          <div className="mob-host-card" data-phase={conn.phase} data-multi-host={isMultiHost ? "true" : undefined}>
-            <button
-              type="button"
-              className="mob-host-main"
-              aria-haspopup="dialog"
-              onClick={(e) => {
-                triggerHaptic(api.platform, api.ui, "selection");
-                openConnectionPopover(api, e.currentTarget);
-              }}
-            >
-              <span className="mob-host-av" aria-hidden="true">
-                <Icon name="server" cls="sm" />
-                <span className={`mob-host-dot ${hostDotCls}`} data-phase={conn.phase} />
-              </span>
-              <span className="mob-host-copy">
-                <b className="ell">{hostTitle}</b>
-                <small>{hostSubtitle}</small>
-              </span>
-            </button>
-            {conn.phase === "no_host" && canPairRemote ? (
-              <button
-                type="button"
-                className="btn sm primary"
-                onClick={() => {
-                  triggerHaptic(api.platform, api.ui, "selection");
-                  void import("../settings/host/HostConnections.tsx").then((m) => m.openPairRemoteHostDialog(api));
-                }}
-              >
-                <Icon name="plus" cls="xs" />
-                <span>{t("conn.connectHost")}</span>
-              </button>
-            ) : conn.phase === "unauthorized" && canPairRemote ? (
-              <button
-                type="button"
-                className="btn sm primary"
-                onClick={() => {
-                  triggerHaptic(api.platform, api.ui, "selection");
-                  void import("../settings/host/HostConnections.tsx").then((m) => m.openPairRemoteHostDialog(api));
-                }}
-              >
-                <Icon name="key" cls="xs" />
-                <span>{t("conn.repairHost")}</span>
-              </button>
-            ) : (
-              <button
-                type="button"
-                className="btn sm"
-                onClick={() => {
-                  triggerHaptic(api.platform, api.ui, "selection");
-                  api.openSettings("host");
-                }}
-              >
-                <Icon name="server" cls="xs" />
-                <span>{t("mob.manageHosts")}</span>
-              </button>
-            )}
           </div>
 
           <button
@@ -3287,91 +3307,104 @@ function MobileMoreHub({ peeking = false }: { peeking?: boolean }) {
             </span>
             <span className="mob-settings-copy">
               <b>{t("avatar.settings")}</b>
+              <small className="ell">{settingsSummary}</small>
             </span>
             <Icon name="chev" cls="sm" />
           </button>
         </div>
 
         <div className="mob-sec-h">
-          <span>{t("mobile.tab.plans")}</span>
-        </div>
-        <div className="mob-plan-grid">
-          {PLAN_DESTS.map(({ id, label: lbl }) => {
-            const d = api.dests[id];
-            const badge = id === "plans" ? heldRunCount : 0;
-            const isAtt = id === "plans" && heldRunCount > 0;
-            return (
-              <button
-                key={id}
-                type="button"
-                className="mob-plan-tile"
-                data-dest={id}
-                onClick={() => {
-                  triggerHaptic(api.platform, api.ui, "selection");
-                  api.ui.getState().set(() => ({
-                    dest: id,
-                    mobileTab: "more",
-                    mobileReturnTab: "more",
-                    mobileView: "detail",
-                    settings: null,
-                    rightSheet: false,
-                  }));
-                }}
-              >
-                <span className="mob-plan-ic" aria-hidden="true">
-                  <Icon name={d.icon} cls="sm" />
-                  {badge > 0 ? (
-                    <span className={`mob-plan-badge num${isAtt ? " is-att" : ""}`}>{badge > 99 ? "99+" : badge}</span>
-                  ) : null}
-                </span>
-                <b className="ell">{t(lbl)}</b>
-              </button>
-            );
-          })}
-        </div>
-
-        <div className="mob-sec-h">
           <span>{t("mobile.destinations")}</span>
         </div>
-        <div className="mob-dest-grid">
-          {MORE_DESTS.map(({ id, desc }) => {
-            const d = api.dests[id];
-            return (
-              <button
-                key={id}
-                type="button"
-                className="mob-dest-tile"
-                onClick={() => {
-                  triggerHaptic(api.platform, api.ui, "selection");
-                  api.ui.getState().set(() => ({
-                    dest: id,
-                    mobileTab: "more",
-                    mobileReturnTab: "more",
-                    mobileView: "detail",
-                    settings: null,
-                    rightSheet: false,
-                  }));
-                }}
-              >
-                <span className="mob-dest-ic" aria-hidden="true">
-                  <Icon name={d.icon} cls="sm" />
-                </span>
-                <span className="mob-dest-copy">
-                  <b>{t(d.label)}</b>
-                  <small>{t(desc)}</small>
-                </span>
-              </button>
-            );
-          })}
+        <div className="mob-dest-deck">
+          <div className="mob-plan-grid">
+            {PLAN_DESTS.map(({ id, label: lbl, desc }) => {
+              const d = api.dests[id];
+              const badge = id === "plans" ? heldRunCount : 0;
+              const isAtt = id === "plans" && heldRunCount > 0;
+              return (
+                <button
+                  key={id}
+                  type="button"
+                  className="mob-plan-tile"
+                  data-dest={id}
+                  onClick={() => {
+                    triggerHaptic(api.platform, api.ui, "selection");
+                    api.ui.getState().set(() => ({
+                      dest: id,
+                      mobileTab: "more",
+                      mobileReturnTab: "more",
+                      mobileView: "detail",
+                      settings: null,
+                      rightSheet: false,
+                    }));
+                  }}
+                >
+                  <span className="mob-tile-head">
+                    <span className="mob-plan-ic" data-dest={id} aria-hidden="true">
+                      <Icon name={d.icon} cls="sm" />
+                    </span>
+                    {badge > 0 ? (
+                      <span className={`mob-plan-badge num${isAtt ? " is-att" : ""}`}>
+                        {badge > 99 ? "99+" : badge}
+                      </span>
+                    ) : (
+                      <Icon name="chev" cls="xs" />
+                    )}
+                  </span>
+                  <span className="mob-dest-copy">
+                    <b className="ell">{t(lbl)}</b>
+                    <small>{t(desc)}</small>
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+
+          <div className="mob-dest-grid">
+            {MORE_DESTS.map(({ id, desc }) => {
+              const d = api.dests[id];
+              return (
+                <button
+                  key={id}
+                  type="button"
+                  className="mob-dest-tile"
+                  data-dest={id}
+                  onClick={() => {
+                    triggerHaptic(api.platform, api.ui, "selection");
+                    api.ui.getState().set(() => ({
+                      dest: id,
+                      mobileTab: "more",
+                      mobileReturnTab: "more",
+                      mobileView: "detail",
+                      settings: null,
+                      rightSheet: false,
+                    }));
+                  }}
+                >
+                  <span className="mob-tile-head">
+                    <span className="mob-dest-ic" data-dest={id} aria-hidden="true">
+                      <Icon name={d.icon} cls="sm" />
+                    </span>
+                    <Icon name="chev" cls="xs" />
+                  </span>
+                  <span className="mob-dest-copy">
+                    <b className="ell">{t(d.label)}</b>
+                    <small>{t(desc)}</small>
+                  </span>
+                </button>
+              );
+            })}
+          </div>
         </div>
 
         <div className="mob-sec-h">
           <span>{t("mobile.quickAppearance")}</span>
         </div>
         <div className="mob-pref-card">
-          <div className="mob-pref-row">
-            <span>{t("appearance.mode")}</span>
-            <span className="seg">
+          <div className="mob-pref-row mob-mode-row">
+            <fieldset ref={modeSeg.trackRef} className="seg mob-mode-seg" aria-label={t("appearance.mode")}>
+              <span ref={modeSeg.thumbRef} className="rm-seg-thumb" aria-hidden="true" />
               {(
                 [
                   ["light", "sun", "appearance.light"],
@@ -3381,6 +3414,7 @@ function MobileMoreHub({ peeking = false }: { peeking?: boolean }) {
               ).map(([v, ic, l]) => (
                 <button
                   key={v}
+                  ref={modeSeg.setItemRef(v)}
                   type="button"
                   aria-pressed={prefs.appearance === v}
                   aria-label={t(l)}
@@ -3391,44 +3425,21 @@ function MobileMoreHub({ peeking = false }: { peeking?: boolean }) {
                     });
                   }}
                 >
-                  <Icon name={ic} cls="sm" />
+                  <Icon name={ic} cls="xs" />
+                  <span className="ell">{t(l)}</span>
                 </button>
               ))}
-            </span>
+            </fieldset>
           </div>
-          <button
-            type="button"
-            className="mob-pref-row mob-pref-btn mob-lang-btn"
-            aria-label={t("avatar.language")}
-            aria-haspopup="dialog"
-            onClick={() => {
-              triggerHaptic(api.platform, api.ui, "selection");
-              setLangSheetOpen(true);
-            }}
-          >
-            <span className="mob-pref-lbl">
-              <Icon name="globe" cls="xs" />
-              <span>{t("avatar.language")}</span>
-            </span>
-            <span className="mob-lang-val">
-              <span lang={resolvedLocale}>
-                {prefs.locale === "system"
-                  ? t("locale.systemResolved", { lang: getLocaleMeta(resolvedLocale).autonym })
-                  : getLocaleMeta(resolvedLocale).autonym}
+          <div className="mob-pref-row mob-pref-stack">
+            <div className="mob-pref-head">
+              <span className="mob-pref-lbl">
+                <Icon name="palette" cls="xs" />
+                <span>{t("appearance.theme")}</span>
               </span>
-              <Icon name="chev" cls="xs" />
-            </span>
-          </button>
-          <LanguageBottomSheet
-            open={langSheetOpen}
-            pref={prefs.locale}
-            resolvedLocale={resolvedLocale}
-            onSelect={(next) => setPrefs({ locale: next })}
-            onClose={() => setLangSheetOpen(false)}
-          />
-          <div className="mob-pref-row">
-            <span>{t("appearance.theme")}</span>
-            <span className="dots">
+              <span className="mob-pref-val ell">{activeThemeLabel}</span>
+            </div>
+            <div className="dots mob-swatch-strip">
               {PALETTES.map((v) => (
                 <button
                   key={v}
@@ -3462,16 +3473,27 @@ function MobileMoreHub({ peeking = false }: { peeking?: boolean }) {
                   }}
                 />
               ))}
-            </span>
+            </div>
           </div>
-          <div className="mob-pref-row glrow">
-            <span>{t("appearance.glass")}</span>
+          <div className="mob-pref-row mob-pref-stack glrow">
+            <div className="mob-pref-head">
+              <span className="mob-pref-lbl">
+                <Icon name="suites" cls="xs" />
+                <span>{t("appearance.glass")}</span>
+              </span>
+            </div>
             <TranslucencySlider />
           </div>
           {!api.platform.window?.translucency ? (
-            <div className="mob-pref-row mob-backdrop-row">
-              <span>{t("appearance.backdrop")}</span>
-              <fieldset className="mob-backdrop-dots" aria-label={t("appearance.backdrop")}>
+            <div className="mob-pref-row mob-pref-stack mob-backdrop-row">
+              <div className="mob-pref-head">
+                <span className="mob-pref-lbl">
+                  <Icon name="image" cls="xs" />
+                  <span>{t("appearance.backdrop")}</span>
+                </span>
+                <span className="mob-pref-val ell">{activeBackdropMeta ? t(activeBackdropMeta.labelKey) : ""}</span>
+              </div>
+              <fieldset className="mob-backdrop-dots mob-swatch-strip" aria-label={t("appearance.backdrop")}>
                 {AMBIENT_BACKDROP_META.filter((m) => m.id !== "custom").map((preset) => (
                   <button
                     key={preset.id}
@@ -3490,12 +3512,46 @@ function MobileMoreHub({ peeking = false }: { peeking?: boolean }) {
               </fieldset>
             </div>
           ) : null}
-          <div className="mob-pref-row">
-            <span>{t("mob.textSize")}</span>
-            <fieldset className="seg" aria-label={t("mob.textSize")}>
+        </div>
+
+        <div className="mob-sec-h">
+          <span>{t("avatar.display")}</span>
+        </div>
+        <div className="mob-pref-card">
+          <button
+            type="button"
+            className="mob-pref-row mob-pref-btn mob-lang-btn"
+            aria-label={t("avatar.language")}
+            aria-haspopup="dialog"
+            onClick={() => {
+              triggerHaptic(api.platform, api.ui, "selection");
+              setLangSheetOpen(true);
+            }}
+          >
+            <span className="mob-pref-lbl">
+              <Icon name="globe" cls="xs" />
+              <span>{t("avatar.language")}</span>
+            </span>
+            <span className="mob-lang-val">
+              <span lang={resolvedLocale}>
+                {prefs.locale === "system"
+                  ? t("locale.systemResolved", { lang: getLocaleMeta(resolvedLocale).autonym })
+                  : getLocaleMeta(resolvedLocale).autonym}
+              </span>
+              <Icon name="chev" cls="xs" />
+            </span>
+          </button>
+          <div className="mob-pref-row mob-text-size-row">
+            <span className="mob-pref-lbl">
+              <Icon name="type" cls="xs" />
+              <span>{t("mob.textSize")}</span>
+            </span>
+            <fieldset ref={textScaleSeg.trackRef} className="seg" aria-label={t("mob.textSize")}>
+              <span ref={textScaleSeg.thumbRef} className="rm-seg-thumb" aria-hidden="true" />
               {MOBILE_TEXT_SCALES.map(({ id: scale, label: labelKey }) => (
                 <button
                   key={scale}
+                  ref={textScaleSeg.setItemRef(scale)}
                   type="button"
                   aria-pressed={prefs.textScale === scale}
                   onClick={() => {
@@ -3509,15 +3565,25 @@ function MobileMoreHub({ peeking = false }: { peeking?: boolean }) {
             </fieldset>
           </div>
           <div className="mob-pref-row mob-display-size">
-            <span>{t("appearance.zoom")}</span>
+            <span className="mob-pref-lbl">
+              <Icon name="monitor" cls="xs" />
+              <span>{t("appearance.zoom")}</span>
+            </span>
             <DisplayZoomControl />
           </div>
-          <div className="mob-pref-row mob-corner-fit">
-            <span>{t("set.cornerFit")}</span>
-            <fieldset className="seg" aria-label={t("set.cornerFit")}>
+          <div className="mob-pref-row mob-pref-stack mob-corner-fit">
+            <div className="mob-pref-head">
+              <span className="mob-pref-lbl">
+                <Icon name="square" cls="xs" />
+                <span>{t("set.cornerFit")}</span>
+              </span>
+            </div>
+            <fieldset ref={cornerFitSeg.trackRef} className="seg mob-seg-full" aria-label={t("set.cornerFit")}>
+              <span ref={cornerFitSeg.thumbRef} className="rm-seg-thumb" aria-hidden="true" />
               {MOBILE_CORNER_FITS.map(({ id: mode, label: labelKey }) => (
                 <button
                   key={mode}
+                  ref={cornerFitSeg.setItemRef(mode)}
                   type="button"
                   aria-pressed={prefs.cornerFit === mode}
                   onClick={() => {
@@ -3531,17 +3597,19 @@ function MobileMoreHub({ peeking = false }: { peeking?: boolean }) {
             </fieldset>
           </div>
           {fullscreen ? (
-            <div className="mob-pref-row">
-              <span>{t("fullscreen.title")}</span>
+            <div className="mob-pref-row mob-fullscreen-row">
+              <span className="mob-pref-lbl">
+                <Icon name={fullscreen.icon} cls="xs" />
+                <span>{t("fullscreen.title")}</span>
+              </span>
               <button
                 type="button"
-                className={`btn sm${fullscreen.active ? " primary" : ""}`}
+                className={`btn sm mob-fs-btn${fullscreen.active ? " primary" : ""}`}
                 onClick={() => {
                   triggerHaptic(api.platform, api.ui, "selection");
                   fullscreen.run();
                 }}
               >
-                <Icon name={fullscreen.icon} cls="xs" />
                 {fullscreen.label}
               </button>
             </div>
@@ -3564,6 +3632,13 @@ function MobileMoreHub({ peeking = false }: { peeking?: boolean }) {
           <Icon name="chev" cls="sm" />
         </button>
       </div>
+      <LanguageBottomSheet
+        open={langSheetOpen}
+        pref={prefs.locale}
+        resolvedLocale={resolvedLocale}
+        onSelect={(next) => setPrefs({ locale: next })}
+        onClose={() => setLangSheetOpen(false)}
+      />
     </section>
   );
 }
