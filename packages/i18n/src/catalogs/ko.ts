@@ -10813,7 +10813,7 @@ export const ko: Record<keyof typeof zhCN, string> = {
   "remoteStart.requirements": "Node.js 24.x(24.22.2 이상)와 tar가 필요합니다. 실행 후 터미널을 열어 두세요.",
   "remoteStart.copyManually": "명령을 선택하여 직접 복사하세요.",
   "remoteStart.afterCopy":
-    "터미널에서 실행하고 새 창에서 ‘ramulus.app 연결’을 선택하세요. Beta 2에서는 기기 페어링에서 초대를 만들고 여기에서 ‘컴퓨터 연결’을 선택하세요.",
+    "터미널에서 실행하고 ‘ramulus.app 연결’이 보이면 선택하세요. Beta 2에서는 기기 페어링에서 로컬 주소를 추가하고 초대를 만든 후 여기에서 ‘컴퓨터 연결’을 선택해 붙여넣으세요.",
   "webApp.connectTitle": "ramulus.app 연결",
   "webApp.connectHint": "이미 ramulus.app을 사용 중이면 앱을 다시 설치하지 않고 이 컴퓨터를 연결할 수 있습니다.",
   "webApp.connectAction": "연결",

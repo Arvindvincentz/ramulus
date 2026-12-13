@@ -11120,7 +11120,7 @@ export const ptBR: Record<keyof typeof zhCN, string> = {
     "Requer Node.js 24.x (24.22.2 ou superior) e tar. Mantenha o terminal aberto após iniciar.",
   "remoteStart.copyManually": "Selecione e copie o comando manualmente.",
   "remoteStart.afterCopy":
-    "Execute no terminal e escolha “Conectar ao ramulus.app” na janela local. Na versão Beta 2, crie um convite em Pareamento de dispositivos e escolha “Parear um computador” aqui.",
+    "Execute no terminal e escolha “Conectar ao ramulus.app” se disponível. Na Beta 2, adicione o endereço local em Pareamento de dispositivos, crie um convite e cole-o aqui em “Parear um computador”.",
   "webApp.connectTitle": "Conectar ao ramulus.app",
   "webApp.connectHint": "Já usa o ramulus.app? Conecte este computador sem instalar outro aplicativo.",
   "webApp.connectAction": "Conectar",

@@ -1,6 +1,6 @@
 ---
 title: 빠른 시작
-description: npm으로 로컬 PWA를 시작하거나 ramulus.app에서 컴퓨터를 연결하거나 데스크톱 앱을 다운로드하세요. 프로젝트와 Agent는 연결한 컴퓨터에서 실행됩니다.
+description: 프로젝트와 Agent는 연결한 컴퓨터에서 실행됩니다.
 section: getting-started
 order: 2
 ---
@@ -9,7 +9,7 @@ order: 2
 
 [English](../../en/getting-started/quickstart.md)
 
-[npm으로 로컬 PWA를 시작](#npm)하거나 [ramulus.app](https://ramulus.app)에서 컴퓨터를 연결하거나 데스크톱 앱을 다운로드하세요. 프로젝트와 Agent는 연결한 컴퓨터에서 실행됩니다.
+[npm으로 로컬 PWA를 시작](#npm)하거나 [ramulus.app](https://ramulus.app)에서 컴퓨터를 연결하거나 데스크톱 앱을 다운로드하세요.
 
 ## npm
 

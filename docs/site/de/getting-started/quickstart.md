@@ -1,6 +1,6 @@
 ---
 title: Schnellstart
-description: Sie können eine lokale PWA mit npm starten, einen Computer auf ramulus.app koppeln oder die Desktop-App herunterladen. Projekte und Agents laufen auf dem verbundenen Computer.
+description: Projekte und Agents laufen auf dem verbundenen Computer.
 section: getting-started
 order: 2
 ---
@@ -9,7 +9,7 @@ order: 2
 
 [English](../../en/getting-started/quickstart.md)
 
-Sie können [eine lokale PWA mit npm starten](#npm), einen Computer auf [ramulus.app](https://ramulus.app) koppeln oder die Desktop-App herunterladen. Projekte und Agents laufen auf dem verbundenen Computer.
+Sie können [eine lokale PWA mit npm starten](#npm), einen Computer auf [ramulus.app](https://ramulus.app) koppeln oder die Desktop-App herunterladen.
 
 ## npm
 

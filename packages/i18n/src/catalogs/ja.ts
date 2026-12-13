@@ -11005,7 +11005,7 @@ export const ja: Record<keyof typeof zhCN, string> = {
     "Node.js 24.x（24.22.2 以降）と tar が必要です。実行後もターミナルを開いたままにしてください。",
   "remoteStart.copyManually": "コマンドを選択して手動でコピーしてください。",
   "remoteStart.afterCopy":
-    "ターミナルで実行し、新しい画面で「ramulus.app に接続」を選びます。Beta 2 では「デバイスのペアリング」で招待を作成し、ここで「パソコンをペアリング」を選びます。",
+    "ターミナルで実行し、「ramulus.app に接続」があれば選択します。Beta 2 では「デバイスのペアリング」でローカルアドレスを追加して招待を作成し、ここで「パソコンをペアリング」を選んで貼り付けます。",
   "webApp.connectTitle": "ramulus.app に接続",
   "webApp.connectHint": "すでに ramulus.app をお使いなら、アプリを追加せずにこのパソコンを接続できます。",
   "webApp.connectAction": "接続",

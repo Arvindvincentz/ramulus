@@ -56,17 +56,30 @@ export function useFullscreenAction() {
 }
 
 export function useWebAppInstallation() {
-  const { platform, overlays } = useShell();
+  const api = useShell();
   const t = useT();
-  const installation = platform.webApp;
+  const installation = api.platform.webApp;
   const state = useSyncExternalStore(
     installation?.subscribe ?? subscribeNone,
     installation?.getState ?? getUnavailable,
   );
+  const showHelp = () => {
+    if (api.ui.getState().onboarding) api.closeOnboarding(false);
+    api.openSettings("general", "webApp.install");
+  };
   return {
     state,
-    prompt: () => {
-      void installation?.prompt().catch(() => overlays.toast(t("webApp.installFailed"), { kind: "err" }));
+    install: () => {
+      if (!installation) return;
+      const current = installation.getState();
+      if (current === "manual" || current === "insecure") return showHelp();
+      if (current !== "ready") return;
+      // Keep the browser request in the click handler. A dismissal resolves
+      // normally, while a rejected prompt needs a usable manual fallback.
+      void installation.prompt().catch(() => {
+        api.overlays.toast(t("webApp.installFailed"), { kind: "err" });
+        if (installation.getState() === "manual") showHelp();
+      });
     },
   };
 }

@@ -1,6 +1,6 @@
 ---
 title: Quick Start
-description: Start with npm and a local PWA, open ramulus.app to connect a computer, or download Desktop. Projects and Agents run on the computer you connect.
+description: Projects and Agents run on the computer you connect.
 section: getting-started
 order: 2
 ---
@@ -9,7 +9,7 @@ order: 2
 
 [简体中文](../../zh-CN/getting-started/quickstart.md)
 
-Start with [npm and a local PWA](#npm), open [ramulus.app](https://ramulus.app) to connect a computer, or download Desktop. Projects and Agents run on the computer you connect.
+Start with [npm and a local PWA](#npm), open [ramulus.app](https://ramulus.app) to connect a computer, or download Desktop.
 
 ## npm
 

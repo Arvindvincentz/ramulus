@@ -169,11 +169,7 @@ export function RemoteStartSurface({ variant }: RemoteStartSurfaceProps) {
         data-act="install-web-app"
         aria-label={installLabel}
         disabled={installation.state === "prompting"}
-        onClick={() => {
-          if (installation.state === "ready") return installation.prompt();
-          if (variant === "onboarding") api.closeOnboarding(false);
-          api.openSettings("general", "webApp.install");
-        }}
+        onClick={installation.install}
       >
         <Icon name="download" cls="sm" />
         <ActionLabel full={installLabel} short={t("webApp.installAction")} />
@@ -241,25 +237,7 @@ export function RemoteStartSurface({ variant }: RemoteStartSurfaceProps) {
         <p>{t("remoteStart.heroBody")}</p>
         <div className="rs-connect" data-remote-path="existing">
           {install}
-          {cloudUser && pairCloudHost && quickCloudHosts.length > 0 ? (
-            quickCloudHosts.slice(0, 3).map((entry) => (
-              <button
-                key={entry.hostId}
-                type="button"
-                className="btn primary"
-                data-act={isMobileVariant ? "mob-cloud-connect" : "stage-cloud-connect"}
-                disabled={cloudConnectingId !== null}
-                onClick={() => void connectCloudHost(entry)}
-              >
-                <Icon name="bolt" cls="sm" />
-                <span>
-                  {cloudConnectingId === entry.hostId
-                    ? t("cloudAccount.hostConnecting")
-                    : t("cloudAccount.connectNamed", { name: entry.name })}
-                </span>
-              </button>
-            ))
-          ) : !cloudUser ? (
+          {!cloudUser ? (
             <button
               type="button"
               className="btn primary"
@@ -307,6 +285,27 @@ export function RemoteStartSurface({ variant }: RemoteStartSurfaceProps) {
             <Icon name="arrowR" cls="sm" />
           </button>
         ) : null}
+        {pairCloudHost &&
+          quickCloudHosts.slice(0, 3).map((entry) => (
+            <button
+              key={entry.hostId}
+              type="button"
+              className="rs-option"
+              data-act={isMobileVariant ? "mob-cloud-connect" : "stage-cloud-connect"}
+              disabled={cloudConnectingId !== null}
+              onClick={() => void connectCloudHost(entry)}
+            >
+              <span className="rs-tile is-link">
+                <Icon name="bolt" cls="sm" />
+              </span>
+              <span>
+                {cloudConnectingId === entry.hostId
+                  ? t("cloudAccount.hostConnecting")
+                  : t("cloudAccount.connectNamed", { name: entry.name })}
+              </span>
+              <Icon name="arrowR" cls="sm" />
+            </button>
+          ))}
         <button
           type="button"
           className="rs-option"

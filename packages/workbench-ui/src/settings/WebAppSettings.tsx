@@ -134,7 +134,7 @@ export function WebAppInstallSetting() {
         extra={showAddress ? <bdi className="set-sub web-app-address">{address}</bdi> : undefined}
       >
         {installation.state === "ready" ? (
-          <button type="button" className="btn sm primary" onClick={installation.prompt}>
+          <button type="button" className="btn sm primary" onClick={installation.install}>
             <Icon name="download" cls="xs" />
             {t("webApp.installAction")}
           </button>

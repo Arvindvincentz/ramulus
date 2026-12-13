@@ -1,6 +1,6 @@
 ---
 title: Démarrage rapide
-description: Vous pouvez lancer une PWA locale avec npm, associer un ordinateur depuis ramulus.app ou télécharger l’application de bureau. Les projets et les Agents s’exécutent sur l’ordinateur connecté.
+description: Les projets et les Agents s’exécutent sur l’ordinateur connecté.
 section: getting-started
 order: 2
 ---
@@ -9,7 +9,7 @@ order: 2
 
 [English](../../en/getting-started/quickstart.md)
 
-Vous pouvez [lancer une PWA locale avec npm](#npm), associer un ordinateur depuis [ramulus.app](https://ramulus.app) ou télécharger l’application de bureau. Les projets et les Agents s’exécutent sur l’ordinateur connecté.
+Vous pouvez [lancer une PWA locale avec npm](#npm), associer un ordinateur depuis [ramulus.app](https://ramulus.app) ou télécharger l’application de bureau.
 
 ## npm
 

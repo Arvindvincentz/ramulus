@@ -10,7 +10,7 @@ import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/re
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createFixtureClient } from "../fixtures/fixture-client.ts";
 import { I18nProvider } from "../i18n.tsx";
-import { broadcastCloudAuthUpdated } from "../model/use-cloud-account.ts";
+import { broadcastCloudAuthUpdated, setCloudDirectoryHostsSnapshot } from "../model/use-cloud-account.ts";
 import type { WorkbenchPlatform } from "../platform.ts";
 import * as platformIO from "../platform-io.ts";
 import { ShellContext } from "../shell/context.ts";
@@ -105,7 +105,7 @@ function sampleCloudSession(): CloudSessionTokens {
   };
 }
 
-function sampleSandboxHost(): CloudSandboxHost {
+function sampleSandboxHost(): CloudSandboxHost & { hostEntry: CloudHostDirectoryEntry } {
   const now = Date.now();
   const hostEntry: CloudHostDirectoryEntry = {
     hostId: "host-sb-1",
@@ -218,6 +218,67 @@ describe("RemoteStartSurface & CloudSandboxCard", () => {
     } finally {
       setViewport(prevW, prevH);
       baseStore.stop();
+      client.dispose();
+    }
+  });
+
+  it("leaves dismissal alone and provides manual instructions when the browser rejects installation", async () => {
+    const client = createFixtureClient({ script: false, latencyMs: 0 });
+    const store = wrapNoHostStore(createHostStore(client));
+    let state: "ready" | "manual" = "ready";
+    const prompt = vi.fn(async () => {});
+    const platform = createRemotePlatform({
+      webApp: { getState: () => state, subscribe: () => () => {}, prompt },
+    });
+    try {
+      render(<Workbench store={store} platform={platform} storageKey={null} autoOnboard={false} synthetic />);
+      const button = await screen.findByRole("button", { name: createI18n("zh-CN").t("webApp.install") });
+      const row = () => document.querySelector('[role="dialog"] [data-setting="webApp.install"]');
+      fireEvent.click(button);
+      await waitFor(() => expect(prompt).toHaveBeenCalledOnce());
+      expect(row()).toBeNull();
+      prompt.mockImplementationOnce(async () => {
+        state = "manual";
+        throw new Error("prompt unavailable");
+      });
+      fireEvent.click(button);
+      await waitFor(() => expect(row()).toBeTruthy());
+      expect(row()?.querySelector("button")).toBeNull();
+    } finally {
+      store.stop();
+      client.dispose();
+    }
+  });
+
+  it("keeps pairing first and account computers in the list after sign-in", async () => {
+    const client = createFixtureClient({ script: false, latencyMs: 0 });
+    const store = wrapNoHostStore(createHostStore(client));
+    const platform = createRemotePlatform({
+      webApp: { getState: () => "manual", subscribe: () => () => {}, prompt: vi.fn() },
+    });
+    const hosts = ["Studio", "Laptop", "Server"].map((name, i) => ({
+      ...sampleSandboxHost().hostEntry,
+      hostId: `host-${i}`,
+      name,
+    }));
+    try {
+      broadcastCloudAuthUpdated({ session: sampleCloudSession() });
+      setCloudDirectoryHostsSnapshot(hosts);
+      render(<Workbench store={store} platform={platform} storageKey={null} autoOnboard={false} synthetic />);
+
+      const connect = await screen.findByRole("button", { name: /Laptop/ });
+      expect(document.querySelectorAll(".rs-connect > button")).toHaveLength(2);
+      expect(document.querySelector(".rs-options > :first-child")?.getAttribute("data-remote-path")).toBe("pair");
+      expect(document.querySelectorAll(".rs-options > [data-act$='cloud-connect']")).toHaveLength(3);
+      fireEvent.click(connect);
+      await waitFor(() => expect(platform.remoteHosts?.pairCloudHost).toHaveBeenCalledOnce());
+      expect(platform.remoteHosts?.pairCloudHost).toHaveBeenCalledWith(
+        hosts[1],
+        expect.any(String),
+        expect.any(String),
+      );
+    } finally {
+      store.stop();
       client.dispose();
     }
   });

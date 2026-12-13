@@ -3464,11 +3464,7 @@ function AvatarMenu({ close }: { close: () => void }) {
                   title={installation.state === "insecure" ? t("webApp.httpsRequired") : undefined}
                   onClick={() => {
                     close();
-                    if (installation.state === "ready") {
-                      installation.prompt();
-                    } else {
-                      api.openSettings("general", "webApp.install");
-                    }
+                    installation.install();
                   }}
                 >
                   <Icon name="download" cls="xs" />

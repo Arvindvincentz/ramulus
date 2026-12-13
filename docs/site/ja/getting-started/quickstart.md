@@ -1,6 +1,6 @@
 ---
 title: クイックスタート
-description: npm でローカル PWA を起動するか、ramulus.app でパソコンを接続するか、デスクトップ版をダウンロードします。プロジェクトと Agent は接続したパソコンで動作します。
+description: プロジェクトと Agent は接続したパソコンで動作します。
 section: getting-started
 order: 2
 ---
@@ -9,7 +9,7 @@ order: 2
 
 [English](../../en/getting-started/quickstart.md)
 
-[npm でローカル PWA を起動](#npm)するか、[ramulus.app](https://ramulus.app) でパソコンを接続するか、デスクトップ版をダウンロードします。プロジェクトと Agent は接続したパソコンで動作します。
+[npm でローカル PWA を起動](#npm)するか、[ramulus.app](https://ramulus.app) でパソコンを接続するか、デスクトップ版をダウンロードします。
 
 ## npm
 

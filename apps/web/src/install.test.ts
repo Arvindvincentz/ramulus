@@ -77,6 +77,17 @@ describe("Workbench web app installation", () => {
     stop();
   });
 
+  it("consumes a rejected prompt and restores the manual install path", async () => {
+    const win = browser();
+    const app = createWebAppInstallation(win);
+    const prompt = vi.fn().mockRejectedValue(new Error("not allowed"));
+    win.dispatchEvent(Object.assign(new Event("beforeinstallprompt"), { prompt }));
+    await expect(app.prompt()).rejects.toThrow("not allowed");
+    expect(app.getState()).toBe("manual");
+    await app.prompt();
+    expect(prompt).toHaveBeenCalledOnce();
+  });
+
   it("keeps the prompt unavailable on HTTP and in an installed window", async () => {
     const prompt = vi.fn();
     for (const [win, state] of [

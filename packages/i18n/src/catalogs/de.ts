@@ -11234,7 +11234,7 @@ export const de: Record<keyof typeof zhCN, string> = {
   "remoteStart.requirements": "Erfordert Node.js 24.x (ab 24.22.2) und tar. Lass das Terminal nach dem Start geöffnet.",
   "remoteStart.copyManually": "Markiere den Befehl und kopiere ihn manuell.",
   "remoteStart.afterCopy":
-    "Im Terminal ausführen und im lokalen Fenster „Mit ramulus.app verbinden“ wählen. Bei Beta 2 unter „Gerätekopplung“ eine Einladung erstellen und hier „Computer koppeln“ wählen.",
+    "Im Terminal ausführen. Wenn verfügbar, „Mit ramulus.app verbinden“ wählen. In Beta 2 unter „Gerätekopplung“ die lokale Adresse hinzufügen und eine Einladung erstellen. Diese hier unter „Computer koppeln“ einfügen.",
   "webApp.connectTitle": "Mit ramulus.app verbinden",
   "webApp.connectHint": "Du nutzt schon ramulus.app? Verbinde diesen Computer, ohne eine zweite App zu installieren.",
   "webApp.connectAction": "Verbinden",

@@ -1,6 +1,6 @@
 ---
 title: 快速开始
-description: 可以用 npm 启动本地 PWA，也可以先打开 ramulus.app 连接电脑，或下载桌面版。项目和 Agent 都在你连接的电脑上运行。
+description: 项目和 Agent 都在你连接的电脑上运行。
 section: getting-started
 order: 2
 ---
@@ -9,7 +9,7 @@ order: 2
 
 [English](../../en/getting-started/quickstart.md)
 
-可以[用 npm 启动本地 PWA](#npm)，也可以先打开 [ramulus.app](https://ramulus.app) 连接电脑，或下载桌面版。项目和 Agent 都在你连接的电脑上运行。
+可以[用 npm 启动本地 PWA](#npm)，也可以先打开 [ramulus.app](https://ramulus.app) 连接电脑，或下载桌面版。
 
 ## npm
 
