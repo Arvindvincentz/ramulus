@@ -29,12 +29,12 @@ import {
 import {
   installWebChunkRecovery,
   mountWorkbench,
-  preloadConversation,
+  preloadSavedConversation,
   type WorkbenchPlatform,
   webPlatform,
 } from "@ramulus/workbench-ui";
 
-import { extractInviteFromLocation, readSavedActiveTarget } from "./web-launch.ts";
+import { extractInviteFromLocation } from "./web-launch.ts";
 
 const DEFAULT_WEB_REMOTE_BINDINGS_KEY = "ramulus.web.remoteBindings.v1";
 const MAX_BINDINGS_BYTES = 384 * 1024;
@@ -401,15 +401,7 @@ export function startWebRemoteWorkbench(root: HTMLElement, options: StartWebRemo
   const resolvedStorageKey = options.storageKey === undefined ? "ramulus.workbench.remote.v1" : options.storageKey;
   store.directory.setNetworkType?.(detectBrowserNetworkType());
   store.start();
-  if (resolvedStorageKey) {
-    const initialTarget = readSavedActiveTarget(resolvedStorageKey);
-    if (initialTarget?.kind === "agent") {
-      void preloadConversation();
-      void store.loadConversation(initialTarget.id, { silent: true });
-    } else if (initialTarget?.kind === "pet") {
-      void store.loadPetMessages?.(initialTarget.id, { silent: true });
-    }
-  }
+  if (!initialInvite) preloadSavedConversation(store, resolvedStorageKey);
 
   const mountReal = (allowAutoOnboard: boolean) => {
     if (disposed) return;

@@ -13,7 +13,7 @@ import {
   installWebChunkRecovery,
   mountWorkbench,
   pairCodeFromLocation,
-  preloadConversation,
+  preloadSavedConversation,
   webPlatform,
 } from "@ramulus/workbench-ui";
 import "@ramulus/workbench-ui/styles.css";
@@ -21,7 +21,7 @@ import { applyDevBootParams } from "./dev-boot-params.ts";
 import { createWebAppInstallation } from "./install.ts";
 import { pairedCache } from "./paired-cache.ts";
 import { createWebUpdates, documentRelease } from "./updates.ts";
-import { detectWebRemoteMode, readSavedActiveTarget } from "./web-launch.ts";
+import { detectWebRemoteMode } from "./web-launch.ts";
 
 const BACKGROUND_SUSPEND_MS = 25_000;
 
@@ -270,13 +270,7 @@ function startWebWorkbench(
     // identity's cache or prefetch its saved target while pairing is in progress.
     if (!pairing) {
       store.start();
-      const initialTarget = readSavedActiveTarget("ramulus.workbench.v1");
-      if (initialTarget?.kind === "agent") {
-        void preloadConversation();
-        void store.loadConversation(initialTarget.id, { silent: true });
-      } else if (initialTarget?.kind === "pet") {
-        void store.loadPetMessages?.(initialTarget.id, { silent: true });
-      }
+      preloadSavedConversation(store, "ramulus.workbench.v1");
     }
 
     let unmount: (() => void) | null = null;

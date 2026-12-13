@@ -123,6 +123,29 @@ describe("routeUnavailable", () => {
 });
 
 describe("createRemoteHostConnection Happy Eyeballs, single-RTT probe, failover & recheck", () => {
+  it("shares the startup identity check with reads and respects stop and revocation", async () => {
+    const { binding, signProof } = await makeKeyAndBinding([ROUTES[0]]);
+    const paths: string[] = [];
+    const conn = createRemoteHostConnection(binding, () => async (input) => {
+      const url = new URL(String(input));
+      paths.push(url.pathname);
+      if (url.pathname === "/api/host/identity") {
+        return Response.json(await signProof(url.searchParams.get("nonce")!, { sessionOk: true }));
+      }
+      return Response.json([]);
+    });
+    cleanup.push(() => conn.stop());
+    await Promise.all([conn.client.prepareRoute(), conn.client.listFiles("w1", "")]);
+    expect(paths.filter((path) => path === "/api/host/identity")).toHaveLength(1);
+    expect(paths).toHaveLength(2);
+    conn.stop();
+    await expect(conn.client.prepareRoute()).rejects.toThrow("Host disconnected");
+    binding.grant.revokedAt = Date.now();
+    conn.start();
+    await expect(conn.client.prepareRoute()).rejects.toMatchObject({ status: 401 });
+    expect(paths).toHaveLength(2);
+  });
+
   it("uses authenticated Relay responses to update the media and prefetch budget", async () => {
     const { binding, signProof } = await makeKeyAndBinding([ROUTES[2]]);
     let metered: string | undefined;

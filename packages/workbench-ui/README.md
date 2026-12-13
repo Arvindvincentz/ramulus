@@ -2,6 +2,10 @@
 
 [简体中文](README.zh-CN.md)
 
+`preloadSavedConversation(store, storageKey)` lets Web and Mobile start a single conversation read before the Workbench mounts. It follows the focused pane in the selected workspace (`workbench@…`) or Pet (`pet@…`), including split layouts and legacy unscoped tabs. Other destinations and non-conversation tabs skip the read.
+
+After a deliberate background suspension, the connection indicator starts its retry window when the page becomes visible. A connection failure that began before suspension keeps its original timer.
+
 The Web shell shows `HostMaintenanceCard` in the selected Host’s details and on a paired same-origin service page. The review defaults to waiting for idle. The tab stores only the pending ID under the source reference and asks the same service for its receipt after reconnection. The operator can grant or remove maintenance under **Device pairing**. [Permissions and recovery](../../docs/en/architecture/host-continuity.md#web-host-maintenance)
 
 The [Web start screen](../../apps/web/README.md) groups installation and account actions above the local npm command on computers. The first list row pairs an existing computer, using QR scanning where available. Local installation settings offer an optional ramulus.app connection through the platform bridge. Users review permissions before the shell requests an invitation.
@@ -38,7 +42,7 @@ Assistant replies, Pet turns and history previews render Host-owned and inline-f
 
 Unified identifier, Native Session ID, and protocol marker rendering (`model/ramulus-entities.ts`, `model/ramulus-navigation.ts`, `markdown.tsx`, `workbench/inline-token-icons.tsx`, `workbench/EntityIdChip.tsx`, `workbench/rich/ProtocolEnvelopeBlock.tsx`) indexes live `HostStore` entities and managed active/prior/subagent native sessions via `useOptionalHostTree`, upgrades canonical `[Title](ramulus://...)`, `artifact:`, explicit session keys, and HostStore-verified bare entity/native session IDs into generous-radius `.inline-material` capsule chips with sculpted 16×16 duotone icons and live status dots, routes managed native sessions to their owning Agent/Pet tab and unimported native sessions to History preview, renders compact copyable `SessionIdBadge` pills in the Right Inspector and History preview header, and folds runtime XML/comment protocol envelopes via `<Disclosure>` while hiding bootstrap-only tags. See [Identifiers and references](../../docs/en/architecture/identifiers-and-references.md).
 
-Conversation tabs request file checkpoints for newly loaded, settled turns. Paging and warm tab switches reuse both populated and empty results. Visible conversation panes share a live-text focus set, and background tabs defer read markers and workspace file-index reads until revealed.
+Conversation tabs request file checkpoints for newly loaded, settled turns. Paging and warm tab switches reuse both populated and empty results. Visible conversation panes share a live-text focus set, and background tabs defer read markers and workspace file-index reads until revealed. If a read marker fails, the pane waits for new activity, a return to the conversation tail or a reconnect before trying again.
 
 Shared React Workbench for Desktop, Mobile and Web/H5. Display size controls are available in Settings, the account menu and More on phones. Enter a percentage from 50% to 250% or use the step buttons. Reset restores 100%. Display size is saved on the device and can be adjusted independently of text size.
 

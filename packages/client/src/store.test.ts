@@ -124,8 +124,8 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-function makeStore(fetch: typeof globalThis.fetch) {
-  const store = createHostStore(createHostClient({ baseUrl: "http://host", fetch }), { reconnectDelayMs: 0 });
+function makeStore(fetch: typeof globalThis.fetch, baseUrl = "http://host") {
+  const store = createHostStore(createHostClient({ baseUrl, fetch }), { reconnectDelayMs: 0 });
   stores.add(store);
   store.start();
   return store;
@@ -369,6 +369,86 @@ describe("projection", () => {
 });
 
 describe("store", () => {
+  it("fetches a finished reply across a filtered gap while the focus update is still pending", async () => {
+    const stream = eventStream();
+    const ack = deferred<Response>();
+    const reads: (string | null)[] = [];
+    const store = makeStore(async (input) => {
+      const url = new URL(String(input));
+      if (url.pathname === "/api/snapshot") return Response.json({ ...snapshot, agents: [agent] });
+      if (url.pathname === "/api/events") return stream.response();
+      if (url.pathname === "/api/events/focus") return ack.promise;
+      if (url.pathname.endsWith("/conversation")) {
+        reads.push(url.searchParams.get("sinceSeq"));
+        return Response.json(
+          reads.length === 1
+            ? { agentId: agent.id, seq: 3, turns: [], items: [] }
+            : {
+                agentId: agent.id,
+                seq: 5,
+                turns: [{ ...turn, status: "completed", endedAt: 5 }],
+                items: [{ ...msg, streaming: false }],
+                incremental: true,
+              },
+        );
+      }
+      return new Response(null, { status: 404 });
+    }, "https://host.test");
+    await waitForState(store, (s) => s.connection === "live");
+    await store.loadConversation(agent.id);
+    store.setObservedAgents?.([agent.id]);
+    stream.send({ type: "agent.upserted", seq: 5, agent: { ...agent, state: "done", updatedAt: 5, unread: true } });
+    await waitForState(store, (s) => s.seq === 5);
+    expect(reads).toEqual([null, "3"]);
+    await waitForState(store, (s) => s.conversations[agent.id]?.items.length === 1);
+    stream.send({ type: "agent.upserted", seq: 6, agent: { ...agent, updatedAt: 5, state: "done", unread: false } });
+    await waitForState(store, (s) => s.seq === 6);
+    ack.resolve(Response.json({ ok: true }));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(reads).toEqual([null, "3"]);
+  });
+
+  it.each(["accepted", "rejected", "newer activity"])(
+    "reconciles a mark-read receipt before SSE replay (%s)",
+    async (scenario) => {
+      const stream = eventStream();
+      const ack = deferred<Response>();
+      const unread = { ...agent, unread: true };
+      const store = makeStore(async (input) => {
+        const path = new URL(String(input)).pathname;
+        if (path === "/api/snapshot") return Response.json({ ...snapshot, agents: [unread] });
+        if (path === "/api/events") return stream.response();
+        if (path === "/api/commands") return ack.promise;
+        return new Response(null, { status: 404 });
+      });
+      await waitForState(store, (s) => s.connection === "live");
+      const read = store.command("agent.markRead", { agentId: agent.id }, "cmd-read");
+      expect(store.getState().agents[0]?.unread).toBe(false);
+      if (scenario === "newer activity") {
+        stream.send({ type: "agent.upserted", seq: 4, agent: { ...unread, updatedAt: 3 } });
+        await waitForState(store, (s) => s.seq === 4);
+      }
+      const rejected = scenario === "rejected";
+      ack.resolve(
+        Response.json({
+          commandId: "cmd-read",
+          status: rejected ? "rejected" : "accepted",
+          result: null,
+          error: rejected ? { code: "forbidden", message: "denied" } : null,
+          at: 2,
+        }),
+      );
+      await read;
+      expect(store.getState().agents[0]?.unread).toBe(scenario !== "accepted");
+      expect(store.getState().seq).toBe(scenario === "newer activity" ? 4 : 3);
+      if (scenario === "accepted") {
+        stream.send({ type: "agent.upserted", seq: 4, agent: { ...unread, updatedAt: 4 } });
+        await waitForState(store, (s) => s.seq === 4);
+        expect(store.getState().agents[0]?.unread).toBe(true);
+      }
+    },
+  );
+
   it("keeps a live command catalog out of drafts and evicts it when the native thread changes", async () => {
     const stream = eventStream();
     const store = makeStore(async (input) =>

@@ -1,5 +1,5 @@
 import { Capacitor } from "@capacitor/core";
-import type { HostBindingsDocument } from "@ramulus/core";
+import { type HostBindingsDocument, hostProofPayload } from "@ramulus/core";
 import { saveClientFile } from "@ramulus/workbench-ui";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
@@ -982,6 +982,64 @@ describe("@ramulus/mobile", () => {
   });
 
   describe("startMobileWorkbench", () => {
+    it("starts the scoped chat before either the Host snapshot or the locale catalog is ready", async () => {
+      const doc = sampleBindingsDocument();
+      const binding = doc.hosts[0]?.binding;
+      if (!binding) throw new Error("Missing test binding");
+      const keys = await crypto.subtle.generateKey("Ed25519", true, ["sign", "verify"]);
+      const encode = (bytes: ArrayBuffer) =>
+        btoa(String.fromCharCode(...new Uint8Array(bytes)))
+          .replaceAll("+", "-")
+          .replaceAll("/", "_")
+          .replace(/=+$/, "");
+      binding.publicKey = encode(await crypto.subtle.exportKey("spki", keys.publicKey));
+      const { hostId, dataEpoch, publicKey } = binding;
+      const source = encodeURIComponent(JSON.stringify([hostId, dataEpoch, binding.grant.id]));
+      const ws = `${source}~ws_1`;
+      const tab = `agent:${source}~agent_1`;
+      const group = { focus: "p", root: { kind: "pane", id: "p", act: 0, tabs: [tab] } };
+      localStorage.setItem(
+        "ramulus.workbench.v1",
+        JSON.stringify({
+          state: { dest: "workbench", ws, groups: { [`workbench@${ws}`]: group } },
+          version: 1,
+        }),
+      );
+      const root = document.createElement("div");
+      const requests: string[] = [];
+      const dispose = await startMobileWorkbench(root, {
+        storage: { load: async () => doc, save: async () => {}, clear: async () => {} },
+        catalogReady: new Promise(() => {}),
+        fetchRoute: () => async (input, init) => {
+          const url = new URL(String(input));
+          requests.push(url.pathname);
+          if (url.pathname === "/api/host/identity") {
+            const identity = { hostId, dataEpoch, publicKey, instanceId: "instance" };
+            const nonce = url.searchParams.get("nonce") ?? "";
+            const signature = encode(
+              await crypto.subtle.sign("Ed25519", keys.privateKey, hostProofPayload(identity, nonce)),
+            );
+            return Response.json({ ...identity, nonce, signature, sessionOk: true });
+          }
+          if (url.pathname === "/api/snapshot") {
+            return new Promise<Response>((_, reject) =>
+              init?.signal?.addEventListener("abort", () => reject(init.signal?.reason)),
+            );
+          }
+          return Response.json({ agentId: "agent_1", turns: [], items: [], seq: 1 });
+        },
+      });
+      try {
+        await vi.waitFor(() => expect(requests).toContain("/api/agents/agent_1/conversation"));
+        expect(requests.filter((path) => path.endsWith("/conversation"))).toHaveLength(1);
+        expect(requests.filter((path) => path === "/api/host/identity")).toHaveLength(1);
+        expect(requests).toContain("/api/snapshot");
+        expect(root.childNodes.length).toBe(0);
+      } finally {
+        dispose();
+      }
+    });
+
     it("mounts the remote-first mobile Workbench on fresh install without spinning 'reconnecting' or leaking local Host", async () => {
       const root = document.createElement("div");
       document.body.appendChild(root);

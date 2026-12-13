@@ -44,6 +44,7 @@ import {
   dispatchNativeKeyboardEvent,
   type KeyboardPhase,
   mountWorkbench,
+  preloadSavedConversation,
   type ResolvedWindowAppearance,
   type SafeAreaInsets,
   type SystemChromeOptions,
@@ -2383,53 +2384,7 @@ export async function startMobileWorkbench(
   // Start HostDirectory immediately (parallel with any pending i18n catalog chunk) and prefetch the last active thread.
   store.start();
   const savedStorageKey = options.storageKey === undefined ? "ramulus.workbench.v1" : options.storageKey;
-  if (savedStorageKey && typeof globalThis.localStorage !== "undefined") {
-    try {
-      const rawUi = globalThis.localStorage.getItem(savedStorageKey);
-      if (rawUi) {
-        interface SavedNode {
-          kind?: unknown;
-          id?: unknown;
-          tabs?: unknown;
-          act?: unknown;
-          a?: SavedNode;
-          b?: SavedNode;
-        }
-        const findPane = (node: SavedNode | undefined, id: string): SavedNode | null => {
-          if (!node || typeof node !== "object") return null;
-          if (node.kind === "pane") return node.id === id ? node : null;
-          return findPane(node.a, id) ?? findPane(node.b, id);
-        };
-        const parsed = JSON.parse(rawUi) as Record<string, unknown> | null;
-        const st = (parsed?.state && typeof parsed.state === "object" ? parsed.state : parsed) as {
-          dest?: unknown;
-          activeTab?: unknown;
-          groups?: Record<string, { root?: SavedNode; focus?: unknown } | undefined>;
-        } | null;
-        const readGroupTab = (groupName: string): string | null => {
-          const g = st?.groups?.[groupName];
-          if (!g?.root || typeof g.focus !== "string") return null;
-          const pane = findPane(g.root, g.focus);
-          if (!pane || !Array.isArray(pane.tabs)) return null;
-          const act = typeof pane.act === "number" && pane.act >= 0 ? pane.act : 0;
-          const tab = pane.tabs[act] ?? pane.tabs[0];
-          return typeof tab === "string" ? tab : null;
-        };
-        const activeTab =
-          (st?.dest === "pet" ? readGroupTab("pet") : null) ??
-          readGroupTab("workbench") ??
-          (typeof st?.activeTab === "string" ? st.activeTab : null);
-        if (activeTab?.startsWith("agent:") && activeTab.length > 6) {
-          void store.loadConversation(activeTab.slice(6), { silent: true });
-        } else if (activeTab?.startsWith("pet:") && activeTab.length > 4) {
-          const petTarget = activeTab.slice(4).split(":")[0];
-          if (petTarget) void store.loadPetMessages?.(petTarget, { silent: true });
-        }
-      }
-    } catch {
-      /* ignore malformed or unavailable localStorage */
-    }
-  }
+  preloadSavedConversation(store, savedStorageKey);
 
   let unmount: (() => void) | null = null;
   let disposed = false;

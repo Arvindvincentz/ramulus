@@ -7,7 +7,7 @@ import {
   type SnapshotDeferredSlices,
 } from "@ramulus/core";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { createHostClient, type HostClient } from "./host-client.ts";
+import { createHostClient, type HostClient, HostRequestError } from "./host-client.ts";
 import { type CachedTreeRecord, createClientCacheStorage } from "./local-cache.ts";
 import { createHostStore, type HostStore, type HostStoreOptions } from "./store.ts";
 
@@ -99,6 +99,7 @@ async function start(overrides: Partial<HostClient> = {}, options: HostStoreOpti
   return {
     store,
     cache,
+    doc,
     resume,
     send: async (event: HostEvent) => {
       next.resolve(event);
@@ -107,12 +108,221 @@ async function start(overrides: Partial<HostClient> = {}, options: HostStoreOpti
   };
 }
 
+function reply(text: string, streaming = false) {
+  return {
+    id: "reply",
+    agentId: "a",
+    turnId: "turn",
+    order: 1,
+    createdAt: 1,
+    kind: "agent_message",
+    text,
+    streaming,
+  } satisfies Item;
+}
+
 it("keeps healthy loopback streams quiet when the directory supplies a local profile", async () => {
   const read = vi.fn(async () => snapshot);
-  const { resume } = await start({ snapshot: read }, { getProfile: () => "local" });
+  const conversation = vi.fn(paginated);
+  const { store, resume } = await start({ snapshot: read, conversation }, { getProfile: () => "local" });
+  store.setObservedAgents?.(["a"]);
+  await store.loadConversation("a");
   await resume();
   expect(read).toHaveBeenCalledTimes(1);
+  expect(conversation).toHaveBeenCalledTimes(1);
 });
+
+it("shows a focused remote reply before the foreground snapshot and keeps the Host cursor independent", async () => {
+  const probe = deferred<Snapshot>();
+  const read = vi
+    .fn(async () => snapshot)
+    .mockResolvedValueOnce(snapshot)
+    .mockReturnValueOnce(probe.promise);
+  const conversation = vi.fn<HostClient["conversation"]>(async (agentId) => ({
+    agentId,
+    seq: 3,
+    turns: [],
+    items: [],
+    hasNewer: agentId === "history",
+  }));
+  const { store, resume } = await start({ snapshot: read, conversation }, { getProfile: () => "lan" });
+  for (const id of ["a", "hidden", "history"]) await store.loadConversation(id);
+  store.setObservedAgents?.(["a", "history"]);
+  conversation.mockClear().mockResolvedValueOnce({
+    agentId: "a",
+    seq: 5,
+    incremental: true,
+    turns: [{ id: "turn", index: 1, agentId: "a", status: "running", startedAt: 1, endedAt: null, message: null }],
+    items: [reply("already visible", true)],
+  });
+  await resume();
+  expect(read).toHaveBeenCalledTimes(2);
+  expect(conversation).toHaveBeenCalledWith("a", expect.objectContaining({ sinceSeq: 3, incremental: true }));
+  expect(store.getConversation?.("a")?.items).toEqual([reply("already visible", true)]);
+  expect(store.getState().seq).toBe(3);
+  probe.resolve({ ...snapshot, seq: 5, projects: [project] });
+  await advance();
+  expect(store.getState()).toMatchObject({ seq: 5, projects: [project] });
+  expect(conversation).toHaveBeenCalledTimes(1);
+});
+
+it("catches up once if the snapshot moves past an in-flight conversation response", async () => {
+  const delayed = deferred<Conversation>();
+  const conversation = vi
+    .fn<HostClient["conversation"]>()
+    .mockResolvedValueOnce({ agentId: "a", seq: 3, turns: [], items: [] })
+    .mockReturnValueOnce(delayed.promise)
+    .mockResolvedValueOnce({ agentId: "a", seq: 6, incremental: true, turns: [], items: [reply("caught up")] });
+  const { store, resume } = await start(
+    {
+      snapshot: vi.fn(async () => ({ ...snapshot, seq: 6 })).mockResolvedValueOnce(snapshot),
+      conversation,
+    },
+    { getProfile: () => "lan" },
+  );
+  store.setObservedAgents?.(["a"]);
+  await store.loadConversation("a");
+  await resume();
+  expect(store.getState().seq).toBe(6);
+  expect(conversation).toHaveBeenCalledTimes(2);
+  delayed.resolve({ agentId: "a", seq: 4, incremental: true, turns: [], items: [reply("older")] });
+  await advance();
+  expect(conversation).toHaveBeenCalledTimes(3);
+  expect(conversation).toHaveBeenLastCalledWith("a", expect.objectContaining({ sinceSeq: 4, incremental: true }));
+  expect(store.getConversation?.("a")?.items).toEqual([reply("caught up")]);
+});
+
+it("replaces an abandoned silent tail read on return and ignores its late answer", async () => {
+  const stalled = deferred<Conversation>();
+  const conversation = vi
+    .fn<HostClient["conversation"]>()
+    .mockResolvedValueOnce({ agentId: "a", seq: 3, turns: [], items: [reply("old")] })
+    .mockReturnValueOnce(stalled.promise)
+    .mockResolvedValueOnce({ agentId: "a", seq: 7, incremental: true, turns: [], items: [reply("fresh")] });
+  const { store, resume } = await start({ conversation }, { getProfile: () => "lan" });
+  store.setObservedAgents?.(["a"]);
+  await store.loadConversation("a");
+  const original = store.loadConversation("a", { silent: true });
+  await advance();
+  const opts = conversation.mock.calls[1]?.[1];
+  await resume();
+  expect(opts && "signal" in opts && opts.signal?.aborted).toBe(true);
+  expect(store.getConversation?.("a")?.items).toEqual([reply("fresh")]);
+  stalled.resolve({ agentId: "a", seq: 4, turns: [], items: [reply("late")] });
+  await original;
+  expect(store.getConversation?.("a")?.items).toEqual([reply("fresh")]);
+  expect(conversation).toHaveBeenCalledTimes(3);
+});
+
+it("handles online while SSE is reconnecting without sending hidden or offline reads", async () => {
+  const win = new EventTarget();
+  const net = { onLine: true };
+  vi.stubGlobal("window", win);
+  vi.stubGlobal("navigator", net);
+  const conversation = vi.fn<HostClient["conversation"]>(async (agentId) => ({
+    agentId,
+    seq: 3,
+    turns: [],
+    items: [],
+  }));
+  const { store, doc } = await start(
+    {
+      conversation,
+      async *observe(_since, _signal, open) {
+        open?.();
+        yield* [];
+      },
+    },
+    { getProfile: () => "constrained", reconnectDelayMs: 10_000 },
+  );
+  expect(store.getState().connection).toBe("reconnecting");
+  store.setObservedAgents?.(["a"]);
+  net.onLine = false;
+  await store.loadConversation("a", { silent: true, reuseCurrent: true });
+  doc.visibilityState = "hidden";
+  net.onLine = true;
+  win.dispatchEvent(new Event("online"));
+  await advance();
+  expect(conversation).not.toHaveBeenCalled();
+  doc.visibilityState = "visible";
+  win.dispatchEvent(new Event("online"));
+  win.dispatchEvent(new Event("online"));
+  await advance();
+  expect(conversation).toHaveBeenCalledTimes(1);
+  expect(store.getConversation?.("a")?.status).toBe("ready");
+  // Pointer down and navigation share one read, promoted by the explicit click.
+  const intent = store.loadConversation("b", { silent: true });
+  expect(store.loadConversation("b", { silent: true, reuseCurrent: true })).toBe(intent);
+  await intent;
+  expect(conversation).toHaveBeenCalledTimes(2);
+  expect(store.getConversation?.("b")?.status).toBe("ready");
+});
+
+it.each(["before", "after"])(
+  "loads just the observed tail when the app resumes %s the page becomes visible",
+  async (order) => {
+    const handshake = deferred<void>();
+    const replay = deferred<HostEvent>();
+    const cursors: number[] = [];
+    const conversation = vi.fn<HostClient["conversation"]>(async (agentId) => ({
+      agentId,
+      seq: 3,
+      turns: [],
+      items: [reply("old")],
+    }));
+    const read = vi.fn(async () => snapshot);
+    const { store, cache, doc } = await start(
+      {
+        conversation,
+        snapshot: read,
+        async *observe(since, signal, open) {
+          cursors.push(since);
+          if (cursors.length > 1) await handshake.promise;
+          open?.();
+          if (cursors.length > 1) yield await replay.promise;
+          if (!signal.aborted)
+            await new Promise<void>((done) => signal.addEventListener("abort", () => done(), { once: true }));
+        },
+      },
+      { getProfile: () => "constrained" },
+    );
+    store.setObservedAgents?.(["a"]);
+    await store.loadConversation("a");
+    await store.loadConversation("hidden");
+    doc.visibilityState = "hidden";
+    doc.dispatchEvent(new Event("visibilitychange"));
+    store.suspend?.();
+    const tree = vi.spyOn(cache, "getTreeRecord");
+    conversation.mockClear().mockResolvedValueOnce({
+      agentId: "a",
+      seq: 8,
+      incremental: true,
+      turns: [],
+      items: [reply("latest")],
+    });
+    if (order === "before") {
+      store.resume?.();
+      await advance();
+      expect(conversation).not.toHaveBeenCalled();
+    }
+    doc.visibilityState = "visible";
+    doc.dispatchEvent(new Event("visibilitychange"));
+    if (order === "after") store.resume?.();
+    await advance();
+    expect(tree).not.toHaveBeenCalled();
+    expect(cursors).toEqual([3, 3]);
+    expect(store.getState()).toMatchObject({ connection: "connecting", seq: 3 });
+    expect(conversation).toHaveBeenCalledWith("a", expect.objectContaining({ sinceSeq: 3, incremental: true }));
+    expect(store.getConversation?.("a")?.items).toEqual([reply("latest")]);
+    handshake.resolve();
+    replay.resolve({ type: "item.removed", seq: 5, agentId: "a", itemId: "reply" });
+    await advance();
+    expect(store.getState()).toMatchObject({ connection: "live", seq: 5 });
+    expect(store.getConversation?.("a")?.items).toEqual([reply("latest")]);
+    expect(read).toHaveBeenCalledTimes(1);
+    expect(conversation).toHaveBeenCalledTimes(1);
+  },
+);
 
 it("rejects a stale foreground snapshot before replacing the tree or its persisted validator", async () => {
   const response = deferred<Snapshot>();
@@ -250,6 +460,50 @@ it("promotes an idle-gated prefetch immediately without issuing another GET", as
   expect(read.mock.calls.map(([id]) => id)).toEqual(["other", "chosen"]);
   stalled.resolve({ agentId: "other", items: [], turns: [] });
   await Promise.all([prefetched, other]);
+});
+
+it("uses a late cached tail while the first remote route is still being verified", async () => {
+  const route = deferred<void>();
+  const tree = deferred<Snapshot>();
+  const prepareRoute = vi.fn(() => route.promise);
+  const conversation = vi.fn<HostClient["conversation"]>(async (agentId) => ({
+    agentId,
+    items: [reply("new")],
+    turns: [],
+    seq: 4,
+    incremental: true,
+  }));
+  const { store, cache } = await start(
+    { prepareRoute, conversation, snapshot: () => tree.promise },
+    { cachedTree: snapshot, getProfile: () => "lan" },
+  );
+  const disk = deferred<Awaited<ReturnType<typeof cache.getConversation>>>();
+  cache.getConversation = vi.fn(() => disk.promise);
+  const read = store.loadConversation("a", { silent: true });
+  await advance();
+  expect(prepareRoute).toHaveBeenCalledTimes(1);
+  expect(cache.getConversation).toHaveBeenCalledTimes(1);
+  await advance(47);
+  disk.resolve({
+    scope: "h|epoch|local",
+    agentId: "a",
+    cachedAt: Date.now(),
+    items: [reply("cached")],
+    turns: [],
+    oldestTurnIndex: null,
+    hasMore: false,
+    seq: 2,
+  });
+  await advance();
+  expect(store.getConversation?.("a")?.items).toEqual([reply("cached")]);
+  expect(conversation).not.toHaveBeenCalled();
+  route.resolve();
+  await read;
+  expect(conversation).toHaveBeenCalledWith("a", expect.objectContaining({ sinceSeq: 2, incremental: true }));
+  expect(store.getConversation?.("a")?.items).toEqual([reply("new")]);
+  tree.resolve(snapshot);
+  await advance();
+  expect(conversation).toHaveBeenCalledTimes(1);
 });
 
 it("bounds waiting for local conversation reads without replacing the network result", async () => {
@@ -654,6 +908,153 @@ it("cancels queued history and conversation prefetches when the stream disconnec
   expect(conversation).toHaveBeenCalledTimes(2);
   expect(store.getConversation?.("other")).toBeUndefined();
 });
+
+it.each(["cursor", "gap"])("fills a filtered %s during a successful focus change", async (reason) => {
+  const ack = deferred<void>();
+  const conversation = vi.fn<HostClient["conversation"]>(async (agentId) => ({
+    agentId,
+    seq: 3,
+    turns: [],
+    items: [],
+  }));
+  const { store, send } = await start(
+    { conversation, updateEventFocus: () => ack.promise },
+    { getProfile: () => "lan" },
+  );
+  await store.loadConversation("a");
+  conversation.mockClear().mockResolvedValueOnce({
+    agentId: "a",
+    seq: 5,
+    incremental: true,
+    turns: [],
+    items: [reply("missed")],
+  });
+  store.setObservedAgents?.(["a"]);
+  await send(
+    reason === "cursor" ? { type: "host.cursor", seq: 4 } : { type: "notification.upserted", notification, seq: 5 },
+  );
+  ack.resolve();
+  await advance();
+  expect(conversation).toHaveBeenCalledExactlyOnceWith(
+    "a",
+    expect.objectContaining({ sinceSeq: 3, incremental: true }),
+  );
+  expect(store.getConversation?.("a")?.items).toEqual([reply("missed")]);
+});
+
+it("does not fetch a second page when only a contiguous notification arrives during a focus change", async () => {
+  const ack = deferred<void>();
+  const conversation = vi.fn<HostClient["conversation"]>(async (agentId) => ({
+    agentId,
+    seq: 3,
+    turns: [],
+    items: [],
+  }));
+  const { store, send } = await start(
+    { conversation, updateEventFocus: () => ack.promise },
+    { getProfile: () => "lan" },
+  );
+  await store.loadConversation("a");
+  store.setObservedAgents?.(["a"]);
+  await send({ type: "notification.upserted", notification, seq: 4 });
+  ack.resolve();
+  await advance();
+  expect(conversation).toHaveBeenCalledTimes(1);
+});
+
+it("does not refresh messages for workspace-only subscription changes", async () => {
+  const ack = deferred<void>();
+  const focus = vi
+    .fn<NonNullable<HostClient["updateEventFocus"]>>(async () => {})
+    .mockResolvedValueOnce(undefined)
+    .mockReturnValueOnce(ack.promise);
+  const conversation = vi.fn<HostClient["conversation"]>(async (agentId) => ({
+    agentId,
+    seq: 3,
+    turns: [],
+    items: [],
+  }));
+  const { store, send } = await start({ conversation, updateEventFocus: focus }, { getProfile: () => "lan" });
+  store.setObservedAgents?.(["a"]);
+  await store.loadConversation("a");
+  await advance();
+  const unwatch = store.watchWorkspaceChanges?.("w");
+  await advance(500);
+  expect(focus.mock.calls[1]?.[4]).toBe("w");
+  await send({ type: "host.cursor", seq: 5 });
+  ack.resolve();
+  await advance();
+  expect(conversation).toHaveBeenCalledTimes(1);
+  unwatch?.();
+});
+
+it("retries a lost focus change with the latest tab and fills the missed messages on the live stream", async () => {
+  const first = deferred<void>();
+  const retry = deferred<void>();
+  const focus = vi
+    .fn<NonNullable<HostClient["updateEventFocus"]>>()
+    .mockImplementationOnce(async () => {
+      await first.promise;
+      throw new TypeError("Failed to fetch");
+    })
+    .mockReturnValueOnce(retry.promise);
+  const conversation = vi.fn<HostClient["conversation"]>(async (agentId) => ({
+    agentId,
+    seq: 3,
+    turns: [],
+    items: [],
+  }));
+  const { store, send } = await start({ updateEventFocus: focus, conversation }, { getProfile: () => "lan" });
+  for (const id of ["a", "b"]) await store.loadConversation(id);
+  conversation.mockClear().mockResolvedValueOnce({
+    agentId: "b",
+    seq: 6,
+    incremental: true,
+    turns: [],
+    items: [{ ...reply("missed while switching"), agentId: "b" }],
+  });
+  store.setObservedAgents?.(["a"]);
+  store.setObservedAgents?.(["b"]);
+  first.resolve();
+  await advance();
+  expect(focus.mock.calls.map((call) => call[1])).toEqual([["a"], ["b"]]);
+  await send({ type: "host.cursor", seq: 6 });
+  retry.resolve();
+  await advance();
+  expect(conversation).toHaveBeenCalledExactlyOnceWith(
+    "b",
+    expect.objectContaining({ sinceSeq: 3, incremental: true }),
+  );
+  expect(store.getConversation?.("b")?.items[0]).toMatchObject({ text: "missed while switching" });
+  expect(store.getState().connection).toBe("live");
+});
+
+it.each(["temporary", "gone", "timeout"])(
+  "recovers a %s focus failure without waiting for another click",
+  async (cause) => {
+    const opens: (readonly string[] | null)[] = [];
+    const focus = vi.fn<NonNullable<HostClient["updateEventFocus"]>>(async () => {
+      if (cause === "gone") throw new HostRequestError(404, "not_found", "Stream gone");
+      if (cause === "timeout") throw new DOMException("Timed out", "TimeoutError");
+      throw new TypeError("Failed to fetch");
+    });
+    const { store } = await start(
+      {
+        updateEventFocus: focus,
+        async *observe(_since, signal, open, opts) {
+          opens.push(opts?.focus ?? null);
+          open?.();
+          await new Promise<void>((done) => signal.addEventListener("abort", () => done(), { once: true }));
+        },
+      },
+      { getProfile: () => "lan" },
+    );
+    store.setObservedAgents?.(["a"]);
+    await advance(60_000);
+    expect(focus).toHaveBeenCalledTimes(cause === "temporary" ? 2 : 1);
+    expect(opens).toEqual([null, ["a"]]);
+  },
+);
 
 it("isolates focus, speculative work and the cursor from a slow previous stream teardown", async () => {
   const close = deferred<void>();

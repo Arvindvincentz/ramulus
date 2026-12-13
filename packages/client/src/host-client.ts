@@ -956,6 +956,8 @@ export interface HostClient {
   observedIdentity?(): { hostId: string | null; dataEpoch: string | null };
   /** Returns the active route kind (`"lan" | "tailscale" | "relay"`) when managed by a remote Host transport. */
   getRouteKind?(): RouteKind | null;
+  /** Join the remote transport's authenticated route selection before assembling a cache-dependent read. */
+  prepareRoute?(): Promise<void>;
   /** Whether the active Relay route requires conservative background and media request budgets. */
   isRelayMetered?(): boolean;
   /** Smoothed time to ordinary HTTP response headers, in milliseconds. */
@@ -4689,8 +4691,10 @@ export function createHostClient(options: HostClientOptions): HostClient {
       return measureBody(res, res.blob());
     },
     async updateEventFocus(streamId, agentIds, profile, signal, workspaceId, deltaWindowMs) {
-      await request(Routes.eventsFocus, {
+      const response = await request(Routes.eventsFocus, {
         method: "POST",
+        // A stalled focus update blocks all subsequent tab subscriptions.
+        timeoutMs: Math.min(options.requestTimeoutMs ?? DEFAULT_REQUEST_TIMEOUT_MS, 5_000),
         body: JSON.stringify({
           streamId,
           agentIds,
@@ -4700,6 +4704,7 @@ export function createHostClient(options: HostClientOptions): HostClient {
         }),
         signal: signal ?? null,
       });
+      void response.body?.cancel().catch(() => {});
     },
     listFiles: (ws, path, signal) => json(z.array(FileEntry), Routes.files(ws) + q(path), { signal: signal ?? null }),
     workspaceTree: (ws, signal) => jsonConditional(WorkspaceTree, Routes.workspaceTree(ws), { signal: signal ?? null }),

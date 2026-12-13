@@ -251,6 +251,18 @@ function useConnectionTracker(
   );
 
   useEffect(() => {
+    // An intentionally suspended stream spends no time retrying. Start its
+    // retry window on return and leave an existing outage's timer untouched.
+    if (tryingKind && globalThis.document?.visibilityState === "hidden") {
+      const { silentReconnectGrace, connectionError } = store.getState();
+      if (silentReconnectGrace && !connectionError) {
+        const onShow = () => {
+          if (document.visibilityState === "visible") syncTrackerDegraded(store, tryingKind);
+        };
+        document.addEventListener("visibilitychange", onShow);
+        return () => document.removeEventListener("visibilitychange", onShow);
+      }
+    }
     syncTrackerDegraded(store, tryingKind);
   }, [store, tryingKind]);
 

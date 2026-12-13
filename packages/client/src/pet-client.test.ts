@@ -920,6 +920,265 @@ describe("HostClient PetRoutes, MediaFetchScheduler, PetStreamPhase, 1.2s silent
     expect(requests.some((r) => r.url.includes("/api/pets/market/preflight") && r.method === "POST")).toBe(true);
   });
 
+  it.each([
+    ["snapshot", "restore", "saved draft"],
+    ["messages", "restore", "saved draft"],
+    ["snapshot", "clear", undefined],
+    ["messages", "edit", "new draft"],
+    ["snapshot", "purge", undefined],
+  ] as const)("fills the initial Pet message gap (%s first, %s draft)", async (first, action, expectedDraft) => {
+    vi.useFakeTimers();
+    const petId = "pet-h";
+    const prior = makePetMessage(petId, "h", 1);
+    const reply = makePetMessage(petId, "h", 2);
+    const cursors: (string | null)[] = [];
+    const delay = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+    const client = createHostClient({
+      baseUrl: "https://host.local",
+      fetch: async (input) => {
+        const url = new URL(String(input));
+        if (!url.pathname.endsWith("/messages")) return new Response(null, { status: 404 });
+        cursors.push(url.searchParams.get("sinceSeq"));
+        if (cursors.length === 1) {
+          await delay(first === "messages" ? 5 : 20);
+          return Response.json({ messages: [prior], hasMore: false, oldestSeq: 1, newestSeq: 1, seq: 10 });
+        }
+        return Response.json({
+          messages: [reply],
+          incremental: true,
+          hasMore: false,
+          oldestSeq: 2,
+          newestSeq: 2,
+          seq: 11,
+        });
+      },
+    });
+    const cache = createClientCacheStorage({ disableIdb: true });
+    cache.getPetDraft = async () => {
+      await delay(100);
+      return { petId, text: "saved draft", mode: "queue", matterId: null, updatedAt: 1 };
+    };
+    cache.getPetHotMemory = async () => {
+      await delay(1_000);
+      return null;
+    };
+    const store = createHostStore(
+      {
+        ...client,
+        async snapshot() {
+          await delay(first === "snapshot" ? 5 : 20);
+          return { ...makeSnapshot("h"), seq: 11 };
+        },
+        async *observe(_since, signal, open) {
+          await delay(500);
+          open?.();
+          await new Promise<void>((resolve) => signal.addEventListener("abort", () => resolve(), { once: true }));
+        },
+      },
+      { cache, cachedTree: makeSnapshot("h"), getProfile: () => "lan" },
+    );
+    try {
+      store.start();
+      void store.loadPetMessages?.(petId, { silent: true });
+      store.subscribePet?.(petId, () => {});
+      await vi.advanceTimersByTimeAsync(30);
+      expect(store.getState().connection).toBe("connecting");
+      expect(cursors).toEqual([null, "10"]);
+      expect(store.getPetConversation?.(petId)?.messages).toEqual([prior, reply]);
+      if (action === "clear") await store.clearPetDraft?.(petId);
+      if (action === "edit") await store.savePetDraft?.(petId, { text: "new draft", mode: "queue", matterId: null });
+      if (action === "purge") await cache.purgeAll();
+      await vi.advanceTimersByTimeAsync(500);
+      expect(store.getState().petDrafts?.[petId]?.text).toBe(expectedDraft);
+      expect(cursors).toHaveLength(2);
+    } finally {
+      store.dispose?.();
+      cache.close();
+    }
+  });
+
+  it("refreshes an observed remote Pet tail before the resumed stream can replay older messages", async () => {
+    vi.useFakeTimers();
+    const petId = "pet-h";
+    const old = makePetMessage(petId, "h", 1);
+    const recent = makePetMessage(petId, "h", 2);
+    const reads: string[] = [];
+    let opens = 0;
+    let release = () => {};
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const client = createHostClient({
+      baseUrl: "https://host.local",
+      fetch: async (input) => {
+        const url = new URL(String(input));
+        if (url.pathname === "/api/snapshot") return Response.json(makeSnapshot("h"));
+        if (!url.pathname.endsWith("/messages")) return new Response(null, { status: 404 });
+        reads.push(url.search);
+        return Response.json(
+          reads.length === 1
+            ? { messages: [old], hasMore: false, oldestSeq: 1, newestSeq: 1, seq: 10 }
+            : {
+                messages: [recent],
+                incremental: true,
+                removedMessageIds: [old.messageId],
+                hasMore: false,
+                oldestSeq: 2,
+                newestSeq: 2,
+                seq: 12,
+              },
+        );
+      },
+    });
+    const cache = createClientCacheStorage({ disableIdb: true });
+    const store = createHostStore(
+      {
+        ...client,
+        async *observe(_since, signal, open) {
+          const resumed = ++opens === 2;
+          if (resumed) await gate;
+          open?.();
+          if (resumed) yield { seq: 11, type: "pet.message.upserted", message: old };
+          await new Promise<void>((resolve) => signal.addEventListener("abort", () => resolve(), { once: true }));
+        },
+      },
+      { cache, getProfile: () => "constrained" },
+    );
+    try {
+      store.start();
+      await vi.advanceTimersByTimeAsync(0);
+      store.subscribePet?.(petId, () => {});
+      // Slow local reads must not hold the first request or replace a newer response.
+      cache.getPetDraft = () => new Promise(() => {});
+      cache.getPetMessages = async (scope) => {
+        await gate;
+        return {
+          scope: cacheScopeKey(scope),
+          petId,
+          messages: [old],
+          hasMore: false,
+          oldestSeq: 1,
+          newestSeq: 1,
+          hostSeq: 9,
+          cachedAt: 1,
+        };
+      };
+      const initialRead = store.loadPetMessages?.(petId);
+      await vi.advanceTimersByTimeAsync(31);
+      expect(reads).toHaveLength(0);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(reads).toHaveLength(1);
+      await initialRead;
+      store.suspend?.();
+      store.resume?.();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(store.getState().connection).toBe("connecting");
+      expect(reads[1]).toContain("sinceSeq=10");
+      expect(store.getState().petConversations?.[petId]?.messages).toEqual([recent]);
+      release();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(store.getState().seq).toBe(11);
+      expect(store.getState().petConversations?.[petId]?.messages).toEqual([recent]);
+      expect(reads).toHaveLength(2);
+    } finally {
+      release();
+      store.dispose?.();
+      cache.close();
+    }
+  });
+
+  it.each([11, 12])(
+    "keeps live Pet updates over a delayed page at %i and fills only a snapshot gap",
+    async (pageSeq) => {
+      vi.useFakeTimers();
+      const doc = Object.assign(new EventTarget(), { visibilityState: "visible" });
+      vi.stubGlobal("document", doc);
+      const petId = "pet-h";
+      const removed = makePetMessage(petId, "h", 1);
+      const latest = makePetMessage(petId, "h", 2);
+      const missed = makePetMessage(petId, "h", 3);
+      const cursors: (string | null)[] = [];
+      let releasePage = () => {};
+      let sendLive = () => {};
+      const delayed = new Promise<void>((resolve) => {
+        releasePage = resolve;
+      });
+      const live = new Promise<void>((resolve) => {
+        sendLive = resolve;
+      });
+      const client = createHostClient({
+        baseUrl: "https://host.local",
+        fetch: async (input) => {
+          const url = new URL(String(input));
+          if (!url.pathname.endsWith("/messages")) return new Response(null, { status: 404 });
+          cursors.push(url.searchParams.get("sinceSeq"));
+          if (cursors.length === 1)
+            return Response.json({ messages: [removed], hasMore: false, oldestSeq: 1, newestSeq: 1, seq: 10 });
+          if (cursors.length === 2) {
+            await delayed;
+            return Response.json({
+              messages: [removed, { ...latest, text: "stale" }, ...(pageSeq === 12 ? [missed] : [])],
+              hasMore: false,
+              oldestSeq: 1,
+              newestSeq: pageSeq === 12 ? 3 : 2,
+              incremental: true,
+              seq: pageSeq,
+            });
+          }
+          return Response.json({
+            messages: [latest, missed],
+            removedMessageIds: [removed.messageId],
+            hasMore: false,
+            oldestSeq: 2,
+            newestSeq: 3,
+            incremental: true,
+            seq: 14,
+          });
+        },
+      });
+      const cache = createClientCacheStorage({ disableIdb: true });
+      const store = createHostStore(
+        {
+          ...client,
+          snapshot: vi.fn(async () => ({ ...makeSnapshot("h"), seq: 12 })).mockResolvedValueOnce(makeSnapshot("h")),
+          async *observe(_since, signal, open) {
+            open?.();
+            await live;
+            yield { seq: 13, type: "pet.message.upserted", message: latest };
+            yield { seq: 14, type: "pet.message.removed", petId, messageId: removed.messageId };
+            await new Promise<void>((resolve) => signal.addEventListener("abort", () => resolve(), { once: true }));
+          },
+        },
+        { cache, getProfile: () => "lan" },
+      );
+      try {
+        store.start();
+        await vi.advanceTimersByTimeAsync(0);
+        store.subscribePet?.(petId, () => {});
+        await store.loadPetMessages?.(petId);
+        expect(store.getState().petConversations?.[petId]?.messages).toEqual([removed]);
+        doc.visibilityState = "hidden";
+        doc.dispatchEvent(new Event("visibilitychange"));
+        await vi.advanceTimersByTimeAsync(5500);
+        doc.visibilityState = "visible";
+        doc.dispatchEvent(new Event("visibilitychange"));
+        await vi.advanceTimersByTimeAsync(0);
+        expect(store.getState().seq).toBe(12);
+        expect(cursors).toEqual([null, "10"]);
+        sendLive();
+        await vi.advanceTimersByTimeAsync(0);
+        expect(store.getState().petConversations?.[petId]?.messages).toEqual([latest]);
+        releasePage();
+        await vi.advanceTimersByTimeAsync(0);
+        expect(cursors).toEqual(pageSeq === 12 ? [null, "10"] : [null, "10", "11"]);
+        expect(store.getState().petConversations?.[petId]).toMatchObject({ seq: 14, messages: [latest, missed] });
+      } finally {
+        store.dispose?.();
+        cache.close();
+      }
+    },
+  );
+
   it("tracks 1.2s silent reconnect grace window, parses event: pet PetStreamPhase, handles 410 anchor resync, and applies all 12 pet.* events", async () => {
     vi.useFakeTimers();
 

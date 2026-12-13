@@ -517,6 +517,25 @@ describe("getToken caching, 401 refresh retry, and workspaceTree ETag", () => {
     expect(abortAttempts).toBe(1);
   });
 
+  it.each([
+    [30_000, 5_000],
+    [800, 800],
+  ])(
+    "bounds the focus acknowledgement with a %i ms request budget and releases its body",
+    async (requestTimeoutMs, expectedMs) => {
+      const timeout = vi.spyOn(AbortSignal, "timeout");
+      const response = Response.json({ ok: true });
+      const client = createHostClient({ baseUrl: "http://host", fetch: async () => response, requestTimeoutMs });
+      try {
+        await client.updateEventFocus?.("s", ["a"], "lan");
+        expect(timeout).toHaveBeenCalledExactlyOnceWith(expectedMs);
+        expect(response.bodyUsed).toBe(true);
+      } finally {
+        timeout.mockRestore();
+      }
+    },
+  );
+
   it("sends initial ?focus=<csv> on observe() and forwards SSE : ping comments to onHeartbeat", async () => {
     let observedUrl = "";
     const onHeartbeat = vi.fn();

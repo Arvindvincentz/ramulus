@@ -1,9 +1,10 @@
 // @vitest-environment happy-dom
 import { encodeHostInvitation, encodeHostInvitationWebLink, parseHostInviteInput } from "@ramulus/client";
 import type { HostBindingsDocument, HostInvitation } from "@ramulus/core";
+import { preloadSavedConversation } from "@ramulus/workbench-ui";
 import { describe, expect, it, vi } from "vitest";
 import { createWebBindingsStorage, watchLocalPairing } from "./remote-shell.ts";
-import { detectWebRemoteMode, readSavedActiveAgentId, readSavedActiveTarget } from "./web-launch.ts";
+import { detectWebRemoteMode } from "./web-launch.ts";
 
 function sampleInvitation(): HostInvitation {
   return {
@@ -188,14 +189,22 @@ describe("Web/H5 zero-install Remote Relay shell", () => {
 
   it("reads the active saved agent tab ID from Workbench UI state for parallel cold-boot prefetch", () => {
     const key = `ramulus.test.ui.${Date.now()}`;
-    expect(readSavedActiveAgentId(key)).toBeNull();
-    // Real persisted `{ state: { groups: { workbench: { root, focus } } }, version }` format from ui-store.ts
+    const loadConversation = vi.fn(async () => {});
+    const loadPetMessages = vi.fn(async () => {});
+    const preload = () => preloadSavedConversation({ loadConversation, loadPetMessages }, key);
+    preload();
+    expect(loadConversation).not.toHaveBeenCalled();
+    // The active workspace can be behind another workspace and a legacy group.
     localStorage.setItem(
       key,
       JSON.stringify({
         state: {
+          dest: "workbench",
+          ws: "ws-1",
           groups: {
-            workbench: {
+            workbench: { focus: "p1", root: { kind: "pane", id: "p1", tabs: ["agent:old"], act: 0 } },
+            "workbench@ws-2": { focus: "p1", root: { kind: "pane", id: "p1", tabs: ["agent:other"], act: 0 } },
+            "workbench@ws-1": {
               focus: "p2",
               root: {
                 kind: "split",
@@ -211,7 +220,8 @@ describe("Web/H5 zero-install Remote Relay shell", () => {
         version: 1,
       }),
     );
-    expect(readSavedActiveAgentId(key)).toBe("a-real-persisted");
+    preload();
+    expect(loadConversation).toHaveBeenLastCalledWith("a-real-persisted", { silent: true });
 
     localStorage.setItem(
       key,
@@ -220,7 +230,8 @@ describe("Web/H5 zero-install Remote Relay shell", () => {
         tabs: ["agent:a-prefetched-1", "file:ws-1:README.md"],
       }),
     );
-    expect(readSavedActiveAgentId(key)).toBe("a-prefetched-1");
+    preload();
+    expect(loadConversation).toHaveBeenLastCalledWith("a-prefetched-1", { silent: true });
 
     localStorage.setItem(
       key,
@@ -234,7 +245,8 @@ describe("Web/H5 zero-install Remote Relay shell", () => {
         },
       }),
     );
-    expect(readSavedActiveAgentId(key)).toBe("a-from-pane-2");
+    preload();
+    expect(loadConversation).toHaveBeenLastCalledWith("a-from-pane-2", { silent: true });
 
     // Pet destination active tab unwrapping (`dest: "pet"` + `pet@<id>` scoped group)
     localStorage.setItem(
@@ -252,8 +264,36 @@ describe("Web/H5 zero-install Remote Relay shell", () => {
         version: 1,
       }),
     );
-    expect(readSavedActiveTarget(key)).toEqual({ kind: "pet", id: "pet-01" });
+    preload();
+    expect(loadPetMessages).toHaveBeenCalledWith("pet-01", { silent: true });
     localStorage.removeItem(key);
+  });
+
+  it("preloads one selected Pet chat and ignores unrelated, empty or malformed saved tabs", () => {
+    const key = "ramulus.test.saved-target";
+    const store = { loadConversation: vi.fn(async () => {}), loadPetMessages: vi.fn(async () => {}) };
+    const pane = (tab: string) => ({ focus: "p", root: { kind: "pane", id: "p", tabs: [tab], act: 0 } });
+    const groups = {
+      "pet@one": pane("pet-talk:one"),
+      "pet@two": pane("pet-talk:two"),
+      "workbench@w": pane("file:w:notes"),
+      workbench: pane("agent:old"),
+    };
+    const load = (state: object) => {
+      localStorage.setItem(key, JSON.stringify({ state, version: 1 }));
+      preloadSavedConversation(store, key);
+    };
+    load({ dest: "pet", groups, selectedPetRef: { petId: "two" } });
+    load({ dest: "pet", groups });
+    load({ dest: "workbench", ws: "w", groups, active: "agent:unrelated" });
+    load({ dest: "workbench", ws: "other", groups });
+    load({ dest: "plans", groups });
+    load({ groups: { "workbench@-": { focus: "p", root: { kind: "split" } } } });
+    localStorage.setItem(key, "{");
+    preloadSavedConversation(store, key);
+    localStorage.removeItem(key);
+    expect(store.loadPetMessages).toHaveBeenCalledExactlyOnceWith("two", { silent: true });
+    expect(store.loadConversation).not.toHaveBeenCalled();
   });
 
   it("uses Stale-While-Revalidate navigation in sw.js, injects HTML early preloader, and omits bulky i18n/Onboarding chunks from SW install precache", async () => {

@@ -413,6 +413,45 @@ describe("entries helpers and Collapsible", () => {
 });
 
 describe("Conversation stream surface", () => {
+  it("does not resubmit the same read marker when the Host rolls it back", async () => {
+    const client = createFixtureClient({ script: false, latencyMs: 0 });
+    const snap = await client.snapshot();
+    vi.spyOn(client, "snapshot").mockResolvedValue({
+      ...snap,
+      agents: snap.agents.map((agent) => (agent.id === "a-wiki" ? { ...agent, unread: true } : agent)),
+    });
+    const command = client.command.bind(client);
+    let release = () => {};
+    const pending = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let attempts = 0;
+    vi.spyOn(client, "command").mockImplementation(async (type, ...args) => {
+      if (type !== "agent.markRead") return command(type, ...args);
+      if (++attempts > 1) return command(type, ...args);
+      await pending;
+      return {
+        commandId: args[1] ?? "read",
+        status: "rejected",
+        result: null,
+        error: { code: "forbidden", message: "denied" },
+        at: 1,
+      };
+    });
+    const store = createHostStore(client);
+    try {
+      render(<Workbench store={store} platform={webPlatform()} storageKey={null} synthetic />);
+      fireEvent.click(await screen.findByRole("treeitem", { name: /完善仓库 Wiki 工作台，Codex/ }));
+      await waitFor(() => expect(attempts).toBe(1));
+      await act(async () => release());
+      expect(attempts).toBe(1);
+      expect(store.getState().agents.find((a) => a.id === "a-wiki")?.unread).toBe(true);
+    } finally {
+      store.stop();
+      client.dispose();
+    }
+  });
+
   it("separates only running terminal parts and flattens them when the command stops", () => {
     const { container, rerender } = render(<ThreadIcon kind="execute" live />);
     const frame = container.querySelector(".ti-execute.is-live > .ti-frame > svg");

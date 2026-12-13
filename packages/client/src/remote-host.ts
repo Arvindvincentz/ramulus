@@ -1816,6 +1816,8 @@ export function createRemoteHostConnection(binding: RemoteHostBinding, fetchRout
   const ALL_ROUTES_EXHAUSTED_COOLDOWN_MS = 1_500;
 
   async function ensureActiveRoute(): Promise<NonNullable<typeof active>> {
+    if (stopped) throw new Error("Host disconnected");
+    requireAccess();
     const probe = probes.signal;
     if (!active && !selecting) {
       const onCellular = mode === "auto" && networkType === "cellular";
@@ -1888,8 +1890,6 @@ export function createRemoteHostConnection(binding: RemoteHostBinding, fetchRout
     const canFailoverRetry = (method === "GET" || method === "HEAD") && !isStreaming;
 
     for (let attempt = 0; attempt < 2; attempt++) {
-      if (stopped) throw new Error("Host disconnected");
-      requireAccess();
       let current = await ensureActiveRoute();
       // Only the short persistence step holds new writes. The old route remains
       // fully usable while we verify the requested address.
@@ -1897,8 +1897,6 @@ export function createRemoteHostConnection(binding: RemoteHostBinding, fetchRout
       while (writing && committingMode) {
         await committingMode;
         init?.signal?.throwIfAborted();
-        if (stopped) throw new Error("Host disconnected");
-        requireAccess();
         current = await ensureActiveRoute();
       }
       init?.signal?.throwIfAborted();
@@ -2035,6 +2033,9 @@ export function createRemoteHostConnection(binding: RemoteHostBinding, fetchRout
     client: {
       ...baseClient,
       observedRttMs,
+      async prepareRoute() {
+        await ensureActiveRoute();
+      },
       async snapshot(...args: Parameters<typeof baseClient.snapshot>) {
         const snapshot = await baseClient.snapshot(...args);
         if (snapshot.host.id !== binding.hostId || snapshot.host.dataEpoch !== binding.dataEpoch) {

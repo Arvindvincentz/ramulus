@@ -509,6 +509,44 @@ describe("Mobile & Tablet connection guidance UI", () => {
     }
   });
 
+  it("counts retry time from the visible return after a deliberate background suspension", async () => {
+    vi.useFakeTimers();
+    const visibility = vi.spyOn(document, "visibilityState", "get").mockReturnValue("hidden");
+    const prevW = window.innerWidth;
+    const prevH = window.innerHeight;
+    const client = createFixtureClient({ script: false, latencyMs: 0 });
+    const base = createHostStore(client);
+    const store = wrapStoreState(base, () => ({
+      connection: "reconnecting",
+      connectionError: null,
+      silentReconnectGrace: true,
+    }));
+    try {
+      setViewport(390, 844);
+      render(<Workbench store={store} platform={createMobileMockPlatform()} storageKey={null} autoOnboard={false} />);
+      const phase = () => document.querySelector<HTMLElement>('[data-act="host-connection"]')?.dataset.phase;
+      expect(phase()).toBe("reconnecting");
+      await act(async () => {
+        vi.advanceTimersByTime(ACTIVE_RETRY_WINDOW_MS + 5000);
+      });
+      visibility.mockReturnValue("visible");
+      await act(async () => {
+        document.dispatchEvent(new Event("visibilitychange"));
+      });
+      expect(phase()).toBe("reconnecting");
+      await act(async () => {
+        vi.advanceTimersByTime(ACTIVE_RETRY_WINDOW_MS + 1);
+      });
+      expect(phase()).toBe("unreachable");
+    } finally {
+      visibility.mockRestore();
+      vi.useRealTimers();
+      setViewport(prevW, prevH);
+      base.stop();
+      client.dispose();
+    }
+  });
+
   it("stops endless reconnecting spinner after 12s on mobile and surfaces calm unreachable banner with LAN guidance", async () => {
     vi.useFakeTimers();
     const prevW = window.innerWidth;

@@ -2,6 +2,10 @@
 
 [English](README.md)
 
+`preloadSavedConversation(store, storageKey)` 让 Web 和移动端在 Workbench 挂载前预取一个会话。它按选中工作区（`workbench@…`）或 Pet（`pet@…`）的焦点窗格查找当前标签页，兼容分屏布局和旧版未分组标签页。在其他页面或选中非会话标签页时跳过预取。
+
+应用主动在后台挂起后，连接指示器从页面重新可见时开始计算重试时间。挂起前就已发生的连接故障保留原来的计时。
+
 Web 外壳在选中 Host 的详情和已配对的同源服务页面展示 `HostMaintenanceCard`。预览默认等待空闲。标签页只按来源引用保存待确认的操作 ID，重连后向同一服务查询回执。操作者可在“设备配对”中授予或撤销维护权限。[权限与恢复](../../docs/zh-CN/architecture/host-continuity.md#web-维护-host)
 
 [网页启动页](../../apps/web/README.zh-CN.md)在顶部显示安装和账号入口。已有电脑的配对操作位于下方列表首行，手机保留扫码能力。电脑上可直接复制 npm 命令。本机安装设置通过平台接口提供可选的 ramulus.app 连接，创建邀请前必须确认权限。
@@ -38,7 +42,7 @@ Settings › Voice 展示已连接 Host 的离线 TTS 目录。Apple Silicon Hos
 
 统一标识符、原生会话 ID 与协议标记渲染（`model/ramulus-entities.ts`、`model/ramulus-navigation.ts`、`markdown.tsx`、`workbench/inline-token-icons.tsx`、`workbench/EntityIdChip.tsx`、`workbench/rich/ProtocolEnvelopeBlock.tsx`）通过 `useOptionalHostTree` 索引活跃的 `HostStore` 实体以及受管的当前/历史/子代理原生会话，将规范的 `[Title](ramulus://...)`、`artifact:`、显式会话键以及经 `HostStore` 核验的裸实体/原生会话 ID 升级为大圆角 `.inline-material` 胶囊芯片（配 16×16 双色图标与实时状态点），将受管原生会话路由至所属 Agent/Pet 标签页、将未导入的原生会话路由至 History 预览，在右侧检查器与历史预览顶栏渲染紧凑可复制的 `SessionIdBadge` 胶囊，并通过 `<Disclosure>` 折叠运行时 XML/注释协议信封，同时隐藏仅用于引导的标签。参见 [标识符与引用](../../docs/zh-CN/architecture/identifiers-and-references.md)。
 
-会话标签页会为新加载且已落定的回合请求文件检查点；分页与热标签页切换会同时复用有结果与空结果缓存。可见会话面板共享同一实时文本聚焦集合，后台标签页则会推迟已读标记与 Workspace 文件索引读取，直至重新显现。
+会话标签页会为新加载且已落定的回合请求文件检查点。分页与热标签页切换会同时复用有结果与空结果缓存。可见会话面板共享同一实时文本聚焦集合，后台标签页则会推迟已读标记与 Workspace 文件索引读取，直至重新显现。若已读标记失败，面板会等到有新动态、用户回到会话底部或连接恢复后再尝试。
 
 面向 Desktop、Mobile 与 Web/H5 的共享 React Workbench。显示缩放控制在设置、账号菜单以及手机端的“更多”中提供，支持输入 50% 至 250% 的百分比或使用步进按钮，重置后恢复为 100%。显示缩放保存在当前设备上，可独立于字号调节。
 

@@ -129,6 +129,7 @@ export {
   type WebChunkRecoveryOptions,
 } from "./ui/lazy-chunk.tsx";
 export { preloadConversation } from "./workbench/lazy-surfaces.ts";
+export { preloadSavedConversation } from "./workbench/saved-conversation.ts";
 export { setWindowInactive } from "./workbench/use-now.ts";
 export async function decodeQrFromFile(file: File | Blob): Promise<import("./ui/qr-decode.ts").QrDecodeResult> {
   const { decodeQrFromFile: decode } = await import("./ui/qr-decode.ts");

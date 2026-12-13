@@ -692,6 +692,7 @@ export const Conversation = memo(function Conversation({ agentId, paneId }: { ag
   const liveRef = useRef(live);
   liveRef.current = live;
   const lastSavedReadAnchorRef = useRef<{ agentId: string; turnId: string } | null>(null);
+  const readAttemptRef = useRef<{ agentId: string; updatedAt: number } | null>(null);
   const readAnchorWriteRef = useRef(Promise.resolve());
   const capabilities = useVisibleHostTree(() =>
     ws ? api.host.directory?.sourceForWorkspace(ws.id)?.capabilities : null,
@@ -1389,10 +1390,18 @@ export const Conversation = memo(function Conversation({ agentId, paneId }: { ag
     };
   }, [agentId, api.host.client, conv?.cached, hidden, live, readTurnId, scrollRef]);
   useEffect(() => {
-    if (!hidden && live && readingTail && !conv?.cached && agent?.unread) {
-      void runCommand(api.host, "agent.markRead", { agentId });
+    if (hidden || !live || !readingTail || conv?.cached) {
+      readAttemptRef.current = null;
+      return;
     }
-  }, [agent?.unread, agentId, api.host, conv?.cached, hidden, live, readingTail]);
+    if (!agent?.unread) return;
+    // An optimistic rollback can make the same activity unread again. Wait
+    // for newer activity, a new visit or a reconnect before trying again.
+    const last = readAttemptRef.current;
+    if (last?.agentId === agentId && last.updatedAt === agent.updatedAt) return;
+    readAttemptRef.current = { agentId, updatedAt: agent.updatedAt };
+    void runCommand(api.host, "agent.markRead", { agentId });
+  }, [agent?.unread, agent?.updatedAt, agentId, api.host, conv?.cached, hidden, live, readingTail]);
 
   // Immediately pin to bottom as soon as an optimistic send begins.
   const activeOptId = activeOptimistic?.commandId ?? null;

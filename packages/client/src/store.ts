@@ -98,6 +98,7 @@ import type { HostDirectory, HostSourceSummary } from "./host-directory.ts";
 import {
   type CachedConversationRecord,
   type CachedPetHotMemoryRecord,
+  type CachedPetMessagesRecord,
   type CachedTreeRecord,
   type CacheScope,
   type ClientCacheStorage,
@@ -739,6 +740,9 @@ function replayConversationEvents(
 function updateConversation(state: HostState, agentId: string, event: ConversationEvent): HostState {
   const current = state.conversations[agentId];
   if (current?.status !== "ready") return state;
+  // A focused HTTP read can finish ahead of SSE replay. Keep processing the
+  // Host event for other projections, but don't undo a newer conversation.
+  if ("seq" in event && current.seq !== undefined && event.seq <= current.seq) return state;
   const next = projectConversation(current, event);
   if (next === current) return state;
   return { ...state, conversations: { ...state.conversations, [agentId]: next } };
@@ -814,6 +818,35 @@ function upsertSortedPetMessages(
   for (const m of existing) byId.set(m.messageId, m);
   for (const m of incoming) byId.set(m.messageId, m);
   return [...byId.values()].sort((a, b) => a.seq - b.seq);
+}
+
+type PetMessageEvent = Extract<HostEvent, { type: "pet.message.upserted" | "pet.message.removed" }>;
+
+function projectPetMessage(current: PetConversationState, event: PetMessageEvent): PetConversationState {
+  if (current.status !== "ready" || (current.seq !== undefined && event.seq <= current.seq)) return current;
+  let messages: PetPublicMessage[];
+  if (event.type === "pet.message.removed") {
+    messages = current.messages.filter((m) => m.messageId !== event.messageId);
+    if (messages.length === current.messages.length) return current;
+  } else {
+    const msg = event.message;
+    if (
+      current.hasNewer &&
+      current.newestSeq !== null &&
+      msg.seq > current.newestSeq &&
+      !current.messages.some((m) => m.messageId === msg.messageId)
+    ) {
+      return { ...current, seq: event.seq };
+    }
+    messages = upsertSortedPetMessages(current.messages, [msg]);
+  }
+  return {
+    ...current,
+    messages,
+    oldestSeq: messages[0]?.seq ?? null,
+    newestSeq: messages.at(-1)?.seq ?? null,
+    seq: event.seq,
+  };
 }
 
 function pruneDeletedWorkspaces(s: HostState, workspaceIds: ReadonlySet<string>, deletedProjectId?: string): HostState {
@@ -1106,28 +1139,8 @@ export function applyEvent(state: HostState, e: HostEvent): HostState {
       const msg = e.message;
       const prevConvs = s.petConversations ?? {};
       const curConv = prevConvs[msg.petId];
-      let nextConvs = prevConvs;
-      if (curConv?.status === "ready") {
-        const alreadyPresent = curConv.messages.some((m) => m.messageId === msg.messageId);
-        if (curConv.hasNewer && curConv.newestSeq !== null && msg.seq > curConv.newestSeq && !alreadyPresent) {
-          nextConvs = {
-            ...prevConvs,
-            [msg.petId]: { ...curConv, hasNewer: true, seq: Math.max(curConv.seq ?? 0, e.seq) },
-          };
-        } else {
-          const messages = upsertSortedPetMessages(curConv.messages, [msg]);
-          nextConvs = {
-            ...prevConvs,
-            [msg.petId]: {
-              ...curConv,
-              messages,
-              oldestSeq: messages[0]?.seq ?? curConv.oldestSeq,
-              newestSeq: messages.at(-1)?.seq ?? curConv.newestSeq,
-              seq: Math.max(curConv.seq ?? 0, e.seq),
-            },
-          };
-        }
-      }
+      const nextConv = curConv && projectPetMessage(curConv, e);
+      const nextConvs = nextConv && nextConv !== curConv ? { ...prevConvs, [msg.petId]: nextConv } : prevConvs;
       let nextPhases = s.petPhases;
       if (nextPhases?.[msg.petId] && msg.role === "pet" && msg.intent !== "progress") {
         nextPhases = omitKey(nextPhases, msg.petId);
@@ -1187,22 +1200,8 @@ export function applyEvent(state: HostState, e: HostEvent): HostState {
     case "pet.message.removed": {
       const prevConvs = s.petConversations ?? {};
       const curConv = prevConvs[e.petId];
-      if (!curConv || curConv.status !== "ready") return s;
-      const messages = curConv.messages.filter((m) => m.messageId !== e.messageId);
-      if (messages.length === curConv.messages.length) return s;
-      return {
-        ...s,
-        petConversations: {
-          ...prevConvs,
-          [e.petId]: {
-            ...curConv,
-            messages,
-            oldestSeq: messages[0]?.seq ?? null,
-            newestSeq: messages.at(-1)?.seq ?? null,
-            seq: Math.max(curConv.seq ?? 0, e.seq),
-          },
-        },
-      };
+      const next = curConv && projectPetMessage(curConv, e);
+      return next && next !== curConv ? { ...s, petConversations: { ...prevConvs, [e.petId]: next } } : s;
     }
     case "pet.permission.upserted": {
       const prevPerms = s.petPermissions ?? {};
@@ -1600,6 +1599,7 @@ const RECHECK_STALE_IDLE_MS = 30_000;
 export const RELAY_STALE_IDLE_MS = 125_000;
 const RECONNECT_STABLE_MS = 200;
 const CONVERSATION_CACHE_WAIT_MS = 32;
+const STALLED_TAIL_READ_MS = 5_000;
 const FRESH_STREAM_OPEN_GRACE_MS = 5_000;
 const RECHECK_WAIT_TIMEOUT_MS = 6_500;
 const DELTA_DESYNC_RESYNC_MS = 250;
@@ -2221,11 +2221,14 @@ export function createHostStore(client: HostClient, options: HostStoreOptions = 
       updates: Map<string, ConversationEvent[]>;
       done: Promise<void>;
       silent: boolean;
+      foreground: boolean;
+      startedAt: number;
       prefetch: boolean;
       cancel: () => void;
       wakePrefetch?: () => void;
       forceTail: boolean;
       aroundTurn: number | undefined;
+      coverThrough?: number;
     }
   >();
   type PageRead = {
@@ -2245,9 +2248,18 @@ export function createHostStore(client: HostClient, options: HostStoreOptions = 
   const loadingOlder = new Map<string, PageRead>();
   const loadingNewer = new Map<string, PageRead>();
   const prefetchedOlder = new Map<string, OlderPage>();
-  const petLoading = new Map<string, { controller: AbortController; done: Promise<void> }>();
+  const petLoading = new Map<
+    string,
+    {
+      controller: AbortController;
+      done: Promise<void>;
+      updates: PetMessageEvent[];
+      coverThrough?: number;
+    }
+  >();
   const petLoadingOlder = new Map<string, { controller: AbortController; done: Promise<void> }>();
   const petLoadingNewer = new Map<string, { controller: AbortController; done: Promise<void> }>();
+  const petDetailReads = new Map<string, { draftChanged: boolean }>();
   const petScrollAnchors = new Map<string, number>();
   const dirtyPetConversations = new Set<string>();
   const convLastAccess = new Map<string, number>();
@@ -2270,7 +2282,7 @@ export function createHostStore(client: HostClient, options: HostStoreOptions = 
   let observedAgentIds: readonly string[] | null = null;
   let lastObservedKey: string | null = null;
   let lastSentFocusKey: string | null = null;
-  let focusWrite: { streamId: string; queued: boolean } | null = null;
+  let focusWrite: { streamId: string; queued: boolean; changedAgents: boolean; skippedThrough: number } | null = null;
   let hasFocusFilter = false;
   let abort: AbortController | null = null;
   const changesReads = new Map<
@@ -2393,6 +2405,7 @@ export function createHostStore(client: HostClient, options: HostStoreOptions = 
     snapshotMeta: SnapshotMeta | null;
   } | null = null;
   let monitorCleanup: (() => void) | null = null;
+  let catchUpOnShow = false;
   let disposed = false;
 
   const graceTracker = createSilentReconnectGraceTracker(SILENT_RECONNECT_GRACE_MS, () => {
@@ -2902,6 +2915,9 @@ export function createHostStore(client: HostClient, options: HostStoreOptions = 
     return 90;
   };
 
+  const isRemoteOrNonLoopback = () =>
+    currentProfile !== "local" || directRouteKind !== null || client.getRouteKind?.() != null;
+
   const syncFocus = () => {
     const localFocus = hasFocusFilter ? observedAgentIds : null;
     if (activeSharedSse) {
@@ -2930,7 +2946,10 @@ export function createHostStore(client: HostClient, options: HostStoreOptions = 
     }
     if (payloadKey === lastSentFocusKey) return;
     const sentStreamId = activeStreamId;
-    const write = { streamId: sentStreamId, queued: false };
+    const signal = activeStreamAttempt.signal;
+    const recovering = lastSentFocusKey === null;
+    const changedAgents = !lastSentFocusKey?.startsWith(`${focusPart}|`);
+    const write = { streamId: sentStreamId, queued: false, changedAgents, skippedThrough: 0 };
     focusWrite = write;
     lastSentFocusKey = payloadKey;
     void client
@@ -2938,14 +2957,34 @@ export function createHostStore(client: HostClient, options: HostStoreOptions = 
         sentStreamId,
         effectiveFocus,
         profile,
-        activeStreamAttempt.signal,
+        signal,
         hasObservedWorkspace ? observedChangesWorkspaceId : undefined,
         deltaWindowMs,
       )
-      .catch(() => {
-        if (activeStreamId === sentStreamId && lastSentFocusKey === payloadKey) {
-          lastSentFocusKey = null;
+      .then(() => {
+        // The stream may have advanced its cursor while filtering out this tab.
+        if (signal.aborted || focusWrite !== write) return;
+        if (recovering || write.skippedThrough) catchUpVisibleConversations("focus", write.skippedThrough);
+      })
+      .catch((error) => {
+        if (signal.aborted || focusWrite !== write || activeStreamId !== sentStreamId) return;
+        lastSentFocusKey = null;
+        if (error instanceof HostRequestError && (error.status === 401 || error.code.startsWith("host_identity_"))) {
+          invalidate(error.message);
+          return;
         }
+        if (!isRemoteOrNonLoopback() || isBrowserOffline()) return;
+        const gone = error instanceof HostRequestError && error.status === 404;
+        if (!gone && !isTransientHostReadError(error)) return;
+        if (!gone && !recovering && error?.name !== "TimeoutError") {
+          // Retry once, coalescing any intervening tab changes into the latest focus.
+          write.queued = true;
+          return;
+        }
+        // A missing or unresponsive subscription can still send healthy heartbeats.
+        // Reopen with the current focus in the URL and fill the skipped message bodies.
+        wakeStalledStream();
+        catchUpVisibleConversations("focus", write.skippedThrough);
       })
       .finally(() => {
         if (focusWrite !== write) return;
@@ -3423,6 +3462,7 @@ export function createHostStore(client: HostClient, options: HostStoreOptions = 
   function detachConnectionMonitors() {
     monitorCleanup?.();
     monitorCleanup = null;
+    catchUpOnShow = false;
   }
 
   function settleAttemptWaiters() {
@@ -3519,11 +3559,40 @@ export function createHostStore(client: HostClient, options: HostStoreOptions = 
     }
   }
 
+  // Read the visible tails independently of the tree and SSE handshake. A
+  // suspended stream can have missed live text even at the same durable seq.
+  function catchUpVisibleConversations(reason: "resume" | "focus" = "resume", skippedThrough = 0) {
+    if (!state.host || isBrowserOffline() || !isRemoteOrNonLoopback()) return;
+    // Native resume may run before the WebView becomes visible, after the
+    // original visibility listener was detached by suspend().
+    catchUpOnShow = globalThis.document?.visibilityState === "hidden";
+    if (catchUpOnShow) return;
+    for (const id of observedAgentIds ?? Object.keys(state.conversations)) {
+      const conv = state.conversations[id];
+      if (!conv || conv.hasNewer) continue;
+      if (skippedThrough && conv.seq !== undefined && conv.seq >= skippedThrough) continue;
+      const pending = loading.get(id);
+      if (pending && pending.aroundTurn === undefined) {
+        pending.coverThrough = Math.max(pending.coverThrough ?? 0, skippedThrough || state.seq);
+      }
+      void loadConversation(id, { silent: true, foreground: true });
+    }
+    if (reason !== "resume") return;
+    for (const [petId, conv] of Object.entries(state.petConversations ?? {})) {
+      if (conv.status === "ready" && !conv.hasNewer && !petScrollAnchors.has(petId) && petObserved(petId)) {
+        dirtyPetConversations.add(petId);
+      }
+    }
+    revalidateObservedPetMessages(true);
+  }
+
   function attachConnectionMonitors() {
     detachConnectionMonitors();
     const cleanups: (() => void)[] = [];
     if (typeof globalThis.window !== "undefined" && typeof globalThis.window.addEventListener === "function") {
       const onOnline = () => {
+        catchUpVisibleConversations();
+        if (lastSentFocusKey === null && !isBrowserOffline()) syncFocus();
         if (reconnectWake) {
           wakeReconnectLoop();
         } else if (
@@ -3553,8 +3622,6 @@ export function createHostStore(client: HostClient, options: HostStoreOptions = 
     }
     if (typeof globalThis.document !== "undefined" && typeof globalThis.document.addEventListener === "function") {
       let lastHiddenAt: number | null = null;
-      const isRemoteOrNonLoopback = () =>
-        currentProfile !== "local" || directRouteKind !== null || client.getRouteKind?.() != null;
       const isRelayRoute = () => client.getRouteKind?.() === "relay";
       const onVisibilityChange = () => {
         if (globalThis.document.visibilityState === "hidden") {
@@ -3593,6 +3660,7 @@ export function createHostStore(client: HostClient, options: HostStoreOptions = 
         const hiddenDuration = hiddenStart !== null ? Math.max(0, now - hiddenStart) : 0;
         lastHiddenAt = null;
         clearRelayBgSuspendTimer();
+        if (catchUpOnShow || hiddenDuration >= 3_000) catchUpVisibleConversations();
         if (relayBgSuspended) {
           wakeStreamImmediately = true;
           reconnectAttemptRef = 0;
@@ -3612,40 +3680,26 @@ export function createHostStore(client: HostClient, options: HostStoreOptions = 
         if (!snapshotInFlight && !isOpeningFreshStream() && (missedWhileHidden || now - lastEventAt > staleThreshold)) {
           wakeStalledStream();
         }
-        // On non-loopback mobile/Tailscale returns after >=3s backgrounded, immediately run a lightweight
-        // 1-RTT incremental catch-up on actively viewed conversations without waiting for SSE liveness probes.
-        // After >=5s backgrounded, also run a silent conditional ETag snapshot probe (304 · 0 B when unchanged)
-        // so background approvals or finished sibling agents surface immediately without waiting 18s for SSE timeout.
-        if (nonLocal && hiddenDuration >= 3_000 && !isBrowserOffline() && state.connection === "live") {
-          const currentAbort = abort;
-          const triggeredSnapshot =
-            hiddenDuration >= 5_000 && !snapshotInFlight && currentAbort !== null && !currentAbort.signal.aborted;
-          if (triggeredSnapshot) {
-            // `loadSnapshot`'s post-snapshot loop revalidates all observed stale conversations once the
-            // latest `seq` is known, avoiding racing duplicate `loadConversation()` calls.
-            void loadSnapshot(currentAbort.signal, false, true).catch((error) => {
-              if (currentAbort.signal.aborted) return;
-              if (
-                error instanceof HostRequestError &&
-                (error.status === 401 || error.code.startsWith("host_identity_"))
-              ) {
-                invalidate(error.message);
-              }
-            });
-          } else {
-            const observedSet = observedAgentIds !== null ? new Set(observedAgentIds) : null;
-            for (const [id, conv] of Object.entries(state.conversations)) {
-              if (conv.status !== "ready" || conv.hasNewer) continue;
-              if (observedSet !== null && !observedSet.has(id)) continue;
-              void loadConversation(id, { silent: true });
+        // Longer absences also warrant a conditional probe for approvals and sibling Agents.
+        const signal = abort?.signal;
+        if (
+          nonLocal &&
+          hiddenDuration >= 5_000 &&
+          !isBrowserOffline() &&
+          state.connection === "live" &&
+          !snapshotInFlight &&
+          signal &&
+          !signal.aborted
+        ) {
+          void loadSnapshot(signal, false, true).catch((error) => {
+            if (signal.aborted) return;
+            if (
+              error instanceof HostRequestError &&
+              (error.status === 401 || error.code.startsWith("host_identity_"))
+            ) {
+              invalidate(error.message);
             }
-          }
-          for (const [petId, petConv] of Object.entries(state.petConversations ?? {})) {
-            if (petConv.status !== "ready" || petConv.hasNewer) continue;
-            if (!petObserved(petId)) continue;
-            dirtyPetConversations.add(petId);
-          }
-          revalidateObservedPetMessages();
+          });
         }
       };
       globalThis.document.addEventListener("visibilitychange", onVisibilityChange);
@@ -3695,6 +3749,7 @@ export function createHostStore(client: HostClient, options: HostStoreOptions = 
 
   function cancelPetReads(petId?: string) {
     if (petId !== undefined) {
+      petDetailReads.delete(petId);
       const p1 = petLoading.get(petId);
       if (p1) {
         p1.controller.abort();
@@ -3712,6 +3767,7 @@ export function createHostStore(client: HostClient, options: HostStoreOptions = 
       }
       return;
     }
+    petDetailReads.clear();
     for (const r of petLoading.values()) r.controller.abort();
     petLoading.clear();
     for (const r of petLoadingOlder.values()) r.controller.abort();
@@ -3821,6 +3877,8 @@ export function createHostStore(client: HostClient, options: HostStoreOptions = 
     const scope = currentScope();
     if (!scope || cacheScopeKey(scope) !== ev.scopeKey) return;
     if (ev.kind === "draft") {
+      const pending = petDetailReads.get(ev.petId);
+      if (pending) pending.draftChanged = true;
       const prevDrafts = state.petDrafts ?? {};
       const nextDrafts = ev.draft ? { ...prevDrafts, [ev.petId]: ev.draft } : omitKey(prevDrafts, ev.petId);
       set({ ...state, petDrafts: nextDrafts }, { petIds: [ev.petId], treeChanged: false });
@@ -4333,28 +4391,38 @@ export function createHostStore(client: HostClient, options: HostStoreOptions = 
   const petRecovery = new Set<string>();
   const pendingPetRecovery = new Set<string>();
   const petObserved = (id: string) => observedPetWindows.has(id) || options.isPetObserved?.(id);
-  function revalidateObservedPetMessages() {
+  function revalidateObservedPetMessages(foreground = false) {
     for (const id of dirtyPetConversations) {
       if (!petRecovery.has(id) && petObserved(id)) pendingPetRecovery.add(id);
     }
-    drainPetRecovery();
+    // A startup snapshot may cover messages absent from the preloaded page.
+    // An observed tail can fill that gap before the first stream opens.
+    const starting =
+      state.connection === "connecting" &&
+      isRemoteOrNonLoopback() &&
+      !isBrowserOffline() &&
+      globalThis.document?.visibilityState !== "hidden";
+    drainPetRecovery(foreground || starting);
   }
-  function drainPetRecovery() {
+  function drainPetRecovery(foreground = false) {
     const signal = abort?.signal;
-    if (!signal || signal.aborted || disposed || state.connection !== "live") return;
+    if (!signal || signal.aborted || disposed || (!foreground && state.connection !== "live")) return;
     for (const petId of pendingPetRecovery) {
       if (petRecovery.size >= 3) break;
+      if (petRecovery.has(petId)) continue;
       pendingPetRecovery.delete(petId);
       const conv = state.petConversations?.[petId];
       if (!conv || !dirtyPetConversations.has(petId) || !petObserved(petId)) continue;
+      const warmTail = foreground && conv.status === "ready" && !conv.hasNewer && !petScrollAnchors.has(petId);
+      if (!warmTail && state.connection !== "live") continue;
       petRecovery.add(petId);
-      const opts = { silent: true, ...(conv.matterId !== undefined ? { matterId: conv.matterId } : {}) };
+      const opts = { silent: true, warmTail, ...(conv.matterId !== undefined ? { matterId: conv.matterId } : {}) };
       const read = loadPetMessages(petId, opts);
       void read
         .catch(() => {})
         .finally(() => {
           petRecovery.delete(petId);
-          drainPetRecovery();
+          drainPetRecovery(foreground && !signal.aborted);
         });
     }
   }
@@ -4678,11 +4746,15 @@ export function createHostStore(client: HostClient, options: HostStoreOptions = 
             conv.status !== "ready" ||
             conv.cached === true ||
             conv.error !== null ||
-            hasRunningTurn(id, conv) ||
+            (!foregroundProbe && hasRunningTurn(id, conv)) ||
             (conv.seq !== undefined && conv.seq < snap.seq) ||
             dirtyConversations.has(id) ||
             deltaDesyncedConversations.has(id);
           if (!stale) continue;
+          // The snapshot advances the stream cursor without carrying message
+          // bodies. A concurrent read must cover that cursor or fill the gap.
+          const pending = loading.get(id);
+          if (pending && pending.aroundTurn === undefined) pending.coverThrough = snap.seq;
           if (observedSet !== null && !observedSet.has(id)) {
             dirtyConversations.add(id);
             continue;
@@ -4691,6 +4763,11 @@ export function createHostStore(client: HostClient, options: HostStoreOptions = 
         }
         // Anchor-preserving Pet resync on 410 cursor_expired / snapshot resync.
         if (sameTree) {
+          // Silent preloads can be in flight before a conversation exists.
+          for (const [petId, read] of petLoading) {
+            if (!state.petConversations?.[petId]?.hasNewer && !petScrollAnchors.has(petId))
+              read.coverThrough = snap.seq;
+          }
           for (const [petId, petConv] of Object.entries(state.petConversations ?? {})) {
             if (petConv.status !== "ready") continue;
             const anchored = petConv.hasNewer || petScrollAnchors.has(petId);
@@ -4711,10 +4788,14 @@ export function createHostStore(client: HostClient, options: HostStoreOptions = 
   }
 
   async function run(signal: AbortSignal, runOptions?: { resumeFromSeq?: boolean }) {
+    let needSnapshot = !(runOptions?.resumeFromSeq && state.host && state.seq > 0);
+    let resumedWithoutSnapshot = !needSnapshot;
+    if (resumedWithoutSnapshot) catchUpVisibleConversations();
     // A same-origin HTML fetch may already have the full snapshot. Start the
     // IDB read now, but let that request determine whether it needs the body.
     let bootRead: BootTreeRead | undefined;
     if (
+      needSnapshot &&
       !requireFreshSnapshot &&
       treeCacheKey &&
       options.isCurrentCacheScope?.() !== false &&
@@ -4775,8 +4856,6 @@ export function createHostStore(client: HostClient, options: HostStoreOptions = 
       }
     }
 
-    let needSnapshot = !(runOptions?.resumeFromSeq && state.host && state.seq > 0);
-    let resumedWithoutSnapshot = !needSnapshot;
     let isResyncSnapshot = false;
     reconnectAttemptRef = 0;
     while (!signal.aborted) {
@@ -4843,6 +4922,7 @@ export function createHostStore(client: HostClient, options: HostStoreOptions = 
             });
             settleAttemptWaiters();
             void flushQueuedPetOutbox();
+            revalidateObservedPetMessages();
             if (!needsPostReconnectRefresh || signal.aborted) return;
             for (const id of watchedChangesRefs.keys()) scheduleObservedChangesReload(id, 60);
             const observedSet = observedAgentIds !== null ? new Set(observedAgentIds) : null;
@@ -4857,7 +4937,6 @@ export function createHostStore(client: HostClient, options: HostStoreOptions = 
               }
               void loadConversation(id, { silent: true });
             }
-            revalidateObservedPetMessages();
           };
           const onStreamOpen = (meta?: ObserveMeta) => {
             if (signal.aborted || streamAttempt.signal.aborted) return;
@@ -4927,9 +5006,19 @@ export function createHostStore(client: HostClient, options: HostStoreOptions = 
               else if (e.type === "turn.usage.updated") flushDeltaBuffer(e.usage.agentId);
               else if (e.type === "project.deleted" || e.type === "workspace.deleted") flushDeltaBuffer();
               if (e.seq <= state.seq) continue;
+              // A filtered body advances the cursor explicitly or leaves a gap
+              // before the next visible event. Contiguous notifications and
+              // read markers alone do not warrant another conversation GET.
+              if (focusWrite?.changedAgents) {
+                if (e.type === "host.cursor") focusWrite.skippedThrough = e.seq;
+                else if (e.seq > state.seq + 1) focusWrite.skippedThrough = e.seq - 1;
+              }
               lastSseEventId = String(e.seq);
               if (e.type === "turn.upserted" || e.type === "item.upserted" || e.type === "item.removed") {
                 recordConversationUpdate(e);
+              } else if (e.type === "pet.message.upserted" || e.type === "pet.message.removed") {
+                const petId = e.type === "pet.message.upserted" ? e.message.petId : e.petId;
+                petLoading.get(petId)?.updates.push(e);
               }
               const prevState = state;
               const next = applyEvent(state, e);
@@ -5052,6 +5141,16 @@ export function createHostStore(client: HostClient, options: HostStoreOptions = 
                   e.agent.state === "running" || e.agent.state === "waiting" || e.agent.state === "pending";
                 const loadedConv = next.conversations[e.agent.id];
                 if (
+                  focusWrite?.skippedThrough &&
+                  observedAgentIds?.includes(e.agent.id) &&
+                  !isActive &&
+                  (wasActive || (e.agent.unread && !prevAgent?.unread))
+                ) {
+                  // Completion can arrive while the old filter still hides
+                  // this reply. Do not wait for the focus request to time out.
+                  catchUpVisibleConversations("focus", focusWrite.skippedThrough);
+                }
+                if (
                   currentProfile !== "local" &&
                   hasFocusFilter &&
                   observedAgentIds !== null &&
@@ -5097,6 +5196,7 @@ export function createHostStore(client: HostClient, options: HostStoreOptions = 
                 if (scope && updatedMatters) void cache.putPetMatters?.(scope, e.matter.petId, updatedMatters);
               }
               if (e.type === "pet.defaults.updated" || e.type === "pet.upserted" || e.type === "pet.removed") {
+                if (e.type === "pet.removed") cancelPetReads(e.petId);
                 const scope = currentScope();
                 if (scope) {
                   void cache.putPetSummaries?.(scope, {
@@ -5288,6 +5388,7 @@ export function createHostStore(client: HostClient, options: HostStoreOptions = 
       signal?: AbortSignal;
       prefetch?: boolean;
       reuseCurrent?: boolean;
+      foreground?: boolean;
     },
   ): Promise<void> {
     const externalSignal = loadOptions?.signal;
@@ -5304,16 +5405,32 @@ export function createHostStore(client: HostClient, options: HostStoreOptions = 
         return Promise.resolve();
       }
     }
-    convLastAccess.set(agentId, Date.now());
+    const startedAt = Date.now();
     const forceTail = loadOptions?.forceTail ?? false;
     const silent = (loadOptions?.silent ?? false) || isPrefetch;
     const requestedTurn = loadOptions?.aroundTurn;
-    const pending = loading.get(agentId);
+    const foreground = Boolean(loadOptions?.foreground || loadOptions?.reuseCurrent) && isRemoteOrNonLoopback();
+    let pending = loading.get(agentId);
+    // A request left on the old network can otherwise block a tap or resume
+    // for the full HTTP timeout. Preserve explicit navigation and history reads.
+    if (
+      foreground &&
+      pending?.silent &&
+      !pending.forceTail &&
+      pending.aroundTurn === undefined &&
+      startedAt - pending.startedAt >= STALLED_TAIL_READ_MS &&
+      !isBrowserOffline()
+    ) {
+      pending.cancel();
+      pending = undefined;
+    }
+    convLastAccess.set(agentId, startedAt);
     if (
       pending &&
       (forceTail ? pending.forceTail : requestedTurn === undefined || pending.aroundTurn === requestedTurn)
     ) {
       pending.silent &&= silent;
+      pending.foreground ||= foreground;
       if (!isPrefetch && pending.prefetch) {
         pending.prefetch = false;
         pending.wakePrefetch?.();
@@ -5404,6 +5521,12 @@ export function createHostStore(client: HostClient, options: HostStoreOptions = 
         // still reading. A late result may only fill the original empty view.
         let offlinePlaceholder: ConversationState | undefined;
         const generation = cacheReadGeneration;
+        // Start the same authenticated route selection as the snapshot. A
+        // late cache hit during that handshake can still supply sinceSeq.
+        const preparing =
+          canHydrateTail && !memoryTail && scope && state.connection === "connecting" && !isBrowserOffline()
+            ? client.prepareRoute?.().catch((error: unknown) => ({ error }))
+            : undefined;
         if (canHydrateTail && !memoryTail && scope) {
           await waitForCache(cache.getConversation(scope, agentId), CONVERSATION_CACHE_WAIT_MS, (cached) => {
             if (signal.aborted || externalSignal?.aborted || disposed || options.isCurrentCacheScope?.() === false)
@@ -5415,7 +5538,7 @@ export function createHostStore(client: HostClient, options: HostStoreOptions = 
             const canFillOffline =
               !owner &&
               generation === cacheReadGeneration &&
-              state.connection === "reconnecting" &&
+              (state.connection === "reconnecting" || isBrowserOffline()) &&
               active?.status === "loading" &&
               active === offlinePlaceholder;
             if (owner !== read && !canFillOffline) return;
@@ -5438,23 +5561,13 @@ export function createHostStore(client: HostClient, options: HostStoreOptions = 
           if (signal.aborted) return;
           if (read.prefetch && !canPrefetchConversation()) return read.cancel();
         }
-        let cur = state.conversations[agentId];
-        let cachedSeq: number | undefined;
-        let incrementalAllowed = false;
-        if (
-          aroundTurn === undefined &&
-          cur?.status === "ready" &&
-          !cur.hasNewer &&
-          typeof cur.seq === "number" &&
-          cur.seq > 0 &&
-          !deltaDesyncedConversations.has(agentId)
-        ) {
-          cachedSeq = cur.seq;
-          incrementalAllowed = true;
-        }
-
         // Reconnect will refresh observed conversations when the Host is reachable again.
-        if (!forceTail && loading.get(agentId)?.silent && state.connection === "reconnecting") {
+        if (
+          !forceTail &&
+          read.silent &&
+          ((!read.foreground && state.connection === "reconnecting") || (isBrowserOffline() && isRemoteOrNonLoopback()))
+        ) {
+          const cur = state.conversations[agentId];
           if (cur?.status === "loading") offlinePlaceholder = cur;
           dirtyConversations.add(agentId);
           if (loading.get(agentId)?.controller === controller) loading.delete(agentId);
@@ -5466,13 +5579,27 @@ export function createHostStore(client: HostClient, options: HostStoreOptions = 
         let next: ConversationState;
         let hydratedAgent: Agent | undefined;
         try {
+          if (preparing) {
+            const failure = await preparing;
+            if (signal.aborted) return;
+            if (failure) throw failure.error;
+          }
+          let cur = state.conversations[agentId];
+          const sinceSeq =
+            aroundTurn === undefined &&
+            cur?.status === "ready" &&
+            !cur.hasNewer &&
+            cur.seq !== undefined &&
+            cur.seq > 0 &&
+            !deltaDesyncedConversations.has(agentId)
+              ? cur.seq
+              : undefined;
           const conv = await client.conversation(agentId, {
             limit: initialTurnLimitForProfile(currentProfile),
             maxBytes: conversationPageBytesForProfile(currentProfile),
             compact: true,
             ...(aroundTurn !== undefined ? { aroundTurn } : {}),
-            ...(cachedSeq !== undefined ? { sinceSeq: cachedSeq } : {}),
-            ...(incrementalAllowed ? { incremental: true } : {}),
+            ...(sinceSeq !== undefined ? { sinceSeq, incremental: true } : {}),
             signal,
             onDecodeIssues: recordDecodeIssues,
           });
@@ -5524,7 +5651,6 @@ export function createHostStore(client: HostClient, options: HostStoreOptions = 
               error: null,
             };
             next = replayConversationEvents(next, updates, conv.seq);
-            persistConversation(agentId, next);
           } else {
             const prevItemById = cur?.status === "ready" ? new Map(cur.items.map((it) => [it.id, it])) : null;
             const freshTurns = [...conv.turns].sort((a, b) => a.index - b.index);
@@ -5582,9 +5708,21 @@ export function createHostStore(client: HostClient, options: HostStoreOptions = 
               error: null,
             };
             next = replayConversationEvents(next, updates, conv.seq);
-            if (!next.hasNewer) persistConversation(agentId, next);
           }
-          dirtyConversations.delete(agentId);
+          if (
+            read.coverThrough !== undefined &&
+            conv.seq !== undefined &&
+            conv.seq < read.coverThrough &&
+            !next.hasNewer
+          ) {
+            // Replayed events may be newer still. Resume from the HTTP body
+            // so the intervening changes skipped by the snapshot are included.
+            next = { ...next, seq: conv.seq };
+            dirtyConversations.add(agentId);
+          } else {
+            dirtyConversations.delete(agentId);
+            if (!conv.unchanged && !next.hasNewer) persistConversation(agentId, next);
+          }
           deltaDesyncedConversations.delete(agentId);
           cancelDesyncTimer(agentId);
         } catch (err) {
@@ -5622,11 +5760,25 @@ export function createHostStore(client: HostClient, options: HostStoreOptions = 
         if (next.status === "ready" && !next.error) {
           if (!next.hasNewer) conversationReadAnchors.delete(agentId);
           else if (requestedTurn !== undefined) conversationReadAnchors.set(agentId, requestedTurn);
+          if (dirtyConversations.has(agentId) && (observedAgentIds === null || observedAgentIds.includes(agentId))) {
+            void loadConversation(agentId, { silent: true });
+          }
         }
         evictColdConversations();
       })
       .finally(() => externalSignal?.removeEventListener("abort", cancel));
-    loading.set(agentId, { controller, updates, done, silent, forceTail, aroundTurn, prefetch: isPrefetch, cancel });
+    loading.set(agentId, {
+      controller,
+      updates,
+      done,
+      silent,
+      foreground,
+      startedAt,
+      forceTail,
+      aroundTurn,
+      prefetch: isPrefetch,
+      cancel,
+    });
     externalSignal?.addEventListener("abort", cancel, { once: true });
     return done;
   }
@@ -5870,9 +6022,55 @@ export function createHostStore(client: HostClient, options: HostStoreOptions = 
     return loadConversation(agentId, { forceTail: true });
   }
 
+  // These local reads can outlive the HTTP page or a same-scope snapshot.
+  // New reads, cancellation and scope purges invalidate the previous owner.
+  function hydratePetDetails(petId: string, scope: CacheScope) {
+    const read = { draftChanged: false };
+    petDetailReads.set(petId, read);
+    const hydrate = async <T>(value: T | Promise<T | null> | null | undefined, project: (v: T) => HostState) => {
+      const cached = await value;
+      const active = currentScope();
+      if (
+        !cached ||
+        disposed ||
+        petDetailReads.get(petId) !== read ||
+        !active ||
+        options.isCurrentCacheScope?.() === false ||
+        cacheScopeKey(active) !== cacheScopeKey(scope)
+      )
+        return;
+      const next = project(cached);
+      if (next !== state) set(next, { petIds: [petId], treeChanged: false });
+    };
+    void Promise.allSettled([
+      !state.petDrafts?.[petId] &&
+        hydrate(cache.peekPetDraft?.(scope, petId) ?? cache.getPetDraft?.(scope, petId), (draft) =>
+          read.draftChanged || state.petDrafts?.[petId]
+            ? state
+            : { ...state, petDrafts: { ...state.petDrafts, [petId]: draft } },
+        ),
+      !state.petMatters?.[petId] &&
+        hydrate(cache.peekPetMatters?.(scope, petId) ?? cache.getPetMatters?.(scope, petId), (data) =>
+          state.petMatters?.[petId] ? state : { ...state, petMatters: { ...state.petMatters, [petId]: data.matters } },
+        ),
+      !state.petHotMemory?.[petId] &&
+        hydrate(cache.peekPetHotMemory?.(scope, petId) ?? cache.getPetHotMemory?.(scope, petId), (memory) =>
+          state.petHotMemory?.[petId] ? state : { ...state, petHotMemory: { ...state.petHotMemory, [petId]: memory } },
+        ),
+    ]).then(() => {
+      if (petDetailReads.get(petId) === read) petDetailReads.delete(petId);
+    });
+  }
+
   function loadPetMessages(
     petId: string,
-    loadOptions?: { silent?: boolean; forceTail?: boolean; matterId?: string | null; limit?: number },
+    loadOptions?: {
+      silent?: boolean;
+      forceTail?: boolean;
+      matterId?: string | null;
+      limit?: number;
+      warmTail?: boolean;
+    },
   ): Promise<void> {
     const forceTail = loadOptions?.forceTail ?? false;
     const matterId = loadOptions?.matterId;
@@ -5888,32 +6086,46 @@ export function createHostStore(client: HostClient, options: HostStoreOptions = 
     const { signal } = controller;
     const scope = currentScope();
 
+    const hydrateTail = (cached: CachedPetMessagesRecord) => {
+      const active = currentScope();
+      if (
+        signal.aborted ||
+        disposed ||
+        !active ||
+        options.isCurrentCacheScope?.() === false ||
+        cached.petId !== petId ||
+        cached.scope !== cacheScopeKey(active) ||
+        state.petConversations?.[petId]?.status === "ready"
+      )
+        return;
+      set(
+        {
+          ...state,
+          petConversations: {
+            ...(state.petConversations ?? {}),
+            [petId]: {
+              status: "ready",
+              messages: cached.messages,
+              hasMore: cached.hasMore,
+              hasNewer: false,
+              oldestSeq: cached.oldestSeq,
+              newestSeq: cached.newestSeq,
+              loadingOlder: false,
+              loadingNewer: false,
+              cached: true,
+              error: null,
+              ...(cached.hostSeq !== undefined ? { seq: cached.hostSeq } : {}),
+              ...(matterId !== undefined ? { matterId } : {}),
+            },
+          },
+        },
+        { petIds: [petId], treeChanged: false },
+      );
+    };
     if (!forceTail && state.petConversations?.[petId]?.status !== "ready") {
       const memCached = scope ? cache.peekPetMessages?.(scope, petId) : null;
       if (memCached) {
-        set(
-          {
-            ...state,
-            petConversations: {
-              ...(state.petConversations ?? {}),
-              [petId]: {
-                status: "ready",
-                messages: memCached.messages,
-                hasMore: memCached.hasMore,
-                hasNewer: false,
-                oldestSeq: memCached.oldestSeq,
-                newestSeq: memCached.newestSeq,
-                loadingOlder: false,
-                loadingNewer: false,
-                cached: true,
-                error: null,
-                ...(memCached.hostSeq !== undefined ? { seq: memCached.hostSeq } : {}),
-                ...(matterId !== undefined ? { matterId } : {}),
-              },
-            },
-          },
-          { petIds: [petId], treeChanged: false },
-        );
+        hydrateTail(memCached);
       } else if (!silent) {
         set(
           {
@@ -5944,61 +6156,13 @@ export function createHostStore(client: HostClient, options: HostStoreOptions = 
       if (signal.aborted) return;
       const curScope = currentScope();
       const getCurPetConv = () => state.petConversations?.[petId];
-      if (curScope) {
-        const needCachedMsgs = !forceTail && getCurPetConv()?.status !== "ready";
-        const [cached, cachedDraft, cachedMatters, cachedMem] = await Promise.all([
-          needCachedMsgs ? (cache.getPetMessages?.(curScope, petId) ?? Promise.resolve(null)) : Promise.resolve(null),
-          !state.petDrafts?.[petId]
-            ? Promise.resolve(cache.peekPetDraft?.(curScope, petId) ?? cache.getPetDraft?.(curScope, petId) ?? null)
-            : Promise.resolve(null),
-          !state.petMatters?.[petId]
-            ? Promise.resolve(cache.peekPetMatters?.(curScope, petId) ?? cache.getPetMatters?.(curScope, petId) ?? null)
-            : Promise.resolve(null),
-          !state.petHotMemory?.[petId]
-            ? Promise.resolve(
-                cache.peekPetHotMemory?.(curScope, petId) ?? cache.getPetHotMemory?.(curScope, petId) ?? null,
-              )
-            : Promise.resolve(null),
-        ]);
-        if (!signal.aborted) {
-          let nextState = state;
-          if (cached && getCurPetConv()?.status !== "ready") {
-            nextState = {
-              ...nextState,
-              petConversations: {
-                ...(nextState.petConversations ?? {}),
-                [petId]: {
-                  status: "ready",
-                  messages: cached.messages,
-                  hasMore: cached.hasMore,
-                  hasNewer: false,
-                  oldestSeq: cached.oldestSeq,
-                  newestSeq: cached.newestSeq,
-                  loadingOlder: false,
-                  loadingNewer: false,
-                  cached: true,
-                  error: null,
-                  ...(cached.hostSeq !== undefined ? { seq: cached.hostSeq } : {}),
-                  ...(matterId !== undefined ? { matterId } : {}),
-                },
-              },
-            };
-          }
-          if (cachedDraft && !nextState.petDrafts?.[petId]) {
-            nextState = { ...nextState, petDrafts: { ...(nextState.petDrafts ?? {}), [petId]: cachedDraft } };
-          }
-          if (cachedMatters && !nextState.petMatters?.[petId]) {
-            nextState = {
-              ...nextState,
-              petMatters: { ...(nextState.petMatters ?? {}), [petId]: cachedMatters.matters },
-            };
-          }
-          if (cachedMem && !nextState.petHotMemory?.[petId]) {
-            nextState = { ...nextState, petHotMemory: { ...(nextState.petHotMemory ?? {}), [petId]: cachedMem } };
-          }
-          if (nextState !== state) {
-            set(nextState, { petIds: [petId], treeChanged: false });
-          }
+      if (curScope && !loadOptions?.warmTail) {
+        hydratePetDetails(petId, curScope);
+        if (!forceTail && getCurPetConv()?.status !== "ready" && cache.getPetMessages) {
+          await waitForCache(cache.getPetMessages(curScope, petId), CONVERSATION_CACHE_WAIT_MS, (cached) => {
+            if (petLoading.get(petId)?.controller === controller) hydrateTail(cached);
+          });
+          if (signal.aborted) return;
         }
       }
 
@@ -6006,7 +6170,7 @@ export function createHostStore(client: HostClient, options: HostStoreOptions = 
         !forceTail &&
         state.petConversations?.[petId]?.status === "ready" &&
         !state.petConversations?.[petId]?.hasNewer &&
-        (state.connection === "reconnecting" || isBrowserOffline())
+        ((!loadOptions?.warmTail && state.connection === "reconnecting") || isBrowserOffline())
       ) {
         dirtyPetConversations.add(petId);
         if (petLoading.get(petId)?.controller === controller) petLoading.delete(petId);
@@ -6054,6 +6218,8 @@ export function createHostStore(client: HostClient, options: HostStoreOptions = 
           signal,
         });
         if (signal.aborted) return;
+        const read = petLoading.get(petId);
+        if (read?.controller !== controller) return;
         const cur = state.petConversations?.[petId];
         if (page.unchanged && cur?.status === "ready") {
           next = {
@@ -6064,7 +6230,6 @@ export function createHostStore(client: HostClient, options: HostStoreOptions = 
             loadingNewer: false,
             seq: page.seq ?? cur.seq ?? state.seq,
           };
-          dirtyPetConversations.delete(petId);
         } else if (page.incremental && cur?.status === "ready" && !cur.hasNewer && !forceTail) {
           const removedIds = new Set(page.removedMessageIds ?? []);
           const base = removedIds.size > 0 ? cur.messages.filter((m) => !removedIds.has(m.messageId)) : cur.messages;
@@ -6082,8 +6247,6 @@ export function createHostStore(client: HostClient, options: HostStoreOptions = 
             seq: page.seq ?? state.seq,
             ...(matterId !== undefined ? { matterId } : {}),
           };
-          persistPetMessagesSnapshot(petId, next);
-          dirtyPetConversations.delete(petId);
         } else {
           const freshMessages = [...page.messages].sort((a, b) => a.seq - b.seq);
           let merged = freshMessages;
@@ -6119,8 +6282,21 @@ export function createHostStore(client: HostClient, options: HostStoreOptions = 
             seq: page.seq ?? state.seq,
             ...(matterId !== undefined ? { matterId } : {}),
           };
-          if (!next.hasNewer) persistPetMessagesSnapshot(petId, next);
+        }
+        for (const event of read.updates) next = projectPetMessage(next, event);
+        if (
+          read.coverThrough !== undefined &&
+          page.seq !== undefined &&
+          page.seq < read.coverThrough &&
+          !next.hasNewer
+        ) {
+          // Keep newer live messages visible while filling the interval the snapshot skipped.
+          next = { ...next, seq: page.seq };
+          dirtyPetConversations.add(petId);
+          if (petObserved(petId)) pendingPetRecovery.add(petId);
+        } else {
           dirtyPetConversations.delete(petId);
+          if (!page.unchanged && !next.hasNewer) persistPetMessagesSnapshot(petId, next);
         }
       } catch (err) {
         if (signal.aborted) return;
@@ -6170,6 +6346,9 @@ export function createHostStore(client: HostClient, options: HostStoreOptions = 
         },
         { petIds: [petId], treeChanged: false },
       );
+      if (next.status === "ready" && !next.error && pendingPetRecovery.has(petId) && !petRecovery.has(petId)) {
+        revalidateObservedPetMessages();
+      }
       if (curScope && cache.deletePetOutboxItem && next.status === "ready") {
         const idsToDelete = new Set<string>(prunedIds);
         const peekedOutbox = cache.peekPetOutbox?.(curScope, petId);
@@ -6184,7 +6363,7 @@ export function createHostStore(client: HostClient, options: HostStoreOptions = 
         }
       }
     });
-    petLoading.set(petId, { controller, done });
+    petLoading.set(petId, { controller, done, updates: [] });
     return done;
   }
 
@@ -6902,6 +7081,8 @@ export function createHostStore(client: HostClient, options: HostStoreOptions = 
       setPetOutboxInState(petId, null, commandId);
     },
     async savePetDraft(petId, draft) {
+      const pending = petDetailReads.get(petId);
+      if (pending) pending.draftChanged = true;
       const scope = currentScope() ?? {
         hostId: state.host?.id ?? "pending",
         dataEpoch: state.host?.dataEpoch ?? "",
@@ -6922,6 +7103,8 @@ export function createHostStore(client: HostClient, options: HostStoreOptions = 
       return normalized;
     },
     async clearPetDraft(petId) {
+      const pending = petDetailReads.get(petId);
+      if (pending) pending.draftChanged = true;
       const scope = currentScope();
       if (scope) await cache.deletePetDraft?.(scope, petId);
       set({ ...state, petDrafts: omitKey(state.petDrafts, petId) }, { petIds: [petId], treeChanged: false });
@@ -7103,6 +7286,10 @@ export function createHostStore(client: HostClient, options: HostStoreOptions = 
     },
     async command(type, input, commandId) {
       const cid = commandId ?? newCommandId();
+      const unreadAgent =
+        type === "agent.markRead" && "agentId" in input
+          ? state.agents.find((a) => a.unread && a.id === input.agentId)
+          : undefined;
       const overlay = buildOptimisticOverlay(type, input, cid);
       if (overlay) {
         optimisticOverlays.set(cid, overlay);
@@ -7123,6 +7310,18 @@ export function createHostStore(client: HostClient, options: HostStoreOptions = 
       try {
         const receipt = await client.command(type, input, cid);
         if (
+          unreadAgent &&
+          receipt.status === "accepted" &&
+          receipt.at >= unreadAgent.updatedAt &&
+          overlay &&
+          optimisticOverlays.get(cid) === overlay &&
+          state.agents.includes(unreadAgent)
+        ) {
+          // The receipt can precede SSE by seconds. Commit just this read
+          // marker while its original Agent is still current.
+          optimisticOverlays.delete(cid);
+          set(overlay.apply(state), { treeChanged: true });
+        } else if (
           type === "agent.compact" &&
           receipt.status === "accepted" &&
           receipt.result?.queued === "true" &&
