@@ -131,10 +131,11 @@ export function AboutPage({
   };
 
   const currentVersion = (updateStatus?.currentVersion ?? "").replace(/^v/i, "");
-  const version = currentVersion || import.meta.env?.VITE_RAMULUS_RELEASE_VERSION || "0.1.0";
+  const hosted = api.platform.webRelease;
+  const version = currentVersion || hosted?.version || import.meta.env?.VITE_RAMULUS_RELEASE_VERSION || "0.1.0";
   const buildSha =
     typeof import.meta.env?.VITE_RAMULUS_BUILD_SHA === "string" ? import.meta.env.VITE_RAMULUS_BUILD_SHA.trim() : "";
-  const versionLabel = buildSha && buildSha !== "dev" ? `v${version} · ${buildSha}` : `v${version}`;
+  const versionLabel = !hosted && buildSha && buildSha !== "dev" ? `v${version} · ${buildSha}` : `v${version}`;
 
   const updState = updateStatus?.state ?? "idle";
   const paused = (updatePrefs?.updatePausedUntil ?? 0) > Date.now();
@@ -181,11 +182,17 @@ export function AboutPage({
         <WizardStep stepKey="changelog">
           <WizardHead title={t("about.changelogDialogTitle")} sub={`v${version}`} />
           <ul className="about-changelog-list">
-            <li>{t("about.changelogItem1")}</li>
-            <li>{t("about.changelogItem2")}</li>
-            <li>{t("about.changelogItem4")}</li>
+            {hosted ? (
+              hosted.notes.map((note) => <li key={note.en}>{note[locale.startsWith("zh") ? "zh-CN" : "en"]}</li>)
+            ) : (
+              <>
+                <li>{t("about.changelogItem1")}</li>
+                <li>{t("about.changelogItem2")}</li>
+                <li>{t("about.changelogItem4")}</li>
+              </>
+            )}
           </ul>
-          <ReleaseNotes />
+          <ReleaseNotes hosted={hosted} />
           <WizardFooter primaryLabel={t("wizard.done")} primaryType="button" onPrimary={close} />
         </WizardStep>
       ),
@@ -203,7 +210,10 @@ export function AboutPage({
             <strong>
               Ramulus <span className="num">{versionLabel}</span>
             </strong>
-            <span>{t(`about.platform.${api.platform.kind}`)}</span>
+            <span>
+              {t(`about.platform.${api.platform.kind}`)}
+              {hosted && ` · ${hosted.revision.slice(0, 8)}`}
+            </span>
           </div>
           {!pending && (web || desktop) && updState !== "unsupported" && (
             <button
@@ -243,11 +253,13 @@ export function AboutPage({
           ) : null}
         </div>
         <div className="about-history" data-setting="about.changelogTitle" tabIndex={-1}>
-          <button type="button" className="btn sm ghost" onClick={openChangelog}>
-            <Icon name="sparkles" cls="xs" />
-            {t("about.changelogOpen")}
-          </button>
-          {!pending && <ReleaseNotes />}
+          {(!hosted || hosted.notes.length > 0) && (
+            <button type="button" className="btn sm ghost" onClick={openChangelog}>
+              <Icon name="sparkles" cls="xs" />
+              {t("about.changelogOpen")}
+            </button>
+          )}
+          {!pending && <ReleaseNotes hosted={hosted} />}
         </div>
       </section>
 

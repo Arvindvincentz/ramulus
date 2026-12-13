@@ -20,7 +20,7 @@ import "@ramulus/workbench-ui/styles.css";
 import { applyDevBootParams } from "./dev-boot-params.ts";
 import { createWebAppInstallation } from "./install.ts";
 import { pairedCache } from "./paired-cache.ts";
-import { createWebUpdates } from "./updates.ts";
+import { createWebUpdates, documentRelease } from "./updates.ts";
 import { detectWebRemoteMode, readSavedActiveTarget } from "./web-launch.ts";
 
 const BACKGROUND_SUSPEND_MS = 25_000;
@@ -227,8 +227,10 @@ function startWebWorkbench(
   if (launchIntent) {
     (window as Window & { __ramulusPendingLaunchIntent?: WebLaunchIntent }).__ramulusPendingLaunchIntent = launchIntent;
   }
+  const webRelease = documentRelease();
   const platform = {
     ...webPlatform(),
+    ...(webRelease ? { webRelease } : {}),
     ...(webUpdates ? { webUpdates: webUpdates.updates } : {}),
   };
   if (remoteMode.remote) {

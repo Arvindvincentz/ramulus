@@ -1,6 +1,37 @@
 // @vitest-environment happy-dom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { createWebUpdates } from "./updates.ts";
+import { createWebUpdates, documentRelease } from "./updates.ts";
+
+const hosted = {
+  version: "2026.12.13.1",
+  revision: "a".repeat(40),
+  previous: "b".repeat(40),
+  level: "feature",
+  notes: [{ en: "Review Web updates", "zh-CN": "查看网页版更新" }],
+};
+
+it("reads the installed document without accepting malformed release metadata", () => {
+  const meta = document.createElement("meta");
+  meta.name = "ramulus-web-release";
+  document.head.append(meta);
+  try {
+    for (const value of [
+      null,
+      { ...hosted, revision: "../other" },
+      { ...hosted, notes: [{}] },
+      { ...hosted, level: "silent" },
+    ]) {
+      meta.content = encodeURIComponent(JSON.stringify(value));
+      expect(documentRelease()).toBeUndefined();
+    }
+    meta.content = "%AB";
+    expect(documentRelease()).toBeUndefined();
+    meta.content = encodeURIComponent(JSON.stringify(hosted));
+    expect(documentRelease()).toEqual(hosted);
+  } finally {
+    meta.remove();
+  }
+});
 
 function worker(id: string) {
   const postMessage = vi.fn((data: { type: string }, ports?: MessagePort[]) => {
@@ -46,6 +77,20 @@ describe("Web updates", () => {
     registration.waiting = worker("second");
     registration.dispatchEvent(new Event("updatefound"));
     await vi.waitFor(() => expect(updates.getState().deferred).toBe(false));
+  });
+
+  it("reads hosted notes from the waiting worker without hiding an inconsistent important update", async () => {
+    for (const important of [false, true]) {
+      const next = worker("changed");
+      next.postMessage.mockImplementationOnce((_, ports) =>
+        ports?.[0]?.postMessage({
+          id: "changed",
+          release: { version: hosted.version, important, hosted },
+        }),
+      );
+      const { updates } = await setup(next);
+      expect(updates.getState().release?.hosted).toEqual(important ? undefined : hosted);
+    }
   });
 
   it("rechecks dirty edits when control changes and supports refreshing an already activated tab", async () => {

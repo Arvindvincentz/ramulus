@@ -138,6 +138,10 @@
   background: currentColor;
   flex: none;
 }
+.set-nav-about > .set-nav-dot {
+  margin-inline-start: auto;
+  color: var(--brand-accent);
+}
 .set-nav-badge {
   margin-inline-start: auto;
   display: inline-flex;

@@ -1,7 +1,40 @@
-import type { WebUpdateStatus, WebUpdates } from "@ramulus/workbench-ui";
+import type { HostedWebRelease, WebUpdateStatus, WebUpdates } from "@ramulus/workbench-ui";
 
 const DEFERRED_BUILD = "ramulus.web.deferredUpdate";
 const CHECK_INTERVAL = 12 * 60 * 60 * 1000;
+
+// Keep old, self-hosted and tagged builds working. Never accept a URL from an update.
+function hostedRelease(value: unknown): HostedWebRelease | undefined {
+  const entry = value as Partial<HostedWebRelease> | null;
+  const sha = /^[a-f0-9]{40}$/;
+  if (
+    !entry ||
+    typeof entry.version !== "string" ||
+    !/^\d{4}\.\d{2}\.\d{2}\.[1-9]\d{0,5}$/.test(entry.version) ||
+    typeof entry.revision !== "string" ||
+    !sha.test(entry.revision) ||
+    typeof entry.previous !== "string" ||
+    !sha.test(entry.previous) ||
+    !["quiet", "feature", "important"].includes(entry.level ?? "") ||
+    !Array.isArray(entry.notes) ||
+    entry.notes.length > 50 ||
+    !entry.notes.every((note) =>
+      [note?.en, note?.["zh-CN"]].every((s) => typeof s === "string" && s.trim() && s.length <= 160),
+    )
+  )
+    return undefined;
+  return entry as HostedWebRelease;
+}
+
+export function documentRelease(): HostedWebRelease | undefined {
+  const content = document.querySelector<HTMLMetaElement>('meta[name="ramulus-web-release"]')?.content;
+  if (!content) return undefined;
+  try {
+    return hostedRelease(JSON.parse(decodeURIComponent(content)));
+  } catch {
+    return undefined;
+  }
+}
 
 // Ask the installed worker itself. The server may already be serving a newer release.
 function readBuild(worker: ServiceWorker) {
@@ -12,12 +45,16 @@ function readBuild(worker: ServiceWorker) {
       clearTimeout(timeout);
       channel.port1.close();
       const release = data?.release;
+      const hosted = hostedRelease(release?.hosted);
       resolve({
         id: typeof data?.id === "string" ? data.id : "",
         release: {
           version: typeof release?.version === "string" ? release.version : "",
           summary: typeof release?.summary === "string" ? release.summary.trim().slice(0, 160) : "",
           important: release?.important === true,
+          ...(hosted && hosted.version === release?.version && (hosted.level === "important") === release.important
+            ? { hosted }
+            : {}),
         },
       });
     }

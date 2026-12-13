@@ -42,7 +42,7 @@ The script checks out the tag and compares its commit, version, archive and dire
 
 - **Site and docs**. Run `pnpm build` in a disposable site checkout. Its sync step reads docs, branding and URLs from `RAMULUS_SOURCE_DIR`. Preview before deployment.
 - **Web workbench**. Install frozen dependencies in the staged source checkout. Cloud can check contracts against `RAMULUS_CORE_DIR` and `RAMULUS_WEB_REVISION`, then stage the build using `RAMULUS_WEB_DIST` and `RAMULUS_WEB_SHA256`. The deployer pins the Cloud revision separately, retains the previous assets and tests old tabs, offline startup and updates. Keep betas in preview.
-- **Independent services**. API, Relay, database migrations and store submissions have their own acceptance and recovery steps. Private repositories and deployment credentials stay outside the main build. Retry a failed site or Web deployment from the same tag without republishing Desktop.
+- **Independent services**. API, Relay, database migrations and store submissions have their own acceptance and recovery steps. Private repositories and deployment credentials stay outside the main build. Retry a failed handoff from the same tag without republishing Desktop. For `ramulus.app`, follow the [hosted Web procedure](#hosted-web) and its separate review.
 
 ## Choose the scope
 
@@ -51,6 +51,7 @@ The script checks out the tag and compares its commit, version, archive and dire
 | Preview | [Release Desktop + Web](../../../.github/workflows/release-desktop.yml) on main with `operation=plan` and `channel=beta` or `stable` | Version, SHA and changelog only |
 | Rehearse | `operation=rehearsal` (default) on a branch | Artifacts retained for 14 days using `0.0.0` or `0.0.0-beta.0` |
 | Desktop beta or stable | `operation=candidate` on main with the reviewed channel | Signed candidate, then `desktop-release` approval. Beta stays out of Latest. Stable becomes Latest |
+| Hosted Web | Use the successful upstream Web build and review an isolated preview | Only a human-approved promotion changes `ramulus.app` |
 | Standalone Web | Build and deploy the complete site as described below | Browsers update through a waiting service worker |
 | [Mobile](../../../.github/workflows/release-mobile.yml) | Manual dispatch or `mobile-v*` | Tag builds are unsigned. TestFlight requires a separate manual request and approval |
 | [npm packages](#npm-packages) | Verify platforms, publish immutable `npm-v*` assets, then stage each package | Separate registry approval with 2FA |
@@ -154,6 +155,29 @@ Verify `version`, `files[].url`, byte sizes and Base64 SHA-512 hashes. Run `open
 - The [Desktop updater](../../../apps/desktop/src/main/updater.ts) waits at least one minute after startup. Checks are spaced 12 hours apart on Stable and six hours apart on Beta. Automatic installs on quit. Ask mode waits for confirmation after downloading. Manual disables scheduled checks. A seven-day pause suspends background checks and quit-time installation. Manual checks can still download.
 - Desktop surfaces routine releases after 24 hours of readiness and important releases immediately upon readiness. Importance neither forces a refresh nor wakes disabled checks. Later suppresses that channel, version and importance combination while preserving the installation policy.
 - The [Workbench](../../../packages/workbench-ui/src/shell/UpdateNotice.tsx) shows details in the bottom-right corner. Routine notices can shrink into the toolbar after 20 seconds. Hover, keyboard focus, unsaved files and failed actions prevent automatic collapse. Important notices collapse manually. Phones show notices only on the Workbench list. Settings retains the install or refresh action. Unsaved files block updates through the card.
+
+## Hosted Web
+
+The hosted PWA has an independent release cycle. It can ship without a Desktop tag, npm release, website change, API migration or Relay rollout. For a coordinated release, match the exact public revision across targets and keep their approvals and recovery separate. The existing tagged Desktop build and handoff remain available for distribution.
+
+1. [CI](../../../.github/workflows/ci.yml) builds a remote Web bundle with neutral version, commit and time fields. Only an upstream main push retains `web-candidate-<attempt>` for 14 days. The [receipt](../../../scripts/ci/web.mjs) records the actual revision, run, attempt, shell ID, SHA-256 of the tree and editorial notes. A private consumer must validate the successful main push, its unique `CI gate`, the Web build and the exact artifact. PRs and forks receive no deployment credentials.
+2. Compare the prepared files with the active build after applying the hosting policy. This includes changes from shared packages. A new revision or new notes alone leave production unchanged. Assign a proposed UTC date and sequence (`YYYY.MM.DD.n`) only when preparing a changed build. Freeze both the deployable tree and the previous shell with the combined asset set.
+3. Before promoting, review the source range, version, notes, compatibility results, isolated preview and both digests. Test actual released npm and Desktop Hosts through [pairing, restart, reconnect and revocation](../../../apps/web/ci/check-host.mjs). Verify a two-tab upgrade, an uncached older chunk when available, offline startup and recovery. A maintainer must approve the exact private production job. Promote the reviewed files within 24 hours. A changed production base or preview needs another review.
+4. Serve the previous entry with both asset sets before switching HTML and the worker together. Retain displaced chunks for at least seven days after promotion. Check the public bytes, cache headers, notices and previous assets. For recovery, obtain separate human approval and restore only the active deployment's matching recovery tree. Preserve the last allocated number and all local data.
+
+### Write Web notes
+
+For a visible change, add one file under [apps/web/changes](../../../apps/web/changes) with a stable, unique lowercase slug ending in `.json`. Use one line per language, each at most 160 UTF-16 code units. Keep the file until it has shipped. Use a new slug for a subsequent change. For example
+
+```json
+{
+  "level": "feature",
+  "en": "Review changes before refreshing.",
+  "zh-CN": "刷新前可以查看更新内容。"
+}
+```
+
+Unpublished entries accumulate across main pushes. The highest level wins. A build with no new entry defaults to `quiet`. Quiet updates remain available in Settings with no floating notice. A `feature` update can collapse into the toolbar. An `important` notice stays visible until the user acts. None force a refresh. Settings reads the installed document and waiting worker separately, and links to the corresponding public changes.
 
 ## Standalone Web
 

@@ -22,7 +22,7 @@
 
 终端在流打开后允许输入，按解析器确认的游标恢复。前台积压 131072 个 UTF-16 码元、后台积压 32768 个码元，或积压 512 次写入时，等解析器消化完再继续读。远程浏览器的输入等待当前连接获得控制权。关闭视图时丢弃待发输入，并释放迟到的控制租约。
 
-桌面端和 Web 在右下角弹出更新卡片。手机仅在工作台列表显示。收起后可从顶栏重新展开，选择「稍后」会隐藏本次提醒。设置页集中显示版本、状态、更新说明和更新操作。编辑器有未保存的更改时，卡片会阻止刷新或重启。Web 外壳通过 `WorkbenchPlatform.webUpdates` 提供 Worker 状态和激活操作。详见[发版指南](../../docs/zh-CN/engineering/releases.md)。
+桌面端和 Web 在右下角弹出更新卡片。手机仅在工作台列表显示。收起后可从顶栏重新展开，选择「稍后」会隐藏本次提醒。设置页集中显示版本、状态、更新说明和更新操作。编辑器有未保存的更改时，卡片会阻止刷新或重启。托管 Web 从 `WorkbenchPlatform.webRelease` 读取当前版本和本地化更新亮点，单独展示待更新说明，静默更新仅在设置页显示。Web 外壳通过 `WorkbenchPlatform.webUpdates` 提供 Worker 状态和激活操作。详见[发版指南](../../docs/zh-CN/engineering/releases.md)。
 
 文件与媒体预览（`workbench/FileView.tsx`、`workbench/preview/`、`workbench/rich/`）在 `FileView`、`AttachmentPreviewModal` 与 `PetArtifactPreviewModal` 之间共享统一的单行顶栏槽位与溢出菜单注册表（`workbench/preview/header-slot.tsx`），使所有阅读器与编辑器都仅挂载单一顶栏，避免冗余的二级工具栏与编辑器底部状态栏（以轻量的浮动 `⌃G` 跳转行浮层替代状态栏，将 `Preview`/`Source` 保持为二态切换器，并把 `Split` 及次要操作收拢进 `⋯`）。预览体系通过签名 HTTP Range 票据直接流式播放视频、音频与 PDF（绕过 32 MiB `ResourceCache`），提供带切后台自动暂停的 Ramulus Tier-4 玻璃态音视频播放器以及可直接在聊天中播放音视频/PDF 的附件模态框（`AttachmentPreviewModal`），以混合式 120fps GPU 缩放/平移手势配合静止后清晰原生布局光栅化驱动 `ImageStage`/`ImageLightbox`（限制光栅适配 `<= 100%`），通过共享离屏 `image-decode-cache.ts` + `mediaUrlPool` 预解码、零闪屏双缓冲驻留与方向性 WAAPI 滑动过渡（遵循 `prefers-reduced-motion`）、本地 Host 原始无损直读（`image-policy.ts`）与远程 DPR 缩略图提升观感，在模式切换时保持 `Preview`/`Split`/`Source` 面板常驻挂载，在 Markdown 预览中渲染 Mermaid/KaTeX/Lightbox 图库，并将大体积 CSV/Office 解析卸载至 Web Worker 池，辅以电子表格横向虚拟化与第 0 帧 Lezer 语法高亮。
 

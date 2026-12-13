@@ -333,9 +333,18 @@ export interface WebAppInstallation {
   watchLocalPairing?: () => () => void;
 }
 
+/** Hosted Web builds have their own release sequence, independent of Desktop tags. */
+export interface HostedWebRelease {
+  version: string;
+  revision: string;
+  previous: string;
+  level: "quiet" | "feature" | "important";
+  notes: { en: string; "zh-CN": string }[];
+}
+
 export interface WebUpdateStatus {
   state: "idle" | "checking" | "current" | "checkFailed" | "ready" | "applying" | "applyFailed";
-  release?: { version: string; summary: string; important: boolean };
+  release?: { version: string; summary: string; important: boolean; hosted?: HostedWebRelease };
   deferred?: boolean;
 }
 
@@ -745,6 +754,8 @@ export interface WorkbenchPlatform {
   window?: WindowHints;
   /** Installation of the browser shell on its current origin. */
   webApp?: WebAppInstallation;
+  /** Identity of the currently loaded document, even while another worker is waiting. */
+  webRelease?: HostedWebRelease;
   webUpdates?: WebUpdates;
   /** Optional interactive browser preview mode (used on `ramulus.app` so visitors without a local Host can explore first). */
   demoMode?: {

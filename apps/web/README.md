@@ -2,6 +2,8 @@
 
 [简体中文](README.zh-CN.md) · [Releases and app updates](../../docs/en/engineering/releases.md)
 
+The [hosted Web procedure](../../docs/en/engineering/releases.md#hosted-web) uses a neutral remote CI build. Add bilingual notes in [changes](changes) for visible changes. The installed page reads `ramulus-web-release` from its document. The waiting worker supplies its own metadata, so an older tab keeps its installed version while a newer release is available. Quiet updates remain actionable in Settings. Tagged and self-hosted builds keep their existing version and release links.
+
 The production build writes project licenses, brand terms, third-party notices and dependency and font grants to `dist/legal/`. Preserve this directory when deploying and check that `/legal/dependencies.txt` returns the original text.
 
 A same-origin `/pair#…` launch waits for the cookie exchange before starting observation. It skips saved-target prefetch and previous cache hints. Each pairing link opens a fresh projection and SSE namespace. Only a successful exchange publishes that namespace for future visits. The key contains no pairing code. Remote Relay and conversation views load on demand. The build records extra dependencies for offline installation separately from first-load modules.

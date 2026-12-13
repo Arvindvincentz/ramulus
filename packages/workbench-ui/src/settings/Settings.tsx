@@ -91,10 +91,13 @@ export function Settings() {
   const markPageReady = useCallback((p: PageId) => {
     setReadyPages((prev) => (prev.has(p) ? prev : new Set(prev).add(p)));
   }, []);
-  const [appVersion, setAppVersion] = useState<string>(import.meta.env?.VITE_RAMULUS_RELEASE_VERSION || "0.1.0");
+  const [appVersion, setAppVersion] = useState<string>(
+    api.platform.webRelease?.version || import.meta.env?.VITE_RAMULUS_RELEASE_VERSION || "0.1.0",
+  );
   const [desktopUpdate, setDesktopUpdate] = useState(false);
   const webUpdate = useWebUpdate();
-  const updateAttention = desktopUpdate || !!webUpdate?.release;
+  const updateAttention =
+    desktopUpdate || (!!webUpdate?.release && webUpdate.release.hosted?.level !== "quiet" && !webUpdate.deferred);
 
   useEffect(() => {
     void preloadSettingsCss();
@@ -693,9 +696,13 @@ export function Settings() {
                 <span className="lbl">
                   <span className="t">{pageLabel(aboutDef)}</span>
                 </span>
-                <span className={`set-nav-ver num${updateAttention ? " has-update" : ""}`}>
-                  {updateAttention ? <i className="set-nav-dot" aria-hidden="true" /> : null}v{appVersion}
-                </span>
+                {api.platform.webRelease ? (
+                  updateAttention && <i className="set-nav-dot" role="img" aria-label={t("updater.ready")} />
+                ) : (
+                  <span className={`set-nav-ver num${updateAttention ? " has-update" : ""}`}>
+                    {updateAttention ? <i className="set-nav-dot" aria-hidden="true" /> : null}v{appVersion}
+                  </span>
+                )}
               </button>
             </div>
           ) : null}

@@ -10,6 +10,7 @@ import { I18nProvider } from "../i18n.tsx";
 import { type WorkbenchPlatform, webPlatform } from "../platform.ts";
 import { createShellApi, type ShellApi } from "../shell/api.ts";
 import { ShellContext } from "../shell/context.ts";
+import { UpdateNotice } from "../shell/UpdateNotice.tsx";
 import { createUiStore, UiContext } from "../state/ui-store.ts";
 import { OverlayLayer, OverlayProvider, useOverlays } from "../ui/overlays.tsx";
 import { createWorkbenchActions } from "../workbench/actions.tsx";
@@ -23,7 +24,15 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-function AboutHarness({ locale, platform }: { locale: Locale; platform: WorkbenchPlatform }) {
+function AboutHarness({
+  locale,
+  platform,
+  floating = false,
+}: {
+  locale: Locale;
+  platform: WorkbenchPlatform;
+  floating?: boolean;
+}) {
   const i18n = createI18n(locale);
   const rawClient = createFixtureClient({ latencyMs: 0, script: false });
   const store = createHostStore(rawClient, { reconnectDelayMs: 10 });
@@ -50,7 +59,7 @@ function AboutHarness({ locale, platform }: { locale: Locale; platform: Workbenc
     });
     return (
       <ShellContext.Provider value={api}>
-        <AboutPage />
+        {floating ? <UpdateNotice placement="floating" /> : <AboutPage />}
         <OverlayLayer />
       </ShellContext.Provider>
     );
@@ -70,6 +79,89 @@ function AboutHarness({ locale, platform }: { locale: Locale; platform: Workbenc
 }
 
 describe("AboutPage official cross-links", () => {
+  it("distinguishes installed Web notes from a newer waiting release and links to the source range", () => {
+    const openExternal = vi.fn();
+    const webRelease = {
+      version: "2026.12.12.1",
+      revision: "a".repeat(40),
+      previous: "b".repeat(40),
+      level: "feature" as const,
+      notes: [{ en: "Installed change", "zh-CN": "当前版本的改进" }],
+    };
+    const hosted = {
+      ...webRelease,
+      version: "2026.12.13.1",
+      previous: webRelease.revision,
+      revision: "c".repeat(40),
+      level: "quiet" as const,
+      notes: [{ en: "Pending change", "zh-CN": "新版本的改进" }],
+    };
+    const status = {
+      state: "ready" as const,
+      release: { version: hosted.version, summary: "Pending change", important: false, hosted },
+    };
+    const webUpdates = {
+      getState: () => status,
+      subscribe: () => () => {},
+      check: vi.fn(),
+      defer: vi.fn(),
+      apply: vi.fn(),
+    };
+    render(<AboutHarness locale="zh-CN" platform={{ ...webPlatform(), openExternal, webRelease, webUpdates }} />);
+    expect(screen.getByText("v2026.12.12.1")).toBeTruthy();
+    expect(screen.getByText(/ · aaaaaaaa$/)).toBeTruthy();
+    expect(screen.queryByRole("button", { name: translate(createI18n("zh-CN"), "updater.later") })).toBeNull();
+    expect(screen.getByText("v2026.12.13.1")).toBeTruthy();
+    expect(screen.getByText("新版本的改进")).toBeTruthy();
+    const t = (key: "wb.viewChanges" | "about.changelogOpen") => translate(createI18n("zh-CN"), key);
+    fireEvent.click(screen.getByRole("button", { name: t("wb.viewChanges") }));
+    expect(openExternal).toHaveBeenCalledWith(
+      `https://github.com/ramulus-ai/ramulus/compare/${hosted.previous}...${hosted.revision}`,
+    );
+    fireEvent.click(screen.getByRole("button", { name: t("about.changelogOpen") }));
+    expect(screen.getByText("当前版本的改进")).toBeTruthy();
+  });
+
+  it.each([
+    ["quiet", false, false],
+    ["feature", false, true],
+    ["important", false, true],
+    ["important", true, false],
+  ] as const)("shows the %s floating Web notice when appropriate (deferred %s)", (level, deferred, visible) => {
+    const hosted = {
+      version: "2026.12.13.2",
+      previous: "a".repeat(40),
+      revision: "b".repeat(40),
+      level,
+      notes: [
+        { en: "Changed connection handling", "zh-CN": "改进了连接处理" },
+        { en: "New shortcut", "zh-CN": "新快捷键" },
+      ],
+    };
+    const state = {
+      state: "ready" as const,
+      deferred,
+      release: { version: hosted.version, summary: "", important: level === "important", hosted },
+    };
+    const webUpdates = {
+      getState: () => state,
+      subscribe: () => () => {},
+      check: vi.fn(),
+      defer: vi.fn(),
+      apply: vi.fn(),
+    };
+    render(<AboutHarness locale="en" floating platform={{ ...webPlatform(), webUpdates }} />);
+    expect(!!screen.queryByText(hosted.notes[0]!.en)).toBe(visible);
+    if (!visible) return;
+    expect(document.querySelector(".update-notice")?.hasAttribute("data-important")).toBe(level === "important");
+    const details = screen.getByText("Release notes").closest("details");
+    expect(details?.open).toBe(false);
+    fireEvent.click(screen.getByText("Release notes"));
+    expect(details?.contains(screen.getByText("New shortcut"))).toBe(true);
+    fireEvent.click(screen.getByRole("button", { name: "Refresh now" }));
+    expect(webUpdates.apply).toHaveBeenCalledOnce();
+  });
+
   it("keeps a deferred release actionable and opens the notes for the waiting build", () => {
     const openExternal = vi.fn();
     const apply = vi.fn();

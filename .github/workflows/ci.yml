@@ -83,15 +83,16 @@ jobs:
         with:
           persist-credentials: false
       - uses: ./.github/actions/setup
-      - name: Prepare CI build version
-        if: matrix.client == 'web'
-        run: node apps/desktop/scripts/release-metadata.mjs stamp
-
       - name: Build production bundle
         env:
           NODE_OPTIONS: --max-old-space-size=5120
-          VITE_RAMULUS_WEB_MODE: ${{ matrix.client == 'web' && 'remote' || '' }}
-        run: pnpm --filter @ramulus/${{ matrix.client }} build
+          CLIENT: ${{ matrix.client }}
+        run: |
+          if [[ "$CLIENT" == web ]]; then
+            # The Web receipt carries identity. Keep unchanged runtime bytes comparable across main pushes.
+            export VITE_RAMULUS_WEB_MODE=remote VITE_RAMULUS_BUILD_SHA=dev VITE_RAMULUS_BUILD_TIME=dev
+          fi
+          pnpm --filter "@ramulus/$CLIENT" build
 
       - name: Share the mobile bundle with the selected native jobs
         if: matrix.client == 'mobile' && (fromJSON(needs.check.outputs.plan).ios || fromJSON(needs.check.outputs.plan).android)
@@ -103,9 +104,19 @@ jobs:
           overwrite: true
           retention-days: 1
 
-      - name: Validate site handoff
+      - name: Validate the independent Web bundle and release notes
         if: matrix.client == 'web'
-        run: node scripts/release.mjs bundle "$RUNNER_TEMP/handoff"
+        run: node scripts/ci/web.mjs "$RUNNER_TEMP/web-candidate"
+
+      # A downstream consumer must independently check the completed push and its unique CI gate.
+      - name: Keep the original main Web build
+        if: matrix.client == 'web' && github.repository == 'ramulus-ai/ramulus' && github.event_name == 'push' && github.ref == 'refs/heads/main'
+        uses: actions/upload-artifact@v7
+        with:
+          name: web-candidate-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/web-candidate/
+          if-no-files-found: error
+          retention-days: 14
 
       - name: Verify Electron main and preload self-containment
         if: matrix.client == 'desktop'

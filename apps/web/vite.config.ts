@@ -114,9 +114,10 @@ function shellServiceWorker(): Plugin {
           summary: process.env.RAMULUS_RELEASE_SUMMARY ?? "",
           important: process.env.RAMULUS_RELEASE_IMPORTANT === "true",
         };
+        const manifest = { assets, entry, offline, warm, release, remote: remoteMode };
         const id = createHash("sha256")
           .update(nextSource)
-          .update(JSON.stringify({ assets, entry, offline, warm, release }))
+          .update(JSON.stringify(manifest))
           .update(template)
           .digest("hex")
           .slice(0, 20);
@@ -125,9 +126,7 @@ function shellServiceWorker(): Plugin {
         this.emitFile({
           type: "asset",
           fileName: "sw.js",
-          source: template.replace("/* BUILD_MANIFEST */ null", () =>
-            JSON.stringify({ id, assets, entry, offline, warm, release }),
-          ),
+          source: template.replace("/* BUILD_MANIFEST */ null", () => JSON.stringify({ id, ...manifest })),
         });
       },
     },

@@ -1,10 +1,11 @@
 import { RAMULUS_URLS } from "@ramulus/core";
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
-import { useT } from "../i18n.tsx";
+import { useLocale, useT } from "../i18n.tsx";
 import { Icon } from "../icons.tsx";
-import type { DesktopUpdateStatus, WebUpdateStatus } from "../platform.ts";
+import type { DesktopUpdateStatus, HostedWebRelease, WebUpdateStatus } from "../platform.ts";
 import { openExternalUrl } from "../platform-io.ts";
+import { Disclosure } from "../ui/Disclosure.tsx";
 import { hasAnyDirtyFileSession, useAnyDirtyFileSession } from "../workbench/model/file-sessions.ts";
 import { useShell } from "./context.ts";
 
@@ -16,14 +17,18 @@ export function useWebUpdate() {
   return useSyncExternalStore(updates?.subscribe ?? noSubscription, updates?.getState ?? noStatus, noStatus);
 }
 
-export function ReleaseNotes({ version }: { version?: string }) {
+export function ReleaseNotes({ version, hosted }: { version?: string; hosted?: HostedWebRelease | undefined }) {
   const api = useShell();
   const t = useT();
   const tag = version && /^\d+\.\d+\.\d+(?:-beta\.\d+)?$/.test(version) && !version.startsWith("0.0.0") ? version : "";
-  const url = RAMULUS_URLS.githubReleases + (tag ? `/tag/v${tag}` : "");
+  const url = hosted
+    ? hosted.previous === hosted.revision
+      ? `${RAMULUS_URLS.github}/commit/${hosted.revision}`
+      : `${RAMULUS_URLS.github}/compare/${hosted.previous}...${hosted.revision}`
+    : RAMULUS_URLS.githubReleases + (tag ? `/tag/v${tag}` : "");
   return (
     <button type="button" className="release-notes" onClick={() => openExternalUrl(url, api.platform)}>
-      {t("updater.notes")}
+      {t(hosted ? "wb.viewChanges" : "updater.notes")}
       <Icon name="externalLink" cls="xs" />
     </button>
   );
@@ -43,6 +48,8 @@ export function UpdateNotice({
   const api = useShell();
   const t = useT();
   const web = useWebUpdate();
+  const hosted = web?.release?.hosted;
+  const locale = useLocale().startsWith("zh") ? "zh-CN" : "en";
   const updater = api.platform.desktop?.updater;
   const [notice, setDesktop] = useState<DesktopUpdateStatus | null>(null);
   const [installing, setInstalling] = useState(false);
@@ -78,13 +85,13 @@ export function UpdateNotice({
 
   const desktop = settings ? desktopStatus : notice;
   const ready = desktop?.state === "downloaded" && (settings || desktop.shouldNotify !== false);
-  const visible = ready || (web?.release && (!web.deferred || settings));
+  const visible = ready || (web?.release && (settings || (!web.deferred && hosted?.level !== "quiet")));
   const version = (web?.release?.version || desktop?.availableVersion || "").replace(/^v/i, "");
   const important = web?.release?.important || desktop?.urgency === "important";
-  const summary = web?.release?.summary || desktop?.releaseSummary;
+  const summary = hosted?.notes[0]?.[locale] || web?.release?.summary || desktop?.releaseSummary;
   const busy = installing || web?.state === "applying";
   const failed = installFailed || web?.state === "applyFailed";
-  const canDefer = web ? !web.deferred : desktop?.shouldNotify !== false;
+  const canDefer = web ? !web.deferred && hosted?.level !== "quiet" : desktop?.shouldNotify !== false;
   const title = t(important ? "updater.important" : "updater.ready");
 
   const release = web?.release ?? (ready ? `${desktop.channel}:${version}:${desktop.urgency}` : null);
@@ -177,8 +184,10 @@ export function UpdateNotice({
           <span className="update-mark" aria-hidden="true">
             <Icon name="sparkles" cls="sm" />
           </span>
-          <strong role="status">{title}</strong>
-          {version && !version.startsWith("0.0.0") ? <span className="num">v{version}</span> : null}
+          <span className="update-title">
+            <strong role="status">{title}</strong>
+            {version && !version.startsWith("0.0.0") ? <span className="num">v{version}</span> : null}
+          </span>
           {!settings ? (
             <>
               <button
@@ -208,6 +217,13 @@ export function UpdateNotice({
           ) : null}
         </div>
         {summary ? <p className="update-summary">{summary}</p> : null}
+        {hosted && hosted.notes.length > 1 && (
+          <Disclosure summary={t("updater.notes")}>
+            {hosted.notes.slice(1).map((note) => (
+              <p key={note.en}>{note[locale]}</p>
+            ))}
+          </Disclosure>
+        )}
         <p>{t(web ? "updater.webEffect" : "updater.desktopEffect")}</p>
         {dirty || failed ? (
           <p className="update-warning" role="status">
@@ -216,7 +232,7 @@ export function UpdateNotice({
         ) : null}
       </div>
       <div className="update-actions">
-        <ReleaseNotes version={version} />
+        <ReleaseNotes version={version} hosted={hosted} />
         <div className="update-choices">
           {canDefer ? (
             <button type="button" className="btn ghost" disabled={busy} onClick={later}>

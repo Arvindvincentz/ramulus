@@ -4796,6 +4796,15 @@ html.touch-dragging * {
 .update-heading {
   gap: 8px;
   font-size: var(--text-title);
+  flex-wrap: nowrap;
+}
+.update-title {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  flex-wrap: wrap;
+  gap: 2px 8px;
+  align-items: center;
 }
 .update-heading strong {
   flex: 1 1 auto;
@@ -4827,6 +4836,9 @@ html.touch-dragging * {
 .update-copy .update-summary {
   color: var(--text);
   font-weight: 500;
+}
+.update-copy .rm-disc {
+  margin-top: 6px;
 }
 .update-copy .update-warning {
   color: var(--status-error);

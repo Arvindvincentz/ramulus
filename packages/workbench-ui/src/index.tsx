@@ -39,6 +39,7 @@ export {
   type DetectedLocalBrowser,
   type ForwardedShortcutEvent,
   type FullscreenControl,
+  type HostedWebRelease,
   type LocalNetworkTestResult,
   type PlatformKind,
   type ResolvedWindowAppearance,
