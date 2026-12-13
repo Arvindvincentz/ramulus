@@ -1433,6 +1433,8 @@ export const Shell = memo(function Shell({ synthetic, settings }: ShellProps) {
       beginShellSwipe("touch", touch.identifier, touch.clientX, touch.clientY, e.timeStamp, e.target);
     }
     if (swipeRef.current?.source !== "touch") return;
+    removeTouchMove.current?.();
+    removeTouchMove.current = null;
     const el = e.currentTarget;
     const contacts = watchSingleTouch(abortAnySwipe);
     const onMove = (event: TouchEvent) => {

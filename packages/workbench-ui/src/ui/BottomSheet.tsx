@@ -18,6 +18,7 @@ import {
 import { useOptionalT } from "../i18n.tsx";
 import { getKeyboardState, isEditableElement, subscribeKeyboard } from "../shell/keyboard.ts";
 import { isKeyboardAnimating, subscribeKeyboardAnimating } from "../shell/keyboard-anim-state.ts";
+import { isTouchDragging } from "../shell/touch-drag.ts";
 import { prefersReducedMotion } from "../workbench/use-smooth-stream.ts";
 import { watchSingleTouch } from "./single-touch.ts";
 import { usePresence } from "./use-presence.ts";
@@ -83,8 +84,14 @@ function eventTimestamp(e: RPointerEvent): number {
   return e.timeStamp && e.timeStamp > 0 ? e.timeStamp : performance.now();
 }
 
+function toElement(target: EventTarget | null): Element | null {
+  if (target instanceof Element) return target;
+  if (target instanceof Node) return target.parentElement;
+  return null;
+}
+
 function hasScrolledInnerContainer(target: EventTarget | null, boundary: HTMLElement): boolean {
-  let node = target instanceof HTMLElement ? target : null;
+  let node = toElement(target);
   while (node && node !== boundary) {
     if (node.scrollTop > 0) return true;
     node = node.parentElement;
@@ -516,41 +523,85 @@ export function BottomSheet({
         return;
       }
       if (e.pointerType === "mouse" && e.button !== 0) return;
+      if (isTouchDragging()) return;
       cancelSheetAnims();
-      const target = e.target as Element | null;
+      const target = toElement(e.target);
       if (source === "head" && target?.closest("button, a, input, textarea, select, [role='tab']")) {
         return;
       }
       if (source === "body") {
         if (
           target?.closest(
-            "input, textarea, select, [contenteditable], [data-gesture-lock], .ptr-root, .swipe-row, .xterm",
+            'input, textarea, select, [contenteditable], [data-gesture-lock], [data-drag-armed="true"], .ptr-root, .swipe-row, .xterm',
           )
         )
           return;
         const bodyEl = bodyRef.current;
         if (!bodyEl || hasScrolledInnerContainer(e.target, bodyEl)) return;
       }
-      if (e.pointerType === "touch") {
+      if (e.pointerType === "touch" || source === "body") {
         const guard = watchSingleTouch(resetDrag);
         contacts.current = guard;
-        // Keep a downward body handoff alive when Chromium would otherwise cancel
-        // its pointer stream. Horizontal gestures and normal scrolling stay native.
         if (source === "body") {
           const body: HTMLElement = e.currentTarget;
-          body.addEventListener(
-            "touchmove",
-            (event) => {
-              const point = event.touches[0];
-              const drag = dragRef.current;
-              if (!drag || !point || event.touches.length !== 1) return;
-              const dy = point.clientY - drag.startY;
-              if (event.cancelable && (drag.engaged || (dy > 8 && dy > Math.abs(point.clientX - drag.startX) * 1.2))) {
-                event.preventDefault();
-              }
-            },
-            { passive: false, signal: guard.signal },
-          );
+          const { signal } = guard;
+          const cancelIfUnengaged = () => {
+            if (dragRef.current && !dragRef.current.engaged) resetDrag();
+          };
+          // Yield immediately the moment any inner container or the body itself starts scrolling.
+          body.addEventListener("scroll", cancelIfUnengaged, { capture: true, passive: true, signal });
+          // Clean up if an unengaged pointer (which holds no pointer capture) finishes outside `.rsheet-body`.
+          const finishUnengaged = (ev: PointerEvent) => {
+            const drag = dragRef.current;
+            if (drag && !drag.engaged && drag.pointerId === ev.pointerId) resetDrag();
+          };
+          window.addEventListener("pointerup", finishUnengaged, { passive: true, signal });
+          window.addEventListener("pointercancel", finishUnengaged, { passive: true, signal });
+          // Keep a downward body handoff alive when Chromium would otherwise cancel
+          // its pointer stream. Horizontal gestures and normal scrolling stay native.
+          if (e.pointerType === "touch") {
+            window.addEventListener(
+              "touchend",
+              (event) => {
+                if (event.touches.length === 0) cancelIfUnengaged();
+              },
+              { passive: true, signal },
+            );
+            window.addEventListener("touchcancel", cancelIfUnengaged, { passive: true, signal });
+            body.addEventListener(
+              "touchmove",
+              (event) => {
+                const point = event.touches[0];
+                const drag = dragRef.current;
+                if (!drag || !point || event.touches.length !== 1) return;
+                if (!drag.engaged) {
+                  if (
+                    !event.cancelable ||
+                    isTouchDragging() ||
+                    toElement(event.target)?.closest('[data-drag-armed="true"]') ||
+                    hasScrolledInnerContainer(event.target, body)
+                  ) {
+                    resetDrag();
+                    return;
+                  }
+                  const dx = point.clientX - drag.startX;
+                  const dy = point.clientY - drag.startY;
+                  if (dy < -6 || (Math.abs(dx) > 10 && Math.abs(dx) > Math.abs(dy))) {
+                    resetDrag();
+                    return;
+                  }
+                  if (dy > 8 && dy > Math.abs(dx) * 1.2) {
+                    event.preventDefault();
+                  }
+                  return;
+                }
+                if (event.cancelable) {
+                  event.preventDefault();
+                }
+              },
+              { passive: false, signal },
+            );
+          }
         }
       }
       const engaged = source !== "body";
@@ -590,7 +641,12 @@ export function BottomSheet({
       if (!d.engaged) {
         // Pending scroll-top handoff from `.rsheet-body`
         const bodyEl = bodyRef.current;
-        if (!bodyEl || hasScrolledInnerContainer(e.target, bodyEl)) {
+        if (
+          !bodyEl ||
+          isTouchDragging() ||
+          toElement(e.target)?.closest('[data-drag-armed="true"]') ||
+          hasScrolledInnerContainer(e.target, bodyEl)
+        ) {
           resetDrag();
           return;
         }
@@ -864,6 +920,10 @@ export function BottomSheet({
     (e: RPointerEvent<HTMLElement>) => {
       const d = dragRef.current;
       if (!d || d.pointerId !== e.pointerId) return;
+      if (!d.engaged || !d.moved) {
+        resetDrag();
+        return;
+      }
       const fromTransform = sheetRef.current?.style.transform || restingTransform;
       const fromScrimOpacity = scrimRef.current?.style.opacity;
       const rawDy = (e.clientY - d.startY) / d.zoom;

@@ -89,8 +89,24 @@ describe("Workbench horizontal navigation", () => {
     try {
       expect(ownsHorizontalScroll(child, zone, false)).toBe(true);
       expect(ownsHorizontalScroll(child, zone, true)).toBe(false);
+      // Vertical-only conversation scrollers (`overflow-x: hidden; overflow-y: auto`) never hijack horizontal swipes
+      scroller.style.overflowX = "hidden";
+      scroller.style.overflowY = "auto";
+      expect(ownsHorizontalScroll(child, zone, false)).toBe(false);
     } finally {
       zone.remove();
     }
+
+    // Vertical BottomSheets (including MobileInspectorSheet) own touch gestures locally; only their scrim dismisses horizontally
+    const sheet = document.createElement("div");
+    sheet.className = "rsheet mob-insp-sheet is-on";
+    const sheetBody = document.createElement("div");
+    sheetBody.className = "rsheet-body";
+    sheet.append(sheetBody);
+    expect(swipeStart(sheetBody)).toBeNull();
+
+    const scrim = document.createElement("button");
+    scrim.className = "rsheet-scrim is-on";
+    expect(swipeStart(scrim)).toBe("scrim");
   });
 });

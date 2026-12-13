@@ -470,6 +470,9 @@
 .app[data-tier="mobile"][data-mob-top-floating="true"] :is(.conv, .mob-create-stage) .scroll-stage > .scroll {
   scroll-padding-top: calc(var(--mob-top-h) + var(--sat-eff) + 10px);
 }
+.app[data-tier="mobile"] :is(.conv, .mob-create-stage) .col {
+  padding-inline: calc(12px + var(--sal)) calc(12px + var(--sar));
+}
 .app[data-tier="mobile"][data-mob-top-floating="true"] :is(.conv, .mob-create-stage) .col {
   padding-top: calc(var(--mob-top-h) + var(--sat-eff) + 14px);
 }
@@ -1110,7 +1113,9 @@
 
 .mob-hub-scroll {
   flex: 1;
+  min-width: 0;
   min-height: 0;
+  overflow-x: hidden;
   overflow-y: auto;
   overscroll-behavior: contain;
   padding: calc(var(--mob-top-h) + var(--sat-eff) + 6px) calc(14px + var(--sar))
@@ -2135,7 +2140,9 @@
 
 .mob-create-scroll {
   flex: 1;
+  min-width: 0;
   min-height: 0;
+  overflow-x: hidden;
   overflow-y: auto;
   overscroll-behavior: contain;
   padding: 12px calc(16px + var(--sar)) 10px calc(16px + var(--sal));
@@ -3522,6 +3529,7 @@
   background: color-mix(in srgb, var(--text) 6%, transparent);
   border: 1px solid color-mix(in srgb, var(--border) 55%, transparent);
   overflow-x: auto;
+  touch-action: pan-x;
   scrollbar-width: none;
 }
 
@@ -3591,6 +3599,22 @@
   opacity: 0.78;
 }
 
+/* Give the Mobile Inspector body a bounded flex height matching the visible on-screen
+   portion of the sheet (subtracting --rsheet-hidden-y in half detent) so each tab owns
+   one dedicated vertical scroll container (.ftree, .ctree, .sess-panel, .struct-scroll,
+   .pet-activity, or .mob-insp-body for Spec/Plans) instead of nesting scrollers inside
+   .rsheet-body. */
+.mob-insp-sheet > .rsheet-body {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  padding: 6px 6px calc(max(6px, var(--sheet-bottom-r, 28px) * 0.25) + var(--rsheet-hidden-y, 0px)) 6px;
+}
+
+:root[data-corner-fit="off"] .mob-insp-sheet > .rsheet-body {
+  padding: 6px calc(6px + var(--sar)) calc(var(--rsheet-hidden-y, 0px)) calc(6px + var(--sal));
+}
+
 .mob-insp-body {
   flex: 1;
   min-height: 0;
@@ -3598,11 +3622,24 @@
   flex-direction: column;
   gap: 8px;
   padding: 0;
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior-y: contain;
+  -webkit-overflow-scrolling: touch;
 }
 
-/* Let the sheet body scroll when the Inspector tree has no scroll range of its own. */
-.mob-insp-body .ftree {
-  overscroll-behavior-y: auto;
+.mob-insp-body:has(> .rb-wb) {
+  overflow: hidden;
+}
+
+.mob-insp-body:not(:has(> .rb-wb)) > .rb-pane-stack {
+  flex: none;
+  overflow: visible;
+}
+
+.mob-insp-body > .coach-hint {
+  flex: none;
+  margin: 0 8px;
 }
 
 /* ── Mobile Open-Tabs Sheet Rows ─────────────────────────────────────────── */
@@ -4440,6 +4477,7 @@
   flex: 1 1 auto;
   min-height: 0;
   max-height: none;
+  overflow-x: hidden;
   overflow-y: auto;
   overscroll-behavior: contain;
   scroll-padding-bottom: 10px;
@@ -4730,6 +4768,15 @@
 
 /* Short phone landscape: tighten top bar, slim horizontal bottom nav, responsive multi-column grids */
 @media (max-height: 500px) {
+  .mob-insp-sheet > .rsheet-body {
+    overflow-y: auto;
+  }
+  .mob-insp-sheet .mob-insp-body {
+    flex: 1 0 auto;
+  }
+  .mob-insp-sheet .ftree {
+    min-height: 132px;
+  }
   .app[data-tier="mobile"] {
     --mob-top-h: 44px;
     --mob-bnav-h: 42px;

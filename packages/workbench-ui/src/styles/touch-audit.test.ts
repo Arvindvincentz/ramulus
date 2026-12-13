@@ -295,4 +295,20 @@ describe("Phase 2 touch CSS guard & hover isolation audit", () => {
     expect(touchCss).toContain(".sbb[data-tree] .row > .row-pill > .hov > .hov-in");
     expect(sidebarCss).toContain(".sbb[data-tree] .ws-wt-owner-dot::after");
   });
+
+  it("keeps MobileInspectorSheet bounded to one dedicated scroll container per tab", () => {
+    const mobileCss = readFileSync(resolve(SRC_ROOT, "styles/mobile.css"), "utf8");
+    const inspectorBodyCss = readFileSync(resolve(SRC_ROOT, "workbench/inspector-body.css"), "utf8");
+    const sessionsCss = readFileSync(resolve(SRC_ROOT, "workbench/sessions-panel.css"), "utf8");
+
+    expect(mobileCss).toMatch(
+      /\.mob-insp-sheet\s*>\s*\.rsheet-body\s*\{[^}]*display:\s*flex;[^}]*flex-direction:\s*column;[^}]*overflow:\s*hidden;/,
+    );
+    expect(mobileCss).toContain("var(--rsheet-hidden-y, 0px)");
+    expect(mobileCss).toContain(".mob-insp-body:has(> .rb-wb)");
+    expect(mobileCss).toContain(".mob-insp-body:not(:has(> .rb-wb)) > .rb-pane-stack");
+    expect(mobileCss).not.toContain(".mob-insp-body .ftree {\n  overscroll-behavior-y: auto;");
+    expect(inspectorBodyCss).toMatch(/\.rb-wb\s+\.struct-scroll\s*\{[^}]*flex:\s*1;[^}]*min-height:\s*0;/);
+    expect(sessionsCss).toMatch(/\.sess-panel\s*\{[^}]*flex:\s*1;[^}]*min-height:\s*0;/);
+  });
 });

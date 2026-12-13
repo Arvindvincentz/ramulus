@@ -62,11 +62,11 @@ export function swipeStart(target: Element): SwipeContext["start"] | null {
   if (target.closest(".drawer-scrim, .rsheet-scrim")) return "scrim";
   if (
     target.closest(
-      "input, textarea, select, button, a, label, summary, [role=button], [role=slider], [role=tab], [contenteditable]:not([contenteditable=false]), .dock, .xterm, .cm-editor, pre, code, table, canvas, video, audio, iframe, .swipe-row, .rsheet-grab, .rsheet-head, [data-computer-swipe-lock=true], [data-swipe-ignore=true], [data-drag-armed=true], [data-gesture-lock=horizontal], [data-gesture-lock=all], .resizer, .divider",
+      "input, textarea, select, button, a, label, summary, [role=button], [role=slider], [role=tab], [contenteditable]:not([contenteditable=false]), .dock, .xterm, .cm-editor, pre, code, table, canvas, video, audio, iframe, .swipe-row, .rsheet, [data-computer-swipe-lock=true], [data-swipe-ignore=true], [data-drag-armed=true], [data-gesture-lock=horizontal], [data-gesture-lock=all], .resizer, .divider",
     )
   )
     return null;
-  if (target.closest(".rb, .mob-insp-sheet")) return "right";
+  if (target.closest(".rb")) return "right";
   if (target.closest(".sb")) return "left";
   if (target.closest("[data-shell-swipe=reading]")) return "reading";
   return target.closest(".stage") ? "stage" : "other";

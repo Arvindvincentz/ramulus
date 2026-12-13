@@ -146,8 +146,14 @@ function prefersReducedMotion(): boolean {
   return typeof window !== "undefined" && !!window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
 }
 
+function toElement(target: EventTarget | null): Element | null {
+  if (target instanceof Element) return target;
+  if (target instanceof Node) return target.parentElement;
+  return null;
+}
+
 function hasScrolledInnerContainer(target: EventTarget | null, boundary: HTMLElement): boolean {
-  let node = target instanceof HTMLElement ? target : null;
+  let node = toElement(target);
   while (node && node !== boundary) {
     if (node.scrollTop > 0) return true;
     node = node.parentElement;
@@ -1059,7 +1065,7 @@ const Dialog = memo(function Dialog({
       return;
     }
     if (e.pointerType === "mouse" && e.button !== 0) return;
-    const target = e.target as Element | null;
+    const target = toElement(e.target);
     if (source !== "body" && target?.closest("button, a, input, select, textarea")) return;
     if (source === "body") {
       if (
@@ -1073,7 +1079,7 @@ const Dialog = memo(function Dialog({
       if (!bodyEl || hasScrolledInnerContainer(e.target, bodyEl)) return;
     }
     cancelDialogAnims();
-    if (e.pointerType === "touch") {
+    if (e.pointerType === "touch" || source === "body") {
       const guard = watchSingleTouch(() => {
         const cur = dragRef.current;
         resetDrag(Boolean(cur?.moved), cur?.effDy ?? 0, veil.current?.style.opacity);
@@ -1081,19 +1087,55 @@ const Dialog = memo(function Dialog({
       contactsRef.current = guard;
       if (source === "body") {
         const bodyTarget: HTMLElement = e.currentTarget;
-        bodyTarget.addEventListener(
-          "touchmove",
-          (event) => {
-            const point = event.touches[0];
-            const drag = dragRef.current;
-            if (!drag || !point || event.touches.length !== 1) return;
-            const dy = point.clientY - drag.startY;
-            if (event.cancelable && (drag.engaged || (dy > 8 && dy > Math.abs(point.clientX - drag.startX) * 1.2))) {
-              event.preventDefault();
-            }
-          },
-          { passive: false, signal: guard.signal },
-        );
+        const { signal } = guard;
+        const cancelIfUnengaged = () => {
+          if (dragRef.current && !dragRef.current.engaged) resetDrag(false);
+        };
+        bodyTarget.addEventListener("scroll", cancelIfUnengaged, { capture: true, passive: true, signal });
+        const finishUnengaged = (ev: PointerEvent) => {
+          const drag = dragRef.current;
+          if (drag && !drag.engaged && drag.pointerId === ev.pointerId) resetDrag(false);
+        };
+        window.addEventListener("pointerup", finishUnengaged, { passive: true, signal });
+        window.addEventListener("pointercancel", finishUnengaged, { passive: true, signal });
+        if (e.pointerType === "touch") {
+          window.addEventListener(
+            "touchend",
+            (event) => {
+              if (event.touches.length === 0) cancelIfUnengaged();
+            },
+            { passive: true, signal },
+          );
+          window.addEventListener("touchcancel", cancelIfUnengaged, { passive: true, signal });
+          bodyTarget.addEventListener(
+            "touchmove",
+            (event) => {
+              const point = event.touches[0];
+              const drag = dragRef.current;
+              if (!drag || !point || event.touches.length !== 1) return;
+              if (!drag.engaged) {
+                if (!event.cancelable || hasScrolledInnerContainer(event.target, bodyTarget)) {
+                  resetDrag(false);
+                  return;
+                }
+                const dx = point.clientX - drag.startX;
+                const dy = point.clientY - drag.startY;
+                if (dy < -6 || (Math.abs(dx) > 10 && Math.abs(dx) > Math.abs(dy))) {
+                  resetDrag(false);
+                  return;
+                }
+                if (dy > 8 && dy > Math.abs(dx) * 1.2) {
+                  event.preventDefault();
+                }
+                return;
+              }
+              if (event.cancelable) {
+                event.preventDefault();
+              }
+            },
+            { passive: false, signal },
+          );
+        }
       }
     }
     const engaged = source !== "body";

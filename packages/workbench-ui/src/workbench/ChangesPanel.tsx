@@ -394,7 +394,8 @@ export const ChangesPanel = memo(function ChangesPanel({
   );
   const activeTab: PanelTab = useUi((s) => s.changeTab[ws] ?? "changes");
   const density = useUi((s) => s.prefs.typography.density);
-  const rowHeight = density === "compact" ? 29 : density === "comfortable" ? 37 : 33;
+  const baseRowHeight = density === "compact" ? 29 : density === "comfortable" ? 37 : 33;
+  const rowHeight = pullEnabled ? Math.max(baseRowHeight, 46) : baseRowHeight;
   const commitDraftKey = `commit:${ws}`;
   const commitDraft = useUi((s) => s.drafts[commitDraftKey] ?? "");
   const folderPrefix = `changes:${ws}:`;
@@ -1608,11 +1609,34 @@ const ChangeTreeList = memo(function ChangeTreeList({
     scrollMargin,
     enabled: activeVirtualize,
   });
+  const savedScrollTopRef = useRef(0);
+  const lastTotalSizeRef = useRef(0);
+  const prevVisibleRef = useRef(visible);
+  const liveTotalSize = virtualizer.getTotalSize();
+  if (visible && liveTotalSize > 0) lastTotalSizeRef.current = liveTotalSize;
+  const virtualTotalSize = visible ? liveTotalSize || lastTotalSizeRef.current : lastTotalSizeRef.current;
+
+  useEffect(() => {
+    const el = scrollRef.current;
+    if (!el || !visible) return;
+    const onScroll = () => {
+      savedScrollTopRef.current = el.scrollTop;
+    };
+    el.addEventListener("scroll", onScroll, { passive: true });
+    return () => el.removeEventListener("scroll", onScroll);
+  }, [scrollRef, visible]);
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: re-measure virtualized rows synchronously before paint on reveal or density change
   useLayoutEffect(() => {
-    if (activeVirtualize) virtualizer.measure();
-  }, [activeVirtualize, rowHeight, virtualizer]);
+    const wasVisible = prevVisibleRef.current;
+    prevVisibleRef.current = visible;
+    if (activeVirtualize) {
+      virtualizer.measure();
+      if (!wasVisible && scrollRef.current && savedScrollTopRef.current > 0) {
+        scrollRef.current.scrollTop = savedScrollTopRef.current;
+      }
+    }
+  }, [activeVirtualize, rowHeight, scrollRef, virtualizer, visible]);
 
   const lastScrolledPathRef = useRef<string | null>(null);
   const itemsRef = useRef(items);
@@ -1679,7 +1703,7 @@ const ChangeTreeList = memo(function ChangeTreeList({
   }
 
   return (
-    <div ref={listRef} className="ftree-virt" style={{ height: virtualizer.getTotalSize(), position: "relative" }}>
+    <div ref={listRef} className="ftree-virt" style={{ height: virtualTotalSize, position: "relative" }}>
       {virtualizer.getVirtualItems().map((vRow) => {
         const item = items[vRow.index];
         if (!item) return null;

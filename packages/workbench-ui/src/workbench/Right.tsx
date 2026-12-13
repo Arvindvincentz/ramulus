@@ -864,6 +864,8 @@ export const FilesPanel = memo(function FilesPanel({
       setDirLimits({});
       setMenuRowPath(null);
       setRecheckingHost(false);
+      savedScrollTopRef.current = 0;
+      lastTotalSizeRef.current = 0;
       if (scrollRef.current) scrollRef.current.scrollTop = 0;
     }
     for (const ctrl of controllersRef.current.values()) ctrl.abort();
@@ -1311,7 +1313,8 @@ export const FilesPanel = memo(function FilesPanel({
   }, [activeFilePath, dirLimits, dirPrefix, dirs, needle, open]);
 
   const density = useUi((s) => s.prefs.typography.density);
-  const rowHeight = density === "compact" ? 29 : density === "comfortable" ? 37 : 33;
+  const baseRowHeight = density === "compact" ? 29 : density === "comfortable" ? 37 : 33;
+  const rowHeight = pullEnabled ? Math.max(baseRowHeight, 46) : baseRowHeight;
   const shouldVirtualizeSearch = Boolean(needle) && searchMatches.length > LIST_VIRTUALIZE_THRESHOLD;
   const shouldVirtualizeTree = !needle && flatTreeItems.length > LIST_VIRTUALIZE_THRESHOLD;
   const shouldVirtualize = shouldVirtualizeSearch || shouldVirtualizeTree;
@@ -1322,10 +1325,34 @@ export const FilesPanel = memo(function FilesPanel({
     overscan: 12,
     enabled: shouldVirtualize && visible,
   });
+  const savedScrollTopRef = useRef(0);
+  const lastTotalSizeRef = useRef(0);
+  const prevVisibleRef = useRef(visible);
+  const liveTotalSize = listVirtualizer.getTotalSize();
+  if (visible && liveTotalSize > 0) lastTotalSizeRef.current = liveTotalSize;
+  const virtualTotalSize = visible ? liveTotalSize || lastTotalSizeRef.current : lastTotalSizeRef.current;
+
+  // biome-ignore lint/correctness/useExhaustiveDependencies: re-bind scroll listener if PullToRefresh toggles its wrapper element
+  useEffect(() => {
+    const el = scrollRef.current;
+    if (!el || !visible) return;
+    const onScroll = () => {
+      savedScrollTopRef.current = el.scrollTop;
+    };
+    el.addEventListener("scroll", onScroll, { passive: true });
+    return () => el.removeEventListener("scroll", onScroll);
+  }, [visible, pullEnabled]);
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: re-measure virtualized rows synchronously before paint on reveal or density change
   useLayoutEffect(() => {
-    if (shouldVirtualize && visible) listVirtualizer.measure();
+    const wasVisible = prevVisibleRef.current;
+    prevVisibleRef.current = visible;
+    if (shouldVirtualize && visible) {
+      listVirtualizer.measure();
+      if (!wasVisible && scrollRef.current && savedScrollTopRef.current > 0) {
+        scrollRef.current.scrollTop = savedScrollTopRef.current;
+      }
+    }
   }, [listVirtualizer, rowHeight, shouldVirtualize, visible]);
 
   const visibleTreeCount = useMemo(
@@ -1576,7 +1603,7 @@ export const FilesPanel = memo(function FilesPanel({
           {needle ? (
             searchMatches.length > 0 ? (
               shouldVirtualizeSearch ? (
-                <div className="ftree-virt" style={{ height: listVirtualizer.getTotalSize(), position: "relative" }}>
+                <div className="ftree-virt" style={{ height: virtualTotalSize, position: "relative" }}>
                   {listVirtualizer.getVirtualItems().map((vRow) => {
                     const file = searchMatches[vRow.index];
                     if (!file) return null;
@@ -1666,7 +1693,7 @@ export const FilesPanel = memo(function FilesPanel({
             )
           ) : hasTreeContent ? (
             shouldVirtualizeTree ? (
-              <div className="ftree-virt" style={{ height: listVirtualizer.getTotalSize(), position: "relative" }}>
+              <div className="ftree-virt" style={{ height: virtualTotalSize, position: "relative" }}>
                 {listVirtualizer.getVirtualItems().map((vRow) => {
                   const item = flatTreeItems[vRow.index];
                   if (!item) return null;

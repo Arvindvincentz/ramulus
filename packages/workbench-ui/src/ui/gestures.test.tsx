@@ -532,6 +532,67 @@ describe("BottomSheet", () => {
 
     delete sheet.dataset.kbGlide;
   });
+
+  it("yields to inner scrollable containers on SVG targets, native scroll cancel, mid-gesture scroll, and external release", () => {
+    const onClose = vi.fn();
+    render(
+      <BottomSheet open onClose={onClose} ariaLabel="Inspector" detents={["half", "full"]} initialDetent="full">
+        <div className="inner-scroller" data-testid="inner-scroller">
+          <svg data-testid="row-svg" viewBox="0 0 16 16" aria-hidden="true">
+            <path data-testid="row-path" d="M0 0h16v16H0z" />
+          </svg>
+        </div>
+      </BottomSheet>,
+    );
+
+    const sheet = screen.getByRole("dialog", { name: "Inspector" });
+    const body = document.querySelector<HTMLElement>(".rsheet-body")!;
+    const inner = screen.getByTestId("inner-scroller");
+    const svgPath = screen.getByTestId("row-path");
+
+    // 1. Touching an SVG <path> inside a scrolled inner container MUST NOT engage drag or preventDefault touchmove
+    Object.defineProperty(body, "scrollTop", { value: 0, writable: true, configurable: true });
+    Object.defineProperty(inner, "scrollTop", { value: 180, writable: true, configurable: true });
+    fireEvent.pointerDown(svgPath, pointerInit({ pointerId: 31, clientX: 120, clientY: 300 }));
+    const tmScrolled = new Event("touchmove", { bubbles: true, cancelable: true }) as TouchEvent;
+    Object.defineProperty(tmScrolled, "touches", { value: [{ identifier: 31, clientX: 120, clientY: 340 }] });
+    const notPreventedScrolled = svgPath.dispatchEvent(tmScrolled);
+    fireEvent.pointerMove(svgPath, pointerInit({ pointerId: 31, clientX: 120, clientY: 380 }));
+    expect(notPreventedScrolled).toBe(true);
+    expect(sheet.getAttribute("data-dragging")).toBeNull();
+    fireEvent.pointerUp(svgPath, pointerInit({ pointerId: 31, clientX: 120, clientY: 380 }));
+
+    // 2. Native scroll takeover (pointercancel while unengaged at scrollTop=0) MUST NOT flash data-sheet-animating or call animate()
+    Object.defineProperty(inner, "scrollTop", { value: 0, writable: true, configurable: true });
+    const animateSpy = vi.fn(() => ({ cancel: vi.fn(), onfinish: null, oncancel: null }));
+    Object.defineProperty(sheet, "animate", { value: animateSpy, configurable: true });
+    Object.defineProperty(sheet, "offsetHeight", { value: 760, configurable: true });
+    fireEvent.pointerDown(inner, pointerInit({ pointerId: 32, clientX: 120, clientY: 500 }));
+    fireEvent.pointerCancel(inner, pointerInit({ pointerId: 32, clientX: 120, clientY: 460 }));
+    expect(sheet.dataset.sheetAnimating).toBeUndefined();
+    expect(animateSpy).not.toHaveBeenCalled();
+
+    // 3. Starting at scrollTop=0, scrolling inner container mid-gesture, then reversing downward MUST yield without preventDefault
+    fireEvent.pointerDown(inner, pointerInit({ pointerId: 33, clientX: 120, clientY: 400 }));
+    Object.defineProperty(inner, "scrollTop", { value: 36, writable: true, configurable: true });
+    fireEvent.scroll(inner);
+    const tmAfterScroll = new Event("touchmove", { bubbles: true, cancelable: true }) as TouchEvent;
+    Object.defineProperty(tmAfterScroll, "touches", { value: [{ identifier: 33, clientX: 120, clientY: 440 }] });
+    const notPreventedAfterScroll = inner.dispatchEvent(tmAfterScroll);
+    fireEvent.pointerMove(inner, pointerInit({ pointerId: 33, clientX: 120, clientY: 460 }));
+    expect(notPreventedAfterScroll).toBe(true);
+    expect(sheet.getAttribute("data-dragging")).toBeNull();
+    fireEvent.pointerUp(inner, pointerInit({ pointerId: 33, clientX: 120, clientY: 460 }));
+
+    // 4. Releasing an unengaged body touch outside .rsheet-body cleans up the pending touchmove listener
+    Object.defineProperty(inner, "scrollTop", { value: 0, writable: true, configurable: true });
+    fireEvent.pointerDown(inner, pointerInit({ pointerId: 34, clientX: 120, clientY: 200 }));
+    fireEvent.pointerUp(window, pointerInit({ pointerId: 34, clientX: 120, clientY: 198 }));
+    const tmAfterExternalUp = new Event("touchmove", { bubbles: true, cancelable: true }) as TouchEvent;
+    Object.defineProperty(tmAfterExternalUp, "touches", { value: [{ identifier: 35, clientX: 120, clientY: 360 }] });
+    expect(inner.dispatchEvent(tmAfterExternalUp)).toBe(true);
+    expect(onClose).not.toHaveBeenCalled();
+  });
 });
 
 // ── 2. useLongPress ──────────────────────────────────────────────────────────
@@ -1004,6 +1065,58 @@ describe("PullToRefresh", () => {
       await Promise.resolve();
     });
     expect(root.getAttribute("data-ptr-state")).toBe("idle");
+  });
+
+  it("never hijacks scroll-up on SVG descendants, scrolled ancestor sheet bodies, or after scroll starts", () => {
+    const onRefresh = vi.fn();
+    render(
+      <BottomSheet open ariaLabel="Files" onClose={() => {}}>
+        <PullToRefresh onRefresh={onRefresh}>
+          <div className="ptr-row">
+            <svg viewBox="0 0 16 16" aria-hidden="true">
+              <path data-testid="ptr-svg-path" d="M0 0h16v16H0z" />
+            </svg>
+          </div>
+        </PullToRefresh>
+      </BottomSheet>,
+    );
+
+    const sheetBody = document.querySelector<HTMLElement>(".rsheet-body")!;
+    const root = document.querySelector<HTMLElement>(".ptr-root")!;
+    const svgPath = screen.getByTestId("ptr-svg-path");
+
+    // 1. Scrolled ancestor (.rsheet-body) while .ptr-root.scrollTop === 0 MUST NOT hijack scroll-up
+    Object.defineProperty(sheetBody, "scrollTop", { value: 240, writable: true, configurable: true });
+    Object.defineProperty(root, "scrollTop", { value: 0, writable: true, configurable: true });
+    const pt = (id: number, y: number) => ({ identifier: id, clientX: 100, clientY: y });
+    fireEvent.touchStart(svgPath, { touches: [pt(41, 200)], changedTouches: [pt(41, 200)] });
+    const tmAncestor = new Event("touchmove", { bubbles: true, cancelable: true }) as TouchEvent;
+    Object.defineProperty(tmAncestor, "touches", { value: [pt(41, 280)] });
+    expect(svgPath.dispatchEvent(tmAncestor)).toBe(true);
+    expect(root.dataset.ptrState).toBe("idle");
+    fireEvent.touchEnd(svgPath, { touches: [], changedTouches: [pt(41, 280)] });
+
+    // 2. Scrolled .ptr-root touched on an SVG <path> MUST NOT engage pull-to-refresh
+    Object.defineProperty(sheetBody, "scrollTop", { value: 0, writable: true, configurable: true });
+    Object.defineProperty(root, "scrollTop", { value: 120, writable: true, configurable: true });
+    fireEvent.touchStart(svgPath, { touches: [pt(42, 200)], changedTouches: [pt(42, 200)] });
+    const tmSvg = new Event("touchmove", { bubbles: true, cancelable: true }) as TouchEvent;
+    Object.defineProperty(tmSvg, "touches", { value: [pt(42, 280)] });
+    expect(svgPath.dispatchEvent(tmSvg)).toBe(true);
+    expect(root.dataset.ptrState).toBe("idle");
+    fireEvent.touchEnd(svgPath, { touches: [], changedTouches: [pt(42, 280)] });
+
+    // 3. Native scroll firing while unengaged aborts pending pull immediately
+    Object.defineProperty(root, "scrollTop", { value: 0, writable: true, configurable: true });
+    fireEvent.touchStart(svgPath, { touches: [pt(43, 200)], changedTouches: [pt(43, 200)] });
+    Object.defineProperty(root, "scrollTop", { value: 24, writable: true, configurable: true });
+    fireEvent.scroll(root);
+    const tmAfterScroll = new Event("touchmove", { bubbles: true, cancelable: true }) as TouchEvent;
+    Object.defineProperty(tmAfterScroll, "touches", { value: [pt(43, 280)] });
+    expect(svgPath.dispatchEvent(tmAfterScroll)).toBe(true);
+    expect(root.dataset.ptrState).toBe("idle");
+    fireEvent.touchEnd(svgPath, { touches: [], changedTouches: [pt(43, 280)] });
+    expect(onRefresh).not.toHaveBeenCalled();
   });
 });
 

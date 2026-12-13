@@ -18,13 +18,25 @@ export interface PullToRefreshProps {
 const RING_RADIUS = 9;
 const RING_CIRCUMFERENCE = 2 * Math.PI * RING_RADIUS;
 
+function toElement(target: EventTarget | null): Element | null {
+  if (target instanceof Element) return target;
+  if (target instanceof Node) return target.parentElement;
+  return null;
+}
+
 function isScrolledFromTop(target: EventTarget | null, container: HTMLElement): boolean {
-  let node = target instanceof HTMLElement ? target : null;
-  while (node && node !== container) {
+  const stopAt = container.closest(".rsheet, .app");
+  let node = toElement(target);
+  while (node) {
     if (node.scrollTop > 0) return true;
+    if (node === stopAt) break;
     node = node.parentElement;
   }
-  return container.scrollTop > 0;
+  for (let cur: Element | null = container; cur; cur = cur.parentElement) {
+    if (cur.scrollTop > 0) return true;
+    if (cur === stopAt) break;
+  }
+  return false;
 }
 
 /** Smooth monotonic damped pull curve (`slope = 1` near 0, bounded asymptote at `1.65 * threshold`). */
@@ -68,8 +80,9 @@ export function PullToRefresh({
   const haptic = useEffectEvent(() => onHaptic?.("selection"));
 
   useEffect(() => {
-    const root = rootRef.current;
-    if (disabled || !root) return;
+    const rootNode = rootRef.current;
+    if (disabled || !rootNode) return;
+    const root: HTMLElement = rootNode;
     let active = true;
     let busy = false;
     let contacts: AbortController | undefined;
@@ -120,7 +133,15 @@ export function PullToRefresh({
       const dy = touch.clientY - drag.startY;
       const dx = Math.abs(touch.clientX - drag.startX);
       if (!drag.engaged) {
-        if ((dx > 8 && dx >= dy) || dy < -6 || !event.cancelable) return reset();
+        if (
+          (dx > 8 && dx >= dy) ||
+          dy < -6 ||
+          !event.cancelable ||
+          toElement(event.target)?.closest('[data-drag-armed="true"]') ||
+          isScrolledFromTop(event.target, root)
+        ) {
+          return reset();
+        }
         if (dy < 8 || dy < dx * 1.25) return;
         drag.engaged = true;
         setPhase("pulling");
@@ -137,19 +158,35 @@ export function PullToRefresh({
     }
     const start = (event: TouchEvent) => {
       if (drag || event.touches.length !== 1) return reset();
-      const target = event.target instanceof Element ? event.target : null;
+      const target = toElement(event.target);
       const touch = event.touches[0];
       if (
         !touch ||
         busy ||
         isTouchDragging() ||
         target?.closest(".ptr-root") !== root ||
-        target.closest("input, textarea, select, [contenteditable], [data-gesture-lock], .xterm") ||
+        target.closest(
+          'input, textarea, select, [contenteditable], [data-gesture-lock], [data-drag-armed="true"], .xterm',
+        ) ||
         isScrolledFromTop(target, root)
       )
         return;
       drag = { id: touch.identifier, startX: touch.clientX, startY: touch.clientY, engaged: false, crossed: false };
       contacts = watchSingleTouch(reset);
+      const { signal } = contacts;
+      const scrollHost = root.closest(".rsheet, .app") ?? root;
+      scrollHost.addEventListener(
+        "scroll",
+        () => {
+          if (drag && !drag.engaged) reset();
+        },
+        { capture: true, passive: true, signal },
+      );
+      if (target && target !== root) {
+        // Guard detached virtualized rows whose touchend/touchcancel would not bubble back to `root`.
+        target.addEventListener("touchend", (ev) => end(ev as TouchEvent), { signal });
+        target.addEventListener("touchcancel", reset, { signal });
+      }
       root.addEventListener("touchmove", move, { passive: false });
     };
     const end = (event: TouchEvent) => {
