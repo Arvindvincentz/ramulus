@@ -22,11 +22,13 @@ jobs:
           path: apps/mobile/dist
       - name: Check unsigned Simulator app and privacy manifests
         run: |
-          node scripts/accept-mobile.ts build --platform ios --skip-web-build --json > "$RUNNER_TEMP/ios.json"
-          node apps/mobile/scripts/verify-package.mjs "$(jq -er '.appPath' "$RUNNER_TEMP/ios.json")"
+          pnpm accept:mobile build --platform ios --skip-web-build --out-dir "$RUNNER_TEMP/ios"
+          app="$RUNNER_TEMP/ios/DerivedData/Build/Products/Debug-iphonesimulator/App.app"
+          node apps/mobile/scripts/verify-package.mjs "$app"
+          echo "SIMULATOR_APP=$app" >> "$GITHUB_ENV"
       - id: boot
         run: pnpm accept:mobile boot --platform ios --headless
-      - run: pnpm accept:mobile install --platform ios
+      - run: pnpm accept:mobile install --platform ios --app "$SIMULATOR_APP"
       - run: pnpm accept:mobile launch --platform ios
       - if: always() && steps.boot.outcome == 'success'
         run: pnpm accept:mobile shutdown --platform ios
