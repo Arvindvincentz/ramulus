@@ -2,6 +2,8 @@
 
 [简体中文](../../zh-CN/engineering/releases.md) · [Documentation](../index.md) · [Verification](verification.md)
 
+Coding agents use [ramulus-release](../../../.agents/skills/ramulus-release/SKILL.md) to distinguish release preparation, packaging rehearsals and authorized publication.
+
 ## One source for each release
 
 For daily work, follow the [development and CI workflow](verification.md#daily-workflow). Pushing a branch runs checks without publishing. For a Desktop + Web release, start from a clean checkout of `ramulus-ai/ramulus` at the tip of `origin/main`. Substitute the proposed version in this read-only check.

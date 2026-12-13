@@ -7,6 +7,17 @@ Read [ARCHITECTURE.md](ARCHITECTURE.md), [DESIGN.md](DESIGN.md) and the README o
 - **This is a new project.** Do not import code, conventions, scripts, configuration or rules from other repositories by default. Decisions come from this repository's documents and the owner.
 - **Open questions belong to the owner.** Items listed under "Open questions" in the docs are undecided; raise them instead of choosing silently.
 
+## Repository skills
+
+Use the matching project skills for the steps requested. For a request to verify, commit and push, run local checks and acceptance first, then follow CI for the pushed commit. A status or readiness check is read-only.
+
+- [ramulus-dev](.agents/skills/ramulus-dev/SKILL.md) covers local setup, running the app, implementation, debugging, lint and incremental or full verification.
+- [ramulus-acceptance](.agents/skills/ramulus-acceptance/SKILL.md) selects the required product checks and evidence for the affected layers.
+- [ramulus-ci](.agents/skills/ramulus-ci/SKILL.md) covers scoped commits, branch pushes, Actions results, failure diagnosis and retries.
+- [ramulus-release](.agents/skills/ramulus-release/SKILL.md) covers release planning, rehearsal, signing, publication and recovery. Require explicit human approval for release tags, external uploads, publication and deployment.
+
+Maintain these skills under `.agents/skills/` with matching relative links under `.claude/skills/`. Keep repository workflows separate from the product catalog in `builtins/skills/`.
+
 ## Visual craft and feature completion
 
 - **Uphold Ramulus's generous-radius, approachable visual craft.** Make every surface feel warm, graceful, refined and subtly playful — never cold, sharp-cornered or sterile, and never noisy or over-decorated. Preserve the unified shape language defined in [DESIGN.md](DESIGN.md#visual-language-and-craft): capsule controls (`--radius-pill`), true-circle icon buttons and marks (`--radius-round`), and generous concentric container radii (`--radius-nav` through `--radius-dialog`, maintaining `outer = inner + inset`) across desktop, tablet and phone. Pair calm warm palettes, soft elevation, generous breathing room and tactile interaction details with living character grounded in real state (such as Pet expressions, welcoming empty states and concentric transitions). Follow Ramulus's own visual language rather than generic external UI templates, rigid enterprise boxes or marketing-style trends.
