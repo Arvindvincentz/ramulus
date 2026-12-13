@@ -459,6 +459,14 @@
 .app[data-tier="mobile"][data-mob-top-floating="true"] :is(.conv, .mob-create-stage) .scroll-stage::before {
   display: none;
 }
+/* Fade the messages themselves into the stage behind the dock. A painted
+   surface strip leaves a rectangular edge against the ambient backdrop. */
+.app[data-tier="mobile"] .conv .scroll-stage::after {
+  display: none;
+}
+.app[data-tier="mobile"] .conv .scroll-stage[data-scroll-bottom="true"] > .scroll {
+  mask-image: linear-gradient(to top, transparent, rgb(0 0 0 / 0.25) 12px, rgb(0 0 0 / 0.85) 30px, #000 42px);
+}
 .app[data-tier="mobile"][data-mob-top-floating="true"] :is(.conv, .mob-create-stage) .scroll-stage > .scroll {
   scroll-padding-top: calc(var(--mob-top-h) + var(--sat-eff) + 10px);
 }
@@ -4336,12 +4344,6 @@
   :is(textarea, .composer-editor) {
   line-height: 1.45;
   min-height: 30px;
-}
-
-.app[data-tier="mobile"] .composer .cbar > .l {
-  padding-right: 16px;
-  -webkit-mask-image: linear-gradient(90deg, #000 0, #000 calc(100% - 22px), transparent 100%);
-  mask-image: linear-gradient(90deg, #000 0, #000 calc(100% - 22px), transparent 100%);
 }
 
 /* Coarse-pointer touch ergonomics: visual circles stay sleek (36–40px) while ::after pads guarantee ≥44×44px hit areas */

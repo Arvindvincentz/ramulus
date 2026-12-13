@@ -5155,6 +5155,18 @@ button.act-line:active {
 .composer[data-morphing="true"] > .composer-surface {
   transition: none;
 }
+/* Feather just the moving edges of a draft. The gradients travel with the
+   crop and clear the last glyph at full width. Leave the caret side solid. */
+.composer[data-compact="auto"][data-morphing][data-has-draft] > .composer-editor-wrap {
+  mask-image:
+    linear-gradient(to right, #000 calc(100% - 16px), transparent),
+    linear-gradient(to bottom, #000 calc(100% - 10px), transparent);
+  mask-size:
+    calc(100% + 16px) 100%,
+    100% calc(100% + 10px);
+  mask-repeat: no-repeat;
+  mask-composite: intersect;
+}
 .composer:focus-within {
   --composer-border: color-mix(in oklab, var(--focus) 50%, var(--border));
 }
@@ -8089,30 +8101,103 @@ button.fv-wt-pill:active {
     }
   }
 }
-/* Mobile single-line composer bar: horizontally scrollable control strip with soft right fade,
-   keeping Send/Stop pinned cleanly on the right instead of wrapping into cramped multi-row controls. */
-.cbar[data-mobile="true"] {
-  flex-wrap: nowrap;
-  gap: 4px;
+/* Anchor the primary row and reveal secondary tools above it in narrow panes. */
+.composer:not([data-compact="auto"]:not([data-expanded], [data-morphing], [data-has-blocked], [data-has-materials]))
+  .cbar[data-mobile="true"] {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto auto;
+  grid-template-rows: minmax(0, 0fr) max-content;
+  /* An auto track would take spare space mid-transition and lift Send. */
+  align-content: end;
+  gap: 0 4px;
+  transition: grid-template-rows var(--motion-surface) var(--ease-standard);
+  &:has(.cbar-more[aria-expanded="true"]) {
+    grid-template-rows: minmax(0, 1fr) max-content;
+  }
+  & > .l {
+    display: contents;
+  }
+  & > .l > [data-composer-add] {
+    grid-area: 2 / 1;
+  }
+  & > .l > :is(.model, .goal-mode) {
+    grid-area: 2 / 2;
+    justify-self: start;
+    max-width: 100%;
+    overflow: hidden;
+  }
+  & > .l > .chip.cbar-more {
+    grid-area: 2 / 3;
+    display: inline-flex;
+    min-width: 36px;
+    min-height: 36px;
+    color: var(--secondary);
+    background: var(--hover);
+    & .i {
+      transform: rotate(-90deg);
+      transition: transform var(--motion-surface) var(--ease-standard);
+    }
+    &[aria-expanded="true"] .i {
+      transform: rotate(90deg);
+    }
+  }
+  & > .r {
+    grid-area: 2 / 4;
+  }
+  & .cbar-tools {
+    grid-area: 1 / 1 / 2 / -1;
+    display: flex;
+    align-self: stretch;
+    align-content: end;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 6px;
+    min-height: 0;
+    /* Leave room for the first and last button's focus rings. */
+    margin-inline: -6px;
+    padding-inline: 6px;
+    overflow: clip;
+    mask-image: linear-gradient(to bottom, transparent, #000 7px);
+    visibility: hidden;
+    opacity: 0;
+    pointer-events: none;
+    transition:
+      opacity var(--motion-feedback) var(--ease-standard),
+      visibility 0s var(--motion-feedback);
+    & > * {
+      flex: none;
+      margin-block: 6px 8px;
+    }
+  }
+  & .cbar-more[aria-expanded="true"] + .cbar-tools {
+    visibility: visible;
+    opacity: 1;
+    pointer-events: auto;
+    transition-delay: 0s;
+  }
+  &:has(.send-split) {
+    column-gap: 2px;
+    & > .l > .model {
+      padding-inline: 2px;
+    }
+    & > .r {
+      margin-left: 0;
+    }
+  }
+  &:has(.queue-send) .model :is(.ef, .chip-fast, .i.xs) {
+    display: none;
+  }
 }
-.cbar[data-mobile="true"] > .l {
-  flex: 1 1 0;
-  min-width: 0;
-  margin-left: 0;
-  flex-wrap: nowrap;
-  overflow-x: auto;
-  overscroll-behavior-x: contain;
-  scrollbar-width: none;
-  -webkit-overflow-scrolling: touch;
-  padding-inline-end: 14px;
-  -webkit-mask-image: linear-gradient(90deg, #000 0, #000 calc(100% - 16px), transparent);
-  mask-image: linear-gradient(90deg, #000 0, #000 calc(100% - 16px), transparent);
+@container composer (max-width: 320px) {
+  .cbar[data-mobile="true"] .model :is(.ef, .chip-fast) {
+    display: none;
+  }
 }
-.cbar[data-mobile="true"] > .l::-webkit-scrollbar {
-  display: none;
-}
-.cbar[data-mobile="true"] > .l > * {
-  flex: none;
+/* The pane stays the same width while the capsule changes padding. */
+@container pane (max-width: 380px) {
+  .cbar[data-mobile="true"] .send-split :is(.send, .send-alt) span {
+    display: none;
+  }
 }
 .cbar[data-mobile="true"] .chip.prof {
   gap: 2px;
@@ -8136,15 +8221,6 @@ button.fv-wt-pill:active {
   flex: none;
   flex-wrap: nowrap;
   margin-left: 2px;
-}
-.composer[data-compact="auto"]:not([data-expanded], [data-morphing], [data-has-blocked], [data-has-materials])
-  > .cbar[data-mobile="true"]
-  > .l {
-  flex: none;
-  overflow: visible;
-  padding-inline-end: 0;
-  -webkit-mask-image: none;
-  mask-image: none;
 }
 
 /* Touch targets grow by input, never by width; the quiet one-line composer keeps its overall footprint. */

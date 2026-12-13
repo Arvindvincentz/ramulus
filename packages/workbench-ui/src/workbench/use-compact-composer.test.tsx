@@ -59,7 +59,7 @@ function Harness({
   alwaysCompact?: boolean;
   resetKey?: string;
 }) {
-  const { box, compact, expanded } = useCompactComposer(enabled, { alwaysCompact, resetKey });
+  const { box, compact, expanded, narrow } = useCompactComposer(enabled, { alwaysCompact, resetKey });
   return (
     <div className="app" data-tier={tier}>
       <div className="pane-body">
@@ -67,6 +67,7 @@ function Harness({
           ref={box}
           className="composer"
           data-testid="composer"
+          data-narrow={narrow}
           data-compact={compact ? "auto" : "off"}
           data-expanded={expanded ? "true" : "false"}
         >
@@ -126,6 +127,17 @@ describe("useCompactComposer responsive sizing", () => {
     editor.scrollTop = 0;
     triggerResize();
     expect(editor.scrollTop).toBe(0);
+  });
+
+  it("tracks the toolbar breakpoint inside a wide window even with the capsule disabled", () => {
+    const { getByTestId } = render(<Harness tier="wide" enabled={false} />);
+    const composer = getByTestId("composer");
+    for (const width of [521, 520, 390, 521]) {
+      setBoxSize(composer, { width, height: 100 });
+      triggerResize();
+      expect(composer.dataset.narrow).toBe(String(width <= 520));
+      expect(composer.dataset.compact).toBe("off");
+    }
   });
 
   it("collapses narrow fine-pointer windows even when shell tier is mobile", () => {
@@ -225,7 +237,7 @@ describe("useCompactComposer responsive sizing", () => {
     try {
       const { getByTestId, rerender } = render(<Harness tier="mobile" alwaysCompact resetKey="one" />);
       const composer = getByTestId("composer");
-      composer.style.cssText = "--motion-sheet: 300ms; --motion-sheet-exit: 220ms; --ease-standard: ease;";
+      composer.style.cssText = "--motion-sheet: 300ms; --motion-sheet-exit: 220ms; --ease-theme: ease;";
       const surface = document.createElement("span");
       surface.className = "composer-surface";
       composer.prepend(surface);
@@ -258,6 +270,72 @@ describe("useCompactComposer responsive sizing", () => {
       expect(composer.querySelectorAll(".composer-surface")).toHaveLength(1);
       expect(composer.style.marginTop).toBe("");
       expect(composer.dataset.morphing).toBeUndefined();
+    } finally {
+      if (original) Object.defineProperty(Element.prototype, "animate", original);
+      else Reflect.deleteProperty(Element.prototype, "animate");
+      vi.useRealTimers();
+    }
+  });
+
+  it("holds a multiline draft to one line until it clears the controls and reverses before the toolbar appears", () => {
+    vi.useFakeTimers();
+    const original = Object.getOwnPropertyDescriptor(Element.prototype, "animate");
+    const frames = new Map<Element, Keyframe[]>();
+    Object.defineProperty(Element.prototype, "animate", {
+      configurable: true,
+      value(this: Element, keys: Keyframe[]) {
+        frames.set(this, keys);
+        return { cancel: vi.fn() };
+      },
+    });
+    try {
+      const { getByTestId, unmount } = render(<Harness tier="mobile" alwaysCompact />);
+      const composer = getByTestId("composer");
+      composer.style.cssText =
+        "--motion-sheet: 300ms; --motion-sheet-exit: 220ms; --radius-composer: 28px; --ease-theme: ease;";
+      const surface = document.createElement("span");
+      surface.className = "composer-surface";
+      composer.prepend(surface);
+      const editor = getByTestId("editor");
+      editor.className = "composer-editor-wrap";
+      editor.style.cssText = "line-height: 20px; padding: 2px 0";
+      const toolbar = document.createElement("div");
+      toolbar.className = "cbar";
+      const left = document.createElement("div");
+      left.className = "l";
+      const model = document.createElement("button");
+      model.style.opacity = "1";
+      left.append(model);
+      toolbar.append(left);
+      composer.append(toolbar);
+      const open = () => composer.dataset.expanded === "true" || composer.dataset.morphing;
+      composer.getBoundingClientRect = () => (open() ? new DOMRect(0, 676, 360, 124) : new DOMRect(0, 756, 360, 44));
+      surface.getBoundingClientRect = composer.getBoundingClientRect;
+      editor.getBoundingClientRect = () => (open() ? new DOMRect(20, 688, 330, 70) : new DOMRect(54, 766, 240, 30));
+      for (const el of [editor, model]) {
+        Object.defineProperty(el, "getClientRects", { value: () => [el.getBoundingClientRect()] });
+      }
+      act(() => editor.focus());
+      const upper = composer.querySelector<HTMLElement>(".composer-surface-top")!;
+      const opening = frames.get(editor)!;
+      expect(opening[0]).toMatchObject({ clipPath: "inset(0 90px 48px 0)", transform: "translate3d(34px, 78px, 0)" });
+      expect(opening[1]?.clipPath).toBe(opening[0]?.clipPath);
+      expect(opening.at(-1)?.clipPath).toBe("inset(0 0px 0px 0)");
+      expect(frames.get(model)?.at(-1)?.opacity).toBe(1);
+      // At 50px the two 28px corners still don't fit. The skin is shorter
+      // than the underlying 124px layout, which must stay pinned on reversal.
+      upper.getBoundingClientRect = () => new DOMRect(0, 750, 360, 110);
+      surface.getBoundingClientRect = () =>
+        composer.dataset.morphing ? new DOMRect(0, 690, 360, 110) : composer.getBoundingClientRect();
+      act(() => {
+        editor.blur();
+        vi.advanceTimersByTime(32);
+      });
+      expect(composer.style.marginTop).toBe("-80px");
+      expect(frames.get(model)?.map((k) => k.opacity)).toEqual([0, 0]);
+      expect(frames.get(editor)?.at(-1)?.clipPath).toBe(opening[0]?.clipPath);
+      expect(frames.get(surface)?.at(-1)?.transform).toContain("scaleY(");
+      unmount();
     } finally {
       if (original) Object.defineProperty(Element.prototype, "animate", original);
       else Reflect.deleteProperty(Element.prototype, "animate");

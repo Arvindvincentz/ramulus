@@ -125,6 +125,52 @@ describe("Step 7 Tiptap ComposerEditor, triggers, ContextRing & QueueDock conver
     expect(miss).toBe(-1);
   });
 
+  it("folds phone tools independently of the draft and keeps running actions outside the disclosure", async () => {
+    const prevWidth = window.innerWidth;
+    const prevHeight = window.innerHeight;
+    const viewport = (width: number, height: number) => {
+      Object.defineProperty(window, "innerWidth", { configurable: true, writable: true, value: width });
+      Object.defineProperty(window, "innerHeight", { configurable: true, writable: true, value: height });
+      window.dispatchEvent(new Event("resize"));
+    };
+    const client = createFixtureClient({ script: false, latencyMs: 0 });
+    const store = createHostStore(client, { reconnectDelayMs: 50 });
+    viewport(320, 690);
+    try {
+      render(<Workbench store={store} platform={webPlatform()} storageKey={null} synthetic />);
+      const wiki = await screen.findByText("完善仓库 Wiki 工作台", { selector: ".mob-agent-main *" });
+      fireEvent.click(wiki);
+      const input = await screen.findByRole("textbox", { name: "消息输入" });
+      const composer = input.closest<HTMLElement>(".composer")!;
+      const more = composer.querySelector<HTMLButtonElement>("[data-composer-more]")!;
+      const tools = document.getElementById(more.getAttribute("aria-controls")!)!;
+      expect(more.getAttribute("aria-expanded")).toBe("false");
+      expect(tools.querySelector(".perm-chip")).toBeTruthy();
+      expect(tools.querySelector("[data-composer-mention]")).toBeTruthy();
+      fireEvent(input, new CustomEvent("ramulus:set-value", { detail: "保留草稿" }));
+      await waitFor(() => expect(tools.querySelector(".voice-btn")).toBeTruthy());
+      for (const selector of ["[data-composer-add]", ".model", ".send-alt", ".queue-send", ".stopb"]) {
+        expect(composer.querySelector(selector)).toBeTruthy();
+        expect(tools.querySelector(selector)).toBeNull();
+      }
+      fireEvent.click(more);
+      expect(more.getAttribute("aria-expanded")).toBe("true");
+      const mention = tools.querySelector<HTMLButtonElement>("[data-composer-mention]")!;
+      mention.focus();
+      fireEvent.keyDown(mention, { key: "Escape" });
+      expect(document.activeElement).toBe(more);
+      expect(more.getAttribute("aria-expanded")).toBe("false");
+      expect(input.textContent).toContain("保留草稿");
+      fireEvent.click(composer.querySelector(".send-alt[data-how='queue']")!);
+      await waitFor(() => expect(document.querySelector(".queue-dock")?.textContent).toContain("保留草稿"));
+    } finally {
+      cleanup();
+      store.stop();
+      client.dispose();
+      viewport(prevWidth, prevHeight);
+    }
+  });
+
   it("converges running controls: no .live-stop in stream, shows ContextRing and split 追加/引导 pill", async () => {
     const client = createFixtureClient({ script: false, latencyMs: 0 });
     const store = createHostStore(client, { reconnectDelayMs: 50 });

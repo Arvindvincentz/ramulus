@@ -716,9 +716,9 @@
       inset: -6px;
     }
   }
-  .composer[data-compact="auto"]:not([data-expanded="true"], [data-has-blocked="true"], [data-has-materials="true"])
-    .cbar
-    :is([data-composer-add], .voice-btn, .send, .stopb) {
+  /* Keep the controls that travel with the capsule the same size throughout. */
+  .composer[data-compact="auto"] .cbar .l > [data-composer-add],
+  .composer[data-compact="auto"] .cbar .r > :is(.voice-btn, .send, .stopb) {
     min-width: var(--composer-rest-control);
     min-height: var(--composer-rest-control);
   }
@@ -1147,9 +1147,9 @@
       inset: -6px;
     }
   }
-  .composer[data-compact="auto"]:not([data-expanded="true"], [data-has-blocked="true"], [data-has-materials="true"])
-    .cbar
-    :is([data-composer-add], .voice-btn, .send, .stopb) {
+  /* Keep the controls that travel with the capsule the same size throughout. */
+  .composer[data-compact="auto"] .cbar .l > [data-composer-add],
+  .composer[data-compact="auto"] .cbar .r > :is(.voice-btn, .send, .stopb) {
     min-width: var(--composer-rest-control);
     min-height: var(--composer-rest-control);
   }

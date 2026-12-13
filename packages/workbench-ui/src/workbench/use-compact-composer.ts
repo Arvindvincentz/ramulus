@@ -7,6 +7,7 @@ import { prefersReducedMotion } from "./use-smooth-stream.ts";
 const persistentControls =
   "textarea, .composer-editor-wrap, [data-composer-add], .voice-btn, .send, .send-split, .stopb";
 const toolbarControls = ".cbar > .l > *, .cbar > .r > *";
+const openOverlay = '[aria-expanded="true"]:not([data-composer-more])';
 const KB_BLUR_DEFER_MS = 170;
 
 function isDismissing(kb: KeyboardState) {
@@ -27,8 +28,7 @@ function findScrollCompanion(box: HTMLElement) {
 
 interface Motion {
   stop: () => void;
-  travel: number;
-  editorSize?: () => { width: number; height: number };
+  rest: ReturnType<typeof measureShape>;
 }
 
 // Follow the first line, not the wrapper's corner. Resting text is centered in a
@@ -41,10 +41,10 @@ function firstLineOrigin(el: HTMLElement) {
   const left = Number.parseFloat(placeholder ? style.left : style.paddingLeft) || 0;
   const top = Number.parseFloat(placeholder ? style.top : style.paddingTop) || 0;
   const line = Number.parseFloat(style.lineHeight) || 0;
-  return { x: left * zoom, y: (top + line / 2) * zoom };
+  return { x: left * zoom, y: (top + line / 2) * zoom, bottom: (top + line) * zoom };
 }
 
-function measureShape(box: HTMLElement, motion?: Motion | null) {
+function measureShape(box: HTMLElement) {
   const surface = box.querySelector<HTMLElement>(".composer-surface") ?? box;
   const rect = surface.getBoundingClientRect();
   const top = box.querySelector(".composer-surface-top")?.getBoundingClientRect().top ?? rect.top;
@@ -55,8 +55,6 @@ function measureShape(box: HTMLElement, motion?: Motion | null) {
   // GPU keyboard lifts on `.dock`.
   const originLeft = dockRect ? dockRect.left : 0;
   const originBottom = dockRect ? dockRect.bottom : 0;
-  // Bounding rects include transforms, but not the animated editor crop.
-  const crop = motion?.editorSize?.();
   const controls = new Map(
     [...box.querySelectorAll<HTMLElement>(persistentControls)]
       .filter((el) => el.getClientRects().length && !el.parentElement?.closest(persistentControls))
@@ -66,27 +64,23 @@ function measureShape(box: HTMLElement, motion?: Motion | null) {
         return [
           el,
           {
-            editor: !!line,
+            firstLineBottom: line?.bottom,
             x: r.left + (line?.x ?? r.width / 2) - originLeft,
             y: r.top + (line?.y ?? r.height / 2) - originBottom,
-            width: line && crop ? crop.width : r.width,
-            height: line && crop ? crop.height : r.height,
+            width: r.width,
+            height: r.height,
           },
         ] as const;
       }),
   );
-  const shown = new Map(
-    [...box.querySelectorAll<HTMLElement>(toolbarControls)]
-      .filter((el) => !controls.has(el) && el.getClientRects().length)
-      .map((el) => [el, Number(getComputedStyle(el).opacity)] as const),
-  );
   const { scrollInner, jumpDock } = findScrollCompanion(box);
   return {
-    layoutHeight: rect.height,
+    // Only the skin compresses at the tip of a reversal. Reserve the actual
+    // layout box so that the pinned thread never moves by the scale delta.
+    layoutHeight: box.getBoundingClientRect().height || rect.height,
     bottom: rect.bottom - originBottom,
     height: rect.bottom - top,
     controls,
-    shown,
     scrollInner,
     scrollInnerTop: scrollInner ? scrollInner.getBoundingClientRect().top : null,
     jumpDock,
@@ -107,6 +101,7 @@ export function useCompactComposer(enabled: boolean, options?: UseCompactCompose
   const box = useRef<HTMLDivElement>(null);
   const [compact, setCompact] = useState(() => Boolean(enabled && alwaysCompact));
   const [expanded, setExpanded] = useState(false);
+  const [narrow, setNarrow] = useState<boolean>();
   const wantsExpansion = useRef(false);
   const before = useRef<ReturnType<typeof measureShape> | null>(null);
   const prevResetKey = useRef(resetKey);
@@ -123,20 +118,21 @@ export function useCompactComposer(enabled: boolean, options?: UseCompactCompose
 
   useLayoutEffect(() => {
     const composer = box.current;
-    if (!enabled || !composer) {
-      setCompact(false);
+    if (!composer || alwaysCompact) {
+      setCompact(enabled && alwaysCompact);
       return;
     }
-    if (alwaysCompact) {
-      setCompact(true);
-      return;
-    }
+    if (!enabled) setCompact(false);
     const pane = composer.closest<HTMLElement>(".pane-body");
     const app = composer.closest<HTMLElement>(".app");
     const measure = () => {
       const width = composer.clientWidth;
-      const paneHeight = pane?.clientHeight ?? 0;
       if (width <= 0) return;
+      // The toolbar follows the pane even with attachments, a new draft or a
+      // tablet keyboard, where the editor itself never becomes a capsule.
+      setNarrow(width <= 520);
+      if (!enabled) return;
+      const paneHeight = pane?.clientHeight ?? 0;
       // Apply a 28px hysteresis deadband around the 480w / 420h thresholds so pane edges never oscillate.
       setCompact((prev) => {
         if (prev) {
@@ -200,7 +196,7 @@ export function useCompactComposer(enabled: boolean, options?: UseCompactCompose
       // The rim and controls move in dock-local coordinates, independent of
       // the parent lift. Both directions can run alongside the keyboard.
       if (!prefersReducedMotion()) {
-        before.current = measureShape(composer, motion.current);
+        before.current = measureShape(composer);
       } else {
         before.current = null;
       }
@@ -208,7 +204,7 @@ export function useCompactComposer(enabled: boolean, options?: UseCompactCompose
     };
     const reconcile = () => {
       clearBlurTimer();
-      const next = composer.contains(document.activeElement) || !!composer.querySelector('[aria-expanded="true"]');
+      const next = composer.contains(document.activeElement) || !!composer.querySelector(openOverlay);
       // Blur often precedes the first keyboard callback. Join the dismissal
       // once confirmed, without collapsing on a switch to another input/menu.
       if (!next && wantsExpansion.current) {
@@ -228,7 +224,7 @@ export function useCompactComposer(enabled: boolean, options?: UseCompactCompose
             kbBlurTimer = null;
             if (!deferredCollapse || isKeyboardAnimating()) return;
             deferredCollapse = false;
-            animate(composer.contains(document.activeElement) || !!composer.querySelector('[aria-expanded="true"]'));
+            animate(composer.contains(document.activeElement) || !!composer.querySelector(openOverlay));
           }, KB_BLUR_DEFER_MS);
           return;
         }
@@ -280,7 +276,7 @@ export function useCompactComposer(enabled: boolean, options?: UseCompactCompose
     const from = before.current;
     const composer = box.current;
     before.current = null;
-    const previousTravel = motion.current?.travel ?? 0;
+    const previousRest = motion.current?.rest;
     motion.current?.stop();
     if (!from || !composer || !compact || prefersReducedMotion()) return;
     const surface = composer.querySelector<HTMLElement>(".composer-surface");
@@ -296,11 +292,11 @@ export function useCompactComposer(enabled: boolean, options?: UseCompactCompose
       keyboardDuration ||
       Number.parseFloat(style.getPropertyValue(expanded ? "--motion-sheet" : "--motion-sheet-exit"));
     if (!(duration > 0)) return;
-    const easing = closing ? kb.easing : style.getPropertyValue("--ease-standard").trim();
-    const zoom = to.height / (surface.offsetHeight || to.height);
+    const easing = closing ? kb.easing : style.getPropertyValue("--ease-theme").trim();
+    // offsetHeight rounds multiline drafts to whole pixels and shifts the rim on reversal.
+    const zoom = Number(style.getPropertyValue("--css-zoom")) || 1;
     const distance = Math.abs(from.height - to.height);
-    const travel = Math.max(distance, previousTravel);
-    const timing = { duration: duration * Math.sqrt(distance / travel), easing, fill: "both" } as const;
+
     // Both directions use the expanded editor and toolbar. Reserve only the target
     // height in the dock, so the thread commits once and multiline text stays wrapped.
     composer.dataset.morphing = "true";
@@ -308,69 +304,86 @@ export function useCompactComposer(enabled: boolean, options?: UseCompactCompose
     if (!expanded) composer.style.marginTop = `${(to.height - from.layoutHeight) / zoom}px`;
     const layout = expanded ? to : measureShape(composer);
 
-    // Slide the full-size upper rim past a stationary lower rim. The join stays
-    // in the straight section, so neither the corners nor the shadow stretch.
+    // Sample the same path in both directions. On reversal only its remaining
+    // segment plays, even if the toolbar hasn't appeared yet.
+    const rest = expanded ? (previousRest ?? from) : to;
+    const travel = Math.max(distance, layout.height - rest.height);
+    const remaining = distance / travel;
+    const timing = { duration: duration * Math.sqrt(remaining), easing, fill: "both" } as const;
+    const start = expanded ? 1 - remaining : remaining;
+    const end = expanded ? 1 : 0;
+    const along = (stops: number[], frame: (open: number) => Keyframe) => {
+      const between = stops.filter((p) => p > Math.min(start, end) && p < Math.max(start, end));
+      return [start, ...between.sort((a, b) => (expanded ? a - b : b - a)), end].map((p) => ({
+        ...frame(p),
+        offset: (p - start) / (end - start),
+      }));
+    };
+
+    const toolbar = [...composer.querySelectorAll<HTMLElement>(toolbarControls)]
+      .filter((el) => !layout.controls.has(el) && el.getClientRects().length)
+      .map((el) => [el, Number(getComputedStyle(el).opacity)] as const);
+
+    // Join at the tangent of the lower corners. While the capsule is shorter
+    // than the corner diameter, compress only the skin, never the contents.
     const upper = surface.cloneNode(false) as HTMLElement;
     upper.classList.add("composer-surface-top");
     surface.after(upper);
-    const seam = Math.min(from.height, to.height) / (2 * zoom);
     const translate = (x: number, y: number) => `translate3d(${x}px, ${y}px, 0)`;
-    const rim = (h: number, dy: number) => {
-      const shift = (layout.height - h) / zoom;
-      return {
-        transform: translate(0, shift + dy),
-        clipPath: `inset(-100% -100% ${shift + seam}px)`,
-      };
-    };
-    const surfaceDy = (from.bottom - to.bottom) / zoom;
-    const surfaceAnim = upper.animate([rim(from.height, surfaceDy), rim(to.height, 0)], timing);
-    const lowerClip = `inset(calc(100% - ${seam}px) -100% -100%)`;
-    const nextAnims = [
-      surfaceAnim,
-      surface.animate(
-        [
-          { clipPath: lowerClip, transform: translate(0, surfaceDy) },
-          { clipPath: lowerClip, transform: translate(0, 0) },
-        ],
-        timing,
-      ),
-    ];
-    const active: Motion = { stop: () => finish(), travel };
+    const radius = Number.parseFloat(style.getPropertyValue("--radius-composer")) || rest.height / (2 * zoom);
+    const tangent = (2 * radius * zoom - rest.height) / travel;
+    const rims = (top: boolean) =>
+      along([tangent], (open) => {
+        const height = (rest.height + travel * open) / zoom;
+        const scale = Math.min(1, height / (2 * radius));
+        const shift = layout.height / zoom - height / scale;
+        const dy = ((rest.bottom - layout.bottom) * (1 - open)) / zoom;
+        return {
+          transform: translate(0, dy + (top ? shift * scale : 0)) + (scale < 1 ? ` scaleY(${scale})` : ""),
+          clipPath: top ? `inset(-100% -100% ${shift + radius}px)` : `inset(calc(100% - ${radius}px) -100% -100%)`,
+        };
+      });
+    const surfaceAnim = upper.animate(rims(true), timing);
+    const nextAnims = [surfaceAnim, surface.animate(rims(false), timing)];
+    const active: Motion = { stop: () => finish(), rest };
     for (const [el, base] of layout.controls) {
       const old = from.controls.get(el);
       const next = to.controls.get(el);
       if (!old || !next) continue;
-      const frame = (pos: typeof base): Keyframe => {
-        const x = (pos.x - base.x) / zoom;
-        const y = (pos.y - base.y) / zoom;
-        if (!base.editor) return { transform: translate(x, y) };
-        const right = Math.max(0, base.width - pos.width) / zoom;
-        const bottom = Math.max(0, base.height - pos.height) / zoom;
-        return { transform: translate(x, y), clipPath: `inset(0 ${right}px ${bottom}px 0)` };
-      };
-      const animation = el.animate([frame(old), frame(next)], timing);
-      nextAnims.push(animation);
-      if (base.editor) {
-        active.editorSize = () => {
-          const progress = animation.effect?.getComputedTiming().progress ?? 0;
-          return {
-            width: old.width + (next.width - old.width) * progress,
-            height: old.height + (next.height - old.height) * progress,
-          };
-        };
+      const closed = rest.controls.get(el);
+      if (!base.firstLineBottom || !closed || closed.y <= base.y) {
+        const frame = (pos: typeof base) => ({
+          transform: translate((pos.x - base.x) / zoom, (pos.y - base.y) / zoom),
+        });
+        nextAnims.push(el.animate([frame(old), frame(next)], timing));
+        continue;
       }
+
+      // Lift the first line clear of Add and the mic before widening the text.
+      // Keep subsequent lines above the toolbar as the editor slides past it.
+      const rise = closed.y - base.y;
+      const extra = Math.max(0, base.height - base.firstLineBottom);
+      const clear = Math.min(0.5, base.firstLineBottom / rise);
+      const frames = along([clear / 2, clear, 1 - extra / rise, (1 + clear) / 2], (open) => {
+        const tucked = Math.min(1, (1 - open) / (1 - clear));
+        const x = open === start ? old.x - base.x : (closed.x - base.x) * (1 - open * open);
+        const y = rise * (1 - open);
+        const right = Math.max(0, base.width - closed.width) * tucked;
+        const bottom = Math.min(extra, y);
+        return {
+          transform: translate(x / zoom, y / zoom),
+          clipPath: `inset(0 ${right / zoom}px ${bottom / zoom}px 0)`,
+          maskPosition: `calc(${tucked * 100}% - ${right / zoom}px) 0, 0 calc(${tucked * 70}% - ${bottom / zoom}px)`,
+        };
+      });
+      nextAnims.push(el.animate(frames, timing));
     }
-    for (const [el, opacity] of layout.shown) {
-      const start = from.shown.get(el) ?? 0;
-      const end = to.shown.get(el) ?? 0;
-      // Reversing before the reveal must keep the toolbar hidden until the grid takes over.
-      if (start === end && end === opacity) continue;
-      const hidden = { opacity: 0, transform: translate(0, 4) };
-      const visible = { opacity: end, transform: translate(0, 0) };
-      const first = { opacity: start, transform: translate(0, 4 * (1 - start / (opacity || 1))) };
-      const frames = expanded
-        ? [first, { ...first, offset: 0.45 }, visible]
-        : [first, { ...hidden, offset: 0.45 }, hidden];
+    const revealStart = 0.4;
+    for (const [el, opacity] of toolbar) {
+      const frames = along([revealStart], (open) => {
+        const reveal = Math.max(0, (open - revealStart) / (1 - revealStart));
+        return { opacity: opacity * reveal, transform: translate(0, 4 * (1 - reveal)) };
+      });
       nextAnims.push(el.animate(frames, timing));
     }
     // Keep pinned message stream & floating jump pill gliding in lockstep with the composer height change
@@ -424,5 +437,5 @@ export function useCompactComposer(enabled: boolean, options?: UseCompactCompose
     surfaceAnim.oncancel = finish;
   }, [compact, expanded]);
 
-  return { box, compact, expanded };
+  return { box, compact, expanded, narrow };
 }
