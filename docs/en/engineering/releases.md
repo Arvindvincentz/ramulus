@@ -12,7 +12,9 @@ For daily work, follow the [development and CI workflow](verification.md#daily-w
 pnpm release plan v1.4.0-beta.1
 ```
 
-The command checks the single origin push destination, working tree, remote main revision and local and remote tag availability. **The tag workflow starts independently of branch CI.** Before pushing a tag, check the following on the same commit.
+The command checks the single origin push destination, working tree, remote main revision and local and remote tag availability. **Verify the main commit before tagging.** [Release verification](../../../.github/workflows/require-ci.yml) runs before Desktop and Mobile tag builds, manual TestFlight uploads and npm staging. It requires a completed, successful `ci.yml` push on `main` for the exact commit and one successful `CI gate` from that run. Staging resolves the annotated `npm-v*` tag separately from the dispatch revision. PR, queue, nightly and manual runs cannot substitute for main. Manual packaging rehearsals remain available on branches.
+
+If CI is pending or failed, the job stops before distribution. Inspect the main run. After a transient failure, rerun CI for that commit, then retry the release run. For a source fix, review the new main SHA and use an unused version. Do not move a published tag. Existing revisions without the gate lack the required evidence. Before pushing a tag, check the following on the same commit.
 
 1. Match the SHA printed by `plan` to a successful [CI run on main](https://github.com/ramulus-ai/ramulus/actions/workflows/ci.yml?query=branch%3Amain) and any applicable Rust checks. Review the [acceptance results](verification.md#acceptance-tiers) and [publication checklist](publication.md).
 2. Rehearse the intended package and signing options in Actions using the [scope table](#choose-the-scope). Verify the run's commit and inspect its artifacts. If the release commit changes, repeat these checks for the new SHA.

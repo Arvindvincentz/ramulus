@@ -8,6 +8,8 @@
 
 [发版指南](../docs/zh-CN/engineering/releases.md) · `pnpm release plan <tag>` 检查发版条件，`pnpm release stage <tag> <目录>` 为官网与 Web 准备同一版本。
 
+[CI 脚本](ci/)负责选择验证范围、核对任务结果、汇总耗时和校验发布提交。[验证指南](../docs/zh-CN/engineering/verification.md#ci-覆盖范围)说明各事件对应的检查与主干规则的首次配置。用 `node --test scripts/ci/*.test.mjs` 测试规则，过程不更改 GitHub 配置。
+
 `verify.ts` 通过 Turbo 执行根目录检查（`biome check --error-on-warnings`、架构边界校验与 lint 棘轮）及工作区验证任务；在变更模式（`--changed`）下自动解析 Git merge-base，仅将受影响包及其依赖方传给 Turbo。
 
 `check-architecture.ts`（`pnpm lint:arch`）校验 pnpm catalog 与 `workspace:*` 依赖规范、保证工作区依赖图无环、强制执行跨包分层规则（[分层架构](../docs/zh-CN/architecture/layering.md)），并对 Host `application/` 层向基础设施模块的运行时导入执行棘轮管控。

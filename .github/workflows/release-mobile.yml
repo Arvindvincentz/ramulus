@@ -26,6 +26,7 @@ on:
 
 permissions:
   contents: read
+  actions: read
 
 concurrency:
   group: release-mobile-${{ github.ref }}
@@ -35,7 +36,13 @@ env:
   GRADLE_VERSION: "8.14.3"
 
 jobs:
+  revision:
+    uses: ./.github/workflows/require-ci.yml
+    with:
+      distributing: ${{ github.event_name == 'push' || inputs.upload_testflight == true }}
+
   web-bundle:
+    needs: revision
     name: Build & Verify @ramulus/mobile Web Bundle
     runs-on: ubuntu-24.04
     timeout-minutes: 15

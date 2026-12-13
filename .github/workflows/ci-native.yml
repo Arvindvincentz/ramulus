@@ -1,0 +1,61 @@
+name: Native mobile checks
+
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  ios:
+    name: iOS Simulator launch
+    runs-on: macos-15
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+      - uses: actions/download-artifact@v8
+        with:
+          name: ci-mobile-bundle
+          path: apps/mobile/dist
+      - name: Check unsigned Simulator app and privacy manifests
+        run: |
+          pnpm accept:mobile build --platform ios --skip-web-build --out-dir "$RUNNER_TEMP/ios"
+          app="$RUNNER_TEMP/ios/DerivedData/Build/Products/Debug-iphonesimulator/App.app"
+          node apps/mobile/scripts/verify-package.mjs "$app"
+          echo "SIMULATOR_APP=$app" >> "$GITHUB_ENV"
+      - id: boot
+        run: pnpm accept:mobile boot --platform ios --headless
+      - run: pnpm accept:mobile install --platform ios --app "$SIMULATOR_APP"
+      - run: pnpm accept:mobile launch --platform ios
+      - if: always() && steps.boot.outcome == 'success'
+        run: pnpm accept:mobile shutdown --platform ios
+
+  android:
+    name: Android debug APK
+    needs: ios
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: "21"
+      - uses: gradle/actions/setup-gradle@v6
+        with:
+          gradle-version: "8.14.3"
+      - uses: android-actions/setup-android@v4
+      - uses: actions/download-artifact@v8
+        with:
+          name: ci-mobile-bundle
+          path: apps/mobile/dist
+      - run: pnpm accept:mobile build --platform android --skip-web-build
+      - run: node scripts/verify-package.mjs android/app/build/outputs/apk/debug/*.apk
+        working-directory: apps/mobile

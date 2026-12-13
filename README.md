@@ -83,7 +83,7 @@ See the [Host README](apps/host/README.md) for the default directories and liste
 ### From development to release
 
 1. Run `pnpm verify:changed` locally and exercise the affected workflow. Use the [verification guide](docs/en/engineering/verification.md#daily-workflow) to choose additional tests or run the full workspace locally.
-2. Push the branch and check [CI](https://github.com/ramulus-ai/ramulus/actions/workflows/ci.yml) for that commit. Branch pushes run checks and builds without publishing.
+2. Push a task branch for [quick feedback](https://github.com/ramulus-ai/ramulus/actions/workflows/branch.yml). Open a PR to `main` for [integration checks](https://github.com/ramulus-ai/ramulus/actions/workflows/ci.yml). The queue tests combined changes. Only the actual main commit supplies release evidence. [CI scope and merge policy](docs/en/engineering/verification.md#what-ci-covers)
 3. For a release, follow the [publication review](docs/en/engineering/publication.md) and [release guide](docs/en/engineering/releases.md). Rehearse packaging in Actions before pushing a version tag.
 
 ## Repository map

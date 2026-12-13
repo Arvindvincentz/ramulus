@@ -20,13 +20,21 @@ on:
 
 permissions:
   contents: read
+  actions: read
 
 concurrency:
   group: npm-stage-${{ inputs.package }}
   cancel-in-progress: false
 
 jobs:
+  revision:
+    uses: ./.github/workflows/require-ci.yml
+    with:
+      distributing: true
+      npm_version: ${{ inputs.version }}
+
   stage:
+    needs: revision
     if: github.repository == 'ramulus-ai/ramulus' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     timeout-minutes: 10

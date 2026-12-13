@@ -44,6 +44,8 @@ export function fixtureEnv(executorId: string, fixture: string, extra: NodeJS.Pr
     ...extra,
   };
   for (const key of [
+    "RAMULUS_AGENT_TOKEN",
+    "RAMULUS_HOST_SOCKET",
     "ANTHROPIC_API_KEY",
     "ANTHROPIC_AUTH_TOKEN",
     "ANTHROPIC_BASE_URL",

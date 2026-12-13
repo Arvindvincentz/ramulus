@@ -83,7 +83,7 @@ pnpm dev
 ### 从开发到发版
 
 1. 本地运行 `pnpm verify:changed`，实际走一遍受影响的流程。需要补测或在本地跑全量时，按[验证指南](docs/zh-CN/engineering/verification.md#日常流程)选择命令。
-2. 推送分支后，在 [CI](https://github.com/ramulus-ai/ramulus/actions/workflows/ci.yml) 核对本次提交的结果。推送分支只触发检查和构建，不会发版。
+2. 推送任务分支获取[快速反馈](https://github.com/ramulus-ai/ramulus/actions/workflows/branch.yml)，向 `main` 提交 PR 进行[集成检查](https://github.com/ramulus-ai/ramulus/actions/workflows/ci.yml)。队列验证合并后的组合，发布只认实际合入主干的提交。详见 [CI 覆盖范围与合并规则](docs/zh-CN/engineering/verification.md#ci-覆盖范围)。
 3. 准备发版时，按[公开发布检查](docs/zh-CN/engineering/publication.md)和[发版指南](docs/zh-CN/engineering/releases.md)操作。先在 Actions 演练打包，再推送版本标签。
 
 ## 仓库结构

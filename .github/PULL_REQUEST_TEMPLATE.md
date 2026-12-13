@@ -4,11 +4,15 @@
 
 ## Verification
 
-- [ ] `pnpm check` passes
-- [ ] `pnpm verify:changed` passes
+- [ ] `pnpm verify:changed` passes (includes `pnpm check`)
+- [ ] Affected [acceptance tiers](https://github.com/ramulus-ai/ramulus/blob/main/docs/en/engineering/verification.md#acceptance-tiers), evidence and any untested paths are recorded below
 - [ ] Bilingual docs / `packages/i18n` parity updated (if user-facing)
 - [ ] `host.db` forward migration included (if `SCHEMA_VERSION` changed)
 - [ ] No secrets, tokens, or personal machine paths included
+
+### Acceptance evidence and remaining risk
+
+<!-- Include the tested revision, relevant commands, observations, and any follow-up before release. -->
 
 ## Licensing
 

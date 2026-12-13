@@ -11,7 +11,7 @@ Identify the requested channel, version, commit and destination. Distinguish a r
 
 For Desktop and Web, use a clean checkout of the intended `ramulus-ai/ramulus` revision with frozen dependencies. Run `pnpm release plan "$tag"` with the proposed `vMAJOR.MINOR.PATCH` or `vMAJOR.MINOR.PATCH-beta.N`. This read-only command checks the destination, remote main, worktree and tag availability. Treat the commands it prints as a preview.
 
-Match the candidate SHA to the successful branch run and any applicable Rust checks using [ramulus-ci](../ramulus-ci/SKILL.md). Review the [acceptance evidence](../ramulus-acceptance/SKILL.md), signing readiness and notices. A tag push starts a separate workflow without waiting for branch CI. If the revision changes, reassess the evidence and authorization for the new candidate.
+Match the candidate SHA to the successful main push and its `CI gate` including any applicable Rust checks using [ramulus-ci](../ramulus-ci/SKILL.md). Review the [acceptance evidence](../ramulus-acceptance/SKILL.md), signing readiness and notices. [Distribution checks](../../../.github/workflows/require-ci.yml) fail closed on absent, pending or failed main evidence. For npm, verify the annotated tag’s commit even when dispatching from a newer main. If the revision changes, reassess the evidence and authorization for the new candidate.
 
 ## Select the operation
 

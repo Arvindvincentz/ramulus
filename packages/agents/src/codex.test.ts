@@ -333,10 +333,13 @@ rl.on("line", (line) => {
     await session.send(text("hello"));
     const done = await events.waitFor("turn.done");
     expect(done).toEqual({ type: "turn.done", status: "completed", message: null });
+    // Skill discovery runs in parallel with the first turn and can finish on either side of its anchor.
+    await events.waitFor("commands.updated");
+    expect(events.events[0]?.type).toBe("session.ref");
+    expect(events.of("commands.updated")).toHaveLength(1);
     const kinds = events.events.map((e) => e.type);
-    expect(kinds).toEqual([
+    expect(kinds.filter((kind) => kind !== "commands.updated")).toEqual([
       "session.ref",
-      "commands.updated",
       "turn.nativeAnchor",
       "reasoning.delta",
       "reasoning.done",

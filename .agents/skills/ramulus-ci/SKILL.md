@@ -16,7 +16,7 @@ Start at the step requested. A status question is read-only. For release tags, p
 
 ## Match the run to the request
 
-Read [the workflow](../../../.github/workflows/ci.yml) and [verification coverage](../../../docs/en/engineering/verification.md#what-ci-covers). Check [Rust CI](../../../.github/workflows/ci-rust.yml) when its path filters apply. Use the GitHub integration or the authenticated GitHub CLI. For a branch push in this repository, set `branch` to the verified target and `sha` to the full pushed commit.
+Use a task branch and PR for main. Read [branch feedback](../../../.github/workflows/branch.yml), [integration CI](../../../.github/workflows/ci.yml) and [verification coverage](../../../docs/en/engineering/verification.md#what-ci-covers). The [plan](../../../scripts/ci/plan.mjs) selects Rust and native jobs. Check the summary for required jobs and expected skips. Use the GitHub integration or the authenticated GitHub CLI. For a branch push in this repository, set `branch` to the verified target and `sha` to the full pushed commit.
 
 ```sh
 repo=ramulus-ai/ramulus
@@ -24,7 +24,7 @@ gh run list --repo "$repo" --branch "$branch" --commit "$sha" --event push \
   --json databaseId,workflowName,headSha,status,conclusion,url
 ```
 
-For a pull request, inspect its checks and the revision tested by the PR workflow. Distinguish the PR head, merge revision and branch push. For a run URL, inspect that run directly. Check the event, workflow, SHA and latest attempt before reporting success. An empty result can mean indexing delay, a path filter or lack of access.
+Branch feedback can defer to an open PR on the same head. Inspect the PR’s `CI gate` on the merge result, then the queue’s `merge_group` run and finally the actual main push SHA. Only the last supplies distribution evidence. Keep the required check available on PR and queue events, even for docs-only changes. For a run URL, inspect that run directly. Check the event, workflow, SHA and latest attempt before reporting success. An empty result can mean indexing delay, a path filter or lack of access.
 
 ## Diagnose or retry
 
