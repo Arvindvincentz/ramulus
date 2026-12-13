@@ -1319,6 +1319,7 @@ function workModel(now: number): Pick<FixtureState, "projects" | "workspaces"> {
         path: "~/dev/ramulus-renderer",
         branch: "rebuild-desktop-renderer",
         worktree: true,
+        createdByAgentId: "a-review",
         originWorkspaceId: "w-main",
         baseRef: "main",
         git: {

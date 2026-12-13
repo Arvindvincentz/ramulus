@@ -341,6 +341,39 @@ describe("rebuilt destination sidebars", () => {
     }
   });
 
+  it.each(["a-review", null, "missing"])(
+    "shows only the recorded creator beside a populated worktree (creator %s)",
+    async (createdByAgentId) => {
+      const client = createFixtureClient({ script: false, latencyMs: 0 });
+      const snapshot = await client.snapshot();
+      const workspaces = snapshot.workspaces.map((ws) => (ws.id === "w-renderer" ? { ...ws, createdByAgentId } : ws));
+      vi.spyOn(client, "snapshot").mockResolvedValue({ ...snapshot, workspaces });
+      const store = createHostStore(client, { reconnectDelayMs: 50 });
+      try {
+        render(<Workbench store={store} platform={webPlatform()} storageKey={null} synthetic />);
+        const row = await screen.findByRole("treeitem", { name: /^渲染器实验/ });
+        const group = row.closest(".sb-ws-group")!;
+        expect(group.querySelector('[data-node="a:a-scroll"]')).toBeTruthy();
+        expect(group.querySelector('[data-node="a:a-composer"]')).toBeTruthy();
+        const shortcuts = row.querySelectorAll("button.ws-wt-owner-dot");
+        if (createdByAgentId === "a-review") {
+          expect(shortcuts).toHaveLength(1);
+          expect(shortcuts[0]?.getAttribute("aria-label")).toBe("由 审阅渲染器订阅清理 创建 · 打开对话");
+          fireEvent.click(shortcuts[0]!);
+          await waitFor(() =>
+            expect(document.querySelector('.tab[data-key="agent:a-review"][aria-selected="true"]')).toBeTruthy(),
+          );
+          expect(row.getAttribute("aria-expanded")).toBe("true");
+        } else {
+          expect(shortcuts).toHaveLength(0);
+        }
+      } finally {
+        store.stop();
+        client.dispose();
+      }
+    },
+  );
+
   it("matches the attention indicator to the searched rows and puts approval ahead of running", async () => {
     const client = createFixtureClient({ script: false, latencyMs: 0 });
     const store = createHostStore(client, { reconnectDelayMs: 50 });
@@ -351,6 +384,9 @@ describe("rebuilt destination sidebars", () => {
       const needs = filters.getByRole("button", { name: "需要你" });
       const search = screen.getByRole("textbox", { name: "筛选 Agent 或工作区" });
 
+      fireEvent.change(search, { target: { value: "渲染器实验" } });
+      expect(needs.querySelector(".sb-seg-dot")).toBeTruthy();
+      expect(screen.getByRole("treeitem", { name: /^审阅渲染器订阅清理/ })).toBeTruthy();
       fireEvent.change(search, { target: { value: "双语链接对齐" } });
       expect(needs.querySelector(".sb-seg-dot")).toBeNull();
       const projectRow = screen.getByRole("treeitem", { name: "Ramulus" });

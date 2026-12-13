@@ -233,7 +233,7 @@ describe("Agent session mounting, Worktree ownership marks, and terminal close d
       n.textContent?.includes(emptyWorktree.name),
     ) as HTMLElement;
     expect(wtNode).toBeTruthy();
-    expect(wtNode.querySelector(".ws-wt-owners.is-creator-only")).toBeTruthy();
+    expect(wtNode.querySelectorAll("button.ws-wt-owner-dot")).toHaveLength(1);
 
     // Hovering the worktree with mouse activates Constellation Highlight on both worktree and owning Agent
     const wtRow = wtNode.querySelector(".row.ws") as HTMLElement;
@@ -243,6 +243,41 @@ describe("Agent session mounting, Worktree ownership marks, and terminal close d
       expect(wtNode.getAttribute("data-constellation")).toBe("hit");
       expect(agentNode.getAttribute("data-constellation")).toBe("hit");
     });
+  });
+
+  it("opens the creator from its worktree icon or row without duplicating the tab or toggling the worktree", async () => {
+    const { baseAgent, baseWs, emptyWorktree } = await mountWithOwnedSessionsAndWorktrees();
+    const sidebar = document.querySelector(".sb-wb-tree")!;
+    const row = sidebar.querySelector(`[data-node="w:${emptyWorktree.id}"]`)!;
+    const group = row.closest(".sb-ws-group")!;
+    const creator = `[data-node="a:${baseAgent.id}"]`;
+    const tab = `.tab[data-key="agent:${baseAgent.id}"]`;
+    expect(sidebar.querySelectorAll(creator)).toHaveLength(1);
+    expect(group.querySelector(creator)).toBeTruthy();
+    expect(group.querySelector('[data-node="asessitem:term:term-owned-1"]')).toBeTruthy();
+    const shortcut = row.querySelector("button.ws-wt-owner-dot")!;
+    expect(shortcut.getAttribute("aria-label")).toContain(baseAgent.title);
+    fireEvent.click(row);
+    expect(row.getAttribute("aria-expanded")).toBe("false");
+    fireEvent.click(shortcut.querySelector(".amark")!);
+    await waitFor(() => expect(document.querySelector(tab)?.getAttribute("aria-selected")).toBe("true"));
+    expect(row.getAttribute("aria-expanded")).toBe("false");
+    expect(row.getAttribute("aria-current")).toBe("true");
+    fireEvent.click(row);
+    await waitFor(() => expect(group.querySelector(creator)?.getAttribute("aria-current")).toBe("true"));
+    expect(sidebar.querySelector(`[data-node="w:${baseWs.id}"]`)?.hasAttribute("aria-current")).toBe(false);
+    fireEvent.click(sidebar.querySelector('[data-node="sessitem:term:term-manual-1"]')!);
+    await waitFor(() => expect(document.querySelector(tab)?.getAttribute("aria-selected")).toBe("false"));
+    fireEvent.click(group.querySelector(creator)!);
+    await waitFor(() => expect(document.querySelector(tab)?.getAttribute("aria-selected")).toBe("true"));
+    // Even a newly focused empty split must not capture a shortcut to an existing tab.
+    const pane = document.querySelector(tab)!.closest(".pane")!;
+    fireEvent.click(pane.querySelector('[data-act="split"]')!);
+    await waitFor(() => expect(pane.getAttribute("data-focus")).toBe("false"));
+    fireEvent.click(shortcut);
+    await waitFor(() => expect(pane.getAttribute("data-focus")).toBe("true"));
+    expect(document.querySelectorAll(tab)).toHaveLength(1);
+    expect(row.getAttribute("aria-expanded")).toBe("true");
   });
 
   it("supports Don't show this again switch in terminal close confirmation without saving on cancel and skipping prompt after confirming", async () => {

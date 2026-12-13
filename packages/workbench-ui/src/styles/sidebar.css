@@ -1053,15 +1053,6 @@
   background: color-mix(in oklab, var(--status-attention) 14%, transparent);
 }
 
-/* Worktree owner micro-avatars trailing slot */
-.ws-signals {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  margin-left: 2px;
-  flex: none;
-}
-
 /* ── Fluid in-flow hover action drawer (zero occlusion of inline buttons/chevrons, zero per-row backdrop-filter) ── */
 .sbb[data-tree] .row > .row-pill > .hov {
   position: static;
@@ -2694,26 +2685,50 @@
   background: color-mix(in oklab, var(--danger) 14%, transparent);
 }
 
-/* Compact fixed-width Worktree micro-owner avatars (never crowds long Worktree/Agent titles) */
-.ws-wt-owners {
-  display: inline-flex;
-  align-items: center;
-  flex: none;
+/* Keep the creator shortcut still as the workspace actions slide into view. */
+.ws-wt-owner-dot ~ .row-chev {
+  order: 2;
 }
 
 .ws-wt-owner-dot {
   display: inline-flex;
+  flex: none;
+  order: 1;
   align-items: center;
   justify-content: center;
-  width: 17px;
-  height: 17px;
+  width: var(--owner-target, 24px);
+  height: var(--owner-target, 24px);
   border-radius: var(--radius-round);
   background: var(--chrome-dot-ring, var(--sidebar));
-  box-shadow: 0 0 0 1px var(--chrome-dot-ring, var(--sidebar));
+  transition:
+    background var(--motion-feedback) var(--ease-standard),
+    transform var(--motion-feedback) var(--ease-standard);
 }
 
-.ws-wt-owner-dot + .ws-wt-owner-dot {
-  margin-left: -3px;
+.ws-wt-owner-dot:focus-visible {
+  box-shadow: var(--focus-glow);
+}
+
+.ws-wt-owner-dot:active {
+  transform: scale(var(--press-scale-icon));
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .ws-wt-owner-dot:hover {
+    background: var(--hover);
+  }
+}
+
+:root[data-pointer="coarse"] .row.ws {
+  --owner-target: 44px;
+  --owner-secondary: none;
+}
+
+@media (pointer: coarse) {
+  .row.ws {
+    --owner-target: 44px;
+    --owner-secondary: none;
+  }
 }
 
 .ws-wt-owner-dot > .amark {
@@ -2730,20 +2745,30 @@
   mask-image: none;
 }
 
-.ws-wt-owners.is-creator-only .ws-wt-owner-dot {
-  opacity: 0.78;
-}
-
-.ws-wt-owners.is-archived .ws-wt-owner-dot {
+.ws-wt-owner-dot.is-archived {
   opacity: 0.48;
   filter: grayscale(0.4);
 }
 
-.ws-wt-owner-more {
-  margin-left: 3px;
-  font-size: var(--text-micro);
-  font-weight: 500;
-  color: var(--secondary);
+.sbb[data-tree="rails"] .row.ws > .row-pill:has(> .ws-wt-owner-dot) {
+  container: worktree / inline-size;
+}
+
+.sbb[data-tree="rails"] .ws-two:has(~ .ws-wt-owner-dot) {
+  container: worktree-title / inline-size;
+}
+
+/* Leave enough room for the worktree name before adding a branch chip. */
+@container worktree-title (width < 180px) {
+  .sbb[data-tree="rails"] .ws-two .l2:has(.ws-br) {
+    display: none;
+  }
+}
+
+@container worktree (width < 300px) {
+  .sbb[data-tree] .row.ws > .row-pill > .ws-wt-owner-dot ~ .row-meta-slot {
+    display: var(--owner-secondary, grid);
+  }
 }
 
 /* Constellation hover spotlight linking Worktrees ↔ owning/resident/supervising Agents.

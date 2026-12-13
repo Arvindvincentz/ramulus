@@ -112,6 +112,7 @@ export function indexAgents(
   agentOrders?: Readonly<Record<string, readonly string[]>>,
   recentUpdatedAt?: ReadonlyMap<string, number>,
   assignments?: readonly Assignment[],
+  rootWorkspaces?: ReadonlyMap<string, string>,
 ): AgentIndex {
   const byId = new Map(agents.map((a) => [a.id, a]));
   const kids = new Map<string, Agent[]>();
@@ -120,7 +121,7 @@ export function indexAgents(
   for (const a of agents) {
     const parent = a.parentId ? byId.get(a.parentId) : undefined;
     const map = parent ? kids : roots;
-    const k = parent ? parent.id : a.workspaceId;
+    const k = parent ? parent.id : (rootWorkspaces?.get(a.id) ?? a.workspaceId);
     const list = map.get(k);
     if (list) list.push(a);
     else map.set(k, [a]);

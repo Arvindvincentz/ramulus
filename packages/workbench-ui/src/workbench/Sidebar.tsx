@@ -58,7 +58,7 @@ import {
   SidebarSegment,
 } from "../shell/SidebarPrimitives.tsx";
 import { SidebarFilter, TreeRow } from "../shell/TreeRow.tsx";
-import { activeKey } from "../state/layout.ts";
+import { activeKey, paneOfKey } from "../state/layout.ts";
 import { primaryChord } from "../state/shortcuts.ts";
 import {
   AGENT_SORTS,
@@ -93,7 +93,9 @@ import { useAgentLabel } from "./labels.ts";
 import {
   buildAgentOwnershipIndex,
   clustersIntersect,
+  formatWorktreeCreator,
   formatWorktreeOwnershipTooltip,
+  sidebarAgentWorktrees,
   summarizeOwnedSessions,
 } from "./model/agent-ownership.ts";
 import { type PendingFork, usePendingForks } from "./model/pending-forks.ts";
@@ -248,9 +250,10 @@ export const WorkbenchSidebarTop = memo(function WorkbenchSidebarTop() {
   const hasNeeds = useMemo(() => {
     const projectsById = new Map(projects.map((project) => [project.id, project]));
     const workspacesById = new Map(workspaces.map((ws) => [ws.id, ws]));
+    const displayWorktrees = query ? sidebarAgentWorktrees(agents, workspaces) : null;
     const agentNeeds = agents.some((agent) => {
       if ((!showArchived && agent.archived) || agentStatusFilter(agent) !== "needs") return false;
-      const ws = workspacesById.get(agent.workspaceId);
+      const ws = workspacesById.get(displayWorktrees?.get(agent.id) ?? agent.workspaceId);
       const project = ws && projectsById.get(ws.projectId);
       return Boolean(ws && !ws.archived && project && matchesWorkbenchQuery(agent, ws, project, query));
     });
@@ -491,7 +494,7 @@ export const WorkbenchSidebarBody = memo(function WorkbenchSidebarBody() {
   const showArchived = useUi((s) => s.showArchived);
   const open = useUi(useShallow(selectWorkbenchOpen));
   const current = useUi((s) => (s.dest === "workbench" ? activeKey(api.group(s)) : null));
-  const activeWsId = useUi((s) => (s.dest === "workbench" ? s.ws : null));
+  const selectedWsId = useUi((s) => (s.dest === "workbench" ? s.ws : null));
   const activeTerminalHostId = useUi((s) => {
     if (!current || keyType(current) !== "term") return null;
     const arg = keyArg(current);
@@ -717,9 +720,10 @@ export const WorkbenchSidebarBody = memo(function WorkbenchSidebarBody() {
     return () => window.removeEventListener("blur", onBlur);
   }, [setSidebarHoverPaused]);
 
+  const displayWorktrees = useMemo(() => sidebarAgentWorktrees(agents, workspaces), [agents, workspaces]);
   const idx = useMemo(
-    () => indexAgents(agents, sort, sidebarOrder.agents, recentTimestamps, assignments),
-    [agents, sort, sidebarOrder.agents, recentTimestamps, assignments],
+    () => indexAgents(agents, sort, sidebarOrder.agents, recentTimestamps, assignments, displayWorktrees),
+    [agents, sort, sidebarOrder.agents, recentTimestamps, assignments, displayWorktrees],
   );
   const orderedProjects = useMemo(
     () => sortProjects(projects, sidebarOrder.projects),
@@ -1180,14 +1184,15 @@ export const WorkbenchSidebarBody = memo(function WorkbenchSidebarBody() {
 
   // Collect every runtime session mounted directly beneath a rendered Agent row so it never duplicates
   // into the Workspace's standalone session subgroup or the unbound Host sessions section.
-  const { mountedSessionKeys, mountedCountByWs } = useMemo(() => {
-    const keys = new Set<string>();
+  const { mountedWorkspaceByTab, mountedCountByWs } = useMemo(() => {
+    const mountedWorkspaceByTab = new Map<string, string>();
     const byWs = new Map<string, number>();
     const visitAgent = (a: Agent, walkKids: boolean) => {
       const owned = getMountedSessions(a.id);
       if (owned.length > 0) {
-        for (const sess of owned) keys.add(sess.tabKey);
-        byWs.set(a.workspaceId, (byWs.get(a.workspaceId) ?? 0) + owned.length);
+        const wsId = displayWorktrees.get(a.id) ?? a.workspaceId;
+        for (const sess of owned) mountedWorkspaceByTab.set(sess.tabKey, wsId);
+        byWs.set(wsId, (byWs.get(wsId) ?? 0) + owned.length);
       }
       if (walkKids) {
         for (const kid of visibleKids(idx, a.id, showArchived)) visitAgent(kid, true);
@@ -1202,12 +1207,19 @@ export const WorkbenchSidebarBody = memo(function WorkbenchSidebarBody() {
         }
       }
     }
-    return { mountedSessionKeys: keys, mountedCountByWs: byWs };
-  }, [getMountedSessions, idx, showArchived, visibleProjects]);
+    return { mountedWorkspaceByTab, mountedCountByWs: byWs };
+  }, [displayWorktrees, getMountedSessions, idx, showArchived, visibleProjects]);
+
+  const sessionKey = activeTerminalHostId ? termKey(activeTerminalHostId) : current;
+  const displayedWsId =
+    current && keyType(current) === "agent"
+      ? displayWorktrees.get(keyArg(current))
+      : sessionKey && mountedWorkspaceByTab.get(sessionKey);
+  const activeWsId = displayedWsId ?? selectedWsId;
 
   const standaloneUnboundSessions = useMemo(
-    () => visibleUnboundSessions.filter((s) => !mountedSessionKeys.has(s.tabKey)),
-    [mountedSessionKeys, visibleUnboundSessions],
+    () => visibleUnboundSessions.filter((s) => !mountedWorkspaceByTab.has(s.tabKey)),
+    [mountedWorkspaceByTab, visibleUnboundSessions],
   );
 
   if (!orderedProjects.length) {
@@ -2073,7 +2085,7 @@ export const WorkbenchSidebarBody = memo(function WorkbenchSidebarBody() {
                       const entryItems = entry.filteredRows ? entry.filteredRows.map((r) => r.agent) : entry.roots;
                       const entryExpanded = isOpen(`w:${entry.ws.id}`);
                       const allWsSessions = filterSessionList(runtimeSessionsByWs.get(entry.ws.id) ?? []);
-                      const entrySessions = allWsSessions.filter((s) => !mountedSessionKeys.has(s.tabKey));
+                      const entrySessions = allWsSessions.filter((s) => !mountedWorkspaceByTab.has(s.tabKey));
                       const ownSessionActive = entryExpanded && entrySessions.some(isRuntimeSessionActive);
                       const ownActiveIdx = entryExpanded
                         ? entryItems.findIndex((item) =>
@@ -2212,26 +2224,25 @@ export const WorkbenchSidebarBody = memo(function WorkbenchSidebarBody() {
                       const wtConstellationHit = Boolean(
                         hoverClusters && wtOwner && clustersIntersect(wtOwner.clusterKeys, hoverClusters),
                       );
-                      const wtOwnerMarks =
-                        wtOwner && wtOwner.avatarAgents.length > 0 ? (
-                          <span
-                            className={`ws-wt-owners${wtOwner.creatorOnly ? " is-creator-only" : ""}${wtOwner.creatorArchived ? " is-archived" : ""}`}
-                            aria-hidden="true"
-                          >
-                            {wtOwner.avatarAgents.map((a) => (
-                              <span key={a.id} className="ws-wt-owner-dot">
-                                <AgentMark agent={a} label={label.mark(a)} stateLabel={label.state(a)} />
-                              </span>
-                            ))}
-                            {wtOwner.overflowCount > 0 ? (
-                              <span className="ws-wt-owner-more num">+{wtOwner.overflowCount}</span>
-                            ) : null}
-                          </span>
-                        ) : null;
-                      const wsOwnerSignals = wtOwnerMarks ? (
-                        <span className="ws-signals" aria-hidden="true">
-                          {wtOwnerMarks}
-                        </span>
+                      const creator = wtOwner?.creatorAgent;
+                      const creatorTip = creator
+                        ? `${formatWorktreeCreator(creator, t)} · ${t("orch.openAgent")}`
+                        : undefined;
+                      const creatorShortcut = creator ? (
+                        <button
+                          type="button"
+                          className={creator.archived ? "ws-wt-owner-dot is-archived" : "ws-wt-owner-dot"}
+                          aria-label={creatorTip}
+                          data-tip={creatorTip}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            const key = agentKey(creator.id);
+                            const pane = paneOfKey(api.group(), key);
+                            api.openTab(key, { dest: "workbench", ...(pane ? { paneId: pane.id } : {}) });
+                          }}
+                        >
+                          <AgentMark agent={creator} label={label.mark(creator)} stateLabel={label.state(creator)} />
+                        </button>
                       ) : null;
 
                       const unavHasNext =
@@ -2394,13 +2405,13 @@ export const WorkbenchSidebarBody = memo(function WorkbenchSidebarBody() {
                             aria={joinLocalizedClauses([ws.name, project.name, hostName], locale)}
                             tip={[
                               wtOwnerTip,
-                              hostName && ws.branch && (!ws.worktree || ws.name !== ws.branch) ? ws.branch : null,
+                              (hostName || creator) && ws.branch && ws.name !== ws.branch ? ws.branch : null,
                               depth >= 2 && parentBranch ? t("wt.lineageFrom", { branch: parentBranch }) : null,
                               ws.path,
                             ]
                               .filter(Boolean)
                               .join(" · ")}
-                            signals={wsOwnerSignals}
+                            signals={creatorShortcut}
                             meta={items.length ? String(items.length) : ""}
                             metaCls={wsCollapsedAtt ? "ws-count is-att" : "ws-count"}
                             onContextMenu={(e) => {
