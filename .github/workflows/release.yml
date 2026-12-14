@@ -614,7 +614,7 @@ jobs:
           ls -la "$stage"
       - name: Generate GitHub native SLSA build provenance attestations
         if: inputs.scope != 'rehearsal' && github.repository == 'ramulus-ai/ramulus'
-        uses: actions/attest-build-provenance@v2
+        uses: actions/attest-build-provenance@v4
         with:
           subject-path: ${{ steps.assemble.outputs.subjects }}
       - name: Create or update GitHub Draft Release
