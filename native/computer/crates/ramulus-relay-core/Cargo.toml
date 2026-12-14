@@ -1,0 +1,28 @@
+[package]
+name = "ramulus-relay-core"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+description = "Host-side Rust RelayMux, libp2p-compatible Noise XX transport, and 4-tier pre-encryption priority scheduler"
+
+[dependencies]
+anyhow = "1"
+base64 = "0.22"
+bytes = "1"
+chacha20poly1305 = "0.11"
+ed25519-dalek = { version = "3.0", default-features = false }
+futures-util = "0.3"
+getrandom = "0.4"
+hmac = "0.13"
+ramulus-media-core = { path = "../ramulus-media-core" }
+rustls = { version = "0.23", default-features = false, features = ["std", "tls12"] }
+rustls-native-certs = "0.8"
+rustls-rustcrypto-azul = "0.1.5"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.11"
+tokio = { version = "1", features = ["io-util", "macros", "net", "rt-multi-thread", "sync", "time"] }
+tokio-rustls = { version = "0.26", default-features = false, features = ["tls12"] }
+tokio-tungstenite = { version = "0.24", default-features = false, features = ["connect", "handshake"] }
+x25519-dalek = { version = "3.0", default-features = false, features = ["static_secrets"] }
+zeroize = { version = "1", features = ["derive"] }

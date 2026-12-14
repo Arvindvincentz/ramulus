@@ -3507,6 +3507,7 @@ dependencies = [
  "ramulus-media-core",
  "ramulus-media-rtc",
  "ramulus-media-transport",
+ "ramulus-relay-core",
  "rustix",
  "serde",
  "serde_json",
@@ -3823,6 +3824,32 @@ dependencies = [
  "tokio-tungstenite",
  "tracing",
  "uuid",
+]
+
+[[package]]
+name = "ramulus-relay-core"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "base64",
+ "bytes",
+ "chacha20poly1305",
+ "ed25519-dalek",
+ "futures-util",
+ "getrandom 0.4.3",
+ "hmac 0.13.0",
+ "ramulus-media-core",
+ "rustls",
+ "rustls-native-certs",
+ "rustls-rustcrypto-azul",
+ "serde",
+ "serde_json",
+ "sha2 0.11.3",
+ "tokio",
+ "tokio-rustls",
+ "tokio-tungstenite",
+ "x25519-dalek",
+ "zeroize",
 ]
 
 [[package]]

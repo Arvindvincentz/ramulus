@@ -6,8 +6,16 @@ import {
   relayPublicKey,
   startRelayHost,
 } from "@ramulus/relay-transport";
+import type { DaemonMediaRelayStatusNotify } from "../computer/ipc-client.ts";
 import type { HostInstance } from "../host.ts";
 import { loadOrCreateRelayKey } from "./relay-key.ts";
+
+export function isRustRelayMuxEnabled(host: HostInstance, env: NodeJS.ProcessEnv = process.env): boolean {
+  if (env.RAMULUS_RUST_RELAY_MUX !== "1") return false;
+  const ipc = host.computer?.ipc;
+  if (!ipc || !ipc.isConnected()) return false;
+  return Boolean(ipc.helloInfo()?.capabilities?.media?.relayMux && typeof ipc.mediaRelayConfigure === "function");
+}
 
 const internalRelayWebhookRequests = new WeakSet<Request>();
 
@@ -123,6 +131,122 @@ export async function startConfiguredRelay(
   const listHooks = () => host.pet.listPublicHooks?.() ?? [];
   let lastNotifiedConnected: boolean | null = null;
   let lastNotifiedEdge: string | null = null;
+
+  // Canary Rust RelayMux (`RAMULUS_RUST_RELAY_MUX=1`): offloads Noise XX + 9-byte RelayMux
+  // + 4-tier pre-encryption priority scheduling + zero-UDS-copy media streaming into `ramulus-computer`,
+  // while keeping Node.js Hono loopback sole authority for Auth/SQLite/Quotas/Revocation.
+  if (isRustRelayMuxEnabled(host, env) && host.config.port > 0) {
+    const ipc = host.computer.ipc;
+    const localHttpOrigin = `http://127.0.0.1:${host.config.port}`;
+    let lastStatus: DaemonMediaRelayStatusNotify = {
+      enabled: true,
+      state: "connecting",
+      connected: false,
+      error: null,
+      hostPublicKey: route.hostPublicKey,
+      edgeRegion: null,
+      edgeRttMs: null,
+      tier: null,
+      quotaState: null,
+      quotaResetAt: null,
+      webAppUrl: discoveredWebAppUrl,
+      activeSessions: 0,
+      activeStreams: 0,
+      directMediaFramesForwarded: 0,
+    };
+
+    const applyRustStatus = (snapshot: DaemonMediaRelayStatusNotify) => {
+      if (disposed || snapshot.state === "closed") return;
+      lastStatus = snapshot;
+      if (snapshot.webAppUrl && !discoveredWebAppUrl) {
+        discoveredWebAppUrl = snapshot.webAppUrl;
+      }
+      const mappedState = snapshot.state === "connected" ? "connected" : "connecting";
+      host.remoteAccess?.setRelayStatus({
+        state: mappedState,
+        connected: snapshot.connected,
+        error: snapshot.error,
+        hostPublicKey: route.hostPublicKey,
+        ...(discoveredWebAppUrl ? { webAppUrl: discoveredWebAppUrl } : {}),
+        ...(snapshot.edgeRegion !== null ? { edgeRegion: snapshot.edgeRegion } : {}),
+        ...(snapshot.edgeRttMs !== null ? { edgeRttMs: snapshot.edgeRttMs } : {}),
+        ...(snapshot.tier !== null ? { tier: snapshot.tier } : {}),
+        ...(snapshot.quotaState !== null ? { quotaState: snapshot.quotaState } : {}),
+        ...(snapshot.quotaResetAt !== null ? { quotaResetAt: snapshot.quotaResetAt } : {}),
+      });
+      const nextEdge = snapshot.edgeRegion ?? null;
+      if (snapshot.connected !== lastNotifiedConnected || (snapshot.connected && nextEdge !== lastNotifiedEdge)) {
+        lastNotifiedConnected = snapshot.connected;
+        lastNotifiedEdge = nextEdge;
+        host.cloudAccount?.notifyRoutesChanged();
+      }
+      if (snapshot.connected && !discoveredWebAppUrl) {
+        void probeRelayWebAppUrl(relayUrl, infoAbort.signal).then((webAppUrl) => {
+          if (disposed || !webAppUrl) return;
+          discoveredWebAppUrl = webAppUrl;
+          host.remoteAccess?.setRelayStatus({ webAppUrl });
+        });
+      }
+    };
+
+    ipc.on("media.relay.status", applyRustStatus);
+    const configurePayload = (hooks = listHooks()) => ({
+      enabled: true,
+      relayUrl,
+      hostId: host.hostId,
+      registrationToken,
+      privateKey,
+      localHttpOrigin,
+      entitlementsJwt: host.cloudAccount?.getEntitlementsJwt() ?? null,
+      publicHooks: hooks.map((h) => ({ publicHookId: h.publicHookId, offlinePolicy: h.offlinePolicy })),
+    });
+    const initialStatus = await ipc.mediaRelayConfigure(configurePayload(), infoAbort.signal);
+    applyRustStatus(initialStatus);
+
+    const unsub = host.repo.subscribe((ev) => {
+      if (ev.type === "pet.trigger.upserted" || ev.type === "pet.removed" || ev.type === "pet.defaults.updated") {
+        void ipc.mediaRelayConfigure(configurePayload(listHooks()), AbortSignal.timeout(3_000)).catch(() => {});
+      }
+    });
+
+    const rustConnector = {
+      get connected() {
+        return lastStatus.connected;
+      },
+      get state() {
+        return lastStatus.state as "connecting" | "connected" | "reconnecting" | "closed";
+      },
+      get lastError() {
+        return lastStatus.error;
+      },
+      route,
+      syncPublicHooks(hooks: ReturnType<typeof listHooks>) {
+        void ipc.mediaRelayConfigure(configurePayload(hooks), AbortSignal.timeout(3_000)).catch(() => {});
+      },
+      async close() {
+        disposed = true;
+        infoAbort.abort();
+        unsub();
+        ipc.off("media.relay.status", applyRustStatus);
+        await ipc
+          .mediaRelayConfigure(
+            {
+              enabled: false,
+              relayUrl,
+              hostId: host.hostId,
+              registrationToken,
+              privateKey,
+              localHttpOrigin,
+            },
+            AbortSignal.timeout(2_000),
+          )
+          .catch(() => {});
+      },
+    };
+    host.setRelayRoute(route);
+    return rustConnector;
+  }
+
   const connector = startRelayHost({
     relayUrl,
     hostId: host.hostId,

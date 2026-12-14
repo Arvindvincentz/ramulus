@@ -27,6 +27,7 @@ use ramulus_media_browser::{BrowserMediaManager, BrowserMediaOpenParams, CdpScre
 use ramulus_media_core::{BweConfig, RenditionId, SubscriberCapabilities, TransportKind};
 use ramulus_media_rtc::{IcePolicy, RtcMediaManager, RtcPeerConfig, RtcPeerEvent};
 use ramulus_media_transport::{DirectBindScope, DirectTicketRecord, DirectWsEvent, DirectWsServer, StreamSubscribeFn};
+use ramulus_relay_core::{RelayHostConfig, RelayHostEvent, RelayHostRuntime, RelayMediaSubscribeFn};
 use serde_json::{json, Value};
 
 use crate::sdk_adapter::SdkAdapter;
@@ -74,6 +75,8 @@ pub struct DaemonIpcV2Backend {
     direct_ws: Arc<DirectWsServer>,
     direct_ws_events_rx: Mutex<Option<tokio::sync::mpsc::UnboundedReceiver<DirectWsEvent>>>,
     browser_media: Arc<BrowserMediaManager>,
+    relay_runtime: Arc<RelayHostRuntime>,
+    relay_events_rx: Mutex<Option<tokio::sync::mpsc::UnboundedReceiver<RelayHostEvent>>>,
     lease_fastpath: Arc<LeaseFastPathTable>,
     audit_buffer: Arc<AuditBatchBuffer>,
     server_ref: Mutex<Option<Weak<IpcV2Server>>>,
@@ -102,7 +105,9 @@ impl DaemonIpcV2Backend {
                 se.subscribe_media(&stream_id, caps, device_grant_id, rendition).await
             })
         });
-        let (direct_ws, direct_ws_events_rx) = DirectWsServer::new(subscribe_fn);
+        let (direct_ws, direct_ws_events_rx) = DirectWsServer::new(Arc::clone(&subscribe_fn));
+        let relay_sub_fn: RelayMediaSubscribeFn = subscribe_fn;
+        let (relay_runtime, relay_events_rx) = RelayHostRuntime::new(relay_sub_fn);
         Arc::new(Self {
             sdk,
             stream_engine,
@@ -112,6 +117,8 @@ impl DaemonIpcV2Backend {
             direct_ws: Arc::new(direct_ws),
             direct_ws_events_rx: Mutex::new(Some(direct_ws_events_rx)),
             browser_media,
+            relay_runtime: Arc::new(relay_runtime),
+            relay_events_rx: Mutex::new(Some(relay_events_rx)),
             lease_fastpath: Arc::new(LeaseFastPathTable::new()),
             audit_buffer: Arc::new(AuditBatchBuffer::new()),
             server_ref: Mutex::new(None),
@@ -161,6 +168,32 @@ impl DaemonIpcV2Backend {
                 let entries = audit_buffer.drain();
                 if !entries.is_empty() {
                     server.emit_notification("media.audit.batch", json!({ "entries": entries }));
+                }
+            }
+        });
+    }
+
+    pub fn spawn_relay_event_bridge(&self, server: Arc<IpcV2Server>) {
+        let Some(mut rx) = self
+            .relay_events_rx
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .take()
+        else {
+            return;
+        };
+        tokio::spawn(async move {
+            while let Some(ev) = rx.recv().await {
+                match ev {
+                    RelayHostEvent::StatusChanged(status) => {
+                        server.emit_notification(
+                            "media.relay.status",
+                            serde_json::to_value(status).unwrap_or(Value::Null),
+                        );
+                    }
+                    RelayHostEvent::WebhookDeliver(payload) => {
+                        server.emit_notification("media.relay.webhook", payload);
+                    }
                 }
             }
         });
@@ -1028,7 +1061,7 @@ impl IpcV2Backend for DaemonIpcV2Backend {
                     direct_ws: true,
                     browser_media: true,
                     input_fast_path: true,
-                    relay_mux: false,
+                    relay_mux: true,
                 }),
             },
         }
@@ -3223,6 +3256,21 @@ impl IpcV2Backend for DaemonIpcV2Backend {
             "releasedButtons": released_buttons,
         }))
     }
+
+    async fn media_relay_configure(&self, params: Value) -> Result<Value, RpcError> {
+        let cfg: RelayHostConfig = serde_json::from_value(params)
+            .map_err(|e| RpcError::invalid_params(format!("invalid media.relay.configure params: {e}")))?;
+        let status = self
+            .relay_runtime
+            .configure(cfg)
+            .await
+            .map_err(|e| RpcError::internal(format!("media.relay.configure failed: {e}")))?;
+        serde_json::to_value(status).map_err(|e| RpcError::internal(e.to_string()))
+    }
+
+    async fn media_relay_status(&self, _params: Value) -> Result<Value, RpcError> {
+        serde_json::to_value(self.relay_runtime.status()).map_err(|e| RpcError::internal(e.to_string()))
+    }
 }
 
 fn fast_path_error_code(err: &RpcError) -> &'static str {
@@ -3572,6 +3620,7 @@ pub fn build_ipc_v2_hub(sdk: Arc<SdkAdapter>) -> (Arc<StreamEngine>, Arc<IpcV2Se
     backend.spawn_rtc_event_bridge(Arc::clone(&server));
     backend.spawn_direct_ws_event_bridge(Arc::clone(&server));
     backend.spawn_audit_flush_loop(Arc::clone(&server));
+    backend.spawn_relay_event_bridge(Arc::clone(&server));
     install_cursor_pose_hook(&server, Arc::clone(&backend.agent_action_hints));
     (stream_engine, server, backend)
 }

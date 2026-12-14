@@ -135,6 +135,23 @@ export interface DaemonMediaAuditBatchNotify {
   entries: DaemonMediaAuditBatchEntry[];
 }
 
+export interface DaemonMediaRelayStatusNotify {
+  enabled: boolean;
+  state: "idle" | "connecting" | "connected" | "reconnecting" | "closed";
+  connected: boolean;
+  error: string | null;
+  hostPublicKey: string | null;
+  edgeRegion: string | null;
+  edgeRttMs: number | null;
+  tier: string | null;
+  quotaState: "ok" | "near_limit" | "limited" | null;
+  quotaResetAt: number | null;
+  webAppUrl: string | null;
+  activeSessions: number;
+  activeStreams: number;
+  directMediaFramesForwarded: number;
+}
+
 export interface DaemonPermissionsStatus {
   daemon_running?: boolean | undefined;
   accessibility: boolean;
@@ -322,6 +339,7 @@ export interface PersistentIpcEvents {
   "media.direct.control": [DaemonMediaDirectControlNotify];
   "media.direct.pose": [DaemonMediaDirectPoseNotify];
   "media.audit.batch": [DaemonMediaAuditBatchNotify];
+  "media.relay.status": [DaemonMediaRelayStatusNotify];
 }
 
 export class PersistentIpcClient extends EventEmitter<PersistentIpcEvents> {
@@ -680,6 +698,9 @@ export class PersistentIpcClient extends EventEmitter<PersistentIpcEvents> {
         break;
       case "media.audit.batch":
         this.emit("media.audit.batch", params as DaemonMediaAuditBatchNotify);
+        break;
+      case "media.relay.status":
+        this.emit("media.relay.status", params as DaemonMediaRelayStatusNotify);
         break;
     }
   }
@@ -1132,6 +1153,26 @@ export class PersistentIpcClient extends EventEmitter<PersistentIpcEvents> {
     signal?: AbortSignal,
   ): Promise<{ revoked: boolean; revokedCount?: number; releasedKeys?: number; releasedButtons?: number }> {
     return this.call("media.lease.revoke", params, signal);
+  }
+
+  mediaRelayConfigure(
+    params: {
+      enabled: boolean;
+      relayUrl: string;
+      hostId: string;
+      registrationToken: string;
+      privateKey: string;
+      localHttpOrigin: string;
+      entitlementsJwt?: string | null;
+      publicHooks?: Array<{ publicHookId: string; offlinePolicy: string }>;
+    },
+    signal?: AbortSignal,
+  ): Promise<DaemonMediaRelayStatusNotify> {
+    return this.call("media.relay.configure", params, signal);
+  }
+
+  mediaRelayStatus(signal?: AbortSignal): Promise<DaemonMediaRelayStatusNotify> {
+    return this.call("media.relay.status", {}, signal);
   }
 
   // ── Media Binary Pipe Channel ──

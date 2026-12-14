@@ -15,6 +15,7 @@ members = [
     "crates/ramulus-media-rtc",
     "crates/ramulus-media-transport",
     "crates/ramulus-media-browser",
+    "crates/ramulus-relay-core",
 ]
 
 [workspace.package]
