@@ -373,10 +373,12 @@ rl.on("line", (line) => {
       { text: "Write code", status: "in_progress" },
       { text: "Test", status: "pending" },
     ]);
-    expect(events.of("tool.started")[0]).toMatchObject({ callId: "c1", toolKind: "execute", title: "ls" });
+    expect(events.of("tool.started")[0]).toMatchObject({ callId: "c1", toolKind: "read", title: "List files" });
     expect(events.of("tool.done")[0]).toMatchObject({
       callId: "c1",
       status: "completed",
+      details: { toolKind: "read", title: "List files", input: { command: "ls", cwd: "/w" } },
+      locations: [],
       exitCode: 0,
       output: "a.txt\n",
     });
@@ -1021,7 +1023,15 @@ rl.on("line", (line) => {
       }),
     );
     expect(events.of("tool.started").some((e) => e.callId === "wait-1")).toBe(false);
-    expect(events.of("tool.started")).toContainEqual(expect.objectContaining({ subagentId: childId, callId: "ce1" }));
+    expect(events.of("tool.started")).toContainEqual(
+      expect.objectContaining({
+        subagentId: childId,
+        callId: "ce1",
+        toolKind: "read",
+        title: "Read witness.txt",
+        locations: [{ path: "witness.txt", line: null }],
+      }),
+    );
     // Duplicate item/started + item/completed for subAgentActivity(completed) must only emit ONE subagent.done.
     expect(events.of("subagent.done").filter((e) => e.subagentId === childId)).toHaveLength(1);
     expect(events.of("subagent.done")).toContainEqual(
@@ -1860,5 +1870,797 @@ rl.on("line", (line) => {
     await expect(session.compact?.()).rejects.toThrow(/context too short to compact/i);
     expect(events.of("context.compacted")).toHaveLength(0);
     expect(events.of("turn.done")).toHaveLength(0);
+  });
+
+  it("detects Fast tier across Codex 0.177.4 serviceTiers, additionalSpeedTiers, and legacy supportedServiceTiers", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "ramulus-codex-fast-tiers-"));
+    tempDirs.push(dir);
+    const logFile = join(dir, "rpc.jsonl");
+    const fakeCodex = join(dir, "fake-codex-fast.mjs");
+    writeFileSync(
+      fakeCodex,
+      `#!${process.execPath}
+import { appendFileSync } from "node:fs";
+import { createInterface } from "node:readline";
+if (process.argv[2] === "--version") { console.log("codex-cli 0.177.4"); process.exit(0); }
+const rl = createInterface({ input: process.stdin });
+rl.on("close", () => process.exit(0));
+const send = (f) => process.stdout.write(JSON.stringify(f) + "\\n");
+rl.on("line", (line) => {
+  if (!line.trim()) return;
+  const f = JSON.parse(line);
+  appendFileSync(${JSON.stringify(logFile)}, JSON.stringify(f) + "\\n");
+  if (f.method === "initialize") {
+    send({ id: f.id, result: { userAgent: "fake/0.177.4" } });
+  } else if (f.method === "account/read") {
+    send({ id: f.id, result: { account: { type: "chatgpt", email: "dev@example.com", planType: "pro" } } });
+  } else if (f.method === "model/list") {
+    send({
+      id: f.id,
+      result: {
+        data: [
+          {
+            id: "m-priority",
+            model: "m-priority",
+            displayName: "Priority Model",
+            isDefault: true,
+            defaultReasoningEffort: "medium",
+            supportedReasoningEfforts: [{ reasoningEffort: "medium" }, { reasoningEffort: "high" }],
+            serviceTiers: [
+              { id: "standard", name: "Standard", description: "Default" },
+              { id: "priority", name: "Fast", description: "Lower latency" },
+            ],
+            additionalSpeedTiers: [],
+          },
+          {
+            id: "m-speed-tier",
+            model: "m-speed-tier",
+            displayName: "Speed Tier Model",
+            isDefault: false,
+            defaultReasoningEffort: "low",
+            supportedReasoningEfforts: [{ reasoningEffort: "low" }],
+            serviceTiers: [],
+            additionalSpeedTiers: ["fast"],
+          },
+          {
+            id: "m-legacy-tier",
+            model: "m-legacy-tier",
+            displayName: "Legacy Tier Model",
+            isDefault: false,
+            defaultReasoningEffort: "low",
+            supportedReasoningEfforts: [{ reasoningEffort: "low" }],
+            supportedServiceTiers: ["default", "fast"],
+          },
+          {
+            id: "m-no-fast",
+            model: "m-no-fast",
+            displayName: "Standard Only Model",
+            isDefault: false,
+            defaultReasoningEffort: "low",
+            supportedReasoningEfforts: [{ reasoningEffort: "low" }],
+            serviceTiers: [{ id: "standard", name: "Standard", description: "Default" }],
+            additionalSpeedTiers: [],
+          },
+        ],
+        nextCursor: null,
+      },
+    });
+  } else if (f.method === "skills/list") {
+    send({ id: f.id, result: { data: [] } });
+  } else if (f.method === "thread/start") {
+    send({ id: f.id, result: { thread: { id: "thread-fast-1" } } });
+  } else if (f.method === "turn/start") {
+    send({ id: f.id, result: { turn: { id: "turn-1", status: "inProgress" } } });
+    send({ method: "turn/started", params: { threadId: "thread-fast-1", turn: { id: "turn-1", status: "inProgress" } } });
+    send({ method: "turn/completed", params: { threadId: "thread-fast-1", turn: { id: "turn-1", status: "completed", items: [] } } });
+  } else if (f.id !== undefined) {
+    send({ id: f.id, error: { code: -32601, message: "not implemented" } });
+  }
+});
+`,
+    );
+    chmodSync(fakeCodex, 0o755);
+
+    const adapter = createCodexAdapter({ env: { ...process.env, [binaryOverrideVar("codex")]: fakeCodex } });
+    expect(adapter.capabilities().mcpCapabilities).toEqual({ http: true, sse: false });
+    const readiness = await adapter.probe();
+    expect(readiness.status).toBe("ready");
+    expect(readiness.models.map((m) => ({ id: m.id, supportsFast: m.supportsFast }))).toEqual([
+      { id: "m-priority", supportsFast: true },
+      { id: "m-speed-tier", supportsFast: true },
+      { id: "m-legacy-tier", supportsFast: true },
+      { id: "m-no-fast", supportsFast: false },
+    ]);
+
+    const session = await adapter.start(startOptions(dir, { model: "m-priority", fast: true }));
+    sessions.push(session);
+    const events = new EventLog(session);
+    await session.send(text("fast check"));
+    await events.waitFor("turn.done");
+
+    const frames = readFileSync(logFile, "utf8")
+      .trim()
+      .split("\n")
+      .map((l) => JSON.parse(l) as { method?: string; params?: Record<string, unknown> });
+    expect(frames.find((f) => f.method === "thread/start")?.params).toMatchObject({ serviceTier: "fast" });
+    expect(frames.find((f) => f.method === "turn/start")?.params).toMatchObject({ serviceTier: "fast" });
+  });
+
+  it("always enables experimentalApi in CodexSession.open() and falls back to false only on unsupported experimentalApi RpcError", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "ramulus-codex-exp-api-"));
+    tempDirs.push(dir);
+    const logFile = join(dir, "rpc.jsonl");
+    const fakeCodex = join(dir, "fake-codex-exp.mjs");
+    writeFileSync(
+      fakeCodex,
+      `#!${process.execPath}
+import { appendFileSync } from "node:fs";
+import { createInterface } from "node:readline";
+const rl = createInterface({ input: process.stdin });
+rl.on("close", () => process.exit(0));
+const send = (f) => process.stdout.write(JSON.stringify(f) + "\\n");
+rl.on("line", (line) => {
+  if (!line.trim()) return;
+  const f = JSON.parse(line);
+  appendFileSync(${JSON.stringify(logFile)}, JSON.stringify(f) + "\\n");
+  if (f.method === "initialize") {
+    if (process.env.REJECT_EXPERIMENTAL === "1" && f.params?.capabilities?.experimentalApi === true) {
+      send({ id: f.id, error: { code: -32602, message: "unsupported capability: experimentalApi" } });
+      return;
+    }
+    if (process.env.REJECT_OTHER === "1") {
+      send({ id: f.id, error: { code: -32600, message: "database locked" } });
+      return;
+    }
+    send({ id: f.id, result: { userAgent: "fake/0.177.4" } });
+  } else if (f.method === "skills/list") {
+    send({ id: f.id, result: { data: [] } });
+  } else if (f.method === "thread/start") {
+    send({ id: f.id, result: { thread: { id: "thread-exp-1" } } });
+  }
+});
+`,
+    );
+    chmodSync(fakeCodex, 0o755);
+
+    // 1. Default session (no skills/hooks/fork/socket) sends experimentalApi: true.
+    const defaultAdapter = createCodexAdapter({ env: { ...process.env, [binaryOverrideVar("codex")]: fakeCodex } });
+    const s1 = await defaultAdapter.start(startOptions(dir));
+    sessions.push(s1);
+    await s1.close();
+
+    // 2. When server rejects experimentalApi with RpcError, gracefully retries with experimentalApi: false.
+    writeFileSync(logFile, "");
+    const fallbackAdapter = createCodexAdapter({
+      env: { ...process.env, [binaryOverrideVar("codex")]: fakeCodex, REJECT_EXPERIMENTAL: "1" },
+    });
+    const s2 = await fallbackAdapter.start(startOptions(dir));
+    sessions.push(s2);
+    const fallbackInits = readFileSync(logFile, "utf8")
+      .trim()
+      .split("\n")
+      .map((l) => JSON.parse(l) as { method?: string; params?: { capabilities?: { experimentalApi?: boolean } } })
+      .filter((f) => f.method === "initialize");
+    expect(fallbackInits.map((f) => f.params?.capabilities?.experimentalApi)).toEqual([true, false]);
+    await s2.close();
+
+    // 3. Unrelated initialize RpcError does NOT retry.
+    writeFileSync(logFile, "");
+    const failAdapter = createCodexAdapter({
+      env: { ...process.env, [binaryOverrideVar("codex")]: fakeCodex, REJECT_OTHER: "1" },
+    });
+    await expect(failAdapter.start(startOptions(dir))).rejects.toThrow(/database locked/i);
+    const failInits = readFileSync(logFile, "utf8")
+      .trim()
+      .split("\n")
+      .map((l) => JSON.parse(l) as { method?: string })
+      .filter((f) => f.method === "initialize");
+    expect(failInits).toHaveLength(1);
+  });
+
+  it("handles Codex 0.177.4 protocol items, notifications, commandActions refinement, and network policy approvals", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "ramulus-codex-0177-"));
+    tempDirs.push(dir);
+    const logFile = join(dir, "rpc.jsonl");
+    const fakeCodex = join(dir, "fake-codex-0177.mjs");
+    const rootId = "thread-0177-root";
+    const childId = "thread-0177-child";
+    const imgPath = join(dir, "assets", "hero.png");
+    writeFileSync(
+      fakeCodex,
+      `#!${process.execPath}
+import { appendFileSync } from "node:fs";
+import { createInterface } from "node:readline";
+const rl = createInterface({ input: process.stdin });
+rl.on("close", () => process.exit(0));
+const send = (f) => process.stdout.write(JSON.stringify(f) + "\\n");
+const record = (f) => appendFileSync(${JSON.stringify(logFile)}, JSON.stringify(f) + "\\n");
+const rootId = ${JSON.stringify(rootId)};
+const childId = ${JSON.stringify(childId)};
+const workDir = ${JSON.stringify(dir)};
+const imgPath = ${JSON.stringify(imgPath)};
+let turnN = 0;
+rl.on("line", (line) => {
+  if (!line.trim()) return;
+  const f = JSON.parse(line);
+  record(f);
+  if (f.method === "initialize") {
+    send({ id: f.id, result: { userAgent: "fake/0.177.4" } });
+  } else if (f.method === "skills/list") {
+    send({ id: f.id, result: { data: [] } });
+  } else if (f.method === "thread/start") {
+    send({ id: f.id, result: { thread: { id: rootId } } });
+  } else if (f.method === "turn/start") {
+    const turnId = "turn-" + (++turnN);
+    const prompt = f.params?.input?.[0]?.text || "";
+    const base = { threadId: rootId, turnId };
+    send({ id: f.id, result: { turn: { id: turnId, status: "inProgress" } } });
+    send({ method: "turn/started", params: { threadId: rootId, turn: { id: turnId, status: "inProgress" } } });
+
+    if (prompt === "protocol-stream") {
+      // 1. model/rerouted -> warning status.notice
+      send({
+        method: "model/rerouted",
+        params: { threadId: rootId, turnId, fromModel: "gpt-6-luna", toModel: "gpt-5-safe", reason: "highRiskCyberActivity" },
+      });
+
+      // 2. Multi-part reasoning summary with summaryPartAdded spacing
+      send({ method: "item/started", params: { ...base, item: { type: "reasoning", id: "r-multi", summary: [], content: [] } } });
+      send({ method: "item/reasoning/summaryPartAdded", params: { ...base, itemId: "r-multi", summaryIndex: 0 } });
+      send({ method: "item/reasoning/summaryTextDelta", params: { ...base, itemId: "r-multi", summaryIndex: 0, delta: "First thought" } });
+      send({ method: "item/reasoning/summaryPartAdded", params: { ...base, itemId: "r-multi", summaryIndex: 1 } });
+      send({ method: "item/reasoning/summaryTextDelta", params: { ...base, itemId: "r-multi", summaryIndex: 1, delta: "Second thought" } });
+      send({
+        method: "item/completed",
+        params: { ...base, item: { type: "reasoning", id: "r-multi", summary: ["First thought", "Second thought"], content: [] } },
+      });
+
+      // 3. commandExecution refined on item/completed via commandActions
+      send({
+        method: "item/started",
+        params: {
+          ...base,
+          item: { type: "commandExecution", id: "cmd-refine", command: "custom-reader src/a.ts", cwd: workDir, status: "inProgress", commandActions: [] },
+        },
+      });
+      send({
+        method: "item/completed",
+        params: {
+          ...base,
+          item: {
+            type: "commandExecution",
+            id: "cmd-refine",
+            command: "custom-reader src/a.ts",
+            cwd: workDir,
+            status: "completed",
+            aggregatedOutput: "contents\\n",
+            exitCode: 0,
+            commandActions: [{ type: "read", command: "cat src/a.ts", name: "a.ts", path: workDir + "/src/a.ts" }],
+          },
+        },
+      });
+
+      // 4. mcpToolCall progress + fileChange outputDelta
+      send({
+        method: "item/started",
+        params: { ...base, item: { type: "mcpToolCall", id: "mcp-1", server: "docs", tool: "fetch", status: "inProgress", arguments: { id: 1 } } },
+      });
+      send({ method: "item/mcpToolCall/progress", params: { ...base, itemId: "mcp-1", message: "Fetching page 1/2" } });
+      send({
+        method: "item/completed",
+        params: { ...base, item: { type: "mcpToolCall", id: "mcp-1", server: "docs", tool: "fetch", status: "completed", result: { content: [{ type: "text", text: "done" }] } } },
+      });
+
+      send({
+        method: "item/started",
+        params: { ...base, item: { type: "fileChange", id: "fc-1", status: "inProgress", changes: [{ path: workDir + "/src/a.ts", kind: "update", diff: "" }] } },
+      });
+      send({ method: "item/fileChange/outputDelta", params: { ...base, itemId: "fc-1", delta: "Patched src/a.ts\\n" } });
+      send({
+        method: "item/completed",
+        params: { ...base, item: { type: "fileChange", id: "fc-1", status: "completed", changes: [{ path: workDir + "/src/a.ts", kind: "update", diff: "@@ -1 +1 @@\\n-a\\n+b" }] } },
+      });
+
+      // 5. imageGeneration success + failure
+      send({
+        method: "item/started",
+        params: { ...base, item: { type: "imageGeneration", id: "img-ok", status: "in_progress", revisedPrompt: null, failure: null, generationId: "gen-1", result: "" } },
+      });
+      send({
+        method: "item/completed",
+        params: {
+          ...base,
+          item: {
+            type: "imageGeneration",
+            id: "img-ok",
+            status: "completed",
+            revisedPrompt: "Warm terracotta sunrise over workshop",
+            failure: null,
+            savedPath: imgPath,
+            generationId: "gen-1",
+            result: "BASE64_SHOULD_NOT_LEAK_INTO_INPUT",
+          },
+        },
+      });
+      send({
+        method: "item/completed",
+        params: {
+          ...base,
+          item: {
+            type: "imageGeneration",
+            id: "img-fail",
+            status: "completed",
+            revisedPrompt: "Denied prompt",
+            failure: { type: "usageLimitExceeded", limitId: "image-daily", resetsAt: null },
+            generationId: null,
+            result: "",
+          },
+        },
+      });
+
+      // 6. sleep item
+      send({ method: "item/started", params: { ...base, item: { type: "sleep", id: "slp-1", durationMs: 1500 } } });
+      send({ method: "item/completed", params: { ...base, item: { type: "sleep", id: "slp-1", durationMs: 1500 } } });
+
+      // 7. item/plan/delta + completed plan item with markdown checklist (and fenced code block ignored)
+      send({ method: "item/plan/delta", params: { ...base, itemId: "plan-1", delta: "# Plan\\n- [x] Inspect\\n" } });
+      send({ method: "item/plan/delta", params: { ...base, itemId: "plan-1", delta: "- [ ] Implement\\n" } });
+      send({
+        method: "item/completed",
+        params: {
+          ...base,
+          item: {
+            type: "plan",
+            id: "plan-1",
+            text: "# Plan\\n- [x] Inspect\\n- [ ] Implement\\n\\n\`\`\`md\\n- [ ] Not a real step\\n\`\`\`",
+          },
+        },
+      });
+
+      // 8. agentMessage with AsyncUserInputQuestion[] (missing appended, empty-text rendered, already-present not duplicated)
+      send({
+        method: "item/completed",
+        params: {
+          ...base,
+          item: {
+            type: "agentMessage",
+            id: "msg-q1",
+            text: "Ready to proceed.",
+            questions: [
+              { title: "Target environment?", options: ["staging", "prod"] },
+              { title: "Run migrations?", options: null },
+            ],
+          },
+        },
+      });
+      send({
+        method: "item/completed",
+        params: {
+          ...base,
+          item: {
+            type: "agentMessage",
+            id: "msg-q2",
+            text: "",
+            questions: [{ title: "Confirm deploy?", options: ["Yes", "No"] }],
+          },
+        },
+      });
+      send({
+        method: "item/completed",
+        params: {
+          ...base,
+          item: {
+            type: "agentMessage",
+            id: "msg-q3",
+            text: "Confirm deploy? Please reply.",
+            questions: [{ title: "Confirm deploy?", options: ["Yes", "No"] }],
+          },
+        },
+      });
+
+      // 9. Child subagent streaming plan delta, summaryPartAdded, mcp progress, and fileChange outputDelta
+      send({ method: "thread/started", params: { thread: { id: childId, parentThreadId: rootId, agentNickname: "Sub" } } });
+      send({ method: "item/reasoning/summaryPartAdded", params: { threadId: childId, turnId: "ct-1", itemId: "cr-1", summaryIndex: 0 } });
+      send({ method: "item/reasoning/summaryTextDelta", params: { threadId: childId, turnId: "ct-1", itemId: "cr-1", summaryIndex: 0, delta: "Child A" } });
+      send({ method: "item/reasoning/summaryPartAdded", params: { threadId: childId, turnId: "ct-1", itemId: "cr-1", summaryIndex: 1 } });
+      send({ method: "item/reasoning/summaryTextDelta", params: { threadId: childId, turnId: "ct-1", itemId: "cr-1", summaryIndex: 1, delta: "Child B" } });
+      send({ method: "item/plan/delta", params: { threadId: childId, turnId: "ct-1", itemId: "cp-1", delta: "- [ ] Sub step" } });
+      send({ method: "item/completed", params: { threadId: childId, turnId: "ct-1", item: { type: "plan", id: "cp-1", text: "- [ ] Sub step" } } });
+      send({ method: "item/started", params: { threadId: childId, turnId: "ct-1", item: { type: "mcpToolCall", id: "cmcp-1", server: "s", tool: "t", status: "inProgress", arguments: {} } } });
+      send({ method: "item/mcpToolCall/progress", params: { threadId: childId, turnId: "ct-1", itemId: "cmcp-1", message: "Working" } });
+      send({ method: "item/started", params: { threadId: childId, turnId: "ct-1", item: { type: "fileChange", id: "cfc-1", status: "inProgress", changes: [] } } });
+      send({ method: "item/fileChange/outputDelta", params: { threadId: childId, turnId: "ct-1", itemId: "cfc-1", delta: "diff chunk" } });
+
+      send({ method: "turn/completed", params: { threadId: rootId, turn: { id: turnId, status: "completed", items: [] } } });
+    } else if (prompt === "net-approvals") {
+      // Request 1: explicit availableDecisions with applyNetworkPolicyAmendment (omitting acceptForSession & cancel)
+      send({
+        id: 401,
+        method: "item/commandExecution/requestApproval",
+        params: {
+          threadId: rootId,
+          turnId,
+          itemId: "net-1",
+          kind: "command",
+          command: "curl https://api.example.com/v1",
+          cwd: workDir,
+          networkApprovalContext: { host: "api.example.com", protocol: "https" },
+          availableDecisions: [
+            "accept",
+            { applyNetworkPolicyAmendment: { network_policy_amendment: { host: "api.example.com", action: "allow" } } },
+            { applyNetworkPolicyAmendment: { network_policy_amendment: { host: "api.example.com", action: "deny" } } },
+            "decline",
+          ],
+        },
+      });
+    }
+  } else if (!f.method && f.id === 401) {
+    // Request 2: proposedNetworkPolicyAmendments without availableDecisions
+    send({
+      id: 402,
+      method: "item/commandExecution/requestApproval",
+      params: {
+        threadId: rootId,
+        turnId: "turn-2",
+        itemId: "net-2",
+        kind: "command",
+        command: "curl https://cdn.example.com/file",
+        cwd: workDir,
+        proposedNetworkPolicyAmendments: [{ host: "cdn.example.com", action: "allow" }],
+      },
+    });
+  } else if (!f.method && f.id === 402) {
+    send({ method: "turn/completed", params: { threadId: rootId, turn: { id: "turn-2", status: "completed", items: [] } } });
+  }
+});
+`,
+    );
+    chmodSync(fakeCodex, 0o755);
+
+    const adapter = createCodexAdapter({ env: { ...process.env, [binaryOverrideVar("codex")]: fakeCodex } });
+    const session = await adapter.start(startOptions(dir));
+    sessions.push(session);
+    const events = new EventLog(session);
+
+    // Turn 1: protocol streaming & item coverage
+    await session.send(text("protocol-stream"));
+    await events.waitFor("turn.done");
+
+    // 1. model/rerouted
+    expect(events.of("status.notice")).toContainEqual({
+      type: "status.notice",
+      level: "warning",
+      title: "Model rerouted",
+      message: "gpt-6-luna → gpt-5-safe (highRiskCyberActivity)",
+    });
+
+    // 2. reasoning summaryPartAdded spacing (root & child)
+    const rootReasonDeltas = events
+      .of("reasoning.delta")
+      .filter((e) => !e.subagentId && e.key === "r-multi")
+      .map((e) => e.delta);
+    expect(rootReasonDeltas).toEqual(["First thought", "\n\n", "Second thought"]);
+    const childReasonDeltas = events
+      .of("reasoning.delta")
+      .filter((e) => e.subagentId === childId && e.key === "cr-1")
+      .map((e) => e.delta);
+    expect(childReasonDeltas).toEqual(["Child A", "\n\n", "Child B"]);
+
+    // 3. commandExecution refined on item/completed
+    expect(events.of("tool.started").find((e) => e.callId === "cmd-refine")).toMatchObject({
+      toolKind: "execute",
+      title: "custom-reader src/a.ts",
+      locations: [],
+    });
+    expect(events.of("tool.done").find((e) => e.callId === "cmd-refine")).toMatchObject({
+      status: "completed",
+      details: { toolKind: "read", title: "Read src/a.ts", input: { command: "custom-reader src/a.ts", cwd: dir } },
+      locations: [{ path: "src/a.ts", line: null }],
+    });
+
+    // 4. mcpToolCall/progress & fileChange/outputDelta (root & child)
+    expect(events.of("tool.updated")).toContainEqual({
+      type: "tool.updated",
+      callId: "mcp-1",
+      title: null,
+      outputDelta: "Fetching page 1/2\n",
+      diffs: null,
+    });
+    expect(events.of("tool.updated")).toContainEqual({
+      type: "tool.updated",
+      callId: "fc-1",
+      title: null,
+      outputDelta: "Patched src/a.ts\n",
+      diffs: null,
+    });
+    expect(events.of("tool.updated")).toContainEqual({
+      type: "tool.updated",
+      callId: "cmcp-1",
+      title: null,
+      outputDelta: "Working\n",
+      diffs: null,
+      subagentId: childId,
+    });
+    expect(events.of("tool.updated")).toContainEqual({
+      type: "tool.updated",
+      callId: "cfc-1",
+      title: null,
+      outputDelta: "diff chunk",
+      diffs: null,
+      subagentId: childId,
+    });
+
+    // 5. imageGeneration success & failure
+    const imgOkDone = events.of("tool.done").find((e) => e.callId === "img-ok");
+    expect(imgOkDone).toMatchObject({
+      status: "completed",
+      details: {
+        toolKind: "other",
+        title: "Generate image: Warm terracotta sunrise over workshop",
+        input: { revisedPrompt: "Warm terracotta sunrise over workshop", savedPath: imgPath, generationId: "gen-1" },
+      },
+      locations: [{ path: "assets/hero.png", line: null }],
+      output: "Saved to assets/hero.png\nWarm terracotta sunrise over workshop",
+    });
+    expect(JSON.stringify(imgOkDone?.details?.input)).not.toContain("BASE64_SHOULD_NOT_LEAK_INTO_INPUT");
+    expect(events.of("tool.done").find((e) => e.callId === "img-fail")).toMatchObject({
+      status: "failed",
+      output: "Image generation usage limit exceeded (image-daily)",
+    });
+
+    // 6. sleep item
+    expect(events.of("tool.started").find((e) => e.callId === "slp-1")).toMatchObject({
+      toolKind: "other",
+      title: "Wait 1500ms",
+      input: { durationMs: 1500 },
+    });
+    expect(events.of("tool.done").find((e) => e.callId === "slp-1")).toMatchObject({ status: "completed" });
+
+    // 7. plan deltas + checklist parsing (root & child)
+    expect(
+      events
+        .of("text.delta")
+        .filter((e) => e.key === "plan-1#plan")
+        .map((e) => e.delta),
+    ).toEqual(["# Plan\n- [x] Inspect\n", "- [ ] Implement\n"]);
+    expect(events.of("text.done").find((e) => e.key === "plan-1#plan")?.text).toContain("- [x] Inspect");
+    expect(events.of("plan.updated").find((e) => !e.subagentId)?.entries).toEqual([
+      { text: "Inspect", status: "completed" },
+      { text: "Implement", status: "pending" },
+    ]);
+    expect(events.of("text.delta").find((e) => e.subagentId === childId && e.key === "cp-1#plan")?.delta).toBe(
+      "- [ ] Sub step",
+    );
+    expect(events.of("plan.updated").find((e) => e.subagentId === childId)?.entries).toEqual([
+      { text: "Sub step", status: "pending" },
+    ]);
+
+    // 8. agentMessage AsyncUserInputQuestion[] formatting & deduplication
+    expect(events.of("text.done").find((e) => e.key === "msg-q1")?.text).toBe(
+      "Ready to proceed.\n\n1. Target environment? (staging / prod)\n2. Run migrations?",
+    );
+    expect(events.of("text.done").find((e) => e.key === "msg-q2")?.text).toBe("- Confirm deploy? (Yes / No)");
+    expect(events.of("text.done").find((e) => e.key === "msg-q3")?.text).toBe("Confirm deploy? Please reply.");
+
+    // Turn 2: availableDecisions & proposedNetworkPolicyAmendments
+    events.events.length = 0;
+    await session.send(text("net-approvals"));
+    const req1 = await events.waitFor("permission.requested");
+    expect(req1.options).toEqual([
+      { id: "accept", label: "Allow once", kind: "allow_once" },
+      {
+        id: "applyNetworkPolicyAmendment:allow:api.example.com",
+        label: "Always allow api.example.com",
+        kind: "allow_always",
+      },
+      {
+        id: "applyNetworkPolicyAmendment:deny:api.example.com",
+        label: "Always deny api.example.com",
+        kind: "reject_always",
+      },
+      { id: "decline", label: "Deny", kind: "reject_once" },
+    ]);
+    await expect(
+      session.answer(req1.requestId, { kind: "permission", optionId: "acceptForSession" }),
+    ).rejects.toMatchObject({
+      code: "protocol_error",
+    });
+    await session.answer(req1.requestId, {
+      kind: "permission",
+      optionId: "applyNetworkPolicyAmendment:allow:api.example.com",
+    });
+
+    await EventLog.until(() => events.of("permission.requested").length === 2);
+    const req2 = events.of("permission.requested")[1]!;
+    expect(req2.options.map((o) => o.id)).toEqual([
+      "accept",
+      "acceptForSession",
+      "applyNetworkPolicyAmendment:allow:cdn.example.com",
+      "decline",
+      "cancel",
+    ]);
+    await session.answer(req2.requestId, {
+      kind: "permission",
+      optionId: "applyNetworkPolicyAmendment:allow:cdn.example.com",
+    });
+    await events.waitFor("turn.done");
+
+    const responses = readFileSync(logFile, "utf8")
+      .trim()
+      .split("\n")
+      .map((l) => JSON.parse(l) as Record<string, unknown>)
+      .filter((f) => !f.method);
+    expect(responses).toEqual([
+      {
+        id: 401,
+        result: {
+          decision: {
+            applyNetworkPolicyAmendment: {
+              network_policy_amendment: { host: "api.example.com", action: "allow" },
+            },
+          },
+        },
+      },
+      {
+        id: 402,
+        result: {
+          decision: {
+            applyNetworkPolicyAmendment: {
+              network_policy_amendment: { host: "cdn.example.com", action: "allow" },
+            },
+          },
+        },
+      },
+    ]);
+  });
+
+  it("handles enteredReviewMode/exitedReviewMode, autoApprovalReview outcomes, guardianWarning, and account/rateLimits/updated", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "ramulus-codex-review-guardian-"));
+    tempDirs.push(dir);
+    const fakeCodex = join(dir, "fake-codex-review-guardian.mjs");
+    const rootId = "thread-rg-root";
+    writeFileSync(
+      fakeCodex,
+      `#!${process.execPath}
+import { createInterface } from "node:readline";
+const rl = createInterface({ input: process.stdin });
+rl.on("close", () => process.exit(0));
+const send = (f) => process.stdout.write(JSON.stringify(f) + "\\n");
+const rootId = ${JSON.stringify(rootId)};
+const workDir = ${JSON.stringify(dir)};
+rl.on("line", (line) => {
+  if (!line.trim()) return;
+  const f = JSON.parse(line);
+  if (f.method === "initialize") {
+    send({ id: f.id, result: { userAgent: "fake/0.177.4" } });
+  } else if (f.method === "skills/list") {
+    send({ id: f.id, result: { data: [] } });
+  } else if (f.method === "thread/start") {
+    send({ id: f.id, result: { thread: { id: rootId } } });
+  } else if (f.method === "turn/start") {
+    const turnId = "turn-rg-1";
+    const base = { threadId: rootId, turnId };
+    send({ id: f.id, result: { turn: { id: turnId, status: "inProgress" } } });
+    send({ method: "turn/started", params: { threadId: rootId, turn: { id: turnId, status: "inProgress" } } });
+
+    // 1. enteredReviewMode delivered on both item/started and item/completed -> emits ONE info status.notice
+    send({ method: "item/started", params: { ...base, item: { type: "enteredReviewMode", id: "rev-enter-1", review: "uncommitted changes" } } });
+    send({ method: "item/completed", params: { ...base, item: { type: "enteredReviewMode", id: "rev-enter-1", review: "uncommitted changes" } } });
+
+    // 2. Normal auto-approval review (started + approved low risk) -> silent (zero status.notice spam)
+    send({
+      method: "item/autoApprovalReview/started",
+      params: {
+        ...base,
+        startedAtMs: 1000,
+        reviewId: "ar-ok",
+        targetItemId: "cmd-1",
+        review: { status: "inProgress", riskLevel: null, userAuthorization: null, rationale: null },
+        action: { type: "command", source: "shell", command: "ls", cwd: workDir },
+      },
+    });
+    send({
+      method: "item/autoApprovalReview/completed",
+      params: {
+        ...base,
+        startedAtMs: 1000,
+        completedAtMs: 1050,
+        reviewId: "ar-ok",
+        targetItemId: "cmd-1",
+        decisionSource: "agent",
+        review: { status: "approved", riskLevel: "low", userAuthorization: "high", rationale: "Safe read" },
+        action: { type: "command", source: "shell", command: "ls", cwd: workDir },
+      },
+    });
+
+    // 3. Denied auto-approval review -> warning status.notice
+    send({
+      method: "item/autoApprovalReview/completed",
+      params: {
+        ...base,
+        startedAtMs: 1100,
+        completedAtMs: 1180,
+        reviewId: "ar-deny",
+        targetItemId: "cmd-2",
+        decisionSource: "agent",
+        review: { status: "denied", riskLevel: "high", userAuthorization: "low", rationale: "Destructive rm outside workspace" },
+        action: { type: "command", source: "shell", command: "rm -rf /tmp/prod", cwd: workDir },
+      },
+    });
+
+    // 4. Approved with critical risk -> warning status.notice
+    send({
+      method: "item/autoApprovalReview/completed",
+      params: {
+        ...base,
+        startedAtMs: 1200,
+        completedAtMs: 1250,
+        reviewId: "ar-warn",
+        targetItemId: null,
+        decisionSource: "agent",
+        review: { status: "approved", riskLevel: "critical", userAuthorization: "medium", rationale: "External network egress" },
+        action: { type: "networkAccess", target: "https://api.example.com", host: "api.example.com", protocol: "https", port: 443 },
+      },
+    });
+
+    // 5. guardianWarning -> warning status.notice
+    send({ method: "guardianWarning", params: { threadId: rootId, message: "Review elevated file writes carefully" } });
+
+    // 6. account/rateLimits/updated -> handled silently without errors or notices
+    send({
+      method: "account/rateLimits/updated",
+      params: { rateLimits: { limitId: "codex", primary: { usedPercent: 12, windowDurationMins: 300, resetsAt: null } } },
+    });
+
+    // 7. exitedReviewMode -> emits text.done summary
+    send({ method: "item/completed", params: { ...base, item: { type: "exitedReviewMode", id: "rev-exit-1", review: "No issues found." } } });
+
+    send({ method: "turn/completed", params: { threadId: rootId, turn: { id: turnId, status: "completed", items: [] } } });
+  }
+});
+`,
+    );
+    chmodSync(fakeCodex, 0o755);
+
+    const adapter = createCodexAdapter({ env: { ...process.env, [binaryOverrideVar("codex")]: fakeCodex } });
+    const session = await adapter.start(startOptions(dir));
+    sessions.push(session);
+    const events = new EventLog(session);
+
+    await session.send(text("check-review-and-guardian"));
+    await events.waitFor("turn.done");
+
+    const notices = events.of("status.notice");
+    expect(notices).toEqual([
+      {
+        type: "status.notice",
+        level: "info",
+        title: "Review started",
+        message: "Reviewing uncommitted changes",
+      },
+      {
+        type: "status.notice",
+        level: "warning",
+        title: "Auto-approval denied",
+        message: "rm -rf /tmp/prod (high risk): Destructive rm outside workspace",
+      },
+      {
+        type: "status.notice",
+        level: "warning",
+        title: "Auto-approval warning",
+        message: "Network access (https://api.example.com) (critical risk): External network egress",
+      },
+      {
+        type: "status.notice",
+        level: "warning",
+        title: "Guardian warning",
+        message: "Review elevated file writes carefully",
+      },
+    ]);
+    expect(events.of("text.done")).toContainEqual({
+      type: "text.done",
+      key: "rev-exit-1",
+      text: "No issues found.",
+    });
   });
 });
