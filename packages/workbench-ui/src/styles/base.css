@@ -913,10 +913,17 @@ body {
   overscroll-behavior: none;
 }
 html {
-  background: var(--wallpaper);
+  /* Keep an explicit opaque canvas background-color alongside the --wallpaper gradient so Chromium
+     (Android Chrome edge-to-edge bottom chin & status bar fallback) and WebKit (iOS 15-26 Safari
+     Liquid Glass & overscroll) never read rgba(0, 0, 0, 0) and fall back to OS light/dark defaults. */
+  background-color: var(--chrome-canvas-bg, var(--sidebar));
+  background-image: var(--wallpaper);
   background-attachment: fixed;
   -webkit-text-size-adjust: 100%;
   text-size-adjust: 100%;
+}
+html[data-tier="mobile"] {
+  background-color: var(--chrome-canvas-bg, var(--surface));
 }
 /* On macOS, Chromium's backdrop filters can leave a rectangular sampling
    region over the native blur. Keep overlays solid so text under them stays
@@ -933,7 +940,8 @@ html {
 html[data-native-translucency] {
   /* Use only the preset's soft color stops. Its solid base would obscure the real desktop. */
   --ambient-strength: 0.46;
-  background: var(--ambient-tint, transparent);
+  background-color: transparent;
+  background-image: var(--ambient-tint, none);
   /* macOS supplies the blur. Let the slider expose it, keeping a little palette tint
      at full travel and a denser, independently controlled reading surface. */
   --glass-opacity: calc(100% - var(--tl-curve) * 86%);

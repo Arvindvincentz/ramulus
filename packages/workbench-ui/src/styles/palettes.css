@@ -2,7 +2,7 @@
    Perceptually calibrated in OKLCH with strict elevation ladders (inset < sidebar < surface <= raised),
    restrained tinted neutrals in dark mode, and AA/AAA contrast across text, controls and semantics. */
 :root[data-theme="ramulus"][data-appearance="light"] {
-  color-scheme: light;
+  color-scheme: only light;
   --status-running: #2e5f94;
   --status-attention: #9a5514;
   --status-accepted: #236c45;
@@ -86,7 +86,7 @@
   --rail: #131815;
 }
 :root[data-theme="paper"][data-appearance="light"] {
-  color-scheme: light;
+  color-scheme: only light;
   --status-running: #2e5f94;
   --status-attention: #9a5514;
   --status-accepted: #236c45;
@@ -170,7 +170,7 @@
   --rail: #161310;
 }
 :root[data-theme="rose"][data-appearance="light"] {
-  color-scheme: light;
+  color-scheme: only light;
   --status-running: #2e5f94;
   --status-attention: #9a5514;
   --status-accepted: #236c45;
@@ -254,7 +254,7 @@
   --rail: #171216;
 }
 :root[data-theme="iris"][data-appearance="light"] {
-  color-scheme: light;
+  color-scheme: only light;
   --status-running: #2e5f94;
   --status-attention: #9a5514;
   --status-accepted: #236c45;
@@ -338,7 +338,7 @@
   --rail: #14131c;
 }
 :root[data-theme="slate"][data-appearance="light"] {
-  color-scheme: light;
+  color-scheme: only light;
   --status-running: #2e5f94;
   --status-attention: #9a5514;
   --status-accepted: #236c45;
@@ -422,7 +422,7 @@
   --rail: #11161d;
 }
 :root[data-theme="neutral"][data-appearance="light"] {
-  color-scheme: light;
+  color-scheme: only light;
   --status-running: #2e5f94;
   --status-attention: #9a5514;
   --status-accepted: #236c45;

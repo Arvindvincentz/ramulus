@@ -967,12 +967,12 @@ export function buildCustomThemeCss(
   const rules: string[] = [];
   if (lightTokens) {
     rules.push(
-      `:root[data-theme][data-appearance="light"][data-custom-theme="true"]{${tokenDeclarationsCss(lightTokens)};}`,
+      `:root[data-theme][data-appearance="light"][data-custom-theme="true"]{color-scheme:only light;${tokenDeclarationsCss(lightTokens)};}`,
     );
   }
   if (darkTokens) {
     rules.push(
-      `:root[data-theme][data-appearance="dark"][data-custom-theme="true"]{${tokenDeclarationsCss(darkTokens)};}`,
+      `:root[data-theme][data-appearance="dark"][data-custom-theme="true"]{color-scheme:dark;${tokenDeclarationsCss(darkTokens)};}`,
     );
   }
   return rules.join("\n");

@@ -386,6 +386,49 @@ function ThemeSync({ platform, persistBootCache = true }: { platform: WorkbenchP
     activeCustomTokens,
   ]);
 
+  const prefsRef = useRef(prefs);
+  prefsRef.current = prefs;
+
+  useLayoutEffect(() => {
+    const root = document.documentElement;
+    const mq = globalThis.matchMedia?.("(prefers-color-scheme: dark)");
+    const apply = (forceChrome = false) => {
+      const nextResolved =
+        appearance === "system" ? (mq?.matches ? "dark" : "light") : appearance === "dark" ? "dark" : "light";
+      const customChrome = applyCustomThemeToDocument(root, prefsRef.current, nextResolved);
+      applyThemeAttributes(
+        root,
+        theme,
+        appearance,
+        nextResolved,
+        darkTheme,
+        customChrome,
+        forceChrome ? { force: true } : undefined,
+      );
+    };
+    if (setWindowAppearance && appearance === "system") {
+      if (root.dataset.appearance !== "light" && root.dataset.appearance !== "dark") {
+        apply();
+      } else {
+        const curResolved = root.dataset.appearance === "dark" ? "dark" : "light";
+        const effective = resolveEffectivePalette(theme, darkTheme, curResolved);
+        if (root.dataset.theme !== effective) root.dataset.theme = effective;
+        const customChrome = applyCustomThemeToDocument(root, prefsRef.current, curResolved);
+        syncSystemChromeColor(root, effective, curResolved, customChrome);
+      }
+    } else {
+      apply();
+    }
+    // Always force a fresh theme-color/color-scheme re-assert when the OS flips Light <-> Dark,
+    // even when Ramulus is pinned to an explicit Light or Dark theme, so mobile browsers do not
+    // revert the status/navigation bar to the OS polarity.
+    const onSystemSchemeChange = () => apply(true);
+    mq?.addEventListener?.("change", onSystemSchemeChange);
+    return () => {
+      mq?.removeEventListener?.("change", onSystemSchemeChange);
+    };
+  }, [theme, darkTheme, appearance, setWindowAppearance]);
+
   useLayoutEffect(() => {
     const root = document.documentElement;
     const customChrome = applyCustomThemeToDocument(root, prefs, resolvedAppearance);
@@ -422,37 +465,6 @@ function ThemeSync({ platform, persistBootCache = true }: { platform: WorkbenchP
     activeCustomTokens,
   ]);
 
-  const prefsRef = useRef(prefs);
-  prefsRef.current = prefs;
-
-  useLayoutEffect(() => {
-    const root = document.documentElement;
-    const mq = globalThis.matchMedia?.("(prefers-color-scheme: dark)");
-    const apply = () => {
-      const nextResolved =
-        appearance === "system" ? (mq?.matches ? "dark" : "light") : appearance === "dark" ? "dark" : "light";
-      const customChrome = applyCustomThemeToDocument(root, prefsRef.current, nextResolved);
-      applyThemeAttributes(root, theme, appearance, nextResolved, darkTheme, customChrome);
-    };
-    if (setWindowAppearance && appearance === "system") {
-      if (root.dataset.appearance !== "light" && root.dataset.appearance !== "dark") {
-        apply();
-      } else {
-        const curResolved = root.dataset.appearance === "dark" ? "dark" : "light";
-        const effective = resolveEffectivePalette(theme, darkTheme, curResolved);
-        if (root.dataset.theme !== effective) root.dataset.theme = effective;
-        const customChrome = applyCustomThemeToDocument(root, prefsRef.current, curResolved);
-        syncSystemChromeColor(root, effective, curResolved, customChrome);
-      }
-    } else {
-      apply();
-    }
-    mq?.addEventListener?.("change", apply);
-    return () => {
-      mq?.removeEventListener?.("change", apply);
-    };
-  }, [theme, darkTheme, appearance, setWindowAppearance]);
-
   useEffect(() => {
     if (!setWindowAppearance) return;
     const root = document.documentElement;
@@ -471,16 +483,36 @@ function ThemeSync({ platform, persistBootCache = true }: { platform: WorkbenchP
     };
   }, [appearance, setWindowAppearance]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     const root = document.documentElement;
-    const syncChrome = () => {
+    const syncChrome = (force = false) => {
       const resolved = root.dataset.appearance === "dark" ? "dark" : "light";
       const cur = prefsRef.current;
       const customChrome = applyCustomThemeToDocument(root, cur, resolved);
-      syncSystemChromeColor(root, resolveEffectivePalette(cur.theme, cur.darkTheme, resolved), resolved, customChrome);
+      syncSystemChromeColor(
+        root,
+        resolveEffectivePalette(cur.theme, cur.darkTheme, resolved),
+        resolved,
+        customChrome,
+        force ? { force: true } : undefined,
+      );
     };
-    window.addEventListener("ramulus:tier-change", syncChrome);
-    return () => window.removeEventListener("ramulus:tier-change", syncChrome);
+    const onTierChange = () => syncChrome(false);
+    const onVisibilityChange = () => {
+      if (document.visibilityState === "visible") syncChrome(true);
+    };
+    const onPageShow = (event: PageTransitionEvent) => {
+      if (event.persisted) syncChrome(true);
+    };
+    window.addEventListener("ramulus:tier-change", onTierChange);
+    document.addEventListener("visibilitychange", onVisibilityChange);
+    window.addEventListener("pageshow", onPageShow);
+    if (root.dataset.tier) syncChrome(false);
+    return () => {
+      window.removeEventListener("ramulus:tier-change", onTierChange);
+      document.removeEventListener("visibilitychange", onVisibilityChange);
+      window.removeEventListener("pageshow", onPageShow);
+    };
   }, []);
 
   return (nativeActive || backdropActive) && backdrop === "custom" ? <BackdropPhoto native={nativeActive} /> : null;

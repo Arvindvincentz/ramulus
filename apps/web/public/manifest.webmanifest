@@ -6,7 +6,6 @@
   "display": "standalone",
   "display_override": ["standalone", "minimal-ui"],
   "background_color": "#ffffff",
-  "theme_color": "#ffffff",
   "shortcuts": [
     {
       "name": "New Agent",

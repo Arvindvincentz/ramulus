@@ -34,6 +34,12 @@ const REMOTE_META_TAG = '<meta name="ramulus-web-mode" content="remote" />';
 
 function injectRemoteModeMeta(html: string): string {
   if (/name=["']ramulus-web-mode["']/i.test(html)) return html;
+  // Insert inside <head> before inline boot scripts so pre-first-paint hydration reads remote prefs first.
+  const headOpen = html.match(/<head\b[^>]*>/i);
+  if (headOpen?.index !== undefined) {
+    const insertAt = headOpen.index + headOpen[0].length;
+    return `${html.slice(0, insertAt)}\n    ${REMOTE_META_TAG}${html.slice(insertAt)}`;
+  }
   const headClose = html.indexOf("</head>");
   if (headClose >= 0) {
     return `${html.slice(0, headClose)}  ${REMOTE_META_TAG}\n${html.slice(headClose)}`;
