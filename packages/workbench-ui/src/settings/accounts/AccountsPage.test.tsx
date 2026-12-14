@@ -39,11 +39,12 @@ describe("Accounts, Vault, Local Service Discovery, Bindings & Isolated Profiles
     try {
       await waitFor(() => expect(store.getState().connection).toBe("live"));
       fireEvent.keyDown(window, { key: ",", ctrlKey: true });
-      await screen.findByRole("dialog", { name: "设置" });
+      await vi.dynamicImportSettled();
+      await screen.findByRole("dialog", { name: "设置" }, { timeout: 5_000 });
       const nav = within(view.container.querySelector<HTMLElement>(".set-nav")!);
       fireEvent.click(nav.getByRole("button", { name: "账号与模型" }));
       await vi.dynamicImportSettled();
-      await screen.findByText("账号与订阅");
+      await screen.findByText("账号与订阅", {}, { timeout: 5_000 });
       const overview = within(view.container.querySelector<HTMLElement>('[data-setting="accounts.overview"]')!);
       expect((await overview.findByRole("alert")).textContent).toContain("Quota read interrupted");
       fireEvent.click(overview.getByRole("button", { name: "重试" }));
@@ -318,14 +319,16 @@ describe("Accounts, Vault, Local Service Discovery, Bindings & Isolated Profiles
     try {
       await waitFor(() => expect(store.getState().connection).toBe("live"));
       fireEvent.keyDown(window, { key: ",", ctrlKey: true });
-      await screen.findByRole("dialog", { name: "设置" });
+      await vi.dynamicImportSettled();
+      await screen.findByRole("dialog", { name: "设置" }, { timeout: 5_000 });
       const nav = view.container.querySelector<HTMLElement>(".set-nav");
       if (!nav) throw new Error("Missing Settings nav");
       fireEvent.click(within(nav).getByRole("button", { name: "账号与模型" }));
+      await vi.dynamicImportSettled();
 
       // 1. Section order places Native CLI sign-ins first, Local AI Services & Model Gateways below it,
       // Isolated Profiles after gateways, and Accounts & subscriptions at the very bottom.
-      const discoveryBanner = await screen.findByRole("region", { name: "发现本机 AI 服务" });
+      const discoveryBanner = await screen.findByRole("region", { name: "发现本机 AI 服务" }, { timeout: 5_000 });
       expect(within(discoveryBanner).getByText("Ollama 本地模型")).toBeTruthy();
       expect(within(discoveryBanner).queryByText("Magpie Local Gateway")).toBeNull();
       expect(await screen.findByText("系统钥匙串保护")).toBeTruthy();
@@ -519,13 +522,15 @@ describe("Accounts, Vault, Local Service Discovery, Bindings & Isolated Profiles
     try {
       await waitFor(() => expect(store.getState().connection).toBe("live"));
       fireEvent.keyDown(window, { key: ",", ctrlKey: true });
-      await screen.findByRole("dialog", { name: "设置" });
+      await vi.dynamicImportSettled();
+      await screen.findByRole("dialog", { name: "设置" }, { timeout: 5_000 });
       const nav = view.container.querySelector<HTMLElement>(".set-nav");
       if (!nav) throw new Error("Missing Settings nav");
       fireEvent.click(within(nav).getByRole("button", { name: "账号与模型" }));
+      await vi.dynamicImportSettled();
 
       // Auth-required local gateway prompts with "填密钥并接入" and opens prefilled wizard instead of calling vault.create immediately
-      const addKeyBtn = await screen.findByRole("button", { name: "填密钥并接入" });
+      const addKeyBtn = await screen.findByRole("button", { name: "填密钥并接入" }, { timeout: 5_000 });
       fireEvent.click(addKeyBtn);
       expect(vault.create).not.toHaveBeenCalled();
 

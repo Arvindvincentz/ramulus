@@ -437,31 +437,39 @@ interface SimctlListJson {
   devicetypes?: Array<{ identifier: string; name: string; productFamily?: string }>;
 }
 
-function readSimctlJson(xcrunBin: string, subArgs: readonly string[]): SimctlListJson {
-  const out = runCmd(xcrunBin, ["simctl", "list", ...subArgs, "--json"]);
+function readSimctlJson(xcrunBin: string, subArgs: readonly string[], timeoutMs?: number): SimctlListJson {
+  const out = runCmd(xcrunBin, ["simctl", "list", ...subArgs, "--json"], { timeoutMs });
   return JSON.parse(out) as SimctlListJson;
 }
 
-function listIosSimulators(xcrunBin: string | null, options?: { required: boolean }): MobileDeviceEntry[] {
-  if (!xcrunBin) return [];
-  try {
-    const data = readSimctlJson(xcrunBin, ["devices", "available"]);
-    const out: MobileDeviceEntry[] = [];
-    for (const [runtime, list] of Object.entries(data.devices ?? {})) {
-      if (!runtime.toLowerCase().includes("ios")) continue;
-      for (const dev of list) {
-        if (dev.isAvailable === false) continue;
-        out.push({
-          platform: "ios",
-          id: dev.udid,
-          name: dev.name,
-          kind: "simulator",
-          state: dev.state.toLowerCase() === "booted" ? "booted" : "shutdown",
-          runtime,
-        });
-      }
+function parseIosSimulators(data: SimctlListJson): MobileDeviceEntry[] {
+  const out: MobileDeviceEntry[] = [];
+  for (const [runtime, list] of Object.entries(data.devices ?? {})) {
+    if (!runtime.toLowerCase().includes("ios")) continue;
+    for (const dev of list) {
+      if (dev.isAvailable === false) continue;
+      out.push({
+        platform: "ios",
+        id: dev.udid,
+        name: dev.name,
+        kind: "simulator",
+        state: dev.state.toLowerCase() === "booted" ? "booted" : "shutdown",
+        runtime,
+      });
     }
-    return out;
+  }
+  return out;
+}
+
+function listIosSimulators(
+  xcrunBin: string | null,
+  options?: { required?: boolean; timeoutMs?: number },
+): MobileDeviceEntry[] {
+  if (!xcrunBin) return [];
+  const timeoutMs = options?.timeoutMs ?? (options?.required ? 60_000 : 20_000);
+  try {
+    const data = readSimctlJson(xcrunBin, ["devices", "available"], timeoutMs);
+    return parseIosSimulators(data);
   } catch (error) {
     // An inventory failure must never look like an empty pool when choosing or creating a device.
     if (options?.required) throw error;
@@ -668,16 +676,17 @@ async function cmdDoctor(parsed: ParsedFlags): Promise<void> {
   const staleAvds = allAvds.filter((a) => !a.valid).map((a) => a.name);
   const systemImages = listAndroidSystemImages(sdkHome);
   const androidBooted = listAndroidBootedDevices(adbBin);
-  const iosSimulators = listIosSimulators(xcrunBin);
-
+  let iosSimulators: MobileDeviceEntry[] = [];
   let iosRuntimes: Array<{ identifier: string; name: string }> = [];
   if (xcrunBin) {
     try {
-      const data = readSimctlJson(xcrunBin, ["runtimes"]);
+      const data = readSimctlJson(xcrunBin, [], 20_000);
+      iosSimulators = parseIosSimulators(data);
       iosRuntimes = (data.runtimes ?? [])
         .filter((r) => r.isAvailable !== false && r.identifier.toLowerCase().includes("ios"))
         .map((r) => ({ identifier: r.identifier, name: r.name }));
     } catch {
+      iosSimulators = [];
       iosRuntimes = [];
     }
   }

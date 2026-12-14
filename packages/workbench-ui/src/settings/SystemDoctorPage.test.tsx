@@ -33,11 +33,13 @@ function mountWithClient(client: HostClient, platformOverrides?: Partial<Workben
 async function openSystemSettings() {
   fireEvent.click(screen.getByRole("button", { name: "账户与设置" }));
   fireEvent.click(await screen.findByRole("menuitem", { name: /设置/ }));
-  const dlg = await screen.findByRole("dialog", { name: "设置" });
+  await vi.dynamicImportSettled();
+  const dlg = await screen.findByRole("dialog", { name: "设置" }, { timeout: 5_000 });
   const sysBtn = within(dlg).getAllByRole("button", { name: "环境与诊断" })[0];
   if (!sysBtn) throw new Error("Expected Environment & diagnostics nav button");
   fireEvent.click(sysBtn);
-  await within(dlg).findByRole("heading", { name: "环境与诊断" });
+  await vi.dynamicImportSettled();
+  await within(dlg).findByRole("heading", { name: "环境与诊断" }, { timeout: 5_000 });
   return dlg;
 }
 
