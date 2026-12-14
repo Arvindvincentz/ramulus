@@ -82,7 +82,7 @@ Ramulus 将 Agent 能力组织为三层可组合包，并配合 Host 级路由�
 自动暂存至每个 Agent 私有的 `<skillsRoot>/ramulus-env/.skills/` 目录（恒定 `O(1)` 提示词开销，不修改用户主目录或仓库）：
 
 - `ramulus-browser`（`browser`）：内置浏览器审查、导航、DOM/控制台/网络读取与页面捕获
-- `ramulus-computer`（`computer`）：虚拟显示器、无障碍树审查、批量 GUI 操作、QuickJS 脚本、等待、人工接管与 MP4 录屏
+- `ramulus-computer`（`computer`）：虚拟显示器、无障碍树审查、批量 GUI 操作、QuickJS 脚本、等待、人工接管与 MP4 录屏，macOS 可指定 HiDPI 屏幕或窗口，最高请求 120 FPS
 - `ramulus-core`（`core`）：身份自查、`context --json`、CLI 自省、规范退出码与退出码 6 回执恢复
 - `ramulus-genui`（`genui`）：遵循 Ramulus 主题系统的交互式内联 HTML 卡片（`::genui{...}`）
 - `ramulus-help`（`help`）：只读产品概念指南（工作模型、原生能力与 Ramulus 能力边界、多 Host）

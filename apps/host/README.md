@@ -173,6 +173,8 @@ The Host registers versioned Agent and Computer extensions in its composition ro
 
 Raw Computer input is accepted only from the actor holding the current lease for that session. Human controllers pass the lease ID from their explicit request to take control. Authorized Agent input without a lease ID acquires one through the existing Host policy.
 
+Computer recording requires control permission. The Host serializes access to the daemon's recorder and derives the source from the authorized session. A macOS driver must advertise `targetedRecording` and identify the exact display or window owner. An unavailable target fails closed. Emergency stop and session close finalize the MP4 before any owned virtual display is released. Graceful Host shutdown also waits briefly for finalization. When a targeted recording specifies an MP4 filename, the Host delivers the movie and clears its temporary manifest. Directory output retains the manifest.
+
 WebRTC video requires a daemon that advertises H.264. Lossless-only daemons use the binary WebSocket or HTTP media stream with automatic transport selection. Window inspection requires a verified window owner and returns an error when the owner cannot be identified. On Linux and Windows, the window snapshot reports PNG even when the caller requests JPEG.
 
 The shared capture uses the session's saved quality preset when a viewer opens or reconnects. Smooth requests 120 FPS and Saver requests 15 FPS. Auto and Sharp use the Host's configured frame-rate target. On macOS, Auto and Smooth use backing pixels up to 2880×1800, and Sharp uses up to 3840×2400. Input coordinates use the target's logical bounds.

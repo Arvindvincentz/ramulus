@@ -6,10 +6,15 @@
 //! checks the same rules.
 
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
-use ramulus_computer_core::recording::{RecordingSession, StopBy};
-use ramulus_computer_core::video::{set_video_backend_factory, VideoBackend, VideoBackendFactory, VideoMetadata};
-use serde_json::Value;
+use ramulus_computer_core::recording::{RecordingCaller, RecordingSession, StopBy};
+use ramulus_computer_core::recording_tools::StartRecordingTool;
+use ramulus_computer_core::tool::Tool;
+use ramulus_computer_core::video::{
+    set_video_backend_factory, VideoBackend, VideoBackendFactory, VideoMetadata, VideoOptions, VideoTarget,
+};
+use serde_json::{json, Value};
 
 struct FakeFactory;
 /// Writes its file only when stopped, so a missing file means still running.
@@ -18,6 +23,14 @@ struct FakeVideo(PathBuf);
 impl VideoBackendFactory for FakeFactory {
     fn start(&self, output_path: &Path) -> anyhow::Result<Box<dyn VideoBackend>> {
         Ok(Box::new(FakeVideo(output_path.to_path_buf())))
+    }
+
+    fn start_targeted(&self, output_path: &Path, options: VideoOptions) -> anyhow::Result<Box<dyn VideoBackend>> {
+        anyhow::ensure!(
+            matches!(options.target, VideoTarget::Display { display_id: 42 }),
+            "display not found"
+        );
+        self.start(output_path)
     }
 }
 
@@ -38,6 +51,38 @@ fn manifest(dir: &Path) -> Value {
 
 fn utf8(path: &Path) -> &str {
     path.to_str().unwrap()
+}
+
+#[tokio::test]
+async fn targeted_video_never_falls_back_or_collects_unrelated_turns() {
+    set_video_backend_factory(Box::new(FakeFactory));
+    let session = Arc::new(RecordingSession::new());
+    let tool = StartRecordingTool::new(session.clone());
+    let root = tempfile::tempdir().unwrap();
+    let start = |display_id: u32| {
+        json!({
+            "_session_id":"capture",
+            "output_dir":root.path(),
+            "record_video":true,
+            "video_options":{"target":{"kind":"display","display_id":display_id},"fps":60,"codec":"h264"},
+        })
+    };
+    assert_eq!(tool.invoke(start(99)).await.is_error, Some(true));
+    assert!(!session.current_state().enabled);
+    assert_ne!(tool.invoke(start(42)).await.is_error, Some(true));
+    assert!(session.current_state().video_active);
+    let caller = RecordingCaller {
+        session: Some("capture"),
+        transport: None,
+    };
+    assert!(session.begin_turn("click", &json!({}), 0, caller).is_none());
+    assert!(session.start(utf8(root.path()), false, Some("another")).is_err());
+    session.stop(StopBy::Owner("another")).unwrap();
+    assert!(session.current_state().video_active);
+    session.stop(StopBy::Owner("capture")).unwrap();
+    assert!(root.path().join("recording.mp4").exists());
+    assert!(!root.path().join("cursor.jsonl").exists());
+    assert!(!root.path().join("turn-00001").exists());
 }
 
 #[test]

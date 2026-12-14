@@ -1365,14 +1365,16 @@ export class AgentAccessService {
         return false; // Human-only boundary
       }
       if (
-        /^\/api\/computer\/sessions\/[^/]+\/(inspect|wait|record|audit|stream-ticket|stream-http|webrtc\/(offer|ice))$/.test(
+        /^\/api\/computer\/sessions\/[^/]+\/(inspect|wait|audit|stream-ticket|stream-http|webrtc\/(offer|ice))$/.test(
           path,
         )
       ) {
         return true;
       }
       if (
-        /^\/api\/computer\/sessions\/[^/]+\/(script|act|input|batch|lease|control|attach-browser)(\/[^/]+)*$/.test(path)
+        /^\/api\/computer\/sessions\/[^/]+\/(script|act|input|batch|lease|control|attach-browser|record)(\/[^/]+)*$/.test(
+          path,
+        )
       ) {
         return this.canActComputer(p);
       }

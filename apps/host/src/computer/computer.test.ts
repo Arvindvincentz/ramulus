@@ -1,5 +1,5 @@
 import { once } from "node:events";
-import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer as createHttpServer } from "node:http";
 import { createServer as createNetServer, type Socket } from "node:net";
 import { tmpdir } from "node:os";
@@ -556,6 +556,308 @@ describe("PersistentIpcClient", () => {
     daemon.dropControlConnections();
     await reconnected;
     expect(ipc.isConnected()).toBe(true);
+  });
+});
+
+describe("Computer MP4 recording", () => {
+  const actor = { kind: "local-operator", actorId: "local-operator" } as const;
+  const primary: ComputerTarget = {
+    ...SAMPLE_TARGET,
+    id: "primary",
+    kind: "display",
+    pid: null,
+    windowId: null,
+    displayId: 17,
+    appName: null,
+    label: "Primary",
+    pixelScale: 2,
+  };
+  const secondary: ComputerTarget = { ...primary, id: "display:42", displayId: 42, label: "External" };
+  const virtual: ComputerTarget = { ...secondary, kind: "virtual_display", id: "display:75", displayId: 75 };
+  const options = { fps: 120, codec: "hevc", quality: "high" } as const;
+  const stats = {
+    width: 2560,
+    height: 1600,
+    targetFps: 120,
+    codec: "hevc",
+    quality: "high",
+    targetBitrate: 68_812_800,
+    sourceFrames: 218,
+    frames: 217,
+    averageFps: 108.5,
+    droppedFrames: 1,
+  };
+
+  async function setup(failure?: "start" | "stop" | "mismatchedPath") {
+    let mp4: string;
+    const daemon = await startFakeDaemon({
+      targets: [primary, secondary, virtual, SAMPLE_TARGET, { ...SAMPLE_TARGET, id: "window:777", pid: null }],
+      onRpc(method, params) {
+        if (method === "daemon.hello") {
+          return {
+            version: "0.2.0",
+            protocolVersion: 2,
+            platform: "macos",
+            arch: "arm64",
+            encoders: ["h264", "hevc"],
+            capabilities: { targetedRecording: true, virtualDisplay: true, pointerShape: true, backgroundInput: true },
+          };
+        }
+        if (method !== "agent.tool") return;
+        if (params.name === "start_recording") {
+          if (failure === "start") {
+            failure = undefined;
+            return { isError: true, content: [{ type: "text", text: "recording target unavailable" }] };
+          }
+          const args = params.args as { output_dir: string };
+          mkdirSync(args.output_dir, { recursive: true });
+          writeFileSync(join(args.output_dir, "session.json"), "{}");
+          mp4 = join(args.output_dir, "recording.mp4");
+          return { structuredContent: { recording: true, video_active: true, output_dir: args.output_dir } };
+        }
+        if (params.name === "stop_recording") {
+          if (failure === "stop") {
+            failure = undefined;
+            return {
+              isError: true,
+              structuredContent: { recording: false },
+              content: [{ type: "text", text: "writer failed" }],
+            };
+          }
+          writeFileSync(mp4, "movie");
+          return {
+            structuredContent: {
+              recording: false,
+              last_video_path: failure === "mismatchedPath" ? `${mp4}.other` : mp4,
+              durationMs: 2000,
+              video: stats,
+            },
+          };
+        }
+      },
+    });
+    const server = await startHostServer(daemon);
+    const calls = () => daemon.rpcCalls.filter((c) => c.method === "agent.tool").map((c) => c.params);
+    return { ...server, calls, rpcCalls: daemon.rpcCalls };
+  }
+
+  it("binds the real primary, other displays and windows by session identity", async () => {
+    const { host, home, calls } = await setup();
+    const computer = host.computer;
+    for (const [target, source] of [
+      [primary, { kind: "display", display_id: 17 }],
+      [secondary, { kind: "display", display_id: 42 }],
+      [virtual, { kind: "display", display_id: 75 }],
+      [SAMPLE_TARGET, { kind: "window", window_id: 200, pid: 100 }],
+    ] as const) {
+      const session = await computer.openSession({ targetId: target.id }, actor);
+      const outputPath = join(home, `${target.id}.mp4`);
+      const start = await computer.record(session.id, { action: "start", outputPath, ...options }, actor);
+      expect(computer.getSession(session.id).recordingPath).toBe(start.path);
+      expect(calls().at(-1)).toMatchObject({
+        name: "start_recording",
+        session: session.id,
+        args: { record_video: true, video_options: { target: source, ...options } },
+      });
+      const stopped = await computer.record(session.id, { action: "stop" }, actor);
+      expect(stopped).toMatchObject({
+        recording: false,
+        path: outputPath,
+        durationMs: 2000,
+        sizeBytes: 5,
+        video: stats,
+      });
+      expect(computer.getSession(session.id).recordingPath).toBeNull();
+      expect(readFileSync(outputPath, "utf8")).toBe("movie");
+      expect(existsSync(start.path)).toBe(false);
+    }
+  });
+
+  it("retains the manifest for a selected directory without overwriting other files", async () => {
+    const { host, home } = await setup();
+    const session = await host.computer.openSession({ targetId: secondary.id }, actor);
+    const outputPath = join(home, "capture");
+    mkdirSync(outputPath);
+    writeFileSync(join(outputPath, "note"), "keep");
+    await host.computer.record(session.id, { action: "start", outputPath, ...options }, actor);
+    const stopped = await host.computer.record(session.id, { action: "stop" }, actor);
+    expect(stopped.path).toBe(join(outputPath, "recording.mp4"));
+    expect(readFileSync(join(outputPath, "note"), "utf8")).toBe("keep");
+    expect(existsSync(join(outputPath, "session.json"))).toBe(true);
+  });
+
+  it("serializes changes and never lets a different session stop or replace a recording", async () => {
+    const { host, home, calls } = await setup();
+    const computer = host.computer;
+    const a = await computer.openSession({ targetId: secondary.id }, actor);
+    const b = await computer.openSession({ targetId: primary.id }, actor);
+    const path = join(home, "close.mp4");
+    const active = computer.record(a.id, { action: "start", outputPath: path }, actor);
+    await expect(computer.record(b.id, { action: "start" }, actor)).rejects.toMatchObject({ code: "recording_busy" });
+    await active;
+    expect(calls()[0]).toMatchObject({ args: { video_options: { fps: 30, quality: "standard", codec: "h264" } } });
+    await expect(computer.record(b.id, { action: "stop" }, actor)).rejects.toMatchObject({
+      code: "recording_not_active",
+    });
+    await expect(computer.record(a.id, { action: "start" }, actor)).rejects.toMatchObject({ code: "recording_busy" });
+    await computer.closeSession(b.id, actor);
+    expect(calls()).toHaveLength(1);
+    await computer.closeSession(a.id, actor);
+    expect(calls().at(-1)).toMatchObject({ name: "stop_recording", session: a.id });
+    expect(readFileSync(path, "utf8")).toBe("movie");
+  });
+
+  it("finishes a pending start on close without resurrecting the session", async () => {
+    const { host, home, calls } = await setup();
+    const session = await host.computer.openSession({ targetId: primary.id }, actor);
+    const outputPath = join(home, "pending.mp4");
+    await Promise.all([
+      host.computer.record(session.id, { action: "start", outputPath }, actor),
+      host.computer.closeSession(session.id, actor),
+    ]);
+    expect(calls().map((c) => c.name)).toEqual(["start_recording", "stop_recording"]);
+    expect(host.repo.computerSession(session.id)).toBeFalsy();
+    expect(readFileSync(outputPath, "utf8")).toBe("movie");
+  });
+
+  it.each(["pending", "active"] as const)(
+    "finishes a %s recording before Host shutdown releases its display",
+    async (state) => {
+      const { host, home, calls, rpcCalls } = await setup();
+      const { computer } = host;
+      const session = await computer.openSession({ targetId: virtual.id }, actor);
+      const outputPath = join(home, "shutdown.mp4");
+      const start = computer.record(session.id, { action: "start", outputPath, ...options }, actor);
+      if (state === "active") await start;
+      const closing = computer.shutdown();
+      await expect(computer.record(session.id, { action: "start" }, actor)).rejects.toMatchObject({
+        code: "session_closed",
+      });
+      await Promise.all([start, closing]);
+      expect(calls().map((c) => c.name)).toEqual(["start_recording", "stop_recording"]);
+      expect(
+        rpcCalls.filter((c) => c.method === "agent.tool" || c.method === "display.remove").map((c) => c.method),
+      ).toEqual(["agent.tool", "agent.tool", "display.remove"]);
+      expect(host.repo.computerSession(session.id)?.recordingPath).toBeNull();
+      expect(readFileSync(outputPath, "utf8")).toBe("movie");
+    },
+  );
+
+  it("finalizes the correct pending recording once on emergency stop", async () => {
+    const { host, home, calls } = await setup();
+    const { computer } = host;
+    const session = await computer.openSession({ targetId: secondary.id }, actor);
+    const unrelated = await computer.openSession({ targetId: primary.id }, actor);
+    const outputPath = join(home, "emergency.mp4");
+    const start = computer.record(session.id, { action: "start", outputPath }, actor);
+    await computer.emergencyStop(unrelated.id, undefined, actor);
+    const stopped = computer.emergencyStop("all", undefined, actor);
+    await Promise.all([start, stopped, computer.emergencyStop(session.id, undefined, actor)]);
+    expect(calls().map((call) => [call.name, call.session])).toEqual([
+      ["start_recording", session.id],
+      ["stop_recording", session.id],
+    ]);
+    expect(computer.getSession(session.id)).toMatchObject({ state: "stopped", recordingPath: null });
+    expect(readFileSync(outputPath, "utf8")).toBe("movie");
+  });
+
+  it.each(["start", "stop", "mismatchedPath"] as const)("recovers from a confirmed %s failure", async (failure) => {
+    const { host, home } = await setup(failure);
+    const session = await host.computer.openSession({ targetId: secondary.id }, actor);
+    const start = () =>
+      host.computer.record(session.id, { action: "start", outputPath: join(home, "example.mp4") }, actor);
+    if (failure === "start") await expect(start()).rejects.toThrow();
+    else {
+      await start();
+      await expect(host.computer.record(session.id, { action: "stop" }, actor)).rejects.toThrow();
+    }
+    expect(host.computer.getSession(session.id).recordingPath).toBeNull();
+    expect((await start()).recording).toBe(true);
+    await host.computer.closeSession(session.id, actor);
+  });
+
+  it("rejects an unverified window and an old macOS driver before capture", async () => {
+    const { host, calls } = await setup();
+    const window = await host.computer.openSession({ targetId: "window:777" }, actor);
+    await expect(host.computer.record(window.id, { action: "start" }, actor)).rejects.toMatchObject({
+      code: "surface_identity_unproven",
+    });
+    expect(calls()).toHaveLength(0);
+    const old = await startFakeDaemon({ targets: [secondary] });
+    const { host: legacy } = await startHostServer(old);
+    const other = await legacy.computer.openSession({ targetId: secondary.id }, actor);
+    await expect(legacy.computer.record(other.id, { action: "start" }, actor)).rejects.toMatchObject({
+      code: "unsupported_recording_options",
+    });
+    expect(old.rpcCalls.some((c) => c.method === "agent.tool")).toBe(false);
+  });
+
+  it.each(["linux", "windows"])(
+    "preserves the default recorder on %s and refuses unsupported controls",
+    async (platform) => {
+      const daemon = await startFakeDaemon({
+        targets: [primary],
+        onRpc(method, params) {
+          if (method === "daemon.hello") {
+            return {
+              version: "0.1.0",
+              protocolVersion: 2,
+              platform,
+              arch: "x64",
+              encoders: [],
+              capabilities: { virtualDisplay: false, pointerShape: false, backgroundInput: true },
+            };
+          }
+          if (method !== "agent.tool") return;
+          if (params.name === "start_recording") {
+            const { output_dir } = params.args as { output_dir: string };
+            mkdirSync(output_dir, { recursive: true });
+            writeFileSync(join(output_dir, "recording.mp4"), "legacy");
+            return { structuredContent: { recording: true, video_active: true } };
+          }
+          if (params.name === "stop_recording") return { structuredContent: { recording: false } };
+        },
+      });
+      const { host, home } = await startHostServer(daemon);
+      const session = await host.computer.openSession({ targetId: primary.id }, actor);
+      await expect(host.computer.record(session.id, { action: "start", ...options }, actor)).rejects.toMatchObject({
+        code: "unsupported_recording_options",
+      });
+      const outputPath = join(home, "legacy.mp4");
+      const start = await host.computer.record(session.id, { action: "start", outputPath }, actor);
+      expect(daemon.rpcCalls.filter((call) => call.method === "agent.tool").map((call) => call.params.args)).toEqual([
+        { output_dir: start.path, record_video: true },
+      ]);
+      const stopped = await host.computer.record(session.id, { action: "stop" }, actor);
+      expect(stopped).toMatchObject({ path: outputPath, sizeBytes: 6, recording: false });
+      expect(stopped).not.toHaveProperty("video");
+    },
+  );
+
+  it("validates HTTP settings, enforces agent permissions and takes the target only from the session", async () => {
+    const { host, origin, home, calls } = await setup();
+    const { agent, principal, token } = createAgentSession(host);
+    const owner = { kind: "agent", actorId: agent.id, agentPrincipal: principal } as const;
+    const { token: readOnly } = createAgentSession(host, { permissionMode: "read-only" });
+    const session = await host.computer.openSession({ targetId: secondary.id, agentId: agent.id }, owner);
+    const record = (body: unknown, auth = token) =>
+      fetch(`${origin}/api/computer/sessions/${session.id}/record`, {
+        method: "POST",
+        headers: { authorization: `Ramulus-Agent ${auth}`, "content-type": "application/json" },
+        body: JSON.stringify(body),
+      });
+    expect((await record({ action: "startConfigured", fps: 50 })).status).toBe(400);
+    expect((await record({ action: "startConfigured", ...options }, readOnly)).status).toBe(403);
+    expect(calls()).toHaveLength(0);
+    const result = await record({
+      action: "startConfigured",
+      ...options,
+      outputPath: join(home, "sample.mp4"),
+      target: { displayId: 17 },
+    });
+    expect(result.status).toBe(200);
+    expect(calls().at(-1)).toMatchObject({ args: { video_options: { ...options, target: { display_id: 42 } } } });
+    expect(await (await record({ action: "stop" })).json()).toMatchObject({ video: stats });
   });
 });
 

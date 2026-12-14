@@ -82,7 +82,7 @@ Every built-in Profile ships with `category`, `whenToUse`, and clickable `starte
 Staged automatically into every Agent's private `<skillsRoot>/ramulus-env/.skills/` directory (constant `O(1)` prompt overhead, zero user-home or repo mutation):
 
 - `ramulus-browser` (`browser`): built-in browser inspection, navigation, DOM/console/network reads, and capture
-- `ramulus-computer` (`computer`): virtual displays, AX inspection, batched GUI actions, QuickJS scripts, waits, human handoff, MP4 recording
+- `ramulus-computer` (`computer`): virtual displays, AX inspection, batched GUI actions, QuickJS scripts, waits, human handoff, MP4 recording with macOS HiDPI display or window selection up to 120 FPS
 - `ramulus-core` (`core`): identity, `context --json`, CLI introspection, canonical exit codes, exit-code-6 receipt recovery
 - `ramulus-genui` (`genui`): interactive native Ramulus-themed inline HTML surfaces (`::genui{...}`)
 - `ramulus-help` (`help`): read-only product concept guides (work model, native vs. Ramulus boundaries, multi-Host)

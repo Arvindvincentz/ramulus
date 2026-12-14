@@ -4,7 +4,7 @@ Choose the lightest way to show what the user wants to judge. A short replay hel
 
 ## Choose a capture method
 
-- **Live recording** works well for gestures, keyboard movement, canvas animation and perceived responsiveness. Use an available recorder such as the `ramulus-computer` recording workflow on a task-owned display. Capture a little stillness around the action. Try reversing midway when interruption matters.
+- **Live recording** works well for gestures, keyboard movement, canvas animation and perceived responsiveness. For macOS, follow the `ramulus-computer` recording workflow on a task-owned HiDPI display. With `capabilities.targetedRecording`, use `ramulus computer record start <sessionId> --fps 60 --quality high --json`, then `ramulus computer record stop <sessionId> --json`. Use the final `path` and report the measured `video.averageFps`. Capture a little stillness around the action. Try reversing midway when interruption matters.
 - **Sampled browser frames** let you inspect a brief CSS transition or Web Animation at precise points. They show how the rendered states change over the animation timeline. Only a live run can reveal an input delay or dropped frame. Label the result as a sampled replay.
 
 Use a safe scene with no private content. Keep the same viewport, theme and crop across a comparison. Leave enough context to see the moving edges, shadows and nearby controls.

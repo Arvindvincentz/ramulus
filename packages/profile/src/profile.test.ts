@@ -148,6 +148,12 @@ describe("@ramulus/profile built-in catalog", () => {
       "templates.md",
     ]);
 
+    const computer = catalog.getSkill("ramulus-computer");
+    expect(computer?.entryMarkdown).toContain("record start");
+    expect(computer?.references["recording.md"]).toContain("--fps 120 --quality high --codec hevc");
+    expect(computer?.references["recording.md"]).toContain("data.capabilities.targetedRecording");
+    expect(computer?.references["recording.md"]).toContain("averageFps");
+
     expect(catalog.getProfile("coordinator")?.access).toBe("workspace");
     expect(catalog.getProfile("coordinator")?.archetype).toBe("planner");
     expect(catalog.getProfile("coordinator")?.nativeSubagentEligible).toBe(false);
@@ -1208,6 +1214,7 @@ describe("portable package security & export/import round-trip", () => {
     expect(partial.adoption.l0Bootstrap).not.toContain("ramulus-core");
     expect(partial.adoption.l0Bootstrap).toContain("ramulus-computer");
     expect(partial.adoption.l0Bootstrap).toContain("Ready: computer");
+    expect(partial.adoption.l0Bootstrap).toContain("recording");
     expect(partial.adoption.l0Bootstrap).not.toContain("Ready: browser");
 
     const allOff = resolveAgentAdoption({

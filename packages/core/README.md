@@ -48,6 +48,8 @@ Computer contracts include binary media framing and the direct WebSocket frame a
 
 The Computer statistics envelope can carry capture and encoder measurements alongside the daemon's outgoing frame rate.
 
+[Computer recording](src/computer.ts) defines `ComputerRecordingOptions` for the MP4 destination, frame rate, codec and bitrate preset. `ComputerRecordingStats` separates the requested frame rate from complete source frames, encoded frames, measured FPS and encoder drops. Live viewer presets are independent.
+
 `probeSeq` identifies fresh RTT observations. `allowPublicDirect` and `allowManagedTurn` default to false independently. The managed allocation validates distinct short-lived credentials and relay-only ICE.
 
 No UI, Host, SQLite or provider sessions. Shared by both client and Host sides.

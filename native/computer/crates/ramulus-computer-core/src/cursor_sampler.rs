@@ -143,6 +143,93 @@ fn sample_cursor(_stop: &AtomicBool) -> Option<(f64, f64)> {
 
 #[cfg(target_os = "macos")]
 fn sample_cursor(_stop: &AtomicBool) -> Option<(f64, f64)> {
+    static PROBE: std::sync::OnceLock<Option<CursorProbe>> = std::sync::OnceLock::new();
+    PROBE
+        .get_or_init(|| CursorProbe::start(cursor_position))
+        .as_ref()?
+        .poll()
+}
+
+// CGEventCreate can block indefinitely during a display reconfiguration.
+// Keep at most one blocked OS call per process. The worker owns no file,
+// never polls between requests, and cannot deliver a late sample to another
+// recording. The sampler that owns the file still flushes and joins on stop.
+#[cfg(target_os = "macos")]
+struct CursorRequest {
+    deadline: Instant,
+    reply: std::sync::mpsc::Sender<Option<(f64, f64)>>,
+}
+
+#[cfg(target_os = "macos")]
+struct CursorProbe(std::sync::mpsc::SyncSender<CursorRequest>);
+
+#[cfg(target_os = "macos")]
+impl CursorProbe {
+    fn start(mut query: impl FnMut() -> Option<(f64, f64)> + Send + 'static) -> Option<Self> {
+        let (tx, rx) = std::sync::mpsc::sync_channel::<CursorRequest>(1);
+        std::thread::Builder::new()
+            .name("recording-cursor".to_owned())
+            .spawn(move || {
+                while let Ok(request) = rx.recv() {
+                    if Instant::now() < request.deadline {
+                        let _ = request.reply.send(query());
+                    }
+                }
+            })
+            .ok()?;
+        Some(Self(tx))
+    }
+
+    fn poll(&self) -> Option<(f64, f64)> {
+        let (reply, rx) = std::sync::mpsc::channel();
+        let deadline = Instant::now() + SAMPLE_INTERVAL;
+        self.0.try_send(CursorRequest { deadline, reply }).ok()?;
+        rx.recv_timeout(deadline.saturating_duration_since(Instant::now()))
+            .ok()
+            .flatten()
+    }
+}
+
+#[cfg(all(test, target_os = "macos"))]
+#[test]
+fn stalled_cursor_query_cannot_block_recording_shutdown_or_leak_a_late_sample() {
+    let (release, blocked) = std::sync::mpsc::channel();
+    let (started, pending) = std::sync::mpsc::channel();
+    let mut first = true;
+    let probe = Arc::new(
+        CursorProbe::start(move || {
+            if std::mem::take(&mut first) {
+                let _ = started.send(());
+                let _ = blocked.recv_timeout(Duration::from_secs(2));
+                return Some((1.0, 2.0));
+            }
+            Some((3.0, 4.0))
+        })
+        .unwrap(),
+    );
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("cursor.jsonl");
+    let worker = Arc::clone(&probe);
+    let sampler = CursorSampler::start_with_sample(file.clone(), Instant::now(), move |_| worker.poll()).unwrap();
+    pending.recv_timeout(Duration::from_secs(1)).unwrap();
+    let before = Instant::now();
+    assert_eq!(sampler.stop(), 0);
+    assert!(before.elapsed() < Duration::from_secs(1));
+    release.send(()).unwrap();
+    let deadline = Instant::now() + Duration::from_secs(1);
+    loop {
+        if let Some(sample) = probe.poll() {
+            assert_eq!(sample, (3.0, 4.0));
+            break;
+        }
+        assert!(Instant::now() < deadline);
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    assert!(std::fs::read(file).unwrap().is_empty());
+}
+
+#[cfg(target_os = "macos")]
+fn cursor_position() -> Option<(f64, f64)> {
     // ApplicationServices/CGEvent.h: CGEventCreate(nil) → CGEventRef;
     // CGEventGetLocation(event) → CGPoint. The point is in points
     // (top-left origin) so it matches the cursor-space convention the

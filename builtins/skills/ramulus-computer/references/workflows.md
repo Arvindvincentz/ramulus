@@ -48,10 +48,10 @@
   `ramulus computer handoff <target> --kind login --reason "Sign in to staging account" --wait --timeout 300s --json`
   Cancel an unneeded wait with `ramulus computer handoff cancel <target> --json`.
 
-## 5. Recording & Visual Delivery via GenUI
-1. Start before running the flow: `ramulus computer record start <target> --output /path/to/verify.mp4 --json`
-2. Run verification steps and stop: `ramulus computer record stop <target> --json`
-3. Deliver screenshots and recordings directly in visual replies using `ramulus-genui` (always copy the exact absolute `screenshotPath` / `recordingPath` — never raw `<img src>`/`<video src>`, `file://`, or relative paths):
+## 5. Recording and visual delivery
+
+1. Follow [Recording](recording.md) to choose the exact display or window, start a high-quality 60 or 120 FPS recording on macOS, stop using the same session and verify the measured cadence.
+2. Deliver screenshots and recordings directly in visual replies using `ramulus-genui` (always copy the exact absolute `screenshotPath` / finalized `path` — never raw `<img src>`/`<video src>`, `file://`, or relative paths):
    - Multiple screenshots / before-after: `<div class="rm-card" data-rm-showcase>` with `<figure data-rm-shot data-src="/abs/path/shot.png">`
    - MP4 recording: `<div data-rm-video="/abs/path/verify.mp4" data-title="Verified flow"></div>` (or `<video data-rm-video="/abs/path/verify.mp4" controls></video>`)
    - Orchestration reports: `ramulus agent report --status done --summary "Verified flow" --artifact ... --json`.

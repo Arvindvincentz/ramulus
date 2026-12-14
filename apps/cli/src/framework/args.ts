@@ -261,6 +261,8 @@ const VALUE_FLAGS = new Set([
   "level",
   "expr",
   "quality",
+  "fps",
+  "codec",
   "settle",
   "isolation",
   "backend",

@@ -30,7 +30,10 @@ All subcommands route through `@ramulus/client` and honor `--json`, Pinned Agent
 11. Handoff (`computer.act`):
     - `ramulus computer handoff <target> --reason <text> [--kind captcha|login|sensitive_prompt|verification|custom] [--wait] [--timeout 300s] [--json]`
     - `ramulus computer handoff cancel <target> [--json]`
-12. `ramulus computer record <start|stop> <target> [--output <path>] [--json]` (`computer.observe`) — Hardware-accelerated MP4 recording saved to disk.
+12. MP4 screen recording (requires Computer control).
+    - `ramulus computer record start <target> [--output <absolute-host-path.mp4>] [--fps 30|60|120] [--quality standard|high] [--codec h264|hevc] [--json]`
+    - `ramulus computer record stop <sessionId> [--json]`
+    - See [Recording](recording.md) for macOS target IDs, defaults and measured FPS.
 13. Sessions (`computer.observe` / `computer.act`):
     - `ramulus computer session list [--json]`
     - `ramulus computer session open <targetId|virtual_display> [--workspace <id>] [--name <slug>] [--title <label>] [--reuse] [--lifecycle task|workspace] [--quality auto|sharp|smooth|saver] [--isolation smart|virtual_display|background_only|allow_foreground] [--create-virtual-display] [--width <w>] [--height <h>] [--scale 1|2] [--json]`

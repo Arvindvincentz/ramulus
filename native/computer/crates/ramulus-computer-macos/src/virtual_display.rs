@@ -796,6 +796,9 @@ fn restore_physical_layout_if_drifted() {
 
 pub fn list() -> Vec<DisplayInfo> {
     let ids = owned_display_ids();
+    if ids.is_empty() {
+        return Vec::new();
+    }
     let online = online_display_ids();
     ids.into_iter()
         .filter(|id| online.contains(id))
@@ -981,7 +984,8 @@ unsafe fn switch_cg_display_mode(display_id: u32, width: u32, height: u32, scale
                 best_mode = Some(mode);
                 break;
             }
-            if fallback_mode.is_none() {
+            // A refresh-rate upgrade must preserve the current backing scale.
+            if refresh_hz <= REFRESH_HZ && fallback_mode.is_none() {
                 fallback_mode = Some(mode);
             }
         }
@@ -1015,30 +1019,31 @@ pub(crate) fn refresh_hz(display_id: u32) -> Option<f64> {
     }
 }
 
-pub(crate) fn enable_high_refresh(display_id: u32) -> Result<(), String> {
-    let scale = {
-        let guard = DISPLAYS.lock().unwrap_or_else(|e| e.into_inner());
-        let Some(handle) = guard.as_ref().and_then(|map| map.get(&display_id)) else {
-            return Ok(());
-        };
-        handle.scale
-    };
-    let info = bounds_of(display_id);
-    if refresh_hz(display_id).is_some_and(|hz| hz >= HIGH_REFRESH_HZ - 0.5) {
-        return Ok(());
+fn meets_refresh_rate(actual: f64, requested: f64) -> bool {
+    // WindowServer can already have picked the faster advertised mode. Do
+    // not reconfigure the entire desktop just to lower it from 120 to 60 Hz.
+    actual >= requested - 0.5
+}
+
+/// Best effort. A slow source can still be captured at its native cadence.
+pub(crate) fn enable_high_refresh(display_id: u32) {
+    if !is_virtual_display(display_id)
+        || refresh_hz(display_id).is_some_and(|hz| meets_refresh_rate(hz, HIGH_REFRESH_HZ))
+    {
+        return;
     }
-    if unsafe {
+    let info = bounds_of(display_id);
+    let switched = unsafe {
         switch_cg_display_mode(
             display_id,
             info.width as u32,
             info.height as u32,
-            scale,
+            info.scale,
             HIGH_REFRESH_HZ,
         )
-    } {
-        Ok(())
-    } else {
-        Err(format!("CGVirtualDisplay {display_id} did not switch to 120 Hz"))
+    };
+    if !switched {
+        tracing::debug!(display_id, "virtual display kept its current refresh rate");
     }
 }
 
@@ -1105,7 +1110,7 @@ fn wait_for_display_mode(
         if info.width.round() as u32 == width
             && info.height.round() as u32 == height
             && scale_ok
-            && refresh_hz(display_id).is_none_or(|hz| (hz - expected_refresh).abs() < 0.5)
+            && refresh_hz(display_id).is_none_or(|hz| meets_refresh_rate(hz, expected_refresh))
         {
             return Ok(info);
         }
@@ -1205,8 +1210,12 @@ pub fn restore_windows_on_exit() -> usize {
     for id in &ids {
         moved += restore_windows_from_display(*id);
     }
-    if let Some((cx, cy)) = crate::input::mouse::current_desktop_pointer_position() {
-        let _ = cursor_fence::rescue_cursor_if_stranded(cx, cy);
+    // After the last virtual display was released there is nowhere to
+    // strand a cursor. CGEventCreate can stall during display reconfiguration.
+    if !ids.is_empty() {
+        if let Some((cx, cy)) = crate::input::mouse::current_desktop_pointer_position() {
+            let _ = cursor_fence::rescue_cursor_if_stranded(cx, cy);
+        }
     }
     {
         let mut guard = DISPLAYS.lock().unwrap_or_else(|e| e.into_inner());
@@ -1314,6 +1323,15 @@ unsafe fn build(width: u32, height: u32, scale: f64, name: &str, serial: u32) ->
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn faster_virtual_display_already_meets_the_requested_rate() {
+        assert!(meets_refresh_rate(120.0, 60.0));
+        assert!(meets_refresh_rate(119.88, 120.0));
+        assert!(meets_refresh_rate(59.94, 60.0));
+        assert!(!meets_refresh_rate(60.0, 120.0));
+        assert!(!meets_refresh_rate(30.0, 60.0));
+    }
 
     #[test]
     fn size_limits_reject_out_of_range_edges() {

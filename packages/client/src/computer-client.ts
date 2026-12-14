@@ -29,6 +29,8 @@ import {
   ComputerInputResult,
   type ComputerIsolationMode,
   type ComputerQualityPreset,
+  type ComputerRecordingOptions,
+  ComputerRecordingStats,
   ComputerRoutes,
   ComputerSession,
   ComputerSettings,
@@ -62,6 +64,7 @@ export const ComputerStatus = z.object({
   encoders: z.array(z.string()),
   capabilities: z.object({
     virtualDisplay: z.boolean(),
+    targetedRecording: z.boolean().optional(),
     pointerShape: z.boolean(),
     backgroundInput: z.boolean(),
   }),
@@ -175,6 +178,7 @@ export type ComputerWaitResult = z.infer<typeof ComputerWaitResult>;
 export const ComputerRecordResult = z.object({
   sessionId: z.string(),
   recording: z.boolean(),
+  video: ComputerRecordingStats.optional(),
   path: z.string().nullable(),
   durationMs: z.number().nonnegative().optional(),
   sizeBytes: z.number().int().nonnegative().optional(),
@@ -379,7 +383,7 @@ export interface ComputerClient {
     input?: { handoffId?: string; note?: string | null },
     signal?: AbortSignal,
   ): Promise<ComputerSession>;
-  recordStart(sessionId: string, opts?: { outputPath?: string }, signal?: AbortSignal): Promise<ComputerRecordResult>;
+  recordStart(sessionId: string, opts?: ComputerRecordingOptions, signal?: AbortSignal): Promise<ComputerRecordResult>;
   recordStop(sessionId: string, signal?: AbortSignal): Promise<ComputerRecordResult>;
   readClipboard?(sessionId: string, signal?: AbortSignal): Promise<ComputerClipboardReadResult>;
   writeClipboard?(
@@ -804,7 +808,20 @@ export function createComputerClient(deps: ComputerClientDeps): ComputerClient {
       postJson(ComputerSession, ComputerRoutes.handoffCancel(sessionId), input, signal),
 
     recordStart: (sessionId, opts = {}, signal) =>
-      postJson(ComputerRecordResult, ComputerRoutes.record(sessionId), { action: "start", ...opts }, signal, 35_000),
+      // Older Hosts strip unknown fields on "start". Make an explicit request fail closed there.
+      postJson(
+        ComputerRecordResult,
+        ComputerRoutes.record(sessionId),
+        {
+          ...opts,
+          action:
+            opts.fps === undefined && opts.codec === undefined && opts.quality === undefined
+              ? "start"
+              : "startConfigured",
+        },
+        signal,
+        35_000,
+      ),
 
     recordStop: (sessionId, signal) =>
       postJson(ComputerRecordResult, ComputerRoutes.record(sessionId), { action: "stop" }, signal, 35_000),

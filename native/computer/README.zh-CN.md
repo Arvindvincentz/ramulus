@@ -19,6 +19,8 @@
 
 在 macOS 上，目标帧率为 60 FPS 及以上的流会保持 ScreenCaptureKit 按源帧率采集，并在编码前做帧节奏控制；实时流支持按需提高采集帧率。高刷流可在守护进程持有的虚拟显示器上启用 120 Hz 模式，在 macOS 支持对应模式时调整分辨率也会保留当前刷新率。
 
+在 macOS 14 及以上版本中，所需的 ScreenCaptureKit 接口可用时，`daemon.hello` 会声明 `capabilities.targetedRecording`。使用 `start_recording` 定向录制 MP4 时，传入 `record_video: true` 和 `video_options`，后者包含 `target`（`{kind: "display", display_id}` 或 `{kind: "window", window_id, pid}`）、`fps`（30、60、120）、`codec`（`h264`、`hevc`）和 `quality`（`standard`、`high`）。ScreenCaptureKit 按所选画面的实际像素分辨率采集，AVAssetWriter 保留源时间戳和结尾静止时长。该模式生成无声 MP4 和清单，不记录全桌面鼠标日志或逐次操作轨迹。目标或编码器不可用时请求会失败。省略 `video_options` 时仍使用原有轨迹记录器，在 macOS 15 及以上版本中还可同时录制默认显示器。
+
 采集限速暂缓一帧时，媒体循环按该帧的截止时间唤醒，使画面静止前的最后一次变化及时呈现。较新的实时帧可以取代暂缓帧。
 
 交互式桌面查看器发出的无修饰键单击采用更短的指针稳定与按键间隔，并在移动指针前检查受保护提示框边界。带修饰键点击、多击以及需还原光标的操作沿用既定节奏。

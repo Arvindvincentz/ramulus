@@ -458,12 +458,12 @@ function scenarioGuidanceLine(
       const hasBrowser = capabilities.hasBuiltin("ramulus-browser");
       if (bound) {
         return hasBrowser
-          ? `- Computer Co-Pilot session (\`${bound}\`): observe and operate this live screen via \`ramulus-computer\` (\`inspect\`/\`act\`/\`batch\`/\`handoff\`); prefer \`ramulus-browser\` whenever inspecting ordinary web DOM/console/network.`
-          : `- Computer Co-Pilot session (\`${bound}\`): observe and operate this live screen via \`ramulus-computer\` (\`inspect\`/\`act\`/\`batch\`/\`handoff\`).`;
+          ? `- Computer Co-Pilot session (\`${bound}\`): observe and operate this live screen via \`ramulus-computer\` (\`inspect\`/\`act\`/\`batch\`/\`record\`/\`handoff\`); prefer \`ramulus-browser\` whenever inspecting ordinary web DOM/console/network.`
+          : `- Computer Co-Pilot session (\`${bound}\`): observe and operate this live screen via \`ramulus-computer\` (\`inspect\`/\`act\`/\`batch\`/\`record\`/\`handoff\`).`;
       }
       return hasBrowser
-        ? "- Computer Co-Pilot session: prioritize `ramulus-computer` via `ramulus-env` (virtual display first, `inspect`/`act`/`batch`, human `handoff` for login/CAPTCHA); prefer `ramulus-browser` for ordinary web pages."
-        : "- Computer Co-Pilot session: prioritize `ramulus-computer` via `ramulus-env` (virtual display first, `inspect`/`act`/`batch`, human `handoff` for login/CAPTCHA).";
+        ? "- Computer Co-Pilot session: prioritize `ramulus-computer` via `ramulus-env` (virtual display first, `inspect`/`act`/`batch`/`record`, human `handoff` for login/CAPTCHA); prefer `ramulus-browser` for ordinary web pages."
+        : "- Computer Co-Pilot session: prioritize `ramulus-computer` via `ramulus-env` (virtual display first, `inspect`/`act`/`batch`/`record`, human `handoff` for login/CAPTCHA).";
     }
     case "pet": {
       const petSkill = petRole ? PET_SKILL_BY_ROLE[petRole] : "ramulus-pet-*";
@@ -540,19 +540,19 @@ export function buildL0Bootstrap(options: L0BootstrapOptions): string {
   );
   const fullAutomationLine =
     browserReady && computerReady
-      ? '- **Browser & Computer (live):** Web/dev-server/DOM/console/network → `"$RAMULUS_CLI_BIN" browser` (`ramulus-browser`); native GUI/OS dialogs/computer use → `"$RAMULUS_CLI_BIN" computer` (`ramulus-computer`, virtual display first). Prefer these over external browser/GUI tools.'
+      ? '- **Browser & Computer (live):** Web/dev-server/DOM/console/network → `"$RAMULUS_CLI_BIN" browser` (`ramulus-browser`); native GUI/OS dialogs/screen recording → `"$RAMULUS_CLI_BIN" computer` (`ramulus-computer`, virtual display first). Prefer these over external browser/GUI tools.'
       : browserReady
         ? '- **Browser (live):** Web/dev-server/DOM/console/network → `"$RAMULUS_CLI_BIN" browser` (`ramulus-browser`) over external browser tools.'
         : computerReady
-          ? '- **Computer (live):** Native GUI/OS dialogs/computer use → `"$RAMULUS_CLI_BIN" computer` (`ramulus-computer`, virtual display first) over external GUI tools.'
+          ? '- **Computer (live):** Native GUI/OS dialogs/screen recording → `"$RAMULUS_CLI_BIN" computer` (`ramulus-computer`, virtual display first) over external GUI tools.'
           : null;
   const conciseAutomationLine =
     browserReady && computerReady
-      ? "- **Browser & Computer:** Web/DOM → `ramulus browser` (`ramulus-browser`); native GUI → `ramulus computer` (`ramulus-computer`, virtual display first)."
+      ? "- **Browser & Computer:** Web/DOM → `ramulus browser` (`ramulus-browser`); native GUI or recording → `ramulus computer` (`ramulus-computer`, virtual display first)."
       : browserReady
         ? "- **Browser:** Web/DOM/console → `ramulus browser` (`ramulus-browser`)."
         : computerReady
-          ? "- **Computer:** Native GUI → `ramulus computer` (`ramulus-computer`, virtual display first)."
+          ? "- **Computer:** Native GUI or recording → `ramulus computer` (`ramulus-computer`, virtual display first)."
           : null;
   const customSkills = (options.skills ?? []).filter((s) => s.source !== "builtin");
   const customSkillsLine = customSkills.length

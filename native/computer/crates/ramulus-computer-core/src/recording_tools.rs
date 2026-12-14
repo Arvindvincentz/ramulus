@@ -23,7 +23,7 @@ use serde_json::{json, Value};
 
 use crate::{
     protocol::ToolResult,
-    recording::{RecordingSession, RecordingState, StopBy},
+    recording::{RecordingSession, RecordingState, StopBy, VideoRequest},
     tool::{Tool, ToolDef, ToolRegistry},
 };
 
@@ -92,12 +92,16 @@ impl Tool for StartRecordingTool {
                 and `cursor`. `started_at_monotonic_ms` holds the same value for \
                 older readers; it is not a monotonic clock reading.\n\n\
                 **Video is off by default.** Pass `record_video: true` to also \
-                capture the main display to `<output_dir>/recording.mp4` (H.264 / \
+                capture the default display to `<output_dir>/recording.mp4` (H.264 / \
                 30 fps) for the lifetime of the session. The recording is torn \
                 down automatically when the MCP client disconnects.\n\n\
                 **macOS uses native ScreenCaptureKit** (daemon-owned SCStream + \
-                SCRecordingOutput) under the daemon's Screen Recording grant, \
-                with no ffmpeg subprocess. Requires macOS 15.0+. On macOS 26 \
+                AVAssetWriter for targeted capture). Set `video_options` with `record_video: true` \
+                for a specific display or window, 30/60/120 FPS, h264/hevc and standard/high quality. \
+                Targeted mode saves an MP4 and manifest without per-action screenshots, \
+                action text or desktop cursor logs. Capture runs under the daemon's Screen Recording grant, \
+                with no ffmpeg subprocess. Targeted video requires macOS 14.0+ and default-display \
+                trajectory video requires macOS 15.0+. On macOS 26 \
                 (Tahoe), the first direct capture can also show a one-time \
                 consent asking to let Ramulus Computer bypass the system private \
                 window picker and directly access your screen and audio; \
@@ -133,14 +137,30 @@ impl Tool for StartRecordingTool {
                     },
                     "record_video": {
                         "type": "boolean",
-                        "description": "Capture the main display to <output_dir>/recording.mp4. \
-                            Default: false. Set to true to also capture the main \
-                            display to recording.mp4 (otherwise only the per-turn \
-                            screenshots + JSON are recorded). On macOS this uses native \
-                            ScreenCaptureKit (macOS 15.0+); macOS 26 can show a one-time \
+                        "description": "Write <output_dir>/recording.mp4. Defaults to false. \
+                            Supply video_options to select a display or window on macOS 14.0+. \
+                            Without video_options, add default-display video to the trajectory \
+                            (macOS 15.0+). macOS 26 can show a one-time \
                             direct screen-capture consent on first use (see \
                             `ramulus-computer permissions grant`). On Windows + Linux it \
                             requires ffmpeg on PATH."
+                    },
+                    "video_options": {
+                        "type": "object",
+                        "description": "Requires record_video: true. Select a macOS display or window by ID. Request 30, 60 or 120 FPS at backing resolution. Missing targets fail the start.",
+                        "required": ["target", "fps", "codec"],
+                        "properties": {
+                            "target": {
+                                "oneOf": [
+                                    {"type":"object","required":["kind","display_id"],"properties":{"kind":{"const":"display"},"display_id":{"type":"integer","minimum":1}},"additionalProperties":false},
+                                    {"type":"object","required":["kind","window_id","pid"],"properties":{"kind":{"const":"window"},"window_id":{"type":"integer","minimum":1},"pid":{"type":"integer","minimum":1}},"additionalProperties":false}
+                                ]
+                            },
+                            "fps": {"type":"integer","enum":[30,60,120]},
+                            "codec": {"type":"string","enum":["h264","hevc"]},
+                            "quality": {"type":"string","enum":["standard","high"],"default":"standard"}
+                        },
+                        "additionalProperties": false
                     },
                     "state_timeout_ms": {
                         "type": "integer",
@@ -206,9 +226,19 @@ impl Tool for StartRecordingTool {
             Err(message) => return ToolResult::error(message),
         };
 
-        match self.session.start_with_redactions(
+        let request = match args.get("video_options") {
+            Some(_) if !record_video => {
+                return ToolResult::error("video_options requires record_video: true");
+            }
+            Some(value) => match crate::video::VideoOptions::parse(value) {
+                Ok(options) => VideoRequest::Targeted(options),
+                Err(reason) => return ToolResult::error(reason),
+            },
+            None => VideoRequest::Trajectory { record_video },
+        };
+        match self.session.start_configured(
             output_dir.as_deref().unwrap(),
-            record_video,
+            request,
             owner.as_deref(),
             state_budget,
             redactions,
@@ -303,7 +333,8 @@ impl Tool for StopRecordingTool {
                 ToolResult::text(format!("✅ Recording stopped.{video_note}"))
                     .with_structured(recording_state_json(&state))
             }
-            Err(e) => ToolResult::error(format!("Failed to stop recording: {e}")),
+            Err(e) => ToolResult::error(format!("Failed to stop recording: {e}"))
+                .with_structured(recording_state_json(&self.session.current_state())),
         }
     }
 }
@@ -584,6 +615,8 @@ fn recording_state_json(state: &RecordingState) -> Value {
         "last_error": state.last_error,
         "video_active": state.video_active,
         "last_video_path": state.last_video_path,
+        "durationMs": state.duration_ms,
+        "video": state.video_stats,
         // Session that owns the live recording (the daemon-injected
         // `_session_id`), or null when started anonymously. Informational; the
         // proxy-exit teardown drives ownership via the daemon `session_end`
@@ -768,6 +801,41 @@ impl Tool for InstallFfmpegTool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn targeted_recording_fails_closed_before_touching_files_or_another_session() {
+        let session = Arc::new(RecordingSession::new());
+        let tool = StartRecordingTool::new(session.clone());
+        let root = tempfile::tempdir().unwrap();
+        let dir = root.path().join("unused");
+        let display = json!({"kind": "display", "display_id": 8});
+        let valid = json!({"target":display,"fps":120,"codec":"hevc","quality":"high"});
+        let request = |opts: Value| {
+            json!({
+                "output_dir": dir, "record_video":true, "video_options":opts,
+            })
+        };
+        for bad in [
+            json!({"output_dir":dir,"video_options":valid}),
+            request(json!({"target":display,"fps":90,"codec":"h264"})),
+            request(json!({"target":display,"fps":60,"codec":"h264","quality":"unknown"})),
+            request(json!({"target":display,"fps":30,"codec":"vp9"})),
+            request(json!({"target":{"kind":"display","display_id":0},"fps":30,"codec":"hevc"})),
+            request(json!({"target":{"kind":"window","window_id":1},"fps":30,"codec":"hevc"})),
+            request(json!({"target":{"kind":"window","window_id":1,"pid":-1},"fps":30,"codec":"hevc"})),
+            request(json!({"target":{"kind":"display","display_id":2,"pid":12},"fps":30,"codec":"hevc"})),
+        ] {
+            assert_eq!(tool.invoke(bad).await.is_error, Some(true));
+        }
+        assert!(!dir.exists());
+        session
+            .start(root.path().to_str().unwrap(), false, Some("previous"))
+            .unwrap();
+        assert_eq!(tool.invoke(request(valid)).await.is_error, Some(true));
+        assert_eq!(session.current_state().owner.as_deref(), Some("previous"));
+        assert!(!dir.exists());
+        session.stop(StopBy::Anyone).unwrap();
+    }
 
     #[tokio::test]
     async fn start_recording_resolves_the_per_turn_state_budget() {

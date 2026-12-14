@@ -241,6 +241,29 @@ export const ComputerSessionState = z.enum([
 ]);
 export type ComputerSessionState = z.infer<typeof ComputerSessionState>;
 
+// Recording is independent of the viewer's network and playback presets.
+export const ComputerRecordingOptions = z.object({
+  outputPath: z.string().min(1).max(1024).optional(),
+  fps: z.union([z.literal(30), z.literal(60), z.literal(120)]).optional(),
+  codec: z.enum(["h264", "hevc"]).optional(),
+  quality: z.enum(["standard", "high"]).optional(),
+});
+export type ComputerRecordingOptions = z.infer<typeof ComputerRecordingOptions>;
+
+export const ComputerRecordingStats = z.object({
+  width: z.number().int().positive(),
+  height: z.number().int().positive(),
+  targetFps: ComputerRecordingOptions.shape.fps.unwrap(),
+  codec: ComputerRecordingOptions.shape.codec.unwrap(),
+  quality: ComputerRecordingOptions.shape.quality.unwrap(),
+  targetBitrate: z.number().int().positive(),
+  sourceFrames: z.number().int().positive(),
+  frames: z.number().int().positive(),
+  averageFps: z.number().nonnegative(),
+  droppedFrames: z.number().int().nonnegative(),
+});
+export type ComputerRecordingStats = z.infer<typeof ComputerRecordingStats>;
+
 export const ComputerQualityPreset = z.enum(["auto", "sharp", "smooth", "saver"]);
 export type ComputerQualityPreset = z.infer<typeof ComputerQualityPreset>;
 

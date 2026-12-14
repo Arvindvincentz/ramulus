@@ -43,6 +43,17 @@ Desktop 与操作者 CLI 共用本机 Host 服务持有的已配对连接记录�
 
 Linux 下的后台输入取决于目标应用支持的输入通道；当终端模拟器拒绝后台 GUI 输入时，请改用 `ramulus terminal` 执行 shell 命令。
 
+## 录屏
+
+在 macOS 上，先通过 `ramulus computer status --json` 确认 `data.capabilities.targetedRecording`。从 `ramulus computer targets --json` 中选取准确的 ID，或使用已有会话。主屏为 `primary`，其他实体屏或虚拟屏为 `display:<id>`，窗口为 `window:<id>`。
+
+```sh
+ramulus computer record start display:2 --fps 60 --quality high --output /path/to/demo.mp4 --json
+ramulus computer record stop <sessionId> --json
+```
+
+把 `display:2` 换成选中的 ID，用开始时返回的 `data.sessionId` 停止录制。停止结果的 `data.path` 是最终视频路径。默认使用 30 FPS、`standard` 画质和 `h264`。对于高刷新率画面，如果播放端支持 HEVC，可以使用 `--fps 120 --quality high --codec hevc`。请查看 `data.video.averageFps` 了解实测帧率，画面静止时生成的帧较少。
+
 ## 管理 Agent 软件、账号与 Host Vault
 
 Agent 软件及账号/保险库命令适用于 `--host local`（通过回环 `Ramulus-Host` 操作者令牌）以及设备授权包含 `manage_software` 或 `manage_auth` 的已配对远程 Host。

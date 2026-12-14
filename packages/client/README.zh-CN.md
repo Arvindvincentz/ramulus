@@ -121,6 +121,8 @@ Pet 详情订阅跟踪每个 Pet 的消息、触发器运行、通知与缓存�
 
 `client.computer` 暴露 Computer Control V2 REST API 以及三路径自适应流媒体（`local_ws`、`webrtc`、`relay_abr`），具备确定性的 `RTCPeerConnection` 与 `WebSocket` 错误/中止销毁机制、带读超时的有界压缩 32 MiB HTTP Relay 缓冲区，以及在 `relay_abr` 上约 20 Hz 的最新值优先光标位姿节流。
 
+录制指定的 macOS 显示器或窗口前，请检查 `(await client.computer.status()).capabilities.targetedRecording`。调用 `client.computer.recordStart(sessionId, { fps: 60, quality: "high", codec: "h264" })` 后，通过 `recordStop(sessionId)` 获取最终的 Host 路径和可选的 `video` 实测数据。显式配置使用 `startConfigured`，使旧 Host 能够拒绝不支持的参数。仅传入 `outputPath` 时仍使用原来的 `start` 请求。
+
 位于网络路由上或启用了播放反馈的直连 WebSocket 查看器会协商 `ramulus-computer-flow-v1` 并批量确认已消费媒体。`getPlaybackFpsLimit` 可在确认中携带当前显示帧率上限。自动路由在回环地址（包括经验证的直连回环地址）上优先使用二进制流。若同源 WebSocket 升级失败，客户端可降级打开 HTTP 流。Relay 读超时随入站字节动态续期，并在流停滞时取消读取器。
 
 `computer.connectStream` 通过可选的 `onStats` 管道指标暴露 macOS 采集帧率、编码提交帧率、编码完成帧率以及平均编码往返耗时；流本身的 `fps` 反映的是守护进程输出帧率。

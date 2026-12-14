@@ -151,7 +151,25 @@ describe("ComputerClient REST & stream negotiation", () => {
           return Response.json({ ...session, state: "observing" });
         }
         if (path === "/api/computer/sessions/cs-1/record") {
-          return Response.json({ sessionId: "cs-1", recording: body.action === "start", path: "/tmp/rec.mp4" });
+          return Response.json({
+            sessionId: "cs-1",
+            recording: body.action !== "stop",
+            path: "/tmp/rec.mp4",
+            ...(body.action === "stop" && {
+              video: {
+                width: 2560,
+                height: 1440,
+                targetFps: 120,
+                codec: "hevc",
+                quality: "high",
+                targetBitrate: 61_931_520,
+                sourceFrames: 237,
+                frames: 237,
+                averageFps: 118.5,
+                droppedFrames: 0,
+              },
+            }),
+          });
         }
         if (path === "/api/computer/settings") return Response.json(DEFAULT_COMPUTER_SETTINGS);
         if (path === "/api/computer/sessions/cs-1/emergency-stop") return Response.json({ stoppedCount: 1 });
@@ -174,7 +192,13 @@ describe("ComputerClient REST & stream negotiation", () => {
     expect((await client.handoff("cs-1", { reason: "Captcha", kind: "captcha" })).status).toBe("waiting");
     expect((await client.resumeHandoff("cs-1")).state).toBe("observing");
     expect((await client.recordStart("cs-1")).recording).toBe(true);
+    expect(calls.at(-1)?.body).toEqual({ action: "start" });
     expect((await client.recordStop("cs-1")).recording).toBe(false);
+    const options = { fps: 120, quality: "high", codec: "hevc", outputPath: "/tmp/rec.mp4" } as const;
+    expect((await client.recordStart("cs-1", options)).recording).toBe(true);
+    expect(calls.at(-1)?.body).toEqual({ action: "startConfigured", ...options });
+    expect((await client.recordStop("cs-1")).video).toMatchObject({ targetFps: 120, averageFps: 118.5 });
+    expect(calls.at(-1)?.body).toEqual({ action: "stop" });
     expect(ComputerSettings.parse(await client.getSettings())).toEqual(DEFAULT_COMPUTER_SETTINGS);
     expect((await client.emergencyStop("cs-1", "stop")).stoppedCount).toBe(1);
     await client.releaseControl("cs-1", "lease-1");

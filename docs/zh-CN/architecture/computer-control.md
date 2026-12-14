@@ -123,6 +123,12 @@ Ramulus Computer V2 严格避免多端、多网络割裂实现，收口为四个
   1. `status` · 2. `targets` · 3. `session list|open|close|resume` · 4. `display create|list|resize|remove` · 5. `inspect`（返回紧凑 AX 树、`element_token` 与 `--since <rev>` 增量 diff；按需 `--screenshot` 写会话私有文件并返回 `screenshotPath`，绝不将 Base64 塞入 stdout）· 6. `act`（语义优先 `element_token` / 菜单 / 设值）· 7. `click|type|key|hotkey|scroll|drag` · 8. `batch`（最多 64 步 `run_steps` + 增量 AX diff）· 9. `script`（QuickJS 无网无文件 `run_script`）· 10. `wait`（事件驱动 `damage.event`）· 11. `handoff`（挂起并通过 Host SSE 阻塞等待人类交还）· 12. `record start|stop`（硬件录制 MP4 证据以对接 `ramulus agent report --artifact`）。
 - **经由 `ramulus-env` 发现的内置 `ramulus-computer` Skill（`builtins/`）：** `ramulus-computer` 通过零安装 `ramulus-env` 系统 Skill 路由器始终按需可见（顶层提示词开销恒为 `O(1)`，零修改用户主目录与仓库），不再依赖条件物化门控；所有交互式工作区会话以及内置 `builder` / `coordinator` 角色均可直接在各 Suite 中调用虚拟屏完成端到端 GUI 验收，无需额外拆分专职界面验收角色。
 
+### 指定目标录制 MP4
+
+当 `computer status --json` 返回 `data.capabilities.targetedRecording` 时，有 Computer 控制权限的 Agent 可以从 `computer targets --json` 中选取实体显示器、虚拟显示器或单个窗口。Host 从会话解析显示器 ID 或窗口 ID 与进程 PID，macOS 驱动在采集前核验身份。同一时间由一个会话持有录制器。用开始时返回的 `data.sessionId` 停止录制，并读取最终的 `data.path`。
+
+macOS 默认使用 30 FPS、H.264 和标准画质。`--fps 60` 和 `--fps 120` 可请求更高的采集帧率。`--quality high` 会根据编码格式、像素数量和帧率提高码率预算。`--codec hevc` 可提高压缩效率，但需要播放端支持。仅守护进程自建的虚拟显示器可自动切到 120 Hz，实体屏的刷新设置保持不变。无声视频保留画面的实际像素和原始时间间隔，包括静止时长。可对比 `video.targetFps` 与 `video.averageFps`、`video.sourceFrames` 与 `video.frames`。`video.droppedFrames` 只统计编码器来不及接收的帧。驱动不会为达到目标帧率而补帧。
+
 ## 端到端性能目标与验收标准
 
 以下为设计目标。实测需分开记录采集、呈现、输入确认和首个对应画面，并注明网络条件与实际载体。详见[中继与 Viewer 串流改造方案](relay-modernization.md)及[Viewer 串流重构提案](viewer-streaming.md)。

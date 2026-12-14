@@ -613,11 +613,11 @@ describe("ramulus computer CLI, Pinned Agent Mode & exit codes", () => {
         };
       }
       if (pathname === "/api/computer/sessions/cs-1/record") {
-        const b = body as { action: "start" | "stop"; outputPath?: string };
+        const b = body as { action: "start" | "startConfigured" | "stop"; outputPath?: string };
         return {
           body: {
             sessionId: "cs-1",
-            recording: b.action === "start",
+            recording: b.action !== "stop",
             path: b.outputPath ?? mp4Path,
             durationMs: b.action === "stop" ? 500 : undefined,
             sizeBytes: b.action === "stop" ? 2048 : undefined,
@@ -862,6 +862,87 @@ describe("ramulus computer CLI, Pinned Agent Mode & exit codes", () => {
     expect(rStop.exitCode, rStop.stderr).toBe(EXIT_OK);
     expect(JSON.parse(rStop.stdout).data.recording).toBe(false);
     expect(JSON.parse(rStop.stdout).data.path).toBe(mp4Path);
+    expect(received.filter((r) => r.path.endsWith("/record")).map((r) => r.body)).toEqual([
+      { action: "start", outputPath: mp4Path },
+      { action: "stop" },
+    ]);
+    const high = await runCli(
+      ["computer", "record", "start", "cs-1", "--fps", "120", "--codec", "hevc", "--quality", "high", "--json"],
+      env,
+    );
+    expect(high.exitCode, high.stderr).toBe(EXIT_OK);
+    expect(received.filter((r) => r.path.endsWith("/record")).at(-1)?.body).toEqual({
+      action: "startConfigured",
+      fps: 120,
+      codec: "hevc",
+      quality: "high",
+    });
+    const calls = received.length;
+    for (const flags of [
+      ["--fps", "90"],
+      ["--fps", "6e1"],
+      ["--fps"],
+      ["--quality", "sharp"],
+      ["--codec", "av1"],
+      ["--output"],
+    ]) {
+      const bad = await runCli(["computer", "record", "start", "cs-1", ...flags, "--json"], env);
+      expect(bad.exitCode, flags.join(" ")).toBe(EXIT_USAGE);
+    }
+    expect(received).toHaveLength(calls);
+  });
+
+  it("uses the explicit recording source even if another session has the same name", async () => {
+    const targetId = "display:42";
+    const target = {
+      ...makeSampleSession().target,
+      kind: "display",
+      id: targetId,
+      displayId: 42,
+      windowId: null,
+      pid: null,
+    };
+    const calls: string[] = [];
+    const mock = await startMockComputerHost((_req, pathname, _search, body) => {
+      if (pathname === "/api/computer/sessions") {
+        return {
+          body: [
+            makeSampleSession({ name: targetId }),
+            makeSampleSession({ id: "cs-2", targetId, target }),
+            makeSampleSession({ id: "cs-3", targetId, target, recordingPath: "clip" }),
+          ],
+        };
+      }
+      const action = (body as { action: string }).action;
+      calls.push(pathname);
+      return { body: { sessionId: action === "stop" ? "cs-3" : "cs-2", recording: action !== "stop", path: "clip" } };
+    });
+    const env = { RAMULUS_HOST_URL: mock.baseUrl, RAMULUS_AGENT_ID: "a-1", RAMULUS_AGENT_TOKEN: "t".repeat(48) };
+    for (const action of ["stop", "start"]) {
+      const result = await runCli(["computer", "record", action, targetId, "--json"], env);
+      expect(result.exitCode, result.stderr).toBe(EXIT_OK);
+    }
+    expect(calls).toEqual(["/api/computer/sessions/cs-3/record", "/api/computer/sessions/cs-2/record"]);
+  });
+
+  it("advertises high cadence, quality, codec and the matching stop command", async () => {
+    const help = await runCli(["computer", "record", "start", "--help"], {});
+    expect(help.exitCode).toBe(EXIT_OK);
+    for (const term of ["--fps", "120", "--quality", "high", "--codec", "hevc", "record stop"]) {
+      expect(help.stdout).toContain(term);
+    }
+    for (const action of ["start", "stop"]) {
+      const schema = await runCli(["schema", "computer", "record", action, "--json"], {});
+      const input = JSON.parse(schema.stdout).data.inputSchema;
+      expect(input.required).toEqual(["target"]);
+      if (action === "start") {
+        expect(input.properties.quality.enum).toEqual(["standard", "high"]);
+        expect(input.properties.codec.enum).toEqual(["h264", "hevc"]);
+        expect(input.properties.fps.anyOf.map((choice: { const: number }) => choice.const)).toEqual([30, 60, 120]);
+      } else {
+        expect(Object.keys(input.properties)).toEqual(["target"]);
+      }
+    }
   });
 
   it("enforces Pinned Agent Mode (exit 3), sensitive/auth blocks (exit 3), not-found (exit 4), unknown outcome (exit 5), timeout (exit 6), and usage (exit 2)", async () => {

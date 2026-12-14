@@ -3,21 +3,14 @@
 
 //! Native ScreenCaptureKit video backend (macOS).
 //!
-//! Replaces the ffmpeg subprocess pipeline with an in-process SCStream +
+//! Targeted captures use AVAssetWriter for control over frame rate and bitrate.
+//! The default-display compatibility path replaces the ffmpeg subprocess pipeline with an in-process SCStream +
 //! SCRecordingOutput. The key win is TCC: ScreenCaptureKit runs in the
 //! same process as cua-driver, so it inherits the daemon's Screen
 //! Recording grant. No per-binary subprocess gotcha, no second prompt,
 //! no fast-fail-on-hang heuristic.
 //!
-//! Requires macOS 15.0+ (SCRecordingOutput introduced in macOS 15). The
-//! Swift impl this is modelled on lives at
-//! `libs/cua-driver/swift/Sources/CuaDriverCore/Recording/VideoRecorder.swift`,
-//! though that version composes SCStream + AVAssetWriter manually so it
-//! also runs on macOS 14. We use SCRecordingOutput here because the
-//! Rust binding doesn't expose AVAssetWriter and macOS 15 is already
-//! widespread enough that requiring it is acceptable for the Rust port.
-//!
-//! Lifecycle:
+//! Default-display lifecycle (macOS 15.0+):
 //!   1. `start(path)` resolves the main display, builds a 30fps full-display
 //!      SCStream config + SCRecordingOutput pointing at the mp4 path,
 //!      attaches the recording output, calls `start_capture()`.
@@ -32,11 +25,14 @@
 //! Reporting the video as finalized before that callback let an immediate
 //! reader see a 0-byte file for short recordings.
 
+mod targeted;
+mod writer;
+
 use std::path::Path;
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
-use ramulus_computer_core::video::{VideoBackend, VideoBackendFactory, VideoMetadata};
+use ramulus_computer_core::video::{VideoBackend, VideoBackendFactory, VideoMetadata, VideoOptions};
 
 use screencapturekit::prelude::{SCContentFilter, SCShareableContent, SCStream, SCStreamConfiguration};
 use screencapturekit::recording_output::{
@@ -133,11 +129,26 @@ impl SCRecordingOutputDelegate for FinishDelegate {
     }
 }
 
+/// Targeted capture needs the backing geometry and resolution controls from
+/// macOS 14. It writes through AVAssetWriter, independently of the macOS 15
+/// SCRecordingOutput used by the default-display trajectory recorder.
+pub fn supports_targeted_recording() -> bool {
+    use objc2::{runtime::AnyClass, sel};
+    AnyClass::get("SCContentFilter")
+        .is_some_and(|filter| filter.responds_to(sel!(contentRect)) && filter.responds_to(sel!(pointPixelScale)))
+        && AnyClass::get("SCStreamConfiguration").is_some_and(|config| config.responds_to(sel!(setCaptureResolution:)))
+}
+
 pub struct SckitVideoBackendFactory;
 
 impl VideoBackendFactory for SckitVideoBackendFactory {
     fn start(&self, output_path: &Path) -> anyhow::Result<Box<dyn VideoBackend>> {
         SckitVideoBackend::start(output_path).map(|b| Box::new(b) as Box<dyn VideoBackend>)
+    }
+
+    fn start_targeted(&self, output_path: &Path, options: VideoOptions) -> anyhow::Result<Box<dyn VideoBackend>> {
+        anyhow::ensure!(supports_targeted_recording(), "targeted recording requires macOS 14.0+");
+        Ok(Box::new(targeted::TargetedRecording::start(output_path, options)?))
     }
 }
 
@@ -153,28 +164,33 @@ pub struct SckitVideoBackend {
     started_at: Instant,
 }
 
+fn prepare_output(output_path: &Path) -> anyhow::Result<()> {
+    if let Some(parent) = output_path.parent() {
+        std::fs::create_dir_all(parent)
+            .map_err(|e| anyhow::anyhow!("failed to create recording output directory {}: {e}", parent.display()))?;
+    }
+    // SCRecordingOutput appends-or-fails on an existing file; match the
+    // Swift impl by clearing any stale recording.mp4 from a prior run.
+    match std::fs::remove_file(output_path) {
+        Ok(()) => {}
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(e) => {
+            anyhow::bail!("failed to remove stale recording file {}: {e}", output_path.display());
+        }
+    }
+
+    Ok(())
+}
+
 impl SckitVideoBackend {
     fn start(output_path: &Path) -> anyhow::Result<Self> {
-        if let Some(parent) = output_path.parent() {
-            std::fs::create_dir_all(parent).map_err(|e| {
-                anyhow::anyhow!("failed to create recording output directory {}: {e}", parent.display())
-            })?;
-        }
-        // SCRecordingOutput appends-or-fails on an existing file; match the
-        // Swift impl by clearing any stale recording.mp4 from a prior run.
-        match std::fs::remove_file(output_path) {
-            Ok(()) => {}
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-            Err(e) => {
-                anyhow::bail!("failed to remove stale recording file {}: {e}", output_path.display());
-            }
-        }
-
+        prepare_output(output_path)?;
         let content = SCShareableContent::get().map_err(|e| anyhow::anyhow!("SCShareableContent::get failed: {e}"))?;
+        let main_id = unsafe { core_graphics::display::CGMainDisplayID() };
         let displays = content.displays();
         let display = displays
             .into_iter()
-            .next()
+            .find(|d| d.display_id() == main_id)
             .ok_or_else(|| anyhow::anyhow!("no displays available for ScreenCaptureKit"))?;
 
         let filter = SCContentFilter::create()
@@ -276,6 +292,38 @@ impl VideoBackend for SckitVideoBackend {
 mod tests {
     use super::*;
     use std::thread;
+
+    /// A moving stripe in ScreenCaptureKit's native bi-planar pixel format.
+    pub(super) fn test_frame(pool: &screencapturekit::CVPixelBufferPool, n: usize) -> screencapturekit::CVPixelBuffer {
+        let buffer = pool.create_pixel_buffer().unwrap();
+        {
+            let mut lock = buffer.lock_read_write().unwrap();
+            for plane in 0..2 {
+                let stride = lock.bytes_per_row_of_plane(plane);
+                let len = stride * lock.height_of_plane(plane);
+                // SAFETY: The pool issued this buffer exclusively and
+                // the plane stays locked until the slice is released.
+                let base = lock.base_address_of_plane_mut(plane).unwrap();
+                let bytes = unsafe { std::slice::from_raw_parts_mut(base, len) };
+                bytes.fill(if plane == 0 { 22 } else { 128 });
+                if plane == 0 {
+                    let offset = n * 8;
+                    for row in bytes.chunks_exact_mut(stride) {
+                        row[offset..offset + 8].fill(240);
+                    }
+                }
+            }
+        }
+
+        buffer
+    }
+
+    #[test]
+    fn targeted_recording_is_available_on_systems_with_native_recording_output() {
+        if objc2::runtime::AnyClass::get("SCRecordingOutput").is_some() {
+            assert!(supports_targeted_recording());
+        }
+    }
 
     #[test]
     fn finish_before_wait_returns_immediately() {

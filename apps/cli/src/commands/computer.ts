@@ -10,8 +10,10 @@ import {
   ComputerInputAction,
   type ComputerModifierKey,
   type ComputerPointerButton,
+  ComputerRecordingOptions,
   type ComputerSession,
 } from "@ramulus/core";
+import { z } from "zod";
 import {
   flagBool,
   flagInt,
@@ -33,6 +35,7 @@ import {
   EXIT_USAGE,
 } from "../framework/envelope.ts";
 import type { CommandRegistry, FlagDoc } from "../framework/registry.ts";
+import { cliLocale, cliText } from "../i18n.ts";
 
 const INPUT_LEASE_FLAG: FlagDoc = {
   name: "lease-id",
@@ -312,7 +315,7 @@ async function resolveSessionId(
   client: HostClient,
   targetOrSession: string,
   env: NodeJS.ProcessEnv,
-  options: { openIfMissing?: boolean } = {},
+  options: { openIfMissing?: boolean; recording?: boolean } = {},
 ): Promise<string> {
   if (COMPUTER_SESSION_ID_RE.test(targetOrSession)) {
     return targetOrSession;
@@ -325,7 +328,7 @@ async function resolveSession(
   client: HostClient,
   targetOrSession: string,
   env: NodeJS.ProcessEnv,
-  options: { openIfMissing?: boolean } = {},
+  options: { openIfMissing?: boolean; recording?: boolean } = {},
 ): Promise<ComputerSession> {
   const isLive = (s: ComputerSession) => s.state !== "closed" && s.state !== "stopped";
   if (COMPUTER_SESSION_ID_RE.test(targetOrSession)) {
@@ -358,8 +361,16 @@ async function resolveSession(
   const byId = sessions.find((s) => s.id === targetOrSession && isLive(s));
   if (byId) return byId;
   const byName = sessions.find((s) => s.name?.toLowerCase() === targetOrSession.toLowerCase() && isLive(s));
-  if (byName) return byName;
-  const byTarget = sessions.find((s) => s.targetId === targetOrSession && isLive(s));
+  // Never let a session name shadow an explicit recording source.
+  const explicitSource = targetOrSession === "primary" || /^(display|window):\d+$/.test(targetOrSession);
+  if (byName && !(options.recording && explicitSource)) return byName;
+  const byTarget =
+    sessions.find(
+      (s) =>
+        s.targetId === targetOrSession &&
+        isLive(s) &&
+        (!options.recording || options.openIfMissing !== false || s.recordingPath !== null),
+    ) ?? sessions.find((s) => s.targetId === targetOrSession && isLive(s));
   if (byTarget) return byTarget;
   if (options.openIfMissing === false) {
     throw new CliError({
@@ -1703,26 +1714,94 @@ export function registerComputerCommands(registry: CommandRegistry): void {
   });
 
   // 11. record start|stop
+  const recordingTarget = z.object({ target: z.string().min(1) });
+  const recordUsage =
+    "ramulus computer record start <target> [--output <path>] [--fps 30|60|120] [--quality standard|high] [--codec h264|hevc]";
   registry.register({
     family: "computer",
     subcommand: "record start",
-    summary: "Start native hardware MP4 recording for a Computer target/session",
-    usage: "ramulus computer record start <target> [--output <path>] [--json]",
-    flags: [{ name: "output", type: "string", description: "Optional destination MP4 path" }],
+    inputSchema: recordingTarget.extend({
+      output: ComputerRecordingOptions.shape.outputPath,
+      fps: ComputerRecordingOptions.shape.fps,
+      quality: ComputerRecordingOptions.shape.quality,
+      codec: ComputerRecordingOptions.shape.codec,
+    }),
+    summary: cliText(
+      "Record an MP4 from primary, display:<id>, window:<id> or a session (macOS HiDPI up to 120 FPS)",
+      "将主屏、指定显示器、窗口或会话录成 MP4，macOS 支持 HiDPI 和最高 120 FPS",
+    ),
+    examples: [
+      "ramulus computer targets --json",
+      "ramulus computer record start display:2 --fps 60 --quality high --output /path/to/demo.mp4 --json",
+      "ramulus computer record start <sessionId> --fps 120 --quality high --codec hevc --json",
+      "ramulus computer record stop <sessionId> --json",
+    ],
+    usage: `${recordUsage} [--json]`,
+    flags: [
+      {
+        name: "output",
+        type: "string",
+        description: cliText("Optional destination MP4 path on the Host", "可选的 Host 端 MP4 输出路径"),
+      },
+      {
+        name: "fps",
+        type: "integer",
+        description: cliText(
+          "macOS target FPS of 30 (default), 60 or 120. Actual rate depends on motion and refresh.",
+          "macOS 目标帧率为 30（默认）、60 或 120，实际帧率取决于画面变化和刷新率",
+        ),
+      },
+      {
+        name: "quality",
+        type: "string",
+        description: cliText(
+          "macOS bitrate preset, standard (default) or high for small text and motion",
+          "macOS 码率预设为 standard（默认）或 high，后者适合小字和动画",
+        ),
+      },
+      {
+        name: "codec",
+        type: "string",
+        description: cliText("macOS video codec, h264 (default) or hevc", "macOS 视频编码为 h264（默认）或 hevc"),
+      },
+    ],
     mutating: true,
-    requiredCapabilities: ["computer.observe"],
+    requiredCapabilities: ["computer.act"],
     handler: async ({ parsed, args, env }) => {
-      const targetArg = needTargetArg(parsed, args, "ramulus computer record start <target> [--output <path>]");
+      const targetArg = needTargetArg(parsed, args, recordUsage);
+      const fps = flagStr(parsed, "fps");
       const outputPath = flagStr(parsed, "output", "out");
+      const options = ComputerRecordingOptions.safeParse({
+        outputPath,
+        fps: parsed.flags.has("fps") ? (fps && /^\d+$/.test(fps) ? Number(fps) : NaN) : undefined,
+        codec: parsed.flags.has("codec") ? (flagStr(parsed, "codec") ?? "") : undefined,
+        quality: parsed.flags.has("quality") ? (flagStr(parsed, "quality") ?? "") : undefined,
+      });
+      if (!options.success || ((parsed.flags.has("output") || parsed.flags.has("out")) && !outputPath?.trim())) {
+        throw new CliError({
+          exitCode: EXIT_USAGE,
+          code: "invalid_flag",
+          message: cliText(
+            "Expected --fps 30|60|120, --quality standard|high, --codec h264|hevc and an optional output path up to 1024 characters",
+            "请使用 --fps 30|60|120、--quality standard|high、--codec h264|hevc，可选输出路径最长为 1024 个字符",
+            env,
+          ),
+        });
+      }
       const target = await resolveComputerTarget(parsed, env);
       try {
         const res = await runComputer(async () => {
-          const sessionId = await resolveSessionId(target.client, targetArg, env);
-          return target.client.computer.recordStart(sessionId, outputPath ? { outputPath } : {});
+          const sessionId = await resolveSessionId(target.client, targetArg, env, { recording: true });
+          return target.client.computer.recordStart(sessionId, options.data);
         });
         return {
           data: res,
-          renderText: () => `recording=${res.recording} session=${res.sessionId} path=${res.path ?? "—"}`,
+          renderText: () =>
+            cliText(
+              `recording=${res.recording} session=${res.sessionId} path=${res.path ?? "—"}`,
+              `正在录制，会话 ${res.sessionId}，目录 ${res.path ?? "—"}`,
+              env,
+            ),
         };
       } finally {
         target.close();
@@ -1733,21 +1812,38 @@ export function registerComputerCommands(registry: CommandRegistry): void {
   registry.register({
     family: "computer",
     subcommand: "record stop",
-    summary: "Stop active MP4 recording and return the artifact path",
+    inputSchema: recordingTarget,
+    summary: cliText(
+      "Stop recording with the start sessionId and report the MP4 path and measured FPS",
+      "用开始录制时返回的 sessionId 停止录制，返回 MP4 路径和实测帧率",
+    ),
     usage: "ramulus computer record stop <target> [--json]",
     mutating: true,
-    requiredCapabilities: ["computer.observe"],
+    requiredCapabilities: ["computer.act"],
     handler: async ({ parsed, args, env }) => {
       const targetArg = needTargetArg(parsed, args, "ramulus computer record stop <target>");
       const target = await resolveComputerTarget(parsed, env);
       try {
         const res = await runComputer(async () => {
-          const sessionId = await resolveSessionId(target.client, targetArg, env, { openIfMissing: false });
+          const sessionId = await resolveSessionId(target.client, targetArg, env, {
+            openIfMissing: false,
+            recording: true,
+          });
           return target.client.computer.recordStop(sessionId);
         });
         return {
           data: res,
-          renderText: () => `stopped recording=${res.recording} path=${res.path ?? "—"}`,
+          renderText: () => {
+            const stopped = cliText(
+              `stopped recording=${res.recording} path=${res.path ?? "—"}`,
+              `录制已停止，路径 ${res.path ?? "—"}`,
+              env,
+            );
+            if (!res.video) return stopped;
+            const { width, height, codec, averageFps, targetFps } = res.video;
+            const actual = averageFps.toLocaleString(cliLocale(env), { maximumFractionDigits: 2 });
+            return `${stopped} ${width}×${height} ${codec} ${actual} FPS (${cliText("target", "目标", env)} ${targetFps})`;
+          },
         };
       } finally {
         target.close();

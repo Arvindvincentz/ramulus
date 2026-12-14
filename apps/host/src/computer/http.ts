@@ -6,6 +6,7 @@ import {
   ComputerInputAction,
   ComputerIsolationMode,
   ComputerQualityPreset,
+  ComputerRecordingOptions,
   ComputerSettings,
   type DeviceGrant,
   type PetTokenPrincipal,
@@ -162,9 +163,8 @@ const HandoffResumeBody = z.object({
   note: z.string().max(1000).nullable().optional(),
 });
 
-const RecordBody = z.object({
-  action: z.enum(["start", "stop"]),
-  outputPath: z.string().max(1024).optional(),
+const RecordBody = ComputerRecordingOptions.extend({
+  action: z.enum(["start", "startConfigured", "stop"]),
 });
 
 const EmergencyStopBody = z.object({
@@ -663,8 +663,8 @@ export function computerHttpRoutes(host: HostInstance, opts?: { relay?: boolean 
       await computer.record(
         c.req.param("id"),
         {
-          action: parsed.data.action,
-          ...(parsed.data.outputPath !== undefined ? { outputPath: parsed.data.outputPath } : {}),
+          ...parsed.data,
+          action: parsed.data.action === "stop" ? "stop" : "start",
         },
         actorFrom(c),
         c.req.raw.signal,

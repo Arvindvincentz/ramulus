@@ -43,6 +43,7 @@ export interface DaemonHelloInfo {
   encoders: string[];
   capabilities: {
     virtualDisplay: boolean;
+    targetedRecording?: boolean;
     pointerShape: boolean;
     backgroundInput: boolean;
   };

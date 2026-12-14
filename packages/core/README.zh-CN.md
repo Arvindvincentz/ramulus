@@ -48,6 +48,8 @@ Computer 契约包含二进制媒体帧格式，以及用于限制接收窗口�
 
 Computer 统计信封可连同守护进程的输出帧率一起携带采集与编码器的测量数据。
 
+[Computer 录屏](src/computer.ts) 通过 `ComputerRecordingOptions` 定义 MP4 输出位置、帧率、编码和码率预设。`ComputerRecordingStats` 区分目标帧率、完整源帧数、编码帧数、实测帧率和编码丢帧数。实时查看器单独使用自己的预设。
+
 `probeSeq` 标识新的 RTT 样本。`allowPublicDirect` 与 `allowManagedTurn` 相互独立，默认都关闭。托管分配契约检查两份独立的短期凭据和仅限中继的 ICE 策略。
 
 不包含任何 UI、Host、SQLite 或 Provider 会话逻辑，由客户端与 Host 两侧共享。

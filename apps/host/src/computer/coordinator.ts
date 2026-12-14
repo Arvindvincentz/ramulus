@@ -3,9 +3,10 @@
 // with human preemption, disconnect & input_unknown revocation, Agent safety fence + auto-handoff,
 // emergency stop, and durable SQLite persistence + audit logging.
 import { createHash, randomUUID } from "node:crypto";
-import { copyFileSync, existsSync, mkdirSync, renameSync, statSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, renameSync, rmdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
-import { basename, dirname, join } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
 import {
   type ComputerAttachBrowserResult,
   type ComputerAuditEvent,
@@ -22,6 +23,8 @@ import {
   type ComputerIsolationMode,
   type ComputerPendingApproval,
   type ComputerQualityPreset,
+  type ComputerRecordingOptions,
+  ComputerRecordingStats,
   type ComputerSession,
   type ComputerSettings,
   type ComputerTarget,
@@ -43,6 +46,7 @@ import { newId } from "../util/ids.ts";
 import {
   type AgentToolContentBlock,
   type AgentToolResult,
+  type DaemonHelloInfo,
   type DaemonPermissionsStatus,
   IpcRpcError,
   type PersistentIpcClient,
@@ -422,7 +426,15 @@ export class ComputerCoordinator {
   private readonly agentActionTimestamps = new Map<string, number[]>();
   private readonly inspectRevisions = new Map<string, number>();
   private readonly sensitiveTokensBySession = new Map<string, Set<string>>();
-  private readonly recordingTargets = new Map<string, { outputDir: string; desiredMp4Path: string | null }>();
+  // The daemon owns one recorder. Serialize changes across sessions and let
+  // session teardown wait for a pending start before releasing its display.
+  private activeRecording: {
+    sessionId: string;
+    outputDir: string;
+    desiredMp4Path: string | null;
+    targeted: boolean;
+  } | null = null;
+  private recordingOperation: { sessionId: string; result: Promise<unknown> } | null = null;
   private readonly sessionStreams = new Map<string, SessionStream>();
   private readonly sessionCache = new Map<string, ComputerSession>();
   private readonly sessionAuditRing = new Map<string, ComputerAuditEvent[]>();
@@ -487,7 +499,7 @@ export class ComputerCoordinator {
     this.permissionsCache.clear();
     this.sessionStreams.clear();
     this.sessionCache.clear();
-    this.recordingTargets.clear();
+    this.activeRecording = null;
     const systemActor: ComputerActor = { kind: "local-operator", actorId: "system" };
     for (const sessionId of [...this.leases.keys()]) {
       this.revokeLeaseInternal(sessionId, systemActor, "lease.daemon_disconnected");
@@ -963,7 +975,7 @@ export class ComputerCoordinator {
     platform: string;
     arch: string;
     encoders: string[];
-    capabilities: { virtualDisplay: boolean; pointerShape: boolean; backgroundInput: boolean };
+    capabilities: DaemonHelloInfo["capabilities"];
     permissions?: { accessibility: boolean; screenRecording: boolean; restartRequired?: boolean };
     activeSessions: number;
   }> {
@@ -1788,13 +1800,8 @@ export class ComputerCoordinator {
         ops.push(this.ipc.closeStream({ streamId }, AbortSignal.timeout(2_000)).catch(() => {}));
       }
     }
-    if ((session.recordingPath !== null || this.recordingTargets.has(sessionId)) && this.ipc.isConnected()) {
-      ops.push(
-        this.ipc
-          .agentTool({ name: "stop_recording", session: sessionId, args: {} }, AbortSignal.timeout(1_500))
-          .catch(() => {}),
-      );
-    }
+    // Finalize the recording and honor --output before destroying its source.
+    await this.finishSessionRecording(session).catch(() => {});
 
     const ownedDisplay = this.ownedVirtualDisplays.get(sessionId) ?? session.ownedVirtualDisplayId ?? null;
     this.ownedVirtualDisplays.delete(sessionId);
@@ -1807,7 +1814,7 @@ export class ComputerCoordinator {
 
     this.inspectRevisions.delete(sessionId);
     this.sensitiveTokensBySession.delete(sessionId);
-    this.recordingTargets.delete(sessionId);
+    if (this.activeRecording?.sessionId === sessionId) this.activeRecording = null;
     this.sessionAuditRing.delete(sessionId);
     this.sessionFiles.delete(sessionId);
     this.lastActivityBySession.delete(sessionId);
@@ -3382,101 +3389,180 @@ export class ComputerCoordinator {
       });
     }
 
+    // Revoke control for every affected session before waiting on the encoder.
+    const recording = targets.find(
+      (session) => session.id === this.activeRecording?.sessionId || session.id === this.recordingOperation?.sessionId,
+    );
+    if (recording) await this.finishSessionRecording(recording);
     return { stoppedCount: targets.length };
   }
 
   async record(
     sessionId: string,
-    input: { action: "start" | "stop"; outputPath?: string },
+    input: { action: "start" | "stop" } & ComputerRecordingOptions,
     actor: ComputerActor,
     signal?: AbortSignal,
   ) {
     const session = this.getSession(sessionId, actor);
     this.assertCanControl(session, actor);
-    const tool = input.action === "start" ? "start_recording" : "stop_recording";
-    let outputDir = join(tmpdir(), "ramulus-recordings", sessionId);
-    let desiredMp4Path: string | null = null;
-    if (input.action === "start") {
-      if (input.outputPath && /\.mp4$/i.test(input.outputPath)) {
-        desiredMp4Path = input.outputPath;
-        mkdirSync(dirname(desiredMp4Path), { recursive: true });
-        outputDir = join(dirname(desiredMp4Path), `.ramulus-rec-${sessionId}-${this.now()}`);
-      } else if (input.outputPath) {
-        outputDir = input.outputPath;
-      }
-      this.recordingTargets.set(sessionId, { outputDir, desiredMp4Path });
+    if (
+      this.closed ||
+      this.closingSessions.has(sessionId) ||
+      session.state === "closed" ||
+      session.state === "stopped"
+    ) {
+      throw new ComputerError(409, "session_closed", "Cannot record a closed Computer session");
     }
+    if (this.recordingOperation || (input.action === "start" && this.activeRecording)) {
+      throw new ComputerError(409, "recording_busy", "Stop the active recording before starting another");
+    }
+    if (input.action === "start") this.enforceAgentActionRateAndFence(session, actor);
+    signal?.throwIfAborted();
     this.touchActivity(sessionId);
-    let raw: AgentToolResult;
-    try {
-      raw = await this.ipc.agentTool<AgentToolResult>(
-        {
-          name: tool,
-          session: sessionId,
-          args: input.action === "start" ? { output_dir: outputDir, record_video: true } : {},
-        },
-        signal,
-        30_000,
-      );
-    } catch (err) {
-      if (input.action === "start") {
-        this.recordingTargets.delete(sessionId);
-      }
-      throw this.mapIpcError(err);
-    }
-    const { structured } = unwrapAgentToolResult(raw, tool);
-    let path =
-      typeof structured.last_video_path === "string"
-        ? structured.last_video_path
-        : typeof structured.output_dir === "string"
-          ? structured.output_dir
-          : typeof structured.path === "string"
-            ? structured.path
-            : input.action === "start"
-              ? (desiredMp4Path ?? outputDir)
-              : (session.recordingPath ?? null);
+    // After dispatch, always reconcile the driver's answer, even if the HTTP
+    // client hangs up. Otherwise a live capture could lose its owning session.
+    return this.dispatchRecording(session, input);
+  }
 
-    let sizeBytes = typeof structured.sizeBytes === "number" ? structured.sizeBytes : undefined;
-    if (input.action === "stop") {
-      const target = this.recordingTargets.get(sessionId);
-      this.recordingTargets.delete(sessionId);
-      const candidateMp4 =
-        typeof structured.last_video_path === "string" && existsSync(structured.last_video_path)
-          ? structured.last_video_path
-          : target && existsSync(join(target.outputDir, "recording.mp4"))
-            ? join(target.outputDir, "recording.mp4")
-            : path && existsSync(join(path, "recording.mp4"))
-              ? join(path, "recording.mp4")
-              : null;
-      if (candidateMp4 && target?.desiredMp4Path && candidateMp4 !== target.desiredMp4Path) {
-        try {
-          renameSync(candidateMp4, target.desiredMp4Path);
-        } catch {
-          copyFileSync(candidateMp4, target.desiredMp4Path);
-        }
-        path = target.desiredMp4Path;
-      } else if (candidateMp4) {
-        path = candidateMp4;
-      }
-      if (sizeBytes === undefined && path && existsSync(path)) {
-        try {
-          const st = statSync(path);
-          if (st.isFile()) sizeBytes = st.size;
-        } catch {
-          // ignore
-        }
-      }
+  private async finishSessionRecording(session: ComputerSession) {
+    // Handle a pending start and concurrent close/stop requests exactly once.
+    while (this.recordingOperation?.sessionId === session.id) {
+      await this.recordingOperation.result.catch(() => {});
     }
-    const updated: ComputerSession = {
-      ...session,
-      recordingPath: input.action === "start" ? path : null,
-      updatedAt: this.now(),
+    if (this.activeRecording?.sessionId === session.id && this.ipc.isConnected()) {
+      await this.dispatchRecording(session, { action: "stop" });
+    }
+  }
+
+  private dispatchRecording(session: ComputerSession, input: { action: "start" | "stop" } & ComputerRecordingOptions) {
+    const result = this.changeRecording(session, input).finally(() => {
+      this.recordingOperation = null;
+    });
+    this.recordingOperation = { sessionId: session.id, result };
+    return result;
+  }
+
+  private saveRecordingPath(sessionId: string, recordingPath: string | null) {
+    if (this.closingSessions.has(sessionId) || (this.closed && recordingPath !== null)) return;
+    const current = this.repo.computerSession(sessionId);
+    if (!current || current.recordingPath === recordingPath) return;
+    this.repo.write(() => this.repo.saveComputerSession({ ...current, recordingPath, updatedAt: this.now() }));
+  }
+
+  private async changeRecording(
+    session: ComputerSession,
+    input: { action: "start" | "stop" } & ComputerRecordingOptions,
+  ) {
+    const { id: sessionId, target } = session;
+    const call = async (name: "start_recording" | "stop_recording", args: Record<string, unknown>) => {
+      try {
+        return await this.ipc.agentTool<AgentToolResult>({ name, session: sessionId, args }, undefined, 30_000);
+      } catch (err) {
+        throw this.mapIpcError(err);
+      }
     };
-    this.repo.write(() => this.repo.saveComputerSession(updated));
+
+    if (input.action === "start") {
+      const hello = this.ipc.helloInfo();
+      const targeted = hello?.capabilities.targetedRecording === true;
+      const platform = hello?.platform ?? this.platform;
+      // Older drivers ignore unknown tool arguments and capture the default screen.
+      if (
+        !targeted &&
+        (platform === "macos" ||
+          platform === "darwin" ||
+          input.fps !== undefined ||
+          input.codec !== undefined ||
+          input.quality !== undefined)
+      ) {
+        throw new ComputerError(
+          409,
+          "unsupported_recording_options",
+          "Targeted recording requires macOS 14 or later and an updated Computer driver",
+        );
+      }
+      const source =
+        target.kind === "window"
+          ? { kind: "window", window_id: target.windowId, pid: target.pid }
+          : { kind: "display", display_id: target.displayId };
+      if (targeted && (target.kind === "window" ? !target.pid || !target.windowId : !target.displayId)) {
+        throw new ComputerError(409, "surface_identity_unproven", "Cannot verify recording target");
+      }
+      const output = input.outputPath ? resolve(input.outputPath) : null;
+      const desiredMp4Path = output && /\.mp4$/i.test(output) ? output : null;
+      const outputDir = desiredMp4Path
+        ? join(dirname(desiredMp4Path), `.ramulus-rec-${sessionId}-${randomUUID()}`)
+        : (output ?? join(tmpdir(), "ramulus-recordings", sessionId, randomUUID()));
+      const raw = await call("start_recording", {
+        output_dir: outputDir,
+        record_video: true,
+        ...(targeted && {
+          video_options: {
+            target: source,
+            fps: input.fps ?? 30,
+            codec: input.codec ?? "h264",
+            quality: input.quality ?? "standard",
+          },
+        }),
+      });
+      const { structured } = unwrapAgentToolResult(raw, "start_recording");
+      if (structured.video_active === false || (targeted && structured.video_active !== true)) {
+        if (structured.recording === true) await call("stop_recording", {});
+        throw new ComputerError(
+          409,
+          "recording_unavailable",
+          typeof structured.last_error === "string"
+            ? structured.last_error
+            : "The selected video recorder could not start",
+        );
+      }
+      this.activeRecording = { sessionId, outputDir, desiredMp4Path, targeted };
+      this.saveRecordingPath(sessionId, outputDir);
+      return { sessionId, recording: true, path: outputDir };
+    }
+
+    const active = this.activeRecording;
+    if (!active || active.sessionId !== sessionId) {
+      throw new ComputerError(409, "recording_not_active", "This session has no active recording");
+    }
+    const raw = await call("stop_recording", {});
+    // A finalization error can still mean the recorder has stopped. Keep the
+    // session available for retry only when the outcome is unknown.
+    if (!raw.isError || raw.structuredContent?.recording === false) {
+      this.activeRecording = null;
+      this.saveRecordingPath(sessionId, null);
+    }
+    const { structured } = unwrapAgentToolResult(raw, "stop_recording");
+    const expected = join(active.outputDir, "recording.mp4");
+    const reported = typeof structured.last_video_path === "string" ? structured.last_video_path : null;
+    if (active.targeted && (!reported || resolve(reported) !== expected || !existsSync(expected))) {
+      throw new ComputerError(409, "recording_unavailable", "No finalized video for this recording session");
+    }
+    let path = reported ?? expected;
+    if (active.desiredMp4Path && path !== active.desiredMp4Path && existsSync(path)) {
+      try {
+        renameSync(path, active.desiredMp4Path);
+      } catch {
+        copyFileSync(path, active.desiredMp4Path);
+      }
+      if (active.targeted && !existsSync(expected)) {
+        // Only a named MP4 uses a private staging directory. Its manifest
+        // refers to the old path. Leave user-supplied directories untouched.
+        try {
+          rmSync(join(active.outputDir, "session.json"), { force: true });
+          rmdirSync(active.outputDir);
+        } catch {
+          // An unexpected extra file must never be recursively removed.
+        }
+      }
+      path = active.desiredMp4Path;
+    }
+    const sizeBytes = existsSync(path) ? statSync(path).size : undefined;
     return {
       sessionId,
-      recording: input.action === "start",
+      recording: false,
       path,
+      ...(structured.video ? { video: ComputerRecordingStats.parse(structured.video) } : {}),
       ...(typeof structured.durationMs === "number" ? { durationMs: structured.durationMs } : {}),
       ...(sizeBytes !== undefined ? { sizeBytes } : {}),
     };
@@ -3919,6 +4005,16 @@ export class ComputerCoordinator {
     for (const sessionId of [...this.inFlightControllers.keys()]) {
       this.cancelInFlightForSession(sessionId);
     }
+    // Finish a pending start or stop while the source and daemon are still
+    // available. A stalled encoder must leave time for the rest of Host shutdown.
+    const recordingId = this.recordingOperation?.sessionId ?? this.activeRecording?.sessionId;
+    const recording = recordingId && this.getSessionFast(recordingId);
+    if (recording && this.ipc.isConnected()) {
+      await Promise.race([
+        this.finishSessionRecording(recording).catch(() => {}),
+        delay(5_000, undefined, { ref: false }),
+      ]);
+    }
     const displayIds = new Set<number>([...this.ownedVirtualDisplays.values(), ...this.pendingOrphanDisplayIds]);
     this.ownedVirtualDisplays.clear();
     this.pendingOrphanDisplayIds.clear();
@@ -3931,7 +4027,7 @@ export class ComputerCoordinator {
     }
     this.sessionStreams.clear();
     this.sessionCache.clear();
-    this.recordingTargets.clear();
+    this.activeRecording = null;
     this.inspectRevisions.clear();
     this.sensitiveTokensBySession.clear();
     this.agentActionTimestamps.clear();

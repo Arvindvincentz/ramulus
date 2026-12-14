@@ -43,6 +43,17 @@ Operators and paired devices with `computer.control` acquire control for one tar
 
 Linux background input depends on the target application's supported input route. Use `ramulus terminal` for shell commands when a terminal emulator refuses background GUI input.
 
+## Screen recording
+
+On macOS, check `ramulus computer status --json` for `data.capabilities.targetedRecording`. Choose the exact ID from `ramulus computer targets --json` or use an existing session. Targets include `primary`, `display:<id>` for another physical or virtual display, and `window:<id>`.
+
+```sh
+ramulus computer record start display:2 --fps 60 --quality high --output /path/to/demo.mp4 --json
+ramulus computer record stop <sessionId> --json
+```
+
+Replace `display:2` with the selected ID and stop with the start result's `data.sessionId`. Use the stop result's `data.path` for the finalized video. Defaults are 30 FPS, `standard` quality and `h264`. Try `--fps 120 --quality high --codec hevc` for a high-refresh source with HEVC playback support. Check `data.video.averageFps` for measured cadence. Static content generates fewer frames.
+
 ## Manage Agent software, accounts and Host Vault
 
 Agent software and account/vault commands work on `--host local` (via the loopback `Ramulus-Host` operator token) and on paired remote Hosts whose device grant includes `manage_software` or `manage_auth`.

@@ -628,6 +628,11 @@ pub enum StopBy<'a> {
     Generation(u64),
 }
 
+pub(crate) enum VideoRequest {
+    Trajectory { record_video: bool },
+    Targeted(video::VideoOptions),
+}
+
 /// Persistent recording session state owned by one tool registry.
 pub struct RecordingSession {
     inner: Mutex<RecordingInner>,
@@ -642,6 +647,7 @@ struct RecordingInner {
     /// state capture with `include_accessibility_tree: false`.
     state_budget: Option<StateCaptureBudget>,
     last_error: Option<String>,
+    last_video_stats: Option<video::VideoStats>,
 }
 
 enum Recorder {
@@ -664,6 +670,7 @@ struct Live {
     /// SCKit on macOS, an ffmpeg subprocess elsewhere.
     video: Option<Box<dyn VideoBackend>>,
     cursor: Option<CursorSampler>,
+    targeted: bool,
     /// Secret values scrubbed from every turn of this recording.
     redactions: Redactions,
 }
@@ -680,9 +687,13 @@ impl RecordingInner {
         let Recorder::Live(live) = std::mem::replace(&mut self.recorder, idle) else {
             return Ok(());
         };
-        let (video_meta, stop_error) = match live.video.map(|rec| rec.stop()) {
-            Some(Ok(meta)) => match validate_video_metadata(meta) {
-                Ok(meta) => (Some(meta), None),
+        self.last_video_stats = None;
+        let (video_meta, stop_error) = match live.video.map(|rec| rec.stop_with_stats()) {
+            Some(Ok((meta, stats))) => match validate_video_metadata(meta) {
+                Ok(meta) => {
+                    self.last_video_stats = stats;
+                    (Some(meta), None)
+                }
                 Err(error) => (None, Some(error.to_string())),
             },
             Some(Err(error)) => (None, Some(error.to_string())),
@@ -694,10 +705,13 @@ impl RecordingInner {
         } else if video_meta.is_some() {
             self.last_error = None;
         }
-        let video_block = match &video_meta {
+        let mut video_block = match &video_meta {
             Some(meta) => video_session_payload(true, None, Some(meta)),
             None => video_session_payload(false, self.last_error.as_deref(), None),
         };
+        if let Some(stats) = self.last_video_stats {
+            video_block["stats"] = serde_json::json!(stats);
+        }
         let session_payload = session_manifest(live.started_at_ms, video_block, cursor_samples > 0, cursor_samples);
         let _ = write_json_atomic(&live.dir.join("session.json"), &session_payload);
         self.recorder = Recorder::Idle { last_video: video_meta };
@@ -720,6 +734,8 @@ pub struct RecordingState {
     /// Path to the most recently finalized video file, if any. Populated
     /// after a stop; cleared on next start.
     pub last_video_path: Option<String>,
+    pub duration_ms: Option<u64>,
+    pub video_stats: Option<video::VideoStats>,
     /// Session id that owns the live recording, stamped on `start()` from the
     /// daemon-injected `_session_id`. `None` for an anonymous recording (CLI
     /// one-shot) or when idle.
@@ -737,6 +753,7 @@ impl RecordingSession {
                 recorder: Recorder::Idle { last_video: None },
                 state_budget: Some(StateCaptureBudget::default()),
                 last_error: None,
+                last_video_stats: None,
             }),
         }
     }
@@ -794,6 +811,28 @@ impl RecordingSession {
         state_budget: Option<StateCaptureBudget>,
         redactions: Redactions,
     ) -> anyhow::Result<()> {
+        self.start_configured(
+            output_dir,
+            VideoRequest::Trajectory { record_video },
+            owner,
+            state_budget,
+            redactions,
+        )
+    }
+
+    pub(crate) fn start_configured(
+        &self,
+        output_dir: &str,
+        request: VideoRequest,
+        owner: Option<&str>,
+        state_budget: Option<StateCaptureBudget>,
+        redactions: Redactions,
+    ) -> anyhow::Result<()> {
+        let (record_video, options) = match request {
+            VideoRequest::Trajectory { record_video } => (record_video, None),
+            VideoRequest::Targeted(options) => (true, Some(options)),
+        };
+        let targeted = options.is_some();
         let mut inner = self.inner.lock().unwrap();
         // Write-boundary resurrection guard — checked INSIDE the lock so the
         // is_session_ended test is atomic with the recorder write below.
@@ -808,6 +847,9 @@ impl RecordingSession {
             if crate::session::is_session_ended(o) {
                 anyhow::bail!("session {o} has ended; refusing to start a recording owned by a dead session");
             }
+        }
+        if matches!(&inner.recorder, Recorder::Live(live) if targeted || live.targeted) {
+            anyhow::bail!("a recording is already active; stop it before starting another capture");
         }
         let dir = expand_tilde(output_dir);
         // Create the new directory while the live recording still runs, so a
@@ -826,8 +868,9 @@ impl RecordingSession {
         let mut video_error: Option<String> = None;
         if record_video {
             let path = dir.join("recording.mp4");
-            match video::start_video(&path) {
+            match video::start_with_options(&path, options) {
                 Ok(rec) => video = Some(rec),
+                Err(e) if options.is_some() => return Err(e),
                 Err(e) => {
                     video_error = Some(e.to_string());
                     tracing::warn!(target: "recording",
@@ -837,16 +880,15 @@ impl RecordingSession {
             }
         }
 
-        // Cursor sampler always runs alongside video. Cheap (30 Hz
-        // GetCursorPos / CGEventGetLocation poll) and the renderer
-        // wants the data for smooth pan-between-clicks. When video is
-        // off (record_video=false), the sampler is still useful for
-        // post-hoc analysis, so we run it anyway — the cost is one
-        // background thread + a small jsonl file.
-        let cursor_path = dir.join("cursor.jsonl");
-        let cursor = CursorSampler::start(cursor_path, monotonic_start)
-            .inspect_err(|e| tracing::warn!(target: "recording", "Cursor sampler failed to start: {e}"))
-            .ok();
+        // A selected surface must not collect desktop-wide cursor positions or
+        // unrelated screenshots as side effects of recording the MP4.
+        let cursor = if targeted {
+            None
+        } else {
+            CursorSampler::start(dir.join("cursor.jsonl"), monotonic_start)
+                .inspect_err(|e| tracing::warn!(target: "recording", "Cursor sampler failed to start: {e}"))
+                .ok()
+        };
 
         // Write initial session.json — final video metadata is rewritten on
         // stop. We mark `present` based on whether ffmpeg actually started,
@@ -863,12 +905,14 @@ impl RecordingSession {
         inner.generation = inner.generation.wrapping_add(1);
         inner.state_budget = state_budget;
         inner.last_error = video_error;
+        inner.last_video_stats = None;
         inner.recorder = Recorder::Live(Live {
             owner: owner.map(str::to_owned),
             dir,
             next_turn: 1,
             started_at_ms,
             video,
+            targeted,
             cursor,
             redactions,
         });
@@ -909,6 +953,8 @@ impl RecordingSession {
             next_turn: live.map_or(1, |l| l.next_turn),
             last_error: inner.last_error.clone(),
             video_active: live.is_some_and(|l| l.video.is_some()),
+            duration_ms: last_video.map(|m| m.duration_ms),
+            video_stats: inner.last_video_stats,
             last_video_path: last_video.map(|m| m.path.to_string_lossy().into_owned()),
             owner: live.and_then(|l| l.owner.clone()),
             generation: live.map(|_| inner.generation),
@@ -980,6 +1026,9 @@ impl RecordingSession {
             let Recorder::Live(live) = &mut inner.recorder else {
                 return None;
             };
+            if live.targeted {
+                return None;
+            }
             if let Some(owner) = live.owner.as_deref() {
                 if !caller.within(owner) {
                     return None;
@@ -1662,6 +1711,7 @@ mod tests {
             next_turn: 1,
             started_at_ms: now_ms(),
             video: None,
+            targeted: false,
             cursor: None,
             redactions: Redactions::default(),
         }

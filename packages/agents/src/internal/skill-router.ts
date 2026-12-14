@@ -300,7 +300,7 @@ export async function stageSystemSkillRouter(
   }
   if (hasComputer) {
     decisionSteps.push(
-      `${decisionSteps.length + 1}. **Native macOS/Windows/Linux apps, OS file/print/Passkey dialogs, or escalated browser gates** → use \`ramulus-computer\` (isolate on a **HiDPI Virtual Display** first via \`display create\` or \`session open --create-virtual-display\`, never disturb the user's primary display unnecessarily).`,
+      `${decisionSteps.length + 1}. **Native apps, screen recording, OS file/print/Passkey dialogs, or escalated browser gates** → use \`ramulus-computer\` (isolate on a **HiDPI Virtual Display** first via \`display create\` or \`session open --create-virtual-display\`, never disturb the user's primary display unnecessarily).`,
     );
   }
   if (hasBrowser || hasComputer) {

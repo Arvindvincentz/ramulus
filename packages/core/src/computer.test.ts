@@ -16,6 +16,8 @@ import {
   ComputerAuditEvent,
   ComputerControlEnvelope,
   ComputerInputAction,
+  ComputerRecordingOptions,
+  ComputerRecordingStats,
   ComputerRoutes,
   ComputerSession,
   ComputerSettings,
@@ -30,6 +32,43 @@ import {
   encodeCursorPoseBinary,
   VirtualDisplayInfo,
 } from "./computer.ts";
+
+describe("Computer recording", () => {
+  it("keeps the default request optional and accepts only supported encoder settings", () => {
+    expect(ComputerRecordingOptions.parse({})).toEqual({});
+    for (const fps of [30, 60, 120]) {
+      const request = { fps, codec: "hevc", quality: "high" };
+      expect(ComputerRecordingOptions.parse(request)).toEqual(request);
+    }
+    for (const invalid of [
+      { fps: 59.94 },
+      { fps: 90 },
+      { fps: "120" },
+      { codec: "automatic" },
+      { quality: "smooth" },
+      { outputPath: "" },
+    ]) {
+      expect(ComputerRecordingOptions.safeParse(invalid).success).toBe(false);
+    }
+  });
+
+  it("accepts sparse measured cadence independently of the requested FPS", () => {
+    const video = {
+      width: 2560,
+      height: 1440,
+      targetFps: 120,
+      codec: "hevc",
+      quality: "high",
+      targetBitrate: 61_931_520,
+      sourceFrames: 1,
+      averageFps: 0.25,
+      frames: 1,
+      droppedFrames: 0,
+    };
+    expect(ComputerRecordingStats.parse(video)).toEqual(video);
+    expect(ComputerRecordingStats.safeParse({ ...video, frames: 0 }).success).toBe(false);
+  });
+});
 
 describe("computer binary protocols", () => {
   it("encodes and decodes exact 32-byte RMC2 frame headers in little-endian", () => {

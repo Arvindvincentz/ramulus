@@ -2824,6 +2824,20 @@ impl ToolRegistry {
             return Err(crate::consent::ConsentError::Provider(
                 "browser observation did not attest a live top-level origin".to_owned(),
             ));
+        } else if tool_name == "start_recording" && args.get("video_options").is_some() {
+            use crate::video::{VideoOptions, VideoTarget};
+            let target = VideoOptions::parse(&args["video_options"])
+                .map_err(|e| crate::consent::ConsentError::Provider(e.to_owned()))?
+                .target;
+            let summary = match target {
+                VideoTarget::Window { window_id, pid } => {
+                    format!("Allow Ramulus to record window {window_id} of process {pid}")
+                }
+                VideoTarget::Display { display_id } => {
+                    format!("Allow Ramulus to record display {display_id}")
+                }
+            };
+            (serde_json::json!(target), summary)
         } else if let Some(window_id) = args.get("window_id").and_then(Value::as_u64) {
             let pid = args.get("pid").and_then(Value::as_i64);
             (

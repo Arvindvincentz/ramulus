@@ -1125,14 +1125,14 @@ fn bounded_video_fps(config: &VideoSourceConfig, display_hz: Option<f64>) -> u32
     fps
 }
 
-struct CapturePacer {
+pub(crate) struct CapturePacer {
     interval: f64,
     next_frame: Option<f64>,
     last_timestamp: Option<f64>,
 }
 
 impl CapturePacer {
-    fn new(max_fps: u32) -> Self {
+    pub(crate) fn new(max_fps: u32) -> Self {
         Self {
             interval: 1.0 / f64::from(max_fps),
             next_frame: None,
@@ -1140,7 +1140,15 @@ impl CapturePacer {
         }
     }
 
-    fn accepts(&mut self, timestamp: f64) -> bool {
+    pub(crate) fn interval(&self) -> f64 {
+        self.interval
+    }
+
+    pub(crate) fn next_deadline(&self) -> Option<f64> {
+        self.next_frame
+    }
+
+    pub(crate) fn accepts(&mut self, timestamp: f64) -> bool {
         if self.last_timestamp.is_some_and(|last| timestamp < last) {
             self.next_frame = None;
         }
@@ -1603,9 +1611,7 @@ impl MacVideoSource {
 fn enable_virtual_display_high_refresh(target: ResolvedTarget, max_fps: u32) {
     if max_fps > STANDARD_REFRESH_FPS {
         if let ResolvedTarget::Display { id } = target {
-            if let Err(error) = crate::virtual_display::enable_high_refresh(id) {
-                tracing::debug!(id, %error, "virtual display kept its current refresh rate");
-            }
+            crate::virtual_display::enable_high_refresh(id);
         }
     }
 }

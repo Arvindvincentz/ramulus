@@ -294,7 +294,7 @@ fn content_rect_usable(rect: screencapturekit::cg::CGRect) -> bool {
 }
 
 /// Round a positive finite pixel extent into `1..=MAX_CAPTURE_DIM` as `u32`.
-fn rounded_pixel_dim(value: f64, label: &str) -> anyhow::Result<u32> {
+pub(crate) fn rounded_pixel_dim(value: f64, label: &str) -> anyhow::Result<u32> {
     if !value.is_finite() || value <= 0.0 {
         anyhow::bail!("invalid capture {label}: {value}");
     }

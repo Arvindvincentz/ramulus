@@ -122,7 +122,8 @@ export const commandGroups: readonly CommandGroup[] = [
       {
         name: "computer",
         category: "domains",
-        summary: "Cross-platform GUI observation, virtual displays, AX actions, scripts, waits, handoff & recording",
+        summary:
+          "Native GUI, virtual displays, AX actions, scripts, waits, handoff and MP4 screen recording (macOS up to 120 FPS)",
       },
     ],
     load: async () => (await import("./commands/computer.ts")).registerComputerCommands,

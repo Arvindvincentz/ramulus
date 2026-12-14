@@ -257,6 +257,15 @@ describe("Skill Router staging", () => {
       expect(browserMd).toContain("ramulus-browser");
       expect(browserMd).not.toContain("ramulus-computer");
       expect(browserMd).toContain("handoff --wait");
+      expect(browserMd).not.toContain("screen recording");
+
+      const withComputer = await stageSystemSkillRouter({
+        skills: [makeSkill("ramulus-computer", { source: "builtin" })],
+        skillsRoot,
+      });
+      const computerMd = await readFile(withComputer!.routerSkillPath, "utf8");
+      expect(computerMd).toContain("screen recording");
+      expect(computerMd).toContain("ramulus-computer");
     } finally {
       await rm(root, { recursive: true, force: true });
     }

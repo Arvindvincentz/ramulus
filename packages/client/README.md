@@ -121,6 +121,8 @@ On Relay, `setPublicDirect` and `setManagedTurn` represent separate per-view con
 
 `client.computer` exposes Computer Control V2 REST APIs and 3-path adaptive streaming (`local_ws`, `webrtc`, `relay_abr`) with deterministic error/abort teardown of `RTCPeerConnection` and `WebSocket` handles, bounded compacted 32 MiB HTTP relay buffers with read timeouts, and ~20 Hz latest-wins cursor pose throttling on `relay_abr`.
 
+Check `(await client.computer.status()).capabilities.targetedRecording` before recording a selected macOS display or window. Call `client.computer.recordStart(sessionId, { fps: 60, quality: "high", codec: "h264" })`, then `recordStop(sessionId)` for the final Host path and optional `video` measurements. Explicit settings use `startConfigured` so older Hosts reject unsupported options. A call with only `outputPath` keeps the original `start` request.
+
 Direct WebSocket viewers on network routes or with playback feedback negotiate `ramulus-computer-flow-v1` and acknowledge consumed media in batches. `getPlaybackFpsLimit` can include a current display limit in the acknowledgment. Automatic routing prefers the binary stream on loopback, including a verified direct loopback address. If the same-origin WebSocket upgrade fails, the client can open the HTTP stream. The Relay read deadline follows incoming bytes and cancels the reader when the stream stalls.
 
 `computer.connectStream` exposes macOS capture rate, encoder submission rate, completed encode rate and mean encoder turnaround through the optional `onStats` pipeline metrics. The stream's `fps` measures daemon output.

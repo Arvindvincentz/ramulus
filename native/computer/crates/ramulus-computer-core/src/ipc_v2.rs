@@ -76,6 +76,8 @@ pub fn set_runtime_tuning(cfg: RuntimeTuningConfig) {
 #[serde(rename_all = "camelCase")]
 pub struct DaemonCapabilities {
     pub virtual_display: bool,
+    #[serde(default)]
+    pub targeted_recording: bool,
     pub pointer_shape: bool,
     pub background_input: bool,
 }
@@ -1722,6 +1724,7 @@ mod tests {
                 encoders: vec!["videotoolbox".into()],
                 capabilities: DaemonCapabilities {
                     virtual_display: true,
+                    targeted_recording: true,
                     pointer_shape: true,
                     background_input: true,
                 },
@@ -2204,6 +2207,7 @@ mod tests {
                     encoders: vec![],
                     capabilities: DaemonCapabilities {
                         virtual_display: true,
+                        targeted_recording: true,
                         pointer_shape: true,
                         background_input: true,
                     },

@@ -43,12 +43,91 @@ pub struct VideoMetadata {
 /// session's lifetime; `stop()` consumes it and finalizes the file.
 pub trait VideoBackend: Send {
     fn stop(self: Box<Self>) -> anyhow::Result<VideoMetadata>;
+
+    fn stop_with_stats(self: Box<Self>) -> anyhow::Result<(VideoMetadata, Option<VideoStats>)> {
+        self.stop().map(|metadata| (metadata, None))
+    }
+}
+
+/// Actual frames submitted to the finalized movie. Idle intervals stay on
+/// the source timeline even when the display supplies no new images.
+#[derive(Clone, Copy, Debug, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct VideoStats {
+    pub width: u32,
+    pub height: u32,
+    pub target_fps: u32,
+    pub codec: VideoCodec,
+    pub quality: VideoQuality,
+    pub target_bitrate: u32,
+    /// Complete source images received before pacing and encoder backpressure.
+    pub source_frames: u64,
+    pub frames: u64,
+    pub average_fps: f64,
+    pub dropped_frames: u64,
+}
+
+/// A targeted request must never fall back to the default display.
+#[derive(Clone, Copy, Debug, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct VideoOptions {
+    pub target: VideoTarget,
+    pub fps: u32,
+    pub codec: VideoCodec,
+    #[serde(default)]
+    pub quality: VideoQuality,
+}
+
+#[derive(Clone, Copy, Debug, Default, serde::Deserialize, serde::Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum VideoQuality {
+    #[default]
+    Standard,
+    High,
+}
+
+#[derive(Clone, Copy, Debug, serde::Deserialize, serde::Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum VideoCodec {
+    H264,
+    Hevc,
+}
+
+#[derive(Clone, Copy, Debug, serde::Deserialize, serde::Serialize)]
+#[serde(tag = "kind", rename_all = "lowercase", deny_unknown_fields)]
+pub enum VideoTarget {
+    Display { display_id: u32 },
+    Window { window_id: u32, pid: i32 },
+}
+
+impl VideoOptions {
+    /// The prompt and the capture must refer to the same validated surface.
+    pub(crate) fn parse(value: &serde_json::Value) -> Result<Self, &'static str> {
+        let options: Self = serde_json::from_value(value.clone()).map_err(|_| {
+            "Invalid video_options: expected a display or window, FPS, h264/hevc and standard/high quality"
+        })?;
+        let valid = match options.target {
+            VideoTarget::Display { display_id } => display_id > 0,
+            VideoTarget::Window { window_id, pid } => window_id > 0 && pid > 0,
+        };
+        if !valid {
+            return Err("video_options requires positive target identifiers");
+        }
+        if !matches!(options.fps, 30 | 60 | 120) {
+            return Err("video_options.fps must be 30, 60 or 120");
+        }
+        Ok(options)
+    }
 }
 
 /// Spawns a fresh `VideoBackend` writing to `output_path`. Registered
 /// once at startup via `set_video_backend_factory`.
 pub trait VideoBackendFactory: Send + Sync {
     fn start(&self, output_path: &Path) -> anyhow::Result<Box<dyn VideoBackend>>;
+
+    fn start_targeted(&self, _output_path: &Path, _options: VideoOptions) -> anyhow::Result<Box<dyn VideoBackend>> {
+        anyhow::bail!("targeted video recording requires macOS")
+    }
 }
 
 static VIDEO_BACKEND_FACTORY: OnceLock<Box<dyn VideoBackendFactory>> = OnceLock::new();
@@ -64,8 +143,18 @@ pub fn set_video_backend_factory(factory: Box<dyn VideoBackendFactory>) {
 /// `RecordingSession` as "video failed to start" — the per-turn pipeline
 /// keeps running).
 pub fn start_video(output_path: &Path) -> anyhow::Result<Box<dyn VideoBackend>> {
+    start_with_options(output_path, None)
+}
+
+pub(crate) fn start_with_options(
+    output_path: &Path,
+    options: Option<VideoOptions>,
+) -> anyhow::Result<Box<dyn VideoBackend>> {
     let factory = VIDEO_BACKEND_FACTORY
         .get()
         .ok_or_else(|| anyhow::anyhow!("no video backend registered for this platform"))?;
-    factory.start(output_path)
+    match options {
+        Some(request) => factory.start_targeted(output_path, request),
+        None => factory.start(output_path),
+    }
 }

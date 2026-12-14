@@ -484,6 +484,10 @@ impl IpcV2Backend for DaemonIpcV2Backend {
             encoders: self.encoders.clone(),
             capabilities: DaemonCapabilities {
                 virtual_display: cfg!(target_os = "macos"),
+                #[cfg(target_os = "macos")]
+                targeted_recording: ramulus_computer_macos::video_sckit::supports_targeted_recording(),
+                #[cfg(not(target_os = "macos"))]
+                targeted_recording: false,
                 pointer_shape: ramulus_computer_core::pointer_shape::pointer_shape_backend().is_some(),
                 background_input: true,
             },
