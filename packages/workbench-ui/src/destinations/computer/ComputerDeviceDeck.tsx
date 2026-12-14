@@ -2,7 +2,7 @@
 // Surfaces live route/RTT, OS + hardware encoder, active sessions & Handoff alerts, and 1-tap Enter Desktop.
 import { type HostSourceSummary, newCommandId } from "@ramulus/client";
 import { type BrowserSession, type ComputerSession, splitHostScope } from "@ramulus/core";
-import { useEffect, useId, useState } from "react";
+import { type ReactNode, useEffect, useId, useState } from "react";
 import { openComputerWizard } from "../../computer/ComputerWizard.tsx";
 import { getSessionThumbnail, subscribeSessionThumbnails } from "../../computer/host-helpers.ts";
 import { formatUserError } from "../../errors.ts";
@@ -67,6 +67,7 @@ export function ComputerDeviceDeck() {
     enterSession,
     enterHostDesktop,
   } = useComputerFleet({ probe: true });
+  const [refreshing, setRefreshing] = useState(false);
   const [recheckingKey, setRecheckingKey] = useState<string | null>(null);
   const [escalatingBrowserId, setEscalatingBrowserId] = useState<string | null>(null);
   const [closures, setClosures] = useState<ReadonlyMap<string, SessionClosure>>(() => new Map());
@@ -88,6 +89,17 @@ export function ComputerDeviceDeck() {
   );
   const handoffSessions = activeSessions.filter((s) => s.state === "handoff_waiting");
   const liveCount = hosts.filter((h) => h.source.enabled && h.source.connection === "live").length;
+
+  const handleRefresh = async () => {
+    if (refreshing) return;
+    triggerHaptic(api.platform, api.ui, "selection");
+    setRefreshing(true);
+    try {
+      await refreshAll();
+    } finally {
+      setRefreshing(false);
+    }
+  };
 
   const openBrowserSession = (sess: BrowserSession) => {
     api.openTab(browserKey(sess.id), { dest: "workbench" });
@@ -143,6 +155,9 @@ export function ComputerDeviceDeck() {
     const desktop = "target" in session;
     const label = t(desktop ? "sessions.endSession" : "computer.dest.closeBrowser");
     const pending = closures.get(session.id);
+    const isRetry = Boolean(pending && !pending.busy);
+    const accessibleLabel = isRetry ? t("common.retry") : label;
+
     const close = async () => {
       const sessionId = session.id;
       const type = desktop ? "computer.session.close" : "browser.session.close";
@@ -193,17 +208,35 @@ export function ComputerDeviceDeck() {
         setClosure(sessionId, unresolved ? { commandId, busy: false } : null);
       }
     };
+
+    if (isRetry) {
+      return (
+        <button
+          type="button"
+          className="btn sm comp-deck-close is-retry"
+          disabled={!source.enabled || source.connection !== "live"}
+          aria-label={accessibleLabel}
+          aria-describedby={descriptionId}
+          onClick={() => void close()}
+        >
+          <Icon name="reload" cls="xs" />
+          <span>{accessibleLabel}</span>
+        </button>
+      );
+    }
+
     return (
       <button
         type="button"
-        className="btn sm ghost comp-deck-close"
+        className="ibtn sm comp-deck-close is-icon"
         disabled={!source.enabled || source.connection !== "live" || pending?.busy}
+        aria-label={accessibleLabel}
         aria-describedby={descriptionId}
         aria-busy={pending?.busy || undefined}
+        data-tip={label}
         onClick={() => void close()}
       >
         {pending?.busy ? <span className="spin" aria-hidden="true" /> : <Icon name="x" cls="xs" />}
-        <span>{pending && !pending.busy ? t("common.retry") : label}</span>
       </button>
     );
   };
@@ -231,81 +264,144 @@ export function ComputerDeviceDeck() {
     const hasAgentActing = sessions.some((s) => s.state === "agent_acting");
     const lastFrame = sessions.map((s) => getSessionThumbnail(s.id)).find(Boolean) ?? null;
 
-    return (
-      <article
-        key={source.key}
-        className={`comp-deck-card${!isOnline ? " is-offline" : ""}${hasHandoff ? " is-handoff" : ""}${hasAgentActing ? " is-acting" : ""}`}
-        data-remote={source.local ? "false" : "true"}
-      >
-        {/* Ambient Studio Monitor Preview Header */}
-        <div className="comp-deck-preview" data-online={isOnline ? "true" : "false"}>
-          {lastFrame ? (
-            <>
-              <img src={lastFrame} alt="" className="comp-deck-last-thumb" />
-              <span className="comp-deck-badge comp-deck-last-frame">{t("computer.dest.lastFrame")}</span>
-            </>
-          ) : (
-            <div className="comp-deck-screen">
-              <div className="comp-deck-screen-bar" aria-hidden="true">
+    const previewAction = (() => {
+      if (!isOnline || !canView || isBusy || isRecovering) return null;
+      if (permsMissing) {
+        return () =>
+          openComputerWizard(api, {
+            initialStep: "perms",
+            hostKey: source.key,
+            workspaceId: null,
+            onOpened: (sess) => enterSession(sess.id),
+          });
+      }
+      if (serviceNotInstalled) return null;
+      if (serviceOffline) return () => void recoverHostService(source);
+      if (canControl) return () => void enterHostDesktop(entry, "smart");
+      const first = sessions[0];
+      if (first) return () => enterSession(first.id);
+      return null;
+    })();
+
+    const specItems: { key: string; node: ReactNode }[] = [];
+    if (osText) specItems.push({ key: "os", node: osText });
+    if (encText) specItems.push({ key: "enc", node: encText });
+    if (displays.length > 0) {
+      specItems.push({
+        key: "displays",
+        node: (
+          <>
+            <span className="num">{displays.length}</span> {t("computer.dest.displays")}
+          </>
+        ),
+      });
+    }
+    if (!isOnline) specItems.push({ key: "conn", node: t(`conn.${source.connection}`) });
+
+    const statusTone = hasHandoff ? "att" : hasAgentActing ? "run" : isOnline ? "accent" : "muted";
+    const hasSecondaryActions = Boolean(
+      isOnline &&
+        canView &&
+        ((serviceOffline && !serviceNotInstalled) || (canControl && !permsMissing && !serviceNotInstalled)),
+    );
+
+    const previewContent = (
+      <>
+        <span className="comp-deck-preview-badges">
+          <span className={`comp-deck-badge is-${isOnline ? "live" : "off"}`}>
+            <span className={`comp-status-dot is-${statusTone}`} />
+            <span>{source.local ? t("computer.dest.thisDevice") : t("computer.dest.remoteDevice")}</span>
+          </span>
+          {route ? (
+            <span className="comp-deck-badge">
+              <span>{route}</span>
+              {rtt ? <span className="comp-deck-rtt num">{rtt}</span> : null}
+            </span>
+          ) : !isOnline ? (
+            <span className="comp-deck-badge is-off">{t(`conn.${source.connection}`)}</span>
+          ) : null}
+        </span>
+
+        {lastFrame ? (
+          <>
+            <img src={lastFrame} alt="" className="comp-deck-last-thumb" />
+            <span className="comp-deck-preview-scrim" aria-hidden="true" />
+            <span className="comp-deck-badge comp-deck-last-frame">{t("computer.dest.lastFrame")}</span>
+          </>
+        ) : (
+          <span className="comp-deck-screen-stage">
+            <span className="comp-deck-screen">
+              <span className="comp-deck-screen-bar" aria-hidden="true">
                 <span />
                 <span />
                 <span />
-              </div>
-              <div className="comp-deck-screen-center">
-                <Icon name={source.local ? "monitor" : "server"} cls="md" />
+              </span>
+              <span className="comp-deck-screen-center">
+                <span className="comp-deck-screen-emblem" aria-hidden="true">
+                  <Icon name={source.local ? "monitor" : "server"} cls="md" />
+                </span>
                 {primaryDisplay ? (
                   <span className="comp-deck-res num">
                     {Math.round(primaryDisplay.bounds.width)}×{Math.round(primaryDisplay.bounds.height)}
                   </span>
                 ) : null}
-              </div>
-            </div>
-          )}
-
-          <div className="comp-deck-preview-badges">
-            <span className={`comp-deck-badge is-${isOnline ? "live" : "off"}`}>
-              <span
-                className={`comp-status-dot is-${hasHandoff ? "att" : hasAgentActing ? "run" : isOnline ? "accent" : "muted"}`}
-              />
-              <span>{source.local ? t("computer.dest.thisDevice") : t("computer.dest.remoteDevice")}</span>
+              </span>
+              <span className="comp-deck-screen-dock" aria-hidden="true" />
             </span>
-            {route ? (
-              <span className="comp-deck-badge">
-                <span>{route}</span>
-                {rtt ? <span className="num">{rtt}</span> : null}
-              </span>
-            ) : encText ? (
-              <span className="comp-deck-badge">
-                <span>{encText}</span>
-              </span>
-            ) : null}
-          </div>
-        </div>
+          </span>
+        )}
+      </>
+    );
 
-        {/* Device Metadata & Capabilities */}
+    return (
+      <article
+        key={source.key}
+        className={`comp-deck-card${!isOnline ? " is-offline" : ""}${hasHandoff ? " is-handoff" : ""}${hasAgentActing ? " is-acting" : ""}${permsMissing || serviceOffline ? " is-attention" : ""}`}
+        data-remote={source.local ? "false" : "true"}
+      >
+        {/* Sculpted Concentric Studio Preview */}
+        {previewAction ? (
+          <button
+            type="button"
+            className="comp-deck-preview is-interactive"
+            data-online={isOnline ? "true" : "false"}
+            data-tone={statusTone}
+            aria-label={source.name || source.key}
+            onClick={() => previewAction()}
+          >
+            {previewContent}
+          </button>
+        ) : (
+          <div className="comp-deck-preview" data-online={isOnline ? "true" : "false"} data-tone={statusTone}>
+            {previewContent}
+          </div>
+        )}
+
+        {/* Device Identity, Specs, Active Sessions & Actions */}
         <div className="comp-deck-body">
-          <div className="comp-deck-title-row">
-            <h2 className="ell">{source.name || source.key}</h2>
-            {serviceNotInstalled ? (
-              <span className="tag att">{t("computer.dest.serviceNotInstalled")}</span>
-            ) : serviceOffline ? (
-              <span className="tag att">{t("computer.dest.serviceOffline")}</span>
-            ) : permsMissing ? (
-              <span className="tag att">{t("computer.dest.permsNeeded")}</span>
-            ) : hasHandoff ? (
-              <span className="tag att">{t("computer.dest.handoffBadge")}</span>
-            ) : null}
-          </div>
+          <div className="comp-deck-head">
+            <div className="comp-deck-title-row">
+              <h2 className="ell">{source.name || source.key}</h2>
+              {serviceNotInstalled ? (
+                <span className="tag att">{t("computer.dest.serviceNotInstalled")}</span>
+              ) : serviceOffline ? (
+                <span className="tag att">{t("computer.dest.serviceOffline")}</span>
+              ) : permsMissing ? (
+                <span className="tag att">{t("computer.dest.permsNeeded")}</span>
+              ) : hasHandoff ? (
+                <span className="tag att">{t("computer.dest.handoffBadge")}</span>
+              ) : null}
+            </div>
 
-          <div className="comp-deck-meta">
-            {osText ? <span>{osText}</span> : null}
-            {encText ? <span>{encText}</span> : null}
-            {displays.length > 0 ? (
-              <span className="num">
-                {displays.length} {t("computer.dest.displays")}
-              </span>
+            {specItems.length > 0 ? (
+              <div className="comp-deck-meta">
+                {specItems.map((item) => (
+                  <span key={item.key} className="comp-deck-meta-item">
+                    {item.node}
+                  </span>
+                ))}
+              </div>
             ) : null}
-            {!isOnline ? <span>{t(`conn.${source.connection}`)}</span> : null}
           </div>
 
           {/* Honest Authorization / Offline / Daemon-Unavailable Guidance */}
@@ -322,7 +418,7 @@ export function ComputerDeviceDeck() {
           ) : null}
 
           {sessions.length > 0 ? (
-            <>
+            <div className="comp-deck-sessions-wrap">
               <ul className="comp-deck-sessions" aria-label={t("computer.dest.liveSessions")}>
                 {sessions.map((sess) => {
                   const name = computerSessionTitle(sess, t("tab.computer"));
@@ -331,21 +427,18 @@ export function ComputerDeviceDeck() {
                   const canClose = linkedBrowser
                     ? !source.capabilities || source.capabilities.includes("operate")
                     : canControl;
+                  const sessTone =
+                    sess.state === "handoff_waiting"
+                      ? "att"
+                      : sess.state === "agent_acting"
+                        ? "run"
+                        : sess.state === "human_control"
+                          ? "accent"
+                          : "muted";
                   return (
                     <li key={sess.id} className="comp-deck-sess-item">
                       <button type="button" className="comp-deck-sess-chip" onClick={() => enterSession(sess.id)}>
-                        <span
-                          aria-hidden="true"
-                          className={`comp-status-dot is-${
-                            sess.state === "handoff_waiting"
-                              ? "att"
-                              : sess.state === "agent_acting"
-                                ? "run"
-                                : sess.state === "human_control"
-                                  ? "accent"
-                                  : "muted"
-                          }`}
-                        />
+                        <span aria-hidden="true" className={`comp-status-dot is-${sessTone}`} />
                         <span className="comp-deck-sess-copy">
                           <span className="ell" id={descriptionId} title={name}>
                             {name}
@@ -365,16 +458,16 @@ export function ComputerDeviceDeck() {
                   );
                 })}
               </ul>
-              <p className="comp-deck-note">{t("computer.dest.sessionsStayOpen")}</p>
-            </>
+              <p className="comp-deck-hint">{t("computer.dest.sessionsStayOpen")}</p>
+            </div>
           ) : null}
 
-          {/* Card Actions */}
-          <div className="comp-deck-actions">
+          {/* Grounded Card Action Footer */}
+          <div className={`comp-deck-actions${hasSecondaryActions ? " has-secondary" : ""}`}>
             {!isOnline ? (
               <button
                 type="button"
-                className="btn sm"
+                className="btn sm comp-deck-btn-sec"
                 disabled={isRechecking}
                 onClick={() => void handleRecheck(source.key)}
               >
@@ -384,7 +477,7 @@ export function ComputerDeviceDeck() {
             ) : !canView ? null : permsMissing ? (
               <button
                 type="button"
-                className="btn sm primary"
+                className="btn sm primary comp-deck-btn-main"
                 onClick={() =>
                   openComputerWizard(api, {
                     initialStep: "perms",
@@ -400,7 +493,7 @@ export function ComputerDeviceDeck() {
             ) : serviceNotInstalled ? (
               <button
                 type="button"
-                className="btn sm"
+                className="btn sm comp-deck-btn-sec"
                 disabled={snap?.loading}
                 onClick={() => void probeHost(source, undefined, { fresh: true })}
               >
@@ -411,7 +504,7 @@ export function ComputerDeviceDeck() {
               <>
                 <button
                   type="button"
-                  className="btn sm primary"
+                  className="btn sm primary comp-deck-btn-main"
                   disabled={isRecovering}
                   aria-busy={isRecovering || undefined}
                   onClick={() => void recoverHostService(source)}
@@ -419,20 +512,22 @@ export function ComputerDeviceDeck() {
                   {isRecovering ? <span className="spin" /> : <Icon name="reload" cls="xs" />}
                   <span>{t(isRecovering ? "computer.dest.startingService" : "computer.dest.startService")}</span>
                 </button>
-                <button
-                  type="button"
-                  className="btn sm ghost"
-                  disabled={isRecovering || snap?.loading}
-                  onClick={() => void probeHost(source, undefined, { fresh: true })}
-                >
-                  <span>{t("computer.dest.recheckService")}</span>
-                </button>
+                <div className="comp-deck-sec-group">
+                  <button
+                    type="button"
+                    className="btn sm comp-deck-btn-sec"
+                    disabled={isRecovering || snap?.loading}
+                    onClick={() => void probeHost(source, undefined, { fresh: true })}
+                  >
+                    <span>{t("computer.dest.recheckService")}</span>
+                  </button>
+                </div>
               </>
             ) : canControl ? (
               <>
                 <button
                   type="button"
-                  className="btn sm primary"
+                  className="btn sm primary comp-deck-btn-main"
                   disabled={isBusy}
                   aria-busy={isBusy || undefined}
                   onClick={() => void enterHostDesktop(entry, "smart")}
@@ -442,29 +537,31 @@ export function ComputerDeviceDeck() {
                     {sessions.length > 0 ? t("computer.dest.resumeDesktop") : t("computer.dest.enterDesktop")}
                   </span>
                 </button>
-                {hasVirtualDisplay ? (
+                <div className="comp-deck-sec-group">
+                  {hasVirtualDisplay ? (
+                    <button
+                      type="button"
+                      className="btn sm comp-deck-btn-sec"
+                      disabled={isBusy}
+                      onClick={() => void enterHostDesktop(entry, "physical_display")}
+                    >
+                      <span>{t("computer.dest.physicalDisplay")}</span>
+                    </button>
+                  ) : null}
                   <button
                     type="button"
-                    className="btn sm ghost"
+                    className="btn sm comp-deck-btn-sec"
                     disabled={isBusy}
-                    onClick={() => void enterHostDesktop(entry, "physical_display")}
+                    onClick={() => void enterHostDesktop(entry, "window_picker")}
                   >
-                    <span>{t("computer.dest.physicalDisplay")}</span>
+                    <span>{t("computer.dest.pickWindow")}</span>
                   </button>
-                ) : null}
-                <button
-                  type="button"
-                  className="btn sm ghost"
-                  disabled={isBusy}
-                  onClick={() => void enterHostDesktop(entry, "window_picker")}
-                >
-                  <span>{t("computer.dest.pickWindow")}</span>
-                </button>
+                </div>
               </>
             ) : sessions.length > 0 ? (
               <button
                 type="button"
-                className="btn sm primary"
+                className="btn sm primary comp-deck-btn-main"
                 onClick={() => {
                   const first = sessions[0];
                   if (first) enterSession(first.id);
@@ -482,19 +579,46 @@ export function ComputerDeviceDeck() {
     );
   };
 
+  const summaryPills =
+    hosts.length > 0 ? (
+      <div className="comp-deck-summary">
+        <span className="comp-deck-stat">
+          <span className={`comp-status-dot is-${liveCount > 0 ? "accent" : "muted"}`} aria-hidden="true" />
+          <b className="num">
+            {liveCount}/{hosts.length}
+          </b>
+          <span>{t("computer.dest.devices")}</span>
+        </span>
+        {activeSessions.length > 0 ? (
+          <span className="comp-deck-stat is-secondary">
+            <b className="num">{activeSessions.length}</b>
+            <span>{t("computer.dest.liveSessions")}</span>
+          </span>
+        ) : null}
+        {activeBrowsers.length > 0 ? (
+          <span className="comp-deck-stat is-secondary">
+            <b className="num">{activeBrowsers.length}</b>
+            <span>{t("computer.dest.liveBrowsers")}</span>
+          </span>
+        ) : null}
+      </div>
+    ) : null;
+
   const deckInner = (
     <div className="comp-deck-inner">
       <header className="comp-deck-hero">
         <div className="comp-deck-hero-copy">
           <h1>{t("computer.dest.title")}</h1>
-          <p>{t("computer.dest.subtitle")}</p>
+          {summaryPills}
         </div>
         <div className="comp-deck-hero-acts">
           <button
             type="button"
-            className="ibtn comp-deck-refresh"
-            onClick={() => void refreshAll()}
+            className={`ibtn comp-deck-refresh${refreshing ? " is-busy" : ""}`}
+            aria-busy={refreshing || undefined}
             aria-label={t("computer.wizard.refreshTargets")}
+            data-tip={t("computer.wizard.refreshTargets")}
+            onClick={() => void handleRefresh()}
           >
             <Icon name="reload" cls="sm" />
           </button>
@@ -505,29 +629,41 @@ export function ComputerDeviceDeck() {
         </div>
       </header>
 
-      {/* Unified Urgent Handoff Alert Strip across Computer & Browser Sessions */}
+      {/* Unified Urgent Handoff Attention Card across Computer & Browser Sessions */}
       {handoffSessions.length > 0 || handoffBrowsers.length > 0 ? (
         <section className="comp-deck-handoffs" aria-label={t("computer.card.handoffNeeded")}>
           {handoffSessions.map((sess) => (
             <div key={sess.id} className="comp-deck-handoff-row">
-              <Icon name="hand" cls="sm" />
+              <span className="comp-deck-handoff-ic" aria-hidden="true">
+                <Icon name="hand" cls="sm" />
+              </span>
               <div className="comp-deck-handoff-copy">
-                <strong>{sess.target.label}</strong>
+                <strong className="ell">{sess.target.label}</strong>
                 <span>{sess.handoff?.reason ?? t("computer.card.handoffNeeded")}</span>
               </div>
-              <button type="button" className="btn sm primary" onClick={() => enterSession(sess.id)}>
+              <button
+                type="button"
+                className="btn sm primary comp-deck-handoff-cta"
+                onClick={() => enterSession(sess.id)}
+              >
                 {t("computer.card.takeOverResolve")}
               </button>
             </div>
           ))}
           {handoffBrowsers.map((bs) => (
             <div key={bs.id} className="comp-deck-handoff-row">
-              <Icon name="globe" cls="sm" />
+              <span className="comp-deck-handoff-ic" aria-hidden="true">
+                <Icon name="globe" cls="sm" />
+              </span>
               <div className="comp-deck-handoff-copy">
-                <strong>{bs.customTitle || bs.title || (bs.url ? displayHost(bs.url) : bs.id)}</strong>
+                <strong className="ell">{bs.customTitle || bs.title || (bs.url ? displayHost(bs.url) : bs.id)}</strong>
                 <span>{bs.handoff?.reason ?? t("sessions.state.handoff")}</span>
               </div>
-              <button type="button" className="btn sm primary" onClick={() => openBrowserSession(bs)}>
+              <button
+                type="button"
+                className="btn sm primary comp-deck-handoff-cta"
+                onClick={() => openBrowserSession(bs)}
+              >
                 {t("computer.card.takeOverResolve")}
               </button>
             </div>
@@ -552,27 +688,16 @@ export function ComputerDeviceDeck() {
         </div>
       ) : (
         <>
-          <div className="comp-deck-summary">
-            <span className="num">
-              {liveCount}/{hosts.length} {t("computer.dest.devices")}
-            </span>
-            {activeSessions.length > 0 ? (
-              <span className="num">
-                · {activeSessions.length} {t("computer.dest.liveSessions")}
-              </span>
-            ) : null}
-            {activeBrowsers.length > 0 ? (
-              <span className="num">
-                · {activeBrowsers.length} {t("computer.dest.liveBrowsers")}
-              </span>
-            ) : null}
+          <div className="comp-deck-grid" data-count={hosts.length === 1 ? "1" : "many"}>
+            {hosts.map(renderCard)}
           </div>
-          <div className="comp-deck-grid">{hosts.map(renderCard)}</div>
 
           {activeBrowsers.length > 0 ? (
             <section className="comp-deck-browsers" aria-label={t("computer.dest.liveBrowsers")}>
               <div className="comp-deck-section-head">
-                <Icon name="globe" cls="sm" />
+                <span className="comp-deck-section-ic" aria-hidden="true">
+                  <Icon name="globe" cls="xs" />
+                </span>
                 <h2>{t("computer.dest.liveBrowsers")}</h2>
                 <span className="comp-deck-count num">{activeBrowsers.length}</span>
               </div>
@@ -590,6 +715,8 @@ export function ComputerDeviceDeck() {
                         ? t("browser.backend.headless")
                         : t("browser.backend.desktop");
                   const isEsc = escalatingBrowserId === bs.id;
+                  const browserTone =
+                    bs.state === "handoff_waiting" ? "att" : bs.backend === "virtual_display_cdp" ? "run" : "accent";
                   return (
                     <article
                       key={bs.id}
@@ -598,26 +725,29 @@ export function ComputerDeviceDeck() {
                       <div className="comp-deck-browser-head">
                         <span className="comp-deck-browser-ic" aria-hidden="true">
                           <Icon name="globe" cls="sm" />
+                          <span className={`comp-status-dot is-${browserTone} comp-deck-browser-dot`} />
                         </span>
                         <div className="comp-deck-browser-copy">
-                          <strong className="ell" id={descriptionId} title={name}>
-                            {name}
-                          </strong>
+                          <div className="comp-deck-browser-title-row">
+                            <strong className="ell" id={descriptionId} title={name}>
+                              {name}
+                            </strong>
+                            <span className="comp-deck-pill-tag">{backendText}</span>
+                            {errCount > 0 ? <span className="tag att num">{errCount} err</span> : null}
+                          </div>
                           <span className="ell mono">{bs.url || "about:blank"}</span>
                         </div>
-                        <span className="comp-deck-badge">{backendText}</span>
-                        {errCount > 0 ? <span className="tag att num">{errCount} err</span> : null}
+                        {canClose ? renderCloseButton(bs, name, descriptionId, source) : null}
                       </div>
                       <div className="comp-deck-browser-acts">
-                        <button type="button" className="btn xs primary" onClick={() => openBrowserSession(bs)}>
+                        <button type="button" className="btn sm primary" onClick={() => openBrowserSession(bs)}>
                           <Icon name="globe" cls="xs" />
                           <span>{t("computer.dest.openBrowser")}</span>
                         </button>
-                        {canClose ? renderCloseButton(bs, name, descriptionId, source) : null}
                         {bs.computerSessionId ? (
                           <button
                             type="button"
-                            className="btn xs ghost"
+                            className="btn sm comp-deck-btn-sec"
                             onClick={() => {
                               if (bs.computerSessionId) enterSession(bs.computerSessionId);
                             }}
@@ -628,7 +758,7 @@ export function ComputerDeviceDeck() {
                         ) : api.host.client.browser?.escalate && bs.backend !== "virtual_display_cdp" ? (
                           <button
                             type="button"
-                            className="btn xs ghost"
+                            className="btn sm comp-deck-btn-sec"
                             disabled={isEsc}
                             onClick={() => void escalateBrowser(bs)}
                           >

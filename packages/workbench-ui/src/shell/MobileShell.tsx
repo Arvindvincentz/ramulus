@@ -743,7 +743,7 @@ function MobileHubTopBar({
       ? petSummary.name.trim() || t("rail.pet")
       : t("pet.space");
   const showHostPill = fleet.total >= 2;
-  const floatingHub = floating ?? (mobileHubCoversStage("hub", mobileTab) || mobileTab === "pet");
+  const floatingHub = floating ?? mobileTopBarFloats("hub", mobileTab, null, false);
   return (
     <header className="mob-top" data-mode="hub" data-floating={floatingHub ? "true" : undefined}>
       {mobileTab === "workbench" ? (

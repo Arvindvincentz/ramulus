@@ -311,4 +311,17 @@ describe("Phase 2 touch CSS guard & hover isolation audit", () => {
     expect(inspectorBodyCss).toMatch(/\.rb-wb\s+\.struct-scroll\s*\{[^}]*flex:\s*1;[^}]*min-height:\s*0;/);
     expect(sessionsCss).toMatch(/\.sess-panel\s*\{[^}]*flex:\s*1;[^}]*min-height:\s*0;/);
   });
+
+  it("preserves vertical overflow headroom on scrollable mobile composer toolbar so attach-badge never clips", () => {
+    const threadCss = readFileSync(resolve(SRC_ROOT, "styles/thread.css"), "utf8");
+    const richCss = readFileSync(resolve(SRC_ROOT, "styles/rich.css"), "utf8");
+
+    expect(threadCss).toMatch(
+      /\.cbar\[data-mobile="true"\]\s*>\s*\.l\s*\{[^}]*overflow-x:\s*auto;[^}]*padding-block:\s*5px;[^}]*margin-block:\s*-5px;/,
+    );
+    expect(threadCss).toMatch(
+      /:root\[data-pointer="coarse"\]\s*\.cbar:not\(\[data-mobile="true"\]\)\s*>\s*\.l\s*\{[^}]*overflow-x:\s*auto;[^}]*padding-block:\s*5px;[^}]*margin-block:\s*-5px;/,
+    );
+    expect(richCss).toMatch(/\.attach-badge\s*\{[^}]*display:\s*inline-flex;[^}]*pointer-events:\s*none;/);
+  });
 });

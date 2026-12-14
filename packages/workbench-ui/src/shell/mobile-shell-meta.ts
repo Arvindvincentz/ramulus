@@ -23,7 +23,7 @@ export function mobileTopBarFloats(
   isMobileSplit: boolean,
 ): boolean {
   if (mobileView === "hub") {
-    return mobileHubCoversStage(mobileView, mobileTab) || mobileTab === "pet";
+    return mobileHubCoversStage(mobileView, mobileTab) || mobileTab === "pet" || mobileTab === "computer";
   }
   if (isMobileSplit || !activeKey) return false;
   return (

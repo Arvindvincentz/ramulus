@@ -3313,18 +3313,22 @@ body[data-img-lightbox="gallery"] .toast-host:not([data-placement="top"]) {
 }
 .attach-badge {
   position: absolute;
-  top: -3px;
-  right: -3px;
+  top: -2px;
+  right: -2px;
   min-width: 16px;
   height: 16px;
   padding: 0 4px;
   border-radius: var(--radius-pill);
   background: var(--brand-accent);
   color: var(--brand-mark-fg);
+  box-shadow: 0 0 0 1.5px var(--glass-composer, var(--raised));
   font-size: var(--text-micro);
   font-weight: 600;
-  line-height: 16px;
-  text-align: center;
+  line-height: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  pointer-events: none;
 }
 .cbar .chip.icon[data-composer-add] {
   position: relative;

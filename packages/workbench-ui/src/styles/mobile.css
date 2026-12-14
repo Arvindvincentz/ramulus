@@ -290,8 +290,10 @@
   font-weight: 600;
 }
 
-/* Release mobile hub bottom-nav clearance cleanly as the keyboard opens (GPU glide handled by keyboard-motion.ts). */
-.app[data-tier="mobile"][data-mobile-view="hub"]:not([data-mobile-hub-cover="true"]) .pane-body {
+/* Release mobile hub bottom-nav clearance cleanly as the keyboard opens (GPU glide handled by keyboard-motion.ts).
+   Computer hub scrolls full-bleed beneath the floating bottom dock with its own bottom scroll padding. */
+.app[data-tier="mobile"][data-mobile-view="hub"]:not([data-mobile-hub-cover="true"], [data-mobile-tab="computer"])
+  .pane-body {
   padding-bottom: max(
     0px,
     calc(

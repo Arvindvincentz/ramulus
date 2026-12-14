@@ -8216,6 +8216,8 @@ button.fv-wt-pill:active {
     overflow-x: auto;
     scrollbar-width: none;
     overscroll-behavior-x: contain;
+    padding-block: 5px;
+    margin-block: -5px;
   }
   :root[data-pointer="coarse"] .cbar:not([data-mobile="true"]) > .l::-webkit-scrollbar {
     display: none;
@@ -8433,7 +8435,10 @@ button.fv-wt-pill:active {
   overscroll-behavior-x: contain;
   scrollbar-width: none;
   -webkit-overflow-scrolling: touch;
-  padding-inline-end: 14px;
+  padding-block: 5px;
+  margin-block: -5px;
+  padding-inline: 2px 14px;
+  margin-inline-start: -2px;
   -webkit-mask-image: linear-gradient(90deg, #000 0, #000 calc(100% - 16px), transparent);
   mask-image: linear-gradient(90deg, #000 0, #000 calc(100% - 16px), transparent);
 }
@@ -8477,7 +8482,10 @@ button.fv-wt-pill:active {
   > .l {
   flex: none;
   overflow: visible;
-  padding-inline-end: 0;
+  padding-block: 0;
+  margin-block: 0;
+  padding-inline: 0;
+  margin-inline-start: 0;
   -webkit-mask-image: none;
   mask-image: none;
 }
