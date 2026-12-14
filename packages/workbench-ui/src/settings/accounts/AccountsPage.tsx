@@ -4,6 +4,7 @@ import { type HostClient, HostRequestError } from "@ramulus/client";
 import {
   type AgentProfile,
   type CredentialUsageRef,
+  type DiscoveredAccountCandidate,
   type DiscoveredLocalService,
   detectProviderFromApiKey,
   type ExecutorBinding,
@@ -50,6 +51,7 @@ import { HostPicker, PageHead, SetSection } from "../controls.tsx";
 import { StepUpInlinePanel } from "../host/StepUpInlinePanel.tsx";
 import { AccountQuotaList } from "./AccountQuotaList.tsx";
 import { accountQuotaResource } from "./account-quotas.ts";
+import { openDiscoverAccountsWizard, openImportCredentialWizard } from "./ProfileImportWizards.tsx";
 
 const MAX_INLINE_MODELS = 18;
 
@@ -380,6 +382,8 @@ export function AccountsPage({
   const [bindingBusyKey, setBindingBusyKey] = useState<string | null>(null);
   const [authActionBusy, setAuthActionBusy] = useState<string | null>(null);
   const [retryingOverview, setRetryingOverview] = useState(false);
+  const [discoveredCandidates, setDiscoveredCandidates] = useState<DiscoveredAccountCandidate[]>([]);
+  const [discoveringAccounts, setDiscoveringAccounts] = useState(false);
 
   const highlightTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const pageRootRef = useRef<HTMLDivElement>(null);
@@ -393,7 +397,49 @@ export function AccountsPage({
     setOpenDrawer(null);
     setVerifiedModelsById({});
     setRetryingOverview(false);
+    setDiscoveredCandidates([]);
   }, [effectiveKey]);
+
+  const targetProfilesClient = targetClient.profiles;
+  const runAccountDiscovery = useCallback(
+    async (opts?: { openWizardOnResult?: boolean; signal?: AbortSignal }) => {
+      if (!connected || !canAuth || !targetProfilesClient) return;
+      setDiscoveringAccounts(true);
+      try {
+        const res = await targetProfilesClient.discover(opts?.signal);
+        if (opts?.signal?.aborted) return;
+        setDiscoveredCandidates(res.candidates);
+        if (opts?.openWizardOnResult) {
+          if (res.candidates.length === 0) {
+            api.overlays.toast(t("accounts.discoverEmpty"), { kind: "info" });
+          } else {
+            openDiscoverAccountsWizard(api, {
+              title: t("accounts.discoverTitle"),
+              candidates: res.candidates,
+              profilesClient: targetProfilesClient,
+              onAdopted: () => void runAccountDiscovery(),
+            });
+          }
+        }
+      } catch (err) {
+        if (opts?.signal?.aborted) return;
+        if (opts?.openWizardOnResult) {
+          api.overlays.toast(formatUserError(err, t), { kind: "err" });
+        }
+      } finally {
+        if (!opts?.signal?.aborted) setDiscoveringAccounts(false);
+      }
+    },
+    [api, canAuth, connected, t, targetProfilesClient],
+  );
+
+  // Silent file-only local multi-account scan when Accounts page opens (never prompts OS Keychain).
+  useEffect(() => {
+    if (!connected || !canAuth || !targetProfilesClient) return;
+    const ac = new AbortController();
+    void runAccountDiscovery({ signal: ac.signal });
+    return () => ac.abort();
+  }, [connected, canAuth, targetProfilesClient, runAccountDiscovery]);
 
   useEffect(
     () => () => {
@@ -632,6 +678,35 @@ export function AccountsPage({
     } finally {
       setAdoptingId(null);
     }
+  };
+
+  const unmanagedDiscovered = useMemo(
+    () => discoveredCandidates.filter((c) => !c.alreadyManagedProfileId),
+    [discoveredCandidates],
+  );
+
+  const openDiscoverWizard = () => {
+    if (!targetClient.profiles) return;
+    if (discoveredCandidates.length > 0) {
+      openDiscoverAccountsWizard(api, {
+        title: t("accounts.discoverTitle"),
+        candidates: discoveredCandidates,
+        profilesClient: targetClient.profiles,
+        onAdopted: () => void runAccountDiscovery(),
+      });
+      return;
+    }
+    void runAccountDiscovery({ openWizardOnResult: true });
+  };
+
+  const openImportWizard = () => {
+    if (!targetClient.profiles) return;
+    openImportCredentialWizard(api, {
+      title: t("accounts.importTitle"),
+      profilesClient: targetClient.profiles,
+      existingProfiles: profiles,
+      onImported: () => void runAccountDiscovery(),
+    });
   };
 
   const openAddProfileWizard = () => {
@@ -1678,21 +1753,61 @@ export function AccountsPage({
       {/* 2c. Model Gateways & API Credentials */}
       {vaultSectionNode}
 
-      {/* 3. Isolated Multi-Account Profiles (Progressive Disclosure) */}
-      {profiles.length > 0 ? (
+      {/* 3. Isolated Multi-Account Profiles, Auto-Discovery & Safe RT Import */}
+      {profiles.length > 0 || (canAuth && targetClient.profiles) ? (
         <SetSection
           setting="accounts.profilesSection"
           title={t("accounts.profilesSection")}
           tip={t("accounts.profilesSubtitle")}
           actions={
             canAuth && targetClient.profiles ? (
-              <button type="button" className="btn xs" onClick={openAddProfileWizard}>
-                <Icon name="plus" cls="xs" />
-                {t("accounts.profilesAdd")}
-              </button>
+              <div className="acct-prof-actions">
+                <button
+                  type="button"
+                  className="btn xs ghost"
+                  disabled={discoveringAccounts}
+                  onClick={() => void runAccountDiscovery({ openWizardOnResult: true })}
+                >
+                  <Icon name="search" cls="xs" />
+                  {discoveringAccounts ? t("accounts.discoverScanning") : t("accounts.discoverBtn")}
+                </button>
+                <button type="button" className="btn xs ghost" onClick={openImportWizard}>
+                  <Icon name="key" cls="xs" />
+                  {t("accounts.importBtn")}
+                </button>
+                <button type="button" className="btn xs" onClick={openAddProfileWizard}>
+                  <Icon name="plus" cls="xs" />
+                  {t("accounts.profilesAdd")}
+                </button>
+              </div>
             ) : undefined
           }
         >
+          {unmanagedDiscovered.length > 0 && canAuth && targetClient.profiles ? (
+            <div className="acct-discover-banner" data-testid="accounts-discover-banner">
+              <div className="acct-discover-banner-main">
+                <div className="acct-discover-logos" aria-hidden="true">
+                  {[...new Set(unmanagedDiscovered.map((c) => c.executor))].map((ex) => (
+                    <span className="set-logo" key={ex} style={{ width: 22, height: 22 }}>
+                      <ExecLogo executor={ex} />
+                    </span>
+                  ))}
+                </div>
+                <div className="acct-discover-copy">
+                  <b>{t("accounts.discoverBannerTitle", { count: unmanagedDiscovered.length })}</b>
+                  <span className="set-sub">{t("accounts.discoverBannerSub")}</span>
+                </div>
+              </div>
+              <button type="button" className="btn xs primary" onClick={openDiscoverWizard}>
+                {t("accounts.discoverReview")}
+              </button>
+            </div>
+          ) : null}
+          {profiles.length === 0 ? (
+            <div className="set-row acct-profiles-empty">
+              <span className="set-sub">{t("accounts.profilesEmpty")}</span>
+            </div>
+          ) : null}
           {profiles.map((prof) => {
             const isDefault = bindings.some(
               (b) =>
@@ -1814,10 +1929,17 @@ export function AccountsPage({
                     <span className={`ag-prov-badge${prof.mode === "managed" ? " is-native" : ""}`}>
                       {prof.mode === "managed" ? t("accounts.profileManaged") : t("accounts.profileExternal")}
                     </span>
+                    {prof.vaultSecretBacked ? (
+                      <span className="ag-prov-badge is-native">{t("accounts.profileVaultBadge")}</span>
+                    ) : null}
                     {isDefault ? <span className="set-status ok">{t("accounts.profileBindDefault")}</span> : null}
                   </div>
                   <span className="set-sub mono" style={{ overflowWrap: "anywhere" }}>
-                    {prof.lastAccountSummary?.displayName ?? prof.lastAccountSummary?.email ?? prof.directory}
+                    {prof.lastAccountSummary?.displayName ??
+                      prof.lastAccountSummary?.email ??
+                      prof.authCredentialHint ??
+                      prof.sourceHint ??
+                      prof.directory}
                   </span>
                   {profileScopedBindings.length > 0 ? (
                     <div className="acct-scope-chips" style={{ marginTop: 6 }}>

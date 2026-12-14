@@ -11393,4 +11393,64 @@ export const de: Record<keyof typeof zhCN, string> = {
   "builtin.skill.ramulus-core.desc": "CLI-Erkennung, ramulus://-Links und Beleg-Wiederherstellung",
   "builtin.skill.ramulus-help.title": "Produkthilfe",
   "builtin.skill.ramulus-help.desc": "Schreibgeschützte Leitfäden zu Modell und Architektur von Ramulus",
+  "accounts.discoverBtn": "Lokale Konten scannen",
+  "accounts.discoverScanning": "Wird gescannt…",
+  "accounts.discoverBannerTitle":
+    "{count, plural, one {# lokales Konto zur Übernahme gefunden} other {# lokale Konten zur Übernahme gefunden}}",
+  "accounts.discoverBannerSub":
+    "Vorhandene isolierte Verzeichnisse oder Zugangsdaten auf diesem Host erkannt, ohne den OS-Schlüsselbund zu lesen.",
+  "accounts.discoverReview": "Prüfen & übernehmen",
+  "accounts.discoverEmpty": "Keine nicht verwalteten lokalen Codex-, Claude- oder Antigravity-Konten gefunden.",
+  "accounts.discoverTitle": "Lokale Konten übernehmen",
+  "accounts.discoverSub":
+    "Wähle erkannte Konten zum Einbinden oder Importieren aus. Eigenständige Ordner werden standardmäßig direkt eingebunden, um Einmal-Refresh-Tokens zu schützen.",
+  "accounts.discoverAlreadyManaged": "Bereits verwaltet",
+  "accounts.discoverModeExternal": "Direkt einbinden (RT geteilt)",
+  "accounts.discoverModeManaged": "In verwalteten Ordner kopieren",
+  "accounts.discoverKeychainConsent": "Lesen der Antigravity-Anmeldung aus dem macOS-Schlüsselbund erlauben",
+  "accounts.discoverKeychainConsentDesc":
+    "macOS fragt möglicherweise einmalig nach Schlüsselbund-Zugriff; Zugangsdaten werden ausschließlich im 0700-Profilordner von Ramulus gespeichert.",
+  "accounts.discoverAdoptAction": "Auswahl übernehmen ({n})",
+  "accounts.discoverDoneTitle": "{count, plural, one {# Konto übernommen} other {# Konten übernommen}}",
+  "accounts.discoverDoneSub":
+    "Geprüfte Profile können direkt als Standard festgelegt oder in einem Kontenpool kombiniert werden.",
+  "accounts.importBtn": "Zugangsdaten importieren",
+  "accounts.importTitle": "OAuth-Zugangsdaten / Refresh-Token importieren",
+  "accounts.importStep1Head": "Zugangsdaten einfügen oder JSON-Datei auswählen",
+  "accounts.importStep1Sub":
+    "Unterstützt Codex auth.json / RT, Claude OAuth JSON / cswap / sk-ant-oat… Setup-Token und Antigravity Google OAuth.",
+  "accounts.importExecutorLabel": "Ziel-Agent",
+  "accounts.importTargetLabel": "Zielprofil",
+  "accounts.importTargetNew": "Neues verwaltetes Profil erstellen",
+  "accounts.importTargetUpdate": "Bestehendes aktualisieren: {name}",
+  "accounts.importPayloadLabel": "Zugangsdaten-JSON oder Token",
+  "accounts.importPayloadPlaceholder":
+    "auth.json, cswap-JSON, rt_… oder sk-ant-oat… einfügen (wird nur auf dem Host verarbeitet)",
+  "accounts.importPickFile": "JSON-Datei wählen",
+  "accounts.importPreviewBtn": "Prüfen & Vorschau",
+  "accounts.importStep2Head": "Vor dem Speichern & Prüfen kontrollieren",
+  "accounts.importStep2Sub": "Bereinigte Metadaten vom Host. Profilname und Warnungen vor der Live-Prüfung bestätigen.",
+  "accounts.importProfileName": "Profilname",
+  "accounts.importFactFormat": "Format",
+  "accounts.importFactAccount": "Konto",
+  "accounts.importFactPlan": "Tarif",
+  "accounts.importFactExpires": "Läuft ab",
+  "accounts.importFactStorage": "Speicherung",
+  "accounts.importStorageVault": "Host SecretVault (AES-256-GCM)",
+  "accounts.importStorageManaged": "Isoliertes verwaltetes Verzeichnis (0600)",
+  "accounts.importWarnSingleUseRt":
+    "Hinweis zu Einmal-Refresh-Tokens: Wenn eine andere CLI dasselbe Token extern erneuert, wird eine Seite abgemeldet.",
+  "accounts.importWarnOlder":
+    "Diese Zugangsdaten sind älter als die im bestehenden Profil. Erzwinge ein Überschreiben nur, wenn es beabsichtigt ist.",
+  "accounts.importForceOverwrite": "Neuere Zugangsdaten zwangsweise überschreiben",
+  "accounts.importForceOverwriteDesc": "Die Anti-Rollback-Prüfung für diesen Import überspringen.",
+  "accounts.importConfirmBtn": "Importieren & prüfen",
+  "accounts.importDoneTitle": "Zugangsdaten importiert",
+  "accounts.importDoneDeferred":
+    "Profil „{name}“ gespeichert, aber die Live-Prüfung lief in ein Zeitlimit (Status später erneut prüfen).",
+  "accounts.importDoneVerified": "Profil „{name}“ ({account}) gespeichert und geprüft.",
+  "accounts.profileVaultBadge": "Vault-Token",
+  "auth.method.credential_import.label": "Vorhandene Zugangsdaten / RT importieren",
+  "auth.method.credential_import.desc":
+    "Importiere auth.json, Refresh-Token, cswap-Export oder Claude sk-ant-oat… Setup-Token in ein isoliertes Profil.",
 };

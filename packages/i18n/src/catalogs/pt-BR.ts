@@ -11272,4 +11272,64 @@ export const ptBR: Record<keyof typeof zhCN, string> = {
   "builtin.skill.ramulus-core.desc": "Descoberta de CLI, referências ramulus:// e recuperação de recibos",
   "builtin.skill.ramulus-help.title": "Ajuda do produto",
   "builtin.skill.ramulus-help.desc": "Guias somente leitura do modelo de trabalho e arquitetura Ramulus",
+  "accounts.discoverBtn": "Verificar contas locais",
+  "accounts.discoverScanning": "Verificando…",
+  "accounts.discoverBannerTitle":
+    "{count, plural, one {Encontramos # conta local pronta para adotar} other {Encontramos # contas locais prontas para adotar}}",
+  "accounts.discoverBannerSub":
+    "Diretórios isolados ou credenciais existentes detectados neste Host sem ler o chaveiro do sistema.",
+  "accounts.discoverReview": "Revisar e adotar",
+  "accounts.discoverEmpty": "Nenhuma conta local Codex, Claude ou Antigravity não gerenciada foi encontrada.",
+  "accounts.discoverTitle": "Adotar contas locais",
+  "accounts.discoverSub":
+    "Selecione as contas detectadas para montar ou importar. Pastas independentes são montadas no local por padrão para proteger tokens de atualização de uso único.",
+  "accounts.discoverAlreadyManaged": "Já gerenciada",
+  "accounts.discoverModeExternal": "Montar no local (RT compartilhado)",
+  "accounts.discoverModeManaged": "Copiar para diretório gerenciado",
+  "accounts.discoverKeychainConsent": "Autorizar leitura do login Antigravity no Chaveiro do macOS",
+  "accounts.discoverKeychainConsentDesc":
+    "O macOS pode solicitar acesso ao Chaveiro uma vez; as credenciais são gravadas estritamente no diretório gerenciado 0700 do Ramulus.",
+  "accounts.discoverAdoptAction": "Adotar selecionados ({n})",
+  "accounts.discoverDoneTitle": "{count, plural, one {# conta adotada} other {# contas adotadas}}",
+  "accounts.discoverDoneSub":
+    "Os perfis verificados estão prontos para vincular como padrão ou combinar em um pool de contas.",
+  "accounts.importBtn": "Importar credencial",
+  "accounts.importTitle": "Importar credencial OAuth / Refresh Token",
+  "accounts.importStep1Head": "Cole a credencial ou escolha um arquivo JSON",
+  "accounts.importStep1Sub":
+    "Suporta Codex auth.json / RT, Claude OAuth JSON / cswap / sk-ant-oat… setup-token e Antigravity Google OAuth.",
+  "accounts.importExecutorLabel": "Agente de destino",
+  "accounts.importTargetLabel": "Perfil de destino",
+  "accounts.importTargetNew": "Criar novo perfil gerenciado",
+  "accounts.importTargetUpdate": "Atualizar existente: {name}",
+  "accounts.importPayloadLabel": "JSON da credencial ou token",
+  "accounts.importPayloadPlaceholder": "Cole auth.json, JSON cswap, rt_… ou sk-ant-oat… (analisado apenas no Host)",
+  "accounts.importPickFile": "Escolher arquivo JSON",
+  "accounts.importPreviewBtn": "Validar e pré-visualizar",
+  "accounts.importStep2Head": "Revisar antes de salvar e verificar",
+  "accounts.importStep2Sub":
+    "Metadados anonimizados analisados no Host. Confirme o nome do perfil e os avisos antes de verificar.",
+  "accounts.importProfileName": "Nome do perfil",
+  "accounts.importFactFormat": "Formato",
+  "accounts.importFactAccount": "Conta",
+  "accounts.importFactPlan": "Plano",
+  "accounts.importFactExpires": "Expira em",
+  "accounts.importFactStorage": "Armazenamento",
+  "accounts.importStorageVault": "Host SecretVault (AES-256-GCM)",
+  "accounts.importStorageManaged": "Diretório gerenciado isolado (0600)",
+  "accounts.importWarnSingleUseRt":
+    "Aviso de Refresh Token de uso único: se outra CLI renovar o mesmo token externamente, um dos lados será desconectado.",
+  "accounts.importWarnOlder":
+    "Esta credencial parece mais antiga que a do perfil existente. Ative a sobrescrita forçada apenas se for intencional.",
+  "accounts.importForceOverwrite": "Forçar sobrescrita de credencial mais recente",
+  "accounts.importForceOverwriteDesc": "Ignorar a verificação anti-rollback para esta importação.",
+  "accounts.importConfirmBtn": "Importar e verificar",
+  "accounts.importDoneTitle": "Credencial importada",
+  "accounts.importDoneDeferred":
+    "Perfil “{name}” salvo, mas a verificação ao vivo expirou (verifique o status quando estiver online).",
+  "accounts.importDoneVerified": "Perfil “{name}” ({account}) salvo e verificado.",
+  "accounts.profileVaultBadge": "Token no Vault",
+  "auth.method.credential_import.label": "Importar credencial / RT existente",
+  "auth.method.credential_import.desc":
+    "Importe auth.json, Refresh Token, exportação cswap ou setup-token sk-ant-oat… do Claude em um perfil isolado.",
 };

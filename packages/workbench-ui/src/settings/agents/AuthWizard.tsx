@@ -32,6 +32,7 @@ import {
   WizardToggleList,
   WizardToggleRow,
 } from "../../ui/Wizard.tsx";
+import { ImportCredentialWizardBody, isImportSupportedExecutor } from "../accounts/ProfileImportWizards.tsx";
 import { StepUpInlinePanel } from "../host/StepUpInlinePanel.tsx";
 import { AuthPtyView } from "./AuthPtyView.tsx";
 import { useWebStepUpStatus } from "./use-step-up.ts";
@@ -539,6 +540,7 @@ function AuthWizardBody({
   const singleMethod = methods.length === 1;
   const singleMethodNeedsInput = singleMethod && Boolean(methods[0]?.fields.some((f) => f.required));
   const [step, setStep] = useState<0 | 1 | 2>(() => (singleMethod && !singleMethodNeedsInput ? 1 : 0));
+  const [importMode, setImportMode] = useState(false);
   const [methodId, setMethodId] = useState<string>(methods[0]?.id ?? "api_key");
   const selectedMethod = methods.find((m) => m.id === methodId) ?? methods[0];
 
@@ -971,6 +973,30 @@ function AuthWizardBody({
     : { title: executor.name, description: undefined };
 
   const isFailedOrExpired = session?.state === "failed" || session?.state === "expired";
+  const supportsImport = Boolean(client.profiles && isImportSupportedExecutor(rawExecutorId));
+
+  if (importMode && client.profiles && isImportSupportedExecutor(rawExecutorId)) {
+    const rootState = api.host.getState();
+    const hostState = api.host.directory?.hostState?.(hostKey) ?? rootState;
+    const existingProfiles = hostState.agentProfiles ?? rootState.agentProfiles ?? [];
+    return (
+      <div className="wiz-shell">
+        <ImportCredentialWizardBody
+          profilesClient={client.profiles}
+          existingProfiles={existingProfiles}
+          initialExecutor={rawExecutorId}
+          initialTargetProfileId={profileId}
+          onImported={() => {
+            onSuccess?.();
+          }}
+          close={() => {
+            setImportMode(false);
+            close();
+          }}
+        />
+      </div>
+    );
+  }
 
   return (
     <div className="wiz-shell">
@@ -1023,6 +1049,16 @@ function AuthWizardBody({
                   />
                 );
               })}
+              {supportsImport ? (
+                <WizardOptionCard
+                  key="credential_import"
+                  icon="key"
+                  title={t("auth.method.credential_import.label")}
+                  description={t("auth.method.credential_import.desc")}
+                  selected={false}
+                  onSelect={() => setImportMode(true)}
+                />
+              ) : null}
             </WizardOptionGroup>
             {secondaryMethods.length > 0 ? (
               <Disclosure

@@ -38,6 +38,8 @@ import {
 import { agentExtension, type ComputerExtension } from "@ramulus/extensions";
 import { ProfileCatalog, resolveAgentAdoption } from "@ramulus/profile";
 import { CustomAgentsService } from "./agents/custom-agents.ts";
+import { ProfileDiscoveryService } from "./agents/profile-discovery.ts";
+import { ProfileImportService } from "./agents/profile-import.ts";
 import { ProfileService } from "./agents/profiles.ts";
 import { AgentSoftware, type AgentSoftwareOptions, agentSoftwareRoot } from "./agents/software.ts";
 import { AgentAccessService } from "./application/agents/access.ts";
@@ -224,6 +226,8 @@ export interface HostInstance {
   siteIcons: SiteIconService;
   vault: SecretVault;
   profiles: ProfileService;
+  profileDiscovery: ProfileDiscoveryService;
+  profileImport: ProfileImportService;
   authResolver: AuthResolver;
   authService: AgentAuthService;
   executors: Executors;
@@ -1233,7 +1237,18 @@ export function createHost(rawConfig: HostConfig, options: HostOptions): HostIns
       )
     : null;
 
-  const profiles = new ProfileService(config.dataDir, repo, executors, getRuntimeEnv);
+  const profiles = new ProfileService(config.dataDir, repo, executors, getRuntimeEnv, vault);
+  const profileDiscovery = new ProfileDiscoveryService({
+    repo,
+    baseEnv: getRuntimeEnv,
+  });
+  const profileImport = new ProfileImportService({
+    repo,
+    profiles,
+    vault,
+    discovery: profileDiscovery,
+    baseEnv: getRuntimeEnv,
+  });
   const authService = new AgentAuthService({
     repo,
     executors,
@@ -2415,6 +2430,8 @@ export function createHost(rawConfig: HostConfig, options: HostOptions): HostIns
     siteIcons,
     vault,
     profiles,
+    profileDiscovery,
+    profileImport,
     authResolver,
     authService,
     executors,

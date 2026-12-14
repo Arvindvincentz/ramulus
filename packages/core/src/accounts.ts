@@ -214,6 +214,9 @@ export type CredentialVerifyResult = z.infer<typeof CredentialVerifyResult>;
 
 // ── Isolated Multi-Account Profiles & Effective Bindings ──
 
+export const AgentProfileOrigin = z.enum(["manual", "discovered", "imported"]);
+export type AgentProfileOrigin = z.infer<typeof AgentProfileOrigin>;
+
 export const AgentProfile = z.object({
   /** Opaque identity of the launch configuration. Verification and label changes preserve it. */
   configRevision: z.string().optional(),
@@ -225,6 +228,14 @@ export const AgentProfile = z.object({
   clonedFromDefault: z.boolean(),
   envOverrides: z.record(z.string(), z.string()).default({}),
   lastAccountSummary: AccountSummary.nullable().default(null),
+  /** Optional provenance metadata recorded when a profile is auto-discovered or imported. */
+  origin: AgentProfileOrigin.optional(),
+  /** Safe, redacted origin label or path hint (e.g. "~/.codex-work", "codexbar", "setup-token"). */
+  sourceHint: z.string().max(256).nullable().optional(),
+  /** True when the profile's OAuth setup token is stored encrypted inside Host SecretVault (never in envOverrides). */
+  vaultSecretBacked: z.boolean().optional(),
+  /** Redacted tail hint for a Vault-backed profile token (e.g. "sk-ant-…9a3f"). */
+  authCredentialHint: z.string().max(64).nullable().optional(),
   createdAt: z.number().int(),
   updatedAt: z.number().int(),
 });
@@ -296,12 +307,150 @@ export const ExecutorBindingUpsertInput = z.object({
 });
 export type ExecutorBindingUpsertInput = z.infer<typeof ExecutorBindingUpsertInput>;
 
+// ── Local Multi-Account Discovery & Safe Credential / RT Import ──
+
+export const ImportSupportedExecutor = z.enum(["codex", "claude", "agy"]);
+export type ImportSupportedExecutor = z.infer<typeof ImportSupportedExecutor>;
+
+export const DiscoveredAccountSourceKind = z.enum([
+  "external_dir",
+  "codexbar_export",
+  "cswap_export",
+  "agy_current_file",
+  "agy_current_keychain",
+]);
+export type DiscoveredAccountSourceKind = z.infer<typeof DiscoveredAccountSourceKind>;
+
+export const AccountImportWarning = z.enum([
+  "single_use_rt_shared",
+  "keychain_requires_consent",
+  "expired",
+  "missing_refresh_token",
+  "older_than_existing",
+  "verify_deferred",
+]);
+export type AccountImportWarning = z.infer<typeof AccountImportWarning>;
+
+export const DiscoveredAccountCandidate = z.object({
+  /** Stable opaque candidate identifier bound to the scanned Host path/entry (never contains secrets). */
+  id: z.string().min(1).max(160),
+  executor: ImportSupportedExecutor,
+  sourceKind: DiscoveredAccountSourceKind,
+  suggestedName: z.string().trim().min(1).max(80),
+  /** Recommended adoption mode (`external` preserves shared RT rotation for standalone dirs; `managed` for exports/agy). */
+  recommendedMode: z.enum(["external", "managed"]),
+  /** Safe home-relative or redacted source hint (e.g. "~/.codex-work"). */
+  pathHint: z.string().max(256),
+  email: z.string().nullable(),
+  displayName: z.string().nullable(),
+  orgOrWorkspace: z.string().nullable(),
+  plan: z.string().nullable(),
+  expiresAt: z.number().int().nullable(),
+  hasRefreshToken: z.boolean(),
+  alreadyManagedProfileId: Id.nullable(),
+  warnings: z.array(AccountImportWarning).default([]),
+});
+export type DiscoveredAccountCandidate = z.infer<typeof DiscoveredAccountCandidate>;
+
+export const ProfileDiscoverResponse = z.object({
+  candidates: z.array(DiscoveredAccountCandidate),
+  scannedAt: z.number().int(),
+});
+export type ProfileDiscoverResponse = z.infer<typeof ProfileDiscoverResponse>;
+
+export const ProfileImportFormat = z.enum([
+  "auto",
+  "codex_auth_json",
+  "claude_oauth_json",
+  "claude_setup_token",
+  "agy_oauth_json",
+]);
+export type ProfileImportFormat = z.infer<typeof ProfileImportFormat>;
+
+export const ProfileImportPreviewRequest = z.discriminatedUnion("kind", [
+  z.object({
+    kind: z.literal("discovered"),
+    candidateId: z.string().min(1).max(160),
+    mode: z.enum(["external", "managed"]).optional(),
+    targetProfileId: Id.nullable().optional(),
+  }),
+  z.object({
+    kind: z.literal("payload"),
+    executor: ImportSupportedExecutor,
+    format: ProfileImportFormat.default("auto"),
+    /** Raw pasted JSON or token payload; parsed strictly on Host and never echoed back. */
+    rawPayload: z.string().min(1).max(262_144),
+    targetProfileId: Id.nullable().optional(),
+  }),
+]);
+export type ProfileImportPreviewRequest = z.infer<typeof ProfileImportPreviewRequest>;
+
+export const ProfileImportPreviewResponse = z.object({
+  ok: z.boolean(),
+  executor: ImportSupportedExecutor,
+  detectedFormat: ProfileImportFormat,
+  suggestedName: z.string().trim().min(1).max(80),
+  email: z.string().nullable(),
+  displayName: z.string().nullable(),
+  orgOrWorkspace: z.string().nullable(),
+  plan: z.string().nullable(),
+  expiresAt: z.number().int().nullable(),
+  hasRefreshToken: z.boolean(),
+  isSetupToken: z.boolean().default(false),
+  credentialHint: z.string().max(64).nullable().default(null),
+  matchedProfileId: Id.nullable(),
+  matchedProfileName: z.string().nullable(),
+  isOlderThanExisting: z.boolean().default(false),
+  warnings: z.array(AccountImportWarning).default([]),
+  errorCode: z.string().nullable().default(null),
+  errorMessage: z.string().nullable().default(null),
+});
+export type ProfileImportPreviewResponse = z.infer<typeof ProfileImportPreviewResponse>;
+
+export const ProfileImportRequest = z.discriminatedUnion("kind", [
+  z.object({
+    kind: z.literal("discovered"),
+    candidateId: z.string().min(1).max(160),
+    mode: z.enum(["external", "managed"]).optional(),
+    name: z.string().trim().min(1).max(80).optional(),
+    targetProfileId: Id.nullable().optional(),
+    forceOverwrite: z.boolean().default(false),
+    /** Must be true to explicitly authorize reading macOS Keychain for Keychain-only `agy` login. */
+    allowKeychainRead: z.boolean().default(false),
+    cloneBaseConfig: z.boolean().default(true),
+    skipProbe: z.boolean().default(false),
+  }),
+  z.object({
+    kind: z.literal("payload"),
+    executor: ImportSupportedExecutor,
+    format: ProfileImportFormat.default("auto"),
+    rawPayload: z.string().min(1).max(262_144),
+    name: z.string().trim().min(1).max(80).optional(),
+    targetProfileId: Id.nullable().optional(),
+    forceOverwrite: z.boolean().default(false),
+    cloneBaseConfig: z.boolean().default(true),
+    skipProbe: z.boolean().default(false),
+  }),
+]);
+export type ProfileImportRequest = z.infer<typeof ProfileImportRequest>;
+
+export const ProfileImportResult = z.object({
+  profile: AgentProfile,
+  probe: ProfileProbeResult,
+  warnings: z.array(AccountImportWarning).default([]),
+  updatedExisting: z.boolean(),
+});
+export type ProfileImportResult = z.infer<typeof ProfileImportResult>;
+
 export const AccountVaultRoutes = {
   vaultStatus: "/api/vault/status",
   vaultCredentials: "/api/vault/credentials",
   vaultCredential: (id: string) => `/api/vault/credentials/${encodeURIComponent(id)}`,
   vaultVerify: (id: string) => `/api/vault/credentials/${encodeURIComponent(id)}/verify`,
   profiles: "/api/agent-profiles",
+  profileDiscover: "/api/agent-profiles/discover",
+  profileImportPreview: "/api/agent-profiles/import/preview",
+  profileImport: "/api/agent-profiles/import",
   profile: (id: string) => `/api/agent-profiles/${encodeURIComponent(id)}`,
   profileProbe: (id: string) => `/api/agent-profiles/${encodeURIComponent(id)}/probe`,
   bindings: "/api/executor-bindings",

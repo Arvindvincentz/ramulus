@@ -11445,4 +11445,65 @@ export const fr: Record<keyof typeof zhCN, string> = {
   "builtin.skill.ramulus-core.desc": "Découverte CLI, liens ramulus:// et récupération de reçus",
   "builtin.skill.ramulus-help.title": "Aide produit",
   "builtin.skill.ramulus-help.desc": "Guides en lecture seule du modèle et de l’architecture Ramulus",
+  "accounts.discoverBtn": "Analyser les comptes locaux",
+  "accounts.discoverScanning": "Analyse en cours…",
+  "accounts.discoverBannerTitle":
+    "{count, plural, one {# compte local prêt à être adopté} other {# comptes locaux prêts à être adoptés}}",
+  "accounts.discoverBannerSub":
+    "Répertoires isolés ou identifiants existants détectés sur ce Host sans lire le trousseau du système.",
+  "accounts.discoverReview": "Vérifier et adopter",
+  "accounts.discoverEmpty": "Aucun compte local Codex, Claude ou Antigravity non géré n’a été trouvé.",
+  "accounts.discoverTitle": "Adopter des comptes locaux",
+  "accounts.discoverSub":
+    "Sélectionnez les comptes détectés à monter ou importer. Les dossiers autonomes sont montés sur place par défaut pour protéger les jetons de rafraîchissement à usage unique.",
+  "accounts.discoverAlreadyManaged": "Déjà géré",
+  "accounts.discoverModeExternal": "Monter sur place (RT partagé)",
+  "accounts.discoverModeManaged": "Copier en dossier géré",
+  "accounts.discoverKeychainConsent": "Autoriser la lecture de la connexion Antigravity depuis le Trousseau macOS",
+  "accounts.discoverKeychainConsentDesc":
+    "macOS peut demander l’accès au Trousseau une fois ; les identifiants sont écrits uniquement dans le répertoire géré 0700 de Ramulus.",
+  "accounts.discoverAdoptAction": "Adopter la sélection ({n})",
+  "accounts.discoverDoneTitle": "{count, plural, one {# compte adopté} other {# comptes adoptés}}",
+  "accounts.discoverDoneSub":
+    "Les profils vérifiés sont prêts à être définis par défaut ou regroupés dans un pool de comptes.",
+  "accounts.importBtn": "Importer un identifiant",
+  "accounts.importTitle": "Importer un identifiant OAuth / Refresh Token",
+  "accounts.importStep1Head": "Collez l’identifiant ou choisissez un fichier JSON",
+  "accounts.importStep1Sub":
+    "Prend en charge Codex auth.json / RT, Claude OAuth JSON / cswap / sk-ant-oat… setup-token et Antigravity Google OAuth.",
+  "accounts.importExecutorLabel": "Agent cible",
+  "accounts.importTargetLabel": "Profil de destination",
+  "accounts.importTargetNew": "Créer un nouveau profil géré",
+  "accounts.importTargetUpdate": "Mettre à jour : {name}",
+  "accounts.importPayloadLabel": "JSON d’identifiant ou jeton",
+  "accounts.importPayloadPlaceholder":
+    "Collez auth.json, JSON cswap, rt_… ou sk-ant-oat… (analysé uniquement sur le Host)",
+  "accounts.importPickFile": "Choisir un fichier JSON",
+  "accounts.importPreviewBtn": "Valider et prévisualiser",
+  "accounts.importStep2Head": "Vérifier avant d’enregistrer et tester",
+  "accounts.importStep2Sub":
+    "Métadonnées masquées analysées sur le Host. Confirmez le nom du profil et les avertissements avant la vérification.",
+  "accounts.importProfileName": "Nom du profil",
+  "accounts.importFactFormat": "Format",
+  "accounts.importFactAccount": "Compte",
+  "accounts.importFactPlan": "Offre",
+  "accounts.importFactExpires": "Expiration",
+  "accounts.importFactStorage": "Stockage",
+  "accounts.importStorageVault": "Host SecretVault (AES-256-GCM)",
+  "accounts.importStorageManaged": "Répertoire géré isolé (0600)",
+  "accounts.importWarnSingleUseRt":
+    "Avertissement Refresh Token à usage unique : si un autre outil rafraîchit ce jeton en parallèle, un côté sera déconnecté.",
+  "accounts.importWarnOlder":
+    "Cet identifiant semble plus ancien que celui du profil existant. Activez le remplacement forcé uniquement si c’est voulu.",
+  "accounts.importForceOverwrite": "Forcer le remplacement d’un identifiant plus récent",
+  "accounts.importForceOverwriteDesc": "Ignorer la protection anti-retour arrière pour cet import.",
+  "accounts.importConfirmBtn": "Importer et vérifier",
+  "accounts.importDoneTitle": "Identifiant importé",
+  "accounts.importDoneDeferred":
+    "Profil « {name} » enregistré, mais la vérification en direct a expiré (revérifiez le statut une fois en ligne).",
+  "accounts.importDoneVerified": "Profil « {name} » ({account}) enregistré et vérifié.",
+  "accounts.profileVaultBadge": "Jeton Vault",
+  "auth.method.credential_import.label": "Importer un identifiant / RT existant",
+  "auth.method.credential_import.desc":
+    "Importez auth.json, Refresh Token, export cswap ou setup-token Claude sk-ant-oat… dans un profil isolé.",
 };

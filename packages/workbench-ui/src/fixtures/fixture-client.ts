@@ -7890,6 +7890,77 @@ export function createFixtureClient(options: FixtureClientOptions = {}): Fixture
           account: clone(prof.lastAccountSummary),
         };
       },
+      async discover() {
+        await wait();
+        return { candidates: [], scannedAt: Date.now() };
+      },
+      async previewImport(input) {
+        await wait();
+        const exec = input.kind === "payload" ? input.executor : "codex";
+        return {
+          ok: true,
+          executor: exec,
+          detectedFormat:
+            exec === "codex" ? "codex_auth_json" : exec === "claude" ? "claude_oauth_json" : "agy_oauth_json",
+          suggestedName: `${exec} (Imported)`,
+          email: `demo@${exec}.test`,
+          displayName: `Demo ${exec}`,
+          orgOrWorkspace: null,
+          plan: "Pro",
+          expiresAt: Date.now() + 3600_000,
+          hasRefreshToken: true,
+          isSetupToken: false,
+          credentialHint: "rt_…demo",
+          matchedProfileId: null,
+          matchedProfileName: null,
+          isOlderThanExisting: false,
+          warnings: ["single_use_rt_shared"],
+          errorCode: null,
+          errorMessage: null,
+        };
+      },
+      async import(input) {
+        await wait();
+        const now = Date.now();
+        const id = uid("prof");
+        const exec = input.kind === "payload" ? input.executor : "codex";
+        const profile: AgentProfile = {
+          id,
+          executor: exec,
+          name: input.name ?? `${exec} (Imported)`,
+          mode: "managed",
+          directory: `/Users/demo/.ramulus/profiles/${exec}/${id}`,
+          clonedFromDefault: true,
+          envOverrides: {},
+          origin: input.kind === "discovered" ? "discovered" : "imported",
+          sourceHint: "imported",
+          lastAccountSummary: {
+            id: `${exec}-demo`,
+            provider: exec === "codex" ? "openai" : exec === "claude" ? "anthropic" : "google",
+            source: "isolated_profile",
+            authKind: "subscription_oauth",
+            status: "active",
+            email: `demo@${exec}.test`,
+            displayName: `Demo ${exec}`,
+            orgOrWorkspace: null,
+            plan: "Pro",
+            endpoint: null,
+            expiresAt: null,
+            rateLimits: null,
+            isActive: true,
+          },
+          createdAt: now,
+          updatedAt: now,
+        };
+        state.agentProfiles = [...state.agentProfiles, profile];
+        emit({ type: "profiles.updated", profiles: clone(state.agentProfiles) });
+        return {
+          profile: clone(profile),
+          probe: { state: "authenticated", account: clone(profile.lastAccountSummary) },
+          warnings: [],
+          updatedExisting: false,
+        };
+      },
     },
     bindings: {
       async list(executor) {

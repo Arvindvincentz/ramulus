@@ -266,7 +266,7 @@ export class AuthResolver {
     if (effectiveTarget.kind === "isolated_profile") {
       const profile = this.#repo.agentProfile(effectiveTarget.profileId);
       if (profile) {
-        const cfg = profileLaunchConfig(profile);
+        const cfg = profileLaunchConfig(profile, this.#vault);
         Object.assign(env, cfg.env);
         extraArgs.push(...cfg.extraArgs);
       }

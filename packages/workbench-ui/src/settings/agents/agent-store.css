@@ -2591,3 +2591,120 @@
   gap: 8px;
   margin-top: 8px;
 }
+
+/* ── Multi-Account Discovery Banner & Safe Credential Import ── */
+.acct-prof-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+}
+
+.acct-discover-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 12px 14px;
+  margin: 8px 12px 10px;
+  border-radius: var(--radius-control);
+  border: 1px solid color-mix(in oklab, var(--brand-accent) 28%, var(--hairline));
+  background: color-mix(in oklab, var(--brand-accent) 8%, var(--raised));
+}
+
+.acct-discover-banner-main {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  flex: 1 1 240px;
+}
+
+.acct-discover-logos {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.acct-discover-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.acct-discover-copy b {
+  font-size: var(--text-label);
+  font-weight: var(--weight-semibold);
+  color: var(--text);
+}
+
+.acct-profiles-empty {
+  justify-content: flex-start;
+}
+
+.acct-disc-item {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.acct-disc-mode-row {
+  display: flex;
+  justify-content: flex-end;
+  padding: 0 4px 4px;
+}
+
+.acct-import-field-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 4px;
+}
+
+.acct-import-textarea {
+  min-height: 108px;
+  border-radius: var(--radius-control);
+  resize: vertical;
+  line-height: 1.45;
+  padding: 10px 12px;
+}
+
+.acct-import-toggles {
+  margin-top: 10px;
+}
+
+.acct-import-results {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: 100%;
+  text-align: left;
+}
+
+.acct-import-result-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: var(--radius-nav);
+  border: 1px solid var(--hairline);
+  background: var(--raised);
+}
+
+.acct-import-result-row b {
+  font-size: var(--text-label);
+  font-weight: var(--weight-medium);
+}
+
+.acct-import-result-row .set-sub {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}

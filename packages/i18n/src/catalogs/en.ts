@@ -11203,4 +11203,63 @@ export const en: Record<keyof typeof zhCN, string> = {
   "builtin.skill.ramulus-core.desc": "CLI self-discovery, ramulus:// references & idempotent receipt recovery",
   "builtin.skill.ramulus-help.title": "Product help",
   "builtin.skill.ramulus-help.desc": "Read-only Ramulus work model, capabilities & multi-Host guides",
+  "accounts.discoverBtn": "Scan Local Accounts",
+  "accounts.discoverScanning": "Scanning…",
+  "accounts.discoverBannerTitle":
+    "{count, plural, one {Found # local account ready to adopt} other {Found # local accounts ready to adopt}}",
+  "accounts.discoverBannerSub":
+    "Detected existing isolated directories or credentials on this Host without reading OS Keychain.",
+  "accounts.discoverReview": "Review & Adopt",
+  "accounts.discoverEmpty": "No unmanaged local Codex, Claude, or Antigravity accounts found.",
+  "accounts.discoverTitle": "Adopt Local Accounts",
+  "accounts.discoverSub":
+    "Select discovered accounts to mount or import. Standalone folders default to mounting in place to protect single-use refresh tokens.",
+  "accounts.discoverAlreadyManaged": "Already managed",
+  "accounts.discoverModeExternal": "Mount in place (shared RT)",
+  "accounts.discoverModeManaged": "Copy to managed dir",
+  "accounts.discoverKeychainConsent": "Authorize reading Antigravity login from macOS Keychain",
+  "accounts.discoverKeychainConsentDesc":
+    "macOS may prompt once for Keychain access; credentials are written strictly inside Ramulus's 0700 managed profile directory.",
+  "accounts.discoverAdoptAction": "Adopt Selected ({n})",
+  "accounts.discoverDoneTitle": "{count, plural, one {Adopted # account} other {Adopted # accounts}}",
+  "accounts.discoverDoneSub": "Verified profiles are ready to bind as defaults or combine inside an account pool.",
+  "accounts.importBtn": "Import Credential",
+  "accounts.importTitle": "Import OAuth Credential / Refresh Token",
+  "accounts.importStep1Head": "Paste credential or choose a JSON file",
+  "accounts.importStep1Sub":
+    "Supports Codex auth.json / RT, Claude OAuth JSON / cswap / sk-ant-oat… setup-token, and Antigravity Google OAuth.",
+  "accounts.importExecutorLabel": "Target Agent",
+  "accounts.importTargetLabel": "Destination Profile",
+  "accounts.importTargetNew": "Create new managed profile",
+  "accounts.importTargetUpdate": "Update existing: {name}",
+  "accounts.importPayloadLabel": "Credential JSON or Token",
+  "accounts.importPayloadPlaceholder": "Paste auth.json, cswap JSON, rt_…, or sk-ant-oat… (parsed strictly on Host)",
+  "accounts.importPickFile": "Choose JSON File",
+  "accounts.importPreviewBtn": "Validate & Preview",
+  "accounts.importStep2Head": "Review before saving & verifying",
+  "accounts.importStep2Sub":
+    "Redacted metadata parsed on Host. Confirm profile name and warnings before live verification.",
+  "accounts.importProfileName": "Profile Name",
+  "accounts.importFactFormat": "Format",
+  "accounts.importFactAccount": "Account",
+  "accounts.importFactPlan": "Plan",
+  "accounts.importFactExpires": "Expires",
+  "accounts.importFactStorage": "Storage",
+  "accounts.importStorageVault": "Host SecretVault (AES-256-GCM)",
+  "accounts.importStorageManaged": "Isolated managed directory (0600)",
+  "accounts.importWarnSingleUseRt":
+    "Single-use Refresh Token notice: if another CLI or switcher refreshes the same token externally, one side will be signed out.",
+  "accounts.importWarnOlder":
+    "This credential appears older than the existing profile's credential. Enable force overwrite only if intentional.",
+  "accounts.importForceOverwrite": "Force overwrite newer credential",
+  "accounts.importForceOverwriteDesc": "Bypass the anti-rollback check for this import.",
+  "accounts.importConfirmBtn": "Import & Verify",
+  "accounts.importDoneTitle": "Credential imported",
+  "accounts.importDoneDeferred":
+    "Saved profile “{name}”, but live verification timed out (marked unverified — check status when online).",
+  "accounts.importDoneVerified": "Saved and verified profile “{name}” ({account}).",
+  "accounts.profileVaultBadge": "Vault Token",
+  "auth.method.credential_import.label": "Import Existing Credential / RT",
+  "auth.method.credential_import.desc":
+    "Import auth.json, Refresh Token, cswap export, or Claude sk-ant-oat… setup-token into an isolated profile.",
 };

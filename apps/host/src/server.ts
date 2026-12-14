@@ -93,6 +93,8 @@ import {
   normalizePersistedHostConnections,
   PeerHostRoutes,
   PermissionPrefs,
+  ProfileImportPreviewRequest,
+  ProfileImportRequest,
   ProjectExportBundle,
   ProjectImportItemSpec,
   PushTokenRegistration,
@@ -371,7 +373,7 @@ const ATTACHMENT_UPLOAD_BODY_BYTES = 70 * 1024 * 1024;
 
 const fail = (
   c: Context,
-  status: 400 | 401 | 403 | 404 | 409 | 410 | 413 | 429 | 500 | 501 | 502 | 503,
+  status: 400 | 401 | 403 | 404 | 409 | 410 | 413 | 422 | 429 | 500 | 501 | 502 | 503,
   code: string,
   message: string,
 ) => c.json({ error: { code, message } }, status, status === 413 ? { connection: "close" } : undefined);
@@ -6723,18 +6725,34 @@ export function createApp(
     return c.json(await host.vault.verify(c.req.param("id"), c.req.raw.signal));
   });
 
-  app.get(AccountVaultRoutes.profiles, (c) => c.json(host.profiles.list(c.req.query("executor") || undefined)));
-  app.post(AccountVaultRoutes.profiles, limitBody(VAULT_BODY_BYTES), async (c) => {
-    const input = AgentProfileCreateInput.safeParse(await c.req.json().catch(() => null));
-    if (!input.success) return fail(c, 400, "bad_request", input.error.issues[0]?.message ?? "Invalid profile format");
-    return c.json(await host.profiles.create(input.data), 201);
-  });
   const isDefaultProfile = (executor: string, id: string) =>
     repo
       .executorBindings(executor)
       .some(
         (b) => b.scope.kind === "executor_default" && b.target.kind === "isolated_profile" && b.target.profileId === id,
       );
+  app.get(AccountVaultRoutes.profiles, (c) => c.json(host.profiles.list(c.req.query("executor") || undefined)));
+  app.post(AccountVaultRoutes.profileDiscover, async (c) => {
+    return c.json(await host.profileDiscovery.discover(c.req.raw.signal));
+  });
+  app.post(AccountVaultRoutes.profileImportPreview, limitBody(VAULT_BODY_BYTES), async (c) => {
+    const input = ProfileImportPreviewRequest.safeParse(await c.req.json().catch(() => null));
+    if (!input.success)
+      return fail(c, 400, "bad_request", input.error.issues[0]?.message ?? "Invalid import preview format");
+    return c.json(await host.profileImport.preview(input.data, c.req.raw.signal));
+  });
+  app.post(AccountVaultRoutes.profileImport, limitBody(VAULT_BODY_BYTES), async (c) => {
+    const input = ProfileImportRequest.safeParse(await c.req.json().catch(() => null));
+    if (!input.success) return fail(c, 400, "bad_request", input.error.issues[0]?.message ?? "Invalid import format");
+    const result = await host.profileImport.import(input.data, c.req.raw.signal);
+    invalidateBinding(result.profile.executor, isDefaultProfile(result.profile.executor, result.profile.id));
+    return c.json(result, result.updatedExisting ? 200 : 201);
+  });
+  app.post(AccountVaultRoutes.profiles, limitBody(VAULT_BODY_BYTES), async (c) => {
+    const input = AgentProfileCreateInput.safeParse(await c.req.json().catch(() => null));
+    if (!input.success) return fail(c, 400, "bad_request", input.error.issues[0]?.message ?? "Invalid profile format");
+    return c.json(await host.profiles.create(input.data), 201);
+  });
   app.put(`${AccountVaultRoutes.profiles}/:id`, limitBody(VAULT_BODY_BYTES), async (c) => {
     const input = AgentProfileUpdateInput.safeParse(await c.req.json().catch(() => null));
     if (!input.success) return fail(c, 400, "bad_request", input.error.issues[0]?.message ?? "Invalid update format");
@@ -6818,7 +6836,7 @@ export function createApp(
       if (profile.executor !== execId.data) {
         return fail(c, 400, "bad_request", "Isolated account profile does not match this executor");
       }
-      const launch = profileLaunchConfig(profile);
+      const launch = profileLaunchConfig(profile, host.vault);
       env = { ...env, ...launch.env };
       if (launch.extraArgs.length > 0) extraArgs = launch.extraArgs;
     }
@@ -6858,7 +6876,7 @@ export function createApp(
       if (profile.executor !== execId.data) {
         return fail(c, 400, "bad_request", "Isolated account profile does not match this executor");
       }
-      const launch = profileLaunchConfig(profile);
+      const launch = profileLaunchConfig(profile, host.vault);
       env = { ...env, ...launch.env };
       if (launch.extraArgs.length > 0) extraArgs = launch.extraArgs;
     }

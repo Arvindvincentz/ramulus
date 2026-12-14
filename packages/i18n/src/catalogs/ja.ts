@@ -11163,4 +11163,63 @@ export const ja: Record<keyof typeof zhCN, string> = {
   "builtin.skill.ramulus-core.desc": "CLI 探索、ramulus:// 参照、レシート冪等リカバリ",
   "builtin.skill.ramulus-help.title": "製品ヘルプ",
   "builtin.skill.ramulus-help.desc": "Ramulus のモデル・機能・マルチ Host 構成の読み取り専用ガイド",
+  "accounts.discoverBtn": "ローカルアカウントをスキャン",
+  "accounts.discoverScanning": "スキャン中…",
+  "accounts.discoverBannerTitle": "取り込み可能なローカルアカウントが {count} 件見つかりました",
+  "accounts.discoverBannerSub":
+    "OS キーチェーンを読み取らずに、この Host 上の既存の分離ディレクトリや認証情報を検出しました。",
+  "accounts.discoverReview": "確認して取り込む",
+  "accounts.discoverEmpty": "未管理のローカル Codex / Claude / Antigravity アカウントは見つかりませんでした。",
+  "accounts.discoverTitle": "ローカルアカウントを取り込む",
+  "accounts.discoverSub":
+    "取り込むアカウントを選択します。独立フォルダは単回利用リフレッシュトークン保護のため既定でそのままマウントします。",
+  "accounts.discoverAlreadyManaged": "取り込み済み",
+  "accounts.discoverModeExternal": "そのままマウント（RT 共有）",
+  "accounts.discoverModeManaged": "管理ディレクトリへコピー",
+  "accounts.discoverKeychainConsent": "macOS キーチェーンから Antigravity ログインの読み取りを許可",
+  "accounts.discoverKeychainConsentDesc":
+    "macOS でキーチェーンの確認が 1 回表示される場合があります。認証情報は Ramulus の 0700 管理ディレクトリ内のみに保存されます。",
+  "accounts.discoverAdoptAction": "選択項目を取り込む（{n}）",
+  "accounts.discoverDoneTitle": "{count} 件のアカウントを取り込みました",
+  "accounts.discoverDoneSub": "検証済みプロファイルは既定に設定したり、アカウントプールに追加したりできます。",
+  "accounts.importBtn": "認証情報 / RT をインポート",
+  "accounts.importTitle": "OAuth 認証情報 / リフレッシュトークンをインポート",
+  "accounts.importStep1Head": "認証情報を貼り付けるか JSON ファイルを選択",
+  "accounts.importStep1Sub":
+    "Codex auth.json / RT、Claude OAuth JSON / cswap / sk-ant-oat… setup-token、Antigravity Google OAuth に対応します。",
+  "accounts.importExecutorLabel": "対象エージェント",
+  "accounts.importTargetLabel": "保存先プロファイル",
+  "accounts.importTargetNew": "新しい管理プロファイルを作成",
+  "accounts.importTargetUpdate": "既存を更新: {name}",
+  "accounts.importPayloadLabel": "認証情報 JSON またはトークン",
+  "accounts.importPayloadPlaceholder":
+    "auth.json、cswap JSON、rt_…、または sk-ant-oat… を貼り付け（Host 上でのみ解析）",
+  "accounts.importPickFile": "JSON ファイルを選択",
+  "accounts.importPreviewBtn": "検証してプレビュー",
+  "accounts.importStep2Head": "保存・検証前の確認",
+  "accounts.importStep2Sub":
+    "Host で解析された機密除外済みメタデータです。名前と警告を確認してから接続検証を実行します。",
+  "accounts.importProfileName": "プロファイル名",
+  "accounts.importFactFormat": "形式",
+  "accounts.importFactAccount": "アカウント",
+  "accounts.importFactPlan": "プラン",
+  "accounts.importFactExpires": "有効期限",
+  "accounts.importFactStorage": "保存先",
+  "accounts.importStorageVault": "Host SecretVault（AES-256-GCM）",
+  "accounts.importStorageManaged": "分離管理ディレクトリ（0600）",
+  "accounts.importWarnSingleUseRt":
+    "単回利用リフレッシュトークンに関する注意：別の CLI やツールが同じトークンを外部で更新すると、片方がサインアウトされます。",
+  "accounts.importWarnOlder":
+    "この認証情報は既存プロファイルのものより古いようです。意図的な場合のみ強制上書きを有効にしてください。",
+  "accounts.importForceOverwrite": "新しい認証情報を強制上書き",
+  "accounts.importForceOverwriteDesc": "今回のインポートに限りロールバック防止チェックをバイパスします。",
+  "accounts.importConfirmBtn": "インポートして検証",
+  "accounts.importDoneTitle": "認証情報をインポートしました",
+  "accounts.importDoneDeferred":
+    "プロファイル「{name}」を保存しましたが、接続検証がタイムアウトしました（オンライン時に再確認してください）。",
+  "accounts.importDoneVerified": "プロファイル「{name}」（{account}）を保存・検証しました。",
+  "accounts.profileVaultBadge": "Vault トークン",
+  "auth.method.credential_import.label": "既存の認証情報 / RT をインポート",
+  "auth.method.credential_import.desc":
+    "auth.json、リフレッシュトークン、cswap エクスポート、または Claude sk-ant-oat… setup-token を分離プロファイルへ取り込みます。",
 };

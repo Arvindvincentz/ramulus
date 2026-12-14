@@ -11334,4 +11334,65 @@ export const ru: Record<keyof typeof zhCN, string> = {
   "builtin.skill.ramulus-core.desc": "Самообнаружение CLI, ссылки ramulus:// и восстановление квитанций",
   "builtin.skill.ramulus-help.title": "Справка по продукту",
   "builtin.skill.ramulus-help.desc": "Справочник по модели работы и архитектуре Ramulus",
+  "accounts.discoverBtn": "Найти локальные аккаунты",
+  "accounts.discoverScanning": "Поиск…",
+  "accounts.discoverBannerTitle":
+    "{count, plural, one {Найден # локальный аккаунт для добавления} few {Найдено # локальных аккаунта для добавления} many {Найдено # локальных аккаунтов для добавления} other {Найдено # локального аккаунта для добавления}}",
+  "accounts.discoverBannerSub":
+    "Обнаружены существующие изолированные каталоги или учётные данные на этом Host без чтения системной связки ключей.",
+  "accounts.discoverReview": "Просмотреть и добавить",
+  "accounts.discoverEmpty": "Неуправляемые локальные аккаунты Codex, Claude или Antigravity не найдены.",
+  "accounts.discoverTitle": "Добавить локальные аккаунты",
+  "accounts.discoverSub":
+    "Выберите найденные аккаунты для подключения или импорта. Отдельные каталоги по умолчанию подключаются на месте для защиты одноразовых refresh-токенов.",
+  "accounts.discoverAlreadyManaged": "Уже управляется",
+  "accounts.discoverModeExternal": "Подключить на месте (общий RT)",
+  "accounts.discoverModeManaged": "Копировать в управляемый каталог",
+  "accounts.discoverKeychainConsent": "Разрешить чтение входа Antigravity из Связки ключей macOS",
+  "accounts.discoverKeychainConsentDesc":
+    "macOS может один раз запросить доступ к Связке ключей; данные сохраняются строго в управляемом каталоге Ramulus (0700).",
+  "accounts.discoverAdoptAction": "Добавить выбранные ({n})",
+  "accounts.discoverDoneTitle":
+    "{count, plural, one {Добавлен # аккаунт} few {Добавлено # аккаунта} many {Добавлено # аккаунтов} other {Добавлено # аккаунта}}",
+  "accounts.discoverDoneSub": "Проверенные профили готовы к назначению по умолчанию или добавлению в пул аккаунтов.",
+  "accounts.importBtn": "Импорт токена / RT",
+  "accounts.importTitle": "Импорт OAuth-данных / Refresh Token",
+  "accounts.importStep1Head": "Вставьте данные или выберите JSON-файл",
+  "accounts.importStep1Sub":
+    "Поддерживаются Codex auth.json / RT, Claude OAuth JSON / cswap / sk-ant-oat… setup-token и Antigravity Google OAuth.",
+  "accounts.importExecutorLabel": "Целевой агент",
+  "accounts.importTargetLabel": "Целевой профиль",
+  "accounts.importTargetNew": "Создать новый управляемый профиль",
+  "accounts.importTargetUpdate": "Обновить существующий: {name}",
+  "accounts.importPayloadLabel": "JSON с данными или токен",
+  "accounts.importPayloadPlaceholder":
+    "Вставьте auth.json, cswap JSON, rt_… или sk-ant-oat… (разбирается строго на Host)",
+  "accounts.importPickFile": "Выбрать JSON-файл",
+  "accounts.importPreviewBtn": "Проверить и просмотреть",
+  "accounts.importStep2Head": "Проверьте перед сохранением и верификацией",
+  "accounts.importStep2Sub":
+    "Обезличенные метаданные с Host. Подтвердите имя профиля и предупреждения перед проверкой.",
+  "accounts.importProfileName": "Имя профиля",
+  "accounts.importFactFormat": "Формат",
+  "accounts.importFactAccount": "Аккаунт",
+  "accounts.importFactPlan": "Тариф",
+  "accounts.importFactExpires": "Истекает",
+  "accounts.importFactStorage": "Хранение",
+  "accounts.importStorageVault": "Host SecretVault (AES-256-GCM)",
+  "accounts.importStorageManaged": "Изолированный каталог (0600)",
+  "accounts.importWarnSingleUseRt":
+    "Внимание (одноразовый RT): если другая CLI обновит этот же токен извне, одна из сторон потеряет сессию.",
+  "accounts.importWarnOlder":
+    "Эти данные выглядят старее текущих в профиле. Включайте принудительную перезапись только осознанно.",
+  "accounts.importForceOverwrite": "Принудительно перезаписать более новый токен",
+  "accounts.importForceOverwriteDesc": "Пропустить проверку защиты от отката для этого импорта.",
+  "accounts.importConfirmBtn": "Импортировать и проверить",
+  "accounts.importDoneTitle": "Данные импортированы",
+  "accounts.importDoneDeferred":
+    "Профиль «{name}» сохранён, но проверка не успела завершиться по таймауту (проверьте статус позже).",
+  "accounts.importDoneVerified": "Профиль «{name}» ({account}) сохранён и проверен.",
+  "accounts.profileVaultBadge": "Токен в Vault",
+  "auth.method.credential_import.label": "Импортировать токен / RT",
+  "auth.method.credential_import.desc":
+    "Импортируйте auth.json, Refresh Token, экспорт cswap или Claude sk-ant-oat… setup-token в изолированный профиль.",
 };

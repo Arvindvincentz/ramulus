@@ -208,6 +208,11 @@ import {
   PairCode,
   PeerHostRoutes,
   PeerHostSummary,
+  ProfileDiscoverResponse,
+  type ProfileImportPreviewRequest,
+  ProfileImportPreviewResponse,
+  type ProfileImportRequest,
+  ProfileImportResult,
   ProfilePackage,
   ProfileProbeResult,
   ProjectExportBundle,
@@ -868,6 +873,9 @@ export interface AgentProfilesClient {
   update(id: string, input: AgentProfileUpdateInput): Promise<AgentProfile>;
   remove(id: string): Promise<void>;
   probe(id: string, signal?: AbortSignal): Promise<ProfileProbeResult>;
+  discover(signal?: AbortSignal): Promise<ProfileDiscoverResponse>;
+  previewImport(input: ProfileImportPreviewRequest, signal?: AbortSignal): Promise<ProfileImportPreviewResponse>;
+  import(input: ProfileImportRequest, signal?: AbortSignal): Promise<ProfileImportResult>;
 }
 
 export interface ExecutorBindingsClient {
@@ -4272,6 +4280,12 @@ export function createHostClient(options: HostClientOptions): HostClient {
         },
         probe: (id, signal) =>
           json(ProfileProbeResult, AccountVaultRoutes.profileProbe(id), operator(signal, "POST", {})),
+        discover: (signal) =>
+          json(ProfileDiscoverResponse, AccountVaultRoutes.profileDiscover, operator(signal, "POST", {})),
+        previewImport: (input, signal) =>
+          json(ProfileImportPreviewResponse, AccountVaultRoutes.profileImportPreview, operator(signal, "POST", input)),
+        import: (input, signal) =>
+          json(ProfileImportResult, AccountVaultRoutes.profileImport, operator(signal, "POST", input)),
       },
       bindings: {
         list: (executor, signal) =>

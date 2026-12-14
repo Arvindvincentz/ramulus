@@ -554,7 +554,7 @@ export class AgentAuthService {
       if (!profile || profile.executor !== req.executor) {
         throw new AuthSessionError(404, "not_found", "Isolated account profile not found");
       }
-      const cfg = profileLaunchConfig(profile);
+      const cfg = profileLaunchConfig(profile, this.#vault);
       profileEnv = cfg.env;
       profileArgs = cfg.extraArgs;
     }
@@ -653,7 +653,7 @@ export class AgentAuthService {
     let persistedNatively = false;
     if (req.executor === "codex" && !baseUrl && apiKey && adapter?.auth?.startProtocolLogin) {
       const profile = session.profileId ? this.#profiles.get(session.profileId) : null;
-      const pCfg = profile ? profileLaunchConfig(profile) : { env: {}, extraArgs: [] };
+      const pCfg = profile ? profileLaunchConfig(profile, this.#vault) : { env: {}, extraArgs: [] };
       const handle = await adapter.auth.startProtocolLogin({
         methodId: "api_key",
         inputs: { apiKey },

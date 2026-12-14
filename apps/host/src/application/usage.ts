@@ -697,7 +697,7 @@ export class UsageAnalyticsService {
         const reader = adapter?.auth?.readRateLimits;
         if (!reader) continue;
         probedProfileCount += 1;
-        const launchCfg = profileLaunchConfig(profile);
+        const launchCfg = profileLaunchConfig(profile, this.#vault);
         const mergedEnv = { ...runtimeEnv, ...launchCfg.env };
         tasks.push(
           (async () => {
