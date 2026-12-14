@@ -18,6 +18,7 @@ export interface ResolvedAgentLaunchAuth {
   env: Record<string, string>;
   extraArgs: string[];
   binaryOverride: string | null;
+  scopedBinding?: boolean;
 }
 
 function normalizeAnthropicBaseUrl(url: string): string {
@@ -328,7 +329,12 @@ export class AuthResolver {
       }
     }
 
-    return { env, extraArgs, binaryOverride };
+    const scopedBinding = Boolean(
+      target.authBindingOverride ||
+        (binding && binding.scope.kind !== "executor_default" && binding.target.kind !== "native_default"),
+    );
+
+    return { env, extraArgs, binaryOverride, ...(scopedBinding ? { scopedBinding: true } : {}) };
   }
 
   resolveForAgent(agent: Agent, adoption: LibraryAdoption | null): ResolvedAgentLaunchAuth {

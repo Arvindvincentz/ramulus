@@ -280,6 +280,7 @@ async function readConfiguredPiProviders(
 ): Promise<{
   authJson: Set<string>;
   authJsonTypes: Map<string, string>;
+  authJsonHasRefresh: Set<string>;
   modelsJson: Set<string>;
   modelsJsonBaseUrls: Map<string, string>;
   envProviders: Set<string>;
@@ -289,6 +290,7 @@ async function readConfiguredPiProviders(
   const isIsolated = Boolean(env.PI_CODING_AGENT_DIR?.trim());
   const authJson = new Set<string>();
   const authJsonTypes = new Map<string, string>();
+  const authJsonHasRefresh = new Set<string>();
   const modelsJson = new Set<string>();
   const modelsJsonBaseUrls = new Map<string, string>();
   const envProviders = new Set<string>();
@@ -320,8 +322,12 @@ async function readConfiguredPiProviders(
           continue;
         }
         authJson.add(provider);
-        const authType = str(obj(value).type).trim().toLowerCase();
+        const entryObj = obj(value);
+        const authType = str(entryObj.type).trim().toLowerCase();
         if (authType) authJsonTypes.set(provider, authType);
+        if (str(entryObj.refresh) || str(entryObj.refresh_token) || str(entryObj.refreshToken)) {
+          authJsonHasRefresh.add(provider);
+        }
       }
     } catch {
       // Ignore malformed auth.json
@@ -363,7 +369,15 @@ async function readConfiguredPiProviders(
     if (env[envVar]?.trim()) envProviders.add(provider);
   }
 
-  return { authJson, authJsonTypes, modelsJson, modelsJsonBaseUrls, envProviders, defaultThinkingLevel };
+  return {
+    authJson,
+    authJsonTypes,
+    authJsonHasRefresh,
+    modelsJson,
+    modelsJsonBaseUrls,
+    envProviders,
+    defaultThinkingLevel,
+  };
 }
 
 async function readCatalog(
@@ -548,10 +562,20 @@ async function probePiLogin(
           (configured.authJson.has(provider) ||
             configured.modelsJson.has(provider) ||
             configured.envProviders.has(provider));
-        if (isConfiguredExtensionProvider) {
+        // `--no-refresh` intentionally skips OAuth token refresh during probe; an OAuth entry that still has
+        // a refresh token will auto-refresh on turn execution and must not report false `needs-login`.
+        const isRefreshableOAuth =
+          configured.authJsonHasRefresh.has(provider) &&
+          /expired|refresh|token/i.test(`${reason} ${res.stdout} ${res.stderr}`);
+        // Custom gateway / loopback provider in `models.json` confirmed live in `get_available_models`.
+        const isConfiguredModelsGateway = catalogProviderSet.has(provider) && configured.modelsJson.has(provider);
+        if (isConfiguredExtensionProvider || isRefreshableOAuth || isConfiguredModelsGateway) {
           if (provider === currentProvider) currentAuthed = true;
           const storedType = configured.authJsonTypes.get(provider) ?? "";
-          pushActiveAccount(provider, storedType.includes("oauth") ? "subscription_oauth" : "api_key");
+          pushActiveAccount(
+            provider,
+            isRefreshableOAuth || storedType.includes("oauth") ? "subscription_oauth" : "api_key",
+          );
         } else if (provider === currentProvider) {
           currentAuthed = false;
         }

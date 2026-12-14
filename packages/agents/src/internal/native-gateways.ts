@@ -316,6 +316,9 @@ export interface ClaudeSettingsGatewayInfo {
   baseUrl: string | null;
   hasApiKey: boolean;
   hasAuthToken: boolean;
+  hasOAuthToken: boolean;
+  hasApiKeyHelper: boolean;
+  hasAuthHeader: boolean;
   hasCloudAuth: boolean;
   cloudProvider: string | null;
   fromSettingsFile: boolean;
@@ -327,6 +330,17 @@ function isTruthyFlag(value: string | undefined): boolean {
   return v === "1" || v === "true" || v === "yes" || v === "on";
 }
 
+function hasCustomAuthHeader(raw: string | undefined): boolean {
+  if (!raw?.trim()) return false;
+  return raw.split(/\r?\n/).some((line) => {
+    const idx = line.indexOf(":");
+    if (idx <= 0) return false;
+    const key = line.slice(0, idx).trim().toLowerCase();
+    const val = line.slice(idx + 1).trim();
+    return (key === "authorization" || key === "x-api-key" || key === "api-key") && isMeaningfulGatewaySecret(val);
+  });
+}
+
 export async function readClaudeSettingsEnv(env: NodeJS.ProcessEnv): Promise<ClaudeSettingsGatewayInfo> {
   const claudeDir = env.CLAUDE_CONFIG_DIR?.trim() || join(resolveHome(env), ".claude");
   const [baseJson, localJson] = await Promise.all([
@@ -334,20 +348,38 @@ export async function readClaudeSettingsEnv(env: NodeJS.ProcessEnv): Promise<Cla
     readJsonSafe(join(claudeDir, "settings.local.json")),
   ]);
   const settingsEnv: Record<string, string> = {};
+  let settingsApiKeyHelper = false;
   for (const doc of [baseJson, localJson]) {
     if (!doc || typeof doc !== "object" || Array.isArray(doc)) continue;
-    const rawEnv = obj((doc as JsonObject).env);
+    const rec = doc as JsonObject;
+    if (str(rec.apiKeyHelper).trim().length > 0) settingsApiKeyHelper = true;
+    const rawEnv = obj(rec.env);
     for (const [k, v] of Object.entries(rawEnv)) {
       if (typeof v === "string" && v.trim()) settingsEnv[k] = v.trim();
     }
   }
 
   const baseUrl = env.ANTHROPIC_BASE_URL?.trim() || settingsEnv.ANTHROPIC_BASE_URL || null;
+  const hasApiKeyHelper =
+    !isTruthyFlag(env.CLAUDE_CODE_API_KEY_HELPER_DISABLED) &&
+    !isTruthyFlag(settingsEnv.CLAUDE_CODE_API_KEY_HELPER_DISABLED) &&
+    settingsApiKeyHelper;
+  const hasOAuthToken =
+    isMeaningfulGatewaySecret(env.CLAUDE_CODE_OAUTH_TOKEN) ||
+    isMeaningfulGatewaySecret(settingsEnv.CLAUDE_CODE_OAUTH_TOKEN);
+  const hasAuthHeader =
+    hasCustomAuthHeader(env.ANTHROPIC_CUSTOM_HEADERS) || hasCustomAuthHeader(settingsEnv.ANTHROPIC_CUSTOM_HEADERS);
   const fromSettingsFile = Boolean(
     !env.ANTHROPIC_BASE_URL?.trim() &&
       !env.ANTHROPIC_API_KEY?.trim() &&
       !env.ANTHROPIC_AUTH_TOKEN?.trim() &&
-      (settingsEnv.ANTHROPIC_BASE_URL || settingsEnv.ANTHROPIC_API_KEY || settingsEnv.ANTHROPIC_AUTH_TOKEN),
+      !env.CLAUDE_CODE_OAUTH_TOKEN?.trim() &&
+      (settingsEnv.ANTHROPIC_BASE_URL ||
+        settingsEnv.ANTHROPIC_API_KEY ||
+        settingsEnv.ANTHROPIC_AUTH_TOKEN ||
+        settingsEnv.CLAUDE_CODE_OAUTH_TOKEN ||
+        settingsEnv.ANTHROPIC_CUSTOM_HEADERS ||
+        hasApiKeyHelper),
   );
   const hasApiKey =
     isMeaningfulGatewaySecret(env.ANTHROPIC_API_KEY) || isMeaningfulGatewaySecret(settingsEnv.ANTHROPIC_API_KEY);
@@ -363,6 +395,9 @@ export async function readClaudeSettingsEnv(env: NodeJS.ProcessEnv): Promise<Cla
     baseUrl,
     hasApiKey,
     hasAuthToken,
+    hasOAuthToken,
+    hasApiKeyHelper,
+    hasAuthHeader,
     hasCloudAuth,
     cloudProvider,
     fromSettingsFile,
@@ -376,58 +411,120 @@ export interface CodexConfigGatewayInfo {
   baseUrl: string | null;
   hasEnvKey: boolean;
   hasInlineToken: boolean;
+  hasAuthHeader: boolean;
+  isLoopback: boolean;
 }
 
 export async function readCodexConfigGateway(env: NodeJS.ProcessEnv): Promise<CodexConfigGatewayInfo> {
   const codexHome = env.CODEX_HOME?.trim() || join(resolveHome(env), ".codex");
   const raw = await readTextSafe(join(codexHome, "config.toml"));
   if (!raw) {
+    const baseUrl = env.OPENAI_BASE_URL?.trim() || null;
     return {
       provider: null,
-      baseUrl: env.OPENAI_BASE_URL?.trim() || null,
+      baseUrl,
       hasEnvKey: isMeaningfulGatewaySecret(env.OPENAI_API_KEY),
       hasInlineToken: false,
+      hasAuthHeader: false,
+      isLoopback: isLoopbackUrl(baseUrl),
     };
   }
 
   let topModelProvider: string | null = null;
   let topBaseUrl: string | null = null;
   let section: string | null = null;
+  let subSection: "headers" | "env_headers" | null = null;
   const providers = new Map<
     string,
-    { name: string | null; baseUrl: string | null; envKey: string | null; hasInlineToken: boolean }
+    {
+      name: string | null;
+      baseUrl: string | null;
+      envKey: string | null;
+      bearerEnvVar: string | null;
+      hasInlineToken: boolean;
+      hasAuthHeader: boolean;
+    }
   >();
+  const ensureProvider = (id: string) => {
+    let entry = providers.get(id);
+    if (!entry) {
+      entry = {
+        name: null,
+        baseUrl: null,
+        envKey: null,
+        bearerEnvVar: null,
+        hasInlineToken: false,
+        hasAuthHeader: false,
+      };
+      providers.set(id, entry);
+    }
+    return entry;
+  };
 
   for (const rawLine of raw.split(/\r?\n/)) {
     const line = rawLine.trim().replace(/^export\s+/, "");
     if (!line || line.startsWith("#")) continue;
     if (line.startsWith("[")) {
-      const m = /^\[model_providers\.(?:"([^"]+)"|'([^']+)'|([A-Za-z0-9_.-]+))\]\s*(?:#.*)?$/.exec(line);
+      subSection = null;
+      const m =
+        /^\[model_providers\.(?:"([^"]+)"|'([^']+)'|([A-Za-z0-9_.-]+))(?:\.(http_headers|env_http_headers))?\]\s*(?:#.*)?$/.exec(
+          line,
+        );
       if (m) {
         section = (m[1] ?? m[2] ?? m[3] ?? "").trim();
-        if (section && !providers.has(section)) {
-          providers.set(section, { name: null, baseUrl: null, envKey: null, hasInlineToken: false });
+        if (section) {
+          ensureProvider(section);
+          if (m[4] === "http_headers") subSection = "headers";
+          else if (m[4] === "env_http_headers") subSection = "env_headers";
         }
       } else {
         section = "__other__";
       }
       continue;
     }
-    const kv = /^([A-Za-z0-9_.-]+)\s*=\s*(.+)$/.exec(line);
-    if (!kv?.[1] || !kv[2]) continue;
-    const key = kv[1];
-    const val = unquoteScalar(kv[2]);
+    const kv = /^(?:"([^"]+)"|'([^']+)'|([A-Za-z0-9_.-]+))\s*=\s*(.+)$/.exec(line);
+    if (!kv) continue;
+    const key = (kv[1] ?? kv[2] ?? kv[3] ?? "").trim();
+    const rawVal = (kv[4] ?? "").trim();
+    if (!key || !rawVal) continue;
+    const val = unquoteScalar(rawVal);
     if (section === null) {
       if (key === "model_provider" && val) topModelProvider = val;
       if (key === "openai_base_url" && /^https?:\/\//i.test(val)) topBaseUrl = val;
     } else if (section !== "__other__") {
       const entry = providers.get(section);
       if (!entry) continue;
+      if (subSection === "headers") {
+        if (/^(?:authorization|x-api-key|api-key)$/i.test(key) && isMeaningfulGatewaySecret(val)) {
+          entry.hasAuthHeader = true;
+        }
+        continue;
+      }
+      if (subSection === "env_headers") {
+        if (/^(?:authorization|x-api-key|api-key)$/i.test(key) && val && isMeaningfulGatewaySecret(env[val])) {
+          entry.hasAuthHeader = true;
+        }
+        continue;
+      }
       if (key === "name" && val) entry.name = val;
       if (key === "base_url" && /^https?:\/\//i.test(val)) entry.baseUrl = val;
       if (key === "env_key" && val) entry.envKey = val;
+      if (key === "bearer_token_env_var" && val) entry.bearerEnvVar = val;
       if ((key === "experimental_bearer_token" || key === "api_key") && isMeaningfulGatewaySecret(val)) {
         entry.hasInlineToken = true;
+      }
+      if (key === "http_headers" && rawVal.startsWith("{")) {
+        if (/(?:authorization|x-api-key|api-key)\s*["']?\s*=\s*["'][^"']{3,}["']/i.test(rawVal)) {
+          entry.hasAuthHeader = true;
+        }
+      }
+      if (key === "env_http_headers" && rawVal.startsWith("{")) {
+        const refMatch = /(?:authorization|x-api-key|api-key)\s*["']?\s*=\s*["']([A-Za-z_][A-Za-z0-9_]*)["']/i.exec(
+          rawVal,
+        );
+        if (refMatch?.[1] && isMeaningfulGatewaySecret(env[refMatch[1]])) {
+          entry.hasAuthHeader = true;
+        }
       }
     }
   }
@@ -437,13 +534,17 @@ export async function readCodexConfigGateway(env: NodeJS.ProcessEnv): Promise<Co
   const chosen = activeEntry ?? fallbackEntry;
   const baseUrl = env.OPENAI_BASE_URL?.trim() || chosen?.baseUrl || topBaseUrl || null;
   const hasEnvKey = Boolean(
-    (chosen?.envKey && isMeaningfulGatewaySecret(env[chosen.envKey])) || isMeaningfulGatewaySecret(env.OPENAI_API_KEY),
+    (chosen?.envKey && isMeaningfulGatewaySecret(env[chosen.envKey])) ||
+      (chosen?.bearerEnvVar && isMeaningfulGatewaySecret(env[chosen.bearerEnvVar])) ||
+      isMeaningfulGatewaySecret(env.OPENAI_API_KEY),
   );
   return {
     provider: chosen?.name || topModelProvider || null,
     baseUrl,
     hasEnvKey,
     hasInlineToken: Boolean(chosen?.hasInlineToken),
+    hasAuthHeader: Boolean(chosen?.hasAuthHeader),
+    isLoopback: isLoopbackUrl(baseUrl),
   };
 }
 

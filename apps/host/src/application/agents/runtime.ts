@@ -2400,8 +2400,7 @@ export class AgentRuntime {
       this.noteAuthFailure(agentId);
     }
     if (code === "auth_required") {
-      const ag = this.repo.agent(agentId);
-      if (ag && !ag.authBindingOverride) this.executors.markNeedsLoginAndRefresh(ag.executor, message);
+      this.handleRuntimeAuthRequired(agentId, message);
     }
     const recoveryAction = this.resolveRecoveryAction(agentId, code);
     active.hasErrorItem = true;
@@ -5933,8 +5932,7 @@ export class AgentRuntime {
             this.noteAuthFailure(agentId);
           }
           if (failedCode === "auth_required") {
-            const ag = this.repo.agent(agentId);
-            if (ag && !ag.authBindingOverride) this.executors.markNeedsLoginAndRefresh(ag.executor, failedCleanMsg);
+            this.handleRuntimeAuthRequired(agentId, failedCleanMsg);
           }
         }
         return;
@@ -5970,12 +5968,34 @@ export class AgentRuntime {
           this.noteAuthFailure(agentId);
         }
         if (ev.code === "auth_required") {
-          const ag = this.repo.agent(agentId);
-          if (ag && !ag.authBindingOverride) this.executors.markNeedsLoginAndRefresh(ag.executor, ev.message);
+          this.handleRuntimeAuthRequired(agentId, ev.message);
         }
         return;
       }
     }
+  }
+
+  /**
+   * Reconciles a live `auth_required` turn failure with global executor readiness without falsely
+   * locking out healthy executors:
+   * - Skips global invalidation when the turn used an agent/workspace/project-scoped credential override.
+   * - For multi-provider executors with active accounts, triggers a non-destructive re-probe instead of
+   *   wiping all models/accounts on a single unconfigured provider's 401.
+   */
+  private handleRuntimeAuthRequired(agentId: string, message: string): void {
+    const ag = this.repo.agent(agentId);
+    if (!ag || ag.authBindingOverride) return;
+    const launchAuth = this.agentHooks?.launchAuthForAgent?.(ag, null);
+    if (launchAuth?.scopedBinding) return;
+    const info = this.executors.info(ag.executor);
+    if (
+      info?.auth?.topology === "multi-provider" &&
+      (info.auth.accounts.length > 0 || info.readiness.status === "ready")
+    ) {
+      void this.executors.refreshOne(ag.executor).catch(() => {});
+      return;
+    }
+    this.executors.markNeedsLoginAndRefresh(ag.executor, message);
   }
 
   private refreshAttention(agentId: string, closedRequestId?: string) {

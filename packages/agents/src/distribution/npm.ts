@@ -259,6 +259,24 @@ export function findNpm(env: NodeJS.ProcessEnv = process.env, options: FindNpmOp
   return undefined;
 }
 
+/** Finds a `bun` executable in `env` / bundled runtimes (used as fallback when `npm` lacks staging source flags). */
+export function findBun(env: NodeJS.ProcessEnv = process.env, options: FindNpmOptions = {}): NpmTool | undefined {
+  const platform = options.platform ?? process.platform;
+  const execPath = options.execPath ?? process.execPath;
+  const pathext = platform === "win32" ? (options.pathext ?? env.PATHEXT ?? env.Pathext ?? DEFAULT_WIN32_PATHEXT) : "";
+  const execMode = platform === "win32" ? constants.R_OK : constants.X_OK;
+  const bunNames = toolCandidateNames("bun", platform, pathext);
+  for (const directory of bunSearchDirectories(env, platform, execPath)) {
+    for (const name of bunNames) {
+      const binary = join(directory, name);
+      if (accessibleFileSync(binary, execMode)) {
+        return { kind: "bun", binary, args: [] };
+      }
+    }
+  }
+  return undefined;
+}
+
 async function run(binary: string, args: string[], cwd: string, env: NodeJS.ProcessEnv, signal: AbortSignal) {
   signal.throwIfAborted();
   let spawnBinary = binary;
@@ -323,8 +341,8 @@ function integrityMatches(actual: string, expected: string): boolean {
   return a.length === b.length && timingSafeEqual(a, b);
 }
 
-/** Strictly verifies a Bun text lockfile (`bun.lock`) against the resolved official npm release. */
-export function verifyBunLockContent(rawLock: string, release: PinnedRelease): void {
+/** Strictly verifies a Bun text lockfile (`bun.lock`) against the resolved official npm release. Returns total package count. */
+export function verifyBunLockContent(rawLock: string, release: PinnedRelease): number {
   const parsedJson = JSON.parse(stripJsonComments(rawLock, { trailingCommas: true })) as unknown;
   const { packages } = bunLockfile.parse(parsedJson);
   const parsedEntries = new Map<string, { name: string; version: string; registry: string; integrity: string }>();
@@ -372,13 +390,18 @@ export function verifyBunLockContent(rawLock: string, release: PinnedRelease): v
       throw new Error(`bun lockfile disagrees with the resolved release of ${pinned.installName}`);
     }
   }
+  return parsedEntries.size;
 }
 
-async function verifyLock(project: string, release: PinnedRelease) {
+async function verifyLock(project: string, release: PinnedRelease): Promise<number> {
   const { packages } = lockfile.parse(JSON.parse(await readFile(join(project, "package-lock.json"), "utf8")));
+  let packageCount = 0;
   for (const [path, entry] of Object.entries(packages)) {
-    if (path && (!registryTarball.test(entry.resolved ?? "") || !npmIntegrity.test(entry.integrity ?? ""))) {
-      throw new Error("Agent lockfile contains an unverified npm dependency");
+    if (path) {
+      packageCount += 1;
+      if (!registryTarball.test(entry.resolved ?? "") || !npmIntegrity.test(entry.integrity ?? "")) {
+        throw new Error("Agent lockfile contains an unverified npm dependency");
+      }
     }
   }
   for (const pinned of [release.main, release.companion]) {
@@ -393,6 +416,7 @@ async function verifyLock(project: string, release: PinnedRelease) {
       throw new Error(`npm lockfile disagrees with the resolved release of ${pinned.installName}`);
     }
   }
+  return packageCount;
 }
 
 async function verifyInstalledPackageVersion(project: string, pinned: PinnedPackage): Promise<void> {
@@ -440,6 +464,7 @@ export async function stageNpmRelease(
   signal: AbortSignal,
   onVerify: () => void,
   onProgress?: (update: SoftwareProgressUpdate) => void,
+  callerEnv: NodeJS.ProcessEnv = process.env,
 ): Promise<string> {
   signal.throwIfAborted();
   const root = await realpath(stage);
@@ -470,7 +495,8 @@ export async function stageNpmRelease(
       "NODE_EXTRA_CA_CERTS",
       "SSL_CERT_FILE",
     ]) {
-      if (process.env[key]) networkEnv[key] = process.env[key];
+      const val = callerEnv[key] ?? process.env[key];
+      if (val) networkEnv[key] = val;
     }
     const env: NodeJS.ProcessEnv = {
       ...networkEnv,
@@ -479,7 +505,7 @@ export async function stageNpmRelease(
       TMPDIR: tmp,
       TEMP: tmp,
       TMP: tmp,
-      PATH: pathDirectories().join(delimiter),
+      PATH: pathDirectories(callerEnv).join(delimiter),
     };
 
     const toolKind = npm.kind ?? "npm";
@@ -515,14 +541,17 @@ export async function stageNpmRelease(
 
       await bunRun(["--lockfile-only", "--save-text-lockfile"]);
       const rawBunLock = await readFile(join(project, "bun.lock"), "utf8");
-      verifyBunLockContent(rawBunLock, release);
+      const bunPackageCount = verifyBunLockContent(rawBunLock, release);
 
       let estimatedTotalBytes: number | null = null;
       if (onProgress) {
-        const tarballUrls = [release.main.tarball, ...(release.companion ? [release.companion.tarball] : [])];
-        const sizes = await Promise.all(tarballUrls.map((url) => probeContentLength(url, signal)));
-        const sum = sizes.reduce<number>((acc, s) => acc + (typeof s === "number" && s > 0 ? s : 0), 0);
-        estimatedTotalBytes = sum > 0 ? sum : null;
+        const directCount = release.companion ? 2 : 1;
+        if (bunPackageCount <= directCount) {
+          const tarballUrls = [release.main.tarball, ...(release.companion ? [release.companion.tarball] : [])];
+          const sizes = await Promise.all(tarballUrls.map((url) => probeContentLength(url, signal)));
+          const sum = sizes.reduce<number>((acc, s) => acc + (typeof s === "number" && s > 0 ? s : 0), 0);
+          estimatedTotalBytes = sum > 0 ? sum : null;
+        }
         onProgress({
           phase: "downloading",
           downloadedBytes: 0,
@@ -531,7 +560,7 @@ export async function stageNpmRelease(
           progress: null,
         });
       }
-      const monitor = onProgress ? createNpmCacheByteMonitor(cacheDir, estimatedTotalBytes, onProgress) : null;
+      const monitor = onProgress ? createNpmCacheByteMonitor(cacheDir, estimatedTotalBytes, onProgress, "bun") : null;
       try {
         await bunRun(["--frozen-lockfile"]);
       } finally {
@@ -568,15 +597,18 @@ export async function stageNpmRelease(
       config.push(...sourceFlags.map((flag) => `--${flag}=none`));
 
       await npmRun(["install", "--package-lock-only", "--lockfile-version=3"]);
-      await verifyLock(project, release);
+      const npmPackageCount = await verifyLock(project, release);
 
       const cacheDir = join(scratch, "npm-cache");
       let estimatedTotalBytes: number | null = null;
       if (onProgress) {
-        const tarballUrls = [release.main.tarball, ...(release.companion ? [release.companion.tarball] : [])];
-        const sizes = await Promise.all(tarballUrls.map((url) => probeContentLength(url, signal)));
-        const sum = sizes.reduce<number>((acc, s) => acc + (typeof s === "number" && s > 0 ? s : 0), 0);
-        estimatedTotalBytes = sum > 0 ? sum : null;
+        const directCount = release.companion ? 2 : 1;
+        if (npmPackageCount <= directCount) {
+          const tarballUrls = [release.main.tarball, ...(release.companion ? [release.companion.tarball] : [])];
+          const sizes = await Promise.all(tarballUrls.map((url) => probeContentLength(url, signal)));
+          const sum = sizes.reduce<number>((acc, s) => acc + (typeof s === "number" && s > 0 ? s : 0), 0);
+          estimatedTotalBytes = sum > 0 ? sum : null;
+        }
         onProgress({
           phase: "downloading",
           downloadedBytes: 0,
@@ -585,7 +617,7 @@ export async function stageNpmRelease(
           progress: null,
         });
       }
-      const monitor = onProgress ? createNpmCacheByteMonitor(cacheDir, estimatedTotalBytes, onProgress) : null;
+      const monitor = onProgress ? createNpmCacheByteMonitor(cacheDir, estimatedTotalBytes, onProgress, "npm") : null;
       try {
         await npmRun(["ci"]);
       } finally {

@@ -2,13 +2,21 @@ import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promis
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { opencodeConfig } from "../acp.ts";
 import { additionalAcpAgents } from "../acp-agents.ts";
 import { redact, registerSecretRedactor } from "../internal/json.ts";
 import { formatPromptText } from "../internal/mentions.ts";
+import { readClaudeSettingsEnv, readCodexConfigGateway } from "../internal/native-gateways.ts";
 import { probeCli } from "../internal/probe.ts";
+import { findAgentBinary } from "../internal/process.ts";
 import { getNativeSyncSpec, NATIVE_SYNC_PATH_ENV_VARS, NATIVE_SYNC_SPECS } from "../native-sync-spec.ts";
 import { AGENT_MANIFESTS, getAgentManifest } from "../registry.ts";
-import { parseCliProgressLine, type SoftwareProgressUpdate } from "./progress.ts";
+import {
+  createNpmCacheByteMonitor,
+  parseCliProgressLine,
+  resolveNpmPackageDownloadBytes,
+  type SoftwareProgressUpdate,
+} from "./progress.ts";
 import { detectInstalledVersionFromPath, detectInstallProvenance, inspectNativeEnvironment } from "./provenance.ts";
 import {
   checkLatestAgentVersion,
@@ -18,7 +26,7 @@ import {
   resolveSoftwareCapabilities,
   strategyLabel,
 } from "./recipes.ts";
-import { resolveInstallerShell, resolveStreamingSpawn, runNativeUpdate } from "./runner.ts";
+import { resolveInstallerShell, resolveStreamingSpawn, runNativeInstall, runNativeUpdate } from "./runner.ts";
 
 const tempDirs: string[] = [];
 afterEach(async () => {
@@ -791,5 +799,251 @@ exec sleep 30
     } finally {
       fetchSpy.mockRestore();
     }
+  }, 15_000);
+
+  it("validates corrected agent recipes, expanded user-bin discovery, and Homebrew version-check fallback", async () => {
+    expect(getAgentManifest("kiro")?.installer).toMatchObject({
+      homebrewCask: "kiro-cli",
+      unixScriptUrl: "https://cli.kiro.dev/install",
+    });
+    expect(getAgentManifest("kiro")?.installer?.homebrewFormula).toBeUndefined();
+    expect(getAgentManifest("kiro")?.installer?.npmPackage).toBeUndefined();
+
+    expect(getAgentManifest("codebuddy")?.installer).toMatchObject({
+      npmPackage: "@tencent-ai/codebuddy-code",
+      selfUpdateArgs: ["update"],
+      preferredStrategies: ["npm_global"],
+    });
+    expect(getAgentManifest("codebuddy")?.installer?.unixScriptUrl).toBeUndefined();
+
+    expect(getAgentManifest("goose")?.installer?.windowsPsUrl).toBe(
+      "https://raw.githubusercontent.com/aaif-goose/goose/main/download_cli.ps1",
+    );
+    expect(getAgentManifest("omp")?.installer).toMatchObject({
+      npmPackage: "@oh-my-pi/pi-coding-agent",
+      unixScriptUrl: "https://omp.sh/install",
+      windowsPsUrl: "https://omp.sh/install.ps1",
+    });
+    expect(getAgentManifest("hermes")?.installer?.uninstallArgs).toEqual(["uninstall"]);
+    expect(getAgentManifest("qoder")?.installer?.unixScriptUrl).toBe("https://qoder.com/install");
+
+    // Expanded user-bin discovery catches ~/.npm-global/bin, ~/.kiro/bin, ~/.kimi/bin, and PNPM_HOME
+    const home = await makeTempDir();
+    const kiroBin = join(home, ".kiro", "bin", "kiro-cli");
+    const npmGlobalBin = join(home, ".npm-global", "bin", "codebuddy");
+    const pnpmHome = join(home, "custom-pnpm");
+    const ompBin = join(pnpmHome, "omp");
+    await mkdir(join(home, ".kiro", "bin"), { recursive: true });
+    await mkdir(join(home, ".npm-global", "bin"), { recursive: true });
+    await mkdir(pnpmHome, { recursive: true });
+    await writeFile(kiroBin, "#!/bin/sh\necho 3.10.2\n", { mode: 0o755 });
+    await writeFile(npmGlobalBin, "#!/bin/sh\necho 2.191.1\n", { mode: 0o755 });
+    await writeFile(ompBin, "#!/bin/sh\necho 19.6.1\n", { mode: 0o755 });
+    findAgentBinary.invalidateCache();
+
+    expect((await findAgentBinary("kiro", "kiro-cli", { HOME: home, PATH: "" }))?.path).toBe(kiroBin);
+    expect((await findAgentBinary("codebuddy", "codebuddy", { HOME: home, PATH: "" }))?.path).toBe(npmGlobalBin);
+    expect((await findAgentBinary("omp", "omp", { HOME: home, PATH: "", PNPM_HOME: pnpmHome }))?.path).toBe(ompBin);
+
+    // Homebrew API version-check fallback works for cask-only agents like Kiro
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      if (String(input) === "https://formulae.brew.sh/api/cask/kiro-cli.json") {
+        return new Response(JSON.stringify({ version: "3.10.2" }), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        });
+      }
+      return new Response(null, { status: 404 });
+    });
+    try {
+      expect(await checkLatestAgentVersion("kiro", { env: {} })).toBe("3.10.2");
+    } finally {
+      fetchSpy.mockRestore();
+    }
+  }, 15_000);
+
+  it("never inflates totalBytes during npm/bun cache monitoring and omits bogus totals for packages with dependencies", async () => {
+    // 1. Package with transitive dependencies returns null total estimate instead of tiny top-level tarball size
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const url = String(input);
+      if (url.includes("pi-coding-agent")) {
+        return new Response(
+          JSON.stringify({
+            dist: { tarball: "https://registry.npmjs.org/@earendil-works/pi-coding-agent/-/pi-1.0.0.tgz" },
+            dependencies: { chalk: "^5.0.0" },
+          }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        );
+      }
+      return new Response(null, { status: 404 });
+    });
+    try {
+      const bytes = await resolveNpmPackageDownloadBytes(
+        "@earendil-works/pi-coding-agent",
+        "1.0.0",
+        {},
+        AbortSignal.timeout(5_000),
+      );
+      expect(bytes).toBeNull();
+    } finally {
+      fetchSpy.mockRestore();
+    }
+
+    // 2. npm cache monitor drops totalBytes/progress to null (instead of growing totalBytes!) when actual bytes > 1.08x estimate
+    const cacheDir = await makeTempDir();
+    const contentDir = join(cacheDir, "_cacache", "content-v2");
+    await mkdir(contentDir, { recursive: true });
+    const updates: SoftwareProgressUpdate[] = [];
+    const monitor = createNpmCacheByteMonitor(cacheDir, 1_000, (u) => updates.push(u), "npm");
+    try {
+      await writeFile(join(contentDir, "part1"), Buffer.alloc(600));
+      await vi.waitFor(() => expect(updates.length).toBeGreaterThanOrEqual(1), { timeout: 2_000 });
+      expect(updates[updates.length - 1]).toMatchObject({ downloadedBytes: 600, totalBytes: 1_000, progress: 60 });
+
+      await writeFile(join(contentDir, "part2"), Buffer.alloc(2_000));
+      await vi.waitFor(() => expect(updates.some((u) => (u.downloadedBytes ?? 0) >= 2_600)).toBe(true), {
+        timeout: 2_000,
+      });
+      const latest = updates[updates.length - 1]!;
+      expect(latest.downloadedBytes).toBe(2_600);
+      expect(latest.totalBytes).toBeNull();
+      expect(latest.progress).toBeNull();
+    } finally {
+      monitor.stop();
+    }
+
+    // 3. Bun cache monitor scans cacheDir directly
+    const bunCache = await makeTempDir();
+    const bunUpdates: SoftwareProgressUpdate[] = [];
+    const bunMonitor = createNpmCacheByteMonitor(bunCache, null, (u) => bunUpdates.push(u), "bun");
+    try {
+      await writeFile(join(bunCache, "pkg.tgz"), Buffer.alloc(4_096));
+      await vi.waitFor(() => expect(bunUpdates.some((u) => (u.downloadedBytes ?? 0) >= 4_096)).toBe(true), {
+        timeout: 2_000,
+      });
+      expect(bunUpdates[bunUpdates.length - 1]?.totalBytes).toBeNull();
+    } finally {
+      bunMonitor.stop();
+    }
+  });
+
+  it("falls back to user-local npm prefix on EACCES and to pnpm when npm fails", async () => {
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response(null, { status: 404 }));
+    try {
+      const dir = await makeTempDir();
+      const binDir = join(dir, "bin");
+      const logFile = join(dir, "calls.log");
+      await mkdir(binDir, { recursive: true });
+
+      // Fake npm that rejects global install without --prefix with EACCES, and succeeds when --prefix is supplied
+      await writeFile(
+        join(binDir, "npm"),
+        `#!/bin/sh\necho "npm:$*" >> "${logFile}"\ncase "$*" in\n  *"--prefix"*) exit 0 ;;\n  *) echo "npm ERR! Error: EACCES: permission denied" >&2; exit 1 ;;\nesac\n`,
+        { mode: 0o755 },
+      );
+      findAgentBinary.invalidateCache();
+      await runNativeInstall("cline", "npm_global", {
+        env: { PATH: binDir, HOME: dir },
+        signal: AbortSignal.timeout(10_000),
+      });
+      const calls = (await readFile(logFile, "utf8")).trim().split("\n");
+      expect(calls.length).toBe(2);
+      expect(calls[1]).toContain(`--prefix ${join(dir, ".local")}`);
+
+      // Fake npm that always fails + fake pnpm that succeeds -> automatic fallback to pnpm
+      const dir2 = await makeTempDir();
+      const binDir2 = join(dir2, "bin");
+      const logFile2 = join(dir2, "calls.log");
+      await mkdir(binDir2, { recursive: true });
+      await writeFile(join(binDir2, "npm"), `#!/bin/sh\necho "npm:$*" >> "${logFile2}"\nexit 1\n`, { mode: 0o755 });
+      await writeFile(join(binDir2, "pnpm"), `#!/bin/sh\necho "pnpm:$*" >> "${logFile2}"\nexit 0\n`, { mode: 0o755 });
+      findAgentBinary.invalidateCache();
+      await runNativeInstall("cline", "npm_global", {
+        env: { PATH: binDir2, HOME: dir2 },
+        signal: AbortSignal.timeout(10_000),
+      });
+      const calls2 = (await readFile(logFile2, "utf8")).trim().split("\n");
+      expect(calls2.some((c) => c.startsWith("npm:"))).toBe(true);
+      expect(calls2.some((c) => c.startsWith("pnpm:add -g cline"))).toBe(true);
+    } finally {
+      fetchSpy.mockRestore();
+    }
+  }, 15_000);
+
+  it("eliminates false needs-login across refreshable OAuth, JSONC configs, gh CLI, apiKeyHelper, and gateway headers", async () => {
+    const home = await makeTempDir();
+    const env = { HOME: home };
+
+    // 1. Grok Build: expired access_token WITH refresh_token stays ready (not false needs-login)
+    const probeGrok = additionalAcpAgents.find((a) => a.id === "grok")!.probeLogin!;
+    await mkdir(join(home, ".grok"), { recursive: true });
+    await writeFile(
+      join(home, ".grok", "auth.json"),
+      JSON.stringify({
+        "https://accounts.x.ai": {
+          access_token: "tok-old",
+          refresh_token: "ref-valid",
+          expires_at: Math.floor(Date.now() / 1000) - 3600,
+          email: "dev@example.com",
+        },
+      }),
+    );
+    expect((await probeGrok("grok", env)).state).toBe("ready");
+
+    // 2. Copilot: ~/.config/gh/hosts.yml authenticates without plaintext ~/.copilot/hosts.json
+    const probeCopilot = additionalAcpAgents.find((a) => a.id === "copilot")!.probeLogin!;
+    await mkdir(join(home, ".config", "gh"), { recursive: true });
+    await writeFile(
+      join(home, ".config", "gh", "hosts.yml"),
+      "github.com:\n    user: octocat\n    git_protocol: https\n",
+    );
+    expect((await probeCopilot("copilot", env)).state).toBe("ready");
+
+    // 3. Kimi: config.toml referencing `api_key_env` reports ready when env var is present
+    const probeKimi = additionalAcpAgents.find((a) => a.id === "kimi")!.probeLogin!;
+    await mkdir(join(home, ".kimi-code"), { recursive: true });
+    await writeFile(
+      join(home, ".kimi-code", "config.toml"),
+      '[providers.custom]\nbase_url = "https://api.example.com/v1"\napi_key_env = "CUSTOM_KIMI_KEY"\n',
+    );
+    expect((await probeKimi("kimi", { HOME: home, CUSTOM_KIMI_KEY: "sk-kimi-live" })).state).toBe("ready");
+
+    // 4. OpenCode: `opencode.jsonc` with comments reports ready
+    await mkdir(join(home, ".config", "opencode"), { recursive: true });
+    await writeFile(
+      join(home, ".config", "opencode", "opencode.jsonc"),
+      '// Custom gateway\n{\n  "model": "magpie/claude",\n  "provider": { "magpie": { "options": { "baseURL": "http://127.0.0.1:3425/v1" } } },\n}\n',
+    );
+    expect((await opencodeConfig.probeLogin!("opencode", env)).state).toBe("ready");
+
+    // 5. Claude settings.json apiKeyHelper & Codex bearer_token_env_var / http_headers
+    await mkdir(join(home, ".claude"), { recursive: true });
+    await writeFile(join(home, ".claude", "settings.json"), JSON.stringify({ apiKeyHelper: "/usr/local/bin/get-key" }));
+    const claudeGw = await readClaudeSettingsEnv(env);
+    expect(claudeGw.hasApiKeyHelper).toBe(true);
+
+    await mkdir(join(home, ".codex"), { recursive: true });
+    await writeFile(
+      join(home, ".codex", "config.toml"),
+      'model_provider = "local"\n[model_providers.local]\nbase_url = "http://127.0.0.1:11434/v1"\nbearer_token_env_var = "LOCAL_TOK"\n',
+    );
+    const codexGw = await readCodexConfigGateway({ HOME: home, LOCAL_TOK: "tok-123" });
+    expect(codexGw.hasEnvKey).toBe(true);
+    expect(codexGw.isLoopback).toBe(true);
+
+    // 6. DeepSeek Harness profiles/acp/settings.yaml + OMP models.json + Hermes ~/.config/hermes
+    const probeDsh = additionalAcpAgents.find((a) => a.id === "deepseek-harness")!.probeLogin!;
+    await mkdir(join(home, ".dsh", "profiles", "acp"), { recursive: true });
+    await writeFile(
+      join(home, ".dsh", "profiles", "acp", "settings.yaml"),
+      "providers:\n  deepseek:\n    apiKey: dsh-test-0000\n",
+    );
+    expect((await probeDsh("dsh", env)).state).toBe("ready");
+
+    const probeOmp = additionalAcpAgents.find((a) => a.id === "omp")!.probeLogin!;
+    expect((await probeOmp("omp", { HOME: home, DEEPSEEK_API_KEY: "sk-ds-live" })).state).toBe("ready");
+
+    const probeHermes = additionalAcpAgents.find((a) => a.id === "hermes")!.probeLogin!;
+    expect((await probeHermes("hermes", { HOME: home, XAI_API_KEY: "xai-live-key" })).state).toBe("ready");
   });
 });

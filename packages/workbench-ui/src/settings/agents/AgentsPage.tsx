@@ -33,7 +33,7 @@ import { CommandLine, HostPicker, PageHead } from "../controls.tsx";
 import { StepUpInlinePanel } from "../host/StepUpInlinePanel.tsx";
 import { AcpRegistrySheet } from "./AcpRegistrySheet.tsx";
 import { AgentActionPill, freshManagedVersion } from "./AgentActionPill.tsx";
-import { AgentSoftwareMeta, AgentTransferProgress } from "./AgentSoftware.tsx";
+import { AgentSoftwareMeta, AgentTransferInline } from "./AgentSoftware.tsx";
 import { openAuthWizard } from "./AuthWizard.tsx";
 import { openCustomAcpWizard } from "./CustomAcpWizard.tsx";
 import { statusChip } from "./readiness.ts";
@@ -706,8 +706,18 @@ export function AgentsPage({
                   <span className={`set-status ${chip[1]}`}>{chip[0]}</span>
                 ) : null}
               </span>
-              <span className="set-sub ag-row-sub" role="status">
-                {installed ? status ? <AgentSoftwareMeta status={status} fallback={meta} /> : meta : availableSub}
+              <span className="set-sub ag-row-sub" role="status" aria-live="polite">
+                {isWorking && status ? (
+                  <AgentTransferInline status={status} />
+                ) : installed ? (
+                  status ? (
+                    <AgentSoftwareMeta status={status} fallback={meta} />
+                  ) : (
+                    meta
+                  )
+                ) : (
+                  availableSub
+                )}
               </span>
             </span>
           </button>
@@ -731,9 +741,8 @@ export function AgentsPage({
             </span>
           </div>
         </div>
-        {isWorking || error || showInlineAlert ? (
+        {error || showInlineAlert ? (
           <div className="eb">
-            {isWorking && status ? <AgentTransferProgress status={status} /> : null}
             {error ? (
               <div className="set-error" role="alert">
                 <Icon name="info" cls="sm" />
@@ -844,6 +853,10 @@ export function AgentsPage({
     })();
     const authedProviders = new Set((e.auth?.accounts ?? []).map((a) => a.provider.toLowerCase()));
 
+    const isSheetWorking = Boolean(
+      status && (softwareBusy(status) || status.phase === "queued_until_idle") && status.operation !== "check",
+    );
+
     return (
       <>
         <div className="set-sheet-backdrop" aria-hidden="true" onClick={closeSheet} />
@@ -859,9 +872,17 @@ export function AgentsPage({
                   {chip ? <span className={`set-status ${chip[1]}`}>{chip[0]}</span> : null}
                   {prov ? <span className="ag-prov-badge">{prov}</span> : null}
                 </div>
-                <span className="set-sub">
-                  {e.manifest?.tagline ??
-                    (status ? <AgentSoftwareMeta status={status} showSource={!prov} fallback={meta} /> : meta)}
+                <span
+                  className="set-sub"
+                  role={isSheetWorking ? "status" : undefined}
+                  aria-live={isSheetWorking ? "polite" : undefined}
+                >
+                  {isSheetWorking && status ? (
+                    <AgentTransferInline status={status} />
+                  ) : (
+                    (e.manifest?.tagline ??
+                    (status ? <AgentSoftwareMeta status={status} showSource={!prov} fallback={meta} /> : meta))
+                  )}
                 </span>
               </div>
             </div>
@@ -928,14 +949,6 @@ export function AgentsPage({
                 </b>
               </div>
             </div>
-
-            {status &&
-            (softwareBusy(status) || status.phase === "queued_until_idle") &&
-            status.operation !== "check" ? (
-              <div style={{ marginBottom: 14 }}>
-                <AgentTransferProgress status={status} />
-              </div>
-            ) : null}
 
             {showAlert ? (
               <div className={`set-note${noteKind ? ` ${noteKind}` : ""}`}>
