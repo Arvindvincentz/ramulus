@@ -600,6 +600,14 @@ export const TerminalBuffer = z.object({
 });
 export type TerminalBuffer = z.infer<typeof TerminalBuffer>;
 
+export const TerminalStreamTicket = z.object({
+  ticket: z.string(),
+  expiresAt: z.number(),
+  wsPath: z.string(),
+  writable: z.boolean().optional(),
+});
+export type TerminalStreamTicket = z.infer<typeof TerminalStreamTicket>;
+
 /** One-time browser pairing code; open `/pair#<code>` on the Host's address. */
 export const PairCode = z.object({ code: z.string(), expiresAt: z.number() });
 export type PairCode = z.infer<typeof PairCode>;
@@ -754,6 +762,8 @@ export const Routes = {
   terminal: (terminalId: string) => `/api/terminals/${encodeURIComponent(terminalId)}`, // GET / PATCH / DELETE
   terminalBuffer: (terminalId: string) => `/api/terminals/${encodeURIComponent(terminalId)}/buffer`, // GET ?tailLines=&stripAnsi=&since=
   terminalStream: (terminalId: string) => `/api/terminals/${encodeURIComponent(terminalId)}/stream`, // SSE ?since=
+  terminalStreamTicket: (terminalId: string) => `/api/terminals/${encodeURIComponent(terminalId)}/stream-ticket`, // POST -> single-use WS ticket
+  terminalWs: (terminalId: string) => `/api/terminals/${encodeURIComponent(terminalId)}/ws`, // WS ?since=
   terminalInput: (terminalId: string) => `/api/terminals/${encodeURIComponent(terminalId)}/input`, // POST {data}
   terminalResize: (terminalId: string) => `/api/terminals/${encodeURIComponent(terminalId)}/resize`, // POST {cols,rows}
   terminalRestart: (terminalId: string) => `/api/terminals/${encodeURIComponent(terminalId)}/restart`, // POST

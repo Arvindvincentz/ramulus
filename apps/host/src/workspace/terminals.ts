@@ -15,6 +15,8 @@ const MAX_TERMINALS = 32;
 const ESC_LOOKBACK = 128;
 const OSC_TAIL_LIMIT = 512;
 const METADATA_DEBOUNCE_MS = 200;
+const OUTPUT_COALESCE_MS = 4;
+const OUTPUT_COALESCE_MAX_CHARS = 16 * 1024;
 export const EXITED_TERMINAL_TTL_MS = 15 * 60_000;
 
 export class TerminalUnavailableError extends Error {}
@@ -290,6 +292,12 @@ interface Term {
   exited: Promise<void>;
   oscTail: string;
   metaTimer: NodeJS.Timeout | null;
+  pendingOutput: string[];
+  pendingOutputLen: number;
+  flushTimer: NodeJS.Timeout | null;
+  lastEmitAt: number;
+  backpressureTokens: Set<symbol>;
+  paused: boolean;
   disposePty: (() => void) | null;
 }
 
@@ -359,7 +367,78 @@ export class Terminals {
     term.metaTimer.unref?.();
   }
 
+  private flushPendingOutput(term: Term): void {
+    if (term.flushTimer) {
+      clearTimeout(term.flushTimer);
+      term.flushTimer = null;
+    }
+    if (term.pendingOutputLen === 0) return;
+    const data = term.pendingOutput.length === 1 ? (term.pendingOutput[0] ?? "") : term.pendingOutput.join("");
+    term.pendingOutput.length = 0;
+    term.pendingOutputLen = 0;
+    if (!data) return;
+    term.scrollback.append(data);
+    const cursor = term.scrollback.cursor;
+    const now = this.now();
+    term.lastEmitAt = now;
+    term.info.lastActivityAt = now;
+    term.info.cursor = cursor;
+    this.scanOscMetadata(term, data);
+    for (const l of term.listeners) l({ type: "data", data, cursor });
+  }
+
+  private clearPendingOutput(term: Term): void {
+    if (term.flushTimer) {
+      clearTimeout(term.flushTimer);
+      term.flushTimer = null;
+    }
+    term.pendingOutput.length = 0;
+    term.pendingOutputLen = 0;
+  }
+
+  private clearBackpressure(term: Term): void {
+    term.backpressureTokens.clear();
+    if (term.paused) {
+      term.paused = false;
+      try {
+        if (term.pty && typeof term.pty.resume === "function") term.pty.resume();
+      } catch {
+        // Ignore resume errors on already-closing PTY.
+      }
+    }
+  }
+
+  /** Reference-counted flow control so slow subscribers pause the underlying PTY without dropping output. */
+  setBackpressure(id: string, token: symbol, paused: boolean): void {
+    const term = this.terms.get(id);
+    if (!term || !term.pty) return;
+    if (paused) {
+      term.backpressureTokens.add(token);
+      if (!term.paused && typeof term.pty.pause === "function") {
+        term.paused = true;
+        try {
+          term.pty.pause();
+        } catch {
+          term.paused = false;
+        }
+      }
+      return;
+    }
+    if (!term.backpressureTokens.delete(token)) return;
+    if (term.backpressureTokens.size === 0 && term.paused) {
+      term.paused = false;
+      if (typeof term.pty.resume === "function") {
+        try {
+          term.pty.resume();
+        } catch {
+          // Ignore resume errors on exiting PTY.
+        }
+      }
+    }
+  }
+
   private snapshotInfo(term: Term): TerminalInfo {
+    this.flushPendingOutput(term);
     return {
       ...term.info,
       cursor: term.scrollback.cursor,
@@ -450,11 +529,25 @@ export class Terminals {
       onExit = resolve;
     });
     const output = pty.onData((data) => {
-      term.scrollback.append(data);
-      const cursor = term.scrollback.cursor;
-      term.info = { ...term.info, lastActivityAt: this.now(), cursor };
-      this.scanOscMetadata(term, data);
-      for (const l of term.listeners) l({ type: "data", data, cursor });
+      if (!data) return;
+      term.pendingOutput.push(data);
+      term.pendingOutputLen += data.length;
+      const now = this.now();
+      // Leading-edge immediate emit keeps interactive keystroke echo at 0ms extra delay,
+      // while coalescing rapid TUI / stdout bursts into <= 4ms or 16 KiB batches.
+      const quiet = term.flushTimer === null && now - term.lastEmitAt >= OUTPUT_COALESCE_MS;
+      if (quiet || term.pendingOutputLen >= OUTPUT_COALESCE_MAX_CHARS) {
+        this.flushPendingOutput(term);
+        return;
+      }
+      if (!term.flushTimer) {
+        term.flushTimer = setTimeout(() => {
+          term.flushTimer = null;
+          if (this.terms.get(term.info.id) !== term) return;
+          this.flushPendingOutput(term);
+        }, OUTPUT_COALESCE_MS);
+        term.flushTimer.unref?.();
+      }
     });
     const exit = pty.onExit(({ exitCode }) => {
       if (term.pty !== pty) {
@@ -463,6 +556,8 @@ export class Terminals {
         onExit();
         return;
       }
+      this.flushPendingOutput(term);
+      this.clearBackpressure(term);
       const exitTs = this.now();
       term.info = {
         ...term.info,
@@ -572,6 +667,12 @@ export class Terminals {
       exited: Promise.resolve(),
       oscTail: "",
       metaTimer: null,
+      pendingOutput: [],
+      pendingOutputLen: 0,
+      flushTimer: null,
+      lastEmitAt: 0,
+      backpressureTokens: new Set(),
+      paused: false,
       disposePty: null,
     };
     if (recyclable) {
@@ -642,6 +743,8 @@ export class Terminals {
         // Ignore kill error on already-exited PTY.
       }
     }
+    this.clearPendingOutput(term);
+    this.clearBackpressure(term);
     term.scrollback.reset();
     const cols = options.cols ?? term.info.cols ?? 120;
     const rows = options.rows ?? term.info.rows ?? 32;
@@ -673,6 +776,7 @@ export class Terminals {
   ): TerminalBuffer | null {
     const term = this.terms.get(id);
     if (!term) return null;
+    this.flushPendingOutput(term);
     let text = options.since !== undefined ? term.scrollback.sliceSince(options.since) : term.buffer;
     if (options.stripAnsi) {
       text = stripAnsiOutput(text);
@@ -702,6 +806,7 @@ export class Terminals {
   attach(id: string, l: Listener, options: { since?: number } = {}): () => void {
     const t = this.terms.get(id);
     if (!t) throw new Error("terminal not found");
+    this.flushPendingOutput(t);
     const cursor = t.scrollback.cursor;
     const replay = options.since !== undefined ? t.scrollback.sliceSince(options.since) : t.buffer;
     if (replay) l({ type: "data", data: replay, cursor });
@@ -715,15 +820,16 @@ export class Terminals {
     const pty = term?.pty;
     if (!pty) return false;
     pty.write(data);
-    term.info = { ...term.info, lastActivityAt: this.now() };
+    term.info.lastActivityAt = this.now();
     return true;
   }
 
   resize(id: string, cols: number, rows: number): boolean {
     const term = this.terms.get(id);
     if (!term) return false;
-    const c = Math.max(2, cols);
-    const r = Math.max(2, rows);
+    const c = Math.max(2, Math.min(1000, Math.round(cols)));
+    const r = Math.max(1, Math.min(1000, Math.round(rows)));
+    if (term.info.cols === c && term.info.rows === r) return true;
     term.pty?.resize(c, r);
     term.info = { ...term.info, cols: c, rows: r };
     return true;
@@ -736,6 +842,8 @@ export class Terminals {
       clearTimeout(t.metaTimer);
       t.metaTimer = null;
     }
+    this.clearPendingOutput(t);
+    this.clearBackpressure(t);
     if (t.pty) {
       this.closing.add(t);
       try {

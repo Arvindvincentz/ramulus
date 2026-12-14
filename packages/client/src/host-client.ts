@@ -268,6 +268,7 @@ import {
   type TailscaleServeEnableInput,
   TerminalBuffer,
   TerminalInfo,
+  TerminalStreamTicket,
   ToolOutputChunk,
   TurnCheckpoint,
   type UpdateDeviceGrant,
@@ -311,6 +312,12 @@ import {
 import type { CacheScope, MediaFetchScheduler, MediaPriority } from "./local-cache.ts";
 import { readSse } from "./sse.ts";
 import { createTerminalInputQueue } from "./terminal-input.ts";
+import {
+  connectTerminalSession,
+  type TerminalConnection,
+  type TerminalConnectionCallbacks,
+  type TerminalConnectionOptions,
+} from "./terminal-socket.ts";
 
 export interface HostClientOptions {
   /** Host origin, e.g. "http://127.0.0.1:4317". Empty string means same origin (Web/H5 served by the Host). */
@@ -1661,6 +1668,12 @@ export interface HostClient {
   closeTerminal(terminalId: string): Promise<void>;
   terminalInput(terminalId: string, data: string): Promise<void>;
   terminalResize(terminalId: string, size: { cols: number; rows: number }): Promise<void>;
+  createTerminalStreamTicket?(terminalId: string, signal?: AbortSignal): Promise<TerminalStreamTicket>;
+  connectTerminal?(
+    terminalId: string,
+    callbacks: TerminalConnectionCallbacks,
+    options?: TerminalConnectionOptions,
+  ): TerminalConnection;
   streamTerminal(
     terminalId: string,
     signal: AbortSignal,
@@ -1735,7 +1748,6 @@ const BackupScheduleRunResultResponse = z.union([
   BackupScheduleRunResult,
 ]);
 const AccountActionResponse = z.object({ ok: z.boolean(), executor: ExecutorInfo.optional() });
-const TerminalData = z.string();
 const TerminalExit = z.number().int().nullable();
 type AccessInit = RequestInit & {
   operator?: boolean;
@@ -2474,11 +2486,12 @@ export function createHostClient(options: HostClientOptions): HostClient {
   const remoteClient = isRemoteHostOrigin(options, base);
   const terminalInput = createTerminalInputQueue(
     async (id, data) => {
-      await request(Routes.terminalInput(id), {
+      const res = await request(Routes.terminalInput(id), {
         method: "POST",
         body: JSON.stringify({ data }),
         signal: AbortSignal.timeout(15_000),
       });
+      void res.body?.cancel().catch(() => {});
     },
     { coalesceMs: options.terminalInputCoalesceMs ?? (remoteClient ? 16 : 0) },
   );
@@ -5131,11 +5144,73 @@ export function createHostClient(options: HostClientOptions): HostClient {
         signal: signal ?? null,
       }),
     async closeTerminal(id) {
-      await request(Routes.terminal(id), { method: "DELETE" });
+      const res = await request(Routes.terminal(id), { method: "DELETE" });
+      void res.body?.cancel().catch(() => {});
     },
     terminalInput,
     async terminalResize(id, size) {
-      await request(Routes.terminalResize(id), { method: "POST", body: JSON.stringify(size) });
+      const res = await request(Routes.terminalResize(id), { method: "POST", body: JSON.stringify(size) });
+      void res.body?.cancel().catch(() => {});
+    },
+    createTerminalStreamTicket: (id, signal) =>
+      json(TerminalStreamTicket, Routes.terminalStreamTicket(id), {
+        method: "POST",
+        body: "{}",
+        signal: signal ?? null,
+      }),
+    connectTerminal(id, callbacks, connOpts) {
+      const issueTicket = (termId: string, signal?: AbortSignal) =>
+        json(TerminalStreamTicket, Routes.terminalStreamTicket(termId), {
+          method: "POST",
+          body: "{}",
+          signal: signal ?? null,
+        });
+      const httpResize = async (termId: string, size: { cols: number; rows: number }) => {
+        const res = await request(Routes.terminalResize(termId), { method: "POST", body: JSON.stringify(size) });
+        void res.body?.cancel().catch(() => {});
+      };
+      const sseStream = async function* (
+        termId: string,
+        signal: AbortSignal,
+        opts?: { since?: number; onOpen?: () => void },
+      ): AsyncGenerator<TerminalStreamMessage> {
+        const qs = new URLSearchParams();
+        if (opts?.since != null) qs.set("since", String(opts.since));
+        const suffix = qs.size ? `?${qs.toString()}` : "";
+        const response = await openStream(`${Routes.terminalStream(termId)}${suffix}`, signal);
+        if (!signal.aborted) opts?.onOpen?.();
+        for await (const m of readSse(response, signal, {
+          readTimeoutMs: options.getRouteKind?.() === "relay" ? RELAY_SSE_ACTIVITY_TIMEOUT_MS : SSE_ACTIVITY_TIMEOUT_MS,
+        })) {
+          if (m.event === "data") {
+            const parsedCursor = m.id ? Number.parseInt(m.id, 10) : NaN;
+            const parsed = JSON.parse(m.data);
+            if (typeof parsed !== "string") throw new Error("Invalid terminal stream data");
+            yield {
+              type: "data",
+              data: parsed,
+              ...(Number.isFinite(parsedCursor) ? { cursor: parsedCursor } : {}),
+            };
+          } else if (m.event === "exit") {
+            yield { type: "exit", exitCode: TerminalExit.parse(JSON.parse(m.data)) };
+          }
+        }
+      };
+      return connectTerminalSession(
+        id,
+        callbacks,
+        {
+          getBaseUrl: () => base,
+          ...(options.getDirectBaseUrl ? { getDirectBaseUrl: options.getDirectBaseUrl } : {}),
+          ...(options.getRouteKind ? { getRouteKind: options.getRouteKind } : {}),
+          ...(options.onRouteChange ? { onRouteChange: options.onRouteChange } : {}),
+          issueTicket,
+          sseStream,
+          httpInput: terminalInput,
+          httpResize,
+        },
+        connOpts,
+      );
     },
     async *streamTerminal(id, signal, opts) {
       const qs = new URLSearchParams();
@@ -5148,9 +5223,11 @@ export function createHostClient(options: HostClientOptions): HostClient {
       })) {
         if (m.event === "data") {
           const parsedCursor = m.id ? Number.parseInt(m.id, 10) : NaN;
+          const parsed = JSON.parse(m.data);
+          if (typeof parsed !== "string") throw new Error("Invalid terminal stream data");
           yield {
             type: "data",
-            data: TerminalData.parse(JSON.parse(m.data)),
+            data: parsed,
             ...(Number.isFinite(parsedCursor) ? { cursor: parsedCursor } : {}),
           };
         } else if (m.event === "exit") {

@@ -107,7 +107,7 @@ The file reader accepts an abort signal for text and binary previews. The previe
 
 Queued follow-ups project from conversation items over HTTP and SSE. Entry revisions keep a replayed event from overwriting a newer edit, position or admission obtained in a conversation read.
 
-The terminal input transport batches pending keystrokes and sends one request at a time per terminal on a client. A failed write rejects the queued inputs so the operator can check the terminal before entering more text.
+Interactive terminal sessions prefer a ticket-authenticated full-duplex binary WebSocket (`POST /api/terminals/:id/stream-ticket` -> `/api/terminals/:id/ws`, subprotocol `ramulus-terminal-v1`) on direct loopback, LAN and Tailscale routes, carrying raw UTF-8 PTY output, input, resize, keepalive and credit ACK flow-control frames without consuming HTTP/1.1 connection pool slots; Relay and legacy Hosts fall back seamlessly to SSE + serialized HTTP input batches (`terminalInput`, rejecting queued inputs on fatal write failure).
 
 Changes are projected as `HostState.changesByWorkspace`. The Host store deduplicates requests per Workspace and retains up to 16 idle projections per Host alongside observed or in-flight projections. The Host directory scopes the keys to their owning sources. The resource cache keeps warm results at `changes:<workspaceId>` and reuses a fresh result for 15 seconds at the default stream profile. Authorization loss and Host data-epoch changes clear the affected scope. Reconnect keeps the last good results and revalidates workspaces with readers.
 

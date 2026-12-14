@@ -8,6 +8,7 @@ import {
   ensureTerminal,
   formatOscTitle,
   getTerminalRuntime,
+  resolveXtermColor,
   TERMINAL_FONT_FAMILY,
   updateTerminalRuntime,
 } from "./terminal.ts";
@@ -78,6 +79,11 @@ describe("terminal theme, fonts and runtime registry", () => {
     expect(light.yellow).not.toBe(dark.yellow);
     expect(light.cursorAccent).toBe(light.background);
     expect(dark.cursorAccent).toBe(dark.background);
+    expect(light.scrollbarSliderBackground).toBeTruthy();
+    expect(dark.scrollbarSliderBackground).toBeTruthy();
+    expect(light.overviewRulerBorder).toBe("transparent");
+    expect(resolveXtermColor("color(srgb 0.5 0.25 1)", "#000000")).toBe("rgb(128, 64, 255)");
+    expect(resolveXtermColor("color-mix(in oklab, #276952 66%, #ffffff)", "#84cfa8")).toMatch(/^(?:#|rgba?\()/);
   });
 
   it("tracks and clears runtime status per local terminal id", () => {
