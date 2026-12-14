@@ -13,6 +13,7 @@ import {
   getWorkspaceArchiveBlocker,
   type HostFsScanResult,
   type ItemOf,
+  normalizeGitCloneInput,
   type Schedule,
   type Turn,
   type WorkRun,
@@ -29,7 +30,9 @@ import {
 } from "@ramulus/core";
 import { CachedFetcher } from "../util/cached-fetcher.ts";
 import { newId } from "../util/ids.ts";
+import { expandHomePath } from "../util/paths.ts";
 import { readWorkspaceDetails } from "../workspace/directory.ts";
+import type { GitCloneTracker } from "../workspace/git-clone.ts";
 import {
   applyDirtyChangesSnapshot,
   buildGitHubCompareUrl,
@@ -89,6 +92,7 @@ export interface WorktreeServiceOptions {
   revokeAgentSession?: (agentId: string) => void;
   reserveTurnOrder?: (agentId: string, turnId: string, order: number) => void;
   getEnv?: () => NodeJS.ProcessEnv;
+  gitClones?: GitCloneTracker;
   now?: () => number;
 }
 
@@ -186,6 +190,7 @@ export class WorktreeService {
   private readonly revokeAgentSession: ((agentId: string) => void) | undefined;
   private readonly reserveTurnOrder: ((agentId: string, turnId: string, order: number) => void) | undefined;
   private readonly getEnv: (() => NodeJS.ProcessEnv) | undefined;
+  private readonly gitClones: GitCloneTracker | undefined;
   private readonly now: () => number;
   private readonly prCache = new Map<string, RepoPrCacheEntry>();
   private readonly prInFlight = new Map<string, Promise<RepoPrCacheEntry>>();
@@ -208,6 +213,7 @@ export class WorktreeService {
     this.revokeAgentSession = options.revokeAgentSession;
     this.reserveTurnOrder = options.reserveTurnOrder;
     this.getEnv = options.getEnv;
+    this.gitClones = options.gitClones;
     this.now = options.now ?? Date.now;
     this.telemetryCache = new CachedFetcher<string, CachedWorktreeGitRow[]>({
       ttlMs: WORKTREE_TELEMETRY_TTL_MS,
@@ -1325,8 +1331,16 @@ export class WorktreeService {
   /** Two-phase `workspace.create` (empty / git-init / clone). */
   prepareWorkspaceCreate(cmd: CommandOf<"workspace.create">): () => Promise<Record<string, string>> {
     const now = this.now();
-    const targetPath = resolve(cmd.path);
+    const targetPath = expandHomePath(cmd.path);
     this.assertNotFenced(targetPath);
+
+    const normalizedClone = cmd.mode.kind === "clone" ? normalizeGitCloneInput(cmd.mode.url) : null;
+    const effectiveBranch =
+      cmd.mode.kind === "clone"
+        ? cmd.mode.branch?.trim() || normalizedClone?.branch || null
+        : (cmd.mode.defaultBranch ?? null);
+    const effectiveDepth =
+      cmd.mode.kind === "clone" ? (cmd.mode.depth ?? normalizedClone?.depth ?? undefined) : undefined;
 
     const opId = newId("wtop");
     const op: WorktreeOperation = {
@@ -1337,7 +1351,7 @@ export class WorktreeService {
       gitCommonDir: null,
       sourceWorkspaceId: null,
       targetPath,
-      branch: cmd.mode.kind === "clone" ? (cmd.mode.branch ?? null) : (cmd.mode.defaultBranch ?? null),
+      branch: effectiveBranch,
       status: "pending",
       workspaceId: null,
       projectId: cmd.projectId,
@@ -1349,15 +1363,26 @@ export class WorktreeService {
 
     return () =>
       this.runWithEnv(async () => {
+        const cloneHandle =
+          cmd.mode.kind === "clone"
+            ? this.gitClones?.begin({
+                operationId: opId,
+                commandId: cmd.commandId,
+                scope: "workspace",
+                label: normalizedClone?.slug ?? normalizedClone?.displayUrl ?? cmd.mode.url,
+                targetPath,
+              })
+            : undefined;
         try {
           const created = await createWorkspaceOnDisk(
             cmd.mode.kind === "clone"
               ? {
                   kind: "clone",
                   targetPath,
-                  url: cmd.mode.url,
-                  ...(cmd.mode.branch ? { branch: cmd.mode.branch } : {}),
-                  ...(cmd.mode.depth ? { depth: cmd.mode.depth } : {}),
+                  url: normalizedClone?.url ?? cmd.mode.url,
+                  ...(effectiveBranch ? { branch: effectiveBranch } : {}),
+                  ...(effectiveDepth ? { depth: effectiveDepth } : {}),
+                  ...(cloneHandle ? { signal: cloneHandle.signal, onProgress: (p) => cloneHandle.fromParsed(p) } : {}),
                 }
               : {
                   kind: "empty",
@@ -1366,6 +1391,7 @@ export class WorktreeService {
                   ...(cmd.mode.defaultBranch ? { defaultBranch: cmd.mode.defaultBranch } : {}),
                 },
           );
+          cloneHandle?.update({ phase: "registering", percent: 98, detail: null });
           let projectId = "";
           let wsId = "";
           this.repo.write(() => {
@@ -1401,13 +1427,17 @@ export class WorktreeService {
               updatedAt: this.now(),
             });
           });
+          cloneHandle?.complete({ workspaceId: wsId, projectId, targetPath: created.path });
           return { operationId: opId, projectId, workspaceId: wsId };
         } catch (err) {
           const msg = err instanceof Error ? err.message : String(err);
+          const code = err instanceof GitWorktreeError ? err.code : "workspace_create_failed";
+          const cancelled = code === "git_clone_cancelled" || Boolean(cloneHandle?.signal.aborted);
+          cloneHandle?.fail(msg, cancelled);
           this.repo.write(() => {
             this.repo.saveWorktreeOp({ ...op, status: "failed", error: msg, updatedAt: this.now() });
           });
-          throw new CommandError(err instanceof GitWorktreeError ? err.code : "workspace_create_failed", msg, {
+          throw new CommandError(cancelled ? "git_clone_cancelled" : code, msg, {
             operationId: opId,
           });
         }

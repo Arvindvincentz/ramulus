@@ -30,6 +30,7 @@ import type {
   ComputerSettings,
   CrossAgentQuestion,
   ExecutorBinding,
+  GitCloneProgressEvent,
   HistoryIndexStreamEvent,
   HostCompanionDefaults,
   HostCredential,
@@ -57,6 +58,25 @@ import type {
   WorkspaceChangesStreamEvent,
   WorktreeOperation,
 } from "@ramulus/core";
+
+import type { ParsedGitCloneProgress } from "../workspace/git-clone.ts";
+
+export interface GitCloneRunnerOptions {
+  url: string;
+  targetPath: string;
+  branch?: string | undefined;
+  depth?: number | undefined;
+  gitPrefixArgs?: readonly string[] | undefined;
+  env?: NodeJS.ProcessEnv | undefined;
+  signal?: AbortSignal | undefined;
+  stallTimeoutMs?: number | undefined;
+  maxTotalTimeoutMs?: number | undefined;
+  cleanTargetOnFailure?: boolean | undefined;
+  fallbackToDefaultBranchOnMissingRef?: boolean | undefined;
+  onProgress?: ((progress: ParsedGitCloneProgress) => void) | undefined;
+}
+
+export type GitCloneRunner = (options: GitCloneRunnerOptions) => Promise<void>;
 
 export interface UnitOfWork {
   write<T>(operation: () => T): T;
@@ -139,6 +159,7 @@ interface CompanionStore extends UnitOfWork {
       | WorkspaceChangesStreamEvent
       | HistoryIndexStreamEvent
       | McpOAuthStreamEvent
+      | GitCloneProgressEvent
       | CompanionStreamPhase
       | CompanionTraceStreamEvent,
   ): void;
@@ -293,6 +314,7 @@ export interface CommandStore extends UnitOfWork, WorkspaceReader, AgentRecords,
         | WorkspaceChangesStreamEvent
         | HistoryIndexStreamEvent
         | McpOAuthStreamEvent
+        | GitCloneProgressEvent
         | CompanionStreamPhase
         | CompanionTraceStreamEvent,
     ) => void,
@@ -473,6 +495,7 @@ export interface AgentRuntimeStore extends UnitOfWork, WorkspaceReader, AgentRec
       | WorkspaceChangesStreamEvent
       | HistoryIndexStreamEvent
       | McpOAuthStreamEvent
+      | GitCloneProgressEvent
       | CompanionStreamPhase
       | CompanionTraceStreamEvent,
   ): void;

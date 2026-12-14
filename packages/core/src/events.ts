@@ -419,6 +419,49 @@ export const McpOAuthStreamEvent = z.object({
 });
 export type McpOAuthStreamEvent = z.infer<typeof McpOAuthStreamEvent>;
 
+/** Canonical phases emitted during a streaming Git clone operation. */
+export const GitClonePhase = z.enum([
+  "preparing",
+  "connecting",
+  "counting",
+  "compressing",
+  "receiving",
+  "resolving",
+  "checking_out",
+  "registering",
+  "completed",
+  "failed",
+  "cancelled",
+]);
+export type GitClonePhase = z.infer<typeof GitClonePhase>;
+
+export const GitCloneScope = z.enum(["workspace", "library_skill", "library_package", "library_plugin"]);
+export type GitCloneScope = z.infer<typeof GitCloneScope>;
+
+/** Ephemeral live Git clone progress frame pushed over SSE without bloating SQLite event logs. */
+export const GitCloneProgressEvent = z.object({
+  type: z.literal("git.clone.progress"),
+  operationId: z.string().min(1),
+  commandId: Id.optional(),
+  scope: GitCloneScope,
+  label: z.string(),
+  targetPath: z.string().nullable().optional(),
+  phase: GitClonePhase,
+  percent: z.number().min(0).max(100).nullable(),
+  stagePercent: z.number().min(0).max(100).nullable().optional(),
+  current: z.number().int().nonnegative().nullable().optional(),
+  total: z.number().int().nonnegative().nullable().optional(),
+  transferred: z.string().nullable().optional(),
+  speed: z.string().nullable().optional(),
+  detail: z.string().nullable().optional(),
+  error: z.string().nullable().optional(),
+  workspaceId: Id.nullable().optional(),
+  projectId: Id.nullable().optional(),
+  startedAt: z.number().int(),
+  updatedAt: z.number().int(),
+});
+export type GitCloneProgressEvent = z.infer<typeof GitCloneProgressEvent>;
+
 /** Ephemeral live trace entry streamed over SSE while a Companion turn is running. */
 export const CompanionTraceStreamEvent = z.object({
   type: z.literal("companion.trace.entry"),
@@ -727,6 +770,8 @@ export const Routes = {
   hostDirs: "/api/host/fs/list", // ?path=&showHidden=
   hostFsScan: "/api/host/fs/scan", // POST { path, maxDepth?, includeHidden? }
   githubRepos: "/api/github/repos", // GET ?query=&limit=30
+  gitCloneCancel: "/api/git/clone/cancel", // POST { operationId?, commandId? }
+  gitCloneStatus: "/api/git/clone/status", // GET → { operations: GitCloneProgressEvent[] }
   workspaceWorktrees: (workspaceId: string) => `/api/workspaces/${encodeURIComponent(workspaceId)}/worktrees`,
   workspaceBootstrap: (workspaceId: string) => `/api/workspaces/${encodeURIComponent(workspaceId)}/worktree-bootstrap`,
   workspaceGitBranches: (workspaceId: string) => `/api/workspaces/${encodeURIComponent(workspaceId)}/git/branches`,

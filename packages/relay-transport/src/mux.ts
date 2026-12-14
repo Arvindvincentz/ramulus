@@ -761,17 +761,26 @@ export class RelayMux {
     this.clientStreams.set(streamId, entry);
     req.signal.addEventListener("abort", onCallerAbort, { once: true });
 
-    const wireHeaders = [...safeHeaders(req.headers)];
+    const isLongOp = req.headers.get("x-ramulus-long-op") === "1";
+    const wireHeaders = [...safeHeaders(req.headers)].filter(([name]) => name.toLowerCase() !== "x-ramulus-long-op");
     if (canDecompressGzip() && !wireHeaders.some(([name]) => name.toLowerCase() === "accept-encoding")) {
       wireHeaders.push(["accept-encoding", "gzip"]);
     }
 
-    void this.writeClientRequest(entry, req, path, wireHeaders).catch((err) => {
-      // If Host already replied early (e.g. 401/413) while upload was still in flight, let the caller read the response.
-      if (entry.headResolved) return;
-      const error = err instanceof Error ? err : new Error(String(err));
-      this.failClientStream(entry, error, true);
-    });
+    void this.writeClientRequest(entry, req, path, wireHeaders)
+      .then(() => {
+        // Long-running Host operations (e.g. git clone) are bounded by the caller's AbortSignal
+        // and the outer Relay WebSocket keepalive rather than the 45s header-wait inactivity timer.
+        if (isLongOp && !entry.headResolved && !entry.controller.signal.aborted) {
+          entry.activity.clear();
+        }
+      })
+      .catch((err) => {
+        // If Host already replied early (e.g. 401/413) while upload was still in flight, let the caller read the response.
+        if (entry.headResolved) return;
+        const error = err instanceof Error ? err : new Error(String(err));
+        this.failClientStream(entry, error, true);
+      });
 
     return responsePromise;
   }

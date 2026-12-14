@@ -3435,4 +3435,58 @@ describe("store", () => {
     expect(sameOriginFetches).toBe(0);
     expect(g.__ramulusEarlySnapshot).toBeUndefined();
   });
+
+  it("tracks streaming git.clone.progress events and resolves them by operationId or commandId", async () => {
+    const { findGitCloneProgress } = await import("./store.ts");
+    const sse = eventStream();
+    const store = makeStore(async (input) => {
+      const url = new URL(String(input));
+      if (url.pathname === "/api/snapshot") return Response.json(snapshot);
+      if (url.pathname === "/api/events") return sse.response();
+      return new Response(null, { status: 404 });
+    });
+    await waitForState(store, (s) => s.connection === "live");
+
+    const sendClone = (ev: Record<string, unknown>) => sse.write(`event: git_clone\ndata: ${JSON.stringify(ev)}\n\n`);
+
+    sendClone({
+      type: "git.clone.progress",
+      operationId: "op-1",
+      commandId: "cmd-1",
+      scope: "workspace",
+      label: "acme/web",
+      targetPath: "/tmp/web",
+      phase: "receiving",
+      percent: 42,
+      stagePercent: 30,
+      current: 300,
+      total: 1000,
+      transferred: "4.50 MiB",
+      speed: "1.80 MiB/s",
+      detail: "Receiving objects",
+      startedAt: 1_000,
+      updatedAt: 2_000,
+    });
+
+    await waitForState(store, (s) => Boolean(s.gitCloneProgress?.["op-1"]));
+    expect(findGitCloneProgress(store.getState().gitCloneProgress, "op-1")?.percent).toBe(42);
+    expect(findGitCloneProgress(store.getState().gitCloneProgress, "cmd-1")?.speed).toBe("1.80 MiB/s");
+
+    sendClone({
+      type: "git.clone.progress",
+      operationId: "op-1",
+      commandId: "cmd-1",
+      scope: "workspace",
+      label: "acme/web",
+      targetPath: "/tmp/web",
+      phase: "completed",
+      percent: 100,
+      workspaceId: "w-new",
+      projectId: "p-1",
+      startedAt: 1_000,
+      updatedAt: 3_000,
+    });
+    await waitForState(store, (s) => s.gitCloneProgress?.["op-1"]?.phase === "completed");
+    expect(findGitCloneProgress(store.getState().gitCloneProgress, "cmd-1")?.workspaceId).toBe("w-new");
+  });
 });

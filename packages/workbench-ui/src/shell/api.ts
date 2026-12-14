@@ -115,7 +115,15 @@ export interface WorkbenchActions {
   newTerminal(ws?: string | null, opts?: { paneId?: string }): void;
   newBrowser(ws?: string | null, opts?: { url?: string; name?: string; paneId?: string }): void;
   createProject(): void;
-  addWorkspace(projectId?: string | null, opts?: { initialPath?: string | null }): void;
+  addWorkspace(
+    projectId?: string | null,
+    opts?: {
+      initialPath?: string | null;
+      initialMode?: "local" | "scan" | "clone" | "empty";
+      initialCloneUrl?: string | null;
+      initialCloneBranch?: string | null;
+    },
+  ): void;
 }
 
 /**

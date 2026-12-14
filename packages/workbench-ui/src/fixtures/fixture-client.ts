@@ -115,6 +115,7 @@ import {
   type GenuiPublishInput,
   type GenuiSurfaceDocument,
   type GenuiSurfaceMeta,
+  type GitCloneProgressEvent,
   type GlobalAgentFileContent,
   type GlobalAgentFileEntry,
   type GraphDag,
@@ -251,9 +252,13 @@ export interface FixtureClientOptions {
   streamIntervalMs?: number;
 }
 
-export type FixtureClient = HostClient & { readonly synthetic: true; dispose(): void };
+export type FixtureClient = HostClient & {
+  readonly synthetic: true;
+  dispose(): void;
+  emitGitCloneProgress?(ev: GitCloneProgressEvent): void;
+};
 
-type Observed = HostEvent | StreamDelta | HistoryIndexStreamEvent | McpOAuthStreamEvent;
+type Observed = HostEvent | StreamDelta | HistoryIndexStreamEvent | McpOAuthStreamEvent | GitCloneProgressEvent;
 type EventInput = HostEvent extends infer E ? (E extends HostEvent ? Omit<E, "seq"> : never) : never;
 
 interface Channel<T> {
@@ -912,6 +917,11 @@ export function createFixtureClient(options: FixtureClientOptions = {}): Fixture
     for (const o of observers) push(o, d);
   };
   const emitMcpOAuth = (ev: McpOAuthStreamEvent) => {
+    for (const o of observers) push(o, ev);
+  };
+  const activeFixtureClones = new Map<string, GitCloneProgressEvent>();
+  const emitGitCloneProgress = (ev: GitCloneProgressEvent) => {
+    activeFixtureClones.set(ev.operationId, ev);
     for (const o of observers) push(o, ev);
   };
   const fixtureComposioState: {
@@ -15447,6 +15457,25 @@ export function createFixtureClient(options: FixtureClientOptions = {}): Fixture
       } finally {
         t.channels.delete(channel);
       }
+    },
+    emitGitCloneProgress,
+    async gitCloneStatus() {
+      return { operations: [...activeFixtureClones.values()] };
+    },
+    async cancelGitClone(input) {
+      const id = input.operationId ?? input.commandId ?? "";
+      for (const [opId, ev] of activeFixtureClones) {
+        if (opId === id || ev.commandId === id) {
+          emitGitCloneProgress({
+            ...ev,
+            phase: "cancelled",
+            error: "Clone cancelled",
+            updatedAt: Date.now(),
+          });
+          return { cancelled: true };
+        }
+      }
+      return { cancelled: false };
     },
     async *observe(since, signal, onOpen) {
       const ch: Channel<Observed> = { queue: clone(log.filter((e) => e.seq > since)), wake: null, closed: disposed };

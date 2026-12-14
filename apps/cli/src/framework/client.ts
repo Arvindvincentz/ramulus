@@ -6,6 +6,7 @@ import type { HostClient } from "@ramulus/client/host-client";
 import type {
   CompanionStreamPhase,
   CompanionTraceStreamEvent,
+  GitCloneProgressEvent,
   HistoryIndexStreamEvent,
   HostEvent,
   McpOAuthStreamEvent,
@@ -271,7 +272,8 @@ export async function waitUntilHostEvent<T>(
         | SlashCommandsStreamEvent
         | WorkspaceChangesStreamEvent
         | HistoryIndexStreamEvent
-        | McpOAuthStreamEvent,
+        | McpOAuthStreamEvent
+        | GitCloneProgressEvent,
     ) => T | null | undefined;
   },
 ): Promise<{ timedOut: false; result: T } | { timedOut: true }> {

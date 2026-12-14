@@ -133,18 +133,34 @@ export function PortableAssetsPanel() {
                     </div>
                     <div className="rm-sync-acts">
                       {remoteUrl ? (
-                        <button
-                          type="button"
-                          className="btn xs ghost"
-                          onClick={() => {
-                            void writeClipboardText(`git clone ${remoteUrl}`).then(() => {
-                              api.overlays.toast(t("cloudSync.portableCloneCopied"), { kind: "ok" });
-                            });
-                          }}
-                        >
-                          <Icon name="copy" cls="xs" />
-                          <span>{t("cloudSync.portableCopyClone")}</span>
-                        </button>
+                        <>
+                          <button
+                            type="button"
+                            className="btn xs primary"
+                            onClick={() => {
+                              api.actions.addWorkspace(null, {
+                                initialMode: "clone",
+                                initialCloneUrl: remoteUrl,
+                                initialCloneBranch: branch,
+                              });
+                            }}
+                          >
+                            <Icon name="download" cls="xs" />
+                            <span>{t("cloudSync.portableCloneNow")}</span>
+                          </button>
+                          <button
+                            type="button"
+                            className="btn xs ghost"
+                            onClick={() => {
+                              void writeClipboardText(`git clone ${remoteUrl}`).then(() => {
+                                api.overlays.toast(t("cloudSync.portableCloneCopied"), { kind: "ok" });
+                              });
+                            }}
+                          >
+                            <Icon name="copy" cls="xs" />
+                            <span>{t("cloudSync.portableCopyClone")}</span>
+                          </button>
+                        </>
                       ) : null}
                     </div>
                   </div>

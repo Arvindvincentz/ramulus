@@ -1,9 +1,11 @@
+import { findGitCloneProgress, newCommandId } from "@ramulus/client";
 import type { PackageKind, PackageSourceCandidate, PackageSourceProbeResult } from "@ramulus/core";
-import { useState } from "react";
-import { useHostStore } from "../../host.tsx";
+import { useEffect, useRef, useState } from "react";
+import { useHostStore, useHostTree } from "../../host.tsx";
 import { useT } from "../../i18n.tsx";
 import { Icon } from "../../icons.tsx";
 import { useShell } from "../../shell/context.ts";
+import { CloneProgressCard } from "../../ui/CloneProgressCard.tsx";
 import { WizardOptionCard, WizardOptionGroup, WizardToggleList, WizardToggleRow } from "../../ui/Wizard.tsx";
 import { LibraryItemIcon } from "./LibraryItemIcon.tsx";
 import { ARCHETYPE_ICON } from "./SuiteMiniTopology.tsx";
@@ -20,6 +22,7 @@ export function PackageInstallModal({
   const t = useT();
   const api = useShell();
   const host = useHostStore();
+  const gitCloneProgress = useHostTree((s) => s.gitCloneProgress);
   const [source, setSource] = useState("");
   const [probing, setProbing] = useState(false);
   const [installing, setInstalling] = useState(false);
@@ -27,6 +30,25 @@ export function PackageInstallModal({
   const [error, setError] = useState<string | null>(null);
   const [probe, setProbe] = useState<PackageSourceProbeResult | null>(null);
   const [selected, setSelected] = useState<Set<string>>(() => new Set());
+  const [activeOp, setActiveOp] = useState<{ id: string; label: string; startedAt: number } | null>(null);
+  const [cancellingOp, setCancellingOp] = useState(false);
+  const activeAbortRef = useRef<AbortController | null>(null);
+
+  useEffect(() => () => activeAbortRef.current?.abort(), []);
+
+  const isLocalSourcePath = (src: string) =>
+    src.startsWith("/") ||
+    src.startsWith("./") ||
+    src.startsWith("../") ||
+    src.startsWith("~") ||
+    /^[A-Za-z]:\\/.test(src);
+
+  const cancelActiveOp = () => {
+    if (!activeOp || cancellingOp) return;
+    setCancellingOp(true);
+    activeAbortRef.current?.abort();
+    void host.client.cancelGitClone?.({ operationId: activeOp.id }).catch(() => {});
+  };
 
   const candidateKey = (c: PackageSourceCandidate) => `${c.kind}:${c.subpath}:${c.name}`;
 
@@ -34,21 +56,34 @@ export function PackageInstallModal({
     const trimmed = (overrideSource ?? source).trim();
     if (!trimmed) return;
     if (!host.client.libraryPackagesProbe) return;
+    const opId = `gitcl-${newCommandId()}`;
+    const ac = new AbortController();
+    activeAbortRef.current = ac;
     setProbing(true);
+    setCancellingOp(false);
     setError(null);
     setProbe(null);
+    if (!isLocalSourcePath(trimmed)) setActiveOp({ id: opId, label: trimmed, startedAt: Date.now() });
     try {
-      const res = await host.client.libraryPackagesProbe(
-        trimmed,
-        defaultKinds?.length ? { kinds: [...defaultKinds] } : undefined,
-      );
+      const res = await host.client.libraryPackagesProbe(trimmed, {
+        ...(defaultKinds?.length ? { kinds: [...defaultKinds] } : {}),
+        operationId: opId,
+        signal: ac.signal,
+      });
       setProbe(res);
       const validKeys = res.candidates.filter((c) => !c.issues.some((i) => i.severity === "error")).map(candidateKey);
       setSelected(new Set(validKeys));
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
+      if (ac.signal.aborted) {
+        api.overlays.toast(t("clone.cancelledNotice"), { kind: "info" });
+      } else {
+        setError(err instanceof Error ? err.message : String(err));
+      }
     } finally {
+      if (activeAbortRef.current === ac) activeAbortRef.current = null;
       setProbing(false);
+      setActiveOp(null);
+      setCancellingOp(false);
     }
   };
 
@@ -56,17 +91,27 @@ export function PackageInstallModal({
     if (!probe || !host.client.libraryPackagesInstall) return;
     const chosen = probe.candidates.filter((c) => selected.has(candidateKey(c)));
     if (chosen.length === 0) return;
+    const trimmed = source.trim();
+    const opId = `gitcl-${newCommandId()}`;
+    const ac = new AbortController();
+    activeAbortRef.current = ac;
     setInstalling(true);
+    setCancellingOp(false);
     setError(null);
+    if (!isLocalSourcePath(trimmed)) setActiveOp({ id: opId, label: probe.label || trimmed, startedAt: Date.now() });
     try {
       const subpaths = chosen.map((c) => c.subpath);
       const kinds = [...new Set(chosen.map((c) => c.kind))];
-      const res = await host.client.libraryPackagesInstall({
-        source: source.trim(),
-        kinds,
-        subpaths,
-        replaceExisting,
-      });
+      const res = await host.client.libraryPackagesInstall(
+        {
+          source: trimmed,
+          kinds,
+          subpaths,
+          replaceExisting,
+          operationId: opId,
+        },
+        ac.signal,
+      );
       if (res.installed.length > 0) {
         api.overlays.toast(t("library.pkg.installedToast", { count: res.installed.length }), { kind: "ok" });
         const missing = [...res.missingProfiles, ...res.missingSkills];
@@ -81,11 +126,20 @@ export function PackageInstallModal({
         setError(t("library.pkg.noCandidates"));
       }
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
+      if (ac.signal.aborted) {
+        api.overlays.toast(t("clone.cancelledNotice"), { kind: "info" });
+      } else {
+        setError(err instanceof Error ? err.message : String(err));
+      }
     } finally {
+      if (activeAbortRef.current === ac) activeAbortRef.current = null;
       setInstalling(false);
+      setActiveOp(null);
+      setCancellingOp(false);
     }
   };
+
+  const activeCloneProgress = findGitCloneProgress(gitCloneProgress, activeOp?.id);
 
   const toggleKey = (key: string) => {
     setSelected((prev) => {
@@ -142,6 +196,18 @@ export function PackageInstallModal({
             <span>{t("library.pkg.probeBtn")}</span>
           </button>
         </form>
+
+        {activeOp ? (
+          <CloneProgressCard
+            compact
+            progress={activeCloneProgress}
+            fallbackLabel={activeOp.label}
+            fallbackTitle={t("clone.libraryWorking")}
+            startedAt={activeOp.startedAt}
+            cancelling={cancellingOp}
+            onCancel={cancelActiveOp}
+          />
+        ) : null}
 
         {error ? (
           <div className="notice err" role="alert">

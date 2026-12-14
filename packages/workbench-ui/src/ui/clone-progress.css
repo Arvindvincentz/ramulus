@@ -1,0 +1,225 @@
+/* Shared live Git clone progress surface (concentric tokens per DESIGN.md). */
+
+.rm-clone-card {
+  display: flex;
+  flex-direction: column;
+  gap: 11px;
+  padding: 14px;
+  border-radius: var(--radius-control);
+  border: 1px solid color-mix(in oklab, var(--brand-accent) 26%, var(--border));
+  background: color-mix(in oklab, var(--brand-accent) 4.5%, var(--raised));
+  box-shadow: var(--elevation-raised);
+  min-width: 0;
+  animation: rm-clone-in var(--motion-surface) var(--ease-standard);
+}
+
+.rm-clone-card.is-compact {
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: var(--radius-nav);
+}
+
+.rm-clone-card.is-err {
+  border-color: color-mix(in oklab, var(--status-error) 36%, var(--border));
+  background: color-mix(in oklab, var(--status-error) 5%, var(--raised));
+}
+
+.rm-clone-card.is-ok {
+  border-color: color-mix(in oklab, var(--status-accepted) 34%, var(--border));
+  background: color-mix(in oklab, var(--status-accepted) 5%, var(--raised));
+}
+
+@keyframes rm-clone-in {
+  from {
+    opacity: 0;
+    transform: translateY(3px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+.rm-clone-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.rm-clone-ic {
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  border-radius: var(--radius-nav);
+  background: color-mix(in oklab, var(--brand-accent) 14%, transparent);
+  color: var(--brand-accent);
+  flex: none;
+}
+
+.rm-clone-card.is-compact .rm-clone-ic {
+  width: 28px;
+  height: 28px;
+  border-radius: var(--radius-mark);
+}
+
+.rm-clone-card.is-err .rm-clone-ic {
+  background: color-mix(in oklab, var(--status-error) 14%, transparent);
+  color: var(--status-error);
+}
+
+.rm-clone-card.is-ok .rm-clone-ic {
+  background: color-mix(in oklab, var(--status-accepted) 14%, transparent);
+  color: var(--status-accepted);
+}
+
+.rm-clone-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.rm-clone-title-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.rm-clone-phase {
+  font-size: var(--text-meta);
+  font-weight: var(--weight-semibold);
+  color: var(--text);
+  min-width: 0;
+}
+
+.rm-clone-card.is-compact .rm-clone-phase {
+  font-size: var(--text-caption);
+}
+
+.rm-clone-pct {
+  flex: none;
+  margin-inline-start: auto;
+  padding: 2px 8px;
+  border-radius: var(--radius-pill);
+  font-size: var(--text-micro);
+  font-weight: var(--weight-semibold);
+  color: var(--brand-accent);
+  background: color-mix(in oklab, var(--brand-accent) 13%, transparent);
+}
+
+.rm-clone-card.is-ok .rm-clone-pct {
+  color: var(--status-accepted);
+  background: color-mix(in oklab, var(--status-accepted) 14%, transparent);
+}
+
+.rm-clone-label {
+  font-size: var(--text-caption);
+  color: var(--secondary);
+  min-width: 0;
+}
+
+.rm-clone-track {
+  position: relative;
+  width: 100%;
+  height: 7px;
+  border-radius: var(--radius-pill);
+  background: var(--inset);
+  overflow: hidden;
+  box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--border) 60%, transparent);
+}
+
+.rm-clone-card.is-compact .rm-clone-track {
+  height: 5px;
+}
+
+.rm-clone-fill {
+  height: 100%;
+  border-radius: var(--radius-pill);
+  background: var(--brand-accent);
+  transition: width 180ms var(--ease-standard);
+}
+
+.rm-clone-card.is-ok .rm-clone-fill {
+  background: var(--status-accepted);
+}
+
+.rm-clone-card.is-err .rm-clone-fill {
+  background: var(--status-error);
+}
+
+.rm-clone-fill.is-indeterminate {
+  position: absolute;
+  inset-block: 0;
+  width: 38%;
+  animation: rm-clone-sweep 1.35s var(--ease-standard) infinite;
+}
+
+@keyframes rm-clone-sweep {
+  0% {
+    transform: translateX(-110%);
+  }
+  100% {
+    transform: translateX(310%);
+  }
+}
+
+.rm-clone-meta {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+  font-size: var(--text-micro);
+  color: var(--secondary);
+  min-width: 0;
+}
+
+.rm-clone-meta-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  white-space: nowrap;
+}
+
+.rm-clone-detail {
+  font-size: var(--text-micro);
+  color: var(--secondary);
+  padding: 5px 9px;
+  border-radius: var(--radius-mark);
+  background: color-mix(in oklab, var(--text) 3.5%, var(--surface));
+  border: 1px solid var(--hairline);
+  min-width: 0;
+}
+
+.rm-clone-acts {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.rm-clone-card.is-compact .rm-clone-head-act {
+  flex: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .rm-clone-card,
+  .rm-clone-fill,
+  .rm-clone-fill.is-indeterminate {
+    animation: none;
+    transition: none;
+  }
+  .rm-clone-fill.is-indeterminate {
+    width: 100%;
+    opacity: 0.45;
+  }
+}
+
+:root[data-pointer="coarse"] .rm-clone-acts .btn,
+:root[data-pointer="coarse"] .rm-clone-head-act {
+  min-height: 36px;
+}

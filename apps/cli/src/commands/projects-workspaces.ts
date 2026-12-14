@@ -437,7 +437,7 @@ export function registerProjectWorkspaceCommands(registry: CommandRegistry): voi
             "workspace.create",
             {
               projectId: flagStr(parsed, "project") ?? null,
-              path: resolve(path),
+              path: path.startsWith("~") ? path : resolve(path),
               name: flagStr(parsed, "name") ?? null,
               mode,
             },
