@@ -36,8 +36,10 @@ import {
   isRetryableAgentErrorCode,
   type LibraryAdoption,
   type ModelSelection,
+  type NativeGoal,
   type NativeRef,
   type NestedToolCall,
+  nativeGoalSupportsAction,
   type PermissionMode,
   type RequestAnswer,
   type ResolvedAttachment,
@@ -256,6 +258,8 @@ interface Run {
   prewarming: boolean;
   turn: ActiveTurn | null;
   changingGoal?: "activate" | "modify" | undefined;
+  /** Short window after an explicit goal-resume command during which a `goalState` adapter may adopt its resumed turn. */
+  goalResumeArmedUntil?: number | undefined;
   /** True while manual or queued `agent.compact` is running on this session. */
   compacting: boolean;
   /** Latest turn ID associated with an active compaction, allowing follow-ups to queue behind it. */
@@ -746,7 +750,7 @@ export class AgentRuntime {
     return this.globalAuthEpoch + (this.executorAuthEpochs.get(executor) ?? 0);
   }
 
-  private computeAuthFingerprint(agent: Agent, adoption?: LibraryAdoption | null): string {
+  private computeAuthFingerprint(agent: Agent, adoption?: LibraryAdoption | null, authEpochOverride?: number): string {
     const resolvedAdoption = adoption !== undefined ? adoption : this.repo.libraryAdoption(agent.id);
     const launchAuth = this.agentHooks?.launchAuthForAgent?.(agent, resolvedAdoption) ?? {
       env: {},
@@ -759,7 +763,7 @@ export class AgentRuntime {
       authBindingOverride: agent.authBindingOverride,
       launchAuth,
       baseEnv,
-      authEpoch: this.authEpochFor(agent.executor),
+      authEpoch: authEpochOverride ?? this.authEpochFor(agent.executor),
     });
   }
 
@@ -1650,7 +1654,7 @@ export class AgentRuntime {
       }> => {
         const latest = this.agent(agentId);
         let opts = this.startOptions(latest);
-        const authFingerprint = this.computeAuthFingerprint(latest);
+        const authEpochAtOpen = this.authEpochFor(latest.executor);
         let adoptionFingerprint = this.computeAdoptionFingerprint(latest);
         let opened: AgentSession;
         let usedResume = false;
@@ -1707,6 +1711,11 @@ export class AgentRuntime {
         } else {
           opened = await adapter.start(opts);
         }
+        // Snapshot native auth/config file mtimes after the adapter finishes opening so
+        // startup writes by the CLI itself (e.g. Codex adding a new [projects.<cwd>] entry
+        // to config.toml) do not immediately trigger a bogus close + resume before Turn 1.
+        // Keeping `authEpochAtOpen` and `latest` preserves detection of concurrent Host auth switches.
+        const authFingerprint = this.computeAuthFingerprint(latest, undefined, authEpochAtOpen);
         return {
           session: opened,
           opts,
@@ -3265,7 +3274,14 @@ export class AgentRuntime {
     this.assertOpen();
     const agent = this.agent(agentId);
     const adapter = this.executors.adapter(agent.executor);
-    if (!adapter || !this.executorCapabilities(agent.executor, adapter)?.goals)
+    const caps = adapter ? this.executorCapabilities(agent.executor, adapter) : undefined;
+    const hasFullGoals = Boolean(caps?.goals);
+    const supportsViaState =
+      Boolean(caps?.goalState) &&
+      action.kind !== "set" &&
+      agent.nativeGoal?.nativeId === nativeId &&
+      nativeGoalSupportsAction(agent.nativeGoal, action.kind, false);
+    if (!adapter || (!hasFullGoals && !supportsViaState))
       throw new RuntimeError("unsupported", "This Agent does not support native goal controls");
     const run = this.run(agentId);
     if (agent.archived) throw new RuntimeError("archived", "Agent is archived");
@@ -3296,6 +3312,11 @@ export class AgentRuntime {
     const activating =
       action.kind === "set" || action.kind === "resume" || (action.kind === "budget" && action.resume === true);
     run.changingGoal = activating ? "activate" : "modify";
+    if (activating) {
+      run.goalResumeArmedUntil = this.now() + 15_000;
+    } else if (action.kind === "pause" || action.kind === "clear") {
+      run.goalResumeArmedUntil = undefined;
+    }
     try {
       const session = await this.ensureSession(agentId, { forGoal: activating });
       const latest = this.agent(agentId);
@@ -3336,17 +3357,22 @@ export class AgentRuntime {
     if (last?.nativeTurnId === nativeTurnId && last.executor === agent.executor) return;
     const ref = r.session?.nativeRef();
     const adapter = this.executors.adapter(agent.executor);
+    const caps = adapter ? this.executorCapabilities(agent.executor, adapter) : undefined;
+    const goalResumeArmed = r.goalResumeArmedUntil !== undefined && r.goalResumeArmedUntil >= this.now();
+    const goalContinuationAllowed =
+      Boolean(caps?.goals) || Boolean(caps?.goalState && (r.changingGoal === "activate" || goalResumeArmed));
     if (
       agent.archived ||
       this.closing ||
       this.draining ||
       r.compacting ||
       !adapter ||
-      !this.executorCapabilities(agent.executor, adapter)?.goals ||
+      !goalContinuationAllowed ||
       !ref ||
       ref.executor !== agent.executor ||
       ref.nativeId !== agent.nativeRef?.nativeId ||
       (r.changingGoal !== "activate" &&
+        !goalResumeArmed &&
         (agent.nativeGoal?.status !== "active" || agent.nativeGoal.nativeId !== ref.nativeId)) ||
       r.session?.goalNeedsResume?.() ||
       this.sessionNeedsUpdate(r, agent)
@@ -3354,6 +3380,7 @@ export class AgentRuntime {
       void r.session?.cancel().catch(() => {});
       return;
     }
+    r.goalResumeArmedUntil = undefined;
     const turn: Turn = {
       id: newId("t"),
       agentId,
@@ -5212,10 +5239,23 @@ export class AgentRuntime {
         )
           return;
         const stoppedBeforeStart = t?.goalStartTimer && ev.goal?.status !== "active";
-        const changed = JSON.stringify(agent.nativeGoal ?? null) !== JSON.stringify(ev.goal);
+        const prevGoal = agent.nativeGoal ?? null;
+        let nextGoal: NativeGoal | null = ev.goal;
+        if (nextGoal?.status === "complete" && nextGoal.completedTurnId === undefined) {
+          const sameObjective = prevGoal?.nativeId === nextGoal.nativeId && prevGoal.objective === nextGoal.objective;
+          const completedTurnId =
+            (prevGoal?.status === "complete" && sameObjective ? prevGoal.completedTurnId : undefined) ??
+            t?.turn.id ??
+            this.repo.latestTurn(agentId)?.id ??
+            null;
+          if (completedTurnId) {
+            nextGoal = { ...nextGoal, completedTurnId };
+          }
+        }
+        const changed = JSON.stringify(prevGoal) !== JSON.stringify(nextGoal);
         if (!changed && !stoppedBeforeStart) return;
         this.repo.write(() => {
-          if (changed) this.updateAgent(agentId, { nativeGoal: ev.goal }, { touchUpdatedAt: false });
+          if (changed) this.updateAgent(agentId, { nativeGoal: nextGoal }, { touchUpdatedAt: false });
           if (stoppedBeforeStart) this.endTurn(agentId, "interrupted", "Native goal stopped before its turn started");
         });
         return;

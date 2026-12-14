@@ -17,6 +17,8 @@ import {
   type Location,
   type ModelOption,
   type ModelSelection,
+  type NativeGoal,
+  type NativeGoalAction,
   type NativeHistoryTurn,
   type NativeRef,
   type NativeSessionSummary,
@@ -45,7 +47,7 @@ import { stagePiLibrary } from "./internal/library.ts";
 import { formatPromptText } from "./internal/mentions.ts";
 import { isLoopbackUrl, isMeaningfulGatewaySecret } from "./internal/native-gateways.ts";
 import { normalizeWorkspacePath } from "./internal/paths.ts";
-import { isPiGoalCommand, PiGoalBranch } from "./internal/pi-goal.ts";
+import { formatPiGoalCommand, isPiGoalCommand, PiGoalBranch } from "./internal/pi-goal.ts";
 import { type ProbeLoginReport, probeCli } from "./internal/probe.ts";
 import {
   AgentProcess,
@@ -834,6 +836,8 @@ class PiSession implements AgentSession {
   #settlingTurn: number | null = null;
   #goalBranch: PiGoalBranch | null = null;
   #lastGoal: string | undefined;
+  #lastGoalObj: NativeGoal | null | undefined;
+  #goalResumePending = false;
   #goalRead: Promise<void> | null = null;
   #goalDirty = false;
   #runStarted = false;
@@ -1068,6 +1072,7 @@ class PiSession implements AgentSession {
   }
 
   async send(input: TurnInput): Promise<void> {
+    this.#goalResumePending = false;
     this.#core.beginTurn();
     const turn = ++this.#turn;
     this.#runStarted = false;
@@ -1128,6 +1133,74 @@ class PiSession implements AgentSession {
       if (error instanceof AgentError) throw error;
       if (this.#proc.hasExited) throw transportLost(NAME, errorMessage(error));
       throw new AgentError("protocol_error", `Pi rejected steer input: ${errorMessage(error)}`);
+    }
+  }
+
+  async updateGoal(action: NativeGoalAction): Promise<NativeGoal | null> {
+    if (!this.#goalBranch) {
+      throw new AgentError("unsupported", "Pi goal extension is not loaded in this session");
+    }
+    if (this.#proc.hasExited || this.#core.closing) {
+      throw transportLost(NAME, "Pi session is closed");
+    }
+    if (action.kind === "refresh") {
+      await this.#refreshGoal();
+      return this.#lastGoalObj ?? null;
+    }
+    if (action.kind === "resume" && this.#core.turnActive) {
+      throw new AgentError("invalid_request", "Wait for the current Pi turn to finish before resuming the goal");
+    }
+    if (action.kind === "budget" && action.tokenBudget === null) {
+      throw new AgentError(
+        "invalid_request",
+        "Pi goal extension requires a positive token budget; enter a higher budget or clear the goal",
+      );
+    }
+    if (action.kind === "edit" && action.tokenBudget === null && this.#lastGoalObj?.tokenBudget != null) {
+      throw new AgentError(
+        "invalid_request",
+        "Pi goal extension cannot remove an existing token budget; enter a higher budget or clear the goal",
+      );
+    }
+    const currentObjective = this.#lastGoalObj?.objective ?? null;
+    const cmdText = formatPiGoalCommand(action, currentObjective);
+    if (!cmdText) {
+      throw new AgentError("invalid_request", "Cannot format native Pi goal command for this action");
+    }
+    const willResume = action.kind === "resume";
+    if (willResume && !this.#core.turnActive) this.#goalResumePending = true;
+    else if (action.kind === "pause" || action.kind === "clear") this.#goalResumePending = false;
+    try {
+      await this.#channel.command(
+        {
+          type: "prompt",
+          message: cmdText,
+          ...(this.#core.turnActive ? { streamingBehavior: "steer" } : {}),
+        },
+        30_000,
+      );
+      await this.#refreshGoal();
+      if (
+        action.kind === "budget" &&
+        action.resume &&
+        !this.#core.turnActive &&
+        this.#lastGoalObj &&
+        this.#lastGoalObj.status !== "active" &&
+        this.#lastGoalObj.status !== "complete"
+      ) {
+        this.#goalResumePending = true;
+        await this.#channel.command({ type: "prompt", message: "/goal resume" }, 30_000);
+        await this.#refreshGoal();
+      }
+      return this.#lastGoalObj ?? null;
+    } catch (error) {
+      this.#goalResumePending = false;
+      if (error instanceof AgentError) throw error;
+      if (this.#proc.hasExited) throw transportLost(NAME, this.#proc.stderrTail(300) || errorMessage(error));
+      throw buildAgentError(errorMessage(error), {
+        fallback: "protocol_error",
+        prefix: "Pi rejected goal action",
+      });
     }
   }
 
@@ -1476,7 +1549,36 @@ class PiSession implements AgentSession {
 
     switch (frame.type) {
       case "agent_start":
-        if (!parentToolCallId && this.#core.turnActive) this.#runStarted = true;
+        if (!parentToolCallId && !this.#core.turnActive && this.#goalResumePending) {
+          this.#goalResumePending = false;
+          this.#core.beginTurn();
+          const turn = ++this.#turn;
+          this.#runStarted = true;
+          this.#cancelling = false;
+          this.#lastAssistant = null;
+          this.#lastRetryError = null;
+          this.#messages.clear();
+          this.#tools.clear();
+          this.#toolOutputLen.clear();
+          this.#activeSubagents.clear();
+          this.#nestedContainers.clear();
+          this.#turnUsage = {
+            input: 0,
+            output: 0,
+            cacheRead: 0,
+            cacheWrite: 0,
+            reasoning: 0,
+            costTotal: 0,
+            hasCost: false,
+          };
+          this.#core.emit({
+            type: "turn.nativeAnchor",
+            nativeTurnId: `pi-goal-${turn}`,
+            goalContinuation: true,
+          });
+        } else if (!parentToolCallId && this.#core.turnActive) {
+          this.#runStarted = true;
+        }
         return;
       case "extension_ui_request":
         this.#onUiRequest(frame, subagentId ?? this.#resolveOwningSubagent(parentToolCallId));
@@ -1908,6 +2010,7 @@ class PiSession implements AgentSession {
     } else {
       this.#goalBranch = null;
       this.#lastGoal = undefined;
+      this.#lastGoalObj = undefined;
     }
   }
 
@@ -1940,6 +2043,7 @@ class PiSession implements AgentSession {
         const goal = branch.apply(snapshot, nativeId);
         if (goal !== undefined && !this.#goalDirty && this.#lastGoal !== JSON.stringify(goal)) {
           this.#lastGoal = JSON.stringify(goal);
+          this.#lastGoalObj = goal;
           this.#core.emit({ type: "goal.updated", nativeId, goal });
         }
       } catch {

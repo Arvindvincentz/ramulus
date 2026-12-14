@@ -353,6 +353,17 @@ export function isNativeSubagent(agent: Pick<Agent, "nativeSubagent"> | null | u
 export const AgentTitleSource = z.enum(["default", "native", "user"]);
 export type AgentTitleSource = z.infer<typeof AgentTitleSource>;
 
+/** Native goal mutation controls verified for a session's goal implementation. */
+export const NativeGoalControls = z.object({
+  edit: z.boolean().optional(),
+  pause: z.boolean().optional(),
+  resume: z.boolean().optional(),
+  clear: z.boolean().optional(),
+  budget: z.boolean().optional(),
+  refresh: z.boolean().optional(),
+});
+export type NativeGoalControls = z.infer<typeof NativeGoalControls>;
+
 /** Projection of one native thread. Only the runtime can advance its status and usage. */
 export const NativeGoal = z.object({
   nativeId: Id,
@@ -361,12 +372,33 @@ export const NativeGoal = z.object({
   tokensUsed: z.number().int().nonnegative(),
   tokenBudget: z.number().int().positive().nullable(),
   timeUsedSeconds: z.number().int().nonnegative(),
+  /** Epoch milliseconds when the native goal was created, when supplied by the runtime. */
+  createdAt: z.number().int().nonnegative().optional(),
+  /** Epoch milliseconds when the native goal last changed, when supplied by the runtime. */
+  updatedAt: z.number().int().nonnegative().optional(),
+  /** Epoch milliseconds when the goal reached `complete`. */
+  completedAt: z.number().int().nonnegative().optional(),
+  /** Host or native turn ID associated with completion so the thread can show an inline receipt. */
+  completedTurnId: z.string().min(1).nullable().optional(),
+  /** Turn count reported by turn-tracked goal runtimes (e.g. CodeBuddy, Grok, Qoder). */
+  turnsUsed: z.number().int().nonnegative().optional(),
+  /** Turn budget reported by turn-tracked goal runtimes. */
+  maxTurns: z.number().int().positive().nullable().optional(),
+  /** Optional concise runtime progress or pause/completion summary. */
+  progressNote: z.string().max(500).nullable().optional(),
+  /** Per-goal native control availability; omitted fields fall back to executor `capabilities.goals`. */
+  controls: NativeGoalControls.optional(),
 });
 export type NativeGoal = z.infer<typeof NativeGoal>;
 
 export const NativeGoalAction = z.discriminatedUnion("kind", [
   z.object({
     kind: z.literal("set"),
+    objective: z.string().trim().min(1).max(16_000),
+    tokenBudget: z.number().int().positive().nullable().optional(),
+  }),
+  z.object({
+    kind: z.literal("edit"),
     objective: z.string().trim().min(1).max(16_000),
     tokenBudget: z.number().int().positive().nullable().optional(),
   }),
@@ -381,6 +413,22 @@ export const NativeGoalAction = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("refresh") }),
 ]);
 export type NativeGoalAction = z.infer<typeof NativeGoalAction>;
+
+/** Returns whether a specific native goal mutation is supported for this goal and executor. */
+export function nativeGoalSupportsAction(
+  goal: NativeGoal | null | undefined,
+  actionKind: NativeGoalAction["kind"],
+  hasFullGoalsCapability: boolean,
+): boolean {
+  if (actionKind === "set") return hasFullGoalsCapability;
+  if (goal?.controls) {
+    const explicit = goal.controls[actionKind];
+    if (typeof explicit === "boolean") return explicit;
+    // When `controls` is explicitly declared on a goal, only advertised operations are enabled.
+    return false;
+  }
+  return hasFullGoalsCapability;
+}
 
 export const Agent = z.object({
   id: Id,

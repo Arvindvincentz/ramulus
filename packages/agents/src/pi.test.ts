@@ -113,6 +113,37 @@ describe("pi adapter", () => {
     expect(fx.inbound()).toContainEqual(expect.objectContaining({ type: "get_entries", since: "s0" }));
   });
 
+  it("supports native updateGoal controls (pause, edit, budget, resume with continuation, clear) for pi-goal", async () => {
+    const fx = fixtureEnv("pi", "fake-pi.mjs", { FAKE_PI_GOAL: "@schovest" });
+    const session = await createPiAdapter({ env: fx.env }).start(startOptions(fx.dir, { permissionMode: "auto" }));
+    sessions.push(session);
+    const events = new EventLog(session);
+    await events.waitFor("goal.updated");
+    await session.send(text("/goal --tokens 100k Fix Case"));
+    await EventLog.until(() => events.of("goal.updated").at(-1)?.goal?.status === "active");
+    expect(events.of("goal.updated").at(-1)?.goal?.controls).toEqual({
+      edit: true,
+      pause: true,
+      resume: true,
+      clear: true,
+      budget: true,
+      refresh: true,
+    });
+    const paused = await session.updateGoal!({ kind: "pause" });
+    expect(paused).toMatchObject({ status: "paused", objective: "Fix Case" });
+    await EventLog.until(() => events.of("turn.done").length === 1);
+    const edited = await session.updateGoal!({ kind: "edit", objective: "Fix Case v2" });
+    expect(edited).toMatchObject({ status: "paused", objective: "Fix Case v2" });
+    await expect(session.updateGoal!({ kind: "budget", tokenBudget: null })).rejects.toThrow(/positive token budget/i);
+    const budgeted = await session.updateGoal!({ kind: "budget", tokenBudget: 250000 });
+    expect(budgeted).toMatchObject({ status: "paused", tokenBudget: 250000, objective: "Fix Case v2" });
+    const resumed = await session.updateGoal!({ kind: "resume" });
+    expect(resumed).toMatchObject({ status: "active" });
+    await EventLog.until(() => events.of("turn.nativeAnchor").some((e) => e.goalContinuation === true));
+    await EventLog.until(() => events.of("turn.done").length === 2);
+    expect(await session.updateGoal!({ kind: "clear" })).toBeNull();
+  });
+
   it("does not query goal history for unrelated extensions named goal", async () => {
     const fx = fixtureEnv("pi", "fake-pi.mjs", { FAKE_PI_GOAL: "@other" });
     const session = await createPiAdapter({ env: fx.env }).start(startOptions(fx.dir, { permissionMode: "auto" }));

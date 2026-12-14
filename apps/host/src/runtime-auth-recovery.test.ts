@@ -456,4 +456,40 @@ describe("AgentRuntime auth recycling and cross-account recovery", () => {
     expect(sessions[1]?.sentTexts[0]).toContain("initial task");
     expect(host.repo.agent(agentId)?.nativeRef?.nativeId).toBe("codex-sess-2");
   });
+
+  it("does not trigger a spurious close+resume before Turn 1 when adapter.start() writes its own config.toml", async () => {
+    const codexHome = makeTempDir("ramulus-codex-startup-write-");
+    const configFile = join(codexHome, "config.toml");
+    writeFileSync(configFile, 'model = "gpt-5"\n', "utf8");
+
+    let resumeCalled = false;
+    const { adapter, sessions } = createScriptedAdapter(
+      "codex",
+      ({ emit, sessionIndex }) => {
+        emit({ type: "text.done", key: `k-${sessionIndex}`, text: "first turn succeeded" });
+        emit({ type: "turn.done", status: "completed", message: null });
+      },
+      {
+        onResume: () => {
+          resumeCalled = true;
+          throw new AgentFailure("session_expired", "no rollout found for thread id");
+        },
+      },
+    );
+    const origStart = adapter.start.bind(adapter);
+    adapter.start = async (opts) => {
+      const session = await origStart(opts);
+      // Simulate `codex app-server` recording the new workspace project trust in config.toml during thread/start.
+      writeFileSync(configFile, `model = "gpt-5"\n[projects."${opts.cwd}"]\ntrust_level = "trusted"\n`, "utf8");
+      const bumped = new Date(Date.now() + 2_000);
+      utimesSync(configFile, bumped, bumped);
+      return session;
+    };
+
+    const { host, wsId } = await bootHost([adapter], { ...process.env, CODEX_HOME: codexHome });
+    const { turnId } = await createAgentWithTurn(host, wsId, "codex", "first turn in fresh workspace");
+    await waitUntil(() => host.repo.turn(turnId)?.status === "completed");
+    expect(resumeCalled).toBe(false);
+    expect(sessions).toHaveLength(1);
+  });
 });

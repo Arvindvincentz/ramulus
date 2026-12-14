@@ -562,6 +562,74 @@ describe("ACP adapter", () => {
     expect((await events.waitFor("commands.updated")).commands).toEqual(listed);
   });
 
+  it("projects native Grok and CodeBuddy goal state updates and executes native pause/resume controls", async () => {
+    const grok = requireAcpAgent("grok");
+    const grokFx = fixtureEnv(grok.id, "fake-acp.mjs", { FAKE_ACP_GOAL_ECHO: "grok" });
+    const grokAdapter = createAcpAdapter(
+      { ...grok, probeLogin: async () => ({ state: "ready" }) },
+      { env: grokFx.env },
+    );
+    expect((await grokAdapter.probe()).capabilities?.goalState).toBe(true);
+    const grokSession = await grokAdapter.start(startOptions(grokFx.dir, { permissionMode: "auto" }));
+    sessions.push(grokSession);
+    const grokEvents = new EventLog(grokSession);
+    await grokSession.send(text("goal-grok"));
+    await grokEvents.waitFor("turn.done");
+    expect(grokEvents.of("goal.updated").at(-1)?.goal).toMatchObject({
+      objective: "Ship Grok feature",
+      status: "active",
+      tokensUsed: 210,
+      controls: { pause: true, resume: true, clear: true, edit: false, refresh: true },
+    });
+    const grokPaused = await grokSession.updateGoal!({ kind: "pause" });
+    expect(grokPaused).toMatchObject({ status: "paused" });
+    await grokSession.updateGoal!({ kind: "resume" });
+    expect(await grokEvents.waitFor("turn.nativeAnchor")).toMatchObject({ goalContinuation: true });
+    await EventLog.until(() => grokEvents.of("turn.done").length === 2);
+
+    const cb = requireAcpAgent("codebuddy");
+    const cbFx = fixtureEnv(cb.id, "fake-acp.mjs", { FAKE_ACP_GOAL_ECHO: "codebuddy" });
+    const cbAdapter = createAcpAdapter({ ...cb, probeLogin: async () => ({ state: "ready" }) }, { env: cbFx.env });
+    expect((await cbAdapter.probe()).capabilities?.goalState).toBe(true);
+    const cbSession = await cbAdapter.start(startOptions(cbFx.dir, { permissionMode: "auto" }));
+    sessions.push(cbSession);
+    const cbEvents = new EventLog(cbSession);
+    const initReq = cbFx.inbound().find((f) => f.method === "initialize");
+    expect(
+      (initReq?.params as { clientCapabilities?: { _meta?: Record<string, unknown> } })?.clientCapabilities?._meta,
+    ).toMatchObject({
+      "codebuddy.ai": { goalSnapshotReplay: true },
+    });
+    await cbSession.send(text("goal-codebuddy"));
+    await cbEvents.waitFor("turn.done");
+    expect(cbEvents.of("goal.updated").at(-1)?.goal).toMatchObject({
+      objective: "Verify CodeBuddy tests",
+      status: "active",
+      controls: { pause: true, resume: true, clear: true, edit: true },
+    });
+    const cbPaused = await cbSession.updateGoal!({ kind: "pause" });
+    expect(cbPaused).toMatchObject({ status: "paused" });
+  });
+
+  it("advertises verified Goose /grind alongside /goal with native off action", async () => {
+    const goose = requireAcpAgent("goose");
+    const fx = fixtureEnv(goose.id, "fake-acp.mjs", {
+      FAKE_ACP_PRE_COMMANDS: "1",
+      FAKE_ACP_COMMANDS_JSON: JSON.stringify([
+        { name: "goal", description: "Set session goal (clear with /goal off)" },
+        { name: "grind", description: "Keep grinding until tests pass (stop with /grind off)" },
+      ]),
+    });
+    const adapter = createAcpAdapter({ ...goose, probeLogin: async () => ({ state: "ready" }) }, { env: fx.env });
+    const listed = await adapter.listCommands!(fx.dir);
+    expect(listed).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ name: "goal", goalActions: ["off"] }),
+        expect.objectContaining({ name: "grind", goalActions: ["off"] }),
+      ]),
+    );
+  });
+
   it("keeps a native slash command at byte zero and defers the one-shot library header", async () => {
     const config = requireAcpAgent("qoder");
     const fx = fixtureEnv(config.id, "fake-acp.mjs");

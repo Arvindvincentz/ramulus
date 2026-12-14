@@ -892,6 +892,81 @@ function scenario(text, promptId) {
       },
     });
     end("end_turn");
+  } else if (text === "goal-grok") {
+    send({
+      jsonrpc: "2.0",
+      method: "_x.ai/session/update",
+      params: {
+        sessionId,
+        update: {
+          sessionUpdate: "goal_updated",
+          objective: "Ship Grok feature",
+          phase: "active",
+          finished_subagent_tokens: 210,
+          live_turn_count: 1,
+          elapsed_seconds: 5,
+        },
+      },
+    });
+    update({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: "Working on Grok goal" } });
+    end("end_turn");
+  } else if (text === "goal-codebuddy") {
+    update({
+      sessionUpdate: "session_info_update",
+      _meta: {
+        "codebuddy.ai/goalStatus": {
+          kind: "set",
+          condition: "Verify CodeBuddy tests",
+          createdAt: Date.now() - 4000,
+        },
+      },
+    });
+    update({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: "Working on CodeBuddy goal" } });
+    end("end_turn");
+  } else if (text === "/goal pause" && process.env.FAKE_ACP_GOAL_ECHO === "grok") {
+    send({
+      jsonrpc: "2.0",
+      method: "_x.ai/session/update",
+      params: {
+        sessionId,
+        update: {
+          sessionUpdate: "goal_updated",
+          objective: "Ship Grok feature",
+          phase: "paused",
+          finished_subagent_tokens: 210,
+          elapsed_seconds: 5,
+        },
+      },
+    });
+    end("end_turn");
+  } else if (text === "/goal pause" && process.env.FAKE_ACP_GOAL_ECHO === "codebuddy") {
+    update({
+      sessionUpdate: "session_info_update",
+      _meta: {
+        "codebuddy.ai/goalStatus": {
+          kind: "paused",
+          condition: "Verify CodeBuddy tests",
+        },
+      },
+    });
+    end("end_turn");
+  } else if (text === "/goal resume" && process.env.FAKE_ACP_GOAL_ECHO === "grok") {
+    send({
+      jsonrpc: "2.0",
+      method: "_x.ai/session/update",
+      params: {
+        sessionId,
+        update: {
+          sessionUpdate: "goal_updated",
+          objective: "Ship Grok feature",
+          phase: "active",
+          finished_subagent_tokens: 260,
+          elapsed_seconds: 8,
+        },
+      },
+    });
+    update({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: "Resumed Grok goal" } });
+    end("end_turn");
   } else if (text.startsWith("/compact ")) {
     const compactionId = text.slice(9);
     const frame = { sessionUpdate: "compaction_update", compactionId };

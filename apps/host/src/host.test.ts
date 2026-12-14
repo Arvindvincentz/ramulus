@@ -375,6 +375,88 @@ describe("native session goals", () => {
     expect((await h.cmd("agent.create", { ...input, mentions: [], workspaceId })).status).toBe("rejected");
     expect(h.adapter.sessions).toHaveLength(0);
   });
+
+  it("permits advertised goalState controls, stamps completedTurnId on completion, and allows explicit goal resume adoption", async () => {
+    const adapter = createControlledAdapter("fake", { ...fullCaps, goals: false, goalState: true });
+    const actionsSeen: string[] = [];
+    const origStart = adapter.start;
+    adapter.start = async (opts) => {
+      const session = await origStart(opts);
+      const controlled = adapter.sessions.at(-1)!;
+      const nativeId = session.nativeRef()!.nativeId;
+      session.updateGoal = async (action) => {
+        actionsSeen.push(action.kind);
+        if (action.kind === "resume") {
+          controlled.emit({ type: "turn.nativeAnchor", nativeTurnId: "resumed-1", goalContinuation: true });
+          const resumed = {
+            ...projection(nativeId),
+            status: "active" as const,
+            controls: { pause: true, resume: true, clear: true, edit: false, budget: false, refresh: false },
+          };
+          controlled.emit({ type: "goal.updated", nativeId, goal: resumed });
+          return resumed;
+        }
+        const paused = {
+          ...projection(nativeId),
+          status: "paused" as const,
+          controls: { pause: true, resume: true, clear: true, edit: false, budget: false, refresh: false },
+        };
+        controlled.emit({ type: "goal.updated", nativeId, goal: paused });
+        return paused;
+      };
+      return session;
+    };
+    const h = setup(undefined, adapter);
+    const { workspaceId } = await ready(h);
+    const created = await h.cmd("agent.create", {
+      ...input,
+      startAsGoal: false,
+      text: "start",
+      mentions: [],
+      workspaceId,
+    });
+    const agentId = created.result!.agentId!;
+    await until(() => adapter.sessions.length === 1);
+    const session = adapter.sessions[0]!;
+    const nativeId = session.nativeRef()!.nativeId;
+    session.emit({
+      type: "goal.updated",
+      nativeId,
+      goal: {
+        ...projection(nativeId),
+        controls: { pause: true, resume: true, clear: true, edit: false, budget: false, refresh: false },
+      },
+    });
+    session.emit({ type: "turn.done", status: "completed", message: null });
+    await until(() => !h.host.runtime.isActive(agentId));
+
+    // Advertised pause succeeds; unadvertised edit & set are rejected.
+    expect((await h.cmd("agent.goal", { agentId, nativeId, action: { kind: "pause" } })).status).toBe("accepted");
+    expect((await h.cmd("agent.goal", { agentId, nativeId, action: { kind: "edit", objective: "nope" } })).status).toBe(
+      "rejected",
+    );
+    expect((await h.cmd("agent.goal", { agentId, nativeId, action: { kind: "set", objective: "nope" } })).status).toBe(
+      "rejected",
+    );
+
+    // Explicit resume adopts the resumed turn cleanly and stamps completedTurnId on complete.
+    expect((await h.cmd("agent.goal", { agentId, nativeId, action: { kind: "resume" } })).status).toBe("accepted");
+    await until(() => h.host.runtime.isActive(agentId));
+    const resumedTurnId = h.host.repo.latestTurn(agentId)!.id;
+    session.emit({
+      type: "goal.updated",
+      nativeId,
+      goal: { ...projection(nativeId), status: "complete", timeUsedSeconds: 7 },
+    });
+    session.emit({ type: "turn.done", status: "completed", message: null });
+    await until(() => !h.host.runtime.isActive(agentId));
+    expect(h.host.repo.agent(agentId)?.nativeGoal).toMatchObject({
+      status: "complete",
+      timeUsedSeconds: 7,
+      completedTurnId: resumedTurnId,
+    });
+    expect(actionsSeen).toEqual(["pause", "resume"]);
+  });
 });
 
 describe("work model", () => {
