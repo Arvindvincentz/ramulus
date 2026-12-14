@@ -20,6 +20,7 @@ import {
   readJsonlTail,
   streamJsonlLines,
 } from "./internal/bounded-jsonl.ts";
+import { classifyCodexCommand, normalizeCodexCommandText } from "./internal/codex-commands.ts";
 import { arr, type JsonObject, num, obj, parseLine, redact, str } from "./internal/json.ts";
 import { stripAnsi } from "./software/progress.ts";
 
@@ -314,8 +315,26 @@ function extractPiIdFromName(filePath: string): string {
 
 function inferToolKind(name: string): ToolKind {
   const lower = name.toLowerCase();
-  if (lower.startsWith("mcp__") || lower.includes("mcp")) return "mcp";
-  if (lower === "read" || lower === "read_file" || lower === "view_file" || lower === "cat") return "read";
+  if (
+    lower.startsWith("mcp__") ||
+    lower.startsWith("mcp_") ||
+    lower.startsWith("mcp.") ||
+    lower.startsWith("mcp:") ||
+    lower === "read_mcp_resource" ||
+    lower.startsWith("list_mcp_resource")
+  ) {
+    return "mcp";
+  }
+  if (
+    lower === "read" ||
+    lower === "read_file" ||
+    lower === "view_file" ||
+    lower === "cat" ||
+    lower === "notebookread" ||
+    lower === "view_image"
+  ) {
+    return "read";
+  }
   if (
     lower === "edit" ||
     lower === "multiedit" ||
@@ -335,7 +354,15 @@ function inferToolKind(name: string): ToolKind {
     lower === "local_shell" ||
     lower === "container.exec" ||
     lower === "codemode" ||
-    lower === "run_code"
+    lower === "run_code" ||
+    lower === "powershell" ||
+    lower === "bashoutput" ||
+    lower === "killshell" ||
+    lower === "monitor" ||
+    lower === "taskoutput" ||
+    lower === "taskstop" ||
+    lower === "repl" ||
+    lower === "write_stdin"
   ) {
     return "execute";
   }
@@ -347,13 +374,242 @@ function inferToolKind(name: string): ToolKind {
     lower === "find_files" ||
     lower === "list_dir" ||
     lower === "ls" ||
-    lower === "tool_search"
+    lower === "tool_search" ||
+    lower === "toolsearch" ||
+    lower === "websearch" ||
+    lower === "web_search"
   ) {
     return "search";
   }
-  if (lower === "webfetch" || lower === "websearch" || lower === "web_search" || lower === "fetch") return "fetch";
-  if (lower === "task" || lower === "agent") return "agent";
+  if (lower === "webfetch" || lower === "fetch" || lower === "fetch_content") return "fetch";
+  if (
+    lower === "task" ||
+    lower === "agent" ||
+    lower === "subagent" ||
+    lower === "delegate" ||
+    lower === "spawn_agent" ||
+    lower === "spawn_subagent" ||
+    lower === "invoke_subagent"
+  ) {
+    return "agent";
+  }
   return "other";
+}
+
+function extractEditDiffSummary(input: JsonObject): string | null {
+  const edits = arr(input.edits);
+  if (edits.length > 0) {
+    const chunks: string[] = [];
+    for (const rawEdit of edits) {
+      const e = obj(rawEdit);
+      const oldStr = str(e.old_string) || str(e.oldText) || str(e.old_text);
+      const newStr = str(e.new_string) || str(e.newText) || str(e.new_text);
+      if (oldStr || newStr) {
+        chunks.push([oldStr ? `- ${oldStr}` : "", newStr ? `+ ${newStr}` : ""].filter(Boolean).join("\n"));
+      }
+    }
+    if (chunks.length > 0) return capText(chunks.join("\n---\n"), 4096);
+  }
+  const patch = str(input.patch) || str(input.diff);
+  if (patch) return capText(patch, 4096);
+  const oldStr = str(input.old_string) || str(input.oldText) || str(input.old_text);
+  const newStr =
+    str(input.new_string) || str(input.newText) || str(input.new_text) || str(input.new_source) || str(input.content);
+  if (oldStr || newStr) {
+    return capText([oldStr ? `- ${oldStr}` : "", newStr ? `+ ${newStr}` : ""].filter(Boolean).join("\n"), 4096);
+  }
+  return null;
+}
+
+function isCodexSubagentSource(source: unknown): boolean {
+  if (!source) return false;
+  if (typeof source === "string") {
+    const lower = source.trim().toLowerCase();
+    return lower === "subagent" || lower === "sub_agent" || lower === "thread_spawn" || lower.startsWith("subagent:");
+  }
+  if (typeof source === "object" && !Array.isArray(source)) {
+    const rec = obj(source);
+    if ("subagent" in rec || "subAgent" in rec || "sub_agent" in rec || "thread_spawn" in rec || "threadSpawn" in rec) {
+      return true;
+    }
+    const t = str(rec.type).trim().toLowerCase();
+    if (t === "subagent" || t === "sub_agent" || t === "thread_spawn") return true;
+  }
+  return false;
+}
+
+function extractAcpToolContent(content: unknown): { text: string; files: string[]; diffSummary: string | null } {
+  const textParts: string[] = [];
+  const files: string[] = [];
+  const diffParts: string[] = [];
+
+  const visit = (value: unknown): void => {
+    if (typeof value === "string") {
+      if (value.trim()) textParts.push(value);
+      return;
+    }
+    if (Array.isArray(value)) {
+      for (const item of value) visit(item);
+      return;
+    }
+    if (!value || typeof value !== "object") return;
+    const block = obj(value);
+    const blockType = str(block.type);
+    if (blockType === "diff") {
+      const p = str(block.path).trim();
+      if (p) files.push(p);
+      const patch = str(block.patch) || str(block.diff);
+      if (patch) {
+        diffParts.push(patch);
+      } else {
+        const oldStr = str(block.oldText) || str(block.old_text) || str(block.old_string);
+        const newStr = str(block.newText) || str(block.new_text) || str(block.new_string);
+        if (oldStr || newStr) {
+          diffParts.push([oldStr ? `- ${oldStr}` : "", newStr ? `+ ${newStr}` : ""].filter(Boolean).join("\n"));
+        }
+      }
+      return;
+    }
+    if (blockType === "content") {
+      if (block.content !== undefined) visit(block.content);
+      else if (str(block.text)) textParts.push(str(block.text));
+      return;
+    }
+    if (!blockType || blockType === "text") {
+      const t = str(block.text);
+      if (t) textParts.push(t);
+    }
+  };
+
+  visit(content);
+  return {
+    text: textParts.join("\n").trim(),
+    files: [...new Set(files)],
+    diffSummary: diffParts.length > 0 ? capText(diffParts.join("\n---\n"), 4096) : null,
+  };
+}
+
+function reconstructPiActiveEntries(rawEntries: readonly JsonObject[]): JsonObject[] {
+  if (rawEntries.length === 0) return [];
+
+  const headerEntries: JsonObject[] = [];
+  const treeEntries: JsonObject[] = [];
+  const byId = new Map<string, JsonObject>();
+
+  for (const entry of rawEntries) {
+    if (str(entry.type) === "session") {
+      headerEntries.push(entry);
+      continue;
+    }
+    treeEntries.push(entry);
+    const id = str(entry.id);
+    if (id) byId.set(id, entry);
+  }
+
+  let hasParentLink = false;
+  for (const entry of treeEntries) {
+    const parentId = str(entry.parentId);
+    if (parentId && byId.has(parentId)) {
+      hasParentLink = true;
+      break;
+    }
+  }
+
+  let activeChain: JsonObject[];
+  if (!hasParentLink) {
+    activeChain = treeEntries;
+  } else {
+    let leaf: JsonObject | null = null;
+    for (let i = treeEntries.length - 1; i >= 0; i -= 1) {
+      const candidate = treeEntries[i];
+      if (!candidate) continue;
+      if (str(candidate.id) || str(candidate.parentId)) {
+        leaf = candidate;
+        break;
+      }
+    }
+    if (!leaf) {
+      activeChain = treeEntries;
+    } else {
+      const reversed: JsonObject[] = [];
+      const visited = new Set<string>();
+      let cursor: JsonObject | undefined = leaf;
+      while (cursor) {
+        const cid = str(cursor.id);
+        if (cid) {
+          if (visited.has(cid)) break;
+          visited.add(cid);
+        }
+        reversed.push(cursor);
+        const parentId = str(cursor.parentId);
+        if (!parentId) break;
+        cursor = byId.get(parentId);
+      }
+      reversed.reverse();
+      activeChain = reversed;
+
+      const inChain = new Set(activeChain);
+      for (const entry of treeEntries) {
+        if (str(entry.type) === "session_info" && !str(entry.id) && !str(entry.parentId) && !inChain.has(entry)) {
+          activeChain.push(entry);
+        }
+      }
+    }
+  }
+
+  const deletedIds = new Set<string>();
+  const replacedEntries = new Map<string, JsonObject>();
+  const applyContextOp = (op: JsonObject): void => {
+    for (const idKey of ["deletedIds", "removedIds", "removeIds", "hiddenIds", "excludedIds"] as const) {
+      for (const rawId of arr(op[idKey])) {
+        const id = str(rawId);
+        if (id) deletedIds.add(id);
+      }
+    }
+    const targetId = str(op.targetId) || str(op.entryId) || str(op.targetEntryId);
+    const action = (str(op.action) || str(op.op) || str(op.operation) || str(op.kind)).toLowerCase();
+    if (!targetId) return;
+    if (action === "delete" || action === "remove" || action === "drop" || action === "hide" || op.deleted === true) {
+      deletedIds.add(targetId);
+    } else if (
+      action === "replace" ||
+      action === "edit" ||
+      action === "update" ||
+      op.message !== undefined ||
+      op.content !== undefined ||
+      typeof op.text === "string"
+    ) {
+      const orig = byId.get(targetId);
+      if (!orig) return;
+      if (op.message && typeof op.message === "object") {
+        replacedEntries.set(targetId, { ...orig, message: op.message });
+      } else if (op.content !== undefined) {
+        replacedEntries.set(targetId, { ...orig, message: { ...obj(orig.message), content: op.content } });
+      } else if (typeof op.text === "string") {
+        replacedEntries.set(targetId, {
+          ...orig,
+          message: { ...obj(orig.message), content: [{ type: "text", text: op.text }] },
+        });
+      }
+    }
+  };
+
+  for (const entry of activeChain) {
+    if (str(entry.type) !== "context_edit") continue;
+    applyContextOp(entry);
+    for (const rawOp of arr(entry.edits ?? entry.operations)) {
+      applyContextOp(obj(rawOp));
+    }
+  }
+
+  const filtered: JsonObject[] = [...headerEntries];
+  for (const entry of activeChain) {
+    if (str(entry.type) === "context_edit") continue;
+    const id = str(entry.id);
+    if (id && deletedIds.has(id)) continue;
+    filtered.push((id && replacedEntries.get(id)) || entry);
+  }
+  return filtered;
 }
 
 function extractPathsFromObject(input: JsonObject): string[] {
@@ -527,6 +783,8 @@ class NativeTranscriptCollector {
   private lastCodexAssistantSource: "response_item" | "event_msg" | null = null;
   private lastGrokPromptIndex: number | null = null;
   private grokTurnHasOutput = false;
+  private piBufferedEntries: JsonObject[] = [];
+  private piFinalized = false;
   validJsonLines = 0;
   malformedLines = 0;
 
@@ -560,11 +818,23 @@ class NativeTranscriptCollector {
     this.hasError = seed?.hasError ?? false;
   }
 
+  finalize(): void {
+    if (this.executor !== "pi" || this.piFinalized || this.piBufferedEntries.length === 0) return;
+    this.piFinalized = true;
+    const activeEntries = reconstructPiActiveEntries(this.piBufferedEntries);
+    this.piBufferedEntries = [];
+    for (const entry of activeEntries) {
+      this.applyPiEntry(entry, false);
+    }
+  }
+
   get totalTurnCount(): number {
+    this.finalize();
     return this.nextTurnNumber;
   }
 
   resolvedExplicitTitle(): string | null {
+    this.finalize();
     if (this.executor === "claude") {
       return (
         this.claudeCustomTitle ?? this.claudeAiTitle ?? this.claudeSummary ?? this.claudeAgentName ?? this.explicitTitle
@@ -745,6 +1015,7 @@ class NativeTranscriptCollector {
     }
 
     if (type === "user") {
+      if (entry.isMeta === true || entry.isCompactSummary === true) return;
       const content = obj(entry.message).content;
       if (typeof content === "string") {
         const trimmed = content.trim();
@@ -802,43 +1073,53 @@ class NativeTranscriptCollector {
 
       if (typeof content === "string") {
         if (content.trim()) turn.assistantParts.push(content);
-        return;
-      }
-      if (!Array.isArray(content)) return;
-
-      for (const rawBlock of content) {
-        if (typeof rawBlock === "string") {
-          if (rawBlock.trim()) turn.assistantParts.push(rawBlock);
-          continue;
-        }
-        const block = obj(rawBlock);
-        const blockType = str(block.type);
-        if (blockType === "text") {
-          const text = str(block.text);
-          if (text.trim()) turn.assistantParts.push(text);
-        } else if (blockType === "thinking") {
-          const thinking = str(block.thinking) || str(block.text);
-          if (thinking.trim()) turn.reasoningParts.push(thinking.trim());
-        } else if (blockType === "tool_use") {
-          const name = str(block.name) || "tool";
-          const callId = str(block.id);
-          const input = obj(block.input);
-          const kind = inferToolKind(name);
-          const files = extractPathsFromObject(input);
-          const title = formatToolTitle(name, kind, input, files);
-          let diffSummary: string | null = null;
-          if (kind === "edit" || kind === "write") {
-            const oldStr = str(input.old_string);
-            const newStr = str(input.new_string) || str(input.content);
-            if (oldStr || newStr) {
-              diffSummary = capText(
-                [oldStr ? `- ${oldStr}` : "", newStr ? `+ ${newStr}` : ""].filter(Boolean).join("\n"),
-                4096,
-              );
-            }
+      } else if (Array.isArray(content)) {
+        for (const rawBlock of content) {
+          if (typeof rawBlock === "string") {
+            if (rawBlock.trim()) turn.assistantParts.push(rawBlock);
+            continue;
           }
-          this.addTool(turn, { callId, toolKind: kind, title, files, diffSummary, timestamp: ts });
+          const block = obj(rawBlock);
+          const blockType = str(block.type);
+          if (blockType === "text") {
+            const text = str(block.text);
+            if (text.trim()) turn.assistantParts.push(text);
+          } else if (blockType === "thinking") {
+            const thinking = str(block.thinking) || str(block.text);
+            if (thinking.trim()) turn.reasoningParts.push(thinking.trim());
+          } else if (blockType === "tool_use") {
+            const name = str(block.name) || "tool";
+            const callId = str(block.id);
+            const input = obj(block.input);
+            const kind = inferToolKind(name);
+            const files = extractPathsFromObject(input);
+            const title = formatToolTitle(name, kind, input, files);
+            const diffSummary = kind === "edit" || kind === "write" ? extractEditDiffSummary(input) : null;
+            this.addTool(turn, { callId, toolKind: kind, title, files, diffSummary, timestamp: ts });
+          }
         }
+      }
+
+      const hasEntryError =
+        entry.isApiErrorMessage === true ||
+        (entry.error !== undefined && entry.error !== null && entry.error !== false && entry.error !== "");
+      if (hasEntryError) {
+        const rawErr = entry.error;
+        const errCode =
+          typeof rawErr === "string" ? rawErr.trim() || null : str(obj(rawErr).type) || str(obj(rawErr).code) || null;
+        const errMsg =
+          (typeof rawErr === "object" && rawErr !== null ? str(obj(rawErr).message) : "") ||
+          turn.assistantParts.at(-1)?.trim() ||
+          (typeof rawErr === "string" ? rawErr.trim() : "") ||
+          "Assistant API error";
+        this.hasError = true;
+        turn.status = "failed";
+        turn.errors.push({
+          message: capText(errMsg, 2048),
+          code: errCode,
+          contextLabel: null,
+          timestamp: ts,
+        });
       }
       return;
     }
@@ -920,6 +1201,7 @@ class NativeTranscriptCollector {
 
       if (pType === "function_call" || pType === "custom_tool_call") {
         const name = str(payload.name) || "tool";
+        const lowerName = name.toLowerCase();
         const callId = str(payload.call_id) || str(payload.id);
         const kind = inferToolKind(name);
         let inputObj: JsonObject = {};
@@ -936,26 +1218,49 @@ class NativeTranscriptCollector {
           inputObj = obj(payload.input);
         }
 
-        const files =
-          name.toLowerCase() === "apply_patch" && rawInput
-            ? extractApplyPatchFiles(rawInput)
-            : extractPathsFromObject(inputObj);
+        const isPatchTool = lowerName === "apply_patch" || lowerName === "patch";
+        const patchText = rawInput || str(inputObj.patch) || str(inputObj.input) || str(inputObj.diff);
+        const patchFiles = isPatchTool && patchText ? extractApplyPatchFiles(patchText) : [];
+        const files = patchFiles.length > 0 ? patchFiles : extractPathsFromObject(inputObj);
         const title = formatToolTitle(name, kind, inputObj, files);
-        const diffSummary = (kind === "edit" || kind === "write") && rawInput ? capText(rawInput, 4096) : null;
+        let diffSummary: string | null = null;
+        if (kind === "edit" || kind === "write") {
+          if (rawInput) {
+            diffSummary = capText(rawInput, 4096);
+          } else if (patchText) {
+            diffSummary = capText(patchText, 4096);
+          } else {
+            diffSummary = extractEditDiffSummary(inputObj);
+            if (!diffSummary && Object.keys(inputObj).length > 0) {
+              try {
+                diffSummary = capText(JSON.stringify(inputObj), 4096);
+              } catch {
+                diffSummary = null;
+              }
+            }
+          }
+        }
         const turn = this.ensureTurn(ts);
         this.addTool(turn, { callId, toolKind: kind, title, files, diffSummary, timestamp: ts });
         return;
       }
 
-      if (pType === "function_call_output" || pType === "custom_tool_call_output") {
-        const callId = str(payload.call_id);
+      if (
+        pType === "function_call_output" ||
+        pType === "custom_tool_call_output" ||
+        pType === "local_shell_call_output"
+      ) {
+        const callId = str(payload.call_id) || str(payload.id);
         const output =
           typeof payload.output === "string"
             ? payload.output
             : extractPlainTextBlocks(payload.output, new Set(["text", "output_text"]));
         const tool = this.findToolById(callId);
         let failed = false;
-        if (output) {
+        const directExitCode = num(payload.exit_code ?? obj(payload.metadata).exit_code);
+        if (directExitCode !== null && directExitCode !== 0) {
+          failed = true;
+        } else if (output) {
           const parsedOut = parseLine(output);
           const exitCode = num(parsedOut?.exit_code ?? obj(parsedOut?.metadata).exit_code);
           if ((exitCode !== null && exitCode !== 0) || parsedOut?.is_error === true) {
@@ -984,25 +1289,52 @@ class NativeTranscriptCollector {
       if (pType === "local_shell_call") {
         const action = obj(payload.action);
         const rawCmd = action.command;
-        const cmd = Array.isArray(rawCmd) ? rawCmd.map(String).join(" ") : str(rawCmd);
+        const cmd = normalizeCodexCommandText(rawCmd);
+        const classified = classifyCodexCommand(
+          {
+            type: "commandExecution",
+            command: rawCmd,
+            cwd: str(action.working_directory) || str(action.cwd) || this.cwd || "",
+          },
+          this.cwd ?? "",
+        );
+        const files = [...new Set(classified.locations.map((loc) => loc.path).filter(Boolean))];
         const turn = this.ensureTurn(ts);
         this.addTool(turn, {
           callId: str(payload.call_id) || str(payload.id),
-          toolKind: "execute",
-          title: cmd ? cleanSingleLine(cmd, 180) : "shell",
-          files: [],
+          toolKind: classified.toolKind,
+          title: cmd ? cleanSingleLine(cmd, 180) : classified.title || "shell",
+          files,
           timestamp: ts,
         });
         return;
       }
 
       if (pType === "web_search_call") {
-        const query = str(obj(payload.action).query);
+        const action = obj(payload.action);
+        const actionType = str(action.type);
+        const url = str(action.url).trim();
+        const query = str(action.query).trim() || str(payload.query).trim();
+        const queries = arr(action.queries)
+          .map(str)
+          .map((v) => v.trim())
+          .filter(Boolean);
+        const pattern = str(action.pattern).trim();
+        const isOpenPage = actionType === "openPage" || actionType === "open_page";
+        const toolKind: ToolKind = isOpenPage ? "fetch" : "search";
+        const label = isOpenPage ? url : query || queries.join(" · ") || pattern || url;
+        const title = isOpenPage
+          ? label
+            ? `open_page ${cleanSingleLine(label, 120)}`
+            : "open_page"
+          : label
+            ? `web_search ${cleanSingleLine(label, 120)}`
+            : "web_search";
         const turn = this.ensureTurn(ts);
         this.addTool(turn, {
-          callId: str(payload.id),
-          toolKind: "fetch",
-          title: query ? `web_search ${cleanSingleLine(query, 120)}` : "web_search",
+          callId: str(payload.call_id) || str(payload.id),
+          toolKind,
+          title,
           files: [],
           timestamp: ts,
         });
@@ -1064,11 +1396,298 @@ class NativeTranscriptCollector {
         if (this.currentTurn && this.currentTurn.status === "unknown") {
           this.currentTurn.status = "completed";
         }
+        return;
+      }
+      if (pType === "exec_command_begin") {
+        const callId = str(payload.call_id) || str(payload.id);
+        const classified = classifyCodexCommand(
+          {
+            type: "commandExecution",
+            command: payload.command,
+            cwd: payload.cwd ?? this.cwd ?? "",
+            commandActions: payload.commandActions ?? payload.command_actions ?? payload.parsed_cmd,
+          },
+          this.cwd ?? "",
+        );
+        const uniqueFiles = [...new Set(classified.locations.map((loc) => loc.path).filter(Boolean))];
+        const cmdStr = normalizeCodexCommandText(payload.command);
+        const title = cmdStr
+          ? cleanSingleLine(cmdStr, 180)
+          : classified.title && classified.title !== "Run command"
+            ? cleanSingleLine(classified.title, 180)
+            : uniqueFiles[0]
+              ? `${classified.toolKind} ${uniqueFiles[0]}`
+              : "shell";
+        const existing = callId ? this.findToolById(callId) : undefined;
+        if (existing) {
+          if (classified.toolKind !== "execute" || existing.toolKind === "other") {
+            existing.toolKind = classified.toolKind;
+          }
+          if (!existing.title || existing.title === "shell") existing.title = title;
+          for (const f of uniqueFiles) {
+            if (f && !existing.files.includes(f)) existing.files.push(f);
+          }
+        } else {
+          const turn = this.ensureTurn(ts);
+          this.addTool(turn, {
+            callId,
+            toolKind: classified.toolKind,
+            title,
+            files: uniqueFiles,
+            timestamp: ts,
+          });
+        }
+        return;
+      }
+      if (pType === "item_completed") {
+        this.ingestCodexItemCompleted(payload, ts);
+      }
+    }
+  }
+
+  private ingestCodexItemCompleted(payload: JsonObject, ts: number | null): void {
+    const item = obj(payload.item);
+    const itemType = str(item.type);
+    if (!itemType) return;
+    const callId = str(item.call_id) || str(item.id) || str(payload.call_id) || str(payload.item_id);
+    const existing = callId ? this.findToolById(callId) : undefined;
+    const mergeFiles = (target: MutableTool, files: readonly string[]): void => {
+      if (files.length === 0) return;
+      const seen = new Set(target.files);
+      for (const f of files) {
+        if (f && !seen.has(f)) {
+          seen.add(f);
+          target.files.push(f);
+        }
+      }
+    };
+
+    if (itemType === "CommandExecution" || itemType === "commandExecution") {
+      const classified = classifyCodexCommand(
+        {
+          type: "commandExecution",
+          command: item.command,
+          cwd: item.cwd ?? this.cwd ?? "",
+          commandActions: item.commandActions ?? item.command_actions ?? item.parsed_cmd,
+        },
+        this.cwd ?? "",
+      );
+      const uniqueFiles = [...new Set(classified.locations.map((loc) => loc.path).filter(Boolean))];
+      const toolKind: ToolKind = classified.toolKind;
+      const cmdStr = normalizeCodexCommandText(item.command);
+      const output = (
+        str(item.aggregated_output) ||
+        str(item.aggregatedOutput) ||
+        str(item.output) ||
+        str(item.stdout)
+      ).trim();
+      const exitCode = num(item.exit_code ?? item.exitCode);
+      const rawStatus = str(item.status).toLowerCase();
+      const failed = (exitCode !== null && exitCode !== 0) || rawStatus === "failed" || rawStatus === "error";
+      const title = cmdStr
+        ? cleanSingleLine(cmdStr, 180)
+        : classified.title && classified.title !== "Run command"
+          ? cleanSingleLine(classified.title, 180)
+          : uniqueFiles[0]
+            ? `${toolKind} ${uniqueFiles[0]}`
+            : "shell";
+      const turn = this.ensureTurn(ts);
+      const wasFailed = existing?.status === "failed";
+      if (existing) {
+        if (toolKind !== "execute" || existing.toolKind === "other") existing.toolKind = toolKind;
+        if (!existing.title || existing.title === "shell") existing.title = title;
+        mergeFiles(existing, uniqueFiles);
+        existing.status = failed ? "failed" : "completed";
+        if (output) existing.outputPreview = capHeadTail(output, 8192, 4096);
+      } else {
+        this.addTool(turn, {
+          callId,
+          toolKind,
+          title,
+          files: uniqueFiles,
+          status: failed ? "failed" : "completed",
+          outputPreview: output ? capHeadTail(output, 8192, 4096) : null,
+          timestamp: ts,
+        });
+      }
+      if (failed && !wasFailed) {
+        this.hasError = true;
+        turn.errors.push({
+          message: capText(output || "Command failed", 2048),
+          code: null,
+          contextLabel: existing?.title ?? title,
+          timestamp: ts,
+        });
+      }
+      return;
+    }
+
+    if (itemType === "FileChange" || itemType === "fileChange") {
+      const files: string[] = [];
+      const diffParts: string[] = [];
+      const rawChanges = item.changes;
+      if (Array.isArray(rawChanges)) {
+        for (const rawChange of rawChanges) {
+          const c = obj(rawChange);
+          const p = str(c.path).trim();
+          if (p) files.push(p);
+          const d = str(c.diff) || str(c.unified_diff);
+          if (d) diffParts.push(d);
+        }
+      } else if (rawChanges && typeof rawChanges === "object") {
+        for (const [pathKey, rawVal] of Object.entries(obj(rawChanges))) {
+          if (pathKey.trim()) files.push(pathKey.trim());
+          const c = obj(rawVal);
+          const d = str(c.diff) || str(c.unified_diff);
+          if (d) diffParts.push(d);
+        }
+      }
+      const uniqueFiles = [...new Set(files)];
+      const diffSummary = diffParts.length > 0 ? capText(diffParts.join("\n"), 4096) : null;
+      const rawStatus = str(item.status).toLowerCase();
+      const failed = rawStatus === "failed" || rawStatus === "declined" || rawStatus === "error";
+      const title = uniqueFiles.length > 0 ? `apply_patch ${uniqueFiles[0]}` : "Edit files";
+      const turn = this.ensureTurn(ts);
+      if (existing) {
+        existing.toolKind = "edit";
+        mergeFiles(existing, uniqueFiles);
+        if (diffSummary) existing.diffSummary = diffSummary;
+        existing.status = failed ? "failed" : "completed";
+        this.hasDiff = true;
+        this.addModifiedFiles(uniqueFiles);
+      } else {
+        this.addTool(turn, {
+          callId,
+          toolKind: "edit",
+          title,
+          files: uniqueFiles,
+          diffSummary,
+          status: failed ? "failed" : "completed",
+          timestamp: ts,
+        });
+      }
+      return;
+    }
+
+    if (itemType === "ImageView" || itemType === "imageView") {
+      const path = str(item.path).trim() || str(item.file_path).trim();
+      const files = path ? [path] : [];
+      const title = path ? `view_image ${path}` : "view_image";
+      const turn = this.ensureTurn(ts);
+      if (existing) {
+        existing.toolKind = "read";
+        mergeFiles(existing, files);
+        if (!existing.title) existing.title = title;
+      } else {
+        this.addTool(turn, { callId, toolKind: "read", title, files, timestamp: ts });
+      }
+      return;
+    }
+
+    if (itemType === "McpToolCall" || itemType === "mcpToolCall") {
+      const server = str(item.server).trim();
+      const toolName = str(item.tool).trim() || str(item.name).trim();
+      const title = server && toolName ? `${server}.${toolName}` : toolName || server || "mcp";
+      const args = obj(item.arguments);
+      const files = extractPathsFromObject(args);
+      const errMsg = str(obj(item.error).message) || (typeof item.error === "string" ? item.error.trim() : "");
+      const rawStatus = str(item.status).toLowerCase();
+      const failed = Boolean(errMsg) || rawStatus === "failed" || rawStatus === "error";
+      const outText =
+        errMsg ||
+        extractPlainTextBlocks(obj(item.result).content ?? item.result, new Set(["text", "output_text"])).trim();
+      const turn = this.ensureTurn(ts);
+      const wasFailed = existing?.status === "failed";
+      if (existing) {
+        existing.toolKind = "mcp";
+        if (!existing.title) existing.title = title;
+        mergeFiles(existing, files);
+        existing.status = failed ? "failed" : "completed";
+        if (outText) existing.outputPreview = capHeadTail(outText, 8192, 4096);
+      } else {
+        this.addTool(turn, {
+          callId,
+          toolKind: "mcp",
+          title,
+          files,
+          status: failed ? "failed" : "completed",
+          outputPreview: outText ? capHeadTail(outText, 8192, 4096) : null,
+          timestamp: ts,
+        });
+      }
+      if (failed && !wasFailed) {
+        this.hasError = true;
+        turn.errors.push({
+          message: capText(errMsg || "MCP tool failed", 2048),
+          code: null,
+          contextLabel: existing?.title ?? title,
+          timestamp: ts,
+        });
+      }
+      return;
+    }
+
+    if (itemType === "Extension" || itemType === "extension" || itemType === "WebSearch" || itemType === "webSearch") {
+      const action = obj(item.action);
+      const actionType = str(action.type);
+      const url = str(action.url).trim() || str(item.url).trim();
+      const query = str(action.query).trim() || str(item.query).trim();
+      const queries = arr(action.queries ?? item.queries)
+        .map(str)
+        .map((v) => v.trim())
+        .filter(Boolean);
+      const pattern = str(action.pattern).trim() || str(item.pattern).trim();
+      const isFetch =
+        actionType === "openPage" ||
+        actionType === "open_page" ||
+        actionType === "fetch" ||
+        (!query && queries.length === 0 && !pattern && Boolean(url));
+      const isSearch =
+        !isFetch &&
+        (Boolean(query) ||
+          queries.length > 0 ||
+          Boolean(pattern) ||
+          actionType === "search" ||
+          actionType === "findInPage" ||
+          actionType === "find_in_page" ||
+          itemType === "WebSearch" ||
+          itemType === "webSearch");
+      const rawName = str(item.name) || str(item.tool) || "extension";
+      const toolKind: ToolKind = isFetch ? "fetch" : isSearch ? "search" : inferToolKind(rawName);
+      const label = isFetch ? url : query || queries.join(" · ") || pattern || url;
+      const title = isFetch
+        ? label
+          ? `fetch ${cleanSingleLine(label, 120)}`
+          : rawName
+        : isSearch
+          ? label
+            ? `web_search ${cleanSingleLine(label, 120)}`
+            : "web_search"
+          : rawName;
+      const turn = this.ensureTurn(ts);
+      if (existing) {
+        existing.toolKind = toolKind;
+        if (label) existing.title = title;
+      } else {
+        this.addTool(turn, { callId, toolKind, title, files: [], timestamp: ts });
       }
     }
   }
 
   private ingestPi(entry: JsonObject, metadataOnly: boolean): void {
+    if (metadataOnly) {
+      this.applyPiEntry(entry, true);
+      return;
+    }
+    if (str(entry.type) === "session_info") {
+      const name = str(entry.name) || str(entry.title);
+      if (name.trim()) this.explicitTitle = name.trim();
+    }
+    this.piBufferedEntries.push(entry);
+    this.piFinalized = false;
+  }
+
+  private applyPiEntry(entry: JsonObject, metadataOnly: boolean): void {
     const type = str(entry.type);
     const ts = parseTimestamp(entry.timestamp);
     this.recordTimestamp(ts);
@@ -1096,6 +1715,14 @@ class NativeTranscriptCollector {
 
     if (metadataOnly) return;
 
+    if (type === "compaction" || type === "branch_summary") {
+      const summary = str(entry.summary).trim();
+      const label = type === "compaction" ? "[Context compacted]" : "[Branch summary]";
+      const turn = this.ensureTurn(ts);
+      turn.assistantParts.push(summary ? `${label}\n${summary}` : label);
+      return;
+    }
+
     if (type !== "message") return;
 
     const msg = obj(entry.message);
@@ -1106,6 +1733,37 @@ class NativeTranscriptCollector {
     if (role === "user") {
       const text = extractPlainTextBlocks(msg.content, new Set(["text"])).trim();
       if (text) this.startTurn(text, msgTs);
+      return;
+    }
+
+    if (role === "bashExecution") {
+      const cmd = str(msg.command).trim();
+      const outText = (
+        typeof msg.output === "string" ? msg.output : extractPlainTextBlocks(msg.content, new Set(["text"]))
+      ).trim();
+      const exitCode = num(msg.exitCode ?? msg.exit_code);
+      const failed = msg.isError === true || msg.cancelled === true || (exitCode !== null && exitCode !== 0);
+      const turn = this.ensureTurn(msgTs);
+      const callId = str(entry.id) || `bash-${turn.tools.length + 1}`;
+      const title = cmd ? cleanSingleLine(cmd, 180) : "bash";
+      this.addTool(turn, {
+        callId,
+        toolKind: "execute",
+        title,
+        files: [],
+        status: failed ? "failed" : "completed",
+        outputPreview: outText ? capHeadTail(outText, 8192, 4096) : null,
+        timestamp: msgTs,
+      });
+      if (failed) {
+        this.hasError = true;
+        turn.errors.push({
+          message: capText(outText || "Command failed", 2048),
+          code: null,
+          contextLabel: title,
+          timestamp: msgTs,
+        });
+      }
       return;
     }
 
@@ -1142,17 +1800,7 @@ class NativeTranscriptCollector {
             const kind = inferToolKind(name);
             const files = extractPathsFromObject(args);
             const title = formatToolTitle(name, kind, args, files);
-            let diffSummary: string | null = null;
-            if (kind === "edit" || kind === "write") {
-              const oldText = str(args.oldText) || str(args.old_string);
-              const newText = str(args.newText) || str(args.new_string) || str(args.content);
-              if (oldText || newText) {
-                diffSummary = capText(
-                  [oldText ? `- ${oldText}` : "", newText ? `+ ${newText}` : ""].filter(Boolean).join("\n"),
-                  4096,
-                );
-              }
-            }
+            const diffSummary = kind === "edit" || kind === "write" ? extractEditDiffSummary(args) : null;
             this.addTool(turn, { callId, toolKind: kind, title, files, diffSummary, timestamp: msgTs });
           }
         }
@@ -1313,15 +1961,30 @@ class NativeTranscriptCollector {
       const callId = str(upd.toolCallId);
       const xaiTool = obj(obj(upd._meta)["x.ai/tool"]);
       const rawName = str(xaiTool.name) || str(upd.title) || "tool";
-      const rawKind = str(upd.kind) || str(xaiTool.kind);
+      const rawKind = (str(upd.kind) || str(xaiTool.kind)).toLowerCase();
       const toolKind: ToolKind =
-        rawKind === "read" || rawKind === "edit" || rawKind === "search" || rawKind === "execute" || rawKind === "fetch"
+        rawKind === "read" ||
+        rawKind === "edit" ||
+        rawKind === "write" ||
+        rawKind === "search" ||
+        rawKind === "execute" ||
+        rawKind === "fetch" ||
+        rawKind === "mcp" ||
+        rawKind === "agent"
           ? rawKind
-          : inferToolKind(rawName);
+          : rawKind === "delete" || rawKind === "move"
+            ? "edit"
+            : inferToolKind(rawName);
       const args = obj(upd.rawInput);
-      const files = extractPathsFromObject(args);
+      const locFiles = arr(upd.locations)
+        .map((loc) => str(obj(loc).path).trim())
+        .filter(Boolean);
+      const extracted = extractAcpToolContent(upd.content);
+      const files = [...new Set([...extractPathsFromObject(args), ...locFiles, ...extracted.files])];
       const title = str(upd.title) || formatToolTitle(rawName, toolKind, args, files);
-      this.addTool(turn, { callId, toolKind, title, files, timestamp: ts });
+      const diffSummary =
+        extracted.diffSummary ?? (toolKind === "edit" || toolKind === "write" ? extractEditDiffSummary(args) : null);
+      this.addTool(turn, { callId, toolKind, title, files, diffSummary, timestamp: ts });
       return;
     }
 
@@ -1331,6 +1994,21 @@ class NativeTranscriptCollector {
       const rawStatus = str(upd.status || obj(paramsMeta.updateParams).status).toLowerCase();
       const updTitle = str(upd.title);
       if (tool) {
+        const rawKind = str(upd.kind).toLowerCase();
+        if (
+          rawKind === "read" ||
+          rawKind === "edit" ||
+          rawKind === "write" ||
+          rawKind === "search" ||
+          rawKind === "execute" ||
+          rawKind === "fetch" ||
+          rawKind === "mcp" ||
+          rawKind === "agent"
+        ) {
+          tool.toolKind = rawKind;
+        } else if (rawKind === "delete" || rawKind === "move") {
+          tool.toolKind = "edit";
+        }
         if (updTitle && updTitle.length > tool.title.length) tool.title = updTitle;
         if (rawStatus === "failed" || rawStatus === "error") {
           tool.status = "failed";
@@ -1338,13 +2016,36 @@ class NativeTranscriptCollector {
         } else if (rawStatus === "completed") {
           tool.status = "completed";
         }
-        const outText = extractPlainTextBlocks(upd.content, new Set(["text", "content"])).trim();
-        if (outText) tool.outputPreview = capHeadTail(outText, 8192, 4096);
+        const extracted = extractAcpToolContent(upd.content);
+        const updArgs = obj(upd.rawInput);
+        const locFiles = arr(upd.locations)
+          .map((loc) => str(obj(loc).path).trim())
+          .filter(Boolean);
+        const newFiles = [...new Set([...extractPathsFromObject(updArgs), ...locFiles, ...extracted.files])];
+        if (newFiles.length > 0) {
+          const seen = new Set(tool.files);
+          for (const f of newFiles) {
+            if (!seen.has(f)) {
+              seen.add(f);
+              tool.files.push(f);
+            }
+          }
+        }
+        const nextDiff =
+          extracted.diffSummary ??
+          (tool.toolKind === "edit" || tool.toolKind === "write" ? extractEditDiffSummary(updArgs) : null);
+        if (nextDiff) tool.diffSummary = nextDiff;
+        if (tool.toolKind === "edit" || tool.toolKind === "write" || extracted.diffSummary) {
+          this.hasDiff = true;
+          this.addModifiedFiles(newFiles.length > 0 ? newFiles : tool.files);
+        }
+        if (extracted.text) tool.outputPreview = capHeadTail(extracted.text, 8192, 4096);
       }
     }
   }
 
   toHistoryTurns(dropLeadingOrphanIfOtherTurnsExist = false): NativeHistoryTurn[] {
+    this.finalize();
     let source = this.turns;
     if (dropLeadingOrphanIfOtherTurnsExist && source.length > 1 && source[0]?.isContinuation && !source[0]?.userText) {
       source = source.slice(1);
@@ -1373,6 +2074,7 @@ class NativeTranscriptCollector {
   }
 
   toExtractDocs(maxExtractedTextBytes: number): { docs: NativeSessionExtractDoc[]; truncatedByTextCap: boolean } {
+    this.finalize();
     const docs: NativeSessionExtractDoc[] = [];
     let usedBytes = 0;
     let truncatedByTextCap = false;
@@ -1676,7 +2378,7 @@ async function discoverGrokTarget(
         title,
         cwd,
         updatedAt,
-        turnCount: summary?.turnCount ?? (head.eof ? userTurns : userTurns > 0 ? userTurns : null),
+        turnCount: summary?.turnCount ?? (head.eof ? userTurns : null),
         preview,
         sourceKind: "disk_jsonl",
         filePath: item.file.filePath,
@@ -1770,6 +2472,7 @@ async function discoverClaudeTarget(
             const lp = str(entry.lastPrompt).trim();
             if (lp) lastPrompt = lp;
           } else if (type === "user") {
+            if (entry.isMeta === true || entry.isCompactSummary === true) continue;
             mainMessages += 1;
             const content = obj(entry.message).content;
             const text =
@@ -1857,7 +2560,7 @@ async function discoverClaudeTarget(
         title,
         cwd: parsed.cwd,
         updatedAt,
-        turnCount: eof ? parsed.userTurns : parsed.userTurns > 0 ? parsed.userTurns : null,
+        turnCount: eof ? parsed.userTurns : null,
         preview,
         sourceKind: "disk_jsonl",
         filePath: file.filePath,
@@ -1916,6 +2619,9 @@ async function discoverCodexTarget(
         let firstUserPrompt: string | null = null;
         let userTurns = 0;
         let sawSessionMeta = false;
+        let isSubagent = false;
+        let lastUserSource: "response_item" | "event_msg" | null = null;
+        let lastUserText: string | null = null;
 
         for (const line of rawLines) {
           const entry = parseLine(line);
@@ -1927,6 +2633,7 @@ async function discoverCodexTarget(
 
           if (type === "session_meta") {
             sawSessionMeta = true;
+            if (isCodexSubagentSource(payload.source)) isSubagent = true;
             const id = str(payload.id) || str(payload.session_id);
             if (id) nativeId = id;
             const c = str(payload.cwd);
@@ -1938,11 +2645,20 @@ async function discoverCodexTarget(
             if (m && !model) model = m;
             const c = str(payload.cwd);
             if (c && !cwd) cwd = c;
-          } else if (type === "response_item" && str(payload.type) === "message" && str(payload.role) === "user") {
-            const text = extractCodexUserMessageText(payload.content);
-            if (text) {
-              userTurns += 1;
-              if (!firstUserPrompt) firstUserPrompt = text;
+          } else if (type === "response_item" && str(payload.type) === "message") {
+            const role = str(payload.role);
+            if (role === "user") {
+              const text = extractCodexUserMessageText(payload.content);
+              if (text) {
+                if (lastUserSource === "event_msg" && lastUserText === text) continue;
+                lastUserSource = "response_item";
+                lastUserText = text;
+                userTurns += 1;
+                if (!firstUserPrompt) firstUserPrompt = text;
+              }
+            } else if (role === "assistant") {
+              lastUserSource = null;
+              lastUserText = null;
             }
           } else if (type === "event_msg" && str(payload.type) === "user_message") {
             const text = (
@@ -1951,13 +2667,19 @@ async function discoverCodexTarget(
               extractCodexUserMessageText(payload.content)
             ).trim();
             if (text && !isCodexBootstrapText(text)) {
-              if (text !== firstUserPrompt) userTurns += 1;
+              if (lastUserSource === "response_item" && lastUserText === text) continue;
+              lastUserSource = "event_msg";
+              lastUserText = text;
+              userTurns += 1;
               if (!firstUserPrompt) firstUserPrompt = text;
             }
+          } else if (type === "event_msg" && str(payload.type) === "agent_message") {
+            lastUserSource = null;
+            lastUserText = null;
           }
         }
 
-        return { nativeId, cwd, branch, model, createdAt, firstUserPrompt, userTurns, sawSessionMeta };
+        return { nativeId, cwd, branch, model, createdAt, firstUserPrompt, userTurns, sawSessionMeta, isSubagent };
       };
 
       let eof = head.eof;
@@ -1977,6 +2699,8 @@ async function discoverCodexTarget(
         }
       }
 
+      if (parsed.isSubagent) return null;
+
       const nativeId = parsed.nativeId || provisionalId;
       const indexEntry = indexMap.get(nativeId) ?? indexed;
       const threadName = indexEntry?.threadName ?? null;
@@ -1994,7 +2718,7 @@ async function discoverCodexTarget(
         title,
         cwd: parsed.cwd,
         updatedAt,
-        turnCount: eof ? parsed.userTurns : parsed.userTurns > 0 ? parsed.userTurns : null,
+        turnCount: eof ? parsed.userTurns : null,
         preview,
         sourceKind: "disk_jsonl",
         filePath: file.filePath,
@@ -2034,53 +2758,82 @@ async function discoverPiTarget(
       }).catch(() => null);
       if (!head) return null;
 
-      let nativeId = "";
-      let cwd: string | null = null;
-      let model: string | null = null;
-      let explicitName: string | null = null;
-      let createdAt: number | null = null;
-      let firstUserPrompt: string | null = null;
-      let userTurns = 0;
-
-      for (const line of head.lines) {
-        const entry = parseLine(line);
-        if (!entry) continue;
-        const type = str(entry.type);
-        const ts = parseTimestamp(entry.timestamp);
-        if (ts !== null && (createdAt === null || ts < createdAt)) createdAt = ts;
-
-        if (type === "session") {
-          const id = str(entry.id);
-          if (id) nativeId = id;
-          const c = str(entry.cwd);
-          if (c) cwd = c;
-        } else if (type === "model_change") {
-          const provider = str(entry.provider);
-          const modelId = str(entry.modelId);
-          if (modelId) model = provider ? `${provider}/${modelId}` : modelId;
-        } else if (type === "session_info") {
-          const n = str(entry.name) || str(entry.title);
-          if (n.trim()) explicitName = n.trim();
-        } else if (type === "message") {
-          const msg = obj(entry.message);
-          const role = str(msg.role);
-          if (role === "user") {
-            const text = extractPlainTextBlocks(msg.content, new Set(["text"])).trim();
-            if (text) {
-              userTurns += 1;
-              if (!firstUserPrompt) firstUserPrompt = text;
-            }
-          } else if (role === "assistant" && !model) {
-            const provider = str(msg.provider);
-            const modelId = str(msg.model);
-            if (modelId) model = provider && !modelId.includes("/") ? `${provider}/${modelId}` : modelId;
+      const parseHead = (rawLines: string[]) => {
+        const rawEntries: JsonObject[] = [];
+        let explicitName: string | null = null;
+        for (const line of rawLines) {
+          const entry = parseLine(line);
+          if (!entry) continue;
+          if (str(entry.type) === "session_info") {
+            const n = str(entry.name) || str(entry.title);
+            if (n.trim()) explicitName = n.trim();
           }
+          rawEntries.push(entry);
+        }
+        const activeEntries = reconstructPiActiveEntries(rawEntries);
+
+        let nativeId = "";
+        let cwd: string | null = null;
+        let model: string | null = null;
+        let createdAt: number | null = null;
+        let firstUserPrompt: string | null = null;
+        let userTurns = 0;
+
+        for (const entry of activeEntries) {
+          const type = str(entry.type);
+          const ts = parseTimestamp(entry.timestamp);
+          if (ts !== null && (createdAt === null || ts < createdAt)) createdAt = ts;
+
+          if (type === "session") {
+            const id = str(entry.id);
+            if (id) nativeId = id;
+            const c = str(entry.cwd);
+            if (c) cwd = c;
+          } else if (type === "model_change") {
+            const provider = str(entry.provider);
+            const modelId = str(entry.modelId);
+            if (modelId) model = provider ? `${provider}/${modelId}` : modelId;
+          } else if (type === "session_info") {
+            const n = str(entry.name) || str(entry.title);
+            if (n.trim()) explicitName = n.trim();
+          } else if (type === "message") {
+            const msg = obj(entry.message);
+            const role = str(msg.role);
+            if (role === "user") {
+              const text = extractPlainTextBlocks(msg.content, new Set(["text"])).trim();
+              if (text) {
+                userTurns += 1;
+                if (!firstUserPrompt) firstUserPrompt = text;
+              }
+            } else if (role === "assistant" && !model) {
+              const provider = str(msg.provider);
+              const modelId = str(msg.model);
+              if (modelId) model = provider && !modelId.includes("/") ? `${provider}/${modelId}` : modelId;
+            }
+          }
+        }
+
+        return { nativeId, cwd, model, explicitName, createdAt, firstUserPrompt, userTurns };
+      };
+
+      let eof = head.eof;
+      let parsed = parseHead(head.lines);
+
+      if (!eof && (!parsed.firstUserPrompt || !parsed.cwd)) {
+        const expanded = await readJsonlHead(file.filePath, DISCOVERY_EXPANDED_HEAD_BYTES, {
+          ...(opts.signal ? { signal: opts.signal } : {}),
+        }).catch(() => null);
+        if (expanded) {
+          eof = expanded.eof;
+          parsed = parseHead(expanded.lines);
         }
       }
 
+      let explicitName = parsed.explicitName;
+
       // Pi appends `session_info` lines whenever `set_session_name` runs; read a bounded tail window
       // on larger files so later renames override earlier names.
-      if (!head.eof) {
+      if (!eof) {
         const tail = await readJsonlTail(file.filePath, DISCOVERY_HEAD_BYTES, {
           ...(opts.signal ? { signal: opts.signal } : {}),
         }).catch(() => null);
@@ -2094,21 +2847,21 @@ async function discoverPiTarget(
         }
       }
 
-      const resolvedId = nativeId || extractPiIdFromName(file.filePath);
-      const titleSource = explicitName || firstUserPrompt || "";
-      const previewSource = firstUserPrompt || explicitName || "";
+      const resolvedId = parsed.nativeId || extractPiIdFromName(file.filePath);
+      const titleSource = explicitName || parsed.firstUserPrompt || "";
+      const previewSource = parsed.firstUserPrompt || explicitName || "";
       const title = titleSource ? cleanSingleLine(titleSource, 100) : defaultTitleFor("pi", resolvedId);
       const preview = previewSource ? cleanSingleLine(previewSource, 240) : null;
       const updatedAt = Math.trunc(file.mtimeMs);
-      const resolvedCreatedAt = createdAt ?? Math.trunc(file.birthtimeMs || file.mtimeMs);
+      const resolvedCreatedAt = parsed.createdAt ?? Math.trunc(file.birthtimeMs || file.mtimeMs);
 
       return {
         executor: "pi",
         nativeId: resolvedId,
         title,
-        cwd,
+        cwd: parsed.cwd,
         updatedAt,
-        turnCount: head.eof ? userTurns : userTurns > 0 ? userTurns : null,
+        turnCount: eof ? parsed.userTurns : null,
         preview,
         sourceKind: "disk_jsonl",
         filePath: file.filePath,
@@ -2116,7 +2869,7 @@ async function discoverPiTarget(
         fileSize: file.size,
         createdAt: resolvedCreatedAt,
         branch: null,
-        model,
+        model: parsed.model,
         profileName: target.profileName ?? null,
       };
     },
@@ -2258,6 +3011,7 @@ export async function extractDiskNativeSessionIncremental(
       collector.ingestLine(line, false);
     },
   );
+  collector.finalize();
 
   const { docs, truncatedByTextCap } = collector.toExtractDocs(MAX_INDEX_TEXT_PER_SESSION);
   const truncatedIndex = streamed.truncated || truncatedByTextCap;

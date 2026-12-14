@@ -11,9 +11,16 @@ export type BooleanConfigOption = Extract<SessionConfigOption, { type: "boolean"
 export type ThoughtConfigOption = SelectConfigOption | BooleanConfigOption;
 
 export function selectConfig(options: SessionConfigOption[], category: string): SelectConfigOption | undefined {
-  return options.find(
+  const byCategory = options.find(
     (option): option is SelectConfigOption => option.type === "select" && option.category === category,
   );
+  if (byCategory) return byCategory;
+  if (category === "model") {
+    return options.find(
+      (option): option is SelectConfigOption => option.type === "select" && normalizeConfigId(option.id) === "model",
+    );
+  }
+  return undefined;
 }
 
 export function selectChoices(option: SelectConfigOption) {
@@ -508,13 +515,53 @@ async function linkIfPresent(source: string, destination: string): Promise<void>
   }
 }
 
+async function buildOpenCodeDiscoveryEnv(env: NodeJS.ProcessEnv): Promise<NodeJS.ProcessEnv> {
+  const baseEnv: NodeJS.ProcessEnv = { ...env, OPENCODE_DISABLE_AUTOUPDATE: "true" };
+  const home = env.HOME || env.USERPROFILE || homedir();
+  const configHome = env.XDG_CONFIG_HOME?.trim() || join(home, ".config");
+  const configDir = join(configHome, "opencode");
+  const rawCfg =
+    (await readOptional(join(configDir, "opencode.json")).catch(() => null)) ??
+    (await readOptional(join(configDir, "opencode.jsonc")).catch(() => null)) ??
+    (await readOptional(join(configDir, "config.json")).catch(() => null));
+  if (!rawCfg) return baseEnv;
+  let userMcpKeys: string[] = [];
+  try {
+    const parsed = obj(JSON.parse(stripJsonComments(rawCfg)));
+    userMcpKeys = Object.keys(obj(parsed.mcp)).filter(Boolean);
+  } catch {
+    return baseEnv;
+  }
+  if (userMcpKeys.length === 0) return baseEnv;
+  let overrides: Record<string, unknown> = {};
+  if (env.OPENCODE_CONFIG_CONTENT) {
+    try {
+      const parsed = JSON.parse(env.OPENCODE_CONFIG_CONTENT) as unknown;
+      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+        overrides = { ...(parsed as Record<string, unknown>) };
+      }
+    } catch {
+      return baseEnv;
+    }
+  }
+  const disabledMcp: Record<string, unknown> = { ...obj(overrides.mcp) };
+  for (const key of userMcpKeys) {
+    disabledMcp[key] = { enabled: false };
+  }
+  overrides.mcp = disabledMcp;
+  return {
+    ...baseEnv,
+    OPENCODE_CONFIG_CONTENT: JSON.stringify(overrides),
+  };
+}
+
 export async function acpCatalogEnvironment(
   id: string,
   directory: string,
   env: NodeJS.ProcessEnv,
-  purpose: "catalog" | "commands" = "catalog",
+  purpose: "catalog" | "commands" | "history" = "catalog",
 ) {
-  if (id === "opencode") return { ...env, OPENCODE_DISABLE_AUTOUPDATE: "true" };
+  if (id === "opencode") return buildOpenCodeDiscoveryEnv(env);
   if (id !== "gemini") return env;
 
   // Gemini has no session/delete in ACP. Its disposable 0o700 home owns session and login-cache writes.
@@ -546,7 +593,9 @@ export async function acpCatalogEnvironment(
           ...["commands", "skills", "extensions"].map((name) => linkIfPresent(join(source, name), join(target, name))),
           linkIfPresent(join(sourceHome, ".agents"), join(directory, ".agents")),
         ]
-      : []),
+      : purpose === "history"
+        ? ["tmp", "history"].map((name) => linkIfPresent(join(source, name), join(target, name)))
+        : []),
   ]);
   return { ...env, GEMINI_CLI_HOME: directory, GEMINI_TELEMETRY_ENABLED: "false" };
 }

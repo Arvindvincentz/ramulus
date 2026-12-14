@@ -1066,4 +1066,822 @@ describe("native-history", () => {
     });
     expect(grokPage.turns[0]?.tools?.[0]?.toolKind).toBe("edit");
   });
+
+  it("classifies expanded tool names accurately and narrows MCP detection", async () => {
+    const root = await makeTempDir();
+    const claudeFile = join(root, "tool-kinds.jsonl");
+    const toolUses = [
+      { id: "t1", name: "powershell", input: { command: "Get-ChildItem" } },
+      { id: "t2", name: "BashOutput", input: {} },
+      { id: "t3", name: "KillShell", input: {} },
+      { id: "t4", name: "Monitor", input: {} },
+      { id: "t5", name: "TaskOutput", input: {} },
+      { id: "t6", name: "TaskStop", input: {} },
+      { id: "t7", name: "repl", input: {} },
+      { id: "t8", name: "write_stdin", input: {} },
+      { id: "t9", name: "ToolSearch", input: { query: "calendar" } },
+      { id: "t10", name: "WebSearch", input: { query: "ramulus" } },
+      { id: "t11", name: "web_search", input: { query: "vitest" } },
+      { id: "t12", name: "NotebookRead", input: { notebook_path: "nb.ipynb" } },
+      { id: "t13", name: "view_image", input: { path: "img.png" } },
+      { id: "t14", name: "subagent", input: {} },
+      { id: "t15", name: "delegate", input: {} },
+      { id: "t16", name: "spawn_agent", input: {} },
+      { id: "t17", name: "spawn_subagent", input: {} },
+      { id: "t18", name: "invoke_subagent", input: {} },
+      { id: "t19", name: "fetch_content", input: { url: "https://example.com" } },
+      { id: "t20", name: "mcp__github__list", input: {} },
+      { id: "t21", name: "mcp_docs", input: {} },
+      { id: "t22", name: "mcp.slack", input: {} },
+      { id: "t23", name: "mcp:linear", input: {} },
+      { id: "t24", name: "read_mcp_resource", input: {} },
+      { id: "t25", name: "list_mcp_resources", input: {} },
+      { id: "t26", name: "icmp_probe", input: {} },
+    ];
+    await writeFile(
+      claudeFile,
+      `${[
+        JSON.stringify({
+          type: "user",
+          sessionId: "tk-1",
+          cwd: "/work",
+          message: { role: "user", content: "Check tools" },
+        }),
+        JSON.stringify({
+          type: "assistant",
+          sessionId: "tk-1",
+          message: { role: "assistant", content: toolUses.map((u) => ({ type: "tool_use", ...u })) },
+        }),
+      ].join("\n")}\n`,
+      "utf8",
+    );
+
+    const page = await readDiskNativeHistoryPage({ executor: "claude", nativeId: "tk-1", filePath: claudeFile });
+    const kinds = (page.turns[0]?.tools ?? []).map((t) => t.toolKind);
+    expect(kinds).toEqual([
+      "execute",
+      "execute",
+      "execute",
+      "execute",
+      "execute",
+      "execute",
+      "execute",
+      "execute",
+      "search",
+      "search",
+      "search",
+      "read",
+      "read",
+      "agent",
+      "agent",
+      "agent",
+      "agent",
+      "agent",
+      "fetch",
+      "mcp",
+      "mcp",
+      "mcp",
+      "mcp",
+      "mcp",
+      "mcp",
+      "other",
+    ]);
+  });
+
+  it("parses Codex item_completed, local_shell_call_output, web_search_call, object diffs, patch tool, dedups Turn 2+, and filters subagent rollouts", async () => {
+    const root = await makeTempDir();
+    const codexHome = join(root, "codex");
+    const dayDir = join(codexHome, "sessions", "2026", "12", "10");
+    await mkdir(dayDir, { recursive: true });
+
+    const mainId = "11111111-1111-4111-8111-111111111111";
+    const subId = "22222222-2222-4222-8222-222222222222";
+    const mainFile = join(dayDir, `rollout-2026-12-10T10-00-00-${mainId}.jsonl`);
+    const subFile = join(dayDir, `rollout-2026-12-10T10-01-00-${subId}.jsonl`);
+
+    await writeFile(
+      mainFile,
+      `${[
+        JSON.stringify({ type: "session_meta", payload: { id: mainId, cwd: "/repo/codex", source: "cli" } }),
+        // Turn 1: response_item + event_msg duplicate
+        JSON.stringify({
+          type: "response_item",
+          payload: { type: "message", role: "user", content: [{ type: "input_text", text: "Turn one prompt" }] },
+        }),
+        JSON.stringify({ type: "event_msg", payload: { type: "user_message", message: "Turn one prompt" } }),
+        // response_item function_call deduplicated & refined by event_msg item_completed CommandExecution
+        JSON.stringify({
+          type: "response_item",
+          payload: {
+            type: "function_call",
+            call_id: "call_cmd_1",
+            name: "shell_command",
+            arguments: JSON.stringify({ command: "rg -n token src/auth.ts" }),
+          },
+        }),
+        JSON.stringify({
+          type: "event_msg",
+          payload: {
+            type: "item_completed",
+            item: {
+              type: "CommandExecution",
+              id: "call_cmd_1",
+              command: "rg -n token src/auth.ts",
+              parsed_cmd: [{ type: "search", query: "token", path: "src/auth.ts" }],
+              aggregated_output: "src/auth.ts:12:token",
+              exit_code: 0,
+            },
+          },
+        }),
+        // Standalone item_completed: read CommandExecution, FileChange, ImageView, McpToolCall, Extension search & fetch
+        JSON.stringify({
+          type: "event_msg",
+          payload: {
+            type: "item_completed",
+            item: {
+              type: "CommandExecution",
+              id: "cmd_read_1",
+              command: "cat README.md",
+              parsed_cmd: [{ type: "read", path: "README.md" }],
+              exit_code: 0,
+            },
+          },
+        }),
+        JSON.stringify({
+          type: "event_msg",
+          payload: {
+            type: "item_completed",
+            item: {
+              type: "FileChange",
+              id: "fc_1",
+              status: "completed",
+              changes: [{ path: "src/auth.ts", kind: "update", diff: "-old\n+new" }],
+            },
+          },
+        }),
+        JSON.stringify({
+          type: "event_msg",
+          payload: { type: "item_completed", item: { type: "ImageView", id: "img_1", path: "docs/arch.png" } },
+        }),
+        JSON.stringify({
+          type: "event_msg",
+          payload: {
+            type: "item_completed",
+            item: {
+              type: "McpToolCall",
+              id: "mcp_1",
+              server: "linear",
+              tool: "list_issues",
+              result: { content: [{ type: "text", text: "3 issues" }] },
+            },
+          },
+        }),
+        JSON.stringify({
+          type: "event_msg",
+          payload: {
+            type: "item_completed",
+            item: { type: "Extension", id: "ext_search", query: "codex protocol" },
+          },
+        }),
+        JSON.stringify({
+          type: "event_msg",
+          payload: {
+            type: "item_completed",
+            item: { type: "Extension", id: "ext_fetch", action: { type: "openPage", url: "https://example.com/spec" } },
+          },
+        }),
+        // local_shell_call + local_shell_call_output failure
+        JSON.stringify({
+          type: "response_item",
+          payload: { type: "local_shell_call", call_id: "lsh_1", action: { command: ["pnpm", "test"] } },
+        }),
+        JSON.stringify({
+          type: "response_item",
+          payload: { type: "local_shell_call_output", call_id: "lsh_1", output: "Exit code: 1\nFAIL src/a.test.ts" },
+        }),
+        // web_search_call: queries[] -> search, openPage -> fetch
+        JSON.stringify({
+          type: "response_item",
+          payload: { type: "web_search_call", id: "ws_1", action: { type: "search", queries: ["alpha", "beta"] } },
+        }),
+        JSON.stringify({
+          type: "response_item",
+          payload: {
+            type: "web_search_call",
+            id: "ws_2",
+            action: { type: "openPage", url: "https://docs.example.com" },
+          },
+        }),
+        // object-typed patch call
+        JSON.stringify({
+          type: "response_item",
+          payload: {
+            type: "custom_tool_call",
+            call_id: "patch_obj_1",
+            name: "patch",
+            input: {
+              patch:
+                "*** Begin Patch\n*** Update File: src/patch-target.ts\n@@\n+export const ok = true;\n*** End Patch",
+            },
+          },
+        }),
+        JSON.stringify({
+          type: "response_item",
+          payload: { type: "message", role: "assistant", content: [{ type: "output_text", text: "Reply one" }] },
+        }),
+        // Turn 2 & Turn 3: both response_item + event_msg must NOT double-count in discoverCodexTarget!
+        JSON.stringify({
+          type: "response_item",
+          payload: { type: "message", role: "user", content: [{ type: "input_text", text: "Turn two prompt" }] },
+        }),
+        JSON.stringify({ type: "event_msg", payload: { type: "user_message", message: "Turn two prompt" } }),
+        JSON.stringify({
+          type: "response_item",
+          payload: { type: "message", role: "assistant", content: [{ type: "output_text", text: "Reply two" }] },
+        }),
+        JSON.stringify({
+          type: "response_item",
+          payload: { type: "message", role: "user", content: [{ type: "input_text", text: "Turn three prompt" }] },
+        }),
+        JSON.stringify({ type: "event_msg", payload: { type: "user_message", message: "Turn three prompt" } }),
+      ].join("\n")}\n`,
+      "utf8",
+    );
+
+    // Subagent rollout must be filtered out during discovery
+    await writeFile(
+      subFile,
+      `${[
+        JSON.stringify({
+          type: "session_meta",
+          payload: {
+            id: subId,
+            cwd: "/repo/codex",
+            source: { subagent: { thread_spawn: { parent_thread_id: mainId } } },
+          },
+        }),
+        JSON.stringify({
+          type: "response_item",
+          payload: { type: "message", role: "user", content: [{ type: "input_text", text: "Subagent task" }] },
+        }),
+      ].join("\n")}\n`,
+      "utf8",
+    );
+
+    const discovered = await discoverDiskNativeSessions([{ executor: "codex", rootDir: codexHome }]);
+    expect(discovered).toHaveLength(1);
+    expect(discovered[0]?.nativeId).toBe(mainId);
+    expect(discovered[0]?.turnCount).toBe(3);
+
+    const page = await readDiskNativeHistoryPage({ executor: "codex", nativeId: mainId, filePath: mainFile });
+    expect(page.totalTurns).toBe(3);
+    const tools = page.turns[0]?.tools ?? [];
+    // Deduplication: call_cmd_1 should appear ONCE, refined to "search" with src/auth.ts!
+    expect(tools.filter((t) => t.title.includes("rg -n token"))).toHaveLength(1);
+    expect(tools[0]).toMatchObject({ toolKind: "search", files: ["src/auth.ts"], status: "completed" });
+    expect(tools.find((t) => t.title.includes("cat README.md"))).toMatchObject({
+      toolKind: "read",
+      files: ["README.md"],
+    });
+    expect(tools.find((t) => t.toolKind === "edit" && t.files.includes("src/auth.ts"))).toBeDefined();
+    expect(tools.find((t) => t.toolKind === "read" && t.files.includes("docs/arch.png"))).toBeDefined();
+    expect(tools.find((t) => t.toolKind === "mcp" && t.title === "linear.list_issues")).toMatchObject({
+      outputPreview: "3 issues",
+    });
+    expect(tools.find((t) => t.toolKind === "search" && t.title.includes("codex protocol"))).toBeDefined();
+    expect(tools.find((t) => t.toolKind === "fetch" && t.title.includes("https://example.com/spec"))).toBeDefined();
+    expect(tools.find((t) => t.title === "pnpm test")).toMatchObject({
+      toolKind: "execute",
+      status: "failed",
+      outputPreview: "Exit code: 1\nFAIL src/a.test.ts",
+    });
+    expect(tools.find((t) => t.toolKind === "search" && t.title.includes("alpha · beta"))).toBeDefined();
+    expect(tools.find((t) => t.toolKind === "fetch" && t.title.includes("https://docs.example.com"))).toBeDefined();
+    expect(tools.find((t) => t.files.includes("src/patch-target.ts"))).toMatchObject({ toolKind: "edit" });
+
+    const extracted = await extractDiskNativeSessionIncremental({
+      executor: "codex",
+      nativeId: mainId,
+      filePath: mainFile,
+    });
+    expect(extracted.session.hasDiff).toBe(true);
+    expect(extracted.session.hasError).toBe(true);
+    expect(extracted.session.modifiedFiles).toEqual(expect.arrayContaining(["src/auth.ts", "src/patch-target.ts"]));
+    expect(extracted.docs.some((d) => d.field === "tool" && d.content.includes("export const ok = true;"))).toBe(true);
+    expect(extracted.docs.some((d) => d.field === "tool" && d.content.includes("-old\n+new"))).toBe(true);
+  });
+
+  it("skips Claude isMeta/isCompactSummary user entries, extracts MultiEdit & NotebookEdit diffs, and records assistant API errors", async () => {
+    const root = await makeTempDir();
+    const projectsRoot = join(root, "claude", "projects");
+    const projDir = join(projectsRoot, "-work-app");
+    await mkdir(projDir, { recursive: true });
+    const sid = "claude-meta-err-1";
+    const filePath = join(projDir, `${sid}.jsonl`);
+
+    await writeFile(
+      filePath,
+      `${[
+        JSON.stringify({
+          type: "user",
+          isMeta: true,
+          sessionId: sid,
+          cwd: "/work/app",
+          message: { role: "user", content: "Synthetic meta caveat must be ignored" },
+        }),
+        JSON.stringify({
+          type: "user",
+          isCompactSummary: true,
+          sessionId: sid,
+          cwd: "/work/app",
+          message: { role: "user", content: "Compaction summary must not become title or turn" },
+        }),
+        JSON.stringify({
+          type: "user",
+          sessionId: sid,
+          cwd: "/work/app",
+          message: { role: "user", content: "Real first user prompt" },
+        }),
+        JSON.stringify({
+          type: "assistant",
+          sessionId: sid,
+          message: {
+            role: "assistant",
+            model: "claude-opus-4-6",
+            content: [
+              {
+                type: "tool_use",
+                id: "me1",
+                name: "MultiEdit",
+                input: {
+                  file_path: "src/app.ts",
+                  edits: [
+                    { old_string: "const a = 1", new_string: "const a = 2" },
+                    { old_string: "const b = 3", new_string: "const b = 4" },
+                  ],
+                },
+              },
+              {
+                type: "tool_use",
+                id: "nb1",
+                name: "NotebookEdit",
+                input: { notebook_path: "analysis.ipynb", new_source: "print('updated cell')" },
+              },
+            ],
+          },
+        }),
+        JSON.stringify({
+          type: "user",
+          sessionId: sid,
+          cwd: "/work/app",
+          message: { role: "user", content: "Trigger API error" },
+        }),
+        JSON.stringify({
+          type: "assistant",
+          sessionId: sid,
+          isApiErrorMessage: true,
+          error: "rate_limit",
+          message: {
+            role: "assistant",
+            model: "claude-opus-4-6",
+            content: [{ type: "text", text: "API Error: 429 rate limit exceeded" }],
+          },
+        }),
+      ].join("\n")}\n`,
+      "utf8",
+    );
+
+    const discovered = await discoverDiskNativeSessions([{ executor: "claude", rootDir: projectsRoot }]);
+    expect(discovered).toHaveLength(1);
+    expect(discovered[0]).toMatchObject({
+      nativeId: sid,
+      title: "Real first user prompt",
+      preview: "Real first user prompt",
+      turnCount: 2,
+    });
+
+    const extracted = await extractDiskNativeSessionIncremental({ executor: "claude", nativeId: sid, filePath });
+    expect(extracted.session.turnCount).toBe(2);
+    expect(extracted.session.hasDiff).toBe(true);
+    expect(extracted.session.hasError).toBe(true);
+    expect(extracted.session.modifiedFiles).toEqual(expect.arrayContaining(["src/app.ts", "analysis.ipynb"]));
+    expect(
+      extracted.docs.some(
+        (d) => d.field === "tool" && d.content.includes("+ const a = 2") && d.content.includes("+ const b = 4"),
+      ),
+    ).toBe(true);
+    expect(extracted.docs.some((d) => d.field === "tool" && d.content.includes("+ print('updated cell')"))).toBe(true);
+    expect(
+      extracted.docs.some((d) => d.field === "error" && d.meta === "rate_limit" && d.content.includes("429")),
+    ).toBe(true);
+
+    const page = await readDiskNativeHistoryPage({ executor: "claude", nativeId: sid, filePath });
+    expect(page.totalTurns).toBe(2);
+    expect(page.turns[0]?.userText).toBe("Real first user prompt");
+    expect(page.turns[1]?.status).toBe("failed");
+  });
+
+  it("reconstructs Pi active branch tree, handles context_edit/compaction/branch_summary/bashExecution/edits[], and expands >32 KiB discovery head", async () => {
+    const root = await makeTempDir();
+    const piSessions = join(root, "pi", "sessions", "proj");
+    await mkdir(piSessions, { recursive: true });
+    const piId = "pi-tree-1";
+    const piFile = join(piSessions, `2026-12-10_${piId}.jsonl`);
+
+    await writeFile(
+      piFile,
+      `${[
+        JSON.stringify({ type: "session", version: 3, id: piId, cwd: "/repo/pi", timestamp: "2026-12-10T10:00:00Z" }),
+        JSON.stringify({
+          type: "model_change",
+          id: "m1",
+          parentId: null,
+          provider: "anthropic",
+          modelId: "claude-sonnet-4-6",
+        }),
+        JSON.stringify({
+          type: "message",
+          id: "u1",
+          parentId: "m1",
+          message: { role: "user", content: "Root prompt" },
+        }),
+        JSON.stringify({
+          type: "message",
+          id: "a1",
+          parentId: "u1",
+          message: { role: "assistant", stopReason: "stop", content: [{ type: "text", text: "Root answer" }] },
+        }),
+        // Abandoned branch off a1
+        JSON.stringify({
+          type: "message",
+          id: "u_dead",
+          parentId: "a1",
+          message: { role: "user", content: "Abandoned branch prompt" },
+        }),
+        JSON.stringify({
+          type: "message",
+          id: "a_dead",
+          parentId: "u_dead",
+          message: { role: "assistant", stopReason: "stop", content: [{ type: "text", text: "Abandoned answer" }] },
+        }),
+        // Active branch off a1 with branch_summary, compaction, bashExecution, Pi 1.10 edits[], and context_edit
+        JSON.stringify({
+          type: "branch_summary",
+          id: "bs1",
+          parentId: "a1",
+          fromId: "a_dead",
+          summary: "Dropped dead path",
+        }),
+        JSON.stringify({
+          type: "message",
+          id: "u_drop",
+          parentId: "bs1",
+          message: { role: "user", content: "Will be deleted by context_edit" },
+        }),
+        JSON.stringify({ type: "context_edit", id: "ce1", parentId: "u_drop", deletedIds: ["u_drop"] }),
+        JSON.stringify({
+          type: "message",
+          id: "u2",
+          parentId: "ce1",
+          message: { role: "user", content: "Active branch prompt" },
+        }),
+        JSON.stringify({
+          type: "message",
+          id: "bash1",
+          parentId: "u2",
+          message: { role: "bashExecution", command: "git status -s", output: " M src/pi.ts", exitCode: 0 },
+        }),
+        JSON.stringify({
+          type: "message",
+          id: "a2",
+          parentId: "bash1",
+          message: {
+            role: "assistant",
+            stopReason: "stop",
+            content: [
+              {
+                type: "toolCall",
+                id: "tc_edits",
+                name: "edit",
+                arguments: {
+                  path: "src/pi.ts",
+                  edits: [
+                    { oldText: "foo()", newText: "bar()" },
+                    { oldText: "oldVar", newText: "newVar" },
+                  ],
+                },
+              },
+              { type: "text", text: "Applied multi-edit cleanly." },
+            ],
+          },
+        }),
+        JSON.stringify({ type: "compaction", id: "cmp1", parentId: "a2", summary: "Compacted earlier context" }),
+      ].join("\n")}\n`,
+      "utf8",
+    );
+
+    const discovered = await discoverDiskNativeSessions([{ executor: "pi", rootDir: piSessions }]);
+    expect(discovered).toHaveLength(1);
+    expect(discovered[0]).toMatchObject({
+      nativeId: piId,
+      title: "Root prompt",
+      turnCount: 2, // Root prompt + Active branch prompt (abandoned + context_edit deleted excluded!)
+    });
+
+    const page = await readDiskNativeHistoryPage({ executor: "pi", nativeId: piId, filePath: piFile });
+    expect(page.totalTurns).toBe(2);
+    expect(page.turns.map((t) => t.userText)).toEqual(["Root prompt", "Active branch prompt"]);
+    expect(page.turns[0]?.assistantText).toContain("[Branch summary]\nDropped dead path");
+    expect(page.turns[1]?.assistantText).toContain("[Context compacted]\nCompacted earlier context");
+    expect(page.turns[1]?.tools?.[0]).toMatchObject({
+      toolKind: "execute",
+      title: "git status -s",
+      outputPreview: "M src/pi.ts",
+      status: "completed",
+    });
+    expect(page.turns[1]?.tools?.[1]).toMatchObject({ toolKind: "edit", files: ["src/pi.ts"] });
+
+    const extracted = await extractDiskNativeSessionIncremental({ executor: "pi", nativeId: piId, filePath: piFile });
+    expect(extracted.session.turnCount).toBe(2);
+    expect(extracted.docs.some((d) => d.content.includes("Abandoned"))).toBe(false);
+    expect(extracted.docs.some((d) => d.content.includes("Will be deleted"))).toBe(false);
+    expect(
+      extracted.docs.some((d) => d.field === "tool" && d.content.includes("+ bar()") && d.content.includes("+ newVar")),
+    ).toBe(true);
+
+    // Expanded 128 KiB head fallback recovers firstUserPrompt after >32 KiB prelude
+    const piPreludeId = "pi-prelude-1";
+    const piPreludeFile = join(piSessions, `2026-12-11_${piPreludeId}.jsonl`);
+    const preludeLines = [
+      JSON.stringify({ type: "session", version: 3, id: piPreludeId, cwd: "/repo/pi-prelude" }),
+      ...Array.from({ length: 12 }, (_, i) =>
+        JSON.stringify({ type: "custom", id: `pad-${i}`, data: "P".repeat(3500) }),
+      ),
+      JSON.stringify({
+        type: "message",
+        id: "u_after_prelude",
+        message: { role: "user", content: "Found past 32 KiB" },
+      }),
+    ];
+    await writeFile(piPreludeFile, `${preludeLines.join("\n")}\n`, "utf8");
+    const discoveredPrelude = await discoverDiskNativeSessions([{ executor: "pi", rootDir: piSessions }]);
+    expect(discoveredPrelude.find((s) => s.nativeId === piPreludeId)).toMatchObject({
+      title: "Found past 32 KiB",
+      turnCount: 1,
+    });
+  });
+
+  it("handles Grok write/mcp/agent tool kinds, tool_call_update diffs/files, and returns null turnCount on head-truncated large files", async () => {
+    const root = await makeTempDir();
+    const grokHome = join(root, "grok");
+    const grokSid = "grok-upd-1";
+    const grokSessDir = join(grokHome, "sessions", encodeURIComponent("/repo/grok"), grokSid);
+    await mkdir(grokSessDir, { recursive: true });
+    const grokUpdates = join(grokSessDir, "updates.jsonl");
+
+    await writeFile(
+      grokUpdates,
+      `${[
+        JSON.stringify({
+          timestamp: 1796551200,
+          method: "session/update",
+          params: {
+            sessionId: grokSid,
+            update: { sessionUpdate: "user_message_chunk", content: { type: "text", text: "Update files via Grok" } },
+          },
+        }),
+        JSON.stringify({
+          timestamp: 1796551201,
+          method: "session/update",
+          params: {
+            sessionId: grokSid,
+            update: { sessionUpdate: "tool_call", toolCallId: "g1", title: "Create file", kind: "write", rawInput: {} },
+          },
+        }),
+        JSON.stringify({
+          timestamp: 1796551202,
+          method: "session/update",
+          params: {
+            sessionId: grokSid,
+            update: {
+              sessionUpdate: "tool_call_update",
+              toolCallId: "g1",
+              status: "completed",
+              locations: [{ path: "src/created.ts" }],
+              content: [
+                { type: "diff", path: "src/created.ts", oldText: "", newText: "export const created = 1;" },
+                { type: "content", content: { type: "text", text: "Wrote src/created.ts" } },
+              ],
+            },
+          },
+        }),
+        JSON.stringify({
+          timestamp: 1796551203,
+          method: "session/update",
+          params: {
+            sessionId: grokSid,
+            update: { sessionUpdate: "tool_call", toolCallId: "g2", title: "Linear", kind: "mcp", rawInput: {} },
+          },
+        }),
+        JSON.stringify({
+          timestamp: 1796551204,
+          method: "session/update",
+          params: {
+            sessionId: grokSid,
+            update: { sessionUpdate: "tool_call", toolCallId: "g3", title: "Reviewer", kind: "agent", rawInput: {} },
+          },
+        }),
+      ].join("\n")}\n`,
+      "utf8",
+    );
+
+    const grokExtracted = await extractDiskNativeSessionIncremental({
+      executor: "grok",
+      nativeId: grokSid,
+      filePath: grokUpdates,
+    });
+    expect(grokExtracted.session.hasDiff).toBe(true);
+    expect(grokExtracted.session.modifiedFiles).toContain("src/created.ts");
+    expect(
+      grokExtracted.docs.some((d) => d.field === "tool" && d.content.includes("+ export const created = 1;")),
+    ).toBe(true);
+
+    const grokPage = await readDiskNativeHistoryPage({ executor: "grok", nativeId: grokSid, filePath: grokUpdates });
+    expect(grokPage.turns[0]?.tools?.map((t) => t.toolKind)).toEqual(["write", "mcp", "agent"]);
+    expect(grokPage.turns[0]?.tools?.[0]).toMatchObject({
+      files: ["src/created.ts"],
+      outputPreview: "Wrote src/created.ts",
+    });
+
+    // Large head-truncated files (> 128 KiB) must honestly report turnCount: null across Claude, Codex, and Pi!
+    const largeClaudeDir = join(root, "large-claude", "projects", "-work");
+    const largeCodexDir = join(root, "large-codex", "sessions", "2026", "12", "10");
+    const largePiDir = join(root, "large-pi", "sessions", "proj");
+    await mkdir(largeClaudeDir, { recursive: true });
+    await mkdir(largeCodexDir, { recursive: true });
+    await mkdir(largePiDir, { recursive: true });
+    const bigPad = "z".repeat(4000);
+
+    await writeFile(
+      join(largeClaudeDir, "lc-1.jsonl"),
+      `${[
+        JSON.stringify({ type: "user", sessionId: "lc-1", cwd: "/work", message: { role: "user", content: "Turn 1" } }),
+        ...Array.from({ length: 40 }, () =>
+          JSON.stringify({
+            type: "assistant",
+            message: { role: "assistant", content: [{ type: "text", text: bigPad }] },
+          }),
+        ),
+      ].join("\n")}\n`,
+      "utf8",
+    );
+    await writeFile(
+      join(largeCodexDir, "rollout-2026-12-10T00-00-00-33333333-3333-4333-8333-333333333333.jsonl"),
+      `${[
+        JSON.stringify({ type: "session_meta", payload: { id: "33333333-3333-4333-8333-333333333333", cwd: "/work" } }),
+        JSON.stringify({
+          type: "response_item",
+          payload: { type: "message", role: "user", content: [{ type: "input_text", text: "Turn 1" }] },
+        }),
+        ...Array.from({ length: 40 }, () =>
+          JSON.stringify({
+            type: "response_item",
+            payload: { type: "message", role: "assistant", content: [{ type: "output_text", text: bigPad }] },
+          }),
+        ),
+      ].join("\n")}\n`,
+      "utf8",
+    );
+    await writeFile(
+      join(largePiDir, "2026-12-10_lp-1.jsonl"),
+      `${[
+        JSON.stringify({ type: "session", id: "lp-1", cwd: "/work" }),
+        JSON.stringify({ type: "message", message: { role: "user", content: "Turn 1" } }),
+        ...Array.from({ length: 40 }, () =>
+          JSON.stringify({
+            type: "message",
+            message: { role: "assistant", content: [{ type: "text", text: bigPad }] },
+          }),
+        ),
+      ].join("\n")}\n`,
+      "utf8",
+    );
+
+    const largeDiscovered = await discoverDiskNativeSessions([
+      { executor: "claude", rootDir: join(root, "large-claude", "projects") },
+      { executor: "codex", rootDir: join(root, "large-codex") },
+      { executor: "pi", rootDir: largePiDir },
+    ]);
+    expect(largeDiscovered.find((s) => s.nativeId === "lc-1")?.turnCount).toBeNull();
+    expect(largeDiscovered.find((s) => s.nativeId === "33333333-3333-4333-8333-333333333333")?.turnCount).toBeNull();
+    expect(largeDiscovered.find((s) => s.nativeId === "lp-1")?.turnCount).toBeNull();
+  });
+
+  it("classifies Codex array CommandExecution, exec_command_begin, and local_shell_call via classifyCodexCommand without file:// leaks", async () => {
+    const root = await makeTempDir();
+    const codexHome = join(root, "codex");
+    const dayDir = join(codexHome, "sessions", "2026", "12", "14");
+    await mkdir(dayDir, { recursive: true });
+
+    const sid = "44444444-4444-4444-8444-444444444444";
+    const filePath = join(dayDir, `rollout-2026-12-14T10-00-00-${sid}.jsonl`);
+
+    await writeFile(
+      filePath,
+      `${[
+        JSON.stringify({ type: "session_meta", payload: { id: sid, cwd: "/repo/codex", source: "cli" } }),
+        JSON.stringify({
+          type: "response_item",
+          payload: {
+            type: "message",
+            role: "user",
+            content: [{ type: "input_text", text: "Inspect skills and code" }],
+          },
+        }),
+        // 1. Array command with $RAMULUS_SKILLS_DIR + file:// cwd + unknown parsed_cmd -> classified as read
+        JSON.stringify({
+          type: "event_msg",
+          payload: {
+            type: "item_completed",
+            item: {
+              type: "CommandExecution",
+              id: "call_skill_read",
+              command: [
+                "/bin/zsh",
+                "-lc",
+                "cat \"$RAMULUS_SKILLS_DIR/ramulus-env/SKILL.md\" && printf '\\n---\\n' && cat SOUL.md",
+              ],
+              cwd: "file:///repo/codex",
+              parsed_cmd: [{ type: "unknown", cmd: 'cat "$RAMULUS_SKILLS_DIR/ramulus-env/SKILL.md"' }],
+              exit_code: 0,
+            },
+          },
+        }),
+        // 2. exec_command_begin with array command and file:// URI path -> classified as search without file: prefix
+        JSON.stringify({
+          type: "event_msg",
+          payload: {
+            type: "exec_command_begin",
+            call_id: "call_begin_search",
+            command: ["/bin/zsh", "-lc", "rg -n 'MAGIC_TOKEN' src/"],
+            cwd: "file:///repo/codex",
+            parsed_cmd: [{ type: "search", query: "MAGIC_TOKEN", path: "file:///repo/codex/src" }],
+          },
+        }),
+        // 3. Array command invoking $RAMULUS_CLI_BIN in word 0 -> stays execute with clean unwrapped title
+        JSON.stringify({
+          type: "event_msg",
+          payload: {
+            type: "item_completed",
+            item: {
+              type: "CommandExecution",
+              id: "call_cli_exec",
+              command: ["/bin/zsh", "-lc", '"$RAMULUS_CLI_BIN" context --json'],
+              cwd: "file:///repo/codex",
+              parsed_cmd: [{ type: "unknown", cmd: '"$RAMULUS_CLI_BIN" context --json' }],
+              exit_code: 0,
+            },
+          },
+        }),
+        // 4. local_shell_call with array shell wrapper -> classified as read
+        JSON.stringify({
+          type: "response_item",
+          payload: {
+            type: "local_shell_call",
+            call_id: "call_local_read",
+            action: { command: ["/bin/zsh", "-lc", "cat src/beta.ts"], working_directory: "file:///repo/codex" },
+          },
+        }),
+      ].join("\n")}\n`,
+      "utf8",
+    );
+
+    const page = await readDiskNativeHistoryPage({ executor: "codex", nativeId: sid, filePath });
+    const tools = page.turns[0]?.tools ?? [];
+
+    expect(tools.find((t) => t.title.includes("$RAMULUS_SKILLS_DIR"))).toMatchObject({
+      toolKind: "read",
+      title: "cat \"$RAMULUS_SKILLS_DIR/ramulus-env/SKILL.md\" && printf '\\n---\\n' && cat SOUL.md",
+      files: ["$RAMULUS_SKILLS_DIR/ramulus-env/SKILL.md", "SOUL.md"],
+    });
+    expect(tools.find((t) => t.title === "rg -n 'MAGIC_TOKEN' src/")).toMatchObject({
+      toolKind: "search",
+      files: ["src"],
+    });
+    expect(tools.find((t) => t.title === '"$RAMULUS_CLI_BIN" context --json')).toMatchObject({
+      toolKind: "execute",
+      files: [],
+    });
+    expect(tools.find((t) => t.title === "cat src/beta.ts")).toMatchObject({
+      toolKind: "read",
+      files: ["src/beta.ts"],
+    });
+    // Zero file: URI leaks in any tool title or extracted file path
+    for (const tool of tools) {
+      expect(tool.title).not.toContain("file:");
+      for (const f of tool.files) {
+        expect(f).not.toContain("file:");
+      }
+    }
+  });
 });
