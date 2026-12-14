@@ -38,11 +38,12 @@ For motion feedback, consider a short [UI replay](references/motion-replay.md) a
 3. **CLI**: `"$RAMULUS_CLI_BIN" genui validate --file card.html --json`, then `genui publish --title "..." --kind report --summary "..." --file card.html` (`--no-bundle-assets` opts out).
 
 ## Primitives, paths & sandbox
-- Use `.rm-card`, theme tokens and `data-rm-*` widgets for media, disclosures, code, diffs and tables.
-- **Paths (opaque origin, offline CSP)**:
-  - **Media** (`data-rm-img`/`video`/`audio`, `data-src`/`before`/`after`/`poster`, `loadImage`/`loadMedia`): **absolute paths only** (never `<img/video/audio src>`, `file://`, `./`, `../`, bare names). Use `genui publish`/`create_genui` for temp files (`genui-asset:...`).
-  - **Workspace files** (`data-rm-code`/`diff`, `data-file`, `read*`/`openFile`): repo-relative or absolute (no `./`, `../`, `fetch()`, `<a href="./...">`).
-- **Bridge**: `ramulus.state`/`localStorage` (inline ↔ Fullscreen), `submit()`, `openUri`/`openUrl`/`openFile`/`openDiff`, `read*`, `loadImage`/`loadMedia`.
+- Use `.rm-card`, theme tokens & `data-rm-*` widgets for media, disclosures, code, diffs & tables.
+- **Icons**: `<i data-rm-ic="check" data-size="14"></i>` auto-hydrates (static & JS DOM); `ramulus.icon()` returns an SVG HTML string — use in HTML/`innerHTML`, never `replaceWith()`/`appendChild()`/`textContent`.
+- **Paths (offline CSP)**:
+  - **Media** (`data-rm-img`/`video`/`audio`, `data-src`/`before`/`after`/`poster`, `loadImage`/`loadMedia`): **abs paths only** (no `<img/video/audio src>`, `file://`, `./`, `../`, bare names); `genui publish`/`create_genui` archive temp files (`genui-asset:...`).
+  - **Workspace files** (`data-rm-code`/`diff`, `data-file`, `read*`/`openFile`): repo-relative or abs (no `./`, `../`, `fetch()`, `<a href="./...">`).
+- **Bridge**: `ramulus.state`/`localStorage`, `submit()`, `openUri`/`openUrl`/`openFile`/`openDiff`, `read*`, `loadImage`/`loadMedia`.
 - **Sandbox** (`connect-src 'none'`): no CDNs/fetches/Tailwind/`100vh` (`80–1500px`), no `:root` overrides or hardcoded bg, responsive `360–900px`, order `<style>` → HTML → `<script>`.
 
 ## References

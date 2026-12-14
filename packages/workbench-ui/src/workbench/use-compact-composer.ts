@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { getKeyboardState, type KeyboardState, subscribeKeyboard } from "../shell/keyboard.ts";
 import {
@@ -123,11 +123,149 @@ export interface UseCompactComposerOptions {
   alwaysCompact?: boolean | undefined;
   /** Reset expansion back to the resting capsule whenever this key changes (e.g. switching Pets). */
   resetKey?: string | undefined;
+  /** Fired once whenever a resting compact capsule transitions into its expanded state. */
+  onExpand?: (() => void) | undefined;
+}
+
+const FOLDED_CARET_LOCK_TTL_MS = 1000;
+
+function isComposerEditorElement(el: Element | null): boolean {
+  return Boolean(el?.closest(".composer-editor, .composer-editor-pm, textarea"));
+}
+
+export interface FoldedDraftCaretLock {
+  /** Call from `.composer`'s `onPointerDown` / `onMouseDown` to detect a tap directly on a folded draft. */
+  armFromPointer: (target: EventTarget | null) => void;
+  /** Call from `.composer`'s `onPointerCancel` to clear an aborted touch gesture. */
+  cancelPointer: () => void;
+  /** Call when a resting capsule expands so an existing folded draft locks its caret & scroll to the end. */
+  onExpand: () => void;
+  /** Call from `.composer`'s `onClick`; returns true if a folded-draft caret lock was consumed. */
+  consumeClick: (target: EventTarget | null) => boolean;
+  /** Call on editor text edits or blur so subsequent interactions never relocate the caret. */
+  disarm: () => void;
+}
+
+/**
+ * Locks the caret and inner scroll position to the end of an existing draft when expanding a
+ * resting single-line composer capsule (even when tapping directly on the clipped line-1 preview),
+ * while leaving normal tap-to-place-caret editing completely untouched once already expanded.
+ */
+export function useFoldedDraftCaretLock({
+  isRestingCapsule,
+  getText,
+  focusEnd,
+}: {
+  isRestingCapsule: () => boolean;
+  getText: () => string;
+  focusEnd: () => void;
+}): FoldedDraftCaretLock {
+  const cbRef = useRef({ isRestingCapsule, getText, focusEnd });
+  cbRef.current = { isRestingCapsule, getText, focusEnd };
+  const lockRef = useRef<{ text: string; viaPointer: boolean; armedAt: number } | null>(null);
+  const rafRef = useRef<number | null>(null);
+
+  const clearRaf = useCallback(() => {
+    if (rafRef.current !== null && typeof cancelAnimationFrame === "function") {
+      cancelAnimationFrame(rafRef.current);
+      rafRef.current = null;
+    }
+  }, []);
+
+  const disarm = useCallback(() => {
+    clearRaf();
+    lockRef.current = null;
+  }, [clearRaf]);
+
+  useEffect(() => disarm, [disarm]);
+
+  const readActiveLock = useCallback(() => {
+    const lock = lockRef.current;
+    if (!lock) return null;
+    if (Date.now() - lock.armedAt > FOLDED_CARET_LOCK_TTL_MS) {
+      lockRef.current = null;
+      return null;
+    }
+    return lock;
+  }, []);
+
+  const canApply = useCallback((lock: { text: string }) => {
+    if (lock.text.length === 0 || cbRef.current.getText() !== lock.text) return false;
+    if (typeof document === "undefined" || !isComposerEditorElement(document.activeElement)) return false;
+    const sel = document.getSelection?.();
+    if (sel && !sel.isCollapsed) return false;
+    return true;
+  }, []);
+
+  const armFromPointer = useCallback(
+    (target: EventTarget | null) => {
+      if (!cbRef.current.isRestingCapsule() || !(target instanceof Element) || !isComposerEditorElement(target)) {
+        disarm();
+        return;
+      }
+      const text = cbRef.current.getText();
+      if (text.length === 0) {
+        disarm();
+        return;
+      }
+      lockRef.current = { text, viaPointer: true, armedAt: Date.now() };
+    },
+    [disarm],
+  );
+
+  const cancelPointer = useCallback(() => {
+    if (lockRef.current?.viaPointer) disarm();
+  }, [disarm]);
+
+  const onExpand = useCallback(() => {
+    if (typeof document === "undefined" || !isComposerEditorElement(document.activeElement)) return;
+    const text = cbRef.current.getText();
+    if (text.length === 0) {
+      disarm();
+      return;
+    }
+    const existing = readActiveLock();
+    const lock = existing && existing.text === text ? existing : { text, viaPointer: false, armedAt: Date.now() };
+    lockRef.current = lock;
+    if (canApply(lock)) cbRef.current.focusEnd();
+    clearRaf();
+    if (typeof requestAnimationFrame === "function") {
+      rafRef.current = requestAnimationFrame(() => {
+        rafRef.current = null;
+        const cur = readActiveLock();
+        if (!cur) return;
+        if (canApply(cur)) cbRef.current.focusEnd();
+        if (!cur.viaPointer) lockRef.current = null;
+      });
+    } else if (!lock.viaPointer) {
+      lockRef.current = null;
+    }
+  }, [canApply, clearRaf, disarm, readActiveLock]);
+
+  const consumeClick = useCallback(
+    (target: EventTarget | null) => {
+      const lock = readActiveLock();
+      if (!lock || !lock.viaPointer) return false;
+      disarm();
+      if (!(target instanceof Element) || !isComposerEditorElement(target)) return false;
+      if (!canApply(lock)) return false;
+      cbRef.current.focusEnd();
+      return true;
+    },
+    [canApply, disarm, readActiveLock],
+  );
+
+  return useMemo(
+    () => ({ armFromPointer, cancelPointer, onExpand, consumeClick, disarm }),
+    [armFromPointer, cancelPointer, consumeClick, disarm, onExpand],
+  );
 }
 
 export function useCompactComposer(enabled: boolean, options?: UseCompactComposerOptions) {
   const alwaysCompact = Boolean(options?.alwaysCompact);
   const resetKey = options?.resetKey;
+  const onExpandRef = useRef(options?.onExpand);
+  onExpandRef.current = options?.onExpand;
   const box = useRef<HTMLDivElement>(null);
   const [compact, setCompact] = useState(() => Boolean(enabled && alwaysCompact));
   const [expanded, setExpanded] = useState(false);
@@ -238,6 +376,9 @@ export function useCompactComposer(enabled: boolean, options?: UseCompactCompose
         flushSync(() => setExpanded(value));
       } else {
         setExpanded(value);
+      }
+      if (value && !inEffect) {
+        onExpandRef.current?.();
       }
     };
     const reconcile = (sync = false) => {

@@ -70,6 +70,7 @@ export function PetTalkView({ petRef }: PetTalkViewProps) {
   const searchInputRef = useRef<HTMLInputElement>(null);
   const dragDepthRef = useRef(0);
   const dropIngestRef = useRef<((files: FileList | readonly File[]) => void) | null>(null);
+  const jumpToLatestRef = useRef<(() => void) | null>(null);
 
   const { allPets, primaryPet } = usePetsDirectory();
   const summaryState = usePetSummary(petRef);
@@ -238,6 +239,12 @@ export function PetTalkView({ petRef }: PetTalkViewProps) {
 
   const registerDropIngest = useCallback((fn: ((files: FileList | readonly File[]) => void) | null) => {
     dropIngestRef.current = fn;
+  }, []);
+  const registerJumpToLatest = useCallback((fn: (() => void) | null) => {
+    jumpToLatestRef.current = fn;
+  }, []);
+  const handleCompactExpand = useCallback(() => {
+    jumpToLatestRef.current?.();
   }, []);
 
   const handleStageDragEnter = useCallback((e: DragEvent<HTMLDivElement>) => {
@@ -664,6 +671,7 @@ export function PetTalkView({ petRef }: PetTalkViewProps) {
           searchMatchIds={searchMatches}
           activeSearchMsgId={activeSearchMsgId}
           stageHandlesBackdrop
+          onRegisterJumpToLatest={registerJumpToLatest}
         />
       </div>
 
@@ -692,6 +700,7 @@ export function PetTalkView({ petRef }: PetTalkViewProps) {
         stageContext={stageContext}
         onDismissStageContext={siblingSplitTabKey ? () => setDismissedStageTabKey(siblingSplitTabKey) : undefined}
         onRegisterDropIngest={registerDropIngest}
+        onCompactExpand={handleCompactExpand}
         onSend={handleSend}
       />
 

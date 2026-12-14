@@ -1,12 +1,13 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { act, cleanup, render } from "@testing-library/react";
+import { act, cleanup, fireEvent, render } from "@testing-library/react";
+import { useRef } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { dispatchNativeKeyboardEvent, type KeyboardState } from "../shell/keyboard.ts";
 import { isComposerMorphing, setKeyboardMotionCount } from "../shell/keyboard-anim-state.ts";
 import { createKeyboardMotionController } from "../shell/keyboard-motion.ts";
-import { ComposerEditor } from "./ComposerEditor.tsx";
-import { useCompactComposer } from "./use-compact-composer.ts";
+import { ComposerEditor, type ComposerEditorHandle } from "./ComposerEditor.tsx";
+import { useCompactComposer, useFoldedDraftCaretLock } from "./use-compact-composer.ts";
 
 interface MockResizeObserverInstance {
   callback: ResizeObserverCallback;
@@ -764,6 +765,172 @@ describe("useCompactComposer responsive sizing", () => {
       vi.useRealTimers();
     }
   });
+
+  it("fires onExpand once on each resting-to-expanded transition without re-firing while already expanded", () => {
+    vi.useFakeTimers();
+    const onExpand = vi.fn();
+    function ExpandHarness() {
+      const { box, compact, expanded } = useCompactComposer(true, { alwaysCompact: true, onExpand });
+      return (
+        <div
+          ref={box}
+          className="composer"
+          data-testid="composer"
+          data-compact={compact ? "auto" : "off"}
+          data-expanded={expanded ? "true" : "false"}
+        >
+          <input data-testid="editor" />
+          <button type="button" data-testid="chip">
+            Model
+          </button>
+        </div>
+      );
+    }
+    try {
+      const { getByTestId } = render(<ExpandHarness />);
+      const editor = getByTestId("editor");
+      const chip = getByTestId("chip");
+
+      expect(onExpand).not.toHaveBeenCalled();
+
+      act(() => {
+        editor.focus();
+      });
+      expect(onExpand).toHaveBeenCalledTimes(1);
+
+      // Moving focus between controls while already expanded must NOT re-fire onExpand.
+      act(() => {
+        chip.focus();
+        editor.focus();
+      });
+      expect(onExpand).toHaveBeenCalledTimes(1);
+
+      // Collapsing back to resting capsule does not fire onExpand.
+      act(() => {
+        editor.blur();
+        vi.advanceTimersByTime(32);
+      });
+      expect(getByTestId("composer").dataset.expanded).toBe("false");
+      expect(onExpand).toHaveBeenCalledTimes(1);
+
+      // Expanding again from resting fires onExpand once more.
+      act(() => {
+        editor.focus();
+      });
+      expect(onExpand).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("locks folded draft caret and editor scroll to the end on capsule tap without overriding later expanded taps", () => {
+    vi.useFakeTimers();
+    const onExpandThread = vi.fn();
+    const draftValue = "First line preview\nSecond line\nThird final line";
+
+    function FoldedDraftHarness() {
+      const editorRef = useRef<ComposerEditorHandle>(null);
+      const restingRef = useRef(true);
+      const caretLock = useFoldedDraftCaretLock({
+        isRestingCapsule: () => restingRef.current,
+        getText: () => draftValue,
+        focusEnd: () => editorRef.current?.focus(),
+      });
+      const { box, compact, expanded } = useCompactComposer(true, {
+        alwaysCompact: true,
+        onExpand: () => {
+          onExpandThread();
+          caretLock.onExpand();
+        },
+      });
+      restingRef.current = compact && !expanded;
+      return (
+        // biome-ignore lint/a11y/noStaticElementInteractions: mirrors Composer's resting-capsule tap container in test harness
+        // biome-ignore lint/a11y/useKeyWithClickEvents: test harness exercises pointer tap on folded composer draft
+        <div
+          ref={box}
+          className="composer"
+          data-testid="composer"
+          data-compact={compact ? "auto" : "off"}
+          data-expanded={expanded ? "true" : "false"}
+          onPointerDown={(e) => caretLock.armFromPointer(e.target)}
+          onMouseDown={(e) => {
+            if (restingRef.current) caretLock.armFromPointer(e.target);
+          }}
+          onClick={(e) => {
+            caretLock.consumeClick(e.target);
+          }}
+        >
+          <button type="button" data-testid="add-btn">
+            +
+          </button>
+          <ComposerEditor
+            ref={editorRef}
+            value={draftValue}
+            placeholder="Reply"
+            ariaLabel="Editor"
+            onChange={vi.fn()}
+          />
+        </div>
+      );
+    }
+
+    try {
+      const { getByRole, getByTestId } = render(<FoldedDraftHarness />);
+      const editor = getByRole("textbox");
+      const firstPara = editor.querySelector("p")!;
+      setBoxSize(editor, { width: 320, height: 60 });
+      Object.defineProperty(editor, "scrollHeight", { configurable: true, value: 180 });
+
+      // Simulate tapping directly on line 1 of the folded single-line capsule.
+      act(() => {
+        fireEvent.pointerDown(firstPara);
+        editor.focus();
+        // Native browser tap placement initially drops the DOM caret at offset 3 on line 1 before click.
+        const sel = document.getSelection()!;
+        sel.collapse(firstPara.firstChild!, 3);
+        fireEvent.click(firstPara);
+        vi.advanceTimersByTime(32);
+      });
+
+      expect(onExpandThread).toHaveBeenCalledTimes(1);
+      expect(getByTestId("composer").dataset.expanded).toBe("true");
+      // Caret must land at the end of the final paragraph, and editor scrollTop must reveal the bottom.
+      const selAfterExpand = document.getSelection()!;
+      const lastPara = editor.querySelectorAll("p")[2]!;
+      expect(lastPara.contains(selAfterExpand.focusNode)).toBe(true);
+      expect(selAfterExpand.focusOffset).toBe("Third final line".length);
+      expect(editor.scrollTop).toBe(180);
+
+      // Once already expanded, tapping line 1 must leave the user's chosen caret position intact.
+      act(() => {
+        fireEvent.pointerDown(firstPara);
+        const sel = document.getSelection()!;
+        sel.collapse(firstPara.firstChild!, 5);
+        fireEvent.click(firstPara);
+        vi.advanceTimersByTime(32);
+      });
+      expect(firstPara.contains(document.getSelection()!.focusNode)).toBe(true);
+      expect(document.getSelection()!.focusOffset).toBe(5);
+      expect(onExpandThread).toHaveBeenCalledTimes(1);
+
+      // Collapse back, then expand via the `+` button: must NOT steal focus from `+` to the editor.
+      act(() => {
+        editor.blur();
+        vi.advanceTimersByTime(32);
+      });
+      expect(getByTestId("composer").dataset.expanded).toBe("false");
+      const addBtn = getByTestId("add-btn");
+      act(() => {
+        addBtn.focus();
+        vi.advanceTimersByTime(32);
+      });
+      expect(document.activeElement).toBe(addBtn);
+      expect(onExpandThread).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });
 
 describe("Responsive dialog and composer CSS guardrails", () => {
@@ -892,5 +1059,28 @@ describe("Responsive dialog and composer CSS guardrails", () => {
     expect(mobileCss).toMatch(
       /\.composer\[data-compact="auto"\]:not\(\[data-expanded\], \[data-morphing\], \[data-has-blocked\], \[data-has-materials\]\)\s*\{[^}]*margin-inline:\s*8px;/,
     );
+  });
+
+  it("tightens the mobile floating top bar height and tall safe-area cushion uniformly across surfaces", () => {
+    const shellCss = readFileSync(resolve(stylesDir, "shell.css"), "utf8");
+    const computerCss = readFileSync(
+      resolve(import.meta.dirname, "../destinations/computer/computer-dest.css"),
+      "utf8",
+    );
+
+    expect(mobileCss).toContain("--mob-top-pill-h: 38px;");
+    expect(mobileCss).toContain(
+      "--mob-top-pad-t: max(6px, calc(var(--sat-eff) - min(5px, max(0px, calc(var(--sat-eff) - 48px)))));",
+    );
+    expect(mobileCss).toContain(
+      "--mob-top-total: calc(var(--mob-top-pad-t) + var(--mob-top-pill-h) + var(--mob-top-pad-b));",
+    );
+    expect(mobileCss).toContain("--mob-top-pill-h: 34px;");
+    expect(mobileCss).toMatch(/\.app\[data-tier="mobile"\]\s+\.mob-title-subrow\s*\{[^}]*display:\s*none;/);
+    // Unified top scroll-fade mask starts at --mob-top-pad-t so scrolled content never peeks above topbar pills.
+    expect(mobileCss).toContain("transparent var(--mob-top-pad-t)");
+    expect(computerCss).toContain("var(--mob-top-total,");
+    expect(computerCss).toContain("transparent var(--mob-top-pad-t,");
+    expect(shellCss).toContain("--update-top: calc(var(--mob-top-total,");
   });
 });

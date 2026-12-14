@@ -145,6 +145,15 @@ function isScrollerPinned(scroller: HTMLElement, sh: number, ch: number, top: nu
   return maxTop - top <= 24;
 }
 
+// Guard GPU `.scrollInner` translation against large distances from the tail (e.g. expanding a
+// compact composer while scrolled far up in a virtualized thread): translating `.col` by thousands
+// of pixels would push mounted rows off-screen into blank void, whereas `finishDockSession` still
+// commits `scroller.scrollTop = maxTop` atomically once the keyboard settles.
+function isWithinScrollTrackRange(sh: number, ch: number, top: number): boolean {
+  const maxTop = Math.max(0, sh - ch);
+  return maxTop - top <= Math.max(24, ch * 0.5);
+}
+
 // scrollHeight includes the empty space beneath a short conversation. Only the
 // content and the scroller's own padding can make contact with the rising dock.
 function contentExtent(scroller: HTMLElement, inner: HTMLElement | null, height: number): number {
@@ -343,6 +352,8 @@ interface CapturedSurface {
   sh0: number;
   top0: number;
   wasPinned: boolean;
+  /** True when `wasPinned` AND already close enough to tail that GPU-translating `.scrollInner` stays inside mounted rows. */
+  trackScrollGpu: boolean;
   userScrolled: boolean;
   onUserScroll: (() => void) | null;
 }
@@ -386,6 +397,7 @@ function createDockSurfaceEntry({
   const sh0 = scroller ? contentExtent(scroller, scrollInner, ch0) : 0;
   const top0 = scroller?.scrollTop ?? 0;
   const wasPinned = scroller ? isScrollerPinned(scroller, sh0, ch0, top0) : false;
+  const trackScrollGpu = wasPinned && isWithinScrollTrackRange(sh0, ch0, top0);
   return {
     dock,
     anchor,
@@ -406,6 +418,7 @@ function createDockSurfaceEntry({
     sh0,
     top0,
     wasPinned,
+    trackScrollGpu,
     userScrolled: false,
     onUserScroll: null,
   };
@@ -661,7 +674,7 @@ export function computeScrollShiftPx(
 }
 
 function scrollShiftFor(s: CapturedSurface, lift: number) {
-  return computeScrollShiftPx(s.sh0, s.ch0, s.top0, s.wasPinned, lift, s.centeredContent);
+  return computeScrollShiftPx(s.sh0, s.ch0, s.top0, s.trackScrollGpu, lift, s.centeredContent);
 }
 
 // ── Strategy B · Overlay Surfaces (Dialogs, BottomSheets, Floating Sheets) ───
@@ -1254,7 +1267,7 @@ export function createKeyboardMotionController({
         }
       }
 
-      if (s.scrollInner && s.wasPinned && !s.userScrolled) {
+      if (s.scrollInner && s.trackScrollGpu && !s.userScrolled) {
         const scrollShift = scrollShiftFor(s, deltaLift);
         const startScrollY = fromScrollYs[i] ?? 0;
         const endScrollY = -scrollShift;
@@ -1330,7 +1343,7 @@ export function createKeyboardMotionController({
         s.paneClipEl.style.clipPath =
           clip > 0 ? `inset(0px 0px ${clip.toFixed(2)}px 0px round var(--radius-card))` : "";
       }
-      if (s.scrollInner && s.wasPinned && !s.userScrolled) {
+      if (s.scrollInner && s.trackScrollGpu && !s.userScrolled) {
         const shift = scrollShiftFor(s, deltaLift);
         const scrollShift = closing ? Math.min(Math.abs(cur.closeScrollDeltas[i] ?? 0), shift) : shift;
         s.scrollInner.style.transform = scrollShift > 0 ? `translate3d(0, ${-scrollShift}px, 0)` : "";
@@ -1403,6 +1416,7 @@ export function createKeyboardMotionController({
         s.ch0 = newCh;
         s.sh0 = contentExtent(s.scroller, s.scrollInner, newCh);
         s.top0 = newScrollTop;
+        s.trackScrollGpu = s.wasPinned && isWithinScrollTrackRange(s.sh0, s.ch0, s.top0);
       }
       scrollDeltas.push(scrollDelta);
       if (Math.abs(dockDelta) >= 1 || s.draft?.trim) anyMoved = true;
@@ -2481,9 +2495,11 @@ export function createKeyboardMotionController({
               s.dock.style.willChange = "transform";
               for (const pill of s.floatingPills) pill.style.willChange = "transform";
               const willShiftScroll =
-                s.scrollInner && s.wasPinned && (kb.targetHeight === null || scrollShiftFor(s, targetLift) >= 1);
+                s.scrollInner && s.trackScrollGpu && (kb.targetHeight === null || scrollShiftFor(s, targetLift) >= 1);
               if (willShiftScroll && s.scrollInner) {
                 s.scrollInner.style.willChange = "transform";
+                attachScrollCancel(s);
+              } else if (s.wasPinned) {
                 attachScrollCancel(s);
               }
             }

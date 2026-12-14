@@ -779,6 +779,12 @@ function syncDomAttrs(
   dom.classList.toggle("is-expanded", exp);
 }
 
+function scrollEditorToEnd(dom: HTMLElement): void {
+  if (dom.scrollHeight > dom.clientHeight) {
+    dom.scrollTop = dom.scrollHeight;
+  }
+}
+
 function focusNoViewportScroll(ed: Editor, pos?: "end" | null): void {
   const dom = ed.view.dom as HTMLElement;
   if (document.activeElement !== dom) {
@@ -786,6 +792,16 @@ function focusNoViewportScroll(ed: Editor, pos?: "end" | null): void {
   }
   if (pos !== undefined && pos !== null) {
     ed.commands.focus(pos, { scrollIntoView: false });
+    if (pos === "end") {
+      scrollEditorToEnd(dom);
+      if (typeof requestAnimationFrame === "function") {
+        requestAnimationFrame(() => {
+          if (dom.isConnected && dom.ownerDocument.activeElement === dom) {
+            scrollEditorToEnd(dom);
+          }
+        });
+      }
+    }
   } else if (!ed.view.hasFocus()) {
     ed.commands.focus(null, { scrollIntoView: false });
   }

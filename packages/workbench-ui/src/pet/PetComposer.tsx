@@ -55,7 +55,7 @@ import {
 } from "../workbench/rich/pwa-file-picker.ts";
 import { SnippetPopover } from "../workbench/SnippetPopover.tsx";
 import { UserMessageContent } from "../workbench/UserMessageContent.tsx";
-import { useCompactComposer } from "../workbench/use-compact-composer.ts";
+import { useCompactComposer, useFoldedDraftCaretLock } from "../workbench/use-compact-composer.ts";
 import type { TriggerCandidate, TriggerSection } from "../workbench/use-composer-triggers.ts";
 import { useVoiceDictation } from "../workbench/use-voice-dictation.ts";
 import { VoiceDictationBar, VoiceDictationButton } from "../workbench/VoiceDictationBar.tsx";
@@ -113,6 +113,8 @@ export interface PetComposerProps {
   stageContext?: PetStageContextItem | null | undefined;
   onDismissStageContext?: (() => void) | undefined;
   onRegisterDropIngest?: ((ingest: ((files: FileList | readonly File[]) => void) | null) => void) | undefined;
+  /** Fired when a resting compact/floating capsule expands so the Pet stream can lock to the latest turn. */
+  onCompactExpand?: (() => void) | undefined;
   onSend: (input: {
     text: string;
     matterId: string | null;
@@ -148,6 +150,7 @@ export const PetComposer = memo(function PetComposer({
   stageContext = null,
   onDismissStageContext,
   onRegisterDropIngest,
+  onCompactExpand,
   onSend,
 }: PetComposerProps) {
   const api = useShell();
@@ -169,11 +172,41 @@ export const PetComposer = memo(function PetComposer({
   const isMobile = tier === "mobile";
   const isVirtualKb = env.input.keyboardMode === "virtual";
   const isTouchOrMobile = env.formFactor !== "desktop" || env.input.primaryPointer === "coarse";
+  const editorRef = useRef<ComposerEditorHandle>(null);
+  const capsuleExpandStateRef = useRef<{
+    mobileVisuallyCompact: boolean;
+    restingCapsule: boolean;
+    text: string;
+    onCompactExpand: (() => void) | undefined;
+  }>({
+    mobileVisuallyCompact: false,
+    restingCapsule: false,
+    text: "",
+    onCompactExpand,
+  });
+  const foldedCaretLock = useFoldedDraftCaretLock({
+    isRestingCapsule: () => capsuleExpandStateRef.current.restingCapsule,
+    getText: () => capsuleExpandStateRef.current.text,
+    focusEnd: () => editorRef.current?.focus(),
+  });
+  const handleMobileCompactExpand = useCallback(() => {
+    if (!capsuleExpandStateRef.current.mobileVisuallyCompact) return;
+    capsuleExpandStateRef.current.onCompactExpand?.();
+    foldedCaretLock.onExpand();
+  }, [foldedCaretLock]);
+  const handleDesktopCapsuleExpand = useCallback(() => {
+    capsuleExpandStateRef.current.onCompactExpand?.();
+    foldedCaretLock.onExpand();
+  }, [foldedCaretLock]);
   const {
     box: composerRef,
     compact,
     expanded: compactExpanded,
-  } = useCompactComposer(isMobile, { alwaysCompact: true, resetKey: pet.petId });
+  } = useCompactComposer(isMobile, {
+    alwaysCompact: true,
+    resetKey: pet.petId,
+    onExpand: handleMobileCompactExpand,
+  });
   const storeDraft = usePetDraft(pet.petId, draftProp === undefined);
   const draft = draftProp !== undefined ? draftProp : storeDraft;
   const attachedRefs = usePetAttachedRefs(pet.petId);
@@ -227,7 +260,6 @@ export const PetComposer = memo(function PetComposer({
   const [trigger, setTrigger] = useState<(ComposerTrigger & { sel: number }) | null>(null);
   const [dragging, setDragging] = useState(false);
 
-  const editorRef = useRef<ComposerEditorHandle>(null);
   const mentionPopRef = useRef<HTMLDivElement>(null);
   const mentionInteractingRef = useRef(false);
   const blurTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -712,7 +744,19 @@ export const PetComposer = memo(function PetComposer({
     enabled: petCapsuleEnabled,
     forceExpanded: petCapsuleForceExpanded,
     resetKey: pet.petId,
+    onExpand: handleDesktopCapsuleExpand,
   });
+  const mobileVisuallyCompact =
+    isMobile && compact && voiceDictation.phase === "idle" && !hasExplicitMaterials && !composerError;
+  capsuleExpandStateRef.current = {
+    mobileVisuallyCompact,
+    restingCapsule:
+      !disabled &&
+      ((mobileVisuallyCompact && !compactExpanded) ||
+        (petCapsuleEnabled && !petCapsuleExpanded && !petCapsuleForceExpanded)),
+    text,
+    onCompactExpand,
+  };
 
   const uploading = attachments.some((a) => a.status === "uploading");
   const readyAttachments = useMemo(
@@ -1242,8 +1286,20 @@ export const PetComposer = memo(function PetComposer({
           data-has-materials={hasExplicitMaterials ? "true" : undefined}
           data-has-blocked={composerError ? "true" : undefined}
           style={{ position: "relative" }}
+          onPointerDown={(e) => {
+            foldedCaretLock.armFromPointer(e.target);
+          }}
+          onPointerCancel={() => {
+            foldedCaretLock.cancelPointer();
+          }}
+          onMouseDown={(e) => {
+            if (capsuleExpandStateRef.current.restingCapsule) {
+              foldedCaretLock.armFromPointer(e.target);
+            }
+          }}
           onClick={(e) => {
             if (disabled) return;
+            if (foldedCaretLock.consumeClick(e.target)) return;
             const target = e.target as Element | null;
             if (target?.closest('button, a, input, [role="button"], .composer-editor')) return;
             editorRef.current?.focus();
@@ -1654,6 +1710,7 @@ export const PetComposer = memo(function PetComposer({
             enterKeyHint={isVirtualKb ? "enter" : sendKeyPref === "enter" ? "send" : "enter"}
             triggerOpen={Boolean(trigger)}
             onChange={(nextText) => {
+              foldedCaretLock.disarm();
               if (!isRecallingRef.current) recallIdxRef.current = -1;
               updateText(nextText);
               if (composerError) setComposerError(null);
@@ -1681,6 +1738,7 @@ export const PetComposer = memo(function PetComposer({
               }
             }}
             onBlur={() => {
+              foldedCaretLock.disarm();
               if (mentionInteractingRef.current) return;
               if (blurTimerRef.current) clearTimeout(blurTimerRef.current);
               blurTimerRef.current = setTimeout(() => {

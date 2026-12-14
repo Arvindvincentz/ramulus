@@ -1808,4 +1808,84 @@ describe("keyboard-motion GPU glide math and lifecycle", () => {
       controller.dispose();
     }
   });
+
+  it("skips off-screen GPU scroll translation when re-pinned far above tail, then commits maxTop cleanly on settle", () => {
+    const app = document.createElement("div");
+    app.className = "app";
+    app.dataset.tier = "mobile";
+    app.innerHTML = `
+      <main class="stage">
+        <div data-stage-scope="wb" data-stage-active="true">
+          <div class="conv">
+            <div class="scroll-stage">
+              <div class="scroll" data-pin="latest"><div class="col"></div></div>
+            </div>
+            <div class="dock" style="padding-bottom: 44px;"><div class="dock-in"></div></div>
+          </div>
+        </div>
+      </main>
+    `;
+    document.body.appendChild(app);
+    const dock = app.querySelector<HTMLElement>(".dock")!;
+    const scroller = app.querySelector<HTMLElement>(".scroll")!;
+    const col = app.querySelector<HTMLElement>(".col")!;
+
+    let dockTop = 760;
+    let scrollerCh = 700;
+    Object.defineProperty(dock, "getBoundingClientRect", {
+      configurable: true,
+      value: () => new DOMRect(0, dockTop, 390, 84),
+    });
+    Object.defineProperty(scroller, "clientHeight", { configurable: true, get: () => scrollerCh });
+    Object.defineProperty(scroller, "scrollHeight", { configurable: true, get: () => 4000 });
+    // User tapped compact capsule while scrolled far up (scrollTop=200 vs maxTop=3300): data-pin flipped to "latest".
+    scroller.scrollTop = 200;
+
+    const controller = createKeyboardMotionController({
+      getAppEl: () => app,
+      commitLayout: (kb, opts) => {
+        if (opts?.stateOnly) return;
+        const lift = Math.max(0, 10 + kb.inset - 44);
+        dockTop = 760 - lift;
+        scrollerCh = 700 - lift;
+        dock.style.paddingBottom = `${Math.max(44, 10 + kb.inset)}px`;
+      },
+    });
+    const mkKb = (patch: Partial<KeyboardState>): KeyboardState => ({
+      inset: 0,
+      rawHeight: 0,
+      targetHeight: null,
+      open: false,
+      phase: "closed",
+      durationMs: 0,
+      easing: "cubic-bezier(0.2, 0, 0, 1)",
+      viewportOffsetTop: 0,
+      stableWidth: window.innerWidth,
+      viewportHeight: 844,
+      viewportDurationMs: 0,
+      stableHeight: 844,
+      ...patch,
+    });
+
+    try {
+      controller.apply(mkKb({}), 1, false, false);
+      controller.apply(
+        mkKb({ inset: 180, rawHeight: 180, targetHeight: 320, open: true, phase: "opening" }),
+        1,
+        false,
+        true,
+      );
+      // Must NOT GPU-translate `.col` by thousands of pixels into unmounted virtual space.
+      expect(col.style.transform).toBe("");
+      expect(dock.style.transform).not.toBe("");
+
+      // On settle, `finishDockSession` commits the final bottom scrollTop atomically.
+      controller.apply(mkKb({ inset: 320, rawHeight: 320, open: true, phase: "open" }), 1, false, false);
+      const lift = 10 + 320 - 44; // 286
+      expect(scroller.scrollTop).toBe(4000 - (700 - lift));
+    } finally {
+      controller.dispose();
+      app.remove();
+    }
+  });
 });

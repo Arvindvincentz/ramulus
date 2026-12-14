@@ -340,4 +340,19 @@ describe("ramulus-genui core contracts & directive parser", () => {
     expect(checkGenuiCompleteness(jsx, { fenceClosed: true, isReact: true }).complete).toBe(true);
     expect(checkGenuiCompleteness(jsx, { fenceClosed: false, isReact: true }).complete).toBe(false);
   });
+
+  it("warns when window.ramulus.icon() SVG HTML string is passed to DOM Node or text APIs", () => {
+    const direct = `<div class="rm-card"><i id="x"></i></div><script>document.getElementById("x").replaceWith(window.ramulus.icon("check", { size: 14 }));</script>`;
+    expect(lintGenuiHtml(direct).warnings.map((w) => w.code)).toContain("icon_string_as_dom_node");
+
+    const bound = `<div class="rm-card"><i id="x"></i></div><script>const svg = window.ramulus.icon("check", { size: 14 }); if (svg) el.replaceWith(svg);</script>`;
+    expect(lintGenuiHtml(bound).warnings.map((w) => w.code)).toContain("icon_string_as_dom_node");
+
+    const textAssign = `<div class="rm-card"><span id="x"></span></div><script>el.textContent = ramulus.icon("spark");</script>`;
+    expect(lintGenuiHtml(textAssign).warnings.map((w) => w.code)).toContain("icon_string_as_dom_node");
+
+    // Proper innerHTML / outerHTML / template interpolation produces zero icon warnings
+    const good = `<div class="rm-card"><i id="x"></i></div><script>const svg = window.ramulus.icon("check", { size: 14 }); el.innerHTML = svg; box.innerHTML = '<span>' + ramulus.icon("spark") + '</span>';</script>`;
+    expect(lintGenuiHtml(good).warnings.map((w) => w.code)).not.toContain("icon_string_as_dom_node");
+  });
 });

@@ -368,6 +368,10 @@ const LINT_LOAD_MEDIA_CALL_RE = /\bramulus\.(?:loadImage|loadMedia)\s*\(\s*(?:"(
 const LINT_WORKSPACE_PATH_ATTR_RE = /\b(?:data-path|data-file)\s*=\s*(?:"([^"\r\n]+)"|'([^'\r\n]+)')/gi;
 const LINT_WORKSPACE_RPC_CALL_RE =
   /\bramulus\.(?:readFile|readDiff|readJson|openFile|openDiff)\s*\(\s*(?:"([^"\r\n]+)"|'([^'\r\n]+)')/gi;
+const LINT_SCRIPT_BODY_RE = /<script\b[^>]*>([\s\S]*?)<\/script>/gi;
+const LINT_DIRECT_ICON_NODE_RE =
+  /(?:\.(?:replaceWith|appendChild|append|prepend|before|after)\s*\([^;\n)]*|\.(?:textContent|innerText)\s*=\s*[^;\n]*)\bramulus\??\.icon\s*\(/;
+const LINT_ICON_BINDING_RE = /\b(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*=\s*[^;\n]*\bramulus\??\.icon\s*\(/g;
 
 /** Normalizes a `file://` URI into a plain POSIX or Windows filesystem path; returns other strings trimmed. */
 export function normalizeLocalFileUri(rawPath: string): string {
@@ -611,6 +615,36 @@ export function lintGenuiHtml(html: string): GenuiLintResult {
     warnings.push({
       code: "viewport_height_unit",
       message: "Avoid 100vh/100dvh inside auto-sized GenUI frames; let content flow naturally",
+    });
+  }
+
+  let iconUsedAsDomNode = false;
+  for (const scriptMatch of noComments.matchAll(LINT_SCRIPT_BODY_RE)) {
+    const body = scriptMatch[1] ?? "";
+    if (!body.includes("icon")) continue;
+    if (LINT_DIRECT_ICON_NODE_RE.test(body)) {
+      iconUsedAsDomNode = true;
+      break;
+    }
+    for (const bindMatch of body.matchAll(LINT_ICON_BINDING_RE)) {
+      const ident = bindMatch[1];
+      if (!ident) continue;
+      const escapedIdent = ident.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+      const varMisuseRe = new RegExp(
+        `(?:\\.(?:replaceWith|appendChild|append|prepend|before|after)\\s*\\(\\s*${escapedIdent}\\s*[,)]|\\.(?:textContent|innerText)\\s*=\\s*${escapedIdent}\\b)`,
+      );
+      if (varMisuseRe.test(body)) {
+        iconUsedAsDomNode = true;
+        break;
+      }
+    }
+    if (iconUsedAsDomNode) break;
+  }
+  if (iconUsedAsDomNode) {
+    warnings.push({
+      code: "icon_string_as_dom_node",
+      message:
+        'window.ramulus.icon() returns an SVG HTML string (not a DOM Node); interpolate into HTML or assign via innerHTML/outerHTML/insertAdjacentHTML (or use declarative <i data-rm-ic="..."></i>) instead of replaceWith()/appendChild()/textContent',
     });
   }
 

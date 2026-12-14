@@ -1018,24 +1018,25 @@
 /* ── Responsive Phone & Mobile Hub Integration ──────────────────────────── */
 :root[data-tier="mobile"] {
   .comp-deck-page {
-    padding: calc(var(--mob-top-h, 54px) + var(--sat-eff, 0px) + 8px) calc(14px + var(--sar, 0px))
-      calc(var(--mob-bnav-h, 56px) + var(--sab-eff, var(--sab, 0px)) + 32px) calc(14px + var(--sal, 0px));
-    scroll-padding-top: calc(var(--mob-top-h, 54px) + var(--sat-eff, 0px) + 10px);
+    padding: calc(var(--mob-top-total, calc(var(--mob-top-h, 48px) + var(--sat-eff, 0px))) + 8px)
+      calc(14px + var(--sar, 0px)) calc(var(--mob-bnav-h, 56px) + var(--sab-eff, var(--sab, 0px)) + 32px)
+      calc(14px + var(--sal, 0px));
+    scroll-padding-top: calc(var(--mob-top-total, calc(var(--mob-top-h, 48px) + var(--sat-eff, 0px))) + 8px);
     background: var(--mob-canvas-bg, var(--stage-fill));
     -webkit-mask-image: linear-gradient(
       to bottom,
-      transparent 0,
-      rgb(0 0 0 / 0.28) calc(var(--sat-eff, 0px) + 4px),
-      black calc(var(--sat-eff, 0px) + 22px),
+      transparent var(--mob-top-pad-t, var(--sat-eff, 0px)),
+      rgb(0 0 0 / 0.25) calc(var(--mob-top-pad-t, var(--sat-eff, 0px)) + var(--mob-top-pill-h, 38px) * 0.65),
+      black calc(var(--mob-top-total, calc(var(--mob-top-h, 48px) + var(--sat-eff, 0px))) + 6px),
       black calc(100% - var(--sab-eff, var(--sab, 0px)) - 26px),
       rgb(0 0 0 / 0.28) calc(100% - var(--sab-eff, var(--sab, 0px)) - 6px),
       transparent 100%
     );
     mask-image: linear-gradient(
       to bottom,
-      transparent 0,
-      rgb(0 0 0 / 0.28) calc(var(--sat-eff, 0px) + 4px),
-      black calc(var(--sat-eff, 0px) + 22px),
+      transparent var(--mob-top-pad-t, var(--sat-eff, 0px)),
+      rgb(0 0 0 / 0.25) calc(var(--mob-top-pad-t, var(--sat-eff, 0px)) + var(--mob-top-pill-h, 38px) * 0.65),
+      black calc(var(--mob-top-total, calc(var(--mob-top-h, 48px) + var(--sat-eff, 0px))) + 6px),
       black calc(100% - var(--sab-eff, var(--sab, 0px)) - 26px),
       rgb(0 0 0 / 0.28) calc(100% - var(--sab-eff, var(--sab, 0px)) - 6px),
       transparent 100%
@@ -1043,7 +1044,7 @@
   }
 
   .comp-deck-page > .ptr-indicator {
-    top: calc(var(--mob-top-h, 54px) + var(--sat-eff, 0px) + 4px);
+    top: calc(var(--mob-top-total, calc(var(--mob-top-h, 48px) + var(--sat-eff, 0px))) + 4px);
   }
 
   .comp-deck-inner {
@@ -1152,7 +1153,7 @@
 
 @media (max-height: 500px) and (min-width: 600px) {
   :root[data-tier="mobile"] .comp-deck-page {
-    padding-top: calc(var(--mob-top-h, 44px) + var(--sat-eff, 0px) + 6px);
+    padding-top: calc(var(--mob-top-total, calc(var(--mob-top-h, 42px) + var(--sat-eff, 0px))) + 6px);
     padding-bottom: calc(var(--mob-bnav-h, 42px) + var(--sab-eff, var(--sab, 0px)) + 22px);
   }
   :root[data-tier="mobile"] .comp-deck-grid {

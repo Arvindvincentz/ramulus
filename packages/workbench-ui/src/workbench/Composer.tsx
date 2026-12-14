@@ -143,7 +143,7 @@ import {
 } from "./rich/pwa-file-picker.ts";
 import { SnippetPopover } from "./SnippetPopover.tsx";
 import { UserMessageContent } from "./UserMessageContent.tsx";
-import { useCompactComposer } from "./use-compact-composer.ts";
+import { useCompactComposer, useFoldedDraftCaretLock } from "./use-compact-composer.ts";
 import { type LinkedControlState, type TriggerCandidate, useComposerTriggers } from "./use-composer-triggers.ts";
 import { useDraftSubmission } from "./use-draft-submission.ts";
 import { useActiveExecutorCatalog, useExecutorInventory } from "./use-executor-catalog.ts";
@@ -286,6 +286,8 @@ export interface ComposerProps {
     | undefined;
   onAnswer?: (item: ItemOf<"question">, answers: Record<string, string[]>) => Promise<string | null>;
   onEditorFocus?: () => void;
+  /** Fired when a resting compact composer capsule expands so the thread can lock to the latest message. */
+  onCompactExpand?: () => void;
   autoFocus?: boolean;
 }
 
@@ -813,8 +815,30 @@ export const Composer = memo(function Composer(p: ComposerProps) {
   );
 
   const openingConversation = submission.pending?.command.type === "agent.create";
+  const compactExpandStateRef = useRef<{
+    visuallyCompact: boolean;
+    restingCapsule: boolean;
+    editorText: string;
+    onCompactExpand: (() => void) | undefined;
+  }>({
+    visuallyCompact: false,
+    restingCapsule: false,
+    editorText: "",
+    onCompactExpand: p.onCompactExpand,
+  });
+  const foldedCaretLock = useFoldedDraftCaretLock({
+    isRestingCapsule: () => compactExpandStateRef.current.restingCapsule,
+    getText: () => compactExpandStateRef.current.editorText,
+    focusEnd: () => editorRef.current?.focus(),
+  });
+  const handleCompactExpand = useCallback(() => {
+    if (!compactExpandStateRef.current.visuallyCompact) return;
+    compactExpandStateRef.current.onCompactExpand?.();
+    foldedCaretLock.onExpand();
+  }, [foldedCaretLock]);
   const { box, compact, expanded } = useCompactComposer(
     !hidden && !isTabletWeb && (!p.newDraft || openingConversation) && materials.length === 0,
+    { onExpand: handleCompactExpand },
   );
   const captureExpandMotion = useExpandedSurfaceMotion(box, editorExpanded);
   const toggleEditorExpanded = useCallback(() => {
@@ -2126,6 +2150,17 @@ export const Composer = memo(function Composer(p: ComposerProps) {
 
   const imageMaterials = materials.filter((m): m is Extract<DraftMaterial, { kind: "image" }> => m.kind === "image");
   const chipMaterials = materials.filter((m) => m.kind !== "image");
+  const hasBlockedBanner = Boolean(
+    p.blocked || showReadiness || (submission.pending && !sending) || submission.error || configureError,
+  );
+  const visuallyCompact =
+    compact && !goalMode && voiceDictation.phase === "idle" && !hasBlockedBanner && materials.length === 0;
+  compactExpandStateRef.current = {
+    visuallyCompact,
+    restingCapsule: visuallyCompact && !expanded && !hardBlocked,
+    editorText,
+    onCompactExpand: p.onCompactExpand,
+  };
   const showExpandToggle = editorExpanded || draft.split("\n").length >= 4 || draft.length > 260;
   const primaryKbd = sendKeyPref === "mod-enter" ? "⌘↵" : "↵";
   const altKbd = sendKeyPref === "mod-enter" ? "⇧⌘↵" : "⌘↵";
@@ -2254,14 +2289,23 @@ export const Composer = memo(function Composer(p: ComposerProps) {
           data-expanded={compact && expanded ? "true" : undefined}
           data-has-draft={draft.trim().length > 0 ? "true" : undefined}
           data-has-materials={imageMaterials.length > 0 || chipMaterials.length > 0 ? "true" : undefined}
-          data-has-blocked={
-            p.blocked || showReadiness || (submission.pending && !sending) || submission.error || configureError
-              ? "true"
-              : undefined
-          }
+          data-has-blocked={hasBlockedBanner ? "true" : undefined}
           style={{ position: "relative" }}
+          onPointerDown={(e) => {
+            foldedCaretLock.armFromPointer(e.target);
+          }}
+          onPointerCancel={() => {
+            foldedCaretLock.cancelPointer();
+          }}
+          onMouseDown={(e) => {
+            if (compactExpandStateRef.current.restingCapsule) {
+              foldedCaretLock.armFromPointer(e.target);
+            }
+          }}
           onClick={(e) => {
-            if (!compact || expanded || hardBlocked) return;
+            if (hardBlocked) return;
+            if (foldedCaretLock.consumeClick(e.target)) return;
+            if (!compact || expanded) return;
             const target = e.target as Element | null;
             if (target?.closest('button, a, input, [role="button"], .composer-editor')) return;
             editorRef.current?.focus();
@@ -2635,6 +2679,7 @@ export const Composer = memo(function Composer(p: ComposerProps) {
             enterKeyHint={isVirtualKb ? "enter" : sendKeyPref === "enter" ? "send" : "enter"}
             triggerOpen={Boolean(trigger)}
             onChange={(text, tokens) => {
+              foldedCaretLock.disarm();
               editorTokensRef.current = tokens;
               if (!isRecallingRef.current) recallIdxRef.current = -1;
               if (goalMode) setDraft(`${goalMode.invokeText} ${text}`, [goalMode, ...tokens]);
@@ -2666,6 +2711,7 @@ export const Composer = memo(function Composer(p: ComposerProps) {
               p.onEditorFocus?.();
             }}
             onBlur={() => {
+              foldedCaretLock.disarm();
               if (mentionInteractingRef.current) return;
               if (blurTimerRef.current) clearTimeout(blurTimerRef.current);
               blurTimerRef.current = setTimeout(() => {

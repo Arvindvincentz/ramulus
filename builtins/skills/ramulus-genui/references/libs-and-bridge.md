@@ -49,7 +49,8 @@ Reuses Host's lazy-loaded, DOMPurify-sanitized, palette-synced renderer:
 ## Core `window.ramulus` theme, navigation & feedback bridge
 All calls are nonce-authenticated and validated by the Workbench host:
 - `window.ramulus.theme`: `{ palette, appearance, density, glass, glassSurface, tier, locale, reducedMotion, reducedTransparency, tokens, chartColors }`
-- `window.ramulus.palette()` / `window.ramulus.token(name)` / `window.ramulus.icon(name, opts?)` / `window.ramulus.iconNames()`
+- `window.ramulus.palette()` / `window.ramulus.token(name)` / `window.ramulus.iconNames()`
+- `window.ramulus.icon(name, opts?)`: **returns an SVG HTML string (not a DOM Node)** — interpolate into HTML or set via `innerHTML` / `outerHTML` / `insertAdjacentHTML`; never pass to `replaceWith()`, `appendChild()`, `append()`, or `textContent` (which print raw `<svg ...>` text). For declarative markup (including JS-inserted HTML), prefer `<i data-rm-ic="name" data-size="14"></i>`.
 - `window.ramulus.onThemeChange(fn)`: subscribe to live theme/typography changes (returns unsubscribe; also fires `window` `"ramulus:theme"`).
 - `window.ramulus.openFile(path, line?, endLine?)` / `window.ramulus.openDiff(path)`: open workspace file or diff viewer beside conversation (pass a clean workspace-root-relative path like `"packages/core/src/genui.ts"` or exact absolute path; never use raw `<a href="./...">` links).
 - `window.ramulus.openUri(ramulusUri)`: navigate natively to safe `ramulus://` entities (`spec`, `agent`, `plan`, `file`, `diff`, `computer`, `session`).
