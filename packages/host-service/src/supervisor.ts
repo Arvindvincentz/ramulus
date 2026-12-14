@@ -1923,6 +1923,9 @@ class Supervisor {
     try {
       const child = spawn(runtime.node, [build.entry, "--listen", listen, "--port", url.port || "80"], {
         cwd: this.config.home,
+        // On Windows, detached:false assigns the child to libuv's KILL_ON_JOB_CLOSE job object, so an unexpected
+        // supervisor crash or SIGKILL hard-kills the Host before it can handle IPC disconnect and record clean closure.
+        ...(process.platform === "win32" ? { detached: true } : {}),
         windowsHide: true,
         stdio: ["ignore", log, log, "ipc"],
         env: {
