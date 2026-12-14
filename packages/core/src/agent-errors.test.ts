@@ -116,4 +116,21 @@ describe("agent-errors", () => {
     expect(recoveryActionForErrorCode("library_configuration")).toBe("open_library");
     expect(recoveryActionForErrorCode("rate_limited")).toBeNull();
   });
+
+  it("does not misclassify 403 model/billing/policy errors or OAuth network timeouts as auth_required", () => {
+    expect(classifyHttpStatus(403, "Your organization does not have access to model claude-opus-4")).toBe(
+      "model_unavailable",
+    );
+    expect(classifyHttpStatus(403, "Account on hold: insufficient credits remaining")).toBe("billing_required");
+    expect(classifyHttpStatus(403, "Output blocked by content policy")).toBe("content_filtered");
+    expect(classifyHttpStatus(403, "Forbidden")).toBe("auth_required");
+    expect(classifyNativeErrorCode("PERMISSION_DENIED", "does not have access to the model gpt-5")).toBe(
+      "model_unavailable",
+    );
+    expect(classifyNativeErrorCode("permission_error", "insufficient_quota: add funds to continue")).toBe(
+      "billing_required",
+    );
+    expect(classifyAgentFailure("oauth token refresh timed out: ETIMEDOUT")).toBe("network_error");
+    expect(classifyAgentFailure("HTTP 403: Your plan does not have access to model o3-pro")).toBe("model_unavailable");
+  });
 });

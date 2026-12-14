@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { geminiConfig, opencodeConfig } from "./acp.ts";
 import {
+  findBun,
   findNpm,
   npmIntegrity,
   npmRegistry,
@@ -180,12 +181,30 @@ export async function stageAgentRelease(
   signal: AbortSignal,
   onVerify: () => void,
   onProgress?: (update: SoftwareProgressUpdate) => void,
+  env: NodeJS.ProcessEnv = process.env,
 ): Promise<string> {
   signal.throwIfAborted();
   const pinned = pinnedReleases.get(release);
   if (pinned?.executor !== executor) throw new Error("Resolve this Agent release before staging");
-  const npm = supportedPlatform() && findNpm();
+  const npm = supportedPlatform() && findNpm(env);
   if (!npm) throw new Error("Neither npm nor bun is available for managed Agent staging");
   const deadline = AbortSignal.any([signal, AbortSignal.timeout(5 * 60_000)]);
-  return stageNpmRelease(npm, pinned, stage, deadline, onVerify, onProgress);
+  try {
+    return await stageNpmRelease(npm, pinned, stage, deadline, onVerify, onProgress, env);
+  } catch (error) {
+    // Older npm releases (<11) lack `--allow-git=none` source restrictions; fall back to `bun` (with strict bun.lock
+    // verification) when available so managed staging still succeeds securely.
+    if (
+      !deadline.aborted &&
+      (npm.kind ?? "npm") === "npm" &&
+      error instanceof Error &&
+      /does not support managed Agent staging source restrictions/i.test(error.message)
+    ) {
+      const bun = findBun(env);
+      if (bun) {
+        return stageNpmRelease(bun, pinned, stage, deadline, onVerify, onProgress, env);
+      }
+    }
+    throw error;
+  }
 }

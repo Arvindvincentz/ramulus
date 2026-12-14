@@ -367,10 +367,21 @@ export const isolateKiroDiscovery: IsolateAcpDiscovery = async (directory, cwd, 
 };
 
 export const isolateKimiDiscovery: IsolateAcpDiscovery = async (directory, cwd, { env, extraArgs }, purpose) => {
-  const source = resolve(
-    cwd,
-    env.KIMI_CODE_HOME?.trim() || join(env.HOME || env.USERPROFILE || homedir(), ".kimi-code"),
-  );
+  const home = env.HOME || env.USERPROFILE || homedir();
+  const explicit = env.KIMI_CODE_HOME?.trim();
+  let source = resolve(cwd, explicit || join(home, ".kimi-code"));
+  if (!explicit) {
+    const primaryExists = await stat(source)
+      .then((s) => s.isDirectory())
+      .catch(() => false);
+    if (!primaryExists) {
+      const legacy = resolve(cwd, join(home, ".kimi"));
+      const legacyExists = await stat(legacy)
+        .then((s) => s.isDirectory())
+        .catch(() => false);
+      if (legacyExists) source = legacy;
+    }
+  }
   // Symlink config & OAuth/credential dirs (omitting mcp.json so discovery never boots user MCP servers)
   // so discovery sessions never pollute `~/.kimi-code/sessions` or duplicate secrets.
   await Promise.all([

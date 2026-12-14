@@ -551,7 +551,11 @@ async function probeCodexAppServer(
 
       if (
         accountRes.requiresOpenaiAuth === false ||
-        (effectiveEndpoint && (configGateway.hasEnvKey || configGateway.hasInlineToken))
+        (effectiveEndpoint &&
+          (configGateway.hasEnvKey ||
+            configGateway.hasInlineToken ||
+            configGateway.hasAuthHeader ||
+            configGateway.isLoopback))
       ) {
         return {
           state: "ready",

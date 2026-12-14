@@ -1208,7 +1208,8 @@ export function createHost(rawConfig: HostConfig, options: HostOptions): HostIns
     shutdownMarkerPath: join(config.dataDir, "shutdown.json"),
   });
   runtimeRef = runtime;
-  const agentSoftware = options.agentSoftware
+  const agentSoftwareOptions = options.agentSoftware;
+  const agentSoftware = agentSoftwareOptions
     ? new AgentSoftware(
         agentSoftwareRoot(config.dataDir),
         {
@@ -1217,8 +1218,9 @@ export function createHost(rawConfig: HostConfig, options: HostOptions): HostIns
           resolveBinaryOverride: (id) =>
             authResolver.resolveForTarget({ workspaceId: "", executor: id }, null).binaryOverride ?? null,
           onEvent: (ev) => repo.delta(ev),
-          ...options.agentSoftware,
-          env: runtimeManager.resolveEnv(options.agentSoftware.env),
+          ...agentSoftwareOptions,
+          env: runtimeManager.resolveEnv(agentSoftwareOptions.env),
+          getEnv: () => runtimeManager.resolveEnv(agentSoftwareOptions.env),
         },
         (id) => executors.info(id)?.readiness ?? null,
         (executor) => {

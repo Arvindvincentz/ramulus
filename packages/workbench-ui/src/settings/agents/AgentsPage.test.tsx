@@ -296,6 +296,7 @@ describe("Unified Agents Page in Settings", () => {
       ...CLAUDE,
       phase: "failed",
       operation: "check",
+      stepLabel: "网络超时",
       error: "网络超时",
     });
     const list = vi.fn<AgentSoftwareClient["list"]>(async () => [downloadingCodex, failedCheckClaude]);
@@ -309,17 +310,26 @@ describe("Unified Agents Page in Settings", () => {
       if (!main) throw new Error("Missing .set-main");
       expect(await within(main).findByRole("button", { name: "全部更新 (1)" })).toBeTruthy();
 
-      // Installed row renders the canonical transfer progress bar, omits purple provenance badge, and shows provenance + compact version arrow
+      // Installed row renders ONLY the App Store morphing circular ring pill + inline live transfer subtitle (no horizontal bar)
       const codexRow = main.querySelector<HTMLElement>('[data-setting="agents.codex"]');
       if (!codexRow) throw new Error("Missing Codex row");
       expect(within(codexRow).getByText("18.4 / 45.2 MB · 41% · 3.2 MB/s")).toBeTruthy();
-      const progressBar = within(codexRow).getByRole("progressbar");
-      expect(progressBar.getAttribute("aria-valuenow")).toBe("41");
-      expect(within(codexRow).getAllByRole("progressbar")).toHaveLength(1);
-      expect(codexRow.querySelectorAll(".ag-xfer")).toHaveLength(1);
+      expect(codexRow.querySelector(".ag-xfer")).toBeNull();
+      expect(codexRow.querySelector(".eb")).toBeNull();
+      const workingPill = codexRow.querySelector<HTMLButtonElement>('.ag-pill[data-state="working"]');
+      expect(workingPill).toBeTruthy();
+      expect(workingPill?.dataset.progress).toBe("41");
+      expect(workingPill?.querySelector(".ag-pill-ring .ring-arc")?.getAttribute("stroke-dashoffset")).toBe("59");
       expect(codexRow.querySelector(".ag-prov-badge")).toBeNull();
       const codexSub = codexRow.querySelector(".set-sub")?.textContent ?? "";
-      expect(codexSub).toBe("Ramulus 托管 · v0.172.0 → v0.173.0-beta.2");
+      expect(codexSub).toContain("正在通过 npm 就地更新 @openai/codex@0.173.0…");
+      expect(codexSub).toContain("18.4 / 45.2 MB · 41% · 3.2 MB/s");
+
+      // Failed row shows error once in the alert row without duplicating stepLabel in the subtitle
+      const claudeRow = main.querySelector<HTMLElement>('[data-setting="agents.claude"]');
+      if (!claudeRow) throw new Error("Missing Claude row");
+      expect(claudeRow.querySelector(".set-sub")?.textContent ?? "").not.toContain("网络超时");
+      expect(claudeRow.querySelector('[role="alert"]')?.textContent).toContain("网络超时");
 
       // Retrying a failed `check` retries `check` rather than forcing `update`
       const retryBtn = await within(main).findByRole("button", { name: "重试" });
@@ -330,7 +340,7 @@ describe("Unified Agents Page in Settings", () => {
     }
   });
 
-  it("renders a single indeterminate progress strip without log drawers, deduplicates provenance, and renders clean fallback meta", async () => {
+  it("renders only the indeterminate App Store ring without horizontal progress bars or log drawers, and keeps clean idle meta", async () => {
     const standaloneUpdatingCodex = makeStatus({
       ...CODEX,
       source: "external",
@@ -345,6 +355,9 @@ describe("Unified Agents Page in Settings", () => {
       operation: "update",
       operationId: JOB,
       progress: null,
+      downloadedBytes: Math.round(14.2 * 1024 * 1024),
+      totalBytes: null,
+      bytesPerSecond: Math.round(3.8 * 1024 * 1024),
       stepLabel: "Downloading Codex CLI",
       logTail: ["$ /Users/demo/.local/bin/codex update", "==> Downloading Codex CLI"],
     });
@@ -368,17 +381,18 @@ describe("Unified Agents Page in Settings", () => {
       if (!main) throw new Error("Missing .set-main");
       const codexRow = await waitFor(() => {
         const el = main.querySelector<HTMLElement>('[data-setting="agents.codex"]');
-        if (!el || el.querySelectorAll(".ag-xfer").length === 0) throw new Error("Waiting for Codex progress");
+        if (!el || !el.querySelector('.ag-pill[data-state="working"]')) throw new Error("Waiting for Codex progress");
         return el;
       });
-      expect(within(codexRow).getAllByRole("progressbar")).toHaveLength(1);
-      expect(codexRow.querySelectorAll(".ag-xfer")).toHaveLength(1);
+      expect(codexRow.querySelector(".ag-xfer")).toBeNull();
+      expect(codexRow.querySelector(".eb")).toBeNull();
+      const workingPill = codexRow.querySelector<HTMLButtonElement>('.ag-pill[data-state="working"]');
+      expect(workingPill?.dataset.progress).toBe("indeterminate");
+      expect(workingPill?.querySelector(".ag-pill-ring .ring-arc.indet")).toBeTruthy();
       expect(codexRow.querySelector(".ag-prov-badge")).toBeNull();
-      expect(codexRow.querySelector(".set-sub")?.textContent).toBe(
-        "Native standalone install (~/.codex) · v0.172.0 → v0.174.0",
-      );
+      expect(codexRow.querySelector(".set-sub")?.textContent).toBe("Downloading Codex CLI · 14.2 MB · 3.8 MB/s");
 
-      // Neither the inline row nor the detail sheet renders a Show Logs toggle or log drawer
+      // Neither the inline row nor the detail sheet renders a Show Logs toggle, log drawer, or horizontal progress bar
       expect(within(codexRow).queryByRole("button", { name: /查看日志|收起日志|Show Logs|Hide Logs/ })).toBeNull();
       expect(codexRow.querySelector(".ag-log-box")).toBeNull();
 
@@ -386,6 +400,11 @@ describe("Unified Agents Page in Settings", () => {
       if (!codexMain) throw new Error("Missing Codex row trigger");
       fireEvent.click(codexMain);
       const codexSheet = await screen.findByRole("dialog", { name: "Codex" });
+      expect(codexSheet.querySelector(".ag-xfer")).toBeNull();
+      expect(codexSheet.querySelector('.ag-pill[data-state="working"]')).toBeTruthy();
+      expect(codexSheet.querySelector(".ag-sheet-h .set-sub")?.textContent).toBe(
+        "Downloading Codex CLI · 14.2 MB · 3.8 MB/s",
+      );
       expect(within(codexSheet).queryByText(/查看日志|Show Logs/)).toBeNull();
       expect(codexSheet.querySelector(".ag-log-box")).toBeNull();
       fireEvent.keyDown(window, { key: "Escape" });

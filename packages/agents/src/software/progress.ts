@@ -249,7 +249,7 @@ async function fetchNpmTarballUrl(
   pkgName: string,
   version: string,
   signal: AbortSignal,
-): Promise<{ tarball: string | null; optionalDeps: Record<string, string> }> {
+): Promise<{ tarball: string | null; optionalDeps: Record<string, string>; hasDependencies: boolean }> {
   try {
     const deadline = AbortSignal.any([signal, AbortSignal.timeout(4_500)]);
     const response = await fetch(`${registryBase}/${encodeURIComponent(pkgName)}/${encodeURIComponent(version)}`, {
@@ -258,28 +258,34 @@ async function fetchNpmTarballUrl(
     });
     if (!response.ok) {
       await response.body?.cancel().catch(() => undefined);
-      return { tarball: null, optionalDeps: {} };
+      return { tarball: null, optionalDeps: {}, hasDependencies: false };
     }
     const meta = (await response.json()) as {
       dist?: { tarball?: unknown };
+      dependencies?: Record<string, unknown>;
       optionalDependencies?: Record<string, unknown>;
     };
     const tarball = typeof meta.dist?.tarball === "string" ? meta.dist.tarball : null;
+    const hasDependencies = Boolean(
+      meta.dependencies && typeof meta.dependencies === "object" && Object.keys(meta.dependencies).length > 0,
+    );
     const optionalDeps: Record<string, string> = {};
     if (meta.optionalDependencies && typeof meta.optionalDependencies === "object") {
       for (const [k, v] of Object.entries(meta.optionalDependencies)) {
         if (typeof v === "string") optionalDeps[k] = v;
       }
     }
-    return { tarball, optionalDeps };
+    return { tarball, optionalDeps, hasDependencies };
   } catch {
-    return { tarball: null, optionalDeps: {} };
+    return { tarball: null, optionalDeps: {}, hasDependencies: false };
   }
 }
 
 /**
- * Estimates the exact compressed download byte size for an npm package and its
- * platform-specific optional binary dependency (e.g. `@github/copilot-darwin-arm64`).
+ * Estimates the exact compressed download byte size for a zero-dependency npm package and its
+ * platform-specific optional binary dependency (e.g. `@openai/codex`, `@anthropic-ai/claude-code`).
+ * Returns `null` for packages with transitive `dependencies` so the UI never displays a misleading
+ * underestimated total that grows mid-download.
  */
 export async function resolveNpmPackageDownloadBytes(
   packageName: string,
@@ -288,8 +294,13 @@ export async function resolveNpmPackageDownloadBytes(
   signal: AbortSignal,
 ): Promise<number | null> {
   const budget = AbortSignal.any([signal, AbortSignal.timeout(2_500)]);
-  const base = resolveNpmRegistryUrl(env);
-  const main = await fetchNpmTarballUrl(base, packageName, version || "latest", budget);
+  let base = resolveNpmRegistryUrl(env);
+  let main = await fetchNpmTarballUrl(base, packageName, version || "latest", budget);
+  if (!main.tarball && base !== npmRegistry) {
+    base = npmRegistry;
+    main = await fetchNpmTarballUrl(base, packageName, version || "latest", budget);
+  }
+  if (main.hasDependencies) return null;
   const urls: string[] = [];
   if (main.tarball) urls.push(main.tarball);
 
@@ -339,43 +350,54 @@ async function sumDirectoryBytes(dir: string): Promise<number> {
 }
 
 /**
- * Monitors an isolated per-operation npm `--cache` directory (`_cacache/tmp` +
- * `_cacache/content-v2`) to emit real live downloaded bytes, speed, and percentage.
+ * Monitors an isolated per-operation npm (`_cacache/tmp` + `_cacache/content-v2`) or Bun cache directory
+ * to emit honest live downloaded bytes, speed, and percentage.
+ * Never inflates `totalBytes` when observed bytes exceed an underestimate: if observed bytes surpass
+ * `estimatedTotalBytes * 1.08`, drops `totalBytes` and `progress` to `null` (indeterminate with live MB + speed).
  */
 export function createNpmCacheByteMonitor(
   cacheDir: string,
   estimatedTotalBytes: number | null,
   onUpdate: (update: SoftwareProgressUpdate) => void,
+  kind: "npm" | "bun" = "npm",
 ): { stop: () => void } {
   const tracker = new SpeedTracker();
   let peakBytes = 0;
   let stopped = false;
   let scanning = false;
+  let totalReliable = estimatedTotalBytes !== null && estimatedTotalBytes > 0;
 
   const poll = async () => {
     if (stopped || scanning) return;
     scanning = true;
     try {
-      const [tmpBytes, contentBytes] = await Promise.all([
-        sumDirectoryBytes(join(cacheDir, "_cacache", "tmp")),
-        sumDirectoryBytes(join(cacheDir, "_cacache", "content-v2")),
-      ]);
+      const observed =
+        kind === "bun"
+          ? await sumDirectoryBytes(cacheDir)
+          : await Promise.all([
+              sumDirectoryBytes(join(cacheDir, "_cacache", "tmp")),
+              sumDirectoryBytes(join(cacheDir, "_cacache", "content-v2")),
+            ]).then(([tmpBytes, contentBytes]) => tmpBytes + contentBytes);
       if (stopped) return;
       // Atomic rename from tmp -> content-v2 can momentarily drop tmpBytes before contentBytes updates;
       // keep monotonic peak so reported downloaded MB never jumps backwards.
-      const observed = tmpBytes + contentBytes;
       if (observed > peakBytes) peakBytes = observed;
       if (peakBytes <= 0) return;
 
       const bytesPerSecond = tracker.sample(peakBytes);
-      const effectiveTotal =
-        estimatedTotalBytes !== null && estimatedTotalBytes > 0 ? Math.max(estimatedTotalBytes, peakBytes) : null;
+      if (totalReliable && estimatedTotalBytes !== null && peakBytes > estimatedTotalBytes * 1.08) {
+        totalReliable = false;
+      }
+      const effectiveTotal = totalReliable ? estimatedTotalBytes : null;
+      const reportedDownloaded = effectiveTotal !== null ? Math.min(peakBytes, effectiveTotal) : peakBytes;
       const progress =
-        effectiveTotal !== null ? Math.max(1, Math.min(95, Math.round((peakBytes / effectiveTotal) * 100))) : null;
+        effectiveTotal !== null
+          ? Math.max(1, Math.min(95, Math.round((reportedDownloaded / effectiveTotal) * 100)))
+          : null;
 
       onUpdate({
         phase: "downloading",
-        downloadedBytes: peakBytes,
+        downloadedBytes: reportedDownloaded,
         totalBytes: effectiveTotal,
         bytesPerSecond,
         progress,

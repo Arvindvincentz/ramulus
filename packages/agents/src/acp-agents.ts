@@ -531,11 +531,12 @@ function parseFlagValue(extraArgs: readonly string[] | undefined, flag: string):
 interface KimiTomlProviderInfo {
   id: string;
   hasApiKey: boolean;
+  hasEnvKey: boolean;
   baseUrl: string | null;
   oauthStorage: string | null;
 }
 
-function parseKimiConfigTomlProviders(toml: string): KimiTomlProviderInfo[] {
+function parseKimiConfigTomlProviders(toml: string, env: NodeJS.ProcessEnv = {}): KimiTomlProviderInfo[] {
   const providers: KimiTomlProviderInfo[] = [];
   const byId = new Map<string, KimiTomlProviderInfo>();
   let current: KimiTomlProviderInfo | null = null;
@@ -550,7 +551,7 @@ function parseKimiConfigTomlProviders(toml: string): KimiTomlProviderInfo[] {
         if (rawId) {
           let entry = byId.get(rawId);
           if (!entry) {
-            entry = { id: rawId, hasApiKey: false, baseUrl: null, oauthStorage: null };
+            entry = { id: rawId, hasApiKey: false, hasEnvKey: false, baseUrl: null, oauthStorage: null };
             byId.set(rawId, entry);
             providers.push(entry);
           }
@@ -583,7 +584,11 @@ function parseKimiConfigTomlProviders(toml: string): KimiTomlProviderInfo[] {
       if (key === "storage" && unquoted.trim()) current.oauthStorage = unquoted.trim().toLowerCase();
       continue;
     }
-    if (CREDENTIAL_KEY_RE.test(key) && isMeaningfulCredentialValue(unquoted)) {
+    if (/^(?:api_key_env|apiKeyEnv|env_key)$/i.test(key) && unquoted.trim()) {
+      if (isMeaningfulCredentialValue(env[unquoted.trim()] ?? "")) {
+        current.hasEnvKey = true;
+      }
+    } else if (CREDENTIAL_KEY_RE.test(key) && isMeaningfulCredentialValue(unquoted)) {
       current.hasApiKey = true;
     } else if (/^(?:base_url|baseUrl)$/i.test(key) && unquoted.trim()) {
       current.baseUrl = unquoted.trim();
@@ -1125,25 +1130,30 @@ const rawAdditionalAcpAgents: readonly AcpAgentConfig[] = [
       type: "select",
       values: { ask: "off", auto: "auto", full: "on" },
     },
-    probeLogin: async (_binary, env): Promise<ProbeLoginReport> => {
+    probeLogin: async (_binary, env, signal): Promise<ProbeLoginReport> => {
       const token = env.COPILOT_GITHUB_TOKEN?.trim() || env.GH_TOKEN?.trim() || env.GITHUB_TOKEN?.trim();
       const home = env.HOME || homedir();
+      const defaultHome = resolve(homedir());
       const explicitCopilotHome = env.COPILOT_HOME?.trim() || "";
       const explicitXdgConfig = env.XDG_CONFIG_HOME?.trim() || "";
       const isIsolated = Boolean(explicitCopilotHome || explicitXdgConfig);
+      const isCustomHome = isIsolated || resolve(home) !== defaultHome;
 
       const candidateDirs: string[] = [];
       const ghCopilotHostsPaths: string[] = [];
+      const ghCliHostsPaths: string[] = [];
       if (isIsolated) {
         if (explicitCopilotHome) candidateDirs.push(explicitCopilotHome);
         if (explicitXdgConfig) {
           candidateDirs.push(join(explicitXdgConfig, "copilot"), explicitXdgConfig);
           ghCopilotHostsPaths.push(join(explicitXdgConfig, "github-copilot", "hosts.json"));
+          ghCliHostsPaths.push(join(explicitXdgConfig, "gh", "hosts.yml"));
         }
       } else {
         const defaultConfigRoot = join(home, ".config");
         candidateDirs.push(join(home, ".copilot"), join(defaultConfigRoot, "copilot"));
         ghCopilotHostsPaths.push(join(defaultConfigRoot, "github-copilot", "hosts.json"));
+        ghCliHostsPaths.push(join(defaultConfigRoot, "gh", "hosts.yml"));
       }
       const dirs = [...new Set(candidateDirs)];
 
@@ -1162,17 +1172,29 @@ const rawAdditionalAcpAgents: readonly AcpAgentConfig[] = [
           }
         }
       }
+      let ghCliUser: string | null = null;
+      if (!hasStored && !token) {
+        for (const ghPath of ghCliHostsPaths) {
+          const ghYaml = await readTextFile(ghPath);
+          if (!ghYaml) continue;
+          if (/^\s*(?:oauth_token|user)\s*:\s*\S+/m.test(ghYaml)) {
+            hasStored = true;
+            ghCliUser = ghYaml.match(/^\s*user\s*:\s*["']?([^"'\s#]+)["']?/m)?.[1]?.trim() || null;
+            break;
+          }
+        }
+      }
 
       const accounts: AccountSummary[] = [];
       if (token || hasStored) {
         accounts.push({
-          id: "github-copilot",
+          id: ghCliUser ? `github:${ghCliUser}` : "github-copilot",
           provider: "github",
           source: token ? "host_env" : "native_store",
           authKind: token ? "api_key" : "subscription_oauth",
           status: "active",
           email: null,
-          displayName: token ? "GitHub Token" : "GitHub Copilot",
+          displayName: token ? "GitHub Token" : ghCliUser || "GitHub Copilot",
           orgOrWorkspace: null,
           plan: null,
           endpoint: null,
@@ -1183,9 +1205,11 @@ const rawAdditionalAcpAgents: readonly AcpAgentConfig[] = [
       }
 
       // Check Copilot CLI config.json (`logged_in_users` / `last_logged_in_user`)
+      let hasConfigJson = false;
       for (const dir of dirs) {
         const parsed = await readJsonFile(join(dir, "config.json"));
         if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) continue;
+        hasConfigJson = true;
         const cfg = parsed as JsonObject;
         const lastUser = obj(cfg.last_logged_in_user);
         const loggedInUsers = Array.isArray(cfg.logged_in_users) ? cfg.logged_in_users : [];
@@ -1260,6 +1284,52 @@ const rawAdditionalAcpAgents: readonly AcpAgentConfig[] = [
           auth: makeAuth("single-account", "authenticated", accounts, copilotMethods, "copilot login"),
         };
       }
+      // On non-isolated default homes, Copilot CLI v1+ can store OAuth credentials exclusively in OS Keychain /
+      // Credential Manager (without plaintext hosts.json). Check macOS Keychain attributes safely (no `-w` prompt),
+      // or let ACP probe decide when a local config.json already exists.
+      if (!isCustomHome) {
+        if (process.platform === "darwin") {
+          const kc = await runCommand("/usr/bin/security", ["find-generic-password", "-s", "copilot-cli"], {
+            env,
+            timeoutMs: 2_500,
+            ...(signal ? { signal } : {}),
+          });
+          if (kc.code === 0) {
+            return {
+              state: "ready",
+              auth: makeAuth(
+                "single-account",
+                "authenticated",
+                [
+                  {
+                    id: "github-copilot-keychain",
+                    provider: "github",
+                    source: "native_store",
+                    authKind: "subscription_oauth",
+                    status: "active",
+                    email: null,
+                    displayName: "GitHub Copilot",
+                    orgOrWorkspace: null,
+                    plan: null,
+                    endpoint: null,
+                    expiresAt: null,
+                    rateLimits: null,
+                    isActive: true,
+                  },
+                ],
+                copilotMethods,
+                "copilot login",
+              ),
+            };
+          }
+        }
+        if (hasConfigJson) {
+          return {
+            state: "unknown",
+            auth: makeAuth("single-account", "unknown", [], copilotMethods, "copilot login"),
+          };
+        }
+      }
       return {
         state: "needs-login",
         message: "GitHub Copilot CLI is not signed in. Run device-code sign-in or configure a GitHub token.",
@@ -1288,10 +1358,13 @@ const rawAdditionalAcpAgents: readonly AcpAgentConfig[] = [
     probeLogin: async (_binary, env, _signal, extraArgs): Promise<ProbeLoginReport> => {
       const home =
         env.CLINE_DIR?.trim() || parseFlagValue(extraArgs, "--config") || join(env.HOME || homedir(), ".cline");
-      const [hasDataSecrets, hasRootSecrets, globalStateExists] = await Promise.all([
+      const [hasDataSecrets, hasRootSecrets, globalStateExists, hasSettingsOrDb] = await Promise.all([
         hasNonEmptyJsonSecrets(join(home, "data", "secrets.json")),
         hasNonEmptyJsonSecrets(join(home, "secrets.json")),
         fileExists(join(home, "data", "globalState.json")),
+        Promise.all([fileExists(join(home, "data", "state.vscdb")), fileExists(join(home, "settings.json"))]).then(
+          (hits) => hits.some(Boolean),
+        ),
       ]);
       const globalStateJson = globalStateExists ? await readJsonFile(join(home, "data", "globalState.json")) : null;
       const hasGlobalStateCreds = jsonObjectHasCredential(globalStateJson);
@@ -1305,7 +1378,14 @@ const rawAdditionalAcpAgents: readonly AcpAgentConfig[] = [
           env.OPENROUTER_API_KEY?.trim() ||
           env.GEMINI_API_KEY?.trim() ||
           env.GOOGLE_API_KEY?.trim() ||
-          env.DEEPSEEK_API_KEY?.trim(),
+          env.DEEPSEEK_API_KEY?.trim() ||
+          env.XAI_API_KEY?.trim() ||
+          env.MISTRAL_API_KEY?.trim() ||
+          env.GROQ_API_KEY?.trim() ||
+          env.TOGETHER_API_KEY?.trim() ||
+          env.AWS_PROFILE?.trim() ||
+          env.AWS_ACCESS_KEY_ID?.trim() ||
+          env.OLLAMA_HOST?.trim(),
       );
       if (hasSecrets || hasEnv) {
         const endpoint = env.OPENAI_BASE_URL?.trim() || clineGateway.baseUrl || null;
@@ -1335,7 +1415,7 @@ const rawAdditionalAcpAgents: readonly AcpAgentConfig[] = [
           auth: makeAuth("multi-provider", "authenticated", [account], clineMethods, "cline auth"),
         };
       }
-      if (globalStateExists) {
+      if (globalStateExists || hasSettingsOrDb) {
         return {
           state: "unknown",
           auth: makeAuth("multi-provider", "unknown", [], clineMethods, "cline auth"),
@@ -1424,7 +1504,10 @@ const rawAdditionalAcpAgents: readonly AcpAgentConfig[] = [
           if (!hasToken) continue;
           const rawExp = num(entry.expires_at ?? entry.expiresAt);
           const expiresAt = rawExp !== null ? (rawExp > 1e12 ? Math.trunc(rawExp) : Math.trunc(rawExp * 1000)) : null;
-          const expired = rawExp !== null && (rawExp > 1e12 ? rawExp < Date.now() : rawExp < nowSec);
+          const hasRefreshToken = Boolean(str(entry.refresh_token) || str(entry.refreshToken));
+          // An expired access token with a valid refresh token is auto-refreshed by Grok CLI on launch.
+          const expired =
+            !hasRefreshToken && rawExp !== null && (rawExp > 1e12 ? rawExp < Date.now() : rawExp < nowSec);
           const email = str(entry.email) || str(obj(entry.user).email) || null;
           const isGrokAccount = /x\.ai|grok\.com/i.test(issuer);
           accounts.push({
@@ -1449,13 +1532,14 @@ const rawAdditionalAcpAgents: readonly AcpAgentConfig[] = [
       // (e.g. Magpie gateway routing into Grok Build) without leaking any API keys.
       const configText = await readTextFile(join(grokHome, "config.toml"));
       if (configText) {
-        const hasCustomModels = /^\s*\[model\.[^\]]+\]/m.test(configText);
+        const hasCustomModels = /^\s*\[(?:model|models|providers|endpoints)\.[^\]]+\]/m.test(configText);
+        const hasInlineApiKey = /^\s*(?:api_key|xai_api_key)\s*=\s*["'][^"']{4,}["']/m.test(configText);
         const hasOidc = /^\s*\[grok_com_config\.oidc\]/m.test(configText);
         const hasAuthProviderCmd = /^\s*auth_provider_command\s*=/m.test(configText);
         const baseUrlMatch = configText.match(/^\s*(?:models_base_url|base_url)\s*=\s*"([^"]+)"/m);
         const cfgEndpoint = baseUrlMatch?.[1]?.trim() || endpoint;
         if (
-          (hasCustomModels || hasOidc || hasAuthProviderCmd) &&
+          (hasCustomModels || hasInlineApiKey || hasOidc || hasAuthProviderCmd) &&
           !accounts.some((a) => a.id === "grok-config-models")
         ) {
           const isMagpie = Boolean(
@@ -1791,9 +1875,10 @@ const rawAdditionalAcpAgents: readonly AcpAgentConfig[] = [
       };
 
       for (const dir of candidateDirs) {
-        // 1. Custom gateways / providers in `models.yml` with explicit credentials (or keyless loopback + models in default home).
-        // Cloned `models.yml` in an isolated `OMP_AGENT_DIR` without apiKey never triggers false ready.
-        const modelsRaw = await readTextFile(join(dir, "models.yml"));
+        // 1. Custom gateways / providers in `models.yml` / `models.yaml` / `models.json` with explicit credentials
+        // (or keyless loopback + models in default home). Cloned `models.yml` in an isolated `OMP_AGENT_DIR` without apiKey never triggers false ready.
+        const modelsRaw =
+          (await readTextFile(join(dir, "models.yml"))) ?? (await readTextFile(join(dir, "models.yaml")));
         if (modelsRaw) {
           const yamlProviders = parseOmpModelsYamlProviders(modelsRaw, env);
           for (const prov of yamlProviders) {
@@ -1807,6 +1892,20 @@ const rawAdditionalAcpAgents: readonly AcpAgentConfig[] = [
               `Oh My Pi · ${prov.id}`,
               prov.baseUrl,
             );
+          }
+        }
+        const modelsJsonRaw = await readJsonFile(join(dir, "models.json"));
+        if (modelsJsonRaw && typeof modelsJsonRaw === "object" && !Array.isArray(modelsJsonRaw)) {
+          const providersObj = obj((modelsJsonRaw as JsonObject).providers);
+          for (const [provId, rawCfg] of Object.entries(providersObj)) {
+            const cfg = obj(rawCfg);
+            const baseUrl = str(cfg.baseUrl) || str(cfg.base_url) || null;
+            const hasKey = isMeaningfulGatewaySecret(str(cfg.apiKey) || str(cfg.api_key));
+            const isDefaultHomeLoopback =
+              !explicitOmpDir &&
+              Boolean(baseUrl && isLoopbackUrl(baseUrl) && Array.isArray(cfg.models) && cfg.models.length > 0);
+            if (!hasKey && !isDefaultHomeLoopback) continue;
+            addAccount(provId, "native_store", baseUrl ? "custom_gateway" : "api_key", `Oh My Pi · ${provId}`, baseUrl);
           }
         }
 
@@ -1855,6 +1954,21 @@ const rawAdditionalAcpAgents: readonly AcpAgentConfig[] = [
       if (env.GEMINI_API_KEY?.trim() || env.GOOGLE_API_KEY?.trim()) {
         addAccount("google", "host_env", "api_key", "Google Gemini API Key", null);
       }
+      const extraOmpEnvs: Array<[string | undefined, string, string]> = [
+        [env.DEEPSEEK_API_KEY, "deepseek", "DeepSeek API Key"],
+        [env.XAI_API_KEY, "xai", "xAI API Key"],
+        [env.GROQ_API_KEY, "groq", "Groq API Key"],
+        [env.MISTRAL_API_KEY, "mistral", "Mistral API Key"],
+        [env.CEREBRAS_API_KEY, "cerebras", "Cerebras API Key"],
+        [env.TOGETHER_API_KEY, "together", "Together API Key"],
+        [env.ZHIPU_API_KEY, "zhipu", "Zhipu API Key"],
+        [env.MOONSHOT_API_KEY, "moonshot", "Moonshot API Key"],
+        [env.MINIMAX_API_KEY, "minimax", "MiniMax API Key"],
+        [env.DASHSCOPE_API_KEY, "dashscope", "DashScope API Key"],
+      ];
+      for (const [val, prov, label] of extraOmpEnvs) {
+        if (val?.trim()) addAccount(prov, "host_env", "api_key", label, null);
+      }
 
       if (accounts.length > 0) {
         accounts.sort((a, b) => Number(b.isActive) - Number(a.isActive));
@@ -1898,19 +2012,27 @@ const rawAdditionalAcpAgents: readonly AcpAgentConfig[] = [
     probeLogin: async (_binary, env): Promise<ProbeLoginReport> => {
       const dshHome = env.DSH_HOME?.trim() || join(env.HOME || homedir(), ".dsh");
       const hasEnv = Boolean(env.DEEPSEEK_API_KEY?.trim());
-      const [hasAuthJson, hasCredJson, configJson, hasYamlCreds, dotEnvText, settingsText] = await Promise.all([
-        hasNonEmptyJsonSecrets(join(dshHome, "auth.json")),
-        hasNonEmptyJsonSecrets(join(dshHome, "credentials.json")),
-        readJsonFile(join(dshHome, "config.json")),
-        Promise.all([
-          nonEmptyFileExists(join(dshHome, ".credentials.yaml")),
-          nonEmptyFileExists(join(dshHome, ".credentials.yml")),
-          nonEmptyFileExists(join(dshHome, "credentials.yaml")),
-          nonEmptyFileExists(join(dshHome, "credentials.yml")),
-        ]).then((checks) => checks.some(Boolean)),
-        readTextFile(join(dshHome, ".env")),
-        readTextFile(join(dshHome, "settings.yaml")).then((v) => v ?? readTextFile(join(dshHome, "settings.yml"))),
-      ]);
+      const [hasAuthJson, hasCredJson, configJson, hasYamlCreds, dotEnvText, settingsText, acpSettingsText] =
+        await Promise.all([
+          hasNonEmptyJsonSecrets(join(dshHome, "auth.json")),
+          hasNonEmptyJsonSecrets(join(dshHome, "credentials.json")),
+          readJsonFile(join(dshHome, "config.json")),
+          Promise.all([
+            nonEmptyFileExists(join(dshHome, ".credentials.yaml")),
+            nonEmptyFileExists(join(dshHome, ".credentials.yml")),
+            nonEmptyFileExists(join(dshHome, "credentials.yaml")),
+            nonEmptyFileExists(join(dshHome, "credentials.yml")),
+          ]).then((checks) => checks.some(Boolean)),
+          readTextFile(join(dshHome, ".env")),
+          readTextFile(join(dshHome, "settings.yaml"))
+            .then((v) => v ?? readTextFile(join(dshHome, "settings.yml")))
+            .then((v) => v ?? readTextFile(join(dshHome, "models.yaml")))
+            .then((v) => v ?? readTextFile(join(dshHome, "models.yml"))),
+          readTextFile(join(dshHome, "profiles", "acp", "settings.yaml")).then(
+            (v) => v ?? readTextFile(join(dshHome, "profiles", "acp", "settings.yml")),
+          ),
+        ]);
+      const combinedSettingsText = [settingsText, acpSettingsText].filter(Boolean).join("\n") || null;
       const hasConfigJsonCreds = jsonObjectHasCredential(configJson);
       const hasJsonCreds = hasAuthJson || hasCredJson || hasConfigJsonCreds;
       const hasDotEnvKey = Boolean(
@@ -1923,12 +2045,14 @@ const rawAdditionalAcpAgents: readonly AcpAgentConfig[] = [
           return val.length > 0;
         }),
       );
-      const yamlProviders = settingsText ? parseYamlProviderNames(settingsText) : [];
-      const hasSettingsCreds = Boolean(settingsText && yamlHasInlineCredential(settingsText));
+      const yamlProviders = combinedSettingsText ? parseYamlProviderNames(combinedSettingsText) : [];
+      const hasSettingsCreds = Boolean(combinedSettingsText && yamlHasInlineCredential(combinedSettingsText));
 
       if (hasEnv || hasJsonCreds || hasYamlCreds || hasDotEnvKey || hasSettingsCreds) {
         const providerName = yamlProviders[0] || "deepseek";
-        const isGateway = Boolean(env.DEEPSEEK_BASE_URL || (settingsText && /baseURL\s*:/i.test(settingsText)));
+        const isGateway = Boolean(
+          env.DEEPSEEK_BASE_URL || (combinedSettingsText && /baseURL\s*:/i.test(combinedSettingsText)),
+        );
         const hasNativeCreds = hasJsonCreds || hasYamlCreds || hasDotEnvKey || hasSettingsCreds;
         const account: AccountSummary = {
           id: `deepseek:${providerName}`,
@@ -2430,15 +2554,16 @@ const rawAdditionalAcpAgents: readonly AcpAgentConfig[] = [
           if (hasStoredCreds) anyStoredCreds = true;
           const beforeCount = accounts.length;
           if (configToml) {
-            for (const prov of parseKimiConfigTomlProviders(configToml)) {
+            for (const prov of parseKimiConfigTomlProviders(configToml, env)) {
               if (!configProviders.has(prov.id)) configProviders.set(prov.id, prov);
               const isOauth = prov.id.startsWith("managed:");
               const hasKeyringOauth = !explicitKimiHome && prov.oauthStorage === "keyring";
-              if (prov.hasApiKey) {
+              const isDefaultHomeLoopback = !explicitKimiHome && Boolean(prov.baseUrl && isLoopbackUrl(prov.baseUrl));
+              if (prov.hasApiKey || prov.hasEnvKey || isDefaultHomeLoopback) {
                 addAccount({
                   id: `kimi:${prov.id}`,
                   provider: prov.id.replace(/^managed:/, ""),
-                  source: "native_store",
+                  source: prov.hasEnvKey && !prov.hasApiKey ? "host_env" : "native_store",
                   authKind: prov.baseUrl ? "custom_gateway" : "api_key",
                   status: "active",
                   email: null,
@@ -2510,9 +2635,11 @@ const rawAdditionalAcpAgents: readonly AcpAgentConfig[] = [
             for (const p of parsedProviders) {
               const cfgProv = disk.configProviders.get(p.id);
               const isOauth = p.source.toLowerCase().includes("oauth") || p.id.startsWith("managed:");
-              if (cfgProv && !cfgProv.hasApiKey) {
+              if (cfgProv && !cfgProv.hasApiKey && !cfgProv.hasEnvKey) {
                 const hasKeyringOauth = !explicitKimiHome && cfgProv.oauthStorage === "keyring";
-                if (!(isOauth && (disk.hasStoredCreds || hasKeyringOauth))) {
+                const isDefaultHomeLoopback =
+                  !explicitKimiHome && Boolean(cfgProv.baseUrl && isLoopbackUrl(cfgProv.baseUrl));
+                if (!isDefaultHomeLoopback && !(isOauth && (disk.hasStoredCreds || hasKeyringOauth))) {
                   // Skip cloned `config.toml` [providers.*] headers that have no inline api_key or local credentials.
                   continue;
                 }
@@ -2809,7 +2936,10 @@ const rawAdditionalAcpAgents: readonly AcpAgentConfig[] = [
       full: ["dont_ask", "yolo", "bypass", "full", "auto_approve"],
     },
     probeLogin: async (_binary, env): Promise<ProbeLoginReport> => {
-      const hermesHome = env.HERMES_HOME?.trim() || join(env.HOME || homedir(), ".hermes");
+      const explicitHermesHome = env.HERMES_HOME?.trim() || "";
+      const home = env.HOME || homedir();
+      const xdgConfig = env.XDG_CONFIG_HOME?.trim() || join(home, ".config");
+      const hermesDirs = explicitHermesHome ? [explicitHermesHome] : [join(home, ".hermes"), join(xdgConfig, "hermes")];
       const accounts: AccountSummary[] = [];
       const addAccount = (
         provider: string,
@@ -2836,22 +2966,27 @@ const rawAdditionalAcpAgents: readonly AcpAgentConfig[] = [
         });
       };
 
-      const [authChecks, dotEnvText, cfgYaml] = await Promise.all([
-        Promise.all(
-          ["portal_auth.json", "auth.json", "oauth.json"].map((f) => nonEmptyFileExists(join(hermesHome, f))),
-        ),
-        readTextFile(join(hermesHome, ".env")),
-        readTextFile(join(hermesHome, "config.yaml")).then((v) => v ?? readTextFile(join(hermesHome, "config.yml"))),
-      ]);
+      let cfgYaml: string | null = null;
+      for (const hermesHome of hermesDirs) {
+        const [authChecks, dotEnvText, dirCfgYaml] = await Promise.all([
+          Promise.all(
+            ["portal_auth.json", "auth.json", "oauth.json"].map((f) => nonEmptyFileExists(join(hermesHome, f))),
+          ),
+          readTextFile(join(hermesHome, ".env")),
+          readTextFile(join(hermesHome, "config.yaml")).then((v) => v ?? readTextFile(join(hermesHome, "config.yml"))),
+        ]);
 
-      if (authChecks.some(Boolean)) {
-        addAccount("nous", "native_store", "subscription_oauth", "Nous Portal");
-      }
-
-      if (dotEnvText) {
-        for (const provider of parseDotEnvSecretProviders(dotEnvText)) {
-          addAccount(provider, "native_store", "api_key", `Hermes · ${provider}`);
+        if (authChecks.some(Boolean)) {
+          addAccount("nous", "native_store", "subscription_oauth", "Nous Portal");
         }
+
+        if (dotEnvText) {
+          for (const provider of parseDotEnvSecretProviders(dotEnvText)) {
+            addAccount(provider, "native_store", "api_key", `Hermes · ${provider}`);
+          }
+        }
+
+        if (!cfgYaml && dirCfgYaml) cfgYaml = dirCfgYaml;
       }
 
       const envChecks: Array<[string | undefined, string, string]> = [
@@ -2861,6 +2996,15 @@ const rawAdditionalAcpAgents: readonly AcpAgentConfig[] = [
         [env.OPENAI_API_KEY, "openai", "OpenAI API Key"],
         [env.GEMINI_API_KEY || env.GOOGLE_API_KEY, "google", "Google Gemini API Key"],
         [env.DEEPSEEK_API_KEY, "deepseek", "DeepSeek API Key"],
+        [env.XAI_API_KEY, "xai", "xAI API Key"],
+        [env.MISTRAL_API_KEY, "mistral", "Mistral API Key"],
+        [env.GROQ_API_KEY, "groq", "Groq API Key"],
+        [env.TOGETHER_API_KEY, "together", "Together API Key"],
+        [env.MOONSHOT_API_KEY, "moonshot", "Moonshot API Key"],
+        [env.ZHIPU_API_KEY, "zhipu", "Zhipu API Key"],
+        [env.DASHSCOPE_API_KEY, "dashscope", "DashScope API Key"],
+        [env.AWS_PROFILE, "bedrock", "AWS Bedrock"],
+        [env.OLLAMA_HOST, "ollama", "Ollama Local"],
       ];
       for (const [val, provider, label] of envChecks) {
         if (val?.trim()) addAccount(provider, "host_env", "api_key", label);

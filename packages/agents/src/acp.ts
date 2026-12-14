@@ -383,8 +383,17 @@ export const opencodeConfig: AcpAgentConfig = {
         [env.OPENAI_API_KEY, "openai", "OpenAI API Key"],
         [env.ANTHROPIC_API_KEY, "anthropic", "Anthropic API Key"],
         [env.OPENROUTER_API_KEY, "openrouter", "OpenRouter API Key"],
-        [env.GEMINI_API_KEY, "google", "Google Gemini API Key"],
+        [
+          env.GEMINI_API_KEY || env.GOOGLE_API_KEY || env.GOOGLE_GENERATIVE_AI_API_KEY,
+          "google",
+          "Google Gemini API Key",
+        ],
         [env.DEEPSEEK_API_KEY, "deepseek", "DeepSeek API Key"],
+        [env.XAI_API_KEY, "xai", "xAI API Key"],
+        [env.GROQ_API_KEY, "groq", "Groq API Key"],
+        [env.MISTRAL_API_KEY, "mistral", "Mistral API Key"],
+        [env.AZURE_OPENAI_API_KEY, "azure", "Azure OpenAI API Key"],
+        [env.AWS_PROFILE || env.AWS_ACCESS_KEY_ID, "amazon-bedrock", "Amazon Bedrock"],
       ];
       const added: AccountSummary[] = [];
       for (const [val, provider, displayName] of envEntries) {
@@ -415,10 +424,17 @@ export const opencodeConfig: AcpAgentConfig = {
       const home = env.HOME || env.USERPROFILE || homedir();
       const dataHome = env.XDG_DATA_HOME?.trim() || join(home, ".local", "share");
       const configHome = env.XDG_CONFIG_HOME?.trim() || join(home, ".config");
-      const [authRaw, cfgRaw] = await Promise.all([
+      const configDir = env.OPENCODE_CONFIG_DIR?.trim() || join(configHome, "opencode");
+      const explicitConfigPath = env.OPENCODE_CONFIG?.trim() || null;
+      const cfgCandidates = explicitConfigPath
+        ? [explicitConfigPath]
+        : [join(configDir, "opencode.jsonc"), join(configDir, "opencode.json")];
+      const [authRaw, ...cfgCandidateRaws] = await Promise.all([
         readFile(join(dataHome, "opencode", "auth.json"), "utf8").catch(() => null),
-        readFile(join(configHome, "opencode", "opencode.json"), "utf8").catch(() => null),
+        ...cfgCandidates.map((p) => readFile(p, "utf8").catch(() => null)),
       ]);
+      const cfgRaw =
+        env.OPENCODE_CONFIG_CONTENT?.trim() || cfgCandidateRaws.find((content) => Boolean(content?.trim())) || null;
       const diskAccounts: AccountSummary[] = [];
       const seenProviders = new Set<string>();
       if (authRaw) {
@@ -452,7 +468,7 @@ export const opencodeConfig: AcpAgentConfig = {
       }
       if (cfgRaw) {
         try {
-          const parsed = JSON.parse(cfgRaw) as Record<string, unknown>;
+          const parsed = JSON.parse(stripJsonComments(cfgRaw, { trailingCommas: true })) as Record<string, unknown>;
           const defaultModel = str(parsed.model);
           const defaultProvider = defaultModel.includes("/") ? defaultModel.split("/")[0]?.trim().toLowerCase() : null;
           const providers = obj(parsed.provider ?? parsed.providers);

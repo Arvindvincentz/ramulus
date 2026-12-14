@@ -205,6 +205,121 @@ export function readPathEnv(env: NodeJS.ProcessEnv): string {
   return env.PATH ?? env.Path ?? env.path ?? "";
 }
 
+/**
+ * Collects well-known user-level Agent CLI, package-manager, and toolchain bin directories
+ * scoped to the supplied `env` (preserving hermetic test isolation when `HOME` is synthetic or `PATH` is empty).
+ */
+export function collectExtraUserBinDirs(env: NodeJS.ProcessEnv): string[] {
+  const dirs: string[] = [];
+  const add = (candidate: string | null | undefined) => {
+    const trimmed = candidate?.trim();
+    if (!trimmed || !isAbsolute(trimmed)) return;
+    dirs.push(trimmed);
+  };
+
+  add(env.RAMULUS_BUNDLED_RUNTIMES_DIR);
+  add(env.PNPM_HOME);
+  add(env.UV_TOOL_BIN_DIR);
+  if (env.BUN_INSTALL?.trim() && isAbsolute(env.BUN_INSTALL.trim())) add(resolve(env.BUN_INSTALL.trim(), "bin"));
+  if (env.CARGO_HOME?.trim() && isAbsolute(env.CARGO_HOME.trim())) add(resolve(env.CARGO_HOME.trim(), "bin"));
+  if (env.VOLTA_HOME?.trim() && isAbsolute(env.VOLTA_HOME.trim())) add(resolve(env.VOLTA_HOME.trim(), "bin"));
+  const npmPrefix = env.NPM_CONFIG_PREFIX?.trim() || env.npm_config_prefix?.trim();
+  if (npmPrefix && isAbsolute(npmPrefix)) {
+    add(process.platform === "win32" ? npmPrefix : resolve(npmPrefix, "bin"));
+  }
+  if (env.NVM_DIR?.trim() && isAbsolute(env.NVM_DIR.trim())) {
+    add(resolve(env.NVM_DIR.trim(), "current", "bin"));
+  }
+
+  const userHome = env.HOME?.trim() || env.USERPROFILE?.trim();
+  if (userHome && isAbsolute(userHome)) {
+    if (process.platform === "win32") {
+      const appData = env.APPDATA?.trim() || resolve(userHome, "AppData", "Roaming");
+      const localAppData = env.LOCALAPPDATA?.trim() || resolve(userHome, "AppData", "Local");
+      dirs.push(
+        resolve(userHome, ".local", "bin"),
+        resolve(userHome, ".bun", "bin"),
+        resolve(userHome, ".cargo", "bin"),
+        resolve(userHome, ".opencode", "bin"),
+        resolve(userHome, ".grok", "bin"),
+        resolve(userHome, ".kimi-code", "bin"),
+        resolve(userHome, ".kimi", "bin"),
+        resolve(userHome, ".hermes", "bin"),
+        resolve(userHome, ".kiro", "bin"),
+        resolve(userHome, ".goose", "bin"),
+        resolve(userHome, ".omp", "bin"),
+        resolve(userHome, ".devin", "bin"),
+        resolve(appData, "npm"),
+        resolve(localAppData, "pnpm"),
+        resolve(localAppData, "Microsoft", "WinGet", "Links"),
+      );
+    } else {
+      dirs.push(
+        resolve(userHome, ".local", "bin"),
+        resolve(userHome, ".opencode", "bin"),
+        resolve(userHome, ".grok", "bin"),
+        resolve(userHome, ".pi", "agent", "bin"),
+        resolve(userHome, ".kimi-code", "bin"),
+        resolve(userHome, ".kimi", "bin"),
+        resolve(userHome, ".hermes", "bin"),
+        resolve(userHome, ".kiro", "bin"),
+        resolve(userHome, ".local", "share", "kiro", "bin"),
+        resolve(userHome, ".goose", "bin"),
+        resolve(userHome, ".local", "share", "goose", "bin"),
+        resolve(userHome, ".codebuddy", "bin"),
+        resolve(userHome, ".gemini", "antigravity-cli", "bin"),
+        resolve(userHome, ".antigravity", "bin"),
+        resolve(userHome, ".omp", "bin"),
+        resolve(userHome, ".omp", "agent", "bin"),
+        resolve(userHome, ".local", "share", "devin", "cli"),
+        resolve(userHome, ".local", "share", "devin", "cli", "bin"),
+        resolve(userHome, ".devin", "bin"),
+        resolve(userHome, ".claude", "local"),
+        resolve(userHome, ".codex", "bin"),
+        resolve(userHome, "bin"),
+        resolve(userHome, ".bun", "bin"),
+        resolve(userHome, ".cargo", "bin"),
+        ...(process.platform === "darwin" ? [resolve(userHome, "Library", "pnpm")] : []),
+        resolve(userHome, ".local", "share", "pnpm"),
+        resolve(userHome, ".pnpm-global", "bin"),
+        resolve(userHome, ".npm-global", "bin"),
+        resolve(userHome, ".npm-packages", "bin"),
+        resolve(userHome, ".yarn", "bin"),
+        resolve(userHome, ".volta", "bin"),
+        resolve(userHome, ".local", "share", "mise", "shims"),
+        resolve(userHome, ".asdf", "shims"),
+        resolve(userHome, ".fnm", "current", "bin"),
+        resolve(userHome, ".fnm", "aliases", "default", "bin"),
+        resolve(userHome, ".nvm", "current", "bin"),
+      );
+    }
+  }
+
+  // Append standard system/Homebrew bins only for real host environments (real OS PATH + explicit default HOME)
+  // so hermetic tests supplying `{ PATH: "/nonexistent" }` or `{ PATH: "", HOME: tmp }` never leak host binaries.
+  if (process.platform !== "win32" && userHome && isAbsolute(userHome) && resolve(userHome) === resolve(homedir())) {
+    const pathEntries = readPathEnv(env).split(delimiter);
+    const hasSystemPath = pathEntries.some((entry) => entry === "/usr/bin" || entry === "/bin");
+    if (hasSystemPath) {
+      if (process.platform === "darwin") {
+        dirs.push("/opt/homebrew/bin", "/opt/homebrew/sbin", "/usr/local/bin");
+      } else {
+        dirs.push("/home/linuxbrew/.linuxbrew/bin", "/usr/local/bin");
+      }
+    }
+  }
+
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const dir of dirs) {
+    const key = process.platform === "win32" ? dir.toLowerCase() : dir;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(dir);
+  }
+  return out;
+}
+
 async function findAgentBinaryImpl(
   id: string,
   command: string,
@@ -225,20 +340,7 @@ async function findAgentBinaryImpl(
       if (selected) return { ...selected, source: "managed" };
     }
   }
-  const userHome = env.HOME?.trim() || env.USERPROFILE?.trim();
-  const extraUserBins =
-    userHome && isAbsolute(userHome)
-      ? [
-          resolve(userHome, ".local", "bin"),
-          resolve(userHome, ".opencode", "bin"),
-          resolve(userHome, ".grok", "bin"),
-          resolve(userHome, ".pi", "agent", "bin"),
-          resolve(userHome, ".kimi-code", "bin"),
-          resolve(userHome, ".hermes", "bin"),
-          resolve(userHome, ".bun", "bin"),
-          resolve(userHome, ".cargo", "bin"),
-        ]
-      : [];
+  const extraUserBins = collectExtraUserBinDirs(env);
   const path = await findExecutableOnPath(command, [...directories, ...extraUserBins], env);
   return path ? { path, source: "external" } : null;
 }
