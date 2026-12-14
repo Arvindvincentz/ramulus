@@ -2788,7 +2788,7 @@
   padding: 0 9px;
   border-radius: var(--radius-pill);
   border: 1px solid var(--border);
-  background: var(--surface);
+  background: color-mix(in oklab, var(--text) 2.8%, transparent);
   color: var(--secondary);
   font-size: var(--text-micro);
   font-weight: 500;

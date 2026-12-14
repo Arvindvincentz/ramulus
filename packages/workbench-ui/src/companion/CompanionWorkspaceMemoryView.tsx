@@ -66,83 +66,85 @@ function WriteMemoryDialog({
   const canSave = Boolean(content.trim() && (memTier === "hot" || topic.trim() || initialRelPath));
 
   return (
-    <div className="wiz-body">
-      {!initialRelPath ? (
-        <WizardSection title={t("companion.memory")}>
-          <fieldset className="seg" aria-label={t("companion.memory")}>
-            {(["hot", "warm"] as const).map((tierOpt) => (
-              <button
-                key={tierOpt}
-                type="button"
-                aria-pressed={memTier === tierOpt}
-                onClick={() => setMemTier(tierOpt)}
-              >
-                {t(`companion.memory.tier.${tierOpt}`)}
-              </button>
-            ))}
-          </fieldset>
-        </WizardSection>
-      ) : null}
-
-      {memTier === "warm" ? (
-        <>
-          <WizardSection title={t("companion.memory.namePlaceholder")}>
-            <input
-              className="input"
-              value={topic}
-              disabled={Boolean(initialRelPath)}
-              placeholder="release-policy"
-              onChange={(e) => setTopic(e.target.value)}
-            />
+    <div className="wiz-form">
+      <div className="wiz-body">
+        {!initialRelPath ? (
+          <WizardSection title={t("companion.memory")}>
+            <fieldset className="seg" aria-label={t("companion.memory")}>
+              {(["hot", "warm"] as const).map((tierOpt) => (
+                <button
+                  key={tierOpt}
+                  type="button"
+                  aria-pressed={memTier === tierOpt}
+                  onClick={() => setMemTier(tierOpt)}
+                >
+                  {t(`companion.memory.tier.${tierOpt}`)}
+                </button>
+              ))}
+            </fieldset>
           </WizardSection>
-          <WizardSection title={t("common.name")}>
-            <input
-              className="input"
-              value={title}
-              placeholder={topic || "Topic title"}
-              onChange={(e) => setTitle(e.target.value)}
-            />
-          </WizardSection>
-        </>
-      ) : null}
+        ) : null}
 
-      <WizardSection title={t("companion.memory.contentPlaceholder")}>
-        <textarea
-          className="input mono"
-          rows={8}
-          value={content}
-          placeholder={memTier === "hot" ? "# Memory\n\n## Core Preferences\n- ..." : "- Clean Markdown notes..."}
-          onChange={(e) => setContent(e.target.value)}
-        />
-      </WizardSection>
-
-      {memTier === "warm" ? (
-        <WizardSection title={t("companion.memory.pinned")}>
-          <div style={{ display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap" }}>
-            <label style={{ display: "inline-flex", alignItems: "center", gap: 6, fontSize: "var(--text-nav)" }}>
-              <input type="checkbox" checked={pinned} onChange={(e) => setPinned(e.target.checked)} />
-              <span>{t("companion.memory.pin")}</span>
-            </label>
-            <input
-              className="input"
-              type="date"
-              style={{ width: 170 }}
-              value={expires}
-              aria-label="expires"
-              onChange={(e) => setExpires(e.target.value)}
-            />
-            {!initialRelPath ? (
+        {memTier === "warm" ? (
+          <>
+            <WizardSection title={t("companion.memory.namePlaceholder")}>
               <input
                 className="input"
-                style={{ flex: 1, minWidth: 180 }}
-                value={indexSummary}
-                placeholder="MEMORY.md index summary (optional)"
-                onChange={(e) => setIndexSummary(e.target.value)}
+                value={topic}
+                disabled={Boolean(initialRelPath)}
+                placeholder="release-policy"
+                onChange={(e) => setTopic(e.target.value)}
               />
-            ) : null}
-          </div>
+            </WizardSection>
+            <WizardSection title={t("common.name")}>
+              <input
+                className="input"
+                value={title}
+                placeholder={topic || "Topic title"}
+                onChange={(e) => setTitle(e.target.value)}
+              />
+            </WizardSection>
+          </>
+        ) : null}
+
+        <WizardSection title={t("companion.memory.contentPlaceholder")}>
+          <textarea
+            className="input mono"
+            rows={8}
+            value={content}
+            placeholder={memTier === "hot" ? "# Memory\n\n## Core Preferences\n- ..." : "- Clean Markdown notes..."}
+            onChange={(e) => setContent(e.target.value)}
+          />
         </WizardSection>
-      ) : null}
+
+        {memTier === "warm" ? (
+          <WizardSection title={t("companion.memory.pinned")}>
+            <div style={{ display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap" }}>
+              <label style={{ display: "inline-flex", alignItems: "center", gap: 6, fontSize: "var(--text-nav)" }}>
+                <input type="checkbox" checked={pinned} onChange={(e) => setPinned(e.target.checked)} />
+                <span>{t("companion.memory.pin")}</span>
+              </label>
+              <input
+                className="input"
+                type="date"
+                style={{ width: 170 }}
+                value={expires}
+                aria-label="expires"
+                onChange={(e) => setExpires(e.target.value)}
+              />
+              {!initialRelPath ? (
+                <input
+                  className="input"
+                  style={{ flex: 1, minWidth: 180 }}
+                  value={indexSummary}
+                  placeholder="MEMORY.md index summary (optional)"
+                  onChange={(e) => setIndexSummary(e.target.value)}
+                />
+              ) : null}
+            </div>
+          </WizardSection>
+        ) : null}
+      </div>
 
       <WizardFooter
         onCancel={onClose}

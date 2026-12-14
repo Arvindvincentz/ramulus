@@ -85,6 +85,7 @@ export interface AgentSoftwareTools {
 
 export interface AgentSoftwareOptions {
   env: NodeJS.ProcessEnv;
+  getEnv?: () => NodeJS.ProcessEnv;
   cachePath?: string;
   autoCheckOnStart?: boolean;
   tools?: Partial<AgentSoftwareTools>;
@@ -232,6 +233,19 @@ export class AgentSoftware {
     return next;
   }
 
+  private currentEnv(): NodeJS.ProcessEnv {
+    return this.options.getEnv?.() ?? this.options.env;
+  }
+
+  private async detectCurrentToolchains(): Promise<DetectedToolchains> {
+    const env = this.currentEnv();
+    const detected = await detectToolchains(env);
+    if (this.options.tools?.supported) {
+      return { ...detected, managedSupported: Boolean(this.tools.supported(env)) };
+    }
+    return detected;
+  }
+
   private markActivated(id: AgentSoftwareExecutor): void {
     findAgentBinary.invalidateCache();
     this.onActivated(id);
@@ -242,21 +256,21 @@ export class AgentSoftware {
   }
 
   async list(): Promise<AgentSoftwareStatus[]> {
-    const toolchains = await detectToolchains(this.options.env);
+    const toolchains = await this.detectCurrentToolchains();
     return this.listWithToolchains(toolchains);
   }
 
   async status(id: AgentSoftwareExecutor): Promise<AgentSoftwareStatus | null> {
     const state = this.states.get(id);
     if (!state) return null;
-    const toolchains = await detectToolchains(this.options.env);
+    const toolchains = await this.detectCurrentToolchains();
     return this.view(id, state, toolchains);
   }
 
   private async emitStatus(id: AgentSoftwareExecutor, state: State, toolchains?: DetectedToolchains): Promise<void> {
     if (!this.options.onEvent || this.closed) return;
     try {
-      const resolvedToolchains = toolchains ?? (await detectToolchains(this.options.env));
+      const resolvedToolchains = toolchains ?? (await this.detectCurrentToolchains());
       const snapshot = await this.view(id, state, resolvedToolchains);
       if (!this.closed) this.options.onEvent({ type: "agentSoftware.updated", status: snapshot });
     } catch {
@@ -296,7 +310,7 @@ export class AgentSoftware {
   }
 
   async checkAll(): Promise<AgentSoftwareStatus[]> {
-    const toolchains = await detectToolchains(this.options.env);
+    const toolchains = await this.detectCurrentToolchains();
     const ids = [...this.states.keys()];
     const queue = [...ids];
     const workers = Array.from({ length: Math.min(MAX_CONCURRENT_CHECKS, queue.length) }, async () => {
@@ -324,7 +338,7 @@ export class AgentSoftware {
     queued: AgentSoftwareExecutor[];
     skipped: AgentSoftwareExecutor[];
   }> {
-    const toolchains = await detectToolchains(this.options.env);
+    const toolchains = await this.detectCurrentToolchains();
     const statuses = await this.listWithToolchains(toolchains);
     const candidates = statuses.filter(
       (s) => s.updateAvailable && s.canUpdate && s.phase !== "installing" && s.phase !== "downloading",
@@ -435,7 +449,7 @@ export class AgentSoftware {
     if (!state) throw new AgentSoftwareError(404, "not_found", "Executor not found");
     if (this.closed) throw new AgentSoftwareError(503, "host_closing", "Host is shutting down");
 
-    const toolchains = context.toolchains ?? (await detectToolchains(this.options.env));
+    const toolchains = context.toolchains ?? (await this.detectCurrentToolchains());
 
     if (input.action === "cancel") {
       if (state.phase === "queued_until_idle" && (!state.operationId || input.operationId === state.operationId)) {
@@ -560,6 +574,7 @@ export class AgentSoftware {
           state,
           input,
           effectiveStrategy,
+          caps,
           checkedSnapshot,
           controller.signal,
           toolchains,
@@ -596,8 +611,40 @@ export class AgentSoftware {
     if (caps.availableStrategies.includes(requested)) return requested;
     const firstAvailable = caps.availableStrategies[0];
     if (firstAvailable) return firstAvailable;
-    if (ManagedNpmExecutor.safeParse(id).success && this.tools.supported()) return "ramulus_managed";
+    if (ManagedNpmExecutor.safeParse(id).success && this.tools.supported(this.currentEnv())) return "ramulus_managed";
     return requested;
+  }
+
+  private buildInstallPlan(
+    id: AgentSoftwareExecutor,
+    op: Extract<Operation, { action: "install" }>,
+    primaryStrategy: InstallStrategy,
+    caps: ReturnType<typeof resolveSoftwareCapabilities>,
+    env: NodeJS.ProcessEnv,
+  ): InstallStrategy[] {
+    // Honor explicitly chosen strategies while keeping intra-strategy resilience inside the runner.
+    if (op.strategy) return [primaryStrategy];
+    const manifest = getAgentManifest(id);
+    const plan: InstallStrategy[] = [primaryStrategy];
+    const canAppend = (candidate: InstallStrategy) => {
+      if (plan.includes(candidate)) return false;
+      // Never silently escalate into an unconfirmed remote vendor script.
+      if (
+        candidate === "native_default" &&
+        manifest?.installer?.usesRemoteScript &&
+        op.confirmedExternalInstaller !== true
+      ) {
+        return false;
+      }
+      return true;
+    };
+    for (const candidate of caps.availableStrategies) {
+      if (canAppend(candidate)) plan.push(candidate);
+    }
+    if (ManagedNpmExecutor.safeParse(id).success && this.tools.supported(env) && canAppend("ramulus_managed")) {
+      plan.push("ramulus_managed");
+    }
+    return plan;
   }
 
   async close(): Promise<void> {
@@ -619,7 +666,7 @@ export class AgentSoftware {
     const manifest = getAgentManifest(id);
     const command = manifest?.command;
     if (!command) return { source: "missing", path: null, version: null, provenance: null, error: null };
-    const { env } = this.options;
+    const env = this.currentEnv();
     const override = this.options.resolveBinaryOverride?.(id)?.trim() || null;
     let binary: Awaited<ReturnType<typeof findAgentBinary>>;
     try {
@@ -636,15 +683,24 @@ export class AgentSoftware {
     const probed = this.readiness(id);
     const verified = this.states.get(id)?.verifiedVersion ?? null;
     const externalOverride = Boolean(override || env[binaryOverrideVar(id)]?.trim());
+    const binarySourceKind = binary?.overridden ? "override" : binary?.source === "managed" ? "managed" : "path";
+    const fastPathVersion =
+      binary &&
+      !binary.version &&
+      !(verified && verified.path === binary.path) &&
+      !(probed?.binary === binary.path && probed.version)
+        ? await detectInstalledVersionFromPath(binary.path, { source: binarySourceKind }).catch(() => null)
+        : null;
     const version =
       binary?.version ??
       (binary && verified && verified.path === binary.path ? verified.version : null) ??
-      (binary && probed?.binary === binary.path ? probed.version : null);
+      (binary && probed?.binary === binary.path ? probed.version : null) ??
+      fastPathVersion;
     const provenance = binary
       ? await detectInstallProvenance(id, binary.path, {
           managedRoot: this.root,
           managedVersion: version,
-          source: binary.overridden ? "override" : binary.source === "managed" ? "managed" : "path",
+          source: binarySourceKind,
           env,
         }).catch(() => null)
       : null;
@@ -738,12 +794,14 @@ export class AgentSoftware {
     state: State,
     op: Operation,
     strategy: InstallStrategy,
+    caps: ReturnType<typeof resolveSoftwareCapabilities>,
     checkedSnapshot: State["checked"],
     cancellation: AbortSignal,
     toolchains: DetectedToolchains,
     deferCacheSave: boolean,
   ) {
     const signal = AbortSignal.any([cancellation, AbortSignal.timeout(INSTALL_TIMEOUT_MS)]);
+    const env = this.currentEnv();
     const manifest = getAgentManifest(id);
     if (!manifest) throw new AgentSoftwareError(404, "not_found", "Executor not found");
 
@@ -766,12 +824,25 @@ export class AgentSoftware {
     const applyProgress = (update: SoftwareProgressUpdate) => {
       if (signal.aborted) return;
       const phaseChanged = Boolean(update.phase && update.phase !== state.phase);
-      if (update.phase) state.phase = update.phase;
+      if (update.phase) {
+        state.phase = update.phase;
+        if (update.phase !== "downloading" && update.phase !== "installing") {
+          state.downloadedBytes = null;
+          state.totalBytes = null;
+          state.bytesPerSecond = null;
+        }
+      }
       if (update.stepLabel !== undefined) state.stepLabel = update.stepLabel;
       if (update.progress !== undefined) state.progress = update.progress;
       if (update.downloadedBytes !== undefined) state.downloadedBytes = update.downloadedBytes;
       if (update.totalBytes !== undefined) state.totalBytes = update.totalBytes;
       if (update.bytesPerSecond !== undefined) state.bytesPerSecond = update.bytesPerSecond;
+
+      // Never carry over a smaller stale totalBytes from an earlier file/step when downloadedBytes exceeds it.
+      if (state.downloadedBytes !== null && state.totalBytes !== null && state.downloadedBytes > state.totalBytes) {
+        state.totalBytes = null;
+        if (update.progress === undefined) state.progress = null;
+      }
 
       const now = Date.now();
       if (phaseChanged || update.progress === 100 || now - lastProgressEmitAt >= 160) {
@@ -795,22 +866,16 @@ export class AgentSoftware {
         );
       }
       const verRes = await runCommand(after.path, ["--version"], {
-        env: this.options.env,
+        env,
         timeoutMs: 20_000,
         signal,
       });
       const verifiedVersion =
         (verRes.ok ? parseVersion(verRes.stdout || verRes.stderr) : null) ??
-        (verRes.failure === "timed out"
-          ? await detectInstalledVersionFromPath(after.path, {
-              source:
-                after.provenance?.kind === "custom_override"
-                  ? "override"
-                  : after.source === "managed"
-                    ? "managed"
-                    : "path",
-            }).catch(() => null)
-          : null);
+        (await detectInstalledVersionFromPath(after.path, {
+          source:
+            after.provenance?.kind === "custom_override" ? "override" : after.source === "managed" ? "managed" : "path",
+        }).catch(() => null));
       if (verifiedVersion) {
         state.verifiedVersion = { path: after.path, version: verifiedVersion };
         this.appendLog(id, state, `Verified active binary: ${after.path} (v${verifiedVersion})`);
@@ -836,9 +901,9 @@ export class AgentSoftware {
         state.checked = { version: release.version, release, at: Date.now() };
       } else {
         const current = await this.installed(id);
-        let latest = await this.tools.checkLatest(id, { env: this.options.env, binary: current.path, signal });
+        let latest = await this.tools.checkLatest(id, { env, binary: current.path, signal });
         let release: AgentRelease | null = null;
-        if (!latest && managedId.success && this.tools.supported()) {
+        if (!latest && managedId.success && this.tools.supported(env)) {
           release = await this.tools.resolve(managedId.data, signal).catch(() => null);
           latest = release?.version ?? null;
         }
@@ -865,30 +930,63 @@ export class AgentSoftware {
           `${manifest.name} is already installed; use upgrade instead`,
         );
       }
-      if (strategy === "ramulus_managed") {
-        await this.runManagedStage(
-          id,
-          state,
-          checkedSnapshot?.release ?? null,
-          op.version,
-          current,
-          signal,
-          setPhase,
-          applyProgress,
-        );
-      } else {
-        await this.tools.nativeInstall(id, strategy, {
-          env: this.options.env,
-          ...(op.version ? { version: op.version } : {}),
-          signal,
-          callbacks: {
-            onPhase: (p, label, pct) => setPhase(p, label, pct),
-            onProgress: applyProgress,
-            onLog: (line) => this.appendLog(id, state, line),
-          },
-        });
-        await verifyNativeBinary("install", null, op.version ?? checkedSnapshot?.version ?? null);
-        this.markActivated(id);
+      const plan = this.buildInstallPlan(id, op, strategy, caps, env);
+      const failures: Array<{ strategy: InstallStrategy; error: unknown }> = [];
+      let succeeded = false;
+      for (const [idx, candidate] of plan.entries()) {
+        const prev = idx > 0 ? failures[failures.length - 1] : undefined;
+        if (prev) {
+          const prevReason = prev.error instanceof Error ? redact(prev.error.message) : String(prev.error);
+          this.appendLog(
+            id,
+            state,
+            `Install via ${prev.strategy} failed (${prevReason}); falling back to ${candidate}…`,
+          );
+          setPhase("resolving", `Retrying ${manifest.name} install via ${candidate}…`, null);
+        }
+        try {
+          if (candidate === "ramulus_managed") {
+            const pinnedRelease = idx === 0 ? (checkedSnapshot?.release ?? null) : null;
+            const pinnedVersion = idx === 0 ? op.version : undefined;
+            await this.runManagedStage(
+              id,
+              state,
+              pinnedRelease,
+              pinnedVersion,
+              current,
+              env,
+              signal,
+              setPhase,
+              applyProgress,
+            );
+          } else {
+            await this.tools.nativeInstall(id, candidate, {
+              env,
+              ...(op.version ? { version: op.version } : {}),
+              signal,
+              callbacks: {
+                onPhase: (p, label, pct) => setPhase(p, label, pct),
+                onProgress: applyProgress,
+                onLog: (line) => this.appendLog(id, state, line),
+              },
+            });
+            await verifyNativeBinary("install", null, op.version ?? checkedSnapshot?.version ?? null);
+            this.markActivated(id);
+          }
+          succeeded = true;
+          break;
+        } catch (err) {
+          if (signal.aborted) throw err;
+          failures.push({ strategy: candidate, error: err });
+        }
+      }
+      if (!succeeded) {
+        const single = failures.length === 1 ? failures[0] : undefined;
+        if (single) throw single.error;
+        const summary = failures
+          .map((f) => `${f.strategy}: ${f.error instanceof Error ? redact(f.error.message) : String(f.error)}`)
+          .join("; ");
+        throw new Error(`All install methods failed (${summary})`);
       }
       state.phase = "complete";
       state.progress = 100;
@@ -910,13 +1008,14 @@ export class AgentSoftware {
           checkedSnapshot?.release ?? null,
           op.version,
           current,
+          env,
           signal,
           setPhase,
           applyProgress,
         );
       } else {
         await this.tools.nativeUpdate(id, current.path, current.provenance, {
-          env: this.options.env,
+          env,
           ...(op.version ? { version: op.version } : {}),
           signal,
           callbacks: {
@@ -950,7 +1049,7 @@ export class AgentSoftware {
       }
       if (!current.path) throw new AgentSoftwareError(409, "not_installed", `${manifest.name} is not installed`);
       await this.tools.nativeRollback(id, current.path, {
-        env: this.options.env,
+        env,
         signal,
         callbacks: {
           onPhase: (p, label, pct) => setPhase(p, label, pct),
@@ -977,7 +1076,7 @@ export class AgentSoftware {
         setPhase("installing", `Removing Ramulus-managed ${manifest.name}…`, null);
         await removeManagedBinary(this.root, id);
         if (manifest.command) {
-          await removeUserBinSymlinkIfPointingTo(manifest.command, this.root, this.options.env);
+          await removeUserBinSymlinkIfPointingTo(manifest.command, this.root, env);
         }
         state.verifiedVersion = null;
         this.markActivated(id);
@@ -993,7 +1092,7 @@ export class AgentSoftware {
         throw new AgentSoftwareError(409, "not_installed", `${manifest.name} is not installed`);
       }
       await this.tools.nativeUninstall(id, current.path, current.provenance, {
-        env: this.options.env,
+        env,
         signal,
         callbacks: {
           onPhase: (p, label, pct) => setPhase(p, label, pct),
@@ -1018,12 +1117,13 @@ export class AgentSoftware {
     checkedRelease: AgentRelease | null,
     requestedVersion: string | undefined,
     current: Installation,
+    env: NodeJS.ProcessEnv,
     signal: AbortSignal,
     setPhase: (phase: AgentSoftwareStatus["phase"], stepLabel: string, progress: number | null) => void,
     applyProgress: (update: SoftwareProgressUpdate) => void,
   ): Promise<void> {
     const managedId = ManagedNpmExecutor.safeParse(id);
-    if (!managedId.success || !this.tools.supported()) {
+    if (!managedId.success || !this.tools.supported(env)) {
       throw new AgentSoftwareError(
         409,
         "software_unsupported",
@@ -1068,6 +1168,7 @@ export class AgentSoftware {
             stepLabel: update.stepLabel ?? `Downloading and installing ${id}@${release.version}…`,
           });
         },
+        env,
       );
       const selected = await this.installed(id);
       if (
@@ -1089,7 +1190,7 @@ export class AgentSoftware {
       await pruneOldManagedVersions(this.root, id, 2).catch(() => undefined);
       const cmd = getAgentManifest(id)?.command;
       if (cmd) {
-        await ensureUserBinSymlink(cmd, binary, this.options.env).catch(() => undefined);
+        await ensureUserBinSymlink(cmd, binary, env).catch(() => undefined);
       }
       activated = true;
       this.markActivated(id);

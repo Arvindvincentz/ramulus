@@ -1582,7 +1582,9 @@ function destOfKey(key: string): DestId {
     return isCompanionFsWorkspaceId(ws) ? "companion" : "workbench";
   }
   if (t.startsWith("companion-")) return "companion";
-  if (["agent", "new", "diff", "wtdiff", "term", "browser", "computer", "graph", "context", "project"].includes(t)) {
+  if (
+    ["agent", "new", "diff", "wtdiff", "term", "browser", "computer", "graph", "context", "goal", "project"].includes(t)
+  ) {
     return "workbench";
   }
   if (t === "history") return "history";

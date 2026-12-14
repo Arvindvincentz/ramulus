@@ -72,6 +72,8 @@ export async function startCloudOAuthProvider(
 export interface CloudSignInMethodsProps {
   /** Compact mode hides secondary legal links and tightens button padding (for Onboarding / Popover). */
   compact?: boolean | undefined;
+  /** Override visibility of the secondary legal link strip (defaults to `!compact`). */
+  showLegal?: boolean | undefined;
   /** Open Email OTP form immediately on mount. */
   initialEmailOpen?: boolean | undefined;
   /** Optional injected CloudClient for deterministic unit tests. */
@@ -86,6 +88,7 @@ export interface CloudSignInMethodsProps {
 
 export function CloudSignInMethods({
   compact = false,
+  showLegal,
   initialEmailOpen = false,
   cloudClient: injectedClient,
   providers: initialProviders,
@@ -363,7 +366,7 @@ export function CloudSignInMethods({
         </div>
       ) : null}
 
-      {!compact ? (
+      {(showLegal ?? !compact) ? (
         <div className="rm-acct-legal-strip">
           <a
             className="rm-official-pill"
@@ -492,37 +495,39 @@ function PostBindReachabilityFlow({ close }: { close: () => void }) {
   }
 
   return (
-    <WizardStep stepKey="reachability">
-      <WizardHead title={t("cloudAccount.reachabilityTitle")} sub={t("cloudAccount.reachabilitySub")} />
-      {error ? (
-        <div className="rm-acct-alert" role="alert">
-          {error}
-        </div>
-      ) : null}
-      <WizardOptionGroup label={t("cloudAccount.reachabilityTitle")}>
-        <WizardOptionCard
-          icon="globe"
-          title={t("cloudAccount.reachabilityRelayTitle")}
-          description={t("cloudAccount.reachabilityRelayDesc")}
-          badge={t("cloudAccount.recommendedBadge")}
-          selected={choice === "relay"}
-          onSelect={() => setChoice("relay")}
-        />
-        <WizardOptionCard
-          icon="server"
-          title={t("cloudAccount.reachabilityLanTitle")}
-          description={t("cloudAccount.reachabilityLanDesc")}
-          selected={choice === "lan"}
-          onSelect={() => setChoice("lan")}
-        />
-        <WizardOptionCard
-          icon="lock"
-          title={t("cloudAccount.reachabilityLaterTitle")}
-          description={t("cloudAccount.reachabilityLaterDesc")}
-          selected={choice === "later"}
-          onSelect={() => setChoice("later")}
-        />
-      </WizardOptionGroup>
+    <div className="wiz-form">
+      <WizardStep stepKey="reachability">
+        <WizardHead title={t("cloudAccount.reachabilityTitle")} sub={t("cloudAccount.reachabilitySub")} />
+        {error ? (
+          <div className="rm-acct-alert" role="alert">
+            {error}
+          </div>
+        ) : null}
+        <WizardOptionGroup label={t("cloudAccount.reachabilityTitle")}>
+          <WizardOptionCard
+            icon="globe"
+            title={t("cloudAccount.reachabilityRelayTitle")}
+            description={t("cloudAccount.reachabilityRelayDesc")}
+            badge={t("cloudAccount.recommendedBadge")}
+            selected={choice === "relay"}
+            onSelect={() => setChoice("relay")}
+          />
+          <WizardOptionCard
+            icon="server"
+            title={t("cloudAccount.reachabilityLanTitle")}
+            description={t("cloudAccount.reachabilityLanDesc")}
+            selected={choice === "lan"}
+            onSelect={() => setChoice("lan")}
+          />
+          <WizardOptionCard
+            icon="lock"
+            title={t("cloudAccount.reachabilityLaterTitle")}
+            description={t("cloudAccount.reachabilityLaterDesc")}
+            selected={choice === "later"}
+            onSelect={() => setChoice("later")}
+          />
+        </WizardOptionGroup>
+      </WizardStep>
       <WizardFooter
         cancelLabel={t("common.cancel")}
         onCancel={close}
@@ -537,7 +542,7 @@ function PostBindReachabilityFlow({ close }: { close: () => void }) {
         primaryDisabled={busy}
         onPrimary={() => void handleApply()}
       />
-    </WizardStep>
+    </div>
   );
 }
 
@@ -561,10 +566,20 @@ function CloudSignInDialogBody({
 }) {
   const api = useShell();
   const t = useT();
+  const locale = useLocale();
   const acct = useCloudAccountState();
   const sources = useHostTree((s) => s.hostSources);
   const localHostId = useHostTree((s) => s.host?.id ?? null);
   const isRemoteOnly = isRemoteOnlyPlatform(api.platform);
+  const cloudOverviewUrl = ramulusSiteUrl("/cloud/", locale);
+  const privacyUrl = ramulusSiteUrl("/privacy/", locale);
+  const termsUrl = ramulusSiteUrl("/terms/", locale);
+  const handleExternal = (url: string) => (ev: RMouseEvent<HTMLAnchorElement>) => {
+    if (api.platform.openExternal) {
+      ev.preventDefault();
+      openExternalUrl(url, api.platform);
+    }
+  };
 
   const [phase, setPhase] = useState<"signin" | "reachability" | "hosts">("signin");
   const [connectingId, setConnectingId] = useState<string | null>(null);
@@ -623,51 +638,53 @@ function CloudSignInDialogBody({
 
   if (phase === "hosts") {
     return (
-      <WizardStep stepKey="cloud-hosts">
-        <WizardHead title={t("cloudAccount.yourHosts")} sub={t("cloudAccount.pickHostSub")} />
-        {connectError ? (
-          <div className="rm-acct-alert" role="alert">
-            {connectError}
-          </div>
-        ) : null}
-        {acct.loadingHosts && connectableHosts.length === 0 ? (
-          <div className="rm-acct-sub" style={{ padding: "12px 0" }}>
-            {t("common.loading")}
-          </div>
-        ) : connectableHosts.length === 0 ? (
-          <p className="rm-acct-sub">{t("cloudAccount.noHosts")}</p>
-        ) : (
-          <div className="rm-acct-host-list">
-            {connectableHosts.map((entry) => (
-              <div key={entry.hostId} className="rm-acct-host-item">
-                <div className="rm-acct-host-meta">
-                  <div className="rm-acct-host-name-row">
-                    <span className={`rm-acct-dot ${entry.online ? "is-online" : ""}`} aria-hidden="true" />
-                    <span>{entry.name}</span>
-                    <span className={`rm-acct-badge ${entry.online ? "is-live" : ""}`}>
-                      {entry.online
-                        ? t("cloudAccount.hostOnline")
-                        : entry.offlineReason === "sleep"
-                          ? t("cloudAccount.hostSleeping")
-                          : t("cloudAccount.hostOffline")}
-                    </span>
+      <div className="wiz-form">
+        <WizardStep stepKey="cloud-hosts">
+          <WizardHead title={t("cloudAccount.yourHosts")} sub={t("cloudAccount.pickHostSub")} />
+          {connectError ? (
+            <div className="rm-acct-alert" role="alert">
+              {connectError}
+            </div>
+          ) : null}
+          {acct.loadingHosts && connectableHosts.length === 0 ? (
+            <div className="rm-acct-sub" style={{ padding: "12px 0" }}>
+              {t("common.loading")}
+            </div>
+          ) : connectableHosts.length === 0 ? (
+            <p className="rm-acct-sub">{t("cloudAccount.noHosts")}</p>
+          ) : (
+            <div className="rm-acct-host-list">
+              {connectableHosts.map((entry) => (
+                <div key={entry.hostId} className="rm-acct-host-item">
+                  <div className="rm-acct-host-meta">
+                    <div className="rm-acct-host-name-row">
+                      <span className={`rm-acct-dot ${entry.online ? "is-online" : ""}`} aria-hidden="true" />
+                      <span>{entry.name}</span>
+                      <span className={`rm-acct-badge ${entry.online ? "is-live" : ""}`}>
+                        {entry.online
+                          ? t("cloudAccount.hostOnline")
+                          : entry.offlineReason === "sleep"
+                            ? t("cloudAccount.hostSleeping")
+                            : t("cloudAccount.hostOffline")}
+                      </span>
+                    </div>
                   </div>
+                  <button
+                    type="button"
+                    className="btn sm primary"
+                    disabled={connectingId !== null}
+                    onClick={() => void handleConnectHost(entry)}
+                  >
+                    <Icon name="bolt" cls="xs" />
+                    <span>
+                      {connectingId === entry.hostId ? t("cloudAccount.hostConnecting") : t("cloudAccount.hostConnect")}
+                    </span>
+                  </button>
                 </div>
-                <button
-                  type="button"
-                  className="btn sm primary"
-                  disabled={connectingId !== null}
-                  onClick={() => void handleConnectHost(entry)}
-                >
-                  <Icon name="bolt" cls="xs" />
-                  <span>
-                    {connectingId === entry.hostId ? t("cloudAccount.hostConnecting") : t("cloudAccount.hostConnect")}
-                  </span>
-                </button>
-              </div>
-            ))}
-          </div>
-        )}
+              ))}
+            </div>
+          )}
+        </WizardStep>
         <WizardFooter
           cancelLabel={t("set.account")}
           onCancel={() => {
@@ -678,36 +695,62 @@ function CloudSignInDialogBody({
           primaryType="button"
           onPrimary={close}
         />
-      </WizardStep>
+      </div>
     );
   }
 
   return (
-    <WizardStep stepKey="signin">
-      <WizardHead title={t("cloudAccount.signInDialogTitle")} sub={t("cloudAccount.signInDialogSub")} />
-      <div className="rm-signin-perks">
-        <span className="rm-signin-perk">
-          <Icon name="bolt" cls="xs" />
-          <span>{t("cloudAccount.perkZeroQr")}</span>
-        </span>
-        <span className="rm-signin-perk">
-          <Icon name="shield" cls="xs" />
-          <span>{t("cloudAccount.perkE2eeSync")}</span>
-        </span>
-        <span className="rm-signin-perk">
-          <Icon name="bell" cls="xs" />
-          <span>{t("cloudAccount.perkPushShare")}</span>
-        </span>
-      </div>
-      <CloudSignInMethods
-        initialEmailOpen={initialEmailOpen}
-        onSignedIn={handleSignedIn}
-        onOAuthStarted={() => {
-          if (api.platform.kind !== "web") close();
-        }}
+    <div className="wiz-form">
+      <WizardStep stepKey="signin">
+        <WizardHead title={t("cloudAccount.signInDialogTitle")} sub={t("cloudAccount.signInDialogSub")} />
+        <div className="rm-signin-perks">
+          <span className="rm-signin-perk">
+            <Icon name="bolt" cls="xs" />
+            <span>{t("cloudAccount.perkZeroQr")}</span>
+          </span>
+          <span className="rm-signin-perk">
+            <Icon name="shield" cls="xs" />
+            <span>{t("cloudAccount.perkE2eeSync")}</span>
+          </span>
+          <span className="rm-signin-perk">
+            <Icon name="bell" cls="xs" />
+            <span>{t("cloudAccount.perkPushShare")}</span>
+          </span>
+        </div>
+        <CloudSignInMethods
+          showLegal={false}
+          initialEmailOpen={initialEmailOpen}
+          onSignedIn={handleSignedIn}
+          onOAuthStarted={() => {
+            if (api.platform.kind !== "web") close();
+          }}
+        />
+      </WizardStep>
+      <WizardFooter
+        left={
+          <div className="rm-signin-foot-links">
+            <a
+              href={cloudOverviewUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              onClick={handleExternal(cloudOverviewUrl)}
+            >
+              {t("cloudAccount.cloudOverview")}
+            </a>
+            <span aria-hidden="true">·</span>
+            <a href={privacyUrl} target="_blank" rel="noopener noreferrer" onClick={handleExternal(privacyUrl)}>
+              {t("cloudAccount.privacy")}
+            </a>
+            <span aria-hidden="true">·</span>
+            <a href={termsUrl} target="_blank" rel="noopener noreferrer" onClick={handleExternal(termsUrl)}>
+              {t("cloudAccount.terms")}
+            </a>
+          </div>
+        }
+        cancelLabel={t("cloudAccount.continueLocalOnly")}
+        onCancel={close}
       />
-      <WizardFooter cancelLabel={t("cloudAccount.continueLocalOnly")} onCancel={close} />
-    </WizardStep>
+    </div>
   );
 }
 

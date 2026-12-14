@@ -6,6 +6,7 @@ import { chmod, mkdir, rm, symlink, unlink, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import type { ExecutorId, InstallProvenance, InstallStrategy } from "@ramulus/core";
+import { npmRegistry } from "../distribution/npm.ts";
 import { redact } from "../internal/json.ts";
 import { resolveSafeTempDir } from "../internal/process.ts";
 import { type AgentManifestEntry, getAgentManifest } from "../registry.ts";
@@ -34,6 +35,43 @@ interface StreamedCommandResult {
   code: number | null;
   signal: NodeJS.Signals | null;
   error: string | null;
+  outputTail: string;
+}
+
+const PERMISSION_ERROR_RE = /\b(EACCES|EPERM|EROFS)\b|permission denied|access is denied/i;
+const BREW_INDEX_OR_TYPE_ERROR_RE =
+  /no available formula|no cask with this name|is not installed|use --cask|is a cask/i;
+
+function hasCustomNpmRegistry(env: NodeJS.ProcessEnv): boolean {
+  const raw = (env.npm_config_registry ?? env.NPM_CONFIG_REGISTRY ?? "").trim().replace(/\/+$/, "");
+  return Boolean(raw && raw !== npmRegistry);
+}
+
+function withOfficialNpmRegistry(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+  const next: NodeJS.ProcessEnv = { ...env };
+  delete next.NPM_CONFIG_REGISTRY;
+  next.npm_config_registry = npmRegistry;
+  return next;
+}
+
+function resolveUserNpmPrefix(env: NodeJS.ProcessEnv): string | null {
+  if (process.platform === "win32") {
+    const appData = env.APPDATA?.trim();
+    return appData ? join(appData, "npm") : null;
+  }
+  const home = env.HOME?.trim() || homedir();
+  return home ? join(home, ".local") : null;
+}
+
+function resetTransferProgress(callbacks: SoftwareRunCallbacks, stepLabel: string): void {
+  callbacks.onProgress?.({
+    phase: "resolving",
+    stepLabel,
+    progress: null,
+    downloadedBytes: null,
+    totalBytes: null,
+    bytesPerSecond: null,
+  });
 }
 
 function quoteWindowsCmdToken(token: string): string {
@@ -89,7 +127,7 @@ function runStreamingCommand(
   },
 ): Promise<StreamedCommandResult> {
   if (options.signal.aborted) {
-    return Promise.resolve({ ok: false, code: null, signal: null, error: "Operation cancelled" });
+    return Promise.resolve({ ok: false, code: null, signal: null, error: "Operation cancelled", outputTail: "" });
   }
   return new Promise((done) => {
     const resolved = resolveStreamingSpawn(binary, args, options.env);
@@ -105,13 +143,19 @@ function runStreamingCommand(
     let settled = false;
     const speedTracker = new SpeedTracker();
     let lastProgressAt = 0;
+    const tailLines: string[] = [];
+    const rememberLine = (line: string) => {
+      tailLines.push(line);
+      if (tailLines.length > 24) tailLines.shift();
+    };
+    const buildTail = () => tailLines.join("\n");
 
-    const finish = (result: StreamedCommandResult) => {
+    const finish = (result: Omit<StreamedCommandResult, "outputTail">) => {
       if (settled) return;
       settled = true;
       clearTimeout(timer);
       options.signal.removeEventListener("abort", onAbort);
-      done(result);
+      done({ ...result, outputTail: buildTail() });
     };
 
     const killTree = (sig: NodeJS.Signals) => {
@@ -196,6 +240,7 @@ function runStreamingCommand(
           if (isCr && !isCrLf) {
             emitParsedProgress(clean, false);
           } else {
+            rememberLine(clean);
             options.onLog?.(clean);
             emitParsedProgress(clean, true);
           }
@@ -211,6 +256,7 @@ function runStreamingCommand(
         const clean = redact(stripAnsi(buffer)).trim();
         buffer = "";
         if (!clean) return;
+        rememberLine(clean);
         options.onLog?.(clean);
         emitParsedProgress(clean, true);
       });
@@ -250,7 +296,7 @@ async function runVendorInstallerScript(
     throw new Error(`Refusing to execute non-HTTPS installer script: ${scriptUrl}`);
   }
 
-  callbacks.onPhase?.("downloading", `Downloading official ${manifest.name} installer script...`, null);
+  callbacks.onPhase?.("resolving", `Fetching official ${manifest.name} installer script...`, null);
   callbacks.onLog?.(`Downloading official installer from ${parsedUrl.origin}${parsedUrl.pathname}`);
 
   const response = await fetch(scriptUrl, {
@@ -267,13 +313,10 @@ async function runVendorInstallerScript(
     throw new Error(`Official installer script redirected to a non-HTTPS origin: ${finalUrl.origin}`);
   }
 
-  const contentLengthHeader = response.headers.get("content-length");
-  const scriptTotalBytes = contentLengthHeader ? Number.parseInt(contentLengthHeader, 10) : null;
-  const validTotal =
-    scriptTotalBytes !== null && Number.isFinite(scriptTotalBytes) && scriptTotalBytes > 0 ? scriptTotalBytes : null;
+  // Keep fetching the tiny bootstrap script inside `resolving` without flashing 100% progress
+  // before the real binary/archive download begins.
   const chunks: Uint8Array[] = [];
   let downloaded = 0;
-  const tracker = new SpeedTracker();
   if (response.body) {
     const reader = response.body.getReader();
     try {
@@ -286,13 +329,6 @@ async function runVendorInstallerScript(
           throw new Error("Official installer script payload is invalid");
         }
         chunks.push(value);
-        callbacks.onProgress?.({
-          phase: "downloading",
-          downloadedBytes: downloaded,
-          totalBytes: validTotal,
-          bytesPerSecond: tracker.sample(downloaded),
-          progress: validTotal ? Math.min(100, Math.round((downloaded / validTotal) * 100)) : null,
-        });
       }
     } finally {
       reader.releaseLock();
@@ -357,22 +393,33 @@ function packageManagerInstallCommand(
     prefix?: string | null | undefined;
     scope?: "global" | "local" | undefined;
     cacheDir?: string | undefined;
+    registry?: string | undefined;
   } = {},
 ): { binary: string; args: string[]; cwd?: string } {
   if (manager === "pnpm" && toolchains.pnpm) {
-    return { binary: toolchains.pnpm, args: ["add", "-g", packageSpec] };
+    const args = ["add", "-g"];
+    if (options.registry) args.push(`--registry=${options.registry}`);
+    args.push(packageSpec);
+    return { binary: toolchains.pnpm, args };
   }
   if (manager === "bun" && toolchains.bun) {
-    return { binary: toolchains.bun, args: ["add", "-g", packageSpec] };
+    const args = ["add", "-g"];
+    if (options.registry) args.push(`--registry=${options.registry}`);
+    args.push(packageSpec);
+    return { binary: toolchains.bun, args };
   }
   if (manager === "yarn" && toolchains.yarn) {
-    return { binary: toolchains.yarn, args: ["global", "add", packageSpec] };
+    const args = ["global", "add"];
+    if (options.registry) args.push(`--registry=${options.registry}`);
+    args.push(packageSpec);
+    return { binary: toolchains.yarn, args };
   }
   if (toolchains.npm) {
     const args = ["install"];
     if (options.scope !== "local") args.push("-g");
     if (options.prefix) args.push("--prefix", options.prefix);
     if (options.cacheDir) args.push("--cache", options.cacheDir);
+    if (options.registry) args.push(`--registry=${options.registry}`);
     args.push("--no-audit", "--no-fund", "--no-update-notifier", packageSpec);
     return {
       binary: toolchains.npm,
@@ -425,15 +472,17 @@ async function runNpmWithByteProgress(
     signal: AbortSignal;
     prefix?: string | null;
     scope?: "global" | "local";
+    registry?: string | undefined;
     stepLabel: string;
     callbacks: SoftwareRunCallbacks;
   },
-): Promise<void> {
+): Promise<StreamedCommandResult> {
   const spec = version ? `${packageName}@${version}` : `${packageName}@latest`;
   const cacheDir = join(resolveSafeTempDir(options.env), `ramulus-npm-cache-${randomUUID()}`);
   await mkdir(cacheDir, { recursive: true, mode: 0o700 });
   let monitor: { stop: () => void } | null = null;
   try {
+    const effectiveEnv = options.registry ? withOfficialNpmRegistry(options.env) : options.env;
     options.callbacks.onProgress?.({
       phase: "resolving",
       stepLabel: `Checking download size for ${spec}...`,
@@ -442,11 +491,17 @@ async function runNpmWithByteProgress(
       totalBytes: null,
       bytesPerSecond: null,
     });
-    const estimatedTotalBytes = await resolveNpmPackageDownloadBytes(packageName, version, options.env, options.signal);
+    const estimatedTotalBytes = await resolveNpmPackageDownloadBytes(
+      packageName,
+      version,
+      effectiveEnv,
+      options.signal,
+    );
     const cmd = packageManagerInstallCommand("npm", spec, toolchains, {
       prefix: options.prefix,
       scope: options.scope,
       cacheDir,
+      registry: options.registry,
     });
 
     options.callbacks.onProgress?.({
@@ -464,18 +519,133 @@ async function runNpmWithByteProgress(
       options.callbacks.onProgress?.({ ...update, stepLabel: options.stepLabel });
     });
 
-    const result = await runStreamingCommand(cmd.binary, cmd.args, {
-      env: options.env,
+    return await runStreamingCommand(cmd.binary, cmd.args, {
+      env: effectiveEnv,
       ...(cmd.cwd ? { cwd: cmd.cwd } : {}),
       signal: options.signal,
       onLog: options.callbacks.onLog,
       onProgress: options.callbacks.onProgress,
     });
-    if (!result.ok) throw new Error(result.error ?? "npm operation failed");
   } finally {
     monitor?.stop();
     await rm(cacheDir, { recursive: true, force: true }).catch(() => undefined);
   }
+}
+
+async function runNpmWithResilientFallbacks(
+  packageName: string,
+  version: string | undefined,
+  toolchains: DetectedToolchains,
+  options: {
+    env: NodeJS.ProcessEnv;
+    signal: AbortSignal;
+    prefix?: string | null;
+    scope?: "global" | "local";
+    allowUserPrefixFallback: boolean;
+    stepLabel: string;
+    callbacks: SoftwareRunCallbacks;
+  },
+): Promise<StreamedCommandResult> {
+  let result = await runNpmWithByteProgress(packageName, version, toolchains, options);
+  if (result.ok || options.signal.aborted) return result;
+
+  // Fallback 1: If global npm install failed due to permissions (e.g. root-owned `/usr/local`),
+  // automatically retry into the user-writable `~/.local` prefix (already on Ramulus's bin search path).
+  if (
+    options.allowUserPrefixFallback &&
+    !options.prefix &&
+    options.scope !== "local" &&
+    PERMISSION_ERROR_RE.test(`${result.error ?? ""}\n${result.outputTail}`)
+  ) {
+    const userPrefix = resolveUserNpmPrefix(options.env);
+    if (userPrefix) {
+      await mkdir(join(userPrefix, process.platform === "win32" ? "" : "bin"), { recursive: true }).catch(() => {});
+      options.callbacks.onLog?.(
+        `Global npm directory is not writable; retrying with user-local prefix (${userPrefix})…`,
+      );
+      resetTransferProgress(options.callbacks, `Retrying npm install in user directory (${userPrefix})…`);
+      result = await runNpmWithByteProgress(packageName, version, toolchains, {
+        ...options,
+        prefix: userPrefix,
+        stepLabel: `Installing ${packageName} into ${userPrefix}…`,
+      });
+      if (result.ok || options.signal.aborted) return result;
+    }
+  }
+
+  // Fallback 2: If a custom npm registry mirror failed, retry once against the official npm registry.
+  if (hasCustomNpmRegistry(options.env)) {
+    options.callbacks.onLog?.(
+      `Custom npm registry failed (${result.error ?? "error"}); retrying against official registry.npmjs.org…`,
+    );
+    resetTransferProgress(options.callbacks, `Retrying ${packageName} from official npm registry…`);
+    result = await runNpmWithByteProgress(packageName, version, toolchains, {
+      ...options,
+      registry: npmRegistry,
+      stepLabel: `Installing ${packageName} from official npm registry…`,
+    });
+  }
+
+  return result;
+}
+
+async function runBrewCommandWithFallback(
+  brewBinary: string,
+  action: "install" | "upgrade",
+  primaryFormula: string,
+  primaryIsCask: boolean,
+  alternate: { formula: string; isCask: boolean } | null,
+  options: {
+    env: NodeJS.ProcessEnv;
+    signal: AbortSignal;
+    label: string;
+    callbacks: SoftwareRunCallbacks;
+  },
+): Promise<StreamedCommandResult> {
+  const buildArgs = (formula: string, isCask: boolean) => (isCask ? [action, "--cask", formula] : [action, formula]);
+
+  const primaryArgs = buildArgs(primaryFormula, primaryIsCask);
+  options.callbacks.onPhase?.("downloading", options.label, null);
+  options.callbacks.onLog?.(`$ brew ${primaryArgs.join(" ")}`);
+  let result = await runStreamingCommand(brewBinary, primaryArgs, {
+    env: { ...options.env, HOMEBREW_NO_AUTO_UPDATE: "1" },
+    signal: options.signal,
+    onLog: options.callbacks.onLog,
+    onProgress: options.callbacks.onProgress,
+  });
+  if (result.ok || options.signal.aborted) return result;
+
+  const diagnostic = `${result.error ?? ""}\n${result.outputTail}`;
+  if (BREW_INDEX_OR_TYPE_ERROR_RE.test(diagnostic)) {
+    // Try alternate formula/cask if the manifest specifies both or cask/formula differs.
+    if (alternate && (alternate.formula !== primaryFormula || alternate.isCask !== primaryIsCask)) {
+      const altArgs = buildArgs(alternate.formula, alternate.isCask);
+      options.callbacks.onLog?.(`Homebrew target mismatch; retrying $ brew ${altArgs.join(" ")}…`);
+      resetTransferProgress(options.callbacks, `Retrying Homebrew ${action}…`);
+      const altRes = await runStreamingCommand(brewBinary, altArgs, {
+        env: { ...options.env, HOMEBREW_NO_AUTO_UPDATE: "1" },
+        signal: options.signal,
+        onLog: options.callbacks.onLog,
+        onProgress: options.callbacks.onProgress,
+      });
+      if (altRes.ok || options.signal.aborted) return altRes;
+      result = altRes;
+    }
+
+    // Retry once allowing Homebrew to refresh stale tap metadata.
+    const refreshedEnv = { ...options.env };
+    delete refreshedEnv.HOMEBREW_NO_AUTO_UPDATE;
+    options.callbacks.onLog?.("Refreshing Homebrew metadata and retrying…");
+    resetTransferProgress(options.callbacks, `Refreshing Homebrew index and retrying…`);
+    result = await runStreamingCommand(brewBinary, primaryArgs, {
+      env: refreshedEnv,
+      signal: options.signal,
+      onLog: options.callbacks.onLog,
+      onProgress: options.callbacks.onProgress,
+    });
+  }
+
+  return result;
 }
 
 /**
@@ -505,20 +675,24 @@ export async function runNativeInstall(
 
   if (strategy === "homebrew") {
     if (!toolchains.brew) throw new Error("Homebrew (brew) was not found in the environment");
-    const args = inst.homebrewCask
-      ? ["install", "--cask", inst.homebrewCask]
-      : inst.homebrewFormula
-        ? ["install", inst.homebrewFormula]
-        : null;
-    if (!args) throw new Error(`${manifest.name} does not configure a Homebrew formula or cask`);
-    callbacks.onPhase?.("downloading", `Installing ${manifest.name} via Homebrew...`, null);
-    callbacks.onLog?.(`$ brew ${args.join(" ")}`);
-    const result = await runStreamingCommand(toolchains.brew, args, {
-      env: { ...options.env, HOMEBREW_NO_AUTO_UPDATE: "1" },
-      signal: options.signal,
-      onLog: callbacks.onLog,
-      onProgress: callbacks.onProgress,
-    });
+    const primaryIsCask = Boolean(inst.homebrewCask);
+    const primaryFormula = inst.homebrewCask ?? inst.homebrewFormula ?? null;
+    if (!primaryFormula) throw new Error(`${manifest.name} does not configure a Homebrew formula or cask`);
+    const alternate =
+      inst.homebrewCask && inst.homebrewFormula ? { formula: inst.homebrewFormula, isCask: false } : null;
+    const result = await runBrewCommandWithFallback(
+      toolchains.brew,
+      "install",
+      primaryFormula,
+      primaryIsCask,
+      alternate,
+      {
+        env: options.env,
+        signal: options.signal,
+        label: `Installing ${manifest.name} via Homebrew...`,
+        callbacks,
+      },
+    );
     if (!result.ok) throw new Error(result.error ?? "Homebrew installation failed");
     return;
   }
@@ -526,27 +700,63 @@ export async function runNativeInstall(
   if (strategy === "npm_global") {
     if (!inst.npmPackage) throw new Error(`${manifest.name} does not configure an npm package name`);
     const spec = options.version ? `${inst.npmPackage}@${options.version}` : `${inst.npmPackage}@latest`;
-    // Respect user's existing global Node package manager if present (prefer npm for universal PATH reliability, or pnpm/bun if npm absent)
-    const manager = preferredGlobalNodeManager(toolchains);
-    if (manager === "npm" && toolchains.npm) {
-      await runNpmWithByteProgress(inst.npmPackage, options.version, toolchains, {
+    // Try available Node global package managers in deterministic order (`npm` → `pnpm` → `bun`).
+    const orderedManagers: Array<"npm" | "pnpm" | "bun"> = [];
+    const primary = preferredGlobalNodeManager(toolchains);
+    for (const candidate of [primary, "npm", "pnpm", "bun"] as const) {
+      if (orderedManagers.includes(candidate)) continue;
+      if (candidate === "npm" && toolchains.npm) orderedManagers.push("npm");
+      if (candidate === "pnpm" && toolchains.pnpm) orderedManagers.push("pnpm");
+      if (candidate === "bun" && toolchains.bun) orderedManagers.push("bun");
+    }
+    if (orderedManagers.length === 0) {
+      throw new Error("Neither npm, pnpm, nor bun was found on PATH");
+    }
+
+    let lastError = "Global package installation failed";
+    for (const [i, manager] of orderedManagers.entries()) {
+      if (i > 0) {
+        callbacks.onLog?.(`${orderedManagers[i - 1]} failed (${lastError}); falling back to ${manager}…`);
+        resetTransferProgress(callbacks, `Falling back to ${manager} for ${spec}…`);
+      }
+      if (manager === "npm" && toolchains.npm) {
+        const result = await runNpmWithResilientFallbacks(inst.npmPackage, options.version, toolchains, {
+          env: options.env,
+          signal: options.signal,
+          allowUserPrefixFallback: true,
+          stepLabel: `Installing ${spec} globally via npm...`,
+          callbacks,
+        });
+        if (result.ok) return;
+        lastError = result.error ?? "npm global installation failed";
+        if (options.signal.aborted) throw new Error(lastError);
+        continue;
+      }
+      const cmd = packageManagerInstallCommand(manager, spec, toolchains);
+      callbacks.onPhase?.("downloading", `Installing ${spec} globally via ${manager}...`, null);
+      callbacks.onLog?.(`$ ${manager} ${cmd.args.join(" ")}`);
+      let result = await runStreamingCommand(cmd.binary, cmd.args, {
         env: options.env,
         signal: options.signal,
-        stepLabel: `Installing ${spec} globally via npm...`,
-        callbacks,
+        onLog: callbacks.onLog,
+        onProgress: callbacks.onProgress,
       });
-      return;
+      if (!result.ok && !options.signal.aborted && hasCustomNpmRegistry(options.env)) {
+        callbacks.onLog?.(`Custom registry failed with ${manager}; retrying against official registry.npmjs.org…`);
+        resetTransferProgress(callbacks, `Retrying ${spec} via ${manager} (official registry)…`);
+        const officialCmd = packageManagerInstallCommand(manager, spec, toolchains, { registry: npmRegistry });
+        result = await runStreamingCommand(officialCmd.binary, officialCmd.args, {
+          env: withOfficialNpmRegistry(options.env),
+          signal: options.signal,
+          onLog: callbacks.onLog,
+          onProgress: callbacks.onProgress,
+        });
+      }
+      if (result.ok) return;
+      lastError = result.error ?? `${manager} global installation failed`;
+      if (options.signal.aborted) throw new Error(lastError);
     }
-    const cmd = packageManagerInstallCommand(manager, spec, toolchains);
-    callbacks.onPhase?.("downloading", `Installing ${spec} globally via ${manager}...`, null);
-    callbacks.onLog?.(`$ ${manager} ${cmd.args.join(" ")}`);
-    const result = await runStreamingCommand(cmd.binary, cmd.args, {
-      env: options.env,
-      signal: options.signal,
-      onLog: callbacks.onLog,
-      onProgress: callbacks.onProgress,
-    });
-    if (!result.ok) throw new Error(result.error ?? `${manager} global installation failed`);
+    throw new Error(lastError);
   }
 }
 
@@ -572,20 +782,31 @@ export async function runNativeUpdate(
 
   if (provenance.kind === "homebrew") {
     if (!toolchains.brew) throw new Error("Homebrew (brew) was not found in the environment");
-    const args = provenance.isCask ? ["upgrade", "--cask", provenance.formula] : ["upgrade", provenance.formula];
-    callbacks.onPhase?.("downloading", `Updating ${manifest.name} via Homebrew...`, null);
-    callbacks.onLog?.(`$ brew ${args.join(" ")}`);
-    const result = await runStreamingCommand(toolchains.brew, args, {
-      env: { ...options.env, HOMEBREW_NO_AUTO_UPDATE: "1" },
-      signal: options.signal,
-      onLog: callbacks.onLog,
-      onProgress: callbacks.onProgress,
-    });
+    const alternate = {
+      formula: (provenance.isCask ? inst.homebrewFormula : inst.homebrewCask) ?? provenance.formula,
+      isCask: !provenance.isCask,
+    };
+    const result = await runBrewCommandWithFallback(
+      toolchains.brew,
+      "upgrade",
+      provenance.formula,
+      provenance.isCask,
+      alternate,
+      {
+        env: options.env,
+        signal: options.signal,
+        label: `Updating ${manifest.name} via Homebrew...`,
+        callbacks,
+      },
+    );
     if (!result.ok) throw new Error(result.error ?? "Homebrew update failed");
     return;
   }
 
-  // Prefer the CLI's own native self-update subcommand for native/standalone installs.
+  const nativeScriptUrl = process.platform === "win32" ? inst.windowsPsUrl : inst.unixScriptUrl;
+
+  // Prefer the CLI's own native self-update subcommand for native/standalone installs;
+  // fall back to the official vendor installer script if self-update fails on a native_self_managed install.
   if (
     inst.selfUpdateArgs?.length &&
     (provenance.kind === "native_self_managed" ||
@@ -602,8 +823,16 @@ export async function runNativeUpdate(
       onLog: callbacks.onLog,
       onProgress: callbacks.onProgress,
     });
-    if (!result.ok) throw new Error(result.error ?? `${manifest.name} native self-update failed`);
-    return;
+    if (result.ok) return;
+    if (!options.signal.aborted && provenance.kind === "native_self_managed" && nativeScriptUrl && toolchains.bash) {
+      callbacks.onLog?.(
+        `Native self-update failed (${result.error ?? "error"}); falling back to official ${manifest.name} installer script…`,
+      );
+      resetTransferProgress(callbacks, `Falling back to official ${manifest.name} installer…`);
+      await runVendorInstallerScript(manifest, options.env, toolchains, options.signal, callbacks);
+      return;
+    }
+    throw new Error(result.error ?? `${manifest.name} native self-update failed`);
   }
 
   if (provenance.kind === "package_manager") {
@@ -616,33 +845,76 @@ export async function runNativeUpdate(
       const pkg = provenance.packageName || inst.npmPackage;
       if (!pkg) throw new Error(`Unknown package name; cannot update via ${provenance.manager}`);
       const spec = options.version ? `${pkg}@${options.version}` : `${pkg}@latest`;
+      let pmError: string | null = null;
       if (provenance.manager === "npm" && toolchains.npm) {
         const isLocal = provenance.scope === "local" && Boolean(provenance.prefix);
-        await runNpmWithByteProgress(pkg, options.version, toolchains, {
+        const result = await runNpmWithResilientFallbacks(pkg, options.version, toolchains, {
           env: options.env,
           signal: options.signal,
           prefix: provenance.prefix,
           scope: isLocal ? "local" : "global",
+          allowUserPrefixFallback: false,
           stepLabel: isLocal ? `Updating ${spec} in isolated npm directory...` : `Updating ${spec} in place via npm...`,
           callbacks,
         });
-        return;
+        if (result.ok) return;
+        pmError = result.error ?? "npm update failed";
+      } else {
+        try {
+          const cmd = packageManagerInstallCommand(provenance.manager, spec, toolchains, {
+            prefix: provenance.prefix,
+            scope: provenance.scope,
+          });
+          callbacks.onPhase?.("downloading", `Updating ${spec} in place via ${provenance.manager}...`, null);
+          callbacks.onLog?.(`$ ${provenance.manager} ${cmd.args.join(" ")}`);
+          let result = await runStreamingCommand(cmd.binary, cmd.args, {
+            env: options.env,
+            ...(cmd.cwd ? { cwd: cmd.cwd } : {}),
+            signal: options.signal,
+            onLog: callbacks.onLog,
+            onProgress: callbacks.onProgress,
+          });
+          if (!result.ok && !options.signal.aborted && hasCustomNpmRegistry(options.env)) {
+            callbacks.onLog?.(
+              `Custom registry failed with ${provenance.manager}; retrying update against official registry.npmjs.org…`,
+            );
+            resetTransferProgress(callbacks, `Retrying ${spec} update via ${provenance.manager} (official registry)…`);
+            const officialCmd = packageManagerInstallCommand(provenance.manager, spec, toolchains, {
+              prefix: provenance.prefix,
+              scope: provenance.scope,
+              registry: npmRegistry,
+            });
+            result = await runStreamingCommand(officialCmd.binary, officialCmd.args, {
+              env: withOfficialNpmRegistry(options.env),
+              ...(officialCmd.cwd ? { cwd: officialCmd.cwd } : {}),
+              signal: options.signal,
+              onLog: callbacks.onLog,
+              onProgress: callbacks.onProgress,
+            });
+          }
+          if (result.ok) return;
+          pmError = result.error ?? `${provenance.manager} update failed`;
+        } catch (err) {
+          pmError = err instanceof Error ? err.message : `${provenance.manager} update failed`;
+        }
       }
-      const cmd = packageManagerInstallCommand(provenance.manager, spec, toolchains, {
-        prefix: provenance.prefix,
-        scope: provenance.scope,
-      });
-      callbacks.onPhase?.("downloading", `Updating ${spec} in place via ${provenance.manager}...`, null);
-      callbacks.onLog?.(`$ ${provenance.manager} ${cmd.args.join(" ")}`);
-      const result = await runStreamingCommand(cmd.binary, cmd.args, {
-        env: options.env,
-        ...(cmd.cwd ? { cwd: cmd.cwd } : {}),
-        signal: options.signal,
-        onLog: callbacks.onLog,
-        onProgress: callbacks.onProgress,
-      });
-      if (!result.ok) throw new Error(result.error ?? `${provenance.manager} update failed`);
-      return;
+
+      // Fallback to native CLI self-update if the package manager update failed (e.g. EACCES or missing PM).
+      if (!options.signal.aborted && inst.selfUpdateArgs?.length) {
+        callbacks.onLog?.(
+          `${provenance.manager} update failed (${pmError}); falling back to ${manifest.command ?? manifest.name} self-update…`,
+        );
+        resetTransferProgress(callbacks, `Falling back to ${manifest.name} native self-update…`);
+        callbacks.onLog?.(`$ ${binaryPath} ${inst.selfUpdateArgs.join(" ")}`);
+        const selfRes = await runStreamingCommand(binaryPath, inst.selfUpdateArgs, {
+          env: options.env,
+          signal: options.signal,
+          onLog: callbacks.onLog,
+          onProgress: callbacks.onProgress,
+        });
+        if (selfRes.ok) return;
+      }
+      throw new Error(pmError ?? `${provenance.manager} update failed`);
     }
     if (inst.selfUpdateArgs?.length) {
       callbacks.onPhase?.("downloading", `Running ${manifest.name} native self-update...`, null);
@@ -658,7 +930,6 @@ export async function runNativeUpdate(
     throw new Error(`Automatic updates via ${provenance.manager} are not supported yet`);
   }
 
-  const nativeScriptUrl = process.platform === "win32" ? inst.windowsPsUrl : inst.unixScriptUrl;
   if (provenance.kind === "native_self_managed" && nativeScriptUrl) {
     await runVendorInstallerScript(manifest, options.env, toolchains, options.signal, callbacks);
     return;

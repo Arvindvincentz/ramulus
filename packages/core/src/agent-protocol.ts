@@ -248,7 +248,7 @@ export function isGoalCommand(cmd: SlashCommand): boolean {
   return (
     cmd.execution === "prompt" &&
     (cmd.source === "agent_builtin" || cmd.source === "agent_extension") &&
-    (cmd.name === "goal" || cmd.name === "autopilot") &&
+    (cmd.name === "goal" || cmd.name === "autopilot" || cmd.name === "grind") &&
     (!cmd.invokeText || cmd.invokeText === `/${cmd.name}`)
   );
 }

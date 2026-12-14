@@ -2717,9 +2717,7 @@ function ReadyStep({
                 <div className="ob-ready-cloud-head">
                   <Icon name={cloudUser ? "shield" : "user"} cls="xs" />
                   <b>{cloudUser ? cloudUser.displayName : t("cloudAccount.obReadyTitle")}</b>
-                  <span className="rm-acct-badge">
-                    {cloudUser ? cloudUser.plan.toUpperCase() : t("cloudAccount.optionalBadge")}
-                  </span>
+                  {cloudUser ? <span className="rm-acct-badge">{cloudUser.plan.toUpperCase()}</span> : null}
                 </div>
                 <p>
                   {cloudUser

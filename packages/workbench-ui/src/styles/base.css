@@ -913,10 +913,17 @@ body {
   overscroll-behavior: none;
 }
 html {
-  background: var(--wallpaper);
+  /* Keep an explicit opaque canvas background-color alongside the --wallpaper gradient so Chromium
+     (Android Chrome edge-to-edge bottom chin & status bar fallback) and WebKit (iOS 15-26 Safari
+     Liquid Glass & overscroll) never read rgba(0, 0, 0, 0) and fall back to OS light/dark defaults. */
+  background-color: var(--chrome-canvas-bg, var(--sidebar));
+  background-image: var(--wallpaper);
   background-attachment: fixed;
   -webkit-text-size-adjust: 100%;
   text-size-adjust: 100%;
+}
+html[data-tier="mobile"] {
+  background-color: var(--chrome-canvas-bg, var(--surface));
 }
 /* On macOS, Chromium's backdrop filters can leave a rectangular sampling
    region over the native blur. Keep overlays solid so text under them stays
@@ -933,7 +940,8 @@ html {
 html[data-native-translucency] {
   /* Use only the preset's soft color stops. Its solid base would obscure the real desktop. */
   --ambient-strength: 0.46;
-  background: var(--ambient-tint, transparent);
+  background-color: transparent;
+  background-image: var(--ambient-tint, none);
   /* macOS supplies the blur. Let the slider expose it, keeping a little palette tint
      at full travel and a denser, independently controlled reading surface. */
   --glass-opacity: calc(100% - var(--tl-curve) * 86%);
@@ -1884,10 +1892,23 @@ button.pill:active:not(:disabled) {
 }
 .field > label,
 .field > legend,
+.field > .field-label,
+.field > .field-l,
 .field .lbl {
   font-size: var(--text-meta);
   font-weight: 500;
   color: var(--text);
+}
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
 }
 .field > legend {
   margin-bottom: 2px;
@@ -3163,6 +3184,13 @@ button.li {
 .notice.att .i {
   color: var(--status-attention);
 }
+.notice.info {
+  background: color-mix(in oklab, var(--brand-accent) 8%, var(--raised));
+  border-color: color-mix(in oklab, var(--brand-accent) 26%, var(--border));
+}
+.notice.info .i {
+  color: var(--brand-accent);
+}
 .notice .acts {
   margin-left: auto;
   display: flex;
@@ -3340,14 +3368,21 @@ fieldset {
   min-height: 34px;
   padding-inline: 16px;
 }
-.dlg:not(.is-mobile-sheet):not(.library-editor-dialog) .dlg-b > form > .dlg-f {
+.dlg:not(.is-mobile-sheet):not(.library-editor-dialog):not(.wiz) .dlg-b .dlg-f {
   position: sticky;
   bottom: -20px;
   z-index: 2;
   margin: 16px calc(-1 * var(--dlg-px)) -20px;
   padding: 12px var(--dlg-px) 20px;
-  background: var(--glass-dialog, var(--raised));
+  background: transparent;
   border-top: 1px solid var(--hairline, var(--border));
+  transition:
+    background var(--motion-feedback) var(--ease-standard),
+    box-shadow var(--motion-feedback) var(--ease-standard);
+}
+.dlg:not(.is-mobile-sheet):not(.library-editor-dialog):not(.wiz) .dlg-b[data-scroll-more] .dlg-f {
+  background: var(--raised);
+  box-shadow: 0 -8px 20px -12px color-mix(in oklab, var(--text) 14%, transparent);
 }
 .dlg-f .sp {
   flex: 1;
@@ -3503,28 +3538,51 @@ fieldset {
   z-index: 2;
   flex: none;
   padding: 14px var(--dlg-px) 18px;
-  /* Outer .dlg already carries backdrop blur; keep sticky footer opaque so scrolled fields never ghost behind buttons. */
-  background: var(--raised);
+  /* Share .dlg's unified glass surface seamlessly; only paint an opaque-enough backing while scrolled fields sit behind it. */
+  background: transparent;
   border-top: 1px solid color-mix(in oklab, var(--border) 62%, transparent);
+  transition:
+    background var(--motion-feedback) var(--ease-standard),
+    box-shadow var(--motion-feedback) var(--ease-standard);
 }
-:root[data-glass="off"] .dlg.wiz:not(.is-mobile-sheet) .dlg-f.wiz-f {
+.dlg.wiz:not(.is-mobile-sheet) .dlg-b[data-scroll-more] .dlg-f.wiz-f {
   background: var(--raised);
+  box-shadow: 0 -8px 20px -12px color-mix(in oklab, var(--text) 14%, transparent);
 }
-.dlg.wiz:not(.is-mobile-sheet):not(.library-editor-dialog) .dlg-b > form > .dlg-f.wiz-f,
-.dlg.wiz:not(.is-mobile-sheet):not(.library-editor-dialog) .dlg-b > .wiz-form > .dlg-f.wiz-f {
+.dlg.wiz:not(.is-mobile-sheet):not(.library-editor-dialog) .dlg-b .dlg-f.wiz-f {
   margin: 18px calc(-1 * var(--dlg-px)) 0;
   padding: 14px var(--dlg-px) 18px;
   border-top: 1px solid color-mix(in oklab, var(--border) 62%, transparent);
+}
+.dlg.wiz:not(.is-mobile-sheet):not(.library-editor-dialog) .dlg-b .wiz-body > .dlg-f.wiz-f {
+  margin-top: 4px;
 }
 .dlg.library-editor-dialog:not(.is-mobile-sheet) .dlg-b > form > .dlg-f,
 .dlg.library-editor-dialog:not(.is-mobile-sheet) .dlg-b > .wiz-form > .dlg-f {
   margin: 0;
   border-top: 1px solid var(--hairline, var(--border));
 }
-.wiz-form {
+.wiz-form,
+.wiz-shell {
   display: flex;
   flex-direction: column;
   min-width: 0;
+}
+.wiz-err {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: var(--radius-control);
+  background: color-mix(in oklab, var(--status-error) 9%, var(--raised));
+  border: 1px solid color-mix(in oklab, var(--status-error) 28%, var(--border));
+  color: var(--status-error);
+  font-size: var(--text-caption);
+  line-height: 1.45;
+}
+.wiz-err > .i {
+  flex: none;
+  margin-top: 1px;
 }
 .wiz-count {
   font: var(--text-caption) var(--font-mono);
@@ -4076,10 +4134,9 @@ fieldset {
   padding: 10px var(--dlg-px) 14px;
 }
 :where(:root:is([data-tier="medium-dock"], [data-tier="medium-sheet"], [data-tier="mobile"]))
-  .dlg:not(.is-mobile-sheet):not(.library-editor-dialog)
+  .dlg:not(.is-mobile-sheet):not(.library-editor-dialog):not(.wiz)
   .dlg-b
-  > form
-  > .dlg-f {
+  .dlg-f {
   margin: 12px calc(-1 * var(--dlg-px)) -16px;
   padding: 10px var(--dlg-px) 14px;
 }
@@ -4091,15 +4148,16 @@ fieldset {
 :where(:root:is([data-tier="medium-dock"], [data-tier="medium-sheet"], [data-tier="mobile"]))
   .dlg.wiz:not(.is-mobile-sheet):not(.library-editor-dialog)
   .dlg-b
-  > form
-  > .dlg-f.wiz-f,
+  .dlg-f.wiz-f {
+  margin: 14px calc(-1 * var(--dlg-px)) 0;
+  padding: 11px var(--dlg-px) 14px;
+}
 :where(:root:is([data-tier="medium-dock"], [data-tier="medium-sheet"], [data-tier="mobile"]))
   .dlg.wiz:not(.is-mobile-sheet):not(.library-editor-dialog)
   .dlg-b
-  > .wiz-form
+  .wiz-body
   > .dlg-f.wiz-f {
-  margin: 14px calc(-1 * var(--dlg-px)) 0;
-  padding: 11px var(--dlg-px) 14px;
+  margin-top: 4px;
 }
 :where(:root:is([data-tier="medium-dock"], [data-tier="medium-sheet"], [data-tier="mobile"])) .wiz-rail {
   margin-bottom: 12px;
@@ -4181,10 +4239,12 @@ fieldset {
   .dlg.wiz:not(.is-mobile-sheet) .dlg-f.wiz-f {
     padding: 10px var(--dlg-px) 12px;
   }
-  .dlg.wiz:not(.is-mobile-sheet):not(.library-editor-dialog) .dlg-b > form > .dlg-f.wiz-f,
-  .dlg.wiz:not(.is-mobile-sheet):not(.library-editor-dialog) .dlg-b > .wiz-form > .dlg-f.wiz-f {
+  .dlg.wiz:not(.is-mobile-sheet):not(.library-editor-dialog) .dlg-b .dlg-f.wiz-f {
     margin: 12px calc(-1 * var(--dlg-px)) 0;
     padding: 10px var(--dlg-px) 12px;
+  }
+  .dlg.wiz:not(.is-mobile-sheet):not(.library-editor-dialog) .dlg-b .wiz-body > .dlg-f.wiz-f {
+    margin-top: 3px;
   }
   .wiz-rail {
     margin-bottom: 10px;
@@ -4244,10 +4304,12 @@ fieldset {
   .dlg.wiz:not(.is-mobile-sheet) .dlg-f.wiz-f {
     padding: 8px var(--dlg-px) 10px;
   }
-  .dlg.wiz:not(.is-mobile-sheet):not(.library-editor-dialog) .dlg-b > form > .dlg-f.wiz-f,
-  .dlg.wiz:not(.is-mobile-sheet):not(.library-editor-dialog) .dlg-b > .wiz-form > .dlg-f.wiz-f {
+  .dlg.wiz:not(.is-mobile-sheet):not(.library-editor-dialog) .dlg-b .dlg-f.wiz-f {
     margin: 10px calc(-1 * var(--dlg-px)) 0;
     padding: 8px var(--dlg-px) 10px;
+  }
+  .dlg.wiz:not(.is-mobile-sheet):not(.library-editor-dialog) .dlg-b .wiz-body > .dlg-f.wiz-f {
+    margin-top: 3px;
   }
   .wiz-rail {
     margin-bottom: 7px;
@@ -5041,14 +5103,12 @@ fieldset {
     0 0 0 4px var(--focus);
 }
 .avatar-subhead {
-  position: sticky;
-  top: -12px;
-  z-index: 2;
-  margin: -12px -12px 0;
-  padding: 10px 12px 8px 8px;
-  background: var(--glass-pop);
-  -webkit-backdrop-filter: var(--glass-blur);
-  backdrop-filter: var(--glass-blur);
+  position: static;
+  margin: 0;
+  padding: 2px 2px 6px 0;
+  background: transparent;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
   font-size: var(--text-meta);
 }
 .pop.is-sheet .avatar-subhead {
@@ -5430,9 +5490,8 @@ fieldset {
   padding-top: 5px;
 }
 :root[data-vh-band="tight"] .avatar-subhead {
-  top: -8px;
-  margin: -8px -8px 0;
-  padding: 8px 10px 6px 6px;
+  margin: 0;
+  padding: 2px 2px 5px 0;
 }
 :root[data-vh-band="tight"][data-pointer="coarse"] .avatar-menu .avm-nav-row,
 :root[data-vh-band="tight"][data-pointer="coarse"] .avatar-menu .avm-ctrl-row {

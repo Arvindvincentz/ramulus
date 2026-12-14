@@ -38,19 +38,21 @@ function CreateMatterDialog({
   const [busy, setBusy] = useState(false);
 
   return (
-    <div className="wiz-body">
-      <WizardSection title={t("common.name")}>
-        <input
-          className="input"
-          placeholder={t("companion.matters.newPlaceholder")}
-          value={title}
-          onChange={(e) => setTitle(e.target.value)}
-        />
-      </WizardSection>
+    <div className="wiz-form">
+      <div className="wiz-body">
+        <WizardSection title={t("common.name")}>
+          <input
+            className="input"
+            placeholder={t("companion.matters.newPlaceholder")}
+            value={title}
+            onChange={(e) => setTitle(e.target.value)}
+          />
+        </WizardSection>
 
-      <WizardSection title={t("companion.matters.newPrompt")}>
-        <textarea className="input" rows={4} value={notes} onChange={(e) => setNotes(e.target.value)} />
-      </WizardSection>
+        <WizardSection title={t("companion.matters.newPrompt")}>
+          <textarea className="input" rows={4} value={notes} onChange={(e) => setNotes(e.target.value)} />
+        </WizardSection>
+      </div>
 
       <WizardFooter
         onCancel={onClose}
@@ -84,14 +86,16 @@ function StartWorkerDialog({
   const [busy, setBusy] = useState(false);
 
   return (
-    <div className="wiz-body">
-      <WizardSection title={t("common.name")}>
-        <input className="input" value={title} onChange={(e) => setTitle(e.target.value)} />
-      </WizardSection>
+    <div className="wiz-form">
+      <div className="wiz-body">
+        <WizardSection title={t("common.name")}>
+          <input className="input" value={title} onChange={(e) => setTitle(e.target.value)} />
+        </WizardSection>
 
-      <WizardSection title={t("companion.worker.title")}>
-        <textarea className="input" rows={4} value={brief} onChange={(e) => setBrief(e.target.value)} />
-      </WizardSection>
+        <WizardSection title={t("companion.worker.title")}>
+          <textarea className="input" rows={4} value={brief} onChange={(e) => setBrief(e.target.value)} />
+        </WizardSection>
+      </div>
 
       <WizardFooter
         onCancel={onClose}

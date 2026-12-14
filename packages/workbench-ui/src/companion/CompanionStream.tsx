@@ -814,6 +814,8 @@ export interface CompanionStreamProps {
   activeSearchMsgId?: string | null | undefined;
   /** When true, CompanionTalkView renders the shared full-stage ambient backdrop behind both stream and composer. */
   stageHandlesBackdrop?: boolean | undefined;
+  /** Registers an imperative jump-to-latest callback so PetComposer capsule expansion can lock to the latest turn. */
+  onRegisterJumpToLatest?: ((fn: (() => void) | null) => void) | undefined;
 }
 
 export const CompanionStream = memo(function CompanionStream({
@@ -858,6 +860,7 @@ export const CompanionStream = memo(function CompanionStream({
   searchMatchIds,
   activeSearchMsgId = null,
   stageHandlesBackdrop = false,
+  onRegisterJumpToLatest,
 }: CompanionStreamProps) {
   const api = useShell();
   const t = useT();
@@ -1350,6 +1353,7 @@ export const CompanionStream = memo(function CompanionStream({
       lastPinSnapRef.current = null;
       return;
     }
+    if (isKeyboardAnimating()) return;
     const el = scrollRef.current;
     if (!el) return;
     const prev = lastPinSnapRef.current;
@@ -1620,6 +1624,41 @@ export const CompanionStream = memo(function CompanionStream({
     triggerLoadOlder,
     virtualizer,
   ]);
+
+  const jumpToLatest = useCallback(() => {
+    setUnseenCount(0);
+    if (hasNewer) {
+      void reload(true);
+      return;
+    }
+    setAtBottom(true);
+    atBottomRef.current = true;
+    const el = scrollRef.current;
+    if (!el || el.clientHeight <= 0 || isKeyboardAnimating()) return;
+    const maxTop = Math.max(0, el.scrollHeight - el.clientHeight);
+    if (maxTop - el.scrollTop <= 1) return;
+    programmaticScrollAtRef.current = Date.now();
+    el.scrollTop = el.scrollHeight;
+  }, [hasNewer, reload]);
+
+  useEffect(() => {
+    if (!onRegisterJumpToLatest) return;
+    onRegisterJumpToLatest(jumpToLatest);
+    return () => onRegisterJumpToLatest(null);
+  }, [jumpToLatest, onRegisterJumpToLatest]);
+
+  useEffect(() => {
+    if (tabHidden) return;
+    return subscribeKeyboardAnimating((animating) => {
+      if (animating || !atBottomRef.current || hasNewer || scrollAnchorSeq !== null) return;
+      const el = scrollRef.current;
+      if (!el || el.clientHeight <= 0) return;
+      if (el.scrollHeight - el.scrollTop - el.clientHeight > 1) {
+        programmaticScrollAtRef.current = Date.now();
+        el.scrollTop = el.scrollHeight;
+      }
+    });
+  }, [hasNewer, scrollAnchorSeq, tabHidden]);
 
   const measureEl = virtualizer.measureElement;
 
@@ -1913,7 +1952,12 @@ export const CompanionStream = memo(function CompanionStream({
         </div>
       ) : null}
 
-      <div ref={scrollRef} className={`companion-stream-scroll${isEmpty ? " is-empty" : ""}`} onScroll={handleScroll}>
+      <div
+        ref={scrollRef}
+        className={`companion-stream-scroll${isEmpty ? " is-empty" : ""}`}
+        data-pin={atBottom ? "latest" : "reading"}
+        onScroll={handleScroll}
+      >
         <div ref={innerRef} className={`companion-stream-inner${isEmpty ? " is-empty" : ""}`}>
           {hasOlder ? (
             <div className="companion-stream-pager" data-state={showOlderLoading ? "loading" : "idle"}>

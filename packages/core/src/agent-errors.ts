@@ -443,7 +443,7 @@ export function unwrapErrorPayload(raw: unknown, nowMs = Date.now()): UnwrappedE
 // ── Ordered classification patterns ──
 
 const AUTH_PATTERN =
-  /\b(401|403|unauthori[sz]ed|unauthenticated|not logged in|log ?in required|sign ?in required|authentication(?:[_ -]?(?:failed|error|required))?|oauth(?:_org_not_allowed)?|expired token|token expired|invalid[_ -]?api[_ -]?key|api key not valid|invalid[_ -]?token|invalid[_ -]?credentials?|cloud_credential_error|permission_error|permission_denied|verification_required|missing api key|no api key|goose_provider|goose_model)\b|(?:\u672a\u767b\u5f55|\u8ba4\u8bc1\u5931\u8d25|\u9700\u8981\u91cd\u65b0\u767b\u5f55|\u5bc6\u94a5\u65e0\u6548|\u6388\u6743\u5931\u8d25|\u51ed\u636e\u65e0\u6548)/i;
+  /\b(unauthori[sz]ed|unauthenticated|not logged in|log ?in required|sign ?in required|authentication(?:[_ -]?(?:failed|error|required))?|oauth(?:_org_not_allowed|[_ -]?(?:failed|error|required|expired|invalid|revoked))|expired token|token expired|invalid[_ -]?api[_ -]?key|api key not valid|invalid[_ -]?token|invalid[_ -]?credentials?|cloud_credential_error|permission_error|permission_denied|verification_required|missing api key|no api key|goose_provider|goose_model)\b|(?:\b(?:http|status|code|error)\s*[:(]?\s*(?:401|403)\b|\b401\s+unauthori[sz]ed\b|\b403\s+forbidden\b)|(?:\u672a\u767b\u5f55|\u8ba4\u8bc1\u5931\u8d25|\u9700\u8981\u91cd\u65b0\u767b\u5f55|\u5bc6\u94a5\u65e0\u6548|\u6388\u6743\u5931\u8d25|\u51ed\u636e\u65e0\u6548)/i;
 
 const BILLING_PATTERN =
   /\b(402|payment required|billing[_ -]?error|insufficient[_ -]?quota|insufficient[_ -]?balance|insufficient[_ -]?credits?|credit balance(?: is)? too low|out of credits?|no credits? remaining|spend limit(?: exceeded)?|budget(?: exceeded| exhausted)|account[_ -]?on[_ -]?hold|exceeded your current quota|plan(?: limit| quota) reached|add funds|top up|subscription (?:expired|inactive|required))\b|(?:\u4f59\u989d\u4e0d\u8db3|\u989d\u5ea6\u4e0d\u8db3|\u914d\u989d\u5df2\u7528\u5c3d|\u8d26\u6237\u6b20\u8d39|\u8d39\u7528\u4e0d\u8db3|\u8bf7\u5145\u503c)/i;
@@ -474,7 +474,13 @@ const INVALID_REQUEST_PATTERN =
 
 /** Maps an HTTP error status code + optional message into a canonical `AgentErrorCode`. */
 export function classifyHttpStatus(status: number, message = "", nativeCode?: string | null): AgentErrorCode {
-  if (status === 401 || status === 403) return "auth_required";
+  if (status === 401) return "auth_required";
+  if (status === 403) {
+    if (BILLING_PATTERN.test(message)) return "billing_required";
+    if (MODEL_UNAVAILABLE_PATTERN.test(message)) return "model_unavailable";
+    if (CONTENT_FILTER_PATTERN.test(message)) return "content_filtered";
+    return "auth_required";
+  }
   if (status === 402) return "billing_required";
   if (status === 413) return "context_overflow";
   if (status === 429) {
@@ -540,14 +546,19 @@ export function classifyNativeErrorCode(
     case "unauthorized":
     case "authentication_failed":
     case "authentication_error":
-    case "permission_error":
     case "oauth_org_not_allowed":
     case "verification_required":
     case "cloud_credential_error":
     case "invalid_api_key":
     case "UNAUTHENTICATED":
-    case "PERMISSION_DENIED":
     case "auth_required":
+      return "auth_required";
+
+    case "permission_error":
+    case "PERMISSION_DENIED":
+      if (BILLING_PATTERN.test(message)) return "billing_required";
+      if (MODEL_UNAVAILABLE_PATTERN.test(message)) return "model_unavailable";
+      if (CONTENT_FILTER_PATTERN.test(message)) return "content_filtered";
       return "auth_required";
 
     case "sessionBudgetExceeded":
@@ -693,6 +704,20 @@ export function classifyAgentFailure(
   }
 
   const text = stripAnsiEscapes(message);
+  if (
+    MODEL_UNAVAILABLE_PATTERN.test(text) &&
+    !/\b(?:401|unauthori[sz]ed|unauthenticated|invalid[_ -]?api[_ -]?key|not logged in)\b/i.test(text)
+  ) {
+    return "model_unavailable";
+  }
+  if (
+    BILLING_PATTERN.test(text) &&
+    !/\b(?:429|per minute|per second|retry[_ -]?after|too many requests|401|unauthori[sz]ed|unauthenticated|invalid[_ -]?api[_ -]?key)\b/i.test(
+      text,
+    )
+  ) {
+    return "billing_required";
+  }
   if (AUTH_PATTERN.test(text)) return "auth_required";
   if (BILLING_PATTERN.test(text)) {
     // Distinguish transient per-minute rate limits from hard credit/billing exhaustion.

@@ -8,7 +8,15 @@ import { createFixtureClient } from "../fixtures/fixture-client.ts";
 import { I18nProvider } from "../i18n.tsx";
 import { webPlatform } from "../platform.ts";
 import { Workbench } from "../Workbench.tsx";
-import { GoalCommandPreview, GoalDock, matchGoalDraft, parseGoalAction, shouldConfirmGoalStop } from "./GoalDock.tsx";
+import {
+  extractGoalCommand,
+  formatGoalDuration,
+  GoalCommandPreview,
+  GoalDock,
+  matchGoalDraft,
+  parseGoalAction,
+  shouldConfirmGoalStop,
+} from "./GoalDock.tsx";
 import { tokenIconKind } from "./inline-token-icons.tsx";
 import { fileMentions } from "./model/mentions.ts";
 import { resolveLeadingSlashInvocation } from "./model/slash-router.ts";
@@ -28,7 +36,20 @@ describe("native goal controls", () => {
     ).toBeNull();
     expect(tokenIconKind("command", "goal")).toBe("goal");
     expect(tokenIconKind("command", "autopilot")).toBe("goal");
+    expect(tokenIconKind("command", "grind")).toBe("goal");
     expect(tokenIconKind("skill", "goal")).toBe("skill");
+    expect(formatGoalDuration(0, "en")).toBe("0s");
+    expect(formatGoalDuration(7, "en")).toBe("7s");
+    expect(formatGoalDuration(72, "en")).toBe("1m 12s");
+    expect(extractGoalCommand("/grind Fix flaky tests", [{ kind: "command", ref: "grind", label: "grind" }])).toEqual({
+      token: "/grind",
+      name: "grind",
+      body: "Fix flaky tests",
+      isControl: false,
+    });
+    expect(extractGoalCommand("/goal pause", [{ kind: "command", ref: "goal", label: "goal" }])).toMatchObject({
+      isControl: true,
+    });
   });
 
   it("resolves /goal and /skill:goal independently in the same prompt", () => {
@@ -59,6 +80,7 @@ describe("native goal controls", () => {
           a.id === "a-wiki"
             ? {
                 ...a,
+                unread: false,
                 nativeRef: { executor: a.executor, nativeId: "native-a-wiki" },
                 nativeGoal: {
                   nativeId: "native-a-wiki",
@@ -81,9 +103,62 @@ describe("native goal controls", () => {
       await waitFor(() => expect(ui.container.querySelector(".goal-dock")?.getAttribute("data-state")).toBe("paused"), {
         timeout: 5000,
       });
+      // Clicking the tucked goal shelf opens the right-side Edit goal tab.
       fireEvent.click(ui.container.querySelector(".goal-summary")!);
-      expect(ui.container.querySelector(".goal-text")?.textContent).toBe("Verify the wiki");
-      const editor = ui.container.querySelector(".composer .composer-editor[contenteditable]")!;
+      await waitFor(
+        () => expect(ui.container.querySelector<HTMLTextAreaElement>(".gedit-textarea")?.value).toBe("Verify the wiki"),
+        { timeout: 5000 },
+      );
+      // Editing and reverting via Undo keeps the original objective; Save dispatches native `edit`.
+      const textarea = ui.container.querySelector<HTMLTextAreaElement>(".gedit-textarea")!;
+      fireEvent.change(textarea, { target: { value: "Verify the wiki v2" } });
+      expect(textarea.value).toBe("Verify the wiki v2");
+      const undoBtn = ui.container.querySelector<HTMLButtonElement>(".gedit-bar-r button[aria-label]")!;
+      fireEvent.click(undoBtn);
+      expect(textarea.value).toBe("Verify the wiki");
+
+      const sentCmds: Array<{ type: string; payload: unknown }> = [];
+      const origCommand = client.command.bind(client);
+      client.command = async (type, payload, ...rest) => {
+        sentCmds.push({ type, payload });
+        if (type === "agent.goal") {
+          return {
+            commandId: "cmd-edit-goal",
+            status: "accepted" as const,
+            result: { agentId: "a-wiki", hasGoal: "true" },
+            error: null,
+            at: Date.now(),
+          };
+        }
+        return origCommand(type, payload, ...rest);
+      };
+      fireEvent.change(textarea, { target: { value: "Verify the wiki v3" } });
+      const saveBtn = ui.container.querySelector<HTMLButtonElement>(".gedit-save")!;
+      expect(saveBtn.disabled).toBe(false);
+      fireEvent.click(saveBtn);
+      await waitFor(() =>
+        expect(sentCmds).toContainEqual({
+          type: "agent.goal",
+          payload: expect.objectContaining({
+            agentId: "a-wiki",
+            nativeId: "native-a-wiki",
+            action: { kind: "edit", objective: "Verify the wiki v3" },
+          }),
+        }),
+      );
+
+      // Switch back to the conversation tab if the split fell back to single-pane in happy-dom.
+      if (!ui.container.querySelector(".composer .composer-editor[contenteditable]")) {
+        const chatTab = ui.container.querySelector<HTMLElement>(
+          '[role="tab"][title*="完善仓库 Wiki 工作台"], [role="tab"]',
+        );
+        if (chatTab) fireEvent.click(chatTab);
+      }
+      const editor = await waitFor(() => {
+        const el = ui.container.querySelector(".composer .composer-editor[contenteditable]");
+        if (!el) throw new Error("composer not visible");
+        return el;
+      });
       fireEvent(editor, new CustomEvent("ramulus:set-value", { detail: "Verify **these** edits" }));
       fireEvent.click(ui.container.querySelector("[data-composer-add]")!);
       await waitFor(() => expect(document.querySelector('[data-attach-act="goal"]')).not.toBeNull());
@@ -93,6 +168,7 @@ describe("native goal controls", () => {
       expect(editor.querySelector(".is-command")).toBeNull();
       expect(ui.container.querySelector(".goal-preview")).toBeNull();
       expect(editor.closest(".composer")?.getAttribute("data-armed-command")).toBe("goal");
+      expect(editor.closest(".composer")?.getAttribute("data-goal-mode")).toBe("true");
       fireEvent.click(ui.container.querySelector(".goal-mode")!);
       await waitFor(() => expect(ui.container.querySelector(".goal-mode")).toBeNull());
       expect(editor.textContent).toBe("Verify **these** edits");
@@ -218,9 +294,80 @@ describe("native goal controls", () => {
   it("renders a verified read-only native goal without offering structured actions", () => {
     const ui = view("paused", false, true);
     expect(ui.getByText("Ship <img> safely")).toBeTruthy();
-    expect(ui.getByText("Paused")).toBeTruthy();
+    expect(ui.getByText("Paused goal")).toBeTruthy();
     expect(ui.getAllByRole("button")).toHaveLength(1);
     expect(ui.container.querySelector(".goal-actions")).toBeNull();
+  });
+
+  it("exposes only advertised native controls for goalState adapters (e.g. Grok/CodeBuddy/Pi)", () => {
+    const goal: NativeGoal = {
+      nativeId: "grok-1",
+      status: "active",
+      objective: "Keep CI green",
+      tokensUsed: 150,
+      tokenBudget: null,
+      timeUsedSeconds: 12,
+      controls: { edit: false, pause: true, resume: true, clear: true, budget: false, refresh: true },
+    };
+    const actions = { open: false, setOpen: vi.fn(), busy: false, editBudget: vi.fn(), run: vi.fn() };
+    const onOpenEditor = vi.fn();
+    const ui = render(
+      <I18nProvider i18n={createI18n("en")}>
+        <GoalDock goal={goal} actions={actions} disabled={false} readOnly onOpenEditor={onOpenEditor} />
+      </I18nProvider>,
+    );
+    expect(ui.getByText("Pursuing goal")).toBeTruthy();
+    expect(ui.container.querySelector('[data-goal-action="pause"]')).not.toBeNull();
+    expect(ui.container.querySelector('[data-goal-action="clear"]')).not.toBeNull();
+    expect(ui.container.querySelector('[data-goal-action="expand"]')?.getAttribute("aria-label")).toBe("Inspect goal");
+    fireEvent.click(ui.container.querySelector('[data-goal-action="pause"]')!);
+    expect(actions.run).toHaveBeenCalledWith({ kind: "pause" });
+    fireEvent.click(ui.container.querySelector('[data-goal-action="expand"]')!);
+    expect(onOpenEditor).toHaveBeenCalledOnce();
+  });
+
+  it("auto-dismisses the composer shelf when completed and renders an inline Goal achieved receipt", async () => {
+    const client = createFixtureClient({ script: false, latencyMs: 0 });
+    const snapshot = client.snapshot.bind(client);
+    client.snapshot = async (...args) => {
+      const data = await snapshot(...args);
+      return {
+        ...data,
+        executors: data.executors.map((e) =>
+          e.id === "codex" ? { ...e, capabilities: { ...e.capabilities, goals: true } } : e,
+        ),
+        agents: data.agents.map((a) =>
+          a.id === "a-theme"
+            ? {
+                ...a,
+                nativeRef: { executor: a.executor, nativeId: "native-a-theme" },
+                nativeGoal: {
+                  nativeId: "native-a-theme",
+                  status: "complete" as const,
+                  objective: "Verify theme contrast",
+                  tokensUsed: 640,
+                  tokenBudget: null,
+                  timeUsedSeconds: 7,
+                },
+              }
+            : a,
+        ),
+      };
+    };
+    const store = createHostStore(client, { reconnectDelayMs: 25 });
+    try {
+      const ui = render(<Workbench store={store} platform={webPlatform()} storageKey={null} synthetic />);
+      fireEvent.click(await ui.findByRole("treeitem", { name: /复核主题预设对比度/ }, { timeout: 5000 }));
+      await waitFor(() => expect(ui.container.querySelector(".goal-achieved-receipt")).not.toBeNull(), {
+        timeout: 5000,
+      });
+      // Shelf auto-dismisses on completion.
+      expect(ui.container.querySelector(".goal-dock")).toBeNull();
+      expect(ui.container.querySelector(".goal-achieved-receipt")?.textContent).toContain("7");
+    } finally {
+      store.stop();
+      client.dispose();
+    }
   });
 
   function view(status: NativeGoal["status"], disabled = false, readOnly = false) {

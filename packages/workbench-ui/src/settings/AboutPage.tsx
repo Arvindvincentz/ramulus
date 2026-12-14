@@ -178,22 +178,24 @@ export function AboutPage({
   const openChangelog = () => {
     api.overlays.dialog(
       (close) => (
-        <WizardStep stepKey="changelog">
-          <WizardHead title={t("about.changelogDialogTitle")} sub={`v${version}`} />
-          <ul className="about-changelog-list">
-            {hosted ? (
-              hosted.notes.map((note) => <li key={note.en}>{note[locale.startsWith("zh") ? "zh-CN" : "en"]}</li>)
-            ) : (
-              <>
-                <li>{t("about.changelogItem1")}</li>
-                <li>{t("about.changelogItem2")}</li>
-                <li>{t("about.changelogItem4")}</li>
-              </>
-            )}
-          </ul>
-          <ReleaseNotes hosted={hosted} />
+        <div className="wiz-form">
+          <WizardStep stepKey="changelog">
+            <WizardHead title={t("about.changelogDialogTitle")} sub={`v${version}`} />
+            <ul className="about-changelog-list">
+              {hosted ? (
+                hosted.notes.map((note) => <li key={note.en}>{note[locale.startsWith("zh") ? "zh-CN" : "en"]}</li>)
+              ) : (
+                <>
+                  <li>{t("about.changelogItem1")}</li>
+                  <li>{t("about.changelogItem2")}</li>
+                  <li>{t("about.changelogItem4")}</li>
+                </>
+              )}
+            </ul>
+            <ReleaseNotes hosted={hosted} />
+          </WizardStep>
           <WizardFooter primaryLabel={t("wizard.done")} primaryType="button" onPrimary={close} />
-        </WizardStep>
+        </div>
       ),
       { title: t("about.changelogTitle"), cls: "wiz" },
     );

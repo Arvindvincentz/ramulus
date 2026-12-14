@@ -70,19 +70,25 @@ export interface UseCompanionCapsuleMotionOptions {
   forceExpanded: boolean;
   /** Reset engagement back to the resting capsule whenever this key changes (e.g. switching Companions). */
   resetKey?: string | undefined;
+  /** Fired once whenever the resting capsule transitions into its expanded state via user engagement. */
+  onExpand?: (() => void) | undefined;
 }
 
 export function useCompanionCapsuleMotion(
   boxRef: RefObject<HTMLDivElement | null>,
-  { enabled, forceExpanded, resetKey }: UseCompanionCapsuleMotionOptions,
+  { enabled, forceExpanded, resetKey, onExpand }: UseCompanionCapsuleMotionOptions,
 ): { expanded: boolean } {
   const [engaged, setEngaged] = useState(false);
   const expanded = !enabled || forceExpanded || engaged;
 
+  const engagedRef = useRef(engaged);
+  engagedRef.current = engaged;
   const expandedRef = useRef(expanded);
   expandedRef.current = expanded;
   const forceExpandedRef = useRef(forceExpanded);
   forceExpandedRef.current = forceExpanded;
+  const onExpandRef = useRef(onExpand);
+  onExpandRef.current = onExpand;
 
   const prevExpandedRef = useRef(expanded);
   const prevResetKeyRef = useRef(resetKey);
@@ -97,6 +103,7 @@ export function useCompanionCapsuleMotion(
     if (prevResetKeyRef.current === resetKey) return;
     prevResetKeyRef.current = resetKey;
     pendingSnapshotRef.current = null;
+    engagedRef.current = false;
     setEngaged(false);
   }, [resetKey]);
 
@@ -104,6 +111,7 @@ export function useCompanionCapsuleMotion(
   useLayoutEffect(() => {
     const composer = boxRef.current;
     if (!enabled || !composer) {
+      engagedRef.current = false;
       setEngaged(false);
       return;
     }
@@ -125,16 +133,17 @@ export function useCompanionCapsuleMotion(
     };
 
     const setNextEngaged = (next: boolean) => {
-      setEngaged((prev) => {
-        if (prev === next) return prev;
-        // Only capture before-state when the overall `expanded` state is actually going to flip.
-        const currentExpanded = forceExpandedRef.current || prev;
-        const nextExpanded = forceExpandedRef.current || next;
-        if (currentExpanded !== nextExpanded) {
-          captureBeforeFlip(nextExpanded);
-        }
-        return next;
-      });
+      if (next === engagedRef.current) return;
+      const wasExpanded = forceExpandedRef.current || engagedRef.current;
+      engagedRef.current = next;
+      const nextExpanded = forceExpandedRef.current || next;
+      if (wasExpanded !== nextExpanded) {
+        captureBeforeFlip(nextExpanded);
+      }
+      setEngaged(next);
+      if (nextExpanded && !wasExpanded) {
+        onExpandRef.current?.();
+      }
     };
 
     let blurFrame = 0;
@@ -340,7 +349,11 @@ export function useCompanionCapsuleMotion(
       }
     }
     const growthPx = Math.abs(to.surface.height - from.surface.height) / zoom;
-    const pinned = Boolean(scroller && scroller.scrollHeight - scroller.clientHeight - scroller.scrollTop <= 24);
+    const pinned = Boolean(
+      scroller &&
+        (scroller.dataset.pin === "latest" ||
+          (!scroller.dataset.pin && scroller.scrollHeight - scroller.clientHeight - scroller.scrollTop <= 24)),
+    );
     const scrollTopBefore = scroller?.scrollTop ?? 0;
     const gap =
       expanded && pinned && scrollInner && scroller

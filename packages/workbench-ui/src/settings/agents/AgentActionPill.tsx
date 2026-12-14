@@ -223,6 +223,7 @@ export function AgentActionPill({
         type="button"
         className="ag-pill"
         data-state="working"
+        data-progress={pct !== null ? String(Math.round(pct)) : "indeterminate"}
         aria-label={cancel ? t("agentSoftware.cancel", { name: executor.name }) : tip}
         data-tip={tip}
         disabled={!cancel}

@@ -29,7 +29,7 @@ tracing = { workspace = true }
 async-trait = "0.1"
 serde_yaml_ng = "0.10"
 regex = { version = "1", optional = true }
-regorus = { version = "0.10.1", optional = true }
+regorus = { version = "0.15.0", optional = true }
 # Used by the shared `image_utils` module — pure PNG/JPEG/resize/crosshair
 # helpers extracted from `platform-{macos,windows,linux}/src/capture.rs` so
 # all three platforms call the same code path.
@@ -42,7 +42,7 @@ zune-core = { workspace = true }
 # Same versions ramulus-computer-macos already depends on, to avoid duplicate
 # crate versions in the workspace graph. No TLS features: the endpoint
 # contract is loopback ws:// only.
-tokio-tungstenite = "0.24"
+tokio-tungstenite = "0.30"
 futures-util = "0.3"
 uuid = { workspace = true }
 base64 = { workspace = true }

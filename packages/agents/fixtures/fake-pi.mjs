@@ -344,8 +344,42 @@ onFrames((frame) => {
         } else if (frame.message === "/goal clear") {
           appendGoal(null);
         } else if (frame.message === "/goal pause") {
-          appendGoal({ ...entries.at(-1).data.goal, status: "paused" });
-          settle("stop");
+          appendGoal({ ...entries.at(-1).data.goal, status: "paused", updatedAt: 3 });
+          if (streaming) settle("stop");
+        } else if (frame.message === "/goal resume") {
+          const prev = entries.at(-1)?.data?.goal;
+          if (prev) appendGoal({ ...prev, status: "active", updatedAt: 4 });
+          streaming = true;
+          send({ type: "agent_start" });
+          setTimeout(() => {
+            send({ type: "message_start", message: { role: "assistant", content: [] } });
+            send({ type: "message_update", usage: {}, assistantMessageEvent: { type: "text_start", contentIndex: 0 } });
+            send({
+              type: "message_update",
+              usage: {},
+              assistantMessageEvent: { type: "text_delta", contentIndex: 0, delta: "Resumed." },
+            });
+            send({
+              type: "message_update",
+              usage: {},
+              assistantMessageEvent: { type: "text_end", contentIndex: 0, content: "Resumed." },
+            });
+            settle("stop");
+          }, 10);
+        } else if (frame.message.startsWith("/goal edit ")) {
+          const prev = entries.at(-1)?.data?.goal;
+          const rest = frame.message.slice("/goal edit ".length).trim();
+          const tokMatch = /^--tokens\s+(\d+)\s*([\s\S]*)$/.exec(rest);
+          const nextBudget = tokMatch ? Number(tokMatch[1]) : (prev?.tokenBudget ?? null);
+          const nextText = (tokMatch ? tokMatch[2] : rest).trim() || prev?.text || "Fix Case";
+          if (prev) {
+            appendGoal({
+              ...prev,
+              text: nextText,
+              tokenBudget: nextBudget,
+              updatedAt: 5,
+            });
+          }
         } else {
           appendGoal({
             id: "g",

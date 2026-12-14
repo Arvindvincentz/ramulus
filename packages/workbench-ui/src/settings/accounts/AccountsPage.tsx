@@ -2427,14 +2427,14 @@ function AddCredentialWizardBody({
             </button>
           </div>
         ) : null}
-        <WizardFooter
-          onCancel={close}
-          primaryType="button"
-          primaryLabel={t("common.save")}
-          primaryDisabled={busy || !canSubmit}
-          onPrimary={() => void submit(false)}
-        />
       </WizardStep>
+      <WizardFooter
+        onCancel={close}
+        primaryType="button"
+        primaryLabel={t("common.save")}
+        primaryDisabled={busy || !canSubmit}
+        onPrimary={() => void submit(false)}
+      />
     </div>
   );
 }
@@ -2616,14 +2616,14 @@ function EditCredentialDialogBody({
             <span>{error}</span>
           </div>
         ) : null}
-        <WizardFooter
-          onCancel={close}
-          primaryType="button"
-          primaryLabel={t("common.save")}
-          primaryDisabled={busy || !label.trim()}
-          onPrimary={() => void submit()}
-        />
       </WizardStep>
+      <WizardFooter
+        onCancel={close}
+        primaryType="button"
+        primaryLabel={t("common.save")}
+        primaryDisabled={busy || !label.trim()}
+        onPrimary={() => void submit()}
+      />
     </div>
   );
 }
@@ -2782,19 +2782,19 @@ function AddProfileWizardBody({
             </div>
           ) : null;
         })()}
-        <WizardFooter
-          onCancel={close}
-          primaryType="button"
-          primaryLabel={t("accounts.profileCreateAndLogin")}
-          primaryDisabled={
-            busy ||
-            !name.trim() ||
-            (mode === "external" && !directory.trim()) ||
-            executors.find((e) => rawExecId(e.id) === executor)?.auth?.supportsIsolatedProfiles === false
-          }
-          onPrimary={() => void submit()}
-        />
       </WizardStep>
+      <WizardFooter
+        onCancel={close}
+        primaryType="button"
+        primaryLabel={t("accounts.profileCreateAndLogin")}
+        primaryDisabled={
+          busy ||
+          !name.trim() ||
+          (mode === "external" && !directory.trim()) ||
+          executors.find((e) => rawExecId(e.id) === executor)?.auth?.supportsIsolatedProfiles === false
+        }
+        onPrimary={() => void submit()}
+      />
     </div>
   );
 }

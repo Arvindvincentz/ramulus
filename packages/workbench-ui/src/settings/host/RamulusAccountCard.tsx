@@ -1476,7 +1476,11 @@ export function CloudHostFleetBanner({ onPaired }: { onPaired?: ((hostId: string
 
   if (!user) {
     return (
-      <section className="rm-fleet-banner" aria-label={t("cloudAccount.title")} data-ramulus-cloud-fleet="signed-out">
+      <section
+        className="rm-fleet-banner is-signed-out"
+        aria-label={t("cloudAccount.title")}
+        data-ramulus-cloud-fleet="signed-out"
+      >
         <div className="rm-fleet-banner-lead">
           <span className="rm-acct-avatar is-sm" aria-hidden="true">
             <Icon name="user" cls="sm" />
@@ -1582,9 +1586,7 @@ export function CloudHostFleetBanner({ onPaired }: { onPaired?: ((hostId: string
       {localNeedsRemoteRoute ? (
         <div className="rm-fleet-reach-tip" role="status">
           <div className="rm-acct-copy">
-            <strong className="rm-acct-title" style={{ fontSize: 13 }}>
-              {t("cloudAccount.noRoutesBannerTitle")}
-            </strong>
+            <strong className="rm-acct-title rm-fleet-reach-title">{t("cloudAccount.noRoutesBannerTitle")}</strong>
             <p className="rm-acct-sub">{t("cloudAccount.noRoutesBannerSub")}</p>
           </div>
           {api.host.client.provisionRelay ? (

@@ -31,7 +31,7 @@ export function formatTransferStats(status: AgentSoftwareStatus): string | null 
   const parts: string[] = [];
   const dl = typeof status.downloadedBytes === "number" && status.downloadedBytes >= 0 ? status.downloadedBytes : null;
   const total = typeof status.totalBytes === "number" && status.totalBytes > 0 ? status.totalBytes : null;
-  if (dl !== null && total !== null) {
+  if (dl !== null && total !== null && dl <= total) {
     parts.push(formatTransferPair(dl, total));
   } else if (dl !== null && dl > 0) {
     parts.push(formatTransferBytes(dl));
@@ -45,41 +45,22 @@ export function formatTransferStats(status: AgentSoftwareStatus): string | null 
   return parts.length > 0 ? parts.join(" · ") : null;
 }
 
-export function AgentTransferProgress({ status, compact = false }: { status: AgentSoftwareStatus; compact?: boolean }) {
+/** Compact single-line live status readout shown inline under the Agent title while the App Store pill displays progress. */
+export function AgentTransferInline({ status }: { status: AgentSoftwareStatus }) {
   const t = useT();
-  if (status.phase === "idle" || status.operation === "check") return null;
-  if (!softwareBusy(status) && status.phase !== "queued_until_idle") return null;
-
+  if (status.phase === "idle") return null;
   const label = status.stepLabel ?? t(`agentSoftware.phase.${status.phase}`);
   const stats = formatTransferStats(status);
-  const pct =
-    typeof status.progress === "number"
-      ? Math.max(0, Math.min(100, Math.round(status.progress)))
-      : status.phase === "queued_until_idle"
-        ? 0
-        : null;
-
   return (
-    <div className={`ag-xfer${compact ? " is-compact" : ""}`} role="status" aria-live="polite">
-      <div className="ag-xfer-head">
-        <span className="ag-xfer-label">{label}</span>
-        {stats ? <span className="ag-xfer-stats num">{stats}</span> : null}
-      </div>
-      <div
-        className="ag-xfer-bar"
-        role="progressbar"
-        aria-label={label}
-        aria-valuemin={0}
-        aria-valuemax={100}
-        aria-valuenow={pct ?? undefined}
-        aria-valuetext={stats ? `${label} · ${stats}` : label}
-      >
-        <div
-          className={`ag-xfer-fill${pct === null ? " is-indet" : ""}`}
-          style={pct !== null ? { width: `${Math.max(pct > 0 ? 3 : 0, pct)}%` } : undefined}
-        />
-      </div>
-    </div>
+    <span className="ag-row-xfer">
+      <span className="ag-row-xfer-label">{label}</span>
+      {stats ? (
+        <>
+          {" · "}
+          <span className="ag-row-xfer-stats num">{stats}</span>
+        </>
+      ) : null}
+    </span>
   );
 }
 
@@ -136,6 +117,7 @@ export function AgentSoftwareMeta({
     status.phase !== "idle" &&
     !softwareBusy(status) &&
     status.phase !== "queued_until_idle" &&
+    !(status.phase === "failed" && status.error) &&
     (status.operation !== "check" || status.phase !== "complete")
   ) {
     parts.push({ key: "phase", node: status.stepLabel ?? t(`agentSoftware.phase.${status.phase}`) });

@@ -667,3 +667,103 @@ it("runs checkAll with concurrency 8 and updateAll with concurrency 4 while seri
   expect(peakUpdates).toBe(4);
   expect(peakHomebrew).toBe(1);
 });
+
+it("automatically falls back across install strategies when primary fails without escalating to unconfirmed remote scripts", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "ramulus-sw-fallback-"));
+  disposers.push(() => rm(dir, { force: true, recursive: true }));
+  const binDir = join(dir, "bin");
+  await mkdir(binDir, { recursive: true });
+  await writeFile(join(binDir, "brew"), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
+  await writeFile(join(binDir, "npm"), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
+  await writeFile(join(binDir, "bash"), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
+
+  const currentEnv: NodeJS.ProcessEnv = { PATH: binDir, HOME: dir };
+  const attempts: string[] = [];
+  const nativeInstall = vi.fn<AgentSoftwareTools["nativeInstall"]>(async (executor, strategy) => {
+    attempts.push(`${executor}:${strategy}`);
+    if (strategy === "homebrew") {
+      throw new Error("Homebrew formula unavailable");
+    }
+    if (strategy === "npm_global") {
+      const target = join(binDir, executor === "codex" ? "codex" : "claude");
+      await writeFile(target, "#!/bin/sh\necho 1.2.3\n", { mode: 0o755 });
+    }
+  });
+
+  const sw = new AgentSoftware(
+    join(dir, "executors"),
+    {
+      env: { PATH: "", HOME: dir },
+      getEnv: () => currentEnv,
+      tools: { supported: () => true, nativeInstall },
+    },
+    () => null,
+    () => {},
+  );
+  try {
+    // 1. Codex (homebrew -> npm_global -> ramulus_managed): brew fails -> auto-falls back to npm_global and succeeds
+    await sw.request("codex", { action: "install" });
+    await vi.waitFor(
+      async () => {
+        const s = await sw.status("codex");
+        expect(s?.phase).toBe("complete");
+        expect(s?.installedVersion).toBe("1.2.3");
+      },
+      { timeout: 5_000 },
+    );
+    expect(attempts).toEqual(["codex:homebrew", "codex:npm_global"]);
+
+    // 2. Explicit pinned strategy does NOT jump to another strategy on failure
+    attempts.length = 0;
+    const pinnedDir = join(dir, "pinned");
+    await mkdir(pinnedDir, { recursive: true });
+    const failingInstall = vi.fn<AgentSoftwareTools["nativeInstall"]>(async (executor, strategy) => {
+      attempts.push(`${executor}:${strategy}`);
+      throw new Error("brew failed");
+    });
+    const swPinned = new AgentSoftware(
+      join(pinnedDir, "executors"),
+      {
+        env: currentEnv,
+        tools: { supported: () => false, nativeInstall: failingInstall },
+      },
+      () => null,
+      () => {},
+    );
+    try {
+      await swPinned.request("copilot", { action: "install", strategy: "homebrew" });
+      await vi.waitFor(async () => expect((await swPinned.status("copilot"))?.phase).toBe("failed"), {
+        timeout: 5_000,
+      });
+      expect(attempts).toEqual(["copilot:homebrew"]);
+    } finally {
+      await swPinned.close();
+    }
+
+    // 3. Goose (homebrew -> native_default with usesRemoteScript): when homebrew fails without confirmation,
+    // must NOT silently escalate to unconfirmed remote vendor script!
+    attempts.length = 0;
+    const gooseInstall = vi.fn<AgentSoftwareTools["nativeInstall"]>(async (executor, strategy) => {
+      attempts.push(`${executor}:${strategy}`);
+      throw new Error("brew failed");
+    });
+    const swGoose = new AgentSoftware(
+      join(dir, "goose-executors"),
+      {
+        env: currentEnv,
+        tools: { supported: () => false, nativeInstall: gooseInstall },
+      },
+      () => null,
+      () => {},
+    );
+    try {
+      await swGoose.request("goose", { action: "install" });
+      await vi.waitFor(async () => expect((await swGoose.status("goose"))?.phase).toBe("failed"), { timeout: 5_000 });
+      expect(attempts).toEqual(["goose:homebrew"]);
+    } finally {
+      await swGoose.close();
+    }
+  } finally {
+    await sw.close();
+  }
+});

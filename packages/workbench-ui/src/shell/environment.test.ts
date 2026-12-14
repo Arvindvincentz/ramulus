@@ -1,10 +1,13 @@
-import { describe, expect, it } from "vitest";
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
+import { describe, expect, it, vi } from "vitest";
 import { generateWorkbenchBootScript } from "../theme-chrome.ts";
 import {
   applyThemeAttributes,
   PALETTE_CHROME_COLORS,
   popSystemChromeOverride,
   pushSystemChromeOverride,
+  syncSystemChromeColor,
 } from "../theme-transition.ts";
 import { computeSeats, resolveDisplayScale, resolveFormTier } from "./context.ts";
 import {
@@ -348,5 +351,145 @@ describe("three-axis DeviceEnvironment, SafeArea, ThemeColor and KeyboardControl
       Object.defineProperty(window, "innerWidth", { configurable: true, writable: true, value: prevW });
       Object.defineProperty(window, "innerHeight", { configurable: true, writable: true, value: prevH });
     }
+  });
+
+  it("synchronizes dual-media theme-color, color-scheme, root canvas override, and forced re-flush for cross-polarity OS/app themes", () => {
+    const root = document.documentElement;
+    const prevTier = root.dataset.tier;
+    const prevW = window.innerWidth;
+    const prevH = window.innerHeight;
+    for (const el of Array.from(document.querySelectorAll('meta[name="theme-color"], meta[name="color-scheme"]'))) {
+      el.remove();
+    }
+    try {
+      // Even before Shell writes data-tier, mobile viewport size infers surface (not sidebar)
+      delete root.dataset.tier;
+      Object.defineProperty(window, "innerWidth", { configurable: true, writable: true, value: 390 });
+      Object.defineProperty(window, "innerHeight", { configurable: true, writable: true, value: 844 });
+
+      applyThemeAttributes(root, "neutral", "dark");
+      const darkMetas = Array.from(document.querySelectorAll<HTMLMetaElement>('meta[name="theme-color"]'));
+      expect(darkMetas.map((m) => [m.getAttribute("media") ?? "", m.content])).toEqual([
+        ["(prefers-color-scheme: light)", PALETTE_CHROME_COLORS.neutral.dark.surface],
+        ["(prefers-color-scheme: dark)", PALETTE_CHROME_COLORS.neutral.dark.surface],
+        ["", PALETTE_CHROME_COLORS.neutral.dark.surface],
+      ]);
+      expect(document.querySelector<HTMLMetaElement>('meta[name="color-scheme"]')?.content).toBe("dark");
+      expect(root.style.colorScheme).toBe("dark");
+      expect(root.style.getPropertyValue("--chrome-canvas-bg")).toBe("");
+
+      // Switching to Light Mode on a Dark OS emits "only light" to block UA forced dark inversion
+      root.dataset.tier = "mobile";
+      applyThemeAttributes(root, "paper", "light");
+      const lightMetas = Array.from(document.querySelectorAll<HTMLMetaElement>('meta[name="theme-color"]'));
+      expect(lightMetas.map((m) => [m.getAttribute("media") ?? "", m.content])).toEqual([
+        ["(prefers-color-scheme: light)", PALETTE_CHROME_COLORS.paper.light.surface],
+        ["(prefers-color-scheme: dark)", PALETTE_CHROME_COLORS.paper.light.surface],
+        ["", PALETTE_CHROME_COLORS.paper.light.surface],
+      ]);
+      expect(document.querySelector<HTMLMetaElement>('meta[name="color-scheme"]')?.content).toBe("only light");
+      expect(root.style.colorScheme).toBe("only light");
+
+      // Forced re-flush (OS polarity flip / background resume) re-inserts the meta nodes cleanly without duplicates
+      const appendSpy = vi.spyOn(document.head, "appendChild");
+      syncSystemChromeColor(root, "paper", "light", null, { force: true });
+      expect(appendSpy).toHaveBeenCalledTimes(3);
+      expect(document.querySelectorAll('meta[name="theme-color"]')).toHaveLength(3);
+      appendSpy.mockRestore();
+
+      // Immersive dark override paints --chrome-canvas-bg + dark color-scheme and restores cleanly on pop
+      pushSystemChromeOverride({ id: "cross-polarity-immersive", appearance: "dark", statusBarColor: "#0c0e0d" });
+      expect(root.style.getPropertyValue("--chrome-canvas-bg")).toBe("#0c0e0d");
+      expect(document.querySelector<HTMLMetaElement>('meta[name="color-scheme"]')?.content).toBe("dark");
+      expect(
+        Array.from(document.querySelectorAll<HTMLMetaElement>('meta[name="theme-color"]')).every(
+          (m) => m.content === "#0c0e0d",
+        ),
+      ).toBe(true);
+      popSystemChromeOverride("cross-polarity-immersive");
+      expect(root.style.getPropertyValue("--chrome-canvas-bg")).toBe("");
+      expect(document.querySelector<HTMLMetaElement>('meta[name="color-scheme"]')?.content).toBe("only light");
+      expect(
+        Array.from(document.querySelectorAll<HTMLMetaElement>('meta[name="theme-color"]')).every(
+          (m) => m.content === PALETTE_CHROME_COLORS.paper.light.surface,
+        ),
+      ).toBe(true);
+    } finally {
+      if (prevTier) root.dataset.tier = prevTier;
+      else delete root.dataset.tier;
+      Object.defineProperty(window, "innerWidth", { configurable: true, writable: true, value: prevW });
+      Object.defineProperty(window, "innerHeight", { configurable: true, writable: true, value: prevH });
+    }
+  });
+
+  it("updates all media-qualified theme-color tags, color-scheme, and prefers remote prefs on cold boot", () => {
+    const prevW = window.innerWidth;
+    const prevH = window.innerHeight;
+    const prevLocal = localStorage.getItem("ramulus.workbench.v1");
+    const prevRemote = localStorage.getItem("ramulus.workbench.remote.v1");
+    for (const el of Array.from(
+      document.querySelectorAll('meta[name="theme-color"], meta[name="color-scheme"], meta[name="ramulus-web-mode"]'),
+    )) {
+      el.remove();
+    }
+    const csMeta = document.createElement("meta");
+    csMeta.name = "color-scheme";
+    csMeta.content = "light dark";
+    const lightTc = document.createElement("meta");
+    lightTc.name = "theme-color";
+    lightTc.setAttribute("media", "(prefers-color-scheme: light)");
+    lightTc.content = "#ffffff";
+    const darkTc = document.createElement("meta");
+    darkTc.name = "theme-color";
+    darkTc.setAttribute("media", "(prefers-color-scheme: dark)");
+    darkTc.content = "#18191e";
+    const remoteMeta = document.createElement("meta");
+    remoteMeta.name = "ramulus-web-mode";
+    remoteMeta.content = "remote";
+    document.head.append(csMeta, lightTc, darkTc, remoteMeta);
+
+    const script = generateWorkbenchBootScript();
+    try {
+      Object.defineProperty(window, "innerWidth", { configurable: true, writable: true, value: 390 });
+      Object.defineProperty(window, "innerHeight", { configurable: true, writable: true, value: 844 });
+      localStorage.setItem(
+        "ramulus.workbench.v1",
+        JSON.stringify({ state: { prefs: { theme: "neutral", appearance: "light" } } }),
+      );
+      localStorage.setItem(
+        "ramulus.workbench.remote.v1",
+        JSON.stringify({ state: { prefs: { theme: "slate", appearance: "dark" } } }),
+      );
+
+      new Function(script)();
+      expect(lightTc.content).toBe(PALETTE_CHROME_COLORS.slate.dark.surface);
+      expect(darkTc.content).toBe(PALETTE_CHROME_COLORS.slate.dark.surface);
+      expect(csMeta.content).toBe("dark");
+      expect(document.documentElement.style.colorScheme).toBe("dark");
+    } finally {
+      remoteMeta.remove();
+      if (prevLocal === null) localStorage.removeItem("ramulus.workbench.v1");
+      else localStorage.setItem("ramulus.workbench.v1", prevLocal);
+      if (prevRemote === null) localStorage.removeItem("ramulus.workbench.remote.v1");
+      else localStorage.setItem("ramulus.workbench.remote.v1", prevRemote);
+      Object.defineProperty(window, "innerWidth", { configurable: true, writable: true, value: prevW });
+      Object.defineProperty(window, "innerHeight", { configurable: true, writable: true, value: prevH });
+    }
+  });
+
+  it("keeps an explicit opaque root html background-color in CSS while preserving native translucency transparency", () => {
+    const baseCss = readFileSync(resolve(import.meta.dirname, "../styles/base.css"), "utf8");
+    const workbenchCss = readFileSync(resolve(import.meta.dirname, "../styles/workbench.css"), "utf8");
+    const palettesCss = readFileSync(resolve(import.meta.dirname, "../styles/palettes.css"), "utf8");
+    expect(baseCss).toMatch(
+      /html\s*\{[^}]*background-color:\s*var\(--chrome-canvas-bg,\s*var\(--sidebar\)\);[^}]*background-image:\s*var\(--wallpaper\);/s,
+    );
+    expect(baseCss).toMatch(
+      /html\[data-tier="mobile"\]\s*\{[^}]*background-color:\s*var\(--chrome-canvas-bg,\s*var\(--surface\)\);/s,
+    );
+    expect(baseCss).toMatch(/html\[data-native-translucency\]\s*\{[^}]*background-color:\s*transparent;/s);
+    expect(workbenchCss).not.toMatch(/html\s*\{[^}]*background:\s*var\(--wallpaper\)/s);
+    expect(palettesCss).toContain("color-scheme: only light;");
+    expect(palettesCss).not.toMatch(/color-scheme:\s*light;/);
   });
 });

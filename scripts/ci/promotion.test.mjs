@@ -118,7 +118,7 @@ test("unified release workflows enforce Draft -> Publish OIDC flow, SLSA attesta
   assert.match(release, /if: matrix\.target == 'darwin-arm64'\s+uses: dtolnay\/rust-toolchain@stable/);
   assert.match(release, /MACOSX_DEPLOYMENT_TARGET: \$\{\{ matrix\.target == 'darwin-arm64' && '13\.0' \|\| '' \}\}/);
   assert.match(release, /overwrite: true/);
-  assert.match(release, /actions\/attest-build-provenance@v2/);
+  assert.match(release, /actions\/attest-build-provenance@v4/);
   assert.match(release, /subject-path: \$\{\{ steps\.assemble\.outputs\.subjects \}\}/);
   assert.match(release, /--draft/);
   assert.match(

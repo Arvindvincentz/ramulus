@@ -70,6 +70,7 @@ export function CompanionTalkView({ companionRef }: CompanionTalkViewProps) {
   const searchInputRef = useRef<HTMLInputElement>(null);
   const dragDepthRef = useRef(0);
   const dropIngestRef = useRef<((files: FileList | readonly File[]) => void) | null>(null);
+  const jumpToLatestRef = useRef<(() => void) | null>(null);
 
   const { allCompanions, primaryCompanion } = useCompanionsDirectory();
   const summaryState = useCompanionSummary(companionRef);
@@ -247,6 +248,12 @@ export function CompanionTalkView({ companionRef }: CompanionTalkViewProps) {
 
   const registerDropIngest = useCallback((fn: ((files: FileList | readonly File[]) => void) | null) => {
     dropIngestRef.current = fn;
+  }, []);
+  const registerJumpToLatest = useCallback((fn: (() => void) | null) => {
+    jumpToLatestRef.current = fn;
+  }, []);
+  const handleCompactExpand = useCallback(() => {
+    jumpToLatestRef.current?.();
   }, []);
 
   const handleStageDragEnter = useCallback((e: DragEvent<HTMLDivElement>) => {
@@ -677,6 +684,7 @@ export function CompanionTalkView({ companionRef }: CompanionTalkViewProps) {
           searchMatchIds={searchMatches}
           activeSearchMsgId={activeSearchMsgId}
           stageHandlesBackdrop
+          onRegisterJumpToLatest={registerJumpToLatest}
         />
       </div>
 
@@ -705,6 +713,7 @@ export function CompanionTalkView({ companionRef }: CompanionTalkViewProps) {
         stageContext={stageContext}
         onDismissStageContext={siblingSplitTabKey ? () => setDismissedStageTabKey(siblingSplitTabKey) : undefined}
         onRegisterDropIngest={registerDropIngest}
+        onCompactExpand={handleCompactExpand}
         onSend={handleSend}
       />
 

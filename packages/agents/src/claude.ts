@@ -475,8 +475,12 @@ async function probeClaudeLogin(
   const hasSettingsOrEnvCred = Boolean(
     env.ANTHROPIC_API_KEY?.trim() ||
       env.ANTHROPIC_AUTH_TOKEN?.trim() ||
+      env.CLAUDE_CODE_OAUTH_TOKEN?.trim() ||
       settingsGateway.hasApiKey ||
-      settingsGateway.hasAuthToken,
+      settingsGateway.hasAuthToken ||
+      settingsGateway.hasOAuthToken ||
+      settingsGateway.hasApiKeyHelper ||
+      settingsGateway.hasAuthHeader,
   );
 
   try {

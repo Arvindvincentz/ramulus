@@ -1956,10 +1956,9 @@
     padding: 6px 16px;
   }
   .dlg.is-mobile-sheet .dlg-f,
-  .dlg.is-mobile-sheet .dlg-b > form > .dlg-f,
+  .dlg.is-mobile-sheet .dlg-b .dlg-f,
   .dlg.is-mobile-sheet.wiz .dlg-f.wiz-f,
-  .dlg.is-mobile-sheet.wiz .dlg-b > form > .dlg-f.wiz-f,
-  .dlg.is-mobile-sheet.wiz .dlg-b > .wiz-form > .dlg-f.wiz-f {
+  .dlg.is-mobile-sheet.wiz .dlg-b .dlg-f.wiz-f {
     padding: 8px 16px max(10px, calc(var(--sab) - var(--sheet-float, 8px) + 6px));
   }
 }
@@ -2000,6 +1999,7 @@
 }
 
 .dlg.is-mobile-sheet .wiz-form,
+.dlg.is-mobile-sheet .wiz-shell,
 .dlg.is-mobile-sheet .dlg-b > form {
   display: flex;
   flex-direction: column;
@@ -2010,12 +2010,15 @@
 .dlg.is-mobile-sheet .wiz-body {
   padding-bottom: 12px;
 }
+.dlg.is-mobile-sheet .wiz-body:has(> .dlg-f.wiz-f) {
+  padding-bottom: 0;
+  flex: 1;
+}
 
 .dlg.is-mobile-sheet .dlg-f,
-.dlg.is-mobile-sheet .dlg-b > form > .dlg-f,
+.dlg.is-mobile-sheet .dlg-b .dlg-f,
 .dlg.is-mobile-sheet.wiz .dlg-f.wiz-f,
-.dlg.is-mobile-sheet.wiz .dlg-b > form > .dlg-f.wiz-f,
-.dlg.is-mobile-sheet.wiz .dlg-b > .wiz-form > .dlg-f.wiz-f {
+.dlg.is-mobile-sheet.wiz .dlg-b .dlg-f.wiz-f {
   position: sticky;
   bottom: 0;
   z-index: 2;
@@ -2024,16 +2027,24 @@
   margin-inline: calc(-1 * var(--dlg-sheet-px, 16px));
   margin-bottom: 0;
   padding: 10px var(--dlg-sheet-px, 16px) max(14px, calc(var(--sab) - var(--sheet-float, 10px) + 8px));
-  /* Avoid nested backdrop-filter inside .dlg (which already blurs via --glass-blur-sheet); keep sticky footer opaque. */
-  background: var(--raised);
+  /* Share .dlg.is-mobile-sheet's unified surface seamlessly; only apply backing while scrolled content sits behind the footer. */
+  background: transparent;
   border-top: 1px solid var(--hairline);
+  transition:
+    background var(--motion-feedback) var(--ease-standard),
+    box-shadow var(--motion-feedback) var(--ease-standard);
+}
+
+.dlg.is-mobile-sheet .dlg-b[data-scroll-more] .dlg-f,
+.dlg.is-mobile-sheet.wiz .dlg-b[data-scroll-more] .dlg-f.wiz-f {
+  background: var(--raised);
+  box-shadow: 0 -8px 20px -12px color-mix(in oklab, var(--text) 14%, transparent);
 }
 
 :root[data-kb-open="true"] .dlg.is-mobile-sheet .dlg-f,
-:root[data-kb-open="true"] .dlg.is-mobile-sheet .dlg-b > form > .dlg-f,
+:root[data-kb-open="true"] .dlg.is-mobile-sheet .dlg-b .dlg-f,
 :root[data-kb-open="true"] .dlg.is-mobile-sheet.wiz .dlg-f.wiz-f,
-:root[data-kb-open="true"] .dlg.is-mobile-sheet.wiz .dlg-b > form > .dlg-f.wiz-f,
-:root[data-kb-open="true"] .dlg.is-mobile-sheet.wiz .dlg-b > .wiz-form > .dlg-f.wiz-f {
+:root[data-kb-open="true"] .dlg.is-mobile-sheet.wiz .dlg-b .dlg-f.wiz-f {
   padding-bottom: 12px;
 }
 
@@ -2046,29 +2057,19 @@
 }
 
 :root[data-corner-fit="off"] .dlg.is-mobile-sheet .dlg-f,
-:root[data-corner-fit="off"] .dlg.is-mobile-sheet .dlg-b > form > .dlg-f,
+:root[data-corner-fit="off"] .dlg.is-mobile-sheet .dlg-b .dlg-f,
 :root[data-corner-fit="off"] .dlg.is-mobile-sheet.wiz .dlg-f.wiz-f,
-:root[data-corner-fit="off"] .dlg.is-mobile-sheet.wiz .dlg-b > form > .dlg-f.wiz-f,
-:root[data-corner-fit="off"] .dlg.is-mobile-sheet.wiz .dlg-b > .wiz-form > .dlg-f.wiz-f {
+:root[data-corner-fit="off"] .dlg.is-mobile-sheet.wiz .dlg-b .dlg-f.wiz-f {
   margin-inline: calc(-1 * var(--dlg-sheet-px, 16px) - var(--sal)) calc(-1 * var(--dlg-sheet-px, 16px) - var(--sar));
   padding: 10px calc(var(--dlg-sheet-px, 16px) + var(--sar)) calc(12px + var(--sab))
     calc(var(--dlg-sheet-px, 16px) + var(--sal));
 }
 
 :root[data-kb-open="true"][data-corner-fit="off"] .dlg.is-mobile-sheet .dlg-f,
-:root[data-kb-open="true"][data-corner-fit="off"] .dlg.is-mobile-sheet .dlg-b > form > .dlg-f,
+:root[data-kb-open="true"][data-corner-fit="off"] .dlg.is-mobile-sheet .dlg-b .dlg-f,
 :root[data-kb-open="true"][data-corner-fit="off"] .dlg.is-mobile-sheet.wiz .dlg-f.wiz-f,
-:root[data-kb-open="true"][data-corner-fit="off"] .dlg.is-mobile-sheet.wiz .dlg-b > form > .dlg-f.wiz-f,
-:root[data-kb-open="true"][data-corner-fit="off"] .dlg.is-mobile-sheet.wiz .dlg-b > .wiz-form > .dlg-f.wiz-f {
+:root[data-kb-open="true"][data-corner-fit="off"] .dlg.is-mobile-sheet.wiz .dlg-b .dlg-f.wiz-f {
   padding-bottom: 12px;
-}
-
-:root[data-glass="off"] .dlg.is-mobile-sheet .dlg-f,
-:root[data-glass="off"] .dlg.is-mobile-sheet .dlg-b > form > .dlg-f,
-:root[data-glass="off"] .dlg.is-mobile-sheet.wiz .dlg-f.wiz-f,
-:root[data-glass="off"] .dlg.is-mobile-sheet.wiz .dlg-b > form > .dlg-f.wiz-f,
-:root[data-glass="off"] .dlg.is-mobile-sheet.wiz .dlg-b > .wiz-form > .dlg-f.wiz-f {
-  background: var(--raised);
 }
 
 .dlg.is-mobile-sheet > .dlg-f {
@@ -2894,7 +2895,7 @@
 }
 
 :root[data-native-reduced-transparency="true"] .rsheet,
-:root[data-native-reduced-transparency="true"] .dlg.is-mobile-sheet .dlg-f,
+:root[data-native-reduced-transparency="true"] .dlg.is-mobile-sheet .dlg-b[data-scroll-more] .dlg-f,
 :root[data-native-reduced-transparency="true"] .ptr-indicator,
 :root[data-native-reduced-transparency="true"] .term-kb-bar {
   background: var(--raised);
@@ -2904,7 +2905,7 @@
 
 @media (prefers-reduced-transparency: reduce) {
   .rsheet,
-  .dlg.is-mobile-sheet .dlg-f,
+  .dlg.is-mobile-sheet .dlg-b[data-scroll-more] .dlg-f,
   .ptr-indicator,
   .term-kb-bar {
     background: var(--raised);

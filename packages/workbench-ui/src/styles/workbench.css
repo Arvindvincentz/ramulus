@@ -4,11 +4,8 @@
 .ramulus-root {
   height: 100%;
 }
-html {
-  background: var(--wallpaper);
-}
 :root:not([data-desk]):not([data-backdrop-active="true"]) {
-  --wallpaper: var(--sidebar);
+  --wallpaper: linear-gradient(var(--sidebar), var(--sidebar));
 }
 
 /* Default header spacing when the OS controls are outside the Workbench title bar. */
@@ -742,17 +739,13 @@ html {
   border-top: 1px solid color-mix(in oklab, var(--glass-divider) 65%, transparent);
 }
 .trigger-pop .mgroup.tp-group {
-  position: sticky;
-  top: -6px;
-  z-index: 2;
   padding: 6px 10px 4px;
-  margin: 0 -2px 2px;
+  margin: 0 0 2px;
   font-size: var(--text-micro);
   font-weight: var(--weight-medium);
   letter-spacing: 0.015em;
   color: var(--tertiary);
-  background: var(--raised);
-  border-radius: var(--radius-mark);
+  background: transparent;
 }
 .trigger-pop .tp-empty {
   display: flex;

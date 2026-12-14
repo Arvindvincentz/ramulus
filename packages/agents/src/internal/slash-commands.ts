@@ -270,10 +270,28 @@ export function parsePiCommands(rawCommands: unknown): ParsedPiCommands {
 
 // ACP advertises only a name, hint and description. Restrict shortcuts to known
 // grammars that the installed runtime actually advertises in this catalog.
-function acpGoalActions(executor: string, usage: string): SlashCommand["goalActions"] {
-  if (executor === "opencode" && usage.includes("[pause|resume|clear]")) return ["pause", "resume", "clear"];
-  if (executor === "codebuddy" && /\/goal clear\b/.test(usage)) return ["clear"];
-  if (executor === "goose" && /\/goal off\b/.test(usage)) return ["off"];
+function acpGoalActions(executor: string, name: string, usage: string): SlashCommand["goalActions"] {
+  if (executor === "opencode" && name === "goal" && usage.includes("[pause|resume|clear]")) {
+    return ["pause", "resume", "clear"];
+  }
+  if (executor === "codebuddy" && name === "goal") {
+    if (/\bpause\b/.test(usage) && /\bresume\b/.test(usage)) return ["pause", "resume", "clear"];
+    if (/\/goal clear\b/.test(usage)) return ["clear"];
+  }
+  if (executor === "grok" && name === "goal") {
+    if (/\bpause\b/.test(usage) && /\bresume\b/.test(usage) && /\bclear\b/.test(usage)) {
+      return ["status", "pause", "resume", "clear"];
+    }
+  }
+  if (executor === "devin" && name === "goal") {
+    if (/\bpause\b/.test(usage) || /\bresume\b/.test(usage) || /\bclear\b/.test(usage)) {
+      return ["pause", "resume", "clear"];
+    }
+  }
+  if (executor === "goose") {
+    if (name === "goal" && /\/goal off\b/.test(usage)) return ["off"];
+    if (name === "grind" && /\/grind off\b/.test(usage)) return ["off"];
+  }
   return undefined;
 }
 
@@ -347,8 +365,8 @@ export function parseAcpCommandsWithSkills(executorId: string, rawCommands: unkn
     seen.add(name);
 
     const goalActions =
-      source === "agent_builtin" && name === "goal"
-        ? acpGoalActions(executorId, `${description} ${argumentHint ?? ""}`)
+      source === "agent_builtin" && (name === "goal" || name === "grind")
+        ? acpGoalActions(executorId, name, `${description} ${argumentHint ?? ""}`)
         : undefined;
     commands.push({
       id: `${executorId}:${name}`,

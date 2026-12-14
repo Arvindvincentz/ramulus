@@ -3,10 +3,11 @@ import { delimiter } from "node:path";
 import type { ExecutorId, InstallProvenance, InstallStrategy } from "@ramulus/core";
 import { AgentVersion } from "@ramulus/core";
 import { findNpmAsync, npmRegistry } from "../distribution/npm.ts";
-import { agentDistributionSupported } from "../distribution.ts";
+import { agentDistributionSupported, supportedPlatform } from "../distribution.ts";
 import { parseVersion } from "../internal/probe.ts";
 import {
   BINARY_CACHE_TTL_MS,
+  collectExtraUserBinDirs,
   findExecutableOnPath,
   getBinaryCacheEpoch,
   readPathEnv,
@@ -21,6 +22,7 @@ export interface DetectedToolchains {
   bun: string | null;
   yarn: string | null;
   bash: string | null;
+  managedSupported?: boolean;
 }
 
 const MAX_TOOLCHAIN_CACHE_ENTRIES = 64;
@@ -31,7 +33,17 @@ export async function detectToolchains(env: NodeJS.ProcessEnv): Promise<Detected
   const epoch = getBinaryCacheEpoch();
   const pathEnv = readPathEnv(env);
   const pathext = process.platform === "win32" ? (env.PATHEXT ?? "") : "";
-  const key = `${pathEnv}\0${pathext}`;
+  const extraDirs = collectExtraUserBinDirs(env);
+  const key = [
+    pathEnv,
+    pathext,
+    env.HOME ?? "",
+    env.USERPROFILE ?? "",
+    env.RAMULUS_BUNDLED_RUNTIMES_DIR ?? "",
+    env.PNPM_HOME ?? "",
+    env.BUN_INSTALL ?? "",
+    env.NPM_CONFIG_PREFIX ?? env.npm_config_prefix ?? "",
+  ].join("\0");
   const cached = toolchainCache.get(key);
   if (cached) {
     if (cached.epoch === epoch && Date.now() < cached.expiresAt) {
@@ -44,7 +56,9 @@ export async function detectToolchains(env: NodeJS.ProcessEnv): Promise<Detected
   const existing = toolchainInFlight.get(inflightKey);
   if (existing) return existing.then((result) => ({ ...result }));
 
-  const dirs = pathEnv.split(delimiter).filter(Boolean);
+  const pathDirs = pathEnv.split(delimiter).filter(Boolean);
+  const dirs = [...pathDirs, ...extraDirs];
+  const shellDirs = process.platform !== "win32" && pathEnv.trim() !== "" ? [...dirs, "/bin", "/usr/bin"] : dirs;
   const pending = Promise.all([
     findExecutableOnPath("brew", dirs, env),
     findExecutableOnPath("pnpm", dirs, env),
@@ -53,11 +67,19 @@ export async function detectToolchains(env: NodeJS.ProcessEnv): Promise<Detected
     findExecutableOnPath("yarn", dirs, env),
     process.platform === "win32"
       ? findExecutableOnPath("powershell", dirs, env).then((p) => p ?? findExecutableOnPath("pwsh", dirs, env))
-      : findExecutableOnPath("bash", dirs, env),
-    // Pre-warm async npm/bun cache so subsequent synchronous `resolveSoftwareCapabilities()` -> `findNpm()` never blocks.
+      : findExecutableOnPath("bash", shellDirs, env),
+    // Pre-warm async npm/bun cache with the caller's enriched env so `resolveSoftwareCapabilities()` matches runtime PATH.
     findNpmAsync(env).catch(() => undefined),
-  ]).then(([brew, pnpm, npm, bun, yarn, bash]) => {
-    const result: DetectedToolchains = { brew, pnpm, npm, bun, yarn, bash };
+  ]).then(([brew, pnpm, npm, bun, yarn, bash, managedTool]) => {
+    const result: DetectedToolchains = {
+      brew,
+      pnpm,
+      npm,
+      bun,
+      yarn,
+      bash,
+      managedSupported: Boolean(supportedPlatform() && managedTool),
+    };
     if (toolchainInFlight.get(inflightKey) === pending) toolchainInFlight.delete(inflightKey);
     if (epoch === getBinaryCacheEpoch()) {
       if (toolchainCache.size >= MAX_TOOLCHAIN_CACHE_ENTRIES) {
@@ -189,6 +211,7 @@ export function resolveSoftwareCapabilities(
     };
   }
 
+  const managedSupported = toolchains.managedSupported ?? agentDistributionSupported();
   const availableStrategies: InstallStrategy[] = [];
   for (const strategy of inst.preferredStrategies) {
     if (strategy === "native_default") {
@@ -204,7 +227,7 @@ export function resolveSoftwareCapabilities(
         availableStrategies.push(strategy);
       }
     } else if (strategy === "ramulus_managed") {
-      if (inst.managedNpmId && agentDistributionSupported()) {
+      if (inst.managedNpmId && managedSupported) {
         availableStrategies.push(strategy);
       }
     }
@@ -224,7 +247,7 @@ export function resolveSoftwareCapabilities(
   if (provenance) {
     switch (provenance.kind) {
       case "ramulus_managed":
-        canUpdate = Boolean(inst.managedNpmId && agentDistributionSupported());
+        canUpdate = Boolean(inst.managedNpmId && managedSupported);
         canRollback = hasManagedRollback;
         canUninstall = true;
         break;
@@ -290,12 +313,11 @@ function resolveRegistryBase(env: NodeJS.ProcessEnv): string {
   return npmRegistry;
 }
 
-async function fetchNpmLatestVersion(
+async function fetchNpmLatestFromRegistry(
+  base: string,
   packageName: string,
-  env: NodeJS.ProcessEnv,
   signal: AbortSignal,
 ): Promise<string | null> {
-  const base = resolveRegistryBase(env);
   const url = `${base}/${encodeURIComponent(packageName)}/latest`;
   const response = await fetch(url, {
     signal,
@@ -307,6 +329,44 @@ async function fetchNpmLatestVersion(
   }
   const data = (await response.json()) as { version?: unknown };
   const parsed = AgentVersion.safeParse(data.version);
+  return parsed.success ? parsed.data : null;
+}
+
+async function fetchNpmLatestVersion(
+  packageName: string,
+  env: NodeJS.ProcessEnv,
+  signal: AbortSignal,
+): Promise<string | null> {
+  const base = resolveRegistryBase(env);
+  const primary = await fetchNpmLatestFromRegistry(base, packageName, signal).catch(() => null);
+  if (primary) return primary;
+  if (base !== npmRegistry) {
+    return fetchNpmLatestFromRegistry(npmRegistry, packageName, signal).catch(() => null);
+  }
+  return null;
+}
+
+async function fetchHomebrewLatestVersion(
+  formula: string,
+  isCask: boolean,
+  signal: AbortSignal,
+): Promise<string | null> {
+  const endpoint = isCask
+    ? `https://formulae.brew.sh/api/cask/${encodeURIComponent(formula)}.json`
+    : `https://formulae.brew.sh/api/formula/${encodeURIComponent(formula)}.json`;
+  const response = await fetch(endpoint, {
+    signal,
+    headers: { Accept: "application/json", "User-Agent": "Ramulus-Host" },
+  });
+  if (!response.ok) {
+    await response.body?.cancel();
+    return null;
+  }
+  const data = (await response.json()) as { version?: unknown; versions?: { stable?: unknown } };
+  const raw = isCask ? data.version : data.versions?.stable;
+  if (typeof raw !== "string") return null;
+  const cleaned = raw.trim().split(",")[0]?.replace(/^v/i, "").trim() ?? "";
+  const parsed = AgentVersion.safeParse(cleaned);
   return parsed.success ? parsed.data : null;
 }
 
@@ -417,6 +477,12 @@ export async function checkLatestAgentVersion(
     if (inst.githubRepo) {
       const fromGh = await fetchGithubLatestVersion(inst.githubRepo, options.env, signal);
       if (fromGh) return fromGh;
+    }
+    if (inst.homebrewCask || inst.homebrewFormula) {
+      const isCask = Boolean(inst.homebrewCask);
+      const formula = inst.homebrewCask ?? inst.homebrewFormula ?? "";
+      const fromBrew = await fetchHomebrewLatestVersion(formula, isCask, signal).catch(() => null);
+      if (fromBrew) return fromBrew;
     }
     if (options.binary && inst.checkUpdateArgs?.length) {
       const result = await runCommand(options.binary, inst.checkUpdateArgs, {

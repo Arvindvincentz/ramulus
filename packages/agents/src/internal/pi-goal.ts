@@ -1,7 +1,57 @@
 // @schovest/pi-goal 0.2.1 persists custom entries. Its setStatus text is presentation only.
 // Pi 1.9.1 get_entries returns an append log, including abandoned branches, and the current leaf.
-import { NativeGoal } from "@ramulus/core";
+import { NativeGoal, type NativeGoalAction, type NativeGoalControls } from "@ramulus/core";
 import { type JsonObject, num, obj, str } from "./json.ts";
+
+const PI_GOAL_CONTROLS: NativeGoalControls = {
+  edit: true,
+  pause: true,
+  resume: true,
+  clear: true,
+  budget: true,
+  refresh: true,
+};
+
+function toEpochMs(value: unknown): number | undefined {
+  const n = num(value);
+  if (n === null || n <= 0) return undefined;
+  return Math.floor(n < 1e12 ? n * 1000 : n);
+}
+
+/** Build the exact `/goal` extension command string for `@schovest/pi-goal` RPC execution. */
+export function formatPiGoalCommand(action: NativeGoalAction, currentObjective?: string | null): string | null {
+  switch (action.kind) {
+    case "refresh":
+      return null;
+    case "pause":
+      return "/goal pause";
+    case "resume":
+      return "/goal resume";
+    case "clear":
+      return "/goal clear";
+    case "set": {
+      const objText = action.objective.trim();
+      if (!objText || objText.length > 4_000) return null;
+      if (action.tokenBudget && action.tokenBudget > 0) {
+        return `/goal --tokens ${Math.floor(action.tokenBudget)} ${objText}`;
+      }
+      return `/goal ${objText}`;
+    }
+    case "edit": {
+      const objText = action.objective.trim();
+      if (!objText || objText.length > 4_000) return null;
+      if (action.tokenBudget && action.tokenBudget > 0) {
+        return `/goal edit --tokens ${Math.floor(action.tokenBudget)} ${objText}`;
+      }
+      return `/goal edit ${objText}`;
+    }
+    case "budget": {
+      const objText = currentObjective?.trim() ?? "";
+      if (!objText || !action.tokenBudget || action.tokenBudget <= 0) return null;
+      return `/goal edit --tokens ${Math.floor(action.tokenBudget)} ${objText}`;
+    }
+  }
+}
 
 export function isPiGoalCommand(raw: unknown): boolean {
   const command = obj(raw);
@@ -35,6 +85,8 @@ function parseGoal(data: JsonObject, nativeId: string): NativeGoal | null | unde
         : ["active", "paused", "blocked", "complete"].includes(str(goal.status))
           ? goal.status
           : undefined;
+  const createdAt = toEpochMs(goal.startedAt);
+  const updatedAt = toEpochMs(goal.updatedAt);
   const parsed = NativeGoal.safeParse({
     nativeId,
     objective: goal.text,
@@ -42,6 +94,10 @@ function parseGoal(data: JsonObject, nativeId: string): NativeGoal | null | unde
     tokensUsed: goal.tokensUsed,
     tokenBudget: goal.tokenBudget ?? null,
     timeUsedSeconds: Math.floor(seconds),
+    ...(createdAt !== undefined ? { createdAt } : {}),
+    ...(updatedAt !== undefined ? { updatedAt } : {}),
+    ...(status === "complete" && updatedAt !== undefined ? { completedAt: updatedAt } : {}),
+    controls: PI_GOAL_CONTROLS,
   });
   return parsed.success ? parsed.data : undefined;
 }

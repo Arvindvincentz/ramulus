@@ -600,12 +600,12 @@
   padding: 8px 10px;
   border-radius: var(--radius-control);
   border: 1px solid var(--hairline);
-  background: var(--surface);
+  background: color-mix(in oklab, var(--text) 2.8%, transparent);
   min-width: 0;
 }
 
 .ob-ai-row-disc {
-  background: color-mix(in oklab, var(--selection) 42%, var(--surface));
+  background: color-mix(in oklab, var(--selection) 42%, transparent);
 }
 
 .ob-exec-ic {
@@ -698,7 +698,7 @@
   padding: 10px 11px;
   border-radius: var(--radius-control);
   border: 1px solid var(--hairline);
-  background: var(--surface);
+  background: color-mix(in oklab, var(--text) 2.8%, transparent);
 }
 
 .ob-mobile-pillar-ic {
@@ -1347,7 +1347,7 @@
   padding: 7px 4px 6px;
   border-radius: var(--radius-nav);
   border: 1.5px solid transparent;
-  background: var(--surface);
+  background: color-mix(in oklab, var(--text) 2.8%, transparent);
   color: var(--secondary);
   transition:
     border-color var(--motion-feedback) var(--ease-standard),
@@ -1357,7 +1357,7 @@
 
 .ob-species-card[aria-pressed="true"] {
   border-color: var(--brand-accent);
-  background: color-mix(in oklab, var(--selection) 68%, var(--surface));
+  background: color-mix(in oklab, var(--selection) 58%, transparent);
   color: var(--text);
 }
 
@@ -3238,7 +3238,7 @@
   padding: 5px 10px 5px 7px;
   border-radius: var(--radius-pill);
   border: 1px solid var(--hairline);
-  background: var(--surface);
+  background: color-mix(in oklab, var(--text) 2.8%, transparent);
   font-size: var(--text-caption);
   color: var(--text);
 }
@@ -3256,7 +3256,7 @@
   padding: 11px 12px;
   border-radius: var(--radius-control);
   border: 1px solid var(--hairline);
-  background: var(--surface);
+  background: color-mix(in oklab, var(--text) 2.8%, transparent);
   text-align: left;
   transition:
     border-color var(--motion-feedback) var(--ease-standard),
@@ -3265,7 +3265,7 @@
 
 .ob-gesture-card[data-tried="true"] {
   border-color: color-mix(in oklab, var(--status-accepted) 40%, var(--border));
-  background: color-mix(in oklab, var(--status-accepted) 6%, var(--surface));
+  background: color-mix(in oklab, var(--status-accepted) 8%, transparent);
 }
 
 .ob-gesture-card-head {
@@ -3943,11 +3943,9 @@
   margin-top: 16px;
   padding: 14px 16px;
   border-radius: var(--radius-card);
-  border: 1px solid color-mix(in oklab, var(--brand-accent) 24%, var(--glass-border));
-  background: var(--glass-sheen-sheet), var(--glass-pop);
-  -webkit-backdrop-filter: var(--glass-blur-sheet);
-  backdrop-filter: var(--glass-blur-sheet);
-  box-shadow: var(--elevation-raised), var(--glass-highlight);
+  border: 1px solid color-mix(in oklab, var(--brand-accent) 18%, var(--border));
+  background: color-mix(in oklab, var(--text) 2.4%, var(--raised));
+  box-shadow: none;
   text-align: left;
   display: grid;
   gap: 12px;
@@ -4040,15 +4038,16 @@
   margin-top: 14px;
   padding: 14px 16px;
   border-radius: var(--radius-card);
-  border: 1px solid var(--border);
-  background: var(--raised);
-  box-shadow: var(--elevation-raised);
+  border: 1px solid color-mix(in oklab, var(--border) 78%, transparent);
+  background: color-mix(in oklab, var(--text) 2.4%, var(--raised));
+  box-shadow: none;
+  text-align: left;
 }
 
 .ob-ready-cloud-copy {
   display: flex;
   flex-direction: column;
-  gap: 3px;
+  gap: 4px;
 }
 
 .ob-ready-cloud-head {
@@ -4065,10 +4064,12 @@
   color: var(--brand-accent);
 }
 
+.ob-ready-cloud-copy p,
 .ob-ready-cloud-copy small {
+  margin: 0;
   font-size: var(--text-caption);
   color: var(--secondary);
-  line-height: 1.45;
+  line-height: 1.5;
 }
 
 .ob-ready-cloud-acts {

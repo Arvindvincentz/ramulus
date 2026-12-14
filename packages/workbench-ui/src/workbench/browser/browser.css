@@ -1995,14 +1995,28 @@
 
 .wbb-dlg-actions {
   position: sticky;
-  bottom: -10px;
+  bottom: -20px;
   z-index: 2;
   display: flex;
   justify-content: flex-end;
   gap: 8px;
-  padding: 12px 0 4px;
-  background: var(--glass-dialog, var(--raised));
+  margin: 14px calc(-1 * var(--dlg-px, 22px)) -20px;
+  padding: 12px var(--dlg-px, 22px) 18px;
+  background: transparent;
   border-top: 1px solid var(--hairline, var(--border));
+  transition:
+    background var(--motion-feedback) var(--ease-standard),
+    box-shadow var(--motion-feedback) var(--ease-standard);
+}
+.dlg-b[data-scroll-more] .wbb-dlg-actions {
+  background: var(--raised);
+  box-shadow: 0 -8px 20px -12px color-mix(in oklab, var(--text) 14%, transparent);
+}
+.dlg.is-mobile-sheet .wbb-dlg-actions {
+  bottom: 0;
+  margin-inline: calc(-1 * var(--dlg-sheet-px, 16px));
+  margin-bottom: 0;
+  padding: 10px var(--dlg-sheet-px, 16px) max(14px, calc(var(--sab) - var(--sheet-float, 10px) + 8px));
 }
 .wbb-dlg-actions .btn {
   min-height: 34px;
@@ -2822,12 +2836,7 @@
 }
 
 .dlg.wbb-dlg-import .wbb-dlg-actions {
-  position: sticky;
-  bottom: 0;
-  background: var(--surface);
-  padding: 10px 0 2px;
-  margin-top: 2px;
-  z-index: 2;
+  margin-top: 6px;
 }
 
 .wbb-import-sec-label {

@@ -1281,4 +1281,33 @@ describe("Executors discovery and warm cache", () => {
     expect(restored.info("opencode")?.readiness.models.find((m) => m.id === "m3")?.effortsKnown).toBe(true);
     await restored.close();
   });
+
+  it("recovers cached needs-login entries on foreground checkChanges when external terminal login completes", async () => {
+    const cachePath = join(makeTempDir(), "executors-login-recovery.json");
+    let clock = 1_700_000_000_000;
+    const probe = vi
+      .fn<() => Promise<Readiness>>()
+      .mockResolvedValueOnce({ ...ready(), status: "needs-login", models: [] })
+      .mockResolvedValueOnce(ready());
+
+    const first = new Executors([makeAdapter("codex", probe)], makeStore().repo, {
+      cachePath,
+      now: () => clock,
+    });
+    await first.refresh();
+    expect(first.info("codex")?.readiness.status).toBe("needs-login");
+    await first.close();
+
+    // Reopening Host hydrates cached needs-login quietly, then foreground checkChanges picks up external login immediately
+    clock += 5 * 60_000;
+    const restored = new Executors([makeAdapter("codex", probe)], makeStore().repo, {
+      cachePath,
+      now: () => clock,
+    });
+    expect(restored.info("codex")?.readiness.status).toBe("needs-login");
+    await restored.checkChanges();
+    expect(probe).toHaveBeenCalledTimes(2);
+    expect(restored.info("codex")?.readiness.status).toBe("ready");
+    await restored.close();
+  });
 });

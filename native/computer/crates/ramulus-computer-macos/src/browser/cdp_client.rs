@@ -714,7 +714,10 @@ mod tests {
                     }
                     other => panic!("unexpected method {other}"),
                 };
-                websocket.send(Message::Text(response.to_string())).await.unwrap();
+                websocket
+                    .send(Message::Text(response.to_string().into()))
+                    .await
+                    .unwrap();
             }
         });
 
@@ -772,7 +775,10 @@ mod tests {
                     "Runtime.evaluate" => break,
                     other => panic!("unexpected method {other}"),
                 };
-                websocket.send(Message::Text(response.to_string())).await.unwrap();
+                websocket
+                    .send(Message::Text(response.to_string().into()))
+                    .await
+                    .unwrap();
             }
             websocket.close(None).await.unwrap();
 

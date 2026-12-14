@@ -5,6 +5,7 @@ import {
   agentArchiveHasActiveWork,
   binaryFilePreview,
   hostFsAbsolutePath,
+  nativeGoalSupportsAction,
   requiredDeviceManagementCapability,
   unscopeIdentifier,
   type Workspace,
@@ -61,6 +62,7 @@ import {
   Conversation,
   DiffView,
   FileView,
+  GoalEditorView,
   GraphView,
   NewAgentDraft,
   ProjectDetail,
@@ -95,7 +97,7 @@ function seedFor(host: HostState, ws: string | null): string[] {
 function wsOfKey(key: string, host: HostState, ui?: UiState): string | null {
   const type = keyType(key);
   const arg = keyArg(key);
-  if (type === "agent") return host.agents.find((a) => a.id === arg)?.workspaceId ?? null;
+  if (type === "agent" || type === "goal") return host.agents.find((a) => a.id === arg)?.workspaceId ?? null;
   if (type === "context") {
     return host.agents.find((a) => a.id === arg)?.workspaceId ?? host.workspaces.find((w) => w.id === arg)?.id ?? null;
   }
@@ -222,6 +224,17 @@ export function useWorkbenchTabInfo(key: string): TabInfo {
   const contextAgentTitle = useHostTree((s) =>
     type === "context" ? (s.agents.find((a) => a.id === arg)?.title ?? null) : null,
   );
+  const goalAgentTitle = useHostTree((s) =>
+    type === "goal" ? (s.agents.find((a) => a.id === arg)?.title ?? null) : null,
+  );
+  const goalTabEditable = useHostTree((s) => {
+    if (type !== "goal") return false;
+    const target = s.agents.find((a) => a.id === arg);
+    if (!target?.nativeGoal || target.nativeGoal.nativeId !== target.nativeRef?.nativeId) return false;
+    const list = api.host.executorsForWorkspace?.(target.workspaceId) ?? s.executors;
+    const exec = list.find((e) => e.id === target.executor);
+    return nativeGoalSupportsAction(target.nativeGoal, "edit", Boolean(exec?.capabilities.goals));
+  });
   const fileDirty = useFileDirty(type === "file" ? key : "");
   const activeGroupWs = useUi((s) => (type === "agent" || type === "file" || type === "diff" ? s.ws : null));
   const fileWs = type === "file" ? wsAndRest(key).ws : "";
@@ -515,6 +528,14 @@ export function useWorkbenchTabInfo(key: string): TabInfo {
         icon: "context",
       };
     }
+    case "goal": {
+      const title = goalTabEditable ? t("goal.editTitle") : t("goal.inspectTitle");
+      return {
+        title,
+        tip: goalAgentTitle ? `${title} · ${goalAgentTitle}` : title,
+        icon: "goal",
+      };
+    }
     case "graph":
       return {
         title: graphRootTitle ? `${t("tab.graph")} · ${graphRootTitle}` : t("tab.graph"),
@@ -578,6 +599,8 @@ export function WorkbenchTabRender({ tabKey, paneId, hidden }: { tabKey: string;
       const wsId = contextAgent?.workspaceId ?? contextDirectWs?.id ?? activeUiWs;
       return <ContextInspector wsId={wsId} agentId={contextAgent?.id ?? null} />;
     }
+    case "goal":
+      return <GoalEditorView agentId={arg} paneId={paneId} />;
     case "graph":
       return <GraphView coordinationId={arg} paneId={paneId} />;
     case "project":

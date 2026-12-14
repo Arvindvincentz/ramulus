@@ -489,79 +489,17 @@
   margin-top: 0;
 }
 
-/* ── Live Download & Install Transfer Progress Strip ── */
-.ag-xfer {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  padding: 8px 11px;
-  border-radius: var(--radius-nav);
-  background: var(--inset);
-  border: 1px solid var(--hairline);
-}
-.ag-xfer.is-compact {
-  padding: 6px 9px;
-  gap: 5px;
-}
-.ag-xfer-head {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 4px 10px;
-  font-size: var(--text-caption);
-  line-height: 1.4;
-}
-.ag-xfer-label {
+/* ── Inline Live Transfer Readout (paired with App Store circular pill) ── */
+.ag-row-xfer {
   color: var(--secondary);
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  flex: 1 1 160px;
 }
-.ag-xfer-stats {
-  color: var(--text);
+.ag-row-xfer-label {
+  color: var(--secondary);
+}
+.ag-row-xfer-stats {
+  color: var(--brand-accent);
   font-weight: 500;
-  font-size: var(--text-caption);
   font-variant-numeric: tabular-nums;
-  white-space: nowrap;
-  flex: none;
-}
-.ag-xfer-bar {
-  position: relative;
-  width: 100%;
-  height: 5px;
-  border-radius: var(--radius-pill);
-  background: color-mix(in oklab, var(--brand-accent) 14%, var(--border));
-  overflow: hidden;
-}
-.ag-xfer-fill {
-  height: 100%;
-  border-radius: var(--radius-pill);
-  background: var(--brand-accent);
-  transition: width var(--motion-surface) var(--ease-standard);
-}
-.ag-xfer-fill.is-indet {
-  position: absolute;
-  inset-block: 0;
-  width: 36%;
-  animation: ag-xfer-slide 1.25s var(--ease-standard) infinite;
-}
-@keyframes ag-xfer-slide {
-  0% {
-    transform: translateX(-110%);
-  }
-  100% {
-    transform: translateX(310%);
-  }
-}
-@media (prefers-reduced-motion: reduce) {
-  .ag-xfer-fill.is-indet {
-    width: 100%;
-    opacity: 0.45;
-    animation: none;
-  }
 }
 .ag-focus-item-copy {
   flex: 1;
@@ -670,6 +608,11 @@
   background: transparent;
   border-color: transparent;
 }
+@media (hover: hover) and (pointer: fine) {
+  .ag-pill[data-state="working"]:hover:not(:disabled) {
+    background: color-mix(in oklab, var(--brand-accent) 10%, transparent);
+  }
+}
 .ag-pill[data-state="done"] {
   min-width: 32px;
   width: 32px;
@@ -732,6 +675,12 @@
 @keyframes ag-ring-spin {
   to {
     transform: rotate(270deg);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .ag-pill-ring .ring-arc.indet {
+    animation: none;
+    stroke-dasharray: 62 38;
   }
 }
 
@@ -2359,17 +2308,38 @@
 }
 
 /* ── Custom ACP Wizard & Official ACP Registry Browser ── */
-.ag-custom-wiz .dlg-f.wiz-f {
-  background: var(--glass-sheen-pop), var(--glass-pop);
-  -webkit-backdrop-filter: var(--glass-blur);
-  backdrop-filter: var(--glass-blur);
-}
 .wiz-opts.grid.ag-wiz-presets-3 {
   grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+.wiz-opts.grid.ag-wiz-presets-3 .wiz-opt {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  align-items: start;
+  gap: 8px;
+  padding: 11px 12px;
+}
+.wiz-opts.grid.ag-wiz-presets-3 .wiz-opt .wiz-opt-ic {
+  grid-column: 1;
+  grid-row: 1;
+}
+.wiz-opts.grid.ag-wiz-presets-3 .wiz-opt .wiz-radio {
+  grid-column: 2;
+  grid-row: 1;
+  justify-self: end;
+  align-self: center;
+}
+.wiz-opts.grid.ag-wiz-presets-3 .wiz-opt .wiz-opt-t {
+  grid-column: 1 / -1;
+  grid-row: 2;
 }
 @media (max-width: 600px) {
   .wiz-opts.grid.ag-wiz-presets-3 {
     grid-template-columns: minmax(0, 1fr);
+  }
+  .wiz-opts.grid.ag-wiz-presets-3 .wiz-opt {
+    display: flex;
+    align-items: center;
+    gap: 11px;
   }
 }
 .ag-wiz-field {

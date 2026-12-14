@@ -986,84 +986,88 @@ function AuthWizardBody({
       />
 
       {needsStepUp ? (
-        <WizardStep stepKey="stepup">
-          <StepUpInlinePanel
-            client={client}
-            title={t("auth.stepUpRequiredTitle")}
-            description={t("auth.stepUpRequiredDesc")}
-            onUnlocked={() => {
-              setStepUpGateTriggered(false);
-              setError(null);
-            }}
-          />
+        <>
+          <WizardStep stepKey="stepup">
+            <StepUpInlinePanel
+              client={client}
+              title={t("auth.stepUpRequiredTitle")}
+              description={t("auth.stepUpRequiredDesc")}
+              onUnlocked={() => {
+                setStepUpGateTriggered(false);
+                setError(null);
+              }}
+            />
+          </WizardStep>
           <WizardFooter onCancel={cancelAndClose} cancelLabel={t("common.cancel")} />
-        </WizardStep>
+        </>
       ) : step === 0 ? (
-        <WizardStep stepKey="choose">
-          <WizardHead
-            title={t("auth.chooseMethod")}
-            sub={effectiveRemote ? t("auth.chooseMethodDescRemote") : t("auth.chooseMethodDesc")}
-          />
-          <WizardOptionGroup mode="radio" label={t("auth.chooseMethod")}>
-            {primaryMethods.map((m, idx) => {
-              const loc = localizeAuthMethod(m, executor, t);
-              return (
-                <WizardOptionCard
-                  key={m.id}
-                  icon={methodIcon(m.channel)}
-                  title={loc.title}
-                  description={loc.description}
-                  badge={idx === 0 ? t("auth.recommended") : undefined}
-                  meta={effectiveRemote && !m.remoteCompatible ? t("auth.localOnly") : undefined}
-                  selected={methodId === m.id}
-                  onSelect={() => selectMethod(m)}
+        <>
+          <WizardStep stepKey="choose">
+            <WizardHead
+              title={t("auth.chooseMethod")}
+              sub={effectiveRemote ? t("auth.chooseMethodDescRemote") : t("auth.chooseMethodDesc")}
+            />
+            <WizardOptionGroup mode="radio" label={t("auth.chooseMethod")}>
+              {primaryMethods.map((m, idx) => {
+                const loc = localizeAuthMethod(m, executor, t);
+                return (
+                  <WizardOptionCard
+                    key={m.id}
+                    icon={methodIcon(m.channel)}
+                    title={loc.title}
+                    description={loc.description}
+                    badge={idx === 0 ? t("auth.recommended") : undefined}
+                    meta={effectiveRemote && !m.remoteCompatible ? t("auth.localOnly") : undefined}
+                    selected={methodId === m.id}
+                    onSelect={() => selectMethod(m)}
+                  />
+                );
+              })}
+            </WizardOptionGroup>
+            {secondaryMethods.length > 0 ? (
+              <Disclosure
+                variant="pill"
+                className="auth-more-methods"
+                summary={t("auth.moreMethods", { n: secondaryMethods.length })}
+                open={secondaryMethods.some((m) => m.id === methodId) ? true : undefined}
+              >
+                <WizardOptionGroup mode="radio" label={t("auth.moreMethods", { n: secondaryMethods.length })}>
+                  {secondaryMethods.map((m) => {
+                    const loc = localizeAuthMethod(m, executor, t);
+                    return (
+                      <WizardOptionCard
+                        key={m.id}
+                        icon={methodIcon(m.channel)}
+                        title={loc.title}
+                        description={loc.description}
+                        meta={effectiveRemote && !m.remoteCompatible ? t("auth.localOnly") : undefined}
+                        selected={methodId === m.id}
+                        onSelect={() => selectMethod(m)}
+                      />
+                    );
+                  })}
+                </WizardOptionGroup>
+              </Disclosure>
+            ) : null}
+            {nonApiStep0Fields.length > 0 ? (
+              <div className="auth-inline-fields">
+                <AuthFieldsRenderer
+                  fields={nonApiStep0Fields}
+                  values={fieldValues}
+                  onChange={(k, v) => setFieldValues((prev) => ({ ...prev, [k]: v }))}
+                  secretVisible={secretVisible}
+                  onToggleSecret={(k) => setSecretVisible((prev) => ({ ...prev, [k]: !prev[k] }))}
+                  effectiveRemote={effectiveRemote}
                 />
-              );
-            })}
-          </WizardOptionGroup>
-          {secondaryMethods.length > 0 ? (
-            <Disclosure
-              variant="pill"
-              className="auth-more-methods"
-              summary={t("auth.moreMethods", { n: secondaryMethods.length })}
-              open={secondaryMethods.some((m) => m.id === methodId) ? true : undefined}
-            >
-              <WizardOptionGroup mode="radio" label={t("auth.moreMethods", { n: secondaryMethods.length })}>
-                {secondaryMethods.map((m) => {
-                  const loc = localizeAuthMethod(m, executor, t);
-                  return (
-                    <WizardOptionCard
-                      key={m.id}
-                      icon={methodIcon(m.channel)}
-                      title={loc.title}
-                      description={loc.description}
-                      meta={effectiveRemote && !m.remoteCompatible ? t("auth.localOnly") : undefined}
-                      selected={methodId === m.id}
-                      onSelect={() => selectMethod(m)}
-                    />
-                  );
-                })}
-              </WizardOptionGroup>
-            </Disclosure>
-          ) : null}
-          {nonApiStep0Fields.length > 0 ? (
-            <div className="auth-inline-fields">
-              <AuthFieldsRenderer
-                fields={nonApiStep0Fields}
-                values={fieldValues}
-                onChange={(k, v) => setFieldValues((prev) => ({ ...prev, [k]: v }))}
-                secretVisible={secretVisible}
-                onToggleSecret={(k) => setSecretVisible((prev) => ({ ...prev, [k]: !prev[k] }))}
-                effectiveRemote={effectiveRemote}
-              />
-            </div>
-          ) : null}
-          {error ? (
-            <div className="notice err" role="alert">
-              <Icon name="info" cls="sm" />
-              <span>{error}</span>
-            </div>
-          ) : null}
+              </div>
+            ) : null}
+            {error ? (
+              <div className="notice err" role="alert">
+                <Icon name="info" cls="sm" />
+                <span>{error}</span>
+              </div>
+            ) : null}
+          </WizardStep>
           <WizardFooter
             onCancel={cancelAndClose}
             primaryType="button"
@@ -1071,7 +1075,7 @@ function AuthWizardBody({
             primaryDisabled={busy || !step0CanProceed}
             onPrimary={() => void startSelectedMethod()}
           />
-        </WizardStep>
+        </>
       ) : step === 1 ? (
         <WizardStep stepKey="execute">
           {selectedMethod?.channel === "api_key" && !session ? (
@@ -1461,23 +1465,25 @@ function AuthWizardBody({
           )}
         </WizardStep>
       ) : (
-        <WizardStep stepKey="done">
-          <WizardDone
-            title={t("auth.doneTitle", { name: executor.name })}
-            sub={
-              session?.account?.displayName || session?.account?.email
-                ? `${session.account.displayName ?? session.account.email}${session.modelCount ? ` · ${t("auth.doneModelsCount", { n: session.modelCount })}` : ""}`
-                : session?.modelCount
-                  ? t("auth.doneModelsCount", { n: session.modelCount })
-                  : t("auth.doneDesc")
-            }
-          />
-          {session?.warning ? (
-            <div className="notice att" role="status">
-              <Icon name="info" cls="sm" />
-              <span>{t("auth.doneWarning", { detail: session.warning })}</span>
-            </div>
-          ) : null}
+        <>
+          <WizardStep stepKey="done">
+            <WizardDone
+              title={t("auth.doneTitle", { name: executor.name })}
+              sub={
+                session?.account?.displayName || session?.account?.email
+                  ? `${session.account.displayName ?? session.account.email}${session.modelCount ? ` · ${t("auth.doneModelsCount", { n: session.modelCount })}` : ""}`
+                  : session?.modelCount
+                    ? t("auth.doneModelsCount", { n: session.modelCount })
+                    : t("auth.doneDesc")
+              }
+            />
+            {session?.warning ? (
+              <div className="notice att" role="status">
+                <Icon name="info" cls="sm" />
+                <span>{t("auth.doneWarning", { detail: session.warning })}</span>
+              </div>
+            ) : null}
+          </WizardStep>
           <WizardFooter
             onCancel={close}
             cancelLabel={t("common.close")}
@@ -1492,7 +1498,7 @@ function AuthWizardBody({
               }
             }}
           />
-        </WizardStep>
+        </>
       )}
     </div>
   );

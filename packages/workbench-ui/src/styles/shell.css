@@ -4738,7 +4738,8 @@ html.touch-dragging * {
   max-width: 172px;
 }
 .mob-top .btn.update-entry {
-  width: 44px;
+  width: var(--mob-top-pill-h, 38px);
+  height: var(--mob-top-pill-h, 38px);
   padding: 0;
   border-radius: var(--radius-round);
 }
@@ -4751,7 +4752,7 @@ html.touch-dragging * {
   }
 }
 .app[data-tier="mobile"] .update-notice.is-floating {
-  --update-top: calc(var(--sat-eff) + var(--mob-top-h, 54px) + 8px);
+  --update-top: calc(var(--mob-top-total, calc(var(--sat-eff) + var(--mob-top-h, 48px))) + 6px);
   --update-bottom: calc(var(--sab-eff) + var(--mob-bnav-h) + 22px);
   right: calc(12px + var(--sar));
   max-width: calc(100% - 24px - var(--sar) - var(--sal));
@@ -5231,12 +5232,13 @@ html.touch-dragging * {
     transform var(--motion-feedback) var(--ease-standard);
 }
 .avatar-signin-btn.is-primary {
-  border-color: color-mix(in oklab, var(--brand-accent) 34%, var(--border));
-  background: color-mix(in oklab, var(--brand-accent) 11%, var(--raised));
-  color: var(--brand-accent);
+  border-color: transparent;
+  background: var(--button);
+  color: var(--button-text);
+  box-shadow: var(--elevation-raised);
 }
 .avatar-signin-btn.is-primary .i {
-  color: var(--brand-accent);
+  color: var(--button-text);
 }
 @media (hover: hover) and (pointer: fine) {
   .avatar-signin-btn:hover {
@@ -5244,7 +5246,8 @@ html.touch-dragging * {
     border-color: color-mix(in oklab, var(--brand-accent) 42%, var(--border));
   }
   .avatar-signin-btn.is-primary:hover {
-    background: color-mix(in oklab, var(--brand-accent) 17%, var(--raised));
+    background: var(--button-hover);
+    border-color: transparent;
   }
 }
 .avatar-signin-btn:active {
