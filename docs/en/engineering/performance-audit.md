@@ -33,7 +33,7 @@ The server saw the cancellation. Reopening returned the final line in both runs.
 
 ### Suspending and recovering a store
 
-A delayed event iterator could clear a newer stream's focus or cancel its prefetch. Stream cleanup and completion now check ownership. Suspending also resets interrupted Agent and Pet paging and workspace refresh flags. Incomplete foreground conversations remain eligible for revalidation on return. The store keeps the last usable content.
+A delayed event iterator could clear a newer stream's focus or cancel its prefetch. Stream cleanup and completion now check ownership. Suspending also resets interrupted Agent and Companion paging and workspace refresh flags. Incomplete foreground conversations remain eligible for revalidation on return. The store keeps the last usable content.
 
 In a separate run, 1,000 suspend/resume cycles alternated the focused Agent. All 1,000 focus writes succeeded. The server observed 1,001 stream opens including startup, one active stream after each recovery, one snapshot and one conversation read. A forced disconnect reused the cursor. Closing and recreating the Host with the same SQLite database preserved the Host ID and returned the final tool line after a second snapshot. Active streams fell to zero after disposal.
 
@@ -317,7 +317,7 @@ Requests in order were `/api/snapshot?compact=1&archivedLimit=200`, `/api/snapsh
 [Host composition](../../../apps/host/src/host.ts) 2371–2396 builds core data even for `onlyDeferred`. [Repo](../../../apps/host/src/storage/repo.ts) 2474–2496 parses and sorts all unarchived JSON. The [HTTP handler](../../../apps/host/src/server.ts) 2707–2741 projects deferred fields after authorization. Implement in this order.
 
 1. Query deferred slices in the same transaction. Start with full access. Supply minimal access indexes for restricted principals, preserving assignment ownership, report projection, sensitive field removal and slice fault isolation.
-2. Cover full and selected-workspace devices, Agent permissions and fences, Pet roles and turns. Seed notifications, reports, runs, credentials and revocations. Compare authorized results field by field and verify event watermarks. Target 0 unrelated large Agent payloads parsed.
+2. Cover full and selected-workspace devices, Agent permissions and fences, Companion roles and turns. Seed notifications, reports, runs, credentials and revocations. Compare authorized results field by field and verify event watermarks. Target 0 unrelated large Agent payloads parsed.
 3. If the first response remains large, evaluate active-workspace summaries and bounded pages. Specify cross-workspace counts, search, order and incremental merging first. Unloaded objects must remain distinct from deletions. Preserve the 304 fast path only with a complete local baseline in the same scope.
 
 ### D2 · Measure long conversations and persistent cache separately

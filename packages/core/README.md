@@ -26,7 +26,7 @@ The optional `aiSharing` flag in `HostBindingsDocument` records a device-wide sh
 
 `ContextUsageSummary.compaction` marks the latest compaction. Its `tokensBefore` records the previous window size. A null `contextTokens` at this boundary means the new size is pending.
 
-Pet settings and Host dispatch share the executor selection rules in `pet.ts`. Worker execution applies the Pet’s main override to the Host worker defaults before applying the Pet’s worker override.
+Companion settings and Host dispatch share the executor selection rules in `companion.ts`. Worker execution applies the Companion’s main override to the Host worker defaults before applying the Companion’s worker override.
 
 Voice contracts cover Host models for local offline speech-to-text (`VoiceSttProvider`, `VoiceTranscribeResult`, `VoiceRoutes.transcribe`) and reply synthesis.
 
@@ -64,7 +64,7 @@ GenUI contracts (`genui.ts`, `genui-stream.ts`) define Host-owned inline visual 
 
 Unified identifier and markup rules (`identifiers.ts`) define built-in executor IDs, multi-Host `<source>~<encoded>` scoping helpers, Ramulus & Native Session ID parsing/formatting (including `custom:<slug>` executors and colons/slashes), prefixed entity classification, canonical `ramulus://` / `artifact:` URI parsing/formatting, generic `::directive{...}` parsing, fence-safe protocol envelope scanning (`<ramulus-*>`, `<carried_context>`, `<system-reminder>`, `<!-- ramulus:human:start -->`), and single-source plain-text/speech/preview/rich-export degradation. See [Identifiers and references](../../docs/en/architecture/identifiers-and-references.md).
 
-Resilient read-model decoding (`text-bounds.ts`, `resilience.ts`) provides UTF-16 surrogate-safe bounded display clamping for Host-projected metadata (`AssignmentBlockerDetail`, `PetStreamPhase`, `ComputerTarget`, `PetPendingPermission`, `PetTurn`, `NotificationRecord`, `BrowserSession`, `Agent.pendingNativeTitle`) and layered fault-isolated decoders (`parseSnapshotResilient`, `parseHostEventResilient`, `parseConversationResilient`) that salvage or quarantine individual malformed records while keeping strict validation on Tier-A structural identity/cursor fields and caller write commands.
+Resilient read-model decoding (`text-bounds.ts`, `resilience.ts`) provides UTF-16 surrogate-safe bounded display clamping for Host-projected metadata (`AssignmentBlockerDetail`, `CompanionStreamPhase`, `ComputerTarget`, `CompanionPendingPermission`, `CompanionTurn`, `NotificationRecord`, `BrowserSession`, `Agent.pendingNativeTitle`) and layered fault-isolated decoders (`parseSnapshotResilient`, `parseHostEventResilient`, `parseConversationResilient`) that salvage or quarantine individual malformed records while keeping strict validation on Tier-A structural identity/cursor fields and caller write commands.
 
 - Entry: `src/index.ts`
 - Workspace dependencies: none

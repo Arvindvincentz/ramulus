@@ -6,12 +6,12 @@ Ramulus 以原生、尽可能低侵入的方式接入外部 Agent：它运行 Ag
 
 ## 能力注入
 
-Agent 编排、调度、Pet 及其他 Ramulus 能力优先使用 Agent 自身的原生机制（常规单仓编辑、检索、单树 Git 及原生子代理/计划继续由原生工具完成）。
+Agent 编排、调度、Companion 及其他 Ramulus 能力优先使用 Agent 自身的原生机制（常规单仓编辑、检索、单树 Git 及原生子代理/计划继续由原生工具完成）。
 
 面向 Ramulus 特有的环境感知与产品操作，系统采用**引导优先的环境注入**、**零安装 `ramulus-env` 系统 Skill 路由器**与**最小硬红线 Host 授权**（详见 [Skill + CLI 架构](skill-cli-system.md)）：
 
-- **场景化紧凑 L0 + 零安装 `ramulus-env`：** 在 Ramulus 中启动的每个 Agent 均自动获得受控上限（`<= 350` tokens）的 L0 环境引导头（携带零 I/O 实时 `RamulusEnvContext` 工作区/仓库/资产事实，并按 `GuidanceScenario`：`default`、`spec`、`orchestration`、`browser`、`computer`、`pet` 精准定制），以及常驻 Host 私有会话目录（`<dataDir>/library/agents/<agentId>/...`）的 `ramulus-env` 系统索引 Skill——零修改用户主目录与代码仓，且顶层提示词开销恒为 `O(1)`。`ramulus-env` 与用户工作区 Library 的可选 `ramulus-skills` 路由器彻底隔离，绝不挤占用户技能描述预算或污染 `/` 斜杠命令列表。内置引擎（`@ramulus/engine`）始终通过 `load_skill` 按需渐进加载内置技能；不支持原生系统提示词追加的通用 ACP 执行器会在 `compaction_update` 后自动重新注入紧凑的压缩后提醒。
-- **最小硬红线的 Host 唯一权威：** Skill 仅提供指引，加载 Skill 不授予任何权限。所有操作均经 `"$RAMULUS_CLI_BIN"` -> `@ramulus/client` -> Host HTTP/SSE API 执行，受会话绑定的 `Ramulus-Agent` 令牌约束，实时访问权限直接由 Agent 记录（`permissionMode`：`read-only` | `ask` | `auto` | `full`、`allowedPeerHostIds` 与可选 `scopeFence`：`spec`）派生。交互式工作区会话（`ask` / `auto` / `full`）在工作区范围内具备全能力，而 Host 严格守住真正的安全、隔离、治理与防失控红线（人类专属审批与控制面、Pinned Agent Mode、工作区/同仓家族可见性、`read-only` 只读拦截、显式领域围栏、零信任跨机白名单、Pet 隔离与递归单调衰减）。
+- **场景化紧凑 L0 + 零安装 `ramulus-env`：** 在 Ramulus 中启动的每个 Agent 均自动获得受控上限（`<= 350` tokens）的 L0 环境引导头（携带零 I/O 实时 `RamulusEnvContext` 工作区/仓库/资产事实，并按 `GuidanceScenario`：`default`、`spec`、`orchestration`、`browser`、`computer`、`companion` 精准定制），以及常驻 Host 私有会话目录（`<dataDir>/library/agents/<agentId>/...`）的 `ramulus-env` 系统索引 Skill——零修改用户主目录与代码仓，且顶层提示词开销恒为 `O(1)`。`ramulus-env` 与用户工作区 Library 的可选 `ramulus-skills` 路由器彻底隔离，绝不挤占用户技能描述预算或污染 `/` 斜杠命令列表。内置引擎（`@ramulus/engine`）始终通过 `load_skill` 按需渐进加载内置技能；不支持原生系统提示词追加的通用 ACP 执行器会在 `compaction_update` 后自动重新注入紧凑的压缩后提醒。
+- **最小硬红线的 Host 唯一权威：** Skill 仅提供指引，加载 Skill 不授予任何权限。所有操作均经 `"$RAMULUS_CLI_BIN"` -> `@ramulus/client` -> Host HTTP/SSE API 执行，受会话绑定的 `Ramulus-Agent` 令牌约束，实时访问权限直接由 Agent 记录（`permissionMode`：`read-only` | `ask` | `auto` | `full`、`allowedPeerHostIds` 与可选 `scopeFence`：`spec`）派生。交互式工作区会话（`ask` / `auto` / `full`）在工作区范围内具备全能力，而 Host 严格守住真正的安全、隔离、治理与防失控红线（人类专属审批与控制面、Pinned Agent Mode、工作区/同仓家族可见性、`read-only` 只读拦截、显式领域围栏、零信任跨机白名单、Companion 隔离与递归单调衰减）。
 - **暂不以 MCP 交付 Ramulus 自有能力：** Ramulus 自有能力暂不通过 MCP 分发；用户主动选择的外部 MCP 服务由工作区 Library 管理。
 
 ## 负责方

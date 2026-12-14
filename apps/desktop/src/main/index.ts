@@ -1079,7 +1079,8 @@ handle("ramulus:notify", (_win, payload: unknown) => {
   const priority = rec.priority === "urgent" || rec.priority === "low" ? rec.priority : "normal";
   const agentId = typeof rec.agentId === "string" && rec.agentId.length <= 128 ? rec.agentId : undefined;
   const hostId = typeof rec.hostId === "string" && rec.hostId.length <= 128 ? rec.hostId : undefined;
-  const petId = typeof rec.petId === "string" && rec.petId.length <= 128 ? rec.petId : undefined;
+  const companionId =
+    typeof rec.companionId === "string" && rec.companionId.length <= 128 ? rec.companionId : undefined;
   const scheduleId = typeof rec.scheduleId === "string" && rec.scheduleId.length <= 128 ? rec.scheduleId : undefined;
   const notificationId =
     typeof rec.notificationId === "string" && rec.notificationId.length <= 128 ? rec.notificationId : undefined;
@@ -1126,7 +1127,7 @@ handle("ramulus:notify", (_win, payload: unknown) => {
       sendWorkbenchEvent(focusMainWindow(), "ramulus:notification-click", {
         ...(agentId ? { agentId } : {}),
         ...(hostId ? { hostId } : {}),
-        ...(petId ? { petId } : {}),
+        ...(companionId ? { companionId } : {}),
         ...(scheduleId ? { scheduleId } : {}),
         ...(notificationId ? { notificationId } : {}),
         ...(deepLink ? { url: deepLink } : {}),

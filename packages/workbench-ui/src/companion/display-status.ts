@@ -1,0 +1,123 @@
+// One Companion status resolver for every surface (Ramulbot `botStatus` model):
+// a single tone drives the avatar expression, the sidebar row's dot + word, the header capsule badge
+// and the right sidebar header, so they never disagree. Status always pairs a word with a glyph.
+import type { CompanionStreamPhase, CompanionSummary, CompanionTurn } from "@ramulus/core";
+import type { MessageKey } from "@ramulus/i18n";
+import type { CompanionPoseState } from "./species.tsx";
+
+/** `ready` is the calm state and stays quiet; every other tone is announced with a dot and a word. */
+type CompanionStatusTone = "ready" | "working" | "attention" | "error" | "muted" | "offline";
+
+export interface CompanionDisplayStatus {
+  tone: CompanionStatusTone;
+  labelKey: MessageKey;
+  labelValues?: Record<string, string | number>;
+  /** Whether rows and the header announce the status (quiet when calm and ready). */
+  announce: boolean;
+  /** Live states animate their dot (ripple) and header label (shimmer). */
+  live: boolean;
+  /** Avatar expression for this tone. */
+  pose: CompanionPoseState;
+}
+
+export interface CompanionStatusInput {
+  /** Whether the Host that owns this Companion is reachable. */
+  online?: boolean;
+  /** An active stream phase (thinking, tool call, replying…) for this Companion. */
+  phase?: CompanionStreamPhase | null;
+  /** Pending native permission approvals for this Companion. */
+  pendingPermissions?: number;
+  /** Quiet mode: a ready Companion dozes instead of idling. */
+  quiet?: boolean;
+  /** User is actively composing a message to this Companion (attentive listening lean). */
+  listening?: boolean;
+  /** Brief poised celebratory settle right after a turn finishes cleanly. */
+  celebrating?: boolean;
+}
+
+function status(
+  tone: CompanionStatusTone,
+  labelKey: MessageKey,
+  pose: CompanionPoseState,
+  extra: Partial<Pick<CompanionDisplayStatus, "labelValues" | "live">> = {},
+): CompanionDisplayStatus {
+  return { tone, labelKey, pose, announce: tone !== "ready", live: extra.live ?? false, ...extra };
+}
+
+export function resolveCompanionDisplayStatus(
+  companion: CompanionSummary | null | undefined,
+  input: CompanionStatusInput = {},
+): CompanionDisplayStatus {
+  const {
+    online = true,
+    phase = null,
+    pendingPermissions = 0,
+    quiet = false,
+    listening = false,
+    celebrating = false,
+  } = input;
+  if (!online) return status("offline", "companion.displayStatus.offline", "sleeping");
+  if (!companion) return status("ready", "companion.displayStatus.ready", "idle");
+  switch (companion.status) {
+    case "workspace_unavailable":
+      return status("error", "companion.status.workspace_unavailable", "failed");
+    case "paused":
+      return status("attention", "companion.status.paused", "sleeping");
+    case "archived":
+      return status("muted", "companion.status.archived", "sleeping");
+    case "creating":
+      return status("muted", "companion.status.creating", "idle", { live: true });
+    default:
+      break;
+  }
+  if (companion.blockingCount > 0 || pendingPermissions > 0 || phase?.phase === "waiting") {
+    return status("attention", "companion.displayStatus.needsYou", "waiting", { live: true });
+  }
+  const activeWork = companion.activeWorkerCount + companion.activeDelegationCount + (phase ? 1 : 0);
+  const workingPose: CompanionPoseState =
+    phase?.phase === "thinking" || phase?.phase === "reading_memory" ? "thinking" : "running";
+  if (activeWork > 1) {
+    return status("working", "companion.displayStatus.workingCount", workingPose, {
+      labelValues: { n: activeWork },
+      live: true,
+    });
+  }
+  if (activeWork === 1 || companion.nativeSessionState === "starting") {
+    return status("working", "companion.displayStatus.working", workingPose, { live: true });
+  }
+  if (celebrating && !quiet) {
+    return status("ready", "companion.displayStatus.ready", "celebrate");
+  }
+  if (listening && !quiet) {
+    return status("ready", "companion.displayStatus.ready", "listening");
+  }
+  return status("ready", "companion.displayStatus.ready", quiet ? "sleeping" : "idle");
+}
+
+export function turnStatusKey(status: CompanionTurn["status"]): MessageKey {
+  switch (status) {
+    case "queued":
+      return "companion.turn.status.queued";
+    case "running":
+      return "companion.turn.status.running";
+    case "completed":
+      return "companion.turn.status.completed";
+    case "failed":
+      return "companion.turn.status.failed";
+    case "cancelled":
+      return "companion.turn.status.cancelled";
+    case "unknown":
+      return "companion.nativeState.unknown";
+  }
+}
+
+export function formatShortDuration(durationMs: number | null | undefined): string | null {
+  if (durationMs === null || durationMs === undefined || !Number.isFinite(durationMs) || durationMs < 0) return null;
+  if (durationMs < 1000) return `${Math.round(durationMs)}ms`;
+  if (durationMs < 10_000) return `${(durationMs / 1000).toFixed(1)}s`;
+  const roundedSeconds = Math.round(durationMs / 1000);
+  if (roundedSeconds < 60) return `${roundedSeconds}s`;
+  const mins = Math.floor(roundedSeconds / 60);
+  const secs = roundedSeconds % 60;
+  return secs > 0 ? `${mins}m ${secs}s` : `${mins}m`;
+}

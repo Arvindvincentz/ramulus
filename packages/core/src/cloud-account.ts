@@ -237,7 +237,7 @@ export const CloudSyncNamespace = z.enum([
   "preferences",
   "library",
   "host_aliases",
-  "pet_personas",
+  "companion_personas",
   "prompt_templates",
   "workspace_blueprints",
 ]);
@@ -247,7 +247,7 @@ export const ALL_CLOUD_SYNC_NAMESPACES: readonly CloudSyncNamespace[] = [
   "preferences",
   "library",
   "host_aliases",
-  "pet_personas",
+  "companion_personas",
   "prompt_templates",
   "workspace_blueprints",
 ];

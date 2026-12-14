@@ -273,7 +273,7 @@ describe("responsive shell transitions and mobile-native UX", () => {
       expect(app?.dataset.tier).toBe("mobile");
       expect(app?.dataset.mobileView).toBe("hub");
 
-      // Unified 5-tab bottom bar (Workbench · Pet · [+] New · Computer · More) is visible on Hub with no detached FAB
+      // Unified 5-tab bottom bar (Workbench · Companion · [+] New · Computer · More) is visible on Hub with no detached FAB
       const bottomNav = screen.getByRole("navigation", { name: "底部导航" });
       expect(bottomNav).toBeTruthy();
       expect(bottomNav.querySelectorAll(".mob-btab").length).toBe(5);
@@ -330,12 +330,13 @@ describe("responsive shell transitions and mobile-native UX", () => {
       expect(app?.dataset.mobileView).toBe("hub");
       expect(document.querySelector(".mob-bnav-wrap.is-hidden")).toBeNull();
 
-      // Switch across Pet, standalone (+) Create primary page, and More without hook-order crashes
-      // Pet renders the Coming Soon frontend gate without a redundant substrip.
-      fireEvent.click(screen.getByRole("button", { name: "Pet" }));
-      expect(app?.dataset.mobileTab).toBe("pet");
+      // Switch across Companion, standalone (+) Create primary page, and More without hook-order crashes
+      // Companion renders the live Companion Talk/Sanctuary directly without a redundant substrip or Coming Soon gate.
+      fireEvent.click(screen.getByRole("button", { name: "Companion" }));
+      expect(app?.dataset.mobileTab).toBe("companion");
       expect(document.querySelector(".mob-substrip")).toBeNull();
-      await waitFor(() => expect(document.querySelector('[data-pet-coming-soon="true"]')).toBeTruthy());
+      expect(document.querySelector('[data-companion-coming-soon="true"]')).toBeNull();
+      await waitFor(() => expect(document.querySelector(".companion-talk-stage, .companion-sanctuary")).toBeTruthy());
 
       // Centered (+) tab opens the standalone primary Create page with bottom nav intact
       fireEvent.click(screen.getByRole("button", { name: "新建" }));

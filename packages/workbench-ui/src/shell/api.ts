@@ -1,10 +1,15 @@
 // Shell actions shared by destinations: tabs and window groups, navigation, panels and overlays.
 
 import type { HostStore } from "@ramulus/client";
-import { isBlockingAttention, isPetFsWorkspaceId } from "@ramulus/core";
+import { isBlockingAttention, isCompanionFsWorkspaceId } from "@ramulus/core";
+import {
+  companionIdOfTabKey,
+  companionTalkKey,
+  companionViewOfTabKey,
+  isCompanionViewTabKey,
+} from "../companion/keys.ts";
 import { runCommand } from "../host.tsx";
 import type { T } from "../i18n.tsx";
-import { isPetViewTabKey, petIdOfTabKey, petTalkKey, petViewOfTabKey } from "../pet/keys.ts";
 import type { WorkbenchPlatform } from "../platform.ts";
 import type { SettingPageId } from "../settings/registry.ts";
 import { preloadSettingsPage } from "../settings/SettingsPages.tsx";
@@ -189,8 +194,8 @@ function lastViewKeysForScope(
   return [...closing];
 }
 
-function isPetHomeTabKey(key: string | null | undefined): boolean {
-  return Boolean(key && (key.startsWith("pet-talk:") || key.startsWith("pet-empty:")));
+function isCompanionHomeTabKey(key: string | null | undefined): boolean {
+  return Boolean(key && (key.startsWith("companion-talk:") || key.startsWith("companion-empty:")));
 }
 
 function mobilePostClosePatch(
@@ -209,15 +214,15 @@ function mobilePostClosePatch(
       rightSheet: false,
     };
   }
-  if (closedDest === "pet") {
+  if (closedDest === "companion") {
     const nextKey = activeKey(nextGroup);
-    if (!nextKey || isPetHomeTabKey(nextKey)) {
+    if (!nextKey || isCompanionHomeTabKey(nextKey)) {
       return {
         mobileView: "hub",
-        mobileTab: "pet",
+        mobileTab: "companion",
         mobileReturnTab: null,
         rightSheet: false,
-        petView: "talk",
+        companionView: "talk",
       };
     }
   }
@@ -276,10 +281,10 @@ function pruneOrphanedTabState(
   if (terms) patch.terms = terms;
   const fileSrc = pruneRecord(st.fileSrc, (k) => liveKeys.has(k));
   if (fileSrc) patch.fileSrc = fileSrc;
-  // Preserve non-tab composer targets (e.g. `pet-main:*`, `pet-matter:*`) while pruning closed tab composer prefs.
+  // Preserve non-tab composer targets (e.g. `companion-main:*`, `companion-matter:*`) while pruning closed tab composer prefs.
   const comp = pruneRecord(st.comp, (k) => liveKeys.has(k) || (!k.startsWith("new:") && !k.startsWith("agent:")));
   if (comp) patch.comp = comp;
-  // Prune truly orphaned `new:*` draft buffers once evicted from both open groups and reopen stack (keep `agent:` / `pet-*`).
+  // Prune truly orphaned `new:*` draft buffers once evicted from both open groups and reopen stack (keep `agent:` / `companion-*`).
   const drafts = pruneRecord(
     st.drafts,
     (k) => !k.startsWith(DRAFT_PREFIX) || liveKeys.has(k) || Boolean(st.submissions[k]),
@@ -487,8 +492,8 @@ export function observeArchivedAgentTabs(
     let groupsChanged = false;
     for (const [scope, group] of Object.entries(s.groups)) {
       const isWbScope = scope.startsWith("workbench@");
-      const isPetScope = scope.startsWith("pet@");
-      if (!isWbScope && !isPetScope) continue;
+      const isCompanionScope = scope.startsWith("companion@");
+      if (!isWbScope && !isCompanionScope) continue;
       const ws = isWbScope ? scope.slice("workbench@".length) : "";
       if (isWbScope && deletedWsIds.has(ws)) {
         delete groups[scope];
@@ -505,9 +510,9 @@ export function observeArchivedAgentTabs(
       }
       // On mobile, never spawn a phantom `new:` Detail tab when archiving empties a Workbench scope;
       // let the empty scope return smoothly to Mobile Hub if it is the currently viewed Detail screen.
-      const petIdForScope = isPetScope ? scope.slice("pet@".length) : "";
-      const fill = isPetScope
-        ? () => (petIdForScope && petIdForScope !== "-" ? petTalkKey(petIdForScope) : null)
+      const companionIdForScope = isCompanionScope ? scope.slice("companion@".length) : "";
+      const fill = isCompanionScope
+        ? () => (companionIdForScope && companionIdForScope !== "-" ? companionTalkKey(companionIdForScope) : null)
         : isMobile
           ? undefined
           : () => fillTab?.(state, ws === "-" || deletedWsIds.has(ws) ? null : ws) ?? null;
@@ -625,19 +630,23 @@ export function createShellApi(o: {
 }): ShellApi {
   const { ui, host, dests } = o;
   const get = () => ui.getState();
-  const petScopeId = (s: UiState): string => {
-    const ref = s.selectedPetRef;
-    if (ref?.petId) return ref.petId;
+  const companionScopeId = (s: UiState): string => {
+    const ref = s.selectedCompanionRef;
+    if (ref?.companionId) return ref.companionId;
     const st = host.getState();
-    const list = st.allPets ?? st.pets ?? [];
-    const first = list.find((p) => p.petId === st.primaryPetId) ?? list[0];
-    return first?.petId ?? "-";
+    const list = st.allCompanions ?? st.companions ?? [];
+    const first = list.find((p) => p.companionId === st.primaryCompanionId) ?? list[0];
+    return first?.companionId ?? "-";
   };
   const scope = (s = get(), dest: DestId = s.dest) =>
-    dest === "workbench" ? `workbench@${s.ws ?? "-"}` : dest === "pet" ? `pet@${petScopeId(s)}` : dest;
+    dest === "workbench"
+      ? `workbench@${s.ws ?? "-"}`
+      : dest === "companion"
+        ? `companion@${companionScopeId(s)}`
+        : dest;
   const scopeTarget = (s: UiState, dest: DestId): string | null => {
-    if (dest === "pet") {
-      const id = petScopeId(s);
+    if (dest === "companion") {
+      const id = companionScopeId(s);
       return id === "-" ? null : id;
     }
     return s.ws;
@@ -723,13 +732,15 @@ export function createShellApi(o: {
         Boolean(besideOpt) &&
         ((!isMobile &&
           (Boolean(besideOpt?.force) ||
-            ((dest === "workbench" || dest === "pet") && current.prefs.openMode === "split"))) ||
+            ((dest === "workbench" || dest === "companion") && current.prefs.openMode === "split"))) ||
           (isMobile && splitCap.mode === "mobile-pair" && Boolean(besideOpt?.force)));
-      const tabPetId = dest === "pet" ? petIdOfTabKey(key) : null;
-      const currentPetId = dest === "pet" ? petScopeId(current) : null;
-      const matchedPet =
-        tabPetId && tabPetId !== currentPetId
-          ? (host.getState().allPets ?? host.getState().pets ?? []).find((p) => p.petId === tabPetId)
+      const tabCompanionId = dest === "companion" ? companionIdOfTabKey(key) : null;
+      const currentCompanionId = dest === "companion" ? companionScopeId(current) : null;
+      const matchedCompanion =
+        tabCompanionId && tabCompanionId !== currentCompanionId
+          ? (host.getState().allCompanions ?? host.getState().companions ?? []).find(
+              (p) => p.companionId === tabCompanionId,
+            )
           : undefined;
       const mountedGroup = current.groups[scope(current, dest)];
       const explicitPane = opt.paneId && mountedGroup ? findPane(mountedGroup, opt.paneId) : undefined;
@@ -748,8 +759,9 @@ export function createShellApi(o: {
       const sameMountedStage =
         current.dest === dest &&
         (dest !== "workbench" || nextWs === current.ws) &&
-        (dest !== "pet" || !tabPetId || tabPetId === currentPetId);
-      const isPetHomeTab = dest === "pet" && (key.startsWith("pet-talk:") || key.startsWith("pet-empty:"));
+        (dest !== "companion" || !tabCompanionId || tabCompanionId === currentCompanionId);
+      const isCompanionHomeTab =
+        dest === "companion" && (key.startsWith("companion-talk:") || key.startsWith("companion-empty:"));
       const computeNextGroup = (g: Group, state: UiState): Group => {
         if (allowSplit && normalizedSplit) {
           const target = (opt.paneId && findPane(g, opt.paneId)) || focusedPane(g);
@@ -809,18 +821,18 @@ export function createShellApi(o: {
           rightSheet: false,
           browsing: null,
           mobileTab: mobileTabForDest(dest),
-          mobileView: isPetHomeTab ? "hub" : "detail",
+          mobileView: isCompanionHomeTab ? "hub" : "detail",
           ...(ws && ws !== s.ws && !keepCurrentGroup ? { ws, inspectedWorktreeId: null } : {}),
-          ...(matchedPet
+          ...(matchedCompanion
             ? {
-                selectedPetRef: {
-                  hostId: matchedPet.hostId,
-                  dataEpoch: matchedPet.dataEpoch,
-                  petId: matchedPet.petId,
+                selectedCompanionRef: {
+                  hostId: matchedCompanion.hostId,
+                  dataEpoch: matchedCompanion.dataEpoch,
+                  companionId: matchedCompanion.companionId,
                 },
               }
             : {}),
-          ...(dest === "pet" && isPetViewTabKey(key) ? { petView: petViewOfTabKey(key) } : {}),
+          ...(dest === "companion" && isCompanionViewTabKey(key) ? { companionView: companionViewOfTabKey(key) } : {}),
         };
         if (def.Single) return basePatch;
         const nextState: UiState = { ...s, ...basePatch };
@@ -1305,14 +1317,14 @@ export function createShellApi(o: {
           return true;
         }
       }
-      // 1.5. Pet secondary tabs return smoothly to the active Pet's Talk hub.
-      if (s.dest === "pet") {
-        const pid = petScopeId(s);
-        const talkKey = pid !== "-" ? `pet-talk:${pid}` : null;
+      // 1.5. Companion secondary tabs return smoothly to the active Companion's Talk hub.
+      if (s.dest === "companion") {
+        const pid = companionScopeId(s);
+        const talkKey = pid !== "-" ? `companion-talk:${pid}` : null;
         const curKey = api.activeKey();
         if (talkKey && curKey && curKey !== talkKey) {
-          updateGroup((g) => openTab(g, talkKey), "pet");
-          s.set(() => ({ mobileTab: "pet", mobileView: "hub", rightSheet: false, petView: "talk" }));
+          updateGroup((g) => openTab(g, talkKey), "companion");
+          s.set(() => ({ mobileTab: "companion", mobileView: "hub", rightSheet: false, companionView: "talk" }));
           return true;
         }
       }
@@ -1406,7 +1418,7 @@ export function createShellApi(o: {
 
   function isPrimaryTab(state: UiState, key: string | undefined): boolean {
     if (!key) return false;
-    if (key.startsWith("agent:") || key.startsWith("pet-talk:")) return true;
+    if (key.startsWith("agent:") || key.startsWith("companion-talk:")) return true;
     return key.startsWith(DRAFT_PREFIX) && !isEmptyDraftTab(state, key);
   }
 
@@ -1567,9 +1579,9 @@ function destOfKey(key: string): DestId {
     const rest = key.slice(5);
     const colon = rest.indexOf(":");
     const ws = colon < 0 ? rest : rest.slice(0, colon);
-    return isPetFsWorkspaceId(ws) ? "pet" : "workbench";
+    return isCompanionFsWorkspaceId(ws) ? "companion" : "workbench";
   }
-  if (t.startsWith("pet-")) return "pet";
+  if (t.startsWith("companion-")) return "companion";
   if (["agent", "new", "diff", "wtdiff", "term", "browser", "computer", "graph", "context", "project"].includes(t)) {
     return "workbench";
   }

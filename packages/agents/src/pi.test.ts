@@ -592,10 +592,10 @@ let commands = [
   { name: "websearch", description: "Web search", source: "extension", sourceInfo: { scope: "user" } },
   { name: "council", description: "Council prompt", source: "prompt", sourceInfo: { scope: "project" } },
   {
-    name: "skill:ramulus-pet-main",
-    description: "Main Pet skill",
+    name: "skill:ramulus-companion-main",
+    description: "Main Companion skill",
     source: "skill",
-    sourceInfo: { scope: "project", path: "/pet/.agents/skills/ramulus-pet-main/SKILL.md" }
+    sourceInfo: { scope: "project", path: "/companion/.agents/skills/ramulus-companion-main/SKILL.md" }
   },
   {
     name: "skill:disabled-pi-skill",
@@ -654,7 +654,7 @@ rl.on("line", (line) => {
     expect(coldCommands.map((c) => ({ name: c.name, source: c.source, invokeText: c.invokeText }))).toEqual([
       { name: "websearch", source: "agent_extension", invokeText: undefined },
       { name: "council", source: "agent_prompt", invokeText: undefined },
-      { name: "ramulus-pet-main", source: "agent_skill", invokeText: "/skill:ramulus-pet-main" },
+      { name: "ramulus-companion-main", source: "agent_skill", invokeText: "/skill:ramulus-companion-main" },
     ]);
     const catalog = SlashCommandCatalog.parse({
       workspaceId: "ws-pi",
@@ -667,8 +667,8 @@ rl.on("line", (line) => {
     });
     expect(catalog.discoveredSkills).toEqual([
       {
-        name: "ramulus-pet-main",
-        nativePath: "/pet/.agents/skills/ramulus-pet-main/SKILL.md",
+        name: "ramulus-companion-main",
+        nativePath: "/companion/.agents/skills/ramulus-companion-main/SKILL.md",
         scope: "project",
         enabled: true,
       },
@@ -678,14 +678,14 @@ rl.on("line", (line) => {
     sessions.push(session);
     const events = new EventLog(session);
     const cmdEv = await events.waitFor("commands.updated");
-    expect(cmdEv.commands.map((c) => c.name)).toEqual(["websearch", "council", "ramulus-pet-main"]);
+    expect(cmdEv.commands.map((c) => c.name)).toEqual(["websearch", "council", "ramulus-companion-main"]);
 
     // Live session.listDiscoveredSkills() refreshes via get_commands and includes disabled entries accurately.
     const liveDiscovered = await session.listDiscoveredSkills?.();
     expect(liveDiscovered).toEqual([
       {
-        name: "ramulus-pet-main",
-        nativePath: "/pet/.agents/skills/ramulus-pet-main/SKILL.md",
+        name: "ramulus-companion-main",
+        nativePath: "/companion/.agents/skills/ramulus-companion-main/SKILL.md",
         scope: "project",
         enabled: true,
       },

@@ -195,6 +195,9 @@ describe("Ramulus CLI framework, 4-level help, Pinned Agent Mode & anti-corrupti
     const skillNames = (JSON.parse(skillsRes.stdout).data as { name: string }[]).map((s) => s.name);
     expect(skillNames).toEqual([
       "ramulus-browser",
+      "ramulus-companion-delegate",
+      "ramulus-companion-main",
+      "ramulus-companion-worker",
       "ramulus-computer",
       "ramulus-core",
       "ramulus-genui",
@@ -202,9 +205,6 @@ describe("Ramulus CLI framework, 4-level help, Pinned Agent Mode & anti-corrupti
       "ramulus-history",
       "ramulus-library",
       "ramulus-orchestration",
-      "ramulus-pet-delegate",
-      "ramulus-pet-main",
-      "ramulus-pet-worker",
       "ramulus-plans",
       "ramulus-spec",
       "ramulus-workspace-ops",

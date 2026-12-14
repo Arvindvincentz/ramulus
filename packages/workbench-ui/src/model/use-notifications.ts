@@ -1,18 +1,18 @@
 // Unified client notification engine:
-// - Consumes authoritative Host `notifications` stream (`agent.*`, `pet.*`, `plan.*`, handoffs, gates)
+// - Consumes authoritative Host `notifications` stream (`agent.*`, `companion.*`, `plan.*`, handoffs, gates)
 // - Synthesizes client-side Host connectivity alerts (`host.alert`) when a Host drops offline/unauthorized
 // - Enforces DND, Quiet Hours, smart active-view & foreground suppression, and leading-edge burst coalescing
 // - Guarantees single-sound playback (never double chime + OS beep, never chimes when suppressed)
 // - Syncs per-device push preferences (`mutedKinds`, `mutedEvents`, `locale`, `dndUntil`, `quietHours`)
 // - Auto-dismisses OS banners and auto-marks notifications read when viewing the target in foreground
 import {
+  type CompanionSummary,
   isActiveNotification,
   isNotificationSuppressedByDnd,
   isUnreadNotification,
   isUrgentNotificationKind,
   type NotificationKind,
   notificationTagForTarget,
-  type PetSummary,
 } from "@ramulus/core";
 import { useCallback, useEffect, useRef } from "react";
 import { useHostStore, useHostTree } from "../host.tsx";
@@ -94,7 +94,7 @@ export async function requestNotificationPermission(platform: WorkbenchPlatform)
 export interface NotificationOpenTarget {
   agentId?: string;
   hostId?: string;
-  petId?: string;
+  companionId?: string;
   scheduleId?: string;
   notificationId?: string;
   deepLink?: string;
@@ -129,7 +129,7 @@ export async function dispatchSystemNotification(
       onOpen?.({
         ...(full.agentId ? { agentId: full.agentId } : {}),
         ...(full.hostId ? { hostId: full.hostId } : {}),
-        ...(full.petId ? { petId: full.petId } : {}),
+        ...(full.companionId ? { companionId: full.companionId } : {}),
         ...(full.scheduleId ? { scheduleId: full.scheduleId } : {}),
         ...(full.notificationId ? { notificationId: full.notificationId } : {}),
         ...(full.deepLink ? { deepLink: full.deepLink } : {}),
@@ -182,22 +182,22 @@ function resolveActiveDestTabKey(uiState: UiState, dest: "workbench" | "plans"):
 
 /**
  * Pure check for active-target suppression: always avoids buzzing or popping banners for
- * the exact Agent, Pet, or Plan the user is actively reading in the foreground.
+ * the exact Agent, Companion, or Plan the user is actively reading in the foreground.
  */
 export function shouldSuppressActiveTarget(
   inForeground: boolean,
   uiState: UiState,
-  primaryPetId: string | null | undefined,
-  target: { agentId?: string | null; petId?: string | null; scheduleId?: string | null },
+  primaryCompanionId: string | null | undefined,
+  target: { agentId?: string | null; companionId?: string | null; scheduleId?: string | null },
 ): boolean {
   if (!inForeground) return false;
   if (target.agentId) {
     const activeKey = resolveActiveDestTabKey(uiState, "workbench");
     if (activeKey === `agent:${target.agentId}`) return true;
   }
-  if (target.petId) {
-    const activePetId = uiState.selectedPetRef?.petId ?? primaryPetId ?? null;
-    if (uiState.dest === "pet" && (!activePetId || activePetId === target.petId)) {
+  if (target.companionId) {
+    const activeCompanionId = uiState.selectedCompanionRef?.companionId ?? primaryCompanionId ?? null;
+    if (uiState.dest === "companion" && (!activeCompanionId || activeCompanionId === target.companionId)) {
       return true;
     }
   }
@@ -219,8 +219,8 @@ export function isNotificationKindEnabled(kind: NotificationKind, prefs: Notific
       return prefs.onCompleted;
     case "agent.failed":
       return prefs.onFailed;
-    case "pet.message":
-      return prefs.onPet;
+    case "companion.message":
+      return prefs.onCompanion;
     case "plan.failed":
       return prefs.onPlanFailed;
     case "host.alert":
@@ -246,16 +246,19 @@ export function deriveMutedPushEvents(
 
 /** Derives exact muted `NotificationKind` entries for per-device Host push registration. */
 export function deriveMutedNotificationKinds(
-  prefs: Pick<NotificationPrefs, "enabled" | "onAttention" | "onCompleted" | "onFailed" | "onPet" | "onPlanFailed">,
+  prefs: Pick<
+    NotificationPrefs,
+    "enabled" | "onAttention" | "onCompleted" | "onFailed" | "onCompanion" | "onPlanFailed"
+  >,
 ): NotificationKind[] {
   if (!prefs.enabled) {
-    return ["agent.approval", "agent.question", "agent.completed", "agent.failed", "pet.message", "plan.failed"];
+    return ["agent.approval", "agent.question", "agent.completed", "agent.failed", "companion.message", "plan.failed"];
   }
   const muted: NotificationKind[] = [];
   if (!prefs.onAttention) muted.push("agent.approval", "agent.question");
   if (!prefs.onCompleted) muted.push("agent.completed");
   if (!prefs.onFailed) muted.push("agent.failed");
-  if (!prefs.onPet) muted.push("pet.message");
+  if (!prefs.onCompanion) muted.push("companion.message");
   if (!prefs.onPlanFailed) muted.push("plan.failed");
   return muted;
 }
@@ -270,7 +273,7 @@ const HOST_ALERT_COOLDOWN_MS = 15_000;
 
 /**
  * Unified notification engine:
- * - Watches authoritative Host `notifications` stream (`agent.*`, `pet.*`, `plan.*`, handoffs, gates)
+ * - Watches authoritative Host `notifications` stream (`agent.*`, `companion.*`, `plan.*`, handoffs, gates)
  * - Watches client-observed Host disconnect / unauthorized transitions (`host.alert`)
  * - Enforces DND, Quiet Hours, smart active-view & foreground suppression, and leading-edge burst coalescing
  * - Auto-dismisses OS banners and marks unread notifications read when focusing the target in foreground
@@ -280,14 +283,14 @@ export function useAgentNotifications(
   platform: WorkbenchPlatform,
   ui: UiStore,
   onOpenAgent: (agentId: string, hostId?: string) => void,
-  onOpenPet?: (pet: PetSummary | { petId?: string; hostId?: string }) => void,
+  onOpenCompanion?: (companion: CompanionSummary | { companionId?: string; hostId?: string }) => void,
   onOpenPlans?: (scheduleId?: string) => void,
   onOpenHost?: (hostId?: string) => void,
   onOpenUri?: (url: string) => void,
 ): void {
   const t = useT();
   const store = useHostStore();
-  const primaryPetId = useHostTree((s) => s.primaryPetId);
+  const primaryCompanionId = useHostTree((s) => s.primaryCompanionId);
   const notifications = useHostTree((s) => s.notifications);
   const hostSources = useHostTree((s) => s.hostSources);
   const host = useHostTree((s) => s.host);
@@ -305,8 +308,8 @@ export function useAgentNotifications(
 
   const onOpenRef = useRef(onOpenAgent);
   onOpenRef.current = onOpenAgent;
-  const onOpenPetRef = useRef(onOpenPet);
-  onOpenPetRef.current = onOpenPet;
+  const onOpenCompanionRef = useRef(onOpenCompanion);
+  onOpenCompanionRef.current = onOpenCompanion;
   const onOpenPlansRef = useRef(onOpenPlans);
   onOpenPlansRef.current = onOpenPlans;
   const onOpenHostRef = useRef(onOpenHost);
@@ -324,8 +327,11 @@ export function useAgentNotifications(
       return;
     }
     if (target.agentId) onOpenRef.current(target.agentId, target.hostId);
-    else if (target.petId) {
-      onOpenPetRef.current?.({ petId: target.petId, ...(target.hostId ? { hostId: target.hostId } : {}) });
+    else if (target.companionId) {
+      onOpenCompanionRef.current?.({
+        companionId: target.companionId,
+        ...(target.hostId ? { hostId: target.hostId } : {}),
+      });
     } else if (target.scheduleId) onOpenPlansRef.current?.(target.scheduleId);
     else if (target.deepLink && onOpenUriRef.current) onOpenUriRef.current(target.deepLink);
     else if (target.hostId) onOpenHostRef.current?.(target.hostId);
@@ -347,13 +353,15 @@ export function useAgentNotifications(
     const key = resolveActiveDestTabKey(s, "workbench");
     return key?.startsWith("agent:") ? key.slice("agent:".length) : null;
   });
-  const activePetId = useUi((s) => (s.dest === "pet" ? (s.selectedPetRef?.petId ?? null) : null));
+  const activeCompanionId = useUi((s) =>
+    s.dest === "companion" ? (s.selectedCompanionRef?.companionId ?? null) : null,
+  );
   const activePlanId = useUi((s) => {
     const key = resolveActiveDestTabKey(s, "plans");
     return key?.startsWith("schedule:") ? key.slice("schedule:".length) : null;
   });
-  const inPetDest = useUi((s) => s.dest === "pet");
-  const resolvedActivePetId = inPetDest ? (activePetId ?? primaryPetId ?? null) : null;
+  const inCompanionDest = useUi((s) => s.dest === "companion");
+  const resolvedActiveCompanionId = inCompanionDest ? (activeCompanionId ?? primaryCompanionId ?? null) : null;
 
   useEffect(() => {
     if (!isWindowInForeground()) return;
@@ -368,16 +376,18 @@ export function useAgentNotifications(
 
   useEffect(() => {
     if (!isWindowInForeground()) return;
-    if (resolvedActivePetId) {
+    if (resolvedActiveCompanionId) {
       void platform.notifications
-        ?.dismissByTag?.(notificationTagForTarget({ petId: resolvedActivePetId }))
+        ?.dismissByTag?.(notificationTagForTarget({ companionId: resolvedActiveCompanionId }))
         .catch(() => {});
-      const hasUnread = (notifications ?? []).some((n) => isUnreadNotification(n) && n.petId === resolvedActivePetId);
+      const hasUnread = (notifications ?? []).some(
+        (n) => isUnreadNotification(n) && n.companionId === resolvedActiveCompanionId,
+      );
       if (hasUnread) {
-        void store.client.markAllNotificationsRead?.({ petId: resolvedActivePetId }).catch(() => {});
+        void store.client.markAllNotificationsRead?.({ companionId: resolvedActiveCompanionId }).catch(() => {});
       }
     }
-  }, [notifications, platform, resolvedActivePetId, store]);
+  }, [notifications, platform, resolvedActiveCompanionId, store]);
 
   useEffect(() => {
     if (!isWindowInForeground()) return;
@@ -398,7 +408,7 @@ export function useAgentNotifications(
     onAttention,
     onCompleted,
     onFailed,
-    onPet,
+    onCompanion,
     onPlanFailed,
     dndUntil,
     quietHours,
@@ -415,7 +425,7 @@ export function useAgentNotifications(
           onAttention,
           onCompleted,
           onFailed,
-          onPet,
+          onCompanion,
           onPlanFailed,
         }),
         dndUntil,
@@ -431,7 +441,7 @@ export function useAgentNotifications(
     onAttention,
     onCompleted,
     onFailed,
-    onPet,
+    onCompanion,
     onPlanFailed,
     platform.notifications,
     quietHours,
@@ -488,7 +498,7 @@ export function useAgentNotifications(
     [platform, t],
   );
 
-  // 1. Authoritative Host notifications stream watcher (single source of truth for Agent, Pet, Plan, Handoff & Gate alerts).
+  // 1. Authoritative Host notifications stream watcher (single source of truth for Agent, Companion, Plan, Handoff & Gate alerts).
   useEffect(() => {
     if (connection !== "live" || !notifications) return;
     const prev = prevNotifRef.current;
@@ -521,9 +531,9 @@ export function useAgentNotifications(
         continue;
       }
       if (
-        shouldSuppressActiveTarget(inForeground, uiState, primaryPetId, {
+        shouldSuppressActiveTarget(inForeground, uiState, primaryCompanionId, {
           agentId: n.agentId,
-          petId: n.petId,
+          companionId: n.companionId,
           scheduleId: n.scheduleId,
         })
       ) {
@@ -537,7 +547,7 @@ export function useAgentNotifications(
       const urgent = n.priority === "urgent" || isUrgentNotificationKind(n.kind);
       const tag = notificationTagForTarget({
         agentId: n.agentId,
-        petId: n.petId,
+        companionId: n.companionId,
         scheduleId: n.scheduleId,
         groupKey: n.groupKey,
         notificationId: n.id,
@@ -554,7 +564,7 @@ export function useAgentNotifications(
             notificationId: n.id,
             ...(n.agentId ? { agentId: n.agentId } : {}),
             ...(n.hostId ? { hostId: n.hostId } : {}),
-            ...(n.petId ? { petId: n.petId } : {}),
+            ...(n.companionId ? { companionId: n.companionId } : {}),
             ...(n.scheduleId ? { scheduleId: n.scheduleId } : {}),
             ...(n.deepLink ? { deepLink: n.deepLink } : {}),
           },
@@ -565,7 +575,7 @@ export function useAgentNotifications(
         inForeground,
       );
     }
-  }, [connection, emitOrCoalesce, notifPrefs, notifications, openTarget, primaryPetId, ui]);
+  }, [connection, emitOrCoalesce, notifPrefs, notifications, openTarget, primaryCompanionId, ui]);
 
   // 2. Client-side Host disconnect / unauthorized alert watcher (a disconnected Host cannot emit SSE about itself).
   useEffect(() => {

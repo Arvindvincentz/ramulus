@@ -10,24 +10,43 @@ import {
   assignmentReportIds,
   type BrowserHandoffState,
   type BrowserSession,
+  type CompanionArtifact,
+  type CompanionDelegation,
+  type CompanionExecutorSpec,
+  type CompanionInstanceConfig,
+  type CompanionMatter,
+  type CompanionMemoryRun,
+  type CompanionMemoryStat,
+  type CompanionNotificationDelivery,
+  type CompanionNotificationRule,
+  type CompanionPendingPermission,
+  type CompanionPublicMessage,
+  type CompanionStreamPhase,
+  type CompanionSummary,
+  type CompanionTraceStreamEvent,
+  type CompanionTriggerRule,
+  type CompanionTriggerRun,
+  type CompanionTurn,
+  type CompanionWorkerSession,
   type ComputerAuditEvent,
   type ComputerHandoffState,
   type ComputerSession,
   ComputerSettings,
   type CrossAgentQuestion,
   clampText,
+  companionMessagePreview,
+  DEFAULT_COMPANION_APPEARANCE,
+  DEFAULT_COMPANION_PERSONA,
   DEFAULT_COMPUTER_SETTINGS,
   DEFAULT_LIBRARY_SETTINGS,
-  DEFAULT_PET_APPEARANCE,
-  DEFAULT_PET_PERSONA,
   defaultPermissionPrefs,
   EntityAvatar,
   type ExecutorBinding,
   type HistoryIndexStreamEvent,
+  type HostCompanionDefaults,
   type HostCredential,
   type HostEvent,
   HostPermissionSettings,
-  type HostPetDefaults,
   type Item,
   type KnowledgeSource,
   type LibraryAdoption,
@@ -40,25 +59,7 @@ import {
   normalizeAssignmentBlockerDetail,
   type PeerHostSummary,
   PermissionPrefs,
-  type PetArtifact,
-  type PetCompactionProposal,
-  type PetDelegation,
-  type PetExecutorSpec,
-  type PetInstanceConfig,
-  type PetMatter,
-  type PetNotificationDelivery,
-  type PetNotificationRule,
-  type PetPendingPermission,
-  type PetPublicMessage,
-  type PetStreamPhase,
-  type PetSummary,
-  type PetTraceStreamEvent,
-  type PetTriggerRule,
-  type PetTriggerRun,
-  type PetTurn,
-  type PetWorkerSession,
   type Project,
-  petMessagePreview,
   projectAgentPendingPreview,
   type Receipt,
   type SlashCommandsStreamEvent,
@@ -70,7 +71,7 @@ import {
   sanitizeAutoResumeSettings,
   type Turn,
   type TurnUsage,
-  toPetSummary,
+  toCompanionSummary,
   trimAndClampText,
   UserPreferencesDocument,
   UserPreferencesPatch,
@@ -82,13 +83,13 @@ import {
 import type {
   AgentRuntimeStore,
   CommandStore,
+  CompanionDelegationDirection,
+  CompanionMessagesDelta,
+  CompanionMessagesPage,
+  CompanionMessagesQuery,
+  CompanionPublishOpRecord,
   ExecutorEventStore,
   NativeAppliedRecord,
-  PetDelegationDirection,
-  PetMessagesDelta,
-  PetMessagesPage,
-  PetMessagesQuery,
-  PetPublishOpRecord,
   WorkspaceDetails,
 } from "../application/ports.ts";
 import type { Db } from "./db.ts";
@@ -146,8 +147,8 @@ export type EphemeralEvent =
   | WorkspaceChangesStreamEvent
   | HistoryIndexStreamEvent
   | McpOAuthStreamEvent
-  | PetStreamPhase
-  | PetTraceStreamEvent;
+  | CompanionStreamPhase
+  | CompanionTraceStreamEvent;
 export type Listener = (e: HostEvent | EphemeralEvent) => void;
 
 export interface HistoryIndexerHook {
@@ -682,7 +683,7 @@ export class Repo implements CommandStore, AgentRuntimeStore, ExecutorEventStore
         ]
       >(
         `INSERT INTO notifications (
-          id, kind, priority, workspace_id, agent_id, pet_id, group_key,
+          id, kind, priority, workspace_id, agent_id, companion_id, group_key,
           created_at, updated_at, read_at, dismissed_at, data
         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT(id) DO UPDATE SET
@@ -690,7 +691,7 @@ export class Repo implements CommandStore, AgentRuntimeStore, ExecutorEventStore
           priority = excluded.priority,
           workspace_id = excluded.workspace_id,
           agent_id = excluded.agent_id,
-          pet_id = excluded.pet_id,
+          companion_id = excluded.companion_id,
           group_key = excluded.group_key,
           updated_at = excluded.updated_at,
           read_at = excluded.read_at,
@@ -703,7 +704,7 @@ export class Repo implements CommandStore, AgentRuntimeStore, ExecutorEventStore
         clean.priority,
         clean.workspaceId,
         clean.agentId,
-        clean.petId,
+        clean.companionId,
         clean.groupKey,
         clean.createdAt,
         clean.updatedAt,
@@ -1219,8 +1220,8 @@ export class Repo implements CommandStore, AgentRuntimeStore, ExecutorEventStore
     };
   }
 
-  // ── pet v2.0 ──
-  private normalizePetDefaults(raw: HostPetDefaults): HostPetDefaults {
+  // ── companion v2.0 ──
+  private normalizeCompanionDefaults(raw: HostCompanionDefaults): HostCompanionDefaults {
     const mainExecutor = raw.mainExecutor ?? null;
     const mainModel = raw.mainModel ?? null;
     const mainEffort = raw.mainEffort ?? null;
@@ -1244,9 +1245,9 @@ export class Repo implements CommandStore, AgentRuntimeStore, ExecutorEventStore
             timeZone: typeof rawQuietHours?.timeZone === "string" ? rawQuietHours.timeZone : "UTC",
           };
     const defaultPace = raw.defaultPace ?? "normal";
-    const maxConcurrentWorkersPerPet =
-      typeof raw.maxConcurrentWorkersPerPet === "number" ? raw.maxConcurrentWorkersPerPet : 3;
-    const maxHostPetSlots = typeof raw.maxHostPetSlots === "number" ? raw.maxHostPetSlots : 6;
+    const maxConcurrentWorkersPerCompanion =
+      typeof raw.maxConcurrentWorkersPerCompanion === "number" ? raw.maxConcurrentWorkersPerCompanion : 3;
+    const maxHostCompanionSlots = typeof raw.maxHostCompanionSlots === "number" ? raw.maxHostCompanionSlots : 6;
     const reservedForegroundSlots = typeof raw.reservedForegroundSlots === "number" ? raw.reservedForegroundSlots : 1;
     const idleCloseMs = typeof raw.idleCloseMs === "number" ? raw.idleCloseMs : 300_000;
     const allowCrossHostDelegation =
@@ -1266,6 +1267,13 @@ export class Repo implements CommandStore, AgentRuntimeStore, ExecutorEventStore
             autoReadReplies: typeof rawVoice?.autoReadReplies === "boolean" ? rawVoice.autoReadReplies : false,
             defaultVoiceId: typeof rawVoice?.defaultVoiceId === "string" ? rawVoice.defaultVoiceId : null,
           };
+    const autoMemoryExtract = typeof raw.autoMemoryExtract === "boolean" ? raw.autoMemoryExtract : true;
+    const autoMemoryEveryNTurns =
+      typeof raw.autoMemoryEveryNTurns === "number" &&
+      Number.isFinite(raw.autoMemoryEveryNTurns) &&
+      raw.autoMemoryEveryNTurns >= 1
+        ? Math.trunc(raw.autoMemoryEveryNTurns)
+        : 6;
     const libraryBindings = Array.isArray(raw.libraryBindings) ? raw.libraryBindings : [];
     const updatedAt = typeof raw.updatedAt === "number" && Number.isFinite(raw.updatedAt) ? raw.updatedAt : 0;
 
@@ -1280,12 +1288,14 @@ export class Repo implements CommandStore, AgentRuntimeStore, ExecutorEventStore
       defaultWorkspacePolicy === raw.defaultWorkspacePolicy &&
       quietHours === raw.quietHours &&
       defaultPace === raw.defaultPace &&
-      maxConcurrentWorkersPerPet === raw.maxConcurrentWorkersPerPet &&
-      maxHostPetSlots === raw.maxHostPetSlots &&
+      maxConcurrentWorkersPerCompanion === raw.maxConcurrentWorkersPerCompanion &&
+      maxHostCompanionSlots === raw.maxHostCompanionSlots &&
       reservedForegroundSlots === raw.reservedForegroundSlots &&
       idleCloseMs === raw.idleCloseMs &&
       allowCrossHostDelegation === raw.allowCrossHostDelegation &&
       allowRelayWebhooks === raw.allowRelayWebhooks &&
+      autoMemoryExtract === raw.autoMemoryExtract &&
+      autoMemoryEveryNTurns === raw.autoMemoryEveryNTurns &&
       voice === raw.voice &&
       libraryBindings === raw.libraryBindings &&
       updatedAt === raw.updatedAt
@@ -1305,19 +1315,21 @@ export class Repo implements CommandStore, AgentRuntimeStore, ExecutorEventStore
       defaultWorkspacePolicy,
       quietHours,
       defaultPace,
-      maxConcurrentWorkersPerPet,
-      maxHostPetSlots,
+      maxConcurrentWorkersPerCompanion,
+      maxHostCompanionSlots,
       reservedForegroundSlots,
       idleCloseMs,
       allowCrossHostDelegation,
       allowRelayWebhooks,
+      autoMemoryExtract,
+      autoMemoryEveryNTurns,
       voice,
       libraryBindings,
       updatedAt,
     };
   }
 
-  private normalizePetExecSpec(spec: PetExecutorSpec | undefined | null): PetExecutorSpec {
+  private normalizeCompanionExecSpec(spec: CompanionExecutorSpec | undefined | null): CompanionExecutorSpec {
     if (
       spec &&
       typeof spec === "object" &&
@@ -1337,11 +1349,12 @@ export class Repo implements CommandStore, AgentRuntimeStore, ExecutorEventStore
     };
   }
 
-  private normalizePet(raw: PetInstanceConfig): PetInstanceConfig {
+  private normalizeCompanion(raw: CompanionInstanceConfig): CompanionInstanceConfig {
     const pinned = typeof raw.pinned === "boolean" ? raw.pinned : false;
     const workspaceUnavailableReason =
       typeof raw.workspaceUnavailableReason === "string" ? raw.workspaceUnavailableReason : null;
-    const workspaceRevision = typeof raw.workspaceRevision === "string" ? raw.workspaceRevision : null;
+    const runtimeRevision = typeof raw.runtimeRevision === "string" ? raw.runtimeRevision : null;
+    const memoryRevision = typeof raw.memoryRevision === "string" ? raw.memoryRevision : null;
     const rawAppearance = raw.appearance && typeof raw.appearance === "object" ? raw.appearance : null;
     const appearance =
       rawAppearance &&
@@ -1355,7 +1368,7 @@ export class Repo implements CommandStore, AgentRuntimeStore, ExecutorEventStore
         rawAppearance.customImageKind === "atlas")
         ? rawAppearance
         : {
-            ...DEFAULT_PET_APPEARANCE,
+            ...DEFAULT_COMPANION_APPEARANCE,
             ...(rawAppearance ?? {}),
             customCoatColor: typeof rawAppearance?.customCoatColor === "string" ? rawAppearance.customCoatColor : null,
             customImage: typeof rawAppearance?.customImage === "string" ? rawAppearance.customImage : null,
@@ -1373,12 +1386,12 @@ export class Repo implements CommandStore, AgentRuntimeStore, ExecutorEventStore
       Array.isArray(rawPersona.rules)
         ? rawPersona
         : {
-            ...DEFAULT_PET_PERSONA,
+            ...DEFAULT_COMPANION_PERSONA,
             ...(rawPersona ?? {}),
-            rules: Array.isArray(rawPersona?.rules) ? rawPersona.rules : [...DEFAULT_PET_PERSONA.rules],
+            rules: Array.isArray(rawPersona?.rules) ? rawPersona.rules : [...DEFAULT_COMPANION_PERSONA.rules],
           };
-    const mainExec = this.normalizePetExecSpec(raw.mainExec);
-    const workerExec = this.normalizePetExecSpec(raw.workerExec);
+    const mainExec = this.normalizeCompanionExecSpec(raw.mainExec);
+    const workerExec = this.normalizeCompanionExecSpec(raw.workerExec);
     const permissionMode = raw.permissionMode ?? null;
     const quiet = typeof raw.quiet === "boolean" ? raw.quiet : false;
     const paceOverride = raw.paceOverride ?? null;
@@ -1407,7 +1420,8 @@ export class Repo implements CommandStore, AgentRuntimeStore, ExecutorEventStore
     if (
       pinned === raw.pinned &&
       workspaceUnavailableReason === raw.workspaceUnavailableReason &&
-      workspaceRevision === raw.workspaceRevision &&
+      runtimeRevision === raw.runtimeRevision &&
+      memoryRevision === raw.memoryRevision &&
       appearance === raw.appearance &&
       persona === raw.persona &&
       mainExec === raw.mainExec &&
@@ -1431,7 +1445,8 @@ export class Repo implements CommandStore, AgentRuntimeStore, ExecutorEventStore
       ...raw,
       pinned,
       workspaceUnavailableReason,
-      workspaceRevision,
+      runtimeRevision,
+      memoryRevision,
       appearance,
       persona,
       mainExec,
@@ -1450,98 +1465,104 @@ export class Repo implements CommandStore, AgentRuntimeStore, ExecutorEventStore
     };
   }
 
-  petDefaults(): HostPetDefaults | null {
-    const r = this.db.stmt<[], DataRow>("SELECT data FROM pet_defaults WHERE slot = 1").get();
-    return this.parseRow<HostPetDefaults>(r, "pet_defaults", (d) => this.normalizePetDefaults(d));
+  companionDefaults(): HostCompanionDefaults | null {
+    const r = this.db.stmt<[], DataRow>("SELECT data FROM companion_defaults WHERE slot = 1").get();
+    return this.parseRow<HostCompanionDefaults>(r, "companion_defaults", (d) => this.normalizeCompanionDefaults(d));
   }
 
-  savePetDefaults(rawDefaults: HostPetDefaults) {
-    const defaults = this.normalizePetDefaults(rawDefaults);
+  saveCompanionDefaults(rawDefaults: HostCompanionDefaults) {
+    const defaults = this.normalizeCompanionDefaults(rawDefaults);
     this.db
       .stmt<[string]>(
-        "INSERT INTO pet_defaults (slot, data) VALUES (1, ?) ON CONFLICT(slot) DO UPDATE SET data = excluded.data",
+        "INSERT INTO companion_defaults (slot, data) VALUES (1, ?) ON CONFLICT(slot) DO UPDATE SET data = excluded.data",
       )
       .run(JSON.stringify(defaults));
-    this.emit({ type: "pet.defaults.updated", defaults });
+    this.emit({ type: "companion.defaults.updated", defaults });
   }
 
-  pets(): PetInstanceConfig[] {
-    return this.parseRows<PetInstanceConfig>(
-      this.db.stmt<[], DataRow>("SELECT data FROM pets ORDER BY is_primary DESC, updated_at DESC, pet_id ASC").all(),
-      "pets",
-      (p) => this.normalizePet(p),
+  companions(): CompanionInstanceConfig[] {
+    return this.parseRows<CompanionInstanceConfig>(
+      this.db
+        .stmt<[], DataRow>("SELECT data FROM companions ORDER BY is_primary DESC, updated_at DESC, companion_id ASC")
+        .all(),
+      "companions",
+      (p) => this.normalizeCompanion(p),
     );
   }
 
-  pet(petId: string): PetInstanceConfig | null {
-    const r = this.db.stmt<[string], DataRow>("SELECT data FROM pets WHERE pet_id = ?").get(petId);
-    return this.parseRow<PetInstanceConfig>(r, "pets", (p) => this.normalizePet(p));
+  companion(companionId: string): CompanionInstanceConfig | null {
+    const r = this.db.stmt<[string], DataRow>("SELECT data FROM companions WHERE companion_id = ?").get(companionId);
+    return this.parseRow<CompanionInstanceConfig>(r, "companions", (p) => this.normalizeCompanion(p));
   }
 
-  petBySlug(slug: string): PetInstanceConfig | null {
-    const r = this.db.stmt<[string], DataRow>("SELECT data FROM pets WHERE slug = ?").get(slug);
-    return this.parseRow<PetInstanceConfig>(r, "pets", (p) => this.normalizePet(p));
+  companionBySlug(slug: string): CompanionInstanceConfig | null {
+    const r = this.db.stmt<[string], DataRow>("SELECT data FROM companions WHERE slug = ?").get(slug);
+    return this.parseRow<CompanionInstanceConfig>(r, "companions", (p) => this.normalizeCompanion(p));
   }
 
-  petByWorkspacePath(workspacePath: string): PetInstanceConfig | null {
-    const r = this.db.stmt<[string], DataRow>("SELECT data FROM pets WHERE workspace_path = ?").get(workspacePath);
-    return this.parseRow<PetInstanceConfig>(r, "pets", (p) => this.normalizePet(p));
+  companionByWorkspacePath(workspacePath: string): CompanionInstanceConfig | null {
+    const r = this.db
+      .stmt<[string], DataRow>("SELECT data FROM companions WHERE workspace_path = ?")
+      .get(workspacePath);
+    return this.parseRow<CompanionInstanceConfig>(r, "companions", (p) => this.normalizeCompanion(p));
   }
 
-  primaryPet(): PetInstanceConfig | null {
-    const r = this.db.stmt<[], DataRow>("SELECT data FROM pets WHERE is_primary = 1 LIMIT 1").get();
-    return this.parseRow<PetInstanceConfig>(r, "pets", (p) => this.normalizePet(p));
+  primaryCompanion(): CompanionInstanceConfig | null {
+    const r = this.db.stmt<[], DataRow>("SELECT data FROM companions WHERE is_primary = 1 LIMIT 1").get();
+    return this.parseRow<CompanionInstanceConfig>(r, "companions", (p) => this.normalizeCompanion(p));
   }
 
-  private buildPetSummary(config: PetInstanceConfig): PetSummary {
+  private buildCompanionSummary(config: CompanionInstanceConfig): CompanionSummary {
     const activeWorkerCount =
       this.db
         .stmt<[string], { n: number }>(
-          "SELECT count(*) AS n FROM pet_workers WHERE pet_id = ? AND status IN ('queued', 'running', 'idle')",
+          "SELECT count(*) AS n FROM companion_workers WHERE companion_id = ? AND status IN ('queued', 'running', 'idle')",
         )
-        .get(config.petId)?.n ?? 0;
+        .get(config.companionId)?.n ?? 0;
     const delegationCounts = this.db
       .stmt<[string, string], { active: number | null; needs: number | null }>(
         `SELECT
            SUM(CASE WHEN status IN ('pending_delivery', 'accepted', 'running', 'needs_input') THEN 1 ELSE 0 END) AS active,
            SUM(CASE WHEN status = 'needs_input' THEN 1 ELSE 0 END) AS needs
          FROM (
-           SELECT delegation_id, status FROM pet_delegations WHERE from_pet_id = ?
+           SELECT delegation_id, status FROM companion_delegations WHERE from_companion_id = ?
            UNION
-           SELECT delegation_id, status FROM pet_delegations WHERE to_pet_id = ?
+           SELECT delegation_id, status FROM companion_delegations WHERE to_companion_id = ?
          )`,
       )
-      .get(config.petId, config.petId);
+      .get(config.companionId, config.companionId);
     const activeDelegationCount = delegationCounts?.active ?? 0;
     const needsInputDelegations = delegationCounts?.needs ?? 0;
-    const pendingQuestions = this.parseRows<PetPublicMessage>(
+    const pendingQuestions = this.parseRows<CompanionPublicMessage>(
       this.db
-        .stmt<[string], DataRow>("SELECT data FROM pet_messages WHERE pet_id = ? AND intent = 'question'")
-        .all(config.petId),
-      "pet_messages",
+        .stmt<[string], DataRow>("SELECT data FROM companion_messages WHERE companion_id = ? AND intent = 'question'")
+        .all(config.companionId),
+      "companion_messages",
     ).reduce((count, msg) => {
       if (Array.isArray(msg.choices) && msg.choices.length > 0 && !msg.choices.some((c) => c.chosen)) return count + 1;
       return count;
     }, 0);
     const latestActivityAt =
       this.db
-        .stmt<[string], { ts: number | null }>("SELECT max(created_at) AS ts FROM pet_messages WHERE pet_id = ?")
-        .get(config.petId)?.ts ?? null;
+        .stmt<[string], { ts: number | null }>(
+          "SELECT max(created_at) AS ts FROM companion_messages WHERE companion_id = ?",
+        )
+        .get(config.companionId)?.ts ?? null;
     const latestRow = this.db
       .stmt<[string], DataRow>(
-        "SELECT data FROM pet_messages WHERE pet_id = ? AND role != 'system' AND (intent IS NULL OR intent != 'progress') ORDER BY seq DESC LIMIT 1",
+        "SELECT data FROM companion_messages WHERE companion_id = ? AND role != 'system' AND (intent IS NULL OR intent != 'progress') ORDER BY seq DESC LIMIT 1",
       )
-      .get(config.petId);
-    const latestParsed = this.parseRow<PetPublicMessage>(latestRow, "pet_messages");
-    const latestMessage = latestParsed ? petMessagePreview(latestParsed) : null;
+      .get(config.companionId);
+    const latestParsed = this.parseRow<CompanionPublicMessage>(latestRow, "companion_messages");
+    const latestMessage = latestParsed ? companionMessagePreview(latestParsed) : null;
     const lastReadSeq = config.lastReadSeq ?? 0;
     const unreadCount =
       this.db
         .stmt<[string, number], { n: number }>(
-          "SELECT count(*) AS n FROM pet_messages WHERE pet_id = ? AND role = 'pet' AND (intent IS NULL OR intent != 'progress') AND seq > ?",
+          "SELECT count(*) AS n FROM companion_messages WHERE companion_id = ? AND role = 'companion' AND (intent IS NULL OR intent != 'progress') AND seq > ?",
         )
-        .get(config.petId, lastReadSeq)?.n ?? 0;
-    return toPetSummary(config, {
+        .get(config.companionId, lastReadSeq)?.n ?? 0;
+    return toCompanionSummary(config, {
       activeWorkerCount,
       activeDelegationCount,
       unreadCount,
@@ -1551,22 +1572,22 @@ export class Repo implements CommandStore, AgentRuntimeStore, ExecutorEventStore
     });
   }
 
-  petSummary(petId: string): PetSummary | null {
-    const config = this.pet(petId);
-    return config ? this.buildPetSummary(config) : null;
+  companionSummary(companionId: string): CompanionSummary | null {
+    const config = this.companion(companionId);
+    return config ? this.buildCompanionSummary(config) : null;
   }
 
-  petSummaries(): PetSummary[] {
-    return this.pets().map((config) => this.buildPetSummary(config));
+  companionSummaries(): CompanionSummary[] {
+    return this.companions().map((config) => this.buildCompanionSummary(config));
   }
 
-  savePet(rawConfig: PetInstanceConfig, options?: { emit?: boolean; summary?: PetSummary }) {
-    const config = this.normalizePet(rawConfig);
+  saveCompanion(rawConfig: CompanionInstanceConfig, options?: { emit?: boolean; summary?: CompanionSummary }) {
+    const config = this.normalizeCompanion(rawConfig);
     this.db
       .stmt<[string, string, number, string, string, number, string]>(
-        `INSERT INTO pets (pet_id, slug, is_primary, status, workspace_path, updated_at, data)
+        `INSERT INTO companions (companion_id, slug, is_primary, status, workspace_path, updated_at, data)
          VALUES (?, ?, ?, ?, ?, ?, ?)
-         ON CONFLICT(pet_id) DO UPDATE SET
+         ON CONFLICT(companion_id) DO UPDATE SET
            slug = excluded.slug,
            is_primary = excluded.is_primary,
            status = excluded.status,
@@ -1575,7 +1596,7 @@ export class Repo implements CommandStore, AgentRuntimeStore, ExecutorEventStore
            data = excluded.data`,
       )
       .run(
-        config.petId,
+        config.companionId,
         config.slug,
         config.isPrimary ? 1 : 0,
         config.status,
@@ -1584,29 +1605,31 @@ export class Repo implements CommandStore, AgentRuntimeStore, ExecutorEventStore
         JSON.stringify(config),
       );
     if (options?.emit !== false) {
-      const summary = options?.summary ?? this.buildPetSummary(config);
-      this.emit({ type: "pet.upserted", pet: summary, config });
+      const summary = options?.summary ?? this.buildCompanionSummary(config);
+      this.emit({ type: "companion.upserted", companion: summary, config });
     }
   }
 
-  deletePet(petId: string): boolean {
-    const r = this.db.stmt<[string]>("DELETE FROM pets WHERE pet_id = ?").run(petId);
+  deleteCompanion(companionId: string): boolean {
+    const r = this.db.stmt<[string]>("DELETE FROM companions WHERE companion_id = ?").run(companionId);
     if (r.changes > 0) {
-      this.db.stmt<[string]>("DELETE FROM genui_surfaces WHERE owner_kind = 'pet' AND owner_id = ?").run(petId);
+      this.db
+        .stmt<[string]>("DELETE FROM genui_surfaces WHERE owner_kind = 'companion' AND owner_id = ?")
+        .run(companionId);
       const notifIds = this.db
-        .stmt<[string], { id: string }>("SELECT id FROM notifications WHERE pet_id = ?")
-        .all(petId)
+        .stmt<[string], { id: string }>("SELECT id FROM notifications WHERE companion_id = ?")
+        .all(companionId)
         .map((row) => row.id);
       if (notifIds.length > 0) {
         this.deleteNotifications(notifIds);
       }
-      this.emit({ type: "pet.removed", petId });
+      this.emit({ type: "companion.removed", companionId });
       return true;
     }
     return false;
   }
 
-  petMessages(petId: string, opts?: PetMessagesQuery): PetMessagesPage {
+  companionMessages(companionId: string, opts?: CompanionMessagesQuery): CompanionMessagesPage {
     const limit = Math.min(200, Math.max(1, Math.trunc(opts?.limit ?? 50)));
     const matterId = opts?.matterId;
     const existsOlder = (seq: number) =>
@@ -1614,28 +1637,28 @@ export class Repo implements CommandStore, AgentRuntimeStore, ExecutorEventStore
         matterId
           ? this.db
               .stmt<[string, string, number], { ok: number }>(
-                "SELECT 1 AS ok FROM pet_messages WHERE pet_id = ? AND matter_id = ? AND seq < ? LIMIT 1",
+                "SELECT 1 AS ok FROM companion_messages WHERE companion_id = ? AND matter_id = ? AND seq < ? LIMIT 1",
               )
-              .get(petId, matterId, seq)
+              .get(companionId, matterId, seq)
           : this.db
               .stmt<[string, number], { ok: number }>(
-                "SELECT 1 AS ok FROM pet_messages WHERE pet_id = ? AND seq < ? LIMIT 1",
+                "SELECT 1 AS ok FROM companion_messages WHERE companion_id = ? AND seq < ? LIMIT 1",
               )
-              .get(petId, seq),
+              .get(companionId, seq),
       );
     const existsNewer = (seq: number) =>
       Boolean(
         matterId
           ? this.db
               .stmt<[string, string, number], { ok: number }>(
-                "SELECT 1 AS ok FROM pet_messages WHERE pet_id = ? AND matter_id = ? AND seq > ? LIMIT 1",
+                "SELECT 1 AS ok FROM companion_messages WHERE companion_id = ? AND matter_id = ? AND seq > ? LIMIT 1",
               )
-              .get(petId, matterId, seq)
+              .get(companionId, matterId, seq)
           : this.db
               .stmt<[string, number], { ok: number }>(
-                "SELECT 1 AS ok FROM pet_messages WHERE pet_id = ? AND seq > ? LIMIT 1",
+                "SELECT 1 AS ok FROM companion_messages WHERE companion_id = ? AND seq > ? LIMIT 1",
               )
-              .get(petId, seq),
+              .get(companionId, seq),
       );
 
     if (opts?.afterSeq !== undefined && Number.isFinite(opts.afterSeq)) {
@@ -1643,16 +1666,19 @@ export class Repo implements CommandStore, AgentRuntimeStore, ExecutorEventStore
       const rows = matterId
         ? this.db
             .stmt<[string, string, number, number], DataRow>(
-              "SELECT data FROM pet_messages WHERE pet_id = ? AND matter_id = ? AND seq > ? ORDER BY seq ASC LIMIT ?",
+              "SELECT data FROM companion_messages WHERE companion_id = ? AND matter_id = ? AND seq > ? ORDER BY seq ASC LIMIT ?",
             )
-            .all(petId, matterId, cutoff, limit + 1)
+            .all(companionId, matterId, cutoff, limit + 1)
         : this.db
             .stmt<[string, number, number], DataRow>(
-              "SELECT data FROM pet_messages WHERE pet_id = ? AND seq > ? ORDER BY seq ASC LIMIT ?",
+              "SELECT data FROM companion_messages WHERE companion_id = ? AND seq > ? ORDER BY seq ASC LIMIT ?",
             )
-            .all(petId, cutoff, limit + 1);
+            .all(companionId, cutoff, limit + 1);
       const hasNewer = rows.length > limit;
-      const messages = this.parseRows<PetPublicMessage>(hasNewer ? rows.slice(0, limit) : rows, "pet_messages");
+      const messages = this.parseRows<CompanionPublicMessage>(
+        hasNewer ? rows.slice(0, limit) : rows,
+        "companion_messages",
+      );
       const oldestSeq = messages[0]?.seq ?? null;
       const newestSeq = messages.at(-1)?.seq ?? null;
       return {
@@ -1669,18 +1695,18 @@ export class Repo implements CommandStore, AgentRuntimeStore, ExecutorEventStore
       const rows = matterId
         ? this.db
             .stmt<[string, string, number, number], DataRow>(
-              "SELECT data FROM pet_messages WHERE pet_id = ? AND matter_id = ? AND seq < ? ORDER BY seq DESC LIMIT ?",
+              "SELECT data FROM companion_messages WHERE companion_id = ? AND matter_id = ? AND seq < ? ORDER BY seq DESC LIMIT ?",
             )
-            .all(petId, matterId, cutoff, limit + 1)
+            .all(companionId, matterId, cutoff, limit + 1)
         : this.db
             .stmt<[string, number, number], DataRow>(
-              "SELECT data FROM pet_messages WHERE pet_id = ? AND seq < ? ORDER BY seq DESC LIMIT ?",
+              "SELECT data FROM companion_messages WHERE companion_id = ? AND seq < ? ORDER BY seq DESC LIMIT ?",
             )
-            .all(petId, cutoff, limit + 1);
+            .all(companionId, cutoff, limit + 1);
       const hasMore = rows.length > limit;
-      const messages = this.parseRows<PetPublicMessage>(
+      const messages = this.parseRows<CompanionPublicMessage>(
         hasMore ? rows.slice(0, limit) : rows,
-        "pet_messages",
+        "companion_messages",
       ).reverse();
       const oldestSeq = messages[0]?.seq ?? null;
       const newestSeq = messages.at(-1)?.seq ?? null;
@@ -1696,14 +1722,19 @@ export class Repo implements CommandStore, AgentRuntimeStore, ExecutorEventStore
     const rows = matterId
       ? this.db
           .stmt<[string, string, number], DataRow>(
-            "SELECT data FROM pet_messages WHERE pet_id = ? AND matter_id = ? ORDER BY seq DESC LIMIT ?",
+            "SELECT data FROM companion_messages WHERE companion_id = ? AND matter_id = ? ORDER BY seq DESC LIMIT ?",
           )
-          .all(petId, matterId, limit + 1)
+          .all(companionId, matterId, limit + 1)
       : this.db
-          .stmt<[string, number], DataRow>("SELECT data FROM pet_messages WHERE pet_id = ? ORDER BY seq DESC LIMIT ?")
-          .all(petId, limit + 1);
+          .stmt<[string, number], DataRow>(
+            "SELECT data FROM companion_messages WHERE companion_id = ? ORDER BY seq DESC LIMIT ?",
+          )
+          .all(companionId, limit + 1);
     const hasMore = rows.length > limit;
-    const messages = this.parseRows<PetPublicMessage>(hasMore ? rows.slice(0, limit) : rows, "pet_messages").reverse();
+    const messages = this.parseRows<CompanionPublicMessage>(
+      hasMore ? rows.slice(0, limit) : rows,
+      "companion_messages",
+    ).reverse();
     return {
       messages,
       hasMore,
@@ -1713,12 +1744,12 @@ export class Repo implements CommandStore, AgentRuntimeStore, ExecutorEventStore
     };
   }
 
-  petMessagesDeltaSince(
-    petId: string,
+  companionMessagesDeltaSince(
+    companionId: string,
     sinceSeq: number,
     matterId?: string,
     maxEventScan = 1500,
-  ): PetMessagesDelta | null {
+  ): CompanionMessagesDelta | null {
     const currentSeq = this.lastSeq();
     if (
       !Number.isSafeInteger(sinceSeq) ||
@@ -1737,17 +1768,17 @@ export class Repo implements CommandStore, AgentRuntimeStore, ExecutorEventStore
     const changedIds = new Set<string>();
     const removedIds = new Set<string>();
     for (const row of rows) {
-      if (!row.data.includes(petId) || !row.data.includes("pet.message.")) continue;
+      if (!row.data.includes(companionId) || !row.data.includes("companion.message.")) continue;
       const parsed = this.parseJson<Record<string, unknown>>(row.data, "events");
       if (!parsed) continue;
-      if (parsed.type === "pet.message.upserted") {
-        const msg = parsed.message as { petId?: unknown; messageId?: unknown } | undefined;
-        if (msg?.petId === petId && typeof msg.messageId === "string") {
+      if (parsed.type === "companion.message.upserted") {
+        const msg = parsed.message as { companionId?: unknown; messageId?: unknown } | undefined;
+        if (msg?.companionId === companionId && typeof msg.messageId === "string") {
           removedIds.delete(msg.messageId);
           changedIds.add(msg.messageId);
         }
-      } else if (parsed.type === "pet.message.removed") {
-        if (parsed.petId === petId && typeof parsed.messageId === "string") {
+      } else if (parsed.type === "companion.message.removed") {
+        if (parsed.companionId === companionId && typeof parsed.messageId === "string") {
           changedIds.delete(parsed.messageId);
           removedIds.add(parsed.messageId);
         }
@@ -1756,10 +1787,10 @@ export class Repo implements CommandStore, AgentRuntimeStore, ExecutorEventStore
     if (changedIds.size === 0 && removedIds.size === 0) {
       return { unchanged: true, messages: [], removedMessageIds: [], seq: currentSeq };
     }
-    const messages: PetPublicMessage[] = [];
+    const messages: CompanionPublicMessage[] = [];
     for (const messageId of changedIds) {
-      const msg = this.petMessage(messageId);
-      if (!msg || msg.petId !== petId) {
+      const msg = this.companionMessage(messageId);
+      if (!msg || msg.companionId !== companionId) {
         removedIds.add(messageId);
         continue;
       }
@@ -1781,24 +1812,26 @@ export class Repo implements CommandStore, AgentRuntimeStore, ExecutorEventStore
     };
   }
 
-  petMessage(messageId: string): PetPublicMessage | null {
-    const r = this.db.stmt<[string], DataRow>("SELECT data FROM pet_messages WHERE message_id = ?").get(messageId);
-    return this.parseRow<PetPublicMessage>(r, "pet_messages");
+  companionMessage(messageId: string): CompanionPublicMessage | null {
+    const r = this.db
+      .stmt<[string], DataRow>("SELECT data FROM companion_messages WHERE message_id = ?")
+      .get(messageId);
+    return this.parseRow<CompanionPublicMessage>(r, "companion_messages");
   }
 
-  nextPetMessageSeq(petId: string): number {
+  nextCompanionMessageSeq(companionId: string): number {
     const row = this.db
       .stmt<[string], { next_seq: number }>(
-        "SELECT coalesce(max(seq), 0) + 1 AS next_seq FROM pet_messages WHERE pet_id = ?",
+        "SELECT coalesce(max(seq), 0) + 1 AS next_seq FROM companion_messages WHERE companion_id = ?",
       )
-      .get(petId);
+      .get(companionId);
     return row?.next_seq ?? 1;
   }
 
-  savePetMessage(message: PetPublicMessage) {
+  saveCompanionMessage(message: CompanionPublicMessage) {
     this.db
       .stmt<[string, string, number, string | null, string | null, string, string | null, number, string]>(
-        `INSERT INTO pet_messages (message_id, pet_id, seq, turn_id, matter_id, role, intent, created_at, data)
+        `INSERT INTO companion_messages (message_id, companion_id, seq, turn_id, matter_id, role, intent, created_at, data)
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT(message_id) DO UPDATE SET
            turn_id = excluded.turn_id,
@@ -1808,7 +1841,7 @@ export class Repo implements CommandStore, AgentRuntimeStore, ExecutorEventStore
       )
       .run(
         message.messageId,
-        message.petId,
+        message.companionId,
         message.seq,
         message.turnId,
         message.matterId,
@@ -1817,79 +1850,81 @@ export class Repo implements CommandStore, AgentRuntimeStore, ExecutorEventStore
         message.createdAt,
         JSON.stringify(message),
       );
-    this.emit({ type: "pet.message.upserted", message });
+    this.emit({ type: "companion.message.upserted", message });
   }
 
-  deletePetMessage(petId: string, messageId: string): boolean {
+  deleteCompanionMessage(companionId: string, messageId: string): boolean {
     const r = this.db
-      .stmt<[string, string]>("DELETE FROM pet_messages WHERE pet_id = ? AND message_id = ?")
-      .run(petId, messageId);
+      .stmt<[string, string]>("DELETE FROM companion_messages WHERE companion_id = ? AND message_id = ?")
+      .run(companionId, messageId);
     if (r.changes > 0) {
-      this.emit({ type: "pet.message.removed", petId, messageId });
+      this.emit({ type: "companion.message.removed", companionId, messageId });
       return true;
     }
     return false;
   }
 
-  petPermissionUpserted(permission: PetPendingPermission) {
-    this.emit({ type: "pet.permission.upserted", permission });
+  companionPermissionUpserted(permission: CompanionPendingPermission) {
+    this.emit({ type: "companion.permission.upserted", permission });
   }
 
-  petPermissionResolved(
-    petId: string,
+  companionPermissionResolved(
+    companionId: string,
     turnId: string,
     requestId: string,
     decision: "allow" | "allow_always" | "deny" | "cancelled",
   ) {
-    this.emit({ type: "pet.permission.resolved", petId, turnId, requestId, decision });
+    this.emit({ type: "companion.permission.resolved", companionId, turnId, requestId, decision });
   }
 
-  petArtifacts(petId: string, opts?: { messageId?: string; turnId?: string }): PetArtifact[] {
+  companionArtifacts(companionId: string, opts?: { messageId?: string; turnId?: string }): CompanionArtifact[] {
     if (opts?.messageId) {
-      return this.parseRows<PetArtifact>(
+      return this.parseRows<CompanionArtifact>(
         this.db
           .stmt<[string, string], DataRow>(
-            "SELECT data FROM pet_artifacts WHERE pet_id = ? AND message_id = ? ORDER BY created_at, artifact_id",
+            "SELECT data FROM companion_artifacts WHERE companion_id = ? AND message_id = ? ORDER BY created_at, artifact_id",
           )
-          .all(petId, opts.messageId),
-        "pet_artifacts",
+          .all(companionId, opts.messageId),
+        "companion_artifacts",
       );
     }
     if (opts?.turnId) {
-      return this.parseRows<PetArtifact>(
+      return this.parseRows<CompanionArtifact>(
         this.db
           .stmt<[string, string], DataRow>(
-            "SELECT data FROM pet_artifacts WHERE pet_id = ? AND turn_id = ? ORDER BY created_at, artifact_id",
+            "SELECT data FROM companion_artifacts WHERE companion_id = ? AND turn_id = ? ORDER BY created_at, artifact_id",
           )
-          .all(petId, opts.turnId),
-        "pet_artifacts",
+          .all(companionId, opts.turnId),
+        "companion_artifacts",
       );
     }
-    return this.parseRows<PetArtifact>(
+    return this.parseRows<CompanionArtifact>(
       this.db
         .stmt<[string], DataRow>(
-          "SELECT data FROM pet_artifacts WHERE pet_id = ? ORDER BY created_at DESC, artifact_id",
+          "SELECT data FROM companion_artifacts WHERE companion_id = ? ORDER BY created_at DESC, artifact_id",
         )
-        .all(petId),
-      "pet_artifacts",
+        .all(companionId),
+      "companion_artifacts",
     );
   }
 
-  petArtifact(artifactId: string): PetArtifact | null {
-    const r = this.db.stmt<[string], DataRow>("SELECT data FROM pet_artifacts WHERE artifact_id = ?").get(artifactId);
-    return this.parseRow<PetArtifact>(r, "pet_artifacts");
+  companionArtifact(artifactId: string): CompanionArtifact | null {
+    const r = this.db
+      .stmt<[string], DataRow>("SELECT data FROM companion_artifacts WHERE artifact_id = ?")
+      .get(artifactId);
+    return this.parseRow<CompanionArtifact>(r, "companion_artifacts");
   }
 
-  savePetArtifact(artifact: PetArtifact) {
+  saveCompanionArtifact(artifact: CompanionArtifact) {
     this.db
       .stmt<[string, string, string, string, string, number, string]>(
-        `INSERT INTO pet_artifacts (artifact_id, pet_id, message_id, turn_id, sha256, created_at, data)
+        `INSERT INTO companion_artifacts (artifact_id, companion_id, message_id, turn_id, sha256, created_at, data)
          VALUES (?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT(artifact_id) DO UPDATE SET data = excluded.data`,
       )
       .run(
         artifact.artifactId,
-        artifact.petId,
+        artifact.companionId,
         artifact.messageId,
         artifact.turnId,
         artifact.sha256,
@@ -1898,40 +1933,42 @@ export class Repo implements CommandStore, AgentRuntimeStore, ExecutorEventStore
       );
   }
 
-  petTurns(petId: string, limit = 100): PetTurn[] {
+  companionTurns(companionId: string, limit = 100): CompanionTurn[] {
     const bounded = Math.min(500, Math.max(1, Math.trunc(limit)));
-    return this.parseRows<PetTurn>(
+    return this.parseRows<CompanionTurn>(
       this.db
         .stmt<[string, number], DataRow>(
-          "SELECT data FROM pet_turns WHERE pet_id = ? ORDER BY queued_at DESC, turn_id DESC LIMIT ?",
+          "SELECT data FROM companion_turns WHERE companion_id = ? ORDER BY queued_at DESC, turn_id DESC LIMIT ?",
         )
-        .all(petId, bounded),
-      "pet_turns",
+        .all(companionId, bounded),
+      "companion_turns",
     );
   }
 
-  petTurn(turnId: string): PetTurn | null {
-    const r = this.db.stmt<[string], DataRow>("SELECT data FROM pet_turns WHERE turn_id = ?").get(turnId);
-    return this.parseRow<PetTurn>(r, "pet_turns");
+  companionTurn(turnId: string): CompanionTurn | null {
+    const r = this.db.stmt<[string], DataRow>("SELECT data FROM companion_turns WHERE turn_id = ?").get(turnId);
+    return this.parseRow<CompanionTurn>(r, "companion_turns");
   }
 
-  runningPetTurns(petId?: string): PetTurn[] {
-    const rows = petId
+  runningCompanionTurns(companionId?: string): CompanionTurn[] {
+    const rows = companionId
       ? this.db
           .stmt<[string], DataRow>(
-            "SELECT data FROM pet_turns WHERE pet_id = ? AND status IN ('queued', 'running') ORDER BY queued_at ASC",
+            "SELECT data FROM companion_turns WHERE companion_id = ? AND status IN ('queued', 'running') ORDER BY queued_at ASC",
           )
-          .all(petId)
+          .all(companionId)
       : this.db
-          .stmt<[], DataRow>("SELECT data FROM pet_turns WHERE status IN ('queued', 'running') ORDER BY queued_at ASC")
+          .stmt<[], DataRow>(
+            "SELECT data FROM companion_turns WHERE status IN ('queued', 'running') ORDER BY queued_at ASC",
+          )
           .all();
-    return this.parseRows<PetTurn>(rows, "pet_turns");
+    return this.parseRows<CompanionTurn>(rows, "companion_turns");
   }
 
-  savePetTurn(turn: PetTurn, opts?: { emit?: boolean }) {
+  saveCompanionTurn(turn: CompanionTurn, opts?: { emit?: boolean }) {
     this.db
       .stmt<[string, string, string, string, number, number | null, string]>(
-        `INSERT INTO pet_turns (turn_id, pet_id, priority, status, queued_at, ended_at, data)
+        `INSERT INTO companion_turns (turn_id, companion_id, priority, status, queued_at, ended_at, data)
          VALUES (?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT(turn_id) DO UPDATE SET
            priority = excluded.priority,
@@ -1939,26 +1976,41 @@ export class Repo implements CommandStore, AgentRuntimeStore, ExecutorEventStore
            ended_at = excluded.ended_at,
            data = excluded.data`,
       )
-      .run(turn.turnId, turn.petId, turn.priority, turn.status, turn.queuedAt, turn.endedAt, JSON.stringify(turn));
+      .run(
+        turn.turnId,
+        turn.companionId,
+        turn.priority,
+        turn.status,
+        turn.queuedAt,
+        turn.endedAt,
+        JSON.stringify(turn),
+      );
     if (opts?.emit !== false) {
-      this.emit({ type: "pet.turn.upserted", turn });
+      this.emit({ type: "companion.turn.upserted", turn });
     }
   }
 
-  petPublishOp(petId: string, opId: string): PetPublishOpRecord | null {
+  companionPublishOp(companionId: string, opId: string): CompanionPublishOpRecord | null {
     const row = this.db
       .stmt<
         [string, string],
-        { pet_id: string; op_id: string; payload_hash: string; message_id: string; created_at: number; data: string }
+        {
+          companion_id: string;
+          op_id: string;
+          payload_hash: string;
+          message_id: string;
+          created_at: number;
+          data: string;
+        }
       >(
-        "SELECT pet_id, op_id, payload_hash, message_id, created_at, data FROM pet_publish_ops WHERE pet_id = ? AND op_id = ?",
+        "SELECT companion_id, op_id, payload_hash, message_id, created_at, data FROM companion_publish_ops WHERE companion_id = ? AND op_id = ?",
       )
-      .get(petId, opId);
+      .get(companionId, opId);
     if (!row) return null;
-    const data = this.parseJson<Record<string, unknown>>(row.data, "pet_publish_ops");
+    const data = this.parseJson<Record<string, unknown>>(row.data, "companion_publish_ops");
     if (!data) return null;
     return {
-      petId: row.pet_id,
+      companionId: row.companion_id,
       opId: row.op_id,
       payloadHash: row.payload_hash,
       messageId: row.message_id,
@@ -1967,15 +2019,15 @@ export class Repo implements CommandStore, AgentRuntimeStore, ExecutorEventStore
     };
   }
 
-  savePetPublishOp(record: PetPublishOpRecord) {
+  saveCompanionPublishOp(record: CompanionPublishOpRecord) {
     this.db
       .stmt<[string, string, string, string, number, string]>(
-        `INSERT INTO pet_publish_ops (pet_id, op_id, payload_hash, message_id, created_at, data)
+        `INSERT INTO companion_publish_ops (companion_id, op_id, payload_hash, message_id, created_at, data)
          VALUES (?, ?, ?, ?, ?, ?)
-         ON CONFLICT(pet_id, op_id) DO UPDATE SET data = excluded.data`,
+         ON CONFLICT(companion_id, op_id) DO UPDATE SET data = excluded.data`,
       )
       .run(
-        record.petId,
+        record.companionId,
         record.opId,
         record.payloadHash,
         record.messageId,
@@ -1984,69 +2036,72 @@ export class Repo implements CommandStore, AgentRuntimeStore, ExecutorEventStore
       );
   }
 
-  petWorkers(petId: string, opts?: { matterId?: string; status?: PetWorkerSession["status"] }): PetWorkerSession[] {
+  companionWorkers(
+    companionId: string,
+    opts?: { matterId?: string; status?: CompanionWorkerSession["status"] },
+  ): CompanionWorkerSession[] {
     if (opts?.matterId && opts?.status) {
-      return this.parseRows<PetWorkerSession>(
+      return this.parseRows<CompanionWorkerSession>(
         this.db
           .stmt<[string, string, string], DataRow>(
-            "SELECT data FROM pet_workers WHERE pet_id = ? AND matter_id = ? AND status = ? ORDER BY updated_at DESC",
+            "SELECT data FROM companion_workers WHERE companion_id = ? AND matter_id = ? AND status = ? ORDER BY updated_at DESC",
           )
-          .all(petId, opts.matterId, opts.status),
-        "pet_workers",
+          .all(companionId, opts.matterId, opts.status),
+        "companion_workers",
       );
     }
     if (opts?.matterId) {
-      return this.parseRows<PetWorkerSession>(
+      return this.parseRows<CompanionWorkerSession>(
         this.db
           .stmt<[string, string], DataRow>(
-            "SELECT data FROM pet_workers WHERE pet_id = ? AND matter_id = ? ORDER BY updated_at DESC",
+            "SELECT data FROM companion_workers WHERE companion_id = ? AND matter_id = ? ORDER BY updated_at DESC",
           )
-          .all(petId, opts.matterId),
-        "pet_workers",
+          .all(companionId, opts.matterId),
+        "companion_workers",
       );
     }
     if (opts?.status) {
-      return this.parseRows<PetWorkerSession>(
+      return this.parseRows<CompanionWorkerSession>(
         this.db
           .stmt<[string, string], DataRow>(
-            "SELECT data FROM pet_workers WHERE pet_id = ? AND status = ? ORDER BY updated_at DESC",
+            "SELECT data FROM companion_workers WHERE companion_id = ? AND status = ? ORDER BY updated_at DESC",
           )
-          .all(petId, opts.status),
-        "pet_workers",
+          .all(companionId, opts.status),
+        "companion_workers",
       );
     }
-    return this.parseRows<PetWorkerSession>(
+    return this.parseRows<CompanionWorkerSession>(
       this.db
-        .stmt<[string], DataRow>("SELECT data FROM pet_workers WHERE pet_id = ? ORDER BY updated_at DESC")
-        .all(petId),
-      "pet_workers",
+        .stmt<[string], DataRow>("SELECT data FROM companion_workers WHERE companion_id = ? ORDER BY updated_at DESC")
+        .all(companionId),
+      "companion_workers",
     );
   }
 
-  petWorker(workerId: string): PetWorkerSession | null {
-    const r = this.db.stmt<[string], DataRow>("SELECT data FROM pet_workers WHERE worker_id = ?").get(workerId);
-    return this.parseRow<PetWorkerSession>(r, "pet_workers");
+  companionWorker(workerId: string): CompanionWorkerSession | null {
+    const r = this.db.stmt<[string], DataRow>("SELECT data FROM companion_workers WHERE worker_id = ?").get(workerId);
+    return this.parseRow<CompanionWorkerSession>(r, "companion_workers");
   }
 
-  runningPetWorkers(petId?: string): PetWorkerSession[] {
-    const rows = petId
+  runningCompanionWorkers(companionId?: string): CompanionWorkerSession[] {
+    const rows = companionId
       ? this.db
           .stmt<[string], DataRow>(
-            "SELECT data FROM pet_workers WHERE pet_id = ? AND status IN ('queued', 'running') ORDER BY updated_at ASC",
+            "SELECT data FROM companion_workers WHERE companion_id = ? AND status IN ('queued', 'running') ORDER BY updated_at ASC",
           )
-          .all(petId)
+          .all(companionId)
       : this.db
           .stmt<[], DataRow>(
-            "SELECT data FROM pet_workers WHERE status IN ('queued', 'running') ORDER BY updated_at ASC",
+            "SELECT data FROM companion_workers WHERE status IN ('queued', 'running') ORDER BY updated_at ASC",
           )
           .all();
-    return this.parseRows<PetWorkerSession>(rows, "pet_workers");
+    return this.parseRows<CompanionWorkerSession>(rows, "companion_workers");
   }
 
-  savePetWorker(worker: PetWorkerSession, opts?: { emit?: boolean }) {
+  saveCompanionWorker(worker: CompanionWorkerSession, opts?: { emit?: boolean }) {
     this.db
       .stmt<[string, string, string | null, string, number, string]>(
-        `INSERT INTO pet_workers (worker_id, pet_id, matter_id, status, updated_at, data)
+        `INSERT INTO companion_workers (worker_id, companion_id, matter_id, status, updated_at, data)
          VALUES (?, ?, ?, ?, ?, ?)
          ON CONFLICT(worker_id) DO UPDATE SET
            matter_id = excluded.matter_id,
@@ -2054,47 +2109,57 @@ export class Repo implements CommandStore, AgentRuntimeStore, ExecutorEventStore
            updated_at = excluded.updated_at,
            data = excluded.data`,
       )
-      .run(worker.workerId, worker.petId, worker.matterId, worker.status, worker.updatedAt, JSON.stringify(worker));
+      .run(
+        worker.workerId,
+        worker.companionId,
+        worker.matterId,
+        worker.status,
+        worker.updatedAt,
+        JSON.stringify(worker),
+      );
     if (opts?.emit !== false) {
-      this.emit({ type: "pet.worker.upserted", worker });
+      this.emit({ type: "companion.worker.upserted", worker });
     }
   }
 
-  petDelegations(petId?: string): PetDelegation[] {
-    const rows = petId
+  companionDelegations(companionId?: string): CompanionDelegation[] {
+    const rows = companionId
       ? this.db
           .stmt<[string, string], DataRow>(
-            "SELECT data FROM pet_delegations WHERE from_pet_id = ? OR to_pet_id = ? ORDER BY updated_at DESC",
+            "SELECT data FROM companion_delegations WHERE from_companion_id = ? OR to_companion_id = ? ORDER BY updated_at DESC",
           )
-          .all(petId, petId)
-      : this.db.stmt<[], DataRow>("SELECT data FROM pet_delegations ORDER BY updated_at DESC").all();
-    return this.parseRows<PetDelegation>(rows, "pet_delegations");
+          .all(companionId, companionId)
+      : this.db.stmt<[], DataRow>("SELECT data FROM companion_delegations ORDER BY updated_at DESC").all();
+    return this.parseRows<CompanionDelegation>(rows, "companion_delegations");
   }
 
-  petDelegation(delegationId: string): PetDelegation | null {
+  companionDelegation(delegationId: string): CompanionDelegation | null {
     const r = this.db
-      .stmt<[string], DataRow>("SELECT data FROM pet_delegations WHERE delegation_id = ?")
+      .stmt<[string], DataRow>("SELECT data FROM companion_delegations WHERE delegation_id = ?")
       .get(delegationId);
-    return this.parseRow<PetDelegation>(r, "pet_delegations");
+    return this.parseRow<CompanionDelegation>(r, "companion_delegations");
   }
 
-  petDelegationByOpId(fromHostId: string, fromPetId: string, opId: string): PetDelegation | null {
+  companionDelegationByOpId(fromHostId: string, fromCompanionId: string, opId: string): CompanionDelegation | null {
     const r = this.db
       .stmt<[string, string, string], DataRow>(
-        "SELECT data FROM pet_delegations WHERE from_host_id = ? AND from_pet_id = ? AND op_id = ?",
+        "SELECT data FROM companion_delegations WHERE from_host_id = ? AND from_companion_id = ? AND op_id = ?",
       )
-      .get(fromHostId, fromPetId, opId);
-    return this.parseRow<PetDelegation>(r, "pet_delegations");
+      .get(fromHostId, fromCompanionId, opId);
+    return this.parseRow<CompanionDelegation>(r, "companion_delegations");
   }
 
-  savePetDelegation(delegation: PetDelegation, meta?: { direction?: PetDelegationDirection; opId?: string | null }) {
-    const direction: PetDelegationDirection =
+  saveCompanionDelegation(
+    delegation: CompanionDelegation,
+    meta?: { direction?: CompanionDelegationDirection; opId?: string | null },
+  ) {
+    const direction: CompanionDelegationDirection =
       meta?.direction ?? (delegation.transportMode === "local" ? "local" : "outbound");
     const opId = meta?.opId ?? null;
     this.db
       .stmt<[string, string, string, string, string, string, string | null, string, number, number, string]>(
-        `INSERT INTO pet_delegations (
-           delegation_id, direction, from_host_id, from_pet_id, to_host_id, to_pet_id,
+        `INSERT INTO companion_delegations (
+           delegation_id, direction, from_host_id, from_companion_id, to_host_id, to_companion_id,
            op_id, status, version, updated_at, data
          )
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
@@ -2107,50 +2172,50 @@ export class Repo implements CommandStore, AgentRuntimeStore, ExecutorEventStore
       .run(
         delegation.delegationId,
         direction,
-        delegation.fromPet.hostId,
-        delegation.fromPet.petId,
-        delegation.toPet.hostId,
-        delegation.toPet.petId,
+        delegation.fromCompanion.hostId,
+        delegation.fromCompanion.companionId,
+        delegation.toCompanion.hostId,
+        delegation.toCompanion.companionId,
         opId,
         delegation.status,
         delegation.version,
         delegation.updatedAt,
         JSON.stringify(delegation),
       );
-    this.emit({ type: "pet.delegation.upserted", delegation });
+    this.emit({ type: "companion.delegation.upserted", delegation });
   }
 
-  deletePetDelegationsForPet(petId: string) {
+  deleteCompanionDelegationsForCompanion(companionId: string) {
     this.db
-      .stmt<[string, string]>("DELETE FROM pet_delegations WHERE from_pet_id = ? OR to_pet_id = ?")
-      .run(petId, petId);
+      .stmt<[string, string]>("DELETE FROM companion_delegations WHERE from_companion_id = ? OR to_companion_id = ?")
+      .run(companionId, companionId);
   }
 
-  petMatters(petId: string): PetMatter[] {
-    return this.parseRows<PetMatter>(
+  companionMatters(companionId: string): CompanionMatter[] {
+    return this.parseRows<CompanionMatter>(
       this.db
-        .stmt<[string], DataRow>("SELECT data FROM pet_matters WHERE pet_id = ? ORDER BY updated_at DESC")
-        .all(petId),
-      "pet_matters",
+        .stmt<[string], DataRow>("SELECT data FROM companion_matters WHERE companion_id = ? ORDER BY updated_at DESC")
+        .all(companionId),
+      "companion_matters",
     );
   }
 
-  petMatter(matterId: string): PetMatter | null {
-    const r = this.db.stmt<[string], DataRow>("SELECT data FROM pet_matters WHERE matter_id = ?").get(matterId);
-    return this.parseRow<PetMatter>(r, "pet_matters");
+  companionMatter(matterId: string): CompanionMatter | null {
+    const r = this.db.stmt<[string], DataRow>("SELECT data FROM companion_matters WHERE matter_id = ?").get(matterId);
+    return this.parseRow<CompanionMatter>(r, "companion_matters");
   }
 
-  petMatterBySlug(petId: string, slug: string): PetMatter | null {
+  companionMatterBySlug(companionId: string, slug: string): CompanionMatter | null {
     const r = this.db
-      .stmt<[string, string], DataRow>("SELECT data FROM pet_matters WHERE pet_id = ? AND slug = ?")
-      .get(petId, slug);
-    return this.parseRow<PetMatter>(r, "pet_matters");
+      .stmt<[string, string], DataRow>("SELECT data FROM companion_matters WHERE companion_id = ? AND slug = ?")
+      .get(companionId, slug);
+    return this.parseRow<CompanionMatter>(r, "companion_matters");
   }
 
-  savePetMatter(matter: PetMatter) {
+  saveCompanionMatter(matter: CompanionMatter) {
     this.db
       .stmt<[string, string, string, string, number, string]>(
-        `INSERT INTO pet_matters (matter_id, pet_id, slug, status, updated_at, data)
+        `INSERT INTO companion_matters (matter_id, companion_id, slug, status, updated_at, data)
          VALUES (?, ?, ?, ?, ?, ?)
          ON CONFLICT(matter_id) DO UPDATE SET
            slug = excluded.slug,
@@ -2158,68 +2223,108 @@ export class Repo implements CommandStore, AgentRuntimeStore, ExecutorEventStore
            updated_at = excluded.updated_at,
            data = excluded.data`,
       )
-      .run(matter.matterId, matter.petId, matter.slug, matter.status, matter.updatedAt, JSON.stringify(matter));
-    this.emit({ type: "pet.matter.upserted", matter });
+      .run(matter.matterId, matter.companionId, matter.slug, matter.status, matter.updatedAt, JSON.stringify(matter));
+    this.emit({ type: "companion.matter.upserted", matter });
   }
 
-  petCompactions(petId: string): PetCompactionProposal[] {
-    return this.parseRows<PetCompactionProposal>(
+  recordCompanionMemoryAccess(companionId: string, relPath: string, accessedAt: number) {
+    this.db
+      .stmt<[string, string, number]>(
+        `INSERT INTO companion_memory_stats (companion_id, rel_path, last_accessed_at, access_count)
+         VALUES (?, ?, ?, 1)
+         ON CONFLICT(companion_id, rel_path) DO UPDATE SET
+           last_accessed_at = MAX(companion_memory_stats.last_accessed_at, excluded.last_accessed_at),
+           access_count = companion_memory_stats.access_count + 1`,
+      )
+      .run(companionId, relPath, accessedAt);
+  }
+
+  companionMemoryStats(companionId: string): CompanionMemoryStat[] {
+    const rows = this.db
+      .stmt<[string], { companion_id: string; rel_path: string; last_accessed_at: number; access_count: number }>(
+        `SELECT companion_id, rel_path, last_accessed_at, access_count
+         FROM companion_memory_stats
+         WHERE companion_id = ?
+         ORDER BY last_accessed_at DESC`,
+      )
+      .all(companionId);
+    return rows.map((r) => ({
+      companionId: r.companion_id,
+      relPath: r.rel_path,
+      lastAccessedAt: r.last_accessed_at,
+      accessCount: r.access_count,
+    }));
+  }
+
+  companionMemoryRuns(companionId: string, limit = 50): CompanionMemoryRun[] {
+    return this.parseRows<CompanionMemoryRun>(
       this.db
-        .stmt<[string], DataRow>("SELECT data FROM pet_compactions WHERE pet_id = ? ORDER BY created_at DESC")
-        .all(petId),
-      "pet_compactions",
+        .stmt<[string, number], DataRow>(
+          "SELECT data FROM companion_memory_runs WHERE companion_id = ? ORDER BY created_at DESC LIMIT ?",
+        )
+        .all(companionId, limit),
+      "companion_memory_runs",
     );
   }
 
-  petCompaction(proposalId: string): PetCompactionProposal | null {
-    const r = this.db.stmt<[string], DataRow>("SELECT data FROM pet_compactions WHERE proposal_id = ?").get(proposalId);
-    return this.parseRow<PetCompactionProposal>(r, "pet_compactions");
+  companionMemoryRun(runId: string): CompanionMemoryRun | null {
+    const r = this.db.stmt<[string], DataRow>("SELECT data FROM companion_memory_runs WHERE run_id = ?").get(runId);
+    return this.parseRow<CompanionMemoryRun>(r, "companion_memory_runs");
   }
 
-  savePetCompaction(proposal: PetCompactionProposal) {
+  saveCompanionMemoryRun(run: CompanionMemoryRun) {
     this.db
-      .stmt<[string, string, string, number, string]>(
-        `INSERT INTO pet_compactions (proposal_id, pet_id, status, created_at, data)
-         VALUES (?, ?, ?, ?, ?)
-         ON CONFLICT(proposal_id) DO UPDATE SET
+      .stmt<[string, string, string, string, number, string]>(
+        `INSERT INTO companion_memory_runs (run_id, companion_id, kind, status, created_at, data)
+         VALUES (?, ?, ?, ?, ?, ?)
+         ON CONFLICT(run_id) DO UPDATE SET
+           kind = excluded.kind,
            status = excluded.status,
            data = excluded.data`,
       )
-      .run(proposal.proposalId, proposal.petId, proposal.status, proposal.createdAt, JSON.stringify(proposal));
-    this.emit({ type: "pet.compaction.upserted", proposal });
+      .run(run.runId, run.companionId, run.kind, run.status, run.createdAt, JSON.stringify(run));
+    this.emit({ type: "companion.memory.run.upserted", run });
   }
 
-  petTriggers(petId?: string): PetTriggerRule[] {
-    const rows = petId
-      ? this.db.stmt<[string], DataRow>("SELECT data FROM pet_triggers WHERE pet_id = ? ORDER BY slug ASC").all(petId)
-      : this.db.stmt<[], DataRow>("SELECT data FROM pet_triggers ORDER BY pet_id ASC, slug ASC").all();
-    return this.parseRows<PetTriggerRule>(rows, "pet_triggers");
+  emitCompanionMemoryUpdated(companionId: string, memoryRevision: string | null, changedFiles: string[]) {
+    this.emit({ type: "companion.memory.updated", companionId, memoryRevision, changedFiles });
   }
 
-  petTrigger(triggerId: string): PetTriggerRule | null {
-    const r = this.db.stmt<[string], DataRow>("SELECT data FROM pet_triggers WHERE trigger_id = ?").get(triggerId);
-    return this.parseRow<PetTriggerRule>(r, "pet_triggers");
+  companionTriggers(companionId?: string): CompanionTriggerRule[] {
+    const rows = companionId
+      ? this.db
+          .stmt<[string], DataRow>("SELECT data FROM companion_triggers WHERE companion_id = ? ORDER BY slug ASC")
+          .all(companionId)
+      : this.db.stmt<[], DataRow>("SELECT data FROM companion_triggers ORDER BY companion_id ASC, slug ASC").all();
+    return this.parseRows<CompanionTriggerRule>(rows, "companion_triggers");
   }
 
-  petTriggerBySlug(petId: string, slug: string): PetTriggerRule | null {
+  companionTrigger(triggerId: string): CompanionTriggerRule | null {
     const r = this.db
-      .stmt<[string, string], DataRow>("SELECT data FROM pet_triggers WHERE pet_id = ? AND slug = ?")
-      .get(petId, slug);
-    return this.parseRow<PetTriggerRule>(r, "pet_triggers");
+      .stmt<[string], DataRow>("SELECT data FROM companion_triggers WHERE trigger_id = ?")
+      .get(triggerId);
+    return this.parseRow<CompanionTriggerRule>(r, "companion_triggers");
   }
 
-  petTriggerByPublicHookId(publicHookId: string): PetTriggerRule | null {
+  companionTriggerBySlug(companionId: string, slug: string): CompanionTriggerRule | null {
     const r = this.db
-      .stmt<[string], DataRow>("SELECT data FROM pet_triggers WHERE public_hook_id = ?")
+      .stmt<[string, string], DataRow>("SELECT data FROM companion_triggers WHERE companion_id = ? AND slug = ?")
+      .get(companionId, slug);
+    return this.parseRow<CompanionTriggerRule>(r, "companion_triggers");
+  }
+
+  companionTriggerByPublicHookId(publicHookId: string): CompanionTriggerRule | null {
+    const r = this.db
+      .stmt<[string], DataRow>("SELECT data FROM companion_triggers WHERE public_hook_id = ?")
       .get(publicHookId);
-    return this.parseRow<PetTriggerRule>(r, "pet_triggers");
+    return this.parseRow<CompanionTriggerRule>(r, "companion_triggers");
   }
 
-  savePetTrigger(trigger: PetTriggerRule) {
+  saveCompanionTrigger(trigger: CompanionTriggerRule) {
     const publicHookId = trigger.source.type === "webhook" ? (trigger.source.relayPublicHookId ?? null) : null;
     this.db
       .stmt<[string, string, string, string | null, number, string]>(
-        `INSERT INTO pet_triggers (trigger_id, pet_id, slug, public_hook_id, enabled, data)
+        `INSERT INTO companion_triggers (trigger_id, companion_id, slug, public_hook_id, enabled, data)
          VALUES (?, ?, ?, ?, ?, ?)
          ON CONFLICT(trigger_id) DO UPDATE SET
            slug = excluded.slug,
@@ -2229,112 +2334,118 @@ export class Repo implements CommandStore, AgentRuntimeStore, ExecutorEventStore
       )
       .run(
         trigger.triggerId,
-        trigger.petId,
+        trigger.companionId,
         trigger.slug,
         publicHookId,
         trigger.enabled ? 1 : 0,
         JSON.stringify(trigger),
       );
-    this.emit({ type: "pet.trigger.upserted", trigger });
+    this.emit({ type: "companion.trigger.upserted", trigger });
   }
 
-  deletePetTrigger(triggerId: string): boolean {
-    const r = this.db.stmt<[string]>("DELETE FROM pet_triggers WHERE trigger_id = ?").run(triggerId);
+  deleteCompanionTrigger(triggerId: string): boolean {
+    const r = this.db.stmt<[string]>("DELETE FROM companion_triggers WHERE trigger_id = ?").run(triggerId);
     return r.changes > 0;
   }
 
-  petTriggerRuns(petId: string, opts?: { triggerId?: string; limit?: number }): PetTriggerRun[] {
+  companionTriggerRuns(companionId: string, opts?: { triggerId?: string; limit?: number }): CompanionTriggerRun[] {
     const limit = Math.min(500, Math.max(1, Math.trunc(opts?.limit ?? 100)));
     const rows = opts?.triggerId
       ? this.db
           .stmt<[string, string, number], DataRow>(
-            "SELECT data FROM pet_trigger_runs WHERE pet_id = ? AND trigger_id = ? ORDER BY created_at DESC LIMIT ?",
+            "SELECT data FROM companion_trigger_runs WHERE companion_id = ? AND trigger_id = ? ORDER BY created_at DESC LIMIT ?",
           )
-          .all(petId, opts.triggerId, limit)
+          .all(companionId, opts.triggerId, limit)
       : this.db
           .stmt<[string, number], DataRow>(
-            "SELECT data FROM pet_trigger_runs WHERE pet_id = ? ORDER BY created_at DESC LIMIT ?",
+            "SELECT data FROM companion_trigger_runs WHERE companion_id = ? ORDER BY created_at DESC LIMIT ?",
           )
-          .all(petId, limit);
-    return this.parseRows<PetTriggerRun>(rows, "pet_trigger_runs");
+          .all(companionId, limit);
+    return this.parseRows<CompanionTriggerRun>(rows, "companion_trigger_runs");
   }
 
-  petTriggerRunByEvent(petId: string, triggerId: string, eventId: string): PetTriggerRun | null {
+  companionTriggerRunByEvent(companionId: string, triggerId: string, eventId: string): CompanionTriggerRun | null {
     const r = this.db
       .stmt<[string, string, string], DataRow>(
-        "SELECT data FROM pet_trigger_runs WHERE pet_id = ? AND trigger_id = ? AND event_id = ? ORDER BY created_at DESC LIMIT 1",
+        "SELECT data FROM companion_trigger_runs WHERE companion_id = ? AND trigger_id = ? AND event_id = ? ORDER BY created_at DESC LIMIT 1",
       )
-      .get(petId, triggerId, eventId);
-    return this.parseRow<PetTriggerRun>(r, "pet_trigger_runs");
+      .get(companionId, triggerId, eventId);
+    return this.parseRow<CompanionTriggerRun>(r, "companion_trigger_runs");
   }
 
-  savePetTriggerRun(run: PetTriggerRun) {
+  saveCompanionTriggerRun(run: CompanionTriggerRun) {
     this.db
       .stmt<[string, string, string, string | null, string, number, string]>(
-        `INSERT INTO pet_trigger_runs (run_id, trigger_id, pet_id, event_id, outcome, created_at, data)
+        `INSERT INTO companion_trigger_runs (run_id, trigger_id, companion_id, event_id, outcome, created_at, data)
          VALUES (?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT(run_id) DO UPDATE SET outcome = excluded.outcome, data = excluded.data`,
       )
-      .run(run.runId, run.triggerId, run.petId, run.eventId, run.outcome, run.createdAt, JSON.stringify(run));
-    this.emit({ type: "pet.triggerRun.created", run });
+      .run(run.runId, run.triggerId, run.companionId, run.eventId, run.outcome, run.createdAt, JSON.stringify(run));
+    this.emit({ type: "companion.triggerRun.created", run });
   }
 
-  petNotificationRules(petId?: string | null): PetNotificationRule[] {
+  companionNotificationRules(companionId?: string | null): CompanionNotificationRule[] {
     const rows =
-      petId === undefined
-        ? this.db.stmt<[], DataRow>("SELECT data FROM pet_notification_rules").all()
-        : petId === null
-          ? this.db.stmt<[], DataRow>("SELECT data FROM pet_notification_rules WHERE pet_id IS NULL").all()
-          : this.db.stmt<[string], DataRow>("SELECT data FROM pet_notification_rules WHERE pet_id = ?").all(petId);
-    return this.parseRows<PetNotificationRule>(rows, "pet_notification_rules");
+      companionId === undefined
+        ? this.db.stmt<[], DataRow>("SELECT data FROM companion_notification_rules").all()
+        : companionId === null
+          ? this.db.stmt<[], DataRow>("SELECT data FROM companion_notification_rules WHERE companion_id IS NULL").all()
+          : this.db
+              .stmt<[string], DataRow>("SELECT data FROM companion_notification_rules WHERE companion_id = ?")
+              .all(companionId);
+    return this.parseRows<CompanionNotificationRule>(rows, "companion_notification_rules");
   }
 
-  petNotificationRule(ruleId: string): PetNotificationRule | null {
-    const r = this.db.stmt<[string], DataRow>("SELECT data FROM pet_notification_rules WHERE rule_id = ?").get(ruleId);
-    return this.parseRow<PetNotificationRule>(r, "pet_notification_rules");
+  companionNotificationRule(ruleId: string): CompanionNotificationRule | null {
+    const r = this.db
+      .stmt<[string], DataRow>("SELECT data FROM companion_notification_rules WHERE rule_id = ?")
+      .get(ruleId);
+    return this.parseRow<CompanionNotificationRule>(r, "companion_notification_rules");
   }
 
-  petNotificationRuleForPet(petId: string | null): PetNotificationRule | null {
+  companionNotificationRuleForCompanion(companionId: string | null): CompanionNotificationRule | null {
     const r =
-      petId === null
-        ? this.db.stmt<[], DataRow>("SELECT data FROM pet_notification_rules WHERE pet_id IS NULL LIMIT 1").get()
+      companionId === null
+        ? this.db
+            .stmt<[], DataRow>("SELECT data FROM companion_notification_rules WHERE companion_id IS NULL LIMIT 1")
+            .get()
         : this.db
-            .stmt<[string], DataRow>("SELECT data FROM pet_notification_rules WHERE pet_id = ? LIMIT 1")
-            .get(petId);
-    return this.parseRow<PetNotificationRule>(r, "pet_notification_rules");
+            .stmt<[string], DataRow>("SELECT data FROM companion_notification_rules WHERE companion_id = ? LIMIT 1")
+            .get(companionId);
+    return this.parseRow<CompanionNotificationRule>(r, "companion_notification_rules");
   }
 
-  savePetNotificationRule(rule: PetNotificationRule) {
+  saveCompanionNotificationRule(rule: CompanionNotificationRule) {
     this.db
       .stmt<[string, string | null, string]>(
-        `INSERT INTO pet_notification_rules (rule_id, pet_id, data)
+        `INSERT INTO companion_notification_rules (rule_id, companion_id, data)
          VALUES (?, ?, ?)
-         ON CONFLICT(rule_id) DO UPDATE SET pet_id = excluded.pet_id, data = excluded.data`,
+         ON CONFLICT(rule_id) DO UPDATE SET companion_id = excluded.companion_id, data = excluded.data`,
       )
-      .run(rule.ruleId, rule.petId, JSON.stringify(rule));
+      .run(rule.ruleId, rule.companionId, JSON.stringify(rule));
   }
 
-  petNotificationDeliveries(petId: string, limit = 100): PetNotificationDelivery[] {
+  companionNotificationDeliveries(companionId: string, limit = 100): CompanionNotificationDelivery[] {
     const bounded = Math.min(500, Math.max(1, Math.trunc(limit)));
-    return this.parseRows<PetNotificationDelivery>(
+    return this.parseRows<CompanionNotificationDelivery>(
       this.db
         .stmt<[string, number], DataRow>(
-          "SELECT data FROM pet_notification_deliveries WHERE pet_id = ? ORDER BY created_at DESC LIMIT ?",
+          "SELECT data FROM companion_notification_deliveries WHERE companion_id = ? ORDER BY created_at DESC LIMIT ?",
         )
-        .all(petId, bounded),
-      "pet_notification_deliveries",
+        .all(companionId, bounded),
+      "companion_notification_deliveries",
     );
   }
 
-  savePetNotificationDelivery(delivery: PetNotificationDelivery) {
+  saveCompanionNotificationDelivery(delivery: CompanionNotificationDelivery) {
     this.db
       .stmt<[string, string, string, number, string]>(
-        `INSERT INTO pet_notification_deliveries (delivery_id, pet_id, message_id, created_at, data)
+        `INSERT INTO companion_notification_deliveries (delivery_id, companion_id, message_id, created_at, data)
          VALUES (?, ?, ?, ?, ?)
          ON CONFLICT(delivery_id) DO UPDATE SET data = excluded.data`,
       )
-      .run(delivery.deliveryId, delivery.petId, delivery.messageId, delivery.createdAt, JSON.stringify(delivery));
-    this.emit({ type: "pet.notification.delivered", delivery });
+      .run(delivery.deliveryId, delivery.companionId, delivery.messageId, delivery.createdAt, JSON.stringify(delivery));
+    this.emit({ type: "companion.notification.delivered", delivery });
   }
 
   // ── agents ──

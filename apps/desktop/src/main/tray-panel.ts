@@ -94,7 +94,7 @@ const RAMULUS_MARK_SVG = `<svg viewBox="${BRAND_EMBLEM_VIEWBOX}" fill="currentCo
 type TrayIconName =
   | "agent"
   | "folder"
-  | "pet"
+  | "companion"
   | "sched"
   | "bell"
   | "bellOff"
@@ -848,7 +848,7 @@ export function buildTrayPanelHtml(options: {
     --activity-ink: var(--status-ok);
     --activity-soft: var(--ok-soft);
   }
-  .item[data-kind="pet"] {
+  .item[data-kind="companion"] {
     --activity-ink: var(--p-accent);
     --activity-soft: var(--accent-soft);
   }
@@ -1175,7 +1175,7 @@ export function buildTrayPanelHtml(options: {
   <template id="icon-ramulus">${RAMULUS_MARK_SVG}</template>
   <template id="icon-agent">${trayIcon("agent")}</template>
   <template id="icon-folder">${trayIcon("folder")}</template>
-  <template id="icon-pet">${trayIcon("pet")}</template>
+  <template id="icon-companion">${trayIcon("companion")}</template>
   <template id="icon-sched">${trayIcon("sched")}</template>
   <template id="icon-bell">${trayIcon("bell", 2)}</template>
   <template id="icon-bellOff">${trayIcon("bellOff", 2)}</template>
@@ -1351,7 +1351,7 @@ export function buildTrayPanelHtml(options: {
           img.src = item.logo.src;
           mark.append(img);
         } else {
-          const fallback = item.kind === "pet" ? "pet"
+          const fallback = item.kind === "companion" ? "companion"
             : item.kind === "plan" && !item.agentId ? "sched"
             : item.agentId ? "agent" : "bell";
           mark.append(icon(fallback));
@@ -1579,10 +1579,10 @@ export function buildTrayPanelHtml(options: {
                   url: item.deepLink,
                   ...(item.notificationId ? { notificationId: item.notificationId } : {}),
                 });
-              } else if (item.kind === "pet") {
+              } else if (item.kind === "companion") {
                 void api?.dispatch({
-                  kind: "open-pet",
-                  ...(item.petId ? { petId: item.petId } : {}),
+                  kind: "open-companion",
+                  ...(item.companionId ? { companionId: item.companionId } : {}),
                   ...(item.hostId ? { hostId: item.hostId } : {}),
                   ...(item.notificationId ? { notificationId: item.notificationId } : {}),
                 });

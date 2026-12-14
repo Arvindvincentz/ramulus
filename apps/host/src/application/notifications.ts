@@ -20,7 +20,7 @@ export interface RecordNotificationInput {
   body?: string;
   workspaceId?: string | null;
   agentId?: string | null;
-  petId?: string | null;
+  companionId?: string | null;
   scheduleId?: string | null;
   runId?: string | null;
   deepLink?: string | null;
@@ -69,7 +69,7 @@ export class NotificationService {
             body,
             workspaceId: input.workspaceId ?? existing.workspaceId,
             agentId: input.agentId ?? existing.agentId,
-            petId: input.petId ?? existing.petId,
+            companionId: input.companionId ?? existing.companionId,
             scheduleId: input.scheduleId ?? existing.scheduleId,
             runId: input.runId ?? existing.runId,
             deepLink: deepLink ?? existing.deepLink,
@@ -86,7 +86,7 @@ export class NotificationService {
             hostId: this.hostId,
             workspaceId: input.workspaceId ?? null,
             agentId: input.agentId ?? null,
-            petId: input.petId ?? null,
+            companionId: input.companionId ?? null,
             scheduleId: input.scheduleId ?? null,
             runId: input.runId ?? null,
             deepLink,
@@ -173,7 +173,7 @@ export class NotificationService {
     const matches = activeUnread.filter((item) => {
       if (filter && !filter(item)) return false;
       if (input.agentId && item.agentId !== input.agentId) return false;
-      if (input.petId && item.petId !== input.petId) return false;
+      if (input.companionId && item.companionId !== input.companionId) return false;
       if (input.scheduleId && item.scheduleId !== input.scheduleId) return false;
       if (input.groupKey && item.groupKey !== input.groupKey) return false;
       if (input.groupPrefix && (!item.groupKey || !item.groupKey.startsWith(input.groupPrefix))) return false;

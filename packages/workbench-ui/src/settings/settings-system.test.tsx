@@ -165,8 +165,8 @@ describe("Setting Registry, Sync & Cross-Tab Storage", () => {
     const baseCtx = { t, isVirtualKb: false, isTouch: false, executors, shortcuts: defaultShortcutPrefs() };
 
     expect(searchSettings("发送键", baseCtx).some((h) => h.target === "set.general.sendKey")).toBe(true);
-    expect(searchSettings("宠物", baseCtx).some((h) => h.target === "set.notify.section")).toBe(true);
-    expect(searchSettings("宠物", baseCtx).some((h) => h.target?.startsWith("set.pet."))).toBe(false);
+    expect(searchSettings("伙伴", baseCtx).some((h) => h.target === "set.notify.section")).toBe(true);
+    expect(searchSettings("伙伴", baseCtx).some((h) => h.target?.startsWith("set.companion."))).toBe(false);
     expect(searchSettings("vault", baseCtx).some((h) => h.page === "providers")).toBe(true);
     expect(searchSettings("黑名单", baseCtx).some((h) => h.target === "computer.settings.safety")).toBe(true);
     expect(searchSettings("终端", baseCtx).some((h) => h.page === "editor")).toBe(true);
@@ -281,7 +281,7 @@ describe("Setting Registry, Sync & Cross-Tab Storage", () => {
         ...defaultPrefs().rail,
         visible: false,
         showGuide: true,
-        showPet: false,
+        showCompanion: false,
         hidden: ["spec"] as ("spec" | "plans" | "library" | "computer")[],
       },
       editor: {
@@ -345,7 +345,7 @@ describe("Setting Registry, Sync & Cross-Tab Storage", () => {
     expect(merged.typography.proseFont).toBe("editorial-serif");
     expect(merged.typography.codeFont).toBe("jetbrains-mono");
     expect(merged.typography.codeLigatures).toBe(false);
-    expect(merged.rail.showPet).toBe(false);
+    expect(merged.rail.showCompanion).toBe(false);
     expect(merged.rail.hidden).toEqual(["spec"]);
     expect(merged.editor.indent).toBe("tab");
     expect(merged.editor.wordWrap).toBe(true);
@@ -937,7 +937,7 @@ describe("Settings, Customization & Shortcuts UI Integration", () => {
     const app = mountWorkbench();
     try {
       const dlg = await openAppearanceSettings();
-      // Configure Navigation rail: Focused preset -> Pet toggle -> Hide rail -> Reset
+      // Configure Navigation rail: Focused preset -> Companion toggle -> Hide rail -> Reset
       expect(document.querySelector(".rail")).toBeNull();
       fireEvent.click(within(dlg).getByRole("radio", { name: /完整导航/ }));
       expect(document.querySelector(".rail .ritem[data-dest='spec']")).toBeTruthy();
@@ -945,9 +945,9 @@ describe("Settings, Customization & Shortcuts UI Integration", () => {
       await waitFor(() => expect(document.querySelector(".rail .ritem[data-dest='spec']")).toBeNull());
       expect(document.querySelector(".rail .ritem[data-dest='plans']")).toBeTruthy();
 
-      // Hide Pet from rail independently
+      // Hide Companion from rail independently
       fireEvent.click(within(dlg).getByRole("switch", { name: /桌面伙伴/ }));
-      await waitFor(() => expect(document.querySelector(".rail .ritem.pet")).toBeNull());
+      await waitFor(() => expect(document.querySelector(".rail .ritem.companion")).toBeNull());
 
       // Turn entire rail OFF -> rail unmounts & notice displays in Settings
       fireEvent.click(within(dlg).getByRole("switch", { name: "显示左侧导航栏" }));
@@ -959,7 +959,7 @@ describe("Settings, Customization & Shortcuts UI Integration", () => {
       expect(document.querySelector(".rail")).toBeNull();
       fireEvent.click(within(dlg).getByRole("switch", { name: "显示左侧导航栏" }));
       await waitFor(() => expect(document.querySelector(".rail .ritem[data-dest='spec']")).toBeTruthy());
-      expect(document.querySelector(".rail .ritem.pet")).toBeTruthy();
+      expect(document.querySelector(".rail .ritem.companion")).toBeTruthy();
     } finally {
       app.dispose();
     }
@@ -1017,7 +1017,7 @@ describe("Settings, Customization & Shortcuts UI Integration", () => {
       expect(main.querySelector(".set-related")).toBeNull();
       expect(within(dlg).getByText("代码与差异视图")).toBeTruthy();
       expect(within(dlg).queryByRole("button", { name: "默认模型" })).toBeNull();
-      expect(within(dlg).queryByRole("button", { name: "Pet" })).toBeNull();
+      expect(within(dlg).queryByRole("button", { name: "Companion" })).toBeNull();
 
       // Code editor controls persist cleanly
       const tabBtn = within(dlg).getByRole("button", { name: "Tab" });
@@ -1059,16 +1059,16 @@ describe("Settings, Customization & Shortcuts UI Integration", () => {
     const legacy = sanitizeRailPrefs({ hidden: ["spec", "design", "workbench"], order: ["library", "plans"] });
     expect(legacy.visible).toBe(false);
     expect(sanitizeRailPrefs({ visible: true }).visible).toBe(true);
-    expect(legacy.showPet).toBe(true);
+    expect(legacy.showCompanion).toBe(true);
     expect(legacy.showGuide).toBe(true);
     expect(legacy.hidden).toEqual(["spec"]);
     expect(legacy.order[0]).toBe("workbench");
     expect(legacy.order[1]).toBe("library");
 
-    const custom = { ...legacy, showPet: false };
+    const custom = { ...legacy, showCompanion: false };
     const hiddenRail = applyRailPreset("none", custom);
     expect(hiddenRail.visible).toBe(false);
-    expect(hiddenRail.showPet).toBe(false);
+    expect(hiddenRail.showCompanion).toBe(false);
     expect(hiddenRail.hidden).toEqual(["spec"]);
     expect(detectRailPreset(hiddenRail)).toBe("none");
 
@@ -1079,7 +1079,7 @@ describe("Settings, Customization & Shortcuts UI Integration", () => {
     const parsed = parsePreferencesBundle(JSON.stringify(exported), defaultPrefs());
     expect(parsed?.summary.hasRailCustomization).toBe(true);
     expect(parsed?.prefs.rail.visible).toBe(false);
-    expect(parsed?.prefs.rail.showPet).toBe(false);
+    expect(parsed?.prefs.rail.showCompanion).toBe(false);
   });
 
   it("creates, tunes, imports via share code, syncs and clears custom themes end-to-end in Settings", async () => {

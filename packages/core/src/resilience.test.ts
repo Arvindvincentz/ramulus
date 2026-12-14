@@ -2,12 +2,12 @@ import { describe, expect, it } from "vitest";
 import {
   Agent,
   AssignmentBlockerDetail,
+  CompanionStreamPhase,
   ComputerTarget,
   clampText,
   defaultPermissionPrefs,
   NotificationRecord,
   normalizeAssignmentBlockerDetail,
-  PetStreamPhase,
   parseConversationResilient,
   parseHostEventResilient,
   parseSnapshotResilient,
@@ -124,10 +124,10 @@ describe("bounded read-model normalization and resilient protocol decoding", () 
     expect(malformed?.options).toEqual(["Allow once", "Reject"]);
   });
 
-  it("clamps overlong display strings on sibling read models (PetStreamPhase, ComputerTarget, Agent, NotificationRecord)", () => {
-    const phase = PetStreamPhase.parse({
-      type: "pet.phase",
-      petId: "pet-1",
+  it("clamps overlong display strings on sibling read models (CompanionStreamPhase, ComputerTarget, Agent, NotificationRecord)", () => {
+    const phase = CompanionStreamPhase.parse({
+      type: "companion.phase",
+      companionId: "companion-1",
       turnId: "turn-1",
       phase: "waiting",
       startedAt: 1000,

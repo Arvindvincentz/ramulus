@@ -80,7 +80,7 @@ describe("dev reload graph classifier", () => {
       join(srcDir, "connections/scope.ts"),
       join(srcDir, "application/agents/executors.ts"),
       join(srcDir, "application/scheduling/scheduler.ts"),
-      join(srcDir, "application/pet/index.ts"),
+      join(srcDir, "application/companion/index.ts"),
       join(srcDir, "workspace/terminals.ts"),
       join(srcDir, "computer/coordinator.ts"),
       join(srcDir, "storage/db.ts"),

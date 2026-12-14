@@ -4,17 +4,17 @@ import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { getNativeSyncSpec, stripNativeSyncPathEnv } from "@ramulus/agents";
 import {
+  type CompanionInstanceConfig,
   type EffectiveLibraryPreview,
   type EffectiveTargetResolution,
   type ExecutorId,
   estimateTokens,
-  type HostPetDefaults,
+  type HostCompanionDefaults,
   type LibraryEntry,
   type LibraryInstruction,
   type LibraryMcp,
   type LibraryResource,
   libraryNativeHookEvent,
-  type PetInstanceConfig,
   type ProfilePackage,
   resolveLibraryTarget,
   type SkillPackage,
@@ -90,7 +90,7 @@ export function resolveInstructionText(resource: LibraryInstruction): string {
   return resource.text;
 }
 
-export interface PetLibraryAdoption {
+export interface CompanionLibraryAdoption {
   instructions: Array<{ entryId: string; name: string; text: string; revision: number }>;
   skills: Array<{ entryId: string | null; pkg: SkillPackage; source: "builtin" | "library"; revision: number | null }>;
   servers: Array<{ entryId: string; name: string; server: LibraryMcp; revision: number }>;
@@ -98,31 +98,36 @@ export interface PetLibraryAdoption {
 }
 
 /**
- * Resolves single-source-of-truth Library adoption for a Pet by combining
- * Host-shared `HostPetDefaults.libraryBindings`, per-Pet `PetInstanceConfig.libraryBindings`,
- * global Library entries, and built-in Pet skills.
+ * Resolves single-source-of-truth Library adoption for a Companion by combining
+ * Host-shared `HostCompanionDefaults.libraryBindings`, per-Companion `CompanionInstanceConfig.libraryBindings`,
+ * global Library entries, and built-in Companion skills.
  */
-export function resolvePetLibraryAdoption(input: {
+export function resolveCompanionLibraryAdoption(input: {
   repo: Pick<CommandStore, "library" | "libraryEntryRevision">;
   builtins: ProfileCatalog;
-  defaults: HostPetDefaults;
-  pet: PetInstanceConfig;
+  defaults: HostCompanionDefaults;
+  companion: CompanionInstanceConfig;
   executor: ExecutorId;
-}): PetLibraryAdoption {
-  const { repo, builtins, defaults, pet, executor } = input;
+}): CompanionLibraryAdoption {
+  const { repo, builtins, defaults, companion, executor } = input;
   const bindingMap = new Map<string, { mode: "enable" | "disable"; pinnedRevision: number | null }>();
   for (const b of defaults.libraryBindings) {
     bindingMap.set(b.entryId, { mode: b.mode, pinnedRevision: b.pinnedRevision ?? null });
   }
-  for (const b of pet.libraryBindings) {
+  for (const b of companion.libraryBindings) {
     bindingMap.set(b.entryId, { mode: b.mode, pinnedRevision: b.pinnedRevision ?? null });
   }
 
-  const instructions: PetLibraryAdoption["instructions"] = [];
-  const skillsMap = new Map<string, PetLibraryAdoption["skills"][number]>();
-  const servers: PetLibraryAdoption["servers"] = [];
+  const instructions: CompanionLibraryAdoption["instructions"] = [];
+  const skillsMap = new Map<string, CompanionLibraryAdoption["skills"][number]>();
+  const servers: CompanionLibraryAdoption["servers"] = [];
 
-  for (const builtinName of ["ramulus-pet-main", "ramulus-pet-worker", "ramulus-pet-delegate", "ramulus-genui"]) {
+  for (const builtinName of [
+    "ramulus-companion-main",
+    "ramulus-companion-worker",
+    "ramulus-companion-delegate",
+    "ramulus-genui",
+  ]) {
     const pkg = builtins.getSkill(builtinName);
     if (pkg) {
       skillsMap.set(pkg.name, { entryId: null, pkg, source: "builtin", revision: null });
@@ -288,12 +293,16 @@ export class LibraryCatalogService {
     return [...byName.values()];
   }
 
-  resolvePetAdoption(defaults: HostPetDefaults, pet: PetInstanceConfig, executor: ExecutorId): PetLibraryAdoption {
-    return resolvePetLibraryAdoption({
+  resolveCompanionAdoption(
+    defaults: HostCompanionDefaults,
+    companion: CompanionInstanceConfig,
+    executor: ExecutorId,
+  ): CompanionLibraryAdoption {
+    return resolveCompanionLibraryAdoption({
       repo: this.#repo,
       builtins: this.#builtins,
       defaults,
-      pet,
+      companion,
       executor,
     });
   }

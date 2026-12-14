@@ -2039,7 +2039,7 @@ interface BlockOptions {
   fileCtx: InlineFileContext | undefined;
   entityIndex: RamulusEntityIndex | null | undefined;
   agentId: string | undefined;
-  petId: string | undefined;
+  companionId: string | undefined;
   knownFiles: ReadonlySet<string> | null | undefined;
   allowFileLinks: boolean;
   onOpenFile: ((path: string, line?: number, opts?: FileOpenTargetOptions) => void) | undefined;
@@ -2076,7 +2076,7 @@ const MarkdownBlock = memo(
       fileCtx,
       entityIndex,
       agentId,
-      petId,
+      companionId,
       knownFiles,
       allowFileLinks,
       onOpenFile,
@@ -2132,8 +2132,8 @@ const MarkdownBlock = memo(
         ? undefined
         : {
             id: inlineId,
-            ownerKind: petId ? "pet" : "agent",
-            ownerId: petId ?? agentId ?? "inline",
+            ownerKind: companionId ? "companion" : "agent",
+            ownerId: companionId ?? agentId ?? "inline",
             workspaceId: workspaceId ?? null,
             turnId: null,
             title: resolvedTitle ?? "Interactive view",
@@ -2154,7 +2154,7 @@ const MarkdownBlock = memo(
         streamingLibs: meta.libs,
         streamingMeta: isVisualStreaming ? { kind: meta.kind, bytes: html.length } : undefined,
       };
-    }, [agentId, blockIndex, isVisualStreaming, petId, token, workspaceId]);
+    }, [agentId, blockIndex, isVisualStreaming, companionId, token, workspaceId]);
 
     if (token.type === "genuiDirective") {
       const directive =
@@ -2174,7 +2174,7 @@ const MarkdownBlock = memo(
               <LazyInlineGenui
                 directive={directive}
                 agentId={agentId}
-                petId={petId}
+                companionId={companionId}
                 hostScopeId={hostScopeId}
                 workspaceId={workspaceId}
                 workspacePath={workspacePath}
@@ -2231,7 +2231,7 @@ const MarkdownBlock = memo(
                 fenceClosed={fenceClosed}
                 documentOverride={inlineGenuiSpec.documentOverride}
                 agentId={agentId}
-                petId={petId}
+                companionId={companionId}
                 hostScopeId={hostScopeId}
                 workspaceId={workspaceId}
                 workspacePath={workspacePath}
@@ -2466,8 +2466,8 @@ interface MarkdownProps {
   workspaces?: readonly WorkspacePathCandidate[] | null | undefined;
   /** Active Agent ID for scoping `::genui{...}` surface reads across multi-Host & fork ancestry. */
   agentId?: string | undefined;
-  /** Active Pet ID for scoping Pet `::genui{...}` surface reads. */
-  petId?: string | undefined;
+  /** Active Companion ID for scoping Companion `::genui{...}` surface reads. */
+  companionId?: string | undefined;
   /** Optional multi-Host resource scope hint (e.g. `peer~...`) when workspaceId/agentId are absent. */
   hostScopeId?: string | undefined;
   /** Optional complete set of workspace relative file paths used to validate `file:line` / `file#Lline` links. */
@@ -2514,7 +2514,7 @@ const MarkdownBody = memo(function MarkdownBody({
   workspacePath,
   workspaces,
   agentId,
-  petId,
+  companionId,
   hostScopeId,
   knownFiles,
   entityIndex: explicitEntityIndex,
@@ -2612,7 +2612,7 @@ const MarkdownBody = memo(function MarkdownBody({
     if (blocks.length > settledCountRef.current) settledCountRef.current = blocks.length;
   }, [blocks.length]);
 
-  const effectiveHostScope = pickHostScopeId(hostScopeId, workspaceId, agentId, petId);
+  const effectiveHostScope = pickHostScopeId(hostScopeId, workspaceId, agentId, companionId);
   const fileCtx = useMemo<InlineFileContext | undefined>(
     () =>
       workspaceId || workspacePath || workspaces?.length || effectiveHostScope
@@ -2704,7 +2704,7 @@ const MarkdownBody = memo(function MarkdownBody({
       fileCtx,
       entityIndex,
       agentId,
-      petId,
+      companionId,
       knownFiles,
       allowFileLinks,
       onOpenFile,
@@ -2720,7 +2720,7 @@ const MarkdownBody = memo(function MarkdownBody({
       fileCtx,
       entityIndex,
       agentId,
-      petId,
+      companionId,
       knownFiles,
       allowFileLinks,
       onOpenFile,

@@ -26,7 +26,7 @@ Hostへ届くすべてのリクエストは、次の5種類の明示的アクタ
 - **`browser`**：ペアリング済みWeb/H5セッション（特権操作には追加のステップアップ認証が必要）。
 - **`device`**：スコープ限定の`DeviceGrant`（ワークスペース許可リスト＋明示的なケイパビリティフラグ）を保持するリモートペアリング済みのDesktop、Mobile、またはCLIデバイス。
 - **`agent`**：セッションに紐付く`Ramulus-Agent`トークン。実行時の権限はAgentレコード（`permissionMode`、`allowedPeerHostIds`、任意の`scopeFence`）から直接導出されます。
-- **`pet_turn`**：信頼できないコンテンツを隔離するための専用低信頼Pet実行プリンシパル。
+- **`companion_turn`**：信頼できないコンテンツを隔離するための専用低信頼Companion実行プリンシパル。
 
 Skillは手順のガイドを提供するだけで、**権限は一切付与しません**。LLMがCLIへ何を要求したとしても、Hostは次のハードレッドラインを強制します。
 

@@ -1,7 +1,7 @@
 // Session state for open workspace files: unsaved drafts survive tab switches, multiple panes stay
 // synchronized, external disk conflicts are tracked explicitly, and file-tree mutations broadcast refreshes.
 import { FileConflictError, type HostStore } from "@ramulus/client";
-import { type FileContent, isHostFsWorkspaceId, isPetFsWorkspaceId } from "@ramulus/core";
+import { type FileContent, isCompanionFsWorkspaceId, isHostFsWorkspaceId } from "@ramulus/core";
 import { useCallback, useSyncExternalStore } from "react";
 import { fileKey, wsAndRest } from "../keys.ts";
 
@@ -514,7 +514,7 @@ export async function saveFileSession(
       });
       emitKey(key, dirtyChanged);
     }
-    if (!isPetFsWorkspaceId(ws) && !isHostFsWorkspaceId(ws))
+    if (!isCompanionFsWorkspaceId(ws) && !isHostFsWorkspaceId(ws))
       host.loadWorkspaceChanges(ws, { force: true, silent: true });
     return { ok: true, content: saved };
   } catch (err: unknown) {

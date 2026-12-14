@@ -1,7 +1,7 @@
 // Unified Agent-scoped access control without persisted grant tables.
 // Combines live AgentPrincipal derivation (unified PermissionMode + dynamic workspace/tree scope +
 // minimal hard-redline interception + internal Design/Spec fences) with short-lived in-memory
-// SHA-256 session tokens, sliding TTL renewal, and role-disjoint Pet turn token principals.
+// SHA-256 session tokens, sliding TTL renewal, and role-disjoint Companion turn token principals.
 import { createHash, randomBytes } from "node:crypto";
 import {
   type ActorContext,
@@ -11,21 +11,21 @@ import {
   type AgentScopeFence,
   BrowserRoutes,
   type Command,
+  type CompanionGrantCap,
+  type CompanionStreamPhase,
+  type CompanionTokenPrincipal,
+  type CompanionTokenWorkspaceGrant,
+  type CompanionTraceStreamEvent,
+  type CompanionTurnRole,
+  type CompanionWorkspaceAccess,
   ComputerRoutes,
   type ComputerScope,
   type DeviceGrant,
   type HostEvent,
-  isPetPrincipalReadOnly,
+  isCompanionPrincipalReadOnly,
   type PermissionMode,
-  type PetGrantCap,
-  type PetStreamPhase,
-  type PetTokenPrincipal,
-  type PetTokenWorkspaceGrant,
-  type PetTraceStreamEvent,
-  type PetTurnRole,
-  type PetWorkspaceAccess,
   Routes,
-  resolvePetWorkspaceAccess,
+  resolveCompanionWorkspaceAccess,
   type Snapshot,
   type StreamDelta,
   type TerminalInfo,
@@ -47,8 +47,8 @@ interface SessionTokenEntry {
   expiresAt: number;
 }
 
-interface PetTurnTokenEntry {
-  principal: PetTokenPrincipal;
+interface CompanionTurnTokenEntry {
+  principal: CompanionTokenPrincipal;
   token: string;
   hash: string;
   active: boolean;
@@ -109,10 +109,10 @@ export class AgentAccessService {
   private readonly sessionTtlMs: number;
   private readonly byHash = new Map<string, SessionTokenEntry>();
   private readonly byAgent = new Map<string, SessionTokenEntry>();
-  private readonly petByHash = new Map<string, PetTurnTokenEntry>();
-  private readonly petByTurn = new Map<string, PetTurnTokenEntry>();
-  private onPetTurnInactiveFn: ((petId: string) => void) | null = null;
-  private onPetSessionsDrainedFn: ((petId: string) => void) | null = null;
+  private readonly companionByHash = new Map<string, CompanionTurnTokenEntry>();
+  private readonly companionByTurn = new Map<string, CompanionTurnTokenEntry>();
+  private onCompanionTurnInactiveFn: ((companionId: string) => void) | null = null;
+  private onCompanionSessionsDrainedFn: ((companionId: string) => void) | null = null;
   /** O(1) RAM scope caches updated on workspace/agent events so SSE item.delta checks do zero SQLite/git I/O. */
   private readonly workspaceScopeCache = new Map<string, WorkspaceScopeRecord>();
   private readonly agentWorkspaceCache = new Map<string, string>();
@@ -394,34 +394,34 @@ export class AgentAccessService {
   clearSessions(): void {
     this.byHash.clear();
     this.byAgent.clear();
-    this.petByHash.clear();
-    this.petByTurn.clear();
+    this.companionByHash.clear();
+    this.companionByTurn.clear();
     this.workspaceScopeCache.clear();
     this.agentWorkspaceCache.clear();
     this.agentRootCache.clear();
     this.unsubscribeRepo?.();
   }
 
-  /** Issues an in-memory `Ramulus-Agent` token bound to a Pet turn principal (zero SQLite FK dependency). */
-  issuePetToken(input: {
-    petId: string;
+  /** Issues an in-memory `Ramulus-Agent` token bound to a Companion turn principal (zero SQLite FK dependency). */
+  issueCompanionToken(input: {
+    companionId: string;
     turnId: string;
-    role: PetTurnRole;
+    role: CompanionTurnRole;
     workerId?: string | null;
     delegationId?: string | null;
-    grantCap?: PetGrantCap | null;
+    grantCap?: CompanionGrantCap | null;
     untrustedSource?: boolean;
     readOnly?: boolean;
-    workspaceGrants?: readonly PetTokenWorkspaceGrant[];
+    workspaceGrants?: readonly CompanionTokenWorkspaceGrant[];
     computerScope?: ComputerScope | null;
     allowCrossHostDelegation?: boolean;
-  }): { token: string; principal: PetTokenPrincipal } {
-    this.revokePetTurn(input.turnId, { silent: true });
+  }): { token: string; principal: CompanionTokenPrincipal } {
+    this.revokeCompanionTurn(input.turnId, { silent: true });
     const now = this.now();
     const readOnly = Boolean(input.readOnly || input.untrustedSource || input.grantCap === "readonly_triage");
-    const principal: PetTokenPrincipal = {
-      actorKind: "pet_turn",
-      petId: input.petId,
+    const principal: CompanionTokenPrincipal = {
+      actorKind: "companion_turn",
+      companionId: input.companionId,
       turnId: input.turnId,
       role: input.role,
       workerId: input.workerId ?? null,
@@ -435,7 +435,7 @@ export class AgentAccessService {
     };
     const token = randomBytes(32).toString("base64url");
     const hash = hashToken(token);
-    const entry: PetTurnTokenEntry = {
+    const entry: CompanionTurnTokenEntry = {
       principal,
       token,
       hash,
@@ -443,42 +443,42 @@ export class AgentAccessService {
       issuedAt: now,
       expiresAt: now + this.sessionTtlMs,
     };
-    this.petByHash.set(hash, entry);
-    this.petByTurn.set(input.turnId, entry);
+    this.companionByHash.set(hash, entry);
+    this.companionByTurn.set(input.turnId, entry);
     return { token, principal };
   }
 
-  /** Rebinds an existing warm Pet session token to a new turnId while refreshing TTL and access state. */
-  rebindPetTurn(
+  /** Rebinds an existing warm Companion session token to a new turnId while refreshing TTL and access state. */
+  rebindCompanionTurn(
     previousTurnId: string,
     input: {
-      petId: string;
+      companionId: string;
       turnId: string;
-      role: PetTurnRole;
+      role: CompanionTurnRole;
       workerId?: string | null;
       delegationId?: string | null;
-      grantCap?: PetGrantCap | null;
+      grantCap?: CompanionGrantCap | null;
       untrustedSource?: boolean;
       readOnly?: boolean;
-      workspaceGrants?: readonly PetTokenWorkspaceGrant[];
+      workspaceGrants?: readonly CompanionTokenWorkspaceGrant[];
       computerScope?: ComputerScope | null;
       allowCrossHostDelegation?: boolean;
     },
-  ): PetTokenPrincipal | null {
-    const entry = this.petByTurn.get(previousTurnId);
+  ): CompanionTokenPrincipal | null {
+    const entry = this.companionByTurn.get(previousTurnId);
     const now = this.now();
     if (
       !entry ||
       entry.expiresAt <= now ||
-      entry.principal.petId !== input.petId ||
+      entry.principal.companionId !== input.companionId ||
       entry.principal.role !== input.role
     ) {
       return null;
     }
     const readOnly = Boolean(input.readOnly || input.untrustedSource || input.grantCap === "readonly_triage");
-    const nextPrincipal: PetTokenPrincipal = {
-      actorKind: "pet_turn",
-      petId: input.petId,
+    const nextPrincipal: CompanionTokenPrincipal = {
+      actorKind: "companion_turn",
+      companionId: input.companionId,
       turnId: input.turnId,
       role: input.role,
       workerId: input.workerId ?? null,
@@ -490,75 +490,75 @@ export class AgentAccessService {
       workspaceGrants: [...(input.workspaceGrants ?? [])],
       computerScope: input.computerScope ?? null,
     };
-    this.petByTurn.delete(previousTurnId);
+    this.companionByTurn.delete(previousTurnId);
     entry.principal = nextPrincipal;
     entry.active = true;
     entry.expiresAt = now + this.sessionTtlMs;
-    this.petByTurn.set(input.turnId, entry);
+    this.companionByTurn.set(input.turnId, entry);
     return nextPrincipal;
   }
 
-  setPetLifecycleHooks(hooks: {
-    onPetTurnInactive?: (petId: string) => void;
-    onPetSessionsDrained?: (petId: string) => void;
+  setCompanionLifecycleHooks(hooks: {
+    onCompanionTurnInactive?: (companionId: string) => void;
+    onCompanionSessionsDrained?: (companionId: string) => void;
   }): void {
-    this.onPetTurnInactiveFn = hooks.onPetTurnInactive ?? null;
-    this.onPetSessionsDrainedFn = hooks.onPetSessionsDrained ?? null;
+    this.onCompanionTurnInactiveFn = hooks.onCompanionTurnInactive ?? null;
+    this.onCompanionSessionsDrainedFn = hooks.onCompanionSessionsDrained ?? null;
   }
 
-  private hasActivePetTurn(petId: string): boolean {
-    for (const entry of this.petByTurn.values()) {
-      if (entry.principal.petId === petId) return true;
+  private hasActiveCompanionTurn(companionId: string): boolean {
+    for (const entry of this.companionByTurn.values()) {
+      if (entry.principal.companionId === companionId) return true;
     }
     return false;
   }
 
-  setPetTurnActive(turnId: string, active: boolean): void {
-    const entry = this.petByTurn.get(turnId);
+  setCompanionTurnActive(turnId: string, active: boolean): void {
+    const entry = this.companionByTurn.get(turnId);
     if (!entry) return;
     entry.active = active;
     if (active) {
       entry.expiresAt = this.now() + this.sessionTtlMs;
     } else {
-      this.onPetTurnInactiveFn?.(entry.principal.petId);
+      this.onCompanionTurnInactiveFn?.(entry.principal.companionId);
     }
   }
 
-  revokePetTurn(turnId: string, options?: { silent?: boolean }): void {
-    const entry = this.petByTurn.get(turnId);
+  revokeCompanionTurn(turnId: string, options?: { silent?: boolean }): void {
+    const entry = this.companionByTurn.get(turnId);
     if (!entry) return;
-    this.petByTurn.delete(turnId);
-    this.petByHash.delete(entry.hash);
-    if (!options?.silent && !this.hasActivePetTurn(entry.principal.petId)) {
-      this.onPetSessionsDrainedFn?.(entry.principal.petId);
+    this.companionByTurn.delete(turnId);
+    this.companionByHash.delete(entry.hash);
+    if (!options?.silent && !this.hasActiveCompanionTurn(entry.principal.companionId)) {
+      this.onCompanionSessionsDrainedFn?.(entry.principal.companionId);
     }
   }
 
-  revokePetTokensForPet(petId: string): void {
+  revokeCompanionTokensForCompanion(companionId: string): void {
     let removed = false;
-    for (const [turnId, entry] of this.petByTurn.entries()) {
-      if (entry.principal.petId === petId) {
-        this.petByTurn.delete(turnId);
-        this.petByHash.delete(entry.hash);
+    for (const [turnId, entry] of this.companionByTurn.entries()) {
+      if (entry.principal.companionId === companionId) {
+        this.companionByTurn.delete(turnId);
+        this.companionByHash.delete(entry.hash);
         removed = true;
       }
     }
     if (removed) {
-      this.onPetSessionsDrainedFn?.(petId);
+      this.onCompanionSessionsDrainedFn?.(companionId);
     }
   }
 
-  /** Verifies `Authorization: Ramulus-Agent <token>` for a Pet turn principal. */
-  verifyPetHeader(header: string | undefined): PetTokenPrincipal | null {
+  /** Verifies `Authorization: Ramulus-Agent <token>` for a Companion turn principal. */
+  verifyCompanionHeader(header: string | undefined): CompanionTokenPrincipal | null {
     const m = /^Ramulus-Agent\s+([A-Za-z0-9_-]{32,128})$/.exec(header ?? "");
     if (!m?.[1]) return null;
-    const entry = this.petByHash.get(hashToken(m[1]));
+    const entry = this.companionByHash.get(hashToken(m[1]));
     if (!entry) return null;
     const now = this.now();
     if (entry.expiresAt <= now) {
-      this.petByHash.delete(entry.hash);
-      if (this.petByTurn.get(entry.principal.turnId)?.hash === entry.hash) {
-        this.petByTurn.delete(entry.principal.turnId);
+      this.companionByHash.delete(entry.hash);
+      if (this.companionByTurn.get(entry.principal.turnId)?.hash === entry.hash) {
+        this.companionByTurn.delete(entry.principal.turnId);
       }
       return null;
     }
@@ -566,9 +566,9 @@ export class AgentAccessService {
     return entry.principal;
   }
 
-  /** Clean minimal environment injected into a Pet turn subprocess. */
-  envForPetTurn(
-    principal: PetTokenPrincipal,
+  /** Clean minimal environment injected into a Companion turn subprocess. */
+  envForCompanionTurn(
+    principal: CompanionTokenPrincipal,
     token: string,
     extra?: { outputDir?: string; scratchRelDir?: string | null },
   ): Record<string, string> {
@@ -577,11 +577,11 @@ export class AgentAccessService {
       RAMULUS_HOST_URL: this.hostOrigin(),
       ...(socketPath ? { RAMULUS_HOST_SOCKET: socketPath } : {}),
       RAMULUS_AGENT_TOKEN: token,
-      RAMULUS_PET_ID: principal.petId,
-      RAMULUS_PET_ROLE: principal.role,
-      ...(principal.workerId ? { RAMULUS_PET_WORKER_ID: principal.workerId } : {}),
-      ...(principal.delegationId ? { RAMULUS_PET_DELEGATION_ID: principal.delegationId } : {}),
-      ...(extra?.scratchRelDir ? { RAMULUS_PET_SCRATCH_DIR: extra.scratchRelDir } : {}),
+      RAMULUS_COMPANION_ID: principal.companionId,
+      RAMULUS_COMPANION_ROLE: principal.role,
+      ...(principal.workerId ? { RAMULUS_COMPANION_WORKER_ID: principal.workerId } : {}),
+      ...(principal.delegationId ? { RAMULUS_COMPANION_DELEGATION_ID: principal.delegationId } : {}),
+      ...(extra?.scratchRelDir ? { RAMULUS_COMPANION_SCRATCH_DIR: extra.scratchRelDir } : {}),
       ...(this.cliShimPath ? { RAMULUS_CLI_BIN: this.cliShimPath } : {}),
     };
   }
@@ -1178,20 +1178,24 @@ export class AgentAccessService {
           ? null
           : deny("agent_scope_forbidden", "Managing Library entries is blocked in read-only or fenced mode");
 
-      // ── 10. Pet (reserved for human operator and Pet turn tokens) ──
-      case "pet.configure":
-      case "pet.matter.create":
-      case "pet.matter.update":
-      case "pet.matter.resolve":
-      case "pet.matter.archive":
-      case "pet.memory.upsert":
-      case "pet.memory.pin":
-      case "pet.memory.forget":
-      case "pet.trigger.upsert":
-      case "pet.trigger.remove":
-      case "pet.trigger.enable":
-      case "pet.trigger.test":
-        return deny("agent_scope_forbidden", "Pet mutations require a human operator or Pet turn token");
+      // ── 10. Companion (reserved for human operator and Companion turn tokens) ──
+      case "companion.configure":
+      case "companion.matter.create":
+      case "companion.matter.update":
+      case "companion.matter.resolve":
+      case "companion.matter.archive":
+      case "companion.memory.write":
+      case "companion.memory.pin":
+      case "companion.memory.archive":
+      case "companion.memory.delete":
+      case "companion.memory.organize":
+      case "companion.memory.rollback":
+      case "companion.memory.resolve_conflict":
+      case "companion.trigger.upsert":
+      case "companion.trigger.remove":
+      case "companion.trigger.enable":
+      case "companion.trigger.test":
+        return deny("agent_scope_forbidden", "Companion mutations require a human operator or Companion turn token");
 
       default:
         return deny(
@@ -1320,7 +1324,11 @@ export class AgentAccessService {
       }
       return false;
     }
-    if (path === "/api/pets" || path === "/api/pets/defaults" || path === "/api/pets/delegation-targets") {
+    if (
+      path === "/api/companions" ||
+      path === "/api/companions/defaults" ||
+      path === "/api/companions/delegation-targets"
+    ) {
       return method === "GET";
     }
     if (path === "/api/knowledge/sources" || path === "/api/knowledge/search") {
@@ -1425,9 +1433,9 @@ export class AgentAccessService {
         ? (snapshot.schedules ?? []).filter((s) => s.workspaceId === null || wsIds.has(s.workspaceId))
         : [],
       runs: unfenced ? (snapshot.runs ?? []).filter((r) => r.workspaceId === null || wsIds.has(r.workspaceId)) : [],
-      petDefaults: undefined,
-      pets: [],
-      primaryPetId: null,
+      companionDefaults: undefined,
+      companions: [],
+      primaryCompanionId: null,
       assignments: (snapshot.assignments ?? []).filter(
         (a) =>
           a.coordinationId === p.rootAgentId ||
@@ -1483,7 +1491,10 @@ export class AgentAccessService {
   }
 
   /** Filters durable SSE events strictly to resources visible to this AgentPrincipal. */
-  visibleEvent(p: AgentPrincipal, event: HostEvent | StreamDelta | PetStreamPhase | PetTraceStreamEvent): boolean {
+  visibleEvent(
+    p: AgentPrincipal,
+    event: HostEvent | StreamDelta | CompanionStreamPhase | CompanionTraceStreamEvent,
+  ): boolean {
     const fence = p.scopeFence;
     const unfenced = fence === null;
     switch (event.type) {
@@ -1574,64 +1585,77 @@ export class AgentAccessService {
     }
   }
 
-  // ── Pet v2.0 turn token enforcement (independent from Agent access) ──
+  // ── Companion v2.0 turn token enforcement (independent from Agent access) ──
 
-  petWorkspaceAccessFor(principal: PetTokenPrincipal, workspaceId: string): PetWorkspaceAccess | "none" {
+  companionWorkspaceAccessFor(
+    principal: CompanionTokenPrincipal,
+    workspaceId: string,
+  ): CompanionWorkspaceAccess | "none" {
     const ws = this.repo.workspace(workspaceId);
-    const defaultPolicy = this.repo.petDefaults()?.defaultWorkspacePolicy ?? "readonly_all";
-    return resolvePetWorkspaceAccess(
+    const defaultPolicy = this.repo.companionDefaults()?.defaultWorkspacePolicy ?? "readonly_all";
+    return resolveCompanionWorkspaceAccess(
       principal.workspaceGrants,
       { workspaceId, projectId: ws?.projectId ?? null },
       defaultPolicy,
     );
   }
 
-  petAgentVisible(principal: PetTokenPrincipal, agentId: string): boolean {
+  companionAgentVisible(principal: CompanionTokenPrincipal, agentId: string): boolean {
     if (principal.role !== "main") return false;
     const wsId = this.cachedAgentWorkspaceId(agentId);
-    return Boolean(wsId && this.petWorkspaceAccessFor(principal, wsId) !== "none");
+    return Boolean(wsId && this.companionWorkspaceAccessFor(principal, wsId) !== "none");
   }
 
-  petCanWriteAgent(principal: PetTokenPrincipal, agentId: string): boolean {
-    if (principal.role !== "main" || isPetPrincipalReadOnly(principal)) return false;
+  companionCanWriteAgent(principal: CompanionTokenPrincipal, agentId: string): boolean {
+    if (principal.role !== "main" || isCompanionPrincipalReadOnly(principal)) return false;
     const wsId = this.cachedAgentWorkspaceId(agentId);
-    return Boolean(wsId && this.petWorkspaceAccessFor(principal, wsId) === "workspace");
+    return Boolean(wsId && this.companionWorkspaceAccessFor(principal, wsId) === "workspace");
   }
 
-  private petKnowledgeSourceVisible(principal: PetTokenPrincipal, sourceId: string): boolean {
+  private companionKnowledgeSourceVisible(principal: CompanionTokenPrincipal, sourceId: string): boolean {
     if (principal.role !== "main") return false;
     const source = this.repo.knowledgeSource(sourceId);
     if (!source) return false;
     if (source.scope === "global_shared" || !source.workspaceId) return true;
-    return this.petWorkspaceAccessFor(principal, source.workspaceId) !== "none";
+    return this.companionWorkspaceAccessFor(principal, source.workspaceId) !== "none";
   }
 
-  private petCanWriteKnowledgeSource(principal: PetTokenPrincipal, sourceId: string): boolean {
-    if (principal.role !== "main" || isPetPrincipalReadOnly(principal)) return false;
+  private companionCanWriteKnowledgeSource(principal: CompanionTokenPrincipal, sourceId: string): boolean {
+    if (principal.role !== "main" || isCompanionPrincipalReadOnly(principal)) return false;
     const source = this.repo.knowledgeSource(sourceId);
     if (!source) return false;
     if (!source.workspaceId) return false;
-    return this.petWorkspaceAccessFor(principal, source.workspaceId) === "workspace";
+    return this.companionWorkspaceAccessFor(principal, source.workspaceId) === "workspace";
   }
 
-  /** Evaluates whether a Pet turn token may execute a Command. */
-  checkPetCommand(
-    principal: PetTokenPrincipal,
+  /** Evaluates whether a Companion turn token may execute a Command. */
+  checkCompanionCommand(
+    principal: CompanionTokenPrincipal,
     cmd: Command,
   ): { status: 403 | 404 | 409; code: string; message: string } | null {
     const deny = (code: string, message: string, status: 403 | 404 | 409 = 403) => ({ status, code, message });
-    const readOnly = isPetPrincipalReadOnly(principal);
+    const readOnly = isCompanionPrincipalReadOnly(principal);
     const isMainWritable = principal.role === "main" && !readOnly;
-    const matchesPetId = (petId: string) => petId === principal.petId;
+    const matchesCompanionId = (companionId: string) => companionId === principal.companionId;
 
-    if ("petId" in cmd && typeof cmd.petId === "string" && !matchesPetId(cmd.petId)) {
-      return deny("pet_scope_forbidden", `Pet token is scoped to ${principal.petId}, not ${cmd.petId}`);
+    if ("companionId" in cmd && typeof cmd.companionId === "string" && !matchesCompanionId(cmd.companionId)) {
+      return deny(
+        "companion_scope_forbidden",
+        `Companion token is scoped to ${principal.companionId}, not ${cmd.companionId}`,
+      );
     }
-    if ("fromPetId" in cmd && typeof cmd.fromPetId === "string" && !matchesPetId(cmd.fromPetId)) {
-      return deny("pet_scope_forbidden", `Pet token is scoped to ${principal.petId}, not ${cmd.fromPetId}`);
+    if (
+      "fromCompanionId" in cmd &&
+      typeof cmd.fromCompanionId === "string" &&
+      !matchesCompanionId(cmd.fromCompanionId)
+    ) {
+      return deny(
+        "companion_scope_forbidden",
+        `Companion token is scoped to ${principal.companionId}, not ${cmd.fromCompanionId}`,
+      );
     }
 
-    // Hard human-only redlines (never allowed for any Pet token)
+    // Hard human-only redlines (never allowed for any Companion token)
     if (
       cmd.type === "agent.answer" ||
       cmd.type === "agent.goal" ||
@@ -1652,27 +1676,29 @@ export class AgentAccessService {
       cmd.type === "spec.change.archive" ||
       cmd.type === "library.settings.update" ||
       cmd.type === "library.setOffHere" ||
-      cmd.type === "pet.permission.answer"
+      cmd.type === "companion.permission.answer"
     ) {
-      return deny("pet_scope_forbidden", `Pet tokens cannot execute human-only command ${cmd.type}`);
+      return deny("companion_scope_forbidden", `Companion tokens cannot execute human-only command ${cmd.type}`);
     }
     if (cmd.type === "spec.change.updateStatus" && (cmd.status === "approved" || cmd.status === "archived")) {
-      return deny("pet_scope_forbidden", "Approving or archiving Spec changes requires a human operator");
+      return deny("companion_scope_forbidden", "Approving or archiving Spec changes requires a human operator");
     }
 
     // Spec & Knowledge mutations (Main writable + workspace grant on owning source workspace)
     if (cmd.type === "knowledge.source.reindex") {
-      if (!isMainWritable) return deny("pet_scope_forbidden", "Reindexing knowledge requires a writable Pet Main turn");
-      if (!cmd.sourceId || !this.petCanWriteKnowledgeSource(principal, cmd.sourceId)) {
+      if (!isMainWritable)
+        return deny("companion_scope_forbidden", "Reindexing knowledge requires a writable Companion Main turn");
+      if (!cmd.sourceId || !this.companionCanWriteKnowledgeSource(principal, cmd.sourceId)) {
         return deny(
-          "pet_workspace_forbidden",
-          `Pet lacks workspace write access for knowledge source ${cmd.sourceId ?? "(all)"}`,
+          "companion_workspace_forbidden",
+          `Companion lacks workspace write access for knowledge source ${cmd.sourceId ?? "(all)"}`,
         );
       }
       return null;
     }
     if (cmd.type.startsWith("spec.")) {
-      if (!isMainWritable) return deny("pet_scope_forbidden", "Spec mutations require a writable Pet Main turn");
+      if (!isMainWritable)
+        return deny("companion_scope_forbidden", "Spec mutations require a writable Companion Main turn");
       const sourceId =
         "sourceId" in cmd
           ? cmd.sourceId
@@ -1681,89 +1707,104 @@ export class AgentAccessService {
             : "threadId" in cmd
               ? this.repo.specComment(cmd.threadId)?.sourceId
               : undefined;
-      if (typeof sourceId === "string" && sourceId && !this.petCanWriteKnowledgeSource(principal, sourceId)) {
-        return deny("pet_workspace_forbidden", `Pet lacks workspace write access for Spec source ${sourceId}`);
+      if (typeof sourceId === "string" && sourceId && !this.companionCanWriteKnowledgeSource(principal, sourceId)) {
+        return deny(
+          "companion_workspace_forbidden",
+          `Companion lacks workspace write access for Spec source ${sourceId}`,
+        );
       }
       return null;
     }
 
     switch (cmd.type) {
-      case "pet.publish":
+      case "companion.publish":
         if (principal.role !== "main") {
-          return deny("pet_scope_forbidden", "Only the Pet Main turn may execute pet.publish");
+          return deny("companion_scope_forbidden", "Only the Companion Main turn may execute companion.publish");
         }
         if (cmd.turnId && cmd.turnId !== principal.turnId) {
           return deny(
-            "pet_scope_forbidden",
-            `pet.publish turnId (${cmd.turnId}) does not match token turnId (${principal.turnId})`,
+            "companion_scope_forbidden",
+            `companion.publish turnId (${cmd.turnId}) does not match token turnId (${principal.turnId})`,
           );
         }
         return null;
 
-      case "pet.turn.silence":
+      case "companion.turn.silence":
         if (principal.role !== "main") {
-          return deny("pet_scope_forbidden", "Only the Pet Main turn may execute pet.turn.silence");
+          return deny("companion_scope_forbidden", "Only the Companion Main turn may execute companion.turn.silence");
         }
         if (cmd.turnId && cmd.turnId !== principal.turnId) {
           return deny(
-            "pet_scope_forbidden",
-            `pet.turn.silence turnId (${cmd.turnId}) does not match token turnId (${principal.turnId})`,
+            "companion_scope_forbidden",
+            `companion.turn.silence turnId (${cmd.turnId}) does not match token turnId (${principal.turnId})`,
           );
         }
         return null;
 
-      case "pet.worker.start":
-      case "pet.worker.send":
-      case "pet.worker.stop":
-      case "pet.worker.archive":
-        return isMainWritable ? null : deny("pet_scope_forbidden", "Pet workers require a writable Pet Main turn");
+      case "companion.worker.start":
+      case "companion.worker.send":
+      case "companion.worker.stop":
+      case "companion.worker.archive":
+        return isMainWritable
+          ? null
+          : deny("companion_scope_forbidden", "Companion workers require a writable Companion Main turn");
 
-      case "pet.worker.report":
+      case "companion.worker.report":
         if (principal.role !== "worker") {
-          return deny("pet_scope_forbidden", "Only a Pet Worker turn may execute pet.worker.report");
+          return deny("companion_scope_forbidden", "Only a Companion Worker turn may execute companion.worker.report");
         }
         if (principal.workerId && cmd.workerId !== principal.workerId) {
-          return deny("pet_scope_forbidden", "pet.worker.report workerId does not match token workerId");
+          return deny("companion_scope_forbidden", "companion.worker.report workerId does not match token workerId");
         }
         return null;
 
-      case "pet.delegate.start":
-      case "pet.delegate.cancel":
-      case "pet.delegate.reply":
-        return isMainWritable ? null : deny("pet_scope_forbidden", "Pet delegation requires a writable Pet Main turn");
+      case "companion.delegate.start":
+      case "companion.delegate.cancel":
+      case "companion.delegate.reply":
+        return isMainWritable
+          ? null
+          : deny("companion_scope_forbidden", "Companion delegation requires a writable Companion Main turn");
 
-      case "pet.delegate.report":
+      case "companion.delegate.report":
         if (principal.role !== "delegate") {
-          return deny("pet_scope_forbidden", "Only a Pet Delegate turn may execute pet.delegate.report");
+          return deny(
+            "companion_scope_forbidden",
+            "Only a Companion Delegate turn may execute companion.delegate.report",
+          );
         }
         if (principal.delegationId && cmd.delegationId !== principal.delegationId) {
-          return deny("pet_scope_forbidden", "pet.delegate.report delegationId does not match token");
+          return deny("companion_scope_forbidden", "companion.delegate.report delegationId does not match token");
         }
         return null;
 
-      case "pet.memory.upsert":
-      case "pet.memory.pin":
-      case "pet.memory.forget":
-      case "pet.memory.compact.run":
-        return isMainWritable ? null : deny("pet_scope_forbidden", "Pet memory edits require a writable Main turn");
+      case "companion.memory.write":
+      case "companion.memory.pin":
+      case "companion.memory.archive":
+      case "companion.memory.delete":
+      case "companion.memory.organize":
+        return isMainWritable
+          ? null
+          : deny("companion_scope_forbidden", "Companion memory edits require a writable Main turn");
 
-      case "pet.matter.create":
-      case "pet.matter.update":
-      case "pet.matter.resolve":
-      case "pet.matter.archive":
-      case "pet.trigger.upsert":
-      case "pet.trigger.remove":
-      case "pet.trigger.enable":
-      case "pet.trigger.test":
-      case "pet.configure":
-        return isMainWritable ? null : deny("pet_scope_forbidden", "Pet management requires a writable Main turn");
+      case "companion.matter.create":
+      case "companion.matter.update":
+      case "companion.matter.resolve":
+      case "companion.matter.archive":
+      case "companion.trigger.upsert":
+      case "companion.trigger.remove":
+      case "companion.trigger.enable":
+      case "companion.trigger.test":
+      case "companion.configure":
+        return isMainWritable
+          ? null
+          : deny("companion_scope_forbidden", "Companion management requires a writable Main turn");
 
       case "schedule.create": {
         if (!isMainWritable) {
-          return deny("agent_scope_forbidden", "Scheduling requires a writable Pet Main turn");
+          return deny("agent_scope_forbidden", "Scheduling requires a writable Companion Main turn");
         }
-        if (cmd.workspaceId && this.petWorkspaceAccessFor(principal, cmd.workspaceId) !== "workspace") {
-          return deny("pet_workspace_forbidden", `Pet lacks workspace access on ${cmd.workspaceId}`);
+        if (cmd.workspaceId && this.companionWorkspaceAccessFor(principal, cmd.workspaceId) !== "workspace") {
+          return deny("companion_workspace_forbidden", `Companion lacks workspace access on ${cmd.workspaceId}`);
         }
         return null;
       }
@@ -1773,21 +1814,21 @@ export class AgentAccessService {
       case "schedule.remove":
       case "schedule.run": {
         if (!isMainWritable) {
-          return deny("agent_scope_forbidden", "Scheduling requires a writable Pet Main turn");
+          return deny("agent_scope_forbidden", "Scheduling requires a writable Companion Main turn");
         }
         const wsId = this.scheduleWorkspaceId(cmd.scheduleId);
-        if (wsId && this.petWorkspaceAccessFor(principal, wsId) !== "workspace") {
-          return deny("pet_workspace_forbidden", `Pet lacks workspace access on ${wsId}`);
+        if (wsId && this.companionWorkspaceAccessFor(principal, wsId) !== "workspace") {
+          return deny("companion_workspace_forbidden", `Companion lacks workspace access on ${wsId}`);
         }
         return null;
       }
 
       case "agent.create": {
         if (!isMainWritable) {
-          return deny("agent_scope_forbidden", "Spawning agents requires a writable Pet Main turn");
+          return deny("agent_scope_forbidden", "Spawning agents requires a writable Companion Main turn");
         }
-        if (this.petWorkspaceAccessFor(principal, cmd.workspaceId) !== "workspace") {
-          return deny("pet_workspace_forbidden", `Pet lacks workspace access on ${cmd.workspaceId}`);
+        if (this.companionWorkspaceAccessFor(principal, cmd.workspaceId) !== "workspace") {
+          return deny("companion_workspace_forbidden", `Companion lacks workspace access on ${cmd.workspaceId}`);
         }
         return null;
       }
@@ -1806,34 +1847,43 @@ export class AgentAccessService {
       case "agent.followUp.pause":
       case "agent.followUp.steer": {
         if (!isMainWritable) {
-          return deny("agent_scope_forbidden", "Controlling agents requires a writable Pet Main turn");
+          return deny("agent_scope_forbidden", "Controlling agents requires a writable Companion Main turn");
         }
-        if (!this.petCanWriteAgent(principal, cmd.agentId)) {
-          return deny("pet_workspace_forbidden", `Pet lacks workspace write access on agent ${cmd.agentId}`);
+        if (!this.companionCanWriteAgent(principal, cmd.agentId)) {
+          return deny(
+            "companion_workspace_forbidden",
+            `Companion lacks workspace write access on agent ${cmd.agentId}`,
+          );
         }
         return null;
       }
 
       case "agent.delegate": {
         if (!isMainWritable) {
-          return deny("agent_scope_forbidden", "Delegating agents requires a writable Pet Main turn");
+          return deny("agent_scope_forbidden", "Delegating agents requires a writable Companion Main turn");
         }
         if (cmd.targetHostId && cmd.targetHostId !== this.hostId && !principal.allowCrossHostDelegation) {
-          return deny("pet_scope_forbidden", "Cross-Host delegation is disabled for this Pet");
+          return deny("companion_scope_forbidden", "Cross-Host delegation is disabled for this Companion");
         }
-        if (cmd.fromAgentId && !this.petCanWriteAgent(principal, cmd.fromAgentId)) {
-          return deny("pet_workspace_forbidden", `Pet lacks workspace write access on agent ${cmd.fromAgentId}`);
+        if (cmd.fromAgentId && !this.companionCanWriteAgent(principal, cmd.fromAgentId)) {
+          return deny(
+            "companion_workspace_forbidden",
+            `Companion lacks workspace write access on agent ${cmd.fromAgentId}`,
+          );
         }
-        if (cmd.targetWorkspaceId && this.petWorkspaceAccessFor(principal, cmd.targetWorkspaceId) !== "workspace") {
-          return deny("pet_workspace_forbidden", `Pet lacks workspace access on ${cmd.targetWorkspaceId}`);
+        if (
+          cmd.targetWorkspaceId &&
+          this.companionWorkspaceAccessFor(principal, cmd.targetWorkspaceId) !== "workspace"
+        ) {
+          return deny("companion_workspace_forbidden", `Companion lacks workspace access on ${cmd.targetWorkspaceId}`);
         }
         if (
           cmd.createWorktree?.sourceWorkspaceId &&
-          this.petWorkspaceAccessFor(principal, cmd.createWorktree.sourceWorkspaceId) !== "workspace"
+          this.companionWorkspaceAccessFor(principal, cmd.createWorktree.sourceWorkspaceId) !== "workspace"
         ) {
           return deny(
-            "pet_workspace_forbidden",
-            `Pet lacks workspace access on ${cmd.createWorktree.sourceWorkspaceId}`,
+            "companion_workspace_forbidden",
+            `Companion lacks workspace access on ${cmd.createWorktree.sourceWorkspaceId}`,
           );
         }
         return null;
@@ -1841,25 +1891,34 @@ export class AgentAccessService {
 
       case "assignment.apply": {
         if (!isMainWritable) {
-          return deny("agent_scope_forbidden", "Orchestration DAGs require a writable Pet Main turn");
+          return deny("agent_scope_forbidden", "Orchestration DAGs require a writable Companion Main turn");
         }
-        if (cmd.fromAgentId && !this.petCanWriteAgent(principal, cmd.fromAgentId)) {
-          return deny("pet_workspace_forbidden", `Pet lacks workspace write access on agent ${cmd.fromAgentId}`);
+        if (cmd.fromAgentId && !this.companionCanWriteAgent(principal, cmd.fromAgentId)) {
+          return deny(
+            "companion_workspace_forbidden",
+            `Companion lacks workspace write access on agent ${cmd.fromAgentId}`,
+          );
         }
         for (const node of cmd.nodes) {
           if (node.targetHostId && node.targetHostId !== this.hostId && !principal.allowCrossHostDelegation) {
-            return deny("pet_scope_forbidden", "Cross-Host delegation is disabled for this Pet");
+            return deny("companion_scope_forbidden", "Cross-Host delegation is disabled for this Companion");
           }
-          if (node.targetWorkspaceId && this.petWorkspaceAccessFor(principal, node.targetWorkspaceId) !== "workspace") {
-            return deny("pet_workspace_forbidden", `Pet lacks workspace access on ${node.targetWorkspaceId}`);
+          if (
+            node.targetWorkspaceId &&
+            this.companionWorkspaceAccessFor(principal, node.targetWorkspaceId) !== "workspace"
+          ) {
+            return deny(
+              "companion_workspace_forbidden",
+              `Companion lacks workspace access on ${node.targetWorkspaceId}`,
+            );
           }
           if (
             node.createWorktree?.sourceWorkspaceId &&
-            this.petWorkspaceAccessFor(principal, node.createWorktree.sourceWorkspaceId) !== "workspace"
+            this.companionWorkspaceAccessFor(principal, node.createWorktree.sourceWorkspaceId) !== "workspace"
           ) {
             return deny(
-              "pet_workspace_forbidden",
-              `Pet lacks workspace access on ${node.createWorktree.sourceWorkspaceId}`,
+              "companion_workspace_forbidden",
+              `Companion lacks workspace access on ${node.createWorktree.sourceWorkspaceId}`,
             );
           }
         }
@@ -1871,53 +1930,68 @@ export class AgentAccessService {
       case "assignment.retry":
       case "assignment.reconcile": {
         if (!isMainWritable) {
-          return deny("agent_scope_forbidden", "Managing assignments requires a writable Pet Main turn");
+          return deny("agent_scope_forbidden", "Managing assignments requires a writable Companion Main turn");
         }
         const assignment = this.repo.assignment(cmd.assignmentId);
         if (
           !assignment ||
-          (!this.petCanWriteAgent(principal, assignment.fromAgent.agentId) &&
-            !(assignment.toAgent && this.petCanWriteAgent(principal, assignment.toAgent.agentId)))
+          (!this.companionCanWriteAgent(principal, assignment.fromAgent.agentId) &&
+            !(assignment.toAgent && this.companionCanWriteAgent(principal, assignment.toAgent.agentId)))
         ) {
-          return deny("pet_workspace_forbidden", "Assignment is outside this Pet's writable workspace scope");
+          return deny(
+            "companion_workspace_forbidden",
+            "Assignment is outside this Companion's writable workspace scope",
+          );
         }
         return null;
       }
 
       case "agent.ask": {
         if (!isMainWritable) {
-          return deny("agent_scope_forbidden", "Cross-agent questions require a writable Pet Main turn");
+          return deny("agent_scope_forbidden", "Cross-agent questions require a writable Companion Main turn");
         }
-        if (cmd.fromAgentId && !this.petCanWriteAgent(principal, cmd.fromAgentId)) {
-          return deny("pet_workspace_forbidden", `Pet lacks workspace write access on agent ${cmd.fromAgentId}`);
+        if (cmd.fromAgentId && !this.companionCanWriteAgent(principal, cmd.fromAgentId)) {
+          return deny(
+            "companion_workspace_forbidden",
+            `Companion lacks workspace write access on agent ${cmd.fromAgentId}`,
+          );
         }
-        if (!this.petCanWriteAgent(principal, cmd.toAgentId)) {
-          return deny("pet_workspace_forbidden", `Pet lacks workspace write access on agent ${cmd.toAgentId}`);
+        if (!this.companionCanWriteAgent(principal, cmd.toAgentId)) {
+          return deny(
+            "companion_workspace_forbidden",
+            `Companion lacks workspace write access on agent ${cmd.toAgentId}`,
+          );
         }
         return null;
       }
 
       case "agent.reply": {
         if (!isMainWritable) {
-          return deny("agent_scope_forbidden", "Replying to cross-agent questions requires a writable Pet Main turn");
+          return deny(
+            "agent_scope_forbidden",
+            "Replying to cross-agent questions requires a writable Companion Main turn",
+          );
         }
         const q = this.repo.crossQuestion(cmd.questionId);
         if (
           !q ||
-          (!this.petCanWriteAgent(principal, q.toAgent.agentId) &&
-            !this.petCanWriteAgent(principal, q.fromAgent.agentId))
+          (!this.companionCanWriteAgent(principal, q.toAgent.agentId) &&
+            !this.companionCanWriteAgent(principal, q.fromAgent.agentId))
         ) {
-          return deny("pet_workspace_forbidden", "Cross-agent question is outside this Pet's writable scope");
+          return deny(
+            "companion_workspace_forbidden",
+            "Cross-agent question is outside this Companion's writable scope",
+          );
         }
         return null;
       }
 
       case "browser.session.open": {
         if (!isMainWritable) {
-          return deny("pet_scope_forbidden", "Opening Browser sessions requires a writable Pet Main turn");
+          return deny("companion_scope_forbidden", "Opening Browser sessions requires a writable Companion Main turn");
         }
-        if (cmd.workspaceId && this.petWorkspaceAccessFor(principal, cmd.workspaceId) === "none") {
-          return deny("pet_workspace_forbidden", `Pet lacks workspace access on ${cmd.workspaceId}`);
+        if (cmd.workspaceId && this.companionWorkspaceAccessFor(principal, cmd.workspaceId) === "none") {
+          return deny("companion_workspace_forbidden", `Companion lacks workspace access on ${cmd.workspaceId}`);
         }
         return null;
       }
@@ -1927,32 +2001,38 @@ export class AgentAccessService {
       case "browser.handoff.request":
       case "browser.handoff.cancel": {
         if (!isMainWritable) {
-          return deny("pet_scope_forbidden", "Managing Browser sessions requires a writable Pet Main turn");
+          return deny("companion_scope_forbidden", "Managing Browser sessions requires a writable Companion Main turn");
         }
         const session = this.repo.browserSession(cmd.sessionId);
-        const petActorId = `pet:${principal.petId}`;
+        const companionActorId = `companion:${principal.companionId}`;
         if (
           session &&
-          session.agentId !== petActorId &&
-          (!session.workspaceId || this.petWorkspaceAccessFor(principal, session.workspaceId) === "none")
+          session.agentId !== companionActorId &&
+          (!session.workspaceId || this.companionWorkspaceAccessFor(principal, session.workspaceId) === "none")
         ) {
-          return deny("pet_scope_forbidden", "Browser session is outside this Pet's scope");
+          return deny("companion_scope_forbidden", "Browser session is outside this Companion's scope");
         }
         return null;
       }
 
       case "computer.session.open": {
         if (!isMainWritable || !principal.computerScope) {
-          return deny("pet_scope_forbidden", "Computer control requires a writable Pet Main turn with Computer access");
+          return deny(
+            "companion_scope_forbidden",
+            "Computer control requires a writable Companion Main turn with Computer access",
+          );
         }
         if (
           cmd.isolationMode === "allow_foreground" &&
           (principal.computerScope.virtualDisplayOnly || principal.computerScope.isolationMode !== "allow_foreground")
         ) {
-          return deny("pet_scope_forbidden", "Foreground Computer mode is not permitted by this Pet's Computer scope");
+          return deny(
+            "companion_scope_forbidden",
+            "Foreground Computer mode is not permitted by this Companion's Computer scope",
+          );
         }
-        if (cmd.workspaceId && this.petWorkspaceAccessFor(principal, cmd.workspaceId) === "none") {
-          return deny("pet_workspace_forbidden", `Pet lacks workspace access on ${cmd.workspaceId}`);
+        if (cmd.workspaceId && this.companionWorkspaceAccessFor(principal, cmd.workspaceId) === "none") {
+          return deny("companion_workspace_forbidden", `Companion lacks workspace access on ${cmd.workspaceId}`);
         }
         return null;
       }
@@ -1962,26 +2042,29 @@ export class AgentAccessService {
       case "computer.handoff.request":
       case "computer.handoff.cancel": {
         if (!isMainWritable || !principal.computerScope) {
-          return deny("pet_scope_forbidden", "Computer control requires a writable Pet Main turn with Computer access");
+          return deny(
+            "companion_scope_forbidden",
+            "Computer control requires a writable Companion Main turn with Computer access",
+          );
         }
         const session = this.repo.computerSession(cmd.sessionId);
-        const petActorId = `pet:${principal.petId}`;
+        const companionActorId = `companion:${principal.companionId}`;
         if (
           session &&
-          session.agentId !== petActorId &&
-          (!session.workspaceId || this.petWorkspaceAccessFor(principal, session.workspaceId) === "none")
+          session.agentId !== companionActorId &&
+          (!session.workspaceId || this.companionWorkspaceAccessFor(principal, session.workspaceId) === "none")
         ) {
-          return deny("pet_scope_forbidden", "Computer session is outside this Pet's scope");
+          return deny("companion_scope_forbidden", "Computer session is outside this Companion's scope");
         }
         return null;
       }
 
       case "worktree.create": {
         if (!isMainWritable) {
-          return deny("agent_scope_forbidden", "Worktree management requires a writable Pet Main turn");
+          return deny("agent_scope_forbidden", "Worktree management requires a writable Companion Main turn");
         }
-        if (this.petWorkspaceAccessFor(principal, cmd.sourceWorkspaceId) !== "workspace") {
-          return deny("pet_workspace_forbidden", `Pet lacks workspace access on ${cmd.sourceWorkspaceId}`);
+        if (this.companionWorkspaceAccessFor(principal, cmd.sourceWorkspaceId) !== "workspace") {
+          return deny("companion_workspace_forbidden", `Companion lacks workspace access on ${cmd.sourceWorkspaceId}`);
         }
         return null;
       }
@@ -1992,21 +2075,21 @@ export class AgentAccessService {
       case "git.push":
       case "git.pr.create": {
         if (!isMainWritable) {
-          return deny("agent_scope_forbidden", "Worktree management requires a writable Pet Main turn");
+          return deny("agent_scope_forbidden", "Worktree management requires a writable Companion Main turn");
         }
-        if (this.petWorkspaceAccessFor(principal, cmd.workspaceId) !== "workspace") {
-          return deny("pet_workspace_forbidden", `Pet lacks workspace access on ${cmd.workspaceId}`);
+        if (this.companionWorkspaceAccessFor(principal, cmd.workspaceId) !== "workspace") {
+          return deny("companion_workspace_forbidden", `Companion lacks workspace access on ${cmd.workspaceId}`);
         }
         return null;
       }
 
       case "worktree.merge": {
         if (!isMainWritable) {
-          return deny("agent_scope_forbidden", "Worktree management requires a writable Pet Main turn");
+          return deny("agent_scope_forbidden", "Worktree management requires a writable Companion Main turn");
         }
         for (const wsId of [cmd.sourceWorkspaceId, cmd.targetWorkspaceId]) {
-          if (this.petWorkspaceAccessFor(principal, wsId) !== "workspace") {
-            return deny("pet_workspace_forbidden", `Pet lacks workspace access on ${wsId}`);
+          if (this.companionWorkspaceAccessFor(principal, wsId) !== "workspace") {
+            return deny("companion_workspace_forbidden", `Companion lacks workspace access on ${wsId}`);
           }
         }
         return null;
@@ -2014,15 +2097,15 @@ export class AgentAccessService {
 
       default:
         return deny(
-          "pet_scope_forbidden",
-          `Pet token is not authorized to execute command ${(cmd as { type: string }).type}`,
+          "companion_scope_forbidden",
+          `Companion token is not authorized to execute command ${(cmd as { type: string }).type}`,
         );
     }
   }
 
-  /** Evaluates whether an HTTP route is permitted for a Pet turn token. */
-  allowsPetRoute(principal: PetTokenPrincipal, method: string, path: string): boolean {
-    const readOnly = isPetPrincipalReadOnly(principal);
+  /** Evaluates whether an HTTP route is permitted for a Companion turn token. */
+  allowsCompanionRoute(principal: CompanionTokenPrincipal, method: string, path: string): boolean {
+    const readOnly = isCompanionPrincipalReadOnly(principal);
     const isMain = principal.role === "main";
     const isMainWritable = isMain && !readOnly;
     if (
@@ -2041,15 +2124,19 @@ export class AgentAccessService {
     if (path === Routes.events && method === "GET") return true;
     if ((path === Routes.snapshot || path === Routes.executorModels) && method === "GET") return true;
     if (path.startsWith("/api/receipts/") && method === "GET") return true;
-    if (path === "/api/pets" || path === "/api/pets/defaults" || path === "/api/pets/delegation-targets") {
+    if (
+      path === "/api/companions" ||
+      path === "/api/companions/defaults" ||
+      path === "/api/companions/delegation-targets"
+    ) {
       return method === "GET";
     }
 
-    const petMatch = /^\/api\/pets\/([^/]+)(?:\/(.*))?$/.exec(path);
-    if (petMatch) {
-      const targetPetId = decodeURIComponent(petMatch[1] ?? "");
-      if (targetPetId !== principal.petId) return false;
-      const sub = petMatch[2] ?? "";
+    const companionMatch = /^\/api\/companions\/([^/]+)(?:\/(.*))?$/.exec(path);
+    if (companionMatch) {
+      const targetCompanionId = decodeURIComponent(companionMatch[1] ?? "");
+      if (targetCompanionId !== principal.companionId) return false;
+      const sub = companionMatch[2] ?? "";
       if (method === "GET") {
         if (
           principal.role === "delegate" &&
@@ -2086,7 +2173,7 @@ export class AgentAccessService {
     if (wsMatch) {
       const workspaceId = decodeURIComponent(wsMatch[1] ?? "");
       const sub = wsMatch[2] ?? "";
-      const access = this.petWorkspaceAccessFor(principal, workspaceId);
+      const access = this.companionWorkspaceAccessFor(principal, workspaceId);
       if (access === "none" || principal.role === "delegate") return false;
       if (sub === "terminals") {
         return isMainWritable && access === "workspace";
@@ -2144,19 +2231,19 @@ export class AgentAccessService {
     return false;
   }
 
-  scopeSnapshotForPet(principal: PetTokenPrincipal, snapshot: Snapshot): Snapshot {
+  scopeSnapshotForCompanion(principal: CompanionTokenPrincipal, snapshot: Snapshot): Snapshot {
     const isMain = principal.role === "main";
-    const isMainWritable = isMain && !isPetPrincipalReadOnly(principal);
-    const petActorId = `pet:${principal.petId}`;
+    const isMainWritable = isMain && !isCompanionPrincipalReadOnly(principal);
+    const companionActorId = `companion:${principal.companionId}`;
     const visibleWorkspaces =
       principal.role === "delegate"
         ? []
         : snapshot.workspaces.filter(
             (ws) =>
-              resolvePetWorkspaceAccess(
+              resolveCompanionWorkspaceAccess(
                 principal.workspaceGrants,
                 { workspaceId: ws.id, projectId: ws.projectId },
-                snapshot.petDefaults?.defaultWorkspacePolicy ?? "readonly_all",
+                snapshot.companionDefaults?.defaultWorkspacePolicy ?? "readonly_all",
               ) !== "none",
           );
     const wsIds = new Set(visibleWorkspaces.map((w) => w.id));
@@ -2182,7 +2269,7 @@ export class AgentAccessService {
           )
         : [],
       reports: isMain
-        ? visibleReports(snapshot.reports ?? [], (id) => agentIds.has(id) || this.petAgentVisible(principal, id))
+        ? visibleReports(snapshot.reports ?? [], (id) => agentIds.has(id) || this.companionAgentVisible(principal, id))
         : [],
       crossQuestions: isMain
         ? (snapshot.crossQuestions ?? []).filter(
@@ -2202,17 +2289,17 @@ export class AgentAccessService {
           )
         : [],
       specChanges: isMain
-        ? (snapshot.specChanges ?? []).filter((c) => this.petKnowledgeSourceVisible(principal, c.sourceId))
+        ? (snapshot.specChanges ?? []).filter((c) => this.companionKnowledgeSourceVisible(principal, c.sourceId))
         : [],
       terminals: isMain ? (snapshot.terminals ?? []).filter((t) => wsIds.has(t.workspaceId)) : [],
       browserSessions: isMain
         ? (snapshot.browserSessions ?? []).filter(
-            (s) => s.agentId === petActorId || (!!s.workspaceId && wsIds.has(s.workspaceId)),
+            (s) => s.agentId === companionActorId || (!!s.workspaceId && wsIds.has(s.workspaceId)),
           )
         : [],
       computerSessions: canComputer
         ? (snapshot.computerSessions ?? []).filter(
-            (s) => s.agentId === petActorId || (!!s.workspaceId && wsIds.has(s.workspaceId)),
+            (s) => s.agentId === companionActorId || (!!s.workspaceId && wsIds.has(s.workspaceId)),
           )
         : [],
       peerHosts: isMain && principal.allowCrossHostDelegation ? (snapshot.peerHosts ?? []) : [],
@@ -2225,9 +2312,9 @@ export class AgentAccessService {
         ? (snapshot.schedules ?? []).filter((s) => s.workspaceId === null || wsIds.has(s.workspaceId))
         : [],
       runs: isMain ? (snapshot.runs ?? []).filter((r) => r.workspaceId === null || wsIds.has(r.workspaceId)) : [],
-      petDefaults: snapshot.petDefaults,
-      pets: (snapshot.pets ?? []).filter((p) => p.petId === principal.petId),
-      primaryPetId: snapshot.primaryPetId,
+      companionDefaults: snapshot.companionDefaults,
+      companions: (snapshot.companions ?? []).filter((p) => p.companionId === principal.companionId),
+      primaryCompanionId: snapshot.primaryCompanionId,
       vaultCredentials: [],
       agentProfiles: [],
       executorBindings: [],
@@ -2236,84 +2323,91 @@ export class AgentAccessService {
     };
   }
 
-  visibleEventForPet(
-    principal: PetTokenPrincipal,
-    event: HostEvent | StreamDelta | PetStreamPhase | PetTraceStreamEvent,
+  visibleEventForCompanion(
+    principal: CompanionTokenPrincipal,
+    event: HostEvent | StreamDelta | CompanionStreamPhase | CompanionTraceStreamEvent,
   ): boolean {
     const isMain = principal.role === "main";
-    const isMainWritable = isMain && !isPetPrincipalReadOnly(principal);
-    const petActorId = `pet:${principal.petId}`;
+    const isMainWritable = isMain && !isCompanionPrincipalReadOnly(principal);
+    const companionActorId = `companion:${principal.companionId}`;
     switch (event.type) {
       case "host.cursor":
       case "executors.updated":
-      case "pet.defaults.updated":
+      case "companion.defaults.updated":
         return true;
-      case "pet.upserted":
-        return event.pet.petId === principal.petId;
-      case "pet.removed":
-        return event.petId === principal.petId;
-      case "pet.message.upserted":
-        return event.message.petId === principal.petId;
-      case "pet.message.removed":
-        return event.petId === principal.petId;
-      case "pet.turn.upserted":
-        return event.turn.petId === principal.petId;
-      case "pet.permission.upserted":
-        return event.permission.petId === principal.petId;
-      case "pet.permission.resolved":
-        return event.petId === principal.petId;
-      case "pet.worker.upserted":
-        return event.worker.petId === principal.petId;
-      case "pet.matter.upserted":
-        return event.matter.petId === principal.petId;
-      case "pet.trigger.upserted":
-        return event.trigger.petId === principal.petId;
-      case "pet.triggerRun.created":
-        return event.run.petId === principal.petId;
-      case "pet.delegation.upserted":
-        return event.delegation.fromPet.petId === principal.petId || event.delegation.toPet.petId === principal.petId;
-      case "pet.compaction.upserted":
-        return event.proposal.petId === principal.petId;
-      case "pet.notification.delivered":
-        return event.delivery.petId === principal.petId;
-      case "pet.phase":
-      case "pet.trace.entry":
-        return event.petId === principal.petId;
+      case "companion.upserted":
+        return event.companion.companionId === principal.companionId;
+      case "companion.removed":
+        return event.companionId === principal.companionId;
+      case "companion.message.upserted":
+        return event.message.companionId === principal.companionId;
+      case "companion.message.removed":
+        return event.companionId === principal.companionId;
+      case "companion.turn.upserted":
+        return event.turn.companionId === principal.companionId;
+      case "companion.permission.upserted":
+        return event.permission.companionId === principal.companionId;
+      case "companion.permission.resolved":
+        return event.companionId === principal.companionId;
+      case "companion.worker.upserted":
+        return event.worker.companionId === principal.companionId;
+      case "companion.matter.upserted":
+        return event.matter.companionId === principal.companionId;
+      case "companion.trigger.upserted":
+        return event.trigger.companionId === principal.companionId;
+      case "companion.triggerRun.created":
+        return event.run.companionId === principal.companionId;
+      case "companion.delegation.upserted":
+        return (
+          event.delegation.fromCompanion.companionId === principal.companionId ||
+          event.delegation.toCompanion.companionId === principal.companionId
+        );
+      case "companion.memory.run.upserted":
+        return event.run.companionId === principal.companionId;
+      case "companion.memory.updated":
+        return event.companionId === principal.companionId;
+      case "companion.notification.delivered":
+        return event.delivery.companionId === principal.companionId;
+      case "companion.phase":
+      case "companion.trace.entry":
+        return event.companionId === principal.companionId;
       case "workspace.upserted":
-        return principal.role !== "delegate" && this.petWorkspaceAccessFor(principal, event.workspace.id) !== "none";
+        return (
+          principal.role !== "delegate" && this.companionWorkspaceAccessFor(principal, event.workspace.id) !== "none"
+        );
       case "workspace.deleted":
         return principal.role !== "delegate";
       case "agent.upserted":
-        return isMain && this.petWorkspaceAccessFor(principal, event.agent.workspaceId) !== "none";
+        return isMain && this.companionWorkspaceAccessFor(principal, event.agent.workspaceId) !== "none";
       case "turn.upserted":
-        return this.petAgentVisible(principal, event.turn.agentId);
+        return this.companionAgentVisible(principal, event.turn.agentId);
       case "turn.usage.updated":
-        return this.petAgentVisible(principal, event.usage.agentId);
+        return this.companionAgentVisible(principal, event.usage.agentId);
       case "item.upserted":
-        return this.petAgentVisible(principal, event.item.agentId);
+        return this.companionAgentVisible(principal, event.item.agentId);
       case "item.delta":
       case "item.removed":
-        return this.petAgentVisible(principal, event.agentId);
+        return this.companionAgentVisible(principal, event.agentId);
       case "assignment.upserted":
         return (
-          this.petAgentVisible(principal, event.assignment.fromAgent.agentId) ||
-          Boolean(event.assignment.toAgent && this.petAgentVisible(principal, event.assignment.toAgent.agentId))
+          this.companionAgentVisible(principal, event.assignment.fromAgent.agentId) ||
+          Boolean(event.assignment.toAgent && this.companionAgentVisible(principal, event.assignment.toAgent.agentId))
         );
       case "report.created":
-        return this.petAgentVisible(principal, event.report.agentId);
+        return this.companionAgentVisible(principal, event.report.agentId);
       case "crossQuestion.upserted":
         return (
-          this.petAgentVisible(principal, event.question.fromAgent.agentId) ||
-          this.petAgentVisible(principal, event.question.toAgent.agentId)
+          this.companionAgentVisible(principal, event.question.fromAgent.agentId) ||
+          this.companionAgentVisible(principal, event.question.toAgent.agentId)
         );
       case "worktreeOp.upserted":
         return (
           isMain &&
           Boolean(
             (event.operation.workspaceId &&
-              this.petWorkspaceAccessFor(principal, event.operation.workspaceId) !== "none") ||
+              this.companionWorkspaceAccessFor(principal, event.operation.workspaceId) !== "none") ||
               (event.operation.sourceWorkspaceId &&
-                this.petWorkspaceAccessFor(principal, event.operation.sourceWorkspaceId) !== "none"),
+                this.companionWorkspaceAccessFor(principal, event.operation.sourceWorkspaceId) !== "none"),
           )
         );
       case "knowledge.source.upserted":
@@ -2321,48 +2415,49 @@ export class AgentAccessService {
       case "doc.index.updated":
         return isMain;
       case "spec.change.upserted":
-        return this.petKnowledgeSourceVisible(principal, event.change.sourceId);
+        return this.companionKnowledgeSourceVisible(principal, event.change.sourceId);
       case "spec.change.removed":
       case "spec.comment.upserted":
       case "spec.task.upserted":
         return isMain;
       case "terminal.upserted":
-        return isMain && this.petWorkspaceAccessFor(principal, event.terminal.workspaceId) !== "none";
+        return isMain && this.companionWorkspaceAccessFor(principal, event.terminal.workspaceId) !== "none";
       case "terminal.removed":
         return isMain;
       case "browser.session.upserted":
         return (
           isMain &&
-          (event.session.agentId === petActorId ||
+          (event.session.agentId === companionActorId ||
             (!!event.session.workspaceId &&
-              this.petWorkspaceAccessFor(principal, event.session.workspaceId) !== "none"))
+              this.companionWorkspaceAccessFor(principal, event.session.workspaceId) !== "none"))
         );
       case "browser.session.removed":
         return isMain;
       case "browser.handoff.requested":
-        return isMain && event.handoff.agentId === petActorId;
+        return isMain && event.handoff.agentId === companionActorId;
       case "computer.session.upserted":
         return (
           isMainWritable &&
           Boolean(principal.computerScope) &&
-          (event.session.agentId === petActorId ||
+          (event.session.agentId === companionActorId ||
             (!!event.session.workspaceId &&
-              this.petWorkspaceAccessFor(principal, event.session.workspaceId) !== "none"))
+              this.companionWorkspaceAccessFor(principal, event.session.workspaceId) !== "none"))
         );
       case "computer.session.removed":
         return isMainWritable && Boolean(principal.computerScope);
       case "computer.handoff.requested":
-        return isMainWritable && Boolean(principal.computerScope) && event.handoff.agentId === petActorId;
+        return isMainWritable && Boolean(principal.computerScope) && event.handoff.agentId === companionActorId;
       case "schedule.upserted":
         return (
           isMain &&
           (event.schedule.workspaceId === null ||
-            this.petWorkspaceAccessFor(principal, event.schedule.workspaceId) !== "none")
+            this.companionWorkspaceAccessFor(principal, event.schedule.workspaceId) !== "none")
         );
       case "run.upserted":
         return (
           isMain &&
-          (event.run.workspaceId === null || this.petWorkspaceAccessFor(principal, event.run.workspaceId) !== "none")
+          (event.run.workspaceId === null ||
+            this.companionWorkspaceAccessFor(principal, event.run.workspaceId) !== "none")
         );
       default:
         return false;
@@ -2374,13 +2469,13 @@ export class AgentAccessService {
     kind: ActorContext["actor"]["kind"];
     authorityId: string;
     agentPrincipal?: AgentPrincipal | null;
-    petPrincipal?: PetTokenPrincipal | null;
+    companionPrincipal?: CompanionTokenPrincipal | null;
     deviceGrant?: DeviceGrant | null;
     hostVersion: string;
     dataEpoch: string;
     instanceId: string;
   }): ActorContext {
-    const { kind, authorityId, agentPrincipal, petPrincipal, deviceGrant, hostVersion, dataEpoch, instanceId } =
+    const { kind, authorityId, agentPrincipal, companionPrincipal, deviceGrant, hostVersion, dataEpoch, instanceId } =
       options;
     const actorAgent = agentPrincipal ? this.repo.agent(agentPrincipal.agentId) : null;
     const workspace = agentPrincipal ? this.repo.workspace(agentPrincipal.workspaceId) : null;
@@ -2396,25 +2491,25 @@ export class AgentAccessService {
         ? peers
         : [];
 
-    const allWorkspaces = workspace || petPrincipal ? this.repo.workspaces() : [];
+    const allWorkspaces = workspace || companionPrincipal ? this.repo.workspaces() : [];
     const workspaceProject = workspace ? this.repo.project(workspace.projectId) : null;
-    const petVisibleWorkspaces =
-      petPrincipal && petPrincipal.role !== "delegate"
-        ? allWorkspaces.filter((w) => this.petWorkspaceAccessFor(petPrincipal, w.id) !== "none")
+    const companionVisibleWorkspaces =
+      companionPrincipal && companionPrincipal.role !== "delegate"
+        ? allWorkspaces.filter((w) => this.companionWorkspaceAccessFor(companionPrincipal, w.id) !== "none")
         : [];
-    const petVisibleWsIds = new Set(petVisibleWorkspaces.map((w) => w.id));
+    const companionVisibleWsIds = new Set(companionVisibleWorkspaces.map((w) => w.id));
     const visibleWorkspaceIds = agentPrincipal
       ? allWorkspaces.filter((w) => this.workspaceVisible(agentPrincipal, w.id)).map((w) => w.id)
-      : petPrincipal
-        ? [...petVisibleWsIds]
+      : companionPrincipal
+        ? [...companionVisibleWsIds]
         : null;
     const visibleProjectIds =
       agentPrincipal && agentPrincipal.scopeFence === null && workspaceProject && !workspaceProject.personal
         ? [workspaceProject.id]
         : agentPrincipal
           ? []
-          : petPrincipal
-            ? [...new Set(petVisibleWorkspaces.map((w) => w.projectId))]
+          : companionPrincipal
+            ? [...new Set(companionVisibleWorkspaces.map((w) => w.projectId))]
             : null;
 
     const workspaceSummary = workspace
@@ -2465,11 +2560,11 @@ export class AgentAccessService {
               suite: actorAgent.suite ?? null,
             }
           : {}),
-        ...(petPrincipal
+        ...(companionPrincipal
           ? {
-              petId: petPrincipal.petId,
-              turnId: petPrincipal.turnId,
-              petRole: petPrincipal.role,
+              companionId: companionPrincipal.companionId,
+              turnId: companionPrincipal.turnId,
+              companionRole: companionPrincipal.role,
             }
           : {}),
       },
@@ -2487,12 +2582,12 @@ export class AgentAccessService {
         repoKey: workspace?.git?.repoKey ?? null,
         ...(agentPrincipal
           ? { readOnly: agentPrincipal.readOnly }
-          : petPrincipal
-            ? { readOnly: isPetPrincipalReadOnly(petPrincipal) }
+          : companionPrincipal
+            ? { readOnly: isCompanionPrincipalReadOnly(companionPrincipal) }
             : {}),
         allowedWorkspaceIds: agentPrincipal
           ? visibleWorkspaceIds
-          : petPrincipal
+          : companionPrincipal
             ? visibleWorkspaceIds
             : deviceGrant
               ? deviceGrant.scope === "selected_workspaces"
@@ -2503,38 +2598,40 @@ export class AgentAccessService {
         allowedPeerHostIds: agentPrincipal ? [...agentPrincipal.allowedPeerHostIds] : null,
         capabilities: agentPrincipal
           ? [agentPrincipal.readOnly ? "read-only" : "workspace"]
-          : petPrincipal
-            ? [isPetPrincipalReadOnly(petPrincipal) ? "read-only" : petPrincipal.role]
+          : companionPrincipal
+            ? [isCompanionPrincipalReadOnly(companionPrincipal) ? "read-only" : companionPrincipal.role]
             : deviceGrant
               ? deviceGrant.capabilities
               : ["*"],
         depth: agentPrincipal ? agentPrincipal.depth : null,
         scopeFence: fence,
-        computerScope: petPrincipal?.computerScope ?? null,
+        computerScope: companionPrincipal?.computerScope ?? null,
         specSourceId: fence?.kind === "spec" ? (fence.allowedSourceIds[0] ?? null) : null,
         specChangeId: fence?.kind === "spec" ? (fence.changeId ?? null) : null,
       },
       runtimeSurfaces: (() => {
-        const petIsMain = petPrincipal?.role === "main";
-        const petActorId = petPrincipal ? `pet:${petPrincipal.petId}` : null;
+        const companionIsMain = companionPrincipal?.role === "main";
+        const companionActorId = companionPrincipal ? `companion:${companionPrincipal.companionId}` : null;
         const canSeeTerminals = agentPrincipal
           ? true
-          : petPrincipal
-            ? petIsMain
+          : companionPrincipal
+            ? companionIsMain
             : deviceGrant
               ? deviceGrant.capabilities.includes("read")
               : true;
         const canSeeBrowsers = agentPrincipal
           ? true
-          : petPrincipal
-            ? petIsMain
+          : companionPrincipal
+            ? companionIsMain
             : deviceGrant
               ? deviceGrant.capabilities.includes("read")
               : true;
         const canSeeComputers = agentPrincipal
           ? this.canObserveComputer(agentPrincipal)
-          : petPrincipal
-            ? petIsMain && !isPetPrincipalReadOnly(petPrincipal) && Boolean(petPrincipal.computerScope)
+          : companionPrincipal
+            ? companionIsMain &&
+              !isCompanionPrincipalReadOnly(companionPrincipal) &&
+              Boolean(companionPrincipal.computerScope)
             : deviceGrant
               ? deviceGrant.capabilities.includes("computer")
               : true;
@@ -2543,8 +2640,8 @@ export class AgentAccessService {
               .filter((t) =>
                 agentPrincipal
                   ? this.workspaceVisible(agentPrincipal, t.workspaceId)
-                  : petPrincipal
-                    ? petVisibleWsIds.has(t.workspaceId)
+                  : companionPrincipal
+                    ? companionVisibleWsIds.has(t.workspaceId)
                     : deviceGrant
                       ? deviceGrant.scope !== "selected_workspaces" || deviceGrant.workspaceIds.includes(t.workspaceId)
                       : true,
@@ -2570,8 +2667,8 @@ export class AgentAccessService {
                 agentPrincipal
                   ? b.agentId === agentPrincipal.agentId ||
                     (!!b.workspaceId && this.workspaceVisible(agentPrincipal, b.workspaceId))
-                  : petPrincipal
-                    ? b.agentId === petActorId || (!!b.workspaceId && petVisibleWsIds.has(b.workspaceId))
+                  : companionPrincipal
+                    ? b.agentId === companionActorId || (!!b.workspaceId && companionVisibleWsIds.has(b.workspaceId))
                     : deviceGrant
                       ? !b.workspaceId ||
                         deviceGrant.scope !== "selected_workspaces" ||
@@ -2603,8 +2700,8 @@ export class AgentAccessService {
                   (agentPrincipal
                     ? c.agentId === agentPrincipal.agentId ||
                       (!!c.workspaceId && this.workspaceVisible(agentPrincipal, c.workspaceId))
-                    : petPrincipal
-                      ? c.agentId === petActorId || (!!c.workspaceId && petVisibleWsIds.has(c.workspaceId))
+                    : companionPrincipal
+                      ? c.agentId === companionActorId || (!!c.workspaceId && companionVisibleWsIds.has(c.workspaceId))
                       : deviceGrant
                         ? !c.workspaceId ||
                           deviceGrant.scope !== "selected_workspaces" ||

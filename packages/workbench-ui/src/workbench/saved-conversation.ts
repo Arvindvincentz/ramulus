@@ -7,24 +7,24 @@ function savedTab(storageKey: string): unknown {
   const state = readPersistedUiState(storageKey);
   if (!state) return null;
   const { dest = "workbench", ws, groups = {} } = state;
-  if (dest !== "workbench" && dest !== "pet") return null;
+  if (dest !== "workbench" && dest !== "companion") return null;
 
   // Match ShellApi's scope before considering unscoped layouts from older clients.
-  const petId = state.selectedPetRef?.petId;
-  let group = dest === "pet" ? groups[`pet@${petId ?? "-"}`] : groups[`workbench@${ws ?? "-"}`];
+  const companionId = state.selectedCompanionRef?.companionId;
+  let group = dest === "companion" ? groups[`companion@${companionId ?? "-"}`] : groups[`workbench@${ws ?? "-"}`];
   if (!group) {
     const [first, second] = Object.keys(groups).filter((scope) => scope.startsWith(`${dest}@`));
     if (!first) group = groups[dest];
-    else if (dest === "pet" && !petId && !second) group = groups[first];
-    else if (dest === "workbench" || !petId) return null;
+    else if (dest === "companion" && !companionId && !second) group = groups[first];
+    else if (dest === "workbench" || !companionId) return null;
   }
   if (group) {
     if (!group.root || typeof group.focus !== "string") return null;
     const pane = findPane(group, group.focus);
     return pane && Array.isArray(pane.tabs) ? pane.tabs[pane.act ?? 0] : null;
   }
-  if (dest === "pet" && typeof petId === "string") {
-    return !state.petView || state.petView === "talk" ? `pet-talk:${petId}` : null;
+  if (dest === "companion" && typeof companionId === "string") {
+    return !state.companionView || state.companionView === "talk" ? `companion-talk:${companionId}` : null;
   }
   const legacy = state as {
     active?: unknown;
@@ -37,7 +37,7 @@ function savedTab(storageKey: string): unknown {
 
 /** Start the last focused conversation alongside Host startup and locale loading. */
 export function preloadSavedConversation(
-  store: Pick<HostStore, "loadConversation" | "loadPetMessages">,
+  store: Pick<HostStore, "loadConversation" | "loadCompanionMessages">,
   storageKey: string | null,
 ): void {
   if (!storageKey) return;
@@ -52,8 +52,10 @@ export function preloadSavedConversation(
   if (tab.startsWith("agent:") && tab.length > 6) {
     void preloadConversation();
     void store.loadConversation(tab.slice(6), { silent: true });
-  } else if (tab.startsWith("pet-talk:") || tab.startsWith("pet:")) {
-    const id = tab.startsWith("pet-talk:") ? tab.slice(9) : tab.slice(4).split(":")[0];
-    if (id) void store.loadPetMessages?.(id, { silent: true });
+  } else if (tab.startsWith("companion-talk:") || tab.startsWith("companion:")) {
+    const id = tab.startsWith("companion-talk:")
+      ? tab.slice("companion-talk:".length)
+      : tab.slice("companion:".length).split(":")[0];
+    if (id) void store.loadCompanionMessages?.(id, { silent: true });
   }
 }

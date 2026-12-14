@@ -26,7 +26,7 @@ Host에 도착하는 모든 요청은 다섯 가지 명시적 액터 중 하나�
 - **`browser`**: 특권 변경 시 추가 승격 인증이 적용되는 페어링된 Web/H5 세션.
 - **`device`**: 범위가 지정된 `DeviceGrant`(Workspace 허용 목록 + 명시적 기능 플래그)를 보유한 원격 페어링 Desktop, Mobile 또는 CLI.
 - **`agent`**: Agent 레코드(`permissionMode`, `allowedPeerHostIds` 및 선택적 `scopeFence`)에서 실시간 권한을 직접 도출하는 세션 바인딩 `Ramulus-Agent` 토큰.
-- **`pet_turn`**: 신뢰되지 않은 콘텐츠 격리가 적용되는 전용 저신뢰 Pet 실행 주체.
+- **`companion_turn`**: 신뢰되지 않은 콘텐츠 격리가 적용되는 전용 저신뢰 Companion 실행 주체.
 
 Skill은 지침만 제공할 뿐 **어떠한 권한도 부여하지 않습니다**. LLM이 CLI에 무엇을 요청하든 Host는 다음 하드 레드라인을 강제합니다.
 

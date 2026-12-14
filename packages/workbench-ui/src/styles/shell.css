@@ -300,7 +300,7 @@
   color: var(--brand-accent);
   flex: none;
 }
-.dest-mi-pet {
+.dest-mi-companion {
   width: 18px;
   height: 18px;
   border-radius: var(--radius-round);
@@ -308,11 +308,6 @@
   place-items: center;
   overflow: hidden;
   flex: none;
-}
-.dest-mi-soon {
-  font-size: var(--text-micro);
-  line-height: 15px;
-  padding: 0 7px;
 }
 .dest-menu-lbl {
   padding: 4px 10px 3px;
@@ -711,7 +706,7 @@
   pointer-events: none !important;
 }
 
-.rail > .pet,
+.rail > .companion,
 .rail > .rail-foot,
 .rail > .avatar {
   flex: none;
@@ -870,11 +865,11 @@
   border-radius: 0 3px 3px 0;
   background: var(--text);
 }
-/* Pet rail item (the local Host's Pet) renders live animated <PetAvatar> inside .cpn-rail-look. */
+/* Companion rail item (the local Host's Companion) renders live animated <CompanionAvatar> inside .cpn-rail-look. */
 .cpn-rail-look {
   display: contents;
 }
-.ritem.pet .cpn-rail-look img {
+.ritem.companion .cpn-rail-look img {
   width: 34px;
   height: 34px;
   margin: 1px 0 2px;
@@ -906,7 +901,7 @@
   color: var(--button-text);
 }
 /* other looks are still images: state is a small dot, never a fake pose */
-.ritem.pet:not([data-look="sprite"])::after {
+.ritem.companion:not([data-look="sprite"])::after {
   content: "";
   position: absolute;
   top: 8px;
@@ -917,19 +912,19 @@
   border: 2px solid var(--chrome-dot-ring);
   display: none;
 }
-.ritem.pet:not([data-look="sprite"])[data-state="running"]::after {
+.ritem.companion:not([data-look="sprite"])[data-state="running"]::after {
   display: block;
   background: var(--status-running);
 }
-.ritem.pet:not([data-look="sprite"])[data-state="waiting"]::after {
+.ritem.companion:not([data-look="sprite"])[data-state="waiting"]::after {
   display: block;
   background: var(--status-attention);
 }
-.ritem.pet:not([data-look="sprite"])[data-state="failed"]::after {
+.ritem.companion:not([data-look="sprite"])[data-state="failed"]::after {
   display: block;
   background: var(--status-error);
 }
-.ritem.pet[data-state="off"] .cpn-rail-look > * {
+.ritem.companion[data-state="off"] .cpn-rail-look > * {
   filter: grayscale(1);
   opacity: 0.5;
 }
@@ -952,8 +947,8 @@
   padding: 4px 1px 3px;
   gap: 2px;
 }
-.app[data-vh-band="compact"] .ritem.pet .cpn-rail-look img,
-.app[data-vh-band="tight"] .ritem.pet .cpn-rail-look img {
+.app[data-vh-band="compact"] .ritem.companion .cpn-rail-look img,
+.app[data-vh-band="tight"] .ritem.companion .cpn-rail-look img {
   width: 30px;
   height: 30px;
 }
@@ -985,7 +980,7 @@
     padding: 4px 1px 3px;
     gap: 2px;
   }
-  .ritem.pet .cpn-rail-look img {
+  .ritem.companion .cpn-rail-look img {
     width: 30px;
     height: 30px;
   }
@@ -1084,12 +1079,12 @@
     color: var(--text);
   }
 }
-.tb-mode-btn .pet-avatar {
+.tb-mode-btn .companion-avatar {
   opacity: 0.88;
   transition: opacity var(--motion-feedback) var(--ease-standard);
 }
 @media (hover: hover) and (pointer: fine) {
-  .tb-mode-btn:hover .pet-avatar {
+  .tb-mode-btn:hover .companion-avatar {
     opacity: 1;
   }
 }
@@ -1128,7 +1123,7 @@
 .wb-mode-switch button[aria-pressed="true"]::before {
   opacity: 1;
 }
-.wb-mode-switch [data-act="enter-pet-mode"]::before {
+.wb-mode-switch [data-act="enter-companion-mode"]::before {
   background: color-mix(in oklab, var(--brand-accent) 6%, var(--chrome-pill));
 }
 .wb-mode-switch button {
@@ -1160,11 +1155,11 @@
 .wb-mode-switch button[aria-pressed="true"] > .i {
   opacity: 0.92;
 }
-.wb-mode-switch button .pet-avatar {
+.wb-mode-switch button .companion-avatar {
   opacity: 0.88;
   transition: opacity var(--motion-feedback) var(--ease-standard);
 }
-.wb-mode-switch button[aria-pressed="true"] .pet-avatar {
+.wb-mode-switch button[aria-pressed="true"] .companion-avatar {
   opacity: 0.98;
 }
 .wb-mode-label {
@@ -1181,7 +1176,7 @@
     color: var(--text);
   }
   .wb-mode-switch button:hover > .i,
-  .wb-mode-switch button:hover .pet-avatar {
+  .wb-mode-switch button:hover .companion-avatar {
     opacity: 1;
   }
   .wb-mode-switch button[aria-pressed="false"]:hover {
@@ -2348,7 +2343,7 @@ html:is(.tab-dragging, .stage-drag-active) .resizer {
   border-radius: var(--radius-nav);
   object-fit: cover;
 }
-/* small pet workspace mark (R.wsIcon role=pet): the Ramulus brand mark, not the mascot sprite */
+/* small companion workspace mark (R.wsIcon role=companion): the Ramulus brand mark, not the mascot sprite */
 img.wm {
   width: 16px;
   height: 16px;
@@ -4494,7 +4489,7 @@ html.touch-dragging * {
   }
 }
 
-/* Keep back/forward throughout. Pet and Archive are also in the respective menus. */
+/* Keep back/forward throughout. Companion and Archive are also in the respective menus. */
 @container shelltop (max-width: 880px) {
   .topbar > .navgrp ~ .conn-tag:has(.host-chip-state) :is(.host-chip-name, .host-chip-sep),
   .topbar .tb-mode-btn {

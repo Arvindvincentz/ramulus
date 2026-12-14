@@ -1402,7 +1402,7 @@
   color: var(--brand-accent);
 }
 
-.sbb[data-tree="rails"] .wim.is-pet {
+.sbb[data-tree="rails"] .wim.is-companion {
   color: var(--executor-ramulus);
 }
 
@@ -1419,7 +1419,7 @@
 }
 
 @media (hover: hover) and (pointer: fine) {
-  .sbb[data-tree="rails"] .row.ws:hover .wim.is-pet {
+  .sbb[data-tree="rails"] .row.ws:hover .wim.is-companion {
     color: var(--executor-ramulus);
   }
 }
@@ -1659,7 +1659,7 @@
   gap: 7px;
 }
 
-/* Flat top-level destination rows (Library, History, Design, Pet, Extensions) omit empty chevron spacer */
+/* Flat top-level destination rows (Library, History, Design, Companion, Extensions) omit empty chevron spacer */
 .sbb[data-tree="folder"] .row[data-d="0"]:not([aria-expanded]) > .row-pill > .tw.sp {
   display: none;
 }
@@ -1692,7 +1692,7 @@
   color: var(--brand-accent);
 }
 
-.sbb[data-tree="folder"] .row.ws > .row-pill > .id .ws-badge.is-pet {
+.sbb[data-tree="folder"] .row.ws > .row-pill > .id .ws-badge.is-companion {
   color: var(--executor-ramulus);
 }
 
@@ -2000,8 +2000,8 @@
   background: color-mix(in oklab, var(--text) 4%, transparent);
 }
 
-/* ── Elevated Pet Companion Sidebar Card ──────────────────────────────────── */
-.sb .pet-sidebar-card {
+/* ── Elevated Companion Sidebar Card ──────────────────────────────────── */
+.sb .companion-sidebar-card {
   display: flex;
   align-items: center;
   margin: 6px 2px 10px;
@@ -2021,12 +2021,12 @@
 }
 
 @media (hover: hover) and (pointer: fine) {
-  .sb .pet-sidebar-card:hover {
+  .sb .companion-sidebar-card:hover {
     border-color: color-mix(in oklab, var(--brand-accent) 30%, var(--chrome-border));
   }
 }
 
-.pet-card-avatar {
+.companion-card-avatar {
   width: 42px;
   height: 42px;
   border-radius: 13px;
@@ -2038,7 +2038,7 @@
   overflow: hidden;
 }
 
-.pet-card-meta {
+.companion-card-meta {
   flex: 1;
   min-width: 0;
   display: flex;
@@ -2046,19 +2046,19 @@
   gap: 3px;
 }
 
-.pet-card-row {
+.companion-card-row {
   display: flex;
   align-items: center;
   gap: 6px;
   min-width: 0;
 }
 
-.pet-card-row b {
+.companion-card-row b {
   font-size: var(--text-nav);
   font-weight: 600;
 }
 
-.pet-card-pill {
+.companion-card-pill {
   font-size: var(--text-micro);
   font-weight: 500;
   padding: 1px 7px;
@@ -2070,17 +2070,17 @@
   text-overflow: ellipsis;
 }
 
-.pet-sidebar-card[data-state="waiting"] .pet-card-pill {
+.companion-sidebar-card[data-state="waiting"] .companion-card-pill {
   color: var(--status-attention);
   background: color-mix(in oklab, var(--status-attention) 14%, transparent);
 }
 
-.pet-sidebar-card[data-state="failed"] .pet-card-pill {
+.companion-sidebar-card[data-state="failed"] .companion-card-pill {
   color: var(--status-error);
   background: color-mix(in oklab, var(--status-error) 14%, transparent);
 }
 
-.pet-sidebar-card[data-state="running"] .pet-card-pill {
+.companion-sidebar-card[data-state="running"] .companion-card-pill {
   color: var(--status-running);
   background: color-mix(in oklab, var(--status-running) 14%, transparent);
 }

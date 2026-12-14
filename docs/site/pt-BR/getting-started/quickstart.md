@@ -136,7 +136,7 @@ Na tela de conexão de [ramulus.app](https://ramulus.app), informe o endereço d
 No computador, confira estas configurações ao iniciar ou mais tarde, conforme necessário.
 
 - **Aparência e Tipografia** — Escolha o modo Claro ou Escuro, selecione uma das seis paletas OKLCH (`neutral`, `ramulus`, `paper`, `rose`, `iris`, `slate`) e escolha uma predefinição de leitura (`Balanced`, `Modern Studio`, `Editorial Reading`, `Engineering Dense`, `Large Comfort`).
-- **Barra de Destinos e Layout** — Defina se a barra de destinos de `54px` permanece visível e quais destinos (`Workbench`, `Computer`, `History`, `Plans`, `Spec`, `Library`, `Pet`) ficam fixados.
+- **Barra de Destinos e Layout** — Defina se a barra de destinos de `54px` permanece visível e quais destinos (`Workbench`, `Computer`, `History`, `Plans`, `Spec`, `Library`, `Companion`) ficam fixados.
 - **Descoberta de Agents** — O Ramulus verifica automaticamente o seu `PATH` e os locais padrão de instalação em busca de CLIs de Agents externos suportados, sem modificar seus arquivos de configuração.
 - **Permissões (macOS / Linux)** — Opcionalmente, revise as permissões de Gravação de Tela, Acessibilidade, Rede Local e Microfone caso planeje usar o Ramulus Computer, ditado por voz ou descoberta em LAN.
 

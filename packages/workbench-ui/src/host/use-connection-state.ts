@@ -1,14 +1,14 @@
 // Unified reactive connection state, bounded retry-spinner tracker, and platform-aware guidance
-// shared by ConnectionTag, ConnectionPopover, MobileShell, Settings › Host, Pet and NewAgent.
+// shared by ConnectionTag, ConnectionPopover, MobileShell, Settings › Host, Companion and NewAgent.
 import type { ConnectionStatus, HostSourceSummary, HostStore, HostSyncWarning } from "@ramulus/client";
 import type { RouteKind } from "@ramulus/core";
 import { useCallback, useEffect, useMemo, useRef, useSyncExternalStore } from "react";
+import { companionIdOfTabKey } from "../companion/keys.ts";
 import { getHostSourceForSession } from "../computer/host-helpers.ts";
 import { useComputerDestStore } from "../destinations/computer/store.ts";
 import { classifyUserError, formatUserError } from "../errors.ts";
 import { useHostTree } from "../host.tsx";
 import { type T, useT } from "../i18n.tsx";
-import { petIdOfTabKey } from "../pet/keys.ts";
 import type { PlatformKind } from "../platform.ts";
 import { isRemoteOnlyPlatform } from "../platform.ts";
 import { useShell } from "../shell/context.ts";
@@ -560,7 +560,9 @@ function useActiveHostSource(): {
   const api = useShell();
   const destId = useUi((s) => s.dest);
   const ws = useUi((s) => s.ws);
-  const selectedPetId = useUi((s) => (s.dest === "pet" ? (s.selectedPetRef?.petId ?? null) : null));
+  const selectedCompanionId = useUi((s) =>
+    s.dest === "companion" ? (s.selectedCompanionRef?.companionId ?? null) : null,
+  );
   const key = useUi((s) => (api.dests[s.dest].Single ? null : groupActiveKey(api.group(s))));
   const compSessionId = useComputerDestStore((s) =>
     destId === "computer" && s.route.view === "session" ? s.route.sessionId : null,
@@ -576,13 +578,13 @@ function useActiveHostSource(): {
   const compSession = useHostTree((s) =>
     compSessionId ? (s.computerSessions?.find((x) => x.id === compSessionId) ?? null) : null,
   );
-  const activePetHostId = useHostTree((s) => {
-    if (destId !== "pet") return null;
-    const tabPetId = key ? petIdOfTabKey(key) : null;
-    const pets = s.allPets ?? s.pets ?? [];
-    const targetId = tabPetId ?? selectedPetId ?? s.primaryPetId ?? null;
-    const pet = (targetId ? pets.find((p) => p.petId === targetId) : undefined) ?? pets[0];
-    return pet?.hostId ?? null;
+  const activeCompanionHostId = useHostTree((s) => {
+    if (destId !== "companion") return null;
+    const tabCompanionId = key ? companionIdOfTabKey(key) : null;
+    const companions = s.allCompanions ?? s.companions ?? [];
+    const targetId = tabCompanionId ?? selectedCompanionId ?? s.primaryCompanionId ?? null;
+    const companion = (targetId ? companions.find((p) => p.companionId === targetId) : undefined) ?? companions[0];
+    return companion?.hostId ?? null;
   });
 
   const activeSource = useMemo(() => {
@@ -590,8 +592,8 @@ function useActiveHostSource(): {
       const matched = getHostSourceForSession(api.host, compSession, compSessionId);
       if (matched) return matched;
     }
-    if (destId === "pet" && activePetHostId) {
-      const matched = hostSources?.find((s) => s.host?.id === activePetHostId);
+    if (destId === "companion" && activeCompanionHostId) {
+      const matched = hostSources?.find((s) => s.host?.id === activeCompanionHostId);
       if (matched) return matched;
     }
     if (destId === "workbench" && key?.startsWith("project:")) {
@@ -603,7 +605,7 @@ function useActiveHostSource(): {
       if (matched) return matched;
     }
     return hostSources?.find((s) => s.local) ?? hostSources?.find((s) => s.enabled) ?? hostSources?.[0];
-  }, [activePetHostId, activeWsId, api.host, compSession, compSessionId, destId, hostSources, key]);
+  }, [activeCompanionHostId, activeWsId, api.host, compSession, compSessionId, destId, hostSources, key]);
 
   return { activeSource, hostSources, connection, connectionError, hostName };
 }

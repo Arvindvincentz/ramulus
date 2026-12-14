@@ -5,7 +5,7 @@ import { finalizeFileInputSelection, isHeicImageFile, triggerPwaFilePicker } fro
 
 const stylesDir = resolve(import.meta.dirname, "../../styles");
 const workbenchDir = resolve(import.meta.dirname, "..");
-const petDir = resolve(import.meta.dirname, "../../pet");
+const companionDir = resolve(import.meta.dirname, "../../companion");
 
 afterEach(() => {
   document.body.replaceChildren();
@@ -106,19 +106,19 @@ describe("PWA & iPadOS file/image picker hardening", () => {
     const threadCss = readFileSync(resolve(stylesDir, "thread.css"), "utf8");
     const richCss = readFileSync(resolve(stylesDir, "rich.css"), "utf8");
     const composerTsx = readFileSync(resolve(workbenchDir, "Composer.tsx"), "utf8");
-    const petComposerTsx = readFileSync(resolve(petDir, "PetComposer.tsx"), "utf8");
+    const companionComposerTsx = readFileSync(resolve(companionDir, "CompanionComposer.tsx"), "utf8");
 
     expect(baseCss).toMatch(/^\.spin\s*\{/m);
     expect(baseCss).toMatch(/^\.rm-file-input\s*\{/m);
     expect(threadCss).toMatch(/\.draft-image-open\s*\{[^}]*position:\s*relative;/);
     expect(richCss).toMatch(/\.draft-img-veil\s*\{[^}]*border-radius:\s*inherit;/);
 
-    // Photo library comes before Camera in both Workbench and Pet touch attach menus (especially important on iPad landscape).
+    // Photo library comes before Camera in both Workbench and Companion touch attach menus (especially important on iPad landscape).
     expect(composerTsx.indexOf('t("comp.attachPhotos")')).toBeGreaterThan(-1);
     expect(composerTsx.indexOf('t("comp.attachPhotos")')).toBeLessThan(composerTsx.indexOf('t("comp.attachCamera")'));
-    expect(petComposerTsx.indexOf('t("comp.attachPhotos")')).toBeGreaterThan(-1);
-    expect(petComposerTsx.indexOf('t("comp.attachPhotos")')).toBeLessThan(
-      petComposerTsx.indexOf('t("comp.attachCamera")'),
+    expect(companionComposerTsx.indexOf('t("comp.attachPhotos")')).toBeGreaterThan(-1);
+    expect(companionComposerTsx.indexOf('t("comp.attachPhotos")')).toBeLessThan(
+      companionComposerTsx.indexOf('t("comp.attachCamera")'),
     );
   });
 });

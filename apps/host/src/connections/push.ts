@@ -216,20 +216,20 @@ export function buildRedactedNotificationCopy(
   const candidate = opts?.locale ?? fallback;
   const loc: NotificationLocale = candidate in PUSH_COPY ? candidate : "en";
   if (kind === "plan.failed") return PLAN_PUSH_COPY[loc];
-  if (kind === "pet.message") {
+  if (kind === "companion.message") {
     const ev: PushEventKind = opts?.hasChoices ? "needs_answer" : "completed";
-    return PET_PUSH_COPY[loc][ev];
+    return COMPANION_PUSH_COPY[loc][ev];
   }
   const ev = notificationKindToPushEvent(kind) ?? "completed";
   return PUSH_COPY[loc][ev];
 }
 
-const PET_PUSH_COPY: Record<NotificationLocale, Record<PushEventKind, { title: string; body: string }>> = {
+const COMPANION_PUSH_COPY: Record<NotificationLocale, Record<PushEventKind, { title: string; body: string }>> = {
   en: {
-    needs_approval: { title: "Ramulus Pet · Approval needed", body: "Your Pet needs your confirmation" },
-    needs_answer: { title: "Ramulus Pet · Question", body: "Your Pet has a question waiting for you" },
-    completed: { title: "Ramulus Pet · Update", body: "Your Pet posted a new update" },
-    failed: { title: "Ramulus Pet · Alert", body: "Your Pet needs your attention" },
+    needs_approval: { title: "Ramulus Companion · Approval needed", body: "Your Companion needs your confirmation" },
+    needs_answer: { title: "Ramulus Companion · Question", body: "Your Companion has a question waiting for you" },
+    completed: { title: "Ramulus Companion · Update", body: "Your Companion posted a new update" },
+    failed: { title: "Ramulus Companion · Alert", body: "Your Companion needs your attention" },
   },
   "zh-CN": {
     needs_approval: { title: "Ramulus 伙伴 · 需要确认", body: "你的伙伴有一项操作正在等待确认" },
@@ -244,71 +244,71 @@ const PET_PUSH_COPY: Record<NotificationLocale, Record<PushEventKind, { title: s
     failed: { title: "Ramulus 夥伴 · 提醒", body: "你的夥伴有事項需要你關注" },
   },
   ja: {
-    needs_approval: { title: "Ramulus Pet · 確認が必要です", body: "Pet が確認を待っています" },
-    needs_answer: { title: "Ramulus Pet · 質問", body: "Pet から質問があります" },
-    completed: { title: "Ramulus Pet · 新着", body: "Pet から新しいメッセージがあります" },
-    failed: { title: "Ramulus Pet · お知らせ", body: "Pet に確認が必要な事項があります" },
+    needs_approval: { title: "Ramulus Companion · 確認が必要です", body: "Companion が確認を待っています" },
+    needs_answer: { title: "Ramulus Companion · 質問", body: "Companion から質問があります" },
+    completed: { title: "Ramulus Companion · 新着", body: "Companion から新しいメッセージがあります" },
+    failed: { title: "Ramulus Companion · お知らせ", body: "Companion に確認が必要な事項があります" },
   },
   ko: {
-    needs_approval: { title: "Ramulus Pet · 확인 필요", body: "Pet이 확인을 기다리고 있습니다" },
-    needs_answer: { title: "Ramulus Pet · 질문", body: "Pet이 질문을 보냈습니다" },
-    completed: { title: "Ramulus Pet · 새 소식", body: "Pet이 새 메시지를 보냈습니다" },
-    failed: { title: "Ramulus Pet · 알림", body: "Pet에 확인이 필요한 사항이 있습니다" },
+    needs_approval: { title: "Ramulus Companion · 확인 필요", body: "Companion이 확인을 기다리고 있습니다" },
+    needs_answer: { title: "Ramulus Companion · 질문", body: "Companion이 질문을 보냈습니다" },
+    completed: { title: "Ramulus Companion · 새 소식", body: "Companion이 새 메시지를 보냈습니다" },
+    failed: { title: "Ramulus Companion · 알림", body: "Companion에 확인이 필요한 사항이 있습니다" },
   },
   es: {
-    needs_approval: { title: "Ramulus Pet · Confirmación", body: "Tu Pet necesita tu confirmación" },
-    needs_answer: { title: "Ramulus Pet · Pregunta", body: "Tu Pet tiene una pregunta para ti" },
-    completed: { title: "Ramulus Pet · Novedad", body: "Tu Pet envió una actualización" },
-    failed: { title: "Ramulus Pet · Aviso", body: "Tu Pet necesita tu atención" },
+    needs_approval: { title: "Ramulus Companion · Confirmación", body: "Tu Companion necesita tu confirmación" },
+    needs_answer: { title: "Ramulus Companion · Pregunta", body: "Tu Companion tiene una pregunta para ti" },
+    completed: { title: "Ramulus Companion · Novedad", body: "Tu Companion envió una actualización" },
+    failed: { title: "Ramulus Companion · Aviso", body: "Tu Companion necesita tu atención" },
   },
   fr: {
-    needs_approval: { title: "Ramulus Pet · Confirmation", body: "Votre Pet attend votre confirmation" },
-    needs_answer: { title: "Ramulus Pet · Question", body: "Votre Pet a une question pour vous" },
-    completed: { title: "Ramulus Pet · Mise à jour", body: "Votre Pet a envoyé un nouveau message" },
-    failed: { title: "Ramulus Pet · Alerte", body: "Votre Pet nécessite votre attention" },
+    needs_approval: { title: "Ramulus Companion · Confirmation", body: "Votre Companion attend votre confirmation" },
+    needs_answer: { title: "Ramulus Companion · Question", body: "Votre Companion a une question pour vous" },
+    completed: { title: "Ramulus Companion · Mise à jour", body: "Votre Companion a envoyé un nouveau message" },
+    failed: { title: "Ramulus Companion · Alerte", body: "Votre Companion nécessite votre attention" },
   },
   de: {
-    needs_approval: { title: "Ramulus Pet · Bestätigung", body: "Dein Pet wartet auf deine Bestätigung" },
-    needs_answer: { title: "Ramulus Pet · Frage", body: "Dein Pet hat eine Frage an dich" },
-    completed: { title: "Ramulus Pet · Neuigkeit", body: "Dein Pet hat eine neue Nachricht gesendet" },
-    failed: { title: "Ramulus Pet · Hinweis", body: "Dein Pet braucht deine Aufmerksamkeit" },
+    needs_approval: { title: "Ramulus Companion · Bestätigung", body: "Dein Companion wartet auf deine Bestätigung" },
+    needs_answer: { title: "Ramulus Companion · Frage", body: "Dein Companion hat eine Frage an dich" },
+    completed: { title: "Ramulus Companion · Neuigkeit", body: "Dein Companion hat eine neue Nachricht gesendet" },
+    failed: { title: "Ramulus Companion · Hinweis", body: "Dein Companion braucht deine Aufmerksamkeit" },
   },
   "pt-BR": {
-    needs_approval: { title: "Ramulus Pet · Confirmação", body: "Seu Pet precisa da sua confirmação" },
-    needs_answer: { title: "Ramulus Pet · Pergunta", body: "Seu Pet tem uma pergunta para você" },
-    completed: { title: "Ramulus Pet · Novidade", body: "Seu Pet enviou uma atualização" },
-    failed: { title: "Ramulus Pet · Alerta", body: "Seu Pet precisa da sua atenção" },
+    needs_approval: { title: "Ramulus Companion · Confirmação", body: "Seu Companion precisa da sua confirmação" },
+    needs_answer: { title: "Ramulus Companion · Pergunta", body: "Seu Companion tem uma pergunta para você" },
+    completed: { title: "Ramulus Companion · Novidade", body: "Seu Companion enviou uma atualização" },
+    failed: { title: "Ramulus Companion · Alerta", body: "Seu Companion precisa da sua atenção" },
   },
   ru: {
-    needs_approval: { title: "Ramulus Pet · Подтверждение", body: "Pet ждёт вашего подтверждения" },
-    needs_answer: { title: "Ramulus Pet · Вопрос", body: "У Pet есть вопрос для вас" },
-    completed: { title: "Ramulus Pet · Обновление", body: "Pet отправил новое сообщение" },
-    failed: { title: "Ramulus Pet · Уведомление", body: "Pet требует вашего внимания" },
+    needs_approval: { title: "Ramulus Companion · Подтверждение", body: "Companion ждёт вашего подтверждения" },
+    needs_answer: { title: "Ramulus Companion · Вопрос", body: "У Companion есть вопрос для вас" },
+    completed: { title: "Ramulus Companion · Обновление", body: "Companion отправил новое сообщение" },
+    failed: { title: "Ramulus Companion · Уведомление", body: "Companion требует вашего внимания" },
   },
 };
 
-export function buildRedactedPetPushPayload(
+export function buildRedactedCompanionPushPayload(
   eventKind: PushEventKind,
   input: {
     hostId: string;
-    petId: string;
+    companionId: string;
     timestamp?: number | undefined;
     locale?: NotificationLocale | null | undefined;
     badge?: number | undefined;
   },
 ): RedactedPushPayload {
-  const loc: NotificationLocale = input.locale && input.locale in PET_PUSH_COPY ? input.locale : "en";
-  const copy = PET_PUSH_COPY[loc][eventKind];
+  const loc: NotificationLocale = input.locale && input.locale in COMPANION_PUSH_COPY ? input.locale : "en";
+  const copy = COMPANION_PUSH_COPY[loc][eventKind];
   return RedactedPushPayload.parse({
     hostId: input.hostId,
-    agentId: input.petId,
+    agentId: input.companionId,
     event: eventKind,
     title: copy.title,
     body: copy.body,
-    deepLink: `ramulus://pet/${encodeURIComponent(input.hostId)}/${encodeURIComponent(input.petId)}`,
+    deepLink: `ramulus://companion/${encodeURIComponent(input.hostId)}/${encodeURIComponent(input.companionId)}`,
     timestamp: Math.trunc(input.timestamp ?? Date.now()),
     ...(input.badge !== undefined ? { badge: Math.max(0, Math.min(9999, Math.trunc(input.badge))) } : {}),
-    category: "pet",
+    category: "companion",
   });
 }
 
@@ -330,7 +330,7 @@ const ALLOWED_NOTIFICATION_KINDS: readonly NotificationKind[] = [
   "agent.question",
   "agent.completed",
   "agent.failed",
-  "pet.message",
+  "companion.message",
   "plan.failed",
   "host.alert",
 ];
@@ -528,7 +528,7 @@ export class PushNotificationService {
     return Boolean(grant && this.canViewWorkspace(grant, workspaceId));
   }
 
-  private isAuthorizedPetTarget(ownerId: string, now: number): boolean {
+  private isAuthorizedCompanionTarget(ownerId: string, now: number): boolean {
     if (ownerId === "local-operator") return true;
     if (ownerId.startsWith("browser:")) {
       return this.isBrowserSessionActive(ownerId.slice("browser:".length));
@@ -539,9 +539,9 @@ export class PushNotificationService {
 
   private isEntryMuted(entry: StoredPushToken, kind: NotificationKind | null, eventKind: PushEventKind): boolean {
     if (kind && entry.mutedKinds.includes(kind)) return true;
-    // When mutedKinds is present for non-agent kinds (pet/plan), do not accidentally mute Pet/Plan
+    // When mutedKinds is present for non-agent kinds (companion/plan), do not accidentally mute Companion/Plan
     // via an agent-scoped legacy mutedEvent like `completed` or `failed`.
-    if (kind === "pet.message" || kind === "plan.failed") {
+    if (kind === "companion.message" || kind === "plan.failed") {
       if (entry.mutedKinds.length > 0) return false;
       // Legacy device that only sent mutedEvents (e.g. muted all 4 when notifications disabled):
       if (entry.mutedEvents.length >= 4) return true;
@@ -630,9 +630,9 @@ export class PushNotificationService {
     }
   }
 
-  async dispatchPetEvent(
+  async dispatchCompanionEvent(
     eventKind: PushEventKind,
-    input: { hostId: string; petId: string },
+    input: { hostId: string; companionId: string },
   ): Promise<PushDispatchResult & { hasActiveSse: boolean }> {
     const summary: PushDispatchResult & { hasActiveSse: boolean } = {
       attempted: 0,
@@ -654,7 +654,7 @@ export class PushNotificationService {
     if (tokens.length === 0) return summary;
 
     const now = this.now();
-    if (this.checkDebounce(`pet:${input.petId}:${eventKind}`, now)) {
+    if (this.checkDebounce(`companion:${input.companionId}:${eventKind}`, now)) {
       summary.skippedDebounced += tokens.length;
       return summary;
     }
@@ -670,7 +670,7 @@ export class PushNotificationService {
 
     await Promise.all(
       tokens.map(async (entry) => {
-        if (this.isEntryMuted(entry, "pet.message", eventKind)) {
+        if (this.isEntryMuted(entry, "companion.message", eventKind)) {
           summary.skippedMuted += 1;
           return;
         }
@@ -682,13 +682,13 @@ export class PushNotificationService {
           summary.skippedActive += 1;
           return;
         }
-        if (!this.isAuthorizedPetTarget(entry.deviceGrantId, now)) {
+        if (!this.isAuthorizedCompanionTarget(entry.deviceGrantId, now)) {
           summary.skippedUnauthorized += 1;
           return;
         }
-        const payload = buildRedactedPetPushPayload(eventKind, {
+        const payload = buildRedactedCompanionPushPayload(eventKind, {
           hostId: input.hostId,
-          petId: input.petId,
+          companionId: input.companionId,
           timestamp: now,
           locale: entry.locale ?? hostLocale,
           ...(badge !== undefined ? { badge } : {}),
@@ -845,7 +845,7 @@ export class PushNotificationService {
         }
         const authorized = input.workspaceId
           ? this.isAuthorizedTarget(entry.deviceGrantId, input.workspaceId, now)
-          : this.isAuthorizedPetTarget(entry.deviceGrantId, now);
+          : this.isAuthorizedCompanionTarget(entry.deviceGrantId, now);
         if (!authorized) {
           summary.skippedUnauthorized += 1;
           return;
@@ -873,11 +873,11 @@ export class PushNotificationService {
     record: NotificationRecord,
     opts?: { hasChoices?: boolean | undefined },
   ): Promise<PushDispatchResult> {
-    if (record.kind === "pet.message" && record.petId) {
+    if (record.kind === "companion.message" && record.companionId) {
       const eventKind: PushEventKind = opts?.hasChoices ? "needs_answer" : "completed";
-      return this.dispatchPetEvent(eventKind, {
+      return this.dispatchCompanionEvent(eventKind, {
         hostId: record.hostId,
-        petId: record.petId,
+        companionId: record.companionId,
       });
     }
     if (record.kind === "plan.failed" && record.scheduleId) {

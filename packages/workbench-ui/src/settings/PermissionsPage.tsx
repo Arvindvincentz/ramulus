@@ -21,13 +21,13 @@ import {
   unscopeIdentifier,
 } from "@ramulus/core";
 import { useCallback, useMemo, useState } from "react";
+import { openCompanionViewTab } from "../companion/keys.ts";
+import { useCompanionActions } from "../companion/use-companion.ts";
 import { formatUserError } from "../errors.ts";
 import { useHostTree } from "../host.tsx";
 import { useT } from "../i18n.tsx";
 import { ExecLogo, Icon } from "../icons.tsx";
 import { readPermissionSettings, saveHostPermissionPrefs } from "../model/host-permission-settings.ts";
-import { openPetViewTab } from "../pet/keys.ts";
-import { usePetActions } from "../pet/use-pet.ts";
 import { useShell } from "../shell/context.ts";
 import { triggerHaptic } from "../shell/environment.ts";
 import { useUi } from "../state/ui-store.ts";
@@ -42,10 +42,10 @@ import { AutoResumeSettingsSection } from "./host/AutoResumeSettingsSection.tsx"
 export function PermissionsPage({ selectedHostKey }: { selectedHostKey: string }) {
   const api = useShell();
   const workspaceId = useUi((s) => s.ws);
-  const petHostId = useUi((s) => (s.dest === "pet" ? s.selectedPetRef?.hostId : undefined));
+  const companionHostId = useUi((s) => (s.dest === "companion" ? s.selectedCompanionRef?.hostId : undefined));
   const source = useHostTree(
     (state) =>
-      (petHostId ? state.hostSources?.find((item) => item.host?.id === petHostId) : undefined) ??
+      (companionHostId ? state.hostSources?.find((item) => item.host?.id === companionHostId) : undefined) ??
       (workspaceId ? api.host.directory?.sourceForWorkspace(workspaceId) : undefined) ??
       state.hostSources?.find((item) => item.key === selectedHostKey) ??
       state.hostSources?.find((item) => item.host?.id === state.host?.id),
@@ -84,15 +84,15 @@ function HostPermissions({
   const executors = useHostTree((s) =>
     typeof hostKey === "string" ? (api.host.directory?.executors(hostKey) ?? s.executors) : s.executors,
   );
-  const petDefaults = useHostTree((s) =>
-    typeof hostKey === "string" ? api.host.directory?.hostState?.(hostKey)?.petDefaults : s.petDefaults,
+  const companionDefaults = useHostTree((s) =>
+    typeof hostKey === "string" ? api.host.directory?.hostState?.(hostKey)?.companionDefaults : s.companionDefaults,
   );
-  const selectedHostPetId = useHostTree((s) => {
-    const pets = source?.host?.id ? s.petsByHost?.[source.host.id] : s.pets;
-    return pets?.find((pet) => pet.isPrimary)?.petId ?? pets?.[0]?.petId;
+  const selectedHostCompanionId = useHostTree((s) => {
+    const companions = source?.host?.id ? s.companionsByHost?.[source.host.id] : s.companions;
+    return companions?.find((companion) => companion.isPrimary)?.companionId ?? companions?.[0]?.companionId;
   });
-  const { updateHostDefaults } = usePetActions();
-  const [petPermBusy, setPetPermBusy] = useState(false);
+  const { updateHostDefaults } = useCompanionActions();
+  const [companionPermBusy, setCompanionPermBusy] = useState(false);
 
   const update = useCallback(
     async (fn: (cur: PermissionPrefs) => PermissionPrefs, flashKey?: string, preset?: PermissionPresetId) => {
@@ -156,10 +156,10 @@ function HostPermissions({
     return [...byKey.entries()];
   }, [executors]);
 
-  const petPerm: PermissionMode = petDefaults?.permissionMode ?? "ask";
+  const companionPerm: PermissionMode = companionDefaults?.permissionMode ?? "ask";
   const activePreset: PermissionPresetId | null = useMemo(
-    () => detectPermissionPreset(permPrefs, petDefaults),
-    [permPrefs, petDefaults],
+    () => detectPermissionPreset(permPrefs, companionDefaults),
+    [permPrefs, companionDefaults],
   );
 
   const selectPreset = async (preset: PermissionPresetId) => {
@@ -188,8 +188,8 @@ function HostPermissions({
     }
   };
 
-  const selectPetDefault = async (mode: PermissionMode) => {
-    if (!canEdit || mode === petPerm || petPermBusy) return;
+  const selectCompanionDefault = async (mode: PermissionMode) => {
+    if (!canEdit || mode === companionPerm || companionPermBusy) return;
     if (mode === "full") {
       const ok = await api.overlays.confirm({
         title: t("perm.fullConfirmTitle"),
@@ -199,15 +199,15 @@ function HostPermissions({
       });
       if (!ok) return;
     }
-    setPetPermBusy(true);
+    setCompanionPermBusy(true);
     try {
       const res = await updateHostDefaults({ permissionMode: mode }, source?.host?.id);
       if (!res.error) {
         triggerHaptic(api.platform, api.ui, "selection");
-        markSaved("petDefault");
+        markSaved("companionDefault");
       }
     } finally {
-      setPetPermBusy(false);
+      setCompanionPermBusy(false);
     }
   };
 
@@ -264,9 +264,13 @@ function HostPermissions({
     }
   };
 
-  const openPetSettings = () => {
+  const openCompanionSettings = () => {
     api.ui.getState().set(() => ({ settings: null }));
-    openPetViewTab(api, "settings", selectedHostPetId ? { petId: selectedHostPetId } : undefined);
+    openCompanionViewTab(
+      api,
+      "settings",
+      selectedHostCompanionId ? { companionId: selectedHostCompanionId } : undefined,
+    );
   };
 
   const fullConfirmSub =
@@ -624,18 +628,18 @@ function HostPermissions({
               </Row>
 
               <Row
-                setting="set.perm.petDefault"
-                title={t("set.perm.petDefault")}
-                sub={t("set.perm.petDefaultSub")}
-                saved={saved === "petDefault"}
+                setting="set.perm.companionDefault"
+                title={t("set.perm.companionDefault")}
+                sub={t("set.perm.companionDefaultSub")}
+                saved={saved === "companionDefault"}
               >
                 <button
                   type="button"
                   className="perm-mode-pill is-interactive"
-                  data-perm={petPerm}
-                  disabled={petPermBusy}
+                  data-perm={companionPerm}
+                  disabled={companionPermBusy}
                   aria-haspopup="menu"
-                  aria-label={`${t("set.perm.petDefault")} · ${t(`perm.${petPerm}`)}`}
+                  aria-label={`${t("set.perm.companionDefault")} · ${t(`perm.${companionPerm}`)}`}
                   onClick={(e) =>
                     api.overlays.menu(
                       e.currentTarget,
@@ -643,21 +647,21 @@ function HostPermissions({
                         label: t(`perm.${m}`),
                         sub: t(`perm.${m}.desc`),
                         icon: PERM_ICON[m],
-                        disabled: petPermBusy,
-                        checked: petPerm === m,
-                        run: () => void selectPetDefault(m),
+                        disabled: companionPermBusy,
+                        checked: companionPerm === m,
+                        run: () => void selectCompanionDefault(m),
                       })),
                       { align: "end" },
                     )
                   }
                 >
-                  <Icon name={PERM_ICON[petPerm]} cls="xs" />
-                  <span>{t(`perm.${petPerm}`)}</span>
+                  <Icon name={PERM_ICON[companionPerm]} cls="xs" />
+                  <span>{t(`perm.${companionPerm}`)}</span>
                   <Icon name="down" cls="xs" />
                 </button>
-                {selectedHostPetId || hostKey === undefined ? (
-                  <button type="button" className="btn xs ghost" onClick={openPetSettings}>
-                    {t("set.perm.openPet")}
+                {selectedHostCompanionId || hostKey === undefined ? (
+                  <button type="button" className="btn xs ghost" onClick={openCompanionSettings}>
+                    {t("set.perm.openCompanion")}
                   </button>
                 ) : null}
               </Row>

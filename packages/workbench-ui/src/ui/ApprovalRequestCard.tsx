@@ -1,4 +1,4 @@
-// Unified inline permission approval card shared by Workbench Agent threads and Pet companion streams.
+// Unified inline permission approval card shared by Workbench Agent threads and Companion streams.
 // Surfaces risk tier with concentric icon tile, plain-language impact guidance, inspectable command/file/cwd
 // metadata, non-redundant Disclosure technical details, and clear approve/deny/scope actions.
 import type { ApprovalRiskTier } from "@ramulus/core";

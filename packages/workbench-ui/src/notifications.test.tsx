@@ -18,7 +18,7 @@ describe("Notifications & multi-platform deep-link / routing upgrades", () => {
     vi.restoreAllMocks();
   });
 
-  it("parses host-scoped Agent, Pet, and Plans deep links accurately", () => {
+  it("parses host-scoped Agent, Companion, and Plans deep links accurately", () => {
     expect(normalizeDeepLink({ url: "ramulus://agent/host-remote/agent-42" })).toEqual({
       url: "ramulus://agent/host-remote/agent-42",
       hostId: "host-remote",
@@ -29,10 +29,10 @@ describe("Notifications & multi-platform deep-link / routing upgrades", () => {
       hostId: "h-2",
       agentId: "agent-solo",
     });
-    expect(normalizeDeepLink({ url: "ramulus://pet/host-remote/pet-ram" })).toEqual({
-      url: "ramulus://pet/host-remote/pet-ram",
+    expect(normalizeDeepLink({ url: "ramulus://companion/host-remote/companion-ram" })).toEqual({
+      url: "ramulus://companion/host-remote/companion-ram",
       hostId: "host-remote",
-      petId: "pet-ram",
+      companionId: "companion-ram",
     });
     expect(normalizeDeepLink({ url: "ramulus://plans/sched-daily" })).toEqual({
       url: "ramulus://plans/sched-daily",
@@ -43,13 +43,13 @@ describe("Notifications & multi-platform deep-link / routing upgrades", () => {
   it("sanitizes extended notification preferences including DND, quiet hours, and badge mode", () => {
     const clean = sanitizeNotificationPrefs({
       enabled: true,
-      onPet: false,
+      onCompanion: false,
       onPlanFailed: false,
       dndUntil: -1,
       quietHours: { enabled: true, start: "23:15", end: "07:30", allowUrgent: false },
       badgeMode: "all",
     });
-    expect(clean.onPet).toBe(false);
+    expect(clean.onCompanion).toBe(false);
     expect(clean.onPlanFailed).toBe(false);
     expect(clean.dndUntil).toBe(-1);
     expect(clean.quietHours).toEqual({ enabled: true, start: "23:15", end: "07:30", allowUrgent: false });
@@ -65,7 +65,7 @@ describe("Notifications & multi-platform deep-link / routing upgrades", () => {
     expect(invalid.badgeMode).toBe("attention");
   });
 
-  it("always suppresses alerts when user is actively viewing the exact Agent, Pet, or Plan in foreground", () => {
+  it("always suppresses alerts when user is actively viewing the exact Agent, Companion, or Plan in foreground", () => {
     const ui = createUiStore(null);
     ui.getState().set(() => ({
       dest: "workbench",
@@ -82,16 +82,16 @@ describe("Notifications & multi-platform deep-link / routing upgrades", () => {
       },
     }));
 
-    expect(shouldSuppressActiveTarget(true, ui.getState(), "pet-1", { agentId: "a-1" })).toBe(true);
-    expect(shouldSuppressActiveTarget(true, ui.getState(), "pet-1", { agentId: "a-2" })).toBe(false);
-    expect(shouldSuppressActiveTarget(false, ui.getState(), "pet-1", { agentId: "a-1" })).toBe(false);
+    expect(shouldSuppressActiveTarget(true, ui.getState(), "companion-1", { agentId: "a-1" })).toBe(true);
+    expect(shouldSuppressActiveTarget(true, ui.getState(), "companion-1", { agentId: "a-2" })).toBe(false);
+    expect(shouldSuppressActiveTarget(false, ui.getState(), "companion-1", { agentId: "a-1" })).toBe(false);
 
-    ui.getState().set(() => ({ dest: "pet" }));
-    expect(shouldSuppressActiveTarget(true, ui.getState(), "pet-1", { petId: "pet-1" })).toBe(true);
+    ui.getState().set(() => ({ dest: "companion" }));
+    expect(shouldSuppressActiveTarget(true, ui.getState(), "companion-1", { companionId: "companion-1" })).toBe(true);
 
     ui.getState().set(() => ({ dest: "plans" }));
-    expect(shouldSuppressActiveTarget(true, ui.getState(), "pet-1", { scheduleId: "sched-1" })).toBe(true);
-    expect(shouldSuppressActiveTarget(true, ui.getState(), "pet-1", { scheduleId: "sched-2" })).toBe(false);
+    expect(shouldSuppressActiveTarget(true, ui.getState(), "companion-1", { scheduleId: "sched-1" })).toBe(true);
+    expect(shouldSuppressActiveTarget(true, ui.getState(), "companion-1", { scheduleId: "sched-2" })).toBe(false);
   });
 
   it("derives muted push events and per-kind push filters from NotificationPrefs", () => {
@@ -99,8 +99,8 @@ describe("Notifications & multi-platform deep-link / routing upgrades", () => {
     expect(deriveMutedPushEvents(base)).toEqual([]);
     expect(deriveMutedNotificationKinds(base)).toEqual([]);
     expect(deriveMutedPushEvents({ ...base, onCompleted: false })).toEqual(["completed"]);
-    expect(deriveMutedNotificationKinds({ ...base, onPet: false, onPlanFailed: false })).toEqual([
-      "pet.message",
+    expect(deriveMutedNotificationKinds({ ...base, onCompanion: false, onPlanFailed: false })).toEqual([
+      "companion.message",
       "plan.failed",
     ]);
     expect(deriveMutedPushEvents({ ...base, enabled: false })).toEqual([
@@ -114,12 +114,12 @@ describe("Notifications & multi-platform deep-link / routing upgrades", () => {
       "agent.question",
       "agent.completed",
       "agent.failed",
-      "pet.message",
+      "companion.message",
       "plan.failed",
     ]);
-    expect(isNotificationKindEnabled("pet.message", base)).toBe(true);
-    expect(isNotificationKindEnabled("pet.message", { ...base, onPet: false })).toBe(false);
-    expect(isNotificationKindEnabled("pet.message", { ...base, enabled: false })).toBe(false);
+    expect(isNotificationKindEnabled("companion.message", base)).toBe(true);
+    expect(isNotificationKindEnabled("companion.message", { ...base, onCompanion: false })).toBe(false);
+    expect(isNotificationKindEnabled("companion.message", { ...base, enabled: false })).toBe(false);
   });
 
   it("prevents double-sound playback on Desktop/Web while delegating native sound on Mobile", async () => {

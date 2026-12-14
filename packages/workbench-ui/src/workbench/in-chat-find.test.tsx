@@ -1745,7 +1745,7 @@ describe("Command Palette ⌘K async History search", () => {
           plans: workbenchDest(),
           spec: workbenchDest(),
           library: workbenchDest(),
-          pet: workbenchDest(),
+          companion: workbenchDest(),
         } as ShellApi["dests"],
         t: (k, v) => translate(i18n, k, v),
         actions: createWorkbenchActions,

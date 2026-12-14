@@ -1,0 +1,17 @@
+# @ramulus/companion
+
+[English](README.md)
+
+由 Host 与 Workbench UI 共享的纯 Companion 领域目录与辅助工具。
+
+- **目录（`src/catalog.ts`）**：17 种纯头像小动物预设（萌宠日常 / 林间伙伴 / 水岸极地三大分组）、每个物种 6–7 套多区域配色、14 种适配纯头像的多槽位叠加饰品（头饰 / 耳饰 / 眼颊 / 光饰）、多区自定义毛色/点缀色/瞳色推导、人设预设、分层抚摸反馈以及 Host 管理域描述符。
+- **分享码（`src/share-code.ts`）**：紧凑型 `ramulus-companion:v1:...` 参数化捏脸外观编解码器。
+- **自定义形象包（`src/avatar-pack.ts`）**：`.rmcompanion` 角色包清单辅助函数、严格 SVG 净化器、姿态回退解析、旧版 `8×11` 精灵表预设以及 Agent 共创提示词构建器。
+- **工作区文件（`src/workspace-files.ts`）**：非破坏性的 `AGENTS.md` 托管区块辅助函数（`<!-- RAMULUS COMPANION MANAGED BEGIN/END -->`）、`SOUL.md` 序列化与解析（更新 `# Name`、`Tone`、`Greeting`、`Rules` 同时原样保留用户自写章节）、`MATTER.md` frontmatter 与正文序列化、目录冲突与包含边界检查，以及指令字节预算统计。
+- **触发器（`src/triggers.ts`）**：纯 `triggers/<slug>.yaml` 解析/序列化器、明文密钥防护、结构化过滤谓词以及白名单字段提取。
+- **失败分类（`src/failure.ts`）**：纯函数 `classifyCompanionFailure()`，将原始执行器与运行时错误映射为结构化 `CompanionFailureCode` 及解析出的重试延迟。
+- **记忆（`src/memory.ts`）**：**严格单 Companion 私有的三层 Markdown 记忆**纯规则模块（`MEMORY.md` `<= 4 KiB`、`memory/<topic>.md` `<= 16 KiB`、`memory/.archive/YYYY-MM.md`）：YAML frontmatter 解析与序列化（`title`、`updated`、`pinned`、`expires`）、安全相对路径与符号链接越界校验、密钥扫描及字节预算约束。记忆严格归属单个 Companion 实例私有——绝不跨 Companion 或与 Workbench Agent 共享，也不写入内联 HTML 注释或后端子串索引（由 L0 `MEMORY.md` 注入 + 原生 Agentic Search 自主检索）。
+- **入口**：`src/index.ts`
+- **Workspace 依赖**：`@ramulus/core`
+
+[源码组织](../../docs/zh-CN/architecture/source-organization.md) · [分层架构](../../docs/zh-CN/architecture/layering.md)

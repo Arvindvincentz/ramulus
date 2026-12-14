@@ -8,6 +8,7 @@ import { homedir, tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import {
+  type CompanionTokenPrincipal,
   type ComputerAttachBrowserResult,
   type ComputerAuditEvent,
   type ComputerControlEnvelope,
@@ -31,11 +32,10 @@ import {
   type CursorPoseAction,
   DEFAULT_SENSITIVE_APP_BLOCKLIST,
   type DeviceGrant,
-  isPetPrincipalReadOnly,
-  type PetTokenPrincipal,
+  isCompanionPrincipalReadOnly,
   type RuntimeSessionLifecycle,
   type RuntimeSessionOwnerKind,
-  resolvePetWorkspaceAccess,
+  resolveCompanionWorkspaceAccess,
   type VirtualDisplayInfo,
 } from "@ramulus/core";
 import type { AgentPrincipal } from "../application/agents/access.ts";
@@ -146,20 +146,21 @@ interface SessionStream {
 }
 
 export interface ComputerActor {
-  kind: "local-operator" | "browser" | "device" | "agent" | "pet_turn";
+  kind: "local-operator" | "browser" | "device" | "agent" | "companion_turn";
   actorId: string;
   deviceGrant?: DeviceGrant | null;
   agentPrincipal?: AgentPrincipal | null;
-  petPrincipal?: PetTokenPrincipal | null;
+  companionPrincipal?: CompanionTokenPrincipal | null;
 }
 
 function isAutonomousComputerActor(actor: ComputerActor): boolean {
-  return actor.kind === "agent" || actor.kind === "pet_turn";
+  return actor.kind === "agent" || actor.kind === "companion_turn";
 }
 
 function autonomousComputerActorId(actor: ComputerActor): string | null {
   if (actor.kind === "agent") return actor.agentPrincipal?.agentId ?? null;
-  if (actor.kind === "pet_turn") return actor.petPrincipal ? `pet:${actor.petPrincipal.petId}` : null;
+  if (actor.kind === "companion_turn")
+    return actor.companionPrincipal ? `companion:${actor.companionPrincipal.companionId}` : null;
   return null;
 }
 
@@ -756,7 +757,7 @@ export class ComputerCoordinator {
     return { recovered, pruned };
   }
 
-  /** Periodically reaps idle task-lifecycle Computer sessions whose owning Agent/Pet is no longer running. */
+  /** Periodically reaps idle task-lifecycle Computer sessions whose owning Agent/Companion is no longer running. */
   async sweepIdleSessions(
     options: { activeAgentIds?: ReadonlySet<string>; taskCloseAfterMs?: number } = {},
   ): Promise<{ closed: number }> {
@@ -773,7 +774,7 @@ export class ComputerCoordinator {
       if (s.recordingPath !== null || s.state === "handoff_waiting") continue;
       const lastActivity = Math.max(s.lastActivityAt ?? s.updatedAt, this.lastActivityBySession.get(s.id) ?? 0);
       const threshold =
-        !s.agentId || s.agentId.startsWith("pet:")
+        !s.agentId || s.agentId.startsWith("companion:")
           ? Math.min(taskCloseAfterMs, DEFAULT_COMPUTER_UNOWNED_TASK_IDLE_CLOSE_MS)
           : taskCloseAfterMs;
       if (now - lastActivity >= threshold) {
@@ -1406,11 +1407,13 @@ export class ComputerCoordinator {
       if (!this.agentCanObserve(principal)) return [];
       return all.filter((s) => s.agentId === principal.agentId || this.agentWorkspaceVisible(principal, s.workspaceId));
     }
-    if (actor.kind === "pet_turn" && actor.petPrincipal) {
-      const principal = actor.petPrincipal;
-      if (!this.petCanUseComputer(principal)) return [];
-      const petActorId = `pet:${principal.petId}`;
-      return all.filter((s) => s.agentId === petActorId || this.petWorkspaceVisible(principal, s.workspaceId));
+    if (actor.kind === "companion_turn" && actor.companionPrincipal) {
+      const principal = actor.companionPrincipal;
+      if (!this.companionCanUseComputer(principal)) return [];
+      const companionActorId = `companion:${principal.companionId}`;
+      return all.filter(
+        (s) => s.agentId === companionActorId || this.companionWorkspaceVisible(principal, s.workspaceId),
+      );
     }
     return [];
   }
@@ -1541,12 +1544,12 @@ export class ComputerCoordinator {
       if (isAutonomousComputerActor(actor)) {
         if (actor.kind === "agent" && actor.agentPrincipal) {
           this.checkAgentTargetPolicy(target, actor.agentPrincipal, settings, effectiveIsolation, sessionId);
-        } else if (actor.kind === "pet_turn" && actor.petPrincipal) {
-          this.checkPetTargetPolicy(target, actor.petPrincipal, settings, effectiveIsolation, sessionId);
+        } else if (actor.kind === "companion_turn" && actor.companionPrincipal) {
+          this.checkCompanionTargetPolicy(target, actor.companionPrincipal, settings, effectiveIsolation, sessionId);
         }
         const needsVirtualDisplay =
           effectiveIsolation === "virtual_display" ||
-          (actor.kind === "pet_turn" && Boolean(actor.petPrincipal?.computerScope?.virtualDisplayOnly)) ||
+          (actor.kind === "companion_turn" && Boolean(actor.companionPrincipal?.computerScope?.virtualDisplayOnly)) ||
           (effectiveIsolation === "smart" && !target.backgroundCapable && target.kind === "window");
         if (
           needsVirtualDisplay &&
@@ -2261,7 +2264,9 @@ export class ComputerCoordinator {
       // Check pointer hit-test for password field protection
       const settings = this.getSettings();
       const shouldBlockPassword =
-        actor.kind === "pet_turn" ? Boolean(actor.petPrincipal?.computerScope?.blockPasswordFields ?? true) : true;
+        actor.kind === "companion_turn"
+          ? Boolean(actor.companionPrincipal?.computerScope?.blockPasswordFields ?? true)
+          : true;
       if (
         shouldBlockPassword &&
         (body.action.kind === "click" || body.action.kind === "pointer_down" || body.action.kind === "text")
@@ -2358,7 +2363,7 @@ export class ComputerCoordinator {
           "effect" in rpcResult &&
           (rpcResult as { effect?: string }).effect === "confirmed";
 
-        // Autonomous Agent/Pet actions commit durable audits synchronously.
+        // Autonomous Agent/Companion actions commit durable audits synchronously.
         // Interactive human input skips transient high-rate events and batches
         // discrete actions in a 150ms flush window so SQLite never stalls live
         // frame delivery or 60–120Hz input responsiveness.
@@ -2427,10 +2432,10 @@ export class ComputerCoordinator {
         this.resolveIsolationMode(this.getSettings(), actor),
         sessionId,
       );
-    } else if (actor.kind === "pet_turn" && actor.petPrincipal) {
-      this.checkPetTargetPolicy(
+    } else if (actor.kind === "companion_turn" && actor.companionPrincipal) {
+      this.checkCompanionTargetPolicy(
         session.target,
-        actor.petPrincipal,
+        actor.companionPrincipal,
         this.getSettings(),
         this.resolveIsolationMode(this.getSettings(), actor),
         sessionId,
@@ -2672,7 +2677,9 @@ export class ComputerCoordinator {
     if (isAutonomousComputerActor(actor)) {
       this.enforceAgentActionRateAndFence(session, actor);
       const shouldBlockPassword =
-        actor.kind === "pet_turn" ? Boolean(actor.petPrincipal?.computerScope?.blockPasswordFields ?? true) : true;
+        actor.kind === "companion_turn"
+          ? Boolean(actor.companionPrincipal?.computerScope?.blockPasswordFields ?? true)
+          : true;
       if (shouldBlockPassword && this.sensitiveTokensBySession.get(sessionId)?.has(input.token)) {
         await this.handleSensitiveFieldTrigger(session, actor, "Element is a password field (AXSecureTextField)");
       }
@@ -3250,7 +3257,11 @@ export class ComputerCoordinator {
       throw new ComputerError(403, "forbidden", "Device grant lacks computer capability");
     }
     if (isAutonomousComputerActor(actor) && session.agentId !== autonomousComputerActorId(actor)) {
-      throw new ComputerError(403, "forbidden", "Only the owning Agent/Pet or a human operator can cancel a handoff");
+      throw new ComputerError(
+        403,
+        "forbidden",
+        "Only the owning Agent/Companion or a human operator can cancel a handoff",
+      );
     }
     if (!session.handoff) {
       throw new ComputerError(409, "no_handoff", "Session has no active handoff");
@@ -4061,18 +4072,21 @@ export class ComputerCoordinator {
     return !p.readOnly && !this.isDomainFenced(p);
   }
 
-  private petCanUseComputer(p: PetTokenPrincipal | null | undefined): boolean {
-    return Boolean(p && p.role === "main" && !isPetPrincipalReadOnly(p) && p.computerScope);
+  private companionCanUseComputer(p: CompanionTokenPrincipal | null | undefined): boolean {
+    return Boolean(p && p.role === "main" && !isCompanionPrincipalReadOnly(p) && p.computerScope);
   }
 
-  private petWorkspaceVisible(p: PetTokenPrincipal, workspaceId: string | null | undefined): boolean {
+  private companionWorkspaceVisible(p: CompanionTokenPrincipal, workspaceId: string | null | undefined): boolean {
     if (!workspaceId || p.role === "delegate") return false;
     const ws = this.repo.workspace(workspaceId);
     if (!ws) return false;
-    const defaultPolicy = this.repo.petDefaults()?.defaultWorkspacePolicy ?? "readonly_all";
+    const defaultPolicy = this.repo.companionDefaults()?.defaultWorkspacePolicy ?? "readonly_all";
     return (
-      resolvePetWorkspaceAccess(p.workspaceGrants, { workspaceId: ws.id, projectId: ws.projectId }, defaultPolicy) !==
-      "none"
+      resolveCompanionWorkspaceAccess(
+        p.workspaceGrants,
+        { workspaceId: ws.id, projectId: ws.projectId },
+        defaultPolicy,
+      ) !== "none"
     );
   }
 
@@ -4093,11 +4107,11 @@ export class ComputerCoordinator {
         "Computer access is not available in this domain-fenced session",
       );
     }
-    if (actor.kind === "pet_turn" && !this.petCanUseComputer(actor.petPrincipal)) {
+    if (actor.kind === "companion_turn" && !this.companionCanUseComputer(actor.companionPrincipal)) {
       throw new ComputerError(
         403,
-        "pet_scope_forbidden",
-        "Computer access requires a writable Pet Main turn with Computer scope enabled",
+        "companion_scope_forbidden",
+        "Computer access requires a writable Companion Main turn with Computer scope enabled",
       );
     }
   }
@@ -4113,11 +4127,11 @@ export class ComputerCoordinator {
         "Virtual display control is blocked in read-only or fenced mode",
       );
     }
-    if (actor.kind === "pet_turn" && !this.petCanUseComputer(actor.petPrincipal)) {
+    if (actor.kind === "companion_turn" && !this.companionCanUseComputer(actor.companionPrincipal)) {
       throw new ComputerError(
         403,
-        "pet_scope_forbidden",
-        "Virtual display control requires a writable Pet Main turn with Computer scope enabled",
+        "companion_scope_forbidden",
+        "Virtual display control requires a writable Companion Main turn with Computer scope enabled",
       );
     }
   }
@@ -4135,14 +4149,14 @@ export class ComputerCoordinator {
         );
       }
     }
-    if (actor.kind === "pet_turn") {
-      const principal = actor.petPrincipal;
+    if (actor.kind === "companion_turn") {
+      const principal = actor.companionPrincipal;
       const scope = principal?.computerScope ?? null;
-      if (!principal || !scope || !this.petCanUseComputer(principal)) {
+      if (!principal || !scope || !this.companionCanUseComputer(principal)) {
         throw new ComputerError(
           403,
-          "pet_scope_forbidden",
-          "Opening Computer sessions requires a writable Pet Main turn with Computer scope enabled",
+          "companion_scope_forbidden",
+          "Opening Computer sessions requires a writable Companion Main turn with Computer scope enabled",
         );
       }
       if (
@@ -4151,8 +4165,8 @@ export class ComputerCoordinator {
       ) {
         throw new ComputerError(
           403,
-          "pet_scope_forbidden",
-          "Foreground mode is not permitted by this Pet's Computer scope",
+          "companion_scope_forbidden",
+          "Foreground mode is not permitted by this Companion's Computer scope",
         );
       }
     }
@@ -4176,19 +4190,19 @@ export class ComputerCoordinator {
         throw new ComputerError(403, "not_owner", "Agents can only close or modify their own Computer sessions");
       }
     }
-    if (actor.kind === "pet_turn") {
-      const principal = actor.petPrincipal;
-      if (!principal || !this.petCanUseComputer(principal)) {
+    if (actor.kind === "companion_turn") {
+      const principal = actor.companionPrincipal;
+      if (!principal || !this.companionCanUseComputer(principal)) {
         throw new ComputerError(
           403,
-          "pet_scope_forbidden",
-          "Modifying Computer sessions requires a writable Pet Main turn with Computer scope enabled",
+          "companion_scope_forbidden",
+          "Modifying Computer sessions requires a writable Companion Main turn with Computer scope enabled",
         );
       }
-      const petActorId = `pet:${principal.petId}`;
-      const ownsSession = session.agentId === petActorId;
+      const companionActorId = `companion:${principal.companionId}`;
+      const ownsSession = session.agentId === companionActorId;
       if (!ownsSession && session.ownerKind !== "agent") {
-        throw new ComputerError(403, "not_owner", "Pets can only close or modify their own Computer sessions");
+        throw new ComputerError(403, "not_owner", "Companions can only close or modify their own Computer sessions");
       }
     }
   }
@@ -4229,10 +4243,13 @@ export class ComputerCoordinator {
         throw new ComputerError(403, "agent_scope_forbidden", "Session outside Agent scope");
       }
     }
-    if (actor.kind === "pet_turn" && actor.petPrincipal) {
-      const petActorId = `pet:${actor.petPrincipal.petId}`;
-      if (session.agentId !== petActorId && !this.petWorkspaceVisible(actor.petPrincipal, session.workspaceId)) {
-        throw new ComputerError(403, "pet_scope_forbidden", "Session outside Pet scope");
+    if (actor.kind === "companion_turn" && actor.companionPrincipal) {
+      const companionActorId = `companion:${actor.companionPrincipal.companionId}`;
+      if (
+        session.agentId !== companionActorId &&
+        !this.companionWorkspaceVisible(actor.companionPrincipal, session.workspaceId)
+      ) {
+        throw new ComputerError(403, "companion_scope_forbidden", "Session outside Companion scope");
       }
     }
   }
@@ -4249,8 +4266,8 @@ export class ComputerCoordinator {
     if (actor.kind === "agent" && (!actor.agentPrincipal || !this.agentCanAct(actor.agentPrincipal))) {
       throw new ComputerError(403, "agent_scope_forbidden", "Computer control is blocked in read-only or fenced mode");
     }
-    if (actor.kind === "pet_turn" && !this.petCanUseComputer(actor.petPrincipal)) {
-      throw new ComputerError(403, "pet_scope_forbidden", "Computer control is blocked for this Pet turn");
+    if (actor.kind === "companion_turn" && !this.companionCanUseComputer(actor.companionPrincipal)) {
+      throw new ComputerError(403, "companion_scope_forbidden", "Computer control is blocked for this Companion turn");
     }
   }
 
@@ -4266,8 +4283,12 @@ export class ComputerCoordinator {
         "Computer scripting is blocked in read-only or fenced mode",
       );
     }
-    if (actor.kind === "pet_turn" && !this.petCanUseComputer(actor.petPrincipal)) {
-      throw new ComputerError(403, "pet_scope_forbidden", "Computer scripting is blocked for this Pet turn");
+    if (actor.kind === "companion_turn" && !this.companionCanUseComputer(actor.companionPrincipal)) {
+      throw new ComputerError(
+        403,
+        "companion_scope_forbidden",
+        "Computer scripting is blocked for this Companion turn",
+      );
     }
   }
 
@@ -4276,8 +4297,8 @@ export class ComputerCoordinator {
     actor: ComputerActor,
     requested?: ComputerIsolationMode,
   ): ComputerIsolationMode {
-    if (actor.kind === "pet_turn" && actor.petPrincipal?.computerScope) {
-      const scope = actor.petPrincipal.computerScope;
+    if (actor.kind === "companion_turn" && actor.companionPrincipal?.computerScope) {
+      const scope = actor.companionPrincipal.computerScope;
       if (scope.virtualDisplayOnly) return "virtual_display";
       return requested ?? scope.isolationMode ?? settings.isolation.mode;
     }
@@ -4353,18 +4374,26 @@ export class ComputerCoordinator {
     }
   }
 
-  private checkPetTargetPolicy(
+  private checkCompanionTargetPolicy(
     target: ComputerTarget,
-    principal: PetTokenPrincipal,
+    principal: CompanionTokenPrincipal,
     settings: ComputerSettings,
     isolationMode: ComputerIsolationMode,
     sessionId: string,
   ): void {
     const scope = principal.computerScope;
-    if (!scope || !this.petCanUseComputer(principal)) {
-      throw new ComputerError(403, "pet_scope_forbidden", "Computer access is not enabled for this Pet turn");
+    if (!scope || !this.companionCanUseComputer(principal)) {
+      throw new ComputerError(
+        403,
+        "companion_scope_forbidden",
+        "Computer access is not enabled for this Companion turn",
+      );
     }
-    const petActor: ComputerActor = { kind: "pet_turn", actorId: `pet:${principal.petId}`, petPrincipal: principal };
+    const companionActor: ComputerActor = {
+      kind: "companion_turn",
+      actorId: `companion:${principal.companionId}`,
+      companionPrincipal: principal,
+    };
     const baseBlocked = this.getBaseSensitivePatterns(settings);
     const blocked = scope.blockedApps.length > 0 ? new Set([...baseBlocked, ...scope.blockedApps]) : baseBlocked;
     for (const pattern of blocked) {
@@ -4372,7 +4401,7 @@ export class ComputerCoordinator {
         this.repo.write(() =>
           this.writeAudit({
             sessionId,
-            actor: petActor,
+            actor: companionActor,
             eventType: "safety.blocked_app",
             targetId: target.id,
             detail: { appName: target.appName, matchedPattern: pattern },
@@ -4396,7 +4425,7 @@ export class ComputerCoordinator {
         this.repo.write(() =>
           this.writeAudit({
             sessionId,
-            actor: petActor,
+            actor: companionActor,
             eventType: "safety.app_not_allowed",
             targetId: target.id,
             detail: { appName: target.appName, allowedApps: allowedList },
@@ -4406,7 +4435,7 @@ export class ComputerCoordinator {
         throw new ComputerError(
           403,
           "app_not_allowed",
-          `Target application '${target.appName ?? target.label}' is outside this Pet's allowed Computer apps`,
+          `Target application '${target.appName ?? target.label}' is outside this Companion's allowed Computer apps`,
         );
       }
     }
@@ -4418,7 +4447,7 @@ export class ComputerCoordinator {
       this.repo.write(() =>
         this.writeAudit({
           sessionId,
-          actor: petActor,
+          actor: companionActor,
           eventType: "safety.virtual_display_required",
           targetId: target.id,
           detail: { targetKind: target.kind },
@@ -4438,8 +4467,8 @@ export class ComputerCoordinator {
     ) {
       throw new ComputerError(
         403,
-        "pet_scope_forbidden",
-        "Foreground mode is not permitted by this Pet's Computer scope",
+        "companion_scope_forbidden",
+        "Foreground mode is not permitted by this Companion's Computer scope",
       );
     }
   }
@@ -4467,20 +4496,24 @@ export class ComputerCoordinator {
         session.id,
       );
       actorKey = principal.agentId;
-    } else if (actor.kind === "pet_turn" && actor.petPrincipal) {
-      const principal = actor.petPrincipal;
+    } else if (actor.kind === "companion_turn" && actor.companionPrincipal) {
+      const principal = actor.companionPrincipal;
       const scope = principal.computerScope;
-      if (!scope || !this.petCanUseComputer(principal)) {
-        throw new ComputerError(403, "pet_scope_forbidden", "Computer actions are blocked for this Pet turn");
+      if (!scope || !this.companionCanUseComputer(principal)) {
+        throw new ComputerError(
+          403,
+          "companion_scope_forbidden",
+          "Computer actions are blocked for this Companion turn",
+        );
       }
-      this.checkPetTargetPolicy(
+      this.checkCompanionTargetPolicy(
         session.target,
         principal,
         settings,
         this.resolveIsolationMode(settings, actor),
         session.id,
       );
-      actorKey = `pet:${principal.petId}`;
+      actorKey = `companion:${principal.companionId}`;
       limit = Math.min(limit, scope.maxActionsPerMinute);
       requireVirtualDisplay = requireVirtualDisplay || scope.virtualDisplayOnly;
     } else {

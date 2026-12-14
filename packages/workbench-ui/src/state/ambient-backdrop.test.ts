@@ -46,17 +46,17 @@ describe("ambient backdrop storage & mobile floating header routing", () => {
     await expect(saveWorkbenchCustomBackdrop(oversized)).rejects.toThrow(/12 MiB/i);
   });
 
-  it("floats mobile Liquid Glass topbar over scrollable Hub, Conversation, New Agent & Pet views but stays in flow for toolbars/splits", () => {
+  it("floats mobile Liquid Glass topbar over scrollable Hub, Conversation, New Agent & Companion views but stays in flow for toolbars/splits", () => {
     expect(mobileTopBarFloats("hub", "workbench", null, false)).toBe(true);
     expect(mobileTopBarFloats("hub", "create", null, false)).toBe(true);
     expect(mobileTopBarFloats("hub", "more", null, false)).toBe(true);
-    expect(mobileTopBarFloats("hub", "pet", null, false)).toBe(true);
+    expect(mobileTopBarFloats("hub", "companion", null, false)).toBe(true);
     expect(mobileTopBarFloats("hub", "computer", null, false)).toBe(true);
 
     expect(mobileTopBarFloats("detail", "workbench", "agent:a1", false)).toBe(true);
     expect(mobileTopBarFloats("detail", "workbench", "new:1", false)).toBe(true);
-    expect(mobileTopBarFloats("detail", "pet", "pet-talk:p1", false)).toBe(true);
-    expect(mobileTopBarFloats("detail", "pet", "pet-empty:p1", false)).toBe(true);
+    expect(mobileTopBarFloats("detail", "companion", "companion-talk:p1", false)).toBe(true);
+    expect(mobileTopBarFloats("detail", "companion", "companion-empty:p1", false)).toBe(true);
 
     expect(mobileTopBarFloats("detail", "workbench", "agent:a1", true)).toBe(false);
     expect(mobileTopBarFloats("detail", "workbench", "file:ws1:src/a.ts", false)).toBe(false);

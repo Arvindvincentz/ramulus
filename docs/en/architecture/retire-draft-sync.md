@@ -4,7 +4,7 @@
 
 ## Editing and delivery
 
-Unsent Agent, New Agent and Pet text stays in local client storage. Typing, switching tabs and reconnecting make no draft requests. Another device receives no draft preview, badge or notification. Reading positions, recent tabs and preference sync remain separate.
+Unsent Agent, New Agent and Companion text stays in local client storage. Typing, switching tabs and reconnecting make no draft requests. Another device receives no draft preview, badge or notification. Reading positions, recent tabs and preference sync remain separate.
 
 - When closing a New Agent tab, the Workbench saves a local draft for that workspace. If closing the last tab opens a blank replacement, use **+ → Restore saved draft** in the empty composer. Discard is also available there. Ordinary reopening can restore the draft automatically.
 - Adding an attachment can upload it to the workspace Host before sending. The Host can reclaim unbound uploads after 24 hours. If the Host rejects an expired reference, the composer can upload the local original again. Check the files before resending. A preview cannot replace a missing original.

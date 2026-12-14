@@ -234,7 +234,7 @@ function LibraryMobileToolbar({ counts }: { counts: LibrarySectionCounts }) {
             return {
               label: w.name,
               ...(projectName ? { sub: projectName } : {}),
-              icon: (w.role === "home" ? "home" : w.role === "pet" ? "mark" : "work") as IconName,
+              icon: (w.role === "home" ? "home" : w.role === "companion" ? "mark" : "work") as IconName,
               checked: !scope.isGlobal && w.id === scope.workspace?.id,
               run: () => scope.setScope(w.id),
             };

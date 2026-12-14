@@ -75,7 +75,7 @@ flowchart TB
 | **G8** | Severe Windows and Linux desktop parity gaps | `apps/host/src/security/vault.ts` has no Windows DPAPI/Credential Manager (falls back to plaintext hex `vault.key`); `browser.ts` `lsof` returns `[]` on Windows; `shell-env.ts` is a no-op on Windows; `ramulus_managed` and most vendor scripts lack Windows support; Linux `node-pty` lacks prebuilds and permission copy hardcodes macOS | **P0** | Track B |
 | **G9** | Mobile is a web shell without push alerts + fallback bugs | `apps/mobile` has zero `@capacitor/*` plugins installed and no `ios/` or `android/` native projects; **no APNs/FCM background push**; no offline send queue, voice, share extension, or biometrics; `apps/mobile/src/main.ts` `scanQrCode`/`pickMedia` stubs swallow web fallbacks | **P1** | Track C |
 | **G10** | Missing OS-level resident and quick-entry desktop built-ins | No system tray/menu bar, close-to-tray, launch at login, global Quick Entry companion window, Composer screen snap, Desktop `ramulus://` deep links or single-instance lock, Dock badge, file associations, or diagnostics export; main window blanket-denies mic/camera permissions | **P1** | Track B |
-| **G11** | Web/H5 & remote capability cliffs + local-only state | Web cookie sessions hit 403 on accounts/auth/agent software/pairing; `scope.ts` blocks `pet.*`, `project.create`, `schedule.*`, `library.*`, and `worktree.*` on paired devices; open tabs and scroll positions (memory-only) do not sync across devices | **P1** | Track C |
+| **G11** | Web/H5 & remote capability cliffs + local-only state | Web cookie sessions hit 403 on accounts/auth/agent software/pairing; `scope.ts` blocks `companion.*`, `project.create`, `schedule.*`, `library.*`, and `worktree.*` on paired devices; open tabs and scroll positions (memory-only) do not sync across devices | **P1** | Track C |
 | **G12** | No OS execution sandbox or non-Git undo checkpoints | `packages/engine/src/tools.ts` runs unsandboxed host shell commands; non-Git workspaces cannot undo AI file edits (`changes.ts` errors with `not_git_repo`) | **P1** | Track D |
 | **G13** | First-run and conversation ergonomics | Missing edit-and-resend, voice STT/TTS, rich-text copy, thread export (MD/HTML/PDF), and live GenUI / React/JSX artifact preview inside `InlineHtmlCard` | **P1** | Track E |
 | **G14** | Missing global chat search and usage UI | `items` table is not FTS5-indexed; `History` is a disabled stub; `turn_usage` has no aggregate analytics page; no ChatGPT/Claude import or backup | **P1/P2** | Track F |
@@ -142,7 +142,7 @@ Establish `<RAMULUS_HOME>/runtimes/` with a unified `<RAMULUS_HOME>/runtimes/bin
 
 #### B3. OS-level resident and quick-entry desktop built-ins
 1. **System Tray / Menu Bar Residency (`apps/desktop/src/main/tray.ts`):** Adaptive macOS Template Icon & Win/Linux tray icon showing running/attention indicator, quick menu (Quick Entry, Open Window, Pending Approvals, Host Status, Settings, Quit), close-to-tray preference (default on), and Launch at Login (`app.setLoginItemSettings`).
-2. **Global Hotkey Quick Entry Companion (`apps/desktop/src/main/quick-entry.ts`):** Configurable global shortcut (`Option+Space` on macOS, `Alt+Space` on Windows/Linux) summoning a compact Tier-4 frosted floating companion window (`--radius-dialog`) with instant chat, voice dictation, screen snap, quick model/Pet target selector, and 1-click "Continue in main window".
+2. **Global Hotkey Quick Entry Companion (`apps/desktop/src/main/quick-entry.ts`):** Configurable global shortcut (`Option+Space` on macOS, `Alt+Space` on Windows/Linux) summoning a compact Tier-4 frosted floating companion window (`--radius-dialog`) with instant chat, voice dictation, screen snap, quick model/Companion target selector, and 1-click "Continue in main window".
 3. **Instant Screen / Window Capture ("Snap to Composer"):** Add region/window capture triggers in Composer and global shortcuts (backed by `ramulus-computer` / Electron `desktopCapturer`) that attach directly into the active draft.
 4. **Desktop Deep Links, Single-Instance Lock, File Associations & Dock Badge:**
    - Wire `app.requestSingleInstanceLock()`, `setAsDefaultProtocolClient("ramulus")`, macOS `open-url`, Win/Linux `second-instance`, `open-file` (folders open as Workspace; files attach to active draft), and `WorkbenchPlatform.consumePendingDeepLinks`.
@@ -179,7 +179,7 @@ Establish `<RAMULUS_HOME>/runtimes/` with a unified `<RAMULUS_HOME>/runtimes/bin
    - **Biometric App Lock:** Optional Face ID / Touch ID / BiometricPrompt gate protecting remote Host controls.
 
 #### C3. Web/H5 & remote capability parity + cross-device continuity
-1. **Granular Remote Capabilities (`apps/host/src/connections/scope.ts`):** Add explicit opt-in capabilities for `pet`, `plans`, `library`, `projects`, and `worktrees` with clear invitation presets ("My Phone — Full Control", "Monitor Only", "Scoped Project").
+1. **Granular Remote Capabilities (`apps/host/src/connections/scope.ts`):** Add explicit opt-in capabilities for `companion`, `plans`, `library`, `projects`, and `worktrees` with clear invitation presets ("My Phone — Full Control", "Monitor Only", "Scoped Project").
 2. **Web/H5 Safe Step-Up Administration:** Allow loopback or step-up-verified Web/H5 sessions (short-lived step-up code / local operator confirmation) to manage Accounts, Agents, and Pairing without weakening cross-origin CSRF protection.
 3. **Cross-Device State Sync:**
    - Persist `lastReadTurnId` on Host via `agent.markRead` so switching between phone and laptop resumes reading position.
@@ -225,7 +225,7 @@ Establish `<RAMULUS_HOME>/runtimes/` with a unified `<RAMULUS_HOME>/runtimes/bin
 ### Track E: Everyday mental model, conversational ergonomics, and UX polish
 
 #### E1. Streamlined onboarding and Agent creation
-1. **3-step Desktop Onboarding:** Condense 6–7 steps into `Welcome & Connect AI (auto-detected local Ollama/Magpie/CLI, Sign In, or API Key)` → `Look & Pet` → `Start Chatting`, deferring folder/worktree/remote pairing until invoked.
+1. **3-step Desktop Onboarding:** Condense 6–7 steps into `Welcome & Connect AI (auto-detected local Ollama/Magpie/CLI, Sign In, or API Key)` → `Look & Companion` → `Start Chatting`, deferring folder/worktree/remote pairing until invoked.
 2. **New Agent:** The [new conversation page](../../../packages/workbench-ui/src/workbench/NewAgent.tsx) shows Suite, Profile, and Permission controls in every workspace, alongside the workspace target and native session import.
 
 #### E2. Everyday conversational ergonomics and interactive Artifacts
@@ -251,7 +251,7 @@ Establish `<RAMULUS_HOME>/runtimes/` with a unified `<RAMULUS_HOME>/runtimes/bin
 1. **Import & Backup:** Importers for ChatGPT (`conversations.json`) and Claude official exports; encrypted `.ramulus-backup` export/restore in `Settings › Data` with optional WebDAV/local folder backup.
 2. **Usage & Cost Dashboard (`Settings › Usage`):** Aggregate existing `turn_usage` rows into daily/monthly token, cache-savings, and USD charts by Executor, Model, and Project with optional budget alerts.
 3. **Retire All Placeholders & Add Help Surfaces:**
-   - Retire the standalone `Extensions` rail destination, `.mcpb`/`.dxt` desktop bundles, and the separate Connector abstraction — converging curated OAuth MCP servers (GitHub, Notion, Linear, Slack, Figma, Sentry, Google Drive, Google Calendar) directly into `Library › Market` / `Library › MCP` and `Pet › Market`, while keeping `Library › Plugins` for Claude Code / Codex / Pi native plugin bundles; remove dead `tab.context` `LaterPlaceholder`.
+   - Retire the standalone `Extensions` rail destination, `.mcpb`/`.dxt` desktop bundles, and the separate Connector abstraction — converging curated OAuth MCP servers (GitHub, Notion, Linear, Slack, Figma, Sentry, Google Drive, Google Calendar) directly into `Library › Market` / `Library › MCP`, while keeping `Library › Plugins` for Claude Code / Codex / Pi native plugin bundles; remove dead `tab.context` `LaterPlaceholder`.
    - Bind Shortcuts Cheatsheet to both `?` (outside text inputs) and `⌘/`; add About, Changelog, Help Guide, and Export Diagnostics entries.
 4. **Zero Hardcoded Chinese in English Mode:** Migrate ~230+ hardcoded Chinese lines in `workbench-ui` and convert Host/Adapter user-facing strings (default Personal Space names, Market descriptions, local service labels, approval copy) into locale-neutral keys rendered via `@ramulus/i18n`. Add a static check in `pnpm check` preventing regressions outside catalog files.
 
@@ -290,7 +290,7 @@ All six scoping decisions are confirmed by the owner and govern implementation a
 | **D2** | **Managed runtime bundling** | **Bundled inside installers:** Embed core single binaries (`bun`, `uv`/`uvx`, `rg`, plus portable Windows `git`) directly inside the desktop installers for offline zero-wait startup; lazy-download `ffmpeg`, Python packages, and local voice model weights with mirror support. |
 | **D3** | **Default built-in `web_search`** | **Zero-key default enabled:** Ship a zero-API-key default search fallback out of the box, with optional upgrades to Tavily, Brave, Exa, or SearXNG in `Settings › Accounts`. |
 | **D4** | **Offline local STT** | **Local-first, no cloud API dependency:** Combine native OS dictation with a built-in local ASR runtime (`whisper.cpp` / ONNX) and an in-app multi-model download/switch/delete manager offering speed, balanced, high-accuracy, and CN/EN-optimized local model tiers. |
-| **D5** | **`Extensions` rail destination** | **Converged into `Library` (retired):** Remove the top-level `Extensions` (`Plugins`) rail tab, `.mcpb`/`.dxt` desktop bundles, and the separate Connector abstraction; manage all OAuth and stdio MCP servers directly in `Library › Market` / `Library › MCP` and `Pet › Market`, while keeping `Library › Plugins` for Claude Code / Codex / Pi plugin bundles. |
+| **D5** | **`Extensions` rail destination** | **Converged into `Library` (retired):** Remove the top-level `Extensions` (`Plugins`) rail tab, `.mcpb`/`.dxt` desktop bundles, and the separate Connector abstraction; manage all OAuth and stdio MCP servers directly in `Library › Market` / `Library › MCP`, while keeping `Library › Plugins` for Claude Code / Codex / Pi plugin bundles. |
 | **D6** | **Signing, notarization & store push secrets** | **CI secret placeholders:** Wire full signing, Apple notarization, Windows Authenticode, mobile build, and APNs/FCM pipelines with secret placeholders; builds without production secrets emit locally verifiable unsigned artifacts and activate release publishing as soon as credentials are populated. |
 
 ## Open questions

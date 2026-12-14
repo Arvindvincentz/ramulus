@@ -1,21 +1,21 @@
 // Unified cross-surface navigator for `ramulus://` URIs, Native Session IDs, `artifact:` links,
-// and Pet/Orchestration references across Workbench, Pet, History, Spec, Plans, Computer,
+// and Companion/Orchestration references across Workbench, Companion, History, Spec, Plans, Computer,
 // and Settings.
 import type { HostStore } from "@ramulus/client";
 import {
-  isPetFsWorkspaceId,
-  type PetArtifact,
-  type PetMessageRef,
+  type CompanionArtifact,
+  type CompanionMessageRef,
+  companionFsWorkspaceId,
+  companionMessageRefToRamulusUri,
+  isCompanionFsWorkspaceId,
   parseRamulusUri,
-  petFsWorkspaceId,
-  petMessageRefToRamulusUri,
   type RamulusUriTarget,
   unscopeIdentifier,
 } from "@ramulus/core";
+import { resolveCompanionFromList, toCompanionRef } from "../companion/companion-ref.ts";
+import { openCompanionViewTab } from "../companion/keys.ts";
 import { useHistoryUi } from "../destinations/history/store.ts";
 import { useKnowledgeUi } from "../destinations/knowledge/store.ts";
-import { openPetViewTab } from "../pet/keys.ts";
-import { resolvePetFromList, toPetRef } from "../pet/pet-ref.ts";
 import type { OpenBesideOption, ShellApi } from "../shell/api.ts";
 import { agentKey, browserKey, computerKey, diffKey, fileKey, graphKey, termKey } from "../workbench/keys.ts";
 import { requestFileJump } from "../workbench/model/file-sessions.ts";
@@ -44,14 +44,17 @@ export function findDeepLinkAgent(store: HostStore, agentId: string, hostId?: st
   return matches[0];
 }
 
-export function findDeepLinkPet(store: HostStore, petId: string, hostId?: string) {
+export function findDeepLinkCompanion(store: HostStore, companionId: string, hostId?: string) {
   const st = store.getState();
-  const pets = st.allPets ?? st.pets ?? [];
-  const exact = pets.find((p) => p.petId === petId && (!hostId || p.hostId === hostId));
+  const companions = st.allCompanions ?? st.companions ?? [];
+  const exact = companions.find((p) => p.companionId === companionId && (!hostId || p.hostId === hostId));
   if (exact) return exact;
-  const suffix = `~${encodeURIComponent(petId)}`;
-  const matches = pets.filter(
-    (p) => p.petId === petId || p.petId.endsWith(suffix) || unscopeIdentifier(p.petId) === petId,
+  const suffix = `~${encodeURIComponent(companionId)}`;
+  const matches = companions.filter(
+    (p) =>
+      p.companionId === companionId ||
+      p.companionId.endsWith(suffix) ||
+      unscopeIdentifier(p.companionId) === companionId,
   );
   if (matches.length === 0) return undefined;
   if (hostId) {
@@ -90,7 +93,7 @@ function openFileTabDirect(
     endLine?: number | undefined;
     anchor?: string | undefined;
     beside: OpenBesideOption;
-    preferPetStage?: boolean | undefined;
+    preferCompanionStage?: boolean | undefined;
   },
 ): void {
   const parsed = parsePathWithLocation(opts.path);
@@ -104,7 +107,7 @@ function openFileTabDirect(
     requestFileJump(opts.workspaceId, cleanPath, { line, col, endLine, anchor });
   }
   api.openTab(fileKey(opts.workspaceId, cleanPath), {
-    dest: isPetFsWorkspaceId(opts.workspaceId) || opts.preferPetStage ? "pet" : "workbench",
+    dest: isCompanionFsWorkspaceId(opts.workspaceId) || opts.preferCompanionStage ? "companion" : "workbench",
     beside: opts.beside,
   });
 }
@@ -114,8 +117,8 @@ export interface OpenRamulusUriOptions {
   paneId?: string | undefined;
   beside?: OpenBesideOption | undefined;
   activeWorkspaceId?: string | null | undefined;
-  artifacts?: readonly PetArtifact[] | undefined;
-  onPreviewArtifact?: ((artifact: PetArtifact) => void) | undefined;
+  artifacts?: readonly CompanionArtifact[] | undefined;
+  onPreviewArtifact?: ((artifact: CompanionArtifact) => void) | undefined;
 }
 
 /**
@@ -132,8 +135,8 @@ export function openRamulusUri(
 
   const store = opts.store ?? api.host;
   const state = store.getState();
-  const stayInPet = api.ui.getState().dest === "pet";
-  const stageDest = stayInPet ? "pet" : "workbench";
+  const stayInCompanion = api.ui.getState().dest === "companion";
+  const stageDest = stayInCompanion ? "companion" : "workbench";
   const besideOpt: OpenBesideOption =
     opts.beside !== undefined ? opts.beside : opts.paneId ? { paneId: opts.paneId } : true;
 
@@ -170,9 +173,9 @@ export function openRamulusUri(
         api.openTab(agentKey(owner.agent.id), { dest: stageDest, beside: besideOpt });
         return true;
       }
-      if (owner?.kind === "pet") {
-        api.ui.getState().set(() => ({ selectedPetRef: toPetRef(owner.pet) }));
-        openPetViewTab(api, "talk", { petId: owner.pet.petId });
+      if (owner?.kind === "companion") {
+        api.ui.getState().set(() => ({ selectedCompanionRef: toCompanionRef(owner.companion) }));
+        openCompanionViewTab(api, "talk", { companionId: owner.companion.companionId });
         return true;
       }
 
@@ -191,7 +194,7 @@ export function openRamulusUri(
       const targetAgent = state.agents.find((a) => a.workspaceId === targetWsId && !a.archived && !a.parentId);
       if (targetAgent) {
         api.openTab(agentKey(targetAgent.id), { dest: stageDest, beside: besideOpt });
-      } else if (stayInPet) {
+      } else if (stayInCompanion) {
         api.setRtab("workspaces");
         api.setRight(true);
       } else {
@@ -262,27 +265,33 @@ export function openRamulusUri(
       return true;
     }
 
-    case "pet": {
-      const pets = state.allPets ?? state.pets ?? [];
+    case "companion": {
+      const companions = state.allCompanions ?? state.companions ?? [];
       const matched =
-        (target.petId
-          ? pets.find(
+        (target.companionId
+          ? companions.find(
               (p) =>
-                (p.petId === target.petId || p.slug === target.petId || unscopeIdentifier(p.petId) === target.petId) &&
+                (p.companionId === target.companionId ||
+                  p.slug === target.companionId ||
+                  unscopeIdentifier(p.companionId) === target.companionId) &&
                 (!target.hostId || p.hostId === target.hostId),
             )
-          : null) ?? resolvePetFromList(pets, api.ui.getState().selectedPetRef, state.primaryPetId);
+          : null) ??
+        resolveCompanionFromList(companions, api.ui.getState().selectedCompanionRef, state.primaryCompanionId);
       if (matched) {
-        api.ui.getState().set(() => ({ selectedPetRef: toPetRef(matched) }));
-        openPetViewTab(api, "talk", { petId: matched.petId });
+        api.ui.getState().set(() => ({ selectedCompanionRef: toCompanionRef(matched) }));
+        openCompanionViewTab(api, "talk", { companionId: matched.companionId });
       } else {
-        api.go("pet");
+        api.go("companion");
       }
       return true;
     }
 
     case "matter": {
-      openPetViewTab(api, "matters", { matterSlug: target.slugOrId, ...(target.petId ? { petId: target.petId } : {}) });
+      openCompanionViewTab(api, "matters", {
+        matterSlug: target.slugOrId,
+        ...(target.companionId ? { companionId: target.companionId } : {}),
+      });
       return true;
     }
 
@@ -328,7 +337,7 @@ export function openRamulusUri(
         .terminals?.find(
           (x) => x.id === target.terminalId || unscopeIdentifier(x.id) === unscopeIdentifier(target.terminalId),
         );
-      if (tm?.workspaceId && !stayInPet) api.setWs(tm.workspaceId);
+      if (tm?.workspaceId && !stayInCompanion) api.setWs(tm.workspaceId);
       api.openTab(termKey(tm?.id ?? target.terminalId), { dest: stageDest, beside: besideOpt });
       return true;
     }
@@ -339,7 +348,7 @@ export function openRamulusUri(
         .browserSessions?.find(
           (x) => x.id === target.sessionId || unscopeIdentifier(x.id) === unscopeIdentifier(target.sessionId),
         );
-      if (br?.workspaceId && !stayInPet) api.setWs(br.workspaceId);
+      if (br?.workspaceId && !stayInCompanion) api.setWs(br.workspaceId);
       api.openTab(browserKey(br?.id ?? target.sessionId), { dest: stageDest, beside: besideOpt });
       return true;
     }
@@ -357,17 +366,17 @@ export function openRamulusUri(
         opts.onPreviewArtifact(matchedArt);
         return true;
       }
-      // Fallback: check Pet artifact maps across active Pets
-      const allPets = state.allPets ?? state.pets ?? [];
-      for (const pet of allPets) {
-        const list = state.petArtifacts?.[pet.petId] ?? [];
+      // Fallback: check Companion artifact maps across active Companions
+      const allCompanions = state.allCompanions ?? state.companions ?? [];
+      for (const companion of allCompanions) {
+        const list = state.companionArtifacts?.[companion.companionId] ?? [];
         const found = list.find((a) => a.name.toLowerCase() === needle || a.artifactId.toLowerCase() === needle);
         if (found) {
           if (opts.onPreviewArtifact) {
             opts.onPreviewArtifact(found);
           } else {
             openFileTabDirect(api, {
-              workspaceId: petFsWorkspaceId(pet.petId),
+              workspaceId: companionFsWorkspaceId(companion.companionId),
               path: found.sourceRelPath ?? found.name,
               beside: besideOpt,
             });
@@ -392,18 +401,22 @@ export function openRamulusUri(
           ...(target.col !== undefined ? { col: target.col } : {}),
           ...(target.anchor ? { anchor: target.anchor } : {}),
           beside: besideOpt,
-          preferPetStage: stayInPet,
+          preferCompanionStage: stayInCompanion,
         });
       } else {
-        const pets = state.allPets ?? state.pets ?? [];
-        const activePet = resolvePetFromList(pets, api.ui.getState().selectedPetRef, state.primaryPetId);
-        if (activePet) {
+        const companions = state.allCompanions ?? state.companions ?? [];
+        const activeCompanion = resolveCompanionFromList(
+          companions,
+          api.ui.getState().selectedCompanionRef,
+          state.primaryCompanionId,
+        );
+        if (activeCompanion) {
           openFileTabDirect(api, {
-            workspaceId: petFsWorkspaceId(activePet.petId),
+            workspaceId: companionFsWorkspaceId(activeCompanion.companionId),
             path: target.path,
             ...(target.line !== undefined ? { line: target.line } : {}),
             beside: besideOpt,
-            preferPetStage: true,
+            preferCompanionStage: true,
           });
         }
       }
@@ -422,8 +435,8 @@ export function openRamulusUri(
       if (target.agentId) {
         return openRamulusUri(api, { kind: "agent", hostId: target.hostId, agentId: target.agentId }, opts);
       }
-      if (target.petId) {
-        return openRamulusUri(api, { kind: "pet", hostId: target.hostId, petId: target.petId }, opts);
+      if (target.companionId) {
+        return openRamulusUri(api, { kind: "companion", hostId: target.hostId, companionId: target.companionId }, opts);
       }
       api.openSettings("host", target.hostId);
       return true;
@@ -436,13 +449,13 @@ export function openRamulusUri(
   }
 }
 
-/** Dispatches a structured `PetMessageRef` through the unified `ramulus://` router. */
-export function openPetRefUnified(api: ShellApi, ref: PetMessageRef, store: HostStore = api.host): void {
+/** Dispatches a structured `CompanionMessageRef` through the unified `ramulus://` router. */
+export function openCompanionRefUnified(api: ShellApi, ref: CompanionMessageRef, store: HostStore = api.host): void {
   if (ref.kind === "delegation") {
-    api.ui.getState().set((s) => ({ dest: "pet", rtab: { ...s.rtab, pet: "activity" } }));
-    api.go("pet");
+    api.ui.getState().set((s) => ({ dest: "companion", rtab: { ...s.rtab, companion: "activity" } }));
+    api.go("companion");
     api.setRight(true);
     return;
   }
-  openRamulusUri(api, petMessageRefToRamulusUri(ref), { store, beside: true });
+  openRamulusUri(api, companionMessageRefToRamulusUri(ref), { store, beside: true });
 }

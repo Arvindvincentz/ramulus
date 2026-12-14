@@ -136,7 +136,7 @@ pnpm dev
 컴퓨터에서 처음 시작할 때나 나중에 필요에 따라 다음 설정을 확인하세요.
 
 - **화면 테마 및 타이포그래피** — 라이트/다크 모드를 선택하고, 6종의 OKLCH 팔레트(`neutral`, `ramulus`, `paper`, `rose`, `iris`, `slate`)와 읽기 프리셋(`Balanced`, `Modern Studio`, `Editorial Reading`, `Engineering Dense`, `Large Comfort`) 중 하나를 고릅니다.
-- **내비게이션 레일 및 레이아웃** — `54px` 내비게이션 레일 표시 여부와 고정할 목적지(`Workbench`, `Computer`, `History`, `Plans`, `Spec`, `Library`, `Pet`)를 결정합니다.
+- **내비게이션 레일 및 레이아웃** — `54px` 내비게이션 레일 표시 여부와 고정할 목적지(`Workbench`, `Computer`, `History`, `Plans`, `Spec`, `Library`, `Companion`)를 결정합니다.
 - **Agent 탐색** — Ramulus가 설정 파일을 변경하지 않고 `PATH`와 표준 설치 경로에서 지원되는 외부 Agent CLI를 자동으로 탐색합니다.
 - **권한 설정(macOS / Linux)** — Ramulus Computer, 음성 받아쓰기 또는 LAN 검색을 사용할 계획이라면 화면 기록, 손쉬운 사용, 로컬 네트워크, 마이크 권한을 선택적으로 검토합니다.
 

@@ -2,41 +2,41 @@ import type { ReactNode } from "react";
 import { useT } from "../i18n.tsx";
 import { Icon } from "../icons.tsx";
 
-type Mode = "workbench" | "pet";
+type Mode = "workbench" | "companion";
 
 export function WorkbenchModeSwitch({
   mode,
-  petMark,
-  petTip,
+  companionMark,
+  companionTip,
   onSelect,
   onPreload,
 }: {
   mode: Mode | null;
-  petMark: ReactNode;
-  petTip?: string;
+  companionMark: ReactNode;
+  companionTip?: string;
   onSelect: (mode: Mode) => void;
   onPreload?: (mode: Mode) => void;
 }) {
   const t = useT();
   return (
     <fieldset className="wb-mode-switch" data-mode={mode ?? "other"} aria-label={t("shell.switchMode")}>
-      {(["workbench", "pet"] as const).map((item) => {
-        const label = t(item === "workbench" ? "rail.workbench" : "shell.petMode");
+      {(["workbench", "companion"] as const).map((item) => {
+        const label = t(item === "workbench" ? "rail.workbench" : "shell.companionMode");
         return (
           <button
             key={item}
             type="button"
-            data-act={item === "pet" ? "enter-pet-mode" : "return-to-workbench"}
+            data-act={item === "companion" ? "enter-companion-mode" : "return-to-workbench"}
             aria-label={label}
             aria-pressed={mode === item}
-            data-tip={item === "pet" ? petTip : undefined}
+            data-tip={item === "companion" ? companionTip : undefined}
             onPointerEnter={() => onPreload?.(item)}
             onFocus={() => onPreload?.(item)}
             onClick={() => {
               if (mode !== item) onSelect(item);
             }}
           >
-            {item === "workbench" ? <Icon name="panels" cls="sm" /> : petMark}
+            {item === "workbench" ? <Icon name="panels" cls="sm" /> : companionMark}
             <span className="wb-mode-label">{label}</span>
           </button>
         );

@@ -44,7 +44,7 @@ Desktop、Tablet 和 Phone 共享同一套形状语法（[base.css](packages/wor
 | 层级 | 对应界面 | 核心 Token | 材质策略 |
 | --- | --- | --- | --- |
 | **第 1 层 · 窗口框架** | 应用外壳、目的地导航栏、侧边栏、标题栏 | `--glass-chrome`、`--glass-sheen`、`--glass-divider`、`--chrome-glass`、`--chrome-well`、`--chrome-selection`、`--chrome-pill`、`--chrome-card`、`--chrome-accent-pill`、`--chrome-dot-ring` | 标题栏、导航栏、侧边栏和检查器共用一层底色。透明度为 `0%` 时窗框为实色。调高透明度时，底色按 `2t − t²` 缓出，搜索框、选中行和卡片随 `--chrome-glass` 一起变化。[macOS 主窗口](apps/desktop/src/main/index.ts) 使用始终活跃的原生 `sidebar` 毛玻璃，失焦时保持相同质感。滑块拉满时，浅色和深色分别保留 14% 和 24% 的主题底色。 |
-| **第 2 层 · 主阅读舞台** | 主工作区窗格、对话线程、文件编辑器、设置正文及 Pet/History/Plans/Spec/Library 主舞台 | `--stage-tl`、`--stage-tl-curve`、`--stage-opacity`、`--stage-fill`、`--stage-border`、`--stage-shadow`、`--stage-rim`、`--stage-scale`、`--glass-composer` | 主区圆角范围内只绘制一层阅读底色，窗框设为实色时也能独立透出原生毛玻璃或氛围背景。默认（`stageGlass: null`）跟随总透明度的 35%，对齐到 5% 档位。设置 › 外观支持浅色和深色各自覆盖（`0–100%`），预览复用实际底色。macOS 上主区滑块拉满时分别保留 36% 和 46% 的底色。半透明主区切页时立即隐藏旧页面，避免文字重叠。对话边缘使用 `mask-image` 渐隐，输入框保留较浓底色，终端保持实底。桌面和平板可通过头像菜单或设置 › 外观独立缩放主区（`75%–150%`）。 |
+| **第 2 层 · 主阅读舞台** | 主工作区窗格、对话线程、文件编辑器、设置正文及 Companion/History/Plans/Spec/Library 主舞台 | `--stage-tl`、`--stage-tl-curve`、`--stage-opacity`、`--stage-fill`、`--stage-border`、`--stage-shadow`、`--stage-rim`、`--stage-scale`、`--glass-composer` | 主区圆角范围内只绘制一层阅读底色，窗框设为实色时也能独立透出原生毛玻璃或氛围背景。默认（`stageGlass: null`）跟随总透明度的 35%，对齐到 5% 档位。设置 › 外观支持浅色和深色各自覆盖（`0–100%`），预览复用实际底色。macOS 上主区滑块拉满时分别保留 36% 和 46% 的底色。半透明主区切页时立即隐藏旧页面，避免文字重叠。对话边缘使用 `mask-image` 渐隐，输入框保留较浓底色，终端保持实底。桌面和平板可通过头像菜单或设置 › 外观独立缩放主区（`75%–150%`）。 |
 | **第 3 层 · 磨砂滑出抽屉** | 平板/紧凑模式导航抽屉、悬停 Peek 侧边栏、Browser/Computer 侧抽屉 | `--glass-sheet`、`--glass-sheen-sheet`、`--glass-blur-sheet`、`--glass-highlight`、`--overlay-stage-lift` | 使用半透明遮罩，遮罩本身不模糊。抽屉仅在展开时启用背景模糊，拖动时改用实色 `--raised`。主区半透明时，`--overlay-stage-lift` 增加抽屉底色浓度，避免两层文字重叠。 |
 | **第 4 层 · 悬浮玻璃浮层** | 菜单、弹出浮层、轻提示、回底按钮、浏览器/电脑/图谱 HUD、弹窗与向导、设置详情与底部抽屉、移动端顶部胶囊与底部导航 | `--glass-pop`、`--glass-bnav`、`--glass-dialog`、`--glass-sheen-pop`、`--glass-blur`、`--glass-tip-blur`、`--glass-highlight`、`--glass-border`、`--overlay-stage-lift` | 密集表单和弹窗的底色最浓，菜单次之，移动端浮动导航保留更多透色。调整透明度时只改变底色和高光，保持模糊半径稳定。重复列表行、隐藏元素和缩放画布子节点不启用背景模糊。 |
 
@@ -76,7 +76,7 @@ macOS 主窗口使用原生毛玻璃时，第 3、4 层不再叠加 CSS 背景�
 | `--motion-activity` | `1100ms` | 运行态柔和呼吸节拍 |
 | `--ease-standard` / `--ease-theme` / `--ease-expo` / `--ease-spring` | 三次贝塞尔曲线 | 标准落位、舒缓波纹切换、柔缓减速、轻快微弹 |
 
-- **源于真实状态的趣味与温度**：默认 Pet（`Ramulus`）把 Host 与 Agent 的实时状态化作鲜活而克制的陪伴表达，配合温和友好的空状态引导；所有非必要动效在 `prefers-reduced-motion` 下优雅降级。
+- **源于真实状态的趣味与温度**：默认 Companion（`Ramulus`）把 Host 与 Agent 的实时状态化作鲜活而克制的陪伴表达，配合温和友好的空状态引导，并以统一的非流式**三点呼吸等待气泡 → 原地优雅绽放成完整回复气泡**交互（`CompanionStream.tsx` + `companion-stream.css`）呈现所有陪伴消息；所有非必要动效在 `prefers-reduced-motion` 下优雅降级。
 - **守住风格边界，避免漂移**：
   - 不把大圆角与胶囊控件拍扁或拉尖成冷硬的小圆角企业风方框、僵硬表格与尖锐网格。
   - 不退化成干瘪寡淡、毫无温度的灰白后台，也不引入浮夸的营销页套路、刺眼渐变、霓虹发光、突兀装饰字体、无意义徽章堆砌或干扰阅读的持续晃动动画。
@@ -91,7 +91,7 @@ macOS 主窗口使用原生毛玻璃时，第 3、4 层不再叠加 CSS 背景�
 
 | 交互载体 | 共享原语 / 样式 | 适用场景 | 对应生产流程 |
 | --- | --- | --- | --- |
-| **分步引导向导（Guided Wizard）** | `.dlg.wiz` + [Wizard.tsx](packages/workbench-ui/src/ui/Wizard.tsx)（`WizardRail`、`WizardHead`、`WizardStep`、`WizardOptionCard`、`WizardToggleList`、`WizardFacts`、`WizardDone`、`WizardFooter`） | 需要分步做多个关联决策、新手启用、目录注册、设备配对/授权邀请、定时自动化编排等高认知流程，通过拆步降低出错与心理负担。 | Pet 创建向导（`PetCreateWizard.tsx`）、打开文件夹 / 添加工作区（`CreationDialogs.tsx`）、配对远程 Host（`HostConnections.tsx`）、创建设备配对邀请（`HostConnections.tsx`）、新建 / 编辑定时自动化（`plans-editor.tsx`）。 |
+| **分步引导向导（Guided Wizard）** | `.dlg.wiz` + [Wizard.tsx](packages/workbench-ui/src/ui/Wizard.tsx)（`WizardRail`、`WizardHead`、`WizardStep`、`WizardOptionCard`、`WizardToggleList`、`WizardFacts`、`WizardDone`、`WizardFooter`） | 需要分步做多个关联决策、新手启用、目录注册、设备配对/授权邀请、定时自动化编排等高认知流程，通过拆步降低出错与心理负担。 | Companion 创建向导（`CompanionCreateWizard.tsx`）、Companion 触发器与委派向导（`CompanionTriggerWizard.tsx`、`CompanionDelegationWizard.tsx`）、打开文件夹 / 添加工作区（`CreationDialogs.tsx`）、配对远程 Host（`HostConnections.tsx`）、创建设备配对邀请（`HostConnections.tsx`）、新建 / 编辑定时自动化（`plans-editor.tsx`）。 |
 | **聚焦创建 / 可视化选择弹窗** | `.dlg.wiz` + `WizardOptionGroup` / `WizardDone` | 在 2–6 个具体领域对象或工作模式间选择、带格式引导的文件导入，或创建后紧接下一步核心动作的容器对象。 | 新建项目（创建完成后直接引导「添加工作区」，`CreationDialogs.tsx`）、把工作区移到其他项目（项目卡片单选，`CreationDialogs.tsx`）、Library MCP 传输方式与 Hook 触发时机卡片选择（`library.tsx`、`library-hooks.tsx`）、浏览器书签/Cookie 引导式导入（`BrowserDialogs.tsx`）。 |
 | **侧滑详情抽屉（Slide-Over Sheet）** | `.set-sheet` | 在不丢失列表滚动位置、不打断浏览上下文的前提下，深入查看与配置复杂实体的各项属性。 | 设置 › Agents 执行器详情、Host 设备详情。 |
 | **轻量单字段表单弹窗** | [form-dialog.tsx](packages/workbench-ui/src/ui/form-dialog.tsx)（`formDialog`） | 严格限定于 **1–2 个字段的原子编辑**，追求键盘直达与回车即保存的极致效率。 | 重命名项目 / 工作区 / Agent / 终端 / 文件（`actions.tsx`、`Right.tsx`、`FileView.tsx`）、新建文件/文件夹、复制文件、新建浏览器配置（`BrowserDialogs.tsx`）。 |
@@ -117,11 +117,11 @@ macOS 主窗口使用原生毛玻璃时，第 3、4 层不再叠加 CSS 背景�
 
 ## 外壳与目的地
 
-共享 React Workbench（[packages/workbench-ui](packages/workbench-ui)）定义了一套统一外壳：可选的固定 `54px` 宽目的地导航栏（单项 `46px`，可在新手引导、设置、账户菜单与 `⌘K` 中随时开关整条导航栏——隐藏后自动切换为顶部品牌切换菜单与右上角账户按钮——并按需定制其中显示的 Pet、各目的地入口与底部引导按钮）、目的地侧边栏、带标签页的分栏，以及右侧边栏。禁止为了较长文案或新语种加宽导航栏：内置语言应精简导航栏短文案（全称过长时通过 `DestDef.railLabel` 提供短文案，悬停提示、面包屑、命令面板与快捷键仍保留完整名称），未来其他语言或自定义 Pet 名称若仍超出固定宽度，一律由单行省略号截断并通过悬停提示展示全称。
+共享 React Workbench（[packages/workbench-ui](packages/workbench-ui)）定义了一套统一外壳：可选的固定 `54px` 宽目的地导航栏（单项 `46px`，可在新手引导、设置、账户菜单与 `⌘K` 中随时开关整条导航栏——隐藏后自动切换为顶部品牌切换菜单与右上角账户按钮——并按需定制其中显示的 Companion、各目的地入口与底部引导按钮）、目的地侧边栏、带标签页的分栏，以及右侧边栏。禁止为了较长文案或新语种加宽导航栏：内置语言应精简导航栏短文案（全称过长时通过 `DestDef.railLabel` 提供短文案，悬停提示、面包屑、命令面板与快捷键仍保留完整名称），未来其他语言或自定义 Companion 名称若仍超出固定宽度，一律由单行省略号截断并通过悬停提示展示全称。
 
 | 目的地 | 模块 |
 | --- | --- |
-| 伙伴（Pet） | [destinations/pet.tsx](packages/workbench-ui/src/destinations/pet.tsx) |
+| 伙伴（Companion） | [destinations/companion.tsx](packages/workbench-ui/src/destinations/companion.tsx) |
 | 工作台（Workbench） | [workbench/index.tsx](packages/workbench-ui/src/workbench/index.tsx) |
 | 历史（History） | [destinations/history.tsx](packages/workbench-ui/src/destinations/history.tsx) |
 | 计划（Plans） | [destinations/plans.tsx](packages/workbench-ui/src/destinations/plans.tsx) |
@@ -129,7 +129,7 @@ macOS 主窗口使用原生毛玻璃时，第 3、4 层不再叠加 CSS 背景�
 | 能力库（Library） | [destinations/library.tsx](packages/workbench-ui/src/destinations/library.tsx) |
 | 电脑（Computer） | [destinations/computer/index.tsx](packages/workbench-ui/src/destinations/computer/index.tsx) |
 
-默认 Pet 名为 Ramulus，与产品同名。设置页位于 [settings/](packages/workbench-ui/src/settings)，外壳与导航框架位于 [shell/](packages/workbench-ui/src/shell)，共享控件与向导原语位于 [ui/](packages/workbench-ui/src/ui)。
+默认 Companion 名为 Ramulus，与产品同名。Companion 将主对话画布与平铺清晰的 5 标签右侧面板（概览 / 工作区 / 事项与协作 / 私有记忆与监听 / 文件与电脑）、一等公民委派交接卡（`CompanionDelegationCard.tsx`）、Workbench 双向分栏联动以及顶层 Library 能力绑定融为一体。设置页位于 [settings/](packages/workbench-ui/src/settings)，外壳与导航框架位于 [shell/](packages/workbench-ui/src/shell)，共享控件与向导原语位于 [ui/](packages/workbench-ui/src/ui)。
 
 ## 客户端
 

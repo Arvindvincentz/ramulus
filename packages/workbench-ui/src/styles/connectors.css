@@ -180,7 +180,7 @@
   gap: 8px;
   flex: none;
 }
-.conn-pet-scope {
+.conn-companion-scope {
   display: inline-flex;
   align-items: center;
   gap: 6px;
@@ -665,13 +665,13 @@
   gap: 6px;
 }
 
-/* ── Pet Settings Connected Apps & Capabilities Card ── */
-.pet-cap-card-list {
+/* ── Companion Settings Connected Apps & Capabilities Card ── */
+.companion-cap-card-list {
   display: grid;
   gap: 8px;
   margin-top: 8px;
 }
-.pet-cap-row {
+.companion-cap-row {
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -682,43 +682,43 @@
   border: 1px solid var(--border);
   background: var(--raised);
 }
-.pet-cap-row-main {
+.companion-cap-row-main {
   display: flex;
   align-items: center;
   gap: 10px;
   min-width: 0;
   flex: 1 1 180px;
 }
-.pet-cap-row-copy {
+.companion-cap-row-copy {
   display: grid;
   gap: 2px;
   min-width: 0;
 }
-.pet-cap-row-copy > strong {
+.companion-cap-row-copy > strong {
   font-size: var(--text-nav);
   color: var(--text);
   display: inline-flex;
   align-items: center;
   gap: 6px;
 }
-.pet-cap-row-copy > span {
+.companion-cap-row-copy > span {
   font-size: var(--text-caption);
   color: var(--secondary);
 }
-.pet-cap-row-acts {
+.companion-cap-row-acts {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
   gap: 6px;
 }
-.pet-cap-app-chips {
+.companion-cap-app-chips {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
   gap: 5px;
   margin-top: 4px;
 }
-.pet-cap-app-chip {
+.companion-cap-app-chip {
   display: inline-flex;
   align-items: center;
   gap: 5px;

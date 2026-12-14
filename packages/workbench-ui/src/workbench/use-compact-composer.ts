@@ -31,20 +31,20 @@ function milliseconds(value: string) {
 }
 
 function findScrollCompanion(box: HTMLElement) {
-  const stage = box.closest<HTMLElement>(".conv, .pet-talk-stage, .mob-create-stage");
+  const stage = box.closest<HTMLElement>(".conv, .companion-talk-stage, .mob-create-stage");
   if (!stage) return { scrollInner: null, floatingPills: [] as HTMLElement[] };
   const scrollInner = stage.querySelector<HTMLElement>(
-    ":scope > .scroll-stage > .scroll > .col, :scope > .pet-stream-wrap > .pet-stream-scroll > .pet-stream-inner, :scope > .mob-create-scroll > .mob-create-body",
+    ":scope > .scroll-stage > .scroll > .col, :scope > .companion-stream-wrap > .companion-stream-scroll > .companion-stream-inner, :scope > .mob-create-scroll > .mob-create-body",
   );
   const floatingPills = [
     ...stage.querySelectorAll<HTMLElement>(
-      ":scope > .scroll-stage > :is(.jump-dock, .conv-fork-dock, .conv-history-bar), :scope > .pet-stream-wrap > .pet-stream-jump-pill",
+      ":scope > .scroll-stage > :is(.jump-dock, .conv-fork-dock, .conv-history-bar), :scope > .companion-stream-wrap > .companion-stream-jump-pill",
     ),
   ];
   return { scrollInner, floatingPills };
 }
 
-/** Collect all visible siblings sitting above `.composer` inside `.dock-in` (e.g. `.queue-strip`, `.qdock`, `.goal-dock`, `.outbox-bar`, `.pet-composer-notices`). */
+/** Collect all visible siblings sitting above `.composer` inside `.dock-in` (e.g. `.queue-strip`, `.qdock`, `.goal-dock`, `.outbox-bar`, `.companion-composer-notices`). */
 function findDockAboveSiblings(composer: HTMLElement): HTMLElement[] {
   const parent = composer.parentElement;
   if (!parent || !parent.classList.contains("dock-in")) return [];
@@ -121,7 +121,7 @@ function measureShape(box: HTMLElement) {
 export interface UseCompactComposerOptions {
   /** Keep the composer in compact capsule mode across all container dimensions whenever `enabled` is true. */
   alwaysCompact?: boolean | undefined;
-  /** Reset expansion back to the resting capsule whenever this key changes (e.g. switching Pets). */
+  /** Reset expansion back to the resting capsule whenever this key changes (e.g. switching Companions). */
   resetKey?: string | undefined;
 }
 
@@ -367,7 +367,7 @@ export function useCompactComposer(enabled: boolean, options?: UseCompactCompose
     // Reserve empty space immediately so the keyboard sees only the gap
     // left beneath a short thread. Keep the rest of the change out of flow
     // on `.dock` (when present) so siblings above `.composer` inside `.dock-in`
-    // (`.queue-strip`, `.qdock`, `.goal-dock`, `.outbox-bar`, `.pet-composer-notices`)
+    // (`.queue-strip`, `.qdock`, `.goal-dock`, `.outbox-bar`, `.companion-composer-notices`)
     // never get overlapped or teleported, while `.scroll`'s scrollTop stays unclamped
     // until the rim arrives.
     const rest = expanded ? (previousRest ?? from) : to;
@@ -533,7 +533,7 @@ export function useCompactComposer(enabled: boolean, options?: UseCompactCompose
     }
 
     // 1. Glide every sibling above `.composer` inside `.dock-in` (`.queue-strip`, `.qdock`, `.goal-dock`,
-    //    `.outbox-bar`, `.auto-resume-bar`, `.pet-composer-notices`) in 1:1 physical lockstep with the rim.
+    //    `.outbox-bar`, `.auto-resume-bar`, `.companion-composer-notices`) in 1:1 physical lockstep with the rim.
     if (dockAbove.length > 0 && travelCss >= 1) {
       const aboveFrames = along([tangent], (open) => ({
         translate: `0 ${(travelCss * (1 - open)).toFixed(2)}px`,
@@ -573,7 +573,7 @@ export function useCompactComposer(enabled: boolean, options?: UseCompactCompose
     }
 
     // 3. Glide ALL bottom-anchored floating stage pills (`.jump-dock`, `.conv-fork-dock`, `.conv-history-bar`,
-    //    `.pet-stream-jump-pill`) in 1:1 lockstep with the composer rim across long, partial, and short threads.
+    //    `.companion-stream-jump-pill`) in 1:1 lockstep with the composer rim across long, partial, and short threads.
     if (floatingPills.length > 0 && travelCss >= 1) {
       const pillFrames = along([tangent], (open) => ({
         translate: `0 ${(layoutPreShift - travelCss * open).toFixed(2)}px`,

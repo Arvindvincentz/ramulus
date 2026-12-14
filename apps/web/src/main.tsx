@@ -31,11 +31,11 @@ const webUpdates =
     : null;
 
 interface WebLaunchIntent {
-  shortcut?: "new" | "pet" | "attention" | "install";
+  shortcut?: "new" | "companion" | "attention" | "install";
   shareText?: string;
   hostId?: string;
   agentId?: string;
-  petId?: string;
+  companionId?: string;
 }
 
 function consumeWebLaunchIntent(): WebLaunchIntent | null {
@@ -44,7 +44,7 @@ function consumeWebLaunchIntent(): WebLaunchIntent | null {
     const params = new URLSearchParams(location.search);
     const rawShortcut = params.get("shortcut")?.trim().toLowerCase() ?? "";
     const shortcut =
-      rawShortcut === "new" || rawShortcut === "pet" || rawShortcut === "attention" || rawShortcut === "install"
+      rawShortcut === "new" || rawShortcut === "companion" || rawShortcut === "attention" || rawShortcut === "install"
         ? rawShortcut
         : undefined;
     const shareParts = [params.get("share_title"), params.get("share_text"), params.get("share_url")]
@@ -53,8 +53,8 @@ function consumeWebLaunchIntent(): WebLaunchIntent | null {
     const shareText = shareParts.length > 0 ? shareParts.join("\n") : undefined;
     const hostId = (params.get("host") || params.get("hostId") || "").trim() || undefined;
     const agentId = (params.get("agent") || params.get("agentId") || "").trim() || undefined;
-    const petId = (params.get("pet") || params.get("petId") || "").trim() || undefined;
-    if (!shortcut && !shareText && !hostId && !agentId && !petId) return null;
+    const companionId = (params.get("companion") || params.get("companionId") || "").trim() || undefined;
+    if (!shortcut && !shareText && !hostId && !agentId && !companionId) return null;
     for (const key of [
       "shortcut",
       "share_title",
@@ -64,8 +64,8 @@ function consumeWebLaunchIntent(): WebLaunchIntent | null {
       "hostId",
       "agent",
       "agentId",
-      "pet",
-      "petId",
+      "companion",
+      "companionId",
     ]) {
       params.delete(key);
     }
@@ -77,7 +77,7 @@ function consumeWebLaunchIntent(): WebLaunchIntent | null {
       ...(shareText ? { shareText } : {}),
       ...(hostId ? { hostId } : {}),
       ...(agentId ? { agentId } : {}),
-      ...(petId ? { petId } : {}),
+      ...(companionId ? { companionId } : {}),
     };
   } catch {
     return null;

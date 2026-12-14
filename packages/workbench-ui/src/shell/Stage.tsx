@@ -250,14 +250,13 @@ const MAX_KEEP_ALIVE_BROWSERS = 3;
 const KEEP_ALIVE_PREFIXES = [
   "agent:",
   "new:",
-  "pet-talk:",
-  "pet-matters:",
-  "pet-triggers:",
-  "pet-memory:",
-  "pet-market:",
-  "pet-settings:",
-  "pet-studio:",
-  "pet-turn:",
+  "companion-talk:",
+  "companion-matters:",
+  "companion-triggers:",
+  "companion-memory:",
+  "companion-settings:",
+  "companion-studio:",
+  "companion-turn:",
   "file:",
   "diff:",
   "wtdiff:",
@@ -413,10 +412,10 @@ export const Stage = memo(function Stage({
     ? scope.slice("workbench@".length) === "-"
       ? null
       : scope.slice("workbench@".length)
-    : scope.startsWith("pet@")
-      ? scope.slice("pet@".length) === "-"
+    : scope.startsWith("companion@")
+      ? scope.slice("companion@".length) === "-"
         ? null
-        : scope.slice("pet@".length)
+        : scope.slice("companion@".length)
       : ws;
   const group: Group = stored ?? createGroup(dest.tabs?.seed(api.host.getState(), scopeWs) ?? []);
   const mobile = tier === "mobile";

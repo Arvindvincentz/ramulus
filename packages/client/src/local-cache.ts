@@ -2,18 +2,18 @@
 // Strictly scoped by (hostId, dataEpoch, grantId) so credential revocation or epoch changes purge atomically.
 import {
   CachedHostTree,
-  type HostPetDefaults,
-  HostPetDefaults as HostPetDefaultsSchema,
+  type CompanionMatter,
+  CompanionMatter as CompanionMatterSchema,
+  type CompanionMemoryOverview,
+  CompanionMemoryOverview as CompanionMemoryOverviewSchema,
+  type CompanionPublicMessage,
+  CompanionPublicMessage as CompanionPublicMessageSchema,
+  type CompanionSummary,
+  CompanionSummary as CompanionSummarySchema,
+  type HostCompanionDefaults,
+  HostCompanionDefaults as HostCompanionDefaultsSchema,
   Item,
   isTailscaleIpv4Hostname,
-  type PetMatter,
-  PetMatter as PetMatterSchema,
-  type PetMemoryEntry,
-  PetMemoryEntry as PetMemoryEntrySchema,
-  type PetPublicMessage,
-  PetPublicMessage as PetPublicMessageSchema,
-  type PetSummary,
-  PetSummary as PetSummarySchema,
   type Receipt,
   Receipt as ReceiptSchema,
   type RouteKind,
@@ -112,15 +112,15 @@ interface KnowledgeMemEntry {
   lastAccess: number;
 }
 
-export const PetOutboxStatus = z.enum(["queued_offline", "sending", "accepted", "unconfirmed", "rejected"]);
-export type PetOutboxStatus = z.infer<typeof PetOutboxStatus>;
+export const CompanionOutboxStatus = z.enum(["queued_offline", "sending", "accepted", "unconfirmed", "rejected"]);
+export type CompanionOutboxStatus = z.infer<typeof CompanionOutboxStatus>;
 
-export const PetOutboxItem = z.object({
+export const CompanionOutboxItem = z.object({
   commandId: z.string().min(8),
-  petId: z.string(),
-  commandType: z.enum(["pet.send", "pet.choice.answer"]).default("pet.send"),
+  companionId: z.string(),
+  commandType: z.enum(["companion.send", "companion.choice.answer"]).default("companion.send"),
   payload: z.record(z.string(), z.unknown()),
-  status: PetOutboxStatus,
+  status: CompanionOutboxStatus,
   createdAt: z.number().int(),
   updatedAt: z.number().int(),
   attemptCount: z.number().int().nonnegative().default(0),
@@ -130,29 +130,29 @@ export const PetOutboxItem = z.object({
   reconciledAt: z.number().int().nullable().default(null),
   canExplicitRetry: z.boolean().default(false),
 });
-export type PetOutboxItem = z.infer<typeof PetOutboxItem>;
+export type CompanionOutboxItem = z.infer<typeof CompanionOutboxItem>;
 
-export const PetLocalDraft = z.object({
-  petId: z.string(),
+export const CompanionLocalDraft = z.object({
+  companionId: z.string(),
   text: z.string().max(100_000),
   matterId: z.string().nullable().default(null),
   mode: z.enum(["queue", "steer"]).default("queue"),
   updatedAt: z.number().int(),
 });
-export type PetLocalDraft = z.infer<typeof PetLocalDraft>;
+export type CompanionLocalDraft = z.infer<typeof CompanionLocalDraft>;
 
-export interface CachedPetSummariesRecord {
+export interface CachedCompanionSummariesRecord {
   scope: string;
-  pets: PetSummary[];
-  primaryPetId: string | null;
-  petDefaults: HostPetDefaults | null;
+  companions: CompanionSummary[];
+  primaryCompanionId: string | null;
+  companionDefaults: HostCompanionDefaults | null;
   cachedAt: number;
 }
 
-export interface CachedPetMessagesRecord {
+export interface CachedCompanionMessagesRecord {
   scope: string;
-  petId: string;
-  messages: PetPublicMessage[];
+  companionId: string;
+  messages: CompanionPublicMessage[];
   hasMore: boolean;
   oldestSeq: number | null;
   newestSeq: number | null;
@@ -160,45 +160,45 @@ export interface CachedPetMessagesRecord {
   cachedAt: number;
 }
 
-export interface CachedPetMattersRecord {
+export interface CachedCompanionMattersRecord {
   scope: string;
-  petId: string;
-  matters: PetMatter[];
+  companionId: string;
+  matters: CompanionMatter[];
   cachedAt: number;
 }
 
-export interface CachedPetHotMemoryRecord {
+export interface CachedCompanionHotMemoryRecord {
   scope: string;
-  petId: string;
+  companionId: string;
   markdown: string;
-  entries: PetMemoryEntry[];
+  overview: CompanionMemoryOverview | null;
   updatedAt: number;
   cachedAt: number;
 }
 
-export type PetCacheBroadcastEvent =
+export type CompanionCacheBroadcastEvent =
   | { kind: "summaries"; scopeKey: string }
-  | { kind: "messages"; scopeKey: string; petId: string }
-  | { kind: "matters"; scopeKey: string; petId: string }
-  | { kind: "memory"; scopeKey: string; petId: string }
-  | { kind: "draft"; scopeKey: string; petId: string; draft: PetLocalDraft | null }
-  | { kind: "outbox"; scopeKey: string; commandId: string; item: PetOutboxItem | null };
+  | { kind: "messages"; scopeKey: string; companionId: string }
+  | { kind: "matters"; scopeKey: string; companionId: string }
+  | { kind: "memory"; scopeKey: string; companionId: string }
+  | { kind: "draft"; scopeKey: string; companionId: string; draft: CompanionLocalDraft | null }
+  | { kind: "outbox"; scopeKey: string; commandId: string; item: CompanionOutboxItem | null };
 
-const CachedPetSummariesSchema = z.object({
+const CachedCompanionSummariesSchema = z.object({
   key: z.string().optional(),
   scope: z.string(),
-  pets: z.array(PetSummarySchema),
-  primaryPetId: z.string().nullable(),
-  petDefaults: HostPetDefaultsSchema.nullable(),
+  companions: z.array(CompanionSummarySchema),
+  primaryCompanionId: z.string().nullable(),
+  companionDefaults: HostCompanionDefaultsSchema.nullable(),
   cachedAt: z.number().int(),
   lastAccess: z.number().optional(),
 });
 
-const CachedPetMessagesSchema = z.object({
+const CachedCompanionMessagesSchema = z.object({
   key: z.string().optional(),
   scope: z.string(),
-  petId: z.string(),
-  messages: z.array(PetPublicMessageSchema),
+  companionId: z.string(),
+  messages: z.array(CompanionPublicMessageSchema),
   hasMore: z.boolean(),
   oldestSeq: z.number().int().nullable(),
   newestSeq: z.number().int().nullable(),
@@ -207,41 +207,41 @@ const CachedPetMessagesSchema = z.object({
   lastAccess: z.number().optional(),
 });
 
-const CachedPetMattersSchema = z.object({
+const CachedCompanionMattersSchema = z.object({
   key: z.string().optional(),
   scope: z.string(),
-  petId: z.string(),
-  matters: z.array(PetMatterSchema),
+  companionId: z.string(),
+  matters: z.array(CompanionMatterSchema),
   cachedAt: z.number().int(),
   lastAccess: z.number().optional(),
 });
 
-const CachedPetHotMemorySchema = z.object({
+const CachedCompanionHotMemorySchema = z.object({
   key: z.string().optional(),
   scope: z.string(),
-  petId: z.string(),
+  companionId: z.string(),
   markdown: z.string(),
-  entries: z.array(PetMemoryEntrySchema),
+  overview: CompanionMemoryOverviewSchema.nullable().default(null),
   updatedAt: z.number().int(),
   cachedAt: z.number().int(),
   lastAccess: z.number().optional(),
 });
 
-const CachedPetDraftRecordSchema = z.object({
+const CachedCompanionDraftRecordSchema = z.object({
   key: z.string().optional(),
   scope: z.string(),
-  petId: z.string(),
-  draft: PetLocalDraft,
+  companionId: z.string(),
+  draft: CompanionLocalDraft,
   cachedAt: z.number().int(),
   lastAccess: z.number().optional(),
 });
 
-const CachedPetOutboxRecordSchema = z.object({
+const CachedCompanionOutboxRecordSchema = z.object({
   key: z.string().optional(),
   scope: z.string(),
-  petId: z.string(),
+  companionId: z.string(),
   commandId: z.string(),
-  item: PetOutboxItem,
+  item: CompanionOutboxItem,
   lastAccess: z.number().optional(),
 });
 
@@ -249,20 +249,20 @@ const CONV_DB_NAME = "ramulus-conv-v1";
 const MEDIA_DB_NAME = "ramulus-media-v2";
 const TREE_DB_NAME = "ramulus-tree-v1";
 const KNOWLEDGE_DB_NAME = "ramulus-knowledge-v1";
-const PET_DB_NAME = "ramulus-pet-v1";
-const PET_STORE_SUMMARIES = "summaries";
-const PET_STORE_MESSAGES = "messages";
-const PET_STORE_MATTERS = "matters";
-const PET_STORE_MEMORY = "memory";
-const PET_STORE_DRAFTS = "drafts";
-const PET_STORE_OUTBOX = "outbox";
-const PET_ALL_STORES = [
-  PET_STORE_SUMMARIES,
-  PET_STORE_MESSAGES,
-  PET_STORE_MATTERS,
-  PET_STORE_MEMORY,
-  PET_STORE_DRAFTS,
-  PET_STORE_OUTBOX,
+const COMPANION_DB_NAME = "ramulus-companion-v1";
+const COMPANION_STORE_SUMMARIES = "summaries";
+const COMPANION_STORE_MESSAGES = "messages";
+const COMPANION_STORE_MATTERS = "matters";
+const COMPANION_STORE_MEMORY = "memory";
+const COMPANION_STORE_DRAFTS = "drafts";
+const COMPANION_STORE_OUTBOX = "outbox";
+const COMPANION_ALL_STORES = [
+  COMPANION_STORE_SUMMARIES,
+  COMPANION_STORE_MESSAGES,
+  COMPANION_STORE_MATTERS,
+  COMPANION_STORE_MEMORY,
+  COMPANION_STORE_DRAFTS,
+  COMPANION_STORE_OUTBOX,
 ] as const;
 const MAX_CACHED_CONVERSATIONS = 12;
 const MAX_RAM_CACHED_CONVERSATIONS = 8;
@@ -270,12 +270,12 @@ const MAX_CONV_RECORD_BYTES = 2 * 1024 * 1024;
 const MAX_CACHED_TREES = 32;
 const MAX_CACHED_KNOWLEDGE = 64;
 const MAX_KNOWLEDGE_MEM_BYTES = 16 * 1024 * 1024;
-const MAX_CACHED_PET_MESSAGES = 100;
-const MAX_CACHED_PET_RECORDS = 64;
+const MAX_CACHED_COMPANION_MESSAGES = 100;
+const MAX_CACHED_COMPANION_RECORDS = 64;
 const MAX_CONV_AGE_MS = 7 * 24 * 60 * 60_000;
 const MAX_TREE_AGE_MS = 24 * 60 * 60_000;
 const MAX_KNOWLEDGE_AGE_MS = 7 * 24 * 60 * 60_000;
-const MAX_PET_AGE_MS = 7 * 24 * 60 * 60_000;
+const MAX_COMPANION_AGE_MS = 7 * 24 * 60 * 60_000;
 const MEDIA_TOTAL_KEY = "total"; // Cache entry keys always include the scope delimiter.
 const MEDIA_MEM_CAP_BYTES = 24 * 1024 * 1024;
 const DEFAULT_MEDIA_BUDGET_BYTES = 48 * 1024 * 1024;
@@ -365,29 +365,38 @@ export interface ClientCacheStorage {
   peekKnowledge?<T>(scope: CacheScope, key: string): T | null;
   getKnowledge?<T>(scope: CacheScope, key: string): Promise<T | null>;
   putKnowledge?(scope: CacheScope, key: string, data: unknown): Promise<void>;
-  /** Pet v2.0 (`ramulus-pet-v1`) scoped offline cache & outbox methods. */
-  peekPetSummaries?(scope: CacheScope): CachedPetSummariesRecord | null;
-  getPetSummaries?(scope: CacheScope): Promise<CachedPetSummariesRecord | null>;
-  putPetSummaries?(scope: CacheScope, record: Omit<CachedPetSummariesRecord, "scope" | "cachedAt">): Promise<void>;
-  peekPetMessages?(scope: CacheScope, petId: string): CachedPetMessagesRecord | null;
-  getPetMessages?(scope: CacheScope, petId: string): Promise<CachedPetMessagesRecord | null>;
-  putPetMessages?(scope: CacheScope, record: Omit<CachedPetMessagesRecord, "scope" | "cachedAt">): Promise<void>;
-  peekPetMatters?(scope: CacheScope, petId: string): CachedPetMattersRecord | null;
-  getPetMatters?(scope: CacheScope, petId: string): Promise<CachedPetMattersRecord | null>;
-  putPetMatters?(scope: CacheScope, petId: string, matters: readonly PetMatter[]): Promise<void>;
-  peekPetHotMemory?(scope: CacheScope, petId: string): CachedPetHotMemoryRecord | null;
-  getPetHotMemory?(scope: CacheScope, petId: string): Promise<CachedPetHotMemoryRecord | null>;
-  putPetHotMemory?(scope: CacheScope, record: Omit<CachedPetHotMemoryRecord, "scope" | "cachedAt">): Promise<void>;
-  peekPetDraft?(scope: CacheScope, petId: string): PetLocalDraft | null;
-  getPetDraft?(scope: CacheScope, petId: string): Promise<PetLocalDraft | null>;
-  putPetDraft?(scope: CacheScope, draft: PetLocalDraft): Promise<void>;
-  deletePetDraft?(scope: CacheScope, petId: string): Promise<void>;
-  peekPetOutbox?(scope: CacheScope, petId?: string): PetOutboxItem[];
-  getPetOutbox?(scope: CacheScope, petId?: string): Promise<PetOutboxItem[]>;
-  getPetOutboxItem?(scope: CacheScope, commandId: string): Promise<PetOutboxItem | null>;
-  putPetOutboxItem?(scope: CacheScope, item: PetOutboxItem): Promise<void>;
-  deletePetOutboxItem?(scope: CacheScope, commandId: string): Promise<void>;
-  onPetCacheUpdated?(listener: (event: PetCacheBroadcastEvent) => void): () => void;
+  /** Companion v2.0 (`ramulus-companion-v1`) scoped offline cache & outbox methods. */
+  peekCompanionSummaries?(scope: CacheScope): CachedCompanionSummariesRecord | null;
+  getCompanionSummaries?(scope: CacheScope): Promise<CachedCompanionSummariesRecord | null>;
+  putCompanionSummaries?(
+    scope: CacheScope,
+    record: Omit<CachedCompanionSummariesRecord, "scope" | "cachedAt">,
+  ): Promise<void>;
+  peekCompanionMessages?(scope: CacheScope, companionId: string): CachedCompanionMessagesRecord | null;
+  getCompanionMessages?(scope: CacheScope, companionId: string): Promise<CachedCompanionMessagesRecord | null>;
+  putCompanionMessages?(
+    scope: CacheScope,
+    record: Omit<CachedCompanionMessagesRecord, "scope" | "cachedAt">,
+  ): Promise<void>;
+  peekCompanionMatters?(scope: CacheScope, companionId: string): CachedCompanionMattersRecord | null;
+  getCompanionMatters?(scope: CacheScope, companionId: string): Promise<CachedCompanionMattersRecord | null>;
+  putCompanionMatters?(scope: CacheScope, companionId: string, matters: readonly CompanionMatter[]): Promise<void>;
+  peekCompanionHotMemory?(scope: CacheScope, companionId: string): CachedCompanionHotMemoryRecord | null;
+  getCompanionHotMemory?(scope: CacheScope, companionId: string): Promise<CachedCompanionHotMemoryRecord | null>;
+  putCompanionHotMemory?(
+    scope: CacheScope,
+    record: Omit<CachedCompanionHotMemoryRecord, "scope" | "cachedAt">,
+  ): Promise<void>;
+  peekCompanionDraft?(scope: CacheScope, companionId: string): CompanionLocalDraft | null;
+  getCompanionDraft?(scope: CacheScope, companionId: string): Promise<CompanionLocalDraft | null>;
+  putCompanionDraft?(scope: CacheScope, draft: CompanionLocalDraft): Promise<void>;
+  deleteCompanionDraft?(scope: CacheScope, companionId: string): Promise<void>;
+  peekCompanionOutbox?(scope: CacheScope, companionId?: string): CompanionOutboxItem[];
+  getCompanionOutbox?(scope: CacheScope, companionId?: string): Promise<CompanionOutboxItem[]>;
+  getCompanionOutboxItem?(scope: CacheScope, commandId: string): Promise<CompanionOutboxItem | null>;
+  putCompanionOutboxItem?(scope: CacheScope, item: CompanionOutboxItem): Promise<void>;
+  deleteCompanionOutboxItem?(scope: CacheScope, commandId: string): Promise<void>;
+  onCompanionCacheUpdated?(listener: (event: CompanionCacheBroadcastEvent) => void): () => void;
   purgeScope(scope: CacheScope): Promise<void>;
   purgeAll(): Promise<void>;
   /** Asynchronously evicts persisted/in-memory records whose scope key is not in `keepScopeKeys`. */
@@ -433,30 +442,44 @@ export function createClientCacheStorage(options?: { disableIdb?: boolean }): Cl
   const mediaMem = new Map<string, MediaMemEntry>();
   const treeMem = new Map<string, TreeMemEntry>();
   const knowledgeMem = new Map<string, KnowledgeMemEntry>();
-  const petSummariesMem = new Map<string, CachedPetSummariesRecord & { key: string; lastAccess: number }>();
-  const petMessagesMem = new Map<string, CachedPetMessagesRecord & { key: string; lastAccess: number }>();
-  const petMattersMem = new Map<string, CachedPetMattersRecord & { key: string; lastAccess: number }>();
-  const petMemoryMem = new Map<string, CachedPetHotMemoryRecord & { key: string; lastAccess: number }>();
-  const petDraftsMem = new Map<
+  const companionSummariesMem = new Map<string, CachedCompanionSummariesRecord & { key: string; lastAccess: number }>();
+  const companionMessagesMem = new Map<string, CachedCompanionMessagesRecord & { key: string; lastAccess: number }>();
+  const companionMattersMem = new Map<string, CachedCompanionMattersRecord & { key: string; lastAccess: number }>();
+  const companionMemoryMem = new Map<string, CachedCompanionHotMemoryRecord & { key: string; lastAccess: number }>();
+  const companionDraftsMem = new Map<
     string,
-    { key: string; scope: string; petId: string; draft: PetLocalDraft; cachedAt: number; lastAccess: number }
+    {
+      key: string;
+      scope: string;
+      companionId: string;
+      draft: CompanionLocalDraft;
+      cachedAt: number;
+      lastAccess: number;
+    }
   >();
-  const petOutboxMem = new Map<
+  const companionOutboxMem = new Map<
     string,
-    { key: string; scope: string; petId: string; commandId: string; item: PetOutboxItem; lastAccess: number }
+    {
+      key: string;
+      scope: string;
+      companionId: string;
+      commandId: string;
+      item: CompanionOutboxItem;
+      lastAccess: number;
+    }
   >();
   let mediaMemBytes = 0;
   let convDbPromise: Promise<IDBDatabase | null> | null = null;
   let mediaDbPromise: Promise<IDBDatabase | null> | null = null;
   let treeDbPromise: Promise<IDBDatabase | null> | null = null;
   let knowledgeDbPromise: Promise<IDBDatabase | null> | null = null;
-  let petDbPromise: Promise<IDBDatabase | null> | null = null;
+  let companionDbPromise: Promise<IDBDatabase | null> | null = null;
   const purgeListeners = new Set<(scopeKey: string) => void>();
   let readGeneration = 0;
-  const petUpdateListeners = new Set<(event: PetCacheBroadcastEvent) => void>();
+  const companionUpdateListeners = new Set<(event: CompanionCacheBroadcastEvent) => void>();
 
-  function emitPetUpdate(ev: PetCacheBroadcastEvent) {
-    for (const l of petUpdateListeners) l(ev);
+  function emitCompanionUpdate(ev: CompanionCacheBroadcastEvent) {
+    for (const l of companionUpdateListeners) l(ev);
   }
 
   let channel: BroadcastChannel | null = null;
@@ -464,7 +487,7 @@ export function createClientCacheStorage(options?: { disableIdb?: boolean }): Cl
     try {
       channel = new BroadcastChannel(BROADCAST_CHANNEL);
       channel.onmessage = (ev) => {
-        const msg = ev.data as { type?: string; scopeKey?: string; event?: PetCacheBroadcastEvent } | null;
+        const msg = ev.data as { type?: string; scopeKey?: string; event?: CompanionCacheBroadcastEvent } | null;
         if (msg?.type === "purge-scope" && typeof msg.scopeKey === "string") {
           readGeneration++;
           dropMemScope(msg.scopeKey);
@@ -476,55 +499,55 @@ export function createClientCacheStorage(options?: { disableIdb?: boolean }): Cl
           pendingMediaWrites.clear();
           treeMem.clear();
           knowledgeMem.clear();
-          petSummariesMem.clear();
-          petMessagesMem.clear();
-          petMattersMem.clear();
-          petMemoryMem.clear();
-          petDraftsMem.clear();
-          petOutboxMem.clear();
+          companionSummariesMem.clear();
+          companionMessagesMem.clear();
+          companionMattersMem.clear();
+          companionMemoryMem.clear();
+          companionDraftsMem.clear();
+          companionOutboxMem.clear();
           mediaMemBytes = 0;
           for (const l of purgeListeners) l("*");
-        } else if (msg?.type === "pet-sync" && msg.event) {
+        } else if (msg?.type === "companion-sync" && msg.event) {
           const pev = msg.event;
           const now = Date.now();
           if (pev.kind === "draft") {
-            const fullKey = `${pev.scopeKey}|${pev.petId}`;
+            const fullKey = `${pev.scopeKey}|${pev.companionId}`;
             if (pev.draft) {
-              petDraftsMem.set(fullKey, {
+              companionDraftsMem.set(fullKey, {
                 key: fullKey,
                 scope: pev.scopeKey,
-                petId: pev.petId,
+                companionId: pev.companionId,
                 draft: pev.draft,
                 cachedAt: now,
                 lastAccess: now,
               });
             } else {
-              petDraftsMem.delete(fullKey);
+              companionDraftsMem.delete(fullKey);
             }
           } else if (pev.kind === "outbox") {
             const fullKey = `${pev.scopeKey}|${pev.commandId}`;
             if (pev.item) {
-              petOutboxMem.set(fullKey, {
+              companionOutboxMem.set(fullKey, {
                 key: fullKey,
                 scope: pev.scopeKey,
-                petId: pev.item.petId,
+                companionId: pev.item.companionId,
                 commandId: pev.commandId,
                 item: pev.item,
                 lastAccess: now,
               });
             } else {
-              petOutboxMem.delete(fullKey);
+              companionOutboxMem.delete(fullKey);
             }
           } else if (pev.kind === "summaries") {
-            petSummariesMem.delete(pev.scopeKey);
+            companionSummariesMem.delete(pev.scopeKey);
           } else if (pev.kind === "messages") {
-            petMessagesMem.delete(`${pev.scopeKey}|${pev.petId}`);
+            companionMessagesMem.delete(`${pev.scopeKey}|${pev.companionId}`);
           } else if (pev.kind === "matters") {
-            petMattersMem.delete(`${pev.scopeKey}|${pev.petId}`);
+            companionMattersMem.delete(`${pev.scopeKey}|${pev.companionId}`);
           } else if (pev.kind === "memory") {
-            petMemoryMem.delete(`${pev.scopeKey}|${pev.petId}`);
+            companionMemoryMem.delete(`${pev.scopeKey}|${pev.companionId}`);
           }
-          emitPetUpdate(pev);
+          emitCompanionUpdate(pev);
         }
       };
     } catch {
@@ -659,16 +682,16 @@ export function createClientCacheStorage(options?: { disableIdb?: boolean }): Cl
     return knowledgeDbPromise;
   }
 
-  function getPetDb(): Promise<IDBDatabase | null> {
+  function getCompanionDb(): Promise<IDBDatabase | null> {
     if (!useIdb) return Promise.resolve(null);
-    if (!petDbPromise) {
+    if (!companionDbPromise) {
       const reset = () => {
-        petDbPromise = null;
+        companionDbPromise = null;
       };
       const p = openIdb(
-        PET_DB_NAME,
+        COMPANION_DB_NAME,
         (db) => {
-          for (const storeName of PET_ALL_STORES) {
+          for (const storeName of COMPANION_ALL_STORES) {
             if (!db.objectStoreNames.contains(storeName)) {
               const store = db.createObjectStore(storeName, { keyPath: "key" });
               store.createIndex("scope", "scope", { unique: false });
@@ -678,12 +701,12 @@ export function createClientCacheStorage(options?: { disableIdb?: boolean }): Cl
         },
         reset,
       ).then((db) => {
-        if (!db && petDbPromise === p) petDbPromise = null;
+        if (!db && companionDbPromise === p) companionDbPromise = null;
         return db;
       });
-      petDbPromise = p;
+      companionDbPromise = p;
     }
-    return petDbPromise;
+    return companionDbPromise;
   }
 
   // Read and update the total in the same readwrite transaction as the blobs, including across tabs.
@@ -751,12 +774,12 @@ export function createClientCacheStorage(options?: { disableIdb?: boolean }): Cl
     }
     for (const [k, v] of treeMem) if (v.scope === scopeKey) treeMem.delete(k);
     for (const [k, v] of knowledgeMem) if (v.scope === scopeKey) knowledgeMem.delete(k);
-    for (const [k, v] of petSummariesMem) if (v.scope === scopeKey) petSummariesMem.delete(k);
-    for (const [k, v] of petMessagesMem) if (v.scope === scopeKey) petMessagesMem.delete(k);
-    for (const [k, v] of petMattersMem) if (v.scope === scopeKey) petMattersMem.delete(k);
-    for (const [k, v] of petMemoryMem) if (v.scope === scopeKey) petMemoryMem.delete(k);
-    for (const [k, v] of petDraftsMem) if (v.scope === scopeKey) petDraftsMem.delete(k);
-    for (const [k, v] of petOutboxMem) if (v.scope === scopeKey) petOutboxMem.delete(k);
+    for (const [k, v] of companionSummariesMem) if (v.scope === scopeKey) companionSummariesMem.delete(k);
+    for (const [k, v] of companionMessagesMem) if (v.scope === scopeKey) companionMessagesMem.delete(k);
+    for (const [k, v] of companionMattersMem) if (v.scope === scopeKey) companionMattersMem.delete(k);
+    for (const [k, v] of companionMemoryMem) if (v.scope === scopeKey) companionMemoryMem.delete(k);
+    for (const [k, v] of companionDraftsMem) if (v.scope === scopeKey) companionDraftsMem.delete(k);
+    for (const [k, v] of companionOutboxMem) if (v.scope === scopeKey) companionOutboxMem.delete(k);
     for (const [k, v] of mediaMem) {
       if (v.scope === scopeKey) {
         mediaMem.delete(k);
@@ -765,10 +788,10 @@ export function createClientCacheStorage(options?: { disableIdb?: boolean }): Cl
     }
   }
 
-  function trimPetMap<T extends { lastAccess: number }>(map: Map<string, T>) {
-    if (map.size <= MAX_CACHED_PET_RECORDS) return;
+  function trimCompanionMap<T extends { lastAccess: number }>(map: Map<string, T>) {
+    if (map.size <= MAX_CACHED_COMPANION_RECORDS) return;
     const sorted = [...map.entries()].sort((a, b) => a[1].lastAccess - b[1].lastAccess);
-    for (const [k] of sorted.slice(0, map.size - MAX_CACHED_PET_RECORDS)) map.delete(k);
+    for (const [k] of sorted.slice(0, map.size - MAX_CACHED_COMPANION_RECORDS)) map.delete(k);
   }
 
   async function trimIdbStoreByLastAccess(store: IDBObjectStore, keepKey: string, maxRecords: number): Promise<void> {
@@ -860,10 +883,10 @@ export function createClientCacheStorage(options?: { disableIdb?: boolean }): Cl
     };
   }
 
-  function broadcastPetSync(event: PetCacheBroadcastEvent) {
-    emitPetUpdate(event);
+  function broadcastCompanionSync(event: CompanionCacheBroadcastEvent) {
+    emitCompanionUpdate(event);
     try {
-      channel?.postMessage({ type: "pet-sync", event });
+      channel?.postMessage({ type: "companion-sync", event });
     } catch {
       /* ignore */
     }
@@ -1502,133 +1525,133 @@ export function createClientCacheStorage(options?: { disableIdb?: boolean }): Cl
       }
     },
 
-    peekPetSummaries(scope) {
+    peekCompanionSummaries(scope) {
       const scopeKey = cacheScopeKey(scope);
-      const mem = petSummariesMem.get(scopeKey);
+      const mem = companionSummariesMem.get(scopeKey);
       if (!mem) return null;
       const now = Date.now();
-      if (now - mem.cachedAt > MAX_PET_AGE_MS) {
-        petSummariesMem.delete(scopeKey);
+      if (now - mem.cachedAt > MAX_COMPANION_AGE_MS) {
+        companionSummariesMem.delete(scopeKey);
         return null;
       }
       mem.lastAccess = now;
       return mem;
     },
 
-    async getPetSummaries(scope) {
+    async getCompanionSummaries(scope) {
       const scopeKey = cacheScopeKey(scope);
       const now = Date.now();
-      const mem = petSummariesMem.get(scopeKey);
+      const mem = companionSummariesMem.get(scopeKey);
       if (mem) {
-        if (now - mem.cachedAt > MAX_PET_AGE_MS) {
-          petSummariesMem.delete(scopeKey);
-          const db = await getPetDb();
-          if (db) deleteKeyBestEffort(db, PET_STORE_SUMMARIES, scopeKey);
+        if (now - mem.cachedAt > MAX_COMPANION_AGE_MS) {
+          companionSummariesMem.delete(scopeKey);
+          const db = await getCompanionDb();
+          if (db) deleteKeyBestEffort(db, COMPANION_STORE_SUMMARIES, scopeKey);
           return null;
         }
         mem.lastAccess = now;
         return mem;
       }
-      const db = await getPetDb();
+      const db = await getCompanionDb();
       if (!db) return null;
       try {
-        const tx = db.transaction(PET_STORE_SUMMARIES, "readonly");
-        const raw = await idbReq(tx.objectStore(PET_STORE_SUMMARIES).get(scopeKey));
+        const tx = db.transaction(COMPANION_STORE_SUMMARIES, "readonly");
+        const raw = await idbReq(tx.objectStore(COMPANION_STORE_SUMMARIES).get(scopeKey));
         if (!raw) return null;
-        const parsed = CachedPetSummariesSchema.safeParse(raw);
-        if (!parsed.success || now - parsed.data.cachedAt > MAX_PET_AGE_MS) {
-          deleteKeyBestEffort(db, PET_STORE_SUMMARIES, scopeKey);
+        const parsed = CachedCompanionSummariesSchema.safeParse(raw);
+        if (!parsed.success || now - parsed.data.cachedAt > MAX_COMPANION_AGE_MS) {
+          deleteKeyBestEffort(db, COMPANION_STORE_SUMMARIES, scopeKey);
           return null;
         }
         const entry = {
           scope: parsed.data.scope,
-          pets: parsed.data.pets,
-          primaryPetId: parsed.data.primaryPetId,
-          petDefaults: parsed.data.petDefaults,
+          companions: parsed.data.companions,
+          primaryCompanionId: parsed.data.primaryCompanionId,
+          companionDefaults: parsed.data.companionDefaults,
           cachedAt: parsed.data.cachedAt,
           key: scopeKey,
           lastAccess: now,
         };
-        petSummariesMem.set(scopeKey, entry);
-        trimPetMap(petSummariesMem);
+        companionSummariesMem.set(scopeKey, entry);
+        trimCompanionMap(companionSummariesMem);
         return entry;
       } catch {
         return null;
       }
     },
 
-    async putPetSummaries(scope, record) {
+    async putCompanionSummaries(scope, record) {
       const scopeKey = cacheScopeKey(scope);
       const now = Date.now();
       const full = {
         scope: scopeKey,
-        pets: [...record.pets],
-        primaryPetId: record.primaryPetId,
-        petDefaults: record.petDefaults,
+        companions: [...record.companions],
+        primaryCompanionId: record.primaryCompanionId,
+        companionDefaults: record.companionDefaults,
         cachedAt: now,
         key: scopeKey,
         lastAccess: now,
       };
-      petSummariesMem.set(scopeKey, full);
-      trimPetMap(petSummariesMem);
-      broadcastPetSync({ kind: "summaries", scopeKey });
-      const db = await getPetDb();
+      companionSummariesMem.set(scopeKey, full);
+      trimCompanionMap(companionSummariesMem);
+      broadcastCompanionSync({ kind: "summaries", scopeKey });
+      const db = await getCompanionDb();
       if (!db) return;
       try {
-        const tx = db.transaction(PET_STORE_SUMMARIES, "readwrite");
-        const store = tx.objectStore(PET_STORE_SUMMARIES);
+        const tx = db.transaction(COMPANION_STORE_SUMMARIES, "readwrite");
+        const store = tx.objectStore(COMPANION_STORE_SUMMARIES);
         store.put(full);
-        await trimIdbStoreByLastAccess(store, scopeKey, MAX_CACHED_PET_RECORDS);
+        await trimIdbStoreByLastAccess(store, scopeKey, MAX_CACHED_COMPANION_RECORDS);
         await idbTxDone(tx);
       } catch {
         /* QuotaExceededError: memory cache remains valid */
       }
     },
 
-    peekPetMessages(scope, petId) {
+    peekCompanionMessages(scope, companionId) {
       const scopeKey = cacheScopeKey(scope);
-      const fullKey = `${scopeKey}|${petId}`;
-      const mem = petMessagesMem.get(fullKey);
+      const fullKey = `${scopeKey}|${companionId}`;
+      const mem = companionMessagesMem.get(fullKey);
       if (!mem) return null;
       const now = Date.now();
-      if (now - mem.cachedAt > MAX_PET_AGE_MS) {
-        petMessagesMem.delete(fullKey);
+      if (now - mem.cachedAt > MAX_COMPANION_AGE_MS) {
+        companionMessagesMem.delete(fullKey);
         return null;
       }
       mem.lastAccess = now;
       return mem;
     },
 
-    async getPetMessages(scope, petId) {
+    async getCompanionMessages(scope, companionId) {
       const scopeKey = cacheScopeKey(scope);
-      const fullKey = `${scopeKey}|${petId}`;
+      const fullKey = `${scopeKey}|${companionId}`;
       const now = Date.now();
-      const mem = petMessagesMem.get(fullKey);
+      const mem = companionMessagesMem.get(fullKey);
       if (mem) {
-        if (now - mem.cachedAt > MAX_PET_AGE_MS) {
-          petMessagesMem.delete(fullKey);
-          const db = await getPetDb();
-          if (db) deleteKeyBestEffort(db, PET_STORE_MESSAGES, fullKey);
+        if (now - mem.cachedAt > MAX_COMPANION_AGE_MS) {
+          companionMessagesMem.delete(fullKey);
+          const db = await getCompanionDb();
+          if (db) deleteKeyBestEffort(db, COMPANION_STORE_MESSAGES, fullKey);
           return null;
         }
         mem.lastAccess = now;
         return mem;
       }
-      const db = await getPetDb();
+      const db = await getCompanionDb();
       if (!db) return null;
       try {
-        const tx = db.transaction(PET_STORE_MESSAGES, "readonly");
-        const raw = await idbReq(tx.objectStore(PET_STORE_MESSAGES).get(fullKey));
+        const tx = db.transaction(COMPANION_STORE_MESSAGES, "readonly");
+        const raw = await idbReq(tx.objectStore(COMPANION_STORE_MESSAGES).get(fullKey));
         if (!raw) return null;
-        const parsed = CachedPetMessagesSchema.safeParse(raw);
-        if (!parsed.success || parsed.data.scope !== scopeKey || now - parsed.data.cachedAt > MAX_PET_AGE_MS) {
-          deleteKeyBestEffort(db, PET_STORE_MESSAGES, fullKey);
+        const parsed = CachedCompanionMessagesSchema.safeParse(raw);
+        if (!parsed.success || parsed.data.scope !== scopeKey || now - parsed.data.cachedAt > MAX_COMPANION_AGE_MS) {
+          deleteKeyBestEffort(db, COMPANION_STORE_MESSAGES, fullKey);
           return null;
         }
         const entry = {
           scope: parsed.data.scope,
-          petId: parsed.data.petId,
-          messages: parsed.data.messages.slice(-MAX_CACHED_PET_MESSAGES),
+          companionId: parsed.data.companionId,
+          messages: parsed.data.messages.slice(-MAX_CACHED_COMPANION_MESSAGES),
           hasMore: parsed.data.hasMore,
           oldestSeq: parsed.data.oldestSeq,
           newestSeq: parsed.data.newestSeq,
@@ -1636,24 +1659,24 @@ export function createClientCacheStorage(options?: { disableIdb?: boolean }): Cl
           key: fullKey,
           lastAccess: now,
         };
-        petMessagesMem.set(fullKey, entry);
-        trimPetMap(petMessagesMem);
+        companionMessagesMem.set(fullKey, entry);
+        trimCompanionMap(companionMessagesMem);
         return entry;
       } catch {
         return null;
       }
     },
 
-    async putPetMessages(scope, record) {
+    async putCompanionMessages(scope, record) {
       const scopeKey = cacheScopeKey(scope);
-      const fullKey = `${scopeKey}|${record.petId}`;
+      const fullKey = `${scopeKey}|${record.companionId}`;
       const now = Date.now();
       const sorted = [...record.messages].sort((a, b) => a.seq - b.seq);
-      const truncated = sorted.length > MAX_CACHED_PET_MESSAGES;
-      const capped = truncated ? sorted.slice(-MAX_CACHED_PET_MESSAGES) : sorted;
+      const truncated = sorted.length > MAX_CACHED_COMPANION_MESSAGES;
+      const capped = truncated ? sorted.slice(-MAX_CACHED_COMPANION_MESSAGES) : sorted;
       const full = {
         scope: scopeKey,
-        petId: record.petId,
+        companionId: record.companionId,
         messages: capped,
         hasMore: truncated ? true : record.hasMore,
         oldestSeq: capped[0]?.seq ?? record.oldestSeq,
@@ -1662,14 +1685,14 @@ export function createClientCacheStorage(options?: { disableIdb?: boolean }): Cl
         key: fullKey,
         lastAccess: now,
       };
-      petMessagesMem.set(fullKey, full);
-      trimPetMap(petMessagesMem);
-      broadcastPetSync({ kind: "messages", scopeKey, petId: record.petId });
-      const db = await getPetDb();
+      companionMessagesMem.set(fullKey, full);
+      trimCompanionMap(companionMessagesMem);
+      broadcastCompanionSync({ kind: "messages", scopeKey, companionId: record.companionId });
+      const db = await getCompanionDb();
       if (!db) return;
       try {
-        const tx = db.transaction(PET_STORE_MESSAGES, "readwrite");
-        const store = tx.objectStore(PET_STORE_MESSAGES);
+        const tx = db.transaction(COMPANION_STORE_MESSAGES, "readwrite");
+        const store = tx.objectStore(COMPANION_STORE_MESSAGES);
         store.put(full);
         await new Promise<void>((resolve, reject) => {
           let kept = 0;
@@ -1681,7 +1704,7 @@ export function createClientCacheStorage(options?: { disableIdb?: boolean }): Cl
               return;
             }
             kept++;
-            if (kept > MAX_CACHED_PET_RECORDS && cursor.primaryKey !== fullKey) {
+            if (kept > MAX_CACHED_COMPANION_RECORDS && cursor.primaryKey !== fullKey) {
               store.delete(cursor.primaryKey);
             }
             cursor.continue();
@@ -1694,303 +1717,302 @@ export function createClientCacheStorage(options?: { disableIdb?: boolean }): Cl
       }
     },
 
-    peekPetMatters(scope, petId) {
+    peekCompanionMatters(scope, companionId) {
       const scopeKey = cacheScopeKey(scope);
-      const fullKey = `${scopeKey}|${petId}`;
-      const mem = petMattersMem.get(fullKey);
+      const fullKey = `${scopeKey}|${companionId}`;
+      const mem = companionMattersMem.get(fullKey);
       if (!mem) return null;
       const now = Date.now();
-      if (now - mem.cachedAt > MAX_PET_AGE_MS) {
-        petMattersMem.delete(fullKey);
+      if (now - mem.cachedAt > MAX_COMPANION_AGE_MS) {
+        companionMattersMem.delete(fullKey);
         return null;
       }
       mem.lastAccess = now;
       return mem;
     },
 
-    async getPetMatters(scope, petId) {
+    async getCompanionMatters(scope, companionId) {
       const scopeKey = cacheScopeKey(scope);
-      const fullKey = `${scopeKey}|${petId}`;
+      const fullKey = `${scopeKey}|${companionId}`;
       const now = Date.now();
-      const mem = petMattersMem.get(fullKey);
+      const mem = companionMattersMem.get(fullKey);
       if (mem) {
-        if (now - mem.cachedAt > MAX_PET_AGE_MS) {
-          petMattersMem.delete(fullKey);
-          const db = await getPetDb();
-          if (db) deleteKeyBestEffort(db, PET_STORE_MATTERS, fullKey);
+        if (now - mem.cachedAt > MAX_COMPANION_AGE_MS) {
+          companionMattersMem.delete(fullKey);
+          const db = await getCompanionDb();
+          if (db) deleteKeyBestEffort(db, COMPANION_STORE_MATTERS, fullKey);
           return null;
         }
         mem.lastAccess = now;
         return mem;
       }
-      const db = await getPetDb();
+      const db = await getCompanionDb();
       if (!db) return null;
       try {
-        const tx = db.transaction(PET_STORE_MATTERS, "readonly");
-        const raw = await idbReq(tx.objectStore(PET_STORE_MATTERS).get(fullKey));
+        const tx = db.transaction(COMPANION_STORE_MATTERS, "readonly");
+        const raw = await idbReq(tx.objectStore(COMPANION_STORE_MATTERS).get(fullKey));
         if (!raw) return null;
-        const parsed = CachedPetMattersSchema.safeParse(raw);
-        if (!parsed.success || parsed.data.scope !== scopeKey || now - parsed.data.cachedAt > MAX_PET_AGE_MS) {
-          deleteKeyBestEffort(db, PET_STORE_MATTERS, fullKey);
+        const parsed = CachedCompanionMattersSchema.safeParse(raw);
+        if (!parsed.success || parsed.data.scope !== scopeKey || now - parsed.data.cachedAt > MAX_COMPANION_AGE_MS) {
+          deleteKeyBestEffort(db, COMPANION_STORE_MATTERS, fullKey);
           return null;
         }
         const entry = {
           scope: parsed.data.scope,
-          petId: parsed.data.petId,
+          companionId: parsed.data.companionId,
           matters: parsed.data.matters,
           cachedAt: parsed.data.cachedAt,
           key: fullKey,
           lastAccess: now,
         };
-        petMattersMem.set(fullKey, entry);
-        trimPetMap(petMattersMem);
+        companionMattersMem.set(fullKey, entry);
+        trimCompanionMap(companionMattersMem);
         return entry;
       } catch {
         return null;
       }
     },
 
-    async putPetMatters(scope, petId, matters) {
+    async putCompanionMatters(scope, companionId, matters) {
       const scopeKey = cacheScopeKey(scope);
-      const fullKey = `${scopeKey}|${petId}`;
+      const fullKey = `${scopeKey}|${companionId}`;
       const now = Date.now();
       const activeMatters = matters.filter((m) => m.status === "active" || m.status === "blocked");
       const full = {
         scope: scopeKey,
-        petId,
+        companionId,
         matters: activeMatters,
         cachedAt: now,
         key: fullKey,
         lastAccess: now,
       };
-      petMattersMem.set(fullKey, full);
-      trimPetMap(petMattersMem);
-      broadcastPetSync({ kind: "matters", scopeKey, petId });
-      const db = await getPetDb();
+      companionMattersMem.set(fullKey, full);
+      trimCompanionMap(companionMattersMem);
+      broadcastCompanionSync({ kind: "matters", scopeKey, companionId });
+      const db = await getCompanionDb();
       if (!db) return;
       try {
-        const tx = db.transaction(PET_STORE_MATTERS, "readwrite");
-        const store = tx.objectStore(PET_STORE_MATTERS);
+        const tx = db.transaction(COMPANION_STORE_MATTERS, "readwrite");
+        const store = tx.objectStore(COMPANION_STORE_MATTERS);
         store.put(full);
-        await trimIdbStoreByLastAccess(store, fullKey, MAX_CACHED_PET_RECORDS);
+        await trimIdbStoreByLastAccess(store, fullKey, MAX_CACHED_COMPANION_RECORDS);
         await idbTxDone(tx);
       } catch {
         /* QuotaExceededError */
       }
     },
 
-    peekPetHotMemory(scope, petId) {
+    peekCompanionHotMemory(scope, companionId) {
       const scopeKey = cacheScopeKey(scope);
-      const fullKey = `${scopeKey}|${petId}`;
-      const mem = petMemoryMem.get(fullKey);
+      const fullKey = `${scopeKey}|${companionId}`;
+      const mem = companionMemoryMem.get(fullKey);
       if (!mem) return null;
       const now = Date.now();
-      if (now - mem.cachedAt > MAX_PET_AGE_MS) {
-        petMemoryMem.delete(fullKey);
+      if (now - mem.cachedAt > MAX_COMPANION_AGE_MS) {
+        companionMemoryMem.delete(fullKey);
         return null;
       }
       mem.lastAccess = now;
       return mem;
     },
 
-    async getPetHotMemory(scope, petId) {
+    async getCompanionHotMemory(scope, companionId) {
       const scopeKey = cacheScopeKey(scope);
-      const fullKey = `${scopeKey}|${petId}`;
+      const fullKey = `${scopeKey}|${companionId}`;
       const now = Date.now();
-      const mem = petMemoryMem.get(fullKey);
+      const mem = companionMemoryMem.get(fullKey);
       if (mem) {
-        if (now - mem.cachedAt > MAX_PET_AGE_MS) {
-          petMemoryMem.delete(fullKey);
-          const db = await getPetDb();
-          if (db) deleteKeyBestEffort(db, PET_STORE_MEMORY, fullKey);
+        if (now - mem.cachedAt > MAX_COMPANION_AGE_MS) {
+          companionMemoryMem.delete(fullKey);
+          const db = await getCompanionDb();
+          if (db) deleteKeyBestEffort(db, COMPANION_STORE_MEMORY, fullKey);
           return null;
         }
         mem.lastAccess = now;
         return mem;
       }
-      const db = await getPetDb();
+      const db = await getCompanionDb();
       if (!db) return null;
       try {
-        const tx = db.transaction(PET_STORE_MEMORY, "readonly");
-        const raw = await idbReq(tx.objectStore(PET_STORE_MEMORY).get(fullKey));
+        const tx = db.transaction(COMPANION_STORE_MEMORY, "readonly");
+        const raw = await idbReq(tx.objectStore(COMPANION_STORE_MEMORY).get(fullKey));
         if (!raw) return null;
-        const parsed = CachedPetHotMemorySchema.safeParse(raw);
-        if (!parsed.success || parsed.data.scope !== scopeKey || now - parsed.data.cachedAt > MAX_PET_AGE_MS) {
-          deleteKeyBestEffort(db, PET_STORE_MEMORY, fullKey);
+        const parsed = CachedCompanionHotMemorySchema.safeParse(raw);
+        if (!parsed.success || parsed.data.scope !== scopeKey || now - parsed.data.cachedAt > MAX_COMPANION_AGE_MS) {
+          deleteKeyBestEffort(db, COMPANION_STORE_MEMORY, fullKey);
           return null;
         }
         const entry = {
           scope: parsed.data.scope,
-          petId: parsed.data.petId,
+          companionId: parsed.data.companionId,
           markdown: parsed.data.markdown,
-          entries: parsed.data.entries,
+          overview: parsed.data.overview ?? null,
           updatedAt: parsed.data.updatedAt,
           cachedAt: parsed.data.cachedAt,
           key: fullKey,
           lastAccess: now,
         };
-        petMemoryMem.set(fullKey, entry);
-        trimPetMap(petMemoryMem);
+        companionMemoryMem.set(fullKey, entry);
+        trimCompanionMap(companionMemoryMem);
         return entry;
       } catch {
         return null;
       }
     },
 
-    async putPetHotMemory(scope, record) {
+    async putCompanionHotMemory(scope, record) {
       const scopeKey = cacheScopeKey(scope);
-      const fullKey = `${scopeKey}|${record.petId}`;
+      const fullKey = `${scopeKey}|${record.companionId}`;
       const now = Date.now();
-      const hotEntries = record.entries.filter((e) => e.tier === "hot");
       const full = {
         scope: scopeKey,
-        petId: record.petId,
+        companionId: record.companionId,
         markdown: record.markdown,
-        entries: hotEntries.length > 0 ? hotEntries : [...record.entries],
+        overview: record.overview ?? null,
         updatedAt: record.updatedAt,
         cachedAt: now,
         key: fullKey,
         lastAccess: now,
       };
-      petMemoryMem.set(fullKey, full);
-      trimPetMap(petMemoryMem);
-      broadcastPetSync({ kind: "memory", scopeKey, petId: record.petId });
-      const db = await getPetDb();
+      companionMemoryMem.set(fullKey, full);
+      trimCompanionMap(companionMemoryMem);
+      broadcastCompanionSync({ kind: "memory", scopeKey, companionId: record.companionId });
+      const db = await getCompanionDb();
       if (!db) return;
       try {
-        const tx = db.transaction(PET_STORE_MEMORY, "readwrite");
-        const store = tx.objectStore(PET_STORE_MEMORY);
+        const tx = db.transaction(COMPANION_STORE_MEMORY, "readwrite");
+        const store = tx.objectStore(COMPANION_STORE_MEMORY);
         store.put(full);
-        await trimIdbStoreByLastAccess(store, fullKey, MAX_CACHED_PET_RECORDS);
+        await trimIdbStoreByLastAccess(store, fullKey, MAX_CACHED_COMPANION_RECORDS);
         await idbTxDone(tx);
       } catch {
         /* QuotaExceededError */
       }
     },
 
-    peekPetDraft(scope, petId) {
+    peekCompanionDraft(scope, companionId) {
       const scopeKey = cacheScopeKey(scope);
-      const fullKey = `${scopeKey}|${petId}`;
-      const mem = petDraftsMem.get(fullKey);
+      const fullKey = `${scopeKey}|${companionId}`;
+      const mem = companionDraftsMem.get(fullKey);
       if (!mem) return null;
       const now = Date.now();
-      if (now - mem.cachedAt > MAX_PET_AGE_MS) {
-        petDraftsMem.delete(fullKey);
+      if (now - mem.cachedAt > MAX_COMPANION_AGE_MS) {
+        companionDraftsMem.delete(fullKey);
         return null;
       }
       mem.lastAccess = now;
       return mem.draft;
     },
 
-    async getPetDraft(scope, petId) {
+    async getCompanionDraft(scope, companionId) {
       const scopeKey = cacheScopeKey(scope);
-      const fullKey = `${scopeKey}|${petId}`;
+      const fullKey = `${scopeKey}|${companionId}`;
       const now = Date.now();
-      const mem = petDraftsMem.get(fullKey);
+      const mem = companionDraftsMem.get(fullKey);
       if (mem) {
-        if (now - mem.cachedAt > MAX_PET_AGE_MS) {
-          petDraftsMem.delete(fullKey);
-          const db = await getPetDb();
-          if (db) deleteKeyBestEffort(db, PET_STORE_DRAFTS, fullKey);
+        if (now - mem.cachedAt > MAX_COMPANION_AGE_MS) {
+          companionDraftsMem.delete(fullKey);
+          const db = await getCompanionDb();
+          if (db) deleteKeyBestEffort(db, COMPANION_STORE_DRAFTS, fullKey);
           return null;
         }
         mem.lastAccess = now;
         return mem.draft;
       }
-      const db = await getPetDb();
+      const db = await getCompanionDb();
       if (!db) return null;
       try {
-        const tx = db.transaction(PET_STORE_DRAFTS, "readonly");
-        const raw = await idbReq(tx.objectStore(PET_STORE_DRAFTS).get(fullKey));
+        const tx = db.transaction(COMPANION_STORE_DRAFTS, "readonly");
+        const raw = await idbReq(tx.objectStore(COMPANION_STORE_DRAFTS).get(fullKey));
         if (!raw) return null;
-        const parsed = CachedPetDraftRecordSchema.safeParse(raw);
-        if (!parsed.success || parsed.data.scope !== scopeKey || now - parsed.data.cachedAt > MAX_PET_AGE_MS) {
-          deleteKeyBestEffort(db, PET_STORE_DRAFTS, fullKey);
+        const parsed = CachedCompanionDraftRecordSchema.safeParse(raw);
+        if (!parsed.success || parsed.data.scope !== scopeKey || now - parsed.data.cachedAt > MAX_COMPANION_AGE_MS) {
+          deleteKeyBestEffort(db, COMPANION_STORE_DRAFTS, fullKey);
           return null;
         }
-        petDraftsMem.set(fullKey, {
+        companionDraftsMem.set(fullKey, {
           key: fullKey,
           scope: scopeKey,
-          petId: parsed.data.petId,
+          companionId: parsed.data.companionId,
           draft: parsed.data.draft,
           cachedAt: parsed.data.cachedAt,
           lastAccess: now,
         });
-        trimPetMap(petDraftsMem);
+        trimCompanionMap(companionDraftsMem);
         return parsed.data.draft;
       } catch {
         return null;
       }
     },
 
-    async putPetDraft(scope, draft) {
+    async putCompanionDraft(scope, draft) {
       const scopeKey = cacheScopeKey(scope);
-      const fullKey = `${scopeKey}|${draft.petId}`;
+      const fullKey = `${scopeKey}|${draft.companionId}`;
       const now = Date.now();
-      const normalized = PetLocalDraft.parse(draft);
+      const normalized = CompanionLocalDraft.parse(draft);
       const rec = {
         key: fullKey,
         scope: scopeKey,
-        petId: normalized.petId,
+        companionId: normalized.companionId,
         draft: normalized,
         cachedAt: now,
         lastAccess: now,
       };
-      petDraftsMem.set(fullKey, rec);
-      trimPetMap(petDraftsMem);
-      broadcastPetSync({ kind: "draft", scopeKey, petId: normalized.petId, draft: normalized });
-      const db = await getPetDb();
+      companionDraftsMem.set(fullKey, rec);
+      trimCompanionMap(companionDraftsMem);
+      broadcastCompanionSync({ kind: "draft", scopeKey, companionId: normalized.companionId, draft: normalized });
+      const db = await getCompanionDb();
       if (!db) return;
       try {
-        const tx = db.transaction(PET_STORE_DRAFTS, "readwrite");
-        const store = tx.objectStore(PET_STORE_DRAFTS);
+        const tx = db.transaction(COMPANION_STORE_DRAFTS, "readwrite");
+        const store = tx.objectStore(COMPANION_STORE_DRAFTS);
         store.put(rec);
-        await trimIdbStoreByLastAccess(store, fullKey, MAX_CACHED_PET_RECORDS);
+        await trimIdbStoreByLastAccess(store, fullKey, MAX_CACHED_COMPANION_RECORDS);
         await idbTxDone(tx);
       } catch {
         /* QuotaExceededError */
       }
     },
 
-    async deletePetDraft(scope, petId) {
+    async deleteCompanionDraft(scope, companionId) {
       const scopeKey = cacheScopeKey(scope);
-      const fullKey = `${scopeKey}|${petId}`;
-      petDraftsMem.delete(fullKey);
-      broadcastPetSync({ kind: "draft", scopeKey, petId, draft: null });
-      const db = await getPetDb();
+      const fullKey = `${scopeKey}|${companionId}`;
+      companionDraftsMem.delete(fullKey);
+      broadcastCompanionSync({ kind: "draft", scopeKey, companionId, draft: null });
+      const db = await getCompanionDb();
       if (!db) return;
       try {
-        const tx = db.transaction(PET_STORE_DRAFTS, "readwrite");
-        tx.objectStore(PET_STORE_DRAFTS).delete(fullKey);
+        const tx = db.transaction(COMPANION_STORE_DRAFTS, "readwrite");
+        tx.objectStore(COMPANION_STORE_DRAFTS).delete(fullKey);
         await idbTxDone(tx);
       } catch {
         /* ignore */
       }
     },
 
-    peekPetOutbox(scope, petId) {
+    peekCompanionOutbox(scope, companionId) {
       const scopeKey = cacheScopeKey(scope);
-      const items: PetOutboxItem[] = [];
-      for (const rec of petOutboxMem.values()) {
+      const items: CompanionOutboxItem[] = [];
+      for (const rec of companionOutboxMem.values()) {
         if (rec.scope !== scopeKey) continue;
-        if (petId !== undefined && rec.petId !== petId) continue;
+        if (companionId !== undefined && rec.companionId !== companionId) continue;
         items.push(rec.item);
       }
       return items.sort((a, b) => a.createdAt - b.createdAt);
     },
 
-    async getPetOutbox(scope, petId) {
+    async getCompanionOutbox(scope, companionId) {
       const scopeKey = cacheScopeKey(scope);
-      const db = await getPetDb();
+      const db = await getCompanionDb();
       if (db) {
         try {
-          const tx = db.transaction(PET_STORE_OUTBOX, "readonly");
-          const store = tx.objectStore(PET_STORE_OUTBOX);
+          const tx = db.transaction(COMPANION_STORE_OUTBOX, "readonly");
+          const store = tx.objectStore(COMPANION_STORE_OUTBOX);
           const rows = (await idbReq(store.index("scope").getAll(scopeKey))) as unknown[];
           const now = Date.now();
           for (const raw of rows) {
             if (!raw) continue;
-            const parsed = CachedPetOutboxRecordSchema.safeParse(raw);
+            const parsed = CachedCompanionOutboxRecordSchema.safeParse(raw);
             if (!parsed.success || parsed.data.scope !== scopeKey || parsed.data.item.status === "accepted") {
               const rawKey =
                 typeof raw === "object" &&
@@ -1999,14 +2021,14 @@ export function createClientCacheStorage(options?: { disableIdb?: boolean }): Cl
                 typeof (raw as { key: unknown }).key === "string"
                   ? (raw as { key: string }).key
                   : null;
-              if (rawKey) deleteKeyBestEffort(db, PET_STORE_OUTBOX, rawKey);
+              if (rawKey) deleteKeyBestEffort(db, COMPANION_STORE_OUTBOX, rawKey);
               continue;
             }
             const fullKey = `${scopeKey}|${parsed.data.commandId}`;
-            petOutboxMem.set(fullKey, {
+            companionOutboxMem.set(fullKey, {
               key: fullKey,
               scope: scopeKey,
-              petId: parsed.data.petId,
+              companionId: parsed.data.companionId,
               commandId: parsed.data.commandId,
               item: parsed.data.item,
               lastAccess: now,
@@ -2016,35 +2038,35 @@ export function createClientCacheStorage(options?: { disableIdb?: boolean }): Cl
           /* fallback to memory */
         }
       }
-      const items: PetOutboxItem[] = [];
-      for (const rec of petOutboxMem.values()) {
+      const items: CompanionOutboxItem[] = [];
+      for (const rec of companionOutboxMem.values()) {
         if (rec.scope !== scopeKey) continue;
-        if (petId !== undefined && rec.petId !== petId) continue;
+        if (companionId !== undefined && rec.companionId !== companionId) continue;
         items.push(rec.item);
       }
       return items.sort((a, b) => a.createdAt - b.createdAt);
     },
 
-    async getPetOutboxItem(scope, commandId) {
+    async getCompanionOutboxItem(scope, commandId) {
       const scopeKey = cacheScopeKey(scope);
       const fullKey = `${scopeKey}|${commandId}`;
-      const mem = petOutboxMem.get(fullKey);
+      const mem = companionOutboxMem.get(fullKey);
       if (mem) return mem.item;
-      const db = await getPetDb();
+      const db = await getCompanionDb();
       if (!db) return null;
       try {
-        const tx = db.transaction(PET_STORE_OUTBOX, "readonly");
-        const raw = await idbReq(tx.objectStore(PET_STORE_OUTBOX).get(fullKey));
+        const tx = db.transaction(COMPANION_STORE_OUTBOX, "readonly");
+        const raw = await idbReq(tx.objectStore(COMPANION_STORE_OUTBOX).get(fullKey));
         if (!raw) return null;
-        const parsed = CachedPetOutboxRecordSchema.safeParse(raw);
+        const parsed = CachedCompanionOutboxRecordSchema.safeParse(raw);
         if (!parsed.success || parsed.data.scope !== scopeKey || parsed.data.item.status === "accepted") {
-          deleteKeyBestEffort(db, PET_STORE_OUTBOX, fullKey);
+          deleteKeyBestEffort(db, COMPANION_STORE_OUTBOX, fullKey);
           return null;
         }
-        petOutboxMem.set(fullKey, {
+        companionOutboxMem.set(fullKey, {
           key: fullKey,
           scope: scopeKey,
-          petId: parsed.data.petId,
+          companionId: parsed.data.companionId,
           commandId: parsed.data.commandId,
           item: parsed.data.item,
           lastAccess: Date.now(),
@@ -2055,54 +2077,54 @@ export function createClientCacheStorage(options?: { disableIdb?: boolean }): Cl
       }
     },
 
-    async putPetOutboxItem(scope, item) {
+    async putCompanionOutboxItem(scope, item) {
       const scopeKey = cacheScopeKey(scope);
-      const normalized = PetOutboxItem.parse(item);
+      const normalized = CompanionOutboxItem.parse(item);
       const fullKey = `${scopeKey}|${normalized.commandId}`;
       const now = Date.now();
       const rec = {
         key: fullKey,
         scope: scopeKey,
-        petId: normalized.petId,
+        companionId: normalized.companionId,
         commandId: normalized.commandId,
         item: normalized,
         lastAccess: now,
       };
-      petOutboxMem.set(fullKey, rec);
-      trimPetMap(petOutboxMem);
-      broadcastPetSync({ kind: "outbox", scopeKey, commandId: normalized.commandId, item: normalized });
-      const db = await getPetDb();
+      companionOutboxMem.set(fullKey, rec);
+      trimCompanionMap(companionOutboxMem);
+      broadcastCompanionSync({ kind: "outbox", scopeKey, commandId: normalized.commandId, item: normalized });
+      const db = await getCompanionDb();
       if (!db) return;
       try {
-        const tx = db.transaction(PET_STORE_OUTBOX, "readwrite");
-        const store = tx.objectStore(PET_STORE_OUTBOX);
+        const tx = db.transaction(COMPANION_STORE_OUTBOX, "readwrite");
+        const store = tx.objectStore(COMPANION_STORE_OUTBOX);
         store.put(rec);
-        await trimIdbStoreByLastAccess(store, fullKey, MAX_CACHED_PET_RECORDS);
+        await trimIdbStoreByLastAccess(store, fullKey, MAX_CACHED_COMPANION_RECORDS);
         await idbTxDone(tx);
       } catch {
         /* QuotaExceededError */
       }
     },
 
-    async deletePetOutboxItem(scope, commandId) {
+    async deleteCompanionOutboxItem(scope, commandId) {
       const scopeKey = cacheScopeKey(scope);
       const fullKey = `${scopeKey}|${commandId}`;
-      petOutboxMem.delete(fullKey);
-      broadcastPetSync({ kind: "outbox", scopeKey, commandId, item: null });
-      const db = await getPetDb();
+      companionOutboxMem.delete(fullKey);
+      broadcastCompanionSync({ kind: "outbox", scopeKey, commandId, item: null });
+      const db = await getCompanionDb();
       if (!db) return;
       try {
-        const tx = db.transaction(PET_STORE_OUTBOX, "readwrite");
-        tx.objectStore(PET_STORE_OUTBOX).delete(fullKey);
+        const tx = db.transaction(COMPANION_STORE_OUTBOX, "readwrite");
+        tx.objectStore(COMPANION_STORE_OUTBOX).delete(fullKey);
         await idbTxDone(tx);
       } catch {
         /* ignore */
       }
     },
 
-    onPetCacheUpdated(listener) {
-      petUpdateListeners.add(listener);
-      return () => petUpdateListeners.delete(listener);
+    onCompanionCacheUpdated(listener) {
+      companionUpdateListeners.add(listener);
+      return () => companionUpdateListeners.delete(listener);
     },
 
     async purgeScope(scope) {
@@ -2131,18 +2153,18 @@ export function createClientCacheStorage(options?: { disableIdb?: boolean }): Cl
           /* ignore */
         }
       };
-      const [convDb, treeDb, knowledgeDb, petDb] = await Promise.all([
+      const [convDb, treeDb, knowledgeDb, companionDb] = await Promise.all([
         getConvDb(),
         getTreeDb(),
         getKnowledgeDb(),
-        getPetDb(),
+        getCompanionDb(),
       ]);
       await Promise.all([
         deleteFromStores(convDb, ["conversations"]),
         deleteMediaScopes(scopeKey),
         deleteFromStores(treeDb, ["trees"]),
         deleteFromStores(knowledgeDb, ["docs"]),
-        deleteFromStores(petDb, PET_ALL_STORES),
+        deleteFromStores(companionDb, COMPANION_ALL_STORES),
       ]);
     },
 
@@ -2154,12 +2176,12 @@ export function createClientCacheStorage(options?: { disableIdb?: boolean }): Cl
       pendingMediaWrites.clear();
       treeMem.clear();
       knowledgeMem.clear();
-      petSummariesMem.clear();
-      petMessagesMem.clear();
-      petMattersMem.clear();
-      petMemoryMem.clear();
-      petDraftsMem.clear();
-      petOutboxMem.clear();
+      companionSummariesMem.clear();
+      companionMessagesMem.clear();
+      companionMattersMem.clear();
+      companionMemoryMem.clear();
+      companionDraftsMem.clear();
+      companionOutboxMem.clear();
       mediaMemBytes = 0;
       for (const l of purgeListeners) l("*");
       try {
@@ -2177,19 +2199,19 @@ export function createClientCacheStorage(options?: { disableIdb?: boolean }): Cl
           /* ignore */
         }
       };
-      const [convDb, mediaDb, treeDb, knowledgeDb, petDb] = await Promise.all([
+      const [convDb, mediaDb, treeDb, knowledgeDb, companionDb] = await Promise.all([
         getConvDb(),
         getMediaDb(),
         getTreeDb(),
         getKnowledgeDb(),
-        getPetDb(),
+        getCompanionDb(),
       ]);
       await Promise.all([
         clearStores(convDb, ["conversations"]),
         clearStores(mediaDb, ["meta", "blobs"]),
         clearStores(treeDb, ["trees"]),
         clearStores(knowledgeDb, ["docs"]),
-        clearStores(petDb, PET_ALL_STORES),
+        clearStores(companionDb, COMPANION_ALL_STORES),
       ]);
     },
 
@@ -2199,12 +2221,12 @@ export function createClientCacheStorage(options?: { disableIdb?: boolean }): Cl
       for (const [k, v] of convMem) if (!keepScopeKeys.has(v.scope)) convMem.delete(k);
       for (const [k, v] of treeMem) if (!keepScopeKeys.has(v.scope)) treeMem.delete(k);
       for (const [k, v] of knowledgeMem) if (!keepScopeKeys.has(v.scope)) knowledgeMem.delete(k);
-      for (const [k, v] of petSummariesMem) if (!keepScopeKeys.has(v.scope)) petSummariesMem.delete(k);
-      for (const [k, v] of petMessagesMem) if (!keepScopeKeys.has(v.scope)) petMessagesMem.delete(k);
-      for (const [k, v] of petMattersMem) if (!keepScopeKeys.has(v.scope)) petMattersMem.delete(k);
-      for (const [k, v] of petMemoryMem) if (!keepScopeKeys.has(v.scope)) petMemoryMem.delete(k);
-      for (const [k, v] of petDraftsMem) if (!keepScopeKeys.has(v.scope)) petDraftsMem.delete(k);
-      for (const [k, v] of petOutboxMem) if (!keepScopeKeys.has(v.scope)) petOutboxMem.delete(k);
+      for (const [k, v] of companionSummariesMem) if (!keepScopeKeys.has(v.scope)) companionSummariesMem.delete(k);
+      for (const [k, v] of companionMessagesMem) if (!keepScopeKeys.has(v.scope)) companionMessagesMem.delete(k);
+      for (const [k, v] of companionMattersMem) if (!keepScopeKeys.has(v.scope)) companionMattersMem.delete(k);
+      for (const [k, v] of companionMemoryMem) if (!keepScopeKeys.has(v.scope)) companionMemoryMem.delete(k);
+      for (const [k, v] of companionDraftsMem) if (!keepScopeKeys.has(v.scope)) companionDraftsMem.delete(k);
+      for (const [k, v] of companionOutboxMem) if (!keepScopeKeys.has(v.scope)) companionOutboxMem.delete(k);
       for (const [k, v] of mediaMem) {
         if (!keepScopeKeys.has(v.scope)) {
           mediaMem.delete(k);
@@ -2243,18 +2265,18 @@ export function createClientCacheStorage(options?: { disableIdb?: boolean }): Cl
         }
       };
 
-      const [convDb, treeDb, knowledgeDb, petDb] = await Promise.all([
+      const [convDb, treeDb, knowledgeDb, companionDb] = await Promise.all([
         getConvDb(),
         getTreeDb(),
         getKnowledgeDb(),
-        getPetDb(),
+        getCompanionDb(),
       ]);
       await Promise.all([
         sweepStores(convDb, ["conversations"]),
         deleteMediaScopes(null, keepScopeKeys),
         sweepStores(treeDb, ["trees"]),
         sweepStores(knowledgeDb, ["docs"]),
-        sweepStores(petDb, PET_ALL_STORES),
+        sweepStores(companionDb, COMPANION_ALL_STORES),
       ]);
     },
 
@@ -2269,17 +2291,17 @@ export function createClientCacheStorage(options?: { disableIdb?: boolean }): Cl
       channel?.close();
       channel = null;
       purgeListeners.clear();
-      petUpdateListeners.clear();
+      companionUpdateListeners.clear();
       const cDb = convDbPromise;
       const mDb = mediaDbPromise;
       const tDb = treeDbPromise;
       const kDb = knowledgeDbPromise;
-      const pDb = petDbPromise;
+      const pDb = companionDbPromise;
       convDbPromise = null;
       mediaDbPromise = null;
       treeDbPromise = null;
       knowledgeDbPromise = null;
-      petDbPromise = null;
+      companionDbPromise = null;
       void cDb?.then((db) => db?.close()).catch(() => {});
       void mDb?.then((db) => db?.close()).catch(() => {});
       void tDb?.then((db) => db?.close()).catch(() => {});
@@ -2294,17 +2316,17 @@ export interface ReceiptReader {
 }
 
 /**
- * Reconciles an `unconfirmed` PetOutboxItem via `HostClient.getReceipt(commandId)` (`GET /api/receipts/:id`)
+ * Reconciles an `unconfirmed` CompanionOutboxItem via `HostClient.getReceipt(commandId)` (`GET /api/receipts/:id`)
  * before ever permitting an explicit user-confirmed retry. Never silently re-sends `unconfirmed` sends.
  */
-export async function reconcilePetOutboxItem(
+export async function reconcileCompanionOutboxItem(
   cache: ClientCacheStorage,
   scope: CacheScope,
   client: ReceiptReader,
   commandId: string,
   signal?: AbortSignal,
-): Promise<PetOutboxItem | null> {
-  const existing = await cache.getPetOutboxItem?.(scope, commandId);
+): Promise<CompanionOutboxItem | null> {
+  const existing = await cache.getCompanionOutboxItem?.(scope, commandId);
   if (!existing) return null;
   if (existing.status !== "unconfirmed" && existing.status !== "sending") return existing;
   if (!client.getReceipt) {
@@ -2312,7 +2334,7 @@ export async function reconcilePetOutboxItem(
   }
   const receipt = await client.getReceipt(commandId, signal);
   const now = Date.now();
-  let next: PetOutboxItem;
+  let next: CompanionOutboxItem;
   if (receipt) {
     if (receipt.status === "accepted") {
       next = {
@@ -2347,23 +2369,23 @@ export async function reconcilePetOutboxItem(
       canExplicitRetry: true,
     };
   }
-  if (next.status === "accepted") await cache.deletePetOutboxItem?.(scope, commandId);
-  else await cache.putPetOutboxItem?.(scope, next);
+  if (next.status === "accepted") await cache.deleteCompanionOutboxItem?.(scope, commandId);
+  else await cache.putCompanionOutboxItem?.(scope, next);
   return next;
 }
 
-export async function reconcileUnconfirmedPetOutbox(
+export async function reconcileUnconfirmedCompanionOutbox(
   cache: ClientCacheStorage,
   scope: CacheScope,
   client: ReceiptReader,
-  petId?: string,
+  companionId?: string,
   signal?: AbortSignal,
-): Promise<PetOutboxItem[]> {
-  const items = (await cache.getPetOutbox?.(scope, petId)) ?? [];
-  const results: PetOutboxItem[] = [];
+): Promise<CompanionOutboxItem[]> {
+  const items = (await cache.getCompanionOutbox?.(scope, companionId)) ?? [];
+  const results: CompanionOutboxItem[] = [];
   for (const item of items) {
     if (item.status === "unconfirmed" || item.status === "sending") {
-      const updated = await reconcilePetOutboxItem(cache, scope, client, item.commandId, signal);
+      const updated = await reconcileCompanionOutboxItem(cache, scope, client, item.commandId, signal);
       if (updated) results.push(updated);
     } else {
       results.push(item);

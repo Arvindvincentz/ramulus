@@ -24,7 +24,7 @@ Host (local or remote machine)
 | Entity | Ownership & Lifetime | What it represents |
 | --- | --- | --- |
 | **Host** | One machine (`~/.ramulus` by default) | The authoritative local service (`@ramulus/host`) owning SQLite state (`host.db`), `SecretVault`, Agent processes, terminals, Plans scheduler, Browser, and Computer drivers. Every resource carries source-qualified identity `(hostId, dataEpoch, id)`. |
-| **Project** | Logical container | Groups related Workspaces—such as a repository's primary checkout plus its active Worktrees, or multiple microservices. A built-in personal Project holds your Home workspace and your Pet's workspace. |
+| **Project** | Logical container | Groups related Workspaces—such as a repository's primary checkout plus its active Worktrees, or multiple microservices. A built-in personal Project holds your Home workspace and your Companion's workspace. |
 | **Workspace** | Bound to exactly one Host & directory | A real directory on disk (plain folder, Git repository, or stacked Git Worktree). A directory is registered once; reopening it jumps to the existing Workspace. You can move a Workspace between Projects without losing files or Agent history. |
 | **Agent** | Bound to one Workspace for life | A continuing conversation backed by an external Agent adapter (`codex`, `claude`, `opencode`, `agy`, etc.). New-Agent drafts remain local until the first message is submitted. |
 | **Run & Plan** | Owned by the Workspace's Host | Durable execution records for both interactive turns and scheduled automations. Plans continue triggering on schedule even when the Desktop or Mobile UI is closed. |

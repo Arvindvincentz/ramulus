@@ -46,4 +46,4 @@ pnpm ramulus history export <session-key-or-agent-id> --format markdown --out su
 
 ## 加密備份（`.ramulus-backup`）
 
-在 **設定 › 系統與資料** 中，透過 **AES-256-GCM** 加密的 `.ramulus-backup` 快照保護你的 Host 狀態、偏好設定、Library 與 Pet 記憶——支援本機排程備份或同步至任何 **WebDAV** 伺服器。
+在 **設定 › 系統與資料** 中，透過 **AES-256-GCM** 加密的 `.ramulus-backup` 快照保護你的 Host 狀態、偏好設定、Library 與 Companion 記憶——支援本機排程備份或同步至任何 **WebDAV** 伺服器。

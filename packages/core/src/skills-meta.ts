@@ -22,7 +22,7 @@ export const SkillDomain = z.enum([
   "spec",
   "browser",
   "computer",
-  "pet",
+  "companion",
   "library",
   "workspace-ops",
   "help",
@@ -30,7 +30,7 @@ export const SkillDomain = z.enum([
 ]);
 export type SkillDomain = z.infer<typeof SkillDomain>;
 
-export const GuidanceScenario = z.enum(["default", "spec", "orchestration", "pet", "browser", "computer"]);
+export const GuidanceScenario = z.enum(["default", "spec", "orchestration", "companion", "browser", "computer"]);
 export type GuidanceScenario = z.infer<typeof GuidanceScenario>;
 
 export const BoundBrowserEnvSummary = z.object({
@@ -96,8 +96,12 @@ export const BUILTIN_GENERAL_SKILL_SLUGS = [
   "ramulus-help",
 ] as const;
 
-/** Internal Pet-turn-only built-in skills (managed strictly by Pet role, never exposed in general toggles). */
-export const PET_ROLE_SKILL_SLUGS = ["ramulus-pet-main", "ramulus-pet-worker", "ramulus-pet-delegate"] as const;
+/** Internal Companion-turn-only built-in skills (managed strictly by Companion role, never exposed in general toggles). */
+export const COMPANION_ROLE_SKILL_SLUGS = [
+  "ramulus-companion-main",
+  "ramulus-companion-worker",
+  "ramulus-companion-delegate",
+] as const;
 
 export const BuiltinSkillsPolicy = z.object({
   /** Master switch for built-in Ramulus capability skills (when false, all general built-in skills are off). */

@@ -7,6 +7,8 @@ import {
   type AgentAdoptionSummary,
   adoptLibrary,
   type BuiltinSkillsPolicy,
+  type CompanionTurnRole,
+  type CompanionWorkspaceGrant,
   type ContentDigest,
   estimateTokens,
   type GuidanceScenario,
@@ -16,8 +18,6 @@ import {
   type LibraryMcp,
   type LibrarySkill,
   type PermissionMode,
-  type PetTurnRole,
-  type PetWorkspaceGrant,
   type ProfilePackage,
   type RamulusEnvContext,
   type SkillPackage,
@@ -77,12 +77,12 @@ export interface ResolveAdoptionInput {
   libraryEntries: readonly LibraryEntry[];
   /** True when the Agent runs in unified `read-only` permission mode (injects concise L0 read-only cue). */
   readOnly?: boolean | undefined;
-  /** Optional guidance scenario tailoring L0 Environment Guidance (derived from petRole/suite/profile if omitted). */
+  /** Optional guidance scenario tailoring L0 Environment Guidance (derived from companionRole/suite/profile if omitted). */
   guidanceScenario?: GuidanceScenario | undefined;
   /** Optional live workspace/repo/asset facts rendered into L0 Environment Guidance. */
   envContext?: RamulusEnvContext | null | undefined;
-  /** Optional Pet turn role to keep role-specific builtin Pet skills disjoint (`main` vs `worker` vs `delegate`). */
-  petRole?: PetTurnRole | null | undefined;
+  /** Optional Companion turn role to keep role-specific builtin Companion skills disjoint (`main` vs `worker` vs `delegate`). */
+  companionRole?: CompanionTurnRole | null | undefined;
   suiteName?: string | null;
   profileName?: string | null;
   /** Optional explicit extra instructions (e.g. Planning Boundary or Design context header). */
@@ -112,11 +112,15 @@ export interface ResolvedAdoption {
   profile: ProfilePackage | null;
 }
 
-const PET_ROLE_SKILLS = new Set(["ramulus-pet-main", "ramulus-pet-worker", "ramulus-pet-delegate"]);
-const PET_SKILL_BY_ROLE: Record<PetTurnRole, string> = {
-  main: "ramulus-pet-main",
-  worker: "ramulus-pet-worker",
-  delegate: "ramulus-pet-delegate",
+const COMPANION_ROLE_SKILLS = new Set([
+  "ramulus-companion-main",
+  "ramulus-companion-worker",
+  "ramulus-companion-delegate",
+]);
+const COMPANION_SKILL_BY_ROLE: Record<CompanionTurnRole, string> = {
+  main: "ramulus-companion-main",
+  worker: "ramulus-companion-worker",
+  delegate: "ramulus-companion-delegate",
 };
 
 function skillToLibrarySkill(pkg: SkillPackage): LibrarySkill {
@@ -303,7 +307,7 @@ export interface L0BootstrapOptions {
   isReadOnly?: boolean | undefined;
   suiteName?: string | null | undefined;
   profileName?: string | null | undefined;
-  petRole?: PetTurnRole | null | undefined;
+  companionRole?: CompanionTurnRole | null | undefined;
   usesSpecSkill?: boolean | undefined;
   resolvedRosterSummary?: readonly L0RosterEntry[] | undefined;
 }
@@ -395,7 +399,7 @@ function formatEnvContextLine(
 
 function scenarioGuidanceLine(
   scenario: GuidanceScenario,
-  petRole?: PetTurnRole | null,
+  companionRole?: CompanionTurnRole | null,
   usesSpecSkill?: boolean,
   envContext?: RamulusEnvContext | null,
   capabilities: { hasAnyGeneralBuiltin: boolean; hasBuiltin: (name: string) => boolean } = {
@@ -465,9 +469,9 @@ function scenarioGuidanceLine(
         ? "- Computer Co-Pilot session: prioritize `ramulus-computer` via `ramulus-env` (virtual display first, `inspect`/`act`/`batch`/`record`, human `handoff` for login/CAPTCHA); prefer `ramulus-browser` for ordinary web pages."
         : "- Computer Co-Pilot session: prioritize `ramulus-computer` via `ramulus-env` (virtual display first, `inspect`/`act`/`batch`/`record`, human `handoff` for login/CAPTCHA).";
     }
-    case "pet": {
-      const petSkill = petRole ? PET_SKILL_BY_ROLE[petRole] : "ramulus-pet-*";
-      return `- Pet session: strictly follow \`${petSkill}\` via \`ramulus-env\` (\`"$RAMULUS_SKILLS_DIR/ramulus-env/SKILL.md"\` or \`load_skill\`) and respect active Pet role and grant boundaries.`;
+    case "companion": {
+      const companionSkill = companionRole ? COMPANION_SKILL_BY_ROLE[companionRole] : "ramulus-companion-*";
+      return `- Companion session: strictly follow \`${companionSkill}\` via \`ramulus-env\` (\`"$RAMULUS_SKILLS_DIR/ramulus-env/SKILL.md"\` or \`load_skill\`) and respect active Companion role and grant boundaries.`;
     }
   }
 }
@@ -480,7 +484,7 @@ export function buildL0Bootstrap(options: L0BootstrapOptions): string {
       : null;
   const hasBuiltin = (name: string) => (enabledBuiltinSet ? enabledBuiltinSet.has(name) : true);
   const hasAnyGeneralBuiltin = enabledBuiltinSet
-    ? [...enabledBuiltinSet].some((name) => !PET_ROLE_SKILLS.has(name))
+    ? [...enabledBuiltinSet].some((name) => !COMPANION_ROLE_SKILLS.has(name))
     : true;
   const hasAnyBuiltin = enabledBuiltinSet ? enabledBuiltinSet.size > 0 : true;
 
@@ -491,7 +495,7 @@ export function buildL0Bootstrap(options: L0BootstrapOptions): string {
   });
   const scenarioLine = scenarioGuidanceLine(
     options.scenario,
-    options.petRole,
+    options.companionRole,
     options.usesSpecSkill,
     options.envContext,
     { hasAnyGeneralBuiltin, hasBuiltin },
@@ -514,8 +518,8 @@ export function buildL0Bootstrap(options: L0BootstrapOptions): string {
     : null;
   const hasGenui = hasBuiltin("ramulus-genui");
   const genuiDelivery =
-    options.scenario === "pet" && (options.petRole === "main" || options.petRole == null)
-      ? "in `ramulus pet publish --text` (or `genui publish`)"
+    options.scenario === "companion" && (options.companionRole === "main" || options.companionRole == null)
+      ? "in `ramulus companion publish --text` (or `genui publish`)"
       : "(or `create_genui`/`genui publish`)";
   const fullGenuiLine = !hasGenui
     ? null
@@ -528,14 +532,14 @@ export function buildL0Bootstrap(options: L0BootstrapOptions): string {
   const emitAutomationRouting =
     options.scenario !== "browser" &&
     options.scenario !== "computer" &&
-    (options.scenario !== "pet" || options.petRole === "main" || options.petRole == null);
+    (options.scenario !== "companion" || options.companionRole === "main" || options.companionRole == null);
   const browserReady = Boolean(
     emitAutomationRouting && hasBuiltin("ramulus-browser") && options.envContext?.browserReady,
   );
   const computerReady = Boolean(
     emitAutomationRouting &&
       hasBuiltin("ramulus-computer") &&
-      options.scenario !== "pet" &&
+      options.scenario !== "companion" &&
       options.envContext?.computerReady,
   );
   const fullAutomationLine =
@@ -701,10 +705,10 @@ export function resolveAgentAdoption(input: ResolveAdoptionInput): ResolvedAdopt
     }
   }
 
-  const activePetRole: PetTurnRole | null = input.petRole ?? null;
+  const activeCompanionRole: CompanionTurnRole | null = input.companionRole ?? null;
   const scenario: GuidanceScenario =
-    input.guidanceScenario ?? (activePetRole ? "pet" : suite || profile ? "orchestration" : "default");
-  const isReadOnly = !activePetRole && Boolean(input.readOnly);
+    input.guidanceScenario ?? (activeCompanionRole ? "companion" : suite || profile ? "orchestration" : "default");
+  const isReadOnly = !activeCompanionRole && Boolean(input.readOnly);
 
   const skills: LibrarySkill[] = [];
   const seenSkills = new Set<string>();
@@ -751,7 +755,7 @@ export function resolveAgentAdoption(input: ResolveAdoptionInput): ResolvedAdopt
   // 3. Explicit domain skills.
   for (const s of input.extraSkills ?? []) addSkill(skillToLibrarySkill(s));
   // 4. Built-in Ramulus system skills (filtered by global/session `builtinSkillsPolicy`).
-  // Pet-turn-internal `ramulus-pet-*` skills are excluded from non-Pet sessions and kept disjoint by Pet role.
+  // Companion-turn-internal `ramulus-companion-*` skills are excluded from non-Companion sessions and kept disjoint by Companion role.
   const requiredBuiltin =
     scenario === "browser"
       ? "ramulus-browser"
@@ -761,8 +765,8 @@ export function resolveAgentAdoption(input: ResolveAdoptionInput): ResolvedAdopt
           ? "ramulus-spec"
           : null;
   for (const builtin of catalog.listSkills()) {
-    if (PET_ROLE_SKILLS.has(builtin.name)) {
-      if (!activePetRole || PET_SKILL_BY_ROLE[activePetRole] !== builtin.name) {
+    if (COMPANION_ROLE_SKILLS.has(builtin.name)) {
+      if (!activeCompanionRole || COMPANION_SKILL_BY_ROLE[activeCompanionRole] !== builtin.name) {
         continue;
       }
     } else if (builtin.name !== requiredBuiltin && !isBuiltinSkillEnabled(builtin.name, input.builtinSkillsPolicy)) {
@@ -800,7 +804,7 @@ export function resolveAgentAdoption(input: ResolveAdoptionInput): ResolvedAdopt
     isReadOnly,
     suiteName: suite?.name ?? null,
     profileName: profile?.name ?? null,
-    petRole: activePetRole,
+    companionRole: activeCompanionRole,
     usesSpecSkill,
     resolvedRosterSummary: input.resolvedRosterSummary,
   });
@@ -937,27 +941,27 @@ export function resolveAgentAdoption(input: ResolveAdoptionInput): ResolvedAdopt
   return { adoption, summary, suite, profile };
 }
 
-export interface PetWorkspaceRevisionInput {
+export interface CompanionRuntimeRevisionInput {
   agentsManagedBlock?: string | null | undefined;
   soulMarkdown?: string | null | undefined;
-  memoryMarkdown?: string | null | undefined;
   instructions?: string | null | undefined;
   skills?: readonly { name: string; digest: string }[] | undefined;
   grant?:
     | {
         readOnly?: boolean | undefined;
         permissionMode?: PermissionMode | null | undefined;
-        workspaceGrants?: readonly Pick<PetWorkspaceGrant, "scopeKind" | "scopeId" | "access">[] | undefined;
+        workspaceGrants?: readonly Pick<CompanionWorkspaceGrant, "scopeKind" | "scopeId" | "access">[] | undefined;
       }
     | null
     | undefined;
 }
 
 /**
- * Computes a deterministic SHA-256 `workspaceRevision` over Pet managed instructions,
- * SOUL.md, hot MEMORY.md, adopted Library instructions, materialized Skills, and effective workspace access.
+ * Computes a deterministic SHA-256 `runtimeRevision` over Companion managed instructions,
+ * SOUL.md, adopted Library instructions, materialized Skills, and effective workspace access.
+ * Intentionally excludes MEMORY.md / memory/*.md so memory edits never reset warm sessions.
  */
-export function computePetWorkspaceRevision(input: PetWorkspaceRevisionInput): ContentDigest {
+export function computeCompanionRuntimeRevision(input: CompanionRuntimeRevisionInput): ContentDigest {
   const hash = createHash("sha256");
   const norm = (s: string | null | undefined) => (s ?? "").replace(/\r\n/g, "\n");
   const sortedSkills = [...(input.skills ?? [])]
@@ -968,10 +972,9 @@ export function computePetWorkspaceRevision(input: PetWorkspaceRevisionInput): C
     .sort((a, b) => `${a.scopeKind}:${a.scopeId}`.localeCompare(`${b.scopeKind}:${b.scopeId}`));
 
   const canonical = JSON.stringify({
-    v: 3,
+    v: 4,
     agentsManagedBlock: norm(input.agentsManagedBlock),
     soulMarkdown: norm(input.soulMarkdown),
-    memoryMarkdown: norm(input.memoryMarkdown),
     instructions: norm(input.instructions),
     skills: sortedSkills,
     grant: {
@@ -984,50 +987,68 @@ export function computePetWorkspaceRevision(input: PetWorkspaceRevisionInput): C
   return `sha256:${hash.digest("hex")}`;
 }
 
-export interface ResolvePetAdoptionInput extends Omit<ResolveAdoptionInput, "petRole" | "readOnly"> {
-  petRole: PetTurnRole;
+/** Computes a deterministic SHA-256 `memoryRevision` strictly over MEMORY.md and memory/*.md. */
+export function computeCompanionMemoryRevision(input: {
+  memoryMarkdown?: string | null | undefined;
+  topicFiles?: Readonly<Record<string, string>> | undefined;
+}): ContentDigest {
+  const hash = createHash("sha256");
+  const norm = (s: string | null | undefined) => (s ?? "").replace(/\r\n/g, "\n");
+  const topics = Object.entries(input.topicFiles ?? {})
+    .sort(([a], [b]) => a.localeCompare(b))
+    .map(([k, v]) => [k, norm(v)]);
+  hash.update(JSON.stringify({ v: 1, memoryMarkdown: norm(input.memoryMarkdown), topics }), "utf8");
+  return `sha256:${hash.digest("hex")}`;
+}
+
+export interface ResolveCompanionAdoptionInput extends Omit<ResolveAdoptionInput, "companionRole" | "readOnly"> {
+  companionRole: CompanionTurnRole;
   readOnly?: boolean | undefined;
   agentsManagedBlock?: string | null | undefined;
   soulMarkdown?: string | null | undefined;
   memoryMarkdown?: string | null | undefined;
   permissionMode?: PermissionMode | null | undefined;
-  workspaceGrants?: readonly Pick<PetWorkspaceGrant, "scopeKind" | "scopeId" | "access">[] | undefined;
+  workspaceGrants?: readonly Pick<CompanionWorkspaceGrant, "scopeKind" | "scopeId" | "access">[] | undefined;
 }
 
-export interface ResolvedPetAdoption extends ResolvedAdoption {
-  petRole: PetTurnRole;
-  workspaceRevision: ContentDigest;
+export interface ResolvedCompanionAdoption extends ResolvedAdoption {
+  companionRole: CompanionTurnRole;
+  runtimeRevision: ContentDigest;
+  memoryRevision: ContentDigest;
   attachedGrant: {
     readOnly: boolean;
     permissionMode: PermissionMode | null;
-    workspaceGrants: readonly Pick<PetWorkspaceGrant, "scopeKind" | "scopeId" | "access">[];
+    workspaceGrants: readonly Pick<CompanionWorkspaceGrant, "scopeKind" | "scopeId" | "access">[];
   };
 }
 
-/** Resolves role-scoped Pet skill/library adoption and computes deterministic workspaceRevision with attached access. */
-export function resolvePetAdoption(input: ResolvePetAdoptionInput): ResolvedPetAdoption {
+/** Resolves role-scoped Companion skill/library adoption and computes split runtimeRevision + memoryRevision. */
+export function resolveCompanionAdoption(input: ResolveCompanionAdoptionInput): ResolvedCompanionAdoption {
   const resolved = resolveAgentAdoption({
     ...input,
-    petRole: input.petRole,
-    guidanceScenario: input.guidanceScenario ?? "pet",
+    companionRole: input.companionRole,
+    guidanceScenario: input.guidanceScenario ?? "companion",
   });
   const attachedGrant = {
     readOnly: Boolean(input.readOnly || input.permissionMode === "read-only"),
     permissionMode: input.permissionMode ?? null,
     workspaceGrants: input.workspaceGrants ?? [],
   };
-  const workspaceRevision = computePetWorkspaceRevision({
+  const runtimeRevision = computeCompanionRuntimeRevision({
     agentsManagedBlock: input.agentsManagedBlock,
     soulMarkdown: input.soulMarkdown,
-    memoryMarkdown: input.memoryMarkdown,
     instructions: resolved.adoption.instructions,
     skills: resolved.summary.skills.map((s) => ({ name: s.name, digest: s.digest })),
     grant: attachedGrant,
   });
+  const memoryRevision = computeCompanionMemoryRevision({
+    memoryMarkdown: input.memoryMarkdown,
+  });
   return {
     ...resolved,
-    petRole: input.petRole,
-    workspaceRevision,
+    companionRole: input.companionRole,
+    runtimeRevision,
+    memoryRevision,
     attachedGrant,
   };
 }

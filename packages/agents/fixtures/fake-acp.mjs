@@ -432,8 +432,8 @@ function scenario(text, promptId) {
         sessionId,
         toolCall: {
           toolCallId: "clarify-41",
-          title: "Pick a pet",
-          rawInput: { question: "Pick a pet", choices: ["Cat"] },
+          title: "Pick a companion",
+          rawInput: { question: "Pick a companion", choices: ["Cat"] },
         },
         options: [
           { optionId: "choice-0", name: "Cat", kind: "allow_once" },

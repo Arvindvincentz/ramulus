@@ -86,7 +86,7 @@ describe("atomic openTab, tab-info isolation, divider 50/50 reset, and stage-mot
     const dests: Record<DestDef["id"], DestDef> = {
       workbench: wrappedWb,
       computer: singleDest("computer"),
-      pet: singleDest("pet"),
+      companion: singleDest("companion"),
       history: singleDest("history"),
       plans: singleDest("plans"),
       spec: singleDest("spec"),

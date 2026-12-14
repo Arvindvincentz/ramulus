@@ -3,7 +3,7 @@ import { existsSync } from "node:fs";
 import { platform } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { PETS_DIR_NAME, resolveRamulusPaths, WORKTREES_DIR_NAME } from "@ramulus/host-service/paths";
+import { COMPANIONS_DIR_NAME, resolveRamulusPaths, WORKTREES_DIR_NAME } from "@ramulus/host-service/paths";
 
 export interface HostConfig {
   /** Hidden product home, `RAMULUS_HOME` or `~/.ramulus`. */
@@ -14,8 +14,8 @@ export interface HostConfig {
   spacesDir?: string;
   /** Directory for the default Personal Space workspace (`<spacesDir>/Personal`, or `RAMULUS_PERSONAL_DIR`). */
   personalDir: string;
-  /** Default managed Pet workspaces root (`<home>/pets`). */
-  petsDir?: string;
+  /** Default managed Companion workspaces root (`<home>/companions`). */
+  companionsDir?: string;
   /** Root directory for Host-managed Git worktrees (`<spacesDir>/Worktrees`). */
   worktreesDir?: string;
   /** Root directory for Host-managed toolchains (`<home>/runtimes`). */
@@ -31,7 +31,7 @@ export interface HostConfig {
 
 export interface ResolvedHostConfig extends HostConfig {
   spacesDir: string;
-  petsDir: string;
+  companionsDir: string;
   worktreesDir: string;
   runtimesDir: string;
   modelsDir: string;
@@ -48,7 +48,7 @@ export function resolveHostConfig(config: HostConfig): ResolvedHostConfig {
     dataDir: resolve(config.dataDir),
     spacesDir,
     personalDir: resolve(config.personalDir),
-    petsDir: resolve(config.petsDir ?? join(home, PETS_DIR_NAME)),
+    companionsDir: resolve(config.companionsDir ?? join(home, COMPANIONS_DIR_NAME)),
     worktreesDir: resolve(config.worktreesDir ?? join(spacesDir, WORKTREES_DIR_NAME)),
     runtimesDir: resolve(config.runtimesDir ?? join(home, "runtimes")),
     modelsDir: resolve(config.modelsDir ?? join(home, "models")),
@@ -79,7 +79,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env, args: string[] 
     dataDir: paths.dataDir,
     spacesDir: paths.spacesDir,
     personalDir: paths.personalDir,
-    petsDir: paths.petsDir,
+    companionsDir: paths.companionsDir,
     worktreesDir: paths.worktreesDir,
     runtimesDir: paths.runtimesDir,
     modelsDir: paths.modelsDir,

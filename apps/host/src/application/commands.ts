@@ -9,6 +9,7 @@ import {
   builtinSkillsPoliciesEqual,
   type Command,
   type CommandOf,
+  type CompanionTokenPrincipal,
   collectArchivedAncestors,
   collectUnarchivedSubtree,
   type DeviceCapability,
@@ -19,7 +20,6 @@ import {
   isAllBuiltinSkillsEnabled,
   isNativeSubagent,
   normalizeBuiltinSkillsPolicy,
-  type PetTokenPrincipal,
   permissionModeAvailable,
   type Receipt,
   type WorkspaceArchiveBlocker,
@@ -46,7 +46,7 @@ import type { KnowledgeCommand, KnowledgeService } from "./knowledge/service.ts"
 import type { LibraryCatalogService } from "./library/catalog.ts";
 import { changeLibrary } from "./library.ts";
 import type { NotificationService } from "./notifications.ts";
-import type { CommandStore, PetHostModule, WorkspaceDirectory } from "./ports.ts";
+import type { CommandStore, CompanionHostModule, WorkspaceDirectory } from "./ports.ts";
 import type { Scheduler } from "./scheduling/scheduler.ts";
 import type { WorktreeService } from "./worktree.ts";
 
@@ -60,7 +60,7 @@ export interface CommandContext {
   toolOutputs?: ToolOutputStore;
   hostId: string;
   hostName?: string;
-  pet?: PetHostModule;
+  companion?: CompanionHostModule;
   knowledge?: KnowledgeService;
   worktrees?: WorktreeService;
   orchestration?: OrchestrationService;
@@ -98,7 +98,7 @@ export interface CommandContext {
     capabilities?: readonly string[];
     deviceGrant?: DeviceGrant | null;
     agentPrincipal?: AgentPrincipal | null;
-    petPrincipal?: PetTokenPrincipal | null;
+    companionPrincipal?: CompanionTokenPrincipal | null;
   };
   scheduler?: Scheduler;
 }
@@ -285,7 +285,7 @@ function apply(ctx: CommandContext, cmd: Command, now: () => number): Result | N
     case "library.targetBatch":
     case "library.settings.update": {
       if (
-        (authorityId !== null || ctx.authority?.agentPrincipal != null || ctx.authority?.petPrincipal != null) &&
+        (authorityId !== null || ctx.authority?.agentPrincipal != null || ctx.authority?.companionPrincipal != null) &&
         (cmd.type === "library.settings.update" || cmd.type === "library.setOffHere")
       ) {
         throw new CommandError("forbidden", "Only the local operator can modify Library global and sync settings");
@@ -326,82 +326,81 @@ function apply(ctx: CommandContext, cmd: Command, now: () => number): Result | N
       }
       return res;
     }
-    case "pet.defaults.update":
-    case "pet.create":
-    case "pet.configure":
-    case "pet.setPrimary":
-    case "pet.markRead":
-    case "pet.session.reset":
-    case "pet.pause":
-    case "pet.resume":
-    case "pet.archive":
-    case "pet.delete":
-    case "pet.bindDirectory":
-    case "pet.unbindDirectory":
-    case "pet.grant.workspace":
-    case "pet.send":
-    case "pet.turn.cancel":
-    case "pet.turn.retry":
-    case "pet.turn.check":
-    case "pet.permission.answer":
-    case "pet.turn.silence":
-    case "pet.publish":
-    case "pet.choice.answer":
-    case "pet.memory.upsert":
-    case "pet.memory.pin":
-    case "pet.memory.forget":
-    case "pet.memory.compact.run":
-    case "pet.memory.compact.apply":
-    case "pet.memory.compact.rollback":
-    case "pet.worker.start":
-    case "pet.worker.send":
-    case "pet.worker.stop":
-    case "pet.worker.archive":
-    case "pet.worker.report":
-    case "pet.matter.create":
-    case "pet.matter.update":
-    case "pet.matter.resolve":
-    case "pet.matter.archive":
-    case "pet.trigger.upsert":
-    case "pet.trigger.remove":
-    case "pet.trigger.enable":
-    case "pet.trigger.test":
-    case "pet.webhook.rotatePublicHook":
-    case "pet.delegate.start":
-    case "pet.delegate.cancel":
-    case "pet.delegate.reply":
-    case "pet.delegate.report":
-    case "pet.delegate.relayAccept":
-    case "pet.delegate.relayDeliverResult":
-    case "pet.notify.rule.update":
-    case "pet.notify.webhook.test":
-    case "pet.market.install":
-    case "pet.market.exportTemplate": {
-      const pet = need(ctx.pet, "Pet service");
-      const petPrincipal = ctx.authority?.petPrincipal ?? null;
-      if (authorityId !== null && !ctx.authority?.agentPrincipal && !petPrincipal && !hasDeviceCap("operate")) {
+    case "companion.defaults.update":
+    case "companion.create":
+    case "companion.configure":
+    case "companion.setPrimary":
+    case "companion.markRead":
+    case "companion.session.reset":
+    case "companion.pause":
+    case "companion.resume":
+    case "companion.archive":
+    case "companion.delete":
+    case "companion.bindDirectory":
+    case "companion.unbindDirectory":
+    case "companion.grant.workspace":
+    case "companion.send":
+    case "companion.turn.cancel":
+    case "companion.turn.retry":
+    case "companion.turn.check":
+    case "companion.permission.answer":
+    case "companion.turn.silence":
+    case "companion.publish":
+    case "companion.choice.answer":
+    case "companion.memory.write":
+    case "companion.memory.pin":
+    case "companion.memory.archive":
+    case "companion.memory.delete":
+    case "companion.memory.organize":
+    case "companion.memory.rollback":
+    case "companion.memory.resolve_conflict":
+    case "companion.worker.start":
+    case "companion.worker.send":
+    case "companion.worker.stop":
+    case "companion.worker.archive":
+    case "companion.worker.report":
+    case "companion.matter.create":
+    case "companion.matter.update":
+    case "companion.matter.resolve":
+    case "companion.matter.archive":
+    case "companion.trigger.upsert":
+    case "companion.trigger.remove":
+    case "companion.trigger.enable":
+    case "companion.trigger.test":
+    case "companion.webhook.rotatePublicHook":
+    case "companion.delegate.start":
+    case "companion.delegate.cancel":
+    case "companion.delegate.reply":
+    case "companion.delegate.report":
+    case "companion.delegate.relayAccept":
+    case "companion.delegate.relayDeliverResult":
+    case "companion.notify.rule.update":
+    case "companion.notify.webhook.test": {
+      const companion = need(ctx.companion, "Companion service");
+      const companionPrincipal = ctx.authority?.companionPrincipal ?? null;
+      if (authorityId !== null && !ctx.authority?.agentPrincipal && !companionPrincipal && !hasDeviceCap("operate")) {
         throw new CommandError("forbidden", "Device grant is missing operate capability");
       }
-      if (authorityId !== null && !petPrincipal && cmd.type === "pet.delete" && cmd.deleteFiles === true) {
-        throw new CommandError("forbidden", "Only the local operator can delete Pet directory files");
+      if (authorityId !== null && !companionPrincipal && cmd.type === "companion.delete" && cmd.deleteFiles === true) {
+        throw new CommandError("forbidden", "Only the local operator can delete Companion directory files");
       }
-      if (cmd.type === "pet.permission.answer" && (ctx.authority?.agentPrincipal || petPrincipal)) {
+      if (cmd.type === "companion.permission.answer" && (ctx.authority?.agentPrincipal || companionPrincipal)) {
         throw new CommandError("forbidden", "Native permission approvals require a human operator");
       }
       return async () => {
-        const result = await pet.handleCommand(cmd, {
+        const result = await companion.handleCommand(cmd, {
           authorityId,
-          petPrincipal,
+          companionPrincipal,
           now: now(),
         });
         if (
-          cmd.type === "pet.markRead" ||
-          cmd.type === "pet.send" ||
-          cmd.type === "pet.permission.answer" ||
-          cmd.type === "pet.choice.answer" ||
-          cmd.type === "pet.archive"
+          cmd.type === "companion.markRead" ||
+          cmd.type === "companion.send" ||
+          cmd.type === "companion.permission.answer" ||
+          cmd.type === "companion.choice.answer" ||
+          cmd.type === "companion.archive"
         ) {
-          ctx.notifications?.markAllRead({ petId: cmd.petId });
+          ctx.notifications?.markAllRead({ companionId: cmd.companionId });
         }
         if (!result) return null;
         const out: Record<string, string> = {};
@@ -1234,7 +1233,7 @@ function apply(ctx: CommandContext, cmd: Command, now: () => number): Result | N
     case "computer.handoff.resume": {
       const computer = need(ctx.computer, "Computer service");
       const actor = computerActorFrom(ctx);
-      if (actor.kind === "agent" || actor.kind === "pet_turn") {
+      if (actor.kind === "agent" || actor.kind === "companion_turn") {
         throw new CommandError("forbidden", "Resuming human handoff requires a human operator");
       }
       const session = computer.resumeHandoff(
@@ -1265,7 +1264,7 @@ function apply(ctx: CommandContext, cmd: Command, now: () => number): Result | N
     case "computer.emergencyStop": {
       const computer = need(ctx.computer, "Computer service");
       const actor = computerActorFrom(ctx);
-      if (actor.kind === "agent" || actor.kind === "pet_turn") {
+      if (actor.kind === "agent" || actor.kind === "companion_turn") {
         throw new CommandError("forbidden", "Emergency stop requires a human operator");
       }
       return async () => {
@@ -1280,7 +1279,7 @@ function apply(ctx: CommandContext, cmd: Command, now: () => number): Result | N
     case "computer.settings.update": {
       const computer = need(ctx.computer, "Computer service");
       const actor = computerActorFrom(ctx);
-      if (actor.kind === "agent" || actor.kind === "pet_turn" || actor.kind === "device") {
+      if (actor.kind === "agent" || actor.kind === "companion_turn" || actor.kind === "device") {
         throw new CommandError("forbidden", "Updating Computer settings requires the local operator");
       }
       computer.updateSettings(cmd.settings, actor);
@@ -1344,7 +1343,7 @@ function apply(ctx: CommandContext, cmd: Command, now: () => number): Result | N
     case "browser.handoff.resume": {
       const browser = need(ctx.browser, "Browser service");
       const actor = browserActorFrom(ctx);
-      if (actor.kind === "agent" || actor.kind === "pet_turn") {
+      if (actor.kind === "agent" || actor.kind === "companion_turn") {
         throw new CommandError("forbidden", "Resuming browser handoff requires a human operator");
       }
       const session = browser.resumeHandoff(
@@ -1392,11 +1391,11 @@ function apply(ctx: CommandContext, cmd: Command, now: () => number): Result | N
       const knowledge = need(ctx.knowledge, "Knowledge service");
       const actor = ctx.authority?.agentPrincipal
         ? { kind: "agent" as const, agentPrincipal: ctx.authority.agentPrincipal }
-        : ctx.authority?.petPrincipal
+        : ctx.authority?.companionPrincipal
           ? {
               kind: "agent" as const,
               agentPrincipal: null,
-              label: `Pet (${ctx.authority.petPrincipal.petId})`,
+              label: `Companion (${ctx.authority.companionPrincipal.companionId})`,
             }
           : { kind: "operator" as const };
       return knowledge.applyCommand(cmd as KnowledgeCommand, actor);
@@ -1412,11 +1411,11 @@ function computerActorFrom(ctx: CommandContext): ComputerActor {
       agentPrincipal: ctx.authority.agentPrincipal,
     };
   }
-  if (ctx.authority?.petPrincipal) {
+  if (ctx.authority?.companionPrincipal) {
     return {
-      kind: "pet_turn",
-      actorId: `pet:${ctx.authority.petPrincipal.petId}`,
-      petPrincipal: ctx.authority.petPrincipal,
+      kind: "companion_turn",
+      actorId: `companion:${ctx.authority.companionPrincipal.companionId}`,
+      companionPrincipal: ctx.authority.companionPrincipal,
     };
   }
   if (ctx.authority?.workspaceIds) {

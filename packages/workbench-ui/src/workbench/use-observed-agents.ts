@@ -1,5 +1,5 @@
 // Ref-counted SSE focus coordinator: notifies HostStore of the exact set of conversations currently
-// visible across split panes / Pet / Design views so non-focused streaming deltas stay off the wire.
+// visible across split panes / Companion / Design views so non-focused streaming deltas stay off the wire.
 import type { HostStore } from "@ramulus/client";
 import { useEffect } from "react";
 import { useTabHidden } from "../shell/context.ts";

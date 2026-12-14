@@ -2447,7 +2447,7 @@ export const WorkbenchSidebarBody = memo(function WorkbenchSidebarBody() {
                               <span className="ws-two">
                                 <span className="l1">
                                   <span
-                                    className={`wim${ws.role === "home" ? " is-home" : ws.role === "pet" ? " is-pet" : remote ? " is-remote" : ""}`}
+                                    className={`wim${ws.role === "home" ? " is-home" : ws.role === "companion" ? " is-companion" : remote ? " is-remote" : ""}`}
                                     aria-hidden="true"
                                   >
                                     <WorkspaceAvatar workspace={ws} size="sm" />
@@ -2459,7 +2459,9 @@ export const WorkbenchSidebarBody = memo(function WorkbenchSidebarBody() {
                                   {!ws.worktree && ws.git?.repoSubpath ? (
                                     <span className="tag mono">{ws.git.repoSubpath}</span>
                                   ) : null}
-                                  {ws.role === "pet" ? <span className="tag">{t("ws.petSpace")}</span> : null}
+                                  {ws.role === "companion" ? (
+                                    <span className="tag">{t("ws.companionSpace")}</span>
+                                  ) : null}
                                 </span>
                                 <span className="l2">
                                   {hostName ? (

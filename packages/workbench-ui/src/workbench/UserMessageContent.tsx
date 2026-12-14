@@ -1,4 +1,4 @@
-// Shared user-prompt renderer used across Thread, OpeningPrompt, PetStream, HistoryPreview,
+// Shared user-prompt renderer used across Thread, OpeningPrompt, CompanionStream, HistoryPreview,
 // and Expanded Composer preview:
 // - Dedicated `userMarkdown` profile (`gfm: true`, `breaks: true`) that preserves every Shift+Enter
 //   newline, escapes raw HTML/XML/JSX literally (never eats `<T>` or `<div>`), and keeps user bubbles
@@ -715,7 +715,7 @@ export const UserMessageContent = memo(function UserMessageContent({
     // keep the message bubble smoothly anchored in view.
     if (pending.collapsing) {
       const root = rootRef.current;
-      const scroller = root?.closest<HTMLElement>(".scroll, .pet-stream");
+      const scroller = root?.closest<HTMLElement>(".scroll, .companion-stream");
       if (root && scroller) {
         const rootRect = root.getBoundingClientRect();
         const scrollerRect = scroller.getBoundingClientRect();

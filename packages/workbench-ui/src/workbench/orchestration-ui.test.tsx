@@ -873,7 +873,7 @@ describe("M4 Workbench UI rendering & live interactions over FixtureClient", () 
       await waitFor(
         () => {
           expect(screen.getAllByText("ramulus-genui").length).toBeGreaterThan(0);
-          expect(screen.getAllByText("ramulus-pet-main").length).toBeGreaterThan(0);
+          expect(screen.getAllByText("ramulus-companion-main").length).toBeGreaterThan(0);
         },
         { timeout: 10_000 },
       );
@@ -882,7 +882,7 @@ describe("M4 Workbench UI rendering & live interactions over FixtureClient", () 
       expect(screen.getAllByText("ramulus-genui").length).toBeGreaterThan(0);
       const knowledgeTab = screen.getByRole("tab", { name: /知识与计划/ });
       fireEvent.click(knowledgeTab);
-      expect(screen.getAllByText("ramulus-pet-main").length).toBeGreaterThan(0);
+      expect(screen.getAllByText("ramulus-companion-main").length).toBeGreaterThan(0);
     } finally {
       store.stop();
       client.dispose();

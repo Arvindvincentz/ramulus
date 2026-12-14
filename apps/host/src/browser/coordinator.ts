@@ -47,13 +47,13 @@ import {
   type BrowserViewportPreset,
   type BrowserWaitInput,
   type BrowserWaitResult,
+  type CompanionTokenPrincipal,
   type DeviceGrant,
-  isPetPrincipalReadOnly,
-  type PetTokenPrincipal,
+  isCompanionPrincipalReadOnly,
   probeImageDimensionsFromBytes,
   type RuntimeSessionLifecycle,
   type RuntimeSessionOwnerKind,
-  resolvePetWorkspaceAccess,
+  resolveCompanionWorkspaceAccess,
 } from "@ramulus/core";
 import { type RawData, WebSocket, WebSocketServer } from "ws";
 import type { AgentPrincipal } from "../application/agents/access.ts";
@@ -96,20 +96,21 @@ export class BrowserError extends Error {
 }
 
 export interface BrowserActor {
-  kind: "local-operator" | "browser" | "device" | "agent" | "pet_turn";
+  kind: "local-operator" | "browser" | "device" | "agent" | "companion_turn";
   actorId: string;
   deviceGrant?: DeviceGrant | null;
   agentPrincipal?: AgentPrincipal | null;
-  petPrincipal?: PetTokenPrincipal | null;
+  companionPrincipal?: CompanionTokenPrincipal | null;
 }
 
 function isAutonomousBrowserActor(actor: BrowserActor): boolean {
-  return actor.kind === "agent" || actor.kind === "pet_turn";
+  return actor.kind === "agent" || actor.kind === "companion_turn";
 }
 
 function autonomousBrowserActorId(actor: BrowserActor): string | null {
   if (actor.kind === "agent") return actor.agentPrincipal?.agentId ?? null;
-  if (actor.kind === "pet_turn") return actor.petPrincipal ? `pet:${actor.petPrincipal.petId}` : null;
+  if (actor.kind === "companion_turn")
+    return actor.companionPrincipal ? `companion:${actor.companionPrincipal.companionId}` : null;
   return null;
 }
 
@@ -406,7 +407,7 @@ export class BrowserCoordinator {
       const idleMs = now - lastActivity;
       if (s.lifecycle === "task" && (!s.agentId || !activeAgents.has(s.agentId))) {
         const threshold =
-          !s.agentId || s.agentId.startsWith("pet:")
+          !s.agentId || s.agentId.startsWith("companion:")
             ? Math.min(taskCloseAfterMs, DEFAULT_BROWSER_UNOWNED_TASK_IDLE_CLOSE_MS)
             : taskCloseAfterMs;
         if (idleMs >= threshold) {
@@ -651,11 +652,13 @@ export class BrowserCoordinator {
       const principal = actor.agentPrincipal;
       return all.filter((s) => s.agentId === principal.agentId || this.agentWorkspaceVisible(principal, s.workspaceId));
     }
-    if (actor.kind === "pet_turn" && actor.petPrincipal) {
-      const principal = actor.petPrincipal;
+    if (actor.kind === "companion_turn" && actor.companionPrincipal) {
+      const principal = actor.companionPrincipal;
       if (principal.role !== "main") return [];
-      const petActorId = `pet:${principal.petId}`;
-      return all.filter((s) => s.agentId === petActorId || this.petWorkspaceVisible(principal, s.workspaceId));
+      const companionActorId = `companion:${principal.companionId}`;
+      return all.filter(
+        (s) => s.agentId === companionActorId || this.companionWorkspaceVisible(principal, s.workspaceId),
+      );
     }
     return [];
   }
@@ -764,7 +767,7 @@ export class BrowserCoordinator {
 
     this.repo.write(() => this.repo.saveBrowserSession(session));
 
-    // When opened programmatically (e.g. by Agent/Pet/CLI) with a URL, immediately drive the backend so it is ready.
+    // When opened programmatically (e.g. by Agent/Companion/CLI) with a URL, immediately drive the backend so it is ready.
     if (input.backend === "virtual_display_cdp") {
       try {
         const escalated = await this.escalateToVirtualDisplay(session.id, {}, actor, signal);
@@ -1593,7 +1596,7 @@ export class BrowserCoordinator {
       actorId: actor.actorId,
       deviceGrant: actor.deviceGrant ?? null,
       agentPrincipal: actor.agentPrincipal ?? null,
-      petPrincipal: actor.petPrincipal ?? null,
+      companionPrincipal: actor.companionPrincipal ?? null,
     };
     const systemCompActor: ComputerActor = { kind: "local-operator", actorId: "system" };
     if (session.computerSessionId) {
@@ -2313,7 +2316,7 @@ export class BrowserCoordinator {
       throw new BrowserError(
         403,
         "forbidden",
-        "Only the owning Agent/Pet or human operator can cancel a browser handoff",
+        "Only the owning Agent/Companion or human operator can cancel a browser handoff",
       );
     }
     if (!session.handoff) throw new BrowserError(409, "no_handoff", "Session has no active handoff");
@@ -2439,8 +2442,12 @@ export class BrowserCoordinator {
         ) {
           throw new BrowserError(403, "agent_scope_forbidden", "Workspace outside Agent scope");
         }
-        if (actor?.kind === "pet_turn" && actor.petPrincipal && !this.petWorkspaceVisible(actor.petPrincipal, ws.id)) {
-          throw new BrowserError(403, "pet_scope_forbidden", "Workspace outside Pet scope");
+        if (
+          actor?.kind === "companion_turn" &&
+          actor.companionPrincipal &&
+          !this.companionWorkspaceVisible(actor.companionPrincipal, ws.id)
+        ) {
+          throw new BrowserError(403, "companion_scope_forbidden", "Workspace outside Companion scope");
         }
         wsPath = ws.path;
       }
@@ -2580,14 +2587,17 @@ export class BrowserCoordinator {
     return false;
   }
 
-  private petWorkspaceVisible(p: PetTokenPrincipal, workspaceId: string | null | undefined): boolean {
+  private companionWorkspaceVisible(p: CompanionTokenPrincipal, workspaceId: string | null | undefined): boolean {
     if (!workspaceId || p.role === "delegate") return false;
     const ws = this.repo.workspace(workspaceId);
     if (!ws) return false;
-    const defaultPolicy = this.repo.petDefaults()?.defaultWorkspacePolicy ?? "readonly_all";
+    const defaultPolicy = this.repo.companionDefaults()?.defaultWorkspacePolicy ?? "readonly_all";
     return (
-      resolvePetWorkspaceAccess(p.workspaceGrants, { workspaceId: ws.id, projectId: ws.projectId }, defaultPolicy) !==
-      "none"
+      resolveCompanionWorkspaceAccess(
+        p.workspaceGrants,
+        { workspaceId: ws.id, projectId: ws.projectId },
+        defaultPolicy,
+      ) !== "none"
     );
   }
 
@@ -2598,8 +2608,8 @@ export class BrowserCoordinator {
     if (actor.kind === "agent" && !actor.agentPrincipal) {
       throw new BrowserError(403, "agent_scope_forbidden", "Missing Agent identity for browser observation");
     }
-    if (actor.kind === "pet_turn" && (!actor.petPrincipal || actor.petPrincipal.role !== "main")) {
-      throw new BrowserError(403, "pet_scope_forbidden", "Browser observation requires a Pet Main turn");
+    if (actor.kind === "companion_turn" && (!actor.companionPrincipal || actor.companionPrincipal.role !== "main")) {
+      throw new BrowserError(403, "companion_scope_forbidden", "Browser observation requires a Companion Main turn");
     }
   }
 
@@ -2621,10 +2631,16 @@ export class BrowserCoordinator {
       throw new BrowserError(403, "agent_scope_forbidden", "Browser actions are blocked in read-only or fenced mode");
     }
     if (
-      actor.kind === "pet_turn" &&
-      (!actor.petPrincipal || actor.petPrincipal.role !== "main" || isPetPrincipalReadOnly(actor.petPrincipal))
+      actor.kind === "companion_turn" &&
+      (!actor.companionPrincipal ||
+        actor.companionPrincipal.role !== "main" ||
+        isCompanionPrincipalReadOnly(actor.companionPrincipal))
     ) {
-      throw new BrowserError(403, "pet_scope_forbidden", "Browser actions require a writable Pet Main turn");
+      throw new BrowserError(
+        403,
+        "companion_scope_forbidden",
+        "Browser actions require a writable Companion Main turn",
+      );
     }
   }
 
@@ -2647,10 +2663,13 @@ export class BrowserCoordinator {
         throw new BrowserError(403, "agent_scope_forbidden", "Browser session outside Agent scope");
       }
     }
-    if (actor.kind === "pet_turn" && actor.petPrincipal) {
-      const petActorId = `pet:${actor.petPrincipal.petId}`;
-      if (session.agentId !== petActorId && !this.petWorkspaceVisible(actor.petPrincipal, session.workspaceId)) {
-        throw new BrowserError(403, "pet_scope_forbidden", "Browser session outside Pet scope");
+    if (actor.kind === "companion_turn" && actor.companionPrincipal) {
+      const companionActorId = `companion:${actor.companionPrincipal.companionId}`;
+      if (
+        session.agentId !== companionActorId &&
+        !this.companionWorkspaceVisible(actor.companionPrincipal, session.workspaceId)
+      ) {
+        throw new BrowserError(403, "companion_scope_forbidden", "Browser session outside Companion scope");
       }
     }
   }
@@ -2662,7 +2681,11 @@ export class BrowserCoordinator {
       const actorId = autonomousBrowserActorId(actor);
       const owns = actorId !== null && session.agentId === actorId;
       if (!owns && session.ownerKind !== "agent") {
-        throw new BrowserError(403, "not_owner", "Agents and Pets can only close or modify their own Browser sessions");
+        throw new BrowserError(
+          403,
+          "not_owner",
+          "Agents and Companions can only close or modify their own Browser sessions",
+        );
       }
     }
   }

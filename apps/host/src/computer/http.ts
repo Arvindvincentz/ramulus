@@ -1,6 +1,7 @@
 // HTTP routes for Ramulus Computer V2 mounted at `/api/computer/*`.
 // Stateless L1 handler delegating domain/security/media logic to `ComputerCoordinator` & `MediaBroker`.
 import {
+  type CompanionTokenPrincipal,
   ComputerControlEnvelope,
   ComputerHandoffKind,
   ComputerInputAction,
@@ -9,7 +10,6 @@ import {
   ComputerRecordingOptions,
   ComputerSettings,
   type DeviceGrant,
-  type PetTokenPrincipal,
   RuntimeSessionLifecycle,
 } from "@ramulus/core";
 import { type Context, Hono } from "hono";
@@ -21,10 +21,10 @@ import { type ComputerActor, ComputerError } from "./coordinator.ts";
 
 interface ComputerRequestAccess {
   authorityId: string;
-  actorKind: "local-operator" | "browser" | "device" | "agent" | "pet_turn";
+  actorKind: "local-operator" | "browser" | "device" | "agent" | "companion_turn";
   grant: DeviceGrant | null;
   agentPrincipal?: AgentPrincipal | null;
-  petPrincipal?: PetTokenPrincipal | null;
+  companionPrincipal?: CompanionTokenPrincipal | null;
 }
 
 type ComputerEnv = { Variables: { access?: ComputerRequestAccess } };
@@ -201,10 +201,12 @@ function actorFrom(c: Context<ComputerEnv>): ComputerActor {
   const access = c.get("access");
   return {
     kind: access?.actorKind ?? "local-operator",
-    actorId: access?.petPrincipal ? `pet:${access.petPrincipal.petId}` : (access?.authorityId ?? "local-operator"),
+    actorId: access?.companionPrincipal
+      ? `companion:${access.companionPrincipal.companionId}`
+      : (access?.authorityId ?? "local-operator"),
     deviceGrant: access?.grant ?? null,
     agentPrincipal: access?.agentPrincipal ?? null,
-    petPrincipal: access?.petPrincipal ?? null,
+    companionPrincipal: access?.companionPrincipal ?? null,
   };
 }
 

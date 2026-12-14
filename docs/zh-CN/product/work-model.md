@@ -15,7 +15,7 @@ Project
 | 实体 | 核心字段 | 含义 |
 | --- | --- | --- |
 | **Host** | `id, name, kind: local\|remote, status: online\|offline` | 运行 Ramulus Host 的一台机器。本地 Host 是隐式存在的；远程 Host 需要显式添加。 |
-| **Project** | `id, name, personal?, repo?` | 归集 Workspace，可以为空。默认的个人 Project 包含个人空间（`role: home`）和 Pet 的 Workspace（`role: pet`）。 |
+| **Project** | `id, name, personal?, repo?` | 归集 Workspace，可以为空。默认的个人 Project 包含个人空间（`role: home`）和 Companion 的 Workspace（`role: companion`）。 |
 | **Workspace** | `id, name, path, host, branch?, primary?, worktree?, role?, unavailable?` | 某个 Host 上的一个真实目录。名称不是分支；分支是检出元数据。 |
 | **Agent** | `id, ws, title, exec, model, effort, profile?, parent?, kids, forkOf?, state, attention?, archived?` | 某个 Workspace 中持续进行的一段对话，由一个执行器（`exec`）运行：外部 Agent 或内置的 `ramulus`。 |
 | **对话** | 每个 Agent 一份记录 | 对外部 Agent 而言，历史保存在其原生会话中。 |

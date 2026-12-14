@@ -1,5 +1,5 @@
 // Unified chunk preloading, syntax grammar warming, and speculative ResourceCache prefetching
-// for Workbench & Pet file/diff/tab opening. Eliminates serial lazy-chunk waterfalls,
+// for Workbench & Companion file/diff/tab opening. Eliminates serial lazy-chunk waterfalls,
 // React 19's 300ms Suspense fallback stalls, late HTTP fetches, and frame-0 FileSession churn.
 import type { HostStore } from "@ramulus/client";
 import { binaryFilePreview, type ChangeArea, type FileContent } from "@ramulus/core";
@@ -197,7 +197,7 @@ export function preloadDiffViewForPath(path?: string): void {
   if (path) void preloadLanguageForPath(path);
 }
 
-/** Preloads the lazy surface chunk for any Workbench/Pet tab key. */
+/** Preloads the lazy surface chunk for any Workbench/Companion tab key. */
 function preloadWorkbenchTabSurface(tabKey: string): void {
   if (!tabKey) return;
   const type = keyType(tabKey);

@@ -170,7 +170,7 @@ describe("Desktop tray menu, glass panel, multi-platform icons, Quick Entry HTML
     expect(trayExecutorLogo("unknown-executor")).toBeUndefined();
   });
 
-  it("localizes Desktop Application Menu, Quick Entry HTML, and parses Pet/Plans deep links", () => {
+  it("localizes Desktop Application Menu, Quick Entry HTML, and parses Companion/Plans deep links", () => {
     const zhAppMenu = buildDesktopMenuTemplate({ platform: "darwin", locale: "zh-CN", onAction: vi.fn() });
     expect(zhAppMenu.find((m) => m.label === "文件")).toBeTruthy();
 
@@ -186,10 +186,10 @@ describe("Desktop tray menu, glass panel, multi-platform icons, Quick Entry HTML
     expect(qeScript?.[1]).toBeTruthy();
     expect(() => new Function(qeScript?.[1] ?? "")).not.toThrow();
 
-    expect(parseDesktopDeepLink("ramulus://pet/host-1/pet-9")).toEqual({
-      url: "ramulus://pet/host-1/pet-9",
+    expect(parseDesktopDeepLink("ramulus://companion/host-1/companion-9")).toEqual({
+      url: "ramulus://companion/host-1/companion-9",
       hostId: "host-1",
-      petId: "pet-9",
+      companionId: "companion-9",
     });
     expect(parseDesktopDeepLink("ramulus://plans/sched-42")).toEqual({
       url: "ramulus://plans/sched-42",

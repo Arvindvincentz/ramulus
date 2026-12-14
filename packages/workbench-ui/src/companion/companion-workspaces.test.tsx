@@ -1,0 +1,493 @@
+// @vitest-environment happy-dom
+// Unit & integration tests for Companion's right-sidebar Workspaces/Projects territory tab,
+// access grouping model, in-panel Agents/Files/Changes drill-in, borrowed Companion Stage tabs,
+// and CompanionComposer context ref bridging.
+import { createHostStore } from "@ramulus/client";
+import type { Agent, CompanionWorkspaceGrant, Project, Workspace } from "@ramulus/core";
+import { createI18n, translate } from "@ramulus/i18n";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import type { ReactNode } from "react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { companionDestination } from "../destinations/companion.tsx";
+import { createFixtureClient } from "../fixtures/index.ts";
+import { HostProvider } from "../host.tsx";
+import { I18nProvider } from "../i18n.tsx";
+import { openRamulusUri } from "../model/ramulus-navigation.ts";
+import type { ShellApi } from "../shell/api.ts";
+import { ShellContext } from "../shell/context.ts";
+import { createGroup } from "../state/layout.ts";
+import { createUiStore, UiContext } from "../state/ui-store.ts";
+import { OverlayLayer, OverlayProvider, useOverlays } from "../ui/overlays.tsx";
+import { CompanionComposer } from "./CompanionComposer.tsx";
+import { CompanionPanel } from "./CompanionPanel.tsx";
+import {
+  addCompanionAttachedRef,
+  clearCompanionAttachedRefs,
+  deriveStageContextRef,
+  useCompanionAttachedRefs,
+} from "./companion-composer-refs.ts";
+import { buildCompanionWorkspacesModel, resolveCompanionWorkspaceAccess } from "./companion-workspaces-model.ts";
+import { isBorrowedWorkbenchTabKey, isCompanionViewTabKey } from "./keys.ts";
+import { useCompanionVoice } from "./use-companion.ts";
+
+const disposers: (() => void)[] = [];
+
+afterEach(() => {
+  cleanup();
+  localStorage.clear();
+  clearCompanionAttachedRefs("companion-ramulus");
+  while (disposers.length) disposers.pop()?.();
+});
+
+function makeProject(overrides: Partial<Project> & { id: string; name: string }): Project {
+  return {
+    personal: false,
+    createdAt: 1000,
+    ...overrides,
+  };
+}
+
+function makeWorkspace(overrides: Partial<Workspace> & { id: string; projectId: string; name: string }): Workspace {
+  return {
+    hostId: "host-local",
+    path: `/repo/${overrides.name}`,
+    branch: "main",
+    primary: true,
+    worktree: false,
+    role: null,
+    archived: false,
+    unavailable: null,
+    createdAt: 1000,
+    ...overrides,
+  };
+}
+
+function makeAgent(overrides: Partial<Agent> & { id: string; workspaceId: string; title: string }): Agent {
+  return {
+    executor: "claude",
+    model: "claude-sonnet",
+    effort: null,
+    state: "idle",
+    attention: null,
+    archived: false,
+    pinned: false,
+    unread: false,
+    parentId: null,
+    createdAt: 1000,
+    updatedAt: 2000,
+    ...overrides,
+  } as Agent;
+}
+
+describe("companion-workspaces-model", () => {
+  it("resolves workspace grant > project grant > host default across all policies", () => {
+    const ws = makeWorkspace({ id: "w-1", projectId: "p-1", name: "app" });
+    const grants: CompanionWorkspaceGrant[] = [
+      { scopeKind: "project", scopeId: "p-1", access: "read-only", grantedAt: 1, grantedBy: "op" },
+      { scopeKind: "workspace", scopeId: "w-1", access: "workspace", grantedAt: 2, grantedBy: "op" },
+    ];
+
+    expect(resolveCompanionWorkspaceAccess(ws, grants, "deny_all")).toMatchObject({
+      effective: "workspace",
+      workspaceGrant: "workspace",
+      projectGrant: "read-only",
+      source: "workspace_grant",
+    });
+
+    expect(resolveCompanionWorkspaceAccess(ws, [grants[0]!], "deny_all")).toMatchObject({
+      effective: "read-only",
+      workspaceGrant: null,
+      projectGrant: "read-only",
+      source: "project_grant",
+    });
+
+    expect(resolveCompanionWorkspaceAccess(ws, [], "readonly_all")).toMatchObject({
+      effective: "read-only",
+      source: "default",
+    });
+
+    expect(resolveCompanionWorkspaceAccess(ws, [], "all_workspaces")).toMatchObject({
+      effective: "workspace",
+      source: "default",
+    });
+
+    expect(resolveCompanionWorkspaceAccess(ws, [], "deny_all")).toMatchObject({
+      effective: "none",
+      source: "default",
+    });
+  });
+
+  it("groups workspaces by effective access, preserves worktree order, and excludes companion/archived/foreign workspaces", () => {
+    const projects = [makeProject({ id: "p-main", name: "Ramulus" }), makeProject({ id: "p-side", name: "Sidecar" })];
+    const workspaces = [
+      makeWorkspace({
+        id: "w-main",
+        projectId: "p-main",
+        name: "ramulus",
+        branch: "main",
+        primary: true,
+        git: {
+          gitCommonDir: "/repo/ramulus/.git",
+          repoKey: "r1",
+          primaryPath: "/repo/ramulus",
+          headCommit: "abc",
+          detached: false,
+        },
+      }),
+      makeWorkspace({
+        id: "w-wt",
+        projectId: "p-main",
+        name: "feat-companion",
+        branch: "feat/companion",
+        primary: false,
+        worktree: true,
+        originWorkspaceId: "w-main",
+        git: {
+          gitCommonDir: "/repo/ramulus/.git",
+          repoKey: "r1",
+          primaryPath: "/repo/ramulus",
+          headCommit: "def",
+          detached: false,
+        },
+      }),
+      makeWorkspace({ id: "w-side", projectId: "p-side", name: "sidecar", branch: "main" }),
+      makeWorkspace({ id: "w-companion", projectId: "p-main", name: "companion", role: "companion" }),
+      makeWorkspace({ id: "w-arch", projectId: "p-main", name: "old", archived: true }),
+      makeWorkspace({ id: "w-remote", hostId: "host-remote", projectId: "p-main", name: "remote-ws" }),
+    ];
+    const agents = [
+      makeAgent({ id: "a-need", workspaceId: "w-main", title: "Fix auth", state: "waiting", attention: "approval" }),
+      makeAgent({ id: "a-unauth", workspaceId: "w-side", title: "Hidden", state: "waiting", attention: "approval" }),
+    ];
+    const grants: CompanionWorkspaceGrant[] = [
+      { scopeKind: "workspace", scopeId: "w-main", access: "workspace", grantedAt: 1, grantedBy: "op" },
+      { scopeKind: "workspace", scopeId: "w-wt", access: "read-only", grantedAt: 1, grantedBy: "op" },
+    ];
+
+    const model = buildCompanionWorkspacesModel({
+      companionHostId: "host-local",
+      projects,
+      workspaces,
+      agents,
+      grants,
+      hostDefaults: { defaultWorkspacePolicy: "deny_all" },
+    });
+
+    expect(model.totalWorkspaces).toBe(3);
+    expect(model.authorizedCount).toBe(2);
+    expect(model.groups.map((g) => g.tier)).toEqual(["workspace", "read-only", "none"]);
+    expect(model.groups[0]?.projects[0]?.workspaces[0]?.ws.id).toBe("w-main");
+    expect(model.groups[1]?.projects[0]?.workspaces[0]?.ws.id).toBe("w-wt");
+    expect(model.groups[2]?.projects[0]?.workspaces[0]?.ws.id).toBe("w-side");
+    // Only attention agents in authorized workspaces surface in attentionAgents
+    expect(model.attentionAgents.map((item) => item.agent.id)).toEqual(["a-need"]);
+  });
+
+  it("classifies borrowed workbench keys vs Companion view keys cleanly", () => {
+    expect(isBorrowedWorkbenchTabKey("agent:a-1")).toBe(true);
+    expect(isBorrowedWorkbenchTabKey("diff:w-1:unstaged:src/a.ts")).toBe(true);
+    expect(isBorrowedWorkbenchTabKey("file:w-1:src/a.ts")).toBe(true);
+    expect(isBorrowedWorkbenchTabKey("file:companionfs_companion-ramulus:MEMORY.md")).toBe(false);
+    expect(isBorrowedWorkbenchTabKey("companion-talk:companion-ramulus")).toBe(false);
+
+    expect(isCompanionViewTabKey("companion-talk:companion-ramulus")).toBe(true);
+    expect(isCompanionViewTabKey("companion-matters:companion-ramulus")).toBe(true);
+    expect(isCompanionViewTabKey("agent:a-1")).toBe(false);
+    expect(isCompanionViewTabKey("file:w-1:src/a.ts")).toBe(false);
+  });
+
+  it("derives stage context refs for borrowed file, diff, and agent tabs", async () => {
+    const fixture = createFixtureClient({ latencyMs: 0, script: false });
+    const host = createHostStore(fixture, { reconnectDelayMs: 50, treeCacheKey: null });
+    host.start();
+    disposers.push(() => {
+      host.stop();
+      fixture.dispose();
+    });
+    await waitFor(() => expect(host.getState().workspaces.length).toBeGreaterThan(0));
+    const state = host.getState();
+    const ws = state.workspaces.find((w) => !w.archived && w.role !== "companion");
+    expect(ws).toBeTruthy();
+    if (!ws) return;
+
+    const fileCtx = deriveStageContextRef(`file:${ws.id}:src/app.ts`, state);
+    expect(fileCtx?.ref).toEqual({ kind: "file", workspaceId: ws.id, path: "src/app.ts" });
+    expect(fileCtx?.label).toBe("app.ts");
+
+    const diffCtx = deriveStageContextRef(`diff:${ws.id}:unstaged:src/app.ts`, state);
+    expect(diffCtx?.ref).toEqual({ kind: "diff", workspaceId: ws.id, path: "src/app.ts" });
+    expect(diffCtx?.label).toBe("Diff · app.ts");
+
+    expect(deriveStageContextRef("file:companionfs_companion-ramulus:MEMORY.md", state)).toBeNull();
+  });
+});
+
+function mountCompanionWorkspaces(locale: "en" | "zh-CN" = "en", extra?: ReactNode) {
+  const fixture = createFixtureClient({ latencyMs: 0, script: false });
+  const host = createHostStore(fixture, { reconnectDelayMs: 50, treeCacheKey: null });
+  host.start();
+  const ui = createUiStore(null);
+  ui.getState().set((s) => ({ dest: "companion", prefs: { ...s.prefs, locale } }));
+  const i18n = createI18n(locale);
+  const openTab = vi.fn();
+  const setRtab = vi.fn();
+  const setRight = vi.fn();
+  const go = vi.fn();
+  const setWs = vi.fn();
+  const focusComposer = vi.fn(() => true);
+
+  function AttachedRefsProbe() {
+    const refs = useCompanionAttachedRefs("companion-ramulus");
+    return <output data-testid="attached-refs">{refs.map((r) => r.key).join(",")}</output>;
+  }
+
+  function Inner() {
+    const overlays = useOverlays();
+    const api = {
+      host,
+      ui,
+      overlays,
+      t: (key: never, values?: never) => translate(i18n, key, values),
+      platform: { kind: "web" },
+      actions: {
+        newAgent: vi.fn(),
+        addWorkspace: vi.fn(),
+        createProject: vi.fn(),
+        newTerminal: vi.fn(),
+        newBrowser: vi.fn(),
+      },
+      go,
+      openTab,
+      setRtab,
+      setRight,
+      setWs,
+      focusComposer,
+      openSettings: vi.fn(),
+      activeKey: () => "companion-talk:companion-ramulus",
+      group: () => createGroup(["companion-talk:companion-ramulus"]),
+      dests: { workbench: {}, companion: companionDestination },
+    } as unknown as ShellApi;
+    return (
+      <ShellContext.Provider value={api}>
+        <CompanionPanel tab="workspaces" activeKey="companion-talk:companion-ramulus" seat="dock" visible />
+        <AttachedRefsProbe />
+        {extra}
+        <OverlayLayer />
+      </ShellContext.Provider>
+    );
+  }
+
+  const utils = render(
+    <I18nProvider i18n={i18n}>
+      <HostProvider store={host}>
+        <UiContext.Provider value={ui}>
+          <OverlayProvider>
+            <Inner />
+          </OverlayProvider>
+        </UiContext.Provider>
+      </HostProvider>
+    </I18nProvider>,
+  );
+
+  disposers.push(() => {
+    utils.unmount();
+    host.stop();
+    fixture.dispose();
+  });
+
+  return { ...utils, host, ui, openTab, setRtab, setRight, go, focusComposer };
+}
+
+describe("Companion right-sidebar Workspaces tab integration", () => {
+  it("registers the 4th workspaces tab on companionDestination.right", () => {
+    expect(companionDestination.right?.tabs.map((tab) => tab.id)).toEqual([
+      "overview",
+      "workspaces",
+      "work",
+      "memory",
+      "files",
+    ]);
+  });
+
+  it("renders grouped workspaces, drills into Agents/Files/Changes, opens Agents in Companion Stage, and attaches refs", async () => {
+    const ctx = mountCompanionWorkspaces("en");
+
+    // Wait for fixture snapshot & Companion config hydration
+    await screen.findByText(/Ramulus['’]s workspace access/i);
+
+    // Grouped access section should render with Read-only default
+    const roGroup = await screen.findByRole("region", { name: "Read-only" });
+    expect(roGroup).toBeTruthy();
+
+    // Find a workspace row inside the Read-only group and click to drill in
+    const firstWsRowBtn = roGroup.querySelector<HTMLButtonElement>(".companion-ws-row-main");
+    expect(firstWsRowBtn).toBeTruthy();
+    fireEvent.click(firstWsRowBtn!);
+
+    // Drill-in should show exactly 3 subtabs: Agents, Files, Changes (no Terminals/Browsers)
+    const subtabsGroup = await screen.findByRole("group", { name: "Projects" });
+    const subtabButtons = within(subtabsGroup).getAllByRole("button");
+    expect(subtabButtons.map((b) => b.textContent?.replace(/\d+$/u, "").trim())).toEqual([
+      "Agents",
+      "Files",
+      "Changes",
+    ]);
+
+    // Click Mention in chat on the drilled-in workspace header -> attaches structured ref & opens Companion talk
+    const mentionBtn = screen.getByRole("button", { name: "Mention in chat" });
+    fireEvent.click(mentionBtn);
+    await waitFor(() => {
+      expect(screen.getByTestId("attached-refs").textContent).toContain("file:");
+    });
+    expect(ctx.openTab).toHaveBeenCalledWith("companion-talk:companion-ramulus", { dest: "companion" });
+
+    // If an Agent exists in the drilled-in workspace, clicking it opens in Companion Stage (beside: true), not Workbench
+    const agentMainBtn = document.querySelector<HTMLButtonElement>(
+      ".companion-ws-agents-pane .companion-ws-agent-main",
+    );
+    if (agentMainBtn) {
+      ctx.openTab.mockClear();
+      fireEvent.click(agentMainBtn);
+      expect(ctx.openTab).toHaveBeenCalledWith(
+        expect.stringMatching(/^agent:/),
+        expect.objectContaining({ dest: "companion", beside: true }),
+      );
+    }
+
+    // Back button returns cleanly to Territory Overview
+    fireEvent.click(screen.getByRole("button", { name: "Back" }));
+    await screen.findByText(/Ramulus['’]s workspace access/i);
+  });
+
+  it("keeps openRamulusUri navigation inside Companion Stage when currently in dest === 'companion'", async () => {
+    const fixture = createFixtureClient({ latencyMs: 0, script: false });
+    const host = createHostStore(fixture, { reconnectDelayMs: 50, treeCacheKey: null });
+    host.start();
+    disposers.push(() => {
+      host.stop();
+      fixture.dispose();
+    });
+    await waitFor(() => expect(host.getState().agents.length).toBeGreaterThan(0));
+    const state = host.getState();
+    const agent = state.agents.find((a) => !a.archived);
+    const ws = state.workspaces.find((w) => !w.archived && w.role !== "companion");
+    expect(agent && ws).toBeTruthy();
+    if (!agent || !ws) return;
+
+    const openTab = vi.fn();
+    const fakeApi = {
+      host,
+      openTab,
+      go: vi.fn(),
+      ui: { getState: () => ({ dest: "companion", selectedCompanionRef: null, set: vi.fn() }) },
+      actions: { newAgent: vi.fn() },
+      openSettings: vi.fn(),
+      setRight: vi.fn(),
+      setRtab: vi.fn(),
+    } as unknown as ShellApi;
+
+    expect(openRamulusUri(fakeApi, `ramulus://agent/${agent.id}`)).toBe(true);
+    expect(openTab).toHaveBeenCalledWith(
+      `agent:${agent.id}`,
+      expect.objectContaining({ dest: "companion", beside: true }),
+    );
+
+    openTab.mockClear();
+    expect(openRamulusUri(fakeApi, `ramulus://file/${ws.id}/src/index.ts`)).toBe(true);
+    expect(openTab).toHaveBeenCalledWith(
+      `file:${ws.id}:src/index.ts`,
+      expect.objectContaining({ dest: "companion", beside: true }),
+    );
+  });
+
+  it("promotes a workspace to Read & write inline via the access pill menu", async () => {
+    mountCompanionWorkspaces("en");
+    await screen.findByText(/Ramulus['’]s workspace access/i);
+
+    const roGroup = await screen.findByRole("region", { name: "Read-only" });
+    const accessPill = roGroup.querySelector<HTMLButtonElement>(".companion-ws-access-pill");
+    expect(accessPill).toBeTruthy();
+    fireEvent.click(accessPill!);
+
+    const rwOption = await screen.findByRole("menuitemradio", { name: /Read & write/i });
+    fireEvent.click(rwOption);
+
+    const rwGroup = await screen.findByRole("region", { name: "Read & write" });
+    expect(rwGroup.querySelectorAll(".companion-ws-row").length).toBeGreaterThanOrEqual(1);
+  });
+
+  it("renders side-pane context and attached ref chips in CompanionComposer and submits merged refs", async () => {
+    const onSend = vi.fn().mockResolvedValue(undefined);
+    const onDismissStageContext = vi.fn();
+
+    function ComposerHarness() {
+      const voice = useCompanionVoice();
+      const companion = {
+        companionId: "companion-ramulus",
+        name: "Ramulus",
+        status: "active",
+        hostId: "host-local",
+      } as unknown as Parameters<typeof CompanionComposer>[0]["companion"];
+      return (
+        <CompanionComposer
+          companion={companion}
+          companions={[companion]}
+          matters={[]}
+          activeMatter={null}
+          config={null}
+          voice={voice}
+          draft={{
+            companionId: "companion-ramulus",
+            text: "Please review this",
+            matterId: null,
+            mode: "queue",
+            updatedAt: 1000,
+          }}
+          setDraft={vi.fn()}
+          clearDraft={vi.fn()}
+          onClearMatter={vi.fn()}
+          stageContext={{
+            key: "diff:w-1:src/app.ts",
+            tabKey: "diff:w-1:unstaged:src/app.ts",
+            label: "Diff · app.ts",
+            icon: "branch",
+            ref: { kind: "diff", workspaceId: "w-1", path: "src/app.ts" },
+          }}
+          onDismissStageContext={onDismissStageContext}
+          onSend={onSend}
+        />
+      );
+    }
+
+    addCompanionAttachedRef("companion-ramulus", {
+      ref: { kind: "agent", hostId: "host-local", agentId: "a-42", workspaceId: "w-1", title: "Fix auth" },
+      label: "Fix auth",
+      icon: "agent",
+    });
+
+    mountCompanionWorkspaces("en", <ComposerHarness />);
+
+    expect(await screen.findByText("Side pane")).toBeTruthy();
+    expect(await screen.findByText("Diff · app.ts")).toBeTruthy();
+    expect(await screen.findByText("Fix auth")).toBeTruthy();
+
+    const sendBtn = screen.getByRole("button", { name: "Send" });
+    fireEvent.click(sendBtn);
+
+    await waitFor(() => expect(onSend).toHaveBeenCalledTimes(1));
+    expect(onSend).toHaveBeenCalledWith(
+      expect.objectContaining({
+        text: "Please review this",
+        refs: [
+          { kind: "agent", hostId: "host-local", agentId: "a-42", workspaceId: "w-1", title: "Fix auth" },
+          { kind: "diff", workspaceId: "w-1", path: "src/app.ts" },
+        ],
+      }),
+    );
+
+    // Attached refs are cleared after send
+    await waitFor(() => {
+      expect(screen.getByTestId("attached-refs").textContent).toBe("");
+    });
+  });
+});

@@ -26,22 +26,22 @@ describe("workbench UI performance invariants", () => {
     vi.useRealTimers();
   });
 
-  it("drives PetAvatar on GPU-composited whole-SVG surfaces without infinite inner-SVG repaints", () => {
-    const css = read("pet/pet-avatar.css");
+  it("drives CompanionAvatar on GPU-composited whole-SVG surfaces without infinite inner-SVG repaints", () => {
+    const css = read("companion/companion-avatar.css");
     const shell = read("styles/shell.css");
-    expect(css).toMatch(/\.pet-avatar\s*\{[\s\S]*?contain:\s*layout\s+style;/);
-    expect(css).toMatch(/\.pet-avatar\.is-svg\s+\.pet-svg\s*\*\s*\{[\s\S]*?animation:\s*none;/);
+    expect(css).toMatch(/\.companion-avatar\s*\{[\s\S]*?contain:\s*layout\s+style;/);
+    expect(css).toMatch(/\.companion-avatar\.is-svg\s+\.companion-svg\s*\*\s*\{[\s\S]*?animation:\s*none;/);
     expect(css).toMatch(
-      /\.pet-avatar\.is-puppet\[data-motion="hero"\]\[data-state="idle"\]:not\(\[data-temperament="still"\]\)\s+\.pet-puppet-rig\s*\{[\s\S]*?will-change:\s*transform;/,
+      /\.companion-avatar\.is-puppet\[data-motion="hero"\]\[data-state="idle"\]:not\(\[data-temperament="still"\]\)\s+\.companion-puppet-rig\s*\{[\s\S]*?will-change:\s*transform;/,
     );
     expect(css).toMatch(
-      /\.pet-avatar\.is-svg\[data-motion="calm"\]\[data-state="running"\]\s+\.pet-svg\s*\{[\s\S]*?will-change:\s*transform;/,
+      /\.companion-avatar\.is-svg\[data-motion="calm"\]\[data-state="running"\]\s+\.companion-svg\s*\{[\s\S]*?will-change:\s*transform;/,
     );
-    expect(css).not.toContain("@keyframes pet-blink");
-    expect(css).not.toContain("@keyframes pet-tail-wag");
-    expect(css).not.toContain("@keyframes pet-ear-wiggle");
-    expect(shell).not.toMatch(/\.wb-mode-switch\s+button\s+\.pet-avatar\s*\{[^}]*filter:\s*saturate/);
-    expect(shell).not.toMatch(/\.tb-mode-btn\s+\.pet-avatar\s*\{[^}]*filter:\s*saturate/);
+    expect(css).not.toContain("@keyframes companion-blink");
+    expect(css).not.toContain("@keyframes companion-tail-wag");
+    expect(css).not.toContain("@keyframes companion-ear-wiggle");
+    expect(shell).not.toMatch(/\.wb-mode-switch\s+button\s+\.companion-avatar\s*\{[^}]*filter:\s*saturate/);
+    expect(shell).not.toMatch(/\.tb-mode-btn\s+\.companion-avatar\s*\{[^}]*filter:\s*saturate/);
   });
 
   it("keeps status badges, guide pulse, and clock hand GPU-friendly without idle infinite loops or inner SVG animation", () => {
@@ -144,11 +144,17 @@ describe("workbench UI performance invariants", () => {
     expect(keyframeBlock(read("workbench/graph-view.css"), "graph-shimmer")).toContain("translate3d(");
     expect(keyframeBlock(read("workbench/graph-view.css"), "graph-shimmer")).not.toContain("background-position");
     expect(keyframeBlock(read("styles/settings.css"), "kb-pulse")).not.toContain("background");
-    const petStreamCss = read("pet/pet-stream.css");
-    expect(petStreamCss).toMatch(/\.pet-phase-dot\[data-tone="working"\]\s*\{[^}]*animation: pet-phase-pulse/);
-    expect(petStreamCss).not.toMatch(/\.pet-phase-(dot|text)\s*\{[^}]*animation:/);
-    expect(petStreamCss).not.toMatch(/\.pet-stream-wrap\.has-backdrop\s+\.pet-msg-bubble\s*\{[^}]*backdrop-filter/);
-    expect(petStreamCss).not.toMatch(/\.pet-stream-wrap\.has-backdrop\s+\.pet-date-marker\s*\{[^}]*backdrop-filter/);
+    const companionStreamCss = read("companion/companion-stream.css");
+    expect(companionStreamCss).toMatch(
+      /\.companion-phase-dot\[data-tone="working"\]\s*\{[^}]*animation: companion-phase-pulse/,
+    );
+    expect(companionStreamCss).not.toMatch(/\.companion-phase-(dot|text)\s*\{[^}]*animation:/);
+    expect(companionStreamCss).not.toMatch(
+      /\.companion-stream-wrap\.has-backdrop\s+\.companion-msg-bubble\s*\{[^}]*backdrop-filter/,
+    );
+    expect(companionStreamCss).not.toMatch(
+      /\.companion-stream-wrap\.has-backdrop\s+\.companion-date-marker\s*\{[^}]*backdrop-filter/,
+    );
     expect(thread).toContain('.effort-panel .effort-meter[data-level="5"] i[data-on="true"]');
     expect(thread).not.toMatch(/^\s*\.effort-meter\[data-level="5"\]\s+i\[data-on="true"\]\s*\{/m);
   });
@@ -193,23 +199,23 @@ describe("workbench UI performance invariants", () => {
       "initial",
       "unset",
     ]);
-    const petStylesTs = read("pet/pet-dest-styles.ts");
-    const petCoBundledFiles = [...petStylesTs.matchAll(/import\s+"([^"]+\.css)";/g)].map((m) =>
-      resolve(SRC, "pet", m[1]!),
+    const companionStylesTs = read("companion/companion-dest-styles.ts");
+    const companionCoBundledFiles = [...companionStylesTs.matchAll(/import\s+"([^"]+\.css)";/g)].map((m) =>
+      resolve(SRC, "companion", m[1]!),
     );
-    const petCoBundledSet = new Set(petCoBundledFiles);
-    const petCoBundledKeyframes = new Set<string>();
-    for (const file of petCoBundledFiles) {
+    const companionCoBundledSet = new Set(companionCoBundledFiles);
+    const companionCoBundledKeyframes = new Set<string>();
+    for (const file of companionCoBundledFiles) {
       const content = readFileSync(file, "utf8");
-      for (const m of content.matchAll(/@keyframes\s+([A-Za-z0-9_-]+)/g)) petCoBundledKeyframes.add(m[1]!);
+      for (const m of content.matchAll(/@keyframes\s+([A-Za-z0-9_-]+)/g)) companionCoBundledKeyframes.add(m[1]!);
     }
     const missing: string[] = [];
     const defs = new Map<string, string[]>();
     for (const file of collectCss(SRC)) {
       const content = readFileSync(file, "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
       const localKeyframes = new Set(eagerKeyframes);
-      if (petCoBundledSet.has(file)) {
-        for (const kf of petCoBundledKeyframes) localKeyframes.add(kf);
+      if (companionCoBundledSet.has(file)) {
+        for (const kf of companionCoBundledKeyframes) localKeyframes.add(kf);
       }
       for (const m of content.matchAll(/@keyframes\s+([A-Za-z0-9_-]+)/g)) {
         const kf = m[1]!;
@@ -321,18 +327,17 @@ describe("workbench UI performance invariants", () => {
       "../workbench/changes.css",
       "../workbench/browser.css",
       "../computer/computer.css",
-      "../pet/pet-avatar.css",
-      "../pet/pet-shell.css",
-      "../pet/pet-stream.css",
-      "../pet/pet-panel.css",
-      "../pet/pet-workspace.css",
-      "../pet/pet-market.css",
+      "../companion/companion-avatar.css",
+      "../companion/companion-shell.css",
+      "../companion/companion-stream.css",
+      "../companion/companion-panel.css",
+      "../companion/companion-workspace.css",
       "../settings/agents/agent-store.css",
     ]) {
       expect(indexCss).not.toContain(deferred);
     }
-    // PetAvatar colocates pet-avatar.css so cold boots without an active Pet never parse 45 KB of puppet CSS.
-    expect(read("pet/PetAvatar.tsx")).toContain('import "./pet-avatar.css"');
+    // CompanionAvatar colocates companion-avatar.css so cold boots without an active Companion never parse 45 KB of puppet CSS.
+    expect(read("companion/CompanionAvatar.tsx")).toContain('import "./companion-avatar.css"');
   });
 
   it("stabilizes useSyncExternalStore i18n subscribe and pauses animations in hidden keep-alive surfaces and windows", () => {
@@ -359,13 +364,13 @@ describe("workbench UI performance invariants", () => {
     const sidebar = read("styles/sidebar.css");
     expect(sidebar).toMatch(/\.row\s*>\s*\.row-pill\s*\{[^}]*contain:\s*layout\s+style;/);
     expect(sidebar).not.toMatch(/(?:\.sb-agent-node|\.row)\s*\{[^}]*contain:[^;]*\blayout\b/);
-    const petStreamCss = read("pet/pet-stream.css");
-    expect(petStreamCss).toMatch(/\.pet-msg\s*\{[\s\S]*?contain:\s*layout\s+style;/);
-    expect(petStreamCss).not.toContain("backdrop-filter: blur(");
-    expect(read("pet/PetStream.tsx")).toContain("useNow(");
-    expect(read("pet/PetStream.tsx")).not.toContain("setInterval(");
-    expect(read("pet/PetTurnDetailView.tsx")).toContain("useNow(");
-    expect(read("pet/PetTurnDetailView.tsx")).not.toContain("setInterval(");
+    const companionStreamCss = read("companion/companion-stream.css");
+    expect(companionStreamCss).toMatch(/\.companion-msg\s*\{[\s\S]*?contain:\s*layout\s+style;/);
+    expect(companionStreamCss).not.toContain("backdrop-filter: blur(");
+    expect(read("companion/CompanionStream.tsx")).toContain("useNow(");
+    expect(read("companion/CompanionStream.tsx")).not.toContain("setInterval(");
+    expect(read("companion/CompanionTurnDetailView.tsx")).toContain("useNow(");
+    expect(read("companion/CompanionTurnDetailView.tsx")).not.toContain("setInterval(");
     expect(read("workbench/use-smooth-stream.ts")).toContain("usePageHidden()");
     const onboarding = read("onboarding/onboarding.css");
     for (const kf of ["ob-card-float", "ob-bob", "ob-drift", "ob-twinkle", "ob-sway", "ob-rpv-pop"]) {
@@ -504,35 +509,35 @@ describe("workbench UI performance invariants", () => {
     expect(mobileCss).not.toMatch(/\.app[^,{]*:has\(/);
     const richCss = read("styles/rich.css");
     expect(richCss).not.toContain("body:has(> .img-lightbox");
-    expect(richCss).not.toContain(".pet-msg-bubble:has(.genui-shell)");
+    expect(richCss).not.toContain(".companion-msg-bubble:has(.genui-shell)");
     expect(richCss).not.toContain(":has(.draft-materials)");
     expect(richCss).not.toContain("backdrop-filter: blur(");
     expect(read("onboarding/onboarding.css")).not.toContain("backdrop-filter: blur(");
-    expect(read("pet/pet-stream.css")).not.toContain(".pet-msg-row.is-pet:has(.genui-shell)");
+    expect(read("companion/companion-stream.css")).not.toContain(".companion-msg-row.is-companion:has(.genui-shell)");
     expect(threadCss).not.toContain(":has(.blocked-note)");
     expect(mobileCss).not.toContain(":has(.blocked-note)");
     expect(read("styles/touch.css")).not.toContain(":has(.blocked-note)");
 
     // Pass 2 structural regressions:
-    // 1. PetAvatar keeps running work dots in an HTML overlay (zero inner-SVG running animations).
-    const petAvatarSrc = read("pet/PetAvatar.tsx");
-    expect(petAvatarSrc).toContain('className="pet-work-dots"');
-    expect(petAvatarSrc).not.toContain('<circle className="pet-work-dot');
+    // 1. CompanionAvatar keeps running work dots in an HTML overlay (zero inner-SVG running animations).
+    const companionAvatarSrc = read("companion/CompanionAvatar.tsx");
+    expect(companionAvatarSrc).toContain('className="companion-work-dots"');
+    expect(companionAvatarSrc).not.toContain('<circle className="companion-work-dot');
 
-    // 2. PetStream debounces scroll-anchor persistence, freezes virtual rows across KeepAliveStage hides,
-    //    and isolates rows in memo(PetMessageRow) with stable Markdown callbacks.
-    const petStreamSrc = read("pet/PetStream.tsx");
-    expect(petStreamSrc).toContain("const PetMessageRow = memo(");
-    expect(petStreamSrc).toContain("lastValidItemsRef");
-    expect(petStreamSrc).toContain("flushPendingScrollAnchor");
-    expect(petStreamSrc).not.toContain("onLink={(href) => handleMarkdownLink(");
+    // 2. CompanionStream debounces scroll-anchor persistence, freezes virtual rows across KeepAliveStage hides,
+    //    and isolates rows in memo(CompanionMessageRow) with stable Markdown callbacks.
+    const companionStreamSrc = read("companion/CompanionStream.tsx");
+    expect(companionStreamSrc).toContain("const CompanionMessageRow = memo(");
+    expect(companionStreamSrc).toContain("lastValidItemsRef");
+    expect(companionStreamSrc).toContain("flushPendingScrollAnchor");
+    expect(companionStreamSrc).not.toContain("onLink={(href) => handleMarkdownLink(");
 
-    // 3. PetPanel does not subscribe to full Pet message stream deltas.
-    const petPanelSrc = read("pet/PetPanel.tsx");
-    expect(petPanelSrc).toContain("usePetPendingQuestions(");
-    expect(petPanelSrc).not.toContain("usePetStream(");
+    // 3. CompanionPanel does not subscribe to full Companion message stream deltas.
+    const companionPanelSrc = read("companion/CompanionPanel.tsx");
+    expect(companionPanelSrc).toContain("useCompanionPendingQuestions(");
+    expect(companionPanelSrc).not.toContain("useCompanionStream(");
 
-    // 4. Shell keeps primary mode ("workbench" / "pet") sidebars warm via content-visibility: hidden.
+    // 4. Shell keeps primary mode ("workbench" / "companion") sidebars warm via content-visibility: hidden.
     const shellSrc = read("shell/Shell.tsx");
     expect(shellSrc).toContain("PRIMARY_KEEP_ALIVE_DESTS");
     expect(shellCss).toContain('.sbb[data-sb-active="false"]');
@@ -558,11 +563,11 @@ describe("workbench UI performance invariants", () => {
     expect(read("workbench/actions.tsx")).not.toContain('from "./CreationDialogs.tsx"');
     expect(read("shell/keyboard.ts")).toContain('import("./keyboard-motion.ts")');
     expect(shellSrc).not.toContain('from "./MobileShell.tsx"');
-    expect(shellSrc).not.toContain('from "../pet/PetAvatar.tsx"');
-    expect(shellSrc).not.toContain('from "../pet/use-pet.ts"');
+    expect(shellSrc).not.toContain('from "../companion/CompanionAvatar.tsx"');
+    expect(shellSrc).not.toContain('from "../companion/use-companion.ts"');
     expect(shellSrc).not.toContain('from "../settings/host/CloudSignInDialog.tsx"');
-    expect(read("destinations/pet.tsx")).not.toContain('from "../pet/PetAvatar.tsx"');
-    expect(read("destinations/pet.tsx")).not.toContain('from "../pet/use-pet.ts"');
+    expect(read("destinations/companion.tsx")).not.toContain('from "../companion/CompanionAvatar.tsx"');
+    expect(read("destinations/companion.tsx")).not.toContain('from "../companion/use-companion.ts"');
     expect(read("workbench/index.tsx")).not.toContain('from "./Right.tsx"');
     expect(read("workbench/Conversation.tsx")).not.toContain('from "./DraftOrchPickers.tsx"');
     expect(shellSrc).not.toContain('from "../ui/LanguagePicker.tsx"');

@@ -604,7 +604,7 @@ describe("ACP adapter", () => {
     const form = events.of("question.requested").find((e) => e.questions[0]?.id === "answer");
     const choice = events.of("question.requested").find((e) => e.questions[0]?.id === "clarify-41");
     expect(form?.questions[0]).toMatchObject({ id: "answer", multiSelect: true });
-    expect(choice?.questions[0]).toMatchObject({ id: "clarify-41", prompt: "Pick a pet" });
+    expect(choice?.questions[0]).toMatchObject({ id: "clarify-41", prompt: "Pick a companion" });
     await expect(session.answer(form!.requestId, { kind: "permission", optionId: "accept" })).rejects.toMatchObject({
       code: "protocol_error",
     });

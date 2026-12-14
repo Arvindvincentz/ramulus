@@ -383,14 +383,14 @@ describe("keyboard-motion GPU glide math and lifecycle", () => {
     }
   });
 
-  it("computes exact dock lift across Mobile Detail, Mobile Hub (Pet), Tablet Capacitor, and Tablet Web", () => {
+  it("computes exact dock lift across Mobile Detail, Mobile Hub (Companion), Tablet Capacitor, and Tablet Web", () => {
     // Mobile Detail with 34px home indicator (restBottomOffset = 44px, baseGap = 10px)
     const mobileDetail = { isMobile: true, baseGap: 10, restBottomOffset: 44, stagePad0: 0 };
     expect(computeDockLiftPx(mobileDetail, 20, false, 0)).toBe(0);
     expect(computeDockLiftPx(mobileDetail, 34, false, 0)).toBe(0);
     expect(computeDockLiftPx(mobileDetail, 336, false, 0)).toBe(302);
 
-    // Mobile Hub (Pet) with 74px bnav clearance + 44px dock floor = 118px
+    // Mobile Hub (Companion) with 74px bnav clearance + 44px dock floor = 118px
     const mobileHub = { isMobile: true, baseGap: 10, restBottomOffset: 118, stagePad0: 0 };
     expect(computeDockLiftPx(mobileHub, 60, false, 0)).toBe(0);
     expect(computeDockLiftPx(mobileHub, 108, false, 0)).toBe(0);

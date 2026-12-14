@@ -84,7 +84,7 @@ type TriggerGroupId =
   | "worktrees"
   | "matters"
   | "workspaces"
-  | "pets"
+  | "companions"
   | "actions"
   | "native"
   | "skills"

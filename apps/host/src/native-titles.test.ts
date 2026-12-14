@@ -144,7 +144,7 @@ function makeConfig(dir: string): HostConfig {
     dataDir: join(dir, "host"),
     spacesDir: join(dir, "spaces"),
     personalDir: join(dir, "spaces", "Personal"),
-    petsDir: join(dir, "pets"),
+    companionsDir: join(dir, "companions"),
     worktreesDir: join(dir, "spaces", "Worktrees"),
     host: "127.0.0.1",
     port: 0,

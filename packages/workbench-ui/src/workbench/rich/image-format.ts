@@ -1,5 +1,5 @@
 // Lightweight image formatting & shared type definitions split out of ImageStage.tsx
-// so Thread, Pet, and inline attachment cards never pull the 47 KB zoom/pan engine into initial boot.
+// so Thread, Companion, and inline attachment cards never pull the 47 KB zoom/pan engine into initial boot.
 
 export type ImageBackdrop = "checker" | "surface" | "light" | "dark";
 export type ImageSlideDirection = -1 | 0 | 1;

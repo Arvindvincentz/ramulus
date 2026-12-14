@@ -3,7 +3,7 @@
 // Two-root model by default:
 //   - Hidden product home:     ~/.ramulus/   (override: RAMULUS_HOME)
 //       host/                  Host private DB, token, vault, attachments, knowledge, library
-//       pets/                  Default managed Pet directories (<home>/pets/<slug>/)
+//       companions/                  Default managed Companion directories (<home>/companions/<slug>/)
 //       runtimes/              Managed toolchains (bin/, bun/, uv/, rg/, git/, ffmpeg/)
 //       models/                Local offline models (stt/, tts/, _runtime/)
 //       cache/                 Rebuildable caches (shell-env.json)
@@ -23,7 +23,7 @@ import { join, resolve } from "node:path";
 export const DEFAULT_RAMULUS_HOME_DIR_NAME = ".ramulus";
 export const DEFAULT_RAMULUS_SPACES_DIR_NAME = "Ramulus";
 export const PERSONAL_SPACE_DIR_NAME = "Personal";
-export const PETS_DIR_NAME = "pets";
+export const COMPANIONS_DIR_NAME = "companions";
 export const WORKTREES_DIR_NAME = "Worktrees";
 
 export interface RamulusPaths {
@@ -49,8 +49,8 @@ export interface RamulusPaths {
   spacesDir: string;
   /** Personal Space workspace directory (`<spacesDir>/Personal`, or `RAMULUS_PERSONAL_DIR`). */
   personalDir: string;
-  /** Default managed Pet workspaces root (`<home>/pets`). */
-  petsDir: string;
+  /** Default managed Companion workspaces root (`<home>/companions`). */
+  companionsDir: string;
   /** Host-managed Git worktrees root (`<spacesDir>/Worktrees`). */
   worktreesDir: string;
 }
@@ -87,7 +87,7 @@ export function resolveRamulusPaths(env: NodeJS.ProcessEnv = process.env, userHo
     cliDir: join(home, "cli"),
     spacesDir,
     personalDir,
-    petsDir: join(home, PETS_DIR_NAME),
+    companionsDir: join(home, COMPANIONS_DIR_NAME),
     worktreesDir: join(spacesDir, WORKTREES_DIR_NAME),
   };
 }

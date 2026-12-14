@@ -36,10 +36,10 @@
   --token-skill: #2e5f94;
   --token-agent: #275c78;
   --surface-user-message: #e7f1eb;
-  --pet-user-theme-bg: #e0efe6;
-  --pet-user-theme-ink: #183326;
-  --pet-user-theme-border: #c3ded0;
-  --pet-user-theme-accent: #276952;
+  --companion-user-theme-bg: #e0efe6;
+  --companion-user-theme-ink: #183326;
+  --companion-user-theme-border: #c3ded0;
+  --companion-user-theme-accent: #276952;
   --code-surface: #e8eee8;
   --rail: #f1f5f1;
 }
@@ -78,10 +78,10 @@
   --token-skill: #82b7f2;
   --token-agent: #7dc7cf;
   --surface-user-message: #1f3027;
-  --pet-user-theme-bg: #1e3328;
-  --pet-user-theme-ink: #e8f3ec;
-  --pet-user-theme-border: #314e3f;
-  --pet-user-theme-accent: #84cfa8;
+  --companion-user-theme-bg: #1e3328;
+  --companion-user-theme-ink: #e8f3ec;
+  --companion-user-theme-border: #314e3f;
+  --companion-user-theme-accent: #84cfa8;
   --code-surface: #0f1411;
   --rail: #131815;
 }
@@ -120,10 +120,10 @@
   --token-skill: #2e5f94;
   --token-agent: #276952;
   --surface-user-message: #f2e9da;
-  --pet-user-theme-bg: #f3e7d5;
-  --pet-user-theme-ink: #352616;
-  --pet-user-theme-border: #e1ceb3;
-  --pet-user-theme-accent: #8b5328;
+  --companion-user-theme-bg: #f3e7d5;
+  --companion-user-theme-ink: #352616;
+  --companion-user-theme-border: #e1ceb3;
+  --companion-user-theme-accent: #8b5328;
   --code-surface: #ece5d8;
   --rail: #f4efe6;
 }
@@ -162,10 +162,10 @@
   --token-skill: #82b7f2;
   --token-agent: #77d19b;
   --surface-user-message: #2c241b;
-  --pet-user-theme-bg: #31261b;
-  --pet-user-theme-ink: #f4ecde;
-  --pet-user-theme-border: #4a3a29;
-  --pet-user-theme-accent: #e2b77b;
+  --companion-user-theme-bg: #31261b;
+  --companion-user-theme-ink: #f4ecde;
+  --companion-user-theme-border: #4a3a29;
+  --companion-user-theme-accent: #e2b77b;
   --code-surface: #13100d;
   --rail: #161310;
 }
@@ -204,10 +204,10 @@
   --token-skill: #5e4796;
   --token-agent: #2e5f94;
   --surface-user-message: #f4e6ea;
-  --pet-user-theme-bg: #f7e5ea;
-  --pet-user-theme-ink: #3b1c25;
-  --pet-user-theme-border: #e8cad3;
-  --pet-user-theme-accent: #a13d56;
+  --companion-user-theme-bg: #f7e5ea;
+  --companion-user-theme-ink: #3b1c25;
+  --companion-user-theme-border: #e8cad3;
+  --companion-user-theme-accent: #a13d56;
   --code-surface: #efe5e8;
   --rail: #f6eff1;
 }
@@ -246,10 +246,10 @@
   --token-skill: #c0adf2;
   --token-agent: #82b7f2;
   --surface-user-message: #2d1f27;
-  --pet-user-theme-bg: #33202a;
-  --pet-user-theme-ink: #f6ebf0;
-  --pet-user-theme-border: #4d3240;
-  --pet-user-theme-accent: #eaa5b6;
+  --companion-user-theme-bg: #33202a;
+  --companion-user-theme-ink: #f6ebf0;
+  --companion-user-theme-border: #4d3240;
+  --companion-user-theme-accent: #eaa5b6;
   --code-surface: #141013;
   --rail: #171216;
 }
@@ -288,10 +288,10 @@
   --token-skill: #2e5f94;
   --token-agent: #236c58;
   --surface-user-message: #ece7f7;
-  --pet-user-theme-bg: #ebe5f7;
-  --pet-user-theme-ink: #271e3f;
-  --pet-user-theme-border: #d4c8ed;
-  --pet-user-theme-accent: #5e4796;
+  --companion-user-theme-bg: #ebe5f7;
+  --companion-user-theme-ink: #271e3f;
+  --companion-user-theme-border: #d4c8ed;
+  --companion-user-theme-accent: #5e4796;
   --code-surface: #e8e5f3;
   --rail: #f1eff8;
 }
@@ -330,10 +330,10 @@
   --token-skill: #82b7f2;
   --token-agent: #7ed1b3;
   --surface-user-message: #262138;
-  --pet-user-theme-bg: #282240;
-  --pet-user-theme-ink: #f0edf9;
-  --pet-user-theme-border: #3e355f;
-  --pet-user-theme-accent: #c0adf2;
+  --companion-user-theme-bg: #282240;
+  --companion-user-theme-ink: #f0edf9;
+  --companion-user-theme-border: #3e355f;
+  --companion-user-theme-accent: #c0adf2;
   --code-surface: #111017;
   --rail: #14131c;
 }
@@ -372,10 +372,10 @@
   --token-skill: #5e4796;
   --token-agent: #1f6b64;
   --surface-user-message: #e6eef8;
-  --pet-user-theme-bg: #e1ebf7;
-  --pet-user-theme-ink: #1a2a3f;
-  --pet-user-theme-border: #c5d8ee;
-  --pet-user-theme-accent: #2e5c91;
+  --companion-user-theme-bg: #e1ebf7;
+  --companion-user-theme-ink: #1a2a3f;
+  --companion-user-theme-border: #c5d8ee;
+  --companion-user-theme-accent: #2e5c91;
   --code-surface: #e6edf5;
   --rail: #eff3f8;
 }
@@ -414,10 +414,10 @@
   --token-skill: #c0adf2;
   --token-agent: #78cec2;
   --surface-user-message: #1e2c40;
-  --pet-user-theme-bg: #1d2d43;
-  --pet-user-theme-ink: #ecf3fc;
-  --pet-user-theme-border: #304766;
-  --pet-user-theme-accent: #93bef2;
+  --companion-user-theme-bg: #1d2d43;
+  --companion-user-theme-ink: #ecf3fc;
+  --companion-user-theme-border: #304766;
+  --companion-user-theme-accent: #93bef2;
   --code-surface: #0e1218;
   --rail: #11161d;
 }
@@ -456,10 +456,10 @@
   --token-skill: #514896;
   --token-agent: #265b8f;
   --surface-user-message: #f1f3f6;
-  --pet-user-theme-bg: #e9edf5;
-  --pet-user-theme-ink: #1b202b;
-  --pet-user-theme-border: #d3dce9;
-  --pet-user-theme-accent: #425068;
+  --companion-user-theme-bg: #e9edf5;
+  --companion-user-theme-ink: #1b202b;
+  --companion-user-theme-border: #d3dce9;
+  --companion-user-theme-accent: #425068;
   --code-surface: #eff1f5;
   --rail: #f4f5f7;
 }
@@ -498,10 +498,10 @@
   --token-skill: #b6aef2;
   --token-agent: #84c0f2;
   --surface-user-message: #22252d;
-  --pet-user-theme-bg: #252b36;
-  --pet-user-theme-ink: #eff2f8;
-  --pet-user-theme-border: #384152;
-  --pet-user-theme-accent: #a4b5cf;
+  --companion-user-theme-bg: #252b36;
+  --companion-user-theme-ink: #eff2f8;
+  --companion-user-theme-border: #384152;
+  --companion-user-theme-accent: #a4b5cf;
   --code-surface: #101114;
   --rail: #131418;
 }

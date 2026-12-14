@@ -54,7 +54,7 @@ ramulus completion <zsh|bash|fish>     # 셸 탭 자동 완성 스크립트
 | **코어 및 자체 조회** | `version`, `commands`, `schema`, `context`, `receipt`, `status`, `doctor`, `resolve`, `completion` |
 | **프로젝트 및 코드** | `project` (`projects`), `workspace`, `worktree`, `git`, `terminal` |
 | **Agent 및 오케스트레이션** | `agent`, `assignment`, `graph`, `executors` (`agents`), `extensions`, `usage` |
-| **내장 기능** | `browser`, `computer`, `genui`, `plan`, `run`, `pet`, `spec`, `history` |
+| **내장 기능** | `browser`, `computer`, `genui`, `plan`, `run`, `companion`, `spec`, `history` |
 | **Library 및 자격 증명** | `library`, `skills`, `profile`, `suite`, `vault` |
 | **Host 및 멀티 디바이스** | `host` (`status`, `review`, `apply`, `restart --when-idle`, `pair`, `invite`, `add`, `use`, `list`, `devices`, `revoke`, `peer`, `capacity`, `recommend`) |
 
@@ -96,7 +96,7 @@ Host가 Ramulus 내부에서 외부 Agent를 실행할 때 `RAMULUS_AGENT_TOKEN`
 `ramulus://` URI를 Workbench(`⌘K`)에 붙여 넣거나 `ramulus resolve <uri>`에 전달해 바로 이동할 수 있습니다.
 
 - `ramulus://agent/<id>` · `ramulus://workspace/<id>` · `ramulus://project/<id>`
-- `ramulus://plan/<id>` · `ramulus://spec/<id>` · `ramulus://pet/<id>`
+- `ramulus://plan/<id>` · `ramulus://spec/<id>` · `ramulus://companion/<id>`
 
 주요 환경 변수:
 

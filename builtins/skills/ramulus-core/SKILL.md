@@ -22,7 +22,7 @@ Use the right tool for the task:
 5. For mutating writes, retain the returned `commandId`. On exit code `6` (`outcome_unknown`), inspect `"$RAMULUS_CLI_BIN" receipt get <command-id> --json` before retrying.
 
 ## Authority & Redlines
-- Workspace sessions (`ask`/`auto`/`full`) carry full workspace-scoped Ramulus capabilities; `read-only` blocks mutating routes, terminals, worktrees, and spawns on Host. Host strictly enforces minimal hard redlines (human-only approvals/control-plane routes, `read-only`/domain/Pet isolation fences, zero-trust peer allowlists, and monotonic delegation attenuation).
+- Workspace sessions (`ask`/`auto`/`full`) carry full workspace-scoped Ramulus capabilities; `read-only` blocks mutating routes, terminals, worktrees, and spawns on Host. Host strictly enforces minimal hard redlines (human-only approvals/control-plane routes, `read-only`/domain/Companion isolation fences, zero-trust peer allowlists, and monotonic delegation attenuation).
 - Skills provide guidance only and grant zero authority.
 
 ## Exit Codes

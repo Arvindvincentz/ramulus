@@ -1,4 +1,4 @@
-// Shared reactive Local Host lifecycle controller across Shell, Composer, Sidebar, Pet & Settings.
+// Shared reactive Local Host lifecycle controller across Shell, Composer, Sidebar, Companion & Settings.
 // Deduplicates concurrent status probes and in-flight 1-click starts on a per-manager bus so every
 // offline surface stays truthful, synchronized, and immediately actionable (immune to effect aborts).
 import type {

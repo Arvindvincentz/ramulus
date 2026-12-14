@@ -22,8 +22,8 @@ import {
   type CloudSyncEnvelope,
   type CloudSyncNamespace,
   type CloudSyncVaultMeta,
+  type CompanionSummary,
   type LibraryEntry,
-  type PetSummary,
   type Workspace,
 } from "@ramulus/core";
 import { createI18n, translate } from "@ramulus/i18n";
@@ -359,7 +359,7 @@ describe("CloudSyncCard (Zero-Knowledge E2EE Sync UI)", () => {
     });
   });
 
-  it("syncs multi-Host HostDirectory-scoped workspaces, pets and canonical Library entries cleanly against strict cloud-api validation", async () => {
+  it("syncs multi-Host HostDirectory-scoped workspaces, companions and canonical Library entries cleanly against strict cloud-api validation", async () => {
     saveStoredCloudSession(makeSession(MULTIHOST_USER_ID));
     const salt = generateSyncSalt();
     const derived = await deriveSyncKeyMaterial("multi-host-e2ee-passphrase", salt, 100_000);
@@ -393,7 +393,7 @@ describe("CloudSyncCard (Zero-Knowledge E2EE Sync UI)", () => {
       "ramulus.cloud.sync.portable.v1",
       JSON.stringify({
         library: {},
-        pet_personas: {},
+        companion_personas: {},
         prompt_templates: {},
         workspace_blueprints: { [`${macSource}~w-legacy`]: { id: "w-legacy", name: "legacy" } },
       }),
@@ -536,15 +536,15 @@ describe("CloudSyncCard (Zero-Knowledge E2EE Sync UI)", () => {
       ],
       schedules: [],
       library: [macLibraryEntry, tabletLibraryEntry, localOnlyEntry],
-      allPets: [
+      allCompanions: [
         {
-          petId: `${macSource}~pet-mochi`,
+          companionId: `${macSource}~companion-mochi`,
           name: "Mochi",
           slug: "mochi",
           isPrimary: true,
           appearance: { palette: "sage" },
           updatedAt: 3000,
-        } as unknown as PetSummary,
+        } as unknown as CompanionSummary,
       ],
     };
 
@@ -564,7 +564,7 @@ describe("CloudSyncCard (Zero-Knowledge E2EE Sync UI)", () => {
         "host_aliases:aliases",
         `library:${macHostId}:lib-b2fq08kvptdj`,
         `library:${tabletHostId}:lib-tablet-skill`,
-        `pet_personas:${macHostId}:pet-mochi`,
+        `companion_personas:${macHostId}:companion-mochi`,
         `workspace_blueprints:${macHostId}:w-0snv9naqtvip`,
         `workspace_blueprints:${tabletHostId}:w-tablet999999`,
       ].sort(),
@@ -576,7 +576,7 @@ describe("CloudSyncCard (Zero-Knowledge E2EE Sync UI)", () => {
     for (const key of [
       ...Object.keys(snap.workspace_blueprints),
       ...Object.keys(snap.library),
-      ...Object.keys(snap.pet_personas),
+      ...Object.keys(snap.companion_personas),
     ]) {
       expect(CLOUD_SYNC_ID_RE.test(key)).toBe(true);
     }

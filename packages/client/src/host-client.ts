@@ -56,6 +56,37 @@ import {
   type CloudUnbindRequest,
   type CommandInput,
   type CommandType,
+  CompanionArtifact,
+  type CompanionAvatarCrop,
+  type CompanionAvatarFrameMode,
+  type CompanionAvatarMotionStyle,
+  CompanionAvatarPackManifest,
+  CompanionCapabilityStatus,
+  CompanionCustomAvatar,
+  type CompanionCustomAvatarKind,
+  CompanionDelegation,
+  CompanionInstanceConfig,
+  type CompanionLayeredSvgPivots,
+  CompanionMatter,
+  CompanionMemoryFileContent,
+  CompanionMemoryOverview,
+  CompanionMemoryRun,
+  type CompanionMemoryTier,
+  CompanionNotificationDelivery,
+  CompanionNotificationRule,
+  CompanionPendingPermission,
+  CompanionPublicMessage,
+  CompanionRoutes,
+  type CompanionSpriteSheetSpec,
+  CompanionStatus as CompanionStatusSchema,
+  CompanionStreamPhase,
+  CompanionSummary,
+  CompanionTraceStreamEvent,
+  CompanionTriggerRule,
+  CompanionTriggerRun,
+  CompanionTriggerRunOutcome,
+  CompanionTurn,
+  CompanionWorkerSession,
   ComposioConnectAppResult,
   ComposioConnectOAuthResult,
   ComposioStatus,
@@ -113,6 +144,7 @@ import {
   HookTestResult,
   HostAccessRoutes,
   HostCapacitySnapshot,
+  HostCompanionDefaults,
   HostConnections,
   HostCredential,
   type HostCredentialInput,
@@ -127,7 +159,6 @@ import {
   HostMaintenanceStatus,
   HostPermissionSettings,
   type HostPermissionUpdate,
-  HostPetDefaults,
   HostProof,
   type InviteRequest,
   Item,
@@ -177,39 +208,6 @@ import {
   PairCode,
   PeerHostRoutes,
   PeerHostSummary,
-  PetArtifact,
-  type PetAvatarCrop,
-  type PetAvatarFrameMode,
-  type PetAvatarMotionStyle,
-  PetAvatarPackManifest,
-  PetCapabilityStatus,
-  PetCompactionProposal,
-  PetCustomAvatar,
-  type PetCustomAvatarKind,
-  PetDelegation,
-  PetInstanceConfig,
-  type PetLayeredSvgPivots,
-  PetMarketPack,
-  type PetMarketPackCategory,
-  PetMarketPackCategory as PetMarketPackCategorySchema,
-  PetMatter,
-  PetMemoryEntry,
-  type PetMemoryTier,
-  PetNotificationDelivery,
-  PetNotificationRule,
-  PetPendingPermission,
-  PetPublicMessage,
-  PetRoutes,
-  type PetSpriteSheetSpec,
-  PetStatus as PetStatusSchema,
-  PetStreamPhase,
-  PetSummary,
-  PetTraceStreamEvent,
-  PetTriggerRule,
-  PetTriggerRun,
-  PetTriggerRunOutcome,
-  PetTurn,
-  PetWorkerSession,
   ProfilePackage,
   ProfileProbeResult,
   ProjectExportBundle,
@@ -604,7 +602,7 @@ export function createSilentReconnectGraceTracker(
   };
 }
 
-export interface PetMessagesQuery {
+export interface CompanionMessagesQuery {
   beforeSeq?: number;
   afterSeq?: number;
   limit?: number;
@@ -614,8 +612,8 @@ export interface PetMessagesQuery {
   signal?: AbortSignal;
 }
 
-export const PetMessagesPage = z.object({
-  messages: z.array(PetPublicMessage),
+export const CompanionMessagesPage = z.object({
+  messages: z.array(CompanionPublicMessage),
   hasMore: z.boolean(),
   hasNewer: z.boolean().default(false),
   oldestSeq: z.number().int().nullable(),
@@ -625,19 +623,19 @@ export const PetMessagesPage = z.object({
   incremental: z.boolean().optional(),
   removedMessageIds: z.array(z.string()).optional(),
 });
-export type PetMessagesPage = z.infer<typeof PetMessagesPage>;
+export type CompanionMessagesPage = z.infer<typeof CompanionMessagesPage>;
 
-export const PetTurnTracePage = z.object({
+export const CompanionTurnTracePage = z.object({
   turnId: z.string(),
   entries: z.array(z.record(z.string(), z.unknown())),
   total: z.number().int().nonnegative(),
   hasMore: z.boolean(),
 });
-export type PetTurnTracePage = z.infer<typeof PetTurnTracePage>;
+export type CompanionTurnTracePage = z.infer<typeof CompanionTurnTracePage>;
 
-export const PetTurnContext = z
+export const CompanionTurnContext = z
   .object({
-    petId: z.string(),
+    companionId: z.string(),
     turnId: z.string(),
     role: z.enum(["main", "worker", "delegate"]),
     priority: z.string().optional(),
@@ -645,7 +643,8 @@ export const PetTurnContext = z
     grantCap: z.enum(["readonly_triage", "standard"]).nullable().optional(),
     untrustedSource: z.boolean().optional(),
     workspacePath: z.string().optional(),
-    workspaceRevision: z.string().nullable().optional(),
+    runtimeRevision: z.string().nullable().optional(),
+    memoryRevision: z.string().nullable().optional(),
     outputDirectory: z.string().nullable().optional(),
     scratchRelDir: z.string().nullable().optional(),
     workerId: z.string().nullable().optional(),
@@ -656,110 +655,101 @@ export const PetTurnContext = z
     triggerPayload: z.record(z.string(), z.unknown()).nullable().optional(),
   })
   .passthrough();
-export type PetTurnContext = z.infer<typeof PetTurnContext>;
+export type CompanionTurnContext = z.infer<typeof CompanionTurnContext>;
 
-export const PetPublishReceipt = z.object({
-  petId: z.string(),
+export const CompanionPublishReceipt = z.object({
+  companionId: z.string(),
   opId: z.string(),
   payloadHash: z.string(),
   messageId: z.string(),
   createdAt: z.number().int(),
   data: z.record(z.string(), z.unknown()),
 });
-export type PetPublishReceipt = z.infer<typeof PetPublishReceipt>;
+export type CompanionPublishReceipt = z.infer<typeof CompanionPublishReceipt>;
 
-export const PetDelegationTarget = z.object({
+export const CompanionDelegationTarget = z.object({
   hostId: z.string(),
   hostName: z.string(),
   dataEpoch: z.string(),
-  petId: z.string(),
+  companionId: z.string(),
   slug: z.string(),
   name: z.string(),
   isPrimary: z.boolean(),
-  status: PetStatusSchema,
+  status: CompanionStatusSchema,
   local: z.boolean(),
   transportMode: z.enum(["local", "peer_direct", "client_relay"]),
   transportModes: z.array(z.enum(["local", "peer_direct", "client_relay"])).optional(),
   eligible: z.boolean(),
   ineligibleReason: z.string().nullable(),
 });
-export type PetDelegationTarget = z.infer<typeof PetDelegationTarget>;
+export type CompanionDelegationTarget = z.infer<typeof CompanionDelegationTarget>;
 
-export const PetFilesResult = z.discriminatedUnion("kind", [
+export const CompanionFilesResult = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("dir"), path: z.string(), entries: z.array(FileEntry) }),
   z.object({ kind: z.literal("file"), path: z.string(), file: FileContent }),
 ]);
-export type PetFilesResult = z.infer<typeof PetFilesResult>;
+export type CompanionFilesResult = z.infer<typeof CompanionFilesResult>;
 
-export const PetTriggerPreviewResult = z.object({
+export const CompanionTriggerPreviewResult = z.object({
   triggerId: z.string(),
-  petId: z.string(),
+  companionId: z.string(),
   matched: z.boolean(),
   filterMatched: z.boolean(),
   extractedPayload: z.record(z.string(), z.unknown()),
   inQuietHours: z.boolean(),
-  wouldOutcome: PetTriggerRunOutcome,
+  wouldOutcome: CompanionTriggerRunOutcome,
   grantCap: z.enum(["readonly_triage", "standard"]),
   untrustedSource: z.boolean(),
   reason: z.string().nullable(),
 });
-export type PetTriggerPreviewResult = z.infer<typeof PetTriggerPreviewResult>;
+export type CompanionTriggerPreviewResult = z.infer<typeof CompanionTriggerPreviewResult>;
 
-export const PetMarketPreflightResult = z.object({
-  packId: z.string(),
-  category: PetMarketPackCategorySchema,
-  target: z.enum(["host_shared", "pet_scoped"]),
-  canInstall: z.boolean(),
-  reused: z.array(z.object({ kind: z.string(), id: z.string().optional(), name: z.string(), reason: z.string() })),
-  created: z.array(z.object({ kind: z.string(), id: z.string().optional(), name: z.string(), detail: z.string() })),
-  conflicts: z.array(z.object({ kind: z.string(), id: z.string().optional(), name: z.string(), reason: z.string() })),
-  requiredCapabilities: z.array(z.string()),
-  warnings: z.array(z.string()),
-});
-export type PetMarketPreflightResult = z.infer<typeof PetMarketPreflightResult>;
-
-export type PetAvatarUploadPayload =
+export type CompanionAvatarUploadPayload =
   | {
       pack: Blob | Uint8Array;
       name?: string;
     }
   | {
-      kind: PetCustomAvatarKind;
+      kind: CompanionCustomAvatarKind;
       label?: string;
-      frameMode?: PetAvatarFrameMode;
-      crop?: Partial<PetAvatarCrop>;
-      motionStyle?: PetAvatarMotionStyle;
+      frameMode?: CompanionAvatarFrameMode;
+      crop?: Partial<CompanionAvatarCrop>;
+      motionStyle?: CompanionAvatarMotionStyle;
       dominantGlow?: string | null;
       showEffects?: boolean;
       allowAccessories?: boolean;
-      spriteSheet?: PetSpriteSheetSpec;
-      pivots?: PetLayeredSvgPivots;
+      spriteSheet?: CompanionSpriteSheetSpec;
+      pivots?: CompanionLayeredSvgPivots;
       patLines?: string[];
       files: Record<string, { data: Blob | Uint8Array; mime?: string; name?: string }>;
     };
 
-export const PetAvatarImportResponse = z.discriminatedUnion("kind", [
+export const CompanionAvatarImportResponse = z.discriminatedUnion("kind", [
   z.object({
     kind: z.literal("custom"),
-    customAvatar: PetCustomAvatar,
+    customAvatar: CompanionCustomAvatar,
   }),
   z.object({
     kind: z.literal("parametric"),
-    parametric: PetAvatarPackManifest.shape.parametric.unwrap(),
+    parametric: CompanionAvatarPackManifest.shape.parametric.unwrap(),
     label: z.string().optional(),
   }),
 ]);
-export type PetAvatarImportResponse = z.infer<typeof PetAvatarImportResponse>;
+export type CompanionAvatarImportResponse = z.infer<typeof CompanionAvatarImportResponse>;
 
-export interface PetClient {
-  list(signal?: AbortSignal): Promise<PetSummary[]>;
-  defaults(signal?: AbortSignal): Promise<HostPetDefaults>;
-  get(petId: string, signal?: AbortSignal): Promise<PetInstanceConfig>;
-  messages(petId: string, query?: PetMessagesQuery): Promise<PetMessagesPage>;
-  uploadAttachment(petId: string, payload: AttachmentUploadPayload, signal?: AbortSignal): Promise<AttachmentRef>;
-  uploadAvatar?(petId: string, payload: PetAvatarUploadPayload, signal?: AbortSignal): Promise<PetAvatarImportResponse>;
+export interface CompanionClient {
+  list(signal?: AbortSignal): Promise<CompanionSummary[]>;
+  defaults(signal?: AbortSignal): Promise<HostCompanionDefaults>;
+  get(companionId: string, signal?: AbortSignal): Promise<CompanionInstanceConfig>;
+  messages(companionId: string, query?: CompanionMessagesQuery): Promise<CompanionMessagesPage>;
+  uploadAttachment(companionId: string, payload: AttachmentUploadPayload, signal?: AbortSignal): Promise<AttachmentRef>;
+  uploadAvatar?(
+    companionId: string,
+    payload: CompanionAvatarUploadPayload,
+    signal?: AbortSignal,
+  ): Promise<CompanionAvatarImportResponse>;
   avatarAsset?(
-    petId: string,
+    companionId: string,
     assetId: string,
     slot: string,
     options?: {
@@ -769,14 +759,14 @@ export interface PetClient {
       priority?: MediaPriority;
     },
   ): Promise<Blob>;
-  exportAvatar?(petId: string, signal?: AbortSignal): Promise<{ blob: Blob; filename: string }>;
+  exportAvatar?(companionId: string, signal?: AbortSignal): Promise<{ blob: Blob; filename: string }>;
   artifacts(
-    petId: string,
+    companionId: string,
     options?: { turnId?: string; messageId?: string; signal?: AbortSignal },
-  ): Promise<PetArtifact[]>;
-  permissions(petId: string, signal?: AbortSignal): Promise<PetPendingPermission[]>;
+  ): Promise<CompanionArtifact[]>;
+  permissions(companionId: string, signal?: AbortSignal): Promise<CompanionPendingPermission[]>;
   artifact(
-    petId: string,
+    companionId: string,
     artifactId: string,
     options?: {
       variant?: "thumb" | "full";
@@ -787,62 +777,55 @@ export interface PetClient {
     },
   ): Promise<Blob>;
   artifactRange?(
-    petId: string,
+    companionId: string,
     artifactId: string,
     range: { start: number; end: number },
     signal?: AbortSignal,
   ): Promise<{ bytes: Uint8Array; totalSize: number; etag: string | null }>;
-  turns(petId: string, options?: AbortSignal | { limit?: number; signal?: AbortSignal }): Promise<PetTurn[]>;
+  turns(
+    companionId: string,
+    options?: AbortSignal | { limit?: number; signal?: AbortSignal },
+  ): Promise<CompanionTurn[]>;
   turnTrace(
-    petId: string,
+    companionId: string,
     turnId: string,
     options?: { offset?: number; limit?: number; filter?: string; signal?: AbortSignal },
-  ): Promise<PetTurnTracePage>;
-  turnContext(petId: string, signal?: AbortSignal): Promise<PetTurnContext>;
-  publishReceipt(petId: string, opId: string, signal?: AbortSignal): Promise<PetPublishReceipt | null>;
+  ): Promise<CompanionTurnTracePage>;
+  turnContext(companionId: string, signal?: AbortSignal): Promise<CompanionTurnContext>;
+  publishReceipt(companionId: string, opId: string, signal?: AbortSignal): Promise<CompanionPublishReceipt | null>;
   workers(
-    petId: string,
+    companionId: string,
     options?: AbortSignal | { matterId?: string; signal?: AbortSignal },
-  ): Promise<PetWorkerSession[]>;
-  matters(petId: string, signal?: AbortSignal): Promise<PetMatter[]>;
-  delegations(petId: string, signal?: AbortSignal): Promise<PetDelegation[]>;
-  delegationTargets(signal?: AbortSignal): Promise<PetDelegationTarget[]>;
-  delegationAttachment(petId: string, delegationId: string, name: string, signal?: AbortSignal): Promise<Blob>;
+  ): Promise<CompanionWorkerSession[]>;
+  matters(companionId: string, signal?: AbortSignal): Promise<CompanionMatter[]>;
+  delegations(companionId: string, signal?: AbortSignal): Promise<CompanionDelegation[]>;
+  delegationTargets(signal?: AbortSignal): Promise<CompanionDelegationTarget[]>;
+  delegationAttachment(companionId: string, delegationId: string, name: string, signal?: AbortSignal): Promise<Blob>;
   relayDelegationArtifact(delegationId: string, name: string, signal?: AbortSignal): Promise<Blob>;
   memory(
-    petId: string,
-    options?: { q?: string; tier?: PetMemoryTier; signal?: AbortSignal },
-  ): Promise<PetMemoryEntry[]>;
-  compactions(petId: string, signal?: AbortSignal): Promise<PetCompactionProposal[]>;
-  files(petId: string, path?: string, signal?: AbortSignal): Promise<PetFilesResult>;
-  capabilities(petId: string, signal?: AbortSignal): Promise<PetCapabilityStatus>;
-  triggers(petId: string, signal?: AbortSignal): Promise<PetTriggerRule[]>;
+    companionId: string,
+    options?: { tier?: CompanionMemoryTier; signal?: AbortSignal },
+  ): Promise<CompanionMemoryOverview>;
+  memoryFile(companionId: string, path: string, signal?: AbortSignal): Promise<CompanionMemoryFileContent>;
+  memoryRuns(companionId: string, signal?: AbortSignal): Promise<CompanionMemoryRun[]>;
+  files(companionId: string, path?: string, signal?: AbortSignal): Promise<CompanionFilesResult>;
+  capabilities(companionId: string, signal?: AbortSignal): Promise<CompanionCapabilityStatus>;
+  triggers(companionId: string, signal?: AbortSignal): Promise<CompanionTriggerRule[]>;
   triggerRuns(
-    petId: string,
+    companionId: string,
     options?: { triggerId?: string; limit?: number; signal?: AbortSignal },
-  ): Promise<PetTriggerRun[]>;
+  ): Promise<CompanionTriggerRun[]>;
   triggerPreview(
-    petId: string,
+    companionId: string,
     triggerId: string,
     payload?: Record<string, unknown>,
     options?: { eventId?: string; signal?: AbortSignal },
-  ): Promise<PetTriggerPreviewResult>;
-  notificationRules(petId: string, signal?: AbortSignal): Promise<PetNotificationRule[]>;
+  ): Promise<CompanionTriggerPreviewResult>;
+  notificationRules(companionId: string, signal?: AbortSignal): Promise<CompanionNotificationRule[]>;
   notificationDeliveries(
-    petId: string,
+    companionId: string,
     options?: AbortSignal | { limit?: number; signal?: AbortSignal },
-  ): Promise<PetNotificationDelivery[]>;
-  market(options?: {
-    q?: string;
-    category?: PetMarketPackCategory;
-    petId?: string;
-    live?: boolean;
-    signal?: AbortSignal;
-  }): Promise<PetMarketPack[]>;
-  marketPreflight(
-    input: { packId: string; target: "host_shared" | "pet_scoped"; petId?: string | null },
-    signal?: AbortSignal,
-  ): Promise<PetMarketPreflightResult>;
+  ): Promise<CompanionNotificationDelivery[]>;
 }
 
 export interface AgentAuthClient {
@@ -981,7 +964,7 @@ export interface HostClient {
   readonly browser?: BrowserClient;
   readonly knowledge?: KnowledgeClient;
   readonly history?: HistoryClient;
-  readonly pet?: PetClient;
+  readonly companion?: CompanionClient;
   /** Machine-specific. Use directory.clientForHost(key), never the default Host of a merged directory. */
   maintenance?(command: HostMaintenanceCommand, signal?: AbortSignal): Promise<HostMaintenanceStatus>;
   readonly deviceAccess?: {
@@ -1105,8 +1088,8 @@ export interface HostClient {
     input?: {
       label?: string;
       targets?: LibraryTarget[];
-      petId?: string | null;
-      petTarget?: "host_shared" | "pet_scoped" | "none";
+      companionId?: string | null;
+      companionTarget?: "host_shared" | "companion_scoped" | "none";
     },
     signal?: AbortSignal,
   ): Promise<ComposioConnectOAuthResult>;
@@ -1115,8 +1098,8 @@ export interface HostClient {
       apiKey: string;
       userId?: string;
       targets?: LibraryTarget[];
-      petId?: string | null;
-      petTarget?: "host_shared" | "pet_scoped" | "none";
+      companionId?: string | null;
+      companionTarget?: "host_shared" | "companion_scoped" | "none";
     },
     signal?: AbortSignal,
   ): Promise<ComposioStatus>;
@@ -1517,13 +1500,20 @@ export interface HostClient {
   createAttachmentStreamTicket?(attachmentId: string, signal?: AbortSignal): Promise<ResolvedMediaStream | null>;
   publishAgentGenui?(agentId: string, input: GenuiPublishInput, signal?: AbortSignal): Promise<GenuiSurfaceMeta>;
   listAgentGenui?(agentId: string, options?: { limit?: number; signal?: AbortSignal }): Promise<GenuiSurfaceMeta[]>;
-  publishPetGenui?(petId: string, input: GenuiPublishInput, signal?: AbortSignal): Promise<GenuiSurfaceMeta>;
-  listPetGenui?(petId: string, options?: { limit?: number; signal?: AbortSignal }): Promise<GenuiSurfaceMeta[]>;
+  publishCompanionGenui?(
+    companionId: string,
+    input: GenuiPublishInput,
+    signal?: AbortSignal,
+  ): Promise<GenuiSurfaceMeta>;
+  listCompanionGenui?(
+    companionId: string,
+    options?: { limit?: number; signal?: AbortSignal },
+  ): Promise<GenuiSurfaceMeta[]>;
   getGenui?(
     genuiId: string,
     options?: {
       agentId?: string | null;
-      petId?: string | null;
+      companionId?: string | null;
       resourceId?: string | null;
       signal?: AbortSignal;
     },
@@ -1533,7 +1523,7 @@ export interface HostClient {
     assetKey: string,
     options?: {
       agentId?: string | null;
-      petId?: string | null;
+      companionId?: string | null;
       resourceId?: string | null;
       signal?: AbortSignal;
     },
@@ -1676,8 +1666,8 @@ export interface HostClient {
     | HostEvent
     | StreamDelta
     | StreamDeltaBatch
-    | PetStreamPhase
-    | PetTraceStreamEvent
+    | CompanionStreamPhase
+    | CompanionTraceStreamEvent
     | SoftwareStreamEvent
     | SlashCommandsStreamEvent
     | WorkspaceChangesStreamEvent
@@ -2760,11 +2750,14 @@ export function createHostClient(options: HostClientOptions): HostClient {
         },
       } satisfies HistoryClient;
     })(),
-    pet: {
-      list: (signal) => jsonConditional(z.array(PetSummary), PetRoutes.pets, { signal: signal ?? null }),
-      defaults: (signal) => jsonConditional(HostPetDefaults, PetRoutes.petDefaults, { signal: signal ?? null }),
-      get: (petId, signal) => jsonConditional(PetInstanceConfig, PetRoutes.pet(petId), { signal: signal ?? null }),
-      messages: (petId, query) => {
+    companion: {
+      list: (signal) =>
+        jsonConditional(z.array(CompanionSummary), CompanionRoutes.companions, { signal: signal ?? null }),
+      defaults: (signal) =>
+        jsonConditional(HostCompanionDefaults, CompanionRoutes.companionDefaults, { signal: signal ?? null }),
+      get: (companionId, signal) =>
+        jsonConditional(CompanionInstanceConfig, CompanionRoutes.companion(companionId), { signal: signal ?? null }),
+      messages: (companionId, query) => {
         const qs = new URLSearchParams();
         if (query?.beforeSeq !== undefined) qs.set("beforeSeq", String(query.beforeSeq));
         if (query?.afterSeq !== undefined) qs.set("afterSeq", String(query.afterSeq));
@@ -2773,13 +2766,13 @@ export function createHostClient(options: HostClientOptions): HostClient {
         if (query?.sinceSeq !== undefined) qs.set("sinceSeq", String(query.sinceSeq));
         if (query?.incremental) qs.set("incremental", "1");
         const suffix = qs.size ? `?${qs.toString()}` : "";
-        const path = `${PetRoutes.petMessages(petId)}${suffix}`;
+        const path = `${CompanionRoutes.companionMessages(companionId)}${suffix}`;
         if (query?.sinceSeq === undefined) {
-          return jsonConditional(PetMessagesPage, path, { signal: query?.signal ?? null });
+          return jsonConditional(CompanionMessagesPage, path, { signal: query?.signal ?? null });
         }
-        return json(PetMessagesPage, path, { signal: query?.signal ?? null });
+        return json(CompanionMessagesPage, path, { signal: query?.signal ?? null });
       },
-      async uploadAttachment(petId, payload, signal) {
+      async uploadAttachment(companionId, payload, signal) {
         const meta = {
           kind: payload.kind,
           name: payload.name,
@@ -2811,7 +2804,7 @@ export function createHostClient(options: HostClientOptions): HostClient {
             form.append("thumb", thumbBlob, "thumb.webp");
           }
           form.append("meta", JSON.stringify(meta));
-          return json(AttachmentRef, PetRoutes.petAttachments(petId), {
+          return json(AttachmentRef, CompanionRoutes.companionAttachments(companionId), {
             method: "POST",
             body: form,
             signal: signal ?? null,
@@ -2826,7 +2819,7 @@ export function createHostClient(options: HostClientOptions): HostClient {
             ? new Uint8Array(await payload.thumb.arrayBuffer())
             : payload.thumb
           : null;
-        return json(AttachmentRef, PetRoutes.petAttachments(petId), {
+        return json(AttachmentRef, CompanionRoutes.companionAttachments(companionId), {
           method: "POST",
           body: JSON.stringify({
             ...meta,
@@ -2837,20 +2830,26 @@ export function createHostClient(options: HostClientOptions): HostClient {
           timeoutMs: isRemoteHostOrigin(options, base) ? BINARY_TRANSFER_TIMEOUT_MS : LOCAL_BINARY_TRANSFER_TIMEOUT_MS,
         });
       },
-      artifacts: (petId, opts) => {
+      artifacts: (companionId, opts) => {
         const qs = new URLSearchParams();
         if (opts?.turnId) qs.set("turnId", opts.turnId);
         if (opts?.messageId) qs.set("messageId", opts.messageId);
         const suffix = qs.size ? `?${qs.toString()}` : "";
-        return jsonConditional(z.array(PetArtifact), `${PetRoutes.petArtifacts(petId)}${suffix}`, {
-          signal: opts?.signal ?? null,
-        });
+        return jsonConditional(
+          z.array(CompanionArtifact),
+          `${CompanionRoutes.companionArtifacts(companionId)}${suffix}`,
+          {
+            signal: opts?.signal ?? null,
+          },
+        );
       },
-      permissions: (petId, signal) =>
-        json(z.array(PetPendingPermission), PetRoutes.petPermissions(petId), { signal: signal ?? null }),
-      async artifact(petId, artifactId, opts) {
+      permissions: (companionId, signal) =>
+        json(z.array(CompanionPendingPermission), CompanionRoutes.companionPermissions(companionId), {
+          signal: signal ?? null,
+        }),
+      async artifact(companionId, artifactId, opts) {
         const variant = opts?.variant === "thumb" ? "thumb" : "full";
-        const path = `${PetRoutes.petArtifact(petId, artifactId)}?variant=${variant}`;
+        const path = `${CompanionRoutes.companionArtifact(companionId, artifactId)}?variant=${variant}`;
         const fetchBlob = async (sig?: AbortSignal): Promise<Blob> => {
           const cacheKey = etagKey(path);
           const cached = etagCache.get(cacheKey);
@@ -2876,7 +2875,7 @@ export function createHostClient(options: HostClientOptions): HostClient {
         if (opts?.scheduler) {
           return opts.scheduler.load({
             scope: opts.scope ?? null,
-            key: `pet-artifact:${petId}:${artifactId}:${variant}`,
+            key: `companion-artifact:${companionId}:${artifactId}:${variant}`,
             priority: opts.priority ?? (variant === "thumb" ? 1 : 0),
             fetcher: (sig) => fetchBlob(sig),
             ...(opts.signal ? { signal: opts.signal } : {}),
@@ -2884,10 +2883,10 @@ export function createHostClient(options: HostClientOptions): HostClient {
         }
         return fetchBlob(opts?.signal);
       },
-      async artifactRange(petId, artifactId, range, signal) {
+      async artifactRange(companionId, artifactId, range, signal) {
         const start = Math.max(0, Math.trunc(range.start));
         const end = Math.max(start, Math.trunc(range.end));
-        const path = `${PetRoutes.petArtifact(petId, artifactId)}?variant=full`;
+        const path = `${CompanionRoutes.companionArtifact(companionId, artifactId)}?variant=full`;
         const res = await request(path, {
           signal: signal ?? null,
           redirect: "error",
@@ -2910,7 +2909,7 @@ export function createHostClient(options: HostClientOptions): HostClient {
         }
         return { bytes, totalSize, etag: res.headers.get("etag") };
       },
-      async uploadAvatar(petId, payload, signal) {
+      async uploadAvatar(companionId, payload, signal) {
         if ("pack" in payload) {
           const packBytes =
             payload.pack instanceof Blob ? new Uint8Array(await payload.pack.arrayBuffer()) : payload.pack;
@@ -2919,16 +2918,16 @@ export function createHostClient(options: HostClientOptions): HostClient {
             form.append(
               "pack",
               new Blob([new Uint8Array(packBytes)], { type: "application/zip" }),
-              payload.name ?? "avatar.rmpet",
+              payload.name ?? "avatar.rmcompanion",
             );
-            return json(PetAvatarImportResponse, PetRoutes.petAvatarUpload(petId), {
+            return json(CompanionAvatarImportResponse, CompanionRoutes.companionAvatarUpload(companionId), {
               method: "POST",
               body: form,
               signal: signal ?? null,
               timeoutMs: BINARY_TRANSFER_TIMEOUT_MS,
             });
           }
-          return json(PetAvatarImportResponse, PetRoutes.petAvatarUpload(petId), {
+          return json(CompanionAvatarImportResponse, CompanionRoutes.companionAvatarUpload(companionId), {
             method: "POST",
             body: JSON.stringify({ packBase64: bytesToBase64(packBytes) }),
             signal: signal ?? null,
@@ -2960,7 +2959,7 @@ export function createHostClient(options: HostClientOptions): HostClient {
                 : new Blob([new Uint8Array(item.data)], { type: item.mime || "application/octet-stream" });
             form.append(`slot:${slot}`, blob, item.name ?? slot);
           }
-          return json(PetAvatarImportResponse, PetRoutes.petAvatarUpload(petId), {
+          return json(CompanionAvatarImportResponse, CompanionRoutes.companionAvatarUpload(companionId), {
             method: "POST",
             body: form,
             signal: signal ?? null,
@@ -2977,15 +2976,15 @@ export function createHostClient(options: HostClientOptions): HostClient {
             ...(item.name ? { name: item.name } : {}),
           };
         }
-        return json(PetAvatarImportResponse, PetRoutes.petAvatarUpload(petId), {
+        return json(CompanionAvatarImportResponse, CompanionRoutes.companionAvatarUpload(companionId), {
           method: "POST",
           body: JSON.stringify({ ...meta, files: encodedFiles }),
           signal: signal ?? null,
           timeoutMs: BINARY_TRANSFER_TIMEOUT_MS,
         });
       },
-      async avatarAsset(petId, assetId, slot, opts) {
-        const path = PetRoutes.petAvatarAsset(petId, assetId, slot);
+      async avatarAsset(companionId, assetId, slot, opts) {
+        const path = CompanionRoutes.companionAvatarAsset(companionId, assetId, slot);
         const fetchBlob = async (sig?: AbortSignal): Promise<Blob> => {
           const cacheKey = etagKey(path);
           const cached = etagCache.get(cacheKey);
@@ -3011,7 +3010,7 @@ export function createHostClient(options: HostClientOptions): HostClient {
         if (opts?.scheduler) {
           return opts.scheduler.load({
             scope: opts.scope ?? null,
-            key: `pet-avatar:${petId}:${assetId}:${slot}`,
+            key: `companion-avatar:${companionId}:${assetId}:${slot}`,
             priority: opts.priority ?? (slot === "thumb" ? 1 : 0),
             fetcher: (sig) => fetchBlob(sig),
             ...(opts.signal ? { signal: opts.signal } : {}),
@@ -3019,8 +3018,8 @@ export function createHostClient(options: HostClientOptions): HostClient {
         }
         return fetchBlob(opts?.signal);
       },
-      async exportAvatar(petId, signal) {
-        const res = await request(PetRoutes.petAvatarExport(petId), {
+      async exportAvatar(companionId, signal) {
+        const res = await request(CompanionRoutes.companionAvatarExport(companionId), {
           signal: signal ?? null,
           redirect: "error",
           cache: "no-store",
@@ -3028,29 +3027,32 @@ export function createHostClient(options: HostClientOptions): HostClient {
         });
         const blob = await measureBody(res, res.blob());
         const filename = parseContentDispositionFilename(res.headers.get("content-disposition"));
-        return { blob, filename: filename ?? "pet-avatar.rmpet" };
+        return { blob, filename: filename ?? "companion-avatar.rmcompanion" };
       },
-      turns: (petId, opts) => {
+      turns: (companionId, opts) => {
         const isSignal = opts && typeof (opts as AbortSignal).aborted === "boolean";
         const signal = isSignal ? (opts as AbortSignal) : (opts as { signal?: AbortSignal } | undefined)?.signal;
         const limit = isSignal ? undefined : (opts as { limit?: number } | undefined)?.limit;
         const suffix = limit !== undefined ? `?limit=${encodeURIComponent(String(limit))}` : "";
-        return jsonConditional(z.array(PetTurn), `${PetRoutes.petTurns(petId)}${suffix}`, { signal: signal ?? null });
+        return jsonConditional(z.array(CompanionTurn), `${CompanionRoutes.companionTurns(companionId)}${suffix}`, {
+          signal: signal ?? null,
+        });
       },
-      turnTrace: (petId, turnId, opts) => {
+      turnTrace: (companionId, turnId, opts) => {
         const qs = new URLSearchParams();
         if (opts?.offset !== undefined) qs.set("offset", String(opts.offset));
         if (opts?.limit !== undefined) qs.set("limit", String(opts.limit));
         if (opts?.filter) qs.set("filter", opts.filter);
         const suffix = qs.size ? `?${qs.toString()}` : "";
-        return json(PetTurnTracePage, `${PetRoutes.petTurnTrace(petId, turnId)}${suffix}`, {
+        return json(CompanionTurnTracePage, `${CompanionRoutes.companionTurnTrace(companionId, turnId)}${suffix}`, {
           signal: opts?.signal ?? null,
         });
       },
-      turnContext: (petId, signal) => json(PetTurnContext, PetRoutes.petTurnContext(petId), { signal: signal ?? null }),
-      async publishReceipt(petId, opId, signal) {
+      turnContext: (companionId, signal) =>
+        json(CompanionTurnContext, CompanionRoutes.companionTurnContext(companionId), { signal: signal ?? null }),
+      async publishReceipt(companionId, opId, signal) {
         try {
-          return await json(PetPublishReceipt, PetRoutes.petPublishReceipt(petId, opId), {
+          return await json(CompanionPublishReceipt, CompanionRoutes.companionPublishReceipt(companionId, opId), {
             signal: signal ?? null,
           });
         } catch (err) {
@@ -3058,23 +3060,33 @@ export function createHostClient(options: HostClientOptions): HostClient {
           throw err;
         }
       },
-      workers: (petId, opts) => {
+      workers: (companionId, opts) => {
         const isSignal = opts && typeof (opts as AbortSignal).aborted === "boolean";
         const signal = isSignal ? (opts as AbortSignal) : (opts as { signal?: AbortSignal } | undefined)?.signal;
         const matterId = isSignal ? undefined : (opts as { matterId?: string } | undefined)?.matterId;
         const suffix = matterId ? `?matterId=${encodeURIComponent(matterId)}` : "";
-        return jsonConditional(z.array(PetWorkerSession), `${PetRoutes.petWorkers(petId)}${suffix}`, {
-          signal: signal ?? null,
-        });
+        return jsonConditional(
+          z.array(CompanionWorkerSession),
+          `${CompanionRoutes.companionWorkers(companionId)}${suffix}`,
+          {
+            signal: signal ?? null,
+          },
+        );
       },
-      matters: (petId, signal) =>
-        jsonConditional(z.array(PetMatter), PetRoutes.petMatters(petId), { signal: signal ?? null }),
-      delegations: (petId, signal) =>
-        jsonConditional(z.array(PetDelegation), PetRoutes.petDelegations(petId), { signal: signal ?? null }),
+      matters: (companionId, signal) =>
+        jsonConditional(z.array(CompanionMatter), CompanionRoutes.companionMatters(companionId), {
+          signal: signal ?? null,
+        }),
+      delegations: (companionId, signal) =>
+        jsonConditional(z.array(CompanionDelegation), CompanionRoutes.companionDelegations(companionId), {
+          signal: signal ?? null,
+        }),
       delegationTargets: (signal) =>
-        json(z.array(PetDelegationTarget), PetRoutes.petDelegationTargets, { signal: signal ?? null }),
-      async delegationAttachment(petId, delegationId, name, signal) {
-        const res = await request(PetRoutes.petDelegationAttachment(petId, delegationId, name), {
+        json(z.array(CompanionDelegationTarget), CompanionRoutes.companionDelegationTargets, {
+          signal: signal ?? null,
+        }),
+      async delegationAttachment(companionId, delegationId, name, signal) {
+        const res = await request(CompanionRoutes.companionDelegationAttachment(companionId, delegationId, name), {
           signal: signal ?? null,
           redirect: "error",
           timeoutMs: BINARY_TRANSFER_TIMEOUT_MS,
@@ -3082,43 +3094,56 @@ export function createHostClient(options: HostClientOptions): HostClient {
         return measureBody(res, res.blob());
       },
       async relayDelegationArtifact(delegationId, name, signal) {
-        const res = await request(PetRoutes.petRelayDelegationArtifact(delegationId, name), {
+        const res = await request(CompanionRoutes.companionRelayDelegationArtifact(delegationId, name), {
           signal: signal ?? null,
           redirect: "error",
           timeoutMs: BINARY_TRANSFER_TIMEOUT_MS,
         });
         return measureBody(res, res.blob());
       },
-      memory: (petId, opts) => {
+      memory: (companionId, opts) => {
         const qs = new URLSearchParams();
-        if (opts?.q !== undefined) qs.set("q", opts.q);
         if (opts?.tier) qs.set("tier", opts.tier);
         const suffix = qs.size ? `?${qs.toString()}` : "";
-        return jsonConditional(z.array(PetMemoryEntry), `${PetRoutes.petMemory(petId)}${suffix}`, {
+        return jsonConditional(CompanionMemoryOverview, `${CompanionRoutes.companionMemory(companionId)}${suffix}`, {
           signal: opts?.signal ?? null,
         });
       },
-      compactions: (petId, signal) =>
-        json(z.array(PetCompactionProposal), PetRoutes.petCompactions(petId), { signal: signal ?? null }),
-      files: (petId, path, signal) => {
+      memoryFile: (companionId, path, signal) =>
+        json(
+          CompanionMemoryFileContent,
+          `${CompanionRoutes.companionMemoryFile(companionId)}?path=${encodeURIComponent(path)}`,
+          { signal: signal ?? null },
+        ),
+      memoryRuns: (companionId, signal) =>
+        json(z.array(CompanionMemoryRun), CompanionRoutes.companionMemoryRuns(companionId), { signal: signal ?? null }),
+      files: (companionId, path, signal) => {
         const suffix = path !== undefined && path !== "" ? `?path=${encodeURIComponent(path)}` : "";
-        return json(PetFilesResult, `${PetRoutes.petFiles(petId)}${suffix}`, { signal: signal ?? null });
+        return json(CompanionFilesResult, `${CompanionRoutes.companionFiles(companionId)}${suffix}`, {
+          signal: signal ?? null,
+        });
       },
-      capabilities: (petId, signal) =>
-        json(PetCapabilityStatus, PetRoutes.petCapabilities(petId), { signal: signal ?? null }),
-      triggers: (petId, signal) =>
-        jsonConditional(z.array(PetTriggerRule), PetRoutes.petTriggers(petId), { signal: signal ?? null }),
-      triggerRuns: (petId, opts) => {
+      capabilities: (companionId, signal) =>
+        json(CompanionCapabilityStatus, CompanionRoutes.companionCapabilities(companionId), { signal: signal ?? null }),
+      triggers: (companionId, signal) =>
+        jsonConditional(z.array(CompanionTriggerRule), CompanionRoutes.companionTriggers(companionId), {
+          signal: signal ?? null,
+        }),
+      triggerRuns: (companionId, opts) => {
         const qs = new URLSearchParams();
         if (opts?.triggerId) qs.set("triggerId", opts.triggerId);
         if (opts?.limit !== undefined) qs.set("limit", String(opts.limit));
         const suffix = qs.size ? `?${qs.toString()}` : "";
-        return jsonConditional(z.array(PetTriggerRun), `${PetRoutes.petTriggerRuns(petId)}${suffix}`, {
-          signal: opts?.signal ?? null,
-        });
+        return jsonConditional(
+          z.array(CompanionTriggerRun),
+          `${CompanionRoutes.companionTriggerRuns(companionId)}${suffix}`,
+          {
+            signal: opts?.signal ?? null,
+          },
+        );
       },
-      triggerPreview: (petId, triggerId, payload = {}, opts) =>
-        json(PetTriggerPreviewResult, PetRoutes.petTriggerPreview(petId, triggerId), {
+      triggerPreview: (companionId, triggerId, payload = {}, opts) =>
+        json(CompanionTriggerPreviewResult, CompanionRoutes.companionTriggerPreview(companionId, triggerId), {
           method: "POST",
           body: JSON.stringify({
             payload,
@@ -3126,34 +3151,23 @@ export function createHostClient(options: HostClientOptions): HostClient {
           }),
           signal: opts?.signal ?? null,
         }),
-      notificationRules: (petId, signal) =>
-        jsonConditional(z.array(PetNotificationRule), PetRoutes.petNotificationRules(petId), {
+      notificationRules: (companionId, signal) =>
+        jsonConditional(z.array(CompanionNotificationRule), CompanionRoutes.companionNotificationRules(companionId), {
           signal: signal ?? null,
         }),
-      notificationDeliveries: (petId, opts) => {
+      notificationDeliveries: (companionId, opts) => {
         const isSignal = opts && typeof (opts as AbortSignal).aborted === "boolean";
         const signal = isSignal ? (opts as AbortSignal) : (opts as { signal?: AbortSignal } | undefined)?.signal;
         const limit = isSignal ? undefined : (opts as { limit?: number } | undefined)?.limit;
         const suffix = limit !== undefined ? `?limit=${encodeURIComponent(String(limit))}` : "";
-        return json(z.array(PetNotificationDelivery), `${PetRoutes.petNotificationDeliveries(petId)}${suffix}`, {
-          signal: signal ?? null,
-        });
+        return json(
+          z.array(CompanionNotificationDelivery),
+          `${CompanionRoutes.companionNotificationDeliveries(companionId)}${suffix}`,
+          {
+            signal: signal ?? null,
+          },
+        );
       },
-      market: (opts) => {
-        const qs = new URLSearchParams();
-        if (opts?.q !== undefined) qs.set("q", opts.q);
-        if (opts?.category) qs.set("category", opts.category);
-        if (opts?.petId) qs.set("petId", opts.petId);
-        if (opts?.live) qs.set("live", "1");
-        const suffix = qs.size ? `?${qs.toString()}` : "";
-        return json(z.array(PetMarketPack), `${PetRoutes.petMarket}${suffix}`, { signal: opts?.signal ?? null });
-      },
-      marketPreflight: (input, signal) =>
-        json(PetMarketPreflightResult, PetRoutes.petMarketPreflight, {
-          method: "POST",
-          body: JSON.stringify(input),
-          signal: signal ?? null,
-        }),
     },
     capacity: (signal) => json(HostCapacitySnapshot, Routes.capacity, { signal: signal ?? null }),
     listSkills: (signal) => json(z.array(SkillPackage), Routes.skills, { signal: signal ?? null }),
@@ -4654,24 +4668,28 @@ export function createHostClient(options: HostClientOptions): HostClient {
       });
       return res.items;
     },
-    async publishPetGenui(petId, input, signal) {
-      return json(GenuiSurfaceMeta, Routes.petGenui(petId), {
+    async publishCompanionGenui(companionId, input, signal) {
+      return json(GenuiSurfaceMeta, Routes.companionGenui(companionId), {
         method: "POST",
         body: JSON.stringify(input),
         signal: signal ?? null,
       });
     },
-    async listPetGenui(petId, opts) {
+    async listCompanionGenui(companionId, opts) {
       const qs = opts?.limit !== undefined ? `?limit=${encodeURIComponent(String(opts.limit))}` : "";
-      const res = await json(z.object({ items: z.array(GenuiSurfaceMeta) }), `${Routes.petGenui(petId)}${qs}`, {
-        signal: opts?.signal ?? null,
-      });
+      const res = await json(
+        z.object({ items: z.array(GenuiSurfaceMeta) }),
+        `${Routes.companionGenui(companionId)}${qs}`,
+        {
+          signal: opts?.signal ?? null,
+        },
+      );
       return res.items;
     },
     async getGenui(genuiId, opts) {
       const params = new URLSearchParams();
       if (opts?.agentId) params.set("agentId", opts.agentId);
-      if (opts?.petId) params.set("petId", opts.petId);
+      if (opts?.companionId) params.set("companionId", opts.companionId);
       const qs = params.size > 0 ? `?${params.toString()}` : "";
       return jsonConditional(GenuiSurfaceDocument, `${Routes.genui(genuiId)}${qs}`, {
         signal: opts?.signal ?? null,
@@ -4680,7 +4698,7 @@ export function createHostClient(options: HostClientOptions): HostClient {
     async getGenuiAsset(genuiId, assetKey, opts) {
       const params = new URLSearchParams();
       if (opts?.agentId) params.set("agentId", opts.agentId);
-      if (opts?.petId) params.set("petId", opts.petId);
+      if (opts?.companionId) params.set("companionId", opts.companionId);
       const qs = params.size > 0 ? `?${params.toString()}` : "";
       const res = await request(`${Routes.genuiAsset(genuiId, assetKey)}${qs}`, {
         signal: opts?.signal ?? null,
@@ -5204,18 +5222,18 @@ export function createHostClient(options: HostClientOptions): HostClient {
             reportDecodeIssues(decoded.issues, opts?.onDecodeIssues);
           }
           yield decoded.event;
-        } else if (m.event === "pet") {
+        } else if (m.event === "companion") {
           let data: unknown;
           try {
             data = JSON.parse(m.data);
           } catch {
             continue;
           }
-          if (data && typeof data === "object" && (data as { type?: unknown }).type === "pet.trace.entry") {
-            const tr = PetTraceStreamEvent.safeParse(data);
+          if (data && typeof data === "object" && (data as { type?: unknown }).type === "companion.trace.entry") {
+            const tr = CompanionTraceStreamEvent.safeParse(data);
             if (tr.success) yield tr.data;
           } else {
-            const ev = PetStreamPhase.safeParse(data);
+            const ev = CompanionStreamPhase.safeParse(data);
             if (ev.success) yield ev.data;
           }
         } else if (m.event === "delta") {

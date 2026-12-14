@@ -1,4 +1,4 @@
-// Unified voice dictation hook shared by Workbench Composer, Pet Composer, and Settings › Voice live test.
+// Unified voice dictation hook shared by Workbench Composer, Companion Composer, and Settings › Voice live test.
 // Fixes remote STT end-to-end:
 // - Pre-warms Host voice status so tapping Mic stays synchronously inside Safari/iOS/mobile user gestures
 // - Unlocks AudioContext synchronously before any async call

@@ -136,7 +136,7 @@ pnpm dev
 パソコンでは初回起動時または後で必要に応じて以下の設定を確認してください。
 
 - **外観とタイポグラフィ** — ライト／ダーク外観、6種類のOKLCHパレット（`neutral`、`ramulus`、`paper`、`rose`、`iris`、`slate`）、およびリーディングプリセット（`Balanced`、`Modern Studio`、`Editorial Reading`、`Engineering Dense`、`Large Comfort`）を選択します。
-- **デスティネーションレールとレイアウト** — `54px`のデスティネーションレールを常時表示するか、どの機能（`Workbench`、`Computer`、`History`、`Plans`、`Spec`、`Library`、`Pet`）をピン留めするかを設定します。
+- **デスティネーションレールとレイアウト** — `54px`のデスティネーションレールを常時表示するか、どの機能（`Workbench`、`Computer`、`History`、`Plans`、`Spec`、`Library`、`Companion`）をピン留めするかを設定します。
 - **Agent の自動検出** — Ramulusは`PATH`および標準インストール先から対応済みの外部Agent CLIを自動検出します。既存の設定ファイルを書き換えることはありません。
 - **システム権限（macOS / Linux）** — Ramulus Computer、音声入力、ローカルネットワーク検出を利用する場合は、画面収録・アクセシビリティ・ローカルネットワーク・マイク権限を任意で確認・許可できます。
 

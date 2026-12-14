@@ -46,4 +46,4 @@ pnpm ramulus history export <session-key-or-agent-id> --format markdown --out su
 
 ## 암호화 백업 (`.ramulus-backup`)
 
-**설정 › 시스템 및 데이터**에서 **AES-256-GCM**으로 암호화된 `.ramulus-backup` 스냅샷으로 Host 상태, 환경설정, Library, Pet 메모리를 보호하고, 로컬에 예약 저장하거나 임의의 **WebDAV** 서버와 동기화할 수 있습니다.
+**설정 › 시스템 및 데이터**에서 **AES-256-GCM**으로 암호화된 `.ramulus-backup` 스냅샷으로 Host 상태, 환경설정, Library, Companion 메모리를 보호하고, 로컬에 예약 저장하거나 임의의 **WebDAV** 서버와 동기화할 수 있습니다.

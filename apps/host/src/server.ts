@@ -42,6 +42,10 @@ import {
   CloudDevicePollRequest,
   CloudUnbindRequest,
   Command,
+  type CompanionStreamPhase,
+  type CompanionTokenPrincipal,
+  type CompanionTraceStreamEvent,
+  type CompanionTurnRole,
   ComputerRoutes,
   ConnectivityRoutes,
   ContextCarryPreset,
@@ -74,9 +78,9 @@ import {
   Id,
   InviteCode,
   InviteRequest,
+  isCompanionPrincipalReadOnly,
   isHostFsWorkspaceId,
   isLoopbackHostname,
-  isPetPrincipalReadOnly,
   LibrarySyncKind,
   LibraryTarget,
   McpMarketView,
@@ -89,16 +93,12 @@ import {
   normalizePersistedHostConnections,
   PeerHostRoutes,
   PermissionPrefs,
-  type PetStreamPhase,
-  type PetTokenPrincipal,
-  type PetTraceStreamEvent,
-  type PetTurnRole,
   ProjectExportBundle,
   ProjectImportItemSpec,
   PushTokenRegistration,
+  parseCompanionFsWorkspaceId,
   parseHostFsWorkspaceId,
-  parsePetFsWorkspaceId,
-  presetPetDefaultsPatch,
+  presetCompanionDefaultsPatch,
   projectAgentReports,
   projectCompactExecutor,
   projectCompactSnapshotAgent,
@@ -117,7 +117,7 @@ import {
   RuntimeInstallInput,
   RuntimeSessionLifecycle,
   requiredDeviceManagementCapability,
-  resolvePetWorkspaceAccess,
+  resolveCompanionWorkspaceAccess,
   ScheduleForecastInput,
   type SlashCommandsStreamEvent,
   type SoftwareStreamEvent,
@@ -157,11 +157,11 @@ import {
 } from "./application/agents/execution-defaults.ts";
 import { RuntimeError } from "./application/agents/runtime.ts";
 import { CommandError, executeCommand } from "./application/commands.ts";
+import { registerCompanionRoutes } from "./application/companion/http-routes.ts";
 import { BACKUP_REQUEST_LIMIT, DataPortabilityError } from "./application/data-portability.ts";
 import { runHookDryRun } from "./application/library/hook-test.ts";
 import { preinstallNpxMcp } from "./application/library/mcp-npx.ts";
 import { mergeMarkerBlock } from "./application/library/native-sync/markers.ts";
-import { registerPetRoutes } from "./application/pet/http-routes.ts";
 import { UsageError } from "./application/usage.ts";
 import { LEGACY_SESSION_COOKIE, SESSION_MAX_AGE } from "./auth.ts";
 import { BrowserError } from "./browser/coordinator.ts";
@@ -409,11 +409,11 @@ const isMultipart = (c: Context) =>
   c.req.header("content-type")?.split(";", 1)[0]?.trim().toLowerCase() === "multipart/form-data";
 const isBinaryAvatarUpload = (c: Context) => {
   const ct = c.req.header("content-type")?.split(";", 1)[0]?.trim().toLowerCase() ?? "";
-  return ct === "application/zip" || ct === "application/octet-stream" || ct === "application/x-ramulus-pet";
+  return ct === "application/zip" || ct === "application/octet-stream" || ct === "application/x-ramulus-companion";
 };
 const isAttachmentUploadPath = (path: string) =>
-  /^\/api\/workspaces\/[^/]+\/attachments$/.test(path) || /^\/api\/pets\/[^/]+\/attachments$/.test(path);
-const isPetAvatarUploadPath = (path: string) => /^\/api\/pets\/[^/]+\/avatar$/.test(path);
+  /^\/api\/workspaces\/[^/]+\/attachments$/.test(path) || /^\/api\/companions\/[^/]+\/attachments$/.test(path);
+const isCompanionAvatarUploadPath = (path: string) => /^\/api\/companions\/[^/]+\/avatar$/.test(path);
 const isVoiceTranscribePath = (path: string) => path === VoiceRoutes.transcribe;
 
 function isLoopbackOrigin(origin: string | undefined): boolean {
@@ -617,8 +617,8 @@ const hostFrame = (
   e:
     | HostEvent
     | StreamDelta
-    | PetStreamPhase
-    | PetTraceStreamEvent
+    | CompanionStreamPhase
+    | CompanionTraceStreamEvent
     | SoftwareStreamEvent
     | SlashCommandsStreamEvent
     | WorkspaceChangesStreamEvent
@@ -627,8 +627,8 @@ const hostFrame = (
 ) =>
   "seq" in e
     ? frame("host", e, e.seq)
-    : e.type === "pet.phase" || e.type === "pet.trace.entry"
-      ? frame("pet", e)
+    : e.type === "companion.phase" || e.type === "companion.trace.entry"
+      ? frame("companion", e)
       : e.type === "agentSoftware.updated" || e.type === "agentSoftware.log"
         ? frame("software", e)
         : e.type === "agent.commands.updated"
@@ -975,10 +975,10 @@ export { markInternalRelayWebhookRequest };
 
 type RequestAccess = {
   authorityId: string;
-  actorKind: "local-operator" | "browser" | "device" | "agent" | "pet_turn";
+  actorKind: "local-operator" | "browser" | "device" | "agent" | "companion_turn";
   grant: DeviceGrant | null;
   agentPrincipal?: AgentPrincipal | null;
-  petPrincipal?: PetTokenPrincipal | null;
+  companionPrincipal?: CompanionTokenPrincipal | null;
 };
 type HostEnv = {
   Bindings: { relayPeer?: RelayPeer | undefined };
@@ -986,20 +986,20 @@ type HostEnv = {
 };
 const grantOf = (c: Context<HostEnv>) => c.get("access")?.grant;
 const agentPrincipalOf = (c: Context<HostEnv>) => c.get("access")?.agentPrincipal ?? null;
-const petPrincipalOf = (c: Context<HostEnv>) => c.get("access")?.petPrincipal ?? null;
+const companionPrincipalOf = (c: Context<HostEnv>) => c.get("access")?.companionPrincipal ?? null;
 const allowedWorkspace = (c: Context<HostEnv>, host: HostInstance, id: string) => {
   const grant = grantOf(c);
   if (grant && !visibleWorkspace(host, grant, id)) return false;
   const ap = agentPrincipalOf(c);
   if (ap && !host.agentAccess.workspaceVisible(ap, id)) return false;
-  const petPrincipal = petPrincipalOf(c);
-  if (petPrincipal) {
+  const companionPrincipal = companionPrincipalOf(c);
+  if (companionPrincipal) {
     const ws = host.repo.workspace(id);
     if (!ws) return false;
-    const access = resolvePetWorkspaceAccess(
-      petPrincipal.workspaceGrants,
+    const access = resolveCompanionWorkspaceAccess(
+      companionPrincipal.workspaceGrants,
       { workspaceId: ws.id, projectId: ws.projectId },
-      host.repo.petDefaults()?.defaultWorkspacePolicy ?? "readonly_all",
+      host.repo.companionDefaults()?.defaultWorkspacePolicy ?? "readonly_all",
     );
     if (access === "none") return false;
   }
@@ -1086,8 +1086,8 @@ export function createApp(
   type BroadcastEvent =
     | HostEvent
     | StreamDelta
-    | PetStreamPhase
-    | PetTraceStreamEvent
+    | CompanionStreamPhase
+    | CompanionTraceStreamEvent
     | SoftwareStreamEvent
     | SlashCommandsStreamEvent
     | WorkspaceChangesStreamEvent
@@ -1443,16 +1443,21 @@ export function createApp(
         });
         return next();
       }
-      const petPrincipal = host.agentAccess.verifyPetHeader(authorization);
-      if (petPrincipal) {
-        if (!host.agentAccess.allowsPetRoute(petPrincipal, c.req.method, c.req.path)) {
-          return fail(c, 403, "pet_scope_forbidden", "Current Pet token is not authorized for this endpoint");
+      const companionPrincipal = host.agentAccess.verifyCompanionHeader(authorization);
+      if (companionPrincipal) {
+        if (!host.agentAccess.allowsCompanionRoute(companionPrincipal, c.req.method, c.req.path)) {
+          return fail(
+            c,
+            403,
+            "companion_scope_forbidden",
+            "Current Companion token is not authorized for this endpoint",
+          );
         }
         c.set("access", {
-          authorityId: `pet:${petPrincipal.petId}:${petPrincipal.turnId}`,
-          actorKind: "pet_turn",
+          authorityId: `companion:${companionPrincipal.companionId}:${companionPrincipal.turnId}`,
+          actorKind: "companion_turn",
           grant: null,
-          petPrincipal,
+          companionPrincipal,
         });
         return next();
       }
@@ -1464,7 +1469,7 @@ export function createApp(
       }
       return fail(c, 403, "forbidden", "Public hook bridge endpoint is internal-only");
     }
-    if (c.req.method === "POST" && /^\/api\/hooks\/pet\/[^/]+$/.test(c.req.path)) {
+    if (c.req.method === "POST" && /^\/api\/hooks\/companion\/[^/]+$/.test(c.req.path)) {
       return next();
     }
     if (c.req.method === "GET" && c.req.path === HostAccessRoutes.proof) return next();
@@ -1594,16 +1599,21 @@ export function createApp(
         c.header("cache-control", "no-store");
         return next();
       }
-      const petPrincipal = host.agentAccess.verifyPetHeader(authorization);
-      if (petPrincipal) {
-        if (!host.agentAccess.allowsPetRoute(petPrincipal, c.req.method, c.req.path)) {
-          return fail(c, 403, "pet_scope_forbidden", "Current Pet token is not authorized for this endpoint");
+      const companionPrincipal = host.agentAccess.verifyCompanionHeader(authorization);
+      if (companionPrincipal) {
+        if (!host.agentAccess.allowsCompanionRoute(companionPrincipal, c.req.method, c.req.path)) {
+          return fail(
+            c,
+            403,
+            "companion_scope_forbidden",
+            "Current Companion token is not authorized for this endpoint",
+          );
         }
         c.set("access", {
-          authorityId: `pet:${petPrincipal.petId}:${petPrincipal.turnId}`,
-          actorKind: "pet_turn",
+          authorityId: `companion:${companionPrincipal.companionId}:${companionPrincipal.turnId}`,
+          actorKind: "companion_turn",
           grant: null,
-          petPrincipal,
+          companionPrincipal,
         });
         c.header("cache-control", "no-store");
         return next();
@@ -1668,7 +1678,7 @@ export function createApp(
       !(
         c.req.method === "POST" &&
         (((isAttachmentUploadPath(c.req.path) || isVoiceTranscribePath(c.req.path)) && isMultipart(c)) ||
-          (isPetAvatarUploadPath(c.req.path) && (isMultipart(c) || isBinaryAvatarUpload(c))))
+          (isCompanionAvatarUploadPath(c.req.path) && (isMultipart(c) || isBinaryAvatarUpload(c))))
       )
     ) {
       return fail(c, 400, "bad_request", "Request must be JSON");
@@ -2492,7 +2502,7 @@ export function createApp(
   app.get(Routes.snapshot, async (c) => {
     const grant = grantOf(c);
     const ap = agentPrincipalOf(c);
-    const petPrincipal = petPrincipalOf(c);
+    const companionPrincipal = companionPrincipalOf(c);
     const reportProjection = c.req.query("reports") === "all" ? "all" : "latest";
     const compact = c.req.query("compact") === "1" || c.req.query("compact") === "true";
     const deferHeavy = c.req.query("deferHeavy") === "1" || c.req.query("deferHeavy") === "true";
@@ -2503,8 +2513,8 @@ export function createApp(
       ? `device:${grant.id}:${grant.scope}:${grant.scope === "selected_workspaces" ? grant.workspaceIds.join(",") : "*"}:${grant.capabilities.join(",")}`
       : ap
         ? `agent:${ap.agentId}:${ap.workspaceId}:${ap.permissionMode}:${ap.scopeFence ? JSON.stringify(ap.scopeFence) : "none"}:${ap.allowedPeerHostIds.join(",")}`
-        : petPrincipal
-          ? `pet:${petPrincipal.petId}:${petPrincipal.turnId}:${petPrincipal.role}:${isPetPrincipalReadOnly(petPrincipal) ? "ro" : "rw"}`
+        : companionPrincipal
+          ? `companion:${companionPrincipal.companionId}:${companionPrincipal.turnId}:${companionPrincipal.role}:${isCompanionPrincipalReadOnly(companionPrincipal) ? "ro" : "rw"}`
           : "full";
     const scopeKey = `${reportProjection}:${compact ? "compact" : "full"}:${deferHeavy ? "defer" : "all"}:${archivedLimit}:${principalKey}`;
     const contentVersion = snapshotContentVersion();
@@ -2547,7 +2557,7 @@ export function createApp(
           const snapshot = host.snapshot(reportProjection, {
             archivedLimit,
             deferHeavy,
-            ...(deferHeavy && !grant && !ap && !petPrincipal ? { notificationsLimit: 25 } : {}),
+            ...(deferHeavy && !grant && !ap && !companionPrincipal ? { notificationsLimit: 25 } : {}),
           });
           let payload = grant
             ? scopeSnapshot(host, grant, snapshot)
@@ -2561,9 +2571,9 @@ export function createApp(
                   autoResumeSettings: undefined,
                   permissionSettings: undefined,
                 }
-              : petPrincipal
+              : companionPrincipal
                 ? {
-                    ...host.agentAccess.scopeSnapshotForPet(petPrincipal, snapshot),
+                    ...host.agentAccess.scopeSnapshotForCompanion(companionPrincipal, snapshot),
                     vaultCredentials: [],
                     agentProfiles: [],
                     executorBindings: [],
@@ -2580,8 +2590,8 @@ export function createApp(
             for (const agent of payload.agents) {
               if (!agent.archived && agent.model) keepModelIds.add(agent.model);
             }
-            if (payload.petDefaults?.mainModel) keepModelIds.add(payload.petDefaults.mainModel);
-            if (payload.petDefaults?.workerModel) keepModelIds.add(payload.petDefaults.workerModel);
+            if (payload.companionDefaults?.mainModel) keepModelIds.add(payload.companionDefaults.mainModel);
+            if (payload.companionDefaults?.workerModel) keepModelIds.add(payload.companionDefaults.workerModel);
             payload = {
               ...payload,
               executors: payload.executors.map((exec) => projectCompactExecutor(exec, keepModelIds)),
@@ -2654,14 +2664,14 @@ export function createApp(
   app.get(Routes.snapshotDeferred, async (c) => {
     const grant = grantOf(c);
     const ap = agentPrincipalOf(c);
-    const petPrincipal = petPrincipalOf(c);
+    const companionPrincipal = companionPrincipalOf(c);
     const reportProjection = c.req.query("reports") === "all" ? "all" : "latest";
     const principalKey = grant
       ? `device:${grant.id}:${grant.scope}:${grant.scope === "selected_workspaces" ? grant.workspaceIds.join(",") : "*"}:${grant.capabilities.join(",")}`
       : ap
         ? `agent:${ap.agentId}:${ap.workspaceId}:${ap.permissionMode}:${ap.scopeFence ? JSON.stringify(ap.scopeFence) : "none"}:${ap.allowedPeerHostIds.join(",")}`
-        : petPrincipal
-          ? `pet:${petPrincipal.petId}:${petPrincipal.turnId}:${petPrincipal.role}:${isPetPrincipalReadOnly(petPrincipal) ? "ro" : "rw"}`
+        : companionPrincipal
+          ? `companion:${companionPrincipal.companionId}:${companionPrincipal.turnId}:${companionPrincipal.role}:${isCompanionPrincipalReadOnly(companionPrincipal) ? "ro" : "rw"}`
           : "full";
     const scopeKey = `${reportProjection}:${principalKey}`;
     const contentVersion = snapshotContentVersion();
@@ -2679,7 +2689,7 @@ export function createApp(
       } else {
         const buildPromise = Promise.resolve().then(() => {
           const snapshot = host.snapshot(reportProjection, {
-            onlyDeferred: grant || ap || petPrincipal ? "scoped" : "operator",
+            onlyDeferred: grant || ap || companionPrincipal ? "scoped" : "operator",
           });
           const scoped = grant
             ? scopeSnapshot(host, grant, snapshot)
@@ -2690,9 +2700,9 @@ export function createApp(
                   agentProfiles: [],
                   executorBindings: [],
                 }
-              : petPrincipal
+              : companionPrincipal
                 ? {
-                    ...host.agentAccess.scopeSnapshotForPet(petPrincipal, snapshot),
+                    ...host.agentAccess.scopeSnapshotForCompanion(companionPrincipal, snapshot),
                     vaultCredentials: [],
                     agentProfiles: [],
                     executorBindings: [],
@@ -2788,7 +2798,7 @@ export function createApp(
         kind: access?.actorKind ?? "local-operator",
         authorityId: access?.authorityId ?? "local-operator",
         agentPrincipal: agentPrincipalOf(c),
-        petPrincipal: petPrincipalOf(c),
+        companionPrincipal: companionPrincipalOf(c),
         deviceGrant: grantOf(c) ?? null,
         hostVersion: host.cliVersion,
         dataEpoch: host.identity.identity.dataEpoch,
@@ -2802,23 +2812,27 @@ export function createApp(
     return c.json(host.peers.localCapacity());
   });
 
-  const PET_ROLE_SKILLS = new Set(["ramulus-pet-main", "ramulus-pet-worker", "ramulus-pet-delegate"]);
-  const PET_SKILL_BY_ROLE: Record<PetTurnRole, string> = {
-    main: "ramulus-pet-main",
-    worker: "ramulus-pet-worker",
-    delegate: "ramulus-pet-delegate",
+  const COMPANION_ROLE_SKILLS = new Set([
+    "ramulus-companion-main",
+    "ramulus-companion-worker",
+    "ramulus-companion-delegate",
+  ]);
+  const COMPANION_SKILL_BY_ROLE: Record<CompanionTurnRole, string> = {
+    main: "ramulus-companion-main",
+    worker: "ramulus-companion-worker",
+    delegate: "ramulus-companion-delegate",
   };
 
   app.get(Routes.skills, (c) => {
     const ap = agentPrincipalOf(c);
-    const petPrincipal = petPrincipalOf(c);
+    const companionPrincipal = companionPrincipalOf(c);
     const all = host.libraryCatalog.listSkills();
-    if (!ap && !petPrincipal) return c.json(all);
-    const activePetRole: PetTurnRole | null = petPrincipal ? petPrincipal.role : null;
+    if (!ap && !companionPrincipal) return c.json(all);
+    const activeCompanionRole: CompanionTurnRole | null = companionPrincipal ? companionPrincipal.role : null;
     return c.json(
       all.filter((s) => {
-        if (!PET_ROLE_SKILLS.has(s.name)) return true;
-        return activePetRole !== null && PET_SKILL_BY_ROLE[activePetRole] === s.name;
+        if (!COMPANION_ROLE_SKILLS.has(s.name)) return true;
+        return activeCompanionRole !== null && COMPANION_SKILL_BY_ROLE[activeCompanionRole] === s.name;
       }),
     );
   });
@@ -2890,7 +2904,7 @@ export function createApp(
 
   app.post(Routes.libraryRoutingRecommend, limitBody(CONTROL_BODY_BYTES), async (c) => {
     const accessInfo = c.get("access");
-    if (accessInfo?.actorKind === "agent" || accessInfo?.actorKind === "pet_turn") {
+    if (accessInfo?.actorKind === "agent" || accessInfo?.actorKind === "companion_turn") {
       return fail(c, 403, "human_only", "This Library Host operation requires a human operator");
     }
     const g = grantOf(c);
@@ -3001,7 +3015,7 @@ export function createApp(
   });
 
   app.get(Routes.hostPermissionSettings, (c) => {
-    if (agentPrincipalOf(c) || petPrincipalOf(c)) {
+    if (agentPrincipalOf(c) || companionPrincipalOf(c)) {
       return fail(c, 403, "human_only", "Permission settings require a client operator");
     }
     const grant = grantOf(c);
@@ -3011,7 +3025,7 @@ export function createApp(
   });
 
   app.put(Routes.hostPermissionSettings, limitBody(128 * 1024), async (c) => {
-    if (agentPrincipalOf(c) || petPrincipalOf(c)) {
+    if (agentPrincipalOf(c) || companionPrincipalOf(c)) {
       return fail(c, 403, "human_only", "Permission settings require a client operator");
     }
     const grant = grantOf(c);
@@ -3060,7 +3074,7 @@ export function createApp(
       next = merged.data;
     }
     const saved = repo.write(() => {
-      if (preset) host.pet.defaults.update(presetPetDefaultsPatch(preset));
+      if (preset) host.companion.defaults.update(presetCompanionDefaultsPatch(preset));
       return repo.savePermissionSettings(next);
     });
     invalidateSnapshotCache();
@@ -3451,8 +3465,8 @@ export function createApp(
       .object({
         label: z.string().max(120).optional(),
         targets: z.array(LibraryTarget).optional(),
-        petId: z.string().nullable().optional(),
-        petTarget: z.enum(["host_shared", "pet_scoped", "none"]).optional(),
+        companionId: z.string().nullable().optional(),
+        companionTarget: z.enum(["host_shared", "companion_scoped", "none"]).optional(),
       })
       .safeParse(await c.req.json().catch(() => ({})));
     try {
@@ -3471,8 +3485,8 @@ export function createApp(
         apiKey: z.string().min(1).max(512),
         userId: z.string().max(120).optional(),
         targets: z.array(LibraryTarget).optional(),
-        petId: z.string().nullable().optional(),
-        petTarget: z.enum(["host_shared", "pet_scoped", "none"]).optional(),
+        companionId: z.string().nullable().optional(),
+        companionTarget: z.enum(["host_shared", "companion_scoped", "none"]).optional(),
       })
       .safeParse(await c.req.json().catch(() => null));
     if (!body.success) return fail(c, 400, "invalid", "Provide a valid Composio API key");
@@ -4274,7 +4288,7 @@ export function createApp(
   app.post(Routes.hostFsScan, limitBody(CONTROL_BODY_BYTES), async (c) => {
     c.header("cache-control", "no-store");
     const accessInfo = c.get("access");
-    if (accessInfo?.actorKind === "agent" || accessInfo?.actorKind === "pet_turn") {
+    if (accessInfo?.actorKind === "agent" || accessInfo?.actorKind === "companion_turn") {
       return fail(c, 403, "agent_scope_forbidden", "Root folder scanning is restricted to Host operators");
     }
     const grant = grantOf(c);
@@ -4304,7 +4318,7 @@ export function createApp(
   app.get(Routes.githubRepos, async (c) => {
     c.header("cache-control", "no-store");
     const accessInfo = c.get("access");
-    if (accessInfo?.actorKind === "agent" || accessInfo?.actorKind === "pet_turn") {
+    if (accessInfo?.actorKind === "agent" || accessInfo?.actorKind === "companion_turn") {
       return fail(c, 403, "agent_scope_forbidden", "GitHub repository listing is restricted to Host operators");
     }
     const grant = grantOf(c);
@@ -4549,8 +4563,9 @@ export function createApp(
     });
     const device = grantOf(c);
     const agent = agentPrincipalOf(c);
-    const pet = petPrincipalOf(c);
-    if (pet) return c.json(visibleReports(reports, (id) => host.agentAccess.petAgentVisible(pet, id)));
+    const companion = companionPrincipalOf(c);
+    if (companion)
+      return c.json(visibleReports(reports, (id) => host.agentAccess.companionAgentVisible(companion, id)));
     if (device) return c.json(visibleReports(reports, (id) => visibleAgent(host, device, id)));
     if (agent)
       return c.json(visibleReports(reports, (id) => host.agentAccess.agentVisible(agent, id), agent.rootAgentId));
@@ -5018,32 +5033,34 @@ export function createApp(
     const ws = repo.workspace(id);
     return ws?.hostId === host.hostId ? ws : null;
   };
-  const petFileSystemRoot = (c: Context<HostEnv>, petId: string, writable: boolean) => {
+  const companionFileSystemRoot = (c: Context<HostEnv>, companionId: string, writable: boolean) => {
     const grant = grantOf(c);
     if (grant && (writable ? !grant.capabilities.includes("operate") : !grant.capabilities.includes("read"))) {
-      throw new FileAccessError(403, "Device grant does not include Pet file permission", { code: "forbidden" });
+      throw new FileAccessError(403, "Device grant does not include Companion file permission", { code: "forbidden" });
     }
     const ap = agentPrincipalOf(c);
     if (ap) {
-      throw new FileAccessError(403, "Agent tokens cannot access Pet files", {
+      throw new FileAccessError(403, "Agent tokens cannot access Companion files", {
         code: "agent_scope_forbidden",
       });
     }
-    const petPrincipal = petPrincipalOf(c);
-    if (petPrincipal && petPrincipal.petId !== petId) {
-      throw new FileAccessError(403, "Pet token cannot access another Pet", { code: "agent_scope_forbidden" });
+    const companionPrincipal = companionPrincipalOf(c);
+    if (companionPrincipal && companionPrincipal.companionId !== companionId) {
+      throw new FileAccessError(403, "Companion token cannot access another Companion", {
+        code: "agent_scope_forbidden",
+      });
     }
-    if (writable && petPrincipal && isPetPrincipalReadOnly(petPrincipal)) {
-      throw new FileAccessError(403, "Read-only Pet token cannot modify Pet files", {
+    if (writable && companionPrincipal && isCompanionPrincipalReadOnly(companionPrincipal)) {
+      throw new FileAccessError(403, "Read-only Companion token cannot modify Companion files", {
         code: "agent_scope_forbidden",
       });
     }
     try {
-      const pet = host.pet.registry.checkAvailability(petId, { throwIfUnavailable: true });
-      if (writable && pet.status === "archived") {
-        throw new FileAccessError(400, "Pet is archived", { code: "archived" });
+      const companion = host.companion.registry.checkAvailability(companionId, { throwIfUnavailable: true });
+      if (writable && companion.status === "archived") {
+        throw new FileAccessError(400, "Companion is archived", { code: "archived" });
       }
-      return pet.workspacePath;
+      return companion.workspacePath;
     } catch (err) {
       if (err instanceof FileAccessError) throw err;
       if (err instanceof CommandError) {
@@ -5080,10 +5097,15 @@ export function createApp(
   };
   // Host filesystem roots (`hostfs_root`, `hostfs_<drive>`) let authenticated operator browsers and paired
   // human devices open files outside registered Workspaces (e.g. verification screenshots and local artifacts).
-  // Agent and Pet tokens never reach them.
+  // Agent and Companion tokens never reach them.
   const hostFileSystemRoot = (c: Context<HostEnv>, root: string, writable: boolean) => {
     const access = c.get("access");
-    if (access?.actorKind === "agent" || access?.actorKind === "pet_turn" || agentPrincipalOf(c) || petPrincipalOf(c)) {
+    if (
+      access?.actorKind === "agent" ||
+      access?.actorKind === "companion_turn" ||
+      agentPrincipalOf(c) ||
+      companionPrincipalOf(c)
+    ) {
       throw new FileAccessError(403, "Agent tokens cannot access Host files outside registered workspaces", {
         code: "agent_scope_forbidden",
       });
@@ -5109,16 +5131,16 @@ export function createApp(
     const id = c.req.param("id") ?? "";
     const hostFs = parseHostFsWorkspaceId(id);
     if (hostFs) return hostFileSystemRoot(c, hostFs.root, false);
-    const petId = parsePetFsWorkspaceId(id);
-    if (petId) return petFileSystemRoot(c, petId, false);
+    const companionId = parseCompanionFsWorkspaceId(id);
+    if (companionId) return companionFileSystemRoot(c, companionId, false);
     return workspaceRoot(c);
   };
   const writableFileSystemRoot = (c: Context<HostEnv>) => {
     const id = c.req.param("id") ?? "";
     const hostFs = parseHostFsWorkspaceId(id);
     if (hostFs) return hostFileSystemRoot(c, hostFs.root, true);
-    const petId = parsePetFsWorkspaceId(id);
-    if (petId) return petFileSystemRoot(c, petId, true);
+    const companionId = parseCompanionFsWorkspaceId(id);
+    if (companionId) return companionFileSystemRoot(c, companionId, true);
     return writableWorkspaceRoot(c);
   };
   const invalidateWorkspaceFiles = (
@@ -5135,7 +5157,7 @@ export function createApp(
     if (reason === "git" || reason === "worktree") {
       invalidateSnapshotCache({ keepExecutorModels: true });
     }
-    if (workspaceId && !parsePetFsWorkspaceId(workspaceId)) {
+    if (workspaceId && !parseCompanionFsWorkspaceId(workspaceId)) {
       const affectedPaths = host.workspaceWatcher.acknowledgeMutation(workspaceId, paths, reason);
       repo.delta({
         type: "workspace.changes.dirty",
@@ -5562,8 +5584,8 @@ export function createApp(
           return fail(c, 403, "agent_scope_forbidden", "Agent cannot publish GenUI to another session");
         }
       }
-      if (petPrincipalOf(c)) {
-        return fail(c, 403, "agent_scope_forbidden", "Pet tokens must publish GenUI via Pet routes");
+      if (companionPrincipalOf(c)) {
+        return fail(c, 403, "agent_scope_forbidden", "Companion tokens must publish GenUI via Companion routes");
       }
       const grant = grantOf(c);
       if (grant && !grant.capabilities.includes("operate")) {
@@ -5623,27 +5645,30 @@ export function createApp(
   });
 
   app.post(
-    "/api/pets/:petId/genui",
+    "/api/companions/:companionId/genui",
     bodyLimit({
       maxSize: 1024 * 1024,
       onError: (c) => fail(c, 413, "payload_too_large", "GenUI payload exceeds 1 MiB limit"),
     }),
     async (c) => {
-      const petId = c.req.param("petId");
+      const companionId = c.req.param("companionId");
       const grant = grantOf(c);
       if (grant && !grant.capabilities.includes("operate")) {
-        return fail(c, 403, "forbidden", "Device grant does not include Pet write permission");
+        return fail(c, 403, "forbidden", "Device grant does not include Companion write permission");
       }
       const ap = agentPrincipalOf(c);
       if (ap) {
-        return fail(c, 403, "agent_scope_forbidden", "Agent tokens cannot publish Pet GenUI surfaces");
+        return fail(c, 403, "agent_scope_forbidden", "Agent tokens cannot publish Companion GenUI surfaces");
       }
-      const petPrincipal = petPrincipalOf(c);
-      if (petPrincipal && (petPrincipal.petId !== petId || petPrincipal.role !== "main")) {
-        return fail(c, 403, "agent_scope_forbidden", "Pet token is not permitted to publish GenUI here");
+      const companionPrincipal = companionPrincipalOf(c);
+      if (
+        companionPrincipal &&
+        (companionPrincipal.companionId !== companionId || companionPrincipal.role !== "main")
+      ) {
+        return fail(c, 403, "agent_scope_forbidden", "Companion token is not permitted to publish GenUI here");
       }
-      const pet = host.pet.repo.pet(petId);
-      if (!pet) return fail(c, 404, "not_found", "Pet not found");
+      const companion = host.companion.repo.companion(companionId);
+      if (!companion) return fail(c, 404, "not_found", "Companion not found");
       let rawBody: unknown;
       try {
         rawBody = await c.req.json();
@@ -5654,13 +5679,13 @@ export function createApp(
       if (!parsed.success) {
         return fail(c, 400, "invalid_genui", parsed.error.issues[0]?.message ?? "Invalid GenUI payload");
       }
-      const resolvePetLocalAsset = createWorkspaceLocalAssetResolver(pet.workspacePath);
+      const resolveCompanionLocalAsset = createWorkspaceLocalAssetResolver(companion.workspacePath);
       try {
         const meta = host.genui.publish({
-          ownerKind: "pet",
-          ownerId: petId,
+          ownerKind: "companion",
+          ownerId: companionId,
           workspaceId: null,
-          turnId: parsed.data.turnId ?? petPrincipal?.turnId ?? null,
+          turnId: parsed.data.turnId ?? companionPrincipal?.turnId ?? null,
           title: parsed.data.title,
           html: parsed.data.html,
           summary: parsed.data.summary ?? null,
@@ -5669,7 +5694,7 @@ export function createApp(
           heightHint: parsed.data.heightHint ?? null,
           opId: parsed.data.opId ?? null,
           bundleAssets: parsed.data.bundleAssets ?? true,
-          resolveLocalAssetPath: resolvePetLocalAsset,
+          resolveLocalAssetPath: resolveCompanionLocalAsset,
         });
         c.header("cache-control", "no-store");
         return c.json(meta, 201);
@@ -5681,24 +5706,24 @@ export function createApp(
     },
   );
 
-  app.get("/api/pets/:petId/genui", (c) => {
-    const petId = c.req.param("petId");
+  app.get("/api/companions/:companionId/genui", (c) => {
+    const companionId = c.req.param("companionId");
     const grant = grantOf(c);
     if (grant && !grant.capabilities.includes("read")) {
       return fail(c, 403, "forbidden", "Device grant does not include read permission");
     }
     const ap = agentPrincipalOf(c);
     if (ap) {
-      return fail(c, 403, "agent_scope_forbidden", "Agent tokens cannot read Pet GenUI surfaces");
+      return fail(c, 403, "agent_scope_forbidden", "Agent tokens cannot read Companion GenUI surfaces");
     }
-    const petPrincipal = petPrincipalOf(c);
-    if (petPrincipal && petPrincipal.petId !== petId) {
-      return fail(c, 403, "agent_scope_forbidden", "Pet token cannot access another Pet");
+    const companionPrincipal = companionPrincipalOf(c);
+    if (companionPrincipal && companionPrincipal.companionId !== companionId) {
+      return fail(c, 403, "agent_scope_forbidden", "Companion token cannot access another Companion");
     }
-    if (!host.pet.repo.pet(petId)) return fail(c, 404, "not_found", "Pet not found");
+    if (!host.companion.repo.companion(companionId)) return fail(c, 404, "not_found", "Companion not found");
     const limitRaw = c.req.query("limit");
     const limit = limitRaw ? Number.parseInt(limitRaw, 10) : 100;
-    return c.json({ items: host.genui.listByOwner("pet", petId, Number.isFinite(limit) ? limit : 100) });
+    return c.json({ items: host.genui.listByOwner("companion", companionId, Number.isFinite(limit) ? limit : 100) });
   });
 
   const authorizeGenuiRead = (
@@ -5707,16 +5732,16 @@ export function createApp(
   ): Response | null => {
     const grant = grantOf(c);
     const ap = agentPrincipalOf(c);
-    const petPrincipal = petPrincipalOf(c);
+    const companionPrincipal = companionPrincipalOf(c);
 
-    if (meta.ownerKind === "pet") {
+    if (meta.ownerKind === "companion") {
       if (grant && !grant.capabilities.includes("read")) {
         return fail(c, 403, "forbidden", "Device grant does not include read permission");
       }
       if (ap) {
         return fail(c, 404, "not_found", "GenUI surface not found");
       }
-      if (petPrincipal && petPrincipal.petId !== meta.ownerId) {
+      if (companionPrincipal && companionPrincipal.companionId !== meta.ownerId) {
         return fail(c, 404, "not_found", "GenUI surface not found");
       }
       return null;
@@ -6275,9 +6300,9 @@ export function createApp(
       const denied = host.agentAccess.checkCommand(agentPrincipal, parsed.data);
       if (denied) return fail(c, denied.status, denied.code, denied.message);
     }
-    const petPrincipal = petPrincipalOf(c);
-    if (petPrincipal) {
-      const denied = host.agentAccess.checkPetCommand(petPrincipal, parsed.data);
+    const companionPrincipal = companionPrincipalOf(c);
+    if (companionPrincipal) {
+      const denied = host.agentAccess.checkCompanionCommand(companionPrincipal, parsed.data);
       if (denied) return fail(c, denied.status, denied.code, denied.message);
     }
     const receipt = await executeCommand(
@@ -6293,13 +6318,13 @@ export function createApp(
               }
             : {}),
           ...(agentPrincipal ? { agentPrincipal } : {}),
-          ...(petPrincipal ? { petPrincipal } : {}),
+          ...(companionPrincipal ? { companionPrincipal } : {}),
         },
       },
       parsed.data,
     );
     if (
-      (parsed.data.type === "pet.publish" || parsed.data.type === "pet.turn.silence") &&
+      (parsed.data.type === "companion.publish" || parsed.data.type === "companion.turn.silence") &&
       receipt.status === "rejected" &&
       receipt.error?.code === "command_conflict"
     ) {
@@ -6373,7 +6398,7 @@ export function createApp(
     const scope: "workspace" | "all" = scopeParam === "all" ? "all" : "workspace";
     if (scope === "all") {
       const grant = grantOf(c);
-      if (agentPrincipalOf(c) || petPrincipalOf(c) || (grant && grant.scope !== "full")) {
+      if (agentPrincipalOf(c) || companionPrincipalOf(c) || (grant && grant.scope !== "full")) {
         return fail(
           c,
           403,
@@ -6898,15 +6923,15 @@ export function createApp(
     }
     const grant = grantOf(c);
     const ap = agentPrincipalOf(c);
-    const petPrincipal = petPrincipalOf(c);
-    const isScoped = Boolean(grant || ap || petPrincipal);
+    const companionPrincipal = companionPrincipalOf(c);
+    const isScoped = Boolean(grant || ap || companionPrincipal);
     const authorityId = c.get("access")?.authorityId ?? "local-operator";
     const streamId = c.req.query("streamId")?.slice(0, 128) || "";
     const streamKey = streamId ? `${authorityId}:${streamId}` : "";
     const rawInitialWsId = c.req.query("workspaceId")?.trim().slice(0, 128) || "";
     const initialWorkspaceId = rawInitialWsId.length > 0 ? rawInitialWsId : null;
     const allWorkspacesGrant = Boolean(
-      grant && !ap && !petPrincipal && (grant.scope === "all_workspaces" || grant.scope === "full"),
+      grant && !ap && !companionPrincipal && (grant.scope === "all_workspaces" || grant.scope === "full"),
     );
     const focusParam = c.req.query("focus");
     const initialFocus: Set<string> | null =
@@ -6934,8 +6959,8 @@ export function createApp(
       event:
         | HostEvent
         | StreamDelta
-        | PetStreamPhase
-        | PetTraceStreamEvent
+        | CompanionStreamPhase
+        | CompanionTraceStreamEvent
         | SoftwareStreamEvent
         | SlashCommandsStreamEvent
         | WorkspaceChangesStreamEvent
@@ -6947,15 +6972,16 @@ export function createApp(
         if (
           !("seq" in event) &&
           event.type !== "item.delta" &&
-          event.type !== "pet.phase" &&
-          event.type !== "pet.trace.entry"
+          event.type !== "companion.phase" &&
+          event.type !== "companion.trace.entry"
         )
           return false;
         if (!host.agentAccess.visibleEvent(ap, event)) return false;
       }
-      if (petPrincipal) {
-        if (!("seq" in event) && event.type !== "pet.phase" && event.type !== "pet.trace.entry") return false;
-        if (!host.agentAccess.visibleEventForPet(petPrincipal, event)) return false;
+      if (companionPrincipal) {
+        if (!("seq" in event) && event.type !== "companion.phase" && event.type !== "companion.trace.entry")
+          return false;
+        if (!host.agentAccess.visibleEventForCompanion(companionPrincipal, event)) return false;
       }
       return true;
     };
@@ -7265,12 +7291,12 @@ export function createApp(
     if (ap) {
       return host.agentAccess.workspaceVisible(ap, workspaceId);
     }
-    const petPrincipal = petPrincipalOf(c);
-    if (petPrincipal) {
-      if (petPrincipal.role !== "main" || isPetPrincipalReadOnly(petPrincipal)) {
+    const companionPrincipal = companionPrincipalOf(c);
+    if (companionPrincipal) {
+      if (companionPrincipal.role !== "main" || isCompanionPrincipalReadOnly(companionPrincipal)) {
         return false;
       }
-      const access = host.agentAccess.petWorkspaceAccessFor(petPrincipal, workspaceId);
+      const access = host.agentAccess.companionWorkspaceAccessFor(companionPrincipal, workspaceId);
       return access !== "none";
     }
     return true;
@@ -7285,10 +7311,10 @@ export function createApp(
     if (ap) {
       return host.agentAccess.canMutateWorkspace(ap) && host.agentAccess.workspaceVisible(ap, workspaceId);
     }
-    const petPrincipal = petPrincipalOf(c);
-    if (petPrincipal) {
-      if (petPrincipal.role !== "main" || isPetPrincipalReadOnly(petPrincipal)) return false;
-      const access = host.agentAccess.petWorkspaceAccessFor(petPrincipal, workspaceId);
+    const companionPrincipal = companionPrincipalOf(c);
+    if (companionPrincipal) {
+      if (companionPrincipal.role !== "main" || isCompanionPrincipalReadOnly(companionPrincipal)) return false;
+      const access = host.agentAccess.companionWorkspaceAccessFor(companionPrincipal, workspaceId);
       return access === "workspace";
     }
     return true;
@@ -7401,9 +7427,9 @@ export function createApp(
       cwd = contained;
     }
     const ap = agentPrincipalOf(c);
-    const petPrincipal = petPrincipalOf(c);
-    const ownerKind = ap || petPrincipal ? "agent" : "user";
-    const agentId = ap?.agentId ?? petPrincipal?.petId ?? null;
+    const companionPrincipal = companionPrincipalOf(c);
+    const ownerKind = ap || companionPrincipal ? "agent" : "user";
+    const agentId = ap?.agentId ?? companionPrincipal?.companionId ?? null;
     const revoke = grant ? new AbortController() : null;
     const release = grant && revoke ? host.devices.watch(grant, () => revoke.abort()) : undefined;
     const lifetime = revoke ? AbortSignal.any([signal, revoke.signal]) : signal;
@@ -7543,19 +7569,19 @@ export function createApp(
   registerKnowledgeRoutes(app, host, {
     grantOf: (c) => grantOf(c as Context<HostEnv>),
     agentPrincipalOf: (c) => agentPrincipalOf(c as Context<HostEnv>),
-    petPrincipalOf: (c) => petPrincipalOf(c as Context<HostEnv>),
+    companionPrincipalOf: (c) => companionPrincipalOf(c as Context<HostEnv>),
     fail: (c, status, code, message) => fail(c, status, code, message),
   });
 
   registerHistoryRoutes(app, host, {
     grantOf: (c) => grantOf(c as Context<HostEnv>),
     agentPrincipalOf: (c) => agentPrincipalOf(c as Context<HostEnv>),
-    petPrincipalOf: (c) => petPrincipalOf(c as Context<HostEnv>),
+    companionPrincipalOf: (c) => companionPrincipalOf(c as Context<HostEnv>),
     fail: (c, status, code, message) => fail(c, status, code, message),
   });
 
   const internalRelayHookContexts = new WeakSet<Context>();
-  app.use("/api/hooks/pet/*", limitBody(32 * 1024));
+  app.use("/api/hooks/companion/*", limitBody(32 * 1024));
   app.use("/api/hooks/public/*", async (c, next) => {
     if (isInternalRelayWebhookRequest(c.req.raw)) {
       internalRelayHookContexts.add(c);
@@ -7563,10 +7589,10 @@ export function createApp(
     await next();
   });
   app.use("/api/hooks/public/*", limitBody(32 * 1024));
-  registerPetRoutes(app, host.pet, {
+  registerCompanionRoutes(app, host.companion, {
     grantOf: (c) => grantOf(c as Context<HostEnv>),
     agentPrincipalOf: (c) => agentPrincipalOf(c as Context<HostEnv>),
-    petPrincipalOf: (c) => petPrincipalOf(c as Context<HostEnv>),
+    companionPrincipalOf: (c) => companionPrincipalOf(c as Context<HostEnv>),
     isInternalRelayHook: (c) => internalRelayHookContexts.has(c) || isInternalRelayWebhookRequest(c.req.raw),
     fail: (c, status, code, message) => fail(c, status, code, message),
   });
@@ -7574,7 +7600,7 @@ export function createApp(
   // ── Local Offline Voice (STT Multi-Model Manager & Local Transcription) ──
   const requireVoiceAdmin = (c: Context<HostEnv>) => {
     const accessInfo = c.get("access");
-    if (accessInfo?.actorKind === "agent" || accessInfo?.actorKind === "pet_turn") {
+    if (accessInfo?.actorKind === "agent" || accessInfo?.actorKind === "companion_turn") {
       return fail(c, 403, "human_only", "Voice settings require a human operator");
     }
     const g = grantOf(c);
@@ -7652,7 +7678,7 @@ export function createApp(
   });
   app.post(VoiceRoutes.synthesize, limitBody(CONTROL_BODY_BYTES), async (c) => {
     const accessInfo = c.get("access");
-    if (accessInfo?.actorKind === "agent" || accessInfo?.actorKind === "pet_turn") {
+    if (accessInfo?.actorKind === "agent" || accessInfo?.actorKind === "companion_turn") {
       return fail(c, 403, "human_only", "Voice synthesis requires a human operator");
     }
     const g = grantOf(c);
@@ -7688,7 +7714,7 @@ export function createApp(
   });
   app.post(VoiceRoutes.transcribe, limitBody(35 * 1024 * 1024), async (c) => {
     const accessInfo = c.get("access");
-    if (accessInfo?.actorKind === "agent" || accessInfo?.actorKind === "pet_turn") {
+    if (accessInfo?.actorKind === "agent" || accessInfo?.actorKind === "companion_turn") {
       return fail(c, 403, "human_only", "Voice transcription requires a human operator");
     }
     const g = grantOf(c);

@@ -332,7 +332,7 @@ describe("Desktop Shell UI: Preferences, Updater, Badge Sync, Deep Links, Open F
     }
   });
 
-  it("handles Desktop deep links (agent, host, pair), open-file/folder, and Quick Entry submit (new + pet)", async () => {
+  it("handles Desktop deep links (agent, host, pair), open-file/folder, and Quick Entry submit (new + companion)", async () => {
     const client = createFixtureClient({ script: false, latencyMs: 0 });
     const store = createHostStore(client, { reconnectDelayMs: 50, treeCacheKey: null });
     const harness = createMockDesktopHarness({ withRemoteHosts: true });
@@ -404,15 +404,16 @@ describe("Desktop Shell UI: Preferences, Updater, Badge Sync, Deep Links, Open F
         expect(document.querySelector('.composer .draft-material.is-image[data-status="ready"]')).not.toBeNull(),
       );
 
-      // 7. Quick Entry submit (target: "pet") -> lands on the Pet Coming Soon gate while Pet is deferred
+      // 7. Quick Entry submit (target: "companion") -> opens live Companion Talk directly (no Coming Soon gate)
       act(() => {
         harness.emitQuickEntry({
-          text: "Hey Pet, remind me at 5pm",
-          target: "pet",
+          text: "Hey Companion, remind me at 5pm",
+          target: "companion",
         });
       });
       await waitFor(() => {
-        expect(document.querySelector('[data-pet-coming-soon="true"]')).toBeTruthy();
+        expect(document.querySelector('[data-companion-coming-soon="true"]')).toBeNull();
+        expect(document.querySelector(".companion-talk-stage, .companion-sanctuary")).toBeTruthy();
       });
     } finally {
       rendered.unmount();

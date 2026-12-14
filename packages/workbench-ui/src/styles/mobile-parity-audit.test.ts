@@ -424,14 +424,14 @@ describe("Mobile/H5 parity & anti-drift static audit", () => {
     expect(script).toContain("r.style.zoom = String(zoom)");
   });
 
-  it("prevents horizontal scrollbars and content blowout across conversation, hub, history, and pet scroll views", () => {
+  it("prevents horizontal scrollbars and content blowout across conversation, hub, history, and companion scroll views", () => {
     const threadCss = readFileSync(resolve(STYLES_DIR, "thread.css"), "utf8");
     const richCss = readFileSync(resolve(STYLES_DIR, "rich.css"), "utf8");
     const mobileCss = readFileSync(resolve(STYLES_DIR, "mobile.css"), "utf8");
     const shellCss = readFileSync(resolve(STYLES_DIR, "shell.css"), "utf8");
     const orchCardsCss = readFileSync(resolve(SRC_ROOT, "workbench/orchestration-cards.css"), "utf8");
     const historyCss = readFileSync(resolve(SRC_ROOT, "destinations/history/history.css"), "utf8");
-    const petStreamCss = readFileSync(resolve(SRC_ROOT, "pet/pet-stream.css"), "utf8");
+    const companionStreamCss = readFileSync(resolve(SRC_ROOT, "companion/companion-stream.css"), "utf8");
 
     const blockOf = (css: string, selectorRe: RegExp, label: string) => {
       const m = selectorRe.exec(css);
@@ -455,8 +455,12 @@ describe("Mobile/H5 parity & anti-drift static audit", () => {
       [shellCss, /^\.pane-body\s*\{[^}]*\}/m, ".pane-body"],
       [historyCss, /^\.hist-scroll\s*\{[^}]*\}/m, ".hist-scroll"],
       [historyCss, /^\.hist-prev-body\s*\{[^}]*\}/m, ".hist-prev-body"],
-      [petStreamCss, /^\.pet-stream-scroll\s*\{[^}]*\}/m, ".pet-stream-scroll"],
-      [petStreamCss, /\.pet-talk-stage\[data-empty="true"\]\s*\{[^}]*\}/, ".pet-talk-stage[data-empty]"],
+      [companionStreamCss, /^\.companion-stream-scroll\s*\{[^}]*\}/m, ".companion-stream-scroll"],
+      [
+        companionStreamCss,
+        /\.companion-talk-stage\[data-empty="true"\]\s*\{[^}]*\}/,
+        ".companion-talk-stage[data-empty]",
+      ],
     ] as const) {
       const blk = blockOf(css, re, label);
       expect(blk, `${label} must set overflow-x: hidden`).toContain("overflow-x: hidden;");

@@ -26,7 +26,7 @@ Toda solicitud que llega al Host se autentica como uno de cinco actores explíci
 - **`browser`**: Sesión Web/H5 emparejada con elevación adicional para cambios privilegiados.
 - **`device`**: Instancia remota emparejada de Desktop, Mobile o CLI con un `DeviceGrant` acotado (lista blanca de Workspaces + indicadores explícitos de capacidad).
 - **`agent`**: Token `Ramulus-Agent` vinculado a la sesión cuyos permisos efectivos derivan directamente del registro del Agent (`permissionMode`, `allowedPeerHostIds` y `scopeFence` opcional).
-- **`pet_turn`**: Entidad de ejecución dedicada de baja confianza para Pet con aislamiento de contenido no confiable.
+- **`companion_turn`**: Entidad de ejecución dedicada de baja confianza para Companion con aislamiento de contenido no confiable.
 
 Las Skills aportan orientación y **otorgan cero permisos**. Independientemente de lo que un LLM pida al CLI, el Host aplica líneas rojas estrictas:
 

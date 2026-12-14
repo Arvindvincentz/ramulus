@@ -7,7 +7,7 @@ import { expect, it } from "vitest";
 import { createHost } from "../../../host.ts";
 import { createControlledAdapter } from "../../../testing/controlled-adapter.ts";
 import { executeCommand } from "../../commands.ts";
-import { nativeSkillRootRelForExecutor } from "../../pet/workspace-sync.ts";
+import { nativeSkillRootRelForExecutor } from "../../companion/workspace-sync.ts";
 import { McpOAuthService } from "../mcp-oauth.ts";
 import { renderCodexMcpSection } from "./toml-edit.ts";
 import { readHermesMcpNames } from "./yaml-edit.ts";
@@ -1773,7 +1773,7 @@ it("manages Hermes YAML & Goose YAML MCP sync, headers, clash/user_modified dete
   }
 });
 
-it("handles mixed-placeholder TOML headers, catalog workspace files for grok/kiro/kimi/codebuddy/hermes, Pet skill roots, and McpOAuth proxy env/accounts/disabledTools", async () => {
+it("handles mixed-placeholder TOML headers, catalog workspace files for grok/kiro/kimi/codebuddy/hermes, Companion skill roots, and McpOAuth proxy env/accounts/disabledTools", async () => {
   // 1. Codex TOML mixed-placeholder headers
   const toml = renderCodexMcpSection("mixed-api", {
     transport: "http",
@@ -1793,7 +1793,7 @@ it("handles mixed-placeholder TOML headers, catalog workspace files for grok/kir
   expect(toml).toContain('X-Pure = "PURE_KEY"');
   expect(toml).not.toContain("X-Vault");
 
-  // 2. Pet nativeSkillRootRelForExecutor uses native-sync-spec dynamically
+  // 2. Companion nativeSkillRootRelForExecutor uses native-sync-spec dynamically
   expect(nativeSkillRootRelForExecutor("claude")).toBe(".claude/skills");
   expect(nativeSkillRootRelForExecutor("grok")).toBe(".grok/skills");
   expect(nativeSkillRootRelForExecutor("kiro")).toBe(".kiro/skills");

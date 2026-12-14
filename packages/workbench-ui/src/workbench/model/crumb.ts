@@ -57,7 +57,7 @@ export function resolveWorkbenchCrumb(
   const namesMatch = Boolean(project && sameCrumbName(project.name, workspace.name));
   const showProject = Boolean(project && !namesMatch);
 
-  const isSystemSpace = workspace.role === "home" || workspace.role === "pet";
+  const isSystemSpace = workspace.role === "home" || workspace.role === "companion";
   const projectGh = project && !project.personal ? resolveProjectGitHub(project, workspaces) : null;
   const projectSig = project
     ? avatarSignature(project.avatar, {
@@ -68,7 +68,7 @@ export function resolveWorkbenchCrumb(
   const wsSig = avatarSignature(workspace.avatar, {
     githubOwner: isSystemSpace ? null : (workspace.git?.github?.owner ?? null),
     ...(workspace.role === "home" ? { fallbackIcon: "home" } : {}),
-    brandMark: workspace.role === "pet",
+    brandMark: workspace.role === "companion",
   });
 
   const duplicateWorkspaceAvatar = Boolean(showProject && projectSig && wsSig && projectSig === wsSig);

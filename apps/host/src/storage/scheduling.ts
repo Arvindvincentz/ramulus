@@ -8,20 +8,20 @@ export const SCHEDULING_SCHEMA = `
 CREATE TABLE IF NOT EXISTS schedules (
   id TEXT PRIMARY KEY,
   workspace_id TEXT REFERENCES workspaces(id),
-  pet_id TEXT REFERENCES pets(pet_id) ON DELETE CASCADE,
+  companion_id TEXT REFERENCES companions(companion_id) ON DELETE CASCADE,
   trigger_id TEXT,
   next_at INTEGER,
   is_deleted INTEGER NOT NULL,
   data TEXT NOT NULL,
-  CHECK (workspace_id IS NOT NULL OR pet_id IS NOT NULL)
+  CHECK (workspace_id IS NOT NULL OR companion_id IS NOT NULL)
 );
 CREATE INDEX IF NOT EXISTS schedules_due ON schedules(next_at) WHERE next_at IS NOT NULL;
 CREATE INDEX IF NOT EXISTS schedules_deleted ON schedules(is_deleted);
-CREATE INDEX IF NOT EXISTS schedules_pet ON schedules(pet_id) WHERE pet_id IS NOT NULL;
+CREATE INDEX IF NOT EXISTS schedules_companion ON schedules(companion_id) WHERE companion_id IS NOT NULL;
 CREATE TABLE IF NOT EXISTS work_runs (
   id TEXT PRIMARY KEY,
   workspace_id TEXT REFERENCES workspaces(id),
-  pet_id TEXT REFERENCES pets(pet_id) ON DELETE CASCADE,
+  companion_id TEXT REFERENCES companions(companion_id) ON DELETE CASCADE,
   trigger_id TEXT,
   schedule_id TEXT REFERENCES schedules(id),
   scheduled_at INTEGER,
@@ -30,14 +30,14 @@ CREATE TABLE IF NOT EXISTS work_runs (
   pending INTEGER NOT NULL,
   created_at INTEGER NOT NULL,
   data TEXT NOT NULL,
-  CHECK (workspace_id IS NOT NULL OR pet_id IS NOT NULL),
+  CHECK (workspace_id IS NOT NULL OR companion_id IS NOT NULL),
   UNIQUE (schedule_id, scheduled_at)
 );
 CREATE INDEX IF NOT EXISTS work_runs_pending ON work_runs(created_at, id) WHERE pending = 1;
 CREATE INDEX IF NOT EXISTS work_runs_sched_ws_created ON work_runs(schedule_id, workspace_id, created_at DESC, id DESC);
-CREATE INDEX IF NOT EXISTS work_runs_sched_ws_pet_created ON work_runs(schedule_id, workspace_id, pet_id, created_at DESC, id DESC);
+CREATE INDEX IF NOT EXISTS work_runs_sched_ws_companion_created ON work_runs(schedule_id, workspace_id, companion_id, created_at DESC, id DESC);
 CREATE INDEX IF NOT EXISTS work_runs_workspace ON work_runs(workspace_id);
-CREATE INDEX IF NOT EXISTS work_runs_pet ON work_runs(pet_id) WHERE pet_id IS NOT NULL;
+CREATE INDEX IF NOT EXISTS work_runs_companion ON work_runs(companion_id) WHERE companion_id IS NOT NULL;
 CREATE INDEX IF NOT EXISTS work_runs_agent ON work_runs(agent_id);
 CREATE TABLE IF NOT EXISTS follow_up_authorities (
   item_id TEXT PRIMARY KEY REFERENCES items(id) ON DELETE CASCADE,
@@ -105,14 +105,16 @@ export class SchedulingRepo implements SchedulingStore {
 
   saveSchedule(record: ScheduleRecord): void {
     const { schedule } = record;
-    const petId = schedule.petId ?? (schedule.target.kind === "pet_trigger" ? schedule.target.petId : null);
-    const triggerId = schedule.triggerId ?? (schedule.target.kind === "pet_trigger" ? schedule.target.triggerId : null);
+    const companionId =
+      schedule.companionId ?? (schedule.target.kind === "companion_trigger" ? schedule.target.companionId : null);
+    const triggerId =
+      schedule.triggerId ?? (schedule.target.kind === "companion_trigger" ? schedule.target.triggerId : null);
     this.db
       .stmt<[string, string | null, string | null, string | null, number | null, number, string]>(
-        `INSERT INTO schedules (id, workspace_id, pet_id, trigger_id, next_at, is_deleted, data) VALUES (?, ?, ?, ?, ?, ?, ?)
+        `INSERT INTO schedules (id, workspace_id, companion_id, trigger_id, next_at, is_deleted, data) VALUES (?, ?, ?, ?, ?, ?, ?)
        ON CONFLICT(id) DO UPDATE SET
          workspace_id = excluded.workspace_id,
-         pet_id = excluded.pet_id,
+         companion_id = excluded.companion_id,
          trigger_id = excluded.trigger_id,
          next_at = excluded.next_at,
          is_deleted = excluded.is_deleted,
@@ -121,7 +123,7 @@ export class SchedulingRepo implements SchedulingStore {
       .run(
         schedule.id,
         schedule.workspaceId,
-        petId,
+        companionId,
         triggerId,
         schedule.nextAt,
         Number(schedule.deletedAt !== null),
@@ -155,7 +157,7 @@ export class SchedulingRepo implements SchedulingStore {
       .stmt<[], Row>(
         `SELECT data FROM (
          SELECT data, created_at, id, pending,
-           row_number() OVER (PARTITION BY schedule_id, workspace_id, pet_id ORDER BY created_at DESC, id DESC) AS pos
+           row_number() OVER (PARTITION BY schedule_id, workspace_id, companion_id ORDER BY created_at DESC, id DESC) AS pos
          FROM work_runs
        ) WHERE pos <= 50 OR pending = 1 ORDER BY created_at DESC, id`,
       )
@@ -186,7 +188,7 @@ export class SchedulingRepo implements SchedulingStore {
           string,
         ]
       >(
-        `INSERT INTO work_runs (id, workspace_id, pet_id, trigger_id, schedule_id, scheduled_at, agent_id, turn_id, pending, created_at, data)
+        `INSERT INTO work_runs (id, workspace_id, companion_id, trigger_id, schedule_id, scheduled_at, agent_id, turn_id, pending, created_at, data)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
        ON CONFLICT(id) DO UPDATE SET agent_id = excluded.agent_id, turn_id = excluded.turn_id,
          pending = excluded.pending, data = excluded.data`,
@@ -194,7 +196,7 @@ export class SchedulingRepo implements SchedulingStore {
       .run(
         run.id,
         run.workspaceId,
-        run.petId ?? null,
+        run.companionId ?? null,
         run.triggerId ?? null,
         run.scheduleId,
         run.scheduledAt,

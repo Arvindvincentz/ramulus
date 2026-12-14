@@ -160,13 +160,13 @@ it("shows structured locked inspector bar with interactive DOM stepper & unlock,
   const onUnlock = vi.fn();
   const locked = {
     tagName: "button",
-    id: "create-pet",
-    classes: ["pet-list-add-btn"],
-    selector: "button.pet-list-add-btn",
+    id: "create-companion",
+    classes: ["companion-list-add-btn"],
+    selector: "button.companion-list-add-btn",
     role: "button",
     ariaLabel: "",
-    text: "New Pet",
-    outerHtml: '<button class="pet-list-add-btn">New Pet</button>',
+    text: "New Companion",
+    outerHtml: '<button class="companion-list-add-btn">New Companion</button>',
     rect: { x: 10, y: 20, width: 200, height: 36 },
     styles: {
       fontFamily: "",
@@ -179,8 +179,8 @@ it("shows structured locked inspector bar with interactive DOM stepper & unlock,
       borderRadius: "",
     },
     ancestors: [
-      { selector: "button.pet-list-add-btn", tagName: "button" },
-      { selector: "div.pet-list", tagName: "div" },
+      { selector: "button.companion-list-add-btn", tagName: "button" },
+      { selector: "div.companion-list", tagName: "div" },
     ],
     depth: 0,
   };
@@ -226,7 +226,7 @@ it("shows structured locked inspector bar with interactive DOM stepper & unlock,
     </I18nProvider>,
   );
   expect(screen.getByRole("status").textContent).toContain("Copied");
-  expect(container.querySelector(".wbb-dock-locked-sel")?.textContent).toBe("button.pet-list-add-btn");
+  expect(container.querySelector(".wbb-dock-locked-sel")?.textContent).toBe("button.companion-list-add-btn");
   const parentBtn = screen.getByRole("button", { name: "Select parent element" }) as HTMLButtonElement;
   const childBtn = screen.getByRole("button", { name: "Select child element" }) as HTMLButtonElement;
   expect(parentBtn.disabled).toBe(false);

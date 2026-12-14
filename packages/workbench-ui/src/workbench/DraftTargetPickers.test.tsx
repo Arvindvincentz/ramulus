@@ -109,13 +109,13 @@ const SAMPLE_WORKSPACES: Workspace[] = [
     createdAt: 1,
   },
   {
-    id: "ws-pet",
+    id: "ws-companion",
     projectId: "proj-personal",
     hostId: "host-local",
-    name: "Pet",
-    path: "/Users/dev/Ramulus/Pet",
+    name: "Companion",
+    path: "/Users/dev/Ramulus/Companion",
     branch: null,
-    role: "pet",
+    role: "companion",
     primary: false,
     worktree: false,
     archived: false,
@@ -265,7 +265,7 @@ function Harness({
 describe("DraftTargetPickers pure helpers", () => {
   it("orders system spaces first and pairs child worktrees beneath their primary repo", () => {
     const orderedPersonal = orderProjectWorkspaces(SAMPLE_WORKSPACES.filter((w) => w.projectId === "proj-personal"));
-    expect(orderedPersonal.map((x) => x.workspace.id)).toEqual(["ws-home", "ws-pet"]);
+    expect(orderedPersonal.map((x) => x.workspace.id)).toEqual(["ws-home", "ws-companion"]);
 
     const orderedRamulus = orderProjectWorkspaces(SAMPLE_WORKSPACES.filter((w) => w.projectId === "proj-ramulus"));
     expect(orderedRamulus.map((x) => [x.workspace.id, x.isWorktreeChild])).toEqual([
@@ -309,7 +309,7 @@ describe("DraftTargetPickers pure helpers", () => {
       query: "",
     });
     expect(summaries.map((s) => s.project.id)).toEqual(["proj-personal", "proj-ramulus", "proj-empty"]);
-    expect(summaries[0]?.previewLine).toBe("Personal Space · Pet");
+    expect(summaries[0]?.previewLine).toBe("Personal Space · Companion");
     expect(summaries[1]?.remoteHostNames).toEqual(["UserLAnd ARM64"]);
     expect(summaries[2]?.activeCount).toBe(0);
     expect(summaries[2]?.availableWorkspace).toBeNull();
@@ -340,13 +340,13 @@ describe("DraftTargetBar & Tier-4 Target Pickers", () => {
       expect(group.querySelector(".eav")).not.toBeNull();
     }
 
-    // Workspace rows render WorkspaceAvatar icons (including Pet BrandMark & worktree corner pip)
+    // Workspace rows render WorkspaceAvatar icons (including Companion BrandMark & worktree corner pip)
     const rows = pop.querySelectorAll(".tpk-row");
     expect(rows.length).toBe(6);
     for (const row of rows) {
       expect(row.querySelector(".tpk-tile .eav")).not.toBeNull();
     }
-    expect(pop.querySelector('[data-ws-id="ws-pet"] .eav.is-brand')).not.toBeNull();
+    expect(pop.querySelector('[data-ws-id="ws-companion"] .eav.is-brand')).not.toBeNull();
     expect(pop.querySelector('[data-ws-id="ws-ramulus-wt"] .eav.has-wt-pip')).not.toBeNull();
     expect(pop.querySelector('[data-ws-id="ws-ramulus-wt"]')?.classList.contains("is-wt-child")).toBe(true);
 

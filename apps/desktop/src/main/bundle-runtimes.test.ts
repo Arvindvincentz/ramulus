@@ -384,9 +384,9 @@ describe("stageBuiltinsCatalog", () => {
     expect(skills).toHaveLength(15);
     expect(skills).toContain("ramulus-browser");
     expect(skills).toContain("ramulus-history");
-    expect(skills).toContain("ramulus-pet-main");
-    expect(skills).toContain("ramulus-pet-worker");
-    expect(skills).toContain("ramulus-pet-delegate");
+    expect(skills).toContain("ramulus-companion-main");
+    expect(skills).toContain("ramulus-companion-worker");
+    expect(skills).toContain("ramulus-companion-delegate");
     for (const s of skills) expect(existsSync(join(stagedDir, "skills", s, "SKILL.md"))).toBe(true);
 
     const profiles = listDirs("profiles");

@@ -73,14 +73,14 @@ export interface DraftTargetBarProps {
 
 /**
  * Orders a project's non-archived workspaces cleanly:
- * system spaces (`home`, `pet`) first, then primary repositories paired immediately with their child
+ * system spaces (`home`, `companion`) first, then primary repositories paired immediately with their child
  * Git worktrees (marked `isWorktreeChild`), then any remaining standalone workspaces.
  */
 export function orderProjectWorkspaces(projectWorkspaces: readonly Workspace[]): OrderedWorkspaceItem[] {
   const active = projectWorkspaces.filter((w) => !w.archived);
   if (active.length === 0) return [];
 
-  const systemRank = (w: Workspace) => (w.role === "home" ? 0 : w.role === "pet" ? 1 : 2);
+  const systemRank = (w: Workspace) => (w.role === "home" ? 0 : w.role === "companion" ? 1 : 2);
   const sorted = [...active].sort((a, b) => {
     const sr = systemRank(a) - systemRank(b);
     if (sr !== 0) return sr;
@@ -537,7 +537,9 @@ function WorkspacePickerPopover({
                         ) : w.worktree ? (
                           <span className="tpk-pill">{t("ws.worktree")}</span>
                         ) : null}
-                        {w.role === "pet" ? <span className="tpk-pill is-accent">{t("ws.petSpace")}</span> : null}
+                        {w.role === "companion" ? (
+                          <span className="tpk-pill is-accent">{t("ws.companionSpace")}</span>
+                        ) : null}
                         {showHost && hostName ? (
                           <span className={`tpk-pill is-host${hostOffline ? " is-warn" : ""}`}>
                             <Icon name={remote ? "server" : "home"} cls="xs" />

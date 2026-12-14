@@ -45,12 +45,12 @@ export interface PermChipProps {
   onPick: (m: PermissionMode) => void;
   onSaveWorkspaceDefault?: (() => void) | undefined;
   onForgetWorkspaceMemory?: (() => void) | undefined;
-  /** Optional reset action for surfaces that can inherit a Host/global default (e.g. Pet). */
+  /** Optional reset action for surfaces that can inherit a Host/global default (e.g. Companion). */
   onResetToDefault?: (() => void) | undefined;
   resetToDefaultLabel?: string | undefined;
 }
 
-/** Shared 4-card 2×2 radio selector (`read-only` / `ask` / `auto` / `full`) reused across Settings › Permissions & Pet Settings. */
+/** Shared 4-card 2×2 radio selector (`read-only` / `ask` / `auto` / `full`) reused across Settings › Permissions & Companion Settings. */
 export function PermissionModeCards({
   value,
   label,

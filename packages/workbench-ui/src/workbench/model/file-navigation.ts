@@ -1,6 +1,12 @@
 // Shared cross-workspace & cross-worktree file navigation helper used across Markdown streams,
-// DocumentPreview, Thread tool calls/diffs, OrchestrationCards, Pet, Design, History & Spec.
-import { hostFsLocation, isPetFsWorkspaceId, isSafeRamulusHref, type Workspace, workspaceIdScope } from "@ramulus/core";
+// DocumentPreview, Thread tool calls/diffs, OrchestrationCards, Companion, Design, History & Spec.
+import {
+  hostFsLocation,
+  isCompanionFsWorkspaceId,
+  isSafeRamulusHref,
+  type Workspace,
+  workspaceIdScope,
+} from "@ramulus/core";
 import { formatUserError } from "../../errors.ts";
 import { runCommand } from "../../host.tsx";
 import { openRamulusUri } from "../../model/ramulus-navigation.ts";
@@ -76,7 +82,8 @@ export function openWorkspaceFile(api: ShellApi, opts: OpenWorkspaceFileOptions)
     return;
   }
   api.openTab(key, {
-    dest: isPetFsWorkspaceId(opts.workspaceId) || api.ui.getState().dest === "pet" ? "pet" : "workbench",
+    dest:
+      isCompanionFsWorkspaceId(opts.workspaceId) || api.ui.getState().dest === "companion" ? "companion" : "workbench",
     ...(opts.split
       ? { split: opts.split }
       : { beside: opts.beside !== undefined ? opts.beside : opts.paneId ? { paneId: opts.paneId } : true }),

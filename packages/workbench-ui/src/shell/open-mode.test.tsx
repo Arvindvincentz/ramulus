@@ -67,7 +67,7 @@ function makeTestApi(initialWs = "ws-1", initialTabs: string[] = ["agent:a1"]) {
   const dests: Record<DestDef["id"], DestDef> = {
     workbench: wb,
     computer: singleDest("computer"),
-    pet: singleDest("pet"),
+    companion: singleDest("companion"),
     history: singleDest("history"),
     plans: plansDest,
     spec: singleDest("spec"),

@@ -196,7 +196,7 @@ export function defaultEnabledNamespaces(): Record<CloudSyncNamespace, boolean> 
     preferences: true,
     library: true,
     host_aliases: true,
-    pet_personas: true,
+    companion_personas: true,
     prompt_templates: true,
     workspace_blueprints: true,
   };
@@ -574,21 +574,21 @@ export function extractPortableLibraryRecord(entry: Record<string, unknown>): Re
 }
 
 /**
- * Extracts only portable Pet identity & visual customization (SOUL / Look Studio) — never conversation history.
+ * Extracts only portable Companion identity & visual customization (SOUL / Look Studio) — never conversation history.
  */
-export function extractPortablePetPersona(pet: Record<string, unknown>): Record<string, unknown> | null {
-  const rawPetId = typeof pet.id === "string" && pet.id.trim() ? pet.id.trim() : null;
-  if (!rawPetId) return null;
-  const id = parseCloudSyncEntityId(rawPetId).rawId.trim();
+export function extractPortableCompanionPersona(companion: Record<string, unknown>): Record<string, unknown> | null {
+  const rawCompanionId = typeof companion.id === "string" && companion.id.trim() ? companion.id.trim() : null;
+  if (!rawCompanionId) return null;
+  const id = parseCloudSyncEntityId(rawCompanionId).rawId.trim();
   if (!id) return null;
   return sanitizeObjectDeep({
     id,
-    name: pet.name ?? "Pet",
-    soul: pet.soul ?? undefined,
-    look: pet.look ?? undefined,
-    persona: pet.persona ?? undefined,
-    voice: pet.voice ?? undefined,
-    updatedAt: typeof pet.updatedAt === "number" ? pet.updatedAt : 0,
+    name: companion.name ?? "Companion",
+    soul: companion.soul ?? undefined,
+    look: companion.look ?? undefined,
+    persona: companion.persona ?? undefined,
+    voice: companion.voice ?? undefined,
+    updatedAt: typeof companion.updatedAt === "number" ? companion.updatedAt : 0,
   }) as Record<string, unknown>;
 }
 

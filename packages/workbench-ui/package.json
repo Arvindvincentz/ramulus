@@ -34,7 +34,7 @@
     "@ramulus/core": "workspace:*",
     "@ramulus/host-service": "workspace:*",
     "@ramulus/i18n": "workspace:*",
-    "@ramulus/pet": "workspace:*",
+    "@ramulus/companion": "workspace:*",
     "@tanstack/react-virtual": "catalog:",
     "@tiptap/core": "catalog:",
     "@tiptap/pm": "catalog:",

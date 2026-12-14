@@ -229,7 +229,7 @@ describe("runtime-sessions projection helpers", () => {
       workspaceId: "ws-1",
       ownerKind: "agent",
       agentId: "ag-1",
-      name: "accept-pet-ux",
+      name: "accept-companion-ux",
       state: "ready",
       createdAt: 1_000,
       updatedAt: 1_000,

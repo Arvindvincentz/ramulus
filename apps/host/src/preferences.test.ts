@@ -197,7 +197,7 @@ describe("Host user preferences sync & Library revisions API", () => {
           });
         expect((await applyPreset()).status).toBe(200);
         expect(host.repo.permissionSettings().prefs.defaultMode).toBe("auto");
-        expect(host.repo.petDefaults()?.permissionMode).toBe("auto");
+        expect(host.repo.companionDefaults()?.permissionMode).toBe("auto");
         expect((await applyPreset()).status).toBe(409);
 
         const sync = await app.request(Routes.preferences, {

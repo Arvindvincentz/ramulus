@@ -241,7 +241,7 @@ describe("Session split-drag performance, webview shielding, cross-pane preserva
     const dests: Record<DestDef["id"], DestDef> = {
       workbench: wbDest,
       computer: singleDest("computer"),
-      pet: singleDest("pet"),
+      companion: singleDest("companion"),
       history: singleDest("history"),
       plans: singleDest("plans"),
       spec: singleDest("spec"),
@@ -483,7 +483,7 @@ describe("Session split-drag performance, webview shielding, cross-pane preserva
       dests: {
         workbench: { id: "workbench", label: "rail.workbench", icon: "panels", Crumb: () => null, Single: () => null },
         computer: { id: "computer", label: "rail.workbench", icon: "panels", Crumb: () => null, Single: () => null },
-        pet: { id: "pet", label: "rail.workbench", icon: "panels", Crumb: () => null, Single: () => null },
+        companion: { id: "companion", label: "rail.workbench", icon: "panels", Crumb: () => null, Single: () => null },
         history: { id: "history", label: "rail.workbench", icon: "panels", Crumb: () => null, Single: () => null },
         plans: { id: "plans", label: "rail.workbench", icon: "panels", Crumb: () => null, Single: () => null },
         spec: { id: "spec", label: "rail.workbench", icon: "panels", Crumb: () => null, Single: () => null },
@@ -730,7 +730,7 @@ describe("Session split-drag performance, webview shielding, cross-pane preserva
     const dests: Record<DestDef["id"], DestDef> = {
       workbench: dest,
       computer: singleDest("computer"),
-      pet: singleDest("pet"),
+      companion: singleDest("companion"),
       history: singleDest("history"),
       plans: singleDest("plans"),
       spec: singleDest("spec"),

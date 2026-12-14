@@ -1,4 +1,4 @@
-// In-chat Composio Connect Link authorization card for both Pet Talk and Workbench Agent threads.
+// In-chat Composio Connect Link authorization card for both Companion Talk and Workbench Agent threads.
 // Detects `https://connect.composio.dev/link/...` URLs inside assistant text and renders a tactile
 // Ramulus authorization card with 1-click browser open, phone link copy, and "Done · Continue".
 import "../styles/connectors.css";

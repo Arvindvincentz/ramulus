@@ -27,7 +27,7 @@ Please include:
 
 We treat breaches of the following documented boundaries as security vulnerabilities:
 
-- **Host authorization boundaries:** Local operator (`Ramulus-Host`), paired browser sessions & step-up elevation, scoped `DeviceGrant` tokens, `Ramulus-Agent` / `PetTokenPrincipal` redlines, and `read-only` enforcement.
+- **Host authorization boundaries:** Local operator (`Ramulus-Host`), paired browser sessions & step-up elevation, scoped `DeviceGrant` tokens, `Ramulus-Agent` / `CompanionTokenPrincipal` redlines, and `read-only` enforcement.
 - **Workspace & filesystem containment:** Path traversal outside authorized workspace roots or unintended writes to user homes/repositories when opt-in Native Sync is disabled.
 - **Credential & secret isolation:** `SecretVault` encryption, OS Keychain storage, and secret redaction across logs, outputs, history search, and redacted push payloads.
 - **Transport & Relay E2EE:** Noise end-to-end encryption in `@ramulus/relay-transport`, Host Ed25519 identity pinning, and webhook ingress isolation.

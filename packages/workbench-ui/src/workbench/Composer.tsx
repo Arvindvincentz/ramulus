@@ -186,7 +186,7 @@ export interface ComposerProps {
   /** Optional Agent ID when editing an existing conversation (enables live-reactive ContextRing popover). */
   agentId?: string;
   workspaceId: string;
-  /** Surface context for permission defaults & memory (`workbench` by default; `pet` stays Host-owned). */
+  /** Surface context for permission defaults & memory (`workbench` by default; `companion` stays Host-owned). */
   permissionSurface?: PermissionSurface;
   /** Conversation: the Agent's executor is fixed (null unlocks executor selection, e.g. draft or switchable conversation). */
   fixedExecutor: string | null;
@@ -1948,7 +1948,7 @@ export const Composer = memo(function Composer(p: ComposerProps) {
       const err = outcome.error;
       setConfigureError(err);
       if (!err) {
-        if (c.executor && !p.fixedExecutor && permSurface !== "pet") {
+        if (c.executor && !p.fixedExecutor && permSurface !== "companion") {
           updateComposerMemory((prev) =>
             recordExecutorChoice(prev, {
               executorId: c.executor,
@@ -1956,7 +1956,7 @@ export const Composer = memo(function Composer(p: ComposerProps) {
             }),
           );
         }
-        if (touchedModelOrTier && (c.executor ?? execId) && permSurface !== "pet") {
+        if (touchedModelOrTier && (c.executor ?? execId) && permSurface !== "companion") {
           updateComposerMemory((prev) =>
             recordModelChoice(prev, {
               executorId: c.executor ?? execId,
@@ -1970,7 +1970,7 @@ export const Composer = memo(function Composer(p: ComposerProps) {
         }
       }
       if (!err && c.perm) {
-        if (permSurface !== "pet") {
+        if (permSurface !== "companion") {
           void updatePermissionPrefs((prev) =>
             recordPermissionChoice(prev, {
               mode: c.perm as PermissionMode,
@@ -2001,7 +2001,7 @@ export const Composer = memo(function Composer(p: ComposerProps) {
         ...(c.perm !== undefined ? { perm: c.perm } : {}),
         fast: nextFast,
       });
-      if (permSurface !== "pet") {
+      if (permSurface !== "companion") {
         if (touchedModelOrTier && (c.executor ?? execId)) {
           updateComposerMemory((prev) =>
             recordModelChoice(prev, {
@@ -2982,7 +2982,7 @@ export const Composer = memo(function Composer(p: ComposerProps) {
                 isConversation={Boolean(p.current && p.onConfigure)}
                 pendingApprovals={p.pendingApprovals ?? 0}
                 busy={permBusy}
-                showMemoryActions={permSurface !== "pet"}
+                showMemoryActions={permSurface !== "companion"}
                 confirmFull={confirmFullAccessIfNeeded}
                 onPick={(m) => void configure({ perm: m }, { notifyPerm: Boolean(p.onConfigure) })}
                 onSaveWorkspaceDefault={async () => {
@@ -3060,9 +3060,9 @@ export const Composer = memo(function Composer(p: ComposerProps) {
                 fixedReason={p.fixedExecutorReason}
                 resumableExecutors={p.resumableExecutors}
                 revertExecutor={p.revertExecutor}
-                pinnedDefaultExecutor={permSurface !== "pet" ? composerMemory.defaultExecutor : undefined}
+                pinnedDefaultExecutor={permSurface !== "companion" ? composerMemory.defaultExecutor : undefined}
                 onPinDefaultExecutor={
-                  !p.fixedExecutor && !p.onSwitchExecutor && permSurface !== "pet"
+                  !p.fixedExecutor && !p.onSwitchExecutor && permSurface !== "companion"
                     ? (nextExecId) => {
                         updateComposerMemory((prev) => pinDefaultExecutor(prev, nextExecId));
                         if (nextExecId) {
@@ -3114,7 +3114,7 @@ export const Composer = memo(function Composer(p: ComposerProps) {
                     fast: preferred.fast,
                     executorTouched: true,
                   });
-                  if (permSurface !== "pet") {
+                  if (permSurface !== "companion") {
                     updateComposerMemory((prev) =>
                       recordExecutorChoice(prev, {
                         executorId: e.id,
@@ -3135,7 +3135,7 @@ export const Composer = memo(function Composer(p: ComposerProps) {
                 effort={model.effort}
                 fast={fastActive}
                 resolveTierForModel={
-                  permSurface !== "pet"
+                  permSurface !== "companion"
                     ? (nextModelOpt, curModelId, curEffort, curFast) =>
                         resolveModelSwitchTier({
                           prefs: ui.getState().prefs.composer,
@@ -3149,10 +3149,10 @@ export const Composer = memo(function Composer(p: ComposerProps) {
                     : undefined
                 }
                 pinnedDefault={
-                  permSurface !== "pet" && rawExec ? (composerMemory.executorDefaults[rawExec] ?? null) : null
+                  permSurface !== "companion" && rawExec ? (composerMemory.executorDefaults[rawExec] ?? null) : null
                 }
                 onPinDefault={
-                  permSurface !== "pet" && exec
+                  permSurface !== "companion" && exec
                     ? (sel) => {
                         updateComposerMemory((prev) =>
                           pinExecutorModelDefault(prev, {
@@ -3169,7 +3169,7 @@ export const Composer = memo(function Composer(p: ComposerProps) {
                     : undefined
                 }
                 onClearPinnedDefault={
-                  permSurface !== "pet" && exec
+                  permSurface !== "companion" && exec
                     ? () => {
                         updateComposerMemory((prev) => clearExecutorModelDefault(prev, exec.id));
                         api.overlays.toast(t("model.clearedPinnedToast", { exec: exec.name }), { kind: "ok" });

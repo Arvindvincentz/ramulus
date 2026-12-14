@@ -70,8 +70,8 @@ describe("formatUserError & classifyUserError", () => {
     const domain = new HostRequestError(400, "not_empty", "项目中还有工作区，先把它们移走或归档");
     expect(formatUserError(domain, zh)).toBe("项目中还有工作区，先把它们移走或归档");
 
-    const petNote = new HostRequestError(400, "invalid_path", "笔记名称无效，请避免路径分隔符或特殊字符");
-    expect(formatUserError(petNote, zh)).toBe("笔记名称无效，请避免路径分隔符或特殊字符");
+    const companionNote = new HostRequestError(400, "invalid_path", "笔记名称无效，请避免路径分隔符或特殊字符");
+    expect(formatUserError(companionNote, zh)).toBe("笔记名称无效，请避免路径分隔符或特殊字符");
   });
 
   it("detects missing managed runtimes from ENOENT and shell command-not-found messages", () => {

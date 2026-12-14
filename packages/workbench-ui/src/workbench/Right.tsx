@@ -1179,7 +1179,7 @@ export const FilesPanel = memo(function FilesPanel({
           ...(onSendToChat
             ? [
                 {
-                  label: t("pet.talk"),
+                  label: t("companion.talk"),
                   icon: "comment" as const,
                   disabled: archived,
                   run: () => onSendToChat(entry),
@@ -2601,7 +2601,7 @@ const AgentStructure = memo(function AgentStructure({
                   executor={s.executor}
                   executorName={label.execName(s.executor)}
                   nativeId={s.nativeId}
-                  tag={s.resumable === false ? undefined : t("pet.session.resumable")}
+                  tag={s.resumable === false ? undefined : t("companion.session.resumable")}
                   tagTone="accent"
                   openHint={t("right.sessionOpenHint")}
                   onOpen={() => {

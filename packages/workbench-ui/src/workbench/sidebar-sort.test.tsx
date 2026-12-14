@@ -409,7 +409,7 @@ describe("WorkbenchSidebarBody default sort & calm recent-activity refresh", () 
     });
     const bOld = makeBrowserSession({
       id: "br-old",
-      name: "accept-pet-ux",
+      name: "accept-companion-ux",
       ownerKind: "agent",
       agentId: null,
       createdAt: 1_000,

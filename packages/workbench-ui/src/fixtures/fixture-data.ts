@@ -9,12 +9,26 @@ import {
   type AgentSoftwareStatus,
   type Assignment,
   type BrowserSession,
+  type CompanionCapabilityStatus,
+  type CompanionDelegation,
+  type CompanionInstanceConfig,
+  type CompanionMatter,
+  type CompanionMemoryRun,
+  type CompanionMemoryTopicFile,
+  type CompanionNotificationDelivery,
+  type CompanionNotificationRule,
+  type CompanionPublicMessage,
+  type CompanionSummary,
+  type CompanionTriggerRule,
+  type CompanionTriggerRun,
+  type CompanionTurn,
+  type CompanionWorkerSession,
   type ComputerSession,
   type ComputerSettings,
   type ComputerTarget,
   type CrossAgentQuestion,
-  createDefaultHostPetDefaults,
-  createDefaultPetInstanceConfig,
+  createDefaultCompanionInstanceConfig,
+  createDefaultHostCompanionDefaults,
   DEFAULT_COMPUTER_SETTINGS,
   type DiscoveredLocalService,
   type ExecutorBinding,
@@ -23,8 +37,8 @@ import {
   type HistoryHasFlag,
   type Host,
   type HostCapacitySnapshot,
+  type HostCompanionDefaults,
   type HostCredential,
-  type HostPetDefaults,
   type Item,
   type LibraryEntry,
   type LibrarySettings,
@@ -33,21 +47,6 @@ import {
   type NotificationRecord,
   type PeerHostSummary,
   type PermissionOption,
-  type PetCapabilityStatus,
-  type PetCompactionProposal,
-  type PetDelegation,
-  type PetInstanceConfig,
-  type PetMarketPack,
-  type PetMatter,
-  type PetMemoryEntry,
-  type PetNotificationDelivery,
-  type PetNotificationRule,
-  type PetPublicMessage,
-  type PetSummary,
-  type PetTriggerRule,
-  type PetTriggerRun,
-  type PetTurn,
-  type PetWorkerSession,
   type Project,
   type Schedule,
   type SkillPackage,
@@ -123,29 +122,28 @@ export interface FixtureState {
   computerSessions: ComputerSession[];
   computerSettings: ComputerSettings;
   builtinSkills: SkillPackage[];
-  petDefaults: HostPetDefaults;
-  pets: PetInstanceConfig[];
-  primaryPetId: string | null;
-  petMessages: Record<string, PetPublicMessage[]>;
-  petTurns: Record<string, PetTurn[]>;
-  petWorkers: Record<string, PetWorkerSession[]>;
-  petDelegations: Record<string, PetDelegation[]>;
-  petMatters: Record<string, PetMatter[]>;
-  petMemory: Record<string, PetMemoryEntry[]>;
-  petCompactions: Record<string, PetCompactionProposal[]>;
-  petTriggers: Record<string, PetTriggerRule[]>;
-  petTriggerRuns: Record<string, PetTriggerRun[]>;
-  petNotificationRules: Record<string, PetNotificationRule[]>;
-  petNotificationDeliveries: Record<string, PetNotificationDelivery[]>;
-  petFiles: Record<string, FixtureFile[]>;
-  petCapabilities: Record<string, PetCapabilityStatus>;
-  petMarketPacks: PetMarketPack[];
-  remotePets: Array<{
+  companionDefaults: HostCompanionDefaults;
+  companions: CompanionInstanceConfig[];
+  primaryCompanionId: string | null;
+  companionMessages: Record<string, CompanionPublicMessage[]>;
+  companionTurns: Record<string, CompanionTurn[]>;
+  companionWorkers: Record<string, CompanionWorkerSession[]>;
+  companionDelegations: Record<string, CompanionDelegation[]>;
+  companionMatters: Record<string, CompanionMatter[]>;
+  companionMemory: Record<string, { files: CompanionMemoryTopicFile[]; contents: Record<string, string> }>;
+  companionMemoryRuns: Record<string, CompanionMemoryRun[]>;
+  companionTriggers: Record<string, CompanionTriggerRule[]>;
+  companionTriggerRuns: Record<string, CompanionTriggerRun[]>;
+  companionNotificationRules: Record<string, CompanionNotificationRule[]>;
+  companionNotificationDeliveries: Record<string, CompanionNotificationDelivery[]>;
+  companionFiles: Record<string, FixtureFile[]>;
+  companionCapabilities: Record<string, CompanionCapabilityStatus>;
+  remoteCompanions: Array<{
     hostName: string;
     route: "peer_direct" | "client_relay";
     eligible: boolean;
     ineligibleReason: string | null;
-    summary: PetSummary;
+    summary: CompanionSummary;
   }>;
   schedules: Schedule[];
   runs: WorkRun[];
@@ -3292,41 +3290,41 @@ function fixtureBuiltinSkills(): SkillPackage[] {
     },
     {
       kind: "skill",
-      name: "ramulus-pet-main",
+      name: "ramulus-companion-main",
       source: "builtin",
       version: "2.0.0",
       digest: digest("7a28d4f16c020011"),
       description:
-        "Main Pet session discipline: dual-plane publish, progress/answer, Workers, Matters, and Delegation.",
-      domain: "pet",
+        "Main Companion session discipline: dual-plane publish, progress/answer, Workers, Matters, and Delegation.",
+      domain: "companion",
       entryMarkdown:
-        "# Ramulus Pet Main\n\nWrite to the public stream strictly via `ramulus pet publish` and spawn Workers or Delegations for long work.",
+        "# Ramulus Companion Main\n\nWrite to the public stream strictly via `ramulus companion publish` and spawn Workers or Delegations for long work.",
       references: {},
       readOnly: true,
     },
     {
       kind: "skill",
-      name: "ramulus-pet-worker",
+      name: "ramulus-companion-worker",
       source: "builtin",
       version: "2.0.0",
       digest: digest("7a28d4f16c020012"),
-      description: "Pet background Worker execution inside isolated scratch directories.",
-      domain: "pet",
+      description: "Companion background Worker execution inside isolated scratch directories.",
+      domain: "companion",
       entryMarkdown:
-        "# Ramulus Pet Worker\n\nWork inside your assigned scratch directory and report results via `ramulus pet worker report`.",
+        "# Ramulus Companion Worker\n\nWork inside your assigned scratch directory and report results via `ramulus companion worker report`.",
       references: {},
       readOnly: true,
     },
     {
       kind: "skill",
-      name: "ramulus-pet-delegate",
+      name: "ramulus-companion-delegate",
       source: "builtin",
       version: "2.0.0",
       digest: digest("7a28d4f16c020013"),
-      description: "Cross-Pet delegation task execution and structured report delivery.",
-      domain: "pet",
+      description: "Cross-Companion delegation task execution and structured report delivery.",
+      domain: "companion",
       entryMarkdown:
-        "# Ramulus Pet Delegate\n\nExecute delegated tasks inside your delegation workspace and submit final output via `ramulus pet delegate report`.",
+        "# Ramulus Companion Delegate\n\nExecute delegated tasks inside your delegation workspace and submit final output via `ramulus companion delegate report`.",
       references: {},
       readOnly: true,
     },
@@ -3675,21 +3673,22 @@ export function createFixtureState(now: number = Date.now()): FixtureState {
   const files: Record<string, FixtureFile[]> = {};
   for (const w of wm.workspaces)
     files[w.id] = w.id === "w-main" || w.id === "w-renderer" ? defaultFiles(w.name) : minimalFiles(w.name);
-  const petDefaults = createDefaultHostPetDefaults("local", now - 20 * MIN);
-  const primaryPet = createDefaultPetInstanceConfig({
-    petId: "pet-ramulus",
+  const companionDefaults = createDefaultHostCompanionDefaults("local", now - 20 * MIN);
+  const primaryCompanion = createDefaultCompanionInstanceConfig({
+    companionId: "companion-ramulus",
     hostId: "local",
     dataEpoch: "epoch-fixture",
-    workspacePath: "~/.ramulus/pets/ramulus",
+    workspacePath: "~/.ramulus/companions/ramulus",
     slug: "ramulus",
     isPrimary: true,
     pinned: true,
     configured: true,
     now: now - 20 * MIN,
   });
-  primaryPet.nativeSessionState = "live";
-  primaryPet.workspaceRevision = "rev-9a3f2b1c";
-  primaryPet.workspaceGrants = [
+  primaryCompanion.nativeSessionState = "live";
+  primaryCompanion.runtimeRevision = "rev-9a3f2b1c";
+  primaryCompanion.memoryRevision = "mem-3c1a8e02";
+  primaryCompanion.workspaceGrants = [
     {
       scopeKind: "workspace",
       scopeId: "w-main",
@@ -3705,10 +3704,10 @@ export function createFixtureState(now: number = Date.now()): FixtureState {
       grantedBy: "local-operator",
     },
   ];
-  primaryPet.libraryBindings = [{ entryId: "lib-skill-1", mode: "enable", pinnedRevision: null }];
+  primaryCompanion.libraryBindings = [{ entryId: "lib-skill-1", mode: "enable", pinnedRevision: null }];
 
-  const owlPet = createDefaultPetInstanceConfig({
-    petId: "pet-owl",
+  const owlCompanion = createDefaultCompanionInstanceConfig({
+    companionId: "companion-owl",
     hostId: "local",
     dataEpoch: "epoch-fixture",
     workspacePath: "~/Notes/OwlReviewer",
@@ -3718,7 +3717,7 @@ export function createFixtureState(now: number = Date.now()): FixtureState {
     isCustomDirectory: true,
     now: now - 60 * MIN,
   });
-  owlPet.appearance = {
+  owlCompanion.appearance = {
     speciesId: "owl",
     colorwayId: "pinecone",
     accessoryId: "glasses",
@@ -3726,26 +3725,27 @@ export function createFixtureState(now: number = Date.now()): FixtureState {
     customImage: null,
     customImageKind: null,
   };
-  owlPet.persona = {
+  owlCompanion.persona = {
     name: "Owl · 代码审阅",
     tone: "冷静严谨的架构与文档审阅搭档",
     greeting: "我是 Owl，专注 Diff 审计、Spec 对齐与风险排查。",
     rules: ["只读审阅为主，修改代码前必须先给出补丁摘要", "保持中英文文档双向同步"],
   };
-  owlPet.mainExec = { mode: "override", executor: "claude", model: "claude-sonnet-4-5", effort: "high" };
-  owlPet.workspaceRevision = "rev-4d8e1a22";
+  owlCompanion.mainExec = { mode: "override", executor: "claude", model: "claude-sonnet-4-5", effort: "high" };
+  owlCompanion.runtimeRevision = "rev-4d8e1a22";
+  owlCompanion.memoryRevision = "mem-4d8e1a22";
 
-  const otterPet = createDefaultPetInstanceConfig({
-    petId: "pet-otter",
+  const otterCompanion = createDefaultCompanionInstanceConfig({
+    companionId: "companion-otter",
     hostId: "local",
     dataEpoch: "epoch-fixture",
-    workspacePath: "~/.ramulus/pets/otter-duty",
+    workspacePath: "~/.ramulus/companions/otter-duty",
     slug: "otter-duty",
     isPrimary: false,
     configured: true,
     now: now - 90 * MIN,
   });
-  otterPet.appearance = {
+  otterCompanion.appearance = {
     speciesId: "otter",
     colorwayId: "river",
     accessoryId: "headphones",
@@ -3753,17 +3753,18 @@ export function createFixtureState(now: number = Date.now()): FixtureState {
     customImage: null,
     customImageKind: null,
   };
-  otterPet.persona = {
+  otterCompanion.persona = {
     name: "Otter · 值守官",
     tone: "敏锐的值守响应伙伴，擅长 CI 与 Webhook 告警分诊",
     greeting: "值守通道已就绪，收到告警会第一时间归纳重点。",
     rules: ["外部 Webhook 默认使用只读分诊权限", "安静时段仅高优告警打断"],
   };
-  otterPet.paceOverride = "urgent";
-  otterPet.nativeSessionState = "live";
-  otterPet.workspaceRevision = "rev-7b11c009";
+  otterCompanion.paceOverride = "urgent";
+  otterCompanion.nativeSessionState = "live";
+  otterCompanion.runtimeRevision = "rev-7b11c009";
+  otterCompanion.memoryRevision = "mem-7b11c009";
 
-  const petData = fixturePetEcosystem(now, primaryPet, owlPet, otterPet);
+  const companionData = fixtureCompanionEcosystem(now, primaryCompanion, owlCompanion, otterCompanion);
   const orch = fixtureOrchestration(now);
   const vDisplayTarget: ComputerTarget = {
     id: "display:901",
@@ -4006,10 +4007,10 @@ export function createFixtureState(now: number = Date.now()): FixtureState {
     browserSessions,
     computerSessions,
     computerSettings: structuredClone(DEFAULT_COMPUTER_SETTINGS),
-    petDefaults,
-    pets: [primaryPet, owlPet, otterPet],
-    primaryPetId: primaryPet.petId,
-    ...petData,
+    companionDefaults,
+    companions: [primaryCompanion, owlCompanion, otterCompanion],
+    primaryCompanionId: primaryCompanion.companionId,
+    ...companionData,
     notifications: [
       {
         id: "ntf-fx-1",
@@ -4020,7 +4021,7 @@ export function createFixtureState(now: number = Date.now()): FixtureState {
         hostId: "local",
         workspaceId: "w-main",
         agentId: "a-review",
-        petId: null,
+        companionId: null,
         scheduleId: null,
         runId: null,
         deepLink: "ramulus://agent/local/a-review",
@@ -4039,7 +4040,7 @@ export function createFixtureState(now: number = Date.now()): FixtureState {
         hostId: "local",
         workspaceId: "w-main",
         agentId: "a-cite",
-        petId: null,
+        companionId: null,
         scheduleId: null,
         runId: null,
         deepLink: "ramulus://agent/local/a-cite",
@@ -4051,18 +4052,18 @@ export function createFixtureState(now: number = Date.now()): FixtureState {
       },
       {
         id: "ntf-fx-3",
-        kind: "pet.message",
+        kind: "companion.message",
         priority: "normal",
         title: "Ramulus 伙伴 · 晨间巡检完成",
         body: "已汇总主工作区变更并定位 Tablet E2E 延迟原因，附上跳转引用。",
         hostId: "local",
         workspaceId: null,
         agentId: null,
-        petId: primaryPet.petId,
+        companionId: primaryCompanion.companionId,
         scheduleId: null,
         runId: null,
-        deepLink: `ramulus://pet/local/${primaryPet.petId}`,
-        groupKey: `pet:${primaryPet.petId}`,
+        deepLink: `ramulus://companion/local/${primaryCompanion.companionId}`,
+        groupKey: `companion:${primaryCompanion.companionId}`,
         createdAt: now - 16 * MIN,
         updatedAt: now - 16 * MIN,
         readAt: null,
@@ -4077,7 +4078,7 @@ export function createFixtureState(now: number = Date.now()): FixtureState {
         hostId: "local",
         workspaceId: "w-main",
         agentId: "a-theme",
-        petId: null,
+        companionId: null,
         scheduleId: null,
         runId: null,
         deepLink: "ramulus://agent/local/a-theme",
@@ -4096,7 +4097,7 @@ export function createFixtureState(now: number = Date.now()): FixtureState {
         hostId: "local",
         workspaceId: null,
         agentId: null,
-        petId: null,
+        companionId: null,
         scheduleId: "sched-nightly",
         runId: null,
         deepLink: "ramulus://plans/sched-nightly",
@@ -4114,42 +4115,41 @@ export function createFixtureState(now: number = Date.now()): FixtureState {
   };
 }
 
-function fixturePetEcosystem(
+function fixtureCompanionEcosystem(
   now: number,
-  primaryPet: PetInstanceConfig,
-  owlPet: PetInstanceConfig,
-  otterPet: PetInstanceConfig,
+  primaryCompanion: CompanionInstanceConfig,
+  owlCompanion: CompanionInstanceConfig,
+  otterCompanion: CompanionInstanceConfig,
 ): Pick<
   FixtureState,
-  | "petMessages"
-  | "petTurns"
-  | "petWorkers"
-  | "petDelegations"
-  | "petMatters"
-  | "petMemory"
-  | "petCompactions"
-  | "petTriggers"
-  | "petTriggerRuns"
-  | "petNotificationRules"
-  | "petNotificationDeliveries"
-  | "petFiles"
-  | "petCapabilities"
-  | "petMarketPacks"
-  | "remotePets"
+  | "companionMessages"
+  | "companionTurns"
+  | "companionWorkers"
+  | "companionDelegations"
+  | "companionMatters"
+  | "companionMemory"
+  | "companionMemoryRuns"
+  | "companionTriggers"
+  | "companionTriggerRuns"
+  | "companionNotificationRules"
+  | "companionNotificationDeliveries"
+  | "companionFiles"
+  | "companionCapabilities"
+  | "remoteCompanions"
   | "schedules"
   | "runs"
 > {
-  const ramId = primaryPet.petId;
-  const owlId = owlPet.petId;
-  const otterId = otterPet.petId;
+  const ramId = primaryCompanion.companionId;
+  const owlId = owlCompanion.companionId;
+  const otterId = otterCompanion.companionId;
   const sha = "a".repeat(64);
 
-  const petMessages: Record<string, PetPublicMessage[]> = {
+  const companionMessages: Record<string, CompanionPublicMessage[]> = {
     [ramId]: [
       {
         messageId: "pm-ram-1",
         seq: 1,
-        petId: ramId,
+        companionId: ramId,
         hostId: "local",
         turnId: "pt-ram-1",
         role: "user",
@@ -4170,10 +4170,10 @@ function fixturePetEcosystem(
       {
         messageId: "pm-ram-2",
         seq: 2,
-        petId: ramId,
+        companionId: ramId,
         hostId: "local",
         turnId: "pt-ram-1",
-        role: "pet",
+        role: "companion",
         intent: "progress",
         mood: "focused",
         text: "正在读取 `w-main` 变更并启动 Worker 排查 Tablet E2E 日志…",
@@ -4191,10 +4191,10 @@ function fixturePetEcosystem(
       {
         messageId: "pm-ram-3",
         seq: 3,
-        petId: ramId,
+        companionId: ramId,
         hostId: "local",
         turnId: "pt-ram-1",
-        role: "pet",
+        role: "companion",
         intent: "progress",
         mood: "focused",
         text: "Worker `e2e-log-triage` 已定位超时点，正在汇总 Owl 委派审阅意见。",
@@ -4212,13 +4212,13 @@ function fixturePetEcosystem(
       {
         messageId: "pm-ram-4",
         seq: 4,
-        petId: ramId,
+        companionId: ramId,
         hostId: "local",
         turnId: "pt-ram-1",
-        role: "pet",
+        role: "companion",
         intent: "answer",
         mood: "happy",
-        text: "已完成主工作区巡检：\n\n1. `w-main` 有 2 个已暂存 Wiki 文件与 5 个未暂存 UI 文件。\n2. Tablet ARM64 的 `pet_stream` 测试因为虚拟列表首次高度估算延迟了 180ms，已建议改用 `(hostId, petId, viewportBucket)` 高度缓存。\n3. 已附上最新的布局结构示意与相关跳转引用。",
+        text: "已完成主工作区巡检：\n\n1. `w-main` 有 2 个已暂存 Wiki 文件与 5 个未暂存 UI 文件。\n2. Tablet ARM64 的 `companion_stream` 测试因为虚拟列表首次高度估算延迟了 180ms，已建议改用 `(hostId, companionId, viewportBucket)` 高度缓存。\n3. 已附上最新的布局结构示意与相关跳转引用。",
         sourceKind: "chat",
         sourceLabel: null,
         matterId: "mat-release",
@@ -4229,27 +4229,27 @@ function fixturePetEcosystem(
           { kind: "agent", hostId: "local", agentId: "a-wiki", workspaceId: "w-main", title: "Wiki 同步 Agent" },
           { kind: "file", workspaceId: "w-main", path: "DESIGN.md", line: 15 },
           { kind: "diff", workspaceId: "w-main", path: "packages/client/src/projections.ts" },
-          { kind: "coordination", coordinationId: "coord-pet-release" },
-          { kind: "spec", sourceId: "ks-ramulus", relPath: "architecture/pet-v2.md" },
+          { kind: "coordination", coordinationId: "coord-companion-release" },
+          { kind: "spec", sourceId: "ks-ramulus", relPath: "architecture/companion-v2.md" },
           {
             kind: "delegation",
             delegationId: "del-ram-studio",
-            targetPetName: "Studio Architect",
+            targetCompanionName: "Studio Architect",
             targetHostId: "mac-studio",
           },
         ],
         artifacts: [
           {
             artifactId: "art-ram-summary-svg",
-            petId: ramId,
+            companionId: ramId,
             turnId: "pt-ram-1",
             messageId: "pm-ram-4",
-            name: "pet-v2-topology.svg",
+            name: "companion-v2-topology.svg",
             mime: "image/svg+xml",
             sizeBytes: 1420,
             sha256: sha,
-            sourceRelPath: "outputs/pet-v2-topology.svg",
-            immutableRelPath: "artifacts/art-ram-summary-svg/pet-v2-topology.svg",
+            sourceRelPath: "outputs/companion-v2-topology.svg",
+            immutableRelPath: "artifacts/art-ram-summary-svg/companion-v2-topology.svg",
             width: 640,
             height: 320,
             lqip: null,
@@ -4269,13 +4269,13 @@ function fixturePetEcosystem(
       {
         messageId: "pm-ram-5",
         seq: 5,
-        petId: ramId,
+        companionId: ramId,
         hostId: "local",
         turnId: "pt-ram-2",
-        role: "pet",
+        role: "companion",
         intent: "question",
         mood: "curious",
-        text: "检测到 `w-renderer` 当前仅授权只读观察。是否授权我临时写入 `pet-market.css` 断点修复，还是仅生成补丁由你审阅？",
+        text: "检测到 `w-renderer` 当前仅授权只读观察。是否授权我临时写入 `companion-panel.css` 断点修复，还是仅生成补丁由你审阅？",
         sourceKind: "chat",
         sourceLabel: null,
         matterId: "mat-tablet",
@@ -4301,10 +4301,10 @@ function fixturePetEcosystem(
       {
         messageId: "pm-ram-6",
         seq: 6,
-        petId: ramId,
+        companionId: ramId,
         hostId: "local",
         turnId: "pt-ram-3",
-        role: "pet",
+        role: "companion",
         intent: "digest",
         mood: "calm",
         text: "每日晨报：昨日共处理 3 次触发规则，其中 1 次在安静时段自动合并为摘要；`Mac Studio LAN` 远端延迟 12ms，一切正常。",
@@ -4330,10 +4330,10 @@ function fixturePetEcosystem(
       {
         messageId: "pm-owl-1",
         seq: 1,
-        petId: owlId,
+        companionId: owlId,
         hostId: "local",
         turnId: "pt-owl-1",
-        role: "pet",
+        role: "companion",
         intent: "answer",
         mood: "focused",
         text: "已接管来自 Ramulus 的文档审阅委派。`docs/en` 与 `docs/zh-CN` 仅差 1 节未翻译，正在等待确认是否同步更新。",
@@ -4359,13 +4359,13 @@ function fixturePetEcosystem(
       {
         messageId: "pm-otter-1",
         seq: 1,
-        petId: otterId,
+        companionId: otterId,
         hostId: "local",
         turnId: "pt-otter-1",
-        role: "pet",
+        role: "companion",
         intent: "alert",
         mood: "alert",
-        text: "GitHub Webhook 收到 PR #412 `ui/pet-v2` 测试完成通知，已自动合并 3 条重复检查事件，状态全部通过。",
+        text: "GitHub Webhook 收到 PR #412 `ui/companion-v2` 测试完成通知，已自动合并 3 条重复检查事件，状态全部通过。",
         sourceKind: "trigger",
         sourceLabel: "GitHub PR Webhook",
         matterId: null,
@@ -4386,11 +4386,11 @@ function fixturePetEcosystem(
     ],
   };
 
-  const petTurns: Record<string, PetTurn[]> = {
+  const companionTurns: Record<string, CompanionTurn[]> = {
     [ramId]: [
       {
         turnId: "pt-ram-1",
-        petId: ramId,
+        companionId: ramId,
         priority: "P0",
         sourceKind: "chat",
         triggerId: null,
@@ -4404,7 +4404,7 @@ function fixturePetEcosystem(
         model: "gpt-5-codex",
         nativeSessionId: "sess-ram-1",
         sessionResetReason: null,
-        workspaceRevision: "rev-9a3f2b1c",
+        runtimeRevision: "rev-9a3f2b1c",
         inputPreview: "帮我巡检一下今天的主工作区变更，顺便查一下为什么 Tablet E2E 昨晚报了超时。",
         traceRelPath: "traces/pt-ram-1.jsonl",
         toolCount: 6,
@@ -4415,7 +4415,7 @@ function fixturePetEcosystem(
       },
       {
         turnId: "pt-ram-2",
-        petId: ramId,
+        companionId: ramId,
         priority: "P1",
         sourceKind: "chat",
         triggerId: null,
@@ -4429,7 +4429,7 @@ function fixturePetEcosystem(
         model: "gpt-5-codex",
         nativeSessionId: "sess-ram-1",
         sessionResetReason: null,
-        workspaceRevision: "rev-9a3f2b1c",
+        runtimeRevision: "rev-9a3f2b1c",
         inputPreview: "检查 w-renderer 写入授权状态",
         traceRelPath: "traces/pt-ram-2.jsonl",
         toolCount: 1,
@@ -4440,7 +4440,7 @@ function fixturePetEcosystem(
       },
       {
         turnId: "pt-ram-4",
-        petId: ramId,
+        companionId: ramId,
         priority: "P4",
         sourceKind: "ramulus_event",
         triggerId: "trig-failure-watch",
@@ -4454,7 +4454,7 @@ function fixturePetEcosystem(
         model: "gpt-5-codex",
         nativeSessionId: "sess-ram-1",
         sessionResetReason: null,
-        workspaceRevision: "rev-9a3f2b1c",
+        runtimeRevision: "rev-9a3f2b1c",
         inputPreview: "[trigger] agent-failure-watch",
         traceRelPath: "traces/pt-ram-4.jsonl",
         toolCount: 1,
@@ -4465,7 +4465,7 @@ function fixturePetEcosystem(
       },
       {
         turnId: "pt-ram-5",
-        petId: ramId,
+        companionId: ramId,
         priority: "P0",
         sourceKind: "cli",
         triggerId: null,
@@ -4479,7 +4479,7 @@ function fixturePetEcosystem(
         model: "gpt-5-codex",
         nativeSessionId: "sess-ram-1",
         sessionResetReason: null,
-        workspaceRevision: "rev-9a3f2b1c",
+        runtimeRevision: "rev-9a3f2b1c",
         inputPreview: "快速探测本地端口",
         traceRelPath: "traces/pt-ram-5.jsonl",
         toolCount: 2,
@@ -4493,14 +4493,14 @@ function fixturePetEcosystem(
     [otterId]: [],
   };
 
-  const petWorkers: Record<string, PetWorkerSession[]> = {
+  const companionWorkers: Record<string, CompanionWorkerSession[]> = {
     [ramId]: [
       {
         workerId: "wrk-e2e-triage",
-        petId: ramId,
+        companionId: ramId,
         taskId: "task-release-1",
         matterId: "mat-release",
-        coordinationId: "coord-pet-release",
+        coordinationId: "coord-companion-release",
         title: "E2E 日志分诊",
         brief: "分析 Tablet ARM64 E2E 超时日志并输出瓶颈段落",
         scratchRelDir: "scratch/task-release-1/wrk-e2e-triage/",
@@ -4516,10 +4516,10 @@ function fixturePetEcosystem(
       },
       {
         workerId: "wrk-diff-digest",
-        petId: ramId,
+        companionId: ramId,
         taskId: "task-release-1",
         matterId: "mat-release",
-        coordinationId: "coord-pet-release",
+        coordinationId: "coord-companion-release",
         title: "工作区 Diff 归纳",
         brief: "整理 w-main 已暂存与未暂存文件摘要",
         scratchRelDir: "scratch/task-release-1/wrk-diff-digest/",
@@ -4537,7 +4537,7 @@ function fixturePetEcosystem(
     [owlId]: [
       {
         workerId: "wrk-owl-spec",
-        petId: owlId,
+        companionId: owlId,
         taskId: "task-owl-1",
         matterId: null,
         coordinationId: null,
@@ -4558,13 +4558,13 @@ function fixturePetEcosystem(
     [otterId]: [],
   };
 
-  const petDelegations: Record<string, PetDelegation[]> = {
+  const companionDelegations: Record<string, CompanionDelegation[]> = {
     [ramId]: [
       {
         delegationId: "del-ram-owl",
-        coordinationId: "coord-pet-release",
-        fromPet: { hostId: "local", dataEpoch: "epoch-fixture", petId: ramId },
-        toPet: { hostId: "local", dataEpoch: "epoch-fixture", petId: owlId },
+        coordinationId: "coord-companion-release",
+        fromCompanion: { hostId: "local", dataEpoch: "epoch-fixture", companionId: ramId },
+        toCompanion: { hostId: "local", dataEpoch: "epoch-fixture", companionId: owlId },
         transportMode: "local",
         title: "审阅发布前中英文文档对齐",
         brief: "请确认 docs/en 与 docs/zh-CN 是否存在遗漏条目。",
@@ -4583,9 +4583,9 @@ function fixturePetEcosystem(
       },
       {
         delegationId: "del-ram-studio",
-        coordinationId: "coord-pet-release",
-        fromPet: { hostId: "local", dataEpoch: "epoch-fixture", petId: ramId },
-        toPet: { hostId: "mac-studio", dataEpoch: "epoch-studio", petId: "pet-studio-arch" },
+        coordinationId: "coord-companion-release",
+        fromCompanion: { hostId: "local", dataEpoch: "epoch-fixture", companionId: ramId },
+        toCompanion: { hostId: "mac-studio", dataEpoch: "epoch-studio", companionId: "companion-studio-arch" },
         transportMode: "peer_direct",
         title: "Mac Studio 1000+ 消息虚拟滚动压测",
         brief: "在 Mac Studio LAN 上跑一轮千条消息滚动与内存驻留验证。",
@@ -4615,15 +4615,15 @@ function fixturePetEcosystem(
     [otterId]: [],
   };
 
-  const petMatters: Record<string, PetMatter[]> = {
+  const companionMatters: Record<string, CompanionMatter[]> = {
     [ramId]: [
       {
         matterId: "mat-release",
-        petId: ramId,
+        companionId: ramId,
         slug: "release-readiness",
         title: "v2.0 发布巡检与视觉验收",
         status: "active",
-        coordinationId: "coord-pet-release",
+        coordinationId: "coord-companion-release",
         linkedWorkerIds: ["wrk-e2e-triage", "wrk-diff-digest"],
         linkedAgentRefs: [{ hostId: "local", agentId: "a-wiki" }],
         linkedDelegationIds: ["del-ram-owl", "del-ram-studio"],
@@ -4633,7 +4633,7 @@ function fixturePetEcosystem(
       },
       {
         matterId: "mat-tablet",
-        petId: ramId,
+        companionId: ramId,
         slug: "tablet-e2e-timeout",
         title: "Tablet ARM64 E2E 超时排查",
         status: "blocked",
@@ -4647,7 +4647,7 @@ function fixturePetEcosystem(
       },
       {
         matterId: "mat-docs",
-        petId: ramId,
+        companionId: ramId,
         slug: "bilingual-docs-sync",
         title: "中英文文档同步校对",
         status: "resolved",
@@ -4664,150 +4664,168 @@ function fixturePetEcosystem(
     [otterId]: [],
   };
 
-  const petMemory: Record<string, PetMemoryEntry[]> = {
-    [ramId]: [
-      {
-        id: "mem_9a3c",
-        tier: "hot",
-        filePath: "MEMORY.md",
-        topic: "日程习惯",
-        text: "每天上午 09:00 汇总待办事项，安静时段 23:00–08:00 仅保留紧急突破通知。",
-        importance: "critical",
-        confidence: "user_confirmed",
-        createdDate: "2026-12-01",
-        usedDate: "2026-12-04",
-        hits: 14,
-        expiresDate: null,
-        pinned: true,
+  const ramHotMd = [
+    "# Memory",
+    "",
+    "## 核心偏好",
+    "- 每天上午 09:00 汇总待办事项，安静时段 23:00–08:00 仅保留紧急突破通知。",
+    "- 回复直接给结论，中文为主，保留精确英文术语。",
+    "",
+    "## 主题索引",
+    "- [release-policy](memory/release-policy.md) — 发布窗口与周五合并规范（发版 / release / CI）",
+    "- [architecture](memory/architecture.md) — 多 Host 硬件角色与构建边界（Mac Studio / ARM64 / tsrs）",
+    "",
+  ].join("\n");
+  const ramReleaseMd = [
+    "---",
+    "title: 发布窗口约定",
+    "updated: 2026-12-03",
+    "pinned: true",
+    "---",
+    "",
+    "- 周五晚间 20:00 后避免触发非必要主分支合并，优先等待 CI 绿灯。",
+    "- 签名版发布必须经过人类在 GitHub Environment 审批。",
+    "",
+  ].join("\n");
+  const ramArchMd = [
+    "---",
+    "title: 多 Host 硬件与构建边界",
+    "updated: 2026-12-04",
+    "---",
+    "",
+    "- Mac Studio 通过 LAN 直连，Linux ARM64 平板通过 Tailscale 连接。",
+    "- 禁止在 ARM64 平板上运行 tsrs，类型检查统一留在本机执行。",
+    "",
+  ].join("\n");
+  const ramArchiveMd = [
+    "# Memory Archive (2026-11)",
+    "",
+    "## 临时排查",
+    "_source: `memory/port-debug.md` · expired: 2026-11-30 · reason: expired_",
+    "",
+    "- 11 月临时调试端口 4399 的日志记录已归档。",
+    "",
+  ].join("\n");
+
+  const companionMemory: FixtureState["companionMemory"] = {
+    [ramId]: {
+      files: [
+        {
+          relPath: "MEMORY.md",
+          tier: "hot",
+          topic: "core",
+          title: "Memory",
+          summary: "每天上午 09:00 汇总待办事项，安静时段 23:00–08:00 仅保留紧急突破通知。",
+          sizeBytes: new TextEncoder().encode(ramHotMd).byteLength,
+          updated: "2026-12-04",
+          pinned: false,
+          expires: null,
+          accessCount: 14,
+          lastAccessedAt: now - 5 * MIN,
+          secretWarning: null,
+        },
+        {
+          relPath: "memory/release-policy.md",
+          tier: "warm",
+          topic: "release-policy",
+          title: "发布窗口约定",
+          summary: "周五晚间 20:00 后避免触发非必要主分支合并，优先等待 CI 绿灯。",
+          sizeBytes: new TextEncoder().encode(ramReleaseMd).byteLength,
+          updated: "2026-12-03",
+          pinned: true,
+          expires: null,
+          accessCount: 9,
+          lastAccessedAt: now - 18 * MIN,
+          secretWarning: null,
+        },
+        {
+          relPath: "memory/architecture.md",
+          tier: "warm",
+          topic: "architecture",
+          title: "多 Host 硬件与构建边界",
+          summary: "Mac Studio 通过 LAN 直连，Linux ARM64 平板通过 Tailscale 连接。",
+          sizeBytes: new TextEncoder().encode(ramArchMd).byteLength,
+          updated: "2026-12-04",
+          pinned: false,
+          expires: null,
+          accessCount: 5,
+          lastAccessedAt: now - 45 * MIN,
+          secretWarning: null,
+        },
+        {
+          relPath: "memory/.archive/2026-11.md",
+          tier: "archive",
+          topic: "2026-11",
+          title: "Memory Archive (2026-11)",
+          summary: "11 月临时调试端口 4399 的日志记录已归档。",
+          sizeBytes: new TextEncoder().encode(ramArchiveMd).byteLength,
+          updated: "2026-11-30",
+          pinned: false,
+          expires: null,
+          accessCount: 0,
+          lastAccessedAt: null,
+          secretWarning: null,
+        },
+      ],
+      contents: {
+        "MEMORY.md": ramHotMd,
+        "memory/release-policy.md": ramReleaseMd,
+        "memory/architecture.md": ramArchMd,
+        "memory/.archive/2026-11.md": ramArchiveMd,
       },
-      {
-        id: "mem_4f12",
-        tier: "hot",
-        filePath: "MEMORY.md",
-        topic: "架构约定",
-        text: "Mac Studio 通过 LAN 直连，Linux ARM64 平板通过 Tailscale 连接；禁止在平板上运行 tsrs。",
-        importance: "high",
-        confidence: "user_confirmed",
-        createdDate: "2026-12-02",
-        usedDate: "2026-12-04",
-        hits: 9,
-        expiresDate: null,
-        pinned: true,
-      },
-      {
-        id: "mem_7c01",
-        tier: "warm",
-        filePath: "memory/schedule.md",
-        topic: "发布窗口",
-        text: "周五晚间 20:00 后避免触发非必要主分支合并，优先等待 CI 绿灯。",
-        importance: "normal",
-        confidence: "observed",
-        createdDate: "2026-11-28",
-        usedDate: "2026-12-03",
-        hits: 3,
-        expiresDate: null,
-        pinned: false,
-      },
-      {
-        id: "mem_2b88",
-        tier: "warm",
-        filePath: "memory/architecture.md",
-        topic: "设计系统",
-        text: "Marketplace 卡片遵循外圆角 22px + 内距 10px + 内瓦片 12px 的同心圆角规范。",
-        importance: "high",
-        confidence: "user_confirmed",
-        createdDate: "2026-12-03",
-        usedDate: "2026-12-04",
-        hits: 5,
-        expiresDate: null,
-        pinned: false,
-      },
-      {
-        id: "mem_arch1",
-        tier: "archive",
-        filePath: "memory/.archive/2026-11.md",
-        topic: "临时排查",
-        text: "11 月临时调试端口 4399 的日志记录已归档。",
-        importance: "ephemeral",
-        confidence: "observed",
-        createdDate: "2026-11-15",
-        usedDate: "2026-11-16",
-        hits: 0,
-        expiresDate: "2026-11-30",
-        pinned: false,
-      },
-    ],
-    [owlId]: [],
-    [otterId]: [],
+    },
+    [owlId]: { files: [], contents: {} },
+    [otterId]: { files: [], contents: {} },
   };
 
-  const petCompactions: Record<string, PetCompactionProposal[]> = {
+  const companionMemoryRuns: Record<string, CompanionMemoryRun[]> = {
     [ramId]: [
       {
-        proposalId: "cmp-ram-1",
-        petId: ramId,
-        createdAt: now - 30 * MIN,
-        status: "pending",
-        snapshotId: "snap-cmp-1",
-        deterministicArchivedIds: ["mem_arch1"],
-        mergedCount: 2,
+        runId: "mrun-ram-silent-1",
+        companionId: ramId,
+        kind: "silent_extract",
+        status: "applied",
+        summary: "已静默整理近期对话并更新 memory/architecture.md 与 MEMORY.md 索引",
+        changedFiles: ["memory/architecture.md", "MEMORY.md"],
+        archivedFiles: ["memory/port-debug.md"],
+        snapshotId: "snap-mrun-1",
+        conflicts: [],
+        createdAt: now - 25 * MIN,
+      },
+      {
+        runId: "mrun-ram-conflict-1",
+        companionId: ramId,
+        kind: "write",
+        status: "needs_confirmation",
+        summary: "检测到与已置顶发布规则存在明显冲突，需确认后再覆盖",
+        changedFiles: [],
+        archivedFiles: [],
+        snapshotId: null,
         conflicts: [
           {
-            conflictId: "cnf-1",
-            existing: {
-              id: "mem_7c01",
-              tier: "warm",
-              filePath: "memory/schedule.md",
-              topic: "发布窗口",
-              text: "周五晚间 20:00 后避免触发非必要主分支合并，优先等待 CI 绿灯。",
-              importance: "normal",
-              confidence: "observed",
-              createdDate: "2026-11-28",
-              usedDate: "2026-12-03",
-              hits: 3,
-              expiresDate: null,
-              pinned: false,
-            },
-            incoming: {
-              id: "mem_9f20",
-              tier: "warm",
-              filePath: "memory/schedule.md",
-              topic: "发布窗口",
-              text: "周五全天冻结主分支直接合并，需由 Owl 审阅后方可放行。",
-              importance: "high",
-              confidence: "inferred",
-              createdDate: "2026-12-04",
-              usedDate: "2026-12-04",
-              hits: 1,
-              expiresDate: null,
-              pinned: false,
-            },
-            reason: "同一主题「发布窗口」对周五合并冻结时间存在差异",
+            conflictId: "mcnf-1",
+            kind: "contradiction",
+            relPath: "memory/release-policy.md",
+            title: "发布窗口规则存在冲突 (memory/release-policy.md)",
+            summary: "现有置顶规则与新写入内容在周五合并策略上直接冲突。",
+            existingSnippet: "- 周五晚间 20:00 后避免触发非必要主分支合并，优先等待 CI 绿灯。",
+            proposedSnippet: "- 周五全天禁止主分支合并，必须由 Owl 审阅后方可放行。",
+            proposedContent: `${ramReleaseMd.trimEnd()}\n- 周五全天禁止主分支合并，必须由 Owl 审阅后方可放行。\n`,
+            status: "pending",
           },
         ],
-        fileDiffs: [
-          {
-            filePath: "MEMORY.md",
-            oldText: "- [日程习惯] 每天上午 09:00 汇总待办事项。\n- [临时排查] 11 月调试端口记录。",
-            newText: "- [日程习惯] 每天上午 09:00 汇总待办事项，安静时段 23:00–08:00 仅保留紧急突破通知。",
-          },
-          {
-            filePath: "memory/schedule.md",
-            oldText: "- [发布窗口] 周五晚间 20:00 后避免触发非必要主分支合并。",
-            newText: "- [发布窗口] 周五晚间 20:00 后避免触发非必要主分支合并，优先等待 CI 绿灯。",
-          },
-        ],
+        createdAt: now - 10 * MIN,
       },
     ],
     [owlId]: [],
     [otterId]: [],
   };
 
-  const petTriggers: Record<string, PetTriggerRule[]> = {
+  const companionTriggers: Record<string, CompanionTriggerRule[]> = {
     [ramId]: [
       {
         triggerId: "trig-morning-brief",
-        petId: ramId,
+        companionId: ramId,
         slug: "morning-brief",
         title: "每日晨报简报",
         enabled: true,
@@ -4815,7 +4833,7 @@ function fixturePetEcosystem(
         healthReason: null,
         source: {
           type: "schedule",
-          scheduleId: "sched-pet-morning",
+          scheduleId: "sched-companion-morning",
           cadence: { kind: "daily", hour: 9, minute: 0 },
           timeZone: "Asia/Shanghai",
           missedPolicy: "skip",
@@ -4836,7 +4854,7 @@ function fixturePetEcosystem(
       },
       {
         triggerId: "trig-failure-watch",
-        petId: ramId,
+        companionId: ramId,
         slug: "agent-failure-watch",
         title: "Agent 异常守望",
         enabled: true,
@@ -4860,7 +4878,7 @@ function fixturePetEcosystem(
       },
       {
         triggerId: "trig-docs-watch",
-        petId: ramId,
+        companionId: ramId,
         slug: "design-doc-watch",
         title: "设计规范文件监听",
         enabled: true,
@@ -4883,7 +4901,7 @@ function fixturePetEcosystem(
       },
       {
         triggerId: "trig-github-webhook",
-        petId: ramId,
+        companionId: ramId,
         slug: "github-pr-webhook",
         title: "GitHub PR 公网 Webhook",
         enabled: true,
@@ -4913,7 +4931,7 @@ function fixturePetEcosystem(
       },
       {
         triggerId: "trig-linear-mcp",
-        petId: ramId,
+        companionId: ramId,
         slug: "linear-mention-sync",
         title: "Linear 提及事件接入",
         enabled: false,
@@ -4939,7 +4957,7 @@ function fixturePetEcosystem(
     [otterId]: [
       {
         triggerId: "trig-otter-ci",
-        petId: otterId,
+        companionId: otterId,
         slug: "otter-ci-webhook",
         title: "CI 流水线值守 Webhook",
         enabled: true,
@@ -4969,12 +4987,12 @@ function fixturePetEcosystem(
     ],
   };
 
-  const petTriggerRuns: Record<string, PetTriggerRun[]> = {
+  const companionTriggerRuns: Record<string, CompanionTriggerRun[]> = {
     [ramId]: [
       {
         runId: "trun-1",
         triggerId: "trig-morning-brief",
-        petId: ramId,
+        companionId: ramId,
         eventId: "sched-20261204-0900",
         outcome: "accepted",
         turnId: "pt-ram-3",
@@ -4986,7 +5004,7 @@ function fixturePetEcosystem(
       {
         runId: "trun-2",
         triggerId: "trig-github-webhook",
-        petId: ramId,
+        companionId: ramId,
         eventId: "gh-deliv-8841",
         outcome: "coalesced",
         turnId: null,
@@ -4998,7 +5016,7 @@ function fixturePetEcosystem(
       {
         runId: "trun-3",
         triggerId: "trig-failure-watch",
-        petId: ramId,
+        companionId: ramId,
         eventId: "evt-turn-441",
         outcome: "quiet_deferred",
         turnId: "pt-ram-4",
@@ -5010,7 +5028,7 @@ function fixturePetEcosystem(
       {
         runId: "trun-4",
         triggerId: "trig-github-webhook",
-        petId: ramId,
+        companionId: ramId,
         eventId: "gh-deliv-8830",
         outcome: "filtered",
         turnId: null,
@@ -5024,11 +5042,11 @@ function fixturePetEcosystem(
     [otterId]: [],
   };
 
-  const petNotificationRules: Record<string, PetNotificationRule[]> = {
+  const companionNotificationRules: Record<string, CompanionNotificationRule[]> = {
     [ramId]: [
       {
         ruleId: "nrule-ram-1",
-        petId: ramId,
+        companionId: ramId,
         mode: "custom",
         desktopLocal: true,
         mobileRedactedPush: true,
@@ -5040,7 +5058,7 @@ function fixturePetEcosystem(
     [owlId]: [
       {
         ruleId: "nrule-owl-1",
-        petId: owlId,
+        companionId: owlId,
         mode: "inherit",
         desktopLocal: true,
         mobileRedactedPush: true,
@@ -5052,7 +5070,7 @@ function fixturePetEcosystem(
     [otterId]: [
       {
         ruleId: "nrule-otter-1",
-        petId: otterId,
+        companionId: otterId,
         mode: "always",
         desktopLocal: true,
         mobileRedactedPush: true,
@@ -5063,11 +5081,11 @@ function fixturePetEcosystem(
     ],
   };
 
-  const petNotificationDeliveries: Record<string, PetNotificationDelivery[]> = {
+  const companionNotificationDeliveries: Record<string, CompanionNotificationDelivery[]> = {
     [ramId]: [
       {
         deliveryId: "ndel-1",
-        petId: ramId,
+        companionId: ramId,
         messageId: "pm-ram-5",
         channel: "mobile_push",
         status: "delivered",
@@ -5076,16 +5094,16 @@ function fixturePetEcosystem(
       },
       {
         deliveryId: "ndel-2",
-        petId: ramId,
+        companionId: ramId,
         messageId: "pm-ram-4",
         channel: "desktop",
         status: "suppressed_active_sse",
-        detail: "Suppressed because Workbench Pet view was active",
+        detail: "Suppressed because Workbench Companion view was active",
         createdAt: now - 15 * MIN,
       },
       {
         deliveryId: "ndel-3",
-        petId: ramId,
+        companionId: ramId,
         messageId: "pm-ram-6",
         channel: "outbound_webhook",
         status: "delivered",
@@ -5097,12 +5115,12 @@ function fixturePetEcosystem(
     [otterId]: [],
   };
 
-  const petFiles: Record<string, FixtureFile[]> = {
+  const companionFiles: Record<string, FixtureFile[]> = {
     [ramId]: [
       {
         path: "AGENTS.md",
         size: 620,
-        text: "# Ramulus Pet Workspace\n\n<!-- RAMULUS PET MANAGED BEGIN -->\n- Always publish public updates via `ramulus pet publish`.\n- Spawn Workers for long-running research.\n<!-- RAMULUS PET MANAGED END -->\n\n## User Custom Section\nKeep morning summaries concise (<= 5 bullets).\n",
+        text: "# Ramulus Companion Workspace\n\n<!-- RAMULUS COMPANION MANAGED BEGIN -->\n- Always publish public updates via `ramulus companion publish`.\n- Spawn Workers for long-running research.\n<!-- RAMULUS COMPANION MANAGED END -->\n\n## User Custom Section\nKeep morning summaries concise (<= 5 bullets).\n",
       },
       {
         path: "SOUL.md",
@@ -5122,7 +5140,7 @@ function fixturePetEcosystem(
       {
         path: "matters/release-readiness/MATTER.md",
         size: 280,
-        text: "# Matter: v2.0 发布巡检与视觉验收\n\n- Coordination: `coord-pet-release`\n- Linked Workers: `wrk-e2e-triage`, `wrk-diff-digest`\n",
+        text: "# Matter: v2.0 发布巡检与视觉验收\n\n- Coordination: `coord-companion-release`\n- Linked Workers: `wrk-e2e-triage`, `wrk-diff-digest`\n",
       },
       {
         path: "triggers/morning-brief.yaml",
@@ -5139,7 +5157,7 @@ function fixturePetEcosystem(
       {
         path: "AGENTS.md",
         size: 220,
-        text: "<!-- RAMULUS PET MANAGED BEGIN -->\nReviewer mode.\n<!-- RAMULUS PET MANAGED END -->\n",
+        text: "<!-- RAMULUS COMPANION MANAGED BEGIN -->\nReviewer mode.\n<!-- RAMULUS COMPANION MANAGED END -->\n",
       },
       { path: "SOUL.md", size: 160, text: "# Soul · Owl\n\nCalm code & spec reviewer.\n" },
     ],
@@ -5147,41 +5165,42 @@ function fixturePetEcosystem(
       {
         path: "AGENTS.md",
         size: 220,
-        text: "<!-- RAMULUS PET MANAGED BEGIN -->\nDuty triage mode.\n<!-- RAMULUS PET MANAGED END -->\n",
+        text: "<!-- RAMULUS COMPANION MANAGED BEGIN -->\nDuty triage mode.\n<!-- RAMULUS COMPANION MANAGED END -->\n",
       },
       { path: "SOUL.md", size: 160, text: "# Soul · Otter\n\nVigilant CI & webhook watcher.\n" },
     ],
   };
 
-  const buildCaps = (pet: PetInstanceConfig): PetCapabilityStatus => ({
-    petId: pet.petId,
-    workspaceRevision: pet.workspaceRevision,
+  const buildCaps = (companion: CompanionInstanceConfig): CompanionCapabilityStatus => ({
+    companionId: companion.companionId,
+    runtimeRevision: companion.runtimeRevision,
+    memoryRevision: companion.memoryRevision,
     instructionBudget: {
-      usedBytes: pet.petId === ramId ? 27420 : 8420,
+      usedBytes: companion.companionId === ramId ? 27420 : 8420,
       limitBytes: 32768,
-      ratio: pet.petId === ramId ? 0.8368 : 0.257,
-      status: pet.petId === ramId ? "warn_80" : "ok",
+      ratio: companion.companionId === ramId ? 0.8368 : 0.257,
+      status: companion.companionId === ramId ? "warn_80" : "ok",
       breakdown: [
-        { label: "AGENTS.md", bytes: pet.petId === ramId ? 14200 : 4100 },
+        { label: "AGENTS.md", bytes: companion.companionId === ramId ? 14200 : 4100 },
         { label: "SOUL.md", bytes: 1420 },
-        { label: "MEMORY.md", bytes: pet.petId === ramId ? 3800 : 900 },
-        { label: "Library instructions", bytes: pet.petId === ramId ? 8000 : 2000 },
+        { label: "MEMORY.md", bytes: companion.companionId === ramId ? 3800 : 900 },
+        { label: "Library instructions", bytes: companion.companionId === ramId ? 8000 : 2000 },
       ],
     },
     discoveredSkills: [
       {
-        name: "ramulus-pet-main",
+        name: "ramulus-companion-main",
         source: "builtin",
         level: "recently_used",
-        nativePath: ".agents/skills/ramulus-pet-main/SKILL.md",
+        nativePath: ".agents/skills/ramulus-companion-main/SKILL.md",
         conflictReason: null,
-        lastUsedTurnId: pet.petId === ramId ? "pt-ram-1" : null,
+        lastUsedTurnId: companion.companionId === ramId ? "pt-ram-1" : null,
       },
       {
-        name: "ramulus-pet-worker",
+        name: "ramulus-companion-worker",
         source: "builtin",
         level: "native_discovered",
-        nativePath: ".agents/skills/ramulus-pet-worker/SKILL.md",
+        nativePath: ".agents/skills/ramulus-companion-worker/SKILL.md",
         conflictReason: null,
         lastUsedTurnId: null,
       },
@@ -5211,17 +5230,17 @@ function fixturePetEcosystem(
       },
     ],
     effectiveGrants: {
-      permissionMode: pet.permissionMode ?? "ask",
+      permissionMode: companion.permissionMode ?? "ask",
       defaultWorkspacePolicy: "readonly_all",
-      workspaceGrants: pet.workspaceGrants,
-      readOnly: (pet.permissionMode ?? "ask") === "read-only",
+      workspaceGrants: companion.workspaceGrants,
+      readOnly: (companion.permissionMode ?? "ask") === "read-only",
     },
   });
 
-  const petCapabilities: Record<string, PetCapabilityStatus> = {
-    [ramId]: buildCaps(primaryPet),
-    [owlId]: buildCaps(owlPet),
-    [otterId]: buildCaps(otterPet),
+  const companionCapabilities: Record<string, CompanionCapabilityStatus> = {
+    [ramId]: buildCaps(primaryCompanion),
+    [owlId]: buildCaps(owlCompanion),
+    [otterId]: buildCaps(otterCompanion),
   };
 
   const makeApp = (speciesId: string, colorwayId: string, accessoryId = "none") => ({
@@ -5233,401 +5252,14 @@ function fixturePetEcosystem(
     customImageKind: null,
   });
 
-  const petMarketPacks: PetMarketPack[] = [
-    {
-      id: "mkt_conn_composio_hub",
-      category: "connector",
-      slug: "composio",
-      title: "Composio App Connectors",
-      titleZh: "Composio 应用连接器",
-      description:
-        "One-click OAuth hub connecting Gmail, Calendar, Drive, Slack, Notion, Linear, GitHub and 1,000+ apps",
-      descriptionZh: "免填 Key 一键登录，为宠物连接 Gmail、Google 日历、Drive、Slack、Notion 等 1,000+ 常用应用",
-      author: "Composio",
-      version: "1.0.0",
-      tags: ["composio", "connectors", "oauth", "featured"],
-      iconKind: "brand_svg",
-      iconRef: "composio",
-      authKind: "oauth",
-      runtime: "remote",
-      runtimeAvailable: true,
-      installedTarget: "none",
-      hasUpdate: false,
-      payload: {
-        mcpName: "composio",
-        server: {
-          transport: "http",
-          url: "https://connect.composio.dev/mcp",
-          bearerTokenEnv: null,
-          oauth: { mode: "auto" },
-        },
-      },
-    },
-    {
-      id: "mkt_conn_gmail",
-      category: "connector",
-      slug: "composio-gmail",
-      title: "Gmail",
-      titleZh: "Gmail 邮箱",
-      description: "Read, search, draft, and send emails across your Gmail inbox",
-      descriptionZh: "读取、检索、起草并发送 Gmail 邮件，支持每日收件箱摘要",
-      author: "Composio",
-      version: "1.0.0",
-      tags: ["gmail", "google", "email", "connector", "featured"],
-      iconKind: "brand_svg",
-      iconRef: "gmail",
-      authKind: "oauth",
-      composioToolkit: "gmail",
-      runtime: "remote",
-      runtimeAvailable: true,
-      installedTarget: "none",
-      hasUpdate: false,
-      payload: {
-        composioToolkit: "gmail",
-        mcpName: "composio",
-        server: {
-          transport: "http",
-          url: "https://connect.composio.dev/mcp",
-          bearerTokenEnv: null,
-          oauth: { mode: "auto" },
-        },
-      },
-    },
-    {
-      id: "mkt_conn_googlecalendar",
-      category: "connector",
-      slug: "composio-googlecalendar",
-      title: "Google Calendar",
-      titleZh: "Google 日历",
-      description: "Check availability, read events, and schedule calendar reminders",
-      descriptionZh: "查看日程空闲时段、读取会议安排并创建日历提醒",
-      author: "Composio",
-      version: "1.0.0",
-      tags: ["calendar", "google", "schedule", "connector", "featured"],
-      iconKind: "brand_svg",
-      iconRef: "google-calendar",
-      authKind: "oauth",
-      composioToolkit: "googlecalendar",
-      runtime: "remote",
-      runtimeAvailable: true,
-      installedTarget: "none",
-      hasUpdate: false,
-      payload: {
-        composioToolkit: "googlecalendar",
-        mcpName: "composio",
-        server: {
-          transport: "http",
-          url: "https://connect.composio.dev/mcp",
-          bearerTokenEnv: null,
-          oauth: { mode: "auto" },
-        },
-      },
-    },
-    {
-      id: "mkt_tpl_ramulus_daily",
-      category: "petTemplate",
-      slug: "daily-companion",
-      title: "Daily Companion",
-      titleZh: "日常贴心伙伴",
-      description: "Warm daily assistant for reminders, notes, and lightweight workspace checks",
-      descriptionZh: "温和稳重的日常伙伴，擅长提醒、笔记整理与轻量化工作区跟进",
-      author: "Ramulus",
-      version: "1.0.0",
-      tags: ["daily", "companion", "starter"],
-      iconKind: "pet_avatar",
-      iconRef: "ramulus",
-      previewAppearance: makeApp("ramulus", "alabaster", "none"),
-      installedTarget: "none",
-      hasUpdate: false,
-      payload: { appearance: makeApp("ramulus", "alabaster", "none"), paceOverride: "normal" },
-    },
-    {
-      id: "mkt_tpl_owl_researcher",
-      category: "petTemplate",
-      slug: "deep-researcher",
-      title: "Deep Researcher",
-      titleZh: "深度研究搭档",
-      description: "Focused investigator that breaks multi-step questions into Matters and Workers",
-      descriptionZh: "擅长把复杂调研拆分为独立事项与 Worker 并行查证的资深研究伙伴",
-      author: "Ramulus",
-      version: "1.2.0",
-      tags: ["research", "papers", "analysis", "featured"],
-      iconKind: "pet_avatar",
-      iconRef: "owl",
-      previewAppearance: makeApp("owl", "plum", "glasses"),
-      installedTarget: "pet_scoped",
-      hasUpdate: true,
-      payload: { appearance: makeApp("owl", "plum", "glasses"), paceOverride: "normal" },
-    },
-    {
-      id: "mkt_trig_morning_brief",
-      category: "triggerPreset",
-      slug: "morning-brief",
-      title: "Morning Daily Brief",
-      titleZh: "每日晨报简报",
-      description: "Scheduled weekday digest summarizing pending matters and workspace updates",
-      descriptionZh: "每个工作日上午自动汇总待办事项与工作区动态",
-      author: "Ramulus",
-      version: "1.0.0",
-      tags: ["schedule", "digest", "morning"],
-      iconKind: "tile",
-      iconRef: "sunrise",
-      installedTarget: "pet_scoped",
-      hasUpdate: false,
-      payload: {
-        trigger: {
-          slug: "morning-brief",
-          title: "Morning Daily Brief",
-          enabled: true,
-          source: {
-            type: "schedule",
-            scheduleId: null,
-            cadence: { kind: "daily", hour: 9, minute: 0 },
-            timeZone: "UTC",
-            missedPolicy: "skip",
-          },
-          fields: ["scheduledAt", "slug"],
-        },
-      },
-    },
-    {
-      id: "mkt_trig_pr_triage",
-      category: "triggerPreset",
-      slug: "pr-webhook-triage",
-      title: "PR Webhook Triage",
-      titleZh: "PR Webhook 自动分诊",
-      description: "Read-only webhook receiver that extracts PR status fields and suppresses noise",
-      descriptionZh: "只读分诊型 Webhook 规则，白名单抽取字段并防风暴合并",
-      author: "Ramulus",
-      version: "1.0.0",
-      tags: ["webhook", "github", "triage", "featured"],
-      iconKind: "tile",
-      iconRef: "radar",
-      installedTarget: "none",
-      hasUpdate: false,
-      payload: {
-        trigger: {
-          slug: "pr-webhook-triage",
-          title: "PR Webhook Triage",
-          enabled: true,
-          source: {
-            type: "webhook",
-            authKind: "hmac_sha256",
-            secretCredentialId: "cred-webhook-gh",
-            relayPublicHookId: null,
-            offlinePolicy: "relay_buffer",
-          },
-          fields: ["action", "pull_request.number", "pull_request.title"],
-        },
-      },
-    },
-    {
-      id: "mkt_notify_urgent_only",
-      category: "notificationPreset",
-      slug: "urgent-mobile-redacted",
-      title: "Urgent Redacted Mobile Push",
-      titleZh: "紧急脱敏移动端推送",
-      description: "Enable local desktop alerts plus redacted mobile push notifications",
-      descriptionZh: "开启桌面本地通知与严格脱敏的移动端推送提醒",
-      author: "Ramulus",
-      version: "1.0.0",
-      tags: ["notification", "push", "privacy"],
-      iconKind: "tile",
-      iconRef: "bell",
-      installedTarget: "host_shared",
-      hasUpdate: false,
-      payload: { mode: "custom", desktopLocal: true, mobileRedactedPush: true },
-    },
-    {
-      id: "mkt_mcp_github",
-      category: "mcp",
-      slug: "github",
-      title: "GitHub MCP",
-      titleZh: "GitHub MCP",
-      description: "Manage GitHub issues, pull requests, branches, code search, and Actions",
-      descriptionZh: "接入 GitHub PR、Issue、CI 检查与代码检索",
-      author: "MCP Featured",
-      version: "1.0.0",
-      tags: ["github", "git", "pr", "oauth"],
-      iconKind: "brand_svg",
-      iconRef: "github",
-      installedTarget: "none",
-      hasUpdate: false,
-      payload: {
-        name: "github",
-        server: {
-          transport: "http",
-          url: "https://api.githubcopilot.com/mcp/",
-          bearerTokenEnv: null,
-          oauth: { mode: "auto" },
-        },
-      },
-    },
-    {
-      id: "mkt_mcp_notion",
-      category: "mcp",
-      slug: "notion",
-      title: "Notion",
-      titleZh: "Notion",
-      description: "Search, read, and edit Notion pages and databases",
-      descriptionZh: "检索 Notion 文档与数据库，整理周报笔记",
-      author: "MCP Featured",
-      version: "1.0.0",
-      tags: ["notion", "docs", "notes", "oauth"],
-      iconKind: "brand_svg",
-      iconRef: "notion",
-      installedTarget: "none",
-      hasUpdate: false,
-      payload: {
-        name: "notion",
-        server: { transport: "http", url: "https://mcp.notion.com/mcp", bearerTokenEnv: null, oauth: { mode: "auto" } },
-      },
-    },
-    {
-      id: "mkt_mcp_linear",
-      category: "mcp",
-      slug: "linear",
-      title: "Linear",
-      titleZh: "Linear",
-      description: "Manage Linear projects, issues, cycles, and comments",
-      descriptionZh: "同步 Linear 任务、迭代分诊与提及提醒",
-      author: "MCP Featured",
-      version: "1.0.0",
-      tags: ["linear", "issues", "triage", "oauth"],
-      iconKind: "brand_svg",
-      iconRef: "linear",
-      installedTarget: "none",
-      hasUpdate: false,
-      payload: {
-        name: "linear",
-        server: { transport: "http", url: "https://mcp.linear.app/mcp", bearerTokenEnv: null, oauth: { mode: "auto" } },
-      },
-    },
-    {
-      id: "mkt_mcp_google_calendar",
-      category: "mcp",
-      slug: "google-calendar",
-      title: "Google Calendar",
-      titleZh: "Google Calendar",
-      description: "Read calendar events, check availability, and coordinate schedule reminders",
-      descriptionZh: "读取日历日程与空闲时段，联动定时提醒",
-      author: "MCP Featured",
-      version: "1.0.0",
-      tags: ["google", "calendar", "schedule", "oauth"],
-      iconKind: "brand_svg",
-      iconRef: "google-calendar",
-      installedTarget: "none",
-      hasUpdate: false,
-      payload: {
-        name: "google-calendar",
-        server: {
-          transport: "http",
-          url: "https://mcp.googleapis.com/calendar/mcp",
-          bearerTokenEnv: null,
-          oauth: { mode: "auto" },
-        },
-      },
-    },
-    {
-      id: "mkt_mcp_context7",
-      category: "mcp",
-      slug: "context7",
-      title: "Context7 Docs MCP",
-      titleZh: "Context7 文档检索 MCP",
-      description: "Up-to-date library & framework documentation retrieval via MCP",
-      descriptionZh: "实时检索主流框架与 SDK 官方文档的 MCP 服务",
-      author: "MCP Featured",
-      version: "1.1.0",
-      tags: ["mcp", "docs", "featured"],
-      iconKind: "brand_svg",
-      iconRef: "context7",
-      installedTarget: "none",
-      hasUpdate: false,
-      payload: {
-        name: "context7",
-        server: { transport: "stdio", command: "npx", args: ["-y", "@upstash/context7-mcp"], env: [] },
-      },
-    },
-    {
-      id: "mkt_skill_release_checklist",
-      category: "skill",
-      slug: "release-checklist",
-      title: "release-checklist",
-      titleZh: "发布验收清单 Skill",
-      description: "Verify bilingual docs, typecheck, and 3-viewport UI snapshots before tagging a release.",
-      descriptionZh: "发布前自动校验双语文档同步、类型检查与三端视觉截图。",
-      author: "Ramulus",
-      version: "2.0.0",
-      tags: ["skill", "release", "qa", "featured"],
-      iconKind: "tile",
-      iconRef: "sparkles",
-      installedTarget: "pet_scoped",
-      hasUpdate: false,
-      payload: { name: "release-checklist", description: "Release verification checklist" },
-    },
-    {
-      id: "mkt_skill_frontend_design",
-      category: "skill",
-      slug: "frontend-design",
-      title: "frontend-design",
-      titleZh: "高质感前端设计 Skill",
-      description: "Create distinctive, high-craft web interfaces and concentric design systems",
-      descriptionZh: "构建遵循同心圆角与高可读性原则的现代界面系统",
-      author: "anthropics/skills",
-      version: "1.0.0",
-      tags: ["skill", "ui", "design", "featured"],
-      iconKind: "tile",
-      iconRef: "sparkles",
-      installedTarget: "none",
-      hasUpdate: false,
-      payload: { name: "frontend-design", description: "Frontend design craft skill" },
-    },
-    {
-      id: "mkt_skin_capybara_matcha",
-      category: "petSkin",
-      slug: "capybara-matcha",
-      title: "Capybara · Matcha Look",
-      titleZh: "水豚 · 抹茶团子外观",
-      description: "Calm capybara companion in warm matcha tones with optional round glasses",
-      descriptionZh: "温润松弛的抹茶水豚造型，配圆框眼镜更有学者气质",
-      author: "Ramulus Studio",
-      version: "1.0.0",
-      tags: ["skin", "capybara", "matcha"],
-      iconKind: "pet_avatar",
-      iconRef: "capybara",
-      previewAppearance: makeApp("capybara", "matcha", "glasses"),
-      installedTarget: "none",
-      hasUpdate: false,
-      payload: { appearance: makeApp("capybara", "matcha", "glasses") },
-    },
-    {
-      id: "mkt_preview_redpanda_sunset",
-      category: "preview",
-      slug: "redpanda-sunset-preview",
-      title: "Red Panda · Autumn Preview",
-      titleZh: "小熊猫 · 枫糖暮色造型预览",
-      description: "Expressive red panda look preview with studio headphones",
-      descriptionZh: "灵动活泼的小熊猫枫糖造型预览，搭配监听耳机",
-      author: "Ramulus Studio",
-      version: "1.0.0",
-      tags: ["preview", "redpanda", "headphones"],
-      iconKind: "pet_avatar",
-      iconRef: "redpanda",
-      previewAppearance: makeApp("redpanda", "autumn", "headphones"),
-      installedTarget: "none",
-      hasUpdate: false,
-      payload: { appearance: makeApp("redpanda", "autumn", "headphones") },
-    },
-  ];
-
-  const remotePets: FixtureState["remotePets"] = [
+  const remoteCompanions: FixtureState["remoteCompanions"] = [
     {
       hostName: "Mac Studio LAN",
       route: "peer_direct",
       eligible: true,
       ineligibleReason: null,
       summary: {
-        petId: "pet-studio-arch",
+        companionId: "companion-studio-arch",
         hostId: "mac-studio",
         dataEpoch: "epoch-studio",
         slug: "studio-arch",
@@ -5639,17 +5271,18 @@ function fixturePetEcosystem(
         hasNativeSession: false,
         lastReadSeq: 0,
         appearance: makeApp("fox", "amber", "glasses"),
-        workspacePath: "~/Pets/studio-arch",
+        workspacePath: "~/Companions/studio-arch",
         isCustomDirectory: false,
         workspaceUnavailableReason: null,
-        workspaceRevision: "rev-studio-1",
+        runtimeRevision: "rev-studio-1",
+        memoryRevision: "mem-studio-1",
         activeWorkerCount: 1,
         activeDelegationCount: 0,
         unreadCount: 0,
         blockingCount: 0,
         latestActivityAt: now - 15 * MIN,
         latestMessage: {
-          role: "pet",
+          role: "companion",
           text: "跨 Host 架构评审已整理好：Relay 回环与直连路由的延迟对比放在 notes/latency.md。",
           attachment: null,
           createdAt: now - 15 * MIN,
@@ -5663,7 +5296,7 @@ function fixturePetEcosystem(
       eligible: false,
       ineligibleReason: "Host reconnecting over Tailscale",
       summary: {
-        petId: "pet-linux-ci",
+        companionId: "companion-linux-ci",
         hostId: "ci-linux",
         dataEpoch: "epoch-linux",
         slug: "linux-ci",
@@ -5675,17 +5308,18 @@ function fixturePetEcosystem(
         hasNativeSession: false,
         lastReadSeq: 0,
         appearance: makeApp("bear", "slate", "none"),
-        workspacePath: "~/pets/linux-ci",
+        workspacePath: "~/companions/linux-ci",
         isCustomDirectory: false,
         workspaceUnavailableReason: null,
-        workspaceRevision: "rev-linux-1",
+        runtimeRevision: "rev-linux-1",
+        memoryRevision: "mem-linux-1",
         activeWorkerCount: 0,
         activeDelegationCount: 0,
         unreadCount: 0,
         blockingCount: 0,
         latestActivityAt: now - 60 * MIN,
         latestMessage: {
-          role: "pet",
+          role: "companion",
           text: "ARM64 夜间构建已暂停，等 Tailscale 重新连上后继续。",
           attachment: null,
           createdAt: now - 60 * MIN,
@@ -5699,7 +5333,7 @@ function fixturePetEcosystem(
     {
       id: "sched-wb-nightly",
       workspaceId: "w-main",
-      petId: null,
+      companionId: null,
       triggerId: null,
       title: "夜间主分支回归巡检",
       timeZone: "Asia/Shanghai",
@@ -5723,17 +5357,17 @@ function fixturePetEcosystem(
       deletedAt: null,
     },
     {
-      id: "sched-pet-morning",
+      id: "sched-companion-morning",
       workspaceId: null,
-      petId: ramId,
+      companionId: ramId,
       triggerId: "trig-morning-brief",
       title: "Ramulus 每日晨报简报",
       timeZone: "Asia/Shanghai",
       cadence: { kind: "daily", hour: 9, minute: 0 },
       missedPolicy: "skip",
       target: {
-        kind: "pet_trigger",
-        petId: ramId,
+        kind: "companion_trigger",
+        companionId: ramId,
         triggerId: "trig-morning-brief",
       },
       revision: 1,
@@ -5751,7 +5385,7 @@ function fixturePetEcosystem(
     {
       id: "run-wb-1",
       workspaceId: "w-main",
-      petId: null,
+      companionId: null,
       triggerId: null,
       scheduleId: "sched-wb-nightly",
       scheduleRevision: 1,
@@ -5776,11 +5410,11 @@ function fixturePetEcosystem(
       title: "夜间主分支回归巡检",
     },
     {
-      id: "run-pet-1",
+      id: "run-companion-1",
       workspaceId: null,
-      petId: ramId,
+      companionId: ramId,
       triggerId: "trig-morning-brief",
-      scheduleId: "sched-pet-morning",
+      scheduleId: "sched-companion-morning",
       scheduleRevision: 1,
       trigger: "automatic",
       commandId: null,
@@ -5805,7 +5439,7 @@ function fixturePetEcosystem(
     {
       id: "run-wb-unknown-1",
       workspaceId: "w-linux",
-      petId: null,
+      companionId: null,
       triggerId: null,
       scheduleId: null,
       scheduleRevision: null,
@@ -5832,21 +5466,20 @@ function fixturePetEcosystem(
   ];
 
   return {
-    petMessages,
-    petTurns,
-    petWorkers,
-    petDelegations,
-    petMatters,
-    petMemory,
-    petCompactions,
-    petTriggers,
-    petTriggerRuns,
-    petNotificationRules,
-    petNotificationDeliveries,
-    petFiles,
-    petCapabilities,
-    petMarketPacks,
-    remotePets,
+    companionMessages,
+    companionTurns,
+    companionWorkers,
+    companionDelegations,
+    companionMatters,
+    companionMemory,
+    companionMemoryRuns,
+    companionTriggers,
+    companionTriggerRuns,
+    companionNotificationRules,
+    companionNotificationDeliveries,
+    companionFiles,
+    companionCapabilities,
+    remoteCompanions,
     schedules,
     runs,
   };

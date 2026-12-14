@@ -1,5 +1,5 @@
 // Desktop runtime power guard backed by Electron's `powerSaveBlocker`.
-// Keeps the Host, background Pet triggers, and long-running turns alive without sleep stalls.
+// Keeps the Host, background Companion triggers, and long-running turns alive without sleep stalls.
 import type { DesktopKeepAwakeMode } from "@ramulus/workbench-ui";
 
 export interface PowerSaveBlockerLike {

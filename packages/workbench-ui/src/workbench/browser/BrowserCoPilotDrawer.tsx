@@ -78,7 +78,7 @@ function BrowserCoPilotDrawerBody({
   const workspaces = useHostTree((s) => s.workspaces);
 
   const defaultWsId =
-    workspaceId ?? workspaces.find((w) => !w.archived && w.role !== "pet")?.id ?? workspaces[0]?.id ?? null;
+    workspaceId ?? workspaces.find((w) => !w.archived && w.role !== "companion")?.id ?? workspaces[0]?.id ?? null;
 
   const candidateAgents = useMemo(() => {
     return agents

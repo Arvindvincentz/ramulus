@@ -1,7 +1,7 @@
 // Shared Ramulus Voice Dictation UI primitives:
 // - `VoiceDictationButton`: circular composer mic button with starting/listening/transcribing states
 // - `VoiceDictationBar`: concentric recording, live waveform, transcribing, and error-recovery dock
-//   shared by Workbench Composer, Pet Composer, and Settings › Voice live test.
+//   shared by Workbench Composer, Companion Composer, and Settings › Voice live test.
 import { useRef } from "react";
 import { useT } from "../i18n.tsx";
 import { Icon } from "../icons.tsx";

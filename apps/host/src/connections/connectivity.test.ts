@@ -400,7 +400,7 @@ describe("Wave 4 Track A: Multi-Device Connectivity, Discovery, Scope Parity, Pu
     );
   });
 
-  it("grants granular remote scope parity for pet, plans, library, projects, and worktrees while preserving isolation", async () => {
+  it("grants granular remote scope parity for companion, plans, library, projects, and worktrees while preserving isolation", async () => {
     const f = await startFixture({ env: { PATH: process.env.PATH ?? "" } });
     const visibleDir = join(f.cfg.home, "visible-repo");
     const hiddenDir = join(f.cfg.home, "hidden-repo");
@@ -443,7 +443,7 @@ describe("Wave 4 Track A: Multi-Device Connectivity, Discovery, Scope Parity, Pu
     const hiddenWsId = hidWsReceipt.result!.workspaceId!;
     const hiddenProjectId = f.host.repo.workspace(hiddenWsId)!.projectId;
 
-    // 1. Read-only device can inspect snapshot (including pets), but mutations are rejected (403)
+    // 1. Read-only device can inspect snapshot (including companions), but mutations are rejected (403)
     const limited = await pairDevice(f.host, {
       workspaceIds: [visibleWsId],
       capabilities: ["read"],
@@ -451,16 +451,16 @@ describe("Wave 4 Track A: Multi-Device Connectivity, Discovery, Scope Parity, Pu
     const limitedSnap = (await (
       await fetch(f.origin + Routes.snapshot, { headers: limited.headers })
     ).json()) as Snapshot;
-    expect((limitedSnap.pets ?? []).length).toBeGreaterThanOrEqual(1);
+    expect((limitedSnap.companions ?? []).length).toBeGreaterThanOrEqual(1);
     expect(
       (
         await fetch(f.origin + Routes.commands, {
           method: "POST",
           headers: limited.headers,
           body: JSON.stringify({
-            type: "pet.matter.create",
-            commandId: "cmd-lim-pet-1",
-            petId: "pet_any",
+            type: "companion.matter.create",
+            commandId: "cmd-lim-companion-1",
+            companionId: "companion_any",
             title: "Denied Matter",
           }),
         })
@@ -496,17 +496,17 @@ describe("Wave 4 Track A: Multi-Device Connectivity, Discovery, Scope Parity, Pu
       return { status: res.status, body: (await res.json()) as Receipt };
     };
 
-    // Pet: included in snapshot, daily actions work, configure/register obey DeviceGrant tiers, deleteFiles=true is operator-only
+    // Companion: included in snapshot, daily actions work, configure/register obey DeviceGrant tiers, deleteFiles=true is operator-only
     const fullSnap = (await (await fetch(f.origin + Routes.snapshot, { headers: full.headers })).json()) as Snapshot;
-    expect((fullSnap.pets ?? []).length).toBeGreaterThanOrEqual(1);
-    const primaryPetId = fullSnap.primaryPetId!;
-    expect(primaryPetId).toBeTruthy();
+    expect((fullSnap.companions ?? []).length).toBeGreaterThanOrEqual(1);
+    const primaryCompanionId = fullSnap.primaryCompanionId!;
+    expect(primaryCompanionId).toBeTruthy();
     expect(
       (
         await sendCmd({
-          type: "pet.configure",
-          commandId: "cmd-pet-cfg-1",
-          petId: primaryPetId,
+          type: "companion.configure",
+          commandId: "cmd-companion-cfg-1",
+          companionId: primaryCompanionId,
           patch: { name: "Remote Buddy" },
         })
       ).body.status,
@@ -514,28 +514,28 @@ describe("Wave 4 Track A: Multi-Device Connectivity, Discovery, Scope Parity, Pu
     expect(
       (
         await sendCmd({
-          type: "pet.matter.create",
-          commandId: "cmd-pet-matter-1",
-          petId: primaryPetId,
+          type: "companion.matter.create",
+          commandId: "cmd-companion-matter-1",
+          companionId: primaryCompanionId,
           title: "Remote matter",
         })
       ).body.status,
     ).toBe("accepted");
-    const createdPetRes = await sendCmd({
-      type: "pet.create",
-      commandId: "cmd-pet-create-1",
+    const createdCompanionRes = await sendCmd({
+      type: "companion.create",
+      commandId: "cmd-companion-create-1",
       name: "Remote Secondary",
       preset: "blank",
     });
-    expect(createdPetRes.body.status).toBe("accepted");
-    const createdPetId = createdPetRes.body.result!.petId!;
-    // Paired devices can never delete host files even with admin; operate-only cannot delete Pet
+    expect(createdCompanionRes.body.status).toBe("accepted");
+    const createdCompanionId = createdCompanionRes.body.result!.companionId!;
+    // Paired devices can never delete host files even with admin; operate-only cannot delete Companion
     expect(
       (
         await sendCmd({
-          type: "pet.delete",
-          commandId: "cmd-pet-del-operate-denied",
-          petId: createdPetId,
+          type: "companion.delete",
+          commandId: "cmd-companion-del-operate-denied",
+          companionId: createdCompanionId,
           deleteFiles: false,
         })
       ).status,
@@ -544,9 +544,9 @@ describe("Wave 4 Track A: Multi-Device Connectivity, Discovery, Scope Parity, Pu
       (
         await sendCmd(
           {
-            type: "pet.delete",
-            commandId: "cmd-pet-del-files-denied",
-            petId: createdPetId,
+            type: "companion.delete",
+            commandId: "cmd-companion-del-files-denied",
+            companionId: createdCompanionId,
             deleteFiles: true,
           },
           adminDev.headers,
@@ -557,9 +557,9 @@ describe("Wave 4 Track A: Multi-Device Connectivity, Discovery, Scope Parity, Pu
       (
         await sendCmd(
           {
-            type: "pet.delete",
-            commandId: "cmd-pet-del-ok",
-            petId: createdPetId,
+            type: "companion.delete",
+            commandId: "cmd-companion-del-ok",
+            companionId: createdCompanionId,
             deleteFiles: false,
           },
           adminDev.headers,
@@ -570,9 +570,9 @@ describe("Wave 4 Track A: Multi-Device Connectivity, Discovery, Scope Parity, Pu
     expect(
       (
         await sendCmd({
-          type: "pet.publish",
-          commandId: "cmd-petonly-pub-denied",
-          petId: primaryPetId,
+          type: "companion.publish",
+          commandId: "cmd-companiononly-pub-denied",
+          companionId: primaryCompanionId,
           turnId: "turn_x",
           opId: "op_12345678",
           intent: "answer",

@@ -485,7 +485,7 @@ export function HistoryBody({ onSelectMobileFilter }: { onSelectMobileFilter?: (
                   {...(sub ? { sub } : {})}
                   id={
                     <span
-                      className={`sb-ic-badge ws-badge${ws?.role === "home" ? " is-home" : ws?.role === "pet" ? " is-pet" : ""}`}
+                      className={`sb-ic-badge ws-badge${ws?.role === "home" ? " is-home" : ws?.role === "companion" ? " is-companion" : ""}`}
                       aria-hidden="true"
                     >
                       {ws ? (

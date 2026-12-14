@@ -13,7 +13,6 @@ import {
   playGentleChime,
   requestNotificationPermission,
 } from "../model/use-notifications.ts";
-import { PET_COMING_SOON } from "../pet/PetComingSoon.tsx";
 import { isRemoteOnlyPlatform } from "../platform.ts";
 import { useShell } from "../shell/context.ts";
 import { triggerHaptic } from "../shell/environment.ts";
@@ -173,7 +172,7 @@ export function NotificationsPage() {
     prefs.notifications.onAttention,
     prefs.notifications.onCompleted,
     prefs.notifications.onFailed,
-    ...(PET_COMING_SOON ? [] : [prefs.notifications.onPet]),
+    prefs.notifications.onCompanion,
     prefs.notifications.onPlanFailed,
     prefs.notifications.onHostAlert,
   ];
@@ -446,18 +445,20 @@ export function NotificationsPage() {
               onClick={() => patchNotify({ onFailed: !prefs.notifications.onFailed }, "notify.err")}
             />
           </Row>
-          {!PET_COMING_SOON ? (
-            <Row title={t("set.notify.onPet")} sub={t("set.notify.onPetSub")} saved={saved === "notify.pet"}>
-              <button
-                type="button"
-                className="switch"
-                role="switch"
-                aria-checked={prefs.notifications.onPet}
-                aria-label={t("set.notify.onPet")}
-                onClick={() => patchNotify({ onPet: !prefs.notifications.onPet }, "notify.pet")}
-              />
-            </Row>
-          ) : null}
+          <Row
+            title={t("set.notify.onCompanion")}
+            sub={t("set.notify.onCompanionSub")}
+            saved={saved === "notify.companion"}
+          >
+            <button
+              type="button"
+              className="switch"
+              role="switch"
+              aria-checked={prefs.notifications.onCompanion}
+              aria-label={t("set.notify.onCompanion")}
+              onClick={() => patchNotify({ onCompanion: !prefs.notifications.onCompanion }, "notify.companion")}
+            />
+          </Row>
           <Row
             title={t("set.notify.onPlanFailed")}
             sub={t("set.notify.onPlanFailedSub")}

@@ -136,7 +136,7 @@ Gib auf [ramulus.app](https://ramulus.app) beim Verbinden die Host-Adresse und d
 Prüfe auf dem Rechner beim ersten Start oder später nach Bedarf die folgenden Einstellungen.
 
 - **Erscheinungsbild & Typografie** – Wählen Sie das helle oder dunkle Erscheinungsbild, eine von sechs OKLCH-Farbpaletten (`neutral`, `ramulus`, `paper`, `rose`, `iris`, `slate`) und eine Lesevoreinstellung (`Balanced`, `Modern Studio`, `Editorial Reading`, `Engineering Dense`, `Large Comfort`).
-- **Navigationsleiste & Layout** – Legen Sie fest, ob die `54px`-Navigationsleiste sichtbar bleibt und welche Bereiche (`Workbench`, `Computer`, `History`, `Plans`, `Spec`, `Library`, `Pet`) angeheftet sind.
+- **Navigationsleiste & Layout** – Legen Sie fest, ob die `54px`-Navigationsleiste sichtbar bleibt und welche Bereiche (`Workbench`, `Computer`, `History`, `Plans`, `Spec`, `Library`, `Companion`) angeheftet sind.
 - **Agent-Erkennung** – Ramulus durchsucht automatisch Ihren `PATH` und übliche Installationspfade nach unterstützten externen Agent-CLIs, ohne deren Konfigurationsdateien zu verändern.
 - **Berechtigungen (macOS / Linux)** – Prüfen Sie optional die Systemberechtigungen für Bildschirmaufnahme, Bedienungshilfen, Lokales Netzwerk und Mikrofon, falls Sie Ramulus Computer, Spracheingabe oder LAN-Erkennung nutzen möchten.
 

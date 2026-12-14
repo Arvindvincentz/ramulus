@@ -1087,6 +1087,46 @@ export async function toggleArchive(api: ShellApi, a: Agent) {
 
 export type AgentMenuSurface = "sidebar" | "topbar" | "tab" | "hub" | "inspector";
 
+function bringToCompanionMenuItems(
+  api: ShellApi,
+  opts: {
+    hostId?: string | null;
+    onPick: (companionId: string) => void;
+  },
+): MenuItem[] {
+  const hostState = api.host.getState();
+  const all = (hostState.allCompanions ?? hostState.companions ?? []).filter((c) => c.status !== "archived");
+  const eligible = opts.hostId ? all.filter((c) => c.hostId === opts.hostId) : all;
+  const list = eligible.length > 0 ? eligible : all;
+  if (list.length === 0) return [];
+  const selectedId = api.ui.getState().selectedCompanionRef?.companionId ?? null;
+  const sorted = [...list].sort((a, b) => {
+    if (a.companionId === selectedId) return -1;
+    if (b.companionId === selectedId) return 1;
+    if (a.isPrimary !== b.isPrimary) return a.isPrimary ? -1 : 1;
+    return a.name.localeCompare(b.name);
+  });
+  const only = sorted.length === 1 ? sorted[0] : undefined;
+  if (only) {
+    return [
+      {
+        label: `${api.t("companion.ws.mention")} · ${only.name}`,
+        icon: "spark",
+        run: () => opts.onPick(only.companionId),
+      },
+    ];
+  }
+  return foldSubmenu(
+    api.t("companion.ws.mention"),
+    "spark",
+    sorted.map((c) => ({
+      label: c.name,
+      icon: "comment" as const,
+      run: () => opts.onPick(c.companionId),
+    })),
+  );
+}
+
 export function agentMenuItems(
   api: ShellApi,
   a: Agent,
@@ -1318,9 +1358,35 @@ export function agentMenuItems(
     ];
   }
 
+  const bringToCompanionEntry = !a.archived
+    ? bringToCompanionMenuItems(api, {
+        hostId: ws?.hostId ?? null,
+        onPick: (companionId) => {
+          api.openTab(`companion-talk:${companionId}`, { dest: "companion" });
+          api.openTab(agentKey(a.id), { dest: "companion", beside: true });
+          void import("../companion/companion-composer-refs.ts").then(({ attachRefToCompanionComposer }) => {
+            attachRefToCompanionComposer(api, companionId, {
+              ref: {
+                kind: "agent",
+                hostId: ws?.hostId ?? hostState.host?.id ?? "local",
+                agentId: a.id.includes(":") ? (a.id.split(":").pop() ?? a.id) : a.id,
+                workspaceId: a.workspaceId,
+                title: a.title,
+              },
+              label: a.title,
+              sub: ws?.branch ? `${ws.name} (${ws.branch})` : ws?.name,
+              icon: "agent",
+              workspaceId: a.workspaceId,
+            });
+          });
+        },
+      })
+    : [];
+
   return [
     ...(openBesideItem ? [openBesideItem] : []),
     ...(parentItem ? [parentItem] : []),
+    ...bringToCompanionEntry,
     pinItem,
     renameItem,
     { sep: true },
@@ -1489,6 +1555,23 @@ export function workspaceMenuItems(api: ShellApi, w: Workspace): MenuItem[] {
       icon: "globe",
       run: () => api.actions.newBrowser(w.id),
     },
+    ...(w.role !== "companion" && !w.archived
+      ? bringToCompanionMenuItems(api, {
+          hostId: w.hostId ?? null,
+          onPick: (companionId) => {
+            api.openTab(`companion-talk:${companionId}`, { dest: "companion" });
+            void import("../companion/companion-composer-refs.ts").then(({ attachRefToCompanionComposer }) => {
+              attachRefToCompanionComposer(api, companionId, {
+                ref: { kind: "file", workspaceId: w.id, path: "" },
+                label: w.branch ? `${w.name} (${w.branch})` : w.name,
+                sub: w.path,
+                icon: w.worktree ? "branch" : "folder",
+                workspaceId: w.id,
+              });
+            });
+          },
+        })
+      : []),
     {
       label: t("wb.newComputer"),
       icon: "monitor",

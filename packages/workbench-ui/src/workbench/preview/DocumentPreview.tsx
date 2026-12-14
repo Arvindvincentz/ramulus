@@ -9,8 +9,8 @@ import {
   hostFsLocation,
   hostFsRootPath,
   isSafeRamulusHref,
+  parseCompanionFsWorkspaceId,
   parseHostFsWorkspaceId,
-  parsePetFsWorkspaceId,
 } from "@ramulus/core";
 import createDOMPurify from "dompurify";
 import { type MutableRefObject, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
@@ -343,12 +343,14 @@ export default function DocumentPreview({
   const themeKey = `${resolvedTheme.theme}:${resolvedTheme.appearance}`;
   const workspaces = useHostTree((s) => s.workspaces);
   const hostFs = parseHostFsWorkspaceId(ws);
-  const petId = parsePetFsWorkspaceId(ws);
-  const petOwner = useHostTree((s) => (petId ? (s.allPets ?? s.pets ?? []).find((p) => p.petId === petId) : undefined));
+  const companionId = parseCompanionFsWorkspaceId(ws);
+  const companionOwner = useHostTree((s) =>
+    companionId ? (s.allCompanions ?? s.companions ?? []).find((p) => p.companionId === companionId) : undefined,
+  );
   const wsPath = hostFs
     ? hostFsRootPath(hostFs.root)
-    : petId
-      ? petOwner?.workspacePath
+    : companionId
+      ? companionOwner?.workspacePath
       : workspaces.find((w) => w.id === ws)?.path;
   const workspaceCandidates = useMemo(() => toWorkspaceCandidates(workspaces), [workspaces]);
   const workspaceCandidatesKey = useMemo(

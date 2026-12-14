@@ -140,7 +140,7 @@ describe("useCompactComposer responsive sizing", () => {
   });
 
   it("stays in compact capsule mode across wide mobile panes when alwaysCompact is enabled and resets expansion on resetKey change", () => {
-    const { getByTestId, rerender } = render(<Harness tier="mobile" alwaysCompact resetKey="pet-a" />);
+    const { getByTestId, rerender } = render(<Harness tier="mobile" alwaysCompact resetKey="companion-a" />);
     const composer = getByTestId("composer");
     const editor = getByTestId("editor");
     const pane = composer.closest<HTMLElement>(".pane-body")!;
@@ -155,7 +155,7 @@ describe("useCompactComposer responsive sizing", () => {
     });
     expect(composer.dataset.expanded).toBe("true");
 
-    rerender(<Harness tier="mobile" alwaysCompact resetKey="pet-b" />);
+    rerender(<Harness tier="mobile" alwaysCompact resetKey="companion-b" />);
     expect(composer.dataset.compact).toBe("auto");
     expect(composer.dataset.expanded).toBe("false");
   });

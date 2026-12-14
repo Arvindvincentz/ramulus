@@ -26,7 +26,7 @@ Host 正在复核、探测失败、返回空列表或等待确认缩减时，`Re
 
 `ContextUsageSummary.compaction` 标记最近一次压缩，`tokensBefore` 记录压缩前的窗口用量。此时若 `contextTokens` 为空，说明仍在等待压缩后的用量。
 
-Pet 设置与 Host 调度共享 `pet.ts` 中的执行器选择规则。Worker 执行会先将 Pet 的主覆盖应用到 Host Worker 默认值上，再应用 Pet 自身的 Worker 覆盖。
+Companion 设置与 Host 调度共享 `companion.ts` 中的执行器选择规则。Worker 执行会先将 Companion 的主覆盖应用到 Host Worker 默认值上，再应用 Companion 自身的 Worker 覆盖。
 
 语音契约涵盖 Host 本地离线语音转文字模型（`VoiceSttProvider`、`VoiceTranscribeResult`、`VoiceRoutes.transcribe`）以及回复语音合成。
 
@@ -64,7 +64,7 @@ GenUI 契约（`genui.ts`、`genui-stream.ts`）定义归属 Host 的内联可�
 
 统一标识符与标记规则（`identifiers.ts`）定义内置执行器 ID、多 Host `<source>~<encoded>` 作用域辅助函数、Ramulus 与原生会话 ID 解析/格式化（支持 `custom:<slug>` 执行器及冒号/斜杠）、带前缀实体分类、规范 `ramulus://` / `artifact:` URI 解析/格式化、通用 `::directive{...}` 解析、代码块围栏安全的协议信封扫描（`<ramulus-*>`、`<carried_context>`、`<system-reminder>`、`<!-- ramulus:human:start -->`），以及单一来源的纯文本/朗读/预览/富文本导出降级规则。参见 [标识符与引用](../../docs/zh-CN/architecture/identifiers-and-references.md)。
 
-容错读模型解码（`text-bounds.ts`、`resilience.ts`）为 Host 投影元数据（`AssignmentBlockerDetail`、`PetStreamPhase`、`ComputerTarget`、`PetPendingPermission`、`PetTurn`、`NotificationRecord`、`BrowserSession`、`Agent.pendingNativeTitle`）提供 UTF-16 代理对安全的有界显示截断，并提供分层故障隔离解码器（`parseSnapshotResilient`、`parseHostEventResilient`、`parseConversationResilient`），在保持对 Tier-A 结构身份/游标字段和调用方写入命令严格校验的前提下，对单个畸形记录进行挽救或隔离。
+容错读模型解码（`text-bounds.ts`、`resilience.ts`）为 Host 投影元数据（`AssignmentBlockerDetail`、`CompanionStreamPhase`、`ComputerTarget`、`CompanionPendingPermission`、`CompanionTurn`、`NotificationRecord`、`BrowserSession`、`Agent.pendingNativeTitle`）提供 UTF-16 代理对安全的有界显示截断，并提供分层故障隔离解码器（`parseSnapshotResilient`、`parseHostEventResilient`、`parseConversationResilient`），在保持对 Tier-A 结构身份/游标字段和调用方写入命令严格校验的前提下，对单个畸形记录进行挽救或隔离。
 
 - 入口：`src/index.ts`
 - Workspace 依赖：无

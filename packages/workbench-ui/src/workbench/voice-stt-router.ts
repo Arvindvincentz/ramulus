@@ -1,7 +1,7 @@
 // Shared multi-Host STT status cache and smart transcription target router.
 // Keeps voice status pre-warmed so tapping the Mic button never blocks Safari/iOS/mobile user gestures
 // behind a remote HTTP round-trip, and automatically routes dictation to the best available Host
-// (Local Host -> Owning Workspace/Pet Host -> Any connected live Host with an installed STT engine).
+// (Local Host -> Owning Workspace/Companion Host -> Any connected live Host with an installed STT engine).
 import type { HostClient, HostSourceSummary, HostStore } from "@ramulus/client";
 import type { LocalSttModelStatus, LocalVoiceStatus, VoiceSttProvider } from "@ramulus/core";
 
@@ -120,7 +120,7 @@ function sourceDisplayLabel(source: HostSourceSummary | undefined, fallback = ""
  * Returns candidate Hosts in priority order for STT transcription:
  * 1. Explicit `hostKey` (when pinned, e.g. Settings › Voice live test)
  * 2. Local live Host (zero WAN upload latency)
- * 3. Owning Workspace/Pet live Host
+ * 3. Owning Workspace/Companion live Host
  * 4. Any other enabled live Host
  */
 export function resolveVoiceHostCandidates(input: {

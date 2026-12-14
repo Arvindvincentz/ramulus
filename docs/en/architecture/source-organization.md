@@ -23,7 +23,7 @@ ramulus/
 │   ├── mcp-client/        # MCP client transport and capabilities
 │   ├── documents/         # Document parsing, indexing, presentation support
 │   ├── relay-transport/   # Relay carrier, Noise channel, HTTP framing
-│   ├── pet/               # Pet shared logic
+│   ├── companion/         # Companion shared logic
 │   ├── host-service/      # Local Host supervisor, exclusive leases, canonical paths, build/crash recovery
 │   └── i18n/              # Locale negotiation, ICU runtime, catalogs
 ├── builtins/              # Unified built-in Skills, Profiles, Suites, L3 Help Topics, and native helper bridges
@@ -45,12 +45,12 @@ Declared in each `package.json`; this table mirrors them.
 | Package | May depend on |
 | --- | --- |
 | `core`, `host-service`, `i18n`, `relay-transport` | — |
-| `agents`, `documents`, `extensions`, `mcp-client`, `pet`, `profile` | `core` |
+| `agents`, `documents`, `extensions`, `mcp-client`, `companion`, `profile` | `core` |
 | `spec` | `core`, `documents` |
 | `engine` | `core`, `mcp-client` |
 | `client` | `core`, `relay-transport` |
-| `workbench-ui` | `core`, `client`, `host-service`, `i18n`, `pet` |
-| `host` | `core`, `client`, `agents`, `profile`, `spec`, `extensions`, `mcp-client`, `documents`, `pet`, `relay-transport`, `host-service`, `i18n` |
+| `workbench-ui` | `core`, `client`, `host-service`, `i18n`, `companion` |
+| `host` | `core`, `client`, `agents`, `profile`, `spec`, `extensions`, `mcp-client`, `documents`, `companion`, `relay-transport`, `host-service`, `i18n` |
 | `cli` | `core`, `client`, `host-service`, `profile`, `i18n` |
 | `desktop` | `core`, `client`, `host-service`, `workbench-ui`, `i18n` |
 | `mobile`, `web` | `core`, `client`, `workbench-ui`, `i18n` |
@@ -61,7 +61,7 @@ Change a dependency here and in the `package.json` together. [Layering](layering
 ## Package and directory READMEs
 
 - **Apps:** [cli](../../../apps/cli/README.md) · [host](../../../apps/host/README.md) · [desktop](../../../apps/desktop/README.md) · [mobile](../../../apps/mobile/README.md) · [web](../../../apps/web/README.md) · [relay](../../../apps/relay/README.md)
-- **Packages:** [core](../../../packages/core/README.md) · [client](../../../packages/client/README.md) · [engine](../../../packages/engine/README.md) · [agents](../../../packages/agents/README.md) · [workbench-ui](../../../packages/workbench-ui/README.md) · [profile](../../../packages/profile/README.md) · [spec](../../../packages/spec/README.md) · [extensions](../../../packages/extensions/README.md) · [mcp-client](../../../packages/mcp-client/README.md) · [documents](../../../packages/documents/README.md) · [relay-transport](../../../packages/relay-transport/README.md) · [pet](../../../packages/pet/README.md) · [host-service](../../../packages/host-service/README.md) · [i18n](../../../packages/i18n/README.md)
+- **Packages:** [core](../../../packages/core/README.md) · [client](../../../packages/client/README.md) · [engine](../../../packages/engine/README.md) · [agents](../../../packages/agents/README.md) · [workbench-ui](../../../packages/workbench-ui/README.md) · [profile](../../../packages/profile/README.md) · [spec](../../../packages/spec/README.md) · [extensions](../../../packages/extensions/README.md) · [mcp-client](../../../packages/mcp-client/README.md) · [documents](../../../packages/documents/README.md) · [relay-transport](../../../packages/relay-transport/README.md) · [companion](../../../packages/companion/README.md) · [host-service](../../../packages/host-service/README.md) · [i18n](../../../packages/i18n/README.md)
 - **Support directories:** [builtins](../../../builtins/README.md) · [native/computer](../../../native/computer/README.md) · [scripts](../../../scripts/README.md) · [fixtures](../../../fixtures/README.md)
 
 ## Package entries

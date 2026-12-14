@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { NotificationRoutes } from "@ramulus/core";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { buildRedactedPetPushPayload, buildRedactedPushPayload } from "../connections/push.ts";
+import { buildRedactedCompanionPushPayload, buildRedactedPushPayload } from "../connections/push.ts";
 import { createHost, type HostInstance } from "../host.ts";
 import { createApp } from "../server.ts";
 
@@ -22,7 +22,7 @@ function createTempHost(options?: Partial<Parameters<typeof createHost>[1]>): {
       home: dir,
       dataDir: join(dir, "host"),
       personalDir: join(dir, "personal"),
-      petsDir: join(dir, "pets"),
+      companionsDir: join(dir, "companions"),
       worktreesDir: join(dir, "worktrees"),
       hostName: "Test Host",
       host: "127.0.0.1",
@@ -79,11 +79,11 @@ describe("Host NotificationService & PushNotificationService upgrades", () => {
     expect(coalesced.title).toBe("Build deploy (updated)");
 
     const second = host.notifications.record({
-      kind: "pet.message",
+      kind: "companion.message",
       title: "Ramulus",
       body: "Morning summary ready",
-      petId: "pet-1",
-      deepLink: `ramulus://pet/${host.hostId}/pet-1`,
+      companionId: "companion-1",
+      deepLink: `ramulus://companion/${host.hostId}/companion-1`,
     });
 
     const listRes = await app.request(NotificationRoutes.notifications, { headers });
@@ -195,16 +195,16 @@ describe("Host NotificationService & PushNotificationService upgrades", () => {
     expect(lastSent?.payload.category).toBe("approval");
     expect(lastSent?.payload.badge).toBe(1);
 
-    // Pet localized payload includes ramulus://pet/ deepLink
-    const petPayload = buildRedactedPetPushPayload("completed", {
+    // Companion localized payload includes ramulus://companion/ deepLink
+    const companionPayload = buildRedactedCompanionPushPayload("completed", {
       hostId: "h1",
-      petId: "p1",
+      companionId: "p1",
       locale: "zh-CN",
       badge: 3,
     });
-    expect(petPayload.deepLink).toBe("ramulus://pet/h1/p1");
-    expect(petPayload.category).toBe("pet");
-    expect(petPayload.badge).toBe(3);
+    expect(companionPayload.deepLink).toBe("ramulus://companion/h1/p1");
+    expect(companionPayload.category).toBe("companion");
+    expect(companionPayload.badge).toBe(3);
 
     const agentEn = buildRedactedPushPayload("needs_answer", { hostId: "h1", agentId: "a1", locale: "en" });
     expect(agentEn.category).toBe("question");
@@ -227,19 +227,19 @@ describe("Host NotificationService & PushNotificationService upgrades", () => {
       platform: "ios",
       token: "ios-kind-filter-1234",
       locale: "zh-CN",
-      mutedKinds: ["pet.message"],
+      mutedKinds: ["companion.message"],
     });
 
-    // Pet push is muted by mutedKinds while plan.failed still delivers with category: "plan"
-    const petNotif = host.notifications.record({
-      kind: "pet.message",
+    // Companion push is muted by mutedKinds while plan.failed still delivers with category: "plan"
+    const companionNotif = host.notifications.record({
+      kind: "companion.message",
       title: "Ramulus",
       body: "Hello",
-      petId: "pet-1",
+      companionId: "companion-1",
     });
-    const petPushRes = await host.push.dispatchNotification(petNotif);
-    expect(petPushRes.skippedMuted).toBe(1);
-    expect(petPushRes.delivered).toBe(0);
+    const companionPushRes = await host.push.dispatchNotification(companionNotif);
+    expect(companionPushRes.skippedMuted).toBe(1);
+    expect(companionPushRes.delivered).toBe(0);
 
     const planNotif = host.notifications.record({
       kind: "plan.failed",
@@ -271,7 +271,7 @@ describe("Host NotificationService & PushNotificationService upgrades", () => {
     host.notifications.markAllRead({ scheduleId: "sched-1" });
     expect(host.notifications.badgeCounts().unreadCount).toBe(1);
 
-    host.notifications.markAllRead({ petId: "pet-1" });
+    host.notifications.markAllRead({ companionId: "companion-1" });
     expect(host.notifications.badgeCounts().unreadCount).toBe(0);
   });
 });

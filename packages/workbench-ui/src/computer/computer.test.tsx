@@ -1976,9 +1976,9 @@ describe("Computer V2 Workbench UI & Gesture-Cursor", () => {
       ref.current?.pushPose({
         type: "cursor.pose",
         actorIndex: 2,
-        actorId: "agent-pet",
+        actorId: "agent-companion",
         actorKind: "agent",
-        label: "Pet",
+        label: "Companion",
         nx: 0.7,
         ny: 0.6,
         rotationRad: -0.05,
@@ -1990,7 +1990,7 @@ describe("Computer V2 Workbench UI & Gesture-Cursor", () => {
     const agentEls = container.querySelectorAll<HTMLElement>(".comp-agent-cursor");
     expect(agentEls).toHaveLength(2);
     expect(container.textContent).toContain("Codex");
-    expect(container.textContent).toContain("Pet");
+    expect(container.textContent).toContain("Companion");
     const codexEl = container.querySelector<HTMLElement>('.comp-agent-cursor[data-actor-id="agent-codex"]');
     expect(codexEl?.classList.contains("is-clicking")).toBe(true);
     // Default Agent cursor keeps the exact macOS arrow angle (0° — no rotation transform).

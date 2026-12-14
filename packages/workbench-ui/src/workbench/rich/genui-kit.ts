@@ -1678,7 +1678,7 @@ img[data-rm-img][data-rm-img-state="error"]{display:none;}
 }
 :root[data-tier="mobile"] .rm-kv-v{padding:0 14px 10px;}
 
-/* Compact spacing on phone tier (390px) AND narrow panes / H5 / Pet bubbles (<= 520px iframe width) */
+/* Compact spacing on phone tier (390px) AND narrow panes / H5 / Companion bubbles (<= 520px iframe width) */
 :root[data-tier="mobile"] .rm-card{padding:13px;border-radius:var(--radius-menu,18px);}
 :root[data-tier="mobile"] .rm-subcard{padding:10px 12px;}
 :root[data-tier="mobile"] .rm-stage{border-radius:var(--radius-nav,12px);}

@@ -40,13 +40,17 @@ type PlanCommand = CommandOf<
 >;
 type RunCommand = CommandOf<"workRun.cancel" | "workRun.resume" | "workRun.release">;
 
-export type PetTriggerFireHandler = (petId: string, triggerId: string, scheduledAt: number) => Promise<void> | void;
+export type CompanionTriggerFireHandler = (
+  companionId: string,
+  triggerId: string,
+  scheduledAt: number,
+) => Promise<void> | void;
 
 export interface SchedulerOptions {
   now?: () => number;
   canDispatch?: (authorityId: string, workspaceId: string, capability: "operate", pairedDispatch?: boolean) => boolean;
-  canDispatchPet?: (authorityId: string, petId: string) => boolean;
-  onPetTriggerFire?: PetTriggerFireHandler;
+  canDispatchCompanion?: (authorityId: string, companionId: string) => boolean;
+  onCompanionTriggerFire?: CompanionTriggerFireHandler;
   /** Lateness at which a due occurrence becomes a missed occurrence. */
   lateAfterMs?: number;
   catchupWithinMs?: number;
@@ -70,25 +74,25 @@ export class Scheduler implements TurnScheduling {
   private wakePending = false;
   private ticking = false;
   private closed = false;
-  private petTriggerFireHandler: PetTriggerFireHandler | null;
+  private companionTriggerFireHandler: CompanionTriggerFireHandler | null;
 
   constructor(store: SchedulingStore, ctx: DispatchContext, options: SchedulerOptions = {}) {
     this.store = store;
     this.ctx = ctx;
     this.options = options;
-    this.petTriggerFireHandler = options.onPetTriggerFire ?? null;
+    this.companionTriggerFireHandler = options.onCompanionTriggerFire ?? null;
     this.now = options.now ?? Date.now;
     this.lateAfterMs = options.lateAfterMs ?? minute;
     this.catchupWithinMs = options.catchupWithinMs ?? 24 * 60 * minute;
   }
 
-  attachPetTriggerHook(handler: PetTriggerFireHandler | null): void {
-    this.petTriggerFireHandler = handler;
+  attachCompanionTriggerHook(handler: CompanionTriggerFireHandler | null): void {
+    this.companionTriggerFireHandler = handler;
   }
 
-  upsertPetTriggerSchedule(input: {
+  upsertCompanionTriggerSchedule(input: {
     scheduleId?: string | null;
-    petId: string;
+    companionId: string;
     triggerId: string;
     title: string;
     cadence: ScheduleCadence;
@@ -108,8 +112,8 @@ export class Scheduler implements TurnScheduling {
           cadence: input.cadence,
           timeZone: zone,
           missedPolicy: input.missedPolicy,
-          target: { kind: "pet_trigger", petId: input.petId, triggerId: input.triggerId },
-          petId: input.petId,
+          target: { kind: "companion_trigger", companionId: input.companionId, triggerId: input.triggerId },
+          companionId: input.companionId,
           triggerId: input.triggerId,
           workspaceId: null,
           revision: existing.schedule.revision + 1,
@@ -122,13 +126,13 @@ export class Scheduler implements TurnScheduling {
       : {
           id: newId("s"),
           workspaceId: null,
-          petId: input.petId,
+          companionId: input.companionId,
           triggerId: input.triggerId,
           title: input.title,
           cadence: input.cadence,
           timeZone: zone,
           missedPolicy: input.missedPolicy,
-          target: { kind: "pet_trigger", petId: input.petId, triggerId: input.triggerId },
+          target: { kind: "companion_trigger", companionId: input.companionId, triggerId: input.triggerId },
           revision: 1,
           enabled: input.enabled,
           executionAuthorized: input.enabled,
@@ -149,7 +153,7 @@ export class Scheduler implements TurnScheduling {
     return schedule;
   }
 
-  removePetTriggerSchedule(scheduleId: string): void {
+  removeCompanionTriggerSchedule(scheduleId: string): void {
     const existing = this.store.schedule(scheduleId);
     if (!existing || existing.schedule.deletedAt !== null) return;
     const now = this.now();
@@ -169,17 +173,20 @@ export class Scheduler implements TurnScheduling {
       });
       for (const run of this.store.liveRuns()) {
         if (run.run.scheduleId === scheduleId && isQueued(run.run)) {
-          this.terminal(run, "cancelled", "Pet trigger removed");
+          this.terminal(run, "cancelled", "Companion trigger removed");
         }
       }
       this.store.afterCommit(() => this.wake());
     });
   }
 
-  removePetSchedulesForPet(petId: string): void {
+  removeCompanionSchedulesForCompanion(companionId: string): void {
     for (const s of this.store.schedules()) {
-      if (s.petId === petId || (s.target.kind === "pet_trigger" && s.target.petId === petId)) {
-        this.removePetTriggerSchedule(s.id);
+      if (
+        s.companionId === companionId ||
+        (s.target.kind === "companion_trigger" && s.target.companionId === companionId)
+      ) {
+        this.removeCompanionTriggerSchedule(s.id);
       }
     }
   }
@@ -435,12 +442,15 @@ export class Scheduler implements TurnScheduling {
   private authorized(
     authorityId: string | null,
     workspaceId: string | null,
-    petId: string | null = null,
+    companionId: string | null = null,
     command?: DispatchCommand,
   ): boolean {
     if (authorityId === null) return true;
     if (workspaceId === null) {
-      return petId !== null && (this.options.canDispatchPet ? this.options.canDispatchPet(authorityId, petId) : true);
+      return (
+        companionId !== null &&
+        (this.options.canDispatchCompanion ? this.options.canDispatchCompanion(authorityId, companionId) : true)
+      );
     }
     const pairedDispatch = command?.type === "agent.create" && command.pairedDispatch === true;
     return this.options.canDispatch?.(authorityId, workspaceId, "operate", pairedDispatch) === true;
@@ -456,10 +466,10 @@ export class Scheduler implements TurnScheduling {
   }
 
   private validateSpec(workspaceId: string | null, spec: ScheduleSpec): ScheduleSpec {
-    if (spec.target.kind === "pet_trigger") {
-      const pet = this.ctx.repo.pet(spec.target.petId);
-      if (!pet || pet.status === "archived") {
-        throw new CommandError("invalid_schedule_target", "Pet must exist and not be archived");
+    if (spec.target.kind === "companion_trigger") {
+      const companion = this.ctx.repo.companion(spec.target.companionId);
+      if (!companion || companion.status === "archived") {
+        throw new CommandError("invalid_schedule_target", "Companion must exist and not be archived");
       }
     } else {
       if (!workspaceId) throw new CommandError("not_found", "Available workspace not found");
@@ -485,13 +495,13 @@ export class Scheduler implements TurnScheduling {
     const now = this.now();
     if (command.type === "schedule.create") {
       const spec = this.validateSpec(command.workspaceId, command.spec);
-      const petId = spec.target.kind === "pet_trigger" ? spec.target.petId : null;
-      const triggerId = spec.target.kind === "pet_trigger" ? spec.target.triggerId : null;
+      const companionId = spec.target.kind === "companion_trigger" ? spec.target.companionId : null;
+      const triggerId = spec.target.kind === "companion_trigger" ? spec.target.triggerId : null;
       const schedule: Schedule = {
         ...spec,
         id: newId("s"),
-        workspaceId: spec.target.kind === "pet_trigger" ? null : command.workspaceId,
-        petId,
+        workspaceId: spec.target.kind === "companion_trigger" ? null : command.workspaceId,
+        companionId,
         triggerId,
         revision: 1,
         enabled: command.enabled,
@@ -519,7 +529,7 @@ export class Scheduler implements TurnScheduling {
           "Enable the scheduled automation and grant execution permission first",
         );
       }
-      if (!this.authorized(authorityId, schedule.workspaceId, schedule.petId ?? null))
+      if (!this.authorized(authorityId, schedule.workspaceId, schedule.companionId ?? null))
         throw new CommandError("forbidden", "No permission to run tasks in this workspace");
       const run = this.enqueueSchedule(record, null, command.commandId, authorityId, now);
       this.store.afterCommit(() => this.wake());
@@ -652,7 +662,7 @@ export class Scheduler implements TurnScheduling {
       if (authorityId !== null && authorityId !== record.authorityId) {
         throw new CommandError("forbidden", "Only the submitting device or local operator can continue this run");
       }
-      if (!this.authorized(record.authorityId, run.workspaceId, run.petId ?? null, record.work?.command)) {
+      if (!this.authorized(record.authorityId, run.workspaceId, run.companionId ?? null, record.work?.command)) {
         throw new CommandError("forbidden", "Execution grant for the original task was revoked");
       }
       this.change({ ...record, expiresAt: null }, { status: "queued", reason: null });
@@ -741,13 +751,13 @@ export class Scheduler implements TurnScheduling {
   ): RunRecord {
     const command = work?.command;
     const workspaceId = schedule ? schedule.schedule.workspaceId : (work?.workspaceId ?? null);
-    const petId =
-      schedule?.schedule.petId ??
-      (schedule?.schedule.target.kind === "pet_trigger" ? schedule.schedule.target.petId : null);
+    const companionId =
+      schedule?.schedule.companionId ??
+      (schedule?.schedule.target.kind === "companion_trigger" ? schedule.schedule.target.companionId : null);
     const triggerId =
       schedule?.schedule.triggerId ??
-      (schedule?.schedule.target.kind === "pet_trigger" ? schedule.schedule.target.triggerId : null);
-    if (!workspaceId && !petId) throw new Error("Cannot record work without a Workspace or Pet");
+      (schedule?.schedule.target.kind === "companion_trigger" ? schedule.schedule.target.triggerId : null);
+    if (!workspaceId && !companionId) throw new Error("Cannot record work without a Workspace or Companion");
     const title =
       schedule?.schedule.title ?? (command && "text" in command ? titleFromText(command.text) : "Follow-up");
     const timeZone = schedule?.schedule.timeZone ?? null;
@@ -760,7 +770,7 @@ export class Scheduler implements TurnScheduling {
       run: {
         id: newId("r"),
         workspaceId,
-        ...(petId ? { petId } : {}),
+        ...(companionId ? { companionId } : {}),
         ...(triggerId ? { triggerId } : {}),
         scheduleId: schedule?.schedule.id ?? null,
         scheduleRevision: schedule?.schedule.revision ?? null,
@@ -796,7 +806,7 @@ export class Scheduler implements TurnScheduling {
   ): WorkRun {
     const { target, workspaceId } = schedule.schedule;
     const commandId = id ?? newId("scheduled");
-    if (target.kind === "pet_trigger") {
+    if (target.kind === "companion_trigger") {
       const record = this.newRun(null, authorityId, schedule, at, commandId, now);
       const fireAt = at ?? now;
       const runRecord: RunRecord = {
@@ -813,11 +823,11 @@ export class Scheduler implements TurnScheduling {
         },
       };
       this.store.saveRun(runRecord);
-      const hook = this.petTriggerFireHandler;
+      const hook = this.companionTriggerFireHandler;
       if (hook) {
         this.store.afterCommit(() => {
-          void Promise.resolve(hook(target.petId, target.triggerId, fireAt)).catch((err) => {
-            console.error("[scheduler] pet trigger hook failed:", err);
+          void Promise.resolve(hook(target.companionId, target.triggerId, fireAt)).catch((err) => {
+            console.error("[scheduler] companion trigger hook failed:", err);
           });
         });
       }
@@ -900,7 +910,7 @@ export class Scheduler implements TurnScheduling {
 
   private canRun(record: RunRecord): boolean {
     const { run, work } = record;
-    if (!this.authorized(record.authorityId, run.workspaceId, run.petId ?? null, work?.command)) return false;
+    if (!this.authorized(record.authorityId, run.workspaceId, run.companionId ?? null, work?.command)) return false;
     if (
       work?.command.type === "agent.followUp.continue" &&
       (!run.workspaceId || !this.authorized(this.store.followUpAuthority(work.command.itemId), run.workspaceId))

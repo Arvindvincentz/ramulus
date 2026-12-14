@@ -1,6 +1,6 @@
 // Mobile-native shell (<720px or short phone landscape):
 // - Master-Detail navigation stack (Hub ↔ Detail) while keeping <Stage> mounted across resizes
-// - Unified 5-tab floating frosted bottom bar (Workbench · Pet · [+] Create · Computer · More)
+// - Unified 5-tab floating frosted bottom bar (Workbench · Companion · [+] Create · Computer · More)
 // - Standalone Create primary page mode (target workspace header, quick-launch actions, thumb-zone composer)
 // - Streamlined Mobile Workbench Hub (workspace scope sheet, calm quick-rail, segmented status filter, interactive sort)
 // - Draggable two-detent Inspector Bottom Sheet (half ↔ full)
@@ -25,6 +25,9 @@ import {
   useRef,
   useState,
 } from "react";
+import { CompanionAvatar } from "../companion/CompanionAvatar.tsx";
+import { companionIdOfTabKey } from "../companion/keys.ts";
+import { useCompanionSummary } from "../companion/use-companion.ts";
 import { useComputerDestStore } from "../destinations/computer/store.ts";
 import { openConnectionPopover } from "../host/ConnectionControls.tsx";
 import { RemoteStartSurface } from "../host/RemoteStartSurface.tsx";
@@ -48,10 +51,6 @@ import {
   workspacesOf,
 } from "../model/tree.ts";
 import { activeCloudUser, cloudUserInitials, useCloudAccountState } from "../model/use-cloud-account.ts";
-import { petIdOfTabKey } from "../pet/keys.ts";
-import { PetAvatar } from "../pet/PetAvatar.tsx";
-import { PET_COMING_SOON } from "../pet/PetComingSoon.tsx";
-import { usePetSummary } from "../pet/use-pet.ts";
 import {
   GitHubMark,
   GoogleMark,
@@ -269,7 +268,7 @@ function MobileScopeSheet({ close, mode = "scope" }: { close: () => void; mode?:
     }
   }, [mobileView, close]);
 
-  const activeWorkspaces = useMemo(() => workspaces.filter((w) => !w.archived && w.role !== "pet"), [workspaces]);
+  const activeWorkspaces = useMemo(() => workspaces.filter((w) => !w.archived && w.role !== "companion"), [workspaces]);
   const activeWs = isTargetMode
     ? resolveDefaultCreateWorkspace(workspaces, projects, createWsId ?? wsId)
     : (workspaces.find((w) => w.id === wsId) ?? activeWorkspaces[0] ?? workspaces.find((w) => !w.archived));
@@ -696,16 +695,16 @@ function MobileHubTopBar({
   const workspaces = useHostTree((s) => s.workspaces);
   const connection = useHostTree((s) => s.connection);
   const hostSources = useHostTree((s) => s.hostSources);
-  const selectedPetRef = useUi((s) => s.selectedPetRef);
-  const petSummary = usePetSummary(selectedPetRef);
-  const hasMultiplePets = useHostTree((s) => (s.allPets ?? s.pets ?? []).length > 1);
+  const selectedCompanionRef = useUi((s) => s.selectedCompanionRef);
+  const companionSummary = useCompanionSummary(selectedCompanionRef);
+  const hasMultipleCompanions = useHostTree((s) => (s.allCompanions ?? s.companions ?? []).length > 1);
   const conn = useConnectionOverview();
   const fleet = resolveFleetSummary(conn, hostSources);
   const cloudAcct = useCloudAccountState();
   const cloudUser = activeCloudUser(cloudAcct);
   const cloudDisabled = Boolean(cloudAcct.hostStatus && !cloudAcct.hostStatus.enabled);
 
-  const activeWorkspaces = useMemo(() => workspaces.filter((w) => !w.archived && w.role !== "pet"), [workspaces]);
+  const activeWorkspaces = useMemo(() => workspaces.filter((w) => !w.archived && w.role !== "companion"), [workspaces]);
   const activeWs = workspaces.find((w) => w.id === wsId) ?? activeWorkspaces[0] ?? workspaces.find((w) => !w.archived);
   const activeProj = projects.find((p) => p.id === activeWs?.projectId);
   const createWs = useMemo(
@@ -742,11 +741,9 @@ function MobileHubTopBar({
     createWs?.branch && !sameCrumbName(createWs.name, createWs.branch)
       ? `${createBaseName} · ${createWs.branch}`
       : createBaseName;
-  const petName = PET_COMING_SOON
-    ? t("rail.pet")
-    : petSummary.pet
-      ? petSummary.name.trim() || t("rail.pet")
-      : t("pet.space");
+  const companionName = companionSummary.companion
+    ? companionSummary.name.trim() || t("rail.companion")
+    : t("companion.space");
   const showHostPill = fleet.total >= 2;
   const floatingHub = floating ?? mobileTopBarFloats("hub", mobileTab, null, false);
   return (
@@ -779,28 +776,28 @@ function MobileHubTopBar({
           <span className="ell">{createTargetLabel}</span>
           <Icon name="down" cls="xs" />
         </button>
-      ) : mobileTab === "pet" && !PET_COMING_SOON && hasMultiplePets ? (
+      ) : mobileTab === "companion" && hasMultipleCompanions ? (
         <button
           type="button"
           className="mob-scope-pill"
           aria-haspopup="dialog"
-          aria-label={`${petName} · ${t("pet.switcher.label")}`}
+          aria-label={`${companionName} · ${t("companion.switcher.label")}`}
           onClick={(e) => {
             const anchor = e.currentTarget;
             triggerHaptic(api.platform, api.ui, "selection");
-            void import("../pet/PetList.tsx").then((m) => m.openPetSwitcher(api, anchor));
+            void import("../companion/CompanionList.tsx").then((m) => m.openCompanionSwitcher(api, anchor));
           }}
         >
-          <PetAvatar appearance={petSummary.appearance} state={petSummary.pose} size={20} />
-          <span className="ell">{petName}</span>
+          <CompanionAvatar appearance={companionSummary.appearance} state={companionSummary.pose} size={20} />
+          <span className="ell">{companionName}</span>
           <Icon name="down" cls="xs" />
         </button>
       ) : (
         <h1 className="mob-hub-title">
           {mobileTab === "computer"
             ? t("computer.dest.title")
-            : mobileTab === "pet"
-              ? petName
+            : mobileTab === "companion"
+              ? companionName
               : mobileTab === "create"
                 ? t("mobile.tab.create")
                 : t("mobile.moreTitle")}
@@ -825,7 +822,7 @@ function MobileHubTopBar({
       <span className="mob-top-sp" />
       <span className="update-slot" ref={updateSlot} />
       <div className="mob-gcluster">
-        {(mobileTab === "pet" || mobileTab === "create") && dest.right ? (
+        {(mobileTab === "companion" || mobileTab === "create") && dest.right ? (
           <button
             type="button"
             className="mob-ibtn"
@@ -1061,7 +1058,7 @@ const MobileDetailTopBar = memo(function MobileDetailTopBar({
 function canCloseMobileTab(destId: DestId, tabKey: string, totalTabs: number, totalPanes: number): boolean {
   if (totalTabs > 1 || totalPanes > 1) return true;
   if (destId === "workbench") return true;
-  if (destId === "pet") return !tabKey.startsWith("pet-talk:") && !tabKey.startsWith("pet-empty:");
+  if (destId === "companion") return !tabKey.startsWith("companion-talk:") && !tabKey.startsWith("companion-empty:");
   if (destId === "plans") return tabKey !== "plans:overview";
   return false;
 }
@@ -1094,17 +1091,17 @@ function MobileDetailTitle({
     return panes(g.root).reduce((sum, p) => sum + p.tabs.length, 0);
   });
   const isProjectTab = tabKey.startsWith("project:");
-  const isPetDest = dest.id === "pet";
-  const tabPetId = isPetDest ? petIdOfTabKey(tabKey) : null;
-  const tabPet = useHostTree((s) => {
-    if (!isPetDest) return undefined;
-    const pets = s.allPets ?? s.pets ?? [];
-    if (tabPetId) return pets.find((p) => p.petId === tabPetId);
-    return pets.find((p) => p.petId === s.primaryPetId) ?? pets[0];
+  const isCompanionDest = dest.id === "companion";
+  const tabCompanionId = isCompanionDest ? companionIdOfTabKey(tabKey) : null;
+  const tabCompanion = useHostTree((s) => {
+    if (!isCompanionDest) return undefined;
+    const companions = s.allCompanions ?? s.companions ?? [];
+    if (tabCompanionId) return companions.find((p) => p.companionId === tabCompanionId);
+    return companions.find((p) => p.companionId === s.primaryCompanionId) ?? companions[0];
   });
   const showSubBranch = Boolean(!isProjectTab && ws?.branch && !sameCrumbName(ws.name, ws.branch));
-  const sub = isPetDest
-    ? [tabPet?.name, tabCount > 1 ? t("mobile.openTabsHint", { n: tabCount }) : null].filter(Boolean).join(" · ")
+  const sub = isCompanionDest
+    ? [tabCompanion?.name, tabCount > 1 ? t("mobile.openTabsHint", { n: tabCount }) : null].filter(Boolean).join(" · ")
     : [
         isProjectTab ? null : ws?.name,
         showSubBranch ? ws?.branch : null,
@@ -1112,7 +1109,7 @@ function MobileDetailTitle({
       ]
         .filter(Boolean)
         .join(" · ");
-  const showDetailHostChip = Boolean(!isPetDest && wsSource && !wsSource.local && hostSourceCount >= 2);
+  const showDetailHostChip = Boolean(!isCompanionDest && wsSource && !wsSource.local && hostSourceCount >= 2);
   const titleBtnRef = useRef<HTMLButtonElement>(null);
   const showTabs = (anchor: HTMLElement, scrollTop = 0) => {
     api.overlays.popover(
@@ -2527,9 +2524,9 @@ function MobileWorkbenchHub({ peeking = false }: { peeking?: boolean }) {
   );
 
   const railWorkspaces = useMemo(() => {
-    const nonPet = workspaces.filter((w) => !w.archived && w.role !== "pet");
+    const nonCompanion = workspaces.filter((w) => !w.archived && w.role !== "companion");
     return sortProjects(projects, sidebarOrder.projects).flatMap((p) =>
-      orderWorkspacesAsFamilies(workspacesOf(p.id, nonPet, sidebarOrder.workspaces[p.id])).map((item) => item.ws),
+      orderWorkspacesAsFamilies(workspacesOf(p.id, nonCompanion, sidebarOrder.workspaces[p.id])).map((item) => item.ws),
     );
   }, [projects, workspaces, sidebarOrder.projects, sidebarOrder.workspaces]);
 
@@ -2544,7 +2541,7 @@ function MobileWorkbenchHub({ peeking = false }: { peeking?: boolean }) {
   const scopedAgents = useMemo(() => {
     const allowedWs = new Set(
       workspaces
-        .filter((w) => !w.archived && w.role !== "pet" && (mobileScopeAll || w.id === activeWsId))
+        .filter((w) => !w.archived && w.role !== "companion" && (mobileScopeAll || w.id === activeWsId))
         .map((w) => w.id),
     );
     return agents.filter((a) => allowedWs.has(a.workspaceId));
@@ -3043,7 +3040,7 @@ function MobileMoreHub({ peeking = false }: { peeking?: boolean }) {
   const runs = useHostTree((s) => s.runs);
   const conn = useConnectionOverview();
   const prefs = useUi((s) => s.prefs);
-  const activeWsCount = workspaces.filter((w) => !w.archived && w.role !== "pet").length;
+  const activeWsCount = workspaces.filter((w) => !w.archived && w.role !== "companion").length;
   const heldRunCount = useMemo(
     () => runs.filter((r) => r.status === "held" || (r.status === "unknown" && r.releasedAt === null)).length,
     [runs],
@@ -3683,7 +3680,7 @@ export function MobileBottomNav({ hidden }: { hidden: boolean }) {
       (s.draftMaterials[MOBILE_CREATE_TARGET]?.length ?? 0) > 0 ||
       Boolean(s.submissions[MOBILE_CREATE_TARGET]),
   );
-  const petSummary = usePetSummary(null);
+  const companionSummary = useCompanionSummary(null);
   const agents = useHostTree((s) => s.agents);
   const workspaces = useHostTree((s) => s.workspaces);
   const moreHasAttention = useHostTree((s) =>
@@ -3702,18 +3699,13 @@ export function MobileBottomNav({ hidden }: { hidden: boolean }) {
   });
 
   const wbHasAttention = useMemo(() => {
-    const petWs = new Set(workspaces.filter((w) => w.role === "pet").map((w) => w.id));
-    return agents.some((a) => !a.archived && !petWs.has(a.workspaceId) && a.attention !== null);
+    const companionWs = new Set(workspaces.filter((w) => w.role === "companion").map((w) => w.id));
+    return agents.some((a) => !a.archived && !companionWs.has(a.workspaceId) && a.attention !== null);
   }, [agents, workspaces]);
 
-  const petPose = petSummary.pose;
-  const petDotTone = PET_COMING_SOON
-    ? null
-    : petSummary.blockingCount > 0
-      ? "att"
-      : petSummary.unreadCount > 0
-        ? "pet"
-        : null;
+  const companionPose = companionSummary.pose;
+  const companionDotTone =
+    companionSummary.blockingCount > 0 ? "att" : companionSummary.unreadCount > 0 ? "companion" : null;
 
   const selectTab = (tab: MobileTabId) => {
     triggerHaptic(api.platform, api.ui, "selection");
@@ -3722,8 +3714,8 @@ export function MobileBottomNav({ hidden }: { hidden: boolean }) {
         ? "workbench"
         : tab === "computer"
           ? "computer"
-          : tab === "pet"
-            ? "pet"
+          : tab === "companion"
+            ? "companion"
             : destId;
     if (tab === "computer") {
       useComputerDestStore.getState().showDeck();
@@ -3762,18 +3754,20 @@ export function MobileBottomNav({ hidden }: { hidden: boolean }) {
           <button
             type="button"
             className="mob-btab"
-            aria-current={selectedTab === "pet" ? "page" : undefined}
-            onClick={() => selectTab("pet")}
+            aria-current={selectedTab === "companion" ? "page" : undefined}
+            onClick={() => selectTab("companion")}
           >
-            <span className="mob-btab-ic mob-btab-pet">
-              {!PET_COMING_SOON && petSummary.configured ? (
-                <PetAvatar appearance={petSummary.appearance} state={petPose} size={22} />
+            <span className="mob-btab-ic mob-btab-companion">
+              {companionSummary.configured ? (
+                <CompanionAvatar appearance={companionSummary.appearance} state={companionPose} size={22} />
               ) : (
-                <Icon name="pet" cls="sm" />
+                <Icon name="companion" cls="sm" />
               )}
-              {petDotTone ? <span className="mob-btab-dot" data-tone={petDotTone} aria-hidden="true" /> : null}
+              {companionDotTone ? (
+                <span className="mob-btab-dot" data-tone={companionDotTone} aria-hidden="true" />
+              ) : null}
             </span>
-            <span>{t("mobile.tab.pet")}</span>
+            <span>{t("mobile.tab.companion")}</span>
           </button>
 
           <button
@@ -3786,7 +3780,7 @@ export function MobileBottomNav({ hidden }: { hidden: boolean }) {
           >
             <span className="mob-create-orb" aria-hidden="true">
               <Icon name="plus" />
-              {hasCreateDraft ? <span className="mob-btab-dot" data-tone="pet" aria-hidden="true" /> : null}
+              {hasCreateDraft ? <span className="mob-btab-dot" data-tone="companion" aria-hidden="true" /> : null}
             </span>
           </button>
 

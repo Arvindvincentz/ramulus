@@ -1120,16 +1120,21 @@ rl.on("line", (line) => {
         {
           cwd: fx.dir,
           skills: [
-            { name: "pet-main", path: "", scope: "user", enabled: false },
-            { name: "pet-main", path: "/repo/.agents/skills/pet-main/SKILL.md", scope: "repo", enabled: true },
+            { name: "companion-main", path: "", scope: "user", enabled: false },
+            {
+              name: "companion-main",
+              path: "/repo/.agents/skills/companion-main/SKILL.md",
+              scope: "repo",
+              enabled: true,
+            },
           ],
         },
       ],
     });
     expect(parsed.discoveredSkills).toEqual([
       {
-        name: "pet-main",
-        nativePath: "/repo/.agents/skills/pet-main/SKILL.md",
+        name: "companion-main",
+        nativePath: "/repo/.agents/skills/companion-main/SKILL.md",
         scope: "repo",
         enabled: true,
       },
@@ -1161,15 +1166,15 @@ rl.on("line", (line) => {
         response: {
           commands: [
             { name: "compact", description: "Compact context", builtin: true },
-            { name: "ramulus-pet-main", description: "Pet main discipline (project)", path: "/pet/.claude/skills/ramulus-pet-main/SKILL.md" },
+            { name: "ramulus-companion-main", description: "Companion main discipline (project)", path: "/companion/.claude/skills/ramulus-companion-main/SKILL.md" },
             { name: "legacy-disabled", description: "Old skill (user)", enabled: false }
           ],
-          skills: [{ name: "workspace-audit", scope: "project", path: "/pet/.claude/skills/workspace-audit/SKILL.md", enabled: true }]
+          skills: [{ name: "workspace-audit", scope: "project", path: "/companion/.claude/skills/workspace-audit/SKILL.md", enabled: true }]
         }
       }
     });
   } else if (frame.type === "user") {
-    send({ type: "system", subtype: "init", session_id: "claude-s1", skills: ["ramulus-pet-main", "runtime-extra"] });
+    send({ type: "system", subtype: "init", session_id: "claude-s1", skills: ["ramulus-companion-main", "runtime-extra"] });
     send({ type: "result", subtype: "success", is_error: false, result: "ok", session_id: "claude-s1" });
   }
 });
@@ -1183,8 +1188,8 @@ rl.on("line", (line) => {
 
     expect(await claudeSession.listDiscoveredSkills?.()).toEqual([
       {
-        name: "ramulus-pet-main",
-        nativePath: "/pet/.claude/skills/ramulus-pet-main/SKILL.md",
+        name: "ramulus-companion-main",
+        nativePath: "/companion/.claude/skills/ramulus-companion-main/SKILL.md",
         scope: "project",
         enabled: true,
       },
@@ -1196,7 +1201,7 @@ rl.on("line", (line) => {
       },
       {
         name: "workspace-audit",
-        nativePath: "/pet/.claude/skills/workspace-audit/SKILL.md",
+        nativePath: "/companion/.claude/skills/workspace-audit/SKILL.md",
         scope: "project",
         enabled: true,
       },
@@ -1207,8 +1212,8 @@ rl.on("line", (line) => {
     await claudeEvents.waitFor("turn.done");
     expect(await claudeSession.listDiscoveredSkills?.()).toEqual([
       {
-        name: "ramulus-pet-main",
-        nativePath: "/pet/.claude/skills/ramulus-pet-main/SKILL.md",
+        name: "ramulus-companion-main",
+        nativePath: "/companion/.claude/skills/ramulus-companion-main/SKILL.md",
         scope: "project",
         enabled: true,
       },
@@ -1220,7 +1225,7 @@ rl.on("line", (line) => {
       },
       {
         name: "workspace-audit",
-        nativePath: "/pet/.claude/skills/workspace-audit/SKILL.md",
+        nativePath: "/companion/.claude/skills/workspace-audit/SKILL.md",
         scope: "project",
         enabled: true,
       },
@@ -1257,9 +1262,9 @@ rl.on("line", (line) => {
           availableCommands: [
             { name: "plan", description: "Create a plan", _meta: { commandType: "builtin" } },
             {
-              name: "skill:ramulus-pet-main",
-              description: "Pet skill (project)",
-              _meta: { commandType: "skill", path: "/pet/.opencode/skills/ramulus-pet-main/SKILL.md" }
+              name: "skill:ramulus-companion-main",
+              description: "Companion skill (project)",
+              _meta: { commandType: "skill", path: "/companion/.opencode/skills/ramulus-companion-main/SKILL.md" }
             },
             {
               name: "custom-skill",
@@ -1287,8 +1292,8 @@ rl.on("line", (line) => {
 
     expect(await acpSession.listDiscoveredSkills?.()).toEqual([
       {
-        name: "ramulus-pet-main",
-        nativePath: "/pet/.opencode/skills/ramulus-pet-main/SKILL.md",
+        name: "ramulus-companion-main",
+        nativePath: "/companion/.opencode/skills/ramulus-companion-main/SKILL.md",
         scope: "project",
         enabled: true,
       },

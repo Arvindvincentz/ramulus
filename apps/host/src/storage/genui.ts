@@ -86,7 +86,7 @@ function rowToMeta(row: GenuiRow): GenuiSurfaceMeta {
   const kind: GenuiKind = VALID_KINDS.has(row.kind as GenuiKind) ? (row.kind as GenuiKind) : "custom";
   return {
     id: row.id,
-    ownerKind: row.owner_kind === "pet" ? "pet" : "agent",
+    ownerKind: row.owner_kind === "companion" ? "companion" : "agent",
     ownerId: row.owner_id,
     workspaceId: row.workspace_id,
     turnId: row.turn_id,
@@ -174,7 +174,7 @@ export function isAllowedGenuiAssetExt(filePath: string): boolean {
 }
 
 /**
- * Resolves a local GenUI asset path against an optional root directory (Workspace or Pet directory):
+ * Resolves a local GenUI asset path against an optional root directory (Workspace or Companion directory):
  * accepts any allowed absolute path (including normalized `file://` URIs) and strictly root-contained relative paths.
  */
 export function createWorkspaceLocalAssetResolver(

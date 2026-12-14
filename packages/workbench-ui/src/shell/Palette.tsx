@@ -28,7 +28,6 @@ import { openRamulusUri } from "../model/ramulus-navigation.ts";
 import { activeCloudUser, useCloudAccountState } from "../model/use-cloud-account.ts";
 import { runWorkbenchCloudE2eeSync } from "../model/use-cloud-e2ee-sync.ts";
 import { useWorkspaceFiles } from "../model/workspace-files.ts";
-import { PET_COMING_SOON } from "../pet/PetComingSoon.tsx";
 import { isRemoteOnlyPlatform } from "../platform.ts";
 import { openCloudSignInDialog } from "../settings/host/CloudSignInDialog.tsx";
 import { SETTING_ITEMS, SETTING_PAGE_BY_ID, visibleSettingPages } from "../settings/registry.ts";
@@ -272,11 +271,10 @@ export function Palette({ mode }: { mode: NonNullable<UiState["palette"]> }) {
     }));
     go.push({
       group: "palette.groupGo",
-      label: t(api.dests.pet.label),
-      ...(PET_COMING_SOON ? { sub: t("pet.comingSoon.badge") } : {}),
-      icon: api.dests.pet.icon,
-      kbd: primaryChord("go-pet", shortcuts),
-      run: () => api.go("pet"),
+      label: t(api.dests.companion.label),
+      icon: api.dests.companion.icon,
+      kbd: primaryChord("go-companion", shortcuts),
+      run: () => api.go("companion"),
     });
     const common: PaletteItem[] = [
       {

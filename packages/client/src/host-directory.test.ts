@@ -194,10 +194,12 @@ it("rejects cancelled reviews before sending, including commands through a remot
   );
   cleanup.push(() => store.dispose?.());
   const client = store.directory.clientForHost!("review")!;
-  await expect(client.command("pet.send", { petId: "p", text: "private", mode: "queue" })).rejects.toThrow("cancelled");
+  await expect(client.command("companion.send", { companionId: "p", text: "private", mode: "queue" })).rejects.toThrow(
+    "cancelled",
+  );
   expect(beforeRemoteCommand).toHaveBeenCalledWith(
     expect.objectContaining({
-      command: { type: "pet.send", petId: "p", text: "private", mode: "queue" },
+      command: { type: "companion.send", companionId: "p", text: "private", mode: "queue" },
     }),
   );
   expect(network).not.toHaveBeenCalled();
@@ -490,7 +492,7 @@ it("causes ZERO slice reference churn during streaming item.delta and propagates
   expect(after.reports).toBe(before.reports);
   expect(after.crossQuestions).toBe(before.crossQuestions);
   expect(after.worktreeOps).toBe(before.worktreeOps);
-  expect(after.pets).toBe(before.pets);
+  expect(after.companions).toBe(before.companions);
   expect(after.computerSessions).toBe(before.computerSessions);
   expect(after.computerSettings).toBe(before.computerSettings);
   expect(after.vaultCredentials).toBe(before.vaultCredentials);

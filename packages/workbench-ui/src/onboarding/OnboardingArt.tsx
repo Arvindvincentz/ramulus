@@ -1,13 +1,13 @@
 // Architectural theme-adaptive studio artwork and live interactive previews for Ramulus onboarding.
 // Every visual reads Workbench CSS custom properties so it harmonizes across all 6 palettes
 // in light & dark modes, native macOS vibrancy, and every responsive viewport.
-import type { Agent, ExecutorInfo, PetAppearance } from "@ramulus/core";
+import type { Agent, CompanionAppearance, ExecutorInfo } from "@ramulus/core";
 import { type CSSProperties, useEffect, useId, useState } from "react";
 import { agentLogo } from "../assets.ts";
+import { CompanionAvatar, type CompanionPoseState } from "../companion/CompanionAvatar.tsx";
 import { EXECUTOR_NAMES } from "../destinations/library/shared.tsx";
 import { useT } from "../i18n.tsx";
 import { BrandMark, ExecLogo, Icon, type IconName } from "../icons.tsx";
-import { PetAvatar, type PetPoseState } from "../pet/PetAvatar.tsx";
 import type { PlatformKind } from "../platform.ts";
 import type { DestDef } from "../shell/types.ts";
 import { WorkbenchModeSwitch } from "../shell/WorkbenchModeSwitch.tsx";
@@ -33,8 +33,8 @@ export function WelcomeHeroArt({
   compact = false,
   railVisible = false,
 }: {
-  appearance?: PetAppearance;
-  showPet?: boolean;
+  appearance?: CompanionAppearance;
+  showCompanion?: boolean;
   patted?: boolean;
   bubble?: string | null;
   onPat?: () => void;
@@ -808,20 +808,20 @@ export function RailLayoutPreview({
   profile,
   rail,
   dests,
-  petAppearance,
-  petReady,
-  petEnabled,
-  petName,
+  companionAppearance,
+  companionReady,
+  companionEnabled,
+  companionName,
   glass,
   trafficLights,
 }: {
   profile: OnboardingProfile;
   rail: RailPrefs;
   dests: Readonly<Record<DestId, DestDef>>;
-  petAppearance: PetAppearance;
-  petReady: boolean;
-  petEnabled: boolean;
-  petName: string;
+  companionAppearance: CompanionAppearance;
+  companionReady: boolean;
+  companionEnabled: boolean;
+  companionName: string;
   glass: number;
   trafficLights: boolean;
 }) {
@@ -836,18 +836,18 @@ export function RailLayoutPreview({
   useEffect(() => {
     if (rail.visible) {
       setMenuOpen(false);
-      if (activeDest === "pet" && !rail.showPet) {
+      if (activeDest === "companion" && !rail.showCompanion) {
         setActiveDest("workbench");
-      } else if (activeDest !== "pet" && activeDest !== "workbench" && rail.hidden.includes(activeDest)) {
+      } else if (activeDest !== "companion" && activeDest !== "workbench" && rail.hidden.includes(activeDest)) {
         setActiveDest("workbench");
       }
     }
-  }, [activeDest, rail.hidden, rail.showPet, rail.visible]);
+  }, [activeDest, rail.hidden, rail.showCompanion, rail.visible]);
 
   const activeTitle =
-    activeDest === "workbench" ? "Ramulus" : activeDest === "pet" ? petName : t(dests[activeDest].label);
-  const activeStageLabel = activeDest === "pet" ? petName : t(dests[activeDest].label);
-  const activeStageIcon: IconName = activeDest === "pet" ? "pet" : dests[activeDest].icon;
+    activeDest === "workbench" ? "Ramulus" : activeDest === "companion" ? companionName : t(dests[activeDest].label);
+  const activeStageLabel = activeDest === "companion" ? companionName : t(dests[activeDest].label);
+  const activeStageIcon: IconName = activeDest === "companion" ? "companion" : dests[activeDest].icon;
   const showModeSwitch = !rail.visible;
 
   return (
@@ -869,20 +869,24 @@ export function RailLayoutPreview({
             aria-hidden={!rail.visible || undefined}
             inert={!rail.visible ? true : undefined}
           >
-            {rail.showPet ? (
+            {rail.showCompanion ? (
               <button
                 type="button"
-                className="ob-rpv-ri is-pet"
-                data-pv-dest="pet"
-                aria-pressed={activeDest === "pet"}
-                aria-label={petName}
-                data-tip={petName}
-                onClick={() => setActiveDest("pet")}
+                className="ob-rpv-ri is-companion"
+                data-pv-dest="companion"
+                aria-pressed={activeDest === "companion"}
+                aria-label={companionName}
+                data-tip={companionName}
+                onClick={() => setActiveDest("companion")}
               >
-                {petReady ? (
-                  <PetAvatar appearance={petAppearance} state={petEnabled ? "idle" : "sleeping"} size={20} />
+                {companionReady ? (
+                  <CompanionAvatar
+                    appearance={companionAppearance}
+                    state={companionEnabled ? "idle" : "sleeping"}
+                    size={20}
+                  />
                 ) : (
-                  <Icon name="pet" cls="xs" />
+                  <Icon name="companion" cls="xs" />
                 )}
               </button>
             ) : null}
@@ -948,15 +952,15 @@ export function RailLayoutPreview({
                     <div className="ob-rpv-pop" role="menu" aria-label={t("ob.layout.pvDestinations")}>
                       <button
                         type="button"
-                        className={`ob-rpv-pop-row${activeDest === "pet" ? " is-active" : ""}`}
+                        className={`ob-rpv-pop-row${activeDest === "companion" ? " is-active" : ""}`}
                         role="menuitem"
                         onClick={() => {
-                          setActiveDest("pet");
+                          setActiveDest("companion");
                           setMenuOpen(false);
                         }}
                       >
-                        <Icon name="pet" cls="xs" />
-                        <span className="ell">{petName}</span>
+                        <Icon name="companion" cls="xs" />
+                        <span className="ell">{companionName}</span>
                       </button>
                       {rail.order.map((id) => (
                         <button
@@ -1017,12 +1021,16 @@ export function RailLayoutPreview({
                       </span>
                     ) : null}
                     <WorkbenchModeSwitch
-                      mode={activeDest === "workbench" || activeDest === "pet" ? activeDest : null}
-                      petMark={
-                        petReady ? (
-                          <PetAvatar appearance={petAppearance} state={petEnabled ? "idle" : "sleeping"} size={15} />
+                      mode={activeDest === "workbench" || activeDest === "companion" ? activeDest : null}
+                      companionMark={
+                        companionReady ? (
+                          <CompanionAvatar
+                            appearance={companionAppearance}
+                            state={companionEnabled ? "idle" : "sleeping"}
+                            size={15}
+                          />
                         ) : (
-                          <Icon name="pet" cls="xs" />
+                          <Icon name="companion" cls="xs" />
                         )
                       }
                       onSelect={(next) => {
@@ -1075,34 +1083,34 @@ export function RailLayoutPreview({
 }
 
 /** Compact horizontal Companion Studio Card paired harmoniously under the Atmosphere preview. */
-export function PetSanctuaryArt({
+export function CompanionSanctuaryArt({
   appearance,
   enabled,
   patted,
   bubble,
   onPat,
   compact,
-  petName,
+  companionName,
   speciesName,
 }: {
-  appearance: PetAppearance;
+  appearance: CompanionAppearance;
   enabled: boolean;
   patted: boolean;
   bubble: string | null;
   onPat: () => void;
   compact: boolean;
-  petName?: string;
+  companionName?: string;
   speciesName?: string;
 }) {
   const t = useT();
-  const pose: PetPoseState = !enabled ? "sleeping" : patted ? "wave" : "idle";
-  const speech = bubble ?? (enabled ? t("ob.pet.bubbleActive") : t("ob.pet.bubbleSleep"));
+  const pose: CompanionPoseState = !enabled ? "sleeping" : patted ? "wave" : "idle";
+  const speech = bubble ?? (enabled ? t("ob.companion.bubbleActive") : t("ob.companion.bubbleSleep"));
 
   return (
-    <div className={`ob-pet-studio-card${enabled ? "" : " is-off"}${compact ? " is-mobile" : ""}`}>
-      <button type="button" className="ob-pet-stage-actor" aria-label={t("ob.welcome.patHint")} onClick={onPat}>
-        <span className="ob-pet-ring" aria-hidden="true" />
-        <PetAvatar
+    <div className={`ob-companion-studio-card${enabled ? "" : " is-off"}${compact ? " is-mobile" : ""}`}>
+      <button type="button" className="ob-companion-stage-actor" aria-label={t("ob.welcome.patHint")} onClick={onPat}>
+        <span className="ob-companion-ring" aria-hidden="true" />
+        <CompanionAvatar
           appearance={appearance}
           state={pose}
           size={compact ? 72 : 82}
@@ -1112,13 +1120,15 @@ export function PetSanctuaryArt({
         />
       </button>
 
-      <div className="ob-pet-studio-copy">
-        <div className="ob-pet-studio-meta">
-          {petName ? <b className="ell">{petName}</b> : null}
+      <div className="ob-companion-studio-copy">
+        <div className="ob-companion-studio-meta">
+          {companionName ? <b className="ell">{companionName}</b> : null}
           {speciesName ? <span className="tag">{speciesName}</span> : null}
         </div>
-        <span className={`ob-pet-speech${bubble ? " is-live" : ""}`}>{speech}</span>
-        <small className="ob-pet-cap">{t(compact ? "ob.pet.pvMobileCap" : "ob.pet.pvDesktopCap")}</small>
+        <span className={`ob-companion-speech${bubble ? " is-live" : ""}`}>{speech}</span>
+        <small className="ob-companion-cap">
+          {t(compact ? "ob.companion.pvMobileCap" : "ob.companion.pvDesktopCap")}
+        </small>
       </div>
     </div>
   );
@@ -1321,12 +1331,12 @@ export function TypographyPreviewArt({
 /** Final Step · Poised architectural BrandMark completion seal (clean, editorial, zero clipart leaves/beans). */
 export function ReadyBloomArt({
   appearance,
-  showPet = false,
+  showCompanion = false,
   patted,
   onPat,
 }: {
-  appearance?: PetAppearance;
-  showPet?: boolean;
+  appearance?: CompanionAppearance;
+  showCompanion?: boolean;
   patted?: boolean;
   onPat?: () => void;
 }) {
@@ -1368,9 +1378,19 @@ export function ReadyBloomArt({
       </svg>
       <div className="ob-ready-seal">
         <BrandMark size={40} />
-        {showPet && appearance && onPat ? (
-          <button type="button" className="ob-ready-pet-badge" aria-label={t("ob.welcome.patHint")} onClick={onPat}>
-            <PetAvatar appearance={appearance} state={patted ? "wave" : "idle"} size={28} patted={Boolean(patted)} />
+        {showCompanion && appearance && onPat ? (
+          <button
+            type="button"
+            className="ob-ready-companion-badge"
+            aria-label={t("ob.welcome.patHint")}
+            onClick={onPat}
+          >
+            <CompanionAvatar
+              appearance={appearance}
+              state={patted ? "wave" : "idle"}
+              size={28}
+              patted={Boolean(patted)}
+            />
           </button>
         ) : null}
       </div>

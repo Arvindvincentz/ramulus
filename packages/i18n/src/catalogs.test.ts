@@ -243,7 +243,7 @@ describe("catalogs (10 mainstream global locales)", () => {
       { term: "子代理" },
       { term: "能力库" },
       { term: "其它" },
-      { term: "宠物", allow: new Set(["pet.tour.personaExample", "pet.onboard.personaPlaceholder"]) },
+      { term: "宠物", allow: new Set(["companion.tour.personaExample", "companion.onboard.personaPlaceholder"]) },
     ];
     const violations: string[] = [];
     for (const [key, msg] of Object.entries(catalogs["zh-CN"])) {
@@ -423,7 +423,7 @@ describe("catalogs (10 mainstream global locales)", () => {
       "rail.plans.short",
       "rail.spec",
       "rail.library.short",
-      "rail.pet",
+      "rail.companion.short",
     ] as const;
 
     for (const locale of LOCALES) {

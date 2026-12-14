@@ -59,7 +59,7 @@ pnpm ramulus receipt get <command-id> --json
 
 ### Ramulus Core と Ramulus Cloud の違いは何ですか？
 
-- **Ramulus Core（無料・オープンソース）**：Desktop、Mobile、Web/H5、CLI、18+のAgentアダプター、Custom ACP、Worktree、オーケストレーション、Pet、Plans、Spec、Library、Browser、Computer、ローカルHost、および単一インスタンスのセルフホストE2EE Relayをすべて含みます。
+- **Ramulus Core（無料・オープンソース）**：Desktop、Mobile、Web/H5、CLI、18+のAgentアダプター、Custom ACP、Worktree、オーケストレーション、Companion、Plans、Spec、Library、Browser、Computer、ローカルHost、および単一インスタンスのセルフホストE2EE Relayをすべて含みます。
 - **Ramulus Cloud（提供予定のマネージドサービス）**：グローバル・マルチリージョンE2EE Relayクラスター（VPSやドメイン設定不要）、公式の設定不要APNs/FCMプッシュ通知、アカウント単位の自動Host検出とデバイス間E2EE同期／バックアップ、24時間稼働のクラウドホスト型サンドボックスHost、およびエンタープライズ向けSSO／RBAC／監査統制を提供します。
 
 ### Ramulus が私のコードやプロンプトを保存したり、モデル学習に使ったりすることはありますか？

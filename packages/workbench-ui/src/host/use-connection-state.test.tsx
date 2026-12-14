@@ -424,8 +424,8 @@ describe("Mobile & Tablet connection guidance UI", () => {
         clipboard.mockRestore();
       }
 
-      // Switching to Pet tab shows calm "尚未连接 Host" pill with NO spinner; tapping opens guided bottom sheet
-      fireEvent.click(screen.getByRole("button", { name: "Pet" }));
+      // Switching to Companion tab shows calm "尚未连接 Host" pill with NO spinner; tapping opens guided bottom sheet
+      fireEvent.click(screen.getByRole("button", { name: "Companion" }));
       const tag = await waitFor(() => document.querySelector<HTMLButtonElement>(".conn-tag"));
       expect(tag).toBeTruthy();
       expect(tag?.dataset.phase).toBe("no_host");
@@ -498,8 +498,8 @@ describe("Mobile & Tablet connection guidance UI", () => {
       );
       await waitFor(() => expect(baseStore.getState().connection).toBe("live"));
 
-      // Switch to Pet tab where Stage is visible: healthy remote Host must NOT float an overlay pill on mobile
-      fireEvent.click(screen.getByRole("button", { name: "Pet" }));
+      // Switch to Companion tab where Stage is visible: healthy remote Host must NOT float an overlay pill on mobile
+      fireEvent.click(screen.getByRole("button", { name: "Companion" }));
       await waitFor(() => expect(document.querySelector(".stage")).toBeTruthy());
       expect(document.querySelector(".stage > .conn-tag")).toBeNull();
     } finally {

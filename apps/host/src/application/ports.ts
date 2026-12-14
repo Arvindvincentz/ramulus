@@ -6,6 +6,24 @@ import type {
   BrowserHandoffState,
   BrowserSession,
   Command,
+  CompanionArtifact,
+  CompanionDelegation,
+  CompanionInstanceConfig,
+  CompanionMatter,
+  CompanionMemoryRun,
+  CompanionMemoryStat,
+  CompanionNotificationDelivery,
+  CompanionNotificationRule,
+  CompanionPendingPermission,
+  CompanionPublicMessage,
+  CompanionStreamPhase,
+  CompanionSummary,
+  CompanionTokenPrincipal,
+  CompanionTraceStreamEvent,
+  CompanionTriggerRule,
+  CompanionTriggerRun,
+  CompanionTurn,
+  CompanionWorkerSession,
   ComputerAuditEvent,
   ComputerHandoffState,
   ComputerSession,
@@ -13,9 +31,9 @@ import type {
   CrossAgentQuestion,
   ExecutorBinding,
   HistoryIndexStreamEvent,
+  HostCompanionDefaults,
   HostCredential,
   HostEvent,
-  HostPetDefaults,
   Item,
   KnowledgeSource,
   LibraryAdoption,
@@ -25,23 +43,6 @@ import type {
   LibrarySyncKind,
   McpOAuthStreamEvent,
   PeerHostSummary,
-  PetArtifact,
-  PetCompactionProposal,
-  PetDelegation,
-  PetInstanceConfig,
-  PetMatter,
-  PetNotificationDelivery,
-  PetNotificationRule,
-  PetPendingPermission,
-  PetPublicMessage,
-  PetStreamPhase,
-  PetSummary,
-  PetTokenPrincipal,
-  PetTraceStreamEvent,
-  PetTriggerRule,
-  PetTriggerRun,
-  PetTurn,
-  PetWorkerSession,
   Project,
   Receipt,
   SlashCommandsStreamEvent,
@@ -91,8 +92,8 @@ export interface NativeAppliedRecord {
   meta?: Record<string, string>;
 }
 
-export interface PetPublishOpRecord {
-  petId: string;
+export interface CompanionPublishOpRecord {
+  companionId: string;
   opId: string;
   payloadHash: string;
   messageId: string;
@@ -100,17 +101,17 @@ export interface PetPublishOpRecord {
   data: Record<string, unknown>;
 }
 
-export type PetDelegationDirection = "local" | "outbound" | "inbound";
+export type CompanionDelegationDirection = "local" | "outbound" | "inbound";
 
-export interface PetMessagesQuery {
+export interface CompanionMessagesQuery {
   beforeSeq?: number;
   afterSeq?: number;
   limit?: number;
   matterId?: string;
 }
 
-export interface PetMessagesPage {
-  messages: PetPublicMessage[];
+export interface CompanionMessagesPage {
+  messages: CompanionPublicMessage[];
   hasMore: boolean;
   hasNewer: boolean;
   oldestSeq: number | null;
@@ -121,14 +122,14 @@ export interface PetMessagesPage {
   removedMessageIds?: string[];
 }
 
-export interface PetMessagesDelta {
+export interface CompanionMessagesDelta {
   unchanged: boolean;
-  messages: PetPublicMessage[];
+  messages: CompanionPublicMessage[];
   removedMessageIds: string[];
   seq: number;
 }
 
-interface PetStore extends UnitOfWork {
+interface CompanionStore extends UnitOfWork {
   afterCommit(effect: () => void): void;
   delta(
     event:
@@ -138,84 +139,90 @@ interface PetStore extends UnitOfWork {
       | WorkspaceChangesStreamEvent
       | HistoryIndexStreamEvent
       | McpOAuthStreamEvent
-      | PetStreamPhase
-      | PetTraceStreamEvent,
+      | CompanionStreamPhase
+      | CompanionTraceStreamEvent,
   ): void;
-  petDefaults(): HostPetDefaults | null;
-  savePetDefaults(defaults: HostPetDefaults): void;
+  companionDefaults(): HostCompanionDefaults | null;
+  saveCompanionDefaults(defaults: HostCompanionDefaults): void;
   getKv?<T = unknown>(key: string): T | null;
   setKv?(key: string, value: unknown, now?: number): void;
-  pets(): PetInstanceConfig[];
-  pet(petId: string): PetInstanceConfig | null;
-  petBySlug(slug: string): PetInstanceConfig | null;
-  petByWorkspacePath(workspacePath: string): PetInstanceConfig | null;
-  primaryPet(): PetInstanceConfig | null;
-  petSummary(petId: string): PetSummary | null;
-  petSummaries(): PetSummary[];
-  savePet(config: PetInstanceConfig, options?: { emit?: boolean; summary?: PetSummary }): void;
-  deletePet(petId: string): boolean;
+  companions(): CompanionInstanceConfig[];
+  companion(companionId: string): CompanionInstanceConfig | null;
+  companionBySlug(slug: string): CompanionInstanceConfig | null;
+  companionByWorkspacePath(workspacePath: string): CompanionInstanceConfig | null;
+  primaryCompanion(): CompanionInstanceConfig | null;
+  companionSummary(companionId: string): CompanionSummary | null;
+  companionSummaries(): CompanionSummary[];
+  saveCompanion(config: CompanionInstanceConfig, options?: { emit?: boolean; summary?: CompanionSummary }): void;
+  deleteCompanion(companionId: string): boolean;
   lastSeq(): number;
-  petMessages(petId: string, opts?: PetMessagesQuery): PetMessagesPage;
-  petMessagesDeltaSince(
-    petId: string,
+  companionMessages(companionId: string, opts?: CompanionMessagesQuery): CompanionMessagesPage;
+  companionMessagesDeltaSince(
+    companionId: string,
     sinceSeq: number,
     matterId?: string,
     maxEventScan?: number,
-  ): PetMessagesDelta | null;
-  petMessage(messageId: string): PetPublicMessage | null;
-  nextPetMessageSeq(petId: string): number;
-  savePetMessage(message: PetPublicMessage): void;
-  deletePetMessage(petId: string, messageId: string): boolean;
-  petPermissionUpserted(permission: PetPendingPermission): void;
-  petPermissionResolved(
-    petId: string,
+  ): CompanionMessagesDelta | null;
+  companionMessage(messageId: string): CompanionPublicMessage | null;
+  nextCompanionMessageSeq(companionId: string): number;
+  saveCompanionMessage(message: CompanionPublicMessage): void;
+  deleteCompanionMessage(companionId: string, messageId: string): boolean;
+  companionPermissionUpserted(permission: CompanionPendingPermission): void;
+  companionPermissionResolved(
+    companionId: string,
     turnId: string,
     requestId: string,
     decision: "allow" | "allow_always" | "deny" | "cancelled",
   ): void;
-  petArtifacts(petId: string, opts?: { messageId?: string; turnId?: string }): PetArtifact[];
-  petArtifact(artifactId: string): PetArtifact | null;
-  savePetArtifact(artifact: PetArtifact): void;
-  petTurns(petId: string, limit?: number): PetTurn[];
-  petTurn(turnId: string): PetTurn | null;
-  runningPetTurns(petId?: string): PetTurn[];
-  savePetTurn(turn: PetTurn, opts?: { emit?: boolean }): void;
-  petPublishOp(petId: string, opId: string): PetPublishOpRecord | null;
-  savePetPublishOp(record: PetPublishOpRecord): void;
-  petWorkers(petId: string, opts?: { matterId?: string; status?: PetWorkerSession["status"] }): PetWorkerSession[];
-  petWorker(workerId: string): PetWorkerSession | null;
-  runningPetWorkers(petId?: string): PetWorkerSession[];
-  savePetWorker(worker: PetWorkerSession, opts?: { emit?: boolean }): void;
-  petDelegations(petId?: string): PetDelegation[];
-  petDelegation(delegationId: string): PetDelegation | null;
-  petDelegationByOpId(fromHostId: string, fromPetId: string, opId: string): PetDelegation | null;
-  savePetDelegation(
-    delegation: PetDelegation,
-    meta?: { direction?: PetDelegationDirection; opId?: string | null },
+  companionArtifacts(companionId: string, opts?: { messageId?: string; turnId?: string }): CompanionArtifact[];
+  companionArtifact(artifactId: string): CompanionArtifact | null;
+  saveCompanionArtifact(artifact: CompanionArtifact): void;
+  companionTurns(companionId: string, limit?: number): CompanionTurn[];
+  companionTurn(turnId: string): CompanionTurn | null;
+  runningCompanionTurns(companionId?: string): CompanionTurn[];
+  saveCompanionTurn(turn: CompanionTurn, opts?: { emit?: boolean }): void;
+  companionPublishOp(companionId: string, opId: string): CompanionPublishOpRecord | null;
+  saveCompanionPublishOp(record: CompanionPublishOpRecord): void;
+  companionWorkers(
+    companionId: string,
+    opts?: { matterId?: string; status?: CompanionWorkerSession["status"] },
+  ): CompanionWorkerSession[];
+  companionWorker(workerId: string): CompanionWorkerSession | null;
+  runningCompanionWorkers(companionId?: string): CompanionWorkerSession[];
+  saveCompanionWorker(worker: CompanionWorkerSession, opts?: { emit?: boolean }): void;
+  companionDelegations(companionId?: string): CompanionDelegation[];
+  companionDelegation(delegationId: string): CompanionDelegation | null;
+  companionDelegationByOpId(fromHostId: string, fromCompanionId: string, opId: string): CompanionDelegation | null;
+  saveCompanionDelegation(
+    delegation: CompanionDelegation,
+    meta?: { direction?: CompanionDelegationDirection; opId?: string | null },
   ): void;
-  deletePetDelegationsForPet(petId: string): void;
-  petMatters(petId: string): PetMatter[];
-  petMatter(matterId: string): PetMatter | null;
-  petMatterBySlug(petId: string, slug: string): PetMatter | null;
-  savePetMatter(matter: PetMatter): void;
-  petCompactions(petId: string): PetCompactionProposal[];
-  petCompaction(proposalId: string): PetCompactionProposal | null;
-  savePetCompaction(proposal: PetCompactionProposal): void;
-  petTriggers(petId?: string): PetTriggerRule[];
-  petTrigger(triggerId: string): PetTriggerRule | null;
-  petTriggerBySlug(petId: string, slug: string): PetTriggerRule | null;
-  petTriggerByPublicHookId(publicHookId: string): PetTriggerRule | null;
-  savePetTrigger(trigger: PetTriggerRule): void;
-  deletePetTrigger(triggerId: string): boolean;
-  petTriggerRuns(petId: string, opts?: { triggerId?: string; limit?: number }): PetTriggerRun[];
-  petTriggerRunByEvent(petId: string, triggerId: string, eventId: string): PetTriggerRun | null;
-  savePetTriggerRun(run: PetTriggerRun): void;
-  petNotificationRules(petId?: string | null): PetNotificationRule[];
-  petNotificationRule(ruleId: string): PetNotificationRule | null;
-  petNotificationRuleForPet(petId: string | null): PetNotificationRule | null;
-  savePetNotificationRule(rule: PetNotificationRule): void;
-  petNotificationDeliveries(petId: string, limit?: number): PetNotificationDelivery[];
-  savePetNotificationDelivery(delivery: PetNotificationDelivery): void;
+  deleteCompanionDelegationsForCompanion(companionId: string): void;
+  companionMatters(companionId: string): CompanionMatter[];
+  companionMatter(matterId: string): CompanionMatter | null;
+  companionMatterBySlug(companionId: string, slug: string): CompanionMatter | null;
+  saveCompanionMatter(matter: CompanionMatter): void;
+  recordCompanionMemoryAccess(companionId: string, relPath: string, accessedAt: number): void;
+  companionMemoryStats(companionId: string): CompanionMemoryStat[];
+  companionMemoryRuns(companionId: string, limit?: number): CompanionMemoryRun[];
+  companionMemoryRun(runId: string): CompanionMemoryRun | null;
+  saveCompanionMemoryRun(run: CompanionMemoryRun): void;
+  emitCompanionMemoryUpdated(companionId: string, memoryRevision: string | null, changedFiles: string[]): void;
+  companionTriggers(companionId?: string): CompanionTriggerRule[];
+  companionTrigger(triggerId: string): CompanionTriggerRule | null;
+  companionTriggerBySlug(companionId: string, slug: string): CompanionTriggerRule | null;
+  companionTriggerByPublicHookId(publicHookId: string): CompanionTriggerRule | null;
+  saveCompanionTrigger(trigger: CompanionTriggerRule): void;
+  deleteCompanionTrigger(triggerId: string): boolean;
+  companionTriggerRuns(companionId: string, opts?: { triggerId?: string; limit?: number }): CompanionTriggerRun[];
+  companionTriggerRunByEvent(companionId: string, triggerId: string, eventId: string): CompanionTriggerRun | null;
+  saveCompanionTriggerRun(run: CompanionTriggerRun): void;
+  companionNotificationRules(companionId?: string | null): CompanionNotificationRule[];
+  companionNotificationRule(ruleId: string): CompanionNotificationRule | null;
+  companionNotificationRuleForCompanion(companionId: string | null): CompanionNotificationRule | null;
+  saveCompanionNotificationRule(rule: CompanionNotificationRule): void;
+  companionNotificationDeliveries(companionId: string, limit?: number): CompanionNotificationDelivery[];
+  saveCompanionNotificationDelivery(delivery: CompanionNotificationDelivery): void;
 }
 
 export interface RelayWebhookPayload {
@@ -238,29 +245,29 @@ interface RelayWebhookHandler {
   listPublicHooks?(): Array<{ publicHookId: string; offlinePolicy: "reject_503" | "relay_buffer" }>;
 }
 
-export interface PetCommandContext {
+export interface CompanionCommandContext {
   authorityId: string | null;
-  petPrincipal?: PetTokenPrincipal | null;
+  companionPrincipal?: CompanionTokenPrincipal | null;
   now: number;
 }
 
-export interface PetHostModule extends RelayWebhookHandler {
-  bootstrapPrimaryPet(): PetInstanceConfig | null;
+export interface CompanionHostModule extends RelayWebhookHandler {
+  bootstrapPrimaryCompanion(): CompanionInstanceConfig | null;
   recover(): void;
   snapshotData(): {
-    petDefaults: HostPetDefaults;
-    pets: PetSummary[];
-    primaryPetId: string | null;
-    petPermissions?: PetPendingPermission[];
+    companionDefaults: HostCompanionDefaults;
+    companions: CompanionSummary[];
+    primaryCompanionId: string | null;
+    companionPermissions?: CompanionPendingPermission[];
   };
-  getDefaults(): HostPetDefaults;
-  listPets(): PetSummary[];
-  getPet(petId: string): PetInstanceConfig | null;
+  getDefaults(): HostCompanionDefaults;
+  listCompanions(): CompanionSummary[];
+  getCompanion(companionId: string): CompanionInstanceConfig | null;
   handleCommand(
     cmd: Command,
-    ctx: PetCommandContext,
+    ctx: CompanionCommandContext,
   ): Promise<Record<string, unknown> | null> | Record<string, unknown> | null;
-  onScheduleTriggerFire?(petId: string, triggerId: string, scheduledAt: number): Promise<void> | void;
+  onScheduleTriggerFire?(companionId: string, triggerId: string, scheduledAt: number): Promise<void> | void;
   close(): Promise<void> | void;
 }
 
@@ -275,7 +282,7 @@ export interface TurnUsageRecord {
   recordedAt: number;
 }
 
-export interface CommandStore extends UnitOfWork, WorkspaceReader, AgentRecords, PetStore {
+export interface CommandStore extends UnitOfWork, WorkspaceReader, AgentRecords, CompanionStore {
   subscribe(
     listener: (
       event:
@@ -286,8 +293,8 @@ export interface CommandStore extends UnitOfWork, WorkspaceReader, AgentRecords,
         | WorkspaceChangesStreamEvent
         | HistoryIndexStreamEvent
         | McpOAuthStreamEvent
-        | PetStreamPhase
-        | PetTraceStreamEvent,
+        | CompanionStreamPhase
+        | CompanionTraceStreamEvent,
     ) => void,
   ): () => void;
   afterCommit(effect: () => void): void;
@@ -466,8 +473,8 @@ export interface AgentRuntimeStore extends UnitOfWork, WorkspaceReader, AgentRec
       | WorkspaceChangesStreamEvent
       | HistoryIndexStreamEvent
       | McpOAuthStreamEvent
-      | PetStreamPhase
-      | PetTraceStreamEvent,
+      | CompanionStreamPhase
+      | CompanionTraceStreamEvent,
   ): void;
   saveTurnUsage(turnId: string, agentId: string, usage: TurnUsage): void;
 }

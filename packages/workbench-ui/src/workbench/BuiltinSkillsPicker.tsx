@@ -8,11 +8,11 @@ import {
   BUILTIN_GENERAL_SKILL_SLUGS,
   type BuiltinSkillsPolicy,
   builtinSkillsPoliciesEqual,
+  COMPANION_ROLE_SKILL_SLUGS,
   countEnabledBuiltinSkills,
   DEFAULT_LIBRARY_SETTINGS,
   isBuiltinSkillEnabled,
   normalizeBuiltinSkillsPolicy,
-  PET_ROLE_SKILL_SLUGS,
   type SkillPackage,
   toggleAllBuiltinSkillsInPolicy,
   toggleBuiltinSkillInPolicy,
@@ -35,7 +35,7 @@ export interface BuiltinSkillDisplayItem {
   description: string;
 }
 
-const PET_ROLE_SET = new Set<string>(PET_ROLE_SKILL_SLUGS);
+const COMPANION_ROLE_SET = new Set<string>(COMPANION_ROLE_SKILL_SLUGS);
 
 const BUILTIN_SKILL_GROUP_BY_NAME: Readonly<Record<string, BuiltinSkillGroupId>> = {
   "ramulus-genui": "interactive",
@@ -78,7 +78,7 @@ export function resolveBuiltinSkillItems(
 ): BuiltinSkillDisplayItem[] {
   const catalogByName = new Map<string, SkillPackage>();
   for (const sk of skillsCatalog ?? []) {
-    if (sk.source === "builtin" && !PET_ROLE_SET.has(sk.name)) {
+    if (sk.source === "builtin" && !COMPANION_ROLE_SET.has(sk.name)) {
       catalogByName.set(sk.name, sk);
     }
   }

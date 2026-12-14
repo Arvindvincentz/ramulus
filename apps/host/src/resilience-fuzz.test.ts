@@ -93,7 +93,7 @@ describe("Seeded property and fault-injection invariants for @ramulus/host resil
     const rng = makeRng(0xbeef0002);
     let clock = 10_000;
     const health = new HostHealthRegistry({ now: () => clock });
-    const subsystems = ["storage", "fts", "snapshot", "transport", "maintenance", "process", "pet"] as const;
+    const subsystems = ["storage", "fts", "snapshot", "transport", "maintenance", "process", "companion"] as const;
 
     for (let i = 0; i < 1500; i++) {
       clock += rng.int(1, 500);

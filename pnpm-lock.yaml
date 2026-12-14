@@ -387,6 +387,9 @@ importers:
       '@ramulus/client':
         specifier: workspace:*
         version: link:../../packages/client
+      '@ramulus/companion':
+        specifier: workspace:*
+        version: link:../../packages/companion
       '@ramulus/core':
         specifier: workspace:*
         version: link:../../packages/core
@@ -405,9 +408,6 @@ importers:
       '@ramulus/mcp-client':
         specifier: workspace:*
         version: link:../../packages/mcp-client
-      '@ramulus/pet':
-        specifier: workspace:*
-        version: link:../../packages/pet
       '@ramulus/profile':
         specifier: workspace:*
         version: link:../../packages/profile
@@ -647,6 +647,12 @@ importers:
         specifier: 'catalog:'
         version: 4.6.7
 
+  packages/companion:
+    dependencies:
+      '@ramulus/core':
+        specifier: workspace:*
+        version: link:../core
+
   packages/core:
     dependencies:
       zod:
@@ -693,12 +699,6 @@ importers:
         version: 12.1.5
 
   packages/mcp-client:
-    dependencies:
-      '@ramulus/core':
-        specifier: workspace:*
-        version: link:../core
-
-  packages/pet:
     dependencies:
       '@ramulus/core':
         specifier: workspace:*
@@ -775,6 +775,9 @@ importers:
       '@ramulus/client':
         specifier: workspace:*
         version: link:../client
+      '@ramulus/companion':
+        specifier: workspace:*
+        version: link:../companion
       '@ramulus/core':
         specifier: workspace:*
         version: link:../core
@@ -784,9 +787,6 @@ importers:
       '@ramulus/i18n':
         specifier: workspace:*
         version: link:../i18n
-      '@ramulus/pet':
-        specifier: workspace:*
-        version: link:../pet
       '@tanstack/react-virtual':
         specifier: 'catalog:'
         version: 3.14.26(react-dom@19.3.0(react@19.3.0))(react@19.3.0)

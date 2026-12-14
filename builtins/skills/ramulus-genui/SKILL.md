@@ -7,7 +7,7 @@ domain: genui
 
 # Ramulus GenUI (`ramulus-genui`)
 
-Render interactive, themed HTML cards in conversations and Pet replies.
+Render interactive, themed HTML cards in conversations and Companion replies.
 
 ## When to use vs. skip
 | Use GenUI | Stay in Markdown |

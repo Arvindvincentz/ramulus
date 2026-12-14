@@ -1,7 +1,7 @@
 // Shell: title bar · rail · destination sidebar · stage window groups ·
 // right sidebar, with the responsive seats of docs/en/architecture/clients.md.
 
-import { DEFAULT_PET_APPEARANCE, type PetPoseState, ramulusSiteUrl } from "@ramulus/core";
+import { type CompanionPoseState, DEFAULT_COMPANION_APPEARANCE, ramulusSiteUrl } from "@ramulus/core";
 import { getLocaleMeta, LOCALE_META_LIST, loadCatalog } from "@ramulus/i18n/runtime";
 import {
   type CSSProperties,
@@ -18,6 +18,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { useCompanionChromeSummary } from "../companion/companion-ref.ts";
 import { useComputerDestStore } from "../destinations/computer/store.ts";
 import { ConnectionTag, LocalHostRecoveryBanner } from "../host/ConnectionControls.tsx";
 import { useHostTree } from "../host.tsx";
@@ -25,8 +26,6 @@ import { useLocale, useSystemLocale, useT } from "../i18n.tsx";
 import { BrandMark, Icon, Kbd } from "../icons.tsx";
 import { activeCloudUser, cloudUserInitials, useCloudAccountState } from "../model/use-cloud-account.ts";
 import { usePrefersReducedMotion, useResolvedTheme } from "../model/use-resolved-theme.ts";
-import { PET_COMING_SOON } from "../pet/PetComingSoon.tsx";
-import { usePetChromeSummary } from "../pet/pet-ref.ts";
 import { openExternalUrl } from "../platform-io.ts";
 import {
   GitHubMark,
@@ -121,8 +120,8 @@ const LazyPalette = deferredSurface(() => import("./Palette.tsx").then((m) => ({
 const LazyShortcutCheatsheet = deferredSurface(() =>
   import("./ShortcutCheatsheet.tsx").then((m) => ({ default: m.ShortcutCheatsheet })),
 );
-const LazyPetAvatar = deferredSurface(
-  () => import("../pet/PetAvatar.tsx").then((m) => ({ default: m.PetAvatar })),
+const LazyCompanionAvatar = deferredSurface(
+  () => import("../companion/CompanionAvatar.tsx").then((m) => ({ default: m.CompanionAvatar })),
   null,
 );
 
@@ -200,8 +199,8 @@ function useSeats(keyboardAware = false): Seats {
 
 function useActiveKey(): string | null {
   const api = useShell();
-  // Re-evaluate when primary/default Pet hydrates so `api.scope(s)` resolves from `pet@-` to `pet@<petId>`.
-  useHostTree((s) => (s.allPets ?? s.pets ?? [])[0]?.petId ?? s.primaryPetId ?? null);
+  // Re-evaluate when primary/default Companion hydrates so `api.scope(s)` resolves from `companion@-` to `companion@<companionId>`.
+  useHostTree((s) => (s.allCompanions ?? s.companions ?? [])[0]?.companionId ?? s.primaryCompanionId ?? null);
   return useUi((s) => (api.dests[s.dest].Single ? null : groupActiveKey(api.group(s))));
 }
 
@@ -323,12 +322,12 @@ export const Shell = memo(function Shell({ synthetic, settings }: ShellProps) {
   const rbInRef = useRef<HTMLDivElement>(null);
   const [previewInspector, setPreviewInspector] = useState(false);
   const showRightContent = rightOn || previewInspector;
-  // Keep visited primary mode sidebars ("workbench" and "pet") warm across mode switches
-  // with `content-visibility: hidden` so Workbench <-> Pet avoids tearing down ~1,500 sidebar nodes.
+  // Keep visited primary mode sidebars ("workbench" and "companion") warm across mode switches
+  // with `content-visibility: hidden` so Workbench <-> Companion avoids tearing down ~1,500 sidebar nodes.
   const visitedPrimaryLeftRef = useRef<Set<DestId>>(new Set());
   if (
     !seats.compact &&
-    (sidebarDestId === "workbench" || sidebarDestId === "pet") &&
+    (sidebarDestId === "workbench" || sidebarDestId === "companion") &&
     api.dests[sidebarDestId].SidebarBody
   ) {
     visitedPrimaryLeftRef.current.add(sidebarDestId);
@@ -635,7 +634,7 @@ export const Shell = memo(function Shell({ synthetic, settings }: ShellProps) {
     if (!shouldMountRightNow) return;
     setMountedRightDests((prev) => {
       if (prev.includes(destId)) return prev;
-      const keptPrimary = prev.filter((id) => id === "workbench" || id === "pet");
+      const keptPrimary = prev.filter((id) => id === "workbench" || id === "companion");
       return [...keptPrimary, destId];
     });
   }, [destId, shouldMountRightNow]);
@@ -1569,7 +1568,7 @@ export const Shell = memo(function Shell({ synthetic, settings }: ShellProps) {
                       <NavPair inert={sheet || (seats.right === "sheet" && rightOn)} />
                       {!railVisible ? (
                         <TopbarModeButton
-                          mode={destId === "pet" ? "pet" : "workbench"}
+                          mode={destId === "companion" ? "companion" : "workbench"}
                           inert={sheet || (seats.right === "sheet" && rightOn)}
                         />
                       ) : null}
@@ -1779,7 +1778,7 @@ export const Shell = memo(function Shell({ synthetic, settings }: ShellProps) {
                 {showSidebarDock ? (
                   <div className="sb-dock">
                     {sidebarDockDocked ? <AvatarButton placement="dock" /> : null}
-                    <SidebarModeSwitch mode={destId === "workbench" || destId === "pet" ? destId : null} />
+                    <SidebarModeSwitch mode={destId === "workbench" || destId === "companion" ? destId : null} />
                   </div>
                 ) : null}
               </aside>
@@ -1946,7 +1945,7 @@ export const Shell = memo(function Shell({ synthetic, settings }: ShellProps) {
   );
 });
 
-const PRIMARY_KEEP_ALIVE_DESTS: readonly DestId[] = ["workbench", "pet"];
+const PRIMARY_KEEP_ALIVE_DESTS: readonly DestId[] = ["workbench", "companion"];
 const MAX_KEEP_ALIVE_SCOPES = 3;
 
 /**
@@ -1964,7 +1963,7 @@ const KeepAliveStage = memo(function KeepAliveStage({
   covered: boolean;
 }) {
   const api = useShell();
-  useHostTree((s) => (s.allPets ?? s.pets ?? [])[0]?.petId ?? s.primaryPetId ?? null);
+  useHostTree((s) => (s.allCompanions ?? s.companions ?? [])[0]?.companionId ?? s.primaryCompanionId ?? null);
   const scope = useUi((s) => api.scope(s));
   const destId = useUi((s) => s.dest);
   const mruRef = useRef<{ scope: string; destId: DestId }[]>([]);
@@ -2013,7 +2012,7 @@ const KeepAliveStage = memo(function KeepAliveStage({
   const nextMru = mruRef.current.filter(
     (entry) =>
       entry.scope !== scope &&
-      (entry.scope === visit.leaving || (entry.scope !== "workbench@-" && entry.scope !== "pet@-")),
+      (entry.scope === visit.leaving || (entry.scope !== "workbench@-" && entry.scope !== "companion@-")),
   );
   nextMru.unshift({ scope, destId });
   if (nextMru.length > maxScopes) nextMru.length = maxScopes;
@@ -2073,7 +2072,7 @@ function BrandHeader({ railVisible, inert }: { railVisible: boolean; inert?: boo
   const api = useShell();
   const t = useT();
   const cur = useUi((s) => s.dest);
-  const petSummary = usePetChromeSummary(null);
+  const companionSummary = useCompanionChromeSummary(null);
   if (railVisible) {
     return (
       <h2 className="app-name">
@@ -2082,12 +2081,10 @@ function BrandHeader({ railVisible, inert }: { railVisible: boolean; inert?: boo
       </h2>
     );
   }
-  const petLabel = PET_COMING_SOON
-    ? t("rail.pet")
-    : petSummary.configured
-      ? petSummary.name.trim() || t("rail.pet")
-      : t("rail.pet");
-  const title = cur === "workbench" ? "Ramulus" : cur === "pet" ? petLabel : t(api.dests[cur].label);
+  const companionLabel = companionSummary.configured
+    ? companionSummary.name.trim() || t("rail.companion")
+    : t("rail.companion");
+  const title = cur === "workbench" ? "Ramulus" : cur === "companion" ? companionLabel : t(api.dests[cur].label);
   return (
     <button
       type="button"
@@ -2113,42 +2110,40 @@ function BrandHeader({ railVisible, inert }: { railVisible: boolean; inert?: boo
   );
 }
 
-function SidebarModeSwitch({ mode }: { mode: "workbench" | "pet" | null }) {
+function SidebarModeSwitch({ mode }: { mode: "workbench" | "companion" | null }) {
   const api = useShell();
-  const t = useT();
-  const selectedPetRef = useUi((s) => s.selectedPetRef);
-  const pet = usePetChromeSummary(selectedPetRef);
+  const selectedCompanionRef = useUi((s) => s.selectedCompanionRef);
+  const companion = useCompanionChromeSummary(selectedCompanionRef);
   return (
     <WorkbenchModeSwitch
       mode={mode}
       onSelect={api.go}
       onPreload={(target) => api.dests[target].preload?.()}
-      {...(PET_COMING_SOON ? { petTip: `${t("shell.petMode")} · ${t("pet.comingSoon.badge")}` } : {})}
-      petMark={
-        !PET_COMING_SOON && pet.configured ? (
-          <LazyPetAvatar appearance={pet.appearance} state={pet.pose} size={17} />
+      companionMark={
+        companion.configured ? (
+          <LazyCompanionAvatar appearance={companion.appearance} state={companion.pose} size={17} />
         ) : (
-          <Icon name="pet" cls="sm" />
+          <Icon name="companion" cls="sm" />
         )
       }
     />
   );
 }
 
-function TopbarModeButton({ mode, inert = false }: { mode: "workbench" | "pet"; inert?: boolean }) {
+function TopbarModeButton({ mode, inert = false }: { mode: "workbench" | "companion"; inert?: boolean }) {
   const api = useShell();
   const t = useT();
-  const selectedPetRef = useUi((s) => s.selectedPetRef);
-  const pet = usePetChromeSummary(selectedPetRef);
-  const target = mode === "pet" ? "workbench" : "pet";
-  const label = t(target === "workbench" ? "rail.workbench" : "shell.petMode");
-  const tip = target === "pet" && PET_COMING_SOON ? `${label} · ${t("pet.comingSoon.badge")}` : label;
+  const selectedCompanionRef = useUi((s) => s.selectedCompanionRef);
+  const companion = useCompanionChromeSummary(selectedCompanionRef);
+  const target = mode === "companion" ? "workbench" : "companion";
+  const label = t(target === "workbench" ? "rail.workbench" : "shell.companionMode");
+  const tip = label;
   return (
     <button
       type="button"
       className="ibtn tb-mode-btn"
       inert={inert || undefined}
-      data-act={target === "pet" ? "enter-pet-mode" : "return-to-workbench"}
+      data-act={target === "companion" ? "enter-companion-mode" : "return-to-workbench"}
       aria-label={label}
       data-tip={tip}
       onPointerEnter={() => api.dests[target].preload?.()}
@@ -2157,10 +2152,10 @@ function TopbarModeButton({ mode, inert = false }: { mode: "workbench" | "pet"; 
     >
       {target === "workbench" ? (
         <Icon name="panels" cls="sm" />
-      ) : !PET_COMING_SOON && pet.configured ? (
-        <LazyPetAvatar appearance={pet.appearance} state={pet.pose} size={18} />
+      ) : companion.configured ? (
+        <LazyCompanionAvatar appearance={companion.appearance} state={companion.pose} size={18} />
       ) : (
-        <Icon name="pet" cls="sm" />
+        <Icon name="companion" cls="sm" />
       )}
     </button>
   );
@@ -2173,9 +2168,9 @@ function DestinationMenu({ close }: { close: () => void }) {
   const cur = useUi((s) => s.dest);
   const railPrefs = useUi((s) => s.prefs.rail);
   const shortcuts = useUi((s) => s.prefs.shortcuts);
-  const petSummary = usePetChromeSummary(null);
-  const petReady = !PET_COMING_SOON && petSummary.configured;
-  const petLabel = petReady ? petSummary.name.trim() || t("rail.pet") : t("rail.pet");
+  const companionSummary = useCompanionChromeSummary(null);
+  const companionReady = companionSummary.configured;
+  const companionLabel = companionReady ? companionSummary.name.trim() || t("rail.companion") : t("rail.companion");
   const showKbd = env.input.keyboardMode !== "virtual";
   const hiddenSet = new Set(railPrefs.hidden);
   const primaryDests = railPrefs.order.filter((id) => id === "workbench" || !hiddenSet.has(id));
@@ -2207,32 +2202,31 @@ function DestinationMenu({ close }: { close: () => void }) {
     );
   };
 
-  const petKbd = primaryChord("go-pet", shortcuts);
+  const companionKbd = primaryChord("go-companion", shortcuts);
   return (
     <div className="dest-menu">
       <button
         type="button"
-        className={`mi dest-mi${cur === "pet" ? " is-active" : ""}`}
+        className={`mi dest-mi${cur === "companion" ? " is-active" : ""}`}
         role="menuitem"
-        aria-current={cur === "pet" ? "page" : undefined}
-        onPointerEnter={() => api.dests.pet.preload?.()}
-        onFocus={() => api.dests.pet.preload?.()}
+        aria-current={cur === "companion" ? "page" : undefined}
+        onPointerEnter={() => api.dests.companion.preload?.()}
+        onFocus={() => api.dests.companion.preload?.()}
         onClick={() => {
           close();
-          api.go("pet");
+          api.go("companion");
         }}
       >
-        {petReady ? (
-          <span className="dest-mi-pet" aria-hidden="true">
-            <LazyPetAvatar appearance={petSummary.appearance} state={petSummary.pose} size={18} />
+        {companionReady ? (
+          <span className="dest-mi-companion" aria-hidden="true">
+            <LazyCompanionAvatar appearance={companionSummary.appearance} state={companionSummary.pose} size={18} />
           </span>
         ) : (
-          <Icon name="pet" cls="sm" />
+          <Icon name="companion" cls="sm" />
         )}
-        <span className="grow ell">{petLabel}</span>
-        {PET_COMING_SOON ? <span className="tag pet-soon-tag dest-mi-soon">{t("pet.comingSoon.badge")}</span> : null}
-        {cur === "pet" ? <Icon name="check" cls="xs dest-mi-check" /> : null}
-        {petKbd && showKbd ? <Kbd k={petKbd} /> : null}
+        <span className="grow ell">{companionLabel}</span>
+        {cur === "companion" ? <Icon name="check" cls="xs dest-mi-check" /> : null}
+        {companionKbd && showKbd ? <Kbd k={companionKbd} /> : null}
       </button>
       <hr className="msep" />
       {primaryDests.map(renderDestRow)}
@@ -2790,11 +2784,15 @@ const Rail = memo(function Rail({
   const railPrefs = useUi((s) => s.prefs.rail);
   const orderedVisible = visibleRailDests(railPrefs, cur);
 
-  const showPetItem = railPrefs.showPet || cur === "pet";
+  const showCompanionItem = railPrefs.showCompanion || cur === "companion";
   return (
     <nav className="rail" aria-label={t("shell.rail")} inert={compact && !sheet ? true : undefined}>
-      {showPetItem ? (
-        <PetItem current={cur === "pet"} browsing={browsing === "pet"} onClick={() => choose("pet")} />
+      {showCompanionItem ? (
+        <CompanionItem
+          current={cur === "companion"}
+          browsing={browsing === "companion"}
+          onClick={() => choose("companion")}
+        />
       ) : null}
       <div className="rail-flow">
         {orderedVisible.map((id) => {
@@ -2893,41 +2891,43 @@ function RailDestButton({
   );
 }
 
-function PetItem({ current, browsing, onClick }: { current: boolean; browsing: boolean; onClick: () => void }) {
+function CompanionItem({ current, browsing, onClick }: { current: boolean; browsing: boolean; onClick: () => void }) {
   const api = useShell();
   const t = useT();
-  const petKbd = useShortcutChord("go-pet");
-  const petSummary = usePetChromeSummary(null);
-  const petReady = !PET_COMING_SOON && petSummary.configured;
-  const appearance = petSummary.appearance ?? DEFAULT_PET_APPEARANCE;
-  const pose: PetPoseState = petSummary.pose;
-  const badge = PET_COMING_SOON ? 0 : petSummary.unreadCount + petSummary.blockingCount;
-  const label = petReady ? petSummary.name.trim() || t("rail.pet") : t("rail.pet");
-  const tip = PET_COMING_SOON
-    ? `${label} · ${t("pet.comingSoon.badge")}`
-    : !petReady
-      ? t("rail.pet")
-      : !petSummary.enabled
-        ? `${label} · ${t("pet.state.off")}`
-        : `${label} · ${t(`pet.state.${pose === "sleeping" || pose === "wave" ? "idle" : pose}`)}`;
+  const companionKbd = useShortcutChord("go-companion");
+  const companionSummary = useCompanionChromeSummary(null);
+  const companionReady = companionSummary.configured;
+  const appearance = companionSummary.appearance ?? DEFAULT_COMPANION_APPEARANCE;
+  const pose: CompanionPoseState = companionSummary.pose;
+  const badge = companionSummary.unreadCount + companionSummary.blockingCount;
+  const label = companionReady ? companionSummary.name.trim() || t("rail.companion") : t("rail.companion");
+  const tip = !companionReady
+    ? t("rail.companion")
+    : !companionSummary.enabled
+      ? `${label} · ${t("companion.state.off")}`
+      : `${label} · ${t(`companion.state.${pose === "sleeping" || pose === "wave" ? "idle" : pose}`)}`;
   return (
     <button
       type="button"
-      className="ritem pet"
-      data-dest="pet"
-      data-pet-ready={petReady ? "true" : "false"}
+      className="ritem companion"
+      data-dest="companion"
+      data-companion-ready={companionReady ? "true" : "false"}
       data-browsing={browsing ? "true" : undefined}
-      data-state={petReady ? pose : "idle"}
+      data-state={companionReady ? pose : "idle"}
       data-tip={tip}
-      data-kbd={petKbd}
-      aria-label={!petReady || pose === "idle" ? label : tip}
+      data-kbd={companionKbd}
+      aria-label={!companionReady || pose === "idle" ? label : tip}
       aria-current={current ? "page" : undefined}
-      onPointerEnter={() => api.dests.pet.preload?.()}
-      onFocus={() => api.dests.pet.preload?.()}
+      onPointerEnter={() => api.dests.companion.preload?.()}
+      onFocus={() => api.dests.companion.preload?.()}
       onClick={onClick}
     >
       <span className="cpn-rail-look" aria-hidden="true">
-        {petReady ? <LazyPetAvatar appearance={appearance} state={pose} size={36} /> : <Icon name="pet" />}
+        {companionReady ? (
+          <LazyCompanionAvatar appearance={appearance} state={pose} size={36} />
+        ) : (
+          <Icon name="companion" />
+        )}
       </span>
       {badge > 0 ? (
         <span className="rbadge num" aria-hidden="true">

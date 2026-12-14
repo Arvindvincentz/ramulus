@@ -3463,7 +3463,7 @@
 .sel-status-dot.is-draft {
   background: var(--brand-accent);
 }
-.sel-status-dot.is-pet {
+.sel-status-dot.is-companion {
   background: var(--brand-accent);
 }
 .sel-target-mark {
@@ -3477,7 +3477,7 @@
   color: var(--secondary);
 }
 .sel-target-mark.is-new,
-.sel-target-mark.is-pet {
+.sel-target-mark.is-companion {
   color: var(--brand-accent);
 }
 .sel-target-mark .sel-status-dot {

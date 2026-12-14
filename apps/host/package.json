@@ -20,7 +20,7 @@
     "@ramulus/host-service": "workspace:*",
     "@ramulus/i18n": "workspace:*",
     "@ramulus/mcp-client": "workspace:*",
-    "@ramulus/pet": "workspace:*",
+    "@ramulus/companion": "workspace:*",
     "@ramulus/profile": "workspace:*",
     "@ramulus/relay-transport": "workspace:*",
     "@ramulus/spec": "workspace:*",

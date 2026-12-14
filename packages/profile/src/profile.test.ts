@@ -27,12 +27,13 @@ import {
 import { ProfileCatalog } from "./registry.ts";
 import {
   buildL0Bootstrap,
-  computePetWorkspaceRevision,
+  computeCompanionMemoryRevision,
+  computeCompanionRuntimeRevision,
   libraryProfileToPackage,
   librarySkillToPackage,
   librarySuiteToPackage,
   resolveAgentAdoption,
-  resolvePetAdoption,
+  resolveCompanionAdoption,
 } from "./resolver.ts";
 import { getHelpTopic, HELP_TOPICS, loadHelpTopics } from "./topics.ts";
 
@@ -59,6 +60,9 @@ describe("@ramulus/profile built-in catalog", () => {
 
     expect(skills.map((s) => s.name)).toEqual([
       "ramulus-browser",
+      "ramulus-companion-delegate",
+      "ramulus-companion-main",
+      "ramulus-companion-worker",
       "ramulus-computer",
       "ramulus-core",
       "ramulus-genui",
@@ -66,9 +70,6 @@ describe("@ramulus/profile built-in catalog", () => {
       "ramulus-history",
       "ramulus-library",
       "ramulus-orchestration",
-      "ramulus-pet-delegate",
-      "ramulus-pet-main",
-      "ramulus-pet-worker",
       "ramulus-plans",
       "ramulus-spec",
       "ramulus-workspace-ops",
@@ -329,12 +330,12 @@ describe("@ramulus/profile built-in catalog", () => {
     }
   });
 
-  it("always mounts all non-Pet built-in Ramulus skills regardless of Grant capabilities while excluding ramulus-pet-*", () => {
+  it("always mounts all non-Companion built-in Ramulus skills regardless of Grant capabilities while excluding ramulus-companion-*", () => {
     const catalog = new ProfileCatalog();
-    const expectedNonPetBuiltins = catalog
+    const expectedNonCompanionBuiltins = catalog
       .listSkills()
       .map((s) => s.name)
-      .filter((name) => !name.startsWith("ramulus-pet-"));
+      .filter((name) => !name.startsWith("ramulus-companion-"));
 
     for (const readOnly of [true, false]) {
       const resolved = resolveAgentAdoption({
@@ -346,18 +347,18 @@ describe("@ramulus/profile built-in catalog", () => {
         catalog,
       });
       const names = resolved.adoption.skills.map((s) => s.name);
-      expect(names).toEqual(expectedNonPetBuiltins);
+      expect(names).toEqual(expectedNonCompanionBuiltins);
       expect(resolved.adoption.skills.every((s) => s.source === "builtin")).toBe(true);
       expect(resolved.summary.systemRouter).toBe(true);
-      expect(names).not.toContain("ramulus-pet-main");
-      expect(names).not.toContain("ramulus-pet-worker");
-      expect(names).not.toContain("ramulus-pet-delegate");
+      expect(names).not.toContain("ramulus-companion-main");
+      expect(names).not.toContain("ramulus-companion-worker");
+      expect(names).not.toContain("ramulus-companion-delegate");
     }
   });
 });
 
 describe("resolveAgentAdoption guidance-first L0 & ramulus-env skill routing", () => {
-  it("injects compact default L0 guidance, live envContext facts, and non-Pet built-in skills on plain worker sessions", () => {
+  it("injects compact default L0 guidance, live envContext facts, and non-Companion built-in skills on plain worker sessions", () => {
     const catalog = new ProfileCatalog();
     const res = resolveAgentAdoption({
       workspaceId: "ws-1",
@@ -402,7 +403,7 @@ describe("resolveAgentAdoption guidance-first L0 & ramulus-env skill routing", (
     expect(skillNames).toContain("ramulus-computer");
     expect(skillNames).toContain("ramulus-worktree");
     expect(skillNames).toContain("ramulus-genui");
-    expect(skillNames).not.toContain("ramulus-pet-main");
+    expect(skillNames).not.toContain("ramulus-companion-main");
   });
 
   it("tailors L0 guidance across all four GuidanceScenario values and renders worktree & read-only cues within budget", () => {
@@ -419,14 +420,14 @@ describe("resolveAgentAdoption guidance-first L0 & ramulus-env skill routing", (
     };
 
     const scenarios: Array<{
-      scenario: "default" | "spec" | "orchestration" | "pet";
+      scenario: "default" | "spec" | "orchestration" | "companion";
       expectedSnippet: string;
-      petRole?: "main";
+      companionRole?: "main";
     }> = [
       { scenario: "default", expectedSnippet: "Use native tools first" },
       { scenario: "spec", expectedSnippet: "Planning Boundary (`allowCodeWrite=false`)" },
       { scenario: "orchestration", expectedSnippet: "ramulus-orchestration" },
-      { scenario: "pet", expectedSnippet: "ramulus-pet-main", petRole: "main" },
+      { scenario: "companion", expectedSnippet: "ramulus-companion-main", companionRole: "main" },
     ];
 
     for (const item of scenarios) {
@@ -436,7 +437,7 @@ describe("resolveAgentAdoption guidance-first L0 & ramulus-env skill routing", (
         cliVersion: "0.1.0",
         libraryEntries: [],
         guidanceScenario: item.scenario,
-        ...(item.petRole ? { petRole: item.petRole } : {}),
+        ...(item.companionRole ? { companionRole: item.companionRole } : {}),
         envContext: envCtx,
         catalog,
       });
@@ -466,7 +467,7 @@ describe("resolveAgentAdoption guidance-first L0 & ramulus-env skill routing", (
     expect(readOnlyRes.summary.l0Tokens).toBeLessThanOrEqual(350);
     expect(readOnlyRes.adoption.skills.map((s) => s.name)).toContain("ramulus-core");
     expect(readOnlyRes.adoption.skills.map((s) => s.name)).toContain("ramulus-worktree");
-    expect(readOnlyRes.adoption.skills.map((s) => s.name)).not.toContain("ramulus-pet-main");
+    expect(readOnlyRes.adoption.skills.map((s) => s.name)).not.toContain("ramulus-companion-main");
   });
 
   it("resolves Suite entryProfile, bundled role skills, native subagents, and user override precedence", () => {
@@ -523,7 +524,7 @@ describe("resolveAgentAdoption guidance-first L0 & ramulus-env skill routing", (
     const skillNames = res.adoption.skills.map((s) => s.name);
     expect(skillNames.indexOf("team-release-check")).toBeLessThan(skillNames.indexOf("ramulus-worktree"));
     expect(res.adoption.skills.find((s) => s.name === "ramulus-worktree")?.source).toBe("builtin");
-    expect(skillNames).not.toContain("ramulus-pet-main");
+    expect(skillNames).not.toContain("ramulus-companion-main");
 
     // Referenced standalone Suite roles are exposed as native subagents for Claude.
     expect(res.adoption.subagents?.map((a) => a.name).sort()).toEqual(["builder", "researcher", "reviewer"]);
@@ -559,15 +560,15 @@ describe("resolveAgentAdoption guidance-first L0 & ramulus-env skill routing", (
     expect(emptyRes.summary.l0Tokens).toBeLessThanOrEqual(350);
   });
 
-  it("isolates ramulus-pet-main, ramulus-pet-worker, and ramulus-pet-delegate by Pet role and computes deterministic workspaceRevision", () => {
+  it("isolates ramulus-companion-main, ramulus-companion-worker, and ramulus-companion-delegate by Companion role and splits runtimeRevision from memoryRevision", () => {
     const catalog = new ProfileCatalog();
 
-    const mainRes = resolvePetAdoption({
-      workspaceId: "pet_1",
+    const mainRes = resolveCompanionAdoption({
+      workspaceId: "companion_1",
       executor: "codex",
       cliVersion: "0.1.0",
       libraryEntries: [],
-      petRole: "main",
+      companionRole: "main",
       agentsManagedBlock: "managed v1",
       soulMarkdown: "# Ramulus",
       memoryMarkdown: "- [pref] concise",
@@ -575,47 +576,64 @@ describe("resolveAgentAdoption guidance-first L0 & ramulus-env skill routing", (
       catalog,
     });
     const mainSkills = mainRes.adoption.skills.map((s) => s.name);
-    expect(mainRes.adoption.guidanceScenario).toBe("pet");
-    expect(mainRes.summary.guidanceScenario).toBe("pet");
+    expect(mainRes.adoption.guidanceScenario).toBe("companion");
+    expect(mainRes.summary.guidanceScenario).toBe("companion");
     expect(mainRes.summary.systemRouter).toBe(true);
-    expect(mainRes.adoption.l0Bootstrap).toContain("ramulus-pet-main");
-    expect(mainSkills).toContain("ramulus-pet-main");
+    expect(mainRes.adoption.l0Bootstrap).toContain("ramulus-companion-main");
+    expect(mainSkills).toContain("ramulus-companion-main");
     expect(mainSkills).toContain("ramulus-core");
     expect(mainSkills).toContain("ramulus-genui");
-    expect(mainSkills).not.toContain("ramulus-pet-worker");
-    expect(mainSkills).not.toContain("ramulus-pet-delegate");
+    expect(mainSkills).not.toContain("ramulus-companion-worker");
+    expect(mainSkills).not.toContain("ramulus-companion-delegate");
     expect(mainRes.summary.l0Tokens).toBeLessThanOrEqual(350);
-    expect(mainRes.workspaceRevision).toMatch(/^sha256:[a-f0-9]{64}$/);
+    expect(mainRes.runtimeRevision).toMatch(/^sha256:[a-f0-9]{64}$/);
+    expect(mainRes.memoryRevision).toMatch(/^sha256:[a-f0-9]{64}$/);
 
-    const workerRes = resolvePetAdoption({
-      workspaceId: "pet_1",
+    // Editing MEMORY.md changes memoryRevision ONLY — never invalidates runtimeRevision!
+    const mainResMemEdited = resolveCompanionAdoption({
+      workspaceId: "companion_1",
       executor: "codex",
       cliVersion: "0.1.0",
       libraryEntries: [],
-      petRole: "worker",
+      companionRole: "main",
+      agentsManagedBlock: "managed v1",
+      soulMarkdown: "# Ramulus",
+      memoryMarkdown: "- [pref] concise\n- prefers dark mode",
+      permissionMode: "ask",
       catalog,
     });
-    expect(workerRes.adoption.guidanceScenario).toBe("pet");
-    expect(workerRes.adoption.l0Bootstrap).toContain("ramulus-pet-worker");
-    expect(workerRes.adoption.skills.map((s) => s.name)).toContain("ramulus-pet-worker");
-    expect(workerRes.adoption.skills.map((s) => s.name)).not.toContain("ramulus-pet-main");
-    expect(workerRes.adoption.skills.map((s) => s.name)).not.toContain("ramulus-pet-delegate");
+    expect(mainResMemEdited.runtimeRevision).toBe(mainRes.runtimeRevision);
+    expect(mainResMemEdited.memoryRevision).not.toBe(mainRes.memoryRevision);
 
-    const delegateRes = resolvePetAdoption({
-      workspaceId: "pet_1",
+    const workerRes = resolveCompanionAdoption({
+      workspaceId: "companion_1",
       executor: "codex",
       cliVersion: "0.1.0",
       libraryEntries: [],
-      petRole: "delegate",
+      companionRole: "worker",
       catalog,
     });
-    expect(delegateRes.adoption.guidanceScenario).toBe("pet");
-    expect(delegateRes.adoption.l0Bootstrap).toContain("ramulus-pet-delegate");
-    expect(delegateRes.adoption.skills.map((s) => s.name)).toContain("ramulus-pet-delegate");
-    expect(delegateRes.adoption.skills.map((s) => s.name)).not.toContain("ramulus-pet-main");
-    expect(delegateRes.adoption.skills.map((s) => s.name)).not.toContain("ramulus-pet-worker");
+    expect(workerRes.adoption.guidanceScenario).toBe("companion");
+    expect(workerRes.adoption.l0Bootstrap).toContain("ramulus-companion-worker");
+    expect(workerRes.adoption.skills.map((s) => s.name)).toContain("ramulus-companion-worker");
+    expect(workerRes.adoption.skills.map((s) => s.name)).not.toContain("ramulus-companion-main");
+    expect(workerRes.adoption.skills.map((s) => s.name)).not.toContain("ramulus-companion-delegate");
 
-    // Plain workbench worker gets zero ramulus-pet-* skills
+    const delegateRes = resolveCompanionAdoption({
+      workspaceId: "companion_1",
+      executor: "codex",
+      cliVersion: "0.1.0",
+      libraryEntries: [],
+      companionRole: "delegate",
+      catalog,
+    });
+    expect(delegateRes.adoption.guidanceScenario).toBe("companion");
+    expect(delegateRes.adoption.l0Bootstrap).toContain("ramulus-companion-delegate");
+    expect(delegateRes.adoption.skills.map((s) => s.name)).toContain("ramulus-companion-delegate");
+    expect(delegateRes.adoption.skills.map((s) => s.name)).not.toContain("ramulus-companion-main");
+    expect(delegateRes.adoption.skills.map((s) => s.name)).not.toContain("ramulus-companion-worker");
+
+    // Plain workbench worker gets zero ramulus-companion-* skills
     const plainRes = resolveAgentAdoption({
       workspaceId: "ws_1",
       executor: "codex",
@@ -623,42 +641,38 @@ describe("resolveAgentAdoption guidance-first L0 & ramulus-env skill routing", (
       libraryEntries: [],
       catalog,
     });
-    expect(plainRes.adoption.skills.map((s) => s.name)).not.toContain("ramulus-pet-main");
-    expect(plainRes.adoption.skills.map((s) => s.name)).not.toContain("ramulus-pet-worker");
-    expect(plainRes.adoption.skills.map((s) => s.name)).not.toContain("ramulus-pet-delegate");
+    expect(plainRes.adoption.skills.map((s) => s.name)).not.toContain("ramulus-companion-main");
+    expect(plainRes.adoption.skills.map((s) => s.name)).not.toContain("ramulus-companion-worker");
+    expect(plainRes.adoption.skills.map((s) => s.name)).not.toContain("ramulus-companion-delegate");
 
-    // workspaceRevision is deterministic and reacts to SOUL.md and AgentGrant changes
+    // runtimeRevision is deterministic and reacts to SOUL.md and AgentGrant changes (never memory)
     const fallbackDigest = `sha256:${"0".repeat(64)}`;
-    const revA = computePetWorkspaceRevision({
+    const revA = computeCompanionRuntimeRevision({
       agentsManagedBlock: "m",
       soulMarkdown: "# A",
-      memoryMarkdown: "",
       instructions: "",
-      skills: [{ name: "ramulus-pet-main", digest: mainRes.adoption.skills[0]?.digest ?? fallbackDigest }],
+      skills: [{ name: "ramulus-companion-main", digest: mainRes.adoption.skills[0]?.digest ?? fallbackDigest }],
       grant: { readOnly: false, permissionMode: "ask" },
     });
-    const revASame = computePetWorkspaceRevision({
+    const revASame = computeCompanionRuntimeRevision({
       agentsManagedBlock: "m",
       soulMarkdown: "# A",
-      memoryMarkdown: "",
       instructions: "",
-      skills: [{ name: "ramulus-pet-main", digest: mainRes.adoption.skills[0]?.digest ?? fallbackDigest }],
+      skills: [{ name: "ramulus-companion-main", digest: mainRes.adoption.skills[0]?.digest ?? fallbackDigest }],
       grant: { readOnly: false, permissionMode: "ask" },
     });
-    const revB = computePetWorkspaceRevision({
+    const revB = computeCompanionRuntimeRevision({
       agentsManagedBlock: "m",
       soulMarkdown: "# A (edited)",
-      memoryMarkdown: "",
       instructions: "",
-      skills: [{ name: "ramulus-pet-main", digest: mainRes.adoption.skills[0]?.digest ?? fallbackDigest }],
+      skills: [{ name: "ramulus-companion-main", digest: mainRes.adoption.skills[0]?.digest ?? fallbackDigest }],
       grant: { readOnly: false, permissionMode: "ask" },
     });
-    const revGrantChanged = computePetWorkspaceRevision({
+    const revGrantChanged = computeCompanionRuntimeRevision({
       agentsManagedBlock: "m",
       soulMarkdown: "# A",
-      memoryMarkdown: "",
       instructions: "",
-      skills: [{ name: "ramulus-pet-main", digest: mainRes.adoption.skills[0]?.digest ?? fallbackDigest }],
+      skills: [{ name: "ramulus-companion-main", digest: mainRes.adoption.skills[0]?.digest ?? fallbackDigest }],
       grant: {
         readOnly: false,
         permissionMode: "ask",
@@ -668,6 +682,9 @@ describe("resolveAgentAdoption guidance-first L0 & ramulus-env skill routing", (
     expect(revA).toBe(revASame);
     expect(revB).not.toBe(revA);
     expect(revGrantChanged).not.toBe(revA);
+    expect(computeCompanionMemoryRevision({ memoryMarkdown: "hot-v1" })).not.toBe(
+      computeCompanionMemoryRevision({ memoryMarkdown: "hot-v2" }),
+    );
   });
 });
 
@@ -1002,7 +1019,7 @@ describe("portable package security & export/import round-trip", () => {
     });
     expect(estimateTokens(stressed)).toBeLessThanOrEqual(350);
 
-    // L0 includes concise zero-friction GenUI guidance for default & pet scenarios.
+    // L0 includes concise zero-friction GenUI guidance for default & companion scenarios.
     const defaultL0 = buildL0Bootstrap({ scenario: "default" });
     expect(defaultL0).toContain("Visual replies (GenUI");
     expect(defaultL0).toContain("Prefer `genui` over ASCII art");
@@ -1035,30 +1052,30 @@ describe("portable package security & export/import round-trip", () => {
     });
     expect(copilotBrowserL0).not.toContain("**Browser & Computer (live):**");
 
-    const petL0 = buildL0Bootstrap({ scenario: "pet", petRole: "main" });
-    expect(petL0).toContain("Visual replies (GenUI");
-    expect(petL0).toContain("ramulus pet publish");
-    expect(petL0).toContain("UI motion");
-    expect(petL0).toContain("abs paths in `data-rm-img`/`data-src`/`data-rm-video`");
-    expect(estimateTokens(petL0)).toBeLessThanOrEqual(260);
+    const companionL0 = buildL0Bootstrap({ scenario: "companion", companionRole: "main" });
+    expect(companionL0).toContain("Visual replies (GenUI");
+    expect(companionL0).toContain("ramulus companion publish");
+    expect(companionL0).toContain("UI motion");
+    expect(companionL0).toContain("abs paths in `data-rm-img`/`data-src`/`data-rm-video`");
+    expect(estimateTokens(companionL0)).toBeLessThanOrEqual(260);
 
-    // Pet main surfaces Browser when ready (computer remains gated by explicit computerScope); Pet worker omits both.
-    const petMainReadyL0 = buildL0Bootstrap({
-      scenario: "pet",
-      petRole: "main",
+    // Companion main surfaces Browser when ready (computer remains gated by explicit computerScope); Companion worker omits both.
+    const companionMainReadyL0 = buildL0Bootstrap({
+      scenario: "companion",
+      companionRole: "main",
       envContext: { workspaceName: "demo", browserReady: true, computerReady: true },
     });
-    expect(petMainReadyL0).toContain("**Browser (live):**");
-    expect(petMainReadyL0).not.toContain("ramulus-computer");
-    expect(estimateTokens(petMainReadyL0)).toBeLessThanOrEqual(350);
+    expect(companionMainReadyL0).toContain("**Browser (live):**");
+    expect(companionMainReadyL0).not.toContain("ramulus-computer");
+    expect(estimateTokens(companionMainReadyL0)).toBeLessThanOrEqual(350);
 
-    const petWorkerReadyL0 = buildL0Bootstrap({
-      scenario: "pet",
-      petRole: "worker",
+    const companionWorkerReadyL0 = buildL0Bootstrap({
+      scenario: "companion",
+      companionRole: "worker",
       envContext: { workspaceName: "demo", browserReady: true, computerReady: true },
     });
-    expect(petWorkerReadyL0).not.toContain("**Browser");
-    expect(petWorkerReadyL0).not.toContain("**Computer");
+    expect(companionWorkerReadyL0).not.toContain("**Browser");
+    expect(companionWorkerReadyL0).not.toContain("**Computer");
 
     const profPkg = libraryProfileToPackage({
       id: "lib-prof-1",
@@ -1256,17 +1273,17 @@ describe("portable package security & export/import round-trip", () => {
     expect(browserCopilot.adoption.l0Bootstrap).not.toContain("ramulus-computer");
     expect(browserCopilot.adoption.l0Bootstrap).not.toContain("ramulus-genui");
 
-    // Pet role skills remain mounted and disjoint even when general built-in skills are off.
-    const petMain = resolveAgentAdoption({
-      workspaceId: "pet:p1",
+    // Companion role skills remain mounted and disjoint even when general built-in skills are off.
+    const companionMain = resolveAgentAdoption({
+      workspaceId: "companion:p1",
       executor: "codex",
       cliVersion: "1.0.0",
       libraryEntries: [],
-      petRole: "main",
+      companionRole: "main",
       builtinSkillsPolicy: { enabled: false, disabled: [] },
     });
-    expect(petMain.adoption.skills.filter((s) => s.source === "builtin").map((s) => s.name)).toEqual([
-      "ramulus-pet-main",
+    expect(companionMain.adoption.skills.filter((s) => s.source === "builtin").map((s) => s.name)).toEqual([
+      "ramulus-companion-main",
     ]);
   });
 });

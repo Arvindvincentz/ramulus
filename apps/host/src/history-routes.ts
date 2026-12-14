@@ -2,6 +2,7 @@
 // and on-demand Agent hydration on the Host.
 import { createHash } from "node:crypto";
 import {
+  type CompanionTokenPrincipal,
   ConversationSearchScope,
   type DeviceGrant,
   HistoryHasFlag,
@@ -9,7 +10,6 @@ import {
   HistoryRoutes,
   HistorySortBy,
   HistoryTimeBucket,
-  type PetTokenPrincipal,
   parseTimeSpec,
 } from "@ramulus/core";
 import type { Context, Hono } from "hono";
@@ -25,7 +25,7 @@ type HistoryErrorStatus = 400 | 401 | 403 | 404 | 409 | 500;
 export interface HistoryRouteHelpers {
   grantOf: (c: Context) => DeviceGrant | null | undefined;
   agentPrincipalOf: (c: Context) => AgentPrincipal | null;
-  petPrincipalOf?: (c: Context) => PetTokenPrincipal | null;
+  companionPrincipalOf?: (c: Context) => CompanionTokenPrincipal | null;
   fail: (c: Context, status: HistoryErrorStatus, code: string, message: string) => Response;
 }
 
@@ -54,8 +54,8 @@ function jsonWithEtag(c: Context, data: unknown): Response {
 function actorFrom(c: Context, helpers: HistoryRouteHelpers): HistoryActor {
   const ap = helpers.agentPrincipalOf(c);
   if (ap) return { kind: "agent", principal: ap };
-  const pp = helpers.petPrincipalOf?.(c);
-  if (pp) return { kind: "pet", principal: pp };
+  const pp = helpers.companionPrincipalOf?.(c);
+  if (pp) return { kind: "companion", principal: pp };
   const dg = helpers.grantOf(c);
   if (dg) return { kind: "device", grant: dg };
   return { kind: "operator" };
@@ -251,8 +251,8 @@ export function registerHistoryRoutes<E extends { Variables: Record<string, unkn
   app.get(HistoryRoutes.historyStatus, (c) => {
     try {
       const ap = agentPrincipalOf(c);
-      const pp = helpers.petPrincipalOf?.(c);
-      if (ap || pp) return fail(c, 403, "forbidden", "Agent/Pet tokens cannot inspect Host history index status");
+      const pp = helpers.companionPrincipalOf?.(c);
+      if (ap || pp) return fail(c, 403, "forbidden", "Agent/Companion tokens cannot inspect Host history index status");
       const dg = grantOf(c);
       if (dg && !dg.capabilities.includes("read")) {
         return fail(c, 403, "forbidden", "Device grant does not include history read capability");
@@ -327,9 +327,9 @@ export function registerHistoryRoutes<E extends { Variables: Record<string, unkn
         return fail(c, 404, "not_found", "Agent not found");
       }
     }
-    const pp = helpers.petPrincipalOf?.(c);
+    const pp = helpers.companionPrincipalOf?.(c);
     if (pp) {
-      if (!host.agentAccess.petAgentVisible(pp, agent.id)) {
+      if (!host.agentAccess.companionAgentVisible(pp, agent.id)) {
         return fail(c, 404, "not_found", "Agent not found");
       }
     }

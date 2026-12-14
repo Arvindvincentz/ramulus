@@ -165,7 +165,7 @@ export function extractPushNotificationDeepLink(
 
   const hostId = readStringField(data, ["hostId", "host_id"]);
   const agentId = readStringField(data, ["agentId", "agent_id"]);
-  const petId = readStringField(data, ["petId", "pet_id"]);
+  const companionId = readStringField(data, ["companionId", "companion_id"]);
   const scheduleId = readStringField(data, ["scheduleId", "schedule_id"]);
 
   if (hostId && agentId) {
@@ -174,11 +174,11 @@ export function extractPushNotificationDeepLink(
   if (agentId) {
     return `ramulus://agent/${encodeURIComponent(agentId)}`;
   }
-  if (hostId && petId) {
-    return `ramulus://pet/${encodeURIComponent(hostId)}/${encodeURIComponent(petId)}`;
+  if (hostId && companionId) {
+    return `ramulus://companion/${encodeURIComponent(hostId)}/${encodeURIComponent(companionId)}`;
   }
-  if (petId) {
-    return `ramulus://pet/${encodeURIComponent(petId)}`;
+  if (companionId) {
+    return `ramulus://companion/${encodeURIComponent(companionId)}`;
   }
   if (scheduleId) {
     return `ramulus://plans/${encodeURIComponent(scheduleId)}`;

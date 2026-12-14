@@ -12,7 +12,7 @@ const MAX_PENDING_ITEMS = 32;
  * - `ramulus://invite#<token>` (or `?invite=...` / `?token=...` / `/<token>`)
  * - `ramulus://host/<hostId>`
  * - `ramulus://agent/[hostId/]<agentId>`
- * - `ramulus://pet/[hostId/]<petId>`
+ * - `ramulus://companion/[hostId/]<companionId>`
  * - `ramulus://plan[s]/<scheduleId>`, `ramulus://run/<runId>`
  * - `ramulus://session/...`, `workspace`, `project`, `coordination`, `assignment`, `report`,
  *   `question`, `worktree-op`, `matter`, `design`, `spec`, `computer`, `file`, `diff`, `artifact`
@@ -69,7 +69,7 @@ export function parseDesktopDeepLink(rawUrl: string): DesktopDeepLinkPayload | n
         url: trimmed,
         hostId: target.hostId,
         ...(target.agentId ? { agentId: target.agentId } : {}),
-        ...(target.petId ? { petId: target.petId } : {}),
+        ...(target.companionId ? { companionId: target.companionId } : {}),
       };
     case "agent":
       return {
@@ -77,11 +77,11 @@ export function parseDesktopDeepLink(rawUrl: string): DesktopDeepLinkPayload | n
         ...(target.hostId ? { hostId: target.hostId } : {}),
         agentId: target.agentId,
       };
-    case "pet":
+    case "companion":
       return {
         url: trimmed,
         ...(target.hostId ? { hostId: target.hostId } : {}),
-        petId: target.petId || "primary",
+        companionId: target.companionId || "primary",
       };
     case "plan":
       return target.scheduleId ? { url: trimmed, scheduleId: target.scheduleId } : { url: trimmed };

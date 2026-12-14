@@ -10,8 +10,8 @@ import {
   type FileEntry,
   hostFsLocation,
   hostFsRootPath,
+  parseCompanionFsWorkspaceId,
   parseHostFsWorkspaceId,
-  parsePetFsWorkspaceId,
 } from "@ramulus/core";
 import { Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { formatUserError } from "../errors.ts";
@@ -139,16 +139,18 @@ export function FileView({ ws, path, paneId }: { ws: string; path: string; paneI
   const isVirtualKb = env.input.keyboardMode === "virtual";
   const [narrowContainer, setNarrowContainer] = useState(false);
   const allWorkspaces = useHostTree((s) => s.workspaces);
-  const petId = parsePetFsWorkspaceId(ws);
+  const companionId = parseCompanionFsWorkspaceId(ws);
   const hostFs = parseHostFsWorkspaceId(ws);
-  const petOwner = useHostTree((s) => (petId ? (s.allPets ?? s.pets ?? []).find((p) => p.petId === petId) : undefined));
-  const workspace = petId || hostFs ? undefined : allWorkspaces.find((w) => w.id === ws);
+  const companionOwner = useHostTree((s) =>
+    companionId ? (s.allCompanions ?? s.companions ?? []).find((p) => p.companionId === companionId) : undefined,
+  );
+  const workspace = companionId || hostFs ? undefined : allWorkspaces.find((w) => w.id === ws);
   const wtFamily = useMemo(() => findWorktreeFamily(workspace, allWorkspaces), [allWorkspaces, workspace]);
   const activeGroupWs = useUi((s) => s.ws);
-  const isCrossWorkspace = Boolean(!petId && !hostFs && activeGroupWs && activeGroupWs !== ws);
-  const wsName = workspace?.name ?? petOwner?.name ?? "";
-  const rootPath = hostFs ? hostFsRootPath(hostFs.root) : (workspace?.path ?? petOwner?.workspacePath ?? "");
-  const isArchived = Boolean(workspace?.archived || petOwner?.status === "archived");
+  const isCrossWorkspace = Boolean(!companionId && !hostFs && activeGroupWs && activeGroupWs !== ws);
+  const wsName = workspace?.name ?? companionOwner?.name ?? "";
+  const rootPath = hostFs ? hostFsRootPath(hostFs.root) : (workspace?.path ?? companionOwner?.workspacePath ?? "");
+  const isArchived = Boolean(workspace?.archived || companionOwner?.status === "archived");
   const cursorLineRef = useRef<number | undefined>(undefined);
   const healedColonRef = useRef<string | null>(null);
   const connection = useHostTree((s) => host.connectionForWorkspace?.(ws) ?? s.connection);
@@ -907,15 +909,15 @@ export function FileView({ ws, path, paneId }: { ws: string; path: string; paneI
       });
       return;
     }
-    if (petId) {
-      if (!petOwner || petOwner.status === "archived") return;
-      const draftTarget = `pet-main:${petId}`;
-      const prev = api.ui.getState().drafts[draftTarget] ?? host.getState().petDrafts?.[petId]?.text ?? "";
+    if (companionId) {
+      if (!companionOwner || companionOwner.status === "archived") return;
+      const draftTarget = `companion-main:${companionId}`;
+      const prev = api.ui.getState().drafts[draftTarget] ?? host.getState().companionDrafts?.[companionId]?.text ?? "";
       const refText = `${fileMentionToken(path)} `;
       const next = prev.trim() ? `${prev.trimEnd()}\n${refText}` : refText;
       api.ui.getState().set((s) => ({ drafts: { ...s.drafts, [draftTarget]: next } }));
-      void host.savePetDraft?.(petId, { text: next, matterId: null, mode: "queue" });
-      api.openTab(`pet-talk:${petId}`, { dest: "pet" });
+      void host.saveCompanionDraft?.(companionId, { text: next, matterId: null, mode: "queue" });
+      api.openTab(`companion-talk:${companionId}`, { dest: "companion" });
       return;
     }
     if (hostFs) {
@@ -1147,8 +1149,8 @@ export function FileView({ ws, path, paneId }: { ws: string; path: string; paneI
       </button>
     ) : null;
 
-  const canGiveToAgent = petId
-    ? Boolean(petOwner && petOwner.status !== "archived")
+  const canGiveToAgent = companionId
+    ? Boolean(companionOwner && companionOwner.status !== "archived")
     : hostFs
       ? Boolean(hostFsDraftWorkspace(api, ws))
       : Boolean(workspace && !workspace.archived);
@@ -1220,8 +1222,8 @@ export function FileView({ ws, path, paneId }: { ws: string; path: string; paneI
 
     items.push(
       {
-        label: petId ? t("pet.talk") : t("file.giveToAgent"),
-        icon: petId ? "comment" : "agent",
+        label: companionId ? t("companion.talk") : t("file.giveToAgent"),
+        icon: companionId ? "comment" : "agent",
         disabled: !canGiveToAgent,
         run: () => giveToAgent(),
       },
@@ -1376,7 +1378,7 @@ export function FileView({ ws, path, paneId }: { ws: string; path: string; paneI
           icon: "compare",
           run: () =>
             api.openTab(wtDiffKey(baseId, targetId, path), {
-              dest: api.ui.getState().dest === "pet" ? "pet" : "workbench",
+              dest: api.ui.getState().dest === "companion" ? "companion" : "workbench",
               beside: paneId ? { paneId } : true,
             }),
         });

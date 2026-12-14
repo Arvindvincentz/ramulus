@@ -46,4 +46,4 @@ pnpm ramulus history export <session-key-or-agent-id> --format markdown --out su
 
 ## Backups Criptografados (`.ramulus-backup`)
 
-Proteja o estado do seu Host, Preferências, Library e memória do Pet com snapshots `.ramulus-backup` criptografados com **AES-256-GCM** — agendados localmente ou sincronizados com qualquer servidor **WebDAV** em **Configurações › Sistema e Dados**.
+Proteja o estado do seu Host, Preferências, Library e memória do Companion com snapshots `.ramulus-backup` criptografados com **AES-256-GCM** — agendados localmente ou sincronizados com qualquer servidor **WebDAV** em **Configurações › Sistema e Dados**.

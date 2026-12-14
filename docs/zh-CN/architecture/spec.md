@@ -22,7 +22,7 @@ flowchart LR
 | 模块 | 职责定位 | 真相存放 | 消费对象 |
 | --- | --- | --- | --- |
 | **Library › Instructions** | 必须遵守的行为规则与工程约束（如 `AGENTS.md`） | Library 配置 / 显式采用快照 | 按配置注入给执行中的 Agent |
-| **Pet Memory** | 关于**用户个人偏好、习惯与跨项目杂记**的轻量私人记忆 | Pet 工作区 `memory/*.md` | Pet 与用户 |
+| **Companion Memory** | 关于**用户个人偏好、习惯与跨项目杂记**的轻量私人记忆 | Companion 工作区 `MEMORY.md` 与 `memory/*.md` | Companion 与用户 |
 | **Spec** | 关于**具体需求/重构的提案、契约、设计与任务拆解**，有明确生命周期 | 项目目录或全局托管目录（Markdown） | 人类审阅批注 + Agent 规划与实施 |
 | **Plans** | 定时周期与单次自动化任务调度 | Host SQLite | 运行态调度 |
 

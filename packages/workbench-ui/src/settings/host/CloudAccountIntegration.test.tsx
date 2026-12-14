@@ -232,7 +232,7 @@ describe("Cloud Account Shell, Avatar, Host Fleet Banner & Sync integration", ()
         host_aliases: true,
         library: true,
         workspace_blueprints: true,
-        pet_personas: true,
+        companion_personas: true,
         prompt_templates: false,
       },
       versions: {},

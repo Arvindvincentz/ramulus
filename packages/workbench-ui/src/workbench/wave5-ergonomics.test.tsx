@@ -640,7 +640,7 @@ describe("Thread ergonomics: Edit & Resend, < 1 / 2 > Branch Switcher, Unified C
         synthesizeVoiceSpeech,
       };
       await speakEntryMarkdown({
-        entryId: "pet:test",
+        entryId: "companion:test",
         markdown: "测试。",
         client,
         voiceOverride: "Serena",

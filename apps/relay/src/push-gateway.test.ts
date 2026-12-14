@@ -271,7 +271,7 @@ describe("Stateless Redacted Push Gateway", () => {
     expect(fcmCalls[1]?.url).toBe("https://fcm.googleapis.com/v1/projects/ramulus-prod/messages:send");
   });
 
-  it("accepts ramulus://pet/ deep links, forwards badge/category, and flags APNs 410 invalid tokens", async () => {
+  it("accepts ramulus://companion/ deep links, forwards badge/category, and flags APNs 410 invalid tokens", async () => {
     const ec = generateKeyPairSync("ec", { namedCurve: "prime256v1" });
     const apnsBodies: Array<Record<string, unknown>> = [];
     const gateway = new PushGateway({
@@ -288,29 +288,29 @@ describe("Stateless Redacted Push Gateway", () => {
       },
     });
 
-    const petReq = validatePushSendRequest({
+    const companionReq = validatePushSendRequest({
       platform: "ios",
-      token: "apns-pet-token-123456",
+      token: "apns-companion-token-123456",
       payload: {
         hostId: "host_1",
-        agentId: "pet_1",
+        agentId: "companion_1",
         event: "completed",
-        title: "Ramulus Pet · Update",
-        body: "Your Pet posted a new update",
-        deepLink: "ramulus://pet/host_1/pet_1",
+        title: "Ramulus Companion · Update",
+        body: "Your Companion posted a new update",
+        deepLink: "ramulus://companion/host_1/companion_1",
         timestamp: 1_700_000_000_000,
         badge: 4,
-        category: "pet",
+        category: "companion",
       },
     });
-    expect(petReq.ok).toBe(true);
-    if (petReq.ok) {
-      const sent = await gateway.send(petReq.data);
+    expect(companionReq.ok).toBe(true);
+    if (companionReq.ok) {
+      const sent = await gateway.send(companionReq.data);
       expect(sent.delivered).toBe(true);
       expect((apnsBodies[0]?.aps as Record<string, unknown>)?.badge).toBe(4);
-      expect((apnsBodies[0]?.aps as Record<string, unknown>)?.category).toBe("pet");
+      expect((apnsBodies[0]?.aps as Record<string, unknown>)?.category).toBe("companion");
 
-      const gone = await gateway.send({ ...petReq.data, token: "gone-apns-token-123456" });
+      const gone = await gateway.send({ ...companionReq.data, token: "gone-apns-token-123456" });
       expect(gone.delivered).toBe(false);
       expect(gone.invalidToken).toBe(true);
     }

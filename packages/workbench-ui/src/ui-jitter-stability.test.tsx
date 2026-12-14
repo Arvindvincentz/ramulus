@@ -1,5 +1,5 @@
 // Regression guards for visual jump, jitter, micro-shift, and CLS optimizations across
-// Markdown streaming, Thread/PetStream virtualization, File/Diff previews, and Shell UI chrome.
+// Markdown streaming, Thread/CompanionStream virtualization, File/Diff previews, and Shell UI chrome.
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { act, cleanup, render, renderHook } from "@testing-library/react";
@@ -289,7 +289,7 @@ describe("Files, Previews, and Shell UI jitter guards", () => {
   });
 });
 
-describe("Settings, Destinations, Pet & repo-wide visual stability guards", () => {
+describe("Settings, Destinations, Companion & repo-wide visual stability guards", () => {
   it("computes deterministic --sl-val-w on RangeSlider across varying digit widths so track stays stationary", () => {
     const { container, rerender } = render(
       <RangeSlider
@@ -353,8 +353,8 @@ describe("Settings, Destinations, Pet & repo-wide visual stability guards", () =
     expect(keysPage).not.toContain('className="kb-rec-bar"');
   });
 
-  it("removes self-hover translateY flicker across Pet/Onboarding and eliminates Resizer pointerup snap-back", () => {
-    for (const cssPath of ["pet/pet-market.css", "pet/pet-workspace.css", "onboarding/onboarding.css"]) {
+  it("removes self-hover translateY flicker across Companion/Onboarding and eliminates Resizer pointerup snap-back", () => {
+    for (const cssPath of ["companion/companion-workspace.css", "onboarding/onboarding.css"]) {
       const css = read(cssPath);
       expect(css).not.toMatch(/:hover[^{]*\{[^}]*translateY\(-[12]px\)/);
     }

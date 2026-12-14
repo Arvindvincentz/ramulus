@@ -46,4 +46,4 @@ pnpm ramulus history export <session-key-or-agent-id> --format markdown --out su
 
 ## Copias de seguridad cifradas (`.ramulus-backup`)
 
-Protege el estado del Host, tus preferencias, Library y la memoria de Pet mediante instantáneas `.ramulus-backup` cifradas con **AES-256-GCM**, programadas localmente o sincronizadas con cualquier servidor **WebDAV** en **Ajustes › Sistema y datos**.
+Protege el estado del Host, tus preferencias, Library y la memoria de Companion mediante instantáneas `.ramulus-backup` cifradas con **AES-256-GCM**, programadas localmente o sincronizadas con cualquier servidor **WebDAV** en **Ajustes › Sistema y datos**.

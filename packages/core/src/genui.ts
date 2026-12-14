@@ -20,7 +20,7 @@ export const MAX_GENUI_TITLE_CHARS = 120;
 export const MAX_GENUI_SUMMARY_CHARS = 500;
 export const MAX_GENUI_PER_MESSAGE = 8;
 
-export const GenuiOwnerKind = z.enum(["agent", "pet"]);
+export const GenuiOwnerKind = z.enum(["agent", "companion"]);
 export type GenuiOwnerKind = z.infer<typeof GenuiOwnerKind>;
 
 export const GenuiKind = z.enum(["chart", "diagram", "report", "interactive", "mockup", "card", "custom"]);
@@ -225,7 +225,7 @@ function unescapeAttrValue(raw: string): string {
   return raw.replace(/\\(["'\\])/g, "$1");
 }
 
-/** Builds the canonical single-line directive embedded in Agent or Pet Markdown prose. */
+/** Builds the canonical single-line directive embedded in Agent or Companion Markdown prose. */
 export function formatGenuiDirective(id: string, title?: string | null): string {
   const cleanTitle = title?.trim();
   if (cleanTitle) {
@@ -555,7 +555,7 @@ export function lintGenuiHtml(html: string): GenuiLintResult {
   if (relativeMedia.length > 0) {
     warnings.push({
       code: "relative_media_path",
-      message: `Relative media path ("${summarizeSamples(relativeMedia)}") is fragile in GenUI (breaks outside workspace root, in Pet publish, subdirectories, and History preview); pass the exact absolute filesystem path (e.g. screenshotPath/recordingPath)`,
+      message: `Relative media path ("${summarizeSamples(relativeMedia)}") is fragile in GenUI (breaks outside workspace root, in Companion publish, subdirectories, and History preview); pass the exact absolute filesystem path (e.g. screenshotPath/recordingPath)`,
     });
   }
 

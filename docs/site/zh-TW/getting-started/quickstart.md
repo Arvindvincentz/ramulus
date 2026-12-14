@@ -136,7 +136,7 @@ pnpm dev
 在電腦上，首次啟動時或日後可視需要檢查下列設定。
 
 - **外觀與排版** — 選擇淺色或深色外觀、從六套 OKLCH 調色盤（`neutral`、`ramulus`、`paper`、`rose`、`iris`、`slate`）中擇一，並挑選閱讀排版預設（`Balanced`、`Modern Studio`、`Editorial Reading`、`Engineering Dense`、`Large Comfort`）。
-- **目的地導覽列與版面** — 決定是否持續顯示 `54px` 目的地導覽列，以及要釘選哪些常用入口（`Workbench`、`Computer`、`History`、`Plans`、`Spec`、`Library`、`Pet`）。
+- **目的地導覽列與版面** — 決定是否持續顯示 `54px` 目的地導覽列，以及要釘選哪些常用入口（`Workbench`、`Computer`、`History`、`Plans`、`Spec`、`Library`、`Companion`）。
 - **Agent 自動探索** — Ramulus 會自動偵測你的 `PATH` 與標準安裝路徑中受支援的外部 Agent CLI，過程中絕不修改任何原有的設定檔。
 - **系統權限（macOS / Linux）** — 若計畫使用 Ramulus Computer、語音聽寫或區域網路探索，可依需求檢視並授予螢幕錄製、輔助使用、區域網路與麥克風權限。
 

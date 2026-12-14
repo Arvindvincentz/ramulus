@@ -24,7 +24,7 @@ Host (로컬 또는 원격 머신)
 | 엔티티 | 소유권 및 수명 | 의미 |
 | --- | --- | --- |
 | **Host** | 단일 머신(기본 경로 `~/.ramulus`) | SQLite 상태(`host.db`), `SecretVault`, Agent 프로세스, 터미널, Plans 스케줄러, Browser 및 Computer 드라이버를 소유하는 로컬 권한 서비스(`@ramulus/host`)입니다. 모든 리소스는 소스 한정 식별자 `(hostId, dataEpoch, id)`를 갖습니다. |
-| **Project** | 논리적 컨테이너 | 저장소의 기본 체크아웃과 활성 Worktree들, 또는 여러 마이크로서비스처럼 연관된 Workspace를 묶습니다. 기본 내장 개인 Project에는 Home Workspace와 Pet의 Workspace가 포함됩니다. |
+| **Project** | 논리적 컨테이너 | 저장소의 기본 체크아웃과 활성 Worktree들, 또는 여러 마이크로서비스처럼 연관된 Workspace를 묶습니다. 기본 내장 개인 Project에는 Home Workspace와 Companion의 Workspace가 포함됩니다. |
 | **Workspace** | 정확히 하나의 Host와 디렉터리에 바인딩 | 디스크의 실제 디렉터리(일반 폴더, Git 저장소 또는 중첩 Git Worktree)입니다. 디렉터리는 한 번만 등록되며, 다시 열면 기존 Workspace로 바로 이동합니다. 파일이나 Agent 기록을 잃지 않고 Workspace를 다른 Project로 옮길 수 있습니다. |
 | **Agent** | 수명 동안 하나의 Workspace에 바인딩 | 외부 Agent 어댑터(`codex`, `claude`, `opencode`, `agy` 등)가 뒷받침하는 지속적인 대화입니다. 새 Agent 초안은 첫 메시지가 제출되기 전까지 로컬에만 머뭅니다. |
 | **Run & Plan** | Workspace가 속한 Host 소유 | 대화형 턴과 예약 자동화를 모두 기록하는 영속 실행 레코드입니다. Plans는 Desktop이나 Mobile UI를 닫아도 일정에 맞춰 계속 트리거됩니다. |

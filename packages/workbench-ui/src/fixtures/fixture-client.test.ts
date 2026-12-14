@@ -3,12 +3,12 @@
 import { createHostStore } from "@ramulus/client";
 import {
   CarriedContextBundle,
+  type CompanionStreamPhase,
+  type CompanionTraceStreamEvent,
   type HistoryIndexStreamEvent,
   type HostEvent,
   type ItemKind,
   type McpOAuthStreamEvent,
-  type PetStreamPhase,
-  type PetTraceStreamEvent,
   type SlashCommandsStreamEvent,
   Snapshot,
   type SoftwareStreamEvent,
@@ -123,8 +123,8 @@ describe("fixture client", () => {
       | HostEvent
       | StreamDelta
       | StreamDeltaBatch
-      | PetStreamPhase
-      | PetTraceStreamEvent
+      | CompanionStreamPhase
+      | CompanionTraceStreamEvent
       | SoftwareStreamEvent
       | SlashCommandsStreamEvent
       | WorkspaceChangesStreamEvent
@@ -430,123 +430,116 @@ describe("fixture client", () => {
     expect(cmds?.commands.some((c) => c.id === "host:fork")).toBe(true);
   });
 
-  it("supports Pet v2.0 snapshot fields, pet creation, default transfer, direct default deletion with succession, and 0-Pet empty state", async () => {
+  it("supports Companion v2.0 snapshot fields, companion creation, default transfer, direct default deletion with succession, and 0-Companion empty state", async () => {
     const client = make();
     const snap = Snapshot.parse(await client.snapshot());
-    expect(snap.petDefaults?.hostId).toBe("local");
-    expect(snap.pets?.length).toBeGreaterThanOrEqual(1);
-    expect(snap.primaryPetId).toBe(snap.pets?.[0]?.petId);
+    expect(snap.companionDefaults?.hostId).toBe("local");
+    expect(snap.companions?.length).toBeGreaterThanOrEqual(1);
+    expect(snap.primaryCompanionId).toBe(snap.companions?.[0]?.companionId);
 
-    const created = await client.command("pet.create", { name: "Moss", slug: "moss", pinned: true });
+    const created = await client.command("companion.create", { name: "Moss", slug: "moss", pinned: true });
     expect(created.status).toBe("accepted");
-    const newPetId = created.result?.petId ?? "";
-    expect(newPetId).toBeTruthy();
+    const newCompanionId = created.result?.companionId ?? "";
+    expect(newCompanionId).toBeTruthy();
 
-    const primaryPetId = snap.primaryPetId ?? "";
-    expect(primaryPetId).toBeTruthy();
+    const primaryCompanionId = snap.primaryCompanionId ?? "";
+    expect(primaryCompanionId).toBeTruthy();
 
-    // Directly deleting the Default Pet succeeds and auto-promotes the pinned active Pet
-    const deletedDefault = await client.command("pet.delete", { petId: primaryPetId, deleteFiles: false });
+    // Directly deleting the Default Companion succeeds and auto-promotes the pinned active Companion
+    const deletedDefault = await client.command("companion.delete", {
+      companionId: primaryCompanionId,
+      deleteFiles: false,
+    });
     expect(deletedDefault.status).toBe("accepted");
-    expect(deletedDefault.result?.nextPrimaryPetId).toBe(newPetId);
+    expect(deletedDefault.result?.nextPrimaryCompanionId).toBe(newCompanionId);
     const afterDelete = Snapshot.parse(await client.snapshot());
-    expect(afterDelete.primaryPetId).toBe(newPetId);
+    expect(afterDelete.primaryCompanionId).toBe(newCompanionId);
 
-    // Delete all remaining Pets down to 0 Pets -> primaryPetId becomes null
-    for (const p of afterDelete.pets ?? []) {
-      const del = await client.command("pet.delete", { petId: p.petId, deleteFiles: false });
+    // Delete all remaining Companions down to 0 Companions -> primaryCompanionId becomes null
+    for (const p of afterDelete.companions ?? []) {
+      const del = await client.command("companion.delete", { companionId: p.companionId, deleteFiles: false });
       expect(del.status).toBe("accepted");
     }
     const emptySnap = Snapshot.parse(await client.snapshot());
-    expect(emptySnap.pets).toEqual([]);
-    expect(emptySnap.primaryPetId).toBeNull();
+    expect(emptySnap.companions).toEqual([]);
+    expect(emptySnap.primaryCompanionId).toBeNull();
 
-    // Creating a new Pet from 0 Pets auto-assigns it as Default Pet
-    const reborn = await client.command("pet.create", { name: "Mochi", slug: "mochi" });
+    // Creating a new Companion from 0 Companions auto-assigns it as Default Companion
+    const reborn = await client.command("companion.create", { name: "Mochi", slug: "mochi" });
     expect(reborn.status).toBe("accepted");
     const rebornSnap = Snapshot.parse(await client.snapshot());
-    expect(rebornSnap.primaryPetId).toBe(reborn.result?.petId);
-    expect(rebornSnap.pets?.[0]?.isPrimary).toBe(true);
+    expect(rebornSnap.primaryCompanionId).toBe(reborn.result?.companionId);
+    expect(rebornSnap.companions?.[0]?.isPrimary).toBe(true);
   });
 
-  it("provides full Pet v2.0 interactive fixtures across stream, inspector, triggers, memory, market, and schedules", async () => {
+  it("provides full Companion v2.0 interactive fixtures across stream, inspector, triggers, memory, market, and schedules", async () => {
     const client = make();
     const snap = Snapshot.parse(await client.snapshot());
-    expect(snap.pets?.length).toBeGreaterThanOrEqual(3);
-    expect(snap.schedules?.some((s) => s.target.kind === "pet_trigger")).toBe(true);
-    expect(snap.runs?.some((r) => r.workspaceId === null && Boolean(r.petId))).toBe(true);
+    expect(snap.companions?.length).toBeGreaterThanOrEqual(3);
+    expect(snap.schedules?.some((s) => s.target.kind === "companion_trigger")).toBe(true);
+    expect(snap.runs?.some((r) => r.workspaceId === null && Boolean(r.companionId))).toBe(true);
 
-    const petId = snap.primaryPetId ?? "";
-    expect(petId).toBeTruthy();
-    const page = await client.pet?.messages(petId);
+    const companionId = snap.primaryCompanionId ?? "";
+    expect(companionId).toBeTruthy();
+    const page = await client.companion?.messages(companionId);
     expect(page?.messages.length).toBeGreaterThanOrEqual(5);
     expect(page?.messages.some((m) => m.intent === "progress")).toBe(true);
     expect(page?.messages.some((m) => m.intent === "question" && m.choices.length >= 2)).toBe(true);
 
-    const answerRes = await client.command("pet.choice.answer", {
-      petId,
+    const answerRes = await client.command("companion.choice.answer", {
+      companionId,
       messageId: "pm-ram-5",
       choiceId: "grant_write",
     });
     expect(answerRes.status).toBe("accepted");
 
-    const artBlob = await client.pet?.artifact(petId, "art-ram-summary-svg", { variant: "thumb" });
+    const artBlob = await client.companion?.artifact(companionId, "art-ram-summary-svg", { variant: "thumb" });
     expect(artBlob?.type).toContain("svg");
 
-    const caps = await client.pet?.capabilities(petId);
+    const caps = await client.companion?.capabilities(companionId);
     expect(caps?.instructionBudget.status).toBe("warn_80");
     expect(new Set(caps?.discoveredSkills.map((s) => s.level))).toEqual(
       new Set(["configured", "prepared", "native_discovered", "recently_used", "pending_or_conflict"]),
     );
 
-    const targets = await client.pet?.delegationTargets();
+    const targets = await client.companion?.delegationTargets();
     expect(targets?.some((t) => t.transportMode === "peer_direct" && t.hostId === "mac-studio")).toBe(true);
     expect(targets?.some((t) => t.transportMode === "client_relay" && t.hostId === "ci-linux")).toBe(true);
 
-    // Secret scanner blocks secret memory writes; clean writes succeed
-    const blockedMem = await client.command("pet.memory.upsert", {
-      petId,
-      topic: "secrets",
-      text: "my token is sk-proj-1234567890abcdefghij1234567890",
+    // Secret scanner blocks secret memory writes; clean writes, organize, and rollback succeed
+    const blockedMem = await client.command("companion.memory.write", {
+      companionId,
       tier: "warm",
-      importance: "normal",
-      confidence: "user_confirmed",
+      topic: "secrets",
+      mode: "replace",
+      content: "my token is sk-proj-1234567890abcdefghij1234567890",
     });
     expect(blockedMem.status).toBe("rejected");
     expect(blockedMem.error?.code).toBe("secret_rejected");
 
-    const compactApply = await client.command("pet.memory.compact.apply", {
-      petId,
-      proposalId: "cmp-ram-1",
+    const cleanMem = await client.command("companion.memory.write", {
+      companionId,
+      tier: "warm",
+      topic: "release-notes",
+      title: "Release Notes",
+      mode: "replace",
+      content: "- Keep release notes concise.",
     });
-    expect(compactApply.status).toBe("accepted");
-    const compactRollback = await client.command("pet.memory.compact.rollback", {
-      petId,
-      proposalId: "cmp-ram-1",
-    });
-    expect(compactRollback.status).toBe("accepted");
+    expect(cleanMem.status).toBe("accepted");
 
-    // Marketplace preflight detects trigger conflict vs clean skill install + export
-    const packs = (await client.pet?.market()) ?? [];
-    expect(new Set(packs.map((p) => p.category)).size).toBeGreaterThanOrEqual(7);
-    const trigConflict = await client.pet?.marketPreflight({
-      packId: "mkt_trig_morning_brief",
-      target: "pet_scoped",
-      petId,
+    const organizeRes = await client.command("companion.memory.organize", {
+      companionId,
+      mode: "sweep",
+      force: false,
     });
-    expect(trigConflict?.canInstall).toBe(false);
-    expect(trigConflict?.conflicts.length).toBeGreaterThan(0);
-
-    const skillInstall = await client.command("pet.market.install", {
-      packId: "mkt_skill_frontend_design",
-      target: "host_shared",
+    expect(organizeRes.status).toBe("accepted");
+    const runs = await client.companion?.memoryRuns(companionId);
+    expect(runs?.length).toBeGreaterThan(0);
+    const runId = runs?.[0]?.runId ?? "mrun-ram-1";
+    const rollbackRes = await client.command("companion.memory.rollback", {
+      companionId,
+      runId,
     });
-    expect(skillInstall.status).toBe("accepted");
-
-    const exported = await client.command("pet.market.exportTemplate", {
-      petId,
-      title: "Ramulus QA Export",
-    });
-    expect(exported.status).toBe("accepted");
+    expect(rollbackRes.status).toBe("accepted");
   });
 });

@@ -1,0 +1,3738 @@
+/* Companion conversation stream: airy editorial chat rhythm, Active Matter context banner,
+   unified centered Empty Companion Sanctuary + generous sculpted composer, seamless full-stage
+   ambient backdrops, scroll-edge dissolves, hover Copy/Trace/TTS actions, and shared Workbench .dock / .composer. */
+
+/* ── 1. Talk Stage, Matter Context Banner & Reconnect Notices ─────────────── */
+.companion-talk-stage {
+  --companion-col-width: var(--reading-width, 780px);
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  height: 100%;
+  position: relative;
+  isolation: isolate;
+  background: var(--stage-fill);
+}
+
+.companion-talk-stage > :not(.companion-backdrop-layer):not(.companion-stage-drop-overlay) {
+  position: relative;
+  z-index: 1;
+}
+
+.companion-matter-banner {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 16px;
+  border-bottom: 1px solid var(--hairline);
+  background: color-mix(in oklab, var(--brand-accent) 6%, var(--raised));
+  flex: none;
+  animation: companion-doc-fade var(--motion-surface) var(--ease-expo);
+}
+
+.companion-matter-banner-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: var(--radius-round);
+  background: var(--brand-accent);
+  flex: none;
+}
+
+.companion-matter-banner-dot[data-status="blocked"] {
+  background: var(--status-attention);
+}
+
+.companion-matter-banner-dot[data-status="resolved"] {
+  background: var(--status-accepted);
+}
+
+.companion-matter-banner-copy {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  flex: 1;
+  min-width: 0;
+  font-size: var(--text-nav);
+}
+
+.companion-matter-banner-copy b {
+  font-weight: 600;
+  color: var(--text);
+}
+
+.companion-matter-banner-slug {
+  font-size: var(--text-micro);
+  color: var(--secondary);
+  flex: none;
+}
+
+.companion-matter-banner-acts {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex: none;
+}
+
+.companion-reconnect-banner {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+  margin: 12px auto 0;
+  max-width: min(var(--companion-col-width), calc(100% - 56px));
+  width: calc(100% - 56px);
+  padding: 9px 14px;
+  border-radius: var(--radius-control);
+  border: 1px solid color-mix(in oklab, var(--status-attention) 34%, var(--border));
+  background: color-mix(in oklab, var(--status-attention) 9%, var(--raised));
+  font-size: var(--text-caption);
+  color: var(--text);
+  flex: none;
+  position: relative;
+  z-index: 2;
+  animation: fade var(--motion-surface) var(--ease-standard);
+}
+
+.companion-reconnect-banner-left {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+/* ── 2. Virtualized Stream, Ambient Backdrops & Empty Companion Sanctuary ─ */
+.companion-stream-host {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.companion-stream-wrap {
+  --companion-user-bg: var(--companion-bubble-light-bg, var(--companion-user-theme-bg, var(--surface-user-message)));
+  --companion-user-ink: var(--companion-bubble-light-ink, var(--companion-user-theme-ink, var(--text)));
+  --companion-user-border: var(--companion-bubble-light-border, var(--companion-user-theme-border, var(--border)));
+  --companion-user-accent: var(
+    --companion-bubble-light-accent,
+    var(--companion-user-theme-accent, var(--brand-accent))
+  );
+  --companion-reply-bg: color-mix(in oklab, var(--inset) 88%, var(--surface));
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  isolation: isolate;
+}
+
+.companion-stream-wrap::before,
+.companion-stream-wrap::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  z-index: 3;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 240ms var(--ease-standard);
+}
+
+.companion-stream-wrap::before {
+  top: 0;
+  height: 20px;
+  background: linear-gradient(
+    to bottom,
+    var(--stage-fill) 0%,
+    color-mix(in srgb, var(--stage-fill) 78%, transparent) 26%,
+    color-mix(in srgb, var(--stage-fill) 44%, transparent) 54%,
+    color-mix(in srgb, var(--stage-fill) 16%, transparent) 78%,
+    color-mix(in srgb, var(--stage-fill) 4%, transparent) 92%,
+    transparent 100%
+  );
+}
+
+.companion-stream-wrap::after {
+  bottom: 0;
+  height: 20px;
+  background: linear-gradient(
+    to top,
+    var(--stage-fill) 0%,
+    color-mix(in srgb, var(--stage-fill) 76%, transparent) 24%,
+    color-mix(in srgb, var(--stage-fill) 42%, transparent) 52%,
+    color-mix(in srgb, var(--stage-fill) 14%, transparent) 78%,
+    color-mix(in srgb, var(--stage-fill) 3%, transparent) 92%,
+    transparent 100%
+  );
+}
+
+.companion-stream-wrap[data-scroll-top="true"]::before,
+.companion-stream-wrap[data-scroll-bottom="true"]::after {
+  opacity: 1;
+}
+
+/* On desktop & tablet stages (solid, translucent glass, or ambient backdrop), use a
+   perceptually eased alpha mask anchored behind the floating composer dock so cards glide
+   cleanly behind the capsule's top rim without an ugly fade band hovering above it. */
+:root:not([data-tier="mobile"]) .companion-stream-wrap::before,
+:root:not([data-tier="mobile"]) .companion-stream-wrap::after,
+.companion-stream-wrap.has-backdrop::before,
+.companion-stream-wrap.has-backdrop::after {
+  display: none;
+}
+
+:root:not([data-tier="mobile"]) .companion-stream-wrap[data-scroll-top="true"] > .companion-stream-scroll,
+.companion-stream-wrap.has-backdrop[data-scroll-top="true"] > .companion-stream-scroll {
+  --companion-mask-top: 14px;
+}
+
+:root:not([data-tier="mobile"]) .companion-stream-wrap[data-scroll-bottom="true"] > .companion-stream-scroll,
+.companion-stream-wrap.has-backdrop[data-scroll-bottom="true"] > .companion-stream-scroll {
+  --companion-mask-bottom: 36px;
+}
+
+:root:not([data-tier="mobile"])
+  .companion-stream-wrap:is([data-scroll-top="true"], [data-scroll-bottom="true"])
+  > .companion-stream-scroll,
+.companion-stream-wrap.has-backdrop:is([data-scroll-top="true"], [data-scroll-bottom="true"])
+  > .companion-stream-scroll {
+  -webkit-mask-image: linear-gradient(
+    to bottom,
+    transparent 0px,
+    rgb(0 0 0 / 0.28) calc(var(--companion-mask-top, 0px) * 0.28),
+    rgb(0 0 0 / 0.72) calc(var(--companion-mask-top, 0px) * 0.62),
+    #000 var(--companion-mask-top, 0px),
+    #000 calc(100% - var(--companion-mask-bottom, 0px)),
+    rgb(0 0 0 / 0.94) calc(100% - var(--companion-mask-bottom, 0px) * 0.83),
+    rgb(0 0 0 / 0.78) calc(100% - var(--companion-mask-bottom, 0px) * 0.66),
+    rgb(0 0 0 / 0.5) calc(100% - var(--companion-mask-bottom, 0px) * 0.5),
+    rgb(0 0 0 / 0.22) calc(100% - var(--companion-mask-bottom, 0px) * 0.36),
+    rgb(0 0 0 / 0.06) calc(100% - var(--companion-mask-bottom, 0px) * 0.22),
+    transparent calc(100% - var(--companion-mask-bottom, 0px) * 0.1),
+    transparent 100%
+  );
+  mask-image: linear-gradient(
+    to bottom,
+    transparent 0px,
+    rgb(0 0 0 / 0.28) calc(var(--companion-mask-top, 0px) * 0.28),
+    rgb(0 0 0 / 0.72) calc(var(--companion-mask-top, 0px) * 0.62),
+    #000 var(--companion-mask-top, 0px),
+    #000 calc(100% - var(--companion-mask-bottom, 0px)),
+    rgb(0 0 0 / 0.94) calc(100% - var(--companion-mask-bottom, 0px) * 0.83),
+    rgb(0 0 0 / 0.78) calc(100% - var(--companion-mask-bottom, 0px) * 0.66),
+    rgb(0 0 0 / 0.5) calc(100% - var(--companion-mask-bottom, 0px) * 0.5),
+    rgb(0 0 0 / 0.22) calc(100% - var(--companion-mask-bottom, 0px) * 0.36),
+    rgb(0 0 0 / 0.06) calc(100% - var(--companion-mask-bottom, 0px) * 0.22),
+    transparent calc(100% - var(--companion-mask-bottom, 0px) * 0.1),
+    transparent 100%
+  );
+}
+
+:root[data-appearance="dark"] .companion-stream-wrap {
+  --companion-user-bg: var(--companion-bubble-dark-bg, var(--companion-user-theme-bg, var(--surface-user-message)));
+  --companion-user-ink: var(--companion-bubble-dark-ink, var(--companion-user-theme-ink, var(--text)));
+  --companion-user-border: var(--companion-bubble-dark-border, var(--companion-user-theme-border, var(--border)));
+  --companion-user-accent: var(--companion-bubble-dark-accent, var(--companion-user-theme-accent, var(--brand-accent)));
+  --companion-reply-bg: color-mix(in oklab, var(--raised) 92%, var(--surface));
+}
+
+.companion-backdrop-layer {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+  overflow: hidden;
+  transition: opacity 280ms var(--ease-standard);
+}
+
+.companion-backdrop-layer::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: radial-gradient(
+    90% 85% at 50% 45%,
+    color-mix(in srgb, var(--stage-fill) 42%, transparent) 0%,
+    color-mix(in srgb, var(--stage-fill) 78%, transparent) 100%
+  );
+  pointer-events: none;
+}
+
+.companion-backdrop-layer[data-preset="paper_dots"] {
+  background-image: radial-gradient(color-mix(in srgb, var(--text) 11%, transparent) 1px, transparent 1px);
+  background-size: 20px 20px;
+}
+
+.companion-backdrop-layer[data-preset="warm_linen"] {
+  background-image:
+    radial-gradient(
+      85% 75% at 15% 15%,
+      color-mix(in oklab, var(--companion-tint, var(--brand-accent)) 14%, transparent),
+      transparent 72%
+    ),
+    radial-gradient(
+      75% 70% at 88% 82%,
+      color-mix(in oklab, var(--companion-tint-2, var(--brand-accent)) 11%, transparent),
+      transparent 68%
+    ),
+    repeating-linear-gradient(45deg, color-mix(in srgb, var(--text) 2.2%, transparent) 0 1px, transparent 1px 11px);
+}
+
+.companion-backdrop-layer[data-preset="mist_aurora"] {
+  background-image:
+    radial-gradient(62% 54% at 22% 20%, color-mix(in oklab, var(--brand-accent) 18%, transparent), transparent 70%),
+    radial-gradient(58% 58% at 80% 28%, color-mix(in oklab, var(--status-accepted) 14%, transparent), transparent 72%),
+    radial-gradient(
+      68% 60% at 48% 86%,
+      color-mix(in oklab, var(--companion-tint, var(--brand-accent)) 14%, transparent),
+      transparent 74%
+    );
+}
+
+.companion-backdrop-layer[data-preset="dusk_silk"] {
+  background-image:
+    radial-gradient(70% 62% at 18% 78%, color-mix(in oklab, var(--status-attention) 16%, transparent), transparent 72%),
+    radial-gradient(
+      68% 56% at 82% 20%,
+      color-mix(in oklab, var(--companion-tint-2, var(--brand-accent)) 18%, transparent),
+      transparent 70%
+    ),
+    linear-gradient(
+      145deg,
+      color-mix(in oklab, var(--companion-tint, var(--brand-accent)) 7%, transparent) 0%,
+      transparent 55%,
+      color-mix(in oklab, var(--brand-accent) 9%, transparent) 100%
+    );
+}
+
+.companion-backdrop-layer[data-preset="botanical_wash"] {
+  background-image:
+    radial-gradient(64% 58% at 14% 22%, color-mix(in oklab, var(--status-accepted) 16%, transparent), transparent 70%),
+    radial-gradient(
+      56% 52% at 86% 74%,
+      color-mix(in oklab, var(--companion-tint, var(--brand-accent)) 14%, transparent),
+      transparent 72%
+    ),
+    radial-gradient(52% 48% at 54% 48%, color-mix(in oklab, var(--brand-accent) 7%, transparent), transparent 74%);
+}
+
+.companion-backdrop-layer[data-preset="custom"]::before {
+  content: "";
+  position: absolute;
+  inset: -24px;
+  background-image: inherit;
+  background-size: cover;
+  background-position: center;
+  opacity: var(--companion-bg-opacity, 0.34);
+  filter: blur(var(--companion-bg-blur, 4px));
+  transform: scale(1.04);
+}
+
+.companion-backdrop-layer[data-preset="custom"] {
+  background-size: 0 0;
+}
+
+.companion-stream-scroll {
+  position: relative;
+  z-index: 1;
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  overflow-anchor: none;
+  overscroll-behavior: contain;
+  padding: 20px 28px 36px;
+}
+@media (hover: hover) and (pointer: fine) {
+  .companion-stream-scroll {
+    scrollbar-gutter: stable both-edges;
+  }
+}
+
+.companion-stream-scroll.is-empty {
+  display: flex;
+  flex-direction: column;
+}
+
+.companion-stream-inner {
+  width: 100%;
+  min-width: 0;
+  max-width: var(--companion-col-width);
+  margin: 0 auto;
+  position: relative;
+}
+
+.companion-stream-inner.is-empty {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+}
+
+.companion-stream-pager {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  padding: 6px 0 14px;
+}
+
+.companion-stream-pager-rail {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+}
+
+.companion-stream-pager-rail::before,
+.companion-stream-pager-rail::after {
+  content: "";
+  flex: 1;
+  height: 1px;
+}
+
+.companion-stream-pager-rail::before {
+  background: linear-gradient(90deg, transparent, var(--hairline));
+}
+
+.companion-stream-pager-rail::after {
+  background: linear-gradient(270deg, transparent, var(--hairline));
+}
+
+.companion-stream-pager[data-state="loading"] .companion-stream-pager-rail::before {
+  background: linear-gradient(90deg, transparent, color-mix(in oklab, var(--brand-accent) 26%, var(--hairline)));
+}
+
+.companion-stream-pager[data-state="loading"] .companion-stream-pager-rail::after {
+  background: linear-gradient(270deg, transparent, color-mix(in oklab, var(--brand-accent) 26%, var(--hairline)));
+}
+
+.companion-stream-pager-pill {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 28px;
+  padding: 4px 12px;
+  border-radius: var(--radius-pill);
+  border: 1px solid transparent;
+  background: color-mix(in oklab, var(--text) 2.5%, transparent);
+  color: var(--muted);
+  font-size: var(--text-caption);
+  font-weight: var(--weight-medium, 500);
+  line-height: 1.3;
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    background var(--motion-feedback) var(--ease-standard),
+    border-color var(--motion-feedback) var(--ease-standard),
+    color var(--motion-feedback) var(--ease-standard),
+    transform var(--motion-feedback) var(--ease-standard),
+    opacity var(--motion-feedback) var(--ease-standard);
+}
+
+.companion-stream-pager-pill > .i {
+  flex: none;
+  opacity: 0.78;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .companion-stream-pager-pill:hover:not(:disabled) {
+    background: var(--hover);
+    border-color: var(--hairline);
+    color: var(--secondary);
+  }
+}
+
+.companion-stream-pager-pill:active:not(:disabled) {
+  transform: scale(var(--press-scale-pill, 0.97));
+}
+
+.companion-stream-pager-pill:focus-visible {
+  outline: none;
+  border-color: var(--brand-accent);
+  box-shadow: var(--focus-glow);
+}
+
+.companion-stream-pager-pill[aria-busy="true"] {
+  opacity: 1;
+  cursor: default;
+}
+
+.companion-stream-pager-pill:disabled:not([aria-busy="true"]) {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.companion-stream-pager[data-state="loading"] .companion-stream-pager-pill {
+  background: color-mix(in oklab, var(--brand-accent) 6%, var(--raised));
+  border-color: color-mix(in oklab, var(--brand-accent) 20%, var(--hairline));
+  color: var(--secondary);
+}
+
+.companion-stream-pager-dots {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  height: 12px;
+  padding-inline: 1px;
+}
+
+.companion-stream-pager-dots > span {
+  width: 4px;
+  height: 4px;
+  border-radius: var(--radius-round);
+  background: color-mix(in oklab, var(--brand-accent) 72%, var(--secondary));
+  animation: companion-pager-dot var(--motion-activity) var(--ease-standard) infinite;
+}
+
+.companion-stream-pager-dots > span:nth-child(2) {
+  animation-delay: 160ms;
+}
+
+.companion-stream-pager-dots > span:nth-child(3) {
+  animation-delay: 320ms;
+}
+
+@keyframes companion-pager-dot {
+  0%,
+  80%,
+  100% {
+    opacity: 0.3;
+    transform: scale(0.84);
+  }
+  40% {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+.companion-stream-jump-pill {
+  position: absolute;
+  bottom: 14px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: var(--z-sticky);
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 30px;
+  padding: 0 13px;
+  border-radius: var(--radius-pill);
+  background: color-mix(in srgb, var(--raised) 96%, transparent);
+  -webkit-backdrop-filter: var(--glass-blur);
+  backdrop-filter: var(--glass-blur);
+  border: 1px solid color-mix(in oklab, var(--border) 92%, var(--text) 6%);
+  box-shadow:
+    0 1px 2px rgb(15 20 30 / 0.05),
+    0 4px 12px -4px rgb(15 20 30 / 0.11),
+    inset 0 1px 0 var(--glass-pill-rim);
+  contain: layout style;
+  font-size: var(--text-caption);
+  font-weight: 500;
+  color: var(--text);
+  animation: companion-doc-fade var(--motion-surface) var(--ease-spring);
+  transition:
+    transform var(--motion-feedback) var(--ease-spring),
+    border-color var(--motion-feedback) var(--ease-standard),
+    background var(--motion-feedback) var(--ease-standard);
+}
+
+.app:not([data-tier="mobile"]) .companion-talk-stage:not([data-empty="true"]) .companion-stream-jump-pill {
+  bottom: 24px;
+}
+
+:root[data-appearance="dark"] .companion-stream-jump-pill {
+  background: color-mix(in srgb, var(--raised) 92%, transparent);
+  border-color: color-mix(in oklab, var(--border) 94%, var(--text) 6%);
+  box-shadow:
+    0 2px 6px rgb(0 0 0 / 0.34),
+    0 8px 18px -6px rgb(0 0 0 / 0.52),
+    inset 0 1px 0 var(--glass-pill-rim);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .companion-stream-jump-pill:hover {
+    transform: translateX(-50%) translateY(-1px);
+    border-color: color-mix(in oklab, var(--brand-accent) 36%, var(--border));
+    background: var(--raised);
+  }
+}
+
+.companion-empty-chat {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  gap: 14px;
+  padding: 12px 12px 18px;
+  animation: companion-doc-fade 280ms var(--ease-expo);
+}
+
+.companion-empty-stage {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+}
+
+.companion-empty-aura {
+  position: absolute;
+  width: 152px;
+  height: 152px;
+  top: 50%;
+  left: 50%;
+  margin-top: -76px;
+  margin-left: -76px;
+  border-radius: var(--radius-round);
+  background: radial-gradient(
+    circle at 50% 50%,
+    color-mix(in oklab, var(--companion-tint, var(--brand-accent)) 22%, transparent) 0%,
+    color-mix(in oklab, var(--companion-tint-2, var(--brand-accent)) 8%, transparent) 44%,
+    transparent 74%
+  );
+  opacity: 0.88;
+  pointer-events: none;
+}
+
+.companion-empty-copy {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+}
+
+.companion-empty-name {
+  margin: 0;
+  font-size: calc(22px * var(--text-scale, 1));
+  font-weight: 600;
+  letter-spacing: -0.018em;
+  color: var(--text);
+}
+
+.companion-empty-greeting {
+  margin: 0;
+  max-width: 46ch;
+  font-size: var(--text-control, 15px);
+  line-height: 1.62;
+  color: var(--secondary);
+}
+
+.companion-empty-tone {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 10px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--hairline);
+  background: color-mix(in oklab, var(--companion-tint, var(--brand-accent)) 7%, var(--raised));
+  font-size: var(--text-micro);
+  color: var(--secondary);
+}
+
+.companion-sanctuary {
+  max-width: 580px;
+  margin: 36px auto 12px;
+  padding: 28px 20px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  gap: 14px;
+}
+
+.companion-sanctuary-avatar {
+  position: relative;
+  z-index: 1;
+  display: inline-grid;
+  place-items: center;
+  border-radius: var(--radius-round);
+  padding: 10px;
+  cursor: pointer;
+  background: radial-gradient(
+    circle at 50% 50%,
+    color-mix(in oklab, var(--companion-tint, var(--brand-accent)) 14%, transparent) 0%,
+    transparent 72%
+  );
+  transition: transform var(--motion-feedback) var(--ease-spring);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .companion-sanctuary-avatar:hover {
+    transform: translateY(-2px) scale(1.04);
+  }
+}
+
+.companion-sanctuary-avatar:active {
+  transform: scale(0.94);
+}
+
+.companion-sanctuary-avatar:focus-visible {
+  outline: 2px solid color-mix(in oklab, var(--brand-accent) 44%, transparent);
+  outline-offset: 4px;
+}
+
+.companion-sanctuary h2 {
+  font-size: calc(23px * var(--text-scale, 1));
+  font-weight: 600;
+  line-height: 1.28;
+  letter-spacing: -0.018em;
+}
+
+.companion-sanctuary-lead {
+  font-size: var(--text-control);
+  line-height: var(--leading-prose);
+  color: var(--secondary);
+  max-width: 46ch;
+}
+
+/* Desktop & Tablet Empty Sanctuary: unite Companion Hero + generous Composer in one centered focal composition */
+.app:not([data-tier="mobile"]) .companion-talk-stage[data-empty="true"] {
+  overflow-x: hidden;
+  overflow-y: auto;
+}
+
+.app:not([data-tier="mobile"]) .companion-talk-stage[data-empty="true"] > .companion-stream-host {
+  flex: 0 1 auto;
+  margin-top: auto;
+}
+
+.app:not([data-tier="mobile"]) .companion-talk-stage[data-empty="true"] .companion-stream-scroll.is-empty {
+  overflow: visible;
+  padding: 24px 28px 18px;
+}
+
+.app:not([data-tier="mobile"]) .companion-talk-stage[data-empty="true"] .companion-empty-chat {
+  padding: 4px 12px 6px;
+}
+
+.app:not([data-tier="mobile"]) .companion-talk-stage[data-empty="true"] > .dock.companion-composer-dock {
+  margin-top: 0;
+  margin-bottom: auto;
+  padding: 8px 28px clamp(28px, 8dvh, 80px);
+}
+
+.app:not([data-tier="mobile"]) .companion-talk-stage[data-empty="true"] > .dock.companion-composer-dock > .dock-in {
+  max-width: var(--companion-col-width);
+}
+
+@media (max-height: 560px) {
+  .app:not([data-tier="mobile"]) .companion-talk-stage[data-empty="true"] .companion-stream-scroll.is-empty {
+    padding: 12px 24px 10px;
+  }
+  .app:not([data-tier="mobile"]) .companion-talk-stage[data-empty="true"] .companion-empty-chat {
+    gap: 10px;
+  }
+  .app:not([data-tier="mobile"]) .companion-talk-stage[data-empty="true"] > .dock.companion-composer-dock {
+    padding-bottom: 18px;
+  }
+}
+
+/* ── 3. Date Dividers & Ramulbot-Inspired Companion Chat Bubbles ──────────── */
+.companion-vrow {
+  padding: 10px 0;
+  width: 100%;
+}
+
+.companion-vrow:focus-within {
+  z-index: 4;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .companion-vrow:hover {
+    z-index: 4;
+  }
+}
+
+.companion-vrow.is-date {
+  padding: 20px 0 10px;
+}
+
+.companion-vrow[data-group-prev="true"] {
+  padding-top: 2px;
+}
+
+.companion-vrow[data-group-next="true"] {
+  padding-bottom: 2px;
+}
+
+.companion-vrow[data-fresh="true"] .companion-msg.is-user,
+.companion-vrow[data-fresh="true"] .companion-msg.is-system {
+  animation: companion-msg-arrive 240ms var(--ease-expo);
+}
+
+.companion-vrow[data-bloom="true"] .companion-msg-bubble {
+  transform-origin: left top;
+  will-change: transform, opacity;
+  animation: companion-bubble-bloom 320ms var(--ease-expo);
+}
+
+.companion-vrow[data-bloom="true"] .companion-msg-body {
+  animation: companion-bubble-content-reveal 240ms var(--ease-standard) 55ms both;
+}
+
+@keyframes companion-msg-arrive {
+  from {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes companion-bubble-bloom {
+  from {
+    opacity: 0.72;
+    transform: translateY(4px) scale(0.92, 0.86);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1, 1);
+  }
+}
+
+@keyframes companion-bubble-content-reveal {
+  from {
+    opacity: 0;
+    transform: translateY(2px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes companion-bubble-bloom-reduced {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+.companion-date-marker {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: var(--text-micro);
+  font-weight: 500;
+  letter-spacing: 0.01em;
+  color: var(--secondary);
+  opacity: 0.76;
+  user-select: none;
+}
+
+.companion-stream-wrap.has-backdrop .companion-date-marker {
+  width: max-content;
+  margin-inline: auto;
+  padding: 3px 11px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--glass-border);
+  background: color-mix(in srgb, var(--raised) 92%, transparent);
+  opacity: 0.96;
+}
+
+.companion-msg {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-width: 100%;
+  contain: layout style;
+}
+
+.companion-msg.is-user {
+  align-items: flex-end;
+}
+
+.companion-msg.is-companion {
+  align-items: flex-start;
+}
+
+.companion-msg.is-system {
+  align-items: center;
+}
+
+.companion-msg-av-slot {
+  width: 34px;
+  flex: none;
+  display: inline-grid;
+  place-items: center;
+  padding-top: 2px;
+}
+
+.companion-msg-av-ring {
+  width: 32px;
+  height: 32px;
+  border-radius: var(--radius-round);
+  display: inline-grid;
+  place-items: center;
+  background: radial-gradient(
+    circle at 50% 45%,
+    color-mix(in oklab, var(--companion-tint, var(--brand-accent)) 14%, var(--raised)) 0%,
+    color-mix(in oklab, var(--companion-tint, var(--brand-accent)) 6%, var(--inset)) 100%
+  );
+  border: 1px solid color-mix(in oklab, var(--companion-tint, var(--brand-accent)) 18%, var(--hairline));
+}
+
+.companion-msg-av-ring.is-live {
+  border-color: color-mix(in oklab, var(--status-running) 38%, var(--hairline));
+  box-shadow: 0 0 0 3px color-mix(in oklab, var(--status-running) 12%, transparent);
+}
+
+.companion-msg-companion-col {
+  width: 100%;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+}
+
+.companion-msg-companion-lead {
+  width: 100%;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+}
+
+.companion-msg-user-group {
+  width: 100%;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 4px;
+}
+
+.companion-msg-row {
+  position: relative;
+  display: flex;
+  align-items: flex-end;
+  gap: 8px;
+  max-width: 100%;
+}
+
+.companion-msg-row.is-user {
+  justify-content: flex-end;
+  width: 100%;
+}
+
+.companion-msg-row.is-companion {
+  justify-content: flex-start;
+  width: 100%;
+}
+
+.companion-msg-row.is-companion[data-has-genui="true"] {
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+}
+
+.companion-msg-row.is-companion[data-has-genui="true"] > .companion-msg-side-meta {
+  flex-direction: row;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 8px;
+  padding: 2px 2px 0;
+  transform: translateY(2px);
+}
+
+.companion-msg-row.is-companion[data-has-genui="true"] .companion-msg-trace-btn {
+  margin-left: 0;
+}
+
+.companion-msg-side-tools {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  flex: none;
+  padding-bottom: 6px;
+  opacity: 0;
+  transform: translateX(3px);
+  pointer-events: none;
+  transition:
+    opacity var(--motion-feedback) var(--ease-standard),
+    transform var(--motion-feedback) var(--ease-expo);
+}
+
+.companion-msg-side-meta {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  flex: 0 1 auto;
+  min-width: 0;
+  padding-bottom: 4px;
+  opacity: 0;
+  transform: translateX(-3px);
+  pointer-events: none;
+  transition:
+    opacity var(--motion-feedback) var(--ease-standard),
+    transform var(--motion-feedback) var(--ease-expo);
+}
+
+.companion-msg-side-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.companion-msg-icon-btn {
+  width: 26px;
+  height: 26px;
+  border-radius: var(--radius-round);
+  display: inline-grid;
+  place-items: center;
+  color: var(--secondary);
+  transition:
+    background var(--motion-feedback) var(--ease-standard),
+    color var(--motion-feedback) var(--ease-standard),
+    transform var(--motion-feedback) var(--ease-spring);
+}
+
+.companion-msg-icon-btn:active {
+  transform: scale(var(--press-scale-icon, 0.92));
+}
+
+.companion-msg-icon-btn.is-ok {
+  color: var(--status-accepted);
+}
+
+.companion-msg-hover-time {
+  flex: none;
+  font-size: var(--text-micro);
+  color: var(--secondary);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  user-select: none;
+  padding-inline: 2px;
+}
+
+.companion-msg-trace-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  max-width: 168px;
+  padding: 2px 6px 2px 7px;
+  margin-left: -4px;
+  border-radius: var(--radius-pill);
+  font-size: var(--text-micro);
+  color: var(--secondary);
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+  transition:
+    background var(--motion-feedback) var(--ease-standard),
+    color var(--motion-feedback) var(--ease-standard);
+}
+
+.companion-msg-trace-btn > .i {
+  flex: none;
+  opacity: 0.72;
+}
+
+.companion-stream-wrap.has-backdrop .companion-msg-hover-time,
+.companion-stream-wrap.has-backdrop .companion-msg-trace-btn {
+  padding: 2px 7px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--glass-border);
+  background: color-mix(in srgb, var(--raised) 92%, transparent);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .companion-msg:hover .companion-msg-side-tools,
+  .companion-msg:focus-within .companion-msg-side-tools,
+  .companion-msg:hover .companion-msg-side-meta,
+  .companion-msg:focus-within .companion-msg-side-meta {
+    opacity: 1;
+    transform: none;
+    pointer-events: auto;
+  }
+  .companion-msg-icon-btn:hover {
+    background: var(--hover);
+    color: var(--text);
+  }
+  .companion-msg-trace-btn:hover {
+    background: var(--hover);
+    color: var(--text);
+  }
+}
+
+.companion-msg-touch-meta {
+  display: none;
+}
+
+@media (hover: none) {
+  .companion-msg-side-tools,
+  .companion-msg-side-meta {
+    display: none;
+  }
+  .companion-msg-touch-meta {
+    display: none;
+    max-width: 100%;
+  }
+  .companion-msg[data-revealed="true"] .companion-msg-touch-meta {
+    display: flex;
+    animation: fade var(--motion-feedback) var(--ease-standard);
+  }
+  .companion-msg-touch-meta.is-user {
+    justify-content: flex-end;
+  }
+  .companion-msg-touch-meta.is-companion {
+    justify-content: flex-start;
+  }
+  .companion-msg-touch-pill {
+    display: inline-flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 2px 4px;
+    padding: 3px 6px 3px 9px;
+    border-radius: var(--radius-pill);
+    border: 1px solid var(--hairline);
+    background: color-mix(in srgb, var(--raised) 90%, var(--inset));
+    font-size: var(--text-micro);
+    color: var(--secondary);
+  }
+  .companion-msg-touch-time {
+    font-variant-numeric: tabular-nums;
+    padding-right: 4px;
+    opacity: 0.85;
+  }
+}
+
+:root[data-pointer="coarse"] .companion-msg-side-tools,
+:root[data-pointer="coarse"] .companion-msg-side-meta {
+  display: none;
+}
+
+:root[data-pointer="coarse"] .companion-msg-touch-meta {
+  display: none;
+  max-width: 100%;
+}
+
+:root[data-pointer="coarse"] .companion-msg[data-revealed="true"] .companion-msg-touch-meta {
+  display: flex;
+  animation: fade var(--motion-feedback) var(--ease-standard);
+}
+
+:root[data-pointer="coarse"] .companion-msg-touch-meta.is-user {
+  justify-content: flex-end;
+}
+
+:root[data-pointer="coarse"] .companion-msg-touch-meta.is-companion {
+  justify-content: flex-start;
+}
+
+:root[data-pointer="coarse"] .companion-msg-touch-pill {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 2px 4px;
+  padding: 3px 6px 3px 9px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--hairline);
+  background: color-mix(in srgb, var(--raised) 90%, var(--inset));
+  font-size: var(--text-micro);
+  color: var(--secondary);
+}
+
+:root[data-pointer="coarse"] .companion-msg-touch-time {
+  font-variant-numeric: tabular-nums;
+  padding-right: 4px;
+  opacity: 0.85;
+}
+
+.companion-msg-delivery-note {
+  display: flex;
+  align-items: center;
+  padding-left: 4px;
+}
+
+/* User bubble: airy, sunlit colorway/theme wash with crisp concentric rim and harmonized ink */
+.companion-msg-user-bubble {
+  max-width: min(68%, 520px);
+  min-width: 0;
+  padding: 9px 15px;
+  border-radius: var(--radius-message);
+  background: var(--companion-user-bg);
+  color: var(--companion-user-ink);
+  font-family: var(--font-prose);
+  font-size: var(--text-body);
+  line-height: 1.56;
+  text-wrap: pretty;
+  overflow-wrap: anywhere;
+  box-shadow:
+    inset 0 0 0 1px color-mix(in oklab, var(--companion-user-border) 78%, transparent),
+    0 1px 2px color-mix(in srgb, var(--text) 4%, transparent);
+  transition:
+    border-radius var(--motion-feedback) var(--ease-standard),
+    opacity var(--motion-feedback) var(--ease-standard),
+    box-shadow var(--motion-feedback) var(--ease-standard);
+}
+
+:root[data-appearance="dark"] .companion-msg-user-bubble {
+  box-shadow:
+    inset 0 0 0 1px color-mix(in oklab, var(--companion-user-border) 68%, transparent),
+    inset 0 1px 0 color-mix(in oklab, var(--companion-user-ink) 7%, transparent);
+}
+
+.companion-msg-user-bubble ::selection {
+  background: color-mix(in oklab, var(--companion-user-accent) 24%, transparent);
+  color: var(--companion-user-ink);
+}
+
+/* Harmonized ink & inline-token styling inside soft-tinted Companion user bubbles */
+.companion-msg-user-bubble .prose-u,
+.companion-msg-user-bubble .bubble-raw {
+  color: var(--companion-user-ink);
+}
+
+.companion-msg-user-bubble .prose-u li::marker {
+  color: color-mix(in oklab, var(--companion-user-ink) 64%, transparent);
+}
+
+.companion-msg-user-bubble .prose-u code {
+  color: var(--companion-user-ink);
+  background: color-mix(in oklab, var(--raised) 56%, var(--companion-user-bg));
+  box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--companion-user-border) 72%, transparent);
+}
+
+.companion-msg-user-bubble .prose-u a {
+  color: var(--companion-user-accent);
+  text-decoration-color: color-mix(in oklab, var(--companion-user-accent) 46%, transparent);
+}
+
+.companion-msg-user-bubble .prose-u a.md-file-ref > code {
+  color: var(--companion-user-ink);
+  background: color-mix(in oklab, var(--raised) 64%, var(--companion-user-bg));
+  box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--companion-user-border) 82%, transparent);
+}
+
+.companion-msg-user-bubble .prose-u blockquote {
+  color: color-mix(in oklab, var(--companion-user-ink) 84%, transparent);
+  background: color-mix(in oklab, var(--companion-user-ink) 5%, transparent);
+  border-left-color: color-mix(in oklab, var(--companion-user-accent) 56%, transparent);
+}
+
+.companion-msg-user-bubble .prose-u hr {
+  background: color-mix(in oklab, var(--companion-user-ink) 16%, transparent);
+}
+
+.companion-msg-user-bubble .user-fold-btn {
+  color: var(--companion-user-ink);
+  background: color-mix(in oklab, var(--raised) 58%, var(--companion-user-bg));
+  box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--companion-user-border) 74%, transparent);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .companion-msg-user-bubble .user-fold-btn:hover {
+    color: var(--companion-user-ink);
+    background: color-mix(in oklab, var(--raised) 82%, var(--companion-user-bg));
+  }
+}
+
+.companion-msg-user-bubble .inline-material {
+  color: var(--companion-user-ink);
+  background: color-mix(in oklab, var(--raised) 62%, var(--companion-user-bg));
+  border-color: color-mix(in oklab, var(--companion-user-border) 72%, transparent);
+}
+
+/* Keep rich embedded code/table cards inside user bubbles on their readable native surface */
+.companion-msg-user-bubble .prose-u .rich-card,
+.companion-msg-user-bubble .prose-u .md-alert {
+  color: var(--text);
+  background: var(--surface);
+  border-color: color-mix(in srgb, var(--border) 80%, transparent);
+}
+
+.companion-msg-user-bubble .prose-u .rich-code.is-compact .rich-code-pre > code {
+  color: var(--text);
+  background: none;
+  box-shadow: none;
+}
+
+.companion-msg-user-bubble.is-pending[data-state="sending"],
+.companion-msg-user-bubble.is-pending[data-state="queued_offline"] {
+  opacity: 0.78;
+}
+
+.companion-msg-user-bubble.is-pending[data-state="unconfirmed"] {
+  box-shadow:
+    0 0 0 2px var(--stage-fill),
+    0 0 0 3.5px color-mix(in oklab, var(--status-attention) 72%, transparent);
+}
+
+.companion-msg-user-bubble.is-pending[data-state="rejected"] {
+  box-shadow:
+    0 0 0 2px var(--stage-fill),
+    0 0 0 3.5px color-mix(in oklab, var(--status-error) 76%, transparent);
+}
+
+.companion-msg-user-bubble[data-group-prev="true"],
+.companion-msg-user-bubble[data-has-quote="true"] {
+  border-top-right-radius: var(--radius-mark);
+}
+
+.companion-msg-user-bubble[data-group-next="true"] {
+  border-bottom-right-radius: var(--radius-mark);
+}
+
+.companion-msg-delivered {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding-right: 4px;
+  font-size: var(--text-micro);
+  color: var(--secondary);
+  opacity: 0.76;
+}
+
+.companion-msg-delivered .i,
+.companion-msg-delivered .spin {
+  width: 11px;
+  height: 11px;
+}
+
+/* Companion bubble: clean, borderless soft-surface pebble matching Ramulbot rhythm in Ramulus tones */
+.companion-msg-bubble {
+  max-width: min(72%, 580px);
+  padding: 11px 16px;
+  border-radius: var(--radius-message);
+  background: var(--companion-reply-bg);
+  color: var(--text);
+  min-width: 0;
+  overflow-wrap: anywhere;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  border: 1px solid transparent;
+  transition:
+    border-radius var(--motion-feedback) var(--ease-standard),
+    background var(--motion-feedback) var(--ease-standard),
+    border-color var(--motion-feedback) var(--ease-standard),
+    box-shadow var(--motion-feedback) var(--ease-standard);
+}
+
+.companion-msg-bubble .md :not(pre) > code {
+  background: var(--raised);
+  border: 1px solid var(--hairline);
+}
+
+.companion-msg-bubble[data-group-prev="true"],
+.companion-msg-bubble[data-has-quote="true"] {
+  border-top-left-radius: var(--radius-mark);
+}
+
+.companion-msg-bubble[data-group-next="true"] {
+  border-bottom-left-radius: var(--radius-mark);
+}
+
+.companion-msg-bubble[data-intent="alert"][data-urgency="urgent"] {
+  background: color-mix(in oklab, var(--status-error) 7%, var(--raised));
+  border-color: color-mix(in oklab, var(--status-error) 34%, transparent);
+  box-shadow: var(--elevation-raised);
+}
+
+.companion-msg-overline {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding-left: 6px;
+  font-size: var(--text-micro);
+  font-weight: 500;
+  color: var(--secondary);
+  opacity: 0.86;
+}
+
+.companion-msg-overline > span + span::before {
+  content: "·";
+  margin-right: 6px;
+  opacity: 0.6;
+}
+
+.companion-msg-body {
+  font-size: var(--text-body);
+  line-height: 1.62;
+  color: var(--text);
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.companion-msg-body > :first-child,
+.companion-msg-body > .md > :first-child {
+  margin-top: 0;
+}
+
+.companion-msg-body > :last-child,
+.companion-msg-body > .md > :last-child {
+  margin-bottom: 0;
+}
+
+.companion-msg-body p + p {
+  margin-top: 8px;
+}
+
+.companion-msg-body ul,
+.companion-msg-body ol {
+  padding-left: 20px;
+  margin: 6px 0;
+}
+
+.companion-msg-system-line {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 6px;
+  padding: 5px 12px;
+  border-radius: var(--radius-pill);
+  background: var(--inset);
+  border: 1px solid var(--hairline);
+  color: var(--secondary);
+  font-size: var(--text-micro);
+  max-width: 90%;
+}
+
+.companion-msg-system-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 1px 6px;
+  border-radius: var(--radius-pill);
+  color: var(--text);
+  font-weight: 500;
+  transition: background var(--motion-feedback) var(--ease-standard);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .companion-msg-system-link:hover {
+    background: var(--hover);
+  }
+}
+
+.companion-msg-time {
+  font-size: var(--text-micro);
+  color: var(--secondary);
+  font-variant-numeric: tabular-nums;
+}
+
+/* ── 5. Tactile Choice Pills, Concentric Artifact Cards & Quiet Subordinate Refs ── */
+.companion-choice-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px;
+  max-width: min(74%, 600px);
+}
+
+.companion-choice-pill {
+  min-height: 34px;
+  padding: 5px 15px;
+  border-radius: var(--radius-pill);
+  border: 1px solid color-mix(in srgb, var(--border) 92%, transparent);
+  background: var(--raised);
+  box-shadow:
+    var(--elevation-raised),
+    inset 0 1px 0 var(--glass-pill-rim);
+  font-size: var(--text-caption);
+  font-weight: 500;
+  color: var(--text);
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+  transition:
+    background var(--motion-feedback) var(--ease-standard),
+    border-color var(--motion-feedback) var(--ease-standard),
+    box-shadow var(--motion-feedback) var(--ease-standard),
+    transform var(--motion-feedback) var(--ease-spring);
+}
+
+.companion-choice-pill:active:not(:disabled) {
+  transform: scale(0.96);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .companion-choice-pill:hover:not(:disabled) {
+    background: var(--selection);
+    border-color: color-mix(in oklab, var(--brand-accent) 44%, var(--border));
+  }
+}
+
+.companion-choice-pill[aria-pressed="true"] {
+  background: var(--companion-user-bg, var(--selection));
+  color: var(--companion-user-ink, var(--text));
+  border-color: color-mix(in oklab, var(--companion-user-border, var(--brand-accent)) 84%, transparent);
+  box-shadow: none;
+}
+
+.companion-choice-pill:disabled:not([aria-pressed="true"]) {
+  opacity: 0.56;
+  box-shadow: none;
+}
+
+.companion-choice-mark {
+  width: 14px;
+  height: 14px;
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+}
+
+.companion-artifacts-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  max-width: min(74%, 600px);
+}
+
+.companion-artifacts-grid.is-user {
+  justify-content: flex-end;
+}
+
+.companion-artifact-media {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  max-width: 300px;
+}
+
+.companion-artifact-thumb-btn {
+  display: block;
+  border-radius: var(--radius-card);
+  overflow: hidden;
+  border: 1px solid var(--border);
+  background: var(--raised);
+  min-width: 180px;
+  min-height: 135px;
+  max-height: 210px;
+  cursor: zoom-in;
+}
+.companion-artifact-thumb-btn.is-placeholder {
+  width: 220px;
+  aspect-ratio: 4 / 3;
+  cursor: default;
+}
+
+.companion-artifact-thumb {
+  display: block;
+  width: 100%;
+  max-height: 210px;
+  object-fit: cover;
+  transition: transform 280ms var(--ease-expo);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .companion-artifact-thumb-btn:hover .companion-artifact-thumb {
+    transform: scale(1.03);
+  }
+}
+
+.companion-artifact-caption {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding-inline: 6px;
+  font-size: var(--text-micro);
+  color: var(--secondary);
+  min-width: 0;
+}
+
+/* Concentric 22px (--radius-card) artifact card matching bubble corners & ramulbot ArtifactCard */
+.companion-artifact-file {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 240px;
+  max-width: 380px;
+  padding: 6px 8px 6px 6px;
+  border-radius: var(--radius-card);
+  border: 1px solid var(--border);
+  background: var(--raised);
+  box-shadow: var(--elevation-raised);
+  transition:
+    border-color var(--motion-feedback) var(--ease-standard),
+    transform var(--motion-surface) var(--ease-spring),
+    box-shadow var(--motion-surface) var(--ease-standard);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .companion-artifact-file:hover {
+    transform: translateY(-1px);
+    border-color: color-mix(in oklab, var(--brand-accent) 34%, var(--border));
+    box-shadow: var(--elevation-overlay);
+  }
+  .companion-art-modal-body {
+    scrollbar-gutter: stable;
+  }
+}
+
+.companion-artifact-file-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  padding: 4px 6px 4px 4px;
+  border-radius: calc(var(--radius-card) - 6px);
+  text-align: left;
+  cursor: pointer;
+}
+
+.companion-artifact-file-ic {
+  width: 38px;
+  height: 38px;
+  border-radius: var(--radius-nav);
+  background: color-mix(in oklab, var(--brand-accent) 10%, var(--inset));
+  color: var(--brand-accent);
+  display: grid;
+  place-items: center;
+  flex: none;
+}
+
+.companion-artifact-file-copy {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.companion-artifact-file-copy b {
+  font-size: var(--text-nav);
+  font-weight: 600;
+  color: var(--text);
+}
+
+.companion-artifact-file-sub {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: var(--text-micro);
+  color: var(--secondary);
+}
+
+.companion-artifact-file-copy span {
+  font-size: var(--text-micro);
+  color: var(--secondary);
+}
+
+.companion-artifact-size {
+  font-variant-numeric: tabular-nums;
+  opacity: 0.85;
+}
+
+.companion-artifact-dl {
+  flex: none;
+}
+
+.companion-refs-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  max-width: min(74%, 600px);
+}
+
+.companion-refs-row.is-user {
+  justify-content: flex-end;
+}
+
+/* Tier-3 quiet subordinate ref chips: borderless soft tint, never competing with bubbles or cards */
+.companion-ref-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 24px;
+  padding: 0 9px;
+  border-radius: var(--radius-pill);
+  border: 1px solid transparent;
+  background: color-mix(in oklab, var(--inset) 74%, transparent);
+  font-size: var(--text-micro);
+  color: var(--secondary);
+  max-width: 230px;
+  transition:
+    background var(--motion-feedback) var(--ease-standard),
+    color var(--motion-feedback) var(--ease-standard),
+    transform var(--motion-feedback) var(--ease-spring);
+}
+
+:root[data-appearance="dark"] .companion-ref-pill {
+  background: color-mix(in oklab, var(--raised) 74%, transparent);
+}
+
+.companion-ref-pill:active {
+  transform: scale(0.96);
+}
+
+.companion-ref-pill.is-more {
+  font-variant-numeric: tabular-nums;
+  background: transparent;
+  color: var(--tertiary);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .companion-ref-pill:hover {
+    background: var(--hover-strong);
+    color: var(--text);
+  }
+}
+
+.companion-msg-foot-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 8px;
+  border-radius: var(--radius-pill);
+  color: var(--secondary);
+  font-size: var(--text-micro);
+  font-variant-numeric: tabular-nums;
+  transition:
+    background var(--motion-feedback) var(--ease-standard),
+    color var(--motion-feedback) var(--ease-standard);
+}
+
+.companion-msg-foot-btn.is-trace {
+  background: color-mix(in srgb, var(--text) 5%, transparent);
+  color: var(--text);
+}
+
+.companion-msg-foot-btn.is-ok {
+  color: var(--status-accepted);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .companion-msg-foot-btn:hover {
+    background: var(--hover);
+    color: var(--text);
+  }
+}
+
+/* ── 6. Outbox Entries (Unified User Bubble + Calm Recovery) & Living Phase Pill ─ */
+.companion-outbox-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  width: 100%;
+  margin: 8px auto 0;
+}
+
+.companion-outbox-entry {
+  animation: companion-msg-arrive 200ms var(--ease-expo);
+}
+
+.companion-outbox-recovery {
+  --tone: var(--status-attention);
+  align-self: flex-end;
+  max-width: min(68%, 520px);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  padding: 8px 10px 8px 12px;
+  border-radius: var(--radius-control);
+  border: 1px solid color-mix(in oklab, var(--tone) 34%, var(--border));
+  background: color-mix(in oklab, var(--tone) 7%, var(--raised));
+  font-size: var(--text-micro);
+}
+
+.companion-outbox-recovery[data-state="rejected"] {
+  --tone: var(--status-error);
+}
+
+.companion-outbox-recovery-copy {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  color: var(--secondary);
+}
+
+.companion-outbox-recovery-copy > .i {
+  flex: none;
+  color: var(--tone);
+}
+
+.companion-outbox-recovery-copy > b {
+  flex: none;
+  font-weight: 600;
+  color: color-mix(in oklab, var(--tone) 82%, var(--text));
+}
+
+.companion-outbox-recovery-acts {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.companion-phase-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 0 4px;
+  animation: companion-msg-arrive 220ms var(--ease-expo);
+}
+
+.companion-phase-bar {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 10px 6px 12px;
+  border-radius: var(--radius-pill);
+  border: 1px solid color-mix(in oklab, var(--status-running) 26%, var(--border));
+  background: color-mix(in oklab, var(--status-running) 6%, var(--raised));
+  box-shadow: var(--elevation-raised);
+  font-size: var(--text-caption);
+  color: var(--text);
+}
+
+.companion-phase-left {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+}
+
+.companion-phase-left.is-btn {
+  padding: 1px 4px;
+  border-radius: var(--radius-pill);
+  color: var(--text);
+  cursor: pointer;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .companion-phase-left.is-btn:hover {
+    color: var(--status-running);
+  }
+}
+
+.companion-phase-left.is-btn > .i {
+  color: var(--secondary);
+}
+
+.companion-phase-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: var(--radius-round);
+  background: var(--status-running);
+  flex: none;
+}
+
+.companion-phase-dot[data-tone="attention"] {
+  background: var(--status-attention);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .companion-phase-dot[data-tone="working"] {
+    animation: companion-phase-pulse var(--motion-activity) ease-in-out infinite;
+  }
+}
+
+.companion-phase-text {
+  font-weight: 500;
+}
+
+@keyframes companion-phase-pulse {
+  0%,
+  100% {
+    opacity: 0.45;
+    transform: scale(0.9);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1.18);
+  }
+}
+
+/* ── 7. Shared Workbench Composer Dock (top fade + recovery notices) ──────── */
+.companion-composer-notices {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  width: 100%;
+  margin: 0 0 8px;
+}
+
+.companion-composer-notices .companion-offline-banner,
+.companion-notice {
+  border-radius: var(--radius-control);
+  box-shadow:
+    var(--elevation-raised),
+    inset 0 1px 0 var(--glass-pill-rim);
+  animation: rise var(--motion-surface) var(--ease-spring);
+}
+
+.companion-notice {
+  --tone: var(--status-attention);
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 9px 10px 9px 14px;
+  border: 1px solid color-mix(in oklab, var(--tone) 32%, var(--border));
+  background: color-mix(in oklab, var(--tone) 8%, var(--raised));
+  font-size: var(--text-caption);
+  color: var(--text);
+}
+
+.companion-notice[data-tone="error"] {
+  --tone: var(--status-error);
+}
+
+.companion-notice > .i {
+  flex: none;
+  color: var(--tone);
+}
+
+.companion-notice-copy {
+  display: flex;
+  flex-wrap: wrap;
+  column-gap: 8px;
+  row-gap: 2px;
+  min-width: 0;
+  flex: 1;
+  line-height: 1.4;
+}
+
+.companion-notice-copy span {
+  color: var(--secondary);
+}
+
+.companion-notice .btn {
+  flex: none;
+}
+
+.dock.companion-composer-dock {
+  position: relative;
+  z-index: calc(var(--z-sticky) - 1);
+  flex: none;
+  padding: 8px 28px 20px;
+  background: transparent;
+}
+
+.app:not([data-tier="mobile"]) .dock.companion-composer-dock {
+  padding: 8px 28px 20px;
+}
+
+/* Tuck the floating composer capsule directly over the bottom alpha-dissolve zone of active
+   Desktop/Tablet streams so scrolling cards ease cleanly into the capsule's top rim without
+   either a ghostly fade gap above it or hard-clipped text lines hitting its border. */
+.app:not([data-tier="mobile"]) .companion-talk-stage:not([data-empty="true"]) > .dock.companion-composer-dock {
+  margin-top: -12px;
+  padding: 0 28px 20px;
+  pointer-events: none;
+}
+
+.app:not([data-tier="mobile"])
+  .companion-talk-stage:not([data-empty="true"])
+  > .dock.companion-composer-dock
+  > .dock-in {
+  pointer-events: none;
+}
+
+.app:not([data-tier="mobile"])
+  .companion-talk-stage:not([data-empty="true"])
+  > .dock.companion-composer-dock
+  > .dock-in
+  > * {
+  pointer-events: auto;
+}
+
+/* Keep the composer aligned with the conversation stream. */
+.dock.companion-composer-dock > .dock-in {
+  width: 100%;
+  max-width: var(--companion-col-width);
+  margin: 0 auto;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+}
+
+.dock.companion-composer-dock > .dock-in > .companion-composer-notices {
+  width: 100%;
+}
+
+/* Desktop & Tablet Companion floating capsule: generous reading-column width at rest
+   (aligned flush with the conversation stream axis and balanced in the empty sanctuary),
+   sculpted with a crisp hairline rim, luminous top highlight, and whisper-tight neutral elevation
+   (no muddy edge fog), smoothly blooming into the full composer on focus, attachments, quote, or voice. */
+.composer.companion-composer[data-companion-capsule="true"] {
+  --companion-capsule-ctl: 36px;
+  --companion-capsule-max-w: 840px;
+  --companion-capsule-border: color-mix(in oklab, var(--border) 88%, var(--text) 9%);
+  --companion-capsule-rim: color-mix(in srgb, #ffffff 82%, transparent);
+  --companion-capsule-shadow: 0 1px 2px rgb(15 20 30 / 0.045), 0 4px 12px -5px rgb(15 20 30 / 0.08);
+  --companion-capsule-shadow-hover: 0 1px 3px rgb(15 20 30 / 0.06), 0 6px 16px -5px rgb(15 20 30 / 0.11);
+  --companion-capsule-shadow-expanded: 0 1px 2px rgb(15 20 30 / 0.05), 0 8px 20px -10px rgb(15 20 30 / 0.095);
+  width: 100%;
+  margin-inline: auto;
+  isolation: isolate;
+  background: transparent;
+  border-color: transparent;
+  box-shadow: none;
+}
+
+:root[data-appearance="dark"] .composer.companion-composer[data-companion-capsule="true"] {
+  --companion-capsule-border: color-mix(in oklab, var(--border) 80%, #ffffff 11%);
+  --companion-capsule-rim: rgb(255 255 255 / 0.06);
+  --companion-capsule-shadow: 0 1px 2px rgb(0 0 0 / 0.3), 0 6px 14px -5px rgb(0 0 0 / 0.44);
+  --companion-capsule-shadow-hover: 0 2px 4px rgb(0 0 0 / 0.36), 0 8px 18px -5px rgb(0 0 0 / 0.52);
+  --companion-capsule-shadow-expanded: 0 2px 4px rgb(0 0 0 / 0.34), 0 10px 22px -10px rgb(0 0 0 / 0.54);
+}
+
+.composer.companion-composer[data-companion-capsule="true"] > .composer-surface {
+  position: absolute;
+  left: -1px;
+  top: -1px;
+  right: auto;
+  bottom: auto;
+  width: calc(100% + 2px);
+  height: calc(100% + 2px);
+  z-index: -1;
+  pointer-events: none;
+  transform-origin: top left;
+  border-radius: inherit;
+  border: 1px solid var(--composer-border, var(--companion-capsule-border));
+  background: var(--glass-composer, var(--raised));
+  box-shadow:
+    var(--companion-capsule-shadow-expanded),
+    inset 0 1px 0 var(--companion-capsule-rim);
+  transition:
+    border-color var(--motion-feedback) var(--ease-standard),
+    box-shadow var(--motion-surface) var(--ease-standard),
+    background var(--motion-feedback) var(--ease-standard);
+}
+
+.composer.companion-composer[data-morphing="true"] > .composer-surface {
+  transition: none;
+}
+
+.composer.companion-composer[data-companion-capsule="true"][data-companion-expanded="true"] {
+  max-width: 100%;
+  padding: 13px 14px 11px 18px;
+  border-radius: var(--radius-composer);
+}
+
+.composer.companion-composer[data-companion-capsule="true"][data-companion-expanded="true"] .composer-editor {
+  min-height: 52px;
+}
+
+.composer.companion-composer[data-companion-capsule="true"][data-companion-expanded="true"][data-empty="true"] {
+  padding: 15px 15px 12px 19px;
+}
+
+.composer.companion-composer[data-companion-capsule="true"][data-companion-expanded="true"][data-empty="true"]
+  .composer-editor {
+  min-height: 60px;
+}
+
+.composer.companion-composer[data-companion-capsule="true"][data-companion-expanded="true"]:focus-within {
+  --composer-border: color-mix(in oklab, var(--brand-accent) 42%, var(--border));
+}
+
+.composer.companion-composer[data-companion-capsule="true"][data-companion-expanded="true"]:focus-within
+  > .composer-surface {
+  box-shadow:
+    var(--companion-capsule-shadow-expanded),
+    0 0 0 3px color-mix(in oklab, var(--brand-accent) 9%, transparent),
+    inset 0 1px 0 var(--companion-capsule-rim);
+}
+
+.composer.companion-composer[data-companion-capsule="true"]:not([data-companion-expanded="true"]) {
+  width: calc(100% - 20px);
+  max-width: min(calc(100% - 20px), var(--companion-capsule-max-w));
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  column-gap: 8px;
+  padding: 7px 8px;
+  border-radius: var(--radius-pill);
+  cursor: text;
+}
+
+.composer.companion-composer[data-companion-capsule="true"]:not([data-companion-expanded="true"]) > .composer-surface {
+  box-shadow:
+    var(--companion-capsule-shadow),
+    inset 0 1px 0 var(--companion-capsule-rim);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .composer.companion-composer[data-companion-capsule="true"]:not([data-companion-expanded="true"], .disabled):hover
+    > .composer-surface {
+    border-color: color-mix(in oklab, var(--brand-accent) 34%, var(--companion-capsule-border));
+    box-shadow:
+      var(--companion-capsule-shadow-hover),
+      inset 0 1px 0 var(--companion-capsule-rim);
+  }
+}
+
+/* Keep passive ambient context chips (active matter / sibling split pane) tucked until the capsule blooms. */
+.composer.companion-composer[data-companion-capsule="true"]:not([data-companion-expanded="true"]) > .draft-materials,
+.composer.companion-composer[data-compact="auto"]:not(
+    [data-expanded="true"],
+    [data-morphing="true"],
+    [data-has-blocked="true"],
+    [data-has-materials="true"]
+  )
+  > .draft-materials {
+  display: none;
+}
+
+.composer.companion-composer[data-companion-capsule="true"]:not([data-companion-expanded="true"])
+  > .composer-editor-wrap {
+  grid-column: 2;
+  grid-row: 1;
+  height: var(--companion-capsule-ctl);
+  min-height: 0;
+  max-height: var(--companion-capsule-ctl);
+  overflow: hidden;
+}
+
+.composer.companion-composer[data-companion-capsule="true"]:not([data-companion-expanded="true"])
+  > .composer-editor-wrap
+  .composer-editor {
+  height: var(--companion-capsule-ctl);
+  min-height: 0;
+  max-height: var(--companion-capsule-ctl);
+  padding: 0 6px 0 4px;
+  line-height: var(--companion-capsule-ctl);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.composer.companion-composer[data-companion-capsule="true"]:not([data-companion-expanded="true"])
+  > .composer-editor-wrap
+  .composer-editor
+  p {
+  line-height: var(--companion-capsule-ctl);
+  white-space: nowrap;
+  text-wrap: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  padding: 0;
+  text-indent: 0;
+  background: none;
+  border: 0;
+}
+
+.composer.companion-composer[data-companion-capsule="true"]:not([data-companion-expanded="true"])
+  > .composer-editor-wrap
+  .composer-editor[data-empty="true"]::before {
+  top: 0;
+  bottom: 0;
+  left: 4px;
+  right: 6px;
+  line-height: var(--companion-capsule-ctl);
+}
+
+.composer.companion-composer[data-companion-capsule="true"]:not([data-companion-expanded="true"]) > .cbar {
+  display: contents;
+}
+
+.composer.companion-composer[data-companion-capsule="true"]:not([data-companion-expanded="true"]) > .cbar > .l {
+  grid-column: 1;
+  grid-row: 1;
+  margin-left: 0;
+}
+
+.composer.companion-composer[data-companion-capsule="true"]:not([data-companion-expanded="true"]) > .cbar > .r {
+  grid-column: 3;
+  grid-row: 1;
+  margin: 0;
+  gap: 5px;
+}
+
+.composer.companion-composer[data-companion-capsule="true"]:not([data-companion-expanded="true"])
+  .cbar
+  .l
+  > [data-composer-add],
+.composer.companion-composer[data-companion-capsule="true"]:not([data-companion-expanded="true"])
+  .cbar
+  .r
+  > :is(.voice-btn, .send:not(.queue-send), .stopb) {
+  width: var(--companion-capsule-ctl);
+  height: var(--companion-capsule-ctl);
+  min-width: var(--companion-capsule-ctl);
+  min-height: var(--companion-capsule-ctl);
+}
+
+.composer.companion-composer[data-companion-capsule="true"]:not([data-companion-expanded="true"])
+  .cbar
+  .r
+  > .send.queue-send {
+  height: var(--companion-capsule-ctl);
+}
+
+.composer.companion-composer[data-companion-capsule="true"]:not([data-companion-expanded="true"])
+  .cbar
+  .l
+  > [data-composer-add] {
+  background: color-mix(in oklab, var(--text) 4.5%, transparent);
+  color: var(--secondary);
+}
+
+:root[data-appearance="dark"]
+  .composer.companion-composer[data-companion-capsule="true"]:not([data-companion-expanded="true"])
+  .cbar
+  .l
+  > [data-composer-add] {
+  background: color-mix(in oklab, var(--text) 6.5%, transparent);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .composer.companion-composer[data-companion-capsule="true"]:not([data-companion-expanded="true"])
+    .cbar
+    .l
+    > [data-composer-add]:hover {
+    background: color-mix(in oklab, var(--text) 9%, transparent);
+    color: var(--text);
+  }
+}
+
+.composer.companion-composer[data-companion-capsule="true"]:not([data-companion-expanded="true"])
+  .cbar
+  .r
+  > .send:disabled {
+  background: color-mix(in oklab, var(--text) 7%, transparent);
+  color: var(--tertiary);
+  opacity: 1;
+  box-shadow: none;
+}
+
+:root[data-appearance="dark"]
+  .composer.companion-composer[data-companion-capsule="true"]:not([data-companion-expanded="true"])
+  .cbar
+  .r
+  > .send:disabled {
+  background: color-mix(in oklab, var(--text) 9%, transparent);
+  color: var(--tertiary);
+}
+
+.composer.companion-composer[data-companion-capsule="true"][data-has-draft="true"]:not([data-companion-expanded="true"])
+  .cbar
+  .chip.icon[data-composer-add]::after {
+  content: "";
+  position: absolute;
+  top: 5px;
+  right: 5px;
+  width: 6px;
+  height: 6px;
+  border-radius: var(--radius-round);
+  background: var(--brand-accent);
+  box-shadow: 0 0 0 1.5px var(--raised);
+}
+
+.composer.companion-composer[data-companion-capsule="true"]:not([data-companion-expanded="true"])
+  .cbar
+  .l
+  > :not([data-composer-add]),
+.composer.companion-composer[data-companion-capsule="true"]:not([data-companion-expanded="true"])
+  .cbar
+  .r
+  > :not(.voice-btn, .send, .send-split, .stopb) {
+  display: none;
+}
+
+/* ── 7b. Quote Reply Chips, Composer Quote Bar & Capability Warning ───────── */
+.companion-vrow.is-highlighted .companion-msg-bubble {
+  box-shadow:
+    0 0 0 2px color-mix(in oklab, var(--brand-accent) 65%, transparent),
+    0 8px 24px color-mix(in oklab, var(--brand-accent) 18%, transparent);
+}
+
+.companion-vrow.is-highlighted .companion-msg-user-bubble {
+  box-shadow:
+    0 0 0 2px var(--stage-fill),
+    0 0 0 4px color-mix(in oklab, var(--brand-accent) 72%, transparent),
+    0 8px 24px color-mix(in oklab, var(--brand-accent) 22%, transparent);
+}
+
+.companion-stream-wrap.has-backdrop .companion-msg-bubble {
+  background: color-mix(in srgb, var(--raised) 92%, transparent);
+  border-color: var(--glass-border);
+  box-shadow: var(--elevation-raised);
+}
+
+.companion-stream-wrap.has-backdrop .companion-msg-user-bubble {
+  box-shadow:
+    inset 0 0 0 1px color-mix(in oklab, var(--companion-user-border) 88%, transparent),
+    var(--elevation-raised);
+}
+
+.companion-msg-quote-chip {
+  display: flex;
+  align-items: stretch;
+  gap: 8px;
+  max-width: min(68%, 500px);
+  padding: 8px 13px 8px 10px;
+  border-radius: var(--radius-menu);
+  border: 1px solid color-mix(in srgb, var(--border) 64%, transparent);
+  background: color-mix(in srgb, var(--inset) 74%, var(--surface));
+  text-align: left;
+  cursor: pointer;
+  transition:
+    border-color var(--motion-feedback) var(--ease-standard),
+    background var(--motion-feedback) var(--ease-standard);
+}
+
+.companion-msg-quote-chip.is-user {
+  border-bottom-right-radius: var(--radius-mark);
+}
+
+.companion-msg-quote-chip.is-user .companion-msg-quote-bar {
+  background: var(--companion-user-accent);
+}
+
+.companion-msg-quote-chip.is-user .companion-msg-quote-copy b {
+  color: var(--companion-user-accent);
+}
+
+.companion-msg-quote-chip.is-companion {
+  max-width: min(72%, 560px);
+  border-bottom-left-radius: var(--radius-mark);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .companion-msg-quote-chip:hover {
+    border-color: color-mix(in oklab, var(--brand-accent) 38%, var(--border));
+    background: var(--raised);
+  }
+}
+
+.companion-msg-quote-bar {
+  width: 3px;
+  border-radius: var(--radius-pill);
+  background: var(--brand-accent);
+  flex: none;
+}
+
+.companion-msg-quote-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+
+.companion-msg-quote-copy b {
+  font-size: var(--text-micro);
+  font-weight: 600;
+  color: var(--brand-accent);
+}
+
+.companion-msg-quote-copy span {
+  font-size: var(--text-micro);
+  color: var(--secondary);
+}
+
+.companion-quote-bar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 10px 8px 12px;
+  margin-bottom: 6px;
+  border-radius: var(--radius-control);
+  border: 1px solid color-mix(in oklab, var(--brand-accent) 26%, var(--border));
+  background: color-mix(in oklab, var(--brand-accent) 6%, var(--raised));
+  box-shadow: var(--elevation-raised);
+  animation: rise var(--motion-surface) var(--ease-spring);
+}
+
+.companion-quote-bar-accent {
+  width: 3px;
+  align-self: stretch;
+  border-radius: var(--radius-pill);
+  background: var(--brand-accent);
+  flex: none;
+}
+
+.companion-quote-bar-copy {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.companion-quote-bar-copy b {
+  font-size: var(--text-micro);
+  font-weight: 600;
+  color: var(--brand-accent);
+}
+
+.companion-quote-bar-copy span {
+  font-size: var(--text-caption);
+  color: var(--secondary);
+}
+
+.companion-composer-cap-warn {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 12px;
+  margin-bottom: 6px;
+  border-radius: var(--radius-pill);
+  border: 1px solid color-mix(in oklab, var(--status-attention) 34%, var(--border));
+  background: color-mix(in oklab, var(--status-attention) 9%, var(--raised));
+  font-size: var(--text-micro);
+  color: var(--text);
+}
+
+.companion-composer-cap-warn > .i {
+  color: var(--status-attention);
+  flex: none;
+}
+
+.companion-msg-inline-link {
+  color: var(--brand-accent);
+  text-decoration: underline;
+  text-decoration-color: color-mix(in oklab, var(--brand-accent) 44%, transparent);
+  text-underline-offset: 2px;
+  cursor: pointer;
+}
+
+/* ── 7c. Inline Native Permission Approval & Structured Failure Cards ─────── */
+.companion-perm-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin: 12px 0 4px;
+}
+
+.companion-failure-card {
+  --tone: var(--status-error);
+  width: 100%;
+  max-width: min(74%, 600px);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 13px 15px;
+  border-radius: var(--radius-card);
+  border: 1px solid color-mix(in oklab, var(--tone) 34%, var(--border));
+  background:
+    radial-gradient(85% 110% at 0% 0%, color-mix(in oklab, var(--tone) 9%, transparent), transparent 68%), var(--raised);
+  box-shadow: var(--elevation-raised);
+}
+
+.companion-failure-card[data-tone="attention"] {
+  --tone: var(--status-attention);
+}
+
+.companion-failure-card[data-tone="muted"] {
+  --tone: var(--secondary);
+}
+
+.companion-failure-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+}
+
+.companion-failure-ic {
+  width: 28px;
+  height: 28px;
+  border-radius: var(--radius-round);
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  background: color-mix(in oklab, var(--tone) 14%, transparent);
+  color: var(--tone);
+}
+
+.companion-failure-copy {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.companion-failure-title-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.companion-failure-copy b {
+  font-size: var(--text-nav);
+  font-weight: 600;
+  color: var(--text);
+}
+
+.companion-failure-body,
+.companion-failure-copy p {
+  margin: 0;
+  font-size: var(--text-caption);
+  line-height: 1.5;
+  color: var(--secondary);
+}
+
+.companion-failure-detail {
+  padding-top: 2px;
+}
+
+.companion-failure-detail-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 6px;
+}
+
+.companion-failure-detail-lbl {
+  font-size: var(--text-micro);
+  font-weight: 600;
+  color: var(--secondary);
+}
+
+.companion-failure-raw {
+  margin: 4px 0 0;
+  padding: 8px 10px;
+  border-radius: var(--radius-nav);
+  border: 1px solid var(--hairline);
+  background: var(--code-surface);
+  font-size: var(--text-micro);
+  line-height: 1.5;
+  white-space: pre-wrap;
+  word-break: break-word;
+  max-height: 160px;
+  overflow: auto;
+}
+
+.companion-failure-acts {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+/* ── 7d. Live Phase Stack (Tool Title, Elapsed Clock & Collapsible Plan) ──── */
+.companion-phase-stack {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+  min-width: 0;
+  max-width: min(74%, 600px);
+}
+
+.companion-phase-copy {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.companion-phase-tool {
+  font-size: var(--text-micro);
+  color: var(--secondary);
+  max-width: 240px;
+}
+
+.companion-phase-clock {
+  font-size: var(--text-micro);
+  color: var(--secondary);
+  font-variant-numeric: tabular-nums;
+  padding-left: 2px;
+}
+
+.companion-phase-plan {
+  width: 100%;
+  padding: 8px 12px;
+  border-radius: var(--radius-control);
+  border: 1px solid var(--hairline);
+  background: color-mix(in srgb, var(--raised) 86%, var(--inset));
+}
+
+.companion-plan-list {
+  list-style: none;
+  margin: 6px 0 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.companion-plan-item,
+.companion-plan-step {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  font-size: var(--text-caption);
+  line-height: 1.45;
+  color: var(--text);
+}
+
+.companion-plan-item[data-status="completed"],
+.companion-plan-step[data-status="completed"] {
+  color: var(--secondary);
+  text-decoration: line-through;
+  text-decoration-color: color-mix(in srgb, var(--secondary) 55%, transparent);
+}
+
+.companion-plan-mark,
+.companion-plan-bullet {
+  width: 16px;
+  height: 16px;
+  margin-top: 2px;
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  color: var(--status-accepted);
+}
+
+.companion-plan-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: var(--radius-round);
+  background: color-mix(in srgb, var(--secondary) 45%, transparent);
+}
+
+/* ── 7e. Tier-4 Universal Artifact Preview Modal ──────────────────────────── */
+.companion-art-modal-backdrop {
+  position: fixed;
+  top: calc(var(--vv-offset-top, 0px) / var(--css-zoom, 1));
+  right: 0;
+  bottom: 0;
+  left: 0;
+  z-index: var(--z-modal, 80);
+  display: grid;
+  place-items: center;
+  padding: calc(16px + var(--sat-eff)) calc(16px + var(--sar)) calc(16px + max(var(--sab-eff), var(--kb-inset, 0px)))
+    calc(16px + var(--sal));
+  background: var(--scrim);
+  -webkit-backdrop-filter: var(--glass-veil-blur);
+  backdrop-filter: var(--glass-veil-blur);
+  animation: fade var(--motion-surface) var(--ease-standard);
+}
+
+.companion-art-modal {
+  width: min(1040px, calc(var(--vp-w) - 32px - var(--sal) - var(--sar)));
+  height: min(
+    calc(var(--vp-h) * 0.84),
+    820px,
+    calc(var(--vp-h) - var(--sat-eff) - max(var(--sab-eff), var(--kb-inset, 0px)) - 32px)
+  );
+  display: flex;
+  flex-direction: column;
+  border-radius: var(--radius-dialog);
+  border: 1px solid var(--glass-border);
+  background: var(--glass-sheen-pop), var(--glass-pop);
+  -webkit-backdrop-filter: var(--glass-blur);
+  backdrop-filter: var(--glass-blur);
+  box-shadow: var(--elevation-dialog), var(--glass-highlight);
+  overflow: hidden;
+  animation: rise var(--motion-surface) var(--ease-spring);
+}
+
+.companion-art-modal-body {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  display: flex;
+  flex-direction: column;
+  background: var(--stage-fill);
+}
+
+.companion-art-modal-image {
+  flex: 1;
+  display: grid;
+  place-items: center;
+  padding: 20px;
+  overflow: auto;
+}
+
+.companion-art-modal-image img {
+  max-width: 100%;
+  max-height: 100%;
+  border-radius: var(--radius-control);
+  box-shadow: var(--elevation-overlay);
+  object-fit: contain;
+}
+
+.companion-art-modal-binary {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  gap: 12px;
+  padding: 36px 24px;
+}
+
+.companion-art-modal-binary-ic {
+  width: 56px;
+  height: 56px;
+  border-radius: var(--radius-card);
+  background: color-mix(in oklab, var(--brand-accent) 12%, var(--raised));
+  color: var(--brand-accent);
+  display: grid;
+  place-items: center;
+}
+
+.companion-art-modal-binary-meta {
+  font-size: var(--text-caption);
+  color: var(--secondary);
+}
+
+/* ── 8. Responsive Tiers, Reduced Transparency & Motion Safety ────────────── */
+/* Compact panes (dual-sidebar desktop / tablet): tighten horizontal gutters while keeping side controls beside bubbles */
+@container pane (max-width: 680px) {
+  .companion-stream-scroll {
+    padding: 18px 16px 34px;
+  }
+  .app:not([data-tier="mobile"]) .dock.companion-composer-dock {
+    padding: 6px 16px 14px;
+  }
+  .app:not([data-tier="mobile"]) .companion-talk-stage:not([data-empty="true"]) > .dock.companion-composer-dock {
+    padding: 0 16px 14px;
+  }
+  .app:not([data-tier="mobile"]) .companion-talk-stage[data-empty="true"] .companion-stream-scroll.is-empty {
+    padding: 18px 16px 14px;
+  }
+  .app:not([data-tier="mobile"]) .companion-talk-stage[data-empty="true"] > .dock.companion-composer-dock {
+    padding: 4px 16px clamp(20px, 6dvh, 56px);
+  }
+  .dock.companion-composer-dock > .dock-in {
+    max-width: 100%;
+  }
+  .companion-msg-user-bubble,
+  .companion-msg-quote-chip.is-user,
+  .companion-outbox-recovery {
+    max-width: 66%;
+  }
+  .companion-msg-bubble,
+  .companion-msg-quote-chip.is-companion,
+  .companion-choice-row,
+  .companion-artifacts-grid,
+  .companion-refs-row,
+  .companion-failure-card,
+  .companion-phase-stack {
+    max-width: 68%;
+  }
+}
+
+/* On touch tablets (hover: none / pointer: coarse), side hover rails are hidden — let bubbles breathe wider. */
+@media (hover: none), (pointer: coarse) {
+  @container pane (max-width: 680px) {
+    .companion-msg-user-bubble,
+    .companion-msg-quote-chip.is-user,
+    .companion-outbox-recovery,
+    .companion-msg-bubble,
+    .companion-msg-quote-chip.is-companion,
+    .companion-choice-row,
+    .companion-artifacts-grid,
+    .companion-refs-row,
+    .companion-failure-card,
+    .companion-phase-stack {
+      max-width: 88%;
+    }
+  }
+}
+:root:is([data-hover="none"], [data-pointer="coarse"]) {
+  @container pane (max-width: 680px) {
+    .companion-msg-user-bubble,
+    .companion-msg-quote-chip.is-user,
+    .companion-outbox-recovery,
+    .companion-msg-bubble,
+    .companion-msg-quote-chip.is-companion,
+    .companion-choice-row,
+    .companion-artifacts-grid,
+    .companion-refs-row,
+    .companion-failure-card,
+    .companion-phase-stack {
+      max-width: 88%;
+    }
+  }
+}
+
+/* Genuinely narrow split panes: let bubbles breathe wider and seat hover actions cleanly in-flow
+   at the bottom of each message (after any artifacts, choices, or refs — never an absolutely
+   positioned bordered pill overlapping adjacent content or slicing a bubble from its attachments). */
+@container pane (max-width: 540px) {
+  .companion-msg-av-slot {
+    display: none;
+  }
+  .companion-phase-row {
+    padding-left: 0;
+  }
+  .companion-msg-user-bubble,
+  .companion-msg-quote-chip.is-user,
+  .companion-outbox-recovery {
+    max-width: 86%;
+  }
+  .companion-msg-bubble,
+  .companion-msg-quote-chip.is-companion,
+  .companion-choice-row,
+  .companion-artifacts-grid,
+  .companion-refs-row,
+  .companion-failure-card,
+  .companion-phase-stack {
+    max-width: 92%;
+  }
+  .companion-msg-user-group,
+  .companion-msg-row.is-user,
+  .companion-msg-companion-lead,
+  .companion-msg-row.is-companion {
+    display: contents;
+  }
+  .companion-msg-overline,
+  .companion-msg-quote-chip.is-companion {
+    margin-bottom: -4px;
+  }
+  .companion-msg-quote-chip.is-user {
+    margin-bottom: -2px;
+  }
+  .companion-msg-side-tools {
+    order: 10;
+    align-self: flex-end;
+    min-height: 22px;
+    padding: 0 2px;
+    margin-top: -4px;
+    transform: translateY(2px);
+  }
+  .companion-msg-side-tools .companion-msg-hover-time {
+    order: -1;
+    margin-right: 2px;
+  }
+  .companion-msg-side-meta {
+    order: 10;
+    align-self: flex-start;
+    flex-direction: row;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 2px 8px;
+    min-height: 22px;
+    padding: 0 2px;
+    margin-top: -4px;
+    transform: translateY(2px);
+  }
+  .companion-msg-icon-btn {
+    width: 24px;
+    height: 24px;
+  }
+  .companion-msg-trace-btn {
+    margin-left: 0;
+  }
+}
+
+@media (pointer: coarse) {
+  .companion-msg-icon-btn {
+    position: relative;
+    width: 36px;
+    height: 36px;
+    min-width: 36px;
+    min-height: 36px;
+  }
+  .companion-msg-icon-btn::after {
+    content: "";
+    position: absolute;
+    inset: -4px;
+  }
+  .companion-msg-trace-btn {
+    position: relative;
+    min-height: 34px;
+    padding-inline: 10px;
+  }
+  .companion-msg-trace-btn::after {
+    content: "";
+    position: absolute;
+    inset: -5px 0;
+  }
+}
+:root[data-pointer="coarse"] {
+  .companion-msg-icon-btn {
+    position: relative;
+    width: 36px;
+    height: 36px;
+    min-width: 36px;
+    min-height: 36px;
+  }
+  .companion-msg-icon-btn::after {
+    content: "";
+    position: absolute;
+    inset: -4px;
+  }
+  .companion-msg-trace-btn {
+    position: relative;
+    min-height: 34px;
+    padding-inline: 10px;
+  }
+  .companion-msg-trace-btn::after {
+    content: "";
+    position: absolute;
+    inset: -5px 0;
+  }
+}
+
+@media (hover: hover) and (pointer: fine) {
+  @container pane (max-width: 540px) {
+    .companion-vrow:not(.is-date) {
+      padding: 6px 0 2px;
+    }
+    .companion-vrow[data-group-prev="true"] {
+      padding-top: 2px;
+    }
+    .companion-vrow[data-group-next="true"] {
+      padding-bottom: 0;
+    }
+  }
+}
+
+:root[data-tier="mobile"] .companion-stream-scroll {
+  padding: 18px calc(12px + var(--sar)) 28px calc(12px + var(--sal));
+  -webkit-mask-image: linear-gradient(to bottom, transparent 0, black 14px, black 100%);
+  mask-image: linear-gradient(to bottom, transparent 0, black 14px, black 100%);
+}
+
+:root[data-tier="mobile"] .companion-msg-av-slot {
+  display: none;
+}
+
+:root[data-tier="mobile"] .companion-phase-row {
+  padding-left: 0;
+}
+
+.app[data-tier="mobile"] .dock.companion-composer-dock {
+  margin-top: 0;
+  padding-top: 6px;
+}
+
+.app[data-tier="mobile"] .dock.companion-composer-dock > .dock-in {
+  max-width: 100%;
+  align-items: stretch;
+}
+
+/* ── Round 2: Live Computer Banner, In-Chat Search & Stage Dropzone ── */
+.companion-talk-stage {
+  position: relative;
+}
+
+.companion-computer-live-banner {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 10px 16px 0;
+  padding: 9px 12px 9px 14px;
+  border-radius: var(--radius-card);
+  border: 1px solid color-mix(in oklab, var(--brand-accent) 28%, var(--border));
+  background: color-mix(in oklab, var(--brand-accent) 7%, var(--raised));
+  box-shadow: var(--elevation-raised);
+  flex: none;
+  z-index: 4;
+}
+
+.companion-computer-live-banner.is-handoff {
+  border-color: color-mix(in oklab, var(--status-attention) 42%, var(--border));
+  background: color-mix(in oklab, var(--status-attention) 10%, var(--raised));
+}
+
+.companion-computer-live-dot {
+  position: relative;
+  width: 9px;
+  height: 9px;
+  border-radius: var(--radius-round);
+  background: var(--brand-accent);
+  box-shadow: 0 0 0 3px color-mix(in oklab, var(--brand-accent) 22%, transparent);
+  flex: none;
+}
+
+.companion-computer-live-dot::after {
+  content: "";
+  position: absolute;
+  inset: -2px;
+  border-radius: inherit;
+  border: 1.5px solid var(--brand-accent);
+  pointer-events: none;
+  animation: companion-live-pulse 1.8s var(--ease-standard) infinite;
+  will-change: transform, opacity;
+}
+
+.companion-computer-live-dot.is-handoff {
+  background: var(--status-attention);
+  box-shadow: 0 0 0 3px color-mix(in oklab, var(--status-attention) 26%, transparent);
+}
+
+.companion-computer-live-dot.is-handoff::after {
+  border-color: var(--status-attention);
+  animation: companion-live-pulse 2s var(--ease-standard) 3;
+}
+
+@keyframes companion-live-pulse {
+  0% {
+    opacity: 0.65;
+    transform: scale(0.95);
+  }
+  75%,
+  100% {
+    opacity: 0;
+    transform: scale(2.1);
+  }
+}
+
+.companion-computer-live-copy {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.companion-computer-live-top {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  font-size: var(--text-meta);
+}
+
+.companion-computer-live-reason {
+  font-size: var(--text-caption);
+  color: var(--secondary);
+}
+
+.companion-computer-live-acts {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  flex: none;
+}
+
+.companion-search-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 10px 16px 0;
+  padding: 5px 8px 5px 12px;
+  border-radius: var(--radius-pill);
+  border: 1px solid color-mix(in oklab, var(--brand-accent) 32%, var(--border));
+  background: color-mix(in oklab, var(--raised) 90%, transparent);
+  -webkit-backdrop-filter: var(--glass-blur);
+  backdrop-filter: var(--glass-blur);
+  contain: layout style;
+  box-shadow: var(--elevation-raised);
+  flex: none;
+  z-index: 6;
+}
+
+.companion-search-bar > svg {
+  color: var(--secondary);
+  flex: none;
+}
+
+.companion-search-input {
+  flex: 1 1 auto;
+  min-width: 0;
+  border: 0;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  font-size: var(--text-meta);
+  outline: none;
+  -webkit-appearance: none;
+  appearance: none;
+}
+
+.companion-search-input::-webkit-search-decoration,
+.companion-search-input::-webkit-search-cancel-button,
+.companion-search-input::-webkit-search-results-button,
+.companion-search-input::-webkit-search-results-decoration {
+  -webkit-appearance: none;
+  appearance: none;
+  display: none;
+}
+
+.companion-search-input::placeholder {
+  color: var(--text-dim);
+}
+
+.companion-search-count {
+  font-size: var(--text-caption);
+  color: var(--secondary);
+  padding: 2px 8px;
+  border-radius: var(--radius-pill);
+  background: var(--inset);
+  white-space: nowrap;
+}
+
+.companion-search-count.is-empty {
+  color: var(--status-attention);
+}
+
+.companion-search-nav {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  flex: none;
+}
+
+.companion-vrow.is-search-hit .companion-msg-bubble {
+  box-shadow: 0 0 0 1.5px color-mix(in oklab, var(--status-attention) 42%, transparent);
+}
+
+.companion-vrow.is-search-hit .companion-msg-user-bubble {
+  box-shadow:
+    0 0 0 2px var(--stage-fill),
+    0 0 0 3.5px color-mix(in oklab, var(--status-attention) 62%, transparent);
+}
+
+.companion-vrow.is-search-current .companion-msg-bubble {
+  box-shadow:
+    0 0 0 2px color-mix(in oklab, var(--brand-accent) 44%, transparent),
+    0 8px 22px -10px color-mix(in oklab, var(--brand-accent) 28%, transparent);
+  background: color-mix(in oklab, var(--brand-accent) 6%, var(--raised));
+}
+
+.companion-vrow.is-search-current .companion-msg-user-bubble {
+  box-shadow:
+    0 0 0 2px var(--stage-fill),
+    0 0 0 4px var(--brand-accent),
+    0 8px 22px -10px color-mix(in oklab, var(--brand-accent) 34%, transparent);
+}
+
+.companion-stage-drop-overlay {
+  position: absolute;
+  inset: 10px;
+  z-index: 20;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: var(--radius-dialog);
+  border: 2px dashed color-mix(in oklab, var(--brand-accent) 60%, var(--border));
+  background: color-mix(in oklab, var(--surface) 78%, transparent);
+  -webkit-backdrop-filter: var(--glass-blur-sheet);
+  backdrop-filter: var(--glass-blur-sheet);
+  pointer-events: none;
+}
+
+.companion-stage-drop-card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  padding: 24px 32px;
+  border-radius: var(--radius-card);
+  border: 1px solid color-mix(in oklab, var(--brand-accent) 30%, var(--border));
+  background: var(--raised);
+  box-shadow: var(--elevation-overlay);
+  text-align: center;
+}
+
+.companion-stage-drop-ic {
+  width: 44px;
+  height: 44px;
+  border-radius: var(--radius-round);
+  background: color-mix(in oklab, var(--brand-accent) 14%, transparent);
+  color: var(--brand-accent);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.companion-stage-drop-card b {
+  font-size: var(--text-body);
+  color: var(--text);
+}
+
+.companion-stage-drop-card span {
+  font-size: var(--text-caption);
+  color: var(--secondary);
+}
+
+:root[data-tier="mobile"] .companion-computer-live-banner {
+  margin: 8px 10px 0;
+  flex-wrap: wrap;
+}
+
+:root[data-tier="mobile"] .companion-search-bar {
+  margin: 8px 10px 0;
+}
+
+:root[data-tier="mobile"] .companion-msg-user-bubble,
+:root[data-tier="mobile"] .companion-msg-quote-chip.is-user,
+:root[data-tier="mobile"] .companion-outbox-recovery {
+  max-width: 82%;
+}
+
+:root[data-tier="mobile"] .companion-msg-bubble,
+:root[data-tier="mobile"] .companion-msg-quote-chip.is-companion,
+:root[data-tier="mobile"] .companion-choice-row,
+:root[data-tier="mobile"] .companion-artifacts-grid,
+:root[data-tier="mobile"] .companion-refs-row,
+:root[data-tier="mobile"] .companion-failure-card,
+:root[data-tier="mobile"] .companion-phase-stack {
+  max-width: 88%;
+}
+
+:root[data-tier="mobile"] .companion-art-modal-backdrop {
+  padding: 8px;
+}
+
+:root[data-tier="mobile"] .companion-art-modal {
+  width: 100%;
+  height: calc(100dvh - 16px - var(--sat) - var(--sab));
+  border-radius: var(--radius-card);
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  .companion-stream-jump-pill,
+  .companion-composer-notices .companion-offline-banner,
+  .companion-notice,
+  .companion-art-modal,
+  .companion-search-bar,
+  .companion-stage-drop-overlay,
+  .companion-stream-wrap.has-backdrop .companion-msg-bubble,
+  .companion-stream-wrap.has-backdrop .companion-date-marker,
+  .companion-stream-wrap.has-backdrop .companion-msg-hover-time,
+  .companion-stream-wrap.has-backdrop .companion-msg-trace-btn,
+  .composer.companion-composer[data-companion-capsule="true"] > .composer-surface {
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+    background: var(--raised);
+  }
+}
+
+:root[data-glass="off"] .companion-stream-jump-pill,
+:root[data-glass="off"] .companion-composer-notices .companion-offline-banner,
+:root[data-glass="off"] .companion-notice,
+:root[data-glass="off"] .companion-art-modal,
+:root[data-glass="off"] .companion-search-bar,
+:root[data-glass="off"] .companion-stage-drop-overlay,
+:root[data-glass="off"] .companion-stream-wrap.has-backdrop .companion-msg-bubble,
+:root[data-glass="off"] .companion-stream-wrap.has-backdrop .companion-date-marker,
+:root[data-glass="off"] .companion-stream-wrap.has-backdrop .companion-msg-hover-time,
+:root[data-glass="off"] .companion-stream-wrap.has-backdrop .companion-msg-trace-btn,
+:root[data-glass="off"] .composer.companion-composer[data-companion-capsule="true"] > .composer-surface {
+  background: var(--raised);
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+
+@media (pointer: coarse) {
+  .composer.companion-composer[data-companion-capsule="true"] {
+    --companion-capsule-ctl: 36px;
+  }
+  .companion-choice-pill,
+  .companion-ref-pill,
+  .companion-stream-pager-pill,
+  .companion-stream-jump-pill {
+    min-height: 44px;
+  }
+}
+
+:root[data-pointer="coarse"] .composer.companion-composer[data-companion-capsule="true"] {
+  --companion-capsule-ctl: 36px;
+}
+
+:root[data-pointer="coarse"] .companion-choice-pill,
+:root[data-pointer="coarse"] .companion-ref-pill,
+:root[data-pointer="coarse"] .companion-stream-pager-pill,
+:root[data-pointer="coarse"] .companion-stream-jump-pill {
+  min-height: 44px;
+}
+
+/* ── Unified Non-Streaming Typing-Dots Pebble & In-Stream Delegation / Trigger Cards ─ */
+.companion-typing-row {
+  align-items: flex-start;
+  padding: 8px 0 6px;
+}
+
+.companion-typing-row.is-reemerging {
+  animation: companion-typing-reemerge 260ms var(--ease-expo) 120ms both;
+}
+
+@keyframes companion-typing-reemerge {
+  from {
+    opacity: 0;
+    transform: translateY(6px) scale(0.94);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.companion-typing-line {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  min-width: 0;
+}
+
+.companion-typing-bubble {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 62px;
+  min-height: 38px;
+  padding: 10px 16px;
+  border-radius: var(--radius-message);
+  border: 1px solid color-mix(in oklab, var(--border) 62%, transparent);
+  background: var(--companion-reply-bg);
+  box-shadow: var(--elevation-raised);
+  cursor: pointer;
+  transition:
+    transform var(--motion-feedback) var(--ease-standard),
+    border-color var(--motion-feedback) var(--ease-standard),
+    background var(--motion-feedback) var(--ease-standard);
+}
+
+.companion-typing-bubble[data-tone="attention"] {
+  border-color: color-mix(in oklab, var(--status-attention) 42%, var(--border));
+  background: color-mix(in oklab, var(--status-attention) 8%, var(--companion-reply-bg));
+}
+
+.companion-stream-wrap.has-backdrop .companion-typing-bubble {
+  background: color-mix(in oklab, var(--raised) 88%, transparent);
+  backdrop-filter: var(--glass-blur);
+  -webkit-backdrop-filter: var(--glass-blur);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .companion-typing-bubble:hover {
+    border-color: color-mix(in oklab, var(--brand-accent) 44%, var(--border));
+    transform: translateY(-1px);
+  }
+}
+
+.companion-typing-dots {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.companion-typing-dots > span {
+  width: 7px;
+  height: 7px;
+  border-radius: var(--radius-round);
+  background: color-mix(in oklab, var(--brand-accent) 68%, var(--secondary));
+  opacity: 0.42;
+  animation: companion-typing-dot-wave 1.32s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+}
+
+.companion-typing-dots > span:nth-child(2) {
+  animation-delay: 160ms;
+}
+
+.companion-typing-dots > span:nth-child(3) {
+  animation-delay: 320ms;
+}
+
+@keyframes companion-typing-dot-wave {
+  0%,
+  65%,
+  100% {
+    opacity: 0.36;
+    transform: translateY(0) scale(0.92);
+  }
+  30% {
+    opacity: 1;
+    transform: translateY(-4px) scale(1.12);
+  }
+}
+
+@keyframes companion-typing-dot-breath {
+  0%,
+  100% {
+    opacity: 0.36;
+  }
+  50% {
+    opacity: 0.92;
+  }
+}
+
+.companion-typing-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.companion-typing-status-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  max-width: 340px;
+  padding: 4px 10px;
+  border-radius: var(--radius-pill);
+  font-size: var(--text-caption);
+  color: var(--secondary);
+  background: transparent;
+  cursor: pointer;
+  transition:
+    background var(--motion-feedback) var(--ease-standard),
+    color var(--motion-feedback) var(--ease-standard);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .companion-typing-status-btn:hover {
+    background: var(--hover);
+    color: var(--text);
+  }
+}
+
+.companion-typing-cancel-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  border-radius: var(--radius-round);
+  color: var(--secondary);
+  background: transparent;
+  cursor: pointer;
+  transition:
+    background var(--motion-feedback) var(--ease-standard),
+    color var(--motion-feedback) var(--ease-standard);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .companion-typing-cancel-btn:hover {
+    background: color-mix(in oklab, var(--status-error) 12%, transparent);
+    color: var(--status-error);
+  }
+}
+
+/* ── Delegation Handoff Card (in-stream & right-panel) ────────────────────── */
+.companion-stream-delegations {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-width: min(82%, 560px);
+  margin-top: 6px;
+}
+
+.companion-del-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px 14px;
+  border-radius: var(--radius-card);
+  border: 1px solid var(--border);
+  background: var(--raised);
+  box-shadow: var(--elevation-raised);
+  transition:
+    border-color var(--motion-feedback) var(--ease-standard),
+    box-shadow var(--motion-feedback) var(--ease-standard);
+}
+
+.companion-del-card.is-panel {
+  padding: 10px 12px;
+  gap: 8px;
+  border-radius: var(--radius-control);
+  box-shadow: none;
+}
+
+.companion-del-card[data-tone="attention"] {
+  border-color: color-mix(in oklab, var(--status-attention) 52%, var(--border));
+  background: color-mix(in oklab, var(--status-attention) 6%, var(--raised));
+}
+
+.companion-del-card[data-tone="working"] {
+  border-color: color-mix(in oklab, var(--status-running) 34%, var(--border));
+}
+
+.companion-del-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+}
+
+.companion-del-pair {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.companion-del-av-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 2px;
+  border-radius: var(--radius-round);
+  background: var(--inset);
+  cursor: pointer;
+  flex: none;
+}
+
+.companion-del-av-btn:disabled {
+  cursor: default;
+}
+
+.companion-del-arrow {
+  color: var(--secondary);
+  display: inline-flex;
+  flex: none;
+  opacity: 0.7;
+}
+
+.companion-del-who {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  margin-left: 2px;
+}
+
+.companion-del-who b {
+  font-size: var(--text-nav);
+  font-weight: 600;
+  color: var(--text);
+}
+
+.companion-del-host {
+  font-size: var(--text-micro);
+  color: var(--secondary);
+}
+
+.companion-del-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 9px;
+  border-radius: var(--radius-pill);
+  font-size: var(--text-micro);
+  font-weight: 500;
+  flex: none;
+  background: var(--inset);
+  color: var(--secondary);
+}
+
+.companion-del-pill[data-tone="working"] {
+  background: color-mix(in oklab, var(--status-running) 14%, transparent);
+  color: var(--status-running);
+}
+
+.companion-del-pill[data-tone="attention"] {
+  background: color-mix(in oklab, var(--status-attention) 16%, transparent);
+  color: var(--status-attention);
+}
+
+.companion-del-pill[data-tone="ok"] {
+  background: color-mix(in oklab, var(--status-accepted) 14%, transparent);
+  color: var(--status-accepted);
+}
+
+.companion-del-pill[data-tone="error"] {
+  background: color-mix(in oklab, var(--status-error) 14%, transparent);
+  color: var(--status-error);
+}
+
+.companion-del-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: var(--radius-round);
+  background: currentColor;
+}
+
+.companion-del-body {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.companion-del-title {
+  font-size: var(--text-body);
+  font-weight: 600;
+  color: var(--text);
+}
+
+.companion-del-brief {
+  margin: 0;
+  font-size: var(--text-caption);
+  color: var(--secondary);
+  line-height: 1.5;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.companion-del-result {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  padding: 7px 10px;
+  border-radius: var(--radius-control);
+  background: color-mix(in oklab, var(--status-accepted) 8%, var(--inset));
+  font-size: var(--text-caption);
+  color: var(--text);
+  line-height: 1.48;
+}
+
+.companion-del-result > .i {
+  color: var(--status-accepted);
+  margin-top: 2px;
+  flex: none;
+}
+
+.companion-del-needs-box {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 9px 10px;
+  border-radius: var(--radius-control);
+  background: color-mix(in oklab, var(--status-attention) 9%, var(--surface));
+  border: 1px solid color-mix(in oklab, var(--status-attention) 28%, transparent);
+}
+
+.companion-del-needs-prompt {
+  margin: 0;
+  font-size: var(--text-caption);
+  color: var(--text);
+  line-height: 1.45;
+}
+
+.companion-del-reply-form {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.companion-del-reply-input {
+  flex: 1;
+  min-width: 0;
+  border-radius: var(--radius-pill);
+  padding: 5px 12px;
+  font-size: var(--text-caption);
+}
+
+.companion-del-err {
+  margin: 0;
+  font-size: var(--text-micro);
+  color: var(--status-error);
+}
+
+.companion-del-artifacts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.companion-del-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding-top: 2px;
+  min-width: 0;
+}
+
+.companion-del-foot > .btn {
+  max-width: 100%;
+  min-width: 0;
+}
+
+/* ── In-Stream Trigger Confirmation Card ─────────────────────────────────── */
+.companion-stream-trigger-card {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+  max-width: min(82%, 540px);
+  margin-top: 6px;
+  padding: 10px 14px;
+  border-radius: var(--radius-card);
+  border: 1px solid color-mix(in oklab, var(--brand-accent) 26%, var(--border));
+  background: color-mix(in oklab, var(--brand-accent) 5%, var(--raised));
+}
+
+.companion-stream-trigger-top {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  flex: 1;
+}
+
+.companion-stream-trigger-ic {
+  width: 30px;
+  height: 30px;
+  border-radius: var(--radius-round);
+  background: color-mix(in oklab, var(--brand-accent) 14%, var(--surface));
+  color: var(--brand-accent);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+}
+
+.companion-stream-trigger-copy {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  gap: 1px;
+}
+
+.companion-stream-trigger-eyebrow {
+  font-size: var(--text-micro);
+  color: var(--brand-accent);
+  font-weight: 600;
+}
+
+.companion-stream-trigger-copy b {
+  font-size: var(--text-nav);
+  color: var(--text);
+}
+
+.companion-stream-trigger-sub {
+  font-size: var(--text-micro);
+  color: var(--secondary);
+}
+
+.companion-stream-trigger-acts {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .companion-reconnect-banner,
+  .companion-matter-banner,
+  .companion-computer-live-dot,
+  .companion-computer-live-dot::after,
+  .companion-empty-chat,
+  .companion-empty-aura,
+  .companion-vrow[data-fresh="true"] .companion-msg,
+  .companion-vrow[data-bloom="true"] .companion-msg-body,
+  .companion-phase-row,
+  .companion-typing-row.is-reemerging,
+  .companion-stream-pager-dots > span,
+  .companion-stream-jump-pill {
+    animation: none;
+  }
+  .companion-vrow[data-bloom="true"] .companion-msg-bubble {
+    animation: companion-bubble-bloom-reduced 120ms ease-out;
+  }
+  .companion-typing-dots > span {
+    animation: companion-typing-dot-breath 1.8s ease-in-out infinite;
+    transform: none;
+  }
+  .companion-stream-pager-dots > span {
+    opacity: 0.65;
+    transform: none;
+  }
+  .companion-choice-pill,
+  .companion-artifact-thumb,
+  .companion-stream-pager-pill,
+  .companion-msg-side-tools,
+  .companion-msg-side-meta,
+  .companion-typing-bubble,
+  .composer.companion-composer,
+  .composer.companion-composer[data-companion-capsule="true"] > .composer-surface {
+    transition: none;
+  }
+}

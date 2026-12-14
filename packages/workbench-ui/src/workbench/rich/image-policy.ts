@@ -1,5 +1,5 @@
 // Shared media quality & local-first resolution policy across InlineImage, DocumentPreview,
-// Composer, PetComposer, ComputerLiveCard, and PetStream.
+// Composer, CompanionComposer, ComputerLiveCard, and CompanionStream.
 import type { HostStore } from "@ramulus/client";
 import type { PlatformKind } from "../../platform.ts";
 

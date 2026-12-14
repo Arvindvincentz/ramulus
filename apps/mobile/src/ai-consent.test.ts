@@ -24,7 +24,7 @@ describe("mobile AI consent", () => {
     for (const context of [
       review({ type: "schedule.run", scheduleId: "s", revision: 1 }),
       review({ type: "assignment.approve", assignmentId: "as" }),
-      review({ type: "pet.send", petId: "p", text: "private", mode: "queue" }),
+      review({ type: "companion.send", companionId: "p", text: "private", mode: "queue" }),
     ]) {
       expect(() => checkAiSharing(context, false)).toThrow(expect.objectContaining({ status: 403 }));
       expect(checkAiSharing(context, true)).toBeUndefined();
@@ -74,7 +74,7 @@ describe("mobile AI consent", () => {
       review({ ...transfer, initialPrompt: "Continue here" }),
       review({ ...transfer, mode: "auto" }),
       review({ ...transfer, mode: "native" }),
-      review({ type: "pet.delegate.relayDeliverResult", delegationId: "d", status: "completed", version: 1 }),
+      review({ type: "companion.delegate.relayDeliverResult", delegationId: "d", status: "completed", version: 1 }),
     ]) {
       expect(() => checkAiSharing(context, false)).toThrow(expect.objectContaining({ code: "ai_sharing_disabled" }));
       expect(checkAiSharing(context, true)).toBeUndefined();
@@ -82,7 +82,7 @@ describe("mobile AI consent", () => {
     expect(checkAiSharing(review(transfer), false)).toBeUndefined();
     expect(checkAiSharing(review({ ...transfer, initialPrompt: "  " }), false)).toBeUndefined();
     expect(
-      checkAiSharing(review({ type: "pet.delegate.cancel", petId: "p", delegationId: "d" }), false),
+      checkAiSharing(review({ type: "companion.delegate.cancel", companionId: "p", delegationId: "d" }), false),
     ).toBeUndefined();
   });
 });

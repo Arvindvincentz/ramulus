@@ -1,5 +1,5 @@
 // Shared lazy Workbench tab & inspector surfaces.
-// Sharing one `deferredSurface` / `recoverableLazy` wrapper across Workbench, Pet, Right Sidebar,
+// Sharing one `deferredSurface` / `recoverableLazy` wrapper across Workbench, Companion, Right Sidebar,
 // and the preload engine ensures preloaded chunks render synchronously on frame 0 everywhere.
 import { deferredSurface, recoverableLazy } from "../ui/lazy-chunk.tsx";
 

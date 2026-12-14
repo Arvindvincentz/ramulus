@@ -453,7 +453,7 @@ export function SidebarSegment<K extends string>({
   );
 }
 
-export type EmptyArt = "spec" | "plans" | "pet" | "search" | "workspace" | "filter";
+export type EmptyArt = "spec" | "plans" | "companion" | "search" | "workspace" | "filter";
 
 function EmptyEmblem({ art }: { art: EmptyArt }) {
   switch (art) {
@@ -476,7 +476,7 @@ function EmptyEmblem({ art }: { art: EmptyArt }) {
           <circle className="float-dot" cx="36" cy="16" r="1.8" />
         </svg>
       );
-    case "pet":
+    case "companion":
       return (
         <svg className="sb-empty-svg" viewBox="0 0 48 48" aria-hidden="true">
           <circle className="orbit" cx="24" cy="24" r="20" />

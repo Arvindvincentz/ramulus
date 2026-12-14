@@ -304,7 +304,7 @@ export function buildQuickEntryHtml(options: {
         <div class="group">
           <div id="target-group" class="seg" role="group" aria-label="${initCopy.destinationAria}">
             <button type="button" id="target-new" aria-pressed="true">${initCopy.newChat}</button>
-            <button type="button" id="target-pet" aria-pressed="false">${initCopy.pet}</button>
+            <button type="button" id="target-companion" aria-pressed="false">${initCopy.companion}</button>
           </div>
           <button type="button" id="snap-btn" class="pill" aria-pressed="false" title="${initCopy.snapTitle}">
             <img id="snap-thumb" class="thumb" alt="" />
@@ -324,7 +324,7 @@ export function buildQuickEntryHtml(options: {
       const promptEl = document.getElementById("prompt");
       const targetGroupEl = document.getElementById("target-group");
       const targetNewBtn = document.getElementById("target-new");
-      const targetPetBtn = document.getElementById("target-pet");
+      const targetCompanionBtn = document.getElementById("target-companion");
       const snapBtn = document.getElementById("snap-btn");
       const snapThumb = document.getElementById("snap-thumb");
       const snapLabel = document.getElementById("snap-label");
@@ -347,7 +347,7 @@ export function buildQuickEntryHtml(options: {
         if (targetGroupEl) targetGroupEl.setAttribute("aria-label", c.destinationAria);
         promptEl.placeholder = c.placeholder;
         targetNewBtn.textContent = c.newChat;
-        targetPetBtn.textContent = c.pet;
+        targetCompanionBtn.textContent = c.companion;
         snapBtn.title = c.snapTitle;
         sendBtn.textContent = c.send;
       }
@@ -355,7 +355,7 @@ export function buildQuickEntryHtml(options: {
       function syncState() {
         const c = currentCopy();
         targetNewBtn.setAttribute("aria-pressed", String(target === "new"));
-        targetPetBtn.setAttribute("aria-pressed", String(target === "pet"));
+        targetCompanionBtn.setAttribute("aria-pressed", String(target === "companion"));
         const hasSnap = typeof imageDataUrl === "string" && imageDataUrl.length > 0;
         snapBtn.setAttribute("aria-pressed", String(hasSnap));
         snapLabel.textContent = hasSnap ? c.snapped : c.snap;
@@ -401,8 +401,8 @@ export function buildQuickEntryHtml(options: {
         promptEl.focus();
       });
 
-      targetPetBtn.addEventListener("click", () => {
-        target = "pet";
+      targetCompanionBtn.addEventListener("click", () => {
+        target = "companion";
         syncState();
         promptEl.focus();
       });
@@ -490,7 +490,7 @@ function sanitizeQuickEntryPayload(raw: unknown): DesktopQuickEntryPayload | nul
     }
   }
   if (!text && !imageDataUrl) return null;
-  const target: "new" | "pet" = rec.target === "pet" ? "pet" : "new";
+  const target: "new" | "companion" = rec.target === "companion" ? "companion" : "new";
   return {
     text,
     ...(imageDataUrl ? { imageDataUrl } : {}),

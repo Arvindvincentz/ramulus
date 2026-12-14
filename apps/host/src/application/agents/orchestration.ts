@@ -2713,13 +2713,13 @@ export class OrchestrationService {
       }
     }
 
-    // Include PetMatter, PetWorkerSession, and PetDelegation nodes sharing `coordinationId`
-    const allPets = this.repo.pets();
-    const petsById = new Map(allPets.map((p) => [p.petId, p]));
-    const defaults = this.repo.petDefaults();
+    // Include CompanionMatter, CompanionWorkerSession, and CompanionDelegation nodes sharing `coordinationId`
+    const allCompanions = this.repo.companions();
+    const companionsById = new Map(allCompanions.map((p) => [p.companionId, p]));
+    const defaults = this.repo.companionDefaults();
     const fallbackExecutor = defaults?.mainExecutor ?? "claude";
-    const resolvePetExec = (petId: string, role: "main" | "worker") => {
-      const p = petsById.get(petId);
+    const resolveCompanionExec = (companionId: string, role: "main" | "worker") => {
+      const p = companionsById.get(companionId);
       if (!p) return fallbackExecutor;
       if (role === "worker" && p.workerExec.mode === "override" && p.workerExec.executor) {
         return p.workerExec.executor;
@@ -2731,8 +2731,8 @@ export class OrchestrationService {
     };
 
     const matchingMatterIds = new Set<string>();
-    for (const pet of allPets) {
-      for (const matter of this.repo.petMatters(pet.petId)) {
+    for (const companion of allCompanions) {
+      for (const matter of this.repo.companionMatters(companion.companionId)) {
         if (matter.coordinationId !== coordinationId) continue;
         matchingMatterIds.add(matter.matterId);
         const matterState =
@@ -2750,12 +2750,12 @@ export class OrchestrationService {
           agentId: null,
           hostId: this.hostId,
           hostName: this.hostName,
-          workspaceId: pet.petId,
-          workspaceName: `Pet: ${pet.persona.name}`,
+          workspaceId: companion.companionId,
+          workspaceName: `Companion: ${companion.persona.name}`,
           branch: matter.slug,
           title: matter.title,
-          profile: "pet-matter",
-          executor: resolvePetExec(pet.petId, "main"),
+          profile: "companion-matter",
+          executor: resolveCompanionExec(companion.companionId, "main"),
           depth: 0,
           scope: null,
           state: matterState,
@@ -2768,7 +2768,7 @@ export class OrchestrationService {
         });
       }
 
-      for (const worker of this.repo.petWorkers(pet.petId)) {
+      for (const worker of this.repo.companionWorkers(companion.companionId)) {
         const linkedToMatter = worker.matterId !== null && matchingMatterIds.has(worker.matterId);
         if (worker.coordinationId !== coordinationId && !linkedToMatter) continue;
         const workerState =
@@ -2784,11 +2784,11 @@ export class OrchestrationService {
           agentId: null,
           hostId: this.hostId,
           hostName: this.hostName,
-          workspaceId: pet.petId,
-          workspaceName: `Pet: ${pet.persona.name}`,
+          workspaceId: companion.companionId,
+          workspaceName: `Companion: ${companion.persona.name}`,
           branch: worker.scratchRelDir,
           title: worker.title,
-          profile: "pet-worker",
+          profile: "companion-worker",
           executor: worker.executor,
           depth: 1,
           scope: "same-workspace",
@@ -2807,15 +2807,15 @@ export class OrchestrationService {
     }
 
     const seenDelegationIds = new Set<string>();
-    for (const del of this.repo.petDelegations()) {
+    for (const del of this.repo.companionDelegations()) {
       if (seenDelegationIds.has(del.delegationId)) continue;
       const linkedToMatter = del.matterId !== null && matchingMatterIds.has(del.matterId);
       if (del.coordinationId !== coordinationId && !linkedToMatter) continue;
       seenDelegationIds.add(del.delegationId);
-      const targetPet = petsById.get(del.toPet.petId) ?? null;
+      const targetCompanion = companionsById.get(del.toCompanion.companionId) ?? null;
       const peer =
-        del.toPet.hostId !== this.hostId
-          ? (peersById.get(del.toPet.hostId) ?? this.repo.peerHost(del.toPet.hostId))
+        del.toCompanion.hostId !== this.hostId
+          ? (peersById.get(del.toCompanion.hostId) ?? this.repo.peerHost(del.toCompanion.hostId))
           : null;
       if (peer && !peersById.has(peer.hostId)) peersById.set(peer.hostId, peer);
       const delState =
@@ -2829,16 +2829,19 @@ export class OrchestrationService {
         kind: "assignment",
         assignmentId: del.delegationId,
         agentId: null,
-        hostId: del.toPet.hostId,
-        hostName: del.toPet.hostId === this.hostId ? this.hostName : (peer?.alias ?? peer?.name ?? del.toPet.hostId),
-        workspaceId: del.toPet.petId,
-        workspaceName: targetPet ? `Pet: ${targetPet.persona.name}` : del.toPet.petId,
+        hostId: del.toCompanion.hostId,
+        hostName:
+          del.toCompanion.hostId === this.hostId
+            ? this.hostName
+            : (peer?.alias ?? peer?.name ?? del.toCompanion.hostId),
+        workspaceId: del.toCompanion.companionId,
+        workspaceName: targetCompanion ? `Companion: ${targetCompanion.persona.name}` : del.toCompanion.companionId,
         branch: del.transportMode,
         title: del.title,
-        profile: "pet-delegation",
-        executor: resolvePetExec(del.toPet.petId, "main"),
+        profile: "companion-delegation",
+        executor: resolveCompanionExec(del.toCompanion.companionId, "main"),
         depth: 1,
-        scope: del.toPet.hostId === this.hostId ? "same-workspace" : "cross-host",
+        scope: del.toCompanion.hostId === this.hostId ? "same-workspace" : "cross-host",
         state: delState,
         attention: del.status === "needs_input" ? "question" : null,
         gate: "auto",
@@ -2852,7 +2855,7 @@ export class OrchestrationService {
                 : null,
         latestReportSummary: del.resultSummary ?? del.needsInputPrompt,
         elapsedMs: Math.max(0, (del.endedAt ?? now) - del.createdAt),
-        offline: del.toPet.hostId !== this.hostId && peer ? peer.connection !== "live" : false,
+        offline: del.toCompanion.hostId !== this.hostId && peer ? peer.connection !== "live" : false,
       });
       if (del.matterId && matchingMatterIds.has(del.matterId)) {
         edges.push({ from: del.matterId, to: del.delegationId, kind: "delegates" });

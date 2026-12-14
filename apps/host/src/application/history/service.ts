@@ -7,6 +7,7 @@
 import {
   type Agent,
   buildFts5MatchExpr,
+  type CompanionTokenPrincipal,
   type ConversationSearchHit,
   type ConversationSearchResponse,
   type ConversationSearchScope,
@@ -32,7 +33,6 @@ import {
   type HistoryTimeBucket,
   type Item,
   matchingTimeBuckets,
-  type PetTokenPrincipal,
   type Project,
   parseHistoryQuery,
   parseSessionIdentifier,
@@ -123,7 +123,7 @@ export type HistoryActor =
   | { kind: "operator" }
   | { kind: "device"; grant: DeviceGrant }
   | { kind: "agent"; principal: AgentPrincipal }
-  | { kind: "pet"; principal: PetTokenPrincipal };
+  | { kind: "companion"; principal: CompanionTokenPrincipal };
 
 export interface HistoryListParams {
   bucket?: HistoryTimeBucket;
@@ -691,7 +691,7 @@ export class HistoryService {
     for (const row of agentRows) {
       if (deviceVisibleWs && !deviceVisibleWs.has(row.workspace_id)) continue;
       if (actor.kind === "agent" && !this.agentAccess.agentVisible(actor.principal, row.id)) continue;
-      if (actor.kind === "pet" && !this.agentAccess.petAgentVisible(actor.principal, row.id)) continue;
+      if (actor.kind === "companion" && !this.agentAccess.companionAgentVisible(actor.principal, row.id)) continue;
 
       let parsed: Agent;
       try {
@@ -1076,12 +1076,12 @@ export class HistoryService {
     const visible =
       actor.kind === "device"
         ? [...this.deviceVisibleWorkspaceIds(actor.grant, workspaces)]
-        : actor.kind === "pet"
+        : actor.kind === "companion"
           ? workspaces
               .filter(
                 (ws) =>
                   actor.principal.role === "main" &&
-                  this.agentAccess.petWorkspaceAccessFor(actor.principal, ws.id) !== "none",
+                  this.agentAccess.companionWorkspaceAccessFor(actor.principal, ws.id) !== "none",
               )
               .map((ws) => ws.id)
           : undefined;
@@ -2048,9 +2048,9 @@ export class HistoryService {
       if (!this.agentAccess.agentVisible(actor.principal, agent.id)) {
         throw new CommandError("forbidden", "Target Agent is outside current scope");
       }
-    } else if (actor.kind === "pet") {
-      if (!this.agentAccess.petAgentVisible(actor.principal, agent.id)) {
-        throw new CommandError("forbidden", "Target Agent is outside current Pet scope");
+    } else if (actor.kind === "companion") {
+      if (!this.agentAccess.companionAgentVisible(actor.principal, agent.id)) {
+        throw new CommandError("forbidden", "Target Agent is outside current Companion scope");
       }
     }
 
@@ -2249,9 +2249,9 @@ export class HistoryService {
       if (!this.agentAccess.agentVisible(actor.principal, agent.id)) {
         throw new CommandError("forbidden", "Target session is outside current Agent scope");
       }
-    } else if (actor.kind === "pet") {
-      if (!this.agentAccess.petAgentVisible(actor.principal, agent.id)) {
-        throw new CommandError("forbidden", "Target session is outside current Pet scope");
+    } else if (actor.kind === "companion") {
+      if (!this.agentAccess.companionAgentVisible(actor.principal, agent.id)) {
+        throw new CommandError("forbidden", "Target session is outside current Companion scope");
       }
     }
 

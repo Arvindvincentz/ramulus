@@ -46,4 +46,4 @@ pnpm ramulus history export <session-key-or-agent-id> --format markdown --out su
 
 ## 暗号化バックアップ（`.ramulus-backup`）
 
-**設定 › システムとデータ**から、Host状態、設定、Library、Petの記憶を**AES-256-GCM**で暗号化した`.ramulus-backup`スナップショットとして保護できます。ローカルでの定期スケジュール実行に加え、任意の**WebDAV**サーバーへの同期にも対応しています。
+**設定 › システムとデータ**から、Host状態、設定、Library、Companionの記憶を**AES-256-GCM**で暗号化した`.ramulus-backup`スナップショットとして保護できます。ローカルでの定期スケジュール実行に加え、任意の**WebDAV**サーバーへの同期にも対応しています。

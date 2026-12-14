@@ -1,5 +1,7 @@
 import {
   type Command,
+  type CompanionStreamPhase,
+  type CompanionTraceStreamEvent,
   type DeviceCapability,
   type DeviceGrant,
   type HistoryIndexStreamEvent,
@@ -9,8 +11,6 @@ import {
   type LibraryEntry,
   type McpOAuthStreamEvent,
   type NotificationRecord,
-  type PetStreamPhase,
-  type PetTraceStreamEvent,
   requiredDeviceManagementCapability,
   type SlashCommandsStreamEvent,
   type Snapshot,
@@ -297,51 +297,50 @@ export function allowsCommand(host: HostInstance, grant: DeviceGrant, cmd: Comma
     );
   }
   if (
-    cmd.type === "pet.send" ||
-    cmd.type === "pet.markRead" ||
-    cmd.type === "pet.session.reset" ||
-    cmd.type === "pet.turn.cancel" ||
-    cmd.type === "pet.turn.retry" ||
-    cmd.type === "pet.turn.check" ||
-    cmd.type === "pet.permission.answer" ||
-    cmd.type === "pet.choice.answer" ||
-    cmd.type === "pet.matter.create" ||
-    cmd.type === "pet.matter.update" ||
-    cmd.type === "pet.matter.resolve" ||
-    cmd.type === "pet.matter.archive" ||
-    cmd.type === "pet.worker.start" ||
-    cmd.type === "pet.worker.send" ||
-    cmd.type === "pet.worker.stop" ||
-    cmd.type === "pet.worker.archive" ||
-    cmd.type === "pet.delegate.start" ||
-    cmd.type === "pet.delegate.cancel" ||
-    cmd.type === "pet.delegate.reply" ||
-    cmd.type === "pet.delegate.relayAccept" ||
-    cmd.type === "pet.delegate.relayDeliverResult" ||
-    cmd.type === "pet.create" ||
-    cmd.type === "pet.configure" ||
-    cmd.type === "pet.setPrimary" ||
-    cmd.type === "pet.pause" ||
-    cmd.type === "pet.resume" ||
-    cmd.type === "pet.archive" ||
-    cmd.type === "pet.memory.upsert" ||
-    cmd.type === "pet.memory.pin" ||
-    cmd.type === "pet.memory.forget" ||
-    cmd.type === "pet.memory.compact.run" ||
-    cmd.type === "pet.memory.compact.apply" ||
-    cmd.type === "pet.memory.compact.rollback" ||
-    cmd.type === "pet.trigger.upsert" ||
-    cmd.type === "pet.trigger.remove" ||
-    cmd.type === "pet.trigger.enable" ||
-    cmd.type === "pet.trigger.test" ||
-    cmd.type === "pet.notify.rule.update" ||
-    cmd.type === "pet.notify.webhook.test" ||
-    cmd.type === "pet.market.install" ||
-    cmd.type === "pet.market.exportTemplate"
+    cmd.type === "companion.send" ||
+    cmd.type === "companion.markRead" ||
+    cmd.type === "companion.session.reset" ||
+    cmd.type === "companion.turn.cancel" ||
+    cmd.type === "companion.turn.retry" ||
+    cmd.type === "companion.turn.check" ||
+    cmd.type === "companion.permission.answer" ||
+    cmd.type === "companion.choice.answer" ||
+    cmd.type === "companion.matter.create" ||
+    cmd.type === "companion.matter.update" ||
+    cmd.type === "companion.matter.resolve" ||
+    cmd.type === "companion.matter.archive" ||
+    cmd.type === "companion.worker.start" ||
+    cmd.type === "companion.worker.send" ||
+    cmd.type === "companion.worker.stop" ||
+    cmd.type === "companion.worker.archive" ||
+    cmd.type === "companion.delegate.start" ||
+    cmd.type === "companion.delegate.cancel" ||
+    cmd.type === "companion.delegate.reply" ||
+    cmd.type === "companion.delegate.relayAccept" ||
+    cmd.type === "companion.delegate.relayDeliverResult" ||
+    cmd.type === "companion.create" ||
+    cmd.type === "companion.configure" ||
+    cmd.type === "companion.setPrimary" ||
+    cmd.type === "companion.pause" ||
+    cmd.type === "companion.resume" ||
+    cmd.type === "companion.archive" ||
+    cmd.type === "companion.memory.write" ||
+    cmd.type === "companion.memory.pin" ||
+    cmd.type === "companion.memory.archive" ||
+    cmd.type === "companion.memory.delete" ||
+    cmd.type === "companion.memory.organize" ||
+    cmd.type === "companion.memory.rollback" ||
+    cmd.type === "companion.memory.resolve_conflict" ||
+    cmd.type === "companion.trigger.upsert" ||
+    cmd.type === "companion.trigger.remove" ||
+    cmd.type === "companion.trigger.enable" ||
+    cmd.type === "companion.trigger.test" ||
+    cmd.type === "companion.notify.rule.update" ||
+    cmd.type === "companion.notify.webhook.test"
   ) {
     return has("operate");
   }
-  if (cmd.type === "pet.grant.workspace") {
+  if (cmd.type === "companion.grant.workspace") {
     return (
       has("admin") &&
       (cmd.scopeKind === "workspace"
@@ -349,25 +348,25 @@ export function allowsCommand(host: HostInstance, grant: DeviceGrant, cmd: Comma
         : visibleProject(host, grant, cmd.scopeId))
     );
   }
-  if (cmd.type === "pet.bindDirectory") {
+  if (cmd.type === "companion.bindDirectory") {
     return grant.scope === "full" && has("admin");
   }
   if (
-    cmd.type === "pet.defaults.update" ||
-    cmd.type === "pet.unbindDirectory" ||
-    cmd.type === "pet.webhook.rotatePublicHook"
+    cmd.type === "companion.defaults.update" ||
+    cmd.type === "companion.unbindDirectory" ||
+    cmd.type === "companion.webhook.rotatePublicHook"
   ) {
     return has("admin");
   }
-  if (cmd.type === "pet.delete") {
+  if (cmd.type === "companion.delete") {
     if (cmd.deleteFiles === true) return false;
     return has("admin");
   }
   if (
-    cmd.type === "pet.publish" ||
-    cmd.type === "pet.turn.silence" ||
-    cmd.type === "pet.worker.report" ||
-    cmd.type === "pet.delegate.report"
+    cmd.type === "companion.publish" ||
+    cmd.type === "companion.turn.silence" ||
+    cmd.type === "companion.worker.report" ||
+    cmd.type === "companion.delegate.report"
   ) {
     return false;
   }
@@ -542,7 +541,7 @@ export function allowsCommand(host: HostInstance, grant: DeviceGrant, cmd: Comma
 
 export function visibleNotification(host: HostInstance, grant: DeviceGrant, notification: NotificationRecord): boolean {
   if (!grant.capabilities.includes("read")) return false;
-  if (notification.kind === "pet.message") {
+  if (notification.kind === "companion.message") {
     return true;
   }
   if (notification.workspaceId) {
@@ -555,7 +554,9 @@ export function visibleNotification(host: HostInstance, grant: DeviceGrant, noti
 }
 
 export function permissionConfirmationVisible(host: HostInstance, grant: DeviceGrant, id: string): boolean {
-  return visibleWorkspace(host, grant, id) || (id.startsWith("pet:") && host.repo.pet(id.slice(4)) !== null);
+  return (
+    visibleWorkspace(host, grant, id) || (id.startsWith("companion:") && host.repo.companion(id.slice(4)) !== null)
+  );
 }
 
 /** Project workspace memory and confirmation history through the device grant. */
@@ -626,10 +627,10 @@ export function scopeSnapshot(host: HostInstance, grant: DeviceGrant, snapshot: 
       (schedule) => schedule.workspaceId === null || wsIds.has(schedule.workspaceId),
     ),
     runs: (snapshot.runs ?? []).filter((run) => run.workspaceId === null || wsIds.has(run.workspaceId)),
-    petDefaults: snapshot.petDefaults,
-    pets: snapshot.pets ?? [],
-    primaryPetId: snapshot.primaryPetId ?? null,
-    petPermissions: snapshot.petPermissions ?? [],
+    companionDefaults: snapshot.companionDefaults,
+    companions: snapshot.companions ?? [],
+    primaryCompanionId: snapshot.primaryCompanionId ?? null,
+    companionPermissions: snapshot.companionPermissions ?? [],
     assignments: (snapshot.assignments ?? []).filter(
       (a) =>
         wsIds.has(a.targetWorkspaceId) ||
@@ -667,8 +668,8 @@ export function visibleEvent(
   event:
     | HostEvent
     | StreamDelta
-    | PetStreamPhase
-    | PetTraceStreamEvent
+    | CompanionStreamPhase
+    | CompanionTraceStreamEvent
     | SoftwareStreamEvent
     | SlashCommandsStreamEvent
     | WorkspaceChangesStreamEvent
@@ -695,23 +696,24 @@ export function visibleEvent(
       return grant.capabilities.includes("admin");
     case "turn.usage.updated":
       return visibleAgent(host, grant, event.usage.agentId);
-    case "pet.defaults.updated":
-    case "pet.upserted":
-    case "pet.removed":
-    case "pet.message.upserted":
-    case "pet.message.removed":
-    case "pet.turn.upserted":
-    case "pet.permission.upserted":
-    case "pet.permission.resolved":
-    case "pet.worker.upserted":
-    case "pet.delegation.upserted":
-    case "pet.matter.upserted":
-    case "pet.trigger.upserted":
-    case "pet.triggerRun.created":
-    case "pet.compaction.upserted":
-    case "pet.notification.delivered":
-    case "pet.phase":
-    case "pet.trace.entry":
+    case "companion.defaults.updated":
+    case "companion.upserted":
+    case "companion.removed":
+    case "companion.message.upserted":
+    case "companion.message.removed":
+    case "companion.turn.upserted":
+    case "companion.permission.upserted":
+    case "companion.permission.resolved":
+    case "companion.worker.upserted":
+    case "companion.delegation.upserted":
+    case "companion.matter.upserted":
+    case "companion.trigger.upserted":
+    case "companion.triggerRun.created":
+    case "companion.memory.run.upserted":
+    case "companion.memory.updated":
+    case "companion.notification.delivered":
+    case "companion.phase":
+    case "companion.trace.entry":
       return grant.capabilities.includes("read");
     case "workspace.upserted":
       return visibleWorkspace(host, grant, event.workspace.id);

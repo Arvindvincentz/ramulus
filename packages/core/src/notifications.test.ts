@@ -103,7 +103,7 @@ describe("notifications domain rules", () => {
 
   it("derives canonical cross-channel tags, DND display states, and read-all filters", () => {
     expect(notificationTagForTarget({ agentId: "ag-1", notificationId: "n-1" })).toBe("ramulus:ag-1");
-    expect(notificationTagForTarget({ petId: "pet-1" })).toBe("ramulus:pet:pet-1");
+    expect(notificationTagForTarget({ companionId: "companion-1" })).toBe("ramulus:companion:companion-1");
     expect(notificationTagForTarget({ scheduleId: "sched-1" })).toBe("ramulus:plan:sched-1");
     expect(notificationTagForTarget({ groupKey: "computer.handoff:h1" })).toBe("ramulus:group:computer.handoff:h1");
     expect(notificationTagForTarget({ hostId: "h-1" })).toBe("ramulus:host:h-1");
@@ -117,8 +117,8 @@ describe("notifications domain rules", () => {
     expect(notificationKindToPushEvent("agent.approval")).toBe("needs_approval");
     expect(notificationKindToPushEvent("agent.question")).toBe("needs_answer");
     expect(notificationKindToPushEvent("plan.failed")).toBe("failed");
-    expect(notificationKindToPushEvent("pet.message", { hasChoices: true })).toBe("needs_answer");
-    expect(notificationKindToPushEvent("pet.message")).toBe("completed");
+    expect(notificationKindToPushEvent("companion.message", { hasChoices: true })).toBe("needs_answer");
+    expect(notificationKindToPushEvent("companion.message")).toBe("completed");
     expect(notificationKindToPushEvent("host.alert")).toBeNull();
 
     expect(

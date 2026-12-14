@@ -26,7 +26,7 @@ order: 2
 - **`browser`**：已配对的 Web/H5 浏览器会话（敏感操作需二次提权）。
 - **`device`**：持有受限 `DeviceGrant`（指定工作区范围 + 显式能力列表）的远程桌面、手机或 CLI 设备。
 - **`agent`**：会话绑定的 `Ramulus-Agent` 令牌，实时权限直接来源于 Agent 记录（`permissionMode`、`allowedPeerHostIds` 与可选 `scopeFence`）。
-- **`pet_turn`**：独立的 Pet 轮次主体，对外部不可信内容进行角色隔离。
+- **`companion_turn`**：独立的 Companion 轮次主体，对外部不可信内容进行角色隔离，并强制执行单 Companion 严格私有记忆边界（绝不跨伙伴或与 Workbench Agent 共享，写入前执行密钥扫描）。
 
 Skills 仅提供方法指引，**不授予任何额外权限**。无论模型向 CLI 发出何种请求，Host 都坚决守住以下硬红线：
 

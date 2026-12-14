@@ -1,4 +1,4 @@
-// Unified GPU-composited soft-keyboard choreography engine across Conversation/Pet/Create/Design docks,
+// Unified GPU-composited soft-keyboard choreography engine across Conversation/Companion/Create/Design docks,
 // Modal Dialogs & Wizards (`.veil > .dlg`), BottomSheets (`.rsheet.is-on`, including MobileInspectorSheet),
 // and Tablet Sidebars (`.sb`, `.rb`, `.ccommit`, `.sb-dock`).
 //
@@ -480,7 +480,7 @@ function findDockSurfaces(
   } else {
     for (const scope of searchRoots) {
       for (const dock of scope.querySelectorAll<HTMLElement>(
-        ".conv > .dock, .pet-talk-stage > .dock, .ds-chat > .ds-composer-area, .scroll > .newwrap",
+        ".conv > .dock, .companion-talk-stage > .dock, .ds-chat > .ds-composer-area, .scroll > .newwrap",
       )) {
         if (seen.has(dock)) continue;
         if (dock.closest('[data-inactive="true"], [data-stage-active="false"]')) continue;
@@ -514,11 +514,11 @@ function findDockSurfaces(
         ? [...scrollStage.querySelectorAll<HTMLElement>(":scope > :is(.jump-dock, .conv-fork-dock, .conv-history-bar)")]
         : [];
       scrollClipEl = scrollStage ?? scroller;
-    } else if (parent?.classList.contains("pet-talk-stage")) {
-      scroller = parent.querySelector<HTMLElement>(".pet-stream-scroll");
-      scrollInner = scroller?.querySelector<HTMLElement>(":scope > .pet-stream-inner") ?? null;
-      floatingPills = [...parent.querySelectorAll<HTMLElement>(".pet-stream-jump-pill")];
-      scrollClipEl = parent.querySelector<HTMLElement>(".pet-stream-wrap") ?? scroller;
+    } else if (parent?.classList.contains("companion-talk-stage")) {
+      scroller = parent.querySelector<HTMLElement>(".companion-stream-scroll");
+      scrollInner = scroller?.querySelector<HTMLElement>(":scope > .companion-stream-inner") ?? null;
+      floatingPills = [...parent.querySelectorAll<HTMLElement>(".companion-stream-jump-pill")];
+      scrollClipEl = parent.querySelector<HTMLElement>(".companion-stream-wrap") ?? scroller;
     } else if (parent?.classList.contains("mob-create-stage")) {
       scroller = parent.querySelector<HTMLElement>(":scope > .mob-create-scroll");
       scrollInner = scroller?.querySelector<HTMLElement>(":scope > .mob-create-body") ?? null;
@@ -2169,7 +2169,7 @@ export function createKeyboardMotionController({
           }
         }
 
-        // 1C. Active Dock session (Conversation / Pet / Create / Design / Sidebar Footer)
+        // 1C. Active Dock session (Conversation / Companion / Create / Design / Sidebar Footer)
         if (session?.category === "dock") {
           const cur = session;
           // A pan can change the document inset without changing the fitted

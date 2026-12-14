@@ -323,12 +323,12 @@ describe("BrowserView end-to-end interactions", () => {
     const childEl = {
       tagName: "button",
       id: "",
-      classes: ["pet-list-add-btn"],
-      selector: "button.pet-list-add-btn",
+      classes: ["companion-list-add-btn"],
+      selector: "button.companion-list-add-btn",
       role: "button",
       ariaLabel: "",
-      text: "创建新 Pet",
-      outerHtml: '<button class="pet-list-add-btn">创建新 Pet</button>',
+      text: "创建新 Companion",
+      outerHtml: '<button class="companion-list-add-btn">创建新 Companion</button>',
       rect: { x: 10, y: 293, width: 276, height: 36 },
       styles: {
         fontFamily: "system-ui",
@@ -341,18 +341,18 @@ describe("BrowserView end-to-end interactions", () => {
         borderRadius: "12px",
       },
       ancestors: [
-        { selector: "button.pet-list-add-btn", tagName: "button" },
-        { selector: "div.pet-list", tagName: "div" },
+        { selector: "button.companion-list-add-btn", tagName: "button" },
+        { selector: "div.companion-list", tagName: "div" },
       ],
       depth: 0,
     };
     const parentEl = {
       ...childEl,
       tagName: "div",
-      classes: ["pet-list"],
-      selector: "div.pet-list",
-      text: "Pet list",
-      outerHtml: '<div class="pet-list">...</div>',
+      classes: ["companion-list"],
+      selector: "div.companion-list",
+      text: "Companion list",
+      outerHtml: '<div class="companion-list">...</div>',
       rect: { x: 0, y: 80, width: 296, height: 420 },
       depth: 1,
     };
@@ -413,14 +413,14 @@ describe("BrowserView end-to-end interactions", () => {
     // Clicking an element locks it AND immediately copies details to clipboard.
     fireEvent.pointerDown(hitSurface, { button: 0, clientX: 40, clientY: 60 });
     await waitFor(() => expect(copyText).toHaveBeenCalledTimes(1));
-    expect(copyText.mock.calls[0]?.[0]).toContain("Selector: button.pet-list-add-btn");
-    expect(await screen.findByText("已复制元素 button.pet-list-add-btn 的信息")).toBeTruthy();
+    expect(copyText.mock.calls[0]?.[0]).toContain("Selector: button.companion-list-add-btn");
+    expect(await screen.findByText("已复制元素 button.companion-list-add-btn 的信息")).toBeTruthy();
 
     // Stepping up the DOM with ArrowUp immediately copies the ancestor element too.
     fireEvent.keyDown(hitSurface, { key: "ArrowUp" });
     await waitFor(() => expect(copyText).toHaveBeenCalledTimes(2));
-    expect(copyText.mock.calls[1]?.[0]).toContain("Selector: div.pet-list");
-    expect(await screen.findByText("已复制元素 div.pet-list 的信息")).toBeTruthy();
+    expect(copyText.mock.calls[1]?.[0]).toContain("Selector: div.companion-list");
+    expect(await screen.findByText("已复制元素 div.companion-list 的信息")).toBeTruthy();
 
     // Turning off "抓取选中时自动复制" in Browser Settings disables automatic copy on lock while keeping manual copy working.
     fireEvent.click(screen.getByRole("button", { name: "浏览器菜单" }));

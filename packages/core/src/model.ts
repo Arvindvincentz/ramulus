@@ -119,7 +119,7 @@ export const Project = z.object({
 });
 export type Project = z.infer<typeof Project>;
 
-export const WorkspaceRole = z.enum(["home", "pet"]);
+export const WorkspaceRole = z.enum(["home", "companion"]);
 export type WorkspaceRole = z.infer<typeof WorkspaceRole>;
 
 export const Workspace = z.object({

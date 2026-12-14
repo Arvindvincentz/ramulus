@@ -262,7 +262,7 @@ self.addEventListener("push", (event) => {
   const hostName = typeof payload.hostName === "string" && payload.hostName.trim() ? payload.hostName.trim() : "";
   const heading = hostName && !title.includes(hostName) ? `${hostName} · ${title}` : title;
   const agentId = typeof payload.agentId === "string" && payload.agentId ? payload.agentId : null;
-  const petId = typeof payload.petId === "string" && payload.petId ? payload.petId : null;
+  const companionId = typeof payload.companionId === "string" && payload.companionId ? payload.companionId : null;
   const scheduleId = typeof payload.scheduleId === "string" && payload.scheduleId ? payload.scheduleId : null;
   const notificationId =
     typeof payload.notificationId === "string" && payload.notificationId ? payload.notificationId : null;
@@ -270,8 +270,8 @@ self.addEventListener("push", (event) => {
   // Canonical tag matching use-notifications.ts & push-gateway.ts so foreground SSE and Web Push coalesce cleanly.
   const tag = agentId
     ? `ramulus:${agentId}`
-    : petId
-      ? `ramulus:pet:${petId}`
+    : companionId
+      ? `ramulus:companion:${companionId}`
       : scheduleId
         ? `ramulus:plan:${scheduleId}`
         : `ramulus:${payload.kind || "event"}`;
@@ -297,7 +297,7 @@ self.addEventListener("push", (event) => {
           kind: payload.kind || "turn_done",
           hostId: payload.hostId || null,
           agentId,
-          petId,
+          companionId,
           scheduleId,
           notificationId,
           url: deepLink || (typeof payload.url === "string" ? payload.url : "/"),
@@ -320,8 +320,8 @@ self.addEventListener("notificationclick", (event) => {
       if (typeof data.agentId === "string" && data.agentId && !u.searchParams.has("agent")) {
         u.searchParams.set("agent", data.agentId);
       }
-      if (typeof data.petId === "string" && data.petId && !u.searchParams.has("pet")) {
-        u.searchParams.set("pet", data.petId);
+      if (typeof data.companionId === "string" && data.companionId && !u.searchParams.has("companion")) {
+        u.searchParams.set("companion", data.companionId);
       }
       return u.toString();
     } catch {

@@ -16,7 +16,7 @@ import {
   type AttentionKind,
   type BrowserSession,
   type ComputerSession,
-  createDefaultHostPetDefaults,
+  createDefaultHostCompanionDefaults,
   DEFAULT_COMPUTER_SETTINGS,
   DEFAULT_LIBRARY_SETTINGS,
   degradeRamulusMarkup,
@@ -49,6 +49,7 @@ import { Executors } from "./application/agents/executors.ts";
 import { OrchestrationService } from "./application/agents/orchestration.ts";
 import { AgentRuntime, type RuntimeOptions } from "./application/agents/runtime.ts";
 import { SlashCommandCatalogService } from "./application/agents/slash-commands.ts";
+import { type CompanionHostService, createCompanionHostModule } from "./application/companion/index.ts";
 import { ContinuityService } from "./application/continuity.ts";
 import { DataPortabilityService } from "./application/data-portability.ts";
 import { ConversationSearchIndexer } from "./application/history/indexer.ts";
@@ -66,7 +67,6 @@ import { LibraryPluginService } from "./application/library/plugins.ts";
 import { SkillStoreService } from "./application/library/skill-store.ts";
 import { SkillsSourceService } from "./application/library/skills-source.ts";
 import { NotificationService, type RecordNotificationInput } from "./application/notifications.ts";
-import { createPetHostModule, type PetHostService } from "./application/pet/index.ts";
 import type { WorkspaceDirectory } from "./application/ports.ts";
 import { Scheduler, type SchedulerOptions } from "./application/scheduling/scheduler.ts";
 import { UsageAnalyticsService } from "./application/usage.ts";
@@ -164,8 +164,8 @@ export interface HostInstance {
   health: HostHealthRegistry;
   hostId: string;
   hostName: string;
-  petsDir: string;
-  pet: PetHostService;
+  companionsDir: string;
+  companion: CompanionHostService;
   cliShimDir: string;
   cliVersion: string;
   cliInstallOptions(): CliInstallServiceOptions;
@@ -875,7 +875,7 @@ export function createHost(rawConfig: HostConfig, options: HostOptions): HostIns
       const cloudKind: "approval_needed" | "question" | "turn_done" =
         saved.kind === "agent.approval"
           ? "approval_needed"
-          : saved.kind === "agent.question" || (saved.kind === "pet.message" && opts?.hasChoices)
+          : saved.kind === "agent.question" || (saved.kind === "companion.message" && opts?.hasChoices)
             ? "question"
             : "turn_done";
       const redacted = buildRedactedNotificationCopy(saved.kind, { hasChoices: opts?.hasChoices });
@@ -885,7 +885,7 @@ export function createHost(rawConfig: HostConfig, options: HostOptions): HostIns
           title: redacted.title,
           body: redacted.body,
           agentId: saved.agentId,
-          petId: saved.petId,
+          companionId: saved.companionId,
           scheduleId: saved.scheduleId,
           notificationId: saved.id,
           deepLink: saved.deepLink,
@@ -1091,7 +1091,7 @@ export function createHost(rawConfig: HostConfig, options: HostOptions): HostIns
       }, 30_000);
   linkedFileWatcher?.unref?.();
 
-  const petsDir = config.petsDir;
+  const companionsDir = config.companionsDir;
   const usage = new UsageAnalyticsService({
     db,
     repo,
@@ -1127,7 +1127,7 @@ export function createHost(rawConfig: HostConfig, options: HostOptions): HostIns
     scheduleWorkspaceId: (id) => schedulerRef?.schedule(id)?.workspaceId ?? null,
     ...(options.runtime?.now ? { now: options.runtime.now } : {}),
   });
-  const pet = createPetHostModule({
+  const companion = createCompanionHostModule({
     repo,
     executors,
     agentAccess,
@@ -1138,7 +1138,7 @@ export function createHost(rawConfig: HostConfig, options: HostOptions): HostIns
     hostName: config.hostName,
     dataEpoch: identity.identity.dataEpoch,
     dataDir: config.dataDir,
-    petsDir,
+    companionsDir,
     vault,
     push,
     mcpOAuth,
@@ -1162,7 +1162,8 @@ export function createHost(rawConfig: HostConfig, options: HostOptions): HostIns
         .list()
         .filter((e) => e.readiness.status === "ready" || e.readiness.status === "partial")
         .map((e) => ({ workspaceId: null, executor: e.id, mode: "enable" as const })),
-    bindToPet: (entryId, petId, target) => pet.market.bindLibraryEntry(entryId, petId, target),
+    bindToCompanion: (entryId, companionId, target) =>
+      companion.registry.bindLibraryEntry(entryId, companionId, target),
     ...(options.runtime?.now ? { now: options.runtime.now } : {}),
   });
   mcpOAuth.onAuthUpdate((ev) => {
@@ -1405,13 +1406,14 @@ export function createHost(rawConfig: HostConfig, options: HostOptions): HostIns
         const directory = resolveWorkspaceDirectory(ws.path);
         return directory.status === "available" && directory.path === ws.path;
       },
-      canDispatchPet: (id, _petId) => {
+      canDispatchCompanion: (id, _companionId) => {
         if (id === "local-operator") return true;
         if (id.startsWith("browser:")) return auth.checkSessionHash(id.slice("browser:".length));
         const grant = devices.liveGrant(id);
         return Boolean(grant && grant.capabilities.includes("operate"));
       },
-      onPetTriggerFire: (petId, triggerId, scheduledAt) => pet.onScheduleTriggerFire?.(petId, triggerId, scheduledAt),
+      onCompanionTriggerFire: (companionId, triggerId, scheduledAt) =>
+        companion.onScheduleTriggerFire?.(companionId, triggerId, scheduledAt),
       ...options.scheduling,
     },
   );
@@ -1486,14 +1488,14 @@ export function createHost(rawConfig: HostConfig, options: HostOptions): HostIns
   });
   browser.attachComputer(computer);
   computer.attachMediaBroker(mediaBroker);
-  agentAccess.setPetLifecycleHooks({
-    onPetTurnInactive: (petId) => {
-      const actorId = `pet:${petId}`;
+  agentAccess.setCompanionLifecycleHooks({
+    onCompanionTurnInactive: (companionId) => {
+      const actorId = `companion:${companionId}`;
       computer.releaseAgentLeases(actorId);
       browser.releaseAgentLeases(actorId);
     },
-    onPetSessionsDrained: (petId) => {
-      const actorId = `pet:${petId}`;
+    onCompanionSessionsDrained: (companionId) => {
+      const actorId = `companion:${companionId}`;
       computer.releaseAgentLeases(actorId);
       browser.releaseAgentLeases(actorId);
       void browser.closeByAgent(actorId, { taskOnly: true }).catch(() => {});
@@ -1508,7 +1510,7 @@ export function createHost(rawConfig: HostConfig, options: HostOptions): HostIns
     hostName: config.hostName,
     dataDir: config.dataDir,
     isAgentActive: (agentId) => runtime.isActive(agentId),
-    getPetSlotUsage: () => pet.dispatcher.getCapacityCounts(),
+    getCompanionSlotUsage: () => companion.dispatcher.getCapacityCounts(),
     getComputerTags: () => {
       const tags = [...computer.capacityTags()];
       const br = browser.cachedReadiness();
@@ -1526,18 +1528,18 @@ export function createHost(rawConfig: HostConfig, options: HostOptions): HostIns
     onRemoteReportEvent: (peerHostId, report) => {
       orchestrationRef?.onRemoteReport(peerHostId, report);
     },
-    onRemotePetDelegationEvent: (peerHostId, delegation) => {
-      health.runIsolatedAsync("pet", "remote_delegation_event", () =>
-        pet.onRemotePetDelegationEvent(peerHostId, delegation),
+    onRemoteCompanionDelegationEvent: (peerHostId, delegation) => {
+      health.runIsolatedAsync("companion", "remote_delegation_event", () =>
+        companion.onRemoteCompanionDelegationEvent(peerHostId, delegation),
       );
     },
-    onRemotePetCatalogChanged: (peerHostId) => {
-      pet.onPeerOnline(peerHostId);
+    onRemoteCompanionCatalogChanged: (peerHostId) => {
+      companion.onPeerOnline(peerHostId);
     },
     ...(options.peerRouteFetch ? { routeFetch: options.peerRouteFetch } : {}),
     ...(options.runtime?.now ? { now: options.runtime.now } : {}),
   });
-  pet.attachStage23Services({
+  companion.attachStage23Services({
     hostName: config.hostName,
     vault,
     scheduler,
@@ -1872,7 +1874,7 @@ export function createHost(rawConfig: HostConfig, options: HostOptions): HostIns
   runtime.attachScheduling(scheduler);
 
   const recordedFailedRuns = new Set<string>();
-  const recordedPetMessages = new Set<string>();
+  const recordedCompanionMessages = new Set<string>();
   const recordedGateAssignments = new Set<string>();
   const recordedCrossQuestions = new Set<string>();
   const unsubscribeNotificationFeed = repo.subscribe((ev) => {
@@ -1962,28 +1964,28 @@ export function createHost(rawConfig: HostConfig, options: HostOptions): HostIns
       }
       return;
     }
-    if (ev.type === "pet.message.upserted") {
+    if (ev.type === "companion.message.upserted") {
       const msg = ev.message;
-      if (msg.role === "pet" && !recordedPetMessages.has(msg.messageId)) {
-        recordedPetMessages.add(msg.messageId);
-        if (recordedPetMessages.size > 500) {
-          const first = recordedPetMessages.values().next().value;
-          if (first) recordedPetMessages.delete(first);
+      if (msg.role === "companion" && !recordedCompanionMessages.has(msg.messageId)) {
+        recordedCompanionMessages.add(msg.messageId);
+        if (recordedCompanionMessages.size > 500) {
+          const first = recordedCompanionMessages.values().next().value;
+          if (first) recordedCompanionMessages.delete(first);
         }
-        // Honor Pet's own silent_inbox / urgent-only pace before surfacing to the unified notification pipeline.
-        if (!pet.triggers.shouldNotifyMessage(msg)) return;
-        const petRecord = repo.pet(msg.petId);
-        const petName = petRecord?.persona.name?.trim() || "Ramulus Pet";
+        // Honor Companion's own silent_inbox / urgent-only pace before surfacing to the unified notification pipeline.
+        if (!companion.triggers.shouldNotifyMessage(msg)) return;
+        const companionRecord = repo.companion(msg.companionId);
+        const companionName = companionRecord?.persona.name?.trim() || "Ramulus Companion";
         const snippet = degradeRamulusMarkup(msg.text, "preview").slice(0, 220);
         publishNotification(
           {
-            kind: "pet.message",
+            kind: "companion.message",
             priority: msg.urgency === "urgent" ? "urgent" : "normal",
-            title: petName,
+            title: companionName,
             body: snippet,
-            petId: msg.petId,
-            deepLink: `ramulus://pet/${encodeURIComponent(hostId)}/${encodeURIComponent(msg.petId)}`,
-            groupKey: `pet.message:${msg.petId}:${msg.messageId}`,
+            companionId: msg.companionId,
+            deepLink: `ramulus://companion/${encodeURIComponent(hostId)}/${encodeURIComponent(msg.companionId)}`,
+            groupKey: `companion.message:${msg.companionId}:${msg.messageId}`,
           },
           { hasChoices: msg.choices.length > 0 },
         );
@@ -2020,9 +2022,9 @@ export function createHost(rawConfig: HostConfig, options: HostOptions): HostIns
   });
 
   ensurePersonal(repo, config, hostId);
-  health.runIsolated("startup", "pet_bootstrap", () => pet.bootstrapPrimaryPet());
-  health.runIsolated("startup", "pet_recover", () => pet.recover());
-  health.runIsolated("startup", "pet_stage3", () => pet.startStage3());
+  health.runIsolated("startup", "companion_bootstrap", () => companion.bootstrapPrimaryCompanion());
+  health.runIsolated("startup", "companion_recover", () => companion.recover());
+  health.runIsolated("startup", "companion_stage3", () => companion.startStage3());
   health.runIsolated("startup", "knowledge_start", () => knowledge.start());
   health.runIsolated("startup", "data_portability_scheduler", () => dataPortability.startScheduler());
   health.runIsolated("startup", "runtime_recover", () => runtime.recover());
@@ -2336,8 +2338,8 @@ export function createHost(rawConfig: HostConfig, options: HostOptions): HostIns
     health,
     hostId,
     hostName: config.hostName,
-    petsDir,
-    pet,
+    companionsDir,
+    companion,
     cliShimDir,
     cliVersion: HOST_VERSION,
     cliInstallOptions,
@@ -2487,25 +2489,25 @@ export function createHost(rawConfig: HostConfig, options: HostOptions): HostIns
               () => repo.executorBindings(),
               () => [],
             );
-        const petSlice = onlyDeferred
+        const companionSlice = onlyDeferred
           ? {
-              petDefaults: health.safeSlice(
-                "pet",
-                () => repo.petDefaults() ?? createDefaultHostPetDefaults(hostId, 0),
-                () => createDefaultHostPetDefaults(hostId, 0),
+              companionDefaults: health.safeSlice(
+                "companion",
+                () => repo.companionDefaults() ?? createDefaultHostCompanionDefaults(hostId, 0),
+                () => createDefaultHostCompanionDefaults(hostId, 0),
               ),
-              pets: [],
-              primaryPetId: null,
-              petPermissions: [],
+              companions: [],
+              primaryCompanionId: null,
+              companionPermissions: [],
             }
           : health.safeSlice(
-              "pet",
-              () => pet.snapshotData(),
+              "companion",
+              () => companion.snapshotData(),
               () => ({
-                petDefaults: createDefaultHostPetDefaults(hostId, 0),
-                pets: [],
-                primaryPetId: null,
-                petPermissions: [],
+                companionDefaults: createDefaultHostCompanionDefaults(hostId, 0),
+                companions: [],
+                primaryCompanionId: null,
+                companionPermissions: [],
               }),
             );
         return {
@@ -2543,7 +2545,7 @@ export function createHost(rawConfig: HostConfig, options: HostOptions): HostIns
                 () => scheduler.recentRuns(),
                 () => [],
               ),
-          ...petSlice,
+          ...companionSlice,
           assignments,
           reportProjection,
           reports,
@@ -2710,9 +2712,9 @@ export function createHost(rawConfig: HostConfig, options: HostOptions): HostIns
       }
       const pendingAgents = safeNum("pending_agents", () => countPendingAgents(db));
       const activeAgentIds = new Set(activeList.map((a) => a.id));
-      const petBusy = safeNum("pet_capacity", () => {
-        const petCounts = pet.dispatcher.getCapacityCounts();
-        return petCounts.active + petCounts.queued;
+      const companionBusy = safeNum("companion_capacity", () => {
+        const companionCounts = companion.dispatcher.getCapacityCounts();
+        return companionCounts.active + companionCounts.queued;
       });
       const liveRuns = safeNum(
         "live_runs",
@@ -2744,7 +2746,7 @@ export function createHost(rawConfig: HostConfig, options: HostOptions): HostIns
             )
             .get()?.n ?? 0,
       );
-      const busyJobs = petBusy + liveRuns + liveComputerSessions + liveTerminals + liveBrowserSessions;
+      const busyJobs = companionBusy + liveRuns + liveComputerSessions + liveTerminals + liveBrowserSessions;
       return {
         activeAgents: activeList.length,
         pendingAgents,
@@ -2805,7 +2807,7 @@ export function createHost(rawConfig: HostConfig, options: HostOptions): HostIns
         ...mediaShutdown,
         ...(await Promise.allSettled([
           voice.close(),
-          pet.close(),
+          companion.close(),
           authService.close(),
           terminals.closeAll(),
           runtime.closeAll(),

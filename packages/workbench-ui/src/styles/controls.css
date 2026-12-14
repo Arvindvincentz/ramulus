@@ -65,12 +65,13 @@
   opacity: 1;
 }
 
-:where(.btn, .ibtn, .send-alt, .pet-quiet-btn) .i[data-ic="bolt"] {
+:where(.btn, .ibtn, .send-alt, .companion-quiet-btn) .i[data-ic="bolt"] {
   --ic-wash: 0.18;
 }
 
 @media (hover: hover) and (pointer: fine) {
-  :where(.btn, .ibtn, .send-alt, .pet-quiet-btn):not(:disabled):not([aria-disabled="true"]):hover .i[data-ic="bolt"] {
+  :where(.btn, .ibtn, .send-alt, .companion-quiet-btn):not(:disabled):not([aria-disabled="true"]):hover
+    .i[data-ic="bolt"] {
     --ic-wash: 0.3;
   }
 }

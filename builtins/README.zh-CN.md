@@ -6,7 +6,7 @@
 
 ```text
 builtins/
-├── skills/                         # 15 个自包含内置 Skill（12 个通用 `ramulus-env` Skill + 3 个角色隔离的 `ramulus-pet-*` Skill）
+├── skills/                         # 15 个自包含内置 Skill（12 个通用 `ramulus-env` Skill + 3 个角色隔离的 `ramulus-companion-*` Skill）
 ├── profiles/                       # 5 个可独立复用的内置角色 Profile（PROFILE.md，与全部 5 种 RoleArchetype 一一对应，覆盖日常与工程任务）
 ├── suites/                         # 7 个通用协作范式内置编排 Suite（SUITE.md + orchestration.yaml + 引用优先 `requiresProfiles`/`requiresSkills` + 可选本地覆盖/模板）
 ├── topics/                         # 9 个离线 L3 CLI 帮助主题（`ramulus help <topic>`）
@@ -94,17 +94,17 @@ Ramulus 将 Agent 能力组织为三层可组合包，并配合 Host 级路由�
 - `ramulus-workspace-ops`（`workspace-ops`）：工作区文件与变更查看、目录派发以及带 SSE 等待的 Host 托管终端
 - `ramulus-worktree`（`worktree`）：Worktree 拓扑发现、无副作用冲突预览与原子创建/合并/对账
 
-### 3 个角色隔离的 Pet Skill
+### 3 个角色隔离的 Companion Skill
 
-不会暴露给非 Pet 会话，仅按当前激活的 `PetTurnRole` 精确挂载：
+不会暴露给非 Companion 会话，仅按当前激活的 `CompanionTurnRole` 精确挂载：
 
-- `ramulus-pet-main`（`pet`）：双平面发布、进度与里程碑汇报、后台工作器、跨 Pet 委派与记忆门控
-- `ramulus-pet-worker`（`pet`）：异步工作器执行与 `scratch/<task>/<worker>/` 写入隔离
-- `ramulus-pet-delegate`（`pet`）：隔离的跨 Pet 委派执行与结构化委派回报
+- `ramulus-companion-main`（`companion`）：双平面发布、进度与里程碑汇报、后台工作器、跨 Companion 委派与记忆门控
+- `ramulus-companion-worker`（`companion`）：异步工作器执行与 `scratch/<task>/<worker>/` 写入隔离
+- `ramulus-companion-delegate`（`companion`）：隔离的跨 Companion 委派执行与结构化委派回报
 
 ## 新增 Ramulus 能力（两步贡献契约）
 
-所有通用内置 Skill（`builtins/skills/ramulus-*`，不含 Pet 轮次私有的 `ramulus-pet-{main,worker,delegate}`）均会自动折叠进常驻、零安装的 **`ramulus-env` 系统 Skill 路由器**，以恒定 `O(1)` 提示词开销暂存于 Host 私有会话目录，覆盖全部 19 个内置执行器（+ 自定义 ACP），且绝不修改用户主目录或仓库。
+所有通用内置 Skill（`builtins/skills/ramulus-*`，不含 Companion 轮次私有的 `ramulus-companion-{main,worker,delegate}`）均会自动折叠进常驻、零安装的 **`ramulus-env` 系统 Skill 路由器**，以恒定 `O(1)` 提示词开销暂存于 Host 私有会话目录，覆盖全部 19 个内置执行器（+ 自定义 ACP），且绝不修改用户主目录或仓库。
 
 向 Agent 开放新的 Ramulus 能力或工作流只需两步：
 

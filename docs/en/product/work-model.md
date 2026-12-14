@@ -15,7 +15,7 @@ Project
 | Entity | Key fields | Meaning |
 | --- | --- | --- |
 | **Host** | `id, name, kind: local\|remote, status: online\|offline` | A machine running the Ramulus Host. The local Host is implicit; adding a remote Host is explicit. |
-| **Project** | `id, name, personal?, repo?` | Groups Workspaces. May be empty. A default personal Project holds the personal space (`role: home`) and the Pet's Workspace (`role: pet`). |
+| **Project** | `id, name, personal?, repo?` | Groups Workspaces. May be empty. A default personal Project holds the personal space (`role: home`) and the Companion's Workspace (`role: companion`). |
 | **Workspace** | `id, name, path, host, branch?, primary?, worktree?, role?, unavailable?` | One real directory on one Host. The name is not the branch; the branch is checkout metadata. |
 | **Agent** | `id, ws, title, exec, model, effort, profile?, parent?, kids, forkOf?, state, attention?, archived?` | A continuing conversation in one Workspace, run by an executor (`exec`): an external Agent or the built-in `ramulus`. |
 | **Conversation** | one transcript per Agent | For an external Agent the native session holds the history. |

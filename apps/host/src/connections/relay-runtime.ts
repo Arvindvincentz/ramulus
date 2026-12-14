@@ -1,4 +1,4 @@
-import { HostRoute, PetRoutes } from "@ramulus/core";
+import { CompanionRoutes, HostRoute } from "@ramulus/core";
 import {
   isRelayToken,
   RELAY_INFO_PATH,
@@ -121,7 +121,7 @@ export async function startConfiguredRelay(
     hostPublicKey: route.hostPublicKey,
     ...(discoveredWebAppUrl ? { webAppUrl: discoveredWebAppUrl } : {}),
   });
-  const listHooks = () => host.pet.listPublicHooks?.() ?? [];
+  const listHooks = () => host.companion.listPublicHooks?.() ?? [];
   let lastNotifiedConnected: boolean | null = null;
   let lastNotifiedEdge: string | null = null;
   const direct = createDirectSessions(host, privateKey, fetch);
@@ -174,7 +174,7 @@ export async function startConfiguredRelay(
       headers.set("x-ramulus-relay-delivery-id", payload.deliveryId);
       headers.set("x-ramulus-relay-received-at", String(payload.receivedAt));
       headers.set("x-ramulus-relay-delayed", payload.delayedDelivery ? "1" : "0");
-      const url = `http://127.0.0.1${PetRoutes.petPublicWebhookIngress(payload.publicHookId)}`;
+      const url = `http://127.0.0.1${CompanionRoutes.companionPublicWebhookIngress(payload.publicHookId)}`;
       const req = markInternalRelayWebhookRequest(
         new Request(url, {
           method: payload.method || "POST",
@@ -196,7 +196,11 @@ export async function startConfiguredRelay(
   });
   connector.syncPublicHooks(listHooks());
   const unsub = host.repo.subscribe((ev) => {
-    if (ev.type === "pet.trigger.upserted" || ev.type === "pet.removed" || ev.type === "pet.defaults.updated") {
+    if (
+      ev.type === "companion.trigger.upserted" ||
+      ev.type === "companion.removed" ||
+      ev.type === "companion.defaults.updated"
+    ) {
       connector.syncPublicHooks(listHooks());
     }
   });

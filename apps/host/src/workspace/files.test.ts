@@ -708,9 +708,9 @@ describe("HTTP Range 206, thumbnails, and signed media streaming", () => {
     expect(attDownload.headers.get("content-disposition")).toContain('attachment; filename="clip.mp4"');
     expect(await attDownload.text()).toBe("0123456789abcdefghij");
 
-    // 4b. Browser cookie session accepts multipart Pet avatar uploads (no false 400 "Request must be JSON")
-    // and Pet artifact endpoint supports HEAD, Range 206, 416, and ?download=1 filename streaming.
-    const primaryPetId = host.snapshot().primaryPetId!;
+    // 4b. Browser cookie session accepts multipart Companion avatar uploads (no false 400 "Request must be JSON")
+    // and Companion artifact endpoint supports HEAD, Range 206, 416, and ?download=1 filename streaming.
+    const primaryCompanionId = host.snapshot().primaryCompanionId!;
     const pairCodeRes = await fetch(`${baseUrl}${Routes.pairCodes}`, { method: "POST", headers: hostOp });
     expect(pairCodeRes.status).toBe(200);
     const { code: pairCode } = (await pairCodeRes.json()) as { code: string };
@@ -726,39 +726,39 @@ describe("HTTP Range 206, thumbnails, and signed media streaming", () => {
     const avatarForm = new FormData();
     avatarForm.append("meta", JSON.stringify({ kind: "still", label: "Cookie Avatar" }));
     avatarForm.append("slot:idle", new Blob([new Uint8Array(largePng)], { type: "image/png" }), "idle.png");
-    const avatarUploadRes = await fetch(`${baseUrl}/api/pets/${encodeURIComponent(primaryPetId)}/avatar`, {
+    const avatarUploadRes = await fetch(`${baseUrl}/api/companions/${encodeURIComponent(primaryCompanionId)}/avatar`, {
       method: "POST",
       headers: { cookie: sessionCookie, origin: baseUrl, "sec-fetch-site": "same-origin" },
       body: avatarForm,
     });
     expect(avatarUploadRes.status).toBe(201);
 
-    const petInfo = host.pet.getPet(primaryPetId)!;
+    const companionInfo = host.companion.getCompanion(primaryCompanionId)!;
     const pdfArtifactBytes = Buffer.from("%PDF-1.7\n0123456789");
-    mkdirSync(join(petInfo.workspacePath, "outputs"), { recursive: true });
-    writeFileSync(join(petInfo.workspacePath, "outputs", "sample.pdf"), pdfArtifactBytes);
-    const issuedPet = host.agentAccess.issuePetToken({
-      petId: primaryPetId,
-      turnId: "pturn_range_test",
+    mkdirSync(join(companionInfo.workspacePath, "outputs"), { recursive: true });
+    writeFileSync(join(companionInfo.workspacePath, "outputs", "sample.pdf"), pdfArtifactBytes);
+    const issuedCompanion = host.agentAccess.issueCompanionToken({
+      companionId: primaryCompanionId,
+      turnId: "cturn_range_test",
       role: "main",
       grantCap: "standard",
     });
-    host.pet.publication.publish(
+    host.companion.publication.publish(
       {
-        type: "pet.publish",
-        commandId: "cmd_pet_art_range",
-        petId: primaryPetId,
-        turnId: "pturn_range_test",
-        opId: "op_pet_art_range",
+        type: "companion.publish",
+        commandId: "cmd_companion_art_range",
+        companionId: primaryCompanionId,
+        turnId: "cturn_range_test",
+        opId: "op_companion_art_range",
         intent: "answer",
         text: "PDF report attached",
         artifacts: [{ path: "outputs/sample.pdf", name: "报告 sample.pdf", mime: "application/pdf" }],
         urgency: "normal",
       },
-      issuedPet.principal,
+      issuedCompanion.principal,
     );
-    const petArtifact = host.repo.petArtifacts(primaryPetId)[0]!;
-    const artUrl = `${baseUrl}/api/pets/${encodeURIComponent(primaryPetId)}/artifacts/${encodeURIComponent(petArtifact.artifactId)}`;
+    const companionArtifact = host.repo.companionArtifacts(primaryCompanionId)[0]!;
+    const artUrl = `${baseUrl}/api/companions/${encodeURIComponent(primaryCompanionId)}/artifacts/${encodeURIComponent(companionArtifact.artifactId)}`;
     const artHead = await fetch(artUrl, { method: "HEAD", headers: opHeaders });
     expect(artHead.status).toBe(200);
     expect(artHead.headers.get("accept-ranges")).toBe("bytes");

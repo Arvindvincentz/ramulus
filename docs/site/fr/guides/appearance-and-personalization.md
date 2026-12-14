@@ -46,4 +46,4 @@ pnpm ramulus history export <session-key-or-agent-id> --format markdown --out su
 
 ## Sauvegardes chiffrées (`.ramulus-backup`)
 
-Protégez l'état de votre Host, vos préférences, votre Library et la mémoire de votre Pet à l'aide de snapshots `.ramulus-backup` chiffrés en **AES-256-GCM** — planifiés localement ou synchronisés vers n'importe quel serveur **WebDAV** dans **Paramètres › Système et données**.
+Protégez l'état de votre Host, vos préférences, votre Library et la mémoire de votre Companion à l'aide de snapshots `.ramulus-backup` chiffrés en **AES-256-GCM** — planifiés localement ou synchronisés vers n'importe quel serveur **WebDAV** dans **Paramètres › Système et données**.

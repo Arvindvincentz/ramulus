@@ -26,7 +26,7 @@ Chaque requête parvenant au Host est authentifiée sous l'un des cinq acteurs e
 - **`browser`** : session Web/H5 appairée avec élévation ponctuelle pour les opérations privilégiées.
 - **`device`** : client Desktop, Mobile ou CLI distant appairé détenant un `DeviceGrant` à portée limitée (liste blanche de Workspaces + indicateurs de capacités explicites).
 - **`agent`** : jeton `Ramulus-Agent` lié à une session dont les droits en direct découlent directement de l'enregistrement de l'Agent (`permissionMode`, `allowedPeerHostIds` et `scopeFence` optionnel).
-- **`pet_turn`** : principal d'exécution dédié à faible niveau de confiance pour Pet, avec isolation des contenus non fiables.
+- **`companion_turn`** : principal d'exécution dédié à faible niveau de confiance pour Companion, avec isolation des contenus non fiables.
 
 Les Skills fournissent des directives et **n'accordent aucune autorisation**. Quoi qu'un LLM demande au CLI d'exécuter, le Host fait respecter des lignes rouges infranchissables :
 

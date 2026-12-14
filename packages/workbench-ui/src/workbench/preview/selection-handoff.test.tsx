@@ -1,6 +1,6 @@
 import { EditorSelection, EditorState } from "@codemirror/state";
 import { createHostStore } from "@ramulus/client";
-import { hostFsLocation, petFsWorkspaceId } from "@ramulus/core";
+import { companionFsWorkspaceId, hostFsLocation } from "@ramulus/core";
 import { createI18n } from "@ramulus/i18n";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -499,7 +499,7 @@ describe("SelectionHandoffBar, SnippetPopover, Diff & JSON preview UI integratio
     }
   });
 
-  it("routes HostFS and Pet workspace file selections cleanly without losing sourcePath or dumping raw markdown", async () => {
+  it("routes HostFS and Companion workspace file selections cleanly without losing sourcePath or dumping raw markdown", async () => {
     const { host, ui, api, client } = createTestHarness();
     try {
       await connectHost(host);
@@ -538,14 +538,16 @@ describe("SelectionHandoffBar, SnippetPopover, Diff & JSON preview UI integratio
         expect(formatSnippetForPrompt(hostFsMat)).toContain("```");
       }
 
-      // Pet workspace file routes to structured pet-main:<petId> draftMaterials instead of raw draft text
-      const pet = (host.getState().allPets ?? host.getState().pets ?? []).find((p) => p.status !== "archived");
-      if (pet) {
-        const petFsWs = petFsWorkspaceId(pet.petId);
-        const resolvedPet = resolveHandoffTargets(api, petFsWs);
-        expect(resolvedPet.defaultTarget?.kind).toBe("pet");
-        const petSel: FileSelectionPayload = {
-          sourceWorkspaceId: petFsWs,
+      // Companion workspace file routes to structured companion-main:<companionId> draftMaterials instead of raw draft text
+      const companion = (host.getState().allCompanions ?? host.getState().companions ?? []).find(
+        (p) => p.status !== "archived",
+      );
+      if (companion) {
+        const companionFsWs = companionFsWorkspaceId(companion.companionId);
+        const resolvedCompanion = resolveHandoffTargets(api, companionFsWs);
+        expect(resolvedCompanion.defaultTarget?.kind).toBe("companion");
+        const companionSel: FileSelectionPayload = {
+          sourceWorkspaceId: companionFsWs,
           path: "notes/todo.md",
           name: "todo.md",
           fromLine: 3,
@@ -554,13 +556,15 @@ describe("SelectionHandoffBar, SnippetPopover, Diff & JSON preview UI integratio
           charCount: 24,
           origin: "markdown",
         };
-        const petRes = deliverSelectionToTarget(api, petSel, resolvedPet.defaultTarget!, { stayInFile: true });
-        expect(petRes.targetKey).toBe(`pet-main:${pet.petId}`);
-        const petMat = ui.getState().draftMaterials[petRes.targetKey]?.[0];
-        expect(petMat?.kind).toBe("snippet");
-        if (petMat?.kind === "snippet") {
-          expect(petMat.name).toBe("todo.md:3");
-          expect(petMat.sourcePath).toBe("notes/todo.md");
+        const companionRes = deliverSelectionToTarget(api, companionSel, resolvedCompanion.defaultTarget!, {
+          stayInFile: true,
+        });
+        expect(companionRes.targetKey).toBe(`companion-main:${companion.companionId}`);
+        const companionMat = ui.getState().draftMaterials[companionRes.targetKey]?.[0];
+        expect(companionMat?.kind).toBe("snippet");
+        if (companionMat?.kind === "snippet") {
+          expect(companionMat.name).toBe("todo.md:3");
+          expect(companionMat.sourcePath).toBe("notes/todo.md");
         }
       }
     } finally {

@@ -8,7 +8,7 @@ export const NotificationKind = z.enum([
   "agent.question",
   "agent.completed",
   "agent.failed",
-  "pet.message",
+  "companion.message",
   "plan.failed",
   "host.alert",
 ]);
@@ -49,7 +49,7 @@ export const NotificationRecord = z.object({
   hostId: Id,
   workspaceId: Id.nullable().default(null),
   agentId: Id.nullable().default(null),
-  petId: Id.nullable().default(null),
+  companionId: Id.nullable().default(null),
   scheduleId: Id.nullable().default(null),
   runId: Id.nullable().default(null),
   deepLink: boundedTrimmedNullableString(256).default(null),
@@ -70,7 +70,7 @@ export type NotificationListResponse = z.infer<typeof NotificationListResponse>;
 
 export const NotificationReadAllInput = z.object({
   agentId: Id.optional(),
-  petId: Id.optional(),
+  companionId: Id.optional(),
   scheduleId: Id.optional(),
   groupKey: z.string().trim().min(1).max(160).optional(),
   groupPrefix: z.string().trim().min(1).max(160).optional(),
@@ -113,14 +113,14 @@ export function isUnreadNotification(item: Pick<NotificationRecord, "readAt" | "
  */
 export function notificationTagForTarget(target: {
   agentId?: string | null | undefined;
-  petId?: string | null | undefined;
+  companionId?: string | null | undefined;
   scheduleId?: string | null | undefined;
   hostId?: string | null | undefined;
   notificationId?: string | null | undefined;
   groupKey?: string | null | undefined;
 }): string {
   if (target.agentId) return `ramulus:${target.agentId}`;
-  if (target.petId) return `ramulus:pet:${target.petId}`;
+  if (target.companionId) return `ramulus:companion:${target.companionId}`;
   if (target.scheduleId) return `ramulus:plan:${target.scheduleId}`;
   if (target.groupKey) return `ramulus:group:${target.groupKey}`;
   if (target.notificationId) return `ramulus:notif:${target.notificationId}`;
@@ -156,7 +156,7 @@ export function notificationKindToPushEvent(
     case "agent.failed":
     case "plan.failed":
       return "failed";
-    case "pet.message":
+    case "companion.message":
       return opts?.hasChoices ? "needs_answer" : "completed";
     case "host.alert":
       return null;

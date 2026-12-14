@@ -75,7 +75,7 @@ flowchart TB
 | **G8** | Windows / Linux 桌面平权严重滞后 | Windows `apps/host/src/security/vault.ts` 无 DPAPI/Credential Manager 退化为明文 hex `vault.key`；`browser.ts` `lsof` 在 Win 返回空；`shell-env.ts` 在 Win 为空实现；`ramulus_managed` 与多数脚本缺 Win 支持；Linux `node-pty` 缺 prebuild 且隐私提示硬编码 macOS | **P0** | 轨道 B |
 | **G9** | Mobile 仅停留在 Web 壳、缺后台推送与降级 Bug | `apps/mobile` 零 `@capacitor/*` 插件、无 `ios/` 与 `android/` 原生工程；**无 APNs/FCM 后台推送**；无离线发送队列、无语音/分享面板/生物锁；`apps/mobile/src/main.ts` 的 `scanQrCode`/`pickMedia` 占位实现吞掉回退逻辑 | **P1** | 轨道 C |
 | **G10** | 桌面 OS 级随手入口与常驻能力空白 | 无系统托盘/菜单栏常驻、无关闭进托盘、无开机自启、无全局快捷键 Quick Entry 浮窗、无 Composer 一键截屏、无 Desktop `ramulus://` Deep Link 与单实例锁、无 Dock 角标、无文件关联、无诊断日志一键导出；main 进程无条件拒绝麦克风/摄像头权限 | **P1** | 轨道 B |
-| **G11** | Web/H5 与远程端权限断层 + 跨端状态断续 | Web Cookie 遇账户/Auth/Agent 软件全 403；远程 `scope.ts` 未放行 `pet.*`/`project.create`/`schedule.*`/`library.*`/`worktree.*`；打开标签、阅读滚动位置（仅内存）不跨端同步 | **P1** | 轨道 C |
+| **G11** | Web/H5 与远程端权限断层 + 跨端状态断续 | Web Cookie 遇账户/Auth/Agent 软件全 403；远程 `scope.ts` 未放行 `companion.*`/`project.create`/`schedule.*`/`library.*`/`worktree.*`；打开标签、阅读滚动位置（仅内存）不跨端同步 | **P1** | 轨道 C |
 | **G12** | 缺少 OS 级执行沙箱与非 Git 撤销保护 | `packages/engine/src/tools.ts` 的 `run_command` 在宿主机无隔离直跑 shell；非 Git 文件夹无法撤销 AI 文件改动（`changes.ts` 报 `not_git_repo`） | **P1** | 轨道 D |
 | **G13** | 首启与对话体验 | 缺任意消息编辑重发、语音 STT/TTS、富文本复制、对话导出（MD/HTML/PDF），以及 `InlineHtmlCard` 内的实时 GenUI 与 React/JSX 交互预览 | **P1** | 轨道 E |
 | **G14** | 跨对话全文搜索与用量看板空白 | `items` 消息表无 FTS5 索引；`History` 页是禁用占位；`turn_usage` 已落库却无汇总用量看板；无 ChatGPT/Claude 导入与整库备份 | **P1/P2** | 轨道 F |
@@ -155,7 +155,7 @@ flowchart TB
    - 支持「关闭主窗口时保持后台常驻托盘」设置（默认开启，可关闭）与「开机自动启动」（`app.setLoginItemSettings`）。
 2. **全局快捷键 Quick Entry 悬浮窗 (`apps/desktop/src/main/quick-entry.ts`)**：
    - 注册可自定义全局快捷键（默认 macOS `Option+Space`、Windows/Linux `Alt+Space`，冲突时自动提示并允许修改）。
-   - 呼出轻量毛玻璃悬浮输入框（`--radius-dialog`、Tier 4 悬浮材质、置顶且支持跨桌面空间显示），挂载精简版 Composer：支持直接提问、语音输入、一键附带当前屏幕/应用截屏、选择快速模型/Pet/工作区，并支持一键「展开到主窗口继续」。
+   - 呼出轻量毛玻璃悬浮输入框（`--radius-dialog`、Tier 4 悬浮材质、置顶且支持跨桌面空间显示），挂载精简版 Composer：支持直接提问、语音输入、一键附带当前屏幕/应用截屏、选择快速模型/Companion/工作区，并支持一键「展开到主窗口继续」。
 3. **一键截屏与屏幕上下文（"Snap to Composer"）**：
    - 在 Composer 附件菜单及全局快捷键中新增「截取区域」与「截取当前窗口」按钮，Desktop 侧调用 `ramulus-computer` 或 Electron `desktopCapturer` 捕获画面并直接以图片芯片附着到当前输入框。
 4. **Desktop Deep Link、单实例锁、文件关联与 Dock 角标**：
@@ -199,7 +199,7 @@ flowchart TB
 
 #### C3. Web/H5、远程端权限平权与跨端状态连续性
 1. **远程设备作用域精细化补齐 (`apps/host/src/connections/scope.ts`)**：
-   - 新增显式可勾选的授权能力项：`pet`、`plans`、`library`、`projects`、`worktrees`，在生成邀请向导中提供清晰的场景预设（如「我的手机全权控制」「只读监看」「指定项目协作」），消除“自己的手机连自己电脑却不能建项目、配 Pet、改定时任务”的割裂感。
+   - 新增显式可勾选的授权能力项：`companion`、`plans`、`library`、`projects`、`worktrees`，在生成邀请向导中提供清晰的场景预设（如「我的手机全权控制」「只读监看」「指定项目协作」），消除“自己的手机连自己电脑却不能建项目、配 Companion、改定时任务”的割裂感。
 2. **Web/H5 安全提权与多端体验改善**：
    - 为本地 loopback 或经过二次确认（短时效 Step-up Code / 本地确认弹窗）的 Web/H5 会话开放安全的账号、Agent 软件与设备配对管理，在保持防 CSRF / 跨站隔离的前提下消除“浏览器里一半设置点不动”的挫败感。
 3. **跨端状态连续性增强**：
@@ -306,7 +306,7 @@ flowchart TB
 2. **汇总用量与费用看板 (`Settings › Usage`)**：
    - 聚合已落库的 `turn_usage` 数据，按日/周/月、执行器、模型与项目展示 Token 消耗、缓存命中节省与估算费用图表，并支持自定义月度预算提醒阈值。
 3. **彻底清理残留占位页与帮助入口**：
-   - **收敛并移除独立的 `Extensions` 导航页、`.mcpb`/`.dxt` 桌面扩展包与 Connector（连接器）概念**：将常用远程 OAuth MCP（GitHub / Notion / Linear / Slack / Figma / Sentry / Google Drive / Google Calendar 等）统一并入 `Library › Market` / `Library › MCP` 与 `Pet › Market` 管理，保留 `Library › 插件包` 用于导入 Claude Code / Codex / Pi 原生插件包，不再维护重复的顶级 `Extensions` Tab。
+   - **收敛并移除独立的 `Extensions` 导航页、`.mcpb`/`.dxt` 桌面扩展包与 Connector（连接器）概念**：将常用远程 OAuth MCP（GitHub / Notion / Linear / Slack / Figma / Sentry / Google Drive / Google Calendar 等）统一并入 `Library › Market` / `Library › MCP` 管理，保留 `Library › 插件包` 用于导入 Claude Code / Codex / Pi 原生插件包，不再维护重复的顶级 `Extensions` Tab。
    - **清理 `tab.context` 占位**：移除或按实际上下文检查器落地，不留 `LaterPlaceholder`。
    - **应用内帮助与快捷键**：将快捷键表同时绑定 `?`（非输入框焦点时）与 `⌘/`；在头像菜单与设置页补齐「关于与更新日志」「使用指南」「导出诊断反馈」。
 4. **全量清零英文模式硬编码中文**：
@@ -351,7 +351,7 @@ flowchart TB
 | **D2** | **内置运行时包体策略** | **核心直接打进安装包**：将 `bun`、`uv`/`uvx`、`rg`（以及 Windows 便携 `git`）直接随三端安装包内置，保证干净电脑离线开箱即用；`ffmpeg`、按需 Python 依赖与本地语音模型权重走带镜像加速的按需下载。 |
 | **D3** | **内置 `web_search` 默认策略** | **免 Key 默认可用**：内置免 API Key 的默认搜索兜底确保零配置开箱可联网，同时在 `Settings › Accounts` 支持配置 Tavily / Brave / Exa / SearXNG 升级搜索质量。 |
 | **D4** | **本地离线语音识别（STT）策略** | **纯本地优先，不依赖云端 API**：以「系统原生听写 + 内置本地离线 ASR 引擎（`whisper.cpp` / ONNX）」为主，提供多档本地模型选项（极速轻量 / 均衡推荐 / 高精度多语 / 中文优化）与应用内下载/镜像/切换/清理管理。 |
-| **D5** | **`Extensions` 导航项归属** | **已收敛并移除**：删除左侧导航顶级的 `Extensions`（`Plugins`）Tab、`.mcpb`/`.dxt` 桌面扩展包与 Connector 概念；全部 OAuth 与本地 MCP 统一收敛到 `Library › Market` / `Library › MCP` 与 `Pet › Market`，保留 `Library › 插件包` 管理 Claude Code / Codex / Pi 原生插件包。 |
+| **D5** | **`Extensions` 导航项归属** | **已收敛并移除**：删除左侧导航顶级的 `Extensions`（`Plugins`）Tab、`.mcpb`/`.dxt` 桌面扩展包与 Connector 概念；全部 OAuth 与本地 MCP 统一收敛到 `Library › Market` / `Library › MCP`，保留 `Library › 插件包` 管理 Claude Code / Codex / Pi 原生插件包。 |
 | **D6** | **签名、公证与商店推送凭证** | **CI 密钥占位**：本期打通完整的 macOS 签名/公证、Windows Authenticode、iOS/Android 构建与 APNs/FCM 流水线及环境变量密钥占位，未填生产凭证时产出本地可验证未签名包，凭证就绪后一键激活正式发行。 |
 
 ## 待定问题

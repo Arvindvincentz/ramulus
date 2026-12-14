@@ -6,7 +6,7 @@ import { z } from "zod";
 import { Id } from "./model.ts";
 import { boundedNonEmptyString, boundedTrimmedNullableString } from "./text-bounds.ts";
 
-export const RuntimeSessionOwnerKind = z.enum(["user", "agent", "pet", "system"]);
+export const RuntimeSessionOwnerKind = z.enum(["user", "agent", "companion", "system"]);
 export type RuntimeSessionOwnerKind = z.infer<typeof RuntimeSessionOwnerKind>;
 
 export const RuntimeSessionLifecycle = z.enum(["workspace", "task"]);

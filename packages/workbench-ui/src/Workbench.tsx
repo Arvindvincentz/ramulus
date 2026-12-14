@@ -1,6 +1,8 @@
 // <Workbench store platform />: the shared Workbench mounted by Desktop, Mobile and Web/H5.
 import { consumePendingOAuthPkce, createCloudClient, type HostStore, loadStoredCloudSession } from "@ramulus/client";
 import {
+  type CompanionMessageRef,
+  companionPreviewText,
   computeDndUntilPreset,
   isActiveNotification,
   isBlockingAttention,
@@ -9,9 +11,7 @@ import {
   isUrgentNotificationKind,
   isWithinQuietHours,
   type NotificationRecord,
-  type PetMessageRef,
   parseRamulusUri,
-  petPreviewText,
 } from "@ramulus/core";
 import { createLazyI18n, getLocaleMeta, type I18n, resolveLocalePreference } from "@ramulus/i18n/runtime";
 import {
@@ -26,17 +26,20 @@ import {
   useState,
 } from "react";
 import { createRoot } from "react-dom/client";
+import { resolveCompanionFromList, toCompanionRef } from "./companion/companion-ref.ts";
+import { openCompanionViewTab } from "./companion/keys.ts";
+import { findDeepLinkAgent, openCompanionMessageRef } from "./companion/open-ref.ts";
 import { pairCodeFromLocation, reconnectPairedHost } from "./connection-helpers.ts";
+import { companionDestination } from "./destinations/companion.tsx";
 import { computerDestination } from "./destinations/computer/index.tsx";
 import { historyDestination } from "./destinations/history.tsx";
 import { libraryDestination } from "./destinations/library.tsx";
-import { petDestination } from "./destinations/pet.tsx";
 import { plansDestination } from "./destinations/plans.tsx";
 import { specDestination } from "./destinations/spec.tsx";
 import { HostProvider, runCommand, useHostStore, useHostTree } from "./host.tsx";
 import { I18nProvider, useResolvedLocale, useT } from "./i18n.tsx";
 import { purgeGitHubAvatars } from "./model/github-avatar.ts";
-import { findDeepLinkPet, findDeepLinkSchedule, openRamulusUri } from "./model/ramulus-navigation.ts";
+import { findDeepLinkCompanion, findDeepLinkSchedule, openRamulusUri } from "./model/ramulus-navigation.ts";
 import {
   bindLocalHostToCloudOnce,
   broadcastCloudAuthUpdated,
@@ -47,10 +50,6 @@ import { useCloudE2eeSync } from "./model/use-cloud-e2ee-sync.ts";
 import { useAgentNotifications } from "./model/use-notifications.ts";
 import { usePreferencesSync } from "./model/use-prefs-sync.ts";
 import { useResolvedTheme } from "./model/use-resolved-theme.ts";
-import { openPetViewTab } from "./pet/keys.ts";
-import { findDeepLinkAgent, openPetMessageRef } from "./pet/open-ref.ts";
-import { PET_COMING_SOON } from "./pet/PetComingSoon.tsx";
-import { resolvePetFromList, toPetRef } from "./pet/pet-ref.ts";
 import {
   type DesktopNotificationClickPayload,
   type DesktopOpenFilePayload,
@@ -145,7 +144,7 @@ export const preloadSettings = (): Promise<void> => Settings.preload();
 const destinations = {
   workbench: workbenchDest(),
   computer: computerDestination,
-  pet: petDestination,
+  companion: companionDestination,
   history: historyDestination,
   plans: plansDestination,
   spec: specDestination,
@@ -492,7 +491,7 @@ type DeepLinkDetail = {
   invite?: string;
   hostId?: string;
   agentId?: string;
-  petId?: string;
+  companionId?: string;
   scheduleId?: string;
   notificationId?: string;
   cloudAuthCode?: string;
@@ -506,7 +505,7 @@ export function normalizeDeepLink(detail: DeepLinkDetail): DeepLinkDetail {
   if (
     detail.invite ||
     detail.agentId ||
-    detail.petId ||
+    detail.companionId ||
     detail.scheduleId ||
     detail.hostId ||
     detail.pairCode ||
@@ -527,10 +526,10 @@ export function normalizeDeepLink(detail: DeepLinkDetail): DeepLinkDetail {
         agentId: parsed.agentId,
         ...(parsed.hostId ? { hostId: parsed.hostId } : {}),
       };
-    case "pet":
+    case "companion":
       return {
         ...detail,
-        petId: parsed.petId,
+        companionId: parsed.companionId,
         ...(parsed.hostId ? { hostId: parsed.hostId } : {}),
       };
     case "plan":
@@ -543,7 +542,7 @@ export function normalizeDeepLink(detail: DeepLinkDetail): DeepLinkDetail {
         ...detail,
         hostId: parsed.hostId,
         ...(parsed.agentId ? { agentId: parsed.agentId } : {}),
-        ...(parsed.petId ? { petId: parsed.petId } : {}),
+        ...(parsed.companionId ? { companionId: parsed.companionId } : {}),
       };
     default:
       return detail;
@@ -628,10 +627,10 @@ const WorkbenchEffects = memo(function WorkbenchEffects({
   const updateTrayState = platform.desktop?.updateTrayState;
   const trayProjects = useHostTree((s) => (updateTrayState ? s.projects : undefined));
   const setDesktopLocale = platform.desktop?.setLocale;
-  const allPets = useHostTree((s) => s.allPets ?? s.pets);
-  const petPhases = useHostTree((s) => s.petPhases);
-  const petPermissions = useHostTree((s) => s.petPermissions);
-  const petTurns = useHostTree((s) => s.petTurns);
+  const allCompanions = useHostTree((s) => s.allCompanions ?? s.companions);
+  const companionPhases = useHostTree((s) => s.companionPhases);
+  const companionPermissions = useHostTree((s) => s.companionPermissions);
+  const companionTurns = useHostTree((s) => s.companionTurns);
   const notifications = useHostTree((s) => s.notifications);
   const host = useHostTree((s) => s.host);
   const localePref = useUi((s) => s.prefs.locale);
@@ -678,42 +677,44 @@ const WorkbenchEffects = memo(function WorkbenchEffects({
       }
     }
 
-    let petUnreadCount = 0;
-    let petBlockingCount = 0;
-    const attentionPets: Array<{ pet: (typeof allPets)[number]; permCount: number; running: boolean }> = [];
-    const runningPets: Array<(typeof allPets)[number]> = [];
-    for (const p of PET_COMING_SOON ? [] : allPets) {
+    let companionUnreadCount = 0;
+    let companionBlockingCount = 0;
+    const attentionCompanions: Array<{
+      companion: (typeof allCompanions)[number];
+      permCount: number;
+      running: boolean;
+    }> = [];
+    const runningCompanions: Array<(typeof allCompanions)[number]> = [];
+    for (const p of allCompanions) {
       if (p.status === "archived") continue;
       const src = p.hostId ? hostSourceByHostId.get(p.hostId) : undefined;
       const conn = src?.connection ?? connection;
       if (conn !== "live") continue;
-      const permCount = petPermissions?.[p.petId]?.length ?? 0;
-      const hasLivePhase = Boolean(petPhases?.[p.petId]);
-      const hasRunningTurn = (petTurns?.[p.petId] ?? []).some((turn) => turn.status === "running");
-      const petRunning =
+      const permCount = companionPermissions?.[p.companionId]?.length ?? 0;
+      const hasLivePhase = Boolean(companionPhases?.[p.companionId]);
+      const hasRunningTurn = (companionTurns?.[p.companionId] ?? []).some((turn) => turn.status === "running");
+      const companionRunning =
         hasLivePhase || hasRunningTurn || p.nativeSessionState === "starting" || (p.activeWorkerCount ?? 0) > 0;
-      if (petRunning) {
+      if (companionRunning) {
         runningCount += 1;
-        runningPets.push(p);
+        runningCompanions.push(p);
       }
       const unread = p.unreadCount ?? 0;
       const blocking = (p.blockingCount ?? 0) + permCount;
-      petUnreadCount += unread;
-      petBlockingCount += blocking;
+      companionUnreadCount += unread;
+      companionBlockingCount += blocking;
       if (blocking > 0 || unread > 0) {
-        attentionPets.push({ pet: p, permCount, running: petRunning });
+        attentionCompanions.push({ companion: p, permCount, running: companionRunning });
       }
     }
 
-    const activeNotifs: NotificationRecord[] = (notifications ?? []).filter(
-      (n) => isActiveNotification(n) && !(PET_COMING_SOON && n.kind === "pet.message"),
-    );
+    const activeNotifs: NotificationRecord[] = (notifications ?? []).filter((n) => isActiveNotification(n));
     const unreadNotifs = activeNotifs.filter((n) => isUnreadNotification(n));
     const urgentNotifs = unreadNotifs.filter((n) => isUrgentNotificationKind(n.kind) || n.priority === "urgent");
 
-    const attentionCount = Math.max(agentAttentionCount + petBlockingCount, urgentNotifs.length);
+    const attentionCount = Math.max(agentAttentionCount + companionBlockingCount, urgentNotifs.length);
     const unreadCount = Math.max(
-      agentAttentionCount + agentUnreadCount + petUnreadCount + petBlockingCount,
+      agentAttentionCount + agentUnreadCount + companionUnreadCount + companionBlockingCount,
       unreadNotifs.length,
     );
     const badgeCount =
@@ -722,7 +723,7 @@ const WorkbenchEffects = memo(function WorkbenchEffects({
     // Build top actionable items for the Desktop Tray Panel (max 8).
     const trayItems: DesktopTrayItem[] = [];
     const seenAgentIds = new Set<string>();
-    const seenPetIds = new Set<string>();
+    const seenCompanionIds = new Set<string>();
     const projectNames = new Map(trayProjects?.map((project) => [project.id, project.name]));
     const projectContext = (workspaceId: string) => {
       const workspace = workspacesById.get(workspaceId);
@@ -738,8 +739,8 @@ const WorkbenchEffects = memo(function WorkbenchEffects({
           return "failed";
         case "agent.completed":
           return "completed";
-        case "pet.message":
-          return "pet";
+        case "companion.message":
+          return "companion";
         case "plan.failed":
           return "plan";
         case "host.alert":
@@ -756,7 +757,7 @@ const WorkbenchEffects = memo(function WorkbenchEffects({
       const agent = n.agentId ? agentsById.get(n.agentId) : undefined;
       const workspaceId = agent?.workspaceId ?? n.workspaceId;
       if (n.agentId) seenAgentIds.add(n.agentId);
-      if (n.petId) seenPetIds.add(n.petId);
+      if (n.companionId) seenCompanionIds.add(n.companionId);
       trayItems.push({
         id: n.id,
         kind: mapKind(n.kind),
@@ -765,7 +766,7 @@ const WorkbenchEffects = memo(function WorkbenchEffects({
         ...(agent ? { executor: agent.executor } : {}),
         ...(workspaceId ? projectContext(workspaceId) : {}),
         ...(n.agentId ? { agentId: n.agentId } : {}),
-        ...(n.petId ? { petId: n.petId } : {}),
+        ...(n.companionId ? { companionId: n.companionId } : {}),
         ...(n.hostId ? { hostId: n.hostId } : {}),
         ...(n.scheduleId ? { scheduleId: n.scheduleId } : {}),
         ...(n.deepLink ? { deepLink: n.deepLink } : {}),
@@ -774,46 +775,47 @@ const WorkbenchEffects = memo(function WorkbenchEffects({
         unread: true,
       });
     }
-    const sortedAttentionPets = [...attentionPets].sort(
+    const sortedAttentionCompanions = [...attentionCompanions].sort(
       (a, b) =>
-        b.permCount + (b.pet.blockingCount ?? 0) - (a.permCount + (a.pet.blockingCount ?? 0)) ||
-        (b.pet.latestActivityAt ?? b.pet.updatedAt) - (a.pet.latestActivityAt ?? a.pet.updatedAt),
+        b.permCount + (b.companion.blockingCount ?? 0) - (a.permCount + (a.companion.blockingCount ?? 0)) ||
+        (b.companion.latestActivityAt ?? b.companion.updatedAt) -
+          (a.companion.latestActivityAt ?? a.companion.updatedAt),
     );
-    for (const { pet: p, permCount } of sortedAttentionPets) {
+    for (const { companion: p, permCount } of sortedAttentionCompanions) {
       if (trayItems.length >= 8) break;
-      if (seenPetIds.has(p.petId)) continue;
-      seenPetIds.add(p.petId);
-      const firstPermAction = permCount > 0 ? petPermissions?.[p.petId]?.[0]?.action : undefined;
+      if (seenCompanionIds.has(p.companionId)) continue;
+      seenCompanionIds.add(p.companionId);
+      const firstPermAction = permCount > 0 ? companionPermissions?.[p.companionId]?.[0]?.action : undefined;
       trayItems.push({
-        id: `pet-att:${p.petId}`,
-        kind: "pet",
+        id: `companion-att:${p.companionId}`,
+        kind: "companion",
         title: p.name,
         ...(firstPermAction
           ? { subtitle: firstPermAction }
           : p.latestMessage?.text
-            ? { subtitle: petPreviewText(p.latestMessage.text) }
+            ? { subtitle: companionPreviewText(p.latestMessage.text) }
             : {}),
-        petId: p.petId,
+        companionId: p.companionId,
         hostId: p.hostId,
         updatedAt: p.latestActivityAt ?? p.updatedAt,
         unread: true,
       });
     }
-    for (const p of runningPets) {
+    for (const p of runningCompanions) {
       if (trayItems.length >= 8) break;
-      if (seenPetIds.has(p.petId)) continue;
-      seenPetIds.add(p.petId);
-      const liveTool = petPhases?.[p.petId]?.toolTitle;
+      if (seenCompanionIds.has(p.companionId)) continue;
+      seenCompanionIds.add(p.companionId);
+      const liveTool = companionPhases?.[p.companionId]?.toolTitle;
       trayItems.push({
-        id: `pet-run:${p.petId}`,
-        kind: "pet",
+        id: `companion-run:${p.companionId}`,
+        kind: "companion",
         title: p.name,
         ...(liveTool
           ? { subtitle: liveTool }
           : p.latestMessage?.text
-            ? { subtitle: petPreviewText(p.latestMessage.text) }
+            ? { subtitle: companionPreviewText(p.latestMessage.text) }
             : {}),
-        petId: p.petId,
+        companionId: p.companionId,
         hostId: p.hostId,
         updatedAt: p.latestActivityAt ?? p.updatedAt,
         unread: false,
@@ -903,7 +905,7 @@ const WorkbenchEffects = memo(function WorkbenchEffects({
     return { badgeCount, attentionCount, trayState };
   }, [
     agents,
-    allPets,
+    allCompanions,
     connection,
     host?.name,
     hostSources,
@@ -912,9 +914,9 @@ const WorkbenchEffects = memo(function WorkbenchEffects({
     notifPrefs.dndUntil,
     notifPrefs.quietHours,
     notifications,
-    petPermissions,
-    petPhases,
-    petTurns,
+    companionPermissions,
+    companionPhases,
+    companionTurns,
     store,
     trayCustomThemeId,
     trayCustomThemes,
@@ -976,24 +978,24 @@ const WorkbenchEffects = memo(function WorkbenchEffects({
       const matched = findDeepLinkAgent(store, agentId, hostId);
       api.openTab(`agent:${matched?.id ?? agentId}`, { dest: "workbench" });
     },
-    (pet) => {
-      if ("dataEpoch" in pet) {
+    (companion) => {
+      if ("dataEpoch" in companion) {
         ui.getState().set(() => ({
-          selectedPetRef: toPetRef(pet),
-          petView: "talk",
-          dest: "pet",
+          selectedCompanionRef: toCompanionRef(companion),
+          companionView: "talk",
+          dest: "companion",
         }));
-      } else if (pet.petId) {
-        const matched = findDeepLinkPet(store, pet.petId, pet.hostId);
+      } else if (companion.companionId) {
+        const matched = findDeepLinkCompanion(store, companion.companionId, companion.hostId);
         if (matched) {
           ui.getState().set(() => ({
-            selectedPetRef: toPetRef(matched),
-            petView: "talk",
-            dest: "pet",
+            selectedCompanionRef: toCompanionRef(matched),
+            companionView: "talk",
+            dest: "companion",
           }));
         }
       }
-      api.go("pet");
+      api.go("companion");
     },
     (scheduleId) => {
       if (scheduleId) {
@@ -1278,20 +1280,20 @@ function Root({
         }
         return;
       }
-      if (detail.petId !== undefined) {
+      if (detail.companionId !== undefined) {
         autoOnboardAttempted.current = true;
         if (ui.getState().onboarding) api.closeOnboarding(false);
         const st = store.getState();
-        const pets = st.allPets ?? st.pets ?? [];
+        const companions = st.allCompanions ?? st.companions ?? [];
         const matched =
-          (detail.petId ? findDeepLinkPet(store, detail.petId, detail.hostId) : null) ??
-          resolvePetFromList(pets, null, st.primaryPetId);
+          (detail.companionId ? findDeepLinkCompanion(store, detail.companionId, detail.hostId) : null) ??
+          resolveCompanionFromList(companions, null, st.primaryCompanionId);
         if (matched) {
-          ui.getState().set(() => ({ selectedPetRef: toPetRef(matched) }));
-          openPetViewTab(api, "talk", { petId: matched.petId });
-          void platform.notifications?.dismissByTag?.(`ramulus:pet:${matched.petId}`).catch(() => {});
+          ui.getState().set(() => ({ selectedCompanionRef: toCompanionRef(matched) }));
+          openCompanionViewTab(api, "talk", { companionId: matched.companionId });
+          void platform.notifications?.dismissByTag?.(`ramulus:companion:${matched.companionId}`).catch(() => {});
         } else {
-          api.go("pet");
+          api.go("companion");
         }
         return;
       }
@@ -1400,7 +1402,7 @@ function Root({
       if (!payload) return;
       const text = payload.text ?? "";
       const hasImage = Boolean(payload.imageDataUrl?.startsWith("data:image/"));
-      if (!text.trim() && !hasImage && payload.target !== "pet") return;
+      if (!text.trim() && !hasImage && payload.target !== "companion") return;
 
       autoOnboardAttempted.current = true;
       if (ui.getState().onboarding) api.closeOnboarding(false);
@@ -1421,15 +1423,17 @@ function Root({
           }
         : undefined;
 
-      if (payload.target === "pet") {
-        if (PET_COMING_SOON) {
-          api.go("pet");
-          return;
-        }
+      if (payload.target === "companion") {
         const st = store.getState();
-        const primaryPet = resolvePetFromList(st.allPets ?? st.pets ?? [], null, st.primaryPetId);
-        const petTarget = primaryPet ? `pet-main:${primaryPet.petId}` : "pet-main:draft";
-        const currentText = ui.getState().drafts[petTarget] ?? "";
+        const primaryCompanion = resolveCompanionFromList(
+          st.allCompanions ?? st.companions ?? [],
+          null,
+          st.primaryCompanionId,
+        );
+        const companionTarget = primaryCompanion
+          ? `companion-main:${primaryCompanion.companionId}`
+          : "companion-main:draft";
+        const currentText = ui.getState().drafts[companionTarget] ?? "";
         const nextDraftText = !text.trim()
           ? currentText
           : currentText.trim()
@@ -1437,28 +1441,30 @@ function Root({
             : text;
 
         ui.getState().set((s) => {
-          const existing = s.drafts[petTarget] ?? "";
+          const existing = s.drafts[companionTarget] ?? "";
           const nextText = !text.trim() ? existing : existing.trim() ? `${existing.trimEnd()}\n\n${text}` : text;
-          const prevMats = s.draftMaterials[petTarget] ?? [];
+          const prevMats = s.draftMaterials[companionTarget] ?? [];
           return {
-            ...(primaryPet ? { selectedPetRef: toPetRef(primaryPet) } : {}),
-            petView: "talk",
-            petActiveMatterSlug: null,
-            ...(nextText !== existing ? { drafts: { ...s.drafts, [petTarget]: nextText } } : {}),
-            ...(imageMat ? { draftMaterials: { ...s.draftMaterials, [petTarget]: [...prevMats, imageMat] } } : {}),
+            ...(primaryCompanion ? { selectedCompanionRef: toCompanionRef(primaryCompanion) } : {}),
+            companionView: "talk",
+            companionActiveMatterSlug: null,
+            ...(nextText !== existing ? { drafts: { ...s.drafts, [companionTarget]: nextText } } : {}),
+            ...(imageMat
+              ? { draftMaterials: { ...s.draftMaterials, [companionTarget]: [...prevMats, imageMat] } }
+              : {}),
           };
         });
-        if (primaryPet && text.trim()) {
-          void store.savePetDraft?.(primaryPet.petId, {
+        if (primaryCompanion && text.trim()) {
+          void store.saveCompanionDraft?.(primaryCompanion.companionId, {
             text: nextDraftText,
             matterId: null,
             mode: "queue",
           });
         }
-        if (primaryPet) {
-          openPetViewTab(api, "talk", { petId: primaryPet.petId });
+        if (primaryCompanion) {
+          openCompanionViewTab(api, "talk", { companionId: primaryCompanion.companionId });
         } else {
-          api.go("pet");
+          api.go("companion");
         }
         requestAnimationFrame(() => api.focusComposer());
         return;
@@ -1503,9 +1509,9 @@ function Root({
             ...(action.notificationId ? { notificationId: action.notificationId } : {}),
           });
           return;
-        case "open-pet":
+        case "open-companion":
           handleDeepLink({
-            petId: action.petId ?? "",
+            companionId: action.companionId ?? "",
             ...(action.hostId ? { hostId: action.hostId } : {}),
             ...(action.notificationId ? { notificationId: action.notificationId } : {}),
           });
@@ -1548,9 +1554,9 @@ function Root({
     const onNotificationClickEvent = (ev: Event) => {
       handleNotificationClick((ev as CustomEvent<DesktopNotificationClickPayload>).detail);
     };
-    const onOpenPetRef = (ev: Event) => {
-      const ref = (ev as CustomEvent<PetMessageRef | null | undefined>).detail;
-      if (ref) openPetMessageRef(api, ref, store);
+    const onOpenCompanionRef = (ev: Event) => {
+      const ref = (ev as CustomEvent<CompanionMessageRef | null | undefined>).detail;
+      if (ref) openCompanionMessageRef(api, ref, store);
     };
     const onCloudDeviceCode = () => {
       autoOnboardAttempted.current = true;
@@ -1583,7 +1589,7 @@ function Root({
     }
     window.addEventListener("ramulus:deep-link", onDeepLink);
     window.addEventListener("ramulus:notification-click", onNotificationClickEvent);
-    window.addEventListener("ramulus:open-pet-ref", onOpenPetRef);
+    window.addEventListener("ramulus:open-companion-ref", onOpenCompanionRef);
     window.addEventListener("ramulus:cloud-device-code", onCloudDeviceCode);
 
     // Drain cold Web `/auth/callback` & `/device?code=` state saved before React mounted.
@@ -1644,23 +1650,23 @@ function Root({
 
     // Consume PWA shortcuts, the launcher's install link, Web Share Target or cold-start Web Push deep links.
     type WebLaunchIntent = {
-      shortcut?: "new" | "pet" | "attention" | "install";
+      shortcut?: "new" | "companion" | "attention" | "install";
       shareText?: string;
       hostId?: string;
       agentId?: string;
-      petId?: string;
+      companionId?: string;
     };
     const win = window as Window & { __ramulusPendingLaunchIntent?: WebLaunchIntent };
     let unsubLaunchIntent: (() => void) | null = null;
     const tryConsumeLaunchIntent = (): boolean => {
       const intent = win.__ramulusPendingLaunchIntent;
       if (!intent) return true;
-      if (intent.agentId || intent.petId || intent.hostId) {
+      if (intent.agentId || intent.companionId || intent.hostId) {
         delete win.__ramulusPendingLaunchIntent;
         handleDeepLink({
           ...(intent.hostId ? { hostId: intent.hostId } : {}),
           ...(intent.agentId ? { agentId: intent.agentId } : {}),
-          ...(intent.petId ? { petId: intent.petId } : {}),
+          ...(intent.companionId ? { companionId: intent.companionId } : {}),
         });
         return true;
       }
@@ -1687,8 +1693,8 @@ function Root({
         autoOnboardAttempted.current = true;
         if (ui.getState().onboarding) api.closeOnboarding(false);
         api.openSettings("general", "webApp.install");
-      } else if (intent.shortcut === "pet") {
-        api.go("pet");
+      } else if (intent.shortcut === "companion") {
+        api.go("companion");
       } else if (intent.shortcut === "attention") {
         api.go("workbench");
         ui.getState().set(() => ({ wbStatus: "needs" }));
@@ -1712,7 +1718,7 @@ function Root({
       }
       window.removeEventListener("ramulus:deep-link", onDeepLink);
       window.removeEventListener("ramulus:notification-click", onNotificationClickEvent);
-      window.removeEventListener("ramulus:open-pet-ref", onOpenPetRef);
+      window.removeEventListener("ramulus:open-companion-ref", onOpenCompanionRef);
       window.removeEventListener("ramulus:cloud-device-code", onCloudDeviceCode);
       unsubLaunchIntent?.();
       unsubDesktopDeepLink?.();

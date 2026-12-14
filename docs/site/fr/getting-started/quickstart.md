@@ -136,7 +136,7 @@ Dans l’écran de connexion de [ramulus.app](https://ramulus.app), saisissez l�
 Sur votre ordinateur, vérifiez ces réglages au premier démarrage ou plus tard selon vos besoins.
 
 - **Apparence et typographie** — Choisissez le thème clair ou sombre, sélectionnez l'une des six palettes OKLCH (`neutral`, `ramulus`, `paper`, `rose`, `iris`, `slate`) et adoptez un préréglage de lecture (`Balanced`, `Modern Studio`, `Editorial Reading`, `Engineering Dense`, `Large Comfort`).
-- **Rail de destinations et mise en page** — Décidez si le rail de destinations de `54px` reste affiché et quelles destinations (`Workbench`, `Computer`, `History`, `Plans`, `Spec`, `Library`, `Pet`) sont épinglées.
+- **Rail de destinations et mise en page** — Décidez si le rail de destinations de `54px` reste affiché et quelles destinations (`Workbench`, `Computer`, `History`, `Plans`, `Spec`, `Library`, `Companion`) sont épinglées.
 - **Détection des Agents** — Ramulus sonde automatiquement votre `PATH` et les emplacements d'installation standards pour détecter les CLI d'Agents externes pris en charge sans modifier leurs fichiers de configuration.
 - **Autorisations (macOS / Linux)** — Passez en revue, si besoin, les autorisations Enregistrement de l'écran, Accessibilité, Réseau local et Microphone si vous comptez utiliser Ramulus Computer, la dictée vocale ou la découverte LAN.
 

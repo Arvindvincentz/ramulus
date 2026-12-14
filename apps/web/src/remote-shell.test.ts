@@ -190,8 +190,8 @@ describe("Web/H5 zero-install Remote Relay shell", () => {
   it("reads the active saved agent tab ID from Workbench UI state for parallel cold-boot prefetch", () => {
     const key = `ramulus.test.ui.${Date.now()}`;
     const loadConversation = vi.fn(async () => {});
-    const loadPetMessages = vi.fn(async () => {});
-    const preload = () => preloadSavedConversation({ loadConversation, loadPetMessages }, key);
+    const loadCompanionMessages = vi.fn(async () => {});
+    const preload = () => preloadSavedConversation({ loadConversation, loadCompanionMessages }, key);
     preload();
     expect(loadConversation).not.toHaveBeenCalled();
     // The active workspace can be behind another workspace and a legacy group.
@@ -248,16 +248,16 @@ describe("Web/H5 zero-install Remote Relay shell", () => {
     preload();
     expect(loadConversation).toHaveBeenLastCalledWith("a-from-pane-2", { silent: true });
 
-    // Pet destination active tab unwrapping (`dest: "pet"` + `pet@<id>` scoped group)
+    // Companion destination active tab unwrapping (`dest: "companion"` + `companion@<id>` scoped group)
     localStorage.setItem(
       key,
       JSON.stringify({
         state: {
-          dest: "pet",
+          dest: "companion",
           groups: {
-            "pet@pet-01": {
-              focus: "p-pet",
-              root: { kind: "pane", id: "p-pet", tabs: ["pet:pet-01:talk"], act: 0 },
+            "companion@companion-01": {
+              focus: "p-companion",
+              root: { kind: "pane", id: "p-companion", tabs: ["companion:companion-01:talk"], act: 0 },
             },
           },
         },
@@ -265,17 +265,17 @@ describe("Web/H5 zero-install Remote Relay shell", () => {
       }),
     );
     preload();
-    expect(loadPetMessages).toHaveBeenCalledWith("pet-01", { silent: true });
+    expect(loadCompanionMessages).toHaveBeenCalledWith("companion-01", { silent: true });
     localStorage.removeItem(key);
   });
 
-  it("preloads one selected Pet chat and ignores unrelated, empty or malformed saved tabs", () => {
+  it("preloads one selected Companion chat and ignores unrelated, empty or malformed saved tabs", () => {
     const key = "ramulus.test.saved-target";
-    const store = { loadConversation: vi.fn(async () => {}), loadPetMessages: vi.fn(async () => {}) };
+    const store = { loadConversation: vi.fn(async () => {}), loadCompanionMessages: vi.fn(async () => {}) };
     const pane = (tab: string) => ({ focus: "p", root: { kind: "pane", id: "p", tabs: [tab], act: 0 } });
     const groups = {
-      "pet@one": pane("pet-talk:one"),
-      "pet@two": pane("pet-talk:two"),
+      "companion@one": pane("companion-talk:one"),
+      "companion@two": pane("companion-talk:two"),
       "workbench@w": pane("file:w:notes"),
       workbench: pane("agent:old"),
     };
@@ -283,8 +283,8 @@ describe("Web/H5 zero-install Remote Relay shell", () => {
       localStorage.setItem(key, JSON.stringify({ state, version: 1 }));
       preloadSavedConversation(store, key);
     };
-    load({ dest: "pet", groups, selectedPetRef: { petId: "two" } });
-    load({ dest: "pet", groups });
+    load({ dest: "companion", groups, selectedCompanionRef: { companionId: "two" } });
+    load({ dest: "companion", groups });
     load({ dest: "workbench", ws: "w", groups, active: "agent:unrelated" });
     load({ dest: "workbench", ws: "other", groups });
     load({ dest: "plans", groups });
@@ -292,7 +292,7 @@ describe("Web/H5 zero-install Remote Relay shell", () => {
     localStorage.setItem(key, "{");
     preloadSavedConversation(store, key);
     localStorage.removeItem(key);
-    expect(store.loadPetMessages).toHaveBeenCalledExactlyOnceWith("two", { silent: true });
+    expect(store.loadCompanionMessages).toHaveBeenCalledExactlyOnceWith("two", { silent: true });
     expect(store.loadConversation).not.toHaveBeenCalled();
   });
 

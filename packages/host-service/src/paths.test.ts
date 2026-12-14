@@ -20,7 +20,7 @@ describe("resolveRamulusPaths", () => {
 
     expect(paths.spacesDir).toBe(join(userHome, "Ramulus"));
     expect(paths.personalDir).toBe(join(userHome, "Ramulus", "Personal"));
-    expect(paths.petsDir).toBe(join(userHome, ".ramulus", "pets"));
+    expect(paths.companionsDir).toBe(join(userHome, ".ramulus", "companions"));
     expect(paths.worktreesDir).toBe(join(userHome, "Ramulus", "Worktrees"));
   });
 
@@ -30,7 +30,7 @@ describe("resolveRamulusPaths", () => {
     expect(paths.isDefaultHome).toBe(true);
     expect(paths.spacesDir).toBe(join(userHome, "Ramulus"));
     expect(paths.personalDir).toBe(join(userHome, "Ramulus", "Personal"));
-    expect(paths.petsDir).toBe(join(userHome, ".ramulus", "pets"));
+    expect(paths.companionsDir).toBe(join(userHome, ".ramulus", "companions"));
     expect(paths.worktreesDir).toBe(join(userHome, "Ramulus", "Worktrees"));
   });
 
@@ -42,7 +42,7 @@ describe("resolveRamulusPaths", () => {
     expect(paths.isDefaultHome).toBe(false);
     expect(paths.spacesDir).toBe(join(customHome, "spaces"));
     expect(paths.personalDir).toBe(join(customHome, "spaces", "Personal"));
-    expect(paths.petsDir).toBe(join(customHome, "pets"));
+    expect(paths.companionsDir).toBe(join(customHome, "companions"));
     expect(paths.worktreesDir).toBe(join(customHome, "spaces", "Worktrees"));
     expect(paths.runtimesDir).toBe(join(customHome, "runtimes"));
     expect(paths.modelsDir).toBe(join(customHome, "models"));
@@ -59,7 +59,7 @@ describe("resolveRamulusPaths", () => {
     );
     expect(withSpaces.spacesDir).toBe(customSpaces);
     expect(withSpaces.personalDir).toBe(join(customSpaces, "Personal"));
-    expect(withSpaces.petsDir).toBe(join(customHome, "pets"));
+    expect(withSpaces.companionsDir).toBe(join(customHome, "companions"));
     expect(withSpaces.worktreesDir).toBe(join(customSpaces, "Worktrees"));
 
     const withPersonal = resolveRamulusPaths(
@@ -67,7 +67,7 @@ describe("resolveRamulusPaths", () => {
       userHome,
     );
     expect(withPersonal.personalDir).toBe(customPersonal);
-    expect(withPersonal.petsDir).toBe(join(customHome, "pets"));
+    expect(withPersonal.companionsDir).toBe(join(customHome, "companions"));
     expect(withPersonal.worktreesDir).toBe(join(customSpaces, "Worktrees"));
   });
 

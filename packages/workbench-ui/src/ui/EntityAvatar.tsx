@@ -28,7 +28,7 @@ export interface EntityAvatarProps {
   isBranch?: boolean | undefined;
   /** Optional built-in fallback icon for system spaces (`personal`, `home`) when `avatar` is unset. */
   fallbackIcon?: IconName | undefined;
-  /** Optional Ramulus BrandMark mode (used for the default Pet space when `avatar` is unset). */
+  /** Optional Ramulus BrandMark mode (used for the default Companion space when `avatar` is unset). */
   brandMark?: boolean | undefined;
   size?: EntityAvatarSize | undefined;
   /** Shows a subtle corner branch pip on larger Worktree avatars. */
@@ -80,7 +80,7 @@ export const EntityAvatar = memo(function EntityAvatar({
 
   const showImage = Boolean(resolvedImageUrl && failedUrl !== resolvedImageUrl);
 
-  // Built-in default Pet workspace mark when uncustomized.
+  // Built-in default Companion workspace mark when uncustomized.
   if (!avatar && brandMark) {
     return (
       <span className={`eav is-${size} is-brand ${className}`.trim()} aria-hidden="true">
@@ -192,7 +192,7 @@ export function WorkspaceAvatar({
   worktreeBadge?: boolean;
   className?: string;
 }) {
-  const isSystemSpace = workspace.role === "home" || workspace.role === "pet";
+  const isSystemSpace = workspace.role === "home" || workspace.role === "companion";
   const displayName = workspace.worktree && workspace.branch ? workspace.branch : workspace.name;
   return (
     <EntityAvatar
@@ -207,7 +207,7 @@ export function WorkspaceAvatar({
       resourceId={workspace.id}
       isBranch={workspace.worktree}
       fallbackIcon={workspace.role === "home" ? "home" : undefined}
-      brandMark={workspace.role === "pet"}
+      brandMark={workspace.role === "companion"}
       size={size}
       worktreeBadge={worktreeBadge && workspace.worktree}
       className={className}

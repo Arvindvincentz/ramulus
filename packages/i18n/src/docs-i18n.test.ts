@@ -31,7 +31,7 @@ const REQUIRED_README_PAIRS: readonly [string, string][] = [
   ["packages/host-service/README.md", "packages/host-service/README.zh-CN.md"],
   ["packages/i18n/README.md", "packages/i18n/README.zh-CN.md"],
   ["packages/mcp-client/README.md", "packages/mcp-client/README.zh-CN.md"],
-  ["packages/pet/README.md", "packages/pet/README.zh-CN.md"],
+  ["packages/companion/README.md", "packages/companion/README.zh-CN.md"],
   ["packages/profile/README.md", "packages/profile/README.zh-CN.md"],
   ["packages/relay-transport/README.md", "packages/relay-transport/README.zh-CN.md"],
   ["packages/spec/README.md", "packages/spec/README.zh-CN.md"],

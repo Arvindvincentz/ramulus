@@ -626,22 +626,22 @@ describe("@ramulus/mobile native bridges", () => {
     });
   });
 
-  describe("notifications, Android channels, Pet/Plans deep links, and push preference sync", () => {
-    it("extracts Pet and Plans deep links from push payloads and mobile deep links", () => {
+  describe("notifications, Android channels, Companion/Plans deep links, and push preference sync", () => {
+    it("extracts Companion and Plans deep links from push payloads and mobile deep links", () => {
       expect(
         extractPushNotificationDeepLink({
-          notification: { data: { hostId: "h-1", petId: "pet-1" } },
+          notification: { data: { hostId: "h-1", companionId: "companion-1" } },
         }),
-      ).toBe("ramulus://pet/h-1/pet-1");
+      ).toBe("ramulus://companion/h-1/companion-1");
       expect(
         extractPushNotificationDeepLink({
           notification: { data: { scheduleId: "sched-9" } },
         }),
       ).toBe("ramulus://plans/sched-9");
-      expect(parseMobileDeepLink("ramulus://pet/h-1/pet-1")).toEqual({
-        url: "ramulus://pet/h-1/pet-1",
+      expect(parseMobileDeepLink("ramulus://companion/h-1/companion-1")).toEqual({
+        url: "ramulus://companion/h-1/companion-1",
         hostId: "h-1",
-        petId: "pet-1",
+        companionId: "companion-1",
       });
       expect(parseMobileDeepLink("ramulus://plans/sched-9")).toEqual({
         url: "ramulus://plans/sched-9",

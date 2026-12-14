@@ -363,7 +363,7 @@ export interface MobileDeepLinkDetail {
   invite?: string;
   hostId?: string;
   agentId?: string;
-  petId?: string;
+  companionId?: string;
   scheduleId?: string;
   cloudAuthCode?: string;
   cloudAuthState?: string;
@@ -568,15 +568,15 @@ export function parseMobileDeepLink(rawUrl: string): MobileDeepLinkDetail {
         case "host":
           detail.hostId = target.hostId;
           if (target.agentId) detail.agentId = target.agentId;
-          if (target.petId) detail.petId = target.petId;
+          if (target.companionId) detail.companionId = target.companionId;
           break;
         case "agent":
           if (target.hostId) detail.hostId = target.hostId;
           detail.agentId = target.agentId;
           break;
-        case "pet":
+        case "companion":
           if (target.hostId) detail.hostId = target.hostId;
-          if (target.petId) detail.petId = target.petId;
+          if (target.companionId) detail.companionId = target.companionId;
           break;
         case "plan":
           if (target.scheduleId) detail.scheduleId = target.scheduleId;
@@ -1094,8 +1094,8 @@ interface AndroidChannelCopy {
   approvalsDesc: string;
   tasksName: string;
   tasksDesc: string;
-  petName: string;
-  petDesc: string;
+  companionName: string;
+  companionDesc: string;
 }
 
 const ANDROID_CHANNEL_COPY: Record<Locale, AndroidChannelCopy> = {
@@ -1104,80 +1104,80 @@ const ANDROID_CHANNEL_COPY: Record<Locale, AndroidChannelCopy> = {
     approvalsDesc: "Urgent approval requests and questions from Agents",
     tasksName: "Task updates",
     tasksDesc: "Completed tasks, failures, and scheduled plan alerts",
-    petName: "Pet messages",
-    petDesc: "Proactive messages from your Pet",
+    companionName: "Companion messages",
+    companionDesc: "Proactive messages from your Companion",
   },
   "zh-CN": {
     approvalsName: "审批与提问",
     approvalsDesc: "来自 Agent 的紧急审批请求与提问",
     tasksName: "任务动态",
     tasksDesc: "任务完成、执行失败与计划任务提醒",
-    petName: "Pet 消息",
-    petDesc: "来自 Pet 的主动提醒与回复",
+    companionName: "Companion 消息",
+    companionDesc: "来自 Companion 的主动提醒与回复",
   },
   "zh-TW": {
     approvalsName: "核准與提問",
     approvalsDesc: "來自 Agent 的緊急核准請求與提問",
     tasksName: "任務動態",
     tasksDesc: "任務完成、執行失敗與排程提醒",
-    petName: "Pet 訊息",
-    petDesc: "來自 Pet 的主動提醒與回覆",
+    companionName: "Companion 訊息",
+    companionDesc: "來自 Companion 的主動提醒與回覆",
   },
   ja: {
     approvalsName: "承認と質問",
     approvalsDesc: "Agent からの緊急承認リクエストと質問",
     tasksName: "タスク通知",
     tasksDesc: "タスク完了、失敗、スケジュール通知",
-    petName: "Pet メッセージ",
-    petDesc: "Pet からの通知と返信",
+    companionName: "Companion メッセージ",
+    companionDesc: "Companion からの通知と返信",
   },
   ko: {
     approvalsName: "승인 및 질문",
     approvalsDesc: "Agent의 긴급 승인 요청과 질문",
     tasksName: "작업 업데이트",
     tasksDesc: "작업 완료, 실패 및 예약 일정 알림",
-    petName: "Pet 메시지",
-    petDesc: "Pet의 알림과 답장",
+    companionName: "Companion 메시지",
+    companionDesc: "Companion의 알림과 답장",
   },
   es: {
     approvalsName: "Aprobaciones y preguntas",
     approvalsDesc: "Solicitudes urgentes de aprobación y preguntas de Agentes",
     tasksName: "Actualizaciones de tareas",
     tasksDesc: "Tareas completadas, errores y alertas de planes",
-    petName: "Mensajes de Pet",
-    petDesc: "Mensajes proactivos de tu Pet",
+    companionName: "Mensajes de Companion",
+    companionDesc: "Mensajes proactivos de tu Companion",
   },
   fr: {
     approvalsName: "Approbations et questions",
     approvalsDesc: "Demandes d’approbation urgentes et questions des Agents",
     tasksName: "Suivi des tâches",
     tasksDesc: "Tâches terminées, échecs et alertes de plans",
-    petName: "Messages de Pet",
-    petDesc: "Messages proactifs de votre Pet",
+    companionName: "Messages de Companion",
+    companionDesc: "Messages proactifs de votre Companion",
   },
   de: {
     approvalsName: "Freigaben & Fragen",
     approvalsDesc: "Dringende Freigabeanfragen und Fragen von Agents",
     tasksName: "Aufgabenstatus",
     tasksDesc: "Abgeschlossene Aufgaben, Fehler und Plan-Hinweise",
-    petName: "Pet-Nachrichten",
-    petDesc: "Proaktive Nachrichten von deinem Pet",
+    companionName: "Companion-Nachrichten",
+    companionDesc: "Proaktive Nachrichten von deinem Companion",
   },
   "pt-BR": {
     approvalsName: "Aprovações e perguntas",
     approvalsDesc: "Pedidos urgentes de aprovação e perguntas de Agentes",
     tasksName: "Atualizações de tarefas",
     tasksDesc: "Tarefas concluídas, falhas e alertas de planos",
-    petName: "Mensagens do Pet",
-    petDesc: "Mensagens proativas do seu Pet",
+    companionName: "Mensagens do Companion",
+    companionDesc: "Mensagens proativas do seu Companion",
   },
   ru: {
     approvalsName: "Одобрения и вопросы",
     approvalsDesc: "Срочные запросы одобрения и вопросы от Агентов",
     tasksName: "События задач",
     tasksDesc: "Завершённые задачи, ошибки и уведомления планов",
-    petName: "Сообщения Pet",
-    petDesc: "Уведомления и ответы от вашего Pet",
+    companionName: "Сообщения Companion",
+    companionDesc: "Уведомления и ответы от вашего Companion",
   },
 };
 
@@ -1201,9 +1201,9 @@ function getAndroidNotificationChannels(locale: Locale) {
       visibility: 1 as const,
     },
     {
-      id: "ramulus_pet",
-      name: copy.petName,
-      description: copy.petDesc,
+      id: "ramulus_companion",
+      name: copy.companionName,
+      description: copy.companionDesc,
       importance: 3 as const,
       vibration: false,
       visibility: 1 as const,
@@ -1283,7 +1283,11 @@ export function createMobileNotificationsAdapter(options?: {
 
     async notify(payload) {
       const channelId =
-        payload.priority === "urgent" ? "ramulus_approvals" : payload.petId ? "ramulus_pet" : "ramulus_tasks";
+        payload.priority === "urgent"
+          ? "ramulus_approvals"
+          : payload.companionId
+            ? "ramulus_companion"
+            : "ramulus_tasks";
       const tag = payload.tag || payload.id;
       try {
         const plugin = getBridgePlugin("LocalNotifications");
@@ -1302,7 +1306,7 @@ export function createMobileNotificationsAdapter(options?: {
                   tag,
                   ...(payload.agentId ? { agentId: payload.agentId } : {}),
                   ...(payload.hostId ? { hostId: payload.hostId } : {}),
-                  ...(payload.petId ? { petId: payload.petId } : {}),
+                  ...(payload.companionId ? { companionId: payload.companionId } : {}),
                   ...(payload.scheduleId ? { scheduleId: payload.scheduleId } : {}),
                   ...(payload.notificationId ? { notificationId: payload.notificationId } : {}),
                   ...(payload.deepLink ? { deepLink: payload.deepLink } : {}),
@@ -1329,7 +1333,7 @@ export function createMobileNotificationsAdapter(options?: {
                 detail: {
                   ...(payload.agentId ? { agentId: payload.agentId } : {}),
                   ...(payload.hostId ? { hostId: payload.hostId } : {}),
-                  ...(payload.petId ? { petId: payload.petId } : {}),
+                  ...(payload.companionId ? { companionId: payload.companionId } : {}),
                   ...(payload.scheduleId ? { scheduleId: payload.scheduleId } : {}),
                   ...(payload.notificationId ? { notificationId: payload.notificationId } : {}),
                   ...(payload.deepLink ? { url: payload.deepLink } : {}),
@@ -1800,7 +1804,7 @@ export function installMobileLifecycleHooks(options: MobileLifecycleOptions = {}
     }
   }
 
-  // LocalNotifications channels + tap routing: open Agent / Pet / Plans directly via deep link or notification-click.
+  // LocalNotifications channels + tap routing: open Agent / Companion / Plans directly via deep link or notification-click.
   const notifications = getBridgePlugin("LocalNotifications");
   let startupChannelTimer: ReturnType<typeof setTimeout> | null = null;
   if (notifications) {
@@ -1826,7 +1830,7 @@ export function installMobileLifecycleHooks(options: MobileLifecycleOptions = {}
             const extra = event?.notification?.extra;
             const agentId = typeof extra?.agentId === "string" ? extra.agentId.trim() : "";
             const hostId = typeof extra?.hostId === "string" ? extra.hostId.trim() : "";
-            const petId = typeof extra?.petId === "string" ? extra.petId.trim() : "";
+            const companionId = typeof extra?.companionId === "string" ? extra.companionId.trim() : "";
             const scheduleId = typeof extra?.scheduleId === "string" ? extra.scheduleId.trim() : "";
             const notificationId = typeof extra?.notificationId === "string" ? extra.notificationId.trim() : "";
             const deepLink = typeof extra?.deepLink === "string" ? extra.deepLink.trim() : "";
@@ -1836,7 +1840,7 @@ export function installMobileLifecycleHooks(options: MobileLifecycleOptions = {}
                   detail: {
                     ...(agentId ? { agentId } : {}),
                     ...(hostId ? { hostId } : {}),
-                    ...(petId ? { petId } : {}),
+                    ...(companionId ? { companionId } : {}),
                     ...(scheduleId ? { scheduleId } : {}),
                     ...(deepLink ? { url: deepLink } : {}),
                     notificationId,
@@ -1856,10 +1860,10 @@ export function installMobileLifecycleHooks(options: MobileLifecycleOptions = {}
               emitDeepLink(url, options.onDeepLink);
               return;
             }
-            if (petId) {
+            if (companionId) {
               const url = hostId
-                ? `ramulus://pet/${encodeURIComponent(hostId)}/${encodeURIComponent(petId)}`
-                : `ramulus://pet/${encodeURIComponent(petId)}`;
+                ? `ramulus://companion/${encodeURIComponent(hostId)}/${encodeURIComponent(companionId)}`
+                : `ramulus://companion/${encodeURIComponent(companionId)}`;
               emitDeepLink(url, options.onDeepLink);
               return;
             }
@@ -2288,9 +2292,9 @@ export async function startMobileWorkbench(
     if (detail.agentId) {
       const scoped = resolveScopedRemoteId(detail.agentId, detail.hostId);
       if (scoped) void store.loadConversation(scoped, { silent: true });
-    } else if (detail.petId) {
-      const scoped = resolveScopedRemoteId(detail.petId, detail.hostId);
-      if (scoped) void store.loadPetMessages?.(scoped, { silent: true });
+    } else if (detail.companionId) {
+      const scoped = resolveScopedRemoteId(detail.companionId, detail.hostId);
+      if (scoped) void store.loadCompanionMessages?.(scoped, { silent: true });
     }
   };
 

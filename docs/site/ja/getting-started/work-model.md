@@ -24,7 +24,7 @@ Host（ローカルまたはリモートマシン）
 | エンティティ | 所有範囲とライフサイクル | 役割 |
 | --- | --- | --- |
 | **Host** | 1台のマシン（デフォルトは`~/.ramulus`） | SQLite状態（`host.db`）、`SecretVault`、Agentプロセス、ターミナル、Plansスケジューラー、BrowserおよびComputerドライバーを統括するローカル権威サービス（`@ramulus/host`）です。すべてのリソースはソース修飾識別子`(hostId, dataEpoch, id)`を持ちます。 |
-| **Project** | 論理コンテナ | 関連する複数のWorkspace（例：リポジトリのメインチェックアウトと稼働中のWorktree群、複数のマイクロサービスなど）をまとめます。組み込みの個人Projectには、HomeワークスペースとPet専用ワークスペースが格納されます。 |
+| **Project** | 論理コンテナ | 関連する複数のWorkspace（例：リポジトリのメインチェックアウトと稼働中のWorktree群、複数のマイクロサービスなど）をまとめます。組み込みの個人Projectには、HomeワークスペースとCompanion専用ワークスペースが格納されます。 |
 | **Workspace** | 単一の Host とディレクトリに厳密に紐付け | ディスク上の実ディレクトリ（通常フォルダ、Gitリポジトリ、多層Git Worktree）です。同一ディレクトリは1回のみ登録され、再度開くと既存のWorkspaceへジャンプします。ファイルやAgent履歴を失うことなくProject間を移動できます。 |
 | **Agent** | 生涯を通じて単一の Workspace に紐付け | 外部Agentアダプター（`codex`、`claude`、`opencode`、`agy`など）によって駆動される継続的な会話です。新規Agentの下書きは最初のメッセージを送信するまでローカルに留まります。 |
 | **Run と Plan** | Workspace が属する Host が所有 | 対話ターンと定期自動化の永続的な実行履歴です。DesktopやMobileのUIを閉じていても、Plansはスケジュールどおりに稼働し続けます。 |

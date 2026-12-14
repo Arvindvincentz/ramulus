@@ -26,19 +26,19 @@ const launches = new Set<CommandType>([
   "schedule.run",
   "workRun.resume",
   "workRun.release",
-  "pet.send",
-  "pet.resume",
-  "pet.turn.retry",
-  "pet.choice.answer",
-  "pet.worker.start",
-  "pet.worker.send",
-  "pet.delegate.start",
-  "pet.delegate.reply",
-  "pet.delegate.relayAccept",
+  "companion.send",
+  "companion.resume",
+  "companion.turn.retry",
+  "companion.choice.answer",
+  "companion.worker.start",
+  "companion.worker.send",
+  "companion.delegate.start",
+  "companion.delegate.reply",
+  "companion.delegate.relayAccept",
   // Returning a delegated result can enqueue another turn on the originating Host.
-  "pet.delegate.relayDeliverResult",
-  "pet.trigger.test",
-  "pet.memory.compact.run",
+  "companion.delegate.relayDeliverResult",
+  "companion.trigger.test",
+  "companion.memory.organize",
   "spec.reviseWithAgent",
   "spec.task.dispatch",
 ]);
@@ -78,15 +78,15 @@ function requiresReview({ command, getState }: RemoteCommandReview) {
     case "agent.setAutoResume":
       return command.mode !== "disabled";
     case "schedule.enable":
-    case "pet.trigger.enable":
+    case "companion.trigger.enable":
       return command.enabled;
     case "schedule.setExecution":
       return command.allowed;
-    case "pet.permission.answer":
+    case "companion.permission.answer":
       return command.decision !== "deny";
-    case "pet.trigger.upsert":
+    case "companion.trigger.upsert":
       return command.trigger.enabled;
-    case "pet.webhook.rotatePublicHook":
+    case "companion.webhook.rotatePublicHook":
       return command.enable === true;
     default:
       return launches.has(command.type);

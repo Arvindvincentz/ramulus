@@ -136,7 +136,7 @@ pnpm dev
 在电脑上，首次启动时或之后按需检查以下设置。
 
 - **外观与排版** — 选择亮色或深色模式、6 套 OKLCH 配色方案（`neutral`、`ramulus`、`paper`、`rose`、`iris`、`slate`）以及排版风格预设（均衡、现代工作室、社论阅读、工程高密、舒展大字）。
-- **功能栏与布局** — 自定义是否显示 `54px` 左侧目的地导航栏，以及要固定哪些核心入口（`Workbench`、`Computer`、`History`、`Plans`、`Spec`、`Library`、`Pet`）。
+- **功能栏与布局** — 自定义是否显示 `54px` 左侧目的地导航栏，以及要固定哪些核心入口（`Workbench`、`Computer`、`History`、`Plans`、`Spec`、`Library`、`Companion`）。
 - **自动发现本机 Agent** — Ramulus 自动探测你 `PATH` 和常规安装路径下已有的外部 Agent CLI，绝不修改它们原有的配置文件。
 - **系统权限（macOS / Linux）** — 若计划使用 Ramulus Computer、语音输入或局域网发现，可按需授予录屏、辅助功能、本地网络与麦克风权限。
 

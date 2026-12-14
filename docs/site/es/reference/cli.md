@@ -54,7 +54,7 @@ ramulus completion <zsh|bash|fish>     # Scripts de autocompletado para shell
 | **Núcleo e introspección** | `version`, `commands`, `schema`, `context`, `receipt`, `status`, `doctor`, `resolve`, `completion` |
 | **Proyectos y código** | `project` (`projects`), `workspace`, `worktree`, `git`, `terminal` |
 | **Agents y orquestación** | `agent`, `assignment`, `graph`, `executors` (`agents`), `extensions`, `usage` |
-| **Capacidades integradas** | `browser`, `computer`, `genui`, `plan`, `run`, `pet`, `spec`, `history` |
+| **Capacidades integradas** | `browser`, `computer`, `genui`, `plan`, `run`, `companion`, `spec`, `history` |
 | **Library y credenciales** | `library`, `skills`, `profile`, `suite`, `vault` |
 | **Host y multidispositivo** | `host` (`status`, `review`, `apply`, `restart --when-idle`, `pair`, `invite`, `add`, `use`, `list`, `devices`, `revoke`, `peer`, `capacity`, `recommend`) |
 
@@ -96,7 +96,7 @@ Cuando el Host inicia un Agent externo dentro de Ramulus, inyecta `RAMULUS_AGENT
 Pega cualquier URI `ramulus://` en el Workbench (`⌘K`) o pásala a `ramulus resolve <uri>`:
 
 - `ramulus://agent/<id>` · `ramulus://workspace/<id>` · `ramulus://project/<id>`
-- `ramulus://plan/<id>` · `ramulus://spec/<id>` · `ramulus://pet/<id>`
+- `ramulus://plan/<id>` · `ramulus://spec/<id>` · `ramulus://companion/<id>`
 
 Variables de entorno principales:
 

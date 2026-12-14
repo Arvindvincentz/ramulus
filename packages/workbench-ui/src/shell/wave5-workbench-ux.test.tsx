@@ -101,7 +101,7 @@ describe("NewAgentDraft", () => {
       hostStore.start();
       await waitFor(() => expect(hostStore.getState().connection).toBe("live"));
 
-      const ws = hostStore.getState().workspaces.find((w) => !w.archived && w.role !== "pet");
+      const ws = hostStore.getState().workspaces.find((w) => !w.archived && w.role !== "companion");
       if (!ws) throw new Error("expected an active workspace");
       const tabKey = `new:${ws.id}:legacy-run`;
       const prompt = "Run without jumping to plans";
@@ -177,7 +177,7 @@ describe("ContextInspector", () => {
     try {
       hostStore.start();
       await waitFor(() => expect(hostStore.getState().connection).toBe("live"));
-      const ws = hostStore.getState().workspaces.find((w) => !w.archived && w.role !== "pet");
+      const ws = hostStore.getState().workspaces.find((w) => !w.archived && w.role !== "companion");
       if (!ws) throw new Error("expected an active workspace");
 
       const api = createShellApi({
@@ -236,7 +236,7 @@ describe("ContextInspector", () => {
     try {
       hostStore.start();
       await waitFor(() => expect(hostStore.getState().connection).toBe("live"));
-      const ws = hostStore.getState().workspaces.find((w) => !w.archived && w.role !== "pet");
+      const ws = hostStore.getState().workspaces.find((w) => !w.archived && w.role !== "companion");
       if (!ws) throw new Error("expected an active workspace");
 
       const dest = workbenchDest();

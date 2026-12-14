@@ -113,7 +113,7 @@ describe("streamlined full-window onboarding", () => {
       expect(screen.getByRole("button", { name: /配置 API Key/ })).toBeTruthy();
       expect(screen.getByRole("button", { name: /管理执行器/ })).toBeTruthy();
 
-      // Step 2: Combined Look & Companion step (appearance + pet on one calm step)
+      // Step 2: Combined Look & Companion step (appearance + companion on one calm step)
       fireEvent.click(screen.getByRole("button", { name: /开启引导之旅/ }));
       expect(dialog.dataset.step).toBe("look");
       expect(screen.getByRole("heading", { level: 1, name: "调好氛围，认识你的伙伴" })).toBeTruthy();
@@ -149,14 +149,14 @@ describe("streamlined full-window onboarding", () => {
       const previewModes = within(dialog).getByRole("group", { name: "切换模式" });
       expect(preview?.querySelector(".ob-rpv-side .ob-rpv-dock")?.contains(previewModes)).toBe(true);
       expect(preview?.querySelector(".ob-rpv-side")?.lastElementChild?.contains(previewModes)).toBe(true);
-      fireEvent.click(within(previewModes).getByRole("button", { name: "Pet" }));
+      fireEvent.click(within(previewModes).getByRole("button", { name: "Companion" }));
       expect(preview?.querySelector(".ob-rpv-stage-tab")?.textContent).toBe(
         preview?.querySelector(".ob-rpv-switcher .ell")?.textContent,
       );
       fireEvent.click(within(previewModes).getByRole("button", { name: "工作台" }));
       fireEvent.click(within(dialog).getByRole("radio", { name: /完整导航/ }));
       expect(preview?.dataset.rail).toBe("on");
-      expect(preview?.querySelector('[data-pv-dest="pet"]')).toBeTruthy();
+      expect(preview?.querySelector('[data-pv-dest="companion"]')).toBeTruthy();
       expect(preview?.querySelector('[data-pv-dest="spec"]')).toBeTruthy();
 
       // Switch to Focused preset -> non-essential items vanish from miniature preview immediately
@@ -165,15 +165,15 @@ describe("streamlined full-window onboarding", () => {
       expect(preview?.querySelector('[data-pv-dest="spec"]')).toBeNull();
       expect(preview?.querySelector('[data-pv-dest="plans"]')).toBeTruthy();
 
-      // Toggle Spec back ON and Pet OFF individually -> live preview reflects exact combination
+      // Toggle Spec back ON and Companion OFF individually -> live preview reflects exact combination
       const specChip = dialog.querySelector<HTMLButtonElement>('[data-rail-item="spec"]');
       expect(specChip).toBeTruthy();
       if (specChip) fireEvent.click(specChip);
       expect(preview?.querySelector('[data-pv-dest="spec"]')).toBeTruthy();
-      const petChip = dialog.querySelector<HTMLButtonElement>('[data-rail-item="pet"]');
-      expect(petChip).toBeTruthy();
-      if (petChip) fireEvent.click(petChip);
-      expect(preview?.querySelector('[data-pv-dest="pet"]')).toBeNull();
+      const companionChip = dialog.querySelector<HTMLButtonElement>('[data-rail-item="companion"]');
+      expect(companionChip).toBeTruthy();
+      if (companionChip) fireEvent.click(companionChip);
+      expect(preview?.querySelector('[data-pv-dest="companion"]')).toBeNull();
 
       // Switch to No-rail mode -> miniature rail collapses & interactive header switcher appears in preview
       fireEvent.click(within(dialog).getByRole("radio", { name: /无导航栏/ }));
@@ -185,17 +185,17 @@ describe("streamlined full-window onboarding", () => {
       fireEvent.click(within(pvMenu).getByRole("menuitem", { name: "计划" }));
       expect(dialog.querySelector(".ob-rpv-stage-tab")?.textContent).toContain("计划");
 
-      // Re-enable rail -> previous custom items (Design ON, Pet OFF) remain preserved!
+      // Re-enable rail -> previous custom items (Design ON, Companion OFF) remain preserved!
       fireEvent.click(within(dialog).getByRole("button", { name: /重新开启左侧导航栏/ }));
       expect(preview?.dataset.rail).toBe("on");
       expect(preview?.querySelector('[data-pv-dest="spec"]')).toBeTruthy();
-      expect(preview?.querySelector('[data-pv-dest="pet"]')).toBeNull();
+      expect(preview?.querySelector('[data-pv-dest="companion"]')).toBeNull();
 
       // Reset restores the rail-free layout. Explicitly enable the full rail before remount.
       fireEvent.click(within(dialog).getByRole("button", { name: "恢复默认" }));
       expect(preview?.dataset.rail).toBe("off");
       fireEvent.click(within(dialog).getByRole("radio", { name: /完整导航/ }));
-      expect(preview?.querySelector('[data-pv-dest="pet"]')).toBeTruthy();
+      expect(preview?.querySelector('[data-pv-dest="companion"]')).toBeTruthy();
 
       // Step 4: Ready to chat right away + layout summary + optional subtle quick links + shortcuts
       fireEvent.click(screen.getByRole("button", { name: /继续/ }));
@@ -276,7 +276,7 @@ describe("streamlined full-window onboarding", () => {
     }
   });
 
-  it("opens Pet mode from the default rail-free Workbench and returns to the Workbench", async () => {
+  it("opens Companion mode from the default rail-free Workbench and returns to the Workbench", async () => {
     const prevW = window.innerWidth;
     const prevH = window.innerHeight;
     const client = createFixtureClient({ script: false, latencyMs: 0 });
@@ -307,11 +307,14 @@ describe("streamlined full-window onboarding", () => {
       const modes = await screen.findByRole("group", { name: "切换模式" });
       expect(app?.querySelector("#destination-sidebar .sb-dock")?.contains(modes)).toBe(true);
       expect(app?.querySelector("#destination-sidebar .sb-top")?.contains(modes)).toBe(false);
-      const homeEntry = within(modes).getByRole("button", { name: "Pet" });
+      const homeEntry = within(modes).getByRole("button", { name: /Companion|伙伴/ });
       expect(homeEntry.getAttribute("aria-pressed")).toBe("false");
       fireEvent.click(homeEntry);
-      await waitFor(() => expect(document.querySelector('[data-pet-coming-soon="true"]')).toBeTruthy());
-      const back = screen.getByRole("button", { name: "返回工作台" });
+      await waitFor(() => expect(homeEntry.getAttribute("aria-pressed")).toBe("true"));
+      await waitFor(() =>
+        expect(document.querySelector(".companion-talk, .companion-list, .companion-shell")).toBeTruthy(),
+      );
+      const back = within(modes).getByRole("button", { name: "工作台" });
       fireEvent.click(back);
       await waitFor(() => expect(document.querySelector('[data-stage-active="true"] .newwrap')).toBeTruthy());
       const restoredModes = await screen.findByRole("group", { name: "切换模式" });
@@ -752,7 +755,7 @@ describe("streamlined full-window onboarding", () => {
     }
   });
 
-  it("adapts unpaired mobile onboarding across Welcome, Connect (Tailscale guide), Look (offline Pet jump), and Ready", async () => {
+  it("adapts unpaired mobile onboarding across Welcome, Connect (Tailscale guide), Look (offline Companion jump), and Ready", async () => {
     const prevW = window.innerWidth;
     const prevH = window.innerHeight;
     const prevModality = getInputModality();
@@ -805,7 +808,7 @@ describe("streamlined full-window onboarding", () => {
       fireEvent.click(within(dialog).getByRole("button", { name: "获取 Tailscale" }));
       expect(openExternalSpy).toHaveBeenCalledWith("https://tailscale.com/download");
 
-      // Look: offline Pet notice includes quick jump back to Connect
+      // Look: offline Companion notice includes quick jump back to Connect
       fireEvent.click(within(dialog).getByRole("tab", { name: "外观与伙伴" }));
       expect(dialog.dataset.step).toBe("look");
       fireEvent.click(within(dialog).getByRole("button", { name: /去连接 Host/ }));

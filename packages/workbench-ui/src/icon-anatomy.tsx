@@ -7,7 +7,7 @@ import type { IconName } from "./icon-paths.ts";
 export function renderIconAnatomy(name: IconName): JSX.Element | null {
   switch (name) {
     /* ── Destination Rail & Workspace Navigation ── */
-    case "pet":
+    case "companion":
       return (
         <>
           <path

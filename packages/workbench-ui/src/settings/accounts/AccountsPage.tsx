@@ -349,7 +349,7 @@ export function AccountsPage({
     !webStepUp.elevated;
   const projects = hostState.projects ?? [];
   const workspaces = useMemo(
-    () => (hostState.workspaces ?? []).filter((w) => !w.archived && w.role !== "pet"),
+    () => (hostState.workspaces ?? []).filter((w) => !w.archived && w.role !== "companion"),
     [hostState.workspaces],
   );
   const quotaResource = accountQuotaResource(activeSource);

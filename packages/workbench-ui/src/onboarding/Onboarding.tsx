@@ -3,19 +3,19 @@
 import "./onboarding.css";
 import "../workbench/new-agent-orchestration.css";
 import { type HostSourceSummary, newCommandId } from "@ramulus/client";
+import { COMPANION_SPECIES, defaultPersonaForSpecies, getCompanionSpecies } from "@ramulus/companion";
 import {
   type CapabilityRoutingSettings,
+  type CompanionAppearance,
   DEFAULT_LIBRARY_SETTINGS,
   type DiscoveredLocalService,
   type ExecutorId,
   type ExecutorInfo,
-  type PetAppearance,
   type RoleArchetype,
   type Workspace,
 } from "@ramulus/core";
 import type { Locale, MessageKey } from "@ramulus/i18n";
 import { getLocaleMeta } from "@ramulus/i18n/runtime";
-import { defaultPersonaForSpecies, getPetSpecies, PET_SPECIES } from "@ramulus/pet";
 import {
   type FormEvent,
   type RefObject,
@@ -29,6 +29,13 @@ import {
   useRef,
   useState,
 } from "react";
+import { CompanionAvatar } from "../companion/CompanionAvatar.tsx";
+import {
+  useCompanionActions,
+  useCompanionSummary,
+  usePatReaction,
+  useSelectedCompanionConfig,
+} from "../companion/use-companion.ts";
 import { extractPairingCode } from "../connection.tsx";
 import { EXECUTOR_NAMES } from "../destinations/library/shared.tsx";
 import { formatUserError } from "../errors.ts";
@@ -39,8 +46,6 @@ import { useLocale, useSystemLocale, useT } from "../i18n.tsx";
 import { BrandMark, ExecLogo, Icon, type IconName, Kbd, ProviderLogo } from "../icons.tsx";
 import { activeCloudUser, useCloudAccountState } from "../model/use-cloud-account.ts";
 import { useResolvedTheme } from "../model/use-resolved-theme.ts";
-import { PetAvatar } from "../pet/PetAvatar.tsx";
-import { usePatReaction, usePetActions, usePetSummary, useSelectedPetConfig } from "../pet/use-pet.ts";
 import { isRemoteOnlyPlatform } from "../platform.ts";
 import { openAddCredentialDialog } from "../settings/accounts/AccountsPage.tsx";
 import { openAuthWizard } from "../settings/agents/AuthWizard.tsx";
@@ -95,9 +100,9 @@ import { archetypeIcon, archetypeLabel, openLibrarySection, ROLE_ARCHETYPES } fr
 import { useExecutorInventory } from "../workbench/use-executor-catalog.ts";
 import {
   AtmospherePreview,
+  CompanionSanctuaryArt,
   HostBridgeArt,
   type OnboardingProfile,
-  PetSanctuaryArt,
   RailLayoutPreview,
   ReadyBloomArt,
   TypographyPreviewArt,
@@ -253,11 +258,13 @@ export function Onboarding() {
 
   const resolvedLocale = useLocale();
   const systemLocale = useSystemLocale();
-  const petSummary = usePetSummary(null);
-  const { config: loadedPetConfig } = useSelectedPetConfig(petSummary.primaryPet?.petId ?? null);
-  const petPersona = loadedPetConfig?.persona ?? petSummary.config?.persona;
-  const { configure, createPet, pausePet, resumePet } = usePetActions();
-  const creatingPetRef = useRef(false);
+  const companionSummary = useCompanionSummary(null);
+  const { config: loadedCompanionConfig } = useSelectedCompanionConfig(
+    companionSummary.primaryCompanion?.companionId ?? null,
+  );
+  const companionPersona = loadedCompanionConfig?.persona ?? companionSummary.config?.persona;
+  const { configure, createCompanion, pauseCompanion, resumeCompanion } = useCompanionActions();
+  const creatingCompanionRef = useRef(false);
 
   const initialStepPref = useUi((s) => s.onboardingStep);
   const resolvedInitialStep: StepId =
@@ -280,16 +287,16 @@ export function Onboarding() {
   const webCamStreamRef = useRef<MediaStream | null>(null);
   const webCamTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
 
-  // Local companion customization draft synced to Host via `pet.configure`
-  const [petConfiguredInFlow, setPetConfiguredInFlow] = useState(petSummary.configured);
-  const [petEnabled, setPetEnabled] = useState(petSummary.enabled);
-  const [speciesId, setSpeciesId] = useState(petSummary.appearance.speciesId);
-  const [colorwayId, setColorwayId] = useState(petSummary.appearance.colorwayId);
-  const [petName, setPetName] = useState(petSummary.name);
+  // Local companion customization draft synced to Host via `companion.configure`
+  const [companionConfiguredInFlow, setCompanionConfiguredInFlow] = useState(companionSummary.configured);
+  const [companionEnabled, setCompanionEnabled] = useState(companionSummary.enabled);
+  const [speciesId, setSpeciesId] = useState(companionSummary.appearance.speciesId);
+  const [colorwayId, setColorwayId] = useState(companionSummary.appearance.colorwayId);
+  const [companionName, setCompanionName] = useState(companionSummary.name);
   const [showAllSpecies, setShowAllSpecies] = useState(false);
-  const [petSyncState, setPetSyncState] = useState<"idle" | "saving" | "saved">("idle");
+  const [companionSyncState, setCompanionSyncState] = useState<"idle" | "saving" | "saved">("idle");
   const [refreshingExec, setRefreshingExec] = useState(false);
-  const petReady = petSummary.configured || petConfiguredInFlow;
+  const companionReady = companionSummary.configured || companionConfiguredInFlow;
 
   const containerRef = useRef<HTMLDivElement>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -298,23 +305,23 @@ export function Onboarding() {
   const savedTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const closeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const mountedRef = useRef(true);
-  const petDirtyRef = useRef(false);
-  const commitPetDefaultsRef = useRef<() => void>(() => {});
+  const companionDirtyRef = useRef(false);
+  const commitCompanionDefaultsRef = useRef<() => void>(() => {});
 
   useEffect(() => {
-    if (petSummary.configured) setPetConfiguredInFlow(true);
-    if (petDirtyRef.current) return;
-    setPetEnabled(petSummary.enabled);
-    setSpeciesId(petSummary.appearance.speciesId);
-    setColorwayId(petSummary.appearance.colorwayId);
-    setPetName(petPersona?.name ?? petSummary.name);
+    if (companionSummary.configured) setCompanionConfiguredInFlow(true);
+    if (companionDirtyRef.current) return;
+    setCompanionEnabled(companionSummary.enabled);
+    setSpeciesId(companionSummary.appearance.speciesId);
+    setColorwayId(companionSummary.appearance.colorwayId);
+    setCompanionName(companionPersona?.name ?? companionSummary.name);
   }, [
-    petSummary.configured,
-    petSummary.enabled,
-    petSummary.appearance.speciesId,
-    petSummary.appearance.colorwayId,
-    petSummary.name,
-    petPersona?.name,
+    companionSummary.configured,
+    companionSummary.enabled,
+    companionSummary.appearance.speciesId,
+    companionSummary.appearance.colorwayId,
+    companionSummary.name,
+    companionPersona?.name,
   ]);
 
   const foundStepIndex = steps.findIndex((s) => s.id === activeStepId);
@@ -322,27 +329,30 @@ export function Onboarding() {
   const step = steps[stepIndex] ?? (steps[0] as StepDef);
   const lastIndex = steps.length - 1;
 
-  const selectedSpecies = getPetSpecies(speciesId);
-  const previewAppearance: PetAppearance = useMemo(
+  const selectedSpecies = getCompanionSpecies(speciesId);
+  const previewAppearance: CompanionAppearance = useMemo(
     () => ({
-      ...petSummary.appearance,
+      ...companionSummary.appearance,
       speciesId: selectedSpecies.id,
       colorwayId,
       accessoryId:
-        selectedSpecies.id === petSummary.appearance.speciesId
-          ? petSummary.appearance.accessoryId
+        selectedSpecies.id === companionSummary.appearance.speciesId
+          ? companionSummary.appearance.accessoryId
           : selectedSpecies.defaultAccessoryId,
       customCoatColor: null,
-      customImage: selectedSpecies.id === petSummary.appearance.speciesId ? petSummary.appearance.customImage : null,
+      customImage:
+        selectedSpecies.id === companionSummary.appearance.speciesId ? companionSummary.appearance.customImage : null,
       customImageKind:
-        selectedSpecies.id === petSummary.appearance.speciesId ? petSummary.appearance.customImageKind : null,
+        selectedSpecies.id === companionSummary.appearance.speciesId
+          ? companionSummary.appearance.customImageKind
+          : null,
     }),
-    [colorwayId, petSummary.appearance, selectedSpecies],
+    [colorwayId, companionSummary.appearance, selectedSpecies],
   );
-  const resolvedPetName = petName.trim() || selectedSpecies.defaultPersona[petSummary.locale].name;
-  const { patted, bubble, pat } = usePatReaction(selectedSpecies.id, petSummary.locale);
+  const resolvedCompanionName = companionName.trim() || selectedSpecies.defaultPersona[companionSummary.locale].name;
+  const { patted, bubble, pat } = usePatReaction(selectedSpecies.id, companionSummary.locale);
 
-  const activeWorkspaces = useMemo(() => workspaces.filter((w) => !w.archived && w.role !== "pet"), [workspaces]);
+  const activeWorkspaces = useMemo(() => workspaces.filter((w) => !w.archived && w.role !== "companion"), [workspaces]);
   const readyExecutorsCount = useMemo(
     () => executors.filter((e) => e.readiness.status === "ready" || e.readiness.status === "partial").length,
     [executors],
@@ -387,7 +397,7 @@ export function Onboarding() {
       if (!target) return;
       if (clamped !== stepIndex) {
         if (step.id === "look" && clamped > stepIndex) {
-          commitPetDefaultsRef.current();
+          commitCompanionDefaultsRef.current();
         }
         triggerHaptic(api.platform, api.ui, "selection");
       }
@@ -604,19 +614,20 @@ export function Onboarding() {
     return () => window.removeEventListener("ramulus:deep-link", onDeepLink);
   }, [goToStep, isTouchProfile]);
 
-  const syncPet = useCallback(
+  const syncCompanion = useCallback(
     async (next: { enabled: boolean; species: string; colorway: string; name: string }) => {
       if (!connected) return;
-      const sp = getPetSpecies(next.species);
-      const basePersona = defaultPersonaForSpecies(sp.id, petSummary.locale);
+      const sp = getCompanionSpecies(next.species);
+      const basePersona = defaultPersonaForSpecies(sp.id, companionSummary.locale);
       const cleanName = next.name.trim() || basePersona.name;
-      const targetPetId = petSummary.primaryPet?.petId ?? petSummary.pet?.petId;
-      if (!targetPetId) {
-        if (!next.enabled || creatingPetRef.current) return;
-        creatingPetRef.current = true;
-        setPetSyncState("saving");
+      const targetCompanionId =
+        companionSummary.primaryCompanion?.companionId ?? companionSummary.companion?.companionId;
+      if (!targetCompanionId) {
+        if (!next.enabled || creatingCompanionRef.current) return;
+        creatingCompanionRef.current = true;
+        setCompanionSyncState("saving");
         try {
-          const created = await createPet(
+          const created = await createCompanion(
             {
               name: cleanName,
               isPrimary: true,
@@ -640,123 +651,128 @@ export function Onboarding() {
           );
           if (!mountedRef.current) return;
           if (!created.error) {
-            setPetSyncState("saved");
+            setCompanionSyncState("saved");
             if (savedTimerRef.current) clearTimeout(savedTimerRef.current);
             savedTimerRef.current = setTimeout(() => {
               savedTimerRef.current = null;
-              if (mountedRef.current) setPetSyncState("idle");
+              if (mountedRef.current) setCompanionSyncState("idle");
             }, 1800);
           } else {
-            setPetSyncState("idle");
+            setCompanionSyncState("idle");
           }
         } finally {
-          creatingPetRef.current = false;
+          creatingCompanionRef.current = false;
         }
         return;
       }
-      setPetSyncState("saving");
-      const outcome = await configure(targetPetId, {
+      setCompanionSyncState("saving");
+      const outcome = await configure(targetCompanionId, {
         configured: true,
         appearance: {
           speciesId: sp.id,
           colorwayId: next.colorway,
           accessoryId:
-            sp.id === petSummary.appearance.speciesId ? petSummary.appearance.accessoryId : sp.defaultAccessoryId,
+            sp.id === companionSummary.appearance.speciesId
+              ? companionSummary.appearance.accessoryId
+              : sp.defaultAccessoryId,
           customCoatColor: null,
-          customImage: sp.id === petSummary.appearance.speciesId ? petSummary.appearance.customImage : null,
-          customImageKind: sp.id === petSummary.appearance.speciesId ? petSummary.appearance.customImageKind : null,
+          customImage: sp.id === companionSummary.appearance.speciesId ? companionSummary.appearance.customImage : null,
+          customImageKind:
+            sp.id === companionSummary.appearance.speciesId ? companionSummary.appearance.customImageKind : null,
         },
         persona: {
           name: cleanName,
-          tone: petPersona?.tone || basePersona.tone,
+          tone: companionPersona?.tone || basePersona.tone,
           greeting: basePersona.greeting.replace(basePersona.name, cleanName),
-          rules: petPersona?.rules.length ? petPersona.rules : basePersona.rules,
+          rules: companionPersona?.rules.length ? companionPersona.rules : basePersona.rules,
         },
       });
-      if (!outcome.error && next.enabled !== petSummary.enabled) {
-        await (next.enabled ? resumePet(targetPetId) : pausePet(targetPetId));
+      if (!outcome.error && next.enabled !== companionSummary.enabled) {
+        await (next.enabled ? resumeCompanion(targetCompanionId) : pauseCompanion(targetCompanionId));
       }
       if (!mountedRef.current) return;
       if (!outcome.error) {
-        setPetSyncState("saved");
+        setCompanionSyncState("saved");
         if (savedTimerRef.current) clearTimeout(savedTimerRef.current);
         savedTimerRef.current = setTimeout(() => {
           savedTimerRef.current = null;
-          if (mountedRef.current) setPetSyncState("idle");
+          if (mountedRef.current) setCompanionSyncState("idle");
         }, 1800);
       } else {
-        setPetSyncState("idle");
+        setCompanionSyncState("idle");
       }
     },
     [
       configure,
       connected,
-      createPet,
-      pausePet,
-      petPersona,
-      petSummary.appearance,
-      petSummary.enabled,
-      petSummary.locale,
-      petSummary.pet?.petId,
-      petSummary.primaryPet?.petId,
-      resumePet,
+      createCompanion,
+      pauseCompanion,
+      companionPersona,
+      companionSummary.appearance,
+      companionSummary.enabled,
+      companionSummary.locale,
+      companionSummary.companion?.companionId,
+      companionSummary.primaryCompanion?.companionId,
+      resumeCompanion,
     ],
   );
 
-  commitPetDefaultsRef.current = () => {
-    if (!petEnabled) return;
-    setPetConfiguredInFlow(true);
-    if (!petSummary.configured && !petDirtyRef.current) {
-      petDirtyRef.current = true;
-      void syncPet({ enabled: petEnabled, species: speciesId, colorway: colorwayId, name: petName });
+  commitCompanionDefaultsRef.current = () => {
+    if (!companionEnabled) return;
+    setCompanionConfiguredInFlow(true);
+    if (!companionSummary.configured && !companionDirtyRef.current) {
+      companionDirtyRef.current = true;
+      void syncCompanion({ enabled: companionEnabled, species: speciesId, colorway: colorwayId, name: companionName });
     }
   };
 
   const selectSpecies = (nextSpeciesId: string) => {
-    if (nextSpeciesId === speciesId && petEnabled && petReady) return;
-    petDirtyRef.current = true;
-    setPetConfiguredInFlow(true);
+    if (nextSpeciesId === speciesId && companionEnabled && companionReady) return;
+    companionDirtyRef.current = true;
+    setCompanionConfiguredInFlow(true);
     hapticSelection();
-    const sp = getPetSpecies(nextSpeciesId);
+    const sp = getCompanionSpecies(nextSpeciesId);
     const nextColorway = sp.defaultColorwayId;
-    const prevDefault = getPetSpecies(speciesId).defaultPersona[petSummary.locale].name;
+    const prevDefault = getCompanionSpecies(speciesId).defaultPersona[companionSummary.locale].name;
     const nextName =
-      !petName.trim() || petName.trim() === prevDefault ? sp.defaultPersona[petSummary.locale].name : petName;
+      !companionName.trim() || companionName.trim() === prevDefault
+        ? sp.defaultPersona[companionSummary.locale].name
+        : companionName;
     setSpeciesId(sp.id);
     setColorwayId(nextColorway);
-    setPetName(nextName);
-    setPetEnabled(true);
-    void syncPet({ enabled: true, species: sp.id, colorway: nextColorway, name: nextName });
+    setCompanionName(nextName);
+    setCompanionEnabled(true);
+    void syncCompanion({ enabled: true, species: sp.id, colorway: nextColorway, name: nextName });
   };
 
   const selectColorway = (nextColorwayId: string) => {
-    if (nextColorwayId === colorwayId && petEnabled && petReady) return;
-    petDirtyRef.current = true;
-    setPetConfiguredInFlow(true);
+    if (nextColorwayId === colorwayId && companionEnabled && companionReady) return;
+    companionDirtyRef.current = true;
+    setCompanionConfiguredInFlow(true);
     hapticSelection();
     setColorwayId(nextColorwayId);
-    setPetEnabled(true);
-    void syncPet({ enabled: true, species: speciesId, colorway: nextColorwayId, name: petName });
+    setCompanionEnabled(true);
+    void syncCompanion({ enabled: true, species: speciesId, colorway: nextColorwayId, name: companionName });
   };
 
-  const togglePetEnabled = () => {
-    petDirtyRef.current = true;
+  const toggleCompanionEnabled = () => {
+    companionDirtyRef.current = true;
     hapticSelection();
-    const next = !petEnabled;
-    if (next) setPetConfiguredInFlow(true);
-    setPetEnabled(next);
-    void syncPet({ enabled: next, species: speciesId, colorway: colorwayId, name: petName });
+    const next = !companionEnabled;
+    if (next) setCompanionConfiguredInFlow(true);
+    setCompanionEnabled(next);
+    void syncCompanion({ enabled: next, species: speciesId, colorway: colorwayId, name: companionName });
   };
 
-  const handlePetNameChange = (value: string) => {
-    petDirtyRef.current = true;
-    setPetName(value);
+  const handleCompanionNameChange = (value: string) => {
+    companionDirtyRef.current = true;
+    setCompanionName(value);
   };
 
-  const commitPetName = () => {
-    petDirtyRef.current = true;
-    setPetConfiguredInFlow(true);
-    void syncPet({ enabled: petEnabled, species: speciesId, colorway: colorwayId, name: petName });
+  const commitCompanionName = () => {
+    companionDirtyRef.current = true;
+    setCompanionConfiguredInFlow(true);
+    void syncCompanion({ enabled: companionEnabled, species: speciesId, colorway: colorwayId, name: companionName });
   };
 
   const refreshExecutors = async () => {
@@ -822,11 +838,11 @@ export function Onboarding() {
     host?.name ||
     (isMobileRemote && !isHostConnected ? t("ob.connect.remoteHostFallback") : t("ob.ws.hostFallback"));
 
-  const petSummaryLabel = !petReady
-    ? t("rail.pet")
-    : petEnabled
-      ? t("ob.pet.sumOn", { name: resolvedPetName, species: selectedSpecies.name[petSummary.locale] })
-      : t("ob.pet.sumOff");
+  const companionSummaryLabel = !companionReady
+    ? t("rail.companion")
+    : companionEnabled
+      ? t("ob.companion.sumOn", { name: resolvedCompanionName, species: selectedSpecies.name[companionSummary.locale] })
+      : t("ob.companion.sumOff");
 
   const railPreset = detectRailPreset(prefs.rail);
   const railEntryCount = countVisibleRailEntries(prefs.rail);
@@ -863,7 +879,7 @@ export function Onboarding() {
     look: t("ob.look.sum", {
       palette: t(`appearance.palette.${prefs.theme}`),
       mode: t(`appearance.${prefs.appearance}`),
-      pet: petSummaryLabel,
+      companion: companionSummaryLabel,
     }),
     typography: t("ob.typo.sum", {
       preset: typoPresetLabel,
@@ -1084,7 +1100,7 @@ export function Onboarding() {
               {step.id === "look" ? (
                 <LookAndCompanionStep
                   profile={profile}
-                  locale={petSummary.locale}
+                  locale={companionSummary.locale}
                   prefs={prefs}
                   setPrefs={setPrefs}
                   hasTranslucency={hasTranslucency}
@@ -1092,11 +1108,11 @@ export function Onboarding() {
                   appearance={previewAppearance}
                   speciesId={speciesId}
                   colorwayId={colorwayId}
-                  petName={petName}
-                  resolvedPetName={resolvedPetName}
-                  petEnabled={petEnabled}
+                  companionName={companionName}
+                  resolvedCompanionName={resolvedCompanionName}
+                  companionEnabled={companionEnabled}
                   showAllSpecies={showAllSpecies}
-                  syncState={petSyncState}
+                  syncState={companionSyncState}
                   connected={connected}
                   patted={patted}
                   bubble={bubble}
@@ -1112,9 +1128,9 @@ export function Onboarding() {
                   onToggleShowAll={() => setShowAllSpecies((v) => !v)}
                   onSelectSpecies={selectSpecies}
                   onSelectColorway={selectColorway}
-                  onNameChange={handlePetNameChange}
-                  onNameCommit={commitPetName}
-                  onToggleEnabled={togglePetEnabled}
+                  onNameChange={handleCompanionNameChange}
+                  onNameCommit={commitCompanionName}
+                  onToggleEnabled={toggleCompanionEnabled}
                   onJumpToConnect={hasConnectStep ? () => goToStep("connect", { openPairForm: true }) : undefined}
                 />
               ) : null}
@@ -1138,10 +1154,10 @@ export function Onboarding() {
                   prefs={prefs}
                   setPrefs={setPrefs}
                   dests={api.dests}
-                  petAppearance={previewAppearance}
-                  petReady={petReady}
-                  petEnabled={petEnabled}
-                  petName={resolvedPetName}
+                  companionAppearance={previewAppearance}
+                  companionReady={companionReady}
+                  companionEnabled={companionEnabled}
+                  companionName={resolvedCompanionName}
                   hasTrafficLights={hasTrafficLights}
                   hasHardwareKeyboard={hasHardwareKeyboard}
                   onHapticSelect={hapticSelection}
@@ -1156,8 +1172,8 @@ export function Onboarding() {
                   hasHardwareKeyboard={hasHardwareKeyboard}
                   steps={steps}
                   appearance={previewAppearance}
-                  showPet={petReady && petEnabled}
-                  petName={resolvedPetName}
+                  showCompanion={companionReady && companionEnabled}
+                  companionName={resolvedCompanionName}
                   patted={patted}
                   onPat={pat}
                   summaries={summaries}
@@ -1192,7 +1208,7 @@ export function Onboarding() {
                       finish(() => api.openSettings("peers"));
                     }
                   }}
-                  onGoPet={() => finish(() => api.go("pet"))}
+                  onGoCompanion={() => finish(() => api.go("companion"))}
                   onOpenCliAndSkills={
                     !isTouchProfile ? () => finish(() => api.openSettings("system", "sys.cli.section")) : undefined
                   }
@@ -1671,9 +1687,9 @@ function LookAndCompanionStep({
   appearance,
   speciesId,
   colorwayId,
-  petName,
-  resolvedPetName,
-  petEnabled,
+  companionName,
+  resolvedCompanionName,
+  companionEnabled,
   showAllSpecies,
   syncState,
   connected,
@@ -1697,12 +1713,12 @@ function LookAndCompanionStep({
   setPrefs: (p: Partial<Prefs>) => void;
   hasTranslucency: boolean;
   hasTrafficLights: boolean;
-  appearance: PetAppearance;
+  appearance: CompanionAppearance;
   speciesId: string;
   colorwayId: string;
-  petName: string;
-  resolvedPetName: string;
-  petEnabled: boolean;
+  companionName: string;
+  resolvedCompanionName: string;
+  companionEnabled: boolean;
   showAllSpecies: boolean;
   syncState: "idle" | "saving" | "saved";
   connected: boolean;
@@ -1740,10 +1756,10 @@ function LookAndCompanionStep({
     ["dark", "moon", "appearance.dark"],
   ];
 
-  const currentSpecies = getPetSpecies(speciesId);
+  const currentSpecies = getCompanionSpecies(speciesId);
   const visibleSpecies = showAllSpecies
-    ? PET_SPECIES
-    : PET_SPECIES.filter((s) => FEATURED_SPECIES.includes(s.id) || s.id === speciesId);
+    ? COMPANION_SPECIES
+    : COMPANION_SPECIES.filter((s) => FEATURED_SPECIES.includes(s.id) || s.id === speciesId);
 
   return (
     <div className="ob-split ob-look-split">
@@ -1752,7 +1768,7 @@ function LookAndCompanionStep({
           <h1 tabIndex={-1}>{t("ob.look.title")}</h1>
           {syncState !== "idle" ? (
             <span className={`tag${syncState === "saved" ? " ok" : " run"}`} role="status" aria-live="polite">
-              {t(syncState === "saved" ? "ob.pet.saved" : "ob.pet.saving")}
+              {t(syncState === "saved" ? "ob.companion.saved" : "ob.companion.saving")}
             </span>
           ) : null}
         </div>
@@ -1859,38 +1875,40 @@ function LookAndCompanionStep({
         </div>
 
         {/* Compact Companion Selector Card */}
-        <section className="ob-pet-panel" aria-label={t("ob.look.petSec")}>
+        <section className="ob-companion-panel" aria-label={t("ob.look.companionSec")}>
           <div className="ob-sec-h">
-            <span>{t("ob.look.petSec")}</span>
+            <span>{t("ob.look.companionSec")}</span>
             <div className="ob-sec-acts">
               <button type="button" className="link-btn" onClick={onToggleShowAll}>
-                {showAllSpecies ? t("ob.pet.lessSpecies") : t("ob.pet.moreSpecies", { n: PET_SPECIES.length })}
+                {showAllSpecies
+                  ? t("ob.companion.lessSpecies")
+                  : t("ob.companion.moreSpecies", { n: COMPANION_SPECIES.length })}
               </button>
               <button
                 type="button"
                 className="switch"
                 role="switch"
-                aria-checked={petEnabled}
-                aria-label={t("ob.pet.enable")}
+                aria-checked={companionEnabled}
+                aria-label={t("ob.companion.enable")}
                 onClick={onToggleEnabled}
               />
             </div>
           </div>
 
           {!connected ? (
-            <div className="ob-plat-note ob-pet-offline-row">
+            <div className="ob-plat-note ob-companion-offline-row">
               <Icon name="info" cls="sm" />
-              <span className="ob-pet-offline-text">{t("ob.pet.offlineNote")}</span>
+              <span className="ob-companion-offline-text">{t("ob.companion.offlineNote")}</span>
               {onJumpToConnect ? (
-                <button type="button" className="btn xs primary ob-pet-connect-btn" onClick={onJumpToConnect}>
-                  <span>{t("ob.pet.connectFirstBtn")}</span>
+                <button type="button" className="btn xs primary ob-companion-connect-btn" onClick={onJumpToConnect}>
+                  <span>{t("ob.companion.connectFirstBtn")}</span>
                   <Icon name="arrowR" cls="xs" />
                 </button>
               ) : null}
             </div>
           ) : null}
 
-          <fieldset className="ob-species-grid" aria-label={t("ob.pet.species")}>
+          <fieldset className="ob-species-grid" aria-label={t("ob.companion.species")}>
             {visibleSpecies.map((sp) => {
               const active = sp.id === speciesId;
               return (
@@ -1901,7 +1919,7 @@ function LookAndCompanionStep({
                   aria-pressed={active}
                   onClick={() => onSelectSpecies(sp.id)}
                 >
-                  <PetAvatar
+                  <CompanionAvatar
                     appearance={{
                       speciesId: sp.id,
                       colorwayId: active ? colorwayId : sp.defaultColorwayId,
@@ -1919,17 +1937,17 @@ function LookAndCompanionStep({
             })}
           </fieldset>
 
-          <div className="ob-look-pet-meta">
-            <div className="ob-field ob-pet-name-field">
+          <div className="ob-look-companion-meta">
+            <div className="ob-field ob-companion-name-field">
               <label className="ob-label" htmlFor={nameId}>
-                {t("ob.pet.name")}
+                {t("ob.companion.name")}
               </label>
               <input
                 id={nameId}
                 className="input ob-name-input"
-                value={petName}
+                value={companionName}
                 maxLength={32}
-                placeholder={t("ob.pet.namePlaceholder")}
+                placeholder={t("ob.companion.namePlaceholder")}
                 onChange={(e) => onNameChange(e.target.value)}
                 onBlur={onNameCommit}
                 onKeyDown={(e) => {
@@ -1941,8 +1959,8 @@ function LookAndCompanionStep({
             </div>
 
             <div className="ob-field">
-              <span className="ob-label">{t("ob.pet.colorway")}</span>
-              <fieldset className="ob-swatches" aria-label={t("ob.pet.colorway")}>
+              <span className="ob-label">{t("ob.companion.colorway")}</span>
+              <fieldset className="ob-swatches" aria-label={t("ob.companion.colorway")}>
                 {currentSpecies.colorways.map((cw) => (
                   <button
                     key={cw.id}
@@ -1973,14 +1991,14 @@ function LookAndCompanionStep({
           trafficLights={hasTrafficLights}
           rail={prefs.rail}
         />
-        <PetSanctuaryArt
+        <CompanionSanctuaryArt
           appearance={appearance}
-          enabled={petEnabled}
+          enabled={companionEnabled}
           patted={patted}
           bubble={bubble}
           onPat={onPat}
           compact={compact}
-          petName={resolvedPetName}
+          companionName={resolvedCompanionName}
           speciesName={currentSpecies.name[locale]}
         />
       </aside>
@@ -2183,10 +2201,10 @@ function WorkspaceLayoutStep({
   prefs,
   setPrefs,
   dests,
-  petAppearance,
-  petReady,
-  petEnabled,
-  petName,
+  companionAppearance,
+  companionReady,
+  companionEnabled,
+  companionName,
   hasTrafficLights,
   hasHardwareKeyboard,
   onHapticSelect,
@@ -2195,10 +2213,10 @@ function WorkspaceLayoutStep({
   prefs: Prefs;
   setPrefs: (p: Partial<Prefs>) => void;
   dests: ReturnType<typeof useShell>["dests"];
-  petAppearance: PetAppearance;
-  petReady: boolean;
-  petEnabled: boolean;
-  petName: string;
+  companionAppearance: CompanionAppearance;
+  companionReady: boolean;
+  companionEnabled: boolean;
+  companionName: string;
   hasTrafficLights: boolean;
   hasHardwareKeyboard: boolean;
   onHapticSelect: () => void;
@@ -2223,9 +2241,9 @@ function WorkspaceLayoutStep({
     setPrefs({ rail: { ...rail, visible: !rail.visible } });
   };
 
-  const togglePet = () => {
+  const toggleCompanion = () => {
     onHapticSelect();
-    setPrefs({ rail: { ...rail, showPet: !rail.showPet } });
+    setPrefs({ rail: { ...rail, showCompanion: !rail.showCompanion } });
   };
 
   const toggleGuide = () => {
@@ -2327,21 +2345,25 @@ function WorkspaceLayoutStep({
             <fieldset className="ob-rail-chips" aria-label={t("ob.layout.itemsTitle")}>
               <button
                 type="button"
-                className={`ob-rail-chip${rail.showPet ? " is-on" : ""}`}
-                data-rail-item="pet"
-                aria-pressed={rail.showPet}
-                onClick={togglePet}
+                className={`ob-rail-chip${rail.showCompanion ? " is-on" : ""}`}
+                data-rail-item="companion"
+                aria-pressed={rail.showCompanion}
+                onClick={toggleCompanion}
               >
                 <span className="ob-rail-chip-ic" aria-hidden="true">
-                  {petReady ? (
-                    <PetAvatar appearance={petAppearance} state={petEnabled ? "idle" : "sleeping"} size={18} />
+                  {companionReady ? (
+                    <CompanionAvatar
+                      appearance={companionAppearance}
+                      state={companionEnabled ? "idle" : "sleeping"}
+                      size={18}
+                    />
                   ) : (
-                    <Icon name="pet" cls="xs" />
+                    <Icon name="companion" cls="xs" />
                   )}
                 </span>
-                <span className="ob-rail-chip-lbl ell">{petName}</span>
+                <span className="ob-rail-chip-lbl ell">{companionName}</span>
                 <span className="ob-rail-chip-mark" aria-hidden="true">
-                  {rail.showPet ? <Icon name="check" cls="xs" /> : <Icon name="plus" cls="xs" />}
+                  {rail.showCompanion ? <Icon name="check" cls="xs" /> : <Icon name="plus" cls="xs" />}
                 </span>
               </button>
 
@@ -2401,7 +2423,7 @@ function WorkspaceLayoutStep({
             </div>
             <ul className="ob-norail-tips">
               <li>
-                <Icon name="pet" cls="xs" />
+                <Icon name="companion" cls="xs" />
                 <span>{t("ob.layout.noRailTip1")}</span>
               </li>
               <li>
@@ -2430,10 +2452,10 @@ function WorkspaceLayoutStep({
           profile={profile}
           rail={rail}
           dests={dests}
-          petAppearance={petAppearance}
-          petReady={petReady}
-          petEnabled={petEnabled}
-          petName={petName}
+          companionAppearance={companionAppearance}
+          companionReady={companionReady}
+          companionEnabled={companionEnabled}
+          companionName={companionName}
           glass={previewGlass}
           trafficLights={hasTrafficLights}
         />
@@ -2512,8 +2534,8 @@ function ReadyStep({
   hasHardwareKeyboard,
   steps,
   appearance,
-  showPet,
-  petName,
+  showCompanion,
+  companionName,
   patted,
   onPat,
   summaries,
@@ -2528,7 +2550,7 @@ function ReadyStep({
   onJump,
   onAddFolder,
   onPairDevice,
-  onGoPet,
+  onGoCompanion,
   onOpenCliAndSkills,
 }: {
   profile: OnboardingProfile;
@@ -2536,9 +2558,9 @@ function ReadyStep({
   isHostConnected: boolean;
   hasHardwareKeyboard: boolean;
   steps: readonly StepDef[];
-  appearance: PetAppearance;
-  showPet: boolean;
-  petName: string;
+  appearance: CompanionAppearance;
+  showCompanion: boolean;
+  companionName: string;
   patted: boolean;
   onPat: () => void;
   summaries: Partial<Record<StepId, string>>;
@@ -2558,7 +2580,7 @@ function ReadyStep({
   onJump: (idx: number) => void;
   onAddFolder: () => void;
   onPairDevice: () => void;
-  onGoPet: () => void;
+  onGoCompanion: () => void;
   onOpenCliAndSkills?: (() => void) | undefined;
 }) {
   const api = useShell();
@@ -2635,7 +2657,7 @@ function ReadyStep({
   return (
     <div className="ob-ready">
       <div className="ob-ready-head">
-        <ReadyBloomArt appearance={appearance} showPet={showPet} patted={patted} onPat={onPat} />
+        <ReadyBloomArt appearance={appearance} showCompanion={showCompanion} patted={patted} onPat={onPat} />
         <div className="ob-ready-head-copy">
           <span className="ob-eyebrow">{t("ob.ready.eyebrow")}</span>
           <h1 tabIndex={-1}>{t("ob.ready.title")}</h1>
@@ -2676,9 +2698,9 @@ function ReadyStep({
                   {isMobileRemote && !isHostConnected ? t("ob.ready.connectHostCta") : t("ob.ready.pairDevice")}
                 </span>
               </button>
-              <button type="button" className="btn ghost sm" onClick={onGoPet}>
-                <Icon name="pet" cls="xs" />
-                <span>{showPet ? t("ob.ready.goPet", { name: petName }) : t("rail.pet")}</span>
+              <button type="button" className="btn ghost sm" onClick={onGoCompanion}>
+                <Icon name="companion" cls="xs" />
+                <span>{showCompanion ? t("ob.ready.goCompanion", { name: companionName }) : t("rail.companion")}</span>
               </button>
               {onOpenCliAndSkills ? (
                 <button type="button" className="btn ghost sm" onClick={onOpenCliAndSkills}>

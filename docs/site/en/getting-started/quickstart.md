@@ -136,7 +136,7 @@ On [ramulus.app](https://ramulus.app), open **Connect** and enter the Host addre
 On your computer, review these settings during setup or later as needed.
 
 - **Appearance & Typography** — Choose Light or Dark appearance, pick one of six OKLCH palettes (`neutral`, `ramulus`, `paper`, `rose`, `iris`, `slate`), and pick a reading preset (`Balanced`, `Modern Studio`, `Editorial Reading`, `Engineering Dense`, `Large Comfort`).
-- **Destination Rail & Layout** — Decide whether the `54px` destination rail stays visible and which destinations (`Workbench`, `Computer`, `History`, `Plans`, `Spec`, `Library`, `Pet`) are pinned.
+- **Destination Rail & Layout** — Decide whether the `54px` destination rail stays visible and which destinations (`Workbench`, `Computer`, `History`, `Plans`, `Spec`, `Library`, `Companion`) are pinned.
 - **Agent Discovery** — Ramulus automatically probes your `PATH` and standard install locations for supported external Agent CLIs without modifying their config files.
 - **Permissions (macOS / Linux)** — Optionally review Screen Recording, Accessibility, Local Network, and Microphone permissions if you plan to use Ramulus Computer, voice dictation, or LAN discovery.
 

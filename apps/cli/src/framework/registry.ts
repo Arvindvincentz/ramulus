@@ -67,7 +67,7 @@ const CATEGORY_LABELS: Record<FamilyDef["category"], string> = {
   workspace: "Projects, Workspaces & Git Worktrees",
   orchestration: "Agents, Recursive Delegation & Graph",
   packages: "Self-Contained Skills, Profiles & Suites",
-  domains: "Plans, Terminals, Pet & Library",
+  domains: "Plans, Terminals, Companion & Library",
   host: "Host, Multi-Host Peers, Executors & Extensions",
 };
 
@@ -545,7 +545,7 @@ export class CommandRegistry {
 
     // Try matching two-word subcommands (e.g. `design variant create`, `host peer list`, `library files read`),
     // unless a one-word subcommand also exists and the caller passed flags specific to that one-word command
-    // (e.g. `ramulus pet publish --id op1 --intent answer receipt`, where "receipt" is <text>).
+    // (e.g. `ramulus companion publish --id op1 --intent answer receipt`, where "receipt" is <text>).
     const twoWord = rest[0] ? this.findCommand(fam.name, `${rawSecond} ${rest[0]}`) : null;
     const subCmd = this.findCommand(fam.name, rawSecond);
     const preferSubOverTwoWord = (() => {
@@ -604,7 +604,7 @@ export class CommandRegistry {
       return { commandName: `${fam.name} ${subCmd.subcommand}`, outcome: res ?? null };
     }
 
-    // Prefix sub-group help (e.g. `ramulus host peer --help`, `ramulus design variant --help`, `ramulus pet memory`)
+    // Prefix sub-group help (e.g. `ramulus host peer --help`, `ramulus design variant --help`, `ramulus companion memory`)
     const prefixMatches = familyCommands.filter((c) => c.subcommand.startsWith(`${rawSecond} `));
     if (prefixMatches.length && (wantHelp || rest.length === 0)) {
       const lines = [

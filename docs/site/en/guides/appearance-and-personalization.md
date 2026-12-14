@@ -46,4 +46,4 @@ pnpm ramulus history export <session-key-or-agent-id> --format markdown --out su
 
 ## Encrypted Backups (`.ramulus-backup`)
 
-Protect your Host state, Preferences, Library, and Pet memory with **AES-256-GCM** encrypted `.ramulus-backup` snapshots—scheduled locally or synced to any **WebDAV** server in **Settings › System & Data**.
+Protect your Host state, Preferences, Library, and Companion memory with **AES-256-GCM** encrypted `.ramulus-backup` snapshots—scheduled locally or synced to any **WebDAV** server in **Settings › System & Data**.

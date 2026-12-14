@@ -1196,10 +1196,10 @@ describe("Desktop renderer bridge", () => {
     onOpenUrl?.(event, "https://foreign.invalid/");
     expect(native.win.loadFile).toHaveBeenCalledTimes(opensBefore);
 
-    onOpenUrl?.(event, "ramulus://pet/primary");
+    onOpenUrl?.(event, "ramulus://companion/primary");
     expect(native.win.loadFile).toHaveBeenCalledTimes(opensBefore + 1);
     await expect(bridge.consumePendingDeepLinks()).resolves.toEqual([
-      { url: "ramulus://pet/primary", petId: "primary" },
+      { url: "ramulus://companion/primary", companionId: "primary" },
     ]);
   });
 });

@@ -40,7 +40,7 @@ describe("Host filesystem workspace IDs", () => {
     expect(isHostFsWorkspaceId("w-main")).toBe(false);
     expect(isHostFsWorkspaceId("hostfs_")).toBe(false);
     expect(isHostFsWorkspaceId("hostfs_cd")).toBe(false);
-    expect(isHostFsWorkspaceId("petfs_p1")).toBe(false);
+    expect(isHostFsWorkspaceId("companionfs_p1")).toBe(false);
   });
 
   it("recognizes .weba audio previews alongside standard image and media formats", () => {

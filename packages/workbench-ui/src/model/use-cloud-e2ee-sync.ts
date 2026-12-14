@@ -1,11 +1,11 @@
 // Live Layer 2 Zero-Knowledge E2EE Cloud Sync hook & orchestrator for the Workbench.
-// Syncs Preferences & Themes, Host Aliases, Portable Library assets, and Pet Personas
+// Syncs Preferences & Themes, Host Aliases, Portable Library assets, and Companion Personas
 // through PBKDF2-SHA256 + AES-256-GCM when signed in and unlocked; zero traffic otherwise.
 import {
   type CloudClient,
   createCloudClient,
+  extractPortableCompanionPersona,
   extractPortableLibraryRecord,
-  extractPortablePetPersona,
   extractPortableWorkspaceBlueprint,
   type HostStore,
   importCachedSyncKey,
@@ -36,7 +36,7 @@ export const VISIBLE_CLOUD_SYNC_NAMESPACES: readonly CloudSyncNamespace[] = [
   "preferences",
   "host_aliases",
   "library",
-  "pet_personas",
+  "companion_personas",
   "workspace_blueprints",
 ];
 
@@ -47,7 +47,7 @@ const VISIBILITY_SYNC_MIN_GAP_MS = 60_000;
 
 export interface PortableSyncSnapshot {
   library: Record<string, Record<string, unknown>>;
-  pet_personas: Record<string, Record<string, unknown>>;
+  companion_personas: Record<string, Record<string, unknown>>;
   prompt_templates: Record<string, Record<string, unknown>>;
   workspace_blueprints: Record<string, Record<string, unknown>>;
   host_aliases?: Record<string, string>;
@@ -58,7 +58,7 @@ export interface PortableSyncSnapshot {
 function emptyPortableSnapshot(): PortableSyncSnapshot {
   return {
     library: {},
-    pet_personas: {},
+    companion_personas: {},
     prompt_templates: {},
     workspace_blueprints: {},
     host_aliases: {},
@@ -115,7 +115,7 @@ function loadPortableCache(): PortableSyncSnapshot {
     }
     return {
       library: normalizePortableRecordMap(parsed.library),
-      pet_personas: normalizePortableRecordMap(parsed.pet_personas),
+      companion_personas: normalizePortableRecordMap(parsed.companion_personas),
       prompt_templates: normalizePortableRecordMap(parsed.prompt_templates),
       workspace_blueprints: normalizePortableRecordMap(parsed.workspace_blueprints),
       host_aliases: parsed.host_aliases && typeof parsed.host_aliases === "object" ? { ...parsed.host_aliases } : {},
@@ -336,30 +336,30 @@ export async function runWorkbenchCloudE2eeSync(
         }
       }
 
-      if (enabledSet.has("pet_personas")) {
+      if (enabledSet.has("companion_personas")) {
         const hostState = hostStore.getState();
         const currentHostId = hostState.host?.id ?? null;
-        const pets = hostState.allPets ?? hostState.pets ?? [];
-        for (const pet of pets) {
-          const { hostId, rawId } = parseCloudSyncEntityId(pet.petId, currentHostId);
+        const companions = hostState.allCompanions ?? hostState.companions ?? [];
+        for (const companion of companions) {
+          const { hostId, rawId } = parseCloudSyncEntityId(companion.companionId, currentHostId);
           const syncId = normalizeCloudSyncId(rawId, { hostId });
           if (!syncId) continue;
-          const sanitized = extractPortablePetPersona({
+          const sanitized = extractPortableCompanionPersona({
             id: rawId,
-            name: pet.name,
-            look: pet.appearance,
-            persona: { slug: pet.slug, isPrimary: pet.isPrimary },
-            updatedAt: pet.updatedAt,
+            name: companion.name,
+            look: companion.appearance,
+            persona: { slug: companion.slug, isPrimary: companion.isPrimary },
+            updatedAt: companion.updatedAt,
           });
           if (!sanitized) continue;
-          portable.pet_personas[syncId] = sanitized;
+          portable.companion_personas[syncId] = sanitized;
           portableDirty = true;
           out.push({
-            namespace: "pet_personas",
+            namespace: "companion_personas",
             syncId,
             payload: sanitized,
             deletedAt: null,
-            updatedAt: pet.updatedAt || Date.now(),
+            updatedAt: companion.updatedAt || Date.now(),
           });
         }
       }
@@ -396,7 +396,7 @@ export async function runWorkbenchCloudE2eeSync(
                 id: unscopeIdentifier(s.id),
                 name: s.title,
                 cron: formatCadenceSummary(s.cadence),
-                prompt: s.target.kind === "pet_trigger" ? "" : s.target.text,
+                prompt: s.target.kind === "companion_trigger" ? "" : s.target.text,
                 enabled: s.enabled,
               }));
             const gh = ws.git?.github;
@@ -472,8 +472,8 @@ export async function runWorkbenchCloudE2eeSync(
         return;
       }
 
-      if (namespace === "pet_personas") {
-        portable.pet_personas[syncId] = payload;
+      if (namespace === "companion_personas") {
+        portable.companion_personas[syncId] = payload;
         portableDirty = true;
         return;
       }
@@ -493,8 +493,8 @@ export async function runWorkbenchCloudE2eeSync(
       if (namespace === "library") {
         delete portable.library[syncId];
         portableDirty = true;
-      } else if (namespace === "pet_personas") {
-        delete portable.pet_personas[syncId];
+      } else if (namespace === "companion_personas") {
+        delete portable.companion_personas[syncId];
         portableDirty = true;
       } else if (namespace === "prompt_templates") {
         delete portable.prompt_templates[syncId];

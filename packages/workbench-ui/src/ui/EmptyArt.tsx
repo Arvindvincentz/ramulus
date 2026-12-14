@@ -1,14 +1,13 @@
 // Architectural editorial vector illustrations for Ramulus empty states.
 // Every scene uses Workbench semantic CSS tokens so it harmonizes across all 6 palettes
 // in light and dark appearance, native window translucency, and every zoom level.
-import { DEFAULT_PET_APPEARANCE } from "@ramulus/core";
+import { DEFAULT_COMPANION_APPEARANCE } from "@ramulus/core";
 import { type JSX, useId } from "react";
 import { BRAND_MARK_BRANCH_PATH } from "../brand-mark.ts";
+import { CompanionAvatar } from "../companion/CompanionAvatar.tsx";
+import { CompanionEmptyEmblem } from "../companion/CompanionEmptyArt.tsx";
+import { resolveCompanionFromList } from "../companion/companion-ref.ts";
 import { useOptionalHostTree } from "../host.tsx";
-import { PetAvatar } from "../pet/PetAvatar.tsx";
-import { PET_COMING_SOON } from "../pet/PetComingSoon.tsx";
-import { PetEmptyEmblem } from "../pet/PetEmptyArt.tsx";
-import { resolvePetFromList } from "../pet/pet-ref.ts";
 
 export type EmptyScene =
   | "stage"
@@ -18,8 +17,8 @@ export type EmptyScene =
   | "files"
   | "search"
   | "conversation"
-  | "pet-companion"
-  | "pet-matters"
+  | "companion"
+  | "companion-matters"
   | "plans"
   | "spec"
   | "spec-files"
@@ -513,7 +512,7 @@ function ConversationScene({ uid }: SceneProps) {
   );
 }
 
-function PetMattersScene({ uid }: SceneProps) {
+function CompanionMattersScene({ uid }: SceneProps) {
   return (
     <>
       <StudioBackdrop uid={uid} shadowY={130} shadowRx={56} />
@@ -1085,30 +1084,36 @@ function ErrorScene({ uid }: SceneProps) {
   );
 }
 
-/** Studio companion empty stage: clean architectural concentric ring framing the Pet or PetEmptyEmblem. */
-function PetCompanionArt({ uid }: SceneProps) {
-  const primaryPet = useOptionalHostTree(
-    (s) => resolvePetFromList(s.allPets ?? s.pets ?? [], null, s.primaryPetId),
+/** Studio companion empty stage: clean architectural concentric ring framing the Companion or CompanionEmptyEmblem. */
+function CompanionCompanionArt({ uid }: SceneProps) {
+  const primaryCompanion = useOptionalHostTree(
+    (s) => resolveCompanionFromList(s.allCompanions ?? s.companions ?? [], null, s.primaryCompanionId),
     null,
   );
-  const petReady = !PET_COMING_SOON && Boolean(primaryPet && primaryPet.configured !== false);
-  const petAppearance = primaryPet?.appearance ?? DEFAULT_PET_APPEARANCE;
+  const companionReady = Boolean(primaryCompanion && primaryCompanion.configured !== false);
+  const companionAppearance = primaryCompanion?.appearance ?? DEFAULT_COMPANION_APPEARANCE;
   return (
-    <div className="es-pet-stage" aria-hidden="true">
-      <svg className="es-pet-halo" viewBox="0 0 200 150" fill="none" aria-hidden="true" focusable="false">
+    <div className="es-companion-stage" aria-hidden="true">
+      <svg className="es-companion-halo" viewBox="0 0 200 150" fill="none" aria-hidden="true" focusable="false">
         <SceneDefs uid={uid} />
         <StudioBackdrop uid={uid} shadowY={126} shadowRx={44} guide="orbit" />
       </svg>
-      {petReady ? (
-        <PetAvatar appearance={petAppearance} state="idle" size={84} motion="hero" className="es-pet-img" />
+      {companionReady ? (
+        <CompanionAvatar
+          appearance={companionAppearance}
+          state="idle"
+          size={84}
+          motion="hero"
+          className="es-companion-img"
+        />
       ) : (
-        <PetEmptyEmblem size={74} glow className="es-pet-img" />
+        <CompanionEmptyEmblem size={74} glow className="es-companion-img" />
       )}
     </div>
   );
 }
 
-const SCENES: Record<Exclude<EmptyScene, "pet-companion">, (p: SceneProps) => JSX.Element> = {
+const SCENES: Record<Exclude<EmptyScene, "companion">, (p: SceneProps) => JSX.Element> = {
   stage: StageScene,
   "agent-tree": AgentTreeScene,
   "changes-clean": ChangesCleanScene,
@@ -1116,7 +1121,7 @@ const SCENES: Record<Exclude<EmptyScene, "pet-companion">, (p: SceneProps) => JS
   files: FilesScene,
   search: SearchScene,
   conversation: ConversationScene,
-  "pet-matters": PetMattersScene,
+  "companion-matters": CompanionMattersScene,
   plans: PlansScene,
   spec: SpecScene,
   "spec-files": SpecFilesScene,
@@ -1137,10 +1142,10 @@ export function EmptyArt({
   compact?: boolean;
 }) {
   const uid = `es${useId().replace(/[^a-zA-Z0-9_-]/g, "")}`;
-  if (scene === "pet-companion") {
+  if (scene === "companion") {
     return (
       <div className={`es-art${compact ? " is-compact" : ""}`} data-tone={tone} aria-hidden="true">
-        <PetCompanionArt uid={uid} />
+        <CompanionCompanionArt uid={uid} />
       </div>
     );
   }

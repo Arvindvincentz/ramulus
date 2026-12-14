@@ -2,7 +2,7 @@
 // component tests never wait on dynamic imports without forcing every worker to parse all 10 catalogs.
 // Additional locales (zh-TW, ja, ko, es, fr, de, pt-BR, ru) still load on demand via `loadCatalog()`.
 import { loadCatalog } from "@ramulus/i18n/runtime";
-import { preloadPetDestination } from "./destinations/pet.tsx";
+import { preloadCompanionDestination } from "./destinations/companion.tsx";
 import { preloadMobileShell } from "./shell/lazy-mobile-shell.tsx";
 import { preloadRemoteStartSurface } from "./shell/Stage.tsx";
 import { preloadEmptyArt } from "./ui/EmptyState.tsx";
@@ -17,7 +17,7 @@ await Promise.all([
   loadCatalog("en"),
   preloadMobileShell(),
   preloadRemoteStartSurface(),
-  preloadPetDestination(),
+  preloadCompanionDestination(),
   preloadComposerEditor(),
   preloadEmptyArt(),
   preloadOrchestrationCards(),

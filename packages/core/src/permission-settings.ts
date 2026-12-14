@@ -1,8 +1,8 @@
 // Host-owned Agent permission defaults, memory, and Full access confirmations.
 import { z } from "zod";
+import type { HostCompanionDefaults } from "./companion.ts";
 import { unscopeIdentifier } from "./identifiers.ts";
 import { PERMISSION_MODE_RANK, PermissionMode } from "./model.ts";
-import type { HostPetDefaults } from "./pet.ts";
 
 const PermissionMemoryMode = z.enum(["workspace", "global", "off"]);
 export type PermissionMemoryMode = z.infer<typeof PermissionMemoryMode>;
@@ -266,10 +266,10 @@ export function applyPermissionPreset(prefs: PermissionPrefs, preset: Permission
   };
 }
 
-/** Matching Host Pet defaults patch paired with each one-click permission preset. */
-export function presetPetDefaultsPatch(
+/** Matching Host Companion defaults patch paired with each one-click permission preset. */
+export function presetCompanionDefaultsPatch(
   preset: PermissionPresetId,
-): Pick<HostPetDefaults, "permissionMode" | "defaultWorkspacePolicy"> {
+): Pick<HostCompanionDefaults, "permissionMode" | "defaultWorkspacePolicy"> {
   if (preset === "unrestricted") {
     return { permissionMode: "full", defaultWorkspacePolicy: "all_workspaces" };
   }
@@ -279,17 +279,18 @@ export function presetPetDefaultsPatch(
   return { permissionMode: "ask", defaultWorkspacePolicy: "readonly_all" };
 }
 
-/** Detects which one-click permission preset currently matches Host and Pet defaults, or null if customized. */
+/** Detects which one-click permission preset currently matches Host and Companion defaults, or null if customized. */
 export function detectPermissionPreset(
   prefs: PermissionPrefs,
-  petDefaults?: Pick<HostPetDefaults, "permissionMode" | "defaultWorkspacePolicy"> | null,
+  companionDefaults?: Pick<HostCompanionDefaults, "permissionMode" | "defaultWorkspacePolicy"> | null,
 ): PermissionPresetId | null {
   if (
     prefs.defaultMode === "full" &&
     prefs.fullConfirm === "never" &&
     prefs.autoDispatchPeers &&
     prefs.surfaceDefaults.plans === "full" &&
-    (!petDefaults || (petDefaults.permissionMode === "full" && petDefaults.defaultWorkspacePolicy === "all_workspaces"))
+    (!companionDefaults ||
+      (companionDefaults.permissionMode === "full" && companionDefaults.defaultWorkspacePolicy === "all_workspaces"))
   ) {
     return "unrestricted";
   }
@@ -297,7 +298,8 @@ export function detectPermissionPreset(
     prefs.defaultMode === "auto" &&
     prefs.autoDispatchPeers &&
     prefs.surfaceDefaults.plans === "auto" &&
-    (!petDefaults || (petDefaults.permissionMode === "auto" && petDefaults.defaultWorkspacePolicy === "all_workspaces"))
+    (!companionDefaults ||
+      (companionDefaults.permissionMode === "auto" && companionDefaults.defaultWorkspacePolicy === "all_workspaces"))
   ) {
     return "smooth";
   }
@@ -305,7 +307,8 @@ export function detectPermissionPreset(
     prefs.defaultMode === "ask" &&
     !prefs.autoDispatchPeers &&
     prefs.surfaceDefaults.plans === "ask" &&
-    (!petDefaults || (petDefaults.permissionMode === "ask" && petDefaults.defaultWorkspacePolicy !== "all_workspaces"))
+    (!companionDefaults ||
+      (companionDefaults.permissionMode === "ask" && companionDefaults.defaultWorkspacePolicy !== "all_workspaces"))
   ) {
     return "safe";
   }

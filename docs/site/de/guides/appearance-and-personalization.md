@@ -46,4 +46,4 @@ pnpm ramulus history export <session-key-or-agent-id> --format markdown --out su
 
 ## Verschlüsselte Backups (`.ramulus-backup`)
 
-Sichern Sie Ihren Host-Zustand, Ihre Einstellungen, Ihre Library und den Pet-Speicher mit **AES-256-GCM**-verschlüsselten `.ramulus-backup`-Snapshots – lokal zeitgesteuert oder mit einem beliebigen **WebDAV**-Server synchronisiert unter **Einstellungen › System & Daten**.
+Sichern Sie Ihren Host-Zustand, Ihre Einstellungen, Ihre Library und den Companion-Speicher mit **AES-256-GCM**-verschlüsselten `.ramulus-backup`-Snapshots – lokal zeitgesteuert oder mit einem beliebigen **WebDAV**-Server synchronisiert unter **Einstellungen › System & Daten**.

@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
+import { companionPreviewText } from "./companion.ts";
 import {
   classifyPrefixedEntityId,
+  companionMessageRefToRamulusUri,
   contextRefFromRamulusUri,
   contextRefToRamulusUri,
   degradeRamulusMarkup,
@@ -16,13 +18,11 @@ import {
   parseRamulusDirectiveLine,
   parseRamulusUri,
   parseSessionIdentifier,
-  petMessageRefToRamulusUri,
   scopeIdentifier,
   shortenIdentifier,
   splitHostScope,
   unscopeIdentifier,
 } from "./identifiers.ts";
-import { petPreviewText } from "./pet.ts";
 
 describe("@ramulus/core unified identifiers, sessions, URIs, and envelopes", () => {
   it("handles multi-Host scoping and optical shortening", () => {
@@ -160,7 +160,7 @@ describe("@ramulus/core unified identifiers, sessions, URIs, and envelopes", () 
     expect(classifyPrefixedEntityId("spc-change1")?.kind).toBe("spec");
     expect(classifyPrefixedEntityId("cs-session1")?.kind).toBe("computer");
     expect(classifyPrefixedEntityId("gen_01abc")?.kind).toBe("genui");
-    expect(classifyPrefixedEntityId("petfs_pet-1")?.kind).toBe("workspace");
+    expect(classifyPrefixedEntityId("companionfs_companion-1")?.kind).toBe("workspace");
     expect(classifyPrefixedEntityId("plainword")).toBeNull();
   });
 
@@ -183,8 +183,11 @@ describe("@ramulus/core unified identifiers, sessions, URIs, and envelopes", () 
       ],
       ["ramulus://report/rep-1?assignment=asgn-1", { kind: "report", reportId: "rep-1", assignmentId: "asgn-1" }],
       ["ramulus://question/xq-1", { kind: "question", questionId: "xq-1" }],
-      ["ramulus://pet/h-1/pet-ram", { kind: "pet", hostId: "h-1", petId: "pet-ram" }],
-      ["ramulus://matter/q4-launch?pet=pet-ram", { kind: "matter", slugOrId: "q4-launch", petId: "pet-ram" }],
+      ["ramulus://companion/h-1/companion-ram", { kind: "companion", hostId: "h-1", companionId: "companion-ram" }],
+      [
+        "ramulus://matter/q4-launch?companion=companion-ram",
+        { kind: "matter", slugOrId: "q4-launch", companionId: "companion-ram" },
+      ],
       [
         "ramulus://spec/ks-1/changes/auth/proposal.md?change=spc-1",
         { kind: "spec", sourceId: "ks-1", relPath: "changes/auth/proposal.md", changeId: "spc-1" },
@@ -217,7 +220,7 @@ describe("@ramulus/core unified identifiers, sessions, URIs, and envelopes", () 
     expect(isSafeRamulusHref("https://example.com")).toBe(false);
 
     expect(
-      petMessageRefToRamulusUri({
+      companionMessageRefToRamulusUri({
         kind: "agent",
         hostId: "h-1",
         agentId: "a-2",
@@ -321,13 +324,13 @@ describe("@ramulus/core unified identifiers, sessions, URIs, and envelopes", () 
     expect(speech).toContain("Revenue Q4");
     expect(speech).toContain("Latency Chart");
 
-    const preview = petPreviewText(input);
+    const preview = companionPreviewText(input);
     expect(preview).not.toContain("::genui");
     expect(preview).not.toContain("\uE200");
     expect(preview).not.toContain("ramulus://");
     expect(preview).toContain("Auth Worker");
 
-    expect(petPreviewText("**修复完成：**更新 `foo_bar_baz` 和 **正在处理")).toBe(
+    expect(companionPreviewText("**修复完成：**更新 `foo_bar_baz` 和 **正在处理")).toBe(
       "修复完成：更新 foo_bar_baz 和 正在处理",
     );
   });

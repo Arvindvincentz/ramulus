@@ -54,7 +54,7 @@ ramulus completion <zsh|bash|fish>     # Скрипты автодополнен
 | **Ядро и интроспекция** | `version`, `commands`, `schema`, `context`, `receipt`, `status`, `doctor`, `resolve`, `completion` |
 | **Проекты и код** | `project` (`projects`), `workspace`, `worktree`, `git`, `terminal` |
 | **Agent и оркестрация** | `agent`, `assignment`, `graph`, `executors` (`agents`), `extensions`, `usage` |
-| **Встроенные возможности** | `browser`, `computer`, `genui`, `plan`, `run`, `pet`, `spec`, `history` |
+| **Встроенные возможности** | `browser`, `computer`, `genui`, `plan`, `run`, `companion`, `spec`, `history` |
 | **Library и учётные данные** | `library`, `skills`, `profile`, `suite`, `vault` |
 | **Host и мультиустройства** | `host` (`status`, `review`, `apply`, `restart --when-idle`, `pair`, `invite`, `add`, `use`, `list`, `devices`, `revoke`, `peer`, `capacity`, `recommend`) |
 
@@ -96,7 +96,7 @@ ramulus completion <zsh|bash|fish>     # Скрипты автодополнен
 Вставьте любой URI `ramulus://` в Workbench (`⌘K`) или передайте его в `ramulus resolve <uri>`:
 
 - `ramulus://agent/<id>` · `ramulus://workspace/<id>` · `ramulus://project/<id>`
-- `ramulus://plan/<id>` · `ramulus://spec/<id>` · `ramulus://pet/<id>`
+- `ramulus://plan/<id>` · `ramulus://spec/<id>` · `ramulus://companion/<id>`
 
 Основные переменные окружения:
 

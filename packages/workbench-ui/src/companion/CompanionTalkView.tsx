@@ -1,0 +1,724 @@
+import "./companion-dest-styles.ts";
+import { resolveCompanionPalette } from "@ramulus/companion";
+import type {
+  AttachmentRef,
+  CompanionConfigurePatch,
+  CompanionMessageRef,
+  CompanionRef,
+  CompanionStreamPhase,
+  ComputerSession,
+  PermissionMode,
+} from "@ramulus/core";
+import { type CSSProperties, type DragEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useConnectionOverview } from "../host/use-connection-state.ts";
+import { useHostStore, useVisibleHostTree } from "../host.tsx";
+import { useT } from "../i18n.tsx";
+import { Icon } from "../icons.tsx";
+import { useShell } from "../shell/context.ts";
+import { panes } from "../state/layout.ts";
+import { useUi } from "../state/ui-store.ts";
+import { computerKey } from "../workbench/keys.ts";
+import { CompanionComposer } from "./CompanionComposer.tsx";
+import { CompanionOfflineBanner } from "./CompanionCreateWizard.tsx";
+import { CompanionStream, filterVisibleStreamMessages } from "./CompanionStream.tsx";
+import { useCompanionBackdrop } from "./companion-backdrop.ts";
+import { deriveStageContextRef } from "./companion-composer-refs.ts";
+import type { CompanionReplyQuote } from "./companion-reply-quote.ts";
+import { findCompanionMessageMatches } from "./companion-transcript.ts";
+import { companionTalkKey, isBorrowedWorkbenchTabKey } from "./keys.ts";
+
+const EMPTY_COMPUTER_SESSIONS: readonly ComputerSession[] = [];
+
+function hasDraggedFiles(e: DragEvent): boolean {
+  return Boolean(e.dataTransfer && Array.from(e.dataTransfer.types ?? []).includes("Files"));
+}
+
+import {
+  rawCompanionId,
+  resolveCompanionFromList,
+  useCompanionActions,
+  useCompanionMatters,
+  useCompanionPermissions,
+  useCompanionStream,
+  useCompanionSummary,
+  useCompanionsDirectory,
+  useCompanionTurns,
+  useCompanionVoice,
+  useSelectedCompanionConfig,
+} from "./use-companion.ts";
+
+export interface CompanionTalkViewProps {
+  companionRef?: CompanionRef | null;
+}
+
+export function CompanionTalkView({ companionRef }: CompanionTalkViewProps) {
+  const api = useShell();
+  const hostStore = useHostStore();
+  const t = useT();
+  const conn = useConnectionOverview();
+  const companionActiveMatterSlug = useUi((s) => s.companionActiveMatterSlug);
+  const computerSessions = useVisibleHostTree((s) => s.computerSessions ?? EMPTY_COMPUTER_SESSIONS);
+  const workspaces = useVisibleHostTree((s) => s.workspaces);
+  const agents = useVisibleHostTree((s) => s.agents);
+  const [replyQuote, setReplyQuote] = useState<CompanionReplyQuote | null>(null);
+  const [dismissedStageTabKey, setDismissedStageTabKey] = useState<string | null>(null);
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [searchQuery, setSearchQuery] = useState("");
+  const [searchCursor, setSearchCursor] = useState(0);
+  const [stageDragging, setStageDragging] = useState(false);
+  const stageRef = useRef<HTMLDivElement>(null);
+  const searchInputRef = useRef<HTMLInputElement>(null);
+  const dragDepthRef = useRef(0);
+  const dropIngestRef = useRef<((files: FileList | readonly File[]) => void) | null>(null);
+
+  const { allCompanions, primaryCompanion } = useCompanionsDirectory();
+  const summaryState = useCompanionSummary(companionRef);
+  const { setView, resumeCompanion, openMatter, configure } = useCompanionActions();
+
+  const companion = useMemo(
+    () =>
+      summaryState.companion ??
+      resolveCompanionFromList(allCompanions, companionRef, primaryCompanion?.companionId) ??
+      null,
+    [allCompanions, companionRef, primaryCompanion?.companionId, summaryState.companion],
+  );
+
+  const companionId = companion?.companionId ?? (companionRef ? rawCompanionId(companionRef.companionId) : null);
+  const selectedConfig = useSelectedCompanionConfig(companionId);
+  const { activeMatters, matters } = useCompanionMatters(companionId);
+
+  const prevCompanionIdRef = useRef(companionId);
+  useEffect(() => {
+    if (prevCompanionIdRef.current === companionId) return;
+    prevCompanionIdRef.current = companionId;
+    setReplyQuote(null);
+    setDismissedStageTabKey(null);
+    setSearchOpen(false);
+    setSearchQuery("");
+    setSearchCursor(0);
+    setStageDragging(false);
+    dragDepthRef.current = 0;
+  }, [companionId]);
+
+  const siblingSplitTabKey = useUi((s) => {
+    if (!companionId) return null;
+    const grp = s.groups[`companion@${companionId}`];
+    if (!grp) return null;
+    const allPanes = panes(grp.root);
+    if (allPanes.length < 2) return null;
+    const talkKey = companionTalkKey(companionId);
+    for (const p of allPanes) {
+      const active = p.tabs[p.act] ?? p.tabs[0];
+      if (active && active !== talkKey && isBorrowedWorkbenchTabKey(active)) {
+        return active;
+      }
+    }
+    return null;
+  });
+
+  useEffect(() => {
+    if (!siblingSplitTabKey || dismissedStageTabKey !== siblingSplitTabKey) {
+      setDismissedStageTabKey(null);
+    }
+  }, [dismissedStageTabKey, siblingSplitTabKey]);
+
+  const stageContext = useMemo(() => {
+    if (!siblingSplitTabKey || dismissedStageTabKey === siblingSplitTabKey) return null;
+    // Reference `workspaces` & `agents` so context titles stay fresh if renamed
+    void workspaces;
+    void agents;
+    return deriveStageContextRef(siblingSplitTabKey, hostStore.getState());
+  }, [agents, dismissedStageTabKey, hostStore, siblingSplitTabKey, workspaces]);
+
+  const activeMatter = useMemo(() => {
+    if (!companionActiveMatterSlug) return null;
+    return (
+      activeMatters.find((m) => m.slug === companionActiveMatterSlug || m.matterId === companionActiveMatterSlug) ??
+      null
+    );
+  }, [activeMatters, companionActiveMatterSlug]);
+
+  const stream = useCompanionStream(companionId, activeMatter?.matterId ?? null, { includeDraft: false });
+  const { turns, activeTurn } = useCompanionTurns(companionId, 40);
+  const { permissions, answerPermission } = useCompanionPermissions(companionId);
+  const voice = useCompanionVoice(selectedConfig.config, selectedConfig.hostDefaults);
+  const backdrop = useCompanionBackdrop(companionId ?? "", companion?.appearance.backdropPreset);
+  const companionPalette = useMemo(
+    () => (companion ? resolveCompanionPalette(companion.appearance) : null),
+    [companion],
+  );
+  const visibleMessages = useMemo(() => filterVisibleStreamMessages(stream.messages), [stream.messages]);
+
+  const effectivePhase: CompanionStreamPhase | null = useMemo(() => {
+    if (stream.phase) return stream.phase;
+    if (!companionId || !activeTurn) return null;
+    return {
+      type: "companion.phase",
+      companionId,
+      turnId: activeTurn.turnId,
+      phase: activeTurn.status === "queued" ? "queued" : "thinking",
+      startedAt: activeTurn.startedAt ?? activeTurn.queuedAt,
+      ...(activeTurn.activeTool ? { toolTitle: activeTurn.activeTool } : {}),
+      ...(activeTurn.plan?.length ? { plan: activeTurn.plan } : {}),
+      ...(activeTurn.lastEventAt ? { lastEventAt: activeTurn.lastEventAt } : {}),
+    };
+  }, [activeTurn, companionId, stream.phase]);
+
+  const historyPrompts = useMemo(() => {
+    const out: string[] = [];
+    for (let i = stream.messages.length - 1; i >= 0 && out.length < 30; i--) {
+      const m = stream.messages[i];
+      if (m && m.role === "user" && m.text.trim()) out.push(m.text);
+    }
+    return out;
+  }, [stream.messages]);
+
+  const isPaused = companion?.status === "paused";
+  const isWorkspaceUnavailable = companion?.status === "workspace_unavailable";
+  const resolvedCompanionId = companion?.companionId ?? null;
+  const activeMatterId = activeMatter?.matterId ?? null;
+  const activeTurnId = effectivePhase?.turnId ?? null;
+  const isEmptyChat =
+    visibleMessages.length === 0 &&
+    stream.outbox.length === 0 &&
+    permissions.length === 0 &&
+    !effectivePhase &&
+    stream.status !== "loading";
+
+  // Live Computer Control session banner (prioritize handoff_waiting, then agent_acting)
+  const liveComputerSession = useMemo(() => {
+    const active = computerSessions.filter((s) => s.state === "handoff_waiting" || s.state === "agent_acting");
+    return active.find((s) => s.state === "handoff_waiting") ?? active[0] ?? null;
+  }, [computerSessions]);
+
+  // In-conversation search state
+  const searchMatches = useMemo(
+    () => (searchOpen && searchQuery.trim() ? findCompanionMessageMatches(stream.messages, searchQuery) : []),
+    [searchOpen, searchQuery, stream.messages],
+  );
+  const clampedSearchIdx =
+    searchMatches.length > 0
+      ? ((searchCursor % searchMatches.length) + searchMatches.length) % searchMatches.length
+      : 0;
+  const activeSearchMsgId = searchMatches.length > 0 ? (searchMatches[clampedSearchIdx] ?? null) : null;
+
+  useEffect(() => {
+    setSearchCursor(searchQuery.trim() && searchMatches.length > 0 ? searchMatches.length - 1 : 0);
+  }, [searchQuery, searchMatches.length]);
+
+  const openSearchBar = useCallback(() => {
+    setSearchOpen(true);
+    requestAnimationFrame(() => {
+      searchInputRef.current?.focus();
+      searchInputRef.current?.select();
+    });
+  }, []);
+
+  const closeSearchBar = useCallback(() => {
+    setSearchOpen(false);
+    setSearchQuery("");
+    setSearchCursor(0);
+  }, []);
+
+  const stepSearch = useCallback(
+    (delta: 1 | -1) => {
+      if (searchMatches.length === 0) return;
+      setSearchCursor((prev) => (prev + delta + searchMatches.length) % searchMatches.length);
+    },
+    [searchMatches.length],
+  );
+
+  // Intercept Cmd+F / Ctrl+F when focus is inside the Companion talk stage (or no dialog is blocking)
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === "f") {
+        const stage = stageRef.current;
+        if (!stage) return;
+        const activeEl = document.activeElement;
+        const insideStage = activeEl ? stage.contains(activeEl) || activeEl === document.body : true;
+        if (!insideStage) return;
+        e.preventDefault();
+        openSearchBar();
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [openSearchBar]);
+
+  const registerDropIngest = useCallback((fn: ((files: FileList | readonly File[]) => void) | null) => {
+    dropIngestRef.current = fn;
+  }, []);
+
+  const handleStageDragEnter = useCallback((e: DragEvent<HTMLDivElement>) => {
+    if (!hasDraggedFiles(e)) return;
+    e.preventDefault();
+    dragDepthRef.current += 1;
+    setStageDragging(true);
+  }, []);
+
+  const handleStageDragOver = useCallback((e: DragEvent<HTMLDivElement>) => {
+    if (!hasDraggedFiles(e)) return;
+    e.preventDefault();
+    e.dataTransfer.dropEffect = "copy";
+    setStageDragging(true);
+  }, []);
+
+  const handleStageDragLeave = useCallback((e: DragEvent<HTMLDivElement>) => {
+    if (!hasDraggedFiles(e)) return;
+    dragDepthRef.current = Math.max(0, dragDepthRef.current - 1);
+    if (dragDepthRef.current === 0) setStageDragging(false);
+  }, []);
+
+  const handleStageDrop = useCallback((e: DragEvent<HTMLDivElement>) => {
+    dragDepthRef.current = 0;
+    setStageDragging(false);
+    const files = e.dataTransfer?.files;
+    if (!files || files.length === 0) return;
+    e.preventDefault();
+    dropIngestRef.current?.(files);
+  }, []);
+
+  const handleTakeOverComputer = useCallback(
+    async (sess: ComputerSession) => {
+      try {
+        await api.host.client.computer?.takeControl(sess.id);
+        api.openTab(computerKey(sess.id), { dest: "companion", beside: true });
+      } catch (err) {
+        api.overlays.toast(err instanceof Error ? err.message : String(err), { kind: "err" });
+      }
+    },
+    [api],
+  );
+
+  const handleEmergencyStopComputer = useCallback(
+    async (sess: ComputerSession) => {
+      try {
+        await api.host.client.computer?.emergencyStop(sess.id, "companion_talk_banner_stop");
+        api.overlays.toast(t("computer.emergencyStopped"), { kind: "err" });
+      } catch (err) {
+        api.overlays.toast(err instanceof Error ? err.message : String(err), { kind: "err" });
+      }
+    },
+    [api, t],
+  );
+
+  const handleCancelTurn = useCallback(
+    (turnId?: string, opts?: { withdrawMessage?: boolean }) => stream.cancelTurn(turnId, opts),
+    [stream.cancelTurn],
+  );
+  const handleStop = useCallback(() => {
+    if (!activeTurnId) return Promise.resolve();
+    return stream.cancelTurn(activeTurnId);
+  }, [activeTurnId, stream.cancelTurn]);
+  const handleRetryTurn = useCallback(
+    async (turnId: string) => {
+      const res = await stream.retryTurn(turnId);
+      if (res.error) api.overlays.toast(res.error, { kind: "err" });
+      return res;
+    },
+    [api.overlays, stream.retryTurn],
+  );
+  const handleCheckTurn = useCallback(
+    async (turnId: string) => {
+      const res = await stream.checkTurn(turnId);
+      if (res.error) api.overlays.toast(res.error, { kind: "err" });
+      return res;
+    },
+    [api.overlays, stream.checkTurn],
+  );
+  const handleWithdrawQueued = useCallback(
+    async (turnId: string, restoreText: string) => {
+      const res = await stream.cancelTurn(turnId, { withdrawMessage: true });
+      if (res.error) {
+        api.overlays.toast(res.error, { kind: "err" });
+        return res;
+      }
+      if (restoreText.trim()) {
+        stream.setDraft(restoreText, { matterId: activeMatterId, mode: "queue", immediate: true });
+        requestAnimationFrame(() => api.focusComposer());
+      }
+      api.overlays.toast(t("companion.stream.withdrawnToast"), { kind: "info" });
+      return res;
+    },
+    [activeMatterId, api, stream.cancelTurn, stream.setDraft, t],
+  );
+  const handleOpenProviders = useCallback(() => {
+    api.openSettings("providers");
+  }, [api]);
+  const handleOpenCompanionSettings = useCallback(() => {
+    setView("settings");
+  }, [setView]);
+  const handleClearReplyQuote = useCallback(() => setReplyQuote(null), []);
+  const handleUsePrompt = useCallback(
+    (promptText: string) => {
+      stream.setDraft(promptText, {
+        matterId: activeMatterId,
+        mode: "queue",
+        immediate: true,
+      });
+      requestAnimationFrame(() => api.focusComposer());
+    },
+    [activeMatterId, api, stream.setDraft],
+  );
+  const handleConfigureExec = useCallback(
+    (mainExec: NonNullable<CompanionConfigurePatch["mainExec"]>) => {
+      if (!resolvedCompanionId) return Promise.resolve();
+      return configure(resolvedCompanionId, { mainExec });
+    },
+    [configure, resolvedCompanionId],
+  );
+  const handleConfigurePermission = useCallback(
+    (permissionMode: PermissionMode | null) => {
+      if (!resolvedCompanionId) return Promise.resolve();
+      return configure(resolvedCompanionId, { permissionMode });
+    },
+    [configure, resolvedCompanionId],
+  );
+  const currentCompanionPerm: PermissionMode =
+    selectedConfig.config?.permissionMode ?? selectedConfig.hostDefaults?.permissionMode ?? "ask";
+  const handleUpgradePermissionAndApprove = useCallback(
+    async (turnId: string, requestId: string) => {
+      if (!resolvedCompanionId) return;
+      await configure(resolvedCompanionId, { permissionMode: "full" });
+      await answerPermission(turnId, requestId, "allow_always");
+      api.overlays.toast(t("approval.upgradeDone", { mode: t("perm.full") }), { kind: "ok" });
+    },
+    [answerPermission, api.overlays, configure, resolvedCompanionId, t],
+  );
+  const handleClearMatter = useCallback(() => openMatter(null), [openMatter]);
+  const handleSend = useCallback(
+    ({
+      text,
+      matterId,
+      mode,
+      attachments,
+      refs,
+    }: {
+      text: string;
+      matterId: string | null;
+      mode: "queue" | "steer";
+      attachments: AttachmentRef[];
+      refs: CompanionMessageRef[];
+    }) =>
+      stream.sendMessage({
+        text,
+        matterId: matterId ?? undefined,
+        mode,
+        attachments: attachments.length > 0 ? attachments : undefined,
+        refs: refs.length > 0 ? refs : undefined,
+      }),
+    [stream.sendMessage],
+  );
+
+  const hasNotices = !conn.online || isPaused || isWorkspaceUnavailable;
+  const notices = useMemo(() => {
+    if (!hasNotices || !resolvedCompanionId) return null;
+    return (
+      <>
+        {!conn.online ? (
+          <CompanionOfflineBanner message={conn.tipText || conn.statusText || t("companion.hostOfflineBanner")} />
+        ) : null}
+        {isWorkspaceUnavailable ? (
+          <div className="companion-notice" data-tone="error" role="alert">
+            <Icon name="info" cls="xs" />
+            <span className="companion-notice-copy">
+              <b>{t("companion.dir.unavailableTitle")}</b>
+              <span>{t("companion.dir.unavailableBody")}</span>
+            </span>
+            <button type="button" className="btn xs primary" onClick={() => setView("settings")}>
+              {t("companion.dir.rebind")}
+            </button>
+          </div>
+        ) : null}
+        {isPaused ? (
+          <div className="companion-notice" data-tone="attention" role="status">
+            <Icon name="pause" cls="xs" />
+            <span className="companion-notice-copy">
+              <b>{t("companion.status.paused")}</b>
+            </span>
+            <button type="button" className="btn xs" onClick={() => void resumeCompanion(resolvedCompanionId)}>
+              <Icon name="play" cls="xs" />
+              {t("companion.enableNow")}
+            </button>
+          </div>
+        ) : null}
+      </>
+    );
+  }, [
+    conn.online,
+    conn.statusText,
+    conn.tipText,
+    hasNotices,
+    isPaused,
+    isWorkspaceUnavailable,
+    resolvedCompanionId,
+    resumeCompanion,
+    setView,
+    t,
+  ]);
+
+  if (!companion) {
+    return null;
+  }
+
+  return (
+    <section
+      ref={stageRef}
+      className={`companion-talk-stage${stageDragging ? " is-stage-drag" : ""}${backdrop.preset !== "none" ? " has-backdrop" : ""}`}
+      data-empty={isEmptyChat ? "true" : undefined}
+      data-backdrop={backdrop.preset}
+      aria-label={companion.name}
+      style={
+        {
+          ...(companionPalette
+            ? { "--companion-tint": companionPalette.coat, "--companion-tint-2": companionPalette.accent }
+            : {}),
+          "--companion-bg-opacity": backdrop.style.opacity,
+          "--companion-bg-blur": `${backdrop.style.blur}px`,
+        } as CSSProperties
+      }
+      onDragEnter={handleStageDragEnter}
+      onDragOver={handleStageDragOver}
+      onDragLeave={handleStageDragLeave}
+      onDrop={handleStageDrop}
+    >
+      {backdrop.preset !== "none" ? (
+        <div
+          className="companion-backdrop-layer"
+          data-preset={backdrop.preset}
+          aria-hidden="true"
+          style={
+            backdrop.preset === "custom" && backdrop.customUrl
+              ? { backgroundImage: `url("${backdrop.customUrl}")` }
+              : undefined
+          }
+        />
+      ) : null}
+      {liveComputerSession ? (
+        <section
+          className={`companion-computer-live-banner${liveComputerSession.state === "handoff_waiting" ? " is-handoff" : ""}`}
+          role="status"
+          aria-label={t("companion.computer.liveBanner")}
+        >
+          <span
+            className={`companion-computer-live-dot${liveComputerSession.state === "handoff_waiting" ? " is-handoff" : ""}`}
+            aria-hidden="true"
+          />
+          <div className="companion-computer-live-copy">
+            <div className="companion-computer-live-top">
+              <b className="ell">{liveComputerSession.target.label}</b>
+              <span className={`pill${liveComputerSession.state === "handoff_waiting" ? " att" : " brand"}`}>
+                {t(`computer.state.${liveComputerSession.state}`)}
+              </span>
+            </div>
+            {liveComputerSession.handoff?.reason ? (
+              <span className="companion-computer-live-reason ell">{liveComputerSession.handoff.reason}</span>
+            ) : null}
+          </div>
+          <div className="companion-computer-live-acts">
+            <button
+              type="button"
+              className="btn xs primary"
+              onClick={() => api.openTab(computerKey(liveComputerSession.id), { dest: "companion", beside: true })}
+            >
+              <Icon name="inspect" cls="xs" />
+              <span>{t("companion.computer.watch")}</span>
+            </button>
+            <button type="button" className="btn xs" onClick={() => void handleTakeOverComputer(liveComputerSession)}>
+              <Icon name="hand" cls="xs" />
+              <span>{t("computer.mode.takeOver")}</span>
+            </button>
+            <button
+              type="button"
+              className="btn xs danger ghost"
+              aria-label={t("computer.mode.emergencyStop")}
+              data-tip={t("computer.mode.emergencyStop")}
+              onClick={() => void handleEmergencyStopComputer(liveComputerSession)}
+            >
+              <Icon name="x" cls="xs" />
+            </button>
+          </div>
+        </section>
+      ) : null}
+
+      {activeMatter ? (
+        <section className="companion-matter-banner" aria-label={activeMatter.title}>
+          <span className="companion-matter-banner-dot" data-status={activeMatter.status} aria-hidden="true" />
+          <span className="companion-matter-banner-copy">
+            <b className="ell">{activeMatter.title}</b>
+            <span className="mono companion-matter-banner-slug">@{activeMatter.slug}</span>
+          </span>
+          <div className="companion-matter-banner-acts">
+            <button
+              type="button"
+              className="btn xs ghost"
+              onClick={() => setView("matters", { companionId: companion.companionId, matterSlug: activeMatter.slug })}
+            >
+              <Icon name="goal" cls="xs" />
+              <span>{t("companion.view.matters")}</span>
+            </button>
+            <button
+              type="button"
+              className="ibtn sm"
+              aria-label={t("common.close")}
+              data-tip={t("common.close")}
+              onClick={() => openMatter(null)}
+            >
+              <Icon name="x" cls="xs" />
+            </button>
+          </div>
+        </section>
+      ) : null}
+
+      {searchOpen ? (
+        <search className="companion-search-bar" aria-label={t("companion.search.label")}>
+          <Icon name="search" cls="xs" />
+          <input
+            ref={searchInputRef}
+            type="search"
+            className="companion-search-input"
+            value={searchQuery}
+            placeholder={t("companion.search.placeholder")}
+            aria-label={t("companion.search.label")}
+            onChange={(e) => setSearchQuery(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Escape") {
+                e.preventDefault();
+                closeSearchBar();
+              } else if (e.key === "Enter") {
+                e.preventDefault();
+                stepSearch(e.shiftKey ? -1 : 1);
+              }
+            }}
+          />
+          {searchQuery.trim() ? (
+            <span className={`companion-search-count num${searchMatches.length === 0 ? " is-empty" : ""}`}>
+              {searchMatches.length > 0
+                ? `${clampedSearchIdx + 1} / ${searchMatches.length}`
+                : t("companion.search.noMatches")}
+            </span>
+          ) : null}
+          <div className="companion-search-nav">
+            <button
+              type="button"
+              className="ibtn sm"
+              disabled={searchMatches.length === 0}
+              aria-label={t("companion.search.prev")}
+              data-tip={t("companion.search.prev")}
+              onClick={() => stepSearch(-1)}
+            >
+              <Icon name="arrowUp" cls="xs" />
+            </button>
+            <button
+              type="button"
+              className="ibtn sm"
+              disabled={searchMatches.length === 0}
+              aria-label={t("companion.search.next")}
+              data-tip={t("companion.search.next")}
+              onClick={() => stepSearch(1)}
+            >
+              <Icon name="arrowDown" cls="xs" />
+            </button>
+            <button
+              type="button"
+              className="ibtn sm"
+              aria-label={t("common.close")}
+              data-tip={t("common.close")}
+              onClick={closeSearchBar}
+            >
+              <Icon name="x" cls="xs" />
+            </button>
+          </div>
+        </search>
+      ) : null}
+
+      <div className="companion-stream-host">
+        <CompanionStream
+          hostId={companion.hostId}
+          companion={companion}
+          greeting={selectedConfig.config?.persona.greeting ?? null}
+          tone={selectedConfig.config?.persona.tone ?? null}
+          messages={stream.messages}
+          turns={turns}
+          permissions={permissions}
+          status={stream.status}
+          error={stream.error}
+          hasOlder={stream.hasOlder}
+          hasNewer={stream.hasNewer}
+          loadingOlder={stream.loadingOlder}
+          loadingNewer={stream.loadingNewer}
+          loadOlder={stream.loadOlder}
+          loadNewer={stream.loadNewer}
+          reload={stream.reload}
+          scrollAnchorSeq={stream.scrollAnchorSeq}
+          setScrollAnchorSeq={stream.setScrollAnchorSeq}
+          phase={effectivePhase}
+          phaseLive={conn.online && !isPaused && !isWorkspaceUnavailable}
+          outbox={stream.outbox}
+          disconnectNoticeVisible={stream.disconnectNoticeVisible}
+          voice={voice}
+          onAnswerChoice={stream.answerChoice}
+          onAnswerPermission={answerPermission}
+          onUpgradePermissionAndApprove={
+            currentCompanionPerm !== "full" ? handleUpgradePermissionAndApprove : undefined
+          }
+          onCancelTurn={activeTurnId ? handleCancelTurn : undefined}
+          onRetryTurn={handleRetryTurn}
+          onCheckTurn={handleCheckTurn}
+          onWithdrawQueued={handleWithdrawQueued}
+          onMarkRead={stream.markRead}
+          onQuoteReply={setReplyQuote}
+          onOpenProviders={handleOpenProviders}
+          onOpenSettings={handleOpenCompanionSettings}
+          onReconcileOutbox={stream.reconcileOutbox}
+          onRetryOutbox={stream.retryOutbox}
+          onDismissOutbox={stream.dismissOutbox}
+          onUsePrompt={handleUsePrompt}
+          searchMatchIds={searchMatches}
+          activeSearchMsgId={activeSearchMsgId}
+          stageHandlesBackdrop
+        />
+      </div>
+
+      <CompanionComposer
+        companion={companion}
+        companions={allCompanions}
+        matters={matters}
+        activeMatter={activeMatter}
+        config={selectedConfig.config}
+        hostDefaults={selectedConfig.hostDefaults}
+        running={Boolean(activeTurnId)}
+        pendingApprovals={permissions.length}
+        isEmpty={isEmptyChat}
+        onStop={activeTurnId ? handleStop : undefined}
+        onConfigureExec={handleConfigureExec}
+        onConfigurePermission={handleConfigurePermission}
+        historyPrompts={historyPrompts}
+        setDraft={stream.setDraft}
+        clearDraft={stream.clearDraft}
+        voice={voice}
+        disabled={isPaused}
+        notices={notices}
+        replyQuote={replyQuote}
+        onClearReplyQuote={handleClearReplyQuote}
+        onClearMatter={handleClearMatter}
+        stageContext={stageContext}
+        onDismissStageContext={siblingSplitTabKey ? () => setDismissedStageTabKey(siblingSplitTabKey) : undefined}
+        onRegisterDropIngest={registerDropIngest}
+        onSend={handleSend}
+      />
+
+      {stageDragging ? (
+        <div className="companion-stage-drop-overlay" aria-hidden="true">
+          <div className="companion-stage-drop-card">
+            <span className="companion-stage-drop-ic">
+              <Icon name="file" cls="md" />
+            </span>
+            <b>{t("companion.drop.title", { name: companion.name })}</b>
+            <span>{t("companion.drop.subtitle")}</span>
+          </div>
+        </div>
+      ) : null}
+    </section>
+  );
+}

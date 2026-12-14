@@ -764,7 +764,7 @@
 .inline-material.is-question {
   --im-accent: var(--brand-accent);
 }
-.inline-material.is-pet,
+.inline-material.is-companion,
 .inline-material.is-matter {
   --im-accent: var(--token-skill);
 }
@@ -4390,14 +4390,14 @@ button.compact-pill:active {
 }
 /* Active GPU keyboard glide layer: cleanly masks scrolled content behind/below the rising composer
    or sidebar dock without reflowing layout during the animation. */
-:is(.conv, .pet-talk-stage, .mob-create-stage) > .dock[data-kb-lift="true"],
+:is(.conv, .companion-talk-stage, .mob-create-stage) > .dock[data-kb-lift="true"],
 .ccommit[data-kb-lift="true"],
 .sb-dock[data-kb-lift="true"] {
   position: relative;
   z-index: 5;
   contain: layout style;
 }
-:is(.conv, .pet-talk-stage) > .dock[data-kb-lift="true"] {
+:is(.conv, .companion-talk-stage) > .dock[data-kb-lift="true"] {
   background: var(--stage-fill);
 }
 .mob-create-stage > .dock[data-kb-lift="true"] {
@@ -4406,7 +4406,7 @@ button.compact-pill:active {
 :is(.ccommit, .sb-dock)[data-kb-lift="true"] {
   background: var(--sidebar);
 }
-:is(.conv, .pet-talk-stage, .mob-create-stage) > .dock[data-kb-lift="true"]::after,
+:is(.conv, .companion-talk-stage, .mob-create-stage) > .dock[data-kb-lift="true"]::after,
 :is(.ccommit, .sb-dock)[data-kb-lift="true"]::after {
   content: "";
   position: absolute;
@@ -4425,8 +4425,10 @@ button.compact-pill:active {
 }
 /* When Ambient Backdrop is active (Phone or Tablet), GPU scroll-stage / pane clip-path trims
    the stream cleanly so lifted docks stay transparent instead of flashing an opaque mask slab. */
-:root[data-backdrop-active="true"] :is(.conv, .pet-talk-stage, .mob-create-stage) > .dock[data-kb-lift="true"],
-:root[data-backdrop-active="true"] :is(.conv, .pet-talk-stage, .mob-create-stage) > .dock[data-kb-lift="true"]::after,
+:root[data-backdrop-active="true"] :is(.conv, .companion-talk-stage, .mob-create-stage) > .dock[data-kb-lift="true"],
+:root[data-backdrop-active="true"]
+  :is(.conv, .companion-talk-stage, .mob-create-stage)
+  > .dock[data-kb-lift="true"]::after,
 :root[data-backdrop-active="true"] :is(.ccommit, .sb-dock)[data-kb-lift="true"],
 :root[data-backdrop-active="true"] :is(.ccommit, .sb-dock)[data-kb-lift="true"]::after {
   background: transparent;
@@ -8018,7 +8020,7 @@ button.fv-wt-pill:active {
   }
 }
 /* Progressive single-row composer toolbar compression, driven by the composer's own inline size
-   (works uniformly across New Agent, Conversation, Split Panes, Tablet, and Pet Composer). */
+   (works uniformly across New Agent, Conversation, Split Panes, Tablet, and Companion Composer). */
 @container composer (max-width: 580px) {
   .cbar:not([data-mobile="true"]):has(.send-split, .send.queue-send) {
     gap: 4px;

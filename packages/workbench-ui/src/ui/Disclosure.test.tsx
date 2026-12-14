@@ -14,7 +14,7 @@ const APPROVED_CUSTOM_DETAILS = new Set([
   "ui/Disclosure.tsx",
   "workbench/Thread.tsx",
   "destinations/history/HistoryPreview.tsx",
-  "pet/PetTurnDetailView.tsx",
+  "companion/CompanionTurnDetailView.tsx",
 ]);
 
 function walkSourceFiles(dir: string, out: string[] = []): string[] {

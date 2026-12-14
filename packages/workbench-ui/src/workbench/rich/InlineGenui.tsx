@@ -176,7 +176,7 @@ type ThumbnailCapableClient = {
   getGenuiAsset?: (
     genuiId: string,
     assetKey: string,
-    opts?: { agentId?: string | null; petId?: string | null; resourceId?: string | null; signal?: AbortSignal },
+    opts?: { agentId?: string | null; companionId?: string | null; resourceId?: string | null; signal?: AbortSignal },
   ) => Promise<Blob>;
 };
 
@@ -346,7 +346,7 @@ function decodeLightboxSource(rawSrc: string, rawName: unknown, fallbackTitle: s
 export interface InlineGenuiProps {
   directive: GenuiDirective;
   agentId?: string | undefined;
-  petId?: string | undefined;
+  companionId?: string | undefined;
   /** Optional multi-Host resource scope hint (e.g. `peer~...`) when workspaceId/agentId are absent. */
   hostScopeId?: string | undefined;
   workspaceId?: string | undefined;
@@ -377,7 +377,7 @@ export interface InlineGenuiProps {
 export const InlineGenui = memo(function InlineGenui({
   directive,
   agentId,
-  petId,
+  companionId,
   hostScopeId,
   workspaceId,
   workspacePath,
@@ -404,8 +404,8 @@ export const InlineGenui = memo(function InlineGenui({
   const streamNonce = useMemo(() => `rmgs-${Math.random().toString(36).slice(2)}`, []);
   const modalNonce = useMemo(() => `rmgm-${Math.random().toString(36).slice(2)}`, []);
 
-  const hostScope = pickHostScopeId(hostScopeId, workspaceId, agentId, petId);
-  const ownerHint = agentId || petId || workspaceId || hostScopeId || directive.id;
+  const hostScope = pickHostScopeId(hostScopeId, workspaceId, agentId, companionId);
+  const ownerHint = agentId || companionId || workspaceId || hostScopeId || directive.id;
   const scope: CacheScope | null = useMemo(() => {
     if (!api) return null;
     const resolved = api.host.scopeForResource?.(ownerHint);
@@ -537,7 +537,7 @@ export const InlineGenui = memo(function InlineGenui({
       const fetcher = (sig?: AbortSignal) =>
         getGenuiAsset.call(client, surfaceId, assetKey, {
           agentId: agentId ?? null,
-          petId: petId ?? null,
+          companionId: companionId ?? null,
           resourceId: ownerHint,
           ...(sig ? { signal: sig } : {}),
         });
@@ -550,7 +550,7 @@ export const InlineGenui = memo(function InlineGenui({
       }
       return fetcher(signal);
     },
-    [agentId, api, directive.id, doc?.id, ownerHint, petId, scopeKey],
+    [agentId, api, directive.id, doc?.id, ownerHint, companionId, scopeKey],
   );
 
   const isResourceRelayRoute = useCallback(
@@ -1011,7 +1011,7 @@ export const InlineGenui = memo(function InlineGenui({
       try {
         const fetched = await getGenui.call(client, directive.id, {
           agentId: agentId ?? null,
-          petId: petId ?? null,
+          companionId: companionId ?? null,
           resourceId: ownerHint,
           signal,
         });
@@ -1047,7 +1047,7 @@ export const InlineGenui = memo(function InlineGenui({
       ? api.host.resources.read(resKey, fetchAndCache, {
           staleTimeMs: 300_000,
           gcTimeMs: 900_000,
-          tags: [agentId ? `genui:${agentId}` : petId ? `genui:${petId}` : "genui"],
+          tags: [agentId ? `genui:${agentId}` : companionId ? `genui:${companionId}` : "genui"],
           signal: controller.signal,
           ...(retrySeq > 0 ? { force: true } : {}),
         })
@@ -1081,7 +1081,7 @@ export const InlineGenui = memo(function InlineGenui({
     directive.id,
     documentOverride,
     ownerHint,
-    petId,
+    companionId,
     resKey,
     retrySeq,
     scope,

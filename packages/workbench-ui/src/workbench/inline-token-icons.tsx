@@ -13,7 +13,7 @@ export type InlineTokenIconKind =
   | "report"
   | "question"
   | "project"
-  | "pet"
+  | "companion"
   | "matter"
   | "design"
   | "spec"
@@ -368,8 +368,8 @@ const TOKEN_ICON_SPEC: Record<InlineTokenIconKind, readonly SvgPrimitive[]> = {
     },
   ],
 
-  // Warm Pet companion mark.
-  pet: [
+  // Warm Companion mark.
+  companion: [
     {
       id: "pad",
       tag: "path",
@@ -387,7 +387,7 @@ const TOKEN_ICON_SPEC: Record<InlineTokenIconKind, readonly SvgPrimitive[]> = {
     { id: "toe4", tag: "circle", attrs: { cx: "11.5", cy: "6.4", r: "1.15", fill: "currentColor" } },
   ],
 
-  // Goal / Pet Matter compass mark.
+  // Goal / Companion Matter compass mark.
   matter: [
     {
       id: "outer",

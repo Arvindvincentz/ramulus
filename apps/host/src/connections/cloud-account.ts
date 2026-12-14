@@ -962,7 +962,7 @@ export class CloudAccountService {
   async dispatchPushNotification(input: {
     kind: "approval_needed" | "question" | "turn_done";
     agentId?: string | null;
-    petId?: string | null;
+    companionId?: string | null;
     scheduleId?: string | null;
     notificationId?: string | null;
     deepLink?: string | null;
@@ -973,7 +973,7 @@ export class CloudAccountService {
     const row = this.readRow();
     if (!row) return false;
     const now = this.now();
-    const targetKey = input.agentId || input.petId || input.scheduleId || input.notificationId || "host";
+    const targetKey = input.agentId || input.companionId || input.scheduleId || input.notificationId || "host";
     const dedupeKey = `${input.kind}:${targetKey}`;
     const lastSent = this.pushCooldowns.get(dedupeKey) ?? 0;
     if (now - lastSent < 20_000) return false;
@@ -997,7 +997,7 @@ export class CloudAccountService {
           hostId: this.identity.identity.hostId,
           hostName: this.hostName,
           ...(input.agentId ? { agentId: input.agentId } : {}),
-          ...(input.petId ? { petId: input.petId } : {}),
+          ...(input.companionId ? { companionId: input.companionId } : {}),
           ...(input.scheduleId ? { scheduleId: input.scheduleId } : {}),
           ...(input.notificationId ? { notificationId: input.notificationId } : {}),
           ...(input.deepLink ? { deepLink: input.deepLink } : {}),

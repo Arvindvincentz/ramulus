@@ -54,7 +54,7 @@ ramulus completion <zsh|bash|fish>     # Shell Tab 自動補全腳本
 | **核心與自省** | `version`、`commands`、`schema`、`context`、`receipt`、`status`、`doctor`、`resolve`、`completion` |
 | **專案與程式碼** | `project`（`projects`）、`workspace`、`worktree`、`git`、`terminal` |
 | **Agent 與編排** | `agent`、`assignment`、`graph`、`executors`（`agents`）、`extensions`、`usage` |
-| **內建能力** | `browser`、`computer`、`genui`、`plan`、`run`、`pet`、`spec`、`history` |
+| **內建能力** | `browser`、`computer`、`genui`、`plan`、`run`、`companion`、`spec`、`history` |
 | **Library 與憑證** | `library`、`skills`、`profile`、`suite`、`vault` |
 | **Host 與多裝置** | `host`（`status`、`review`、`apply`、`restart --when-idle`、`pair`、`invite`、`add`、`use`、`list`、`devices`、`revoke`、`peer`、`capacity`、`recommend`） |
 
@@ -96,7 +96,7 @@ ramulus completion <zsh|bash|fish>     # Shell Tab 自動補全腳本
 將任何 `ramulus://` URI 貼入 Workbench（**`⌘K`**），或傳入 `ramulus resolve <uri>` 即可直接開啟：
 
 - `ramulus://agent/<id>` · `ramulus://workspace/<id>` · `ramulus://project/<id>`
-- `ramulus://plan/<id>` · `ramulus://spec/<id>` · `ramulus://pet/<id>`
+- `ramulus://plan/<id>` · `ramulus://spec/<id>` · `ramulus://companion/<id>`
 
 主要環境變數：
 

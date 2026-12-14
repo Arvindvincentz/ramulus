@@ -176,7 +176,7 @@ export function openProjectIdentityDialog(api: ShellApi, project: Project) {
 }
 
 export function openWorkspaceIdentityDialog(api: ShellApi, workspace: Workspace) {
-  const isSystem = workspace.role === "home" || workspace.role === "pet";
+  const isSystem = workspace.role === "home" || workspace.role === "companion";
   openIdentityPickerDialog(api, {
     kind: workspace.worktree ? "worktree" : "workspace",
     resourceId: workspace.id,

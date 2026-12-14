@@ -280,27 +280,27 @@ describe("Compact conversation projection, incremental delta sync, on-demand hyd
     expect(delta.seq).toBeGreaterThan(seq1);
   });
 
-  it("supports ?sinceSeq=&incremental=1 on GET /api/pets/:petId/messages", async () => {
+  it("supports ?sinceSeq=&incremental=1 on GET /api/companions/:companionId/messages", async () => {
     const h = setup();
     const app = createApp(h.host);
     const headers = { authorization: `Bearer ${h.host.token}` };
 
-    const createdPet = await h.cmd("pet.create", { name: "Mochi", isPrimary: true });
-    const petId = createdPet.result?.petId ?? "";
-    expect(petId).toBeTruthy();
+    const createdCompanion = await h.cmd("companion.create", { name: "Mochi", isPrimary: true });
+    const companionId = createdCompanion.result?.companionId ?? "";
+    expect(companionId).toBeTruthy();
 
     const hostId = h.host.snapshot().host.id;
     h.host.repo.write(() =>
-      h.host.repo.savePetMessage({
+      h.host.repo.saveCompanionMessage({
         messageId: "pm-1",
-        petId,
+        companionId,
         hostId,
         seq: 1,
         turnId: null,
         matterId: null,
         role: "user",
         intent: null,
-        text: "hi pet",
+        text: "hi companion",
         sourceKind: "chat",
         sourceLabel: null,
         urgency: "normal",
@@ -313,28 +313,31 @@ describe("Compact conversation projection, incremental delta sync, on-demand hyd
       }),
     );
 
-    const page1Res = await app.request(`/api/pets/${petId}/messages`, { headers });
+    const page1Res = await app.request(`/api/companions/${companionId}/messages`, { headers });
     expect(page1Res.status).toBe(200);
     const page1 = (await page1Res.json()) as { messages: { messageId: string }[]; seq?: number };
     expect(page1.messages.some((m) => m.messageId === "pm-1")).toBe(true);
     expect(typeof page1.seq).toBe("number");
 
-    const unchangedRes = await app.request(`/api/pets/${petId}/messages?sinceSeq=${page1.seq}&incremental=1`, {
-      headers,
-    });
+    const unchangedRes = await app.request(
+      `/api/companions/${companionId}/messages?sinceSeq=${page1.seq}&incremental=1`,
+      {
+        headers,
+      },
+    );
     const unchanged = (await unchangedRes.json()) as { unchanged?: boolean; messages: unknown[] };
     expect(unchanged.unchanged).toBe(true);
     expect(unchanged.messages).toEqual([]);
 
     h.host.repo.write(() =>
-      h.host.repo.savePetMessage({
+      h.host.repo.saveCompanionMessage({
         messageId: "pm-2",
-        petId,
+        companionId,
         hostId,
         seq: 2,
         turnId: null,
         matterId: null,
-        role: "pet",
+        role: "companion",
         intent: null,
         text: "hello human",
         sourceKind: "chat",
@@ -349,7 +352,9 @@ describe("Compact conversation projection, incremental delta sync, on-demand hyd
       }),
     );
 
-    const deltaRes = await app.request(`/api/pets/${petId}/messages?sinceSeq=${page1.seq}&incremental=1`, { headers });
+    const deltaRes = await app.request(`/api/companions/${companionId}/messages?sinceSeq=${page1.seq}&incremental=1`, {
+      headers,
+    });
     const delta = (await deltaRes.json()) as {
       incremental?: boolean;
       messages: { messageId: string }[];
@@ -751,7 +756,7 @@ describe("Compact conversation projection, incremental delta sync, on-demand hyd
     expect(deferred304.headers.get("x-ramulus-seq")).toBe(deferredRes.headers.get("x-ramulus-seq"));
   });
 
-  it("embeds compact pendingPreviews on /api/snapshot and serves weak ETag 304 on continuity, notifications, pet, and history reads", async () => {
+  it("embeds compact pendingPreviews on /api/snapshot and serves weak ETag 304 on continuity, notifications, companion, and history reads", async () => {
     const h = setup();
     const { agentId } = await seedWorkspaceAndAgent(h);
     const app = createApp(h.host);
@@ -831,16 +836,16 @@ describe("Compact conversation projection, incremental delta sync, on-demand hyd
       expect(second.status).toBe(304);
     }
 
-    // 3. Pet messages ETag stays stable (304 + updated x-ramulus-seq) even after unrelated Agent traffic bumps global seq!
-    const createdPet = await h.cmd("pet.create", { name: "Nori", isPrimary: true });
-    const petId = createdPet.result?.petId ?? "";
-    expect(petId).toBeTruthy();
+    // 3. Companion messages ETag stays stable (304 + updated x-ramulus-seq) even after unrelated Agent traffic bumps global seq!
+    const createdCompanion = await h.cmd("companion.create", { name: "Nori", isPrimary: true });
+    const companionId = createdCompanion.result?.companionId ?? "";
+    expect(companionId).toBeTruthy();
 
-    const petMsg1 = await app.request(`/api/pets/${petId}/messages?limit=30`, { headers });
-    expect(petMsg1.status).toBe(200);
-    const petEtag = petMsg1.headers.get("etag");
-    expect(petEtag).toBeTruthy();
-    const seqBefore = Number(petMsg1.headers.get("x-ramulus-seq"));
+    const companionMsg1 = await app.request(`/api/companions/${companionId}/messages?limit=30`, { headers });
+    expect(companionMsg1.status).toBe(200);
+    const companionEtag = companionMsg1.headers.get("etag");
+    expect(companionEtag).toBeTruthy();
+    const seqBefore = Number(companionMsg1.headers.get("x-ramulus-seq"));
 
     // Bump global Host seq via an unrelated Agent item write.
     h.host.repo.write(() =>
@@ -856,17 +861,17 @@ describe("Compact conversation projection, incremental delta sync, on-demand hyd
       }),
     );
 
-    const petMsg304 = await app.request(`/api/pets/${petId}/messages?limit=30`, {
-      headers: { ...headers, "if-none-match": petEtag! },
+    const companionMsg304 = await app.request(`/api/companions/${companionId}/messages?limit=30`, {
+      headers: { ...headers, "if-none-match": companionEtag! },
     });
-    expect(petMsg304.status).toBe(304);
-    expect(Number(petMsg304.headers.get("x-ramulus-seq"))).toBeGreaterThanOrEqual(seqBefore);
+    expect(companionMsg304.status).toBe(304);
+    expect(Number(companionMsg304.headers.get("x-ramulus-seq"))).toBeGreaterThanOrEqual(seqBefore);
 
-    const matters1 = await app.request(`/api/pets/${petId}/matters`, { headers });
+    const matters1 = await app.request(`/api/companions/${companionId}/matters`, { headers });
     expect(matters1.status).toBe(200);
     const mattersEtag = matters1.headers.get("etag");
     expect(mattersEtag).toBeTruthy();
-    const matters304 = await app.request(`/api/pets/${petId}/matters`, {
+    const matters304 = await app.request(`/api/companions/${companionId}/matters`, {
       headers: { ...headers, "if-none-match": mattersEtag! },
     });
     expect(matters304.status).toBe(304);

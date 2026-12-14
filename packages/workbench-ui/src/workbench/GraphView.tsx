@@ -5,14 +5,14 @@
 import "./graph-view.css";
 import "./orchestration-cards.css";
 import {
-  DEFAULT_PET_APPEARANCE,
+  type CompanionDelegation,
+  type CompanionMatter,
+  type CompanionSummary,
+  type CompanionWorkerSession,
+  DEFAULT_COMPANION_APPEARANCE,
   type GraphDag,
   type GraphEdge,
   type GraphNodeSummary,
-  type PetDelegation,
-  type PetMatter,
-  type PetSummary,
-  type PetWorkerSession,
   type RoleArchetype,
 } from "@ramulus/core";
 import {
@@ -26,14 +26,14 @@ import {
   useRef,
   useState,
 } from "react";
+import { CompanionAvatar } from "../companion/CompanionAvatar.tsx";
+import { openCompanionViewTab } from "../companion/keys.ts";
+import { rawCompanionId, toCompanionRef } from "../companion/use-companion.ts";
 import { runCommand, useEnsureDeferredSnapshot, useHostStore, useHostTree } from "../host.tsx";
 import { useT } from "../i18n.tsx";
 import { BrandEmblem, ExecLogo, Icon } from "../icons.tsx";
 import { useHostResource } from "../model/use-host-resource.ts";
 import { usePrefersReducedMotion } from "../model/use-resolved-theme.ts";
-import { openPetViewTab } from "../pet/keys.ts";
-import { PetAvatar } from "../pet/PetAvatar.tsx";
-import { rawPetId, toPetRef } from "../pet/use-pet.ts";
 import { useFormTier, useShell, useTabHidden } from "../shell/context.ts";
 import { isShellResizing } from "../shell/resize-phase.ts";
 import { Collapsible } from "../ui/Collapsible.tsx";
@@ -187,26 +187,28 @@ function GraphMinimap({ layout, transform, viewportW, viewportH, selectedId, onP
   );
 }
 
-const EMPTY_PETS: readonly PetSummary[] = [];
+const EMPTY_COMPANIONS: readonly CompanionSummary[] = [];
 
-type PetNodeKind = "matter" | "worker" | "delegation";
+type CompanionNodeKind = "matter" | "worker" | "delegation";
 
-interface GraphPetNodeMeta {
-  kind: PetNodeKind;
-  pet: PetSummary | null;
-  matter: PetMatter | null;
-  worker: PetWorkerSession | null;
-  delegation: PetDelegation | null;
+interface GraphCompanionNodeMeta {
+  kind: CompanionNodeKind;
+  companion: CompanionSummary | null;
+  matter: CompanionMatter | null;
+  worker: CompanionWorkerSession | null;
+  delegation: CompanionDelegation | null;
 }
 
-function petProfileLabelKey(kind: PetNodeKind): "graph.pet.matter" | "graph.pet.worker" | "graph.pet.delegation" {
+function companionProfileLabelKey(
+  kind: CompanionNodeKind,
+): "graph.companion.matter" | "graph.companion.worker" | "graph.companion.delegation" {
   switch (kind) {
     case "matter":
-      return "graph.pet.matter";
+      return "graph.companion.matter";
     case "worker":
-      return "graph.pet.worker";
+      return "graph.companion.worker";
     case "delegation":
-      return "graph.pet.delegation";
+      return "graph.companion.delegation";
   }
 }
 
@@ -254,14 +256,14 @@ export function GraphView({ coordinationId, paneId }: { coordinationId: string; 
   const workspaces = useHostTree((s) => s.workspaces);
   const hostInfo = useHostTree((s) => s.host);
   const peers = useHostTree((s) => s.peerHosts);
-  const pets = useHostTree((s) => s.allPets ?? s.pets ?? EMPTY_PETS);
+  const companions = useHostTree((s) => s.allCompanions ?? s.companions ?? EMPTY_COMPANIONS);
 
   useEffect(() => {
     void api.host.directory?.refreshCapacity?.(undefined, undefined, { minIntervalMs: 30_000 }).catch(() => {});
   }, [api.host.directory]);
-  const petMattersMap = useHostTree((s) => s.petMatters);
-  const petWorkersMap = useHostTree((s) => s.petWorkers);
-  const petDelegationsMap = useHostTree((s) => s.petDelegations);
+  const companionMattersMap = useHostTree((s) => s.companionMatters);
+  const companionWorkersMap = useHostTree((s) => s.companionWorkers);
+  const companionDelegationsMap = useHostTree((s) => s.companionDelegations);
 
   const wsId = useMemo(() => {
     const asgn = liveAssignments?.find((a) => a.coordinationId === coordinationId);
@@ -333,32 +335,32 @@ export function GraphView({ coordinationId, paneId }: { coordinationId: string; 
   const dag = graphRes.data;
   const loading = graphRes.loading;
 
-  const { mergedDag, petMetaByNodeId } = useMemo(() => {
-    const petById = new Map<string, PetSummary>();
-    for (const p of pets) {
-      petById.set(p.petId, p);
-      petById.set(rawPetId(p.petId), p);
+  const { mergedDag, companionMetaByNodeId } = useMemo(() => {
+    const companionById = new Map<string, CompanionSummary>();
+    for (const p of companions) {
+      companionById.set(p.companionId, p);
+      companionById.set(rawCompanionId(p.companionId), p);
     }
-    const matchingMatters: PetMatter[] = [];
-    for (const list of Object.values(petMattersMap ?? {})) {
+    const matchingMatters: CompanionMatter[] = [];
+    for (const list of Object.values(companionMattersMap ?? {})) {
       for (const m of list) {
         if (m.coordinationId === coordinationId) matchingMatters.push(m);
       }
     }
-    const matchingWorkers: PetWorkerSession[] = [];
-    for (const list of Object.values(petWorkersMap ?? {})) {
+    const matchingWorkers: CompanionWorkerSession[] = [];
+    for (const list of Object.values(companionWorkersMap ?? {})) {
       for (const w of list) {
         if (w.coordinationId === coordinationId) matchingWorkers.push(w);
       }
     }
-    const matchingDelegations: PetDelegation[] = [];
-    for (const list of Object.values(petDelegationsMap ?? {})) {
+    const matchingDelegations: CompanionDelegation[] = [];
+    for (const list of Object.values(companionDelegationsMap ?? {})) {
       for (const d of list) {
         if (d.coordinationId === coordinationId) matchingDelegations.push(d);
       }
     }
 
-    const metaMap = new Map<string, GraphPetNodeMeta>();
+    const metaMap = new Map<string, GraphCompanionNodeMeta>();
     const matterById = new Map(matchingMatters.map((m) => [m.matterId, m]));
     const workerById = new Map(matchingWorkers.map((w) => [w.workerId, w]));
     const delegationById = new Map(matchingDelegations.map((d) => [d.delegationId, d]));
@@ -369,30 +371,30 @@ export function GraphView({ coordinationId, paneId }: { coordinationId: string; 
     const existingEdgeKeys = new Set(baseEdges.map((e) => `${e.from}->${e.to}:${e.kind}`));
 
     for (const n of baseNodes) {
-      if (n.profile === "pet-matter") {
+      if (n.profile === "companion-matter") {
         const matter = matterById.get(n.id) ?? null;
         metaMap.set(n.id, {
           kind: "matter",
-          pet: petById.get(matter?.petId ?? n.workspaceId) ?? null,
+          companion: companionById.get(matter?.companionId ?? n.workspaceId) ?? null,
           matter,
           worker: null,
           delegation: null,
         });
-      } else if (n.profile === "pet-worker") {
+      } else if (n.profile === "companion-worker") {
         const worker = workerById.get(n.id) ?? (n.assignmentId ? workerById.get(n.assignmentId) : null) ?? null;
         metaMap.set(n.id, {
           kind: "worker",
-          pet: petById.get(worker?.petId ?? n.workspaceId) ?? null,
+          companion: companionById.get(worker?.companionId ?? n.workspaceId) ?? null,
           matter: worker?.matterId ? (matterById.get(worker.matterId) ?? null) : null,
           worker,
           delegation: null,
         });
-      } else if (n.profile === "pet-delegation") {
+      } else if (n.profile === "companion-delegation") {
         const delegation =
           delegationById.get(n.id) ?? (n.assignmentId ? delegationById.get(n.assignmentId) : null) ?? null;
         metaMap.set(n.id, {
           kind: "delegation",
-          pet: petById.get(delegation?.fromPet.petId ?? n.workspaceId) ?? null,
+          companion: companionById.get(delegation?.fromCompanion.companionId ?? n.workspaceId) ?? null,
           matter: delegation?.matterId ? (matterById.get(delegation.matterId) ?? null) : null,
           worker: null,
           delegation,
@@ -401,7 +403,7 @@ export function GraphView({ coordinationId, paneId }: { coordinationId: string; 
     }
 
     for (const matter of matchingMatters) {
-      const pet = petById.get(matter.petId) ?? null;
+      const companion = companionById.get(matter.companionId) ?? null;
       if (!existingIds.has(matter.matterId)) {
         existingIds.add(matter.matterId);
         baseNodes.push({
@@ -409,13 +411,13 @@ export function GraphView({ coordinationId, paneId }: { coordinationId: string; 
           kind: "agent",
           assignmentId: null,
           agentId: null,
-          hostId: pet?.hostId ?? hostInfo?.id ?? "local",
+          hostId: companion?.hostId ?? hostInfo?.id ?? "local",
           hostName: hostInfo?.name ?? null,
-          workspaceId: matter.petId,
-          workspaceName: pet ? `Pet: ${pet.name}` : null,
+          workspaceId: matter.companionId,
+          workspaceName: companion ? `Companion: ${companion.name}` : null,
           branch: matter.slug,
           title: matter.title,
-          profile: "pet-matter",
+          profile: "companion-matter",
           executor: "claude",
           depth: 0,
           scope: null,
@@ -429,12 +431,12 @@ export function GraphView({ coordinationId, paneId }: { coordinationId: string; 
         });
       }
       if (!metaMap.has(matter.matterId)) {
-        metaMap.set(matter.matterId, { kind: "matter", pet, matter, worker: null, delegation: null });
+        metaMap.set(matter.matterId, { kind: "matter", companion, matter, worker: null, delegation: null });
       }
     }
 
     for (const worker of matchingWorkers) {
-      const pet = petById.get(worker.petId) ?? null;
+      const companion = companionById.get(worker.companionId) ?? null;
       const matter = worker.matterId ? (matterById.get(worker.matterId) ?? null) : null;
       if (!existingIds.has(worker.workerId)) {
         existingIds.add(worker.workerId);
@@ -443,13 +445,13 @@ export function GraphView({ coordinationId, paneId }: { coordinationId: string; 
           kind: "assignment",
           assignmentId: worker.workerId,
           agentId: null,
-          hostId: pet?.hostId ?? hostInfo?.id ?? "local",
+          hostId: companion?.hostId ?? hostInfo?.id ?? "local",
           hostName: hostInfo?.name ?? null,
-          workspaceId: worker.petId,
-          workspaceName: pet ? `Pet: ${pet.name}` : null,
+          workspaceId: worker.companionId,
+          workspaceName: companion ? `Companion: ${companion.name}` : null,
           branch: worker.scratchRelDir,
           title: worker.title,
-          profile: "pet-worker",
+          profile: "companion-worker",
           executor: worker.executor,
           depth: worker.matterId ? 1 : 0,
           scope: "same-workspace",
@@ -470,12 +472,13 @@ export function GraphView({ coordinationId, paneId }: { coordinationId: string; 
         }
       }
       if (!metaMap.has(worker.workerId)) {
-        metaMap.set(worker.workerId, { kind: "worker", pet, matter, worker, delegation: null });
+        metaMap.set(worker.workerId, { kind: "worker", companion, matter, worker, delegation: null });
       }
     }
 
     for (const del of matchingDelegations) {
-      const pet = petById.get(del.fromPet.petId) ?? petById.get(del.toPet.petId) ?? null;
+      const companion =
+        companionById.get(del.fromCompanion.companionId) ?? companionById.get(del.toCompanion.companionId) ?? null;
       const matter = del.matterId ? (matterById.get(del.matterId) ?? null) : null;
       if (!existingIds.has(del.delegationId)) {
         existingIds.add(del.delegationId);
@@ -484,16 +487,16 @@ export function GraphView({ coordinationId, paneId }: { coordinationId: string; 
           kind: "assignment",
           assignmentId: del.delegationId,
           agentId: null,
-          hostId: del.toPet.hostId,
+          hostId: del.toCompanion.hostId,
           hostName: null,
-          workspaceId: del.fromPet.petId,
-          workspaceName: pet ? `Pet: ${pet.name}` : null,
+          workspaceId: del.fromCompanion.companionId,
+          workspaceName: companion ? `Companion: ${companion.name}` : null,
           branch: del.transportMode,
           title: del.title,
-          profile: "pet-delegation",
+          profile: "companion-delegation",
           executor: "claude",
           depth: del.matterId ? 1 : 0,
-          scope: del.fromPet.hostId === del.toPet.hostId ? "same-workspace" : "cross-host",
+          scope: del.fromCompanion.hostId === del.toCompanion.hostId ? "same-workspace" : "cross-host",
           state:
             del.status === "needs_input"
               ? "waiting"
@@ -516,12 +519,12 @@ export function GraphView({ coordinationId, paneId }: { coordinationId: string; 
         }
       }
       if (!metaMap.has(del.delegationId)) {
-        metaMap.set(del.delegationId, { kind: "delegation", pet, matter, worker: null, delegation: del });
+        metaMap.set(del.delegationId, { kind: "delegation", companion, matter, worker: null, delegation: del });
       }
     }
 
     if (baseNodes.length === 0) {
-      return { mergedDag: dag ?? null, petMetaByNodeId: metaMap };
+      return { mergedDag: dag ?? null, companionMetaByNodeId: metaMap };
     }
 
     const nextDag: GraphDag = dag
@@ -550,28 +553,37 @@ export function GraphView({ coordinationId, paneId }: { coordinationId: string; 
             unknown: baseNodes.filter((n) => n.state === "unknown").length,
           },
         };
-    return { mergedDag: nextDag, petMetaByNodeId: metaMap };
-  }, [coordinationId, dag, hostInfo?.id, hostInfo?.name, petDelegationsMap, petMattersMap, petWorkersMap, pets]);
+    return { mergedDag: nextDag, companionMetaByNodeId: metaMap };
+  }, [
+    coordinationId,
+    dag,
+    hostInfo?.id,
+    hostInfo?.name,
+    companionDelegationsMap,
+    companionMattersMap,
+    companionWorkersMap,
+    companions,
+  ]);
 
   const hasDag = Boolean(mergedDag && mergedDag.nodes.length);
 
-  const openPetNode = useCallback(
+  const openCompanionNode = useCallback(
     (nodeId: string) => {
-      const meta = petMetaByNodeId.get(nodeId);
+      const meta = companionMetaByNodeId.get(nodeId);
       if (!meta) return;
       api.ui.getState().set((s) => ({
-        ...(meta.pet ? { selectedPetRef: toPetRef(meta.pet) } : {}),
-        ...(meta.kind === "worker" || meta.kind === "delegation" ? { rtab: { ...s.rtab, pet: "activity" } } : {}),
+        ...(meta.companion ? { selectedCompanionRef: toCompanionRef(meta.companion) } : {}),
+        ...(meta.kind === "worker" || meta.kind === "delegation" ? { rtab: { ...s.rtab, companion: "activity" } } : {}),
       }));
-      openPetViewTab(api, "matters", {
-        ...(meta.pet ? { petId: meta.pet.petId } : {}),
+      openCompanionViewTab(api, "matters", {
+        ...(meta.companion ? { companionId: meta.companion.companionId } : {}),
         matterSlug: meta.matter?.slug ?? null,
       });
       if (meta.kind === "worker" || meta.kind === "delegation") {
         api.setRight(true);
       }
     },
-    [api, petMetaByNodeId],
+    [api, companionMetaByNodeId],
   );
 
   const refresh = useCallback(() => {
@@ -879,7 +891,7 @@ export function GraphView({ coordinationId, paneId }: { coordinationId: string; 
         if (shouldPan && effectiveMode === "canvas") panToNode(id, true);
       },
       onOpenAgent: (agentId) => {
-        const dest = api.ui.getState().dest === "pet" ? "pet" : "workbench";
+        const dest = api.ui.getState().dest === "companion" ? "companion" : "workbench";
         api.openTab(agentKey(agentId), { dest, beside: paneId ? { paneId } : true });
       },
       onOpenFile: (targetWs, path, line) => {
@@ -891,12 +903,12 @@ export function GraphView({ coordinationId, paneId }: { coordinationId: string; 
         });
       },
       onOpenDiff: (targetWs, path) => {
-        const dest = api.ui.getState().dest === "pet" ? "pet" : "workbench";
+        const dest = api.ui.getState().dest === "companion" ? "companion" : "workbench";
         api.openTab(diffKey(targetWs, "unstaged", path), { dest, beside: paneId ? { paneId } : true });
       },
       onCompareWorktree: host.client.worktreeDiff
         ? (baseWsId, targetWsId) => {
-            const dest = api.ui.getState().dest === "pet" ? "pet" : "workbench";
+            const dest = api.ui.getState().dest === "companion" ? "companion" : "workbench";
             api.openTab(wtDiffKey(baseWsId, targetWsId), { dest, beside: paneId ? { paneId } : true });
           }
         : undefined,
@@ -1546,7 +1558,7 @@ export function GraphView({ coordinationId, paneId }: { coordinationId: string; 
                 const dimmed = filterDimmed || critDimmed || hoverDimmed;
                 const isSelected = selected?.id === item.id;
                 const isHovered = hoveredId === item.id;
-                const petMeta = petMetaByNodeId.get(item.id) ?? null;
+                const companionMeta = companionMetaByNodeId.get(item.id) ?? null;
 
                 const insightCopy =
                   item.insightKind === "offline"
@@ -1581,13 +1593,13 @@ export function GraphView({ coordinationId, paneId }: { coordinationId: string; 
                     }}
                     onDoubleClick={() => {
                       if (node.agentId) {
-                        const dest = api.ui.getState().dest === "pet" ? "pet" : "workbench";
+                        const dest = api.ui.getState().dest === "companion" ? "companion" : "workbench";
                         api.openTab(agentKey(node.agentId), {
                           dest,
                           beside: paneId ? { paneId } : true,
                         });
-                      } else if (petMeta) {
-                        openPetNode(item.id);
+                      } else if (companionMeta) {
+                        openCompanionNode(item.id);
                       }
                     }}
                   >
@@ -1598,12 +1610,12 @@ export function GraphView({ coordinationId, paneId }: { coordinationId: string; 
                     {/* Running luminous top rim accent */}
                     {isRunning && !node.offline ? <span className="graph-node-shimmer" aria-hidden="true" /> : null}
 
-                    {/* Band 1: Executor or Pet identity + title + status */}
+                    {/* Band 1: Executor or Companion identity + title + status */}
                     <div className="graph-node-top">
                       <span className={`graph-node-exec is-${tone}`} aria-hidden="true">
-                        {petMeta && petMeta.kind !== "worker" ? (
-                          <PetAvatar
-                            appearance={petMeta.pet?.appearance ?? DEFAULT_PET_APPEARANCE}
+                        {companionMeta && companionMeta.kind !== "worker" ? (
+                          <CompanionAvatar
+                            appearance={companionMeta.companion?.appearance ?? DEFAULT_COMPANION_APPEARANCE}
                             state={isBlocked ? "waiting" : isRunning ? "running" : "idle"}
                             size={24}
                           />
@@ -1638,10 +1650,10 @@ export function GraphView({ coordinationId, paneId }: { coordinationId: string; 
                           <BrandEmblem size={10} variant="nav" />
                           <span>{t("graph.rootBadge")}</span>
                         </span>
-                      ) : petMeta ? (
+                      ) : companionMeta ? (
                         <span className="orch-chip">
-                          <Icon name="pet" cls="xs" />
-                          <span>{t(petProfileLabelKey(petMeta.kind))}</span>
+                          <Icon name="companion" cls="xs" />
+                          <span>{t(companionProfileLabelKey(companionMeta.kind))}</span>
                         </span>
                       ) : node.profile ? (
                         <span className="orch-chip mono">{node.profile}</span>
@@ -1869,10 +1881,10 @@ export function GraphView({ coordinationId, paneId }: { coordinationId: string; 
                           <div className="graph-node-top">
                             <span className={`graph-node-exec is-${tone}`} aria-hidden="true">
                               {(() => {
-                                const petMeta = petMetaByNodeId.get(item.id);
-                                return petMeta && petMeta.kind !== "worker" ? (
-                                  <PetAvatar
-                                    appearance={petMeta.pet?.appearance ?? DEFAULT_PET_APPEARANCE}
+                                const companionMeta = companionMetaByNodeId.get(item.id);
+                                return companionMeta && companionMeta.kind !== "worker" ? (
+                                  <CompanionAvatar
+                                    appearance={companionMeta.companion?.appearance ?? DEFAULT_COMPANION_APPEARANCE}
                                     state={item.isBlocked ? "waiting" : isRunning ? "running" : "idle"}
                                     size={24}
                                   />
@@ -1903,12 +1915,12 @@ export function GraphView({ coordinationId, paneId }: { coordinationId: string; 
                               </span>
                             ) : null}
                             {(() => {
-                              const petMeta = petMetaByNodeId.get(item.id);
-                              if (petMeta) {
+                              const companionMeta = companionMetaByNodeId.get(item.id);
+                              if (companionMeta) {
                                 return (
                                   <span className="orch-chip">
-                                    <Icon name="pet" cls="xs" />
-                                    <span>{t(petProfileLabelKey(petMeta.kind))}</span>
+                                    <Icon name="companion" cls="xs" />
+                                    <span>{t(companionProfileLabelKey(companionMeta.kind))}</span>
                                   </span>
                                 );
                               }
@@ -1948,16 +1960,16 @@ export function GraphView({ coordinationId, paneId }: { coordinationId: string; 
 
                         <div className="graph-list-acts">
                           {(() => {
-                            const petMeta = petMetaByNodeId.get(item.id);
-                            return petMeta && !node.agentId && !item.assignment ? (
+                            const companionMeta = companionMetaByNodeId.get(item.id);
+                            return companionMeta && !node.agentId && !item.assignment ? (
                               <button
                                 type="button"
                                 className="ibtn sm"
-                                aria-label={t(petProfileLabelKey(petMeta.kind))}
-                                data-tip={t(petProfileLabelKey(petMeta.kind))}
-                                onClick={() => openPetNode(item.id)}
+                                aria-label={t(companionProfileLabelKey(companionMeta.kind))}
+                                data-tip={t(companionProfileLabelKey(companionMeta.kind))}
+                                onClick={() => openCompanionNode(item.id)}
                               >
-                                <Icon name="pet" cls="xs" />
+                                <Icon name="companion" cls="xs" />
                               </button>
                             ) : null;
                           })()}

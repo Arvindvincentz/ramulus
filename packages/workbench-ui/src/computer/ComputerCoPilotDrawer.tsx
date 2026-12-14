@@ -48,7 +48,7 @@ export function ComputerCoPilotDrawer({
 
   // Filter non-archived Agents owned by the same Host (or all when single-Host)
   const hostWorkspaces = useMemo(() => {
-    const active = workspaces.filter((w) => !w.archived && w.role !== "pet");
+    const active = workspaces.filter((w) => !w.archived && w.role !== "companion");
     if (!hostSource || !api.host.directory) return active;
     return active.filter((w) => api.host.directory?.sourceForWorkspace(w.id)?.key === hostSource.key);
   }, [api.host.directory, hostSource, workspaces]);

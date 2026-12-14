@@ -1,4 +1,4 @@
-// Agent access, Pet turn capabilities, Host capacity and Peer Host summaries.
+// Agent access, Companion turn capabilities, Host capacity and Peer Host summaries.
 import { z } from "zod";
 import { RuntimeSessionOwnerKind } from "./browser.ts";
 import { ComputerScope } from "./computer.ts";
@@ -79,50 +79,50 @@ export const PeerHostSummary = z.object({
 });
 export type PeerHostSummary = z.infer<typeof PeerHostSummary>;
 
-export const PetTurnRole = z.enum(["main", "worker", "delegate"]);
-export type PetTurnRole = z.infer<typeof PetTurnRole>;
+export const CompanionTurnRole = z.enum(["main", "worker", "delegate"]);
+export type CompanionTurnRole = z.infer<typeof CompanionTurnRole>;
 
-export const PetGrantCap = z.enum(["readonly_triage", "standard"]);
-export type PetGrantCap = z.infer<typeof PetGrantCap>;
+export const CompanionGrantCap = z.enum(["readonly_triage", "standard"]);
+export type CompanionGrantCap = z.infer<typeof CompanionGrantCap>;
 
-export const PetWorkspaceAccess = z.enum(["read-only", "workspace"]);
-export type PetWorkspaceAccess = z.infer<typeof PetWorkspaceAccess>;
+export const CompanionWorkspaceAccess = z.enum(["read-only", "workspace"]);
+export type CompanionWorkspaceAccess = z.infer<typeof CompanionWorkspaceAccess>;
 
-export const PetDefaultWorkspacePolicy = z.enum(["all_workspaces", "readonly_all", "deny_all"]);
-export type PetDefaultWorkspacePolicy = z.infer<typeof PetDefaultWorkspacePolicy>;
+export const CompanionDefaultWorkspacePolicy = z.enum(["all_workspaces", "readonly_all", "deny_all"]);
+export type CompanionDefaultWorkspacePolicy = z.infer<typeof CompanionDefaultWorkspacePolicy>;
 
-export const PetTokenWorkspaceGrant = z.object({
+export const CompanionTokenWorkspaceGrant = z.object({
   scopeKind: z.enum(["project", "workspace"]),
   scopeId: Id,
-  access: PetWorkspaceAccess,
+  access: CompanionWorkspaceAccess,
 });
-export type PetTokenWorkspaceGrant = z.infer<typeof PetTokenWorkspaceGrant>;
+export type CompanionTokenWorkspaceGrant = z.infer<typeof CompanionTokenWorkspaceGrant>;
 
-export const PetTokenPrincipal = z.object({
-  actorKind: z.literal("pet_turn"),
-  petId: Id,
+export const CompanionTokenPrincipal = z.object({
+  actorKind: z.literal("companion_turn"),
+  companionId: Id,
   turnId: Id,
-  role: PetTurnRole,
+  role: CompanionTurnRole,
   workerId: Id.nullable().optional(),
   delegationId: Id.nullable().optional(),
-  grantCap: PetGrantCap.nullable().optional(),
+  grantCap: CompanionGrantCap.nullable().optional(),
   untrustedSource: z.boolean().optional(),
   readOnly: z.boolean().default(false),
   allowCrossHostDelegation: z.boolean().default(true),
-  workspaceGrants: z.array(PetTokenWorkspaceGrant).default([]),
+  workspaceGrants: z.array(CompanionTokenWorkspaceGrant).default([]),
   computerScope: ComputerScope.nullable().optional(),
 });
-export type PetTokenPrincipal = z.infer<typeof PetTokenPrincipal>;
+export type CompanionTokenPrincipal = z.infer<typeof CompanionTokenPrincipal>;
 
 export const ActorContext = z.object({
   actor: z.object({
-    kind: z.enum(["local-operator", "browser", "device", "agent", "pet_turn"]),
+    kind: z.enum(["local-operator", "browser", "device", "agent", "companion_turn"]),
     authorityId: z.string(),
     agentId: Id.nullable(),
     deviceGrantId: Id.nullable(),
-    petId: Id.nullable().optional(),
+    companionId: Id.nullable().optional(),
     turnId: Id.nullable().optional(),
-    petRole: PetTurnRole.nullable().optional(),
+    companionRole: CompanionTurnRole.nullable().optional(),
     executor: ExecutorId.nullable().optional(),
     model: z.string().nullable().optional(),
     effort: z.string().nullable().optional(),
@@ -232,25 +232,25 @@ export const PeerHostRoutes = {
   test: (id: string) => `/api/host/peers/${encodeURIComponent(id)}/test`,
 } as const;
 
-/** True when a Pet turn principal is strictly clamped to read-only triage (untrusted trigger, cap, or read-only mode). */
-export function isPetPrincipalReadOnly(
-  principal: Pick<PetTokenPrincipal, "readOnly" | "untrustedSource" | "grantCap">,
+/** True when a Companion turn principal is strictly clamped to read-only triage (untrusted trigger, cap, or read-only mode). */
+export function isCompanionPrincipalReadOnly(
+  principal: Pick<CompanionTokenPrincipal, "readOnly" | "untrustedSource" | "grantCap">,
 ): boolean {
   return Boolean(principal.readOnly || principal.untrustedSource || principal.grantCap === "readonly_triage");
 }
 
-const ACCESS_RANK: Record<PetWorkspaceAccess, number> = {
+const ACCESS_RANK: Record<CompanionWorkspaceAccess, number> = {
   "read-only": 0,
   workspace: 1,
 };
 
-/** Evaluates effective per-Workspace access for a Pet from its PetWorkspaceGrant list and Host default policy. */
-export function resolvePetWorkspaceAccess(
-  grants: readonly Pick<PetTokenWorkspaceGrant, "scopeKind" | "scopeId" | "access">[],
+/** Evaluates effective per-Workspace access for a Companion from its CompanionWorkspaceGrant list and Host default policy. */
+export function resolveCompanionWorkspaceAccess(
+  grants: readonly Pick<CompanionTokenWorkspaceGrant, "scopeKind" | "scopeId" | "access">[],
   target: { workspaceId: string; projectId?: string | null },
-  defaultPolicy: PetDefaultWorkspacePolicy = "readonly_all",
-): PetWorkspaceAccess | "none" {
-  let best: PetWorkspaceAccess | null = null;
+  defaultPolicy: CompanionDefaultWorkspacePolicy = "readonly_all",
+): CompanionWorkspaceAccess | "none" {
+  let best: CompanionWorkspaceAccess | null = null;
   for (const g of grants) {
     const matches =
       (g.scopeKind === "workspace" && g.scopeId === target.workspaceId) ||

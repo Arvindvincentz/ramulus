@@ -8,7 +8,7 @@ import { useShell } from "../shell/context.ts";
 import { Disclosure } from "../ui/Disclosure.tsx";
 import { writeClipboardText } from "../workbench/actions.tsx";
 
-type PortableTab = "workspace_blueprints" | "library" | "pet_personas";
+type PortableTab = "workspace_blueprints" | "library" | "companion_personas";
 
 function isSafeCloneUrl(raw: unknown): raw is string {
   if (typeof raw !== "string") return false;
@@ -34,11 +34,11 @@ export function PortableAssetsPanel() {
     () => ({
       workspace_blueprints: Object.keys(snapshot.workspace_blueprints).length,
       library: Object.keys(snapshot.library).length,
-      pet_personas: Object.keys(snapshot.pet_personas).length,
+      companion_personas: Object.keys(snapshot.companion_personas).length,
     }),
     [snapshot],
   );
-  const totalCount = counts.workspace_blueprints + counts.library + counts.pet_personas;
+  const totalCount = counts.workspace_blueprints + counts.library + counts.companion_personas;
 
   const handleExportJson = () => {
     void saveClientFile(
@@ -56,7 +56,7 @@ export function PortableAssetsPanel() {
   const tabs: Array<{ id: PortableTab; label: string; count: number }> = [
     { id: "workspace_blueprints", label: t("cloudSync.portableTabWorkspaces"), count: counts.workspace_blueprints },
     { id: "library", label: t("cloudSync.portableTabLibrary"), count: counts.library },
-    { id: "pet_personas", label: t("cloudSync.portableTabPets"), count: counts.pet_personas },
+    { id: "companion_personas", label: t("cloudSync.portableTabCompanions"), count: counts.companion_personas },
   ];
 
   const activeEntries = Object.entries(snapshot[tab]);
@@ -181,7 +181,7 @@ export function PortableAssetsPanel() {
                 );
               })}
 
-            {tab === "pet_personas" &&
+            {tab === "companion_personas" &&
               activeEntries.map(([id, rec]) => {
                 const name = typeof rec.name === "string" && rec.name ? rec.name : id;
                 const persona = rec.persona as { slug?: unknown } | undefined;

@@ -6,6 +6,7 @@ import { HostCapacitySnapshot, PeerHostSummary } from "./agent-access.ts";
 import { ExecutorInfo } from "./agent-protocol.ts";
 import { AutoResumeSettings } from "./auto-resume.ts";
 import { BrowserSession } from "./browser.ts";
+import { CompanionPendingPermission, CompanionSummary, HostCompanionDefaults } from "./companion.ts";
 import { ComputerSession, ComputerSettings } from "./computer.ts";
 import {
   AgentPendingPreview,
@@ -23,7 +24,6 @@ import { Agent, Host, Id, Project, Workspace } from "./model.ts";
 import { NotificationRecord } from "./notifications.ts";
 import { AgentReport, Assignment, CrossAgentQuestion } from "./orchestration.ts";
 import { HostPermissionSettings } from "./permission-settings.ts";
-import { HostPetDefaults, PetPendingPermission, PetSummary } from "./pet.ts";
 import { Schedule, WorkRun } from "./scheduling.ts";
 import { clampText } from "./text-bounds.ts";
 import { WorktreeOperation } from "./worktree.ts";
@@ -70,7 +70,7 @@ function formatIssuePath(path: readonly PropertyKey[]): string {
 
 function extractRecordId(raw: unknown): string | null {
   if (!isRecord(raw)) return null;
-  for (const key of ["id", "petId", "hostId", "requestId", "targetId", "workId", "agentId", "turnId"]) {
+  for (const key of ["id", "companionId", "hostId", "requestId", "targetId", "workId", "agentId", "turnId"]) {
     const val = raw[key];
     if (typeof val === "string" && val.trim().length > 0) {
       return clampText(val.trim(), 96);
@@ -146,8 +146,8 @@ const SNAPSHOT_ARRAY_SCHEMAS = {
   library: z.array(LibraryEntry),
   schedules: z.array(Schedule),
   runs: z.array(WorkRun),
-  pets: z.array(PetSummary),
-  petPermissions: z.array(PetPendingPermission),
+  companions: z.array(CompanionSummary),
+  companionPermissions: z.array(CompanionPendingPermission),
   assignments: z.array(Assignment),
   reports: z.array(AgentReport),
   crossQuestions: z.array(CrossAgentQuestion),
@@ -168,7 +168,7 @@ const SNAPSHOT_ARRAY_SCHEMAS = {
 
 const SNAPSHOT_SEQ_SCHEMA = z.number().int();
 const SNAPSHOT_ARCHIVED_TOTAL_SCHEMA = z.number().int().nonnegative();
-const SNAPSHOT_PRIMARY_PET_SCHEMA = Id.nullable();
+const SNAPSHOT_PRIMARY_COMPANION_SCHEMA = Id.nullable();
 const SNAPSHOT_REPORT_PROJECTION_SCHEMA = z.enum(["latest", "all"]);
 const SNAPSHOT_USER_PREFS_SCHEMA = UserPreferencesDocument.nullable();
 const CONV_BOOL_SCHEMA = z.boolean();
@@ -571,49 +571,49 @@ export function parseSnapshotResilient(raw: unknown, now = Date.now()): Resilien
   });
   if (runs !== undefined) snapshot.runs = runs;
 
-  const petDefaults = decodeOptionalField({
+  const companionDefaults = decodeOptionalField({
     scope,
-    slice: "petDefaults",
-    schema: HostPetDefaults,
-    raw: raw.petDefaults,
+    slice: "companionDefaults",
+    schema: HostCompanionDefaults,
+    raw: raw.companionDefaults,
     issues,
     now,
   });
-  if (petDefaults !== undefined) snapshot.petDefaults = petDefaults;
+  if (companionDefaults !== undefined) snapshot.companionDefaults = companionDefaults;
 
-  const pets = decodeArraySlice({
+  const companions = decodeArraySlice({
     scope,
-    slice: "pets",
-    schema: PetSummary,
-    arraySchema: SNAPSHOT_ARRAY_SCHEMAS.pets,
-    raw: raw.pets,
+    slice: "companions",
+    schema: CompanionSummary,
+    arraySchema: SNAPSHOT_ARRAY_SCHEMAS.companions,
+    raw: raw.companions,
     required: false,
     issues,
     now,
   });
-  if (pets !== undefined) snapshot.pets = pets;
+  if (companions !== undefined) snapshot.companions = companions;
 
-  const primaryPetId = decodeOptionalField({
+  const primaryCompanionId = decodeOptionalField({
     scope,
-    slice: "primaryPetId",
-    schema: SNAPSHOT_PRIMARY_PET_SCHEMA,
-    raw: raw.primaryPetId,
+    slice: "primaryCompanionId",
+    schema: SNAPSHOT_PRIMARY_COMPANION_SCHEMA,
+    raw: raw.primaryCompanionId,
     issues,
     now,
   });
-  if (primaryPetId !== undefined) snapshot.primaryPetId = primaryPetId;
+  if (primaryCompanionId !== undefined) snapshot.primaryCompanionId = primaryCompanionId;
 
-  const petPermissions = decodeArraySlice({
+  const companionPermissions = decodeArraySlice({
     scope,
-    slice: "petPermissions",
-    schema: PetPendingPermission,
-    arraySchema: SNAPSHOT_ARRAY_SCHEMAS.petPermissions,
-    raw: raw.petPermissions,
+    slice: "companionPermissions",
+    schema: CompanionPendingPermission,
+    arraySchema: SNAPSHOT_ARRAY_SCHEMAS.companionPermissions,
+    raw: raw.companionPermissions,
     required: false,
     issues,
     now,
   });
-  if (petPermissions !== undefined) snapshot.petPermissions = petPermissions;
+  if (companionPermissions !== undefined) snapshot.companionPermissions = companionPermissions;
 
   const assignments = decodeArraySlice({
     scope,

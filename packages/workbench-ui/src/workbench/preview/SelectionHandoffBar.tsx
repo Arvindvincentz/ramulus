@@ -43,8 +43,8 @@ const EMPTY_DRAFT_MATERIALS: UiState["draftMaterials"] = {};
 export function useSelectionTargets(api: ShellApi, sourceWorkspaceId: string, paneId?: string): ResolvedHandoffTargets {
   const agents = useHostTree((s) => s.agents);
   const workspaces = useHostTree((s) => s.workspaces);
-  const allPets = useHostTree((s) => s.allPets ?? s.pets);
-  const primaryPetId = useHostTree((s) => s.primaryPetId);
+  const allCompanions = useHostTree((s) => s.allCompanions ?? s.companions);
+  const primaryCompanionId = useHostTree((s) => s.primaryCompanionId);
   const groups = useOptionalUi((s) => s.groups, EMPTY_GROUPS);
   const ws = useOptionalUi((s) => s.ws, null);
   const dest = useOptionalUi((s) => s.dest, "workbench");
@@ -56,8 +56,8 @@ export function useSelectionTargets(api: ShellApi, sourceWorkspaceId: string, pa
     // Depend explicitly on reactive store slices so target routing updates live across pane/agent/draft changes.
     void agents;
     void workspaces;
-    void allPets;
-    void primaryPetId;
+    void allCompanions;
+    void primaryCompanionId;
     void groups;
     void ws;
     void dest;
@@ -67,7 +67,7 @@ export function useSelectionTargets(api: ShellApi, sourceWorkspaceId: string, pa
     return resolveHandoffTargets(api, sourceWorkspaceId, paneId);
   }, [
     agents,
-    allPets,
+    allCompanions,
     api,
     dest,
     draftMaterials,
@@ -75,15 +75,15 @@ export function useSelectionTargets(api: ShellApi, sourceWorkspaceId: string, pa
     groups,
     memVersion,
     paneId,
-    primaryPetId,
+    primaryCompanionId,
     sourceWorkspaceId,
     workspaces,
     ws,
   ]);
 }
 
-function targetStatusTone(target: HandoffTarget): "running" | "attention" | "idle" | "draft" | "pet" {
-  if (target.kind === "pet") return "pet";
+function targetStatusTone(target: HandoffTarget): "running" | "attention" | "idle" | "draft" | "companion" {
+  if (target.kind === "companion") return "companion";
   if (target.kind === "draft" || target.kind === "new_agent") return "draft";
   if (target.state === "running") return "running";
   if (target.state === "waiting") return "attention";
@@ -91,7 +91,7 @@ function targetStatusTone(target: HandoffTarget): "running" | "attention" | "idl
 }
 
 function targetSubLabel(target: HandoffTarget, t: ReturnType<typeof useT>): string {
-  if (target.kind === "pet") return t("sel.target.pet", { name: target.name });
+  if (target.kind === "companion") return t("sel.target.companion", { name: target.name });
   if (target.kind === "new_agent") return t("sel.target.newSub");
   if (target.kind === "draft") {
     return target.inAdjacentPane ? t("sel.target.adjacentSub") : t("sel.target.draftSub");
@@ -109,10 +109,10 @@ function targetSubLabel(target: HandoffTarget, t: ReturnType<typeof useT>): stri
 }
 
 function renderTargetMark(target: HandoffTarget) {
-  if (target.kind === "pet") {
+  if (target.kind === "companion") {
     return (
-      <span className="sel-target-mark is-pet" aria-hidden="true">
-        <Icon name="pet" cls="xs" />
+      <span className="sel-target-mark is-companion" aria-hidden="true">
+        <Icon name="companion" cls="xs" />
       </span>
     );
   }
@@ -140,7 +140,7 @@ function renderTargetMark(target: HandoffTarget) {
 }
 
 /**
- * Builds grouped MenuItem[] for selecting a target Agent/Draft/Pet to receive a FileSelectionPayload.
+ * Builds grouped MenuItem[] for selecting a target Agent/Draft/Companion to receive a FileSelectionPayload.
  * Shared across the floating split button, context menus, and Diff hunk actions.
  */
 export function buildSelectionTargetMenuItems(opts: {
@@ -168,7 +168,7 @@ export function buildSelectionTargetMenuItems(opts: {
   const worktreeAgents = resolved.targets.filter(
     (x) => x.kind === "agent" && !x.inOpenTab && !x.inAdjacentPane && x.crossWorktree,
   );
-  const others = resolved.targets.filter((x) => x.kind === "new_agent" || x.kind === "pet");
+  const others = resolved.targets.filter((x) => x.kind === "new_agent" || x.kind === "companion");
 
   const appendGroup = (groupTitle: string, list: HandoffTarget[]) => {
     if (list.length === 0) return;
@@ -505,8 +505,8 @@ export function SelectionHandoffBar({
               onClick={(e) => handleDeliver(activeTarget, { stayInFile: e.altKey })}
             >
               <span className="sel-handoff-ic" aria-hidden="true">
-                {activeTarget.kind === "pet" ? (
-                  <Icon name="pet" cls="xs" />
+                {activeTarget.kind === "companion" ? (
+                  <Icon name="companion" cls="xs" />
                 ) : activeTarget.kind === "agent" ? (
                   <span className={`sel-status-dot is-${tone}`} />
                 ) : (

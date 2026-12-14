@@ -19,7 +19,7 @@ import { useFormTier, useShell } from "./context.ts";
 import { triggerHaptic } from "./environment.ts";
 
 function activePaneScope(dest: string, tabKey: string | null): ShortcutScope | null {
-  if (dest === "pet") return "conversation";
+  if (dest === "companion") return "conversation";
   if (dest === "computer") return "computer";
   if (!tabKey) return null;
   if (tabKey.startsWith("browser:")) return "browser";

@@ -281,7 +281,7 @@ describe("Seeded property and fuzz invariants for @ramulus/core resilience", () 
       "library",
       "schedules",
       "runs",
-      "pets",
+      "companions",
       "assignments",
       "reports",
       "crossQuestions",

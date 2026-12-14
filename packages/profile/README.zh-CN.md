@@ -36,7 +36,7 @@
 
 `resolveBuiltinsDir()` 按顺序定位统一目录：`RAMULUS_BUILTINS_DIR` 环境变量覆盖 → 打包应用的同级/上级资源目录（`Contents/Resources/builtins`）→ 仓库根目录 `builtins/`：
 
-- **`builtins/skills/` 下的 15 个内置 Skill**：12 个通用内置 Skill（`ramulus-browser`、`ramulus-computer`、`ramulus-core`、`ramulus-genui`、`ramulus-help`、`ramulus-history`、`ramulus-library`、`ramulus-orchestration`、`ramulus-plans`、`ramulus-spec`、`ramulus-workspace-ops`、`ramulus-worktree`）加上 3 个角色互斥的 Pet Skill（`ramulus-pet-main`、`ramulus-pet-worker`、`ramulus-pet-delegate`）。
+- **`builtins/skills/` 下的 15 个内置 Skill**：12 个通用内置 Skill（`ramulus-browser`、`ramulus-computer`、`ramulus-core`、`ramulus-genui`、`ramulus-help`、`ramulus-history`、`ramulus-library`、`ramulus-orchestration`、`ramulus-plans`、`ramulus-spec`、`ramulus-workspace-ops`、`ramulus-worktree`）加上 3 个角色互斥的 Companion Skill（`ramulus-companion-main`、`ramulus-companion-worker`、`ramulus-companion-delegate`）。
 - **`builtins/profiles/` 下的 5 个独立内置 Profile**：与全部 5 种 `RoleArchetype` 一一对应，覆盖日常知识工作与软件工程：`coordinator`、`researcher`、`builder`、`reviewer`、`writer`。
 - **`builtins/suites/` 下的 7 个通用范式内置 Suite**（以引用优先方式从 5 个独立 Profile 组合每套 3–4 个角色，零套件私有角色副本）：
   - `delivery`：`goal-driven`（`hub-spoke`）、`spec-driven`（`pipeline-dag`，`requiresSkills: [ramulus-spec]`）、`parallel-fanout`（`worktree-fanout`）、`pipeline`（`pipeline-dag`）
@@ -47,7 +47,7 @@
 
 ## 引导优先采纳、L0 团队摘要与 `ramulus-env`
 
-`resolveAgentAdoption()` 组装一段精简且按场景定制的 **L0 环境引导**头部（`buildL0Bootstrap()`，通过 `estimateTokens` 严格封顶于 `<= 350` tokens，按 `GuidanceScenario` —— `default`、`spec`、`orchestration`、`browser`、`computer` 或 `pet` —— 以及零 I/O 的实时 `RamulusEnvContext` Workspace/仓库/资产事实参数化），并按 `builtinSkillsPolicy`（并保留浏览器、桌面操控和 Spec 专用流程所需的 Skill）将已启用的通用内置 Ramulus Skill 挂载到 `adoption.skills` 中，交由 Host 私有目录内的 `ramulus-env` 系统 Skill 路由器零安装自动暂存（绝不改动用户主目录或用户仓库）。关闭任意内置 Skill 会同时从 `adoption.skills` 与对应的 L0 主动引导行中移除（全部关闭时完全省略 `ramulus-env`）。
+`resolveAgentAdoption()` 组装一段精简且按场景定制的 **L0 环境引导**头部（`buildL0Bootstrap()`，通过 `estimateTokens` 严格封顶于 `<= 350` tokens，按 `GuidanceScenario` —— `default`、`spec`、`orchestration`、`browser`、`computer` 或 `companion` —— 以及零 I/O 的实时 `RamulusEnvContext` Workspace/仓库/资产事实参数化），并按 `builtinSkillsPolicy`（并保留浏览器、桌面操控和 Spec 专用流程所需的 Skill）将已启用的通用内置 Ramulus Skill 挂载到 `adoption.skills` 中，交由 Host 私有目录内的 `ramulus-env` 系统 Skill 路由器零安装自动暂存（绝不改动用户主目录或用户仓库）。关闭任意内置 Skill 会同时从 `adoption.skills` 与对应的 L0 主动引导行中移除（全部关闭时完全省略 `ramulus-env`）。
 
 当激活了某个 Suite 时，`ResolveAdoptionInput.resolvedRosterSummary`（`{ role, archetype?, executor }[]`）会让 `buildL0Bootstrap()` 追加：
 
@@ -55,7 +55,7 @@
 - 一条委派指令，引导 Agent 在调用 `"$RAMULUS_CLI_BIN" assignment apply` 或 `agent delegate` 时传入 `--profile <role>` 并省略 `--executor`/`--model`/`--effort`，从而交由 Host 能力路由与用户默认值决定子任务派发；
 - 对于声明了 `requiresSkills: [ramulus-spec]` 的 Suite（如 `spec-driven`），L0 编排引导还会强调 `ramulus-spec`、人工审批前的 Planning Boundary 以及 `ramulus spec task check`。
 
-确定性裁剪链（`withoutCustom` → `withConciseDelegation` → `withoutRoster` → `withoutEnv` → 最小形态）保证即便面对大型角色阵容也能始终满足 `l0Tokens <= 350`。仅用于 Pet 回合内部的 `ramulus-pet-{main,worker,delegate}` Skill 会从非 Pet 会话中排除，并按 `petRole` 严格互斥。用户的 Workspace Library、Profile 与 Suite Skill 会以覆盖优先级合并在内置 Skill 之前；`summary` 会上报 `guidanceScenario` 与 `systemRouter`。
+确定性裁剪链（`withoutCustom` → `withConciseDelegation` → `withoutRoster` → `withoutEnv` → 最小形态）保证即便面对大型角色阵容也能始终满足 `l0Tokens <= 350`。仅用于 Companion 回合内部的 `ramulus-companion-{main,worker,delegate}` Skill 会从非 Companion 会话中排除，并按 `companionRole` 严格互斥。用户的 Workspace Library、Profile 与 Suite Skill 会以覆盖优先级合并在内置 Skill 之前；`summary` 会上报 `guidanceScenario` 与 `systemRouter`。
 
 - 入口：`src/index.ts`（以及 `@ramulus/profile/topics` → `src/topics.ts`）
 - Workspace 依赖：`@ramulus/core`

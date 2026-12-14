@@ -1,10 +1,10 @@
 import type { HostState } from "@ramulus/client";
 import {
   type Agent,
+  type CompanionSummary,
   type HistorySessionSummary,
   type NativeRef,
   type ParsedSessionIdentifier,
-  type PetSummary,
   splitHostScope,
   unscopeIdentifier,
 } from "@ramulus/core";
@@ -36,7 +36,7 @@ export function agentNativeSessions(agent: Agent) {
 
 type Owner =
   | { kind: "agent"; agent: Agent; isPrior: boolean; isSubagent: boolean }
-  | { kind: "pet"; pet: PetSummary }
+  | { kind: "companion"; companion: CompanionSummary }
   | { kind: "history"; session: HistorySessionSummary };
 
 type Binding = Owner & { executor: string; source: string | null; hostId: string | undefined };
@@ -68,9 +68,11 @@ export function indexNativeSessions(
     }
     for (const ref of agentNativeSessions(agent).prior) register(ref, true, false);
   }
-  for (const pet of state?.allPets ?? state?.pets ?? []) {
-    const cfg = state?.petConfigs?.[pet.petId] ?? state?.petConfigs?.[unscopeIdentifier(pet.petId)];
-    if (cfg?.nativeRef) add(cfg.nativeRef, pet.petId, pet.hostId, { kind: "pet", pet });
+  for (const companion of state?.allCompanions ?? state?.companions ?? []) {
+    const cfg =
+      state?.companionConfigs?.[companion.companionId] ??
+      state?.companionConfigs?.[unscopeIdentifier(companion.companionId)];
+    if (cfg?.nativeRef) add(cfg.nativeRef, companion.companionId, companion.hostId, { kind: "companion", companion });
   }
   for (const session of history ?? []) {
     if (session.nativeRef)
@@ -84,7 +86,7 @@ export function indexNativeSessions(
 
 function priority(binding: Binding) {
   if (binding.kind === "history") return 4;
-  if (binding.kind === "pet") return 3;
+  if (binding.kind === "companion") return 3;
   return binding.isPrior ? 2 : binding.isSubagent ? 1 : 0;
 }
 

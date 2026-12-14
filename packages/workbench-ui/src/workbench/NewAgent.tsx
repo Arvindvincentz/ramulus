@@ -168,9 +168,9 @@ export function NewAgentDraft({
   const stashedDraft = useUi((s) => (wsId ? s.newDraftStash[wsId] : undefined));
   const ws = useHostTree((s) => {
     const exact = wsId ? s.workspaces.find((w) => w.id === wsId) : undefined;
-    if (exact && (!isMobileHub || (!exact.archived && exact.role !== "pet"))) return exact;
+    if (exact && (!isMobileHub || (!exact.archived && exact.role !== "companion"))) return exact;
     if (isMobileHub && fallbackWs) {
-      const fb = s.workspaces.find((w) => w.id === fallbackWs && !w.archived && w.role !== "pet");
+      const fb = s.workspaces.find((w) => w.id === fallbackWs && !w.archived && w.role !== "companion");
       if (fb) return fb;
     }
     return exact;

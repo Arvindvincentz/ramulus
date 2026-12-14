@@ -31,7 +31,7 @@ export type Db = Database.Database & {
 };
 
 export const MIN_MIGRATABLE_VERSION = 17;
-export const SCHEMA_VERSION = 30;
+export const SCHEMA_VERSION = 31;
 
 const GIB = 1024 ** 3;
 const MIB = 1024 ** 2;
@@ -241,12 +241,12 @@ CREATE TABLE IF NOT EXISTS browser_sessions (
   label TEXT NOT NULL DEFAULT '',
   last_seen_at INTEGER
 );
-CREATE TABLE IF NOT EXISTS pet_defaults (
+CREATE TABLE IF NOT EXISTS companion_defaults (
   slot INTEGER PRIMARY KEY CHECK (slot = 1),
   data TEXT NOT NULL
 );
-CREATE TABLE IF NOT EXISTS pets (
-  pet_id TEXT PRIMARY KEY,
+CREATE TABLE IF NOT EXISTS companions (
+  companion_id TEXT PRIMARY KEY,
   slug TEXT UNIQUE NOT NULL,
   is_primary INTEGER NOT NULL DEFAULT 0,
   status TEXT NOT NULL,
@@ -254,9 +254,9 @@ CREATE TABLE IF NOT EXISTS pets (
   updated_at INTEGER NOT NULL,
   data TEXT NOT NULL
 );
-CREATE TABLE IF NOT EXISTS pet_messages (
+CREATE TABLE IF NOT EXISTS companion_messages (
   message_id TEXT PRIMARY KEY,
-  pet_id TEXT NOT NULL REFERENCES pets(pet_id) ON DELETE CASCADE,
+  companion_id TEXT NOT NULL REFERENCES companions(companion_id) ON DELETE CASCADE,
   seq INTEGER NOT NULL,
   turn_id TEXT,
   matter_id TEXT,
@@ -264,119 +264,129 @@ CREATE TABLE IF NOT EXISTS pet_messages (
   intent TEXT,
   created_at INTEGER NOT NULL,
   data TEXT NOT NULL,
-  UNIQUE(pet_id, seq)
+  UNIQUE(companion_id, seq)
 );
-CREATE INDEX IF NOT EXISTS pet_messages_pet_seq ON pet_messages(pet_id, seq DESC);
-CREATE INDEX IF NOT EXISTS pet_messages_pet_matter_seq ON pet_messages(pet_id, matter_id, seq);
-CREATE INDEX IF NOT EXISTS pet_messages_pet_question ON pet_messages(pet_id) WHERE intent = 'question';
-CREATE INDEX IF NOT EXISTS pet_messages_pet_created ON pet_messages(pet_id, created_at DESC);
-CREATE TABLE IF NOT EXISTS pet_artifacts (
+CREATE INDEX IF NOT EXISTS companion_messages_companion_seq ON companion_messages(companion_id, seq DESC);
+CREATE INDEX IF NOT EXISTS companion_messages_companion_matter_seq ON companion_messages(companion_id, matter_id, seq);
+CREATE INDEX IF NOT EXISTS companion_messages_companion_question ON companion_messages(companion_id) WHERE intent = 'question';
+CREATE INDEX IF NOT EXISTS companion_messages_companion_created ON companion_messages(companion_id, created_at DESC);
+CREATE TABLE IF NOT EXISTS companion_artifacts (
   artifact_id TEXT PRIMARY KEY,
-  pet_id TEXT NOT NULL REFERENCES pets(pet_id) ON DELETE CASCADE,
+  companion_id TEXT NOT NULL REFERENCES companions(companion_id) ON DELETE CASCADE,
   message_id TEXT NOT NULL,
   turn_id TEXT NOT NULL,
   sha256 TEXT NOT NULL,
   created_at INTEGER NOT NULL,
   data TEXT NOT NULL
 );
-CREATE INDEX IF NOT EXISTS pet_artifacts_pet_msg ON pet_artifacts(pet_id, message_id);
-CREATE INDEX IF NOT EXISTS pet_artifacts_pet_turn ON pet_artifacts(pet_id, turn_id);
-CREATE TABLE IF NOT EXISTS pet_turns (
+CREATE INDEX IF NOT EXISTS companion_artifacts_companion_msg ON companion_artifacts(companion_id, message_id);
+CREATE INDEX IF NOT EXISTS companion_artifacts_companion_turn ON companion_artifacts(companion_id, turn_id);
+CREATE TABLE IF NOT EXISTS companion_turns (
   turn_id TEXT PRIMARY KEY,
-  pet_id TEXT NOT NULL REFERENCES pets(pet_id) ON DELETE CASCADE,
+  companion_id TEXT NOT NULL REFERENCES companions(companion_id) ON DELETE CASCADE,
   priority TEXT NOT NULL,
   status TEXT NOT NULL,
   queued_at INTEGER NOT NULL,
   ended_at INTEGER,
   data TEXT NOT NULL
 );
-CREATE INDEX IF NOT EXISTS pet_turns_pet_queued ON pet_turns(pet_id, queued_at DESC);
-CREATE INDEX IF NOT EXISTS pet_turns_status_queued ON pet_turns(status, queued_at);
-CREATE TABLE IF NOT EXISTS pet_publish_ops (
-  pet_id TEXT NOT NULL REFERENCES pets(pet_id) ON DELETE CASCADE,
+CREATE INDEX IF NOT EXISTS companion_turns_companion_queued ON companion_turns(companion_id, queued_at DESC);
+CREATE INDEX IF NOT EXISTS companion_turns_status_queued ON companion_turns(status, queued_at);
+CREATE TABLE IF NOT EXISTS companion_publish_ops (
+  companion_id TEXT NOT NULL REFERENCES companions(companion_id) ON DELETE CASCADE,
   op_id TEXT NOT NULL,
   payload_hash TEXT NOT NULL,
   message_id TEXT NOT NULL,
   created_at INTEGER NOT NULL,
   data TEXT NOT NULL,
-  PRIMARY KEY(pet_id, op_id)
+  PRIMARY KEY(companion_id, op_id)
 );
-CREATE TABLE IF NOT EXISTS pet_workers (
+CREATE TABLE IF NOT EXISTS companion_workers (
   worker_id TEXT PRIMARY KEY,
-  pet_id TEXT NOT NULL REFERENCES pets(pet_id) ON DELETE CASCADE,
+  companion_id TEXT NOT NULL REFERENCES companions(companion_id) ON DELETE CASCADE,
   matter_id TEXT,
   status TEXT NOT NULL,
   updated_at INTEGER NOT NULL,
   data TEXT NOT NULL
 );
-CREATE INDEX IF NOT EXISTS pet_workers_pet_updated ON pet_workers(pet_id, updated_at DESC);
-CREATE INDEX IF NOT EXISTS pet_workers_pet_status ON pet_workers(pet_id, status);
-CREATE TABLE IF NOT EXISTS pet_delegations (
+CREATE INDEX IF NOT EXISTS companion_workers_companion_updated ON companion_workers(companion_id, updated_at DESC);
+CREATE INDEX IF NOT EXISTS companion_workers_companion_status ON companion_workers(companion_id, status);
+CREATE TABLE IF NOT EXISTS companion_delegations (
   delegation_id TEXT PRIMARY KEY,
   direction TEXT NOT NULL,
   from_host_id TEXT NOT NULL,
-  from_pet_id TEXT NOT NULL,
+  from_companion_id TEXT NOT NULL,
   to_host_id TEXT NOT NULL,
-  to_pet_id TEXT NOT NULL,
+  to_companion_id TEXT NOT NULL,
   op_id TEXT,
   status TEXT NOT NULL,
   version INTEGER NOT NULL,
   updated_at INTEGER NOT NULL,
   data TEXT NOT NULL
 );
-CREATE UNIQUE INDEX IF NOT EXISTS pet_delegations_from_op ON pet_delegations(from_host_id, from_pet_id, op_id) WHERE op_id IS NOT NULL;
-CREATE INDEX IF NOT EXISTS pet_delegations_updated ON pet_delegations(updated_at DESC);
-CREATE INDEX IF NOT EXISTS pet_delegations_from_pet ON pet_delegations(from_pet_id, status);
-CREATE INDEX IF NOT EXISTS pet_delegations_to_pet ON pet_delegations(to_pet_id, status);
-CREATE TABLE IF NOT EXISTS pet_matters (
+CREATE UNIQUE INDEX IF NOT EXISTS companion_delegations_from_op ON companion_delegations(from_host_id, from_companion_id, op_id) WHERE op_id IS NOT NULL;
+CREATE INDEX IF NOT EXISTS companion_delegations_updated ON companion_delegations(updated_at DESC);
+CREATE INDEX IF NOT EXISTS companion_delegations_from_companion ON companion_delegations(from_companion_id, status);
+CREATE INDEX IF NOT EXISTS companion_delegations_to_companion ON companion_delegations(to_companion_id, status);
+CREATE TABLE IF NOT EXISTS companion_matters (
   matter_id TEXT PRIMARY KEY,
-  pet_id TEXT NOT NULL REFERENCES pets(pet_id) ON DELETE CASCADE,
+  companion_id TEXT NOT NULL REFERENCES companions(companion_id) ON DELETE CASCADE,
   slug TEXT NOT NULL,
   status TEXT NOT NULL,
   updated_at INTEGER NOT NULL,
   data TEXT NOT NULL,
-  UNIQUE(pet_id, slug)
+  UNIQUE(companion_id, slug)
 );
-CREATE TABLE IF NOT EXISTS pet_compactions (
-  proposal_id TEXT PRIMARY KEY,
-  pet_id TEXT NOT NULL REFERENCES pets(pet_id) ON DELETE CASCADE,
+CREATE TABLE IF NOT EXISTS companion_memory_stats (
+  companion_id TEXT NOT NULL REFERENCES companions(companion_id) ON DELETE CASCADE,
+  rel_path TEXT NOT NULL,
+  last_accessed_at INTEGER NOT NULL,
+  access_count INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY (companion_id, rel_path)
+);
+CREATE INDEX IF NOT EXISTS companion_memory_stats_recent ON companion_memory_stats(companion_id, last_accessed_at DESC);
+CREATE TABLE IF NOT EXISTS companion_memory_runs (
+  run_id TEXT PRIMARY KEY,
+  companion_id TEXT NOT NULL REFERENCES companions(companion_id) ON DELETE CASCADE,
+  kind TEXT NOT NULL,
   status TEXT NOT NULL,
   created_at INTEGER NOT NULL,
   data TEXT NOT NULL
 );
-CREATE TABLE IF NOT EXISTS pet_triggers (
+CREATE INDEX IF NOT EXISTS companion_memory_runs_companion_created ON companion_memory_runs(companion_id, created_at DESC);
+CREATE TABLE IF NOT EXISTS companion_triggers (
   trigger_id TEXT PRIMARY KEY,
-  pet_id TEXT NOT NULL REFERENCES pets(pet_id) ON DELETE CASCADE,
+  companion_id TEXT NOT NULL REFERENCES companions(companion_id) ON DELETE CASCADE,
   slug TEXT NOT NULL,
   public_hook_id TEXT UNIQUE,
   enabled INTEGER NOT NULL,
   data TEXT NOT NULL,
-  UNIQUE(pet_id, slug)
+  UNIQUE(companion_id, slug)
 );
-CREATE TABLE IF NOT EXISTS pet_trigger_runs (
+CREATE TABLE IF NOT EXISTS companion_trigger_runs (
   run_id TEXT PRIMARY KEY,
   trigger_id TEXT NOT NULL,
-  pet_id TEXT NOT NULL REFERENCES pets(pet_id) ON DELETE CASCADE,
+  companion_id TEXT NOT NULL REFERENCES companions(companion_id) ON DELETE CASCADE,
   event_id TEXT,
   outcome TEXT NOT NULL,
   created_at INTEGER NOT NULL,
   data TEXT NOT NULL
 );
-CREATE INDEX IF NOT EXISTS pet_trigger_runs_dedup ON pet_trigger_runs(pet_id, trigger_id, event_id);
-CREATE INDEX IF NOT EXISTS pet_trigger_runs_pet_created ON pet_trigger_runs(pet_id, created_at DESC);
-CREATE TABLE IF NOT EXISTS pet_notification_rules (
+CREATE INDEX IF NOT EXISTS companion_trigger_runs_dedup ON companion_trigger_runs(companion_id, trigger_id, event_id);
+CREATE INDEX IF NOT EXISTS companion_trigger_runs_companion_created ON companion_trigger_runs(companion_id, created_at DESC);
+CREATE TABLE IF NOT EXISTS companion_notification_rules (
   rule_id TEXT PRIMARY KEY,
-  pet_id TEXT UNIQUE REFERENCES pets(pet_id) ON DELETE CASCADE,
+  companion_id TEXT UNIQUE REFERENCES companions(companion_id) ON DELETE CASCADE,
   data TEXT NOT NULL
 );
-CREATE TABLE IF NOT EXISTS pet_notification_deliveries (
+CREATE TABLE IF NOT EXISTS companion_notification_deliveries (
   delivery_id TEXT PRIMARY KEY,
-  pet_id TEXT NOT NULL REFERENCES pets(pet_id) ON DELETE CASCADE,
+  companion_id TEXT NOT NULL REFERENCES companions(companion_id) ON DELETE CASCADE,
   message_id TEXT NOT NULL,
   created_at INTEGER NOT NULL,
   data TEXT NOT NULL
 );
-CREATE INDEX IF NOT EXISTS pet_notification_deliveries_pet_created ON pet_notification_deliveries(pet_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS companion_notification_deliveries_companion_created ON companion_notification_deliveries(companion_id, created_at DESC);
 CREATE TABLE IF NOT EXISTS worktree_operations (
   id TEXT PRIMARY KEY,
   created_at INTEGER NOT NULL,
@@ -699,7 +709,7 @@ CREATE TABLE IF NOT EXISTS notifications (
   priority TEXT NOT NULL,
   workspace_id TEXT,
   agent_id TEXT,
-  pet_id TEXT,
+  companion_id TEXT,
   group_key TEXT,
   created_at INTEGER NOT NULL,
   updated_at INTEGER NOT NULL,
@@ -2294,6 +2304,251 @@ export const MIGRATIONS: readonly SchemaMigration[] = [
       if (hasTable("host_kv")) db.exec("DELETE FROM host_kv WHERE key = 'continuity_draft_seq'");
     },
   },
+  {
+    version: 31,
+    name: "rename_pet_to_companion",
+    up(db) {
+      const hasTable = (name: string) =>
+        Boolean(db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?").get(name));
+      const hasCol = (table: string, col: string) => {
+        if (!hasTable(table)) return false;
+        const cols = db.prepare(`PRAGMA table_info(${table})`).all() as Array<{ name: string }>;
+        return cols.some((c) => c.name === col);
+      };
+
+      // 1. Create fresh Companion tables (Pet was unshipped experimental data; preserve all non-Pet tables).
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS companion_defaults (
+          slot INTEGER PRIMARY KEY CHECK (slot = 1),
+          data TEXT NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS companions (
+          companion_id TEXT PRIMARY KEY,
+          slug TEXT UNIQUE NOT NULL,
+          is_primary INTEGER NOT NULL DEFAULT 0,
+          status TEXT NOT NULL,
+          workspace_path TEXT UNIQUE NOT NULL,
+          updated_at INTEGER NOT NULL,
+          data TEXT NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS companion_messages (
+          message_id TEXT PRIMARY KEY,
+          companion_id TEXT NOT NULL REFERENCES companions(companion_id) ON DELETE CASCADE,
+          seq INTEGER NOT NULL,
+          turn_id TEXT,
+          matter_id TEXT,
+          role TEXT NOT NULL,
+          intent TEXT,
+          created_at INTEGER NOT NULL,
+          data TEXT NOT NULL,
+          UNIQUE(companion_id, seq)
+        );
+        CREATE INDEX IF NOT EXISTS companion_messages_companion_seq ON companion_messages(companion_id, seq DESC);
+        CREATE INDEX IF NOT EXISTS companion_messages_companion_matter_seq ON companion_messages(companion_id, matter_id, seq);
+        CREATE INDEX IF NOT EXISTS companion_messages_companion_question ON companion_messages(companion_id) WHERE intent = 'question';
+        CREATE INDEX IF NOT EXISTS companion_messages_companion_created ON companion_messages(companion_id, created_at DESC);
+        CREATE TABLE IF NOT EXISTS companion_artifacts (
+          artifact_id TEXT PRIMARY KEY,
+          companion_id TEXT NOT NULL REFERENCES companions(companion_id) ON DELETE CASCADE,
+          message_id TEXT NOT NULL,
+          turn_id TEXT NOT NULL,
+          sha256 TEXT NOT NULL,
+          created_at INTEGER NOT NULL,
+          data TEXT NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS companion_artifacts_companion_msg ON companion_artifacts(companion_id, message_id);
+        CREATE INDEX IF NOT EXISTS companion_artifacts_companion_turn ON companion_artifacts(companion_id, turn_id);
+        CREATE TABLE IF NOT EXISTS companion_turns (
+          turn_id TEXT PRIMARY KEY,
+          companion_id TEXT NOT NULL REFERENCES companions(companion_id) ON DELETE CASCADE,
+          priority TEXT NOT NULL,
+          status TEXT NOT NULL,
+          queued_at INTEGER NOT NULL,
+          ended_at INTEGER,
+          data TEXT NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS companion_turns_companion_queued ON companion_turns(companion_id, queued_at DESC);
+        CREATE INDEX IF NOT EXISTS companion_turns_status_queued ON companion_turns(status, queued_at);
+        CREATE TABLE IF NOT EXISTS companion_publish_ops (
+          companion_id TEXT NOT NULL REFERENCES companions(companion_id) ON DELETE CASCADE,
+          op_id TEXT NOT NULL,
+          payload_hash TEXT NOT NULL,
+          message_id TEXT NOT NULL,
+          created_at INTEGER NOT NULL,
+          data TEXT NOT NULL,
+          PRIMARY KEY(companion_id, op_id)
+        );
+        CREATE TABLE IF NOT EXISTS companion_workers (
+          worker_id TEXT PRIMARY KEY,
+          companion_id TEXT NOT NULL REFERENCES companions(companion_id) ON DELETE CASCADE,
+          matter_id TEXT,
+          status TEXT NOT NULL,
+          updated_at INTEGER NOT NULL,
+          data TEXT NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS companion_workers_companion_updated ON companion_workers(companion_id, updated_at DESC);
+        CREATE INDEX IF NOT EXISTS companion_workers_companion_status ON companion_workers(companion_id, status);
+        CREATE TABLE IF NOT EXISTS companion_delegations (
+          delegation_id TEXT PRIMARY KEY,
+          direction TEXT NOT NULL,
+          from_host_id TEXT NOT NULL,
+          from_companion_id TEXT NOT NULL,
+          to_host_id TEXT NOT NULL,
+          to_companion_id TEXT NOT NULL,
+          op_id TEXT,
+          status TEXT NOT NULL,
+          version INTEGER NOT NULL,
+          updated_at INTEGER NOT NULL,
+          data TEXT NOT NULL
+        );
+        CREATE UNIQUE INDEX IF NOT EXISTS companion_delegations_from_op ON companion_delegations(from_host_id, from_companion_id, op_id) WHERE op_id IS NOT NULL;
+        CREATE INDEX IF NOT EXISTS companion_delegations_updated ON companion_delegations(updated_at DESC);
+        CREATE INDEX IF NOT EXISTS companion_delegations_from_companion ON companion_delegations(from_companion_id, status);
+        CREATE INDEX IF NOT EXISTS companion_delegations_to_companion ON companion_delegations(to_companion_id, status);
+        CREATE TABLE IF NOT EXISTS companion_matters (
+          matter_id TEXT PRIMARY KEY,
+          companion_id TEXT NOT NULL REFERENCES companions(companion_id) ON DELETE CASCADE,
+          slug TEXT NOT NULL,
+          status TEXT NOT NULL,
+          updated_at INTEGER NOT NULL,
+          data TEXT NOT NULL,
+          UNIQUE(companion_id, slug)
+        );
+        CREATE TABLE IF NOT EXISTS companion_memory_stats (
+          companion_id TEXT NOT NULL REFERENCES companions(companion_id) ON DELETE CASCADE,
+          rel_path TEXT NOT NULL,
+          last_accessed_at INTEGER NOT NULL,
+          access_count INTEGER NOT NULL DEFAULT 0,
+          PRIMARY KEY (companion_id, rel_path)
+        );
+        CREATE INDEX IF NOT EXISTS companion_memory_stats_recent ON companion_memory_stats(companion_id, last_accessed_at DESC);
+        CREATE TABLE IF NOT EXISTS companion_memory_runs (
+          run_id TEXT PRIMARY KEY,
+          companion_id TEXT NOT NULL REFERENCES companions(companion_id) ON DELETE CASCADE,
+          kind TEXT NOT NULL,
+          status TEXT NOT NULL,
+          created_at INTEGER NOT NULL,
+          data TEXT NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS companion_memory_runs_companion_created ON companion_memory_runs(companion_id, created_at DESC);
+        CREATE TABLE IF NOT EXISTS companion_triggers (
+          trigger_id TEXT PRIMARY KEY,
+          companion_id TEXT NOT NULL REFERENCES companions(companion_id) ON DELETE CASCADE,
+          slug TEXT NOT NULL,
+          public_hook_id TEXT UNIQUE,
+          enabled INTEGER NOT NULL,
+          data TEXT NOT NULL,
+          UNIQUE(companion_id, slug)
+        );
+        CREATE TABLE IF NOT EXISTS companion_trigger_runs (
+          run_id TEXT PRIMARY KEY,
+          trigger_id TEXT NOT NULL,
+          companion_id TEXT NOT NULL REFERENCES companions(companion_id) ON DELETE CASCADE,
+          event_id TEXT,
+          outcome TEXT NOT NULL,
+          created_at INTEGER NOT NULL,
+          data TEXT NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS companion_trigger_runs_dedup ON companion_trigger_runs(companion_id, trigger_id, event_id);
+        CREATE INDEX IF NOT EXISTS companion_trigger_runs_companion_created ON companion_trigger_runs(companion_id, created_at DESC);
+        CREATE TABLE IF NOT EXISTS companion_notification_rules (
+          rule_id TEXT PRIMARY KEY,
+          companion_id TEXT UNIQUE REFERENCES companions(companion_id) ON DELETE CASCADE,
+          data TEXT NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS companion_notification_deliveries (
+          delivery_id TEXT PRIMARY KEY,
+          companion_id TEXT NOT NULL REFERENCES companions(companion_id) ON DELETE CASCADE,
+          message_id TEXT NOT NULL,
+          created_at INTEGER NOT NULL,
+          data TEXT NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS companion_notification_deliveries_companion_created ON companion_notification_deliveries(companion_id, created_at DESC);
+      `);
+
+      // 2. Rebuild schedules and work_runs so FK points to companions(companion_id) while preserving all workspace Plans & WorkRuns.
+      if (hasCol("schedules", "pet_id") || hasCol("work_runs", "pet_id")) {
+        db.exec(`
+          CREATE TABLE schedules_v31 (
+            id TEXT PRIMARY KEY,
+            workspace_id TEXT REFERENCES workspaces(id),
+            companion_id TEXT REFERENCES companions(companion_id) ON DELETE CASCADE,
+            trigger_id TEXT,
+            next_at INTEGER,
+            is_deleted INTEGER NOT NULL,
+            data TEXT NOT NULL,
+            CHECK (workspace_id IS NOT NULL OR companion_id IS NOT NULL)
+          );
+          INSERT INTO schedules_v31 (id, workspace_id, companion_id, trigger_id, next_at, is_deleted, data)
+            SELECT id, workspace_id, NULL, trigger_id, next_at, is_deleted, data
+            FROM schedules WHERE workspace_id IS NOT NULL;
+          CREATE TABLE work_runs_v31 (
+            id TEXT PRIMARY KEY,
+            workspace_id TEXT REFERENCES workspaces(id),
+            companion_id TEXT REFERENCES companions(companion_id) ON DELETE CASCADE,
+            trigger_id TEXT,
+            schedule_id TEXT REFERENCES schedules_v31(id),
+            scheduled_at INTEGER,
+            agent_id TEXT REFERENCES agents(id),
+            turn_id TEXT UNIQUE REFERENCES turns(id),
+            pending INTEGER NOT NULL,
+            created_at INTEGER NOT NULL,
+            data TEXT NOT NULL,
+            CHECK (workspace_id IS NOT NULL OR companion_id IS NOT NULL),
+            UNIQUE (schedule_id, scheduled_at)
+          );
+          INSERT INTO work_runs_v31 (id, workspace_id, companion_id, trigger_id, schedule_id, scheduled_at, agent_id, turn_id, pending, created_at, data)
+            SELECT id, workspace_id, NULL, trigger_id,
+              CASE WHEN schedule_id IN (SELECT id FROM schedules_v31) THEN schedule_id ELSE NULL END,
+              scheduled_at, agent_id, turn_id, pending, created_at, data
+            FROM work_runs WHERE workspace_id IS NOT NULL;
+          DROP TABLE work_runs;
+          DROP TABLE schedules;
+          ALTER TABLE schedules_v31 RENAME TO schedules;
+          ALTER TABLE work_runs_v31 RENAME TO work_runs;
+          CREATE INDEX IF NOT EXISTS schedules_due ON schedules(next_at) WHERE next_at IS NOT NULL;
+          CREATE INDEX IF NOT EXISTS schedules_deleted ON schedules(is_deleted);
+          CREATE INDEX IF NOT EXISTS schedules_companion ON schedules(companion_id) WHERE companion_id IS NOT NULL;
+          CREATE INDEX IF NOT EXISTS work_runs_pending ON work_runs(created_at, id) WHERE pending = 1;
+          CREATE INDEX IF NOT EXISTS work_runs_sched_ws_created ON work_runs(schedule_id, workspace_id, created_at DESC, id DESC);
+          CREATE INDEX IF NOT EXISTS work_runs_sched_ws_companion_created ON work_runs(schedule_id, workspace_id, companion_id, created_at DESC, id DESC);
+          CREATE INDEX IF NOT EXISTS work_runs_workspace ON work_runs(workspace_id);
+          CREATE INDEX IF NOT EXISTS work_runs_companion ON work_runs(companion_id) WHERE companion_id IS NOT NULL;
+          CREATE INDEX IF NOT EXISTS work_runs_agent ON work_runs(agent_id);
+        `);
+      }
+
+      // 3. Rename notifications.pet_id -> companion_id and drop unshipped pet notifications.
+      if (hasCol("notifications", "pet_id")) {
+        db.exec("DELETE FROM notifications WHERE pet_id IS NOT NULL OR kind LIKE 'pet.%'");
+        db.exec("ALTER TABLE notifications RENAME COLUMN pet_id TO companion_id");
+      }
+
+      // 4. Prune unshipped pet.* events so durable SSE replay stays valid.
+      if (hasTable("events")) {
+        db.exec("DELETE FROM events WHERE json_valid(data) AND json_extract(data, '$.type') LIKE 'pet.%'");
+      }
+
+      // 5. Drop unshipped legacy pet_* tables in child-first order.
+      db.exec(`
+        DROP TRIGGER IF EXISTS synced_drafts_del_pet;
+        DROP TABLE IF EXISTS pet_notification_deliveries;
+        DROP TABLE IF EXISTS pet_notification_rules;
+        DROP TABLE IF EXISTS pet_trigger_runs;
+        DROP TABLE IF EXISTS pet_triggers;
+        DROP TABLE IF EXISTS pet_compactions;
+        DROP TABLE IF EXISTS pet_matters;
+        DROP TABLE IF EXISTS pet_delegations;
+        DROP TABLE IF EXISTS pet_workers;
+        DROP TABLE IF EXISTS pet_publish_ops;
+        DROP TABLE IF EXISTS pet_turns;
+        DROP TABLE IF EXISTS pet_artifacts;
+        DROP TABLE IF EXISTS pet_messages;
+        DROP TABLE IF EXISTS pets;
+        DROP TABLE IF EXISTS pet_defaults;
+      `);
+    },
+  },
 ];
 
 /** Advisory check in the replacement runtime while the current Host still owns its lease. */
@@ -2374,14 +2629,15 @@ export function openDb(file: string, options?: OpenDbOptions): Db {
       "library_settings",
       "schedules",
       "work_runs",
-      "pet_defaults",
-      "pets",
-      "pet_messages",
-      "pet_artifacts",
-      "pet_turns",
-      "pet_workers",
-      "pet_delegations",
-      "pet_matters",
+      "companion_defaults",
+      "companions",
+      "companion_messages",
+      "companion_artifacts",
+      "companion_turns",
+      "companion_workers",
+      "companion_delegations",
+      "companion_matters",
+      "companion_memory_runs",
       "assignments",
       "agent_reports",
       "cross_questions",

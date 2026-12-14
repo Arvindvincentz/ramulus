@@ -60,7 +60,7 @@ export type ShortcutId =
   | "go-plans"
   | "go-spec"
   | "go-library"
-  | "go-pet"
+  | "go-companion"
   // Pane-scoped
   | "browser-focus-url"
   | "browser-reload"
@@ -256,12 +256,12 @@ export const SHORTCUTS: readonly ShortcutDef[] = [
     defaults: ["⌘6"],
   },
   {
-    id: "go-pet",
+    id: "go-companion",
     group: "navigation",
     scope: "global",
     label: "keys.goDest",
-    dest: "pet",
-    destLabel: "rail.pet",
+    dest: "companion",
+    destLabel: "rail.companion",
     defaults: [],
   },
 
@@ -312,7 +312,7 @@ export const DEST_SHORTCUT_ID: Readonly<Record<DestId, ShortcutId>> = {
   plans: "go-plans",
   spec: "go-spec",
   library: "go-library",
-  pet: "go-pet",
+  companion: "go-companion",
 };
 
 export const SHORTCUT_PRESETS: readonly ShortcutPresetDef[] = [
@@ -339,7 +339,7 @@ export const SHORTCUT_PRESETS: readonly ShortcutPresetDef[] = [
       "go-plans": ["⌥⌘4"],
       "go-spec": ["⌥⌘5"],
       "go-library": ["⌥⌘6"],
-      "go-pet": ["⌥⌘0"],
+      "go-companion": ["⌥⌘0"],
     },
   },
   {

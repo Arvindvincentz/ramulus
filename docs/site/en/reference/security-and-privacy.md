@@ -26,7 +26,7 @@ Every request arriving at the Host is authenticated as one of five explicit acto
 - **`browser`**: Paired Web/H5 session with step-up elevation for privileged changes.
 - **`device`**: Remote paired Desktop, Mobile, or CLI holding a scoped `DeviceGrant` (workspace allowlist + explicit capability flags).
 - **`agent`**: Session-bound `Ramulus-Agent` token whose live rights derive directly from the Agent record (`permissionMode`, `allowedPeerHostIds`, and optional `scopeFence`).
-- **`pet_turn`**: Dedicated low-trust Pet execution principal with untrusted-content isolation.
+- **`companion_turn`**: Dedicated low-trust Companion execution principal with untrusted-content isolation and strictly single-Companion private memory (never shared across Companions or Workbench Agents, with secret scanning before persistence).
 
 Skills supply guidance and **grant zero permissions**. Regardless of what an LLM asks the CLI to do, the Host enforces hard redlines:
 

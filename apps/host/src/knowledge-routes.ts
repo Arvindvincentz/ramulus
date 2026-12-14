@@ -1,10 +1,10 @@
 // HTTP REST routes for Knowledge Sources and Spec queries on the Host.
 import {
+  type CompanionTokenPrincipal,
   type DeviceGrant,
   KnowledgeDomain,
   KnowledgeRoutes,
   KnowledgeScope,
-  type PetTokenPrincipal,
 } from "@ramulus/core";
 import type { Context, Hono } from "hono";
 import type { AgentPrincipal } from "./application/agents/access.ts";
@@ -17,7 +17,7 @@ type KnowledgeErrorStatus = 400 | 401 | 403 | 404 | 409 | 500;
 export interface KnowledgeRouteHelpers {
   grantOf: (c: Context) => DeviceGrant | null | undefined;
   agentPrincipalOf: (c: Context) => AgentPrincipal | null;
-  petPrincipalOf?: (c: Context) => PetTokenPrincipal | null;
+  companionPrincipalOf?: (c: Context) => CompanionTokenPrincipal | null;
   fail: (c: Context, status: KnowledgeErrorStatus, code: string, message: string) => Response;
 }
 
@@ -35,18 +35,18 @@ export function registerKnowledgeRoutes<E extends { Variables: Record<string, un
   host: HostInstance,
   helpers: KnowledgeRouteHelpers,
 ): void {
-  const { grantOf, agentPrincipalOf, petPrincipalOf, fail } = helpers;
+  const { grantOf, agentPrincipalOf, companionPrincipalOf, fail } = helpers;
 
   const canReadSource = (c: Context, sourceId: string): boolean => {
     const source = host.repo.knowledgeSource(sourceId);
     if (!source) return false;
     const ap = agentPrincipalOf(c);
     if (ap) return host.knowledge.sourceVisibleToAgent(ap, source);
-    const pp = petPrincipalOf?.(c);
+    const pp = companionPrincipalOf?.(c);
     if (pp) {
       if (pp.role !== "main") return false;
       if (source.scope === "global_shared" || !source.workspaceId) return true;
-      return host.agentAccess.petWorkspaceAccessFor(pp, source.workspaceId) !== "none";
+      return host.agentAccess.companionWorkspaceAccessFor(pp, source.workspaceId) !== "none";
     }
     const dg = grantOf(c);
     return !dg || visibleKnowledgeSource(host, dg, source);
@@ -59,7 +59,7 @@ export function registerKnowledgeRoutes<E extends { Variables: Record<string, un
       const domain = domainRaw ? KnowledgeDomain.safeParse(domainRaw) : null;
       if (domain && !domain.success) return fail(c, 400, "invalid", "Invalid domain parameter");
       const ap = agentPrincipalOf(c);
-      const pp = petPrincipalOf?.(c);
+      const pp = companionPrincipalOf?.(c);
       const dg = grantOf(c);
       let list = host.knowledge.listSources(domain?.success ? domain.data : undefined, ap);
       if (pp) {
@@ -97,7 +97,7 @@ export function registerKnowledgeRoutes<E extends { Variables: Record<string, un
         principal: ap,
       });
       const dg = grantOf(c);
-      const pp = petPrincipalOf?.(c);
+      const pp = companionPrincipalOf?.(c);
       if (dg || pp) {
         return c.json(hits.filter((h) => canReadSource(c, h.sourceId)));
       }
@@ -121,7 +121,7 @@ export function registerKnowledgeRoutes<E extends { Variables: Record<string, un
   app.get("/api/knowledge/sources/:id/promote-preview", (c) => {
     try {
       const id = c.req.param("id");
-      if (agentPrincipalOf(c) || petPrincipalOf?.(c))
+      if (agentPrincipalOf(c) || companionPrincipalOf?.(c))
         return fail(c, 403, "forbidden", "Publishing to a project repository requires a human operator");
       const targetWorkspaceId = c.req.query("targetWorkspaceId") ?? "";
       const targetSubPath = c.req.query("targetSubPath") ?? "";
@@ -170,13 +170,13 @@ export function registerKnowledgeRoutes<E extends { Variables: Record<string, un
       if (grant && workingCopyWorkspaceId && !visibleWorkspace(host, grant, workingCopyWorkspaceId)) {
         return fail(c, 403, "forbidden", "Working copy is outside device grant scope");
       }
-      const pp = petPrincipalOf?.(c);
+      const pp = companionPrincipalOf?.(c);
       if (
         pp &&
         workingCopyWorkspaceId &&
-        host.agentAccess.petWorkspaceAccessFor(pp, workingCopyWorkspaceId) === "none"
+        host.agentAccess.companionWorkspaceAccessFor(pp, workingCopyWorkspaceId) === "none"
       ) {
-        return fail(c, 403, "forbidden", "Working copy is outside Pet workspace scope");
+        return fail(c, 403, "forbidden", "Working copy is outside Companion workspace scope");
       }
       const section = c.req.query("section") || null;
       return c.json(host.knowledge.getSpecDocument(sourceId, relPath, { workingCopyWorkspaceId, section }));

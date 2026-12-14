@@ -121,7 +121,7 @@ export type PushPlatform = z.infer<typeof PushPlatform>;
 export const PushEventKind = z.enum(["needs_approval", "needs_answer", "completed", "failed"]);
 export type PushEventKind = z.infer<typeof PushEventKind>;
 
-export const PushCategory = z.enum(["approval", "question", "task", "pet", "plan"]);
+export const PushCategory = z.enum(["approval", "question", "task", "companion", "plan"]);
 export type PushCategory = z.infer<typeof PushCategory>;
 
 export const PushTokenRegistration = z.object({

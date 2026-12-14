@@ -1719,7 +1719,7 @@ describe("ComputerCoordinator, MediaBroker & HTTP/WS/WebRTC", () => {
     expect(await downReconnect.json()).toMatchObject({ ready: false, connected: false, status: "unavailable" });
   });
 
-  it("enforces pet_turn ComputerScope (allowlist, blocklist, virtualDisplayOnly, rate limit, visibility, human-only blocks)", async () => {
+  it("enforces companion_turn ComputerScope (allowlist, blocklist, virtualDisplayOnly, rate limit, visibility, human-only blocks)", async () => {
     const blockedCustomTarget: ComputerTarget = {
       ...SAMPLE_TARGET,
       id: "win:103:203",
@@ -1750,23 +1750,23 @@ describe("ComputerCoordinator, MediaBroker & HTTP/WS/WebRTC", () => {
       maxActionsPerMinute: 2,
       blockPasswordFields: true,
     };
-    const createdPet = await executeCommand(
+    const createdCompanion = await executeCommand(
       h.host,
       Command.parse({
-        commandId: "c-pet-cua-1",
-        type: "pet.create",
-        name: "CUA Pet",
+        commandId: "c-companion-cua-1",
+        type: "companion.create",
+        name: "CUA Companion",
       }),
     );
-    expect(createdPet.status).toBe("accepted");
-    const petId = String(createdPet.result?.petId ?? "");
-    expect(petId).toBeTruthy();
+    expect(createdCompanion.status).toBe("accepted");
+    const companionId = String(createdCompanion.result?.companionId ?? "");
+    expect(companionId).toBeTruthy();
     await executeCommand(
       h.host,
       Command.parse({
-        commandId: "c-pet-cua-grant",
-        type: "pet.grant.workspace",
-        petId,
+        commandId: "c-companion-cua-grant",
+        type: "companion.grant.workspace",
+        companionId,
         scopeKind: "workspace",
         scopeId: workspace.id,
         access: "workspace",
@@ -1775,26 +1775,26 @@ describe("ComputerCoordinator, MediaBroker & HTTP/WS/WebRTC", () => {
     await executeCommand(
       h.host,
       Command.parse({
-        commandId: "c-pet-cua-cfg",
-        type: "pet.configure",
-        petId,
+        commandId: "c-companion-cua-cfg",
+        type: "companion.configure",
+        companionId,
         patch: { computerScope },
       }),
     );
 
-    const { token } = h.host.agentAccess.issuePetToken({
-      petId,
-      turnId: "pturn-comp-test",
+    const { token } = h.host.agentAccess.issueCompanionToken({
+      companionId,
+      turnId: "cturn-comp-test",
       role: "main",
       workspaceGrants: [{ scopeKind: "workspace", scopeId: workspace.id, access: "workspace" }],
       computerScope,
     });
-    const petHeaders = { authorization: `Ramulus-Agent ${token}`, "content-type": "application/json" };
+    const companionHeaders = { authorization: `Ramulus-Agent ${token}`, "content-type": "application/json" };
 
-    // 1. Pet blockedApps & global blocklist & allowlist enforcement
+    // 1. Companion blockedApps & global blocklist & allowlist enforcement
     const blockedMail = await fetch(`${h.origin}/api/computer/sessions`, {
       method: "POST",
-      headers: petHeaders,
+      headers: companionHeaders,
       body: JSON.stringify({ targetId: blockedCustomTarget.id, workspaceId: workspace.id }),
     });
     expect(blockedMail.status).toBe(403);
@@ -1802,7 +1802,7 @@ describe("ComputerCoordinator, MediaBroker & HTTP/WS/WebRTC", () => {
 
     const blockedGlobal = await fetch(`${h.origin}/api/computer/sessions`, {
       method: "POST",
-      headers: petHeaders,
+      headers: companionHeaders,
       body: JSON.stringify({ targetId: SENSITIVE_TARGET.id, workspaceId: workspace.id }),
     });
     expect(blockedGlobal.status).toBe(403);
@@ -1810,7 +1810,7 @@ describe("ComputerCoordinator, MediaBroker & HTTP/WS/WebRTC", () => {
 
     const notAllowed = await fetch(`${h.origin}/api/computer/sessions`, {
       method: "POST",
-      headers: petHeaders,
+      headers: companionHeaders,
       body: JSON.stringify({ targetId: unlistedTarget.id, workspaceId: workspace.id }),
     });
     expect(notAllowed.status).toBe(403);
@@ -1819,7 +1819,7 @@ describe("ComputerCoordinator, MediaBroker & HTTP/WS/WebRTC", () => {
     // 2. virtualDisplayOnly rejects allow_foreground
     const fgBlocked = await fetch(`${h.origin}/api/computer/sessions`, {
       method: "POST",
-      headers: petHeaders,
+      headers: companionHeaders,
       body: JSON.stringify({
         targetId: SAMPLE_TARGET.id,
         workspaceId: workspace.id,
@@ -1828,24 +1828,24 @@ describe("ComputerCoordinator, MediaBroker & HTTP/WS/WebRTC", () => {
     });
     expect(fgBlocked.status).toBe(403);
 
-    // 3. Open allowed Notes target -> visible in listSessions -> inspect & act succeed -> 3rd act hits Pet rate limit
+    // 3. Open allowed Notes target -> visible in listSessions -> inspect & act succeed -> 3rd act hits Companion rate limit
     const openRes = await fetch(`${h.origin}/api/computer/sessions`, {
       method: "POST",
-      headers: petHeaders,
+      headers: companionHeaders,
       body: JSON.stringify({ targetId: SAMPLE_TARGET.id, workspaceId: workspace.id }),
     });
     expect(openRes.status).toBe(201);
     const session = (await openRes.json()) as ComputerSession;
-    expect(session.agentId).toBe(`pet:${petId}`);
+    expect(session.agentId).toBe(`companion:${companionId}`);
 
-    const listRes = await fetch(`${h.origin}/api/computer/sessions`, { headers: petHeaders });
+    const listRes = await fetch(`${h.origin}/api/computer/sessions`, { headers: companionHeaders });
     expect(listRes.status).toBe(200);
     const listed = (await listRes.json()) as ComputerSession[];
     expect(listed.some((s) => s.id === session.id)).toBe(true);
 
     const inspectRes = await fetch(`${h.origin}/api/computer/sessions/${session.id}/inspect`, {
       method: "POST",
-      headers: petHeaders,
+      headers: companionHeaders,
       body: JSON.stringify({ screenshot: "none" }),
     });
     expect(inspectRes.status).toBe(200);
@@ -1853,7 +1853,7 @@ describe("ComputerCoordinator, MediaBroker & HTTP/WS/WebRTC", () => {
     const actOnce = () =>
       fetch(`${h.origin}/api/computer/sessions/${session.id}/act`, {
         method: "POST",
-        headers: petHeaders,
+        headers: companionHeaders,
         body: JSON.stringify({ token: "s00000001:0", op: "click" }),
       });
     expect((await actOnce()).status).toBe(200);
@@ -1865,7 +1865,7 @@ describe("ComputerCoordinator, MediaBroker & HTTP/WS/WebRTC", () => {
     // 4. Handoff request succeeds, but human-only resume & emergencyStop & clipboard write are 403
     const handoffReq = await fetch(`${h.origin}/api/computer/sessions/${session.id}/handoff`, {
       method: "POST",
-      headers: petHeaders,
+      headers: companionHeaders,
       body: JSON.stringify({ reason: "Need login" }),
     });
     expect(handoffReq.status).toBe(201);
@@ -1873,7 +1873,7 @@ describe("ComputerCoordinator, MediaBroker & HTTP/WS/WebRTC", () => {
       (
         await fetch(`${h.origin}/api/computer/sessions/${session.id}/handoff/resume`, {
           method: "POST",
-          headers: petHeaders,
+          headers: companionHeaders,
           body: JSON.stringify({}),
         })
       ).status,
@@ -1882,16 +1882,16 @@ describe("ComputerCoordinator, MediaBroker & HTTP/WS/WebRTC", () => {
       (
         await fetch(`${h.origin}/api/computer/sessions/${session.id}/clipboard`, {
           method: "POST",
-          headers: petHeaders,
+          headers: companionHeaders,
           body: JSON.stringify({ text: "nope" }),
         })
       ).status,
     ).toBe(403);
 
-    // 5. Pet without computerScope cannot see or control the session
-    const { token: noCompToken } = h.host.agentAccess.issuePetToken({
-      petId,
-      turnId: "pturn-comp-none",
+    // 5. Companion without computerScope cannot see or control the session
+    const { token: noCompToken } = h.host.agentAccess.issueCompanionToken({
+      companionId,
+      turnId: "cturn-comp-none",
       role: "main",
       workspaceGrants: [{ scopeKind: "workspace", scopeId: workspace.id, access: "workspace" }],
       computerScope: null,
@@ -1906,7 +1906,7 @@ describe("ComputerCoordinator, MediaBroker & HTTP/WS/WebRTC", () => {
 
     // Cleanly close session
     expect(
-      (await fetch(`${h.origin}/api/computer/sessions/${session.id}`, { method: "DELETE", headers: petHeaders }))
+      (await fetch(`${h.origin}/api/computer/sessions/${session.id}`, { method: "DELETE", headers: companionHeaders }))
         .status,
     ).toBe(204);
   });

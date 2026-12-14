@@ -137,12 +137,55 @@ function createLegacyV17Fixture(dbPath: string): void {
   }
 }
 
+function seedLegacyPetTables(db: Database.Database) {
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS pets (
+      pet_id TEXT PRIMARY KEY,
+      slug TEXT UNIQUE NOT NULL,
+      is_primary INTEGER NOT NULL DEFAULT 0,
+      status TEXT NOT NULL,
+      workspace_path TEXT UNIQUE NOT NULL,
+      updated_at INTEGER NOT NULL,
+      data TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS pet_messages (
+      message_id TEXT PRIMARY KEY,
+      pet_id TEXT NOT NULL REFERENCES pets(pet_id) ON DELETE CASCADE,
+      seq INTEGER NOT NULL,
+      turn_id TEXT,
+      matter_id TEXT,
+      role TEXT NOT NULL,
+      intent TEXT,
+      created_at INTEGER NOT NULL,
+      data TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS pet_triggers (
+      trigger_id TEXT PRIMARY KEY,
+      pet_id TEXT NOT NULL REFERENCES pets(pet_id) ON DELETE CASCADE,
+      slug TEXT NOT NULL,
+      public_hook_id TEXT UNIQUE,
+      enabled INTEGER NOT NULL,
+      data TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS pet_turns (
+      turn_id TEXT PRIMARY KEY,
+      pet_id TEXT NOT NULL REFERENCES pets(pet_id) ON DELETE CASCADE,
+      priority TEXT NOT NULL,
+      status TEXT NOT NULL,
+      queued_at INTEGER NOT NULL,
+      ended_at INTEGER,
+      data TEXT NOT NULL
+    );
+  `);
+}
+
 describe("SQLite automatic forward migrations", () => {
   it("retires v29 draft data once, protects recently orphaned files and backs up the original", () => {
     const dir = makeTempDir("ramulus-retire-drafts-");
     const path = join(dir, "host.db");
     const legacy = openDb(path, { targetVersion: 29 });
     try {
+      seedLegacyPetTables(legacy);
       expect(legacy.prepare("SELECT name FROM sqlite_master WHERE name LIKE 'synced_drafts%'").all()).toEqual([]);
       legacy.exec(`
         CREATE TABLE synced_drafts(scope TEXT, target_id TEXT, text TEXT, attachments_json TEXT, captures_json TEXT);
@@ -1313,6 +1356,7 @@ describe("SQLite automatic forward migrations", () => {
           },
         }),
       );
+      seedLegacyPetTables(raw);
       raw
         .prepare(
           "INSERT INTO pets (pet_id, slug, is_primary, status, workspace_path, updated_at, data) VALUES (?, ?, ?, ?, ?, ?, ?)",
@@ -1350,29 +1394,30 @@ describe("SQLite automatic forward migrations", () => {
       raw.close();
     }
 
-    const db = openDb(dbPath);
+    const db22 = openDb(dbPath, { targetVersion: 22 });
     try {
-      expect(db.pragma("user_version", { simple: true })).toBe(SCHEMA_VERSION);
+      expect(db22.pragma("user_version", { simple: true })).toBe(22);
       expect(readdirSync(dir)).toContainEqual(expect.stringContaining("host.db.pre-v21."));
 
       const dgDispatch = JSON.parse(
-        (db.prepare("SELECT data FROM device_grants WHERE id = ?").get("dg-legacy-dispatch") as { data: string }).data,
+        (db22.prepare("SELECT data FROM device_grants WHERE id = ?").get("dg-legacy-dispatch") as { data: string })
+          .data,
       ) as { capabilities: string[]; agentDispatchWorkspaceIds?: string[] };
       expect(dgDispatch.capabilities).toEqual(["read", "operate", "computer", "dispatch"]);
       expect(dgDispatch.agentDispatchWorkspaceIds).toEqual(["ws-1"]);
 
       const dgAdmin = JSON.parse(
-        (db.prepare("SELECT data FROM device_grants WHERE id = ?").get("dg-legacy-admin") as { data: string }).data,
+        (db22.prepare("SELECT data FROM device_grants WHERE id = ?").get("dg-legacy-admin") as { data: string }).data,
       ) as { capabilities: string[] };
       expect(dgAdmin.capabilities).toEqual(["read", "operate", "computer", "admin"]);
 
       const peer = JSON.parse(
-        (db.prepare("SELECT data FROM peer_hosts WHERE host_id = ?").get("h-peer-legacy") as { data: string }).data,
+        (db22.prepare("SELECT data FROM peer_hosts WHERE host_id = ?").get("h-peer-legacy") as { data: string }).data,
       ) as { binding: { grant: { capabilities: string[] } } };
       expect(peer.binding.grant.capabilities).toEqual(["read", "operate", "dispatch"]);
 
       const pet = JSON.parse(
-        (db.prepare("SELECT data FROM pets WHERE pet_id = ?").get("pet-legacy-1") as { data: string }).data,
+        (db22.prepare("SELECT data FROM pets WHERE pet_id = ?").get("pet-legacy-1") as { data: string }).data,
       ) as {
         workspaceGrants: Array<{ scopeId: string; access: string }>;
         connectorGrants?: unknown;
@@ -1390,7 +1435,13 @@ describe("SQLite automatic forward migrations", () => {
         { entryId: "lib-mcp-1", mode: "enable" },
       ]);
     } finally {
-      db.close();
+      db22.close();
+    }
+    const dbLatest = openDb(dbPath);
+    try {
+      expect(dbLatest.pragma("user_version", { simple: true })).toBe(SCHEMA_VERSION);
+    } finally {
+      dbLatest.close();
     }
   });
 
@@ -1438,6 +1489,7 @@ describe("SQLite automatic forward migrations", () => {
           "INSERT INTO workspaces (id, project_id, host_id, name, path, archived, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
         )
         .run("ws-1", "p-1", "h-1", "app", "/tmp/repo", 0, 100);
+      seedLegacyPetTables(raw);
       raw
         .prepare(
           "INSERT INTO pets (pet_id, slug, is_primary, status, workspace_path, updated_at, data) VALUES (?, ?, ?, ?, ?, ?, ?)",
@@ -1693,9 +1745,9 @@ describe("SQLite automatic forward migrations", () => {
       raw.close();
     }
 
-    const db = openDb(dbPath);
+    const db = openDb(dbPath, { targetVersion: 23 });
     try {
-      expect(db.pragma("user_version", { simple: true })).toBe(SCHEMA_VERSION);
+      expect(db.pragma("user_version", { simple: true })).toBe(23);
       expect(readdirSync(dir)).toContainEqual(expect.stringContaining("host.db.pre-v22."));
 
       // Wiki tables dropped
@@ -1789,6 +1841,12 @@ describe("SQLite automatic forward migrations", () => {
     } finally {
       db.close();
     }
+    const dbLatest = openDb(dbPath);
+    try {
+      expect(dbLatest.pragma("user_version", { simple: true })).toBe(SCHEMA_VERSION);
+    } finally {
+      dbLatest.close();
+    }
   });
 
   it("migrates v23 -> v24: drops mcp_bundles, converts connector triggers/turns/events to mcp, and scrubs extensions rail/shortcut prefs", () => {
@@ -1824,6 +1882,7 @@ describe("SQLite automatic forward migrations", () => {
         )
         .run("bnd-1", "demo", "Demo Bundle", "1.0.0", "desc", "bun", "lib-1", "/tmp/demo", 1, "[]", null, 100, 100);
 
+      seedLegacyPetTables(raw);
       raw
         .prepare(
           "INSERT INTO pets (pet_id, slug, is_primary, status, workspace_path, updated_at, data) VALUES (?, ?, ?, ?, ?, ?, ?)",
@@ -1898,9 +1957,9 @@ describe("SQLite automatic forward migrations", () => {
       raw.close();
     }
 
-    const db = openDb(dbPath);
+    const db = openDb(dbPath, { targetVersion: 24 });
     try {
-      expect(db.pragma("user_version", { simple: true })).toBe(SCHEMA_VERSION);
+      expect(db.pragma("user_version", { simple: true })).toBe(24);
       expect(
         db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'mcp_bundles'").get(),
       ).toBeUndefined();
@@ -1942,6 +2001,12 @@ describe("SQLite automatic forward migrations", () => {
       expect(prefs.data.shortcuts.bindings).toEqual({ "go-library": "Mod+7" });
     } finally {
       db.close();
+    }
+    const dbLatest = openDb(dbPath);
+    try {
+      expect(dbLatest.pragma("user_version", { simple: true })).toBe(SCHEMA_VERSION);
+    } finally {
+      dbLatest.close();
     }
   });
 
@@ -2011,6 +2076,7 @@ describe("SQLite automatic forward migrations", () => {
         )
         .run("agent:a-spec", "agent", "Spec", "ws-1", null, 101);
 
+      seedLegacyPetTables(raw);
       raw
         .prepare(
           "INSERT INTO pets (pet_id, slug, is_primary, status, workspace_path, updated_at, data) VALUES (?, ?, ?, ?, ?, ?, ?)",
@@ -2058,9 +2124,9 @@ describe("SQLite automatic forward migrations", () => {
       raw.close();
     }
 
-    const db = openDb(dbPath);
+    const db = openDb(dbPath, { targetVersion: 25 });
     try {
-      expect(db.pragma("user_version", { simple: true })).toBe(SCHEMA_VERSION);
+      expect(db.pragma("user_version", { simple: true })).toBe(25);
       expect(
         db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'design_works'").get(),
       ).toBeUndefined();
@@ -2112,6 +2178,12 @@ describe("SQLite automatic forward migrations", () => {
       expect(prefs.data.permissions.surfaceDefaults).toEqual({ plans: "ask" });
     } finally {
       db.close();
+    }
+    const dbLatest = openDb(dbPath);
+    try {
+      expect(dbLatest.pragma("user_version", { simple: true })).toBe(SCHEMA_VERSION);
+    } finally {
+      dbLatest.close();
     }
   });
 
@@ -2422,6 +2494,174 @@ describe("SQLite automatic forward migrations", () => {
 
       const evtRow = db.prepare("SELECT data FROM events WHERE seq = 1").get() as { data: string };
       expect(JSON.parse(evtRow.data).item.archetype).toBe("critic");
+    } finally {
+      db.close();
+    }
+  });
+
+  it("migrates v30 -> v31: replaces unshipped pet_* tables with companion_* + memory sidecar tables while preserving all workspace Plans, WorkRuns, and non-pet notifications", () => {
+    const dir = makeTempDir("ramulus-mig-v30-v31-");
+    const dbPath = join(dir, "host.db");
+
+    const v30 = openDb(dbPath, { targetVersion: 30 });
+    try {
+      expect(v30.pragma("user_version", { simple: true })).toBe(30);
+      v30.pragma("foreign_keys = OFF");
+      seedLegacyPetTables(v30);
+      // Simulate pre-v31 schedules/work_runs/notifications columns referencing legacy pets
+      v30.exec(`
+        DROP TABLE IF EXISTS work_runs;
+        DROP TABLE IF EXISTS schedules;
+        DROP TABLE IF EXISTS notifications;
+        CREATE TABLE schedules (
+          id TEXT PRIMARY KEY,
+          workspace_id TEXT REFERENCES workspaces(id),
+          pet_id TEXT REFERENCES pets(pet_id) ON DELETE CASCADE,
+          trigger_id TEXT,
+          next_at INTEGER,
+          is_deleted INTEGER NOT NULL,
+          data TEXT NOT NULL,
+          CHECK (workspace_id IS NOT NULL OR pet_id IS NOT NULL)
+        );
+        CREATE TABLE work_runs (
+          id TEXT PRIMARY KEY,
+          workspace_id TEXT REFERENCES workspaces(id),
+          pet_id TEXT REFERENCES pets(pet_id) ON DELETE CASCADE,
+          trigger_id TEXT,
+          schedule_id TEXT REFERENCES schedules(id),
+          scheduled_at INTEGER,
+          agent_id TEXT REFERENCES agents(id),
+          turn_id TEXT UNIQUE REFERENCES turns(id),
+          pending INTEGER NOT NULL,
+          created_at INTEGER NOT NULL,
+          data TEXT NOT NULL,
+          CHECK (workspace_id IS NOT NULL OR pet_id IS NOT NULL)
+        );
+        CREATE TABLE notifications (
+          id TEXT PRIMARY KEY,
+          kind TEXT NOT NULL,
+          priority TEXT NOT NULL,
+          workspace_id TEXT,
+          agent_id TEXT,
+          pet_id TEXT,
+          group_key TEXT,
+          created_at INTEGER NOT NULL,
+          updated_at INTEGER NOT NULL,
+          read_at INTEGER,
+          dismissed_at INTEGER,
+          data TEXT NOT NULL
+        );
+      `);
+      v30
+        .prepare("INSERT INTO projects (id, name, personal, created_at) VALUES (?, ?, ?, ?)")
+        .run("p-keep", "Keep", 0, 100);
+      v30
+        .prepare(
+          "INSERT INTO workspaces (id, project_id, host_id, name, path, archived, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+        )
+        .run("ws-keep", "p-keep", "h-1", "KeepWS", "/tmp/keep-ws", 0, 100);
+      v30
+        .prepare(
+          "INSERT INTO pets (pet_id, slug, is_primary, status, workspace_path, updated_at, data) VALUES (?, ?, ?, ?, ?, ?, ?)",
+        )
+        .run("pet-exp", "ramulus", 1, "active", "/tmp/pet-exp", 100, JSON.stringify({ petId: "pet-exp" }));
+      v30
+        .prepare(
+          "INSERT INTO schedules (id, workspace_id, pet_id, trigger_id, next_at, is_deleted, data) VALUES (?, ?, ?, ?, ?, ?, ?)",
+        )
+        .run("sch-ws", "ws-keep", null, null, 999, 0, JSON.stringify({ schedule: { id: "sch-ws" } }));
+      v30
+        .prepare(
+          "INSERT INTO schedules (id, workspace_id, pet_id, trigger_id, next_at, is_deleted, data) VALUES (?, ?, ?, ?, ?, ?, ?)",
+        )
+        .run("sch-pet", null, "pet-exp", "trig-1", 999, 0, JSON.stringify({ schedule: { id: "sch-pet" } }));
+      v30
+        .prepare(
+          "INSERT INTO work_runs (id, workspace_id, pet_id, trigger_id, schedule_id, scheduled_at, agent_id, turn_id, pending, created_at, data) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        )
+        .run(
+          "run-ws",
+          "ws-keep",
+          null,
+          null,
+          "sch-ws",
+          500,
+          null,
+          null,
+          0,
+          500,
+          JSON.stringify({ run: { id: "run-ws" } }),
+        );
+      v30
+        .prepare(
+          "INSERT INTO notifications (id, kind, priority, workspace_id, agent_id, pet_id, group_key, created_at, updated_at, data) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        )
+        .run(
+          "n-keep",
+          "agent.completed",
+          "normal",
+          "ws-keep",
+          null,
+          null,
+          null,
+          100,
+          100,
+          JSON.stringify({ id: "n-keep" }),
+        );
+      v30
+        .prepare(
+          "INSERT INTO notifications (id, kind, priority, workspace_id, agent_id, pet_id, group_key, created_at, updated_at, data) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        )
+        .run("n-pet", "pet.question", "high", null, null, "pet-exp", null, 101, 101, JSON.stringify({ id: "n-pet" }));
+      v30
+        .prepare("INSERT INTO events (seq, data) VALUES (?, ?)")
+        .run(1, JSON.stringify({ type: "pet.upserted", petId: "pet-exp" }));
+      v30
+        .prepare("INSERT INTO events (seq, data) VALUES (?, ?)")
+        .run(2, JSON.stringify({ type: "project.upserted", id: "p-keep" }));
+      v30.pragma("foreign_keys = ON");
+    } finally {
+      v30.close();
+    }
+
+    const db = openDb(dbPath);
+    try {
+      expect(db.pragma("user_version", { simple: true })).toBe(SCHEMA_VERSION);
+      // All legacy pet_* tables dropped
+      const legacyTables = db
+        .prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND (name = 'pets' OR name LIKE 'pet_%')")
+        .all();
+      expect(legacyTables).toEqual([]);
+
+      // Fresh companion_* + memory sidecar tables created
+      const compTables = (
+        db
+          .prepare(
+            "SELECT name FROM sqlite_master WHERE type = 'table' AND (name = 'companions' OR name LIKE 'companion_%') ORDER BY name",
+          )
+          .all() as Array<{ name: string }>
+      ).map((r) => r.name);
+      expect(compTables).toContain("companions");
+      expect(compTables).toContain("companion_memory_stats");
+      expect(compTables).toContain("companion_memory_runs");
+
+      // Workspace schedules & work_runs preserved, unshipped pet schedule removed
+      expect(db.prepare("SELECT id FROM schedules ORDER BY id").all()).toEqual([{ id: "sch-ws" }]);
+      expect(db.prepare("SELECT id FROM work_runs ORDER BY id").all()).toEqual([{ id: "run-ws" }]);
+
+      // Non-pet notifications preserved & column renamed to companion_id
+      const notifCols = (db.prepare("PRAGMA table_info(notifications)").all() as Array<{ name: string }>).map(
+        (c) => c.name,
+      );
+      expect(notifCols).toContain("companion_id");
+      expect(notifCols).not.toContain("pet_id");
+      expect(db.prepare("SELECT id FROM notifications ORDER BY id").all()).toEqual([{ id: "n-keep" }]);
+
+      // Stale pet.* events pruned while project.* events remain
+      const evTypes = (db.prepare("SELECT data FROM events ORDER BY seq").all() as Array<{ data: string }>).map(
+        (r) => (JSON.parse(r.data) as { type: string }).type,
+      );
+      expect(evTypes).toEqual(["project.upserted"]);
     } finally {
       db.close();
     }

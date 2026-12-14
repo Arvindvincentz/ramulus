@@ -403,7 +403,7 @@ const SKILL_DOMAIN_SEMANTICS: Readonly<Record<string, { icon: IconName; tone: Li
   genui: { icon: "palette", tone: "violet" },
   browser: { icon: "globe", tone: "sky" },
   computer: { icon: "monitor", tone: "sky" },
-  pet: { icon: "pet", tone: "rose" },
+  companion: { icon: "companion", tone: "rose" },
   library: { icon: "suites", tone: "violet" },
   "workspace-ops": { icon: "term", tone: "jade" },
   help: { icon: "wiki", tone: "sky" },

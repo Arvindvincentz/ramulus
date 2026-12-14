@@ -559,7 +559,7 @@ export function WorktreeDiffView({
                   className="orch-artifact-pill is-err"
                   onClick={() =>
                     api.openTab(diffKey(targetWs, "unstaged", file), {
-                      dest: api.ui.getState().dest === "pet" ? "pet" : "workbench",
+                      dest: api.ui.getState().dest === "companion" ? "companion" : "workbench",
                       beside: true,
                     })
                   }

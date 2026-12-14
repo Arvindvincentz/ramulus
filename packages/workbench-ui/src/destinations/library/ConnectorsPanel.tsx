@@ -1,4 +1,4 @@
-// Shared Composio Managed Connectors surface reused by Library → Connectors and Pet → Market → Connectors.
+// Shared Composio Managed Connectors surface reused by Library → Connectors and Companion → Market → Connectors.
 // Default path: zero-API-key 1-click MCP OAuth 2.1 + PKCE + DCR via https://connect.composio.dev/mcp
 // Advanced path: collapsible Vault-encrypted BYO Composio API Key
 // Per-app Connect Link: 1-click Gmail / Google Calendar / Drive / Slack / GitHub / Notion / Linear / 1,000+ apps
@@ -30,11 +30,11 @@ export type ConnectorsScope =
       targetExecutors: readonly ExecutorId[];
     }
   | {
-      kind: "pet";
-      petId: string;
-      petName: string;
-      petTarget: "host_shared" | "pet_scoped";
-      onChangePetTarget?: ((next: "host_shared" | "pet_scoped") => void) | undefined;
+      kind: "companion";
+      companionId: string;
+      companionName: string;
+      companionTarget: "host_shared" | "companion_scoped";
+      onChangeCompanionTarget?: ((next: "host_shared" | "companion_scoped") => void) | undefined;
     };
 
 const APP_CATEGORIES: ReadonlyArray<ComposioToolkitCategory | "all"> = [
@@ -93,10 +93,10 @@ export function ComposioLoginWizard({
   const [doneStatus, setDoneStatus] = useState<ComposioStatus | null>(null);
 
   const buildConnectPayload = useCallback(() => {
-    if (scope.kind === "pet") {
+    if (scope.kind === "companion") {
       return {
-        petId: scope.petId,
-        petTarget: scope.petTarget,
+        companionId: scope.companionId,
+        companionTarget: scope.companionTarget,
       };
     }
     const targets: LibraryTarget[] = scope.targetExecutors.map((executor) => ({
@@ -104,7 +104,7 @@ export function ComposioLoginWizard({
       executor,
       mode: "enable" as const,
     }));
-    // Library connect leaves petTarget omitted so Host auto-binds host_shared for all Pets too
+    // Library connect leaves companionTarget omitted so Host auto-binds host_shared for all Companions too
     return targets.length > 0 ? { targets } : {};
   }, [scope]);
 
@@ -253,8 +253,8 @@ export function ComposioLoginWizard({
               sub={
                 pendingApp
                   ? t("library.connectors.wizardSubForApp", { app: pendingApp.name })
-                  : scope.kind === "pet"
-                    ? t("library.connectors.wizardSubPet", { pet: scope.petName })
+                  : scope.kind === "companion"
+                    ? t("library.connectors.wizardSubCompanion", { companion: scope.companionName })
                     : t("library.connectors.wizardSub")
               }
             />
@@ -434,8 +434,8 @@ export function ComposioLoginWizard({
                   {doneStatus?.mode === "api_key" ? t("library.connectors.modeApiKey") : "OAuth 2.1"}
                 </span>
                 <span className="orch-pill is-muted">
-                  {scope.kind === "pet" && scope.petTarget === "pet_scoped"
-                    ? t("library.connectors.syncedAgentsAndPet", { pet: scope.petName })
+                  {scope.kind === "companion" && scope.companionTarget === "companion_scoped"
+                    ? t("library.connectors.syncedAgentsAndCompanion", { companion: scope.companionName })
                     : t("library.connectors.syncedEverywhere")}
                 </span>
                 {doneStatus && doneStatus.toolCount > 0 ? (
@@ -458,7 +458,7 @@ export function ComposioLoginWizard({
 }
 
 /**
- * Reusable Composio Connectors panel for both Library and Pet Marketplace.
+ * Reusable Composio Connectors panel for both Library and Companion Marketplace.
  */
 export function ConnectorsPanel({
   scope,
@@ -477,8 +477,8 @@ export function ConnectorsPanel({
   const host = useHostStore();
   const overlays = useOverlays();
   const oauthSeq = useHostTree((s) => s.mcpOAuthSeq ?? 0);
-  const petDefaults = useHostTree((s) => s.petDefaults);
-  const petConfigs = useHostTree((s) => s.petConfigs);
+  const companionDefaults = useHostTree((s) => s.companionDefaults);
+  const companionConfigs = useHostTree((s) => s.companionConfigs);
 
   const statusRes = useHostResource<ComposioStatus>(
     host,
@@ -505,7 +505,7 @@ export function ConnectorsPanel({
   const showSkeletons = useDelayedPending(loading, 150);
   const [refreshing, setRefreshing] = useState(false);
   const [connectingSlug, setConnectingSlug] = useState<string | null>(null);
-  const [bindingToPet, setBindingToPet] = useState(false);
+  const [bindingToCompanion, setBindingToCompanion] = useState(false);
   const [category, setCategory] = useState<ComposioToolkitCategory | "all" | "connected">("all");
   const [search, setSearch] = useState("");
   const [activeConnectLink, setActiveConnectLink] = useState<{
@@ -580,37 +580,51 @@ export function ConnectorsPanel({
     };
   }, [activeConnectLink, api.overlays, host.client, host.resources, setStatus, t]);
 
-  // Check if Composio is already bound to the active Pet (when in Pet scope)
-  const isBoundForPet = useMemo(() => {
-    if (scope.kind !== "pet" || !status?.entryId) return true;
-    const shared = petDefaults?.libraryBindings ?? [];
-    const scoped = petConfigs?.[scope.petId]?.libraryBindings ?? [];
+  // Check if Composio is already bound to the active Companion (when in Companion scope)
+  const isBoundForCompanion = useMemo(() => {
+    if (scope.kind !== "companion" || !status?.entryId) return true;
+    const shared = companionDefaults?.libraryBindings ?? [];
+    const scoped = companionConfigs?.[scope.companionId]?.libraryBindings ?? [];
     const merged = new Map<string, "enable" | "disable">();
     for (const b of shared) merged.set(b.entryId, b.mode);
     for (const b of scoped) merged.set(b.entryId, b.mode);
     return merged.get(status.entryId) === "enable";
-  }, [petConfigs, petDefaults?.libraryBindings, scope, status?.entryId]);
+  }, [companionConfigs, companionDefaults?.libraryBindings, scope, status?.entryId]);
 
-  const enableForPetNow = async () => {
-    if (scope.kind !== "pet" || bindingToPet) return;
-    setBindingToPet(true);
+  const enableForCompanionNow = async () => {
+    if (scope.kind !== "companion" || bindingToCompanion || !status?.entryId) return;
+    setBindingToCompanion(true);
     try {
-      await runCommand(host, "pet.market.install", {
-        packId: "mkt_conn_composio_hub",
-        target: scope.petTarget,
-        ...(scope.petTarget === "pet_scoped" ? { petId: scope.petId } : {}),
-      });
+      const entryId = status.entryId;
+      if (scope.companionTarget === "host_shared") {
+        const cur = companionDefaults?.libraryBindings ?? [];
+        const next = [
+          ...cur.filter((b) => b.entryId !== entryId),
+          { entryId, mode: "enable" as const, pinnedRevision: null },
+        ];
+        await runCommand(host, "companion.defaults.update", { patch: { libraryBindings: next } });
+      } else {
+        const cur = companionConfigs?.[scope.companionId]?.libraryBindings ?? [];
+        const next = [
+          ...cur.filter((b) => b.entryId !== entryId),
+          { entryId, mode: "enable" as const, pinnedRevision: null },
+        ];
+        await runCommand(host, "companion.configure", {
+          companionId: scope.companionId,
+          patch: { libraryBindings: next },
+        });
+      }
       api.overlays.toast(
-        scope.petTarget === "host_shared"
-          ? t("library.connectors.enabledAllPets")
-          : t("library.connectors.enabledForPet", { pet: scope.petName }),
+        scope.companionTarget === "host_shared"
+          ? t("library.connectors.enabledAllCompanions")
+          : t("library.connectors.enabledForCompanion", { companion: scope.companionName }),
         { kind: "ok" },
       );
       onChanged?.();
     } catch (err) {
       api.overlays.toast(err instanceof Error ? err.message : String(err), { kind: "err" });
     } finally {
-      setBindingToPet(false);
+      setBindingToCompanion(false);
     }
   };
 
@@ -619,13 +633,29 @@ export function ConnectorsPanel({
       if (!host.client.libraryComposioAppConnect) return;
       setConnectingSlug(slug);
       try {
-        // If user is in Pet scope and Composio wasn't bound to this Pet yet, auto-bind silently so it just works!
-        if (scope.kind === "pet" && !isBoundForPet) {
-          await runCommand(host, "pet.market.install", {
-            packId: "mkt_conn_composio_hub",
-            target: scope.petTarget,
-            ...(scope.petTarget === "pet_scoped" ? { petId: scope.petId } : {}),
-          }).catch(() => undefined);
+        // If user is in Companion scope and Composio wasn't bound to this Companion yet, auto-bind silently so it just works!
+        if (scope.kind === "companion" && !isBoundForCompanion && status?.entryId) {
+          const entryId = status.entryId;
+          if (scope.companionTarget === "host_shared") {
+            const cur = companionDefaults?.libraryBindings ?? [];
+            const next = [
+              ...cur.filter((b) => b.entryId !== entryId),
+              { entryId, mode: "enable" as const, pinnedRevision: null },
+            ];
+            await runCommand(host, "companion.defaults.update", { patch: { libraryBindings: next } }).catch(
+              () => undefined,
+            );
+          } else {
+            const cur = companionConfigs?.[scope.companionId]?.libraryBindings ?? [];
+            const next = [
+              ...cur.filter((b) => b.entryId !== entryId),
+              { entryId, mode: "enable" as const, pinnedRevision: null },
+            ];
+            await runCommand(host, "companion.configure", {
+              companionId: scope.companionId,
+              patch: { libraryBindings: next },
+            }).catch(() => undefined);
+          }
         }
         const res = await host.client.libraryComposioAppConnect({ toolkit: slug });
         if (res.status === "connected") {
@@ -648,7 +678,19 @@ export function ConnectorsPanel({
         setConnectingSlug(null);
       }
     },
-    [api.overlays, api.platform, host, isBoundForPet, loadStatus, onChanged, scope, t],
+    [
+      api.overlays,
+      api.platform,
+      companionConfigs,
+      companionDefaults?.libraryBindings,
+      host,
+      isBoundForCompanion,
+      loadStatus,
+      onChanged,
+      scope,
+      status?.entryId,
+      t,
+    ],
   );
 
   const openLoginWizard = useCallback(
@@ -799,8 +841,8 @@ export function ConnectorsPanel({
             <p className="conn-hero-desc">
               {connected
                 ? status?.accountEmail || status?.accountLabel || t("library.connectors.connectedSub")
-                : scope.kind === "pet"
-                  ? t("library.connectors.heroDescPet", { pet: scope.petName })
+                : scope.kind === "companion"
+                  ? t("library.connectors.heroDescCompanion", { companion: scope.companionName })
                   : t("library.connectors.heroDesc")}
             </p>
             {scope.kind === "library" ? (
@@ -812,8 +854,8 @@ export function ConnectorsPanel({
                   {status?.mode === "api_key" ? t("library.connectors.modeApiKey") : "OAuth 2.1"}
                 </span>
                 <span className="orch-chip">
-                  {scope.kind === "pet" && scope.petTarget === "pet_scoped"
-                    ? t("library.connectors.syncedAgentsAndPet", { pet: scope.petName })
+                  {scope.kind === "companion" && scope.companionTarget === "companion_scoped"
+                    ? t("library.connectors.syncedAgentsAndCompanion", { companion: scope.companionName })
                     : t("library.connectors.syncedEverywhere")}
                 </span>
                 {status && status.toolCount > 0 ? (
@@ -845,23 +887,23 @@ export function ConnectorsPanel({
         </div>
 
         <div className="conn-hero-right">
-          {scope.kind === "pet" && scope.onChangePetTarget ? (
-            <fieldset className="conn-pet-scope" aria-label={t("pet.market.installScope")}>
+          {scope.kind === "companion" && scope.onChangeCompanionTarget ? (
+            <fieldset className="conn-companion-scope" aria-label={t("companion.scope.installScope")}>
               <button
                 type="button"
-                aria-pressed={scope.petTarget === "pet_scoped"}
-                className={`conn-pill${scope.petTarget === "pet_scoped" ? " is-on" : ""}`}
-                onClick={() => scope.onChangePetTarget?.("pet_scoped")}
+                aria-pressed={scope.companionTarget === "companion_scoped"}
+                className={`conn-pill${scope.companionTarget === "companion_scoped" ? " is-on" : ""}`}
+                onClick={() => scope.onChangeCompanionTarget?.("companion_scoped")}
               >
-                {t("pet.market.targetThisPet", { name: scope.petName })}
+                {t("companion.scope.targetThisCompanion", { name: scope.companionName })}
               </button>
               <button
                 type="button"
-                aria-pressed={scope.petTarget === "host_shared"}
-                className={`conn-pill${scope.petTarget === "host_shared" ? " is-on" : ""}`}
-                onClick={() => scope.onChangePetTarget?.("host_shared")}
+                aria-pressed={scope.companionTarget === "host_shared"}
+                className={`conn-pill${scope.companionTarget === "host_shared" ? " is-on" : ""}`}
+                onClick={() => scope.onChangeCompanionTarget?.("host_shared")}
               >
-                {t("pet.market.targetAllPets")}
+                {t("companion.scope.targetAllCompanions")}
               </button>
             </fieldset>
           ) : null}
@@ -889,24 +931,24 @@ export function ConnectorsPanel({
               </>
             ) : (
               <>
-                {scope.kind === "pet" && !isBoundForPet ? (
+                {scope.kind === "companion" && !isBoundForCompanion ? (
                   <button
                     type="button"
                     className="btn sm primary"
-                    disabled={bindingToPet}
-                    onClick={() => void enableForPetNow()}
+                    disabled={bindingToCompanion}
+                    onClick={() => void enableForCompanionNow()}
                   >
-                    {bindingToPet ? <span className="spin" /> : <Icon name="plus" cls="xs" />}
+                    {bindingToCompanion ? <span className="spin" /> : <Icon name="plus" cls="xs" />}
                     <span>
-                      {scope.petTarget === "host_shared"
-                        ? t("library.connectors.enableAllPets")
-                        : t("library.connectors.enableForPet", { pet: scope.petName })}
+                      {scope.companionTarget === "host_shared"
+                        ? t("library.connectors.enableAllCompanions")
+                        : t("library.connectors.enableForCompanion", { companion: scope.companionName })}
                     </span>
                   </button>
-                ) : scope.kind === "pet" && onOpenTalk && connectedCount > 0 ? (
+                ) : scope.kind === "companion" && onOpenTalk && connectedCount > 0 ? (
                   <button type="button" className="btn sm primary" onClick={onOpenTalk}>
-                    <Icon name="pet" cls="xs" />
-                    <span>{t("pet.market.chatWithPet", { pet: scope.petName })}</span>
+                    <Icon name="companion" cls="xs" />
+                    <span>{t("companion.scope.chatWithCompanion", { companion: scope.companionName })}</span>
                   </button>
                 ) : null}
                 <button type="button" className="btn sm" disabled={refreshing} onClick={() => void handleRefreshApps()}>

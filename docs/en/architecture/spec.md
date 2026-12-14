@@ -22,7 +22,7 @@ To avoid overlap with existing Ramulus capabilities, boundaries are explicit:
 | Module | Responsibility | Source of truth | Consumers |
 | --- | --- | --- | --- |
 | **Library › Instructions** | Mandatory behavioral rules and engineering constraints (e.g., `AGENTS.md`) | Library entries / explicit adoption snapshots | Injected into running Agents by configuration |
-| **Pet Memory** | Lightweight personal memory of **user preferences, habits, and cross-project notes** | Pet workspace `memory/*.md` | Pet and user |
+| **Companion Memory** | Lightweight personal memory of **user preferences, habits, and cross-project notes** | Companion workspace `MEMORY.md` & `memory/*.md` | Companion and user |
 | **Spec** | Lifecycle-managed **proposals, behavioral contracts, designs, and task breakdowns** for concrete changes | Project folder or global managed store (Markdown) | Human review/annotation + Agent planning/execution |
 | **Plans** | Scheduled recurring and one-shot automations | Host SQLite | Runtime scheduling |
 

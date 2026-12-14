@@ -9,12 +9,12 @@ import {
   type WorkRun,
 } from "@ramulus/core";
 import { useCallback, useMemo, useState } from "react";
+import { openCompanionViewTab } from "../companion/keys.ts";
 import { runCommand, useHostStore, useHostTree } from "../host.tsx";
 import { type T, useLocale, useT } from "../i18n.tsx";
 import { ExecLogo, Glyph, Icon } from "../icons.tsx";
 import { sortProjects, workspacesOf } from "../model/tree.ts";
 import { useHostResource } from "../model/use-host-resource.ts";
-import { openPetViewTab } from "../pet/keys.ts";
 import { useFormTier, useShell } from "../shell/context.ts";
 import { triggerHaptic } from "../shell/environment.ts";
 import { SidebarCollapse, SidebarEmptyCard } from "../shell/SidebarPrimitives.tsx";
@@ -74,25 +74,25 @@ const runGlyph: Record<WorkRun["status"], Agent["state"]> = {
   cancelled: "paused",
 };
 
-function isPetSchedule(schedule: Schedule): boolean {
-  return schedule.target.kind === "pet_trigger" || Boolean(schedule.petId) || schedule.workspaceId === null;
+function isCompanionSchedule(schedule: Schedule): boolean {
+  return schedule.target.kind === "companion_trigger" || Boolean(schedule.companionId) || schedule.workspaceId === null;
 }
 
-function isPetRun(run: WorkRun): boolean {
-  return Boolean(run.petId) || Boolean(run.triggerId) || run.workspaceId === null;
+function isCompanionRun(run: WorkRun): boolean {
+  return Boolean(run.companionId) || Boolean(run.triggerId) || run.workspaceId === null;
 }
 
-function useWhere(workspaceId: string | null, petId?: string | null) {
+function useWhere(workspaceId: string | null, companionId?: string | null) {
   const host = useHostStore();
-  const pets = useHostTree((s) => s.allPets ?? s.pets);
+  const companions = useHostTree((s) => s.allCompanions ?? s.companions);
   const source = useHostTree((s) =>
     (s.hostSources?.length ?? 0) > 1 && workspaceId ? host.directory?.sourceForWorkspace(workspaceId)?.name : null,
   );
   const workspace = useHostTree((s) => (workspaceId ? s.workspaces.find((w) => w.id === workspaceId) : undefined));
   const project = useHostTree((s) => s.projects.find((p) => p.id === workspace?.projectId));
   if (!workspaceId) {
-    const pet = petId ? pets.find((p) => p.petId === petId) : undefined;
-    return [pet?.name, "Pet"].filter(Boolean).join(" · ");
+    const companion = companionId ? companions.find((p) => p.companionId === companionId) : undefined;
+    return [companion?.name, "Companion"].filter(Boolean).join(" · ");
   }
   return [source, project?.name, workspace?.name].filter(Boolean).join(" / ");
 }
@@ -267,7 +267,7 @@ function PlansBody() {
   const workspaces = useHostTree((s) => s.workspaces);
   const host = useHostStore();
   const schedules = useHostTree((s) => s.schedules);
-  const pets = useHostTree((s) => s.allPets ?? s.pets);
+  const companions = useHostTree((s) => s.allCompanions ?? s.companions);
   const sourceFilter = useUi((s) => s.plansSourceFilter);
   const open = useUi((s) => s.open);
   const sidebarOrder = useUi((s) => s.prefs.sidebarOrder);
@@ -287,22 +287,22 @@ function PlansBody() {
       ordered: workspacesOf(project.id, grouped.get(project.id) ?? [], sidebarOrder.workspaces[project.id]),
     }));
   }, [projects, sidebarOrder.projects, sidebarOrder.workspaces, workspaces]);
-  const { byWorkspace, petSchedules } = useMemo(() => {
+  const { byWorkspace, companionSchedules } = useMemo(() => {
     const byWorkspace = new Map<string, Schedule[]>();
-    const petSchedules: Schedule[] = [];
+    const companionSchedules: Schedule[] = [];
     for (const schedule of schedules) {
-      if (isPetSchedule(schedule) || schedule.workspaceId === null) {
-        petSchedules.push(schedule);
+      if (isCompanionSchedule(schedule) || schedule.workspaceId === null) {
+        companionSchedules.push(schedule);
       } else {
         const siblings = byWorkspace.get(schedule.workspaceId);
         if (siblings) siblings.push(schedule);
         else byWorkspace.set(schedule.workspaceId, [schedule]);
       }
     }
-    return { byWorkspace, petSchedules };
+    return { byWorkspace, companionSchedules };
   }, [schedules]);
   const rows = useMemo(() => {
-    if (sourceFilter === "pet") return [];
+    if (sourceFilter === "companion") return [];
     return orderedProjects
       .map(({ project, ordered }) => ({
         project,
@@ -325,20 +325,21 @@ function PlansBody() {
       }))
       .filter((row) => row.workspaces.length);
   }, [byWorkspace, locale, orderedProjects, q, sourceFilter, t]);
-  const petEntries = useMemo(() => {
+  const companionEntries = useMemo(() => {
     if (sourceFilter === "workbench") return [];
-    if (!q) return petSchedules;
-    const names = new Map(pets.map((pet) => [pet.petId, pet.name]));
-    return petSchedules.filter((schedule) => {
-      const petId = schedule.petId ?? (schedule.target.kind === "pet_trigger" ? schedule.target.petId : null);
+    if (!q) return companionSchedules;
+    const names = new Map(companions.map((companion) => [companion.companionId, companion.name]));
+    return companionSchedules.filter((schedule) => {
+      const companionId =
+        schedule.companionId ?? (schedule.target.kind === "companion_trigger" ? schedule.target.companionId : null);
       return (
-        (petId ? (names.get(petId) ?? "Pet") : "Pet").toLowerCase().includes(q) ||
+        (companionId ? (names.get(companionId) ?? "Companion") : "Companion").toLowerCase().includes(q) ||
         schedule.title.toLowerCase().includes(q) ||
         cadenceText(schedule, t, locale).toLowerCase().includes(q)
       );
     });
-  }, [locale, petSchedules, pets, q, sourceFilter, t]);
-  if (!rows.length && !petEntries.length) {
+  }, [locale, companionSchedules, companions, q, sourceFilter, t]);
+  if (!rows.length && !companionEntries.length) {
     return (
       <SidebarEmptyCard
         art={q ? "search" : "plans"}
@@ -408,7 +409,7 @@ function PlansBody() {
                       onToggle={() => toggle(workspaceNode)}
                       id={
                         <span
-                          className={`sb-ic-badge ws-badge${workspace.role === "home" ? " is-home" : workspace.role === "pet" ? " is-pet" : ""}`}
+                          className={`sb-ic-badge ws-badge${workspace.role === "home" ? " is-home" : workspace.role === "companion" ? " is-companion" : ""}`}
                           aria-hidden="true"
                         >
                           <WorkspaceAvatar workspace={workspace} size="sm" />
@@ -466,26 +467,26 @@ function PlansBody() {
           </div>
         );
       })}
-      {petEntries.length > 0 ? (
+      {companionEntries.length > 0 ? (
         <div className="sb-proj-group">
           <TreeRow
             d={0}
             folder
             cls="proj"
-            title={t("plans.filter.pet")}
+            title={t("plans.filter.companion")}
             expandable
-            open={isOpen("pet-group")}
-            onToggle={() => toggle("pet-group")}
+            open={isOpen("companion-group")}
+            onToggle={() => toggle("companion-group")}
             id={
               <span className="sb-ic-badge" aria-hidden="true">
-                <Icon name="pet" />
+                <Icon name="companion" />
               </span>
             }
-            meta={String(petEntries.length)}
+            meta={String(companionEntries.length)}
             metaCls="ws-count"
           />
-          <SidebarCollapse open={isOpen("pet-group")}>
-            {petEntries.map((schedule, si) => {
+          <SidebarCollapse open={isOpen("companion-group")}>
+            {companionEntries.map((schedule, si) => {
               const state = planState(schedule);
               const when =
                 schedule.nextAt === null
@@ -528,9 +529,10 @@ function ScheduleRow({ schedule, recent }: { schedule: Schedule; recent?: WorkRu
   const api = useShell();
   const t = useT();
   const locale = useLocale();
-  const petId = schedule.petId ?? (schedule.target.kind === "pet_trigger" ? schedule.target.petId : null);
-  const where = useWhere(schedule.workspaceId, petId);
-  const isPet = isPetSchedule(schedule);
+  const companionId =
+    schedule.companionId ?? (schedule.target.kind === "companion_trigger" ? schedule.target.companionId : null);
+  const where = useWhere(schedule.workspaceId, companionId);
+  const isCompanion = isCompanionSchedule(schedule);
   const state = planState(schedule, recent);
   const label = t(`plans.state.${state}`);
   const when =
@@ -540,7 +542,7 @@ function ScheduleRow({ schedule, recent }: { schedule: Schedule; recent?: WorkRu
   return (
     <div className="drow">
       <span className="dtile">
-        <Icon name={isPet ? "pet" : "calendarClock"} />
+        <Icon name={isCompanion ? "companion" : "calendarClock"} />
         {state !== "enabled" && (
           <span className="dbadge">
             <Glyph state={planGlyph[state]} label={label} />
@@ -555,10 +557,10 @@ function ScheduleRow({ schedule, recent }: { schedule: Schedule; recent?: WorkRu
         >
           <span className="dtitle">
             {schedule.title}
-            {isPet ? (
+            {isCompanion ? (
               <>
                 {" "}
-                <span className="tag">{t("plans.petBadge")}</span>
+                <span className="tag">{t("plans.companionBadge")}</span>
               </>
             ) : null}
           </span>
@@ -737,7 +739,7 @@ function Overview() {
   const peerHosts = useHostTree((s) => s.peerHosts);
   const hostSources = useHostTree((s) => s.hostSources);
   const workspaces = useHostTree((s) => s.workspaces);
-  const pets = useHostTree((s) => s.allPets ?? s.pets);
+  const companions = useHostTree((s) => s.allCompanions ?? s.companions);
   const schedules = useHostTree((s) => s.schedules);
   const runs = useHostTree((s) => s.runs);
   const connection = useHostTree((s) => s.connection);
@@ -812,18 +814,18 @@ function Overview() {
   }, [connection, currentHost?.id, host, hostCards, hostFilter, localConnection, peerHosts, workspaces]);
 
   const wsHostById = useMemo(() => new Map(workspaces.map((w) => [w.id, w.hostId])), [workspaces]);
-  const petHostById = useMemo(() => new Map(pets.map((p) => [p.petId, p.hostId])), [pets]);
+  const companionHostById = useMemo(() => new Map(companions.map((p) => [p.companionId, p.hostId])), [companions]);
 
   const matchesSourceAndHost = useCallback(
-    (item: { workspaceId: string | null; petId?: string | null | undefined; isPet: boolean }) => {
-      if (sourceFilter === "workbench" && item.isPet) return false;
-      if (sourceFilter === "pet" && !item.isPet) return false;
+    (item: { workspaceId: string | null; companionId?: string | null | undefined; isCompanion: boolean }) => {
+      if (sourceFilter === "workbench" && item.isCompanion) return false;
+      if (sourceFilter === "companion" && !item.isCompanion) return false;
       if (!hostFilter) return true;
       if (item.workspaceId && wsHostById.get(item.workspaceId) === hostFilter) return true;
-      if (item.petId && petHostById.get(item.petId) === hostFilter) return true;
+      if (item.companionId && companionHostById.get(item.companionId) === hostFilter) return true;
       return false;
     },
-    [sourceFilter, hostFilter, wsHostById, petHostById],
+    [sourceFilter, hostFilter, wsHostById, companionHostById],
   );
 
   const { latest, queue } = useMemo(() => {
@@ -833,8 +835,8 @@ function Overview() {
       if (
         !matchesSourceAndHost({
           workspaceId: run.workspaceId,
-          petId: run.petId ?? null,
-          isPet: isPetRun(run),
+          companionId: run.companionId ?? null,
+          isCompanion: isCompanionRun(run),
         })
       ) {
         continue;
@@ -855,11 +857,11 @@ function Overview() {
 
   const filteredSchedules = useMemo(() => {
     const byScope = schedules.filter((s) => {
-      const petId = s.petId ?? (s.target.kind === "pet_trigger" ? s.target.petId : null);
+      const companionId = s.companionId ?? (s.target.kind === "companion_trigger" ? s.target.companionId : null);
       return matchesSourceAndHost({
         workspaceId: s.workspaceId,
-        petId,
-        isPet: isPetSchedule(s),
+        companionId,
+        isCompanion: isCompanionSchedule(s),
       });
     });
     if (statusFilter === "all") return byScope;
@@ -872,11 +874,11 @@ function Overview() {
 
   const statusCounts = useMemo(() => {
     const byScope = schedules.filter((s) => {
-      const petId = s.petId ?? (s.target.kind === "pet_trigger" ? s.target.petId : null);
+      const companionId = s.companionId ?? (s.target.kind === "companion_trigger" ? s.target.companionId : null);
       return matchesSourceAndHost({
         workspaceId: s.workspaceId,
-        petId,
-        isPet: isPetSchedule(s),
+        companionId,
+        isCompanion: isCompanionSchedule(s),
       });
     });
     let enabled = 0;
@@ -961,7 +963,7 @@ function Overview() {
           style={{ border: 0, margin: 0, padding: 0 }}
         >
           <div className="seg plans-segment">
-            {(["all", "workbench", "pet"] as const).map((src) => (
+            {(["all", "workbench", "companion"] as const).map((src) => (
               <button
                 key={src}
                 type="button"
@@ -1138,8 +1140,10 @@ function ScheduleFacts({ schedule }: { schedule: Schedule }) {
   const targetAgent = useHostTree((s) =>
     target.kind === "agent" ? s.agents.find((agent) => agent.id === target.agentId) : undefined,
   );
-  const targetPet = useHostTree((s) =>
-    target.kind === "pet_trigger" ? (s.allPets ?? s.pets).find((p) => p.petId === target.petId) : undefined,
+  const targetCompanion = useHostTree((s) =>
+    target.kind === "companion_trigger"
+      ? (s.allCompanions ?? s.companions).find((p) => p.companionId === target.companionId)
+      : undefined,
   );
   const host = useHostStore();
   const executors = useHostTree(
@@ -1172,25 +1176,27 @@ function ScheduleFacts({ schedule }: { schedule: Schedule }) {
             >
               {targetAgent.title}
             </button>
-          ) : target.kind === "pet_trigger" ? (
+          ) : target.kind === "companion_trigger" ? (
             <button
               className="link-btn"
               type="button"
               onClick={() => {
-                if (targetPet) {
+                if (targetCompanion) {
                   api.ui.getState().set(() => ({
-                    selectedPetRef: {
-                      hostId: targetPet.hostId,
-                      dataEpoch: targetPet.dataEpoch,
-                      petId: targetPet.petId,
+                    selectedCompanionRef: {
+                      hostId: targetCompanion.hostId,
+                      dataEpoch: targetCompanion.dataEpoch,
+                      companionId: targetCompanion.companionId,
                     },
                   }));
                 }
-                openPetViewTab(api, "triggers", { ...(targetPet ? { petId: targetPet.petId } : {}) });
+                openCompanionViewTab(api, "triggers", {
+                  ...(targetCompanion ? { companionId: targetCompanion.companionId } : {}),
+                });
               }}
             >
-              {targetPet ? `${targetPet.name} · ` : ""}
-              {t("plans.target.pet_trigger")}
+              {targetCompanion ? `${targetCompanion.name} · ` : ""}
+              {t("plans.target.companion_trigger")}
             </button>
           ) : (
             t(`plans.target.${target.kind}`)
@@ -1205,7 +1211,7 @@ function ScheduleFacts({ schedule }: { schedule: Schedule }) {
                 ]
                   .filter(Boolean)
                   .join(" · ")
-              : target.kind === "pet_trigger"
+              : target.kind === "companion_trigger"
                 ? `${target.triggerId}`
                 : t("plans.target.message")}
           </small>
@@ -1223,9 +1229,12 @@ function ScheduleDetail({ schedule }: { schedule: Schedule }) {
   const api = useShell();
   const t = useT();
   const host = useHostStore();
-  const petId = schedule.petId ?? (schedule.target.kind === "pet_trigger" ? schedule.target.petId : null);
-  const targetPet = useHostTree((s) => (petId ? (s.allPets ?? s.pets).find((p) => p.petId === petId) : undefined));
-  const where = useWhere(schedule.workspaceId, petId);
+  const companionId =
+    schedule.companionId ?? (schedule.target.kind === "companion_trigger" ? schedule.target.companionId : null);
+  const targetCompanion = useHostTree((s) =>
+    companionId ? (s.allCompanions ?? s.companions).find((p) => p.companionId === companionId) : undefined,
+  );
+  const where = useWhere(schedule.workspaceId, companionId);
   const editor = useNewPlan();
   const manage = usePlanManagement(schedule.workspaceId);
   const canRun = usePlanCapability(schedule.workspaceId, "run");
@@ -1235,7 +1244,7 @@ function ScheduleDetail({ schedule }: { schedule: Schedule }) {
   const mutation = usePlanMutation(
     host,
     {
-      workspaceId: schedule.workspaceId ?? `pet:${petId ?? "default"}`,
+      workspaceId: schedule.workspaceId ?? `companion:${companionId ?? "default"}`,
       key: scheduleKey(schedule.id),
       title: schedule.title,
     },
@@ -1300,17 +1309,19 @@ function ScheduleDetail({ schedule }: { schedule: Schedule }) {
             className="btn"
             disabled={!editable}
             onClick={() => {
-              if (schedule.target.kind === "pet_trigger") {
-                if (targetPet) {
+              if (schedule.target.kind === "companion_trigger") {
+                if (targetCompanion) {
                   api.ui.getState().set(() => ({
-                    selectedPetRef: {
-                      hostId: targetPet.hostId,
-                      dataEpoch: targetPet.dataEpoch,
-                      petId: targetPet.petId,
+                    selectedCompanionRef: {
+                      hostId: targetCompanion.hostId,
+                      dataEpoch: targetCompanion.dataEpoch,
+                      companionId: targetCompanion.companionId,
                     },
                   }));
                 }
-                openPetViewTab(api, "triggers", { ...(targetPet ? { petId: targetPet.petId } : {}) });
+                openCompanionViewTab(api, "triggers", {
+                  ...(targetCompanion ? { companionId: targetCompanion.companionId } : {}),
+                });
               } else {
                 editor({ existing: schedule });
               }
@@ -1371,7 +1382,7 @@ function ScheduleDetail({ schedule }: { schedule: Schedule }) {
       )}
       <PlanMutationStatus mutation={mutation} />
       <ScheduleFacts schedule={schedule} />
-      {schedule.target.kind !== "pet_trigger" ? (
+      {schedule.target.kind !== "companion_trigger" ? (
         <Disclosure variant="card" className="plans-instructions" summary={t("plans.instructions")}>
           <p>{schedule.target.text}</p>
         </Disclosure>
@@ -1397,14 +1408,14 @@ function RunDetail({ run }: { run: WorkRun }) {
   const api = useShell();
   const t = useT();
   const host = useHostStore();
-  const where = useWhere(run.workspaceId, run.petId);
+  const where = useWhere(run.workspaceId, run.companionId);
   const manage = usePlanManagement(run.workspaceId);
   const canRun = usePlanCapability(run.workspaceId, "run");
   const canStop = usePlanCapability(run.workspaceId, "stop");
   const schedule = useSchedule(run.scheduleId ?? undefined);
   const agent = useHostTree((s) => s.agents.find((a) => a.id === run.agentId));
   const mutation = usePlanMutation(host, {
-    workspaceId: run.workspaceId ?? `pet:${run.petId ?? "default"}`,
+    workspaceId: run.workspaceId ?? `companion:${run.companionId ?? "default"}`,
     key: runKey(run.id),
     title: run.title,
   });

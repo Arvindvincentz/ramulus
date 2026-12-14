@@ -1,21 +1,20 @@
 // Unified file-selection → Agent handoff model:
 // - Normalizes selections from Source (CodeMirror), Markdown Preview, Diff hunks/ranges, and JSON Tree
-// - Resolves smart default & selectable targets (adjacent split pane Agent > session memory > open tab > recent workspace Agent > reusable/new draft > Pet)
+// - Resolves smart default & selectable targets (adjacent split pane Agent > session memory > open tab > recent workspace Agent > reusable/new draft > Companion)
 // - Delivers structured snippet materials without duplicating chips or spawning orphan drafts,
 //   supports stay-in-file batch collection and inline Quick Ask for live Agents.
 import type { EditorState } from "@codemirror/state";
-import { type Agent, isActiveAgentState, parseHostFsWorkspaceId, parsePetFsWorkspaceId } from "@ramulus/core";
+import { type Agent, isActiveAgentState, parseCompanionFsWorkspaceId, parseHostFsWorkspaceId } from "@ramulus/core";
 import { useSyncExternalStore } from "react";
 import { runCommand } from "../../host.tsx";
 import type { T } from "../../i18n.tsx";
-import { PET_COMING_SOON } from "../../pet/PetComingSoon.tsx";
 import { DRAFT_PREFIX, type ShellApi } from "../../shell/api.ts";
 import { triggerHaptic } from "../../shell/environment.ts";
 import type { DraftMaterial } from "../../state/draft-store.ts";
 import { allKeys, panes } from "../../state/layout.ts";
 import { newId } from "../../state/ui-store.ts";
 import { focusComposerForTarget, openAgentDraftWithContext } from "../actions.tsx";
-import { agentKey, wsAndRest } from "../keys.ts";
+import { agentKey, fileKey, wsAndRest } from "../keys.ts";
 import type { DiffHunk, DiffLine } from "../preview/diff.ts";
 import { formatSnippetForPrompt } from "./composer-snippet.ts";
 import { findWorktreeFamily, hostFsDraftWorkspace } from "./file-navigation.ts";
@@ -89,9 +88,9 @@ export type HandoffTarget =
       title: string;
     }
   | {
-      kind: "pet";
+      kind: "companion";
       id: string;
-      petId: string;
+      companionId: string;
       name: string;
     };
 
@@ -431,7 +430,7 @@ export function buildSnippetMaterialFromSelection(
       sel.sourceWorkspaceId &&
       sel.sourceWorkspaceId !== targetWorkspaceId &&
       !parseHostFsWorkspaceId(sel.sourceWorkspaceId) &&
-      !parsePetFsWorkspaceId(sel.sourceWorkspaceId) &&
+      !parseCompanionFsWorkspaceId(sel.sourceWorkspaceId) &&
       sel.sourceBranch,
   );
   const ext = sel.lang ?? (sel.path.includes(".") ? (sel.path.split(".").pop()?.toLowerCase() ?? null) : null);
@@ -464,7 +463,7 @@ export function shortTargetLabel(target: HandoffTarget, t: T, compact = false): 
       return compact ? t("sel.target.draftShort") : t("sel.target.draft");
     case "new_agent":
       return t("sel.target.newAgent");
-    case "pet":
+    case "companion":
       return target.name;
   }
 }
@@ -478,23 +477,28 @@ export function resolveHandoffTargets(
   const uiState = api.ui.getState();
   const t = api.t;
 
-  const petId = parsePetFsWorkspaceId(sourceWorkspaceId);
+  const companionId = parseCompanionFsWorkspaceId(sourceWorkspaceId);
   const hostFs = parseHostFsWorkspaceId(sourceWorkspaceId);
-  const allPets = (hostState.allPets ?? hostState.pets ?? []).filter((p) => p.status !== "archived");
+  const allCompanions = (hostState.allCompanions ?? hostState.companions ?? []).filter((p) => p.status !== "archived");
 
-  // Pet workspace files default directly to their owning Pet.
-  if (petId) {
-    const owner = allPets.find((p) => p.petId === petId);
+  // Companion workspace files default directly to their owning Companion.
+  if (companionId) {
+    const owner = allCompanions.find((p) => p.companionId === companionId);
     if (!owner) {
       return { targets: [], defaultTarget: null, adjacentTabKey: null, targetWorkspaceId: null };
     }
-    const petTarget: HandoffTarget = {
-      kind: "pet",
-      id: `pet:${owner.petId}`,
-      petId: owner.petId,
+    const companionTarget: HandoffTarget = {
+      kind: "companion",
+      id: `companion:${owner.companionId}`,
+      companionId: owner.companionId,
       name: owner.name,
     };
-    return { targets: [petTarget], defaultTarget: petTarget, adjacentTabKey: null, targetWorkspaceId: null };
+    return {
+      targets: [companionTarget],
+      defaultTarget: companionTarget,
+      adjacentTabKey: null,
+      targetWorkspaceId: null,
+    };
   }
 
   const targetWsId = hostFs
@@ -630,16 +634,15 @@ export function resolveHandoffTargets(
   };
   targets.push(newAgentTarget);
 
-  // 6. Optional Pet target (secondary)
-  const activePet = PET_COMING_SOON
-    ? null
-    : (allPets.find((p) => p.petId === hostState.primaryPetId) ?? allPets[0] ?? null);
-  if (activePet) {
+  // 6. Optional Companion target (secondary)
+  const activeCompanion =
+    allCompanions.find((p) => p.companionId === hostState.primaryCompanionId) ?? allCompanions[0] ?? null;
+  if (activeCompanion) {
     targets.push({
-      kind: "pet",
-      id: `pet:${activePet.petId}`,
-      petId: activePet.petId,
-      name: activePet.name,
+      kind: "companion",
+      id: `companion:${activeCompanion.companionId}`,
+      companionId: activeCompanion.companionId,
+      name: activeCompanion.name,
     });
   }
 
@@ -711,7 +714,7 @@ export interface DeliverSelectionResult {
 }
 
 /**
- * Attaches a FileSelectionPayload to the chosen target (existing Agent, open Draft, New Agent, or Pet)
+ * Attaches a FileSelectionPayload to the chosen target (existing Agent, open Draft, New Agent, or Companion)
  * with deduplication, pulse feedback, smart split-pane preservation, and optional stay-in-file mode.
  */
 export function deliverSelectionToTarget(
@@ -727,29 +730,32 @@ export function deliverSelectionToTarget(
     rememberHandoffTarget(selection.sourceWorkspaceId, opts?.adjacentTabKey ?? null, target);
   }
 
-  const targetWsId = target.kind === "pet" ? null : target.workspaceId;
+  const targetWsId = target.kind === "companion" ? null : target.workspaceId;
   const material = buildSnippetMaterialFromSelection(selection, targetWsId);
   const locLabel = formatSelectionRangeLabel(selection) || selection.name;
   const targetDisplay = shortTargetLabel(target, t);
 
-  if (target.kind === "pet") {
-    const petTargetKey = `pet-main:${target.petId}`;
-    const existing = api.ui.getState().draftMaterials[petTargetKey] ?? [];
+  if (target.kind === "companion") {
+    const companionTargetKey = `companion-main:${target.companionId}`;
+    const existing = api.ui.getState().draftMaterials[companionTargetKey] ?? [];
     const dup = findDuplicateSnippet(existing, material);
     const finalMatId = dup ? dup.id : material.id;
     if (!dup) {
       api.ui.getState().set((s) => ({
         draftMaterials: {
           ...s.draftMaterials,
-          [petTargetKey]: [...(s.draftMaterials[petTargetKey] ?? []), material],
+          [companionTargetKey]: [...(s.draftMaterials[companionTargetKey] ?? []), material],
         },
       }));
     }
-    pulseDraftMaterial(petTargetKey, finalMatId);
+    pulseDraftMaterial(companionTargetKey, finalMatId);
     triggerHaptic(api.platform, api.ui, "light");
     if (!stayInFile) {
-      api.openTab(`pet-talk:${target.petId}`, { dest: "pet" });
-      focusComposerForTarget(api, petTargetKey);
+      api.openTab(`companion-talk:${target.companionId}`, { dest: "companion" });
+      if (selection.sourceWorkspaceId && selection.path && !parseCompanionFsWorkspaceId(selection.sourceWorkspaceId)) {
+        api.openTab(fileKey(selection.sourceWorkspaceId, selection.path), { dest: "companion", beside: true });
+      }
+      focusComposerForTarget(api, companionTargetKey);
     } else {
       api.overlays.toast(
         dup
@@ -760,14 +766,21 @@ export function deliverSelectionToTarget(
           action: {
             label: t("sel.viewTarget"),
             run: () => {
-              api.openTab(`pet-talk:${target.petId}`, { dest: "pet" });
-              focusComposerForTarget(api, petTargetKey);
+              api.openTab(`companion-talk:${target.companionId}`, { dest: "companion" });
+              if (
+                selection.sourceWorkspaceId &&
+                selection.path &&
+                !parseCompanionFsWorkspaceId(selection.sourceWorkspaceId)
+              ) {
+                api.openTab(fileKey(selection.sourceWorkspaceId, selection.path), { dest: "companion", beside: true });
+              }
+              focusComposerForTarget(api, companionTargetKey);
             },
           },
         },
       );
     }
-    return { targetKey: petTargetKey, materialId: finalMatId, duplicate: Boolean(dup) };
+    return { targetKey: companionTargetKey, materialId: finalMatId, duplicate: Boolean(dup) };
   }
 
   // Resolve exact UiState target key
@@ -868,7 +881,7 @@ export function deliverSelectionToTarget(
  * Inline Quick Ask:
  * - For a live existing Agent, dispatches `agent.send` directly (staying in file with an "Open" toast)
  *   and falls back cleanly to populating that Agent's Composer draft if offline or rejected.
- * - For a Draft / New Agent / Pet, populates the question + snippet chip and opens the Composer ready to send.
+ * - For a Draft / New Agent / Companion, populates the question + snippet chip and opens the Composer ready to send.
  */
 export async function quickAskWithSelection(
   api: ShellApi,
@@ -881,7 +894,7 @@ export async function quickAskWithSelection(
   const trimmedQ = question.trim();
   rememberHandoffTarget(selection.sourceWorkspaceId, opts?.adjacentTabKey ?? null, target);
 
-  const targetWsId = target.kind === "pet" ? null : target.workspaceId;
+  const targetWsId = target.kind === "companion" ? null : target.workspaceId;
   const material = buildSnippetMaterialFromSelection(selection, targetWsId);
   const locLabel = formatSelectionRangeLabel(selection) || selection.name;
   const targetDisplay = shortTargetLabel(target, t);
@@ -944,29 +957,32 @@ export async function quickAskWithSelection(
     return { sent: false, targetKey: agentTabKey };
   }
 
-  if (target.kind === "pet") {
-    const petTargetKey = `pet-main:${target.petId}`;
+  if (target.kind === "companion") {
+    const companionTargetKey = `companion-main:${target.companionId}`;
     api.ui.getState().set((s) => {
-      const prevText = s.drafts[petTargetKey] ?? "";
+      const prevText = s.drafts[companionTargetKey] ?? "";
       const nextText = !trimmedQ ? prevText : prevText.trim() ? `${prevText.trimEnd()}\n\n${trimmedQ}` : trimmedQ;
-      const prevMats = s.draftMaterials[petTargetKey] ?? [];
+      const prevMats = s.draftMaterials[companionTargetKey] ?? [];
       const dup = findDuplicateSnippet(prevMats, material);
       return {
-        drafts: nextText !== prevText ? { ...s.drafts, [petTargetKey]: nextText } : s.drafts,
-        ...(dup ? {} : { draftMaterials: { ...s.draftMaterials, [petTargetKey]: [...prevMats, material] } }),
+        drafts: nextText !== prevText ? { ...s.drafts, [companionTargetKey]: nextText } : s.drafts,
+        ...(dup ? {} : { draftMaterials: { ...s.draftMaterials, [companionTargetKey]: [...prevMats, material] } }),
       };
     });
     if (trimmedQ) {
-      const nextDraftText = api.ui.getState().drafts[petTargetKey] ?? trimmedQ;
-      void api.host.savePetDraft?.(target.petId, {
+      const nextDraftText = api.ui.getState().drafts[companionTargetKey] ?? trimmedQ;
+      void api.host.saveCompanionDraft?.(target.companionId, {
         text: nextDraftText,
         matterId: null,
         mode: "queue",
       });
     }
-    api.openTab(`pet-talk:${target.petId}`, { dest: "pet" });
-    focusComposerForTarget(api, petTargetKey);
-    return { sent: false, targetKey: petTargetKey };
+    api.openTab(`companion-talk:${target.companionId}`, { dest: "companion" });
+    if (selection.sourceWorkspaceId && selection.path && !parseCompanionFsWorkspaceId(selection.sourceWorkspaceId)) {
+      api.openTab(fileKey(selection.sourceWorkspaceId, selection.path), { dest: "companion", beside: true });
+    }
+    focusComposerForTarget(api, companionTargetKey);
+    return { sent: false, targetKey: companionTargetKey };
   }
 
   if (target.kind === "draft") {

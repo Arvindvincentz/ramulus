@@ -31,13 +31,13 @@ import type {
   Assignment,
   CloudHostDirectoryEntry,
   CommandOf,
+  CompanionDelegation,
+  CompanionSummary,
   DeviceGrant,
   HostCapacitySnapshot,
+  HostCompanionDefaults,
   HostConnections,
-  HostPetDefaults,
   PeerHostSummary,
-  PetDelegation,
-  PetSummary,
   Receipt,
   SchedulingCandidate,
   SchedulingRecommendation,
@@ -116,7 +116,7 @@ export interface PeerHostManagerOptions {
   dataDir: string;
   isAgentActive: (agentId: string) => boolean;
   getSlotLimits?: () => { hostLimit: number | null; queueLimit: number | null; executorLimit?: number | null };
-  getPetSlotUsage?: () => { active: number; queued: number };
+  getCompanionSlotUsage?: () => { active: number; queued: number };
   getComputerTags?: () => readonly string[];
   onRemoteAssignmentEvent?: (
     peerHostId: string,
@@ -125,8 +125,8 @@ export interface PeerHostManagerOptions {
     attention: string | null,
   ) => void;
   onRemoteReportEvent?: (peerHostId: string, report: AgentReport) => void;
-  onRemotePetDelegationEvent?: (peerHostId: string, delegation: PetDelegation) => void;
-  onRemotePetCatalogChanged?: (peerHostId: string) => void;
+  onRemoteCompanionDelegationEvent?: (peerHostId: string, delegation: CompanionDelegation) => void;
+  onRemoteCompanionCatalogChanged?: (peerHostId: string) => void;
   now?: () => number;
   capacityRefreshMs?: number;
   routeFetch?: RouteFetch;
@@ -221,7 +221,7 @@ export class PeerHostManager {
     queueLimit: number | null;
     executorLimit?: number | null;
   };
-  private readonly getPetSlotUsage?: () => { active: number; queued: number };
+  private readonly getCompanionSlotUsage?: () => { active: number; queued: number };
   private readonly getComputerTags?: () => readonly string[];
   private readonly onRemoteAssignmentEvent?: (
     peerHostId: string,
@@ -230,8 +230,8 @@ export class PeerHostManager {
     attention: string | null,
   ) => void;
   private readonly onRemoteReportEvent?: (peerHostId: string, report: AgentReport) => void;
-  private readonly onRemotePetDelegationEvent?: (peerHostId: string, delegation: PetDelegation) => void;
-  private readonly onRemotePetCatalogChanged?: (peerHostId: string) => void;
+  private readonly onRemoteCompanionDelegationEvent?: (peerHostId: string, delegation: CompanionDelegation) => void;
+  private readonly onRemoteCompanionCatalogChanged?: (peerHostId: string) => void;
   private readonly now: () => number;
   private readonly capacityRefreshMs: number;
   private readonly peers = new Map<string, ActivePeerRuntime>();
@@ -246,12 +246,14 @@ export class PeerHostManager {
     this.peersDir = join(options.dataDir, "peers");
     this.isAgentActive = options.isAgentActive;
     if (options.getSlotLimits) this.getSlotLimits = options.getSlotLimits;
-    if (options.getPetSlotUsage) this.getPetSlotUsage = options.getPetSlotUsage;
+    if (options.getCompanionSlotUsage) this.getCompanionSlotUsage = options.getCompanionSlotUsage;
     if (options.getComputerTags) this.getComputerTags = options.getComputerTags;
     if (options.onRemoteAssignmentEvent) this.onRemoteAssignmentEvent = options.onRemoteAssignmentEvent;
     if (options.onRemoteReportEvent) this.onRemoteReportEvent = options.onRemoteReportEvent;
-    if (options.onRemotePetDelegationEvent) this.onRemotePetDelegationEvent = options.onRemotePetDelegationEvent;
-    if (options.onRemotePetCatalogChanged) this.onRemotePetCatalogChanged = options.onRemotePetCatalogChanged;
+    if (options.onRemoteCompanionDelegationEvent)
+      this.onRemoteCompanionDelegationEvent = options.onRemoteCompanionDelegationEvent;
+    if (options.onRemoteCompanionCatalogChanged)
+      this.onRemoteCompanionCatalogChanged = options.onRemoteCompanionCatalogChanged;
     this.now = options.now ?? Date.now;
     this.capacityRefreshMs = Math.max(50, options.capacityRefreshMs ?? DEFAULT_CAPACITY_REFRESH_MS);
     this.routeFetch = options.routeFetch ?? createMemoizedPeerRouteFetch(this.peersDir);
@@ -472,10 +474,10 @@ export class PeerHostManager {
               this.onRemoteAssignmentEvent?.(peer.binding.hostId, ev.agent.id, ev.agent.state, ev.agent.attention);
             } else if (ev.type === "report.created") {
               this.onRemoteReportEvent?.(peer.binding.hostId, ev.report);
-            } else if (ev.type === "pet.delegation.upserted") {
-              this.onRemotePetDelegationEvent?.(peer.binding.hostId, ev.delegation);
-            } else if (ev.type === "pet.upserted" || ev.type === "pet.removed") {
-              this.onRemotePetCatalogChanged?.(peer.binding.hostId);
+            } else if (ev.type === "companion.delegation.upserted") {
+              this.onRemoteCompanionDelegationEvent?.(peer.binding.hostId, ev.delegation);
+            } else if (ev.type === "companion.upserted" || ev.type === "companion.removed") {
+              this.onRemoteCompanionCatalogChanged?.(peer.binding.hostId);
             }
           }
           if (signal.aborted || !peer.enabled || this.peers.get(peer.binding.hostId) !== peer) return;
@@ -677,9 +679,9 @@ export class PeerHostManager {
       }
       if (a.state === "pending") pendingAgents++;
     }
-    const petSlots = this.getPetSlotUsage?.() ?? { active: 0, queued: 0 };
-    hostUsed += petSlots.active;
-    const queueUsed = pendingAgents + petSlots.queued;
+    const companionSlots = this.getCompanionSlotUsage?.() ?? { active: 0, queued: 0 };
+    hostUsed += companionSlots.active;
+    const queueUsed = pendingAgents + companionSlots.queued;
     const infos = this.executors.list();
     const cpuCount = Math.max(1, cpus().length);
     const defaultHostLimit = Math.max(4, Math.min(16, cpuCount));
@@ -924,7 +926,7 @@ export class PeerHostManager {
     return (await peer.connection.client.agentById?.(agentId, AbortSignal.timeout(5_000))) ?? null;
   }
 
-  hasPetCapability(hostId: string): boolean {
+  hasCompanionCapability(hostId: string): boolean {
     const peer = this.peers.get(hostId);
     return Boolean(
       peer &&
@@ -970,28 +972,32 @@ export class PeerHostManager {
     throw lastErr instanceof Error ? lastErr : new CommandError("peer_unavailable", String(lastErr));
   }
 
-  async listPeerPets(hostId: string): Promise<{ defaults: HostPetDefaults; pets: PetSummary[] }> {
-    const [petsRes, defRes] = await Promise.all([
-      this.peerFetch(hostId, "/api/pets"),
-      this.peerFetch(hostId, "/api/pets/defaults"),
+  async listPeerCompanions(
+    hostId: string,
+  ): Promise<{ defaults: HostCompanionDefaults; companions: CompanionSummary[] }> {
+    const [companionsRes, defRes] = await Promise.all([
+      this.peerFetch(hostId, "/api/companions"),
+      this.peerFetch(hostId, "/api/companions/defaults"),
     ]);
-    if (!petsRes.ok) throw new CommandError("peer_unavailable", `Peer pets fetch failed (${petsRes.status})`);
-    if (!defRes.ok) throw new CommandError("peer_unavailable", `Peer pet defaults fetch failed (${defRes.status})`);
+    if (!companionsRes.ok)
+      throw new CommandError("peer_unavailable", `Peer companions fetch failed (${companionsRes.status})`);
+    if (!defRes.ok)
+      throw new CommandError("peer_unavailable", `Peer companion defaults fetch failed (${defRes.status})`);
     return {
-      pets: (await petsRes.json()) as PetSummary[],
-      defaults: (await defRes.json()) as HostPetDefaults,
+      companions: (await companionsRes.json()) as CompanionSummary[],
+      defaults: (await defRes.json()) as HostCompanionDefaults,
     };
   }
 
-  async relayPetDelegation(
+  async relayCompanionDelegation(
     hostId: string,
     payload: {
-      delegation: PetDelegation;
+      delegation: CompanionDelegation;
       attachments?: Array<{ name: string; mime: string; sizeBytes: number; sha256: string; contentBase64: string }>;
       opId?: string;
     },
-  ): Promise<PetDelegation> {
-    const res = await this.peerFetch(hostId, "/api/pets/relay/delegations", {
+  ): Promise<CompanionDelegation> {
+    const res = await this.peerFetch(hostId, "/api/companions/relay/delegations", {
       method: "POST",
       body: JSON.stringify(payload),
     });
@@ -1002,7 +1008,7 @@ export class PeerHostManager {
         errBody?.error?.message ?? `Peer delegation relay failed (${res.status})`,
       );
     }
-    return (await res.json()) as PetDelegation;
+    return (await res.json()) as CompanionDelegation;
   }
 
   async uploadPeerDelegationAttachment(
@@ -1012,7 +1018,7 @@ export class PeerHostManager {
   ): Promise<void> {
     const res = await this.peerFetch(
       hostId,
-      `/api/pets/relay/delegations/${encodeURIComponent(delegationId)}/attachments`,
+      `/api/companions/relay/delegations/${encodeURIComponent(delegationId)}/attachments`,
       {
         method: "POST",
         body: JSON.stringify(payload),
@@ -1027,8 +1033,8 @@ export class PeerHostManager {
     }
   }
 
-  async getPeerDelegationStatus(hostId: string, delegationId: string): Promise<PetDelegation> {
-    const res = await this.peerFetch(hostId, `/api/pets/relay/delegations/${encodeURIComponent(delegationId)}`);
+  async getPeerDelegationStatus(hostId: string, delegationId: string): Promise<CompanionDelegation> {
+    const res = await this.peerFetch(hostId, `/api/companions/relay/delegations/${encodeURIComponent(delegationId)}`);
     if (!res.ok) {
       const errBody = (await res.json().catch(() => null)) as { error?: { code?: string; message?: string } } | null;
       throw new CommandError(
@@ -1036,14 +1042,18 @@ export class PeerHostManager {
         errBody?.error?.message ?? `Peer delegation status failed (${res.status})`,
       );
     }
-    return (await res.json()) as PetDelegation;
+    return (await res.json()) as CompanionDelegation;
   }
 
-  async cancelPeerDelegation(hostId: string, delegationId: string): Promise<PetDelegation> {
-    const res = await this.peerFetch(hostId, `/api/pets/relay/delegations/${encodeURIComponent(delegationId)}/cancel`, {
-      method: "POST",
-      body: "{}",
-    });
+  async cancelPeerDelegation(hostId: string, delegationId: string): Promise<CompanionDelegation> {
+    const res = await this.peerFetch(
+      hostId,
+      `/api/companions/relay/delegations/${encodeURIComponent(delegationId)}/cancel`,
+      {
+        method: "POST",
+        body: "{}",
+      },
+    );
     if (!res.ok) {
       const errBody = (await res.json().catch(() => null)) as { error?: { code?: string; message?: string } } | null;
       throw new CommandError(
@@ -1051,14 +1061,18 @@ export class PeerHostManager {
         errBody?.error?.message ?? `Peer delegation cancel failed (${res.status})`,
       );
     }
-    return (await res.json()) as PetDelegation;
+    return (await res.json()) as CompanionDelegation;
   }
 
-  async replyPeerDelegation(hostId: string, delegationId: string, text: string): Promise<PetDelegation> {
-    const res = await this.peerFetch(hostId, `/api/pets/relay/delegations/${encodeURIComponent(delegationId)}/reply`, {
-      method: "POST",
-      body: JSON.stringify({ text }),
-    });
+  async replyPeerDelegation(hostId: string, delegationId: string, text: string): Promise<CompanionDelegation> {
+    const res = await this.peerFetch(
+      hostId,
+      `/api/companions/relay/delegations/${encodeURIComponent(delegationId)}/reply`,
+      {
+        method: "POST",
+        body: JSON.stringify({ text }),
+      },
+    );
     if (!res.ok) {
       const errBody = (await res.json().catch(() => null)) as { error?: { code?: string; message?: string } } | null;
       throw new CommandError(
@@ -1066,7 +1080,7 @@ export class PeerHostManager {
         errBody?.error?.message ?? `Peer delegation reply failed (${res.status})`,
       );
     }
-    return (await res.json()) as PetDelegation;
+    return (await res.json()) as CompanionDelegation;
   }
 
   async downloadPeerDelegationArtifact(
@@ -1076,7 +1090,7 @@ export class PeerHostManager {
   ): Promise<{ bytes: Uint8Array; mime: string }> {
     const res = await this.peerFetch(
       hostId,
-      `/api/pets/relay/delegations/${encodeURIComponent(delegationId)}/artifacts/${encodeURIComponent(name)}`,
+      `/api/companions/relay/delegations/${encodeURIComponent(delegationId)}/artifacts/${encodeURIComponent(name)}`,
     );
     if (!res.ok) {
       throw new CommandError("peer_unavailable", `Peer delegation artifact download failed (${res.status})`);

@@ -13,6 +13,24 @@ import {
   RuntimeSessionLifecycle,
   RuntimeSessionOwnerKind,
 } from "./browser.ts";
+import {
+  CompanionDelegation,
+  CompanionInstanceConfig,
+  CompanionMatter,
+  CompanionMemoryRun,
+  CompanionNotificationDelivery,
+  CompanionPendingPermission,
+  CompanionPlanStep,
+  CompanionPublicMessage,
+  CompanionRoutes,
+  CompanionSummary,
+  CompanionTraceEntry,
+  CompanionTriggerRule,
+  CompanionTriggerRun,
+  CompanionTurn,
+  CompanionWorkerSession,
+  HostCompanionDefaults,
+} from "./companion.ts";
 import { ComputerHandoffState, ComputerSession, ComputerSettings } from "./computer.ts";
 import { HistoryRoutes } from "./history.ts";
 import { Item, Turn } from "./items.ts";
@@ -23,24 +41,6 @@ import { Agent, ExecutorId, Host, Id, Project, TurnUsage, Workspace } from "./mo
 import { NotificationRecord, NotificationRoutes } from "./notifications.ts";
 import { AgentReport, Assignment, CrossAgentQuestion } from "./orchestration.ts";
 import { HostPermissionSettings } from "./permission-settings.ts";
-import {
-  HostPetDefaults,
-  PetCompactionProposal,
-  PetDelegation,
-  PetInstanceConfig,
-  PetMatter,
-  PetNotificationDelivery,
-  PetPendingPermission,
-  PetPlanStep,
-  PetPublicMessage,
-  PetRoutes,
-  PetSummary,
-  PetTraceEntry,
-  PetTriggerRule,
-  PetTriggerRun,
-  PetTurn,
-  PetWorkerSession,
-} from "./pet.ts";
 import { Schedule, WorkRun } from "./scheduling.ts";
 import { boundedTrimmedNullableString } from "./text-bounds.ts";
 import { WorktreeOperation } from "./worktree.ts";
@@ -123,10 +123,10 @@ export const Snapshot = z.object({
   librarySettings: LibrarySettings.optional(),
   schedules: z.array(Schedule).optional(),
   runs: z.array(WorkRun).optional(),
-  petDefaults: HostPetDefaults.optional(),
-  pets: z.array(PetSummary).optional(),
-  primaryPetId: Id.nullable().optional(),
-  petPermissions: z.array(PetPendingPermission).optional(),
+  companionDefaults: HostCompanionDefaults.optional(),
+  companions: z.array(CompanionSummary).optional(),
+  primaryCompanionId: Id.nullable().optional(),
+  companionPermissions: z.array(CompanionPendingPermission).optional(),
   assignments: z.array(Assignment).optional(),
   /** The live projection contains latest reports and referenced handoffs. History reads can request all reports. */
   reportProjection: z.enum(["latest", "all"]).optional(),
@@ -230,37 +230,52 @@ export const HostEvent = z.discriminatedUnion("type", [
   z.object({ seq: z.number().int(), type: z.literal("item.removed"), agentId: Id, itemId: Id }),
   z.object({ seq: z.number().int(), type: z.literal("schedule.upserted"), schedule: Schedule }),
   z.object({ seq: z.number().int(), type: z.literal("run.upserted"), run: WorkRun }),
-  z.object({ seq: z.number().int(), type: z.literal("pet.defaults.updated"), defaults: HostPetDefaults }),
+  z.object({ seq: z.number().int(), type: z.literal("companion.defaults.updated"), defaults: HostCompanionDefaults }),
   z.object({
     seq: z.number().int(),
-    type: z.literal("pet.upserted"),
-    pet: PetSummary,
-    config: PetInstanceConfig.optional(),
+    type: z.literal("companion.upserted"),
+    companion: CompanionSummary,
+    config: CompanionInstanceConfig.optional(),
   }),
-  z.object({ seq: z.number().int(), type: z.literal("pet.removed"), petId: Id }),
-  z.object({ seq: z.number().int(), type: z.literal("pet.message.upserted"), message: PetPublicMessage }),
-  z.object({ seq: z.number().int(), type: z.literal("pet.message.removed"), petId: Id, messageId: Id }),
-  z.object({ seq: z.number().int(), type: z.literal("pet.turn.upserted"), turn: PetTurn }),
+  z.object({ seq: z.number().int(), type: z.literal("companion.removed"), companionId: Id }),
+  z.object({ seq: z.number().int(), type: z.literal("companion.message.upserted"), message: CompanionPublicMessage }),
+  z.object({ seq: z.number().int(), type: z.literal("companion.message.removed"), companionId: Id, messageId: Id }),
+  z.object({ seq: z.number().int(), type: z.literal("companion.turn.upserted"), turn: CompanionTurn }),
   z.object({
     seq: z.number().int(),
-    type: z.literal("pet.permission.upserted"),
-    permission: PetPendingPermission,
+    type: z.literal("companion.permission.upserted"),
+    permission: CompanionPendingPermission,
   }),
   z.object({
     seq: z.number().int(),
-    type: z.literal("pet.permission.resolved"),
-    petId: Id,
+    type: z.literal("companion.permission.resolved"),
+    companionId: Id,
     turnId: Id,
     requestId: Id,
     decision: z.enum(["allow", "allow_always", "deny", "cancelled"]),
   }),
-  z.object({ seq: z.number().int(), type: z.literal("pet.worker.upserted"), worker: PetWorkerSession }),
-  z.object({ seq: z.number().int(), type: z.literal("pet.delegation.upserted"), delegation: PetDelegation }),
-  z.object({ seq: z.number().int(), type: z.literal("pet.matter.upserted"), matter: PetMatter }),
-  z.object({ seq: z.number().int(), type: z.literal("pet.trigger.upserted"), trigger: PetTriggerRule }),
-  z.object({ seq: z.number().int(), type: z.literal("pet.triggerRun.created"), run: PetTriggerRun }),
-  z.object({ seq: z.number().int(), type: z.literal("pet.compaction.upserted"), proposal: PetCompactionProposal }),
-  z.object({ seq: z.number().int(), type: z.literal("pet.notification.delivered"), delivery: PetNotificationDelivery }),
+  z.object({ seq: z.number().int(), type: z.literal("companion.worker.upserted"), worker: CompanionWorkerSession }),
+  z.object({
+    seq: z.number().int(),
+    type: z.literal("companion.delegation.upserted"),
+    delegation: CompanionDelegation,
+  }),
+  z.object({ seq: z.number().int(), type: z.literal("companion.matter.upserted"), matter: CompanionMatter }),
+  z.object({ seq: z.number().int(), type: z.literal("companion.trigger.upserted"), trigger: CompanionTriggerRule }),
+  z.object({ seq: z.number().int(), type: z.literal("companion.triggerRun.created"), run: CompanionTriggerRun }),
+  z.object({ seq: z.number().int(), type: z.literal("companion.memory.run.upserted"), run: CompanionMemoryRun }),
+  z.object({
+    seq: z.number().int(),
+    type: z.literal("companion.memory.updated"),
+    companionId: Id,
+    memoryRevision: z.string().nullable(),
+    changedFiles: z.array(z.string()),
+  }),
+  z.object({
+    seq: z.number().int(),
+    type: z.literal("companion.notification.delivered"),
+    delivery: CompanionNotificationDelivery,
+  }),
   z.object({ seq: z.number().int(), type: z.literal("assignment.upserted"), assignment: Assignment }),
   z.object({ seq: z.number().int(), type: z.literal("report.created"), report: AgentReport }),
   z.object({ seq: z.number().int(), type: z.literal("crossQuestion.upserted"), question: CrossAgentQuestion }),
@@ -371,10 +386,10 @@ export const WorkspaceChangesStreamEvent = z.object({
 });
 export type WorkspaceChangesStreamEvent = z.infer<typeof WorkspaceChangesStreamEvent>;
 
-/** Ephemeral pre-publish phase signal pushed over SSE for Pet turns without inflating durable SQLite event logs. */
-export const PetStreamPhase = z.object({
-  type: z.literal("pet.phase"),
-  petId: Id,
+/** Ephemeral pre-publish phase signal pushed over SSE for Companion turns without inflating durable SQLite event logs. */
+export const CompanionStreamPhase = z.object({
+  type: z.literal("companion.phase"),
+  companionId: Id,
   turnId: Id,
   phase: z.enum(["queued", "preparing", "thinking", "reading_memory", "working", "waiting", "publishing"]),
   startedAt: z.number().int(),
@@ -382,13 +397,13 @@ export const PetStreamPhase = z.object({
   toolKind: boundedTrimmedNullableString(48).optional(),
   detail: boundedTrimmedNullableString(240).optional(),
   plan: z
-    .array(PetPlanStep)
+    .array(CompanionPlanStep)
     .transform((steps) => steps.slice(0, 64))
     .optional(),
   thoughtDurationMs: z.number().int().nonnegative().nullable().optional(),
   lastEventAt: z.number().int().optional(),
 });
-export type PetStreamPhase = z.infer<typeof PetStreamPhase>;
+export type CompanionStreamPhase = z.infer<typeof CompanionStreamPhase>;
 
 /** Ephemeral live MCP OAuth / Composio authorization completion signal pushed over SSE. */
 export const McpOAuthStreamEvent = z.object({
@@ -404,14 +419,14 @@ export const McpOAuthStreamEvent = z.object({
 });
 export type McpOAuthStreamEvent = z.infer<typeof McpOAuthStreamEvent>;
 
-/** Ephemeral live trace entry streamed over SSE while a Pet turn is running. */
-export const PetTraceStreamEvent = z.object({
-  type: z.literal("pet.trace.entry"),
-  petId: Id,
+/** Ephemeral live trace entry streamed over SSE while a Companion turn is running. */
+export const CompanionTraceStreamEvent = z.object({
+  type: z.literal("companion.trace.entry"),
+  companionId: Id,
   turnId: Id,
-  entry: PetTraceEntry,
+  entry: CompanionTraceEntry,
 });
-export type PetTraceStreamEvent = z.infer<typeof PetTraceStreamEvent>;
+export type CompanionTraceStreamEvent = z.infer<typeof CompanionTraceStreamEvent>;
 
 export const FileEntry = z.object({
   name: z.string(),
@@ -700,7 +715,7 @@ export const Routes = {
   attachmentStreamTicket: (attachmentId: string) =>
     `/api/attachments/${encodeURIComponent(attachmentId)}/stream-ticket`,
   agentGenui: (agentId: string) => `/api/agents/${encodeURIComponent(agentId)}/genui`,
-  petGenui: (petId: string) => `/api/pets/${encodeURIComponent(petId)}/genui`,
+  companionGenui: (companionId: string) => `/api/companions/${encodeURIComponent(companionId)}/genui`,
   genui: (genuiId: string) => `/api/genui/${encodeURIComponent(genuiId)}`,
   genuiAsset: (genuiId: string, assetKey: string) =>
     `/api/genui/${encodeURIComponent(genuiId)}/assets/${encodeURIComponent(assetKey)}`,
@@ -769,6 +784,6 @@ export const Routes = {
   nativeSessions: (workspaceId: string) => `/api/workspaces/${encodeURIComponent(workspaceId)}/native-sessions`, // GET ?executor=
   ...KnowledgeRoutes,
   ...HistoryRoutes,
-  ...PetRoutes,
+  ...CompanionRoutes,
   ...NotificationRoutes,
 } as const;

@@ -24,7 +24,7 @@ import {
 } from "../../workbench/model/composer.ts";
 import { useModelEffortOptions } from "../../workbench/use-model-effort-options.ts";
 
-/** Returns non-archived project workspaces (excluding system home/pet) plus optional non-archived Home fallback. */
+/** Returns non-archived project workspaces (excluding system home/companion) plus optional non-archived Home fallback. */
 export function useKnowledgeWorkspaces(fallbackWorkspaces?: readonly Workspace[]) {
   const liveWorkspaces = useHostTree((s) => s.workspaces);
   const projects = useHostTree((s) => s.projects);

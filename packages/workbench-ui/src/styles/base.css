@@ -682,10 +682,10 @@
   --link: var(--accent-custom);
   --selection: color-mix(in oklab, var(--accent-custom) 14%, var(--surface));
   --surface-user-message: color-mix(in oklab, var(--accent-custom) 11%, var(--surface));
-  --pet-user-theme-bg: color-mix(in oklab, var(--accent-custom) 13%, var(--surface));
-  --pet-user-theme-ink: color-mix(in oklab, var(--accent-custom) 24%, var(--text));
-  --pet-user-theme-border: color-mix(in oklab, var(--accent-custom) 24%, var(--surface));
-  --pet-user-theme-accent: var(--accent-custom);
+  --companion-user-theme-bg: color-mix(in oklab, var(--accent-custom) 13%, var(--surface));
+  --companion-user-theme-ink: color-mix(in oklab, var(--accent-custom) 24%, var(--text));
+  --companion-user-theme-border: color-mix(in oklab, var(--accent-custom) 24%, var(--surface));
+  --companion-user-theme-accent: var(--accent-custom);
 }
 :root[data-theme][data-appearance="dark"][data-accent-custom="true"] {
   --brand-accent: color-mix(in oklab, var(--accent-custom) 66%, #ffffff);
@@ -695,10 +695,10 @@
   --link: color-mix(in oklab, var(--accent-custom) 68%, #ffffff);
   --selection: color-mix(in oklab, var(--accent-custom) 28%, var(--surface));
   --surface-user-message: color-mix(in oklab, var(--accent-custom) 20%, var(--surface));
-  --pet-user-theme-bg: color-mix(in oklab, var(--accent-custom) 22%, var(--surface));
-  --pet-user-theme-ink: color-mix(in oklab, var(--accent-custom) 12%, var(--text));
-  --pet-user-theme-border: color-mix(in oklab, var(--accent-custom) 36%, var(--surface));
-  --pet-user-theme-accent: color-mix(in oklab, var(--accent-custom) 68%, #ffffff);
+  --companion-user-theme-bg: color-mix(in oklab, var(--accent-custom) 22%, var(--surface));
+  --companion-user-theme-ink: color-mix(in oklab, var(--accent-custom) 12%, var(--text));
+  --companion-user-theme-border: color-mix(in oklab, var(--accent-custom) 36%, var(--surface));
+  --companion-user-theme-accent: color-mix(in oklab, var(--accent-custom) 68%, #ffffff);
 }
 :root[data-theme][data-accent-custom="true"]:not([data-accent-mono="true"]) {
   --token-mention: var(--brand-accent);

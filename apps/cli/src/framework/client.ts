@@ -4,11 +4,11 @@ import { readFileSync } from "node:fs";
 import { isAbsolute, join } from "node:path";
 import type { HostClient } from "@ramulus/client/host-client";
 import type {
+  CompanionStreamPhase,
+  CompanionTraceStreamEvent,
   HistoryIndexStreamEvent,
   HostEvent,
   McpOAuthStreamEvent,
-  PetStreamPhase,
-  PetTraceStreamEvent,
   RemoteHostBinding,
   SlashCommandsStreamEvent,
   SoftwareStreamEvent,
@@ -263,8 +263,8 @@ export async function waitUntilHostEvent<T>(
     check: (
       ev:
         | HostEvent
-        | PetStreamPhase
-        | PetTraceStreamEvent
+        | CompanionStreamPhase
+        | CompanionTraceStreamEvent
         | StreamDelta
         | StreamDeltaBatch
         | SoftwareStreamEvent

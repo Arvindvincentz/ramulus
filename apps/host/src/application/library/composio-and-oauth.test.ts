@@ -141,11 +141,11 @@ describe("Curated MCP Market & paginated searchPage", () => {
   });
 });
 
-describe("ComposioService lifecycle, SecretVault encryption, Connect Links, and Pet binding", () => {
-  it("supports API key validation, Vault storage without plaintext, app Connect Link, refresh, Pet binding, and disconnect", async () => {
+describe("ComposioService lifecycle, SecretVault encryption, Connect Links, and Companion binding", () => {
+  it("supports API key validation, Vault storage without plaintext, app Connect Link, refresh, Companion binding, and disconnect", async () => {
     const { host, app, headers, cleanup } = makeIsolatedHost("ramulus-composio-");
     try {
-      const primaryPetId = host.snapshot().primaryPetId!;
+      const primaryCompanionId = host.snapshot().primaryCompanionId!;
       const connectedApps = new Set<string>(["gmail"]);
 
       const mockFetch = (async (input: string | URL, init?: RequestInit) => {
@@ -197,7 +197,8 @@ describe("ComposioService lifecycle, SecretVault encryption, Connect Links, and 
         mcpHealth: host.mcpHealth,
         hostId: host.hostId,
         defaultTargets: () => [{ workspaceId: null, executor: "claude", mode: "enable" }],
-        bindToPet: (entryId, petId, target) => host.pet.market.bindLibraryEntry(entryId, petId, target),
+        bindToCompanion: (entryId, companionId, target) =>
+          host.companion.registry.bindLibraryEntry(entryId, companionId, target),
         fetchImpl: mockFetch,
       });
 
@@ -210,11 +211,11 @@ describe("ComposioService lifecycle, SecretVault encryption, Connect Links, and 
       await expect(svc.connectApiKey({ apiKey: "bad_key" })).rejects.toThrow(/Invalid Composio API key/i);
 
       // 3. Connects with valid API key -> stored in SecretVault (never plaintext in LibraryEntry),
-      //    auto-applies default Workbench targets AND binds to Pet cleanly
+      //    auto-applies default Workbench targets AND binds to Companion cleanly
       const connected = await svc.connectApiKey({
         apiKey: "ak_live_super_secret_12345",
-        petId: primaryPetId,
-        petTarget: "pet_scoped",
+        companionId: primaryCompanionId,
+        companionTarget: "companion_scoped",
       });
       expect(connected.connected).toBe(true);
       expect(connected.mode).toBe("api_key");
@@ -230,7 +231,9 @@ describe("ComposioService lifecycle, SecretVault encryption, Connect Links, and 
         expect(entry.resource.server.headers?.[0]?.credentialId).toBeTruthy();
       }
       expect(
-        host.pet.getPet(primaryPetId)!.libraryBindings.some((b) => b.entryId === entry.id && b.mode === "enable"),
+        host.companion
+          .getCompanion(primaryCompanionId)!
+          .libraryBindings.some((b) => b.entryId === entry.id && b.mode === "enable"),
       ).toBe(true);
 
       // 4. Connect Slack -> generates Connect Link URL
@@ -280,9 +283,9 @@ describe("ComposioService lifecycle, SecretVault encryption, Connect Links, and 
       }).status();
       expect(afterDisconnectRestart.connectedCount).toBe(0);
 
-      // 8. Connecting from Library (no petTarget specified) auto-binds host_shared so all Pets get Composio immediately
+      // 8. Connecting from Library (no companionTarget specified) auto-binds host_shared so all Companions get Composio immediately
       await svc.connectApiKey({ apiKey: "ak_live_super_secret_12345" });
-      const defaults = host.snapshot().petDefaults;
+      const defaults = host.snapshot().companionDefaults;
       expect(defaults?.libraryBindings.some((b) => b.entryId === entry.id && b.mode === "enable")).toBe(true);
     } finally {
       await cleanup();

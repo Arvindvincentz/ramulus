@@ -8,7 +8,7 @@ import {
   isPermissionElevated,
   isPermissionPrefsCustomized,
   markFullAccessConfirmed,
-  presetPetDefaultsPatch,
+  presetCompanionDefaultsPatch,
   rawExecutorKey,
   recordPermissionChoice,
   setExecutorPermissionDefault,
@@ -218,7 +218,7 @@ describe("permission preferences and scoped memory", () => {
     expect(full.autoDispatchPeers).toBe(true);
     expect(full.surfaceDefaults).toEqual({ plans: "full" });
     expect(full.byWorkspace).toEqual({});
-    expect(presetPetDefaultsPatch("unrestricted")).toEqual({
+    expect(presetCompanionDefaultsPatch("unrestricted")).toEqual({
       permissionMode: "full",
       defaultWorkspacePolicy: "all_workspaces",
     });

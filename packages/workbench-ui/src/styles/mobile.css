@@ -429,7 +429,7 @@
   }
 }
 
-/* Floating detail header (Conversation / New Agent / Pet): match the glass controls on both sides. */
+/* Floating detail header (Conversation / New Agent / Companion): match the glass controls on both sides. */
 .mob-top[data-mode="detail"][data-floating="true"] .mob-title-btn {
   padding: 3px 12px;
   background: var(--mob-glass-bg);
@@ -462,7 +462,7 @@
   isolation: isolate;
 }
 
-/* Top clearance for scrollable Conversation, New Agent & Pet views gliding beneath floating .mob-top. */
+/* Top clearance for scrollable Conversation, New Agent & Companion views gliding beneath floating .mob-top. */
 .app[data-tier="mobile"][data-mob-top-floating="true"] :is(.conv, .mob-create-stage) .scroll-stage::before {
   display: none;
 }
@@ -515,17 +515,17 @@
 .app[data-tier="mobile"][data-mob-top-floating="true"] .newwrap {
   padding-top: calc(var(--mob-top-h) + var(--sat-eff) + 12px);
 }
-.app[data-tier="mobile"][data-mob-top-floating="true"] .pet-stream-scroll {
+.app[data-tier="mobile"][data-mob-top-floating="true"] .companion-stream-scroll {
   padding-top: calc(var(--mob-top-h) + var(--sat-eff) + 14px);
   scroll-padding-top: calc(var(--mob-top-h) + var(--sat-eff) + 10px);
 }
-.app[data-tier="mobile"][data-mob-top-floating="true"] .pet-coming-soon {
-  padding-top: calc(var(--mob-top-h) + var(--sat-eff) + 12px);
-}
-.app[data-tier="mobile"][data-mob-top-floating="true"] .pet-matter-banner {
+.app[data-tier="mobile"][data-mob-top-floating="true"] .companion-matter-banner {
   margin-top: calc(var(--mob-top-h) + var(--sat-eff) + 2px);
 }
-.app[data-tier="mobile"][data-mob-top-floating="true"] .pet-matter-banner + .pet-stream-wrap .pet-stream-scroll {
+.app[data-tier="mobile"][data-mob-top-floating="true"]
+  .companion-matter-banner
+  + .companion-stream-wrap
+  .companion-stream-scroll {
   padding-top: 14px;
 }
 
@@ -537,7 +537,7 @@
   :is(.mob-scope-pill, .mob-ibtn.glass, .mob-gcluster, .mob-title-btn, .mob-title-static, .mob-hub-title),
 :root[data-tier="mobile"][data-overlay-open="true"] .mob-bnav,
 :root[data-tier="mobile"][data-kb-animating="true"]
-  :is(.mob-bnav, .jump, .conv-findbar, .conv-history-pill, .pet-stream-jump-pill),
+  :is(.mob-bnav, .jump, .conv-findbar, .conv-history-pill, .companion-stream-jump-pill),
 .app[data-tier="mobile"]:is([data-settings="on"], [data-right-sheet="on"], [data-palette="on"], [data-onboarding="on"])
   .mob-top
   :is(.mob-scope-pill, .mob-ibtn.glass, .mob-gcluster, .mob-title-btn, .mob-title-static, .mob-hub-title),
@@ -3500,7 +3500,7 @@
   background: var(--status-accepted);
 }
 
-.mob-btab-dot[data-tone="pet"] {
+.mob-btab-dot[data-tone="companion"] {
   background: var(--brand-accent);
 }
 
@@ -3634,7 +3634,7 @@
 /* Give the Mobile Inspector body a bounded flex height matching the visible on-screen
    portion of the sheet (subtracting --rsheet-hidden-y in half detent) so each tab owns
    one dedicated vertical scroll container (.ftree, .ctree, .sess-panel, .struct-scroll,
-   .pet-activity, or .mob-insp-body for Spec/Plans) instead of nesting scrollers inside
+   .companion-activity, or .mob-insp-body for Spec/Plans) instead of nesting scrollers inside
    .rsheet-body. */
 .mob-insp-sheet > .rsheet-body {
   display: flex;
@@ -4440,11 +4440,11 @@
   .cm-content {
     font-size: max(var(--text-editor), var(--ios-input-min));
   }
-  :is(.sb-filter, .mv-search, .set-search, .fsearch, .pet-search-pill, .mkt-search-pill) input,
+  :is(.sb-filter, .mv-search, .set-search, .fsearch, .companion-search-pill, .mkt-search-pill) input,
   :is(.qdock-other-input, .qdock-field-input) {
     font-size: max(var(--text-nav), var(--ios-input-min));
   }
-  :is(.sb-filter, .mv-search, .set-search, .fsearch, .pet-search-pill, .mkt-search-pill) input::placeholder,
+  :is(.sb-filter, .mv-search, .set-search, .fsearch, .companion-search-pill, .mkt-search-pill) input::placeholder,
   :is(.qdock-other-input, .qdock-field-input)::placeholder {
     font-size: var(--text-nav);
   }

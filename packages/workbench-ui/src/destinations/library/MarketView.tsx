@@ -1757,7 +1757,7 @@ export function MarketView({
   // Installed agent targets (pre-select installed agents for true 1-click install!)
   const targetExecutors = useTargetExecutors(false, nativeStatus?.full);
   const [selectedTargets, setSelectedTargets] = useState<Set<ExecutorId>>(() => new Set());
-  const [syncToPets, setSyncToPets] = useState(true);
+  const [syncToCompanions, setSyncToCompanions] = useState(true);
   const seededTargetsRef = useRef(false);
   useEffect(() => {
     if (seededTargetsRef.current || targetExecutors.length === 0) return;
@@ -1765,10 +1765,10 @@ export function MarketView({
     setSelectedTargets(new Set(targetExecutors));
   }, [targetExecutors]);
 
-  const bindInstalledToPets = useCallback(
+  const bindInstalledToCompanions = useCallback(
     async (entryIds: readonly string[]) => {
-      if (!syncToPets || entryIds.length === 0) return;
-      const existing = host.getState().petDefaults?.libraryBindings ?? [];
+      if (!syncToCompanions || entryIds.length === 0) return;
+      const existing = host.getState().companionDefaults?.libraryBindings ?? [];
       const next = [...existing];
       let changed = false;
       for (const entryId of entryIds) {
@@ -1785,9 +1785,9 @@ export function MarketView({
         }
       }
       if (!changed) return;
-      await api.host.command("pet.defaults.update", { patch: { libraryBindings: next } }).catch(() => undefined);
+      await api.host.command("companion.defaults.update", { patch: { libraryBindings: next } }).catch(() => undefined);
     },
-    [api.host, host, syncToPets],
+    [api.host, host, syncToCompanions],
   );
 
   const [query, setQuery] = useState("");
@@ -2017,7 +2017,7 @@ export function MarketView({
         ...(targets ? { targets } : {}),
       });
       if (res.installed.length > 0) {
-        void bindInstalledToPets(res.installed.map((i) => i.entryId));
+        void bindInstalledToCompanions(res.installed.map((i) => i.entryId));
         api.overlays.toast(t("library.market.installedToast", { name: res.installed.map((i) => i.name).join(", ") }), {
           kind: "ok",
         });
@@ -2059,7 +2059,7 @@ export function MarketView({
         const found = host
           .getState()
           .library.find((e) => e.resource.kind === "mcp" && e.resource.name.toLowerCase() === item.name.toLowerCase());
-        if (found?.id) void bindInstalledToPets([found.id]);
+        if (found?.id) void bindInstalledToCompanions([found.id]);
         if (!opts?.silent) {
           api.overlays.toast(t("library.market.installedToast", { name: item.title || item.name }), { kind: "ok" });
           onAfterInstall();
@@ -2124,7 +2124,7 @@ export function MarketView({
         ...(targets ? { targets } : {}),
       });
       if (res.installed.length > 0) {
-        void bindInstalledToPets(res.installed.map((i) => i.entryId));
+        void bindInstalledToCompanions(res.installed.map((i) => i.entryId));
       }
       api.overlays.toast(t("library.market.installedCount", { count: res.installed.length }), { kind: "ok" });
       setProbeResult(null);
@@ -2354,13 +2354,13 @@ export function MarketView({
           {kind !== "plugins" ? (
             <button
               type="button"
-              className={`library-chip lib-mkt-chip${syncToPets ? " is-on" : ""}`}
-              aria-pressed={syncToPets}
-              aria-label={t("pet.market.targetAllPets")}
-              title={t("pet.market.targetAllPets")}
-              onClick={() => setSyncToPets((v) => !v)}
+              className={`library-chip lib-mkt-chip${syncToCompanions ? " is-on" : ""}`}
+              aria-pressed={syncToCompanions}
+              aria-label={t("companion.scope.targetAllCompanions")}
+              title={t("companion.scope.targetAllCompanions")}
+              onClick={() => setSyncToCompanions((v) => !v)}
             >
-              <Icon name="pet" cls="xs" />
+              <Icon name="companion" cls="xs" />
             </button>
           ) : null}
         </div>

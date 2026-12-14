@@ -1004,7 +1004,7 @@ export function LibraryTopChrome({
                 ? "globe"
                 : activeWs?.role === "home"
                   ? "home"
-                  : activeWs?.role === "pet"
+                  : activeWs?.role === "companion"
                     ? "mark"
                     : "work";
               return (
@@ -1030,7 +1030,7 @@ export function LibraryTopChrome({
                       items.push({
                         label: w.name,
                         ...(projectName ? { sub: projectName } : {}),
-                        icon: (w.role === "home" ? "home" : w.role === "pet" ? "mark" : "work") as IconName,
+                        icon: (w.role === "home" ? "home" : w.role === "companion" ? "mark" : "work") as IconName,
                         checked: !showingGlobal && w.id === activeWs?.id,
                         run: () => scope.setScope(w.id),
                       });

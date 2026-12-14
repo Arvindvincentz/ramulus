@@ -366,8 +366,8 @@ export function Appearance() {
     markSaved("rail");
   };
 
-  const toggleRailPet = () => {
-    set({ rail: { ...prefs.rail, showPet: !prefs.rail.showPet } });
+  const toggleRailCompanion = () => {
+    set({ rail: { ...prefs.rail, showCompanion: !prefs.rail.showCompanion } });
     markSaved("rail");
   };
 
@@ -894,26 +894,26 @@ export function Appearance() {
               summary={t("set.rail.customizeItems")}
               trailing={
                 <span className="tag num">
-                  {prefs.rail.order.length - prefs.rail.hidden.length + (prefs.rail.showPet ? 1 : 0)}
+                  {prefs.rail.order.length - prefs.rail.hidden.length + (prefs.rail.showCompanion ? 1 : 0)}
                 </span>
               }
             >
-              <div className={`set-row rail-cfg-row${!prefs.rail.showPet ? " is-hidden" : ""}`}>
+              <div className={`set-row rail-cfg-row${!prefs.rail.showCompanion ? " is-hidden" : ""}`}>
                 <span className="rail-cfg-ic">
-                  <Icon name="pet" cls="sm" />
+                  <Icon name="companion" cls="sm" />
                 </span>
                 <div className="rt">
-                  <b>{t("set.rail.showPet")}</b>
-                  <span className="set-sub">{t("set.rail.showPetSub")}</span>
+                  <b>{t("set.rail.showCompanion")}</b>
+                  <span className="set-sub">{t("set.rail.showCompanionSub")}</span>
                 </div>
                 <div className="ctl rail-cfg-ctl">
                   <button
                     type="button"
                     className="switch"
                     role="switch"
-                    aria-checked={prefs.rail.showPet}
-                    aria-label={`${t("set.rail.showPet")} ${prefs.rail.showPet ? t("set.rail.visible") : t("set.rail.hidden")}`}
-                    onClick={toggleRailPet}
+                    aria-checked={prefs.rail.showCompanion}
+                    aria-label={`${t("set.rail.showCompanion")} ${prefs.rail.showCompanion ? t("set.rail.visible") : t("set.rail.hidden")}`}
+                    onClick={toggleRailCompanion}
                   />
                 </div>
               </div>

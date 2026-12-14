@@ -16,20 +16,37 @@ import {
   type Command,
   type CommandInput,
   type CommandType,
+  type CompanionArtifact,
+  type CompanionDelegation,
+  type CompanionInstanceConfig,
+  type CompanionMatter,
+  type CompanionMemoryOverview,
+  type CompanionMemoryRun,
+  type CompanionNotificationDelivery,
+  type CompanionPendingPermission,
+  type CompanionPublicMessage,
+  type CompanionStreamPhase,
+  type CompanionSummary,
+  type CompanionTraceEntry,
+  type CompanionTriggerRule,
+  type CompanionTriggerRun,
+  type CompanionTurn,
+  type CompanionWorkerSession,
   type CompositeProject,
   type ComputerSession,
   type ComputerSettings,
   type CrossAgentQuestion,
+  companionMessagePreview,
   DEFAULT_COMPUTER_SETTINGS,
   DEFAULT_LIBRARY_SETTINGS,
   type ExecutorBinding,
   type ExecutorInfo,
   type Host,
   type HostCapacitySnapshot,
+  type HostCompanionDefaults,
   type HostCredential,
   type HostEvent,
   type HostPermissionSettings,
-  type HostPetDefaults,
   type Item,
   isAllBuiltinSkillsEnabled,
   type KnowledgeSource,
@@ -40,27 +57,10 @@ import {
   type NotificationRecord,
   normalizeBuiltinSkillsPolicy,
   type PeerHostSummary,
-  type PetArtifact,
-  type PetCompactionProposal,
-  type PetDelegation,
-  type PetInstanceConfig,
-  type PetMatter,
-  type PetMemoryEntry,
-  type PetNotificationDelivery,
-  type PetPendingPermission,
-  type PetPublicMessage,
-  type PetStreamPhase,
-  type PetSummary,
-  type PetTraceEntry,
-  type PetTriggerRule,
-  type PetTriggerRun,
-  type PetTurn,
-  type PetWorkerSession,
   type Project,
   type ProtocolDecodeAction,
   type ProtocolDecodeIssue,
   type ProtocolDecodeScope,
-  petMessagePreview,
   preserveHydratedExecutorModels,
   projectAgentPendingPreview,
   projectAgentReports,
@@ -96,12 +96,14 @@ import {
 } from "./host-client.ts";
 import type { HostDirectory, HostSourceSummary } from "./host-directory.ts";
 import {
+  type CachedCompanionHotMemoryRecord,
+  type CachedCompanionMessagesRecord,
   type CachedConversationRecord,
-  type CachedPetHotMemoryRecord,
-  type CachedPetMessagesRecord,
   type CachedTreeRecord,
   type CacheScope,
   type ClientCacheStorage,
+  type CompanionLocalDraft,
+  type CompanionOutboxItem,
   cacheScopeKey,
   createClientCacheStorage,
   detectStreamProfile,
@@ -109,9 +111,7 @@ import {
   inferDirectRouteKind,
   isLoopbackUrl,
   MediaFetchScheduler,
-  type PetLocalDraft,
-  type PetOutboxItem,
-  reconcilePetOutboxItem,
+  reconcileCompanionOutboxItem,
 } from "./local-cache.ts";
 import { isTransientHostReadError } from "./remote-host.ts";
 import { createResourceCache, type ResourceCache, type ResourceInvalidationOptions } from "./resource-cache.ts";
@@ -165,9 +165,9 @@ export function retainConversationLayout(next: ConversationState, previous: Conv
   return next;
 }
 
-export interface PetConversationState {
+export interface CompanionConversationState {
   status: "loading" | "ready" | "error";
-  messages: PetPublicMessage[];
+  messages: CompanionPublicMessage[];
   hasMore: boolean;
   hasNewer: boolean;
   oldestSeq: number | null;
@@ -219,30 +219,30 @@ export interface HostState {
   autoResumeSettingsByHost?: Readonly<Record<string, AutoResumeSettings | undefined>>;
   schedules: Schedule[];
   runs: WorkRun[];
-  petDefaults: HostPetDefaults | null;
-  pets: readonly PetSummary[];
-  primaryPetId: string | null;
-  petsByHost?: Readonly<Record<string, readonly PetSummary[]>>;
-  allPets?: readonly PetSummary[];
-  primaryPet?: PetSummary | null;
+  companionDefaults: HostCompanionDefaults | null;
+  companions: readonly CompanionSummary[];
+  primaryCompanionId: string | null;
+  companionsByHost?: Readonly<Record<string, readonly CompanionSummary[]>>;
+  allCompanions?: readonly CompanionSummary[];
+  primaryCompanion?: CompanionSummary | null;
   capacityByHost?: Readonly<Record<string, HostCapacitySnapshot | null>>;
-  petConfigs?: Readonly<Record<string, PetInstanceConfig>>;
-  petConversations?: Readonly<Record<string, PetConversationState>>;
-  petPhases?: Readonly<Record<string, PetStreamPhase>>;
-  petTurns?: Readonly<Record<string, readonly PetTurn[]>>;
-  petPermissions?: Readonly<Record<string, readonly PetPendingPermission[]>>;
-  petArtifacts?: Readonly<Record<string, readonly PetArtifact[]>>;
-  petLiveTraces?: Readonly<Record<string, readonly PetTraceEntry[]>>;
-  petWorkers?: Readonly<Record<string, readonly PetWorkerSession[]>>;
-  petDelegations?: Readonly<Record<string, readonly PetDelegation[]>>;
-  petMatters?: Readonly<Record<string, readonly PetMatter[]>>;
-  petTriggers?: Readonly<Record<string, readonly PetTriggerRule[]>>;
-  petTriggerRuns?: Readonly<Record<string, readonly PetTriggerRun[]>>;
-  petCompactions?: Readonly<Record<string, readonly PetCompactionProposal[]>>;
-  petNotifications?: Readonly<Record<string, readonly PetNotificationDelivery[]>>;
-  petOutbox?: Readonly<Record<string, readonly PetOutboxItem[]>>;
-  petDrafts?: Readonly<Record<string, PetLocalDraft>>;
-  petHotMemory?: Readonly<Record<string, CachedPetHotMemoryRecord>>;
+  companionConfigs?: Readonly<Record<string, CompanionInstanceConfig>>;
+  companionConversations?: Readonly<Record<string, CompanionConversationState>>;
+  companionPhases?: Readonly<Record<string, CompanionStreamPhase>>;
+  companionTurns?: Readonly<Record<string, readonly CompanionTurn[]>>;
+  companionPermissions?: Readonly<Record<string, readonly CompanionPendingPermission[]>>;
+  companionArtifacts?: Readonly<Record<string, readonly CompanionArtifact[]>>;
+  companionLiveTraces?: Readonly<Record<string, readonly CompanionTraceEntry[]>>;
+  companionWorkers?: Readonly<Record<string, readonly CompanionWorkerSession[]>>;
+  companionDelegations?: Readonly<Record<string, readonly CompanionDelegation[]>>;
+  companionMatters?: Readonly<Record<string, readonly CompanionMatter[]>>;
+  companionTriggers?: Readonly<Record<string, readonly CompanionTriggerRule[]>>;
+  companionTriggerRuns?: Readonly<Record<string, readonly CompanionTriggerRun[]>>;
+  companionMemoryRuns?: Readonly<Record<string, readonly CompanionMemoryRun[]>>;
+  companionNotifications?: Readonly<Record<string, readonly CompanionNotificationDelivery[]>>;
+  companionOutbox?: Readonly<Record<string, readonly CompanionOutboxItem[]>>;
+  companionDrafts?: Readonly<Record<string, CompanionLocalDraft>>;
+  companionHotMemory?: Readonly<Record<string, CachedCompanionHotMemoryRecord>>;
   silentReconnectGrace?: boolean;
   disconnectNoticeVisible?: boolean;
   assignments?: Assignment[];
@@ -274,30 +274,30 @@ export interface HostState {
   changesByWorkspace: Readonly<Partial<Record<string, ChangesState>>>;
 }
 
-export const PET_DETAIL_KEYS = [
-  "petConversations",
-  "petPhases",
-  "petOutbox",
-  "petDrafts",
-  "petTurns",
-  "petPermissions",
-  "petArtifacts",
-  "petLiveTraces",
-  "petWorkers",
-  "petDelegations",
-  "petMatters",
-  "petTriggers",
-  "petTriggerRuns",
-  "petCompactions",
-  "petConfigs",
-  "petHotMemory",
-  "petNotifications",
+export const COMPANION_DETAIL_KEYS = [
+  "companionConversations",
+  "companionPhases",
+  "companionOutbox",
+  "companionDrafts",
+  "companionTurns",
+  "companionPermissions",
+  "companionArtifacts",
+  "companionLiveTraces",
+  "companionWorkers",
+  "companionDelegations",
+  "companionMatters",
+  "companionTriggers",
+  "companionTriggerRuns",
+  "companionMemoryRuns",
+  "companionConfigs",
+  "companionHotMemory",
+  "companionNotifications",
 ] as const satisfies readonly (keyof HostState)[];
 
 export interface StoreChange {
   treeChanged: boolean;
   convIds?: readonly string[];
-  petIds?: readonly string[];
+  companionIds?: readonly string[];
 }
 
 export interface HostStore {
@@ -328,43 +328,46 @@ export interface HostStore {
   /** Subscribe only to one Agent's conversation updates (zero cross-pane re-renders during streaming). */
   subscribeConversation?(agentId: string, listener: () => void): () => void;
   getConversation?(agentId: string): ConversationState | undefined;
-  /** Subscribe only to one Pet's stream, phase, outbox, and draft updates. */
-  subscribePet?(petId: string, listener: () => void, observeMessages?: boolean): () => void;
-  revalidateObservedPetMessages?(): void;
-  getPetConversation?(petId: string): PetConversationState | undefined;
-  setPetScrollAnchor?(petId: string, seq: number | null): void;
-  getPetScrollAnchor?(petId: string): number | null;
-  loadPetMessages?(
-    petId: string,
+  /** Subscribe only to one Companion's stream, phase, outbox, and draft updates. */
+  subscribeCompanion?(companionId: string, listener: () => void, observeMessages?: boolean): () => void;
+  revalidateObservedCompanionMessages?(): void;
+  getCompanionConversation?(companionId: string): CompanionConversationState | undefined;
+  setCompanionScrollAnchor?(companionId: string, seq: number | null): void;
+  getCompanionScrollAnchor?(companionId: string): number | null;
+  loadCompanionMessages?(
+    companionId: string,
     options?: { silent?: boolean; forceTail?: boolean; matterId?: string | null; limit?: number },
   ): Promise<void>;
-  loadOlderPetMessages?(petId: string, limit?: number): Promise<void>;
-  loadNewerPetMessages?(petId: string, limit?: number): Promise<void>;
-  loadPetConfig?(petId: string): Promise<PetInstanceConfig | null>;
-  loadPetMatters?(petId: string): Promise<PetMatter[]>;
-  loadPetHotMemory?(petId: string): Promise<PetMemoryEntry[]>;
-  loadPetDelegations?(petId: string): Promise<PetDelegation[]>;
-  loadPetWorkers?(petId: string): Promise<PetWorkerSession[]>;
-  loadPetTurns?(petId: string, limit?: number): Promise<PetTurn[]>;
-  loadPetArtifacts?(petId: string): Promise<PetArtifact[]>;
-  loadPetPermissions?(petId: string): Promise<PetPendingPermission[]>;
-  loadPetTriggers?(petId: string): Promise<PetTriggerRule[]>;
-  loadPetTriggerRuns?(petId: string, options?: { triggerId?: string; limit?: number }): Promise<PetTriggerRun[]>;
-  loadPetCompactions?(petId: string): Promise<PetCompactionProposal[]>;
-  loadPetNotificationDeliveries?(petId: string, limit?: number): Promise<PetNotificationDelivery[]>;
-  sendPetOutbox?(
-    petId: string,
-    input: Omit<CommandInput<"pet.send">, "petId">,
+  loadOlderCompanionMessages?(companionId: string, limit?: number): Promise<void>;
+  loadNewerCompanionMessages?(companionId: string, limit?: number): Promise<void>;
+  loadCompanionConfig?(companionId: string): Promise<CompanionInstanceConfig | null>;
+  loadCompanionMatters?(companionId: string): Promise<CompanionMatter[]>;
+  loadCompanionHotMemory?(companionId: string): Promise<CompanionMemoryOverview | null>;
+  loadCompanionDelegations?(companionId: string): Promise<CompanionDelegation[]>;
+  loadCompanionWorkers?(companionId: string): Promise<CompanionWorkerSession[]>;
+  loadCompanionTurns?(companionId: string, limit?: number): Promise<CompanionTurn[]>;
+  loadCompanionArtifacts?(companionId: string): Promise<CompanionArtifact[]>;
+  loadCompanionPermissions?(companionId: string): Promise<CompanionPendingPermission[]>;
+  loadCompanionTriggers?(companionId: string): Promise<CompanionTriggerRule[]>;
+  loadCompanionTriggerRuns?(
+    companionId: string,
+    options?: { triggerId?: string; limit?: number },
+  ): Promise<CompanionTriggerRun[]>;
+  loadCompanionMemoryRuns?(companionId: string): Promise<CompanionMemoryRun[]>;
+  loadCompanionNotificationDeliveries?(companionId: string, limit?: number): Promise<CompanionNotificationDelivery[]>;
+  sendCompanionOutbox?(
+    companionId: string,
+    input: Omit<CommandInput<"companion.send">, "companionId">,
     commandId?: string,
-  ): Promise<PetOutboxItem>;
-  reconcilePetOutbox?(petId: string, commandId?: string): Promise<PetOutboxItem[]>;
-  retryPetOutboxItem?(petId: string, commandId: string): Promise<PetOutboxItem>;
-  dismissPetOutboxItem?(petId: string, commandId: string): Promise<void>;
-  savePetDraft?(
-    petId: string,
-    draft: Omit<PetLocalDraft, "petId" | "updatedAt"> & { updatedAt?: number },
-  ): Promise<PetLocalDraft>;
-  clearPetDraft?(petId: string): Promise<void>;
+  ): Promise<CompanionOutboxItem>;
+  reconcileCompanionOutbox?(companionId: string, commandId?: string): Promise<CompanionOutboxItem[]>;
+  retryCompanionOutboxItem?(companionId: string, commandId: string): Promise<CompanionOutboxItem>;
+  dismissCompanionOutboxItem?(companionId: string, commandId: string): Promise<void>;
+  saveCompanionDraft?(
+    companionId: string,
+    draft: Omit<CompanionLocalDraft, "companionId" | "updatedAt"> & { updatedAt?: number },
+  ): Promise<CompanionLocalDraft>;
+  clearCompanionDraft?(companionId: string): Promise<void>;
   /** Notify Host SSE focus filter of currently visible agent IDs to suppress unfocused delta traffic. */
   setObservedAgents?(agentIds: readonly string[] | null): void;
   /** Loads the snapshot and keeps observing until stop(). */
@@ -429,7 +432,7 @@ export interface HostStore {
 }
 
 export interface HostStoreOptions {
-  isPetObserved?: (petId: string) => boolean;
+  isCompanionObserved?: (companionId: string) => boolean;
   reconnectDelayMs?: number;
   cachedTree?: CachedHostTree["tree"];
   /** Explicit IDB tree cache key, or `null` to disable IDB tree persistence for this store. */
@@ -505,23 +508,23 @@ const initial: HostState = {
   userPreferences: null,
   schedules: [],
   runs: [],
-  petDefaults: null,
-  pets: [],
-  primaryPetId: null,
-  petConfigs: {},
-  petConversations: {},
-  petPhases: {},
-  petTurns: {},
-  petWorkers: {},
-  petDelegations: {},
-  petMatters: {},
-  petTriggers: {},
-  petTriggerRuns: {},
-  petCompactions: {},
-  petNotifications: {},
-  petOutbox: {},
-  petDrafts: {},
-  petHotMemory: {},
+  companionDefaults: null,
+  companions: [],
+  primaryCompanionId: null,
+  companionConfigs: {},
+  companionConversations: {},
+  companionPhases: {},
+  companionTurns: {},
+  companionWorkers: {},
+  companionDelegations: {},
+  companionMatters: {},
+  companionTriggers: {},
+  companionTriggerRuns: {},
+  companionMemoryRuns: {},
+  companionNotifications: {},
+  companionOutbox: {},
+  companionDrafts: {},
+  companionHotMemory: {},
   silentReconnectGrace: false,
   disconnectNoticeVisible: false,
   assignments: [],
@@ -755,18 +758,18 @@ function omitKey<T>(record: Readonly<Record<string, T>> | undefined, key: string
   return next;
 }
 
-function petOutboxReceiptMessageId(item: PetOutboxItem): string | null {
+function companionOutboxReceiptMessageId(item: CompanionOutboxItem): string | null {
   const raw = item.receipt?.result?.messageId;
   return typeof raw === "string" && raw.length > 0 ? raw : null;
 }
 
-function isPetOutboxSettledByMessage(item: PetOutboxItem, msg: PetPublicMessage): boolean {
-  if (item.petId !== msg.petId) return false;
+function isCompanionOutboxSettledByMessage(item: CompanionOutboxItem, msg: CompanionPublicMessage): boolean {
+  if (item.companionId !== msg.companionId) return false;
   if (msg.clientCommandId && msg.clientCommandId === item.commandId) return true;
-  const receiptMsgId = petOutboxReceiptMessageId(item);
+  const receiptMsgId = companionOutboxReceiptMessageId(item);
   if (receiptMsgId && receiptMsgId === msg.messageId) return true;
   if (
-    item.commandType === "pet.choice.answer" &&
+    item.commandType === "companion.choice.answer" &&
     item.status === "accepted" &&
     item.payload.messageId === msg.messageId &&
     msg.choices.some((c) => c.chosen)
@@ -776,17 +779,17 @@ function isPetOutboxSettledByMessage(item: PetOutboxItem, msg: PetPublicMessage)
   return false;
 }
 
-function prunePetOutboxForMessages(
-  outbox: readonly PetOutboxItem[] | undefined,
-  messages: readonly PetPublicMessage[],
-): { kept: readonly PetOutboxItem[]; prunedIds: string[] } {
+function pruneCompanionOutboxForMessages(
+  outbox: readonly CompanionOutboxItem[] | undefined,
+  messages: readonly CompanionPublicMessage[],
+): { kept: readonly CompanionOutboxItem[]; prunedIds: string[] } {
   if (!outbox || outbox.length === 0 || messages.length === 0) {
     return { kept: outbox ?? [], prunedIds: [] };
   }
-  const kept: PetOutboxItem[] = [];
+  const kept: CompanionOutboxItem[] = [];
   const prunedIds: string[] = [];
   for (const item of outbox) {
-    if (messages.some((m) => isPetOutboxSettledByMessage(item, m))) {
+    if (messages.some((m) => isCompanionOutboxSettledByMessage(item, m))) {
       prunedIds.push(item.commandId);
     } else {
       kept.push(item);
@@ -795,10 +798,10 @@ function prunePetOutboxForMessages(
   return { kept, prunedIds };
 }
 
-function upsertSortedPetMessages(
-  existing: readonly PetPublicMessage[],
-  incoming: readonly PetPublicMessage[],
-): PetPublicMessage[] {
+function upsertSortedCompanionMessages(
+  existing: readonly CompanionPublicMessage[],
+  incoming: readonly CompanionPublicMessage[],
+): CompanionPublicMessage[] {
   if (incoming.length === 0) return existing.slice();
   if (incoming.length === 1) {
     const [msg] = incoming;
@@ -814,18 +817,21 @@ function upsertSortedPetMessages(
       }
     }
   }
-  const byId = new Map<string, PetPublicMessage>();
+  const byId = new Map<string, CompanionPublicMessage>();
   for (const m of existing) byId.set(m.messageId, m);
   for (const m of incoming) byId.set(m.messageId, m);
   return [...byId.values()].sort((a, b) => a.seq - b.seq);
 }
 
-type PetMessageEvent = Extract<HostEvent, { type: "pet.message.upserted" | "pet.message.removed" }>;
+type CompanionMessageEvent = Extract<HostEvent, { type: "companion.message.upserted" | "companion.message.removed" }>;
 
-function projectPetMessage(current: PetConversationState, event: PetMessageEvent): PetConversationState {
+function projectCompanionMessage(
+  current: CompanionConversationState,
+  event: CompanionMessageEvent,
+): CompanionConversationState {
   if (current.status !== "ready" || (current.seq !== undefined && event.seq <= current.seq)) return current;
-  let messages: PetPublicMessage[];
-  if (event.type === "pet.message.removed") {
+  let messages: CompanionPublicMessage[];
+  if (event.type === "companion.message.removed") {
     messages = current.messages.filter((m) => m.messageId !== event.messageId);
     if (messages.length === current.messages.length) return current;
   } else {
@@ -838,7 +844,7 @@ function projectPetMessage(current: PetConversationState, event: PetMessageEvent
     ) {
       return { ...current, seq: event.seq };
     }
-    messages = upsertSortedPetMessages(current.messages, [msg]);
+    messages = upsertSortedCompanionMessages(current.messages, [msg]);
   }
   return {
     ...current,
@@ -1079,160 +1085,166 @@ export function applyEvent(state: HostState, e: HostEvent): HostState {
       };
     case "run.upserted":
       return { ...s, runs: upsert(s.runs, e.run, (run) => run.id === e.run.id) };
-    case "pet.defaults.updated":
-      return { ...s, petDefaults: e.defaults };
-    case "pet.upserted": {
-      const nextPets = upsert(s.pets, e.pet, (p) => p.petId === e.pet.petId);
-      const pets = e.pet.isPrimary
-        ? nextPets.map((p) => (p.petId === e.pet.petId ? p : { ...p, isPrimary: false }))
-        : nextPets;
-      const primaryPetId = e.pet.isPrimary
-        ? e.pet.petId
-        : s.primaryPetId === e.pet.petId
-          ? (pets.find((p) => p.isPrimary && p.status !== "archived")?.petId ?? null)
-          : s.primaryPetId;
-      const petConfigs = e.config ? { ...(s.petConfigs ?? {}), [e.pet.petId]: e.config } : s.petConfigs;
+    case "companion.defaults.updated":
+      return { ...s, companionDefaults: e.defaults };
+    case "companion.upserted": {
+      const nextCompanions = upsert(s.companions, e.companion, (p) => p.companionId === e.companion.companionId);
+      const companions = e.companion.isPrimary
+        ? nextCompanions.map((p) => (p.companionId === e.companion.companionId ? p : { ...p, isPrimary: false }))
+        : nextCompanions;
+      const primaryCompanionId = e.companion.isPrimary
+        ? e.companion.companionId
+        : s.primaryCompanionId === e.companion.companionId
+          ? (companions.find((p) => p.isPrimary && p.status !== "archived")?.companionId ?? null)
+          : s.primaryCompanionId;
+      const companionConfigs = e.config
+        ? { ...(s.companionConfigs ?? {}), [e.companion.companionId]: e.config }
+        : s.companionConfigs;
       return {
         ...s,
-        pets,
-        primaryPetId,
-        ...(petConfigs !== undefined ? { petConfigs } : {}),
+        companions,
+        primaryCompanionId,
+        ...(companionConfigs !== undefined ? { companionConfigs } : {}),
       };
     }
-    case "pet.removed": {
-      const pets = s.pets.filter((p) => p.petId !== e.petId);
-      const primaryPetId =
-        s.primaryPetId === e.petId
-          ? (pets.find((p) => p.isPrimary && p.status !== "archived")?.petId ?? null)
-          : s.primaryPetId;
-      const nextDelegations: Record<string, readonly PetDelegation[]> = {};
-      if (s.petDelegations) {
-        for (const [pid, list] of Object.entries(s.petDelegations)) {
-          if (pid === e.petId) continue;
-          nextDelegations[pid] = list.filter((d) => d.fromPet.petId !== e.petId && d.toPet.petId !== e.petId);
+    case "companion.removed": {
+      const companions = s.companions.filter((p) => p.companionId !== e.companionId);
+      const primaryCompanionId =
+        s.primaryCompanionId === e.companionId
+          ? (companions.find((p) => p.isPrimary && p.status !== "archived")?.companionId ?? null)
+          : s.primaryCompanionId;
+      const nextDelegations: Record<string, readonly CompanionDelegation[]> = {};
+      if (s.companionDelegations) {
+        for (const [pid, list] of Object.entries(s.companionDelegations)) {
+          if (pid === e.companionId) continue;
+          nextDelegations[pid] = list.filter(
+            (d) => d.fromCompanion.companionId !== e.companionId && d.toCompanion.companionId !== e.companionId,
+          );
         }
       }
       return {
         ...s,
-        pets,
-        primaryPetId,
-        petConfigs: omitKey(s.petConfigs, e.petId),
-        petConversations: omitKey(s.petConversations, e.petId),
-        petPhases: omitKey(s.petPhases, e.petId),
-        petTurns: omitKey(s.petTurns, e.petId),
-        petPermissions: omitKey(s.petPermissions, e.petId),
-        petArtifacts: omitKey(s.petArtifacts, e.petId),
-        petWorkers: omitKey(s.petWorkers, e.petId),
-        petDelegations: nextDelegations,
-        petMatters: omitKey(s.petMatters, e.petId),
-        petTriggers: omitKey(s.petTriggers, e.petId),
-        petTriggerRuns: omitKey(s.petTriggerRuns, e.petId),
-        petCompactions: omitKey(s.petCompactions, e.petId),
-        petNotifications: omitKey(s.petNotifications, e.petId),
-        petOutbox: omitKey(s.petOutbox, e.petId),
-        petDrafts: omitKey(s.petDrafts, e.petId),
-        petHotMemory: omitKey(s.petHotMemory, e.petId),
-        ...(s.notifications ? { notifications: s.notifications.filter((n) => n.petId !== e.petId) } : {}),
+        companions,
+        primaryCompanionId,
+        companionConfigs: omitKey(s.companionConfigs, e.companionId),
+        companionConversations: omitKey(s.companionConversations, e.companionId),
+        companionPhases: omitKey(s.companionPhases, e.companionId),
+        companionTurns: omitKey(s.companionTurns, e.companionId),
+        companionPermissions: omitKey(s.companionPermissions, e.companionId),
+        companionArtifacts: omitKey(s.companionArtifacts, e.companionId),
+        companionWorkers: omitKey(s.companionWorkers, e.companionId),
+        companionDelegations: nextDelegations,
+        companionMatters: omitKey(s.companionMatters, e.companionId),
+        companionTriggers: omitKey(s.companionTriggers, e.companionId),
+        companionTriggerRuns: omitKey(s.companionTriggerRuns, e.companionId),
+        companionMemoryRuns: omitKey(s.companionMemoryRuns, e.companionId),
+        companionNotifications: omitKey(s.companionNotifications, e.companionId),
+        companionOutbox: omitKey(s.companionOutbox, e.companionId),
+        companionDrafts: omitKey(s.companionDrafts, e.companionId),
+        companionHotMemory: omitKey(s.companionHotMemory, e.companionId),
+        ...(s.notifications ? { notifications: s.notifications.filter((n) => n.companionId !== e.companionId) } : {}),
       };
     }
-    case "pet.message.upserted": {
+    case "companion.message.upserted": {
       const msg = e.message;
-      const prevConvs = s.petConversations ?? {};
-      const curConv = prevConvs[msg.petId];
-      const nextConv = curConv && projectPetMessage(curConv, e);
-      const nextConvs = nextConv && nextConv !== curConv ? { ...prevConvs, [msg.petId]: nextConv } : prevConvs;
-      let nextPhases = s.petPhases;
-      if (nextPhases?.[msg.petId] && msg.role === "pet" && msg.intent !== "progress") {
-        nextPhases = omitKey(nextPhases, msg.petId);
+      const prevConvs = s.companionConversations ?? {};
+      const curConv = prevConvs[msg.companionId];
+      const nextConv = curConv && projectCompanionMessage(curConv, e);
+      const nextConvs = nextConv && nextConv !== curConv ? { ...prevConvs, [msg.companionId]: nextConv } : prevConvs;
+      let nextPhases = s.companionPhases;
+      if (nextPhases?.[msg.companionId] && msg.role === "companion" && msg.intent !== "progress") {
+        nextPhases = omitKey(nextPhases, msg.companionId);
       }
-      const petIdx = s.pets.findIndex((p) => p.petId === msg.petId);
-      let nextPets = s.pets;
+      const companionIdx = s.companions.findIndex((p) => p.companionId === msg.companionId);
+      let nextCompanions = s.companions;
       const wasAlreadyInConv = Boolean(
         curConv?.status === "ready" && curConv.messages.some((m) => m.messageId === msg.messageId),
       );
-      const existingPet = petIdx !== -1 ? s.pets[petIdx] : undefined;
-      if (existingPet) {
-        const preview = petMessagePreview(msg);
-        const newerActivity = (existingPet.latestActivityAt ?? 0) < msg.createdAt;
-        const newerPreview = preview !== null && (existingPet.latestMessage?.createdAt ?? 0) <= msg.createdAt;
-        const isNewUnreadPetMsg =
+      const existingCompanion = companionIdx !== -1 ? s.companions[companionIdx] : undefined;
+      if (existingCompanion) {
+        const preview = companionMessagePreview(msg);
+        const newerActivity = (existingCompanion.latestActivityAt ?? 0) < msg.createdAt;
+        const newerPreview = preview !== null && (existingCompanion.latestMessage?.createdAt ?? 0) <= msg.createdAt;
+        const isNewUnreadCompanionMsg =
           !wasAlreadyInConv &&
-          msg.role === "pet" &&
+          msg.role === "companion" &&
           msg.intent !== "progress" &&
-          msg.seq > (existingPet.lastReadSeq ?? 0);
-        if (newerActivity || newerPreview || isNewUnreadPetMsg) {
-          const copy = s.pets.slice();
-          copy[petIdx] = {
-            ...existingPet,
+          msg.seq > (existingCompanion.lastReadSeq ?? 0);
+        if (newerActivity || newerPreview || isNewUnreadCompanionMsg) {
+          const copy = s.companions.slice();
+          copy[companionIdx] = {
+            ...existingCompanion,
             ...(newerActivity ? { latestActivityAt: msg.createdAt } : {}),
             ...(newerPreview ? { latestMessage: preview } : {}),
-            ...(isNewUnreadPetMsg ? { unreadCount: (existingPet.unreadCount ?? 0) + 1 } : {}),
+            ...(isNewUnreadCompanionMsg ? { unreadCount: (existingCompanion.unreadCount ?? 0) + 1 } : {}),
           };
-          nextPets = copy;
+          nextCompanions = copy;
         }
       }
-      let nextArtifacts = s.petArtifacts;
-      const prevArtifactList = nextArtifacts?.[msg.petId];
+      let nextArtifacts = s.companionArtifacts;
+      const prevArtifactList = nextArtifacts?.[msg.companionId];
       if (msg.artifacts.length > 0 && prevArtifactList) {
         const byId = new Map(prevArtifactList.map((a) => [a.artifactId, a]));
         for (const a of msg.artifacts) byId.set(a.artifactId, a);
         const merged = [...byId.values()].sort((a, b) => b.createdAt - a.createdAt);
-        nextArtifacts = { ...nextArtifacts, [msg.petId]: merged };
+        nextArtifacts = { ...nextArtifacts, [msg.companionId]: merged };
       }
-      const prevOutbox = s.petOutbox;
+      const prevOutbox = s.companionOutbox;
       let nextOutbox = prevOutbox;
-      const existingOutbox = prevOutbox?.[msg.petId];
+      const existingOutbox = prevOutbox?.[msg.companionId];
       if (existingOutbox && existingOutbox.length > 0) {
-        const { kept, prunedIds } = prunePetOutboxForMessages(existingOutbox, [msg]);
+        const { kept, prunedIds } = pruneCompanionOutboxForMessages(existingOutbox, [msg]);
         if (prunedIds.length > 0) {
-          nextOutbox = kept.length > 0 ? { ...prevOutbox, [msg.petId]: kept } : omitKey(prevOutbox, msg.petId);
+          nextOutbox =
+            kept.length > 0 ? { ...prevOutbox, [msg.companionId]: kept } : omitKey(prevOutbox, msg.companionId);
         }
       }
       return {
         ...s,
-        pets: nextPets,
-        petConversations: nextConvs,
-        ...(nextPhases !== undefined ? { petPhases: nextPhases } : {}),
-        ...(nextArtifacts !== s.petArtifacts ? { petArtifacts: nextArtifacts } : {}),
-        ...(nextOutbox !== prevOutbox ? { petOutbox: nextOutbox } : {}),
+        companions: nextCompanions,
+        companionConversations: nextConvs,
+        ...(nextPhases !== undefined ? { companionPhases: nextPhases } : {}),
+        ...(nextArtifacts !== s.companionArtifacts ? { companionArtifacts: nextArtifacts } : {}),
+        ...(nextOutbox !== prevOutbox ? { companionOutbox: nextOutbox } : {}),
       };
     }
-    case "pet.message.removed": {
-      const prevConvs = s.petConversations ?? {};
-      const curConv = prevConvs[e.petId];
-      const next = curConv && projectPetMessage(curConv, e);
-      return next && next !== curConv ? { ...s, petConversations: { ...prevConvs, [e.petId]: next } } : s;
+    case "companion.message.removed": {
+      const prevConvs = s.companionConversations ?? {};
+      const curConv = prevConvs[e.companionId];
+      const next = curConv && projectCompanionMessage(curConv, e);
+      return next && next !== curConv ? { ...s, companionConversations: { ...prevConvs, [e.companionId]: next } } : s;
     }
-    case "pet.permission.upserted": {
-      const prevPerms = s.petPermissions ?? {};
-      const existing = prevPerms[e.permission.petId] ?? [];
+    case "companion.permission.upserted": {
+      const prevPerms = s.companionPermissions ?? {};
+      const existing = prevPerms[e.permission.companionId] ?? [];
       const nextList = upsert(existing, e.permission, (p) => p.requestId === e.permission.requestId).sort(
         (a, b) => a.createdAt - b.createdAt,
       );
       return {
         ...s,
-        petPermissions: { ...prevPerms, [e.permission.petId]: nextList },
+        companionPermissions: { ...prevPerms, [e.permission.companionId]: nextList },
       };
     }
-    case "pet.permission.resolved": {
-      const prevPerms = s.petPermissions ?? {};
-      const existing = prevPerms[e.petId];
+    case "companion.permission.resolved": {
+      const prevPerms = s.companionPermissions ?? {};
+      const existing = prevPerms[e.companionId];
       if (!existing || existing.length === 0) return s;
       const nextList = existing.filter((p) => p.requestId !== e.requestId);
       return {
         ...s,
-        petPermissions: nextList.length > 0 ? { ...prevPerms, [e.petId]: nextList } : omitKey(prevPerms, e.petId),
+        companionPermissions:
+          nextList.length > 0 ? { ...prevPerms, [e.companionId]: nextList } : omitKey(prevPerms, e.companionId),
       };
     }
-    case "pet.turn.upserted": {
-      const prevTurns = s.petTurns ?? {};
-      const existing = prevTurns[e.turn.petId] ?? [];
+    case "companion.turn.upserted": {
+      const prevTurns = s.companionTurns ?? {};
+      const existing = prevTurns[e.turn.companionId] ?? [];
       const nextList = upsert(existing, e.turn, (t) => t.turnId === e.turn.turnId)
         .sort((a, b) => b.queuedAt - a.queuedAt || (a.turnId === b.turnId ? 0 : b.turnId < a.turnId ? -1 : 1))
         .slice(0, 200);
-      let nextPhases = s.petPhases;
+      let nextPhases = s.companionPhases;
       const hasActiveTurn = nextList.some((t) => t.status === "queued" || t.status === "running");
-      const phase = nextPhases?.[e.turn.petId];
+      const phase = nextPhases?.[e.turn.companionId];
       if (
         nextPhases &&
         phase &&
@@ -1240,34 +1252,36 @@ export function applyEvent(state: HostState, e: HostEvent): HostState {
         e.turn.status !== "running" &&
         (phase.turnId === e.turn.turnId || !hasActiveTurn)
       ) {
-        nextPhases = omitKey(nextPhases, e.turn.petId);
+        nextPhases = omitKey(nextPhases, e.turn.companionId);
       }
       return {
         ...s,
-        petTurns: { ...prevTurns, [e.turn.petId]: nextList },
-        ...(nextPhases !== undefined ? { petPhases: nextPhases } : {}),
+        companionTurns: { ...prevTurns, [e.turn.companionId]: nextList },
+        ...(nextPhases !== undefined ? { companionPhases: nextPhases } : {}),
       };
     }
-    case "pet.worker.upserted": {
-      const prevWorkers = s.petWorkers ?? {};
-      const existing = prevWorkers[e.worker.petId] ?? [];
+    case "companion.worker.upserted": {
+      const prevWorkers = s.companionWorkers ?? {};
+      const existing = prevWorkers[e.worker.companionId] ?? [];
       const nextList = upsert(existing, e.worker, (w) => w.workerId === e.worker.workerId).sort(
         (a, b) => b.updatedAt - a.updatedAt,
       );
       return {
         ...s,
-        petWorkers: { ...prevWorkers, [e.worker.petId]: nextList },
+        companionWorkers: { ...prevWorkers, [e.worker.companionId]: nextList },
       };
     }
-    case "pet.delegation.upserted": {
-      const prevDelegations = s.petDelegations ?? {};
+    case "companion.delegation.upserted": {
+      const prevDelegations = s.companionDelegations ?? {};
       const nextDelegations = { ...prevDelegations };
       const hostId = s.host?.id;
-      const targetPetIds = new Set<string>();
-      if (!hostId || e.delegation.fromPet.hostId === hostId) targetPetIds.add(e.delegation.fromPet.petId);
-      if (hostId && e.delegation.toPet.hostId === hostId) targetPetIds.add(e.delegation.toPet.petId);
-      if (targetPetIds.size === 0) targetPetIds.add(e.delegation.fromPet.petId);
-      for (const pid of targetPetIds) {
+      const targetCompanionIds = new Set<string>();
+      if (!hostId || e.delegation.fromCompanion.hostId === hostId)
+        targetCompanionIds.add(e.delegation.fromCompanion.companionId);
+      if (hostId && e.delegation.toCompanion.hostId === hostId)
+        targetCompanionIds.add(e.delegation.toCompanion.companionId);
+      if (targetCompanionIds.size === 0) targetCompanionIds.add(e.delegation.fromCompanion.companionId);
+      for (const pid of targetCompanionIds) {
         const existing = nextDelegations[pid] ?? [];
         nextDelegations[pid] = upsert(existing, e.delegation, (d) => d.delegationId === e.delegation.delegationId).sort(
           (a, b) => b.updatedAt - a.updatedAt,
@@ -1275,62 +1289,77 @@ export function applyEvent(state: HostState, e: HostEvent): HostState {
       }
       return {
         ...s,
-        petDelegations: nextDelegations,
+        companionDelegations: nextDelegations,
       };
     }
-    case "pet.matter.upserted": {
-      const prevMatters = s.petMatters ?? {};
-      const existing = prevMatters[e.matter.petId] ?? [];
+    case "companion.matter.upserted": {
+      const prevMatters = s.companionMatters ?? {};
+      const existing = prevMatters[e.matter.companionId] ?? [];
       const nextList = upsert(existing, e.matter, (m) => m.matterId === e.matter.matterId).sort(
         (a, b) => b.updatedAt - a.updatedAt,
       );
       return {
         ...s,
-        petMatters: { ...prevMatters, [e.matter.petId]: nextList },
+        companionMatters: { ...prevMatters, [e.matter.companionId]: nextList },
       };
     }
-    case "pet.trigger.upserted": {
-      const prevTriggers = s.petTriggers ?? {};
-      const existing = prevTriggers[e.trigger.petId] ?? [];
+    case "companion.trigger.upserted": {
+      const prevTriggers = s.companionTriggers ?? {};
+      const existing = prevTriggers[e.trigger.companionId] ?? [];
       const nextList = upsert(existing, e.trigger, (t) => t.triggerId === e.trigger.triggerId).sort(
         (a, b) => b.updatedAt - a.updatedAt,
       );
       return {
         ...s,
-        petTriggers: { ...prevTriggers, [e.trigger.petId]: nextList },
+        companionTriggers: { ...prevTriggers, [e.trigger.companionId]: nextList },
       };
     }
-    case "pet.triggerRun.created": {
-      const prevRuns = s.petTriggerRuns ?? {};
-      const existing = prevRuns[e.run.petId] ?? [];
+    case "companion.triggerRun.created": {
+      const prevRuns = s.companionTriggerRuns ?? {};
+      const existing = prevRuns[e.run.companionId] ?? [];
       const nextList = upsert(existing, e.run, (r) => r.runId === e.run.runId)
         .sort((a, b) => b.createdAt - a.createdAt)
         .slice(0, 200);
       return {
         ...s,
-        petTriggerRuns: { ...prevRuns, [e.run.petId]: nextList },
+        companionTriggerRuns: { ...prevRuns, [e.run.companionId]: nextList },
       };
     }
-    case "pet.compaction.upserted": {
-      const prevCompactions = s.petCompactions ?? {};
-      const existing = prevCompactions[e.proposal.petId] ?? [];
-      const nextList = upsert(existing, e.proposal, (p) => p.proposalId === e.proposal.proposalId).sort(
+    case "companion.memory.run.upserted": {
+      const prevRuns = s.companionMemoryRuns ?? {};
+      const existing = prevRuns[e.run.companionId] ?? [];
+      const nextList = upsert(existing, e.run, (r) => r.runId === e.run.runId).sort(
         (a, b) => b.createdAt - a.createdAt,
       );
       return {
         ...s,
-        petCompactions: { ...prevCompactions, [e.proposal.petId]: nextList },
+        companionMemoryRuns: { ...prevRuns, [e.run.companionId]: nextList },
       };
     }
-    case "pet.notification.delivered": {
-      const prevNotifs = s.petNotifications ?? {};
-      const existing = prevNotifs[e.delivery.petId] ?? [];
+    case "companion.memory.updated": {
+      const prevCompanions = s.companions ?? [];
+      const nextCompanions = prevCompanions.map((c) =>
+        c.companionId === e.companionId ? { ...c, memoryRevision: e.memoryRevision } : c,
+      );
+      const prevConfigs = s.companionConfigs ?? {};
+      const curCfg = prevConfigs[e.companionId];
+      return {
+        ...s,
+        companions: nextCompanions,
+        ...(curCfg
+          ? { companionConfigs: { ...prevConfigs, [e.companionId]: { ...curCfg, memoryRevision: e.memoryRevision } } }
+          : {}),
+      };
+    }
+    case "companion.notification.delivered": {
+      const prevNotifs = s.companionNotifications ?? {};
+      const existing = prevNotifs[e.delivery.companionId] ?? [];
       const nextList = upsert(existing, e.delivery, (d) => d.deliveryId === e.delivery.deliveryId)
         .sort((a, b) => b.createdAt - a.createdAt)
         .slice(0, 200);
       return {
         ...s,
-        petNotifications: { ...prevNotifs, [e.delivery.petId]: nextList },
+        companionNotifications: { ...prevNotifs, [e.delivery.companionId]: nextList },
       };
     }
     case "turn.upserted":
@@ -1592,7 +1621,7 @@ function conversationPageBytesForProfile(profile: StreamProfile, mode: "initial"
 const DEFAULT_MAX_RAM_CONVERSATIONS = 12;
 const DEFAULT_MAX_RAM_CONVERSATION_BYTES = 8 * 1024 * 1024;
 const MAX_CONVERSATION_PREFETCHES = 2;
-const MAX_PET_LIVE_TRACES = 8;
+const MAX_COMPANION_LIVE_TRACES = 8;
 const MAX_IDLE_CHANGES = 16;
 const VISIBILITY_STALE_IDLE_MS = 30_000;
 const RECHECK_STALE_IDLE_MS = 30_000;
@@ -2211,8 +2240,8 @@ export function createHostStore(client: HostClient, options: HostStoreOptions = 
   const changeListeners = new Set<(change: StoreChange) => void>();
   const treeListeners = new Set<() => void>();
   const convListeners = new Map<string, Set<() => void>>();
-  const observedPetWindows = new Map<string, number>();
-  const petListeners = new Map<string, Set<() => void>>();
+  const observedCompanionWindows = new Map<string, number>();
+  const companionListeners = new Map<string, Set<() => void>>();
   const files = createWorkspaceFileIndex(client);
   const loading = new Map<
     string,
@@ -2248,20 +2277,20 @@ export function createHostStore(client: HostClient, options: HostStoreOptions = 
   const loadingOlder = new Map<string, PageRead>();
   const loadingNewer = new Map<string, PageRead>();
   const prefetchedOlder = new Map<string, OlderPage>();
-  const petLoading = new Map<
+  const companionLoading = new Map<
     string,
     {
       controller: AbortController;
       done: Promise<void>;
-      updates: PetMessageEvent[];
+      updates: CompanionMessageEvent[];
       coverThrough?: number;
     }
   >();
-  const petLoadingOlder = new Map<string, { controller: AbortController; done: Promise<void> }>();
-  const petLoadingNewer = new Map<string, { controller: AbortController; done: Promise<void> }>();
-  const petDetailReads = new Map<string, { draftChanged: boolean }>();
-  const petScrollAnchors = new Map<string, number>();
-  const dirtyPetConversations = new Set<string>();
+  const companionLoadingOlder = new Map<string, { controller: AbortController; done: Promise<void> }>();
+  const companionLoadingNewer = new Map<string, { controller: AbortController; done: Promise<void> }>();
+  const companionDetailReads = new Map<string, { draftChanged: boolean }>();
+  const companionScrollAnchors = new Map<string, number>();
+  const dirtyCompanionConversations = new Set<string>();
   const convLastAccess = new Map<string, number>();
   const conversationReadAnchors = new Map<string, number>();
   const selectedConversations = new Map<string, number>();
@@ -2447,14 +2476,14 @@ export function createHostStore(client: HostClient, options: HostStoreOptions = 
 
   type PublishOpts = {
     convIds?: readonly string[];
-    petIds?: readonly string[];
+    companionIds?: readonly string[];
     treeChanged?: boolean;
   };
 
   let pendingPublish: {
     treeChanged: boolean;
     convIds: Set<string> | null;
-    petIds: Set<string> | null;
+    companionIds: Set<string> | null;
     timer: ReturnType<typeof setTimeout> | null;
   } | null = null;
 
@@ -2464,7 +2493,7 @@ export function createHostStore(client: HostClient, options: HostStoreOptions = 
       pendingPublish = {
         treeChanged: incomingTree,
         convIds: opts?.convIds ? new Set(opts.convIds) : null,
-        petIds: opts?.petIds ? new Set(opts.petIds) : null,
+        companionIds: opts?.companionIds ? new Set(opts.companionIds) : null,
         timer: null,
       };
       return;
@@ -2475,10 +2504,10 @@ export function createHostStore(client: HostClient, options: HostStoreOptions = 
     } else if (pendingPublish.convIds !== null) {
       for (const id of opts.convIds) pendingPublish.convIds.add(id);
     }
-    if (opts?.petIds === undefined) {
-      pendingPublish.petIds = null;
-    } else if (pendingPublish.petIds !== null) {
-      for (const id of opts.petIds) pendingPublish.petIds.add(id);
+    if (opts?.companionIds === undefined) {
+      pendingPublish.companionIds = null;
+    } else if (pendingPublish.companionIds !== null) {
+      for (const id of opts.companionIds) pendingPublish.companionIds.add(id);
     }
   };
 
@@ -2512,16 +2541,19 @@ export function createHostStore(client: HostClient, options: HostStoreOptions = 
         }
       }
     }
-    const petIds = opts?.petIds;
-    if (petIds) {
-      for (const pid of petIds) {
-        const setForPet = petListeners.get(pid);
-        if (setForPet) for (const l of setForPet) l();
+    const companionIds = opts?.companionIds;
+    if (companionIds) {
+      for (const pid of companionIds) {
+        const setForCompanion = companionListeners.get(pid);
+        if (setForCompanion) for (const l of setForCompanion) l();
       }
-    } else if (petListeners.size && PET_DETAIL_KEYS.some((key) => nextPublished[key] !== prevPublished[key])) {
-      for (const [pid, setForPet] of petListeners) {
-        if (PET_DETAIL_KEYS.some((key) => nextPublished[key]?.[pid] !== prevPublished[key]?.[pid])) {
-          for (const l of setForPet) l();
+    } else if (
+      companionListeners.size &&
+      COMPANION_DETAIL_KEYS.some((key) => nextPublished[key] !== prevPublished[key])
+    ) {
+      for (const [pid, setForCompanion] of companionListeners) {
+        if (COMPANION_DETAIL_KEYS.some((key) => nextPublished[key]?.[pid] !== prevPublished[key]?.[pid])) {
+          for (const l of setForCompanion) l();
         }
       }
     }
@@ -2529,7 +2561,7 @@ export function createHostStore(client: HostClient, options: HostStoreOptions = 
       const change: StoreChange = {
         treeChanged,
         ...(convIds ? { convIds } : {}),
-        ...(petIds ? { petIds } : {}),
+        ...(companionIds ? { companionIds } : {}),
       };
       for (const l of changeListeners) l(change);
     }
@@ -2545,7 +2577,7 @@ export function createHostStore(client: HostClient, options: HostStoreOptions = 
     republishNow({
       treeChanged: batch.treeChanged,
       ...(batch.convIds !== null ? { convIds: [...batch.convIds] } : {}),
-      ...(batch.petIds !== null ? { petIds: [...batch.petIds] } : {}),
+      ...(batch.companionIds !== null ? { companionIds: [...batch.companionIds] } : {}),
     });
   };
 
@@ -3214,12 +3246,12 @@ export function createHostStore(client: HostClient, options: HostStoreOptions = 
   function recordDecodeIssues(issues: readonly ProtocolDecodeIssue[]): void {
     if (disposed || issues.length === 0) return;
     const nextWarnings = mergeSyncWarnings(state.syncWarnings, issues);
-    set({ ...state, syncWarnings: nextWarnings }, { convIds: [], petIds: [], treeChanged: true });
+    set({ ...state, syncWarnings: nextWarnings }, { convIds: [], companionIds: [], treeChanged: true });
   }
 
   function dismissSyncWarnings(): void {
     if (disposed || !(state.syncWarnings && state.syncWarnings.length > 0)) return;
-    set({ ...state, syncWarnings: EMPTY_SYNC_WARNINGS }, { convIds: [], petIds: [], treeChanged: true });
+    set({ ...state, syncWarnings: EMPTY_SYNC_WARNINGS }, { convIds: [], companionIds: [], treeChanged: true });
   }
 
   const hasRunningTurn = (agentId: string, conv?: ConversationState): boolean => {
@@ -3578,12 +3610,17 @@ export function createHostStore(client: HostClient, options: HostStoreOptions = 
       void loadConversation(id, { silent: true, foreground: true });
     }
     if (reason !== "resume") return;
-    for (const [petId, conv] of Object.entries(state.petConversations ?? {})) {
-      if (conv.status === "ready" && !conv.hasNewer && !petScrollAnchors.has(petId) && petObserved(petId)) {
-        dirtyPetConversations.add(petId);
+    for (const [companionId, conv] of Object.entries(state.companionConversations ?? {})) {
+      if (
+        conv.status === "ready" &&
+        !conv.hasNewer &&
+        !companionScrollAnchors.has(companionId) &&
+        companionObserved(companionId)
+      ) {
+        dirtyCompanionConversations.add(companionId);
       }
     }
-    revalidateObservedPetMessages(true);
+    revalidateObservedCompanionMessages(true);
   }
 
   function attachConnectionMonitors() {
@@ -3747,33 +3784,33 @@ export function createHostStore(client: HostClient, options: HostStoreOptions = 
     });
   }
 
-  function cancelPetReads(petId?: string) {
-    if (petId !== undefined) {
-      petDetailReads.delete(petId);
-      const p1 = petLoading.get(petId);
+  function cancelCompanionReads(companionId?: string) {
+    if (companionId !== undefined) {
+      companionDetailReads.delete(companionId);
+      const p1 = companionLoading.get(companionId);
       if (p1) {
         p1.controller.abort();
-        petLoading.delete(petId);
+        companionLoading.delete(companionId);
       }
-      const p2 = petLoadingOlder.get(petId);
+      const p2 = companionLoadingOlder.get(companionId);
       if (p2) {
         p2.controller.abort();
-        petLoadingOlder.delete(petId);
+        companionLoadingOlder.delete(companionId);
       }
-      const p3 = petLoadingNewer.get(petId);
+      const p3 = companionLoadingNewer.get(companionId);
       if (p3) {
         p3.controller.abort();
-        petLoadingNewer.delete(petId);
+        companionLoadingNewer.delete(companionId);
       }
       return;
     }
-    petDetailReads.clear();
-    for (const r of petLoading.values()) r.controller.abort();
-    petLoading.clear();
-    for (const r of petLoadingOlder.values()) r.controller.abort();
-    petLoadingOlder.clear();
-    for (const r of petLoadingNewer.values()) r.controller.abort();
-    petLoadingNewer.clear();
+    companionDetailReads.clear();
+    for (const r of companionLoading.values()) r.controller.abort();
+    companionLoading.clear();
+    for (const r of companionLoadingOlder.values()) r.controller.abort();
+    companionLoadingOlder.clear();
+    for (const r of companionLoadingNewer.values()) r.controller.abort();
+    companionLoadingNewer.clear();
   }
 
   function resetStream() {
@@ -3796,7 +3833,7 @@ export function createHostStore(client: HostClient, options: HostStoreOptions = 
     optimisticOverlays.clear();
     dirtyConversations.clear();
     deltaDesyncedConversations.clear();
-    dirtyPetConversations.clear();
+    dirtyCompanionConversations.clear();
     clearAllDesyncTimers();
     clearChangesReloadTimers();
     detachConnectionMonitors();
@@ -3812,7 +3849,7 @@ export function createHostStore(client: HostClient, options: HostStoreOptions = 
     deferredMutationSeq = 0;
     client.clearConditionalCaches?.();
     cancelConversationReads();
-    cancelPetReads();
+    cancelCompanionReads();
     cancelChangesReads();
     files.clear();
     resources.clear();
@@ -3844,7 +3881,7 @@ export function createHostStore(client: HostClient, options: HostStoreOptions = 
       lastSavedTreeRef = null;
       client.clearConditionalCaches?.();
       cancelConversationReads();
-      cancelPetReads();
+      cancelCompanionReads();
       clearChangesReloadTimers();
       cancelChangesReads();
       files.clear();
@@ -3853,42 +3890,42 @@ export function createHostStore(client: HostClient, options: HostStoreOptions = 
       conversationReadAnchors.clear();
       selectedConversations.clear();
       const touched = Object.keys(state.conversations);
-      const touchedPets = Object.keys(state.petConversations ?? {});
-      if (touched.length > 0 || touchedPets.length > 0 || Object.keys(state.changesByWorkspace).length > 0) {
+      const touchedCompanions = Object.keys(state.companionConversations ?? {});
+      if (touched.length > 0 || touchedCompanions.length > 0 || Object.keys(state.changesByWorkspace).length > 0) {
         set(
           {
             ...state,
             conversations: {},
-            petConversations: {},
-            petOutbox: {},
-            petDrafts: {},
-            petMatters: {},
-            petHotMemory: {},
+            companionConversations: {},
+            companionOutbox: {},
+            companionDrafts: {},
+            companionMatters: {},
+            companionHotMemory: {},
             changesByWorkspace: {},
           },
-          { convIds: touched, petIds: touchedPets, treeChanged: true },
+          { convIds: touched, companionIds: touchedCompanions, treeChanged: true },
         );
       }
     }
   });
 
-  const unsubPetSync = cache.onPetCacheUpdated?.((ev) => {
+  const unsubCompanionSync = cache.onCompanionCacheUpdated?.((ev) => {
     if (disposed) return;
     const scope = currentScope();
     if (!scope || cacheScopeKey(scope) !== ev.scopeKey) return;
     if (ev.kind === "draft") {
-      const pending = petDetailReads.get(ev.petId);
+      const pending = companionDetailReads.get(ev.companionId);
       if (pending) pending.draftChanged = true;
-      const prevDrafts = state.petDrafts ?? {};
-      const nextDrafts = ev.draft ? { ...prevDrafts, [ev.petId]: ev.draft } : omitKey(prevDrafts, ev.petId);
-      set({ ...state, petDrafts: nextDrafts }, { petIds: [ev.petId], treeChanged: false });
+      const prevDrafts = state.companionDrafts ?? {};
+      const nextDrafts = ev.draft ? { ...prevDrafts, [ev.companionId]: ev.draft } : omitKey(prevDrafts, ev.companionId);
+      set({ ...state, companionDrafts: nextDrafts }, { companionIds: [ev.companionId], treeChanged: false });
     } else if (ev.kind === "outbox") {
-      const petId =
-        ev.item?.petId ??
-        Object.keys(state.petOutbox ?? {}).find((id) =>
-          state.petOutbox?.[id]?.some((item) => item.commandId === ev.commandId),
+      const companionId =
+        ev.item?.companionId ??
+        Object.keys(state.companionOutbox ?? {}).find((id) =>
+          state.companionOutbox?.[id]?.some((item) => item.commandId === ev.commandId),
         );
-      if (petId) setPetOutboxInState(petId, ev.item, ev.item ? undefined : ev.commandId);
+      if (companionId) setCompanionOutboxInState(companionId, ev.item, ev.item ? undefined : ev.commandId);
     }
   });
 
@@ -4173,9 +4210,9 @@ export function createHostStore(client: HostClient, options: HostStoreOptions = 
         invalidateResource("knowledge:history:");
         break;
       }
-      case "pet.worker.upserted":
-      case "pet.delegation.upserted":
-      case "pet.matter.upserted":
+      case "companion.worker.upserted":
+      case "companion.delegation.upserted":
+      case "companion.matter.upserted":
         invalidateResource("graph:");
         invalidateResource("graph", { exact: true });
         invalidateResource("graphDag:");
@@ -4183,11 +4220,11 @@ export function createHostStore(client: HostClient, options: HostStoreOptions = 
     }
   }
 
-  const persistPetMessagesSnapshot = (petId: string, conv: PetConversationState) => {
+  const persistCompanionMessagesSnapshot = (companionId: string, conv: CompanionConversationState) => {
     const scope = currentScope();
     if (!scope || conv.status !== "ready" || conv.hasNewer) return;
-    void cache.putPetMessages?.(scope, {
-      petId,
+    void cache.putCompanionMessages?.(scope, {
+      companionId,
       messages: conv.messages,
       hasMore: conv.hasMore,
       oldestSeq: conv.oldestSeq,
@@ -4196,9 +4233,13 @@ export function createHostStore(client: HostClient, options: HostStoreOptions = 
     });
   };
 
-  const setPetOutboxInState = (petId: string, nextItem: PetOutboxItem | null, removeCommandId?: string) => {
-    const prevOutbox = state.petOutbox ?? {};
-    const currentList = prevOutbox[petId] ?? [];
+  const setCompanionOutboxInState = (
+    companionId: string,
+    nextItem: CompanionOutboxItem | null,
+    removeCommandId?: string,
+  ) => {
+    const prevOutbox = state.companionOutbox ?? {};
+    const currentList = prevOutbox[companionId] ?? [];
     if (nextItem?.status === "accepted") removeCommandId = nextItem.commandId;
     if (removeCommandId && !currentList.some((item) => item.commandId === removeCommandId)) return;
     const nextList = removeCommandId
@@ -4208,28 +4249,32 @@ export function createHostStore(client: HostClient, options: HostStoreOptions = 
             (a, b) => a.createdAt - b.createdAt,
           )
         : currentList;
-    set({ ...state, petOutbox: { ...prevOutbox, [petId]: nextList } }, { petIds: [petId], treeChanged: false });
+    set(
+      { ...state, companionOutbox: { ...prevOutbox, [companionId]: nextList } },
+      { companionIds: [companionId], treeChanged: false },
+    );
   };
 
-  let flushingPetOutbox = false;
-  const inFlightPetOutboxIds = new Set<string>();
-  async function flushQueuedPetOutbox() {
-    if (flushingPetOutbox || disposed || state.connection !== "live" || isBrowserOffline()) return;
+  let flushingCompanionOutbox = false;
+  const inFlightCompanionOutboxIds = new Set<string>();
+  async function flushQueuedCompanionOutbox() {
+    if (flushingCompanionOutbox || disposed || state.connection !== "live" || isBrowserOffline()) return;
     const scope = currentScope();
     if (!scope) return;
-    flushingPetOutbox = true;
+    flushingCompanionOutbox = true;
     try {
-      const items = (await cache.getPetOutbox?.(scope)) ?? [];
+      const items = (await cache.getCompanionOutbox?.(scope)) ?? [];
       // Reconcile unconfirmed and crash-interrupted `sending` items read-only via GET /api/receipts/:id
       // (NEVER silently re-send `unconfirmed` or orphaned `sending` items!).
       for (const item of items) {
         if (disposed || state.connection !== "live") break;
         const needsUnconfirmedReconcile = item.status === "unconfirmed" && !item.reconciledAt;
-        const needsCrashedSendingReconcile = item.status === "sending" && !inFlightPetOutboxIds.has(item.commandId);
+        const needsCrashedSendingReconcile =
+          item.status === "sending" && !inFlightCompanionOutboxIds.has(item.commandId);
         if (needsUnconfirmedReconcile || needsCrashedSendingReconcile) {
           try {
-            const reconciled = await reconcilePetOutboxItem(cache, scope, client, item.commandId);
-            if (reconciled) setPetOutboxInState(reconciled.petId, reconciled);
+            const reconciled = await reconcileCompanionOutboxItem(cache, scope, client, item.commandId);
+            if (reconciled) setCompanionOutboxInState(reconciled.companionId, reconciled);
           } catch {
             /* keep unconfirmed/sending until receipt lookup succeeds */
           }
@@ -4242,29 +4287,33 @@ export function createHostStore(client: HostClient, options: HostStoreOptions = 
         await executeOutboxItem(scope, item);
       }
     } finally {
-      flushingPetOutbox = false;
+      flushingCompanionOutbox = false;
     }
   }
 
-  async function executeOutboxItem(scope: CacheScope, item: PetOutboxItem): Promise<PetOutboxItem> {
+  async function executeOutboxItem(scope: CacheScope, item: CompanionOutboxItem): Promise<CompanionOutboxItem> {
     const now = Date.now();
-    const sending: PetOutboxItem = {
+    const sending: CompanionOutboxItem = {
       ...item,
       status: "sending",
       attemptCount: item.attemptCount + 1,
       updatedAt: now,
       canExplicitRetry: false,
     };
-    inFlightPetOutboxIds.add(item.commandId);
-    setPetOutboxInState(item.petId, sending);
-    await cache.putPetOutboxItem?.(scope, sending);
+    inFlightCompanionOutboxIds.add(item.commandId);
+    setCompanionOutboxInState(item.companionId, sending);
+    await cache.putCompanionOutboxItem?.(scope, sending);
     try {
       const receipt =
-        item.commandType === "pet.choice.answer"
-          ? await client.command("pet.choice.answer", item.payload as CommandInput<"pet.choice.answer">, item.commandId)
-          : await client.command("pet.send", item.payload as CommandInput<"pet.send">, item.commandId);
+        item.commandType === "companion.choice.answer"
+          ? await client.command(
+              "companion.choice.answer",
+              item.payload as CommandInput<"companion.choice.answer">,
+              item.commandId,
+            )
+          : await client.command("companion.send", item.payload as CommandInput<"companion.send">, item.commandId);
       const settledAt = Date.now();
-      const next: PetOutboxItem =
+      const next: CompanionOutboxItem =
         receipt.status === "accepted"
           ? {
               ...sending,
@@ -4286,9 +4335,9 @@ export function createHostStore(client: HostClient, options: HostStoreOptions = 
               errorMessage: receipt.error?.message ?? "Command rejected",
               canExplicitRetry: false,
             };
-      setPetOutboxInState(item.petId, next);
-      if (next.status === "accepted") await cache.deletePetOutboxItem?.(scope, next.commandId);
-      else await cache.putPetOutboxItem?.(scope, next);
+      setCompanionOutboxInState(item.companionId, next);
+      if (next.status === "accepted") await cache.deleteCompanionOutboxItem?.(scope, next.commandId);
+      else await cache.putCompanionOutboxItem?.(scope, next);
       return next;
     } catch (err) {
       const settledAt = Date.now();
@@ -4297,7 +4346,7 @@ export function createHostStore(client: HostClient, options: HostStoreOptions = 
           invalidate(err.message);
           throw err;
         }
-        const rejected: PetOutboxItem = {
+        const rejected: CompanionOutboxItem = {
           ...sending,
           status: "rejected",
           updatedAt: settledAt,
@@ -4305,11 +4354,11 @@ export function createHostStore(client: HostClient, options: HostStoreOptions = 
           errorMessage: err.message,
           canExplicitRetry: false,
         };
-        setPetOutboxInState(item.petId, rejected);
-        await cache.putPetOutboxItem?.(scope, rejected);
+        setCompanionOutboxInState(item.companionId, rejected);
+        await cache.putCompanionOutboxItem?.(scope, rejected);
         return rejected;
       }
-      const unconfirmed: PetOutboxItem = {
+      const unconfirmed: CompanionOutboxItem = {
         ...sending,
         status: "unconfirmed",
         updatedAt: settledAt,
@@ -4318,28 +4367,32 @@ export function createHostStore(client: HostClient, options: HostStoreOptions = 
         errorMessage: describe(err),
         canExplicitRetry: false,
       };
-      setPetOutboxInState(item.petId, unconfirmed);
-      await cache.putPetOutboxItem?.(scope, unconfirmed);
+      setCompanionOutboxInState(item.companionId, unconfirmed);
+      await cache.putCompanionOutboxItem?.(scope, unconfirmed);
       return unconfirmed;
     } finally {
-      inFlightPetOutboxIds.delete(item.commandId);
+      inFlightCompanionOutboxIds.delete(item.commandId);
     }
   }
 
-  async function resyncPetAnchoredWindow(petId: string, conv: PetConversationState, signal: AbortSignal) {
-    if (!client.pet || conv.oldestSeq == null) return;
+  async function resyncCompanionAnchoredWindow(
+    companionId: string,
+    conv: CompanionConversationState,
+    signal: AbortSignal,
+  ) {
+    if (!client.companion || conv.oldestSeq == null) return;
     try {
-      const page = await client.pet.messages(petId, {
+      const page = await client.companion.messages(companionId, {
         afterSeq: Math.max(0, conv.oldestSeq - 1),
         limit: Math.max(50, conv.messages.length),
         ...(conv.matterId ? { matterId: conv.matterId } : {}),
         signal,
       });
       if (signal.aborted) return;
-      const latest = state.petConversations?.[petId];
+      const latest = state.companionConversations?.[companionId];
       if (!latest || latest.status !== "ready") return;
-      const merged = upsertSortedPetMessages(latest.messages, page.messages);
-      const updated: PetConversationState = {
+      const merged = upsertSortedCompanionMessages(latest.messages, page.messages);
+      const updated: CompanionConversationState = {
         ...latest,
         messages: merged,
         hasMore: latest.hasMore,
@@ -4350,26 +4403,26 @@ export function createHostStore(client: HostClient, options: HostStoreOptions = 
         error: null,
         seq: state.seq,
       };
-      const prevOutboxList = state.petOutbox?.[petId];
-      const { kept: keptOutbox, prunedIds } = prunePetOutboxForMessages(prevOutboxList, merged);
-      const nextPetOutbox =
+      const prevOutboxList = state.companionOutbox?.[companionId];
+      const { kept: keptOutbox, prunedIds } = pruneCompanionOutboxForMessages(prevOutboxList, merged);
+      const nextCompanionOutbox =
         prunedIds.length > 0
           ? keptOutbox.length > 0
-            ? { ...(state.petOutbox ?? {}), [petId]: keptOutbox }
-            : omitKey(state.petOutbox, petId)
-          : state.petOutbox;
+            ? { ...(state.companionOutbox ?? {}), [companionId]: keptOutbox }
+            : omitKey(state.companionOutbox, companionId)
+          : state.companionOutbox;
       set(
         {
           ...state,
-          petConversations: { ...(state.petConversations ?? {}), [petId]: updated },
-          ...(nextPetOutbox !== state.petOutbox ? { petOutbox: nextPetOutbox } : {}),
+          companionConversations: { ...(state.companionConversations ?? {}), [companionId]: updated },
+          ...(nextCompanionOutbox !== state.companionOutbox ? { companionOutbox: nextCompanionOutbox } : {}),
         },
-        { petIds: [petId], treeChanged: false },
+        { companionIds: [companionId], treeChanged: false },
       );
       const scope = currentScope();
-      if (scope && cache.deletePetOutboxItem) {
+      if (scope && cache.deleteCompanionOutboxItem) {
         const knownOutboxIds = new Set<string>(prunedIds);
-        const peekedOutbox = cache.peekPetOutbox?.(scope, petId);
+        const peekedOutbox = cache.peekCompanionOutbox?.(scope, companionId);
         if (peekedOutbox && peekedOutbox.length > 0) {
           const pendingIds = new Set(peekedOutbox.map((item) => item.commandId));
           for (const msg of merged) {
@@ -4377,23 +4430,23 @@ export function createHostStore(client: HostClient, options: HostStoreOptions = 
           }
         }
         for (const cid of knownOutboxIds) {
-          void cache.deletePetOutboxItem(scope, cid);
+          void cache.deleteCompanionOutboxItem(scope, cid);
         }
       }
-      dirtyPetConversations.delete(petId);
+      dirtyCompanionConversations.delete(companionId);
     } catch {
-      if (!signal.aborted) dirtyPetConversations.add(petId);
+      if (!signal.aborted) dirtyCompanionConversations.add(companionId);
     }
   }
 
   // Each Host recovers up to three observed windows at a time. Unseen windows stay
   // dirty until subscribed again, including history windows with a saved scroll anchor.
-  const petRecovery = new Set<string>();
-  const pendingPetRecovery = new Set<string>();
-  const petObserved = (id: string) => observedPetWindows.has(id) || options.isPetObserved?.(id);
-  function revalidateObservedPetMessages(foreground = false) {
-    for (const id of dirtyPetConversations) {
-      if (!petRecovery.has(id) && petObserved(id)) pendingPetRecovery.add(id);
+  const companionRecovery = new Set<string>();
+  const pendingCompanionRecovery = new Set<string>();
+  const companionObserved = (id: string) => observedCompanionWindows.has(id) || options.isCompanionObserved?.(id);
+  function revalidateObservedCompanionMessages(foreground = false) {
+    for (const id of dirtyCompanionConversations) {
+      if (!companionRecovery.has(id) && companionObserved(id)) pendingCompanionRecovery.add(id);
     }
     // A startup snapshot may cover messages absent from the preloaded page.
     // An observed tail can fill that gap before the first stream opens.
@@ -4402,27 +4455,28 @@ export function createHostStore(client: HostClient, options: HostStoreOptions = 
       isRemoteOrNonLoopback() &&
       !isBrowserOffline() &&
       globalThis.document?.visibilityState !== "hidden";
-    drainPetRecovery(foreground || starting);
+    drainCompanionRecovery(foreground || starting);
   }
-  function drainPetRecovery(foreground = false) {
+  function drainCompanionRecovery(foreground = false) {
     const signal = abort?.signal;
     if (!signal || signal.aborted || disposed || (!foreground && state.connection !== "live")) return;
-    for (const petId of pendingPetRecovery) {
-      if (petRecovery.size >= 3) break;
-      if (petRecovery.has(petId)) continue;
-      pendingPetRecovery.delete(petId);
-      const conv = state.petConversations?.[petId];
-      if (!conv || !dirtyPetConversations.has(petId) || !petObserved(petId)) continue;
-      const warmTail = foreground && conv.status === "ready" && !conv.hasNewer && !petScrollAnchors.has(petId);
+    for (const companionId of pendingCompanionRecovery) {
+      if (companionRecovery.size >= 3) break;
+      if (companionRecovery.has(companionId)) continue;
+      pendingCompanionRecovery.delete(companionId);
+      const conv = state.companionConversations?.[companionId];
+      if (!conv || !dirtyCompanionConversations.has(companionId) || !companionObserved(companionId)) continue;
+      const warmTail =
+        foreground && conv.status === "ready" && !conv.hasNewer && !companionScrollAnchors.has(companionId);
       if (!warmTail && state.connection !== "live") continue;
-      petRecovery.add(petId);
+      companionRecovery.add(companionId);
       const opts = { silent: true, warmTail, ...(conv.matterId !== undefined ? { matterId: conv.matterId } : {}) };
-      const read = loadPetMessages(petId, opts);
+      const read = loadCompanionMessages(companionId, opts);
       void read
         .catch(() => {})
         .finally(() => {
-          petRecovery.delete(petId);
-          drainPetRecovery(foreground && !signal.aborted);
+          companionRecovery.delete(companionId);
+          drainCompanionRecovery(foreground && !signal.aborted);
         });
     }
   }
@@ -4606,11 +4660,11 @@ export function createHostStore(client: HostClient, options: HostStoreOptions = 
         optimisticOverlays.clear();
         dirtyConversations.clear();
         deltaDesyncedConversations.clear();
-        dirtyPetConversations.clear();
-        petScrollAnchors.clear();
+        dirtyCompanionConversations.clear();
+        companionScrollAnchors.clear();
         lastSseEventId = null;
         clearAllDesyncTimers();
-        cancelPetReads();
+        cancelCompanionReads();
         clearChangesReloadTimers();
         cancelChangesReads();
         files.clear();
@@ -4620,15 +4674,17 @@ export function createHostStore(client: HostClient, options: HostStoreOptions = 
         selectedConversations.clear();
       }
       // Keep loaded conversations; reload only currently observed stale conversations to avoid a thundering herd.
-      const nextPets = snap.pets ?? [];
-      const nextPrimaryPetId =
-        snap.primaryPetId ?? nextPets.find((p) => p.isPrimary && p.status !== "archived")?.petId ?? null;
-      const nextPetDefaults = snap.petDefaults ?? null;
-      const nextPetPermissions: Record<string, PetPendingPermission[]> = {};
-      for (const perm of snap.petPermissions ?? []) {
-        const arr = nextPetPermissions[perm.petId] ?? [];
+      const nextCompanions = snap.companions ?? [];
+      const nextPrimaryCompanionId =
+        snap.primaryCompanionId ??
+        nextCompanions.find((p) => p.isPrimary && p.status !== "archived")?.companionId ??
+        null;
+      const nextCompanionDefaults = snap.companionDefaults ?? null;
+      const nextCompanionPermissions: Record<string, CompanionPendingPermission[]> = {};
+      for (const perm of snap.companionPermissions ?? []) {
+        const arr = nextCompanionPermissions[perm.companionId] ?? [];
         arr.push(perm);
-        nextPetPermissions[perm.petId] = arr;
+        nextCompanionPermissions[perm.companionId] = arr;
       }
       const priorNonSnapshot = sameTree ? (state.syncWarnings ?? []).filter((w) => w.scope !== "snapshot") : [];
       const mergedSyncWarnings =
@@ -4675,10 +4731,10 @@ export function createHostStore(client: HostClient, options: HostStoreOptions = 
         ...(snap.autoResumeSettings !== undefined ? { autoResumeSettings: snap.autoResumeSettings } : {}),
         schedules: snap.schedules ?? [],
         runs: keepHydratedDeferred ? state.runs : (snap.runs ?? []),
-        petDefaults: nextPetDefaults,
-        pets: nextPets,
-        primaryPetId: nextPrimaryPetId,
-        petPermissions: nextPetPermissions,
+        companionDefaults: nextCompanionDefaults,
+        companions: nextCompanions,
+        primaryCompanionId: nextPrimaryCompanionId,
+        companionPermissions: nextCompanionPermissions,
         assignments: snap.assignments ?? [],
         reports: keepHydratedDeferred ? (state.reports ?? []) : (snap.reports ?? []),
         crossQuestions: snap.crossQuestions ?? [],
@@ -4706,30 +4762,30 @@ export function createHostStore(client: HostClient, options: HostStoreOptions = 
       const nextScope = currentScope();
       if (nextScope) {
         persistScopeHint(nextScope);
-        void cache.putPetSummaries?.(nextScope, {
-          pets: nextPets,
-          primaryPetId: nextPrimaryPetId,
-          petDefaults: nextPetDefaults,
+        void cache.putCompanionSummaries?.(nextScope, {
+          companions: nextCompanions,
+          primaryCompanionId: nextPrimaryCompanionId,
+          companionDefaults: nextCompanionDefaults,
         });
-        void cache.getPetOutbox?.(nextScope).then((items) => {
+        void cache.getCompanionOutbox?.(nextScope).then((items) => {
           if (signal.aborted || disposed || request !== snapshotRequest) return;
-          const grouped: Record<string, PetOutboxItem[]> = {};
+          const grouped: Record<string, CompanionOutboxItem[]> = {};
           const settledIds: string[] = [];
           for (const item of items) {
-            const loadedMsgs = state.petConversations?.[item.petId]?.messages ?? [];
-            if (loadedMsgs.some((m) => isPetOutboxSettledByMessage(item, m))) {
+            const loadedMsgs = state.companionConversations?.[item.companionId]?.messages ?? [];
+            if (loadedMsgs.some((m) => isCompanionOutboxSettledByMessage(item, m))) {
               settledIds.push(item.commandId);
               continue;
             }
-            const list = grouped[item.petId] ?? [];
+            const list = grouped[item.companionId] ?? [];
             list.push(item);
-            grouped[item.petId] = list;
+            grouped[item.companionId] = list;
           }
           for (const cid of settledIds) {
-            void cache.deletePetOutboxItem?.(nextScope, cid);
+            void cache.deleteCompanionOutboxItem?.(nextScope, cid);
           }
           if (Object.keys(grouped).length > 0) {
-            set({ ...state, petOutbox: grouped }, { treeChanged: false });
+            set({ ...state, companionOutbox: grouped }, { treeChanged: false });
           }
         });
       }
@@ -4761,21 +4817,24 @@ export function createHostStore(client: HostClient, options: HostStoreOptions = 
           }
           void loadConversation(id, { silent: true });
         }
-        // Anchor-preserving Pet resync on 410 cursor_expired / snapshot resync.
+        // Anchor-preserving Companion resync on 410 cursor_expired / snapshot resync.
         if (sameTree) {
           // Silent preloads can be in flight before a conversation exists.
-          for (const [petId, read] of petLoading) {
-            if (!state.petConversations?.[petId]?.hasNewer && !petScrollAnchors.has(petId))
+          for (const [companionId, read] of companionLoading) {
+            if (!state.companionConversations?.[companionId]?.hasNewer && !companionScrollAnchors.has(companionId))
               read.coverThrough = snap.seq;
           }
-          for (const [petId, petConv] of Object.entries(state.petConversations ?? {})) {
-            if (petConv.status !== "ready") continue;
-            const anchored = petConv.hasNewer || petScrollAnchors.has(petId);
-            if (isResync || (!anchored && (petConv.cached || (petConv.seq !== undefined && petConv.seq < snap.seq)))) {
-              dirtyPetConversations.add(petId);
+          for (const [companionId, companionConv] of Object.entries(state.companionConversations ?? {})) {
+            if (companionConv.status !== "ready") continue;
+            const anchored = companionConv.hasNewer || companionScrollAnchors.has(companionId);
+            if (
+              isResync ||
+              (!anchored && (companionConv.cached || (companionConv.seq !== undefined && companionConv.seq < snap.seq)))
+            ) {
+              dirtyCompanionConversations.add(companionId);
             }
           }
-          revalidateObservedPetMessages();
+          revalidateObservedCompanionMessages();
         }
       }
     })();
@@ -4921,8 +4980,8 @@ export function createHostStore(client: HostClient, options: HostStoreOptions = 
               disconnectNoticeVisible: false,
             });
             settleAttemptWaiters();
-            void flushQueuedPetOutbox();
-            revalidateObservedPetMessages();
+            void flushQueuedCompanionOutbox();
+            revalidateObservedCompanionMessages();
             if (!needsPostReconnectRefresh || signal.aborted) return;
             for (const id of watchedChangesRefs.keys()) scheduleObservedChangesReload(id, 60);
             const observedSet = observedAgentIds !== null ? new Set(observedAgentIds) : null;
@@ -5016,9 +5075,9 @@ export function createHostStore(client: HostClient, options: HostStoreOptions = 
               lastSseEventId = String(e.seq);
               if (e.type === "turn.upserted" || e.type === "item.upserted" || e.type === "item.removed") {
                 recordConversationUpdate(e);
-              } else if (e.type === "pet.message.upserted" || e.type === "pet.message.removed") {
-                const petId = e.type === "pet.message.upserted" ? e.message.petId : e.petId;
-                petLoading.get(petId)?.updates.push(e);
+              } else if (e.type === "companion.message.upserted" || e.type === "companion.message.removed") {
+                const companionId = e.type === "companion.message.upserted" ? e.message.companionId : e.companionId;
+                companionLoading.get(companionId)?.updates.push(e);
               }
               const prevState = state;
               const next = applyEvent(state, e);
@@ -5051,43 +5110,46 @@ export function createHostStore(client: HostClient, options: HostStoreOptions = 
               const isConvOnly = e.type === "item.upserted" || e.type === "item.removed" || e.type === "turn.upserted";
               const isTurnUsage = e.type === "turn.usage.updated";
               const isCursorOnly = e.type === "host.cursor";
-              const isPetStreamOnly =
-                e.type === "pet.message.upserted" ||
-                e.type === "pet.message.removed" ||
-                e.type === "pet.turn.upserted" ||
-                e.type === "pet.permission.upserted" ||
-                e.type === "pet.permission.resolved" ||
-                e.type === "pet.worker.upserted" ||
-                e.type === "pet.delegation.upserted" ||
-                e.type === "pet.matter.upserted" ||
-                e.type === "pet.trigger.upserted" ||
-                e.type === "pet.triggerRun.created" ||
-                e.type === "pet.compaction.upserted" ||
-                e.type === "pet.notification.delivered";
-              const petEventPid =
-                e.type === "pet.message.upserted"
-                  ? e.message.petId
-                  : e.type === "pet.message.removed"
-                    ? e.petId
-                    : e.type === "pet.turn.upserted"
-                      ? e.turn.petId
-                      : e.type === "pet.permission.upserted"
-                        ? e.permission.petId
-                        : e.type === "pet.permission.resolved"
-                          ? e.petId
-                          : e.type === "pet.worker.upserted"
-                            ? e.worker.petId
-                            : e.type === "pet.matter.upserted"
-                              ? e.matter.petId
-                              : e.type === "pet.trigger.upserted"
-                                ? e.trigger.petId
-                                : e.type === "pet.triggerRun.created"
-                                  ? e.run.petId
-                                  : e.type === "pet.compaction.upserted"
-                                    ? e.proposal.petId
-                                    : e.type === "pet.notification.delivered"
-                                      ? e.delivery.petId
-                                      : undefined;
+              const isCompanionStreamOnly =
+                e.type === "companion.message.upserted" ||
+                e.type === "companion.message.removed" ||
+                e.type === "companion.turn.upserted" ||
+                e.type === "companion.permission.upserted" ||
+                e.type === "companion.permission.resolved" ||
+                e.type === "companion.worker.upserted" ||
+                e.type === "companion.delegation.upserted" ||
+                e.type === "companion.matter.upserted" ||
+                e.type === "companion.trigger.upserted" ||
+                e.type === "companion.triggerRun.created" ||
+                e.type === "companion.memory.run.upserted" ||
+                e.type === "companion.memory.updated" ||
+                e.type === "companion.notification.delivered";
+              const companionEventPid =
+                e.type === "companion.message.upserted"
+                  ? e.message.companionId
+                  : e.type === "companion.message.removed"
+                    ? e.companionId
+                    : e.type === "companion.turn.upserted"
+                      ? e.turn.companionId
+                      : e.type === "companion.permission.upserted"
+                        ? e.permission.companionId
+                        : e.type === "companion.permission.resolved"
+                          ? e.companionId
+                          : e.type === "companion.worker.upserted"
+                            ? e.worker.companionId
+                            : e.type === "companion.matter.upserted"
+                              ? e.matter.companionId
+                              : e.type === "companion.trigger.upserted"
+                                ? e.trigger.companionId
+                                : e.type === "companion.triggerRun.created"
+                                  ? e.run.companionId
+                                  : e.type === "companion.memory.run.upserted"
+                                    ? e.run.companionId
+                                    : e.type === "companion.memory.updated"
+                                      ? e.companionId
+                                      : e.type === "companion.notification.delivered"
+                                        ? e.delivery.companionId
+                                        : undefined;
               const convAgentId =
                 e.type === "item.upserted"
                   ? e.item.agentId
@@ -5108,28 +5170,28 @@ export function createHostStore(client: HostClient, options: HostStoreOptions = 
               setBatched(
                 next,
                 isCursorOnly
-                  ? { convIds: [], petIds: [], treeChanged: false }
+                  ? { convIds: [], companionIds: [], treeChanged: false }
                   : isConvOnly && convAgentId
                     ? {
                         convIds: [convAgentId],
-                        petIds: [],
+                        companionIds: [],
                         treeChanged: next.pendingPreviews !== prevState.pendingPreviews,
                       }
                     : isTurnUsage
                       ? {
                           convIds: convAgentId ? [convAgentId] : [],
-                          petIds: [],
+                          companionIds: [],
                           treeChanged: next.agents !== prevState.agents,
                         }
-                      : isPetStreamOnly
+                      : isCompanionStreamOnly
                         ? {
                             convIds: [],
-                            ...(petEventPid ? { petIds: [petEventPid] } : {}),
+                            ...(companionEventPid ? { companionIds: [companionEventPid] } : {}),
                             treeChanged:
-                              next.pets !== prevState.pets ||
-                              next.petWorkers !== prevState.petWorkers ||
-                              next.petMatters !== prevState.petMatters ||
-                              next.petDelegations !== prevState.petDelegations,
+                              next.companions !== prevState.companions ||
+                              next.companionWorkers !== prevState.companionWorkers ||
+                              next.companionMatters !== prevState.companionMatters ||
+                              next.companionDelegations !== prevState.companionDelegations,
                           }
                         : undefined,
               );
@@ -5176,33 +5238,38 @@ export function createHostStore(client: HostClient, options: HostStoreOptions = 
                 const updatedConv = next.conversations[e.turn.agentId];
                 if (updatedConv) schedulePersistConversation(e.turn.agentId);
               }
-              if (e.type === "pet.message.upserted") {
-                const updatedPetConv = next.petConversations?.[e.message.petId];
-                if (updatedPetConv) persistPetMessagesSnapshot(e.message.petId, updatedPetConv);
-                const prevOutboxList = prevState.petOutbox?.[e.message.petId];
-                const { prunedIds } = prunePetOutboxForMessages(prevOutboxList, [e.message]);
+              if (e.type === "companion.message.upserted") {
+                const updatedCompanionConv = next.companionConversations?.[e.message.companionId];
+                if (updatedCompanionConv) persistCompanionMessagesSnapshot(e.message.companionId, updatedCompanionConv);
+                const prevOutboxList = prevState.companionOutbox?.[e.message.companionId];
+                const { prunedIds } = pruneCompanionOutboxForMessages(prevOutboxList, [e.message]);
                 if (prunedIds.length > 0) {
                   const scope = currentScope();
                   if (scope) {
                     for (const cid of prunedIds) {
-                      void cache.deletePetOutboxItem?.(scope, cid);
+                      void cache.deleteCompanionOutboxItem?.(scope, cid);
                     }
                   }
                 }
               }
-              if (e.type === "pet.matter.upserted") {
+              if (e.type === "companion.matter.upserted") {
                 const scope = currentScope();
-                const updatedMatters = next.petMatters?.[e.matter.petId];
-                if (scope && updatedMatters) void cache.putPetMatters?.(scope, e.matter.petId, updatedMatters);
+                const updatedMatters = next.companionMatters?.[e.matter.companionId];
+                if (scope && updatedMatters)
+                  void cache.putCompanionMatters?.(scope, e.matter.companionId, updatedMatters);
               }
-              if (e.type === "pet.defaults.updated" || e.type === "pet.upserted" || e.type === "pet.removed") {
-                if (e.type === "pet.removed") cancelPetReads(e.petId);
+              if (
+                e.type === "companion.defaults.updated" ||
+                e.type === "companion.upserted" ||
+                e.type === "companion.removed"
+              ) {
+                if (e.type === "companion.removed") cancelCompanionReads(e.companionId);
                 const scope = currentScope();
                 if (scope) {
-                  void cache.putPetSummaries?.(scope, {
-                    pets: [...next.pets],
-                    primaryPetId: next.primaryPetId,
-                    petDefaults: next.petDefaults,
+                  void cache.putCompanionSummaries?.(scope, {
+                    companions: [...next.companions],
+                    primaryCompanionId: next.primaryCompanionId,
+                    companionDefaults: next.companionDefaults,
                   });
                 }
               }
@@ -5217,27 +5284,30 @@ export function createHostStore(client: HostClient, options: HostStoreOptions = 
                 scheduleTreePersist(false);
               }
               applyEventInvalidations(e, next, prevState);
-            } else if (e.type === "pet.phase") {
+            } else if (e.type === "companion.phase") {
               setBatched(
-                { ...state, petPhases: { ...(state.petPhases ?? {}), [e.petId]: e } },
-                { convIds: [], petIds: [e.petId], treeChanged: false },
+                { ...state, companionPhases: { ...(state.companionPhases ?? {}), [e.companionId]: e } },
+                { convIds: [], companionIds: [e.companionId], treeChanged: false },
               );
-            } else if (e.type === "pet.trace.entry") {
-              const prevTraces = state.petLiveTraces ?? {};
+            } else if (e.type === "companion.trace.entry") {
+              const prevTraces = state.companionLiveTraces ?? {};
               const existing = prevTraces[e.turnId] ?? [];
               const nextEntries = existing.some((x) => x.seq === e.entry.seq)
                 ? existing
                 : [...existing, e.entry].slice(-500);
-              const nextTraces: Record<string, readonly PetTraceEntry[]> = { ...prevTraces, [e.turnId]: nextEntries };
+              const nextTraces: Record<string, readonly CompanionTraceEntry[]> = {
+                ...prevTraces,
+                [e.turnId]: nextEntries,
+              };
               const traceKeys = Object.keys(nextTraces);
-              if (traceKeys.length > MAX_PET_LIVE_TRACES) {
-                for (const staleKey of traceKeys.slice(0, traceKeys.length - MAX_PET_LIVE_TRACES)) {
+              if (traceKeys.length > MAX_COMPANION_LIVE_TRACES) {
+                for (const staleKey of traceKeys.slice(0, traceKeys.length - MAX_COMPANION_LIVE_TRACES)) {
                   if (staleKey !== e.turnId) delete nextTraces[staleKey];
                 }
               }
               setBatched(
-                { ...state, petLiveTraces: nextTraces },
-                { convIds: [], petIds: [e.petId], treeChanged: false },
+                { ...state, companionLiveTraces: nextTraces },
+                { convIds: [], companionIds: [e.companionId], treeChanged: false },
               );
             } else if (e.type === "agentSoftware.updated" || e.type === "agentSoftware.log") {
               setBatched(applySoftwareEvent(state, e));
@@ -6024,46 +6094,56 @@ export function createHostStore(client: HostClient, options: HostStoreOptions = 
 
   // These local reads can outlive the HTTP page or a same-scope snapshot.
   // New reads, cancellation and scope purges invalidate the previous owner.
-  function hydratePetDetails(petId: string, scope: CacheScope) {
+  function hydrateCompanionDetails(companionId: string, scope: CacheScope) {
     const read = { draftChanged: false };
-    petDetailReads.set(petId, read);
+    companionDetailReads.set(companionId, read);
     const hydrate = async <T>(value: T | Promise<T | null> | null | undefined, project: (v: T) => HostState) => {
       const cached = await value;
       const active = currentScope();
       if (
         !cached ||
         disposed ||
-        petDetailReads.get(petId) !== read ||
+        companionDetailReads.get(companionId) !== read ||
         !active ||
         options.isCurrentCacheScope?.() === false ||
         cacheScopeKey(active) !== cacheScopeKey(scope)
       )
         return;
       const next = project(cached);
-      if (next !== state) set(next, { petIds: [petId], treeChanged: false });
+      if (next !== state) set(next, { companionIds: [companionId], treeChanged: false });
     };
     void Promise.allSettled([
-      !state.petDrafts?.[petId] &&
-        hydrate(cache.peekPetDraft?.(scope, petId) ?? cache.getPetDraft?.(scope, petId), (draft) =>
-          read.draftChanged || state.petDrafts?.[petId]
-            ? state
-            : { ...state, petDrafts: { ...state.petDrafts, [petId]: draft } },
+      !state.companionDrafts?.[companionId] &&
+        hydrate(
+          cache.peekCompanionDraft?.(scope, companionId) ?? cache.getCompanionDraft?.(scope, companionId),
+          (draft) =>
+            read.draftChanged || state.companionDrafts?.[companionId]
+              ? state
+              : { ...state, companionDrafts: { ...state.companionDrafts, [companionId]: draft } },
         ),
-      !state.petMatters?.[petId] &&
-        hydrate(cache.peekPetMatters?.(scope, petId) ?? cache.getPetMatters?.(scope, petId), (data) =>
-          state.petMatters?.[petId] ? state : { ...state, petMatters: { ...state.petMatters, [petId]: data.matters } },
+      !state.companionMatters?.[companionId] &&
+        hydrate(
+          cache.peekCompanionMatters?.(scope, companionId) ?? cache.getCompanionMatters?.(scope, companionId),
+          (data) =>
+            state.companionMatters?.[companionId]
+              ? state
+              : { ...state, companionMatters: { ...state.companionMatters, [companionId]: data.matters } },
         ),
-      !state.petHotMemory?.[petId] &&
-        hydrate(cache.peekPetHotMemory?.(scope, petId) ?? cache.getPetHotMemory?.(scope, petId), (memory) =>
-          state.petHotMemory?.[petId] ? state : { ...state, petHotMemory: { ...state.petHotMemory, [petId]: memory } },
+      !state.companionHotMemory?.[companionId] &&
+        hydrate(
+          cache.peekCompanionHotMemory?.(scope, companionId) ?? cache.getCompanionHotMemory?.(scope, companionId),
+          (memory) =>
+            state.companionHotMemory?.[companionId]
+              ? state
+              : { ...state, companionHotMemory: { ...state.companionHotMemory, [companionId]: memory } },
         ),
     ]).then(() => {
-      if (petDetailReads.get(petId) === read) petDetailReads.delete(petId);
+      if (companionDetailReads.get(companionId) === read) companionDetailReads.delete(companionId);
     });
   }
 
-  function loadPetMessages(
-    petId: string,
+  function loadCompanionMessages(
+    companionId: string,
     loadOptions?: {
       silent?: boolean;
       forceTail?: boolean;
@@ -6076,34 +6156,34 @@ export function createHostStore(client: HostClient, options: HostStoreOptions = 
     const matterId = loadOptions?.matterId;
     const limit = loadOptions?.limit ?? 50;
     if (!forceTail) {
-      const pending = petLoading.get(petId);
+      const pending = companionLoading.get(companionId);
       if (pending) return pending.done;
     } else {
-      cancelPetReads(petId);
+      cancelCompanionReads(companionId);
     }
     const silent = loadOptions?.silent ?? false;
     const controller = new AbortController();
     const { signal } = controller;
     const scope = currentScope();
 
-    const hydrateTail = (cached: CachedPetMessagesRecord) => {
+    const hydrateTail = (cached: CachedCompanionMessagesRecord) => {
       const active = currentScope();
       if (
         signal.aborted ||
         disposed ||
         !active ||
         options.isCurrentCacheScope?.() === false ||
-        cached.petId !== petId ||
+        cached.companionId !== companionId ||
         cached.scope !== cacheScopeKey(active) ||
-        state.petConversations?.[petId]?.status === "ready"
+        state.companionConversations?.[companionId]?.status === "ready"
       )
         return;
       set(
         {
           ...state,
-          petConversations: {
-            ...(state.petConversations ?? {}),
-            [petId]: {
+          companionConversations: {
+            ...(state.companionConversations ?? {}),
+            [companionId]: {
               status: "ready",
               messages: cached.messages,
               hasMore: cached.hasMore,
@@ -6119,20 +6199,20 @@ export function createHostStore(client: HostClient, options: HostStoreOptions = 
             },
           },
         },
-        { petIds: [petId], treeChanged: false },
+        { companionIds: [companionId], treeChanged: false },
       );
     };
-    if (!forceTail && state.petConversations?.[petId]?.status !== "ready") {
-      const memCached = scope ? cache.peekPetMessages?.(scope, petId) : null;
+    if (!forceTail && state.companionConversations?.[companionId]?.status !== "ready") {
+      const memCached = scope ? cache.peekCompanionMessages?.(scope, companionId) : null;
       if (memCached) {
         hydrateTail(memCached);
       } else if (!silent) {
         set(
           {
             ...state,
-            petConversations: {
-              ...(state.petConversations ?? {}),
-              [petId]: {
+            companionConversations: {
+              ...(state.companionConversations ?? {}),
+              [companionId]: {
                 status: "loading",
                 messages: [],
                 hasMore: false,
@@ -6147,7 +6227,7 @@ export function createHostStore(client: HostClient, options: HostStoreOptions = 
               },
             },
           },
-          { petIds: [petId], treeChanged: false },
+          { companionIds: [companionId], treeChanged: false },
         );
       }
     }
@@ -6155,54 +6235,58 @@ export function createHostStore(client: HostClient, options: HostStoreOptions = 
     const done = Promise.resolve().then(async () => {
       if (signal.aborted) return;
       const curScope = currentScope();
-      const getCurPetConv = () => state.petConversations?.[petId];
+      const getCurCompanionConv = () => state.companionConversations?.[companionId];
       if (curScope && !loadOptions?.warmTail) {
-        hydratePetDetails(petId, curScope);
-        if (!forceTail && getCurPetConv()?.status !== "ready" && cache.getPetMessages) {
-          await waitForCache(cache.getPetMessages(curScope, petId), CONVERSATION_CACHE_WAIT_MS, (cached) => {
-            if (petLoading.get(petId)?.controller === controller) hydrateTail(cached);
-          });
+        hydrateCompanionDetails(companionId, curScope);
+        if (!forceTail && getCurCompanionConv()?.status !== "ready" && cache.getCompanionMessages) {
+          await waitForCache(
+            cache.getCompanionMessages(curScope, companionId),
+            CONVERSATION_CACHE_WAIT_MS,
+            (cached) => {
+              if (companionLoading.get(companionId)?.controller === controller) hydrateTail(cached);
+            },
+          );
           if (signal.aborted) return;
         }
       }
 
       if (
         !forceTail &&
-        state.petConversations?.[petId]?.status === "ready" &&
-        !state.petConversations?.[petId]?.hasNewer &&
+        state.companionConversations?.[companionId]?.status === "ready" &&
+        !state.companionConversations?.[companionId]?.hasNewer &&
         ((!loadOptions?.warmTail && state.connection === "reconnecting") || isBrowserOffline())
       ) {
-        dirtyPetConversations.add(petId);
-        if (petLoading.get(petId)?.controller === controller) petLoading.delete(petId);
+        dirtyCompanionConversations.add(companionId);
+        if (companionLoading.get(companionId)?.controller === controller) companionLoading.delete(companionId);
         return;
       }
 
-      const window = getCurPetConv();
+      const window = getCurCompanionConv();
       if (
         !forceTail &&
-        dirtyPetConversations.has(petId) &&
+        dirtyCompanionConversations.has(companionId) &&
         window?.status === "ready" &&
         (window.matterId ?? null) === (matterId ?? null) &&
         window.oldestSeq !== null &&
-        (window.hasNewer || petScrollAnchors.has(petId))
+        (window.hasNewer || companionScrollAnchors.has(companionId))
       ) {
         try {
-          await resyncPetAnchoredWindow(petId, window, signal);
+          await resyncCompanionAnchoredWindow(companionId, window, signal);
         } finally {
-          if (petLoading.get(petId)?.controller === controller) petLoading.delete(petId);
+          if (companionLoading.get(companionId)?.controller === controller) companionLoading.delete(companionId);
         }
         return;
       }
 
-      if (!client.pet) {
-        if (petLoading.get(petId)?.controller === controller) petLoading.delete(petId);
+      if (!client.companion) {
+        if (companionLoading.get(companionId)?.controller === controller) companionLoading.delete(companionId);
         return;
       }
 
-      let next: PetConversationState;
+      let next: CompanionConversationState;
       try {
-        const curBefore = state.petConversations?.[petId];
-        const petSinceSeq =
+        const curBefore = state.companionConversations?.[companionId];
+        const companionSinceSeq =
           !forceTail &&
           curBefore?.status === "ready" &&
           !curBefore.hasNewer &&
@@ -6211,16 +6295,16 @@ export function createHostStore(client: HostClient, options: HostStoreOptions = 
           (curBefore.matterId ?? null) === (matterId ?? null)
             ? curBefore.seq
             : undefined;
-        const page = await client.pet.messages(petId, {
+        const page = await client.companion.messages(companionId, {
           limit,
           ...(matterId ? { matterId } : {}),
-          ...(petSinceSeq !== undefined ? { sinceSeq: petSinceSeq, incremental: true } : {}),
+          ...(companionSinceSeq !== undefined ? { sinceSeq: companionSinceSeq, incremental: true } : {}),
           signal,
         });
         if (signal.aborted) return;
-        const read = petLoading.get(petId);
+        const read = companionLoading.get(companionId);
         if (read?.controller !== controller) return;
-        const cur = state.petConversations?.[petId];
+        const cur = state.companionConversations?.[companionId];
         if (page.unchanged && cur?.status === "ready") {
           next = {
             ...cur,
@@ -6233,7 +6317,7 @@ export function createHostStore(client: HostClient, options: HostStoreOptions = 
         } else if (page.incremental && cur?.status === "ready" && !cur.hasNewer && !forceTail) {
           const removedIds = new Set(page.removedMessageIds ?? []);
           const base = removedIds.size > 0 ? cur.messages.filter((m) => !removedIds.has(m.messageId)) : cur.messages;
-          const merged = upsertSortedPetMessages(base, page.messages);
+          const merged = upsertSortedCompanionMessages(base, page.messages);
           next = {
             ...cur,
             status: "ready",
@@ -6261,7 +6345,7 @@ export function createHostStore(client: HostClient, options: HostStoreOptions = 
             if (curNewest >= freshOldest - 1) {
               const older = cur.messages.filter((m) => m.seq < freshOldest);
               if (older.length > 0) {
-                merged = upsertSortedPetMessages(older, freshMessages);
+                merged = upsertSortedCompanionMessages(older, freshMessages);
                 hasMore = cur.hasMore;
                 oldestSeq = cur.oldestSeq ?? merged[0]?.seq ?? null;
               }
@@ -6283,7 +6367,7 @@ export function createHostStore(client: HostClient, options: HostStoreOptions = 
             ...(matterId !== undefined ? { matterId } : {}),
           };
         }
-        for (const event of read.updates) next = projectPetMessage(next, event);
+        for (const event of read.updates) next = projectCompanionMessage(next, event);
         if (
           read.coverThrough !== undefined &&
           page.seq !== undefined &&
@@ -6292,11 +6376,11 @@ export function createHostStore(client: HostClient, options: HostStoreOptions = 
         ) {
           // Keep newer live messages visible while filling the interval the snapshot skipped.
           next = { ...next, seq: page.seq };
-          dirtyPetConversations.add(petId);
-          if (petObserved(petId)) pendingPetRecovery.add(petId);
+          dirtyCompanionConversations.add(companionId);
+          if (companionObserved(companionId)) pendingCompanionRecovery.add(companionId);
         } else {
-          dirtyPetConversations.delete(petId);
-          if (!page.unchanged && !next.hasNewer) persistPetMessagesSnapshot(petId, next);
+          dirtyCompanionConversations.delete(companionId);
+          if (!page.unchanged && !next.hasNewer) persistCompanionMessagesSnapshot(companionId, next);
         }
       } catch (err) {
         if (signal.aborted) return;
@@ -6304,9 +6388,9 @@ export function createHostStore(client: HostClient, options: HostStoreOptions = 
           invalidate(err.message);
           return;
         }
-        const latest = state.petConversations?.[petId];
+        const latest = state.companionConversations?.[companionId];
         if (silent && latest?.status === "ready") {
-          if (petLoading.get(petId)?.controller === controller) petLoading.delete(petId);
+          if (companionLoading.get(companionId)?.controller === controller) companionLoading.delete(companionId);
           return;
         }
         next =
@@ -6326,32 +6410,37 @@ export function createHostStore(client: HostClient, options: HostStoreOptions = 
                 ...(matterId !== undefined ? { matterId } : {}),
               };
       }
-      if (petLoading.get(petId)?.controller === controller) petLoading.delete(petId);
-      const prevOutboxList = state.petOutbox?.[petId];
+      if (companionLoading.get(companionId)?.controller === controller) companionLoading.delete(companionId);
+      const prevOutboxList = state.companionOutbox?.[companionId];
       const { kept: keptOutbox, prunedIds } =
         next.status === "ready"
-          ? prunePetOutboxForMessages(prevOutboxList, next.messages)
+          ? pruneCompanionOutboxForMessages(prevOutboxList, next.messages)
           : { kept: prevOutboxList ?? [], prunedIds: [] };
-      const nextPetOutbox =
+      const nextCompanionOutbox =
         prunedIds.length > 0
           ? keptOutbox.length > 0
-            ? { ...(state.petOutbox ?? {}), [petId]: keptOutbox }
-            : omitKey(state.petOutbox, petId)
-          : state.petOutbox;
+            ? { ...(state.companionOutbox ?? {}), [companionId]: keptOutbox }
+            : omitKey(state.companionOutbox, companionId)
+          : state.companionOutbox;
       set(
         {
           ...state,
-          petConversations: { ...(state.petConversations ?? {}), [petId]: next },
-          ...(nextPetOutbox !== state.petOutbox ? { petOutbox: nextPetOutbox } : {}),
+          companionConversations: { ...(state.companionConversations ?? {}), [companionId]: next },
+          ...(nextCompanionOutbox !== state.companionOutbox ? { companionOutbox: nextCompanionOutbox } : {}),
         },
-        { petIds: [petId], treeChanged: false },
+        { companionIds: [companionId], treeChanged: false },
       );
-      if (next.status === "ready" && !next.error && pendingPetRecovery.has(petId) && !petRecovery.has(petId)) {
-        revalidateObservedPetMessages();
+      if (
+        next.status === "ready" &&
+        !next.error &&
+        pendingCompanionRecovery.has(companionId) &&
+        !companionRecovery.has(companionId)
+      ) {
+        revalidateObservedCompanionMessages();
       }
-      if (curScope && cache.deletePetOutboxItem && next.status === "ready") {
+      if (curScope && cache.deleteCompanionOutboxItem && next.status === "ready") {
         const idsToDelete = new Set<string>(prunedIds);
-        const peekedOutbox = cache.peekPetOutbox?.(curScope, petId);
+        const peekedOutbox = cache.peekCompanionOutbox?.(curScope, companionId);
         if (peekedOutbox && peekedOutbox.length > 0) {
           const pendingIds = new Set(peekedOutbox.map((item) => item.commandId));
           for (const msg of next.messages) {
@@ -6359,41 +6448,49 @@ export function createHostStore(client: HostClient, options: HostStoreOptions = 
           }
         }
         if (idsToDelete.size > 0) {
-          void Promise.all([...idsToDelete].map((cid) => cache.deletePetOutboxItem?.(curScope, cid).catch(() => {})));
+          void Promise.all(
+            [...idsToDelete].map((cid) => cache.deleteCompanionOutboxItem?.(curScope, cid).catch(() => {})),
+          );
         }
       }
     });
-    petLoading.set(petId, { controller, done, updates: [] });
+    companionLoading.set(companionId, { controller, done, updates: [] });
     return done;
   }
 
-  function loadOlderPetMessages(petId: string, limit = 50): Promise<void> {
-    const existing = petLoadingOlder.get(petId);
+  function loadOlderCompanionMessages(companionId: string, limit = 50): Promise<void> {
+    const existing = companionLoadingOlder.get(companionId);
     if (existing) return existing.done;
-    const cur = state.petConversations?.[petId];
-    const petClient = client.pet;
-    if (!cur || cur.status !== "ready" || !cur.hasMore || cur.oldestSeq == null || !petClient) {
+    const cur = state.companionConversations?.[companionId];
+    const companionClient = client.companion;
+    if (!cur || cur.status !== "ready" || !cur.hasMore || cur.oldestSeq == null || !companionClient) {
       return Promise.resolve();
     }
     const controller = new AbortController();
     const beforeSeq = cur.oldestSeq;
     set(
-      { ...state, petConversations: { ...(state.petConversations ?? {}), [petId]: { ...cur, loadingOlder: true } } },
-      { petIds: [petId], treeChanged: false },
+      {
+        ...state,
+        companionConversations: {
+          ...(state.companionConversations ?? {}),
+          [companionId]: { ...cur, loadingOlder: true },
+        },
+      },
+      { companionIds: [companionId], treeChanged: false },
     );
     const done = (async () => {
       try {
-        const older = await petClient.messages(petId, {
+        const older = await companionClient.messages(companionId, {
           beforeSeq,
           limit,
           ...(cur.matterId ? { matterId: cur.matterId } : {}),
           signal: controller.signal,
         });
         if (controller.signal.aborted) return;
-        const latest = state.petConversations?.[petId];
+        const latest = state.companionConversations?.[companionId];
         if (!latest || latest.status !== "ready") return;
-        const merged = upsertSortedPetMessages(older.messages, latest.messages);
-        const updated: PetConversationState = {
+        const merged = upsertSortedCompanionMessages(older.messages, latest.messages);
+        const updated: CompanionConversationState = {
           ...latest,
           messages: merged,
           hasMore: older.hasMore,
@@ -6402,8 +6499,8 @@ export function createHostStore(client: HostClient, options: HostStoreOptions = 
           loadingOlder: false,
         };
         set(
-          { ...state, petConversations: { ...(state.petConversations ?? {}), [petId]: updated } },
-          { petIds: [petId], treeChanged: false },
+          { ...state, companionConversations: { ...(state.companionConversations ?? {}), [companionId]: updated } },
+          { companionIds: [companionId], treeChanged: false },
         );
       } catch (err) {
         if (controller.signal.aborted) return;
@@ -6411,51 +6508,61 @@ export function createHostStore(client: HostClient, options: HostStoreOptions = 
           invalidate(err.message);
           return;
         }
-        const latest = state.petConversations?.[petId];
+        const latest = state.companionConversations?.[companionId];
         if (latest?.status === "ready") {
           set(
             {
               ...state,
-              petConversations: { ...(state.petConversations ?? {}), [petId]: { ...latest, loadingOlder: false } },
+              companionConversations: {
+                ...(state.companionConversations ?? {}),
+                [companionId]: { ...latest, loadingOlder: false },
+              },
             },
-            { petIds: [petId], treeChanged: false },
+            { companionIds: [companionId], treeChanged: false },
           );
         }
       } finally {
-        if (petLoadingOlder.get(petId)?.controller === controller) petLoadingOlder.delete(petId);
+        if (companionLoadingOlder.get(companionId)?.controller === controller)
+          companionLoadingOlder.delete(companionId);
       }
     })();
-    petLoadingOlder.set(petId, { controller, done });
+    companionLoadingOlder.set(companionId, { controller, done });
     return done;
   }
 
-  function loadNewerPetMessages(petId: string, limit = 50): Promise<void> {
-    const existing = petLoadingNewer.get(petId);
+  function loadNewerCompanionMessages(companionId: string, limit = 50): Promise<void> {
+    const existing = companionLoadingNewer.get(companionId);
     if (existing) return existing.done;
-    const cur = state.petConversations?.[petId];
-    const petClient = client.pet;
-    if (!cur || cur.status !== "ready" || !cur.hasNewer || cur.newestSeq == null || !petClient) {
+    const cur = state.companionConversations?.[companionId];
+    const companionClient = client.companion;
+    if (!cur || cur.status !== "ready" || !cur.hasNewer || cur.newestSeq == null || !companionClient) {
       return Promise.resolve();
     }
     const controller = new AbortController();
     const afterSeq = cur.newestSeq;
     set(
-      { ...state, petConversations: { ...(state.petConversations ?? {}), [petId]: { ...cur, loadingNewer: true } } },
-      { petIds: [petId], treeChanged: false },
+      {
+        ...state,
+        companionConversations: {
+          ...(state.companionConversations ?? {}),
+          [companionId]: { ...cur, loadingNewer: true },
+        },
+      },
+      { companionIds: [companionId], treeChanged: false },
     );
     const done = (async () => {
       try {
-        const newer = await petClient.messages(petId, {
+        const newer = await companionClient.messages(companionId, {
           afterSeq,
           limit,
           ...(cur.matterId ? { matterId: cur.matterId } : {}),
           signal: controller.signal,
         });
         if (controller.signal.aborted) return;
-        const latest = state.petConversations?.[petId];
+        const latest = state.companionConversations?.[companionId];
         if (!latest || latest.status !== "ready") return;
-        const merged = upsertSortedPetMessages(latest.messages, newer.messages);
-        const updated: PetConversationState = {
+        const merged = upsertSortedCompanionMessages(latest.messages, newer.messages);
+        const updated: CompanionConversationState = {
           ...latest,
           messages: merged,
           hasNewer: newer.hasNewer,
@@ -6463,10 +6570,10 @@ export function createHostStore(client: HostClient, options: HostStoreOptions = 
           newestSeq: newer.newestSeq ?? merged.at(-1)?.seq ?? null,
           loadingNewer: false,
         };
-        if (!updated.hasNewer) persistPetMessagesSnapshot(petId, updated);
+        if (!updated.hasNewer) persistCompanionMessagesSnapshot(companionId, updated);
         set(
-          { ...state, petConversations: { ...(state.petConversations ?? {}), [petId]: updated } },
-          { petIds: [petId], treeChanged: false },
+          { ...state, companionConversations: { ...(state.companionConversations ?? {}), [companionId]: updated } },
+          { companionIds: [companionId], treeChanged: false },
         );
       } catch (err) {
         if (controller.signal.aborted) return;
@@ -6474,21 +6581,25 @@ export function createHostStore(client: HostClient, options: HostStoreOptions = 
           invalidate(err.message);
           return;
         }
-        const latest = state.petConversations?.[petId];
+        const latest = state.companionConversations?.[companionId];
         if (latest?.status === "ready") {
           set(
             {
               ...state,
-              petConversations: { ...(state.petConversations ?? {}), [petId]: { ...latest, loadingNewer: false } },
+              companionConversations: {
+                ...(state.companionConversations ?? {}),
+                [companionId]: { ...latest, loadingNewer: false },
+              },
             },
-            { petIds: [petId], treeChanged: false },
+            { companionIds: [companionId], treeChanged: false },
           );
         }
       } finally {
-        if (petLoadingNewer.get(petId)?.controller === controller) petLoadingNewer.delete(petId);
+        if (companionLoadingNewer.get(companionId)?.controller === controller)
+          companionLoadingNewer.delete(companionId);
       }
     })();
-    petLoadingNewer.set(petId, { controller, done });
+    companionLoadingNewer.set(companionId, { controller, done });
     return done;
   }
 
@@ -6527,17 +6638,17 @@ export function createHostStore(client: HostClient, options: HostStoreOptions = 
       if (read.prefetch) read.cancel();
       else dirtyConversations.add(id);
     }
-    for (const id of petLoading.keys()) dirtyPetConversations.add(id);
+    for (const id of companionLoading.keys()) dirtyCompanionConversations.add(id);
     const conversations = idlePages(state.conversations);
-    const petConversations = state.petConversations && idlePages(state.petConversations);
+    const companionConversations = state.companionConversations && idlePages(state.companionConversations);
     cancelConversationReads();
-    cancelPetReads();
+    cancelCompanionReads();
     const changesByWorkspace = cancelChangesReads();
     settleAttemptWaiters();
     const paused = {
       ...state,
       conversations,
-      ...(petConversations ? { petConversations } : {}),
+      ...(companionConversations ? { companionConversations } : {}),
       changesByWorkspace,
     };
     if (preserveCache) {
@@ -6833,178 +6944,185 @@ export function createHostStore(client: HostClient, options: HostStoreOptions = 
       };
     },
     getConversation: (agentId) => publishedState.conversations[agentId],
-    revalidateObservedPetMessages,
-    subscribePet(petId, l, observeMessages = true) {
-      let setForPet = petListeners.get(petId);
-      if (!setForPet) {
-        setForPet = new Set();
-        petListeners.set(petId, setForPet);
+    revalidateObservedCompanionMessages,
+    subscribeCompanion(companionId, l, observeMessages = true) {
+      let setForCompanion = companionListeners.get(companionId);
+      if (!setForCompanion) {
+        setForCompanion = new Set();
+        companionListeners.set(companionId, setForCompanion);
       }
-      setForPet.add(l);
+      setForCompanion.add(l);
       if (observeMessages) {
-        const n = observedPetWindows.get(petId) ?? 0;
-        observedPetWindows.set(petId, n + 1);
-        if (!n) revalidateObservedPetMessages();
+        const n = observedCompanionWindows.get(companionId) ?? 0;
+        observedCompanionWindows.set(companionId, n + 1);
+        if (!n) revalidateObservedCompanionMessages();
       }
       return () => {
         if (observeMessages) {
-          const n = observedPetWindows.get(petId) ?? 0;
-          if (n <= 1) observedPetWindows.delete(petId);
-          else observedPetWindows.set(petId, n - 1);
+          const n = observedCompanionWindows.get(companionId) ?? 0;
+          if (n <= 1) observedCompanionWindows.delete(companionId);
+          else observedCompanionWindows.set(companionId, n - 1);
         }
-        setForPet?.delete(l);
-        if (setForPet?.size === 0) petListeners.delete(petId);
+        setForCompanion?.delete(l);
+        if (setForCompanion?.size === 0) companionListeners.delete(companionId);
       };
     },
-    getPetConversation: (petId) => publishedState.petConversations?.[petId],
-    setPetScrollAnchor(petId, seq) {
-      if (seq === null) petScrollAnchors.delete(petId);
-      else petScrollAnchors.set(petId, seq);
+    getCompanionConversation: (companionId) => publishedState.companionConversations?.[companionId],
+    setCompanionScrollAnchor(companionId, seq) {
+      if (seq === null) companionScrollAnchors.delete(companionId);
+      else companionScrollAnchors.set(companionId, seq);
     },
-    getPetScrollAnchor: (petId) => petScrollAnchors.get(petId) ?? null,
-    loadPetMessages,
-    loadOlderPetMessages,
-    loadNewerPetMessages,
-    async loadPetConfig(petId) {
-      if (!client.pet) return null;
-      const cfg = await client.pet.get(petId);
+    getCompanionScrollAnchor: (companionId) => companionScrollAnchors.get(companionId) ?? null,
+    loadCompanionMessages,
+    loadOlderCompanionMessages,
+    loadNewerCompanionMessages,
+    async loadCompanionConfig(companionId) {
+      if (!client.companion) return null;
+      const cfg = await client.companion.get(companionId);
       set(
-        { ...state, petConfigs: { ...(state.petConfigs ?? {}), [petId]: cfg } },
-        { petIds: [petId], treeChanged: false },
+        { ...state, companionConfigs: { ...(state.companionConfigs ?? {}), [companionId]: cfg } },
+        { companionIds: [companionId], treeChanged: false },
       );
       return cfg;
     },
-    async loadPetMatters(petId) {
-      if (!client.pet) return [];
-      const matters = await client.pet.matters(petId);
+    async loadCompanionMatters(companionId) {
+      if (!client.companion) return [];
+      const matters = await client.companion.matters(companionId);
       const scope = currentScope();
-      if (scope) void cache.putPetMatters?.(scope, petId, matters);
+      if (scope) void cache.putCompanionMatters?.(scope, companionId, matters);
       set(
-        { ...state, petMatters: { ...(state.petMatters ?? {}), [petId]: matters } },
-        { petIds: [petId], treeChanged: false },
+        { ...state, companionMatters: { ...(state.companionMatters ?? {}), [companionId]: matters } },
+        { companionIds: [companionId], treeChanged: false },
       );
       return matters;
     },
-    async loadPetHotMemory(petId) {
-      if (!client.pet) return [];
-      const entries = await client.pet.memory(petId, { tier: "hot" });
+    async loadCompanionHotMemory(companionId) {
+      if (!client.companion) return null;
+      const overview = await client.companion.memory(companionId);
       const scope = currentScope();
-      const record: CachedPetHotMemoryRecord = {
+      const record: CachedCompanionHotMemoryRecord = {
         scope: scope ? cacheScopeKey(scope) : "anon",
-        petId,
-        markdown: entries.map((e) => `- [${e.topic}] ${e.text}`).join("\n"),
-        entries,
+        companionId,
+        markdown: overview.hotContent,
+        overview,
         updatedAt: Date.now(),
         cachedAt: Date.now(),
       };
       if (scope) {
-        void cache.putPetHotMemory?.(scope, {
-          petId,
+        void cache.putCompanionHotMemory?.(scope, {
+          companionId,
           markdown: record.markdown,
-          entries: record.entries,
+          overview: record.overview,
           updatedAt: record.updatedAt,
         });
       }
       set(
-        { ...state, petHotMemory: { ...(state.petHotMemory ?? {}), [petId]: record } },
-        { petIds: [petId], treeChanged: false },
+        {
+          ...state,
+          companionHotMemory: { ...(state.companionHotMemory ?? {}), [companionId]: record },
+          companionMemoryRuns: { ...(state.companionMemoryRuns ?? {}), [companionId]: overview.recentRuns },
+        },
+        { companionIds: [companionId], treeChanged: false },
       );
-      return entries;
+      return overview;
     },
-    async loadPetDelegations(petId) {
-      if (!client.pet) return [];
-      const delegations = await client.pet.delegations(petId);
+    async loadCompanionDelegations(companionId) {
+      if (!client.companion) return [];
+      const delegations = await client.companion.delegations(companionId);
       set(
-        { ...state, petDelegations: { ...(state.petDelegations ?? {}), [petId]: delegations } },
-        { petIds: [petId], treeChanged: false },
+        { ...state, companionDelegations: { ...(state.companionDelegations ?? {}), [companionId]: delegations } },
+        { companionIds: [companionId], treeChanged: false },
       );
       return delegations;
     },
-    async loadPetWorkers(petId) {
-      if (!client.pet) return [];
-      const workers = await client.pet.workers(petId);
+    async loadCompanionWorkers(companionId) {
+      if (!client.companion) return [];
+      const workers = await client.companion.workers(companionId);
       set(
-        { ...state, petWorkers: { ...(state.petWorkers ?? {}), [petId]: workers } },
-        { petIds: [petId], treeChanged: false },
+        { ...state, companionWorkers: { ...(state.companionWorkers ?? {}), [companionId]: workers } },
+        { companionIds: [companionId], treeChanged: false },
       );
       return workers;
     },
-    async loadPetTurns(petId, limit) {
-      if (!client.pet) return [];
-      const turns = await client.pet.turns(petId, limit !== undefined ? { limit } : undefined);
+    async loadCompanionTurns(companionId, limit) {
+      if (!client.companion) return [];
+      const turns = await client.companion.turns(companionId, limit !== undefined ? { limit } : undefined);
       set(
-        { ...state, petTurns: { ...(state.petTurns ?? {}), [petId]: turns } },
-        { petIds: [petId], treeChanged: false },
+        { ...state, companionTurns: { ...(state.companionTurns ?? {}), [companionId]: turns } },
+        { companionIds: [companionId], treeChanged: false },
       );
       return turns;
     },
-    async loadPetArtifacts(petId) {
-      if (!client.pet) return [];
-      const artifacts = await client.pet.artifacts(petId);
+    async loadCompanionArtifacts(companionId) {
+      if (!client.companion) return [];
+      const artifacts = await client.companion.artifacts(companionId);
       set(
-        { ...state, petArtifacts: { ...(state.petArtifacts ?? {}), [petId]: artifacts } },
-        { petIds: [petId], treeChanged: false },
+        { ...state, companionArtifacts: { ...(state.companionArtifacts ?? {}), [companionId]: artifacts } },
+        { companionIds: [companionId], treeChanged: false },
       );
       return artifacts;
     },
-    async loadPetPermissions(petId) {
-      if (!client.pet) return [];
-      const permissions = await client.pet.permissions(petId);
+    async loadCompanionPermissions(companionId) {
+      if (!client.companion) return [];
+      const permissions = await client.companion.permissions(companionId);
       set(
-        { ...state, petPermissions: { ...(state.petPermissions ?? {}), [petId]: permissions } },
-        { petIds: [petId], treeChanged: false },
+        { ...state, companionPermissions: { ...(state.companionPermissions ?? {}), [companionId]: permissions } },
+        { companionIds: [companionId], treeChanged: false },
       );
       return permissions;
     },
-    async loadPetTriggers(petId) {
-      if (!client.pet) return [];
-      const triggers = await client.pet.triggers(petId);
+    async loadCompanionTriggers(companionId) {
+      if (!client.companion) return [];
+      const triggers = await client.companion.triggers(companionId);
       set(
-        { ...state, petTriggers: { ...(state.petTriggers ?? {}), [petId]: triggers } },
-        { petIds: [petId], treeChanged: false },
+        { ...state, companionTriggers: { ...(state.companionTriggers ?? {}), [companionId]: triggers } },
+        { companionIds: [companionId], treeChanged: false },
       );
       return triggers;
     },
-    async loadPetTriggerRuns(petId, opts) {
-      if (!client.pet) return [];
-      const runs = await client.pet.triggerRuns(petId, opts);
+    async loadCompanionTriggerRuns(companionId, opts) {
+      if (!client.companion) return [];
+      const runs = await client.companion.triggerRuns(companionId, opts);
       set(
-        { ...state, petTriggerRuns: { ...(state.petTriggerRuns ?? {}), [petId]: runs } },
-        { petIds: [petId], treeChanged: false },
+        { ...state, companionTriggerRuns: { ...(state.companionTriggerRuns ?? {}), [companionId]: runs } },
+        { companionIds: [companionId], treeChanged: false },
       );
       return runs;
     },
-    async loadPetCompactions(petId) {
-      if (!client.pet) return [];
-      const compactions = await client.pet.compactions(petId);
+    async loadCompanionMemoryRuns(companionId) {
+      if (!client.companion) return [];
+      const runs = await client.companion.memoryRuns(companionId);
       set(
-        { ...state, petCompactions: { ...(state.petCompactions ?? {}), [petId]: compactions } },
-        { petIds: [petId], treeChanged: false },
+        { ...state, companionMemoryRuns: { ...(state.companionMemoryRuns ?? {}), [companionId]: runs } },
+        { companionIds: [companionId], treeChanged: false },
       );
-      return compactions;
+      return runs;
     },
-    async loadPetNotificationDeliveries(petId, limit) {
-      if (!client.pet) return [];
-      const deliveries = await client.pet.notificationDeliveries(petId, limit !== undefined ? { limit } : undefined);
+    async loadCompanionNotificationDeliveries(companionId, limit) {
+      if (!client.companion) return [];
+      const deliveries = await client.companion.notificationDeliveries(
+        companionId,
+        limit !== undefined ? { limit } : undefined,
+      );
       set(
-        { ...state, petNotifications: { ...(state.petNotifications ?? {}), [petId]: deliveries } },
-        { petIds: [petId], treeChanged: false },
+        { ...state, companionNotifications: { ...(state.companionNotifications ?? {}), [companionId]: deliveries } },
+        { companionIds: [companionId], treeChanged: false },
       );
       return deliveries;
     },
-    async sendPetOutbox(petId, input, commandId = newCommandId()) {
+    async sendCompanionOutbox(companionId, input, commandId = newCommandId()) {
       const scope = currentScope() ?? {
         hostId: state.host?.id ?? "pending",
         dataEpoch: state.host?.dataEpoch ?? "",
         grantId: options.grantId ?? null,
       };
       const now = Date.now();
-      const payload: CommandInput<"pet.send"> = { petId, ...input };
+      const payload: CommandInput<"companion.send"> = { companionId, ...input };
       const offline = state.connection !== "live" || isBrowserOffline();
-      const baseItem: PetOutboxItem = {
+      const baseItem: CompanionOutboxItem = {
         commandId,
-        petId,
-        commandType: "pet.send",
+        companionId,
+        commandType: "companion.send",
         payload: payload as Record<string, unknown>,
         status: offline ? "queued_offline" : "sending",
         createdAt: now,
@@ -7017,27 +7135,30 @@ export function createHostStore(client: HostClient, options: HostStoreOptions = 
         canExplicitRetry: false,
       };
       if (offline) {
-        setPetOutboxInState(petId, baseItem);
-        await cache.putPetOutboxItem?.(scope, baseItem);
+        setCompanionOutboxInState(companionId, baseItem);
+        await cache.putCompanionOutboxItem?.(scope, baseItem);
         return baseItem;
       }
       return executeOutboxItem(scope, baseItem);
     },
-    async reconcilePetOutbox(petId, commandId) {
+    async reconcileCompanionOutbox(companionId, commandId) {
       const scope = currentScope();
       if (!scope) return [];
       if (commandId) {
-        const updated = await reconcilePetOutboxItem(cache, scope, client, commandId);
-        if (updated) setPetOutboxInState(updated.petId, updated);
+        const updated = await reconcileCompanionOutboxItem(cache, scope, client, commandId);
+        if (updated) setCompanionOutboxInState(updated.companionId, updated);
         return updated ? [updated] : [];
       }
-      const items = (await cache.getPetOutbox?.(scope, petId)) ?? [];
-      const out: PetOutboxItem[] = [];
+      const items = (await cache.getCompanionOutbox?.(scope, companionId)) ?? [];
+      const out: CompanionOutboxItem[] = [];
       for (const item of items) {
-        if (item.status === "unconfirmed" || (item.status === "sending" && !inFlightPetOutboxIds.has(item.commandId))) {
-          const updated = await reconcilePetOutboxItem(cache, scope, client, item.commandId);
+        if (
+          item.status === "unconfirmed" ||
+          (item.status === "sending" && !inFlightCompanionOutboxIds.has(item.commandId))
+        ) {
+          const updated = await reconcileCompanionOutboxItem(cache, scope, client, item.commandId);
           if (updated) {
-            setPetOutboxInState(updated.petId, updated);
+            setCompanionOutboxInState(updated.companionId, updated);
             out.push(updated);
           }
         } else {
@@ -7046,21 +7167,21 @@ export function createHostStore(client: HostClient, options: HostStoreOptions = 
       }
       return out;
     },
-    async retryPetOutboxItem(petId, commandId) {
+    async retryCompanionOutboxItem(companionId, commandId) {
       const scope = currentScope();
       if (!scope) throw new Error("Cannot retry outbox item before Host scope is initialized");
-      let item = await cache.getPetOutboxItem?.(scope, commandId);
-      if (!item || item.petId !== petId) {
+      let item = await cache.getCompanionOutboxItem?.(scope, commandId);
+      if (!item || item.companionId !== companionId) {
         throw new HostRequestError(404, "outbox_item_not_found", `Outbox item not found: ${commandId}`);
       }
       if (item.status === "accepted") return item;
-      if (item.status === "unconfirmed" || (item.status === "sending" && !inFlightPetOutboxIds.has(commandId))) {
+      if (item.status === "unconfirmed" || (item.status === "sending" && !inFlightCompanionOutboxIds.has(commandId))) {
         // Must reconcile via GET /api/receipts/:id before permitting explicit user-confirmed retry.
-        const reconciled = await reconcilePetOutboxItem(cache, scope, client, commandId);
+        const reconciled = await reconcileCompanionOutboxItem(cache, scope, client, commandId);
         if (!reconciled) {
           throw new HostRequestError(404, "outbox_item_not_found", `Outbox item not found: ${commandId}`);
         }
-        setPetOutboxInState(petId, reconciled);
+        setCompanionOutboxInState(companionId, reconciled);
         if (reconciled.status === "accepted" || reconciled.status === "rejected" || !reconciled.canExplicitRetry) {
           return reconciled;
         }
@@ -7075,39 +7196,42 @@ export function createHostStore(client: HostClient, options: HostStoreOptions = 
       }
       return executeOutboxItem(scope, item);
     },
-    async dismissPetOutboxItem(petId, commandId) {
+    async dismissCompanionOutboxItem(companionId, commandId) {
       const scope = currentScope();
-      if (scope) await cache.deletePetOutboxItem?.(scope, commandId);
-      setPetOutboxInState(petId, null, commandId);
+      if (scope) await cache.deleteCompanionOutboxItem?.(scope, commandId);
+      setCompanionOutboxInState(companionId, null, commandId);
     },
-    async savePetDraft(petId, draft) {
-      const pending = petDetailReads.get(petId);
+    async saveCompanionDraft(companionId, draft) {
+      const pending = companionDetailReads.get(companionId);
       if (pending) pending.draftChanged = true;
       const scope = currentScope() ?? {
         hostId: state.host?.id ?? "pending",
         dataEpoch: state.host?.dataEpoch ?? "",
         grantId: options.grantId ?? null,
       };
-      const normalized: PetLocalDraft = {
-        petId,
+      const normalized: CompanionLocalDraft = {
+        companionId,
         text: draft.text,
         matterId: draft.matterId ?? null,
         mode: draft.mode ?? "queue",
         updatedAt: draft.updatedAt ?? Date.now(),
       };
-      await cache.putPetDraft?.(scope, normalized);
+      await cache.putCompanionDraft?.(scope, normalized);
       set(
-        { ...state, petDrafts: { ...(state.petDrafts ?? {}), [petId]: normalized } },
-        { petIds: [petId], treeChanged: false },
+        { ...state, companionDrafts: { ...(state.companionDrafts ?? {}), [companionId]: normalized } },
+        { companionIds: [companionId], treeChanged: false },
       );
       return normalized;
     },
-    async clearPetDraft(petId) {
-      const pending = petDetailReads.get(petId);
+    async clearCompanionDraft(companionId) {
+      const pending = companionDetailReads.get(companionId);
       if (pending) pending.draftChanged = true;
       const scope = currentScope();
-      if (scope) await cache.deletePetDraft?.(scope, petId);
-      set({ ...state, petDrafts: omitKey(state.petDrafts, petId) }, { petIds: [petId], treeChanged: false });
+      if (scope) await cache.deleteCompanionDraft?.(scope, companionId);
+      set(
+        { ...state, companionDrafts: omitKey(state.companionDrafts, companionId) },
+        { companionIds: [companionId], treeChanged: false },
+      );
     },
     setObservedAgents(agentIds) {
       const nextKey = canonicalFocusKey(agentIds);
@@ -7193,23 +7317,23 @@ export function createHostStore(client: HostClient, options: HostStoreOptions = 
       disposed = true;
       stop();
       unsubScopePurge();
-      unsubPetSync?.();
+      unsubCompanionSync?.();
       listeners.clear();
       changeListeners.clear();
       treeListeners.clear();
       convListeners.clear();
-      petListeners.clear();
+      companionListeners.clear();
       watchedChangesRefs.clear();
       watchedChangesOrder.length = 0;
-      observedPetWindows.clear();
-      pendingPetRecovery.clear();
+      observedCompanionWindows.clear();
+      pendingCompanionRecovery.clear();
       convLastAccess.clear();
       conversationReadAnchors.clear();
       selectedConversations.clear();
       dirtyConversations.clear();
       deltaDesyncedConversations.clear();
-      dirtyPetConversations.clear();
-      petScrollAnchors.clear();
+      dirtyCompanionConversations.clear();
+      companionScrollAnchors.clear();
       lastWarmAt.clear();
       cancelDeferredIdleHydration();
       client.clearConditionalCaches?.();

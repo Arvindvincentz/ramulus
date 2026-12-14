@@ -2,8 +2,8 @@
 // - Pure in-RAM `collectWorkspaceEnvContext`
 // - Guidance-First adoption across default worker, executor switch, cross-executor fork, native import, spec, and orchestration
 // - Full-capability default `worker` sessions + minimal hard-redline 403 boundaries + explicit `readonly` write denials
-// - `/api/skills` non-Pet discovery (no capability hiding) & Pet role disjointness
-// - `GET /api/pets` alignment with `context.read` while keeping `/api/pets/:petId` protected
+// - `/api/skills` non-Companion discovery (no capability hiding) & Companion role disjointness
+// - `GET /api/companions` alignment with `context.read` while keeping `/api/companions/:companionId` protected
 // - `ComputerCoordinator` repo-family visibility (`allowedRepoCommonDirs`)
 import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
@@ -315,7 +315,7 @@ describe("Guidance-First Environment Injection & Minimal Hard-Redline Intercepti
     const workerId = created.result!.agentId!;
     await codex.waitForSend(1);
 
-    // Adoption persisted with guidanceScenario: "default", live envContext facts, and builtin skills (no Pet role skills)
+    // Adoption persisted with guidanceScenario: "default", live envContext facts, and builtin skills (no Companion role skills)
     const adoption = host.repo.libraryAdoption(workerId);
     expect(adoption).not.toBeNull();
     expect(adoption?.guidanceScenario).toBe("default");
@@ -326,7 +326,7 @@ describe("Guidance-First Environment Injection & Minimal Hard-Redline Intercepti
     expect(adoption?.l0Bootstrap).toContain("1 plan");
     expect(adoption?.skills.some((s) => s.name === "ramulus-core" && s.source === "builtin")).toBe(true);
     expect(adoption?.skills.some((s) => s.name === "ramulus-computer" && s.source === "builtin")).toBe(true);
-    expect(adoption?.skills.some((s) => s.name.startsWith("ramulus-pet-"))).toBe(false);
+    expect(adoption?.skills.some((s) => s.name.startsWith("ramulus-companion-"))).toBe(false);
 
     // orchestration.agentContext exposes guidanceScenario & systemRouter cleanly
     const ctxView = host.orchestration.agentContext(workerId);
@@ -342,14 +342,14 @@ describe("Guidance-First Environment Injection & Minimal Hard-Redline Intercepti
     };
 
     // 2. Default worker succeeds on everyday Ramulus APIs:
-    // - GET /api/skills returns all non-Pet built-in skills (no capability hiding)
+    // - GET /api/skills returns all non-Companion built-in skills (no capability hiding)
     const skillsRes = await appFetch("/api/skills", { headers: workerHeaders });
     expect(skillsRes.status).toBe(200);
     const skillsJson = (await skillsRes.json()) as Array<{ name: string }>;
     expect(skillsJson.some((s) => s.name === "ramulus-core")).toBe(true);
     expect(skillsJson.some((s) => s.name === "ramulus-worktree")).toBe(true);
     expect(skillsJson.some((s) => s.name === "ramulus-computer")).toBe(true);
-    expect(skillsJson.some((s) => s.name.startsWith("ramulus-pet-"))).toBe(false);
+    expect(skillsJson.some((s) => s.name.startsWith("ramulus-companion-"))).toBe(false);
 
     // - workspace.write (PUT file inside workspace)
     const writeFileRes = await appFetch(`/api/workspaces/${workspaceId}/file`, {
@@ -373,13 +373,15 @@ describe("Guidance-First Environment Injection & Minimal Hard-Redline Intercepti
     const compSessionsRes = await appFetch("/api/computer/sessions", { headers: workerHeaders });
     expect(compSessionsRes.status).toBe(200);
 
-    // - GET /api/pets succeeds (aligned with context.read), while per-Pet route GET /api/pets/:id stays 403!
-    const petsListRes = await appFetch("/api/pets", { headers: workerHeaders });
-    expect(petsListRes.status).toBe(200);
-    const pets = (await petsListRes.json()) as Array<{ petId: string }>;
-    expect(pets.length).toBeGreaterThanOrEqual(1);
-    const petDetailRes = await appFetch(`/api/pets/${pets[0]!.petId}`, { headers: workerHeaders });
-    expect(petDetailRes.status).toBe(403);
+    // - GET /api/companions succeeds (aligned with context.read), while per-Companion route GET /api/companions/:id stays 403!
+    const companionsListRes = await appFetch("/api/companions", { headers: workerHeaders });
+    expect(companionsListRes.status).toBe(200);
+    const companions = (await companionsListRes.json()) as Array<{ companionId: string }>;
+    expect(companions.length).toBeGreaterThanOrEqual(1);
+    const companionDetailRes = await appFetch(`/api/companions/${companions[0]!.companionId}`, {
+      headers: workerHeaders,
+    });
+    expect(companionDetailRes.status).toBe(403);
 
     // 3. Hard human-only redlines MUST STILL return 403 for default worker!
     const projectId = host.repo.workspace(workspaceId)!.projectId;
@@ -445,7 +447,7 @@ describe("Guidance-First Environment Injection & Minimal Hard-Redline Intercepti
       expect(resp.status, `Expected 403 for ${String(body.type)}`).toBe(403);
     }
 
-    // 4. Unified `read-only` permissionMode still gets all non-Pet skills & read-only L0 cue, while writes return 403!
+    // 4. Unified `read-only` permissionMode still gets all non-Companion skills & read-only L0 cue, while writes return 403!
     const roRes = await send({
       type: "agent.create",
       commandId: "env-ro-create",
@@ -466,12 +468,12 @@ describe("Guidance-First Environment Injection & Minimal Hard-Redline Intercepti
     const roToken = host.agentAccess.issueSessionToken(roId)!;
     const roHeaders = { Authorization: `Ramulus-Agent ${roToken}`, "Content-Type": "application/json" };
 
-    // Readonly agent STILL sees all non-Pet skills via /api/skills (guidance-first, no capability hiding)
+    // Readonly agent STILL sees all non-Companion skills via /api/skills (guidance-first, no capability hiding)
     const roSkillsRes = await appFetch("/api/skills", { headers: roHeaders });
     expect(roSkillsRes.status).toBe(200);
     const roSkills = (await roSkillsRes.json()) as Array<{ name: string }>;
     expect(roSkills.some((s) => s.name === "ramulus-worktree")).toBe(true);
-    expect(roSkills.some((s) => s.name.startsWith("ramulus-pet-"))).toBe(false);
+    expect(roSkills.some((s) => s.name.startsWith("ramulus-companion-"))).toBe(false);
 
     // Readonly agent is blocked from workspace writes and worktree mutations
     const roWriteRes = await appFetch(`/api/workspaces/${workspaceId}/file`, {

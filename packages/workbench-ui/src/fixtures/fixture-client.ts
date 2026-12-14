@@ -4,6 +4,9 @@
 
 import {
   type BrowserClient,
+  type CompanionAvatarImportResponse,
+  type CompanionAvatarUploadPayload,
+  type CompanionFilesResult,
   type ComputerClient,
   type ComputerStreamConnection,
   type ContextBundleQueryOptions,
@@ -14,11 +17,15 @@ import {
   type HistorySessionsQuery,
   type HostClient,
   HostRequestError,
-  type PetAvatarImportResponse,
-  type PetAvatarUploadPayload,
-  type PetFilesResult,
   type TerminalStreamMessage,
 } from "@ramulus/client";
+import {
+  getCompanionAccessory,
+  getCompanionColorway,
+  getCompanionSpecies,
+  sanitizeCompanionSlug,
+  scanMemorySecrets,
+} from "@ramulus/companion";
 import {
   type AcpRegistryAgent,
   type AcpRegistryChannel,
@@ -41,7 +48,7 @@ import {
   type BrowserProfileInfo,
   type BrowserSession,
   binaryFilePreview,
-  toPetSummary as buildPetSummary,
+  toCompanionSummary as buildCompanionSummary,
   builtinSkillsPoliciesEqual,
   type CapabilityRoutingRecommendResponse,
   type CapabilityRoutingSettings,
@@ -56,6 +63,23 @@ import {
   Command,
   type CommandInput,
   type CommandType,
+  CompanionAvatarPackManifest,
+  CompanionCustomAvatar,
+  type CompanionDelegation,
+  CompanionInstanceConfig,
+  type CompanionMatter,
+  type CompanionMemoryFileContent,
+  type CompanionMemoryOverview,
+  type CompanionMemoryRun,
+  type CompanionMemoryTopicFile,
+  type CompanionNotificationDelivery,
+  type CompanionNotificationRule,
+  type CompanionPublicMessage,
+  type CompanionSummary,
+  type CompanionTriggerRule,
+  type CompanionTriggerRun,
+  type CompanionTurn,
+  type CompanionWorkerSession,
   type ComposioStatus,
   type ComposioToolkitStatus,
   type ComputerAuditEvent,
@@ -68,7 +92,8 @@ import {
   type CustomAcpProbeResult,
   collectArchivedAncestors,
   collectUnarchivedSubtree,
-  createDefaultPetInstanceConfig,
+  companionMessagePreview,
+  createDefaultCompanionInstanceConfig,
   DEFAULT_AUTO_RESUME_SETTINGS,
   DEFAULT_LIBRARY_SETTINGS,
   type DeviceCapability,
@@ -113,10 +138,10 @@ import {
   type HistorySessionsResponse,
   type HistorySortBy,
   type HistoryTimeBucket,
+  HostCompanionDefaults,
   type HostCredential,
   type HostEvent,
   type HostInvitation,
-  HostPetDefaults,
   type InviteRequest,
   type Item,
   type ItemOf,
@@ -147,31 +172,14 @@ import {
   normalizeBuiltinSkillsPolicy,
   normalizeRelativePath,
   type PairCode,
-  PetAvatarPackManifest,
-  type PetCompactionProposal,
-  PetCustomAvatar,
-  type PetDelegation,
-  PetInstanceConfig,
-  type PetMarketPack,
-  type PetMatter,
-  type PetMemoryEntry,
-  type PetNotificationDelivery,
-  type PetNotificationRule,
-  type PetPublicMessage,
-  type PetSummary,
-  type PetTriggerRule,
-  type PetTriggerRun,
-  type PetTurn,
-  type PetWorkerSession,
   type ProfilePackage,
   type PushTokenRegistration,
+  parseCompanionFsWorkspaceId,
   parseHistoryQuery,
-  parsePetFsWorkspaceId,
   parseTimeSpec,
   pendingFollowUps,
   permissionModeAvailable,
-  petMessagePreview,
-  presetPetDefaultsPatch,
+  presetCompanionDefaultsPatch,
   type ReadAnchor,
   type Receipt,
   type RecentTabEntry,
@@ -220,7 +228,6 @@ import {
   type WorktreeEntry,
   workspaceNameFromPath,
 } from "@ramulus/core";
-import { getPetAccessory, getPetColorway, getPetSpecies, sanitizePetSlug, scanMemorySecrets } from "@ramulus/pet";
 import {
   createFixtureState,
   FIXTURE_READ_LIMIT,
@@ -731,21 +738,22 @@ export function createFixtureClient(options: FixtureClientOptions = {}): Fixture
       requiredHostTags: profile.requiredHostTags ?? [],
     };
   };
-  /** Mirrors the Host `buildPetSummary` projection over the in-memory fixture tables. */
-  const toPetSummary = (config: PetInstanceConfig): PetSummary => {
-    const petId = config.petId;
-    const messages = state.petMessages[petId] ?? [];
-    const delegations = (state.petDelegations[petId] ?? []).filter(
-      (d) => d.fromPet.petId === petId || d.toPet.petId === petId,
+  /** Mirrors the Host `buildCompanionSummary` projection over the in-memory fixture tables. */
+  const toCompanionSummary = (config: CompanionInstanceConfig): CompanionSummary => {
+    const companionId = config.companionId;
+    const messages = state.companionMessages[companionId] ?? [];
+    const delegations = (state.companionDelegations[companionId] ?? []).filter(
+      (d) => d.fromCompanion.companionId === companionId || d.toCompanion.companionId === companionId,
     );
-    let latestMessage: PetSummary["latestMessage"] = null;
+    let latestMessage: CompanionSummary["latestMessage"] = null;
     for (const msg of [...messages].sort((a, b) => b.seq - a.seq)) {
-      latestMessage = petMessagePreview(msg);
+      latestMessage = companionMessagePreview(msg);
       if (latestMessage) break;
     }
-    return buildPetSummary(config, {
-      activeWorkerCount: (state.petWorkers[petId] ?? []).filter((w) => ["queued", "running", "idle"].includes(w.status))
-        .length,
+    return buildCompanionSummary(config, {
+      activeWorkerCount: (state.companionWorkers[companionId] ?? []).filter((w) =>
+        ["queued", "running", "idle"].includes(w.status),
+      ).length,
       activeDelegationCount: delegations.filter((d) =>
         ["pending_delivery", "accepted", "running", "needs_input"].includes(d.status),
       ).length,
@@ -3411,10 +3419,10 @@ export function createFixtureClient(options: FixtureClientOptions = {}): Fixture
         });
         return { agentId: a.id, executor: targetExec.id, mode, itemId };
       }
-      case "pet.defaults.update": {
+      case "companion.defaults.update": {
         const patch = cmd.patch;
-        state.petDefaults = HostPetDefaults.parse({
-          ...state.petDefaults,
+        state.companionDefaults = HostCompanionDefaults.parse({
+          ...state.companionDefaults,
           ...(patch.mainExecutor !== undefined ? { mainExecutor: patch.mainExecutor } : {}),
           ...(patch.mainModel !== undefined ? { mainModel: patch.mainModel } : {}),
           ...(patch.mainEffort !== undefined ? { mainEffort: patch.mainEffort } : {}),
@@ -3426,10 +3434,10 @@ export function createFixtureClient(options: FixtureClientOptions = {}): Fixture
             ? { defaultWorkspacePolicy: patch.defaultWorkspacePolicy }
             : {}),
           ...(patch.defaultPace !== undefined ? { defaultPace: patch.defaultPace } : {}),
-          ...(patch.maxConcurrentWorkersPerPet !== undefined
-            ? { maxConcurrentWorkersPerPet: patch.maxConcurrentWorkersPerPet }
+          ...(patch.maxConcurrentWorkersPerCompanion !== undefined
+            ? { maxConcurrentWorkersPerCompanion: patch.maxConcurrentWorkersPerCompanion }
             : {}),
-          ...(patch.maxHostPetSlots !== undefined ? { maxHostPetSlots: patch.maxHostPetSlots } : {}),
+          ...(patch.maxHostCompanionSlots !== undefined ? { maxHostCompanionSlots: patch.maxHostCompanionSlots } : {}),
           ...(patch.reservedForegroundSlots !== undefined
             ? { reservedForegroundSlots: patch.reservedForegroundSlots }
             : {}),
@@ -3440,47 +3448,49 @@ export function createFixtureClient(options: FixtureClientOptions = {}): Fixture
           ...(patch.allowRelayWebhooks !== undefined ? { allowRelayWebhooks: patch.allowRelayWebhooks } : {}),
           ...(patch.libraryBindings !== undefined ? { libraryBindings: clone(patch.libraryBindings) } : {}),
           quietHours: {
-            enabled: patch.quietHours?.enabled ?? state.petDefaults.quietHours.enabled,
-            start: patch.quietHours?.start ?? state.petDefaults.quietHours.start,
-            end: patch.quietHours?.end ?? state.petDefaults.quietHours.end,
-            timeZone: patch.quietHours?.timeZone ?? state.petDefaults.quietHours.timeZone,
+            enabled: patch.quietHours?.enabled ?? state.companionDefaults.quietHours.enabled,
+            start: patch.quietHours?.start ?? state.companionDefaults.quietHours.start,
+            end: patch.quietHours?.end ?? state.companionDefaults.quietHours.end,
+            timeZone: patch.quietHours?.timeZone ?? state.companionDefaults.quietHours.timeZone,
           },
           voice: {
-            sttEnabled: patch.voice?.sttEnabled ?? state.petDefaults.voice.sttEnabled,
-            ttsEnabled: patch.voice?.ttsEnabled ?? state.petDefaults.voice.ttsEnabled,
-            autoReadReplies: patch.voice?.autoReadReplies ?? state.petDefaults.voice.autoReadReplies,
+            sttEnabled: patch.voice?.sttEnabled ?? state.companionDefaults.voice.sttEnabled,
+            ttsEnabled: patch.voice?.ttsEnabled ?? state.companionDefaults.voice.ttsEnabled,
+            autoReadReplies: patch.voice?.autoReadReplies ?? state.companionDefaults.voice.autoReadReplies,
             defaultVoiceId:
               patch.voice?.defaultVoiceId !== undefined
                 ? patch.voice.defaultVoiceId
-                : state.petDefaults.voice.defaultVoiceId,
+                : state.companionDefaults.voice.defaultVoiceId,
           },
           updatedAt: now,
         });
-        emit({ type: "pet.defaults.updated", defaults: clone(state.petDefaults) });
+        emit({ type: "companion.defaults.updated", defaults: clone(state.companionDefaults) });
         return { hostId: state.host.id };
       }
-      case "pet.create": {
-        const petId = uid("pet");
-        const baseSlug = sanitizePetSlug(cmd.slug ?? cmd.name, "pet");
-        const slug = state.pets.some((p) => p.slug === baseSlug) ? `${baseSlug}-${petId.slice(-4)}` : baseSlug;
-        const hasActivePrimary = state.pets.some((p) => p.isPrimary && p.status !== "archived");
+      case "companion.create": {
+        const companionId = uid("companion");
+        const baseSlug = sanitizeCompanionSlug(cmd.slug ?? cmd.name, "companion");
+        const slug = state.companions.some((p) => p.slug === baseSlug)
+          ? `${baseSlug}-${companionId.slice(-4)}`
+          : baseSlug;
+        const hasActivePrimary = state.companions.some((p) => p.isPrimary && p.status !== "archived");
         const isPrimary = cmd.isPrimary === true || !hasActivePrimary;
         if (isPrimary) {
-          for (let i = 0; i < state.pets.length; i++) {
-            const existing = state.pets[i];
+          for (let i = 0; i < state.companions.length; i++) {
+            const existing = state.companions[i];
             if (existing?.isPrimary) {
               const updated = { ...existing, isPrimary: false, updatedAt: now };
-              state.pets[i] = updated;
-              emit({ type: "pet.upserted", pet: toPetSummary(updated), config: clone(updated) });
+              state.companions[i] = updated;
+              emit({ type: "companion.upserted", companion: toCompanionSummary(updated), config: clone(updated) });
             }
           }
-          state.primaryPetId = petId;
+          state.primaryCompanionId = companionId;
         }
-        const base = createDefaultPetInstanceConfig({
-          petId,
+        const base = createDefaultCompanionInstanceConfig({
+          companionId,
           hostId: state.host.id,
           dataEpoch: state.host.dataEpoch ?? "epoch-fixture",
-          workspacePath: cmd.workspacePath ?? `~/.ramulus/pets/${slug}`,
+          workspacePath: cmd.workspacePath ?? `~/.ramulus/companions/${slug}`,
           slug,
           isPrimary,
           pinned: cmd.pinned ?? false,
@@ -3488,7 +3498,7 @@ export function createFixtureClient(options: FixtureClientOptions = {}): Fixture
           isCustomDirectory: Boolean(cmd.workspacePath),
           now,
         });
-        const next = PetInstanceConfig.parse({
+        const next = CompanionInstanceConfig.parse({
           ...base,
           appearance: {
             speciesId: cmd.appearance?.speciesId ?? base.appearance.speciesId,
@@ -3541,20 +3551,20 @@ export function createFixtureClient(options: FixtureClientOptions = {}): Fixture
           workspaceGrants: cmd.workspaceGrants ? clone(cmd.workspaceGrants) : base.workspaceGrants,
           libraryBindings: cmd.libraryBindings ? clone(cmd.libraryBindings) : base.libraryBindings,
         });
-        state.pets.push(next);
-        state.petMessages[next.petId] = [];
-        state.petTurns[next.petId] = [];
-        state.petWorkers[next.petId] = [];
-        state.petDelegations[next.petId] = [];
-        state.petMatters[next.petId] = [];
-        state.petMemory[next.petId] = [];
-        state.petCompactions[next.petId] = [];
-        state.petTriggers[next.petId] = [];
-        state.petTriggerRuns[next.petId] = [];
-        state.petNotificationRules[next.petId] = [
+        state.companions.push(next);
+        state.companionMessages[next.companionId] = [];
+        state.companionTurns[next.companionId] = [];
+        state.companionWorkers[next.companionId] = [];
+        state.companionDelegations[next.companionId] = [];
+        state.companionMatters[next.companionId] = [];
+        state.companionMemory[next.companionId] = { files: [], contents: {} };
+        state.companionMemoryRuns[next.companionId] = [];
+        state.companionTriggers[next.companionId] = [];
+        state.companionTriggerRuns[next.companionId] = [];
+        state.companionNotificationRules[next.companionId] = [
           {
             ruleId: uid("nrule"),
-            petId: next.petId,
+            companionId: next.companionId,
             mode: "inherit",
             desktopLocal: true,
             mobileRedactedPush: true,
@@ -3563,18 +3573,19 @@ export function createFixtureClient(options: FixtureClientOptions = {}): Fixture
             outboundWebhookVerified: false,
           },
         ];
-        state.petNotificationDeliveries[next.petId] = [];
-        state.petFiles[next.petId] = [
+        state.companionNotificationDeliveries[next.companionId] = [];
+        state.companionFiles[next.companionId] = [
           {
             path: "AGENTS.md",
             size: 120,
-            text: `<!-- RAMULUS PET MANAGED BEGIN -->\nPet: ${next.persona.name}\n<!-- RAMULUS PET MANAGED END -->\n`,
+            text: `<!-- RAMULUS COMPANION MANAGED BEGIN -->\nCompanion: ${next.persona.name}\n<!-- RAMULUS COMPANION MANAGED END -->\n`,
           },
           { path: "SOUL.md", size: 80, text: `# ${next.persona.name}\n\n${next.persona.greeting}\n` },
         ];
-        state.petCapabilities[next.petId] = {
-          petId: next.petId,
-          workspaceRevision: next.workspaceRevision,
+        state.companionCapabilities[next.companionId] = {
+          companionId: next.companionId,
+          runtimeRevision: next.runtimeRevision,
+          memoryRevision: next.memoryRevision,
           instructionBudget: {
             usedBytes: 2400,
             limitBytes: 32768,
@@ -3587,32 +3598,35 @@ export function createFixtureClient(options: FixtureClientOptions = {}): Fixture
           },
           discoveredSkills: [
             {
-              name: "ramulus-pet-main",
+              name: "ramulus-companion-main",
               source: "builtin",
               level: "prepared",
-              nativePath: ".agents/skills/ramulus-pet-main/SKILL.md",
+              nativePath: ".agents/skills/ramulus-companion-main/SKILL.md",
               conflictReason: null,
               lastUsedTurnId: null,
             },
           ],
           effectiveGrants: {
-            permissionMode: next.permissionMode ?? state.petDefaults.permissionMode,
-            defaultWorkspacePolicy: state.petDefaults.defaultWorkspacePolicy,
+            permissionMode: next.permissionMode ?? state.companionDefaults.permissionMode,
+            defaultWorkspacePolicy: state.companionDefaults.defaultWorkspacePolicy,
             workspaceGrants: next.workspaceGrants,
-            readOnly: (next.permissionMode ?? state.petDefaults.permissionMode) === "read-only",
+            readOnly: (next.permissionMode ?? state.companionDefaults.permissionMode) === "read-only",
           },
         };
-        emit({ type: "pet.upserted", pet: toPetSummary(next), config: clone(next) });
-        return { petId: next.petId };
+        emit({ type: "companion.upserted", companion: toCompanionSummary(next), config: clone(next) });
+        return { companionId: next.companionId };
       }
-      case "pet.configure": {
-        const idx = state.pets.findIndex((p) => p.petId === cmd.petId);
-        const cur = state.pets[idx] ?? reject("not_found", "找不到这个 Pet");
+      case "companion.configure": {
+        const idx = state.companions.findIndex((p) => p.companionId === cmd.companionId);
+        const cur = state.companions[idx] ?? reject("not_found", "找不到这个 Companion");
         const p = cmd.patch;
-        const nextSpecies = getPetSpecies(p.appearance?.speciesId ?? cur.appearance.speciesId);
-        const nextColorway = getPetColorway(nextSpecies.id, p.appearance?.colorwayId ?? cur.appearance.colorwayId);
-        const nextAccessory = getPetAccessory(p.appearance?.accessoryId ?? cur.appearance.accessoryId);
-        const next = PetInstanceConfig.parse({
+        const nextSpecies = getCompanionSpecies(p.appearance?.speciesId ?? cur.appearance.speciesId);
+        const nextColorway = getCompanionColorway(
+          nextSpecies.id,
+          p.appearance?.colorwayId ?? cur.appearance.colorwayId,
+        );
+        const nextAccessory = getCompanionAccessory(p.appearance?.accessoryId ?? cur.appearance.accessoryId);
+        const next = CompanionInstanceConfig.parse({
           ...cur,
           configured: p.configured ?? true,
           pinned: p.pinned !== undefined ? p.pinned : cur.pinned,
@@ -3713,140 +3727,144 @@ export function createFixtureClient(options: FixtureClientOptions = {}): Fixture
             : {}),
           updatedAt: now,
         });
-        state.pets[idx] = next;
-        emit({ type: "pet.upserted", pet: toPetSummary(next), config: clone(next) });
-        return { petId: next.petId };
+        state.companions[idx] = next;
+        emit({ type: "companion.upserted", companion: toCompanionSummary(next), config: clone(next) });
+        return { companionId: next.companionId };
       }
-      case "pet.setPrimary": {
-        const target = state.pets.find((p) => p.petId === cmd.petId) ?? reject("not_found", "找不到这个 Pet");
-        for (let i = 0; i < state.pets.length; i++) {
-          const cur = state.pets[i];
+      case "companion.setPrimary": {
+        const target =
+          state.companions.find((p) => p.companionId === cmd.companionId) ??
+          reject("not_found", "找不到这个 Companion");
+        for (let i = 0; i < state.companions.length; i++) {
+          const cur = state.companions[i];
           if (!cur) continue;
-          const shouldBePrimary = cur.petId === target.petId;
+          const shouldBePrimary = cur.companionId === target.companionId;
           if (cur.isPrimary !== shouldBePrimary) {
             const updated = { ...cur, isPrimary: shouldBePrimary, updatedAt: now };
-            state.pets[i] = updated;
-            emit({ type: "pet.upserted", pet: toPetSummary(updated), config: clone(updated) });
+            state.companions[i] = updated;
+            emit({ type: "companion.upserted", companion: toCompanionSummary(updated), config: clone(updated) });
           }
         }
-        state.primaryPetId = target.petId;
-        return { primaryPetId: target.petId };
+        state.primaryCompanionId = target.companionId;
+        return { primaryCompanionId: target.companionId };
       }
-      case "pet.pause":
-      case "pet.resume":
-      case "pet.archive": {
-        const idx = state.pets.findIndex((p) => p.petId === cmd.petId);
-        const cur = state.pets[idx] ?? reject("not_found", "找不到这个 Pet");
+      case "companion.pause":
+      case "companion.resume":
+      case "companion.archive": {
+        const idx = state.companions.findIndex((p) => p.companionId === cmd.companionId);
+        const cur = state.companions[idx] ?? reject("not_found", "找不到这个 Companion");
         const status =
-          cmd.type === "pet.pause"
+          cmd.type === "companion.pause"
             ? "paused"
-            : cmd.type === "pet.resume"
+            : cmd.type === "companion.resume"
               ? "active"
               : cmd.archived
                 ? "archived"
                 : "active";
-        const isArchiving = cmd.type === "pet.archive" && cmd.archived;
-        const isUnarchiving = cmd.type === "pet.archive" && !cmd.archived;
-        const hasOtherActivePrimary = state.pets.some(
-          (p) => p.petId !== cur.petId && p.isPrimary && p.status !== "archived",
+        const isArchiving = cmd.type === "companion.archive" && cmd.archived;
+        const isUnarchiving = cmd.type === "companion.archive" && !cmd.archived;
+        const hasOtherActivePrimary = state.companions.some(
+          (p) => p.companionId !== cur.companionId && p.isPrimary && p.status !== "archived",
         );
         const nextIsPrimary = isArchiving
           ? false
           : isUnarchiving
             ? cur.isPrimary || !hasOtherActivePrimary
             : cur.isPrimary;
-        const next: PetInstanceConfig = { ...cur, status, isPrimary: nextIsPrimary, updatedAt: now };
-        state.pets[idx] = next;
-        emit({ type: "pet.upserted", pet: toPetSummary(next), config: clone(next) });
-        let nextPrimaryPetId: string | null = nextIsPrimary ? next.petId : null;
+        const next: CompanionInstanceConfig = { ...cur, status, isPrimary: nextIsPrimary, updatedAt: now };
+        state.companions[idx] = next;
+        emit({ type: "companion.upserted", companion: toCompanionSummary(next), config: clone(next) });
+        let nextPrimaryCompanionId: string | null = nextIsPrimary ? next.companionId : null;
         if (isArchiving && cur.isPrimary) {
-          const candidates = state.pets.filter((p) => p.petId !== cur.petId && p.status !== "archived");
+          const candidates = state.companions.filter(
+            (p) => p.companionId !== cur.companionId && p.status !== "archived",
+          );
           const successor = candidates.find((p) => p.pinned) ?? candidates[0] ?? null;
           if (successor) {
-            const sIdx = state.pets.findIndex((p) => p.petId === successor.petId);
-            const promoted: PetInstanceConfig = { ...successor, isPrimary: true, updatedAt: now };
-            if (sIdx >= 0) state.pets[sIdx] = promoted;
-            state.primaryPetId = promoted.petId;
-            nextPrimaryPetId = promoted.petId;
-            emit({ type: "pet.upserted", pet: toPetSummary(promoted), config: clone(promoted) });
+            const sIdx = state.companions.findIndex((p) => p.companionId === successor.companionId);
+            const promoted: CompanionInstanceConfig = { ...successor, isPrimary: true, updatedAt: now };
+            if (sIdx >= 0) state.companions[sIdx] = promoted;
+            state.primaryCompanionId = promoted.companionId;
+            nextPrimaryCompanionId = promoted.companionId;
+            emit({ type: "companion.upserted", companion: toCompanionSummary(promoted), config: clone(promoted) });
           } else {
-            state.primaryPetId = null;
+            state.primaryCompanionId = null;
           }
         } else if (isUnarchiving && nextIsPrimary) {
-          state.primaryPetId = next.petId;
+          state.primaryCompanionId = next.companionId;
         }
-        return { petId: next.petId, status, ...(nextPrimaryPetId ? { nextPrimaryPetId } : {}) };
+        return { companionId: next.companionId, status, ...(nextPrimaryCompanionId ? { nextPrimaryCompanionId } : {}) };
       }
-      case "pet.delete": {
-        const idx = state.pets.findIndex((p) => p.petId === cmd.petId);
-        const cur = state.pets[idx] ?? reject("not_found", "找不到这个 Pet");
-        state.pets.splice(idx, 1);
-        emit({ type: "pet.removed", petId: cur.petId });
-        let nextPrimaryPetId: string | null = null;
+      case "companion.delete": {
+        const idx = state.companions.findIndex((p) => p.companionId === cmd.companionId);
+        const cur = state.companions[idx] ?? reject("not_found", "找不到这个 Companion");
+        state.companions.splice(idx, 1);
+        emit({ type: "companion.removed", companionId: cur.companionId });
+        let nextPrimaryCompanionId: string | null = null;
         if (cur.isPrimary) {
-          const candidates = state.pets.filter((p) => p.status !== "archived");
+          const candidates = state.companions.filter((p) => p.status !== "archived");
           const successor = candidates.find((p) => p.pinned) ?? candidates[0] ?? null;
           if (successor) {
-            const sIdx = state.pets.findIndex((p) => p.petId === successor.petId);
-            const promoted: PetInstanceConfig = { ...successor, isPrimary: true, updatedAt: now };
-            if (sIdx >= 0) state.pets[sIdx] = promoted;
-            state.primaryPetId = promoted.petId;
-            nextPrimaryPetId = promoted.petId;
-            emit({ type: "pet.upserted", pet: toPetSummary(promoted), config: clone(promoted) });
+            const sIdx = state.companions.findIndex((p) => p.companionId === successor.companionId);
+            const promoted: CompanionInstanceConfig = { ...successor, isPrimary: true, updatedAt: now };
+            if (sIdx >= 0) state.companions[sIdx] = promoted;
+            state.primaryCompanionId = promoted.companionId;
+            nextPrimaryCompanionId = promoted.companionId;
+            emit({ type: "companion.upserted", companion: toCompanionSummary(promoted), config: clone(promoted) });
           } else {
-            state.primaryPetId = null;
+            state.primaryCompanionId = null;
           }
         }
         return {
-          deletedPetId: cur.petId,
+          deletedCompanionId: cur.companionId,
           deletedFiles: "false",
-          ...(nextPrimaryPetId ? { nextPrimaryPetId } : {}),
+          ...(nextPrimaryCompanionId ? { nextPrimaryCompanionId } : {}),
         };
       }
-      case "pet.bindDirectory": {
-        const idx = state.pets.findIndex((p) => p.petId === cmd.petId);
-        const cur = state.pets[idx] ?? reject("not_found", "找不到这个 Pet");
+      case "companion.bindDirectory": {
+        const idx = state.companions.findIndex((p) => p.companionId === cmd.companionId);
+        const cur = state.companions[idx] ?? reject("not_found", "找不到这个 Companion");
         const trimmed = cmd.path.trim();
         if (
           trimmed === "/" ||
           trimmed === "~" ||
           state.workspaces.some((w) => w.path === trimmed) ||
-          state.pets.some((p) => p.petId !== cur.petId && p.workspacePath === trimmed)
+          state.companions.some((p) => p.companionId !== cur.companionId && p.workspacePath === trimmed)
         ) {
-          reject("directory_collision", "所选目录与其他 Pet、工作区或受保护目录冲突");
+          reject("directory_collision", "所选目录与其他 Companion、工作区或受保护目录冲突");
         }
-        const next: PetInstanceConfig = {
+        const next: CompanionInstanceConfig = {
           ...cur,
           workspacePath: trimmed,
           isCustomDirectory: true,
           status: "active",
           workspaceUnavailableReason: null,
-          workspaceRevision: `rev-${uid("bind").slice(-6)}`,
+          runtimeRevision: `rev-${uid("bind").slice(-6)}`,
           updatedAt: now,
         };
-        state.pets[idx] = next;
-        emit({ type: "pet.upserted", pet: toPetSummary(next), config: clone(next) });
-        return { petId: next.petId, workspacePath: next.workspacePath };
+        state.companions[idx] = next;
+        emit({ type: "companion.upserted", companion: toCompanionSummary(next), config: clone(next) });
+        return { companionId: next.companionId, workspacePath: next.workspacePath };
       }
-      case "pet.unbindDirectory": {
-        const idx = state.pets.findIndex((p) => p.petId === cmd.petId);
-        const cur = state.pets[idx] ?? reject("not_found", "找不到这个 Pet");
-        const next: PetInstanceConfig = {
+      case "companion.unbindDirectory": {
+        const idx = state.companions.findIndex((p) => p.companionId === cmd.companionId);
+        const cur = state.companions[idx] ?? reject("not_found", "找不到这个 Companion");
+        const next: CompanionInstanceConfig = {
           ...cur,
-          workspacePath: `~/.ramulus/pets/${cur.slug}`,
+          workspacePath: `~/.ramulus/companions/${cur.slug}`,
           isCustomDirectory: false,
           status: "active",
           workspaceUnavailableReason: null,
-          workspaceRevision: `rev-${uid("unbind").slice(-6)}`,
+          runtimeRevision: `rev-${uid("unbind").slice(-6)}`,
           updatedAt: now,
         };
-        state.pets[idx] = next;
-        emit({ type: "pet.upserted", pet: toPetSummary(next), config: clone(next) });
-        return { petId: next.petId, workspacePath: next.workspacePath };
+        state.companions[idx] = next;
+        emit({ type: "companion.upserted", companion: toCompanionSummary(next), config: clone(next) });
+        return { companionId: next.companionId, workspacePath: next.workspacePath };
       }
-      case "pet.grant.workspace": {
-        const idx = state.pets.findIndex((p) => p.petId === cmd.petId);
-        const cur = state.pets[idx] ?? reject("not_found", "找不到这个 Pet");
+      case "companion.grant.workspace": {
+        const idx = state.companions.findIndex((p) => p.companionId === cmd.companionId);
+        const cur = state.companions[idx] ?? reject("not_found", "找不到这个 Companion");
         const filtered = cur.workspaceGrants.filter(
           (g) => !(g.scopeKind === cmd.scopeKind && g.scopeId === cmd.scopeId),
         );
@@ -3862,25 +3880,27 @@ export function createFixtureClient(options: FixtureClientOptions = {}): Fixture
               },
             ]
           : filtered;
-        const next: PetInstanceConfig = { ...cur, workspaceGrants: nextGrants, updatedAt: now };
-        state.pets[idx] = next;
-        const cap = state.petCapabilities[cur.petId];
+        const next: CompanionInstanceConfig = { ...cur, workspaceGrants: nextGrants, updatedAt: now };
+        state.companions[idx] = next;
+        const cap = state.companionCapabilities[cur.companionId];
         if (cap) cap.effectiveGrants.workspaceGrants = clone(nextGrants);
-        emit({ type: "pet.upserted", pet: toPetSummary(next), config: clone(next) });
-        return { petId: next.petId };
+        emit({ type: "companion.upserted", companion: toCompanionSummary(next), config: clone(next) });
+        return { companionId: next.companionId };
       }
-      case "pet.send": {
-        const pet = state.pets.find((p) => p.petId === cmd.petId) ?? reject("not_found", "找不到这个 Pet");
-        if (!state.petMessages[pet.petId]) state.petMessages[pet.petId] = [];
-        const msgs = state.petMessages[pet.petId] ?? [];
-        if (!state.petTurns[pet.petId]) state.petTurns[pet.petId] = [];
-        const turns = state.petTurns[pet.petId] ?? [];
+      case "companion.send": {
+        const companion =
+          state.companions.find((p) => p.companionId === cmd.companionId) ??
+          reject("not_found", "找不到这个 Companion");
+        if (!state.companionMessages[companion.companionId]) state.companionMessages[companion.companionId] = [];
+        const msgs = state.companionMessages[companion.companionId] ?? [];
+        if (!state.companionTurns[companion.companionId]) state.companionTurns[companion.companionId] = [];
+        const turns = state.companionTurns[companion.companionId] ?? [];
         const nextSeq = msgs.reduce((max, m) => Math.max(max, m.seq), 0) + 1;
         const turnId = uid("pt");
-        const userMsg: PetPublicMessage = {
+        const userMsg: CompanionPublicMessage = {
           messageId: uid("pm"),
           seq: nextSeq,
-          petId: pet.petId,
+          companionId: companion.companionId,
           hostId: state.host.id,
           turnId,
           role: "user",
@@ -3899,11 +3919,11 @@ export function createFixtureClient(options: FixtureClientOptions = {}): Fixture
           createdAt: now,
         };
         msgs.push(userMsg);
-        emit({ type: "pet.message.upserted", message: clone(userMsg) });
+        emit({ type: "companion.message.upserted", message: clone(userMsg) });
 
-        const turn: PetTurn = {
+        const turn: CompanionTurn = {
           turnId,
-          petId: pet.petId,
+          companionId: companion.companionId,
           priority: "P0",
           sourceKind: "chat",
           triggerId: null,
@@ -3913,11 +3933,13 @@ export function createFixtureClient(options: FixtureClientOptions = {}): Fixture
           status: "running",
           publicDelivery: null,
           silenceReason: null,
-          executor: pet.mainExec.mode === "override" ? pet.mainExec.executor : state.petDefaults.mainExecutor,
-          model: pet.mainExec.mode === "override" ? pet.mainExec.model : state.petDefaults.mainModel,
-          nativeSessionId: `sess-${pet.slug}`,
+          executor:
+            companion.mainExec.mode === "override" ? companion.mainExec.executor : state.companionDefaults.mainExecutor,
+          model: companion.mainExec.mode === "override" ? companion.mainExec.model : state.companionDefaults.mainModel,
+          nativeSessionId: `sess-${companion.slug}`,
           sessionResetReason: null,
-          workspaceRevision: pet.workspaceRevision,
+          runtimeRevision: companion.runtimeRevision,
+          memoryRevision: companion.memoryRevision,
           inputPreview: cmd.text.slice(0, 400),
           traceRelPath: `traces/${turnId}.jsonl`,
           toolCount: 0,
@@ -3927,22 +3949,22 @@ export function createFixtureClient(options: FixtureClientOptions = {}): Fixture
           endedAt: null,
         };
         turns.unshift(turn);
-        emit({ type: "pet.turn.upserted", turn: clone(turn) });
+        emit({ type: "companion.turn.upserted", turn: clone(turn) });
 
         later(Math.max(20, Math.min(interval * 2, 160)), () => {
-          const currentTurn = (state.petTurns[pet.petId] ?? []).find((t) => t.turnId === turnId);
+          const currentTurn = (state.companionTurns[companion.companionId] ?? []).find((t) => t.turnId === turnId);
           if (currentTurn?.status !== "running") return;
           const progressSeq = msgs.reduce((max, m) => Math.max(max, m.seq), 0) + 1;
-          const progMsg: PetPublicMessage = {
+          const progMsg: CompanionPublicMessage = {
             messageId: uid("pm"),
             seq: progressSeq,
-            petId: pet.petId,
+            companionId: companion.companionId,
             hostId: state.host.id,
             turnId,
-            role: "pet",
+            role: "companion",
             intent: "progress",
             mood: "focused",
-            text: `正在检索 ${pet.persona.name} 工作区与记忆…`,
+            text: `正在检索 ${companion.persona.name} 工作区与记忆…`,
             sourceKind: "chat",
             sourceLabel: null,
             matterId: cmd.matterId ?? null,
@@ -3955,22 +3977,22 @@ export function createFixtureClient(options: FixtureClientOptions = {}): Fixture
             createdAt: Date.now(),
           };
           msgs.push(progMsg);
-          emit({ type: "pet.message.upserted", message: clone(progMsg) });
+          emit({ type: "companion.message.upserted", message: clone(progMsg) });
 
           later(Math.max(25, Math.min(interval * 3, 220)), () => {
-            const t2 = (state.petTurns[pet.petId] ?? []).find((t) => t.turnId === turnId);
+            const t2 = (state.companionTurns[companion.companionId] ?? []).find((t) => t.turnId === turnId);
             if (t2?.status !== "running") return;
             const ansSeq = msgs.reduce((max, m) => Math.max(max, m.seq), 0) + 1;
-            const ansMsg: PetPublicMessage = {
+            const ansMsg: CompanionPublicMessage = {
               messageId: uid("pm"),
               seq: ansSeq,
-              petId: pet.petId,
+              companionId: companion.companionId,
               hostId: state.host.id,
               turnId,
-              role: "pet",
+              role: "companion",
               intent: "answer",
               mood: "happy",
-              text: `收到：「${titleFromText(cmd.text)}」。\n\n这是来自 **${pet.persona.name}**（合成 Fixture）的公开回复。`,
+              text: `收到：「${titleFromText(cmd.text)}」。\n\n这是来自 **${companion.persona.name}**（合成 Fixture）的公开回复。`,
               sourceKind: "chat",
               sourceLabel: null,
               matterId: cmd.matterId ?? null,
@@ -3993,42 +4015,44 @@ export function createFixtureClient(options: FixtureClientOptions = {}): Fixture
             t2.publicDelivery = "published";
             t2.toolCount = 2;
             t2.endedAt = Date.now();
-            emit({ type: "pet.message.upserted", message: clone(ansMsg) });
-            emit({ type: "pet.turn.upserted", turn: clone(t2) });
+            emit({ type: "companion.message.upserted", message: clone(ansMsg) });
+            emit({ type: "companion.turn.upserted", turn: clone(t2) });
           });
         });
         return { messageId: userMsg.messageId, turnId };
       }
-      case "pet.choice.answer": {
-        const msgs = state.petMessages[cmd.petId] ?? [];
+      case "companion.choice.answer": {
+        const msgs = state.companionMessages[cmd.companionId] ?? [];
         const msg = msgs.find((m) => m.messageId === cmd.messageId) ?? reject("not_found", "找不到这条消息");
-        const updated: PetPublicMessage = {
+        const updated: CompanionPublicMessage = {
           ...msg,
           choices: msg.choices.map((c) => ({ ...c, chosen: c.id === cmd.choiceId })),
         };
         replace(msgs, updated, (x) => x.messageId === msg.messageId);
-        emit({ type: "pet.message.upserted", message: clone(updated) });
+        emit({ type: "companion.message.upserted", message: clone(updated) });
         return { messageId: updated.messageId, choiceId: cmd.choiceId };
       }
-      case "pet.turn.cancel": {
-        const turns = state.petTurns[cmd.petId] ?? [];
+      case "companion.turn.cancel": {
+        const turns = state.companionTurns[cmd.companionId] ?? [];
         const turn = turns.find((t) => t.turnId === cmd.turnId) ?? reject("not_found", "找不到这个轮次");
         if (turn.status === "running" || turn.status === "queued") {
           turn.status = "cancelled";
           turn.endedAt = now;
-          emit({ type: "pet.turn.upserted", turn: clone(turn) });
+          emit({ type: "companion.turn.upserted", turn: clone(turn) });
         }
         return { turnId: turn.turnId };
       }
-      case "pet.worker.start": {
-        const pet = state.pets.find((p) => p.petId === cmd.petId) ?? reject("not_found", "找不到这个 Pet");
-        if (!state.petWorkers[pet.petId]) state.petWorkers[pet.petId] = [];
-        const workers = state.petWorkers[pet.petId] ?? [];
+      case "companion.worker.start": {
+        const companion =
+          state.companions.find((p) => p.companionId === cmd.companionId) ??
+          reject("not_found", "找不到这个 Companion");
+        if (!state.companionWorkers[companion.companionId]) state.companionWorkers[companion.companionId] = [];
+        const workers = state.companionWorkers[companion.companionId] ?? [];
         const workerId = uid("wrk");
         const taskId = cmd.taskId ?? uid("task");
-        const worker: PetWorkerSession = {
+        const worker: CompanionWorkerSession = {
           workerId,
-          petId: pet.petId,
+          companionId: companion.companionId,
           taskId,
           matterId: cmd.matterId ?? null,
           coordinationId: cmd.coordinationId ?? null,
@@ -4046,35 +4070,35 @@ export function createFixtureClient(options: FixtureClientOptions = {}): Fixture
           endedAt: null,
         };
         workers.unshift(worker);
-        emit({ type: "pet.worker.upserted", worker: clone(worker) });
+        emit({ type: "companion.worker.upserted", worker: clone(worker) });
         return { workerId };
       }
-      case "pet.worker.send": {
-        const workers = state.petWorkers[cmd.petId] ?? [];
+      case "companion.worker.send": {
+        const workers = state.companionWorkers[cmd.companionId] ?? [];
         const worker = workers.find((w) => w.workerId === cmd.workerId) ?? reject("not_found", "找不到 Worker");
         worker.latestProgress = `已接收补充指令：${cmd.text.slice(0, 80)}`;
         worker.updatedAt = now;
-        emit({ type: "pet.worker.upserted", worker: clone(worker) });
+        emit({ type: "companion.worker.upserted", worker: clone(worker) });
         return { workerId: worker.workerId };
       }
-      case "pet.worker.stop":
-      case "pet.worker.archive": {
-        const workers = state.petWorkers[cmd.petId] ?? [];
+      case "companion.worker.stop":
+      case "companion.worker.archive": {
+        const workers = state.companionWorkers[cmd.companionId] ?? [];
         const worker = workers.find((w) => w.workerId === cmd.workerId) ?? reject("not_found", "找不到 Worker");
-        worker.status = cmd.type === "pet.worker.stop" ? "stopped" : "archived";
+        worker.status = cmd.type === "companion.worker.stop" ? "stopped" : "archived";
         worker.endedAt = worker.endedAt ?? now;
         worker.updatedAt = now;
-        emit({ type: "pet.worker.upserted", worker: clone(worker) });
+        emit({ type: "companion.worker.upserted", worker: clone(worker) });
         return { workerId: worker.workerId };
       }
-      case "pet.matter.create": {
-        if (!state.petMatters[cmd.petId]) state.petMatters[cmd.petId] = [];
-        const matters = state.petMatters[cmd.petId] ?? [];
+      case "companion.matter.create": {
+        if (!state.companionMatters[cmd.companionId]) state.companionMatters[cmd.companionId] = [];
+        const matters = state.companionMatters[cmd.companionId] ?? [];
         const matterId = uid("mat");
-        const slug = sanitizePetSlug(cmd.slug ?? cmd.title, "matter");
-        const matter: PetMatter = {
+        const slug = sanitizeCompanionSlug(cmd.slug ?? cmd.title, "matter");
+        const matter: CompanionMatter = {
           matterId,
-          petId: cmd.petId,
+          companionId: cmd.companionId,
           slug,
           title: cmd.title,
           status: "active",
@@ -4087,16 +4111,16 @@ export function createFixtureClient(options: FixtureClientOptions = {}): Fixture
           updatedAt: now,
         };
         matters.unshift(matter);
-        emit({ type: "pet.matter.upserted", matter: clone(matter) });
+        emit({ type: "companion.matter.upserted", matter: clone(matter) });
         return { matterId, slug };
       }
-      case "pet.matter.update":
-      case "pet.matter.resolve":
-      case "pet.matter.archive": {
-        const matters = state.petMatters[cmd.petId] ?? [];
+      case "companion.matter.update":
+      case "companion.matter.resolve":
+      case "companion.matter.archive": {
+        const matters = state.companionMatters[cmd.companionId] ?? [];
         const matter = matters.find((m) => m.matterId === cmd.matterId) ?? reject("not_found", "找不到 Matter");
-        if (cmd.type === "pet.matter.resolve") matter.status = "resolved";
-        else if (cmd.type === "pet.matter.archive") matter.status = "archived";
+        if (cmd.type === "companion.matter.resolve") matter.status = "resolved";
+        else if (cmd.type === "companion.matter.archive") matter.status = "archived";
         else {
           if (cmd.title !== undefined) matter.title = cmd.title;
           if (cmd.status !== undefined) matter.status = cmd.status;
@@ -4105,20 +4129,27 @@ export function createFixtureClient(options: FixtureClientOptions = {}): Fixture
           if (cmd.linkedDelegationIds !== undefined) matter.linkedDelegationIds = [...cmd.linkedDelegationIds];
         }
         matter.updatedAt = now;
-        emit({ type: "pet.matter.upserted", matter: clone(matter) });
+        emit({ type: "companion.matter.upserted", matter: clone(matter) });
         return { matterId: matter.matterId };
       }
-      case "pet.delegate.start": {
-        const fromPet = state.pets.find((p) => p.petId === cmd.fromPetId) ?? reject("not_found", "找不到发起方 Pet");
-        if (!state.petDelegations[fromPet.petId]) state.petDelegations[fromPet.petId] = [];
-        const list = state.petDelegations[fromPet.petId] ?? [];
+      case "companion.delegate.start": {
+        const fromCompanion =
+          state.companions.find((p) => p.companionId === cmd.fromCompanionId) ??
+          reject("not_found", "找不到发起方 Companion");
+        if (!state.companionDelegations[fromCompanion.companionId])
+          state.companionDelegations[fromCompanion.companionId] = [];
+        const list = state.companionDelegations[fromCompanion.companionId] ?? [];
         const delegationId = uid("del");
-        const isLocal = cmd.toPet.hostId === state.host.id;
-        const del: PetDelegation = {
+        const isLocal = cmd.toCompanion.hostId === state.host.id;
+        const del: CompanionDelegation = {
           delegationId,
           coordinationId: cmd.coordinationId ?? null,
-          fromPet: { hostId: fromPet.hostId, dataEpoch: fromPet.dataEpoch, petId: fromPet.petId },
-          toPet: clone(cmd.toPet),
+          fromCompanion: {
+            hostId: fromCompanion.hostId,
+            dataEpoch: fromCompanion.dataEpoch,
+            companionId: fromCompanion.companionId,
+          },
+          toCompanion: clone(cmd.toCompanion),
           transportMode: isLocal ? "local" : "peer_direct",
           title: cmd.title,
           brief: cmd.brief,
@@ -4141,130 +4172,173 @@ export function createFixtureClient(options: FixtureClientOptions = {}): Fixture
           endedAt: null,
         };
         list.unshift(del);
-        emit({ type: "pet.delegation.upserted", delegation: clone(del) });
+        emit({ type: "companion.delegation.upserted", delegation: clone(del) });
         return { delegationId };
       }
-      case "pet.delegate.reply": {
-        const list = state.petDelegations[cmd.petId] ?? [];
+      case "companion.delegate.reply": {
+        const list = state.companionDelegations[cmd.companionId] ?? [];
         const del = list.find((d) => d.delegationId === cmd.delegationId) ?? reject("not_found", "找不到委派记录");
         del.status = "running";
         del.needsInputPrompt = null;
         del.version += 1;
         del.updatedAt = now;
-        emit({ type: "pet.delegation.upserted", delegation: clone(del) });
+        emit({ type: "companion.delegation.upserted", delegation: clone(del) });
         return { delegationId: del.delegationId };
       }
-      case "pet.delegate.cancel": {
-        const list = state.petDelegations[cmd.petId] ?? [];
+      case "companion.delegate.cancel": {
+        const list = state.companionDelegations[cmd.companionId] ?? [];
         const del = list.find((d) => d.delegationId === cmd.delegationId) ?? reject("not_found", "找不到委派记录");
         del.status = "cancelled";
         del.cancelRequested = true;
         del.version += 1;
         del.endedAt = now;
         del.updatedAt = now;
-        emit({ type: "pet.delegation.upserted", delegation: clone(del) });
+        emit({ type: "companion.delegation.upserted", delegation: clone(del) });
         return { delegationId: del.delegationId };
       }
-      case "pet.memory.upsert": {
-        const secretCheck = scanMemorySecrets(cmd.text);
+      case "companion.memory.write": {
+        const secretCheck = scanMemorySecrets(cmd.content);
         if (!secretCheck.ok) {
           reject("secret_rejected", `拒绝写入包含敏感凭据的记忆 (${secretCheck.reason})`);
         }
-        if (!state.petMemory[cmd.petId]) state.petMemory[cmd.petId] = [];
-        const entries = state.petMemory[cmd.petId] ?? [];
+        const bucket = state.companionMemory[cmd.companionId] ?? { files: [], contents: {} };
+        state.companionMemory[cmd.companionId] = bucket;
         const today = new Date(now).toISOString().slice(0, 10);
-        const existingIdx = cmd.supersedes ? entries.findIndex((e) => e.id === cmd.supersedes) : -1;
-        const prevMem = existingIdx >= 0 ? entries[existingIdx] : undefined;
-        const memoryId =
-          prevMem?.id ??
-          `mem_${uid("m")
-            .replace(/[^a-zA-Z0-9_-]/g, "")
-            .slice(0, 10)}`;
-        const entry: PetMemoryEntry = {
-          id: memoryId,
-          tier: cmd.tier ?? "warm",
-          filePath: cmd.tier === "hot" ? "MEMORY.md" : `memory/${sanitizePetSlug(cmd.topic, "notes")}.md`,
-          topic: cmd.topic,
-          text: cmd.text,
-          importance: cmd.importance ?? "normal",
-          confidence: cmd.confidence ?? "user_confirmed",
-          createdDate: prevMem ? prevMem.createdDate : today,
-          usedDate: today,
-          hits: prevMem ? prevMem.hits + 1 : 1,
-          expiresDate: cmd.expiresDate ?? null,
-          pinned: cmd.pinned ?? (prevMem ? prevMem.pinned : false),
+        const relPath =
+          cmd.relPath ??
+          (cmd.tier === "hot" ? "MEMORY.md" : `memory/${sanitizeCompanionSlug(cmd.topic ?? "notes", "notes")}.md`);
+        bucket.contents[relPath] = cmd.content;
+        const sizeBytes = new TextEncoder().encode(cmd.content).byteLength;
+        const existingIdx = bucket.files.findIndex((f) => f.relPath === relPath);
+        const existing = existingIdx >= 0 ? bucket.files[existingIdx] : undefined;
+        const nextFile: CompanionMemoryTopicFile = {
+          relPath,
+          tier: relPath === "MEMORY.md" ? "hot" : "warm",
+          topic: relPath === "MEMORY.md" ? "core" : relPath.replace(/^memory\//, "").replace(/\.md$/, ""),
+          title: cmd.title ?? existing?.title ?? relPath,
+          summary: cmd.content
+            .replace(/^---[\s\S]*?---/, "")
+            .trim()
+            .slice(0, 120),
+          sizeBytes,
+          updated: today,
+          pinned: cmd.pinned ?? existing?.pinned ?? false,
+          expires: cmd.expires ?? null,
+          accessCount: existing?.accessCount ?? 0,
+          lastAccessedAt: existing?.lastAccessedAt ?? null,
+          secretWarning: null,
         };
-        if (existingIdx >= 0) entries[existingIdx] = entry;
-        else entries.unshift(entry);
-        return { memoryId: entry.id };
-      }
-      case "pet.memory.pin": {
-        const entries = state.petMemory[cmd.petId] ?? [];
-        const entry = entries.find((e) => e.id === cmd.memoryId) ?? reject("not_found", "找不到该记忆条目");
-        entry.pinned = cmd.pinned;
-        return { memoryId: entry.id, pinned: String(entry.pinned) };
-      }
-      case "pet.memory.forget": {
-        const entries = state.petMemory[cmd.petId] ?? [];
-        state.petMemory[cmd.petId] = entries.filter((e) => e.id !== cmd.memoryId);
-        return { memoryId: cmd.memoryId };
-      }
-      case "pet.memory.compact.run": {
-        if (!state.petCompactions[cmd.petId]) state.petCompactions[cmd.petId] = [];
-        const proposals = state.petCompactions[cmd.petId] ?? [];
-        const proposal: PetCompactionProposal = {
-          proposalId: uid("cmp"),
-          petId: cmd.petId,
-          createdAt: now,
-          status: "pending",
+        if (existingIdx >= 0) bucket.files[existingIdx] = nextFile;
+        else bucket.files.unshift(nextFile);
+        const run: CompanionMemoryRun = {
+          runId: uid("mrun"),
+          companionId: cmd.companionId,
+          kind: "write",
+          status: "applied",
+          summary: `Updated ${relPath}`,
+          changedFiles: [relPath],
+          archivedFiles: [],
           snapshotId: uid("snap"),
-          deterministicArchivedIds: [],
-          mergedCount: 1,
           conflicts: [],
-          fileDiffs: [
-            {
-              filePath: "MEMORY.md",
-              oldText: "- [旧条目] 冗余测试备注",
-              newText: "- [归并] 已整理近期测试与发布上下文",
-            },
-          ],
+          createdAt: now,
         };
-        proposals.unshift(proposal);
-        emit({ type: "pet.compaction.upserted", proposal: clone(proposal) });
-        return { proposalId: proposal.proposalId };
+        state.companionMemoryRuns[cmd.companionId] = [run, ...(state.companionMemoryRuns[cmd.companionId] ?? [])];
+        emit({ type: "companion.memory.run.upserted", run: clone(run) });
+        return { runId: run.runId, relPath, status: "applied" };
       }
-      case "pet.memory.compact.apply": {
-        const proposals = state.petCompactions[cmd.petId] ?? [];
-        const proposal =
-          proposals.find((p) => p.proposalId === cmd.proposalId) ?? reject("not_found", "找不到压缩提案");
-        proposal.status = "applied";
-        emit({ type: "pet.compaction.upserted", proposal: clone(proposal) });
-        return { proposalId: proposal.proposalId };
+      case "companion.memory.pin": {
+        const bucket = state.companionMemory[cmd.companionId];
+        const file = bucket?.files.find((f) => f.relPath === cmd.relPath) ?? reject("not_found", "找不到该记忆文件");
+        file.pinned = cmd.pinned;
+        return { relPath: file.relPath, pinned: String(file.pinned) };
       }
-      case "pet.memory.compact.rollback": {
-        const proposals = state.petCompactions[cmd.petId] ?? [];
-        const proposal =
-          proposals.find((p) => p.proposalId === cmd.proposalId) ?? reject("not_found", "找不到压缩提案");
-        proposal.status = "rolled_back";
-        emit({ type: "pet.compaction.upserted", proposal: clone(proposal) });
-        return { proposalId: proposal.proposalId };
+      case "companion.memory.archive": {
+        const bucket = state.companionMemory[cmd.companionId];
+        if (bucket) {
+          bucket.files = bucket.files.filter((f) => f.relPath !== cmd.relPath);
+          delete bucket.contents[cmd.relPath];
+        }
+        const run: CompanionMemoryRun = {
+          runId: uid("mrun"),
+          companionId: cmd.companionId,
+          kind: "archive",
+          status: "applied",
+          summary: `Archived ${cmd.relPath}`,
+          changedFiles: [cmd.relPath],
+          archivedFiles: [cmd.relPath],
+          snapshotId: uid("snap"),
+          conflicts: [],
+          createdAt: now,
+        };
+        state.companionMemoryRuns[cmd.companionId] = [run, ...(state.companionMemoryRuns[cmd.companionId] ?? [])];
+        emit({ type: "companion.memory.run.upserted", run: clone(run) });
+        return { runId: run.runId, archivedFile: cmd.relPath };
       }
-      case "pet.trigger.upsert": {
-        if (!state.petTriggers[cmd.petId]) state.petTriggers[cmd.petId] = [];
-        const list = state.petTriggers[cmd.petId] ?? [];
+      case "companion.memory.delete": {
+        const bucket = state.companionMemory[cmd.companionId];
+        if (bucket) {
+          bucket.files = bucket.files.filter((f) => f.relPath !== cmd.relPath);
+          delete bucket.contents[cmd.relPath];
+        }
+        return { deleted: cmd.relPath };
+      }
+      case "companion.memory.organize": {
+        const run: CompanionMemoryRun = {
+          runId: uid("mrun"),
+          companionId: cmd.companionId,
+          kind: cmd.mode === "sweep" ? "expiry_sweep" : "manual_organize",
+          status: "applied",
+          summary: cmd.mode === "sweep" ? "已完成过期扫描与索引同步" : "已完成静默记忆整理并保存回滚快照",
+          changedFiles: ["MEMORY.md"],
+          archivedFiles: [],
+          snapshotId: uid("snap"),
+          conflicts: [],
+          createdAt: now,
+        };
+        state.companionMemoryRuns[cmd.companionId] = [run, ...(state.companionMemoryRuns[cmd.companionId] ?? [])];
+        emit({ type: "companion.memory.run.upserted", run: clone(run) });
+        return { runId: run.runId, status: "applied" };
+      }
+      case "companion.memory.rollback": {
+        const runs = state.companionMemoryRuns[cmd.companionId] ?? [];
+        const run = runs.find((r) => r.runId === cmd.runId) ?? reject("not_found", "找不到该记忆变更记录");
+        run.status = "rolled_back";
+        emit({ type: "companion.memory.run.upserted", run: clone(run) });
+        return { runId: run.runId, status: "rolled_back" };
+      }
+      case "companion.memory.resolve_conflict": {
+        const runs = state.companionMemoryRuns[cmd.companionId] ?? [];
+        const run = runs.find((r) => r.runId === cmd.runId) ?? reject("not_found", "找不到该冲突记录");
+        for (const c of run.conflicts) {
+          if (c.conflictId === cmd.conflictId) {
+            c.status =
+              cmd.decision === "accept_proposed"
+                ? "accepted_proposed"
+                : cmd.decision === "keep_existing"
+                  ? "kept_existing"
+                  : "dismissed";
+          }
+        }
+        if (!run.conflicts.some((c) => c.status === "pending")) run.status = "applied";
+        emit({ type: "companion.memory.run.upserted", run: clone(run) });
+        return { runId: run.runId, conflictId: cmd.conflictId, status: run.status };
+      }
+      case "companion.trigger.upsert": {
+        if (!state.companionTriggers[cmd.companionId]) state.companionTriggers[cmd.companionId] = [];
+        const list = state.companionTriggers[cmd.companionId] ?? [];
         const input = cmd.trigger;
-        const slug = sanitizePetSlug(input.slug ?? input.title, "trigger");
+        const slug = sanitizeCompanionSlug(input.slug ?? input.title, "trigger");
         const existing = list.find((t) => (input.triggerId && t.triggerId === input.triggerId) || t.slug === slug);
         const triggerId = existing?.triggerId ?? input.triggerId ?? uid("trig");
-        const rule: PetTriggerRule = {
+        const rule: CompanionTriggerRule = {
           triggerId,
-          petId: cmd.petId,
+          companionId: cmd.companionId,
           slug,
           title: input.title,
           enabled: input.enabled ?? true,
           health: input.enabled === false ? "disabled" : "ready",
           healthReason: null,
-          source: clone(input.source) as PetTriggerRule["source"],
+          source: clone(input.source) as CompanionTriggerRule["source"],
           ...(input.filter ? { filter: clone(input.filter) } : {}),
           fields: [...(input.fields ?? [])],
           debounceMs: input.debounceMs ?? 1000,
@@ -4281,32 +4355,32 @@ export function createFixtureClient(options: FixtureClientOptions = {}): Fixture
           updatedAt: now,
         };
         replace(list, rule, (x) => x.triggerId === triggerId);
-        emit({ type: "pet.trigger.upserted", trigger: clone(rule) });
+        emit({ type: "companion.trigger.upserted", trigger: clone(rule) });
         return { triggerId };
       }
-      case "pet.trigger.enable": {
-        const list = state.petTriggers[cmd.petId] ?? [];
+      case "companion.trigger.enable": {
+        const list = state.companionTriggers[cmd.companionId] ?? [];
         const rule = list.find((t) => t.triggerId === cmd.triggerId) ?? reject("not_found", "找不到触发器");
         rule.enabled = cmd.enabled;
         rule.health = cmd.enabled ? "ready" : "disabled";
         rule.updatedAt = now;
-        emit({ type: "pet.trigger.upserted", trigger: clone(rule) });
+        emit({ type: "companion.trigger.upserted", trigger: clone(rule) });
         return { triggerId: rule.triggerId };
       }
-      case "pet.trigger.remove": {
-        const list = state.petTriggers[cmd.petId] ?? [];
-        state.petTriggers[cmd.petId] = list.filter((t) => t.triggerId !== cmd.triggerId);
+      case "companion.trigger.remove": {
+        const list = state.companionTriggers[cmd.companionId] ?? [];
+        state.companionTriggers[cmd.companionId] = list.filter((t) => t.triggerId !== cmd.triggerId);
         return { triggerId: cmd.triggerId };
       }
-      case "pet.trigger.test": {
-        const list = state.petTriggers[cmd.petId] ?? [];
+      case "companion.trigger.test": {
+        const list = state.companionTriggers[cmd.companionId] ?? [];
         const rule = list.find((t) => t.triggerId === cmd.triggerId) ?? reject("not_found", "找不到触发器");
-        if (!state.petTriggerRuns[cmd.petId]) state.petTriggerRuns[cmd.petId] = [];
-        const runs = state.petTriggerRuns[cmd.petId] ?? [];
-        const run: PetTriggerRun = {
+        if (!state.companionTriggerRuns[cmd.companionId]) state.companionTriggerRuns[cmd.companionId] = [];
+        const runs = state.companionTriggerRuns[cmd.companionId] ?? [];
+        const run: CompanionTriggerRun = {
           runId: uid("trun"),
           triggerId: rule.triggerId,
-          petId: cmd.petId,
+          companionId: cmd.companionId,
           eventId: `test-${now}`,
           outcome: "accepted",
           turnId: null,
@@ -4316,11 +4390,11 @@ export function createFixtureClient(options: FixtureClientOptions = {}): Fixture
           createdAt: now,
         };
         runs.unshift(run);
-        emit({ type: "pet.triggerRun.created", run: clone(run) });
+        emit({ type: "companion.triggerRun.created", run: clone(run) });
         return { runId: run.runId };
       }
-      case "pet.webhook.rotatePublicHook": {
-        const list = state.petTriggers[cmd.petId] ?? [];
+      case "companion.webhook.rotatePublicHook": {
+        const list = state.companionTriggers[cmd.companionId] ?? [];
         const rule = list.find((t) => t.triggerId === cmd.triggerId) ?? reject("not_found", "找不到触发器");
         const curSource = rule.source;
         if (curSource.type !== "webhook") return reject("invalid_input", "仅 Webhook 触发器支持轮换公网 Hook");
@@ -4333,17 +4407,17 @@ export function createFixtureClient(options: FixtureClientOptions = {}): Fixture
                 .slice(0, 32)}`;
         rule.source = { ...curSource, relayPublicHookId: nextHookId };
         rule.updatedAt = now;
-        emit({ type: "pet.trigger.upserted", trigger: clone(rule) });
+        emit({ type: "companion.trigger.upserted", trigger: clone(rule) });
         return { triggerId: rule.triggerId, ...(nextHookId ? { relayPublicHookId: nextHookId } : {}) };
       }
-      case "pet.notify.rule.update": {
-        const key = cmd.petId ?? state.primaryPetId ?? "host";
-        if (!state.petNotificationRules[key]) state.petNotificationRules[key] = [];
-        const rules = state.petNotificationRules[key] ?? [];
+      case "companion.notify.rule.update": {
+        const key = cmd.companionId ?? state.primaryCompanionId ?? "host";
+        if (!state.companionNotificationRules[key]) state.companionNotificationRules[key] = [];
+        const rules = state.companionNotificationRules[key] ?? [];
         const existing = rules[0];
-        const nextRule: PetNotificationRule = {
+        const nextRule: CompanionNotificationRule = {
           ruleId: existing?.ruleId ?? uid("nrule"),
-          petId: cmd.petId,
+          companionId: cmd.companionId,
           mode: cmd.mode,
           desktopLocal: cmd.desktopLocal ?? existing?.desktopLocal ?? true,
           mobileRedactedPush: cmd.mobileRedactedPush ?? existing?.mobileRedactedPush ?? true,
@@ -4358,210 +4432,24 @@ export function createFixtureClient(options: FixtureClientOptions = {}): Fixture
         rules[0] = nextRule;
         return { ruleId: nextRule.ruleId };
       }
-      case "pet.notify.webhook.test": {
-        const petId = cmd.petId ?? state.primaryPetId;
-        if (!petId) return reject("not_found", "当前没有可用 Pet");
-        if (!state.petNotificationDeliveries[petId]) state.petNotificationDeliveries[petId] = [];
-        const deliveries = state.petNotificationDeliveries[petId] ?? [];
-        const delivery: PetNotificationDelivery = {
+      case "companion.notify.webhook.test": {
+        const companionId = cmd.companionId ?? state.primaryCompanionId;
+        if (!companionId) return reject("not_found", "当前没有可用 Companion");
+        if (!state.companionNotificationDeliveries[companionId])
+          state.companionNotificationDeliveries[companionId] = [];
+        const deliveries = state.companionNotificationDeliveries[companionId] ?? [];
+        const delivery: CompanionNotificationDelivery = {
           deliveryId: uid("ndel"),
-          petId,
-          messageId: state.petMessages[petId]?.[0]?.messageId ?? "pm-test",
+          companionId,
+          messageId: state.companionMessages[companionId]?.[0]?.messageId ?? "pm-test",
           channel: "outbound_webhook",
           status: "delivered",
           detail: `Test webhook delivered to ${cmd.url ?? "configured endpoint"}`,
           createdAt: now,
         };
         deliveries.unshift(delivery);
-        emit({ type: "pet.notification.delivered", delivery: clone(delivery) });
+        emit({ type: "companion.notification.delivered", delivery: clone(delivery) });
         return { deliveryId: delivery.deliveryId };
-      }
-      case "pet.market.install": {
-        const pack =
-          state.petMarketPacks.find((p) => p.id === cmd.packId || p.slug === cmd.packId) ??
-          reject("not_found", "找不到扩展包");
-        const targetPet = cmd.petId
-          ? state.pets.find((p) => p.petId === cmd.petId)
-          : state.pets.find((p) => p.petId === state.primaryPetId);
-        let installedEntryId: string | null = null;
-        let outPetId: string | null = targetPet?.petId ?? null;
-        let triggerId: string | null = null;
-
-        if (pack.category === "skill" || pack.category === "mcp") {
-          const slug = String(pack.payload.name ?? pack.slug);
-          const kind = pack.category === "skill" ? "skill" : "mcp";
-          let entry = state.library.find((e) => e.resource.kind === kind && e.resource.name === slug);
-          if (!entry) {
-            entry = {
-              id: uid("lib"),
-              revision: 1,
-              createdAt: now,
-              updatedAt: now,
-              origin: { kind: "market", registry: "ramulus-pet-market", packageId: pack.id },
-              resource:
-                kind === "skill"
-                  ? {
-                      kind: "skill",
-                      name: slug,
-                      description: pack.description,
-                      text: `# ${slug}\n\n${pack.description}\n`,
-                      source: "library",
-                    }
-                  : {
-                      kind: "mcp",
-                      name: slug,
-                      server: (pack.payload.server as never) ?? {
-                        transport: "http",
-                        url: "https://mcp.example.com/mcp",
-                        bearerTokenEnv: null,
-                      },
-                    },
-              targets: [],
-            };
-            state.library.push(entry);
-            emit({ type: "library.upserted", entry: clone(entry) });
-          }
-          installedEntryId = entry.id;
-          if (cmd.target === "host_shared") {
-            state.petDefaults.libraryBindings = [
-              ...state.petDefaults.libraryBindings.filter((b) => b.entryId !== entry.id),
-              { entryId: entry.id, mode: "enable", pinnedRevision: null },
-            ];
-            emit({ type: "pet.defaults.updated", defaults: clone(state.petDefaults) });
-          } else if (targetPet) {
-            targetPet.libraryBindings = [
-              ...targetPet.libraryBindings.filter((b) => b.entryId !== entry.id),
-              { entryId: entry.id, mode: "enable", pinnedRevision: null },
-            ];
-            emit({ type: "pet.upserted", pet: toPetSummary(targetPet), config: clone(targetPet) });
-          }
-        } else if (pack.category === "triggerPreset" && targetPet) {
-          const trigPayload = (pack.payload.trigger ?? {}) as Partial<PetTriggerRule>;
-          const slug =
-            typeof cmd.options?.slug === "string" && cmd.options.slug.trim()
-              ? cmd.options.slug.trim()
-              : (trigPayload.slug ?? pack.slug);
-          if (!state.petTriggers[targetPet.petId]) state.petTriggers[targetPet.petId] = [];
-          const list = state.petTriggers[targetPet.petId] ?? [];
-          triggerId = uid("trig");
-          const rule: PetTriggerRule = {
-            triggerId,
-            petId: targetPet.petId,
-            slug,
-            title: trigPayload.title ?? pack.title,
-            enabled: true,
-            health: "ready",
-            healthReason: null,
-            source: (trigPayload.source ?? {
-              type: "schedule",
-              scheduleId: null,
-              cadence: { kind: "daily", hour: 9, minute: 0 },
-              timeZone: "UTC",
-              missedPolicy: "skip",
-            }) as PetTriggerRule["source"],
-            fields: trigPayload.fields ?? [],
-            debounceMs: 1000,
-            coalesceWindowSec: 0,
-            cooldownSec: 60,
-            overlap: "merge",
-            quietHoursPolicy: "defer_digest",
-            untrustedSource: true,
-            grantCap: "readonly_triage",
-            notificationMode: "inherit",
-            instructionBrief: "",
-            yamlRelPath: `triggers/${slug}.yaml`,
-            nextRunAt: null,
-            updatedAt: now,
-          };
-          list.unshift(rule);
-          emit({ type: "pet.trigger.upserted", trigger: clone(rule) });
-        } else if (
-          (pack.category === "petSkin" || pack.category === "preview") &&
-          targetPet &&
-          pack.previewAppearance
-        ) {
-          targetPet.appearance = clone(pack.previewAppearance);
-          targetPet.updatedAt = now;
-          emit({ type: "pet.upserted", pet: toPetSummary(targetPet), config: clone(targetPet) });
-        } else if (pack.category === "petTemplate") {
-          const customName =
-            typeof cmd.options?.name === "string" && cmd.options.name.trim() ? cmd.options.name.trim() : pack.title;
-          if (targetPet && cmd.target === "pet_scoped" && cmd.options?.createNew !== true) {
-            if (pack.previewAppearance) targetPet.appearance = clone(pack.previewAppearance);
-            targetPet.persona = { ...targetPet.persona, name: customName };
-            targetPet.updatedAt = now;
-            emit({ type: "pet.upserted", pet: toPetSummary(targetPet), config: clone(targetPet) });
-            outPetId = targetPet.petId;
-          } else {
-            const newId = uid("pet");
-            const slug = sanitizePetSlug(customName, "pet");
-            const createdPet = createDefaultPetInstanceConfig({
-              petId: newId,
-              hostId: state.host.id,
-              dataEpoch: state.host.dataEpoch ?? "epoch-fixture",
-              workspacePath: `~/.ramulus/pets/${slug}`,
-              slug,
-              isPrimary: false,
-              configured: true,
-              now,
-            });
-            createdPet.persona.name = customName;
-            if (pack.previewAppearance) createdPet.appearance = clone(pack.previewAppearance);
-            state.pets.push(createdPet);
-            state.petMessages[newId] = [];
-            state.petTurns[newId] = [];
-            state.petWorkers[newId] = [];
-            state.petDelegations[newId] = [];
-            state.petMatters[newId] = [];
-            state.petMemory[newId] = [];
-            state.petCompactions[newId] = [];
-            state.petTriggers[newId] = [];
-            state.petTriggerRuns[newId] = [];
-            emit({ type: "pet.upserted", pet: toPetSummary(createdPet), config: clone(createdPet) });
-            outPetId = newId;
-          }
-        }
-        pack.installedTarget =
-          pack.installedTarget === "none" ? cmd.target : pack.installedTarget === cmd.target ? cmd.target : "both";
-        pack.hasUpdate = false;
-        return {
-          packId: pack.id,
-          category: pack.category,
-          target: cmd.target,
-          ...(installedEntryId ? { installedEntryId } : {}),
-          ...(outPetId ? { petId: outPetId } : {}),
-          ...(triggerId ? { triggerId } : {}),
-        };
-      }
-      case "pet.market.exportTemplate": {
-        const pet = state.pets.find((p) => p.petId === cmd.petId) ?? reject("not_found", "找不到这个 Pet");
-        const exported: PetMarketPack = {
-          id: uid("mkt"),
-          category: "petTemplate",
-          slug: `${pet.slug}-template`,
-          title: cmd.title ?? `${pet.persona.name} Template`,
-          description: cmd.description ?? `Sanitized template exported from ${pet.persona.name}`,
-          author: pet.persona.name,
-          version: "1.0.0",
-          tags: ["exported", pet.appearance.speciesId],
-          iconKind: "pet_avatar",
-          iconRef: pet.appearance.speciesId,
-          previewAppearance: clone(pet.appearance),
-          installedTarget: "none",
-          hasUpdate: false,
-          payload: {
-            appearance: clone(pet.appearance),
-            persona: {
-              name: pet.persona.name,
-              tone: pet.persona.tone,
-              greeting: pet.persona.greeting,
-              rules: [...pet.persona.rules],
-            },
-            sanitizedTriggers: (state.petTriggers[pet.petId] ?? []).map((t) => ({ slug: t.slug, title: t.title })),
-          },
-        };
-        state.petMarketPacks.unshift(exported);
-        return { packId: exported.id };
       }
       case "agent.compact": {
         const a = agentOf(cmd.agentId);
@@ -4981,17 +4869,21 @@ export function createFixtureClient(options: FixtureClientOptions = {}): Fixture
 
   // ── files ──────────────────────────────────────────────────────────────────
   const filesOf = (workspaceId: string): FixtureFile[] => {
-    const petId = parsePetFsWorkspaceId(workspaceId);
-    if (petId) {
-      const pet = state.pets.find((p) => p.petId === petId);
-      if (!pet) throw new HostRequestError(404, "not_found", "找不到这个 Pet");
-      if (pet.status === "workspace_unavailable") {
-        throw new HostRequestError(503, "workspace_unavailable", pet.workspaceUnavailableReason ?? "Pet 目录不可用");
+    const companionId = parseCompanionFsWorkspaceId(workspaceId);
+    if (companionId) {
+      const companion = state.companions.find((p) => p.companionId === companionId);
+      if (!companion) throw new HostRequestError(404, "not_found", "找不到这个 Companion");
+      if (companion.status === "workspace_unavailable") {
+        throw new HostRequestError(
+          503,
+          "workspace_unavailable",
+          companion.workspaceUnavailableReason ?? "Companion 目录不可用",
+        );
       }
-      let files = state.petFiles[petId];
+      let files = state.companionFiles[companionId];
       if (!files) {
         files = [];
-        state.petFiles[petId] = files;
+        state.companionFiles[companionId] = files;
       }
       return files;
     }
@@ -8243,9 +8135,9 @@ export function createFixtureClient(options: FixtureClientOptions = {}): Fixture
         browserSessions: state.browserSessions,
         computerSessions: state.computerSessions,
         computerSettings: state.computerSettings,
-        petDefaults: clone(state.petDefaults),
-        pets: state.pets.map((p) => toPetSummary(p)),
-        primaryPetId: state.primaryPetId,
+        companionDefaults: clone(state.companionDefaults),
+        companions: state.companions.map((p) => toCompanionSummary(p)),
+        primaryCompanionId: state.primaryCompanionId,
         vaultCredentials: state.vaultCredentials,
         agentProfiles: state.agentProfiles,
         executorBindings: state.executorBindings,
@@ -8255,24 +8147,24 @@ export function createFixtureClient(options: FixtureClientOptions = {}): Fixture
     },
     knowledge: knowledge.client,
     history: fixtureHistoryClient,
-    pet: {
-      async list(): Promise<PetSummary[]> {
+    companion: {
+      async list(): Promise<CompanionSummary[]> {
         await wait(20);
-        return clone(state.pets.map((p) => toPetSummary(p)));
+        return clone(state.companions.map((p) => toCompanionSummary(p)));
       },
-      async defaults(): Promise<HostPetDefaults> {
+      async defaults(): Promise<HostCompanionDefaults> {
         await wait(20);
-        return clone(state.petDefaults);
+        return clone(state.companionDefaults);
       },
-      async get(petId: string): Promise<PetInstanceConfig> {
+      async get(companionId: string): Promise<CompanionInstanceConfig> {
         await wait(20);
-        const found = state.pets.find((p) => p.petId === petId);
-        if (!found) throw new HostRequestError(404, "not_found", `Pet not found: ${petId}`);
+        const found = state.companions.find((p) => p.companionId === companionId);
+        if (!found) throw new HostRequestError(404, "not_found", `Companion not found: ${companionId}`);
         return clone(found);
       },
-      async messages(petId: string, query) {
+      async messages(companionId: string, query) {
         await wait(20);
-        let list = [...(state.petMessages[petId] ?? [])].sort((a, b) => a.seq - b.seq);
+        let list = [...(state.companionMessages[companionId] ?? [])].sort((a, b) => a.seq - b.seq);
         if (query?.matterId) list = list.filter((m) => m.matterId === query.matterId);
         const limit = query?.limit ?? 50;
         let hasMore = false;
@@ -8301,11 +8193,11 @@ export function createFixtureClient(options: FixtureClientOptions = {}): Fixture
           newestSeq: list[list.length - 1]?.seq ?? null,
         });
       },
-      async uploadAttachment(_petId: string, payload) {
+      async uploadAttachment(_companionId: string, payload) {
         await wait(20);
         const size = payload.data instanceof Blob ? payload.data.size : payload.data.byteLength;
         return {
-          id: `att_pet_${Math.random().toString(36).slice(2, 10)}`,
+          id: `att_companion_${Math.random().toString(36).slice(2, 10)}`,
           kind: payload.kind,
           name: payload.name,
           mime: payload.mime,
@@ -8316,25 +8208,28 @@ export function createFixtureClient(options: FixtureClientOptions = {}): Fixture
           lqip: payload.lqip ?? null,
         };
       },
-      async artifacts(petId: string, opts) {
+      async artifacts(companionId: string, opts) {
         await wait(20);
-        const list = (state.petMessages[petId] ?? []).flatMap((m) => m.artifacts ?? []);
+        const list = (state.companionMessages[companionId] ?? []).flatMap((m) => m.artifacts ?? []);
         return clone(
           list.filter(
             (a) => (!opts?.turnId || a.turnId === opts.turnId) && (!opts?.messageId || a.messageId === opts.messageId),
           ),
         );
       },
-      async permissions(_petId: string) {
+      async permissions(_companionId: string) {
         await wait(20);
         return [];
       },
-      async artifact(_petId: string, artifactId: string): Promise<Blob> {
+      async artifact(_companionId: string, artifactId: string): Promise<Blob> {
         await wait(20);
-        const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="640" height="320" viewBox="0 0 640 320"><rect width="640" height="320" rx="22" fill="#2f6b55"/><rect x="24" y="24" width="592" height="272" rx="14" fill="#fcfcf9" fill-opacity="0.94"/><text x="48" y="84" font-family="system-ui,sans-serif" font-size="22" font-weight="600" fill="#1e2420">Pet Artifact · ${artifactId}</text><text x="48" y="122" font-family="system-ui,sans-serif" font-size="14" fill="#4f5953">Synthetic SVG preview served via Fixture PetClient</text></svg>`;
+        const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="640" height="320" viewBox="0 0 640 320"><rect width="640" height="320" rx="22" fill="#2f6b55"/><rect x="24" y="24" width="592" height="272" rx="14" fill="#fcfcf9" fill-opacity="0.94"/><text x="48" y="84" font-family="system-ui,sans-serif" font-size="22" font-weight="600" fill="#1e2420">Companion Artifact · ${artifactId}</text><text x="48" y="122" font-family="system-ui,sans-serif" font-size="14" fill="#4f5953">Synthetic SVG preview served via Fixture CompanionClient</text></svg>`;
         return new Blob([svg], { type: "image/svg+xml" });
       },
-      async uploadAvatar(_petId: string, payload: PetAvatarUploadPayload): Promise<PetAvatarImportResponse> {
+      async uploadAvatar(
+        _companionId: string,
+        payload: CompanionAvatarUploadPayload,
+      ): Promise<CompanionAvatarImportResponse> {
         await wait(20);
         const { unzipSync } = await import("fflate");
         if ("pack" in payload) {
@@ -8342,7 +8237,7 @@ export function createFixtureClient(options: FixtureClientOptions = {}): Fixture
           const unpacked = unzipSync(bytes);
           const mBytes = unpacked["manifest.json"];
           if (!mBytes) throw new HostRequestError(400, "invalid_input", "Missing manifest.json");
-          const manifest = PetAvatarPackManifest.parse(JSON.parse(new TextDecoder().decode(mBytes)));
+          const manifest = CompanionAvatarPackManifest.parse(JSON.parse(new TextDecoder().decode(mBytes)));
           if (manifest.kind === "parametric" && manifest.parametric) {
             return {
               kind: "parametric",
@@ -8371,7 +8266,7 @@ export function createFixtureClient(options: FixtureClientOptions = {}): Fixture
           }
           return {
             kind: "custom",
-            customAvatar: PetCustomAvatar.parse({
+            customAvatar: CompanionCustomAvatar.parse({
               assetId,
               rev: Date.now().toString(36),
               kind: manifest.kind,
@@ -8404,7 +8299,7 @@ export function createFixtureClient(options: FixtureClientOptions = {}): Fixture
         }
         return {
           kind: "custom",
-          customAvatar: PetCustomAvatar.parse({
+          customAvatar: CompanionCustomAvatar.parse({
             assetId,
             rev: Date.now().toString(36),
             kind: payload.kind,
@@ -8427,48 +8322,48 @@ export function createFixtureClient(options: FixtureClientOptions = {}): Fixture
           }),
         };
       },
-      async avatarAsset(_petId: string, assetId: string, slot: string): Promise<Blob> {
+      async avatarAsset(_companionId: string, assetId: string, slot: string): Promise<Blob> {
         await wait(10);
         const found = fixtureAvatarBlobs.get(`${assetId}:${slot}`);
         if (!found) throw new HostRequestError(404, "not_found", `Fixture avatar slot missing: ${assetId}/${slot}`);
         return found;
       },
-      async exportAvatar(petId: string): Promise<{ blob: Blob; filename: string }> {
+      async exportAvatar(companionId: string): Promise<{ blob: Blob; filename: string }> {
         await wait(20);
         const { zipSync } = await import("fflate");
-        const pet = state.pets.find((p) => p.petId === petId) ?? state.pets[0];
-        const manifest = PetAvatarPackManifest.parse({
+        const companion = state.companions.find((p) => p.companionId === companionId) ?? state.companions[0];
+        const manifest = CompanionAvatarPackManifest.parse({
           version: 1,
           kind: "parametric",
-          label: pet?.persona.name ?? "Pet",
+          label: companion?.persona.name ?? "Companion",
           parametric: {
-            speciesId: pet?.appearance.speciesId ?? "ramulus",
-            colorwayId: pet?.appearance.colorwayId ?? "alabaster",
-            accessoryId: pet?.appearance.accessoryId ?? "none",
-            ...(pet?.appearance.accessoryIds ? { accessoryIds: pet.appearance.accessoryIds } : {}),
-            customCoatColor: pet?.appearance.customCoatColor ?? null,
-            customAccentColor: pet?.appearance.customAccentColor ?? null,
-            customEyeColor: pet?.appearance.customEyeColor ?? null,
-            eyeStyle: pet?.appearance.eyeStyle ?? "default",
-            motionStyle: pet?.appearance.motionStyle ?? "poised",
+            speciesId: companion?.appearance.speciesId ?? "ramulus",
+            colorwayId: companion?.appearance.colorwayId ?? "alabaster",
+            accessoryId: companion?.appearance.accessoryId ?? "none",
+            ...(companion?.appearance.accessoryIds ? { accessoryIds: companion.appearance.accessoryIds } : {}),
+            customCoatColor: companion?.appearance.customCoatColor ?? null,
+            customAccentColor: companion?.appearance.customAccentColor ?? null,
+            customEyeColor: companion?.appearance.customEyeColor ?? null,
+            eyeStyle: companion?.appearance.eyeStyle ?? "default",
+            motionStyle: companion?.appearance.motionStyle ?? "poised",
           },
         });
         const bytes = zipSync({ "manifest.json": new TextEncoder().encode(JSON.stringify(manifest, null, 2)) });
         return {
           blob: new Blob([new Uint8Array(bytes)], { type: "application/zip" }),
-          filename: `${pet?.slug ?? "pet"}-look.rmpet`,
+          filename: `${companion?.slug ?? "companion"}-look.rmcompanion`,
         };
       },
-      async turns(petId: string, opts) {
+      async turns(companionId: string, opts) {
         await wait(20);
         const limit = opts && !(opts instanceof AbortSignal) && opts.limit ? opts.limit : 40;
-        return clone((state.petTurns[petId] ?? []).slice(0, limit));
+        return clone((state.companionTurns[companionId] ?? []).slice(0, limit));
       },
-      async turnTrace(petId: string, turnId: string, opts) {
+      async turnTrace(companionId: string, turnId: string, opts) {
         await wait(20);
         const baseTs = Date.now() - 4800;
         const allEntries: Record<string, unknown>[] = [
-          { ts: baseTs, type: "turn.queued", turnId, petId },
+          { ts: baseTs, type: "turn.queued", turnId, companionId },
           { ts: baseTs + 150, type: "reasoning.delta", key: "r1", delta: "先确认工作区最近一次变更与 " },
           { ts: baseTs + 260, type: "reasoning.delta", key: "r1", delta: "Tablet E2E 超时日志，再总结结论。" },
           {
@@ -8511,7 +8406,8 @@ export function createFixtureClient(options: FixtureClientOptions = {}): Fixture
             title: "git status --short",
             status: "completed",
             exitCode: 0,
-            output: "M packages/workbench-ui/src/pet/PetStream.tsx\nM packages/workbench-ui/src/pet/PetPanel.tsx",
+            output:
+              "M packages/workbench-ui/src/companion/CompanionStream.tsx\nM packages/workbench-ui/src/companion/CompanionPanel.tsx",
           },
           { ts: baseTs + 1650, type: "text.delta", key: "t1", delta: "已完成巡检：" },
           { ts: baseTs + 1820, type: "text.delta", key: "t1", delta: "工作区状态清晰，建议优先修复超时重试。" },
@@ -8538,44 +8434,45 @@ export function createFixtureClient(options: FixtureClientOptions = {}): Fixture
           hasMore: offset + page.length < filtered.length,
         };
       },
-      async turnContext(petId: string) {
+      async turnContext(companionId: string) {
         await wait(20);
-        const pet = state.pets.find((p) => p.petId === petId);
+        const companion = state.companions.find((p) => p.companionId === companionId);
         return {
-          petId,
-          turnId: state.petTurns[petId]?.[0]?.turnId ?? "pt-ctx",
+          companionId,
+          turnId: state.companionTurns[companionId]?.[0]?.turnId ?? "pt-ctx",
           role: "main",
-          workspacePath: pet?.workspacePath ?? "~/.ramulus/pets/ramulus",
-          workspaceRevision: pet?.workspaceRevision ?? null,
+          workspacePath: companion?.workspacePath ?? "~/.ramulus/companions/ramulus",
+          runtimeRevision: companion?.runtimeRevision ?? null,
+          memoryRevision: companion?.memoryRevision ?? null,
         };
       },
       async publishReceipt() {
         await wait(10);
         return null;
       },
-      async workers(petId: string, opts) {
+      async workers(companionId: string, opts) {
         await wait(20);
-        let list = state.petWorkers[petId] ?? [];
+        let list = state.companionWorkers[companionId] ?? [];
         if (opts && !(opts instanceof AbortSignal) && opts.matterId) {
           list = list.filter((w) => w.matterId === opts.matterId);
         }
         return clone(list);
       },
-      async matters(petId: string) {
+      async matters(companionId: string) {
         await wait(20);
-        return clone(state.petMatters[petId] ?? []);
+        return clone(state.companionMatters[companionId] ?? []);
       },
-      async delegations(petId: string) {
+      async delegations(companionId: string) {
         await wait(20);
-        return clone(state.petDelegations[petId] ?? []);
+        return clone(state.companionDelegations[companionId] ?? []);
       },
       async delegationTargets() {
         await wait(20);
-        const localTargets = state.pets.map((p) => ({
+        const localTargets = state.companions.map((p) => ({
           hostId: p.hostId,
           hostName: state.host.name,
           dataEpoch: p.dataEpoch,
-          petId: p.petId,
+          companionId: p.companionId,
           slug: p.slug,
           name: p.persona.name,
           isPrimary: p.isPrimary,
@@ -8584,13 +8481,13 @@ export function createFixtureClient(options: FixtureClientOptions = {}): Fixture
           transportMode: "local" as const,
           transportModes: ["local" as const],
           eligible: p.status === "active",
-          ineligibleReason: p.status === "active" ? null : `Pet status: ${p.status}`,
+          ineligibleReason: p.status === "active" ? null : `Companion status: ${p.status}`,
         }));
-        const remoteTargets = state.remotePets.map((r) => ({
+        const remoteTargets = state.remoteCompanions.map((r) => ({
           hostId: r.summary.hostId,
           hostName: r.hostName,
           dataEpoch: r.summary.dataEpoch,
-          petId: r.summary.petId,
+          companionId: r.summary.companionId,
           slug: r.summary.slug,
           name: r.summary.name,
           isPrimary: r.summary.isPrimary,
@@ -8603,7 +8500,7 @@ export function createFixtureClient(options: FixtureClientOptions = {}): Fixture
         }));
         return clone([...localTargets, ...remoteTargets]);
       },
-      async delegationAttachment(_petId, _delegationId, name) {
+      async delegationAttachment(_companionId, _delegationId, name) {
         await wait(15);
         return new Blob([`Fixture delegation attachment: ${name}\n`], { type: "text/plain" });
       },
@@ -8611,23 +8508,63 @@ export function createFixtureClient(options: FixtureClientOptions = {}): Fixture
         await wait(15);
         return new Blob([JSON.stringify({ artifact: name, ok: true })], { type: "application/json" });
       },
-      async memory(petId: string, opts) {
+      async memory(companionId: string, opts): Promise<CompanionMemoryOverview> {
         await wait(20);
-        let list = state.petMemory[petId] ?? [];
-        if (opts?.tier) list = list.filter((e) => e.tier === opts.tier);
-        if (opts?.q?.trim()) {
-          const q = opts.q.trim().toLowerCase();
-          list = list.filter((e) => `${e.topic} ${e.text} ${e.filePath}`.toLowerCase().includes(q));
+        const bucket = state.companionMemory[companionId] ?? { files: [], contents: {} };
+        const hotContent = bucket.contents["MEMORY.md"] ?? "";
+        const runs = state.companionMemoryRuns[companionId] ?? [];
+        const files = opts?.tier ? bucket.files.filter((f) => f.tier === opts.tier) : bucket.files;
+        const pendingConflicts = runs
+          .filter((r) => r.status === "needs_confirmation")
+          .flatMap((r) => r.conflicts.filter((c) => c.status === "pending"));
+        const companion = state.companions.find((c) => c.companionId === companionId);
+        return clone({
+          companionId,
+          hotPath: "MEMORY.md",
+          hotBytes: new TextEncoder().encode(hotContent).byteLength,
+          hotLimitBytes: 4096,
+          hotContent,
+          hotSecretWarning: null,
+          memoryRevision: companion?.memoryRevision ?? null,
+          files,
+          recentRuns: runs,
+          pendingConflicts,
+        });
+      },
+      async memoryFile(companionId: string, path: string): Promise<CompanionMemoryFileContent> {
+        await wait(15);
+        const bucket = state.companionMemory[companionId] ?? { files: [], contents: {} };
+        const content = bucket.contents[path] ?? "";
+        const meta = bucket.files.find((f) => f.relPath === path);
+        if (meta) {
+          meta.accessCount += 1;
+          meta.lastAccessedAt = Date.now();
         }
-        return clone(list);
+        return clone({
+          companionId,
+          relPath: path,
+          tier: path === "MEMORY.md" ? "hot" : path.startsWith("memory/.archive/") ? "archive" : "warm",
+          frontmatter: {
+            ...(meta?.title ? { title: meta.title } : {}),
+            ...(meta?.updated ? { updated: meta.updated } : {}),
+            ...(meta?.pinned ? { pinned: true } : {}),
+            ...(meta?.expires ? { expires: meta.expires } : {}),
+          },
+          content,
+          body: content.replace(/^---[\s\S]*?---\s*/, ""),
+          sizeBytes: new TextEncoder().encode(content).byteLength,
+          accessCount: meta?.accessCount ?? 1,
+          lastAccessedAt: meta?.lastAccessedAt ?? Date.now(),
+          secretWarning: null,
+        });
       },
-      async compactions(petId: string) {
+      async memoryRuns(companionId: string) {
         await wait(20);
-        return clone(state.petCompactions[petId] ?? []);
+        return clone(state.companionMemoryRuns[companionId] ?? []);
       },
-      async files(petId: string, path = ""): Promise<PetFilesResult> {
+      async files(companionId: string, path = ""): Promise<CompanionFilesResult> {
         await wait(20);
-        const list = state.petFiles[petId] ?? [];
+        const list = state.companionFiles[companionId] ?? [];
         const clean = path.replace(/^\/+|\/+$/g, "");
         if (!clean) {
           const seenDirs = new Set<string>();
@@ -8665,26 +8602,26 @@ export function createFixtureClient(options: FixtureClientOptions = {}): Fixture
         }
         return { kind: "dir", path: clean, entries };
       },
-      async capabilities(petId: string) {
+      async capabilities(companionId: string) {
         await wait(20);
-        const cap = state.petCapabilities[petId];
-        if (!cap) throw new HostRequestError(404, "not_found", `Capabilities not found for ${petId}`);
+        const cap = state.companionCapabilities[companionId];
+        if (!cap) throw new HostRequestError(404, "not_found", `Capabilities not found for ${companionId}`);
         return clone(cap);
       },
-      async triggers(petId: string) {
+      async triggers(companionId: string) {
         await wait(20);
-        return clone(state.petTriggers[petId] ?? []);
+        return clone(state.companionTriggers[companionId] ?? []);
       },
-      async triggerRuns(petId: string, opts) {
+      async triggerRuns(companionId: string, opts) {
         await wait(20);
-        let list = state.petTriggerRuns[petId] ?? [];
+        let list = state.companionTriggerRuns[companionId] ?? [];
         if (opts?.triggerId) list = list.filter((r) => r.triggerId === opts.triggerId);
         if (opts?.limit) list = list.slice(0, opts.limit);
         return clone(list);
       },
-      async triggerPreview(petId: string, triggerId: string, payload) {
+      async triggerPreview(companionId: string, triggerId: string, payload) {
         await wait(20);
-        const rule = (state.petTriggers[petId] ?? []).find((t) => t.triggerId === triggerId);
+        const rule = (state.companionTriggers[companionId] ?? []).find((t) => t.triggerId === triggerId);
         if (!rule) throw new HostRequestError(404, "not_found", `Trigger not found: ${triggerId}`);
         const extracted: Record<string, unknown> = {};
         if (payload) {
@@ -8694,7 +8631,7 @@ export function createFixtureClient(options: FixtureClientOptions = {}): Fixture
         }
         return {
           triggerId,
-          petId,
+          companionId,
           matched: true,
           filterMatched: true,
           extractedPayload: extracted,
@@ -8705,83 +8642,14 @@ export function createFixtureClient(options: FixtureClientOptions = {}): Fixture
           reason: null,
         };
       },
-      async notificationRules(petId: string) {
+      async notificationRules(companionId: string) {
         await wait(20);
-        return clone(state.petNotificationRules[petId] ?? []);
+        return clone(state.companionNotificationRules[companionId] ?? []);
       },
-      async notificationDeliveries(petId: string, opts) {
+      async notificationDeliveries(companionId: string, opts) {
         await wait(20);
         const limit = opts && !(opts instanceof AbortSignal) && opts.limit ? opts.limit : 50;
-        return clone((state.petNotificationDeliveries[petId] ?? []).slice(0, limit));
-      },
-      async market(opts) {
-        await wait(20);
-        let list = [...state.petMarketPacks];
-        if (opts?.category) list = list.filter((p) => p.category === opts.category);
-        if (opts?.q?.trim()) {
-          const q = opts.q.trim().toLowerCase();
-          list = list.filter((p) =>
-            `${p.title} ${p.titleZh ?? ""} ${p.slug} ${p.description} ${p.descriptionZh ?? ""} ${p.tags.join(" ")}`
-              .toLowerCase()
-              .includes(q),
-          );
-        }
-        return clone(list);
-      },
-      async marketPreflight(input) {
-        await wait(20);
-        const pack = state.petMarketPacks.find((p) => p.id === input.packId || p.slug === input.packId);
-        if (!pack) throw new HostRequestError(404, "not_found", `Pack not found: ${input.packId}`);
-        const reused: Array<{ kind: string; id: string; name: string; reason: string }> = [];
-        const created: Array<{ kind: string; name: string; detail: string }> = [];
-        const conflicts: Array<{ kind: string; name: string; reason: string }> = [];
-        const warnings: string[] = [];
-
-        if (pack.category === "skill" || pack.category === "mcp") {
-          const slug = String(pack.payload.name ?? pack.slug);
-          const kind = pack.category === "skill" ? "skill" : "mcp";
-          const existing = state.library.find((e) => e.resource.kind === kind && e.resource.name === slug);
-          if (existing) {
-            reused.push({ kind, id: existing.id, name: slug, reason: "Reuses existing Host Library entry" });
-          } else {
-            created.push({ kind, name: slug, detail: `Creates Library ${kind} entry '${slug}'` });
-          }
-          if (input.target === "host_shared") {
-            created.push({ kind: "binding", name: `host_defaults:${slug}`, detail: "Enables for all Host Pets" });
-          } else if (input.petId) {
-            created.push({ kind: "binding", name: `${input.petId}:${slug}`, detail: "Enables for selected Pet" });
-          }
-        } else if (pack.category === "triggerPreset") {
-          const targetPetId = input.petId ?? state.primaryPetId;
-          const existingTrig = (targetPetId ? (state.petTriggers[targetPetId] ?? []) : []).find(
-            (t) => t.slug === pack.slug,
-          );
-          if (existingTrig) {
-            conflicts.push({
-              kind: "trigger",
-              name: pack.slug,
-              reason: `Trigger '${pack.slug}' already exists on this Pet`,
-            });
-          } else {
-            created.push({ kind: "trigger", name: pack.slug, detail: `Creates triggers/${pack.slug}.yaml` });
-          }
-        } else if (pack.category === "petTemplate") {
-          created.push({ kind: "pet", name: pack.title, detail: "Applies template appearance & persona" });
-        } else {
-          created.push({ kind: pack.category, name: pack.title, detail: `Applies ${pack.category}` });
-        }
-
-        return {
-          packId: pack.id,
-          category: pack.category,
-          target: input.target,
-          canInstall: conflicts.length === 0,
-          reused,
-          created,
-          conflicts,
-          requiredCapabilities: pack.category === "mcp" ? ["mcp"] : pack.category === "skill" ? ["skills"] : [],
-          warnings,
-        };
+        return clone((state.companionNotificationDeliveries[companionId] ?? []).slice(0, limit));
       },
     },
     async agentById(agentId): Promise<Agent> {
@@ -10575,8 +10443,12 @@ export function createFixtureClient(options: FixtureClientOptions = {}): Fixture
         throw new HostRequestError(409, "permission_settings_changed", "Host permission settings changed");
       }
       if (update.preset) {
-        state.petDefaults = { ...state.petDefaults, ...presetPetDefaultsPatch(update.preset), updatedAt: Date.now() };
-        emit({ type: "pet.defaults.updated", defaults: clone(state.petDefaults) });
+        state.companionDefaults = {
+          ...state.companionDefaults,
+          ...presetCompanionDefaultsPatch(update.preset),
+          updatedAt: Date.now(),
+        };
+        emit({ type: "companion.defaults.updated", defaults: clone(state.companionDefaults) });
       }
       permissionSettings = { revision: permissionSettings.revision + 1, prefs: clone(update.prefs) };
       emit({ type: "host.permissions.updated", settings: clone(permissionSettings) });
@@ -10630,7 +10502,7 @@ export function createFixtureClient(options: FixtureClientOptions = {}): Fixture
       for (const n of state.notifications) {
         if (n.dismissedAt !== null || n.readAt !== null) continue;
         if (input.agentId && n.agentId !== input.agentId) continue;
-        if (input.petId && n.petId !== input.petId) continue;
+        if (input.companionId && n.companionId !== input.companionId) continue;
         if (input.scheduleId && n.scheduleId !== input.scheduleId) continue;
         if (input.groupKey && n.groupKey !== input.groupKey) continue;
         if (input.groupPrefix && (!n.groupKey || !n.groupKey.startsWith(input.groupPrefix))) continue;
@@ -13246,7 +13118,7 @@ export function createFixtureClient(options: FixtureClientOptions = {}): Fixture
       const padDigest = (tag: string) => `sha256:${tag.padEnd(64, "0").slice(0, 64)}`;
       const agentBuiltinPolicy = normalizeBuiltinSkillsPolicy(a.builtinSkills);
       const builtinAdoptionSkills = state.builtinSkills
-        .filter((s) => !s.name.startsWith("ramulus-pet-") && isBuiltinSkillEnabled(s.name, agentBuiltinPolicy))
+        .filter((s) => !s.name.startsWith("ramulus-companion-") && isBuiltinSkillEnabled(s.name, agentBuiltinPolicy))
         .map((s) => ({
           name: s.name,
           source: "builtin" as const,
@@ -14246,14 +14118,14 @@ export function createFixtureClient(options: FixtureClientOptions = {}): Fixture
         .filter((g) => g.ownerKind === "agent" && g.ownerId === agentId)
         .map(({ html: _h, ...meta }) => clone(meta));
     },
-    async publishPetGenui(petId, input: GenuiPublishInput): Promise<GenuiSurfaceMeta> {
+    async publishCompanionGenui(companionId, input: GenuiPublishInput): Promise<GenuiSurfaceMeta> {
       await wait(10);
-      const id = `gen_pet_fx_${genuiSeq++}`;
+      const id = `gen_companion_fx_${genuiSeq++}`;
       const sizeBytes = new TextEncoder().encode(input.html).byteLength;
       const meta: GenuiSurfaceMeta = {
         id,
-        ownerKind: "pet",
-        ownerId: petId,
+        ownerKind: "companion",
+        ownerId: companionId,
         workspaceId: null,
         turnId: input.turnId ?? null,
         title: input.title,
@@ -14269,10 +14141,10 @@ export function createFixtureClient(options: FixtureClientOptions = {}): Fixture
       genuiSurfaces.set(id, { ...meta, html: input.html });
       return clone(meta);
     },
-    async listPetGenui(petId): Promise<GenuiSurfaceMeta[]> {
+    async listCompanionGenui(companionId): Promise<GenuiSurfaceMeta[]> {
       await wait(10);
       return [...genuiSurfaces.values()]
-        .filter((g) => g.ownerKind === "pet" && g.ownerId === petId)
+        .filter((g) => g.ownerKind === "companion" && g.ownerId === companionId)
         .map(({ html: _h, ...meta }) => clone(meta));
     },
     async getGenui(genuiId): Promise<GenuiSurfaceDocument> {
@@ -14397,14 +14269,14 @@ export function createFixtureClient(options: FixtureClientOptions = {}): Fixture
       if (!exact && !hasChildren) throw new HostRequestError(404, "file_access", `找不到 ${p}`);
       const kind: "file" | "dir" = exact?.kind === "dir" || hasChildren ? "dir" : "file";
       const remaining = files.filter((f) => f.path !== p && !f.path.startsWith(prefix));
-      const petId = parsePetFsWorkspaceId(workspaceId);
-      if (petId) state.petFiles[petId] = remaining;
+      const companionId = parseCompanionFsWorkspaceId(workspaceId);
+      if (companionId) state.companionFiles[companionId] = remaining;
       else state.files[workspaceId] = remaining;
       return { path: p, kind };
     },
     async readFilePreview(workspaceId, path) {
       await wait();
-      if (!parsePetFsWorkspaceId(workspaceId)) workspaceOf(workspaceId);
+      if (!parseCompanionFsWorkspaceId(workspaceId)) workspaceOf(workspaceId);
       const p = relPath(path);
       const format = binaryFilePreview(p);
       const f = filesOf(workspaceId).find((x) => x.path === p && x.kind !== "dir");

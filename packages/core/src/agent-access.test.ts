@@ -2,8 +2,8 @@ import { describe, expect, it } from "vitest";
 import {
   AgentAccessSummary,
   COMPUTER_CAPACITY_TAGS,
-  isPetPrincipalReadOnly,
-  resolvePetWorkspaceAccess,
+  isCompanionPrincipalReadOnly,
+  resolveCompanionWorkspaceAccess,
 } from "./agent-access.ts";
 import {
   AgentAccessMode,
@@ -16,7 +16,7 @@ import {
   RamulusEnvContext,
 } from "./index.ts";
 
-describe("unified permission mode, access summary, and pet capabilities", () => {
+describe("unified permission mode, access summary, and companion capabilities", () => {
   it("orders PermissionMode monotonically from read-only to full and validates AgentScopeFence", () => {
     expect(PermissionMode.options).toEqual(["read-only", "ask", "auto", "full"]);
     expect(PERMISSION_MODE_RANK["read-only"]).toBeLessThan(PERMISSION_MODE_RANK.ask);
@@ -51,7 +51,7 @@ describe("unified permission mode, access summary, and pet capabilities", () => 
   });
 
   it("validates GuidanceScenario, RamulusEnvContext, LibraryAdoption, and AgentAdoptionSummary contracts", () => {
-    expect(GuidanceScenario.options).toEqual(expect.arrayContaining(["default", "spec", "orchestration", "pet"]));
+    expect(GuidanceScenario.options).toEqual(expect.arrayContaining(["default", "spec", "orchestration", "companion"]));
     const envCtx = RamulusEnvContext.parse({
       hostName: "MacBook-Pro",
       workspaceName: "ramulus",
@@ -89,14 +89,14 @@ describe("unified permission mode, access summary, and pet capabilities", () => 
     expect(parsedSummary.systemRouter).toBe(true);
   });
 
-  it("resolves simplified 2-tier Pet workspace access and read-only triage clamping", () => {
-    expect(isPetPrincipalReadOnly({ readOnly: false })).toBe(false);
-    expect(isPetPrincipalReadOnly({ readOnly: true })).toBe(true);
-    expect(isPetPrincipalReadOnly({ readOnly: false, untrustedSource: true })).toBe(true);
-    expect(isPetPrincipalReadOnly({ readOnly: false, grantCap: "readonly_triage" })).toBe(true);
+  it("resolves simplified 2-tier Companion workspace access and read-only triage clamping", () => {
+    expect(isCompanionPrincipalReadOnly({ readOnly: false })).toBe(false);
+    expect(isCompanionPrincipalReadOnly({ readOnly: true })).toBe(true);
+    expect(isCompanionPrincipalReadOnly({ readOnly: false, untrustedSource: true })).toBe(true);
+    expect(isCompanionPrincipalReadOnly({ readOnly: false, grantCap: "readonly_triage" })).toBe(true);
 
     expect(
-      resolvePetWorkspaceAccess(
+      resolveCompanionWorkspaceAccess(
         [
           { scopeKind: "project", scopeId: "p-1", access: "read-only" },
           { scopeKind: "workspace", scopeId: "ws-1", access: "workspace" },
@@ -104,10 +104,12 @@ describe("unified permission mode, access summary, and pet capabilities", () => 
         { projectId: "p-1", workspaceId: "ws-1" },
       ),
     ).toBe("workspace");
-    expect(resolvePetWorkspaceAccess([], { projectId: "p-1", workspaceId: "ws-2" }, "all_workspaces")).toBe(
+    expect(resolveCompanionWorkspaceAccess([], { projectId: "p-1", workspaceId: "ws-2" }, "all_workspaces")).toBe(
       "workspace",
     );
-    expect(resolvePetWorkspaceAccess([], { projectId: "p-1", workspaceId: "ws-2" }, "readonly_all")).toBe("read-only");
-    expect(resolvePetWorkspaceAccess([], { projectId: "p-1", workspaceId: "ws-2" }, "deny_all")).toBe("none");
+    expect(resolveCompanionWorkspaceAccess([], { projectId: "p-1", workspaceId: "ws-2" }, "readonly_all")).toBe(
+      "read-only",
+    );
+    expect(resolveCompanionWorkspaceAccess([], { projectId: "p-1", workspaceId: "ws-2" }, "deny_all")).toBe("none");
   });
 });

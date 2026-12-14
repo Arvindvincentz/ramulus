@@ -382,7 +382,7 @@ const LEGACY_OPERATE_CAPS = new Set([
   "stop",
   "configure",
   "terminal",
-  "pet",
+  "companion",
   "plans",
   "library",
   "projects",

@@ -23,13 +23,13 @@ export function mobileTopBarFloats(
   isMobileSplit: boolean,
 ): boolean {
   if (mobileView === "hub") {
-    return mobileHubCoversStage(mobileView, mobileTab) || mobileTab === "pet" || mobileTab === "computer";
+    return mobileHubCoversStage(mobileView, mobileTab) || mobileTab === "companion" || mobileTab === "computer";
   }
   if (isMobileSplit || !activeKey) return false;
   return (
     activeKey.startsWith("agent:") ||
     activeKey.startsWith("new:") ||
-    activeKey.startsWith("pet-talk:") ||
-    activeKey.startsWith("pet-empty:")
+    activeKey.startsWith("companion-talk:") ||
+    activeKey.startsWith("companion-empty:")
   );
 }

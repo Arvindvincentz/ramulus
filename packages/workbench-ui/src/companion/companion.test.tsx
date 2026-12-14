@@ -1,0 +1,1614 @@
+// @vitest-environment happy-dom
+// Comprehensive Companion v2.0 UI integration tests:
+// CompanionAvatar SVG engine, Unified Marketplace (fuzzy search, categories, icons, preflight/conflict, install, export, drag-drop),
+// Plans All/Workbench/Companion source filter, Companion list, right sidebar panel,
+// Outbox & 1.2s reconnect grace, CompanionStream virtualizer & progress retirement, and Settings registry boundaries.
+import type { CompanionLocalDraft, CompanionOutboxItem } from "@ramulus/client";
+import { createHostStore } from "@ramulus/client";
+import { COMPANION_ACCESSORIES, COMPANION_SPECIES } from "@ramulus/companion";
+import { type CompanionPublicMessage, DEFAULT_COMPANION_APPEARANCE } from "@ramulus/core";
+import { createI18n, translate } from "@ramulus/i18n";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import type { ReactNode } from "react";
+import { useState } from "react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { companionDestination } from "../destinations/companion.tsx";
+import { plansDestination } from "../destinations/plans.tsx";
+import { createFixtureClient, type FixtureClient } from "../fixtures/index.ts";
+import { HostProvider, useHostTree } from "../host.tsx";
+import { I18nProvider, type T } from "../i18n.tsx";
+import { isSettingPageId, searchSettings } from "../settings/registry.ts";
+import type { ShellApi } from "../shell/api.ts";
+import { ShellContext } from "../shell/context.ts";
+import { createGroup } from "../state/layout.ts";
+import { defaultShortcutPrefs } from "../state/shortcuts.ts";
+import { createUiStore, UiContext, useUi } from "../state/ui-store.ts";
+import { OverlayLayer, OverlayProvider, useOverlays } from "../ui/overlays.tsx";
+import { CompanionAvatar } from "./CompanionAvatar.tsx";
+import { CompanionComposer } from "./CompanionComposer.tsx";
+import { CompanionList } from "./CompanionList.tsx";
+import { CompanionPanel } from "./CompanionPanel.tsx";
+import { CompanionSettingsView } from "./CompanionSettingsView.tsx";
+import { CompanionStream, filterVisibleStreamMessages } from "./CompanionStream.tsx";
+import { CompanionTurnDetailView } from "./CompanionTurnDetailView.tsx";
+import { normalizeCompanionTraceEntries } from "./companion-trace.ts";
+import { resolveCompanionDisplayStatus } from "./display-status.ts";
+import { useCompanionStream, useCompanionVoice } from "./use-companion.ts";
+
+const disposers: (() => void)[] = [];
+
+afterEach(() => {
+  cleanup();
+  localStorage.clear();
+  while (disposers.length) disposers.pop()?.();
+});
+
+function mountWithShell(
+  renderBody: (ctx: {
+    host: ReturnType<typeof createHostStore>;
+    ui: ReturnType<typeof createUiStore>;
+    api: ShellApi;
+  }) => ReactNode,
+  locale: "en" | "zh-CN" = "zh-CN",
+  prepare?: (fixture: FixtureClient) => void,
+) {
+  const fixture = createFixtureClient({ latencyMs: 0, script: false });
+  prepare?.(fixture);
+  const host = createHostStore(fixture, { reconnectDelayMs: 50, treeCacheKey: null });
+  host.start();
+  const ui = createUiStore(null);
+  ui.getState().set((s) => ({ prefs: { ...s.prefs, locale } }));
+  const i18n = createI18n(locale);
+  const openTab = vi.fn();
+  const setRtab = vi.fn();
+  const setRight = vi.fn();
+  const go = vi.fn();
+  const openSettings = vi.fn();
+  const openExternal = vi.fn();
+
+  function Inner() {
+    const overlays = useOverlays();
+    const api = {
+      host,
+      ui,
+      overlays,
+      t: (key: never, values?: never) => translate(i18n, key, values),
+      platform: { kind: "web", openExternal },
+      actions: {
+        newAgent: vi.fn(),
+        addWorkspace: vi.fn(),
+        createProject: vi.fn(),
+        newTerminal: vi.fn(),
+        newBrowser: vi.fn(),
+      },
+      go,
+      openTab,
+      setRtab,
+      setRight,
+      openSettings,
+      activeKey: () => "plans:overview",
+      group: () => createGroup([]),
+      dests: { workbench: {}, companion: companionDestination },
+    } as unknown as ShellApi;
+    return (
+      <ShellContext.Provider value={api}>
+        {renderBody({ host, ui, api })}
+        <OverlayLayer />
+      </ShellContext.Provider>
+    );
+  }
+
+  const utils = render(
+    <I18nProvider i18n={i18n}>
+      <HostProvider store={host}>
+        <UiContext.Provider value={ui}>
+          <OverlayProvider>
+            <Inner />
+          </OverlayProvider>
+        </UiContext.Provider>
+      </HostProvider>
+    </I18nProvider>,
+  );
+
+  disposers.push(() => {
+    utils.unmount();
+    host.stop();
+    fixture.dispose();
+  });
+
+  return { ...utils, host, ui, fixture, go, openTab, openExternal };
+}
+
+describe("Companion executor settings", () => {
+  it("saves a worker model independently and restores its inherited selection", async () => {
+    const { host } = mountWithShell(() => <CompanionSettingsView />, "en");
+    const worker = await screen.findByRole("group", { name: "New matters executor" });
+    const model = await within(worker).findByRole("button", { name: /GPT-5-Codex/ });
+    await waitFor(() => expect(model.matches(":disabled")).toBe(false));
+    fireEvent.click(model);
+    fireEvent.click(await screen.findByRole("menuitemradio", { name: /^GPT-5 gpt-5$/i }));
+    const config = () => host.getState().companionConfigs?.["companion-ramulus"];
+    await waitFor(() =>
+      expect(config()?.workerExec).toMatchObject({ mode: "override", executor: "codex", model: "gpt-5" }),
+    );
+    expect(config()?.mainExec.mode).toBe("inherit");
+    expect(host.getState().companionDefaults?.workerModel).toBeNull();
+    fireEvent.keyDown(window, { key: "Escape" });
+    const reset = within(worker).getByRole("button", { name: "Inherit Host default" });
+    await waitFor(() => expect(reset.matches(":disabled")).toBe(false));
+    fireEvent.click(reset);
+    await waitFor(() =>
+      expect(config()?.workerExec).toMatchObject({ mode: "inherit", executor: null, model: null, effort: null }),
+    );
+    expect(within(worker).getByRole("button", { name: /GPT-5-Codex/ })).toBeTruthy();
+  });
+});
+
+describe("CompanionAvatar layered SVG engine", () => {
+  it("renders animated head SVG for Ramulus by default and across all 17 animal species with colorways and accessories", () => {
+    const { container, rerender } = render(
+      <CompanionAvatar appearance={DEFAULT_COMPANION_APPEARANCE} state="idle" size={64} />,
+    );
+    expect(container.querySelector(".companion-avatar.is-svg")?.getAttribute("data-species")).toBe("ramulus");
+    expect(container.querySelector("svg.companion-svg")).not.toBeNull();
+
+    for (const species of COMPANION_SPECIES) {
+      rerender(
+        <CompanionAvatar
+          appearance={{
+            ...DEFAULT_COMPANION_APPEARANCE,
+            speciesId: species.id,
+            colorwayId: species.colorways[1]?.id ?? species.defaultColorwayId,
+            accessoryId: COMPANION_ACCESSORIES[2]?.id ?? "tangerine",
+          }}
+          state="wave"
+          size={80}
+          glow
+        />,
+      );
+      const svg = container.querySelector("svg.companion-svg");
+      expect(svg).not.toBeNull();
+      expect(container.querySelector(".companion-avatar.is-svg")?.getAttribute("data-species")).toBe(species.id);
+    }
+  });
+});
+
+describe("Plans destination All / Workbench / Companion source filter", () => {
+  it("renders Companion schedules and filters between All, Workbench, and Companion cleanly", async () => {
+    const SidebarBody = plansDestination.SidebarBody;
+    const OverviewRender = plansDestination.tabs?.Render;
+    if (!SidebarBody || !OverviewRender) throw new Error("Expected plansDestination views");
+
+    const ctx = mountWithShell(
+      () => (
+        <div>
+          <aside data-testid="plans-sidebar">
+            <SidebarBody />
+          </aside>
+          <main data-testid="plans-main">
+            <OverviewRender tabKey="plans:overview" paneId="p1" />
+          </main>
+        </div>
+      ),
+      "zh-CN",
+    );
+
+    await waitFor(() => expect(ctx.host.getState().schedules.length).toBeGreaterThanOrEqual(2));
+    const main = screen.getByTestId("plans-main");
+    await waitFor(() => expect(within(main).getByText("夜间主分支回归巡检")).toBeTruthy());
+    expect(within(main).getByText("Ramulus 每日晨报简报")).toBeTruthy();
+
+    // Filter to Companion only
+    fireEvent.click(within(main).getByRole("button", { name: "Companion" }));
+    expect(ctx.ui.getState().plansSourceFilter).toBe("companion");
+    expect(within(main).getByText("Ramulus 每日晨报简报")).toBeTruthy();
+    expect(within(main).queryByText("夜间主分支回归巡检")).toBeNull();
+
+    // Filter to Workbench only
+    fireEvent.click(within(main).getByRole("button", { name: "工作台" }));
+    expect(ctx.ui.getState().plansSourceFilter).toBe("workbench");
+    expect(within(main).getByText("夜间主分支回归巡检")).toBeTruthy();
+    expect(within(main).queryByText("Ramulus 每日晨报简报")).toBeNull();
+
+    // Reset to All
+    fireEvent.click(within(main).getByRole("button", { name: "全部" }));
+    expect(within(main).getByText("夜间主分支回归巡检")).toBeTruthy();
+    expect(within(main).getByText("Ramulus 每日晨报简报")).toBeTruthy();
+  });
+});
+
+describe("Companion status, list, header, right sidebar panel & Settings search anchors", () => {
+  it("resolves one consistent status tone, announcement flag, and avatar pose across every Companion state", () => {
+    const base = {
+      companionId: "p1",
+      hostId: "h1",
+      dataEpoch: "e1",
+      slug: "ramulus",
+      name: "Ramulus",
+      isPrimary: true,
+      pinned: false,
+      status: "active" as const,
+      nativeSessionState: "dormant" as const,
+      hasNativeSession: false,
+      lastReadSeq: 0,
+      appearance: DEFAULT_COMPANION_APPEARANCE,
+      workspacePath: "~/.ramulus/companions/ramulus",
+      isCustomDirectory: false,
+      workspaceUnavailableReason: null,
+      runtimeRevision: null,
+      memoryRevision: null,
+      activeWorkerCount: 0,
+      activeDelegationCount: 0,
+      unreadCount: 0,
+      blockingCount: 0,
+      latestActivityAt: null,
+      latestMessage: null,
+      updatedAt: 0,
+    };
+
+    expect(resolveCompanionDisplayStatus(base)).toMatchObject({ tone: "ready", announce: false, pose: "idle" });
+    expect(resolveCompanionDisplayStatus(base, { quiet: true })).toMatchObject({
+      tone: "ready",
+      announce: false,
+      pose: "sleeping",
+    });
+    expect(resolveCompanionDisplayStatus(base, { online: false })).toMatchObject({
+      tone: "offline",
+      announce: true,
+      pose: "sleeping",
+    });
+    expect(resolveCompanionDisplayStatus({ ...base, status: "workspace_unavailable" })).toMatchObject({
+      tone: "error",
+      announce: true,
+      pose: "failed",
+    });
+    expect(resolveCompanionDisplayStatus({ ...base, status: "paused" })).toMatchObject({
+      tone: "attention",
+      announce: true,
+      pose: "sleeping",
+    });
+    expect(resolveCompanionDisplayStatus({ ...base, blockingCount: 2, activeWorkerCount: 1 })).toMatchObject({
+      tone: "attention",
+      announce: true,
+      live: true,
+      pose: "waiting",
+    });
+    expect(resolveCompanionDisplayStatus({ ...base, activeWorkerCount: 2 })).toMatchObject({
+      tone: "working",
+      announce: true,
+      live: true,
+      pose: "running",
+      labelValues: { n: 2 },
+    });
+  });
+
+  it("lists Companions by Host with status and previews, switches Companions, renders Workbench-native Crumb/TopActions, and reuses Workbench FilesPanel in CompanionPanel", async () => {
+    const Crumb = companionDestination.Crumb;
+    const TopActions = companionDestination.TopActions;
+    function Harness() {
+      const tab = useUi((s) => s.rtab.companion ?? "activity");
+      const companions = useHostTree((s) => s.companions);
+      const selectedRef = useUi((s) => s.selectedCompanionRef);
+      const active = companions.find((p) => p.companionId === selectedRef?.companionId) ?? companions[0] ?? null;
+      const activeTabKey = active ? `companion-talk:${active.companionId}` : null;
+      return (
+        <div>
+          <div className="sbb">
+            <CompanionList />
+          </div>
+          <Crumb tabKey={activeTabKey} />
+          {TopActions ? <TopActions tabKey={activeTabKey} /> : null}
+          <CompanionPanel tab={tab} activeKey={activeTabKey} seat="dock" />
+        </div>
+      );
+    }
+    const ctx = mountWithShell(() => <Harness />, "zh-CN");
+
+    await waitFor(() => expect(ctx.host.getState().companions.length).toBeGreaterThanOrEqual(3));
+
+    // Pinned Companions render in the top portrait showcase; unpinned Companions render as Host rows with 1-click Pin & More triggers.
+    const pinnedTile = await screen.findByRole("button", { name: /^Ramulus · 已置顶/ });
+    expect(pinnedTile).toBeTruthy();
+    expect(document.querySelector(".companion-pin-shelf")).not.toBeNull();
+    const owlRow = await screen.findByRole("button", { name: "Owl · 代码审阅 · 处理中" });
+    expect(owlRow.querySelector(".companion-row-preview-text")?.textContent?.trim()).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Otter · 值守官" })).toBeTruthy();
+    expect(screen.getAllByRole("button", { name: "Owl · 代码审阅 · 更多操作" }).length).toBeGreaterThanOrEqual(1);
+
+    // 1-click pinning promotes any Companion into the top showcase; Primary Companion can also unpin freely.
+    fireEvent.click(screen.getByRole("button", { name: "Owl · 代码审阅 · 置顶伙伴" }));
+    await waitFor(() => expect(document.querySelectorAll(".companion-pin-item")).toHaveLength(2));
+    fireEvent.click(screen.getByRole("button", { name: "Ramulus · 取消置顶" }));
+    await waitFor(() => expect(document.querySelectorAll(".companion-pin-item")).toHaveLength(1));
+    // Re-pin Ramulus and unpin Owl to verify round-trip stability
+    fireEvent.click(screen.getByRole("button", { name: "Ramulus · 置顶伙伴" }));
+    await waitFor(() => expect(document.querySelectorAll(".companion-pin-item")).toHaveLength(2));
+    fireEvent.click(screen.getByRole("button", { name: "Owl · 代码审阅 · 取消置顶" }));
+    await waitFor(() => expect(document.querySelectorAll(".companion-pin-item")).toHaveLength(1));
+
+    // Switching Companions clears stale peeked turn IDs.
+    const owlRowAgain = await screen.findByRole("button", { name: "Owl · 代码审阅 · 处理中" });
+    const pinnedRamulus = await screen.findByRole("button", { name: /^Ramulus · 已置顶/ });
+    ctx.ui.getState().set(() => ({ companionPeekRunId: "pt-ram-1" }));
+    fireEvent.click(owlRowAgain);
+    await waitFor(() => expect(ctx.ui.getState().selectedCompanionRef?.companionId).toBe("companion-owl"));
+    expect(ctx.ui.getState().companionPeekRunId).toBeNull();
+    expect(owlRowAgain.getAttribute("aria-current")).toBe("page");
+    fireEvent.click(pinnedRamulus);
+    await waitFor(() => expect(ctx.ui.getState().selectedCompanionRef?.companionId).toBe("companion-ramulus"));
+
+    // TopActions open Look Studio and Settings as real Companion Stage tabs.
+    const studioBtn = screen.getAllByRole("button", { name: "形象工坊" })[0]!;
+    fireEvent.click(studioBtn);
+    expect(ctx.openTab).toHaveBeenCalledWith("companion-studio:companion-ramulus", { dest: "companion", beside: true });
+
+    // Right sidebar exposes 5 flat tabs (Overview, Workspaces, Work & Delegations, Memory & Watches, Files & Computer).
+    expect(companionDestination.right?.tabs.map((tab) => tab.id)).toEqual([
+      "overview",
+      "workspaces",
+      "work",
+      "memory",
+      "files",
+    ]);
+
+    // Overview: Compact Companion header + Needs you leads (with live Delegation Handoff Card), then In progress with Workers.
+    await screen.findByText("需要你");
+    await screen.findByText("审阅发布前中英文文档对齐");
+    expect(await screen.findByText("E2E 日志分诊")).toBeTruthy();
+
+    // Work & Delegations tab exposes Matters, Workers, Outbound & Inbound Delegations flatly.
+    ctx.ui.getState().set((s) => ({ rtab: { ...s.rtab, companion: "work" } }));
+    await screen.findByText("发出的委派");
+
+    // Memory & Watches tab exposes strictly private Memory + 4 KiB budget + friendly Watches directly.
+    ctx.ui.getState().set((s) => ({ rtab: { ...s.rtab, companion: "memory" } }));
+    await screen.findByText("仅此伙伴私有");
+
+    // Files & Computer: reuses Workbench `<FilesPanel>` directly on virtual `companionfs_<companionId>` and opens files into Companion Stage tabs.
+    ctx.ui.getState().set((s) => ({ rtab: { ...s.rtab, companion: "files" } }));
+    await screen.findByText("AGENTS.md");
+    await screen.findByText("SOUL.md");
+    const filterInput = screen.getByLabelText("搜索工作区");
+    fireEvent.change(filterInput, { target: { value: "SOUL" } });
+    await waitFor(() => {
+      expect(screen.getByRole("treeitem", { name: "SOUL.md" })).toBeTruthy();
+      expect(screen.queryByRole("treeitem", { name: "AGENTS.md" })).toBeNull();
+    });
+    fireEvent.change(filterInput, { target: { value: "" } });
+    const agentsRow = await screen.findByRole("treeitem", { name: "AGENTS.md" });
+    fireEvent.click(agentsRow);
+    expect(ctx.openTab).toHaveBeenCalledWith(
+      "file:companionfs_companion-ramulus:AGENTS.md",
+      expect.objectContaining({ dest: "companion" }),
+    );
+
+    // Computer subtab inside Files & Computer: session-first visual thumbnails, single switch toggle, and zero static rate-limit clutter.
+    fireEvent.click(screen.getByRole("button", { name: "电脑操控" }));
+    const compSwitch = await screen.findByRole("switch", { name: /电脑操控/ });
+    expect(document.querySelector(".companion-comp-thumb")).not.toBeNull();
+    fireEvent.click(compSwitch);
+    await waitFor(() => expect(compSwitch.getAttribute("aria-checked")).toBe("true"));
+    expect(screen.queryByText(/次\/分/)).toBeNull();
+
+    // Legacy persisted `capabilities` tab falls back cleanly to Overview without exposing workspace grant clutter.
+    ctx.ui.getState().set((s) => ({ rtab: { ...s.rtab, companion: "capabilities" } }));
+    await screen.findByText("需要你");
+    expect(screen.queryByText("ramulus-companion-main")).toBeNull();
+    expect(screen.queryByText("工作区访问权限")).toBeNull();
+  });
+
+  it("omits the redundant bottom New Companion button in the sidebar and allows deleting any Companion (including Default Companion) with auto-succession and 0-Companion empty state", async () => {
+    const ctx = mountWithShell(
+      () => (
+        <div className="sbb">
+          <CompanionList />
+        </div>
+      ),
+      "zh-CN",
+    );
+
+    await waitFor(() => expect(ctx.host.getState().companions.length).toBeGreaterThanOrEqual(3));
+
+    // Sidebar list should not render the redundant bottom `+ 创建新 Companion` button (header `+` and Host section `+` already exist).
+    expect(document.querySelector(".companion-list-add-btn")).toBeNull();
+    expect(screen.queryByRole("button", { name: "创建新 Companion" })).toBeNull();
+
+    // Default Companion (Ramulus) menu allows direct deletion without blocking.
+    fireEvent.click(screen.getByRole("button", { name: "Ramulus · 更多操作" }));
+    const defaultDeleteItem = await screen.findByRole("menuitem", { name: "删除" });
+    expect(defaultDeleteItem.getAttribute("aria-disabled")).toBeNull();
+    ctx.ui.getState().set((s) => ({
+      selectedCompanionRef: { hostId: "local", dataEpoch: "epoch-fixture", companionId: "companion-ramulus" },
+      groups: { ...s.groups, "companion@companion-ramulus": createGroup(["companion-talk:companion-ramulus"]) },
+    }));
+    fireEvent.click(defaultDeleteItem);
+
+    // Confirmation dialog explains auto-transfer of Default Companion status and deletes on confirm.
+    const defaultDialog = await screen.findByRole("dialog", { name: "删除「Ramulus」？" });
+    expect(defaultDialog.textContent).toContain("默认 Companion 身份将自动顺延");
+    fireEvent.click(within(defaultDialog).getByRole("button", { name: "删除" }));
+
+    await waitFor(() =>
+      expect(ctx.host.getState().companions.some((p) => p.companionId === "companion-ramulus")).toBe(false),
+    );
+    expect(ctx.host.getState().primaryCompanionId).toBe("companion-owl");
+    expect(ctx.ui.getState().selectedCompanionRef?.companionId).toBe("companion-owl");
+    expect(ctx.ui.getState().groups["companion@companion-ramulus"]).toBeUndefined();
+    expect(await screen.findByText("已删除「Ramulus」")).toBeTruthy();
+
+    // Delete remaining Companions down to 0 -> primaryCompanionId and selectedCompanionRef both clear cleanly.
+    for (const remaining of [...ctx.host.getState().companions]) {
+      const menuBtn = screen.getAllByRole("button", { name: `${remaining.name} · 更多操作` })[0]!;
+      fireEvent.click(menuBtn);
+      const delItem = await screen.findByRole("menuitem", { name: "删除" });
+      fireEvent.click(delItem);
+      const dlg = await screen.findByRole("dialog", { name: `删除「${remaining.name}」？` });
+      fireEvent.click(within(dlg).getByRole("button", { name: "删除" }));
+      await waitFor(() =>
+        expect(ctx.host.getState().companions.some((p) => p.companionId === remaining.companionId)).toBe(false),
+      );
+    }
+    expect(ctx.host.getState().companions).toEqual([]);
+    expect(ctx.host.getState().primaryCompanionId).toBeNull();
+    expect(ctx.ui.getState().selectedCompanionRef).toBeNull();
+  });
+
+  it("does not expose a redundant global Settings Companion tab or legacy set.companion.* search anchors", () => {
+    const zhI18n = createI18n("zh-CN");
+    const t: T = (key, values) => translate(zhI18n, key, values);
+    const baseCtx = { t, isVirtualKb: false, isTouch: false, executors: [], shortcuts: defaultShortcutPrefs() };
+    expect(isSettingPageId("companion")).toBe(false);
+    const companionHits = searchSettings("companion", baseCtx);
+    expect(companionHits.some((h) => h.target?.startsWith("set.companion."))).toBe(false);
+    expect(companionHits.some((h) => h.target === "set.notify.section")).toBe(true);
+    expect(companionHits.some((h) => h.target === "set.rail.section")).toBe(true);
+  });
+});
+
+describe("CompanionStream virtualizer, progress retirement & Outbox / 1.2s reconnect grace", () => {
+  it("renders virtualized public rows, retires superseded progress updates cleanly, and displays Outbox & 1.2s reconnect grace banner", async () => {
+    const origRect = HTMLElement.prototype.getBoundingClientRect;
+    const origClientH = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "clientHeight");
+    const origOffsetH = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "offsetHeight");
+
+    HTMLElement.prototype.getBoundingClientRect = function getRectMock() {
+      return {
+        width: 640,
+        height: this.classList?.contains("companion-stream-scroll") ? 600 : 120,
+        top: 0,
+        left: 0,
+        right: 640,
+        bottom: 600,
+        x: 0,
+        y: 0,
+        toJSON: () => ({}),
+      };
+    };
+    Object.defineProperty(HTMLElement.prototype, "clientHeight", { configurable: true, get: () => 600 });
+    Object.defineProperty(HTMLElement.prototype, "offsetHeight", { configurable: true, get: () => 120 });
+
+    const onReconcile = vi.fn().mockResolvedValue(undefined);
+    const onRetry = vi.fn().mockResolvedValue(undefined);
+    const onDismiss = vi.fn().mockResolvedValue(undefined);
+
+    try {
+      const baseMessages: CompanionPublicMessage[] = [
+        {
+          messageId: "pm-1",
+          companionId: "companion-ramulus",
+          hostId: "local",
+          seq: 1,
+          role: "user",
+          intent: null,
+          urgency: "normal",
+          matterId: null,
+          turnId: null,
+          clientCommandId: null,
+          sourceKind: "chat",
+          sourceLabel: null,
+          text: "Summarize today's CI checks",
+          choices: [],
+          artifacts: [],
+          refs: [],
+          execSummary: null,
+          createdAt: Date.now() - 20_000,
+        },
+        {
+          messageId: "pm-prog-1",
+          companionId: "companion-ramulus",
+          hostId: "local",
+          seq: 2,
+          role: "companion",
+          intent: "progress",
+          urgency: "normal",
+          matterId: null,
+          turnId: "pt-1",
+          clientCommandId: null,
+          sourceKind: "chat",
+          sourceLabel: null,
+          text: "Collected 14 test suites from CI runner",
+          choices: [],
+          artifacts: [],
+          refs: [],
+          execSummary: null,
+          createdAt: Date.now() - 15_000,
+        },
+        {
+          messageId: "pm-ans-1",
+          companionId: "companion-ramulus",
+          hostId: "local",
+          seq: 3,
+          role: "companion",
+          intent: "answer",
+          urgency: "normal",
+          matterId: null,
+          turnId: "pt-1",
+          clientCommandId: null,
+          sourceKind: "chat",
+          sourceLabel: null,
+          text: "All 14 suites passed cleanly.",
+          choices: [],
+          artifacts: [],
+          refs: [{ kind: "file", workspaceId: "w-main", path: "README.md" }],
+          execSummary: {
+            durationMs: 420,
+            toolCount: 2,
+            workerCount: 0,
+            delegationCount: 0,
+            publicDelivery: "published",
+          },
+          createdAt: Date.now() - 10_000,
+        },
+      ];
+
+      const outboxItems: CompanionOutboxItem[] = [
+        {
+          commandId: "cmd-outbox-1",
+          companionId: "companion-ramulus",
+          commandType: "companion.send",
+          createdAt: Date.now() - 2_000,
+          updatedAt: Date.now() - 1_000,
+          payload: { text: "Queued follow-up check" },
+          status: "unconfirmed",
+          attemptCount: 2,
+          errorCode: null,
+          errorMessage: "Connection interrupted",
+          receipt: null,
+          reconciledAt: null,
+          canExplicitRetry: true,
+        },
+      ];
+
+      const phase = {
+        type: "companion.phase",
+        companionId: "companion-ramulus",
+        turnId: "pt-active",
+        phase: "working",
+        startedAt: Date.now(),
+      } as const;
+      function StreamHarness() {
+        const stream = useCompanionStream("companion-ramulus");
+        const voice = useCompanionVoice();
+        const summary = useHostTree((s) => s.companions.find((p) => p.companionId === "companion-ramulus") ?? null);
+        const [showDisconnect, setShowDisconnect] = useState(false);
+        const companions = stream.messages.length > 0 ? stream.messages : baseMessages;
+        if (!summary) return null;
+        return (
+          <div>
+            <button type="button" onClick={() => setShowDisconnect(true)}>
+              trigger-reconnect-notice
+            </button>
+            <CompanionStream
+              hostId="local"
+              companion={summary}
+              messages={companions}
+              status="ready"
+              error={null}
+              hasOlder={false}
+              hasNewer={false}
+              loadingOlder={false}
+              loadingNewer={false}
+              loadOlder={stream.loadOlder}
+              loadNewer={stream.loadNewer}
+              reload={stream.reload}
+              scrollAnchorSeq={null}
+              setScrollAnchorSeq={stream.setScrollAnchorSeq}
+              phase={phase}
+              phaseLive={!showDisconnect}
+              outbox={outboxItems}
+              disconnectNoticeVisible={showDisconnect}
+              voice={voice}
+              onAnswerChoice={stream.answerChoice}
+              onCancelTurn={stream.cancelTurn}
+              onReconcileOutbox={onReconcile}
+              onRetryOutbox={onRetry}
+              onDismissOutbox={onDismiss}
+              onUsePrompt={() => {}}
+            />
+          </div>
+        );
+      }
+
+      const ctx = mountWithShell(() => <StreamHarness />, "en");
+      await waitFor(() => expect(ctx.host.getState().connection).toBe("live"));
+
+      // Virtualized public rows render cleanly & superseded progress updates are retired without milestone pills
+      await waitFor(() => expect(document.querySelectorAll(".companion-vrow").length).toBeGreaterThanOrEqual(2));
+      expect(document.querySelector(".companion-milestones")).toBeNull();
+      expect(document.querySelector(".companion-milestones-toggle")).toBeNull();
+      expect(document.querySelector('[data-row-key="pm-ram-2"]')).toBeNull();
+      expect(document.querySelector('[data-row-key="pm-ram-3"]')).toBeNull();
+      expect(screen.getByText(/已完成主工作区巡检|Workspace looks clean/)).toBeTruthy();
+      for (const selector of [".companion-msg-user-bubble", ".companion-msg-body"]) {
+        const message = document.querySelector(selector)!;
+        const press = new PointerEvent("contextmenu", { bubbles: true, cancelable: true, pointerType: "touch" });
+        expect(fireEvent(message, press)).toBe(true);
+        expect(screen.queryByRole("menu")).toBeNull();
+      }
+
+      // filterVisibleStreamMessages retires settled progress updates while keeping only the latest live progress
+      const filtered = filterVisibleStreamMessages([
+        ...baseMessages,
+        { ...baseMessages[1]!, messageId: "m-live-1", seq: 4, turnId: "t-live", text: "Step 1…" },
+        { ...baseMessages[1]!, messageId: "m-live-2", seq: 5, turnId: "t-live", text: "Step 2…" },
+      ]);
+      expect(filtered.map((m) => m.messageId)).toEqual(["pm-1", "pm-ans-1", "m-live-2"]);
+
+      // Outbox card exposes Reconcile, Retry, and Dismiss actions
+      expect(screen.getByText("Queued follow-up check")).toBeTruthy();
+      fireEvent.click(screen.getByRole("button", { name: "Check receipt" }));
+      expect(onReconcile).toHaveBeenCalledWith("cmd-outbox-1");
+      fireEvent.click(screen.getByRole("button", { name: "Retry send" }));
+      expect(onRetry).toHaveBeenCalledWith("cmd-outbox-1");
+      fireEvent.click(screen.getByRole("button", { name: "Dismiss" }));
+      expect(onDismiss).toHaveBeenCalledWith("cmd-outbox-1");
+
+      // 1.2s reconnect grace: hidden during brief disconnect, shown when disconnectNoticeVisible becomes true
+      expect(screen.queryByText("Reconnecting to Host… showing cached messages")).toBeNull();
+      expect(typeof ctx.host.getState().silentReconnectGrace).toBe("boolean");
+      expect(document.querySelector('.companion-typing-bubble[data-tone="working"]')).toBeTruthy();
+      expect(
+        document.querySelectorAll('.companion-typing-bubble[data-tone="working"] .companion-typing-dots > span'),
+      ).toHaveLength(3);
+      expect(document.querySelector(".companion-typing-line .shine")).toBeTruthy();
+      fireEvent.click(screen.getByRole("button", { name: "trigger-reconnect-notice" }));
+      expect(screen.getByText("Reconnecting to Host… showing cached messages")).toBeTruthy();
+      expect(document.querySelector(".companion-typing-line .shine")).toBeNull();
+      expect(document.querySelector('.companion-typing-bubble[data-tone="idle"]')).toBeTruthy();
+    } finally {
+      HTMLElement.prototype.getBoundingClientRect = origRect;
+      if (origClientH) Object.defineProperty(HTMLElement.prototype, "clientHeight", origClientH);
+      if (origOffsetH) Object.defineProperty(HTMLElement.prototype, "offsetHeight", origOffsetH);
+    }
+  });
+
+  it("keeps new local input across a delayed Companion send", async () => {
+    let confirm!: () => void;
+    const delayed = new Promise<void>((resolve) => {
+      confirm = resolve;
+    });
+    const onSend = vi.fn(() => delayed);
+
+    function CompanionComposerHarness() {
+      const summary = useHostTree((s) => s.companions.find((p) => p.companionId === "companion-ramulus") ?? null);
+      const companions = useHostTree((s) => s.companions);
+      const voice = useCompanionVoice();
+      const [draft, setDraftState] = useState<CompanionLocalDraft | null>(null);
+      if (!summary) return null;
+      return (
+        <CompanionComposer
+          companion={summary}
+          companions={companions}
+          matters={[]}
+          activeMatter={null}
+          draft={draft}
+          setDraft={(text, opts) =>
+            setDraftState({
+              companionId: "companion-ramulus",
+              text,
+              matterId: opts?.matterId ?? null,
+              mode: opts?.mode ?? "queue",
+              updatedAt: Date.now(),
+            })
+          }
+          clearDraft={async () => setDraftState(null)}
+          voice={voice}
+          onClearMatter={() => {}}
+          onSend={onSend}
+        />
+      );
+    }
+
+    const ctx = mountWithShell(() => <CompanionComposerHarness />, "zh-CN");
+    await waitFor(() => expect(ctx.host.getState().connection).toBe("live"));
+    await waitFor(() => expect(document.querySelector(".composer .composer-editor")).not.toBeNull());
+
+    const editor = document.querySelector<HTMLElement>(".composer .composer-editor")!;
+    fireEvent(editor, new CustomEvent("ramulus:set-value", { detail: "帮我整理今天的待办事项" }));
+    await waitFor(() => expect(editor.textContent).toBe("帮我整理今天的待办事项"));
+    fireEvent.click(document.querySelector(".composer .send.morph")!);
+    await waitFor(() => expect(onSend).toHaveBeenCalledTimes(1));
+    fireEvent(editor, new CustomEvent("ramulus:set-value", { detail: "下一条消息" }));
+    confirm();
+    await waitFor(() => expect(document.querySelector(".composer .send.morph .spin")).toBeNull());
+    expect(editor.textContent).toBe("下一条消息");
+  });
+
+  it("reuses Workbench ComposerEditor, ComposerTriggerPop, Exec/Model chips, and running send-split + stopb", async () => {
+    const onSend = vi.fn(async () => true);
+    const onStop = vi.fn(async () => true);
+    const onConfigureExec = vi.fn(async () => true);
+
+    function Harness() {
+      const summary = useHostTree((s) => s.companions.find((p) => p.companionId === "companion-ramulus") ?? null);
+      const companions = useHostTree((s) => s.companions);
+      const voice = useCompanionVoice();
+      const [running, setRunning] = useState(false);
+      if (!summary) return null;
+      return (
+        <div>
+          <button type="button" onClick={() => setRunning((v) => !v)}>
+            toggle-running
+          </button>
+          <CompanionComposer
+            companion={summary}
+            companions={companions}
+            matters={[
+              {
+                matterId: "mat-release",
+                companionId: summary.companionId,
+                slug: "release-check",
+                title: "发布巡检",
+                status: "active",
+                coordinationId: null,
+                linkedWorkerIds: [],
+                linkedAgentRefs: [],
+                linkedDelegationIds: [],
+                fileRelPath: "matters/release-check.md",
+                createdAt: Date.now(),
+                updatedAt: Date.now(),
+              },
+            ]}
+            activeMatter={null}
+            running={running}
+            onStop={onStop}
+            onConfigureExec={onConfigureExec}
+            draft={null}
+            setDraft={() => {}}
+            clearDraft={async () => {}}
+            voice={voice}
+            onClearMatter={() => {}}
+            onSend={onSend}
+          />
+        </div>
+      );
+    }
+
+    const ctx = mountWithShell(() => <Harness />, "zh-CN");
+    await waitFor(() => expect(ctx.host.getState().connection).toBe("live"));
+    await waitFor(() => expect(document.querySelector(".dock.companion-composer-dock .composer")).not.toBeNull());
+
+    // Idle state: circular .send.morph (no always-visible queue/steer segmented toggle) + ExecChip + ModelChip
+    expect(document.querySelector(".composer .send.morph")).not.toBeNull();
+    expect(document.querySelector(".composer .send-split")).toBeNull();
+    expect(document.querySelector(".composer .stopb")).toBeNull();
+    expect(document.querySelector(".composer .chip.prof")).not.toBeNull();
+    expect(document.querySelector(".composer .chip.model")).not.toBeNull();
+
+    // Clicking @ opens shared ComposerTriggerPop with Matters, Workspaces & sibling Companions
+    fireEvent.click(document.querySelector(".composer .chip.mention-toggle")!);
+    const pop = await waitFor(() => {
+      const el = document.querySelector<HTMLElement>(".composer .pop.mention-pop.trigger-pop");
+      if (!el) throw new Error("Expected shared ComposerTriggerPop");
+      return el;
+    });
+    expect(within(pop).getByText("发布巡检")).toBeTruthy();
+
+    // Selecting a Matter inserts an atomic inline token and sends structured CompanionMessageRef
+    fireEvent.click(within(pop).getByText("发布巡检"));
+    await waitFor(() => {
+      expect(document.querySelector('.composer .inline-material[data-token-ref="matter:mat-release"]')).not.toBeNull();
+    });
+    fireEvent.click(document.querySelector(".composer .send.morph")!);
+    await waitFor(() => expect(onSend).toHaveBeenCalledTimes(1));
+    expect(onSend).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        mode: "queue",
+        refs: [expect.objectContaining({ kind: "matter", matterId: "mat-release", slug: "release-check" })],
+      }),
+    );
+
+    // Running state: empty shows .stopb (no .send-split); typing reveals .send-split.has-alt (steer + queue)
+    fireEvent.click(screen.getByRole("button", { name: "toggle-running" }));
+    await waitFor(() => expect(document.querySelector(".composer .stopb")).not.toBeNull());
+    expect(document.querySelector(".composer .send-split")).toBeNull();
+
+    const editor = document.querySelector<HTMLElement>(".composer .composer-editor")!;
+    fireEvent(editor, new CustomEvent("ramulus:set-value", { detail: "先聚焦移动端断点" }));
+    await waitFor(() => {
+      expect(document.querySelector(".composer .send-split.has-alt")).not.toBeNull();
+      expect(document.querySelector('.composer .send.queue-send[data-how="steer"]')).not.toBeNull();
+      expect(document.querySelector('.composer .send-alt[data-how="queue"]')).not.toBeNull();
+    });
+    fireEvent.click(document.querySelector('.composer .send.queue-send[data-how="steer"]')!);
+    await waitFor(() =>
+      expect(onSend).toHaveBeenLastCalledWith(expect.objectContaining({ text: "先聚焦移动端断点", mode: "steer" })),
+    );
+    fireEvent.click(document.querySelector(".composer .stopb")!);
+    await waitFor(() => expect(onStop).toHaveBeenCalledTimes(1));
+  });
+
+  it("defaults CompanionComposer to resting capsule across empty, active-matter, split-context, draft, and Companion switches, blooming on focus and folding on Escape", async () => {
+    function CapsuleHarness() {
+      const companions = useHostTree((s) => s.companions);
+      const [companionIdx, setCompanionIdx] = useState(0);
+      const [isEmpty, setIsEmpty] = useState(true);
+      const companion = companions[companionIdx] ?? companions[0] ?? null;
+      const voice = useCompanionVoice();
+      if (!companion) return null;
+      return (
+        <div>
+          <button type="button" onClick={() => setIsEmpty((v) => !v)}>
+            toggle-empty
+          </button>
+          <button type="button" onClick={() => setCompanionIdx((i) => (i + 1) % Math.max(1, companions.length))}>
+            switch-companion
+          </button>
+          <CompanionComposer
+            companion={companion}
+            companions={companions}
+            matters={[
+              {
+                matterId: "mat-cap",
+                companionId: companion.companionId,
+                slug: "capsule-check",
+                title: "胶囊形态巡检",
+                status: "active",
+                coordinationId: null,
+                linkedWorkerIds: [],
+                linkedAgentRefs: [],
+                linkedDelegationIds: [],
+                fileRelPath: "matters/capsule-check.md",
+                createdAt: Date.now(),
+                updatedAt: Date.now(),
+              },
+            ]}
+            activeMatter={{
+              matterId: "mat-cap",
+              companionId: companion.companionId,
+              slug: "capsule-check",
+              title: "胶囊形态巡检",
+              status: "active",
+              coordinationId: null,
+              linkedWorkerIds: [],
+              linkedAgentRefs: [],
+              linkedDelegationIds: [],
+              fileRelPath: "matters/capsule-check.md",
+              createdAt: Date.now(),
+              updatedAt: Date.now(),
+            }}
+            stageContext={{
+              key: "file:w-1:README.md",
+              tabKey: "file:w-1:README.md",
+              label: "README.md",
+              icon: "file",
+              ref: { kind: "file", workspaceId: "w-1", path: "README.md" },
+            }}
+            isEmpty={isEmpty}
+            draft={{
+              companionId: companion.companionId,
+              text: "Unfocused draft stays capsule",
+              matterId: "mat-cap",
+              mode: "queue",
+              updatedAt: 1000,
+            }}
+            setDraft={() => {}}
+            clearDraft={async () => {}}
+            voice={voice}
+            onClearMatter={() => {}}
+            onSend={async () => true}
+          />
+        </div>
+      );
+    }
+
+    const ctx = mountWithShell(() => <CapsuleHarness />, "zh-CN");
+    await waitFor(() => expect(ctx.host.getState().connection).toBe("live"));
+    const composer = await waitFor(() => {
+      const el = document.querySelector<HTMLElement>(".composer.companion-composer");
+      if (!el) throw new Error("Expected .composer.companion-composer");
+      return el;
+    });
+
+    // Empty chat with activeMatter + passive stageContext + unfocused saved draft still defaults to capsule!
+    expect(composer.dataset.companionCapsule).toBe("true");
+    expect(composer.dataset.companionExpanded).toBeUndefined();
+    expect(composer.dataset.empty).toBe("true");
+    expect(composer.dataset.hasDraft).toBe("true");
+    expect(composer.dataset.hasMaterials).toBeUndefined();
+    expect(composer.querySelector(".composer-surface")).not.toBeNull();
+
+    // Non-empty chat also defaults to capsule
+    fireEvent.click(screen.getByRole("button", { name: "toggle-empty" }));
+    await waitFor(() => expect(composer.dataset.empty).toBeUndefined());
+    expect(composer.dataset.companionCapsule).toBe("true");
+    expect(composer.dataset.companionExpanded).toBeUndefined();
+
+    // Focusing the editor blooms the capsule
+    const editor = composer.querySelector<HTMLElement>(".composer-editor")!;
+    fireEvent.focusIn(editor);
+    await waitFor(() => expect(composer.dataset.companionExpanded).toBe("true"));
+
+    // Pressing Escape blurs and folds back to the resting capsule even with draft text present
+    fireEvent.focus(editor);
+    fireEvent.keyDown(composer, { key: "Escape" });
+    fireEvent.focusOut(composer);
+    await waitFor(() => expect(composer.dataset.companionExpanded).toBeUndefined());
+
+    // Clicking Send directly on the resting capsule does not prematurely jolt/expand it
+    const sendBtn = composer.querySelector<HTMLElement>(".send.morph")!;
+    fireEvent.focusIn(sendBtn);
+    expect(composer.dataset.companionExpanded).toBeUndefined();
+  });
+});
+
+describe("Companion mode UX overhaul regressions", () => {
+  it("coalesces fragmented trace deltas, pairs tool calls, aggregates tokens, filters semantically, and gates Raw JSON behind toggle", async () => {
+    const normalized = normalizeCompanionTraceEntries([
+      { ts: 1000, type: "reasoning.delta", key: "r1", delta: "Checking " },
+      { ts: 1010, type: "reasoning.delta", key: "r1", delta: "workspace files." },
+      {
+        ts: 1020,
+        type: "tool.started",
+        callId: "c1",
+        toolKind: "read",
+        title: "Read SOUL.md",
+        input: { path: "SOUL.md" },
+      },
+      { ts: 1250, type: "tool.done", callId: "c1", status: "ok", output: "# Soul notes" },
+      { ts: 1300, type: "text.delta", key: "t1", delta: "Everything looks " },
+      { ts: 1320, type: "text.delta", key: "t1", delta: "healthy." },
+      { ts: 1330, type: "text.done", key: "t1", text: "Everything looks healthy." },
+      { ts: 1340, type: "error", code: "warn", message: "Non-fatal cache notice" },
+      { ts: 1350, type: "usage", inputTokens: 420, outputTokens: 180, cachedTokens: 100, costUsd: 0.0024 },
+    ]);
+
+    expect(normalized.steps.map((s) => s.kind)).toEqual(["thinking", "tool", "reply", "error"]);
+    const toolStep = normalized.steps[1];
+    expect(toolStep?.kind).toBe("tool");
+    if (toolStep?.kind === "tool") {
+      expect(toolStep.durationMs).toBe(230);
+      expect(toolStep.title).toBe("Read SOUL.md");
+      expect(toolStep.outputText).toContain("# Soul notes");
+    }
+    expect(normalized.usage?.inputTokens).toBe(420);
+    expect(normalized.usage?.outputTokens).toBe(180);
+
+    // Semantic trace cleanup: `cat <abs>/SOUL.md` becomes a readable `read` tool entry with clean relative title;
+    // `"$RAMULUS_CLI_BIN" ...` collapses into `ramulus ...`.
+    const { buildCompanionTurnThreadEntries } = await import("./companion-trace.ts");
+    const semanticNorm = normalizeCompanionTraceEntries([
+      {
+        ts: 1000,
+        type: "tool.started",
+        callId: "c-cat",
+        toolKind: "execute",
+        title: "cat /Users/dev/.ramulus/companions/shiba/SOUL.md",
+      },
+      { ts: 1200, type: "tool.done", callId: "c-cat", status: "completed", output: "# Shiba" },
+      {
+        ts: 1300,
+        type: "tool.started",
+        callId: "c-cli",
+        name: "bash",
+        input: { command: '"$RAMULUS_CLI_BIN" companion status --json' },
+      },
+      { ts: 1600, type: "tool.done", callId: "c-cli", status: "completed", output: "{}" },
+    ]);
+    const built = buildCompanionTurnThreadEntries({
+      turn: {
+        turnId: "turn-sem",
+        companionId: "companion-shiba",
+        priority: "P0",
+        sourceKind: "chat",
+        triggerId: null,
+        triggerRunId: null,
+        untrustedSource: false,
+        grantCap: null,
+        status: "completed",
+        publicDelivery: "published",
+        silenceReason: null,
+        executor: "codex",
+        model: null,
+        nativeSessionId: null,
+        sessionResetReason: null,
+        runtimeRevision: null,
+        memoryRevision: null,
+        inputPreview: "hello",
+        traceRelPath: null,
+        toolCount: 2,
+        error: null,
+        queuedAt: 900,
+        startedAt: 950,
+        endedAt: 1700,
+      },
+      steps: semanticNorm.steps,
+      usage: semanticNorm.usage,
+      companionWorkspacePath: "/Users/dev/.ramulus/companions/shiba",
+      includePrompt: true,
+      isLive: false,
+    });
+    const toolEntries = built.flatMap((e) => (e.k === "tools" ? e.items : []));
+    expect(toolEntries[0]?.toolKind).toBe("read");
+    expect(toolEntries[0]?.title).toBe("SOUL.md");
+    expect(toolEntries[0]?.locations?.[0]?.path).toBe("SOUL.md");
+    expect(toolEntries[1]?.title).toBe("ramulus companion status --json");
+
+    // Mount CompanionTurnDetailView against fixture client (turn-1)
+    const ctx = mountWithShell(
+      () => (
+        <CompanionTurnDetailView
+          companionId="companion-ramulus"
+          turn={{
+            turnId: "turn-1",
+            companionId: "companion-ramulus",
+            priority: "P0",
+            sourceKind: "chat",
+            triggerId: null,
+            triggerRunId: null,
+            untrustedSource: false,
+            grantCap: null,
+            status: "completed",
+            publicDelivery: "published",
+            silenceReason: null,
+            executor: "claude",
+            model: "claude-sonnet-4-6",
+            nativeSessionId: null,
+            sessionResetReason: null,
+            runtimeRevision: null,
+            memoryRevision: null,
+            inputPreview: "请巡检发布前文档对齐情况",
+            traceRelPath: null,
+            toolCount: 2,
+            error: null,
+            queuedAt: Date.now() - 4000,
+            startedAt: Date.now() - 3900,
+            endedAt: Date.now() - 1200,
+          }}
+        />
+      ),
+      "en",
+    );
+    await waitFor(() => expect(ctx.host.getState().connection).toBe("live"));
+    const streamRegion = await screen.findByRole("region", { name: "Execution trace" });
+    expect(streamRegion.classList.contains("conv")).toBe(true);
+    await waitFor(() => {
+      expect(streamRegion.querySelector(".m.user")).not.toBeNull();
+      expect(streamRegion.querySelector(".tool-wrap, .act-line, .m.prose")).not.toBeNull();
+    });
+
+    // Raw JSON is off by default
+    expect(screen.queryByRole("region", { name: "Raw JSON" })).toBeNull();
+
+    // Filtering to Tools focuses strictly on tool activity (hiding user prompt & prose replies)
+    fireEvent.click(screen.getByRole("button", { name: /^Tools/ }));
+    await waitFor(() => {
+      expect(streamRegion.querySelector(".m.user")).toBeNull();
+      expect(streamRegion.querySelector(".m.prose")).toBeNull();
+      expect(streamRegion.querySelector(".tool-wrap, .act-line")).not.toBeNull();
+    });
+
+    // Toggling Raw JSON reveals raw events cleanly
+    fireEvent.click(screen.getByRole("button", { name: /Raw JSON/ }));
+    expect(await screen.findByRole("region", { name: "Raw JSON" })).toBeTruthy();
+  });
+
+  it("hides settled Accepted outbox duplicates and restricts Received receipt to the trailing unanswered user turn", async () => {
+    const origRect = HTMLElement.prototype.getBoundingClientRect;
+    const origClientH = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "clientHeight");
+    const origOffsetH = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "offsetHeight");
+    HTMLElement.prototype.getBoundingClientRect = () => ({
+      width: 640,
+      height: 480,
+      top: 0,
+      left: 0,
+      bottom: 480,
+      right: 640,
+      x: 0,
+      y: 0,
+      toJSON: () => {},
+    });
+    Object.defineProperty(HTMLElement.prototype, "clientHeight", { configurable: true, get: () => 480 });
+    Object.defineProperty(HTMLElement.prototype, "offsetHeight", { configurable: true, get: () => 64 });
+
+    try {
+      const messages: CompanionPublicMessage[] = [
+        {
+          messageId: "m-user-1",
+          companionId: "companion-ramulus",
+          hostId: "local",
+          seq: 1,
+          role: "user",
+          intent: "answer",
+          urgency: "normal",
+          matterId: null,
+          turnId: "t-1",
+          clientCommandId: "cmd-hello-1",
+          sourceKind: "chat",
+          sourceLabel: null,
+          text: "hello",
+          choices: [],
+          artifacts: [],
+          refs: [],
+          execSummary: null,
+          createdAt: Date.now() - 86_400_000,
+        },
+        {
+          messageId: "m-companion-1",
+          companionId: "companion-ramulus",
+          hostId: "local",
+          seq: 2,
+          role: "companion",
+          intent: "answer",
+          urgency: "normal",
+          matterId: null,
+          turnId: "t-1",
+          clientCommandId: null,
+          sourceKind: "chat",
+          sourceLabel: null,
+          text: "汪！我是小柴，今天有什么想一起搞定的？",
+          choices: [],
+          artifacts: [],
+          refs: [],
+          execSummary: null,
+          createdAt: Date.now() - 86_399_000,
+        },
+      ];
+      const staleAcceptedOutbox: CompanionOutboxItem[] = [
+        {
+          commandId: "cmd-hello-1",
+          companionId: "companion-ramulus",
+          commandType: "companion.send",
+          payload: { text: "hello", mode: "queue" },
+          status: "accepted",
+          attemptCount: 1,
+          errorCode: null,
+          errorMessage: null,
+          createdAt: Date.now() - 86_400_000,
+          updatedAt: Date.now() - 86_400_000,
+          receipt: {
+            commandId: "cmd-hello-1",
+            status: "accepted",
+            result: { messageId: "m-user-1" },
+            error: null,
+            at: 1,
+          },
+          reconciledAt: null,
+          canExplicitRetry: false,
+        },
+        {
+          commandId: "cmd-pending-2",
+          companionId: "companion-ramulus",
+          commandType: "companion.send",
+          payload: { text: "still sending now", mode: "queue" },
+          status: "sending",
+          attemptCount: 1,
+          errorCode: null,
+          errorMessage: null,
+          createdAt: Date.now(),
+          updatedAt: Date.now(),
+          receipt: null,
+          reconciledAt: null,
+          canExplicitRetry: false,
+        },
+      ];
+
+      function Harness() {
+        const summary = useHostTree((s) => s.companions.find((p) => p.companionId === "companion-ramulus") ?? null);
+        const stream = useCompanionStream("companion-ramulus");
+        const voice = useCompanionVoice();
+        if (!summary) return null;
+        return (
+          <CompanionStream
+            hostId="local"
+            companion={summary}
+            messages={messages}
+            status="ready"
+            error={null}
+            hasOlder={false}
+            hasNewer={false}
+            loadingOlder={false}
+            loadingNewer={false}
+            loadOlder={stream.loadOlder}
+            loadNewer={stream.loadNewer}
+            reload={stream.reload}
+            scrollAnchorSeq={null}
+            setScrollAnchorSeq={stream.setScrollAnchorSeq}
+            phase={null}
+            phaseLive={false}
+            outbox={staleAcceptedOutbox}
+            disconnectNoticeVisible={false}
+            voice={voice}
+            onAnswerChoice={stream.answerChoice}
+            onCancelTurn={stream.cancelTurn}
+            onReconcileOutbox={stream.reconcileOutbox}
+            onRetryOutbox={stream.retryOutbox}
+            onDismissOutbox={stream.dismissOutbox}
+            onUsePrompt={() => {}}
+          />
+        );
+      }
+
+      const ctx = mountWithShell(() => <Harness />, "en");
+      await waitFor(() => expect(ctx.host.getState().connection).toBe("live"));
+      await waitFor(() => expect(screen.getByText("汪！我是小柴，今天有什么想一起搞定的？")).toBeTruthy());
+
+      // Stale "Accepted" duplicate for "hello" MUST be pruned; only ONE "hello" appears, and no dangling "Received"
+      expect(screen.getAllByText("hello")).toHaveLength(1);
+      expect(screen.queryByText("Received")).toBeNull();
+      expect(document.querySelector(".companion-outbox-card")).toBeNull();
+
+      // Active sending outbox renders as a unified right-aligned user bubble
+      expect(screen.getByText("still sending now")).toBeTruthy();
+      expect(document.querySelector(".companion-msg.is-user.companion-outbox-entry")).not.toBeNull();
+    } finally {
+      HTMLElement.prototype.getBoundingClientRect = origRect;
+      if (origClientH) Object.defineProperty(HTMLElement.prototype, "clientHeight", origClientH);
+      if (origOffsetH) Object.defineProperty(HTMLElement.prototype, "offsetHeight", origOffsetH);
+    }
+  });
+
+  it("renders flat redesigned CompanionPanel (compact header, zero 2x2 Bento, live Delegation card, inline Recent Turns) and redesigned CompanionSettingsView with tone presets, standing rules, Library bindings, and Host Defaults switches", async () => {
+    const ctx = mountWithShell(() => <CompanionPanel tab="overview" />, "en");
+    await waitFor(() => expect(ctx.host.getState().connection).toBe("live"));
+
+    // Compact Companion Header + ZERO 2x2 Bento tiles + Recent Turns card
+    expect(document.querySelector(".companion-hero-card.is-compact")).not.toBeNull();
+    expect(document.querySelectorAll(".companion-bento-tile")).toHaveLength(0);
+    expect(document.querySelector(".companion-turns-card")).not.toBeNull();
+
+    cleanup();
+
+    // Hold the configuration behind a retry so a fast edit cannot be overwritten by initial hydration.
+    let releaseConfig!: () => void;
+    const pending = new Promise<void>((resolve) => {
+      releaseConfig = resolve;
+    });
+    const settingsCtx = mountWithShell(
+      () => <CompanionSettingsView />,
+      "en",
+      (fixture) => {
+        const companion = fixture.companion!;
+        const get = companion.get.bind(companion);
+        vi.spyOn(companion, "get")
+          .mockRejectedValueOnce(new Error("Companion config interrupted"))
+          .mockImplementationOnce(async (...args) => {
+            await pending;
+            return get(...args);
+          });
+      },
+    );
+    await waitFor(() => expect(settingsCtx.host.getState().connection).toBe("live"));
+    const configError = await screen.findByRole("alert");
+    expect(configError.textContent).toContain("Companion config interrupted");
+    expect(document.querySelector(".companion-cfg-preset-chip")).toBeNull();
+    fireEvent.click(within(configError).getByRole("button", { name: "Retry" }));
+    await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
+    expect(document.querySelector(".companion-cfg-preset-chip")).toBeNull();
+    releaseConfig();
+    await waitFor(() => expect(document.querySelector(".companion-cfg-hero")).not.toBeNull());
+
+    // Streamlined Companion Settings: no 6-pill jump bar, no duplicated Session Reset rows, and one-click Workspace access card
+    expect(document.querySelectorAll(".companion-cfg-nav-pill")).toHaveLength(0);
+    expect(screen.getAllByRole("button", { name: "Reset session" })).toHaveLength(1);
+    expect(screen.getByText("Workspace access")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Allow all workspaces" })).toBeTruthy();
+
+    // Reuses shared PermissionModeCards radio group (read-only / ask / auto / full)
+    const permGroup = screen.getByRole("radiogroup", { name: "Default permission mode" });
+    expect(within(permGroup).getAllByRole("radio")).toHaveLength(4);
+
+    // Clicking a Tone preset activates dirty Save state
+    const presetChip = document.querySelector<HTMLButtonElement>(".companion-cfg-preset-chip");
+    if (!presetChip) throw new Error("Expected tone preset chip");
+    fireEvent.click(presetChip);
+    expect(screen.getByText("Unsaved changes")).toBeTruthy();
+
+    // Adding a Standing Rule appends a new interactive rule row
+    const beforeRules = document.querySelectorAll(".companion-rule-item").length;
+    const ruleInput = screen.getByPlaceholderText("One clear rule to follow across conversations.");
+    fireEvent.change(ruleInput, { target: { value: "Prefer concrete examples" } });
+    fireEvent.click(screen.getByRole("button", { name: "Add a rule" }));
+    expect(document.querySelectorAll(".companion-rule-item")).toHaveLength(beforeRules + 1);
+
+    // Switch to Host Defaults tab: default executors, shared permission mode cards, and 3-way workspace policy
+    fireEvent.click(screen.getAllByRole("button", { name: "Host defaults" })[0]!);
+    await waitFor(() => {
+      const hostPermGroup = screen.getByRole("radiogroup", { name: "Default permission mode" });
+      expect(within(hostPermGroup).getAllByRole("radio")).toHaveLength(4);
+    });
+    expect(screen.getByText("Default workspace access")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "All workspaces" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "5 min" })).toBeNull();
+  });
+
+  it("reuses shared PermChip in CompanionComposer and shared ApprovalRequestCard in CompanionPermissionCard", async () => {
+    const onConfigPerm = vi.fn().mockResolvedValue(undefined);
+    const onAnswerPerm = vi.fn().mockResolvedValue(undefined);
+    const { CompanionPermissionCard } = await import("./CompanionPermissionCard.tsx");
+    const { CompanionComposer } = await import("./CompanionComposer.tsx");
+
+    function Harness() {
+      const companions = useHostTree((s) => s.companions);
+      const companion = companions[0];
+      const companionDefaults = useHostTree((s) => s.companionDefaults);
+      const voice = useCompanionVoice();
+      if (!companion) return null;
+      return (
+        <div>
+          <CompanionPermissionCard
+            permission={{
+              requestId: "req-1",
+              companionId: companion.companionId,
+              turnId: "turn-1",
+              action: "Run pnpm test",
+              toolName: "shell",
+              command: "pnpm test",
+              detail: "Execute test runner",
+              allowAlways: true,
+              createdAt: Date.now(),
+            }}
+            onAnswer={onAnswerPerm}
+          />
+          <CompanionComposer
+            companion={companion}
+            companions={companions}
+            matters={[]}
+            activeMatter={null}
+            hostDefaults={companionDefaults}
+            draft={null}
+            setDraft={() => {}}
+            clearDraft={async () => {}}
+            voice={voice}
+            onConfigurePermission={onConfigPerm}
+            onClearMatter={() => {}}
+            onSend={async () => {}}
+          />
+        </div>
+      );
+    }
+
+    const ctx = mountWithShell(() => <Harness />, "zh-CN");
+    await waitFor(() => expect(ctx.host.getState().connection).toBe("live"));
+
+    // Shared ApprovalRequestCard renders unified `.card.ask.approval-card` with Disclosure technical detail
+    const card = document.querySelector<HTMLElement>(".card.ask.approval-card");
+    expect(card).not.toBeNull();
+    expect(card?.querySelector("details.approval-tech")).not.toBeNull();
+    fireEvent.click(within(card!).getByRole("button", { name: "仅允许本次" }));
+    await waitFor(() => expect(onAnswerPerm).toHaveBeenCalledWith("turn-1", "req-1", "allow"));
+
+    // Shared icon-only PermChip renders inside CompanionComposer and triggers onConfigurePermission
+    const permChip = await screen.findByRole("button", { name: /^权限：/ });
+    expect(permChip.classList.contains("icon")).toBe(true);
+    fireEvent.click(permChip);
+    const menu = await screen.findByRole("menu");
+    fireEvent.click(within(menu).getByRole("menuitemradio", { name: /自动判断/ }));
+    await waitFor(() => expect(onConfigPerm).toHaveBeenCalledWith("auto"));
+  });
+
+  it("omits the floating top-right search/export toolbar in CompanionTalkView while preserving Cmd+F search", async () => {
+    const { CompanionTalkView } = await import("./CompanionTalkView.tsx");
+    const ctx = mountWithShell(() => <CompanionTalkView />, "zh-CN");
+
+    await waitFor(() => expect(ctx.host.getState().companions.length).toBeGreaterThan(0));
+    await waitFor(() => {
+      const companionId = ctx.host.getState().companions[0]?.companionId;
+      expect(
+        companionId && (ctx.host.getState().companionConversations?.[companionId]?.messages.length ?? 0),
+      ).toBeGreaterThan(0);
+    });
+
+    expect(document.querySelector(".companion-talk-stage")).not.toBeNull();
+    expect(document.querySelector(".companion-talk-tools-float")).toBeNull();
+    expect(document.querySelector(".companion-talk-tools-pill")).toBeNull();
+    expect(document.querySelector(".companion-talk-tool-btn")).toBeNull();
+
+    // Keyboard Cmd+F still opens the in-conversation search bar cleanly.
+    fireEvent.keyDown(window, { key: "f", metaKey: true });
+    await waitFor(() => expect(document.querySelector(".companion-search-bar")).not.toBeNull());
+  });
+
+  it("places turn footer on the published Companion reply instead of pre-tool commentary, prevents duplicate tool-arg previews, and handles multi-step usage & keyless deltas", async () => {
+    const { buildCompanionTurnThreadEntries } = await import("./companion-trace.ts");
+    const { toolInputPreview } = await import("../workbench/model/entries.ts");
+
+    // Replay the exact Codex dual-plane trace sequence: pre-tool narration -> 4 shell calls -> empty text.done -> 5 usage snapshots.
+    const rawTrace: Record<string, unknown>[] = [
+      { ts: 1000, type: "text.delta", key: "msg_1", delta: "I'm checking the companion's reply " },
+      {
+        ts: 1020,
+        type: "text.done",
+        key: "msg_1",
+        text: "I'm checking the companion's reply and publishing instructions.",
+      },
+      {
+        ts: 1100,
+        type: "tool.started",
+        callId: "c1",
+        toolKind: "execute",
+        title:
+          "/bin/zsh -lc 'cat /Users/dev/.ramulus/companions/companion-apii/.agents/skills/ramulus-companion-main/SKILL.md && cat SOUL.md'",
+      },
+      { ts: 1300, type: "tool.done", callId: "c1", status: "completed", exitCode: 0, output: "# Skill" },
+      { ts: 1310, type: "usage", inputTokens: 26443, outputTokens: 254, cacheReadTokens: 24000, costUsd: null },
+      { ts: 1400, type: "reasoning.delta", key: "rs_1", delta: "**Checking operation context**" },
+      { ts: 1450, type: "reasoning.done", key: "rs_1", text: "**Checking operation context**" },
+      {
+        ts: 1500,
+        type: "tool.started",
+        callId: "c2",
+        toolKind: "execute",
+        title: "/bin/zsh -lc '\"$RAMULUS_CLI_BIN\" companion turn context --json'",
+      },
+      { ts: 1700, type: "tool.done", callId: "c2", status: "completed", exitCode: 0, output: '{"ok":true}' },
+      { ts: 1710, type: "usage", scope: "context", inputTokens: 27657, outputTokens: 0 },
+      {
+        ts: 1800,
+        type: "tool.started",
+        callId: "c3",
+        toolKind: "execute",
+        title:
+          "/bin/zsh -lc 'cat /Users/dev/.ramulus/companions/companion-apii/.agents/skills/ramulus-companion-main/references/publication-and-turns.md'",
+      },
+      { ts: 2100, type: "tool.done", callId: "c3", status: "completed", exitCode: 0, output: "# Pub" },
+      {
+        ts: 2200,
+        type: "tool.started",
+        callId: "c4",
+        toolKind: "execute",
+        title: '/bin/zsh -lc \'"$RAMULUS_CLI_BIN" companion publish --id hello-1 --intent answer "汪！我是小柴"\'',
+      },
+      {
+        ts: 2500,
+        type: "tool.done",
+        callId: "c4",
+        status: "completed",
+        exitCode: 0,
+        output: "Published answer (cmsg-1)",
+      },
+      { ts: 2600, type: "text.done", key: "msg_2", text: "" },
+      { ts: 2610, type: "usage", inputTokens: 29578, outputTokens: 442, cacheReadTokens: 28000, costUsd: null },
+      { ts: 2620, type: "turn.done", status: "completed", message: null },
+    ];
+
+    const norm = normalizeCompanionTraceEntries(rawTrace);
+    // Latest non-context usage wins (no 5x prompt summation, context-only ignored once turn/both arrives).
+    expect(norm.usage).toEqual({
+      inputTokens: 29578,
+      outputTokens: 442,
+      cachedTokens: 28000,
+      costUsd: null,
+    });
+
+    const baseTurn = {
+      turnId: "cturn-oiwwxx",
+      companionId: "companion-apii",
+      priority: "P0" as const,
+      sourceKind: "chat" as const,
+      triggerId: null,
+      triggerRunId: null,
+      untrustedSource: false,
+      grantCap: "standard" as const,
+      status: "completed" as const,
+      publicDelivery: "published" as const,
+      silenceReason: null,
+      executor: "codex" as const,
+      model: null,
+      nativeSessionId: null,
+      sessionResetReason: null,
+      runtimeRevision: null,
+      memoryRevision: null,
+      inputPreview: "hello",
+      traceRelPath: null,
+      toolCount: 4,
+      error: null,
+      queuedAt: 900,
+      startedAt: 950,
+      endedAt: 2620,
+    };
+
+    // 1. Without publishedMessages: pre-tool commentary MUST NOT carry the turn footer above tools.
+    const withoutPub = buildCompanionTurnThreadEntries({
+      turn: baseTurn,
+      steps: norm.steps,
+      usage: norm.usage,
+      companionWorkspacePath: "/Users/dev/.ramulus/companions/companion-apii",
+    });
+    const preToolProse = withoutPub.find((e) => e.k === "prose");
+    expect(preToolProse?.k).toBe("prose");
+    if (preToolProse?.k === "prose") {
+      expect(preToolProse.foot).toBeNull();
+    }
+
+    // 2. Every shell tool call avoids duplicating the raw command into `toolInputPreview`.
+    const toolItems = withoutPub.flatMap((e) => (e.k === "tools" ? e.items : []));
+    expect(toolItems).toHaveLength(4);
+    for (const tool of toolItems) {
+      expect(toolInputPreview(tool), `expected no duplicated arg preview for ${tool.title}`).toBeNull();
+    }
+    expect(toolItems[2]?.toolKind).toBe("read");
+    expect(toolItems[2]?.title).toBe(".agents/skills/ramulus-companion-main/references/publication-and-turns.md");
+
+    // 3. With publishedMessages: published Companion reply appears AFTER all tools and carries the closing foot + cached usage.
+    const pubMsg: CompanionPublicMessage = {
+      messageId: "cmsg-1",
+      companionId: "companion-apii",
+      hostId: "local",
+      seq: 2,
+      role: "companion",
+      intent: "answer",
+      urgency: "normal",
+      matterId: null,
+      turnId: "cturn-oiwwxx",
+      clientCommandId: null,
+      sourceKind: "chat",
+      sourceLabel: null,
+      text: "汪！我是小柴，今天有什么想一起搞定的？交给我就好！",
+      choices: [],
+      artifacts: [],
+      refs: [],
+      execSummary: null,
+      createdAt: 2550,
+    };
+    const withPub = buildCompanionTurnThreadEntries({
+      turn: baseTurn,
+      steps: norm.steps,
+      publishedMessages: [pubMsg],
+      usage: norm.usage,
+      companionWorkspacePath: "/Users/dev/.ramulus/companions/companion-apii",
+    });
+    const lastEntry = withPub.at(-1);
+    expect(lastEntry?.k).toBe("prose");
+    if (lastEntry?.k === "prose") {
+      expect(lastEntry.item.text).toContain("汪！我是小柴");
+      expect(lastEntry.foot?.usage?.inputTokens).toBe(29578);
+      expect(lastEntry.foot?.usage?.cacheReadTokens).toBe(28000);
+    }
+    const firstProse = withPub.find((e) => e.k === "prose");
+    if (firstProse?.k === "prose") {
+      expect(firstProse.foot).toBeNull();
+    }
+
+    // 4. Keyless deltas across tool boundaries must produce separate reply steps rather than coalescing backwards.
+    const keyless = normalizeCompanionTraceEntries([
+      { ts: 100, type: "text.delta", delta: "Before tool" },
+      { ts: 200, type: "tool.started", callId: "tk1", toolKind: "execute", title: "echo hi" },
+      { ts: 300, type: "tool.done", callId: "tk1", status: "completed", exitCode: 0, output: "hi" },
+      { ts: 400, type: "text.delta", delta: "After tool" },
+    ]);
+    expect(keyless.steps.map((s) => s.kind)).toEqual(["reply", "tool", "reply"]);
+    expect(keyless.steps[0]?.text).toBe("Before tool");
+    expect(keyless.steps[2]?.text).toBe("After tool");
+
+    // 5. Non-/Users workspace paths containing "/home/" must relativize cleanly instead of corrupting mid-path with "~/".
+    const extWsNorm = normalizeCompanionTraceEntries([
+      {
+        ts: 100,
+        type: "tool.started",
+        callId: "ext1",
+        toolKind: "execute",
+        title:
+          "/bin/zsh -lc 'cat /Volumes/Data/dev/home/companions/ramulus/.agents/skills/ramulus-companion-main/SKILL.md && cat SOUL.md'",
+      },
+      { ts: 200, type: "tool.done", callId: "ext1", status: "completed", exitCode: 0, output: "ok" },
+    ]);
+    const extEntries = buildCompanionTurnThreadEntries({
+      turn: baseTurn,
+      steps: extWsNorm.steps,
+      companionWorkspacePath: "/Volumes/Data/dev/home/companions/ramulus",
+    });
+    const extTools = extEntries.flatMap((e) => (e.k === "tools" ? e.items : []));
+    expect(extTools[0]?.title).toBe("cat .agents/skills/ramulus-companion-main/SKILL.md && cat SOUL.md");
+  });
+});

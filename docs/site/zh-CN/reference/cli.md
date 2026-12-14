@@ -54,7 +54,7 @@ ramulus completion <zsh|bash|fish>     # 生成 Shell 自动补全脚本
 | **核心与自检** | `version`、`commands`、`schema`、`context`、`receipt`、`status`、`doctor`、`resolve`、`completion` |
 | **项目与代码** | `project`（别名 `projects`）、`workspace`、`worktree`、`git`、`terminal` |
 | **Agent 与编排** | `agent`、`assignment`、`graph`、`executors`（别名 `agents`）、`extensions`、`usage` |
-| **内置能力** | `browser`、`computer`、`genui`、`plan`、`run`、`pet`、`spec`、`history` |
+| **内置能力** | `browser`、`computer`、`genui`、`plan`、`run`、`companion`、`spec`、`history` |
 | **资产库与密钥** | `library`、`skills`、`profile`、`suite`、`vault` |
 | **Host 与多设备** | `host`（`status`、`review`、`apply`、`restart --when-idle`、`pair`、`invite`、`add`、`use`、`list`、`devices`、`revoke`、`peer`、`capacity`、`recommend`） |
 
@@ -96,7 +96,7 @@ ramulus completion <zsh|bash|fish>     # 生成 Shell 自动补全脚本
 在 Workbench 按 **`⌘K`** 粘贴任意 `ramulus://` URI，或执行 `ramulus resolve <uri>` 即可直达目标实体：
 
 - `ramulus://agent/<id>` · `ramulus://workspace/<id>` · `ramulus://project/<id>`
-- `ramulus://plan/<id>` · `ramulus://spec/<id>` · `ramulus://pet/<id>`
+- `ramulus://plan/<id>` · `ramulus://spec/<id>` · `ramulus://companion/<id>`
 
 常用环境变量：
 

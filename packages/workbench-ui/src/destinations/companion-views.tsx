@@ -1,0 +1,459 @@
+// Deferred Companion destination UI surfaces: loaded on demand when entering the Companion destination so
+// Workbench cold boot never parses CompanionAvatar (17-species SVGs + 45 KB CSS), use-companion.ts (85 KB),
+// or @ramulus/companion (315 KB 10-language species/colorway/pat-line catalog).
+import { binaryFilePreview, type CompanionRef } from "@ramulus/core";
+import { useMemo } from "react";
+import { CompanionAvatar } from "../companion/CompanionAvatar.tsx";
+import { resolveCompanionDisplayStatus } from "../companion/display-status.ts";
+import {
+  COMPANION_EMPTY_KEY,
+  companionIdOfTabKey,
+  companionTurnTarget,
+  isBorrowedWorkbenchTabKey,
+  openCompanionViewTab,
+} from "../companion/keys.ts";
+import {
+  resolveCompanionFromList,
+  toCompanionRef,
+  useCompanionActions,
+  useCompanionSlice,
+  useCompanionSummary,
+  useCompanionsDirectory,
+  useCompanionTurns,
+} from "../companion/use-companion.ts";
+import { useT } from "../i18n.tsx";
+import { Icon } from "../icons.tsx";
+import { keyType, type ShellApi } from "../shell/api.ts";
+import { useShell } from "../shell/context.ts";
+import { useUi } from "../state/ui-store.ts";
+import { EmptyState } from "../ui/EmptyState.tsx";
+import { deferredSurface } from "../ui/lazy-chunk.tsx";
+import type { MenuItem } from "../ui/overlays.tsx";
+import { writeClipboardText } from "../workbench/actions.tsx";
+import { WorkbenchTabRender } from "../workbench/index.tsx";
+import { wsAndRest } from "../workbench/keys.ts";
+import { FileView } from "../workbench/lazy-surfaces.ts";
+import { useCompanionTabInfo } from "./companion.tsx";
+
+const CompanionList = deferredSurface(() =>
+  import("../companion/CompanionList.tsx").then((m) => ({ default: m.CompanionList })),
+);
+export const CompanionPanel = deferredSurface(() =>
+  import("../companion/CompanionPanel.tsx").then((m) => ({ default: m.CompanionPanel })),
+);
+const CompanionEmptySanctuary = deferredSurface(() =>
+  import("../companion/CompanionCreateWizard.tsx").then((m) => ({ default: m.CompanionEmptySanctuary })),
+);
+const CompanionSidebarEmpty = deferredSurface(() =>
+  import("../companion/CompanionCreateWizard.tsx").then((m) => ({ default: m.CompanionSidebarEmpty })),
+);
+const CompanionMattersView = deferredSurface(() =>
+  import("../companion/CompanionMattersView.tsx").then((m) => ({ default: m.CompanionMattersView })),
+);
+const CompanionSettingsView = deferredSurface(() =>
+  import("../companion/CompanionSettingsView.tsx").then((m) => ({ default: m.CompanionSettingsView })),
+);
+const CompanionTalkView = deferredSurface(() =>
+  import("../companion/CompanionTalkView.tsx").then((m) => ({ default: m.CompanionTalkView })),
+);
+const CompanionTriggersView = deferredSurface(() =>
+  import("../companion/CompanionTriggersView.tsx").then((m) => ({ default: m.CompanionTriggersView })),
+);
+const CompanionTurnDetailView = deferredSurface(() =>
+  import("../companion/CompanionTurnDetailView.tsx").then((m) => ({ default: m.CompanionTurnDetailView })),
+);
+const CompanionWorkspaceMemoryView = deferredSurface(() =>
+  import("../companion/CompanionWorkspaceMemoryView.tsx").then((m) => ({ default: m.CompanionWorkspaceMemoryView })),
+);
+const LookStudio = deferredSurface(() =>
+  import("../companion/LookStudio.tsx").then((m) => ({ default: m.LookStudio })),
+);
+
+export function preloadCompanionSurfaces(): void {
+  void CompanionTalkView.preload();
+  void CompanionList.preload();
+  void CompanionPanel.preload();
+  void CompanionEmptySanctuary.preload();
+}
+
+function openCompanionCreateWizardLazy(api: ShellApi, opts?: { onCreated?: () => void }) {
+  void import("../companion/CompanionCreateWizard.tsx").then((m) => m.openCompanionCreateWizard(api, opts));
+}
+
+function useActiveCompanion(explicitCompanionId?: string | null) {
+  const selectedCompanionRef = useUi((s) => s.selectedCompanionRef);
+  const { allCompanions, primaryCompanion } = useCompanionsDirectory();
+  const explicitCompanion = useMemo(
+    () => (explicitCompanionId ? (allCompanions.find((p) => p.companionId === explicitCompanionId) ?? null) : null),
+    [allCompanions, explicitCompanionId],
+  );
+  const targetRef = explicitCompanion ? toCompanionRef(explicitCompanion) : selectedCompanionRef;
+  const summaryState = useCompanionSummary(targetRef);
+  const resolved = useMemo(
+    () =>
+      explicitCompanion ??
+      summaryState.companion ??
+      resolveCompanionFromList(allCompanions, selectedCompanionRef, primaryCompanion?.companionId) ??
+      null,
+    [allCompanions, explicitCompanion, primaryCompanion?.companionId, selectedCompanionRef, summaryState.companion],
+  );
+  const companionRef: CompanionRef | null = useMemo(() => {
+    if (resolved) return toCompanionRef(resolved);
+    return selectedCompanionRef ?? null;
+  }, [resolved, selectedCompanionRef]);
+
+  return {
+    companion: resolved,
+    companionRef,
+    hostId: resolved?.hostId ?? null,
+    companions: allCompanions,
+    summary: summaryState,
+  };
+}
+
+function CompanionTurnTabView({
+  companionId,
+  turnId,
+  onClose,
+}: {
+  companionId: string;
+  turnId: string;
+  onClose: () => void;
+}) {
+  const t = useT();
+  const { turns, refresh } = useCompanionTurns(companionId);
+  const turn = useMemo(() => turns.find((item) => item.turnId === turnId) ?? null, [turnId, turns]);
+
+  if (!turn) {
+    return (
+      <div className="companion-doc-scroll">
+        <div className="companion-doc">
+          <EmptyState
+            surface="stage"
+            scene="companion"
+            title={t("companion.turn.detail")}
+            body={turnId}
+            actions={
+              <button type="button" className="btn sm" onClick={() => void refresh()}>
+                <Icon name="reload" cls="xs" />
+                <span>{t("companion.action.refresh")}</span>
+              </button>
+            }
+          />
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div className="companion-doc-scroll is-wide">
+      <div className="companion-doc companion-doc-wide">
+        <CompanionTurnDetailView companionId={companionId} turn={turn} onClose={onClose} />
+      </div>
+    </div>
+  );
+}
+
+export function CompanionTabRender({ tabKey, paneId, hidden }: { tabKey: string; paneId: string; hidden?: boolean }) {
+  const api = useShell();
+  const type = keyType(tabKey);
+  const tabCompanionId = companionIdOfTabKey(tabKey);
+  const { companion, companionRef, companions } = useActiveCompanion(tabCompanionId);
+
+  if (isBorrowedWorkbenchTabKey(tabKey)) {
+    return <WorkbenchTabRender tabKey={tabKey} paneId={paneId} {...(hidden !== undefined ? { hidden } : {})} />;
+  }
+
+  if (type === "file") {
+    const { ws, rest } = wsAndRest(tabKey);
+    const isImg = binaryFilePreview(rest)?.kind === "image";
+    return <FileView key={isImg ? `file-img:${ws}` : tabKey} ws={ws} path={rest} paneId={paneId} />;
+  }
+
+  if (type === "companion-empty" || companions.length === 0 || !companion) {
+    return <CompanionEmptySanctuary />;
+  }
+
+  switch (type) {
+    case "companion-talk":
+      return <CompanionTalkView companionRef={companionRef} />;
+    case "companion-matters":
+      return <CompanionMattersView companionRef={companionRef} />;
+    case "companion-triggers":
+      return <CompanionTriggersView companionRef={companionRef} />;
+    case "companion-memory":
+      return <CompanionWorkspaceMemoryView companionRef={companionRef} />;
+    case "companion-settings":
+      return <CompanionSettingsView companionRef={companionRef} />;
+    case "companion-studio":
+      return (
+        <div className="companion-doc-scroll">
+          <div className="companion-doc">
+            <LookStudio />
+          </div>
+        </div>
+      );
+    case "companion-turn": {
+      const { companionId: targetCompanionId, turnId } = companionTurnTarget(tabKey);
+      return (
+        <CompanionTurnTabView
+          companionId={targetCompanionId || companion.companionId}
+          turnId={turnId}
+          onClose={() => api.closeTab(tabKey, paneId)}
+        />
+      );
+    }
+    default:
+      return <CompanionTalkView companionRef={companionRef} />;
+  }
+}
+
+export function CompanionSidebar() {
+  const { companions } = useActiveCompanion();
+
+  if (companions.length === 0) {
+    return <CompanionSidebarEmpty />;
+  }
+  return <CompanionList />;
+}
+
+export function NewCompanionAction() {
+  const api = useShell();
+  const t = useT();
+  return (
+    <button
+      type="button"
+      className="ibtn"
+      aria-label={t("companion.create.title")}
+      data-tip={t("companion.create.title")}
+      onClick={() => openCompanionCreateWizardLazy(api, { onCreated: () => openCompanionViewTab(api, "talk") })}
+    >
+      <Icon name="plus" cls="sm" />
+    </button>
+  );
+}
+
+export function CompanionCrumb({ tabKey }: { tabKey: string | null }) {
+  const api = useShell();
+  const t = useT();
+  const type = tabKey ? keyType(tabKey) : "";
+  const tabCompanionId = tabKey ? companionIdOfTabKey(tabKey) : null;
+  const info = useCompanionTabInfo(tabKey ?? COMPANION_EMPTY_KEY);
+  const { companion } = useActiveCompanion(tabCompanionId);
+  const companionId = companion?.companionId ?? null;
+  const phase = useCompanionSlice(companionId, (s) =>
+    companionId ? (s.companionPhases?.[companionId] ?? null) : null,
+  );
+  const activeTurn = useCompanionSlice(companionId, (s) =>
+    companionId
+      ? ((s.companionTurns?.[companionId] ?? []).find(
+          (item) => item.status === "running" || item.status === "queued",
+        ) ?? null)
+      : null,
+  );
+  const quiet = useCompanionSlice(companionId, (s) =>
+    companionId ? Boolean(s.companionConfigs?.[companionId]?.quiet) : false,
+  );
+  const pendingPermissions = useCompanionSlice(companionId, (s) =>
+    companionId ? (s.companionPermissions?.[companionId]?.length ?? 0) : 0,
+  );
+  const effectivePhase =
+    phase ??
+    (companionId && activeTurn
+      ? {
+          type: "companion.phase" as const,
+          companionId,
+          turnId: activeTurn.turnId,
+          phase: (activeTurn.status === "queued" ? "queued" : "thinking") as "queued" | "thinking",
+          startedAt: activeTurn.startedAt ?? activeTurn.queuedAt,
+        }
+      : null);
+  if (!companion) {
+    return <span className="cur">{t("companion.space")}</span>;
+  }
+
+  const status = resolveCompanionDisplayStatus(companion, { phase: effectivePhase, quiet, pendingPermissions });
+  const isTalkTab = !tabKey || type === "companion-talk" || type === "companion-empty";
+
+  return (
+    <>
+      <button
+        type="button"
+        className="crumb-with-av companion-crumb-companion"
+        onClick={() => openCompanionViewTab(api, "talk", { companionId: companion.companionId })}
+        data-tip={t("companion.view.talk")}
+      >
+        <CompanionAvatar appearance={companion.appearance} state={status.pose} size={20} />
+        <span>{companion.name}</span>
+      </button>
+      {status.announce ? (
+        <span className={`companion-crumb-status is-${status.tone}`} role="status">
+          <span className={`companion-crumb-dot is-${status.tone}`} aria-hidden="true" />
+          <span>{t(status.labelKey)}</span>
+        </span>
+      ) : null}
+      {!isTalkTab ? (
+        <>
+          <span className="sep">/</span>
+          <span className="cur">{info.title}</span>
+          {info.badge ? <span className="tag companion-crumb-host">{info.badge}</span> : null}
+        </>
+      ) : null}
+    </>
+  );
+}
+
+export function CompanionTopActions({ tabKey }: { tabKey: string | null }) {
+  const api = useShell();
+  const t = useT();
+  const tabCompanionId = tabKey ? companionIdOfTabKey(tabKey) : null;
+  const { companion } = useActiveCompanion(tabCompanionId);
+  const { pauseCompanion, resumeCompanion } = useCompanionActions();
+  if (!companion) return null;
+
+  const type = tabKey ? keyType(tabKey) : "";
+  const isStudio = type === "companion-studio";
+  const isSettings = type === "companion-settings";
+  const isBorrowed = Boolean(tabKey && isBorrowedWorkbenchTabKey(tabKey));
+
+  const moreItems = (): MenuItem[] => [
+    {
+      label: t("companion.view.matters"),
+      icon: "goal",
+      run: () => openCompanionViewTab(api, "matters", { companionId: companion.companionId }),
+    },
+    {
+      label: t("companion.view.triggers"),
+      icon: "bolt",
+      run: () => openCompanionViewTab(api, "triggers", { companionId: companion.companionId }),
+    },
+    {
+      label: t("companion.view.workspace"),
+      icon: "read",
+      run: () => openCompanionViewTab(api, "workspace", { companionId: companion.companionId }),
+    },
+    { sep: true },
+    {
+      label: t("companion.panel.workspaces"),
+      icon: "branch",
+      run: () => {
+        api.setRtab("workspaces");
+        api.setRight(true);
+      },
+    },
+    {
+      label: t("companion.panel.work"),
+      icon: "goal",
+      run: () => {
+        api.setRtab("work");
+        api.setRight(true);
+      },
+    },
+    {
+      label: t("companion.panel.memoryTriggers"),
+      icon: "read",
+      run: () => {
+        api.setRtab("memory");
+        api.setRight(true);
+      },
+    },
+    {
+      label: t("companion.panel.filesComputer"),
+      icon: "folder",
+      run: () => {
+        api.setRtab("files");
+        api.setRight(true);
+      },
+    },
+    ...(companion.workspacePath
+      ? [
+          {
+            label: t("file.copyPath"),
+            icon: "copy" as const,
+            run: () =>
+              void writeClipboardText(companion.workspacePath ?? "").then((ok) => {
+                api.overlays.toast(ok ? t("ws.pathCopied") : t("common.copyFailed"), { kind: ok ? "ok" : "err" });
+              }),
+          },
+        ]
+      : []),
+    ...(companion.status === "paused"
+      ? [
+          {
+            label: t("companion.enableNow"),
+            icon: "play" as const,
+            run: () => void resumeCompanion(companion.companionId),
+          },
+        ]
+      : companion.status !== "archived"
+        ? [
+            {
+              label: t("companion.status.paused"),
+              icon: "pause" as const,
+              run: () => void pauseCompanion(companion.companionId),
+            },
+          ]
+        : []),
+    { sep: true },
+    {
+      label: t("companion.create.title"),
+      icon: "plus",
+      run: () => openCompanionCreateWizardLazy(api, { onCreated: () => openCompanionViewTab(api, "talk") }),
+    },
+  ];
+
+  return (
+    <div className="companion-top-acts">
+      {isBorrowed && tabKey ? (
+        <button
+          type="button"
+          className="btn xs ghost companion-top-pill"
+          aria-label={t("companion.ws.openInWorkbench")}
+          data-tip={t("companion.ws.openInWorkbench")}
+          onClick={() => api.openTab(tabKey, { dest: "workbench", beside: true })}
+        >
+          <Icon name="panels" cls="xs" />
+          <span className="companion-top-pill-lbl">{t("companion.ws.openInWorkbench")}</span>
+        </button>
+      ) : null}
+      <button
+        type="button"
+        className={`btn xs ghost companion-top-pill${isStudio ? " is-on" : ""}`}
+        aria-pressed={isStudio}
+        aria-label={t("companion.studio.title")}
+        data-tip={t("companion.studio.title")}
+        onPointerEnter={() => void LookStudio.preload()}
+        onFocus={() => void LookStudio.preload()}
+        onClick={() => openCompanionViewTab(api, isStudio ? "talk" : "studio", { companionId: companion.companionId })}
+      >
+        <Icon name="palette" cls="xs" />
+        <span className="companion-top-pill-lbl">{t("companion.studio.title")}</span>
+      </button>
+      <button
+        type="button"
+        className={`btn xs ghost companion-top-pill${isSettings ? " is-on" : ""}`}
+        aria-pressed={isSettings}
+        aria-label={t("companion.view.settings")}
+        data-tip={t("companion.view.settings")}
+        onPointerEnter={() => void CompanionSettingsView.preload()}
+        onFocus={() => void CompanionSettingsView.preload()}
+        onClick={() =>
+          openCompanionViewTab(api, isSettings ? "talk" : "settings", { companionId: companion.companionId })
+        }
+      >
+        <Icon name="sliders" cls="xs" />
+        <span className="companion-top-pill-lbl">{t("companion.settings")}</span>
+      </button>
+      <button
+        type="button"
+        className="ibtn sm"
+        aria-label={t("common.more")}
+        data-tip={t("common.more")}
+        aria-haspopup="menu"
+        onClick={(e) => api.overlays.menu(e.currentTarget, moreItems(), { align: "end" })}
+      >
+        <Icon name="more" cls="sm" />
+      </button>
+    </div>
+  );
+}

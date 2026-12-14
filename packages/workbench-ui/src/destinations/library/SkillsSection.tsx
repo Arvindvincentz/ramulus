@@ -1,11 +1,11 @@
 import { newCommandId } from "@ramulus/client";
 import {
+  COMPANION_ROLE_SKILL_SLUGS,
   countEnabledBuiltinSkills,
   isBuiltinSkillEnabled,
   type LibraryEntry,
   LibraryResource,
   normalizeBuiltinSkillsPolicy,
-  PET_ROLE_SKILL_SLUGS,
   type ProfilePackage,
   type SkillPackage,
   type SkillUpdateReport,
@@ -732,10 +732,10 @@ function builtinSkillCategory(skill: SkillPackage): Exclude<BuiltinCategory, "al
   if (
     domain === "spec" ||
     domain === "plans" ||
-    domain === "pet" ||
+    domain === "companion" ||
     skill.name === "ramulus-spec" ||
     skill.name === "ramulus-plans" ||
-    skill.name.startsWith("ramulus-pet")
+    skill.name.startsWith("ramulus-companion")
   ) {
     return "knowledge";
   }
@@ -810,10 +810,10 @@ export function BuiltinSkillsSection({
     { staleTimeMs: 60_000, tags: ["library:suites"], enabled: Boolean(listSuitesFn) },
   );
 
-  const petSkillSet = useMemo(() => new Set<string>(PET_ROLE_SKILL_SLUGS), []);
+  const companionSkillSet = useMemo(() => new Set<string>(COMPANION_ROLE_SKILL_SLUGS), []);
   const generalBuiltinNames = useMemo(
-    () => builtins.filter((s) => !petSkillSet.has(s.name)).map((s) => s.name),
-    [builtins, petSkillSet],
+    () => builtins.filter((s) => !companionSkillSet.has(s.name)).map((s) => s.name),
+    [builtins, companionSkillSet],
   );
   const builtinPolicy = useMemo(() => normalizeBuiltinSkillsPolicy(settings.builtinSkills), [settings.builtinSkills]);
   const enabledGeneralCount = useMemo(
@@ -1011,8 +1011,8 @@ export function BuiltinSkillsSection({
             const cliCmd = `ramulus skills get ${skill.name}`;
             const usages = skillUsages.get(skill.name) ?? { profiles: [], suites: [] };
             const hasBundleUsages = usages.profiles.length > 0 || usages.suites.length > 0;
-            const isPetRole = petSkillSet.has(skill.name);
-            const isEnabled = isPetRole || isBuiltinSkillEnabled(skill.name, builtinPolicy);
+            const isCompanionRole = companionSkillSet.has(skill.name);
+            const isEnabled = isCompanionRole || isBuiltinSkillEnabled(skill.name, builtinPolicy);
             const loc = localizeBuiltinSkillMeta(skill, t);
             const showFriendlyTitle = loc.title !== skill.name;
             return (
@@ -1059,7 +1059,7 @@ export function BuiltinSkillsSection({
                     >
                       <Icon name="copy" cls="xs" />
                     </button>
-                    {!isPetRole ? (
+                    {!isCompanionRole ? (
                       <button
                         type="button"
                         role="switch"

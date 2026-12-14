@@ -1,5 +1,5 @@
 // Unified single-row header slot & overflow-menu registry shared by FileView, AttachmentPreviewModal,
-// PetArtifactPreviewModal, and all specialized file previewers/editors.
+// CompanionArtifactPreviewModal, and all specialized file previewers/editors.
 // Keeps every reader/editor strictly single-row: children portal only 0–3 high-frequency inline controls
 // into the host header bar and contribute secondary preferences/actions into the host's single `⋯` menu.
 import { createContext, type ReactNode, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";

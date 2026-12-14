@@ -1,5 +1,5 @@
 // Ramulus GenUI (`ramulus-genui`) CLI family: publish, list, and inspect inline visual surfaces.
-// Works seamlessly for both Agent sessions (`RAMULUS_AGENT_ID`) and Pet turns (`RAMULUS_PET_ID`)
+// Works seamlessly for both Agent sessions (`RAMULUS_AGENT_ID`) and Companion turns (`RAMULUS_COMPANION_ID`)
 // over HostClient (including owner-only AF_UNIX `RAMULUS_HOST_SOCKET` inside strict sandboxes).
 import { existsSync, readFileSync, statSync, unlinkSync } from "node:fs";
 import { isAbsolute, resolve } from "node:path";
@@ -82,24 +82,24 @@ function readGenuiHtmlInput(parsed: Parameters<typeof flagStr>[0]): {
 function resolveOwner(
   parsed: Parameters<typeof flagStr>[0],
   env: NodeJS.ProcessEnv,
-): { kind: "agent" | "pet"; id: string } {
-  const explicitPet = flagStr(parsed, "pet");
+): { kind: "agent" | "companion"; id: string } {
+  const explicitCompanion = flagStr(parsed, "companion");
   const explicitAgent = flagStr(parsed, "agent");
-  if (explicitPet && explicitAgent) {
+  if (explicitCompanion && explicitAgent) {
     throw new CliError({
       exitCode: EXIT_USAGE,
       code: "conflicting_owner",
-      message: "Pass either --agent <agentId> or --pet <petId>, not both",
+      message: "Pass either --agent <agentId> or --companion <companionId>, not both",
     });
   }
-  if (explicitPet) return { kind: "pet", id: explicitPet };
+  if (explicitCompanion) return { kind: "companion", id: explicitCompanion };
   if (explicitAgent) return { kind: "agent", id: explicitAgent };
   if (env.RAMULUS_AGENT_ID?.trim()) return { kind: "agent", id: env.RAMULUS_AGENT_ID.trim() };
-  if (env.RAMULUS_PET_ID?.trim()) return { kind: "pet", id: env.RAMULUS_PET_ID.trim() };
+  if (env.RAMULUS_COMPANION_ID?.trim()) return { kind: "companion", id: env.RAMULUS_COMPANION_ID.trim() };
   throw new CliError({
     exitCode: EXIT_USAGE,
     code: "missing_owner",
-    message: "Provide --agent <agentId> or --pet <petId> (auto-detected inside managed sessions)",
+    message: "Provide --agent <agentId> or --companion <companionId> (auto-detected inside managed sessions)",
   });
 }
 
@@ -147,7 +147,7 @@ export function registerGenuiCommands(registry: CommandRegistry): void {
       { name: "op-id", type: "string", description: "Optional idempotency key" },
       { name: "turn", type: "string", description: "Optional owning turn ID" },
       { name: "agent", type: "string", description: "Target Agent ID (defaults to RAMULUS_AGENT_ID)" },
-      { name: "pet", type: "string", description: "Target Pet ID (defaults to RAMULUS_PET_ID)" },
+      { name: "companion", type: "string", description: "Target Companion ID (defaults to RAMULUS_COMPANION_ID)" },
     ],
     examples: [
       '"$RAMULUS_CLI_BIN" genui publish --title "Latency by region" --kind chart --libs chart --summary "US-East 42ms, EU 68ms, APAC 115ms" --stdin <<\'EOF\'\n...\nEOF',
@@ -191,8 +191,8 @@ export function registerGenuiCommands(registry: CommandRegistry): void {
           bundleAssets: !flagBool(parsed, "no-bundle-assets"),
         };
         const meta =
-          owner.kind === "pet"
-            ? await target.client.publishPetGenui?.(owner.id, payload)
+          owner.kind === "companion"
+            ? await target.client.publishCompanionGenui?.(owner.id, payload)
             : await target.client.publishAgentGenui?.(owner.id, payload);
         if (!meta) {
           throw new CliError({
@@ -223,11 +223,11 @@ export function registerGenuiCommands(registry: CommandRegistry): void {
   registry.register({
     family: "genui",
     subcommand: "list",
-    summary: "List GenUI surfaces owned by an Agent or Pet",
+    summary: "List GenUI surfaces owned by an Agent or Companion",
     requiredCapabilities: ["genui.publish"],
     flags: [
       { name: "agent", type: "string", description: "Target Agent ID (defaults to RAMULUS_AGENT_ID)" },
-      { name: "pet", type: "string", description: "Target Pet ID (defaults to RAMULUS_PET_ID)" },
+      { name: "companion", type: "string", description: "Target Companion ID (defaults to RAMULUS_COMPANION_ID)" },
       { name: "limit", type: "integer", description: "Maximum number of items to return (default 50)" },
     ],
     handler: async ({ parsed, env }) => {
@@ -236,8 +236,8 @@ export function registerGenuiCommands(registry: CommandRegistry): void {
       const target = await resolveSingleTarget(parsed, env);
       try {
         const items =
-          (owner.kind === "pet"
-            ? await target.client.listPetGenui?.(owner.id, { limit })
+          (owner.kind === "companion"
+            ? await target.client.listCompanionGenui?.(owner.id, { limit })
             : await target.client.listAgentGenui?.(owner.id, { limit })) ?? [];
         return {
           data: items,
@@ -259,7 +259,7 @@ export function registerGenuiCommands(registry: CommandRegistry): void {
     flags: [
       { name: "id", type: "string", description: "GenUI surface ID (optional if passed positionally)" },
       { name: "agent", type: "string", description: "Optional Agent ID context" },
-      { name: "pet", type: "string", description: "Optional Pet ID context" },
+      { name: "companion", type: "string", description: "Optional Companion ID context" },
       { name: "html-only", type: "boolean", description: "Output raw HTML only" },
     ],
     handler: async ({ parsed, args, env }) => {
@@ -275,7 +275,7 @@ export function registerGenuiCommands(registry: CommandRegistry): void {
       try {
         const doc = await target.client.getGenui?.(id, {
           agentId: flagStr(parsed, "agent") ?? env.RAMULUS_AGENT_ID ?? null,
-          petId: flagStr(parsed, "pet") ?? env.RAMULUS_PET_ID ?? null,
+          companionId: flagStr(parsed, "companion") ?? env.RAMULUS_COMPANION_ID ?? null,
         });
         if (!doc) {
           throw new CliError({

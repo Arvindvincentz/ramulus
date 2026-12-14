@@ -1334,8 +1334,8 @@ async function publishGenuiOverHostEnv(
 ): Promise<GenuiSurfaceMeta> {
   const token = env.RAMULUS_AGENT_TOKEN?.trim();
   const agentId = env.RAMULUS_AGENT_ID?.trim();
-  const petId = env.RAMULUS_PET_ID?.trim();
-  const route = agentId ? Routes.agentGenui(agentId) : petId ? Routes.petGenui(petId) : null;
+  const companionId = env.RAMULUS_COMPANION_ID?.trim();
+  const route = agentId ? Routes.agentGenui(agentId) : companionId ? Routes.companionGenui(companionId) : null;
   if (!token || !route) {
     throw new Error("create_genui requires an active Ramulus-managed session (RAMULUS_AGENT_TOKEN + session ID)");
   }

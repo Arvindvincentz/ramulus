@@ -3,9 +3,9 @@
 // Pure rules only — no Host, SQLite, transport, or UI dependencies.
 // Spec: docs/en/architecture/identifiers-and-references.md
 
+import type { CompanionMessageRef } from "./companion.ts";
 import { inferGenuiTitleFromHtml, parseGenuiDirectiveLine, parseGenuiFenceHeader } from "./genui.ts";
 import type { ContextRef } from "./orchestration.ts";
-import type { PetMessageRef } from "./pet.ts";
 
 /** Built-in Ramulus executor IDs recognized across Host, CLI, Client SDK, and Workbench UI. */
 export const KNOWN_EXECUTOR_IDS: ReadonlySet<string> = new Set([
@@ -45,7 +45,7 @@ export type RamulusEntityKind =
   | "report"
   | "question"
   | "worktree_op"
-  | "pet"
+  | "companion"
   | "matter"
   | "spec"
   | "plan"
@@ -353,14 +353,14 @@ const ENTITY_PREFIX_MAP: readonly (readonly [string, RamulusEntityKind])[] = [
   ["coord-", "coordination"],
   ["cord-", "coordination"],
   ["wtop-", "worktree_op"],
-  ["pmsg-", "pet"],
-  ["pturn-", "pet"],
-  ["part-", "artifact"],
-  ["trig-", "pet"],
-  ["petfs_", "workspace"],
+  ["cmsg-", "companion"],
+  ["cturn-", "companion"],
+  ["cart-", "artifact"],
+  ["trig-", "companion"],
+  ["companionfs_", "workspace"],
   ["hostfs_", "workspace"],
   ["gen_", "genui"],
-  ["pet-", "pet"],
+  ["companion-", "companion"],
   ["mat-", "matter"],
   ["rep-", "report"],
   ["spc-", "spec"],
@@ -370,7 +370,7 @@ const ENTITY_PREFIX_MAP: readonly (readonly [string, RamulusEntityKind])[] = [
   ["ks-", "spec"],
   ["xq-", "question"],
   ["cs-", "computer"],
-  ["pw-", "pet"],
+  ["cw-", "companion"],
   ["a-", "agent"],
   ["w-", "workspace"],
   ["p-", "project"],
@@ -418,15 +418,15 @@ export type RamulusUriTarget =
   | { kind: "report"; reportId: string; assignmentId?: string | undefined; hostId?: string | undefined }
   | { kind: "question"; questionId: string; hostId?: string | undefined }
   | { kind: "worktree_op"; operationId: string; hostId?: string | undefined }
-  | { kind: "pet"; petId: string; hostId?: string | undefined }
-  | { kind: "matter"; slugOrId: string; petId?: string | undefined; hostId?: string | undefined }
+  | { kind: "companion"; companionId: string; hostId?: string | undefined }
+  | { kind: "matter"; slugOrId: string; companionId?: string | undefined; hostId?: string | undefined }
   | { kind: "spec"; sourceId?: string | undefined; changeId?: string | undefined; relPath?: string | undefined }
   | { kind: "plan"; scheduleId?: string | undefined; hostId?: string | undefined }
   | { kind: "run"; runId: string; scheduleId?: string | undefined; hostId?: string | undefined }
   | { kind: "computer"; sessionId: string; hostId?: string | undefined }
   | { kind: "browser"; sessionId: string; hostId?: string | undefined }
   | { kind: "terminal"; terminalId: string; workspaceId?: string | undefined; hostId?: string | undefined }
-  | { kind: "artifact"; target: string; petId?: string | undefined }
+  | { kind: "artifact"; target: string; companionId?: string | undefined }
   | {
       kind: "file";
       workspaceId?: string | undefined;
@@ -437,7 +437,7 @@ export type RamulusUriTarget =
       anchor?: string | undefined;
     }
   | { kind: "diff"; workspaceId: string; path?: string | undefined; area?: "staged" | "unstaged" | undefined }
-  | { kind: "host"; hostId: string; agentId?: string | undefined; petId?: string | undefined }
+  | { kind: "host"; hostId: string; agentId?: string | undefined; companionId?: string | undefined }
   | { kind: "pair"; code: string }
   | { kind: "invite"; invite: string; raw: string }
   | { kind: "share"; raw: string };
@@ -579,7 +579,7 @@ export function parseRamulusUri(raw: string): RamulusUriTarget | null {
     case "workspace":
     case "worktree": {
       if (!parts[0]) return null;
-      if (parts.length >= 2 && parts[1] && !parts[0].startsWith("w-") && !parts[0].startsWith("petfs_")) {
+      if (parts.length >= 2 && parts[1] && !parts[0].startsWith("w-") && !parts[0].startsWith("companionfs_")) {
         return { kind: "workspace", hostId: parts[0], workspaceId: parts[1] };
       }
       return { kind: "workspace", workspaceId: parts[0], ...(hostQuery ? { hostId: hostQuery } : {}) };
@@ -631,21 +631,21 @@ export function parseRamulusUri(raw: string): RamulusUriTarget | null {
       return { kind: "worktree_op", operationId: parts[0], ...(hostQuery ? { hostId: hostQuery } : {}) };
     }
 
-    case "pet": {
-      if (!parts[0]) return { kind: "pet", petId: "", ...(hostQuery ? { hostId: hostQuery } : {}) };
+    case "companion": {
+      if (!parts[0]) return { kind: "companion", companionId: "", ...(hostQuery ? { hostId: hostQuery } : {}) };
       if (parts.length >= 2 && parts[1]) {
-        return { kind: "pet", hostId: parts[0], petId: parts[1] };
+        return { kind: "companion", hostId: parts[0], companionId: parts[1] };
       }
-      return { kind: "pet", petId: parts[0], ...(hostQuery ? { hostId: hostQuery } : {}) };
+      return { kind: "companion", companionId: parts[0], ...(hostQuery ? { hostId: hostQuery } : {}) };
     }
 
     case "matter": {
       if (!parts[0]) return null;
-      const petId = parsed.searchParams.get("pet") || undefined;
+      const companionId = parsed.searchParams.get("companion") || undefined;
       return {
         kind: "matter",
         slugOrId: parts[0],
-        ...(petId ? { petId } : {}),
+        ...(companionId ? { companionId } : {}),
         ...(hostQuery ? { hostId: hostQuery } : {}),
       };
     }
@@ -731,8 +731,8 @@ export function parseRamulusUri(raw: string): RamulusUriTarget | null {
     case "artifact": {
       const target = parts.join("/");
       if (!target) return null;
-      const petId = parsed.searchParams.get("pet") || undefined;
-      return { kind: "artifact", target, ...(petId ? { petId } : {}) };
+      const companionId = parsed.searchParams.get("companion") || undefined;
+      return { kind: "artifact", target, ...(companionId ? { companionId } : {}) };
     }
 
     case "file": {
@@ -748,7 +748,7 @@ export function parseRamulusUri(raw: string): RamulusUriTarget | null {
         !workspaceId &&
         parts.length >= 2 &&
         (parts[0].startsWith("w-") ||
-          parts[0].startsWith("petfs_") ||
+          parts[0].startsWith("companionfs_") ||
           parts[0].startsWith("hostfs_") ||
           parts[0].includes("~"))
       ) {
@@ -788,12 +788,12 @@ export function parseRamulusUri(raw: string): RamulusUriTarget | null {
       if (!parts[0]) return null;
       const hostId = parts[0];
       const agentId = parts[1] === "agent" && parts[2] ? parts[2] : undefined;
-      const petId = parts[1] === "pet" && parts[2] ? parts[2] : undefined;
+      const companionId = parts[1] === "companion" && parts[2] ? parts[2] : undefined;
       return {
         kind: "host",
         hostId,
         ...(agentId ? { agentId } : {}),
-        ...(petId ? { petId } : {}),
+        ...(companionId ? { companionId } : {}),
       };
     }
 
@@ -856,13 +856,13 @@ export function formatRamulusUri(target: RamulusUriTarget): string {
       return `ramulus://question/${encodeURIComponent(target.questionId)}`;
     case "worktree_op":
       return `ramulus://worktree-op/${encodeURIComponent(target.operationId)}`;
-    case "pet":
+    case "companion":
       return target.hostId
-        ? `ramulus://pet/${encodeURIComponent(target.hostId)}/${encodeURIComponent(target.petId)}`
-        : `ramulus://pet/${encodeURIComponent(target.petId)}`;
+        ? `ramulus://companion/${encodeURIComponent(target.hostId)}/${encodeURIComponent(target.companionId)}`
+        : `ramulus://companion/${encodeURIComponent(target.companionId)}`;
     case "matter": {
       const base = `ramulus://matter/${encodeURIComponent(target.slugOrId)}`;
-      return target.petId ? `${base}?pet=${encodeURIComponent(target.petId)}` : base;
+      return target.companionId ? `${base}?companion=${encodeURIComponent(target.companionId)}` : base;
     }
     case "spec": {
       const pathPart = target.relPath ? target.relPath.split("/").map(encodeURIComponent).join("/") : "";
@@ -908,7 +908,7 @@ export function formatRamulusUri(target: RamulusUriTarget): string {
     case "host": {
       const base = `ramulus://host/${encodeURIComponent(target.hostId)}`;
       if (target.agentId) return `${base}/agent/${encodeURIComponent(target.agentId)}`;
-      if (target.petId) return `${base}/pet/${encodeURIComponent(target.petId)}`;
+      if (target.companionId) return `${base}/companion/${encodeURIComponent(target.companionId)}`;
       return base;
     }
     case "pair":
@@ -919,8 +919,8 @@ export function formatRamulusUri(target: RamulusUriTarget): string {
   }
 }
 
-/** Converts a structured `PetMessageRef` into its canonical `ramulus://` URI. */
-export function petMessageRefToRamulusUri(ref: PetMessageRef): string {
+/** Converts a structured `CompanionMessageRef` into its canonical `ramulus://` URI. */
+export function companionMessageRefToRamulusUri(ref: CompanionMessageRef): string {
   switch (ref.kind) {
     case "matter":
       return formatRamulusUri({ kind: "matter", slugOrId: ref.slug });
@@ -949,7 +949,7 @@ export function petMessageRefToRamulusUri(ref: PetMessageRef): string {
         ...(ref.changeId ? { changeId: ref.changeId } : {}),
       });
     case "delegation":
-      return formatRamulusUri({ kind: "pet", hostId: ref.targetHostId, petId: ref.delegationId });
+      return formatRamulusUri({ kind: "companion", hostId: ref.targetHostId, companionId: ref.delegationId });
   }
 }
 
@@ -1513,8 +1513,8 @@ function formatRamulusUriFallbackLabel(rawUri: string, mode: RamulusDegradeMode)
       return `Question ${shortenIdentifier(parsed.questionId)}`;
     case "worktree_op":
       return `Worktree ${shortenIdentifier(parsed.operationId)}`;
-    case "pet":
-      return parsed.petId ? `Pet ${parsed.petId}` : "Pet";
+    case "companion":
+      return parsed.companionId ? `Companion ${parsed.companionId}` : "Companion";
     case "matter":
       return `Matter ${parsed.slugOrId}`;
     case "spec":

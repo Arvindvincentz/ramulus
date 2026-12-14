@@ -6,7 +6,7 @@ Single source of truth for all product-shipped Skills, Profiles, Suites, L3 CLI 
 
 ```text
 builtins/
-├── skills/                         # 15 self-contained built-in Skills (12 general `ramulus-env` Skills + 3 role-disjoint `ramulus-pet-*` Skills)
+├── skills/                         # 15 self-contained built-in Skills (12 general `ramulus-env` Skills + 3 role-disjoint `ramulus-companion-*` Skills)
 ├── profiles/                       # 5 reusable standalone built-in Role Profiles (PROFILE.md, 1:1 across all 5 RoleArchetypes & everyday + engineering work)
 ├── suites/                         # 7 generalized paradigm built-in Orchestration Suites (SUITE.md + orchestration.yaml + reference-first `requiresProfiles`/`requiresSkills` + optional local overrides/templates)
 ├── topics/                         # 9 offline L3 CLI Help Topics (`ramulus help <topic>`)
@@ -94,17 +94,17 @@ Staged automatically into every Agent's private `<skillsRoot>/ramulus-env/.skill
 - `ramulus-workspace-ops` (`workspace-ops`): workspace files/changes, directory dispatch, Host-managed terminals with SSE wait
 - `ramulus-worktree` (`worktree`): topology discovery, conflict preview, atomic create/merge/reconcile
 
-### 3 Role-Disjoint Pet Skills
+### 3 Role-Disjoint Companion Skills
 
-Excluded from non-Pet sessions and mounted strictly by active `PetTurnRole`:
+Excluded from non-Companion sessions and mounted strictly by active `CompanionTurnRole`:
 
-- `ramulus-pet-main` (`pet`): dual-plane publishing, progress, milestones, workers, delegation, memory gating
-- `ramulus-pet-worker` (`pet`): asynchronous worker execution and `scratch/<task>/<worker>/` write isolation
-- `ramulus-pet-delegate` (`pet`): isolated inter-Pet delegation execution and structured delegate reporting
+- `ramulus-companion-main` (`companion`): dual-plane publishing, progress, milestones, workers, delegation, memory gating
+- `ramulus-companion-worker` (`companion`): asynchronous worker execution and `scratch/<task>/<worker>/` write isolation
+- `ramulus-companion-delegate` (`companion`): isolated inter-Companion delegation execution and structured delegate reporting
 
 ## Adding a New Ramulus Capability (2-Step Contract)
 
-All general built-in Skills (`builtins/skills/ramulus-*`, excluding Pet-turn-internal `ramulus-pet-{main,worker,delegate}`) are automatically folded into the always-on, zero-install **`ramulus-env` System Skill Router** staged inside Host-private session directories at constant `O(1)` prompt overhead across all 19 built-in executors (+ Custom ACP) — never mutating user homes or repositories.
+All general built-in Skills (`builtins/skills/ramulus-*`, excluding Companion-turn-internal `ramulus-companion-{main,worker,delegate}`) are automatically folded into the always-on, zero-install **`ramulus-env` System Skill Router** staged inside Host-private session directories at constant `O(1)` prompt overhead across all 19 built-in executors (+ Custom ACP) — never mutating user homes or repositories.
 
 To expose a new Ramulus capability or workflow to Agents:
 

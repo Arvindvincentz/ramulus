@@ -6,7 +6,7 @@ import { connect as connectHttp2 } from "node:http2";
 
 type PushPlatform = "ios" | "android";
 type PushEventKind = "needs_approval" | "needs_answer" | "completed" | "failed";
-type PushCategory = "approval" | "question" | "task" | "pet" | "plan";
+type PushCategory = "approval" | "question" | "task" | "companion" | "plan";
 
 interface RedactedPushPayload {
   hostId: string;
@@ -70,10 +70,10 @@ export interface PushGatewayOptions {
 
 const MAX_BODY_BYTES = 8 * 1024;
 const ALLOWED_EVENTS = new Set<PushEventKind>(["needs_approval", "needs_answer", "completed", "failed"]);
-const ALLOWED_CATEGORIES = new Set<PushCategory>(["approval", "question", "task", "pet", "plan"]);
+const ALLOWED_CATEGORIES = new Set<PushCategory>(["approval", "question", "task", "companion", "plan"]);
 const ALLOWED_DEEP_LINK_PREFIXES = [
   "ramulus://agent/",
-  "ramulus://pet/",
+  "ramulus://companion/",
   "ramulus://plan/",
   "ramulus://plans/",
   "ramulus://computer/",
@@ -232,7 +232,7 @@ export function validatePushSendRequest(
       ok: false,
       code: "invalid_payload",
       message:
-        "payload.deepLink must start with ramulus://agent/, ramulus://pet/, ramulus://plan/, ramulus://plans/, ramulus://computer/, ramulus://browser/, ramulus://session/, ramulus://coordination/, or ramulus://run/",
+        "payload.deepLink must start with ramulus://agent/, ramulus://companion/, ramulus://plan/, ramulus://plans/, ramulus://computer/, ramulus://browser/, ramulus://session/, ramulus://coordination/, or ramulus://run/",
     };
   }
   if (typeof timestamp !== "number" || !Number.isSafeInteger(timestamp)) {
@@ -582,10 +582,10 @@ export class PushGateway {
       request.payload.event === "needs_answer" ||
       request.payload.event === "failed";
     const androidChannelId =
-      request.payload.category === "pet" ? "ramulus_pet" : isUrgent ? "ramulus_approvals" : "ramulus_tasks";
+      request.payload.category === "companion" ? "ramulus_companion" : isUrgent ? "ramulus_approvals" : "ramulus_tasks";
     const androidTag =
-      request.payload.category === "pet"
-        ? `ramulus:pet:${request.payload.agentId}`
+      request.payload.category === "companion"
+        ? `ramulus:companion:${request.payload.agentId}`
         : request.payload.category === "plan"
           ? `ramulus:plan:${request.payload.agentId}`
           : `ramulus:${request.payload.agentId}`;

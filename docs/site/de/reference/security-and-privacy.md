@@ -26,7 +26,7 @@ Jede beim Host eingehende Anfrage wird als einer von fünf expliziten Akteuren a
 - **`browser`**: Gekoppelte Web/H5-Sitzung mit zusätzlicher Bestätigung (Step-up-Elevation) für privilegierte Änderungen.
 - **`device`**: Entfernt gekoppelter Desktop-, Mobile- oder CLI-Client mit einem abgegrenzten `DeviceGrant` (Workspace-Allowlist + explizite Fähigkeits-Flags).
 - **`agent`**: Sitzungsgebundenes `Ramulus-Agent`-Token, dessen aktuelle Rechte unmittelbar aus dem Agent-Datensatz abgeleitet werden (`permissionMode`, `allowedPeerHostIds` und optionales `scopeFence`).
-- **`pet_turn`**: Eigener Ausführungsakteur mit geringer Vertrauensstufe für Pet und Isolation nicht vertrauenswürdiger Inhalte.
+- **`companion_turn`**: Eigener Ausführungsakteur mit geringer Vertrauensstufe für Companion und Isolation nicht vertrauenswürdiger Inhalte.
 
 Skills liefern Anleitung und **verleihen keinerlei Berechtigungen**. Unabhängig davon, wozu ein LLM die CLI auffordert, setzt der Host harte Sicherheitsgrenzen durch:
 

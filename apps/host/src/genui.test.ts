@@ -43,7 +43,7 @@ function setupHost() {
   return { dir, host, app, agentApp, opHeaders };
 }
 
-describe("ramulus-genui Host storage, routes, auth boundaries, Fork lineage, Pet & FTS5", () => {
+describe("ramulus-genui Host storage, routes, auth boundaries, Fork lineage, Companion & FTS5", () => {
   it("publishes Agent GenUI with idempotent opId, 409 conflict, ETag/304, Fork ancestry read, and strict cross-agent denial", async () => {
     const { dir, host, app, agentApp, opHeaders } = setupHost();
     await host.executors.refresh();
@@ -236,50 +236,50 @@ describe("ramulus-genui Host storage, routes, auth boundaries, Fork lineage, Pet
     expect(ftsTagBody.hits.some((h) => h.session.agentId === agent1Id)).toBe(false);
   });
 
-  it("supports Pet main turn GenUI publishing while blocking Pet delegate tokens and unauthorized DeviceGrants", async () => {
+  it("supports Companion main turn GenUI publishing while blocking Companion delegate tokens and unauthorized DeviceGrants", async () => {
     const { host, app, agentApp, opHeaders } = setupHost();
-    const petsRes = await app.request("/api/pets", { headers: opHeaders });
-    const pets = (await petsRes.json()) as Array<{ petId: string }>;
-    let petId = pets[0]?.petId;
-    if (!petId) {
+    const companionsRes = await app.request("/api/companions", { headers: opHeaders });
+    const companions = (await companionsRes.json()) as Array<{ companionId: string }>;
+    let companionId = companions[0]?.companionId;
+    if (!companionId) {
       const created = await executeCommand(host, {
-        commandId: "cmd-pet-create",
-        type: "pet.create",
+        commandId: "cmd-companion-create",
+        type: "companion.create",
         name: "Mochi",
       });
-      petId = (created.result as { petId: string }).petId;
+      companionId = (created.result as { companionId: string }).companionId;
     }
 
-    const petObj = host.pet.getPet(petId);
-    expect(petObj).not.toBeNull();
-    if (petObj) {
-      const syncRes = host.pet.sync.syncWorkspace(petObj, host.pet.getDefaults());
+    const companionObj = host.companion.getCompanion(companionId);
+    expect(companionObj).not.toBeNull();
+    if (companionObj) {
+      const syncRes = host.companion.sync.syncWorkspace(companionObj, host.companion.getDefaults());
       expect(syncRes.skillRoots.length).toBeGreaterThan(0);
       const genuiSkillSynced = syncRes.skillRoots.some((root) =>
-        existsSync(join(petObj.workspacePath, root, "ramulus-genui", "SKILL.md")),
+        existsSync(join(companionObj.workspacePath, root, "ramulus-genui", "SKILL.md")),
       );
       expect(genuiSkillSynced).toBe(true);
-      const petAgentsMd = readFileSync(join(petObj.workspacePath, "AGENTS.md"), "utf8");
-      expect(petAgentsMd).toContain("ramulus-genui");
-      expect(petAgentsMd).toContain("fenced `genui` HTML block");
+      const companionAgentsMd = readFileSync(join(companionObj.workspacePath, "AGENTS.md"), "utf8");
+      expect(companionAgentsMd).toContain("ramulus-genui");
+      expect(companionAgentsMd).toContain("fenced `genui` HTML block");
     }
 
-    const mainToken = host.agentAccess.issuePetToken({
-      petId,
+    const mainToken = host.agentAccess.issueCompanionToken({
+      companionId,
       turnId: "pt-main-1",
       role: "main",
       workspaceGrants: [],
     });
-    const delegateToken = host.agentAccess.issuePetToken({
-      petId,
+    const delegateToken = host.agentAccess.issueCompanionToken({
+      companionId,
       turnId: "pt-del-1",
       role: "delegate",
       delegationId: "del-1",
       workspaceGrants: [],
     });
 
-    // Main Pet turn publishes GenUI
-    const pubPet = await agentApp.request(`/api/pets/${petId}/genui`, {
+    // Main Companion turn publishes GenUI
+    const pubCompanion = await agentApp.request(`/api/companions/${companionId}/genui`, {
       method: "POST",
       headers: {
         authorization: `Ramulus-Agent ${mainToken.token}`,
@@ -292,17 +292,17 @@ describe("ramulus-genui Host storage, routes, auth boundaries, Fork lineage, Pet
         html: '<div class="rm-card"><strong>Daily Digest</strong></div>',
       }),
     });
-    expect(pubPet.status).toBe(201);
-    const petMeta = (await pubPet.json()) as { id: string; ownerKind: string; ownerId: string };
-    expect(petMeta.ownerKind).toBe("pet");
-    expect(petMeta.ownerId).toBe(petId);
+    expect(pubCompanion.status).toBe(201);
+    const companionMeta = (await pubCompanion.json()) as { id: string; ownerKind: string; ownerId: string };
+    expect(companionMeta.ownerKind).toBe("companion");
+    expect(companionMeta.ownerId).toBe(companionId);
 
-    // Operator can read Pet GenUI
-    const opRead = await app.request(`/api/genui/${petMeta.id}`, { headers: opHeaders });
+    // Operator can read Companion GenUI
+    const opRead = await app.request(`/api/genui/${companionMeta.id}`, { headers: opHeaders });
     expect(opRead.status).toBe(200);
 
-    // Delegate token is denied from publishing Pet GenUI
-    const delPub = await agentApp.request(`/api/pets/${petId}/genui`, {
+    // Delegate token is denied from publishing Companion GenUI
+    const delPub = await agentApp.request(`/api/companions/${companionId}/genui`, {
       method: "POST",
       headers: {
         authorization: `Ramulus-Agent ${delegateToken.token}`,
@@ -314,36 +314,36 @@ describe("ramulus-genui Host storage, routes, auth boundaries, Fork lineage, Pet
 
     // Orphan GC removes unreferenced expired blob files while keeping referenced files
     const orphanMeta = host.genui.publish({
-      ownerKind: "pet",
-      ownerId: petId,
+      ownerKind: "companion",
+      ownerId: companionId,
       workspaceId: null,
       title: "Temp",
       html: "<div>ephemeral-unique-blob-gc</div>",
     });
-    // Deleting a secondary Pet via pet.delete atomically cascades its genui_surfaces rows
-    const secPet = await executeCommand(host, {
-      commandId: "cmd-sec-pet",
-      type: "pet.create",
+    // Deleting a secondary Companion via companion.delete atomically cascades its genui_surfaces rows
+    const secCompanion = await executeCommand(host, {
+      commandId: "cmd-sec-companion",
+      type: "companion.create",
       name: "Biscuit",
     });
-    const secPetId = secPet.result!.petId!;
+    const secCompanionId = secCompanion.result!.companionId!;
     const secMeta = host.genui.publish({
-      ownerKind: "pet",
-      ownerId: secPetId,
+      ownerKind: "companion",
+      ownerId: secCompanionId,
       workspaceId: null,
-      title: "Secondary Pet Surface",
-      html: "<div>cascade-delete-pet-genui-blob</div>",
+      title: "Secondary Companion Surface",
+      html: "<div>cascade-delete-companion-genui-blob</div>",
     });
     expect(host.genui.getMeta(secMeta.id)).not.toBeNull();
     await executeCommand(host, {
-      commandId: "cmd-del-sec-pet",
-      type: "pet.delete",
-      petId: secPetId,
+      commandId: "cmd-del-sec-companion",
+      type: "companion.delete",
+      companionId: secCompanionId,
       deleteFiles: false,
     });
     expect(host.genui.getMeta(secMeta.id)).toBeNull();
 
-    host.genui.deleteByOwner("pet", petId);
+    host.genui.deleteByOwner("companion", companionId);
     const blobPath = join(host.config.dataDir, "genui", orphanMeta.sha256.slice(0, 2), `${orphanMeta.sha256}.html`);
     const oldTime = new Date(Date.now() - 48 * 60 * 60 * 1000);
     utimesSync(blobPath, oldTime, oldTime);
@@ -536,7 +536,7 @@ describe("ramulus-genui Host storage, routes, auth boundaries, Fork lineage, Pet
     expect(ftsCssMiss.hits.some((h) => h.session.agentId === agentId)).toBe(false);
   });
 
-  it("archives Pet-relative & raw local media paths while returning actionable warnings for relative/file:// paths and unarchived assets", async () => {
+  it("archives Companion-relative & raw local media paths while returning actionable warnings for relative/file:// paths and unarchived assets", async () => {
     const { dir, host, app, agentApp, opHeaders } = setupHost();
     await host.executors.refresh();
     const wsPath = join(dir, "repo-paths");
@@ -596,40 +596,40 @@ describe("ramulus-genui Host storage, routes, auth boundaries, Fork lineage, Pet
     expect(rawDoc.html).not.toContain(`src="${absShot}"`);
     expect(rawDoc.html).toContain('data-rm-img="genui-asset:');
 
-    // 2. Pet publish archives files inside <petDir> while blocking ../ traversal with warnings
-    const petCreate = await executeCommand(host, {
-      commandId: "cmd-pet-paths",
-      type: "pet.create",
+    // 2. Companion publish archives files inside <companionDir> while blocking ../ traversal with warnings
+    const companionCreate = await executeCommand(host, {
+      commandId: "cmd-companion-paths",
+      type: "companion.create",
       name: "Pebble",
     });
-    const petId = petCreate.result!.petId!;
-    const petObj = host.pet.getPet(petId)!;
-    mkdirSync(join(petObj.workspacePath, "outputs"), { recursive: true });
-    const petRelShot = join(petObj.workspacePath, "outputs", "pet-chart.png");
-    writeFileSync(petRelShot, pngBytes);
-    const petToken = host.agentAccess.issuePetToken({
-      petId,
+    const companionId = companionCreate.result!.companionId!;
+    const companionObj = host.companion.getCompanion(companionId)!;
+    mkdirSync(join(companionObj.workspacePath, "outputs"), { recursive: true });
+    const companionRelShot = join(companionObj.workspacePath, "outputs", "companion-chart.png");
+    writeFileSync(companionRelShot, pngBytes);
+    const companionToken = host.agentAccess.issueCompanionToken({
+      companionId,
       turnId: "pt-paths-1",
       role: "main",
       workspaceGrants: [],
     });
-    const petPub = await agentApp.request(`/api/pets/${petId}/genui`, {
+    const companionPub = await agentApp.request(`/api/companions/${companionId}/genui`, {
       method: "POST",
       headers: {
-        authorization: `Ramulus-Agent ${petToken.token}`,
+        authorization: `Ramulus-Agent ${companionToken.token}`,
         "content-type": "application/json",
       },
       body: JSON.stringify({
-        title: "Pet Visual",
-        html: '<div class="rm-card"><img data-rm-img="outputs/pet-chart.png" /><img data-rm-img="../escape.png" /></div>',
+        title: "Companion Visual",
+        html: '<div class="rm-card"><img data-rm-img="outputs/companion-chart.png" /><img data-rm-img="../escape.png" /></div>',
       }),
     });
-    expect(petPub.status).toBe(201);
-    const petMeta = (await petPub.json()) as { id: string; bundledAssets?: number; warnings?: string[] };
-    expect(petMeta.bundledAssets).toBe(1);
-    expect(petMeta.warnings?.some((w) => w.includes("[unarchived_local_asset]") && w.includes("../escape.png"))).toBe(
-      true,
-    );
-    expect(petMeta.warnings?.some((w) => w.includes("[relative_media_path]"))).toBe(true);
+    expect(companionPub.status).toBe(201);
+    const companionMeta = (await companionPub.json()) as { id: string; bundledAssets?: number; warnings?: string[] };
+    expect(companionMeta.bundledAssets).toBe(1);
+    expect(
+      companionMeta.warnings?.some((w) => w.includes("[unarchived_local_asset]") && w.includes("../escape.png")),
+    ).toBe(true);
+    expect(companionMeta.warnings?.some((w) => w.includes("[relative_media_path]"))).toBe(true);
   });
 });

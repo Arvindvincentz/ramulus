@@ -11,8 +11,8 @@ const ALL_SCENES: readonly EmptyScene[] = [
   "files",
   "search",
   "conversation",
-  "pet-companion",
-  "pet-matters",
+  "companion",
+  "companion-matters",
   "plans",
   "spec",
   "spec-files",
@@ -38,8 +38,8 @@ describe("<EmptyState />", () => {
       );
       expect(container.querySelector(`.es[data-scene="${scene}"]`), `missing scene ${scene}`).toBeTruthy();
       expect(container.querySelector("svg"), `missing svg art for ${scene}`).toBeTruthy();
-      if (scene === "pet-companion") {
-        expect(container.querySelector(".es-pet-img")).toBeTruthy();
+      if (scene === "companion") {
+        expect(container.querySelector(".es-companion-img")).toBeTruthy();
       }
       expect(screen.getByText(`Title for ${scene}`)).toBeTruthy();
       expect(screen.getByText(`Body for ${scene}`)).toBeTruthy();

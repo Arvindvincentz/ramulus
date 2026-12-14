@@ -624,7 +624,7 @@ export function PlanEditor({
     initial?.target.kind === "new" ? initial.target.permissionMode : null,
   );
   const [instructions, setInstructions] = useState(
-    initial?.target && initial.target.kind !== "pet_trigger" ? initial.target.text : "",
+    initial?.target && initial.target.kind !== "companion_trigger" ? initial.target.text : "",
   );
   const [kind, setKind] = useState<ScheduleCadence["kind"]>(initial?.cadence.kind ?? "daily");
   const [time, setTime] = useState(

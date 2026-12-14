@@ -1,4 +1,4 @@
-// Lightweight image clipboard helper shared by InlineImage, ImageLightboxModal, ImageStage, MediaPreview, and PetStream.
+// Lightweight image clipboard helper shared by InlineImage, ImageLightboxModal, ImageStage, MediaPreview, and CompanionStream.
 // Transcodes non-PNG images to PNG via Canvas and preserves user-gesture activation when copying async blobs,
 // with Desktop native Electron clipboard fallback when Web Async Clipboard API is unavailable.
 import type { WorkbenchPlatform } from "../../platform.ts";

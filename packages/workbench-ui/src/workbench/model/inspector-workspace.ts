@@ -12,7 +12,7 @@ export function resolveDefaultCreateWorkspace(
   projects: readonly Project[],
   preferredWsId: string | null,
 ): Workspace | undefined {
-  const active = workspaces.filter((w) => !w.archived && w.role !== "pet");
+  const active = workspaces.filter((w) => !w.archived && w.role !== "companion");
   if (!active.length) return undefined;
   if (preferredWsId) {
     const exact = active.find((w) => w.id === preferredWsId);

@@ -24,7 +24,7 @@ Host（本機或遠端機器）
 | 實體 | 歸屬與生命週期 | 代表意義 |
 | --- | --- | --- |
 | **Host** | 單一機器（預設位於 `~/.ramulus`） | 具權威性的本機服務（`@ramulus/host`），統管 SQLite 狀態庫（`host.db`）、`SecretVault`、Agent 行程、終端機、Plans 排程器、Browser 與 Computer 驅動程式。每項資源皆帶有來源限定識別 `(hostId, dataEpoch, id)`。 |
-| **Project** | 邏輯容器 | 將相關聯的 Workspace 分組管理——例如同一儲存庫的主檢出目錄與其使用中的多個 Worktree，或多個微服務。內建的個人 Project 會收納你的 Home 工作區與 Pet 專屬工作區。 |
+| **Project** | 邏輯容器 | 將相關聯的 Workspace 分組管理——例如同一儲存庫的主檢出目錄與其使用中的多個 Worktree，或多個微服務。內建的個人 Project 會收納你的 Home 工作區與 Companion 專屬工作區。 |
 | **Workspace** | 嚴格綁定至單一 Host 與目錄 | 磁碟上的真實目錄（一般資料夾、Git 儲存庫或疊層 Git Worktree）。同一目錄只會註冊一次，重複開啟會直接跳轉至既有 Workspace。你可以將 Workspace 在不同 Project 之間移動，檔案與 Agent 歷史紀錄皆完整保留。 |
 | **Agent** | 終身綁定於單一 Workspace | 由外部 Agent 轉接器（`codex`、`claude`、`opencode`、`agy` 等）驅動的持續對話。新建的 Agent 草稿在送出首則訊息前僅存於本機。 |
 | **Run 與 Plan** | 歸屬於 Workspace 所屬 Host | 記錄互動對話回合與排程自動化的持久執行紀錄。即使關閉桌面版或行動版介面，Plans 仍會依排程持續觸發。 |

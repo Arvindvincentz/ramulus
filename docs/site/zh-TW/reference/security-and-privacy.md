@@ -26,7 +26,7 @@ order: 2
 - **`browser`**：已配對的 Web/H5 工作階段，進行特權變更時須經額外階梯式權限提升驗證。
 - **`device`**：持有受範圍限制 `DeviceGrant`（工作區白名單 + 明確能力旗標）的遠端已配對桌面版、行動版或 CLI 裝置。
 - **`agent`**：工作階段綁定的 `Ramulus-Agent` 權杖，其即時權限直接衍生自 Agent 紀錄（`permissionMode`、`allowedPeerHostIds` 與選用 `scopeFence`）。
-- **`pet_turn`**：專屬低信任 Pet 執行主體，強制實行不可信內容隔離。
+- **`companion_turn`**：專屬低信任 Companion 執行主體，強制實行不可信內容隔離。
 
 Skill 僅提供指引，**授予零權限**。無論 LLM 要求 CLI 執行什麼動作，Host 都會堅守硬性安全紅線：
 

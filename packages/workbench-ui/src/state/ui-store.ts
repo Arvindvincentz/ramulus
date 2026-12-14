@@ -5,6 +5,7 @@ import {
   type AutoResumeSettings,
   BuiltinSkillsPolicy,
   type CommandOf,
+  type CompanionRef,
   type ComputerTouchMode,
   DEFAULT_AUTO_RESUME_SETTINGS,
   DEFAULT_QUIET_HOURS_SCHEDULE,
@@ -13,7 +14,6 @@ import {
   type Mention,
   normalizeBuiltinSkillsPolicy,
   type PermissionMode,
-  type PetRef,
   parseQuietMinutes,
   type QuietHoursSchedule,
   sanitizeAutoResumeSettings,
@@ -81,7 +81,7 @@ export * from "./typography.ts";
 
 export const DESTS = ["workbench", "computer", "history", "plans", "spec", "library"] as const;
 export type RailDest = (typeof DESTS)[number];
-export type DestId = RailDest | "pet";
+export type DestId = RailDest | "companion";
 export const PALETTES = ["ramulus", "paper", "rose", "iris", "slate", "neutral"] as const;
 export type Palette = (typeof PALETTES)[number];
 export function isPalette(v: unknown): v is Palette {
@@ -102,9 +102,9 @@ export function isCornerFit(v: unknown): v is CornerFit {
 }
 export type StatusFilter = "all" | "needs" | "progress" | "done";
 type SidebarGroupMode = "project" | "host";
-export type PetViewId = "talk" | "matters" | "triggers" | "workspace" | "market" | "settings";
-export type PlansSourceFilter = "all" | "workbench" | "pet";
-const PET_VIEW_IDS: readonly PetViewId[] = ["talk", "matters", "triggers", "workspace", "market", "settings"];
+export type CompanionViewId = "talk" | "matters" | "triggers" | "workspace" | "settings";
+export type PlansSourceFilter = "all" | "workbench" | "companion";
+const COMPANION_VIEW_IDS: readonly CompanionViewId[] = ["talk", "matters", "triggers", "workspace", "settings"];
 export const AGENT_SORTS = ["created", "recent", "attention", "name", "manual"] as const;
 export type AgentSort = (typeof AGENT_SORTS)[number];
 export const DEFAULT_AGENT_SORT: AgentSort = "created";
@@ -159,8 +159,8 @@ const RAIL_FOCUSED_DESTS: readonly RailDest[] = ["workbench", "history", "plans"
 export interface RailPrefs {
   /** Whether the vertical destination rail is shown on desktop & tablet (`false` switches to header navigation). */
   visible: boolean;
-  /** Whether the Companion Pet entry is shown at the top of the navigation rail. */
-  showPet: boolean;
+  /** Whether the Companion entry is shown at the top of the navigation rail. */
+  showCompanion: boolean;
   /** Whether the onboarding walkthrough trigger button is shown in the rail footer. */
   showGuide: boolean;
   /** Rail destinations hidden from the vertical navigation rail (`workbench` is always pinned visible). */
@@ -209,7 +209,7 @@ export interface NotificationPrefs {
   onAttention: boolean;
   onCompleted: boolean;
   onFailed: boolean;
-  onPet: boolean;
+  onCompanion: boolean;
   onPlanFailed: boolean;
   onHostAlert: boolean;
   sound: boolean;
@@ -220,7 +220,7 @@ export interface NotificationPrefs {
 }
 
 export function defaultRailPrefs(): RailPrefs {
-  return { visible: false, showPet: true, showGuide: true, hidden: [], order: [...DESTS] };
+  return { visible: false, showCompanion: true, showGuide: true, hidden: [], order: [...DESTS] };
 }
 
 export function applyRailPreset(preset: RailPresetId, current: RailPrefs = defaultRailPrefs()): RailPrefs {
@@ -232,7 +232,7 @@ export function applyRailPreset(preset: RailPresetId, current: RailPrefs = defau
     return {
       ...current,
       visible: true,
-      showPet: true,
+      showCompanion: true,
       showGuide: true,
       hidden: DESTS.filter((d) => !focusedSet.has(d)),
     };
@@ -240,7 +240,7 @@ export function applyRailPreset(preset: RailPresetId, current: RailPrefs = defau
   return {
     ...current,
     visible: true,
-    showPet: true,
+    showCompanion: true,
     showGuide: true,
     hidden: [],
   };
@@ -248,8 +248,8 @@ export function applyRailPreset(preset: RailPresetId, current: RailPrefs = defau
 
 export function detectRailPreset(rail: RailPrefs): RailPresetId | "custom" {
   if (!rail.visible) return "none";
-  if (rail.showPet && rail.showGuide && rail.hidden.length === 0) return "full";
-  if (rail.showPet && rail.showGuide) {
+  if (rail.showCompanion && rail.showGuide && rail.hidden.length === 0) return "full";
+  if (rail.showCompanion && rail.showGuide) {
     const visible = visibleRailDests(rail);
     if (visible.length === RAIL_FOCUSED_DESTS.length && RAIL_FOCUSED_DESTS.every((d) => visible.includes(d))) {
       return "focused";
@@ -261,7 +261,7 @@ export function detectRailPreset(rail: RailPrefs): RailPresetId | "custom" {
 export function isRailCustomized(rail: RailPrefs): boolean {
   return (
     rail.visible ||
-    !rail.showPet ||
+    !rail.showCompanion ||
     !rail.showGuide ||
     rail.hidden.length > 0 ||
     rail.order.some((d, i) => d !== DESTS[i])
@@ -274,9 +274,9 @@ export function visibleRailDests(rail: RailPrefs, activeDest?: DestId): RailDest
   return rail.order.filter((id) => id === "workbench" || id === activeDest || !hiddenSet.has(id));
 }
 
-/** Total visible primary navigation entries inside the rail (Pet + visible destinations). */
+/** Total visible primary navigation entries inside the rail (Companion + visible destinations). */
 export function countVisibleRailEntries(rail: RailPrefs): number {
-  return visibleRailDests(rail).length + (rail.showPet ? 1 : 0);
+  return visibleRailDests(rail).length + (rail.showCompanion ? 1 : 0);
 }
 
 export function defaultSidebarOrderPrefs(): SidebarOrderPrefs {
@@ -314,7 +314,7 @@ export function defaultNotificationPrefs(): NotificationPrefs {
     onAttention: true,
     onCompleted: true,
     onFailed: true,
-    onPet: true,
+    onCompanion: true,
     onPlanFailed: true,
     onHostAlert: true,
     sound: false,
@@ -353,7 +353,7 @@ export function sanitizeRailPrefs(raw: unknown): RailPrefs {
   }
   return {
     visible: typeof rec.visible === "boolean" ? rec.visible : base.visible,
-    showPet: typeof rec.showPet === "boolean" ? rec.showPet : base.showPet,
+    showCompanion: typeof rec.showCompanion === "boolean" ? rec.showCompanion : base.showCompanion,
     showGuide: typeof rec.showGuide === "boolean" ? rec.showGuide : base.showGuide,
     hidden: [...hiddenSet],
     order,
@@ -486,7 +486,7 @@ export function sanitizeNotificationPrefs(raw: unknown): NotificationPrefs {
     onAttention: typeof rec.onAttention === "boolean" ? rec.onAttention : base.onAttention,
     onCompleted: typeof rec.onCompleted === "boolean" ? rec.onCompleted : base.onCompleted,
     onFailed: typeof rec.onFailed === "boolean" ? rec.onFailed : base.onFailed,
-    onPet: typeof rec.onPet === "boolean" ? rec.onPet : base.onPet,
+    onCompanion: typeof rec.onCompanion === "boolean" ? rec.onCompanion : base.onCompanion,
     onPlanFailed: typeof rec.onPlanFailed === "boolean" ? rec.onPlanFailed : base.onPlanFailed,
     onHostAlert: typeof rec.onHostAlert === "boolean" ? rec.onHostAlert : base.onHostAlert,
     sound: typeof rec.sound === "boolean" ? rec.sound : base.sound,
@@ -930,13 +930,13 @@ interface WorkspaceRegistration {
   sending: boolean;
 }
 
-export type MobileTabId = "workbench" | "pet" | "create" | "computer" | "more";
+export type MobileTabId = "workbench" | "companion" | "create" | "computer" | "more";
 type MobileViewMode = "hub" | "detail";
 
 export function mobileTabForDest(dest: DestId): MobileTabId {
   if (dest === "workbench") return "workbench";
   if (dest === "computer") return "computer";
-  if (dest === "pet") return "pet";
+  if (dest === "companion") return "companion";
   return "more";
 }
 
@@ -978,13 +978,13 @@ export interface UiState {
   browserData: BrowserData;
   /** Local per-device Computer V2 gesture & dock preferences. */
   computerPrefs: ComputerLocalPrefs;
-  /** Pet v2.0 destination navigation state. */
-  petView: PetViewId;
-  selectedPetRef: PetRef | null;
-  /** Session-only: turn whose detail page is open in the Pet right sidebar. */
-  petPeekRunId: string | null;
-  petActiveMatterSlug: string | null;
-  /** Plans destination source filter (`all` | `workbench` | `pet`). */
+  /** Companion v2.0 destination navigation state. */
+  companionView: CompanionViewId;
+  selectedCompanionRef: CompanionRef | null;
+  /** Session-only: turn whose detail page is open in the Companion right sidebar. */
+  companionPeekRunId: string | null;
+  companionActiveMatterSlug: string | null;
+  /** Plans destination source filter (`all` | `workbench` | `companion`). */
   plansSourceFilter: PlansSourceFilter;
   /** Persisted: whether the user has finished or skipped the first-run onboarding walkthrough. */
   onboarded: boolean;
@@ -1436,7 +1436,7 @@ export function extractSyncedPrefs(
   if (prefs.typography.terminalFont !== "custom") portableTypography.terminalFont = prefs.typography.terminalFont;
 
   const portableRail = {
-    showPet: prefs.rail.showPet,
+    showCompanion: prefs.rail.showCompanion,
     hidden: prefs.rail.hidden,
     order: prefs.rail.order,
   };
@@ -1533,13 +1533,13 @@ export function applySyncedPrefs(local: Prefs, doc: UserPreferencesDocument, sco
       }
     : local.typography;
 
-  // Rail: sync item curation (showPet/hidden/order), never device-local rail.visible or showGuide.
+  // Rail: sync item curation (showCompanion/hidden/order), never device-local rail.visible or showGuide.
   const rawRail =
     raw.rail && typeof raw.rail === "object" && !Array.isArray(raw.rail) ? (raw.rail as Record<string, unknown>) : null;
   const mergedRail: RailPrefs = rawRail
     ? {
         ...local.rail,
-        showPet: rawRail.showPet !== undefined ? incoming.rail.showPet : local.rail.showPet,
+        showCompanion: rawRail.showCompanion !== undefined ? incoming.rail.showCompanion : local.rail.showCompanion,
         hidden: rawRail.hidden !== undefined ? incoming.rail.hidden : local.rail.hidden,
         order: rawRail.order !== undefined ? incoming.rail.order : local.rail.order,
       }
@@ -1738,7 +1738,7 @@ type ExcludedUiKeys =
   | "draftTokens"
   | "draftMaterials"
   | "newDraftStash"
-  | "petPeekRunId"
+  | "companionPeekRunId"
   | "nav"
   | "sheet"
   | "rightSheet"
@@ -1787,9 +1787,9 @@ const PERSISTED_KEY_MAP: Record<PersistedKey, true> = {
   browsers: true,
   browserData: true,
   computerPrefs: true,
-  petView: true,
-  selectedPetRef: true,
-  petActiveMatterSlug: true,
+  companionView: true,
+  selectedCompanionRef: true,
+  companionActiveMatterSlug: true,
   plansSourceFilter: true,
   onboarded: true,
   seenHints: true,
@@ -1947,7 +1947,7 @@ function mergePersistedUiState(persisted: Partial<UiState> | null, current: UiSt
           !entry.key.startsWith("wiki:"),
       )
     : current.closed;
-  const dest = p.dest && (p.dest === "pet" || DESTS.some((id) => id === p.dest)) ? p.dest : current.dest;
+  const dest = p.dest && (p.dest === "companion" || DESTS.some((id) => id === p.dest)) ? p.dest : current.dest;
   return {
     ...current,
     ...p,
@@ -1983,27 +1983,27 @@ function mergePersistedUiState(persisted: Partial<UiState> | null, current: UiSt
     draftMaterials: current.draftMaterials,
     newDraftStash: current.newDraftStash,
     nav: current.nav,
-    petView:
-      typeof p.petView === "string" && (PET_VIEW_IDS as readonly string[]).includes(p.petView)
-        ? (p.petView as PetViewId)
-        : current.petView,
-    selectedPetRef:
-      p.selectedPetRef &&
-      typeof p.selectedPetRef === "object" &&
-      !Array.isArray(p.selectedPetRef) &&
-      typeof (p.selectedPetRef as PetRef).hostId === "string" &&
-      typeof (p.selectedPetRef as PetRef).dataEpoch === "string" &&
-      typeof (p.selectedPetRef as PetRef).petId === "string"
+    companionView:
+      typeof p.companionView === "string" && (COMPANION_VIEW_IDS as readonly string[]).includes(p.companionView)
+        ? (p.companionView as CompanionViewId)
+        : current.companionView,
+    selectedCompanionRef:
+      p.selectedCompanionRef &&
+      typeof p.selectedCompanionRef === "object" &&
+      !Array.isArray(p.selectedCompanionRef) &&
+      typeof (p.selectedCompanionRef as CompanionRef).hostId === "string" &&
+      typeof (p.selectedCompanionRef as CompanionRef).dataEpoch === "string" &&
+      typeof (p.selectedCompanionRef as CompanionRef).companionId === "string"
         ? {
-            hostId: (p.selectedPetRef as PetRef).hostId,
-            dataEpoch: (p.selectedPetRef as PetRef).dataEpoch,
-            petId: (p.selectedPetRef as PetRef).petId,
+            hostId: (p.selectedCompanionRef as CompanionRef).hostId,
+            dataEpoch: (p.selectedCompanionRef as CompanionRef).dataEpoch,
+            companionId: (p.selectedCompanionRef as CompanionRef).companionId,
           }
         : null,
-    petPeekRunId: null,
-    petActiveMatterSlug: typeof p.petActiveMatterSlug === "string" ? p.petActiveMatterSlug : null,
+    companionPeekRunId: null,
+    companionActiveMatterSlug: typeof p.companionActiveMatterSlug === "string" ? p.companionActiveMatterSlug : null,
     plansSourceFilter:
-      p.plansSourceFilter === "workbench" || p.plansSourceFilter === "pet" || p.plansSourceFilter === "all"
+      p.plansSourceFilter === "workbench" || p.plansSourceFilter === "companion" || p.plansSourceFilter === "all"
         ? p.plansSourceFilter
         : current.plansSourceFilter,
     onboarded: typeof p.onboarded === "boolean" ? p.onboarded : false,
@@ -2101,10 +2101,10 @@ export function createUiStore(
     browsers: {},
     browserData: defaultBrowserData(),
     computerPrefs: defaultComputerLocalPrefs(),
-    petView: "talk",
-    selectedPetRef: null,
-    petPeekRunId: null,
-    petActiveMatterSlug: null,
+    companionView: "talk",
+    selectedCompanionRef: null,
+    companionPeekRunId: null,
+    companionActiveMatterSlug: null,
     plansSourceFilter: "all",
     onboarded: false,
     seenHints: {},

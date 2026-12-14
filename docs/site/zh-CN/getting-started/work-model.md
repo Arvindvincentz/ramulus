@@ -24,7 +24,7 @@ Host（本地或远程机器）
 | 实体 | 归属与生命周期 | 含义 |
 | --- | --- | --- |
 | **Host** | 一台机器（默认 `~/.ramulus`） | 权威本地服务（`@ramulus/host`），统一拥有 SQLite 状态库（`host.db`）、`SecretVault`、Agent 进程、终端、Plans 调度器、Browser 与 Computer 驱动。多 Host 环境下所有资源均带来源限定标识 `(hostId, dataEpoch, id)`。 |
-| **Project** | 逻辑项目容器 | 用来归类相关工作区（如同一仓库的主目录与多个 Worktree，或同项目的多个服务）。内置个人项目包含你的 Home 空间与 Pet 专属工作区。 |
+| **Project** | 逻辑项目容器 | 用来归类相关工作区（如同一仓库的主目录与多个 Worktree，或同项目的多个服务）。内置个人项目包含你的 Home 空间与 Companion 专属工作区。 |
 | **Workspace** | 严格归属一台 Host 与一个目录 | 磁盘上的真实目录（普通文件夹、Git 仓库或叠层 Worktree）。同一路径只注册一次，重复打开会跳转到已有工作区；工作区可在 Project 间自由移动且保留全部文件与对话历史。 |
 | **Agent** | 终身归属一个 Workspace | 由某个外部执行器（`codex`、`claude`、`opencode`、`agy` 等）驱动的持续对话。尚未发送首条消息的草稿仅保留在本地，不污染 Host。 |
 | **Run 与 Plan** | 由工作区所属 Host 托管 | 记录交互对话与定时任务的准入和结果。即使关闭桌面端或手机端，Host 仍会按 IANA 时区计划持续触发 Plans。 |

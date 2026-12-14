@@ -1,13 +1,13 @@
 import {
   type Agent,
-  createDefaultHostPetDefaults,
-  createDefaultPetInstanceConfig,
+  createDefaultCompanionInstanceConfig,
+  createDefaultHostCompanionDefaults,
   type HostEvent,
   type Item,
   type Snapshot,
   type StreamDelta,
   type Turn,
-  toPetSummary,
+  toCompanionSummary,
 } from "@ramulus/core";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createHostClient } from "./host-client.ts";
@@ -64,9 +64,9 @@ const base: HostState = {
   library: [],
   schedules: [],
   runs: [],
-  petDefaults: null,
-  pets: [],
-  primaryPetId: null,
+  companionDefaults: null,
+  companions: [],
+  primaryCompanionId: null,
   conversations: { a1: { status: "ready", turns: [turn], items: [msg], error: null } },
   changesByWorkspace: {},
 };
@@ -840,9 +840,9 @@ describe("store", () => {
       library: [],
       schedules: [],
       runs: [],
-      petDefaults: null,
-      pets: [],
-      primaryPetId: null,
+      companionDefaults: null,
+      companions: [],
+      primaryCompanionId: null,
       vaultCredentials: [],
       agentProfiles: [],
       executorBindings: [],
@@ -2423,50 +2423,50 @@ describe("store", () => {
     unwatch();
   });
 
-  it("projects Pet v2.0 defaults, primary transfer, and removal events", () => {
-    const defaults = createDefaultHostPetDefaults("local", 10);
-    const p1 = toPetSummary(
-      createDefaultPetInstanceConfig({
-        petId: "pet-1",
+  it("projects Companion v2.0 defaults, primary transfer, and removal events", () => {
+    const defaults = createDefaultHostCompanionDefaults("local", 10);
+    const p1 = toCompanionSummary(
+      createDefaultCompanionInstanceConfig({
+        companionId: "companion-1",
         hostId: "local",
         dataEpoch: "ep1",
-        workspacePath: "/tmp/pets/ramulus",
+        workspacePath: "/tmp/companions/ramulus",
         slug: "ramulus",
         isPrimary: true,
         now: 10,
       }),
     );
-    const p2 = toPetSummary(
-      createDefaultPetInstanceConfig({
-        petId: "pet-2",
+    const p2 = toCompanionSummary(
+      createDefaultCompanionInstanceConfig({
+        companionId: "companion-2",
         hostId: "local",
         dataEpoch: "ep1",
-        workspacePath: "/tmp/pets/fox",
+        workspacePath: "/tmp/companions/fox",
         slug: "fox",
         isPrimary: false,
         now: 11,
       }),
     );
 
-    let s = applyEvent(base, { seq: 1, type: "pet.defaults.updated", defaults });
-    expect(s.petDefaults?.hostId).toBe("local");
+    let s = applyEvent(base, { seq: 1, type: "companion.defaults.updated", defaults });
+    expect(s.companionDefaults?.hostId).toBe("local");
 
-    s = applyEvent(s, { seq: 2, type: "pet.upserted", pet: p1 });
-    s = applyEvent(s, { seq: 3, type: "pet.upserted", pet: p2 });
-    expect(s.pets).toHaveLength(2);
-    expect(s.primaryPetId).toBe("pet-1");
+    s = applyEvent(s, { seq: 2, type: "companion.upserted", companion: p1 });
+    s = applyEvent(s, { seq: 3, type: "companion.upserted", companion: p2 });
+    expect(s.companions).toHaveLength(2);
+    expect(s.primaryCompanionId).toBe("companion-1");
 
-    // Transferring primary status clears isPrimary on the prior primary pet.
-    s = applyEvent(s, { seq: 4, type: "pet.upserted", pet: { ...p2, isPrimary: true } });
-    expect(s.primaryPetId).toBe("pet-2");
-    expect(s.pets.find((p) => p.petId === "pet-1")?.isPrimary).toBe(false);
+    // Transferring primary status clears isPrimary on the prior primary companion.
+    s = applyEvent(s, { seq: 4, type: "companion.upserted", companion: { ...p2, isPrimary: true } });
+    expect(s.primaryCompanionId).toBe("companion-2");
+    expect(s.companions.find((p) => p.companionId === "companion-1")?.isPrimary).toBe(false);
 
-    s = applyEvent(s, { seq: 5, type: "pet.removed", petId: "pet-1" });
-    expect(s.pets.map((p) => p.petId)).toEqual(["pet-2"]);
+    s = applyEvent(s, { seq: 5, type: "companion.removed", companionId: "companion-1" });
+    expect(s.companions.map((p) => p.companionId)).toEqual(["companion-2"]);
 
-    // Incremental `pet.message` events update `latestMessage` while ignoring transient progress / system notices.
+    // Incremental `companion.message` events update `latestMessage` while ignoring transient progress / system notices.
     const msgBase = {
-      petId: "pet-2",
+      companionId: "companion-2",
       hostId: "local",
       turnId: "t1",
       mood: null,
@@ -2482,19 +2482,19 @@ describe("store", () => {
     };
     s = applyEvent(s, {
       seq: 6,
-      type: "pet.message.upserted",
+      type: "companion.message.upserted",
       message: {
         ...msgBase,
         messageId: "m1",
         seq: 1,
-        role: "pet",
+        role: "companion",
         intent: "answer",
         text: "## **Done** checking `src`",
         createdAt: 100,
       },
     });
-    expect(s.pets[0]?.latestMessage).toEqual({
-      role: "pet",
+    expect(s.companions[0]?.latestMessage).toEqual({
+      role: "companion",
       text: "Done checking src",
       attachment: null,
       createdAt: 100,
@@ -2502,25 +2502,25 @@ describe("store", () => {
 
     s = applyEvent(s, {
       seq: 7,
-      type: "pet.message.upserted",
+      type: "companion.message.upserted",
       message: {
         ...msgBase,
         messageId: "m2",
         seq: 2,
-        role: "pet",
+        role: "companion",
         intent: "progress",
         text: "Scanning...",
         createdAt: 120,
       },
     });
-    expect(s.pets[0]?.latestMessage?.text).toBe("Done checking src");
+    expect(s.companions[0]?.latestMessage?.text).toBe("Done checking src");
 
     s = applyEvent(s, {
       seq: 8,
-      type: "pet.message.upserted",
+      type: "companion.message.upserted",
       message: { ...msgBase, messageId: "m3", seq: 3, role: "user", intent: null, text: "Next task", createdAt: 150 },
     });
-    expect(s.pets[0]?.latestMessage).toEqual({
+    expect(s.companions[0]?.latestMessage).toEqual({
       role: "user",
       text: "Next task",
       attachment: null,

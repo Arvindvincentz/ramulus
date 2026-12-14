@@ -61,10 +61,10 @@ export interface DerivedCustomThemeTokens {
   tokenSkill: string;
   tokenAgent: string;
   surfaceUserMessage: string;
-  petUserThemeBg: string;
-  petUserThemeInk: string;
-  petUserThemeBorder: string;
-  petUserThemeAccent: string;
+  companionUserThemeBg: string;
+  companionUserThemeInk: string;
+  companionUserThemeBorder: string;
+  companionUserThemeAccent: string;
   compAgentAccent: string;
   statusRunning: string;
   statusAttention: string;
@@ -598,18 +598,18 @@ export function deriveCustomThemeTokens(
     (isAchromaticAccent
       ? mixHexOklab(text, surface, appearance === "dark" ? 0.07 : 0.055)
       : mixHexOklab(brandAccent, surface, appearance === "dark" ? 0.15 : 0.1));
-  const petUserThemeBg =
+  const companionUserThemeBg =
     ovUserMessage ??
     (isAchromaticAccent
       ? mixHexOklab(appearance === "dark" ? "#7b93b8" : "#6c82a3", surface, appearance === "dark" ? 0.14 : 0.12)
       : mixHexOklab(brandAccent, surface, appearance === "dark" ? 0.17 : 0.12));
-  const petUserThemeInk = isAchromaticAccent
+  const companionUserThemeInk = isAchromaticAccent
     ? text
     : mixHexOklab(brandAccent, text, appearance === "dark" ? 0.1 : 0.22);
-  const petUserThemeBorder = isAchromaticAccent
+  const companionUserThemeBorder = isAchromaticAccent
     ? border
     : mixHexOklab(brandAccent, surface, appearance === "dark" ? 0.3 : 0.22);
-  const petUserThemeAccent = isAchromaticAccent ? (appearance === "dark" ? "#a4b5cf" : "#425068") : brandAccent;
+  const companionUserThemeAccent = isAchromaticAccent ? (appearance === "dark" ? "#a4b5cf" : "#425068") : brandAccent;
 
   // Semantic mention/command/skill/agent tokens
   const tokenMention = isAchromaticAccent ? (appearance === "dark" ? "#7fb8ff" : "#1d62b3") : brandAccent;
@@ -645,10 +645,10 @@ export function deriveCustomThemeTokens(
     tokenSkill,
     tokenAgent,
     surfaceUserMessage,
-    petUserThemeBg,
-    petUserThemeInk,
-    petUserThemeBorder,
-    petUserThemeAccent,
+    companionUserThemeBg,
+    companionUserThemeInk,
+    companionUserThemeBorder,
+    companionUserThemeAccent,
     compAgentAccent,
     statusRunning: isDark ? "#82b7f2" : "#2e5f94",
     statusAttention: isDark ? "#ebb36a" : "#9a5514",
@@ -943,10 +943,10 @@ function tokenDeclarationsCss(t: DerivedCustomThemeTokens): string {
     `--token-skill:${t.tokenSkill}`,
     `--token-agent:${t.tokenAgent}`,
     `--surface-user-message:${t.surfaceUserMessage}`,
-    `--pet-user-theme-bg:${t.petUserThemeBg}`,
-    `--pet-user-theme-ink:${t.petUserThemeInk}`,
-    `--pet-user-theme-border:${t.petUserThemeBorder}`,
-    `--pet-user-theme-accent:${t.petUserThemeAccent}`,
+    `--companion-user-theme-bg:${t.companionUserThemeBg}`,
+    `--companion-user-theme-ink:${t.companionUserThemeInk}`,
+    `--companion-user-theme-border:${t.companionUserThemeBorder}`,
+    `--companion-user-theme-accent:${t.companionUserThemeAccent}`,
     `--comp-agent-accent:${t.compAgentAccent}`,
     `--status-running:${t.statusRunning}`,
     `--status-attention:${t.statusAttention}`,

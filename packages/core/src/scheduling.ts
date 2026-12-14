@@ -38,8 +38,8 @@ export const ScheduleTarget = z.discriminatedUnion("kind", [
     text: z.string().trim().min(1).max(100_000),
   }),
   z.object({
-    kind: z.literal("pet_trigger"),
-    petId: Id,
+    kind: z.literal("companion_trigger"),
+    companionId: Id,
     triggerId: Id,
   }),
 ]);
@@ -55,7 +55,7 @@ export type ScheduleSpec = z.infer<typeof ScheduleSpec>;
 export const Schedule = ScheduleSpec.extend({
   id: Id,
   workspaceId: Id.nullable(),
-  petId: Id.nullable().optional(),
+  companionId: Id.nullable().optional(),
   triggerId: Id.nullable().optional(),
   revision: Revision,
   enabled: z.boolean(),
@@ -87,7 +87,7 @@ export type WorkRunStatus = z.infer<typeof WorkRunStatus>;
 export const WorkRun = z.object({
   id: Id,
   workspaceId: Id.nullable(),
-  petId: Id.nullable().optional(),
+  companionId: Id.nullable().optional(),
   triggerId: Id.nullable().optional(),
   scheduleId: Id.nullable(),
   scheduleRevision: Revision.nullable(),

@@ -5,7 +5,7 @@ export { rawExecutorKey } from "@ramulus/core";
 
 import { effectivePermission } from "../workbench/model/composer.ts";
 
-export type PermissionSurface = "workbench" | "plans" | "import" | "pet";
+export type PermissionSurface = "workbench" | "plans" | "import" | "companion";
 
 type PermissionSource =
   | "explicit"
@@ -61,7 +61,7 @@ export function resolvePermission(input: ResolvePermissionInput): ResolvedPermis
     source = "surface_default";
   }
 
-  if (!desired && surface !== "pet") {
+  if (!desired && surface !== "companion") {
     if (prefs.memoryMode === "workspace" && workspaceId) {
       const remembered = prefs.byWorkspace[workspaceId]?.mode;
       if (remembered && (remembered !== "full" || prefs.rememberFull)) {

@@ -1,6 +1,6 @@
 # Ramulus Identifiers, Native Session IDs, and Clickable References
 
-When referencing Ramulus objects in user-facing Markdown replies, reports, Pet messages, or Spec documents, prefer canonical Markdown links (`[Descriptive Title](ramulus://...)`). The Workbench renders these links as interactive capsule chips with live icons, status indicators, hover metadata, and one-click split navigation, while cleanly degrading to readable labels in plain-text exports and speech.
+When referencing Ramulus objects in user-facing Markdown replies, reports, Companion messages, or Spec documents, prefer canonical Markdown links (`[Descriptive Title](ramulus://...)`). The Workbench renders these links as interactive capsule chips with live icons, status indicators, hover metadata, and one-click split navigation, while cleanly degrading to readable labels in plain-text exports and speech.
 
 ## Canonical `ramulus://` Links
 
@@ -15,7 +15,7 @@ When referencing Ramulus objects in user-facing Markdown replies, reports, Pet m
 | Delegated Assignment | `[Verify Auth](ramulus://assignment/<assignmentId>)` |
 | Structured Agent Report | `[Audit Findings](ramulus://report/<reportId>)` (optional `?assignment=<assignmentId>`) |
 | Cross-Agent Question | `[Schema Choice](ramulus://question/<questionId>)` |
-| Pet / Pet Matter | `[Ramulus](ramulus://pet/<petId>)`, `[Q4 Launch](ramulus://matter/<slug>)` |
+| Companion / Companion Matter | `[Ramulus](ramulus://companion/<companionId>)`, `[Q4 Launch](ramulus://matter/<slug>)` |
 | Spec Change / File | `[Proposal](ramulus://spec/<sourceId>/<relPath>?change=<changeId>)` |
 | Scheduled Plan | `[Nightly Audit](ramulus://plan/<scheduleId>)` |
 | Computer Session | `[Preview Window](ramulus://computer/<sessionId>)` |

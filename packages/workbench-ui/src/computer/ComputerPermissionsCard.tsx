@@ -1,4 +1,4 @@
-// Shared OS Computer Permissions readiness card & hook (reused by Pet sidebar, Computer Hub, etc.).
+// Shared OS Computer Permissions readiness card & hook (reused by Companion sidebar, Computer Hub, etc.).
 // Inspects macOS Accessibility + Screen Recording grants and Host Computer runtime status,
 // auto-rechecks on window focus, hides quietly when healthy (`hideWhenReady`), and guides setup step-by-step.
 import type { ComputerStatus } from "@ramulus/client";
@@ -38,14 +38,14 @@ const COMPUTER_PERM_ITEMS = [
   {
     id: "accessibility" as const satisfies SystemPermissionId,
     icon: "hand" as const,
-    labelKey: "pet.computer.perm.accessibility" as const,
-    descKey: "pet.computer.perm.accessibilityDesc" as const,
+    labelKey: "companion.computer.perm.accessibility" as const,
+    descKey: "companion.computer.perm.accessibilityDesc" as const,
   },
   {
     id: "screen_recording" as const satisfies SystemPermissionId,
     icon: "monitor" as const,
-    labelKey: "pet.computer.perm.screenRecording" as const,
-    descKey: "pet.computer.perm.screenRecordingDesc" as const,
+    labelKey: "companion.computer.perm.screenRecording" as const,
+    descKey: "companion.computer.perm.screenRecordingDesc" as const,
   },
 ] as const;
 
@@ -181,7 +181,7 @@ export function ComputerPermissionsCard({ compact = false, hideWhenReady = false
     try {
       if (typeof api.platform.refreshComputerRuntime === "function") {
         await api.platform.refreshComputerRuntime();
-        api.overlays.toast(t("pet.computer.perm.runtimeRefreshed"), { kind: "ok" });
+        api.overlays.toast(t("companion.computer.perm.runtimeRefreshed"), { kind: "ok" });
       } else if (typeof sysPerm?.relaunchApp === "function") {
         await sysPerm.relaunchApp();
       }
@@ -195,38 +195,44 @@ export function ComputerPermissionsCard({ compact = false, hideWhenReady = false
 
   return (
     <section
-      className={`pet-comp-perm-card${compact ? " is-compact" : ""}${state.ready ? " is-ready" : ""}`}
-      aria-label={t("pet.computer.perm.title")}
+      className={`companion-comp-perm-card${compact ? " is-compact" : ""}${state.ready ? " is-ready" : ""}`}
+      aria-label={t("companion.computer.perm.title")}
     >
-      <div className="pet-comp-perm-head">
-        <div className="pet-comp-perm-title-group">
-          <span className={`pet-comp-perm-badge${state.ready ? " is-ok" : " is-att"}`} aria-hidden="true">
+      <div className="companion-comp-perm-head">
+        <div className="companion-comp-perm-title-group">
+          <span className={`companion-comp-perm-badge${state.ready ? " is-ok" : " is-att"}`} aria-hidden="true">
             <Icon name={state.ready ? "check" : "shield"} cls="xs" />
           </span>
-          <div className="pet-comp-perm-titles">
-            <b>{t("pet.computer.perm.title")}</b>
+          <div className="companion-comp-perm-titles">
+            <b>{t("companion.computer.perm.title")}</b>
             {state.computerStatus?.platform ? (
-              <span className="pet-comp-perm-sub">
+              <span className="companion-comp-perm-sub">
                 {state.computerStatus.platform}
-                {state.computerStatus.capabilities.virtualDisplay ? ` · ${t("pet.computer.perm.virtualDisplay")}` : ""}
+                {state.computerStatus.capabilities.virtualDisplay
+                  ? ` · ${t("companion.computer.perm.virtualDisplay")}`
+                  : ""}
               </span>
             ) : null}
           </div>
         </div>
-        <div className="pet-comp-perm-head-right">
+        <div className="companion-comp-perm-head-right">
           {state.hasPermsData ? (
             <span className={`pill${state.allGranted ? " ok" : " att"} num`}>{state.grantedCount}/2</span>
           ) : state.computerStatus ? (
             <span className={`pill${state.computerStatus.ready ? " ok" : " att"}`}>
-              {t(state.computerStatus.ready ? "pet.computer.perm.readyBadge" : "pet.computer.perm.needsSetup")}
+              {t(
+                state.computerStatus.ready
+                  ? "companion.computer.perm.readyBadge"
+                  : "companion.computer.perm.needsSetup",
+              )}
             </span>
           ) : null}
           <button
             type="button"
             className="ibtn sm"
             disabled={state.loading}
-            aria-label={t("pet.computer.perm.recheck")}
-            data-tip={t("pet.computer.perm.recheck")}
+            aria-label={t("companion.computer.perm.recheck")}
+            data-tip={t("companion.computer.perm.recheck")}
             onClick={() => void state.recheck({ manual: true })}
           >
             {state.loading ? <span className="spin" /> : <Icon name="reload" cls="xs" />}
@@ -236,20 +242,20 @@ export function ComputerPermissionsCard({ compact = false, hideWhenReady = false
 
       {state.hasPermsData ? (
         <>
-          <div className="pet-comp-perm-segments" aria-hidden="true">
+          <div className="companion-comp-perm-segments" aria-hidden="true">
             <span
-              className="pet-comp-perm-seg"
+              className="companion-comp-perm-seg"
               data-filled={state.grantedCount >= 1 ? "true" : undefined}
               data-done={state.allGranted ? "true" : undefined}
             />
             <span
-              className="pet-comp-perm-seg"
+              className="companion-comp-perm-seg"
               data-filled={state.grantedCount >= 2 ? "true" : undefined}
               data-done={state.allGranted ? "true" : undefined}
             />
           </div>
 
-          <ol className="pet-comp-perm-list">
+          <ol className="companion-comp-perm-list">
             {COMPUTER_PERM_ITEMS.map((item, idx) => {
               const granted = item.id === "accessibility" ? state.accGranted : state.scrGranted;
               const isCurrent = !granted && nextStepId === item.id;
@@ -259,22 +265,22 @@ export function ComputerPermissionsCard({ compact = false, hideWhenReady = false
               return (
                 <li
                   key={item.id}
-                  className="pet-comp-perm-row"
+                  className="companion-comp-perm-row"
                   data-state={granted ? "done" : isCurrent ? "current" : "upcoming"}
                   data-granted={granted ? "true" : undefined}
                 >
-                  <span className="pet-comp-perm-step-node num" aria-hidden="true">
+                  <span className="companion-comp-perm-step-node num" aria-hidden="true">
                     {granted ? <Icon name="check" cls="xs" /> : idx + 1}
                   </span>
-                  <div className="pet-comp-perm-row-copy">
+                  <div className="companion-comp-perm-row-copy">
                     <b>{t(item.labelKey)}</b>
                     {!compact || isCurrent ? <span>{t(item.descKey)}</span> : null}
                   </div>
-                  <div className="pet-comp-perm-row-act">
+                  <div className="companion-comp-perm-row-act">
                     {granted ? (
                       <span className="pill ok">
                         <Icon name="check" cls="xs" />
-                        <span>{t("pet.computer.perm.granted")}</span>
+                        <span>{t("companion.computer.perm.granted")}</span>
                       </span>
                     ) : canAct ? (
                       <button
@@ -285,11 +291,15 @@ export function ComputerPermissionsCard({ compact = false, hideWhenReady = false
                       >
                         {isBusy ? <span className="spin" /> : <Icon name="chev" cls="xs" />}
                         <span>
-                          {t(entry?.canRequest ? "pet.computer.perm.grant" : "pet.computer.perm.openSettings")}
+                          {t(
+                            entry?.canRequest
+                              ? "companion.computer.perm.grant"
+                              : "companion.computer.perm.openSettings",
+                          )}
                         </span>
                       </button>
                     ) : (
-                      <span className="pill att">{t("pet.computer.perm.missing")}</span>
+                      <span className="pill att">{t("companion.computer.perm.missing")}</span>
                     )}
                   </div>
                 </li>
@@ -300,16 +310,16 @@ export function ComputerPermissionsCard({ compact = false, hideWhenReady = false
       ) : null}
 
       {state.driverUnavailable && state.computerStatus?.message ? (
-        <div className="pet-comp-perm-note" data-tone="att" role="status">
+        <div className="companion-comp-perm-note" data-tone="att" role="status">
           <Icon name="info" cls="xs" />
           <span>{state.computerStatus.message}</span>
         </div>
       ) : null}
 
       {state.restartRequired ? (
-        <div className="pet-comp-perm-note" data-tone="att" role="status">
+        <div className="companion-comp-perm-note" data-tone="att" role="status">
           <Icon name="reload" cls="xs" />
-          <span>{t("pet.computer.perm.restartHint")}</span>
+          <span>{t("companion.computer.perm.restartHint")}</span>
           {typeof api.platform.refreshComputerRuntime === "function" || typeof sysPerm?.relaunchApp === "function" ? (
             <button
               type="button"
@@ -318,17 +328,17 @@ export function ComputerPermissionsCard({ compact = false, hideWhenReady = false
               onClick={() => void handleRefreshRuntime()}
             >
               {refreshingRuntime ? <span className="spin" /> : <Icon name="reload" cls="xs" />}
-              <span>{t("pet.computer.perm.refreshRuntime")}</span>
+              <span>{t("companion.computer.perm.refreshRuntime")}</span>
             </button>
           ) : null}
         </div>
       ) : null}
 
       {!state.allGranted && sysPerm ? (
-        <div className="pet-comp-perm-foot">
+        <div className="companion-comp-perm-foot">
           <button type="button" className="btn xs ghost" onClick={() => api.openSettings("systemPermissions")}>
             <Icon name="shield" cls="xs" />
-            <span>{t("pet.computer.perm.openAllPermissions")}</span>
+            <span>{t("companion.computer.perm.openAllPermissions")}</span>
           </button>
         </div>
       ) : null}

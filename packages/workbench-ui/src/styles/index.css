@@ -1,7 +1,7 @@
 /* CSS entry of @ramulus/workbench-ui. Shells import "@ramulus/workbench-ui/styles.css".
    Deferred/lazy feature stylesheets (settings, onboarding, design, history, knowledge,
    file previews, library, typography, local-host, computer, browser, changes, plans,
-   host-connections, pet destination) are imported directly by their lazy chunks so initial
+   host-connections, companion destination) are imported directly by their lazy chunks so initial
    Workbench startup only parses and matches active rules. */
 @import "./palettes.css";
 @import "./base.css";

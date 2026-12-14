@@ -21,6 +21,20 @@ import {
   type CloudUnbindRequest,
   type CommandInput,
   type CommandType,
+  type CompanionArtifact,
+  type CompanionDelegation,
+  type CompanionInstanceConfig,
+  type CompanionMatter,
+  type CompanionMemoryRun,
+  type CompanionNotificationDelivery,
+  type CompanionPendingPermission,
+  type CompanionStreamPhase,
+  type CompanionSummary,
+  type CompanionTraceEntry,
+  type CompanionTriggerRule,
+  type CompanionTriggerRun,
+  type CompanionTurn,
+  type CompanionWorkerSession,
   type CompositeProject,
   type ComputerSession,
   type ConversationSearchResponse,
@@ -47,8 +61,8 @@ import {
   type HostCapacitySnapshot,
   type HostPermissionSettings,
   type Item,
+  isCompanionFsWorkspaceId,
   isHostFsWorkspaceId,
-  isPetFsWorkspaceId,
   type KnowledgeSource,
   type NativeRef,
   type NotificationClearInput,
@@ -56,20 +70,6 @@ import {
   type NotificationReadAllInput,
   type NotificationRecord,
   type PendingNativeFork,
-  type PetArtifact,
-  type PetCompactionProposal,
-  type PetDelegation,
-  type PetInstanceConfig,
-  type PetMatter,
-  type PetNotificationDelivery,
-  type PetPendingPermission,
-  type PetStreamPhase,
-  type PetSummary,
-  type PetTraceEntry,
-  type PetTriggerRule,
-  type PetTriggerRun,
-  type PetTurn,
-  type PetWorkerSession,
   type Project,
   type PushTokenRegistration,
   parseCloudHostRoutes,
@@ -117,6 +117,8 @@ import {
   withTimeoutSignal,
 } from "./history-federation.ts";
 import {
+  type CompanionClient,
+  type CompanionDelegationTarget,
   type ContextBundleQueryOptions,
   type HistoryClient,
   type HistorySearchQuery,
@@ -124,17 +126,15 @@ import {
   type HostClient,
   HostRequestError,
   newCommandId,
-  type PetClient,
-  type PetDelegationTarget,
 } from "./host-client.ts";
 import {
-  type CachedPetHotMemoryRecord,
+  type CachedCompanionHotMemoryRecord,
+  type CompanionLocalDraft,
+  type CompanionOutboxItem,
   createClientCacheStorage,
   detectStreamProfile,
   inferDirectRouteKind,
   isLoopbackUrl,
-  type PetLocalDraft,
-  type PetOutboxItem,
 } from "./local-cache.ts";
 import {
   createRemoteHostConnection,
@@ -144,6 +144,8 @@ import {
 } from "./remote-host.ts";
 import { createResourceCache, type ResourceInvalidationOptions } from "./resource-cache.ts";
 import {
+  COMPANION_DETAIL_KEYS,
+  type CompanionConversationState,
   type ConnectionStatus,
   type ConversationState,
   conversationLayout,
@@ -151,8 +153,6 @@ import {
   type HostState,
   type HostStore,
   type HostSyncWarning,
-  PET_DETAIL_KEYS,
-  type PetConversationState,
   RELAY_STALE_IDLE_MS,
   retainConversationLayout,
 } from "./store.ts";
@@ -259,9 +259,9 @@ export interface HostDirectory {
   sourceForProject(id: string): HostSourceSummary | undefined;
   sourceForComputerSession?(sessionId: string): HostSourceSummary | undefined;
   readAgentContextBundle?: HostClient["readAgentContextBundle"];
-  readonly petsByHost?: Readonly<Record<string, readonly PetSummary[]>>;
-  readonly allPets?: readonly PetSummary[];
-  readonly primaryPet?: PetSummary | null;
+  readonly companionsByHost?: Readonly<Record<string, readonly CompanionSummary[]>>;
+  readonly allCompanions?: readonly CompanionSummary[];
+  readonly primaryCompanion?: CompanionSummary | null;
   readonly capacityByHost?: Readonly<Record<string, HostCapacitySnapshot | null>>;
   refreshCapacity?(
     key?: string,
@@ -356,34 +356,40 @@ function createMemo<T>() {
 const NON_TREE_STATE_KEYS = new Set<string>([
   "conversations",
   "seq",
-  "petConversations",
-  "petPhases",
-  "petOutbox",
-  "petDrafts",
-  "petTurns",
-  "petPermissions",
-  "petArtifacts",
-  "petLiveTraces",
-  "petTriggers",
-  "petTriggerRuns",
-  "petCompactions",
-  "petHotMemory",
-  "petNotifications",
+  "companionConversations",
+  "companionPhases",
+  "companionOutbox",
+  "companionDrafts",
+  "companionTurns",
+  "companionPermissions",
+  "companionArtifacts",
+  "companionLiveTraces",
+  "companionTriggers",
+  "companionTriggerRuns",
+  "companionMemoryRuns",
+  "companionHotMemory",
+  "companionNotifications",
 ] satisfies (keyof HostState)[]);
 
-function scopePetValue<T extends { petId: string }>(value: T, scopeId: (id: string) => string): T {
-  return { ...value, petId: scopeId(value.petId) };
+function scopeCompanionValue<T extends { companionId: string }>(value: T, scopeId: (id: string) => string): T {
+  return { ...value, companionId: scopeId(value.companionId) };
 }
 
-function scopePetList<T extends { petId: string }>(list: readonly T[], scopeId: (id: string) => string): T[] {
-  return list.map((item) => scopePetValue(item, scopeId));
+function scopeCompanionList<T extends { companionId: string }>(
+  list: readonly T[],
+  scopeId: (id: string) => string,
+): T[] {
+  return list.map((item) => scopeCompanionValue(item, scopeId));
 }
 
-function scopePetConversation(value: PetConversationState, scopeId: (id: string) => string): PetConversationState {
-  return { ...value, messages: scopePetList(value.messages, scopeId) };
+function scopeCompanionConversation(
+  value: CompanionConversationState,
+  scopeId: (id: string) => string,
+): CompanionConversationState {
+  return { ...value, messages: scopeCompanionList(value.messages, scopeId) };
 }
 
-function projectPetRecords<T extends object>(
+function projectCompanionRecords<T extends object>(
   current: Readonly<Record<string, T>> | undefined,
   previous: Readonly<Record<string, T>> | undefined,
   cached: Readonly<Record<string, T>> | undefined,
@@ -392,10 +398,11 @@ function projectPetRecords<T extends object>(
 ): Readonly<Record<string, T>> {
   if (cached && current === previous) return cached;
   const result: Record<string, T> = {};
-  for (const [petId, value] of Object.entries(current ?? {})) {
-    const scopedId = scopeId(petId);
+  for (const [companionId, value] of Object.entries(current ?? {})) {
+    const scopedId = scopeId(companionId);
     const projected = cached?.[scopedId];
-    result[scopedId] = projected && previous?.[petId] === value ? projected : (projectValue?.(value, scopeId) ?? value);
+    result[scopedId] =
+      projected && previous?.[companionId] === value ? projected : (projectValue?.(value, scopeId) ?? value);
   }
   return result;
 }
@@ -542,8 +549,8 @@ const resourceKeys = new Set([
   "threadId",
   "linkedWorkspaceId",
   "workingCopyWorkspaceId",
-  "petId",
-  "fromPetId",
+  "companionId",
+  "fromCompanionId",
   "scopeId",
 ]);
 
@@ -574,8 +581,8 @@ const ownerKeys = [
   "bookId",
   "jobId",
   "threadId",
-  "petId",
-  "fromPetId",
+  "companionId",
+  "fromCompanionId",
   "scopeId",
 ] as const;
 
@@ -620,7 +627,7 @@ function mapResourceFields(
   );
 }
 
-/** Invoked on the final remote client before send, including queued Pet commands. */
+/** Invoked on the final remote client before send, including queued Companion commands. */
 export interface RemoteCommandReview {
   command: { [K in CommandType]: { type: K } & CommandInput<K> }[CommandType];
   getState(): HostState;
@@ -749,7 +756,8 @@ export function createHostDirectoryStore(
   const local: Entry = {
     key: "local",
     store: createHostStore(localClient, {
-      isPetObserved: (id) => observedPetWindows.has(scoped(sourceId(local.store.getState()) ?? "local", id)),
+      isCompanionObserved: (id) =>
+        observedCompanionWindows.has(scoped(sourceId(local.store.getState()) ?? "local", id)),
       cache,
       ...(remoteOnly ? { treeCacheKey: null } : {}),
       getProfile: () => {
@@ -793,8 +801,8 @@ export function createHostDirectoryStore(
   const listeners = new Set<() => void>();
   const treeListeners = new Set<() => void>();
   const convListeners = new Map<string, Set<() => void>>();
-  const observedPetWindows = new Map<string, number>();
-  const petListeners = new Map<string, Set<() => void>>();
+  const observedCompanionWindows = new Map<string, number>();
+  const companionListeners = new Map<string, Set<() => void>>();
   const projections = new WeakMap<Entry, EntryProjection>();
   const summaryMemos = new WeakMap<Entry, ReturnType<typeof createMemo<HostSourceSummary>>>();
   const lastObservedByEntry = new WeakMap<Entry, string>();
@@ -815,31 +823,31 @@ export function createHostDirectoryStore(
   const memoReports = createMemo<AgentReport[]>();
   const memoCrossQuestions = createMemo<CrossAgentQuestion[]>();
   const memoWorktreeOps = createMemo<NonNullable<HostState["worktreeOps"]>>();
-  const memoPets = createMemo<readonly PetSummary[]>();
-  const memoPetsByHost = createMemo<Readonly<Record<string, readonly PetSummary[]>>>();
+  const memoCompanions = createMemo<readonly CompanionSummary[]>();
+  const memoCompanionsByHost = createMemo<Readonly<Record<string, readonly CompanionSummary[]>>>();
   const memoCapacityByHost = createMemo<Readonly<Record<string, HostCapacitySnapshot | null>>>();
   const memoUserPrefsByHost = createMemo<Readonly<Record<string, UserPreferencesDocument | null>>>();
   const memoPermissionSettingsByHost = createMemo<Readonly<Record<string, HostPermissionSettings | undefined>>>();
   const memoAutoResumeByHost = createMemo<Readonly<Record<string, AutoResumeSettings | undefined>>>();
   const refreshedCapacityByHost = new Map<string, HostCapacitySnapshot>();
   let refreshedCapacityVersion = 0;
-  const memoPetConfigs = createMemo<Readonly<Record<string, PetInstanceConfig>>>();
-  const memoPetConversations = createMemo<Readonly<Record<string, PetConversationState>>>();
-  const memoPetPhases = createMemo<Readonly<Record<string, PetStreamPhase>>>();
-  const memoPetTurns = createMemo<Readonly<Record<string, readonly PetTurn[]>>>();
-  const memoPetPermissions = createMemo<Readonly<Record<string, readonly PetPendingPermission[]>>>();
-  const memoPetArtifacts = createMemo<Readonly<Record<string, readonly PetArtifact[]>>>();
-  const memoPetLiveTraces = createMemo<Readonly<Record<string, readonly PetTraceEntry[]>>>();
-  const memoPetWorkers = createMemo<Readonly<Record<string, readonly PetWorkerSession[]>>>();
-  const memoPetDelegations = createMemo<Readonly<Record<string, readonly PetDelegation[]>>>();
-  const memoPetMatters = createMemo<Readonly<Record<string, readonly PetMatter[]>>>();
-  const memoPetTriggers = createMemo<Readonly<Record<string, readonly PetTriggerRule[]>>>();
-  const memoPetTriggerRuns = createMemo<Readonly<Record<string, readonly PetTriggerRun[]>>>();
-  const memoPetCompactions = createMemo<Readonly<Record<string, readonly PetCompactionProposal[]>>>();
-  const memoPetNotifications = createMemo<Readonly<Record<string, readonly PetNotificationDelivery[]>>>();
-  const memoPetOutbox = createMemo<Readonly<Record<string, readonly PetOutboxItem[]>>>();
-  const memoPetDrafts = createMemo<Readonly<Record<string, PetLocalDraft>>>();
-  const memoPetHotMemory = createMemo<Readonly<Record<string, CachedPetHotMemoryRecord>>>();
+  const memoCompanionConfigs = createMemo<Readonly<Record<string, CompanionInstanceConfig>>>();
+  const memoCompanionConversations = createMemo<Readonly<Record<string, CompanionConversationState>>>();
+  const memoCompanionPhases = createMemo<Readonly<Record<string, CompanionStreamPhase>>>();
+  const memoCompanionTurns = createMemo<Readonly<Record<string, readonly CompanionTurn[]>>>();
+  const memoCompanionPermissions = createMemo<Readonly<Record<string, readonly CompanionPendingPermission[]>>>();
+  const memoCompanionArtifacts = createMemo<Readonly<Record<string, readonly CompanionArtifact[]>>>();
+  const memoCompanionLiveTraces = createMemo<Readonly<Record<string, readonly CompanionTraceEntry[]>>>();
+  const memoCompanionWorkers = createMemo<Readonly<Record<string, readonly CompanionWorkerSession[]>>>();
+  const memoCompanionDelegations = createMemo<Readonly<Record<string, readonly CompanionDelegation[]>>>();
+  const memoCompanionMatters = createMemo<Readonly<Record<string, readonly CompanionMatter[]>>>();
+  const memoCompanionTriggers = createMemo<Readonly<Record<string, readonly CompanionTriggerRule[]>>>();
+  const memoCompanionTriggerRuns = createMemo<Readonly<Record<string, readonly CompanionTriggerRun[]>>>();
+  const memoCompanionMemoryRuns = createMemo<Readonly<Record<string, readonly CompanionMemoryRun[]>>>();
+  const memoCompanionNotifications = createMemo<Readonly<Record<string, readonly CompanionNotificationDelivery[]>>>();
+  const memoCompanionOutbox = createMemo<Readonly<Record<string, readonly CompanionOutboxItem[]>>>();
+  const memoCompanionDrafts = createMemo<Readonly<Record<string, CompanionLocalDraft>>>();
+  const memoCompanionHotMemory = createMemo<Readonly<Record<string, CachedCompanionHotMemoryRecord>>>();
   const memoKnowledgeSources = createMemo<KnowledgeSource[]>();
   const memoSpecChanges = createMemo<SpecChange[]>();
   const memoNotifications = createMemo<NotificationRecord[]>();
@@ -1347,13 +1355,13 @@ export function createHostDirectoryStore(
       ...row,
       id: id(row.id),
       workspaceId: row.workspaceId === null ? null : id(row.workspaceId),
-      ...(row.petId !== undefined ? { petId: row.petId === null ? null : id(row.petId) } : {}),
+      ...(row.companionId !== undefined ? { companionId: row.companionId === null ? null : id(row.companionId) } : {}),
       ...(row.triggerId !== undefined ? { triggerId: row.triggerId === null ? null : id(row.triggerId) } : {}),
       target:
         row.target.kind === "agent"
           ? { ...row.target, agentId: id(row.target.agentId) }
-          : row.target.kind === "pet_trigger"
-            ? { ...row.target, petId: id(row.target.petId), triggerId: id(row.target.triggerId) }
+          : row.target.kind === "companion_trigger"
+            ? { ...row.target, companionId: id(row.target.companionId), triggerId: id(row.target.triggerId) }
             : { ...row.target, executor: id(row.target.executor) },
     });
 
@@ -1436,76 +1444,143 @@ export function createHostDirectoryStore(
               ...run,
               id: id(run.id),
               workspaceId: run.workspaceId === null ? null : id(run.workspaceId),
-              ...(run.petId !== undefined ? { petId: run.petId === null ? null : id(run.petId) } : {}),
+              ...(run.companionId !== undefined
+                ? { companionId: run.companionId === null ? null : id(run.companionId) }
+                : {}),
               ...(run.triggerId !== undefined ? { triggerId: run.triggerId === null ? null : id(run.triggerId) } : {}),
               scheduleId: run.scheduleId && id(run.scheduleId),
               agentId: run.agentId && id(run.agentId),
             })),
-      petDefaults:
-        cached && old?.petDefaults === raw.petDefaults
-          ? cached.petDefaults
-          : raw.petDefaults
+      companionDefaults:
+        cached && old?.companionDefaults === raw.companionDefaults
+          ? cached.companionDefaults
+          : raw.companionDefaults
             ? {
-                ...raw.petDefaults,
-                mainExecutor: raw.petDefaults.mainExecutor && id(raw.petDefaults.mainExecutor),
-                workerExecutor: raw.petDefaults.workerExecutor && id(raw.petDefaults.workerExecutor),
+                ...raw.companionDefaults,
+                mainExecutor: raw.companionDefaults.mainExecutor && id(raw.companionDefaults.mainExecutor),
+                workerExecutor: raw.companionDefaults.workerExecutor && id(raw.companionDefaults.workerExecutor),
               }
             : null,
-      pets:
-        cached && old?.pets === raw.pets
-          ? cached.pets
-          : raw.pets.map((p) => ({
+      companions:
+        cached && old?.companions === raw.companions
+          ? cached.companions
+          : raw.companions.map((p) => ({
               ...p,
-              petId: id(p.petId),
+              companionId: id(p.companionId),
             })),
-      primaryPetId: raw.primaryPetId ? id(raw.primaryPetId) : null,
-      petConfigs: projectPetRecords(raw.petConfigs, old?.petConfigs, cached?.petConfigs, id, scopePetValue),
-      petConversations: projectPetRecords(
-        raw.petConversations,
-        old?.petConversations,
-        cached?.petConversations,
+      primaryCompanionId: raw.primaryCompanionId ? id(raw.primaryCompanionId) : null,
+      companionConfigs: projectCompanionRecords(
+        raw.companionConfigs,
+        old?.companionConfigs,
+        cached?.companionConfigs,
         id,
-        scopePetConversation,
+        scopeCompanionValue,
       ),
-      petPhases: projectPetRecords(raw.petPhases, old?.petPhases, cached?.petPhases, id, scopePetValue),
-      petTurns: projectPetRecords(raw.petTurns, old?.petTurns, cached?.petTurns, id, scopePetList),
-      petPermissions: projectPetRecords(
-        raw.petPermissions,
-        old?.petPermissions,
-        cached?.petPermissions,
+      companionConversations: projectCompanionRecords(
+        raw.companionConversations,
+        old?.companionConversations,
+        cached?.companionConversations,
         id,
-        scopePetList,
+        scopeCompanionConversation,
       ),
-      petArtifacts: projectPetRecords(raw.petArtifacts, old?.petArtifacts, cached?.petArtifacts, id, scopePetList),
-      petLiveTraces: raw.petLiveTraces ?? {},
-      petWorkers: projectPetRecords(raw.petWorkers, old?.petWorkers, cached?.petWorkers, id, scopePetList),
-      petDelegations: projectPetRecords(raw.petDelegations, old?.petDelegations, cached?.petDelegations, id),
-      petMatters: projectPetRecords(raw.petMatters, old?.petMatters, cached?.petMatters, id, scopePetList),
-      petTriggers: projectPetRecords(raw.petTriggers, old?.petTriggers, cached?.petTriggers, id, scopePetList),
-      petTriggerRuns: projectPetRecords(
-        raw.petTriggerRuns,
-        old?.petTriggerRuns,
-        cached?.petTriggerRuns,
+      companionPhases: projectCompanionRecords(
+        raw.companionPhases,
+        old?.companionPhases,
+        cached?.companionPhases,
         id,
-        scopePetList,
+        scopeCompanionValue,
       ),
-      petCompactions: projectPetRecords(
-        raw.petCompactions,
-        old?.petCompactions,
-        cached?.petCompactions,
+      companionTurns: projectCompanionRecords(
+        raw.companionTurns,
+        old?.companionTurns,
+        cached?.companionTurns,
         id,
-        scopePetList,
+        scopeCompanionList,
       ),
-      petNotifications: projectPetRecords(
-        raw.petNotifications,
-        old?.petNotifications,
-        cached?.petNotifications,
+      companionPermissions: projectCompanionRecords(
+        raw.companionPermissions,
+        old?.companionPermissions,
+        cached?.companionPermissions,
         id,
-        scopePetList,
+        scopeCompanionList,
       ),
-      petOutbox: projectPetRecords(raw.petOutbox, old?.petOutbox, cached?.petOutbox, id, scopePetList),
-      petDrafts: projectPetRecords(raw.petDrafts, old?.petDrafts, cached?.petDrafts, id, scopePetValue),
-      petHotMemory: projectPetRecords(raw.petHotMemory, old?.petHotMemory, cached?.petHotMemory, id, scopePetValue),
+      companionArtifacts: projectCompanionRecords(
+        raw.companionArtifacts,
+        old?.companionArtifacts,
+        cached?.companionArtifacts,
+        id,
+        scopeCompanionList,
+      ),
+      companionLiveTraces: raw.companionLiveTraces ?? {},
+      companionWorkers: projectCompanionRecords(
+        raw.companionWorkers,
+        old?.companionWorkers,
+        cached?.companionWorkers,
+        id,
+        scopeCompanionList,
+      ),
+      companionDelegations: projectCompanionRecords(
+        raw.companionDelegations,
+        old?.companionDelegations,
+        cached?.companionDelegations,
+        id,
+      ),
+      companionMatters: projectCompanionRecords(
+        raw.companionMatters,
+        old?.companionMatters,
+        cached?.companionMatters,
+        id,
+        scopeCompanionList,
+      ),
+      companionTriggers: projectCompanionRecords(
+        raw.companionTriggers,
+        old?.companionTriggers,
+        cached?.companionTriggers,
+        id,
+        scopeCompanionList,
+      ),
+      companionTriggerRuns: projectCompanionRecords(
+        raw.companionTriggerRuns,
+        old?.companionTriggerRuns,
+        cached?.companionTriggerRuns,
+        id,
+        scopeCompanionList,
+      ),
+      companionMemoryRuns: projectCompanionRecords(
+        raw.companionMemoryRuns,
+        old?.companionMemoryRuns,
+        cached?.companionMemoryRuns,
+        id,
+        scopeCompanionList,
+      ),
+      companionNotifications: projectCompanionRecords(
+        raw.companionNotifications,
+        old?.companionNotifications,
+        cached?.companionNotifications,
+        id,
+        scopeCompanionList,
+      ),
+      companionOutbox: projectCompanionRecords(
+        raw.companionOutbox,
+        old?.companionOutbox,
+        cached?.companionOutbox,
+        id,
+        scopeCompanionList,
+      ),
+      companionDrafts: projectCompanionRecords(
+        raw.companionDrafts,
+        old?.companionDrafts,
+        cached?.companionDrafts,
+        id,
+        scopeCompanionValue,
+      ),
+      companionHotMemory: projectCompanionRecords(
+        raw.companionHotMemory,
+        old?.companionHotMemory,
+        cached?.companionHotMemory,
+        id,
+        scopeCompanionValue,
+      ),
       assignments:
         cached && old?.assignments === raw.assignments
           ? (cached.assignments ?? [])
@@ -1573,7 +1648,7 @@ export function createHostDirectoryStore(
               id: id(n.id),
               workspaceId: n.workspaceId ? id(n.workspaceId) : null,
               agentId: n.agentId ? id(n.agentId) : null,
-              petId: n.petId ? id(n.petId) : null,
+              companionId: n.companionId ? id(n.companionId) : null,
               scheduleId: n.scheduleId ? id(n.scheduleId) : null,
               runId: n.runId ? id(n.runId) : null,
             })),
@@ -1773,30 +1848,33 @@ export function createHostDirectoryStore(
       many.map((s) => s.worktreeOps),
       () => (only ? (only.worktreeOps ?? []) : many.flatMap((s) => s.worktreeOps ?? [])),
     );
-    const pets = memoPets(
-      many.map((s) => s.pets),
-      () => (only ? only.pets : many.flatMap((s) => s.pets)),
+    const companions = memoCompanions(
+      many.map((s) => s.companions),
+      () => (only ? only.companions : many.flatMap((s) => s.companions)),
     );
-    const petsByHost = memoPetsByHost(
-      [...values.map((v) => v.binding?.hostId ?? v.store.getState().host?.id ?? v.key), ...many.map((s) => s.pets)],
+    const companionsByHost = memoCompanionsByHost(
+      [
+        ...values.map((v) => v.binding?.hostId ?? v.store.getState().host?.id ?? v.key),
+        ...many.map((s) => s.companions),
+      ],
       () => {
-        const map: Record<string, readonly PetSummary[]> = {};
+        const map: Record<string, readonly CompanionSummary[]> = {};
         for (let i = 0; i < values.length; i++) {
           const entry = values[i];
           const s = many[i];
           if (!entry || !s) continue;
           const hid = s.host?.id ?? entry.binding?.hostId ?? entry.key;
-          map[hid] = s.pets;
+          map[hid] = s.companions;
         }
         return map;
       },
     );
-    const primaryPet =
-      base.pets.find((p) => p.petId === base.primaryPetId && p.status !== "archived") ??
-      base.pets.find((p) => p.isPrimary && p.status !== "archived") ??
-      pets.find((p) => p.isPrimary && p.status !== "archived") ??
-      pets.find((p) => p.status !== "archived") ??
-      pets[0] ??
+    const primaryCompanion =
+      base.companions.find((p) => p.companionId === base.primaryCompanionId && p.status !== "archived") ??
+      base.companions.find((p) => p.isPrimary && p.status !== "archived") ??
+      companions.find((p) => p.isPrimary && p.status !== "archived") ??
+      companions.find((p) => p.status !== "archived") ??
+      companions[0] ??
       null;
     const capacityByHost = memoCapacityByHost(
       [
@@ -1816,73 +1894,86 @@ export function createHostDirectoryStore(
         return map;
       },
     );
-    const petConfigs = memoPetConfigs(
-      many.map((s) => s.petConfigs),
-      () => (only ? (only.petConfigs ?? {}) : Object.assign({}, ...many.map((s) => s.petConfigs ?? {}))),
+    const companionConfigs = memoCompanionConfigs(
+      many.map((s) => s.companionConfigs),
+      () => (only ? (only.companionConfigs ?? {}) : Object.assign({}, ...many.map((s) => s.companionConfigs ?? {}))),
     );
-    const petConversations = memoPetConversations(
-      many.map((s) => s.petConversations),
-      () => (only ? (only.petConversations ?? {}) : Object.assign({}, ...many.map((s) => s.petConversations ?? {}))),
+    const companionConversations = memoCompanionConversations(
+      many.map((s) => s.companionConversations),
+      () =>
+        only
+          ? (only.companionConversations ?? {})
+          : Object.assign({}, ...many.map((s) => s.companionConversations ?? {})),
     );
-    const petPhases = memoPetPhases(
-      many.map((s) => s.petPhases),
-      () => (only ? (only.petPhases ?? {}) : Object.assign({}, ...many.map((s) => s.petPhases ?? {}))),
+    const companionPhases = memoCompanionPhases(
+      many.map((s) => s.companionPhases),
+      () => (only ? (only.companionPhases ?? {}) : Object.assign({}, ...many.map((s) => s.companionPhases ?? {}))),
     );
-    const petTurns = memoPetTurns(
-      many.map((s) => s.petTurns),
-      () => (only ? (only.petTurns ?? {}) : Object.assign({}, ...many.map((s) => s.petTurns ?? {}))),
+    const companionTurns = memoCompanionTurns(
+      many.map((s) => s.companionTurns),
+      () => (only ? (only.companionTurns ?? {}) : Object.assign({}, ...many.map((s) => s.companionTurns ?? {}))),
     );
-    const petPermissions = memoPetPermissions(
-      many.map((s) => s.petPermissions),
-      () => (only ? (only.petPermissions ?? {}) : Object.assign({}, ...many.map((s) => s.petPermissions ?? {}))),
+    const companionPermissions = memoCompanionPermissions(
+      many.map((s) => s.companionPermissions),
+      () =>
+        only ? (only.companionPermissions ?? {}) : Object.assign({}, ...many.map((s) => s.companionPermissions ?? {})),
     );
-    const petArtifacts = memoPetArtifacts(
-      many.map((s) => s.petArtifacts),
-      () => (only ? (only.petArtifacts ?? {}) : Object.assign({}, ...many.map((s) => s.petArtifacts ?? {}))),
+    const companionArtifacts = memoCompanionArtifacts(
+      many.map((s) => s.companionArtifacts),
+      () =>
+        only ? (only.companionArtifacts ?? {}) : Object.assign({}, ...many.map((s) => s.companionArtifacts ?? {})),
     );
-    const petLiveTraces = memoPetLiveTraces(
-      many.map((s) => s.petLiveTraces),
-      () => (only ? (only.petLiveTraces ?? {}) : Object.assign({}, ...many.map((s) => s.petLiveTraces ?? {}))),
+    const companionLiveTraces = memoCompanionLiveTraces(
+      many.map((s) => s.companionLiveTraces),
+      () =>
+        only ? (only.companionLiveTraces ?? {}) : Object.assign({}, ...many.map((s) => s.companionLiveTraces ?? {})),
     );
-    const petWorkers = memoPetWorkers(
-      many.map((s) => s.petWorkers),
-      () => (only ? (only.petWorkers ?? {}) : Object.assign({}, ...many.map((s) => s.petWorkers ?? {}))),
+    const companionWorkers = memoCompanionWorkers(
+      many.map((s) => s.companionWorkers),
+      () => (only ? (only.companionWorkers ?? {}) : Object.assign({}, ...many.map((s) => s.companionWorkers ?? {}))),
     );
-    const petDelegations = memoPetDelegations(
-      many.map((s) => s.petDelegations),
-      () => (only ? (only.petDelegations ?? {}) : Object.assign({}, ...many.map((s) => s.petDelegations ?? {}))),
+    const companionDelegations = memoCompanionDelegations(
+      many.map((s) => s.companionDelegations),
+      () =>
+        only ? (only.companionDelegations ?? {}) : Object.assign({}, ...many.map((s) => s.companionDelegations ?? {})),
     );
-    const petMatters = memoPetMatters(
-      many.map((s) => s.petMatters),
-      () => (only ? (only.petMatters ?? {}) : Object.assign({}, ...many.map((s) => s.petMatters ?? {}))),
+    const companionMatters = memoCompanionMatters(
+      many.map((s) => s.companionMatters),
+      () => (only ? (only.companionMatters ?? {}) : Object.assign({}, ...many.map((s) => s.companionMatters ?? {}))),
     );
-    const petTriggers = memoPetTriggers(
-      many.map((s) => s.petTriggers),
-      () => (only ? (only.petTriggers ?? {}) : Object.assign({}, ...many.map((s) => s.petTriggers ?? {}))),
+    const companionTriggers = memoCompanionTriggers(
+      many.map((s) => s.companionTriggers),
+      () => (only ? (only.companionTriggers ?? {}) : Object.assign({}, ...many.map((s) => s.companionTriggers ?? {}))),
     );
-    const petTriggerRuns = memoPetTriggerRuns(
-      many.map((s) => s.petTriggerRuns),
-      () => (only ? (only.petTriggerRuns ?? {}) : Object.assign({}, ...many.map((s) => s.petTriggerRuns ?? {}))),
+    const companionTriggerRuns = memoCompanionTriggerRuns(
+      many.map((s) => s.companionTriggerRuns),
+      () =>
+        only ? (only.companionTriggerRuns ?? {}) : Object.assign({}, ...many.map((s) => s.companionTriggerRuns ?? {})),
     );
-    const petCompactions = memoPetCompactions(
-      many.map((s) => s.petCompactions),
-      () => (only ? (only.petCompactions ?? {}) : Object.assign({}, ...many.map((s) => s.petCompactions ?? {}))),
+    const companionMemoryRuns = memoCompanionMemoryRuns(
+      many.map((s) => s.companionMemoryRuns),
+      () =>
+        only ? (only.companionMemoryRuns ?? {}) : Object.assign({}, ...many.map((s) => s.companionMemoryRuns ?? {})),
     );
-    const petNotifications = memoPetNotifications(
-      many.map((s) => s.petNotifications),
-      () => (only ? (only.petNotifications ?? {}) : Object.assign({}, ...many.map((s) => s.petNotifications ?? {}))),
+    const companionNotifications = memoCompanionNotifications(
+      many.map((s) => s.companionNotifications),
+      () =>
+        only
+          ? (only.companionNotifications ?? {})
+          : Object.assign({}, ...many.map((s) => s.companionNotifications ?? {})),
     );
-    const petOutbox = memoPetOutbox(
-      many.map((s) => s.petOutbox),
-      () => (only ? (only.petOutbox ?? {}) : Object.assign({}, ...many.map((s) => s.petOutbox ?? {}))),
+    const companionOutbox = memoCompanionOutbox(
+      many.map((s) => s.companionOutbox),
+      () => (only ? (only.companionOutbox ?? {}) : Object.assign({}, ...many.map((s) => s.companionOutbox ?? {}))),
     );
-    const petDrafts = memoPetDrafts(
-      many.map((s) => s.petDrafts),
-      () => (only ? (only.petDrafts ?? {}) : Object.assign({}, ...many.map((s) => s.petDrafts ?? {}))),
+    const companionDrafts = memoCompanionDrafts(
+      many.map((s) => s.companionDrafts),
+      () => (only ? (only.companionDrafts ?? {}) : Object.assign({}, ...many.map((s) => s.companionDrafts ?? {}))),
     );
-    const petHotMemory = memoPetHotMemory(
-      many.map((s) => s.petHotMemory),
-      () => (only ? (only.petHotMemory ?? {}) : Object.assign({}, ...many.map((s) => s.petHotMemory ?? {}))),
+    const companionHotMemory = memoCompanionHotMemory(
+      many.map((s) => s.companionHotMemory),
+      () =>
+        only ? (only.companionHotMemory ?? {}) : Object.assign({}, ...many.map((s) => s.companionHotMemory ?? {})),
     );
     const knowledgeSources = memoKnowledgeSources(
       many.map((s) => s.knowledgeSources),
@@ -2037,33 +2128,33 @@ export function createHostDirectoryStore(
       crossQuestions,
       worktreeOps,
       peerHosts,
-      petDefaults: base.petDefaults ?? null,
-      pets,
-      allPets: pets,
-      petsByHost,
-      primaryPetId: base.primaryPetId ?? null,
-      primaryPet,
+      companionDefaults: base.companionDefaults ?? null,
+      companions,
+      allCompanions: companions,
+      companionsByHost,
+      primaryCompanionId: base.primaryCompanionId ?? null,
+      primaryCompanion,
       capacityByHost,
       userPreferencesByHost,
       permissionSettingsByHost,
       autoResumeSettingsByHost,
-      petConfigs,
-      petConversations,
-      petPhases,
-      petTurns,
-      petPermissions,
-      petArtifacts,
-      petLiveTraces,
-      petWorkers,
-      petDelegations,
-      petMatters,
-      petTriggers,
-      petTriggerRuns,
-      petCompactions,
-      petNotifications,
-      petOutbox,
-      petDrafts,
-      petHotMemory,
+      companionConfigs,
+      companionConversations,
+      companionPhases,
+      companionTurns,
+      companionPermissions,
+      companionArtifacts,
+      companionLiveTraces,
+      companionWorkers,
+      companionDelegations,
+      companionMatters,
+      companionTriggers,
+      companionTriggerRuns,
+      companionMemoryRuns,
+      companionNotifications,
+      companionOutbox,
+      companionDrafts,
+      companionHotMemory,
       silentReconnectGrace: enabledEntries.some((entry) => entry.store.getState().silentReconnectGrace),
       disconnectNoticeVisible:
         !online && enabledEntries.some((entry) => entry.store.getState().disconnectNoticeVisible),
@@ -2103,9 +2194,9 @@ export function createHostDirectoryStore(
         }
       }
     }
-    if (petListeners.size && PET_DETAIL_KEYS.some((key) => state[key] !== previous[key])) {
-      for (const [petId, set] of petListeners) {
-        if (PET_DETAIL_KEYS.some((key) => state[key]?.[petId] !== previous[key]?.[petId])) {
+    if (companionListeners.size && COMPANION_DETAIL_KEYS.some((key) => state[key] !== previous[key])) {
+      for (const [companionId, set] of companionListeners) {
+        if (COMPANION_DETAIL_KEYS.some((key) => state[key]?.[companionId] !== previous[key]?.[companionId])) {
           for (const listener of set) listener();
         }
       }
@@ -2113,13 +2204,13 @@ export function createHostDirectoryStore(
     for (const listener of listeners) listener();
   }
 
-  // ── Client Secure Relay (cross-Host PetDelegation with zero third-Host transitive hop) ──
+  // ── Client Secure Relay (cross-Host CompanionDelegation with zero third-Host transitive hop) ──
   const relayedAcceptIds = new Set<string>();
   const relayedCancelIds = new Set<string>();
   const relayedReplyVersion = new Map<string, number>();
   const relayedResultVersion = new Map<string, number>();
-  const sourceDelegations = new Map<string, { entry: Entry; delegation: PetDelegation }>();
-  const targetDelegations = new Map<string, { entry: Entry; delegation: PetDelegation }>();
+  const sourceDelegations = new Map<string, { entry: Entry; delegation: CompanionDelegation }>();
+  const targetDelegations = new Map<string, { entry: Entry; delegation: CompanionDelegation }>();
   const inflightRelayOps = new Map<string, Promise<void>>();
 
   function entryRealHostId(entry: Entry): string | null {
@@ -2130,7 +2221,7 @@ export function createHostDirectoryStore(
     return entry.store.getState().host?.dataEpoch ?? entry.binding?.dataEpoch ?? null;
   }
 
-  function entryHasPetCap(entry: Entry): boolean {
+  function entryHasCompanionCap(entry: Entry): boolean {
     if (!entry.binding) return true;
     return entry.binding.grant.capabilities.includes("operate");
   }
@@ -2139,8 +2230,8 @@ export function createHostDirectoryStore(
     if (!entry.enabled) return false;
     const st = entry.store.getState();
     if (st.connection !== "live") return false;
-    if (!entryHasPetCap(entry)) return false;
-    return st.petDefaults?.allowCrossHostDelegation === true;
+    if (!entryHasCompanionCap(entry)) return false;
+    return st.companionDefaults?.allowCrossHostDelegation === true;
   }
 
   function findLiveEntryByHostId(hostId: string): Entry | undefined {
@@ -2165,7 +2256,7 @@ export function createHostDirectoryStore(
   function dispatchRelayReply(
     delegationId: string,
     targetEntry: Entry,
-    toPetId: string,
+    toCompanionId: string,
     text: string,
     replyVersion: number,
     explicitCommandId?: string,
@@ -2177,8 +2268,8 @@ export function createHostDirectoryStore(
     runRelayTask(opKey, async () => {
       try {
         const receipt = await targetEntry.store.client.command(
-          "pet.delegate.reply",
-          { petId: toPetId, delegationId, text },
+          "companion.delegate.reply",
+          { companionId: toCompanionId, delegationId, text },
           explicitCommandId ?? `relay-reply-${delegationId}-${replyVersion}`,
         );
         if (receipt.status !== "accepted") {
@@ -2213,12 +2304,12 @@ export function createHostDirectoryStore(
     const sourceHostId = entryRealHostId(src.entry);
     const targetHostId = entryRealHostId(tgt.entry);
     if (!sourceHostId || !targetHostId) return;
-    if (fromDel.fromPet.hostId !== sourceHostId || fromDel.toPet.hostId !== targetHostId) return;
-    if (toDel.fromPet.hostId !== sourceHostId || toDel.toPet.hostId !== targetHostId) return;
+    if (fromDel.fromCompanion.hostId !== sourceHostId || fromDel.toCompanion.hostId !== targetHostId) return;
+    if (toDel.fromCompanion.hostId !== sourceHostId || toDel.toCompanion.hostId !== targetHostId) return;
     const sourceEpoch = entryRealDataEpoch(src.entry);
     const targetEpoch = entryRealDataEpoch(tgt.entry);
-    if (sourceEpoch && fromDel.fromPet.dataEpoch && sourceEpoch !== fromDel.fromPet.dataEpoch) return;
-    if (targetEpoch && fromDel.toPet.dataEpoch && targetEpoch !== fromDel.toPet.dataEpoch) return;
+    if (sourceEpoch && fromDel.fromCompanion.dataEpoch && sourceEpoch !== fromDel.fromCompanion.dataEpoch) return;
+    if (targetEpoch && fromDel.toCompanion.dataEpoch && targetEpoch !== fromDel.toCompanion.dataEpoch) return;
 
     if (
       fromDel.status === "running" &&
@@ -2227,7 +2318,13 @@ export function createHostDirectoryStore(
       fromDel.version > toDel.version &&
       (relayedReplyVersion.get(delegationId) ?? 0) < fromDel.version
     ) {
-      dispatchRelayReply(delegationId, tgt.entry, fromDel.toPet.petId, fromDel.needsInputPrompt, fromDel.version);
+      dispatchRelayReply(
+        delegationId,
+        tgt.entry,
+        fromDel.toCompanion.companionId,
+        fromDel.needsInputPrompt,
+        fromDel.version,
+      );
     }
   }
 
@@ -2247,18 +2344,18 @@ export function createHostDirectoryStore(
     }
   };
 
-  function recordObservedRelayDelegation(observerEntry: Entry, d: PetDelegation) {
+  function recordObservedRelayDelegation(observerEntry: Entry, d: CompanionDelegation) {
     if (d.transportMode !== "client_relay") return;
     const observerHostId = entryRealHostId(observerEntry);
     if (!observerHostId) return;
-    if (observerHostId === d.fromPet.hostId) {
+    if (observerHostId === d.fromCompanion.hostId) {
       const prev = sourceDelegations.get(d.delegationId);
       if (!prev || prev.entry !== observerEntry || d.version >= prev.delegation.version) {
         sourceDelegations.delete(d.delegationId);
         sourceDelegations.set(d.delegationId, { entry: observerEntry, delegation: d });
         trimRelayMap(sourceDelegations);
       }
-    } else if (observerHostId === d.toPet.hostId) {
+    } else if (observerHostId === d.toCompanion.hostId) {
       const prev = targetDelegations.get(d.delegationId);
       if (!prev || prev.entry !== observerEntry || d.version >= prev.delegation.version) {
         targetDelegations.delete(d.delegationId);
@@ -2268,19 +2365,19 @@ export function createHostDirectoryStore(
     }
   }
 
-  function processRelayDelegation(observerEntry: Entry, d: PetDelegation) {
+  function processRelayDelegation(observerEntry: Entry, d: CompanionDelegation) {
     if (!running || disposed || d.transportMode !== "client_relay") return;
     const observerHostId = entryRealHostId(observerEntry);
     if (!observerHostId) return;
     recordObservedRelayDelegation(observerEntry, d);
 
     // Zero third-Host transitive hop: observer MUST be either the originating Host or the target Host.
-    if (observerHostId === d.fromPet.hostId) {
-      const targetEntry = findLiveEntryByHostId(d.toPet.hostId);
+    if (observerHostId === d.fromCompanion.hostId) {
+      const targetEntry = findLiveEntryByHostId(d.toCompanion.hostId);
       if (!targetEntry || targetEntry === observerEntry) return;
       if (!isEntryRelayAuthorized(observerEntry) || !isEntryRelayAuthorized(targetEntry)) return;
       const targetEpoch = entryRealDataEpoch(targetEntry);
-      if (targetEpoch && d.toPet.dataEpoch && targetEpoch !== d.toPet.dataEpoch) return;
+      if (targetEpoch && d.toCompanion.dataEpoch && targetEpoch !== d.toCompanion.dataEpoch) return;
 
       if (d.status === "pending_delivery" && !relayedAcceptIds.has(d.delegationId)) {
         runRelayTask(`accept:${d.delegationId}`, async () => {
@@ -2291,10 +2388,10 @@ export function createHostDirectoryStore(
             sha256: string;
             contentBase64: string;
           }> = [];
-          if (!d.cancelRequested && d.attachments.length > 0 && observerEntry.store.client.pet) {
+          if (!d.cancelRequested && d.attachments.length > 0 && observerEntry.store.client.companion) {
             for (const att of d.attachments) {
-              const blob = await observerEntry.store.client.pet.delegationAttachment(
-                d.fromPet.petId,
+              const blob = await observerEntry.store.client.companion.delegationAttachment(
+                d.fromCompanion.companionId,
                 d.delegationId,
                 att.name,
               );
@@ -2309,11 +2406,11 @@ export function createHostDirectoryStore(
             }
           }
           const receipt = await targetEntry.store.client.command(
-            "pet.delegate.relayAccept",
+            "companion.delegate.relayAccept",
             {
               delegation: d,
               ...(attachments.length > 0
-                ? { attachments: attachments as CommandInput<"pet.delegate.relayAccept">["attachments"] }
+                ? { attachments: attachments as CommandInput<"companion.delegate.relayAccept">["attachments"] }
                 : {}),
             },
             `relay-accept-${d.delegationId}`,
@@ -2333,8 +2430,8 @@ export function createHostDirectoryStore(
       ) {
         runRelayTask(`cancel:${d.delegationId}`, async () => {
           const receipt = await targetEntry.store.client.command(
-            "pet.delegate.cancel",
-            { petId: d.toPet.petId, delegationId: d.delegationId },
+            "companion.delegate.cancel",
+            { companionId: d.toCompanion.companionId, delegationId: d.delegationId },
             `relay-cancel-${d.delegationId}`,
           );
           if (receipt.status === "accepted") {
@@ -2354,12 +2451,12 @@ export function createHostDirectoryStore(
       return;
     }
 
-    if (observerHostId === d.toPet.hostId) {
-      const sourceEntry = findLiveEntryByHostId(d.fromPet.hostId);
+    if (observerHostId === d.toCompanion.hostId) {
+      const sourceEntry = findLiveEntryByHostId(d.fromCompanion.hostId);
       if (!sourceEntry || sourceEntry === observerEntry) return;
       if (!isEntryRelayAuthorized(observerEntry) || !isEntryRelayAuthorized(sourceEntry)) return;
       const sourceEpoch = entryRealDataEpoch(sourceEntry);
-      if (sourceEpoch && d.fromPet.dataEpoch && sourceEpoch !== d.fromPet.dataEpoch) return;
+      if (sourceEpoch && d.fromCompanion.dataEpoch && sourceEpoch !== d.fromCompanion.dataEpoch) return;
 
       if (d.status === "needs_input") {
         if (sourceDelegations.has(d.delegationId)) {
@@ -2382,9 +2479,9 @@ export function createHostDirectoryStore(
             immutableRelPath: string;
             contentBase64: string;
           }> = [];
-          if (d.resultArtifacts.length > 0 && observerEntry.store.client.pet) {
+          if (d.resultArtifacts.length > 0 && observerEntry.store.client.companion) {
             for (const art of d.resultArtifacts) {
-              const blob = await observerEntry.store.client.pet.relayDelegationArtifact(d.delegationId, art.name);
+              const blob = await observerEntry.store.client.companion.relayDelegationArtifact(d.delegationId, art.name);
               const bytes = new Uint8Array(await blob.arrayBuffer());
               resultArtifacts.push({
                 name: art.name,
@@ -2397,7 +2494,7 @@ export function createHostDirectoryStore(
             }
           }
           const receipt = await sourceEntry.store.client.command(
-            "pet.delegate.relayDeliverResult",
+            "companion.delegate.relayDeliverResult",
             {
               delegationId: d.delegationId,
               version: ver,
@@ -2417,13 +2514,13 @@ export function createHostDirectoryStore(
     }
   }
 
-  async function fetchRelayDelegationsForEntry(entry: Entry): Promise<PetDelegation[]> {
-    if (!running || disposed || !isEntryRelayAuthorized(entry) || !entry.store.client.pet) return [];
-    const pets = entry.store.getState().pets;
-    const out: PetDelegation[] = [];
-    for (const p of pets) {
+  async function fetchRelayDelegationsForEntry(entry: Entry): Promise<CompanionDelegation[]> {
+    if (!running || disposed || !isEntryRelayAuthorized(entry) || !entry.store.client.companion) return [];
+    const companions = entry.store.getState().companions;
+    const out: CompanionDelegation[] = [];
+    for (const p of companions) {
       try {
-        const list = await entry.store.client.pet.delegations(p.petId);
+        const list = await entry.store.client.companion.delegations(p.companionId);
         if (!running || disposed) return out;
         for (const d of list) {
           if (d.transportMode === "client_relay") {
@@ -2453,7 +2550,7 @@ export function createHostDirectoryStore(
 
   function syncAllRelayDelegations() {
     if (!running || disposed) return;
-    // Client-side Pet delegation relay requires at least 2 live relay-authorized Hosts.
+    // Client-side Companion delegation relay requires at least 2 live relay-authorized Hosts.
     let relayCapableHosts = 0;
     for (const entry of entries.values()) {
       if (isEntryRelayAuthorized(entry)) relayCapableHosts++;
@@ -2640,7 +2737,7 @@ export function createHostDirectoryStore(
     const handleStoreUpdate = (change?: {
       treeChanged: boolean;
       convIds?: readonly string[];
-      petIds?: readonly string[];
+      companionIds?: readonly string[];
     }) => {
       const next = entry.store.getState();
       // Skip composition for cursor-only heartbeats.
@@ -2648,7 +2745,7 @@ export function createHostDirectoryStore(
         change &&
         !change.treeChanged &&
         (!change.convIds || change.convIds.length === 0) &&
-        (!change.petIds || change.petIds.length === 0) &&
+        (!change.companionIds || change.companionIds.length === 0) &&
         lastRawTree.connection === next.connection &&
         lastRawTree.seq !== next.seq &&
         lastRawTree.conversations === next.conversations &&
@@ -2671,19 +2768,19 @@ export function createHostDirectoryStore(
         !change.treeChanged &&
         change.convIds &&
         change.convIds.length > 0 &&
-        (!change.petIds || change.petIds.length === 0) &&
+        (!change.companionIds || change.companionIds.length === 0) &&
         lastRawTree.connection === next.connection &&
-        lastRawTree.pets === next.pets &&
-        lastRawTree.petDelegations === next.petDelegations &&
+        lastRawTree.companions === next.companions &&
+        lastRawTree.companionDelegations === next.companionDelegations &&
         publishConvFastPath(entry, next, change.convIds)
       ) {
         lastRawTree = next;
         return;
       }
       const prevConn = lastRawTree.connection;
-      const prevAllowRelay = lastRawTree.petDefaults?.allowCrossHostDelegation;
-      const prevDelegations = lastRawTree.petDelegations;
-      const prevPets = lastRawTree.pets;
+      const prevAllowRelay = lastRawTree.companionDefaults?.allowCrossHostDelegation;
+      const prevDelegations = lastRawTree.companionDelegations;
+      const prevCompanions = lastRawTree.companions;
       const treeChanged = change?.treeChanged === false ? false : hasTreeChanged(lastRawTree, next);
       lastRawTree = next;
       if (entry === local && prevConn !== next.connection) {
@@ -2691,23 +2788,23 @@ export function createHostDirectoryStore(
         else clearLocalLatency();
       }
       publish(treeChanged);
-      const petsRosterChanged =
-        next.pets !== prevPets &&
-        (next.pets.length !== prevPets.length ||
-          next.pets.some((p, i) => {
-            const prev = prevPets[i];
-            return !prev || prev.petId !== p.petId || prev.status !== p.status;
+      const companionsRosterChanged =
+        next.companions !== prevCompanions &&
+        (next.companions.length !== prevCompanions.length ||
+          next.companions.some((p, i) => {
+            const prev = prevCompanions[i];
+            return !prev || prev.companionId !== p.companionId || prev.status !== p.status;
           }));
       if (
         (next.connection === "live" && prevConn !== "live") ||
-        (next.petDefaults?.allowCrossHostDelegation === true && prevAllowRelay !== true) ||
-        (next.connection === "live" && petsRosterChanged)
+        (next.companionDefaults?.allowCrossHostDelegation === true && prevAllowRelay !== true) ||
+        (next.connection === "live" && companionsRosterChanged)
       ) {
         syncAllRelayDelegations();
       }
-      if (next.petDelegations !== prevDelegations) {
+      if (next.companionDelegations !== prevDelegations) {
         const seen = new Set<string>();
-        for (const list of Object.values(next.petDelegations ?? {})) {
+        for (const list of Object.values(next.companionDelegations ?? {})) {
           for (const d of list) {
             if (d.transportMode !== "client_relay" || seen.has(d.delegationId)) continue;
             seen.add(d.delegationId);
@@ -2784,9 +2881,9 @@ export function createHostDirectoryStore(
       enabled,
       ...(prior && { cached: prior }),
       store: createHostStore(client, {
-        isPetObserved: (id) => {
+        isCompanionObserved: (id) => {
           const source = sourceId(entry.store.getState(), binding);
-          return source !== null && observedPetWindows.has(scoped(source, id));
+          return source !== null && observedCompanionWindows.has(scoped(source, id));
         },
         ...(prior && { cachedTree: prior.tree }),
         treeCacheKey: `remote:${binding.hostId}|${binding.grant.id}`,
@@ -3007,10 +3104,10 @@ export function createHostDirectoryStore(
         throw new HostRequestError(400, "cross_host_resource", "Resources belong to different Hosts");
       return resource.value;
     });
-    if (type === "pet.delegate.start" && mapped.toPet && typeof mapped.toPet === "object") {
-      const toPet = mapped.toPet as { hostId: string; dataEpoch: string; petId: string };
-      if (typeof toPet.petId === "string" && toPet.petId.includes("~")) {
-        mapped.toPet = { ...toPet, petId: resolve(toPet.petId).value };
+    if (type === "companion.delegate.start" && mapped.toCompanion && typeof mapped.toCompanion === "object") {
+      const toCompanion = mapped.toCompanion as { hostId: string; dataEpoch: string; companionId: string };
+      if (typeof toCompanion.companionId === "string" && toCompanion.companionId.includes("~")) {
+        mapped.toCompanion = { ...toCompanion, companionId: resolve(toCompanion.companionId).value };
       }
     }
     if (Array.isArray(mapped.agentIds)) {
@@ -3058,20 +3155,24 @@ export function createHostDirectoryStore(
       });
     }
     const source = sourceId(entry.store.getState(), entry.binding);
-    const findDelegationInEntry = (target: Entry, delegationId: string): PetDelegation | undefined =>
-      Object.values(target.store.getState().petDelegations ?? {})
+    const findDelegationInEntry = (target: Entry, delegationId: string): CompanionDelegation | undefined =>
+      Object.values(target.store.getState().companionDelegations ?? {})
         .flat()
         .find((d) => d.delegationId === delegationId) ?? sourceDelegations.get(delegationId)?.delegation;
     const preReplyDelegation =
-      type === "pet.delegate.reply"
-        ? findDelegationInEntry(entry, (mapped as CommandInput<"pet.delegate.reply">).delegationId)
+      type === "companion.delegate.reply"
+        ? findDelegationInEntry(entry, (mapped as CommandInput<"companion.delegate.reply">).delegationId)
         : undefined;
     const receipt = await entry.store.command(type, mapped as CommandInput<T>, commandId);
-    if (type === "pet.delegate.reply" && receipt.status === "accepted") {
-      const replyInput = mapped as CommandInput<"pet.delegate.reply">;
+    if (type === "companion.delegate.reply" && receipt.status === "accepted") {
+      const replyInput = mapped as CommandInput<"companion.delegate.reply">;
       const postReplyDelegation = findDelegationInEntry(entry, replyInput.delegationId);
       const matched = postReplyDelegation ?? preReplyDelegation;
-      if (matched && matched.transportMode === "client_relay" && entryRealHostId(entry) === matched.fromPet.hostId) {
+      if (
+        matched &&
+        matched.transportMode === "client_relay" &&
+        entryRealHostId(entry) === matched.fromCompanion.hostId
+      ) {
         const replyVersion =
           postReplyDelegation &&
           postReplyDelegation.status === "running" &&
@@ -3087,12 +3188,12 @@ export function createHostDirectoryStore(
             needsInputPrompt: replyInput.text,
           },
         });
-        const targetEntry = findLiveEntryByHostId(matched.toPet.hostId);
+        const targetEntry = findLiveEntryByHostId(matched.toCompanion.hostId);
         if (targetEntry && isEntryRelayAuthorized(entry) && isEntryRelayAuthorized(targetEntry)) {
           dispatchRelayReply(
             matched.delegationId,
             targetEntry,
-            matched.toPet.petId,
+            matched.toCompanion.companionId,
             replyInput.text,
             replyVersion,
             commandId ? `relay-${commandId}` : undefined,
@@ -3575,14 +3676,14 @@ export function createHostDirectoryStore(
       }
       return client.readAgentContextBundle(agentId, opts);
     },
-    get petsByHost() {
-      return state.petsByHost ?? {};
+    get companionsByHost() {
+      return state.companionsByHost ?? {};
     },
-    get allPets() {
-      return state.allPets ?? state.pets;
+    get allCompanions() {
+      return state.allCompanions ?? state.companions;
     },
-    get primaryPet() {
-      return state.primaryPet ?? null;
+    get primaryCompanion() {
+      return state.primaryCompanion ?? null;
     },
     get capacityByHost() {
       return state.capacityByHost ?? {};
@@ -5232,41 +5333,41 @@ export function createHostDirectoryStore(
       };
       return historyClient;
     })(),
-    pet: (() => {
+    companion: (() => {
       const sc = (src: string | null, val: string) => (src ? scoped(src, val) : val);
-      const resolvePetTarget = (petId: string) => {
-        if (petId.includes("~")) return route(petId);
+      const resolveCompanionTarget = (companionId: string) => {
+        if (companionId.includes("~")) return route(companionId);
         const target = primaryEntry();
         assertConnected(target);
         return {
           entry: target,
           source: sourceId(target.store.getState(), target.binding),
-          value: petId,
+          value: companionId,
         };
       };
-      const requirePetClient = (entry: Entry): PetClient => {
-        if (!entry.store.client.pet) {
-          throw new HostRequestError(404, "pet_unavailable", "Pet endpoints are unavailable on this Host");
+      const requireCompanionClient = (entry: Entry): CompanionClient => {
+        if (!entry.store.client.companion) {
+          throw new HostRequestError(404, "companion_unavailable", "Companion endpoints are unavailable on this Host");
         }
-        return entry.store.client.pet;
+        return entry.store.client.companion;
       };
       return {
         async list(signal) {
           const liveEntries = [...entries.values()].filter(
             (e) =>
               e.enabled &&
-              entryHasPetCap(e) &&
-              e.store.client.pet &&
+              entryHasCompanionCap(e) &&
+              e.store.client.companion &&
               (e === local || e.store.getState().connection === "live"),
           );
           const batches = await Promise.all(
             liveEntries.map(async (entry) => {
-              const petClient = entry.store.client.pet;
-              if (!petClient) return [];
+              const companionClient = entry.store.client.companion;
+              if (!companionClient) return [];
               try {
                 const src = sourceId(entry.store.getState(), entry.binding);
-                const rows = await petClient.list(signal);
-                return rows.map((p) => ({ ...p, petId: sc(src, p.petId) }));
+                const rows = await companionClient.list(signal);
+                return rows.map((p) => ({ ...p, companionId: sc(src, p.companionId) }));
               } catch {
                 return [];
               }
@@ -5277,38 +5378,38 @@ export function createHostDirectoryStore(
         async defaults(signal) {
           const target = activePrimaryEntry();
           if (!target) throw new HostRequestError(503, "host_disconnected", "No connected Host is currently available");
-          return requirePetClient(target).defaults(signal);
+          return requireCompanionClient(target).defaults(signal);
         },
-        async get(petId, signal) {
-          const { entry, source, value } = resolvePetTarget(petId);
-          const cfg = await requirePetClient(entry).get(value, signal);
-          return { ...cfg, petId: sc(source, cfg.petId) };
+        async get(companionId, signal) {
+          const { entry, source, value } = resolveCompanionTarget(companionId);
+          const cfg = await requireCompanionClient(entry).get(value, signal);
+          return { ...cfg, companionId: sc(source, cfg.companionId) };
         },
-        async messages(petId, query) {
-          const { entry, source, value } = resolvePetTarget(petId);
-          const page = await requirePetClient(entry).messages(value, query);
+        async messages(companionId, query) {
+          const { entry, source, value } = resolveCompanionTarget(companionId);
+          const page = await requireCompanionClient(entry).messages(value, query);
           return {
             ...page,
-            messages: page.messages.map((m) => ({ ...m, petId: sc(source, m.petId) })),
+            messages: page.messages.map((m) => ({ ...m, companionId: sc(source, m.companionId) })),
           };
         },
-        async uploadAttachment(petId, payload, signal) {
-          const { entry, value } = resolvePetTarget(petId);
-          return requirePetClient(entry).uploadAttachment(value, payload, signal);
+        async uploadAttachment(companionId, payload, signal) {
+          const { entry, value } = resolveCompanionTarget(companionId);
+          return requireCompanionClient(entry).uploadAttachment(value, payload, signal);
         },
-        async artifacts(petId, opts) {
-          const { entry, source, value } = resolvePetTarget(petId);
-          const list = await requirePetClient(entry).artifacts(value, opts);
-          return list.map((a) => ({ ...a, petId: sc(source, a.petId) }));
+        async artifacts(companionId, opts) {
+          const { entry, source, value } = resolveCompanionTarget(companionId);
+          const list = await requireCompanionClient(entry).artifacts(value, opts);
+          return list.map((a) => ({ ...a, companionId: sc(source, a.companionId) }));
         },
-        async permissions(petId, signal) {
-          const { entry, source, value } = resolvePetTarget(petId);
-          const list = await requirePetClient(entry).permissions(value, signal);
-          return list.map((p) => ({ ...p, petId: sc(source, p.petId) }));
+        async permissions(companionId, signal) {
+          const { entry, source, value } = resolveCompanionTarget(companionId);
+          const list = await requireCompanionClient(entry).permissions(value, signal);
+          return list.map((p) => ({ ...p, companionId: sc(source, p.companionId) }));
         },
-        async artifact(petId, artifactId, opts) {
-          const { entry, value } = resolvePetTarget(petId);
-          return requirePetClient(entry).artifact(value, artifactId, {
+        async artifact(companionId, artifactId, opts) {
+          const { entry, value } = resolveCompanionTarget(companionId);
+          return requireCompanionClient(entry).artifact(value, artifactId, {
             ...opts,
             ...(opts?.scheduler === undefined && entry.store.mediaScheduler
               ? { scheduler: entry.store.mediaScheduler }
@@ -5316,9 +5417,9 @@ export function createHostDirectoryStore(
             ...(opts?.scope === undefined ? { scope: entry.store.scopeForResource?.() ?? null } : {}),
           });
         },
-        async artifactRange(petId, artifactId, range, signal) {
-          const { entry, value } = resolvePetTarget(petId);
-          const readRange = requirePetClient(entry).artifactRange;
+        async artifactRange(companionId, artifactId, range, signal) {
+          const { entry, value } = resolveCompanionTarget(companionId);
+          const readRange = requireCompanionClient(entry).artifactRange;
           if (!readRange) {
             throw new HostRequestError(
               404,
@@ -5328,21 +5429,21 @@ export function createHostDirectoryStore(
           }
           return readRange(value, artifactId, range, signal);
         },
-        async uploadAvatar(petId, payload, signal) {
-          const { entry, value } = resolvePetTarget(petId);
-          const petClient = requirePetClient(entry);
-          if (!petClient.uploadAvatar) {
-            throw new Error("Connected Host client does not support Pet avatar uploads");
+        async uploadAvatar(companionId, payload, signal) {
+          const { entry, value } = resolveCompanionTarget(companionId);
+          const companionClient = requireCompanionClient(entry);
+          if (!companionClient.uploadAvatar) {
+            throw new Error("Connected Host client does not support Companion avatar uploads");
           }
-          return petClient.uploadAvatar(value, payload, signal);
+          return companionClient.uploadAvatar(value, payload, signal);
         },
-        async avatarAsset(petId, assetId, slot, opts) {
-          const { entry, value } = resolvePetTarget(petId);
-          const petClient = requirePetClient(entry);
-          if (!petClient.avatarAsset) {
-            throw new Error("Connected Host client does not support Pet avatar assets");
+        async avatarAsset(companionId, assetId, slot, opts) {
+          const { entry, value } = resolveCompanionTarget(companionId);
+          const companionClient = requireCompanionClient(entry);
+          if (!companionClient.avatarAsset) {
+            throw new Error("Connected Host client does not support Companion avatar assets");
           }
-          return petClient.avatarAsset(value, assetId, slot, {
+          return companionClient.avatarAsset(value, assetId, slot, {
             ...opts,
             ...(opts?.scheduler === undefined && entry.store.mediaScheduler
               ? { scheduler: entry.store.mediaScheduler }
@@ -5350,61 +5451,61 @@ export function createHostDirectoryStore(
             ...(opts?.scope === undefined ? { scope: entry.store.scopeForResource?.() ?? null } : {}),
           });
         },
-        async exportAvatar(petId, signal) {
-          const { entry, value } = resolvePetTarget(petId);
-          const petClient = requirePetClient(entry);
-          if (!petClient.exportAvatar) {
-            throw new Error("Connected Host client does not support Pet avatar export");
+        async exportAvatar(companionId, signal) {
+          const { entry, value } = resolveCompanionTarget(companionId);
+          const companionClient = requireCompanionClient(entry);
+          if (!companionClient.exportAvatar) {
+            throw new Error("Connected Host client does not support Companion avatar export");
           }
-          return petClient.exportAvatar(value, signal);
+          return companionClient.exportAvatar(value, signal);
         },
-        async turns(petId, opts) {
-          const { entry, source, value } = resolvePetTarget(petId);
-          const list = await requirePetClient(entry).turns(value, opts);
-          return list.map((t) => ({ ...t, petId: sc(source, t.petId) }));
+        async turns(companionId, opts) {
+          const { entry, source, value } = resolveCompanionTarget(companionId);
+          const list = await requireCompanionClient(entry).turns(value, opts);
+          return list.map((t) => ({ ...t, companionId: sc(source, t.companionId) }));
         },
-        async turnTrace(petId, turnId, opts) {
-          const { entry, value } = resolvePetTarget(petId);
-          return requirePetClient(entry).turnTrace(value, turnId, opts);
+        async turnTrace(companionId, turnId, opts) {
+          const { entry, value } = resolveCompanionTarget(companionId);
+          return requireCompanionClient(entry).turnTrace(value, turnId, opts);
         },
-        async turnContext(petId, signal) {
-          const { entry, source, value } = resolvePetTarget(petId);
-          const ctx = await requirePetClient(entry).turnContext(value, signal);
-          return { ...ctx, petId: sc(source, ctx.petId) };
+        async turnContext(companionId, signal) {
+          const { entry, source, value } = resolveCompanionTarget(companionId);
+          const ctx = await requireCompanionClient(entry).turnContext(value, signal);
+          return { ...ctx, companionId: sc(source, ctx.companionId) };
         },
-        async publishReceipt(petId, opId, signal) {
-          const { entry, source, value } = resolvePetTarget(petId);
-          const rec = await requirePetClient(entry).publishReceipt(value, opId, signal);
-          return rec ? { ...rec, petId: sc(source, rec.petId) } : null;
+        async publishReceipt(companionId, opId, signal) {
+          const { entry, source, value } = resolveCompanionTarget(companionId);
+          const rec = await requireCompanionClient(entry).publishReceipt(value, opId, signal);
+          return rec ? { ...rec, companionId: sc(source, rec.companionId) } : null;
         },
-        async workers(petId, opts) {
-          const { entry, source, value } = resolvePetTarget(petId);
-          const list = await requirePetClient(entry).workers(value, opts);
-          return list.map((w) => ({ ...w, petId: sc(source, w.petId) }));
+        async workers(companionId, opts) {
+          const { entry, source, value } = resolveCompanionTarget(companionId);
+          const list = await requireCompanionClient(entry).workers(value, opts);
+          return list.map((w) => ({ ...w, companionId: sc(source, w.companionId) }));
         },
-        async matters(petId, signal) {
-          const { entry, source, value } = resolvePetTarget(petId);
-          const list = await requirePetClient(entry).matters(value, signal);
-          return list.map((m) => ({ ...m, petId: sc(source, m.petId) }));
+        async matters(companionId, signal) {
+          const { entry, source, value } = resolveCompanionTarget(companionId);
+          const list = await requireCompanionClient(entry).matters(value, signal);
+          return list.map((m) => ({ ...m, companionId: sc(source, m.companionId) }));
         },
-        async delegations(petId, signal) {
-          const { entry, value } = resolvePetTarget(petId);
-          return requirePetClient(entry).delegations(value, signal);
+        async delegations(companionId, signal) {
+          const { entry, value } = resolveCompanionTarget(companionId);
+          return requireCompanionClient(entry).delegations(value, signal);
         },
         async delegationTargets(signal) {
           const liveEntries = [...entries.values()].filter(
-            (e) => e.enabled && entryHasPetCap(e) && e.store.getState().connection === "live",
+            (e) => e.enabled && entryHasCompanionCap(e) && e.store.getState().connection === "live",
           );
-          const byKey = new Map<string, PetDelegationTarget>();
+          const byKey = new Map<string, CompanionDelegationTarget>();
           const primary = activePrimaryEntry();
           const primaryHostId = primary ? entryRealHostId(primary) : null;
           const primaryAllowsRelay = Boolean(primary && isEntryRelayAuthorized(primary));
 
-          if (primary?.store.client.pet) {
+          if (primary?.store.client.companion) {
             try {
-              const directTargets = await primary.store.client.pet.delegationTargets(signal);
+              const directTargets = await primary.store.client.companion.delegationTargets(signal);
               for (const t of directTargets) {
-                const key = `${t.hostId}:${t.petId}`;
+                const key = `${t.hostId}:${t.companionId}`;
                 byKey.set(key, t);
               }
             } catch {
@@ -5420,8 +5521,8 @@ export function createHostDirectoryStore(
             const dataEpoch = entryRealDataEpoch(entry) ?? "";
             const isLocalToPrimary = hostId === primaryHostId;
             const relayEligible = isEntryRelayAuthorized(entry) && primaryAllowsRelay;
-            for (const p of st.pets) {
-              const key = `${hostId}:${p.petId}`;
+            for (const p of st.companions) {
+              const key = `${hostId}:${p.companionId}`;
               const existing = byKey.get(key);
               if (existing) {
                 if (!isLocalToPrimary && relayEligible) {
@@ -5431,18 +5532,18 @@ export function createHostDirectoryStore(
                 }
                 continue;
               }
-              const mode: PetDelegationTarget["transportMode"] = isLocalToPrimary ? "local" : "client_relay";
+              const mode: CompanionDelegationTarget["transportMode"] = isLocalToPrimary ? "local" : "client_relay";
               const eligible = isLocalToPrimary ? p.status === "active" : relayEligible && p.status === "active";
               const ineligibleReason = eligible
                 ? null
                 : p.status !== "active"
-                  ? `Pet status is ${p.status}`
+                  ? `Companion status is ${p.status}`
                   : "Cross-Host delegation is disabled on one or both Hosts";
               byKey.set(key, {
                 hostId,
                 hostName,
                 dataEpoch,
-                petId: p.petId,
+                companionId: p.companionId,
                 slug: p.slug,
                 name: p.name,
                 isPrimary: p.isPrimary,
@@ -5457,77 +5558,69 @@ export function createHostDirectoryStore(
           }
           return [...byKey.values()];
         },
-        async delegationAttachment(petId, delegationId, name, signal) {
-          const { entry, value } = resolvePetTarget(petId);
-          return requirePetClient(entry).delegationAttachment(value, delegationId, name, signal);
+        async delegationAttachment(companionId, delegationId, name, signal) {
+          const { entry, value } = resolveCompanionTarget(companionId);
+          return requireCompanionClient(entry).delegationAttachment(value, delegationId, name, signal);
         },
         async relayDelegationArtifact(delegationId, name, signal) {
           const target = activePrimaryEntry();
           if (!target) throw new HostRequestError(503, "host_disconnected", "No connected Host is currently available");
-          return requirePetClient(target).relayDelegationArtifact(delegationId, name, signal);
+          return requireCompanionClient(target).relayDelegationArtifact(delegationId, name, signal);
         },
-        async memory(petId, opts) {
-          const { entry, value } = resolvePetTarget(petId);
-          return requirePetClient(entry).memory(value, opts);
+        async memory(companionId, opts) {
+          const { entry, source, value } = resolveCompanionTarget(companionId);
+          const ov = await requireCompanionClient(entry).memory(value, opts);
+          return {
+            ...ov,
+            companionId: sc(source, ov.companionId),
+            recentRuns: ov.recentRuns.map((r) => ({ ...r, companionId: sc(source, r.companionId) })),
+          };
         },
-        async compactions(petId, signal) {
-          const { entry, source, value } = resolvePetTarget(petId);
-          const list = await requirePetClient(entry).compactions(value, signal);
-          return list.map((c) => ({ ...c, petId: sc(source, c.petId) }));
+        async memoryFile(companionId, path, signal) {
+          const { entry, source, value } = resolveCompanionTarget(companionId);
+          const file = await requireCompanionClient(entry).memoryFile(value, path, signal);
+          return { ...file, companionId: sc(source, file.companionId) };
         },
-        async files(petId, path, signal) {
-          const { entry, value } = resolvePetTarget(petId);
-          return requirePetClient(entry).files(value, path, signal);
+        async memoryRuns(companionId, signal) {
+          const { entry, source, value } = resolveCompanionTarget(companionId);
+          const list = await requireCompanionClient(entry).memoryRuns(value, signal);
+          return list.map((r) => ({ ...r, companionId: sc(source, r.companionId) }));
         },
-        async capabilities(petId, signal) {
-          const { entry, source, value } = resolvePetTarget(petId);
-          const cap = await requirePetClient(entry).capabilities(value, signal);
-          return { ...cap, petId: sc(source, cap.petId) };
+        async files(companionId, path, signal) {
+          const { entry, value } = resolveCompanionTarget(companionId);
+          return requireCompanionClient(entry).files(value, path, signal);
         },
-        async triggers(petId, signal) {
-          const { entry, source, value } = resolvePetTarget(petId);
-          const list = await requirePetClient(entry).triggers(value, signal);
-          return list.map((t) => ({ ...t, petId: sc(source, t.petId) }));
+        async capabilities(companionId, signal) {
+          const { entry, source, value } = resolveCompanionTarget(companionId);
+          const cap = await requireCompanionClient(entry).capabilities(value, signal);
+          return { ...cap, companionId: sc(source, cap.companionId) };
         },
-        async triggerRuns(petId, opts) {
-          const { entry, source, value } = resolvePetTarget(petId);
-          const list = await requirePetClient(entry).triggerRuns(value, opts);
-          return list.map((r) => ({ ...r, petId: sc(source, r.petId) }));
+        async triggers(companionId, signal) {
+          const { entry, source, value } = resolveCompanionTarget(companionId);
+          const list = await requireCompanionClient(entry).triggers(value, signal);
+          return list.map((t) => ({ ...t, companionId: sc(source, t.companionId) }));
         },
-        async triggerPreview(petId, triggerId, payload, opts) {
-          const { entry, source, value } = resolvePetTarget(petId);
-          const res = await requirePetClient(entry).triggerPreview(value, triggerId, payload, opts);
-          return { ...res, petId: sc(source, res.petId) };
+        async triggerRuns(companionId, opts) {
+          const { entry, source, value } = resolveCompanionTarget(companionId);
+          const list = await requireCompanionClient(entry).triggerRuns(value, opts);
+          return list.map((r) => ({ ...r, companionId: sc(source, r.companionId) }));
         },
-        async notificationRules(petId, signal) {
-          const { entry, source, value } = resolvePetTarget(petId);
-          const list = await requirePetClient(entry).notificationRules(value, signal);
-          return list.map((r) => ({ ...r, petId: r.petId ? sc(source, r.petId) : null }));
+        async triggerPreview(companionId, triggerId, payload, opts) {
+          const { entry, source, value } = resolveCompanionTarget(companionId);
+          const res = await requireCompanionClient(entry).triggerPreview(value, triggerId, payload, opts);
+          return { ...res, companionId: sc(source, res.companionId) };
         },
-        async notificationDeliveries(petId, opts) {
-          const { entry, source, value } = resolvePetTarget(petId);
-          const list = await requirePetClient(entry).notificationDeliveries(value, opts);
-          return list.map((d) => ({ ...d, petId: sc(source, d.petId) }));
+        async notificationRules(companionId, signal) {
+          const { entry, source, value } = resolveCompanionTarget(companionId);
+          const list = await requireCompanionClient(entry).notificationRules(value, signal);
+          return list.map((r) => ({ ...r, companionId: r.companionId ? sc(source, r.companionId) : null }));
         },
-        async market(opts) {
-          if (opts?.petId) {
-            const { entry, value } = resolvePetTarget(opts.petId);
-            return requirePetClient(entry).market({ ...opts, petId: value });
-          }
-          const target = activePrimaryEntry();
-          if (!target) throw new HostRequestError(503, "host_disconnected", "No connected Host is currently available");
-          return requirePetClient(target).market(opts);
+        async notificationDeliveries(companionId, opts) {
+          const { entry, source, value } = resolveCompanionTarget(companionId);
+          const list = await requireCompanionClient(entry).notificationDeliveries(value, opts);
+          return list.map((d) => ({ ...d, companionId: sc(source, d.companionId) }));
         },
-        async marketPreflight(input, signal) {
-          if (input.petId) {
-            const { entry, value } = resolvePetTarget(input.petId);
-            return requirePetClient(entry).marketPreflight({ ...input, petId: value }, signal);
-          }
-          const target = activePrimaryEntry();
-          if (!target) throw new HostRequestError(503, "host_disconnected", "No connected Host is currently available");
-          return requirePetClient(target).marketPreflight(input, signal);
-        },
-      } satisfies PetClient;
+      } satisfies CompanionClient;
     })(),
     ...(access && {
       deviceAccess: {
@@ -5919,7 +6012,7 @@ export function createHostDirectoryStore(
                 id: wrap(n.id),
                 workspaceId: n.workspaceId ? wrap(n.workspaceId) : null,
                 agentId: n.agentId ? wrap(n.agentId) : null,
-                petId: n.petId ? wrap(n.petId) : null,
+                companionId: n.companionId ? wrap(n.companionId) : null,
                 scheduleId: n.scheduleId ? wrap(n.scheduleId) : null,
                 runId: n.runId ? wrap(n.runId) : null,
               })),
@@ -5955,7 +6048,7 @@ export function createHostDirectoryStore(
               id: scoped(source, res.notification.id),
               workspaceId: res.notification.workspaceId ? scoped(source, res.notification.workspaceId) : null,
               agentId: res.notification.agentId ? scoped(source, res.notification.agentId) : null,
-              petId: res.notification.petId ? scoped(source, res.notification.petId) : null,
+              companionId: res.notification.companionId ? scoped(source, res.notification.companionId) : null,
               scheduleId: res.notification.scheduleId ? scoped(source, res.notification.scheduleId) : null,
               runId: res.notification.runId ? scoped(source, res.notification.runId) : null,
             }
@@ -5968,10 +6061,10 @@ export function createHostDirectoryStore(
         if (!entry.store.client.markAllNotificationsRead) return { ok: true, updated: 0 };
         return entry.store.client.markAllNotificationsRead({ ...input, agentId: value }, signal);
       }
-      if (input.petId) {
-        const { entry, value } = route(input.petId);
+      if (input.companionId) {
+        const { entry, value } = route(input.companionId);
         if (!entry.store.client.markAllNotificationsRead) return { ok: true, updated: 0 };
-        return entry.store.client.markAllNotificationsRead({ ...input, petId: value }, signal);
+        return entry.store.client.markAllNotificationsRead({ ...input, companionId: value }, signal);
       }
       if (input.scheduleId) {
         const { entry, value } = route(input.scheduleId);
@@ -6000,7 +6093,7 @@ export function createHostDirectoryStore(
               id: scoped(source, res.notification.id),
               workspaceId: res.notification.workspaceId ? scoped(source, res.notification.workspaceId) : null,
               agentId: res.notification.agentId ? scoped(source, res.notification.agentId) : null,
-              petId: res.notification.petId ? scoped(source, res.notification.petId) : null,
+              companionId: res.notification.companionId ? scoped(source, res.notification.companionId) : null,
               scheduleId: res.notification.scheduleId ? scoped(source, res.notification.scheduleId) : null,
               runId: res.notification.runId ? scoped(source, res.notification.runId) : null,
             }
@@ -7499,20 +7592,20 @@ export function createHostDirectoryStore(
       if (!entry.store.client.listAgentGenui) return [];
       return entry.store.client.listAgentGenui(value, opts);
     },
-    async publishPetGenui(petId, input, signal) {
-      const { entry, value } = route(petId);
-      if (!entry.store.client.publishPetGenui) {
+    async publishCompanionGenui(companionId, input, signal) {
+      const { entry, value } = route(companionId);
+      if (!entry.store.client.publishCompanionGenui) {
         throw new HostRequestError(404, "genui_unavailable", "GenUI is unavailable on this Host");
       }
-      return entry.store.client.publishPetGenui(value, input, signal);
+      return entry.store.client.publishCompanionGenui(value, input, signal);
     },
-    async listPetGenui(petId, opts) {
-      const { entry, value } = route(petId);
-      if (!entry.store.client.listPetGenui) return [];
-      return entry.store.client.listPetGenui(value, opts);
+    async listCompanionGenui(companionId, opts) {
+      const { entry, value } = route(companionId);
+      if (!entry.store.client.listCompanionGenui) return [];
+      return entry.store.client.listCompanionGenui(value, opts);
     },
     async getGenui(genuiId, opts) {
-      const hint = opts?.agentId || opts?.petId || opts?.resourceId || genuiId;
+      const hint = opts?.agentId || opts?.companionId || opts?.resourceId || genuiId;
       const { entry } = route(hint);
       if (!entry.store.client.getGenui) {
         throw new HostRequestError(404, "genui_unavailable", "GenUI is unavailable on this Host");
@@ -7520,15 +7613,15 @@ export function createHostDirectoryStore(
       const unscope = (raw: string) => (raw.includes("~") ? resolve(raw).value : raw);
       const rawGenuiId = unscope(genuiId);
       const rawAgentId = opts?.agentId ? unscope(opts.agentId) : undefined;
-      const rawPetId = opts?.petId ? unscope(opts.petId) : undefined;
+      const rawCompanionId = opts?.companionId ? unscope(opts.companionId) : undefined;
       return entry.store.client.getGenui(rawGenuiId, {
         ...(rawAgentId ? { agentId: rawAgentId } : {}),
-        ...(rawPetId ? { petId: rawPetId } : {}),
+        ...(rawCompanionId ? { companionId: rawCompanionId } : {}),
         ...(opts?.signal ? { signal: opts.signal } : {}),
       });
     },
     async getGenuiAsset(genuiId, assetKey, opts) {
-      const hint = opts?.agentId || opts?.petId || opts?.resourceId || genuiId;
+      const hint = opts?.agentId || opts?.companionId || opts?.resourceId || genuiId;
       const { entry } = route(hint);
       if (!entry.store.client.getGenuiAsset) {
         throw new HostRequestError(404, "genui_unavailable", "GenUI asset reads are unavailable on this Host");
@@ -7536,10 +7629,10 @@ export function createHostDirectoryStore(
       const unscope = (raw: string) => (raw.includes("~") ? resolve(raw).value : raw);
       const rawGenuiId = unscope(genuiId);
       const rawAgentId = opts?.agentId ? unscope(opts.agentId) : undefined;
-      const rawPetId = opts?.petId ? unscope(opts.petId) : undefined;
+      const rawCompanionId = opts?.companionId ? unscope(opts.companionId) : undefined;
       return entry.store.client.getGenuiAsset(rawGenuiId, assetKey, {
         ...(rawAgentId ? { agentId: rawAgentId } : {}),
-        ...(rawPetId ? { petId: rawPetId } : {}),
+        ...(rawCompanionId ? { companionId: rawCompanionId } : {}),
         ...(opts?.signal ? { signal: opts.signal } : {}),
       });
     },
@@ -7881,157 +7974,165 @@ export function createHostDirectoryStore(
       };
     },
     getConversation: (agentId) => state.conversations[agentId],
-    subscribePet(petId, listener, observeMessages = true) {
-      let set = petListeners.get(petId);
+    subscribeCompanion(companionId, listener, observeMessages = true) {
+      let set = companionListeners.get(companionId);
       if (!set) {
         set = new Set();
-        petListeners.set(petId, set);
+        companionListeners.set(companionId, set);
       }
       set.add(listener);
-      if (observeMessages) observedPetWindows.set(petId, (observedPetWindows.get(petId) ?? 0) + 1);
-      if (observeMessages && observedPetWindows.get(petId) === 1) {
-        const source = petId.split("~", 1)[0];
+      if (observeMessages)
+        observedCompanionWindows.set(companionId, (observedCompanionWindows.get(companionId) ?? 0) + 1);
+      if (observeMessages && observedCompanionWindows.get(companionId) === 1) {
+        const source = companionId.split("~", 1)[0];
         const owner = [...entries.values()].find((entry) => sourceId(entry.store.getState(), entry.binding) === source);
-        owner?.store.revalidateObservedPetMessages?.();
+        owner?.store.revalidateObservedCompanionMessages?.();
       }
       return () => {
         if (observeMessages) {
-          const n = observedPetWindows.get(petId) ?? 0;
-          if (n <= 1) observedPetWindows.delete(petId);
-          else observedPetWindows.set(petId, n - 1);
+          const n = observedCompanionWindows.get(companionId) ?? 0;
+          if (n <= 1) observedCompanionWindows.delete(companionId);
+          else observedCompanionWindows.set(companionId, n - 1);
         }
         set?.delete(listener);
-        if (set?.size === 0) petListeners.delete(petId);
+        if (set?.size === 0) companionListeners.delete(companionId);
       };
     },
-    getPetConversation: (petId) => state.petConversations?.[petId],
-    setPetScrollAnchor(petId, seq) {
+    getCompanionConversation: (companionId) => state.companionConversations?.[companionId],
+    setCompanionScrollAnchor(companionId, seq) {
       try {
-        const { entry, value } = resolve(petId);
-        entry.store.setPetScrollAnchor?.(value, seq);
+        const { entry, value } = resolve(companionId);
+        entry.store.setCompanionScrollAnchor?.(value, seq);
       } catch {
         /* ignore unresolved */
       }
     },
-    getPetScrollAnchor(petId) {
+    getCompanionScrollAnchor(companionId) {
       try {
-        const { entry, value } = resolve(petId);
-        return entry.store.getPetScrollAnchor?.(value) ?? null;
+        const { entry, value } = resolve(companionId);
+        return entry.store.getCompanionScrollAnchor?.(value) ?? null;
       } catch {
         return null;
       }
     },
-    async loadPetMessages(petId, loadOpts) {
+    async loadCompanionMessages(companionId, loadOpts) {
       try {
-        const { entry, value } = resolve(petId);
+        const { entry, value } = resolve(companionId);
         if (!entry.enabled) return;
-        await entry.store.loadPetMessages?.(value, loadOpts);
+        await entry.store.loadCompanionMessages?.(value, loadOpts);
       } catch {
         /* unresolved host */
       }
     },
-    async loadOlderPetMessages(petId, limit) {
-      const { entry, value } = route(petId);
-      await entry.store.loadOlderPetMessages?.(value, limit);
+    async loadOlderCompanionMessages(companionId, limit) {
+      const { entry, value } = route(companionId);
+      await entry.store.loadOlderCompanionMessages?.(value, limit);
     },
-    async loadNewerPetMessages(petId, limit) {
-      const { entry, value } = route(petId);
-      await entry.store.loadNewerPetMessages?.(value, limit);
+    async loadNewerCompanionMessages(companionId, limit) {
+      const { entry, value } = route(companionId);
+      await entry.store.loadNewerCompanionMessages?.(value, limit);
     },
-    async loadPetConfig(petId) {
-      const { entry, source, value } = route(petId);
-      const cfg = await entry.store.loadPetConfig?.(value);
-      return cfg ? { ...cfg, petId: scoped(source, cfg.petId) } : null;
+    async loadCompanionConfig(companionId) {
+      const { entry, source, value } = route(companionId);
+      const cfg = await entry.store.loadCompanionConfig?.(value);
+      return cfg ? { ...cfg, companionId: scoped(source, cfg.companionId) } : null;
     },
-    async loadPetMatters(petId) {
-      const { entry, source, value } = route(petId);
-      const list = (await entry.store.loadPetMatters?.(value)) ?? [];
-      return list.map((m) => ({ ...m, petId: scoped(source, m.petId) }));
+    async loadCompanionMatters(companionId) {
+      const { entry, source, value } = route(companionId);
+      const list = (await entry.store.loadCompanionMatters?.(value)) ?? [];
+      return list.map((m) => ({ ...m, companionId: scoped(source, m.companionId) }));
     },
-    async loadPetHotMemory(petId) {
-      const { entry, value } = route(petId);
-      return (await entry.store.loadPetHotMemory?.(value)) ?? [];
+    async loadCompanionHotMemory(companionId) {
+      const { entry, source, value } = route(companionId);
+      const ov = (await entry.store.loadCompanionHotMemory?.(value)) ?? null;
+      return ov
+        ? {
+            ...ov,
+            companionId: scoped(source, ov.companionId),
+            recentRuns: ov.recentRuns.map((r) => ({ ...r, companionId: scoped(source, r.companionId) })),
+          }
+        : null;
     },
-    async loadPetDelegations(petId) {
-      const { entry, value } = route(petId);
-      return (await entry.store.loadPetDelegations?.(value)) ?? [];
+    async loadCompanionDelegations(companionId) {
+      const { entry, value } = route(companionId);
+      return (await entry.store.loadCompanionDelegations?.(value)) ?? [];
     },
-    async loadPetWorkers(petId) {
-      const { entry, source, value } = route(petId);
-      const list = (await entry.store.loadPetWorkers?.(value)) ?? [];
-      return list.map((w) => ({ ...w, petId: scoped(source, w.petId) }));
+    async loadCompanionWorkers(companionId) {
+      const { entry, source, value } = route(companionId);
+      const list = (await entry.store.loadCompanionWorkers?.(value)) ?? [];
+      return list.map((w) => ({ ...w, companionId: scoped(source, w.companionId) }));
     },
-    async loadPetTurns(petId, limit) {
-      const { entry, source, value } = route(petId);
-      const list = (await entry.store.loadPetTurns?.(value, limit)) ?? [];
-      return list.map((t) => ({ ...t, petId: scoped(source, t.petId) }));
+    async loadCompanionTurns(companionId, limit) {
+      const { entry, source, value } = route(companionId);
+      const list = (await entry.store.loadCompanionTurns?.(value, limit)) ?? [];
+      return list.map((t) => ({ ...t, companionId: scoped(source, t.companionId) }));
     },
-    async loadPetArtifacts(petId) {
-      const { entry, source, value } = route(petId);
-      const list = (await entry.store.loadPetArtifacts?.(value)) ?? [];
-      return list.map((a) => ({ ...a, petId: scoped(source, a.petId) }));
+    async loadCompanionArtifacts(companionId) {
+      const { entry, source, value } = route(companionId);
+      const list = (await entry.store.loadCompanionArtifacts?.(value)) ?? [];
+      return list.map((a) => ({ ...a, companionId: scoped(source, a.companionId) }));
     },
-    async loadPetPermissions(petId) {
-      const { entry, source, value } = route(petId);
-      const list = (await entry.store.loadPetPermissions?.(value)) ?? [];
-      return list.map((p) => ({ ...p, petId: scoped(source, p.petId) }));
+    async loadCompanionPermissions(companionId) {
+      const { entry, source, value } = route(companionId);
+      const list = (await entry.store.loadCompanionPermissions?.(value)) ?? [];
+      return list.map((p) => ({ ...p, companionId: scoped(source, p.companionId) }));
     },
-    async loadPetTriggers(petId) {
-      const { entry, source, value } = route(petId);
-      const list = (await entry.store.loadPetTriggers?.(value)) ?? [];
-      return list.map((t) => ({ ...t, petId: scoped(source, t.petId) }));
+    async loadCompanionTriggers(companionId) {
+      const { entry, source, value } = route(companionId);
+      const list = (await entry.store.loadCompanionTriggers?.(value)) ?? [];
+      return list.map((t) => ({ ...t, companionId: scoped(source, t.companionId) }));
     },
-    async loadPetTriggerRuns(petId, opts) {
-      const { entry, source, value } = route(petId);
-      const list = (await entry.store.loadPetTriggerRuns?.(value, opts)) ?? [];
-      return list.map((r) => ({ ...r, petId: scoped(source, r.petId) }));
+    async loadCompanionTriggerRuns(companionId, opts) {
+      const { entry, source, value } = route(companionId);
+      const list = (await entry.store.loadCompanionTriggerRuns?.(value, opts)) ?? [];
+      return list.map((r) => ({ ...r, companionId: scoped(source, r.companionId) }));
     },
-    async loadPetCompactions(petId) {
-      const { entry, source, value } = route(petId);
-      const list = (await entry.store.loadPetCompactions?.(value)) ?? [];
-      return list.map((c) => ({ ...c, petId: scoped(source, c.petId) }));
+    async loadCompanionMemoryRuns(companionId) {
+      const { entry, source, value } = route(companionId);
+      const list = (await entry.store.loadCompanionMemoryRuns?.(value)) ?? [];
+      return list.map((r) => ({ ...r, companionId: scoped(source, r.companionId) }));
     },
-    async loadPetNotificationDeliveries(petId, limit) {
-      const { entry, source, value } = route(petId);
-      const list = (await entry.store.loadPetNotificationDeliveries?.(value, limit)) ?? [];
-      return list.map((n) => ({ ...n, petId: scoped(source, n.petId) }));
+    async loadCompanionNotificationDeliveries(companionId, limit) {
+      const { entry, source, value } = route(companionId);
+      const list = (await entry.store.loadCompanionNotificationDeliveries?.(value, limit)) ?? [];
+      return list.map((n) => ({ ...n, companionId: scoped(source, n.companionId) }));
     },
-    async sendPetOutbox(petId, input, commandId) {
-      const { entry, source, value } = resolve(petId);
-      if (!entry.store.sendPetOutbox) {
-        throw new HostRequestError(501, "unsupported", "Pet outbox unavailable");
+    async sendCompanionOutbox(companionId, input, commandId) {
+      const { entry, source, value } = resolve(companionId);
+      if (!entry.store.sendCompanionOutbox) {
+        throw new HostRequestError(501, "unsupported", "Companion outbox unavailable");
       }
-      const item = await entry.store.sendPetOutbox(value, input, commandId);
-      return { ...item, petId: scoped(source, item.petId) };
+      const item = await entry.store.sendCompanionOutbox(value, input, commandId);
+      return { ...item, companionId: scoped(source, item.companionId) };
     },
-    async reconcilePetOutbox(petId, commandId) {
-      const { entry, source, value } = resolve(petId);
-      const list = (await entry.store.reconcilePetOutbox?.(value, commandId)) ?? [];
-      return list.map((o) => ({ ...o, petId: scoped(source, o.petId) }));
+    async reconcileCompanionOutbox(companionId, commandId) {
+      const { entry, source, value } = resolve(companionId);
+      const list = (await entry.store.reconcileCompanionOutbox?.(value, commandId)) ?? [];
+      return list.map((o) => ({ ...o, companionId: scoped(source, o.companionId) }));
     },
-    async retryPetOutboxItem(petId, commandId) {
-      const { entry, source, value } = resolve(petId);
-      if (!entry.store.retryPetOutboxItem) {
-        throw new HostRequestError(501, "unsupported", "Pet outbox unavailable");
+    async retryCompanionOutboxItem(companionId, commandId) {
+      const { entry, source, value } = resolve(companionId);
+      if (!entry.store.retryCompanionOutboxItem) {
+        throw new HostRequestError(501, "unsupported", "Companion outbox unavailable");
       }
-      const item = await entry.store.retryPetOutboxItem(value, commandId);
-      return { ...item, petId: scoped(source, item.petId) };
+      const item = await entry.store.retryCompanionOutboxItem(value, commandId);
+      return { ...item, companionId: scoped(source, item.companionId) };
     },
-    async dismissPetOutboxItem(petId, commandId) {
-      const { entry, value } = resolve(petId);
-      await entry.store.dismissPetOutboxItem?.(value, commandId);
+    async dismissCompanionOutboxItem(companionId, commandId) {
+      const { entry, value } = resolve(companionId);
+      await entry.store.dismissCompanionOutboxItem?.(value, commandId);
     },
-    async savePetDraft(petId, draft) {
-      const { entry, source, value } = resolve(petId);
-      if (!entry.store.savePetDraft) {
-        throw new HostRequestError(501, "unsupported", "Pet draft storage unavailable");
+    async saveCompanionDraft(companionId, draft) {
+      const { entry, source, value } = resolve(companionId);
+      if (!entry.store.saveCompanionDraft) {
+        throw new HostRequestError(501, "unsupported", "Companion draft storage unavailable");
       }
-      const saved = await entry.store.savePetDraft(value, draft);
-      return { ...saved, petId: scoped(source, saved.petId) };
+      const saved = await entry.store.saveCompanionDraft(value, draft);
+      return { ...saved, companionId: scoped(source, saved.companionId) };
     },
-    async clearPetDraft(petId) {
-      const { entry, value } = resolve(petId);
-      await entry.store.clearPetDraft?.(value);
+    async clearCompanionDraft(companionId) {
+      const { entry, value } = resolve(companionId);
+      await entry.store.clearCompanionDraft?.(value);
     },
     setObservedAgents(agentIds) {
       hasDirectoryFocus = true;
@@ -8090,8 +8191,8 @@ export function createHostDirectoryStore(
       listeners.clear();
       treeListeners.clear();
       convListeners.clear();
-      petListeners.clear();
-      observedPetWindows.clear();
+      companionListeners.clear();
+      observedCompanionWindows.clear();
       wsFilesInvalidatedListeners.clear();
       refreshedCapacityByHost.clear();
       relayedAcceptIds.clear();
@@ -8304,7 +8405,7 @@ export function createHostDirectoryStore(
       const source = directory.sourceForWorkspace(id);
       if (!source) return false;
       if (source.local || !source.capabilities) return true;
-      if (isPetFsWorkspaceId(id)) return source.capabilities.includes("operate");
+      if (isCompanionFsWorkspaceId(id)) return source.capabilities.includes("operate");
       if (isHostFsWorkspaceId(id)) {
         const caps = source.capabilities;
         return caps.includes("admin") && caps.includes("operate");

@@ -263,7 +263,7 @@ describe("Permissions settings tab, icon-only PermChip, and preference memory", 
     }
   });
 
-  it("applies 1-click Full autopilot preset across Agents & Pet, and supports 1-click Full access & continue on pending approval cards", async () => {
+  it("applies 1-click Full autopilot preset across Agents & Companion, and supports 1-click Full access & continue on pending approval cards", async () => {
     const app = mountWorkbench();
     try {
       await waitFor(() => expect(app.store.getState().connection).toBe("live"));
@@ -290,7 +290,7 @@ describe("Permissions settings tab, icon-only PermChip, and preference memory", 
         { timeout: 5_000 },
       );
 
-      // 2. Open Settings › Permissions and apply 1-click "全开畅行" preset -> updates both Workbench defaults and Host Pet defaults
+      // 2. Open Settings › Permissions and apply 1-click "全开畅行" preset -> updates both Workbench defaults and Host Companion defaults
       const dlg = await openPermissionsSettings();
       const presetGroup = within(dlg).getByRole("radiogroup", { name: "一键权限方案" });
       fireEvent.click(within(presetGroup).getByRole("radio", { name: /全开畅行/ }));
@@ -303,8 +303,8 @@ describe("Permissions settings tab, icon-only PermChip, and preference memory", 
             .getByRole("radio", { name: /全开畅行/ })
             .getAttribute("aria-checked"),
         ).toBe("true");
-        expect(app.store.getState().petDefaults?.permissionMode).toBe("full");
-        expect(app.store.getState().petDefaults?.defaultWorkspacePolicy).toBe("all_workspaces");
+        expect(app.store.getState().companionDefaults?.permissionMode).toBe("full");
+        expect(app.store.getState().companionDefaults?.defaultWorkspacePolicy).toBe("all_workspaces");
       });
     } finally {
       app.dispose();

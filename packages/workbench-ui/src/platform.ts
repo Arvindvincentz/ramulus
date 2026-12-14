@@ -53,7 +53,7 @@ export interface DesktopDeepLinkPayload {
   invite?: string;
   hostId?: string;
   agentId?: string;
-  petId?: string;
+  companionId?: string;
   scheduleId?: string;
   cloudAuthCode?: string;
   cloudAuthState?: string;
@@ -70,7 +70,7 @@ export interface DesktopOpenFilePayload {
 export interface DesktopQuickEntryPayload {
   text: string;
   imageDataUrl?: string;
-  target?: "new" | "pet";
+  target?: "new" | "companion";
 }
 
 export type DesktopKeepAwakeMode = "off" | "prevent_sleep" | "prevent_lock";
@@ -85,7 +85,7 @@ export interface DesktopShellPreferences {
   updatePausedUntil?: number;
   /** Show compact pending count next to the macOS menu bar icon when items need attention (default: true). */
   showTrayCount?: boolean;
-  /** Keep the computer awake for background Pet triggers and long-running turns (default: "off"). */
+  /** Keep the computer awake for background Companion triggers and long-running turns (default: "off"). */
   keepAwakeMode?: DesktopKeepAwakeMode;
   /** Automatically restart the local Host when idle after a newer build is installed (default: true). */
   autoUpgradeLocalHost?: boolean;
@@ -93,13 +93,13 @@ export interface DesktopShellPreferences {
 
 export interface DesktopTrayItem {
   id: string;
-  kind: "approval" | "question" | "failed" | "completed" | "pet" | "plan" | "running";
+  kind: "approval" | "question" | "failed" | "completed" | "companion" | "plan" | "running";
   title: string;
   subtitle?: string;
   executor?: string;
   projectName?: string;
   agentId?: string;
-  petId?: string;
+  companionId?: string;
   hostId?: string;
   scheduleId?: string;
   notificationId?: string;
@@ -153,7 +153,7 @@ export interface DesktopTrayState {
 
 export type DesktopTrayAction =
   | { kind: "open-agent"; agentId: string; hostId?: string; notificationId?: string }
-  | { kind: "open-pet"; petId?: string; hostId?: string; notificationId?: string }
+  | { kind: "open-companion"; companionId?: string; hostId?: string; notificationId?: string }
   | { kind: "open-plans"; scheduleId?: string; notificationId?: string }
   | { kind: "open-uri"; url: string; notificationId?: string }
   | { kind: "new-agent" }
@@ -209,7 +209,7 @@ export interface WorkbenchDesktopShellAdapter {
 export interface DesktopNotificationClickPayload {
   agentId?: string;
   hostId?: string;
-  petId?: string;
+  companionId?: string;
   scheduleId?: string;
   notificationId?: string;
   url?: string;
@@ -646,7 +646,7 @@ export interface WorkbenchNotificationPayload {
   priority?: "urgent" | "normal" | "low";
   agentId?: string;
   hostId?: string;
-  petId?: string;
+  companionId?: string;
   scheduleId?: string;
   notificationId?: string;
   deepLink?: string;
@@ -665,7 +665,7 @@ export interface WorkbenchNotificationsAdapter {
   checkPermission?: () => Promise<"granted" | "denied" | "prompt" | "unsupported">;
   /** Request OS notification permission if not yet granted. */
   requestPermission?: () => Promise<"granted" | "denied" | "prompt">;
-  /** Schedule an immediate local/OS notification when an Agent/Pet/Plan needs attention. */
+  /** Schedule an immediate local/OS notification when an Agent/Companion/Plan needs attention. */
   notify?: (payload: WorkbenchNotificationPayload) => Promise<boolean | void>;
   /** Dismiss any active OS notification matching `tag` once the user views or reads the item. */
   dismissByTag?: (tag: string) => Promise<void>;
@@ -748,7 +748,7 @@ export interface WorkbenchPlatform {
     invite?: string;
     hostId?: string;
     agentId?: string;
-    petId?: string;
+    companionId?: string;
     scheduleId?: string;
   }[];
   window?: WindowHints;
@@ -839,7 +839,7 @@ function createWebNotificationsAdapter(): WorkbenchNotificationsAdapter {
       const detail: DesktopNotificationClickPayload = {
         ...(payload.agentId ? { agentId: payload.agentId } : {}),
         ...(payload.hostId ? { hostId: payload.hostId } : {}),
-        ...(payload.petId ? { petId: payload.petId } : {}),
+        ...(payload.companionId ? { companionId: payload.companionId } : {}),
         ...(payload.scheduleId ? { scheduleId: payload.scheduleId } : {}),
         ...(payload.notificationId ? { notificationId: payload.notificationId } : {}),
         ...(payload.deepLink ? { url: payload.deepLink } : {}),

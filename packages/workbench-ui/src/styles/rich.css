@@ -280,7 +280,7 @@
   max-width: min(100%, 64rem);
 }
 @container pane (min-width: 48rem) {
-  .conv:not(.pet-turn-thread) .m.prose > .prose-a > .md-block > .rich-html[data-visualization="wide"] {
+  .conv:not(.companion-turn-thread) .m.prose > .prose-a > .md-block > .rich-html[data-visualization="wide"] {
     --visualization-width: min(64rem, calc(100cqi - 4rem));
     width: var(--visualization-width);
     max-width: none;
@@ -384,7 +384,7 @@
 .md > .md-block:last-child > .genui-shell {
   margin-bottom: 2px;
 }
-.pet-msg-bubble[data-has-genui="true"] {
+.companion-msg-bubble[data-has-genui="true"] {
   width: min(100%, 620px);
 }
 .genui-frame {

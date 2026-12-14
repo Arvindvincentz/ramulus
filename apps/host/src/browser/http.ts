@@ -10,8 +10,8 @@ import {
   BrowserRawInputAction,
   BrowserViewportPreset,
   BrowserWaitInput,
+  type CompanionTokenPrincipal,
   type DeviceGrant,
-  type PetTokenPrincipal,
   RuntimeSessionLifecycle,
 } from "@ramulus/core";
 import { type Context, Hono } from "hono";
@@ -23,10 +23,10 @@ import { type BrowserActor, BrowserError } from "./coordinator.ts";
 
 interface BrowserRequestAccess {
   authorityId: string;
-  actorKind: "local-operator" | "browser" | "device" | "agent" | "pet_turn";
+  actorKind: "local-operator" | "browser" | "device" | "agent" | "companion_turn";
   grant: DeviceGrant | null;
   agentPrincipal?: AgentPrincipal | null;
-  petPrincipal?: PetTokenPrincipal | null;
+  companionPrincipal?: CompanionTokenPrincipal | null;
 }
 
 type BrowserEnv = { Variables: { access?: BrowserRequestAccess } };
@@ -165,10 +165,12 @@ function actorFrom(c: Context<BrowserEnv>): BrowserActor {
   const access = c.get("access");
   return {
     kind: access?.actorKind ?? "local-operator",
-    actorId: access?.petPrincipal ? `pet:${access.petPrincipal.petId}` : (access?.authorityId ?? "local-operator"),
+    actorId: access?.companionPrincipal
+      ? `companion:${access.companionPrincipal.companionId}`
+      : (access?.authorityId ?? "local-operator"),
     deviceGrant: access?.grant ?? null,
     agentPrincipal: access?.agentPrincipal ?? null,
-    petPrincipal: access?.petPrincipal ?? null,
+    companionPrincipal: access?.companionPrincipal ?? null,
   };
 }
 

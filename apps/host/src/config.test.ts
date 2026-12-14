@@ -4,13 +4,13 @@ import { describe, expect, it } from "vitest";
 import { loadConfig, resolveHostConfig } from "./config.ts";
 
 describe("Host configuration path layout", () => {
-  it("converges default Host paths to ~/.ramulus (including pets/) and ~/Ramulus/{Personal,Worktrees}", () => {
+  it("converges default Host paths to ~/.ramulus (including companions/) and ~/Ramulus/{Personal,Worktrees}", () => {
     const userHome = homedir();
     const cfg = loadConfig({}, []);
 
     expect(cfg.home).toBe(resolve(join(userHome, ".ramulus")));
     expect(cfg.dataDir).toBe(resolve(join(userHome, ".ramulus", "host")));
-    expect(cfg.petsDir).toBe(resolve(join(userHome, ".ramulus", "pets")));
+    expect(cfg.companionsDir).toBe(resolve(join(userHome, ".ramulus", "companions")));
     expect(cfg.runtimesDir).toBe(resolve(join(userHome, ".ramulus", "runtimes")));
     expect(cfg.modelsDir).toBe(resolve(join(userHome, ".ramulus", "models")));
 
@@ -19,13 +19,13 @@ describe("Host configuration path layout", () => {
     expect(cfg.worktreesDir).toBe(resolve(join(userHome, "Ramulus", "Worktrees")));
   });
 
-  it("isolates Personal, pets and Worktrees under <RAMULUS_HOME> when RAMULUS_HOME is custom", () => {
+  it("isolates Personal, companions and Worktrees under <RAMULUS_HOME> when RAMULUS_HOME is custom", () => {
     const customHome = resolve("/tmp/ramulus-custom-host-home");
     const cfg = loadConfig({ RAMULUS_HOME: customHome }, []);
 
     expect(cfg.home).toBe(customHome);
     expect(cfg.dataDir).toBe(join(customHome, "host"));
-    expect(cfg.petsDir).toBe(join(customHome, "pets"));
+    expect(cfg.companionsDir).toBe(join(customHome, "companions"));
     expect(cfg.runtimesDir).toBe(join(customHome, "runtimes"));
     expect(cfg.modelsDir).toBe(join(customHome, "models"));
     expect(cfg.spacesDir).toBe(join(customHome, "spaces"));
@@ -41,7 +41,7 @@ describe("Host configuration path layout", () => {
     const withSpaces = loadConfig({ RAMULUS_HOME: customHome, RAMULUS_SPACES_DIR: customSpaces }, []);
     expect(withSpaces.spacesDir).toBe(customSpaces);
     expect(withSpaces.personalDir).toBe(join(customSpaces, "Personal"));
-    expect(withSpaces.petsDir).toBe(join(customHome, "pets"));
+    expect(withSpaces.companionsDir).toBe(join(customHome, "companions"));
     expect(withSpaces.worktreesDir).toBe(join(customSpaces, "Worktrees"));
 
     const withPersonal = loadConfig(
@@ -49,7 +49,7 @@ describe("Host configuration path layout", () => {
       [],
     );
     expect(withPersonal.personalDir).toBe(customPersonal);
-    expect(withPersonal.petsDir).toBe(join(customHome, "pets"));
+    expect(withPersonal.companionsDir).toBe(join(customHome, "companions"));
     expect(withPersonal.worktreesDir).toBe(join(customSpaces, "Worktrees"));
   });
 
@@ -66,7 +66,7 @@ describe("Host configuration path layout", () => {
     });
 
     expect(resolved.spacesDir).toBe(join(dir, "spaces"));
-    expect(resolved.petsDir).toBe(join(dir, "pets"));
+    expect(resolved.companionsDir).toBe(join(dir, "companions"));
     expect(resolved.worktreesDir).toBe(join(dir, "spaces", "Worktrees"));
     expect(resolved.runtimesDir).toBe(join(dir, "runtimes"));
     expect(resolved.modelsDir).toBe(join(dir, "models"));

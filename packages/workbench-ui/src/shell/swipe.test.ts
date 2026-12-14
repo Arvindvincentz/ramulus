@@ -54,7 +54,7 @@ describe("Workbench horizontal navigation", () => {
       null,
       "open-right",
     ]);
-    for (const hub of ["workbench", "more", "computer", "pet"] as const) {
+    for (const hub of ["workbench", "more", "computer", "companion"] as const) {
       expect(directions({ tier, hub, fromRight: true })).toEqual([null, null]);
     }
     expect(directions({ tier, start: "stage", planOverview: true })).toEqual(["plan-section", "plan-section"]);

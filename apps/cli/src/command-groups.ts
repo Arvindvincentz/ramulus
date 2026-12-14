@@ -238,13 +238,13 @@ export const commandGroups: readonly CommandGroup[] = [
   {
     families: [
       {
-        name: "pet",
+        name: "companion",
         category: "domains",
         summary:
-          "Multi-Pet companion control: turns, dual-plane publish, workers, delegation, matters, memory, watches & triggers",
+          "Multi-Companion control: turns, dual-plane publish, workers, delegation, matters, memory, watches & triggers",
       },
     ],
-    load: async () => (await import("./commands/pet.ts")).registerPetCommands,
+    load: async () => (await import("./commands/companion.ts")).registerCompanionCommands,
   },
   {
     families: [

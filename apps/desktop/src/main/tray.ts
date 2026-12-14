@@ -147,7 +147,7 @@ export function buildTrayMenuTemplate(options: {
           ? "● "
           : item.kind === "failed" || item.kind === "plan"
             ? "× "
-            : item.kind === "pet"
+            : item.kind === "companion"
               ? "✦ "
               : "";
       const label = `${prefix}${item.title}`.slice(0, 48);
@@ -163,10 +163,10 @@ export function buildTrayMenuTemplate(options: {
               url: item.deepLink,
               ...(item.notificationId ? { notificationId: item.notificationId } : {}),
             });
-          } else if (item.kind === "pet") {
+          } else if (item.kind === "companion") {
             options.onTrayAction?.({
-              kind: "open-pet",
-              ...(item.petId ? { petId: item.petId } : {}),
+              kind: "open-companion",
+              ...(item.companionId ? { companionId: item.companionId } : {}),
               ...(item.hostId ? { hostId: item.hostId } : {}),
               ...(item.notificationId ? { notificationId: item.notificationId } : {}),
             });

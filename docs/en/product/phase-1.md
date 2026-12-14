@@ -5,14 +5,14 @@
 Phase 1 delivers three pillars across all client surfaces:
 
 1. **Native Agent integration** — 18 built-in external Agent adapters (Codex, Claude Code, Pi, and 15 built-in ACP v1 adapters) and Custom ACP Agent support through each runtime's native protocol, including native permissions, questions, plans, titles, slash commands, and subagent visibility. The built-in `ramulus` Agent harness (`@ramulus/engine`) is currently disconnected from product surfaces and preserved in-repo for potential future reactivation. [Agent integration](../architecture/agent-integration.md) · [Native capabilities](../architecture/native-capabilities.md)
-2. **A full-featured Workbench and execution loop** — Projects, Workspaces, multi-level Git Worktrees, Agents, multi-Agent orchestration, embedded Ramulus Browser, Ramulus Computer desktop control, Spec, History, Plans, Library, and Pet.
+2. **A full-featured Workbench and execution loop** — Projects, Workspaces, multi-level Git Worktrees, Agents, multi-Agent orchestration, embedded Ramulus Browser, Ramulus Computer desktop control, Spec, History, Plans, Library, and Companion.
 3. **Every client surface with first-class bilingual i18n** — Desktop (Electron), Mobile (Capacitor iOS/Android), Web/H5 (PWA), and `ramulus` CLI sharing one Host + Client SDK contract, multi-Host pairing (LAN, Tailscale, self-hosted Relay), and full `zh-CN` / `en` + `"system"` localization. [Clients](../architecture/clients.md) · [Internationalization](../engineering/i18n.md)
 
 ## Scope
 
 ### Host and contract
 
-- Host service (Hono + SQLite with automatic sequential forward migrations from schema `v17`, currently `v25`): Projects, Workspaces, Worktrees, Agents, conversations, event log, permission/question records, command receipts, History search index, Spec/Knowledge index, Plans scheduler, Library, Pet, Browser coordinator, and Computer coordinator.
+- Host service (Hono + SQLite with automatic sequential forward migrations from schema `v17`, currently `v25`): Projects, Workspaces, Worktrees, Agents, conversations, event log, permission/question records, command receipts, History search index, Spec/Knowledge index, Plans scheduler, Library, Companion, Browser coordinator, and Computer coordinator.
 - HTTP commands and SSE observation; local access token; device/browser pairing; multi-Host connectivity over LAN, Tailscale, and self-hosted Relay; local Host supervisor (`@ramulus/host-service`). [Clients](../architecture/clients.md)
 - Client SDK: typed commands, SSE subscription, multi-Host `HostDirectory`, IndexedDB offline projections, and read models for the tree and conversations.
 
@@ -35,14 +35,14 @@ Phase 1 delivers three pillars across all client surfaces:
 
 ### Shell and destinations
 
-- Customizable destination rail (`Workbench`, `Computer`, `History`, `Plans`, `Spec`, `Library`), plus `Pet` item and account/host menu; ⌘1–⌘6 (and customizable shortcuts).
+- Customizable destination rail (`Workbench`, `Computer`, `History`, `Plans`, `Spec`, `Library`), plus `Companion` item and account/host menu; ⌘1–⌘6 (and customizable shortcuts).
 - Destination sidebar, title bar with crumb and Host chip, back/forward, sidebar toggles ⌘B / ⌘L.
 - Window groups: tabs, split right/down ⌘D / ⇧⌘D, drag to reorder/split, close group ⇧⌘W, reopen closed tabs.
 - Command palette ⌘K (with paste-any-ID/URI jump and bilingual language switching) and file mode ⌘P.
 - Four-tier responsive shell (`wide`, `medium-dock`, `medium-sheet`, `mobile` Master–Detail with draggable `BottomSheet`) across Desktop (`1440×900`), Tablet (`820×1180`), and Phone (`390×844`).
 - Six curated palettes (`neutral`, `ramulus`, `paper`, `rose`, `iris`, `slate`) plus Custom Theme Studio (OKLCH generator & share codes), light/dark/system appearances, radial View Transitions, and four-tier translucency.
 - Full Settings pages grouped under Preferences (General, Appearance, Typography, Voice, Editor & Terminal, Shortcuts), Device & Connections (Host & Connections, Pairing & Peers), AI & Capabilities (Accounts, Agents, Agent Permissions, Usage, Computer), System & Maintenance (System Doctor & Data, System Permissions), and About.
-- All destinations shipped end to end: `Workbench`, `Computer`, `History`, `Plans`, `Spec`, `Library` (Instructions, MCP servers, Skills, Profiles, Suites, Hooks, Native Sync), and `Pet`.
+- All destinations shipped end to end: `Workbench`, `Computer`, `History`, `Plans`, `Spec`, `Library` (Instructions, MCP servers, Skills, Profiles, Suites, Hooks, Native Sync), and `Companion`.
 
 ### Clients and i18n
 

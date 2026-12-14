@@ -8,6 +8,8 @@ import {
   type AgentReport,
   type Assignment,
   type BrowserSession,
+  type CompanionMatter,
+  type CompanionSummary,
   type ComputerSession,
   type CrossAgentQuestion,
   classifyPrefixedEntityId,
@@ -18,8 +20,6 @@ import {
   type HistorySessionSummary,
   KNOWN_EXECUTOR_IDS,
   type KnowledgeSource,
-  type PetMatter,
-  type PetSummary,
   type Project,
   parseRamulusUri,
   parseSessionIdentifier,
@@ -73,8 +73,8 @@ export interface RamulusEntityIndex {
   knowledgeSources: ReadonlyMap<string, KnowledgeSource>;
   schedules: ReadonlyMap<string, Schedule>;
   runs: ReadonlyMap<string, WorkRun>;
-  pets: ReadonlyMap<string, PetSummary>;
-  petMatters: ReadonlyMap<string, PetMatter>;
+  companions: ReadonlyMap<string, CompanionSummary>;
+  companionMatters: ReadonlyMap<string, CompanionMatter>;
   computerSessions: ReadonlyMap<string, ComputerSession>;
   terminals: ReadonlyMap<string, TerminalInfo>;
   browserSessions: ReadonlyMap<string, BrowserSession>;
@@ -116,8 +116,8 @@ export const EMPTY_ENTITY_INDEX: RamulusEntityIndex = {
   knowledgeSources: EMPTY_MAP,
   schedules: EMPTY_MAP,
   runs: EMPTY_MAP,
-  pets: EMPTY_MAP,
-  petMatters: EMPTY_MAP,
+  companions: EMPTY_MAP,
+  companionMatters: EMPTY_MAP,
   computerSessions: EMPTY_MAP,
   terminals: EMPTY_MAP,
   browserSessions: EMPTY_MAP,
@@ -342,13 +342,15 @@ function computeEntityIndexTag(
   for (const r of state?.runs ?? []) {
     sigParts.push(`r:${r.id}:${r.scheduleId}:${r.status}`);
   }
-  for (const pet of state?.allPets ?? state?.pets ?? []) {
-    const cfg = state?.petConfigs?.[pet.petId] ?? state?.petConfigs?.[unscopeIdentifier(pet.petId)];
+  for (const companion of state?.allCompanions ?? state?.companions ?? []) {
+    const cfg =
+      state?.companionConfigs?.[companion.companionId] ??
+      state?.companionConfigs?.[unscopeIdentifier(companion.companionId)];
     sigParts.push(
-      `pet:${pet.petId}:${pet.hostId}:${pet.name}:${pet.slug ?? ""}:${cfg?.nativeRef?.executor ?? ""}:${cfg?.nativeRef?.nativeId ?? ""}`,
+      `companion:${companion.companionId}:${companion.hostId}:${companion.name}:${companion.slug ?? ""}:${cfg?.nativeRef?.executor ?? ""}:${cfg?.nativeRef?.nativeId ?? ""}`,
     );
   }
-  for (const list of Object.values(state?.petMatters ?? {})) {
+  for (const list of Object.values(state?.companionMatters ?? {})) {
     for (const m of list ?? []) {
       sigParts.push(`mat:${m.matterId}:${m.slug ?? ""}:${m.title}:${m.status}`);
     }
@@ -490,18 +492,18 @@ export function buildRamulusEntityIndex(
     setWithUnscoped(runs, r.id, r);
   }
 
-  const pets = new Map<string, PetSummary>();
-  const allPets = state?.allPets ?? state?.pets ?? [];
-  for (const pet of allPets) {
-    setWithUnscoped(pets, pet.petId, pet);
-    if (pet.slug && !pets.has(pet.slug)) pets.set(pet.slug, pet);
+  const companions = new Map<string, CompanionSummary>();
+  const allCompanions = state?.allCompanions ?? state?.companions ?? [];
+  for (const companion of allCompanions) {
+    setWithUnscoped(companions, companion.companionId, companion);
+    if (companion.slug && !companions.has(companion.slug)) companions.set(companion.slug, companion);
   }
 
-  const petMatters = new Map<string, PetMatter>();
-  for (const list of Object.values(state?.petMatters ?? {})) {
+  const companionMatters = new Map<string, CompanionMatter>();
+  for (const list of Object.values(state?.companionMatters ?? {})) {
     for (const m of list ?? []) {
-      setWithUnscoped(petMatters, m.matterId, m);
-      if (m.slug && !petMatters.has(m.slug)) petMatters.set(m.slug, m);
+      setWithUnscoped(companionMatters, m.matterId, m);
+      if (m.slug && !companionMatters.has(m.slug)) companionMatters.set(m.slug, m);
     }
   }
 
@@ -538,8 +540,8 @@ export function buildRamulusEntityIndex(
     knowledgeSources,
     schedules,
     runs,
-    pets,
-    petMatters,
+    companions,
+    companionMatters,
     computerSessions,
     terminals,
     browserSessions,
@@ -566,10 +568,10 @@ interface LastIndexSnapshot {
   knowledgeSources: HostState["knowledgeSources"];
   schedules: HostState["schedules"];
   runs: HostState["runs"];
-  allPets: HostState["allPets"];
-  pets: HostState["pets"];
-  petConfigs: HostState["petConfigs"];
-  petMatters: HostState["petMatters"];
+  allCompanions: HostState["allCompanions"];
+  companions: HostState["companions"];
+  companionConfigs: HostState["companionConfigs"];
+  companionMatters: HostState["companionMatters"];
   computerSessions: HostState["computerSessions"];
   terminals: HostState["terminals"];
   browserSessions: HostState["browserSessions"];
@@ -598,10 +600,10 @@ function entitySlicesMatch(
     prev.knowledgeSources === state.knowledgeSources &&
     prev.schedules === state.schedules &&
     prev.runs === state.runs &&
-    prev.allPets === state.allPets &&
-    prev.pets === state.pets &&
-    prev.petConfigs === state.petConfigs &&
-    prev.petMatters === state.petMatters &&
+    prev.allCompanions === state.allCompanions &&
+    prev.companions === state.companions &&
+    prev.companionConfigs === state.companionConfigs &&
+    prev.companionMatters === state.companionMatters &&
     prev.computerSessions === state.computerSessions &&
     prev.terminals === state.terminals &&
     prev.browserSessions === state.browserSessions
@@ -626,10 +628,10 @@ function rememberLastSnapshot(
     knowledgeSources: state.knowledgeSources,
     schedules: state.schedules,
     runs: state.runs,
-    allPets: state.allPets,
-    pets: state.pets,
-    petConfigs: state.petConfigs,
-    petMatters: state.petMatters,
+    allCompanions: state.allCompanions,
+    companions: state.companions,
+    companionConfigs: state.companionConfigs,
+    companionMatters: state.companionMatters,
     computerSessions: state.computerSessions,
     terminals: state.terminals,
     browserSessions: state.browserSessions,
@@ -970,7 +972,7 @@ export function resolveRamulusUriTarget(
         };
       }
 
-      // Native Session ID: Managed Agent/Pet -> Cached History Native Session -> Calm Fallback
+      // Native Session ID: Managed Agent/Companion -> Cached History Native Session -> Calm Fallback
       const managed = lookupNativeSession(index.nativeSessions, sess);
       const execName = executorDisplayName(index, managed?.executor ?? sess.executor);
 
@@ -1003,20 +1005,20 @@ export function resolveRamulusUriTarget(
         };
       }
 
-      if (managed?.kind === "pet") {
-        const pet = managed.pet;
-        const label = pickLabel(explicitLabel, pet.name, sess.nativeId);
+      if (managed?.kind === "companion") {
+        const companion = managed.companion;
+        const label = pickLabel(explicitLabel, companion.name, sess.nativeId);
         return {
-          kind: "pet",
-          icon: "pet",
+          kind: "companion",
+          icon: "companion",
           label,
           badge: execName,
-          tooltip: `${pet.name} · ${execName} native session (${sess.nativeId})`,
-          uri: formatRamulusUri({ kind: "pet", hostId: pet.hostId, petId: pet.petId }),
+          tooltip: `${companion.name} · ${execName} native session (${sess.nativeId})`,
+          uri: formatRamulusUri({ kind: "companion", hostId: companion.hostId, companionId: companion.companionId }),
           rawId: sess.nativeId,
           executor: sess.executor,
           found: true,
-          target: { kind: "pet", hostId: pet.hostId, petId: pet.petId },
+          target: { kind: "companion", hostId: companion.hostId, companionId: companion.companionId },
         };
       }
 
@@ -1171,24 +1173,30 @@ export function resolveRamulusUriTarget(
       };
     }
 
-    case "pet": {
-      const pet = index.pets.get(target.petId) ?? index.pets.get(unscopeIdentifier(target.petId));
-      const label = pickLabel(explicitLabel, pet?.name, target.petId || "Pet");
-      const rawId = unscopeIdentifier(pet?.petId ?? target.petId);
+    case "companion": {
+      const companion =
+        index.companions.get(target.companionId) ?? index.companions.get(unscopeIdentifier(target.companionId));
+      const label = pickLabel(explicitLabel, companion?.name, target.companionId || "Companion");
+      const rawId = unscopeIdentifier(companion?.companionId ?? target.companionId);
       return {
-        kind: "pet",
-        icon: "pet",
+        kind: "companion",
+        icon: "companion",
         label,
-        tooltip: [pet?.name ?? label, rawId].filter(Boolean).join(" · "),
-        uri: pet ? formatRamulusUri({ kind: "pet", hostId: pet.hostId, petId: pet.petId }) : canonicalUri,
+        tooltip: [companion?.name ?? label, rawId].filter(Boolean).join(" · "),
+        uri: companion
+          ? formatRamulusUri({ kind: "companion", hostId: companion.hostId, companionId: companion.companionId })
+          : canonicalUri,
         rawId,
-        found: Boolean(pet),
-        target: pet ? { kind: "pet", hostId: pet.hostId, petId: pet.petId } : target,
+        found: Boolean(companion),
+        target: companion
+          ? { kind: "companion", hostId: companion.hostId, companionId: companion.companionId }
+          : target,
       };
     }
 
     case "matter": {
-      const mat = index.petMatters.get(target.slugOrId) ?? index.petMatters.get(unscopeIdentifier(target.slugOrId));
+      const mat =
+        index.companionMatters.get(target.slugOrId) ?? index.companionMatters.get(unscopeIdentifier(target.slugOrId));
       const label = pickLabel(explicitLabel, mat?.title, target.slugOrId);
       const rawId = mat?.slug ?? target.slugOrId;
       return {
@@ -1461,8 +1469,8 @@ function classifiedToTarget(kind: RamulusEntityKind, fullId: string): RamulusUri
       return { kind: "question", questionId: fullId };
     case "worktree_op":
       return { kind: "worktree_op", operationId: fullId };
-    case "pet":
-      return { kind: "pet", petId: fullId };
+    case "companion":
+      return { kind: "companion", companionId: fullId };
     case "matter":
       return { kind: "matter", slugOrId: fullId };
     case "spec":

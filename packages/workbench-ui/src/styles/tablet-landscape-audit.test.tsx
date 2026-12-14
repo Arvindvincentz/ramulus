@@ -328,8 +328,8 @@ describe("Landscape & Portrait Tablet H5/PWA contract audit", () => {
     const knowledgeCss = readFileSync(resolve(SRC_ROOT, "destinations/knowledge/knowledge.css"), "utf8");
     const specViewsTsx = readFileSync(resolve(SRC_ROOT, "destinations/SpecViews.tsx"), "utf8");
     const onboardingCss = readFileSync(resolve(SRC_ROOT, "onboarding/onboarding.css"), "utf8");
-    const petPanelCss = readFileSync(resolve(SRC_ROOT, "pet/pet-panel.css"), "utf8");
-    const petStreamCss = readFileSync(resolve(SRC_ROOT, "pet/pet-stream.css"), "utf8");
+    const companionPanelCss = readFileSync(resolve(SRC_ROOT, "companion/companion-panel.css"), "utf8");
+    const companionStreamCss = readFileSync(resolve(SRC_ROOT, "companion/companion-stream.css"), "utf8");
 
     // 1. Keyboard-viewport shells must preserve --sab-eff rounded-corner clearance (never zeroed to raw --sab)
     const kbVpBlock = /\.app\[data-keyboard-viewport\]\s*\{[^}]*\}/.exec(shellCss)?.[0] ?? "";
@@ -392,8 +392,8 @@ describe("Landscape & Portrait Tablet H5/PWA contract audit", () => {
       ["browser.css", browserCss],
       ["history.css", historyCss],
       ["knowledge.css", knowledgeCss],
-      ["pet-panel.css", petPanelCss],
-      ["pet-stream.css", petStreamCss],
+      ["companion-panel.css", companionPanelCss],
+      ["companion-stream.css", companionStreamCss],
     ] as const) {
       expect(css, `${label} must mirror coarse-pointer rules under :root[data-pointer="coarse"]`).toContain(
         ':root[data-pointer="coarse"]',

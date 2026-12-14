@@ -160,7 +160,7 @@ export function DiffView({
     (entry: { area: ChangeArea; path: string }) => {
       const nextKey = commit ? commitDiffKey(ws, commit, entry.path) : diffKey(ws, entry.area, entry.path);
       if (paneId) api.replaceKey(currentTabKey, nextKey);
-      else api.openTab(nextKey, { dest: api.ui.getState().dest === "pet" ? "pet" : "workbench" });
+      else api.openTab(nextKey, { dest: api.ui.getState().dest === "companion" ? "companion" : "workbench" });
     },
     [api, commit, currentTabKey, paneId, ws],
   );
@@ -345,7 +345,7 @@ export function DiffView({
     (line?: number) => {
       if (line && line > 0) requestFileLine(ws, path, line);
       api.openTab(fileKey(ws, path), {
-        dest: api.ui.getState().dest === "pet" ? "pet" : "workbench",
+        dest: api.ui.getState().dest === "companion" ? "companion" : "workbench",
         beside: paneId ? { paneId } : true,
       });
     },

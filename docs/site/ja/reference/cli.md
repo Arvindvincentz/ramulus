@@ -54,7 +54,7 @@ ramulus completion <zsh|bash|fish>     # シェルのタブ補完スクリプト
 | **コアとイントロスペクション** | `version`、`commands`、`schema`、`context`、`receipt`、`status`、`doctor`、`resolve`、`completion` |
 | **プロジェクトとコード** | `project`（`projects`）、`workspace`、`worktree`、`git`、`terminal` |
 | **Agent とオーケストレーション** | `agent`、`assignment`、`graph`、`executors`（`agents`）、`extensions`、`usage` |
-| **組み込み機能** | `browser`、`computer`、`genui`、`plan`、`run`、`pet`、`spec`、`history` |
+| **組み込み機能** | `browser`、`computer`、`genui`、`plan`、`run`、`companion`、`spec`、`history` |
 | **Library と認証情報** | `library`、`skills`、`profile`、`suite`、`vault` |
 | **Host とマルチデバイス** | `host`（`status`、`review`、`apply`、`restart --when-idle`、`pair`、`invite`、`add`、`use`、`list`、`devices`、`revoke`、`peer`、`capacity`、`recommend`） |
 
@@ -96,7 +96,7 @@ HostがRamulus内で外部Agentを起動するとき、`RAMULUS_AGENT_TOKEN`を�
 任意の`ramulus://` URIをWorkbench（**`⌘K`**）へ貼り付けるか、`ramulus resolve <uri>`に渡して直接開くことができます。
 
 - `ramulus://agent/<id>` · `ramulus://workspace/<id>` · `ramulus://project/<id>`
-- `ramulus://plan/<id>` · `ramulus://spec/<id>` · `ramulus://pet/<id>`
+- `ramulus://plan/<id>` · `ramulus://spec/<id>` · `ramulus://companion/<id>`
 
 主な環境変数：
 

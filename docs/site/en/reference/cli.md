@@ -54,7 +54,7 @@ ramulus completion <zsh|bash|fish>     # Shell tab-completion scripts
 | **Core & Introspection** | `version`, `commands`, `schema`, `context`, `receipt`, `status`, `doctor`, `resolve`, `completion` |
 | **Projects & Code** | `project` (`projects`), `workspace`, `worktree`, `git`, `terminal` |
 | **Agents & Orchestration** | `agent`, `assignment`, `graph`, `executors` (`agents`), `extensions`, `usage` |
-| **Built-in Capabilities** | `browser`, `computer`, `genui`, `plan`, `run`, `pet`, `spec`, `history` |
+| **Built-in Capabilities** | `browser`, `computer`, `genui`, `plan`, `run`, `companion`, `spec`, `history` |
 | **Library & Credentials** | `library`, `skills`, `profile`, `suite`, `vault` |
 | **Host & Multi-Device** | `host` (`status`, `review`, `apply`, `restart --when-idle`, `pair`, `invite`, `add`, `use`, `list`, `devices`, `revoke`, `peer`, `capacity`, `recommend`) |
 
@@ -96,7 +96,7 @@ When the Host launches an external Agent inside Ramulus, it injects `RAMULUS_AGE
 Paste any `ramulus://` URI into Workbench (`⌘K`) or pass it to `ramulus resolve <uri>`:
 
 - `ramulus://agent/<id>` · `ramulus://workspace/<id>` · `ramulus://project/<id>`
-- `ramulus://plan/<id>` · `ramulus://spec/<id>` · `ramulus://pet/<id>`
+- `ramulus://plan/<id>` · `ramulus://spec/<id>` · `ramulus://companion/<id>`
 
 Key environment variables:
 

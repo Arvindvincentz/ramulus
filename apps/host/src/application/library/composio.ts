@@ -451,7 +451,7 @@ export interface ComposioServiceDeps {
   onLibraryChanged?: () => void;
   /** Default Workbench executor targets applied when none are explicitly passed so Composio works everywhere. */
   defaultTargets?: () => LibraryTarget[];
-  bindToPet?: (entryId: string, petId: string | null, target: "host_shared" | "pet_scoped") => void;
+  bindToCompanion?: (entryId: string, companionId: string | null, target: "host_shared" | "companion_scoped") => void;
   fetchImpl?: typeof fetch;
   connectMcpImpl?: typeof connectMcpServer;
   now?: () => number;
@@ -819,8 +819,8 @@ export class ComposioService {
   async connectOAuth(options?: {
     label?: string | undefined;
     targets?: readonly LibraryTarget[] | undefined;
-    petId?: string | null | undefined;
-    petTarget?: "host_shared" | "pet_scoped" | "none" | undefined;
+    companionId?: string | null | undefined;
+    companionTarget?: "host_shared" | "companion_scoped" | "none" | undefined;
   }): Promise<ComposioConnectOAuthResult> {
     const server: LibraryMcp = {
       transport: "http",
@@ -830,9 +830,13 @@ export class ComposioService {
     };
     const effectiveTargets = options?.targets?.length ? options.targets : this.#deps.defaultTargets?.();
     const entry = this.ensureEntry(server, { targets: effectiveTargets });
-    if (options?.petTarget !== "none" && this.#deps.bindToPet) {
-      const petTarget = options?.petTarget ?? "host_shared";
-      this.#deps.bindToPet(entry.id, petTarget === "pet_scoped" ? (options?.petId ?? null) : null, petTarget);
+    if (options?.companionTarget !== "none" && this.#deps.bindToCompanion) {
+      const companionTarget = options?.companionTarget ?? "host_shared";
+      this.#deps.bindToCompanion(
+        entry.id,
+        companionTarget === "companion_scoped" ? (options?.companionId ?? null) : null,
+        companionTarget,
+      );
     }
     const flow = await this.#deps.mcpOAuth.startSignIn(entry, options?.label);
     return {
@@ -846,8 +850,8 @@ export class ComposioService {
     apiKey: string;
     userId?: string | undefined;
     targets?: readonly LibraryTarget[] | undefined;
-    petId?: string | null | undefined;
-    petTarget?: "host_shared" | "pet_scoped" | "none" | undefined;
+    companionId?: string | null | undefined;
+    companionTarget?: "host_shared" | "companion_scoped" | "none" | undefined;
   }): Promise<ComposioStatus> {
     const apiKey = input.apiKey.trim();
     if (!apiKey) throw new Error("Composio API key is required");
@@ -929,9 +933,13 @@ export class ComposioService {
     const entry = this.ensureEntry(server, { targets: effectiveTargets });
     // Clear stale OAuth tokens if switching from OAuth to API Key
     this.#deps.mcpOAuth.clearAccounts(entry.id);
-    if (input.petTarget !== "none" && this.#deps.bindToPet) {
-      const petTarget = input.petTarget ?? "host_shared";
-      this.#deps.bindToPet(entry.id, petTarget === "pet_scoped" ? (input.petId ?? null) : null, petTarget);
+    if (input.companionTarget !== "none" && this.#deps.bindToCompanion) {
+      const companionTarget = input.companionTarget ?? "host_shared";
+      this.#deps.bindToCompanion(
+        entry.id,
+        companionTarget === "companion_scoped" ? (input.companionId ?? null) : null,
+        companionTarget,
+      );
     }
 
     await this.refreshApps().catch(() => undefined);

@@ -75,7 +75,7 @@ export async function sendVisualContextToAgent(
   const targetWs =
     opts.workspaceId ??
     api.ui.getState().ws ??
-    api.host.getState().workspaces.find((w) => !w.archived && w.role !== "pet")?.id ??
+    api.host.getState().workspaces.find((w) => !w.archived && w.role !== "companion")?.id ??
     api.host.getState().workspaces[0]?.id ??
     null;
 

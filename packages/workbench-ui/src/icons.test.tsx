@@ -11,7 +11,7 @@ afterEach(cleanup);
 const ALL_ICONS = Object.keys(ICON_PATHS) as IconName[];
 
 const DUOTONE_ICONS: IconName[] = [
-  "pet",
+  "companion",
   "panels",
   "design",
   "history",
@@ -85,7 +85,7 @@ describe("Icon system & semantic anatomy", () => {
 
   it("exposes semantic articulating parts for interactive micro-motion", () => {
     const cases: [IconName, string][] = [
-      ["pet", ".ic-eyes"],
+      ["companion", ".ic-eyes"],
       ["plus", ".ic-plus"],
       ["x", ".ic-close"],
       ["reload", ".ic-sweep-cw"],

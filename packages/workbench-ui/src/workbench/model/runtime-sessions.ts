@@ -40,7 +40,7 @@ export interface RuntimeSessionView {
 export function formatRuntimeOwnerTag(ownerKind: RuntimeSessionOwnerKind | undefined, t: T): string | null {
   if (!ownerKind || ownerKind === "user") return null;
   if (ownerKind === "agent") return t("sessions.ownerAgent");
-  if (ownerKind === "pet") return t("sessions.ownerPet");
+  if (ownerKind === "companion") return t("sessions.ownerCompanion");
   return t("sessions.ownerSystem");
 }
 
@@ -245,7 +245,7 @@ export function collectAllRuntimeSessions(state: RuntimeSessionsSource, t: T): R
 const OWNER_RANK: Record<RuntimeSessionOwnerKind, number> = {
   user: 0,
   agent: 1,
-  pet: 2,
+  companion: 2,
   system: 3,
 };
 

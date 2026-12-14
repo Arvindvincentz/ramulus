@@ -12,6 +12,22 @@ import {
   RuntimeSessionLifecycle,
 } from "./browser.ts";
 import {
+  CompanionAlertPace,
+  CompanionAppearance,
+  CompanionConfigurePatch,
+  CompanionDelegation,
+  CompanionExecutorSpec,
+  CompanionLibraryBinding,
+  CompanionMessageIntent,
+  CompanionMessageRef,
+  CompanionPersona,
+  CompanionRef,
+  CompanionTriggerRuleInput,
+  CompanionWorkerWorkspaceRef,
+  CompanionWorkspaceGrant,
+  HostCompanionDefaultsPatch,
+} from "./companion.ts";
+import {
   ComputerHandoffKind,
   ComputerIsolationMode,
   ComputerQualityPreset,
@@ -40,24 +56,6 @@ import {
   PermissionMode,
 } from "./model.ts";
 import { ContextBundle, ReportArtifact, ReportFinding } from "./orchestration.ts";
-import {
-  HostPetDefaultsPatch,
-  PetAlertPace,
-  PetAppearance,
-  PetConfigurePatch,
-  PetDelegation,
-  PetExecutorSpec,
-  PetLibraryBinding,
-  PetMemoryConfidence,
-  PetMemoryImportance,
-  PetMemoryTier,
-  PetMessageIntent,
-  PetMessageRef,
-  PetPersona,
-  PetRef,
-  PetTriggerRuleInput,
-  PetWorkspaceGrant,
-} from "./pet.ts";
 import { ScheduleSpec } from "./scheduling.ts";
 import { PackageSlug } from "./skills.ts";
 import { BuiltinSkillsPolicy, GuidanceScenario } from "./skills-meta.ts";
@@ -533,9 +531,9 @@ export const Command = z
     cmd("workRun.cancel", { runId: Id, revision: z.number().int().positive() }),
     cmd("workRun.resume", { runId: Id, revision: z.number().int().positive() }),
     cmd("workRun.release", { runId: Id, revision: z.number().int().positive() }),
-    // ── Pet v2.0 ──
-    cmd("pet.defaults.update", { patch: HostPetDefaultsPatch }),
-    cmd("pet.create", {
+    // ── Companion v2.0 ──
+    cmd("companion.defaults.update", { patch: HostCompanionDefaultsPatch }),
+    cmd("companion.create", {
       slug: z
         .string()
         .regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/)
@@ -545,67 +543,67 @@ export const Command = z
       isPrimary: z.boolean().optional(),
       pinned: z.boolean().optional(),
       workspacePath: z.string().trim().min(1).max(4096).nullable().optional(),
-      appearance: PetAppearance.partial().optional(),
-      persona: PetPersona.partial().optional(),
-      mainExec: PetExecutorSpec.partial().optional(),
-      workerExec: PetExecutorSpec.partial().optional(),
+      appearance: CompanionAppearance.partial().optional(),
+      persona: CompanionPersona.partial().optional(),
+      mainExec: CompanionExecutorSpec.partial().optional(),
+      workerExec: CompanionExecutorSpec.partial().optional(),
       permissionMode: PermissionMode.nullable().optional(),
       quiet: z.boolean().optional(),
-      paceOverride: PetAlertPace.nullable().optional(),
+      paceOverride: CompanionAlertPace.nullable().optional(),
       quietHoursOverride: z.enum(["inherit", "on", "off"]).optional(),
-      workspaceGrants: z.array(PetWorkspaceGrant).max(128).optional(),
-      libraryBindings: z.array(PetLibraryBinding).max(200).optional(),
+      workspaceGrants: z.array(CompanionWorkspaceGrant).max(128).optional(),
+      libraryBindings: z.array(CompanionLibraryBinding).max(200).optional(),
       computerScope: ComputerScope.nullable().optional(),
       fromMarketPackId: Id.nullable().optional(),
     }),
-    cmd("pet.configure", { petId: Id, patch: PetConfigurePatch }),
-    cmd("pet.setPrimary", { petId: Id }),
-    cmd("pet.markRead", { petId: Id, lastReadSeq: z.number().int().nonnegative() }),
-    cmd("pet.session.reset", { petId: Id, reason: z.string().max(200).optional() }),
-    cmd("pet.pause", { petId: Id }),
-    cmd("pet.resume", { petId: Id }),
-    cmd("pet.archive", { petId: Id, archived: z.boolean().default(true) }),
-    cmd("pet.delete", { petId: Id, deleteFiles: z.boolean().default(false) }),
-    cmd("pet.bindDirectory", {
-      petId: Id,
+    cmd("companion.configure", { companionId: Id, patch: CompanionConfigurePatch }),
+    cmd("companion.setPrimary", { companionId: Id }),
+    cmd("companion.markRead", { companionId: Id, lastReadSeq: z.number().int().nonnegative() }),
+    cmd("companion.session.reset", { companionId: Id, reason: z.string().max(200).optional() }),
+    cmd("companion.pause", { companionId: Id }),
+    cmd("companion.resume", { companionId: Id }),
+    cmd("companion.archive", { companionId: Id, archived: z.boolean().default(true) }),
+    cmd("companion.delete", { companionId: Id, deleteFiles: z.boolean().default(false) }),
+    cmd("companion.bindDirectory", {
+      companionId: Id,
       path: z.string().trim().min(1).max(4096),
       initializeIfMissing: z.boolean().default(true),
     }),
-    cmd("pet.unbindDirectory", { petId: Id }),
-    cmd("pet.grant.workspace", {
-      petId: Id,
+    cmd("companion.unbindDirectory", { companionId: Id }),
+    cmd("companion.grant.workspace", {
+      companionId: Id,
       scopeKind: z.enum(["project", "workspace"]),
       scopeId: Id,
       access: z.enum(["read-only", "workspace"]).nullable(),
     }),
-    cmd("pet.send", {
-      petId: Id,
+    cmd("companion.send", {
+      companionId: Id,
       text: z.string().max(100_000),
       attachments: z.array(AttachmentRef).max(16).optional(),
-      refs: z.array(PetMessageRef).max(32).optional(),
+      refs: z.array(CompanionMessageRef).max(32).optional(),
       matterId: Id.nullable().optional(),
       mode: z.enum(["queue", "steer"]).default("queue"),
     }),
-    cmd("pet.turn.cancel", { petId: Id, turnId: Id, withdrawMessage: z.boolean().optional() }),
-    cmd("pet.turn.retry", { petId: Id, turnId: Id }),
-    cmd("pet.turn.check", { petId: Id, turnId: Id }),
-    cmd("pet.permission.answer", {
-      petId: Id,
+    cmd("companion.turn.cancel", { companionId: Id, turnId: Id, withdrawMessage: z.boolean().optional() }),
+    cmd("companion.turn.retry", { companionId: Id, turnId: Id }),
+    cmd("companion.turn.check", { companionId: Id, turnId: Id }),
+    cmd("companion.permission.answer", {
+      companionId: Id,
       turnId: Id,
       requestId: Id,
       decision: z.enum(["allow", "allow_always", "deny"]),
     }),
-    cmd("pet.turn.silence", {
-      petId: Id,
+    cmd("companion.turn.silence", {
+      companionId: Id,
       turnId: Id.nullable().optional(),
       opId: z.string().trim().min(8).max(128),
       reason: z.string().trim().min(1).max(1000),
     }),
-    cmd("pet.publish", {
-      petId: Id,
+    cmd("companion.publish", {
+      companionId: Id,
       turnId: Id.nullable().optional(),
       opId: z.string().trim().min(8).max(128),
-      intent: PetMessageIntent,
+      intent: CompanionMessageIntent,
       text: z.string().min(1).max(100_000),
       mood: z.string().max(32).nullable().optional(),
       artifacts: z
@@ -618,7 +616,7 @@ export const Command = z
         )
         .max(16)
         .optional(),
-      refs: z.array(PetMessageRef).max(32).optional(),
+      refs: z.array(CompanionMessageRef).max(32).optional(),
       choices: z
         .array(
           z.object({
@@ -631,31 +629,32 @@ export const Command = z
       matterId: Id.nullable().optional(),
       urgency: z.enum(["normal", "urgent"]).default("normal"),
     }),
-    cmd("pet.choice.answer", { petId: Id, messageId: Id, choiceId: z.string().min(1) }),
-    cmd("pet.worker.start", {
-      petId: Id,
+    cmd("companion.choice.answer", { companionId: Id, messageId: Id, choiceId: z.string().min(1) }),
+    cmd("companion.worker.start", {
+      companionId: Id,
       taskId: Id.optional(),
       matterId: Id.nullable().optional(),
       coordinationId: Id.nullable().optional(),
+      workspaceRef: CompanionWorkerWorkspaceRef.nullable().optional(),
       title: z.string().trim().min(1).max(160),
       brief: z.string().trim().min(1).max(8000),
       executor: ExecutorId.nullable().optional(),
       model: z.string().nullable().optional(),
       effort: z.string().nullable().optional(),
     }),
-    cmd("pet.worker.send", { petId: Id, workerId: Id, text: z.string().trim().min(1).max(16_000) }),
-    cmd("pet.worker.stop", { petId: Id, workerId: Id }),
-    cmd("pet.worker.archive", { petId: Id, workerId: Id }),
-    cmd("pet.worker.report", {
-      petId: Id,
+    cmd("companion.worker.send", { companionId: Id, workerId: Id, text: z.string().trim().min(1).max(16_000) }),
+    cmd("companion.worker.stop", { companionId: Id, workerId: Id }),
+    cmd("companion.worker.archive", { companionId: Id, workerId: Id }),
+    cmd("companion.worker.report", {
+      companionId: Id,
       workerId: Id,
       opId: z.string().trim().min(8).max(128).optional(),
       status: z.enum(["done", "partial", "failed"]),
       summary: z.string().trim().min(1).max(8000),
       artifacts: z.array(z.string().min(1).max(1024)).max(16).optional(),
     }),
-    cmd("pet.matter.create", {
-      petId: Id,
+    cmd("companion.matter.create", {
+      companionId: Id,
       title: z.string().trim().min(1).max(160),
       slug: z
         .string()
@@ -665,8 +664,8 @@ export const Command = z
       coordinationId: Id.nullable().optional(),
       notes: z.string().max(64_000).optional(),
     }),
-    cmd("pet.matter.update", {
-      petId: Id,
+    cmd("companion.matter.update", {
+      companionId: Id,
       matterId: Id,
       title: z.string().trim().min(1).max(160).optional(),
       status: z.enum(["active", "blocked", "resolved", "archived"]).optional(),
@@ -675,11 +674,11 @@ export const Command = z
       linkedAgentRefs: z.array(z.object({ hostId: Id, agentId: Id })).optional(),
       linkedDelegationIds: z.array(Id).optional(),
     }),
-    cmd("pet.matter.resolve", { petId: Id, matterId: Id, summary: z.string().max(8000).optional() }),
-    cmd("pet.matter.archive", { petId: Id, matterId: Id }),
-    cmd("pet.delegate.start", {
-      fromPetId: Id,
-      toPet: PetRef,
+    cmd("companion.matter.resolve", { companionId: Id, matterId: Id, summary: z.string().max(8000).optional() }),
+    cmd("companion.matter.archive", { companionId: Id, matterId: Id }),
+    cmd("companion.delegate.start", {
+      fromCompanionId: Id,
+      toCompanion: CompanionRef,
       opId: z.string().trim().min(8).max(128).optional(),
       title: z.string().trim().min(1).max(160),
       brief: z.string().trim().min(1).max(8000),
@@ -701,10 +700,10 @@ export const Command = z
         .max(16)
         .optional(),
     }),
-    cmd("pet.delegate.cancel", { petId: Id, delegationId: Id }),
-    cmd("pet.delegate.reply", { petId: Id, delegationId: Id, text: z.string().trim().min(1).max(8000) }),
-    cmd("pet.delegate.report", {
-      petId: Id,
+    cmd("companion.delegate.cancel", { companionId: Id, delegationId: Id }),
+    cmd("companion.delegate.reply", { companionId: Id, delegationId: Id, text: z.string().trim().min(1).max(8000) }),
+    cmd("companion.delegate.report", {
+      companionId: Id,
       delegationId: Id,
       opId: z.string().trim().min(8).max(128).optional(),
       status: z.enum(["completed", "failed", "needs_input"]),
@@ -726,8 +725,8 @@ export const Command = z
         .max(16)
         .optional(),
     }),
-    cmd("pet.delegate.relayAccept", {
-      delegation: PetDelegation,
+    cmd("companion.delegate.relayAccept", {
+      delegation: CompanionDelegation,
       attachments: z
         .array(
           z.object({
@@ -741,7 +740,7 @@ export const Command = z
         .max(16)
         .optional(),
     }),
-    cmd("pet.delegate.relayDeliverResult", {
+    cmd("companion.delegate.relayDeliverResult", {
       delegationId: Id,
       version: z.number().int().nonnegative(),
       status: z.enum(["completed", "failed", "needs_input", "cancelled"]),
@@ -761,59 +760,64 @@ export const Command = z
         .max(16)
         .optional(),
     }),
-    cmd("pet.memory.upsert", {
-      petId: Id,
-      topic: z.string().trim().min(1).max(120),
-      text: z.string().trim().min(1).max(2000),
-      tier: PetMemoryTier.default("warm"),
-      importance: PetMemoryImportance.default("normal"),
-      confidence: PetMemoryConfidence.default("observed"),
-      expiresDate: z
+    cmd("companion.memory.write", {
+      companionId: Id,
+      tier: z.enum(["hot", "warm"]).default("warm"),
+      topic: z.string().trim().min(1).max(120).optional(),
+      relPath: z.string().trim().min(1).max(240).optional(),
+      title: z.string().trim().max(160).optional(),
+      content: z.string().max(32_768),
+      mode: z.enum(["replace", "append"]).default("replace"),
+      pinned: z.boolean().optional(),
+      expires: z
         .string()
         .regex(/^\d{4}-\d{2}-\d{2}$/)
         .nullable()
         .optional(),
-      supersedes: z.string().nullable().optional(),
-      pinned: z.boolean().optional(),
+      indexSummary: z.string().trim().max(240).optional(),
+      indexKeywords: z.array(z.string().trim().min(1).max(40)).max(12).optional(),
     }),
-    cmd("pet.memory.pin", { petId: Id, memoryId: z.string().min(1), pinned: z.boolean() }),
-    cmd("pet.memory.forget", { petId: Id, memoryId: z.string().min(1) }),
-    cmd("pet.memory.compact.run", { petId: Id, dryRun: z.boolean().default(false) }),
-    cmd("pet.memory.compact.apply", {
-      petId: Id,
-      proposalId: Id,
-      conflictResolutions: z.record(Id, z.enum(["keep_existing", "accept_incoming", "keep_both"])).optional(),
+    cmd("companion.memory.pin", { companionId: Id, relPath: z.string().min(1).max(240), pinned: z.boolean() }),
+    cmd("companion.memory.archive", {
+      companionId: Id,
+      relPath: z.string().min(1).max(240),
+      reason: z.string().trim().max(240).optional(),
     }),
-    cmd("pet.memory.compact.rollback", { petId: Id, proposalId: Id }),
-    cmd("pet.trigger.upsert", { petId: Id, trigger: PetTriggerRuleInput }),
-    cmd("pet.trigger.enable", { petId: Id, triggerId: Id, enabled: z.boolean() }),
-    cmd("pet.trigger.remove", { petId: Id, triggerId: Id }),
-    cmd("pet.trigger.test", { petId: Id, triggerId: Id, payload: z.record(z.string(), z.unknown()).optional() }),
-    cmd("pet.webhook.rotatePublicHook", { petId: Id, triggerId: Id, enable: z.boolean().optional() }),
-    cmd("pet.notify.rule.update", {
-      petId: Id.nullable(),
+    cmd("companion.memory.delete", { companionId: Id, relPath: z.string().min(1).max(240) }),
+    cmd("companion.memory.organize", {
+      companionId: Id,
+      mode: z.enum(["sweep", "extract"]).default("extract"),
+      force: z.boolean().default(false),
+    }),
+    cmd("companion.memory.rollback", { companionId: Id, runId: Id }),
+    cmd("companion.memory.resolve_conflict", {
+      companionId: Id,
+      runId: Id,
+      conflictId: Id,
+      decision: z.enum(["keep_existing", "accept_proposed", "dismiss"]),
+    }),
+    cmd("companion.trigger.upsert", { companionId: Id, trigger: CompanionTriggerRuleInput }),
+    cmd("companion.trigger.enable", { companionId: Id, triggerId: Id, enabled: z.boolean() }),
+    cmd("companion.trigger.remove", { companionId: Id, triggerId: Id }),
+    cmd("companion.trigger.test", {
+      companionId: Id,
+      triggerId: Id,
+      payload: z.record(z.string(), z.unknown()).optional(),
+    }),
+    cmd("companion.webhook.rotatePublicHook", { companionId: Id, triggerId: Id, enable: z.boolean().optional() }),
+    cmd("companion.notify.rule.update", {
+      companionId: Id.nullable(),
       mode: z.enum(["inherit", "always", "silent_inbox", "custom"]),
       desktopLocal: z.boolean().optional(),
       mobileRedactedPush: z.boolean().optional(),
       outboundWebhookUrl: z.string().url().nullable().optional(),
       outboundWebhookCredentialId: Id.nullable().optional(),
     }),
-    cmd("pet.notify.webhook.test", {
-      petId: Id.nullable(),
+    cmd("companion.notify.webhook.test", {
+      companionId: Id.nullable(),
       ruleId: Id.nullable().optional(),
       url: z.string().url().nullable().optional(),
       credentialId: Id.nullable().optional(),
-    }),
-    cmd("pet.market.install", {
-      packId: Id,
-      target: z.enum(["host_shared", "pet_scoped"]),
-      petId: Id.nullable().optional(),
-      options: z.record(z.string(), z.unknown()).optional(),
-    }),
-    cmd("pet.market.exportTemplate", {
-      petId: Id,
-      title: z.string().trim().min(1).max(120).optional(),
-      description: z.string().trim().max(500).optional(),
     }),
     cmd("computer.session.open", {
       targetId: z.string().min(1).max(160),
@@ -1004,7 +1008,7 @@ export const Command = z
     }),
   ])
   .superRefine((val, ctx) => {
-    if (val.type === "agent.create" || val.type === "agent.send" || val.type === "pet.send") {
+    if (val.type === "agent.create" || val.type === "agent.send" || val.type === "companion.send") {
       const hasText = val.text.trim().length > 0;
       const hasAttachments = (val.attachments?.length ?? 0) > 0;
       if (!hasText && !hasAttachments) {

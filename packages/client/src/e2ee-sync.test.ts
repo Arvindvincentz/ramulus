@@ -21,8 +21,8 @@ import {
   deriveSyncKeyMaterial,
   encryptShareSnapshot,
   encryptSyncPayload,
+  extractPortableCompanionPersona,
   extractPortableLibraryRecord,
-  extractPortablePetPersona,
   extractPortableWorkspaceBlueprint,
   generateSyncRecoveryKey,
   generateSyncSalt,
@@ -365,7 +365,7 @@ describe("Layer 2 Zero-Knowledge E2EE Sync Engine", () => {
     expect(r4.pushed).toBe(0);
   });
 
-  it("strips local paths, localOverride, and secret fields from portable Library & Pet records", () => {
+  it("strips local paths, localOverride, and secret fields from portable Library & Companion records", () => {
     const sanitizedLib = extractPortableLibraryRecord({
       id: "mcp-github",
       kind: "mcp",
@@ -388,15 +388,15 @@ describe("Layer 2 Zero-Knowledge E2EE Sync Engine", () => {
     expect(raw).not.toContain("binaryPath");
     expect(raw).toContain("@modelcontextprotocol/server-github");
 
-    const sanitizedPet = extractPortablePetPersona({
-      id: "pet_1",
+    const sanitizedCompanion = extractPortableCompanionPersona({
+      id: "companion_1",
       name: "Mochi",
       soul: "Helpful coding companion",
       look: { palette: "sage" },
       apiKey: "never_sync_me",
     });
-    expect(JSON.stringify(sanitizedPet)).not.toContain("never_sync_me");
-    expect(sanitizedPet?.name).toBe("Mochi");
+    expect(JSON.stringify(sanitizedCompanion)).not.toContain("never_sync_me");
+    expect(sanitizedCompanion?.name).toBe("Mochi");
   });
 
   it("performs zero-knowledge ECDH P-256 vault handoff, encrypted URL-hash sharing, emergency kit HTML, and workspace blueprint sanitization", async () => {
@@ -605,10 +605,10 @@ describe("Layer 2 Zero-Knowledge E2EE Sync Engine", () => {
 
     // Empty input returns null
     expect(normalizeCloudSyncId("   ")).toBeNull();
-    expect(parseCloudSyncEntityId(`${remoteSource}~pet-1`)).toEqual({
+    expect(parseCloudSyncEntityId(`${remoteSource}~companion-1`)).toEqual({
       prefix: null,
       hostId,
-      rawId: "pet-1",
+      rawId: "companion-1",
     });
   });
 

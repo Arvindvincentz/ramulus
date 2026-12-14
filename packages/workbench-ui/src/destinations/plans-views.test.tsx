@@ -172,7 +172,7 @@ describe("Plans Workbench queue & RunDetail unknown-run controls", () => {
     const detachedRun: WorkRun = {
       id: "run-detached-unknown",
       workspaceId: "w-main",
-      petId: null,
+      companionId: null,
       triggerId: null,
       scheduleId: null,
       scheduleRevision: null,
