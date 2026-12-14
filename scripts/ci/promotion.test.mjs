@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import test from "node:test";
 import { candidate, formatReleaseNotes, verifySource } from "../release-candidate.mjs";
@@ -143,13 +144,49 @@ test("unified release workflows enforce Draft -> Publish OIDC flow, SLSA attesta
   assert.match(post, /release-cloudflare\.mjs/);
   assert.doesNotMatch(post, /^\s*(?:NPM_TOKEN|NODE_AUTH_TOKEN):/m);
 
-  // release-mobile.yml aligns with unified v* versions (no mobile-v* tag trigger), uses mobile-store env, versioned artifact names, and overwrite-safe uploads.
+  // release-mobile.yml aligns with unified v* versions (no mobile-v* tag trigger), uses mobile-store env, versioned artifact names, overwrite-safe uploads, and optional Draft attachment.
   assert.doesNotMatch(mobile, /mobile-v\*/);
   assert.doesNotMatch(mobile, /github\.event_name != 'workflow_dispatch'/);
   assert.match(mobile, /environment: mobile-store/);
   assert.match(mobile, /ramulus-mobile-android-\$\{\{ needs\.web-bundle\.outputs\.version \}\}/);
   assert.match(mobile, /overwrite: true/);
   assert.match(mobile, /MARKETING_VERSION=/);
+  assert.match(mobile, /attach_to_draft:/);
+  assert.match(mobile, /scripts\/release-channels\.mjs update-mobile/);
+  assert.doesNotMatch(mobile, /<<'JS'\n[ \t]+[\s\S]*?\n[ \t]+JS\b/);
+});
+
+test("every bash run step in release workflows passes bash -n syntax check", {
+  skip: process.platform === "win32",
+}, () => {
+  for (const wfName of ["release.yml", "post-release.yml", "release-mobile.yml"]) {
+    const raw = readFileSync(new URL(`../../.github/workflows/${wfName}`, import.meta.url), "utf8");
+    const lines = raw.split(/\r?\n/);
+    for (let i = 0; i < lines.length; i++) {
+      const m = /^(\s*)run:\s*\|\s*$/.exec(lines[i]);
+      if (!m) continue;
+      // Skip non-bash steps (e.g. pwsh) declared in the same step block.
+      const stepHeader = lines.slice(Math.max(0, i - 6), i).join("\n");
+      if (/shell:\s*(pwsh|powershell|cmd|python)/.test(stepHeader)) continue;
+      const baseIndent = m[1].length;
+      const block = [];
+      let blockIndent = null;
+      for (let j = i + 1; j < lines.length; j++) {
+        const line = lines[j];
+        if (line.trim() === "") {
+          block.push("");
+          continue;
+        }
+        const indent = line.match(/^ */)[0].length;
+        if (indent <= baseIndent) break;
+        if (blockIndent === null) blockIndent = indent;
+        block.push(line.slice(blockIndent));
+      }
+      const sanitized = block.join("\n").replace(/\$\{\{[\s\S]*?\}\}/g, "GH_EXPR");
+      const res = spawnSync("bash", ["-n"], { input: sanitized, encoding: "utf8" });
+      assert.equal(res.status, 0, `${wfName}:${i + 1} failed bash -n:\n${res.stderr}`);
+    }
+  }
 });
 
 test("formatReleaseNotes renders direct download tables, beta Mac signing notice, Windows verified PowerShell path, and asset guide", () => {

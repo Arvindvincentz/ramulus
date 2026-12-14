@@ -23,6 +23,14 @@ on:
         description: "Require signed iOS export and upload to TestFlight (iOS or all only)"
         type: boolean
         default: false
+      attach_to_draft:
+        description: "Attach signed Android APK & mobile metadata to the matching unpublished Draft Release v<version>"
+        type: boolean
+        default: false
+      testflight_url:
+        description: "Optional public TestFlight join URL to record in Draft channels.json"
+        type: string
+        default: ""
 
 permissions:
   contents: read
@@ -43,9 +51,10 @@ jobs:
     outputs:
       version: ${{ steps.version.outputs.version }}
       marketing_version: ${{ steps.version.outputs.marketing }}
+      channel: ${{ steps.version.outputs.channel }}
     steps:
       - name: Require main or release/* for signed builds
-        if: inputs.require_signing || inputs.upload_testflight
+        if: inputs.require_signing || inputs.upload_testflight || inputs.attach_to_draft
         run: |
           [[ "$GITHUB_REPOSITORY" == ramulus-ai/ramulus ]]
           [[ "$GITHUB_REF_NAME" == main || "$GITHUB_REF_NAME" =~ ^release/[a-zA-Z0-9._-]+$ ]]
@@ -54,6 +63,31 @@ jobs:
         run: |
           echo "::error::TestFlight upload requires the iOS or all target."
           exit 1
+      - name: Validate Draft attachment inputs
+        if: inputs.attach_to_draft
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
+          INPUT_PLATFORM: ${{ inputs.platform }}
+          INPUT_REQUIRE_SIGNING: ${{ inputs.require_signing }}
+          INPUT_TESTFLIGHT_URL: ${{ inputs.testflight_url }}
+        run: |
+          set -euo pipefail
+          if [[ -z "$INPUT_VERSION" ]]; then
+            echo "::error::attach_to_draft requires an explicit unified version (e.g. 0.2.0 or 0.2.0-beta.1)."
+            exit 1
+          fi
+          if [[ "$INPUT_PLATFORM" != "ios" && "$INPUT_REQUIRE_SIGNING" != "true" ]]; then
+            echo "::error::attach_to_draft requires require_signing=true when attaching an Android APK."
+            exit 1
+          fi
+          if [[ -n "$INPUT_TESTFLIGHT_URL" && ! "$INPUT_TESTFLIGHT_URL" =~ ^https://testflight\.apple\.com/join/[A-Za-z0-9]+$ ]]; then
+            echo "::error::testflight_url must match https://testflight.apple.com/join/<code>."
+            exit 1
+          fi
+          if [[ "$INPUT_PLATFORM" == "ios" && -z "$INPUT_TESTFLIGHT_URL" ]]; then
+            echo "::error::attach_to_draft with platform=ios requires testflight_url."
+            exit 1
+          fi
 
       - name: Checkout repository
         uses: actions/checkout@v7
@@ -61,7 +95,7 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
       - name: Verify commit CI gate for signed builds
-        if: inputs.require_signing || inputs.upload_testflight
+        if: inputs.require_signing || inputs.upload_testflight || inputs.attach_to_draft
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_BRANCH: ${{ github.ref_name }}
@@ -73,20 +107,19 @@ jobs:
         run: |
           set -euo pipefail
           if [[ -n "$INPUT_VERSION" ]]; then
-            node --input-type=module - "$INPUT_VERSION" <<'JS'
-            import { releaseVersion } from "./scripts/release-version.mjs";
-            releaseVersion(`v${process.argv[2]}`);
-            JS
+            node --input-type=module -e 'import { releaseVersion } from "./scripts/release-version.mjs"; releaseVersion(`v${process.argv[1]}`);' "$INPUT_VERSION"
             ver="$INPUT_VERSION"
           else
             ver="0.0.0-dev"
           fi
           marketing="${ver%%-*}"
+          channel=$([[ "$ver" == *-beta.* ]] && echo "beta" || echo "stable")
           echo "version=$ver" >> "$GITHUB_OUTPUT"
           echo "marketing=$marketing" >> "$GITHUB_OUTPUT"
+          echo "channel=$channel" >> "$GITHUB_OUTPUT"
           echo "VITE_RAMULUS_RELEASE_VERSION=$ver" >> "$GITHUB_ENV"
       - name: Scan release history for credentials
-        if: inputs.require_signing || inputs.upload_testflight
+        if: inputs.require_signing || inputs.upload_testflight || inputs.attach_to_draft
         run: bash scripts/scan-release-history.sh
 
       - name: Setup pnpm
@@ -581,3 +614,155 @@ jobs:
             --file "${IPA_PATH}" \
             --apiKey "${APP_STORE_CONNECT_KEY_ID}" \
             --apiIssuer "${APP_STORE_CONNECT_ISSUER_ID}"
+
+  attach-draft:
+    name: Attach Signed Mobile Assets to Draft Release
+    needs: [web-bundle, android, testflight]
+    if: >-
+      always() &&
+      inputs.attach_to_draft &&
+      needs.web-bundle.result == 'success' &&
+      (needs.android.result == 'success' || needs.android.result == 'skipped') &&
+      (needs.testflight.result == 'success' || needs.testflight.result == 'skipped') &&
+      (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/release/')) &&
+      github.repository == 'ramulus-ai/ramulus'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    env:
+      VERSION: ${{ needs.web-bundle.outputs.version }}
+      CHANNEL: ${{ needs.web-bundle.outputs.channel }}
+      TAG: v${{ needs.web-bundle.outputs.version }}
+      TESTFLIGHT_URL: ${{ inputs.testflight_url }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .node-version
+          package-manager-cache: false
+      - name: Verify commit CI gate
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_BRANCH: ${{ github.ref_name }}
+        run: node scripts/ci/release.mjs
+      - name: Download signed Android release artifact
+        if: needs.android.result == 'success'
+        uses: actions/download-artifact@v8
+        with:
+          name: ramulus-mobile-android-${{ needs.web-bundle.outputs.version }}
+          path: ${{ runner.temp }}/mobile-android
+      - name: Verify signed APK and stage Draft Release metadata
+        id: stage
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ANDROID_RESULT: ${{ needs.android.result }}
+        run: |
+          set -euo pipefail
+          work="$RUNNER_TEMP/mobile-draft"
+          mkdir -p "$work"
+
+          draft_id=$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" \
+            --jq ".[] | select(.tag_name == \"$TAG\" and .draft == true) | .id" | head -n 1 || true)
+          if [[ -z "$draft_id" ]]; then
+            echo "::error::No unpublished Draft Release found for $TAG. Run release.yml first (published immutable releases cannot be modified)."
+            exit 1
+          fi
+          echo "draft_id=$draft_id" >> "$GITHUB_OUTPUT"
+
+          apk_arg=()
+          apk_path=""
+          if [[ "$ANDROID_RESULT" == "success" ]]; then
+            apk_name="Ramulus-${VERSION}-android.apk"
+            src_apk=$(find "$RUNNER_TEMP/mobile-android" -name "$apk_name" -type f | head -n 1 || true)
+            if [[ -z "$src_apk" || ! -s "$src_apk" ]]; then
+              echo "::error::Expected signed APK $apk_name in Android artifact."
+              exit 1
+            fi
+            cp "$src_apk" "$work/$apk_name"
+            apk_path="$work/$apk_name"
+            apk_arg=(--apk "$apk_path")
+            echo "apk_path=$apk_path" >> "$GITHUB_OUTPUT"
+          fi
+
+          # Download existing Draft channels.json and SHA256SUMS via release asset API (draft-safe).
+          assets_json=$(gh api "repos/$GITHUB_REPOSITORY/releases/$draft_id/assets?per_page=100")
+          channels_asset_id=$(echo "$assets_json" | node -e 'const a = JSON.parse(require("node:fs").readFileSync(0,"utf8")).find(x => x.name === "channels.json"); console.log(a?.id ?? "");')
+          sums_asset_id=$(echo "$assets_json" | node -e 'const a = JSON.parse(require("node:fs").readFileSync(0,"utf8")).find(x => x.name === "SHA256SUMS"); console.log(a?.id ?? "");')
+          existing_arg=()
+          if [[ -n "$channels_asset_id" ]]; then
+            gh api -H "Accept: application/octet-stream" "repos/$GITHUB_REPOSITORY/releases/assets/$channels_asset_id" > "$work/existing-channels.json"
+            existing_arg=(--existing "$work/existing-channels.json")
+          else
+            existing_arg=(--existing "https://releases.ramulus.dev/channels.json")
+          fi
+          tf_arg=()
+          if [[ -n "$TESTFLIGHT_URL" ]]; then
+            tf_arg=(--testflight-url "$TESTFLIGHT_URL")
+          fi
+
+          node scripts/release-channels.mjs update-mobile \
+            "${existing_arg[@]}" \
+            --version "$VERSION" \
+            --channel "$CHANNEL" \
+            "${apk_arg[@]}" \
+            "${tf_arg[@]}" \
+            --out "$work/out"
+
+          if [[ -n "$sums_asset_id" && -n "$apk_path" ]]; then
+            gh api -H "Accept: application/octet-stream" "repos/$GITHUB_REPOSITORY/releases/assets/$sums_asset_id" > "$work/SHA256SUMS.prev"
+            apk_hash=$(sha256sum "$apk_path" | awk '{print $1}')
+            apk_base=$(basename "$apk_path")
+            {
+              grep -vF "  ${apk_base}" "$work/SHA256SUMS.prev" || true
+              echo "${apk_hash}  ${apk_base}"
+            } | LC_ALL=C sort -k2,2 > "$work/out/SHA256SUMS"
+          fi
+      - name: Generate GitHub native SLSA build provenance attestation for signed APK
+        if: steps.stage.outputs.apk_path != ''
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: ${{ steps.stage.outputs.apk_path }}
+      - name: Upload signed APK and updated manifests to Draft Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DRAFT_ID: ${{ steps.stage.outputs.draft_id }}
+          APK_PATH: ${{ steps.stage.outputs.apk_path }}
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/mobile-draft/out"
+          upload_one() {
+            local file="$1" name existing_asset_id
+            name=$(basename "$file")
+            existing_asset_id=$(gh api "repos/$GITHUB_REPOSITORY/releases/$DRAFT_ID/assets?per_page=100" \
+              --jq ".[] | select(.name == \"$name\") | .id" | head -n 1 || true)
+            if [[ -n "$existing_asset_id" ]]; then
+              gh api --method DELETE "repos/$GITHUB_REPOSITORY/releases/assets/$existing_asset_id"
+            fi
+            gh api --method POST \
+              -H "Content-Type: application/octet-stream" \
+              "https://uploads.github.com/repos/$GITHUB_REPOSITORY/releases/$DRAFT_ID/assets?name=$name" \
+              --input "$file" >/dev/null
+          }
+          if [[ -n "$APK_PATH" ]]; then
+            upload_one "$APK_PATH"
+          fi
+          upload_one "$out/channels.json"
+          if [[ -f "$out/SHA256SUMS" ]]; then
+            upload_one "$out/SHA256SUMS"
+          fi
+          {
+            echo "## Attached Mobile release assets to Draft \`$TAG\`"
+            echo ""
+            if [[ -n "$APK_PATH" ]]; then
+              echo "- Signed Android APK: \`$(basename "$APK_PATH")\` (SLSA build provenance attested)"
+            fi
+            if [[ -n "$TESTFLIGHT_URL" ]]; then
+              echo "- iOS TestFlight URL recorded in \`channels.json\`: $TESTFLIGHT_URL"
+            fi
+            echo "- Updated Draft \`channels.json\` (publishing Draft \`$TAG\` will automatically sync \`releases.ramulus.dev/download/${CHANNEL}/android-apk\` and \`ios-testflight\`)."
+          } >> "$GITHUB_STEP_SUMMARY"
