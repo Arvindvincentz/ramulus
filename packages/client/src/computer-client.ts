@@ -1679,10 +1679,17 @@ export function createComputerClient(deps: ComputerClientDeps): ComputerClient {
             : { iceServers: upgrade ? [{ urls: COMPUTER_DIRECT_STUN_URL }] : [] },
         );
         pc.addTransceiver("video", { direction: "recvonly" });
+        try {
+          pc.addTransceiver("audio", { direction: "recvonly" });
+        } catch {
+          // Some mock or restricted RTCPeerConnection implementations only advertise video
+        }
         const controlDc = pc.createDataChannel("control", { ordered: true });
         const telemetryDc = pc.createDataChannel("telemetry", { ordered: false, maxRetransmits: 0 });
+        const detailDc = pc.createDataChannel("detail", { ordered: true });
         telemetryDc.binaryType = "arraybuffer";
         controlDc.binaryType = "arraybuffer";
+        detailDc.binaryType = "arraybuffer";
 
         let iceTimer: ReturnType<typeof setTimeout> | null = null;
         let onIceCheck: (() => void) | null = null;
@@ -1703,11 +1710,14 @@ export function createComputerClient(deps: ComputerClientDeps): ComputerClient {
         };
 
         const pendingTrack: { event?: RTCTrackEvent } = {};
+        const pendingAudioTracks: RTCTrackEvent[] = [];
         let notifyTrack: (() => void) | undefined;
         const onTrack = (ev: RTCTrackEvent) => {
           if (activeTransport === "webrtc") {
             reconnectAttempt = 0;
             callbacks.onTrack?.(ev.track, ev.streams?.[0]);
+          } else if (ev.track.kind === "audio") {
+            pendingAudioTracks.push(ev);
           } else {
             pendingTrack.event = ev;
             notifyTrack?.();
@@ -1755,6 +1765,11 @@ export function createComputerClient(deps: ComputerClientDeps): ComputerClient {
           }
           try {
             telemetryDc.close();
+          } catch {
+            // ignore
+          }
+          try {
+            detailDc.close();
           } catch {
             // ignore
           }
@@ -1915,8 +1930,25 @@ export function createComputerClient(deps: ComputerClientDeps): ComputerClient {
             else handleWirePacketBuffer(bytes);
           }
         };
+        const handleDetailDcMessage = (ev: MessageEvent) => {
+          if (!(ev.data instanceof ArrayBuffer)) return;
+          const bytes = new Uint8Array(ev.data);
+          const meta = decodeComputerFrameHeaderAny(bytes);
+          if (meta) {
+            const headerBytes = meta.version === 2 ? COMPUTER_FRAME_HEADER_BYTES_V2 : COMPUTER_FRAME_HEADER_BYTES;
+            if (bytes.byteLength >= headerBytes + meta.payloadLen) {
+              callbacks.onFrame({
+                meta,
+                payload: bytes.subarray(headerBytes, headerBytes + meta.payloadLen),
+              });
+              return;
+            }
+          }
+          handleWirePacketBuffer(bytes);
+        };
         controlDc.addEventListener("message", handleDcMessage);
         telemetryDc.addEventListener("message", handleDcMessage);
+        detailDc.addEventListener("message", handleDetailDcMessage);
 
         activeSendControl = async (env) => {
           if (controlDc.readyState === "open") {
@@ -1985,6 +2017,7 @@ export function createComputerClient(deps: ComputerClientDeps): ComputerClient {
           clearTimeout(expiry);
           controlDc.removeEventListener("message", handleDcMessage);
           telemetryDc.removeEventListener("message", handleDcMessage);
+          detailDc.removeEventListener("message", handleDetailDcMessage);
           disposePeer();
           upgrade?.controller.abort();
         };
@@ -2003,6 +2036,9 @@ export function createComputerClient(deps: ComputerClientDeps): ComputerClient {
           reconnectAttempt = 0;
           const { track, streams } = pendingTrack.event;
           callbacks.onTrack?.(track, streams?.[0]);
+        }
+        for (const audioEv of pendingAudioTracks.splice(0)) {
+          callbacks.onTrack?.(audioEv.track, audioEv.streams?.[0]);
         }
         // Handle connection state transitions that happened between ICE connect and listener registration.
         onStateChange();

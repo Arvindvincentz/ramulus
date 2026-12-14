@@ -776,7 +776,11 @@ export function ComputerStageView({
         },
         onTrack: (track, stream) => {
           if (!active) return;
-          canvasRef.current?.setMediaTrack(track, stream);
+          if (track.kind === "audio") {
+            audioPlayerRef.current?.setMediaStreamTrack(track, stream);
+          } else {
+            canvasRef.current?.setMediaTrack(track, stream);
+          }
         },
         onPose: (pose) => {
           if (!active) return;
@@ -869,6 +873,7 @@ export function ComputerStageView({
       frameRecovery.current = null;
       streamRef.current = null;
       canvas?.setMediaTrack(null);
+      audioPlayerRef.current?.setMediaStreamTrack(null);
       conn.close();
       if (!isHidden) publishLatestTelemetry(null);
     };
@@ -2156,13 +2161,58 @@ export function ComputerStageView({
               sharedViewport
               zoom={zoomPan.zoom}
               onFrameSize={(w, h) => setFrameSize({ w, h })}
+              onFramePresented={({ frameSeq, decodeMs }) => {
+                streamRef.current?.markFramePresented?.(frameSeq, Math.round(decodeMs * 1000));
+              }}
               onStats={(nextStats) => {
-                if (!isHidden) publishLatestTelemetry(nextStats);
+                const rtt = liveRttMsRef.current ?? nextStats.rttMs ?? null;
+                const pipeline = nextStats.pipeline;
+                const encodeMs = pipeline ? Number((pipeline.encodeLatencyUs / 1000).toFixed(1)) : 0;
+                const captureMs =
+                  pipeline && pipeline.captureFps > 0 ? Number((500 / Math.max(1, pipeline.captureFps)).toFixed(1)) : 0;
+                const queueMs = Number(((nextStats.bufferFrames ?? 0) * 4).toFixed(1));
+                const networkMs = rtt != null ? Number((rtt / 2).toFixed(1)) : 0;
+                const decodeMs = Number(nextStats.decodeMs.toFixed(1));
+                const presentMs = nextStats.fps > 0 ? Number((500 / Math.max(1, nextStats.fps)).toFixed(1)) : 0;
+                const playbackLimit = canvasRef.current?.getPlaybackFpsLimit();
+                const limiterReason: NonNullable<ComputerStreamTelemetry["limiterReason"]> = nextStats.idlePaused
+                  ? "idle"
+                  : relayLite
+                    ? "quota"
+                    : rtt != null && rtt >= 180
+                      ? "bandwidth"
+                      : decodeMs >= 16
+                        ? "decoder"
+                        : encodeMs >= 14
+                          ? "encoder"
+                          : playbackLimit !== undefined && nextStats.fps >= playbackLimit - 2
+                            ? "display_hz"
+                            : "none";
+                const enriched: ComputerStreamTelemetry = {
+                  ...nextStats,
+                  rttMs: rtt,
+                  transport:
+                    transport === "webrtc"
+                      ? mediaMode === "turn"
+                        ? "webrtc_turn"
+                        : directState === "connected"
+                          ? "webrtc_p2p"
+                          : "webrtc_lan"
+                      : transport === "local_ws"
+                        ? "direct_ws"
+                        : relayLite
+                          ? "relay_lite"
+                          : transport,
+                  stageMs: { captureMs, encodeMs, queueMs, networkMs, decodeMs, presentMs },
+                  limiterReason,
+                  bweKbps: nextStats.bitrateBps > 0 ? Math.round(nextStats.bitrateBps / 1000) : 0,
+                };
+                if (!isHidden) publishLatestTelemetry(enriched);
                 const now = Date.now();
                 if (now - lastFpsPublishRef.current >= 900) {
                   lastFpsPublishRef.current = now;
-                  setLiveFps(Math.round(nextStats.fps));
-                  setLiveTelemetry(nextStats);
+                  setLiveFps(Math.round(enriched.fps));
+                  setLiveTelemetry(enriched);
                 }
                 if (now - lastTelemetrySendRef.current >= 1000) {
                   lastTelemetrySendRef.current = now;

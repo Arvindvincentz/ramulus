@@ -794,14 +794,36 @@ export function ComputerSettingsSection({ connected }: { connected: boolean }) {
           trailing={<span className="set-sub">{t("computer.settings.advanced.lead")}</span>}
         >
           <div className="comp-adv-body">
-            {/* Live Stream Telemetry */}
-            <div className="comp-telemetry-card">
+            {/* Live Stream Telemetry & Full-Stage Diagnostics HUD */}
+            <div className="comp-telemetry-card" data-testid="computer-diagnostics-hud">
               <div className="comp-telemetry-head">
                 <span>{t("computer.settings.advanced.telemetry")}</span>
                 <button type="button" className="btn xs" onClick={() => commit(DEFAULT_COMPUTER_SETTINGS)}>
                   <Icon name="reset" cls="xs" />
                   <span>{t("computer.settings.advanced.reset")}</span>
                 </button>
+              </div>
+              <div className="comp-diag-badges">
+                <span className="comp-diag-pill">
+                  <small>{t("computer.diagnostics.transport")}</small>
+                  <b>{telemetry?.transport ?? "—"}</b>
+                </span>
+                <span className="comp-diag-pill">
+                  <small>{t("computer.diagnostics.render")}</small>
+                  <b>
+                    {telemetry?.renderMode
+                      ? t(`computer.diagnostics.render.${telemetry.renderMode}`)
+                      : "—"}
+                  </b>
+                </span>
+                <span className="comp-diag-pill">
+                  <small>{t("computer.diagnostics.resolution")}</small>
+                  <b className="num">
+                    {telemetry && telemetry.width > 0 && telemetry.height > 0
+                      ? `${telemetry.width} × ${telemetry.height}`
+                      : "—"}
+                  </b>
+                </span>
               </div>
               <div className="comp-telemetry-grid num">
                 <div>
@@ -836,6 +858,45 @@ export function ComputerSettingsSection({ connected }: { connected: boolean }) {
                   <small>{t("computer.telemetry.dropped")}</small>
                   <b>{telemetry?.droppedFrames ?? 0}</b>
                 </div>
+                <div>
+                  <small>RTT</small>
+                  <b>{telemetry?.rttMs != null ? `${Math.round(telemetry.rttMs)} ms` : "—"}</b>
+                </div>
+              </div>
+              <div className="comp-diag-stages">
+                <div className="comp-diag-stages-head">
+                  <span>{t("computer.diagnostics.stages")}</span>
+                  <span className="comp-diag-limiter">
+                    <small>{t("computer.diagnostics.limiter")}:</small>{" "}
+                    <b>
+                      {t(`computer.diagnostics.limiter.${telemetry?.limiterReason ?? "none"}`)}
+                    </b>
+                  </span>
+                </div>
+                {(
+                  [
+                    ["capture", telemetry?.stageMs?.captureMs ?? 0],
+                    ["encode", telemetry?.stageMs?.encodeMs ?? 0],
+                    ["queue", telemetry?.stageMs?.queueMs ?? 0],
+                    ["network", telemetry?.stageMs?.networkMs ?? 0],
+                    ["decode", telemetry?.stageMs?.decodeMs ?? telemetry?.decodeMs ?? 0],
+                    ["present", telemetry?.stageMs?.presentMs ?? 0],
+                  ] as const
+                ).map(([stageKey, ms]) => {
+                  const pct = Math.min(100, Math.round((ms / 50) * 100));
+                  return (
+                    <div key={stageKey} className="comp-diag-row">
+                      <span>{t(`computer.diagnostics.stage.${stageKey}`)}</span>
+                      <div className="comp-diag-bar" aria-hidden="true">
+                        <i
+                          style={{ width: `${pct}%` }}
+                          data-warn={ms >= 20 ? "true" : undefined}
+                        />
+                      </div>
+                      <span className="num">{`${ms.toFixed(1)} ms`}</span>
+                    </div>
+                  );
+                })}
               </div>
             </div>
 

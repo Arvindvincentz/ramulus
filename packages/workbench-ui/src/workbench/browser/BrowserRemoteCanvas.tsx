@@ -133,6 +133,8 @@ export const BrowserRemoteCanvas = memo(function BrowserRemoteCanvas({
     const mime = next.mime || "image/jpeg";
     const fallbackW = next.width;
     const fallbackH = next.height;
+    const cssViewportW = next.viewportWidth && next.viewportWidth > 0 ? next.viewportWidth : undefined;
+    const cssViewportH = next.viewportHeight && next.viewportHeight > 0 ? next.viewportHeight : undefined;
 
     const commitDrawable = (source: CanvasImageSource | null, srcW: number, srcH: number, onPainted?: () => void) => {
       disposePaintRef.current = onPainted;
@@ -147,11 +149,13 @@ export const BrowserRemoteCanvas = memo(function BrowserRemoteCanvas({
         if (canvas) {
           const w = Math.max(1, srcW);
           const h = Math.max(1, srcH);
+          const ratioW = cssViewportW ?? w;
+          const ratioH = cssViewportH ?? h;
           if (canvas.width !== w || canvas.height !== h) {
             cachedRectRef.current = null;
             canvas.width = w;
             canvas.height = h;
-            canvas.style.aspectRatio = `${w} / ${h}`;
+            canvas.style.aspectRatio = `${ratioW} / ${ratioH}`;
           }
           if (source) {
             const ctx = canvas.getContext("2d");

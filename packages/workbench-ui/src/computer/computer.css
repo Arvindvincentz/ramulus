@@ -711,16 +711,33 @@ button.comp-hud-stop {
   contain: strict;
 }
 
-.comp-video {
+.comp-video,
+.comp-worker-canvas,
+.comp-detail-canvas {
   opacity: 0;
+  pointer-events: none;
+}
+
+.comp-canvas-stage[data-worker-active="true"] .comp-worker-canvas {
+  opacity: 1;
+}
+
+.comp-canvas-stage[data-worker-active="true"] canvas:not(.comp-worker-canvas):not(.comp-detail-canvas) {
+  visibility: hidden;
 }
 
 .comp-canvas-stage[data-video-active="true"] .comp-video {
   opacity: 1;
 }
 
-.comp-canvas-stage[data-video-active="true"] canvas {
+.comp-canvas-stage[data-video-active="true"] canvas:not(.comp-detail-canvas) {
   visibility: hidden;
+}
+
+.comp-canvas-stage[data-detail-active="true"] .comp-detail-canvas {
+  opacity: 1;
+  visibility: visible;
+  z-index: 2;
 }
 
 .comp-canvas-stage[data-scale-mode="fill"] .comp-canvas {
@@ -2006,6 +2023,89 @@ button.comp-hud-stop {
   justify-content: space-between;
   font-size: var(--text-caption);
   font-weight: 600;
+}
+
+.comp-diag-badges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.comp-diag-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 9px;
+  border-radius: var(--radius-pill);
+  background: var(--raised);
+  border: 1px solid var(--border);
+  font-size: 11px;
+  line-height: 1.4;
+}
+
+.comp-diag-pill small {
+  color: var(--secondary);
+  font-size: 10.5px;
+}
+
+.comp-diag-stages {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding-top: 6px;
+  border-top: 1px solid var(--hairline);
+}
+
+.comp-diag-stages-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  font-size: 11.5px;
+  font-weight: 600;
+}
+
+.comp-diag-limiter {
+  font-weight: 500;
+  color: var(--secondary);
+}
+
+.comp-diag-limiter b {
+  color: var(--text);
+}
+
+.comp-diag-row {
+  display: grid;
+  grid-template-columns: 76px 1fr 52px;
+  gap: 8px;
+  align-items: center;
+  font-size: 11.5px;
+  color: var(--secondary);
+}
+
+.comp-diag-row > span:last-child {
+  text-align: right;
+  color: var(--text);
+}
+
+.comp-diag-bar {
+  height: 6px;
+  border-radius: var(--radius-pill);
+  background: var(--raised);
+  overflow: hidden;
+}
+
+.comp-diag-bar i {
+  display: block;
+  height: 100%;
+  border-radius: var(--radius-pill);
+  background: var(--brand-accent);
+  transition: width 180ms ease;
+}
+
+.comp-diag-bar i[data-warn="true"] {
+  background: var(--status-attention);
 }
 
 .comp-telemetry-grid {
