@@ -135,10 +135,10 @@ export function classifyApprovalRisk(input: ClassifyApprovalInput): ApprovalRisk
     };
   }
 
-  if (toolKind === "edit" || WRITE_TOOL_KEYWORDS.test(title)) {
+  if (toolKind === "edit" || toolKind === "write" || WRITE_TOOL_KEYWORDS.test(title)) {
     return {
       riskTier: "write",
-      actionKind: /\bcreate\b/i.test(title) ? "create_file" : "edit_file",
+      actionKind: toolKind === "write" || /\bcreate\b/i.test(title) ? "create_file" : "edit_file",
       targetPaths: paths,
       command: null,
       cwd: input.cwd ?? null,
